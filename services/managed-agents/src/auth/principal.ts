@@ -16,6 +16,15 @@ export interface Principal {
   session?: string;
   admin: boolean;
   credential: { id: string; expiresAt: number | null };
+  /** The client's name and version (`clientOf` its User-Agent), set where the request is taken; what `actor.client` and `origin.client` show. */
+  client?: string;
+}
+
+/** A User-Agent's first product as a client's name and version (`opc/0.1.0`, `node`); null for a browser, or none that reads as one. */
+export function clientOf(userAgent: string | null | undefined): string | null {
+  const product = (userAgent ?? "").split(" ", 1)[0]!;
+  if (product.startsWith("Mozilla/")) return null;
+  return /^[A-Za-z0-9][A-Za-z0-9._-]{0,31}(\/[A-Za-z0-9][A-Za-z0-9._+-]{0,31})?$/.test(product) ? product : null;
 }
 
 /** A session's access, owned by Org, copied to its SessionLog and its machine. */

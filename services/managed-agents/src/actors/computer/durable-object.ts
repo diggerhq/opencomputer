@@ -156,7 +156,8 @@ import {
 } from "./held-for-org/model-access/model-access.js";
 import { createModelAccess } from "./held-for-org/model-access/model-access-impl.js";
 import { ConnectCodeIndex, connectCodeIndexName } from "../connect-codes/codes.js";
-import { ApiTelemetry, surfaceOfOrigin } from "./telemetry/api.js";
+import { ApiTelemetry } from "./telemetry/api.js";
+import { surfaceOfVia } from "../../telemetry/surface.js";
 import { TelemetryBatch } from "../../telemetry/batch.js";
 import { ComputerTelemetry, type HostAttachment } from "./telemetry/computer.js";
 import type { GatewayTelemetry } from "../../telemetry/gateway.js";
@@ -568,7 +569,7 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
     this.apiTelemetry = new ApiTelemetry({
       emit: (write) => batch.emit(write),
       surfaceOf: (sessionId) =>
-        surfaceOfOrigin([...sql.exec<{ o: string | null }>("SELECT origin_type AS o FROM sessions WHERE session_id = ?", sessionId)][0]?.o),
+        surfaceOfVia([...sql.exec<{ o: string | null }>("SELECT origin_type AS o FROM sessions WHERE session_id = ?", sessionId)][0]?.o),
     });
     this.keys = new ComputerKeys({
       sql,

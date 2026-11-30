@@ -167,7 +167,7 @@ export function createSession(
     const by = byOf(p);
     let owner = p.subject;
     let person = body.person ?? { name: null, email: null };
-    let origin: Origin = body.origin ?? { type: p.via, client: null, slack: null };
+    let origin: Origin = body.origin ?? { type: p.via, client: p.client ?? null, slack: null };
     let parent: SessionRec | null = null;
     if (p.kind === "agent") {
       parent = readSession(sql, body.parent ?? p.session ?? "");

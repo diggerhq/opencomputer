@@ -181,7 +181,8 @@ describe("Org: one path for a create's first turn and a patch's settings", () =>
       expect(await org.createSession(a, { ...named, turnId: "tn_bcdefghjkmnp" })).toMatchObject({ ok: false, code: "taken" });
       const derived = "cs_0000000000000071";
       await org.createSession(a, { id: derived, input: "And this" });
-      await org.createSession(a, { id: "cs_0000000000000072" });
+      // The origin names the creating client.
+      expect(await org.createSession({ ...a, client: "opc/0.4.2" }, { id: "cs_0000000000000072" })).toMatchObject({ ok: true, session: { origin: { type: a.via, client: "opc/0.4.2" } } });
       await org.drain();
       expect(accepted(fakes)).toEqual([
         { entry: { id: "tn_0123456789ab", kind: "turn", body: { input: "Fix it", ifBusy: "queue" }, trace: "tr_1" }, by: "usr_a" },

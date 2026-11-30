@@ -42,6 +42,7 @@ import type { CalvinHarness, CalvinMode, CalvinRoleSpec, CalvinSessionReport, Ca
 import type { AppendResult, EpochTail, SessionLogRpc } from "../session-log/contract.js";
 import { isId, isMemberId } from "../../ids/session-ids.js";
 import { TicketTooLongError, mintTicket, validateTicketRequest } from "./held-for-org/keys/tickets.js";
+import { surfaceOfVia } from "../../telemetry/surface.js";
 
 /** A `start` frame's answer from the host: 15 s, then it is let go. */
 export const HOST_CALL_TIMEOUT_MS = 15_000;
@@ -324,7 +325,7 @@ export class ComputerSessionsApi {
             : reply.error.code === "invalid_request"
               ? "invalid"
               : reply.error.code;
-      t.ticket({ surface: caller.principal.via === "opc" ? "cli" : "api", ms: performance.now() - began, result, ...facts });
+      t.ticket({ surface: surfaceOfVia(caller.principal.via), ms: performance.now() - began, result, ...facts });
     }
     return reply;
   }
@@ -560,7 +561,7 @@ export class ComputerSessionsApi {
       // One turn id end to end (spec 40.2): the entry's id is the turn's in the log. An id the host would not take is left to it.
       params: { ...body, sessionId: row.sessionId, ...(entry.kind === "turn" && isId("tn", entry.id) ? { turnId: entry.id } : {}) },
       ...(Array.isArray(attachments) && attachments.length ? { attachments: attachments as CalvinApiAttachment[] } : {}),
-      actor: { id: entry.actor.subject, name: null, via: entry.actor.via, client: null },
+      actor: { id: entry.actor.subject, name: null, via: entry.actor.via, client: entry.actor.client ?? null },
       member: entry.actor.subject,
       idempotencyKey: entry.id,
       ...(entry.trace ? { requestId: entry.trace } : {}),

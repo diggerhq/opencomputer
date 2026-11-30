@@ -1,11 +1,12 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { routeComputerApi, type ComputerApiStub } from "../src/http/api/dispatch.js";
-import { clientFamily } from "../src/http/api/request-facts.js";
 import { ComputerKeys } from "../src/actors/computer/held-for-org/keys/keys.js";
 import type { LogSummary } from "../src/api-objects/objects.js";
 import type { AppendResult } from "../src/actors/session-log/contract.js";
-import { ApiTelemetry, type EmitTelemetry, surfaceOfOrigin } from "../src/actors/computer/telemetry/api.js";
+import { ApiTelemetry, type EmitTelemetry } from "../src/actors/computer/telemetry/api.js";
+import { surfaceOfVia } from "../src/telemetry/surface.js";
+import { clientOf } from "../src/auth/principal.js";
 import { BATCH_MS, TelemetryBatch } from "../src/telemetry/batch.js";
 import { gatewayTelemetry } from "../src/telemetry/gateway.js";
 import { createTelemetry } from "../src/telemetry/emitter.js";
@@ -140,7 +141,7 @@ describe("ApiTelemetry: one event per unit, ids only", () => {
   });
 
   it("surfaces: slack, opc is the CLI, the rest the API", () => {
-    expect([surfaceOfOrigin("slack"), surfaceOfOrigin("opc"), surfaceOfOrigin("api"), surfaceOfOrigin(null)]).toEqual(["slack", "cli", "api", "api"]);
+    expect([surfaceOfVia("slack"), surfaceOfVia("opc"), surfaceOfVia("api"), surfaceOfVia(null)]).toEqual(["slack", "cli", "api", "api"]);
   });
 });
 
@@ -269,23 +270,21 @@ describe("httpapi.request: one per blue computer-API request", () => {
     expect(c.lines).toHaveLength(1);
     const e = c.lines[0]!;
     expect(e).toMatchObject({ event_name: "httpapi.request", surface: "cli", session_key: SID, org_id: "org_1", outcome: "completed" });
-    expect(JSON.parse(e.data)).toMatchObject({ route: "turns", op: "turns.send", via: "opc", client: "opc", method: "POST", status: 200, replayed: true });
+    expect(JSON.parse(e.data)).toMatchObject({ route: "turns", op: "turns.send", via: "opc", client: "opc", key_id: key.ocPrincipal!.credential.id, method: "POST", status: 200, replayed: true });
     expect(typeof JSON.parse(e.data).log_ms).toBe("number");
     const text = JSON.stringify(e);
     expect(text).not.toContain(SECRET_TEXT);
     expect(text).not.toContain("secret=1");
   });
 
-  it("names the client by the User-Agent's product alone", () => {
-    expect(clientFamily("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36")).toBe("browser");
-    expect(clientFamily("opc/0.4.2 (darwin arm64)")).toBe("opc");
-    expect(clientFamily("opencomputer-sdk-py/1.2.0 python/3.12")).toBe("opencomputer-sdk-py");
-    expect(clientFamily("python-httpx/0.27.0")).toBe("python-httpx");
-    expect(clientFamily("node")).toBe("node");
-    expect(clientFamily("curl/8.7.1")).toBe("curl");
-    expect(clientFamily("my-internal-bot/3 secret-host")).toBe("other");
-    expect(clientFamily("")).toBe("none");
-    expect(clientFamily(null)).toBe("none");
+  it("names the client by the User-Agent's first product; a browser has none", () => {
+    expect(clientOf("opc/0.4.2 (darwin arm64)")).toBe("opc/0.4.2");
+    expect(clientOf("python-httpx/0.27.0")).toBe("python-httpx/0.27.0");
+    expect(clientOf("node")).toBe("node");
+    expect(clientOf("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36")).toBeNull();
+    expect(clientOf("bad|name/1")).toBeNull();
+    expect(clientOf("")).toBeNull();
+    expect(clientOf(null)).toBeNull();
   });
 
   it("a refusal carries its code; unconfigured, nothing is sent", async () => {

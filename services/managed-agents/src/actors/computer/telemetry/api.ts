@@ -22,16 +22,10 @@
 import type { AppendResult } from "../../session-log/contract.js";
 import type { EventName } from "../../../telemetry/catalog.js";
 import type { EventFields, Telemetry } from "../../../telemetry/emitter.js";
+import type { ApiSurface } from "../../../telemetry/surface.js";
 
 /** Hands `write` an emitter whose batch is sent later (the DO's open batch, through `waitUntil`). */
 export type EmitTelemetry = (write: (t: Telemetry) => void) => void;
-
-export type ApiSurface = "slack" | "api" | "cli";
-
-/** The surface of a session row's origin (`origin_type`): opc is the CLI. */
-export function surfaceOfOrigin(originType: string | null | undefined): ApiSurface {
-  return originType === "slack" ? "slack" : originType === "opc" ? "cli" : "api";
-}
 
 const TURN_ENDINGS = new Set(["turn.completed", "turn.failed", "turn.cancelled"]);
 
