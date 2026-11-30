@@ -106,7 +106,7 @@ export const personName = (p: Person): string => p.name ?? p.gitName.replace(/ v
 
 /** Longest echo of a message into Slack; the rest is cut. */
 export const ECHO_MAX = 3_000;
-// `dashboard` is `app` on what was recorded before the rename (design 022 X14).
+// The service says `app` from work 150 piece 6 on; `dashboard` is what it said before (design 022 X14).
 const VIA: Record<string, string> = { app: 'the web', dashboard: 'the web', opc: 'the CLI', api: 'the API' };
 
 /** A message from outside Slack as posted under its sender's own name: the words, cut, mentions inert. */
