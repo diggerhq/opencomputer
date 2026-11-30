@@ -319,11 +319,12 @@ describe('SessionApi', () => {
     expect(askIds).toHaveLength(2);
     expect(result(await w.call('turns.send', { input: 'later', ifBusy: 'queue' })).delivery).toBe('queued');
     expect(w.of('ask.closed')).toHaveLength(0);
-    const s = result(await w.call('turns.send', { input: 'use pnpm', ifBusy: 'steer' }, BOB));
+    const s = result(await w.call('turns.send', { input: 'use pnpm', ifBusy: 'steer' }, { ...BOB, surfaceId: 'sf_bbbbbbbbbbbbbbbb' }));
     expect(s.delivery).toBe('steered');
     expect(s.turn.id).toBe(a.turn.id);
     const got = w.of('message.received').at(-1)!;
-    expect(got.data).toMatchObject({ delivery: 'steered', declinedAskIds: askIds });
+    // The answer to the asks is recorded from the surface it was typed on (design 022 3.1).
+    expect(got.data).toMatchObject({ delivery: 'steered', declinedAskIds: askIds, surfaceId: 'sf_bbbbbbbbbbbbbbbb' });
     const closed = w.of('ask.closed').map((e) => (e.data as { ask: Record<string, unknown> }).ask);
     expect(closed.map((k) => k.status)).toEqual(['declined', 'declined']);
     for (const k of closed) expect(k).toMatchObject({ answer: { message: 'use pnpm', messageSeq: got.seq }, closedBy: { id: 'usr_bob' } });

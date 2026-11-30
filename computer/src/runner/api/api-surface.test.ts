@@ -28,7 +28,8 @@ afterEach(async () => {
   vi.useRealTimers();
 });
 
-async function world() {
+/** `before` fills the journal; the API then resumes, as a runner that attached after another queued turns. */
+async function world(before?: (log: Awaited<ReturnType<typeof openLog>>) => void) {
   vi.resetModules();
   vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'performance'], now: new Date('2026-10-26T00:00:00Z') });
   const T = await import('./testing.js');
@@ -36,9 +37,15 @@ async function world() {
   const t = T.fakeSession([]);
   const tmp = tempSession();
   const log = await openLog(tmp.file, tmp.sessionId);
+  before?.(log);
+  // What each message into the harness was sent with.
+  const froms: (SentFrom | undefined)[] = [];
+  const send = t.sess.send.bind(t.sess);
+  t.sess.send = (...a: Parameters<typeof send>) => (froms.push(a[4]), send(...a));
   // The runner's Slack handling, as main.ts hands a Slack message to the session with the `from` it was given.
   const slack = async (text: string, m: { userId: string }, from: SentFrom) => t.sess.send(text, m.userId, [], undefined, from);
   const api = new SessionApi(log, t.sess, { owner: OWNER, slack, suspend: () => {} });
+  if (before) api.resume();
   cleanups.push(async () => (t.sess.end(), await log.release(), tmp.cleanup()));
   const call = async (method: string, params: Record<string, unknown>, ctx: Parameters<typeof api.call>[2]) => {
     const p = api.call(method, { sessionId: tmp.sessionId, ...params }, ctx);
@@ -46,7 +53,7 @@ async function world() {
     return p;
   };
   const received = () => (log.journal.read(0, 10_000) as JournalEvent[]).filter((e) => e.type === 'message.received');
-  return { T, t, api, log, call, received };
+  return { T, t, api, log, call, received, froms };
 }
 
 const ok = (o: { result?: unknown; error?: unknown }) => {
@@ -94,5 +101,15 @@ describe("SessionApi with the frame's surface", () => {
     expect(w.api.surfaces).toEqual([app]);
     await w.call('sessions.get', {}, { ...BOB, surfaces: [slack, app] });
     expect(w.api.surfaces).toEqual([slack, app]);
+  });
+
+  it('a queued turn resumed by the next runner is started with the surface its message.received recorded', async () => {
+    const ANN = { id: 'usr_ann', name: 'Ann', via: 'app' as const, client: null };
+    const w = await world((log) => {
+      log.append('message.received', { input: 'later', ifBusy: 'queue', delivery: 'queued', interruptedTurnIds: [], declinedAskIds: [], surfaceId: APP }, { turnId: 'tn_0000000000q1', actor: ANN });
+      log.append('turn.queued', { position: 1, trigger: 'message', subagentId: null }, { turnId: 'tn_0000000000q1', actor: ANN });
+    });
+    await w.t.settle();
+    expect(w.froms).toMatchObject([{ turnId: 'tn_0000000000q1', surfaceId: APP }]);
   });
 });

@@ -34,7 +34,7 @@ export interface CallContext {
 }
 
 /** A call's context from the frame that carried it (the gateway's `api`, or a client's `call`): only what is set. */
-export const callContext = (m: CallContext): CallContext => ({
+export const callContext = (m: Omit<CallContext, 'surfaceId'> & { surfaceId?: string | null }): CallContext => ({
   actor: m.actor,
   member: m.member,
   idempotencyKey: m.idempotencyKey,
