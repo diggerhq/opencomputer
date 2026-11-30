@@ -35,7 +35,7 @@ export const SENT_VIA = ['slack', 'dashboard', 'app', 'opc', 'api', 'agent', 'sy
 /** A message's sender as `prompt.pushed` reports it: `via`, and the client's name without its version (`opc/0.1.0` is `opc`). */
 function sourceOf(actor: Pick<ApiActor, 'via' | 'client'> | undefined): { via?: string; client?: string } {
   if (!actor) return {};
-  const name = actor.client?.split('/', 1)[0]!.toLowerCase();
+  const name = actor.client?.split('/', 1)[0]?.toLowerCase();
   return {
     via: (SENT_VIA as readonly string[]).includes(actor.via) ? actor.via : 'other',
     ...(name && /^[a-z0-9][a-z0-9._-]{0,31}$/.test(name) ? { client: name } : {}),
