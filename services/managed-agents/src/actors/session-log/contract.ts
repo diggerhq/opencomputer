@@ -149,6 +149,8 @@ export interface InboxEntry {
   actor: { subject: string; kind: Principal["kind"]; via: Principal["via"]; admin: boolean };
   trace: string | null;
   at: number;
+  /** The surface it came from (design 022 3.1); null when no surface sent it (X19), or accepted before surfaces. */
+  surfaceId: string | null;
 }
 export type Inbox = { entries: InboxEntry[]; epoch: number; lastSeq: number };
 export type AcceptResult =
@@ -196,7 +198,7 @@ export interface SessionLogRpc {
 
   // ---------------------------------------------------------------- every writer (Org, the Slack actor, the HTTP API)
   /** `wait`: the drain is awaited (bounded) and `outcome` is the entry's after it; the API's writes. */
-  accept(p: Principal, entry: { id: string; kind: InboxKind; body: unknown; trace?: string }, opts?: { wait?: boolean }): Promise<AcceptResult>;
+  accept(p: Principal, entry: { id: string; kind: InboxKind; body: unknown; trace?: string; /** The Slack actor only: the thread's surface (design 022 3.1); read only from a principal via `slack`. */ surfaceId?: string }, opts?: { wait?: boolean }): Promise<AcceptResult>;
 
   // ---------------------------------------------------------------- Org
   /** Kept only if `access.revision` is newer. */

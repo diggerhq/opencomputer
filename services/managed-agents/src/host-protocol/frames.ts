@@ -141,6 +141,14 @@ export interface CalvinApiAttachment {
   bytes: number;
 }
 
+/** One of a session's surfaces (design 022 3.1), as the API's `SessionSurface`: the runner's `ApiSurface`. */
+export interface CalvinApiSurface {
+  id: string;
+  kind: string;
+  link: { slack: { team: string; channel: string; ts: string } | null; client: string | null };
+  since: string;
+}
+
 export type CalvinGatewayToHostV4 =
   /** Claim and fork for `session` with no input; answered by `started`. */
   | {
@@ -173,6 +181,10 @@ export type CalvinGatewayToHostV4 =
       credentials?: CalvinHostCredentials;
       secrets?: SessionSecret[];
       model?: ModelRoute;
+      /** Design 022 3.1: the surface the message came from; absent when none did (the runner writes null). */
+      surfaceId?: string;
+      /** Design 022 3.1: the session's surfaces, as Org last gave them. */
+      surfaces?: CalvinApiSurface[];
     }
   /** Protocol 6: someone watches the session until `until` (ms): its deltas come up as `delta` frames until then. */
   | { t: "watch"; sessionId: string; until: number }

@@ -304,7 +304,7 @@ describe("organization secrets over the Computer API (work 095 v1)", () => {
     expect((await s.api(MEMBER, { op: "secrets.delete", name: "EXECUTOR_API_KEY" })).status).toBe(204);
     expect((await s.api(MEMBER, { op: "secrets.delete", name: "EXECUTOR_API_KEY" })).error?.code).toBe("secret_not_found");
     const events = (await s.api(MEMBER, { op: "secrets.events", name: "EXECUTOR_API_KEY" })).body as { events: Array<{ action: string; via: string }> };
-    expect(events.events.map((e) => [e.action, e.via])).toEqual([["delete", "dashboard"], ["replace", "opc"], ["set", "dashboard"]]);
+    expect(events.events.map((e) => [e.action, e.via])).toEqual([["delete", "app"], ["replace", "opc"], ["set", "app"]]);
   });
 
   it("lists variables with their values, counts narrower copies that win, and records Slack changes too", async () => {
@@ -350,7 +350,7 @@ describe("organization secrets over the Computer API (work 095 v1)", () => {
       body: {
         secrets: [
           { name: "FROM_SLACK", scope: "session", sessionId: "cs_test", kind: "secret", file: false, effective: true, setBy: { id: "U_OWNER", name: "U_OWNER", via: "slack", client: null }, updatedAt: expect.any(String) },
-          { name: "TOKEN", scope: "session", sessionId: "cs_test", kind: "secret", file: true, effective: true, setBy: { id: MEMBER.principal.subject, name: "Owner", via: "dashboard", client: null }, updatedAt: expect.any(String) },
+          { name: "TOKEN", scope: "session", sessionId: "cs_test", kind: "secret", file: true, effective: true, setBy: { id: MEMBER.principal.subject, name: "Owner", via: "app", client: null }, updatedAt: expect.any(String) },
         ],
       },
     });

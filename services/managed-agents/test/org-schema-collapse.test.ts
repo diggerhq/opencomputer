@@ -10,7 +10,7 @@ import { ORG_STEPS, SESSION_LOG_MIGRATIONS, SLACK_STEPS } from "./fixtures/pre-c
 /**
  * Org's, Slack's and SessionLog's storage steps were collapsed into one initial step each before
  * their first deploy. A fresh store ends with the same tables, columns, indexes and seeded rows
- * either way; only `_migrations.applied` differs (the number of steps). Steps added to Org since
+ * either way; only `_migrations.applied` differs (the number of steps). Steps added to Org and SessionLog since
  * (`ORG` past its first) are not part of the fold.
  */
 
@@ -60,7 +60,7 @@ async function same(name: string, before: Step[], after: Step[], first?: string)
 describe("storage steps collapsed before the first deploy", () => {
   // The folded step alone: the attachment table (work 126) is a step of its own, after the fold.
   it("Org: a fresh store has the schema and the carry-over alarms the eight steps gave it", () => same("collapse-org", ORG_STEPS, ORG.slice(0, 1)));
-  it("Org: a store that stopped before `slack_access_default` under the old steps is completed, with the attachment table", async () => {
+  it("Org: a store that stopped before `slack_access_default` under the old steps is completed, with the attachment and surface tables", async () => {
     // The first six of the eight: through `api_access_default`, as a development stack held it.
     const stopped = await fresh("collapse-org-stopped", (sql) => {
       migrate(sql, ORG_STEPS.slice(0, 6));
@@ -81,11 +81,11 @@ describe("storage steps collapsed before the first deploy", () => {
     expect(stopped.applied).toBe(6);
     expect(whole.applied).toBe(8);
     expect(now.applied).toBe(ORG.length);
-    expect(Object.keys(now.shape.tables)).toContain("attachment");
+    expect(Object.keys(now.shape.tables)).toEqual(expect.arrayContaining(["attachment", "surface"]));
     expect(stopped.shape).toEqual(now.shape);
     expect(whole.shape).toEqual(now.shape);
   });
   it("Slack: a fresh store has the schema the four steps gave it", () => same("collapse-slack", SLACK_STEPS, SLACK));
   it("SessionLog: on its production tables, the two steps and the one give the same schema", () =>
-    same("collapse-session-log", SESSION_LOG_MIGRATIONS, SESSION_LOG, SESSION_LOG_SCHEMA));
+    same("collapse-session-log", SESSION_LOG_MIGRATIONS, SESSION_LOG.slice(0, 1), SESSION_LOG_SCHEMA));
 });

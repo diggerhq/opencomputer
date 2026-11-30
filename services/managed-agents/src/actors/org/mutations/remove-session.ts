@@ -7,7 +7,7 @@ import type { Tx } from "../tx.js";
 
 /**
  * Remove a session and every row that names it (spec 39, `thread.delete`): its place, results and
- * their reviews, proposals on it, read marks, ops; stop its runner and destroy its log, as owed
+ * their reviews, proposals on it, read marks, ops, its surfaces; stop its runner and destroy its log, as owed
  * calls. Does not dissolve its track; the caller does (through `Changes`).
  */
 export function removeSession(tx: Tx, s: SessionRec): void {
@@ -20,6 +20,8 @@ export function removeSession(tx: Tx, s: SessionRec): void {
   for (const r of tx.sql.exec<{ member: string }>("SELECT member FROM read WHERE session_id = ?", s.id)) tx.remove("read", r.member, s.id);
   tx.remove("place", s.id);
   tx.remove("session", s.id);
+  tx.sql.exec("DELETE FROM surface WHERE session_id = ?", s.id);
+  owed.drop(tx.sql, { key: `surfaces:host:${s.id}` });
   owed.drop(tx.sql, { key: `access:log:${s.id}` });
   owed.drop(tx.sql, { key: `access:host:${s.id}` });
   owed.drop(tx.sql, { key: `start:${s.id}` });

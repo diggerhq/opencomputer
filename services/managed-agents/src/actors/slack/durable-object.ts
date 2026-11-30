@@ -73,6 +73,7 @@ import {
 import { findThreadLinks, forwardedLinked, LINK_TIMEOUT_MS, type Linked, MAX_POST_CHARS, neutralizeBroadcasts, ThreadAccess } from "../../slack-api/threads.js";
 import { entryIdFor, sessionIdFor, turnIdFor } from "../../ids/slack-ids.js";
 import { isMemberId, memberId } from "../../ids/session-ids.js";
+import { surfaceIdFor } from "../../ids/surface-ids.js";
 import { links, settings, threads } from "./tables.js";
 import { owePost, oweProcess, postGroup, processGroup } from "./outbox.js";
 import { STEPS } from "./schema.js";
@@ -395,7 +396,7 @@ export class SlackDurableObject extends DurableObject<SlackEnv> implements Slack
         linked,
       },
     };
-    const result = await logOf(this.env, sid).accept(p, { id, kind: "turn", body });
+    const result = await logOf(this.env, sid).accept(p, { id, kind: "turn", body, surfaceId: await surfaceIdFor(sid, "slack", key) });
     await this.afterTurn(job, key, result, upTo);
     return result.ok;
   }
@@ -414,7 +415,7 @@ export class SlackDurableObject extends DurableObject<SlackEnv> implements Slack
     const args = commandArgs(text);
     if (c === "stop") {
       if (!sid) return;
-      const r = await logOf(this.env, sid).accept(p, { id: await entryIdFor("in", `${key}\0${job.messageTs}`), kind: "interrupt", body: {} });
+      const r = await logOf(this.env, sid).accept(p, { id: await entryIdFor("in", `${key}\0${job.messageTs}`), kind: "interrupt", body: {}, surfaceId: await surfaceIdFor(sid, "slack", key) });
       if (!r.ok) console.warn(JSON.stringify({ level: "warn", event: "slack.interrupt_refused", code: r.code }));
       return;
     }
@@ -564,11 +565,12 @@ export class SlackDurableObject extends DurableObject<SlackEnv> implements Slack
   private async stopPressed(job: Extract<OtherJob, { item: "stop" }>): Promise<void> {
     const teamId = settings.get(this.sql, "slackTeamId");
     if (!teamId || teamId !== job.teamId || !job.threadTs) return;
-    const sid = threads.sessionOf(this.sql, sessionKey(teamId, job.channelId, job.threadTs));
+    const key = sessionKey(teamId, job.channelId, job.threadTs);
+    const sid = threads.sessionOf(this.sql, key);
     if (!sid) return;
     const p = job.userId ? await this.principal(job.userId) : platformPrincipal(this.org());
     if (!p) return;
-    const r = await logOf(this.env, sid).accept(p, { id: await entryIdFor("in", job.eventId), kind: "interrupt", body: {} });
+    const r = await logOf(this.env, sid).accept(p, { id: await entryIdFor("in", job.eventId), kind: "interrupt", body: {}, surfaceId: await surfaceIdFor(sid, "slack", key) });
     if (!r.ok) console.warn(JSON.stringify({ level: "warn", event: "slack.interrupt_refused", code: r.code }));
   }
 
@@ -583,7 +585,7 @@ export class SlackDurableObject extends DurableObject<SlackEnv> implements Slack
       prompt.value === "dismiss"
         ? { id: await entryIdFor("ds", id), kind: "dismiss" as const, body: { askId: prompt.promptId } }
         : { id: await entryIdFor("an", id), kind: "answer" as const, body: { askId: prompt.promptId, answer: { value: prompt.value } } };
-    const r = await logOf(this.env, sid).accept(p, entry);
+    const r = await logOf(this.env, sid).accept(p, { ...entry, surfaceId: await surfaceIdFor(sid, "slack", prompt.sessionKey) });
     if (r.ok) return;
     if (r.code === "forbidden") return this.ephemeral(where, notAskedText());
     if (r.code === "inbox_full") return this.ephemeral(where, INBOX_FULL_TEXT);

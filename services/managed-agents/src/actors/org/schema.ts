@@ -9,6 +9,7 @@
 
 import type { Sql } from "../../durable/sql.js";
 import { alarms } from "../../durable/alarms.js";
+import { surfaceTable } from "./surfaces.js";
 
 /** The tables whose rows are in the feed, each with its key columns. `id` in a feed row is the last of them. */
 export const FEED_TABLES = {
@@ -94,7 +95,15 @@ export const STEPS: ((sql: Sql) => void)[] = [
   // An agent's files (design 022, 5.1, 5.3): the event a row is tied to, its author and `external`, a failed row's
   // `note`, and the private Slack ids a deletion there names, each indexed.
   addAgentFiles,
+  // Surfaces (design 022 3.1): a row per surface connected to a session. Those of the sessions there already are
+  // made by the `surfaceCarry` alarm, as their ids are hashes (surfaces.ts `carry`).
+  surfaces,
 ];
+
+function surfaces(sql: Sql): void {
+  surfaceTable(sql);
+  alarms.set(sql, "surfaceCarry", 0);
+}
 
 /** `result.pull` (work 118): what the platform holds of a pull request, apart from the agent's `meta`. `checks` moves to it. */
 function addPull(sql: Sql): void {
@@ -131,7 +140,8 @@ function addAgentFiles(sql: Sql): void {
  * A store whose steps ran before they were folded into one (a development stack deployed between the
  * two): its count (6 or 8) says nothing is left to apply, so it is given what it lacks: the
  * `meta.slack_access_default` column and the carry-over the last folded steps held, when it stopped
- * before them, and the attachment table and its columns (steps 3 and 4, added after the fold). A no-op on every other store.
+ * before them, the attachment table and its columns (steps 3 and 4, added after the fold), and the surface table (step 5).
+ * A no-op on every other store.
  */
 export function completeFolded(sql: Sql): void {
   // Such a store counts more steps applied than there are now, so a step added since the fold is not run for it.
@@ -144,4 +154,5 @@ export function completeFolded(sql: Sql): void {
   if (!attachment.length) attachmentTable(sql);
   else if (!attachment.some((column) => column.name === "purge_at")) sql.exec("ALTER TABLE attachment ADD COLUMN purge_at INTEGER");
   addAgentFiles(sql);
+  if (!sql.exec("PRAGMA table_info(surface)").length) surfaces(sql);
 }

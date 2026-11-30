@@ -1,13 +1,13 @@
 // Org's directory (spec 36.1, 37.2, 40.1): the only creator of a session, and the session API's
 // get, patch and list over Org's rows. Pure functions over `Sql`; a refusal is a value.
 
-import type { Origin, SessionAccess } from "../../api-objects/objects.js";
+import type { Origin, SessionAccess, SessionSurface } from "../../api-objects/objects.js";
 import { isId, isSessionId, mintId } from "../../ids/session-ids.js";
 import type { Access } from "../../auth/principal.js";
 import type { CreateSession, ListQuery, OrgSettings, PlaceRow, SessionPage, SessionPatch, SessionRow, SlackAccessDefault } from "./contract.js";
 import type { Reply, Refusal } from "../../durable/rpc-reply.js";
 import { cursor } from "../../durable/cursor.js";
-import { byOf, mayWrite, type Principal } from "../../auth/principal.js";
+import { apiVia, byOf, mayWrite, type Principal } from "../../auth/principal.js";
 import type { Sql } from "../../durable/sql.js";
 import { runMutation } from "./mutations/run.js";
 import { fullName, storedRepository } from "./repository.js";
@@ -21,6 +21,8 @@ import { readPlace, readSession, readTrack, type SessionRec } from "./records.js
 import { emptySummary } from "./summary.js";
 import { titleFrom } from "./title.js";
 import { transact, type Tx } from "./tx.js";
+import { connect, connectNew, surfacesOf } from "./surfaces.js";
+import type { SurfaceSpec } from "../../ids/surface-ids.js";
 import { holdsTrack, isMember, ownsSession, ownsTrack, seesSession, visible } from "./who-may.js";
 
 export const refusal = (code: string, status: number, message?: string, more: Record<string, unknown> = {}): Refusal => ({ ...more, ok: false, code, status, ...(message ? { message } : {}) });
@@ -158,6 +160,7 @@ export function createSession(
   body: CreateSession,
   hash: string,
   machine: string,
+  surfaces: SurfaceSpec[],
 ): Reply<{ session: SessionRow; place: PlaceRow | null; duplicate: boolean }> {
   if (body.id !== undefined && !isSessionId(body.id)) return refusal("invalid_request", 400, "id must be cs_ and 16 lowercase Crockford base32 characters.", { field: "id" });
   if (body.turnId !== undefined && !(isId("tn", body.turnId) && body.input !== undefined)) return refusal("invalid_request", 400, "turnId is tn_ and 12 lowercase Crockford base32 characters, sent only with input.", { field: "turnId" });
@@ -167,7 +170,7 @@ export function createSession(
     const by = byOf(p);
     let owner = p.subject;
     let person = body.person ?? { name: null, email: null };
-    let origin: Origin = body.origin ?? { type: p.via, client: null, slack: null };
+    let origin: Origin = body.origin ?? { type: apiVia(p.via), client: null, slack: null };
     let parent: SessionRec | null = null;
     if (p.kind === "agent") {
       parent = readSession(sql, body.parent ?? p.session ?? "");
@@ -225,6 +228,7 @@ export function createSession(
       audience: rows.audience,
     });
     tx.addPlace({ sessionId: id, trackId: track?.id ?? null, placedBy: by, parentSession: parent?.id ?? null, audience: session.audience });
+    connectNew(tx, id, surfaces);
 
     // The first turn, owed with the session and from its creator: one turn whoever retries (spec 40.1).
     tx.start(id, { harness: body.harness, trace: body.trace, firstInput: body.input, turnId: body.turnId, as: p, attachments: body.attachments });
@@ -237,9 +241,19 @@ export function createSession(
   });
 }
 
-/** `Slack.announce` answered: the child's thread key (spec 40.1). */
-export function setSlackThread(sql: Sql, sessionId: string, key: string): void {
-  sql.exec("UPDATE session SET slack_thread_key = ? WHERE id = ?", key, sessionId);
+/** `Slack.announce` answered: the child's thread key (spec 40.1), and the thread connected as a surface (design 022 3.1). */
+export function setSlackThread(sql: Sql, now: number, sessionId: string, key: string, surface: SurfaceSpec | null): void {
+  transact(sql, now, (tx) => {
+    sql.exec("UPDATE session SET slack_thread_key = ? WHERE id = ?", key, sessionId);
+    if (surface && readSession(sql, sessionId)) connect(tx, sessionId, [surface]);
+  });
+}
+
+/** A surface a message was first written from (the SessionLog's owed call, design 022 3.1): idempotent by its id. */
+export function addSurface(sql: Sql, now: number, sessionId: string, surface: SurfaceSpec): void {
+  transact(sql, now, (tx) => {
+    if (readSession(sql, sessionId)) connect(tx, sessionId, [surface]);
+  });
 }
 
 // ------------------------------------------------------------------ get, patch
@@ -368,8 +382,10 @@ export function listSessions(sql: Sql, p: Principal, q: ListQuery): Reply<Sessio
   }
   const origins = q.origin ?? [];
   if (origins.length) {
-    where.push(`json_extract(origin, '$.type') IN (${origins.map(() => "?").join(",")})`);
-    args.push(...origins);
+    // `app` and `dashboard` are one kind (design 022 X14): either matches both.
+    const types = [...new Set(origins.flatMap((o) => (o === "app" || o === "dashboard" ? ["app", "dashboard"] : [o])))];
+    where.push(`json_extract(origin, '$.type') IN (${types.map(() => "?").join(",")})`);
+    args.push(...types);
   }
   const archived = q.archived ?? false;
   if (archived !== "all") where.push(`(SELECT done_at FROM place WHERE session_id = session.id) IS ${archived ? "NOT NULL" : "NULL"}`);
@@ -413,10 +429,10 @@ export function listSessions(sql: Sql, p: Principal, q: ListQuery): Reply<Sessio
 
 export const access = (sql: Sql, sessionId: string): Access | null => accessOf(sql, sessionId);
 
-export function forHost(sql: Sql, machine: string): { sessions: { sessionId: string; access: Access }[]; admins: string[]; knowledge: string | null } {
+export function forHost(sql: Sql, machine: string): { sessions: { sessionId: string; access: Access; surfaces: SessionSurface[] }[]; admins: string[]; knowledge: string | null } {
   const sessions = sql
     .exec<{ id: string }>("SELECT id FROM session WHERE machine = ? ORDER BY id", machine)
-    .map((row) => ({ sessionId: row.id, access: accessOf(sql, row.id)! }));
+    .map((row) => ({ sessionId: row.id, access: accessOf(sql, row.id)!, surfaces: surfacesOf(sql, row.id) }));
   return { sessions, admins: adminsOf(sql), knowledge: fullName(storedRepository(sql)) };
 }
 

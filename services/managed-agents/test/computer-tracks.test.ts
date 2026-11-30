@@ -137,6 +137,7 @@ const entry = (id: string, kind: InboxEntry["kind"] = "turn", body: unknown = { 
   actor: { subject: "usr_01hzy3v8k2m4n6p8q0r2s4t6v8", kind: "member", via: "api", admin: false },
   trace: "req_1",
   at: Date.now(),
+  surfaceId: null,
 });
 
 const SESSION = (n: number) => `cs_${String(n).padStart(26, "0")}`;
@@ -391,6 +392,24 @@ describe("the Computer actor of tracks and threads", () => {
     // The new host reports no runners: the busy row is stopped; the idle one is left as it was.
     await host("tt-stale");
     expect(await statuses()).toEqual({ [keys[0]!]: "stopped", [keys[1]!]: "idle" });
+  });
+
+  it("keeps the set `start` brings and the one Org's `changed` reads; a failed read of Org is left owed (design 022 3.1)", async () => {
+    const { stub } = await computer("tt-surfaces");
+    await host("tt-surfaces");
+    const set = (id: string, kind: string) => [{ id, kind, link: { slack: null, client: null }, since: "2026-11-30T00:00:00.000Z" }];
+    const base = spec("tt-surfaces", SESSION(1)) as { session: object };
+    await stub.start({ ...base, session: { ...base.session, surfaces: set("sf_aaaaaaaaaaaaaaaa", "app") } } as never);
+    const held = () => inside(stub, (_i, state) => JSON.parse(String(state.storage.sql.exec("SELECT surfaces FROM sessions WHERE session_id = ?", SESSION(1)).one().surfaces)));
+    expect(await held()).toEqual(set("sf_aaaaaaaaaaaaaaaa", "app"));
+    const org = (forHost: () => Promise<unknown>) => inside(stub, (instance) => void (instance.actors.org = () => ({ forHost, acceptMachine: async () => ({ accepted: true }) })));
+    await org(async () => ({ sessions: [{ sessionId: SESSION(1), access: { owner: "usr_01hzy3v8k2m4n6p8q0r2s4t6v8", audience: "org", writers: "members" }, surfaces: set("sf_bbbbbbbbbbbbbbbb", "opc") }], admins: [], knowledge: null }));
+    await stub.changed("org");
+    expect(await held()).toEqual(set("sf_bbbbbbbbbbbbbbbb", "opc"));
+    await org(async () => { throw new Error("Org is down"); });
+    // Called in the object, not over RPC: a rejection crossing the stub is reported as uncaught here.
+    await inside(stub, (instance) => expect(instance.changed("org")).rejects.toThrow("Org is down"));
+    expect(await held()).toEqual(set("sf_bbbbbbbbbbbbbbbb", "opc"));
   });
 
   it("tells the host its Slack bot token is gone when Slack is unlinked", async () => {

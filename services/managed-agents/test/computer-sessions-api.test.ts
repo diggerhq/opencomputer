@@ -145,6 +145,7 @@ const entry = (id: string, kind: InboxKind, body: unknown = {}): InboxEntry => (
   actor: { subject: OWNER, kind: "key", via: "opc", admin: false },
   trace: null,
   at: 0,
+  surfaceId: null,
 });
 
 const event = (seq: number, sessionId = SID): ApiEvent => ({
@@ -367,6 +368,46 @@ describe("writes: every one through the inbox and the drain (spec 36.2, 36.3)", 
       [{ input: "no file", ifBusy: "queue", sessionId: SID, turnId: "tn_4m8q2x7c1v9c" }, undefined],
     ]);
     expect(frames[1]).not.toHaveProperty("attachments");
+  });
+
+  it("a message's surface and the session's set ride on the frame (design 022 3.1); a frame names neither before Org gave them", async () => {
+    const f = fixture();
+    await created(f);
+    f.answers.set("turns.send", () => ({ result: { turn: {}, delivery: "started", duplicate: false, seq: 1 } }));
+    f.logOf(SID).entries = [entry("tn_4m8q2x7c1v9b", "turn", { input: "before", ifBusy: "queue" })];
+    await f.api.drain(SID);
+    expect(f.frames("api")[0]).not.toHaveProperty("surfaceId");
+    expect(f.frames("api")[0]).not.toHaveProperty("surfaces");
+    const surfaces = [{ id: "sf_aaaaaaaaaaaaaaaa", kind: "app", link: { slack: null, client: null }, since: "2026-11-30T00:00:00.000Z" }];
+    f.api.setSurfaces(SID, surfaces);
+    f.logOf(SID).entries = [{ ...entry("tn_4m8q2x7c1v9c", "turn", { input: "after", ifBusy: "queue" }), surfaceId: "sf_aaaaaaaaaaaaaaaa" }];
+    await f.api.drain(SID);
+    expect(f.frames("api")[1]).toMatchObject({ surfaceId: "sf_aaaaaaaaaaaaaaaa", surfaces, actor: { via: "opc" } });
+    // Beside `params`, not in them: an older runner reads the frame's fields it knows and refuses an unknown param.
+    expect(f.frames("api")[1]!.params).toEqual({ input: "after", ifBusy: "queue", sessionId: SID, turnId: "tn_4m8q2x7c1v9c" });
+  });
+
+  it("a set shorter than the one kept is a late read and is ignored: a surface is never removed (X20)", async () => {
+    const f = fixture();
+    await created(f);
+    f.answers.set("turns.send", () => ({ result: { turn: {}, delivery: "started", duplicate: false, seq: 1 } }));
+    const app = { id: "sf_aaaaaaaaaaaaaaaa", kind: "app", link: { slack: null, client: null }, since: "2026-11-30T00:00:00.000Z" };
+    const opc = { id: "sf_bbbbbbbbbbbbbbbb", kind: "opc", link: { slack: null, client: null }, since: "2026-11-30T00:01:00.000Z" };
+    f.api.setSurfaces(SID, [app, opc]);
+    f.api.setSurfaces(SID, [app]);
+    f.logOf(SID).entries = [entry("tn_4m8q2x7c1v9b", "turn", { input: "hi", ifBusy: "queue" })];
+    await f.api.drain(SID);
+    expect(f.frames("api")[0]!.surfaces).toEqual([app, opc]);
+  });
+
+  it("an entry a person wrote from the app before the rename goes as `app` (X14)", async () => {
+    const f = fixture();
+    await created(f);
+    f.answers.set("turns.send", () => ({ result: { turn: {}, delivery: "started", duplicate: false, seq: 1 } }));
+    const old = entry("tn_4m8q2x7c1v9b", "turn", { input: "hi", ifBusy: "queue" });
+    f.logOf(SID).entries = [{ ...old, actor: { ...old.actor, via: "dashboard" } }];
+    await f.api.drain(SID);
+    expect(f.frames("api")[0]!.actor.via).toBe("app");
   });
 
   it("a session's runner resumes its conversation: the reported sdkSessionId rides on the frame's session", async () => {

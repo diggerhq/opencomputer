@@ -8,6 +8,7 @@ import { runMutation, type MutationOutcome } from "../src/actors/org/mutations/r
 import { STEPS } from "../src/actors/org/schema.js";
 import { emptySummary } from "../src/actors/org/summary.js";
 import { transact } from "../src/actors/org/tx.js";
+import { appSurface } from "../src/ids/surface-ids.js";
 import { mutate } from "../src/actors/org/feed.js";
 import { doc as docRow } from "../src/actors/org/work.js";
 import orgReviewSchema from "../src/actors/org/review.v1.json" with { type: "json" };
@@ -370,6 +371,20 @@ describe("track mutations", () => {
       });
     });
   }
+
+  it("a track's agent has the `app` surface: made with the track, and again when a dissolved track is restored", async () => {
+    await withOrg(async (sql) => {
+      const surfaces = (id: string) => sql.exec<{ id: string; kind: string }>("SELECT id, kind FROM surface WHERE session_id = ?", id);
+      seedTrack(sql);
+      expect(surfaces(agentSid(1))).toEqual([{ id: (await appSurface(agentSid(1))).id, kind: "app" }]);
+      const op = opOf(run(sql, A, "track.dissolve", { tid: tid(1), threads: "keep" }));
+      expect(surfaces(agentSid(1))).toEqual([]);
+      ok(run(sql, A, "undo", { opId: op }));
+      const restored = track(sql, tid(1))!.agent_session as string;
+      expect(restored).not.toBe(agentSid(1));
+      expect(surfaces(restored)).toEqual([{ id: (await appSurface(restored)).id, kind: "app" }]);
+    });
+  });
 
   it("the track's agent sets the stand and renames a track it named", async () => {
     await withOrg((sql) => {
