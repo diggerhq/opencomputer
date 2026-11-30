@@ -7,8 +7,9 @@
 // rotating SETUP_TOKEN signs everyone out. A cookie's POSTs carry a CSRF field derived from it and
 // must come from this origin. Compared in constant time.
 //
-// Lock: once the Claude credential is set and a host has connected (or the host step was
-// acknowledged), every /setup path answers 404 unless SP_SETUP_OPEN=1.
+// Lock: once the Claude credential is set, a host has connected (or the host step was acknowledged)
+// and the operator selected "Finish setup", every /setup path answers 404 unless SP_SETUP_OPEN=1.
+// Saving the required steps alone never locks, so the optional ones stay reachable until then.
 //
 // No secret value is ever written into a response: steps show "set" or "not set". The host token is
 // the one exception, and only on the explicit reveal (a POST), for the install command.
@@ -23,6 +24,8 @@ import { hostedSlackManifest } from "../channels/slack-manifest.js";
 export interface SetupStatus {
   claude: { set: false } | { set: true; kind: "api-key" | "oauth"; at: string };
   hostsAcknowledged: boolean;
+  /** The operator selected "Finish setup". */
+  finished: boolean;
   slack: { clientId: string; clientSecret: boolean; signingSecret: boolean } | null;
   oidc: { issuer: string; clientId: string; clientSecret: boolean } | null;
   workos: { clientId: string; apiKey: boolean; ownerEmail: string | null } | null;
@@ -33,6 +36,7 @@ export type SetupWrite =
   | { step: "claude"; token: string; kind: "api-key" | "oauth" }
   | { step: "claude-delete" }
   | { step: "hosts-ack" }
+  | { step: "finish" }
   | { step: "slack"; clientId: string; clientSecret?: string; signingSecret?: string }
   | { step: "oidc"; issuer: string; clientId: string; clientSecret?: string }
   | { step: "workos"; clientId: string; apiKey?: string; ownerEmail: string }
@@ -200,10 +204,15 @@ async function readForm(request: Request): Promise<URLSearchParams | null> {
 // ------------------------------------------------------------------ state
 
 /** Whether the required steps are done: the Claude credential, and a host connected or the step acknowledged. */
+async function requiredDone(deps: SetupDeps, status: SetupStatus, connected?: boolean | null): Promise<boolean> {
+  if (!status.claude.set) return false;
+  return status.hostsAcknowledged || (connected === undefined ? await deps.hostConnected() : connected) === true;
+}
+
+/** Whether setup is complete, so /setup locks: the required steps are done and the operator finished. */
 export async function setupComplete(deps: SetupDeps): Promise<boolean> {
   const status = await deps.store.status();
-  if (!status.claude.set) return false;
-  return status.hostsAcknowledged || (await deps.hostConnected()) === true;
+  return status.finished && (await requiredDone(deps, status));
 }
 
 /** What a pasted Claude credential is: a subscription's OAuth token (`claude setup-token`) or an API key. */
@@ -241,7 +250,8 @@ async function overview(deps: SetupDeps, auth: Auth, notice?: string): Promise<R
   const status = await deps.store.status();
   const connected = await deps.hostConnected();
   const slack = await deps.slackLinked().catch(() => ({ installed: false }) as { installed: boolean; teamName?: string });
-  const complete = status.claude.set && (status.hostsAcknowledged || connected === true);
+  const required = await requiredDone(deps, status, connected);
+  const complete = required && status.finished;
   const csrf = auth.via === "cookie" ? `<input type="hidden" name="csrf" value="${esc(auth.csrf)}">` : "";
   const form = (action: string, inner: string, button: string, cls = "") =>
     `<form method="post" action="${action}"${cls ? ` class="${cls}"` : ""}>${csrf}${inner}<button>${esc(button)}</button></form>`;
@@ -264,8 +274,8 @@ ${form("/setup/hosts/reveal", "", "Reveal the command with the token", "inline")
     : `<p class="err">The gateway was started without the host's URL and token (serve.mjs sets them); see <code>/data/host-token</code>.</p>`;
 
   const body = `${notice ? `<p class="done">${esc(notice)}</p>` : ""}
-<p>Organization <code>${esc(deps.org)}</code>. Required steps: ${badge(complete, "complete", "not complete")}.
-${complete && !deps.open ? "" : complete ? " <code>SP_SETUP_OPEN=1</code> keeps this page open." : " Once complete, this page answers 404 unless <code>SP_SETUP_OPEN=1</code>."}</p>
+<p>Organization <code>${esc(deps.org)}</code>. Required steps: ${badge(required, "done", "not done")}. Setup: ${badge(complete, "finished", "not finished")}.
+${complete ? " <code>SP_SETUP_OPEN=1</code> keeps this page open." : " Once you finish setup, this page answers 404 unless <code>SP_SETUP_OPEN=1</code>."}</p>
 ${auth.via === "cookie" ? form("/setup/logout", "", "Sign out", "inline") : ""}
 
 <h2>1. Claude credential (required)</h2>
@@ -320,7 +330,16 @@ ${form(
     `<label>Private key (PEM) ${setOrNot(!!status.github?.privateKey)}<textarea name="private_key" rows="3" autocomplete="off" placeholder="${status.github?.privateKey ? "leave empty to keep" : ""}"></textarea></label>` +
     secret("webhook_secret", "Webhook secret", !!status.github?.webhookSecret),
   "Save",
-)}`;
+)}
+
+<h2>Finish setup</h2>
+${
+  complete
+    ? `<p>${badge(true, "finished")}</p>`
+    : required
+      ? `<p>The required steps are done. Set up anything optional above first: once you finish, /setup answers 404 until <code>SP_SETUP_OPEN=1</code>.</p>${form("/setup/finish", "", "Finish setup")}`
+      : `<p class="muted">Available once the Claude credential is set and the host is connected or acknowledged.</p>`
+}`;
   return page(200, "OpenComputer setup", body);
 }
 
@@ -355,6 +374,9 @@ async function step(path: string, form: URLSearchParams, deps: SetupDeps): Promi
       return { write: { step: "claude-delete" }, done: "Claude credential removed." };
     case "/setup/hosts/ack":
       return { write: { step: "hosts-ack" }, done: "Host step acknowledged." };
+    case "/setup/finish":
+      if (!(await requiredDone(deps, await deps.store.status()))) return { error: "Set the Claude credential and connect or acknowledge the host first." };
+      return { write: { step: "finish" }, done: "Setup finished." };
     case "/setup/hosts/reveal": {
       if (!deps.host) return { error: "The gateway was started without the host's token." };
       return page(200, "Host install command", `<p>Run on the gateway's VM. It contains the host token: do not paste it anywhere else.</p><pre>${esc(hostInstallCommand(deps.host, deps.org))}</pre>${back}`);
@@ -454,8 +476,8 @@ export async function handleSetup(request: Request, deps: SetupDeps): Promise<Re
     await deps.store.write(outcome.write);
     if (outcome.write.step === "claude" || outcome.write.step === "claude-delete") await deps.modelKeyChanged();
   }
-  // A completed setup locks: the next GET is a 404 unless SP_SETUP_OPEN=1, so say so here.
-  if (!deps.open && (await setupComplete(deps))) {
+  // Finishing locks setup: the next GET is a 404 unless SP_SETUP_OPEN=1, so say so here.
+  if (outcome.write?.step === "finish" && !deps.open) {
     return page(200, "Setup complete", `<p class="done">${esc(outcome.done ?? "Saved.")}</p><p>The required steps are done, so /setup now answers 404. Set <code>SP_SETUP_OPEN=1</code> and restart the gateway to change anything.</p>`);
   }
   return overview(deps, auth, outcome.done);

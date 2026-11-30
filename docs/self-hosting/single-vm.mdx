@@ -111,7 +111,7 @@ The page has these sections:
 5. **OIDC** (optional). Stored only.
 6. **GitHub App** (optional). Stored only.
 
-Setup is complete once the Claude credential is set and the host is connected or acknowledged. After that, every `/setup` URL returns 404. To change something later, set `SP_SETUP_OPEN=1` in `.env` and restart the gateway. When you're done, clear it and restart again.
+Once the Claude credential is set and the host is connected or acknowledged, set up sign-in and Slack below if you want them, then select **Finish setup** at the bottom of `/setup`. Saving the required steps alone never closes setup. After you finish, every `/setup` URL returns 404. To change something later, set `SP_SETUP_OPEN=1` in `.env` and restart the gateway. When you're done, clear it and restart again.
 
 ## Dashboard
 
@@ -211,7 +211,7 @@ systemctl --user restart opencomputer-gateway
 
 | Symptom | Check |
 | --- | --- |
-| `/setup` returns 404 | Setup is complete: set `SP_SETUP_OPEN=1` and restart the gateway. Also check that `SETUP_TOKEN` is set in `.env`. |
+| `/setup` returns 404 | Setup is finished: set `SP_SETUP_OPEN=1` and restart the gateway. Also check that `SETUP_TOKEN` is set in `.env`. |
 | Sign-in loops back to the sign-in page | `PUBLIC_URL` is `https://…` but you opened `http://`, so the browser drops the `Secure` cookie. Open `PUBLIC_URL` instead. |
 | The dashboard says "Sign-in isn't set up yet." | Save the WorkOS app in the **Sign-in and people** section of `/setup`. |
 | WorkOS rejects the redirect URI | Add `<PUBLIC_URL>/auth/callback` under **Redirects** in WorkOS. |
