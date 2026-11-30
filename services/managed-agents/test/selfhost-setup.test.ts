@@ -138,6 +138,16 @@ describe("selfhost /setup", () => {
     expect(calls.writes).toEqual([{ step: "hosts-ack" }]);
   });
 
+  it("lets a cookie POST with Origin: null through on the CSRF field alone", async () => {
+    const { deps, kept } = fakeDeps();
+    const { cookie, csrf } = await login(deps);
+    expect((await handleSetup(post("/setup/claude", { token: OAUTH, csrf: "wrong" }, { cookie, origin: "null" }), deps)).status).toBe(403);
+    expect((await handleSetup(post("/setup/claude", { token: OAUTH, csrf }, { cookie, origin: "https://evil.example" }), deps)).status).toBe(403);
+    expect(kept.claude).toBeUndefined();
+    expect((await handleSetup(post("/setup/claude", { token: OAUTH, csrf }, { cookie, origin: "null" }), deps)).status).toBe(200);
+    expect(kept.claude).toBe(OAUTH);
+  });
+
   it("expires the cookie", async () => {
     const { deps } = fakeDeps();
     const { cookie } = await login(deps);
@@ -257,6 +267,7 @@ describe("selfhost /setup", () => {
     const response = await handleSetup(get("/setup", bearer), deps);
     expect(response.headers.get("cache-control")).toBe("no-store");
     expect(response.headers.get("content-security-policy")).toContain("frame-ancestors 'none'");
+    expect(response.headers.get("referrer-policy")).toBe("same-origin");
   });
 
   it("tells API keys from subscription tokens", () => {

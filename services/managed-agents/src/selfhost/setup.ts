@@ -124,7 +124,7 @@ function headers(extra: Record<string, string> = {}): Headers {
     "cache-control": "no-store",
     "x-frame-options": "DENY",
     "x-content-type-options": "nosniff",
-    "referrer-policy": "no-referrer",
+    "referrer-policy": "same-origin",
     // No script at all; forms post here, and the Slack install redirects to slack.com.
     "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'; form-action 'self' https://slack.com; frame-ancestors 'none'; base-uri 'none'",
     ...extra,
@@ -138,7 +138,7 @@ function page(status: number, title: string, body: string, extra: Record<string,
 }
 
 function redirect(location: string, extra: Record<string, string> = {}): Response {
-  return new Response(null, { status: 303, headers: { location, "cache-control": "no-store", "referrer-policy": "no-referrer", ...extra } });
+  return new Response(null, { status: 303, headers: { location, "cache-control": "no-store", "referrer-policy": "same-origin", ...extra } });
 }
 
 const notFound = () => new Response(JSON.stringify({ error: "not_found" }), { status: 404, headers: { "content-type": "application/json" } });
@@ -178,11 +178,14 @@ async function authenticate(request: Request, token: string, now: number): Promi
   return { via: "cookie", csrf: await hmac(key, `csrf.${cookie}`) };
 }
 
-/** A cookie's POST must come from this page: same origin (when the browser says) and the CSRF field. */
+/**
+ * A cookie's POST must come from this page: same origin (when the browser says) and the CSRF field.
+ * `Origin: null` (privacy settings, a no-referrer page) says nothing, so the CSRF field decides.
+ */
 async function csrfOk(request: Request, auth: Auth, form: URLSearchParams, publicUrl: string | null): Promise<boolean> {
   if (auth.via === "bearer") return true;
   const origin = request.headers.get("origin");
-  if (origin && origin !== new URL(request.url).origin && origin !== publicUrl) return false;
+  if (origin && origin !== "null" && origin !== new URL(request.url).origin && origin !== publicUrl) return false;
   return constantTimeEqual(form.get("csrf") ?? "", auth.csrf);
 }
 
