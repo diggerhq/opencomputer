@@ -109,7 +109,7 @@ export class LiveDurableObject extends DurableObject<LiveEnv> implements LiveRpc
       const attachment = socket.deserializeAttachment() as LiveAttachment | null;
       if (attachment) this.index(socket, attachment);
     }
-    // A bare ping never wakes a hibernating Live.
+    // A bare ping never wakes a hibernating Live; its pong carries no clock (a `clock` ping's does).
     ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair('{"t":"ping"}', '{"t":"pong"}'));
   }
 
@@ -239,7 +239,6 @@ export class LiveDurableObject extends DurableObject<LiveEnv> implements LiveRpc
         subject: a.p.subject,
         expiresAt: a.p.exp ? new Date(a.p.exp).toISOString() : null,
         limits: { sessions: MAX_WATCHED_SESSIONS, frameBytes: MAX_FRAME_BYTES },
-        now: Date.now(),
       });
     }
     if (!a.h) return this.close(socket, CLOSE_PROTOCOL, "The first frame is hello.");

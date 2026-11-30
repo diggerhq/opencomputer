@@ -104,6 +104,8 @@ export class Session {
   });
   /** Start of the current text block, held back while it could still be SILENT. */
   private held?: string;
+  /** When the oldest model text not yet passed to the segment was made (`performance.now()`): held text is timed from the model's delta, not its release (design 022, 8.2). */
+  private heldSince?: number;
   /** This turn replied SILENT / showed something besides thinking. */
   private silent = false;
   private spoke = false;
@@ -368,7 +370,7 @@ export class Session {
       case 'live':
         this.output();
         if (e.kind === 'thinking') return this.thinking.delta(e.id, e.delta);
-        if (e.delta) this.streamedText = true;
+        if (e.delta) (this.streamedText = true), (this.heldSince ??= performance.now());
         return this.emit(this.textFilter.push(e.delta));
       case 'message':
         return this.output();
@@ -425,7 +427,8 @@ export class Session {
     if (t.trim()) this.spoke = true;
     this.timeline.closeRun();
     this.maybeFold();
-    this.out.text(t);
+    this.out.text(t, this.heldSince);
+    this.heldSince = undefined;
   }
 
   /** Subagent lifecycle → the agents panel. Arrives during and after turns. */
@@ -483,7 +486,7 @@ export class Session {
     clearInterval(this.ticker), this.heldSteer.cancel();
     this.thinking.clear();
     this.timeline.endTurn(reason);
-    this.history = this.held = undefined;
+    this.history = this.held = this.heldSince = undefined;
     const seg = this.seg;
     this.seg = undefined;
     this.busy = false;

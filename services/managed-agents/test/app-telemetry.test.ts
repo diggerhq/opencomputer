@@ -1,6 +1,11 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { APP_TURN_HOPS, APP_TURN_NUMBERS, appTurnData } from "../src/http/api/app-telemetry.js";
+import { readFileSync } from "node:fs";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+
+import { appTurnData } from "../src/http/api/app-telemetry.js";
+import { APP_TURN_HOPS, APP_TURN_LAG_EDGES, APP_TURN_NUMBERS } from "../src/telemetry/app-turn.js";
 import { routeComputerApi, type ComputerApiStub } from "../src/http/api/dispatch.js";
 import { matchApiRoute, scopeOf } from "../src/http/api/route-table.js";
 import { CATALOG } from "../src/telemetry/catalog.js";
@@ -9,7 +14,10 @@ import { keyIdentity, memberIdentity } from "./fixtures/identity.js";
 /** Work 150 piece 1: the app's hot path (design 022, 8.2) reaches Tinybird as `app.turn`, surface `app`. */
 
 const SID = "cs_7f3a9k2m4q8r1t6v";
-const ON = { TINYBIRD_API_URL: "https://tb.test", TINYBIRD_APPEND_TOKEN: "p.append" };
+const OTHER = "cs_9z9z9z9z9z9z9z9z";
+// Org answers for the caller's own session only.
+const ORGS = { getByName: () => ({ getSession: async (_p: unknown, id: string) => (id === SID ? { ok: true, session: { id } } : { ok: false, error: "not_found" }) }) };
+const ON = { TINYBIRD_API_URL: "https://tb.test", TINYBIRD_APPEND_TOKEN: "p.append", ORGS };
 const member = memberIdentity("org_1", "user_01JABCDEFGHJKMNPQRSTVWXYZ0");
 const fact = { name: "app.turn", data: { session_id: SID, turn_id: "tn_000000000001", first_sign_ms: 216, deltas: 2, lag_n: 2, lag_le_150: 2, stalls: 0, stall_max_ms: 0, hop_live_ms: -3 } };
 
@@ -63,7 +71,27 @@ describe("POST /telemetry", () => {
     expect((await post(fact, keyIdentity("org_1", "user_01JABCDEFGHJKMNPQRSTVWXYZ0", ["sessions:write"]))).status).toBe(403);
   });
 
+  it("answers 404 to a turn of a session the caller may not see, and emits nothing", async () => {
+    const c = capture();
+    expect((await post({ ...fact, data: { ...fact.data, session_id: OTHER } }, member, c.waitUntil)).status).toBe(404);
+    await c.settle();
+    expect(c.lines.find((l) => l.event_name === "app.turn")).toBeUndefined();
+  });
+
+  it("takes a negative lag as a count of its own, never a bucket", () => {
+    expect(appTurnData({ ...fact, data: { ...fact.data, lag_neg: 3, deltas_hidden: 4 } })).toEqual({ data: { ...fact.data, lag_neg: 3, deltas_hidden: 4 } });
+  });
+
   it("keeps the catalog's keys equal to the table's", () => {
     expect(CATALOG["app.turn"].data).toEqual([...APP_TURN_NUMBERS, ...APP_TURN_HOPS]);
+  });
+
+  it("keeps the buckets equal to the edges, here and in the hot_path pipe", () => {
+    const buckets = APP_TURN_NUMBERS.filter((k) => /^lag_(le|gt)_/.test(k));
+    expect(buckets).toEqual([...APP_TURN_LAG_EDGES.map((e) => `lag_le_${e}`), `lag_gt_${APP_TURN_LAG_EDGES.at(-1)}`]);
+    const pipe = readFileSync(resolve(dirname(fileURLToPath(import.meta.url)), "../../../computer/telemetry/tinybird/endpoints/hot_path.pipe"), "utf8");
+    const edges = [...pipe.matchAll(/WITH \[([\d, ]+)\] AS edges/g)].map((m) => m[1]!.split(",").map(Number));
+    expect(edges.length).toBeGreaterThan(0);
+    for (const e of edges) expect(e).toEqual([...APP_TURN_LAG_EDGES]);
   });
 });

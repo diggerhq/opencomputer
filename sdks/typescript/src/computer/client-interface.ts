@@ -138,8 +138,8 @@ export interface Client {
   clientId: string;
   status: Signal<"connecting" | "online" | "offline">;
   /**
-   * Live's clock against this one, from the last `hello` and its `ready` (design 022, 8.2): `offset` is
-   * Live's time minus this clock's, `rtt` the round trip, ms. Null until a `ready` that says its time.
+   * Live's clock against this one, from pings on the open socket (design 022, 8.2; clock.ts): `offset`
+   * is Live's time minus this clock's, `rtt` the round trip, ms. Null until a round has a sample.
    */
   clock(): { offset: number; rtt: number } | null;
   /**

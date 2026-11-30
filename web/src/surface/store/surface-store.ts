@@ -379,12 +379,18 @@ export function createSurface(o: SurfaceOptions) {
   const meter = hotPathMeter({
     now: () => Date.now(),
     afterPaint: (fn) => (typeof requestAnimationFrame === 'function' ? requestAnimationFrame(() => fn()) : setTimeout(fn, 0)),
+    visible: () => typeof document === 'undefined' || document.visibilityState === 'visible',
     clock: () => client.clock?.() ?? null,
     report: (t) =>
       void host.api
         .fetch('/telemetry', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(appTurnFact(t)) })
         .catch(() => {}),
   })
+  if (typeof document !== 'undefined') {
+    const changed = () => meter.visibilityChanged()
+    document.addEventListener('visibilitychange', changed)
+    stops.push(() => document.removeEventListener('visibilitychange', changed))
+  }
   const { watching, begin, watch } = watchConversations({ client, store, onServer, meter })
 
   // ---- start ----

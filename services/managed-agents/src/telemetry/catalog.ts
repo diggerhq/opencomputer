@@ -18,6 +18,8 @@
 // content. Adding an event or a key here is the whole schema change: the
 // Tinybird column is the JSON `data` string.
 
+import { APP_TURN_HOPS, APP_TURN_NUMBERS } from './app-turn.js';
+
 // `edge`, `session` and `workerd`: serverless agent sessions (work 073), bluecode only.
 /** calvin api/cli-telemetry.ts CLI_COMMON: keys the host adds to every `cli.*` event. */
 const CLI_COMMON = ['client_version', 'os', 'arch'] as const;
@@ -280,14 +282,9 @@ export const CATALOG = {
   // events workspace secrets tickets work other), op (the API op), duration_ms = the request's time in blue; do_ms/log_ms:
   // awaiting the Computer DO / the SessionLog; events/empty: events.list's page;
   // oldest_age_ms/newest_age_ms: now − createdAt of its first/last event (delivery freshness).
-  // The app's hot path, one per turn a page painted (design 022, 8.2; http/api/app-telemetry.ts, whose table this
-  // copies); surface `app`. Lag counted per bucket (`lag_le_<ms>`), each hop's median for the turn.
-  'app.turn': gateway(
-    'first_sign_ms', 'first_text_ms', 'deltas', 'lag_n', 'stalls', 'stall_max_ms', 'clock_rtt_ms',
-    'lag_le_25', 'lag_le_50', 'lag_le_100', 'lag_le_150', 'lag_le_200', 'lag_le_300', 'lag_le_500', 'lag_le_750',
-    'lag_le_1000', 'lag_le_1500', 'lag_le_2000', 'lag_le_3000', 'lag_le_5000', 'lag_le_10000', 'lag_gt_10000',
-    'hop_runner_ms', 'hop_host_ms', 'hop_computer_ms', 'hop_live_ms', 'hop_paint_ms',
-  ),
+  // The app's hot path, one per turn a page painted (design 022, 8.2; http/api/app-telemetry.ts; the keys are
+  // telemetry/app-turn.ts's); surface `app`. Lag counted per bucket (`lag_le_<ms>`), each hop's median for the turn.
+  'app.turn': gateway(...APP_TURN_NUMBERS, ...APP_TURN_HOPS),
   'httpapi.request': gateway(
     'route', 'op', 'method', 'status', 'do_ms', 'log_ms', 'events', 'empty', 'oldest_age_ms', 'newest_age_ms', 'replayed',
   ),

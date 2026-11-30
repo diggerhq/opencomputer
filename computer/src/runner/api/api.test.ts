@@ -107,6 +107,20 @@ describe('SessionApi', () => {
     sub.close();
   });
 
+  it('stamps each live delta with when the session took it in, once, for the app and Slack alike (design 022, 8.2)', async () => {
+    const w = await world();
+    const got: { type: string; at?: number }[] = [];
+    const sub = w.log.subscribe({ deltas: true, onEvent: () => {}, onDelta: (d) => void got.push(d), onDetached: () => {} });
+    if ('error' in sub) throw new Error(sub.error.message);
+    await w.call('turns.send', { input: 'first' });
+    const before = Date.now();
+    await w.t.feed(w.T.first(), ...w.T.text('0', 'one'), w.T.done());
+    const texts = got.filter((d) => d.type === 'message.delta');
+    expect(texts.length).toBeGreaterThan(0);
+    for (const d of texts) expect(d.at).toBeGreaterThanOrEqual(before), expect(d.at).toBeLessThanOrEqual(Date.now());
+    sub.close();
+  });
+
   it('a message from outside Slack is quoted into the thread under its sender, before the turn; one from Slack is not', async () => {
     const w = await world();
     const posts = () =>

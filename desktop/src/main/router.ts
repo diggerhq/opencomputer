@@ -9,6 +9,8 @@ export class Router<W> {
   /** Windows that sent `hello` on the socket that is open now. */
   private greeted = new Set<W>()
   private ready: Frame | null = null
+  /** Windows with a ping out, in the order sent: Live answers pings in order, and each pong goes only to its window (a clock's sample, design 022 8.2). */
+  private pings: (W | null)[] = []
 
   setSubs(w: W, streams: string[]): void {
     this.subs.set(w, new Set(streams))
@@ -18,6 +20,7 @@ export class Router<W> {
     const streams = [...(this.subs.get(w) ?? [])]
     this.subs.delete(w)
     this.greeted.delete(w)
+    this.pings = this.pings.map((p) => (p === w ? null : p))
     return streams.filter((s) => !this.watched(s))
   }
 
@@ -25,6 +28,7 @@ export class Router<W> {
   closed(): void {
     this.greeted.clear()
     this.ready = null
+    this.pings = []
   }
 
   private watched(stream: string, except?: W): boolean {
@@ -44,6 +48,10 @@ export class Router<W> {
       if (first) return { forward: true }
       return this.ready ? { forward: false, reply: this.ready } : { forward: false }
     }
+    if (frame.t === 'ping') {
+      this.pings.push(w)
+      return { forward: true }
+    }
     if (frame.t === 'sub' && typeof frame.stream === 'string') {
       const set = this.subs.get(w) ?? new Set<string>()
       set.add(frame.stream)
@@ -61,6 +69,10 @@ export class Router<W> {
   /** The windows a frame from the socket goes to. */
   incoming(frame: Frame): W[] {
     if (frame.t === 'ready') this.ready = frame
+    if (frame.t === 'pong') {
+      const w = this.pings.shift()
+      return w === undefined || w === null ? [] : [w]
+    }
     const stream = streamOf(frame)
     if (stream === null) return [...new Set([...this.greeted, ...this.subs.keys()])]
     const to: W[] = []

@@ -10,13 +10,15 @@
 // then (segment.ts), so `queued_ms` plus the call's own duration is how stale
 // the content was when the person could see it (work 082, `client.lag`).
 // `textQueuedSince` is the same for the model's text alone: Slack's text lag
-// beside the app's (design 022, 8.2; web/src/surface/store/hot-path.ts). It is
-// taken as the text reaches the segment, in the same synchronous step as the
-// delta's `at` (session.ts), so both surfaces are timed from one moment.
+// beside the app's (design 022, 8.2; web/src/surface/store/hot-path.ts). It
+// starts when the model's delta reached the session, before the session's
+// hold-back and text filter (session.ts carries that moment into the segment),
+// as the app's lag starts at the delta's `at`.
 //
 // Invariants: the wrapper never changes arguments, results or errors, and an
-// observer that throws is ignored. Only the method name, duration, outcome
-// and rate-limit facts leave; never arguments or responses.
+// observer that throws is ignored. Only the method name, duration, outcome,
+// rate-limit facts, the placeholder mark and the queued times leave; never
+// arguments or responses.
 
 /** Calls that change what a person sees in the thread. */
 export const VISIBLE_METHODS = new Set([

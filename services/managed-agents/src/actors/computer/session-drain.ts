@@ -691,7 +691,7 @@ export class ComputerSessionsApi {
           const live = this.deps.live();
           // Each stamped delta notes when it got here (design 022, 8.2).
           const c = Date.now();
-          const deltas = frame.deltas.map((d) => (typeof d.at === "number" ? { ...d, hops: { ...d.hops, c } } : d));
+          const deltas = frame.deltas.map((d) => (d && typeof d.at === "number" ? { ...d, hops: { ...d.hops, c } } : d));
           const push = { epoch: frame.epoch, deltas } as unknown as DeltaPush;
           this.deps.waitUntil(live.publish(`deltas:${frame.sessionId}`, push).then(() => undefined, () => undefined));
         }

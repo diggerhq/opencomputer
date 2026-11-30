@@ -12,7 +12,8 @@ export type ClientFrame =
   | { t: "unsub"; stream: StreamName }
   | { t: "block"; session: string; blockId: string }
   | { t: "auth"; token: string }
-  | { t: "ping" };
+  /** `clock`: answered by Live with its time; a bare ping is answered at the edge without it. */
+  | { t: "ping"; clock?: true };
 
 /** `computer/src/protocol-api.ts`'s `JournalDelta` plus `offset` (section 38.4). */
 export interface Delta {
@@ -33,7 +34,7 @@ export interface Delta {
 }
 
 export type ServerFrame =
-  | { t: "ready"; connectionId: string; protocol: 1; org: string; subject: string; expiresAt: string; limits: Record<string, number>; now?: number }
+  | { t: "ready"; connectionId: string; protocol: 1; org: string; subject: string; expiresAt: string; limits: Record<string, number> }
   | { t: "subd"; stream: StreamName; head: string | null }
   | ({ t: "feed" } & Pick<FeedFrame, "from" | "to" | "rows" | "gone" | "version">)
   | { t: "events"; session: string; from: string; to: string; events: ApiEvent[] }
@@ -42,4 +43,5 @@ export type ServerFrame =
   | { t: "reset"; stream: StreamName; cursor: string | null; seq?: number }
   | { t: "detached"; stream: StreamName; reason: "forbidden" | "gone" | (string & {}) }
   | { t: "error"; code: string; message: string }
-  | { t: "pong" };
+  /** `now`: Live's clock, epoch ms (clock.ts). */
+  | { t: "pong"; now?: number };

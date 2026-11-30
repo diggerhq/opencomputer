@@ -258,15 +258,17 @@ describe('TurnEvents', () => {
     expect(fact.data).toEqual({ trigger: 'shadow', outcome: 'discarded', before_tokens: 130_000, paused_turn: false });
   });
 
-  it('carries how long a write waited in the queue, when the segment stamped it', async () => {
+  it('carries how long a write and its model text waited in the queue, when the segment stamped it', async () => {
     const { te, out } = setup();
     te.delivered(trace(1));
     te.pushed(false);
-    te.surfaceCall({ method: 'chat.appendStream', ms: 40, ok: true, queuedMs: 120 });
+    te.surfaceCall({ method: 'chat.appendStream', ms: 40, ok: true, queuedMs: 120, textQueuedMs: 90 });
     te.surfaceCall({ method: 'chat.appendStream', ms: 40, ok: true });
     const [stamped, unstamped] = named(await out(), 'surface.call');
-    expect(stamped.data).toEqual({ method: 'chat.appendStream', status: 'ok', rate_limited: false, queued_ms: 120 });
+    // hot_path.pipe reads Slack's text lag as text_queued_ms + duration_ms.
+    expect(stamped).toMatchObject({ duration_ms: 40, data: { method: 'chat.appendStream', status: 'ok', rate_limited: false, queued_ms: 120, text_queued_ms: 90 } });
     expect(unstamped.data).not.toHaveProperty('queued_ms');
+    expect(unstamped.data).not.toHaveProperty('text_queued_ms');
   });
 
   it('reports loop lag only while a turn is open or closing', async () => {

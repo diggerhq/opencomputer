@@ -111,7 +111,8 @@ export class Segment {
     return this.items.length === 0;
   }
 
-  text(delta: string) {
+  /** `made`: when the model made the oldest of this text (`performance.now()`), before any hold-back upstream (design 022, 8.2). */
+  text(delta: string, made?: number) {
     if (!delta || this.closed) return;
     const last = this.items.at(-1);
     if (last?.kind === 'text') last.text += delta;
@@ -120,8 +121,9 @@ export class Segment {
     if (lp?.type === 'markdown_text') lp.text += delta;
     else this.pending.push({ type: 'markdown_text', text: delta });
     this.size += delta.length;
-    this.since ??= performance.now();
-    this.textSince ??= performance.now();
+    const now = performance.now();
+    this.since ??= now;
+    this.textSince = Math.min(made ?? now, this.textSince ?? now);
     this.schedule();
   }
 

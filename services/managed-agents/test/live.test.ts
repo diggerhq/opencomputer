@@ -118,7 +118,13 @@ describe("Live: the socket", () => {
     expect(ready).toMatchObject({ protocol: 1, org: "org_hello", subject: "user_1", expiresAt: null, limits: { sessions: 32, frameBytes: 64_000 } });
     expect(ready.connectionId).toMatch(/^cn_/);
     client.socket.send('{"t":"ping"}');
-    await client.next("pong");
+    expect(await client.next("pong")).toEqual({ t: "pong" });
+    // A clock ping reaches Live and comes back with its time (design 022, 8.2).
+    const before = Date.now();
+    client.send({ t: "ping", clock: true });
+    const pong = await client.next("pong");
+    expect(pong.now).toBeGreaterThanOrEqual(before);
+    expect(pong.now).toBeLessThanOrEqual(Date.now());
 
     const old = new Client((await upgrade("org_hello", member("org_hello"))).webSocket!);
     old.send({ t: "hello", protocol: 2 });
@@ -252,6 +258,12 @@ describe("Live: a session", () => {
     });
     expect(await client.next("delta")).toEqual({ t: "delta", session: "cs_one", type: "text", turnId: "tn_1", data: { blockId: "b1", text: "Hel" }, offset: 0 });
     expect(await client.next("delta")).toMatchObject({ whole: true });
+    // A stamped delta keeps its stamps and notes when Live sent it on (design 022, 8.2).
+    const sentOn = Date.now();
+    await live.publish("deltas:cs_one", { epoch: 1, deltas: [{ type: "text", turnId: "tn_1", data: { blockId: "b1", text: "!" }, offset: 5, at: 1000, hops: { h: 1010, c: 1020 } }] });
+    const stamped = await client.next("delta");
+    expect(stamped).toMatchObject({ at: 1000, hops: { h: 1010, c: 1020 } });
+    expect(stamped.hops?.l).toBeGreaterThanOrEqual(sentOn);
     client.send({ t: "block", session: "cs_one", blockId: "b1" });
     // The organization's first machine is named by the organization.
     await expect.poll(() => bindings.COMPUTERS.getByName(org).calls()).toEqual([

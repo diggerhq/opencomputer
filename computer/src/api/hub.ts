@@ -240,7 +240,7 @@ export class Hub {
     if (!k || this.completed.has(k)) return;
     const b = this.blocks.get(k);
     // The catch-up is the text so far, not new text: it carries no `at` (work 150, piece 1).
-    const { at: _at, ...kept } = d;
+    const kept = d.at === undefined ? d : (({ at: _at, ...rest }: JournalDelta) => rest)(d);
     this.blocks.set(k, { delta: b ? merge(b.delta, kept) : kept });
     for (const s of this.subs) s.delta(k, d);
   }

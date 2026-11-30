@@ -7,16 +7,7 @@ import type { Principal } from "../../auth/principal.js";
 import type { DataOf } from "../../telemetry/catalog.js";
 import { gatewayTelemetry, type TelemetryEnv } from "../../telemetry/gateway.js";
 import { isSessionId } from "../../ids/session-ids.js";
-
-/** The keys of `app.turn` that are counts or times (ms): non-negative, at most a day. */
-export const APP_TURN_NUMBERS = [
-  "first_sign_ms", "first_text_ms", "deltas", "lag_n", "stalls", "stall_max_ms", "clock_rtt_ms",
-  "lag_le_25", "lag_le_50", "lag_le_100", "lag_le_150", "lag_le_200", "lag_le_300", "lag_le_500", "lag_le_750",
-  "lag_le_1000", "lag_le_1500", "lag_le_2000", "lag_le_3000", "lag_le_5000", "lag_le_10000", "lag_gt_10000",
-] as const;
-/** Each hop's median delay for the turn, ms: across machines, so a skewed clock may make one negative. */
-export const APP_TURN_HOPS = ["hop_runner_ms", "hop_host_ms", "hop_computer_ms", "hop_live_ms", "hop_paint_ms"] as const;
-export const APP_TURN_KEYS = ["session_id", "turn_id", ...APP_TURN_NUMBERS, ...APP_TURN_HOPS] as const;
+import { APP_TURN_HOPS, APP_TURN_NUMBERS } from "../../telemetry/app-turn.js";
 
 const DAY_MS = 86_400_000;
 const TURN_ID = /^tn_[0-9A-Za-z]{4,60}$/;

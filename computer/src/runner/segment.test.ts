@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { WebClient } from '@slack/web-api';
 import { atBreak, Segment, summarize, type Item, type Task } from './segment.js';
-import { placeholderWrites, queuedSince } from './surface-meter.js';
+import { placeholderWrites, queuedSince, textQueuedSince } from './surface-meter.js';
 
 const text = (t: string): Item => ({ kind: 'text', text: t });
 const card = (title: string, status: Task['status'] = 'complete'): Item => ({ kind: 'task', task: { id: title, title, status } });
@@ -187,6 +187,31 @@ describe('Segment', () => {
     expect(calls.map((c) => c.method)).toEqual(['startStream', 'stopStream', 'appendStream', 'stopStream']);
     expect(queuedSince.get(calls[2].args)).toBe(queuedSince.get(calls[1].args));
     expect(queuedSince.has(calls[3].args)).toBe(false);
+  });
+
+  it('stamps model text with when it was made, apart from cards, and puts the stamp back on a refused write (design 022, 8.2)', async () => {
+    const r = recorder(['stopStream']);
+    const seg = new Segment(r.client, target);
+    const made = performance.now() - 300;
+    seg.text('one', made);
+    seg.text(' more'); // made later: the oldest text sets the stamp
+    await new Promise((res) => setTimeout(res, 20));
+    expect(textQueuedSince.get(r.calls[0].args)).toBe(made);
+    const before = performance.now();
+    seg.text(' two');
+    seg.task({ id: 't', title: 'Bash(ls)', status: 'in_progress' });
+    await seg.close();
+    expect(r.calls.map((c) => c.method)).toEqual(['startStream', 'stopStream', 'appendStream', 'stopStream']);
+    const two = textQueuedSince.get(r.calls[1].args)!;
+    expect(two).toBeGreaterThanOrEqual(before);
+    expect(textQueuedSince.get(r.calls[2].args)).toBe(two);
+    expect(textQueuedSince.has(r.calls[3].args)).toBe(false);
+    // A write of only a card carries no text stamp.
+    const c = recorder();
+    const cards = new Segment(c.client, target);
+    cards.task({ id: 't', title: 'Bash(ls)', status: 'in_progress' });
+    await cards.close();
+    expect(c.calls.some((x) => textQueuedSince.has(x.args))).toBe(false);
   });
 
   it('a message never streamed posts the footer instead, and reports no status set', async () => {

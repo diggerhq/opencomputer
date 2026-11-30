@@ -1,17 +1,30 @@
 import { describe, expect, it } from 'vitest'
 import type { ApiEvent, Delta } from '@opencomputer/sdk/computer'
-import { appTurnFact, hotPathMeter, lagBucket, type AppTurn } from './hot-path'
+import { createStore } from 'zustand/vanilla'
+import {
+  appTurnFact,
+  HOP_SAMPLES,
+  hotPathMeter,
+  LAG_EDGES,
+  lagBucket,
+  type AppTurn,
+} from './hot-path'
+import { watchConversations } from './conversations'
+import type { Client } from '@opencomputer/sdk/computer'
+import type { State } from './surface-state'
+import { APP_TURN_KEYS } from '../../../../services/managed-agents/src/telemetry/app-turn'
 
 // This page's clock runs 1000 ms behind Live's (offset +1000); the runner's agrees with Live's.
 function setup(
   clock: { offset: number; rtt: number } | null = { offset: 1000, rtt: 40 },
 ) {
-  const s = { now: 0 }
+  const s = { now: 0, visible: true }
   const paints: (() => void)[] = []
   const reports: AppTurn[] = []
   const m = hotPathMeter({
     now: () => s.now,
     afterPaint: (fn) => paints.push(fn),
+    visible: () => s.visible,
     clock: () => clock,
     report: (t) => reports.push(t),
   })
@@ -19,7 +32,11 @@ function setup(
     (s.now = at),
     paints.splice(0).forEach((fn) => fn())
   )
-  return { m, s, paint, reports }
+  const hide = (hidden: boolean) => (
+    (s.visible = !hidden),
+    m.visibilityChanged()
+  )
+  return { m, s, paint, reports, hide, paints }
 }
 
 const delta = (o: Partial<Delta> & { text: string }): Delta => ({
@@ -75,7 +92,9 @@ describe('hotPathMeter', () => {
         firstSignMs: 216,
         firstTextMs: 150,
         deltas: 2,
+        deltasHidden: 0,
         lagN: 2,
+        lagNeg: 0,
         lag: { le_150: 2 },
         stalls: 0,
         stallMaxMs: 0,
@@ -87,15 +106,21 @@ describe('hotPathMeter', () => {
 
   it('counts a stall: text waited over a second after the last paint while it was there to show', () => {
     const t = setup({ offset: 0, rtt: 10 })
-    t.m.delta('cs_1', delta({ text: 'a', at: 0 }))
+    t.m.delta('cs_1', delta({ text: 'a', at: 0, hops: { h: 0 } }))
     t.m.applied()
     t.paint(100)
     // The model went quiet (a tool ran): new text 3 s later, shown at once, is no stall.
-    t.m.delta('cs_1', delta({ text: 'b', offset: 1, at: 3000 }))
+    t.m.delta(
+      'cs_1',
+      delta({ text: 'b', offset: 1, at: 3000, hops: { h: 3000 } }),
+    )
     t.m.applied()
     t.paint(3100)
     // Text made at 3200 not painted until 4500: 1.3 s waiting.
-    t.m.delta('cs_1', delta({ text: 'c', offset: 2, at: 3200 }))
+    t.m.delta(
+      'cs_1',
+      delta({ text: 'c', offset: 2, at: 3200, hops: { h: 3200 } }),
+    )
     t.m.applied()
     t.paint(4500)
     t.m.events([event('turn.failed')])
@@ -120,7 +145,103 @@ describe('hotPathMeter', () => {
       deltas: 1,
       lagN: 0,
       lag: {},
-      hops: { paint: 50, runner: undefined },
+      hops: { paint: 50 },
+    })
+    // No clock, no stalls: the fact leaves them out rather than say none.
+    expect(appTurnFact(t.reports[0]).data).not.toHaveProperty('stalls')
+  })
+
+  it('counts a negative lag as such, never as a fast one, and gives no first text from it', () => {
+    const t = setup({ offset: -5000, rtt: 10 })
+    t.m.sent('cs_1', 'tn_1')
+    t.m.delta('cs_1', delta({ text: 'a', at: 100, hops: { h: 110 } }))
+    t.m.applied()
+    t.paint(200)
+    t.m.events([event('turn.completed')])
+    t.paint(210)
+    expect(t.reports[0]).toMatchObject({ lagN: 1, lagNeg: 1, lag: {} })
+    expect(t.reports[0].firstTextMs).toBeUndefined()
+    expect(appTurnFact(t.reports[0]).data).toMatchObject({
+      lag_n: 1,
+      lag_neg: 1,
+    })
+  })
+
+  it('counts and does not time a delta without the host’s stamp: an older host repeats a block’s first `at`', () => {
+    const t = setup({ offset: 0, rtt: 10 })
+    t.m.delta('cs_1', delta({ text: 'a', at: 0 }))
+    t.m.delta('cs_1', delta({ text: 'b', offset: 1, at: 0 }))
+    t.m.applied()
+    t.paint(5000)
+    t.m.events([event('turn.completed')])
+    t.paint(5010)
+    expect(t.reports[0]).toMatchObject({ deltas: 2, lagN: 0, stalls: 0 })
+  })
+
+  it('measures only a visible page: deltas that arrive hidden, or wait for a paint across a hidden spell, are counted, not timed', () => {
+    const t = setup({ offset: 0, rtt: 10 })
+    t.m.sent('cs_1', 'tn_1')
+    // Waiting for a paint when the page is hidden; the frame fires when it is shown again, minutes later.
+    t.m.delta('cs_1', delta({ text: 'a', at: 0, hops: { h: 0 } }))
+    t.m.applied()
+    t.hide(true)
+    // Arrives while hidden: no frame is asked for, so nothing piles up.
+    t.m.delta(
+      'cs_1',
+      delta({ text: 'b', offset: 1, at: 100, hops: { h: 100 } }),
+    )
+    t.m.applied()
+    expect(t.paints).toHaveLength(1)
+    t.hide(false)
+    t.paint(300_000)
+    t.m.delta(
+      'cs_1',
+      delta({ text: 'c', offset: 2, at: 300_100, hops: { h: 300_100 } }),
+    )
+    t.m.applied()
+    t.paint(300_150)
+    t.m.events([event('turn.completed')])
+    t.paint(300_160)
+    expect(t.reports[0]).toMatchObject({
+      deltas: 1,
+      deltasHidden: 2,
+      lagN: 1,
+      lag: { le_50: 1 },
+      stalls: 0,
+    })
+    expect(t.reports[0].firstTextMs).toBeUndefined()
+  })
+
+  it('reports a turn that ends while the page is hidden without waiting for a frame', () => {
+    const t = setup()
+    t.hide(true)
+    t.m.delta('cs_1', delta({ text: 'a', at: 0, hops: { h: 0 } }))
+    t.m.applied()
+    t.m.events([event('turn.completed')])
+    expect(t.reports).toHaveLength(1)
+    expect(t.reports[0]).toMatchObject({ deltas: 0, deltasHidden: 1, lagN: 0 })
+  })
+
+  it('keeps each hop to the turn’s latest deltas', () => {
+    const t = setup({ offset: 0, rtt: 10 })
+    for (let i = 0; i < HOP_SAMPLES + 100; i++) {
+      t.m.delta(
+        'cs_1',
+        delta({
+          text: 'x',
+          offset: i,
+          at: i * 10,
+          hops: { h: i * 10 + (i < 100 ? 1000 : 5) },
+        }),
+      )
+      t.m.applied()
+      t.paint(i * 10 + 20)
+    }
+    t.m.events([event('turn.completed')])
+    t.paint(1e6)
+    expect(t.reports[0]).toMatchObject({
+      lagN: HOP_SAMPLES + 100,
+      hops: { runner: 5 },
     })
   })
 
@@ -142,7 +263,9 @@ describe('hotPathMeter', () => {
       turn: 'tn_1',
       firstSignMs: 216,
       deltas: 2,
+      deltasHidden: 0,
       lagN: 2,
+      lagNeg: 0,
       lag: { le_150: 2 },
       stalls: 0,
       stallMaxMs: 0,
@@ -163,5 +286,57 @@ describe('hotPathMeter', () => {
         hop_paint_ms: 60,
       },
     })
+  })
+
+  it('sends only keys the service’s table takes, and the buckets it counts', () => {
+    const fact = appTurnFact({
+      session: 'cs_1',
+      turn: 'tn_1',
+      firstSignMs: 1,
+      firstTextMs: 1,
+      deltas: 1,
+      deltasHidden: 1,
+      lagN: 1,
+      lagNeg: 1,
+      lag: Object.fromEntries(
+        [...LAG_EDGES, 1e9].map((ms) => [lagBucket(ms), 1]),
+      ),
+      stalls: 1,
+      stallMaxMs: 1,
+      hops: { runner: 1, host: 1, computer: 1, live: 1, paint: 1 },
+      clockRttMs: 1,
+    })
+    expect(Object.keys(fact.data).sort()).toEqual([...APP_TURN_KEYS].sort())
+  })
+})
+
+describe('watchConversations and the meter', () => {
+  it('meters only a delta whose text the store keeps', () => {
+    const subs: ((d: Delta) => void)[] = []
+    const stream = <T>(add?: (cb: (x: T) => void) => void) => ({
+      subscribe: (cb: (x: T) => void) => (add?.(cb), () => {}),
+    })
+    const client = {
+      events: () => stream(),
+      deltas: () => stream<Delta>((cb) => subs.push(cb)),
+    } as unknown as Client
+    const store = createStore<State>(() => ({ convos: {} }) as unknown as State)
+    const seen: Delta[] = []
+    const meter = {
+      delta: (_s: string, d: Delta) => seen.push(d),
+      applied: () => {},
+      events: () => {},
+    }
+    const { watch } = watchConversations({
+      client,
+      store,
+      onServer: () => true,
+      meter: meter as never,
+    })
+    watch('cs_1')
+    // Starts mid-block with nothing held: dropped, the block comes whole later.
+    subs[0](delta({ text: 'lo', offset: 3 }))
+    subs[0](delta({ text: 'Hel', offset: 0 }))
+    expect(seen.map((d) => d.data.text)).toEqual(['Hel'])
   })
 })

@@ -1,5 +1,5 @@
 DESCRIPTION >
-    Work 150 piece 1, design 022 8.2: the hot path's five measures for the app (`surface = app`) and for Slack (`surface = slack`) over `[since, until)`, side by side, one row per surface and metric with n, p50, p95, max and mean. The bar is the app beating Slack on text lag and matching it on the rest. Metrics: `first_sign_ms` (send → the turn shown accepted: the app's paint of `message.received`, Slack's 👀, `ack.done`), `first_text_ms` (the model's first text delta → shown: the app's paint, Slack's first text write done), `text_lag_ms` (each text delta → shown; Slack's exact, the app's read from buckets), `text_lag_bucketed_ms` (both surfaces read from the same LAG_EDGES buckets, the fair comparison; p50/p95 are bucket upper edges, 10001 above the last), `item_shown_ms` (`send_file` → the file shown: Slack's upload confirmed; the app draws no files before piece 4), `stalls_per_turn` (painted text that waited over 1 s while there was text to show; n is turns with text, mean the stalls per turn), `stall_ms` (each stall's wait, Slack's from its writes, the app's the worst per turn), `write_lag_ms` (Slack only: every `chat.appendStream` queued → done, text and task cards together, the baseline from before `text_queued_ms`) and the app's hops `hop_runner_ms`, `hop_host_ms`, `hop_computer_ms`, `hop_live_ms`, `hop_paint_ms` and `clock_rtt_ms` (per turn medians). The app's facts come from the browser (`app.turn`, web/src/surface/store/hot-path.ts), Slack's from the runner (`surface.call` with `text_queued_ms`, `file.posted`) and the gateway (`ack.done`). Synthetic traffic is excluded unless `include_synthetic`.
+    Work 150 piece 1, design 022 8.2: the hot path's five measures for the app (`surface = app`) and for Slack (`surface = slack`) over `[since, until)`, side by side, one row per surface and metric with n, p50, p95, max and mean. The bar is the app beating Slack on text lag and matching it on the rest. Metrics: `first_sign_ms` (send → the turn shown accepted: the app's paint of `message.received`, Slack's 👀, `ack.done`), `first_text_ms` (the model's first text delta → shown: the app's paint, Slack's first text write done), `text_lag_ms` (each text delta → shown; Slack's exact, the app's read from buckets), `text_lag_bucketed_ms` (both surfaces read from the same LAG_EDGES buckets, the fair comparison; p50/p95 are bucket upper edges, 10001 above the last), `item_shown_ms` (`send_file` → the file shown: Slack's upload confirmed; the app draws no files before piece 4), `stalls_per_turn` (painted text that waited over 1 s while there was text to show; n is turns with timed text, the app's only those with a clock, mean the stalls per turn), `stall_ms` (each stall's wait, Slack's from its writes, the app's the worst per turn), `write_lag_ms` (Slack only: every `chat.appendStream` queued → done, text and task cards together, the baseline from before `text_queued_ms`) the app's hops `hop_runner_ms`, `hop_host_ms`, `hop_computer_ms`, `hop_live_ms`, `hop_paint_ms` and `clock_rtt_ms` (per turn medians), and how far to trust the app's clocks: `hop_host_negative` (mean is the share of turns whose host hop came out negative, the runner's clock ahead of Cloudflare's), `lag_neg` (per turn with timed text, deltas whose lag came out negative, left out of the buckets) and `deltas_hidden` (per turn, deltas that arrived on a hidden page, counted and not timed). The app's facts are one per turn (`hp_app`, the first if a turn is reported twice); the endpoint takes any session's the caller may see, so a member could still send made-up numbers for their own turns. The app's facts come from the browser (`app.turn`, web/src/surface/store/hot-path.ts), Slack's from the runner (`surface.call` with `text_queued_ms`, `file.posted`) and the gateway (`ack.done`). Synthetic traffic is excluded unless `include_synthetic`.
 
 TOKEN "calvin_read" READ
 
@@ -15,6 +15,12 @@ SQL >
         {% if defined(org_id) %} AND org_id = {{ String(org_id) }} {% end %}
         {% if not defined(include_synthetic) %} AND synthetic = false {% end %}
     LIMIT 1 BY event_id
+
+NODE hp_app
+DESCRIPTION >
+    One `app.turn` per turn, the first: a page sends each turn once, so a second is a retry or another tab, and never counts twice.
+SQL >
+    SELECT data FROM hp_events WHERE event_name = 'app.turn' ORDER BY occurred_at LIMIT 1 BY turn_id
 
 NODE hp_slack_text
 SQL >
@@ -35,15 +41,18 @@ SQL >
 NODE hp_units
 SQL >
     SELECT 'app' AS surface, m.1 AS metric, m.2 AS value
-    FROM (SELECT data FROM hp_events WHERE event_name = 'app.turn')
+    FROM hp_app
     ARRAY JOIN
         [
             ('first_sign_ms', JSONExtract(data, 'first_sign_ms', 'Nullable(Int64)')),
             ('first_text_ms', JSONExtract(data, 'first_text_ms', 'Nullable(Int64)')),
-            ('stalls_per_turn', if(JSONExtractInt(data, 'deltas') > 0, JSONExtract(data, 'stalls', 'Nullable(Int64)'), NULL)),
+            ('stalls_per_turn', if(JSONExtractInt(data, 'lag_n') > 0, JSONExtract(data, 'stalls', 'Nullable(Int64)'), NULL)),
+            ('lag_neg', if(JSONExtractInt(data, 'lag_n') > 0, toNullable(JSONExtractInt(data, 'lag_neg')), NULL)),
+            ('deltas_hidden', if(JSONExtractInt(data, 'deltas') + JSONExtractInt(data, 'deltas_hidden') > 0, toNullable(JSONExtractInt(data, 'deltas_hidden')), NULL)),
             ('stall_ms', if(JSONExtractInt(data, 'stalls') > 0, JSONExtract(data, 'stall_max_ms', 'Nullable(Int64)'), NULL)),
             ('hop_runner_ms', JSONExtract(data, 'hop_runner_ms', 'Nullable(Int64)')),
             ('hop_host_ms', JSONExtract(data, 'hop_host_ms', 'Nullable(Int64)')),
+            ('hop_host_negative', if(JSONHas(data, 'hop_host_ms'), toNullable(toInt64(JSONExtractInt(data, 'hop_host_ms') < 0)), NULL)),
             ('hop_computer_ms', JSONExtract(data, 'hop_computer_ms', 'Nullable(Int64)')),
             ('hop_live_ms', JSONExtract(data, 'hop_live_ms', 'Nullable(Int64)')),
             ('hop_paint_ms', JSONExtract(data, 'hop_paint_ms', 'Nullable(Int64)')),
@@ -71,7 +80,7 @@ NODE hp_buckets
 SQL >
     WITH [25, 50, 100, 150, 200, 300, 500, 750, 1000, 1500, 2000, 3000, 5000, 10000] AS edges
     SELECT 'app' AS surface, if(e = 10001, 'lag_gt_10000', concat('lag_le_', toString(e))) AS key, toUInt32(e) AS edge, toInt64(sum(JSONExtractInt(data, key))) AS n
-    FROM (SELECT data FROM hp_events WHERE event_name = 'app.turn')
+    FROM hp_app
     ARRAY JOIN arrayPushBack(edges, 10001) AS e
     GROUP BY surface, key, edge
     UNION ALL

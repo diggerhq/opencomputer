@@ -151,6 +151,8 @@ async function routeApi(
   if (route.op === "telemetry") {
     const fact = appTurnData(body);
     if ("error" in fact) return out.error(400, "invalid_request", fact.error);
+    // Only a session the caller may see: Org judges, as for every per-session route.
+    if (!(await timedDo(out.facts, orgOf(env, p.org).getSession(p, String(fact.data.session_id)))).ok) return out.error(404, "session_not_found", "No such session.");
     const sent = emitAppTurn(env, p, fact.data);
     if (waitUntil) waitUntil(sent);
     return out.send(202, { accepted: true });

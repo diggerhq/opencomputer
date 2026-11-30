@@ -56,12 +56,16 @@ export function watchConversations({
     const blockId = d.data.blockId ?? d.turnId
     const held = buffered.has(sid) ? buffered.get(sid)! : (get().convos[sid]?.open ?? null)
     let text: string
-    if (d.whole || !held || held.blockId !== blockId) text = d.offset === 0 || d.whole ? d.data.text : ''
-    else if (d.offset === held.text.length) text = held.text + d.data.text
+    // A delta that starts mid-block with nothing held is dropped (the block's text comes whole): nothing of it shows.
+    let shown = true
+    if (d.whole || !held || held.blockId !== blockId) {
+      shown = d.offset === 0 || !!d.whole
+      text = shown ? d.data.text : ''
+    } else if (d.offset === held.text.length) text = held.text + d.data.text
     else if (d.offset < held.text.length) text = held.text.slice(0, d.offset) + d.data.text
     else return
     buffered.set(sid, { blockId, type: d.type, turnId: d.turnId, text })
-    meter?.delta(sid, d)
+    if (shown) meter?.delta(sid, d)
     flush ??= setTimeout(() => {
       flush = null
       for (const [id, open] of buffered) {

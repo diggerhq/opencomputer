@@ -185,7 +185,10 @@ ev("host.sample", 1410, dict(busy_runners=2, load1=0.5))
 hp = dict(org_id="o150")
 ev("app.turn", 79200, dict(first_sign_ms=200, first_text_ms=400, deltas=3, lag_n=3, lag_le_100=2, lag_le_300=1, stalls=0, stall_max_ms=0, hop_runner_ms=20, hop_paint_ms=16, clock_rtt_ms=40),
    service="gateway", surface="app", turn_id="tn_a1", **hp)
-ev("app.turn", 79201, dict(first_sign_ms=300, deltas=2, lag_n=2, lag_le_150=1, lag_le_1500=1, stalls=1, stall_max_ms=1200, hop_runner_ms=30), service="gateway", surface="app", turn_id="tn_a2", **hp)
+ev("app.turn", 79201, dict(first_sign_ms=300, deltas=2, lag_n=2, lag_le_150=1, lag_le_1500=1, stalls=1, stall_max_ms=1200, hop_runner_ms=30, hop_host_ms=-5, lag_neg=1, deltas_hidden=4), service="gateway", surface="app", turn_id="tn_a2", **hp)
+# The same turn reported again (a retry, another tab): never counted twice. And a turn painted without a clock: no lag, no stalls.
+ev("app.turn", 79203, dict(first_sign_ms=9000, deltas=3, lag_n=3, lag_le_10000=3, stalls=5, stall_max_ms=9000, hop_host_ms=-9), service="gateway", surface="app", turn_id="tn_a1", **hp)
+ev("app.turn", 79204, dict(deltas=4, lag_n=0, hop_paint_ms=8, hop_host_ms=10), service="gateway", surface="app", turn_id="tn_a3", **hp)
 ev("ack.done", 79202, dict(call_ms=100), service="gateway", surface="slack", duration_ms=800, **hp)
 ev("surface.call", 79300, dict(method="chat.appendStream", status="ok", rate_limited=False, queued_ms=60, text_queued_ms=100), service="runner", turn_id="tn_s1", duration_ms=50, **hp)
 ev("surface.call", 79301, dict(method="chat.appendStream", status="ok", rate_limited=False, text_queued_ms=1100), service="runner", turn_id="tn_s1", duration_ms=100, **hp)
@@ -347,6 +350,7 @@ check("150: stalls per turn with text, and each stall's wait", (hpv("app", "stal
 check("150: item shown, Slack only", (hpv("slack", "item_shown_ms", "max"), hpv("app", "item_shown_ms", "n")) == ((900,), (None,)), hpr)
 check("150: Slack's write lag, every appendStream", hpv("slack", "write_lag_ms", "n", "max") == (2, 600), hpr)
 check("150: the app's hops", (hpv("app", "hop_runner_ms", "n", "max"), hpv("app", "hop_paint_ms", "max"), hpv("app", "clock_rtt_ms", "max")) == ((2, 30), (16,), (40,)), hpr)
+check("150: how far to trust the app's clocks", (hpv("app", "hop_host_negative", "n", "mean"), hpv("app", "lag_neg", "n", "max"), hpv("app", "deltas_hidden", "n", "mean")) == ((2, 0.5), (2, 1), (3, 1.333)), hpr)
 
 # --- Grafana: every panel and rule runs ------------------------------------------------
 

@@ -59,6 +59,23 @@ describe('the router: one socket for every window', () => {
     r.closed()
     expect(r.outgoing('b', { t: 'hello' })).toEqual({ forward: true })
   })
+
+  test('each pong goes only to the window whose ping it answers, in order (a clock sample, design 022 8.2)', () => {
+    const r = new Router<string>()
+    r.outgoing('a', { t: 'hello' })
+    r.outgoing('b', { t: 'hello' })
+    expect(r.outgoing('a', { t: 'ping' })).toEqual({ forward: true })
+    r.outgoing('b', { t: 'ping' })
+    r.outgoing('c', { t: 'ping' })
+    r.remove('b')
+    expect(r.incoming({ t: 'pong', now: 1 })).toEqual(['a'])
+    expect(r.incoming({ t: 'pong', now: 2 })).toEqual([]) // b's: b is gone
+    expect(r.incoming({ t: 'pong', now: 3 })).toEqual(['c'])
+    expect(r.incoming({ t: 'pong', now: 4 })).toEqual([]) // none out
+    r.outgoing('a', { t: 'ping' })
+    r.closed()
+    expect(r.incoming({ t: 'pong', now: 5 })).toEqual([])
+  })
 })
 
 describe('the API proxy gate (section 24.2)', () => {
