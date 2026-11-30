@@ -62,11 +62,13 @@ export async function newSurfaces(sessionId: string, p: Principal, slackThread: 
 
 /**
  * The set of a session created before surfaces were recorded, from what Org holds of it (3.1): its Slack thread,
- * its origin's `opc`, and `app`. An origin of `api` names a client, not the API key's id, so its row is made
- * when that key next writes.
+ * its origin's `opc`, and `app`, by the rule of `newSurfaces`. So an agent's thread gets no `opc` row from the
+ * origin it inherits, and an origin of `api` names a client, not the API key's id: that key's row is made when
+ * it next writes.
  */
-async function heldSurfaces(sessionId: string, origin: Origin, slackThread: string | null): Promise<SurfaceSpec[]> {
-  const opc = origin.type === "opc" ? { id: await surfaceIdFor(sessionId, "opc"), kind: "opc", link: { slack: null, client: null } } : null;
+async function heldSurfaces(sessionId: string, origin: Origin, createdBy: string, slackThread: string | null): Promise<SurfaceSpec[]> {
+  const byPerson = createdBy.startsWith("user:");
+  const opc = byPerson && origin.type === "opc" ? { id: await surfaceIdFor(sessionId, "opc"), kind: "opc", link: { slack: null, client: null } } : null;
   return unique([slackThread ? await slackSurface(sessionId, slackThread) : null, opc, await appSurface(sessionId)]);
 }
 
@@ -76,18 +78,31 @@ const unique = (rows: (SurfaceSpec | null)[]): SurfaceSpec[] => {
 };
 
 /**
- * The rows of every session that has none (the `surfaceCarry` alarm, armed once by the step), each connected
- * at the session's creation. Not stamped: a client reading the session reads them, and a feed of every session
- * at once is not sent. Each machine is told to read Org again (`Computer.changed`), which gives its sessions' sets.
+ * The rows of every session created before the piece (the `surfaceCarry` alarm, armed once by the step), each
+ * connected at the session's creation. Such a session is one without an `app` row, which every session created
+ * since has: a request served before the alarm may already have given it another row (an API key's first
+ * message, an announced Slack thread), and the insert skips those. Not stamped: a client reading the session
+ * reads them, and a feed of every session at once is not sent. Each machine is told to read Org again
+ * (`Computer.changed`), which gives its sessions' sets.
  */
 export async function carry(sql: Sql, owe: (machine: string) => void): Promise<number> {
-  const bare = sql.exec<{ id: string; origin: string; slack_thread_key: string | null; created_at: number; machine: string }>(
-    "SELECT id, origin, slack_thread_key, created_at, machine FROM session WHERE NOT EXISTS (SELECT 1 FROM surface WHERE session_id = session.id)",
+  const bare = sql.exec<{ id: string; origin: string; created_by: string; slack_thread_key: string | null; created_at: number; machine: string }>(
+    "SELECT id, origin, created_by, slack_thread_key, created_at, machine FROM session WHERE NOT EXISTS (SELECT 1 FROM surface WHERE session_id = session.id AND kind = 'app')",
   );
-  const sets = await Promise.all(bare.map(async (s) => ({ s, rows: await heldSurfaces(s.id, parse<Origin>(s.origin, { type: "api", client: null, slack: null }), s.slack_thread_key) })));
+  const sets = await Promise.all(
+    bare.map(async (s) => ({ s, rows: await heldSurfaces(s.id, parse<Origin>(s.origin, { type: "api", client: null, slack: null }), s.created_by, s.slack_thread_key) })),
+  );
+  let carried = 0;
   sql.transaction(() => {
-    for (const { s, rows } of sets) insert(sql, s.id, rows, s.created_at);
-    for (const machine of new Set(bare.map((s) => s.machine))) owe(machine);
+    const machines = new Set<string>();
+    for (const { s, rows } of sets) {
+      // Removed while the ids were derived: no rows for a session that is gone.
+      if (!sql.exec("SELECT 1 FROM session WHERE id = ?", s.id).length) continue;
+      insert(sql, s.id, rows, s.created_at);
+      machines.add(s.machine);
+      carried++;
+    }
+    for (const machine of machines) owe(machine);
   });
-  return bare.length;
+  return carried;
 }

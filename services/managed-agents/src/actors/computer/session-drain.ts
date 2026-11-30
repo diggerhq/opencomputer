@@ -18,7 +18,7 @@
 //   - Slack sessions are unchanged for users: they get a `cs_` id lazily on delivery, their
 //     title/mode/model stay the Slack path's.
 
-import type { Access } from "../../auth/principal.js";
+import { apiVia, type Access } from "../../auth/principal.js";
 import type { DeliveredOutcome, Inbox, InboxEntry, InboxKind } from "../session-log/contract.js";
 import type { DeltaPush, LiveRpc } from "../live/contract.js";
 import type { ApiOp, ApiReply, ApiRequest, StartSpec } from "./contract.js";
@@ -566,8 +566,7 @@ export class ComputerSessionsApi {
       // One turn id end to end (spec 40.2): the entry's id is the turn's in the log. An id the host would not take is left to it.
       params: { ...body, sessionId: row.sessionId, ...(entry.kind === "turn" && isId("tn", entry.id) ? { turnId: entry.id } : {}) },
       ...(Array.isArray(attachments) && attachments.length ? { attachments: attachments as CalvinApiAttachment[] } : {}),
-      // `dashboard` is `app` (design 022 X14).
-      actor: { id: entry.actor.subject, name: null, via: entry.actor.via === "dashboard" ? "app" : entry.actor.via, client: null },
+      actor: { id: entry.actor.subject, name: null, via: apiVia(entry.actor.via), client: null },
       member: entry.actor.subject,
       idempotencyKey: entry.id,
       ...(entry.trace ? { requestId: entry.trace } : {}),

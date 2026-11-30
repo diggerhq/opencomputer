@@ -9,6 +9,9 @@ import { crockford } from "./slack-ids.js";
 
 export const surfaceIdFor = async (sessionId: string, kind: string, key = ""): Promise<string> => `sf_${await crockford(`${sessionId}\0${kind}\0${key}`, 16)}`;
 
+/** Whether a string is a surface id of the form above: what the SessionLog stores of one it is handed. */
+export const isSurfaceId = (s: unknown): s is string => typeof s === "string" && /^sf_[0-9a-hjkmnp-tv-z]{16}$/.test(s);
+
 /** A surface without its time: what whoever learns of one hands Org, which stamps `since`. */
 export type SurfaceSpec = Omit<SessionSurface, "since">;
 

@@ -37,7 +37,7 @@ import {
 import { driversCommandText } from "../../copied/access.js";
 import { LOOKUP_FAILED_TEXT } from "../../../../slack-api/threads.js";
 import { type VariableCommand, VARIABLE_HELP, credentialHint, parseVariableCommand, showValue } from "./variables.js";
-import type { Principal } from "../../../../auth/principal.js";
+import { apiVia, type Principal } from "../../../../auth/principal.js";
 import type { ApiReply, ApiRequest } from "../../contract.js";
 
 /** Slack's limit on a button's value, which carries the `!var` command for "Set it anyway". */
@@ -679,6 +679,6 @@ export class SecretsStore {
        WHERE scope = 'workspace' AND name = ? ORDER BY ts DESC LIMIT ?`,
       name,
       EVENTS_PAGE,
-    )].map((e) => ({ at: iso(e.ts), action: e.action, kind: e.variable ? "variable" : "secret", actor: actorOf(e.actor, e.actorName), via: e.surface }));
+    )].map((e) => ({ at: iso(e.ts), action: e.action, kind: e.variable ? "variable" : "secret", actor: actorOf(e.actor, e.actorName), via: apiVia(e.surface) }));
   }
 }

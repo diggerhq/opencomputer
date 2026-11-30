@@ -125,6 +125,33 @@ describe("Org: a session's surfaces", () => {
     });
   });
 
+  it("carries a session another row reached first, and gives an agent's thread no `opc` row from its inherited origin", async () => {
+    await withActor("sf-carry-race", async (org, _f, sql) => {
+      const a = member("usr_a", "sf-carry-race");
+      await org.feed(a, {});
+      const at = Date.parse("2026-10-01T00:00:00Z");
+      const old = (id: string, origin: "slack" | "opc", slackThreadKey: string | null, createdBy: string) =>
+        transact(sql, at, (tx) => void tx.addSession({ id, owner: "usr_a", origin: { type: origin, client: null, slack: null }, slackThreadKey, machine: "sf-carry-race", createdBy, summary: emptySummary({}, null), createdAt: at, writers: "members" }));
+      old("cs_0000000000000211", "slack", "T1:C1:8.8", "user:usr_a");
+      old("cs_0000000000000212", "opc", null, "agent:cs_0000000000000213");
+      old("cs_0000000000000214", "opc", null, "user:usr_a");
+      // The request that wakes Org after the deploy runs before the alarm: an API key's first message.
+      await org.addSurface("cs_0000000000000211", { id: await surfaceIdFor("cs_0000000000000211", "api", "key_1"), kind: "api", link: { slack: null, client: "key_1" } });
+      await org.alarm();
+      expect(kinds(await sessionOf(org, a, "cs_0000000000000211"))).toEqual(["slack", "app", "api"]);
+      expect(kinds(await sessionOf(org, a, "cs_0000000000000212"))).toEqual(["app"]);
+      expect(kinds(await sessionOf(org, a, "cs_0000000000000214"))).toEqual(["opc", "app"]);
+    });
+  });
+
+  it("derives ids of the documented form, one per session, kind and key", async () => {
+    const sid = "cs_0000000000000215";
+    const ids = [await surfaceIdFor(sid, "app"), await surfaceIdFor(sid, "opc"), await surfaceIdFor(sid, "slack", "T1:C1:1.1"), await surfaceIdFor(sid, "api", "key_1"), await surfaceIdFor("cs_0000000000000216", "app")];
+    for (const id of ids) expect(id).toMatch(/^sf_[0-9a-hjkmnp-tv-z]{16}$/);
+    expect(new Set(ids).size).toBe(ids.length);
+    expect(await surfaceIdFor(sid, "app")).toBe(ids[0]);
+  });
+
   it("reads a stored `dashboard` origin as `app`, and lists it under either name", async () => {
     await withActor("sf-x14", async (org, _f, sql) => {
       const a = member("usr_a", "sf-x14");

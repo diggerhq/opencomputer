@@ -7,7 +7,7 @@ import type { Access } from "../../auth/principal.js";
 import type { CreateSession, ListQuery, OrgSettings, PlaceRow, SessionPage, SessionPatch, SessionRow, SlackAccessDefault } from "./contract.js";
 import type { Reply, Refusal } from "../../durable/rpc-reply.js";
 import { cursor } from "../../durable/cursor.js";
-import { byOf, mayWrite, type Principal } from "../../auth/principal.js";
+import { apiVia, byOf, mayWrite, type Principal } from "../../auth/principal.js";
 import type { Sql } from "../../durable/sql.js";
 import { runMutation } from "./mutations/run.js";
 import { fullName, storedRepository } from "./repository.js";
@@ -170,8 +170,7 @@ export function createSession(
     const by = byOf(p);
     let owner = p.subject;
     let person = body.person ?? { name: null, email: null };
-    // `dashboard` and `app` are one kind, written `app` (design 022 X14).
-    let origin: Origin = body.origin ?? { type: p.via === "dashboard" ? "app" : p.via, client: null, slack: null };
+    let origin: Origin = body.origin ?? { type: apiVia(p.via), client: null, slack: null };
     let parent: SessionRec | null = null;
     if (p.kind === "agent") {
       parent = readSession(sql, body.parent ?? p.session ?? "");

@@ -27,7 +27,7 @@ import { gatewayTelemetry, type TelemetryEnv } from "../../telemetry/gateway.js"
 import { DurableObject } from "cloudflare:workers";
 
 import { alarms } from "../../durable/alarms.js";
-import { byOf, isPerson, knows, mayRead, mayWrite, type Access, type Principal } from "../../auth/principal.js";
+import { apiVia, byOf, isPerson, knows, mayRead, mayWrite, type Access, type Principal } from "../../auth/principal.js";
 import { computerOf, liveOf, orgOf, type ActorEnv } from "../addresses.js";
 import { emitter } from "../../telemetry/log-emitter.js";
 import { cursor } from "../../durable/cursor.js";
@@ -42,7 +42,7 @@ import { type OrgRpc, type SummaryPub } from "../org/contract.js";
 import type { FoldSummary } from "./summary.js";
 import { decodeCursor, encodeCursor } from "../../api-objects/list-cursor.js";
 import { crockfordId } from "../../ids/crockford.js";
-import { principalSurface, type SurfaceSpec } from "../../ids/surface-ids.js";
+import { isSurfaceId, principalSurface, type SurfaceSpec } from "../../ids/surface-ids.js";
 import type { ApiEvent, Ask, Subagent, SubagentProgress, Turn } from "../../api-objects/objects.js";
 import { initialFoldState, type AskRecord, type FoldState, type FoldStore, type OpenToolCall, type SubagentRecord, type TurnRecord } from "./fold-state.js";
 import { applyEvent } from "./fold.js";
@@ -584,7 +584,7 @@ export class SessionLogDurableObject extends DurableObject<SessionLogEnv> implem
     const actor = JSON.stringify({ subject: p.subject, kind: p.kind, via: p.via, admin: p.admin });
     // The surface it came from (design 022 3.1): the principal's own, or the thread the Slack actor names; else none (X19).
     const surface = await principalSurface(sessionId, p);
-    const surfaceId = p.via === "slack" ? (entry.surfaceId ?? null) : (surface?.id ?? null);
+    const surfaceId = p.via === "slack" ? (isSurfaceId(entry.surfaceId) ? entry.surfaceId : null) : (surface?.id ?? null);
     const taken = this.db.transaction((): { ok: true; duplicate: boolean } | Extract<AcceptResult, { ok: false }> => {
       const existing = this.sql.exec<InboxRow>("SELECT * FROM inbox WHERE id = ?", entry.id).toArray()[0];
       if (existing) {
@@ -608,10 +608,6 @@ export class SessionLogDurableObject extends DurableObject<SessionLogEnv> implem
           state === "waiting" ? null : now,
           surfaceId,
         );
-      // A surface first seen here (an API key's, `opc`'s) is owed to Org; `app` is always in the set, and the Slack actor connects its threads.
-      if (surface && surface.kind !== "app" && this.sql.exec("INSERT INTO surface (id) VALUES (?) ON CONFLICT (id) DO NOTHING RETURNING id", surface.id).toArray().length) {
-        owed.add(this.db, { group: "surface", key: `surface:${surface.id}`, call: "surface", body: { surface } });
-      }
       if (entry.kind === "dismiss") {
         // A dismiss naming a refused entry removes it, and is itself done: nothing goes to the host.
         for (const id of namedEntry(body)) {
@@ -630,6 +626,11 @@ export class SessionLogDurableObject extends DurableObject<SessionLogEnv> implem
         else agentTurns += 1;
       }
       insert("waiting");
+      // A surface first seen on a message taken (an API key's, `opc`'s) is owed to Org; `app` is always in the set,
+      // and the Slack actor connects its threads. A refused message connects none.
+      if (surface && surface.kind !== "app" && this.sql.exec("INSERT INTO surface (id) VALUES (?) ON CONFLICT (id) DO NOTHING RETURNING id", surface.id).toArray().length) {
+        owed.add(this.db, { group: "surface", key: `surface:${surface.id}`, call: "surface", body: { surface } });
+      }
       owed.add(this.db, { group: "drain", key: "drain", call: "drain" });
       this.bump({ ...this.meta, agentTurns }, now);
       return { ok: true, duplicate: false };
@@ -1356,7 +1357,7 @@ export class SessionLogDurableObject extends DurableObject<SessionLogEnv> implem
       ifBusy,
       input: typeof body.input === "string" ? body.input : null,
       // The inbox keeps who, not their display name, which the host's message.received brings; the API's Actor needs a string.
-      author: { id: entry.actor.subject, name: entry.actor.subject, via: entry.actor.via, client: null },
+      author: { id: entry.actor.subject, name: entry.actor.subject, via: apiVia(entry.actor.via), client: null },
       steering: [],
       createdAt: new Date(entry.at).toISOString(),
       startedAt: null,

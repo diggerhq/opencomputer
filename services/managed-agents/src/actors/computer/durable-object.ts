@@ -827,11 +827,14 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
     const named = this.ctx.id.name;
     if (!this.setting("accountId") && named && !named.startsWith("computer-")) this.bind(named);
     if (!this.setting("accountId")) return;
-    await (source === "org" ? this.readOrg() : this.readSlack(true));
+    await (source === "org" ? this.readOrg(true) : this.readSlack(true));
   }
 
-  /** Org's part of what the host holds: each session's access, the admins, the knowledge repository. Never throws. */
-  private async readOrg(): Promise<void> {
+  /**
+   * Org's part of what the host holds: each session's access and surfaces, the admins, the knowledge repository.
+   * Never throws, but for Org's own `changed` (`owed`), which a failed read leaves owed, so Org tries it again.
+   */
+  private async readOrg(owed = false): Promise<void> {
     try {
       const got = await this.actors.org().forHost(this.accountId());
       const before = this.setting("knowledge") ?? "";
@@ -844,6 +847,7 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
       if ((got.knowledge ?? "") !== before) await this.refreshDefinition();
     } catch (error) {
       console.warn(JSON.stringify({ level: "warn", event: "computer.org_read_failed", message: errorText(error) }));
+      if (owed) throw error;
     }
   }
 
