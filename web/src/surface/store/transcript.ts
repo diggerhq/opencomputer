@@ -31,9 +31,9 @@ export type Item =
   // as one line before its latest message (see buildTranscript).
   | { kind: 'work'; key: string; entries: Entry[]; settled: boolean; ms: number | null; at: string }
   | { kind: 'ask'; key: string; ask: Ask; at: string }
-  // A subagent, where it was launched: its latest state, and its steps so far.
-  // `activity`: what it is doing now, while it runs.
-  | { kind: 'subagent'; key: string; sub: Subagent; steps: Step[]; activity: string | null; at: string }
+  // Subagents launched one after another, drawn as one group of rows (work
+  // 148), where the first was launched. Its key is the first one's.
+  | { kind: 'subagents'; key: string; subs: SubRow[]; at: string }
   // A line that is not a message: a structural change, "Stopped", a failure.
   | { kind: 'line'; key: string; text: string; tone: 'muted' | 'error'; at: string; undo?: string; undone?: boolean }
   // A track's threads, where they joined it, drawn as one group of rows. `ids`:
@@ -49,6 +49,15 @@ export type Delivery = 'sending' | 'queued' | 'waiting' | 'next' | 'failed'
 
 // What a waiting message waits behind: the step running longest, and since when.
 export type Behind = { title: string; since: string }
+
+// A subagent: its latest state, and its steps so far. `activity`: what it is
+// doing now, while it runs. `before`: what the parent thought before launching
+// it, when that was all it did between this one and the one before.
+export type SubRow = { key: string; sub: Subagent; steps: Step[]; activity: string | null; before: Entry[]; at: string }
+
+// What the fold makes before subagents are grouped: each one on its own.
+type Lone = SubRow & { kind: 'subagent' }
+type Built = Item | Lone
 
 export type Step = { kind: 'step'; key: string; title: string; status: 'running' | 'done' | 'failed' }
 
@@ -74,7 +83,7 @@ const withoutSlackHeader = (text: string | null): string | null =>
 // `me`: the person looking. `open`: the text still streaming, drawn as the
 // message it will become, under the same key.
 export function buildTranscript(events: readonly ApiEvent[], me?: string, open?: OpenBlock | null): Item[] {
-  const items: Item[] = []
+  const items: Built[] = []
   const steps = new Map<string, Step>()
   type Work = Extract<Item, { kind: 'work' }>
   type Agent = Extract<Item, { kind: 'agent' }>
@@ -83,7 +92,7 @@ export function buildTranscript(events: readonly ApiEvent[], me?: string, open?:
   type Segment = { work: Work | null; agent: Agent | null; said: number; began: string; end: string }
   const turns = new Map<string, { segments: Segment[]; began: string; settled: boolean }>()
   const asks = new Map<string, Extract<Item, { kind: 'ask' }>>()
-  type Sub = Extract<Item, { kind: 'subagent' }>
+  type Sub = Lone
   const subs = new Map<string, Sub>()
   // The person's messages the agent has not read yet (work 134): a steer
   // until `turn.steered` names its seq or its turn ends, a queued message
@@ -237,7 +246,7 @@ export function buildTranscript(events: readonly ApiEvent[], me?: string, open?:
             for (const s of seen.steps) if (s.status === 'running') s.status = 'done'
           }
         } else {
-          const item: Sub = { kind: 'subagent', key: `sa-${a.id}`, sub: a, steps: [], activity: a.activity ?? null, at: e.createdAt }
+          const item: Sub = { kind: 'subagent', key: `sa-${a.id}`, sub: a, steps: [], activity: a.activity ?? null, before: [], at: e.createdAt }
           subs.set(a.id, item)
           items.push(item)
         }
@@ -317,7 +326,49 @@ export function buildTranscript(events: readonly ApiEvent[], me?: string, open?:
       for (const r of running.values()) if (r.turnId === u.turnId && (!behind || r.since < behind.since)) behind = { title: r.title, since: r.since }
     items.push({ ...u.item, state: u.queued ? 'next' : 'waiting', ...(behind ? { behind } : {}) })
   }
-  return items
+  return grouped(items, new Set([...subs.values()].map((s) => `step-${s.sub.callId}`)))
+}
+
+// Subagents launched one after another are one group (work 148). A launch is
+// its row, so it is not also a step of the parent's line. The parent's work
+// between two of them, when it only thought and launched the next, is not a
+// line of its own: the thinking goes with the next row. Anything else the
+// parent did between (another step, a message, an ask) ends the group, and
+// keeps its line.
+function grouped(items: Built[], launches: Set<string>): Item[] {
+  const out: Item[] = []
+  const row = (r: Lone): SubRow => ({ key: r.key, sub: r.sub, steps: r.steps, activity: r.activity, before: r.before, at: r.at })
+  const onlyLaunch = (w: Built | undefined): w is Extract<Item, { kind: 'work' }> =>
+    w?.kind === 'work' && w.entries.every((en) => en.kind === 'thinking' || (en.kind === 'step' && launches.has(en.key)))
+  for (let i = 0; i < items.length; i++) {
+    const it = items[i]
+    if (it.kind === 'work') {
+      const entries = it.entries.filter((en) => !launches.has(en.key))
+      // A line that only launched: the rows say it.
+      if (entries.length < it.entries.length) {
+        if (entries.length) out.push({ ...it, entries })
+        continue
+      }
+    }
+    if (it.kind !== 'subagent') {
+      out.push(it)
+      continue
+    }
+    const subs = [row(it)]
+    for (;;) {
+      const next = items[i + 1]
+      if (next?.kind === 'subagent') {
+        subs.push(row(next))
+        i++
+      } else if (onlyLaunch(next) && items[i + 2]?.kind === 'subagent') {
+        const after = items[i + 2] as Lone
+        subs.push({ ...row(after), before: next.entries.filter((en) => en.kind === 'thinking') })
+        i += 2
+      } else break
+    }
+    out.push({ kind: 'subagents', key: subs[0].key, subs, at: subs[0].at })
+  }
+  return out
 }
 
 // The id the sender gave a message. A steer joins the running turn, so its
