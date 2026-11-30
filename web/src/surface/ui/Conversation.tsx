@@ -21,12 +21,13 @@ import {
   type MarkdownLink,
 } from '@/managed-agents/markdown-link'
 import { useConversation, useSurface } from '../hooks'
-import { ThreadGroup } from './ThreadRows'
+import { GROUP, ThreadGroup } from './ThreadRows'
 import {
   formatDuration,
   type Entry,
   type Item,
   type Step,
+  type SubRow,
 } from '../store/transcript'
 import { AskBlock } from './AskBlock'
 import { MessageAttachments, SessionScope } from './Attachments'
@@ -264,72 +265,104 @@ function Work({ item }: { item: Extract<Item, { kind: 'work' }> }) {
   )
 }
 
-// ---- a subagent: its name, how far it has got, open to see its steps and answer ----
-
-const SUB_END: Record<string, string> = { failed: 'failed', stopped: 'stopped' }
+// ---- subagents: one group of rows, one line each (work 148) ----
 
 const count = (n: number) =>
   n >= 1000 ? `${(n / 1000).toFixed(n >= 10000 ? 0 : 1)}k` : String(n)
 
-function SubagentView({ item }: { item: Extract<Item, { kind: 'subagent' }> }) {
-  const { sub, steps, activity } = item
+// What a row says after its name: what it does now while it runs, else how it
+// ended, by its answer's first line.
+function subLine(r: SubRow): string {
+  const { sub } = r
+  if (sub.status === 'running') return r.activity ?? 'Starting'
+  if (sub.status === 'failed') return sub.error?.message ?? 'Failed'
+  if (sub.status === 'stopped') return 'Stopped'
+  const first = sub.result?.split('\n').find((l) => l.trim())
+  return first?.replace(/^[#>*\-\s]+/, '') ?? 'Done'
+}
+
+function SubagentGroup({ subs }: { subs: SubRow[] }) {
+  return (
+    <div className={GROUP} data-subagents>
+      {subs.map((r) => (
+        <SubagentRow key={r.key} row={r} />
+      ))}
+    </div>
+  )
+}
+
+// The track's thread row (ThreadRows): mark, name, a line. No time while it
+// runs, since the turn's live line ticks; how long it took once it has ended.
+// Opened in place: what kind it is and what it spent, its steps and answer.
+function SubagentRow({ row: r }: { row: SubRow }) {
+  const { sub, steps } = r
   const running = sub.status === 'running'
-  const progress = [
-    running ? activity : (SUB_END[sub.status] ?? null),
-    sub.toolCalls
-      ? `${sub.toolCalls} ${sub.toolCalls === 1 ? 'tool call' : 'tool calls'}`
-      : null,
-    sub.tokens ? `${count(sub.tokens)} tokens` : null,
-    sub.durationMs ? formatDuration(sub.durationMs) : null,
+  const failed = sub.status === 'failed'
+  const meta = [
+    sub.agentType,
+    sub.background && 'background',
+    sub.toolCalls &&
+      `${sub.toolCalls} ${sub.toolCalls === 1 ? 'tool call' : 'tool calls'}`,
+    sub.tokens && `${count(sub.tokens)} tokens`,
   ].filter(Boolean)
   const answer = sub.error?.message ?? sub.result
   return (
-    <Collapsible
-      className="max-w-180 rounded-md border px-3 py-2"
-      data-subagent={sub.status}
-    >
-      <CollapsibleTrigger className={cn(FOLD, 'w-full')}>
-        <span className={cn(SLOT, sub.status === 'failed' && WARN)}>
+    <Collapsible data-subagent={sub.status}>
+      <CollapsibleTrigger className="hover:bg-accent focus-visible:bg-accent flex h-9 w-full cursor-default items-center gap-2 px-3 text-left transition-colors outline-none">
+        <span
+          className={cn(
+            'text-faint flex w-4 flex-none justify-center',
+            failed && WARN,
+          )}
+        >
           {running ? (
-            <Mk mark="working" small />
+            <Mk mark="working" />
           ) : sub.status === 'completed' ? (
             I.check
           ) : (
             '×'
           )}
         </span>
-        <span className="text-foreground truncate font-medium">{sub.name}</span>
-        {(sub.agentType || sub.background) && (
-          <span className="flex-none">
-            {[sub.agentType, sub.background && 'background']
-              .filter(Boolean)
-              .join(' · ')}
-          </span>
-        )}
-        <span className="flex-1" />
-        <ChevronRight className="size-3.5 flex-none transition-transform group-data-[state=open]:rotate-90" />
-      </CollapsibleTrigger>
-      {progress.length > 0 && (
-        <div
+        <span
           className={cn(
-            'text-muted-foreground text-meta mt-0.5 truncate pl-5 tabular-nums',
-            sub.status === 'failed' && WARN,
+            'max-w-[55%] flex-none truncate font-medium',
+            !running && 'text-muted-foreground',
+          )}
+          title={sub.name}
+        >
+          {sub.name}
+        </span>
+        <span
+          className={cn(
+            'text-muted-foreground text-meta min-w-0 flex-1 truncate',
+            failed && WARN,
           )}
         >
-          {progress.join(' · ')}
-        </div>
-      )}
-      <CollapsibleContent className={cn(FOLD_BODY, 'mt-2 ml-1.5')}>
+          <Rich text={subLine(r)} />
+        </span>
+        {!running && sub.durationMs ? (
+          <span className="text-faint flex-none text-xs tabular-nums">
+            {formatDuration(sub.durationMs)}
+          </span>
+        ) : null}
+      </CollapsibleTrigger>
+      <CollapsibleContent className="text-meta flex flex-col gap-1.5 pr-3 pb-2.5 pl-9">
+        {meta.length > 0 && (
+          <div className="text-faint tabular-nums">{meta.join(' · ')}</div>
+        )}
+        {r.before.map((en) => (
+          <EntryView key={en.key} entry={en} />
+        ))}
         {steps.map((st) => (
           <StepLine key={st.key} step={st} />
         ))}
         {!steps.length && !answer && (
-          <div className="text-muted-foreground text-meta">No steps yet</div>
+          <div className="text-muted-foreground">No steps yet</div>
         )}
         {answer && (
           <div
             className={cn(
-              'text-foreground/85 text-meta max-h-60 overflow-y-auto',
+              'text-foreground/85 max-h-60 overflow-y-auto',
               sub.error && WARN,
             )}
           >
@@ -588,8 +621,8 @@ const ItemView = memo(function ItemView({ item }: { item: Item }) {
       return <Work item={item} />
     case 'ask':
       return <AskBlock ask={item.ask} />
-    case 'subagent':
-      return <SubagentView item={item} />
+    case 'subagents':
+      return <SubagentGroup subs={item.subs} />
     case 'line':
       return <Line item={item} />
     case 'threads':

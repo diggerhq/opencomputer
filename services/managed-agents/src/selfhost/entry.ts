@@ -30,6 +30,8 @@ interface SelfhostEnv {
   SELFHOST_SETUP_TOKEN?: string;
   /** "1": /setup stays open once complete. */
   SP_SETUP_OPEN?: string;
+  /** "1": /setup also answers requests that are not loopback (through PUBLIC_URL). */
+  SP_SETUP_REMOTE?: string;
   /** The host's dial URL and token, for /setup's install command. */
   SELFHOST_HOST_URL?: string;
   SELFHOST_HOST_TOKEN?: string;
@@ -110,6 +112,7 @@ function setupDeps(env: SelfhostEnv): SetupDeps {
   return {
     setupToken: env.SELFHOST_SETUP_TOKEN,
     open: env.SP_SETUP_OPEN === "1",
+    remote: env.SP_SETUP_REMOTE === "1",
     publicUrl: origin,
     org,
     store: { status: () => account.status(), write: (w) => account.write(w) },

@@ -423,6 +423,31 @@ describe("a session", () => {
     expect(feed.session(sid)).toMatchObject({ status: "running", activeTurnId: t.turnId });
   });
 
+  it("a change of settings reaches the session's row, with nothing else changing", async () => {
+    const w = await setup();
+    const feed = watchFeed(w.client);
+    const sid = await thread(w);
+    w.host.end(sid);
+    await until(() => feed.session(sid)?.status === "idle");
+    // As `!model` in Slack: the runner switches, no inbox entry moves the row.
+    w.host.settings(sid, { model: "claude-sonnet-5-5", effort: "high" });
+    await until(() => feed.session(sid)?.settings.model === "claude-sonnet-5-5");
+    expect(feed.session(sid)!.settings).toMatchObject({ model: "claude-sonnet-5-5", effort: "high" });
+    expect((await rowOf(w.me, "session", sid)) as SessionRow).toMatchObject({ settings: { model: "claude-sonnet-5-5", effort: "high" } });
+  });
+
+  it("settings from the picker show on the row at once", async () => {
+    const w = await setup();
+    const feed = watchFeed(w.client);
+    const sid = await thread(w);
+    w.host.end(sid);
+    await until(() => feed.session(sid)?.status === "idle");
+    await w.client.settings(sid, { model: "claude-sonnet-5-5" }).settled;
+    await until(() => w.client.pending().get().length === 0);
+    await converged(w.me, feed);
+    expect(feed.session(sid)!.settings.model).toBe("claude-sonnet-5-5");
+  });
+
   it("answer closes an ask; a write to a session that is not there fails", async () => {
     const w = await setup();
     const sid = await thread(w);

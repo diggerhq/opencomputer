@@ -22,6 +22,7 @@ interface Sealed {
 interface Stored {
   claude?: Sealed & { kind: "api-key" | "oauth" };
   hostsAcknowledgedAt?: string;
+  finishedAt?: string;
   slack?: { clientId: string; clientSecret?: Sealed; signingSecret?: Sealed };
   oidc?: { issuer: string; clientId: string; clientSecret?: Sealed };
   workos?: { clientId: string; apiKey?: Sealed; ownerEmail?: string };
@@ -71,6 +72,7 @@ export class SelfhostAccountDurableObject extends DurableObject<AccountEnv> {
     return {
       claude: s.claude ? { set: true, kind: s.claude.kind, at: s.claude.at } : { set: false },
       hostsAcknowledged: !!s.hostsAcknowledgedAt,
+      finished: !!s.finishedAt,
       slack: s.slack ? { clientId: s.slack.clientId, clientSecret: !!s.slack.clientSecret, signingSecret: !!s.slack.signingSecret } : null,
       oidc: s.oidc ? { issuer: s.oidc.issuer, clientId: s.oidc.clientId, clientSecret: !!s.oidc.clientSecret } : null,
       workos: s.workos ? { clientId: s.workos.clientId, apiKey: !!s.workos.apiKey, ownerEmail: s.workos.ownerEmail ?? null } : null,
@@ -91,6 +93,9 @@ export class SelfhostAccountDurableObject extends DurableObject<AccountEnv> {
         break;
       case "hosts-ack":
         s.hostsAcknowledgedAt = new Date().toISOString();
+        break;
+      case "finish":
+        s.finishedAt = new Date().toISOString();
         break;
       case "slack":
         s.slack = {

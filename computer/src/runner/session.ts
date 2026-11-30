@@ -25,14 +25,10 @@ import { safeKey } from '../workspaces/index.js';
 import type { Attachment } from './attachments.js';
 import { labelled, type Mentioned } from './names.js';
 import { log } from '../log.js';
-import type { PromptGuard } from './prompt-guard.js';
-import type { CheckoutResult, EffortLevel, PermissionMode, SecretRequest, Speed } from '../protocol.js';
-import type { Work } from './work.js';
+import type { PermissionMode } from '../protocol.js';
 import { prefaced } from './role-notes.js';
-import type { PreviewHooks } from './preview.js';
 import { fileSender, type FileSender } from './send-file.js';
 import { cardSender } from './post-card.js';
-import type { SessionSecrets } from './session-secrets.js';
 import { TIERS, takeTier } from '../tiers.js';
 import { FIRST_THINKING_CARD_MS, OPENING_THINKING_CARD_MS, THINKING_CARD_MS, ThinkingCards } from './thinking.js';
 import { ReminderFilter } from './stream.js';
@@ -41,63 +37,22 @@ import { close, type Compactor, type Gate, type Harness, type HarnessEvent, type
 import { claude } from './harness/claude/harness.js';
 import type { SessionStatus, ThreadInfo } from './thread.js';
 import { isSurface, SlackSurface, type Surface } from './api/surface.js';
-import type { SentFrom, SessionTap } from './api/tap.js';
+import type { SentFrom } from './api/tap.js';
 import { FOLD_AT, Timeline, tail } from './timeline.js';
 import { replyToPrompts } from './prompt-replies.js';
 import { permissionPrompt, prompts, questionPrompt } from './prompts.js';
 import { runCommand } from './commands.js';
-import type { TurnEvents } from './turn-events.js';
 import { Compaction } from './compaction.js';
 import { effortOf, speedOf, switchModel } from './model-switch.js';
 import { TurnCloser } from './turn-close.js';
 import { HeldSteer } from './held-steer.js';
 import { LateNotes } from './late-notes.js';
+import type { SessionHooks, SessionInfo } from './session-types.js';
 
 export { SILENT, prompts };
-
-export interface SessionInfo {
-  key: string;
-  kind: 'thread' | 'channel'; // a session created over the API (work 084) is a 'thread' with no channel
-  channel?: string;
-  threadTs?: string;
-  userId?: string;
-  teamId?: string;
-  cwd: string;
-  title: string;
-  /** A person set the title (the API's sessions.update): the computer's naming (work 093) leaves it alone. */
-  renamed?: boolean;
-  mode: PermissionMode;
-  model?: string;
-  effort?: EffortLevel; // `!effort` (model-switch.ts); DEFAULT_EFFORT without
-  speed?: Speed; // `!speed` (model-switch.ts); fast without
-  sdkSessionId?: string;
-}
+export type { SessionHooks, SessionInfo };
 
 const FILE_TOOLS = new Set(['Edit', 'MultiEdit', 'Write', 'NotebookEdit', 'Bash']);
-
-/** Observers for a process that hosts the session (the runner reports these to its host). */
-export interface SessionHooks {
-  /** The turn started (true) or finished rendering (false). */
-  busy?(busy: boolean): void;
-  /** Model output for the current turn arrived (first stream event or assistant message). */
-  output?(): void;
-  /** The public API as this session's agent (work 118, section 41); offers the tools that reach the cloud when set. */
-  work?: Work;
-  previews?: PreviewHooks; // public URLs for the session's servers (work 074); offers preview and unpreview
-  /** The session's secrets (work 046): usable by commands, redacted from everything posted. */
-  secrets?: SessionSecrets;
-  /** Withholds copies of Calvin's own prompt from streamed text (Slack calls are guarded at the client). */
-  guard?: PromptGuard;
-  /** Ask the person for a secret through the gateway; offers the request_secret tool when set. */
-  requestSecret?(req: SecretRequest): Promise<void>;
-  /** Check out workspace repositories through the host (work 056); offers the checkout_repo tool when set. */
-  checkout?(repos: string[]): Promise<CheckoutResult[]>;
-  /** `!restart`: exit once the turn is over, so the next message starts on the deployed code and resumes. */
-  restart?(): void;
-  event?(e: HarnessEvent): void; // every harness record, as the runner watches for refusals (out of credits, a denied model)
-  turns?: TurnEvents; // telemetry (work 054): reports turns as facts, never steers them
-  api?: SessionTap; // the session's API journal (work 084, api/tap.ts): hears turns, never steers them
-}
 
 /** Where a harness compacts only inside a turn: nothing to do between them. */
 const NO_COMPACTOR: Compactor = { running: false, cancel() {}, turnEnded() {} };
@@ -123,6 +78,8 @@ export class Session {
   });
   /** A message went into the current harness; until then a credential change may replace it (prewarm). */
   private used = false;
+  /** The role note (role-notes.ts) went into the current harness's context, and no compaction has summarised it since. */
+  private noted = false;
   private touched = false;
   private timeline = new Timeline(
     () => this.out,
@@ -132,7 +89,11 @@ export class Session {
   private tools = new Map<string, { name: string; input: any }>();
   private heldSteer = new HeldSteer({ running: () => this.timeline.longestRunning(), say: (t) => this.say(t) });
   private thinking = new ThinkingCards(this.timeline, () => this.hooks.turns?.thinkingShown());
-  readonly compaction = new Compaction(this.timeline, (f) => this.hooks.turns?.compacted(f), () => this.busy);
+  readonly compaction = new Compaction(
+    this.timeline,
+    (f) => ((this.noted = false), this.hooks.turns?.compacted(f)),
+    () => this.busy,
+  );
   readonly shadow: Compactor;
   private ticker?: NodeJS.Timeout;
   private guard?: (text: string, end: boolean) => string;
@@ -224,8 +185,8 @@ export class Session {
     if (stopping) await (this.hooks.turns?.interrupting('interrupted'), this.stopTurn());
     else if (this.busy) this.rotate();
     const h = this.ensureHarness();
-    const body = this.notes.with(this.used ? text : prefaced(this.hooks.work, text));
-    this.used = true;
+    const body = this.notes.with(this.noted ? text : prefaced(this.hooks.work, text));
+    (this.used = true), (this.noted = true);
     if (this.busy) this.pending = true;
     if (!stopping) this.hooks.api?.sent(text, userId, this.busy && !urgent, from);
     // Mid-turn messages land at the next tool boundary, like Claude Code's queue.
@@ -299,7 +260,7 @@ export class Session {
   /** The harness, started if it is not up. */
   ensureHarness(): Harness {
     if (this.run) return this.run.harness;
-    this.used = false;
+    (this.used = false), (this.noted = false);
     const run = (this.run = this.kind.start(this.spec()));
     // Up once its start-up handshake answers, before any turn when prewarmed.
     Effect.runPromise(run.harness.ready).then(
@@ -318,13 +279,13 @@ export class Session {
 
   /** A claimed spare's harness (work 069, harness/claude/spare.ts): already up, as a prewarmed one is. */
   claimed(run: Running, parkedMs?: number) {
-    (this.run = run), (this.used = false), this.hooks.turns?.harnessStarted({ parkedMs }), void this.pump(run);
+    (this.run = run), (this.used = false), (this.noted = false), this.hooks.turns?.harnessStarted({ parkedMs }), void this.pump(run);
   }
 
   /** Continue on a compacted fork (harness/claude/shadow.ts): it replaces the harness as prewarm(true) does, and its id is persisted. */
   adopt(run: Running, sdkSessionId: string, ctxTokens: number) {
     const old = this.run;
-    (this.run = run), (this.info.sdkSessionId = sdkSessionId), (this.ctxTokens = ctxTokens);
+    (this.run = run), (this.info.sdkSessionId = sdkSessionId), (this.ctxTokens = ctxTokens), (this.noted = false);
     old && close(old), this.persist();
     if (this.info.kind === 'channel') void this.updateContextBar();
     void this.pump(run);
