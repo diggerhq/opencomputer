@@ -330,3 +330,4 @@ export type Usage = typeof Usage.Type;
 export type TurnError = typeof TurnError.Type;
 export type Result = typeof Result.Type;
 export type Subagent = typeof Subagent.Type;
+export type Card = typeof Card.Type;
