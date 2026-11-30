@@ -1,5 +1,7 @@
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
+import type { CardSpecError } from '@json-render/chat';
+import type { Spec } from '@json-render/core';
 import { describe, expect, it, vi } from 'vitest';
 import type { Card } from '../api/schema-objects.js';
 import { CARD_CATALOG, type CardDraft, LIMITS, type CardLog, cardCalls, cardSender, componentList, postCardTool, SPEC_MAX, toSlack } from './post-card.js';
@@ -33,6 +35,41 @@ describe('toSlack', () => {
   it('refuses a second table rather than degrading it', () => {
     const two = { ...spec, elements: { ...spec.elements, c: { ...spec.elements.c, children: ['t', 't2'] }, t2: spec.elements.t } };
     expect(() => toSlack(two)).toThrow();
+  });
+
+  const issues = (s: Spec) => {
+    try {
+      toSlack(s);
+    } catch (e) {
+      return (e as CardSpecError).issues;
+    }
+    return [];
+  };
+
+  it('refuses an element that contains itself', () => {
+    const self = { root: 'c', elements: { c: { type: 'Card', props: { title: 'T' }, children: ['c'] } } };
+    expect(issues(self)).toEqual(['element "c" contains itself; a card is a tree, so no element may be its own descendant']);
+  });
+
+  it('refuses a cycle through another element', () => {
+    const cycle = {
+      root: 'c',
+      elements: {
+        c: { type: 'Card', props: { title: 'T' }, children: ['s'] },
+        s: { type: 'Section', props: {}, children: ['c'] },
+      },
+    };
+    expect(issues(cycle)).toEqual(['element "c" contains itself; a card is a tree, so no element may be its own descendant']);
+  });
+
+  // Slack draws such a chain once; the app would draw 2^20 elements.
+  it('refuses a child shared by two parents', () => {
+    const elements: Spec['elements'] = { c: { type: 'Card', props: { title: 'T' }, children: ['s0'] } };
+    for (let i = 0; i < 20; i++) elements[`s${i}`] = { type: 'Section', props: {}, children: [`s${i + 1}`, `s${i + 1}`] };
+    elements.s20 = { type: 'Text', props: { content: 'x' }, children: [] };
+    const found = issues({ root: 'c', elements });
+    expect(found).toHaveLength(20);
+    expect(found).toContain('element "s1" is a child of more than one element; give each place its own element');
   });
 });
 

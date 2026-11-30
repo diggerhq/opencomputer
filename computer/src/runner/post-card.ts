@@ -44,8 +44,39 @@ export function componentList(): string {
   return m ? m[1].trim() : Object.keys(components).join(', ');
 }
 
+/**
+ * A card is a tree: each element is reached from the root once. json-render's Slack conversion visits an element once
+ * and drops a repeat silently, but the app's renderer follows every reference, so a cycle never ends and shared
+ * children grow exponentially. One issue per element reached again.
+ */
+export function treeIssues(spec: Spec): string[] {
+  const elements = spec?.elements;
+  if (!elements || typeof elements !== 'object' || !Object.hasOwn(elements, spec.root)) return [];
+  const issues: string[] = [];
+  const seen = new Set<string>([spec.root]);
+  const path = new Set<string>();
+  const walk = (id: string) => {
+    path.add(id);
+    const children = elements[id]?.children;
+    for (const child of Array.isArray(children) ? children : []) {
+      if (typeof child !== 'string' || !Object.hasOwn(elements, child)) continue;
+      if (path.has(child)) issues.push(`element "${child}" contains itself; a card is a tree, so no element may be its own descendant`);
+      else if (seen.has(child)) issues.push(`element "${child}" is a child of more than one element; give each place its own element`);
+      else {
+        seen.add(child);
+        walk(child);
+      }
+    }
+    path.delete(id);
+  };
+  walk(spec.root);
+  return issues;
+}
+
 /** Spec → Slack blocks and fallback text; throws CardSpecError with the issues. */
 export function toSlack(spec: Spec): { blocks: KnownBlock[]; text: string } {
+  const tree = treeIssues(spec);
+  if (tree.length) throw new CardSpecError(tree);
   // Chat SDK and its Slack adapter type the same card separately; the adapter converts what Chat SDK builds.
   const card = toCard(spec, { components, limits: LIMITS }) as unknown as SlackCardElement;
   const blocks = cardToBlockKit(card) as KnownBlock[];

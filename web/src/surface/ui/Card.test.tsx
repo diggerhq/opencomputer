@@ -182,4 +182,42 @@ describe('CardBlock', () => {
     draw(card({ spec }))
     expect(el.textContent).toBe('Deploys (as text)')
   })
+
+  // The renderer follows every reference: drawn, these would never end.
+  it.each([
+    [
+      'an element that contains itself',
+      { c: { type: 'Card', props: { title: 'T' }, children: ['c'] } },
+    ],
+    [
+      'a cycle through a Section',
+      {
+        c: { type: 'Card', props: { title: 'T' }, children: ['s'] },
+        s: { type: 'Section', props: {}, children: ['c'] },
+      },
+    ],
+    [
+      'a child shared by two parents',
+      {
+        c: { type: 'Card', props: { title: 'T' }, children: ['s', 's'] },
+        s: { type: 'Section', props: {}, children: [] },
+      },
+    ],
+  ])('shows the fallback for %s', (_, elements) => {
+    const spec = { root: 'c', elements }
+    expect(drawable({ catalog: '2026-11-30', spec })).toBeNull()
+    draw(card({ spec }))
+    expect(el.textContent).toBe('Deploys (as text)')
+  })
+
+  it('ignores elements the root does not reach, as Slack does', () => {
+    const spec = {
+      root: 'c',
+      elements: {
+        c: { type: 'Card', props: { title: 'Deploys' }, children: [] },
+        stray: { type: 'Button', props: { label: 'Go' }, children: [] },
+      },
+    }
+    expect(drawable({ catalog: '2026-11-30', spec })).toBe(spec)
+  })
 })

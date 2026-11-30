@@ -25,18 +25,33 @@ export const COMPONENTS = [
 ] as const
 export type CardComponent = (typeof COMPONENTS)[number]
 const known = new Set<string>(COMPONENTS)
+const has = (o: object, k: string) => Object.prototype.hasOwnProperty.call(o, k)
 
-/** The card's spec, when this app can draw it. */
+/**
+ * The card's spec, when this app can draw it: a tree from the root (the
+ * renderer follows every reference, so a cycle would never end and a shared
+ * child would be drawn once per path) whose elements are all known. The runner
+ * refuses other specs, but a log may hold cards it never checked.
+ */
 export function drawable(card: Pick<Card, 'catalog' | 'spec'>): Spec | null {
   const spec = card.spec as Spec | null
-  if (
-    !CATALOGS.has(card.catalog) ||
-    !spec ||
-    typeof spec !== 'object' ||
-    !spec.elements?.[spec.root]
-  )
+  if (!CATALOGS.has(card.catalog) || !spec || typeof spec !== 'object')
     return null
-  return Object.values(spec.elements).every((e) => e && known.has(e.type))
-    ? spec
-    : null
+  const { elements, root } = spec
+  if (!elements || typeof elements !== 'object') return null
+  if (typeof root !== 'string' || !has(elements, root)) return null
+  const seen = new Set<string>()
+  const todo = [root]
+  while (todo.length) {
+    const id = todo.pop()!
+    if (seen.has(id)) return null
+    seen.add(id)
+    const e = elements[id]
+    if (!e || !known.has(e.type)) return null
+    if (e.children !== undefined && !Array.isArray(e.children)) return null
+    // A child that names no element is drawn as nothing, as in Slack.
+    for (const c of e.children ?? [])
+      if (typeof c === 'string' && has(elements, c)) todo.push(c)
+  }
+  return spec
 }
