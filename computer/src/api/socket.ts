@@ -28,7 +28,7 @@ import type { ApiClientFrame, ApiError, ApiWriterFrame, JournalDelta, JournalEve
 import { log } from '../log.js';
 import type { HubSubscription, Sink } from './hub.js';
 import { WRITES } from './schema-methods.js';
-import { type Attached, apiError, type CallContext, type CallOutcome, type SubscribeOptions, type Subscription, type Writer } from './writer.js';
+import { type Attached, apiError, type CallContext, type CallOutcome, callContext, type SubscribeOptions, type Subscription, type Writer } from './writer.js';
 
 export const MAX_LINE = 1 << 20;
 /** The client's cap: a writer's result may carry an events page of up to 500 events. */
@@ -141,7 +141,7 @@ function connection(sock: net.Socket, writer: Writer, token: string, answering: 
     }
     switch (m?.t) {
       case 'call': {
-        const ctx: CallContext = { actor: m.actor, member: m.member, idempotencyKey: m.idempotencyKey, requestId: m.requestId, ...(m.attachments?.length && { attachments: m.attachments }) };
+        const ctx = callContext(m);
         const isWrite = WRITES.has(m.method as never);
         if (isWrite) writing++;
         answering(
@@ -252,7 +252,7 @@ export function dialApi(path: string, token: string, connect: (path: string) => 
       resolve({
         closed,
         call: (method, params, ctx) =>
-          request((id) => ({ t: 'call', id, method, params, actor: ctx.actor, member: ctx.member, idempotencyKey: ctx.idempotencyKey, requestId: ctx.requestId, attachments: ctx.attachments })),
+          request((id) => ({ t: 'call', id, method, params, ...callContext(ctx) })),
         subscribe: async (o) => {
           handlers = o;
           const out = await request((id) => ({ t: 'subscribe', id, after: o.after, tailTurns: o.tailTurns, deltas: o.deltas, resume: o.resume, mirror: o.mirror }));

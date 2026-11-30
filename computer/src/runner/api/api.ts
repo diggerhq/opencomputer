@@ -35,7 +35,7 @@
 
 import { log } from '../../log.js';
 import { mintId } from '../../session-ids.js';
-import { NOT_ASKED, type ApiActor, type ApiAttachment, type ApiError, type Person, type SlackFile } from '../../protocol.js';
+import { NOT_ASKED, type ApiActor, type ApiAttachment, type ApiError, type ApiSurface, type Person, type SlackFile } from '../../protocol.js';
 import type { Linked } from '../../links.js';
 import type { EventDataOf } from '../../api/schema-events.js';
 import type { Actor } from '../../api/schema-objects.js';
@@ -60,7 +60,12 @@ interface Waiting {
   text: string;
   actor: Actor;
   attachments: ApiAttachment[];
+  /** The surface it was typed on (design 022 3.1); absent: none named. */
+  surfaceId?: string;
 }
+
+/** What a message carries beside its text, from the `api` frame: its files and its surface. */
+type MessageOrigin = Pick<SentFrom, 'attachments' | 'surfaceId'>;
 
 /** `turns.send`'s `slack`: the Slack message the input is, as the Slack actor read it. `context`: the messages held for the thread since its last turn (none, or one `context` entry). */
 export interface SlackTurn {
@@ -118,6 +123,8 @@ export function echoText(text: string, actor: Actor): string {
 export class SessionApi implements Writer {
   readonly tap: Tap;
   readonly call: Writer['call'];
+  /** The session's connected surfaces as the platform last sent them on an `api` frame (design 022 3.1); undefined until one carried them. */
+  surfaces?: ApiSurface[];
   private queue: Waiting[] = [];
   /** Every turn this runner queued or started from the queue. */
   private taken = new Set<string>();
@@ -143,6 +150,7 @@ export class SessionApi implements Writer {
     const call = dispatch(log, this.handlers());
     const onWrite = o.onWrite;
     this.call = async (method, params, ctx) => {
+      if (ctx.surfaces) this.surfaces = ctx.surfaces;
       if (!WRITES.has(method as never)) return call(method, params, ctx);
       const t0 = performance.now();
       const out = await call(method, params, ctx);
@@ -257,18 +265,18 @@ export class SessionApi implements Writer {
   }
 
   /** A message into the session, as `turns.send` has it; `turnId`: the turn it starts, when the caller named one (the cloud's inbox). */
-  async send(text: string, actor: Actor, ifBusy: IfBusy, turnId: string = mintId('tn'), attachments: ApiAttachment[] = []): Promise<CallOutcome> {
+  async send(text: string, actor: Actor, ifBusy: IfBusy, turnId: string = mintId('tn'), origin: MessageOrigin = {}): Promise<CallOutcome> {
     await this.echo(text, actor);
-    if (!this.busy && !this.queue.length) return this.start({ turnId, text, actor, attachments }, { ifBusy });
+    const w: Waiting = { turnId, text, actor, attachments: origin.attachments ?? [], surfaceId: origin.surfaceId };
+    if (!this.busy && !this.queue.length) return this.start(w, { ifBusy });
     const cur = this.tap.cur;
-    if (ifBusy === 'interrupt') return this.interruptWith(text, actor, turnId, attachments);
+    if (ifBusy === 'interrupt') return this.interruptWith(w);
     if (ifBusy === 'steer' && cur) {
-      await this.run(() => this.session.send(text, undefined, this.files(attachments), undefined, { actor, ifBusy, turnId, attachments }));
+      await this.run(() => this.session.send(text, undefined, this.files(w.attachments), undefined, { ...this.sentFrom(w), ifBusy }));
       return this.sent(cur.id, 'steered');
     }
     if (this.queue.length >= QUEUE_MAX) return fail('queue_full', `at most ${QUEUE_MAX} turns may wait`, 409, { retryable: true, retryAfterMs: 5000 });
-    const w = { turnId, text, actor, attachments };
-    this.log.append('message.received', { input: text, ifBusy, delivery: 'queued', interruptedTurnIds: [], declinedAskIds: [], ...messageOrigin(attachments) }, { turnId: w.turnId, actor });
+    this.log.append('message.received', { input: text, ifBusy, delivery: 'queued', interruptedTurnIds: [], declinedAskIds: [], ...messageOrigin(w) }, { turnId: w.turnId, actor });
     this.log.append('turn.queued', { position: this.queue.length + 1, trigger: 'message', subagentId: null }, { turnId: w.turnId, actor });
     this.queue.push(w);
     this.taken.add(w.turnId);
@@ -276,9 +284,9 @@ export class SessionApi implements Writer {
   }
 
   /** A Slack message: the runner's Slack handling takes it; the turn it started, if it started one (a command, a steer and an answer to a prompt start none). */
-  private async slackTurn(text: string, m: SlackTurn, actor: Actor, turnId: string): Promise<CallOutcome> {
+  private async slackTurn(text: string, m: SlackTurn, actor: Actor, turnId: string, surfaceId: string | undefined): Promise<CallOutcome> {
     const cur = this.tap.cur?.id;
-    await this.run(() => this.o.slack!(text, m, { actor, turnId }));
+    await this.run(() => this.o.slack!(text, m, { actor, turnId, surfaceId }));
     const t = this.log.fold.turn(turnId);
     return { result: { turn: t ?? (cur && this.log.fold.turn(cur)) ?? null, delivery: t ? 'started' : cur ? 'steered' : 'none', duplicate: false, seq: this.log.lastSeq } };
   }
@@ -306,8 +314,13 @@ export class SessionApi implements Writer {
   }
 
   private async start(w: Waiting, from: Omit<SentFrom, 'actor' | 'turnId'>): Promise<CallOutcome> {
-    await this.run(() => this.session.send(w.text, undefined, this.files(w.attachments), undefined, { actor: w.actor, turnId: w.turnId, attachments: w.attachments, ...from }));
+    await this.run(() => this.session.send(w.text, undefined, this.files(w.attachments), undefined, { ...this.sentFrom(w), ...from }));
     return this.sent(w.turnId, from.recorded ? 'queued' : 'started');
+  }
+
+  /** A message as Session.send passes it to the tap. */
+  private sentFrom(w: Waiting): SentFrom {
+    return { actor: w.actor, turnId: w.turnId, attachments: w.attachments, surfaceId: w.surfaceId };
   }
 
   /** A turn ended: the next queued one starts. */
@@ -322,11 +335,12 @@ export class SessionApi implements Writer {
    * harness stop and the send follow in the background, in order with the
    * API's other sends (Slack's `!!` path, as a person typing it).
    */
-  private interruptWith(text: string, actor: Actor, turnId: string, attachments: ApiAttachment[]): CallOutcome {
+  private interruptWith(w: Waiting): CallOutcome {
+    const { text, actor, turnId, attachments } = w;
     this.cancelQueued(actor);
     const cur = this.tap.cur;
     if (cur) this.cancelling(cur.id, 'interrupted', actor);
-    const from: SentFrom = { actor, turnId, ifBusy: 'interrupt', interrupts: cur?.id, attachments };
+    const from: SentFrom = { ...this.sentFrom(w), ifBusy: 'interrupt', interrupts: cur?.id };
     this.tap.sent(text, undefined, false, from);
     const asks = this.tap.asks.openIds().length > 0;
     void this.run(async () => {
@@ -370,10 +384,10 @@ export class SessionApi implements Writer {
         // A message is its text or its files (work 126); the schema allows empty text, so the files are checked here.
         if (!p.input && !ctx.attachments?.length && !slack?.files?.length) return fail('invalid_request', 'a message needs text or an attachment', 400, { field: 'input' });
         return slack
-          ? this.slackTurn(p.input, slack, actorOf(ctx.actor), p.turnId ?? mintId('tn'))
-          : this.send(p.input, actorOf(ctx.actor), p.ifBusy ?? 'queue', p.turnId, ctx.attachments ?? []);
+          ? this.slackTurn(p.input, slack, actorOf(ctx.actor), p.turnId ?? mintId('tn'), ctx.surfaceId)
+          : this.send(p.input, actorOf(ctx.actor), p.ifBusy ?? 'queue', p.turnId, ctx);
       },
-      'sessions.compact': (p, ctx) => this.send(`/compact${p.instructions ? ` ${p.instructions}` : ''}`, actorOf(ctx.actor), 'queue'),
+      'sessions.compact': (p, ctx) => this.send(`/compact${p.instructions ? ` ${p.instructions}` : ''}`, actorOf(ctx.actor), 'queue', undefined, { surfaceId: ctx.surfaceId }),
       'sessions.interrupt': (p, ctx) => {
         const actor = actorOf(ctx.actor);
         const cur = this.tap.cur;

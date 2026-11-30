@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { CallOutcome, SubscribeOptions } from '../api/writer.js';
+import type { CallContext, CallOutcome, SubscribeOptions } from '../api/writer.js';
 import type { ApiActor, HostToGateway, JournalEvent } from '../protocol.js';
 import { apiBridge, type WriterPort } from './api-bridge.js';
 
@@ -12,6 +12,7 @@ function fakeWriter(o: { lag?: number } = {}) {
   const journal: JournalEvent[] = [];
   const subs = new Set<SubscribeOptions>();
   const calls: { method: string; params: unknown }[] = [];
+  const contexts: CallContext[] = [];
   const append = (type: string) => {
     const e: JournalEvent = { id: `ev_${journal.length}`, seq: journal.length + 1, createdAt: '', sessionId: S, turnId: null, type, actor: null, data: { pad: 'x'.repeat(200) } };
     journal.push(e);
@@ -19,8 +20,9 @@ function fakeWriter(o: { lag?: number } = {}) {
     return e;
   };
   const port: WriterPort = {
-    async call(method, params): Promise<CallOutcome> {
+    async call(method, params, ctx): Promise<CallOutcome> {
       calls.push({ method, params });
+      contexts.push(ctx);
       if (method === 'turns.send') {
         append('message.received');
         const e = append('turn.queued');
@@ -34,7 +36,7 @@ function fakeWriter(o: { lag?: number } = {}) {
       return { attached: { session: {}, after: so.after ?? 0, lastSeq: journal.length, epoch: 1 }, ack() {}, close: () => subs.delete(so) };
     },
   };
-  return { journal, subs, calls, append, port };
+  return { journal, subs, calls, contexts, append, port };
 }
 
 function gateway() {
@@ -66,6 +68,22 @@ describe('apiBridge', () => {
     expect(kinds).toEqual(['journal', 'api-result']);
     expect(g.journal()).toEqual([1, 2]);
     expect(g.sent[1]).toEqual({ t: 'api-result', id: 'a1', result: { delivery: 'queued', seq: 2 } });
+    b.stop();
+  });
+
+  it("hands the writer what the frame carries beside params: attachments, the turn's surface and the session's set (design 022 3.1)", async () => {
+    const w = fakeWriter();
+    const g = gateway();
+    const b = apiBridge({ send: g.send, writer: async () => w.port, disk: () => [] });
+    const attachments = [{ id: 'at_1', name: 'a.png', mimetype: 'image/png', bytes: 3 }];
+    const surfaces = [{ id: 'sf_aaaaaaaaaaaaaaaa', kind: 'app', link: { slack: null, client: null }, since: '2026-11-30T00:00:00Z' }];
+    await b.api({ ...frame('a1', 'turns.send', { input: 'hi' }), attachments, surfaceId: 'sf_aaaaaaaaaaaaaaaa', surfaces });
+    await b.api(frame('a2', 'turns.send', { input: 'hi' }));
+    expect(w.calls.map((c) => c.params)).toEqual([{ input: 'hi', sessionId: S }, { input: 'hi', sessionId: S }]);
+    expect(w.contexts).toEqual([
+      { actor, member: 'usr_1', idempotencyKey: undefined, requestId: undefined, attachments, surfaceId: 'sf_aaaaaaaaaaaaaaaa', surfaces },
+      { actor, member: 'usr_1', idempotencyKey: undefined, requestId: undefined },
+    ]);
     b.stop();
   });
 
