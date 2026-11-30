@@ -7,7 +7,7 @@ description: "A session's events are numbered by `seq` from 1 with no gaps; read
 {"id":"ev_0123456789abcdef","seq":412,"createdAt":"2026-01-01T12:00:00.000Z","sessionId":"cs_0123456789abcdef","turnId":"tn_0123456789ab","actor":{"id":"usr_...","name":"Ada","via":"opc","client":"opc/0.1.0"},"type":"message.received","data":{"input":"Add a test for the empty case","ifBusy":"steer","delivery":"steered","interruptedTurnIds":[],"declinedAskIds":[]}}
 ```
 
-`actor` is who caused the event (`via` is `slack`, `opc`, `dashboard` or `api`), or null. Event types and their `data` fields: [API schema](/reference/api-schema#events). A client must ignore types it does not know.
+`actor` is who caused the event (`via` is `slack`, `opc`, `app` or `api`; `dashboard`, on events recorded before, means `app`), or null. A message's `surfaceId` names the [surface](/api/surfaces) it was typed on. Event types and their `data` fields: [API schema](/reference/api-schema#events). A client must ignore types it does not know.
 
 ## Read a range
 

@@ -141,10 +141,11 @@ Pushed only on a Live `deltas:` stream; see [Live](/api/live#deltas). Each has `
 
 | Object | Fields |
 | --- | --- |
-| Session | `id` (`cs_` and 16 characters), `title`, `status` (`starting`, `running`, `waiting`, `idle`, `suspended`), `archived`, `aside?` (absent: false), `owner` (Person), `origin` (Origin), `settings` (`model`, `effort`, `mode`, `speed`), `metadata`, `activeTurnId`, `queued` (Turn list), `asks` (Ask list), `subagents` (Subagent list), `lastTurn` (TurnSummary or null), `lastText`, `context` (`usedTokens`, `windowTokens`), `lastSeq`, `createdAt`, `lastActiveAt`, `syncedAt`, `urls.dashboard` |
+| Session | `id` (`cs_` and 16 characters), `title`, `status` (`starting`, `running`, `waiting`, `idle`, `suspended`), `archived`, `aside?` (absent: false), `owner` (Person), `origin` (Origin), `surfaces` (SessionSurface list), `settings` (`model`, `effort`, `mode`, `speed`), `metadata`, `activeTurnId`, `queued` (Turn list), `asks` (Ask list), `subagents` (Subagent list), `lastTurn` (TurnSummary or null), `lastText`, `context` (`usedTokens`, `windowTokens`), `lastSeq`, `createdAt`, `lastActiveAt`, `syncedAt`, `urls.dashboard` |
 | Person | `id`, `name`, `email` |
-| Origin | `type` (`slack`, `opc`, `dashboard`, `api`), `client`, `slack` (`teamId`, `channelId`, `channelName`, `threadTs`, `url`) or null |
-| Actor | `id`, `name`, `via` (`slack`, `opc`, `dashboard`, `api`), `client` |
+| SessionSurface | `id` (`sf_` and 16 characters), `kind` (`app`, `slack`, `opc`, `api`; open), `link` (`slack`: `team`, `channel`, `ts`, or null; `client`: the API key's id, or null), `since`. See [Surfaces](/api/surfaces) |
+| Origin | `type` (`slack`, `opc`, `app`, `api`; `dashboard` on sessions created before means `app`), `client`, `slack` (`teamId`, `channelId`, `channelName`, `threadTs`, `url`) or null |
+| Actor | `id`, `name`, `via` (`slack`, `opc`, `app`, `api`; `dashboard` on events recorded before means `app`), `client` |
 | Turn | `id` (`tn_` and 12 characters), `sessionId`, `status` (`queued`, `running`, `cancelling`, `completed`, `failed`, `cancelled`), `trigger` (`message`, `subagent`), `subagentId`, `ifBusy`, `input`, `author` (Actor or null), `steering` (list of `input`, `author`, `createdAt`), `createdAt`, `startedAt`, `endedAt`, `text`, `error` (TurnError or null), `reason` (`interrupted`, `withdrawn` or null), `forced`, `usage` (Usage or null) |
 | TurnError | `code` (`model_rejected`, `model_unavailable`, `model_stream_failed`, `context_too_long`, `runtime_lost`, `runtime_failed`, `tool_failed`, `agent_failed`), `message` |
 | Usage | `inputTokens`, `outputTokens`, `reasoningTokens`, `cachedTokens`, `cacheWriteTokens`, `costUsd` |
