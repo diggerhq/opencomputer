@@ -43,6 +43,7 @@ export * from './protocol-workspace.js';
 // come in and `delta` goes out (protocol-api.ts); `start` carries the session's `role`. A host whose
 // `welcome` says another number closes the link and asks for its self-update (host/release.ts).
 // Still 6 (work 126): an `api` frame's `call` may carry `attachments` (ApiAttachment[], metadata only).
+// Still 6 (design 022 3.1): it may carry `surfaceId` and `surfaces` (ApiSurface[]) too, for the same reason.
 // Optional and additive, so a 6 without it reads unchanged and no field changed meaning; a bump
 // would force the gateway and every host to update in lockstep for a field either side may omit.
 export const PROTOCOL_VERSION = 6;

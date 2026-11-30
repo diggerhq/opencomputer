@@ -150,14 +150,14 @@ describe('SessionApi', () => {
     expect(plain).toMatchObject({ text: expect.stringContaining('from the web:\n> ship &lt;it&gt;') });
   });
 
-  it('a message over the wire carries only the member id: quoted under the owner\'s name, or "Someone", never the id', async () => {
+  it('a message over the wire carries only the member id: quoted under the owner\'s name, or "Someone", never the id; `app` and the older `dashboard` both read "the web"', async () => {
     const w = await world();
     const posts = () =>
       w.rec.filter((r) => (r as { slack?: string }).slack === 'chat.postMessage').map((r) => (r as { args: { text: string } }).args.text);
-    const wire = (id: string) => ({ actor: { id, name: null, via: 'dashboard' as const, client: null }, member: id });
-    result(await w.call('turns.send', { input: 'one' }, wire(OWNER.userId)));
+    const wire = (id: string, via: string) => ({ actor: { id, name: null, via, client: null }, member: id });
+    result(await w.call('turns.send', { input: 'one' }, wire(OWNER.userId, 'dashboard')));
     await w.t.feed(w.T.first(), w.T.done());
-    result(await w.call('turns.send', { input: 'two' }, wire('usr_bob')));
+    result(await w.call('turns.send', { input: 'two' }, wire('usr_bob', 'app')));
     expect(posts()).toEqual(['*Ann* from the web:\n> one', '*Someone* from the web:\n> two']);
   });
 
@@ -333,11 +333,12 @@ describe('SessionApi', () => {
     expect(askIds).toHaveLength(2);
     expect(result(await w.call('turns.send', { input: 'later', ifBusy: 'queue' })).delivery).toBe('queued');
     expect(w.of('ask.closed')).toHaveLength(0);
-    const s = result(await w.call('turns.send', { input: 'use pnpm', ifBusy: 'steer' }, BOB));
+    const s = result(await w.call('turns.send', { input: 'use pnpm', ifBusy: 'steer' }, { ...BOB, surfaceId: 'sf_bbbbbbbbbbbbbbbb' }));
     expect(s.delivery).toBe('steered');
     expect(s.turn.id).toBe(a.turn.id);
     const got = w.of('message.received').at(-1)!;
-    expect(got.data).toMatchObject({ delivery: 'steered', declinedAskIds: askIds });
+    // The answer to the asks is recorded from the surface it was typed on (design 022 3.1).
+    expect(got.data).toMatchObject({ delivery: 'steered', declinedAskIds: askIds, surfaceId: 'sf_bbbbbbbbbbbbbbbb' });
     const closed = w.of('ask.closed').map((e) => (e.data as { ask: Record<string, unknown> }).ask);
     expect(closed.map((k) => k.status)).toEqual(['declined', 'declined']);
     for (const k of closed) expect(k).toMatchObject({ answer: { message: 'use pnpm', messageSeq: got.seq }, closedBy: { id: 'usr_bob' } });

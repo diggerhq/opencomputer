@@ -9,7 +9,7 @@
 
 import net from 'node:net';
 import type { ApiClientFrame, ApiError, WhereResult } from '../protocol.js';
-import type { CallContext, CallOutcome } from '../api/writer.js';
+import { type CallContext, type CallOutcome, callContext } from '../api/writer.js';
 import { ndjson, writeLine } from './ndjson.js';
 import { errors } from './rpc.js';
 
@@ -69,7 +69,7 @@ export const dialWriter: DialWriter = (where, h) =>
 
     const link: WriterLink = {
       call: (method, params, ctx) =>
-        ask({ t: 'call', method, params, actor: ctx.actor, member: ctx.member, idempotencyKey: ctx.idempotencyKey, requestId: ctx.requestId }),
+        ask({ t: 'call', method, params, ...callContext(ctx) }),
       close: () => {
         mine = true;
         sock.destroy();

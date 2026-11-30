@@ -9,7 +9,7 @@
 // cursor exactly once and in order, then live ones, and is detached rather
 // than allowed to fall unboundedly behind.
 
-import type { ApiActor, ApiAttachment, ApiError, JournalDelta, JournalEvent } from '../protocol.js';
+import type { ApiActor, ApiAttachment, ApiError, ApiSurface, JournalDelta, JournalEvent } from '../protocol.js';
 
 /**
  * The writer call that journals a host-side event (the host's wire-link: terminals, uploads). Not a
@@ -27,7 +27,22 @@ export interface CallContext {
   requestId?: string;
   /** A `turns.send`'s attachments (work 126): the gateway's `api` frame carries them beside the params, as Org's metadata, never the sender's claim. */
   attachments?: ApiAttachment[];
+  /** The surface the message was typed on (design 022 3.1), stamped by the SessionLog and carried by the frame beside the params. */
+  surfaceId?: string;
+  /** The session's connected surfaces (design 022 3.1), as Org last pushed them to Computer. */
+  surfaces?: ApiSurface[];
 }
+
+/** A call's context from the frame that carried it (the gateway's `api`, or a client's `call`): only what is set. */
+export const callContext = (m: Omit<CallContext, 'surfaceId'> & { surfaceId?: string | null }): CallContext => ({
+  actor: m.actor,
+  member: m.member,
+  idempotencyKey: m.idempotencyKey,
+  requestId: m.requestId,
+  ...(m.attachments?.length && { attachments: m.attachments }),
+  ...(m.surfaceId && { surfaceId: m.surfaceId }),
+  ...(m.surfaces && { surfaces: m.surfaces }),
+});
 
 /** A call's outcome: the method's result body (schema-methods.ts METHODS[method].result), or an API error. */
 export type CallOutcome = { result: unknown; error?: undefined } | { error: ApiError; result?: undefined };
