@@ -120,6 +120,8 @@ export interface ClientOptions {
   keepEvents?: boolean;
   /** Runs `fn` as the one sender across tabs; a Web Lock in a browser. Default: runs it at once. */
   lock?(name: string, fn: () => Promise<void>): Promise<void>;
+  /** Whether the page is shown: Live's clock is measured only then (design 022, 8.2). Default: always. */
+  visible?: Signal<boolean>;
   /** For tests. */
   now?(): number;
   random?(): number;
@@ -137,6 +139,11 @@ export interface Client {
   /** A `cl_` id, made once and kept in storage. */
   clientId: string;
   status: Signal<"connecting" | "online" | "offline">;
+  /**
+   * Live's clock against this one, from pings on the open socket (design 022, 8.2; clock.ts): `offset`
+   * is Live's time minus this clock's, `rtt` the round trip, ms. Null until a round has a sample.
+   */
+  clock(): { offset: number; rtt: number } | null;
   /**
    * The cursor and the rows are kept in storage. The first value is the rows held, as a frame with
    * `from: null`; any later frame with `from: null` (a snapshot after `reset`) replaces every row.

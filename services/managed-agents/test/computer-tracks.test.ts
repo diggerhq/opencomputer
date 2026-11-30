@@ -320,6 +320,15 @@ describe("the Computer actor of tracks and threads", () => {
     await until(() => fakes.published, (all) => all.length > 0, "delta published");
     await sleep(50);
     expect(fakes.published).toEqual([{ stream: `deltas:${SESSION(1)}`, frame: { epoch: 3, deltas } }]);
+    // A stamped delta notes when it got here; an unstamped one and a malformed one pass as they came (design 022, 8.2).
+    const got = Date.now();
+    const stamped = [{ type: "text", turnId: "turn_1", data: "he", offset: 0, at: 1000, hops: { h: 1010 } }, null];
+    socket.send(JSON.stringify({ t: "delta", sessionId: SESSION(1), epoch: 3, deltas: stamped }));
+    await until(() => fakes.published, (all) => all.length > 1, "stamped delta published");
+    const [hopped, bad] = (fakes.published[1]!.frame as { deltas: [{ at: number; hops: { h: number; c: number } }, null] }).deltas;
+    expect(hopped).toMatchObject({ at: 1000, hops: { h: 1010 } });
+    expect(hopped.hops.c).toBeGreaterThanOrEqual(got);
+    expect(bad).toBeNull();
     const lease = Date.now() + 60_000;
     await stub.watch(SESSION(1), lease);
     await stub.watch(SESSION(1), Date.now() - 1);

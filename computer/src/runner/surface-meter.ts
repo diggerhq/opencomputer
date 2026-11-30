@@ -9,10 +9,16 @@
 // whose arguments are in `queuedSince` carries content that has waited since
 // then (segment.ts), so `queued_ms` plus the call's own duration is how stale
 // the content was when the person could see it (work 082, `client.lag`).
+// `textQueuedSince` is the same for the model's text alone: Slack's text lag
+// beside the app's (design 022, 8.2; web/src/surface/store/hot-path.ts). It
+// starts when the model's delta reached the session, before the session's
+// hold-back and text filter (session.ts carries that moment into the segment),
+// as the app's lag starts at the delta's `at`.
 //
 // Invariants: the wrapper never changes arguments, results or errors, and an
-// observer that throws is ignored. Only the method name, duration, outcome
-// and rate-limit facts leave; never arguments or responses.
+// observer that throws is ignored. Only the method name, duration, outcome,
+// rate-limit facts, the placeholder mark and the queued times leave; never
+// arguments or responses.
 
 /** Calls that change what a person sees in the thread. */
 export const VISIBLE_METHODS = new Set([
@@ -31,6 +37,9 @@ export const placeholderWrites = new WeakSet<object>();
 /** Arguments of writes carrying content, and when (`performance.now()`) the oldest of it was queued; never sent anywhere. */
 export const queuedSince = new WeakMap<object, number>();
 
+/** The same for the model text such a write carries, when it carries any (design 022, 8.2); never sent anywhere. */
+export const textQueuedSince = new WeakMap<object, number>();
+
 export interface SurfaceCall {
   method: string;
   ms: number;
@@ -43,6 +52,8 @@ export interface SurfaceCall {
   placeholder?: boolean;
   /** How long the oldest content in this write waited before the call was made, ms. */
   queuedMs?: number;
+  /** The same for the oldest model text in it, when it carries any: Slack's text lag is this plus `ms`. */
+  textQueuedMs?: number;
 }
 
 /**
@@ -92,9 +103,11 @@ export function meteredClient<T extends object>(client: T, observe: (c: SurfaceC
         const started = now();
         const a = args[0] && typeof args[0] === 'object' ? (args[0] as object) : undefined;
         const since = a && queuedSince.get(a);
+        const textSince = a && textQueuedSince.get(a);
         const mark = {
           ...(a && placeholderWrites.has(a) ? { placeholder: true } : {}),
           ...(since !== undefined ? { queuedMs: Math.max(0, Math.round(started - since)) } : {}),
+          ...(textSince !== undefined ? { textQueuedMs: Math.max(0, Math.round(started - textSince)) } : {}),
         };
         let r: unknown;
         try {

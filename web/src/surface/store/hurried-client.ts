@@ -1,4 +1,4 @@
-import { createClient, type Client, type Storage } from '@opencomputer/sdk/computer'
+import { createClient, type Client, type Signal, type Storage } from '@opencomputer/sdk/computer'
 import type { Host } from '../host'
 
 // The surface's client, whose waits can be cut short when the network is back.
@@ -13,6 +13,7 @@ export function hurriedClient(host: Host, storage: Storage): { client: Client; h
     connect: () => host.connect(),
     storage,
     uploadTo: host.api.uploadTo ? (url, req) => host.api.uploadTo!(url, req) : undefined,
+    visible: typeof document === 'undefined' ? undefined : pageVisible(),
     lock:
       typeof navigator !== 'undefined' && navigator.locks
         ? (name, fn) => navigator.locks.request(name, fn)
@@ -39,4 +40,17 @@ export function hurriedClient(host: Host, storage: Storage): { client: Client; h
     }
   }
   return { client, hurry }
+}
+
+// Whether the page is shown: the client measures Live's clock only then (design 022, 8.2).
+function pageVisible(): Signal<boolean> {
+  const get = () => document.visibilityState === 'visible'
+  return {
+    get,
+    subscribe(cb) {
+      const changed = () => cb(get())
+      document.addEventListener('visibilitychange', changed)
+      return () => document.removeEventListener('visibilitychange', changed)
+    },
+  }
 }

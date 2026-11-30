@@ -182,6 +182,7 @@ describe("the allowlist of tracks and threads", () => {
     ["POST", "/feed/mismatch"],
     ["GET", "/occurrences"],
     ["GET", "/live"],
+    ["POST", "/telemetry"],
     ["GET", "/work/threads"],
     ["GET", "/work/overview"],
     ["GET", "/work/tracks/trk_0123456789abcdef/doc"],
