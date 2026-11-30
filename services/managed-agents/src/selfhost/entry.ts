@@ -54,6 +54,17 @@ function computerPath(pathname: string): boolean {
   );
 }
 
+/**
+ * Dashboard reads outside the Computer path, which the self-hosted account answers as empty or not
+ * set up (account.ts) so the Connections page shows its normal empty states instead of a 404.
+ */
+export function dashboardRoute(method: string, pathname: string): boolean {
+  return (
+    (method === "GET" && (pathname === "/v1/github" || pathname === "/v1/connections" || pathname === "/v1/agents")) ||
+    (method === "POST" && pathname === "/v1/github/connect")
+  );
+}
+
 /** The operator's principal, as auth.ts builds it for a bearer equal to BLUE_API_KEY. */
 async function operatorPrincipal(org: string): Promise<Principal> {
   const subject = await memberId("local");
@@ -164,7 +175,7 @@ export default {
       url.pathname = "/v1/computer/slack/callback";
       request = new Request(url, request);
     }
-    if (!computerPath(url.pathname)) return Response.json({ error: "not_found" }, { status: 404 });
+    if (!computerPath(url.pathname) && !dashboardRoute(request.method, url.pathname)) return Response.json({ error: "not_found" }, { status: 404 });
     return edge.fetch(request, (slackPath(url.pathname) ? await withSlackApp(env) : env) as never, context);
   },
 };

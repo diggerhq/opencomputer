@@ -38,6 +38,16 @@ export default defineConfig({
         test: { name: "live", include: ["test/live.test.ts"] },
       },
       {
+        // The self-hosted gateway's Worker (selfhost/gateway): its routes outside the Computer path.
+        plugins: [
+          cloudflareTest({
+            wrangler: { configPath: "./wrangler.selfhost.jsonc" },
+            miniflare: { bindings: { BLUE_API_KEY: "selfhost-test-key" } },
+          }),
+        ],
+        test: { name: "selfhost", include: ["test/selfhost-entry.test.ts"] },
+      },
+      {
         // Tracks and threads: the Slack actor alone, with fakes of Org, SessionLog, Computer and Slack's Web API.
         plugins: [
           cloudflareTest({
