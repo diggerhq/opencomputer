@@ -142,18 +142,19 @@ describe('subagents', () => {
     ev('tool.completed', 't1', { callId: 'c2', parentCallId: 'c1', subagentId: 'sa_1' }),
     ev('tool.started', 't1', { callId: 'c3', parentCallId: 'c1', subagentId: 'sa_1', title: 'Read a file' }),
   ]
-  type Sub = Extract<Item, { kind: 'subagent' }>
-  const subOf = (items: Item[]) => items.find((i): i is Sub => i.kind === 'subagent')!
+  type Group = Extract<Item, { kind: 'subagents' }>
+  const groups = (items: Item[]) => items.filter((i): i is Group => i.kind === 'subagents')
+  const subOf = (items: Item[]) => groups(items)[0].subs[0]
 
-  it('a running subagent is its own item, with its steps and what it is doing now', () => {
+  it('a running subagent is a row of its own group, with its steps and what it is doing now', () => {
     const items = buildTranscript(launched())
-    expect(items.map((i) => i.kind)).toEqual(['user', 'work', 'subagent'])
+    expect(items.map((i) => i.kind)).toEqual(['user', 'subagents'])
     const s = subOf(items)
     expect(s.steps.map((x) => [x.title, x.status])).toEqual([['Grep handler', 'done'], ['Read a file', 'running']])
     expect(s.activity).toBe('Read a file')
     expect(s.sub.toolCalls).toBe(2)
-    // Its steps are not the turn's.
-    expect(works(items)[0].entries).toHaveLength(1)
+    // Its steps are not the turn's, and its launch is its row: the turn's line, which only launched it, is not drawn.
+    expect(works(items)).toEqual([])
   })
 
   it('an ended subagent keeps its place, takes its final state and stops showing activity', () => {
@@ -164,10 +165,68 @@ describe('subagents', () => {
       ev('message.completed', 't1', { text: 'Two callers.' }),
       ev('turn.completed', 't1'),
     ])
-    expect(items.map((i) => i.kind)).toEqual(['user', 'work', 'subagent', 'agent'])
+    expect(items.map((i) => i.kind)).toEqual(['user', 'subagents', 'agent'])
     const s = subOf(items)
     expect([s.sub.status, s.sub.toolCalls, s.sub.result, s.activity]).toEqual(['completed', 5, 'Two callers.', null])
     expect(s.steps.every((x) => x.status === 'done')).toBe(true)
+  })
+
+  // Work 148: the parent thinking and launching the next is not a line of its own.
+  const another = (n: number, more: Record<string, unknown> = {}) =>
+    sa('running', { id: `sa_${n}`, callId: `c${n}0`, name: `Sub ${n}`, ...more })
+  const launch = (n: number) => [
+    ev('reasoning.completed', 't1', { text: `Now sub ${n}.`, durationMs: 800 }),
+    ev('tool.started', 't1', { callId: `c${n}0`, title: `Agent: Sub ${n}` }),
+    ev('subagent.started', 't1', { subagent: another(n) }),
+    ev('tool.completed', 't1', { callId: `c${n}0` }),
+  ]
+
+  it('subagents launched one after another are one group, with no work line between them', () => {
+    const items = buildTranscript([...launched(), ...launch(2), ...launch(3), ev('turn.completed', 't1')])
+    expect(items.map((i) => i.kind)).toEqual(['user', 'subagents'])
+    const [g] = groups(items)
+    expect(g.key).toBe('sa-sa_1')
+    expect(g.subs.map((r) => r.sub.name)).toEqual(['Find the callers', 'Sub 2', 'Sub 3'])
+    // The thinking that led to each launch goes with it; the launch is the row.
+    expect(g.subs[1].before).toMatchObject([{ kind: 'thinking', text: 'Now sub 2.' }])
+    expect(g.subs[0].before).toEqual([])
+  })
+
+  it('other parent work between two subagents ends the group and keeps its line', () => {
+    const items = buildTranscript([
+      ...launched(),
+      ev('tool.started', 't1', { callId: 'c9', title: 'Read a file' }),
+      ev('tool.completed', 't1', { callId: 'c9' }),
+      ...launch(2),
+      ev('turn.completed', 't1'),
+    ])
+    expect(items.map((i) => i.kind)).toEqual(['user', 'subagents', 'work', 'subagents'])
+    const between = works(items)[0]
+    expect(between.entries.map((en) => en.kind)).toEqual(['step', 'thinking'])
+  })
+
+  it('a message between two subagents ends the group', () => {
+    const items = buildTranscript([...launched(), ev('message.completed', 't1', { text: 'One more.' }), ...launch(2)])
+    expect(items.map((i) => i.kind)).toEqual(['user', 'subagents', 'work', 'agent', 'subagents'])
+  })
+
+  it('a line that only launched is not drawn; one that did more keeps the rest', () => {
+    const only = buildTranscript([ev('turn.started', 't1'), ...launch(2), ev('turn.completed', 't1')])
+    expect(only.map((i) => i.kind)).toEqual(['work', 'subagents'])
+    expect(works(only)[0].entries.map((en) => en.kind)).toEqual(['thinking'])
+    const bare = buildTranscript([
+      ev('turn.started', 't1'),
+      ev('tool.started', 't1', { callId: 'c20', title: 'Agent: Sub 2' }),
+      ev('subagent.started', 't1', { subagent: another(2) }),
+      ev('turn.completed', 't1'),
+    ])
+    expect(bare.map((i) => i.kind)).toEqual(['subagents'])
+  })
+
+  it('the parent working on after the last subagent keeps its line', () => {
+    const items = buildTranscript([...launched(), ...launch(2), ev('reasoning.completed', 't1', { text: 'Wait for them.', durationMs: 500 })])
+    expect(items.map((i) => i.kind)).toEqual(['user', 'subagents', 'work'])
+    expect(groups(items)[0].subs).toHaveLength(2)
   })
 })
 
