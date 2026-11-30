@@ -1,7 +1,8 @@
 // Org's contract (tracks and threads, spec 35 and 36.1): its RPC methods and the values they pass,
 // the session rows and feed rows the edge and other actors hold, and the limits both sides check.
 
-import type { Origin, Session, SessionAccess } from "../../api-objects/objects.js";
+import type { Origin, Session, SessionAccess, SessionSurface } from "../../api-objects/objects.js";
+import type { SurfaceSpec } from "../../ids/surface-ids.js";
 import type { Access, Principal } from "../../auth/principal.js";
 import type { Dead } from "../../durable/outbox.js";
 import type { Reply } from "../../durable/rpc-reply.js";
@@ -248,7 +249,9 @@ export interface OrgRpc {
   /** SessionLog only, when it holds none. */
   access(sessionId: string): Promise<Access | null>;
   /** Computer only. */
-  forHost(machine: string): Promise<{ sessions: { sessionId: string; access: Access }[]; admins: string[]; knowledge: string | null }>;
+  forHost(machine: string): Promise<{ sessions: { sessionId: string; access: Access; surfaces: SessionSurface[] }[]; admins: string[]; knowledge: string | null }>;
+  /** SessionLog only: a surface a message was first written from (an API key's, `opc`'s), connected to the session (design 022 3.1). */
+  addSurface(sessionId: string, surface: SurfaceSpec): Promise<void>;
   /** Computer only: whether a member (`usr_…`) is an admin, as Org last saw them (a session secret's owner rule in Slack). */
   isAdmin(member: string): Promise<boolean>;
   repository(p: Principal): Promise<Repository | null>;

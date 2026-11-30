@@ -39,7 +39,7 @@ export const Person = Schema.Struct({ id: Schema.String, name: Schema.String, em
 export const Actor = Schema.Struct({
   id: Schema.String,
   name: Schema.String,
-  via: open(['slack', 'opc', 'dashboard', 'api']),
+  via: open(['slack', 'opc', 'app', 'api'], '`dashboard`, on events recorded before it was renamed, is the same as `app`'),
   client: NullString,
 }).annotate({ identifier: 'Actor' });
 
@@ -203,7 +203,7 @@ export const SessionStatus = open(['starting', 'running', 'waiting', 'idle', 'su
 export const Settings = Schema.Struct({ model: NullString, effort: NullString, mode: Schema.String, speed: NullString }).annotate({ identifier: 'Settings' });
 
 export const Origin = Schema.Struct({
-  type: open(['slack', 'opc', 'dashboard', 'api']),
+  type: open(['slack', 'opc', 'app', 'api'], '`dashboard`, on sessions created before it was renamed, is the same as `app`'),
   client: NullString,
   slack: Schema.NullOr(Schema.Struct({ teamId: NullString, channelId: Schema.String, channelName: NullString, threadTs: NullString, url: NullString })),
 }).annotate({ identifier: 'Origin' });
@@ -219,6 +219,24 @@ export const SessionAccess = Schema.Struct({
   people: Schema.Array(Schema.String),
 }).annotate({ identifier: 'SessionAccess' });
 
+/**
+ * A surface connected to a session: where people read and write it. One per surface, not per kind: one `app`
+ * (always present), one `opc`, one per Slack thread and one per API key. Readers ignore kinds they do not know.
+ * Connected means bound durably: the session was created from it, it was linked, or a message was written
+ * from it. A row is not removed, a deleted Slack thread's included.
+ */
+export const SessionSurface = Schema.Struct({
+  id: SurfaceId,
+  kind: open(['app', 'slack', 'opc', 'api']),
+  /** `slack`: the thread, for kind `slack`. `client`: the API key's id, for kind `api`. */
+  link: Schema.Struct({
+    slack: Schema.NullOr(Schema.Struct({ team: Schema.String, channel: Schema.String, ts: Schema.String })),
+    client: NullString,
+  }),
+  /** When it was connected; a session's creation time for a surface connected before surfaces were recorded. */
+  since: Time,
+}).annotate({ identifier: 'SessionSurface' });
+
 export const Session = Schema.Struct({
   id: SessionId,
   title: Schema.String,
@@ -233,6 +251,8 @@ export const Session = Schema.Struct({
   access: Schema.optionalKey(SessionAccess),
   /** Whether the caller may change `access`: its owner, someone in `people`, or an organization admin. Sent with `access`. */
   canManageAccess: Schema.optionalKey(Schema.Boolean),
+  /** The surfaces connected to it, oldest first; `app` is always one. The hosted API's: it always sends it; absent (a computer's own answer) says nothing. */
+  surfaces: Schema.optionalKey(Schema.Array(SessionSurface)),
   owner: Person,
   origin: Origin,
   settings: Settings,

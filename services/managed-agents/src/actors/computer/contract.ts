@@ -1,7 +1,7 @@
 // Computer's contract (spec 36.3): the RPC methods the other actors call on a machine's Computer, and
 // their values. Implemented in durable-object.ts. Types only; nothing here runs.
 
-import type { SessionSettings } from "../../api-objects/objects.js";
+import type { SessionSettings, SessionSurface } from "../../api-objects/objects.js";
 import type { Access, Principal } from "../../auth/principal.js";
 import type { RoleSpec, SessionRow } from "../org/contract.js";
 import type { AssertedApiKey } from "../../edge/auth.js";
@@ -33,6 +33,8 @@ export interface ComputerRpc {
   setAccess(sessionId: string, access: Access, admins: string[]): Promise<void>;
   /** Once: the organization's default access as this Computer held it (settings `accessDefault`, `apiAccessDefault`); null where it held none. */
   accessCarry(): Promise<AccessCarry>;
+  /** A session's surfaces (design 022 3.1): kept, and sent with its next `api` frame. */
+  setSurfaces(sessionId: string, surfaces: SessionSurface[]): Promise<void>;
   /** Org: the knowledge repository; Slack: people or credentials. */
   changed(source: "org" | "slack"): Promise<void>;
 

@@ -137,6 +137,7 @@ const entry = (id: string, kind: InboxEntry["kind"] = "turn", body: unknown = { 
   actor: { subject: "usr_01hzy3v8k2m4n6p8q0r2s4t6v8", kind: "member", via: "api", admin: false },
   trace: "req_1",
   at: Date.now(),
+  surfaceId: null,
 });
 
 const SESSION = (n: number) => `cs_${String(n).padStart(26, "0")}`;

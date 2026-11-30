@@ -50,6 +50,8 @@ export interface Fakes {
   accessReads: number;
   /** Everything Org was sent. */
   summaries: SummaryPub[];
+  /** Org's `addSurface` calls: the session and the surface. */
+  surfaces: [string, unknown][];
   /** The revision `Org.acceptSummary` answers; default: the one sent. A function may throw. */
   orgAnswers: ((pub: SummaryPub, log: SessionLogDurableObject) => number | Promise<number>) | null;
   /** Every drain call's machine. */
@@ -71,6 +73,7 @@ export async function openLog(over: Partial<Fakes> = {}) {
     access: accessOf(),
     accessReads: 0,
     summaries: [],
+    surfaces: [],
     orgAnswers: null,
     drains: [],
     drain: () => undefined,
@@ -86,6 +89,7 @@ export async function openLog(over: Partial<Fakes> = {}) {
           fakes.accessReads++;
           return fakes.access;
         },
+        addSurface: async (sessionId, surface) => void fakes.surfaces.push([sessionId, surface]),
         acceptSummary: async (pub) => {
           // A real stub never answers in the caller's own tick.
           await Promise.resolve();

@@ -10,7 +10,7 @@ import { ORG_STEPS, SESSION_LOG_MIGRATIONS, SLACK_STEPS } from "./fixtures/pre-c
 /**
  * Org's, Slack's and SessionLog's storage steps were collapsed into one initial step each before
  * their first deploy. A fresh store ends with the same tables, columns, indexes and seeded rows
- * either way; only `_migrations.applied` differs (the number of steps). Steps added to Org since
+ * either way; only `_migrations.applied` differs (the number of steps). Steps added to Org and SessionLog since
  * (`ORG` past its first) are not part of the fold.
  */
 
@@ -87,5 +87,5 @@ describe("storage steps collapsed before the first deploy", () => {
   });
   it("Slack: a fresh store has the schema the four steps gave it", () => same("collapse-slack", SLACK_STEPS, SLACK));
   it("SessionLog: on its production tables, the two steps and the one give the same schema", () =>
-    same("collapse-session-log", SESSION_LOG_MIGRATIONS, SESSION_LOG, SESSION_LOG_SCHEMA));
+    same("collapse-session-log", SESSION_LOG_MIGRATIONS, SESSION_LOG.slice(0, 1), SESSION_LOG_SCHEMA));
 });

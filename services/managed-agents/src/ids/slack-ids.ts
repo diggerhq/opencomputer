@@ -3,7 +3,8 @@
 
 import { CROCKFORD } from "./session-ids.js";
 
-async function crockford(text: string, n: number): Promise<string> {
+/** `n` Crockford characters of the SHA-256 of `text`, 5 bits of a byte each. */
+export async function crockford(text: string, n: number): Promise<string> {
   const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text)));
   let out = "";
   for (let i = 0; i < n; i++) out += CROCKFORD[digest[i]! & 31];

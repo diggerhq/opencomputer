@@ -21,12 +21,14 @@ import { type Reply } from "../../durable/rpc-reply.js";
 import { type SessionLogRpc } from "../session-log/contract.js";
 import { type SlackRpc } from "../slack/contract.js";
 import { computerSessionId } from "../../host-protocol/session-key.js";
-import { memberId } from "../../ids/session-ids.js";
+import { memberId, mintId } from "../../ids/session-ids.js";
 import * as feeds from "./feed.js";
 import * as repositories from "./repository.js";
 import type { Fetch, StoredRepository, TokenMinter } from "./repository.js";
 import { completeFolded, STEPS } from "./schema.js";
 import * as sessions from "./sessions.js";
+import * as surfaces from "./surfaces.js";
+import { slackSurface, type SurfaceSpec } from "../../ids/surface-ids.js";
 import { accessOf } from "./access.js";
 import * as attachments from "./attachments.js";
 import { attachmentKey, attachmentPrefix, attachmentsOf, type Attachments, type AttachmentsEnv } from "../../attachments/store.js";
@@ -51,7 +53,7 @@ async function memberIds(access: unknown): Promise<CreateSession["access"]> {
 
 /** Every call Org makes out. A test replaces members of it. */
 export interface OrgOut {
-  computer(machine: string): Pick<ComputerRpc, "start" | "stop" | "setAccess" | "changed" | "accessCarry">;
+  computer(machine: string): Pick<ComputerRpc, "start" | "stop" | "setAccess" | "setSurfaces" | "changed" | "accessCarry">;
   log(sessionId: string): Pick<SessionLogRpc, "setAccess" | "accept" | "destroy">;
   slack(): Pick<SlackRpc, "announce" | "notify">;
   live(): Pick<LiveRpc, "publish">;
@@ -155,6 +157,11 @@ export class OrgDurableObject extends DurableObject<OrgEnv> implements OrgRpc {
         if (!s || !access) return;
         return this.out.computer(s.machine).setAccess(sessionId, access, sessions.adminsOf(sql));
       }
+      case "Computer.setSurfaces": {
+        const s = readSession(sql, sessionId);
+        if (!s) return;
+        return this.out.computer(s.machine).setSurfaces(sessionId, surfaces.surfacesOf(sql, sessionId));
+      }
       case "Computer.stop":
         return this.out.computer((body.machine as string | undefined) ?? this.org).stop(sessionId);
       case "Computer.changed":
@@ -178,7 +185,8 @@ export class OrgDurableObject extends DurableObject<OrgEnv> implements OrgRpc {
       case "Slack.announce": {
         if (!readSession(sql, sessionId)) return;
         const { threadKey } = await this.out.slack().announce({ sessionId, parent: body.parent as string, brief: body.brief as string });
-        sessions.setSlackThread(sql, sessionId, threadKey);
+        sessions.setSlackThread(sql, Date.now(), sessionId, threadKey, await slackSurface(sessionId, threadKey));
+        this.flush();
         return;
       }
       case "SessionLog.wake": {
@@ -232,6 +240,11 @@ export class OrgDurableObject extends DurableObject<OrgEnv> implements OrgRpc {
       accessCarry: async () => {
         sessions.carryAccessDefaults(sql, await this.out.computer(this.org).accessCarry());
       },
+      // Armed once by a migration step (schema.ts): the surfaces of the sessions created before they were recorded.
+      surfaceCarry: async () => {
+        await surfaces.carry(sql, (machine) => owed.add(sql, { group: "changed", key: `changed:surfaces:${machine}`, call: "Computer.changed", body: { machine } }));
+        this.flush();
+      },
       age: () => {
         work.age(sql, Date.now());
         alarms.set(sql, "age", Date.now() + AGE_EVERY_MS);
@@ -257,7 +270,10 @@ export class OrgDurableObject extends DurableObject<OrgEnv> implements OrgRpc {
     body = { ...body, ...(body.access !== undefined ? { access: await memberIds(body.access) } : {}) };
     const { person: _person, trace: _trace, ...hashed } = body;
     const hash = await hashOf(hashed);
-    const out = sessions.createSession(this.sql, Date.now(), p, body, hash, this.org);
+    // The id first: the surfaces' ids are derived from it, before the transaction (design 022 3.1).
+    const id = body.id ?? mintId("cs");
+    const rows = await surfaces.newSurfaces(id, p, body.slackThread);
+    const out = sessions.createSession(this.sql, Date.now(), p, { ...body, id }, hash, this.org, rows);
     this.flush();
     return out;
   }
@@ -403,8 +419,13 @@ export class OrgDurableObject extends DurableObject<OrgEnv> implements OrgRpc {
     return owed.dead(this.sql);
   }
 
-  async forHost(machine: string): Promise<{ sessions: { sessionId: string; access: Access }[]; admins: string[]; knowledge: string | null }> {
+  async forHost(machine: string): ReturnType<OrgRpc["forHost"]> {
     return sessions.forHost(this.sql, machine);
+  }
+
+  async addSurface(sessionId: string, surface: SurfaceSpec): Promise<void> {
+    sessions.addSurface(this.sql, Date.now(), sessionId, surface);
+    this.flush();
   }
 
   async isAdmin(member: string): Promise<boolean> {

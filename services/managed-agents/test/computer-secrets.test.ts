@@ -350,7 +350,7 @@ describe("organization secrets over the Computer API (work 095 v1)", () => {
       body: {
         secrets: [
           { name: "FROM_SLACK", scope: "session", sessionId: "cs_test", kind: "secret", file: false, effective: true, setBy: { id: "U_OWNER", name: "U_OWNER", via: "slack", client: null }, updatedAt: expect.any(String) },
-          { name: "TOKEN", scope: "session", sessionId: "cs_test", kind: "secret", file: true, effective: true, setBy: { id: MEMBER.principal.subject, name: "Owner", via: "dashboard", client: null }, updatedAt: expect.any(String) },
+          { name: "TOKEN", scope: "session", sessionId: "cs_test", kind: "secret", file: true, effective: true, setBy: { id: MEMBER.principal.subject, name: "Owner", via: "app", client: null }, updatedAt: expect.any(String) },
         ],
       },
     });

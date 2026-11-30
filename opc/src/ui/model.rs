@@ -237,7 +237,7 @@ fn via_label(a: &Actor) -> String {
 fn via_phrase(a: &Actor) -> String {
     match via_label(a).as_str() {
         "slack" => "in Slack".into(),
-        "web" | "dashboard" => "on the dashboard".into(),
+        "web" | "app" | "dashboard" => "on the dashboard".into(),
         "opc" | "cli" => "in a terminal".into(),
         "" => String::new(),
         other => format!("via {other}"),

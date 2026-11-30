@@ -68,6 +68,9 @@
         "Session": {
           "$ref": "#/$defs/Session"
         },
+        "SessionSurface": {
+          "$ref": "#/$defs/SessionSurface"
+        },
         "Turn": {
           "$ref": "#/$defs/Turn"
         },
@@ -107,6 +110,7 @@
       },
       "required": [
         "Session",
+        "SessionSurface",
         "Turn",
         "TurnSummary",
         "Ask",
@@ -1527,6 +1531,82 @@
       ],
       "additionalProperties": true
     },
+    "SessionSurface": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^sf_[0-9a-hjkmnp-tv-z]{16}$",
+          "description": "`sf_` + 16 lowercase Crockford base32"
+        },
+        "kind": {
+          "type": "string",
+          "description": "One of `app`, `slack`, `opc`, `api`; may gain values.",
+          "examples": [
+            "app"
+          ]
+        },
+        "link": {
+          "type": "object",
+          "properties": {
+            "slack": {
+              "anyOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "team": {
+                      "type": "string"
+                    },
+                    "channel": {
+                      "type": "string"
+                    },
+                    "ts": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "team",
+                    "channel",
+                    "ts"
+                  ],
+                  "additionalProperties": true
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "client": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "slack",
+            "client"
+          ],
+          "additionalProperties": true
+        },
+        "since": {
+          "type": "string",
+          "description": "ISO 8601, UTC, milliseconds",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "kind",
+        "link",
+        "since"
+      ],
+      "additionalProperties": true
+    },
     "Person": {
       "type": "object",
       "properties": {
@@ -1559,7 +1639,7 @@
       "properties": {
         "type": {
           "type": "string",
-          "description": "One of `slack`, `opc`, `dashboard`, `api`; may gain values.",
+          "description": "`dashboard`, on sessions created before it was renamed, is the same as `app`. One of `slack`, `opc`, `app`, `api`; may gain values.",
           "examples": [
             "slack"
           ]
@@ -1701,7 +1781,7 @@
         },
         "via": {
           "type": "string",
-          "description": "One of `slack`, `opc`, `dashboard`, `api`; may gain values.",
+          "description": "`dashboard`, on events recorded before it was renamed, is the same as `app`. One of `slack`, `opc`, `app`, `api`; may gain values.",
           "examples": [
             "slack"
           ]
@@ -2491,6 +2571,12 @@
         },
         "canManageAccess": {
           "type": "boolean"
+        },
+        "surfaces": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/SessionSurface"
+          }
         },
         "owner": {
           "$ref": "#/$defs/Person"

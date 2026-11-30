@@ -42,6 +42,7 @@ import { type OrgRpc, type SummaryPub } from "../org/contract.js";
 import type { FoldSummary } from "./summary.js";
 import { decodeCursor, encodeCursor } from "../../api-objects/list-cursor.js";
 import { crockfordId } from "../../ids/crockford.js";
+import { principalSurface, type SurfaceSpec } from "../../ids/surface-ids.js";
 import type { ApiEvent, Ask, Subagent, SubagentProgress, Turn } from "../../api-objects/objects.js";
 import { initialFoldState, type AskRecord, type FoldState, type FoldStore, type OpenToolCall, type SubagentRecord, type TurnRecord } from "./fold-state.js";
 import { applyEvent } from "./fold.js";
@@ -80,7 +81,7 @@ export interface SessionLogEnv extends TelemetryEnv, ActorEnv {
 
 /** The actors a log calls (spec 36.2). A seam: tests put fakes here. */
 export interface SessionLogPeers {
-  org(org: string): Pick<OrgRpc, "access" | "acceptSummary">;
+  org(org: string): Pick<OrgRpc, "access" | "acceptSummary" | "addSurface">;
   computer(machine: string): Pick<ComputerRpc, "drain">;
   live(org: string): Pick<LiveRpc, "publish">;
 }
@@ -185,6 +186,7 @@ type InboxRow = {
   result: string | null;
   error: string | null;
   done_at: number | null;
+  surface_id: string | null;
 };
 
 const entryOfRow = (row: InboxRow): InboxEntry => ({
@@ -195,6 +197,7 @@ const entryOfRow = (row: InboxRow): InboxEntry => ({
   actor: JSON.parse(row.actor) as InboxEntry["actor"],
   trace: row.trace,
   at: row.at,
+  surfaceId: row.surface_id ?? null,
 });
 
 /** The refused entry a `dismiss` names (spec 40.2 step 6): `body.entryId`, or the id under the names an ask's dismiss uses. */
@@ -428,7 +431,16 @@ export class SessionLogDurableObject extends DurableObject<SessionLogEnv> implem
     if (call === "drain") return this.sendDrain();
     if (call === "summary") return this.sendSummary();
     if (call === "live") return this.sendLive();
+    if (call === "surface") return this.sendSurface((_body as { surface: SurfaceSpec }).surface);
   };
+
+  /** A surface a message was first written from, to Org's set (design 022 3.1). */
+  private async sendSurface(surface: SurfaceSpec): Promise<void> {
+    const sessionId = this.sessionId();
+    const org = this.meta.organizationId;
+    if (!sessionId || !org) throw new Error("surface: the log does not know its organization");
+    await this.peers.org(org).addSurface(sessionId, surface);
+  }
 
   /** The push of the append that owes the `live:events` call, until its first try takes it. */
   private push: EventPush | null = null;
@@ -560,7 +572,7 @@ export class SessionLogDurableObject extends DurableObject<SessionLogEnv> implem
    * `wait`: the caller answers with the entry's outcome (the API's writes, spec 40.2): the drain is
    * awaited, ACCEPT_WAIT_MS at most, and the outcome is the entry's as it then is.
    */
-  async accept(p: Principal, entry: { id: string; kind: InboxKind; body: unknown; trace?: string }, opts: { wait?: boolean } = {}): Promise<AcceptResult> {
+  async accept(p: Principal, entry: { id: string; kind: InboxKind; body: unknown; trace?: string; surfaceId?: string }, opts: { wait?: boolean } = {}): Promise<AcceptResult> {
     const access = await this.accessFor(p);
     if (!access) return { ok: false, code: "not_found" };
     const sessionId = this.sessionId()!;
@@ -570,6 +582,9 @@ export class SessionLogDurableObject extends DurableObject<SessionLogEnv> implem
     const now = Date.now();
     const by = byOf(p);
     const actor = JSON.stringify({ subject: p.subject, kind: p.kind, via: p.via, admin: p.admin });
+    // The surface it came from (design 022 3.1): the principal's own, or the thread the Slack actor names; else none (X19).
+    const surface = await principalSurface(sessionId, p);
+    const surfaceId = p.via === "slack" ? (entry.surfaceId ?? null) : (surface?.id ?? null);
     const taken = this.db.transaction((): { ok: true; duplicate: boolean } | Extract<AcceptResult, { ok: false }> => {
       const existing = this.sql.exec<InboxRow>("SELECT * FROM inbox WHERE id = ?", entry.id).toArray()[0];
       if (existing) {
@@ -580,7 +595,7 @@ export class SessionLogDurableObject extends DurableObject<SessionLogEnv> implem
       }
       const insert = (state: "waiting" | "delivered") =>
         this.sql.exec(
-          `INSERT INTO inbox (id, kind, body, hash, "by", actor, trace, at, state, done_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          `INSERT INTO inbox (id, kind, body, hash, "by", actor, trace, at, state, done_at, surface_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           entry.id,
           entry.kind,
           JSON.stringify(body),
@@ -591,7 +606,12 @@ export class SessionLogDurableObject extends DurableObject<SessionLogEnv> implem
           now,
           state,
           state === "waiting" ? null : now,
+          surfaceId,
         );
+      // A surface first seen here (an API key's, `opc`'s) is owed to Org; `app` is always in the set, and the Slack actor connects its threads.
+      if (surface && surface.kind !== "app" && this.sql.exec("INSERT INTO surface (id) VALUES (?) ON CONFLICT (id) DO NOTHING RETURNING id", surface.id).toArray().length) {
+        owed.add(this.db, { group: "surface", key: `surface:${surface.id}`, call: "surface", body: { surface } });
+      }
       if (entry.kind === "dismiss") {
         // A dismiss naming a refused entry removes it, and is itself done: nothing goes to the host.
         for (const id of namedEntry(body)) {

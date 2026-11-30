@@ -667,7 +667,7 @@ export class SecretsStore {
       kind: r.variable ? ("variable" as const) : ("secret" as const),
       file: !!r.file,
       effective: true,
-      setBy: { id: r.setBy, name: r.setByName ?? r.setBy, via: r.via && r.via !== "system" ? r.via : r.setBy.startsWith("usr_") ? "dashboard" : "slack", client: null },
+      setBy: { id: r.setBy, name: r.setByName ?? r.setBy, via: r.via === "dashboard" ? "app" : r.via && r.via !== "system" ? r.via : r.setBy.startsWith("usr_") ? "app" : "slack", client: null },
       updatedAt: iso(r.updatedAt),
     }));
   }

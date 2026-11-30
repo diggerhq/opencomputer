@@ -63,6 +63,7 @@
 
 import { isSessionId, workOsUserOf } from "../../ids/session-ids.js";
 import type { AccessCarry, ComputerRpc, SlackCarry, SlackModalReply, StartSpec } from "./contract.js";
+import type { SessionSurface } from "../../api-objects/objects.js";
 import type { BillingNotice, SlackRpc } from "../slack/contract.js";
 import { type Access, type Principal, byOf } from "../../auth/principal.js";
 import { type Dead, OWED_PURPOSE, owed } from "../../durable/outbox.js";
@@ -70,6 +71,7 @@ import { alarms } from "../../durable/alarms.js";
 import { migrate } from "../../durable/migrations.js";
 import { type Sql, sqlOf } from "../../durable/sql.js";
 import { turnIdFor } from "../../ids/slack-ids.js";
+import { surfaceIdFor } from "../../ids/surface-ids.js";
 import { liveOf, logOf, orgOf, slackOf } from "../addresses.js";
 import { DurableObject } from "cloudflare:workers";
 
@@ -808,6 +810,10 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
     this.api.setAccess(sessionId, access, admins);
   }
 
+  async setSurfaces(sessionId: string, surfaces: SessionSurface[]): Promise<void> {
+    this.api.setSurfaces(sessionId, surfaces);
+  }
+
   /**
    * Under the name `computer-slack-team:<team>`: the organization a Slack workspace was claimed for before the
    * Slack actor held the claims. Read by the Slack routes for an organization not imported yet; written by nothing.
@@ -830,7 +836,11 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
       const got = await this.actors.org().forHost(this.accountId());
       const before = this.setting("knowledge") ?? "";
       this.put("knowledge", got.knowledge ?? "");
-      for (const session of got.sessions) this.api.setAccess(session.sessionId, session.access, got.admins);
+      for (const session of got.sessions) {
+        this.api.setAccess(session.sessionId, session.access, got.admins);
+        // Absent from an Org deployed before surfaces.
+        if (session.surfaces) this.api.setSurfaces(session.sessionId, session.surfaces);
+      }
       if ((got.knowledge ?? "") !== before) await this.refreshDefinition();
     } catch (error) {
       console.warn(JSON.stringify({ level: "warn", event: "computer.org_read_failed", message: errorText(error) }));
@@ -2768,6 +2778,7 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
       id: await turnIdFor(session.key, `${ts}\0wake`),
       kind: "turn",
       body: { input: text, slack: { userId, ts, files: [], mentioned: true, context: [], linked: [] } },
+      surfaceId: await surfaceIdFor(sessionId, "slack", session.key),
     });
   }
 

@@ -80,4 +80,9 @@ export const MIGRATIONS: ((sql: Sql) => void)[] = [
     sql.exec(`CREATE TABLE occ_pending (epoch INTEGER, seq INTEGER, kind TEXT NOT NULL, "by" TEXT, at INTEGER NOT NULL, PRIMARY KEY (epoch, seq))`);
     for (const column of ["revision", "watched_until", "slot_at", "agent_turns"]) sql.exec(`ALTER TABLE meta ADD COLUMN ${column} INTEGER`);
   },
+  // Design 022 3.1: the surface each entry came from, and the surfaces whose row Org was owed (or holds) already.
+  (sql) => {
+    sql.exec("ALTER TABLE inbox ADD COLUMN surface_id TEXT");
+    sql.exec("CREATE TABLE surface (id TEXT PRIMARY KEY)");
+  },
 ];

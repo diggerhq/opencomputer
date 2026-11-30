@@ -162,7 +162,7 @@ function redirect(env: SlackRouteEnv, outcome: { ok: true } | { ok: false; reaso
 
 /** The person who started the install, as a member of the organization. */
 function installer(org: string, subject: string): Principal {
-  return { org, subject, kind: "member", via: "dashboard", scopes: [], audiences: ["org", `member:${subject}`], admin: false, credential: { id: `slack-install:${subject}`, expiresAt: null } };
+  return { org, subject, kind: "member", via: "app", scopes: [], audiences: ["org", `member:${subject}`], admin: false, credential: { id: `slack-install:${subject}`, expiresAt: null } };
 }
 
 async function callback(env: SlackRouteEnv, url: URL): Promise<Response> {
