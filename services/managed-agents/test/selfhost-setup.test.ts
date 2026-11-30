@@ -24,11 +24,12 @@ const ORIGIN = "https://gw.example.test";
 /** An in-memory store shaped like account.ts: it keeps the values, status shows only whether they are set. */
 function fakeDeps(over: Partial<SetupDeps> = {}) {
   const kept: Record<string, string> = {};
-  let status: SetupStatus = { claude: { set: false }, hostsAcknowledged: false, slack: null, oidc: null, workos: null, github: null };
+  let status: SetupStatus = { claude: { set: false }, hostsAcknowledged: false, finished: false, slack: null, oidc: null, workos: null, github: null };
   const calls = { modelKeyChanged: 0, writes: [] as SetupWrite[] };
   const deps: SetupDeps = {
     setupToken: TOKEN,
     open: false,
+    remote: true,
     publicUrl: ORIGIN,
     org: "org_selfhost",
     host: { url: "ws://127.0.0.1:8080/v1/computer/host?organizationId=org_selfhost", token: HOST_TOKEN },
@@ -52,6 +53,9 @@ function fakeDeps(over: Partial<SetupDeps> = {}) {
             break;
           case "hosts-ack":
             status.hostsAcknowledged = true;
+            break;
+          case "finish":
+            status.finished = true;
             break;
           case "slack":
             if (w.clientSecret) kept.slackSecret = w.clientSecret;
@@ -230,11 +234,33 @@ describe("selfhost /setup", () => {
     expect((await deps.store.status()).slack).toEqual({ clientId: "1.3", clientSecret: true, signingSecret: true });
   });
 
-  it("locks with 404 once the credential is set and a host connected or acknowledged", async () => {
+  it("stays open after the Claude credential with a host connected, until Finish setup", async () => {
+    const { deps } = fakeDeps({ hostConnected: async () => true });
+    const saved = await handleSetup(post("/setup/claude", { token: API_KEY }), deps);
+    expect(saved.status).toBe(200);
+    const body = await saved.text();
+    expect(body).toContain('action="/setup/sso/workos"');
+    expect(body).toContain('action="/setup/finish"');
+    expect((await handleSetup(post("/setup/sso/workos", { client_id: "client_01", api_key: "sk_x", owner_email: "owner@example.com" }), deps)).status).toBe(200);
+    expect((await handleSetup(get("/setup", bearer), deps)).status).toBe(200);
+  });
+
+  it("refuses Finish setup before the required steps, and hides the button", async () => {
+    const { deps, calls } = fakeDeps();
+    expect(await (await handleSetup(get("/setup", bearer), deps)).text()).not.toContain('action="/setup/finish"');
+    expect((await handleSetup(post("/setup/finish", {}), deps)).status).toBe(400);
+    await handleSetup(post("/setup/claude", { token: API_KEY }), deps);
+    expect((await handleSetup(post("/setup/finish", {}), deps)).status).toBe(400);
+    expect(calls.writes.some((w) => w.step === "finish")).toBe(false);
+    expect((await handleSetup(get("/setup", bearer), deps)).status).toBe(200);
+  });
+
+  it("locks with 404 only after Finish setup", async () => {
     const { deps } = fakeDeps();
     await handleSetup(post("/setup/claude", { token: API_KEY }), deps);
+    expect((await handleSetup(post("/setup/hosts/ack", {}), deps)).status).toBe(200);
     expect((await handleSetup(get("/setup", bearer), deps)).status).toBe(200);
-    const done = await handleSetup(post("/setup/hosts/ack", {}), deps);
+    const done = await handleSetup(post("/setup/finish", {}), deps);
     expect(done.status).toBe(200);
     expect(await done.text()).toContain("SP_SETUP_OPEN=1");
     for (const request of [get("/setup", bearer), get("/setup"), post("/setup/claude", { token: OAUTH }), post("/setup/login", { token: TOKEN }, {})]) {
@@ -243,15 +269,17 @@ describe("selfhost /setup", () => {
 
     const connected = fakeDeps({ hostConnected: async () => true });
     connected.setStatus({ claude: { set: true, kind: "api-key", at: "x" } });
+    expect((await handleSetup(get("/setup", bearer), connected.deps)).status).toBe(200);
+    connected.setStatus({ finished: true });
     expect((await handleSetup(get("/setup", bearer), connected.deps)).status).toBe(404);
   });
 
   it("SP_SETUP_OPEN=1 reopens a completed setup", async () => {
     const { deps, setStatus } = fakeDeps({ open: true, hostConnected: async () => true });
-    setStatus({ claude: { set: true, kind: "api-key", at: "x" } });
+    setStatus({ claude: { set: true, kind: "api-key", at: "x" }, finished: true });
     const page = await handleSetup(get("/setup", bearer), deps);
     expect(page.status).toBe(200);
-    expect(await page.text()).toContain("complete");
+    expect(await page.text()).toContain("finished");
     expect((await handleSetup(post("/setup/claude/delete", {}), deps)).status).toBe(200);
   });
 
@@ -290,6 +318,58 @@ describe("selfhost /setup", () => {
     const served = await handleSetup(get("/setup/slack/manifest.json", bearer), deps);
     expect(served.status).toBe(200);
     expect(((await served.json()) as { oauth_config: { redirect_urls: string[] } }).oauth_config.redirect_urls).toEqual([`${ORIGIN}${SLACK_CALLBACK_PATH}`]);
+  });
+
+  describe("local only", () => {
+    const LOCAL = "http://localhost:8080";
+    const at = (base: string, path: string, headers: Record<string, string> = {}) => new Request(`${base}${path}`, { headers: { host: new URL(base).host, ...headers } });
+
+    it("serves a loopback request with no forwarding headers, still behind the token", async () => {
+      const { deps } = fakeDeps({ remote: false });
+      expect((await handleSetup(at(LOCAL, "/setup", bearer), deps)).status).toBe(200);
+      expect((await handleSetup(at("http://127.0.0.1:8080", "/setup", bearer), deps)).status).toBe(200);
+      expect((await handleSetup(at("http://[::1]:9000", "/setup", bearer), deps)).status).toBe(200);
+      expect((await handleSetup(at(LOCAL, "/setup"), deps)).status).toBe(401);
+    });
+
+    it("answers 404 to the public Host, to forwarding headers and to other hosts", async () => {
+      const { deps, calls } = fakeDeps({ remote: false });
+      const refused = [
+        at(ORIGIN, "/setup", bearer),
+        at(ORIGIN, "/setup"),
+        at(LOCAL, "/setup", { ...bearer, "cf-connecting-ip": "203.0.113.7", "cf-ray": "8f00-LHR" }),
+        at(LOCAL, "/setup", { ...bearer, "cf-ray": "8f00-LHR" }),
+        at(LOCAL, "/setup", { ...bearer, "x-forwarded-for": "203.0.113.7" }),
+        at(LOCAL, "/setup", { ...bearer, forwarded: "for=203.0.113.7" }),
+        at("http://gateway:8080", "/setup", bearer),
+        at("http://gateway:8080", "/setup/slack/manifest.json", bearer),
+        post("/setup/login", { token: TOKEN }, {}),
+        post("/setup/claude", { token: API_KEY }),
+      ];
+      for (const request of refused) {
+        const response = await handleSetup(request, deps);
+        expect(response.status).toBe(404);
+        expect(await response.text()).toBe(JSON.stringify({ error: "not_found" }));
+      }
+      expect(calls.writes).toEqual([]);
+    });
+
+    it("lets CF-Connecting-IP alone through: Miniflare sets it on every inbound request", async () => {
+      const { deps } = fakeDeps({ remote: false });
+      expect((await handleSetup(at(LOCAL, "/setup", { ...bearer, "cf-connecting-ip": "127.0.0.1" }), deps)).status).toBe(200);
+    });
+
+    it("treats PUBLIC_URL's own host as remote, even a loopback one", async () => {
+      const { deps } = fakeDeps({ remote: false, publicUrl: LOCAL });
+      expect((await handleSetup(at(LOCAL, "/setup", bearer), deps)).status).toBe(404);
+      expect((await handleSetup(at("http://localhost:9000", "/setup", bearer), deps)).status).toBe(200);
+    });
+
+    it("SP_SETUP_REMOTE=1 serves the public Host, still behind the token", async () => {
+      const { deps } = fakeDeps({ remote: true });
+      expect((await handleSetup(at(ORIGIN, "/setup", bearer), deps)).status).toBe(200);
+      expect((await handleSetup(at(ORIGIN, "/setup", { "cf-ray": "8f00-LHR" }), deps)).status).toBe(401);
+    });
   });
 
   it("keeps the Slack scopes and callback path equal to the hosted ones", () => {

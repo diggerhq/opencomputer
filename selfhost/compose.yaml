@@ -43,6 +43,8 @@ services:
       SP_ORIGIN: ${SP_ORIGIN:-}
       # 1: /setup stays open after the required steps are done.
       SP_SETUP_OPEN: ${SP_SETUP_OPEN:-}
+      # 1: /setup also answers through PUBLIC_URL; otherwise only loopback (ssh -L). Not recommended.
+      SP_SETUP_REMOTE: ${SP_SETUP_REMOTE:-}
       # The host-side port, for the host install command /setup shows.
       GATEWAY_PORT: ${GATEWAY_PORT:-8080}
       GATEWAY_ORG: ${GATEWAY_ORG:-org_selfhost}

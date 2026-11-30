@@ -62,7 +62,8 @@ Set these in `.env`:
 | `PUBLIC_URL` | The public HTTPS origin, with no trailing slash, for example `https://computer.example.com`. The dashboard and Slack need it, and you can leave it empty until then. |
 | `GATEWAY_PORT` | The gateway's port on `127.0.0.1`. The default is `8080`. |
 | `GATEWAY_ORG` | The organization ID. The default is `org_selfhost`. Don't change it after the first start. |
-| `SP_SETUP_OPEN` | Set it to `1` to keep `/setup` open once setup is complete. Otherwise leave it empty. |
+| `SP_SETUP_OPEN` | Set it to `1` to keep `/setup` open after **Finish setup**. Otherwise leave it empty. |
+| `SP_SETUP_REMOTE` | Set it to `1` to allow `/setup` through `PUBLIC_URL`, not only through an SSH tunnel. Not recommended. Otherwise leave it empty. |
 | `GATEWAY_IMAGE` | Leave it empty to run the image the installer pinned. To run another image, set a tag or an `@sha256:` digest, such as `ghcr.io/diggerhq/computer-gateway:v1.2.3`, not `:main`. Then run the installer again so it pulls the image. |
 
 ## 3. Start the gateway
@@ -94,11 +95,13 @@ The Host step of `/setup` shows an equivalent command, with the token masked unt
 
 ## 5. Set up in the browser
 
-Open `<PUBLIC_URL>/setup`. Before you have a public URL, use an SSH tunnel and open `http://localhost:8080/setup`:
+`/setup` answers only on the VM itself, never through `PUBLIC_URL` or a tunnel. Open it through an SSH tunnel:
 
 ```sh
-ssh -L 8080:127.0.0.1:8080 you@your-vm
+ssh -L 8080:127.0.0.1:8080 you@vm
 ```
+
+Then open `http://localhost:8080/setup`. To allow it through `PUBLIC_URL` as well, set `SP_SETUP_REMOTE=1` in `.env` and restart the gateway. We don't recommend it: anyone who can reach the URL gets the sign-in page.
 
 Sign in with `SETUP_TOKEN`. The sign-in lasts 12 hours, and changing `SETUP_TOKEN` ends it. Scripts can send `Authorization: Bearer <SETUP_TOKEN>` instead.
 
@@ -111,7 +114,7 @@ The page has these sections:
 5. **OIDC** (optional). Stored only.
 6. **GitHub App** (optional). Stored only.
 
-Setup is complete once the Claude credential is set and the host is connected or acknowledged. After that, every `/setup` URL returns 404. To change something later, set `SP_SETUP_OPEN=1` in `.env` and restart the gateway. When you're done, clear it and restart again.
+Once the Claude credential is set and the host is connected or acknowledged, set up sign-in and Slack below if you want them, then select **Finish setup** at the bottom of `/setup`. Saving the required steps alone never closes setup. After you finish, every `/setup` URL returns 404. To change something later, set `SP_SETUP_OPEN=1` in `.env` and restart the gateway. When you're done, clear it and restart again.
 
 ## Dashboard
 
@@ -211,7 +214,8 @@ systemctl --user restart opencomputer-gateway
 
 | Symptom | Check |
 | --- | --- |
-| `/setup` returns 404 | Setup is complete: set `SP_SETUP_OPEN=1` and restart the gateway. Also check that `SETUP_TOKEN` is set in `.env`. |
+| `/setup` returns 404 through the public URL | `/setup` is local only. Open it through `ssh -L 8080:127.0.0.1:8080 you@vm` at `http://localhost:8080/setup`, or set `SP_SETUP_REMOTE=1` (not recommended). |
+| `/setup` returns 404 | Setup is finished: set `SP_SETUP_OPEN=1` and restart the gateway. Also check that `SETUP_TOKEN` is set in `.env`. |
 | Sign-in loops back to the sign-in page | `PUBLIC_URL` is `https://…` but you opened `http://`, so the browser drops the `Secure` cookie. Open `PUBLIC_URL` instead. |
 | The dashboard says "Sign-in isn't set up yet." | Save the WorkOS app in the **Sign-in and people** section of `/setup`. |
 | WorkOS rejects the redirect URI | Add `<PUBLIC_URL>/auth/callback` under **Redirects** in WorkOS. |
