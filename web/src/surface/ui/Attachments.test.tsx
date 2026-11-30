@@ -238,6 +238,18 @@ describe("a message's attachments", () => {
     expect(chips.some((t) => t?.includes('notes.pdf') && t.includes('3 MB'))).toBe(true)
   })
 
+  it('draws an image whose size is not known (a Slack file) as a chip, with no size', async () => {
+    const slack: ItemAttachment = { ...image, id: 'at_slack', name: 'slack.png', bytes: null }
+    draw(
+      <SessionScope sid="cs_7">
+        <MessageAttachments attachments={[slack]} sending={false} />
+      </SessionScope>,
+    )
+    await flush()
+    expect(el.querySelector('img')).toBeNull()
+    expect(button('Download slack.png').textContent).toBe('slack.png')
+  })
+
   it('opens the image full size on click, and downloads a file by its signed URL', async () => {
     draw(
       <SessionScope sid="cs_7">

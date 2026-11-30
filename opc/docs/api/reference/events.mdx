@@ -57,7 +57,7 @@ Deltas reach clients subscribed to a session's `deltas:` stream on [Live](https:
 
 | Type | When | `data` |
 | --- | --- | --- |
-| `message.received` | A message was accepted. Recorded before anything runs. | `input`, `ifBusy`, `delivery`, `interruptedTurnIds`: the turns this message interrupted, empty unless it was sent with `interrupt`; `declinedAskIds`: the asks it [declined](/api/model#messages-while-an-ask-is-open), empty unless it was steered while an ask was open |
+| `message.received` | A message was accepted. Recorded before anything runs. | `input`, `ifBusy`, `delivery`, `interruptedTurnIds`: the turns this message interrupted, empty unless it was sent with `interrupt`; `declinedAskIds`: the asks it [declined](/api/model#messages-while-an-ask-is-open), empty unless it was steered while an ask was open; `attachments`: its [files](#files-and-cards), empty when none; `surfaceId`: the surface it was typed on, `null` when no surface sent it |
 | `turn.queued` | A new turn waits behind others | `position`: 1 for next |
 | `turn.steered` | The agent took a steered message into the running turn, which is the event's `turnId`. Recorded when the agent reads it, not when it is accepted. | `messageSeq`: the `seq` of the message's `message.received` |
 | `turn.started` | The agent began the turn | `model`, `effort`, `mode`, `trigger`, `subagentId`: as on the [Turn](/api/reference/objects#turn) |
@@ -67,6 +67,8 @@ Deltas reach clients subscribed to a session's `deltas:` stream on [Live](https:
 | `turn.cancelled` | The turn was interrupted, was queued when an interrupt came, or was cancelled while queued | `reason`: `interrupted` or `withdrawn`; `forced`: `true` when the agent process had to be restarted to stop it; `input`: the message, so a client can offer it again |
 
 `message.received` is in the turn it started or joined: for a `steered` message, the running turn's `turnId`. A steered message whose turn ends before the agent reads it starts a new turn, with `turn.queued` or `turn.started` under a new `turnId`.
+
+`surfaceId` names one of the places where people read and write the session, such as a Slack thread or the app. It is `null` for a message no person or client sent, such as one from another thread's agent. Events recorded before the field existed do not have it; read them as `null`.
 
 A turn the agent starts because a background subagent ended has no `message.received`. It begins with `turn.queued` or `turn.started`, with `trigger: "subagent"` and the `subagentId`, right after that subagent's `subagent.ended`.
 
@@ -100,6 +102,24 @@ A turn writes several blocks: text, then tool calls, then more text. `blockId` t
 - Every `tool.started` is followed by exactly one `tool.completed` or `tool.failed` with its `callId`, before the turn's last event. When a turn ends with a call still open, `tool.failed` is recorded with `settledBy` naming the turn's ending event, such as `turn.cancelled`. Otherwise `settledBy` is `null`.
 - `tool.preparing` comes before the call's `tool.started`, with the same `callId`, while the model is still writing a long input. A client can show `writing… 212 lines` instead of nothing. Ignore one that arrives after `tool.started`.
 - A `tool.delta` that arrives after its call's `tool.completed` or `tool.failed` is stale. Ignore it.
+
+## Files and cards
+
+| Type | When | `data` |
+| --- | --- | --- |
+| `attachment.shared` | The agent sent a file | `attachment`: the file, `caption`: Markdown, `title`, `alt`: a description of an image, `callId`: the tool call that sent it, `subagentId` |
+| `card.posted` | The agent posted a card | `card`: `id` (`cd_…`), `catalog`: the version of the components it was written against, `spec`: the card, `fallback`: the card as text, `callId`, `subagentId` |
+
+A file, on `attachment.shared` or in a message's `attachments`, is metadata only:
+
+| Field | |
+| --- | --- |
+| `id` | `at_…` |
+| `name`, `mimetype` | `mimetype` is `application/octet-stream` when not known |
+| `bytes` | The size, or `null` for a file from Slack whose size Slack did not give |
+| `external` | Where a person's file came from: `{ surfaceId, url }`, the URL a link to it there, such as a Slack permalink. `null` otherwise, and absent on files recorded before the field existed |
+
+The event is recorded before the file's bytes are stored, and is never changed. Whether they can be read yet is the file's state in the session's attachments, not the event. A client that cannot draw a card shows its `fallback`. `callId` and `subagentId` may be `null`. Both events come before the `tool.completed` of their `callId`.
 
 ## Asks
 

@@ -37,6 +37,7 @@ import { log } from '../../log.js';
 import { mintId } from '../../session-ids.js';
 import { NOT_ASKED, type ApiActor, type ApiAttachment, type ApiError, type Person, type SlackFile } from '../../protocol.js';
 import type { Linked } from '../../links.js';
+import type { EventDataOf } from '../../api/schema-events.js';
 import type { Actor } from '../../api/schema-objects.js';
 import type { SessionLog } from '../../api/session-log.js';
 import { dispatch, type WriteHandlers } from '../../api/read-methods.js';
@@ -47,7 +48,7 @@ import type { Session } from '../session.js';
 import type { Attachment } from '../attachments.js';
 import type { AskAnswer } from './asks.js';
 import { mayAnswer, prompts } from '../prompts.js';
-import { type IfBusy, type SentFrom, Tap } from './tap.js';
+import { type IfBusy, messageOrigin, type SentFrom, Tap } from './tap.js';
 import type { ApiWrite } from './write-events.js';
 import { WRITES } from '../../api/schema-methods.js';
 
@@ -249,8 +250,10 @@ export class SessionApi implements Writer {
   private attachmentsOf(turnId: string): ApiAttachment[] {
     const first = this.log.journal.turns().find((t) => t.turnId === turnId)?.seq;
     const e = first === undefined ? undefined : this.log.journal.read(first - 1, 1)[0];
-    const atts = e?.type === 'message.received' && e.turnId === turnId ? (e.data as { attachments?: ApiAttachment[] }).attachments : undefined;
-    return Array.isArray(atts) ? atts : [];
+    const atts = e?.type === 'message.received' && e.turnId === turnId ? (e.data as Partial<EventDataOf<'message.received'>>).attachments : undefined;
+    // Only the session's own uploads are fetched. A person's Slack file (`external`, its size perhaps unknown) is not
+    // one; none is recorded until work 150 piece 8, which decides how a queued turn gets it.
+    return Array.isArray(atts) ? atts.flatMap(({ external, bytes, ...a }) => (external || bytes === null ? [] : [{ ...a, bytes }])) : [];
   }
 
   /** A message into the session, as `turns.send` has it; `turnId`: the turn it starts, when the caller named one (the cloud's inbox). */
@@ -265,7 +268,7 @@ export class SessionApi implements Writer {
     }
     if (this.queue.length >= QUEUE_MAX) return fail('queue_full', `at most ${QUEUE_MAX} turns may wait`, 409, { retryable: true, retryAfterMs: 5000 });
     const w = { turnId, text, actor, attachments };
-    this.log.append('message.received', { input: text, ifBusy, delivery: 'queued', interruptedTurnIds: [], declinedAskIds: [], attachments }, { turnId: w.turnId, actor });
+    this.log.append('message.received', { input: text, ifBusy, delivery: 'queued', interruptedTurnIds: [], declinedAskIds: [], ...messageOrigin(attachments) }, { turnId: w.turnId, actor });
     this.log.append('turn.queued', { position: this.queue.length + 1, trigger: 'message', subagentId: null }, { turnId: w.turnId, actor });
     this.queue.push(w);
     this.taken.add(w.turnId);

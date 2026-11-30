@@ -25,7 +25,7 @@ async function served(extra: WriteHandlers = {}) {
     call: dispatch(log, {
       'turns.send': (p, ctx) => {
         const turnId = mintId('tn');
-        log.append('message.received', { input: p.input, ifBusy: 'queue', delivery: 'queued', interruptedTurnIds: [], declinedAskIds: [], attachments: [] }, { turnId, actor: ctx.actor });
+        log.append('message.received', { input: p.input, ifBusy: 'queue', delivery: 'queued', interruptedTurnIds: [], declinedAskIds: [], attachments: [], surfaceId: null }, { turnId, actor: ctx.actor });
         const e = log.append('turn.queued', { position: 1, trigger: 'message', subagentId: null }, { turnId, actor: ctx.actor });
         return { result: { turn: log.fold.turn(turnId), delivery: 'queued', duplicate: false, seq: e.seq } };
       },
