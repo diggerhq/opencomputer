@@ -17,6 +17,7 @@
 
 import path from 'node:path';
 import { log as logger, log } from '../../log.js';
+import type { EventDataOf } from '../../api/schema-events.js';
 import type { Actor, TurnError } from '../../api/schema-objects.js';
 import type { SessionLog } from '../../api/session-log.js';
 import type { ApiAttachment } from '../../protocol.js';
@@ -95,6 +96,15 @@ const clip = (v: unknown): { value: unknown; truncated: boolean } => {
 };
 const count = (n: number | undefined) => Math.max(0, Math.round(n ?? 0));
 
+/**
+ * Where a message came from, as its `message.received` records it (design 022 7.1): its files and the surface it was
+ * typed on. The frame names no surface yet, and no file of it is a Slack one, so both are null until the platform
+ * sends them (work 150, pieces 6 and 8).
+ */
+export const received = (atts: ApiAttachment[] = []): Pick<EventDataOf<'message.received'>, 'attachments' | 'surfaceId'> => ({
+  attachments: atts.map((a) => ({ ...a, external: null })),
+  surfaceId: null,
+});
 export class Tap implements SessionTap {
   readonly asks: Asks;
   readonly subagents: Subagents;
@@ -211,7 +221,7 @@ export class Tap implements SessionTap {
     if (steer && this.cur) {
       if (from?.recorded) return;
       const named = from?.turnId ? { messageId: from.turnId } : {};
-      const seq = this.append('message.received', { input: text, ifBusy: 'steer', delivery: 'steered', interruptedTurnIds: [], declinedAskIds: [], ...named, attachments: from?.attachments ?? [] }, this.cur.id, actor);
+      const seq = this.append('message.received', { input: text, ifBusy: 'steer', delivery: 'steered', interruptedTurnIds: [], declinedAskIds: [], ...named, ...received(from?.attachments) }, this.cur.id, actor);
       this.steers.push({ actor, seq });
       return;
     }
@@ -221,7 +231,7 @@ export class Tap implements SessionTap {
     if (this.cur) this.cancelling ??= 'interrupted';
     if (!from?.recorded) {
       const ifBusy = from?.ifBusy ?? (interrupted.length ? 'interrupt' : 'steer');
-      this.append('message.received', { input: text, ifBusy, delivery: 'started', interruptedTurnIds: interrupted, declinedAskIds: [], attachments: from?.attachments ?? [] }, id, actor);
+      this.append('message.received', { input: text, ifBusy, delivery: 'started', interruptedTurnIds: interrupted, declinedAskIds: [], ...received(from?.attachments) }, id, actor);
     }
     this.next = id;
   }
@@ -229,7 +239,7 @@ export class Tap implements SessionTap {
   replied(text: string, slackUser: string | undefined, declined: string[], from?: SentFrom): number {
     const actor = from?.actor ?? this.h.actorOf(slackUser);
     const named = from?.turnId ? { messageId: from.turnId } : {};
-    const data = { input: text, ifBusy: from?.ifBusy ?? 'steer', delivery: 'steered', interruptedTurnIds: [], declinedAskIds: declined, ...named, attachments: from?.attachments ?? [] };
+    const data = { input: text, ifBusy: from?.ifBusy ?? 'steer', delivery: 'steered', interruptedTurnIds: [], declinedAskIds: declined, ...named, ...received(from?.attachments) };
     const seq = this.append('message.received', data, this.turnId(), actor);
     this.steers.push({ actor, seq });
     return seq;

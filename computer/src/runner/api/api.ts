@@ -47,7 +47,7 @@ import type { Session } from '../session.js';
 import type { Attachment } from '../attachments.js';
 import type { AskAnswer } from './asks.js';
 import { mayAnswer, prompts } from '../prompts.js';
-import { type IfBusy, type SentFrom, Tap } from './tap.js';
+import { type IfBusy, received, type SentFrom, Tap } from './tap.js';
 import type { ApiWrite } from './write-events.js';
 import { WRITES } from '../../api/schema-methods.js';
 
@@ -265,7 +265,7 @@ export class SessionApi implements Writer {
     }
     if (this.queue.length >= QUEUE_MAX) return fail('queue_full', `at most ${QUEUE_MAX} turns may wait`, 409, { retryable: true, retryAfterMs: 5000 });
     const w = { turnId, text, actor, attachments };
-    this.log.append('message.received', { input: text, ifBusy, delivery: 'queued', interruptedTurnIds: [], declinedAskIds: [], attachments }, { turnId: w.turnId, actor });
+    this.log.append('message.received', { input: text, ifBusy, delivery: 'queued', interruptedTurnIds: [], declinedAskIds: [], ...received(attachments) }, { turnId: w.turnId, actor });
     this.log.append('turn.queued', { position: this.queue.length + 1, trigger: 'message', subagentId: null }, { turnId: w.turnId, actor });
     this.queue.push(w);
     this.taken.add(w.turnId);
