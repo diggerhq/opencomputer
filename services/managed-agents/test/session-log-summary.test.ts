@@ -60,6 +60,16 @@ describe("the summary slot", () => {
     expect(await owes(log)).toBe(0);
   });
 
+  it("bumps the revision for a change of settings alone, so Org's row is not left on the old model", async () => {
+    const log = await openLog();
+    await log.stub.append(log.identity, 1, running(log));
+    const before = await revision(log);
+    await log.stub.append(log.identity, 1, [log.ev(5, "session.updated", null, { changes: { model: { from: "claude-opus-5-5", to: "claude-sonnet-5-5" } } }, OWNER)]);
+    expect(await revision(log)).toBe(before + 1);
+    await log.flush();
+    expect(log.fakes.summaries.at(-1)!.summary.settings).toMatchObject({ model: "claude-sonnet-5-5", effort: "high" });
+  });
+
   it("carries the inbox entries that wait or were refused", async () => {
     const log = await openLog();
     await log.stub.accept(member(), { id: "tn_a", kind: "turn", body: { input: "a".repeat(400) } });

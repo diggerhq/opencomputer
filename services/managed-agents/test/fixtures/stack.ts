@@ -304,6 +304,8 @@ export interface Host {
   end(sessionId: string, o?: { failed?: string }): void;
   /** The computer names the session, as the runner does after a turn (work 093). */
   name(sessionId: string, from: string, to: string): void;
+  /** The runner changes the session's settings on its own (`!model` in Slack, a `+tier` prefix). */
+  settings(sessionId: string, to: { model?: string; effort?: string; mode?: string; speed?: string }): void;
   close(): void;
 }
 
@@ -314,6 +316,7 @@ interface Journal {
   turn: string | null;
   turns: HostTurn[];
   waiting: ((t: HostTurn) => void)[];
+  settings: Record<string, string | null>;
 }
 
 async function connectHost(url: string, org: string, token: string): Promise<Host> {
@@ -327,7 +330,7 @@ async function connectHost(url: string, org: string, token: string): Promise<Hos
 
   const journal = (sessionId: string, at?: { epoch: number; lastSeq: number }): Journal => {
     let j = journals.get(sessionId);
-    if (!j) journals.set(sessionId, (j = { epoch: at?.epoch ?? 1, seq: at?.lastSeq ?? 0, status: "idle", turn: null, turns: [], waiting: [] }));
+    if (!j) journals.set(sessionId, (j = { epoch: at?.epoch ?? 1, seq: at?.lastSeq ?? 0, status: "idle", turn: null, turns: [], waiting: [], settings: {} }));
     else if (at && at.epoch > j.epoch) Object.assign(j, { epoch: at.epoch, seq: Math.max(j.seq, at.lastSeq) });
     return j;
   };
@@ -363,6 +366,18 @@ async function connectHost(url: string, org: string, token: string): Promise<Hos
     status(sessionId, "idle");
   }
 
+  /** As the runner's syncSettings: the fields that changed, one `session.updated`. */
+  function settings(sessionId: string, to: Record<string, string | undefined>, actor: unknown = null): void {
+    const j = journal(sessionId);
+    const changes: Record<string, { from: string | null; to: string | null }> = {};
+    for (const k of ["model", "effort", "mode", "speed"]) {
+      if (to[k] === undefined || to[k] === (j.settings[k] ?? null)) continue;
+      changes[k] = { from: j.settings[k] ?? null, to: to[k]! };
+      j.settings[k] = to[k]!;
+    }
+    if (Object.keys(changes).length) append(sessionId, "session.updated", { changes }, { actor });
+  }
+
   function api(frame: any): unknown {
     const p = frame.params ?? {};
     const sessionId: string = frame.sessionId;
@@ -390,6 +405,9 @@ async function connectHost(url: string, org: string, token: string): Promise<Hos
       }
       case "sessions.interrupt":
         end(sessionId, "turn.cancelled", { reason: "interrupted", forced: false });
+        return {};
+      case "sessions.update":
+        settings(sessionId, p, frame.actor);
         return {};
       default:
         return {};
@@ -451,6 +469,9 @@ async function connectHost(url: string, org: string, token: string): Promise<Hos
     },
     name(sessionId, from, to) {
       append(sessionId, "session.updated", { changes: { title: { from, to } } });
+    },
+    settings(sessionId, to) {
+      settings(sessionId, to);
     },
     close() {
       ws.close();
