@@ -34,6 +34,7 @@ import { MergeButton } from './MergeButton'
 import { pullState, resultTitle } from './result-text'
 import { Mk } from './Mark'
 import { Rich } from './Rich'
+import { cut } from './review-cut'
 
 // ---- the diff as GitHub sends it, parsed and drawn by @pierre/diffs ----
 
@@ -73,20 +74,6 @@ function parseDiff(text: string): {
     files,
     add: files.reduce((k, f) => k + f.add, 0),
     del: files.reduce((k, f) => k + f.del, 0),
-  }
-}
-
-// A file's diff cut to some of its hunks, numbered as in the whole file.
-function cut(
-  meta: FileDiffMetadata,
-  hunks: FileDiffMetadata['hunks'],
-): FileDiffMetadata {
-  const last = hunks[hunks.length - 1]
-  return {
-    ...meta,
-    hunks,
-    unifiedLineCount: last.unifiedLineStart + last.unifiedLineCount,
-    splitLineCount: last.splitLineStart + last.splitLineCount,
   }
 }
 
@@ -1028,7 +1015,12 @@ function Changes({ result }: { result: ResultRow }) {
           </Button>
         )}
         {/* Merging is its own act, not Done: offered first, as in the thread pane. */}
-        <MergeButton result={result} variant="default" size="sm" className={cn(BTN, 'ml-2')} />
+        <MergeButton
+          result={result}
+          variant="default"
+          size="sm"
+          className={cn(BTN, 'ml-2')}
+        />
         {thread && !thread.done && (
           <Button
             size="sm"
