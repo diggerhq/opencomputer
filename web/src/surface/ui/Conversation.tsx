@@ -650,6 +650,8 @@ function Transcript(props: {
   const pinned = useRef(true)
   // The first row drawn: a new one means earlier items arrived above (work 139).
   const firstKey = useRef<string | undefined>(undefined)
+  // The content's height at the last render.
+  const height = useRef(0)
   const lastKey = useRef<string | undefined>(undefined)
   // Where the pane was when last looked at, by the reader or by itself.
   const seen = useRef<Seen>({ top: 0, bottom: 0, view: 0 })
@@ -709,21 +711,26 @@ function Transcript(props: {
   }, [])
 
   // The events before the window are read before the reader reaches them:
-  // within two viewports of its top.
+  // within two viewports of its top, once they have left the end. A reader at
+  // the end asks for nothing, so a long turn that folds to a few rows is not
+  // read through just by being open; content shorter than the pane cannot be
+  // scrolled, so it is read until it fills.
   const earlier = (el: HTMLDivElement) => {
-    if (convo.loaded && convo.hasEarlier && el.scrollTop < 2 * el.clientHeight)
-      void surface.earlier(sid)
+    if (!convo.loaded || !convo.hasEarlier || el.scrollTop >= 2 * el.clientHeight) return
+    if (pinned.current && el.scrollHeight > el.clientHeight) return
+    void surface.earlier(sid)
   }
 
   // After every change: follow the end only if the reader is at it. Safari
   // has no scroll anchoring, so earlier items arriving above are compensated
-  // here, by the distance from the end; items measured above the view are
-  // compensated by the virtualizer.
+  // here, by what they added to the height: the pane's own position is read
+  // now, since a scroll the pane has not been told of yet must not be undone.
+  // Items measured above the view are compensated by the virtualizer.
   useLayoutEffect(() => {
     const el = ref.current
     if (!el) return
-    // Where the pane was before this render, which `look` overwrites.
-    const fromEnd = seen.current.bottom + seen.current.view
+    const grew = el.scrollHeight - height.current
+    height.current = el.scrollHeight
     look(el)
     const last = items[items.length - 1]
     // The person's own new message takes them to it.
@@ -740,7 +747,7 @@ function Transcript(props: {
     firstKey.current = first
     if (pinned.current) toEnd(el)
     else if (above) {
-      el.scrollTop = el.scrollHeight - fromEnd
+      el.scrollTop += grew
       seen.current = at(el)
       remember(el, false)
     }
