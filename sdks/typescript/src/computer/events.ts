@@ -30,14 +30,14 @@ interface Log {
   head?: string | null;
   /** A prefetch is reading, though nobody may be subscribed. */
   ahead: boolean;
-  earlier: Promise<void> | null;
+  earlier: Promise<EventsUpdate | null> | null;
   /** Storage's copy has been read. */
   loaded: Promise<void>;
 }
 
 export interface Events {
   stream(sessionId: string): Stream<EventsUpdate>;
-  earlier(sessionId: string): Promise<void>;
+  earlier(sessionId: string): Promise<EventsUpdate | null>;
   prefetch(sessionId: string): Promise<EventsUpdate | null>;
   connected(): void;
   onSocket(f: ServerFrame): void;
@@ -168,34 +168,37 @@ export function createEvents(ctx: Ctx, onEvents: (sessionId: string, events: Api
     }
   }
 
-  /** One page of the events before the window. */
-  async function back(log: Log): Promise<void> {
+  /** One page of the events before the window: what it added, or null when nothing was read. */
+  async function back(log: Log): Promise<EventsUpdate | null> {
     while (!ctx.closed) {
       const prev = log.prev;
-      if (!prev?.more) return;
+      if (!prev?.more) return null;
       const reply = await ctx.request(`/sessions/${log.id}/events?before=${encodeURIComponent(prev.cursor)}&last=${PAGE}`).catch(() => null);
-      if (ctx.closed) return;
+      if (ctx.closed) return null;
       if (!reply || transient(reply.status)) {
-        if (!log.subs.size()) return;
+        if (!log.subs.size()) return null;
         await retry.wait();
         continue;
       }
-      if (log.prev !== prev) return; // the window was emptied while this was read
+      retry.reset();
+      if (log.prev !== prev) return null; // the window was emptied while this was read
       if (reply.status === 409 && reply.body?.error?.code === "reset") {
         // The place before the window is gone, so the window is read again from the end.
         drop(log, null, log.cursor);
         void catchUp(log);
-        return;
+        return null;
       }
-      if (reply.status !== 200) return;
+      if (reply.status !== 200) return null;
       const page = reply.body as EventPageBefore;
       const fresh = page.events.filter((e) => !log.events.has(e.seq)).sort(bySeq);
       for (const e of fresh) log.events.set(e.seq, e);
       log.prev = { cursor: page.prevCursor, more: page.hasMoreBefore };
       if (keep) ctx.write([...puts(log, fresh), { put: `ev/${log.id}/prev`, value: log.prev }]);
-      log.subs.emit({ events: fresh, hasEarlier: log.prev.more });
-      return;
+      const update = { events: fresh, hasEarlier: log.prev.more };
+      log.subs.emit(update);
+      return update;
     }
+    return null;
   }
 
   const start = (log: Log) => {
@@ -224,7 +227,7 @@ export function createEvents(ctx: Ctx, onEvents: (sessionId: string, events: Api
     },
     earlier(sessionId) {
       const log = logs.get(sessionId);
-      if (!log) return Promise.resolve();
+      if (!log) return Promise.resolve(null);
       return (log.earlier ??= back(log).finally(() => (log.earlier = null)));
     },
     async prefetch(sessionId) {

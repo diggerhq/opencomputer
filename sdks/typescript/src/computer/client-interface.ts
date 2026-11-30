@@ -149,8 +149,11 @@ export interface Client {
    * whole window, as one update with `reset: { seq: null }`; later ones are the changes to it.
    */
   events(sessionId: string): Stream<EventsUpdate>;
-  /** Extends the window back by one page; `events()` tells what it read. Calls made while one runs share it. */
-  earlier(sessionId: string): Promise<void>;
+  /**
+   * Extends the window back by one page. `events()` tells what it read, and so does the promise: the
+   * update, or null when nothing was read. Calls made while one runs share it.
+   */
+  earlier(sessionId: string): Promise<EventsUpdate | null>;
   /**
    * Reads the window as `events()` does, without following it, so a later `events()` has it at once.
    * Resolves with the window, as the update a first subscriber would get, or null when it could not be read.

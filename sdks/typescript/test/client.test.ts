@@ -547,6 +547,19 @@ describe("a session's window", () => {
     expect(events.broken).toEqual([]);
   });
 
+  it("earlier() resolves with the page it read, with nobody following", async () => {
+    const w = await setup();
+    const sid = await thread(w);
+    await work(w, sid, 150);
+    const truth = await eventsOf(w.me, sid);
+    const first = await w.client.prefetch(sid);
+    expect(first?.events.map((e) => e.seq)).toEqual(truth.slice(-200).map((e) => e.seq));
+    const page = await w.client.earlier(sid);
+    expect(page?.events.map((e) => e.seq)).toEqual(truth.slice(0, -200).map((e) => e.seq));
+    expect(page?.hasEarlier).toBe(false);
+    expect(await w.client.earlier(sid)).toBeNull();
+  });
+
   it("a reader more than a page behind is given the end again, in one update", async () => {
     const w = await setup();
     const sid = await thread(w);
