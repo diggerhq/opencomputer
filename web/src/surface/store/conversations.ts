@@ -28,16 +28,31 @@ export function watchConversations({
   const asked = new Map<string, number>()
   const enough = (sid: string, events: Convo['events'], hasEarlier: boolean) =>
     !hasEarlier || (asked.get(sid) ?? 0) >= FILL || buildTranscript(events).length >= viewport()
-  const reading = new Set<string>()
-  const fill = (sid: string) => {
-    if (get().convos[sid]?.loaded !== false || reading.has(sid)) return
-    reading.add(sid)
-    asked.set(sid, (asked.get(sid) ?? 0) + 1)
-    void client.earlier(sid).then(() => {
+  const reading = new Map<string, Promise<void>>()
+  // Resolves when the conversation is drawn, or cannot be filled further.
+  const fill = (sid: string): Promise<void> => {
+    if (get().convos[sid]?.loaded !== false) return Promise.resolve()
+    const going = reading.get(sid)
+    if (going) return going
+    const n = asked.get(sid) ?? 0
+    asked.set(sid, n + 1)
+    const read = client.earlier(sid).then((page) => {
       reading.delete(sid)
+      if (!watching.has(sid)) {
+        // Nobody follows a conversation read ahead, so the page comes only
+        // this way. One that could not be read is left undrawn, and opening
+        // it reads again.
+        if (!page) {
+          asked.set(sid, n)
+          return
+        }
+        onEvents(sid, page)
+      }
       patchConvo(sid, (c) => (c.loaded || !enough(sid, c.events, c.hasEarlier) ? c : { ...c, loaded: true }))
-      fill(sid)
+      return fill(sid)
     })
+    reading.set(sid, read)
+    return read
   }
 
   const watching = new Map<string, { n: number; started: boolean; stop: () => void }>()
@@ -68,7 +83,7 @@ export function watchConversations({
         open: closes || u.reset ? null : c.open,
       }
     })
-    fill(sid)
+    void fill(sid)
   }
 
   // Deltas are applied at most every 50 ms (spec 26.4).
@@ -137,7 +152,10 @@ export function watchConversations({
   const ahead = async (sid: string): Promise<void> => {
     if (watching.has(sid) || get().convos[sid] || !onServer(sid)) return
     const u = await client.prefetch(sid)
-    if (u && !watching.has(sid) && !get().convos[sid]) onEvents(sid, u)
+    if (!u || watching.has(sid) || get().convos[sid]) return
+    onEvents(sid, u)
+    // The next conversation is read once this one is filled.
+    await fill(sid)
   }
 
   return { watching, begin, watch, ahead, earlier: (sid: string) => client.earlier(sid) }

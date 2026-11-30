@@ -34,6 +34,12 @@ for (let i = 0; i < 14; i++) {
 }
 
 const asked: string[] = []
+// Thread 11 ends in a long turn: its window makes too few rows, so the pages
+// before it are read, and each is one event of the same turn.
+const order: string[] = []
+const toolEvent = (seq: number) =>
+  ({ id: `ev${seq}`, seq, type: 'tool.completed', turnId: 't1', sessionId: sid(11), createdAt: '2026-11-12T00:00:00.000Z', data: { callId: `c${seq}` }, actor: null }) as unknown as EventsUpdate['events'][number]
+let pages = 0
 let inFlight = 0
 let most = 0
 
@@ -58,12 +64,18 @@ vi.mock('@opencomputer/sdk/computer', async (actual) => {
       mutate: () => ({ settled: Promise.resolve() }),
       events: () => ({ subscribe: () => () => {} }),
       deltas: () => ({ subscribe: () => () => {} }),
-      earlier: () => Promise.resolve(),
+      earlier: async (id: string): Promise<EventsUpdate | null> => {
+        order.push(`earlier:${id}`)
+        await new Promise((r) => setTimeout(r, 1))
+        return { events: [toolEvent(100 - ++pages)], hasEarlier: true }
+      },
       prefetch: async (id: string): Promise<EventsUpdate | null> => {
         asked.push(id)
+        order.push(`prefetch:${id}`)
         most = Math.max(most, ++inFlight)
         await new Promise((r) => setTimeout(r, 1))
         inFlight--
+        if (id === sid(11)) return { events: [toolEvent(100)], reset: { seq: null }, hasEarlier: true }
         return { events: [], reset: { seq: null }, hasEarlier: false }
       },
       close: () => {},
@@ -92,6 +104,11 @@ describe('reading ahead', () => {
     await new Promise((r) => setTimeout(r, 30))
     expect(asked).toEqual([11, 10, 9, 8, 7, 6, 5, 4, 3, 2].map(sid))
     expect(most).toBe(1)
+    // The pages read to fill a conversation nobody follows reach the store,
+    // and the next conversation waits for them.
+    expect(order.slice(0, 5)).toEqual([`prefetch:${sid(11)}`, `earlier:${sid(11)}`, `earlier:${sid(11)}`, `earlier:${sid(11)}`, `prefetch:${sid(10)}`])
+    expect(s.get().convos[sid(11)]).toMatchObject({ loaded: true, hasEarlier: true })
+    expect(s.get().convos[sid(11)].events.map((e) => e.seq)).toEqual([97, 98, 99, 100])
     // What was read is held, drawn the moment the thread opens.
     await vi.waitFor(() => expect(s.get().convos[sid(2)]?.loaded).toBe(true))
     // A thread already held is not read again.
