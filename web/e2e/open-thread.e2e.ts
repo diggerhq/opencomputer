@@ -17,6 +17,8 @@ interface Frame {
   last: string
   lastTop: number
   reading: boolean
+  // The reads the demo host had served by this frame.
+  reads: number
 }
 
 declare global {
@@ -41,6 +43,7 @@ async function record(page: Page) {
         last: last?.textContent ?? '',
         lastTop: last ? Math.round(last.getBoundingClientRect().top) : 0,
         reading: !!document.querySelector('[data-reading]'),
+        reads: performance.getEntriesByType('mark').filter((m) => m.name.startsWith('demo:read')).length,
       })
       requestAnimationFrame(tick)
     }
@@ -49,6 +52,14 @@ async function record(page: Page) {
 }
 
 const frames = (page: Page) => page.evaluate(() => window.frames139.splice(0))
+
+// The frames with content. A page that is not drawn records none, and then
+// "every frame" would say nothing.
+const drawnOf = (all: Frame[]) => {
+  const drawn = all.filter((f) => f.rows > 0)
+  expect(drawn.length).toBeGreaterThan(10)
+  return drawn
+}
 
 // The reads the demo host served, as their query strings.
 const reads = (page: Page) =>
@@ -68,9 +79,8 @@ async function open(page: Page, fake: 'long' | 'tools') {
 
 test('a long thread opens by link in one read, drawn once, at its end', async ({ page }) => {
   await open(page, 'long')
-  const drawn = (await frames(page)).filter((f) => f.rows > 0)
+  const drawn = drawnOf(await frames(page))
   expect(await reads(page)).toEqual(['?last=200'])
-  // One drawing: every frame with content is the same one.
   // One drawing: from the first frame with content, the view is full, at
   // the end, and what it shows stays where it is.
   expect(new Set(drawn.map((f) => f.last)).size).toBe(1)
@@ -83,12 +93,16 @@ test('a long thread opens by link in one read, drawn once, at its end', async ({
 
 test('a thread ending in a very long turn opens at its end and stays there', async ({ page }) => {
   await open(page, 'tools')
-  const drawn = (await frames(page)).filter((f) => f.rows > 0)
-  // The first drawing waits for at most three pages before the window; what
-  // lands later goes above, and the end does not move.
-  expect((await reads(page)).length).toBeLessThanOrEqual(5)
+  const drawn = drawnOf(await frames(page))
+  // The first drawing waits for at most three pages before the window (the
+  // fifth read is the one the drawn pane asks for); what lands later goes
+  // above, and the end does not move.
+  expect(drawn[0].reads).toBeLessThanOrEqual(5)
   expect(new Set(drawn.map((f) => f.last)).size).toBe(1)
-  for (const f of drawn) expect(f.bottom).toBeLessThanOrEqual(1)
+  for (const f of drawn) {
+    expect(f.bottom).toBeLessThanOrEqual(1)
+    expect(Math.abs(f.lastTop - drawn[0].lastTop)).toBeLessThanOrEqual(1)
+  }
 })
 
 test('a thread seen before opens from memory, with no loading state', async ({ page }) => {
@@ -102,7 +116,7 @@ test('a thread seen before opens from memory, with no loading state', async ({ p
   await page.waitForTimeout(500)
   const seen = await frames(page)
   expect(seen.some((f) => f.reading)).toBe(false)
-  for (const f of seen.filter((f) => f.rows > 0)) expect(f.bottom).toBeLessThanOrEqual(1)
+  for (const f of drawnOf(seen)) expect(f.bottom).toBeLessThanOrEqual(1)
   expect((await reads(page)).length).toBe(before)
 })
 
@@ -116,8 +130,10 @@ test('scrolling up reads earlier pages without moving what is read', async ({ pa
     await page.locator('[data-conversation]').evaluate((el) => (el.scrollTop -= 240))
     await page.waitForTimeout(16)
     if ((await reads(page)).length === pages) continue
-    pages++
-    // A page was asked for: watch a row in the middle of the view while it lands.
+    // A page was asked for: watch a row in the middle of the view while it
+    // lands, and keep scrolling, since a page that lands on a scroll the pane
+    // has not heard of yet must not undo it. The row moves by the scrolling
+    // and by nothing else.
     const moved = await page.evaluate(async () => {
       const all = () => [...document.querySelectorAll<HTMLElement>('[data-conversation] [data-index]')]
       const el = document.querySelector('[data-conversation]')!
@@ -126,16 +142,23 @@ test('scrolling up reads earlier pages without moving what is read', async ({ pa
       const top = () => all().find((r) => r.textContent === text)?.getBoundingClientRect().top
       const from = top()!
       let max = 0
+      let scrolled = 0
       const t0 = performance.now()
       while (performance.now() - t0 < 600) {
         await new Promise((r) => requestAnimationFrame(r))
         const now = top()
         if (now === undefined) return Infinity
-        max = Math.max(max, Math.abs(now - from))
+        max = Math.max(max, Math.abs(now - from - scrolled))
+        const was = el.scrollTop
+        el.scrollTop = was - 4
+        // Told at once, as a reader's scroll is before the frame is laid out.
+        el.dispatchEvent(new Event('scroll'))
+        scrolled += was - el.scrollTop
       }
       return max
     })
     expect(moved).toBeLessThanOrEqual(1)
+    pages = (await reads(page)).length
     landed++
   }
   expect(landed).toBe(3)
@@ -161,5 +184,6 @@ test('a thread the pointer rested on opens drawn, with nothing read on the way',
     expect(f.reading).toBe(false)
     expect(f.bottom).toBeLessThanOrEqual(1)
   }
-  expect((await reads(page)).filter((q) => q.includes('last='))).toEqual(before)
+  const windows = (all: string[]) => all.filter((q) => q.includes('last='))
+  expect(windows(await reads(page))).toEqual(windows(before))
 })

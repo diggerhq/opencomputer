@@ -5,10 +5,12 @@ import { defineConfig, devices } from '@playwright/test'
 export default defineConfig({
   testDir: 'e2e',
   testMatch: '*.e2e.ts',
-  fullyParallel: true,
-  retries: process.env.CI ? 1 : 0,
+  // One page at a time, and no second try: these tests watch frames, and a
+  // test that passes on a retry has shown the reader a wrong frame once.
+  workers: 1,
+  retries: 0,
   reporter: process.env.CI ? 'github' : 'list',
-  use: { baseURL: 'http://localhost:5198', viewport: { width: 1280, height: 900 } },
+  use: { baseURL: 'http://localhost:5198', viewport: { width: 1280, height: 900 }, trace: 'retain-on-failure' },
   projects: [
     { name: 'chromium', use: { ...devices['Desktop Chrome'], viewport: { width: 1280, height: 900 } } },
     { name: 'webkit', use: { ...devices['Desktop Safari'], viewport: { width: 1280, height: 900 } } },

@@ -83,3 +83,9 @@ jobs:
         run: npm ci --no-audit --no-fund
       - run: npx playwright install --with-deps chromium webkit
       - run: npm run e2e
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: browser-test-traces
+          path: web/test-results
+          retention-days: 7
