@@ -17,7 +17,7 @@
 // api-edge index.js; unset: built now from API_EDGE_DIR), WEB_DIST (the built dashboard; default
 // web/dist), COMPUTER_ANTHROPIC_API_KEY
 // (optional, the sessions' shared model key), PUBLIC_URL (or SP_ORIGIN; the public https origin),
-// SP_SETUP_OPEN (1: /setup stays open once complete), GATEWAY_PORT (the host-side port the host
+// SP_SETUP_OPEN (1: /setup stays open once complete), SP_SETUP_REMOTE (1: /setup answers more than loopback), GATEWAY_PORT (the host-side port the host
 // agent dials, for /setup's install command; default PORT), ATTACHMENTS_S3_ENDPOINT, ATTACHMENTS_S3_BUCKET,
 // ATTACHMENTS_S3_ACCESS_KEY_ID, ATTACHMENTS_S3_SECRET_ACCESS_KEY, ATTACHMENTS_S3_REGION (optional: an
 // S3-compatible store for attachments; unset, they are kept in GATEWAY_DATA/r2 and served by the gateway).
@@ -212,6 +212,7 @@ const mf = new Miniflare({
       SELFHOST_HOST_URL: hostUrl,
       SELFHOST_HOST_TOKEN: hostToken,
       ...(process.env.SP_SETUP_OPEN === "1" ? { SP_SETUP_OPEN: "1" } : {}),
+      ...(process.env.SP_SETUP_REMOTE === "1" ? { SP_SETUP_REMOTE: "1" } : {}),
       COMPUTER_VMS: "self-managed",
       COMPUTER_HOST_TOKEN_KEY: hostTokenKey,
       BLUE_CHANNEL_ENCRYPTION_KEY: channelKey,
@@ -267,7 +268,7 @@ await migrate("OPENCOMPUTER_DB", join(apiEdge, "migrations"), "api-edge", join(a
 
 console.log(`gateway listening on ${url.href} (org ${org}; data ${data})`);
 console.log(`host agent: SP_GATEWAY_URL=${hostUrl}, SP_HOST_TOKEN from ${join(data, "host-token")}`);
-console.log(`setup: ${publicUrl || url.origin}/setup (sign in with SETUP_TOKEN)`);
+console.log(`setup: ${process.env.SP_SETUP_REMOTE === "1" ? publicUrl || url.origin : `http://localhost:${process.env.GATEWAY_PORT || port}`}/setup (sign in with SETUP_TOKEN)`);
 console.log(`dashboard: ${publicUrl || url.origin}/ (WorkOS sign-in, once /setup has the WorkOS app)`);
 
 const stop = async () => { await mf.dispose(); process.exit(0); };

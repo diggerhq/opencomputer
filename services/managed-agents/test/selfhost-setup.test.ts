@@ -29,6 +29,7 @@ function fakeDeps(over: Partial<SetupDeps> = {}) {
   const deps: SetupDeps = {
     setupToken: TOKEN,
     open: false,
+    remote: true,
     publicUrl: ORIGIN,
     org: "org_selfhost",
     host: { url: "ws://127.0.0.1:8080/v1/computer/host?organizationId=org_selfhost", token: HOST_TOKEN },
@@ -317,6 +318,58 @@ describe("selfhost /setup", () => {
     const served = await handleSetup(get("/setup/slack/manifest.json", bearer), deps);
     expect(served.status).toBe(200);
     expect(((await served.json()) as { oauth_config: { redirect_urls: string[] } }).oauth_config.redirect_urls).toEqual([`${ORIGIN}${SLACK_CALLBACK_PATH}`]);
+  });
+
+  describe("local only", () => {
+    const LOCAL = "http://localhost:8080";
+    const at = (base: string, path: string, headers: Record<string, string> = {}) => new Request(`${base}${path}`, { headers: { host: new URL(base).host, ...headers } });
+
+    it("serves a loopback request with no forwarding headers, still behind the token", async () => {
+      const { deps } = fakeDeps({ remote: false });
+      expect((await handleSetup(at(LOCAL, "/setup", bearer), deps)).status).toBe(200);
+      expect((await handleSetup(at("http://127.0.0.1:8080", "/setup", bearer), deps)).status).toBe(200);
+      expect((await handleSetup(at("http://[::1]:9000", "/setup", bearer), deps)).status).toBe(200);
+      expect((await handleSetup(at(LOCAL, "/setup"), deps)).status).toBe(401);
+    });
+
+    it("answers 404 to the public Host, to forwarding headers and to other hosts", async () => {
+      const { deps, calls } = fakeDeps({ remote: false });
+      const refused = [
+        at(ORIGIN, "/setup", bearer),
+        at(ORIGIN, "/setup"),
+        at(LOCAL, "/setup", { ...bearer, "cf-connecting-ip": "203.0.113.7", "cf-ray": "8f00-LHR" }),
+        at(LOCAL, "/setup", { ...bearer, "cf-ray": "8f00-LHR" }),
+        at(LOCAL, "/setup", { ...bearer, "x-forwarded-for": "203.0.113.7" }),
+        at(LOCAL, "/setup", { ...bearer, forwarded: "for=203.0.113.7" }),
+        at("http://gateway:8080", "/setup", bearer),
+        at("http://gateway:8080", "/setup/slack/manifest.json", bearer),
+        post("/setup/login", { token: TOKEN }, {}),
+        post("/setup/claude", { token: API_KEY }),
+      ];
+      for (const request of refused) {
+        const response = await handleSetup(request, deps);
+        expect(response.status).toBe(404);
+        expect(await response.text()).toBe(JSON.stringify({ error: "not_found" }));
+      }
+      expect(calls.writes).toEqual([]);
+    });
+
+    it("lets CF-Connecting-IP alone through: Miniflare sets it on every inbound request", async () => {
+      const { deps } = fakeDeps({ remote: false });
+      expect((await handleSetup(at(LOCAL, "/setup", { ...bearer, "cf-connecting-ip": "127.0.0.1" }), deps)).status).toBe(200);
+    });
+
+    it("treats PUBLIC_URL's own host as remote, even a loopback one", async () => {
+      const { deps } = fakeDeps({ remote: false, publicUrl: LOCAL });
+      expect((await handleSetup(at(LOCAL, "/setup", bearer), deps)).status).toBe(404);
+      expect((await handleSetup(at("http://localhost:9000", "/setup", bearer), deps)).status).toBe(200);
+    });
+
+    it("SP_SETUP_REMOTE=1 serves the public Host, still behind the token", async () => {
+      const { deps } = fakeDeps({ remote: true });
+      expect((await handleSetup(at(ORIGIN, "/setup", bearer), deps)).status).toBe(200);
+      expect((await handleSetup(at(ORIGIN, "/setup", { "cf-ray": "8f00-LHR" }), deps)).status).toBe(401);
+    });
   });
 
   it("keeps the Slack scopes and callback path equal to the hosted ones", () => {

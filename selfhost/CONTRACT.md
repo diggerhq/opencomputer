@@ -81,7 +81,8 @@ Reads no configuration from the environment and never talks to the gateway. Mode
 | `PUBLIC_URL` | for Slack | | public `https://` origin of the tunnel (`SP_ORIGIN` is its older name) |
 | `GATEWAY_ORG` | no | | the one organization; default `org_selfhost`. The host's `SP_HOST_ID` and the URL's `organizationId` |
 | `GATEWAY_PORT` | no | | the VM side of the loopback port, default 8080 (§1) |
-| `SP_SETUP_OPEN` | no | | `1`: `/setup` stays open after the Claude credential is set and the host connected |
+| `SP_SETUP_OPEN` | no | | `1`: `/setup` stays open after Finish setup |
+| `SP_SETUP_REMOTE` | no | | `1`: `/setup` answers requests that are not loopback (through `PUBLIC_URL`); otherwise only loopback |
 | `ANTHROPIC_API_KEY` | no | yes | the sessions' shared key; `/setup` can store one instead (encrypted in `/data`) |
 | `ATTACHMENTS_S3_ENDPOINT`, `ATTACHMENTS_S3_BUCKET`, `ATTACHMENTS_S3_ACCESS_KEY_ID`, `ATTACHMENTS_S3_SECRET_ACCESS_KEY` | no | the key pair | an S3-compatible store (R2, S3, MinIO) for attachments, used when all four are set; `ATTACHMENTS_S3_REGION` is optional (default `auto`). Unset: attachments are in the volume (`r2/`), see below |
 | `CLOUDFLARE_TUNNEL_TOKEN`, `NGROK_*` | for a tunnel profile | yes | |

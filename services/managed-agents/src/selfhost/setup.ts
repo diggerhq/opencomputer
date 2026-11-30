@@ -11,6 +11,9 @@
 // and the operator selected "Finish setup", every /setup path answers 404 unless SP_SETUP_OPEN=1.
 // Saving the required steps alone never locks, so the optional ones stay reachable until then.
 //
+// Local only: /setup answers only loopback requests (`isLoopback`) unless SP_SETUP_REMOTE=1; any
+// other request gets the locked 404, with no hint. SETUP_TOKEN is required either way.
+//
 // No secret value is ever written into a response: steps show "set" or "not set". The host token is
 // the one exception, and only on the explicit reveal (a POST), for the install command.
 //
@@ -52,6 +55,8 @@ export interface SetupDeps {
   setupToken: string | undefined;
   /** SP_SETUP_OPEN=1: /setup stays open after completion. */
   open: boolean;
+  /** SP_SETUP_REMOTE=1: /setup also answers requests that are not loopback (through PUBLIC_URL). */
+  remote: boolean;
   /** The gateway's public origin (PUBLIC_URL / SP_ORIGIN), no trailing slash; null when unset. */
   publicUrl: string | null;
   org: string;
@@ -199,6 +204,43 @@ async function readForm(request: Request): Promise<URLSearchParams | null> {
   const text = await request.text();
   if (encoder.encode(text).byteLength > FORM_MAX_BYTES) return null;
   return new URLSearchParams(text);
+}
+
+// ------------------------------------------------------------------ loopback
+
+const LOOPBACK_HOSTNAMES = new Set(["localhost", "127.0.0.1", "[::1]"]);
+
+/**
+ * Headers a proxy or tunnel adds: cloudflared (quick tunnel or the compose container) always sends
+ * Cloudflare's cf-ray, cf-visitor, cdn-loop and x-forwarded-for with the public Host. CF-Connecting-IP
+ * is not on the list: Miniflare's entry worker sets it from the socket's peer on every inbound request
+ * that lacks one, so a local request has it too.
+ */
+const FORWARDING_HEADERS = [
+  "cf-ray",
+  "cf-visitor",
+  "cf-ipcountry",
+  "cdn-loop",
+  "x-forwarded-for",
+  "x-forwarded-host",
+  "x-forwarded-proto",
+  "x-real-ip",
+  "forwarded",
+  "true-client-ip",
+];
+
+/** A request from this machine (e.g. through `ssh -L 8080:127.0.0.1:8080`): a loopback Host that is not PUBLIC_URL's, and no forwarding header. */
+export function isLoopback(request: Request, publicUrl: string | null): boolean {
+  const host = request.headers.get("host") ?? new URL(request.url).host;
+  let parsed: URL;
+  try {
+    parsed = new URL(`http://${host}`);
+  } catch {
+    return false;
+  }
+  if (!LOOPBACK_HOSTNAMES.has(parsed.hostname)) return false;
+  if (publicUrl && URL.canParse(publicUrl) && new URL(publicUrl).host === parsed.host) return false;
+  return !FORWARDING_HEADERS.some((name) => request.headers.has(name));
 }
 
 // ------------------------------------------------------------------ state
@@ -434,6 +476,7 @@ export async function handleSetup(request: Request, deps: SetupDeps): Promise<Re
   const now = (deps.now ?? Date.now)();
   const token = deps.setupToken;
   if (!token) return notFound();
+  if (!deps.remote && !isLoopback(request, deps.publicUrl)) return notFound();
   if (!deps.open && (await setupComplete(deps))) return notFound();
 
   if (url.pathname === "/setup/login") {
