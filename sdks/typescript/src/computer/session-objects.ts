@@ -89,18 +89,29 @@ export type Answer =
   | { decision: "allow" | "deny" | "always"; message?: string }
   | { answers: { questionId: string; choices: string[]; text: string | null }[] };
 
-/** What `message.received` carries per file (work 126): metadata only; the bytes are read by the signed URL of `GET …/attachments/{id}/url`. */
+/**
+ * A file on a message or shared by the agent (work 126, design 022 7.1): metadata only; the bytes are read by the
+ * signed URL of `GET …/attachments/{id}/url`, once the store's row is readable.
+ */
 export interface AttachmentRef {
   id: string;
   name: string;
+  /** `application/octet-stream` when not known. */
   mimetype: string;
-  bytes: number;
+  /** null only for a person's Slack file whose size Slack does not give. */
+  bytes: number | null;
+  /** Where a person's file came from (a Slack permalink); null otherwise. Absent on events recorded before it. */
+  external?: { surfaceId: string; url: string } | null;
 }
 
 export type AttachmentState = "uploading" | "ready" | "attached" | "failed" | "deleted";
 
 /** The server's `Attachment` object (`GET` and `PUT /sessions/{sid}/attachments/{id}`, `POST …/complete`, `POST …/fail`). */
-export interface Attachment extends AttachmentRef {
+export interface Attachment {
+  id: string;
+  name: string;
+  mimetype: string;
+  bytes: number;
   sessionId: string;
   by: Actor;
   /** The person a Slack file came from, as the server sends `by` (`user:usr_…`, `user:slack:<team>:<user>`, `agent:cs_…`); null when they cannot be named; otherwise the same as `by`. */
@@ -114,6 +125,32 @@ export interface Attachment extends AttachmentRef {
   createdAt: string;
   /** `eventId`: the `attachment.shared` or `message.received` that carries the file; null for a file attached in the composer. */
   attachedTo: { turnId: string | null; messageId?: string | null; eventId: string | null } | null;
+}
+
+/** A card the agent posted (design 022 5.2): a json-render spec from the catalog, and the card as text for a reader that does not draw it. */
+export interface Card {
+  id: string;
+  /** The catalog version the spec was written against. */
+  catalog: string;
+  spec: unknown;
+  fallback: string;
+  callId: string | null;
+  subagentId: string | null;
+}
+
+/** `data` of `attachment.shared`: the agent sent a file (design 022 5.1). Whether its bytes can be read is the store's row. */
+export interface AttachmentShared {
+  attachment: AttachmentRef;
+  caption: string | null;
+  title: string | null;
+  alt: string | null;
+  callId: string | null;
+  subagentId: string | null;
+}
+
+/** `data` of `card.posted` (design 022 5.2). */
+export interface CardPosted {
+  card: Card;
 }
 
 export interface ApiEvent {

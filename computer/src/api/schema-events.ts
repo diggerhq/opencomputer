@@ -7,7 +7,7 @@
 // when it does not apply. Deltas are never journaled.
 
 import { Schema } from 'effect';
-import { Actor, Ask, AskId, Count, EventId, open, Origin, SessionId, Settings, Subagent, SubagentId, Time, TurnError, TurnId } from './schema-objects.js';
+import { Actor, Ask, AskId, Card, Count, EventId, open, Origin, SessionId, Settings, Subagent, SubagentId, SurfaceId, Time, TurnError, TurnId } from './schema-objects.js';
 
 const NullString = Schema.NullOr(Schema.String);
 const Json = Schema.Unknown;
@@ -24,13 +24,19 @@ export const FileChange = Schema.Struct({
   removed: Schema.NullOr(Count),
 }).annotate({ identifier: 'FileChange' });
 
-/** A message's attachment (work 126): metadata only; the bytes are at the signed URL `GET /sessions/{id}/attachments/{attachmentId}/url` answers. */
-export const MessageAttachment = Schema.Struct({
+/**
+ * A file on a message or shared by the agent (work 126, design 022 7.1): metadata only; the bytes are at the signed URL
+ * `GET /sessions/{id}/attachments/{attachmentId}/url` answers, once the store's row is readable.
+ */
+export const AttachmentRef = Schema.Struct({
   id: Schema.String,
   name: Schema.String,
-  mimetype: Schema.String,
-  bytes: Count,
-}).annotate({ identifier: 'MessageAttachment' });
+  mimetype: Schema.String.annotate({ description: '`application/octet-stream` when not known' }),
+  bytes: Schema.NullOr(Count).annotate({ description: "null only for a person's Slack file whose size Slack does not give" }),
+  external: Schema.NullOr(Schema.Struct({ surfaceId: SurfaceId, url: Schema.String })).annotate({
+    description: "Where a person's file came from (a Slack permalink); null otherwise",
+  }),
+}).annotate({ identifier: 'AttachmentRef' });
 
 /** `data` of every recorded event type. */
 export const EVENT_DATA = {
@@ -48,7 +54,9 @@ export const EVENT_DATA = {
     /** A steer's own id, when its sender named one (`turns.send`'s `turnId`; the cloud's inbox entry): a redelivery of it is a duplicate. */
     messageId: Schema.optionalKey(TurnId),
     /** The message's attachments (work 126); empty when none. */
-    attachments: Schema.Array(MessageAttachment),
+    attachments: Schema.Array(AttachmentRef),
+    /** The surface it was typed on (design 022 3.1); null when no surface sent it (a wake, a subagent's end, another thread's agent) and before surfaces were recorded. */
+    surfaceId: Schema.NullOr(SurfaceId),
   }),
   /** `trigger` as on the Turn; `subagentId`: the background subagent whose end started the turn (`trigger` `subagent`), else null. */
   'turn.queued': Schema.Struct({ position: Count, trigger: TurnTrigger, subagentId: Schema.NullOr(SubagentId) }),
@@ -79,6 +87,17 @@ export const EVENT_DATA = {
   'subagent.started': Schema.Struct({ subagent: Subagent }),
   /** status `completed|failed|stopped`, with `result` (≤ 8 KiB inline) and `error`. */
   'subagent.ended': Schema.Struct({ subagent: Subagent }),
+  /** The agent sent a file (design 022 5.1). Recorded before its bytes are stored: whether they can be read is the store's row. */
+  'attachment.shared': Schema.Struct({
+    ...InSubagent,
+    attachment: AttachmentRef,
+    caption: NullString.annotate({ description: "Markdown, at most 3,000 characters: the tool's `comment`" }),
+    title: NullString,
+    alt: NullString.annotate({ description: "The tool's `alt_text`" }),
+    callId: NullString.annotate({ description: 'The tool call; null when the harness gives none, and from calvin-send-file' }),
+  }),
+  /** The agent posted a card (design 022 5.2). */
+  'card.posted': Schema.Struct({ card: Card }),
   'ask.opened': Schema.Struct({ ask: Ask }),
   'ask.closed': Schema.Struct({ ask: Ask }),
   'usage.recorded': Schema.Struct({
