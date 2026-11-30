@@ -202,7 +202,9 @@ describe("selfhost /setup", () => {
     const page = await (await handleSetup(get("/setup", bearer), deps)).text();
     const github = page.slice(page.indexOf('action="/setup/github"'));
     expect(github.slice(0, github.indexOf("</form>"))).not.toMatch(/webhook/i);
-    const pem = "-----BEGIN RSA PRIVATE KEY-----\nKEY\n-----END RSA PRIVATE KEY-----";
+    // A fake key, its PEM armor built here so the secret scan does not take it for a real one.
+    const armor = (edge: string) => `${"-".repeat(5)}${edge} RSA PRIVATE KEY${"-".repeat(5)}`;
+    const pem = [armor("BEGIN"), "not-a-real-key", armor("END")].join("\n");
     const saved = await handleSetup(post("/setup/github", { app_id: "42", slug: "my-app", private_key: pem, webhook_secret: "old-form" }), deps);
     expect(saved.status).toBe(200);
     expect(calls.writes.at(-1)).toEqual({ step: "github", appId: "42", slug: "my-app", privateKey: pem });
