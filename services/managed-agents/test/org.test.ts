@@ -97,6 +97,7 @@ import type { StoredRepository, TokenMinter } from "../src/actors/org/repository
 import type { Attachments } from "../src/attachments/store.js";
 import type { AccessCarry } from "../src/actors/computer/contract.js";
 import { firstTurnId } from "../src/ids/session-ids.js";
+import { plainSlack } from "../src/actors/org/title.js";
 
 export type Fakes = {
   calls: [string, ...unknown[]][];
@@ -164,6 +165,21 @@ describe("Org.createSession", () => {
       const list = await org.listSessions(a, {});
       expect(list).toMatchObject({ ok: true, sessions: [{ id: body.id }], nextCursor: null });
       expect(await org.access(body.id)).toMatchObject({ owner: "usr_a", audience: "member:usr_a", writers: ["user:usr_a"], machine: "create" });
+    });
+  });
+
+  it("titles a Slack thread from its first message, without starting a turn", async () => {
+    await withActor("slack-title", async (org, fakes) => {
+      const a = member("usr_a", "create");
+      const sid = "cs_0000000000000011";
+      const slack = { type: "slack" as const, client: null, slack: null };
+      expect(await org.createSession(a, { id: sid, origin: slack, firstText: plainSlack("<@U0BOT> look at <https://x.dev/a|the dashboard> in <#C1|dev>\nmore") })).toMatchObject({
+        ok: true,
+        session: { title: "look at the dashboard in #dev" },
+      });
+      await org.drain();
+      expect(fakes.calls.filter((c) => c[0] === "SessionLog.accept")).toEqual([]);
+      expect(await org.createSession(a, { id: "cs_0000000000000012", origin: slack, firstText: plainSlack("<@U0BOT>") })).toMatchObject({ ok: true, session: { title: "Untitled" } });
     });
   });
 });

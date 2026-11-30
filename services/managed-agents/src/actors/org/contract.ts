@@ -93,6 +93,8 @@ export type CreateSession = CreateSessionBody & {
   trace?: string;
   /** With `input`: the first turn's attachments, reserved by the edge (`attachmentReserve`) before the create; what the turn carries. */
   attachments?: AttachmentMeta[];
+  /** Without `input`: the first message, sent after as a turn (a Slack thread's), for the title until the agent names the session. */
+  firstText?: string;
 };
 export interface SessionPatch {
   title?: string;

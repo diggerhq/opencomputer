@@ -78,6 +78,7 @@ import { owePost, oweProcess, postGroup, processGroup } from "./outbox.js";
 import { STEPS } from "./schema.js";
 import { tellBilling } from "./billing-notices.js";
 import { announce } from "./announcements.js";
+import { plainSlack } from "../org/title.js";
 
 export interface SlackEnv extends ActorEnv, TelemetryEnv {
   BLUE_CHANNEL_ENCRYPTION_KEY?: string;
@@ -368,6 +369,7 @@ export class SlackDurableObject extends DurableObject<SlackEnv> implements Slack
         id: sid,
         slackThread: key,
         origin: this.origin(teamId, job.channelId, job.threadTs),
+        firstText: plainSlack(job.text),
         ...(job.harness ? { harness: job.harness } : {}),
       });
       if (!created.ok) {

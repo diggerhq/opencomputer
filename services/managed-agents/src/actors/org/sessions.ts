@@ -205,7 +205,7 @@ export function createSession(
       if ("ok" in wanted) return wanted;
       rows = accessRows(owner, { mode: wanted.mode, people: wanted.people.filter((m) => m !== owner) });
     }
-    const summary = emptySummary({ model: body.model, effort: body.effort, mode: body.mode, speed: body.speed }, body.title === undefined && body.input ? titleFrom(body.input) : null);
+    const summary = emptySummary({ model: body.model, effort: body.effort, mode: body.mode, speed: body.speed }, body.title === undefined && (body.input || body.firstText) ? titleFrom((body.input || body.firstText)!) : null);
     const session = tx.addSession({
       id,
       owner,
