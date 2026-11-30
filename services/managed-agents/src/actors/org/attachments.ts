@@ -310,8 +310,9 @@ function quotaRefused(sql: Sql, sessionId: string, bytes: number): Refusal | nul
  * event that shares the file (design 022, 5.1). Idempotent by id: the same uploader's same row
  * answers `created: false`; another's, or another name, type, size, session, event, turn, author,
  * `external` or Slack ids, is refused. The creator's create of a `failed` row uploads it again:
- * `uploading`, with the quota taken anew, the object's owed delete dropped, and what the row lacks
- * taken from the create (a row the runner failed before it had one has none of it). The quota is taken now.
+ * `uploading`, with the quota taken anew, the object's owed delete dropped, what the row has kept
+ * (a create naming another turn, author, `external` or Slack ids is refused), and what it lacks taken
+ * from the create (a row the runner failed before it had one has none of it). The quota is taken now.
  */
 export function create(sql: Sql, now: number, p: Principal, sessionId: string, id: string, spec: AttachmentSpec): Reply<{ attachment: Attachment; created: boolean }> {
   if (p.kind === "agent") {
@@ -341,10 +342,15 @@ export function create(sql: Sql, now: number, p: Principal, sessionId: string, i
       }
       const given = agentColumns(spec);
       if (existing.state === "failed") {
-        // Uploaded again (5.1): the bytes the runner now has may be named and sized anew, as the failed row counts none.
+        // Uploaded again (5.1): what the row was created with is kept, so a create naming another value is refused
+        // now, not on its retry; the bytes the runner now has may be named and sized anew, as the failed row counts none.
+        if (AGENT_COLUMNS.some((c) => existing[c] !== null && existing[c] !== given[c])) {
+          return refusal("content_mismatch", 400, "The attachment was created with another turn, author, external or Slack ids.");
+        }
         const over = quotaRefused(sql, sessionId, spec.bytes);
         if (over) return over;
-        // The object's delete, owed when the row failed, must not land on the new upload.
+        // The object's delete, owed when the row failed, must not land on the new upload. A delete already in
+        // flight cannot be stopped; the runner's upload can then be lost, and the row is swept to failed again.
         owed.drop(sql, { key: `attachment:${id}` });
         sql.exec(
           `UPDATE attachment SET state = 'uploading', name = ?, mimetype = ?, bytes = ?, etag = NULL, note = NULL, state_at = ?, purge_at = NULL,
@@ -409,7 +415,8 @@ export function ready(sql: Sql, now: number, p: Principal, id: string, etag: str
 
 /**
  * The runner could not store the file (design 022, 5.1), the session's own agent only: an `uploading`
- * row becomes `failed`, or a `failed` row is made from the body when there is none. Allowed over a
+ * row becomes `failed`, or a `failed` row is made from the body when there is none; for a row that
+ * exists only `reason` is used, and the rest of the body is not compared. Allowed over a
  * limit, as a failed row counts no bytes; one already `failed` answers as it is; `ready`, `attached`
  * and `deleted` are refused. A failed row keeps no bytes: its object's delete is owed now, and once
  * more when an upload URL made for it can no longer land, as a deleted row's is.
@@ -567,7 +574,7 @@ export function reserve(sql: Sql, now: number, p: Principal, sessionId: string, 
  * of a session Org never came to hold older than a day, are deleted (their objects' deletes owed);
  * a `deleted` row's object is deleted a second time once no upload can land, and the row is
  * dropped past its keep. A row tied to an event lasts as its session does (design 022, 5.1):
- * unfinished, it becomes `failed` (its object's delete owed), and deleted, it stays until its session
+ * unfinished, it becomes `failed` (its object's delete owed, and a second once no upload can land), and deleted, it stays until its session
  * is gone. A failed row's object is deleted a second time as a deleted row's is. Re-arms itself for the next row due.
  */
 export function sweep(sql: Sql, now: number): { swept: number; dropped: number } {
@@ -580,8 +587,8 @@ export function sweep(sql: Sql, now: number): { swept: number; dropped: number }
     );
     for (const r of due) {
       if (r.event_id && r.state === "uploading") {
-        // No URL made for it is still valid (ATTACHMENT_LATE_UPLOAD_MS is shorter than the day), so one delete is owed, not two.
-        sql.exec("UPDATE attachment SET state = 'failed', note = ?, state_at = ? WHERE id = ?", "The upload did not finish.", now, r.id);
+        // A replayed PUT signs a fresh URL without moving state_at, so one may still land: a second delete is owed, as for `fail`.
+        sql.exec("UPDATE attachment SET state = 'failed', note = ?, state_at = ?, purge_at = ? WHERE id = ?", "The upload did not finish.", now, now + ATTACHMENT_LATE_UPLOAD_MS, r.id);
         oweDelete(sql, r);
       } else markDeleted(sql, now, r);
     }
@@ -596,8 +603,9 @@ export function sweep(sql: Sql, now: number): { swept: number; dropped: number }
 /**
  * The session is being removed: its objects go as one owed call, and its rows with it (a later
  * reference is `attachment_not_found`, as the session is), but for one an upload may still land
- * for, which stays as a deleted row until its second delete and is then dropped past its keep,
- * tied to an event or not (the sweep's DROPPABLE).
+ * for (`uploading`, a recent `ready`, `attached` or `failed` row, or one whose second delete is
+ * still owed), which stays as a deleted row until its second delete and is then dropped past its
+ * keep, tied to an event or not (the sweep's DROPPABLE).
  */
 export function removeForSession(sql: Sql, now: number, sessionId: string): void {
   const late = now - ATTACHMENT_LATE_UPLOAD_MS;

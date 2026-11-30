@@ -233,7 +233,10 @@ describe("an agent's files: complete, fail, upload again (design 022, 5.1)", () 
       expect(await org.attachmentCreate(own(), SID, AT2, file({ bytes: ATTACHMENT_SESSION_BYTES_MAX }))).toMatchObject({ ok: false, code: "attachment_quota", status: 429 });
       expect(await org.attachmentRead(own(), SID, AT2)).toMatchObject({ ok: true, attachment: { state: "failed" } });
       // Another event is not the same row.
-      expect(await org.attachmentCreate(own(), SID, AT2, file({ eventId: "ev_0000000000000002" }))).toMatchObject({ ok: false, code: "content_mismatch" });
+      expect(await org.attachmentCreate(own(), SID, AT2, file({ eventId: "ev_0000000000000002" }))).toMatchObject({ ok: false, code: "content_mismatch" });      // What the row was created with is kept: another turn is refused on the first call, not on its retry.
+      await org.attachmentFail(own(), SID, AT3, failure());
+      expect(await org.attachmentCreate(own(), SID, AT3, file({ turnId: "tn_000000000002" }))).toMatchObject({ ok: false, code: "content_mismatch", status: 400 });
+      expect(await org.attachmentRead(own(), SID, AT3)).toMatchObject({ ok: true, attachment: { state: "failed", attachedTo: { turnId: TURN } } });
     });
   });
 
@@ -268,6 +271,16 @@ describe("an agent's files: complete, fail, upload again (design 022, 5.1)", () 
         sweep(sql as never, Date.now());
         expect(await org.attachmentRead(own(), SID, AT1)).toMatchObject({ ok: true, attachment: { state: "failed" } });
         expect(owedCalls(sql)).toEqual([{ call: "Attachments.delete", key: `attachment:${AT1}` }]);
+        // A replayed PUT may have signed a URL that lands after the sweep: a second delete once it has run out.
+        const swept = sql.exec<{ purge_at: number }>("SELECT purge_at FROM attachment WHERE id = ?", AT1)[0]!.purge_at;
+        expect(swept).toBeGreaterThan(Date.now() + ATTACHMENT_LATE_UPLOAD_MS - 60_000);
+        await org.drain();
+        const before = f.attachments.deleted.filter((k) => k.endsWith(AT1)).length;
+        sql.exec("UPDATE attachment SET purge_at = 1 WHERE id = ?", AT1);
+        sql.exec("UPDATE _alarm SET at = 0 WHERE purpose = 'attachments'");
+        await org.alarm();
+        await org.drain();
+        expect(f.attachments.deleted.filter((k) => k.endsWith(AT1))).toHaveLength(before + 1);
       },
       f,
     );
@@ -323,16 +336,17 @@ describe("an agent's files: the sweep (design 022, 5.1)", () => {
         expect(sql.exec<{ purge_at: number | null }>("SELECT purge_at FROM attachment WHERE id = ?", AT2)[0]!.purge_at).toBeNull();
         await org.drain();
         expect(f.attachments.deleted.filter((k) => k.endsWith(AT2))).toHaveLength(2);
-        // The second sweep: every deleted row past its keep.
+        // The second sweep: every deleted row past its keep, and the failed row's second delete.
         const long = Date.now() - ATTACHMENT_DELETED_KEEP_MS - 1;
         sql.exec("UPDATE attachment SET state_at = ?, purge_at = NULL WHERE state = 'deleted'", long);
+        sql.exec("UPDATE attachment SET purge_at = 1 WHERE id = ?", AT1);
         await sweep();
         expect(sql.exec<{ id: string; state: string }>("SELECT id, state FROM attachment ORDER BY id")).toEqual([
           { id: AT1, state: "failed" },
           { id: AT2, state: "deleted" },
         ]);
         expect(await org.attachmentRead(a, SID, AT2)).toMatchObject({ ok: true, attachment: { state: "deleted", attachedTo: { turnId: TURN, eventId: EV } } });
-        // Nothing is left due: a failed row and a purged deleted one arm no alarm.
+        // Nothing is left due: a purged failed row and a purged deleted one arm no alarm.
         expect(sql.exec("SELECT at FROM _alarm WHERE purpose = 'attachments'")).toEqual([]);
       },
       f,
