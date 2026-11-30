@@ -57,7 +57,7 @@ const frames = (page: Page) => page.evaluate(() => window.frames139.splice(0))
 // "every frame" would say nothing.
 const drawnOf = (all: Frame[]) => {
   const drawn = all.filter((f) => f.rows > 0)
-  expect(drawn.length).toBeGreaterThan(10)
+  expect(drawn.length, `${all.length} frames recorded`).toBeGreaterThan(10)
   return drawn
 }
 
@@ -70,8 +70,14 @@ const reads = (page: Page) =>
       .map((m) => m.name.slice('demo:read'.length)),
   )
 
+// A browser's first page can go a second without a frame in CI (WebKit), and
+// then nothing is recorded: the page is opened once frames are being made.
+const ticking = (page: Page) =>
+  page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))))
+
 async function open(page: Page, fake: 'long' | 'tools') {
   await record(page)
+  await ticking(page)
   await page.goto(`/computer/work/t/${SID}?fake=${fake}`)
   await page.waitForSelector(ROW)
   await page.waitForTimeout(1000)
@@ -167,6 +173,7 @@ test('scrolling up reads earlier pages without moving what is read', async ({ pa
 
 test('a thread the pointer rested on opens drawn, with nothing read on the way', async ({ page }) => {
   await record(page)
+  await ticking(page)
   await page.goto('/computer/work?fake=long')
   const row = page.locator(`[data-nav="thread:${SID}"]`).first()
   await row.hover()
