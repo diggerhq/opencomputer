@@ -97,16 +97,23 @@ export interface AttachmentRef {
   bytes: number;
 }
 
-export type AttachmentState = "uploading" | "ready" | "attached" | "deleted";
+export type AttachmentState = "uploading" | "ready" | "attached" | "failed" | "deleted";
 
-/** The server's `Attachment` object (`GET` and `PUT /sessions/{sid}/attachments/{id}`, `POST …/complete`). */
+/** The server's `Attachment` object (`GET` and `PUT /sessions/{sid}/attachments/{id}`, `POST …/complete`, `POST …/fail`). */
 export interface Attachment extends AttachmentRef {
   sessionId: string;
   by: Actor;
+  /** The person a Slack file came from, in `by`'s form; null when they cannot be named; otherwise the same as `by`. */
+  author: Actor | null;
+  /** Where a person's file came from (a Slack permalink); null otherwise. */
+  external: { surfaceId: string; url: string } | null;
   state: AttachmentState;
+  /** Why a `failed` row could not be stored; null in every other state. */
+  note: string | null;
   etag: string | null;
   createdAt: string;
-  attachedTo: { turnId: string; messageId?: string | null } | null;
+  /** `eventId`: the `attachment.shared` or `message.received` that carries the file; null for a file attached in the composer. */
+  attachedTo: { turnId: string | null; messageId?: string | null; eventId: string | null } | null;
 }
 
 export interface ApiEvent {

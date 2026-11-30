@@ -122,6 +122,7 @@ export function matchApiRoute(method: string, suffix: string): Route | null {
     if (is("DELETE", 4)) return { op: "attachments.delete", sessionId, sub: p[3] };
     if (is("PUT", 4)) return { op: "attachments.put", sessionId, sub: p[3] };
     if (is("POST", 5) && p[4] === "complete") return { op: "attachments.complete", sessionId, sub: p[3] };
+    if (is("POST", 5) && p[4] === "fail") return { op: "attachments.fail", sessionId, sub: p[3] };
     if (is("GET", 5) && p[4] === "url") return { op: "attachments.url", sessionId, sub: p[3] };
     return null;
   }
@@ -154,5 +155,5 @@ export const ACTOR_OPS = new Set([
   "feed", "occurrences", "mutate",
   "work.threads", "work.thread", "work.overview", "work.doc", "work.doc.revisions", "work.review", "work.search", "work.repository.get", "work.repository.put", "work.repositories",
   "live", "work.tell", "work.diff", "work.merge", "work.revert", "work.file", "slack.post", "settings.get", "settings.patch",
-  "attachments.list", "attachments.get", "attachments.delete", "attachments.put", "attachments.complete", "attachments.url",
+  "attachments.list", "attachments.get", "attachments.delete", "attachments.put", "attachments.complete", "attachments.fail", "attachments.url",
 ]);

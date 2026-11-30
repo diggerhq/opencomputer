@@ -74,7 +74,8 @@ const COMPUTER_API_ROUTES: ReadonlyArray<{
   // `/url` answers one to read it from.
   { methods: new Set(["GET"]), pattern: route(`/sessions/${SEG}/attachments`) },
   { methods: new Set(["GET", "PUT", "DELETE"]), pattern: route(`/sessions/${SEG}/attachments/${SEG}`) },
-  { methods: new Set(["POST"]), pattern: route(`/sessions/${SEG}/attachments/${SEG}/complete`) },
+  // `/fail` is the session's own agent's (design 022, 5.1): its file could not be stored.
+  { methods: new Set(["POST"]), pattern: route(`/sessions/${SEG}/attachments/${SEG}/(?:complete|fail)`) },
   { methods: new Set(["GET"]), pattern: route(`/sessions/${SEG}/attachments/${SEG}/url`) },
   // Subagents (docs/api/http/subagents.mdx).
   { methods: new Set(["GET"]), pattern: route(`/sessions/${SEG}/subagents`) },

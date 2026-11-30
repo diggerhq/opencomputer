@@ -110,7 +110,7 @@ describe("Org's attachment rows: one upload's states (work 126, section 3)", () 
 });
 
 describe("who may (section 6)", () => {
-  it("uploads: a member or a key, to a session they may write or one Org does not hold yet; never an agent or the platform", async () => {
+  it("uploads: a member or a key, to a session they may write or one Org does not hold yet; never the platform, nor an agent without its event (design 022)", async () => {
     await withActor("at-who-up", async (org) => {
       const a = member("usr_a", "at-who-up");
       const b = member("usr_b", "at-who-up");
@@ -127,7 +127,8 @@ describe("who may (section 6)", () => {
       // A draft's session, not yet created: any member.
       expect(await org.attachmentCreate(b, DRAFT, AT2, spec())).toMatchObject({ ok: true, created: true });
       expect(await org.attachmentCreate({ ...a, kind: "key", via: "api" }, DRAFT, AT3, spec())).toMatchObject({ ok: true, created: true });
-      expect(await org.attachmentCreate(agentOf(SID, "at-who-up"), SID, "at_0000000000000004", spec())).toMatchObject({ ok: false, code: "forbidden" });
+      // The session's own agent creates only a row tied to an event (design 022, 5.1; org-attachments-agent.test.ts).
+      expect(await org.attachmentCreate(agentOf(SID, "at-who-up"), SID, "at_0000000000000004", spec())).toMatchObject({ ok: false, code: "invalid_request", field: "eventId" });
       expect(await org.attachmentCreate(platform("at-who-up"), SID, "at_0000000000000004", spec())).toMatchObject({ ok: false, code: "forbidden" });
     });
   });
