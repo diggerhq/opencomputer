@@ -15,6 +15,10 @@
 // Event with its EVENT_DATA shape, and the list (ids and times normalised)
 // must match `golden/<scenario>.journal.ndjson`, recorded from this tap and read
 // through by hand (`RECORD_JOURNAL=1` rewrites those).
+//
+// `card` was recorded later, at ad53e065 (before post_card recorded first), so
+// it pins the card's Slack post as it was; its journal also feeds the check
+// that what Slack is sent comes from the log entry alone (design 022 8.1).
 
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
@@ -58,6 +62,22 @@ async function setup(rec: Rec, o: SetupOptions = {}) {
 }
 
 type T = Awaited<ReturnType<typeof setup>>;
+
+/** A card with every kind of block Slack draws: header, fields, a table, text, an image, a link button. */
+const CARD = {
+  root: 'c',
+  elements: {
+    c: { type: 'Card', props: { title: 'Deploys', subtitle: 'last 24 h' }, children: ['f', 't', 'x', 'i', 'a'] },
+    f: { type: 'Fields', props: {}, children: ['f1', 'f2'] },
+    f1: { type: 'Field', props: { label: 'Env', value: 'prod' }, children: [] },
+    f2: { type: 'Field', props: { label: 'Deploys', value: 12 }, children: [] },
+    t: { type: 'Table', props: { headers: ['svc', 'p95'], rows: [['api', '120ms'], ['web', '80ms']] }, children: [] },
+    x: { type: 'Text', props: { content: 'All **green**.' }, children: [] },
+    i: { type: 'Image', props: { url: 'https://example.com/a.png', alt: 'graph' }, children: [] },
+    a: { type: 'Actions', props: {}, children: ['l'] },
+    l: { type: 'LinkButton', props: { label: 'Open', url: 'https://example.com' }, children: [] },
+  },
+};
 
 const SCENARIOS: Record<string, { o?: Parameters<typeof setup>[1]; run(t: T): Promise<void> }> = {
   plain: {
@@ -180,6 +200,19 @@ const SCENARIOS: Record<string, { o?: Parameters<typeof setup>[1]; run(t: T): Pr
       await t.settle(3000);
     },
   },
+  card: {
+    async run(t) {
+      await t.send('how are deploys');
+      await t.feed(first(), ...text('0', 'Here they are.'), ...tool('tu_1', 'mcp__calvin__post_card', { spec: CARD }));
+      t.step('post_card');
+      // The harness runs the handler: what it posts lands below the open message.
+      const posted = t.sess.postCard(CARD, 'tu_1');
+      await t.settle();
+      await posted;
+      await t.feed(result('tu_1', 'Posted the card.'), first(), ...text('1', 'Done.'), done());
+      await t.settle(3000);
+    },
+  },
   channel: {
     o: { kind: 'channel', fresh: true },
     async run(t) {
@@ -265,3 +298,20 @@ describe('Slack golden (work 084): what a session posts is unchanged', () => {
     });
   }
 });
+
+describe('What Slack is sent for a card comes from its log entry (design 022 8.1)', () => {
+  it('the recorded journal\'s cards give the Slack calls of the live run', async () => {
+    const { cardCalls } = await import('../post-card.js');
+    const live = JSON.parse(readFileSync(path.join(DIR, 'card.json'), 'utf8')) as { slack?: string; args?: unknown }[];
+    const events = readFileSync(path.join(DIR, 'card.journal.ndjson'), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+    const cards = events.filter((e) => e.type === 'card.posted');
+    expect(cards).toHaveLength(1);
+    const calls = cards.flatMap((e) => cardCalls(e.data.card, { channel: 'C1', threadTs: '1.0' }));
+    const posted = live.filter((r) => r.slack === 'chat.postMessage');
+    expect(posted).toEqual(calls.map((c) => ({ slack: c.method, args: c.args })));
+    // The card is in the log before its call completes.
+    const completed = events.find((e) => e.type === 'tool.completed' && e.data.callId === 'tu_1');
+    expect(cards[0].seq).toBeLessThan(completed.seq);
+  });
+});
+

@@ -30,6 +30,7 @@ import {
   type SubRow,
 } from '../store/transcript'
 import { AskBlock } from './AskBlock'
+import { CardBlock } from './Card'
 import { MessageAttachments, SessionScope } from './Attachments'
 import { I } from './icons'
 import { at, following, type Seen } from './follow'
@@ -391,6 +392,7 @@ const ESTIMATE: Partial<Record<Item['kind'], number>> = {
   user: 60,
   agent: 40,
   work: 28,
+  card: 240,
 }
 
 // A reply, with a caret at the end of its last line while it streams: inside
@@ -622,6 +624,8 @@ const ItemView = memo(function ItemView({ item }: { item: Item }) {
       return <Work item={item} />
     case 'ask':
       return <AskBlock ask={item.ask} />
+    case 'card':
+      return <CardBlock card={item.card} run={item.run} />
     case 'subagents':
       return <SubagentGroup subs={item.subs} />
     case 'line':

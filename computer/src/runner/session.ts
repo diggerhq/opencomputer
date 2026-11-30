@@ -28,7 +28,7 @@ import { log } from '../log.js';
 import type { PermissionMode } from '../protocol.js';
 import { prefaced } from './role-notes.js';
 import { fileSender, type FileSender } from './send-file.js';
-import { cardSender } from './post-card.js';
+import { type CardSender, cardSender } from './post-card.js';
 import { TIERS, takeTier } from '../tiers.js';
 import { FIRST_THINKING_CARD_MS, OPENING_THINKING_CARD_MS, THINKING_CARD_MS, ThinkingCards } from './thinking.js';
 import { ReminderFilter } from './stream.js';
@@ -124,7 +124,7 @@ export class Session {
   private streamedText = false;
   readonly notes = new LateNotes(() => this.busy, (t) => ((this.pending = true), Effect.runSync(this.ensureHarness().send({ text: t, attachments: [] }, 'steer')))); // no person's message: unrecorded
   readonly sendFile: FileSender; // send_file and `calvin-send-file` (the runner serves it): one limit for both
-  readonly postCard = cardSender((text, blocks) => this.below(async (b) => void (await b, await this.thread.post(text, blocks))), (b) => this.hooks.secrets?.foundIn(b));
+  readonly postCard: CardSender;
 
   constructor(
     public info: SessionInfo,
@@ -138,6 +138,12 @@ export class Session {
     this.thread = isSurface(client) ? client : new SlackSurface(client, info as ThreadInfo);
     this.fresh = !info.sdkSessionId;
     this.sendFile = fileSender(info.cwd, (f) => this.below((b) => this.thread.upload(f, b)), (b) => this.hooks.secrets?.foundIn(b), (p) => this.hooks.turns?.filePosted(p));
+    // A card is recorded in the log, then posted to the Slack thread when there is one (design 022 5.2).
+    this.postCard = cardSender({
+      slack: this.thread.slack ? (text, blocks) => this.below(async (b) => void (await b, await this.thread.post(text, blocks))) : undefined,
+      log: () => this.hooks.api?.cards,
+      leaks: (b) => this.hooks.secrets?.foundIn(b),
+    });
   }
 
   /** The Slack client; the runner replaces it when the bot token rotates. */

@@ -24,8 +24,10 @@ import type { ApiAttachment } from '../../protocol.js';
 import { mintId } from '../../session-ids.js';
 import { toolTitle } from '../format.js';
 import type { HarnessEvent } from '../harness/types.js';
+import type { CardLog } from '../post-card.js';
 import { SILENT } from '../system-prompt.js';
 import { Asks } from './asks.js';
+import { Cards } from './cards.js';
 import { PreparingCalls } from './preparing.js';
 import { Subagents } from './subagents.js';
 
@@ -67,6 +69,8 @@ export interface SessionTap {
   began(): void;
   ended(failure?: string): void;
   readonly asks: Asks;
+  /** post_card's record (cards.ts). */
+  readonly cards: CardLog;
 }
 
 /** Inline limit of a tool's input or output in an event. */
@@ -109,6 +113,7 @@ export const messageOrigin = (from?: Pick<SentFrom, 'attachments' | 'surfaceId'>
 
 export class Tap implements SessionTap {
   readonly asks: Asks;
+  readonly cards: Cards;
   readonly subagents: Subagents;
   /** The turn running now, as the journal knows it. */
   cur?: OpenTurn;
@@ -149,6 +154,19 @@ export class Tap implements SessionTap {
       actorOf: (u) => h.actorOf(u),
       changed: (open) => this.setStatus(open ? 'waiting' : this.cur ? 'running' : 'idle'),
       now: () => this.now(),
+    });
+    this.cards = new Cards({
+      append: (type, data, turnId) => {
+        try {
+          return this.log.append(type, data, { turnId, actor: null });
+        } catch (e) {
+          return void logger.error(`journal ${type}`, e);
+        }
+      },
+      callOf: (id) => this.calls.get(id),
+      turnId: () => this.cur?.id ?? null,
+      tailAfter: (n) => this.log.journal.tailTurnsAfter(n),
+      read: (after, limit) => this.log.journal.read(after, limit),
     });
     this.subagents = new Subagents({
       sessionId: log.sessionId,

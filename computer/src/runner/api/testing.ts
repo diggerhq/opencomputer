@@ -10,6 +10,7 @@ import { vi } from 'vitest';
 import { claude } from '../harness/claude/harness.js';
 import { type GateAsk, type GateKind, HarnessFailed, type HarnessEvent, type HarnessKind, type Running } from '../harness/types.js';
 import { prompts, Session } from '../session.js';
+import { NullSurface } from './surface.js';
 
 export const CWD = '/tmp/calvin-golden/work';
 
@@ -20,6 +21,8 @@ export interface SetupOptions {
   fresh?: boolean;
   /** The bot token's scopes, as `auth.test` reports them. */
   scopes?: string[];
+  /** false: a session with no Slack thread (NullSurface), as one created over the API. */
+  slack?: boolean;
 }
 
 /** A Slack client that logs every call and answers like Slack does, with counter timestamps. */
@@ -111,7 +114,7 @@ export function fakeSession(rec: Rec, o: SetupOptions = {}) {
     mode: 'default' as const,
     ...(o.fresh ? {} : { sdkSessionId: 'sdk-0' }),
   };
-  const sess = new Session(info, slack(rec, o.scopes), () => rec.push({ persist: { mode: sess.info.mode, sdk: sess.info.sdkSessionId ?? null } }), {
+  const sess = new Session(info, o.slack === false ? new NullSurface() : slack(rec, o.scopes), () => rec.push({ persist: { mode: sess.info.mode, sdk: sess.info.sdkSessionId ?? null } }), {
     busy: (b) => void rec.push({ busy: b }),
   }, kind);
   /** Let the session run: fake time forward in steps, real immediates (Effect's scheduler) in between. */

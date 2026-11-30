@@ -1,0 +1,260 @@
+[
+ {
+  "step": "send how are deploys"
+ },
+ {
+  "slack": "conversations.info",
+  "args": {
+   "channel": "C1"
+  }
+ },
+ {
+  "slack": "users.info",
+  "args": {
+   "user": "U1"
+  }
+ },
+ {
+  "harness": "start",
+  "resume": "sdk-0",
+  "mode": "default",
+  "model": "claude-opus-5-5",
+  "effort": "medium"
+ },
+ {
+  "harness": "send",
+  "v": {
+   "text": "[Slack: from name-U1 (<@U1>) in #eng, mentions you]\nhow are deploys",
+   "how": "queue"
+  }
+ },
+ {
+  "slack": "agents.sessions.setStatus",
+  "args": {
+   "channel_id": "C1",
+   "status": "processing",
+   "thread_ts": "1.0",
+   "title": "golden",
+   "initiator_user_id": "U1"
+  }
+ },
+ {
+  "busy": true
+ },
+ {
+  "slack": "chat.startStream",
+  "args": {
+   "channel": "C1",
+   "thread_ts": "1.0",
+   "recipient_user_id": "U1",
+   "recipient_team_id": "T1",
+   "task_display_mode": "timeline",
+   "chunks": [
+    {
+     "type": "task_update",
+     "id": "run-00000001",
+     "title": "Started",
+     "status": "in_progress"
+    }
+   ]
+  }
+ },
+ {
+  "step": "feed request,block,live,block,text,message,block,block,message,tool"
+ },
+ {
+  "slack": "chat.appendStream",
+  "args": {
+   "channel": "C1",
+   "ts": "1.2",
+   "chunks": [
+    {
+     "type": "task_update",
+     "id": "run-00000001",
+     "title": "Started",
+     "status": "complete"
+    },
+    {
+     "type": "markdown_text",
+     "text": "Here they are."
+    },
+    {
+     "type": "task_update",
+     "id": "run-00000002",
+     "title": "post_card({\"spec\":{\"root\":\"c\",\"elements\":{\"c\":{\"type\":\"Card\",\"props\":{\"title\":\"Deploys\",\"…)",
+     "status": "in_progress"
+    }
+   ]
+  }
+ },
+ {
+  "step": "post_card"
+ },
+ {
+  "slack": "chat.stopStream",
+  "args": {
+   "channel": "C1",
+   "ts": "1.2",
+   "chunks": [
+    {
+     "type": "task_update",
+     "id": "run-00000002",
+     "title": "post_card({\"spec\":{\"root\":\"c\",\"elements\":{\"c\":{\"type\":\"Card\",\"props\":{\"title\":\"Deploys\",\"…) · continues below ↓",
+     "status": "pending"
+    }
+   ],
+   "session_status": "processing"
+  }
+ },
+ {
+  "slack": "chat.postMessage",
+  "args": {
+   "channel": "C1",
+   "thread_ts": "1.0",
+   "text": "*Deploys*\nlast 24 h\nEnv: prod\nDeploys: 12\nsvc | p95\napi | 120ms\nweb | 80ms\nAll **green**.\ngraph",
+   "blocks": [
+    {
+     "text": {
+      "emoji": true,
+      "text": "Deploys",
+      "type": "plain_text"
+     },
+     "type": "header"
+    },
+    {
+     "elements": [
+      {
+       "text": "last 24 h",
+       "type": "mrkdwn"
+      }
+     ],
+     "type": "context"
+    },
+    {
+     "fields": [
+      {
+       "text": "*Env*\nprod",
+       "type": "mrkdwn"
+      },
+      {
+       "text": "*Deploys*\n12",
+       "type": "mrkdwn"
+      }
+     ],
+     "type": "section"
+    },
+    {
+     "caption": "Table",
+     "rows": [
+      [
+       {
+        "text": "svc",
+        "type": "raw_text"
+       },
+       {
+        "text": "p95",
+        "type": "raw_text"
+       }
+      ],
+      [
+       {
+        "text": "api",
+        "type": "raw_text"
+       },
+       {
+        "text": "120ms",
+        "type": "raw_text"
+       }
+      ],
+      [
+       {
+        "text": "web",
+        "type": "raw_text"
+       },
+       {
+        "text": "80ms",
+        "type": "raw_text"
+       }
+      ]
+     ],
+     "type": "data_table"
+    },
+    {
+     "text": {
+      "text": "All *green*.",
+      "type": "mrkdwn"
+     },
+     "type": "section"
+    },
+    {
+     "alt_text": "graph",
+     "image_url": "https://example.com/a.png",
+     "type": "image"
+    },
+    {
+     "elements": [
+      {
+       "action_id": "link-https://example.com",
+       "text": {
+        "emoji": true,
+        "text": "Open",
+        "type": "plain_text"
+       },
+       "type": "button",
+       "url": "https://example.com"
+      }
+     ],
+     "type": "actions"
+    }
+   ]
+  }
+ },
+ {
+  "step": "feed tool_result,request,block,live,block,text,message,turn_ended"
+ },
+ {
+  "slack": "chat.startStream",
+  "args": {
+   "channel": "C1",
+   "thread_ts": "1.0",
+   "recipient_user_id": "U1",
+   "recipient_team_id": "T1",
+   "task_display_mode": "timeline",
+   "chunks": [
+    {
+     "type": "task_update",
+     "id": "run-00000003",
+     "title": "post_card({\"spec\":{\"root\":\"c\",\"elements\":{\"c\":{\"type\":\"Card\",\"props\":{\"title\":\"Deploys\",\"…)",
+     "status": "complete",
+     "output": "Posted the card."
+    },
+    {
+     "type": "markdown_text",
+     "text": "Done."
+    }
+   ]
+  }
+ },
+ {
+  "slack": "chat.stopStream",
+  "args": {
+   "channel": "C1",
+   "ts": "1.6",
+   "blocks": [
+    {
+     "type": "context",
+     "elements": [
+      {
+       "type": "mrkdwn",
+       "text": "default · default · 3s · ctx 1.2k"
+      }
+     ]
+    }
+   ],
+   "session_status": "active"
+  }
+ },
+ {
+  "busy": false
+ }
+]

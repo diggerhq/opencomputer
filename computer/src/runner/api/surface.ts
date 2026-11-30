@@ -12,7 +12,9 @@
 // - NullSurface never throws on a render and never reaches Slack. Its Segment,
 //   History and AgentsPanel are real (the timeline keeps its card state in
 //   them) and write into a client that answers every call and goes nowhere;
-//   `upload` refuses, so send_file tells the model there is no thread.
+//   `upload` refuses, so send_file tells the model there is no thread; `post`
+//   does nothing, since a card's record in the log is its delivery (design 022
+//   5.2), and post_card does not call it.
 
 import type { KnownBlock } from '@slack/types';
 import type { WebClient } from '@slack/web-api';

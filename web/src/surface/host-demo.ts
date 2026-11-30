@@ -3,6 +3,7 @@ import type { Host } from './host'
 import { browserParts, urlLink, urlLocation } from './host-web'
 import recording from './demo-data.json'
 import { playTurn, type DemoTurn } from './demo-turn'
+import { withCards } from './demo-cards'
 
 // The surface over recorded data, to look at without a backend: `?fake` in
 // development and previews. demo-data.json is what the real server answered
@@ -97,7 +98,8 @@ async function upload(url: string, req: UploadRequest): Promise<Response> {
 function withFiles(recorded: unknown): unknown {
   const r = recorded as { events?: { id: string; data: Record<string, unknown> }[] }
   if (!r?.events) return recorded
-  return { ...r, events: r.events.map((e) => (e.id === WITH_FILES ? { ...e, data: { ...e.data, attachments: FILES } } : e)) }
+  const events = r.events.map((e) => (e.id === WITH_FILES ? { ...e, data: { ...e.data, attachments: FILES } } : e))
+  return { ...r, events: withCards(events) }
 }
 
 function reply(path: string, empty: boolean): Response {
