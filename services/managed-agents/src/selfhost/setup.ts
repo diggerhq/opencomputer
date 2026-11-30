@@ -21,6 +21,7 @@
 // entry builds the deps from the actors (the ACCOUNTS stand-in, account.ts; Computer; Slack).
 
 import { hostedSlackManifest } from "../channels/slack-manifest.js";
+import { LOGO_SVG, STYLE } from "./setup-style.js";
 
 // ------------------------------------------------------------------ the store's shapes (account.ts)
 
@@ -121,12 +122,6 @@ const cookieKey = (token: string) => hmac(token, "opencomputer selfhost setup v1
 
 const esc = (s: unknown) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
 
-const STYLE = `body{font:15px/1.5 system-ui,sans-serif;max-width:46rem;margin:2rem auto;padding:0 1rem;color:#222}
-h2{margin-top:2rem;border-top:1px solid #ddd;padding-top:1rem}.done{color:#1a7f37}.pending{color:#9a6700}.err{color:#cf222e}.muted{color:#666}
-code,pre{background:#f4f4f4;padding:.1rem .3rem;border-radius:3px}pre{padding:.6rem;overflow-x:auto;white-space:pre-wrap;word-break:break-all}
-input[type=text],input[type=password],input[type=url],textarea{width:100%;padding:.3rem;box-sizing:border-box}label{display:block;margin:.4rem 0}
-form.inline{display:inline}button{margin:.3rem 0}`;
-
 function headers(extra: Record<string, string> = {}): Headers {
   return new Headers({
     "content-type": "text/html; charset=utf-8",
@@ -140,11 +135,23 @@ function headers(extra: Record<string, string> = {}): Headers {
   });
 }
 
-function page(status: number, title: string, body: string, extra: Record<string, string> = {}): Response {
-  const html = `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width">
-<title>${esc(title)}</title><style>${STYLE}</style></head><body><h1>${esc(title)}</h1>${body}</body></html>`;
-  return new Response(html, { status, headers: headers(extra) });
+/** A page: the header (mark, wordmark, "Setup", the organization and `aside`), the title and the body. */
+function page(status: number, title: string, body: string, opts: { org?: string; aside?: string } = {}): Response {
+  const org = opts.org ? `<span class="org pill neutral" title="Organization">${esc(opts.org)}</span>` : "";
+  const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>${esc(title)} · OpenComputer</title><style>${STYLE}</style></head><body><div class="wrap">
+<header class="top">${LOGO_SVG}<span class="wordmark">opencomputer</span><span class="crumb">/ <b>Setup</b></span>${org}${opts.aside ?? ""}</header>
+<main><h1>${esc(title)}</h1>${body}</main></div></body></html>`;
+  return new Response(html, { status, headers: headers() });
 }
+
+type Tone = "ok" | "warn" | "neutral" | "err";
+const pill = (tone: Tone, label: string) => `<span class="pill ${tone}">${esc(label)}</span>`;
+const alert = (tone: "ok" | "err", text: string) => `<p class="alert ${tone}" role="${tone === "err" ? "alert" : "status"}">${esc(text)}</p>`;
+
+/** A step: a numbered card with its title and status pill. */
+const card = (id: string, num: string, title: string, status: string, inner: string, cls = "") =>
+  `<section class="card${cls ? ` ${cls}` : ""}" aria-labelledby="${id}"><div class="card-head"><span class="num" aria-hidden="true">${num}</span><h2 id="${id}">${title}</h2>${status}</div>${inner}</section>`;
 
 function redirect(location: string, extra: Record<string, string> = {}): Response {
   return new Response(null, { status: 303, headers: { location, "cache-control": "no-store", "referrer-policy": "same-origin", ...extra } });
@@ -152,15 +159,15 @@ function redirect(location: string, extra: Record<string, string> = {}): Respons
 
 const notFound = () => new Response(JSON.stringify({ error: "not_found" }), { status: 404, headers: { "content-type": "application/json" } });
 
-const back = '<p><a href="/setup">Back to setup</a></p>';
+const back = '<p><a class="button outline" href="/setup">Back to setup</a></p>';
 
 function loginPage(status: number, message?: string): Response {
   return page(
     status,
     "Sign in to setup",
-    `${message ? `<p class="err">${esc(message)}</p>` : ""}<form method="post" action="/setup/login">
-<label>Setup token (<code>SETUP_TOKEN</code> in the gateway's <code>.env</code>)<input type="password" name="token" autocomplete="current-password" required></label>
-<button>Sign in</button></form>`,
+    `${message ? alert("err", message) : ""}<section class="card"><form method="post" action="/setup/login">
+<label>Setup token <span class="note">(<code>SETUP_TOKEN</code> in the gateway's <code>.env</code>)</span><input type="password" name="token" autocomplete="current-password" required></label>
+<button>Sign in</button></form></section>`,
   );
 }
 
@@ -285,8 +292,7 @@ export function slackManifest(publicUrl: string): Record<string, unknown> {
 
 // ------------------------------------------------------------------ the page
 
-const badge = (done: boolean, yes = "done", no = "not set") => `<span class="${done ? "done" : "pending"}">${done ? yes : no}</span>`;
-const setOrNot = (set: boolean) => badge(set, "set", "not set");
+const setPill = (set: boolean, unset: Tone = "neutral", unsetLabel = "not set") => (set ? pill("ok", "set") : pill(unset, unsetLabel));
 
 async function overview(deps: SetupDeps, auth: Auth, notice?: string): Promise<Response> {
   const status = await deps.store.status();
@@ -295,53 +301,55 @@ async function overview(deps: SetupDeps, auth: Auth, notice?: string): Promise<R
   const required = await requiredDone(deps, status, connected);
   const complete = required && status.finished;
   const csrf = auth.via === "cookie" ? `<input type="hidden" name="csrf" value="${esc(auth.csrf)}">` : "";
-  const form = (action: string, inner: string, button: string, cls = "") =>
-    `<form method="post" action="${action}"${cls ? ` class="${cls}"` : ""}>${csrf}${inner}<button>${esc(button)}</button></form>`;
+  const form = (action: string, inner: string, button: string, opts: { inline?: boolean; variant?: "outline" | "danger" | "big" } = {}) =>
+    `<form method="post" action="${action}"${opts.inline ? ' class="inline"' : ""}>${csrf}${inner}<button${opts.variant ? ` class="${opts.variant}"` : ""}>${esc(button)}</button></form>`;
   const field = (name: string, label: string, value = "", type = "text") =>
     `<label>${label}<input type="${type}" name="${name}" value="${esc(value)}" autocomplete="off"></label>`;
   const secret = (name: string, label: string, set: boolean) =>
-    `<label>${label} ${setOrNot(set)}<input type="password" name="${name}" autocomplete="off" placeholder="${set ? "leave empty to keep" : ""}"></label>`;
+    `<label>${label} ${setPill(set)}<input type="password" name="${name}" autocomplete="off" placeholder="${set ? "leave empty to keep" : ""}"></label>`;
   const origin = deps.publicUrl;
   const https = !!origin && origin.startsWith("https://");
 
   const claude = status.claude.set
-    ? `<p>${badge(true, "set")} — ${status.claude.kind === "oauth" ? "Claude subscription token" : "Anthropic API key"}, since ${esc(status.claude.at)}.</p>
-${form("/setup/claude/delete", "", "Remove", "inline")}`
-    : `<p>${badge(false)}</p>`;
+    ? `<p>${status.claude.kind === "oauth" ? "Claude subscription token" : "Anthropic API key"}, since ${esc(status.claude.at)}.</p>
+${form("/setup/claude/delete", "", "Remove", { inline: true, variant: "danger" })}`
+    : "";
 
-  const hostLine = connected === true ? badge(true, "connected") : connected === false ? badge(false, "", "not connected") : '<span class="muted">unknown</span>';
+  const hostPill =
+    connected === true ? pill("ok", "connected") : status.hostsAcknowledged ? pill("ok", "acknowledged") : connected === false ? pill("warn", "not connected") : pill("neutral", "unknown");
   const hosts = deps.host
     ? `<p>Run on the gateway's VM, from a checkout of the repository:</p><pre>${esc(hostInstallCommand(deps.host, deps.org, mask(deps.host.token)))}</pre>
-${form("/setup/hosts/reveal", "", "Reveal the command with the token", "inline")}`
-    : `<p class="err">The gateway was started without the host's URL and token (serve.mjs sets them); see <code>/data/host-token</code>.</p>`;
+${form("/setup/hosts/reveal", "", "Reveal the command with the token", { inline: true, variant: "outline" })}`
+    : alert("err", "The gateway was started without the host's URL and token (serve.mjs sets them); see /data/host-token.");
 
-  const body = `${notice ? `<p class="done">${esc(notice)}</p>` : ""}
-<p>Organization <code>${esc(deps.org)}</code>. Required steps: ${badge(required, "done", "not done")}. Setup: ${badge(complete, "finished", "not finished")}.
-${complete ? " <code>SP_SETUP_OPEN=1</code> keeps this page open." : " Once you finish setup, this page answers 404 unless <code>SP_SETUP_OPEN=1</code>."}</p>
-${auth.via === "cookie" ? form("/setup/logout", "", "Sign out", "inline") : ""}
+  const workosSet = !!status.workos?.apiKey && !!status.workos.ownerEmail;
+  const slackPill = slack.installed ? pill("ok", `connected${slack.teamName ? ` to ${slack.teamName}` : ""}`) : status.slack?.clientSecret && status.slack.signingSecret ? pill("ok", "set") : pill("neutral", "optional");
+  const yes = (done: boolean) => (done ? "✓" : "–");
 
-<h2>1. Claude credential (required)</h2>
-<p>Sessions spend it through the host's model proxy; the runner never sees it. Paste an Anthropic API key (<code>sk-ant-api…</code>) or a Claude subscription token from <code>claude setup-token</code> (<code>sk-ant-oat…</code>). It is stored encrypted and never shown again.</p>
+  const body = `${notice ? alert("ok", notice) : ""}
+<section class="card" aria-label="Summary"><div class="summary">
+<span>Required steps ${required ? pill("ok", "done") : pill("warn", "not done")}</span>
+<span>Setup ${complete ? pill("ok", "finished") : pill("neutral", "not finished")}</span></div>
+<p class="note">Claude credential ${yes(status.claude.set)} · Host ${yes(connected === true || status.hostsAcknowledged)}.
+${complete ? " <code>SP_SETUP_OPEN=1</code> keeps this page open." : " Once you finish setup, this page answers 404 unless <code>SP_SETUP_OPEN=1</code>."}</p></section>
+
+${card("s-claude", "1", "Claude credential <span class=\"note\">required</span>", setPill(status.claude.set, "warn"), `<p class="note">Sessions spend it through the host's model proxy; the runner never sees it. Paste an Anthropic API key (<code>sk-ant-api…</code>) or a Claude subscription token from <code>claude setup-token</code> (<code>sk-ant-oat…</code>). It is stored encrypted and never shown again.</p>
 ${claude}
-${form("/setup/claude", `<label>Credential<input type="password" name="token" autocomplete="off" required></label>`, status.claude.set ? "Replace" : "Save")}
+${form("/setup/claude", `<label>Credential<input type="password" name="token" autocomplete="off" required></label>`, status.claude.set ? "Replace" : "Save")}`)}
 
-<h2>2. Host (required)</h2>
-<p>The host agent runs the sessions, on this VM. Host: ${hostLine}</p>
+${card("s-host", "2", "Host <span class=\"note\">required</span>", hostPill, `<p class="note">The host agent runs the sessions, on this VM.</p>
 ${hosts}
-${connected === true ? "" : status.hostsAcknowledged ? `<p>${badge(true, "acknowledged")} — connect it when ready.</p>` : form("/setup/hosts/ack", "", "I'll connect the host later")}
+${connected === true || status.hostsAcknowledged ? (connected === true ? "" : `<p class="note">Connect it when ready.</p>`) : form("/setup/hosts/ack", "", "I'll connect the host later", { inline: true, variant: "outline" })}`)}
 
-<h2>3. Sign-in and people (optional)</h2>
-<p>People sign in to the dashboard at ${origin ? `<a href="${esc(origin)}/">${esc(origin)}/</a>` : "the gateway's address"} with a WorkOS app. The owner's email below becomes the organization's owner on first sign-in; the owner invites everyone else from Settings, and WorkOS emails the invitation. Anyone else is turned away.</p>
+${card("s-workos", "3", "Sign-in and people", workosSet ? pill("ok", "set") : pill("neutral", "optional"), `<p class="note">People sign in to the dashboard at ${origin ? `<a href="${esc(origin)}/">${esc(origin)}/</a>` : "the gateway's address"} with a WorkOS app. The owner's email below becomes the organization's owner on first sign-in; the owner invites everyone else from Settings, and WorkOS emails the invitation. Anyone else is turned away.</p>
 ${form(
   "/setup/sso/workos",
   field("client_id", "WorkOS client ID", status.workos?.clientId ?? "") + secret("api_key", "WorkOS API key", !!status.workos?.apiKey) + field("owner_email", "Owner's email", status.workos?.ownerEmail ?? "", "email") +
     (origin ? `<p class="muted">Redirect URI to register in WorkOS: <code>${esc(origin)}/auth/callback</code></p>` : ""),
   "Save",
-)}
+)}`)}
 
-<h2>4. Slack app (optional)</h2>
-<p>Workspace: ${slack.installed ? badge(true, `connected${slack.teamName ? ` to ${esc(slack.teamName)}` : ""}`) : badge(false, "", "not connected")}</p>
-${
+${card("s-slack", "4", "Slack app", slackPill, `${
   https
     ? `<ol><li>Create an app from the <a href="/setup/slack/manifest.json">manifest</a> at <a href="https://api.slack.com/apps?new_app=1">api.slack.com/apps</a> (“From a manifest”).</li>
 <li>From its Basic Information, paste the client ID, client secret and signing secret here.</li>
@@ -351,38 +359,41 @@ ${form(
   field("client_id", "Client ID", status.slack?.clientId ?? "") + secret("client_secret", "Client secret", !!status.slack?.clientSecret) + secret("signing_secret", "Signing secret", !!status.slack?.signingSecret),
   "Save",
 )}
-${status.slack?.clientSecret && status.slack.signingSecret ? form("/setup/slack/install", "", slack.installed ? "Reinstall to Slack" : "Install to Slack") : ""}`
-    : `<p class="pending">Set <code>PUBLIC_URL</code> to the gateway's public https origin (a reverse proxy or tunnel) and restart it: Slack only calls https URLs.</p>`
-}
+${status.slack?.clientSecret && status.slack.signingSecret ? form("/setup/slack/install", "", slack.installed ? "Reinstall to Slack" : "Install to Slack", { variant: "outline" }) : ""}`
+    : `<p class="note">Set <code>PUBLIC_URL</code> to the gateway's public https origin (a reverse proxy or tunnel) and restart it: Slack only calls https URLs.</p>`
+}`)}
 
-<h2>5. OIDC (optional, stored only)</h2>
-<p class="pending">Sign-in uses the WorkOS app above.</p>
+${card("s-oidc", "5", "OIDC <span class=\"note\">stored only</span>", setPill(!!status.oidc, "neutral", "optional"), `<p class="note">Sign-in uses the WorkOS app above.</p>
 ${form(
   "/setup/sso/oidc",
   field("issuer", "Issuer URL", status.oidc?.issuer ?? "", "url") + field("client_id", "Client ID", status.oidc?.clientId ?? "") + secret("client_secret", "Client secret", !!status.oidc?.clientSecret) +
     (origin ? `<p class="muted">Redirect URI to register: <code>${esc(origin)}/setup/sso/oidc/callback</code></p>` : ""),
   "Save",
-)}
+)}`)}
 
-<h2>6. GitHub App (optional, limited)</h2>
-<p class="pending">Stored only: this gateway's GitHub installations are not wired yet (the Account object is a stand-in), so sessions do not get GitHub tokens from it. Sessions can still use credentials you give them as secrets.</p>
+${card("s-github", "6", "GitHub App <span class=\"note\">limited</span>", setPill(!!status.github, "neutral", "optional"), `<p class="note">Stored only: this gateway's GitHub installations are not wired yet (the Account object is a stand-in), so sessions do not get GitHub tokens from it. Sessions can still use credentials you give them as secrets.</p>
 ${form(
   "/setup/github",
   field("app_id", "App ID", status.github?.appId ?? "") + field("slug", "App slug", status.github?.slug ?? "") +
-    `<label>Private key (PEM) ${setOrNot(!!status.github?.privateKey)}<textarea name="private_key" rows="3" autocomplete="off" placeholder="${status.github?.privateKey ? "leave empty to keep" : ""}"></textarea></label>` +
+    `<label>Private key (PEM) ${setPill(!!status.github?.privateKey)}<textarea name="private_key" rows="3" autocomplete="off" placeholder="${status.github?.privateKey ? "leave empty to keep" : ""}"></textarea></label>` +
     secret("webhook_secret", "Webhook secret", !!status.github?.webhookSecret),
   "Save",
-)}
+)}`)}
 
-<h2>Finish setup</h2>
-${
+${card(
+  "s-finish",
+  "✓",
+  "Finish setup",
+  complete ? pill("ok", "finished") : required ? pill("neutral", "ready") : pill("warn", "waiting on required steps"),
   complete
-    ? `<p>${badge(true, "finished")}</p>`
+    ? `<p class="note">Setup is finished.</p>`
     : required
-      ? `<p>The required steps are done. Set up anything optional above first: once you finish, /setup answers 404 until <code>SP_SETUP_OPEN=1</code>.</p>${form("/setup/finish", "", "Finish setup")}`
-      : `<p class="muted">Available once the Claude credential is set and the host is connected or acknowledged.</p>`
-}`;
-  return page(200, "OpenComputer setup", body);
+      ? `<p>The required steps are done. Set up anything optional above first: once you finish, /setup answers 404 until <code>SP_SETUP_OPEN=1</code>.</p>${form("/setup/finish", "", "Finish setup", { variant: "big" })}`
+      : `<p class="note">Available once the Claude credential is set and the host is connected or acknowledged.</p><button class="big" type="button" disabled>Finish setup</button>`,
+  "finish",
+)}`;
+  const aside = auth.via === "cookie" ? form("/setup/logout", "", "Sign out", { inline: true, variant: "outline" }) : "";
+  return page(200, "OpenComputer setup", body, { org: deps.org, aside });
 }
 
 // ------------------------------------------------------------------ steps
@@ -421,7 +432,7 @@ async function step(path: string, form: URLSearchParams, deps: SetupDeps): Promi
       return { write: { step: "finish" }, done: "Setup finished." };
     case "/setup/hosts/reveal": {
       if (!deps.host) return { error: "The gateway was started without the host's token." };
-      return page(200, "Host install command", `<p>Run on the gateway's VM. It contains the host token: do not paste it anywhere else.</p><pre>${esc(hostInstallCommand(deps.host, deps.org))}</pre>${back}`);
+      return page(200, "Host install command", `<section class="card"><p>Run on the gateway's VM. It contains the host token: do not paste it anywhere else.</p><pre>${esc(hostInstallCommand(deps.host, deps.org))}</pre></section>${back}`);
     }
     case "/setup/slack": {
       const clientId = text(form, "client_id", 100);
@@ -495,7 +506,7 @@ export async function handleSetup(request: Request, deps: SetupDeps): Promise<Re
   if (request.method === "GET") {
     if (url.pathname === "/setup") return overview(deps, auth);
     if (url.pathname === "/setup/slack/manifest.json") {
-      if (!deps.publicUrl?.startsWith("https://")) return page(409, "No public URL", `<p>Set <code>PUBLIC_URL</code> to an https origin first.</p>${back}`);
+      if (!deps.publicUrl?.startsWith("https://")) return page(409, "No public URL", `<section class="card"><p>Set <code>PUBLIC_URL</code> to an https origin first.</p></section>${back}`);
       return new Response(JSON.stringify(slackManifest(deps.publicUrl), null, 2), { headers: { "content-type": "application/json", "cache-control": "no-store" } });
     }
     return notFound();
@@ -504,24 +515,24 @@ export async function handleSetup(request: Request, deps: SetupDeps): Promise<Re
 
   if (url.pathname === "/setup/logout") {
     const form = (await readForm(request)) ?? new URLSearchParams();
-    if (!(await csrfOk(request, auth, form, deps.publicUrl))) return page(403, "Forbidden", `<p>Stale form; reload setup.</p>${back}`);
+    if (!(await csrfOk(request, auth, form, deps.publicUrl))) return page(403, "Forbidden", `${alert("err", "Stale form; reload setup.")}${back}`);
     return redirect("/setup", { "set-cookie": `${COOKIE}=; Path=/setup; HttpOnly; SameSite=Strict; Max-Age=0` });
   }
 
   const form = await readForm(request);
-  if (!form) return page(400, "Bad request", `<p>Send the form as application/x-www-form-urlencoded, at most 64 KiB.</p>${back}`);
-  if (!(await csrfOk(request, auth, form, deps.publicUrl))) return page(403, "Forbidden", `<p>Stale form; reload setup.</p>${back}`);
+  if (!form) return page(400, "Bad request", `${alert("err", "Send the form as application/x-www-form-urlencoded, at most 64 KiB.")}${back}`);
+  if (!(await csrfOk(request, auth, form, deps.publicUrl))) return page(403, "Forbidden", `${alert("err", "Stale form; reload setup.")}${back}`);
 
   const outcome = await step(url.pathname, form, deps);
   if (outcome instanceof Response) return outcome;
-  if (outcome.error) return page(400, "Not saved", `<p class="err">${esc(outcome.error)}</p>${back}`);
+  if (outcome.error) return page(400, "Not saved", `${alert("err", outcome.error)}${back}`);
   if (outcome.write) {
     await deps.store.write(outcome.write);
     if (outcome.write.step === "claude" || outcome.write.step === "claude-delete") await deps.modelKeyChanged();
   }
   // Finishing locks setup: the next GET is a 404 unless SP_SETUP_OPEN=1, so say so here.
   if (outcome.write?.step === "finish" && !deps.open) {
-    return page(200, "Setup complete", `<p class="done">${esc(outcome.done ?? "Saved.")}</p><p>The required steps are done, so /setup now answers 404. Set <code>SP_SETUP_OPEN=1</code> and restart the gateway to change anything.</p>`);
+    return page(200, "Setup complete", `${alert("ok", outcome.done ?? "Saved.")}<p>The required steps are done, so /setup now answers 404. Set <code>SP_SETUP_OPEN=1</code> and restart the gateway to change anything.</p>`);
   }
   return overview(deps, auth, outcome.done);
 }
