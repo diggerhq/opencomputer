@@ -60,13 +60,28 @@ export interface JournalDelta {
   sessionId: string;
   turnId: string | null;
   data: unknown;
+  /**
+   * When the runner made it (epoch ms; design 022, 8.2): the oldest text it carries, after merging. Absent on a
+   * catch-up or a block's text so far, which are not new text.
+   */
+  at?: number;
 }
 
 /**
  * A delta on the host link: `offset` is the length (UTF-16 code units, a JavaScript string's `length`) of the block's
  * text before this delta; `whole`: `data.text` is the block so far and replaces the reader's copy.
  */
-export type HostDelta = JournalDelta & { offset: number; whole?: true };
+export type HostDelta = JournalDelta & { offset: number; whole?: true; hops?: DeltaHops };
+
+/**
+ * When each hop passed a delta on (epoch ms, each its own clock; design 022, 8.2): the host sent it (`h`), the
+ * Computer received it (`c`), Live sent it (`l`). Only on deltas carrying `at`.
+ */
+export interface DeltaHops {
+  h?: number;
+  c?: number;
+  l?: number;
+}
 
 /** Who may attach to a session (pushed by the gateway, forwarded to the relay). */
 export interface SessionAccess {

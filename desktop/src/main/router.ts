@@ -4,11 +4,15 @@
 // `session` and nothing else: cursors are the page's.
 import type { Frame } from '../shared/bridge'
 
+const MAX_PINGS = 64
+
 export class Router<W> {
   private subs = new Map<W, Set<string>>()
   /** Windows that sent `hello` on the socket that is open now. */
   private greeted = new Set<W>()
   private ready: Frame | null = null
+  /** The window of each clock ping out, by its id: its pong goes only there (design 022, 8.2). */
+  private pings = new Map<number, W>()
 
   setSubs(w: W, streams: string[]): void {
     this.subs.set(w, new Set(streams))
@@ -18,6 +22,7 @@ export class Router<W> {
     const streams = [...(this.subs.get(w) ?? [])]
     this.subs.delete(w)
     this.greeted.delete(w)
+    for (const [id, p] of this.pings) if (p === w) this.pings.delete(id)
     return streams.filter((s) => !this.watched(s))
   }
 
@@ -25,6 +30,7 @@ export class Router<W> {
   closed(): void {
     this.greeted.clear()
     this.ready = null
+    this.pings.clear()
   }
 
   private watched(stream: string, except?: W): boolean {
@@ -44,6 +50,12 @@ export class Router<W> {
       if (first) return { forward: true }
       return this.ready ? { forward: false, reply: this.ready } : { forward: false }
     }
+    if (frame.t === 'ping' && typeof frame.clock === 'number') {
+      // A ping the socket dropped is never answered: the oldest goes, so a lost one cannot pile up.
+      if (this.pings.size >= MAX_PINGS) this.pings.delete(this.pings.keys().next().value!)
+      this.pings.set(frame.clock, w)
+      return { forward: true }
+    }
     if (frame.t === 'sub' && typeof frame.stream === 'string') {
       const set = this.subs.get(w) ?? new Set<string>()
       set.add(frame.stream)
@@ -61,6 +73,11 @@ export class Router<W> {
   /** The windows a frame from the socket goes to. */
   incoming(frame: Frame): W[] {
     if (frame.t === 'ready') this.ready = frame
+    if (frame.t === 'pong' && typeof frame.clock === 'number') {
+      const w = this.pings.get(frame.clock)
+      this.pings.delete(frame.clock)
+      return w === undefined ? [] : [w]
+    }
     const stream = streamOf(frame)
     if (stream === null) return [...new Set([...this.greeted, ...this.subs.keys()])]
     const to: W[] = []

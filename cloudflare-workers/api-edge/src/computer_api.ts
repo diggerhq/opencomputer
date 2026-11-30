@@ -74,7 +74,8 @@ const COMPUTER_API_ROUTES: ReadonlyArray<{
   // `/url` answers one to read it from.
   { methods: new Set(["GET"]), pattern: route(`/sessions/${SEG}/attachments`) },
   { methods: new Set(["GET", "PUT", "DELETE"]), pattern: route(`/sessions/${SEG}/attachments/${SEG}`) },
-  { methods: new Set(["POST"]), pattern: route(`/sessions/${SEG}/attachments/${SEG}/complete`) },
+  // `/fail` is the session's own agent's (design 022, 5.1): its file could not be stored.
+  { methods: new Set(["POST"]), pattern: route(`/sessions/${SEG}/attachments/${SEG}/(?:complete|fail)`) },
   { methods: new Set(["GET"]), pattern: route(`/sessions/${SEG}/attachments/${SEG}/url`) },
   // Subagents (docs/api/http/subagents.mdx).
   { methods: new Set(["GET"]), pattern: route(`/sessions/${SEG}/subagents`) },
@@ -100,6 +101,8 @@ const COMPUTER_API_ROUTES: ReadonlyArray<{
   { methods: new Set(["POST"]), pattern: route("/feed/mismatch"), scope: "sessions:read" },
   { methods: new Set(["GET"]), pattern: route("/occurrences"), scope: "sessions:read" },
   { methods: new Set(["GET"]), pattern: route("/live"), scope: "sessions:read" },
+  // The app's own measurements (design 022, 8.2): one `app.turn` per turn a page painted.
+  { methods: new Set(["POST"]), pattern: route("/telemetry"), scope: "sessions:read" },
   { methods: new Set(["GET"]), pattern: route("/work/threads"), scope: "work:read" },
   { methods: new Set(["GET"]), pattern: route("/work/overview"), scope: "work:read" },
   {

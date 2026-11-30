@@ -355,7 +355,7 @@ export class Tap implements SessionTap {
         }
         return;
       case 'live':
-        return this.log.delta({ type: e.kind === 'text' ? 'message.delta' : 'reasoning.delta', turnId, data: { blockId: this.blockIdOf(e.kind, e.id), parentCallId: null, text: e.delta } });
+        return this.log.delta({ type: e.kind === 'text' ? 'message.delta' : 'reasoning.delta', turnId, data: { blockId: this.blockIdOf(e.kind, e.id), parentCallId: null, text: e.delta }, ...(e.at !== undefined ? { at: e.at } : {}) });
       case 'tool_input':
         return this.preparing.input(e.id, e.delta);
       case 'text': {

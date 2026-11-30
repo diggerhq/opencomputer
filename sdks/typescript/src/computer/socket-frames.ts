@@ -12,7 +12,8 @@ export type ClientFrame =
   | { t: "unsub"; stream: StreamName }
   | { t: "block"; session: string; blockId: string }
   | { t: "auth"; token: string }
-  | { t: "ping" };
+  /** `clock`: an id, answered by Live with its time and the id; a bare ping is answered at the edge without either. */
+  | { t: "ping"; clock?: number };
 
 /** `computer/src/protocol-api.ts`'s `JournalDelta` plus `offset` (section 38.4). */
 export interface Delta {
@@ -26,6 +27,10 @@ export interface Delta {
   offset: number;
   /** This delta holds the block so far; replace the copy held. */
   whole?: boolean;
+  /** When the runner made the oldest text in it (epoch ms, the runner's clock; design 022, 8.2). Absent on a block so far. */
+  at?: number;
+  /** When each hop passed it on (epoch ms, each its own clock): the host sent it, the Computer received it, Live sent it. */
+  hops?: { h?: number; c?: number; l?: number };
 }
 
 export type ServerFrame =
@@ -38,4 +43,5 @@ export type ServerFrame =
   | { t: "reset"; stream: StreamName; cursor: string | null; seq?: number }
   | { t: "detached"; stream: StreamName; reason: "forbidden" | "gone" | (string & {}) }
   | { t: "error"; code: string; message: string }
-  | { t: "pong" };
+  /** `now`: Live's clock, epoch ms; `clock`: the id of the ping it answers (clock.ts). */
+  | { t: "pong"; now?: number; clock?: number };

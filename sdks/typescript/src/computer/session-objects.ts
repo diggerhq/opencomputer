@@ -114,9 +114,9 @@ export interface AttachmentRef {
   external?: { surfaceId: string; url: string } | null;
 }
 
-export type AttachmentState = "uploading" | "ready" | "attached" | "deleted";
+export type AttachmentState = "uploading" | "ready" | "attached" | "failed" | "deleted";
 
-/** The server's `Attachment` object (`GET` and `PUT /sessions/{sid}/attachments/{id}`, `POST …/complete`). */
+/** The server's `Attachment` object (`GET` and `PUT /sessions/{sid}/attachments/{id}`, `POST …/complete`, `POST …/fail`). */
 export interface Attachment {
   id: string;
   name: string;
@@ -124,10 +124,17 @@ export interface Attachment {
   bytes: number;
   sessionId: string;
   by: Actor;
+  /** The person a Slack file came from, as the server sends `by` (`user:usr_…`, `user:slack:<team>:<user>`, `agent:cs_…`); null when they cannot be named; otherwise the same as `by`. */
+  author: string | null;
+  /** Where a person's file came from (a Slack permalink); null otherwise. */
+  external: { surfaceId: string; url: string } | null;
   state: AttachmentState;
+  /** Why a `failed` row could not be stored; null in every other state. */
+  note: string | null;
   etag: string | null;
   createdAt: string;
-  attachedTo: { turnId: string; messageId?: string | null } | null;
+  /** `eventId`: the `attachment.shared` or `message.received` that carries the file; null for a file attached in the composer. */
+  attachedTo: { turnId: string | null; messageId?: string | null; eventId: string | null } | null;
 }
 
 /** A card the agent posted (design 022 5.2): a json-render spec from the catalog, and the card as text for a reader that does not draw it. */

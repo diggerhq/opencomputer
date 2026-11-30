@@ -18,6 +18,8 @@
 // content. Adding an event or a key here is the whole schema change: the
 // Tinybird column is the JSON `data` string.
 
+import { APP_TURN_HOPS, APP_TURN_NUMBERS } from './app-turn.js';
+
 // `edge`, `session` and `workerd`: serverless agent sessions (work 073), bluecode only.
 /** calvin api/cli-telemetry.ts CLI_COMMON: keys the host adds to every `cli.*` event. */
 const CLI_COMMON = ['client_version', 'os', 'arch'] as const;
@@ -193,7 +195,7 @@ export const CATALOG = {
   'model.block_started': runner('index', 'kind', 'hidden'),
   'model.block_stopped': runner('index'),
   'tool.completed': runner('is_error'),
-  'surface.call': runner('method', 'status', 'rate_limited', 'retry_after_s'),
+  'surface.call': runner('method', 'status', 'rate_limited', 'retry_after_s', 'placeholder', 'queued_ms', 'text_queued_ms'),
   // Usage as the harness reports it; `cost_total_usd` is its running total for the process.
   'turn.ended': runner('input_tokens', 'output_tokens', 'cache_read_tokens', 'cache_creation_tokens', 'api_ms', 'cost_total_usd'),
   // Session finished the end-of-turn work (final flush, footer, status) and went idle.
@@ -280,6 +282,9 @@ export const CATALOG = {
   // events workspace secrets tickets work other), op (the API op), duration_ms = the request's time in blue; do_ms/log_ms:
   // awaiting the Computer DO / the SessionLog; events/empty: events.list's page;
   // oldest_age_ms/newest_age_ms: now − createdAt of its first/last event (delivery freshness).
+  // The app's hot path, one per turn a page painted (design 022, 8.2; http/api/app-telemetry.ts; the keys are
+  // telemetry/app-turn.ts's); surface `app`. Lag counted per bucket (`lag_le_<ms>`), each hop's median for the turn.
+  'app.turn': gateway(...APP_TURN_NUMBERS, ...APP_TURN_HOPS),
   'httpapi.request': gateway(
     'route', 'op', 'method', 'status', 'do_ms', 'log_ms', 'events', 'empty', 'oldest_age_ms', 'newest_age_ms', 'replayed',
   ),

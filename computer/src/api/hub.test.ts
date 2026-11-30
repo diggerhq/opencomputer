@@ -151,6 +151,23 @@ describe('Hub via SessionLog', () => {
     expect(late.deltas).toEqual([]);
   });
 
+  it('passes a live delta\'s `at` on, and keeps none in the catch-up (design 022, 8.2: it is the time of one delta, not a merge)', async () => {
+    const { log } = await fresh();
+    const t = mintId('tn');
+    log.append('turn.started', { model: null, effort: null, mode: null, trigger: 'message', subagentId: null }, { turnId: t, actor: ANN });
+    const live = collector({ after: 0 });
+    log.subscribe(live.sink);
+    await tick();
+    log.delta({ type: 'message.delta', turnId: t, data: { blockId: 'b1', parentCallId: null, text: 'hel' }, at: 1000 });
+    log.delta({ type: 'message.delta', turnId: t, data: { blockId: 'b1', parentCallId: null, text: 'lo' }, at: 1100 });
+    expect(live.deltas.map((d) => d.at)).toEqual([1000, 1100]);
+    const late = collector({ after: 0 });
+    log.subscribe(late.sink);
+    await tick();
+    expect(late.deltas.map((d) => (d.data as { text: string }).text)).toEqual(['hello']);
+    expect(late.deltas[0]).not.toHaveProperty('at');
+  });
+
   it('gives the host\'s mirror every delta, live and as catch-up (work 118: the host sends a watched session\'s on)', async () => {
     const { log } = await fresh();
     const t = mintId('tn');

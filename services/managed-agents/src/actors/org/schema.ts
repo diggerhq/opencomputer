@@ -92,6 +92,9 @@ export const STEPS: ((sql: Sql) => void)[] = [
   // Attachments (work 126, section 5): the rows of what people upload for a message. Not in the feed;
   // the objects are in the attachments' store (attachments/store.ts), keyed `<org>/<session>/<id>` (org/attachments.ts).
   attachmentTable,
+  // An agent's files (design 022, 5.1, 5.3): the event a row is tied to, its author and `external`, a failed row's
+  // `note`, and the private Slack ids a deletion there names, each indexed.
+  addAgentFiles,
   // Surfaces (design 022 3.1): a row per surface connected to a session. Those of the sessions there already are
   // made by the `surfaceCarry` alarm, as their ids are hashes (surfaces.ts `carry`).
   surfaces,
@@ -123,11 +126,22 @@ function attachmentTable(sql: Sql): void {
   sql.exec("CREATE INDEX IF NOT EXISTS attachment_state ON attachment (state, state_at)");
 }
 
+/** The columns of an agent's files (step 4); each only when missing, so `completeFolded` may run it too. */
+function addAgentFiles(sql: Sql): void {
+  const have = new Set(sql.exec<{ name: string }>("PRAGMA table_info(attachment)").map((column) => column.name));
+  for (const column of ["author", "external", "event_id", "note", "slack_file_id", "slack_message_ts"]) {
+    if (!have.has(column)) sql.exec(`ALTER TABLE attachment ADD COLUMN ${column} TEXT`);
+  }
+  sql.exec("CREATE INDEX IF NOT EXISTS attachment_slack_file ON attachment (slack_file_id) WHERE slack_file_id IS NOT NULL");
+  sql.exec("CREATE INDEX IF NOT EXISTS attachment_slack_message ON attachment (slack_message_ts) WHERE slack_message_ts IS NOT NULL");
+}
+
 /**
  * A store whose steps ran before they were folded into one (a development stack deployed between the
  * two): its count (6 or 8) says nothing is left to apply, so it is given what it lacks: the
  * `meta.slack_access_default` column and the carry-over the last folded steps held, when it stopped
- * before them, and the attachment table (step 3, added after the fold) and the surface table (step 4). A no-op on every other store.
+ * before them, the attachment table and its columns (steps 3 and 4, added after the fold), and the surface table (step 5).
+ * A no-op on every other store.
  */
 export function completeFolded(sql: Sql): void {
   // Such a store counts more steps applied than there are now, so a step added since the fold is not run for it.
@@ -139,5 +153,6 @@ export function completeFolded(sql: Sql): void {
   const attachment = sql.exec<{ name: string }>("PRAGMA table_info(attachment)");
   if (!attachment.length) attachmentTable(sql);
   else if (!attachment.some((column) => column.name === "purge_at")) sql.exec("ALTER TABLE attachment ADD COLUMN purge_at INTEGER");
+  addAgentFiles(sql);
   if (!sql.exec("PRAGMA table_info(surface)").length) surfaces(sql);
 }

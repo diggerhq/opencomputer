@@ -49,7 +49,7 @@ interface Block {
   text: string | undefined;
   length: number;
   /** What the next frame carries of it. */
-  pending?: { offset: number; text: string };
+  pending?: { offset: number; text: string; at?: number };
 }
 
 interface Watched {
@@ -75,12 +75,17 @@ export function deltaLink(d: DeltaLinkDeps) {
     return s;
   };
 
-  const frame = (b: Block, offset: number, text: string): HostDelta => ({
-    ...b.first,
-    data: { ...(b.first.data as object), text },
-    offset,
-    ...(offset === 0 ? { whole: true as const } : {}),
-  });
+  // `at` is the oldest of the merged deltas' (none on a block so far); `h`, when it went up (design 022, 8.2).
+  const frame = (b: Block, offset: number, text: string, at?: number): HostDelta => {
+    const { at: _first, ...first } = b.first;
+    return {
+      ...first,
+      data: { ...(b.first.data as object), text },
+      offset,
+      ...(offset === 0 ? { whole: true as const } : {}),
+      ...(at !== undefined ? { at, hops: { h: now() } } : {}),
+    };
+  };
 
   function flush(sessionId: string) {
     const s = sessions.get(sessionId);
@@ -90,7 +95,7 @@ export function deltaLink(d: DeltaLinkDeps) {
     const deltas: HostDelta[] = [];
     for (const b of s.blocks.values()) {
       if (!b.pending) continue;
-      deltas.push(frame(b, b.pending.offset, b.pending.text));
+      deltas.push(frame(b, b.pending.offset, b.pending.text, b.pending.at));
       b.pending = undefined;
     }
     const epoch = d.epoch(sessionId);
@@ -116,8 +121,10 @@ export function deltaLink(d: DeltaLinkDeps) {
       b.length += text.length;
       if (b.text !== undefined) b.text = b.text.length + text.length > keepBytes ? undefined : b.text + text;
       if (now() >= s.until) return void (b.pending = undefined);
-      if (b.pending) b.pending.text += text;
-      else b.pending = { offset, text };
+      if (b.pending) {
+        b.pending.text += text;
+        if (delta.at !== undefined) b.pending.at = Math.min(delta.at, b.pending.at ?? delta.at);
+      } else b.pending = { offset, text, ...(delta.at !== undefined ? { at: delta.at } : {}) };
       if (!s.timer) {
         s.timer = setTimeout(() => flush(sessionId), mergeMs);
         s.timer.unref?.();

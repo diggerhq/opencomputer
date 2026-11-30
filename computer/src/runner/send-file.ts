@@ -33,6 +33,8 @@ export interface Posted {
   kind: 'image' | 'video' | 'pdf' | 'text' | 'other';
   bytes: number;
   source: 'tool' | 'script';
+  /** From the call to the upload confirmed, ms: Slack's "item shown" (design 022, 8.2). */
+  ms?: number;
 }
 
 const KINDS: [Posted['kind'], RegExp][] = [
@@ -80,6 +82,7 @@ export function fileSender(
 ) {
   let sent = 0;
   return async ({ path: file, comment, title, alt_text }: SendArgs, base = cwd, source: Posted['source'] = 'tool'): Promise<{ ok: boolean; text: string }> => {
+    const called = performance.now();
     const fail = (text: string) => ({ ok: false, text });
     if (sent >= MAX_FILES) return fail(`this session already sent ${MAX_FILES} files; ask the person before sending more`);
     sent++; // counted before the upload, so concurrent posts cannot pass the limit together
@@ -88,7 +91,7 @@ export function fileSender(
       const leaked = leaks(await readFile(abs));
       if (leaked) return (sent--, fail(`the file contains the value of the secret $${leaked}; not posted`));
       await upload({ path: abs, filename: path.basename(abs), title, comment, altText: alt_text });
-      posted({ kind: kindOf(abs), bytes: size, source });
+      posted({ kind: kindOf(abs), bytes: size, source, ms: Math.round(performance.now() - called) });
       return { ok: true, text: `Posted ${path.basename(abs)} to the thread.` };
     } catch (e: any) {
       sent--;

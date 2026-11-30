@@ -78,6 +78,8 @@ export function matchApiRoute(method: string, suffix: string): Route | null {
   if (is("GET", 1) && p[0] === "feed") return { op: "feed" };
   if (is("GET", 1) && p[0] === "occurrences") return { op: "occurrences" };
   if (is("GET", 1) && p[0] === "live") return { op: "live" };
+  // The app's own measurements (design 022, 8.2; app-telemetry.ts).
+  if (is("POST", 1) && p[0] === "telemetry") return { op: "telemetry" };
   if (is("POST", 4) && p[0] === "slack" && p[1] === "threads" && p[3] === "messages") return { op: "slack.post", sub: p[2] };
   // The Work API (spec 37): tracks and threads, and the knowledge repository setting, all Org's.
   if (p[0] === "work") {
@@ -122,6 +124,7 @@ export function matchApiRoute(method: string, suffix: string): Route | null {
     if (is("DELETE", 4)) return { op: "attachments.delete", sessionId, sub: p[3] };
     if (is("PUT", 4)) return { op: "attachments.put", sessionId, sub: p[3] };
     if (is("POST", 5) && p[4] === "complete") return { op: "attachments.complete", sessionId, sub: p[3] };
+    if (is("POST", 5) && p[4] === "fail") return { op: "attachments.fail", sessionId, sub: p[3] };
     if (is("GET", 5) && p[4] === "url") return { op: "attachments.url", sessionId, sub: p[3] };
     return null;
   }
@@ -139,7 +142,7 @@ export function scopeOf(op: string): ApiScope | null {
   if (op === "secrets.events" || op === "secrets.session.list") return "sessions:read";
   if (op === "work.repository.put" || op === "mutate" || op === "work.tell" || op === "work.merge" || op === "work.revert") return "work:write";
   if (op === "live" || op === "attachments.url") return "sessions:read";
-  if (op === "feed" || op === "occurrences") return "sessions:read";
+  if (op === "feed" || op === "occurrences" || op === "telemetry") return "sessions:read";
   if (op.startsWith("work.")) return "work:read";
   if (op === "list" || op === "get" || op === "capabilities" || op.endsWith(".list") || op.endsWith(".get")) return "sessions:read";
   return "sessions:write";
@@ -154,5 +157,5 @@ export const ACTOR_OPS = new Set([
   "feed", "occurrences", "mutate",
   "work.threads", "work.thread", "work.overview", "work.doc", "work.doc.revisions", "work.review", "work.search", "work.repository.get", "work.repository.put", "work.repositories",
   "live", "work.tell", "work.diff", "work.merge", "work.revert", "work.file", "slack.post", "settings.get", "settings.patch",
-  "attachments.list", "attachments.get", "attachments.delete", "attachments.put", "attachments.complete", "attachments.url",
+  "attachments.list", "attachments.get", "attachments.delete", "attachments.put", "attachments.complete", "attachments.fail", "attachments.url",
 ]);
