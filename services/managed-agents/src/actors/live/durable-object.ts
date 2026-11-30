@@ -109,7 +109,7 @@ export class LiveDurableObject extends DurableObject<LiveEnv> implements LiveRpc
       const attachment = socket.deserializeAttachment() as LiveAttachment | null;
       if (attachment) this.index(socket, attachment);
     }
-    // A bare ping never wakes a hibernating Live.
+    // A bare ping never wakes a hibernating Live; its pong carries no clock (a `clock` ping's does).
     ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair('{"t":"ping"}', '{"t":"pong"}'));
   }
 
@@ -178,6 +178,7 @@ export class LiveDurableObject extends DurableObject<LiveEnv> implements LiveRpc
           data: delta.data,
           offset: delta.offset,
           ...(delta.whole ? { whole: true } : {}),
+          ...(typeof delta.at === "number" ? { at: delta.at, hops: { ...delta.hops, l: Date.now() } } : {}),
         }));
       }
       return { head: "" };
@@ -226,7 +227,7 @@ export class LiveDurableObject extends DurableObject<LiveEnv> implements LiveRpc
     }
     const a = this.attachment(socket);
     if (!a || !frame || typeof frame !== "object") return this.close(socket, CLOSE_PROTOCOL, "Not a frame.");
-    if (frame.t === "ping") return this.send(socket, { t: "pong" });
+    if (frame.t === "ping") return this.send(socket, { t: "pong", now: Date.now(), ...(Number.isSafeInteger(frame.clock) ? { clock: frame.clock } : {}) });
     if (frame.t === "hello") {
       if (frame.protocol !== LIVE_PROTOCOL) return this.close(socket, CLOSE_PROTOCOL, `This is protocol ${LIVE_PROTOCOL}.`);
       this.save(socket, { ...a, h: true });

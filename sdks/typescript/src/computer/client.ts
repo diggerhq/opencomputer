@@ -8,6 +8,7 @@
 // throws (the queue comes from storage).
 
 import { ATTACHMENTS_PER_MESSAGE, createAttachments, type StoredAttachment } from "./attachments.js";
+import { createClock } from "./clock.js";
 import { createCtx, refusal } from "./ctx.js";
 import { createEvents } from "./events.js";
 import { createFeed } from "./feed.js";
@@ -37,6 +38,7 @@ export function createClient(o: ClientOptions): Client {
   attachments.changed.add(() => queue.pump());
   const watches = new Map<string, Watch>();
   const failures = queue.failures;
+  const clock = createClock(ctx, o.visible);
 
   // ---------- the socket ----------
 
@@ -66,6 +68,7 @@ export function createClient(o: ClientOptions): Client {
         status.set("online");
         ctx.wake();
         for (const e of early.splice(0)) route(e);
+        clock.connected();
       } else if (ready) route(f);
       else early.push(f);
     });
@@ -73,6 +76,7 @@ export function createClient(o: ClientOptions): Client {
       if (s !== "closed" || channel !== ch) return;
       channel = null;
       early = [];
+      clock.closed();
       status.set("offline");
       const ms = Math.min(60_000, (1000 + ctx.random() * 4000) * 2 ** attempt++);
       cancelReconnect = ctx.timer(connect, ms);
@@ -85,6 +89,7 @@ export function createClient(o: ClientOptions): Client {
 
   function route(f: ServerFrame): void {
     if (f.t === "delta") return onDelta(f);
+    if (f.t === "pong") return clock.pong(f);
     if (f.t === "feed" || ("stream" in f && f.stream === "feed")) return feed.onSocket(f);
     if (f.t === "events" || "stream" in f) events.onSocket(f);
   }
@@ -176,6 +181,7 @@ export function createClient(o: ClientOptions): Client {
   function close(): void {
     ctx.closed = true;
     cancelReconnect();
+    clock.stop();
     ctx.wake();
     const ch = channel;
     channel = null;
@@ -188,6 +194,7 @@ export function createClient(o: ClientOptions): Client {
       return ctx.clientId;
     },
     status,
+    clock: clock.get,
     ready,
     feed: (kinds) => whenReady(() => feed.stream(kinds)),
     events: (sessionId, opts) => whenReady(() => events.stream(sessionId, opts)),

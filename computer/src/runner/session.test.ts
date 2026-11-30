@@ -8,6 +8,7 @@ import path from 'node:path';
 import type { SDKMessage } from '@anthropic-ai/claude-agent-sdk';
 import type { WebClient } from '@slack/web-api';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { textQueuedSince } from './surface-meter.js';
 
 /** The harness the Session starts: yields what a test feeds it. */
 class FakeQuery {
@@ -125,6 +126,36 @@ describe('Session: the message opens at push (work 068)', () => {
     expect(all.findIndex((c) => c.status === 'complete')).toBeLessThan(all.findIndex((c) => c.type === 'markdown_text'));
     expect(t.of('chat.startStream')).toHaveLength(1);
     expect(t.of('chat.stopStream')).toHaveLength(1);
+  });
+
+  it('times text from its first delta, not from when the hold-back for SILENT let it go (design 022, 8.2)', async () => {
+    const t = session();
+    await t.sess.send('hi', 'U1');
+    await settle();
+    const delta = (text: string) => ev({ type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text } });
+    const first = performance.now();
+    harness.q.feed(messageStart, start(0, { type: 'text', text: '' }), delta(SILENT.slice(0, 2)));
+    await settle(200);
+    const released = performance.now();
+    harness.q.feed(delta('x hello'), ev({ type: 'content_block_stop', index: 0 }), result());
+    await settle();
+    const write = t.calls.find((c) => chunks([c]).some((x) => x.type === 'markdown_text'))!;
+    expect(textQueuedSince.get(write.args)).toBeGreaterThanOrEqual(first);
+    expect(textQueuedSince.get(write.args)).toBeLessThan(released);
+  });
+
+  it('a text block that shows nothing leaves no stamp for the next one (design 022, 8.2)', async () => {
+    const t = session();
+    await t.sess.send('hi', 'U1');
+    await settle();
+    const delta = (i: number, text: string) => ev({ type: 'content_block_delta', index: i, delta: { type: 'text_delta', text } });
+    harness.q.feed(messageStart, start(0, { type: 'text', text: '' }), delta(0, '\n\n'), ev({ type: 'content_block_stop', index: 0 }));
+    await settle(200);
+    const second = performance.now();
+    harness.q.feed(start(1, { type: 'text', text: '' }), delta(1, 'hello'), ev({ type: 'content_block_stop', index: 1 }), result());
+    await settle();
+    const write = t.calls.find((c) => chunks([c]).some((x) => x.type === 'markdown_text'))!;
+    expect(textQueuedSince.get(write.args)).toBeGreaterThanOrEqual(second);
   });
 
   it('thinking first: the card becomes the thinking card at once, and ends as "Thought for"', async () => {

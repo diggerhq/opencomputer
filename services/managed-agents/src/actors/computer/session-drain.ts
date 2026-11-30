@@ -689,7 +689,10 @@ export class ComputerSessionsApi {
         // Never acknowledged, never stored; dropped for a session with no runner row here (spec 36.3).
         if (Array.isArray(frame.deltas) && this.hasRow(frame.sessionId)) {
           const live = this.deps.live();
-          const push = { epoch: frame.epoch, deltas: frame.deltas } as unknown as DeltaPush;
+          // Each stamped delta notes when it got here (design 022, 8.2).
+          const c = Date.now();
+          const deltas = frame.deltas.map((d) => (d && typeof d.at === "number" ? { ...d, hops: { ...d.hops, c } } : d));
+          const push = { epoch: frame.epoch, deltas } as unknown as DeltaPush;
           this.deps.waitUntil(live.publish(`deltas:${frame.sessionId}`, push).then(() => undefined, () => undefined));
         }
         return true;

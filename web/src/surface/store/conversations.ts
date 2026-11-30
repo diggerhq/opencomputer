@@ -1,6 +1,7 @@
 import type { StoreApi } from 'zustand/vanilla'
 import type { Client, Delta, EventsUpdate } from '@opencomputer/sdk/computer'
 import { EMPTY_CONVO, type Convo, type State } from './surface-state'
+import type { HotPathMeter } from './hot-path'
 import type { OpenBlock } from './transcript'
 
 // The conversations the panes show: each session's events and the text still
@@ -9,11 +10,14 @@ export function watchConversations({
   client,
   store,
   onServer,
+  meter,
 }: {
   client: Client
   store: StoreApi<State>
   // The server holds this session: in the feed, or read by query.
   onServer: (sid: string) => boolean
+  // Times what is painted (hot-path.ts).
+  meter?: HotPathMeter
 }) {
   const get = store.getState
   const set = store.setState
@@ -24,7 +28,7 @@ export function watchConversations({
     const next = fn(convos[sid] ?? EMPTY_CONVO)
     if (next !== convos[sid]) set({ convos: { ...convos, [sid]: next } })
   }
-  const onEvents = (sid: string, u: EventsUpdate) =>
+  const onEvents = (sid: string, u: EventsUpdate) => {
     patchConvo(sid, (c) => {
       let events = c.events
       if (u.reset) events = u.reset.seq === null ? [] : events.filter((e) => e.seq <= u.reset!.seq!)
@@ -41,6 +45,8 @@ export function watchConversations({
       const closes = u.events.some((e) => e.type === 'message.completed' || e.type.startsWith('turn.'))
       return { events, loaded: true, open: closes || u.reset ? null : c.open }
     })
+    meter?.events(u.events)
+  }
 
   // Deltas are applied at most every 50 ms (spec 26.4).
   const buffered = new Map<string, OpenBlock | null>()
@@ -50,11 +56,16 @@ export function watchConversations({
     const blockId = d.data.blockId ?? d.turnId
     const held = buffered.has(sid) ? buffered.get(sid)! : (get().convos[sid]?.open ?? null)
     let text: string
-    if (d.whole || !held || held.blockId !== blockId) text = d.offset === 0 || d.whole ? d.data.text : ''
-    else if (d.offset === held.text.length) text = held.text + d.data.text
+    // A delta that starts mid-block with nothing held is dropped (the block's text comes whole): nothing of it shows.
+    let shown = true
+    if (d.whole || !held || held.blockId !== blockId) {
+      shown = d.offset === 0 || !!d.whole
+      text = shown ? d.data.text : ''
+    } else if (d.offset === held.text.length) text = held.text + d.data.text
     else if (d.offset < held.text.length) text = held.text.slice(0, d.offset) + d.data.text
     else return
     buffered.set(sid, { blockId, type: d.type, turnId: d.turnId, text })
+    if (shown) meter?.delta(sid, d)
     flush ??= setTimeout(() => {
       flush = null
       for (const [id, open] of buffered) {
@@ -65,6 +76,7 @@ export function watchConversations({
         patchConvo(id, (c) => ({ ...c, open: done ? null : open }))
       }
       buffered.clear()
+      meter?.applied()
     }, 50)
   }
 
