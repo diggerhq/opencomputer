@@ -160,7 +160,7 @@ export function createSession(
   body: CreateSession,
   hash: string,
   machine: string,
-  surfaces: SurfaceSpec[] = [],
+  surfaces: SurfaceSpec[],
 ): Reply<{ session: SessionRow; place: PlaceRow | null; duplicate: boolean }> {
   if (body.id !== undefined && !isSessionId(body.id)) return refusal("invalid_request", 400, "id must be cs_ and 16 lowercase Crockford base32 characters.", { field: "id" });
   if (body.turnId !== undefined && !(isId("tn", body.turnId) && body.input !== undefined)) return refusal("invalid_request", 400, "turnId is tn_ and 12 lowercase Crockford base32 characters, sent only with input.", { field: "turnId" });
@@ -242,10 +242,10 @@ export function createSession(
 }
 
 /** `Slack.announce` answered: the child's thread key (spec 40.1), and the thread connected as a surface (design 022 3.1). */
-export function setSlackThread(sql: Sql, now: number, sessionId: string, key: string, surface: SurfaceSpec): void {
+export function setSlackThread(sql: Sql, now: number, sessionId: string, key: string, surface: SurfaceSpec | null): void {
   transact(sql, now, (tx) => {
     sql.exec("UPDATE session SET slack_thread_key = ? WHERE id = ?", key, sessionId);
-    if (readSession(sql, sessionId)) connect(tx, sessionId, [surface]);
+    if (surface && readSession(sql, sessionId)) connect(tx, sessionId, [surface]);
   });
 }
 

@@ -387,6 +387,19 @@ describe("writes: every one through the inbox and the drain (spec 36.2, 36.3)", 
     expect(f.frames("api")[1]!.params).toEqual({ input: "after", ifBusy: "queue", sessionId: SID, turnId: "tn_4m8q2x7c1v9c" });
   });
 
+  it("a set shorter than the one kept is a late read and is ignored: a surface is never removed (X20)", async () => {
+    const f = fixture();
+    await created(f);
+    f.answers.set("turns.send", () => ({ result: { turn: {}, delivery: "started", duplicate: false, seq: 1 } }));
+    const app = { id: "sf_aaaaaaaaaaaaaaaa", kind: "app", link: { slack: null, client: null }, since: "2026-11-30T00:00:00.000Z" };
+    const opc = { id: "sf_bbbbbbbbbbbbbbbb", kind: "opc", link: { slack: null, client: null }, since: "2026-11-30T00:01:00.000Z" };
+    f.api.setSurfaces(SID, [app, opc]);
+    f.api.setSurfaces(SID, [app]);
+    f.logOf(SID).entries = [entry("tn_4m8q2x7c1v9b", "turn", { input: "hi", ifBusy: "queue" })];
+    await f.api.drain(SID);
+    expect(f.frames("api")[0]!.surfaces).toEqual([app, opc]);
+  });
+
   it("an entry a person wrote from the app before the rename goes as `app` (X14)", async () => {
     const f = fixture();
     await created(f);

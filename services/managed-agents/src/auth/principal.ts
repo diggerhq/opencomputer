@@ -32,10 +32,10 @@ export interface Access {
   revision: number;
 }
 
-/** The `by` of a principal (spec 34.1): `user:<subject>`, `agent:<cs_…>` or `platform`. */
 /** A stored `via` as the API says it: `dashboard`, what the app was called before, is `app` (design 022 X14). */
 export const apiVia = <V extends string>(via: V): V | "app" => (via === "dashboard" ? "app" : via);
 
+/** The `by` of a principal (spec 34.1): `user:<subject>`, `agent:<cs_…>` or `platform`. */
 export function byOf(p: Principal): string {
   if (p.kind === "platform") return "platform";
   if (p.kind === "agent") return `agent:${p.session ?? p.subject}`;

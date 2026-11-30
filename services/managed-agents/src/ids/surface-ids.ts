@@ -5,7 +5,8 @@
 
 import type { SessionSurface } from "../api-objects/objects.js";
 import type { Principal } from "../auth/principal.js";
-import { crockford } from "./slack-ids.js";
+import { parseSessionKey } from "../host-protocol/session-key.js";
+import { crockford, crockfordNow } from "./slack-ids.js";
 
 export const surfaceIdFor = async (sessionId: string, kind: string, key = ""): Promise<string> => `sf_${await crockford(`${sessionId}\0${kind}\0${key}`, 16)}`;
 
@@ -18,12 +19,16 @@ export type SurfaceSpec = Omit<SessionSurface, "since">;
 const NO_LINK: SessionSurface["link"] = { slack: null, client: null };
 
 /** A session's `app` surface: always in its set. */
-export const appSurface = async (sessionId: string): Promise<SurfaceSpec> => ({ id: await surfaceIdFor(sessionId, "app"), kind: "app", link: NO_LINK });
+export const appSurface = async (sessionId: string): Promise<SurfaceSpec> => appSurfaceNow(sessionId);
 
-/** A Slack thread's surface, by its key (`team:channel:ts`, host-protocol/session-key.ts). */
-export async function slackSurface(sessionId: string, threadKey: string): Promise<SurfaceSpec> {
-  const [team = "", channel = "", ts = ""] = threadKey.split(":");
-  return { id: await surfaceIdFor(sessionId, "slack", threadKey), kind: "slack", link: { slack: { team, channel, ts }, client: null } };
+/** `appSurface`, at once: for a session whose id is minted inside a transaction (a track's agent). */
+export const appSurfaceNow = (sessionId: string): SurfaceSpec => ({ id: `sf_${crockfordNow(`${sessionId}\0app\0`, 16)}`, kind: "app", link: NO_LINK });
+
+/** A Slack thread's surface, by its key (`team:channel:ts`, host-protocol/session-key.ts); none for a malformed key. */
+export async function slackSurface(sessionId: string, threadKey: string): Promise<SurfaceSpec | null> {
+  const key = parseSessionKey(threadKey);
+  if (!key) return null;
+  return { id: await surfaceIdFor(sessionId, "slack", threadKey), kind: "slack", link: { slack: { team: key.teamId, channel: key.channelId, ts: key.threadTs }, client: null } };
 }
 
 /**

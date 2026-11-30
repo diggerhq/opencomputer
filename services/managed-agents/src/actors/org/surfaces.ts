@@ -77,18 +77,24 @@ const unique = (rows: (SurfaceSpec | null)[]): SurfaceSpec[] => {
   return rows.filter((r): r is SurfaceSpec => r !== null && !seen.has(r.id) && !!seen.add(r.id));
 };
 
+/** Sessions carried by one call of `carry`. */
+export const CARRY_BATCH = 500;
+
 /**
  * The rows of every session created before the piece (the `surfaceCarry` alarm, armed once by the step), each
  * connected at the session's creation. Such a session is one without an `app` row, which every session created
  * since has: a request served before the alarm may already have given it another row (an API key's first
  * message, an announced Slack thread), and the insert skips those. Not stamped: a client reading the session
  * reads them, and a feed of every session at once is not sent. Each machine is told to read Org again
- * (`Computer.changed`), which gives its sessions' sets.
+ * (`Computer.changed`), which gives its sessions' sets. At most `batch` sessions a call, so a large organization's
+ * carry fits an alarm's limits: `more` says another call is owed.
  */
-export async function carry(sql: Sql, owe: (machine: string) => void): Promise<number> {
-  const bare = sql.exec<{ id: string; origin: string; created_by: string; slack_thread_key: string | null; created_at: number; machine: string }>(
-    "SELECT id, origin, created_by, slack_thread_key, created_at, machine FROM session WHERE NOT EXISTS (SELECT 1 FROM surface WHERE session_id = session.id AND kind = 'app')",
+export async function carry(sql: Sql, owe: (machine: string) => void, batch = CARRY_BATCH): Promise<{ carried: number; more: boolean }> {
+  const found = sql.exec<{ id: string; origin: string; created_by: string; slack_thread_key: string | null; created_at: number; machine: string }>(
+    "SELECT id, origin, created_by, slack_thread_key, created_at, machine FROM session WHERE NOT EXISTS (SELECT 1 FROM surface WHERE session_id = session.id AND kind = 'app') ORDER BY id LIMIT ?",
+    batch + 1,
   );
+  const bare = found.slice(0, batch);
   const sets = await Promise.all(
     bare.map(async (s) => ({ s, rows: await heldSurfaces(s.id, parse<Origin>(s.origin, { type: "api", client: null, slack: null }), s.created_by, s.slack_thread_key) })),
   );
@@ -104,5 +110,5 @@ export async function carry(sql: Sql, owe: (machine: string) => void): Promise<n
     }
     for (const machine of machines) owe(machine);
   });
-  return carried;
+  return { carried, more: found.length > batch };
 }

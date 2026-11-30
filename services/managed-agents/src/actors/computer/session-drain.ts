@@ -657,8 +657,13 @@ export class ComputerSessionsApi {
     this.deps.send({ t: "access", access: { sessionId, owner: access.owner, members, ...(admins.length ? { admins } : {}) } });
   }
 
-  /** Org's set of a session's surfaces (design 022 3.1): kept on its row, sent with its next `api` frame; no frame of its own. */
+  /**
+   * Org's set of a session's surfaces (design 022 3.1): kept on its row, sent with its next `api` frame; no frame of its own.
+   * A row is never removed (X20), so a set shorter than the one kept is a late read (`forHost` after a push) and is ignored.
+   */
   setSurfaces(sessionId: string, surfaces: SessionSurface[]): void {
+    const kept = this.deps.sql.exec<{ surfaces: string | null }>("SELECT surfaces FROM sessions WHERE session_id = ?", sessionId).toArray()[0]?.surfaces;
+    if (kept && (JSON.parse(kept) as SessionSurface[]).length > surfaces.length) return;
     this.deps.sql.exec("UPDATE sessions SET surfaces = ? WHERE session_id = ?", JSON.stringify(surfaces), sessionId);
   }
 

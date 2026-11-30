@@ -242,7 +242,8 @@ export class OrgDurableObject extends DurableObject<OrgEnv> implements OrgRpc {
       },
       // Armed once by a migration step (schema.ts): the surfaces of the sessions created before they were recorded.
       surfaceCarry: async () => {
-        await surfaces.carry(sql, (machine) => owed.add(sql, { group: "changed", key: `changed:surfaces:${machine}`, call: "Computer.changed", body: { machine } }));
+        const { more } = await surfaces.carry(sql, (machine) => owed.add(sql, { group: "changed", key: `changed:surfaces:${machine}`, call: "Computer.changed", body: { machine } }));
+        if (more) alarms.set(sql, "surfaceCarry", Date.now());
         this.flush();
       },
       age: () => {

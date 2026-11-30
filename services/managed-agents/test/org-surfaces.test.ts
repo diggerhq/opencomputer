@@ -8,6 +8,7 @@ import type { SessionSurface } from "../src/api-objects/objects.js";
 import { appSurface, slackSurface, surfaceIdFor } from "../src/ids/surface-ids.js";
 import { emptySummary } from "../src/actors/org/summary.js";
 import { transact } from "../src/actors/org/tx.js";
+import { carry } from "../src/actors/org/surfaces.js";
 import { member, withActor } from "./org.test.js";
 
 const kinds = (s: { surfaces?: SessionSurface[] }) => s.surfaces?.map((f) => f.kind);
@@ -23,7 +24,7 @@ describe("Org: a session's surfaces", () => {
       await org.createSession(p, { id: sid, slackThread: "T1:C1:1.1", origin: { type: "slack", client: null, slack: null } });
       const s = await sessionOf(org, p, sid);
       expect(s.surfaces).toEqual([
-        { ...(await slackSurface(sid, "T1:C1:1.1")), since: expect.any(String) },
+        { ...(await slackSurface(sid, "T1:C1:1.1"))!, since: expect.any(String) },
         { ...(await appSurface(sid)), since: expect.any(String) },
       ]);
       expect(s.surfaces![0]!.link.slack).toEqual({ team: "T1", channel: "C1", ts: "1.1" });
@@ -122,6 +123,27 @@ describe("Org: a session's surfaces", () => {
       expect(fakes.calls.filter((c) => c[0] === "Computer.changed")).toEqual([["Computer.changed", "org"]]);
       const host = await org.forHost("sf-carry");
       expect(host.sessions.find((s) => s.sessionId === "cs_0000000000000206")?.surfaces.map((f) => f.kind)).toEqual(["slack", "app"]);
+    });
+  });
+
+  it("carries in batches, re-arming itself, and gives no rows to a session removed while its ids were derived", async () => {
+    await withActor("sf-carry-batch", async (org, _f, sql) => {
+      const a = member("usr_a", "sf-carry-batch");
+      await org.feed(a, {});
+      const at = Date.parse("2026-10-01T00:00:00Z");
+      const ids = ["cs_0000000000000221", "cs_0000000000000222", "cs_0000000000000223"] as const;
+      for (const id of ids)
+        transact(sql, at, (tx) => void tx.addSession({ id, owner: "usr_a", origin: { type: "app", client: null, slack: null }, machine: "sf-carry-batch", createdBy: "user:usr_a", summary: emptySummary({}, null), createdAt: at, writers: "members" }));
+      const machines: string[] = [];
+      const first = carry(sql, (m) => machines.push(m), 2);
+      // Removed after the carry read it, before its transaction: what an awaited derivation lets happen.
+      sql.exec("DELETE FROM session WHERE id = ?", ids[0]);
+      expect(await first).toEqual({ carried: 1, more: true });
+      expect(sql.exec("SELECT session_id FROM surface WHERE session_id = ?", ids[0])).toEqual([]);
+      expect(await carry(sql, (m) => machines.push(m), 2)).toEqual({ carried: 1, more: false });
+      expect(machines).toEqual(["sf-carry-batch", "sf-carry-batch"]);
+      expect(kinds(await sessionOf(org, a, ids[1]))).toEqual(["app"]);
+      expect(kinds(await sessionOf(org, a, ids[2]))).toEqual(["app"]);
     });
   });
 

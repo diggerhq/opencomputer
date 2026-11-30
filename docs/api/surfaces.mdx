@@ -23,7 +23,7 @@ A surface is a place a session is connected to and read from. A session lists it
 
 ## A message's surface
 
-`message.received` carries `surfaceId`, the `id` of the surface the message was typed on. It is null when no surface sent the message: an agent's message, a schedule, a wake. Older events may lack the field or hold null.
+`message.received` carries `surfaceId`, the `id` of the surface the message was typed on. It is null when no surface sent the message: an agent's message, a schedule, a wake from a parent or a track. A person who wakes a session by giving it what it waited for (a secret, a connection) does so from its Slack thread, so that message carries the thread's id. Older events may lack the field or hold null.
 
 An id is `sf_` followed by 16 characters. It is stable for a session and a surface, so the same Slack thread or API key keeps its id.
 
