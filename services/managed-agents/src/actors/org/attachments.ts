@@ -4,7 +4,8 @@
 //
 // A row's life (section 3): `uploading` (the row made, the uploader holds a signed URL) → `ready`
 // (the object is stored, `etag` set) → `attached` (a turn named it; more may) ; any of the first
-// two → `deleted` (kept ATTACHMENT_DELETED_KEEP_MS so a late reference answers 410).
+// two → `deleted` (kept ATTACHMENT_DELETED_KEEP_MS so a late reference answers 410). A row tied to
+// an event also goes `uploading` → `failed` → `uploading` (design 022, 5.1; below).
 // A signed upload URL outlives the row it was made for, so a deleted row's object is deleted twice:
 // at once, and again when no URL made for it can still be valid (`purge_at`).
 // The quota is taken at create, from the declared size, so parallel uploads cannot overshoot.
@@ -13,8 +14,9 @@
 //
 // An agent's files (design 022, 5.1, 5.3): the session's own agent, and no other, creates rows in its
 // own session, each naming the event that shares it (`event_id`). Such a row is `attached` on complete,
-// `failed` when it cannot be stored (`note` says why; it counts no bytes and its creator may upload to
-// it again), never dropped by the sweep, and retracted by a writer or the platform in any state.
+// `failed` when it cannot be stored (`note` says why; it counts and keeps no bytes, and its creator may
+// upload to it again), completed only by its creator, kept as long as its session, and retracted by a
+// writer or the platform in any state.
 // `external` is where a person's Slack file came from; `slack_file_id` and `slack_message_ts` are
 // private, indexed so a deletion in Slack finds its rows.
 
@@ -118,7 +120,6 @@ export interface AttachmentFailure {
 /** A failed row's `note` is at most this long (design 022, 5.1). */
 export const ATTACHMENT_NOTE_MAX = 200;
 
-
 /** The alarm purpose of the sweep (section 3): armed for the next row that falls due. */
 export const SWEEP_PURPOSE = "attachments";
 
@@ -148,11 +149,15 @@ export function apiAttachment(r: AttachmentRec): Attachment {
  */
 export const urlRefused = (p: Principal, a: Pick<Attachment, "sessionId" | "external">): boolean => a.external != null && p.kind === "agent" && !isOwnSession(p, a.sessionId);
 
+/** Only its creator completes a row tied to an event (design 022, 5.1); a composer row keeps 126's rule. */
+export const completeRefused = (p: Principal, a: Pick<Attachment, "by" | "attachedTo">): boolean => a.attachedTo?.eventId != null && a.by !== byOf(p);
+
 const metaOf = (r: AttachmentRec): AttachmentMeta => ({ id: r.id, name: r.name, mimetype: r.mimetype, bytes: r.bytes });
 
 const notFound = (id?: string) => refusal("attachment_not_found", 404, "No such attachment.", id ? { attachmentId: id } : {});
 const deleted = (id?: string) => refusal("attachment_deleted", 410, "The attachment was deleted.", id ? { attachmentId: id } : {});
 const inUse = (id?: string) => refusal("attachment_in_use", 409, "The attachment is attached to a message.", id ? { attachmentId: id } : {});
+export const notCreator = () => refusal("forbidden", 403, "Only its creator completes a file shared in a session.", { reason: "not_creator" });
 const failed = (id?: string) => refusal("attachment_failed", 409, "The attachment could not be stored.", id ? { attachmentId: id } : {});
 
 /** The rows that count against the quota: not `failed` (design 022, 5.1), not `deleted`. */
@@ -189,15 +194,20 @@ function uploaderWrites(s: SessionRec, access: Access, by: string): boolean {
 
 // ------------------------------------------------------------------ the sweep's alarm
 
+/** Org holds the row's session. */
+const HELD = "EXISTS (SELECT 1 FROM session WHERE id = attachment.session_id)";
+/** A deleted row the sweep drops past its keep: not tied to an event, or its session is gone (design 022, 5.1). */
+const DROPPABLE = `(event_id IS NULL OR NOT ${HELD})`;
+
 /** When the next row falls due to the sweep, or null. */
 function nextDue(sql: Sql): number | null {
   return (
     sql.exec<{ at: number | null }>(
       `SELECT MIN(CASE state
          WHEN 'uploading' THEN state_at + ?
-         WHEN 'deleted' THEN (CASE WHEN event_id IS NULL THEN COALESCE(purge_at, state_at + ?) ELSE purge_at END)
-         WHEN 'failed' THEN NULL
-         ELSE (CASE WHEN EXISTS (SELECT 1 FROM session WHERE id = attachment.session_id) THEN NULL ELSE state_at + ? END)
+         WHEN 'deleted' THEN (CASE WHEN ${DROPPABLE} THEN COALESCE(purge_at, state_at + ?) ELSE purge_at END)
+         WHEN 'failed' THEN purge_at
+         ELSE (CASE WHEN ${HELD} THEN NULL ELSE state_at + ? END)
        END) AS at FROM attachment`,
       ATTACHMENT_UPLOADING_TTL_MS,
       ATTACHMENT_DELETED_KEEP_MS,
@@ -230,8 +240,10 @@ function markDeleted(sql: Sql, now: number, r: Pick<AttachmentRec, "id" | "sessi
   oweDelete(sql, r);
 }
 
-const SURFACE_ID = /^sf_[0-9a-hjkmnp-tv-z]{16}$/;
-const isBy = (v: string): boolean => v === "platform" || (v.startsWith("user:") && isMemberId(v.slice(5))) || (v.startsWith("agent:") && isSessionId(v.slice(6)));
+/** A Slack poster not linked to a member, as `user:` gives it (`slack:<team>:<user>`, actors/slack/durable-object.ts). */
+const SLACK_SUBJECT = /^slack:[^:\s]{1,64}:[A-Z0-9]{1,32}$/;
+const isBy = (v: string): boolean =>
+  v === "platform" || (v.startsWith("user:") && (isMemberId(v.slice(5)) || SLACK_SUBJECT.test(v.slice(5)))) || (v.startsWith("agent:") && isSessionId(v.slice(6)));
 
 /** The agent's fields of a create, checked; a refusal names the field. Null when they are well formed. */
 function agentFieldsRefused(spec: AttachmentSpec): Refusal | null {
@@ -240,7 +252,7 @@ function agentFieldsRefused(spec: AttachmentSpec): Refusal | null {
   if (spec.turnId != null && !isId("tn", spec.turnId)) return bad("turnId", "turnId must be null or tn_ and 12 lowercase Crockford base32 characters.");
   const ext = spec.external;
   if (ext != null) {
-    if (typeof ext !== "object" || !SURFACE_ID.test(String(ext.surfaceId))) return bad("external.surfaceId", "external.surfaceId must be sf_ and 16 lowercase Crockford base32 characters.");
+    if (typeof ext !== "object" || !isId("sf", ext.surfaceId)) return bad("external.surfaceId", "external.surfaceId must be sf_ and 16 lowercase Crockford base32 characters.");
     if (typeof ext.url !== "string" || ext.url.length > 2048 || !/^https:\/\/[^\s]+$/.test(ext.url)) return bad("external.url", "external.url must be an https URL.");
   }
   if (spec.author !== undefined) {
@@ -255,8 +267,25 @@ function agentFieldsRefused(spec: AttachmentSpec): Refusal | null {
   return null;
 }
 
-const AGENT_FIELDS = ["eventId", "turnId", "author", "external", "slack"] as const;
+/** What only the session's own agent gives on a create (design 022, 7.2); the route passes these on. */
+export const AGENT_FIELDS = ["eventId", "turnId", "author", "external", "slack"] as const;
 const hasAgentFields = (spec: AttachmentSpec): boolean => AGENT_FIELDS.some((k) => spec[k] !== undefined);
+
+type AgentColumns = Pick<AttachmentRec, "turn_id" | "author" | "external" | "slack_file_id" | "slack_message_ts">;
+
+/** The columns a create's agent fields are stored as (`author` only with `external`). */
+function agentColumns(spec: AttachmentSpec): AgentColumns {
+  const ext = spec.external ?? null;
+  return {
+    turn_id: spec.turnId ?? null,
+    author: ext ? (spec.author ?? null) : null,
+    external: ext ? JSON.stringify({ surfaceId: ext.surfaceId, url: ext.url }) : null,
+    slack_file_id: spec.slack?.fileId ?? null,
+    slack_message_ts: spec.slack?.messageTs ?? null,
+  };
+}
+
+const AGENT_COLUMNS = ["turn_id", "author", "external", "slack_file_id", "slack_message_ts"] as const;
 
 /** The session's own agent (design 022, 9): its own session, held by Org. A parent's or a track's agent is refused. */
 function agentCreates(sql: Sql, p: Principal, sessionId: string): Refusal | null {
@@ -279,9 +308,10 @@ function quotaRefused(sql: Sql, sessionId: string, bytes: number): Refusal | nul
  * The row of an upload, before any byte is sent (section 4). A member or a member's key, of a
  * session Org does not hold yet or one they may write to; or the session's own agent, naming the
  * event that shares the file (design 022, 5.1). Idempotent by id: the same uploader's same row
- * answers `created: false`; another's, or another name, type, size or event, is refused. The
- * creator's create of a `failed` row uploads it again: `uploading`, with the quota taken anew. The
- * quota is taken now.
+ * answers `created: false`; another's, or another name, type, size, session, event, turn, author,
+ * `external` or Slack ids, is refused. The creator's create of a `failed` row uploads it again:
+ * `uploading`, with the quota taken anew, the object's owed delete dropped, and what the row lacks
+ * taken from the create (a row the runner failed before it had one has none of it). The quota is taken now.
  */
 export function create(sql: Sql, now: number, p: Principal, sessionId: string, id: string, spec: AttachmentSpec): Reply<{ attachment: Attachment; created: boolean }> {
   if (p.kind === "agent") {
@@ -305,33 +335,38 @@ export function create(sql: Sql, now: number, p: Principal, sessionId: string, i
     const existing = readAttachment(sql, id);
     if (existing) {
       if (existing.state === "deleted") return deleted();
-      if (existing.by !== byOf(p)) return refusal("forbidden", 403, "Another member uploaded this attachment.");
+      if (existing.by !== byOf(p)) return refusal("forbidden", 403, "Another uploader created this attachment.");
       if (existing.session_id !== sessionId || existing.event_id !== (spec.eventId ?? null)) {
         return refusal("content_mismatch", 400, "The attachment was created in another session or for another event.");
       }
+      const given = agentColumns(spec);
       if (existing.state === "failed") {
         // Uploaded again (5.1): the bytes the runner now has may be named and sized anew, as the failed row counts none.
         const over = quotaRefused(sql, sessionId, spec.bytes);
         if (over) return over;
+        // The object's delete, owed when the row failed, must not land on the new upload.
+        owed.drop(sql, { key: `attachment:${id}` });
         sql.exec(
-          "UPDATE attachment SET state = 'uploading', name = ?, mimetype = ?, bytes = ?, etag = NULL, note = NULL, state_at = ?, purge_at = NULL WHERE id = ?",
+          `UPDATE attachment SET state = 'uploading', name = ?, mimetype = ?, bytes = ?, etag = NULL, note = NULL, state_at = ?, purge_at = NULL,
+             ${AGENT_COLUMNS.map((c) => `${c} = COALESCE(${c}, ?)`).join(", ")} WHERE id = ?`,
           spec.name,
           spec.mimetype,
           spec.bytes,
           now,
+          ...AGENT_COLUMNS.map((c) => given[c]),
           id,
         );
         arm(sql);
         return { ok: true, attachment: apiAttachment(readAttachment(sql, id)!), created: false };
       }
-      if (existing.name !== spec.name || existing.mimetype !== spec.mimetype || existing.bytes !== spec.bytes) {
-        return refusal("content_mismatch", 400, "The attachment was created with another name, type, size or session.");
+      if (existing.name !== spec.name || existing.mimetype !== spec.mimetype || existing.bytes !== spec.bytes || (existing.event_id && AGENT_COLUMNS.some((c) => existing[c] !== given[c]))) {
+        return refusal("content_mismatch", 400, "The attachment was created with another name, type, size, turn, author, external or Slack ids.");
       }
       return { ok: true, attachment: apiAttachment(existing), created: false };
     }
     const over = quotaRefused(sql, sessionId, spec.bytes);
     if (over) return over;
-    const ext = spec.external ?? null;
+    const c = agentColumns(spec);
     sql.exec(
       `INSERT INTO attachment (id, session_id, by, name, mimetype, bytes, state, etag, turn_id, message_id, created_at, state_at,
          author, external, event_id, note, slack_file_id, slack_message_ts) VALUES (?, ?, ?, ?, ?, ?, 'uploading', NULL, ?, NULL, ?, ?, ?, ?, ?, NULL, ?, ?)`,
@@ -341,14 +376,14 @@ export function create(sql: Sql, now: number, p: Principal, sessionId: string, i
       spec.name,
       spec.mimetype,
       spec.bytes,
-      spec.turnId ?? null,
+      c.turn_id,
       now,
       now,
-      ext ? (spec.author ?? null) : null,
-      ext ? JSON.stringify({ surfaceId: ext.surfaceId, url: ext.url }) : null,
+      c.author,
+      c.external,
       spec.eventId ?? null,
-      spec.slack?.fileId ?? null,
-      spec.slack?.messageTs ?? null,
+      c.slack_file_id,
+      c.slack_message_ts,
     );
     arm(sql);
     return { ok: true, attachment: apiAttachment(readAttachment(sql, id)!), created: true };
@@ -357,11 +392,13 @@ export function create(sql: Sql, now: number, p: Principal, sessionId: string, i
 
 /**
  * The object is stored: an `uploading` row is `ready` with its etag, or `attached` when it is tied to
- * an event (design 022, 5.1). One already `ready` or `attached` stays as it is (a retry); a `failed` one is refused.
+ * an event (design 022, 5.1), which only its creator completes. One already `ready` or `attached`
+ * stays as it is (a retry); a `failed` one is refused.
  */
-export function ready(sql: Sql, now: number, id: string, etag: string): Reply<{ attachment: Attachment }> {
+export function ready(sql: Sql, now: number, p: Principal, id: string, etag: string): Reply<{ attachment: Attachment }> {
   const r = readAttachment(sql, id);
   if (!r) return notFound();
+  if (completeRefused(p, apiAttachment(r))) return notCreator();
   if (r.state === "deleted") return deleted();
   if (r.state === "failed") return failed();
   if (r.state !== "uploading") return { ok: true, attachment: apiAttachment(r) };
@@ -374,7 +411,8 @@ export function ready(sql: Sql, now: number, id: string, etag: string): Reply<{ 
  * The runner could not store the file (design 022, 5.1), the session's own agent only: an `uploading`
  * row becomes `failed`, or a `failed` row is made from the body when there is none. Allowed over a
  * limit, as a failed row counts no bytes; one already `failed` answers as it is; `ready`, `attached`
- * and `deleted` are refused.
+ * and `deleted` are refused. A failed row keeps no bytes: its object's delete is owed now, and once
+ * more when an upload URL made for it can no longer land, as a deleted row's is.
  */
 export function fail(sql: Sql, now: number, p: Principal, sessionId: string, id: string, f: AttachmentFailure): Reply<{ attachment: Attachment }> {
   if (p.kind !== "agent") return refusal("forbidden", 403, "Only the session's own agent fails an attachment.");
@@ -390,7 +428,8 @@ export function fail(sql: Sql, now: number, p: Principal, sessionId: string, id:
       if (r.session_id !== sessionId || r.by !== byOf(p)) return notFound();
       if (r.state === "failed") return { ok: true, attachment: apiAttachment(r) };
       if (r.state !== "uploading") return refusal("invalid_state", 409, `The attachment is ${r.state}.`, { state: r.state, attachmentId: id });
-      sql.exec("UPDATE attachment SET state = 'failed', note = ?, state_at = ? WHERE id = ?", note, now, id);
+      sql.exec("UPDATE attachment SET state = 'failed', note = ?, state_at = ?, purge_at = ? WHERE id = ?", note, now, now + ATTACHMENT_LATE_UPLOAD_MS, id);
+      oweDelete(sql, r);
     } else {
       sql.exec(
         `INSERT INTO attachment (id, session_id, by, name, mimetype, bytes, state, etag, turn_id, message_id, created_at, state_at, event_id, note)
@@ -527,8 +566,9 @@ export function reserve(sql: Sql, now: number, p: Principal, sessionId: string, 
  * The sweep (section 3, 8): an `uploading` row older than a day, and a `ready` or `attached` row
  * of a session Org never came to hold older than a day, are deleted (their objects' deletes owed);
  * a `deleted` row's object is deleted a second time once no upload can land, and the row is
- * dropped past its keep. A row tied to an event is never dropped (design 022, 5.1): unfinished, it
- * becomes `failed`, and deleted, it stays. Re-arms itself for the next row due.
+ * dropped past its keep. A row tied to an event lasts as its session does (design 022, 5.1):
+ * unfinished, it becomes `failed` (its object's delete owed), and deleted, it stays until its session
+ * is gone. A failed row's object is deleted a second time as a deleted row's is. Re-arms itself for the next row due.
  */
 export function sweep(sql: Sql, now: number): { swept: number; dropped: number } {
   return sql.transaction(() => {
@@ -539,13 +579,15 @@ export function sweep(sql: Sql, now: number): { swept: number; dropped: number }
       now - ATTACHMENT_ORPHAN_TTL_MS,
     );
     for (const r of due) {
-      // No URL made for it is still valid (ATTACHMENT_LATE_UPLOAD_MS is shorter than the day), so nothing is owed.
-      if (r.event_id && r.state === "uploading") sql.exec("UPDATE attachment SET state = 'failed', note = ?, state_at = ? WHERE id = ?", "The upload did not finish.", now, r.id);
-      else markDeleted(sql, now, r);
+      if (r.event_id && r.state === "uploading") {
+        // No URL made for it is still valid (ATTACHMENT_LATE_UPLOAD_MS is shorter than the day), so one delete is owed, not two.
+        sql.exec("UPDATE attachment SET state = 'failed', note = ?, state_at = ? WHERE id = ?", "The upload did not finish.", now, r.id);
+        oweDelete(sql, r);
+      } else markDeleted(sql, now, r);
     }
-    // A deleted row's second delete: whatever a still-valid upload URL stored after the first.
-    for (const r of sql.exec<AttachmentRec>("UPDATE attachment SET purge_at = NULL WHERE state = 'deleted' AND purge_at <= ? RETURNING *", now)) oweDelete(sql, r);
-    const dropped = sql.exec<{ id: string }>("DELETE FROM attachment WHERE state = 'deleted' AND event_id IS NULL AND state_at <= ? RETURNING id", now - ATTACHMENT_DELETED_KEEP_MS).length;
+    // A deleted or failed row's second delete: whatever a still-valid upload URL stored after the first.
+    for (const r of sql.exec<AttachmentRec>("UPDATE attachment SET purge_at = NULL WHERE state IN ('deleted', 'failed') AND purge_at <= ? RETURNING *", now)) oweDelete(sql, r);
+    const dropped = sql.exec<{ id: string }>(`DELETE FROM attachment WHERE state = 'deleted' AND ${DROPPABLE} AND state_at <= ? RETURNING id`, now - ATTACHMENT_DELETED_KEEP_MS).length;
     arm(sql);
     return { swept: due.length, dropped };
   });
@@ -554,7 +596,8 @@ export function sweep(sql: Sql, now: number): { swept: number; dropped: number }
 /**
  * The session is being removed: its objects go as one owed call, and its rows with it (a later
  * reference is `attachment_not_found`, as the session is), but for one an upload may still land
- * for, which stays as a deleted row until its second delete.
+ * for, which stays as a deleted row until its second delete and is then dropped past its keep,
+ * tied to an event or not (the sweep's DROPPABLE).
  */
 export function removeForSession(sql: Sql, now: number, sessionId: string): void {
   const late = now - ATTACHMENT_LATE_UPLOAD_MS;

@@ -63,15 +63,15 @@ describe("Org's attachment rows: one upload's states (work 126, section 3)", () 
       expect(alarmAt(sql)).toBeGreaterThan(Date.now() + ATTACHMENT_UPLOADING_TTL_MS - 60_000);
       // Still uploading: the same row, for a new upload URL.
       expect(await org.attachmentCreate(a, SID, AT1, spec())).toMatchObject({ ok: true, created: false, attachment: { state: "uploading" } });
-      expect(await org.attachmentReady(AT1, '"abc"')).toMatchObject({ ok: true, attachment: { state: "ready", etag: '"abc"' } });
+      expect(await org.attachmentReady(a, AT1, '"abc"')).toMatchObject({ ok: true, attachment: { state: "ready", etag: '"abc"' } });
       // Ready: the same row again, and a second `ready` keeps the first etag; another size or session, another uploader or a bad id are refused.
-      expect(await org.attachmentReady(AT1, '"other"')).toMatchObject({ ok: true, attachment: { state: "ready", etag: '"abc"' } });
+      expect(await org.attachmentReady(a, AT1, '"other"')).toMatchObject({ ok: true, attachment: { state: "ready", etag: '"abc"' } });
       expect(await org.attachmentCreate(a, SID, AT1, spec())).toMatchObject({ ok: true, created: false, attachment: { state: "ready" } });
       expect(await org.attachmentCreate(a, SID, AT1, spec({ bytes: 13 }))).toMatchObject({ ok: false, code: "content_mismatch", status: 400 });
       expect(await org.attachmentCreate(a, DRAFT, AT1, spec())).toMatchObject({ ok: false, code: "content_mismatch" });
       expect(await org.attachmentCreate(member("usr_b", "at-states"), DRAFT, AT1, spec())).toMatchObject({ ok: false, code: "forbidden", status: 403 });
       expect(await org.attachmentCreate(a, SID, "at_nope", spec())).toMatchObject({ ok: false, code: "invalid_request", status: 400 });
-      expect(await org.attachmentReady("at_0000000000000009", '"x"')).toMatchObject({ ok: false, code: "attachment_not_found", status: 404 });
+      expect(await org.attachmentReady(a, "at_0000000000000009", '"x"')).toMatchObject({ ok: false, code: "attachment_not_found", status: 404 });
       // Nothing is armed once every row is ready in a session Org holds.
       expect(alarmAt(sql)).toBeNull();
     });
@@ -84,7 +84,7 @@ describe("Org's attachment rows: one upload's states (work 126, section 3)", () 
       await org.feed(a, {}); // the actor migrates on its first use
       seedThread(sql, SID, "usr_a");
       await org.attachmentCreate(a, SID, AT1, spec());
-      await org.attachmentReady(AT1, '"e"');
+      await org.attachmentReady(a, AT1, '"e"');
       expect(await org.attachmentDelete(a, SID, AT1)).toEqual({ ok: true });
       expect(owedCalls(sql)).toEqual([{ call: "Attachments.delete", key: `attachment:${AT1}` }]);
       await org.drain();
@@ -141,9 +141,9 @@ describe("who may (section 6)", () => {
       await owned(org, a);
       await org.mutate(a, { name: "thread.writers", args: { sid: SID, writers: ["user:usr_a", "user:usr_b"] } });
       await org.attachmentCreate(a, SID, AT1, spec());
-      await org.attachmentReady(AT1, '"1"');
+      await org.attachmentReady(a, AT1, '"1"');
       await org.attachmentCreate(b, SID, AT2, spec({ name: "b.txt" }));
-      await org.attachmentReady(AT2, '"2"');
+      await org.attachmentReady(a, AT2, '"2"');
       // b is no longer on the session; its own upload stays visible to it, a's does not.
       await org.mutate(a, { name: "thread.writers", args: { sid: SID, writers: ["user:usr_a"] } });
       expect(await org.attachmentRead(b, SID, AT2)).toMatchObject({ ok: true, attachment: { id: AT2 } });
@@ -167,19 +167,19 @@ describe("who may (section 6)", () => {
       await owned(org, a);
       await org.mutate(a, { name: "thread.writers", args: { sid: SID, writers: ["user:usr_a", "user:usr_b"] } });
       await org.attachmentCreate(b, SID, AT1, spec());
-      await org.attachmentReady(AT1, '"1"');
+      await org.attachmentReady(a, AT1, '"1"');
       await org.attachmentCreate(b, SID, AT2, spec());
-      await org.attachmentReady(AT2, '"2"');
+      await org.attachmentReady(a, AT2, '"2"');
       // The owner (a writer) deletes b's upload.
       expect(await org.attachmentDelete(a, SID, AT1)).toEqual({ ok: true });
       // A reader who is not a writer may not delete another's; its own, yes.
       await readersOnly(org, a);
       await org.attachmentCreate(a, SID, AT3, spec());
-      await org.attachmentReady(AT3, '"3"');
+      await org.attachmentReady(a, AT3, '"3"');
       expect(await org.attachmentDelete(b, SID, AT3)).toMatchObject({ ok: false, code: "forbidden", status: 403, reason: "not_a_writer" });
       expect(await org.attachmentDelete(b, SID, AT2)).toEqual({ ok: true });
       await org.attachmentCreate(a, SID, "at_0000000000000004", spec());
-      await org.attachmentReady("at_0000000000000004", '"4"');
+      await org.attachmentReady(a, "at_0000000000000004", '"4"');
       expect(await org.attachmentReserve(a, SID, TURN, "msg_1", ["at_0000000000000004"])).toMatchObject({ ok: true });
       expect(await org.attachmentDelete(a, SID, "at_0000000000000004")).toMatchObject({ ok: false, code: "attachment_in_use", status: 409 });
     });
@@ -214,12 +214,12 @@ describe("a turn's attachments: reserve (section 6, D5)", () => {
       await org.feed(a, {}); // the actor migrates on its first use
       seedThread(sql, SID, "usr_a");
       await org.attachmentCreate(a, SID, AT1, spec({ name: "one.png", mimetype: "image/png", bytes: 3 }));
-      await org.attachmentReady(AT1, '"1"');
+      await org.attachmentReady(a, AT1, '"1"');
       await org.attachmentCreate(a, SID, AT2, spec({ name: "two.txt" }));
       // Not ready yet: nothing is attached.
       expect(await org.attachmentReserve(a, SID, TURN, null, [AT1, AT2])).toMatchObject({ ok: false, code: "attachment_not_ready", status: 409, attachmentId: AT2 });
       expect(await org.attachmentRead(a, SID, AT1)).toMatchObject({ ok: true, attachment: { state: "ready" } });
-      await org.attachmentReady(AT2, '"2"');
+      await org.attachmentReady(a, AT2, '"2"');
       expect(await org.attachmentReserve(a, SID, TURN, "msg_1", [AT2, AT1])).toEqual({
         ok: true,
         attachments: [
@@ -234,11 +234,11 @@ describe("a turn's attachments: reserve (section 6, D5)", () => {
       expect(await org.attachmentReserve(a, SID, "tn_000000000002", null, [AT1])).toEqual({ ok: true, attachments: [{ id: AT1, name: "one.png", mimetype: "image/png", bytes: 3 }] });
       expect(await org.attachmentRead(a, SID, AT1)).toMatchObject({ ok: true, attachment: { state: "attached", attachedTo: { turnId: TURN, messageId: "msg_1" } } });
       // Attached: `ready` and the same create answer the row as it is.
-      expect(await org.attachmentReady(AT1, '"3"')).toMatchObject({ ok: true, attachment: { state: "attached", etag: '"1"' } });
+      expect(await org.attachmentReady(a, AT1, '"3"')).toMatchObject({ ok: true, attachment: { state: "attached", etag: '"1"' } });
       expect(await org.attachmentCreate(a, SID, AT1, spec({ name: "one.png", mimetype: "image/png", bytes: 3 }))).toMatchObject({ ok: true, created: false, attachment: { state: "attached" } });
       // All or none: one unknown id, and the ready row named with it stays ready.
       await org.attachmentCreate(a, SID, AT3, spec({ name: "three.txt" }));
-      await org.attachmentReady(AT3, '"3"');
+      await org.attachmentReady(a, AT3, '"3"');
       expect(await org.attachmentReserve(a, SID, "tn_000000000002", null, [AT3, "at_0000000000000009"])).toMatchObject({ ok: false, code: "attachment_not_found", attachmentId: "at_0000000000000009" });
       expect(await org.attachmentRead(a, SID, AT3)).toMatchObject({ ok: true, attachment: { state: "ready", attachedTo: null } });
       expect(sql.exec("SELECT purpose FROM _alarm WHERE purpose = 'attachments'")).toEqual([]);
@@ -252,7 +252,7 @@ describe("a turn's attachments: reserve (section 6, D5)", () => {
       await owned(org, a);
       await org.mutate(a, { name: "thread.writers", args: { sid: SID, writers: ["user:usr_a", "user:usr_b"] } });
       await org.attachmentCreate(b, SID, AT1, spec());
-      await org.attachmentReady(AT1, '"1"');
+      await org.attachmentReady(a, AT1, '"1"');
       expect(await org.attachmentReserve(platform("at-reserve-who"), SID, TURN, null, [AT1])).toMatchObject({ ok: false, code: "forbidden" });
       expect(await org.attachmentReserve(member("usr_c", "at-reserve-who"), SID, TURN, null, [AT1])).toMatchObject({ ok: false, code: "session_not_found" });
       // b's upload goes into a's turn while b writes; not once b only reads.
@@ -261,12 +261,12 @@ describe("a turn's attachments: reserve (section 6, D5)", () => {
       expect(await org.attachmentReserve(a, SID, TURN, null, [AT1])).toMatchObject({ ok: false, code: "attachment_not_found", attachmentId: AT1 });
       // A draft's session takes a member's own uploads, not an agent's.
       await org.attachmentCreate(a, SID, AT2, spec());
-      await org.attachmentReady(AT2, '"2"');
+      await org.attachmentReady(a, AT2, '"2"');
       // The session's own agent reads its attachments (section 6) but is no writer of its own turns.
       expect(await org.attachmentRead(agentOf(SID, "at-reserve-who"), SID, AT2)).toMatchObject({ ok: true });
       expect(await org.attachmentReserve(agentOf(SID, "at-reserve-who"), SID, TURN, null, [AT2])).toMatchObject({ ok: false, code: "forbidden", reason: "not_a_writer" });
       await org.attachmentCreate(a, DRAFT, AT3, spec());
-      await org.attachmentReady(AT3, '"3"');
+      await org.attachmentReady(a, AT3, '"3"');
       expect(await org.attachmentReserve(a, DRAFT, TURN, null, [AT3])).toMatchObject({ ok: true, attachments: [{ id: AT3 }] });
       expect(await org.attachmentReserve(agentOf(SID, "at-reserve-who"), DRAFT, TURN, null, [AT3])).toMatchObject({ ok: false, code: "session_not_found" });
     });
@@ -277,7 +277,7 @@ describe("a turn's attachments: reserve (section 6, D5)", () => {
     await withActor("at-create", async (org, _f, sql) => {
       const a = member("usr_a", "at-create");
       await org.attachmentCreate(a, SID, AT1, spec());
-      await org.attachmentReady(AT1, '"1"');
+      await org.attachmentReady(a, AT1, '"1"');
       const reserved = await org.attachmentReserve(a, SID, "tn_000000000000", null, [AT1]);
       if (!reserved.ok) throw new Error(reserved.code);
       expect(await org.createSession(a, { id: SID, input: "Read this", attachments: reserved.attachments })).toMatchObject({ ok: true });
@@ -303,11 +303,11 @@ describe("the sweep on Org's alarm, and a session's removal (sections 3, 8)", ()
       const now = Date.now();
       await org.attachmentCreate(a, SID, AT1, spec()); // uploading, stale
       await org.attachmentCreate(a, DRAFT, AT2, spec()); // ready, orphan
-      await org.attachmentReady(AT2, '"2"');
+      await org.attachmentReady(a, AT2, '"2"');
       await org.attachmentCreate(a, SID, AT3, spec()); // ready in a live session: kept
-      await org.attachmentReady(AT3, '"3"');
+      await org.attachmentReady(a, AT3, '"3"');
       await org.attachmentCreate(a, SID, "at_0000000000000004", spec()); // deleted, past its keep
-      await org.attachmentReady("at_0000000000000004", '"4"');
+      await org.attachmentReady(a, "at_0000000000000004", '"4"');
       await org.attachmentDelete(a, SID, "at_0000000000000004");
       await org.drain();
       f.attachments.deleted.length = 0;
@@ -337,9 +337,9 @@ describe("the sweep on Org's alarm, and a session's removal (sections 3, 8)", ()
       await org.feed(a, {}); // the actor migrates on its first use
       seedThread(sql, SID, "usr_a");
       await org.attachmentCreate(a, SID, AT1, spec());
-      await org.attachmentReady(AT1, '"1"');
+      await org.attachmentReady(a, AT1, '"1"');
       await org.attachmentCreate(a, SID, AT2, spec());
-      await org.attachmentReady(AT2, '"2"');
+      await org.attachmentReady(a, AT2, '"2"');
       await org.attachmentDelete(a, SID, AT2);
       // The write's own flush drains the delete it owed; what follows is the session's removal alone.
       await org.drain();

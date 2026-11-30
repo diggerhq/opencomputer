@@ -452,8 +452,9 @@ export class OrgDurableObject extends DurableObject<OrgEnv> implements OrgRpc {
     return out;
   }
 
-  async attachmentReady(id: string, etag: string): Promise<Reply<{ attachment: Attachment }>> {
-    return attachments.ready(this.sql, Date.now(), id, etag);
+  async attachmentReady(p: Principal, id: string, etag: string): Promise<Reply<{ attachment: Attachment }>> {
+    this.seen(p);
+    return attachments.ready(this.sql, Date.now(), p, id, etag);
   }
 
   async attachmentFail(p: Principal, sessionId: string, id: string, failure: AttachmentFailure): Promise<Reply<{ attachment: Attachment }>> {

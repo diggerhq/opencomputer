@@ -16,7 +16,7 @@
 
 import type { ActorEnv } from "../../actors/addresses.js";
 import { callerOrigin } from "./attachment-objects.js";
-import { ATTACHMENT_BYTES_MAX, ATTACHMENT_NOTE_MAX, attachmentKey, attachmentsOf, urlRefused, type Attachment, type Attachments, type AttachmentsEnv as StoreEnv, type AttachmentSpec, type OrgRpc } from "../../actors/org/contract.js";
+import { AGENT_FIELDS, ATTACHMENT_BYTES_MAX, attachmentKey, attachmentsOf, completeRefused, notCreator, urlRefused, type Attachment, type Attachments, type AttachmentsEnv as StoreEnv, type AttachmentSpec, type OrgRpc } from "../../actors/org/contract.js";
 import type { Principal } from "../../auth/principal.js";
 import { isId } from "../../ids/session-ids.js";
 import { asObject, bodyOf } from "./request-body.js";
@@ -111,7 +111,7 @@ async function put(request: Request, env: AttachmentsEnv, p: Principal, sessionI
   if (!store) return noStore(out);
 
   const spec: AttachmentSpec = { name, mimetype, bytes };
-  for (const field of ["eventId", "turnId", "author", "external", "slack"] as const) {
+  for (const field of AGENT_FIELDS) {
     if (body[field] !== undefined) (spec as unknown as Record<string, unknown>)[field] = body[field];
   }
   const made = await timedDo(out.facts, org().attachmentCreate(p, sessionId, id, spec));
@@ -125,17 +125,26 @@ async function put(request: Request, env: AttachmentsEnv, p: Principal, sessionI
 /**
  * `POST …/{id}/complete`: the uploader says the file is sent. The store is asked: an object of the
  * declared size makes the row `ready`; one of another size is deleted. The upload URL is signed
- * for the declared length, so the second is a store that does not hold to it.
+ * for the declared length, so the second is a store that does not hold to it. A refusal touches the
+ * object only when the row is deleted: one who cannot see the row, or a row tied to an event that
+ * is not theirs (design 022, 5.1), leaves it as it is.
  */
 async function complete(request: Request, env: AttachmentsEnv, p: Principal, sessionId: string, id: string, org: () => OrgRpc, out: Reply): Promise<Response> {
   const store = storeOf(env, request);
   const key = attachmentKey(p.org, sessionId, id);
   const r = await timedDo(out.facts, org().attachmentRead(p, sessionId, id));
-  // Deleted while it uploaded: Org's owed delete may have run before the object arrived. A row tied to an event reads as deleted.
-  if (!r.ok || r.attachment.state === "deleted") {
-    await store?.delete(key).catch(() => undefined);
-    return r.ok ? out.error(410, "attachment_deleted", "The attachment was deleted.") : refusalOf(out, r);
+  if (!r.ok) {
+    // Deleted while it uploaded: Org's owed delete may have run before the object arrived.
+    if (r.code === "attachment_deleted") await store?.delete(key).catch(() => undefined);
+    return refusalOf(out, r);
   }
+  if (completeRefused(p, r.attachment)) return refusalOf(out, notCreator());
+  // A row tied to an event reads as deleted rather than refused.
+  if (r.attachment.state === "deleted") {
+    await store?.delete(key).catch(() => undefined);
+    return out.error(410, "attachment_deleted", "The attachment was deleted.");
+  }
+  if (r.attachment.state === "failed") return out.error(409, "attachment_failed", "The attachment could not be stored.", { attachmentId: id });
   if (r.attachment.state !== "uploading") return out.send(200, { attachment: r.attachment });
   if (!store) return noStore(out);
   let object;
@@ -149,7 +158,7 @@ async function complete(request: Request, env: AttachmentsEnv, p: Principal, ses
     await store.delete(key).catch(() => undefined);
     return out.error(400, "content_mismatch", "The uploaded file is not the declared size.", { field: "bytes", bytes: object.bytes });
   }
-  const ready = await timedDo(out.facts, org().attachmentReady(id, object.etag));
+  const ready = await timedDo(out.facts, org().attachmentReady(p, id, object.etag));
   if (!ready.ok) {
     if (ready.code === "attachment_deleted") await store.delete(key).catch(() => undefined);
     return refusalOf(out, ready);
@@ -159,7 +168,7 @@ async function complete(request: Request, env: AttachmentsEnv, p: Principal, ses
 
 /**
  * `POST …/{id}/fail { reason, name, mimetype, bytes, eventId, turnId }`: the session's own agent could not
- * store the file (design 022, 5.1); Org checks who and the row. `reason` is cut to the note's length.
+ * store the file (design 022, 5.1); Org checks who and the row, and cuts `reason` to the note's length.
  */
 async function fail(request: Request, p: Principal, sessionId: string, id: string, org: () => OrgRpc, out: Reply): Promise<Response> {
   const parsed = await bodyOf(request);
@@ -178,7 +187,7 @@ async function fail(request: Request, p: Principal, sessionId: string, id: strin
   if (typeof body.eventId !== "string") return out.error(400, "invalid_request", "eventId is the event that shares the file.", { field: "eventId" });
   const turnId = body.turnId ?? null;
   if (turnId !== null && typeof turnId !== "string") return out.error(400, "invalid_request", "turnId is the turn's id, or null.", { field: "turnId" });
-  const r = await timedDo(out.facts, org().attachmentFail(p, sessionId, id, { reason: reason.slice(0, ATTACHMENT_NOTE_MAX), name, mimetype, bytes, eventId: body.eventId, turnId }));
+  const r = await timedDo(out.facts, org().attachmentFail(p, sessionId, id, { reason, name, mimetype, bytes, eventId: body.eventId, turnId }));
   return r.ok ? out.send(200, { attachment: r.attachment }) : refusalOf(out, r);
 }
 

@@ -288,7 +288,7 @@ describe("end to end through the API's routes: create, PUT, complete, url, GET",
     const org = {
       attachmentCreate: vi.fn(async () => ({ ok: true, created: true, attachment: row })),
       attachmentRead: vi.fn(async () => ({ ok: true, attachment: row })),
-      attachmentReady: vi.fn(async (_id: string, etag: string) => ({ ok: true, attachment: (row = { ...row, state: "ready", etag }) })),
+      attachmentReady: vi.fn(async (_p: unknown, _id: string, etag: string) => ({ ok: true, attachment: (row = { ...row, state: "ready", etag }) })),
     };
     const ns = (make: () => unknown) => ({ getByName: () => make() });
     // A call that came through api-edge's internal name: the public origin is the deployment's.

@@ -10,7 +10,7 @@ import type { Summary } from "../session-log/contract.js";
 import type { Attachment, AttachmentFailure, AttachmentMeta, AttachmentSpec } from "./attachments.js";
 
 export type { Attachment, AttachmentExternal, AttachmentFailure, AttachmentMeta, AttachmentSpec } from "./attachments.js";
-export { ATTACHMENT_NOTE_MAX, urlRefused } from "./attachments.js";
+export { AGENT_FIELDS, completeRefused, notCreator, urlRefused } from "./attachments.js";
 // The object store the API handler signs URLs of (work 126, section 5): Org's, so the route reaches it here.
 export { ATTACHMENT_BYTES_MAX } from "./limits.js";
 export { attachmentKey, attachmentsOf, type Attachments, type AttachmentsEnv } from "../../attachments/store.js";
@@ -264,8 +264,8 @@ export interface OrgRpc {
   // attachments (work 126, org/attachments.ts)
   /** `PUT …/attachments/{id}`, before any byte is sent: the row, `uploading`. `created: false`: the same row again. */
   attachmentCreate(p: Principal, sessionId: string, id: string, spec: AttachmentSpec): Promise<Reply<{ attachment: Attachment; created: boolean }>>;
-  /** `POST …/complete` saw the object in the store: the row is `ready`, or `attached` when tied to an event (design 022). */
-  attachmentReady(id: string, etag: string): Promise<Reply<{ attachment: Attachment }>>;
+  /** `POST …/complete` saw the object in the store: the row is `ready`, or `attached` when tied to an event (design 022), by its creator only. */
+  attachmentReady(p: Principal, id: string, etag: string): Promise<Reply<{ attachment: Attachment }>>;
   /** `POST …/fail`, the session's own agent's (design 022, 5.1): the row is `failed`, made from the body when there is none. */
   attachmentFail(p: Principal, sessionId: string, id: string, failure: AttachmentFailure): Promise<Reply<{ attachment: Attachment }>>;
   attachmentRead(p: Principal, sessionId: string, id: string): Promise<Reply<{ attachment: Attachment }>>;

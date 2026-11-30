@@ -103,8 +103,8 @@ export type AttachmentState = "uploading" | "ready" | "attached" | "failed" | "d
 export interface Attachment extends AttachmentRef {
   sessionId: string;
   by: Actor;
-  /** The person a Slack file came from, in `by`'s form; null when they cannot be named; otherwise the same as `by`. */
-  author: Actor | null;
+  /** The person a Slack file came from, as the server sends `by` (`user:usr_…`, `user:slack:<team>:<user>`, `agent:cs_…`); null when they cannot be named; otherwise the same as `by`. */
+  author: string | null;
   /** Where a person's file came from (a Slack permalink); null otherwise. */
   external: { surfaceId: string; url: string } | null;
   state: AttachmentState;
