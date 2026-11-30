@@ -345,3 +345,35 @@ describe('delivery', () => {
     expect(buildTranscript([...start(), note]).slice(-1)[0]).toMatchObject({ kind: 'line', text: 'From the track' })
   })
 })
+
+describe('cards', () => {
+  const card = (id: string, subagentId: string | null = null) => ({ id, catalog: '2026-11-30', spec: { root: 'c', elements: {} }, fallback: 'Deploys', callId: 'c1', subagentId })
+
+  it('a card is drawn where it was posted, between what the agent said before and after it', () => {
+    const items = buildTranscript([
+      ev('message.received', 't1', { input: 'How are deploys?' }),
+      ev('turn.started', 't1'),
+      ev('message.completed', 't1', { text: 'Here they are.' }),
+      ev('tool.started', 't1', { callId: 'c1', title: 'post_card' }),
+      ev('card.posted', 't1', { card: card('cd_1') }),
+      ev('tool.completed', 't1', { callId: 'c1' }),
+      ev('message.completed', 't1', { text: 'All green.' }),
+      ev('turn.completed', 't1'),
+    ])
+    expect(items.map((i) => i.kind)).toEqual(['user', 'work', 'agent', 'card', 'agent'])
+    expect(items[3]).toMatchObject({ key: 'cd-cd_1', card: { id: 'cd_1', fallback: 'Deploys' }, run: null })
+  })
+
+  it("a subagent's card names its run", () => {
+    const items = buildTranscript([
+      ev('turn.started', 't1'),
+      ev('subagent.started', 't1', { subagent: { id: 'sa_1', name: 'check deploys', status: 'running', toolCalls: 0 } }),
+      ev('card.posted', 't1', { card: card('cd_2', 'sa_1') }),
+    ])
+    expect(items.find((i) => i.kind === 'card')).toMatchObject({ run: 'check deploys' })
+  })
+
+  it('a card.posted without a card is skipped', () => {
+    expect(buildTranscript([ev('turn.started', 't1'), ev('card.posted', 't1', {})]).filter((i) => i.kind === 'card')).toEqual([])
+  })
+})

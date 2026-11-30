@@ -28,6 +28,8 @@
     "@codemirror/view": "^6.44.2",
     "@fontsource-variable/geist": "^5.3.0",
     "@fontsource-variable/geist-mono": "^5.2.8",
+    "@json-render/core": "0.22.0",
+    "@json-render/react": "0.22.0",
     "@lezer/highlight": "^1.2.5",
     "@lezer/markdown": "^1.8.2",
     "@pierre/diffs": "^1.7.1",
