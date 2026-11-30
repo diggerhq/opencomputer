@@ -569,7 +569,7 @@ export class SessionLogDurableObject extends DurableObject<SessionLogEnv> implem
     const hash = await hashOf({ kind: entry.kind, body });
     const now = Date.now();
     const by = byOf(p);
-    const actor = JSON.stringify({ subject: p.subject, kind: p.kind, via: p.via, admin: p.admin });
+    const actor = JSON.stringify({ subject: p.subject, kind: p.kind, via: p.via, admin: p.admin, ...(p.client ? { client: p.client } : {}) });
     const taken = this.db.transaction((): { ok: true; duplicate: boolean } | Extract<AcceptResult, { ok: false }> => {
       const existing = this.sql.exec<InboxRow>("SELECT * FROM inbox WHERE id = ?", entry.id).toArray()[0];
       if (existing) {
@@ -1336,7 +1336,7 @@ export class SessionLogDurableObject extends DurableObject<SessionLogEnv> implem
       ifBusy,
       input: typeof body.input === "string" ? body.input : null,
       // The inbox keeps who, not their display name, which the host's message.received brings; the API's Actor needs a string.
-      author: { id: entry.actor.subject, name: entry.actor.subject, via: entry.actor.via, client: null },
+      author: { id: entry.actor.subject, name: entry.actor.subject, via: entry.actor.via, client: entry.actor.client ?? null },
       steering: [],
       createdAt: new Date(entry.at).toISOString(),
       startedAt: null,

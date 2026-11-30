@@ -18,6 +18,8 @@ import { attachmentsOf } from "../../attachments/store.js";
 import type { ComputerEdgeEnv } from "../../actors/computer/config.js";
 import { isSessionId } from "../../ids/session-ids.js";
 import { TICKET_MAX_SESSIONS } from "../../wire/ticket.js";
+import { clientFromHeader } from "../../wire/auth.js";
+import { clientOf, type Principal } from "../../auth/principal.js";
 import type { ApiOp, ApiReply, ApiRequest } from "../../actors/computer/contract.js";
 import type { SecretsApiOp } from "../../actors/computer/held-for-org/secrets/secrets-store.js";
 import { Reply } from "./reply.js";
@@ -78,9 +80,13 @@ async function routeApi(
   if (!route) return out.error(404, "not_found", "No such route.");
   out.facts.op = route.op;
   if (route.sessionId) out.facts.sessionId = route.sessionId;
-  const p = identity.ocPrincipal;
-  if (!p) return out.error(401, "unauthenticated", "The request names no principal.");
+  if (!identity.ocPrincipal) return out.error(401, "unauthenticated", "The request names no principal.");
+  // The principal as this request brings it: the credential's, and the client its User-Agent names.
+  const client = clientOf(request.headers.get("user-agent"));
+  const p: Principal = client ? { ...identity.ocPrincipal, client } : identity.ocPrincipal;
   out.facts.via = p.via;
+  if (p.client) out.facts.client = p.client;
+  if (p.kind === "key") out.facts.keyId = p.credential.id;
   if (p.subject.startsWith("usr_")) out.facts.member = p.subject;
   const claimed = request.headers.get("x-oc-principal");
   if (claimed !== null && claimed !== `${p.org}/${p.subject}`) {
@@ -107,7 +113,7 @@ async function routeApi(
     principal: p,
     name: identity.userName ?? null,
     email: identity.userEmail ?? null,
-    client: ua ? ua.replace(/[^\x20-\x7e]|\|/g, "").slice(0, 64) || null : null,
+    client: clientFromHeader(ua) || null,
     ...(identity.apiKey ? { apiKey: identity.apiKey } : {}),
     requestId: out.requestId,
     userAgent: ua,

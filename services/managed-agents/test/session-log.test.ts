@@ -289,9 +289,10 @@ describe("SessionLog recover", () => {
 describe("SessionLog reads", () => {
   it("a turn still waiting for the host reads as queued, not as not found", async () => {
     const log = await open();
-    expect(await log.stub.accept(member(), { id: T1, kind: "turn", body: { input: "first", ifBusy: "queue" } })).toMatchObject({ ok: true });
+    // The sender's client rides the entry to the turn's author.
+    expect(await log.stub.accept({ ...member(), client: "opc/0.4.2" }, { id: T1, kind: "turn", body: { input: "first", ifBusy: "queue" } })).toMatchObject({ ok: true });
     const read = await log.stub.turn(T1, {}, member());
-    expect(read).toMatchObject({ ok: true, turn: { id: T1, sessionId: log.sessionId, status: "queued", input: "first", ifBusy: "queue", startedAt: null } });
+    expect(read).toMatchObject({ ok: true, turn: { id: T1, sessionId: log.sessionId, status: "queued", input: "first", ifBusy: "queue", startedAt: null, author: { via: member().via, client: "opc/0.4.2" } } });
     validTurn((read as { turn: unknown }).turn);
     expect(await log.stub.turn(T2, {}, member())).toEqual({ ok: false, error: "turn_not_found" });
   });

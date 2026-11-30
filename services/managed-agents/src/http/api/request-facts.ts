@@ -1,16 +1,21 @@
-// What one request's `httpapi.request` reports (work 084 instrumentation, Q3/Q4): its route family and op,
-// status, error code, the time awaiting actors, and the events an events read delivered. Never a path, query, body or key.
+// What one request's `httpapi.request` reports (work 084 instrumentation, Q3/Q4): its route family and op, who sent
+// it (the principal's via, its client's name, its API key's id), status, error code, the time awaiting actors, and the events an
+// events read delivered. Never a path, query, body or key.
 
 import type { RequestIdentity } from "../../edge/auth.js";
 import { isSessionId } from "../../ids/session-ids.js";
 import { gatewayTelemetry, type TelemetryEnv } from "../../telemetry/gateway.js";
+import { surfaceOfVia } from "../../telemetry/surface.js";
 import type { ComputerApiStub } from "./dispatch.js";
 import type { Reply } from "./reply.js";
 
 /** What one request's `httpapi.request` reports, filled on the way. */
 export interface RequestFacts {
   op: string;
+  /** The principal's `via` and `client` (auth/principal.ts), and its API key's id. */
   via?: string;
+  client?: string;
+  keyId?: string;
   member?: string;
   sessionId?: string;
   /** Time awaiting the Computer DO / the SessionLog, ms. */
@@ -40,6 +45,8 @@ export function routeFamily(op: string): string {
   return "other";
 }
 
+const VIAS = new Set(["dashboard", "app", "opc", "api", "slack", "agent"]);
+
 const OPS = new Set([
   "me", "ticket", "settings.get", "settings.patch", "secrets", "secrets.list", "secrets.events", "secrets.put", "secrets.delete", "secrets.session.put", "secrets.session.list", "secrets.session.delete", "list", "create", "get", "patch", "capabilities",
   "aside.set", "aside.clear",
@@ -60,7 +67,7 @@ export function requestFact(env: TelemetryEnv, identity: RequestIdentity, method
     const op = OPS.has(f.op) ? f.op : "other";
     const code = f.errorCode && /^[a-z][a-z0-9_]{0,63}$/.test(f.errorCode) ? f.errorCode : f.errorCode ? "other" : undefined;
     t.emit("httpapi.request", {
-      surface: f.via === "opc" ? "cli" : "api",
+      surface: surfaceOfVia(f.via),
       ...(f.sessionId && isSessionId(f.sessionId) ? { session_key: f.sessionId } : {}),
       ...(f.member ? { person_id: f.member } : {}),
       duration_ms: ms,
@@ -69,6 +76,9 @@ export function requestFact(env: TelemetryEnv, identity: RequestIdentity, method
       data: {
         route: routeFamily(op),
         op,
+        ...(f.via ? { via: VIAS.has(f.via) ? f.via : "other" } : {}),
+        ...(f.client ? { client: f.client.split("/", 1)[0]!.toLowerCase() } : {}),
+        ...(f.keyId && /^[\x21-\x7e]{1,128}$/.test(f.keyId) ? { key_id: f.keyId } : {}),
         method: ["GET", "POST", "PATCH", "PUT", "DELETE"].includes(method) ? method : "other",
         status,
         do_ms: Math.round(f.doMs),

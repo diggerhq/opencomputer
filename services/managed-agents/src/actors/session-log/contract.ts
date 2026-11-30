@@ -146,7 +146,7 @@ export interface InboxEntry {
   /** `by` of who sent it (spec 34.1). */
   by: string;
   /** The principal it was accepted from, less its credential: what the host records as the actor. */
-  actor: { subject: string; kind: Principal["kind"]; via: Principal["via"]; admin: boolean };
+  actor: { subject: string; kind: Principal["kind"]; via: Principal["via"]; admin: boolean; client?: string };
   trace: string | null;
   at: number;
 }

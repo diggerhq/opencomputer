@@ -24,7 +24,7 @@ export interface ApiActor {
   /** `usr_…` for a person; a key's or the system's id otherwise. */
   id: string;
   name: string | null;
-  /** `slack` | `opc` | `dashboard` | `api` | `system`; open. */
+  /** `slack` | `opc` | `dashboard` | `app` | `api` | `agent` | `system`; open. */
   via: string;
   /** The client and version, e.g. `opc/0.1.0`; null when unknown. */
   client: string | null;

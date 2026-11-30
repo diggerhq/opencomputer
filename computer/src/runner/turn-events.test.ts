@@ -208,6 +208,17 @@ describe('TurnEvents', () => {
     expect(named(events, 'turn.started')).toHaveLength(1);
   });
 
+  it('reports how each message reached the session', async () => {
+    const { te, out } = setup();
+    const senders = [{ via: 'dashboard', client: null }, { via: 'api', client: 'python-httpx/0.27.0' }, { via: 'mystery', client: 'a b/1' }, undefined];
+    senders.forEach((from, n) => {
+      te.delivered(trace(n + 1));
+      te.pushed(false, from);
+    });
+    const pushed = named(await out(), 'prompt.pushed').map((e) => [e.data.via, e.data.client]);
+    expect(pushed).toEqual([['dashboard', undefined], ['api', 'python-httpx'], ['other', undefined], [undefined, undefined]]);
+  });
+
   it('starts the next turn with a steer the running turn never carried back', async () => {
     const { te, out } = setup();
     te.delivered(trace(1));

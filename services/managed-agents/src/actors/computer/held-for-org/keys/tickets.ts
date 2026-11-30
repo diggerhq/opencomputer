@@ -4,7 +4,7 @@
 // rate-limits; this module validates the body and mints. The wire Worker
 // alone verifies (src/wire/ticket.ts).
 
-import { WIRE_CLIENT } from "../../../../wire/auth.js";
+import { WIRE_CLIENT, clientFromHeader } from "../../../../wire/auth.js";
 import { SESSION_ID, TICKET_MAX_SESSIONS, TICKET_TTL_MS, TicketTooLongError, mintTicket as mintWireTicket } from "../../../../wire/ticket.js";
 import { DEFAULT_WIRE_URL } from "../../config.js";
 
@@ -44,11 +44,6 @@ export interface MintedTicket {
 }
 
 const FIELDS = new Set(["client", "sessionIds", "readOnly"]);
-
-/** The request's User-Agent as a ticket's default client: printable ASCII without `|`, cut to 64. */
-export function clientFromHeader(userAgent: string | null | undefined): string {
-  return (userAgent ?? "").replace(/[^\x20-\x7b\x7d\x7e]/g, "").slice(0, 64).trim();
-}
 
 /**
  * Validates a `POST /tickets` body (absent or `{}` is fine). Unknown fields,

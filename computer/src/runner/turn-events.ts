@@ -19,6 +19,7 @@
 // intro, attachments, a Slack call): the operation's own duration is a fact.
 
 import type { TraceContext } from '../protocol.js';
+import type { ApiActor } from '../protocol-api.js';
 import type { Telemetry } from '../telemetry/emitter.js';
 import { type Capability, type ErrorType, tbTime, type TurnOutcome, uuidv7 } from '../telemetry/envelope.js';
 import { type CommandKind, commandKinds } from './command-kinds.js';
@@ -27,6 +28,19 @@ import type { SurfaceCall } from './surface-meter.js';
 import type { CompactionFact } from './compaction.js';
 import type { HarnessEvent, HarnessStartup } from './harness/types.js';
 import type { LoopLag } from './loop-lag.js';
+
+/** An actor's `via` as `prompt.pushed` reports it (the principal's, protocol-api.ts `ApiActor`); any other is `other`. */
+export const SENT_VIA = ['slack', 'dashboard', 'app', 'opc', 'api', 'agent', 'system'] as const;
+
+/** A message's sender as `prompt.pushed` reports it: `via`, and the client's name without its version (`opc/0.1.0` is `opc`). */
+function sourceOf(actor: Pick<ApiActor, 'via' | 'client'> | undefined): { via?: string; client?: string } {
+  if (!actor) return {};
+  const name = actor.client?.split('/', 1)[0]?.toLowerCase();
+  return {
+    via: (SENT_VIA as readonly string[]).includes(actor.via) ? actor.via : 'other',
+    ...(name && /^[a-z0-9][a-z0-9._-]{0,31}$/.test(name) ? { client: name } : {}),
+  };
+}
 
 export interface TurnEventsContext {
   /** The model id in effect (it changes with `!model` and at init). */
@@ -106,12 +120,15 @@ export class TurnEvents {
     }
   }
 
-  /** The current delivery went into the inbox: a steer joins the running turn, anything else waits for one. */
-  pushed(steer: boolean) {
+  /**
+   * The current delivery went into the inbox: a steer joins the running turn, anything else waits for one.
+   * `from`: its sender, so messages count by how they reached the session and from which client.
+   */
+  pushed(steer: boolean, from?: Pick<ApiActor, 'via' | 'client'>) {
     const trace = this.current;
     this.current = undefined;
     const joins = steer && this.turn ? this.turn : undefined;
-    this.t.emit('prompt.pushed', { ...traceFields(trace), ...(joins ? { turn_id: joins.id } : {}), data: { steer: !!joins } });
+    this.t.emit('prompt.pushed', { ...traceFields(trace), ...(joins ? { turn_id: joins.id } : {}), data: { steer: !!joins, ...sourceOf(from) } });
     if (joins) return void this.steers.push(trace);
     this.queue.push(trace);
     if (!this.turn) this.begin();

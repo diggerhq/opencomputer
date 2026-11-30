@@ -47,6 +47,11 @@ export const WIRE_HEADERS = {
 export const WIRE_CLIENT = /^[\x20-\x7b\x7d\x7e]{0,64}$/;
 const FIELD = /^[\x21-\x7b\x7d\x7e]{1,128}$/;
 
+/** The request's User-Agent as a wire client (a ticket's default, the Computer API caller's): printable ASCII without `|`, cut to 64. */
+export function clientFromHeader(userAgent: string | null | undefined): string {
+  return (userAgent ?? "").replace(/[^\x20-\x7b\x7d\x7e]/g, "").slice(0, 64).trim();
+}
+
 /** base64url of the canonical JSON: keys in WireScope's order, absent ones omitted (`{}` → `e30`). */
 export function encodeWireScope(scope: WireScope): string {
   const canonical: WireScope = {};

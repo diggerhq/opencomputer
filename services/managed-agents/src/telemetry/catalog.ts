@@ -180,7 +180,9 @@ export const CATALOG = {
   // ---------------------------------------------------------------- runner
   // Facts only (runner/turn-events.ts); every interval is SQL in telemetry/tinybird `turns`.
   'delivery.received': runner(),
-  'prompt.pushed': runner('steer'),
+  // `via`: how the message's sender reached the session (slack dashboard app opc api agent system other);
+  // `client`: its client's name, from the User-Agent (opc, node, python-httpx, curl...; runner/turn-events.ts).
+  'prompt.pushed': runner('steer', 'via', 'client'),
   // host_protocol 4: this runner writes the session's journal (work 084); api_clients: non-mirror API subscribers then (Q1).
   'turn.started': runner('turn_seq', 'host_protocol', 'api', 'api_clients'),
   'names.resolved': runner('count', 'timed_out'),
@@ -279,9 +281,11 @@ export const CATALOG = {
   // One per blue /v1/computer API request (Q3 delivery, Q4): route (closed: sessions turns asks subagents control
   // events workspace secrets tickets work other), op (the API op), duration_ms = the request's time in blue; do_ms/log_ms:
   // awaiting the Computer DO / the SessionLog; events/empty: events.list's page;
-  // oldest_age_ms/newest_age_ms: now − createdAt of its first/last event (delivery freshness).
+  // oldest_age_ms/newest_age_ms: now − createdAt of its first/last event (delivery freshness). via: the principal's
+  // (dashboard app opc api slack agent other); client: its client's name, from the User-Agent (opc, node,
+  // python-httpx, curl...; none for a browser); key_id: the API key's id, as `edge.request`'s.
   'httpapi.request': gateway(
-    'route', 'op', 'method', 'status', 'do_ms', 'log_ms', 'events', 'empty', 'oldest_age_ms', 'newest_age_ms', 'replayed',
+    'route', 'op', 'via', 'client', 'key_id', 'method', 'status', 'do_ms', 'log_ms', 'events', 'empty', 'oldest_age_ms', 'newest_age_ms', 'replayed',
   ),
   // One per wire Worker request (Q5): kind upgrade|files|other, via key|ticket|both|none, result accepted|refused|
   // unavailable|failed|not_found, reason (closed), code (close code or HTTP status), kv/tunnel hops. duration_ms ends at
