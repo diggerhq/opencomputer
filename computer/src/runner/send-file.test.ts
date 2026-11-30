@@ -33,7 +33,7 @@ describe('calvin-send-file', () => {
     expect(stdout).toBe('Posted shot.png to the thread.\n');
     expect(uploads.at(-1)).toMatchObject({ filename: 'shot.png', comment: 'the new page', title: 'Setup' });
     expect(uploads.at(-1)!.path.endsWith(path.join('out', 'shot.png'))).toBe(true);
-    expect(posted.at(-1)).toEqual({ kind: 'image', bytes: 3, source: 'script' });
+    expect(posted.at(-1)).toEqual({ kind: 'image', bytes: 3, source: 'script', ms: expect.any(Number) });
   });
 
   it('answers with the reason when the read itself fails, instead of leaving the script waiting', async () => {

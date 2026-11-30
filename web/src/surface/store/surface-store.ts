@@ -18,6 +18,7 @@ import type { Location } from '../host'
 import { NOWHERE } from '../host'
 import { blockedIn } from './blocked'
 import { watchConversations } from './conversations'
+import { hotPathMeter, appTurnFact } from './hot-path'
 import { saveMerged } from './doc-save'
 import { OUT_OF_CREDITS, sayFailure, sayMergeFailure, whatFailed } from './failure-text'
 import { mergeable, pullNumber, revertOf, underWay } from './pulls'
@@ -374,7 +375,17 @@ export function createSurface(o: SurfaceOptions) {
 
   // ---- conversations ----
 
-  const { watching, begin, watch } = watchConversations({ client, store, onServer })
+  // The hot path's times (design 022, 8.2), one fact per turn to the API's telemetry; never fails anything.
+  const meter = hotPathMeter({
+    now: () => Date.now(),
+    afterPaint: (fn) => (typeof requestAnimationFrame === 'function' ? requestAnimationFrame(() => fn()) : setTimeout(fn, 0)),
+    clock: () => client.clock?.() ?? null,
+    report: (t) =>
+      void host.api
+        .fetch('/telemetry', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(appTurnFact(t)) })
+        .catch(() => {}),
+  })
+  const { watching, begin, watch } = watchConversations({ client, store, onServer, meter })
 
   // ---- start ----
 
@@ -491,6 +502,7 @@ export function createSurface(o: SurfaceOptions) {
       const attachments = attachmentsOf('new')
       const id = attachments ? (get().startSession ?? undefined) : undefined
       const r = client.createSession({ id, input, role: 'start', ...opt.settings, attachments })
+      meter.sent(r.id, r.turnId)
       setDraftAttachments('new', [])
       set({ startSession: null })
       settle(r)
@@ -506,7 +518,9 @@ export function createSurface(o: SurfaceOptions) {
       const busy = st === 'running' || st === 'starting'
       const attachments = opt?.draftKey ? attachmentsOf(opt.draftKey) : undefined
       if (opt?.draftKey) setDraftAttachments(opt.draftKey, [])
-      settle(client.send(sid, input, { ifBusy: busy ? (opt?.now ? 'interrupt' : 'steer') : undefined, attachments }))
+      const r = client.send(sid, input, { ifBusy: busy ? (opt?.now ? 'interrupt' : 'steer') : undefined, attachments })
+      meter.sent(sid, r.turnId)
+      settle(r)
     },
     // Files for a composer's next message (work 126): uploaded at once by the
     // client, ahead of the message. The limits are the server's: a file it

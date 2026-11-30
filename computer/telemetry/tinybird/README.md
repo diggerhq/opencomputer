@@ -42,6 +42,7 @@ tested over real runner facts in a local ClickHouse
 | `keys` | `since`, `until`, `org_id?` | 084 Q9: key syncs, revokes, requests still arriving with a revoked key |
 | `computer_load` | `since`, `until`, `bucket?` (minutes, 5), `org_id?`, `host_id?` | 084 Q10: peak host, journal, mirror and wire gauges per host and bucket |
 | `optimize_checks` | `since`, `until`, `t_<id>?`, `n_<id>?`, `include_synthetic?` | 084 "do we need to optimize?": the four decision checks, value vs threshold and a verdict; defaults from `thresholds.json` `computer_api` |
+| `hot_path` | `since`, `until`, `org_id?`, `include_synthetic?` | 150 piece 1 (022 8.2): the five hot-path measures, app beside Slack (first sign, first text, text lag exact and bucketed, item shown, stalls), Slack's write lag and the app's hops |
 
 Time windows are `since`/`until` (`YYYY-MM-DD hh:mm:ss`, UTC); `from` is a
 reserved word in Tinybird templates. Synthetic (canary) traffic is excluded

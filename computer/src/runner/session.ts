@@ -296,6 +296,7 @@ export class Session {
 
   private async pump(run: Running) {
     const record = (e: HarnessEvent) => {
+      if (e.t === 'live') e.at ??= Date.now(); // one stamp for the app's delta and Slack's write (design 022, 8.2)
       this.hooks.turns?.event(e), this.hooks.event?.(e), this.hooks.api?.event(e), this.compaction.observe(e);
       try { this.onEvent(e); } catch (err) { log.error('onEvent', err); }
     };

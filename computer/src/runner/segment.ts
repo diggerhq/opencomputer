@@ -24,7 +24,7 @@
 import type { WebClient } from '@slack/web-api';
 import type { AnyChunk, KnownBlock } from '@slack/types';
 import { log } from '../log.js';
-import { placeholderWrites, queuedSince } from './surface-meter.js';
+import { placeholderWrites, queuedSince, textQueuedSince } from './surface-meter.js';
 
 export type TaskStatus = 'pending' | 'in_progress' | 'complete' | 'error';
 export interface Task {
@@ -95,6 +95,8 @@ export class Segment {
   private mode: 'native' | 'edit' = nativeStreaming ? 'native' : 'edit';
   /** When the oldest change not yet written was made (`performance.now()`); a timer tick is not a change. Telemetry only. */
   private since?: number;
+  /** The same for the oldest model text not yet written (design 022, 8.2: Slack's text lag). Telemetry only. */
+  private textSince?: number;
 
   /** `after`: nothing is posted before it settles (a session's intro, which must read above this message). */
   constructor(
@@ -119,6 +121,7 @@ export class Segment {
     else this.pending.push({ type: 'markdown_text', text: delta });
     this.size += delta.length;
     this.since ??= performance.now();
+    this.textSince ??= performance.now();
     this.schedule();
   }
 
@@ -245,7 +248,8 @@ export class Segment {
   /** Mark a write's arguments with the age of the content it carries (surface-meter.ts); the content is then no longer waiting. */
   private stamp<T extends object>(args: T): T {
     if (this.since !== undefined) queuedSince.set(args, this.since);
-    this.since = undefined;
+    if (this.textSince !== undefined) textQueuedSince.set(args, this.textSince);
+    this.since = this.textSince = undefined;
     return args;
   }
 
@@ -253,6 +257,8 @@ export class Segment {
   private unstamp(args: object) {
     const s = queuedSince.get(args);
     if (s !== undefined) this.since = Math.min(s, this.since ?? s);
+    const t = textQueuedSince.get(args);
+    if (t !== undefined) this.textSince = Math.min(t, this.textSince ?? t);
   }
 
   private enqueue(fn: () => Promise<unknown>) {

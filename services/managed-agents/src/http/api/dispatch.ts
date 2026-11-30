@@ -24,6 +24,7 @@ import { Reply } from "./reply.js";
 import { bodyOf } from "./request-body.js";
 import { requestFact, timedDo, timedStub } from "./request-facts.js";
 import { ACTOR_OPS, matchApiRoute, scopeOf } from "./route-table.js";
+import { appTurnData, emitAppTurn } from "./app-telemetry.js";
 import { actorRoute } from "./session-routes.js";
 
 /** What api-http needs of the Computer DO stub. */
@@ -146,6 +147,13 @@ async function routeApi(
     const parsed = await bodyOf(request);
     if ("error" in parsed) return out.error(...parsed.error);
     body = parsed.value;
+  }
+  if (route.op === "telemetry") {
+    const fact = appTurnData(body);
+    if ("error" in fact) return out.error(400, "invalid_request", fact.error);
+    const sent = emitAppTurn(env, p, fact.data);
+    if (waitUntil) waitUntil(sent);
+    return out.send(202, { accepted: true });
   }
   if (route.op === "ticket") {
     // Owner first (spec 36.1): a ticket names only sessions the caller may use; the relay checks again on attach.

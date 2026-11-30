@@ -42,6 +42,7 @@ export function createClient(o: ClientOptions): Client {
 
   let channel: Channel | null = null;
   let attempt = 0;
+  let clock: { offset: number; rtt: number } | null = null;
   let cancelReconnect = () => {};
 
   function connect(): void {
@@ -51,6 +52,7 @@ export function createClient(o: ClientOptions): Client {
     channel = ch;
     let ready = false;
     let early: ServerFrame[] = [];
+    let helloAt = 0;
     ch.onFrame((f) => {
       if (channel !== ch) return;
       if (f.t === "ready") {
@@ -63,6 +65,10 @@ export function createClient(o: ClientOptions): Client {
         }
         ready = true;
         attempt = 0;
+        if (typeof f.now === "number") {
+          const back = ctx.now();
+          clock = { offset: f.now - (helloAt + back) / 2, rtt: back - helloAt };
+        }
         status.set("online");
         ctx.wake();
         for (const e of early.splice(0)) route(e);
@@ -77,6 +83,7 @@ export function createClient(o: ClientOptions): Client {
       const ms = Math.min(60_000, (1000 + ctx.random() * 4000) * 2 ** attempt++);
       cancelReconnect = ctx.timer(connect, ms);
     });
+    helloAt = ctx.now();
     ch.send({ t: "hello", protocol: 1 });
     feed.connected();
     events.connected();
@@ -188,6 +195,7 @@ export function createClient(o: ClientOptions): Client {
       return ctx.clientId;
     },
     status,
+    clock: () => clock,
     ready,
     feed: (kinds) => whenReady(() => feed.stream(kinds)),
     events: (sessionId, opts) => whenReady(() => events.stream(sessionId, opts)),

@@ -119,6 +119,8 @@ export type ServerFrame =
       subject: string;
       expiresAt: string | null;
       limits: { sessions: number; frameBytes: number };
+      /** Live's clock (epoch ms), so a reader can place the stamps on deltas on its own clock (design 022, 8.2). */
+      now?: number;
     }
   | { t: "subd"; stream: string; head: string | null }
   | {
@@ -130,12 +132,23 @@ export type ServerFrame =
       version: number;
     }
   | { t: "events"; session: string; from: string; to: string; events: unknown[] }
-  | { t: "delta"; session: string; type: string; turnId: string | null; data: unknown; offset: number; whole?: boolean }
+  | {
+      t: "delta";
+      session: string;
+      type: string;
+      turnId: string | null;
+      data: unknown;
+      offset: number;
+      whole?: boolean;
+      /** When the runner made it and when each hop passed it on (epoch ms; design 022, 8.2). */
+      at?: number;
+      hops?: DeltaHops;
+    }
   | { t: "behind"; stream: string; head: string }
   | { t: "reset"; stream: string; cursor: string | null; seq?: number }
   | { t: "detached"; stream: string; reason: "forbidden" | "gone" | "unavailable" }
   | { t: "error"; code: string; message: string }
-  | { t: "pong" };
+  | { t: "pong"; now?: number };
 
 /** A socket's attachment (section 35.4): who it is and what it watches, never a position. */
 export interface LiveAttachment {
@@ -154,7 +167,17 @@ export interface LiveAttachment {
 // ------------------------------------------------------------------ Live (36.4), lane 2's
 
 /** A delta as the host sends it (`C/protocol-api.ts`'s `JournalDelta` plus `offset`), with its session's epoch. */
-export type DeltaPush = { epoch: number; deltas: { type: string; turnId: string; data: unknown; offset: number; whole?: boolean }[] };
+export type DeltaPush = {
+  epoch: number;
+  deltas: { type: string; turnId: string; data: unknown; offset: number; whole?: boolean; at?: number; hops?: DeltaHops }[];
+};
+
+/** Each hop's stamp on a delta (`C/protocol-api.ts`'s `DeltaHops`): host sent `h`, Computer received `c`, Live sent `l`. */
+export interface DeltaHops {
+  h?: number;
+  c?: number;
+  l?: number;
+}
 
 export interface LiveRpc {
   /** Streams: `feed`, `events:<cs_…>`, `deltas:<cs_…>`. The reply is the head Live now holds. */

@@ -239,7 +239,9 @@ export class Hub {
     const k = blockKey(d.type, d.data as Keyed);
     if (!k || this.completed.has(k)) return;
     const b = this.blocks.get(k);
-    this.blocks.set(k, { delta: b ? merge(b.delta, d) : d });
+    // The catch-up is the text so far, not new text: it carries no `at` (work 150, piece 1).
+    const { at: _at, ...kept } = d;
+    this.blocks.set(k, { delta: b ? merge(b.delta, kept) : kept });
     for (const s of this.subs) s.delta(k, d);
   }
 

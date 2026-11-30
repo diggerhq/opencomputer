@@ -26,10 +26,14 @@ export interface Delta {
   offset: number;
   /** This delta holds the block so far; replace the copy held. */
   whole?: boolean;
+  /** When the runner made the oldest text in it (epoch ms, the runner's clock; design 022, 8.2). Absent on a block so far. */
+  at?: number;
+  /** When each hop passed it on (epoch ms, each its own clock): the host sent it, the Computer received it, Live sent it. */
+  hops?: { h?: number; c?: number; l?: number };
 }
 
 export type ServerFrame =
-  | { t: "ready"; connectionId: string; protocol: 1; org: string; subject: string; expiresAt: string; limits: Record<string, number> }
+  | { t: "ready"; connectionId: string; protocol: 1; org: string; subject: string; expiresAt: string; limits: Record<string, number>; now?: number }
   | { t: "subd"; stream: StreamName; head: string | null }
   | ({ t: "feed" } & Pick<FeedFrame, "from" | "to" | "rows" | "gone" | "version">)
   | { t: "events"; session: string; from: string; to: string; events: ApiEvent[] }

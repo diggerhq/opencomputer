@@ -178,6 +178,7 @@ export class LiveDurableObject extends DurableObject<LiveEnv> implements LiveRpc
           data: delta.data,
           offset: delta.offset,
           ...(delta.whole ? { whole: true } : {}),
+          ...(typeof delta.at === "number" ? { at: delta.at, hops: { ...delta.hops, l: Date.now() } } : {}),
         }));
       }
       return { head: "" };
@@ -226,7 +227,7 @@ export class LiveDurableObject extends DurableObject<LiveEnv> implements LiveRpc
     }
     const a = this.attachment(socket);
     if (!a || !frame || typeof frame !== "object") return this.close(socket, CLOSE_PROTOCOL, "Not a frame.");
-    if (frame.t === "ping") return this.send(socket, { t: "pong" });
+    if (frame.t === "ping") return this.send(socket, { t: "pong", now: Date.now() });
     if (frame.t === "hello") {
       if (frame.protocol !== LIVE_PROTOCOL) return this.close(socket, CLOSE_PROTOCOL, `This is protocol ${LIVE_PROTOCOL}.`);
       this.save(socket, { ...a, h: true });
@@ -238,6 +239,7 @@ export class LiveDurableObject extends DurableObject<LiveEnv> implements LiveRpc
         subject: a.p.subject,
         expiresAt: a.p.exp ? new Date(a.p.exp).toISOString() : null,
         limits: { sessions: MAX_WATCHED_SESSIONS, frameBytes: MAX_FRAME_BYTES },
+        now: Date.now(),
       });
     }
     if (!a.h) return this.close(socket, CLOSE_PROTOCOL, "The first frame is hello.");

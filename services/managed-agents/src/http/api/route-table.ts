@@ -78,6 +78,8 @@ export function matchApiRoute(method: string, suffix: string): Route | null {
   if (is("GET", 1) && p[0] === "feed") return { op: "feed" };
   if (is("GET", 1) && p[0] === "occurrences") return { op: "occurrences" };
   if (is("GET", 1) && p[0] === "live") return { op: "live" };
+  // The app's own measurements (design 022, 8.2; app-telemetry.ts).
+  if (is("POST", 1) && p[0] === "telemetry") return { op: "telemetry" };
   if (is("POST", 4) && p[0] === "slack" && p[1] === "threads" && p[3] === "messages") return { op: "slack.post", sub: p[2] };
   // The Work API (spec 37): tracks and threads, and the knowledge repository setting, all Org's.
   if (p[0] === "work") {
@@ -139,7 +141,7 @@ export function scopeOf(op: string): ApiScope | null {
   if (op === "secrets.events" || op === "secrets.session.list") return "sessions:read";
   if (op === "work.repository.put" || op === "mutate" || op === "work.tell" || op === "work.merge" || op === "work.revert") return "work:write";
   if (op === "live" || op === "attachments.url") return "sessions:read";
-  if (op === "feed" || op === "occurrences") return "sessions:read";
+  if (op === "feed" || op === "occurrences" || op === "telemetry") return "sessions:read";
   if (op.startsWith("work.")) return "work:read";
   if (op === "list" || op === "get" || op === "capabilities" || op.endsWith(".list") || op.endsWith(".get")) return "sessions:read";
   return "sessions:write";

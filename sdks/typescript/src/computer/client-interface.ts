@@ -138,6 +138,11 @@ export interface Client {
   clientId: string;
   status: Signal<"connecting" | "online" | "offline">;
   /**
+   * Live's clock against this one, from the last `hello` and its `ready` (design 022, 8.2): `offset` is
+   * Live's time minus this clock's, `rtt` the round trip, ms. Null until a `ready` that says its time.
+   */
+  clock(): { offset: number; rtt: number } | null;
+  /**
    * The cursor and the rows are kept in storage. The first value is the rows held, as a frame with
    * `from: null`; any later frame with `from: null` (a snapshot after `reset`) replaces every row.
    */
