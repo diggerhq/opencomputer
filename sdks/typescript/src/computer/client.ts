@@ -38,7 +38,7 @@ export function createClient(o: ClientOptions): Client {
   attachments.changed.add(() => queue.pump());
   const watches = new Map<string, Watch>();
   const failures = queue.failures;
-  const clock = createClock(ctx);
+  const clock = createClock(ctx, o.visible);
 
   // ---------- the socket ----------
 
@@ -181,7 +181,7 @@ export function createClient(o: ClientOptions): Client {
   function close(): void {
     ctx.closed = true;
     cancelReconnect();
-    clock.closed();
+    clock.stop();
     ctx.wake();
     const ch = channel;
     channel = null;

@@ -239,9 +239,10 @@ export class Hub {
     const k = blockKey(d.type, d.data as Keyed);
     if (!k || this.completed.has(k)) return;
     const b = this.blocks.get(k);
-    // The catch-up is the text so far, not new text: it carries no `at` (work 150, piece 1).
-    const kept = d.at === undefined ? d : (({ at: _at, ...rest }: JournalDelta) => rest)(d);
-    this.blocks.set(k, { delta: b ? merge(b.delta, kept) : kept });
+    // The catch-up is the text so far, not new text: it carries no `at` (work 150, piece 1). A merge keeps the
+    // block's first delta's fields, already stripped, so only a new block (or a delta that replaces it) is copied.
+    const kept = b ? merge(b.delta, d) : d;
+    this.blocks.set(k, { delta: kept.at === undefined ? kept : (({ at: _at, ...rest }: JournalDelta) => rest)(kept) });
     for (const s of this.subs) s.delta(k, d);
   }
 

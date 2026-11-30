@@ -34,6 +34,9 @@ import type { ApiEvent, Delta } from '@opencomputer/sdk/computer'
 // (`afterPaint`), before that frame commits. Nothing of the text, the input
 // or a file leaves: only times and counts.
 
+// A copy of the service's APP_TURN_LAG_EDGES (services/managed-agents/src/telemetry/app-turn.ts), which
+// the pipe holds too: web and the service share no package, so the copies stay and hot-path.test.ts pins
+// this one to the service's (its one import from services/).
 export const LAG_EDGES = [
   25, 50, 100, 150, 200, 300, 500, 750, 1000, 1500, 2000, 3000, 5000, 10000,
 ] as const
@@ -113,6 +116,8 @@ export const lagBucket = (ms: number): string => {
 export function hotPathMeter(d: HotPathDeps) {
   const turns = new Map<string, Turn>()
   let arrived: Arrived[] = []
+  // Turns that ended while some of their deltas had not been applied yet.
+  let ending: string[] = []
   // Counts changes of visibility: a paint that comes after one was waited for across a hidden page.
   let shows = 0
 
@@ -245,14 +250,20 @@ export function hotPathMeter(d: HotPathDeps) {
     },
     // The store took in the deltas that arrived: they show at the next paint.
     applied() {
-      if (!arrived.length) return
-      const batch = arrived
-      arrived = []
-      if (!d.visible()) return hidden(batch)
-      const gen = shows
-      d.afterPaint(() =>
-        gen === shows && d.visible() ? painted(batch, d.now()) : hidden(batch),
-      )
+      const ends = ending
+      ending = []
+      if (arrived.length) {
+        const batch = arrived
+        arrived = []
+        const gen = shows
+        if (!d.visible()) hidden(batch)
+        else
+          d.afterPaint(() =>
+            gen === shows && d.visible() ? painted(batch, d.now()) : hidden(batch),
+          )
+      }
+      // A turn that ended with deltas still buffered ends after their paint.
+      for (const id of ends) afterPaint(() => end(id))
     },
     // Events the store took in: a sent turn accepted, a turn ended.
     events(events: ApiEvent[]) {
@@ -278,8 +289,10 @@ export function hotPathMeter(d: HotPathDeps) {
           e.type === 'turn.cancelled'
         ) {
           const id = e.turnId
-          // After the paint, so deltas applied before it are counted.
-          afterPaint(() => end(id))
+          // After the paint, so deltas applied before it are counted; after the next
+          // one when some of its deltas wait in the store's buffer (up to 50 ms).
+          if (arrived.some((a) => a.d.turnId === id)) ending.push(id)
+          else afterPaint(() => end(id))
         }
       }
     },

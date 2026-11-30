@@ -119,10 +119,11 @@ describe("Live: the socket", () => {
     expect(ready.connectionId).toMatch(/^cn_/);
     client.socket.send('{"t":"ping"}');
     expect(await client.next("pong")).toEqual({ t: "pong" });
-    // A clock ping reaches Live and comes back with its time (design 022, 8.2).
+    // A clock ping reaches Live and comes back with its time and its id (design 022, 8.2).
     const before = Date.now();
-    client.send({ t: "ping", clock: true });
+    client.send({ t: "ping", clock: 42 });
     const pong = await client.next("pong");
+    expect(pong.clock).toBe(42);
     expect(pong.now).toBeGreaterThanOrEqual(before);
     expect(pong.now).toBeLessThanOrEqual(Date.now());
 

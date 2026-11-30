@@ -108,8 +108,8 @@ export type ClientFrame =
   | { t: "unsub"; stream: string }
   | { t: "block"; session: string; blockId: string }
   | { t: "auth"; token: string }
-  /** A bare ping is answered at the edge without waking Live, and its pong has no `now`; one with `clock` reaches Live for its clock (design 022, 8.2). */
-  | { t: "ping"; clock?: true };
+  /** A bare ping is answered at the edge without waking Live, and its pong has no `now`; one with `clock` reaches Live for its clock, and its pong echoes the id (design 022, 8.2). */
+  | { t: "ping"; clock?: number };
 
 export type ServerFrame =
   | {
@@ -148,7 +148,7 @@ export type ServerFrame =
   | { t: "detached"; stream: string; reason: "forbidden" | "gone" | "unavailable" }
   | { t: "error"; code: string; message: string }
   /** `now`: Live's clock (epoch ms), so a reader can place the stamps on deltas on its own (design 022, 8.2). */
-  | { t: "pong"; now?: number };
+  | { t: "pong"; now?: number; clock?: number };
 
 /** A socket's attachment (section 35.4): who it is and what it watches, never a position. */
 export interface LiveAttachment {

@@ -120,6 +120,8 @@ export interface ClientOptions {
   keepEvents?: boolean;
   /** Runs `fn` as the one sender across tabs; a Web Lock in a browser. Default: runs it at once. */
   lock?(name: string, fn: () => Promise<void>): Promise<void>;
+  /** Whether the page is shown: Live's clock is measured only then (design 022, 8.2). Default: always. */
+  visible?: Signal<boolean>;
   /** For tests. */
   now?(): number;
   random?(): number;

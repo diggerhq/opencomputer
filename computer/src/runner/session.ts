@@ -423,7 +423,10 @@ export class Session {
       } else t = s;
       if (t && this.seg?.endsWithText()) this.out.text('\n\n');
     }
-    if (!t) return;
+    if (!t) {
+      if (end) this.heldSince = undefined; // a block that showed nothing (whitespace, SILENT, all filtered) leaves no stamp for the next
+      return;
+    }
     if (t.trim()) this.spoke = true;
     this.timeline.closeRun();
     this.maybeFold();

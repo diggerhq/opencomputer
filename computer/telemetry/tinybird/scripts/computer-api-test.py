@@ -186,6 +186,8 @@ hp = dict(org_id="o150")
 ev("app.turn", 79200, dict(first_sign_ms=200, first_text_ms=400, deltas=3, lag_n=3, lag_le_100=2, lag_le_300=1, stalls=0, stall_max_ms=0, hop_runner_ms=20, hop_paint_ms=16, clock_rtt_ms=40),
    service="gateway", surface="app", turn_id="tn_a1", **hp)
 ev("app.turn", 79201, dict(first_sign_ms=300, deltas=2, lag_n=2, lag_le_150=1, lag_le_1500=1, stalls=1, stall_max_ms=1200, hop_runner_ms=30, hop_host_ms=-5, lag_neg=1, deltas_hidden=4), service="gateway", surface="app", turn_id="tn_a2", **hp)
+# A hidden tab's report of tn_a2, before the shown tab's: it timed nothing, so the shown tab's wins (022 8.2, the most measured).
+ev("app.turn", 79199, dict(deltas=0, lag_n=0, deltas_hidden=2), service="gateway", surface="app", turn_id="tn_a2", **hp)
 # The same turn reported again (a retry, another tab): never counted twice. And a turn painted without a clock: no lag, no stalls.
 ev("app.turn", 79203, dict(first_sign_ms=9000, deltas=3, lag_n=3, lag_le_10000=3, stalls=5, stall_max_ms=9000, hop_host_ms=-9), service="gateway", surface="app", turn_id="tn_a1", **hp)
 ev("app.turn", 79204, dict(deltas=4, lag_n=0, hop_paint_ms=8, hop_host_ms=10), service="gateway", surface="app", turn_id="tn_a3", **hp)

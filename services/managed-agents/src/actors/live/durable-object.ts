@@ -227,7 +227,7 @@ export class LiveDurableObject extends DurableObject<LiveEnv> implements LiveRpc
     }
     const a = this.attachment(socket);
     if (!a || !frame || typeof frame !== "object") return this.close(socket, CLOSE_PROTOCOL, "Not a frame.");
-    if (frame.t === "ping") return this.send(socket, { t: "pong", now: Date.now() });
+    if (frame.t === "ping") return this.send(socket, { t: "pong", now: Date.now(), ...(Number.isSafeInteger(frame.clock) ? { clock: frame.clock } : {}) });
     if (frame.t === "hello") {
       if (frame.protocol !== LIVE_PROTOCOL) return this.close(socket, CLOSE_PROTOCOL, `This is protocol ${LIVE_PROTOCOL}.`);
       this.save(socket, { ...a, h: true });

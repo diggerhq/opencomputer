@@ -12,8 +12,8 @@ export type ClientFrame =
   | { t: "unsub"; stream: StreamName }
   | { t: "block"; session: string; blockId: string }
   | { t: "auth"; token: string }
-  /** `clock`: answered by Live with its time; a bare ping is answered at the edge without it. */
-  | { t: "ping"; clock?: true };
+  /** `clock`: an id, answered by Live with its time and the id; a bare ping is answered at the edge without either. */
+  | { t: "ping"; clock?: number };
 
 /** `computer/src/protocol-api.ts`'s `JournalDelta` plus `offset` (section 38.4). */
 export interface Delta {
@@ -43,5 +43,5 @@ export type ServerFrame =
   | { t: "reset"; stream: StreamName; cursor: string | null; seq?: number }
   | { t: "detached"; stream: StreamName; reason: "forbidden" | "gone" | (string & {}) }
   | { t: "error"; code: string; message: string }
-  /** `now`: Live's clock, epoch ms (clock.ts). */
-  | { t: "pong"; now?: number };
+  /** `now`: Live's clock, epoch ms; `clock`: the id of the ping it answers (clock.ts). */
+  | { t: "pong"; now?: number; clock?: number };

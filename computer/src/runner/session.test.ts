@@ -144,6 +144,20 @@ describe('Session: the message opens at push (work 068)', () => {
     expect(textQueuedSince.get(write.args)).toBeLessThan(released);
   });
 
+  it('a text block that shows nothing leaves no stamp for the next one (design 022, 8.2)', async () => {
+    const t = session();
+    await t.sess.send('hi', 'U1');
+    await settle();
+    const delta = (i: number, text: string) => ev({ type: 'content_block_delta', index: i, delta: { type: 'text_delta', text } });
+    harness.q.feed(messageStart, start(0, { type: 'text', text: '' }), delta(0, '\n\n'), ev({ type: 'content_block_stop', index: 0 }));
+    await settle(200);
+    const second = performance.now();
+    harness.q.feed(start(1, { type: 'text', text: '' }), delta(1, 'hello'), ev({ type: 'content_block_stop', index: 1 }), result());
+    await settle();
+    const write = t.calls.find((c) => chunks([c]).some((x) => x.type === 'markdown_text'))!;
+    expect(textQueuedSince.get(write.args)).toBeGreaterThanOrEqual(second);
+  });
+
   it('thinking first: the card becomes the thinking card at once, and ends as "Thought for"', async () => {
     const t = session();
     await t.sess.send('hi', 'U1');

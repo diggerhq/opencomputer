@@ -60,21 +60,21 @@ describe('the router: one socket for every window', () => {
     expect(r.outgoing('b', { t: 'hello' })).toEqual({ forward: true })
   })
 
-  test('each pong goes only to the window whose ping it answers, in order (a clock sample, design 022 8.2)', () => {
+  test('a clock pong goes only to the window whose ping it answers, by its id (design 022, 8.2)', () => {
     const r = new Router<string>()
     r.outgoing('a', { t: 'hello' })
     r.outgoing('b', { t: 'hello' })
-    expect(r.outgoing('a', { t: 'ping' })).toEqual({ forward: true })
-    r.outgoing('b', { t: 'ping' })
-    r.outgoing('c', { t: 'ping' })
+    expect(r.outgoing('a', { t: 'ping', clock: 11 })).toEqual({ forward: true })
+    r.outgoing('b', { t: 'ping', clock: 22 })
+    r.outgoing('c', { t: 'ping', clock: 33 }) // dropped on a closed socket: never answered, and takes nobody's pong
     r.remove('b')
-    expect(r.incoming({ t: 'pong', now: 1 })).toEqual(['a'])
-    expect(r.incoming({ t: 'pong', now: 2 })).toEqual([]) // b's: b is gone
-    expect(r.incoming({ t: 'pong', now: 3 })).toEqual(['c'])
-    expect(r.incoming({ t: 'pong', now: 4 })).toEqual([]) // none out
-    r.outgoing('a', { t: 'ping' })
+    expect(r.incoming({ t: 'pong', now: 1, clock: 22 })).toEqual([]) // b's: b is gone
+    expect(r.incoming({ t: 'pong', now: 2, clock: 11 })).toEqual(['a'])
+    expect(r.incoming({ t: 'pong', now: 3, clock: 11 })).toEqual([]) // answered already
+    expect(r.incoming({ t: 'pong' })).toEqual(['a']) // a bare ping's pong goes to every window, as any frame with no stream
+    r.outgoing('a', { t: 'ping', clock: 44 })
     r.closed()
-    expect(r.incoming({ t: 'pong', now: 5 })).toEqual([])
+    expect(r.incoming({ t: 'pong', now: 5, clock: 44 })).toEqual([])
   })
 })
 

@@ -222,6 +222,18 @@ describe('hotPathMeter', () => {
     expect(t.reports[0]).toMatchObject({ deltas: 0, deltasHidden: 1, lagN: 0 })
   })
 
+  it('ends a turn after the paint of its deltas still in the store’s buffer when it ended', () => {
+    const t = setup()
+    t.m.delta('cs_1', delta({ text: 'a', at: 1000, hops: { h: 1000 }, whole: true }))
+    t.m.events([event('turn.completed')]) // the delta waits up to 50 ms to be applied
+    t.paint(10)
+    expect(t.reports).toHaveLength(0)
+    t.m.applied()
+    t.paint(60)
+    expect(t.reports).toHaveLength(1)
+    expect(t.reports[0]).toMatchObject({ deltas: 1, lagN: 1 })
+  })
+
   it('keeps each hop to the turn’s latest deltas', () => {
     const t = setup({ offset: 0, rtt: 10 })
     for (let i = 0; i < HOP_SAMPLES + 100; i++) {
