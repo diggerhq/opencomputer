@@ -24,6 +24,12 @@ describe('the events of surface-aware sessions (design 022 7.1)', () => {
     expect(() => strict('message.received', before)).toThrow(/surfaceId/);
   });
 
+  it('one recorded before surfaceId still decodes as an event, as an informational one', () => {
+    const { surfaceId: _, ...before } = received;
+    const envelope = { id: 'ev_0123456789abcdef', seq: 2, createdAt: '2026-11-30T12:00:00.000Z', sessionId: 'cs_0123456789abcdef', turnId: null, actor: null };
+    expect(Schema.decodeUnknownSync(Event)({ ...envelope, type: 'message.received', data: before })).toMatchObject({ type: 'message.received', data: before });
+  });
+
   it("an attachment says where a person's file came from, and its size may be unknown", () => {
     expect(strict('message.received', { ...received, attachments: [file, slackFile] })).toMatchObject({ attachments: [file, slackFile] });
     expect(() => strict('message.received', { ...received, attachments: [{ ...file, external: undefined }] })).toThrow(/external/);

@@ -148,7 +148,6 @@ export const Ask = Schema.Struct({
   secret: Schema.NullOr(SecretRequest),
 }).annotate({ identifier: 'Ask' });
 
-/** A subagent the session's agent launched (Claude Code's Task tool, Codex's agents). Background ones outlive their turn. */
 /**
  * A card the agent posted (design 022 5.2): a json-render spec from the catalog, drawn natively where the catalog is
  * known; `fallback` is the card as text, for every other reader.
@@ -162,6 +161,7 @@ export const Card = Schema.Struct({
   subagentId: Schema.NullOr(SubagentId),
 }).annotate({ identifier: 'Card' });
 
+/** A subagent the session's agent launched (Claude Code's Task tool, Codex's agents). Background ones outlive their turn. */
 export const Subagent = Schema.Struct({
   id: SubagentId,
   sessionId: SessionId,

@@ -94,7 +94,7 @@ Envelope:
 | `session.status_changed` | `from \| null`, `to` |
 | `session.updated` | `changes`: a map of field name to `{from, to}` |
 | `session.compacted` | `beforeTokens`, `afterTokens`, `auto` |
-| `message.received` | `input`, `ifBusy`, `delivery`, `interruptedTurnIds[]`, `declinedAskIds[]` |
+| `message.received` | `input`, `ifBusy`, `delivery`, `interruptedTurnIds[]`, `declinedAskIds[]`, `attachments[]` (each `id`, `name`, `mimetype`, `bytes \| null`, `external \| null`), `surfaceId \| null` |
 | `turn.queued` | `position`, `trigger`, `subagentId` |
 | `turn.steered` | `messageSeq` |
 | `turn.started` | `model`, `effort`, `mode`, `trigger`, `subagentId` |
@@ -109,6 +109,8 @@ Envelope:
 | `tool.failed` | `subagentId`, `toolName`, `callId`, `parentCallId`, `title`, `message`, `settledBy` |
 | `subagent.started` | `subagent` |
 | `subagent.ended` | `subagent` |
+| `attachment.shared` | `subagentId`, `attachment` (as on `message.received`), `caption`, `title`, `alt`, `callId` |
+| `card.posted` | `card` (`id`, `catalog`, `spec`, `fallback`, `callId`, `subagentId`) |
 | `ask.opened` | `ask` |
 | `ask.closed` | `ask` |
 | `usage.recorded` | `model`, `inputTokens`, `outputTokens`, `reasoningTokens`, `cachedTokens`, `cacheWriteTokens`, `costUsd`, `firstTokenMs`, `durationMs`, `usedTokens`, `windowTokens` |
