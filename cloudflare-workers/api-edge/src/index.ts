@@ -115,6 +115,8 @@ import {
   isSelfhost,
   notInvitedPage,
   SelfhostNotInvited,
+  SWITCH_ACCOUNT_PATH,
+  switchAccount,
   selfhostBillingPath,
   signInNotConfigured,
   withSelfhostSignIn,
@@ -609,6 +611,9 @@ async function authLogin(req: Request, env: Env): Promise<Response> {
   authURL.searchParams.set("provider", "authkit");
   authURL.searchParams.set("redirect_uri", redirectURI);
   authURL.searchParams.set("response_type", "code");
+  // prompt=login forces re-authentication at the identity provider (WorkOS: Get authorization URL),
+  // so the self-hosted switch-account flow lands on an account choice. Only that value passes.
+  if (reqURL.searchParams.get("prompt") === "login") authURL.searchParams.set("prompt", "login");
   // Deferred deep link: carry the originally-requested path through WorkOS via
   // the OAuth `state` param so the callback can land the user back on it (incl.
   // a /do?action=… deferred action). Only same-origin paths survive validation.
@@ -932,7 +937,7 @@ async function authCallback(req: Request, env: Env, ctx?: ExecutionContext): Pro
   try {
     return await completeAuthCallback(req, env, reqURL, tokenBody, ctx);
   } catch (err) {
-    if (err instanceof SelfhostNotInvited) return notInvitedPage();
+    if (err instanceof SelfhostNotInvited) return notInvitedPage(workosSessionIdFromAccessToken(tokenBody.access_token));
     console.error("auth callback: post-exchange failure", err);
     const state = parseAuthState(reqURL.searchParams.get("state"));
     if (state.retried) {
@@ -2382,6 +2387,7 @@ export default {
     if (path === "/auth/login")    { if (req.method === "GET")  return withFirstTouchCookie(req, await authLogin(req, env)); }
     if (path === "/auth/callback") { if (req.method === "GET")  return authCallback(req, env, ctx); }
     if (path === "/auth/logout")   { if (req.method === "POST") return authLogout(req, env, ctx); }
+    if (path === SWITCH_ACCOUNT_PATH && isSelfhost(env)) { if (req.method === "POST") return switchAccount(req, env); }
     if (path === "/auth/refresh")  { if (req.method === "POST") return authRefresh(req, env); }
 
     // Stripe webhook (test mode in app2, live in app).

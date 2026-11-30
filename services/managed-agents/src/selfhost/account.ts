@@ -26,6 +26,7 @@ interface Stored {
   slack?: { clientId: string; clientSecret?: Sealed; signingSecret?: Sealed };
   oidc?: { issuer: string; clientId: string; clientSecret?: Sealed };
   workos?: { clientId: string; apiKey?: Sealed; ownerEmail?: string };
+  /** `webhookSecret`: only from an earlier /setup; there is no GitHub webhook endpoint here. */
   github?: { appId: string; slug: string; privateKey?: Sealed; webhookSecret?: Sealed };
 }
 
@@ -36,6 +37,22 @@ interface AccountEnv {
 const KEY = "setup";
 
 export class SelfhostAccountDurableObject extends DurableObject<AccountEnv> {
+  /**
+   * No GitHub App to install: /setup keeps an app's ID, slug and key, but no OAuth client and no
+   * install flow, so the dashboard shows GitHub as not set up and /v1/github/connect answers 503
+   * github_app_not_configured. Never returns the stored key.
+   */
+  async getGitHubApp(): Promise<null> {
+    return null;
+  }
+  /** The dashboard's Connections page (GET /v1/connections): no tool connections here. */
+  async listConnections(_ownerUserId?: string): Promise<[]> {
+    return [];
+  }
+  /** The Connections page's agents (GET /v1/agents): agents are a hosted product. */
+  async listAgents(): Promise<[]> {
+    return [];
+  }
   async listGitHubInstallations(): Promise<[]> {
     return [];
   }
@@ -76,7 +93,7 @@ export class SelfhostAccountDurableObject extends DurableObject<AccountEnv> {
       slack: s.slack ? { clientId: s.slack.clientId, clientSecret: !!s.slack.clientSecret, signingSecret: !!s.slack.signingSecret } : null,
       oidc: s.oidc ? { issuer: s.oidc.issuer, clientId: s.oidc.clientId, clientSecret: !!s.oidc.clientSecret } : null,
       workos: s.workos ? { clientId: s.workos.clientId, apiKey: !!s.workos.apiKey, ownerEmail: s.workos.ownerEmail ?? null } : null,
-      github: s.github ? { appId: s.github.appId, slug: s.github.slug, privateKey: !!s.github.privateKey, webhookSecret: !!s.github.webhookSecret } : null,
+      github: s.github ? { appId: s.github.appId, slug: s.github.slug, privateKey: !!s.github.privateKey } : null,
     };
   }
 
@@ -115,7 +132,8 @@ export class SelfhostAccountDurableObject extends DurableObject<AccountEnv> {
           appId: w.appId,
           slug: w.slug,
           privateKey: await keep(s.github?.privateKey, w.privateKey, "github.privateKey"),
-          webhookSecret: await keep(s.github?.webhookSecret, w.webhookSecret, "github.webhookSecret"),
+          // Stored by an earlier /setup, which asked for it; kept, never asked for again.
+          webhookSecret: s.github?.webhookSecret,
         };
         break;
     }

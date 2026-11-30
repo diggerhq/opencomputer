@@ -72,8 +72,7 @@ function fakeDeps(over: Partial<SetupDeps> = {}) {
             break;
           case "github":
             if (w.privateKey) kept.ghKey = w.privateKey;
-            if (w.webhookSecret) kept.ghHook = w.webhookSecret;
-            status.github = { appId: w.appId, slug: w.slug, privateKey: !!kept.ghKey, webhookSecret: !!kept.ghHook };
+            status.github = { appId: w.appId, slug: w.slug, privateKey: !!kept.ghKey };
             break;
         }
       },
@@ -175,14 +174,14 @@ describe("selfhost /setup", () => {
 
   it("never writes stored secrets or the host token into a page", async () => {
     const { deps } = fakeDeps();
-    const secrets = { slack: "slack-client-secret-XYZ", signing: "slack-signing-secret-XYZ", oidc: "oidc-secret-XYZ", workos: "sk_workos_XYZ", hook: "gh-hook-XYZ" };
+    const secrets = { slack: "slack-client-secret-XYZ", signing: "slack-signing-secret-XYZ", oidc: "oidc-secret-XYZ", workos: "sk_workos_XYZ" };
     const pem = "-----BEGIN RSA PRIVATE KEY-----\nPEMSECRETXYZ\n-----END RSA PRIVATE KEY-----";
     const responses = [
       await handleSetup(post("/setup/claude", { token: API_KEY }), deps),
       await handleSetup(post("/setup/slack", { client_id: "123.456", client_secret: secrets.slack, signing_secret: secrets.signing }), deps),
       await handleSetup(post("/setup/sso/oidc", { issuer: "https://idp.example.test", client_id: "abc", client_secret: secrets.oidc }), deps),
       await handleSetup(post("/setup/sso/workos", { client_id: "client_01", api_key: secrets.workos, owner_email: "owner@example.com" }), deps),
-      await handleSetup(post("/setup/github", { app_id: "42", slug: "my-app", private_key: pem, webhook_secret: secrets.hook }), deps),
+      await handleSetup(post("/setup/github", { app_id: "42", slug: "my-app", private_key: pem }), deps),
       await handleSetup(get("/setup", bearer), deps),
     ];
     for (const response of responses) {
@@ -196,6 +195,17 @@ describe("selfhost /setup", () => {
     expect(page).toContain("sph_••••");
     const reveal = await handleSetup(post("/setup/hosts/reveal", {}), deps);
     expect(await reveal.text()).toContain(HOST_TOKEN);
+  });
+
+  it("asks the GitHub App step for no webhook secret, and ignores one posted", async () => {
+    const { deps, calls } = fakeDeps();
+    const page = await (await handleSetup(get("/setup", bearer), deps)).text();
+    const github = page.slice(page.indexOf('action="/setup/github"'));
+    expect(github.slice(0, github.indexOf("</form>"))).not.toMatch(/webhook/i);
+    const pem = "-----BEGIN RSA PRIVATE KEY-----\nKEY\n-----END RSA PRIVATE KEY-----";
+    const saved = await handleSetup(post("/setup/github", { app_id: "42", slug: "my-app", private_key: pem, webhook_secret: "old-form" }), deps);
+    expect(saved.status).toBe(200);
+    expect(calls.writes.at(-1)).toEqual({ step: "github", appId: "42", slug: "my-app", privateKey: pem });
   });
 
   it("stores sign-in's WorkOS app with the owner's email and shows the redirect URI", async () => {
