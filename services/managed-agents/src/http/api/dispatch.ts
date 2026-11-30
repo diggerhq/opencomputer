@@ -18,12 +18,12 @@ import { attachmentsOf } from "../../attachments/store.js";
 import type { ComputerEdgeEnv } from "../../actors/computer/config.js";
 import { isSessionId } from "../../ids/session-ids.js";
 import { TICKET_MAX_SESSIONS } from "../../wire/ticket.js";
+import { clientFromHeader } from "../../wire/auth.js";
 import type { ApiOp, ApiReply, ApiRequest } from "../../actors/computer/contract.js";
 import type { SecretsApiOp } from "../../actors/computer/held-for-org/secrets/secrets-store.js";
 import { Reply } from "./reply.js";
 import { bodyOf } from "./request-body.js";
 import { clientFamily, requestFact, timedDo, timedStub } from "./request-facts.js";
-import { clientFromHeader } from "../../actors/computer/held-for-org/keys/tickets.js";
 import { ACTOR_OPS, matchApiRoute, scopeOf } from "./route-table.js";
 import { actorRoute } from "./session-routes.js";
 
