@@ -1,4 +1,10 @@
-import { Component, type ReactNode } from 'react'
+import {
+  Component,
+  createContext,
+  type ContextType,
+  type ReactNode,
+  useState,
+} from 'react'
 import type { Card } from '@opencomputer/sdk/computer'
 import {
   JSONUIProvider,
@@ -38,7 +44,7 @@ const Stack = ({
   className?: string
 }) => <div className={cn('flex flex-col gap-3', className)}>{children}</div>
 
-const registry: ComponentRegistry & Record<CardComponent, unknown> = {
+const components: ComponentRegistry & Record<CardComponent, unknown> = {
   Card: ({
     element,
     children,
@@ -183,38 +189,56 @@ function Fallback({ text }: { text: string }) {
   return <div className="text-sm whitespace-pre-wrap">{text}</div>
 }
 
-// A card that throws while drawing shows its fallback, not a blank pane.
-class Guard extends Component<
-  { fallback: string; children: ReactNode },
+/** Tells the card one of its elements failed to draw. */
+const Failed = createContext<() => void>(() => {})
+
+// json-render 0.22 puts each element in an error boundary of its own that draws
+// nothing, so a throw would leave a hole in the card, or an empty box. This one
+// is nearer to the element: it tells the card, which shows its fallback.
+class ElementGuard extends Component<
+  { children: ReactNode },
   { failed: boolean }
 > {
+  static contextType = Failed
+  declare context: ContextType<typeof Failed>
   state = { failed: false }
   static getDerivedStateFromError() {
     return { failed: true }
   }
+  componentDidCatch() {
+    this.context()
+  }
   render() {
-    return this.state.failed ? (
-      <Fallback text={this.props.fallback} />
-    ) : (
-      this.props.children
-    )
+    return this.state.failed ? null : this.props.children
   }
 }
 
+const registry: ComponentRegistry = Object.fromEntries(
+  Object.entries(components as ComponentRegistry).map(([type, C]) => [
+    type,
+    (p: P<unknown>) => (
+      <ElementGuard>
+        <C {...p} />
+      </ElementGuard>
+    ),
+  ]),
+)
+
 export function CardBlock({ card, run }: { card: Card; run: string | null }) {
   const spec = drawable(card)
+  const [failed, setFailed] = useState(false)
   return (
     <div className="max-w-140">
       {run && (
         <div className="text-muted-foreground text-meta mb-1">From {run}</div>
       )}
       <div className="bg-card rounded-lg border px-4 py-3" data-card={card.id}>
-        {spec ? (
-          <Guard fallback={card.fallback}>
+        {spec && !failed ? (
+          <Failed.Provider value={() => setFailed(true)}>
             <JSONUIProvider registry={registry} initialState={spec.state ?? {}}>
               <Renderer spec={spec} registry={registry} />
             </JSONUIProvider>
-          </Guard>
+          </Failed.Provider>
         ) : (
           <Fallback text={card.fallback} />
         )}

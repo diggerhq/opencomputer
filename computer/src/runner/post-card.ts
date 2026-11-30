@@ -11,7 +11,8 @@
 // accepts can be drawn everywhere. Cards are static: there is no Button (clicks
 // are not routed back yet), only LinkButton. A card holding a secret's value is
 // neither recorded nor posted. What Slack is sent comes from the card as the
-// log stored it (`cardCalls`, design 022 8.1). A retried call posts nothing new.
+// log stored it (`cardCalls`, design 022 8.1). A retried call posts nothing new,
+// and claims Slack showed the card only when this runner saw it do so.
 
 import { cardToBlockKit, cardToFallbackText, type SlackCardElement } from '@chat-adapter/slack/blocks';
 import { type CardLimits, CardSpecError, schema, standardComponentDefinitions, toCard } from '@json-render/chat';
@@ -29,9 +30,9 @@ const MAX_CARDS = 50;
 const { Button: _, ...components } = standardComponentDefinitions;
 
 /** Slack's per-message caps (Chat SDK's Slack adapter degrades past them; we refuse instead). */
-const LIMITS: CardLimits = { tables: 1, charts: 2, fields: 10, tableRows: 100, tableColumns: 20, chartTitle: 50, chartLabel: 20, chartSeries: 12, chartPoints: 20 };
+export const LIMITS: CardLimits = { tables: 1, charts: 2, fields: 10, tableRows: 100, tableColumns: 20, chartTitle: 50, chartLabel: 20, chartSeries: 12, chartPoints: 20 };
 
-/** The catalog a card's spec is written against: changed when `components` or `LIMITS` change. */
+/** The catalog a card's spec is written against: changed when `components` or `LIMITS` change (post-card.test.ts pins both to it, and the web app's copy, web/src/surface/ui/card-spec.ts). */
 export const CARD_CATALOG = '2026-11-30';
 /** A spec rides the log, so it is small. */
 export const SPEC_MAX = 16 * 1024;
@@ -102,11 +103,14 @@ const slackError = (e: unknown) => {
  */
 export function cardSender(o: CardSinks) {
   let sent = 0;
+  /** What each call's card reached, as this runner saw it. */
+  const reached = new Map<string, string>();
   return async (spec: Spec, callId: string | null = null): Promise<{ ok: boolean; text: string }> => {
     const fail = (text: string) => ({ ok: false, text });
     const log = o.log?.();
     const done = callId ? log?.find(callId) : undefined;
-    if (done) return { ok: true, text: `This call already posted the card (${done.id}); nothing new was posted.` };
+    // A card found only in the log was recorded by a runner that may have stopped before Slack: the app is all that is known.
+    if (done) return { ok: true, text: `This call already posted the card (${done.id}); nothing new was posted. ${reached.get(callId!) ?? 'App: shown.'}` };
     if (!o.slack && !log) return fail('this session has no surface that shows cards; nothing was posted');
     if (sent >= MAX_CARDS) return fail(`this session already posted ${MAX_CARDS} cards; ask the person before posting more`);
     const size = Buffer.byteLength(JSON.stringify(spec));
@@ -123,21 +127,35 @@ export function cardSender(o: CardSinks) {
     const card = log?.record({ id: mintId('cd'), catalog: CARD_CATALOG, spec, fallback: msg.text.trim(), callId });
     sent++;
     const said: string[] = [];
-    if (o.slack) {
-      try {
-        // Slack is sent what the log holds, so a reader of the log and the thread see one card.
-        const m = card ? cardMessage(card) : msg;
-        await o.slack(m.text, m.blocks);
-        said.push('Slack: shown.');
-      } catch (e) {
-        if (!card) return sent--, fail(`Slack refused the card: ${slackError(e)}`);
-        said.push(`Slack: refused (${slackError(e)}).`);
-      }
-    }
+    if (o.slack) said.push(await toThread(o.slack, card, msg));
     if (log) said.push(card ? 'App: shown.' : 'App: not recorded.');
-    if (!card && !said.includes('Slack: shown.')) return sent--, fail(`the card could not be recorded; nothing was posted`);
+    if (!card && !said.includes('Slack: shown.')) {
+      sent--;
+      return fail(log ? `the card could not be recorded; nothing was posted.${o.slack ? ` ${said[0]}` : ''}` : `nothing was posted. ${said[0]}`);
+    }
+    if (card && callId) reached.set(callId, said.join(' '));
     return { ok: true, text: `Posted the card. ${said.join(' ')}` };
   };
+}
+
+/** Posts a card to the thread: what the log stored when it stored one (so the log and the thread hold one card), else `msg`. */
+async function toThread(slack: NonNullable<CardSinks['slack']>, card: Card | undefined, msg: { blocks: KnownBlock[]; text: string }): Promise<string> {
+  let m = msg;
+  if (card) {
+    try {
+      m = cardMessage(card);
+    } catch (e) {
+      // The journal's redaction can leave a spec Slack's conversion refuses; that is not Slack refusing it.
+      const why = e instanceof CardSpecError ? e.issues.join('; ') : ((e as Error)?.message ?? String(e));
+      return `Slack: not posted (the card as recorded could not be built: ${why}).`;
+    }
+  }
+  try {
+    await slack(m.text, m.blocks);
+    return 'Slack: shown.';
+  } catch (e) {
+    return `Slack: refused (${slackError(e)}).`;
+  }
 }
 
 export type CardSender = ReturnType<typeof cardSender>;

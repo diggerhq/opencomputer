@@ -88,7 +88,7 @@ describe('post_card over the API', () => {
       log.append('turn.started', { model: null, effort: null, mode: 'default', trigger: 'message', subagentId: null }, { turnId: 'tn_000000000001' });
       log.append('card.posted', { card }, { turnId: 'tn_000000000001' });
     });
-    expect(await w.t.sess.postCard(CARD, 'tu_7')).toEqual({ ok: true, text: 'This call already posted the card (cd_0123456789abcdef); nothing new was posted.' });
+    expect(await w.t.sess.postCard(CARD, 'tu_7')).toEqual({ ok: true, text: 'This call already posted the card (cd_0123456789abcdef); nothing new was posted. App: shown.' });
     expect(w.cards()).toHaveLength(1);
   });
 

@@ -1,6 +1,8 @@
+import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { describe, expect, it, vi } from 'vitest';
 import type { Card } from '../api/schema-objects.js';
-import { CARD_CATALOG, type CardDraft, type CardLog, cardCalls, cardSender, componentList, postCardTool, SPEC_MAX, toSlack } from './post-card.js';
+import { CARD_CATALOG, type CardDraft, LIMITS, type CardLog, cardCalls, cardSender, componentList, postCardTool, SPEC_MAX, toSlack } from './post-card.js';
 
 const spec = {
   root: 'c',
@@ -87,11 +89,47 @@ describe('cardSender', () => {
     const send = cardSender({ slack, log: () => log });
     await send(spec, 'tu_1');
     const r = await send(spec, 'tu_1');
-    expect(r).toEqual({ ok: true, text: `This call already posted the card (${cards[0].id}); nothing new was posted.` });
+    expect(r).toEqual({ ok: true, text: `This call already posted the card (${cards[0].id}); nothing new was posted. Slack: shown. App: shown.` });
     expect(cards).toHaveLength(1);
     expect(slack).toHaveBeenCalledOnce();
     await send(spec, 'tu_2');
     expect(cards).toHaveLength(2);
+  });
+
+  it('after a restart, a retried call claims only the app: whether Slack got the card is not known', async () => {
+    const { log, cards } = memLog();
+    await cardSender({ log: () => log })(spec, 'tu_1');
+    const slack = vi.fn(async () => {});
+    const r = await cardSender({ slack, log: () => log })(spec, 'tu_1');
+    expect(r).toEqual({ ok: true, text: `This call already posted the card (${cards[0].id}); nothing new was posted. App: shown.` });
+    expect(slack).not.toHaveBeenCalled();
+  });
+
+  it('when the record fails and Slack shows the card, answers "App: not recorded"', async () => {
+    const { log } = memLog();
+    vi.mocked(log.record).mockReturnValueOnce(undefined);
+    const slack = vi.fn(async () => {});
+    expect(await cardSender({ slack, log: () => log })(spec)).toEqual({ ok: true, text: 'Posted the card. Slack: shown. App: not recorded.' });
+    expect(slack).toHaveBeenCalledOnce();
+  });
+
+  it('when the record fails and Slack refuses the card, fails', async () => {
+    const { log } = memLog();
+    vi.mocked(log.record).mockReturnValueOnce(undefined);
+    const refuse = async () => Promise.reject({ data: { error: 'invalid_blocks' } });
+    expect(await cardSender({ slack: refuse, log: () => log })(spec)).toEqual({
+      ok: false,
+      text: 'the card could not be recorded; nothing was posted. Slack: refused (invalid_blocks).',
+    });
+  });
+
+  it('a recorded card Slack cannot be built from is not called a Slack refusal', async () => {
+    // The redaction leaves a Table cell that is not a string: the card is in the log, Slack is not called.
+    const { log } = memLog((s) => JSON.parse(JSON.stringify(s).replace('"120ms"', '{"x":1}')));
+    const slack = vi.fn(async () => {});
+    const r = await cardSender({ slack, log: () => log })(spec);
+    expect(r).toMatchObject({ ok: true, text: expect.stringMatching(/^Posted the card\. Slack: not posted \(the card as recorded could not be built: .+\)\. App: shown\.$/) });
+    expect(slack).not.toHaveBeenCalled();
   });
 
   it('refuses a spec over 16 kB, recording nothing', async () => {
@@ -123,7 +161,7 @@ describe('cardSender', () => {
 
   it('reports why Slack refused, per surface', async () => {
     const refuse = async () => Promise.reject({ data: { error: 'invalid_blocks' } });
-    expect(await cardSender({ slack: refuse })(spec)).toMatchObject({ ok: false, text: expect.stringContaining('invalid_blocks') });
+    expect(await cardSender({ slack: refuse })(spec)).toEqual({ ok: false, text: 'nothing was posted. Slack: refused (invalid_blocks).' });
     const { log } = memLog();
     expect(await cardSender({ slack: refuse, log: () => log })(spec)).toEqual({ ok: true, text: 'Posted the card. Slack: refused (invalid_blocks). App: shown.' });
   });
@@ -153,5 +191,21 @@ describe('componentList', () => {
     expect(list).toContain('- Card:');
     expect(list).toContain('- LinkButton:');
     expect(list).not.toMatch(/^- Button:/m);
+  });
+});
+
+describe('CARD_CATALOG', () => {
+  // A change to the components or the limits fails here until the catalog is renamed, and the app given the new name.
+  it('names this exact catalog', () => {
+    const hash = createHash('sha256').update(componentList()).update(JSON.stringify(LIMITS)).digest('hex').slice(0, 16);
+    expect({ [CARD_CATALOG]: hash }).toEqual({ '2026-11-30': '66ddacdb7f65bd5b' });
+  });
+
+  it("is the catalog the web app draws, with the same components", () => {
+    const web = readFileSync(new URL('../../../web/src/surface/ui/card-spec.ts', import.meta.url), 'utf8');
+    expect(web).toContain(`'${CARD_CATALOG}'`);
+    const listed = [...componentList().matchAll(/^- (\w+):/gm)].map((m) => m[1]).sort();
+    const drawn = [...web.match(/COMPONENTS = \[([^\]]*)\]/)![1].matchAll(/'(\w+)'/g)].map((m) => m[1]).sort();
+    expect(drawn).toEqual(listed);
   });
 });

@@ -161,4 +161,25 @@ describe('CardBlock', () => {
     draw(card({ spec }))
     expect(el.textContent).toBe('Deploys (as text)')
   })
+
+  it.each([
+    [
+      'a Table row that is not an array',
+      { type: 'Table', props: { headers: ['a'], rows: ['x'] } },
+    ],
+    [
+      'a pie Chart without segments',
+      { type: 'Chart', props: { title: 'Mix', chart: { type: 'pie' } } },
+    ],
+  ])('shows the fallback for %s', (_, bad) => {
+    const spec = {
+      root: 'c',
+      elements: {
+        c: { type: 'Card', props: { title: 'Deploys' }, children: ['b'] },
+        b: { ...bad, children: [] },
+      },
+    }
+    draw(card({ spec }))
+    expect(el.textContent).toBe('Deploys (as text)')
+  })
 })

@@ -164,7 +164,8 @@ export class Tap implements SessionTap {
       },
       callOf: (id) => this.calls.get(id),
       turnId: () => this.cur?.id ?? null,
-      tail: (n) => this.log.journal.readTailTurns(n),
+      tailAfter: (n) => this.log.journal.tailTurnsAfter(n),
+      read: (after, limit) => this.log.journal.read(after, limit),
     });
     this.subagents = new Subagents({
       sessionId: log.sessionId,

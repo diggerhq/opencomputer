@@ -5,7 +5,8 @@ import type { Spec } from '@json-render/core'
 // components. A card of another catalog, or naming another component, is shown
 // as its fallback text.
 
-// The runner's CARD_CATALOG (computer/src/runner/post-card.ts).
+// The runner's CARD_CATALOG (computer/src/runner/post-card.ts); its test checks
+// this list and COMPONENTS against the runner's catalog.
 const CATALOGS = new Set(['2026-11-30'])
 
 // The catalog's components, Button excepted (the runner refuses it).

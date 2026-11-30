@@ -373,6 +373,18 @@ describe('cards', () => {
     expect(items.find((i) => i.kind === 'card')).toMatchObject({ run: 'check deploys' })
   })
 
+  it('a card posted outside a turn (no turnId) is drawn after the turn before it', () => {
+    const items = buildTranscript([
+      ev('message.received', 't1', { input: 'How are deploys?' }),
+      ev('turn.started', 't1'),
+      ev('message.completed', 't1', { text: 'Checking.' }),
+      ev('turn.completed', 't1'),
+      { ...ev('card.posted', 't1', { card: card('cd_3') }), turnId: null },
+    ])
+    expect(items.map((i) => i.kind)).toEqual(['user', 'agent', 'card'])
+    expect(items[2]).toMatchObject({ key: 'cd-cd_3', run: null })
+  })
+
   it('a card.posted without a card is skipped', () => {
     expect(buildTranscript([ev('turn.started', 't1'), ev('card.posted', 't1', {})]).filter((i) => i.kind === 'card')).toEqual([])
   })
