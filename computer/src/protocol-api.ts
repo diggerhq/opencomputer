@@ -136,8 +136,8 @@ export type GatewayToHostV4 =
       credentials?: HostCredentials; secrets?: SessionSecret[]; model?: ModelRoute;
       /** Work 126: the attachments of a `turns.send` (the inbox body's metadata, Org's); absent or empty: none. Copied onto `message.received`. */
       attachments?: ApiAttachment[];
-      /** Design 022 3.1: the surface the message was typed on, as the SessionLog stamped it; copied onto `message.received`. Absent: none. */
-      surfaceId?: string;
+      /** Design 022 3.1: the surface the message was typed on, as the SessionLog stamped it; copied onto `message.received`. Absent, null or empty: none. */
+      surfaceId?: string | null;
       /** Design 022 3.1: the session's connected surfaces, as Org last pushed them. Absent: not sent (an older Computer). */
       surfaces?: ApiSurface[] }
   /** Someone watches the session until `until` (ms since the epoch): its deltas go up as `delta` frames until then. A lease, re-sent on renewal. */
@@ -267,8 +267,8 @@ export type ApiClientFrame =
       idempotencyKey?: string; requestId?: string;
       /** Work 126: the `api` frame's `attachments`, for a `turns.send`. */
       attachments?: ApiAttachment[];
-      /** Design 022 3.1: the `api` frame's `surfaceId` and `surfaces`. */
-      surfaceId?: string; surfaces?: ApiSurface[] }
+      /** Design 022 3.1: the `api` frame's `surfaceId` (absent, null or empty: none) and `surfaces`. */
+      surfaceId?: string | null; surfaces?: ApiSurface[] }
   /**
    * Replay then live: events with seq > `after` (or the last `tailTurns` turns), then every new one. `result` is
    * api/writer.ts `Attached`; events follow it. `deltas: false` drops deltas.

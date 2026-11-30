@@ -233,7 +233,7 @@ export class SessionApi implements Writer {
       // A turn without an author was started by the harness (a subagent ended), not by a message to resend.
       if (t.status !== 'queued' || this.taken.has(t.id) || !t.author) continue;
       this.taken.add(t.id);
-      this.queue.push({ turnId: t.id, text: t.input ?? '', actor: t.author, attachments: this.attachmentsOf(t.id) });
+      this.queue.push({ turnId: t.id, text: t.input ?? '', actor: t.author, ...this.receivedOf(t.id) });
     }
     this.idle();
   }
@@ -255,14 +255,19 @@ export class SessionApi implements Writer {
     return this.o.attachments(atts);
   }
 
-  /** The attachments a queued turn's `message.received` recorded: its first event, by the journal's turn index (a resume, after the runner that queued it). */
-  private attachmentsOf(turnId: string): ApiAttachment[] {
+  /**
+   * The files and the surface a queued turn's `message.received` recorded: its first event, by the journal's turn
+   * index (a resume, after the runner that queued it). So the turn is started as it was sent (piece 11 reads its surface).
+   */
+  private receivedOf(turnId: string): { attachments: ApiAttachment[]; surfaceId?: string } {
     const first = this.log.journal.turns().find((t) => t.turnId === turnId)?.seq;
     const e = first === undefined ? undefined : this.log.journal.read(first - 1, 1)[0];
-    const atts = e?.type === 'message.received' && e.turnId === turnId ? (e.data as Partial<EventDataOf<'message.received'>>).attachments : undefined;
+    const data = e?.type === 'message.received' && e.turnId === turnId ? (e.data as Partial<EventDataOf<'message.received'>>) : undefined;
+    const atts = data?.attachments;
     // Only the session's own uploads are fetched. A person's Slack file (`external`, its size perhaps unknown) is not
     // one; none is recorded until work 150 piece 8, which decides how a queued turn gets it.
-    return Array.isArray(atts) ? atts.flatMap(({ external, bytes, ...a }) => (external || bytes === null ? [] : [{ ...a, bytes }])) : [];
+    const attachments = Array.isArray(atts) ? atts.flatMap(({ external, bytes, ...a }) => (external || bytes === null ? [] : [{ ...a, bytes }])) : [];
+    return { attachments, ...(data?.surfaceId ? { surfaceId: data.surfaceId } : {}) };
   }
 
   /** A message into the session, as `turns.send` has it; `turnId`: the turn it starts, when the caller named one (the cloud's inbox). */

@@ -79,11 +79,12 @@ describe('apiBridge', () => {
     const surfaces = [{ id: 'sf_aaaaaaaaaaaaaaaa', kind: 'app', link: { slack: null, client: null }, since: '2026-11-30T00:00:00Z' }];
     await b.api({ ...frame('a1', 'turns.send', { input: 'hi' }), attachments, surfaceId: 'sf_aaaaaaaaaaaaaaaa', surfaces });
     await b.api(frame('a2', 'turns.send', { input: 'hi' }));
-    expect(w.calls.map((c) => c.params)).toEqual([{ input: 'hi', sessionId: S }, { input: 'hi', sessionId: S }]);
-    expect(w.contexts).toEqual([
-      { actor, member: 'usr_1', idempotencyKey: undefined, requestId: undefined, attachments, surfaceId: 'sf_aaaaaaaaaaaaaaaa', surfaces },
-      { actor, member: 'usr_1', idempotencyKey: undefined, requestId: undefined },
-    ]);
+    // A null or empty surface reads as none, as an absent one does.
+    await b.api({ ...frame('a3', 'turns.send', { input: 'hi' }), surfaceId: null });
+    await b.api({ ...frame('a4', 'turns.send', { input: 'hi' }), surfaceId: '' });
+    expect(w.calls.map((c) => c.params)).toEqual(Array(4).fill({ input: 'hi', sessionId: S }));
+    const none = { actor, member: 'usr_1', idempotencyKey: undefined, requestId: undefined };
+    expect(w.contexts).toEqual([{ ...none, attachments, surfaceId: 'sf_aaaaaaaaaaaaaaaa', surfaces }, none, none, none]);
     b.stop();
   });
 
