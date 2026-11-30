@@ -1,5 +1,6 @@
-// What one request's `httpapi.request` reports (work 084 instrumentation, Q3/Q4): its route family and op,
-// status, error code, the time awaiting actors, and the events an events read delivered. Never a path, query, body or key.
+// What one request's `httpapi.request` reports (work 084 instrumentation, Q3/Q4): its route family and op, who sent
+// it (the principal's via, the User-Agent's product), status, error code, the time awaiting actors, and the events an
+// events read delivered. Never a path, query, body or key.
 
 import type { RequestIdentity } from "../../edge/auth.js";
 import { isSessionId } from "../../ids/session-ids.js";
@@ -10,7 +11,9 @@ import type { Reply } from "./reply.js";
 /** What one request's `httpapi.request` reports, filled on the way. */
 export interface RequestFacts {
   op: string;
+  /** The principal's `via` (auth/principal.ts) and the User-Agent's `clientFamily`. */
   via?: string;
+  client?: string;
   member?: string;
   sessionId?: string;
   /** Time awaiting the Computer DO / the SessionLog, ms. */
@@ -38,6 +41,20 @@ export function routeFamily(op: string): string {
   if (op === "feed" || op === "occurrences" || op === "live") return "feed";
   if (op.startsWith("attachments.")) return "attachments";
   return "other";
+}
+
+const VIAS = new Set(["dashboard", "app", "opc", "api", "slack", "agent"]);
+const CLIENTS = new Set([
+  "opc", "opencomputer-sdk-ts", "opencomputer-sdk-py", "node", "undici", "bun", "deno", "axios", "python-httpx", "python-requests",
+  "aiohttp", "curl", "wget", "go-http-client", "okhttp", "postmanruntime", "insomnia",
+]);
+
+/** A User-Agent's product as `httpapi.request` reports it: `browser`, a known client (the catalog's list), `other` or `none`. Never the version or the rest. */
+export function clientFamily(userAgent: string | null | undefined): string {
+  if (!userAgent) return "none";
+  if (userAgent.startsWith("Mozilla/")) return "browser";
+  const product = userAgent.split(/[/\s]/, 1)[0]!.toLowerCase();
+  return CLIENTS.has(product) ? product : "other";
 }
 
 const OPS = new Set([
@@ -69,6 +86,8 @@ export function requestFact(env: TelemetryEnv, identity: RequestIdentity, method
       data: {
         route: routeFamily(op),
         op,
+        ...(f.via ? { via: VIAS.has(f.via) ? f.via : "other" } : {}),
+        ...(f.client ? { client: f.client } : {}),
         method: ["GET", "POST", "PATCH", "PUT", "DELETE"].includes(method) ? method : "other",
         status,
         do_ms: Math.round(f.doMs),

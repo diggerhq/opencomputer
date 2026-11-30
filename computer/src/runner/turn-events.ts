@@ -28,6 +28,9 @@ import type { CompactionFact } from './compaction.js';
 import type { HarnessEvent, HarnessStartup } from './harness/types.js';
 import type { LoopLag } from './loop-lag.js';
 
+/** An actor's `via` as `prompt.pushed` reports it (the principal's, protocol-api.ts `ApiActor`); any other is `other`. */
+export const SENT_VIA = ['slack', 'dashboard', 'app', 'opc', 'api', 'agent', 'system'] as const;
+
 export interface TurnEventsContext {
   /** The model id in effect (it changes with `!model` and at init). */
   model(): string | undefined;
@@ -106,12 +109,16 @@ export class TurnEvents {
     }
   }
 
-  /** The current delivery went into the inbox: a steer joins the running turn, anything else waits for one. */
-  pushed(steer: boolean) {
+  /**
+   * The current delivery went into the inbox: a steer joins the running turn, anything else waits for one.
+   * `via`: how its sender reached the session (the actor's `via`), so messages count by source.
+   */
+  pushed(steer: boolean, via?: string) {
     const trace = this.current;
     this.current = undefined;
     const joins = steer && this.turn ? this.turn : undefined;
-    this.t.emit('prompt.pushed', { ...traceFields(trace), ...(joins ? { turn_id: joins.id } : {}), data: { steer: !!joins } });
+    const source = via === undefined ? {} : { via: (SENT_VIA as readonly string[]).includes(via) ? via : 'other' };
+    this.t.emit('prompt.pushed', { ...traceFields(trace), ...(joins ? { turn_id: joins.id } : {}), data: { steer: !!joins, ...source } });
     if (joins) return void this.steers.push(trace);
     this.queue.push(trace);
     if (!this.turn) this.begin();

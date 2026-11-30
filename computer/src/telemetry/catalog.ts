@@ -193,7 +193,8 @@ export const CATALOG = {
   // ---------------------------------------------------------------- runner
   // Facts only (runner/turn-events.ts); every interval is SQL in telemetry/tinybird `turns`.
   'delivery.received': runner(),
-  'prompt.pushed': runner('steer'),
+  // `via`: how the message's sender reached the session (slack dashboard app opc api agent system other; runner/turn-events.ts).
+  'prompt.pushed': runner('steer', 'via'),
   // host_protocol 4: this runner writes the session's journal (work 084); api_clients: non-mirror API subscribers then (Q1).
   'turn.started': runner('turn_seq', 'host_protocol', 'api', 'api_clients'),
   'names.resolved': runner('count', 'timed_out'),

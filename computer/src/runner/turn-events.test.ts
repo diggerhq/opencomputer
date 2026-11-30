@@ -208,6 +208,16 @@ describe('TurnEvents', () => {
     expect(named(events, 'turn.started')).toHaveLength(1);
   });
 
+  it('reports how each message reached the session', async () => {
+    const { te, out } = setup();
+    for (const [n, via] of [[1, 'dashboard'], [2, 'agent'], [3, 'mystery'], [4, undefined]] as const) {
+      te.delivered(trace(n));
+      te.pushed(false, via);
+    }
+    const pushed = named(await out(), 'prompt.pushed').map((e) => e.data.via);
+    expect(pushed).toEqual(['dashboard', 'agent', 'other', undefined]);
+  });
+
   it('starts the next turn with a steer the running turn never carried back', async () => {
     const { te, out } = setup();
     te.delivered(trace(1));

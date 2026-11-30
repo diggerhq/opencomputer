@@ -22,7 +22,8 @@ import type { ApiOp, ApiReply, ApiRequest } from "../../actors/computer/contract
 import type { SecretsApiOp } from "../../actors/computer/held-for-org/secrets/secrets-store.js";
 import { Reply } from "./reply.js";
 import { bodyOf } from "./request-body.js";
-import { requestFact, timedDo, timedStub } from "./request-facts.js";
+import { clientFamily, requestFact, timedDo, timedStub } from "./request-facts.js";
+import { clientFromHeader } from "../../actors/computer/held-for-org/keys/tickets.js";
 import { ACTOR_OPS, matchApiRoute, scopeOf } from "./route-table.js";
 import { actorRoute } from "./session-routes.js";
 
@@ -77,6 +78,7 @@ async function routeApi(
   const route = matchApiRoute(request.method, suffix);
   if (!route) return out.error(404, "not_found", "No such route.");
   out.facts.op = route.op;
+  out.facts.client = clientFamily(request.headers.get("user-agent"));
   if (route.sessionId) out.facts.sessionId = route.sessionId;
   const p = identity.ocPrincipal;
   if (!p) return out.error(401, "unauthenticated", "The request names no principal.");
@@ -107,7 +109,7 @@ async function routeApi(
     principal: p,
     name: identity.userName ?? null,
     email: identity.userEmail ?? null,
-    client: ua ? ua.replace(/[^\x20-\x7e]|\|/g, "").slice(0, 64) || null : null,
+    client: clientFromHeader(ua) || null,
     ...(identity.apiKey ? { apiKey: identity.apiKey } : {}),
     requestId: out.requestId,
     userAgent: ua,
