@@ -58,6 +58,12 @@ export function isFreeEmail(email: string): boolean {
   return FREE_EMAIL_DOMAINS.has(splitEmail(email)[1]);
 }
 
+/** A company address: a local part and a domain that is not a mailbox provider. */
+export function isWorkEmail(email: string): boolean {
+  const [local, domain] = splitEmail(email);
+  return local !== "" && domain !== "" && !FREE_EMAIL_DOMAINS.has(domain);
+}
+
 // #opencomputer-acme for jane@eng.acme.co.uk; #opencomputer-jane-doe for
 // jane.doe+oc@gmail.com. Slack channel names: lowercase, digits, - and _, at most
 // 80 characters; room is left for a -N suffix on a name collision.

@@ -24,6 +24,8 @@ export const MeResponseSchema = z.object({
     .enum(['computer', 'automations'])
     .nullable()
     .optional(),
+  /** ISO time this membership started. Absent on older edges. */
+  memberSince: z.string().optional(),
   authMode: z.string().optional(),
   capabilities: z
     .object({

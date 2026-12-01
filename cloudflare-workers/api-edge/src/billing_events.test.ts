@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { emitBillingEvent } from "./billing_events";
+import { captureOrgEvent, emitBillingEvent } from "./billing_events";
 import { planIntentOf } from "./index";
 
 describe("billing funnel events", () => {
@@ -41,6 +41,18 @@ describe("billing funnel events", () => {
     await expect(
       emitBillingEvent({ POSTHOG_PROJECT_TOKEN: "phc_test" }, "billing.checkout_opened", { orgId: "org_1", data: {} }),
     ).resolves.toBeUndefined();
+  });
+
+  it("sends an org event with the organization group and no extra profile", async () => {
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response("{}"));
+    await captureOrgEvent({ POSTHOG_PROJECT_TOKEN: "phc_test" }, "member.invited", "user_1", "org_1", { role: "member", work_email: true });
+    const body = JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body));
+    expect(body).toMatchObject({
+      event: "member.invited",
+      distinct_id: "user_1",
+      properties: { role: "member", work_email: true, org_id: "org_1", $groups: { organization: "org_1" } },
+    });
+    expect(JSON.stringify(body)).not.toContain("@");
   });
 
   it("reads the signup's plan intent from returnTo", () => {

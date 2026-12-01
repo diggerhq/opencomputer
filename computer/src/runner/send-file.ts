@@ -79,6 +79,8 @@ export function fileSender(
   upload: (f: FileUpload) => Promise<void>,
   leaks: (data: Buffer) => string | undefined = () => undefined,
   posted: (p: Posted) => void = () => {},
+  /** Slack says the file was posted to the thread. An app session says it is a result, not a picture above the text. */
+  said: (filename: string) => string = (filename) => `Posted ${filename} to the thread.`,
 ) {
   let sent = 0;
   return async ({ path: file, comment, title, alt_text }: SendArgs, base = cwd, source: Posted['source'] = 'tool'): Promise<{ ok: boolean; text: string }> => {
@@ -92,7 +94,7 @@ export function fileSender(
       if (leaked) return (sent--, fail(`the file contains the value of the secret $${leaked}; not posted`));
       await upload({ path: abs, filename: path.basename(abs), title, comment, altText: alt_text });
       posted({ kind: kindOf(abs), bytes: size, source, ms: Math.round(performance.now() - called) });
-      return { ok: true, text: `Posted ${path.basename(abs)} to the thread.` };
+      return { ok: true, text: said(path.basename(abs)) };
     } catch (e: any) {
       sent--;
       const code = e?.data?.error ?? e?.message ?? String(e);
@@ -101,6 +103,10 @@ export function fileSender(
     }
   };
 }
+
+/** What `send_file` tells the model on a session with no Slack thread: the file is a result, not a picture in the message. */
+export const appFilePosted = (name: string) =>
+  `Added ${name} as a result on this thread. The person opens it from the thread's results; it is not inserted into your message. Do not say you posted it above.`;
 
 export type FileSender = ReturnType<typeof fileSender>;
 

@@ -547,6 +547,8 @@ export default defineConfig({
             "test/opencomputer-key.test.ts",
             "test/telemetry-emitter.test.ts",
             "test/telemetry-validate.test.ts",
+            "test/posthog.test.ts",
+            "test/session-analytics.test.ts",
             "test/serverless-latency.test.ts",
           ],
         },

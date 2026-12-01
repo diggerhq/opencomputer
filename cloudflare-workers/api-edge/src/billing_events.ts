@@ -87,6 +87,37 @@ export function billingPostHogEvent(
   };
 }
 
+/** A product event on the organization group. Same capture shape as billing, ids only. */
+export async function captureOrgEvent(
+  env: BillingEventsEnv,
+  name: string,
+  distinctId: string,
+  orgId: string,
+  data: BillingEvent["data"] = {},
+): Promise<void> {
+  const token = env.POSTHOG_PROJECT_TOKEN?.trim();
+  if (!token || !distinctId || !orgId) return;
+  try {
+    await post(
+      `${(env.POSTHOG_HOST?.trim() || DEFAULT_POSTHOG_HOST).replace(/\/+$/, "")}/i/v0/e/`,
+      { "content-type": "application/json" },
+      JSON.stringify({
+        api_key: token,
+        event: name,
+        distinct_id: distinctId,
+        timestamp: new Date().toISOString(),
+        properties: {
+          ...withoutNulls(data),
+          org_id: orgId,
+          $groups: { organization: orgId },
+        },
+      }),
+    );
+  } catch {
+    // Telemetry never fails the path that asked.
+  }
+}
+
 export async function emitBillingEvent(
   env: BillingEventsEnv,
   name: BillingEventName,

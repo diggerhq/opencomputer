@@ -28,6 +28,8 @@ import type { Fetch, StoredRepository, TokenMinter } from "./repository.js";
 import { completeFolded, STEPS } from "./schema.js";
 import * as sessions from "./sessions.js";
 import { accessOf } from "./access.js";
+import { sessionCreatedFact, shareFact } from "./session-analytics.js";
+import { capturePostHog } from "../../telemetry/posthog.js";
 import * as attachments from "./attachments.js";
 import { attachmentKey, attachmentPrefix, attachmentsOf, type Attachments, type AttachmentsEnv } from "../../attachments/store.js";
 import { readSession, trackOfAgent } from "./records.js";
@@ -255,11 +257,42 @@ export class OrgDurableObject extends DurableObject<OrgEnv> implements OrgRpc {
   async createSession(p: Principal, body: CreateSession): Promise<Reply<{ session: SessionRow; place: PlaceRow | null; duplicate: boolean }>> {
     this.seen(p);
     body = { ...body, ...(body.access !== undefined ? { access: await memberIds(body.access) } : {}) };
-    const { person: _person, trace: _trace, ...hashed } = body;
+    const { person: _person, trace: _trace, analyticsUserId, ...hashed } = body;
     const hash = await hashOf(hashed);
     const out = sessions.createSession(this.sql, Date.now(), p, body, hash, this.org);
+    if (out.ok && !out.duplicate) this.reportSessionCreated(p, out.session.id, analyticsUserId, body.input !== undefined);
     this.flush();
     return out;
+  }
+
+  /** `session.created`, and `slack.first_message` for the org's first Slack thread. Never throws. */
+  private reportSessionCreated(p: Principal, sessionId: string, analyticsUserId: string | undefined, hasInput: boolean): void {
+    let fact;
+    try {
+      fact = sessionCreatedFact(this.sql, p, sessionId, { analyticsUserId, hasInput });
+    } catch {
+      return;
+    }
+    if (!fact) return;
+    const ready = fact;
+    const orgId = this.ctx.id.name ?? p.org;
+    const send = (event: string, properties: Record<string, string | number | boolean>) =>
+      this.ctx.waitUntil(capturePostHog(this.env, { event, distinctId: ready.distinctId, orgId, person: ready.person, properties }));
+    send("session.created", ready.properties);
+    if (ready.firstSlack) {
+      send("slack.first_message", {
+        session_id: sessionId,
+        ...(ready.workspace ? { workspace: ready.workspace } : {}),
+        is_first_session_for_user: ready.properties.is_first_session_for_user === true,
+      });
+    }
+  }
+
+  /** `session.shared` when access actually changed. */
+  private reportShare(p: Principal, sessionId: string, mode: string, peopleCount: number): void {
+    const fact = shareFact(p, sessionId, mode, peopleCount);
+    const orgId = this.ctx.id.name ?? p.org;
+    this.ctx.waitUntil(capturePostHog(this.env, { event: "session.shared", distinctId: fact.distinctId, orgId, person: fact.person, properties: fact.properties }));
   }
 
   async getSession(p: Principal, id: string): Promise<Reply<{ session: SessionRow }>> {
@@ -269,8 +302,13 @@ export class OrgDurableObject extends DurableObject<OrgEnv> implements OrgRpc {
 
   async patchSession(p: Principal, id: string, patch: SessionPatch): Promise<Reply<{ session: SessionRow }>> {
     this.seen(p);
+    const beforeWriters = patch.access !== undefined ? readSession(this.sql, id)?.writers : undefined;
     if (patch.access !== undefined) patch = { ...patch, access: await memberIds(patch.access) };
     const out = sessions.patchSession(this.sql, Date.now(), p, id, patch);
+    if (out.ok && beforeWriters !== undefined && readSession(this.sql, id)?.writers !== beforeWriters && patch.access) {
+      const people = patch.access.mode === "people" ? (patch.access.people?.length ?? 0) : 0;
+      this.reportShare(p, id, patch.access.mode, people);
+    }
     this.flush();
     return out;
   }
@@ -307,6 +345,15 @@ export class OrgDurableObject extends DurableObject<OrgEnv> implements OrgRpc {
     this.seen(p);
     const hash = await hashOf({ name: m.name, args: m.args });
     const out = feeds.mutate(this.sql, Date.now(), p, m, hash);
+    if (m.name === "thread.writers" && !("error" in out)) {
+      const args = m.args as { sid?: unknown; writers?: unknown };
+      const writers = args.writers;
+      const sid = typeof args.sid === "string" ? args.sid : "";
+      if (sid) {
+        const people = Array.isArray(writers) ? writers.filter((by) => typeof by === "string" && by.startsWith("user:")).length : 0;
+        this.reportShare(p, sid, writers === "members" ? "org" : "people", people);
+      }
+    }
     this.flush();
     return out;
   }

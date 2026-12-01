@@ -12,18 +12,34 @@ import { PATH_ID } from "./route-table.js";
 /** A path the relay takes: relative, no `..`, no empty part. */
 export const isWorkspacePath = (ref: string) => /^[^/]/.test(ref) && ref.split("/").every((part) => part !== "" && part !== "." && part !== "..");
 
+/**
+ * The workspace-relative path a `file` or `document` result names.
+ * The sandbox root is `/workspace`, and agents record that absolute path
+ * (`/workspace/bean-there/index.html`) as often as the relative one. Anything
+ * else absolute, or a path that climbs out, is not a workspace file.
+ */
+export function workspaceRef(ref: string): string | null {
+  let path = ref;
+  if (path === "/workspace") return null;
+  if (path.startsWith("/workspace/")) path = path.slice("/workspace/".length);
+  path = path.replace(/^(?:\.\/)+/, "");
+  return isWorkspacePath(path) ? path : null;
+}
+
 export async function resultFile(request: Request, env: ActorEnv, p: Principal, resultId: string, org: () => OrgRpc, out: Reply): Promise<Response> {
   if (!PATH_ID.resultId!(resultId)) return out.error(404, "not_found", "No such result.");
   // `result` answers null unless `p` may see the result's session.
   const row = await timedDo(out.facts, org().result(p, resultId));
-  if (!row || (row.type !== "file" && row.type !== "document") || !isWorkspacePath(row.ref)) {
+  if (!row || (row.type !== "file" && row.type !== "document")) {
     return out.error(404, "not_found", "This result is not a file in a workspace.");
   }
+  const path = workspaceRef(row.ref);
+  if (!path) return out.error(404, "not_found", "This result is not a file in a workspace.");
   const session = await timedDo(out.facts, org().getSession(p, row.sessionId));
   if (!session.ok) return out.error(404, "not_found", "No such result.");
   const r = await timedDo(
     out.facts,
-    computerOf(env, session.session.machine).workspaceFile({ member: p.subject, sessionId: row.sessionId, path: row.ref, ifNoneMatch: request.headers.get("if-none-match") }),
+    computerOf(env, session.session.machine).workspaceFile({ member: p.subject, sessionId: row.sessionId, path, ifNoneMatch: request.headers.get("if-none-match") }),
   );
   if (r.ok || r.status === 304) return r;
   const body = (await r.json().catch(() => null)) as { code?: unknown; message?: unknown; retryAfterMs?: unknown } | null;

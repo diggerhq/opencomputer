@@ -68,6 +68,7 @@ import {
   trackSetupSlackClicked,
   trackSetupStepShown,
 } from './computer-analytics'
+import { trackOnboardingCompleted } from '@/lib/funnel-analytics'
 import { ChatTextarea } from '@/components/chat-textarea'
 import {
   AgentCard,
@@ -213,6 +214,19 @@ function ComputerPageContent() {
     else if ((sessions.data?.length ?? 0) > 0)
       releasePromoAfterFirstValue(orgId)
   }, [orgId, status.isLoading, step, sessions.data])
+  // Setup finished in this visit. Distinct from computer.setup.step_shown,
+  // which records each step while it is on screen.
+  const sawSetup = useRef(false)
+  useEffect(() => {
+    if (step) {
+      sawSetup.current = true
+      return
+    }
+    if (!sawSetup.current || !status.data) return
+    sawSetup.current = false
+    const viaSlack = (sessions.data ?? []).some((s) => s.slackUrl != null)
+    trackOnboardingCompleted(viaSlack ? 'slack' : 'web')
+  }, [step, status.data, sessions.data])
   const [waitedForFirstTask, setWaitedForFirstTask] = useState(false)
   const [firstTaskDismissed, setFirstTaskDismissed] = useState(false)
   if (step === 'start' && !waitedForFirstTask) setWaitedForFirstTask(true)
