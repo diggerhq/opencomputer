@@ -16,6 +16,7 @@ import {
 } from '@opencomputer/sdk/computer'
 import type { Location } from '../host'
 import { NOWHERE } from '../host'
+import { trackLinkCopied } from '@/lib/funnel-analytics'
 import { blockedIn } from './blocked'
 import { watchConversations } from './conversations'
 import { hotPathMeter, appTurnFact } from './hot-path'
@@ -495,8 +496,13 @@ export function createSurface(o: SurfaceOptions) {
     canLink: !!host.link,
     copyLink(loc: Partial<Pick<Location, 'thread' | 'track'>>) {
       if (!host.link) return
+      const target = loc.thread ? 'thread' : 'track'
+      const id = loc.thread ?? loc.track ?? undefined
       navigator.clipboard.writeText(host.link({ ...NOWHERE, ...loc })).then(
-        () => toast({ text: 'Link copied' }),
+        () => {
+          toast({ text: 'Link copied' })
+          trackLinkCopied(target, id)
+        },
         () => toast({ text: 'Could not copy the link', tone: 'error' }),
       )
     },

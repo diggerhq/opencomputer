@@ -6,13 +6,13 @@ import { Panel } from '@/components/panel'
 import { Button } from '@/components/ui/button'
 import { useCreditState } from '@/hooks/useCreditState'
 import { useBillingPromo } from '@/hooks/useBillingPromo'
+import { trackFirstCompletedSessionOnce } from '@/lib/funnel-analytics'
 import {
   PLAN_NAMES,
   UPGRADE_PLAN,
   billingOnrampV2Enabled,
   formatMinutes,
   planPriceLabel,
-  trackFirstSessionCompleted,
   trackUpsellClicked,
   trackUpsellShown,
   upgradeHref,
@@ -74,12 +74,12 @@ function PostSessionUpsellImpl({
   const show = seen?.show ?? false
 
   useEffect(() => {
+    if (!completed) return
+    trackFirstCompletedSessionOnce({ sessionId, usagePlan })
+  }, [completed, sessionId, usagePlan])
+
+  useEffect(() => {
     if (!show) return
-    if (seen?.index === 0)
-      trackFirstSessionCompleted({
-        sessionId,
-        usagePlan,
-      })
     trackUpsellShown({
       surface: 'post_session_card',
       plan: UPGRADE_PLAN,

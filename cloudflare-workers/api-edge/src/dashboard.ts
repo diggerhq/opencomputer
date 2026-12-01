@@ -27,7 +27,9 @@ import {
 import { planSchedule, summarizeWorkMinutePlan, trialEndsAt } from "./billing_summary";
 import { dashboardPromo, promoCheckout, type PromoCheckout } from "./promo";
 import { BFCM_2026 } from "./promo_claims";
-import { emitBillingEvent, type BillingEventsEnv } from "./billing_events";
+import { captureOrgEvent, emitBillingEvent, type BillingEventsEnv } from "./billing_events";
+import { cleanToken, orgCampaign } from "./funnel_attribution";
+import { isWorkEmail } from "./slack_connect";
 import { KEY_SCOPES, createAPIKeyWithHash } from "./api_keys";
 import { createdKeyForSync, revokeComputerKey, syncComputerKey } from "./computer_keys";
 import { evictAuth } from "./auth_cache";
@@ -210,12 +212,18 @@ async function handleMe(req: Request, env: DashboardEnv, caller: Caller): Promis
     id: r.id, name: r.name, isPersonal: !!r.is_personal, isActive: r.id === caller.orgID,
   }));
 
+  const membership = await env.OPENCOMPUTER_DB.prepare(
+    `SELECT created_at FROM org_memberships WHERE org_id = ?1 AND user_id = ?2`,
+  ).bind(caller.orgID, caller.userID).first<{ created_at: number }>();
+  const memberSince = epochToISO(membership?.created_at);
+
   return json({
     id: user.id,
     email: user.email,
     name: user.name,
     orgId: caller.orgID,
     orgs,
+    ...(memberSince ? { memberSince } : {}),
     durableSessionsEnabled: !!user.durable_sessions_enabled,
     infrastructureEnabled: !!user.infrastructure_enabled,
     computerEnabled: computerEnabledFor(env, caller.orgID),
@@ -434,6 +442,7 @@ async function handleSendInvitation(req: Request, env: DashboardEnv, caller: Mem
      VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'pending', ?7, ?8)`,
   ).bind(id, caller.orgID, email, role, caller.userID, workosInviteID, now + 7 * 86400, now).run();
   await sendSlackAlert(env, teammateInvitedAlert(caller.orgID, email));
+  await captureOrgEvent(env, "member.invited", caller.userID, caller.orgID, { role, work_email: isWorkEmail(email) });
   return json({ id, email, role, status: "pending", workos_invitation_id: workosInviteID, expires_at: now + 7 * 86400 }, 201);
 }
 
@@ -1146,7 +1155,7 @@ async function handleBillingPromo(env: DashboardEnv, caller: { orgID: string }):
 // and minutes (promo.ts).
 async function handleAutumnUsagePlan(req: Request, env: DashboardEnv, caller: { orgID: string; userID?: string }): Promise<Response> {
   if (!env.AUTUMN_SECRET_KEY) return json({ error: "autumn billing not configured" }, 503);
-  let body: { plan?: string; from?: string; promo?: string | null };
+  let body: { plan?: string; from?: string; promo?: string | null; campaign?: string | null };
   try {
     body = await req.json();
   } catch {
@@ -1158,6 +1167,9 @@ async function handleAutumnUsagePlan(req: Request, env: DashboardEnv, caller: { 
   }
   if (body.promo != null && typeof body.promo !== "string") {
     return json({ error: "promo must be a string" }, 400);
+  }
+  if (body.campaign != null && typeof body.campaign !== "string") {
+    return json({ error: "campaign must be a string" }, 400);
   }
   const origin = new URL(req.url).origin;
   try {
@@ -1177,6 +1189,7 @@ async function handleAutumnUsagePlan(req: Request, env: DashboardEnv, caller: { 
       planSchedule: planSchedule(current?.usage_plan === "max" ? "max" : "base", plan),
       ...(promo ? { customize: promo.customize, customer: promo.customer } : {}),
     });
+    const campaign = cleanToken(body.campaign) ?? (await orgCampaign(env.OPENCOMPUTER_DB, caller.orgID, caller.userID));
     await emitBillingEvent(env, "billing.checkout_opened", {
       orgId: caller.orgID,
       userId: caller.userID,
@@ -1184,6 +1197,7 @@ async function handleAutumnUsagePlan(req: Request, env: DashboardEnv, caller: { 
         plan,
         from: CHECKOUT_FROM.has(body.from ?? "") ? body.from! : "billing_page",
         ...(promo ? { promo: promo.offer.id } : {}),
+        ...(campaign ? { campaign } : {}),
       },
     });
     return json({ url: co.url });

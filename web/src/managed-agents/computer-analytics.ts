@@ -7,9 +7,9 @@ import type {
 
 // Setup step 1 funnel on /computer (serverless-agents-ws work 081,
 // "Telemetry"). Same shape as `lib/billing-onramp.ts`: one named helper per
-// event. The organization is on the person's identity already
-// (`posthog.identify` in `hooks/auth-provider.tsx` carries `org_id`), so the
-// payloads don't repeat it. Nothing here ever receives a token.
+// event. The organization is the person's PostHog group
+// (`posthog.group` in `hooks/auth-provider.tsx`), so the payloads don't
+// repeat it. Nothing here ever receives a token.
 
 /** The code of a failed connect: the edge's `computer_agent_*` code, the
  * client-side format check, or `unknown` when the server was not reached. */

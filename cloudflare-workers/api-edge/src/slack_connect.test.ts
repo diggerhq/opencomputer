@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { channelNameFor, isInternalEmail, runSlackConnectInvites, type SlackConnectEnv } from "./slack_connect";
+import { channelNameFor, isInternalEmail, isWorkEmail, runSlackConnectInvites, type SlackConnectEnv } from "./slack_connect";
 
 // The cron's SQL runs against the real schema: the snapshot,
 // then every migration statement it does not already contain, in node:sqlite (see agent_feedback.test.ts for why
@@ -107,6 +107,14 @@ function setup(users: [string, string, number?][]) {
     }[];
   return { db, env, rows };
 }
+
+describe("work email", () => {
+  it("is a company domain, not a mailbox provider", () => {
+    expect(isWorkEmail("a@acme.com")).toBe(true);
+    expect(isWorkEmail("A@Gmail.com")).toBe(false);
+    expect(isWorkEmail("not-an-email")).toBe(false);
+  });
+});
 
 describe("channel names", () => {
   it("names work email by company and free email by address", () => {

@@ -53,7 +53,7 @@ function withSummary(session: SessionRow, summary: LogSummary | null): SessionRo
 }
 
 /** A route of spec 37 served by the actors, as the principal; `routeApi` checked its scope and Idempotency-Key. */
-export async function actorRoute(request: Request, env: ResultDiffEnv & AttachmentsEnv, p: Principal, person: CreateSession["person"], route: Route, idem: string | undefined, out: Reply, waitUntil?: (promise: Promise<unknown>) => void): Promise<Response> {
+export async function actorRoute(request: Request, env: ResultDiffEnv & AttachmentsEnv, p: Principal, person: CreateSession["person"], route: Route, idem: string | undefined, out: Reply, waitUntil?: (promise: Promise<unknown>) => void, analyticsUserId?: string): Promise<Response> {
   const rawTrace = request.headers.get("x-oc-trace");
   const trace = rawTrace && TRACE.test(rawTrace) ? rawTrace : undefined;
   const query = new URL(request.url).searchParams;
@@ -95,6 +95,7 @@ export async function actorRoute(request: Request, env: ResultDiffEnv & Attachme
       ...(trace ? { trace } : {}),
       ...(attachments ? { attachments } : {}),
       ...(p.kind === "agent" && p.session ? { parent: p.session } : {}),
+      ...(analyticsUserId ? { analyticsUserId } : {}),
     }));
     if (!made.ok) return refusalOf(out, made);
     const session = made.session;

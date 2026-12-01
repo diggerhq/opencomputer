@@ -1,6 +1,7 @@
 import { useState, type ReactNode } from 'react'
 import { Bot, Terminal } from 'lucide-react'
 import { CopyRow } from '@/components/copy-row'
+import { trackOnboardingCompleted } from '@/lib/funnel-analytics'
 import { PageHeader } from '@/components/page-header'
 import { cn } from '@/lib/utils'
 
@@ -149,7 +150,10 @@ export default function ProjectOnboarding() {
               id={`onboarding-tab-${id}`}
               aria-selected={selected}
               aria-controls={`onboarding-panel-${id}`}
-              onClick={() => setPath(id)}
+              onClick={() => {
+                setPath(id)
+                trackOnboardingCompleted(id)
+              }}
               className={cn(
                 'bg-background flex items-start gap-3 rounded-lg border p-4 text-left transition-colors',
                 selected
