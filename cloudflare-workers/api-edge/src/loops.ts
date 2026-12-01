@@ -7,8 +7,8 @@
 // minutes | tokens. The contact's `plan` property follows plan changes so a
 // loop can stop once the org pays.
 //
-// Off unless LOOPS_API_KEY is set. Never throws, one bounded attempt, so a
-// login or billing path can await it. Internal accounts are skipped: our own
+// Off unless LOOPS_API_KEY is set. Never throws and stays bounded (one retry
+// on a 403), so a login or billing path can await it. Internal accounts are skipped: our own
 // domains, plus LOOPS_EXCLUDE_EMAILS (comma-separated addresses or @domains;
 // Gmail addresses match ignoring dots and +tags).
 
@@ -26,6 +26,10 @@ export interface LoopsContact {
 
 const LOOPS_API = "https://app.loops.so/api/v1";
 const POST_TIMEOUT_MS = 2_000;
+const RETRY_DELAY_MS = 500;
+// Cloudflare's bot protection in front of app.loops.so blocks requests
+// without a user agent intermittently (403 "error code: 1010").
+const USER_AGENT = "opencomputer-api-edge";
 const INTERNAL_DOMAINS = ["digger.dev", "opencomputer.dev"];
 const GMAIL_DOMAINS = new Set(["gmail.com", "googlemail.com"]);
 
@@ -101,22 +105,59 @@ async function post(
   headers: Record<string, string> = {},
 ): Promise<boolean> {
   try {
-    const res = await fetch(`${LOOPS_API}${path}`, {
-      method,
-      headers: { authorization: `Bearer ${key}`, "content-type": "application/json", ...headers },
-      body: JSON.stringify(body),
-      signal: AbortSignal.timeout(POST_TIMEOUT_MS),
-    });
-    await res.body?.cancel().catch(() => {});
+    let res = await send(key, path, method, body, headers);
+    // A 403 is usually Cloudflare's bot protection, not Loops; the idempotency
+    // key makes a second attempt safe.
+    if (res.status === 403) {
+      await res.body?.cancel().catch(() => {});
+      await new Promise((r) => setTimeout(r, RETRY_DELAY_MS));
+      res = await send(key, path, method, body, headers);
+    }
     // 409: the idempotency key was already used, so the event went out before.
-    if (res.ok || res.status === 409) return true;
-    // The response can echo the contact's email; log the status only.
-    console.error(`loops: ${path} failed: ${res.status}`);
+    if (res.ok || res.status === 409) {
+      await res.body?.cancel().catch(() => {});
+      return true;
+    }
+    console.error(`loops: ${path} failed: ${res.status} ${await errorDetail(res)}`.trimEnd());
     return false;
   } catch (err) {
     console.error(`loops: ${path} failed: ${err instanceof Error ? err.name : "error"}`);
     return false;
   }
+}
+
+function send(
+  key: string,
+  path: string,
+  method: "POST" | "PUT",
+  body: Record<string, unknown>,
+  headers: Record<string, string>,
+): Promise<Response> {
+  return fetch(`${LOOPS_API}${path}`, {
+    method,
+    headers: {
+      authorization: `Bearer ${key}`,
+      "content-type": "application/json",
+      "user-agent": USER_AGENT,
+      ...headers,
+    },
+    body: JSON.stringify(body),
+    signal: AbortSignal.timeout(POST_TIMEOUT_MS),
+  });
+}
+
+/**
+ * What a failed response says, without the contact's email: Loops' JSON
+ * `message` or Cloudflare's "error code: NNNN", with addresses redacted.
+ */
+async function errorDetail(res: Response): Promise<string> {
+  const text = (await res.text().catch(() => "")).trim();
+  let detail = text;
+  try {
+    const json = JSON.parse(text) as { message?: unknown };
+    detail = typeof json.message === "string" ? json.message : "";
+  } catch {}
+  return detail.replace(/[^\s@"']+@[^\s@"']+/g, "<email>").slice(0, 200);
 }
 
 interface LoopsDBEnv extends LoopsEnv {
