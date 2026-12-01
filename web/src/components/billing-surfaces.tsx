@@ -48,7 +48,7 @@ function BillingPillImpl({ className }: { className?: string }) {
     <Link
       to="/billing"
       className={cn(
-        'rounded-full border font-mono whitespace-nowrap transition-colors',
+        'rounded-full border font-sans whitespace-nowrap tabular-nums transition-colors',
         trial
           ? 'bg-primary text-primary-foreground border-primary inline-flex items-center gap-2 py-1 pr-1 pl-3 text-xs font-medium hover:opacity-90'
           : 'text-muted-foreground hover:text-foreground hover:border-foreground/30 px-3 py-1 text-[11px]',

@@ -166,3 +166,79 @@ export function promoBannerKey(now = Date.now()): string {
 export function promoWelcomeKey(orgId: string): string {
   return `oc.promo.${BFCM_PROMO_ID}.welcome.${orgId}`
 }
+
+// A brand-new org is in setup. The deal waits until they have asked for
+// something (or a session already exists). Keys are per org, like the welcome.
+function promoHoldKey(orgId: string): string {
+  return `oc.promo.${BFCM_PROMO_ID}.hold.${orgId}`
+}
+
+function promoValueKey(orgId: string): string {
+  return `oc.promo.${BFCM_PROMO_ID}.value.${orgId}`
+}
+
+let promoGateVersion = 0
+const promoGateListeners = new Set<() => void>()
+
+function readPromoFlag(key: string): boolean {
+  try {
+    return localStorage.getItem(key) != null
+  } catch {
+    return false
+  }
+}
+
+function writePromoFlag(key: string): void {
+  try {
+    localStorage.setItem(key, '1')
+  } catch {
+    // storage unavailable; the gate just stays as it was
+  }
+}
+
+function notifyPromoGate(): void {
+  promoGateVersion += 1
+  for (const listener of promoGateListeners) listener()
+}
+
+export function subscribePromoGate(listener: () => void): () => void {
+  promoGateListeners.add(listener)
+  return () => promoGateListeners.delete(listener)
+}
+
+/** Ask every promo surface to read storage again (a dismiss in one of them). */
+export function refreshPromoSurfaces(): void {
+  notifyPromoGate()
+}
+
+export function getPromoGateVersion(): number {
+  return promoGateVersion
+}
+
+/** Setup is on screen and this org has not reached a first session. */
+export function holdPromoForFirstRun(orgId: string): void {
+  if (!orgId || readPromoFlag(promoValueKey(orgId))) return
+  if (readPromoFlag(promoHoldKey(orgId))) return
+  writePromoFlag(promoHoldKey(orgId))
+  notifyPromoGate()
+}
+
+/** A session exists, or the person just sent their first task. */
+export function releasePromoAfterFirstValue(orgId: string): void {
+  if (!orgId || readPromoFlag(promoValueKey(orgId))) return
+  writePromoFlag(promoValueKey(orgId))
+  notifyPromoGate()
+}
+
+export function promoFirstValueReached(orgId: string): boolean {
+  return !!orgId && readPromoFlag(promoValueKey(orgId))
+}
+
+/** True while setup should stay free of the deal. */
+export function promoHeldForFirstRun(orgId: string): boolean {
+  return (
+    !!orgId &&
+    readPromoFlag(promoHoldKey(orgId)) &&
+    !readPromoFlag(promoValueKey(orgId))
+  )
+}

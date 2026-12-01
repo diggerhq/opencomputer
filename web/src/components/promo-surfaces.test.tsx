@@ -98,16 +98,44 @@ async function render(path = '/') {
 const text = () => document.body.textContent ?? ''
 
 describe('in-app Black Friday prompts', () => {
-  it('shows the banner and the welcome popup to a trial org', async () => {
+  it('shows the welcome card, then the banner once that card is dismissed', async () => {
     await render()
+    expect(text()).toContain('Half price, double the minutes')
+    expect(text()).toContain(
+      'The first 50 workspaces keep it for 12 months, later ones for 3.',
+    )
+    expect(text()).not.toContain('spots left')
+    expect(text()).not.toContain('Claim the deal')
+    const pro = [...document.querySelectorAll('button')].find((b) =>
+      b.textContent?.includes('Pro'),
+    )
+    expect(pro?.textContent).toContain('$10/mo')
+    const notNow = [...document.querySelectorAll('button')].find(
+      (b) => b.textContent === 'Not now',
+    )
+    act(() => notNow!.click())
+    expect(text()).not.toContain('Half price, double the minutes')
     expect(text()).toContain('Pro $10/mo, Max $100/mo, double the minutes')
     expect(text()).toContain('12-month price lock for the first 50 workspaces')
-    expect(text()).not.toContain('spots left')
-    expect(text()).toContain('Half price, double the minutes')
     const claim = [...document.querySelectorAll('a')].find(
       (a) => a.textContent === 'Claim the deal',
     )
     expect(claim?.getAttribute('href')).toBe('/billing?promo=bfcm2026#plans')
+  })
+
+  it('keeps the deal off the first-run computer pages', async () => {
+    const { holdPromoForFirstRun, releasePromoAfterFirstValue } =
+      await import('@/lib/promo')
+    holdPromoForFirstRun('org_1')
+    await render('/computer')
+    expect(text()).not.toContain('Half price, double the minutes')
+    expect(text()).not.toContain('Claim the deal')
+    act(() => root.unmount())
+    root = createRoot(container)
+    releasePromoAfterFirstValue('org_1')
+    await render('/computer/work/t/cs_1')
+    expect(text()).toContain('Half price, double the minutes')
+    expect(text()).not.toContain('Claim the deal')
   })
 
   it('shows the popup once per org', async () => {
