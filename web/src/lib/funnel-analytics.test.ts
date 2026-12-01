@@ -61,9 +61,14 @@ describe('client funnel events', () => {
     trackOnboardingCompleted('prompt')
     trackOnboardingCompleted('commands')
     trackOnboardingCompleted('not a path')
-    expect(capture.mock.calls.map((call) => call[1])).toEqual([
-      { path: 'prompt', org_id: 'org_1' },
-      { path: 'commands', org_id: 'org_1' },
-    ])
+    expect(capture).toHaveBeenNthCalledWith(1, 'onboarding.completed', {
+      path: 'prompt',
+      org_id: 'org_1',
+    })
+    expect(capture).toHaveBeenNthCalledWith(2, 'onboarding.completed', {
+      path: 'commands',
+      org_id: 'org_1',
+    })
+    expect(capture).toHaveBeenCalledTimes(2)
   })
 })
