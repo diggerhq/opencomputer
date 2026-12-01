@@ -17,6 +17,12 @@ export type PaidPlanId = 'pro' | 'max'
 export const TRIAL_DAYS = 3
 export const TRIAL_MINUTES = 600
 export const TRIAL_CREDITS_USD = 10
+/**
+ * Whether setup offers OpenComputer credits as a way in. Off for now: a wave
+ * of signups came for the free model credits, so new setups bring their own
+ * Claude or ChatGPT plan. Turn back on to restore the credits cards.
+ */
+export const OFFER_CREDITS = false
 export const OVERAGE_USD_PER_MINUTE = 0.01
 export const CREDIT_PACKS_USD = [10, 50, 200] as const
 export type CreditPackUsd = (typeof CREDIT_PACKS_USD)[number]

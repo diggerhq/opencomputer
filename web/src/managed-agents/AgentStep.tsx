@@ -35,7 +35,7 @@ import {
 } from '@/components/ui/dropdown-menu'
 import { Input } from '@/components/ui/input'
 import { AuthContext } from '@/hooks/useAuth'
-import { TRIAL_CREDITS_USD } from '@/lib/billing-onramp'
+import { OFFER_CREDITS, TRIAL_CREDITS_USD } from '@/lib/billing-onramp'
 import { SELFHOST } from '@/lib/selfhost'
 import { notifyError, notifySuccess } from '@/lib/errors'
 import { cn } from '@/lib/utils'
@@ -244,7 +244,7 @@ export function AgentSetup({
   const onCredits = !agent.subscription && agent.choice === 'credits'
   // No subscription yet: the trial is the way in. Bringing a Claude or
   // ChatGPT plan stays available, underneath, and only then shows a command.
-  const creditsLead = !SELFHOST && !agent.subscription
+  const creditsLead = OFFER_CREDITS && !SELFHOST && !agent.subscription
 
   return (
     <>
@@ -317,7 +317,7 @@ export function AgentSetup({
           />
         ) : null}
       </div>
-      {!SELFHOST && agent.subscription ? (
+      {OFFER_CREDITS && !SELFHOST && agent.subscription ? (
         <div className="flex flex-wrap items-center justify-between gap-4 rounded-lg border border-dashed px-4 py-3">
           <div>
             <p className="text-foreground font-semibold">

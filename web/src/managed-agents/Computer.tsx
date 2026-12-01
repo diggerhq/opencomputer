@@ -1,3 +1,4 @@
+import { OFFER_CREDITS } from '@/lib/billing-onramp'
 import {
   useContext,
   useEffect,
@@ -1241,7 +1242,9 @@ function SetupContext({
               ? 'Codex on its own machine, with your repos. Ask in Slack; it runs tests, opens PRs and fixes CI.'
               : agentCard === 'claude'
                 ? 'Claude Code on its own machine, with your repos. Ask in Slack; it runs tests, opens PRs and fixes CI.'
-                : 'It runs in the cloud on your trial credits. Ask it to build something, and watch it work in the browser.'}
+                : OFFER_CREDITS
+                  ? 'It runs in the cloud on your trial credits. Ask it to build something, and watch it work in the browser.'
+                  : 'Your agent on its own machine, with your repos. Bring your Claude or ChatGPT plan to start.'}
           </p>
         </div>
       ) : step === 'github' ? (
