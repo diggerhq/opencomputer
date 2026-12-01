@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { harnessOnProfile, helloProfiles, profileHarnesses } from "../src/actors/computer/held-for-org/model-access/harnesses.js";
 import { noModelAccess } from "../src/actors/computer/held-for-org/model-access/model-access.js";
-import { NO_MODEL_CREDENTIAL, listsProfile, managedModelRoute, modelKey } from "../src/actors/computer/held-for-org/model-access/model-key.js";
+import { NO_MODEL_CREDENTIAL, freePlanRefusal, listsProfile, managedModelRoute, modelKey } from "../src/actors/computer/held-for-org/model-access/model-key.js";
 import type { ModelProfile } from "../src/host-protocol/model.js";
 
 /**
@@ -44,6 +44,14 @@ describe("managedModelRoute", () => {
       route: { mode: "profile", profile: "anthropic-key", vars: { token: "sk-ant-shared" }, key: await modelKey("anthropic-key", { token: "sk-ant-shared" }) },
       fallback: true,
     });
+  });
+
+  it("refuses a free organization, with its key or the shared one, and says how to go on", async () => {
+    const free = { origin: "https://app.example" };
+    for (const key of ["sk-or-org", null]) {
+      expect(await managedModelRoute(key, env, LISTED, free)).toEqual({ route: { mode: "refuse", reason: freePlanRefusal(free.origin) }, fallback: false });
+    }
+    expect(freePlanRefusal(free.origin)).toContain("https://app.example/billing");
   });
 
   it("refuses, in the backend's words, a profile the host's hello does not list", async () => {
