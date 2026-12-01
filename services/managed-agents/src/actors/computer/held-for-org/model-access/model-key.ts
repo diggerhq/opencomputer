@@ -73,6 +73,16 @@ export const CLAUDE_OAUTH_PROFILE = "claude-oauth";
 export const NO_MODEL_CREDENTIAL = "No model credential is configured for this computer.";
 
 /**
+ * Why a free organization (trial, or no plan) gets no managed models
+ * (2026-12-01): the managed path is for Pro and Max; a trial runs on the
+ * member's own Claude or ChatGPT plan. Its sessions on a subscription are not
+ * affected; this is only the managed route.
+ */
+export function freePlanRefusal(origin: string): string {
+  return `This organization has no Claude or ChatGPT plan connected, and OpenComputer's models need a paid plan. Connect your Claude or ChatGPT plan, or pick a plan at ${origin}/billing.`;
+}
+
+/**
  * A credential's `key` when its author has no better name (design C2): the
  * first 16 hex digits of sha256 over the profile, then every variable as
  * `name=value` in name order, joined by NUL. It names the credential without
@@ -106,7 +116,9 @@ export async function managedModelRoute(
   organizationKey: string | null,
   env: SharedModelEnv,
   profiles: readonly ModelProfile[] | undefined,
+  freePlan?: { origin: string },
 ): Promise<{ route: ModelRoute; fallback: boolean }> {
+  if (freePlan) return { route: { mode: "refuse", reason: freePlanRefusal(freePlan.origin) }, fallback: false };
   if (organizationKey) return { route: await profileRoute(profiles, organizationKeyProfile(organizationKey), { token: organizationKey }), fallback: false };
   if (env.COMPUTER_ANTHROPIC_API_KEY) return { route: await profileRoute(profiles, SHARED_KEY_PROFILE, { token: env.COMPUTER_ANTHROPIC_API_KEY }), fallback: true };
   return { route: { mode: "refuse", reason: NO_MODEL_CREDENTIAL }, fallback: true };

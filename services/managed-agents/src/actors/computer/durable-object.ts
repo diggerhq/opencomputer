@@ -1130,6 +1130,8 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
     }
     const resolved = await resolvePlan(this.env.OPENCOMPUTER_BILLING, this.accountId());
     if (!resolved.known) return resolved;
+    // Paid now: the managed route the host holds was a refusal (managedModel), so it gets the real one.
+    const upgraded = cached === "free" && resolved.plan === "paid";
     this.put("plan", resolved.plan);
     if (resolved.usagePlan) this.put("usagePlan", resolved.usagePlan);
     else this.remove("usagePlan");
@@ -1138,6 +1140,7 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
     if (resolved.trialEndsAt !== null) this.put("trialEndsAt", String(resolved.trialEndsAt));
     else this.remove("trialEndsAt");
     this.put("planCheckedAt", String(Date.now()));
+    if (upgraded && this.socket()) this.ctx.waitUntil(this.hostCredentials().then((frame) => void this.send({ t: "credentials", ...frame })));
     return resolved;
   }
 
@@ -2590,7 +2593,11 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
 
   /** The organization's managed models: no key in the host's credentials; the profile route that carries it, or a refusal. */
   private async managedModel(key: string | null): Promise<{ credentials: ModelCredentials; route: ModelRoute; fallback: boolean }> {
-    return { credentials: {}, ...(await managedModelRoute(key, this.env, this.liveHost()?.profiles)) };
+    // A free organization (trial, or no plan) never runs on the managed models, whatever its key (2026-12-01):
+    // the route is a refusal that says to connect a plan. Billing that cannot answer counts as paid (plan.ts).
+    const { plan, known } = isPoolId(this.setting("accountId") ?? "") ? { plan: "paid", known: false } : await this.knownPlan();
+    const freePlan = known && plan === "free" ? { origin: publicOrigin(this.env) } : undefined;
+    return { credentials: {}, ...(await managedModelRoute(key, this.env, this.liveHost()?.profiles, freePlan)) };
   }
 
   /**
