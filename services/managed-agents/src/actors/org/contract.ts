@@ -92,6 +92,8 @@ export type CreateSession = CreateSessionBody & {
   turnId?: string;
   /** The request's trace, carried to the first turn; not part of the create's idempotency. */
   trace?: string;
+  /** The dashboard user id for PostHog. Set by the edge, never read from a request body, not stored. */
+  analyticsUserId?: string;
   /** With `input`: the first turn's attachments, reserved by the edge (`attachmentReserve`) before the create; what the turn carries. */
   attachments?: AttachmentMeta[];
 };

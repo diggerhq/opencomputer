@@ -64,6 +64,7 @@ import {
   trackFirstSessionStartClicked,
   trackSetupSlackClicked,
 } from './computer-analytics'
+import { trackOnboardingCompleted } from '@/lib/funnel-analytics'
 import { ChatTextarea } from '@/components/chat-textarea'
 import {
   AgentCard,
@@ -197,6 +198,17 @@ function ComputerPageContent() {
   const step = status.data
     ? setupStep(status.data, sessions.data, githubSkipped)
     : null
+  const sawSetup = useRef(false)
+  useEffect(() => {
+    if (step) {
+      sawSetup.current = true
+      return
+    }
+    if (!sawSetup.current || !status.data) return
+    sawSetup.current = false
+    const viaSlack = (sessions.data ?? []).some((s) => s.slackUrl != null)
+    trackOnboardingCompleted(viaSlack ? 'slack' : 'web')
+  }, [step, status.data, sessions.data])
   const [waitedForFirstTask, setWaitedForFirstTask] = useState(false)
   const [firstTaskDismissed, setFirstTaskDismissed] = useState(false)
   if (step === 'start' && !waitedForFirstTask) setWaitedForFirstTask(true)

@@ -35,7 +35,7 @@ import {
 import { runAutumnMeter } from "./autumn_meter";
 import { runBillingClock } from "./billing_clock";
 import { PUBLIC_PROMO_PREFIX, handlePublicPromo, runPromoRevertSweep } from "./promo";
-import { runSlackConnectInvites } from "./slack_connect";
+import { isWorkEmail, runSlackConnectInvites } from "./slack_connect";
 import { runActivationAlerts } from "./slack_alerts";
 import { disableManagedBilling, enableManagedBilling } from "./model_billing";
 import { runModelMeter, syncModelCaps } from "./model_meter";
@@ -86,7 +86,7 @@ import {
   withComputerApiCors,
   COMPUTER_API_PREFIX,
 } from "./computer_api";
-import { emitBillingEvent, type BillingEventsEnv } from "./billing_events";
+import { captureOrgEvent, emitBillingEvent, type BillingEventsEnv } from "./billing_events";
 import { sendLoopsEvent, type LoopsEnv } from "./loops";
 import {
   type EdgeRequestFacts,
@@ -626,7 +626,7 @@ async function authLogin(req: Request, env: Env): Promise<Response> {
  * login can land the user in the team they were invited to.
  */
 export async function acceptPendingInvitations(
-  env: Pick<Env, "OPENCOMPUTER_DB">,
+  env: Pick<Env, "OPENCOMPUTER_DB"> & BillingEventsEnv,
   userID: string,
   email: string,
   nowSec: number,
@@ -644,6 +644,16 @@ export async function acceptPendingInvitations(
   const pending = results ?? [];
   if (pending.length === 0) return null;
 
+  const joined: typeof pending = [];
+  for (const inv of pending) {
+    const existing = await env.OPENCOMPUTER_DB.prepare(
+      `SELECT 1 AS ok FROM org_memberships WHERE org_id = ?1 AND user_id = ?2`,
+    )
+      .bind(inv.org_id, userID)
+      .first();
+    if (!existing) joined.push(inv);
+  }
+
   const statements: D1PreparedStatement[] = [];
   for (const inv of pending) {
     const role = ["owner", "admin", "member"].includes(inv.role) ? inv.role : "member";
@@ -659,6 +669,10 @@ export async function acceptPendingInvitations(
     );
   }
   await env.OPENCOMPUTER_DB.batch(statements);
+  for (const inv of joined) {
+    const role = ["owner", "admin", "member"].includes(inv.role) ? inv.role : "member";
+    await captureOrgEvent(env, "member.joined", userID, inv.org_id, { role, new_to_org: true });
+  }
   return pending[0].org_id;
 }
 
@@ -988,6 +1002,7 @@ async function completeAuthCallback(
       authMethod: tokenBody.authentication_method,
       planIntent,
       cookie: readCookie(req.headers.get("cookie"), FIRST_TOUCH_COOKIE),
+      workEmail: isWorkEmail(profile.email),
     });
   }
 
@@ -1464,6 +1479,7 @@ async function authCLIExchange(req: Request, env: Env, ctx?: ExecutionContext): 
       authMethod: providerBody?.authentication_method,
       planIntent: null,
       cookie: null,
+      workEmail: isWorkEmail(typedProfile.email),
     });
   }
 

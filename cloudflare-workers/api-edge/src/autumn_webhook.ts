@@ -22,6 +22,7 @@ import { emitBillingEvent, type BillingEventName, type BillingEventsEnv } from "
 import { notifyTrialEvent, syncLoopsPlan, trialReason, type LoopsEnv } from "./loops";
 import { sendSlackAlert, trialEndedAlert } from "./slack_alerts";
 import { activatePromoClaim } from "./promo_claims";
+import { orgCampaign, orgPromo } from "./funnel_attribution";
 
 // AutumnApiEnv is the minimal binding set for calling Autumn's REST API
 // (GetCustomer / checkout). The dashboard handlers satisfy this without the
@@ -810,7 +811,13 @@ export async function syncAutumnToD1(env: AutumnSyncEnv, orgID: string): Promise
 
   // After the writes, so the event's send time never widens the window in which
   // a concurrent projection can interleave.
-  if (planChange) await emitBillingEvent(env, "billing.plan_changed", { orgId: orgID, data: planChange });
+  if (planChange) {
+    const [campaign, promo] = await Promise.all([orgCampaign(env.OPENCOMPUTER_DB, orgID), orgPromo(env.OPENCOMPUTER_DB, orgID)]);
+    await emitBillingEvent(env, "billing.plan_changed", {
+      orgId: orgID,
+      data: { ...planChange, ...(campaign ? { campaign } : {}), ...(promo && planChange.to !== "base" ? { promo } : {}) },
+    });
+  }
 
   // Lifecycle email (088), on the transition only: the first trial warning and
   // a fresh halt on a trial limit. notifyTrialEvent also claims each event once

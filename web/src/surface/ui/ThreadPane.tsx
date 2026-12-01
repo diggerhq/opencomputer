@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { ProposalRow, ResultRow } from '@opencomputer/sdk/computer'
 import { Button } from '@/components/ui/button'
 import { Kbd } from '@/components/ui/kbd'
@@ -22,6 +22,10 @@ import { MenuButton, type MenuItem } from './MenuButton'
 import { Conversation } from './Conversation'
 import { Delivered } from './Delivered'
 import { SettingsPickers } from './SettingsPickers'
+import {
+  trackFirstCompletedSessionOnce,
+  trackShareOpened,
+} from '@/lib/funnel-analytics'
 
 // S3: the thread pane.
 
@@ -262,6 +266,22 @@ export function ThreadPane({ sid }: { sid: string }) {
   const missing = useS((s) => s.missing[sid] === true)
   const unopened = useS((s) => s.unopened[sid] === true)
   const me = useS((s) => s.me)
+  const ownerId = thread?.session.owner.id
+  const status = thread?.session.status
+  const finished =
+    !!thread &&
+    status !== 'running' &&
+    status !== 'starting' &&
+    Boolean(thread.session.lastText || thread.session.lastTurn)
+
+  useEffect(() => {
+    if (!me || !ownerId) return
+    if (ownerId === me) {
+      if (finished) trackFirstCompletedSessionOnce({ sessionId: sid })
+      return
+    }
+    trackShareOpened(sid)
+  }, [finished, ownerId, me, sid])
 
   if (!thread && missing)
     return (
@@ -296,7 +316,6 @@ export function ThreadPane({ sid }: { sid: string }) {
     )
   if (!thread) return <div className={IN} data-pane="thread" />
 
-  const status = thread.session.status
   // A thread opened by link may be someone else's: say whose.
   const owner =
     thread.session.owner.id === me ? null : thread.session.owner.name

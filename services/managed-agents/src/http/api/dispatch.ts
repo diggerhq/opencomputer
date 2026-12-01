@@ -100,7 +100,8 @@ async function routeApi(
   if (ACTOR_OPS.has(route.op)) {
     // `Session.owner`'s name and email: the credential's, for a person or their key.
     const person = p.kind === "member" || p.kind === "key" ? { name: identity.userName ?? null, email: identity.userEmail ?? null } : undefined;
-    return actorRoute(request, env, p, person, route, idem, out, waitUntil);
+    const analyticsUserId = p.kind === "member" || p.kind === "key" ? identity.userId : undefined;
+    return actorRoute(request, env, p, person, route, idem, out, waitUntil, analyticsUserId);
   }
   // The Computer's own routes (secrets, tickets), as the same principal.
   const ua = request.headers.get("user-agent");
