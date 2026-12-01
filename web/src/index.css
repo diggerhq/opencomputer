@@ -33,6 +33,16 @@
   src: url('@fontsource-variable/geist-mono/files/geist-mono-latin-wght-normal.woff2')
     format('woff2-variations');
 }
+/* Work surface only (Inter 400 body, 500 emphasis). The rest of the dashboard
+   stays on Geist. Latin subset, same as the faces above. */
+@font-face {
+  font-family: 'Inter Variable';
+  font-style: normal;
+  font-display: swap;
+  font-weight: 100 900;
+  src: url('@fontsource-variable/inter/files/inter-latin-wght-normal.woff2')
+    format('woff2-variations');
+}
 
 @custom-variant dark (&:is(.dark *));
 
@@ -418,7 +428,8 @@
   }
 }
 
-/* The caret at the end of a reply that is still streaming (surface Conversation.tsx). */
+/* The caret at the end of a reply that is still streaming (surface Conversation.tsx).
+   A short pulse in the live color, ending visible so reduced motion keeps it. */
 .caret-end::after {
   content: '';
   display: inline-block;
@@ -427,6 +438,58 @@
   margin-left: 2px;
   vertical-align: -2px;
   border-radius: 1px;
-  background: color-mix(in oklab, var(--foreground) 55%, transparent);
-  animation: var(--animate-breathe);
+  background: var(--live, var(--foreground));
+  animation: caret-pulse 1.1s ease-in-out infinite;
+}
+@keyframes caret-pulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.25;
+  }
+}
+
+/* The work surface (/computer/work) is its own full-screen page. Tokens live
+   on <html> so portaled menus and tooltips inherit them, and leave with the
+   page. Filled actions stay ink; brand blue is the live state and the focus
+   ring. Body is 400, emphasis is 500. */
+html:has(.surface) {
+  --font-sans:
+    'Inter Variable', ui-sans-serif, system-ui, -apple-system, 'Segoe UI',
+    Roboto, Helvetica, Arial, sans-serif;
+  --live: #1264a3;
+  --ring: #1264a3;
+  caret-color: var(--live);
+  scrollbar-color: color-mix(in oklab, var(--foreground) 28%, transparent)
+    transparent;
+}
+html:has(.surface) body {
+  font-family: var(--font-sans);
+}
+html:not(.dark):has(.surface) {
+  --foreground: #161513;
+  --strong: #161513;
+  --card-foreground: #161513;
+  --popover-foreground: #161513;
+  --sidebar-foreground: #161513;
+  --secondary-foreground: #161513;
+  --accent-foreground: #161513;
+}
+html.dark:has(.surface) {
+  --live: #8ec6ef;
+  --ring: #8ec6ef;
+}
+html:has(.surface) .font-medium,
+html:has(.surface) .font-semibold,
+html:has(.surface) .font-bold {
+  font-weight: 500;
+}
+html:has(.surface) ::selection {
+  background: color-mix(in oklab, var(--live) 28%, transparent);
+}
+html:has(.surface) * {
+  scrollbar-color: color-mix(in oklab, var(--foreground) 28%, transparent)
+    transparent;
 }

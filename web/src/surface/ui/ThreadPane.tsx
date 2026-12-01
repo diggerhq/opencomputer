@@ -5,7 +5,14 @@ import { Kbd } from '@/components/ui/kbd'
 import { SlackMark } from '@/components/slack-mark'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import { cn } from '@/lib/utils'
-import { useList, useS, useSurface, useThread, useTrack } from '../hooks'
+import {
+  useConversation,
+  useList,
+  useS,
+  useSurface,
+  useThread,
+  useTrack,
+} from '../hooks'
 import type { Layout } from '../store/surface-state'
 import type { ThreadView } from '../store/views'
 import { I } from './icons'
@@ -16,6 +23,7 @@ import { useConfirm } from './use-confirm'
 import { MergeButton } from './MergeButton'
 import { ResultIcon } from './ResultIcon'
 import { Rich } from './Rich'
+import { Mk } from './Mark'
 import { Tip } from './Tip'
 import { Composer } from './Composer'
 import { MenuButton, type MenuItem } from './MenuButton'
@@ -223,7 +231,10 @@ function Results({
                   </small>
                 )}
               </Button>
-              <MergeButton result={r} className="border-background rounded-l-none border-l" />
+              <MergeButton
+                result={r}
+                className="border-background rounded-l-none border-l"
+              />
             </span>
           )
         })}
@@ -268,6 +279,10 @@ export function ThreadPane({ sid }: { sid: string }) {
   const me = useS((s) => s.me)
   const ownerId = thread?.session.owner.id
   const status = thread?.session.status
+  // The open turn can be running before the feed's session row says so.
+  const liveTurn = useConversation(sid).items.some(
+    (i) => i.kind === 'work' && !i.settled,
+  )
   const finished =
     !!thread &&
     status !== 'running' &&
@@ -321,7 +336,7 @@ export function ThreadPane({ sid }: { sid: string }) {
     thread.session.owner.id === me ? null : thread.session.owner.name
   const slack = thread.session.origin.slack
   const settings = thread.session.settings
-  const working = status === 'running' || status === 'starting'
+  const working = status === 'running' || status === 'starting' || liveTurn
 
   // A typed reply to a single open question is its answer (T3); one with
   // files is a message, since an answer carries none.
@@ -345,7 +360,10 @@ export function ThreadPane({ sid }: { sid: string }) {
       { label: 'Rename', onSelect: () => setRenaming(sid) },
     ]
     if (!trackId && !thread.done)
-      items.push({ label: 'Track it', onSelect: () => surface.trackIt(sid) })
+      items.push({
+        label: 'Start a track',
+        onSelect: () => surface.trackIt(sid),
+      })
     if (others.length)
       items.push({
         label: 'Move to a track',
@@ -380,7 +398,10 @@ export function ThreadPane({ sid }: { sid: string }) {
         onSelect: () => surface.keep(sid, !thread.keep),
       })
     if (surface.canLink)
-      items.push({ label: 'Copy link', onSelect: () => surface.copyLink({ thread: sid }) })
+      items.push({
+        label: 'Copy link',
+        onSelect: () => surface.copyLink({ thread: sid }),
+      })
     items.push('sep', {
       label: 'Delete',
       danger: true,
@@ -418,13 +439,21 @@ export function ThreadPane({ sid }: { sid: string }) {
             </span>
           ) : thread.waiting ? (
             thread.waiting
+          ) : working ? (
+            <span className="inline-flex items-center gap-1.5 text-[var(--live)]">
+              <Mk mark="working" small />
+              Running
+            </span>
           ) : track && layout === 'L3' ? (
             `in ${track.name}`
           ) : (
             ''
           )}
           {owner &&
-            (thread.done || thread.waiting || (track && layout === 'L3')
+            (thread.done ||
+            thread.waiting ||
+            working ||
+            (track && layout === 'L3')
               ? ` · ${owner}`
               : owner)}
         </span>
@@ -451,13 +480,13 @@ export function ThreadPane({ sid }: { sid: string }) {
           </Button>
         )}
         {!trackId && !thread.done && (
-          <Tip label="Give this room to grow: a goal, a doc, more threads  T">
+          <Tip label="Puts this thread in a new track: a goal, a shared doc, and room for more threads.  T">
             <Button
               variant="outline"
               size="sm"
               onClick={() => surface.trackIt(sid)}
             >
-              {I.track}Track it
+              {I.track}Start a track
             </Button>
           </Tip>
         )}

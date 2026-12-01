@@ -40,7 +40,8 @@ import { Rich } from './Rich'
 import { Tip } from './Tip'
 
 // The conversation of a thread or of a track's agent: messages, a turn's
-// steps (one line once it has ended), structural lines with their Undo, and asks as blocks.
+// steps (open while it runs, one line once it has ended), structural lines
+// with their Undo, and asks as blocks.
 
 const PAGE = 200
 // Where the reader was in each conversation, for when they return (R44), with
@@ -158,16 +159,22 @@ function StepLine({ step }: { step: Step }) {
     <div
       className={cn(
         'text-muted-foreground text-meta flex items-start gap-2',
-        step.status === 'failed' && WARN,
+        step.status === 'failed' && 'text-status-error',
       )}
     >
-      <span className={cn(SLOT, '[&>svg]:text-faint h-lh')}>
+      <span
+        className={cn(
+          SLOT,
+          '[&>svg]:text-faint h-lh',
+          step.status === 'failed' && '[&>svg]:text-status-error',
+        )}
+      >
         {step.status === 'running' ? (
           <Mk mark="working" small />
         ) : step.status === 'done' ? (
           I.check
         ) : (
-          '×'
+          I.x
         )}
       </span>
       <span className="min-w-0">
@@ -234,7 +241,68 @@ function workLabel(item: Extract<Item, { kind: 'work' }>): ReactNode {
   )
 }
 
+// m:ss, growing to h:mm:ss. Tabular figures keep the header from shifting.
+function liveClock(ms: number): string {
+  const s = Math.max(0, Math.floor(ms / 1000))
+  const m = Math.floor(s / 60)
+  const h = Math.floor(m / 60)
+  const pad = (n: number) => String(n % 60).padStart(2, '0')
+  if (h > 0) return `${h}:${pad(m)}:${pad(s)}`
+  return `${m}:${pad(s)}`
+}
+
+// While a turn is running its steps stay in view: a closed line reads as an
+// idle page. Settling collapses them, once, to the summary.
+function LiveWork({ item }: { item: Extract<Item, { kind: 'work' }> }) {
+  const now = useNow(true)
+  const elapsed = Math.max(0, now - Date.parse(item.at))
+  const failed = item.entries.filter(
+    (en) => en.kind === 'step' && en.status === 'failed',
+  ).length
+  const nowEntry = current(item)
+  const spoken =
+    nowEntry?.kind === 'step'
+      ? nowEntry.title
+      : nowEntry?.kind === 'thinking'
+        ? 'Thinking'
+        : item.entries.length
+          ? 'Working'
+          : 'Starting'
+  return (
+    <div className="max-w-180" data-live="running">
+      <div className="text-meta flex h-6 items-center gap-2">
+        <span className={SLOT}>
+          <Mk mark="working" small />
+        </span>
+        <span className="font-medium text-[var(--live)]">Running</span>
+        {failed > 0 && (
+          <span className="text-status-error flex-none">{failed} failed</span>
+        )}
+        <span className="text-muted-foreground ml-auto w-12 flex-none text-right tabular-nums">
+          {liveClock(Number.isNaN(elapsed) ? 0 : elapsed)}
+        </span>
+      </div>
+      <div className="mt-1.5 flex flex-col gap-1.5 pl-5">
+        {item.entries.length === 0 ? (
+          <div className="text-muted-foreground text-meta">Starting</div>
+        ) : (
+          item.entries.map((en) => <EntryView key={en.key} entry={en} />)
+        )}
+      </div>
+      <span className="sr-only" role="status">
+        Running. {spoken}
+        {failed > 0 ? `. ${failed} failed` : ''}
+      </span>
+    </div>
+  )
+}
+
 function Work({ item }: { item: Extract<Item, { kind: 'work' }> }) {
+  if (!item.settled) return <LiveWork item={item} />
+  return <SettledWork item={item} />
+}
+
+function SettledWork({ item }: { item: Extract<Item, { kind: 'work' }> }) {
   const failed = item.entries.filter(
     (en) => en.kind === 'step' && en.status === 'failed',
   ).length
@@ -321,7 +389,7 @@ function SubagentRow({ row: r }: { row: SubRow }) {
           ) : sub.status === 'completed' ? (
             I.check
           ) : (
-            '×'
+            I.x
           )}
         </span>
         <span
@@ -681,6 +749,11 @@ function Transcript(props: {
   )
   const ref = useRef<HTMLDivElement>(null)
   const pinned = useRef(true)
+  const [atEnd, setAtEnd] = useState(true)
+  const pin = (next: boolean) => {
+    pinned.current = next
+    setAtEnd((prev) => (prev === next ? prev : next))
+  }
   // Distance from the end to hold when earlier items are revealed above.
   const hold = useRef<number | null>(null)
   const lastKey = useRef<string | undefined>(undefined)
@@ -707,7 +780,12 @@ function Transcript(props: {
     // the end does not overshoot and come back once it is measured.
     estimateSize: (i) => {
       const r = rows[i]
-      return r.day ? 36 : (r.item && ESTIMATE[r.item.kind]) || 72
+      if (r.day) return 36
+      // A running turn is as tall as its steps, so following the end does not
+      // jump when the row is measured.
+      if (r.item?.kind === 'work' && !r.item.settled)
+        return 32 + Math.max(1, r.item.entries.length) * 26
+      return (r.item && ESTIMATE[r.item.kind]) || 72
     },
     getItemKey: (i) => rows[i].key,
     // The list starts below the pane's padding and "Show earlier", which is
@@ -727,7 +805,7 @@ function Transcript(props: {
   // before the pane's own scroll handler runs.
   const look = (el: HTMLDivElement) => {
     const now = at(el)
-    pinned.current = following(pinned.current, seen.current, now)
+    pin(following(pinned.current, seen.current, now))
     seen.current = now
   }
 
@@ -736,7 +814,7 @@ function Transcript(props: {
     const el = ref.current
     if (!el) return
     const was = places.get(sid)
-    pinned.current = was ? was.end : true
+    pin(was ? was.end : true)
     if (was && !was.end) {
       el.scrollTop = was.top
       seen.current = at(el)
@@ -759,7 +837,7 @@ function Transcript(props: {
       last.kind === 'user' &&
       last.state === 'sending'
     )
-      pinned.current = true
+      pin(true)
     lastKey.current = last?.key
     if (hold.current !== null) {
       el.scrollTop = el.scrollHeight - hold.current
@@ -788,61 +866,78 @@ function Transcript(props: {
   }
 
   return (
-    <>
-      <div
-        className={cn(
-          "flex flex-1 [scrollbar-width:thin] flex-col gap-4 overflow-y-auto pt-4 pb-2 [overflow-anchor:none] before:flex-1 before:content-['']",
-          MEASURE,
-        )}
-        id={id}
-        ref={ref}
-        onScroll={onScroll}
-      >
-        {items.length > n && (
+    <div className="flex min-h-0 flex-1 flex-col">
+      <div className="relative flex min-h-0 flex-1 flex-col">
+        <div
+          className={cn(
+            'flex min-h-0 flex-1 [scrollbar-width:thin] flex-col gap-4 overflow-y-auto pt-6 pb-8 [overflow-anchor:none]',
+            MEASURE,
+          )}
+          id={id}
+          ref={ref}
+          onScroll={onScroll}
+        >
+          {items.length > n && (
+            <Button
+              variant="outline"
+              size="sm"
+              className="flex-none self-center"
+              onClick={() => {
+                const el = ref.current
+                if (el) hold.current = el.scrollHeight - el.scrollTop
+                setN(n + PAGE)
+              }}
+            >
+              Show earlier
+            </Button>
+          )}
+          {rows.length > 0 && (
+            <div
+              className="relative flex-none"
+              style={{ height: v.getTotalSize() }}
+            >
+              {v.getVirtualItems().map((it) => {
+                const row = rows[it.index]
+                return (
+                  <div
+                    key={it.key}
+                    ref={v.measureElement}
+                    data-index={it.index}
+                    className={cn(
+                      'absolute top-0 left-0 flex w-full flex-col',
+                      it.index > 0 && 'pt-4',
+                    )}
+                    style={{ transform: `translateY(${it.start}px)` }}
+                  >
+                    {row.item ? (
+                      <ItemView item={row.item} />
+                    ) : (
+                      <DayLine at={row.day!} />
+                    )}
+                  </div>
+                )
+              })}
+            </div>
+          )}
+          {children}
+        </div>
+        {!atEnd && (
           <Button
-            variant="outline"
             size="sm"
-            className="flex-none self-center"
+            variant="outline"
+            className="bg-popover shadow-overlay absolute bottom-3 left-1/2 z-[2] -translate-x-1/2 rounded-full"
             onClick={() => {
               const el = ref.current
-              if (el) hold.current = el.scrollHeight - el.scrollTop
-              setN(n + PAGE)
+              if (!el) return
+              pin(true)
+              toEnd(el)
             }}
           >
-            Show earlier
+            Jump to latest
           </Button>
         )}
-        {rows.length > 0 && (
-          <div
-            className="relative flex-none"
-            style={{ height: v.getTotalSize() }}
-          >
-            {v.getVirtualItems().map((it) => {
-              const row = rows[it.index]
-              return (
-                <div
-                  key={it.key}
-                  ref={v.measureElement}
-                  data-index={it.index}
-                  className={cn(
-                    'absolute top-0 left-0 flex w-full flex-col',
-                    it.index > 0 && 'pt-4',
-                  )}
-                  style={{ transform: `translateY(${it.start}px)` }}
-                >
-                  {row.item ? (
-                    <ItemView item={row.item} />
-                  ) : (
-                    <DayLine at={row.day!} />
-                  )}
-                </div>
-              )
-            })}
-          </div>
-        )}
-        {children}
       </div>
       {waiting.length > 0 && <Dock sid={sid} items={waiting} />}
-    </>
+    </div>
   )
 }

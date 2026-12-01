@@ -72,7 +72,7 @@ const KEYS: [string, string[]][] = [
   ['Done', ['E']],
   ['Merge the pull request, when a thread suggests done', ['M']],
   ['Undo', ['Z']],
-  ['Track it', ['T']],
+  ['Start a track', ['T']],
   ['Review changes', ['Space']],
   ['Summary or full diff, in a review', ['F']],
   ['Layout', ['1', '2', '3']],

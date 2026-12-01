@@ -89,15 +89,23 @@ function Shell({
     [surface],
   )
   // On a phone the list covers the panes: what is opened from it comes in
-  // front, and the list button brings the list back.
+  // front, and the list button brings the list back. A deep link is already
+  // open on the first paint, so the list steps aside then too.
   const where = `${loc.thread}|${loc.track}|${loc.result}|${loc.start}`
   const lastWhere = useRef(where)
+  const phoneSeen = useRef(false)
   useEffect(() => {
+    const phone = window.matchMedia('(max-width: 700px)').matches
+    if (!phoneSeen.current) {
+      phoneSeen.current = true
+      if ((loc.thread || loc.track) && !listHidden && phone)
+        surface.toggleList()
+      return
+    }
     if (lastWhere.current === where) return
     lastWhere.current = where
-    if (!listHidden && window.matchMedia('(max-width: 700px)').matches)
-      surface.toggleList()
-  }, [where, listHidden, surface])
+    if (!listHidden && phone) surface.toggleList()
+  }, [where, listHidden, surface, loc.thread, loc.track])
   // The tab says when something is blocked on the person (R27).
   useEffect(() => {
     document.title = `${blocked ? '● ' : ''}OpenComputer`

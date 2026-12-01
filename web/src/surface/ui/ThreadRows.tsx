@@ -180,11 +180,13 @@ export function ThreadRow({
             tabIndex={-1}
             {...own(() => surface.setTrackTab(t.trackId!, 'results'))}
           >
-            {shown ? `+${more}` : `${more} ${more === 1 ? 'result' : 'results'}`}
+            {shown
+              ? `+${more}`
+              : `${more} ${more === 1 ? 'result' : 'results'}`}
           </span>
         )}
         {time && (
-          <span className="text-faint w-8 flex-none text-right text-xs tabular-nums">
+          <span className="text-muted-foreground w-8 flex-none text-right text-xs tabular-nums">
             {ago(t.session.lastActiveAt)}
           </span>
         )}
