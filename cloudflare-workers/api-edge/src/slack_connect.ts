@@ -1,5 +1,6 @@
-// Slack Connect per signup (serverless-agents-ws 089). Each new user gets a
-// shared channel with the team in our Slack workspace: the cron creates
+// Slack Connect per activated signup (serverless-agents-ws 089). Each new user
+// whose org has run a managed-agent session (from Slack, the web or the API)
+// gets a shared channel with the team in our Slack workspace: the cron creates
 // #opencomputer-<company> (one per work-email domain, one per user for free
 // email), adds the team, and sends a Slack Connect invite to the user's email.
 //
@@ -10,11 +11,14 @@
 // channels:manage, channels:read, conversations.connect:write); a user token with
 // the matching user scopes works too. The token's own user is the channel's
 // creator and is left out of the team invite.
-// Dormant unless SLACK_CONNECT_TOKEN and SLACK_CONNECT_SINCE are set; SINCE
-// keeps the first deploy from inviting every user who signed up before it.
+// Dormant unless SLACK_CONNECT_TOKEN, SLACK_CONNECT_SINCE and SERVERLESS_AGENTS_DB
+// are set; SINCE keeps the first deploy from inviting every user who signed up
+// before it. A signup who never runs a session is never invited.
 
 export interface SlackConnectEnv {
   OPENCOMPUTER_DB: D1Database;
+  // The managed-agent session index (session_creations), read-only.
+  SERVERLESS_AGENTS_DB?: D1Database;
   SLACK_CONNECT_TOKEN?: string;
   SLACK_CONNECT_SINCE?: string; // unix seconds; only users created at or after it
   SLACK_CONNECT_TEAM_USER_IDS?: string; // comma-separated Slack user ids added to every channel
@@ -127,19 +131,36 @@ export async function runSlackConnectInvites(
 ): Promise<{ invited: number; skipped: number; failed: number; pending: number }> {
   const counts = { invited: 0, skipped: 0, failed: 0, pending: 0 };
   const since = Number(env.SLACK_CONNECT_SINCE);
-  if (!env.SLACK_CONNECT_TOKEN || !Number.isFinite(since) || since <= 0) return counts;
+  const sessions = env.SERVERLESS_AGENTS_DB;
+  if (!env.SLACK_CONNECT_TOKEN || !sessions || !Number.isFinite(since) || since <= 0) return counts;
   const batch = Number(env.SLACK_CONNECT_BATCH) || DEFAULT_BATCH;
   const nowSec = Math.floor(nowMs / 1000);
+
+  // Orgs with a countable session since SINCE. The two databases cannot be
+  // joined, so the ids go across as a JSON array.
+  const active = await sessions
+    .prepare(
+      `SELECT DISTINCT account_id FROM session_creations
+        WHERE created_at >= ?1 AND COALESCE(countable, 1) = 1`,
+    )
+    .bind(new Date(since * 1000).toISOString())
+    .all<{ account_id: string }>();
+  const orgIDs = (active.results ?? []).map((r) => r.account_id);
+  if (orgIDs.length === 0) return counts;
 
   const { results } = await env.OPENCOMPUTER_DB.prepare(
     `SELECT u.id AS user_id, u.email, u.created_at, s.channel_name, s.channel_id, s.attempts
        FROM users u
        LEFT JOIN slack_connect_invites s ON s.user_id = u.id
       WHERE u.created_at >= ?1 AND (s.user_id IS NULL OR s.status = 'pending')
+        AND (EXISTS (SELECT 1 FROM org_memberships m, json_each(?3) j
+                      WHERE m.user_id = u.id AND m.org_id = j.value)
+          OR EXISTS (SELECT 1 FROM orgs o, json_each(?3) j
+                      WHERE o.owner_user_id = u.id AND o.id = j.value))
       ORDER BY u.created_at ASC
       LIMIT ?2`,
   )
-    .bind(since, batch)
+    .bind(since, batch, JSON.stringify(orgIDs))
     .all<Candidate>();
 
   for (const c of results ?? []) {

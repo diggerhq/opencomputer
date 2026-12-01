@@ -2574,8 +2574,8 @@ export default {
     ctx.waitUntil(
       runRetentionSweep(env).catch((err) => console.error("retention: run failed", err)),
     );
-    // Slack Connect invite per signup, regardless of billing config. Dormant
-    // unless SLACK_CONNECT_TOKEN is set. See slack_connect.ts.
+    // Slack Connect invite per activated signup, regardless of billing config. Dormant
+    // unless SLACK_CONNECT_TOKEN and SERVERLESS_AGENTS_DB are set. See slack_connect.ts.
     ctx.waitUntil(
       runSlackConnectInvites(env, Date.now()).catch((err) => console.error("slack-connect: run failed", err)),
     );
