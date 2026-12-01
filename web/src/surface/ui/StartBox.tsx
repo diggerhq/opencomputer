@@ -15,12 +15,16 @@ export function StartBox() {
   const surface = useSurface()
   const orgId = useContext(AuthContext)?.user?.orgId ?? ''
   const [settings, setSettings] = useState<SettingsPatch>({})
-  // Cached from setup when they came from there. Until it is known, suggest
-  // work that does not need a repository.
+  // The dashboard's computer status says whether GitHub is connected. The
+  // desktop shell does not serve that route, and a 404 there is a console
+  // error, so this query stays on the web. Until it is known, suggest work
+  // that does not need a repository.
   const computer = useQuery({
     queryKey: computerQueryKey,
     queryFn: getComputer,
+    enabled: surface.host.platform === 'web',
     staleTime: 30_000,
+    retry: false,
   })
   const repoConnected = computer.data?.github.connected === true
   const asks = exampleAsks(repoConnected)
