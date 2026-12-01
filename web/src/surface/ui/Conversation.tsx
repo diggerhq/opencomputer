@@ -311,7 +311,10 @@ function SettledWork({ item }: { item: Extract<Item, { kind: 'work' }> }) {
   const running =
     !item.settled && now?.kind === 'step' && now.status === 'running'
   return (
-    <Collapsible className="-my-1 max-w-180">
+    <Collapsible
+      className="-my-1 max-w-180"
+      data-turn-live={item.settled ? undefined : ''}
+    >
       <CollapsibleTrigger className={FOLD}>
         <span className={SLOT}>
           {running ? (

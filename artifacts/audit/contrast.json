@@ -1,0 +1,452 @@
+[
+  {
+    "name": "current-thread",
+    "sel": "body",
+    "color": "rgb(22, 21, 19)",
+    "bg": "rgb(250, 248, 245)",
+    "parentBg": "rgba(0, 0, 0, 0)",
+    "size": "16px",
+    "text": "Digger\nNew\nN\n\nNothing here yet.\n\nI\nigor\n",
+    "ratio": 17.21
+  },
+  {
+    "name": "current-thread",
+    "sel": ".text-muted-foreground",
+    "color": "rgb(102, 99, 92)",
+    "bg": "rgba(0, 0, 0, 0)",
+    "parentBg": "rgba(0, 0, 0, 0)",
+    "size": "14px",
+    "text": "",
+    "ratio": 3.5
+  },
+  {
+    "name": "current-thread",
+    "sel": "button",
+    "color": "rgb(22, 21, 19)",
+    "bg": "rgb(253, 253, 251)",
+    "parentBg": "rgba(0, 0, 0, 0)",
+    "size": "12.8px",
+    "text": "Digger",
+    "ratio": 17.92
+  },
+  {
+    "name": "direction-a-onboarding.png",
+    "sel": "body",
+    "color": "rgb(28, 27, 22)",
+    "bg": "rgb(246, 244, 239)",
+    "parentBg": "rgba(0, 0, 0, 0)",
+    "size": "16px",
+    "text": "opencomputer\nTrial · 412 min · 3 days le",
+    "ratio": 15.69
+  },
+  {
+    "name": "direction-a-onboarding.png",
+    "sel": ".text-muted-foreground",
+    "color": "rgb(92, 86, 76)",
+    "bg": "rgba(0, 0, 0, 0)",
+    "parentBg": "rgba(0, 0, 0, 0)",
+    "size": "14px",
+    "text": "",
+    "ratio": 2.89
+  },
+  {
+    "name": "direction-a-onboarding.png",
+    "sel": "h1",
+    "color": "rgb(28, 27, 22)",
+    "bg": "rgba(0, 0, 0, 0)",
+    "parentBg": "rgba(0, 0, 0, 0)",
+    "size": "20px",
+    "text": "Set up your computer",
+    "ratio": 1.22
+  },
+  {
+    "name": "direction-a-onboarding.png",
+    "sel": "button",
+    "color": "rgb(92, 86, 76)",
+    "bg": "rgba(0, 0, 0, 0)",
+    "parentBg": "rgba(0, 0, 0, 0)",
+    "size": "14px",
+    "text": "",
+    "ratio": 2.89
+  },
+  {
+    "name": "direction-a-work-empty.png",
+    "sel": "body",
+    "color": "rgb(28, 27, 22)",
+    "bg": "rgb(246, 244, 239)",
+    "parentBg": "rgba(0, 0, 0, 0)",
+    "size": "16px",
+    "text": "Digger\nNew\nN\n\nNothing here yet.\n\nI\nigor\n",
+    "ratio": 15.69
+  },
+  {
+    "name": "direction-a-work-empty.png",
+    "sel": ".text-muted-foreground",
+    "color": "rgb(92, 86, 76)",
+    "bg": "rgba(0, 0, 0, 0)",
+    "parentBg": "rgba(0, 0, 0, 0)",
+    "size": "14px",
+    "text": "",
+    "ratio": 2.89
+  },
+  {
+    "name": "direction-a-work-empty.png",
+    "sel": "button",
+    "color": "rgb(28, 27, 22)",
+    "bg": "rgb(252, 250, 246)",
+    "parentBg": "rgba(0, 0, 0, 0)",
+    "size": "12.8px",
+    "text": "Digger",
+    "ratio": 16.54
+  },
+  {
+    "name": "direction-a-thread-result.png",
+    "sel": "body",
+    "color": "rgb(28, 27, 22)",
+    "bg": "rgb(246, 244, 239)",
+    "parentBg": "rgba(0, 0, 0, 0)",
+    "size": "16px",
+    "text": "Digger\nNew\nN\n\nNothing here yet.\n\nI\nigor\n",
+    "ratio": 15.69
+  },
+  {
+    "name": "direction-a-thread-result.png",
+    "sel": ".text-muted-foreground",
+    "color": "rgb(92, 86, 76)",
+    "bg": "rgba(0, 0, 0, 0)",
+    "parentBg": "rgba(0, 0, 0, 0)",
+    "size": "14px",
+    "text": "",
+    "ratio": 2.89
+  },
+  {
+    "name": "direction-a-thread-result.png",
+    "sel": "button",
+    "color": "rgb(28, 27, 22)",
+    "bg": "rgb(252, 250, 246)",
+    "parentBg": "rgba(0, 0, 0, 0)",
+    "size": "12.8px",
+    "text": "Digger",
+    "ratio": 16.54
+  },
+  {
+    "name": "direction-a-billing.png",
+    "sel": "body",
+    "color": "rgb(28, 27, 22)",
+    "bg": "rgb(246, 244, 239)",
+    "parentBg": "rgba(0, 0, 0, 0)",
+    "size": "16px",
+    "text": "D\nBilling\n\nManage your plan, payment met",
+    "ratio": 15.69
+  },
+  {
+    "name": "direction-a-billing.png",
+    "sel": ".text-muted-foreground",
+    "color": "rgb(92, 86, 76)",
+    "bg": "rgba(0, 0, 0, 0)",
+    "parentBg": "rgb(240, 237, 230)",
+    "size": "16px",
+    "text": "",
+    "ratio": 6.21
+  },
+  {
+    "name": "direction-a-billing.png",
+    "sel": "h1",
+    "color": "rgb(28, 27, 22)",
+    "bg": "rgba(0, 0, 0, 0)",
+    "parentBg": "rgba(0, 0, 0, 0)",
+    "size": "20px",
+    "text": "Billing",
+    "ratio": 1.22
+  },
+  {
+    "name": "direction-a-billing.png",
+    "sel": "button",
+    "color": "rgb(92, 86, 76)",
+    "bg": "rgb(239, 236, 228)",
+    "parentBg": "rgb(240, 237, 230)",
+    "size": "12px",
+    "text": "D",
+    "ratio": 6.15
+  },
+  {
+    "name": "direction-b-onboarding.png",
+    "sel": "body",
+    "color": "rgb(22, 24, 29)",
+    "bg": "rgb(246, 247, 249)",
+    "parentBg": "rgba(0, 0, 0, 0)",
+    "size": "16px",
+    "text": "opencomputer\nTrial · 412 min · 3 days le",
+    "ratio": 16.57
+  },
+  {
+    "name": "direction-b-onboarding.png",
+    "sel": ".text-muted-foreground",
+    "color": "rgb(90, 98, 112)",
+    "bg": "rgba(0, 0, 0, 0)",
+    "parentBg": "rgba(0, 0, 0, 0)",
+    "size": "14px",
+    "text": "",
+    "ratio": 3.42
+  },
+  {
+    "name": "direction-b-onboarding.png",
+    "sel": "h1",
+    "color": "rgb(22, 24, 29)",
+    "bg": "rgba(0, 0, 0, 0)",
+    "parentBg": "rgba(0, 0, 0, 0)",
+    "size": "20px",
+    "text": "Set up your computer",
+    "ratio": 1.18
+  },
+  {
+    "name": "direction-b-onboarding.png",
+    "sel": "button",
+    "color": "rgb(90, 98, 112)",
+    "bg": "rgba(0, 0, 0, 0)",
+    "parentBg": "rgba(0, 0, 0, 0)",
+    "size": "14px",
+    "text": "",
+    "ratio": 3.42
+  },
+  {
+    "name": "direction-b-work-empty.png",
+    "sel": "body",
+    "color": "rgb(22, 24, 29)",
+    "bg": "rgb(246, 247, 249)",
+    "parentBg": "rgba(0, 0, 0, 0)",
+    "size": "16px",
+    "text": "Digger\nNew\nN\n\nNothing here yet.\n\nI\nigor\n",
+    "ratio": 16.57
+  },
+  {
+    "name": "direction-b-work-empty.png",
+    "sel": ".text-muted-foreground",
+    "color": "rgb(90, 98, 112)",
+    "bg": "rgba(0, 0, 0, 0)",
+    "parentBg": "rgba(0, 0, 0, 0)",
+    "size": "14px",
+    "text": "",
+    "ratio": 3.42
+  },
+  {
+    "name": "direction-b-work-empty.png",
+    "sel": "button",
+    "color": "rgb(22, 24, 29)",
+    "bg": "rgb(255, 255, 255)",
+    "parentBg": "rgba(0, 0, 0, 0)",
+    "size": "12.8px",
+    "text": "Digger",
+    "ratio": 17.76
+  },
+  {
+    "name": "direction-b-thread-result.png",
+    "sel": "body",
+    "color": "rgb(22, 24, 29)",
+    "bg": "rgb(246, 247, 249)",
+    "parentBg": "rgba(0, 0, 0, 0)",
+    "size": "16px",
+    "text": "Digger\nNew\nN\n\nNothing here yet.\n\nI\nigor\n",
+    "ratio": 16.57
+  },
+  {
+    "name": "direction-b-thread-result.png",
+    "sel": ".text-muted-foreground",
+    "color": "rgb(90, 98, 112)",
+    "bg": "rgba(0, 0, 0, 0)",
+    "parentBg": "rgba(0, 0, 0, 0)",
+    "size": "14px",
+    "text": "",
+    "ratio": 3.42
+  },
+  {
+    "name": "direction-b-thread-result.png",
+    "sel": "button",
+    "color": "rgb(22, 24, 29)",
+    "bg": "rgb(255, 255, 255)",
+    "parentBg": "rgba(0, 0, 0, 0)",
+    "size": "12.8px",
+    "text": "Digger",
+    "ratio": 17.76
+  },
+  {
+    "name": "direction-b-billing.png",
+    "sel": "body",
+    "color": "rgb(22, 24, 29)",
+    "bg": "rgb(246, 247, 249)",
+    "parentBg": "rgba(0, 0, 0, 0)",
+    "size": "16px",
+    "text": "D\nBilling\n\nManage your plan, payment met",
+    "ratio": 16.57
+  },
+  {
+    "name": "direction-b-billing.png",
+    "sel": ".text-muted-foreground",
+    "color": "rgb(90, 98, 112)",
+    "bg": "rgba(0, 0, 0, 0)",
+    "parentBg": "rgb(240, 242, 245)",
+    "size": "16px",
+    "text": "",
+    "ratio": 5.48
+  },
+  {
+    "name": "direction-b-billing.png",
+    "sel": "h1",
+    "color": "rgb(22, 24, 29)",
+    "bg": "rgba(0, 0, 0, 0)",
+    "parentBg": "rgba(0, 0, 0, 0)",
+    "size": "20px",
+    "text": "Billing",
+    "ratio": 1.18
+  },
+  {
+    "name": "direction-b-billing.png",
+    "sel": "button",
+    "color": "rgb(90, 98, 112)",
+    "bg": "rgb(240, 242, 245)",
+    "parentBg": "rgb(240, 242, 245)",
+    "size": "12px",
+    "text": "D",
+    "ratio": 5.48
+  },
+  {
+    "name": "direction-c-onboarding.png",
+    "sel": "body",
+    "color": "rgb(230, 225, 214)",
+    "bg": "rgb(20, 19, 17)",
+    "parentBg": "rgba(0, 0, 0, 0)",
+    "size": "16px",
+    "text": "opencomputer\nTrial · 412 min · 3 days le",
+    "ratio": 14.24
+  },
+  {
+    "name": "direction-c-onboarding.png",
+    "sel": ".text-muted-foreground",
+    "color": "rgb(169, 163, 150)",
+    "bg": "rgba(0, 0, 0, 0)",
+    "parentBg": "rgba(0, 0, 0, 0)",
+    "size": "14px",
+    "text": "",
+    "ratio": 8.37
+  },
+  {
+    "name": "direction-c-onboarding.png",
+    "sel": "h1",
+    "color": "rgb(230, 225, 214)",
+    "bg": "rgba(0, 0, 0, 0)",
+    "parentBg": "rgba(0, 0, 0, 0)",
+    "size": "20px",
+    "text": "Set up your computer",
+    "ratio": 16.11
+  },
+  {
+    "name": "direction-c-onboarding.png",
+    "sel": "button",
+    "color": "rgb(169, 163, 150)",
+    "bg": "rgba(0, 0, 0, 0)",
+    "parentBg": "rgba(0, 0, 0, 0)",
+    "size": "14px",
+    "text": "",
+    "ratio": 8.37
+  },
+  {
+    "name": "direction-c-work-empty.png",
+    "sel": "body",
+    "color": "rgb(230, 225, 214)",
+    "bg": "rgb(20, 19, 17)",
+    "parentBg": "rgba(0, 0, 0, 0)",
+    "size": "16px",
+    "text": "Digger\nNew\nN\n\nNothing here yet.\n\nI\nigor\n",
+    "ratio": 14.24
+  },
+  {
+    "name": "direction-c-work-empty.png",
+    "sel": ".text-muted-foreground",
+    "color": "rgb(169, 163, 150)",
+    "bg": "rgba(0, 0, 0, 0)",
+    "parentBg": "rgba(0, 0, 0, 0)",
+    "size": "14px",
+    "text": "",
+    "ratio": 8.37
+  },
+  {
+    "name": "direction-c-work-empty.png",
+    "sel": "button",
+    "color": "rgb(230, 225, 214)",
+    "bg": "rgb(28, 27, 24)",
+    "parentBg": "rgba(0, 0, 0, 0)",
+    "size": "12.8px",
+    "text": "Digger",
+    "ratio": 13.21
+  },
+  {
+    "name": "direction-c-thread-result.png",
+    "sel": "body",
+    "color": "rgb(230, 225, 214)",
+    "bg": "rgb(20, 19, 17)",
+    "parentBg": "rgba(0, 0, 0, 0)",
+    "size": "16px",
+    "text": "Digger\nNew\nN\n\nNothing here yet.\n\nI\nigor\n",
+    "ratio": 14.24
+  },
+  {
+    "name": "direction-c-thread-result.png",
+    "sel": ".text-muted-foreground",
+    "color": "rgb(169, 163, 150)",
+    "bg": "rgba(0, 0, 0, 0)",
+    "parentBg": "rgba(0, 0, 0, 0)",
+    "size": "14px",
+    "text": "",
+    "ratio": 8.37
+  },
+  {
+    "name": "direction-c-thread-result.png",
+    "sel": "button",
+    "color": "rgb(230, 225, 214)",
+    "bg": "rgb(28, 27, 24)",
+    "parentBg": "rgba(0, 0, 0, 0)",
+    "size": "12.8px",
+    "text": "Digger",
+    "ratio": 13.21
+  },
+  {
+    "name": "direction-c-billing.png",
+    "sel": "body",
+    "color": "rgb(230, 225, 214)",
+    "bg": "rgb(20, 19, 17)",
+    "parentBg": "rgba(0, 0, 0, 0)",
+    "size": "16px",
+    "text": "D\nBilling\n\nManage your plan, payment met",
+    "ratio": 14.24
+  },
+  {
+    "name": "direction-c-billing.png",
+    "sel": ".text-muted-foreground",
+    "color": "rgb(169, 163, 150)",
+    "bg": "rgba(0, 0, 0, 0)",
+    "parentBg": "rgb(16, 15, 13)",
+    "size": "16px",
+    "text": "",
+    "ratio": 7.63
+  },
+  {
+    "name": "direction-c-billing.png",
+    "sel": "h1",
+    "color": "rgb(230, 225, 214)",
+    "bg": "rgba(0, 0, 0, 0)",
+    "parentBg": "rgba(0, 0, 0, 0)",
+    "size": "20px",
+    "text": "Billing",
+    "ratio": 16.11
+  },
+  {
+    "name": "direction-c-billing.png",
+    "sel": "button",
+    "color": "rgb(169, 163, 150)",
+    "bg": "rgb(38, 36, 31)",
+    "parentBg": "rgb(16, 15, 13)",
+    "size": "12px",
+    "text": "D",
+    "ratio": 6.18
+  }
+]

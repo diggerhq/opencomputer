@@ -1,0 +1,444 @@
+/* PROTOTYPE. Preview only (`?direction=a|b|c`). Do not merge as the product theme.
+   Three token worlds for the same components. The default tokens in index.css
+   stay in force when no direction is set. */
+
+/* Inter is the brand face from opencomputer.dev (400/500), pinned for these
+   prototypes. The detector's "overused font" warning is declined on purpose. */
+@font-face {
+  font-family: 'Inter Variable';
+  font-style: normal;
+  font-display: swap;
+  font-weight: 100 900;
+  src: url('@fontsource-variable/inter/files/inter-latin-wght-normal.woff2')
+    format('woff2-variations');
+}
+
+@keyframes oc-shimmer {
+  from {
+    background-position: 100% 0;
+  }
+  to {
+    background-position: 0 0;
+  }
+}
+
+/* Shared: Inter, themed selection, a scrollbar that belongs to the palette. */
+html[data-oc-direction] {
+  --font-sans:
+    'Inter Variable', ui-sans-serif, system-ui, -apple-system, 'Segoe UI',
+    sans-serif;
+  scrollbar-color: var(--border) transparent;
+}
+html[data-oc-direction] body,
+html[data-oc-direction] .font-sans {
+  font-family:
+    'Inter Variable', ui-sans-serif, system-ui, -apple-system, 'Segoe UI',
+    sans-serif;
+}
+html[data-oc-direction] ::selection {
+  background: color-mix(in oklab, var(--ring) 28%, transparent);
+}
+
+/* ------------------------------------------------------------------
+   A — Quiet tool. Warm paper, ink buttons, brand blue only as focus.
+   ------------------------------------------------------------------ */
+html[data-oc-direction='a'] {
+  color-scheme: light;
+  --radius: 0.3125rem;
+  --background: #f6f4ef;
+  --foreground: #1c1b16;
+  --strong: #12110e;
+  --card: #fcfaf6;
+  --card-foreground: #1c1b16;
+  --popover: #fcfaf6;
+  --popover-foreground: #1c1b16;
+  --panel: #fcfaf6;
+  --panel-2: #efece4;
+  --secondary: #efece4;
+  --secondary-foreground: #1c1b16;
+  --muted: #efece4;
+  --accent: #efece4;
+  --accent-foreground: #1c1b16;
+  --muted-foreground: #5c564c;
+  --faint: #625c52;
+  --border: #e3ddd2;
+  --input: #d8d1c4;
+  --ring: #1264a3;
+  --primary: #1c1b16;
+  --primary-foreground: #f6f4ef;
+  --destructive: #b42318;
+  --destructive-foreground: #ffffff;
+  --status-running: #17693a;
+  --status-running-bg: #e5f3ea;
+  --status-stopped: #5c564c;
+  --status-stopped-bg: #efece4;
+  --status-hibernated: #2d4f86;
+  --status-hibernated-bg: #e7eef8;
+  --status-error: #b42318;
+  --status-error-bg: #f8e8e6;
+  --status-pending: #8a5a12;
+  --status-pending-bg: #f8efd8;
+  --sidebar: #f0ede6;
+  --sidebar-foreground: #1c1b16;
+  --sidebar-border: #e3ddd2;
+  --sidebar-accent: #e7e2d8;
+  --sidebar-accent-foreground: #1c1b16;
+  --code: #1c1b16;
+  --code-foreground: #f0ebe3;
+  --code-muted: #a39c90;
+  --code-border: #2c2a24;
+  --terminal: #141311;
+  --shadow-overlay:
+    0 0 0 1px rgb(28 27 22 / 0.04), 0 16px 40px -16px rgb(28 27 22 / 0.14);
+  --shadow-raised:
+    0 1px 1px rgb(28 27 22 / 0.03), 0 8px 20px -10px rgb(28 27 22 / 0.08);
+  --shadow-control: 0 1px 1px rgb(28 27 22 / 0.05);
+  --shadow-primary: 0 1px 1px rgb(28 27 22 / 0.16);
+}
+
+html[data-oc-direction='a'].dark {
+  color-scheme: dark;
+  --background: #1a1916;
+  --foreground: #e7e2d6;
+  --strong: #f4f0e6;
+  --card: #221f1b;
+  --card-foreground: #e7e2d6;
+  --popover: #26231e;
+  --popover-foreground: #e7e2d6;
+  --panel: #221f1b;
+  --panel-2: #2c2924;
+  --secondary: #2c2924;
+  --secondary-foreground: #e7e2d6;
+  --muted: #2c2924;
+  --accent: #2c2924;
+  --accent-foreground: #e7e2d6;
+  --muted-foreground: #b3ac9e;
+  --faint: #9c9588;
+  --border: #34302a;
+  --input: #433e36;
+  --ring: #7eb6e6;
+  --primary: #e7e2d6;
+  --primary-foreground: #1a1916;
+  --destructive: #f0a8a2;
+  --destructive-foreground: #2a1210;
+  --status-running: #8dcea8;
+  --status-running-bg: #1c2e24;
+  --status-stopped: #b3ac9e;
+  --status-stopped-bg: #2c2924;
+  --status-hibernated: #a9c4ee;
+  --status-hibernated-bg: #1c2433;
+  --status-error: #f0a8a2;
+  --status-error-bg: #2e1c1a;
+  --status-pending: #e6c27a;
+  --status-pending-bg: #2c2618;
+  --sidebar: #141311;
+  --sidebar-foreground: #e7e2d6;
+  --sidebar-border: #2a2824;
+  --sidebar-accent: #2c2924;
+  --sidebar-accent-foreground: #e7e2d6;
+  --code: #221f1b;
+  --code-foreground: #f0ebe3;
+  --code-muted: #a39c90;
+  --code-border: #34302a;
+  --terminal: #100f0d;
+  --shadow-overlay:
+    inset 0 1px 0 rgb(255 255 255 / 0.04), 0 16px 40px -12px rgb(0 0 0 / 0.55);
+  --shadow-raised:
+    inset 0 1px 0 rgb(255 255 255 / 0.04), 0 8px 20px -12px rgb(0 0 0 / 0.45);
+  --shadow-control: 0 1px 1px rgb(0 0 0 / 0.3);
+  --shadow-primary: 0 1px 1px rgb(0 0 0 / 0.35);
+}
+
+/* ------------------------------------------------------------------
+   B — Crisp pro. Cool stone, brand blue carries the primary action.
+   ------------------------------------------------------------------ */
+html[data-oc-direction='b'] {
+  color-scheme: light;
+  --radius: 0.4375rem;
+  --background: #f6f7f9;
+  --foreground: #16181d;
+  --strong: #101217;
+  --card: #ffffff;
+  --card-foreground: #16181d;
+  --popover: #ffffff;
+  --popover-foreground: #16181d;
+  --panel: #ffffff;
+  --panel-2: #f0f2f5;
+  --secondary: #f0f2f5;
+  --secondary-foreground: #16181d;
+  --muted: #f0f2f5;
+  --accent: #eef1f5;
+  --accent-foreground: #16181d;
+  --muted-foreground: #5a6270;
+  --faint: #5e6674;
+  --border: #e4e7ec;
+  --input: #d5dae2;
+  --ring: #1264a3;
+  --primary: #1264a3;
+  --primary-foreground: #ffffff;
+  --destructive: #b42318;
+  --destructive-foreground: #ffffff;
+  --status-running: #0e7a45;
+  --status-running-bg: #e5f5ec;
+  --status-stopped: #5a6270;
+  --status-stopped-bg: #f0f2f5;
+  --status-hibernated: #2a4e8f;
+  --status-hibernated-bg: #e8eef8;
+  --status-error: #b42318;
+  --status-error-bg: #f8e8e6;
+  --status-pending: #8a5a12;
+  --status-pending-bg: #f8efd9;
+  --sidebar: #f0f2f5;
+  --sidebar-foreground: #16181d;
+  --sidebar-border: #e4e7ec;
+  --sidebar-accent: #e6e9ee;
+  --sidebar-accent-foreground: #16181d;
+  --code: #16181d;
+  --code-foreground: #e7e9ee;
+  --code-muted: #9aa3b2;
+  --code-border: #2a3140;
+  --terminal: #101217;
+  --shadow-overlay:
+    0 0 0 1px rgb(16 18 23 / 0.06), 0 16px 40px -18px rgb(16 18 23 / 0.18);
+  --shadow-raised: 0 1px 2px rgb(16 18 23 / 0.04), 0 8px 24px -16px rgb(16 18 23 / 0.12);
+  --shadow-control: 0 1px 1px rgb(16 18 23 / 0.06);
+  --shadow-primary:
+    inset 0 1px 0 rgb(255 255 255 / 0.16), 0 1px 1px rgb(18 100 163 / 0.35);
+}
+
+html[data-oc-direction='b'].dark {
+  color-scheme: dark;
+  --background: #0f1218;
+  --foreground: #e7e9ee;
+  --strong: #f5f7fa;
+  --card: #171b22;
+  --card-foreground: #e7e9ee;
+  --popover: #1c212b;
+  --popover-foreground: #e7e9ee;
+  --panel: #171b22;
+  --panel-2: #212733;
+  --secondary: #212733;
+  --secondary-foreground: #e7e9ee;
+  --muted: #212733;
+  --accent: #212733;
+  --accent-foreground: #e7e9ee;
+  --muted-foreground: #a8b0bd;
+  --faint: #9aa3b2;
+  --border: #2a3140;
+  --input: #3a4354;
+  --ring: #7eb6e6;
+  --primary: #1264a3;
+  --primary-foreground: #ffffff;
+  --destructive: #f0a8a2;
+  --destructive-foreground: #2a1210;
+  --status-running: #8dcea8;
+  --status-running-bg: #15261c;
+  --status-stopped: #a8b0bd;
+  --status-stopped-bg: #212733;
+  --status-hibernated: #a9c4ee;
+  --status-hibernated-bg: #1a2233;
+  --status-error: #f0a8a2;
+  --status-error-bg: #2c1a1a;
+  --status-pending: #e6c27a;
+  --status-pending-bg: #2a2418;
+  --sidebar: #0c0f14;
+  --sidebar-foreground: #e7e9ee;
+  --sidebar-border: #2a3140;
+  --sidebar-accent: #212733;
+  --sidebar-accent-foreground: #e7e9ee;
+  --code: #171b22;
+  --code-foreground: #e7e9ee;
+  --code-muted: #9aa3b2;
+  --code-border: #2a3140;
+  --terminal: #0a0c10;
+  --shadow-overlay:
+    inset 0 1px 0 rgb(255 255 255 / 0.05), 0 18px 44px -16px rgb(0 0 0 / 0.6);
+  --shadow-raised:
+    inset 0 1px 0 rgb(255 255 255 / 0.04), 0 8px 24px -14px rgb(0 0 0 / 0.5);
+  --shadow-control: 0 1px 1px rgb(0 0 0 / 0.35);
+  --shadow-primary: 0 1px 2px rgb(0 0 0 / 0.4);
+}
+
+html[data-oc-direction='b'] [data-slot='skeleton'] {
+  background-color: transparent;
+  background-image: linear-gradient(
+    90deg,
+    var(--muted) 0%,
+    color-mix(in oklab, var(--foreground) 8%, var(--card)) 45%,
+    var(--muted) 100%
+  );
+  background-size: 200% 100%;
+  animation: oc-shimmer 1.15s ease-in-out infinite;
+}
+html[data-oc-direction='b'] .caret-end::after {
+  width: 2px;
+  border-radius: 0;
+  background: var(--primary);
+}
+
+/* ------------------------------------------------------------------
+   C — Dark-first terminal craft. Near-black ground, paper button,
+   mono for meta. Light is the day shift of the same material.
+   ------------------------------------------------------------------ */
+html[data-oc-direction='c'] {
+  color-scheme: light;
+  --radius: 0.25rem;
+  --background: #f3f1ec;
+  --foreground: #161513;
+  --strong: #0e0d0c;
+  --card: #fbfaf7;
+  --card-foreground: #161513;
+  --popover: #fbfaf7;
+  --popover-foreground: #161513;
+  --panel: #fbfaf7;
+  --panel-2: #eceae4;
+  --secondary: #eceae4;
+  --secondary-foreground: #161513;
+  --muted: #eceae4;
+  --accent: #eceae4;
+  --accent-foreground: #161513;
+  --muted-foreground: #5e5a52;
+  --faint: #645f56;
+  --border: #e0dcd4;
+  --input: #d4cfc4;
+  --ring: #1264a3;
+  --primary: #161513;
+  --primary-foreground: #f3f1ec;
+  --destructive: #b42318;
+  --destructive-foreground: #ffffff;
+  --sidebar: #eceae4;
+  --sidebar-foreground: #161513;
+  --sidebar-border: #e0dcd4;
+  --sidebar-accent: #e4e1d9;
+  --sidebar-accent-foreground: #161513;
+  --shadow-overlay:
+    0 0 0 1px rgb(22 21 19 / 0.08), 0 12px 28px -14px rgb(22 21 19 / 0.16);
+  --shadow-raised: 0 1px 0 rgb(22 21 19 / 0.06);
+  --shadow-control: none;
+  --shadow-primary: none;
+}
+
+html[data-oc-direction='c'].dark {
+  color-scheme: dark;
+  --background: #141311;
+  --foreground: #e6e1d6;
+  --strong: #f3efe6;
+  --card: #1c1b18;
+  --card-foreground: #e6e1d6;
+  --popover: #22211d;
+  --popover-foreground: #e6e1d6;
+  --panel: #1c1b18;
+  --panel-2: #26241f;
+  --secondary: #26241f;
+  --secondary-foreground: #e6e1d6;
+  --muted: #26241f;
+  --accent: #26241f;
+  --accent-foreground: #e6e1d6;
+  --muted-foreground: #a9a396;
+  --faint: #9c968a;
+  --border: #2e2c28;
+  --input: #3a3832;
+  --ring: #7eb6e6;
+  --primary: #e6e1d6;
+  --primary-foreground: #141311;
+  --destructive: #f0a8a2;
+  --destructive-foreground: #2a1210;
+  --status-running: #d7b15a;
+  --status-running-bg: #2a2416;
+  --status-stopped: #a9a396;
+  --status-stopped-bg: #26241f;
+  --status-hibernated: #7eb6e6;
+  --status-hibernated-bg: #1a222c;
+  --status-error: #f0a8a2;
+  --status-error-bg: #2c1c1a;
+  --status-pending: #d7b15a;
+  --status-pending-bg: #2a2416;
+  --sidebar: #100f0d;
+  --sidebar-foreground: #e6e1d6;
+  --sidebar-border: #2e2c28;
+  --sidebar-accent: #26241f;
+  --sidebar-accent-foreground: #e6e1d6;
+  --code: #1c1b18;
+  --code-foreground: #e6e1d6;
+  --code-muted: #9c968a;
+  --code-border: #2e2c28;
+  --terminal: #0c0b0a;
+  --shadow-overlay:
+    inset 0 1px 0 rgb(255 255 255 / 0.04), 0 0 0 1px rgb(255 255 255 / 0.04);
+  --shadow-raised: inset 0 1px 0 rgb(255 255 255 / 0.04);
+  --shadow-control: none;
+  --shadow-primary: none;
+}
+
+html[data-oc-direction='c'] .text-meta,
+html[data-oc-direction='c'] .text-faint {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  letter-spacing: 0;
+}
+html[data-oc-direction='c'] [data-slot='skeleton'] {
+  animation: none;
+  border-radius: 2px;
+}
+html[data-oc-direction='c'] .caret-end::after {
+  width: 8px;
+  border-radius: 0;
+  animation: none;
+  opacity: 1;
+  background: var(--ring);
+}
+
+/* Prototype: the work-sidebar theme and shortcut buttons step aside so the
+   account menu is the only footer control. */
+html[data-oc-ia='1'] [data-ia-extra] {
+  display: none;
+}
+
+/* Decluttered tracks read from the top. The shipping conversation pins to
+   the end with a flex spacer; a track you open to look at should not. */
+html[data-oc-layout] [data-pane='declutter'] [id^='declutter-']::before {
+  content: none;
+  display: none;
+}
+
+/* One live line under the thread. The words swap in place; the row does not. */
+@keyframes oc-line-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+.oc-live-mark {
+  width: 7px;
+  height: 7px;
+  flex: none;
+  border-radius: 999px;
+  background: var(--muted-foreground);
+  animation: breathe 2.4s ease-in-out infinite;
+}
+.oc-live-text {
+  animation: oc-line-in 200ms ease-out;
+}
+html[data-oc-direction='b'] .oc-live-mark {
+  background: var(--primary);
+  animation-duration: 1.4s;
+}
+html[data-oc-direction='b'] .oc-live-text {
+  animation-duration: 140ms;
+}
+html[data-oc-direction='c'] .oc-live-mark {
+  width: 8px;
+  height: 11px;
+  border-radius: 1px;
+  background: var(--ring);
+  animation: none;
+}
+html[data-oc-direction='c'] .oc-live-text {
+  animation-duration: 80ms;
+  font-family: var(--font-mono);
+}
+html[data-oc-live] [data-turn-live] {
+  display: none;
+}
