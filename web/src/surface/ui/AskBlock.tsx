@@ -112,7 +112,7 @@ function Approval({ ask }: { ask: Ask }) {
           </div>
         ) : (
           <div className={ACTS}>
-            <Button size="sm" onClick={() => decide('allow')}>
+            <Button size="sm" className="min-h-11" onClick={() => decide('allow')}>
               Allow
             </Button>
             {always && (
@@ -125,7 +125,7 @@ function Approval({ ask }: { ask: Ask }) {
                 Always allow for this session
               </Button>
             )}
-            <Button size="sm" variant="outline" onClick={() => decide('deny')}>
+            <Button size="sm" variant="outline" className="min-h-11" onClick={() => decide('deny')}>
               Don't allow
             </Button>
           </div>

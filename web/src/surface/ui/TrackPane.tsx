@@ -155,15 +155,6 @@ export function TrackPane({ tid }: { tid: string }) {
           </span>
         )}
         <span className="flex-1" />
-        <Button
-          type="button"
-          variant="ghost"
-          size="sm"
-          className="min-h-11"
-          onClick={() => surface.startTrack()}
-        >
-          Start a track
-        </Button>
         <MenuButton items={menu} />
       </div>
       <div className="border-b px-4 pt-1 pb-2" data-stand={tid}>
@@ -202,6 +193,15 @@ export function TrackPane({ tid }: { tid: string }) {
             }
           >
             Results{nres ? ` · ${nres}` : ''}
+          </Button>
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            className="min-h-11 shrink-0"
+            onClick={() => surface.startTrack()}
+          >
+            Start a track
           </Button>
           {pinned && (
             <button

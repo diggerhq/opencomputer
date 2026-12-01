@@ -39,7 +39,10 @@ function liveOf(items: Item[], working: boolean): { label: string; since: string
 
 function clock(seconds: number): string {
   const s = Math.max(0, seconds)
-  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`
+  if (s < 3600) return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`
+  const h = Math.floor(s / 3600)
+  if (h < 48) return `${h}h ${String(Math.floor((s % 3600) / 60)).padStart(2, '0')}m`
+  return `${Math.floor(h / 24)}d`
 }
 
 export function LiveStatus({ sid }: { sid: string }) {

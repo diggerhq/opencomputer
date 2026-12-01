@@ -436,7 +436,7 @@ export function ThreadPane({ sid }: { sid: string }) {
           editing={renaming === sid}
           setEditing={(on) => setRenaming(on ? sid : null)}
         />
-        <span className="text-muted-foreground text-meta truncate select-text">
+        <span className="text-muted-foreground text-meta max-[700px]:hidden truncate select-text">
           {thread.done ? (
             <span className="inline-flex items-center gap-1">
               {I.check}
@@ -462,7 +462,7 @@ export function ThreadPane({ sid }: { sid: string }) {
               ? ` · ${owner}`
               : owner)}
         </span>
-        <span className="flex-1" />
+        <span className="max-[700px]:hidden flex-1" />
         {slack?.url && (
           <Button
             variant="ghost"
