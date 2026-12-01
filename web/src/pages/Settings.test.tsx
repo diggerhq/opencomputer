@@ -157,6 +157,63 @@ function type(el: HTMLInputElement, value: string) {
 }
 
 describe('settings', () => {
+  it('reserves the rows above Invite while settings are still loading', async () => {
+    let releaseOrg: (value: typeof org) => void = () => {}
+    let releaseRepo: (value: null) => void = () => {}
+    client.getOrg.mockReturnValue(
+      new Promise((resolve) => {
+        releaseOrg = resolve
+      }),
+    )
+    const work = await import('@/managed-agents/work/api')
+    vi.mocked(work.getRepository).mockReturnValue(
+      new Promise((resolve) => {
+        releaseRepo = resolve
+      }),
+    )
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    })
+    act(() => {
+      root.render(
+        <AuthContext.Provider value={auth()}>
+          <QueryClientProvider client={queryClient}>
+            <MemoryRouter initialEntries={['/settings']}>
+              <Settings />
+            </MemoryRouter>
+          </QueryClientProvider>
+        </AuthContext.Provider>,
+      )
+    })
+    await flush()
+    const labels = () =>
+      [...container.querySelectorAll('[data-slot="settings-label"]')].map(
+        (el) => el.textContent,
+      )
+    expect(labels()).toEqual([
+      'Name',
+      'Plan',
+      'Organization ID',
+      'Repository',
+      'Branch',
+      'Package image',
+    ])
+    expect(button('Invite')).toBeTruthy()
+    releaseOrg(org)
+    releaseRepo(null)
+    await flush()
+    await flush()
+    expect(labels()).toEqual([
+      'Name',
+      'Plan',
+      'Organization ID',
+      'Repository',
+      'Branch',
+      'Package image',
+    ])
+    expect(container.textContent).toContain('Choose a repository first')
+  })
+
   it('has its sections in order, under the organization name', async () => {
     await render()
     expect(container.querySelector('h1')?.textContent).toBe('Settings')

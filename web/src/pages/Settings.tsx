@@ -31,7 +31,6 @@ import { PageHeader } from '@/components/page-header'
 import {
   SettingsAction,
   SettingsRow,
-  SettingsRowSkeleton,
   SettingsSection,
 } from '@/components/settings'
 import {
@@ -128,10 +127,26 @@ function Organization() {
       description="Your organization's name and plan."
     >
       {loading ? (
+        // The loaded rows, with their labels already in place, so the
+        // sections below (Members, Invite) do not move when this resolves.
         <div role="status" aria-label="Loading" className="divide-y">
-          <SettingsRowSkeleton />
-          <SettingsRowSkeleton />
-          <SettingsRowSkeleton />
+          <SettingsRow label="Name" htmlFor="org-name">
+            <Skeleton className="h-8 max-w-80" />
+          </SettingsRow>
+          {!SELFHOST && (
+            <SettingsRow
+              label="Plan"
+              action={<Skeleton className="h-7 w-28 rounded-md" />}
+            >
+              <Skeleton className="h-4 w-16" />
+            </SettingsRow>
+          )}
+          <SettingsRow
+            label="Organization ID"
+            action={<Skeleton className="size-7 rounded-md" />}
+          >
+            <Skeleton className="h-4 w-40" />
+          </SettingsRow>
         </div>
       ) : (
         <>

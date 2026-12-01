@@ -1,10 +1,10 @@
 import { useState, type ReactNode } from 'react'
 import { ExternalLink } from 'lucide-react'
 import { ApiError } from '@/api/errors'
+import { Skeleton } from '@/components/ui/skeleton'
 import {
   SettingsAction,
   SettingsRow,
-  SettingsRowSkeleton,
   SettingsSection,
 } from '@/components/settings'
 import { Button } from '@/components/ui/button'
@@ -27,11 +27,16 @@ export function KnowledgeRepositorySection({ id }: { id?: string }) {
 
   let rows: ReactNode
   if (repository.isPending) {
+    // The same two rows the section settles into, so Members (and Invite)
+    // do not jump when this query resolves.
     rows = (
       <div role="status" aria-label="Loading" className="divide-y">
-        <SettingsRowSkeleton />
-        <SettingsRowSkeleton />
-        <SettingsRowSkeleton />
+        <SettingsRow label="Repository">
+          <Skeleton className="h-8 max-w-80" />
+        </SettingsRow>
+        <SettingsRow label="Branch">
+          <Skeleton className="h-4 w-24" />
+        </SettingsRow>
       </div>
     )
   } else if (repository.isError) {
@@ -48,9 +53,16 @@ export function KnowledgeRepositorySection({ id }: { id?: string }) {
     )
   } else if (!repository.data) {
     rows = (
-      <SettingsRow label="Repository">
-        <RepositoryCombobox current={null} />
-      </SettingsRow>
+      <>
+        <SettingsRow label="Repository">
+          <RepositoryCombobox current={null} />
+        </SettingsRow>
+        <SettingsRow label="Branch">
+          <span className="text-muted-foreground">
+            Choose a repository first
+          </span>
+        </SettingsRow>
+      </>
     )
   } else {
     const r = repository.data
@@ -100,7 +112,9 @@ export function KnowledgeRepositorySection({ id }: { id?: string }) {
       title="Knowledge repository"
       description="The GitHub repository where agents keep working docs."
     >
-      {rows}
+      {/* Two rows, including while a 404 or error is the only line, so the
+          Invite button under this section does not move when loading ends. */}
+      <div className="min-h-[6.5rem] divide-y">{rows}</div>
     </SettingsSection>
   )
 }
