@@ -8,6 +8,8 @@
 // ready. Pure: the Durable Object gathers the inputs and acts on the answer.
 
 export const IDLE_PARK_MS = 30 * 60_000;
+/** How often a trial computer, or a halted one finishing work, asks billing again: a halt parks it within this. */
+export const TRIAL_RECHECK_MS = 5 * 60_000;
 
 /** COMPUTER_PARK_AFTER_MINUTES, if it is a whole number of minutes from 5 to 1440; else the default. */
 export function idleParkMs(minutes: string | undefined): number {
@@ -48,10 +50,10 @@ export function parkingDecision(input: ParkingInput): { park: boolean; recheckAt
   const trialEndsAt = input.trialEndsAt ?? null;
   // In its trial: on until the trial ends, looked at again by then.
   if (input.plan === "free" && !halted && trialEndsAt !== null && input.now < trialEndsAt) {
-    return { park: false, recheckAt: Math.min(input.now + idleMs, trialEndsAt) };
+    return { park: false, recheckAt: Math.min(input.now + TRIAL_RECHECK_MS, trialEndsAt) };
   }
   const busy = input.hostConnected && input.busySessions > 0;
-  if (busy) return { park: false, recheckAt: input.now + idleMs };
+  if (busy) return { park: false, recheckAt: input.now + (halted ? TRIAL_RECHECK_MS : idleMs) };
   if (input.unpaid || halted) return { park: true, recheckAt: null };
   const idleUntil = input.lastActivityAt + idleMs;
   if (input.now >= idleUntil) return { park: true, recheckAt: null };

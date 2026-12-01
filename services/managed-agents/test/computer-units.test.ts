@@ -9,6 +9,7 @@ import { constantTimeEqual, hostAuthorized, hostToken } from "../src/actors/comp
 import { takeHarnessPrefix } from "../src/actors/computer/held-for-org/model-access/harnesses.js";
 import {
   IDLE_PARK_MS,
+  TRIAL_RECHECK_MS,
   UNPAID_PARK_MS,
   UNPAID_WARN_MS,
   daysUnpaid,
@@ -151,7 +152,7 @@ describe("parking decision", () => {
   });
   it("keeps a free computer on during its trial, and looks again when the trial ends", () => {
     const trialEndsAt = base.now + 60 * 60_000;
-    expect(parkingDecision({ ...base, trialEndsAt })).toEqual({ park: false, recheckAt: base.now + IDLE_PARK_MS });
+    expect(parkingDecision({ ...base, trialEndsAt })).toEqual({ park: false, recheckAt: base.now + TRIAL_RECHECK_MS });
     expect(parkingDecision({ ...base, trialEndsAt: base.now + 60_000 })).toEqual({ park: false, recheckAt: base.now + 60_000 });
     // Over by the clock but not yet halted (billing lags): parks when idle, as free does.
     expect(parkingDecision({ ...base, trialEndsAt: base.now })).toEqual({ park: true, recheckAt: null });
@@ -162,7 +163,7 @@ describe("parking decision", () => {
   it("parks a free computer billing refuses without waiting to be idle, never mid-work", () => {
     const active = { ...base, lastActivityAt: base.now, trialEndsAt: base.now + 60 * 60_000, halted: true };
     expect(parkingDecision(active)).toEqual({ park: true, recheckAt: null });
-    expect(parkingDecision({ ...active, busySessions: 1 }).park).toBe(false);
+    expect(parkingDecision({ ...active, busySessions: 1 })).toEqual({ park: false, recheckAt: active.now + TRIAL_RECHECK_MS });
     // `halted` is about free organizations; a paid one goes through the unpaid clock.
     expect(parkingDecision({ ...active, plan: "paid" }).park).toBe(false);
   });

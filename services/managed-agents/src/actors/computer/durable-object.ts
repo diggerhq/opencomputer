@@ -1228,7 +1228,8 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
     const plan = pool ? "free" : await this.plan();
     const unpaid = plan === "paid" && row.state === "ready" ? await this.unpaidCheck() : null;
     // A free organization's trial keeps its computer on; once billing refuses it, the VM goes (work 092).
-    const { trialEndsAt, haltedAt } = plan === "free" && !pool ? await this.knownPlan() : { trialEndsAt: null, haltedAt: null };
+    // Asked fresh, not from the 10-minute cache, so a halt parks within TRIAL_RECHECK_MS.
+    const { trialEndsAt, haltedAt } = plan === "free" && !pool ? await this.knownPlan(true) : { trialEndsAt: null, haltedAt: null };
     const decision = parkingDecision({
       plan,
       unpaid: unpaid !== null,
