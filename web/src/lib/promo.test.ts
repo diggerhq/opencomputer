@@ -1,3 +1,5 @@
+// @vitest-environment happy-dom
+
 import { describe, expect, it } from 'vitest'
 import type { BillingPromo } from '@/api/schemas'
 import {
@@ -10,7 +12,11 @@ import {
   promoIntentPath,
   promoOfferText,
   promoLockText,
+  holdPromoForFirstRun,
+  promoFirstValueReached,
+  promoHeldForFirstRun,
   promoWelcomeKey,
+  releasePromoAfterFirstValue,
   promoMonths,
   promoTermText,
   promoUnavailableText,
@@ -152,6 +158,21 @@ describe('bfcm promo', () => {
     expect(promoHref('pro', 'warning')).toBe(
       '/billing?plan=pro&promo=bfcm2026&from=warning#plans',
     )
+  })
+
+  it('holds the deal during a first run and releases it after a session', () => {
+    localStorage.clear()
+    expect(promoHeldForFirstRun('org_1')).toBe(false)
+    holdPromoForFirstRun('org_1')
+    expect(promoHeldForFirstRun('org_1')).toBe(true)
+    expect(promoFirstValueReached('org_1')).toBe(false)
+    holdPromoForFirstRun('org_1')
+    releasePromoAfterFirstValue('org_1')
+    expect(promoHeldForFirstRun('org_1')).toBe(false)
+    expect(promoFirstValueReached('org_1')).toBe(true)
+    // A later setup visit does not put the deal away again.
+    holdPromoForFirstRun('org_1')
+    expect(promoHeldForFirstRun('org_1')).toBe(false)
   })
 
   it('keys the banner by day and the popup by org', () => {

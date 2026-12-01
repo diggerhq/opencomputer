@@ -200,7 +200,7 @@ export function AgentSetup({
   onDone,
 }: {
   agent: ComputerAgent
-  selected: AgentCardChoice
+  selected: AgentCardChoice | null
   onSelect: (choice: AgentCardChoice) => void
   onDone?: () => void
 }) {
@@ -242,75 +242,123 @@ export function AgentSetup({
     if (agent.choice !== choice) choose.mutate(choice)
   }
   const onCredits = !agent.subscription && agent.choice === 'credits'
+  // No subscription yet: the trial is the way in. Bringing a Claude or
+  // ChatGPT plan stays available, underneath, and only then shows a command.
+  const creditsLead = !SELFHOST && !agent.subscription
 
   return (
     <>
-      <p>Bring your own subscription.</p>
-      <div
-        role="radiogroup"
-        aria-label="Coding agent"
-        className="grid gap-3 sm:grid-cols-2"
-      >
-        <AgentOption
-          checked={selected === 'claude'}
-          onSelect={() => pick('claude')}
-          name="Claude Code"
-          plans="Pro or Max"
-          mark={<span className="bg-[#d97757] text-white">✳</span>}
-        />
-        <AgentOption
-          checked={selected === 'codex'}
-          onSelect={() => pick('codex')}
-          name="Codex"
-          plans="ChatGPT Plus or Pro"
-          mark={<span className="bg-foreground text-background">◎</span>}
-        />
+      {creditsLead ? (
+        <div className="flex flex-wrap items-center justify-between gap-4 rounded-lg border px-4 py-3">
+          <div className="min-w-0">
+            <p className="text-foreground font-semibold">
+              Start with your trial credits
+            </p>
+            <p className="mt-1 max-w-prose text-pretty">
+              Your trial includes ${TRIAL_CREDITS_USD} of model credits. It runs{' '}
+              {agent.managedModel}. Nothing to install.
+            </p>
+          </div>
+          <CreditsButton
+            pending={choose.isPending && choose.variables === 'credits'}
+            done={onCredits}
+            onClick={() => choose.mutate('credits')}
+            disabled={choose.isPending || onCredits}
+          />
+        </div>
+      ) : null}
+      <div className="space-y-3">
+        <div>
+          <p className="text-foreground font-medium">
+            {creditsLead
+              ? 'Or bring your own subscription'
+              : 'Bring your own subscription.'}
+          </p>
+          {creditsLead ? (
+            <p>
+              Claude Pro or Max, or ChatGPT Plus or Pro. You sign in from a
+              terminal.
+            </p>
+          ) : null}
+        </div>
+        <div
+          role="radiogroup"
+          aria-label="Coding agent"
+          className="grid gap-3 sm:grid-cols-2"
+        >
+          <AgentOption
+            checked={selected === 'claude'}
+            onSelect={() => pick('claude')}
+            name="Claude Code"
+            plans="Pro or Max"
+            mark={<span className="bg-[#d97757] text-white">✳</span>}
+          />
+          <AgentOption
+            checked={selected === 'codex'}
+            onSelect={() => pick('codex')}
+            name="Codex"
+            plans="ChatGPT Plus or Pro"
+            mark={<span className="bg-foreground text-background">◎</span>}
+          />
+        </div>
+        {selected && !isHarnessAvailable(agent, selected) ? (
+          // Not rolled out to this computer (or switched off): the card only
+          // records the interest, no code is minted.
+          <p className="bg-muted/60 text-foreground rounded-lg px-4 py-3">
+            {PROVIDER_NAME[selected]} is coming. We&apos;ll let you know.
+          </p>
+        ) : selected ? (
+          <SubscriptionConnect
+            // A new card is a new command: its own sign-in and wait.
+            key={selected}
+            provider={selected}
+            replacing={agent.subscription?.provider === selected}
+            onDone={onDone}
+          />
+        ) : null}
       </div>
-      {!isHarnessAvailable(agent, selected) ? (
-        // Not rolled out to this computer (or switched off): the card only
-        // records the interest, no code is minted.
-        <p className="bg-muted/60 text-foreground rounded-lg px-4 py-3">
-          {PROVIDER_NAME[selected]} is coming. We&apos;ll let you know.
-        </p>
-      ) : (
-        <SubscriptionConnect
-          // A new card is a new command: its own sign-in and wait.
-          key={selected}
-          provider={selected}
-          replacing={agent.subscription?.provider === selected}
-          onDone={onDone}
-        />
-      )}
-      {!SELFHOST && (
+      {!SELFHOST && agent.subscription ? (
         <div className="flex flex-wrap items-center justify-between gap-4 rounded-lg border border-dashed px-4 py-3">
           <div>
             <p className="text-foreground font-semibold">
-              {agent.subscription
-                ? 'Switch to OpenComputer credits.'
-                : `No subscription? Your trial includes $${TRIAL_CREDITS_USD} of model credits.`}
+              Switch to OpenComputer credits.
             </p>
             <p>
-              {agent.subscription
-                ? `Disconnects ${PROVIDER_NAME[agent.subscription.provider]}; runs`
-                : 'Runs'}{' '}
+              Disconnects {PROVIDER_NAME[agent.subscription.provider]}; runs{' '}
               {agent.managedModel} on our credits.
             </p>
           </div>
-          <Button
+          <CreditsButton
             variant="outline"
+            pending={choose.isPending && choose.variables === 'credits'}
+            done={onCredits}
             onClick={() => choose.mutate('credits')}
             disabled={choose.isPending || onCredits}
-          >
-            {choose.isPending && choose.variables === 'credits' ? (
-              <Loader2 className="size-4 animate-spin" aria-hidden />
-            ) : null}
-            {onCredits
-              ? 'Using OpenComputer credits'
-              : 'Use OpenComputer credits'}
-          </Button>
+          />
         </div>
-      )}
+      ) : null}
     </>
+  )
+}
+
+function CreditsButton({
+  pending,
+  done,
+  disabled,
+  onClick,
+  variant = 'default',
+}: {
+  pending: boolean
+  done: boolean
+  disabled: boolean
+  onClick: () => void
+  variant?: 'default' | 'outline'
+}) {
+  return (
+    <Button size="lg" variant={variant} onClick={onClick} disabled={disabled}>
+      {pending ? <Loader2 className="size-4 animate-spin" aria-hidden /> : null}
+      {done ? 'Using OpenComputer credits' : 'Use OpenComputer credits'}
+    </Button>
   )
 }
 
@@ -685,7 +733,7 @@ function CommandConnect({
           </div>
         </>
       )}
-      <div className="text-muted-foreground flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
+      <div className="text-foreground flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
         {connected ? (
           <span>{PROVIDER_NAME[provider]} is connected.</span>
         ) : expired ? (
@@ -702,7 +750,7 @@ function CommandConnect({
         <Button
           variant="link"
           size="xs"
-          className="text-muted-foreground h-auto px-0 text-xs underline"
+          className="text-foreground h-auto px-0 text-sm underline"
           disabled={code.isFetching}
           onClick={renew}
         >
@@ -801,7 +849,7 @@ export function LinkSlack() {
               </div>
             </>
           )}
-          <div className="text-muted-foreground flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
+          <div className="text-foreground flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
             <span className="flex items-center gap-1.5" aria-live="polite">
               <Loader2 className="size-3 animate-spin" aria-hidden />
               Waiting for it in Slack…
@@ -810,7 +858,7 @@ export function LinkSlack() {
             <Button
               variant="link"
               size="xs"
-              className="text-muted-foreground h-auto px-0 text-xs underline"
+              className="text-foreground h-auto px-0 text-sm underline"
               disabled={code.isFetching}
               onClick={renew}
             >

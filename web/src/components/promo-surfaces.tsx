@@ -1,14 +1,7 @@
 import { SELFHOST } from '@/lib/selfhost'
-import { useEffect, useState } from 'react'
+import { useEffect, useState, useSyncExternalStore } from 'react'
 import { Link, useLocation, useNavigate } from 'react-router-dom'
 import { Tag, X } from 'lucide-react'
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
-} from '@/components/ui/dialog'
 import { Button } from '@/components/ui/button'
 import { useAuth } from '@/hooks/useAuth'
 import { useBillingPromo } from '@/hooks/useBillingPromo'
@@ -23,12 +16,17 @@ import {
 } from '@/lib/billing-onramp'
 import {
   countdownText,
+  getPromoGateVersion,
   promoBannerKey,
+  promoFirstValueReached,
+  promoHeldForFirstRun,
   promoHref,
+  refreshPromoSurfaces,
   promoOfferText,
   promoLockText,
   promoTermText,
   promoWelcomeKey,
+  subscribePromoGate,
 } from '@/lib/promo'
 
 // The Black Friday deal outside the Billing page: a strip across every page
@@ -52,6 +50,26 @@ function setFlag(key: string): void {
   }
 }
 
+// Setup, and the empty first-task page, stay clear of the deal until a
+// session exists. Other pages of an org that is still in that first run
+// stay clear too, once setup has recorded the hold.
+function usePromoHeld(): boolean {
+  const location = useLocation()
+  const { user } = useAuth()
+  const orgId = user?.orgId ?? ''
+  const version = useSyncExternalStore(
+    subscribePromoGate,
+    getPromoGateVersion,
+    () => 0,
+  )
+  void version
+  if (!orgId || promoFirstValueReached(orgId)) return false
+  const onFirstRun =
+    location.pathname === '/computer' ||
+    location.pathname.startsWith('/computer/')
+  return onFirstRun || promoHeldForFirstRun(orgId)
+}
+
 // Whether the deal prompts may show on this page right now.
 function usePromoPrompt() {
   const location = useLocation()
@@ -72,8 +90,14 @@ export const PromoBanner = SELFHOST ? () => null : PromoBannerImpl
 
 function PromoBannerImpl() {
   const { show, warning, promo, usagePlan } = usePromoPrompt()
+  const { user } = useAuth()
+  const held = usePromoHeld()
+  const orgId = user?.orgId ?? ''
+  // The welcome card is the one promo until it is dismissed. With no org,
+  // there is no card, so the banner is not waiting on it.
+  const welcomePending = !!orgId && !held && !readFlag(promoWelcomeKey(orgId))
   const [dismissed, setDismissed] = useState(() => readFlag(promoBannerKey()))
-  const visible = show && !warning && !dismissed
+  const visible = show && !warning && !dismissed && !held && !welcomePending
   useEffect(() => {
     if (visible) trackUpsellShown({ surface: 'promo_banner', usagePlan })
   }, [visible, usagePlan])
@@ -137,6 +161,7 @@ function PromoWelcomeModalImpl() {
   const { user } = useAuth()
   const navigate = useNavigate()
   const { show, onBilling, promo, usagePlan } = usePromoPrompt()
+  const held = usePromoHeld()
   const orgId = user?.orgId ?? ''
   const key = promoWelcomeKey(orgId)
   const [closed, setClosed] = useState(false)
@@ -145,7 +170,7 @@ function PromoWelcomeModalImpl() {
     if (onBilling && orgId && promo.applies) setFlag(key)
   }, [onBilling, orgId, promo.applies, key])
   const seen = closed || readFlag(key)
-  const open = show && !!orgId && !seen
+  const open = show && !!orgId && !seen && !held
   useEffect(() => {
     if (open) trackUpsellShown({ surface: 'promo_welcome', usagePlan })
   }, [open, usagePlan])
@@ -154,60 +179,74 @@ function PromoWelcomeModalImpl() {
   const close = () => {
     setFlag(key)
     setClosed(true)
+    refreshPromoSurfaces()
   }
   return (
-    <Dialog open onOpenChange={(next) => (next ? null : close())}>
-      <DialogContent className="sm:max-w-md">
-        <DialogHeader className="text-left">
-          <div className="text-primary mb-1 flex items-center gap-1.5 text-xs font-semibold tracking-wider uppercase">
-            <Tag className="size-3.5" aria-hidden />
-            Black Friday · ends in <BannerCountdown endsAt={deal.endsAt} />
-          </div>
-          <DialogTitle>Half price, double the minutes</DialogTitle>
-          <DialogDescription>{promoTermText(deal)}</DialogDescription>
-        </DialogHeader>
-        <div className="grid gap-2 sm:grid-cols-2">
-          {PAID_PLANS.map((plan) => {
-            const price = promo.pricing(plan)
-            return (
-              <Button
-                key={plan}
-                className="h-auto flex-col items-start gap-0.5 py-2.5"
-                variant={plan === 'pro' ? 'default' : 'outline'}
-                onClick={() => {
-                  trackUpsellClicked({
-                    surface: 'promo_welcome',
-                    plan,
-                    usagePlan,
-                  })
-                  close()
-                  void navigate(promoHref(plan))
-                }}
-              >
-                <span>
-                  {PLAN_NAMES[plan]} ·{' '}
-                  {price.normalPriceUsd != null ? (
-                    <s className="font-normal opacity-70">
-                      ${price.normalPriceUsd}
-                    </s>
-                  ) : null}{' '}
-                  ${price.priceUsd}/mo
-                </span>
-                <span className="text-xs font-normal opacity-80">
-                  {formatMinutes(price.minutes)} a month
-                </span>
-              </Button>
-            )
-          })}
-        </div>
-        <button
+    <aside
+      aria-label="Black Friday"
+      className="border-border bg-card fixed right-4 bottom-4 z-30 w-[min(24rem,calc(100%-2rem))] rounded-xl border p-4 shadow-md"
+    >
+      <div className="mb-2 flex items-start justify-between gap-3">
+        <p className="text-foreground flex items-center gap-1.5 text-sm font-medium">
+          <Tag className="size-3.5 shrink-0" aria-hidden />
+          Black Friday · ends in <BannerCountdown endsAt={deal.endsAt} />
+        </p>
+        <Button
           type="button"
+          variant="ghost"
+          size="icon-sm"
+          aria-label="Not now"
           onClick={close}
-          className="text-muted-foreground hover:text-foreground text-center text-xs underline-offset-2 hover:underline"
         >
-          Not now
-        </button>
-      </DialogContent>
-    </Dialog>
+          <X className="size-4" aria-hidden />
+        </Button>
+      </div>
+      <h2 className="text-foreground text-base font-semibold tracking-tight">
+        Half price, double the minutes
+      </h2>
+      <p className="text-foreground mt-1 text-sm">{promoTermText(deal)}</p>
+      <div className="mt-3 grid gap-2 sm:grid-cols-2">
+        {PAID_PLANS.map((plan) => {
+          const price = promo.pricing(plan)
+          return (
+            <Button
+              key={plan}
+              className="h-auto flex-col items-start gap-0.5 py-2.5"
+              variant={plan === 'pro' ? 'default' : 'outline'}
+              onClick={() => {
+                trackUpsellClicked({
+                  surface: 'promo_welcome',
+                  plan,
+                  usagePlan,
+                })
+                close()
+                void navigate(promoHref(plan))
+              }}
+            >
+              <span>
+                {PLAN_NAMES[plan]} ·{' '}
+                {price.normalPriceUsd != null ? (
+                  <s className="font-normal opacity-70">
+                    ${price.normalPriceUsd}
+                  </s>
+                ) : null}{' '}
+                ${price.priceUsd}/mo
+              </span>
+              <span className="text-sm font-normal">
+                {formatMinutes(price.minutes)} a month
+              </span>
+            </Button>
+          )
+        })}
+      </div>
+      <Button
+        type="button"
+        variant="ghost"
+        className="text-foreground mt-2 w-full"
+        onClick={close}
+      >
+        Not now
+      </Button>
+    </aside>
   )
 }

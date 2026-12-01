@@ -164,6 +164,25 @@ export function computerPollInterval(
 
 export const SETUP_STEPS = ['agent', 'github', 'start'] as const
 export type SetupStep = (typeof SETUP_STEPS)[number]
+export type SetupItemState = 'done' | 'current' | 'upcoming'
+
+/**
+ * Where a step sits in the bar and the list. A step is done only once the
+ * person is past it. `step !== id` is not enough: GitHub is not the current
+ * step while they are still choosing an agent, and it is not done either.
+ */
+export function setupItemState(
+  steps: readonly SetupStep[],
+  step: SetupStep,
+  id: SetupStep,
+): SetupItemState {
+  const at = steps.indexOf(step)
+  const of = steps.indexOf(id)
+  if (at < 0 || of < 0) return 'upcoming'
+  if (of < at) return 'done'
+  if (of === at) return 'current'
+  return 'upcoming'
+}
 
 /**
  * The setup step a person is on, or null once set up. The coding agent comes
@@ -328,12 +347,29 @@ export function alreadyLinkedCopy(notified: boolean): {
   }
 }
 
+/** Prompts that assume a repository is already connected. */
 export const EXAMPLE_ASKS = [
   'why is the checkout test flaky?',
   'walk me through how billing works in our codebase.',
   'what would break if we moved to the latest React?',
   "sketch a cleaner API for the cart service, then let's refine it.",
 ] as const
+
+/**
+ * Prompts that produce something visible with no repository: a page, a
+ * script that runs, a small tool. Same shape as EXAMPLE_ASKS.
+ */
+export const NO_REPO_ASKS = [
+  'make a one-page site that says hello and open it.',
+  'write a python script that prints a 7-day plan and run it.',
+  'build a tiny tip calculator and show me how to use it.',
+  'draft a readme for a screenshot renamer, then scaffold it and run its help.',
+] as const
+
+/** What to suggest. Repo-specific prompts only once GitHub is connected. */
+export function exampleAsks(repoConnected: boolean): readonly string[] {
+  return repoConnected ? EXAMPLE_ASKS : NO_REPO_ASKS
+}
 
 /** A session the computer is working on right now. */
 export function sessionIsLive(session: ComputerSession): boolean {

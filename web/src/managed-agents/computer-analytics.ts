@@ -4,6 +4,7 @@ import type {
   ComputerAgentConnect,
   SubscriptionProvider,
 } from './computer-api'
+import type { SetupStep } from './computer-state'
 
 // Setup step 1 funnel on /computer (serverless-agents-ws work 081,
 // "Telemetry"). Same shape as `lib/billing-onramp.ts`: one named helper per
@@ -20,6 +21,20 @@ export type AgentFailureCode =
 
 export function trackAgentStepShown(): void {
   posthog.capture('computer.setup.agent_shown')
+}
+
+/** Which setup step is on screen. `agent_shown` stays for the existing funnel. */
+export function trackSetupStepShown(step: SetupStep): void {
+  posthog.capture('computer.setup.step_shown', { step })
+}
+
+export function trackGithubSkipped(): void {
+  posthog.capture('computer.setup.github_skipped')
+}
+
+/** A suggested first task was put into the composer. */
+export function trackSuggestionUsed(repoConnected: boolean): void {
+  posthog.capture('computer.work.suggestion_used', { repoConnected })
 }
 
 /**

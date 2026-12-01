@@ -1,5 +1,11 @@
-import { useState } from 'react'
+import { useContext, useState } from 'react'
+import { useQuery } from '@tanstack/react-query'
 import type { SettingsPatch } from '@opencomputer/sdk/computer'
+import { AuthContext } from '@/hooks/useAuth'
+import { releasePromoAfterFirstValue } from '@/lib/promo'
+import { computerQueryKey, getComputer } from '@/managed-agents/computer-api'
+import { exampleAsks } from '@/managed-agents/computer-state'
+import { trackSuggestionUsed } from '@/managed-agents/computer-analytics'
 import { useSurface } from '../hooks'
 import { Composer } from './Composer'
 import { SettingsPickers } from './SettingsPickers'
@@ -7,7 +13,21 @@ import { SettingsPickers } from './SettingsPickers'
 // S5: one composer, no choice of kind. Nothing exists until the first message is sent.
 export function StartBox() {
   const surface = useSurface()
+  const orgId = useContext(AuthContext)?.user?.orgId ?? ''
   const [settings, setSettings] = useState<SettingsPatch>({})
+  // The dashboard's computer status says whether GitHub is connected. The
+  // desktop shell does not serve that route, and a 404 there is a console
+  // error, so this query stays on the web. Until it is known, suggest work
+  // that does not need a repository.
+  const computer = useQuery({
+    queryKey: computerQueryKey,
+    queryFn: getComputer,
+    enabled: surface.host.platform === 'web',
+    staleTime: 30_000,
+    retry: false,
+  })
+  const repoConnected = computer.data?.github.connected === true
+  const asks = exampleAsks(repoConnected)
   return (
     <div className="bg-background animate-in fade-in-0 slide-in-from-bottom-1 absolute inset-0 z-[2] flex flex-col items-center justify-center px-10 pb-[12vh] duration-200 max-[700px]:px-4">
       <h2 className="mb-4 text-xl font-semibold tracking-tight">
@@ -21,7 +41,11 @@ export function StartBox() {
         // The start box is its composer: New lands in it.
         // eslint-disable-next-line jsx-a11y/no-autofocus
         autoFocus
-        onSend={(text) => surface.start(text, { open: true, settings })}
+        onSend={(text) => {
+          // The deal can show once they have asked for something.
+          releasePromoAfterFirstValue(orgId)
+          surface.start(text, { open: true, settings })
+        }}
         tools={
           <SettingsPickers
             value={settings}
@@ -29,10 +53,28 @@ export function StartBox() {
           />
         }
       />
-      <p className="text-muted-foreground text-meta mt-4">
+      <p className="text-muted-foreground mt-4 text-sm">
         No need to say what kind of thing it is.
         {surface.host.platform === 'desktop' && ' From any other app: ⌥Space.'}
       </p>
+      <div className="mt-4 flex w-full max-w-150 flex-col gap-2">
+        {asks.map((ask) => (
+          <button
+            key={ask}
+            type="button"
+            className="border-border bg-card text-foreground hover:bg-muted focus-visible:ring-ring/50 rounded-lg border px-3 py-2.5 text-left text-sm transition-colors outline-none focus-visible:ring-3"
+            onClick={() => {
+              trackSuggestionUsed(repoConnected)
+              surface.setDraft(
+                'new',
+                ask.charAt(0).toUpperCase() + ask.slice(1),
+              )
+            }}
+          >
+            {ask.charAt(0).toUpperCase() + ask.slice(1)}
+          </button>
+        ))}
+      </div>
     </div>
   )
 }
