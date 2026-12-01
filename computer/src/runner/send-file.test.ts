@@ -5,7 +5,7 @@ import path from 'node:path';
 import { promisify } from 'node:util';
 import { afterAll, describe, expect, it } from 'vitest';
 import { serveFiles } from './send-file-socket.js';
-import { checkSendable, type FileUpload, fileSender, kindOf, type Posted } from './send-file.js';
+import { appFilePosted, checkSendable, type FileUpload, fileSender, kindOf, type Posted } from './send-file.js';
 
 const run = promisify(execFile);
 const BIN = path.resolve(import.meta.dirname, '../../bin/calvin-send-file');
@@ -66,6 +66,20 @@ describe('calvin-send-file', () => {
       await expect(checkSendable(cwd, path.join(outside, 'beside.txt'), path.join(outside, 'attachments'))).rejects.toThrow('only files inside the workspace');
     } finally {
       rmSync(outside, { recursive: true, force: true });
+    }
+  });
+
+  it('tells an app session the file is a result, not a picture in the message', async () => {
+    const dir = mkdtempSync(path.join(os.tmpdir(), 'sf-app-'));
+    try {
+      writeFileSync(path.join(dir, 'shot.png'), 'png');
+      const send = fileSender(dir, async () => {}, () => undefined, () => {}, appFilePosted);
+      const r = await send({ path: 'shot.png' });
+      expect(r.ok).toBe(true);
+      expect(r.text).toMatch(/result on this thread/);
+      expect(r.text).toMatch(/Do not say you posted it above/);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
     }
   });
 

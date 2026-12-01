@@ -190,6 +190,7 @@ describe("the allowlist of tracks and threads", () => {
     ["GET", "/work/tracks/trk_0123456789abcdef/doc/revisions/3"],
     ["GET", "/work/results/res_0123456789abcdef/review"],
     ["GET", "/work/results/res_0123456789abcdef/diff"],
+    ["GET", "/work/results/res_0123456789abcdef/file"],
     ["GET", "/work/search"],
     ["POST", "/work/tell-track"],
     ["POST", "/slack/threads/T1:C1:1792176058.240229/messages"],
@@ -268,6 +269,18 @@ describe("the allowlist of tracks and threads", () => {
     expect(headers.get("x-oc-client")).toBeNull();
     expect(headers.get("x-oc-n")).toBeNull();
     expect(headers.get("idempotency-key")).toBe("idem-7");
+  });
+
+  it("forwards a dashboard read of a sent file instead of answering 404", async () => {
+    const { env } = seeded();
+    const fetchMock = vi.fn().mockResolvedValue(new Response("<h1>Bean There</h1>", { status: 200, headers: { "content-type": "text/plain; charset=utf-8" } }));
+    vi.stubGlobal("fetch", fetchMock);
+    const id = "res_0123456789abcdef";
+    const res = await worker.fetch(api(`/work/results/${id}/file`, { headers: { cookie: await sessionCookie() } }), env, ctx());
+    expect(res.status).toBe(200);
+    expect(await res.text()).toContain("Bean There");
+    const [url] = fetchMock.mock.calls[0] as [string | URL];
+    expect(String(url)).toBe(`${BLUE}/v1/computer/work/results/${id}/file`);
   });
 
   it("answers an unknown route 404 without calling managed agents", async () => {

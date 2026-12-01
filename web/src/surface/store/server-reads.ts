@@ -69,7 +69,23 @@ export function serverReads({
     // A file the agent sent (send_file in a session with no Slack thread), as it is in the workspace.
     async file(resultId: string) {
       const reply = await fetch(`/work/results/${resultId}/file`)
-      if (!reply.ok) throw new Error(`file: ${reply.status}`)
+      if (!reply.ok) {
+        let detail = ''
+        try {
+          const body = (await reply.json()) as {
+            error?: { message?: string }
+            message?: string
+          }
+          detail = body.error?.message ?? body.message ?? ''
+        } catch {
+          // A non-JSON failure still carries its status.
+        }
+        const error = new Error(detail || `file: ${reply.status}`) as Error & {
+          status: number
+        }
+        error.status = reply.status
+        throw error
+      }
       return reply.blob()
     },
   }
