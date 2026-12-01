@@ -618,6 +618,13 @@ export function createSurface(o: SurfaceOptions) {
       set({ openTracks: { ...get().openTracks, [tid]: true } })
       toast({ text: 'Now in a track', undo: () => mutate('track.dissolve', { tid, threads: 'keep' }) })
     },
+    // From the empty page or a track: a track with no thread yet.
+    startTrack() {
+      const tid = makeId('trk')
+      mutate('track.create', { tid, agentSessionId: makeId('cs'), name: 'New track' })
+      set({ openTracks: { ...get().openTracks, [tid]: true } })
+      go({ ...NOWHERE, track: tid })
+    },
     place(sid: string, trackId: string | null) {
       const from = place(sid)?.trackId ?? null
       if (from === trackId) return

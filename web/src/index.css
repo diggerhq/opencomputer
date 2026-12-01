@@ -49,8 +49,8 @@
 @theme inline {
   /* Type */
   --font-sans:
-    'Geist Variable', ui-sans-serif, system-ui, -apple-system, 'Segoe UI',
-    Roboto, Helvetica, Arial, sans-serif;
+    'Inter Variable', 'Geist Variable', ui-sans-serif, system-ui, -apple-system,
+    'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
   --font-mono:
     'Geist Mono Variable', ui-monospace, 'SF Mono', 'Menlo', 'Consolas',
     monospace;
@@ -183,41 +183,37 @@
   color-scheme: light;
 
   /* Brand base (verbatim from opencomputer-site-v1) */
-  --background: hsl(40 33% 97%); /* paper #f8f6f1 */
-  --foreground: hsl(45 8% 8%); /* ink */
-  --primary: hsl(45 8% 8%); /* ink */
-  --primary-foreground: hsl(40 33% 97%); /* paper */
+  --background: #f6f4ef; /* paper */
+  --foreground: #1c1b16; /* ink */
+  --primary: #1c1b16; /* ink buttons */
+  --primary-foreground: #f6f4ef;
   --radius: 0.3125rem; /* sm 4 · md 5 · lg 7 · xl 9 */
 
   /* Raised surfaces (cards, popovers, dropdowns, dialogs) — warm near-white */
-  --card: hsl(40 40% 99%);
-  --card-foreground: hsl(45 8% 8%);
-  --popover: hsl(40 40% 99%);
-  --popover-foreground: hsl(45 8% 8%);
-  --panel: hsl(40 40% 99%);
-  --panel-2: hsl(40 22% 94%); /* inset surface: table head, code chrome */
+  --card: #fcfaf6;
+  --card-foreground: #1c1b16;
+  --popover: #fcfaf6;
+  --popover-foreground: #1c1b16;
+  --panel: #fcfaf6;
+  --panel-2: #efece4;
 
   /* Subtle fills (hover, secondary buttons, muted chips) */
-  --secondary: hsl(40 22% 94%);
-  --secondary-foreground: hsl(45 8% 8%);
-  --muted: hsl(40 22% 94%);
-  --accent: hsl(40 22% 94%);
-  --accent-foreground: hsl(45 8% 8%);
+  --secondary: #efece4;
+  --secondary-foreground: #1c1b16;
+  --muted: #efece4;
+  --accent: #efece4;
+  --accent-foreground: #1c1b16;
 
   /* Text ramp (verified on paper): strong for headings and bold, foreground
      for body, muted for secondary, faint for meta only. */
-  --strong: hsl(45 10% 6%);
-  --muted-foreground: hsl(
-    40 5% 38%
-  ); /* secondary text — ~5.4:1 on paper (site's 53% fails AA) */
-  --faint: hsl(40 4% 41%); /* ~5.1:1 on paper, 4.9:1 on the sidebar */
+  --strong: #12110e;
+  --muted-foreground: #5c564c; /* 6.6:1 on paper */
+  --faint: #625c52; /* 6.0:1 on paper */
 
   /* Lines + focus */
-  --border: hsl(40 14% 87%);
-  --input: hsl(40 14% 82%);
-  --ring: hsl(
-    45 5% 48%
-  ); /* soft grey focus ring (ink was too heavy on inputs) */
+  --border: #e3ddd2;
+  --input: #d8d1c4;
+  --ring: #1264a3; /* brand blue, focus only */
 
   /* Table rows */
   /* ink washes, so hover is half of selected on any surface (paper,
@@ -258,11 +254,11 @@
   --chart-5: hsl(40 10% 84%);
 
   /* Sidebar (warm, one step off the app bg) */
-  --sidebar: hsl(40 28% 95%);
-  --sidebar-foreground: hsl(45 8% 8%);
-  --sidebar-border: hsl(40 14% 87%);
-  --sidebar-accent: hsl(40 24% 92%);
-  --sidebar-accent-foreground: hsl(45 8% 8%);
+  --sidebar: #f0ede6;
+  --sidebar-foreground: #1c1b16;
+  --sidebar-border: #e3ddd2;
+  --sidebar-accent: #e7e2d8;
+  --sidebar-accent-foreground: #1c1b16;
 
   /* z-index convention (documentation): app chrome stays BELOW Radix
      overlays (which portal at z-50). header z-20 < sidebar z-30 <
@@ -281,9 +277,9 @@
 .dark {
   color-scheme: dark;
 
-  --background: hsl(36 5% 7.5%);
-  --foreground: hsl(38 13% 84%); /* ~13:1 */
-  --strong: hsl(38 17% 91%); /* ~15:1 */
+  --background: #1a1916;
+  --foreground: #e7e2d6;
+  --strong: #f4f0e6;
 
   --card: hsl(40 6% 10%);
   --card-foreground: hsl(38 13% 84%);
@@ -298,15 +294,15 @@
   --accent: hsl(40 5% 12.7%);
   --accent-foreground: hsl(38 13% 84%);
 
-  --muted-foreground: hsl(40 6% 60%); /* ~6.6:1 on background */
-  --faint: hsl(38 4% 50%); /* ~4.8:1: meta only */
+  --muted-foreground: #b3ac9e;
+  --faint: #9c9588;
 
   --border: hsl(40 5% 15.7%);
   --input: hsl(40 6% 21%);
-  --ring: hsl(40 5% 52%);
+  --ring: #7eb6e6;
 
-  --primary: hsl(38 17% 91%);
-  --primary-foreground: hsl(36 5% 7.5%);
+  --primary: #e7e2d6;
+  --primary-foreground: #1a1916;
 
   --destructive: hsl(0 62% 50%);
   --destructive-foreground: hsl(0 0% 100%);
@@ -337,8 +333,8 @@
   --chart-4: hsl(36 6% 36%);
   --chart-5: hsl(36 6% 26%);
 
-  --sidebar: hsl(40 4% 4.5%);
-  --sidebar-foreground: hsl(38 13% 84%);
+  --sidebar: #141311;
+  --sidebar-foreground: #e7e2d6;
   --sidebar-border: hsl(40 4% 13%);
   --sidebar-accent: hsl(40 5% 12.7%);
   --sidebar-accent-foreground: hsl(38 13% 84%);
@@ -469,17 +465,28 @@ html:has(.surface) body {
   font-family: var(--font-sans);
 }
 html:not(.dark):has(.surface) {
-  --foreground: #161513;
-  --strong: #161513;
-  --card-foreground: #161513;
-  --popover-foreground: #161513;
-  --sidebar-foreground: #161513;
-  --secondary-foreground: #161513;
-  --accent-foreground: #161513;
+  --foreground: #1c1b16;
+  --strong: #12110e;
+  --card-foreground: #1c1b16;
+  --popover-foreground: #1c1b16;
+  --sidebar-foreground: #1c1b16;
+  --secondary-foreground: #1c1b16;
+  --accent-foreground: #1c1b16;
 }
 html.dark:has(.surface) {
   --live: #8ec6ef;
   --ring: #8ec6ef;
+}
+@media (min-width: 701px) {
+  [data-phone-only] {
+    display: none !important;
+  }
+}
+html:has(.surface) :where(p, li, h1, h2, h3) {
+  overflow-wrap: anywhere;
+}
+html:has(.surface) pre {
+  overflow-wrap: normal;
 }
 html:has(.surface) .font-medium,
 html:has(.surface) .font-semibold,
@@ -492,4 +499,17 @@ html:has(.surface) ::selection {
 html:has(.surface) * {
   scrollbar-color: color-mix(in oklab, var(--foreground) 28%, transparent)
     transparent;
+}
+
+/* The live line swaps its words without moving the row. */
+@keyframes oc-line-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+.oc-live-text {
+  animation: oc-line-in 180ms ease-out;
 }

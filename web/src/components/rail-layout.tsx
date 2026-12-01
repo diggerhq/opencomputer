@@ -1,8 +1,7 @@
 import { SELFHOST } from '@/lib/selfhost'
-import { Suspense, useState, type ReactNode } from 'react'
+import { Suspense, useState } from 'react'
 import {
   Link,
-  NavLink,
   Outlet,
   useLocation,
   useNavigate,
@@ -16,7 +15,6 @@ import {
   LogOut,
   Moon,
   Settings,
-  SquareKanban,
   Sun,
   Plug,
 } from 'lucide-react'
@@ -76,46 +74,6 @@ export default function RailLayout() {
   )
 }
 
-function RailLink({
-  to,
-  label,
-  end,
-  badge,
-  children,
-}: {
-  to: string
-  label: string
-  end?: boolean
-  badge?: number
-  children: ReactNode
-}) {
-  const name = badge ? `${label}, ${badge}` : label
-  return (
-    <NavLink
-      to={to}
-      end={end}
-      title={name}
-      aria-label={name}
-      className={({ isActive }) =>
-        cn(
-          'text-muted-foreground hover:bg-sidebar-accent hover:text-foreground relative flex size-9 items-center justify-center rounded-md transition-colors',
-          isActive && 'bg-sidebar-accent text-foreground',
-        )
-      }
-    >
-      {children}
-      {badge ? (
-        <span
-          aria-hidden
-          className="bg-primary text-primary-foreground absolute -top-0.5 -right-0.5 flex h-4 min-w-4 items-center justify-center rounded-full px-1 text-[10px] leading-none font-medium"
-        >
-          {badge > 99 ? '99+' : badge}
-        </span>
-      ) : null}
-    </NavLink>
-  )
-}
-
 function Rail() {
   const { user } = useAuth()
   const { dark, setDark } = useTheme()
@@ -131,17 +89,6 @@ function Rail() {
       >
         <OpenComputerMark className="size-8" />
       </Link>
-      {user?.computerEnabled ? (
-        <RailLink to="/computer/work" label="Work">
-          <SquareKanban className="size-4" aria-hidden />
-        </RailLink>
-      ) : null}
-      <RailLink to="/automations" label="Automations">
-        <CalendarClock className="size-4" aria-hidden />
-      </RailLink>
-      <RailLink to="/computer/secrets" label="Secrets">
-        <KeyRound className="size-4" aria-hidden />
-      </RailLink>
       <div className="flex-1" />
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
@@ -149,7 +96,7 @@ function Rail() {
             type="button"
             aria-label="Open account menu"
             title={activeOrg?.name ?? user?.email}
-            className="bg-secondary text-muted-foreground hover:text-foreground flex size-8 items-center justify-center rounded-full text-xs font-medium"
+            className="bg-secondary text-muted-foreground hover:text-foreground flex size-11 items-center justify-center rounded-full text-xs font-medium"
           >
             {(activeOrg?.name ?? user?.email ?? '?').charAt(0).toUpperCase()}
           </button>
@@ -172,21 +119,36 @@ function Rail() {
             </>
           ) : null}
           <DropdownMenuItem
+            className="min-h-11"
+            onClick={() => void navigate('/automations')}
+          >
+            <CalendarClock className="size-4 opacity-60" aria-hidden />
+            Automations
+          </DropdownMenuItem>
+          <DropdownMenuItem
+            className="min-h-11"
+            onClick={() => void navigate('/computer/secrets')}
+          >
+            <KeyRound className="size-4 opacity-60" aria-hidden />
+            Secrets
+          </DropdownMenuItem>
+          <DropdownMenuItem
+            className="min-h-11"
             onClick={() => void navigate('/managed-agents/connections')}
           >
             <Plug className="size-4 opacity-60" aria-hidden />
             Connections
           </DropdownMenuItem>
-          <DropdownMenuItem onClick={() => void navigate('/settings')}>
+          <DropdownMenuItem className="min-h-11" onClick={() => void navigate('/settings')}>
             <Settings className="size-4 opacity-60" aria-hidden />
             Settings & members
           </DropdownMenuItem>
-          <DropdownMenuItem onClick={() => void navigate('/api-keys')}>
+          <DropdownMenuItem className="min-h-11" onClick={() => void navigate('/api-keys')}>
             <KeyRound className="size-4 opacity-60" aria-hidden />
             API keys
           </DropdownMenuItem>
           {!SELFHOST && (
-            <DropdownMenuItem onClick={() => void navigate('/billing')}>
+            <DropdownMenuItem className="min-h-11" onClick={() => void navigate('/billing')}>
               <CreditCard className="size-4 opacity-60" aria-hidden />
               Billing
             </DropdownMenuItem>

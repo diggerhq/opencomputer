@@ -2,14 +2,14 @@ import { lazy, Suspense, useState } from 'react'
 import { ChevronRight } from 'lucide-react'
 import type { DocRow, ProposalRow } from '@opencomputer/sdk/computer'
 import { Button } from '@/components/ui/button'
-import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { cn } from '@/lib/utils'
 import { useS, useSurface, useTrack } from '../hooks'
-import type { TrackTab } from '../store/surface-state'
 import type { ThreadView, TrackView } from '../store/views'
 import { I } from './icons'
 import { ACTS, BLOCK, COMPOSER, HD, IN, LEFT, MEASURE } from './pane-classes'
 import { resultDetail, resultTitle } from './result-text'
+import { BackToList } from './BackToList'
+import { LiveStatus } from './LiveStatus'
 import { useConfirm } from './use-confirm'
 import { Mk } from './Mark'
 import { MergeButton } from './MergeButton'
@@ -38,8 +38,17 @@ export function TrackPane({ tid }: { tid: string }) {
   const track = useTrack(tid)
   const tab = useS((s) => s.trackTab[tid] ?? 'activity')
   const [renaming, setRenaming] = useState(false)
+  const [threadsOpen, setThreadsOpen] = useState(false)
   const [confirm, dialog] = useConfirm()
+  const doc = useS((s) => s.rows.doc.get(tid))
+  const goal = goalLine(doc?.text ?? '')
   if (!track) return <div className={IN} data-pane="track" />
+  const pinned = track.threads
+    .map((t) => {
+      const ready = t.results.find((r) => r.id === t.readyResult)
+      return ready ?? t.results[t.results.length - 1]
+    })
+    .find(Boolean)
 
   const nthreads = track.threads.filter((t) => !t.done).length
   const nres = [...track.threads, ...track.earlierThreads].reduce(
@@ -108,7 +117,8 @@ export function TrackPane({ tid }: { tid: string }) {
   return (
     <div className={IN} data-pane="track">
       {dialog}
-      <div className={cn(HD, LEFT)}>
+      <div className={cn(HD, LEFT, 'h-auto min-h-12 flex-wrap whitespace-normal py-1.5')}>
+        <BackToList />
         {renaming ? (
           <input
             className="bg-card border-input -ml-1.5 h-7 max-w-180 min-w-0 flex-1 rounded-md border px-1.5 text-sm font-semibold outline-none"
@@ -133,7 +143,7 @@ export function TrackPane({ tid }: { tid: string }) {
           />
         ) : (
           <h1
-            className="truncate text-sm font-semibold select-text"
+            className="min-w-0 flex-1 truncate text-sm font-semibold select-text"
             onDoubleClick={() => setRenaming(true)}
           >
             {track.name}
@@ -145,45 +155,70 @@ export function TrackPane({ tid }: { tid: string }) {
           </span>
         )}
         <span className="flex-1" />
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          className="min-h-11"
+          onClick={() => surface.startTrack()}
+        >
+          Start a track
+        </Button>
         <MenuButton items={menu} />
       </div>
-      <div
-        className="text-muted-foreground text-meta border-b px-4 py-2.5 leading-5"
-        data-stand={tid}
-      >
-        {track.track.stand ? (
-          <span className="text-foreground">{track.track.stand}</span>
-        ) : (
-          'A track is one piece of work: a goal, a doc, and the threads that do it.'
-        )}
-      </div>
-      <div className="flex-none border-b px-4 pt-1">
-        <Tabs
-          value={tab}
-          onValueChange={(v) => surface.setTrackTab(tid, v as TrackTab)}
-        >
-          <TabsList variant="line">
-            <TabsTrigger
-              value="activity"
-              title="The conversation with this track"
+      <div className="border-b px-4 pt-1 pb-2" data-stand={tid}>
+        <p className="text-muted-foreground text-meta truncate leading-5">
+          {track.track.stand ||
+            'A track is one piece of work: a goal, a doc, and the threads that do it.'}
+        </p>
+        {goal && <p className="truncate text-sm leading-6">{goal}</p>}
+        <div className="mt-1 flex min-w-0 flex-wrap items-center gap-1">
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            className="min-h-11 shrink-0"
+            aria-expanded={threadsOpen}
+            onClick={() => setThreadsOpen((v) => !v)}
+          >
+            Threads{nthreads ? ` · ${nthreads}` : ''}
+          </Button>
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            className={cn('min-h-11 shrink-0', tab === 'doc' && 'text-foreground')}
+            onClick={() => surface.setTrackTab(tid, tab === 'doc' ? 'activity' : 'doc')}
+          >
+            Doc
+          </Button>
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            className={cn('min-h-11 shrink-0', tab === 'results' && 'text-foreground')}
+            onClick={() =>
+              surface.setTrackTab(tid, tab === 'results' ? 'activity' : 'results')
+            }
+          >
+            Results{nres ? ` · ${nres}` : ''}
+          </Button>
+          {pinned && (
+            <button
+              type="button"
+              className="text-muted-foreground hover:text-foreground min-h-11 min-w-0 truncate px-2 text-left text-sm"
+              onClick={() => surface.openResult(pinned)}
             >
-              Activity
-            </TabsTrigger>
-            <TabsTrigger value="threads" title="Threads doing this work">
-              Threads{nthreads ? ` · ${nthreads}` : ''}
-            </TabsTrigger>
-            <TabsTrigger value="doc" title="The goal, written down">
-              Doc
-            </TabsTrigger>
-            <TabsTrigger
-              value="results"
-              title="Pull requests, previews, and files"
-            >
-              Results{nres ? ` · ${nres}` : ''}
-            </TabsTrigger>
-          </TabsList>
-        </Tabs>
+              {resultTitle(pinned)}
+            </button>
+          )}
+        </div>
       </div>
+      {threadsOpen && tab === 'activity' && (
+        <div className="max-h-44 overflow-auto border-b">
+          <Threads track={track} />
+        </div>
+      )}
       {tab === 'doc' ? (
         <Doc key={tid} track={track} />
       ) : tab === 'results' ? (
@@ -194,6 +229,16 @@ export function TrackPane({ tid }: { tid: string }) {
         <Activity track={track} />
       )}
     </div>
+  )
+}
+
+function goalLine(text: string): string {
+  const skip = new Set(['goal', 'plan'])
+  return (
+    text
+      .split('\n')
+      .map((l) => l.replace(/^#+\s*/, '').replace(/^[-*]\s*/, '').trim())
+      .find((l) => l && !skip.has(l.toLowerCase())) ?? ''
   )
 }
 
@@ -211,7 +256,7 @@ function Activity({ track }: { track: TrackView }) {
   const waiting = track.threads.filter((t) => t.mark === 'blocked').length
   return (
     <>
-      <Conversation sid={track.agentSession} trackId={tid} id="kconv">
+      <Conversation sid={track.agentSession} trackId={tid} id="kconv" anchor="end">
         {blocks.map((p) => (
           <div key={p.id} className={BLOCK}>
             <Rich
@@ -246,7 +291,7 @@ function Activity({ track }: { track: TrackView }) {
         {waiting > 0 && (
           // Sits with the activity when the thread is short, and stays in
           // view once the conversation is long enough to scroll.
-          <div className="sticky bottom-3 z-[1] flex justify-center pt-2">
+          <div className="flex justify-center pt-2">
             <button
               className="bg-status-pending-bg border-status-pending/25 hover:border-status-pending/50 text-meta inline-flex h-7 items-center gap-2 rounded-full border px-3 transition-colors outline-none focus-visible:underline"
               onClick={() => surface.setTrackTab(tid, 'threads')}
@@ -258,6 +303,7 @@ function Activity({ track }: { track: TrackView }) {
           </div>
         )}
       </Conversation>
+      <LiveStatus sid={track.agentSession} />
       <Composer
         draftKey={`k:${tid}`}
         placeholder="Ask this track to start a thread or update the doc"

@@ -18,11 +18,11 @@ import { Mk } from './Mark'
 
 // A row; `data-sel` marks the open one, which J and K move from.
 const ROW =
-  'group/row relative flex h-7 w-full items-center gap-2 rounded-md px-2 text-left outline-none transition-colors hover:bg-row-hover focus-visible:bg-row-hover data-sel:bg-row-selected data-sel:text-strong'
+  'group/row relative flex h-7 w-full items-center gap-2 rounded-md px-2 text-left outline-none transition-colors hover:bg-row-hover focus-visible:bg-row-hover data-sel:bg-row-selected data-sel:text-strong max-[700px]:h-11'
 // A section's label: furniture, quieter than the rows it heads.
 const SEC = 'text-muted-foreground px-2 pt-5 pb-1 text-meta font-medium'
 const FOLD =
-  'text-muted-foreground hover:bg-row-hover hover:text-foreground flex w-full rounded-md py-1 pr-2 text-left text-meta outline-none focus-visible:bg-row-hover'
+  'text-muted-foreground hover:bg-row-hover hover:text-foreground flex w-full rounded-md py-1 pr-2 text-left text-meta outline-none focus-visible:bg-row-hover max-[700px]:min-h-11 max-[700px]:items-center'
 const WH = 'text-muted-foreground flex-none text-xs tabular-nums'
 
 // On a phone the list covers the pane. Opening what is already open does not

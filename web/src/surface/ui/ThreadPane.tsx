@@ -27,7 +27,10 @@ import { Mk } from './Mark'
 import { Tip } from './Tip'
 import { Composer } from './Composer'
 import { MenuButton, type MenuItem } from './MenuButton'
+import { BackToList } from './BackToList'
+import { ConnectCard } from './ConnectCard'
 import { Conversation } from './Conversation'
+import { LiveStatus } from './LiveStatus'
 import { Delivered } from './Delivered'
 import { SettingsPickers } from './SettingsPickers'
 import {
@@ -56,7 +59,7 @@ function Name({
   if (!editing)
     return (
       <h1
-        className="text-reading truncate font-semibold select-text"
+        className="text-reading min-w-0 flex-1 truncate font-semibold select-text"
         onDoubleClick={() => setEditing(true)}
       >
         {thread.title}
@@ -423,9 +426,11 @@ export function ThreadPane({ sid }: { sid: string }) {
       <div
         className={cn(
           HD,
-          'in-data-[list=hidden]:in-data-[mode=t]:pl-12 max-[960px]:in-data-[list=hidden]:pl-12',
+          'h-auto min-h-12 flex-wrap whitespace-normal',
+          'in-data-[list=hidden]:in-data-[mode=t]:pl-4 max-[960px]:in-data-[list=hidden]:pl-4',
         )}
       >
+        <BackToList />
         <Name
           thread={thread}
           editing={renaming === sid}
@@ -473,7 +478,7 @@ export function ThreadPane({ sid }: { sid: string }) {
           <Button
             variant="ghost"
             size="sm"
-            className="text-muted-foreground"
+            className="text-muted-foreground min-h-11 shrink-0"
             onClick={() => surface.stop(sid)}
           >
             {I.stop}Stop
@@ -484,6 +489,7 @@ export function ThreadPane({ sid }: { sid: string }) {
             <Button
               variant="outline"
               size="sm"
+              className="min-h-11 max-[700px]:hidden"
               onClick={() => surface.trackIt(sid)}
             >
               {I.track}Start a track
@@ -522,6 +528,8 @@ export function ThreadPane({ sid }: { sid: string }) {
           <Proposal key={p.id} p={p} thread={thread} />
         ))}
       </Conversation>
+      <ConnectCard />
+      <LiveStatus sid={sid} />
       <Composer
         draftKey={`t:${sid}`}
         placeholder={

@@ -25,6 +25,42 @@ import {
 } from './api'
 import ProjectOnboarding from './ProjectOnboarding'
 import { AuthContext } from '@/hooks/useAuth'
+import {
+  computerQueryKey,
+  computerSessionsQueryKey,
+  getComputer,
+  getComputerSessions,
+} from './computer-api'
+import { setupStep } from './computer-state'
+
+// After setup, `/` is the work page. While setup is unfinished it stays the
+// computer. `/automations` is unchanged.
+function useWorkLanding(enabled: boolean): 'loading' | 'work' | 'computer' {
+  const status = useQuery({
+    queryKey: computerQueryKey,
+    queryFn: getComputer,
+    enabled,
+    retry: false,
+    staleTime: 30_000,
+  })
+  const sessions = useQuery({
+    queryKey: computerSessionsQueryKey,
+    queryFn: getComputerSessions,
+    enabled: enabled && status.isSuccess,
+    retry: false,
+    staleTime: 30_000,
+  })
+  if (!enabled) return 'computer'
+  if (status.isPending || (status.isSuccess && sessions.isPending)) return 'loading'
+  if (!status.data) return 'computer'
+  let skipped = false
+  try {
+    skipped = localStorage.getItem('computer.setup.githubSkipped') === '1'
+  } catch {
+    skipped = false
+  }
+  return setupStep(status.data, sessions.data, skipped) === null ? 'work' : 'computer'
+}
 
 /**
  * The automation project list. At `/` (`list` unset) an organization without
@@ -39,7 +75,8 @@ export default function ProjectsHome({ list = false }: { list?: boolean }) {
   const redirectToComputer =
     !list && onboardingExperience === 'computer' && computerEnabled
   const redirectToAutomations = !list && onboardingExperience === 'automations'
-  const needsProjects = !redirectToComputer && !redirectToAutomations
+  const landing = useWorkLanding(!list && computerEnabled)
+  const needsProjects = !redirectToComputer && !redirectToAutomations && !(!list && computerEnabled)
   const queryClient = useQueryClient()
   // Always read afresh: projects are created elsewhere too (the CLI, a
   // template deploy), and an empty list sends the organization away to its
@@ -126,9 +163,19 @@ export default function ProjectsHome({ list = false }: { list?: boolean }) {
 
   // An administrator can send an existing workspace into onboarding without
   // deleting its projects. Explicit /automations visits always keep the list.
-  // Decide before project loading/errors: an override does not depend on them.
-  if (redirectToComputer) {
-    return <Navigate to="/computer" replace />
+  // A finished computer opens on /work. Setup that is still open stays on
+  // /computer. Decide before project loading/errors.
+  if (!list && computerEnabled) {
+    if (landing === 'loading') {
+      return (
+        <div className="flex min-h-64 items-center justify-center">
+          <Loader2 className="text-muted-foreground size-5 animate-spin" />
+        </div>
+      )
+    }
+    return (
+      <Navigate to={landing === 'work' ? '/computer/work' : '/computer'} replace />
+    )
   }
   if (redirectToAutomations) {
     return <Navigate to="/automations" replace />

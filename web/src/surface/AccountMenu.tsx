@@ -34,9 +34,9 @@ export function AccountMenu() {
         <button
           type="button"
           aria-label="Open account menu"
-          className="hover:bg-hover focus-visible:focus-ring -ml-1 flex min-w-0 items-center gap-2 rounded-md p-1 text-left outline-none"
+          className="hover:bg-hover focus-visible:focus-ring -ml-1 flex min-h-11 min-w-0 items-center gap-2 rounded-md p-1 text-left outline-none"
         >
-          <span className="bg-pressed text-foreground flex size-6 flex-none items-center justify-center rounded-full text-xs font-medium">
+          <span className="bg-pressed text-foreground flex size-11 flex-none items-center justify-center rounded-full text-xs font-medium sm:size-6">
             {(who || '?').charAt(0).toUpperCase()}
           </span>
           <span className="truncate">{who.split('@')[0]}</span>
@@ -50,29 +50,29 @@ export function AccountMenu() {
           </span>
         </DropdownMenuLabel>
         <DropdownMenuSeparator />
-        <DropdownMenuItem onClick={go('/automations')}>
+        <DropdownMenuItem className="min-h-11" onClick={go('/automations')}>
           <CalendarClock className="size-4 opacity-60" aria-hidden />
           Automations
         </DropdownMenuItem>
-        <DropdownMenuItem onClick={go('/computer/secrets')}>
+        <DropdownMenuItem className="min-h-11" onClick={go('/computer/secrets')}>
           <LockKeyhole className="size-4 opacity-60" aria-hidden />
           Secrets
         </DropdownMenuItem>
-        <DropdownMenuItem onClick={go('/managed-agents/connections')}>
+        <DropdownMenuItem className="min-h-11" onClick={go('/managed-agents/connections')}>
           <Plug className="size-4 opacity-60" aria-hidden />
           Connections
         </DropdownMenuItem>
         <DropdownMenuSeparator />
-        <DropdownMenuItem onClick={go('/settings')}>
+        <DropdownMenuItem className="min-h-11" onClick={go('/settings')}>
           <Settings className="size-4 opacity-60" aria-hidden />
           Settings & members
         </DropdownMenuItem>
-        <DropdownMenuItem onClick={go('/api-keys')}>
+        <DropdownMenuItem className="min-h-11" onClick={go('/api-keys')}>
           <KeyRound className="size-4 opacity-60" aria-hidden />
           API keys
         </DropdownMenuItem>
         {!SELFHOST && (
-          <DropdownMenuItem onClick={go('/billing')}>
+            <DropdownMenuItem className="min-h-11" onClick={go('/billing')}>
             <CreditCard className="size-4 opacity-60" aria-hidden />
             Billing
           </DropdownMenuItem>
@@ -80,7 +80,7 @@ export function AccountMenu() {
         {user?.capabilities?.signOut !== false && (
           <>
             <DropdownMenuSeparator />
-            <DropdownMenuItem onClick={() => void logout()}>
+            <DropdownMenuItem className="min-h-11" onClick={() => void logout()}>
               <LogOut className="size-4 opacity-60" aria-hidden />
               Sign out
             </DropdownMenuItem>
