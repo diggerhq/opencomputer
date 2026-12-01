@@ -154,7 +154,7 @@ describe('secret', () => {
     const input = el.querySelector('input')!
     expect(input.type).toBe('password')
     type(input, 's3cret')
-    await act(() => Promise.resolve(button('Save secret and continue').click()))
+    await act(() => Promise.resolve(button('Save').click()))
     expect(surface.setSecret).toHaveBeenCalledWith('cs_1', 'API_TOKEN', {
       value: 's3cret',
       file: false,
@@ -164,13 +164,56 @@ describe('secret', () => {
     await vi.waitFor(() => expect(el.querySelector('input')).toBeNull())
     expect(el.innerHTML).not.toContain('s3cret')
     expect(el.textContent).toContain('Saved')
+    expect(el.textContent).toContain('API_TOKEN')
+  })
+
+  it('keeps the value from autofill and can show it', () => {
+    draw(secret)
+    const input = el.querySelector('input')!
+    expect(input.autocomplete).toBe('off')
+    expect(input.getAttribute('spellcheck')).toBe('false')
+    expect(input.hasAttribute('data-1p-ignore')).toBe(true)
+    type(input, 's3cret')
+    act(() =>
+      el.querySelector<HTMLButtonElement>('[aria-label="Show value"]')!.click(),
+    )
+    expect(el.querySelector('input')!.type).toBe('text')
+    act(() =>
+      el.querySelector<HTMLButtonElement>('[aria-label="Hide value"]')!.click(),
+    )
+    expect(el.querySelector('input')!.type).toBe('password')
+  })
+
+  it('saves on Enter', async () => {
+    surface.setSecret.mockResolvedValue(undefined)
+    draw(secret)
+    type(el.querySelector('input')!, 'v')
+    await act(() => Promise.resolve(el.querySelector('form')!.requestSubmit()))
+    expect(surface.setSecret).toHaveBeenCalledWith('cs_1', 'API_TOKEN', {
+      value: 'v',
+      file: false,
+    })
+  })
+
+  it('takes a file secret from a file', () => {
+    draw(ask({ kind: 'secret', secret: { name: 'SA_JSON', file: true } }))
+    expect(el.querySelector('input')!.type).toBe('file')
+    expect(el.textContent).toContain('Choose a file')
+  })
+
+  it('settles to its name and how it closed', () => {
+    draw({ ...secret, status: 'answered' })
+    expect(el.querySelector('input')).toBeNull()
+    expect(el.textContent).toBe('API_TOKENSaved')
+    draw({ ...secret, status: 'dismissed' })
+    expect(el.textContent).toBe('API_TOKENDismissed')
   })
 
   it('says when it could not be saved', async () => {
     surface.setSecret.mockRejectedValue(new Error('no'))
     draw(secret)
     type(el.querySelector('input')!, 'v')
-    await act(() => Promise.resolve(button('Save secret and continue').click()))
+    await act(() => Promise.resolve(button('Save').click()))
     await vi.waitFor(() =>
       expect(el.textContent).toContain(
         'Could not save the secret. Please retry.',

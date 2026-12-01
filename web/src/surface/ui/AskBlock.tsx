@@ -70,6 +70,9 @@ function answered(ask: Ask): string {
 }
 
 export function AskBlock({ ask }: { ask: Ask }) {
+  // A secret draws its own card in every state.
+  if (ask.kind !== 'approval' && ask.kind !== 'question')
+    return <SecretForm ask={ask} />
   const open = ask.status === 'open'
   const closed = open ? null : (
     <div className={cn(ASIDE, 'mt-2')}>{answered(ask)}</div>
@@ -78,10 +81,8 @@ export function AskBlock({ ask }: { ask: Ask }) {
     <div className={askCls(open)}>
       {ask.kind === 'approval' ? (
         <Approval ask={ask} />
-      ) : ask.kind === 'question' ? (
-        <Questions ask={ask} />
       ) : (
-        <SecretForm ask={ask} />
+        <Questions ask={ask} />
       )}
       {closed}
     </div>
