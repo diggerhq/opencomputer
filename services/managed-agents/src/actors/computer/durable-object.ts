@@ -1130,8 +1130,9 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
     }
     const resolved = await resolvePlan(this.env.OPENCOMPUTER_BILLING, this.accountId());
     if (!resolved.known) return resolved;
-    // Paid now: the managed route the host holds was a refusal (managedModel), so it gets the real one.
-    const upgraded = cached === "free" && resolved.plan === "paid";
+    // The host's managed route follows the plan (managedModel): a refusal while free, the real route once paid.
+    // A host connected before either was sent gets its credentials again, once per change.
+    const routedAs = this.setting("managedRoutePlan");
     this.put("plan", resolved.plan);
     if (resolved.usagePlan) this.put("usagePlan", resolved.usagePlan);
     else this.remove("usagePlan");
@@ -1140,7 +1141,10 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
     if (resolved.trialEndsAt !== null) this.put("trialEndsAt", String(resolved.trialEndsAt));
     else this.remove("trialEndsAt");
     this.put("planCheckedAt", String(Date.now()));
-    if (upgraded && this.socket()) this.ctx.waitUntil(this.hostCredentials().then((frame) => void this.send({ t: "credentials", ...frame })));
+    if (this.socket() && routedAs !== resolved.plan && (resolved.plan === "free" || routedAs === "free")) {
+      this.put("managedRoutePlan", resolved.plan);
+      this.ctx.waitUntil(this.hostCredentials().then((frame) => void this.send({ t: "credentials", ...frame })));
+    }
     return resolved;
   }
 
