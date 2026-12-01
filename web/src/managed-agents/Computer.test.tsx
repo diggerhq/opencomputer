@@ -256,6 +256,15 @@ describe('Computer page', () => {
     expect(location()).toBe('/')
   })
 
+  it('opens a finished computer on work', async () => {
+    projectsApi.getManagedProjects.mockResolvedValue([existingProject])
+    computerApi.getComputer.mockResolvedValue(onboarded)
+    computerApi.getComputerSessions.mockResolvedValue([doneSession])
+    render('/')
+    await settle(() => location() === '/computer/work', 'work landing')
+    expect(projectsApi.getManagedProjects).not.toHaveBeenCalled()
+  })
+
   it('does not bypass the Computer availability gate', async () => {
     projectsApi.getManagedProjects.mockResolvedValue([existingProject])
     render('/', 'computer', false)
