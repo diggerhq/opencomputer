@@ -480,7 +480,7 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
       member: async (userId) => (await this.actors.slack().principal(userId)) !== null,
       instructs: (key, userId) => this.instructs(key, userId),
       slack: (method, body) => this.slack(method, body),
-      session: (key) => this.runnerSession(key),
+      session: (key) => this.secretSession(key),
       push: (which) => this.pushSecrets(which),
       // Lazy: `this.access` is built below.
       linkOfSlack: (slackUserId) => this.access.agents.linkOfSlack(slackUserId),
@@ -2777,6 +2777,18 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
     if (!parsed || parsed.teamId !== this.setting("slackTeamId")) return undefined;
     const row = this.session(key);
     return row?.ownerId ? { key, ownerId: row.ownerId, channelId: row.channelId, threadTs: row.threadTs } : undefined;
+  }
+
+  /**
+   * A runner key's conversation for secrets: as `runnerSession`, and also a session with no Slack owner (started
+   * off Slack by a member who linked no Slack user), so its request_secret can still post the button in its thread.
+   */
+  private secretSession(key: string): { key: string; ownerId?: string; channelId: string; threadTs: string } | undefined {
+    const parsed = parseSessionKey(key);
+    if (!parsed || parsed.teamId !== this.setting("slackTeamId")) return undefined;
+    const row = this.session(key);
+    if (!row) return undefined;
+    return { key, ...(row.ownerId ? { ownerId: row.ownerId } : {}), channelId: row.channelId, threadTs: row.threadTs };
   }
 
   /**
