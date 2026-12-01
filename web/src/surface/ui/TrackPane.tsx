@@ -72,7 +72,12 @@ export function TrackPane({ tid }: { tid: string }) {
           },
         ]),
     ...(surface.canLink
-      ? [{ label: 'Copy link', onSelect: () => surface.copyLink({ track: tid }) }]
+      ? [
+          {
+            label: 'Copy link',
+            onSelect: () => surface.copyLink({ track: tid }),
+          },
+        ]
       : []),
     'sep',
     {
@@ -143,25 +148,37 @@ export function TrackPane({ tid }: { tid: string }) {
         <MenuButton items={menu} />
       </div>
       <div
-        className="text-muted-foreground border-b px-4 py-2.5 leading-5"
+        className="text-muted-foreground text-meta border-b px-4 py-2.5 leading-5"
         data-stand={tid}
       >
-        {track.stand}
+        {track.track.stand ? (
+          <span className="text-foreground">{track.track.stand}</span>
+        ) : (
+          'A track is one piece of work: a goal, a doc, and the threads that do it.'
+        )}
       </div>
       <div className="flex-none border-b px-4 pt-1">
         <Tabs
           value={tab}
-          onValueChange={(v) =>
-            surface.setTrackTab(tid, v as TrackTab)
-          }
+          onValueChange={(v) => surface.setTrackTab(tid, v as TrackTab)}
         >
           <TabsList variant="line">
-            <TabsTrigger value="activity">Activity</TabsTrigger>
-            <TabsTrigger value="threads">
+            <TabsTrigger
+              value="activity"
+              title="The conversation with this track"
+            >
+              Activity
+            </TabsTrigger>
+            <TabsTrigger value="threads" title="Threads doing this work">
               Threads{nthreads ? ` · ${nthreads}` : ''}
             </TabsTrigger>
-            <TabsTrigger value="doc">Doc</TabsTrigger>
-            <TabsTrigger value="results">
+            <TabsTrigger value="doc" title="The goal, written down">
+              Doc
+            </TabsTrigger>
+            <TabsTrigger
+              value="results"
+              title="Pull requests, previews, and files"
+            >
               Results{nres ? ` · ${nres}` : ''}
             </TabsTrigger>
           </TabsList>
@@ -226,26 +243,29 @@ function Activity({ track }: { track: TrackView }) {
             </div>
           </div>
         ))}
+        {waiting > 0 && (
+          // Sits with the activity when the thread is short, and stays in
+          // view once the conversation is long enough to scroll.
+          <div className="sticky bottom-3 z-[1] flex justify-center pt-2">
+            <button
+              className="bg-status-pending-bg border-status-pending/25 hover:border-status-pending/50 text-meta inline-flex h-7 items-center gap-2 rounded-full border px-3 transition-colors outline-none focus-visible:underline"
+              onClick={() => surface.setTrackTab(tid, 'threads')}
+            >
+              <Mk mark="blocked" small />
+              {waiting === 1 ? '1 thread waits' : `${waiting} threads wait`} on
+              you
+            </button>
+          </div>
+        )}
       </Conversation>
-      {waiting > 0 && (
-        // The threads that wait on the person, a click from the Threads tab,
-        // however far up the conversation they joined.
-        <div className="-mb-1 flex flex-none justify-center pt-2">
-          <button
-            className="bg-status-pending-bg border-status-pending/25 hover:border-status-pending/50 text-meta inline-flex h-7 items-center gap-2 rounded-full border px-3 transition-colors outline-none focus-visible:underline"
-            onClick={() => surface.setTrackTab(tid, 'threads')}
-          >
-            <Mk mark="blocked" small />
-            {waiting === 1 ? '1 thread waits' : `${waiting} threads wait`} on
-            you
-          </button>
-        </div>
-      )}
       <Composer
         draftKey={`k:${tid}`}
-        placeholder="Message this track…"
+        placeholder="Ask this track to start a thread or update the doc"
         onSend={(text, e) =>
-          surface.send(track.agentSession, text, { now: e.meta, draftKey: `k:${tid}` })
+          surface.send(track.agentSession, text, {
+            now: e.meta,
+            draftKey: `k:${tid}`,
+          })
         }
         className={COMPOSER}
         tools={
@@ -294,7 +314,8 @@ const GROUPS = [
   ['Quiet', (t: ThreadView) => !t.mark && !t.done],
 ] as const
 
-const GH = 'text-faint mt-4 mb-1.5 flex items-center gap-1.5 text-xs font-medium'
+const GH =
+  'text-muted-foreground mt-4 mb-1.5 flex items-center gap-1.5 text-meta font-medium'
 
 function Threads({ track }: { track: TrackView }) {
   const surface = useSurface()
@@ -310,7 +331,10 @@ function Threads({ track }: { track: TrackView }) {
         return (
           <section key={name}>
             <h3
-              className={cn(GH, name === 'Waiting on you' && 'text-status-pending')}
+              className={cn(
+                GH,
+                name === 'Waiting on you' && 'text-status-pending',
+              )}
             >
               {name}
               <span className="text-faint tabular-nums">{ts.length}</span>
@@ -326,12 +350,18 @@ function Threads({ track }: { track: TrackView }) {
       {ndone > 0 && (
         <section>
           <button
-            className={cn(GH, 'hover:text-muted-foreground outline-none focus-visible:underline')}
+            className={cn(
+              GH,
+              'hover:text-muted-foreground outline-none focus-visible:underline',
+            )}
             aria-expanded={doneOpen}
             onClick={() => surface.toggleEarlier(tid)}
           >
             <ChevronRight
-              className={cn('size-3 transition-transform', doneOpen && 'rotate-90')}
+              className={cn(
+                'size-3 transition-transform',
+                doneOpen && 'rotate-90',
+              )}
             />
             Done
             <span className="tabular-nums">{ndone}</span>
@@ -346,9 +376,9 @@ function Threads({ track }: { track: TrackView }) {
         </section>
       )}
       {!track.threads.length && !ndone && (
-        <p className="text-faint pt-4">
-          No threads yet. The threads this track starts, or that you move into
-          it, show up here.
+        <p className="text-muted-foreground text-meta pt-4">
+          No threads yet. Threads this track starts, or that you move into it,
+          show up here.
         </p>
       )}
     </div>
@@ -393,8 +423,9 @@ function Doc({ track }: { track: TrackView }) {
   if (!doc)
     return (
       <div className={NOTES}>
-        <p className="text-faint pt-4">
-          The Doc appears here once the agent has written the goal.
+        <p className="text-muted-foreground text-meta pt-4">
+          The doc is this track&apos;s goal, in writing. It shows up here once
+          it&apos;s written.
         </p>
         {proposals}
       </div>
@@ -497,7 +528,7 @@ function Doc({ track }: { track: TrackView }) {
 
 // ---- Results (R18) ----
 
-const RG = 'text-faint mt-3 mb-1 text-xs font-medium'
+const RG = 'text-muted-foreground mt-3 mb-1 text-meta font-medium'
 
 function Results({ track }: { track: TrackView }) {
   const surface = useSurface()
@@ -542,8 +573,8 @@ function Results({ track }: { track: TrackView }) {
         </div>
       )}
       {!withRes.length && !past.length && (
-        <p className="text-faint pt-2">
-          Nothing yet. Pull requests, previews and files show up here as the
+        <p className="text-muted-foreground text-meta pt-2">
+          Nothing yet. Pull requests, previews, and files show up here as the
           threads produce them.
         </p>
       )}

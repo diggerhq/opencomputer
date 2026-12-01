@@ -1,6 +1,7 @@
 import { useQuery } from '@tanstack/react-query'
 import type { ResultRow } from '@opencomputer/sdk/computer'
 import { useSurface } from '../hooks'
+import { MEASURE } from './pane-classes'
 import { resultTitle } from './result-text'
 import { isHtmlFile, isImageRef, loadSentFile, showInThread } from './sent-file'
 
@@ -57,7 +58,7 @@ export function Delivered({ results }: { results: ResultRow[] }) {
   const shown = results.filter(showInThread)
   if (!shown.length) return null
   return (
-    <div className="flex flex-none flex-col gap-3 border-b px-4 py-3">
+    <div className={`${MEASURE} flex flex-none flex-col gap-3 border-b py-3`}>
       {shown.map((r) => (
         <One key={r.id} result={r} />
       ))}

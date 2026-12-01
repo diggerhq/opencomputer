@@ -20,10 +20,24 @@ import { Mk } from './Mark'
 const ROW =
   'group/row relative flex h-7 w-full items-center gap-2 rounded-md px-2 text-left outline-none transition-colors hover:bg-row-hover focus-visible:bg-row-hover data-sel:bg-row-selected data-sel:text-strong'
 // A section's label: furniture, quieter than the rows it heads.
-const SEC = 'text-faint px-2 pt-5 pb-1 text-xs font-medium'
+const SEC = 'text-muted-foreground px-2 pt-5 pb-1 text-meta font-medium'
 const FOLD =
-  'text-faint hover:bg-row-hover hover:text-muted-foreground flex w-full rounded-md py-1 pr-2 text-left text-meta outline-none focus-visible:bg-row-hover'
-const WH = 'text-faint flex-none text-xs tabular-nums'
+  'text-muted-foreground hover:bg-row-hover hover:text-foreground flex w-full rounded-md py-1 pr-2 text-left text-meta outline-none focus-visible:bg-row-hover'
+const WH = 'text-muted-foreground flex-none text-xs tabular-nums'
+
+// On a phone the list covers the pane. Opening what is already open does not
+// move, so the click itself has to put the pane in front.
+function reveal(
+  surface: ReturnType<typeof useSurface>,
+  already: boolean,
+  open: () => void,
+) {
+  if (already && window.matchMedia('(max-width: 700px)').matches) {
+    if (!surface.get().listHidden) surface.toggleList()
+    return
+  }
+  open()
+}
 
 function ThreadRow({ t, kid }: { t: ThreadView; kid?: boolean }) {
   const surface = useSurface()
@@ -34,7 +48,7 @@ function ThreadRow({ t, kid }: { t: ThreadView; kid?: boolean }) {
       data-nav={`thread:${t.id}`}
       data-sel={sel || undefined}
       data-mark={t.mark ?? ''}
-      onClick={() => surface.openThread(t.id)}
+      onClick={() => reveal(surface, sel, () => surface.openThread(t.id))}
     >
       <Mk mark={t.mark} />
       <span
@@ -65,7 +79,7 @@ function OldRow({ t }: { t: ThreadView }) {
       className={cn(ROW, 'text-muted-foreground pl-[25px]')}
       data-nav={`thread:${t.id}`}
       data-sel={sel || undefined}
-      onClick={() => surface.openThread(t.id)}
+      onClick={() => reveal(surface, sel, () => surface.openThread(t.id))}
     >
       <span className="min-w-0 flex-1 truncate">{t.title}</span>
       <span className={WH}>
@@ -141,7 +155,7 @@ function TrackRow({ k }: { k: TrackView }) {
       data-nav={`track:${k.id}`}
       data-sel={sel || undefined}
       data-mark={open ? '' : (k.mark ?? '')}
-      onClick={() => surface.openTrack(k.id)}
+      onClick={() => reveal(surface, sel, () => surface.openTrack(k.id))}
       onKeyDown={(e) => {
         if (e.key === 'Enter' && e.target === e.currentTarget)
           surface.openTrack(k.id)
@@ -153,7 +167,7 @@ function TrackRow({ k }: { k: TrackView }) {
           {k.name}
         </span>
         <span className="text-muted-foreground -mt-px block truncate text-xs">
-          {k.stand}
+          {k.stand || 'A goal, a doc, and its threads'}
         </span>
       </span>
       <Button
@@ -281,7 +295,11 @@ export function List() {
             className={cn(ROW, 'text-muted-foreground pl-[25px]')}
             data-nav={`track:${r.k.id}`}
             data-sel={selTrack === r.k.id || undefined}
-            onClick={() => surface.openTrack(r.k.id)}
+            onClick={() =>
+              reveal(surface, selTrack === r.k.id, () =>
+                surface.openTrack(r.k.id),
+              )
+            }
           >
             <span className="min-w-0 flex-1 truncate">{r.k.name}</span>
             <span className={WH}>
@@ -306,7 +324,9 @@ export function List() {
     return (
       <div className="flex-1 px-4 pt-3" data-slot="surface-list">
         {synced ? (
-          <p className="text-muted-foreground text-meta">Nothing here yet.</p>
+          <p className="text-muted-foreground text-meta">
+            Threads you start show up here.
+          </p>
         ) : (
           // Held rows are drawn at once; this is only a first visit.
           <div className="space-y-2 pt-1" aria-label="Loading">
