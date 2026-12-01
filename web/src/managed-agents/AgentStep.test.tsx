@@ -146,6 +146,16 @@ describe('choosing the coding agent', () => {
       code: CODE,
       expiresAt: inTenMinutes(),
     })
+    // Choosing a card persists. Echo the agent already on screen so the
+    // page does not lose the step or the harnesses that test set up.
+    computerApi.setAgentChoice.mockImplementation(
+      (choice: ComputerAgent['choice']) => {
+        const data = client.getQueryData<{ agent?: ComputerAgent }>([
+          'managed-computer',
+        ])
+        return Promise.resolve({ ...(data?.agent ?? fresh), choice })
+      },
+    )
     window.localStorage.clear()
   })
 
@@ -222,7 +232,17 @@ describe('choosing the coding agent', () => {
       (item) => item.textContent?.trim() === label,
     )!
 
-  function openPaste() {
+  async function openPaste() {
+    // The command is hidden until someone chooses a subscription. Let that
+    // choice finish saving before a token is sent, or the later answer can
+    // land first and then be overwritten.
+    if (!button('Or paste a token')) {
+      act(() => claudeCard().click())
+      // Microtasks, not timers: a test may already have faked setTimeout.
+      await act(async () => {
+        await Promise.resolve()
+      })
+    }
     act(() => button('Or paste a token')!.click())
   }
 
@@ -254,14 +274,27 @@ describe('choosing the coding agent', () => {
   it('comes first, with a paste form that never keeps the token', async () => {
     await show({ ...empty, agent: fresh }, 'Choose your coding agent')
     expect(text()).toContain('Step 1 of 3')
-    expect(text()).toContain('Bring your own subscription.')
+    // The bar and the list agree: GitHub is still to do, not already skipped.
+    expect(
+      [...container.querySelectorAll('[data-setup-state]')].map((el) =>
+        el.getAttribute('data-setup-state'),
+      ),
+    ).toEqual(['current', 'upcoming', 'upcoming'])
+    expect(text()).not.toContain('Skipped for now')
+    expect(text()).toContain('Connect GitHub')
+    expect(text()).toContain('(to do)')
+    expect(text()).toContain('Start with your trial credits')
     expect(text()).toContain(
-      'No subscription? Your trial includes $10 of model credits.',
+      'Your trial includes $10 of model credits. It runs Claude Opus 5.5. Nothing to install.',
     )
-    expect(text()).toContain('Runs Claude Opus 5.5 on our credits.')
-    expect(text()).toContain('Claude Code on its own machine')
+    expect(text()).toContain('Or bring your own subscription')
+    expect(text()).toContain('on your trial credits')
+    expect(command()).toBeUndefined()
     expect(capture).toHaveBeenCalledWith('computer.setup.agent_shown')
-    openPaste()
+    expect(capture).toHaveBeenCalledWith('computer.setup.step_shown', {
+      step: 'agent',
+    })
+    await openPaste()
     const input = field()
     expect(input.getAttribute('autocomplete')).toBe('off')
 
@@ -282,15 +315,21 @@ describe('choosing the coding agent', () => {
     expect(mutations.length).toBeGreaterThan(0)
     for (const mutation of mutations) {
       expect(JSON.stringify(mutation.state)).not.toContain(TOKEN)
-      expect(mutation.state.variables).toBeUndefined()
     }
+    // The token write forgets its variables. Choosing the card does not.
+    const tokenWrite = mutations.find(
+      (mutation) =>
+        typeof mutation.state.variables === 'string' &&
+        mutation.state.variables.includes('sk-ant'),
+    )
+    expect(tokenWrite).toBeUndefined()
     expect(JSON.stringify(capture.mock.calls)).not.toContain(TOKEN)
     expect(container.innerHTML).not.toContain(TOKEN)
   })
 
   it('refuses a token of the wrong shape on paste, before sending it', async () => {
     await show({ ...empty, agent: fresh }, 'Choose your coding agent')
-    openPaste()
+    await openPaste()
     paste('sk-ant-api03-nope')
     expect(text()).toContain("That's not a setup token. It starts with")
     submit()
@@ -302,7 +341,7 @@ describe('choosing the coding agent', () => {
 
   it('joins a token the terminal wrapped, and says when one is cut off', async () => {
     await show({ ...empty, agent: fresh }, 'Choose your coding agent')
-    openPaste()
+    await openPaste()
     paste('sk-ant-oat01-short')
     expect(text()).toContain('That token looks cut off.')
     computerApi.connectClaudeSubscription.mockResolvedValue({
@@ -322,7 +361,7 @@ describe('choosing the coding agent', () => {
     computerApi.connectClaudeSubscription.mockRejectedValue(
       new ApiError('x', 422, 'computer_agent_token_rejected'),
     )
-    openPaste()
+    await openPaste()
     paste(TOKEN)
     submit()
     expect(field().value).toBe('')
@@ -331,8 +370,12 @@ describe('choosing the coding agent', () => {
     expect(capture).toHaveBeenCalledWith('computer.setup.agent_failed', {
       code: 'computer_agent_token_rejected',
     })
+    // Choosing the Claude card is recorded. A rejected token is not a connect.
+    expect(capture).toHaveBeenCalledWith('computer.setup.agent_chosen', {
+      choice: 'claude',
+    })
     expect(capture).not.toHaveBeenCalledWith(
-      'computer.setup.agent_chosen',
+      'computer.setup.agent_connected',
       expect.anything(),
     )
   })
@@ -343,7 +386,7 @@ describe('choosing the coding agent', () => {
     computerApi.connectClaudeSubscription.mockRejectedValueOnce(
       new TypeError('Failed to fetch'),
     )
-    openPaste()
+    await openPaste()
     paste(TOKEN)
     submit()
     await settle(() => text().includes("Couldn't reach the server"), 'neutral')
@@ -368,7 +411,7 @@ describe('choosing the coding agent', () => {
         'computer_agent_already_connected',
       ),
     )
-    openPaste()
+    await openPaste()
     paste(TOKEN)
     submit()
     await settle(
@@ -384,7 +427,7 @@ describe('choosing the coding agent', () => {
       verified: true,
       via: 'pool',
     })
-    openPaste()
+    await openPaste()
     paste(TOKEN)
     submit()
     await settle(() => text().includes('Step 2 of 3'), 'GitHub step')
@@ -466,7 +509,7 @@ describe('choosing the coding agent', () => {
       verified: false,
       via: 'none',
     })
-    openPaste()
+    await openPaste()
     paste(TOKEN)
     submit()
     await settle(() => text().includes('Step 2 of 3'), 'GitHub step')
@@ -479,7 +522,7 @@ describe('choosing the coding agent', () => {
     await show({ ...empty, agent: fresh }, 'Choose your coding agent')
     computerApi.connectClaudeSubscription.mockReturnValue(new Promise(() => {}))
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
-    openPaste()
+    await openPaste()
     paste(TOKEN)
     submit()
     await act(async () => {
@@ -507,8 +550,10 @@ describe('choosing the coding agent', () => {
     })
   }
 
-  it('shows one command for Claude Code first, the paste form second', async () => {
+  it('shows one command for Claude Code once that card is chosen', async () => {
     await show({ ...empty, agent: fresh }, 'Choose your coding agent')
+    expect(command()).toBeUndefined()
+    act(() => claudeCard().click())
     await settle(() => command() !== undefined, 'command')
     expect(command()).toBe(
       `npx -y @opencomputer/cli model connect claude --code ${CODE}`,
@@ -608,6 +653,10 @@ describe('choosing the coding agent', () => {
     await act(async () => {
       await vi.advanceTimersByTimeAsync(100)
     })
+    act(() => claudeCard().click())
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(100)
+    })
     expect(command()).toBeDefined()
     const reads = computerApi.getComputer.mock.calls.length
     await act(async () => {
@@ -651,6 +700,10 @@ describe('choosing the coding agent', () => {
         </QueryClientProvider>,
       )
     })
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(100)
+    })
+    act(() => claudeCard().click())
     await act(async () => {
       await vi.advanceTimersByTimeAsync(100)
     })
@@ -735,6 +788,10 @@ describe('choosing the coding agent', () => {
     await act(async () => {
       await vi.advanceTimersByTimeAsync(100)
     })
+    act(() => claudeCard().click())
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(100)
+    })
     expect(command()).toContain(`${CODE}0`)
     // Past the code's expiry, with the renewal still on its way.
     await act(async () => {
@@ -753,12 +810,15 @@ describe('choosing the coding agent', () => {
 
   it('keeps the command across a reload, and gives a new one on request', async () => {
     await show({ ...empty, agent: fresh }, 'Choose your coding agent')
+    act(() => claudeCard().click())
     await settle(() => command() !== undefined, 'command')
-    // A reload: a new page, the same tab.
+    // A reload: a new page, the same tab. The card is chosen again; the
+    // stored code is the one already minted.
     act(() => root.unmount())
     client.clear()
     root = createRoot(container)
     await show({ ...empty, agent: fresh }, 'Choose your coding agent')
+    act(() => claudeCard().click())
     await settle(() => command() !== undefined, 'command again')
     expect(command()).toContain(CODE)
     expect(computerApi.createConnectCode).toHaveBeenCalledTimes(1)
@@ -803,6 +863,7 @@ describe('choosing the coding agent', () => {
       })
       .mockResolvedValue({ code: CODE_2, expiresAt: inTenMinutes() })
     await show({ ...empty, agent: fresh }, 'Choose your coding agent')
+    act(() => claudeCard().click())
     await settle(() => command() !== undefined, 'command')
     await new Promise((resolve) => setTimeout(resolve, 1_100))
     await settle(() => command()?.includes(CODE_2) === true, 'renewed')
@@ -817,6 +878,7 @@ describe('choosing the coding agent', () => {
       ),
     )
     await show({ ...empty, agent: fresh }, 'Choose your coding agent')
+    act(() => claudeCard().click())
     await settle(
       () => text().includes("Connecting a subscription isn't available yet."),
       'mint error',
@@ -880,6 +942,7 @@ describe('choosing the coding agent', () => {
       ['a computer that runs Claude only', { ...fresh, harnesses: ['claude'] }],
     ])('only records Codex on %s', async (_, agent: ComputerAgent) => {
       await show({ ...empty, agent }, 'Choose your coding agent')
+      act(() => claudeCard().click())
       await settle(() => command() !== undefined, 'claude command')
       computerApi.setAgentChoice.mockResolvedValue({
         ...agent,
@@ -925,7 +988,12 @@ describe('choosing the coding agent', () => {
   it('drives the cards from the harnesses, Claude included', async () => {
     await show(
       { ...empty, agent: { ...fresh, harnesses: ['codex'] } },
-      "Claude Code is coming. We'll let you know.",
+      'Choose your coding agent',
+    )
+    act(() => claudeCard().click())
+    await settle(
+      () => text().includes("Claude Code is coming. We'll let you know."),
+      'coming line',
     )
     expect(computerApi.createConnectCode).not.toHaveBeenCalled()
     expect(button('Or paste a token')).toBeUndefined()
@@ -996,7 +1064,7 @@ describe('choosing the coding agent', () => {
     expect(document.body.querySelector('[role="radiogroup"]')).not.toBeNull()
     expect(text()).toContain('Codex')
     await settle(() => command() !== undefined, 'command')
-    openPaste()
+    await openPaste()
     expect(button('Replace token')).toBeDefined()
     expect(text()).toContain('Switch to OpenComputer credits.')
     expect(text()).toContain('Disconnects Claude Code')

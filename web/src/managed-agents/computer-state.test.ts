@@ -18,6 +18,8 @@ import {
   computerPresentation,
   firstTaskLead,
   linkedSlackUserLine,
+  exampleAsks,
+  setupItemState,
   setupStep,
   slackLinks,
   relativeTime,
@@ -188,6 +190,37 @@ describe('computer polling', () => {
         ),
       ).toBe(SLOW_POLL_MS)
     }
+  })
+})
+
+describe('example asks', () => {
+  it('keeps repository prompts for a connected repo and visible work otherwise', () => {
+    expect(exampleAsks(true)[1]).toContain('our codebase')
+    expect(exampleAsks(false).join(' ')).not.toMatch(/codebase|React/)
+    expect(exampleAsks(false)[0]).toContain('open it')
+    expect(exampleAsks(true)).not.toBe(exampleAsks(false))
+  })
+})
+
+describe('setup progress', () => {
+  const steps = ['agent', 'github', 'start'] as const
+
+  it('marks only the steps already passed, and the current one', () => {
+    expect(setupItemState(steps, 'agent', 'agent')).toBe('current')
+    expect(setupItemState(steps, 'agent', 'github')).toBe('upcoming')
+    expect(setupItemState(steps, 'agent', 'start')).toBe('upcoming')
+    expect(setupItemState(steps, 'github', 'agent')).toBe('done')
+    expect(setupItemState(steps, 'github', 'github')).toBe('current')
+    expect(setupItemState(steps, 'github', 'start')).toBe('upcoming')
+    expect(setupItemState(steps, 'start', 'github')).toBe('done')
+    expect(setupItemState(steps, 'start', 'start')).toBe('current')
+  })
+
+  it('ignores a step the page is not showing', () => {
+    expect(setupItemState(['github', 'start'], 'github', 'agent')).toBe(
+      'upcoming',
+    )
+    expect(setupItemState(['github', 'start'], 'start', 'github')).toBe('done')
   })
 })
 

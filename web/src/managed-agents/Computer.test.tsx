@@ -329,6 +329,7 @@ describe('Computer page', () => {
     expect(current.textContent).toContain('Give it its first task')
     expect(container.textContent).toContain('Skipped for now')
     expect(localStorage.getItem('computer.setup.githubSkipped')).toBe('1')
+    expect(capture).toHaveBeenCalledWith('computer.setup.github_skipped')
     // Still nothing created: the first session does that.
     expect(computerApi.createComputer).not.toHaveBeenCalled()
 
