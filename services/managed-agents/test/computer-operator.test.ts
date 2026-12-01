@@ -55,6 +55,11 @@ describe("operator computer routes", () => {
       };
     });
     try {
+      // A trial gets no computer until a Claude or ChatGPT plan is connected (2026-12-01).
+      expect(await org().ensureComputer(ORG)).toMatchObject({ status: 402 });
+      await inside((_instance, state) =>
+        state.storage.sql.exec("CREATE TABLE IF NOT EXISTS model_subscriptions (owner TEXT); INSERT INTO model_subscriptions (owner) VALUES ('U1')"),
+      );
       expect(await org().ensureComputer(ORG)).toMatchObject({ status: 202 });
       await settle("ready");
 

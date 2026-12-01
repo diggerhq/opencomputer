@@ -239,7 +239,14 @@ describe("computer size follows the usage plan", () => {
     await settle(stub, "parked");
     expect((await row(stub))?.size).toBe(BIG);
 
-    // Woken (POST /v1/computer's path): the VM comes back on the default size.
+    // A trial with no Claude or ChatGPT plan connected stays parked (2026-12-01).
+    expect(await stub.ensureComputer(ORG)).toMatchObject({ status: 402 });
+    expect((await row(stub))?.state).toBe("parked");
+    await inside(stub, (_instance, state) =>
+      state.storage.sql.exec("CREATE TABLE IF NOT EXISTS model_subscriptions (owner TEXT); INSERT INTO model_subscriptions (owner) VALUES ('U1')"),
+    );
+
+    // Woken (POST /v1/computer's path), a plan connected: the VM comes back on the default size.
     expect(await stub.ensureComputer(ORG)).toEqual({ status: 202 });
     expect((await row(stub))?.state).toBe("waking");
     await settle(stub, "ready");
