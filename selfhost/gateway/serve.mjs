@@ -179,6 +179,8 @@ const mf = new Miniflare({
       WORKOS_API_KEY: "",
       AGENT_RUNTIME_USAGE_HMAC_SECRET: usageSecret,
       ...edgeSecrets,
+      // The sign-out's return after a refused sign-in (api-edge src/selfhost.ts switchAccount).
+      ...(publicUrl ? { PUBLIC_URL: publicUrl } : {}),
     },
     d1Databases: { OPENCOMPUTER_DB: "api-edge" },
     kvNamespaces: { SESSIONS_KV: "sessions" },

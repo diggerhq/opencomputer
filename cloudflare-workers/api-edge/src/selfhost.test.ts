@@ -76,10 +76,16 @@ function makeEnv(signIn: SelfhostSignIn | null = { clientId: "client_test", apiK
 const ctx = { waitUntil: vi.fn(), passThroughOnException: vi.fn() } as unknown as ExecutionContext;
 const ORIGIN = "https://computer.example.com";
 
+const b64url = (o: object) => btoa(JSON.stringify(o)).replace(/=+$/, "").replace(/\+/g, "-").replace(/\//g, "_");
+/** A WorkOS access token carrying the session id; the edge reads `sid` without verifying it. */
+const accessToken = (sid: string) => `${b64url({ alg: "RS256" })}.${b64url({ sid })}.sig`;
+
 function signInAs(email: string, workosId: string) {
   vi.stubGlobal(
     "fetch",
-    vi.fn(async () => Response.json({ user: { id: workosId, email, first_name: "P" } })),
+    vi.fn(async () =>
+      Response.json({ user: { id: workosId, email, first_name: "P" }, access_token: accessToken("session_01REFUSED") }),
+    ),
   );
 }
 
@@ -129,6 +135,67 @@ describe("self-hosted gateway", () => {
     expect(resp.status).toBe(403);
     expect(db.prepare("SELECT count(*) AS n FROM org_memberships").get()).toEqual({ n: 0 });
     expect(db.prepare("SELECT count(*) AS n FROM orgs WHERE id != ?").get(ORG)).toEqual({ n: 0 });
+  });
+
+  it("offers a refused person another account: both actions post to the switch route, on brand, with no script", async () => {
+    const { env } = makeEnv();
+    signInAs("stranger@example.com", "wos-stranger");
+    const resp = await worker.fetch(new Request(`${ORIGIN}/auth/callback?code=c1`), env, ctx);
+    expect(resp.status).toBe(403);
+    const html = await resp.text();
+    expect(html).toContain("Use a different account");
+    expect(html).toContain("Sign in again");
+    expect(html.match(/<form method="post" action="\/auth\/switch-account">/g)).toHaveLength(2);
+    expect(html).not.toContain('href="/auth/login"');
+    expect(html).not.toMatch(/<script/i);
+    expect(resp.headers.get("content-security-policy")).toContain("default-src 'none'");
+    expect(resp.headers.get("set-cookie")).toMatch(/^oc_refused_sid=session_01REFUSED; HttpOnly; Secure; SameSite=Lax; Path=\/auth;/);
+  });
+
+  it("switch-account ends the WorkOS session, returns to a prompted login at PUBLIC_URL, and clears the cookies", async () => {
+    const { env } = makeEnv();
+    (env as { PUBLIC_URL?: string }).PUBLIC_URL = "https://public.example.com/";
+    const resp = await worker.fetch(
+      new Request(`http://internal:8080/auth/switch-account`, {
+        method: "POST",
+        headers: { cookie: "oc_session=old; oc_refused_sid=session_01REFUSED" },
+      }),
+      env,
+      ctx,
+    );
+    expect(resp.status).toBe(303);
+    const to = new URL(resp.headers.get("location")!);
+    expect(to.origin + to.pathname).toBe("https://api.workos.com/user_management/sessions/logout");
+    expect(to.searchParams.get("session_id")).toBe("session_01REFUSED");
+    expect(to.searchParams.get("return_to")).toBe("https://public.example.com/auth/login?prompt=login");
+    const cookies = resp.headers.get("set-cookie") ?? "";
+    expect(cookies).toMatch(/(^|, )oc_session=; [^,]*Max-Age=0/);
+    expect(cookies).toMatch(/(^|, )oc_refused_sid=; [^,]*Max-Age=0/);
+  });
+
+  it("switch-account without a refused session goes straight to a prompted login, and takes no destination from the request", async () => {
+    const { env } = makeEnv();
+    const resp = await worker.fetch(
+      new Request(`${ORIGIN}/auth/switch-account?return_to=https://evil.example`, {
+        method: "POST",
+        headers: { cookie: "oc_refused_sid=bad%0d%0avalue" },
+      }),
+      env,
+      ctx,
+    );
+    expect(resp.status).toBe(303);
+    expect(resp.headers.get("location")).toBe(`${ORIGIN}/auth/login?prompt=login`);
+    const get = await worker.fetch(new Request(`${ORIGIN}/auth/switch-account`), env, ctx);
+    expect(get.status).not.toBe(303);
+  });
+
+  it("forwards prompt=login to WorkOS, and no other prompt", async () => {
+    const { env } = makeEnv();
+    const login = async (q: string) =>
+      new URL((await worker.fetch(new Request(`${ORIGIN}/auth/login${q}`), env, ctx)).headers.get("location")!);
+    expect((await login("?prompt=login")).searchParams.get("prompt")).toBe("login");
+    expect((await login("?prompt=none")).searchParams.has("prompt")).toBe(false);
+    expect((await login("")).searchParams.has("prompt")).toBe(false);
   });
 
   it("lets an invited person in as a member", async () => {

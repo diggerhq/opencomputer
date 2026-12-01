@@ -33,7 +33,7 @@ export interface SetupStatus {
   slack: { clientId: string; clientSecret: boolean; signingSecret: boolean } | null;
   oidc: { issuer: string; clientId: string; clientSecret: boolean } | null;
   workos: { clientId: string; apiKey: boolean; ownerEmail: string | null } | null;
-  github: { appId: string; slug: string; privateKey: boolean; webhookSecret: boolean } | null;
+  github: { appId: string; slug: string; privateKey: boolean } | null;
 }
 
 export type SetupWrite =
@@ -44,7 +44,8 @@ export type SetupWrite =
   | { step: "slack"; clientId: string; clientSecret?: string; signingSecret?: string }
   | { step: "oidc"; issuer: string; clientId: string; clientSecret?: string }
   | { step: "workos"; clientId: string; apiKey?: string; ownerEmail: string }
-  | { step: "github"; appId: string; slug: string; privateKey?: string; webhookSecret?: string };
+  // No webhook secret: the gateway has no GitHub webhook endpoint (account.ts keeps one stored earlier).
+  | { step: "github"; appId: string; slug: string; privateKey?: string };
 
 export interface SetupStore {
   status(): Promise<SetupStatus>;
@@ -375,8 +376,7 @@ ${card("s-github", "6", "GitHub App <span class=\"note\">limited</span>", setPil
 ${form(
   "/setup/github",
   field("app_id", "App ID", status.github?.appId ?? "") + field("slug", "App slug", status.github?.slug ?? "") +
-    `<label>Private key (PEM) ${setPill(!!status.github?.privateKey)}<textarea name="private_key" rows="3" autocomplete="off" placeholder="${status.github?.privateKey ? "leave empty to keep" : ""}"></textarea></label>` +
-    secret("webhook_secret", "Webhook secret", !!status.github?.webhookSecret),
+    `<label>Private key (PEM) ${setPill(!!status.github?.privateKey)}<textarea name="private_key" rows="3" autocomplete="off" placeholder="${status.github?.privateKey ? "leave empty to keep" : ""}"></textarea></label>`,
   "Save",
 )}`)}
 
@@ -466,12 +466,11 @@ async function step(path: string, form: URLSearchParams, deps: SetupDeps): Promi
       const appId = text(form, "app_id", 50);
       const slug = text(form, "slug", 100);
       const privateKey = text(form, "private_key", SECRET_MAX) ?? "";
-      const webhookSecret = text(form, "webhook_secret", SECRET_MAX) ?? "";
       if (!appId || !/^\d{1,20}$/.test(appId)) return { error: "The App ID is a number." };
       if (!slug || !/^[a-z0-9-]{1,100}$/.test(slug)) return { error: "The slug is the app's URL name (lowercase letters, digits, dashes)." };
       if (privateKey && !/^-----BEGIN [A-Z ]*PRIVATE KEY-----/.test(privateKey)) return { error: "The private key must be the PEM file's contents." };
       return {
-        write: { step: "github", appId, slug, ...(privateKey ? { privateKey } : {}), ...(webhookSecret ? { webhookSecret } : {}) },
+        write: { step: "github", appId, slug, ...(privateKey ? { privateKey } : {}) },
         done: "GitHub App saved.",
       };
     }
