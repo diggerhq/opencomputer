@@ -66,6 +66,10 @@ function Org() {
 export default function WebSurface() {
   const { user } = useAuth()
   const fake = new URLSearchParams(location.search).get('fake')
+  const gate =
+    import.meta.env.VITE_PREVIEW === '1'
+      ? new URLSearchParams(location.search).get('gate')
+      : null
   // One host per org: switching org clears the query cache (useAuth), so the
   // surface is made again for the new principal. Never refetched otherwise.
   const {
@@ -83,7 +87,7 @@ export default function WebSurface() {
     refetchOnWindowFocus: false,
     refetchOnReconnect: false,
   })
-  if (host)
+  if (host && gate !== 'loading' && gate !== 'error')
     return (
       <Surface
         host={host}
@@ -99,7 +103,7 @@ export default function WebSurface() {
     )
   return (
     <div className="bg-background text-muted-foreground fixed inset-0 flex flex-col items-center justify-center gap-3 text-sm">
-      {isError ? (
+      {isError || gate === 'error' ? (
         <>
           <p>Could not reach your computer.</p>
           <Button

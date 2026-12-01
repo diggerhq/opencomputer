@@ -41,6 +41,21 @@ import { TrackPane } from './ui/TrackPane'
 
 const Review = lazy(() => import('./ui/Review'))
 
+// Preview-only decluttered track. Absent from production builds.
+const Declutter =
+  import.meta.env.VITE_PREVIEW === '1'
+    ? lazy(() =>
+        import('@/design/Declutter').then((m) => ({ default: m.Declutter })),
+      )
+    : null
+
+function previewLayout(): 'column' | 'doc' | 'activity' | null {
+  if (import.meta.env.VITE_PREVIEW !== '1') return null
+  const v = new URLSearchParams(location.search).get('layout')
+  if (v === 'column' || v === 'doc' || v === 'activity') return v
+  return null
+}
+
 type Mode = 'tp' | 'kp' | 't' | 'k' | 'new'
 const MODE = { L1: 'tp', L2: 'kp', L3: 't' } as const
 
@@ -202,6 +217,7 @@ function Shell({
                     size="icon-sm"
                     className="text-muted-foreground"
                     aria-label="Theme"
+                    data-ia-extra=""
                     onClick={() => setDark(!dark)}
                   >
                     {I.theme}
@@ -219,6 +235,7 @@ function Shell({
                     size="icon-sm"
                     className="text-muted-foreground"
                     aria-label="Shortcuts"
+                    data-ia-extra=""
                     onClick={() => surface.setKeysSheet(true)}
                   >
                     {I.help}
@@ -230,14 +247,29 @@ function Shell({
               className="relative flex min-w-0 flex-1 max-[700px]:overflow-clip"
               data-mode={mode}
             >
+              {Declutter && previewLayout() && trackId ? (
+                <Suspense fallback={null}>
+                  <Declutter layout={previewLayout()!} tid={trackId} />
+                </Suspense>
+              ) : null}
               <section
-                className={cn(PANE, 'bg-sidebar/50', TRACK[mode])}
+                className={cn(
+                  PANE,
+                  'bg-sidebar/50',
+                  TRACK[mode],
+                  Declutter && previewLayout() && trackId && 'hidden',
+                )}
                 id="track"
               >
                 {ready && trackId && <TrackPane key={trackId} tid={trackId} />}
               </section>
               <section
-                className={cn(PANE, '@container', THREAD[mode])}
+                className={cn(
+                  PANE,
+                  '@container',
+                  THREAD[mode],
+                  Declutter && previewLayout() && trackId && 'hidden',
+                )}
                 id="thread"
               >
                 {ready && loc.thread && (

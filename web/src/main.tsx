@@ -19,6 +19,12 @@ import { ME_QUERY_KEY } from './hooks/useAuth'
 import { ApiError } from './api/errors'
 import './index.css'
 
+// Preview-only design prototypes (directions, declutter). Dead in production
+// builds, where VITE_PREVIEW is unset.
+if (import.meta.env.VITE_PREVIEW === '1') {
+  void import('./design/prototype')
+}
+
 // When the dashboard session expires (laptop sleep, cookie TTL), the polling
 // queries are the first to see the 401 — ['me'] keeps serving its cached user,
 // so ProtectedRoute never redirects and screens render "not found" instead.

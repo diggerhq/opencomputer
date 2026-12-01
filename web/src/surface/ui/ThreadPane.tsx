@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { ProposalRow, ResultRow } from '@opencomputer/sdk/computer'
 import { Button } from '@/components/ui/button'
 import { Kbd } from '@/components/ui/kbd'
@@ -28,6 +28,22 @@ import {
 } from '@/lib/funnel-analytics'
 
 // S3: the thread pane.
+
+const ConnectionPrompt =
+  import.meta.env.VITE_PREVIEW === '1'
+    ? lazy(() =>
+        import('@/design/ConnectionPrompt').then((m) => ({
+          default: m.ConnectionPrompt,
+        })),
+      )
+    : null
+
+const LiveStatus =
+  import.meta.env.VITE_PREVIEW === '1'
+    ? lazy(() =>
+        import('@/design/LiveStatus').then((m) => ({ default: m.LiveStatus })),
+      )
+    : null
 
 const LAYOUTS: { v: Layout; tip: string }[] = [
   { v: 'L1', tip: 'Thread wide  1' },
@@ -493,6 +509,17 @@ export function ThreadPane({ sid }: { sid: string }) {
           <Proposal key={p.id} p={p} thread={thread} />
         ))}
       </Conversation>
+      {ConnectionPrompt &&
+        new URLSearchParams(location.search).get('prompt') === 'connection' && (
+          <Suspense fallback={null}>
+            <ConnectionPrompt />
+          </Suspense>
+        )}
+      {LiveStatus && new URLSearchParams(location.search).get('live') && (
+        <Suspense fallback={null}>
+          <LiveStatus mode={new URLSearchParams(location.search).get('live')!} />
+        </Suspense>
+      )}
       <Composer
         draftKey={`t:${sid}`}
         placeholder={
