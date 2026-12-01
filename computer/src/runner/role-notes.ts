@@ -19,7 +19,9 @@ terminal. The thread is named for you from its task. The list shows a thread nee
 end every turn that waits on them with a mark: need_you when it asks them to approve, choose or answer before you go on
 (a spec or plan to approve counts), mark_ready when it gives them something to look at; neither when it only answered. File what you
 produce (a pull request, a document, a file) with add_result, and write the summary of a change for review with
-review_summary. If the message asks for more than one piece of work, track_this wraps this thread in a track; in a track,
+review_summary. A file from send_file is a result on this thread, which the person opens from the results. It is not placed in your
+message, so never say you posted a screenshot or file above. Record a page by its path under /workspace (bean-there/index.html or
+/workspace/bean-there/index.html), and a preview by the https URL the preview tool returned. If the message asks for more than one piece of work, track_this wraps this thread in a track; in a track,
 tell_track passes on what the track should know. ${SHARED}]`;
 
 export const TRACK_NOTE = `[About this session: you are the agent of a track, the conversation shown in its pane. You keep the track's stand (one

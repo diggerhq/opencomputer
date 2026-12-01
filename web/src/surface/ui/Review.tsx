@@ -32,6 +32,12 @@ import { HD, LEFT } from './pane-classes'
 import { mergeable } from '../store/pulls'
 import { MergeButton } from './MergeButton'
 import { pullState, resultTitle } from './result-text'
+import {
+  fileFailureWhy,
+  isHtmlFile,
+  loadSentFile,
+  rawFileHref,
+} from './sent-file'
 import { Mk } from './Mark'
 import { Rich } from './Rich'
 
@@ -1114,32 +1120,22 @@ function Site({ result }: { result: ResultRow }) {
 }
 
 // A file the agent sent from a session with no Slack thread: an image is
-// shown, text is printed, anything else is offered as a download.
+// shown, an HTML page is rendered in a sandbox, text is printed, anything
+// else is offered as a download.
 function SentFile({ result }: { result: ResultRow }) {
   const surface = useSurface()
   const thread = useThread(result.sessionId)
   const name = resultTitle(result)
   const file = useQuery({
     queryKey: ['surface', 'file', result.id],
-    queryFn: async () => {
-      const blob = await surface.file(result.id)
-      return {
-        blob,
-        url: URL.createObjectURL(blob),
-        text: isText(blob.type) ? await blob.text() : null,
-      }
-    },
+    queryFn: () => loadSentFile((id) => surface.file(id), result.id),
     retry: false,
     refetchOnWindowFocus: false,
     staleTime: Infinity,
   })
-  const url = file.data?.url
-  useEffect(
-    () => () => {
-      if (url) URL.revokeObjectURL(url)
-    },
-    [url],
-  )
+  const html = file.data ? isHtmlFile(result.ref, file.data.text) : false
+  const text = file.data?.text ?? null
+  const url = file.data?.url ?? null
   return (
     <>
       <Head back={thread?.title}>
@@ -1158,16 +1154,34 @@ function SentFile({ result }: { result: ResultRow }) {
           </Button>
         )}
       </Head>
-      <div className="flex min-h-0 flex-1 items-center justify-center overflow-auto p-6">
+      <div
+        className={cn(
+          'flex min-h-0 flex-1',
+          html ? 'flex-col' : 'items-center justify-center overflow-auto p-6',
+        )}
+      >
         {file.isError ? (
-          <p className="text-muted-foreground text-meta">
-            Could not load {name}.
-          </p>
-        ) : !file.data ? null : file.data.blob.type.startsWith('image/') ? (
+          <FileMiss
+            name={name}
+            result={result}
+            error={file.error}
+            onRetry={() => void file.refetch()}
+          />
+        ) : !file.data || !url ? null : file.data.blob.type.startsWith(
+            'image/',
+          ) ? (
           <img
             src={url}
             alt={name}
             className="max-h-full max-w-full object-contain"
+          />
+        ) : html && text !== null ? (
+          // A document of its own, with no scripts and no access to this page.
+          <iframe
+            sandbox=""
+            srcDoc={text}
+            title={name}
+            className="min-h-0 w-full flex-1 border-0 bg-white"
           />
         ) : file.data.text !== null ? (
           <pre className="text-meta h-full w-full self-start whitespace-pre-wrap select-text">
@@ -1183,8 +1197,40 @@ function SentFile({ result }: { result: ResultRow }) {
   )
 }
 
-const isText = (type: string) =>
-  type.startsWith('text/') || /json|yaml|xml/.test(type)
+// A read that failed: say why, and offer another try or the bytes themselves.
+function FileMiss({
+  name,
+  result,
+  error,
+  onRetry,
+}: {
+  name: string
+  result: ResultRow
+  error: unknown
+  onRetry: () => void
+}) {
+  const surface = useSurface()
+  return (
+    <div className="flex max-w-md flex-col items-center gap-3 text-center">
+      <p className="text-foreground text-meta">Could not load {name}.</p>
+      <p className="text-muted-foreground text-meta">{fileFailureWhy(error)}</p>
+      <div className="flex gap-2">
+        <Button variant="outline" size="sm" onClick={onRetry}>
+          Try again
+        </Button>
+        <Button variant="outline" size="sm" asChild>
+          <a
+            href={rawFileHref(surface.host.platform, result.id)}
+            target="_blank"
+            rel="noreferrer"
+          >
+            Open raw
+          </a>
+        </Button>
+      </div>
+    </div>
+  )
+}
 
 export default function Review({ resultId }: { resultId: string }) {
   const result = useS((s) => s.rows.result.get(resultId))

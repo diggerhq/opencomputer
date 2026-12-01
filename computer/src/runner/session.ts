@@ -27,7 +27,7 @@ import { labelled, type Mentioned } from './names.js';
 import { log } from '../log.js';
 import type { PermissionMode } from '../protocol.js';
 import { prefaced } from './role-notes.js';
-import { fileSender, type FileSender } from './send-file.js';
+import { appFilePosted, fileSender, type FileSender } from './send-file.js';
 import { cardSender } from './post-card.js';
 import { TIERS, takeTier } from '../tiers.js';
 import { FIRST_THINKING_CARD_MS, OPENING_THINKING_CARD_MS, THINKING_CARD_MS, ThinkingCards } from './thinking.js';
@@ -137,7 +137,13 @@ export class Session {
     this.shadow = kind.compactor?.(this) ?? NO_COMPACTOR;
     this.thread = isSurface(client) ? client : new SlackSurface(client, info as ThreadInfo);
     this.fresh = !info.sdkSessionId;
-    this.sendFile = fileSender(info.cwd, (f) => this.below((b) => this.thread.upload(f, b)), (b) => this.hooks.secrets?.foundIn(b), (p) => this.hooks.turns?.filePosted(p));
+    this.sendFile = fileSender(
+      info.cwd,
+      (f) => this.below((b) => this.thread.upload(f, b)),
+      (b) => this.hooks.secrets?.foundIn(b),
+      (p) => this.hooks.turns?.filePosted(p),
+      this.thread.slack ? undefined : appFilePosted,
+    );
   }
 
   /** The Slack client; the runner replaces it when the bot token rotates. */

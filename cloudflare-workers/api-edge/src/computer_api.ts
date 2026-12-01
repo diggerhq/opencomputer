@@ -112,6 +112,10 @@ const COMPUTER_API_ROUTES: ReadonlyArray<{
   },
   { methods: new Set(["GET"]), pattern: route(`/work/results/${SEG}/review`), scope: "work:read" },
   { methods: new Set(["GET"]), pattern: route(`/work/results/${SEG}/diff`), scope: "work:read" },
+  // A file or page the agent recorded on a thread (no Slack upload). The
+  // dashboard cookie reads it here; blue signs the wire call. This is not
+  // `/sessions/…/workspace/file`, which the wire accepts only with an API key.
+  { methods: new Set(["GET"]), pattern: route(`/work/results/${SEG}/file`), scope: "work:read" },
   { methods: new Set(["GET"]), pattern: route("/work/search"), scope: "work:read" },
   // 37.2: the new turns and sessions routes.
   { methods: new Set(["POST"]), pattern: route("/work/tell-track"), scope: "work:write" },

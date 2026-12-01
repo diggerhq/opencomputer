@@ -20,6 +20,7 @@ import { Tip } from './Tip'
 import { Composer } from './Composer'
 import { MenuButton, type MenuItem } from './MenuButton'
 import { Conversation } from './Conversation'
+import { Delivered } from './Delivered'
 import { SettingsPickers } from './SettingsPickers'
 
 // S3: the thread pane.
@@ -467,6 +468,7 @@ export function ThreadPane({ sid }: { sid: string }) {
       {thread.results.length > 0 && (
         <Results key={sid} results={thread.results} ring={thread.readyResult} />
       )}
+      <Delivered results={thread.results} />
       <Conversation sid={sid}>
         {thread.proposals.map((p) => (
           <Proposal key={p.id} p={p} thread={thread} />

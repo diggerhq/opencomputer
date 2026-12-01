@@ -13,4 +13,8 @@ describe('prefaced', () => {
     expect(prefaced(work({ id: 'cs_1' }), 'hi')).toBe(`${APP_NOTE}\n\nhi`);
     expect(prefaced(work({ id: 'cs_1', role: { name: 'track', trackId: 'trk_1' }, slackThread: 'T1:C1:1.2' }), 'hi')).toBe(`${TRACK_NOTE}\n\nhi`);
   });
+  it('tells an app session that a sent file is a result, not a picture above the message', () => {
+    expect(APP_NOTE).toMatch(/never say you posted a screenshot or file above/);
+    expect(prefaced(work({ id: 'cs_1', slackThread: 'T1:C1:1.2' }), 'hi')).not.toContain('never say you posted');
+  });
 });
