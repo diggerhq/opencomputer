@@ -51,7 +51,8 @@ function useWorkLanding(enabled: boolean): 'loading' | 'work' | 'computer' {
     staleTime: 30_000,
   })
   if (!enabled) return 'computer'
-  if (status.isPending || (status.isSuccess && sessions.isPending)) return 'loading'
+  if (status.isPending || (status.isSuccess && sessions.isPending))
+    return 'loading'
   if (!status.data) return 'computer'
   let skipped = false
   try {
@@ -59,7 +60,9 @@ function useWorkLanding(enabled: boolean): 'loading' | 'work' | 'computer' {
   } catch {
     skipped = false
   }
-  return setupStep(status.data, sessions.data, skipped) === null ? 'work' : 'computer'
+  return setupStep(status.data, sessions.data, skipped) === null
+    ? 'work'
+    : 'computer'
 }
 
 /**
@@ -76,7 +79,8 @@ export default function ProjectsHome({ list = false }: { list?: boolean }) {
     !list && onboardingExperience === 'computer' && computerEnabled
   const redirectToAutomations = !list && onboardingExperience === 'automations'
   const landing = useWorkLanding(!list && computerEnabled)
-  const needsProjects = !redirectToComputer && !redirectToAutomations && !(!list && computerEnabled)
+  const needsProjects =
+    !redirectToComputer && !redirectToAutomations && !(!list && computerEnabled)
   const queryClient = useQueryClient()
   // Always read afresh: projects are created elsewhere too (the CLI, a
   // template deploy), and an empty list sends the organization away to its
@@ -174,7 +178,10 @@ export default function ProjectsHome({ list = false }: { list?: boolean }) {
       )
     }
     return (
-      <Navigate to={landing === 'work' ? '/computer/work' : '/computer'} replace />
+      <Navigate
+        to={landing === 'work' ? '/computer/work' : '/computer'}
+        replace
+      />
     )
   }
   if (redirectToAutomations) {

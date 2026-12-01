@@ -1,11 +1,6 @@
 import { SELFHOST } from '@/lib/selfhost'
 import { Suspense, useState } from 'react'
-import {
-  Link,
-  Outlet,
-  useLocation,
-  useNavigate,
-} from 'react-router-dom'
+import { Link, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import {
   CalendarClock,
   Check,
@@ -139,16 +134,25 @@ function Rail() {
             <Plug className="size-4 opacity-60" aria-hidden />
             Connections
           </DropdownMenuItem>
-          <DropdownMenuItem className="min-h-11" onClick={() => void navigate('/settings')}>
+          <DropdownMenuItem
+            className="min-h-11"
+            onClick={() => void navigate('/settings')}
+          >
             <Settings className="size-4 opacity-60" aria-hidden />
             Settings & members
           </DropdownMenuItem>
-          <DropdownMenuItem className="min-h-11" onClick={() => void navigate('/api-keys')}>
+          <DropdownMenuItem
+            className="min-h-11"
+            onClick={() => void navigate('/api-keys')}
+          >
             <KeyRound className="size-4 opacity-60" aria-hidden />
             API keys
           </DropdownMenuItem>
           {!SELFHOST && (
-            <DropdownMenuItem className="min-h-11" onClick={() => void navigate('/billing')}>
+            <DropdownMenuItem
+              className="min-h-11"
+              onClick={() => void navigate('/billing')}
+            >
               <CreditCard className="size-4 opacity-60" aria-hidden />
               Billing
             </DropdownMenuItem>

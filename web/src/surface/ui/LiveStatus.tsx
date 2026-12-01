@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useConversation } from '../hooks'
 import type { Item, Step } from '../store/transcript'
 import { Mk } from './Mark'
@@ -26,41 +26,51 @@ function present(title: string): string {
   return ing ? `${ing}${m[2]}` : plain
 }
 
-function liveOf(items: Item[], working: boolean): { label: string; since: string | null } | null {
+function liveOf(
+  items: Item[],
+  working: boolean,
+): { label: string; since: string | null } | null {
   if (!working) return null
   const work = [...items]
     .reverse()
-    .find((i): i is Extract<Item, { kind: 'work' }> => i.kind === 'work' && !i.settled)
+    .find(
+      (i): i is Extract<Item, { kind: 'work' }> =>
+        i.kind === 'work' && !i.settled,
+    )
   const step = work
-    ? [...work.entries].reverse().find((e): e is Step => e.kind === 'step' && e.status === 'running')
+    ? [...work.entries]
+        .reverse()
+        .find((e): e is Step => e.kind === 'step' && e.status === 'running')
     : undefined
-  return { label: step ? present(step.title) : 'Thinking', since: work?.at ?? null }
+  return {
+    label: step ? present(step.title) : 'Thinking',
+    since: work?.at ?? null,
+  }
 }
 
 function clock(seconds: number): string {
   const s = Math.max(0, seconds)
-  if (s < 3600) return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`
+  if (s < 3600)
+    return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`
   const h = Math.floor(s / 3600)
-  if (h < 48) return `${h}h ${String(Math.floor((s % 3600) / 60)).padStart(2, '0')}m`
+  if (h < 48)
+    return `${h}h ${String(Math.floor((s % 3600) / 60)).padStart(2, '0')}m`
   return `${Math.floor(h / 24)}d`
 }
 
 export function LiveStatus({ sid }: { sid: string }) {
   const convo = useConversation(sid)
   const live = liveOf(convo.items, convo.working)
-  const begun = useRef<string | null>(null)
-  if (!live) begun.current = null
-  else if (live.since) begun.current = live.since
-  else if (!begun.current) begun.current = new Date().toISOString()
-  const since = live ? (live.since ?? begun.current!) : null
+  // The work row's start. A new step does not change it, so the clock holds.
+  const since = live?.since ?? null
   const [now, setNow] = useState(() => Date.now())
   useEffect(() => {
     if (!since) return
     const id = window.setInterval(() => setNow(Date.now()), 1000)
     return () => window.clearInterval(id)
   }, [since])
-  if (!live || !since) return null
-  const elapsed = Math.floor((now - Date.parse(since)) / 1000)
+  if (!live) return null
+  const elapsed = since ? Math.floor((now - Date.parse(since)) / 1000) : 0
   return (
     <div
       role="status"
@@ -75,7 +85,9 @@ export function LiveStatus({ sid }: { sid: string }) {
       >
         {live.label}
       </span>
-      <span className="text-faint text-meta shrink-0 tabular-nums">{clock(elapsed)}</span>
+      <span className="text-faint text-meta shrink-0 tabular-nums">
+        {clock(elapsed)}
+      </span>
     </div>
   )
 }

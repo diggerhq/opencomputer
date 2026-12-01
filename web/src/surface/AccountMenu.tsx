@@ -54,11 +54,17 @@ export function AccountMenu() {
           <CalendarClock className="size-4 opacity-60" aria-hidden />
           Automations
         </DropdownMenuItem>
-        <DropdownMenuItem className="min-h-11" onClick={go('/computer/secrets')}>
+        <DropdownMenuItem
+          className="min-h-11"
+          onClick={go('/computer/secrets')}
+        >
           <LockKeyhole className="size-4 opacity-60" aria-hidden />
           Secrets
         </DropdownMenuItem>
-        <DropdownMenuItem className="min-h-11" onClick={go('/managed-agents/connections')}>
+        <DropdownMenuItem
+          className="min-h-11"
+          onClick={go('/managed-agents/connections')}
+        >
           <Plug className="size-4 opacity-60" aria-hidden />
           Connections
         </DropdownMenuItem>
@@ -72,7 +78,7 @@ export function AccountMenu() {
           API keys
         </DropdownMenuItem>
         {!SELFHOST && (
-            <DropdownMenuItem className="min-h-11" onClick={go('/billing')}>
+          <DropdownMenuItem className="min-h-11" onClick={go('/billing')}>
             <CreditCard className="size-4 opacity-60" aria-hidden />
             Billing
           </DropdownMenuItem>
@@ -80,7 +86,10 @@ export function AccountMenu() {
         {user?.capabilities?.signOut !== false && (
           <>
             <DropdownMenuSeparator />
-            <DropdownMenuItem className="min-h-11" onClick={() => void logout()}>
+            <DropdownMenuItem
+              className="min-h-11"
+              onClick={() => void logout()}
+            >
               <LogOut className="size-4 opacity-60" aria-hidden />
               Sign out
             </DropdownMenuItem>

@@ -16,7 +16,8 @@ export const HD = cn(
 export const LEFT = 'in-data-[list=hidden]:pl-12'
 
 // A pane's column, which keeps its width while the pane animates.
-export const IN = 'flex h-full min-w-0 flex-col max-[700px]:max-w-full sm:min-w-[340px]'
+export const IN =
+  'flex h-full min-w-0 flex-col max-[700px]:max-w-full sm:min-w-[340px]'
 // The conversation's measure, 45rem (max-w-180), centered in the pane with at
 // least 1rem either side. As padding on a scroll area it holds the content;
 // as margin it places a composer under it.

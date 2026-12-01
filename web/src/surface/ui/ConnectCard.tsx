@@ -41,7 +41,9 @@ export function ConnectCard() {
           disabled={starting}
           onClick={() => {
             setStarting(true)
-            void launchAuthorizationWindow(() => addManagedGitHubConnection('install'))
+            void launchAuthorizationWindow(() =>
+              addManagedGitHubConnection('install'),
+            )
               .catch((error: unknown) =>
                 notifyError("Couldn't start the GitHub installation.", error),
               )

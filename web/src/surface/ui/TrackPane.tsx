@@ -117,7 +117,13 @@ export function TrackPane({ tid }: { tid: string }) {
   return (
     <div className={IN} data-pane="track">
       {dialog}
-      <div className={cn(HD, LEFT, 'h-auto min-h-12 flex-wrap whitespace-normal py-1.5')}>
+      <div
+        className={cn(
+          HD,
+          LEFT,
+          'h-auto min-h-12 flex-wrap py-1.5 whitespace-normal',
+        )}
+      >
         <BackToList />
         {renaming ? (
           <input
@@ -178,8 +184,13 @@ export function TrackPane({ tid }: { tid: string }) {
             type="button"
             variant="ghost"
             size="sm"
-            className={cn('min-h-11 shrink-0', tab === 'doc' && 'text-foreground')}
-            onClick={() => surface.setTrackTab(tid, tab === 'doc' ? 'activity' : 'doc')}
+            className={cn(
+              'min-h-11 shrink-0',
+              tab === 'doc' && 'text-foreground',
+            )}
+            onClick={() =>
+              surface.setTrackTab(tid, tab === 'doc' ? 'activity' : 'doc')
+            }
           >
             Doc
           </Button>
@@ -187,9 +198,15 @@ export function TrackPane({ tid }: { tid: string }) {
             type="button"
             variant="ghost"
             size="sm"
-            className={cn('min-h-11 shrink-0', tab === 'results' && 'text-foreground')}
+            className={cn(
+              'min-h-11 shrink-0',
+              tab === 'results' && 'text-foreground',
+            )}
             onClick={() =>
-              surface.setTrackTab(tid, tab === 'results' ? 'activity' : 'results')
+              surface.setTrackTab(
+                tid,
+                tab === 'results' ? 'activity' : 'results',
+              )
             }
           >
             Results{nres ? ` · ${nres}` : ''}
@@ -237,7 +254,12 @@ function goalLine(text: string): string {
   return (
     text
       .split('\n')
-      .map((l) => l.replace(/^#+\s*/, '').replace(/^[-*]\s*/, '').trim())
+      .map((l) =>
+        l
+          .replace(/^#+\s*/, '')
+          .replace(/^[-*]\s*/, '')
+          .trim(),
+      )
       .find((l) => l && !skip.has(l.toLowerCase())) ?? ''
   )
 }
@@ -256,7 +278,12 @@ function Activity({ track }: { track: TrackView }) {
   const waiting = track.threads.filter((t) => t.mark === 'blocked').length
   return (
     <>
-      <Conversation sid={track.agentSession} trackId={tid} id="kconv" anchor="end">
+      <Conversation
+        sid={track.agentSession}
+        trackId={tid}
+        id="kconv"
+        anchor="end"
+      >
         {blocks.map((p) => (
           <div key={p.id} className={BLOCK}>
             <Rich
