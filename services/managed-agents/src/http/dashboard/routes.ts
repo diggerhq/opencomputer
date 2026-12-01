@@ -222,6 +222,7 @@ export async function routeComputerDashboard(
     if (reply.status === 409 && /being deleted/.test(reply.error ?? "")) {
       return problem(409, "computer_busy", "The computer is being deleted; try again when it is gone");
     }
+    if (reply.status === 402) return problem(402, "plan_required", reply.error ?? "Connect your Claude or ChatGPT plan first");
     if (reply.status >= 400) {
       console.error(JSON.stringify({ level: "error", event: "computer.create_failed", status: reply.status, message: reply.error }));
       return problem(503, "computer_unavailable", "The computer cannot be started right now");

@@ -158,7 +158,7 @@ const event = (seq: number, sessionId = SID): ApiEvent => ({
   data: {},
 });
 
-function fixture(options: { protocol?: number | null; status?: "ready" | "asleep" | "not_set_up"; admitted?: boolean | "throws"; ticketKey?: boolean; wireUrl?: string; events?: Record<string, any>[]; telemetry?: ApiTelemetry; routeSession?: SessionsApiDeps["routeSession"]; secretsFor?: SessionsApiDeps["secretsFor"] } = {}) {
+function fixture(options: { protocol?: number | null; status?: "ready" | "asleep" | "not_set_up"; admitted?: boolean | "throws"; ticketKey?: boolean; wireUrl?: string; events?: Record<string, any>[]; telemetry?: ApiTelemetry; routeSession?: SessionsApiDeps["routeSession"]; planRefusal?: string; secretsFor?: SessionsApiDeps["secretsFor"] } = {}) {
   const sql = sqlStorage();
   sql.exec(`
     CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -218,6 +218,7 @@ function fixture(options: { protocol?: number | null; status?: "ready" | "asleep
       state.wakes++;
     },
     computerStatus: () => options.status ?? "ready",
+    planRefusal: async () => options.planRefusal,
     admitted: async (row) => {
       state.admissions.push(row.sessionId);
       if (options.admitted === "throws") throw new Error("billing down");
@@ -416,6 +417,16 @@ describe("writes: every one through the inbox and the drain (spec 36.2, 36.3)", 
     expect(f.logOf(SID).outcomes).toEqual([{ id: "ie_0000000000000001", outcome: { ok: false, code: "insufficient_credits", message: "Your organization is out of credits." } }]);
     expect(f.state.wakes).toBe(0);
     expect(f.api.owes()).toBe(true); // the runner's `start` still waits for a host; it wakes nothing
+  });
+
+  it("a trial with no plan connected is refused before its computer is woken, whatever its credits", async () => {
+    const f = fixture({ planRefusal: "Connect your Claude or ChatGPT plan.", protocol: null, status: "asleep" });
+    await created(f);
+    f.logOf(SID).entries = [entry("ie_0000000000000001", "turn", { input: "hi" })];
+    await f.api.drain(SID);
+    await Promise.all(f.pending());
+    expect(f.logOf(SID).outcomes).toEqual([{ id: "ie_0000000000000001", outcome: { ok: false, code: "model_refused", message: "Connect your Claude or ChatGPT plan." } }]);
+    expect(f.state.wakes).toBe(0);
   });
 
   it("refused turns leave the entries that spend nothing, and those still wake the machine", async () => {

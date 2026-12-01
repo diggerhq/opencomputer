@@ -101,7 +101,7 @@ import { LOOKUP_FAILED_TEXT } from "../../slack-api/threads.js";
 import { type ComputerInstallation, type ComputerRepository, selectTokenTarget, workspaceDefinition } from "./held-for-org/github.js";
 import { hostToken } from "./host-link/host-token.js";
 import { type AdoptedComputer, ComputerLifecycle, type ComputerState, type LifecycleReply } from "./machine/lifecycle.js";
-import { MANAGED_MODEL_PROVIDER, type ModelCredentials, managedModelRoute, requestManagedModelKey } from "./held-for-org/model-access/model-key.js";
+import { MANAGED_MODEL_PROVIDER, type ModelCredentials, freePlanRefusal, managedModelRoute, requestManagedModelKey } from "./held-for-org/model-access/model-key.js";
 import { apiSubscriptionOwner, linkedSlackUser, routeApiSession } from "./held-for-org/model-access/api-session-route.js";
 import { mintOpenComputerKey } from "./held-for-org/keys/opencomputer-key.js";
 import { type AutomationRepositoryEnv, automationRepositoryCredential } from "../../edge/automation-repository.js";
@@ -600,6 +600,7 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
       wake: () => this.wakeForApi(),
       computerStatus: () => this.apiComputerStatus(),
       admitted: (row) => this.admitSpend(row),
+      planRefusal: async () => ((await this.needsSubscription()) ? freePlanRefusal(publicOrigin(this.env)) : undefined),
       sendOwed: (call, body) => this.sendOwed(call, body),
       slackPerson: (slackUserId) => this.person(slackUserId),
       linkOfSlack: (slackUserId) => this.access.agents.linkOfSlack(slackUserId),
@@ -1221,9 +1222,25 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
     );
   }
 
-  /** Wakes a parked computer on the size its plan wants (the plan unknown: the size it had). */
+  /** Wakes a parked computer on the size its plan wants (the plan unknown: the size it had). A trial with no plan connected stays parked. */
   private async wakeComputer(): Promise<boolean> {
+    if (await this.needsSubscription()) return false;
     return this.lifecycle.wake((await this.desiredSize()) ?? undefined);
+  }
+
+  /**
+   * A free organization (a trial) with no Claude or ChatGPT plan connected (2026-12-01): no VM is created,
+   * woken or kept on for it, and its turns are refused before anything wakes the machine. Paid, unknown
+   * (billing that cannot answer) or a pool slot: false. The subscriptions are the overlay's table
+   * (model-subscriptions-store.ts); a build without it has none connected.
+   */
+  private async needsSubscription(fresh = false): Promise<boolean> {
+    if (isPoolId(this.setting("accountId") ?? "")) return false;
+    const { plan, known } = await this.knownPlan(fresh);
+    if (!known || plan !== "free") return false;
+    const sql = this.ctx.storage.sql;
+    if (![...sql.exec("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'model_subscriptions'")].length) return true;
+    return ![...sql.exec("SELECT 1 FROM model_subscriptions LIMIT 1")].length;
   }
 
   private async idleCheck(): Promise<void> {
@@ -1237,11 +1254,13 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
     // A free organization's trial keeps its computer on; once billing refuses it, the VM goes (work 092).
     // Asked fresh, not from the 10-minute cache, so a halt parks within TRIAL_RECHECK_MS.
     const { trialEndsAt, haltedAt } = plan === "free" && !pool ? await this.knownPlan(true) : { trialEndsAt: null, haltedAt: null };
+    // A trial with no plan connected parks as a halted one does: once nothing runs.
+    const unconnected = plan === "free" && !pool && (await this.needsSubscription());
     const decision = parkingDecision({
       plan,
       unpaid: unpaid !== null,
       trialEndsAt,
-      halted: haltedAt !== null,
+      halted: haltedAt !== null || unconnected,
       pool,
       // Re-read: the reconcile may have started a resize.
       state: this.lifecycle.row()?.state ?? row.state,
@@ -1532,6 +1551,8 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
   }
 
   private async ensureComputerOnce(accountId: string): Promise<LifecycleReply> {
+    // A trial gets its computer once it connects a Claude or ChatGPT plan (or pays), not at signup.
+    if (await this.needsSubscription(true)) return { status: 402, error: freePlanRefusal(publicOrigin(this.env)) };
     // A new computer on the usage plan's size; unknown, the default (never the bigger one on a guess).
     const size = (await this.desiredSize(true)) ?? sizeFor(this.env, "default");
     const row = this.lifecycle.row();

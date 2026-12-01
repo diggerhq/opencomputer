@@ -156,6 +156,8 @@ export interface SessionsApiDeps {
    * sent (cached); a refusal owes the session's paywall. Throws when billing is unavailable.
    */
   admitted: (row: ApiRow) => Promise<boolean>;
+  /** Why the organization's turns are refused before any machine wakes (a trial with no plan connected); undefined: they are not. */
+  planRefusal?: () => Promise<string | undefined>;
   /** The calls owed here that are not drains (the Computer's own, on the same outbox). */
   sendOwed: (call: string, body: unknown) => Promise<void>;
   slackPerson: (slackUserId: string) => CalvinPerson;
@@ -484,9 +486,12 @@ export class ComputerSessionsApi {
   private async admit(sessionId: string, inbox: Inbox): Promise<Inbox> {
     const spending = inbox.entries.filter((entry) => SPENDS.has(entry.kind));
     const row = this.row(sessionId);
-    if (spending.length === 0 || !row || (await this.deps.admitted(row))) return inbox;
+    if (spending.length === 0 || !row) return inbox;
+    const refusal = await this.deps.planRefusal?.();
+    if (!refusal && (await this.deps.admitted(row))) return inbox;
     const log = this.log(sessionId);
-    for (const entry of spending) await log.delivered(entry.id, { ok: false, code: "insufficient_credits", message: "Your organization is out of credits." });
+    const outcome = refusal ? { ok: false as const, code: "model_refused", message: refusal } : { ok: false as const, code: "insufficient_credits", message: "Your organization is out of credits." };
+    for (const entry of spending) await log.delivered(entry.id, outcome);
     return { ...inbox, entries: inbox.entries.filter((entry) => !SPENDS.has(entry.kind)) };
   }
 
