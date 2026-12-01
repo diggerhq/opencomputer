@@ -283,12 +283,11 @@ describe('choosing the coding agent', () => {
     expect(text()).not.toContain('Skipped for now')
     expect(text()).toContain('Connect GitHub')
     expect(text()).toContain('(to do)')
-    expect(text()).toContain('Start with your trial credits')
-    expect(text()).toContain(
-      'Your trial includes $10 of model credits. It runs Claude Opus 5.5. Nothing to install.',
-    )
-    expect(text()).toContain('Or bring your own subscription')
-    expect(text()).toContain('on your trial credits')
+    // Credits are not offered for now (OFFER_CREDITS): a subscription only.
+    expect(text()).not.toContain('Start with your trial credits')
+    expect(button('Use OpenComputer credits')).toBeUndefined()
+    expect(text()).toContain('Bring your own subscription.')
+    expect(text()).not.toContain('on your trial credits')
     expect(command()).toBeUndefined()
     expect(capture).toHaveBeenCalledWith('computer.setup.agent_shown')
     expect(capture).toHaveBeenCalledWith('computer.setup.step_shown', {
@@ -1033,7 +1032,8 @@ describe('choosing the coding agent', () => {
     await settle(() => command()?.includes(' codex ') === true, 'codex command')
   })
 
-  it('starts on free credits', async () => {
+  // Credits are not offered for now (OFFER_CREDITS); back on with the flag.
+  it.skip('starts on free credits', async () => {
     await show({ ...empty, agent: fresh }, 'Choose your coding agent')
     computerApi.setAgentChoice.mockResolvedValue({
       ...fresh,
@@ -1049,7 +1049,7 @@ describe('choosing the coding agent', () => {
     })
   })
 
-  it('offers all three ways in the Change dialog, and switches to credits', async () => {
+  it.skip('offers all three ways in the Change dialog, and switches to credits', async () => {
     await show(
       {
         ...empty,
