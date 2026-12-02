@@ -1,6 +1,8 @@
 import { useContext, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, Navigate } from 'react-router-dom'
+import { WorkSkeleton } from '@/components/work-skeleton'
+import { AccountMenu } from '@/surface/AccountMenu'
 import {
   Archive,
   Check,
@@ -31,65 +33,110 @@ import {
   getComputer,
   getComputerSessions,
 } from './computer-api'
-import { setupStep } from './computer-state'
+import ComputerPage from './Computer'
+import { arrivalDecision, type Arrival } from './arrival'
 
-// A finished setup opens `/` on work. Anything still in setup, or a computer
-// we could not read, falls through to the project list (an empty list still
-// goes to the computer). Explicit landing overrides are decided by the caller.
-function useWorkLanding(enabled: boolean): 'loading' | 'work' | 'projects' {
+// Sessions or projects on the server mean this workspace is not brand-new.
+// The skeleton stays up until that is known. Setup is not decided from
+// localStorage, so a new device does not reopen it.
+function useArrival(enabled: boolean): Arrival {
   const status = useQuery({
     queryKey: computerQueryKey,
     queryFn: getComputer,
     enabled,
     retry: false,
-    staleTime: 30_000,
+    refetchOnMount: 'always',
   })
+  const hasComputer = Boolean(status.data?.computer)
   const sessions = useQuery({
     queryKey: computerSessionsQueryKey,
     queryFn: getComputerSessions,
-    enabled: enabled && status.isSuccess,
+    enabled: enabled && hasComputer,
     retry: false,
-    staleTime: 30_000,
+    refetchOnMount: 'always',
   })
-  if (!enabled) return 'projects'
-  if (status.isPending || (status.isSuccess && sessions.isPending))
-    return 'loading'
-  if (!status.isSuccess || !status.data) return 'projects'
-  let skipped = false
-  try {
-    skipped = localStorage.getItem('computer.setup.githubSkipped') === '1'
-  } catch {
-    skipped = false
-  }
-  return setupStep(status.data, sessions.data, skipped) === null
-    ? 'work'
-    : 'projects'
+  const sessionCount = sessions.data?.length ?? 0
+  const sessionsKnown = !hasComputer || sessions.isSuccess || sessions.isError
+  const needProjects =
+    enabled && status.isSuccess && sessionsKnown && sessionCount === 0
+  const projects = useQuery({
+    queryKey: ['managed-projects'],
+    queryFn: () => getManagedProjects(),
+    enabled: needProjects,
+    retry: false,
+    refetchOnMount: 'always',
+  })
+  const archived = useQuery({
+    queryKey: ['managed-projects', 'archived'],
+    queryFn: () => getManagedProjects({ archived: true }),
+    enabled: needProjects,
+    retry: false,
+    refetchOnMount: 'always',
+  })
+  if (!enabled) return 'work'
+  // A cached empty list must not count until this visit has read it. A later
+  // refetch keeps the last answer, so setup does not flash back on.
+  const seen = (query: {
+    isSuccess: boolean
+    isError: boolean
+    isFetchedAfterMount: boolean
+  }) => query.isFetchedAfterMount && (query.isSuccess || query.isError)
+  const projectsState = !needProjects
+    ? 'ready'
+    : !seen(projects) || !seen(archived)
+      ? 'loading'
+      : projects.isError || archived.isError
+        ? 'error'
+        : 'ready'
+  const computerSeen = status.isFetchedAfterMount
+  return arrivalDecision({
+    computer: !computerSeen ? 'loading' : status.isError ? 'error' : 'ready',
+    hasComputer,
+    sessions:
+      !hasComputer || !computerSeen
+        ? 'ready'
+        : !sessions.isFetchedAfterMount
+          ? 'loading'
+          : sessions.isError
+            ? 'error'
+            : 'ready',
+    sessionCount,
+    projects: projectsState,
+    projectCount: needProjects
+      ? (projects.data?.length ?? 0) + (archived.data?.length ?? 0)
+      : 0,
+  })
+}
+
+function Onboarding() {
+  return (
+    <div className="surface bg-background text-foreground flex min-h-dvh flex-col">
+      <header className="flex h-14 shrink-0 items-center px-3">
+        <AccountMenu side="bottom" />
+      </header>
+      <div className="mx-auto flex w-full max-w-3xl flex-1 flex-col px-4 py-6">
+        <ComputerPage />
+      </div>
+    </div>
+  )
 }
 
 /**
- * The automation project list. At `/` (`list` unset) an organization without
- * projects goes to its computer, unless an administrator selected a landing
- * experience. At `/automations` it always sees the project list.
+ * The automation project list. At `/`, `/getting-started`, and `/computer`
+ * (`list` unset) a brand-new workspace sees setup; every other sign-in lands
+ * on work. At `/automations` it always sees the project list.
  */
 export default function ProjectsHome({ list = false }: { list?: boolean }) {
   // The computer is behind a rollout flag (work 052); no auth, no computer.
   const user = useContext(AuthContext)?.user
   const computerEnabled = user?.computerEnabled ?? false
   const onboardingExperience = user?.onboardingExperience
-  const redirectToComputer =
-    !list && onboardingExperience === 'computer' && computerEnabled
   const redirectToAutomations = !list && onboardingExperience === 'automations'
-  // Overrides win. Only a finished setup, with no override, leaves `/` for work.
-  const followWork =
-    !list &&
-    computerEnabled &&
-    onboardingExperience !== 'computer' &&
-    onboardingExperience !== 'automations'
-  const landing = useWorkLanding(followWork)
-  const needsProjects =
-    !redirectToComputer &&
-    !redirectToAutomations &&
-    !(followWork && landing !== 'projects')
+  // The computer override no longer reopens setup for a workspace that has
+  // already been used. It follows the same arrival as the default.
+  const followArrival = !list && computerEnabled && !redirectToAutomations
+  const arrival = useArrival(followArrival)
+  const needsProjects = !followArrival && !redirectToAutomations
   const queryClient = useQueryClient()
   // Always read afresh: projects are created elsewhere too (the CLI, a
   // template deploy), and an empty list sends the organization away to its
@@ -174,26 +221,16 @@ export default function ProjectsHome({ list = false }: { list?: boolean }) {
     onError: (error) => notifyError("Couldn't restore the project.", error),
   })
 
-  // An administrator can send an existing workspace into onboarding without
-  // deleting its projects. Explicit /automations visits always keep the list.
-  // A finished computer, with no override, opens on /work. A cleared override
-  // with projects still shows this list; an empty list goes to the computer.
-  if (redirectToComputer) {
-    return <Navigate to="/computer" replace />
-  }
+  // An administrator can still open an empty workspace on the automations
+  // list. Explicit /automations visits always keep the list. Everyone else
+  // with a computer lands on work, or on setup when the server has never
+  // seen a session or a project. Decided here, before any app shell.
   if (redirectToAutomations) {
     return <Navigate to="/automations" replace />
   }
-  if (followWork && landing === 'loading') {
-    return (
-      <div className="flex min-h-64 items-center justify-center">
-        <Loader2 className="text-muted-foreground size-5 animate-spin" />
-      </div>
-    )
-  }
-  if (followWork && landing === 'work') {
-    return <Navigate to="/computer/work" replace />
-  }
+  if (followArrival && arrival === 'loading') return <WorkSkeleton />
+  if (followArrival && arrival === 'onboarding') return <Onboarding />
+  if (followArrival) return <Navigate to="/computer/work" replace />
 
   if (projects.isLoading || archivedProjects.isLoading) {
     return (
@@ -258,7 +295,7 @@ export default function ProjectsHome({ list = false }: { list?: boolean }) {
       )
     }
     return computerEnabled ? (
-      <Navigate to="/computer" replace />
+      <Navigate to="/computer/work" replace />
     ) : (
       <ProjectOnboarding />
     )

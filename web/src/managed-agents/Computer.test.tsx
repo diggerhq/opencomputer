@@ -174,6 +174,7 @@ describe('Computer page', () => {
                 <Route path="getting-started" element={<ProjectsHome />} />
                 <Route path="automations" element={<ProjectsHome list />} />
                 <Route path="computer" element={<ComputerPage />} />
+                <Route path="computer/work/*" element={<div />} />
                 <Route path="computer/work/new" element={<div />} />
                 <Route path="computer/work/t/:id" element={<div />} />
               </Routes>
@@ -199,27 +200,23 @@ describe('Computer page', () => {
   }
 
   it.each(['/', '/getting-started'])(
-    'sends existing workspaces into Computer setup from %s',
+    'sends a workspace that already has projects to work from %s',
     async (url) => {
       projectsApi.getManagedProjects.mockResolvedValue([existingProject])
       computerApi.getComputer.mockResolvedValue(empty)
       render(url, 'computer')
-      await settle(() => location() === '/computer', 'Computer override')
-      await settle(
-        () => container.textContent?.includes('Set up your computer') === true,
-        'setup',
-      )
+      await settle(() => location() === '/computer/work', 'work')
+      expect(container.textContent).not.toContain('Set up your computer')
       expect(computerApi.createComputer).not.toHaveBeenCalled()
-      expect(projectsApi.getManagedProjects).not.toHaveBeenCalled()
     },
   )
 
-  it('can reach Computer setup even when the project service fails', async () => {
+  it('lands on work when the project service fails instead of flashing setup', async () => {
     projectsApi.getManagedProjects.mockRejectedValue(new Error('unavailable'))
     computerApi.getComputer.mockResolvedValue(empty)
     render('/', 'computer')
-    await settle(() => location() === '/computer', 'Computer override')
-    expect(projectsApi.getManagedProjects).not.toHaveBeenCalled()
+    await settle(() => location() === '/computer/work', 'work')
+    expect(container.textContent).not.toContain('Set up your computer')
   })
 
   it('preserves explicit automation access with the Computer override', async () => {
@@ -246,14 +243,13 @@ describe('Computer page', () => {
     expect(location()).toBe('/automations')
   })
 
-  it('preserves default routing for existing workspaces when the override is cleared', async () => {
+  it('opens work for an existing workspace when the override is cleared', async () => {
     projectsApi.getManagedProjects.mockResolvedValue([existingProject])
+    computerApi.getComputer.mockResolvedValue(empty)
     render('/', null)
-    await settle(
-      () => container.textContent?.includes('Support') === true,
-      'project list',
-    )
-    expect(location()).toBe('/')
+    await settle(() => location() === '/computer/work', 'work')
+    expect(container.textContent).not.toContain('Support')
+    expect(container.textContent).not.toContain('Set up your computer')
   })
 
   it('opens a finished computer on work', async () => {
@@ -630,12 +626,32 @@ describe('Computer page', () => {
     await settle(() => location() === '/computer', 'clean URL')
   })
 
-  it('sends an organization without projects to its computer', async () => {
+  it('shows setup for a workspace with no projects and no sessions', async () => {
     projectsApi.getManagedProjects.mockResolvedValue([])
     computerApi.getComputer.mockResolvedValue(provisioning)
 
     render('/')
-    await settle(() => location() === '/computer', 'redirect to /computer')
+    await settle(
+      () => container.textContent?.includes('Set up your computer') === true,
+      'setup',
+    )
+    expect(location()).toBe('/')
+    expect(container.textContent).not.toContain('PREVIEW')
+  })
+
+  it('skips setup on a new device when a session already exists', async () => {
+    projectsApi.getManagedProjects.mockResolvedValue([])
+    computerApi.getComputer.mockResolvedValue({
+      ...empty,
+      computer: provisioning.computer,
+    })
+    computerApi.getComputerSessions.mockResolvedValue([doneSession])
+    localStorage.removeItem('computer.setup.githubSkipped')
+
+    render('/')
+    await settle(() => location() === '/computer/work', 'work')
+    expect(container.textContent).not.toContain('Set up your computer')
+    expect(projectsApi.getManagedProjects).not.toHaveBeenCalled()
   })
 
   it('lists the work, live first, once onboarded', async () => {

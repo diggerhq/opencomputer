@@ -31,7 +31,7 @@ export function StartBox() {
   const repoConnected = computer.data?.github.connected === true
   const asks = exampleAsks(repoConnected)
   return (
-    <div className="bg-background animate-in fade-in-0 slide-in-from-bottom-1 absolute inset-0 z-[2] flex flex-col items-center justify-center px-10 pb-[max(12vh,env(safe-area-inset-bottom))] duration-200 max-[700px]:px-4">
+    <div className="bg-background animate-in fade-in-0 slide-in-from-bottom-1 absolute inset-0 z-[2] flex flex-col items-center justify-center overflow-y-auto px-10 pb-[max(12vh,env(safe-area-inset-bottom))] duration-200 max-[700px]:justify-start max-[700px]:px-4 max-[700px]:pt-4 max-[700px]:pb-8">
       <div className="absolute top-2 left-2" data-phone-only="">
         <BackToList />
       </div>

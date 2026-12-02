@@ -234,12 +234,10 @@ function ComputerPageContent() {
 
   if (status.isLoading) {
     return (
-      <div
-        role="status"
-        aria-label="Loading"
-        className="flex min-h-64 items-center justify-center"
-      >
-        <Loader2 className="text-muted-foreground size-5 animate-spin" />
+      <div role="status" aria-label="Loading" className="flex flex-col gap-3">
+        <div className="bg-muted h-6 w-48 animate-pulse rounded-md" />
+        <div className="bg-muted h-4 w-full max-w-xl animate-pulse rounded-md" />
+        <div className="bg-muted h-4 max-w-lg animate-pulse rounded-md" />
       </div>
     )
   }
@@ -284,12 +282,10 @@ function ComputerPageContent() {
   // work, so wait for the sessions rather than flash one and then the other.
   if (sessionsLoading && step === null) {
     return (
-      <div
-        role="status"
-        aria-label="Loading"
-        className="flex min-h-64 items-center justify-center"
-      >
-        <Loader2 className="text-muted-foreground size-5 animate-spin" />
+      <div role="status" aria-label="Loading" className="flex flex-col gap-3">
+        <div className="bg-muted h-6 w-48 animate-pulse rounded-md" />
+        <div className="bg-muted h-4 w-full max-w-xl animate-pulse rounded-md" />
+        <div className="bg-muted h-4 max-w-lg animate-pulse rounded-md" />
       </div>
     )
   }

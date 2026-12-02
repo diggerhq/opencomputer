@@ -716,7 +716,14 @@ const ROUTES: Array<[RegExp, Handler]> = [
     /^\/managed-agents\/account\/runtime-profile$/,
     () => ({ customized: false, displayName: 'OpenComputer default' }),
   ],
-  [/^\/managed-agents\/projects$/, () => ({ projects: managedProjects })],
+  [
+    /^\/managed-agents\/projects$/,
+    () => ({
+      // `?computer=setup` is a brand-new workspace: no projects, so landing
+      // shows setup instead of work.
+      projects: previewComputerMode() === 'setup' ? [] : managedProjects,
+    }),
+  ],
   [/^\/managed-agents\/projects\?archived=true$/, () => ({ projects: [] })],
   [
     /^\/managed-agents\/projects\/[^/]+\/service-connections$/,
@@ -937,7 +944,30 @@ const POST_ROUTES: [RegExp, () => unknown][] = [
   ],
 ]
 
-export function mockFetch<T>(path: string, options: RequestInit = {}): T {
+export function mockFetch<T>(
+  path: string,
+  options: RequestInit = {},
+): T | Promise<T> {
+  // Preview only: `?slow=1` holds every read so the work skeleton can be seen.
+  if (typeof window !== 'undefined') {
+    const slow = new URLSearchParams(window.location.search).get('slow')
+    if (slow && !(options as { _slow?: boolean })._slow) {
+      const ms = Number(slow) > 1 ? Number(slow) : 2500
+      return new Promise((resolve) => {
+        setTimeout(
+          () =>
+            resolve(
+              mockFetch<T>(path, { ...options, _slow: true } as RequestInit),
+            ),
+          ms,
+        )
+      })
+    }
+  }
+  return mockFetchNow<T>(path, options)
+}
+
+function mockFetchNow<T>(path: string, options: RequestInit = {}): T {
   const method = (options.method ?? 'GET').toUpperCase()
   const work = workMock(path, method, options.body)
   if (work !== undefined) return work as T

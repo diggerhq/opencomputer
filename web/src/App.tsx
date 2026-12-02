@@ -8,6 +8,7 @@ import OldSessionRedirect from './components/old-session-redirect'
 import PublicTemplateRoute from './components/PublicTemplateRoute'
 import { templateDeployPathFromSearch } from './managed-agents/templates'
 import { promoIntentPath } from './lib/promo'
+import { WorkSkeleton } from './components/work-skeleton'
 
 // Route pages are code-split so the initial bundle stays small.
 const APIKeys = lazy(() => import('./pages/APIKeys'))
@@ -78,11 +79,34 @@ export default function App() {
           <Route path="template" element={<ManagedTemplateNew />} />
         </Route>
         <Route element={<ProtectedRoute />}>
+          {/* Landing is chosen before any shell, so the old sidebar never
+              paints while auth or setup status is still unknown. */}
+          <Route
+            index
+            element={
+              <Suspense fallback={<WorkSkeleton />}>
+                <HomeRoute />
+              </Suspense>
+            }
+          />
+          <Route
+            path="getting-started"
+            element={
+              <Suspense fallback={<WorkSkeleton />}>
+                <HomeRoute />
+              </Suspense>
+            }
+          />
+          <Route
+            path="computer"
+            element={
+              <Suspense fallback={<WorkSkeleton />}>
+                <HomeRoute />
+              </Suspense>
+            }
+          />
           <Route element={<AppShell />}>
-            <Route index element={<HomeRoute />} />
             <Route path="security" element={<ManagedSecurityOnboarding />} />
-            <Route path="getting-started" element={<ManagedAgentsHome />} />
-            <Route path="computer" element={<ManagedComputer />} />
             {/* Projects keep the old shell for now: their pages lean on its
                 sidebar and environment switcher. */}
             <Route
@@ -117,7 +141,7 @@ export default function App() {
           <Route
             path="computer/work/*"
             element={
-              <Suspense fallback={null}>
+              <Suspense fallback={<WorkSkeleton />}>
                 <WorkSurface />
               </Suspense>
             }
@@ -127,11 +151,12 @@ export default function App() {
           {/* Every other page opens in the same rail. */}
           <Route
             element={
-              <Suspense fallback={null}>
+              <Suspense fallback={<WorkSkeleton />}>
                 <RailLayout />
               </Suspense>
             }
           >
+            <Route path="computer/status" element={<ManagedComputer />} />
             <Route
               path="computer/secrets"
               element={<ManagedComputerSecrets />}

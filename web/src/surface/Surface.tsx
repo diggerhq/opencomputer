@@ -25,6 +25,7 @@ import {
   type Surface as SurfaceApi,
 } from './store/surface-store'
 import { idbStorage } from './store/idb'
+import { WorkSkeleton } from '@/components/work-skeleton'
 import { I } from './ui/icons'
 import { DRAG } from './ui/pane-classes'
 import { Tip } from './ui/Tip'
@@ -88,22 +89,25 @@ function Shell({
     () => (root.current ? bindKeys(root.current, surface) : undefined),
     [surface],
   )
-  // On a phone the list covers the panes: what is opened from it comes in
-  // front, and the list button brings the list back. A deep link is already
-  // open on the first paint, so the list steps aside then too.
+  // On a phone the list and the composer stack, so the composer is never
+  // covered. A thread or track steps the list aside; a deep link that is
+  // already open does that on the first paint too. The start box keeps the
+  // list, the same shape as the loading skeleton.
   const where = `${loc.thread}|${loc.track}|${loc.result}|${loc.start}`
   const lastWhere = useRef(where)
   const phoneSeen = useRef(false)
   useEffect(() => {
     const phone = window.matchMedia('(max-width: 700px)').matches
+    if (!phone) return
+    const open = Boolean(loc.thread || loc.track)
     if (!phoneSeen.current) {
       phoneSeen.current = true
-      if (!listHidden && phone) surface.toggleList()
+      if (open && !listHidden) surface.toggleList()
       return
     }
     if (lastWhere.current === where) return
     lastWhere.current = where
-    if (!listHidden && phone) surface.toggleList()
+    if (open && !listHidden) surface.toggleList()
   }, [where, listHidden, surface, loc.thread, loc.track])
   // The tab says when something is blocked on the person (R27).
   useEffect(() => {
@@ -155,11 +159,14 @@ function Shell({
       >
         <div className="flex h-full flex-col">
           {banner}
-          <div className="flex min-h-0 flex-1">
+          <div className="hidden h-14 shrink-0 items-center border-b px-2 max-[700px]:flex">
+            {meSlot}
+          </div>
+          <div className="flex min-h-0 flex-1 max-[700px]:flex-col">
             <aside
               className={cn(
-                'bg-sidebar relative flex w-68 flex-none flex-col border-r transition-[margin] duration-200 ease-out select-none max-[700px]:w-screen max-[700px]:border-0',
-                listHidden && '-ml-68 max-[700px]:-ml-[100vw]',
+                'bg-sidebar relative flex w-68 flex-none flex-col border-r transition-[margin] duration-200 ease-out select-none max-[700px]:max-h-[42%] max-[700px]:min-h-0 max-[700px]:w-full max-[700px]:flex-1 max-[700px]:border-r-0 max-[700px]:border-b',
+                listHidden && '-ml-68 max-[700px]:ml-0 max-[700px]:hidden',
               )}
             >
               <div
@@ -195,7 +202,7 @@ function Shell({
                 {I.track}Start a track
               </Button>
               {ready ? <List /> : <div className="flex-1" />}
-              <div className="text-muted-foreground text-meta flex items-center gap-1 border-t px-2 py-2">
+              <div className="text-muted-foreground text-meta flex items-center gap-1 border-t px-2 py-2 max-[700px]:hidden">
                 {meSlot ?? (
                   <>
                     {me && (
@@ -308,7 +315,7 @@ export function Surface({
     setSurface(made)
     return () => made.close()
   }, [host])
-  if (!surface) return null
+  if (!surface) return <WorkSkeleton />
   return (
     <SurfaceContext.Provider value={surface}>
       <Shell account={account} me={me} banner={banner} />
