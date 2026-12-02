@@ -178,7 +178,7 @@ export interface SessionsApiDeps {
   /** `start`: the session's harness, the spec's or its owner's (model access's `harnessFor`). */
   chooseHarness?: (row: Pick<ApiRow, "key" | "ownerId" | "ownerUserId">, harness?: CalvinHarness) => void;
   /** The Slack user a member linked, for a Slack thread started by one. */
-  slackOfMember?: (member: string) => string | undefined;
+  slackOfMember?: (member: string) => string | undefined | Promise<string | undefined>;
   /** Runs `fn` in one storage transaction. Absent: as is. */
   transaction?: <T>(fn: () => T) => T;
   /** Work 084 instrumentation: rollups and rare events (telemetry/api.ts). Absent: nothing is measured. */
@@ -372,7 +372,7 @@ export class ComputerSessionsApi {
     const slack = s.origin.slack;
     const key = slack?.teamId && slack.threadTs ? sessionKey(slack.teamId, slack.channelId, slack.threadTs) : s.id;
     const member = isMemberId(s.owner.id) ? s.owner.id : null;
-    const slackUser = s.owner.id.startsWith("slack:") ? s.owner.id.slice(s.owner.id.lastIndexOf(":") + 1) : member && slack ? (this.deps.slackOfMember?.(member) ?? null) : null;
+    const slackUser = s.owner.id.startsWith("slack:") ? s.owner.id.slice(s.owner.id.lastIndexOf(":") + 1) : member && slack ? ((await this.deps.slackOfMember?.(member)) ?? null) : null;
     const now = this.now();
     const role = spec.role ? JSON.stringify(spec.role) : null;
     const metadata = Object.keys(s.metadata ?? {}).length ? JSON.stringify(s.metadata) : null;
