@@ -722,6 +722,8 @@ export function Conversation(props: {
   trackId?: string
   children?: ReactNode
   id?: string
+  // Short feeds sit on the composer. Long ones scroll upward from there.
+  anchor?: 'end'
 }) {
   // One list per conversation: its measured sizes are its own.
   return (
@@ -738,8 +740,9 @@ function Transcript(props: {
   trackId?: string
   children?: ReactNode
   id?: string
+  anchor?: 'end'
 }) {
-  const { sid, trackId, children, id } = props
+  const { sid, trackId, children, id, anchor } = props
   const convo = useConversation(sid, trackId)
   // What the agent has not read yet waits by the composer, and joins the
   // conversation where the agent reads it (work 134).
@@ -870,13 +873,14 @@ function Transcript(props: {
       <div className="relative flex min-h-0 flex-1 flex-col">
         <div
           className={cn(
-            'flex min-h-0 flex-1 [scrollbar-width:thin] flex-col gap-4 overflow-y-auto pt-6 pb-8 [overflow-anchor:none]',
+            'flex min-h-0 w-full min-w-0 flex-1 [scrollbar-width:thin] flex-col gap-4 overflow-x-hidden overflow-y-auto pt-6 pb-8 [overflow-anchor:none]',
             MEASURE,
           )}
           id={id}
           ref={ref}
           onScroll={onScroll}
         >
+          {anchor === 'end' && <div className="min-h-0 flex-1" aria-hidden />}
           {items.length > n && (
             <Button
               variant="outline"

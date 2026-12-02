@@ -164,10 +164,15 @@ function markdownComponents(
     // right edge: a line that runs on shows that it does.
     pre: ({ node, ...props }) => {
       const block = (
-        <div className={cn('bg-muted my-3 rounded-md border', s.pre)}>
+        <div
+          className={cn(
+            'bg-muted my-3 max-w-full min-w-0 rounded-md border',
+            s.pre,
+          )}
+        >
           <pre
             className={cn(
-              'overflow-x-auto mask-r-from-[calc(100%-1.5rem)] p-3 [&_code]:bg-transparent [&_code]:p-0 [&_code]:text-[1em] [&_code]:text-inherit',
+              'max-w-full overflow-x-auto mask-r-from-[calc(100%-1.5rem)] p-3 [&_code]:bg-transparent [&_code]:p-0 [&_code]:text-[1em] [&_code]:text-inherit',
               s.prePad,
             )}
             {...props}

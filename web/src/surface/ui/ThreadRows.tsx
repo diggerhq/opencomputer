@@ -198,7 +198,7 @@ export function ThreadRow({
               key={o.label}
               size="xs"
               variant={o.primary ? 'default' : 'outline'}
-              className="h-auto min-h-6 max-w-full py-0.5 text-left whitespace-normal"
+              className="h-auto min-h-6 max-w-full py-0.5 text-left whitespace-normal max-[700px]:min-h-11"
               {...own(() => surface.answer(t.id, ask!.id, o.answer))}
             >
               {o.label}

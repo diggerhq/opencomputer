@@ -98,8 +98,7 @@ function Shell({
     const phone = window.matchMedia('(max-width: 700px)').matches
     if (!phoneSeen.current) {
       phoneSeen.current = true
-      if ((loc.thread || loc.track) && !listHidden && phone)
-        surface.toggleList()
+      if (!listHidden && phone) surface.toggleList()
       return
     }
     if (lastWhere.current === where) return
@@ -135,7 +134,7 @@ function Shell({
         variant="ghost"
         size="icon-sm"
         className={cn(
-          'text-muted-foreground',
+          'text-muted-foreground max-[700px]:hidden',
           listHidden && 'fixed top-2.5 left-2 z-10',
         )}
         aria-label={listHidden ? 'Show list' : 'Hide list'}
@@ -149,7 +148,7 @@ function Shell({
   return (
     <TooltipProvider delayDuration={500}>
       <div
-        className="surface bg-background text-foreground fixed inset-0 overflow-hidden text-sm antialiased"
+        className="surface bg-background text-foreground fixed inset-0 h-dvh overflow-x-hidden overflow-y-hidden text-sm antialiased"
         data-platform={surface.host.platform}
         data-list={listHidden ? 'hidden' : 'shown'}
         ref={root}
@@ -181,12 +180,19 @@ function Shell({
               <Button
                 variant="ghost"
                 className={cn(
-                  'text-muted-foreground hover:bg-row-hover mx-2 mb-1 justify-start gap-2 px-2 font-normal',
+                  'text-muted-foreground hover:bg-row-hover mx-2 mb-0.5 min-h-11 justify-start gap-2 px-2 font-normal',
                   mode === 'new' && 'bg-row-selected text-strong',
                 )}
                 onClick={() => surface.openStart()}
               >
                 {I.compose}New<Kbd className="ml-auto">N</Kbd>
+              </Button>
+              <Button
+                variant="ghost"
+                className="text-muted-foreground hover:bg-row-hover mx-2 mb-1 min-h-11 justify-start gap-2 px-2 font-normal"
+                onClick={() => surface.startTrack()}
+              >
+                {I.track}Start a track
               </Button>
               {ready ? <List /> : <div className="flex-1" />}
               <div className="text-muted-foreground text-meta flex items-center gap-1 border-t px-2 py-2">

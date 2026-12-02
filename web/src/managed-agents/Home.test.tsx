@@ -25,6 +25,7 @@ function renderProjects(
   projects: unknown[],
   archived: unknown[] = [],
   computerEnabled = true,
+  list = false,
 ) {
   const queryClient = new QueryClient()
   queryClient.setQueryData(['managed-projects'], projects)
@@ -34,7 +35,7 @@ function renderProjects(
     <AuthContext.Provider value={authWith(computerEnabled)}>
       <QueryClientProvider client={queryClient}>
         <MemoryRouter>
-          <ProjectsHome />
+          <ProjectsHome list={list} />
         </MemoryRouter>
       </QueryClientProvider>
     </AuthContext.Provider>,
@@ -65,17 +66,22 @@ describe('projects home onboarding', () => {
 
   it('sends New project to the same CLI onboarding route', () => {
     const now = new Date().toISOString()
-    const markup = renderProjects([
-      {
-        id: 'project_1',
-        slug: 'support',
-        name: 'Support',
-        environments: [{ name: 'development', updatedAt: now }],
-        agents: [{ id: 'agent_1', name: 'Support agent' }],
-        createdAt: now,
-        updatedAt: now,
-      },
-    ])
+    const markup = renderProjects(
+      [
+        {
+          id: 'project_1',
+          slug: 'support',
+          name: 'Support',
+          environments: [{ name: 'development', updatedAt: now }],
+          agents: [{ id: 'agent_1', name: 'Support agent' }],
+          createdAt: now,
+          updatedAt: now,
+        },
+      ],
+      [],
+      true,
+      true,
+    )
 
     expect(markup).toContain('New project')
     expect(markup).toContain('href="/new"')
@@ -84,26 +90,31 @@ describe('projects home onboarding', () => {
 
   it('offers each project its own archive control, named after the project', () => {
     const now = new Date().toISOString()
-    const markup = renderProjects([
-      {
-        id: 'project_1',
-        slug: 'support',
-        name: 'Support',
-        environments: [{ name: 'development', updatedAt: now }],
-        agents: [{ id: 'agent_1', name: 'Support agent' }],
-        createdAt: now,
-        updatedAt: now,
-      },
-      {
-        id: 'project_2',
-        slug: 'billing',
-        name: 'Billing',
-        environments: [{ name: 'development', updatedAt: now }],
-        agents: [],
-        createdAt: now,
-        updatedAt: now,
-      },
-    ])
+    const markup = renderProjects(
+      [
+        {
+          id: 'project_1',
+          slug: 'support',
+          name: 'Support',
+          environments: [{ name: 'development', updatedAt: now }],
+          agents: [{ id: 'agent_1', name: 'Support agent' }],
+          createdAt: now,
+          updatedAt: now,
+        },
+        {
+          id: 'project_2',
+          slug: 'billing',
+          name: 'Billing',
+          environments: [{ name: 'development', updatedAt: now }],
+          agents: [],
+          createdAt: now,
+          updatedAt: now,
+        },
+      ],
+      [],
+      true,
+      true,
+    )
 
     expect(markup).toContain('aria-label="Archive Support"')
     expect(markup).toContain('aria-label="Archive Billing"')
@@ -126,6 +137,8 @@ describe('projects home onboarding', () => {
           updatedAt: now,
         },
       ],
+      true,
+      true,
     )
 
     expect(markup).toContain('<details class="group space-y-3">')

@@ -6,7 +6,9 @@ import { releasePromoAfterFirstValue } from '@/lib/promo'
 import { computerQueryKey, getComputer } from '@/managed-agents/computer-api'
 import { exampleAsks } from '@/managed-agents/computer-state'
 import { trackSuggestionUsed } from '@/managed-agents/computer-analytics'
+import { Button } from '@/components/ui/button'
 import { useSurface } from '../hooks'
+import { BackToList } from './BackToList'
 import { Composer } from './Composer'
 import { SettingsPickers } from './SettingsPickers'
 
@@ -29,7 +31,10 @@ export function StartBox() {
   const repoConnected = computer.data?.github.connected === true
   const asks = exampleAsks(repoConnected)
   return (
-    <div className="bg-background animate-in fade-in-0 slide-in-from-bottom-1 absolute inset-0 z-[2] flex flex-col items-center justify-center px-10 pb-[12vh] duration-200 max-[700px]:px-4">
+    <div className="bg-background animate-in fade-in-0 slide-in-from-bottom-1 absolute inset-0 z-[2] flex flex-col items-center justify-center px-10 pb-[max(12vh,env(safe-area-inset-bottom))] duration-200 max-[700px]:px-4">
+      <div className="absolute top-2 left-2" data-phone-only="">
+        <BackToList />
+      </div>
       <h2 className="mb-4 text-xl font-semibold tracking-tight">
         What do you want done?
       </h2>
@@ -53,10 +58,18 @@ export function StartBox() {
           />
         }
       />
-      <p className="text-muted-foreground mt-4 text-sm">
+      <p className="text-muted-foreground mt-4 text-center text-sm">
         No need to say what kind of thing it is.
         {surface.host.platform === 'desktop' && ' From any other app: ⌥Space.'}
       </p>
+      <Button
+        type="button"
+        variant="ghost"
+        className="mt-2 min-h-11"
+        onClick={() => surface.startTrack()}
+      >
+        Start a track
+      </Button>
       <div className="mt-4 flex w-full max-w-150 flex-col gap-2">
         {asks.map((ask) => (
           <button
