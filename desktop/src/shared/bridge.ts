@@ -50,7 +50,7 @@ export interface OcBridge {
   send(msg: PageToMain): void
   /** Messages that arrived before the first listener are delivered to it. Returns an unsubscribe. */
   on(cb: (msg: MainToPage) => void): () => void
-  host: { platform: 'desktop'; principal: Principal | null }
+  host: { platform: 'desktop'; principal: Principal | null; hotkey: string }
 }
 
 export const IPC_TO_MAIN = 'oc:to-main'
