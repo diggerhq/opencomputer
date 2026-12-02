@@ -23,6 +23,7 @@ a placeholder page that exercises every message of the bridge.
 | `src/main/bundle.ts` | Which UI bundle to serve: built-in, or a fetched one whose signature verifies |
 | `src/placeholder/` | The stand-in page |
 | `test/fake-edge.ts` | The edge's sign-in routes, one API route and the socket, for tests |
+| `build/icon.svg`, `icon-small.svg` | The app icon's masters; `node scripts/icon.mjs` renders `icon.png`, `.icns` and `.ico`, which electron-builder picks up |
 
 ## Run
 
