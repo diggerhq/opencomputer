@@ -480,7 +480,7 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
       member: async (userId) => (await this.actors.slack().principal(userId)) !== null,
       instructs: (key, userId) => this.instructs(key, userId),
       slack: (method, body) => this.slack(method, body),
-      session: (key) => this.runnerSession(key),
+      session: (key) => this.secretSession(key),
       push: (which) => this.pushSecrets(which),
       // Lazy: `this.access` is built below.
       linkOfSlack: (slackUserId) => this.access.agents.linkOfSlack(slackUserId),
@@ -617,7 +617,7 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
       log: (sessionId) => this.actors.log(sessionId),
       live: () => this.actors.live(),
       chooseHarness: (row, harness) => this.chooseHarness(row.key, row.ownerId ?? row.ownerUserId ?? "", harness),
-      slackOfMember: (member) => linkedSlackUser(this.access, member),
+      slackOfMember: (member) => this.slackOfMember(member),
       transaction: (fn) => ctx.storage.transactionSync(fn),
     });
     // The retired Work board's stamp: its triggers moved a counter on every session and person write.
@@ -929,8 +929,9 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
    */
   async command(p: Principal, c: Parameters<ComputerRpc["command"]>[1]): Promise<{ reply: string; member?: string }> {
     this.bind(p.org);
-    // A linked person's subject is their member id: the Slack user is the one linked to it.
-    const userId = p.subject.startsWith("slack:") ? p.subject.slice(p.subject.lastIndexOf(":") + 1) : linkedSlackUser(this.access, p.subject);
+    // A linked person's subject is their member id; from Slack, the credential still names the Slack user.
+    const slackUser = (id: string) => (id.startsWith("slack:") ? id.slice(id.lastIndexOf(":") + 1) : undefined);
+    const userId = slackUser(p.credential.id) ?? slackUser(p.subject) ?? linkedSlackUser(this.access, p.subject);
     if (!userId) return { reply: "This command works from Slack." };
     const row = c.sessionId
       ? [...this.ctx.storage.sql.exec<{ key: string; channelId: string; threadTs: string; ownerId: string | null }>(
@@ -2810,6 +2811,33 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
     if (!parsed || parsed.teamId !== this.setting("slackTeamId")) return undefined;
     const row = this.session(key);
     return row?.ownerId ? { key, ownerId: row.ownerId, channelId: row.channelId, threadTs: row.threadTs } : undefined;
+  }
+
+  /**
+   * The Slack user a member is, for the owner of a Slack thread they start: model access's link, else the
+   * Slack actor's, which is the one that named them by their member id.
+   */
+  private async slackOfMember(member: string): Promise<string | undefined> {
+    const linked = linkedSlackUser(this.access, member);
+    if (linked) return linked;
+    try {
+      return await this.actors.slack().slackUserOf(member);
+    } catch (error) {
+      console.warn(JSON.stringify({ level: "warn", event: "computer.slack_of_member_failed", message: errorText(error) }));
+      return undefined;
+    }
+  }
+
+  /**
+   * A runner key's conversation for secrets: as `runnerSession`, and also a session with no Slack owner (started
+   * off Slack by a member who linked no Slack user), so its request_secret can still post the button in its thread.
+   */
+  private secretSession(key: string): { key: string; ownerId?: string; channelId: string; threadTs: string } | undefined {
+    const parsed = parseSessionKey(key);
+    if (!parsed || parsed.teamId !== this.setting("slackTeamId")) return undefined;
+    const row = this.session(key);
+    if (!row) return undefined;
+    return { key, ...(row.ownerId ? { ownerId: row.ownerId } : {}), channelId: row.channelId, threadTs: row.threadTs };
   }
 
   /**

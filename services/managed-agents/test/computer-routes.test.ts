@@ -458,7 +458,11 @@ describe("computer routes", () => {
       await instance.slackChanged(null, false);
       await instance.slackChanged(slack({ slackUser: "U0INSTALLER", member: null }), false);
       // A linked person's member id finds their Slack user the same way.
-      calls.push(["command", (await instance.command({ org: ORG, subject: member }, { name: "secret" })).reply !== "This command works from Slack."]);
+      const fromSlack = (subject: string, credential: string) => ({ org: ORG, subject, credential: { id: credential, expiresAt: null } });
+      calls.push(["command", (await instance.command(fromSlack(member, member), { name: "secret" })).reply !== "This command works from Slack."]);
+      // From Slack the credential names the Slack user, so model access need not know the link.
+      calls.push(["unlinked", (await instance.command(fromSlack("usr_01j9z8y7x6w5v4t3s2r1q0p9n9", "slack:T0REKEY:U0OTHER"), { name: "secret" })).reply !== "This command works from Slack."]);
+      calls.push(["off Slack", (await instance.command(fromSlack("usr_01j9z8y7x6w5v4t3s2r1q0p9n9", "wos:session"), { name: "secret" })).reply]);
       return calls;
     });
     expect(calls).toEqual([
@@ -466,6 +470,8 @@ describe("computer routes", () => {
       ["unrekey", "U0INSTALLER"],
       ["unrekey", "U0INSTALLER"],
       ["command", true],
+      ["unlinked", true],
+      ["off Slack", "This command works from Slack."],
     ]);
   });
 

@@ -157,6 +157,20 @@ describe("the Computer actor of tracks and threads", () => {
     expect(frames.some((frame) => frame.t === "welcome")).toBe(false);
   });
 
+  it("owns a linked member's Slack thread by the Slack user the Slack actor links them to", async () => {
+    const { stub } = await computer("tt-owner");
+    const member = "usr_01hzy3v8k2m4n6p8q0r2s4t6v8";
+    await inside(stub, (instance) => {
+      const slack = instance.actors.slack();
+      instance.actors.slack = () => ({ ...slack, slackUserOf: async (m: string) => (m === member ? "U7" : undefined) });
+    });
+    const start = slackSpec("tt-owner", SESSION(1)) as any;
+    start.session.owner = { id: member, name: "Ada", email: null };
+    await stub.start(start);
+    const owner = await inside(stub, (_i, state) => [...state.storage.sql.exec<{ owner_id: string | null }>("SELECT owner_id FROM sessions WHERE session_id = ?", SESSION(1))][0]?.owner_id);
+    expect(owner).toBe("U7");
+  });
+
   it("starts a session with nothing waiting by a start frame carrying its role", async () => {
     const { stub } = await computer("tt-start");
     const { frames } = await host("tt-start");

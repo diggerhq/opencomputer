@@ -48,6 +48,8 @@ export interface SlackRpc {
   principal(slackUser: string): Promise<Principal | null>;
   /** A Slack person's display name, or their id when Slack does not say. */
   userName(slackUser: string): Promise<string>;
+  /** The Slack user linked to member `usr_…` here, the reverse of `principal`'s link; undefined when none. */
+  slackUserOf(member: string): Promise<string | undefined>;
   /** `installer`: who installed the app and the member they are, for Computer's model access (its rekey on install and unlink). */
   forHost(): Promise<{
     people: CalvinPerson[];

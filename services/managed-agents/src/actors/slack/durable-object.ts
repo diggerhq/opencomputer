@@ -672,6 +672,11 @@ export class SlackDurableObject extends DurableObject<SlackEnv> implements Slack
     return this.threadAccess().name(slackUser);
   }
 
+  async slackUserOf(member: string): Promise<string | undefined> {
+    await this.ready();
+    return links.slackOf(this.sql, member);
+  }
+
   /** The person's principal, or null when Slack does not report them as a member of the workspace. Throws when Slack could not be asked. */
   async principal(slackUser: string): Promise<Principal | null> {
     await this.ready();
