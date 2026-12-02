@@ -32,5 +32,6 @@
     "vitest": "^3.0.0",
     "ws": "^8.18.0"
   },
-  "homepage": "https://opencomputer.dev"
+  "homepage": "https://opencomputer.dev",
+  "desktopName": "opencomputer.desktop"
 }

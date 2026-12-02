@@ -43,7 +43,10 @@ linux:
   category: Development
   # `protocols` above becomes the .desktop file's x-scheme-handler/opencomputer.
   executableName: opencomputer
+  # The window's WM_CLASS matches the .desktop entry, so docks group them.
+  syncDesktopName: true
   synopsis: Tracks and threads on OpenComputer
+  description: The OpenComputer desktop app
   maintainer: OpenComputer <mo@opencomputer.dev>
   target:
     - target: AppImage
