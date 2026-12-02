@@ -230,7 +230,7 @@ export function ManagedProjectBYOK({
             <PanelDescription className="mt-1 max-w-2xl">
               For automations. Your computer&apos;s agent is set on{' '}
               <Link
-                to="/computer"
+                to="/computer/status"
                 className="hover:text-foreground underline underline-offset-4"
               >
                 Computer

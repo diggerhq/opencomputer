@@ -1,7 +1,6 @@
 import { useQuery } from '@tanstack/react-query'
-import { Loader2 } from 'lucide-react'
-import { OrgSwitcher } from '@/components/app-shell'
 import { BillingWarningBanner, HaltModal } from '@/components/billing-surfaces'
+import { WorkSkeleton } from '@/components/work-skeleton'
 import { Button } from '@/components/ui/button'
 import { useAuth } from '@/hooks/useAuth'
 import { AccountMenu } from './AccountMenu'
@@ -50,19 +49,6 @@ async function makeHost(fake: string | null, email?: string): Promise<Host> {
   })
 }
 
-// The org the surface is in, and the dashboard's switcher where there are more.
-function Org() {
-  const { user } = useAuth()
-  const orgs = user?.orgs ?? []
-  if (orgs.length > 1) return <OrgSwitcher />
-  const active = orgs.find((o) => o.isActive) ?? orgs[0]
-  return active ? (
-    <span className="text-muted-foreground text-meta truncate">
-      {active.name}
-    </span>
-  ) : null
-}
-
 export default function WebSurface() {
   const { user } = useAuth()
   const fake = new URLSearchParams(location.search).get('fake')
@@ -87,7 +73,6 @@ export default function WebSurface() {
     return (
       <Surface
         host={host}
-        account={<Org />}
         me={<AccountMenu />}
         banner={
           <>
@@ -97,23 +82,18 @@ export default function WebSurface() {
         }
       />
     )
+  if (!isError) return <WorkSkeleton />
   return (
-    <div className="bg-background text-muted-foreground fixed inset-0 flex flex-col items-center justify-center gap-3 text-sm">
-      {isError ? (
-        <>
-          <p>Could not reach your computer.</p>
-          <Button
-            size="sm"
-            variant="outline"
-            disabled={isFetching}
-            onClick={() => void refetch()}
-          >
-            Try again
-          </Button>
-        </>
-      ) : (
-        <Loader2 className="size-5 animate-spin" aria-label="Loading" />
-      )}
+    <div className="surface bg-background text-foreground fixed inset-0 flex flex-col items-center justify-center gap-3 text-sm">
+      <p>Could not reach your computer.</p>
+      <Button
+        size="sm"
+        variant="outline"
+        disabled={isFetching}
+        onClick={() => void refetch()}
+      >
+        Try again
+      </Button>
     </div>
   )
 }

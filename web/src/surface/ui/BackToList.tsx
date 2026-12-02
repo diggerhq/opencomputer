@@ -1,11 +1,14 @@
 import { ArrowLeft } from 'lucide-react'
 import { Button } from '@/components/ui/button'
-import { useSurface } from '../hooks'
+import { useS, useSurface } from '../hooks'
 
-// On a phone the list covers the page, and the only way back was a small
-// icon. This is the way back, at a thumb-sized target.
+// On a phone, opening a thread steps the list aside. This brings it back,
+// at a thumb-sized target. Hidden while the list is already on screen, so
+// it never sits on the composer.
 export function BackToList() {
   const surface = useSurface()
+  const listHidden = useS((s) => s.listHidden)
+  if (!listHidden) return null
   return (
     <Button
       type="button"
