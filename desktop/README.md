@@ -1,6 +1,6 @@
 # OpenComputer desktop
 
-The Mac app: an Electron shell around the tracks-and-threads surface. The
+The desktop app for macOS, Windows and Linux: an Electron shell around the tracks-and-threads surface. The
 design is section 24 of the tracks-and-threads spec (in the knowledge
 repository, `product/tracks-and-threads/spec.md`); the bridge is section 42.3.
 
@@ -48,7 +48,7 @@ serves that in place of the placeholder. What the bundle can rely on:
   surface mirrors it with `location` (`/t/<thread>`, `/k/<track>`, `/new`),
   and the shell answers with an `open` message after the page's first
   `hello`: a waiting deep link or notification, or else the mirrored place.
-- The hotkey (Option-Space) and File > New Thread send `open` with
+- The hotkey (Option-Space on a Mac, Ctrl+Alt+Space elsewhere) and File > New Thread send `open` with
   `{ new: true }`.
 - Scripts and styles must be files (the content security policy allows no
   inline script, no foreign origin and no frames).
@@ -60,6 +60,24 @@ serves that in place of the placeholder. What the bundle can rely on:
 `test/e2e/surface.test.ts` runs the bundle in the shell against the SDK's fake
 server. `OC_UI=placeholder` (unpackaged only) serves the placeholder page,
 which the shell's own tests drive.
+
+## Windows and Linux
+
+`npm run dist:win` makes an NSIS installer (x64, per-user, no prompts);
+`npm run dist:linux` an AppImage and a .deb (x64). CI builds both. Building
+the Windows installer on Linux needs `wine`.
+
+- Windows builds are unsigned: SmartScreen warns on first run. To sign, set
+  `CSC_LINK` (or `WIN_CSC_LINK`) and `CSC_KEY_PASSWORD`; the Windows job in
+  the workflow has the lines commented out.
+- Deep links: the installer registers `opencomputer://`; on Linux the
+  .desktop entry carries `x-scheme-handler/opencomputer` (an AppImage gets it
+  once integrated, e.g. by AppImageLauncher).
+- On Linux without a keyring (no Secret Service, no KWallet) the app keeps no
+  credential, and asks to sign in at each launch.
+- Closing the window quits the app on Windows and Linux (there is no tray yet),
+  so notifications stop with it.
+- Updates: the NSIS install and the AppImage update themselves; a .deb does not.
 
 ## Signing and notarisation
 
