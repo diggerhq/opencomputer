@@ -158,6 +158,14 @@
       opacity: 0.3;
     }
   }
+  @keyframes oc-shimmer {
+    0% {
+      background-position: 120% 0;
+    }
+    100% {
+      background-position: -20% 0;
+    }
+  }
   /* Soft, diffuse elevation for overlays (dialogs, menus, sheets) — large
      blur + negative spread + low opacity, warm-ink tinted, so it reads as a
      gentle lift rather than a crude default drop shadow. */
@@ -512,4 +520,25 @@ html:has(.surface) * {
 }
 .oc-live-text {
   animation: oc-line-in 180ms ease-out;
+}
+
+/* A sheen on paper (#F6F4EF): the bar is a few percent of ink, and the pass
+   is only a little lighter. Reduced motion holds the bar still. */
+.oc-shimmer {
+  background-color: color-mix(in oklab, var(--foreground) 7%, transparent);
+  background-image: linear-gradient(
+    100deg,
+    transparent 0%,
+    transparent 38%,
+    color-mix(in oklab, #f6f4ef 70%, transparent) 50%,
+    transparent 62%,
+    transparent 100%
+  );
+  background-size: 220% 100%;
+  animation: oc-shimmer 1.6s ease-in-out infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .oc-shimmer {
+    animation: none;
+  }
 }
