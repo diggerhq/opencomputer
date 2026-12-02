@@ -1,9 +1,167 @@
-:root { color-scheme: light dark; }
-body { margin: 0; height: 100vh; display: grid; place-items: center; font: 15px -apple-system, system-ui, sans-serif; background: Canvas; color: CanvasText; -webkit-user-select: none; user-select: none; }
-main { text-align: center; max-width: 320px; }
-h1 { font-size: 22px; font-weight: 600; margin: 0 0 8px; }
-p { margin: 0 0 20px; opacity: 0.7; }
-button { font: inherit; padding: 8px 20px; border-radius: 8px; border: 0; background: #111; color: #fff; cursor: pointer; }
+/* The surface's tokens (web/src/index.css), restated: this page loads before
+   the surface's bundle and its fonts, so it uses the system's. */
+:root {
+  color-scheme: light dark;
+  --paper: #faf8f5;
+  --ink: #161513;
+  --card: #fcfaf6;
+  --muted: #5c564c;
+  --border: #e3ddd2;
+  --line: #efece4;
+  --live: #1264a3;
+  --pending: hsl(34 80% 31%);
+  --sans: -apple-system, system-ui, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+  --mono: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --paper: #1a1916;
+    --ink: #e7e2d6;
+    --card: hsl(40 6% 10%);
+    --muted: #b3ac9e;
+    --border: hsl(40 5% 18%);
+    --line: hsl(40 5% 14%);
+    --live: #5aa2dc;
+    --pending: hsl(36 77% 60%);
+  }
+}
+
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  min-height: 100vh;
+  display: grid;
+  place-items: center;
+  padding: 48px 40px;
+  font: 14px/1.5 var(--sans);
+  background: var(--paper);
+  color: var(--ink);
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-font-smoothing: antialiased;
+}
+main {
+  width: 100%;
+  max-width: 1040px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.05fr);
+  gap: 64px;
+  align-items: center;
+}
+
+/* The pitch */
+.mark { width: 36px; height: 36px; margin-bottom: 28px; display: block; }
+.mark rect { fill: var(--paper); stroke: var(--ink); stroke-width: 1.5; }
+.mark path { fill: none; stroke: var(--ink); stroke-width: 2.6; stroke-linecap: round; stroke-linejoin: round; }
+h1 {
+  font-size: 34px;
+  line-height: 1.15;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  margin: 0 0 16px;
+  text-wrap: balance;
+}
+.lede { color: var(--muted); font-size: 15px; margin: 0 0 28px; max-width: 30em; }
+.benefits { list-style: none; padding: 0; margin: 0 0 32px; display: grid; gap: 12px; }
+.benefits li { position: relative; padding-left: 22px; color: var(--muted); max-width: 32em; }
+.benefits li::before {
+  content: '>';
+  position: absolute;
+  left: 0;
+  font: 600 13px/1.6 var(--mono);
+  color: var(--ink);
+  opacity: 0.55;
+}
+.benefits strong { color: var(--ink); font-weight: 600; }
+.act { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; }
+button {
+  font: 500 14px var(--sans);
+  padding: 10px 18px;
+  border-radius: 7px;
+  border: 0;
+  background: var(--ink);
+  color: var(--paper);
+  cursor: pointer;
+  transition: opacity 0.15s;
+}
+button:hover:not(:disabled) { opacity: 0.88; }
+button:focus-visible { outline: 2px solid var(--live); outline-offset: 2px; }
 button:disabled { opacity: 0.5; cursor: default; }
-#error { margin-top: 16px; color: #c0392b; opacity: 1; min-height: 1.4em; }
-@media (prefers-color-scheme: dark) { button { background: #f2f2f2; color: #111; } }
+#line { margin: 0; color: var(--muted); font-size: 13px; }
+#error { margin: 16px 0 0; color: #c0392b; min-height: 1.5em; }
+@media (prefers-color-scheme: dark) { #error { color: #f0857a; } }
+
+/* The glimpse: a window of the surface */
+.window {
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  box-shadow: 0 1px 2px rgb(22 21 19 / 0.04), 0 18px 48px -18px rgb(22 21 19 / 0.22);
+  overflow: hidden;
+}
+@media (prefers-color-scheme: dark) {
+  .window { box-shadow: 0 18px 48px -18px rgb(0 0 0 / 0.6); }
+}
+.bar { display: flex; gap: 6px; padding: 11px 14px; border-bottom: 1px solid var(--line); }
+.bar i { width: 9px; height: 9px; border-radius: 50%; background: var(--border); }
+.track { padding: 18px 8px 10px; }
+.track-head { display: flex; align-items: baseline; justify-content: space-between; padding: 0 12px 12px; }
+.track-name { font-weight: 600; font-size: 15px; }
+.meta { color: var(--muted); font-size: 12px; }
+.threads { list-style: none; margin: 0; padding: 0; }
+.threads li {
+  display: grid;
+  grid-template-columns: 8px 1fr;
+  gap: 12px;
+  padding: 11px 12px;
+  border-radius: 6px;
+}
+.threads li + li { border-top: 1px solid var(--line); }
+.title { font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+code {
+  font: 11.5px var(--mono);
+  color: var(--muted);
+  background: var(--line);
+  border-radius: 4px;
+  padding: 1px 5px;
+}
+.title code { margin-left: 6px; }
+.detail, .steps { color: var(--muted); font-size: 13px; margin-top: 2px; }
+.detail.ask { color: var(--pending); }
+.steps code, .detail code { background: none; padding: 0; font-size: 12px; }
+
+/* The marks of spec section 3: breathing dot (working), dot (blocked), ring (ready). */
+.mk { width: 8px; height: 8px; border-radius: 50%; margin-top: 7px; }
+.mk.working { background: var(--live); animation: breathe 2.4s ease-in-out infinite; }
+.mk.blocked { background: var(--pending); }
+.mk.ready { box-shadow: inset 0 0 0 2px var(--muted); }
+@keyframes breathe { 0%, 100% { opacity: 1; } 50% { opacity: 0.3; } }
+
+/* A working thread's latest step, cycling through three. */
+.steps { display: grid; }
+.steps span { grid-area: 1 / 1; opacity: 0; animation: step 9s infinite; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* Negative delays: the cycle is already under way when the page opens. */
+.steps span:nth-child(2) { animation-delay: -6s; }
+.steps span:nth-child(3) { animation-delay: -3s; }
+.steps.late span { animation-delay: -7.5s; }
+.steps.late span:nth-child(2) { animation-delay: -4.5s; }
+.steps.late span:nth-child(3) { animation-delay: -1.5s; }
+@keyframes step {
+  0% { opacity: 0; transform: translateY(3px); }
+  4%, 30% { opacity: 1; transform: none; }
+  34%, 100% { opacity: 0; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mk.working { animation: none; opacity: 0.7; }
+  .steps span { animation: none; }
+  .steps span:last-child { opacity: 1; }
+  button { transition: none; }
+}
+
+/* Narrow windows: the glimpse goes under the pitch. */
+@media (max-width: 900px) {
+  body { place-items: start center; padding: 40px 32px; }
+  main { grid-template-columns: minmax(0, 1fr); gap: 40px; max-width: 560px; }
+  h1 { font-size: 28px; }
+}
