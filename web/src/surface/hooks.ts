@@ -50,6 +50,8 @@ export function useConversation(sid: string | null, trackId?: string): Conversat
   const convo = useS((s) => (sid ? s.convos[sid] : undefined))
   const session = useS((s) => (sid ? s.rows.session.get(sid) : undefined))
   const pending = useS((s) => s.pending)
+  const failures = useS((s) => s.sendFailures)
+  const dismissed = useS((s) => s.dismissedTurns)
   const attachments = useS((s) => s.attachments)
   const ops = useS((s) => s.rows.op)
   // A track's threads are drawn where they joined it.
@@ -67,8 +69,10 @@ export function useConversation(sid: string | null, trackId?: string): Conversat
     const base = buildTranscript(events, surface.me, open)
     const extra = trackId ? [...lines, ...joined(rows, ops.values(), trackId)] : lines
     const merged = extra.length ? group([...base, ...extra].sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0))) : base
-    return [...merged, ...unsent(events, pending, session?.inbox ?? NO_EVENTS, sid, attachments)]
-  }, [surface, sid, trackId, events, open, pending, attachments, session?.inbox, ops, places])
+    const refused = Object.values(failures).filter((f) => f.sessionId === sid)
+    const skip = new Set(Object.keys(dismissed))
+    return [...merged, ...unsent(events, pending, session?.inbox ?? NO_EVENTS, sid, attachments, refused, skip)]
+  }, [surface, sid, trackId, events, open, pending, failures, dismissed, attachments, session?.inbox, ops, places])
   return {
     items,
     loaded: convo?.loaded ?? false,

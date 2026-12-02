@@ -238,6 +238,30 @@ const newSession = (p: Extract<Pending, { kind: 'session' }>, me: string): [Sess
   ]
 }
 
+// A refused create leaves the queue before the feed has the row. Hold a quiet
+// copy so the thread, the message, and the notice stay on screen.
+export function holdFailures(
+  rows: Rows,
+  failures: { sessionId: string; turnId: string; text: string; at: number }[],
+  me: string,
+): Rows {
+  if (!failures.length) return rows
+  const d = new Draft(rows)
+  let changed = false
+  for (const f of failures) {
+    if (d.get('session', f.sessionId)) continue
+    const [session, place] = newSession(
+      { key: f.turnId, kind: 'session', sessionId: f.sessionId, at: f.at, body: { id: f.sessionId, input: f.text, turnId: f.turnId, role: 'start' } },
+      me,
+    )
+    session.status = 'idle'
+    d.set(session)
+    d.set(place)
+    changed = true
+  }
+  return changed ? d.done() : rows
+}
+
 export function overlay(rows: Rows, pending: Pending[], me: string): Rows {
   if (!pending.length) return rows
   const d = new Draft(rows)

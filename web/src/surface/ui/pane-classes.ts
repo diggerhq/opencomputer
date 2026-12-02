@@ -12,9 +12,6 @@ export const HD = cn(
   'flex h-12 flex-none items-center gap-2 border-b pr-2 pl-4 whitespace-nowrap select-none',
   DRAG,
 )
-// The bar at the window's left edge leaves room for the list's button while the list is hidden.
-export const LEFT = 'in-data-[list=hidden]:pl-12'
-
 // A pane's column, which keeps its width while the pane animates.
 export const IN =
   'flex h-full min-w-0 flex-col max-[700px]:max-w-full sm:min-w-[340px]'

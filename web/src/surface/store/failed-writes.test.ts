@@ -82,6 +82,18 @@ describe('a refused message', () => {
     s.close()
   })
 
+  it('keeps a refused start on its thread, in the API’s words', async () => {
+    feedRows = []
+    const { s } = await open()
+    const entry: Pending = { key: 'k2', kind: 'session', sessionId: 'cs_2', body: { id: 'cs_2', turnId: 'tn_2', input: 'build a thing' }, at: 1 }
+    fail(refused(entry, 'model_refused', 'This organization has no Claude or ChatGPT plan connected.'))
+    await settle()
+    expect(s.get().sendFailures.tn_2?.message).toBe('This organization has no Claude or ChatGPT plan connected.')
+    expect(s.get().rows.session.has('cs_2')).toBe(true)
+    expect(s.thread('cs_2')?.title).toContain('build a thing')
+    s.close()
+  })
+
   it('goes back in the start box when it started a thread', async () => {
     feedRows = []
     const { s } = await open()
@@ -102,19 +114,21 @@ describe('a refused message', () => {
 })
 
 describe('the toast of a refusal', () => {
-  it("says the server's reason when there is one", async () => {
+  it("says the server's reason on the message, not in a toast", async () => {
     const { s } = await open()
     fail(refused(turn('cs_1', 'x'), 'conflict', 'The session is busy.'))
-    expect(s.get().toasts.slice(-1)[0]?.text).toBe('Your message was not sent: The session is busy.')
+    expect(s.get().sendFailures.tn_1?.message).toBe('The session is busy.')
+    expect(s.get().toasts).toEqual([])
     s.close()
   })
 
   it('says a known code in words, not the code', async () => {
     const { s } = await open()
     fail(refused(turn('cs_1', 'x'), 'computer_unavailable'))
-    expect(s.get().toasts.slice(-1)[0]?.text).toBe('Your message was not sent: your computer is not reachable right now')
-    fail(refused(turn('cs_1', 'x'), 'session_not_found'))
-    expect(s.get().toasts.slice(-1)[0]?.text).toBe('Your message was not sent: this thread no longer exists')
+    expect(s.get().sendFailures.tn_1?.message).toBe('Your computer is not reachable right now.')
+    const other = { ...turn('cs_1', 'y'), key: 'k9', turnId: 'tn_9' }
+    fail(refused(other, 'session_not_found'))
+    expect(s.get().sendFailures.tn_9?.message).toBe('This thread no longer exists.')
     s.close()
   })
 

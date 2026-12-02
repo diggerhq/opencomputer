@@ -191,6 +191,18 @@ function write(path: string, init?: RequestInit): Promise<Response> {
   }
   // Accepted: the SDK's queue sends the next write once this one is answered.
   if (turn || interrupt) return Promise.resolve(json(200, {}))
+  // `?refuse=model_refused` answers a session create the way the API does when
+  // no Claude or ChatGPT plan is connected, so that state can be looked at.
+  if (path === '/sessions' && (init?.method ?? 'GET') === 'POST') {
+    const code = new URLSearchParams(location.search).get('refuse')
+    if (code) {
+      const message =
+        code === 'model_refused'
+          ? "This organization has no Claude or ChatGPT plan connected, and OpenComputer's models need a paid plan. Connect your Claude or ChatGPT plan, or pick a plan at https://app.opencomputer.dev/billing."
+          : 'The request was refused.'
+      return Promise.resolve(json(403, { error: { code, message, retryable: false } }))
+    }
+  }
   return new Promise<Response>(() => {})
 }
 

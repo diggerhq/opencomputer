@@ -16,10 +16,12 @@ const CODES: Record<string, string> = {
   unauthenticated: 'you are signed out',
   http_401: 'you are signed out',
   turn_in_progress: 'the agent is still working',
-  inbox_full: 'too many messages are waiting; try again when the agent catches up',
+  inbox_full:
+    'too many messages are waiting; try again when the agent catches up',
   too_large: 'it is too long',
   http_413: 'it is too long',
   rate_limited: 'too many requests; try again in a moment',
+  model_refused: 'this organization has no Claude or ChatGPT plan connected',
   model_unavailable: 'that model is not available',
   unsupported_model: 'that model is not available',
   unsupported_effort: 'that effort is not available for this model',
@@ -38,8 +40,23 @@ const CODES: Record<string, string> = {
 }
 
 export const OUT_OF_CREDITS = new Set(['insufficient_credits', 'http_402'])
+export const PLAN_REFUSAL = 'model_refused'
+
 export function sayFailure(f: Pick<Failure, 'code' | 'reason'>): string {
   return f.reason || CODES[f.code] || f.code
+}
+
+// The sentence under a message that did not send. The API's own message wins
+// when it has one; a known code is said in words; a bare code is not shown.
+export function noticeText(code: string, apiMessage?: string): string {
+  const api = apiMessage?.trim() ?? ''
+  if (api && api !== code) return api
+  if (code === PLAN_REFUSAL)
+    return 'This organization has no Claude or ChatGPT plan connected.'
+  const mapped = CODES[code]
+  if (!mapped) return 'Your message was not sent.'
+  const sentence = mapped.charAt(0).toUpperCase() + mapped.slice(1)
+  return /[.!?]$/.test(sentence) ? sentence : `${sentence}.`
 }
 
 // Why a pull request was not merged, or its merge not reverted (work 118).
@@ -56,14 +73,22 @@ const MERGE: Record<string, string> = {
   writers_only: 'only people who can write to this thread can merge it',
   github_not_connected: 'GitHub is not connected',
 }
-export function sayMergeFailure(f: Pick<Failure, 'code' | 'reason' | 'detail'>): string {
-  const { message, check } = (f.detail ?? {}) as { message?: unknown; check?: unknown }
-  if (f.reason === 'checks_failing' && typeof check === 'string') return `its check “${check}” did not pass`
-  if (f.reason === 'checks_running' && typeof check === 'string') return `its check “${check}” is still running`
+export function sayMergeFailure(
+  f: Pick<Failure, 'code' | 'reason' | 'detail'>,
+): string {
+  const { message, check } = (f.detail ?? {}) as {
+    message?: unknown
+    check?: unknown
+  }
+  if (f.reason === 'checks_failing' && typeof check === 'string')
+    return `its check “${check}” did not pass`
+  if (f.reason === 'checks_running' && typeof check === 'string')
+    return `its check “${check}” is still running`
   const said = MERGE[f.reason] ?? MERGE[f.code]
   if (said) return said
   // GitHub's own words: a rule of the repository, a failing required check.
-  if (f.reason === 'blocked' && typeof message === 'string') return `GitHub said “${message.replace(/\.$/, '')}”`
+  if (f.reason === 'blocked' && typeof message === 'string')
+    return `GitHub said “${message.replace(/\.$/, '')}”`
   return sayFailure(f)
 }
 

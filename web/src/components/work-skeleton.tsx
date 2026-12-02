@@ -26,7 +26,7 @@ export function WorkSkeleton() {
         <Circle />
       </div>
       <div className="flex min-h-0 flex-1 max-[700px]:flex-col">
-        <aside className="bg-sidebar flex w-68 flex-none flex-col border-r max-[700px]:w-full max-[700px]:shrink-0 max-[700px]:border-r-0 max-[700px]:border-b">
+        <aside className="bg-sidebar flex w-68 flex-none flex-col border-r max-[700px]:w-full max-[700px]:flex-1 max-[700px]:border-r-0">
           <div className="h-12 shrink-0" />
           <Action label="New" hint="N" />
           <Action label="Start a track" />
@@ -52,7 +52,7 @@ export function WorkSkeleton() {
             <Circle />
           </div>
         </aside>
-        <main className="flex min-h-0 min-w-0 flex-1 flex-col">
+        <main className="flex min-h-0 min-w-0 flex-1 flex-col max-[700px]:hidden">
           <div className="flex h-12 shrink-0 items-center gap-3 border-b px-4">
             <Bar className="h-3.5 w-[38%]" />
             <span className="flex-1" />
