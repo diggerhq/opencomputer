@@ -80,6 +80,13 @@ export const computerAgentSchema = z.object({
   harnesses: z.array(z.string()).optional(),
 })
 
+/** The organization's own model API keys: which are set, by their last four characters. */
+export const computerModelKeysSchema = z.object({
+  anthropic: z
+    .object({ last4: z.string(), setAt: z.string().optional() })
+    .nullable(),
+})
+
 export const computerStatusSchema = z.object({
   computer: computerSchema.nullable(),
   slack: z.object({
@@ -99,6 +106,14 @@ export const computerStatusSchema = z.object({
   // Optional: an edge or backend without work 081 sends none, and setup then
   // starts at Slack as before.
   agent: computerAgentSchema.optional(),
+  // Optional: an edge or backend without organization keys sends none.
+  modelKeys: computerModelKeysSchema.optional(),
+  canManageModelKeys: z.boolean().optional(),
+})
+
+export const computerModelKeysResultSchema = z.object({
+  modelKeys: computerModelKeysSchema,
+  verified: z.boolean().optional(),
 })
 
 export const computerSessionStatusSchema = z.enum([
@@ -150,6 +165,7 @@ export type ComputerState = z.infer<typeof computerStateSchema>
 export type Computer = z.infer<typeof computerSchema>
 export type ComputerStatus = z.infer<typeof computerStatusSchema>
 export type ComputerAgent = z.infer<typeof computerAgentSchema>
+export type ComputerModelKeys = z.infer<typeof computerModelKeysSchema>
 export type AgentSubscription = z.infer<typeof agentSubscriptionSchema>
 export type AgentChoice = z.infer<typeof agentChoiceSchema>
 export type SubscriptionProvider = z.infer<typeof subscriptionProviderSchema>
@@ -328,4 +344,25 @@ export function connectCommand(provider: SubscriptionProvider, code: string) {
 
 export async function disconnectCodexSubscription() {
   await apiFetch('/managed-agents/computer/agent/codex', { method: 'DELETE' })
+}
+
+/**
+ * Sets the organization's Anthropic API key (admins). Every thread that
+ * would run on OpenComputer's models runs on it instead; a member's own
+ * subscription still comes first. The server checks it with Anthropic.
+ */
+export function setOrganizationAnthropicKey(key: string) {
+  return apiFetch(
+    '/managed-agents/computer/model-keys/anthropic',
+    { method: 'PUT', body: JSON.stringify({ key }) },
+    computerModelKeysResultSchema,
+  )
+}
+
+export function removeOrganizationAnthropicKey() {
+  return apiFetch(
+    '/managed-agents/computer/model-keys/anthropic',
+    { method: 'DELETE' },
+    computerModelKeysResultSchema,
+  )
 }

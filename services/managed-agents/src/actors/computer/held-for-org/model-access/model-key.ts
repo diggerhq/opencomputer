@@ -79,7 +79,7 @@ export const NO_MODEL_CREDENTIAL = "No model credential is configured for this c
  * affected; this is only the managed route.
  */
 export function freePlanRefusal(origin: string): string {
-  return `This organization has no Claude or ChatGPT plan connected, and OpenComputer's models need a paid plan. Connect your Claude or ChatGPT plan, or pick a plan at ${origin}/billing.`;
+  return `This organization has no Claude or ChatGPT plan connected, and OpenComputer's models need a paid plan. Connect your Claude or ChatGPT plan, add your organization's Anthropic API key in the computer's settings, or pick a plan at ${origin}/billing.`;
 }
 
 /**

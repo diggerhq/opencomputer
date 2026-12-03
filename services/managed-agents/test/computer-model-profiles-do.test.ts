@@ -43,15 +43,15 @@ function nextMessage(socket: WebSocket, type: string): Promise<any> {
   });
 }
 
-/** A linked organization whose billing gate admits it. */
-async function organization(org: string, team: string): Promise<Stub> {
+/** A linked organization whose billing gate admits it; `paid: false` for one on the free plan. */
+async function organization(org: string, team: string, paid = true): Promise<Stub> {
   const stub = computers().getByName(org);
   await linkSlack(stub, org, { teamId: team, teamName: "Profiles", botUserId: "UBOTPROF", botToken: "xoxb-profiles-token", installerUserId: "U0OWNER" });
   await inside(stub, (instance) => {
     instance.env = {
       ...instance.env,
       // An earlier test may leave a halted billing gate on the shared env.
-      OPENCOMPUTER_BILLING: { checkAdmission: async () => ({ allowed: true, isHalted: false, haltedAt: null, reason: null, paid: true, modelAccess: null }) },
+      OPENCOMPUTER_BILLING: { checkAdmission: async () => ({ allowed: true, isHalted: false, haltedAt: null, reason: null, paid, modelAccess: null }) },
     };
   });
   return stub;
@@ -136,5 +136,45 @@ describe("a host and its model profiles", () => {
     await again;
     expect(await harnesses()).toEqual(["claude", "codex"]);
     first.socket.close();
+  });
+});
+
+describe("the organization's own Anthropic API key", () => {
+  const OWN_KEY = `sk-ant-api03-${"k".repeat(40)}WXYZ`;
+  const anthropic = (status: number) => async () => new Response("{}", { status });
+
+  it("replaces the managed route, and the free plan's refusal, until it is deleted", async () => {
+    const ORG = "org_byok";
+    await account(ORG).bindManagedModelCredential({ provider: "openrouter", key: "sk-or-byok", orKeyHash: "or-hash-b1", operationId: "op-b1" });
+    const stub = await organization(ORG, "T0BYOK", false);
+
+    const { socket, welcome } = await connect(ORG, { protocol: CALVIN_PROTOCOL_VERSION, profiles: PROFILES });
+    expect(welcome.models.claude.mode).toBe("refuse");
+    expect(welcome.models.claude.reason).toContain("Anthropic API key");
+
+    const pushed = nextMessage(socket, "credentials");
+    const set = await inside(stub, (instance) => instance.modelKeySet(ORG, "anthropic", ` ${OWN_KEY}\n`, anthropic(200)));
+    expect(set).toEqual({ ok: true, verified: true, modelKeys: { anthropic: { last4: "WXYZ", setAt: expect.any(String) } } });
+    const credentials = await pushed;
+    expect(credentials.models).toEqual({ claude: await route("anthropic-key", OWN_KEY) });
+    expect(JSON.stringify(credentials.credentials)).not.toContain(OWN_KEY);
+    expect((await stub.overview(ORG)).modelKeys.anthropic?.last4).toBe("WXYZ");
+    expect(await inside(stub, (instance) => instance.needsSubscription() as Promise<boolean>)).toBe(false);
+
+    const back = nextMessage(socket, "credentials");
+    expect(await stub.modelKeyDelete(ORG, "anthropic")).toEqual({ anthropic: null });
+    expect((await back).models.claude.mode).toBe("refuse");
+    socket.close();
+  }, 20_000);
+
+  it("is not saved when it is not an API key or Anthropic refuses it, and is when Anthropic cannot answer", async () => {
+    const ORG = "org_byok_checks";
+    const stub = await organization(ORG, "T0BYOKCHK");
+    const set = (key: string, status: number) => inside(stub, (instance) => instance.modelKeySet(ORG, "anthropic", key, anthropic(status)));
+
+    expect(await set(`sk-ant-oat01-${"t".repeat(40)}`, 200)).toMatchObject({ ok: false, code: "computer_model_key_format" });
+    expect(await set(OWN_KEY, 401)).toMatchObject({ ok: false, code: "computer_model_key_rejected" });
+    expect((await stub.overview(ORG)).modelKeys).toEqual({ anthropic: null });
+    expect(await set(OWN_KEY, 529)).toMatchObject({ ok: true, verified: false });
   });
 });

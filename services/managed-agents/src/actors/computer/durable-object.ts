@@ -102,6 +102,17 @@ import { type ComputerInstallation, type ComputerRepository, selectTokenTarget, 
 import { hostToken } from "./host-link/host-token.js";
 import { type AdoptedComputer, ComputerLifecycle, type ComputerState, type LifecycleReply } from "./machine/lifecycle.js";
 import { MANAGED_MODEL_PROVIDER, type ModelCredentials, freePlanRefusal, managedModelRoute, requestManagedModelKey } from "./held-for-org/model-access/model-key.js";
+import {
+  ORG_MODEL_KEY_ERRORS,
+  ORG_MODEL_KEY_PROVIDERS,
+  type OrgModelKeyProvider,
+  type OrgModelKeyResult,
+  type OrgModelKeysView,
+  checkAnthropicKey,
+  cleanKey,
+  isAnthropicApiKey,
+  orgModelKeyContext,
+} from "./held-for-org/model-access/org-model-keys.js";
 import { apiSubscriptionOwner, linkedSlackUser, routeApiSession } from "./held-for-org/model-access/api-session-route.js";
 import { mintOpenComputerKey } from "./held-for-org/keys/opencomputer-key.js";
 import { type AutomationRepositoryEnv, automationRepositoryCredential } from "../../edge/automation-repository.js";
@@ -199,6 +210,8 @@ export interface ComputerOverview {
   plan: ComputerPlan;
   /** The asking dashboard user's agent (work 081); only when the caller named one. */
   agent?: AgentView;
+  /** The organization's own model API keys (org-model-keys.ts), by their last four characters. */
+  modelKeys: OrgModelKeysView;
 }
 
 export interface SlackLink {
@@ -1237,6 +1250,7 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
    */
   private async needsSubscription(fresh = false): Promise<boolean> {
     if (isPoolId(this.setting("accountId") ?? "")) return false;
+    if (this.setting("byok.anthropic.sealed")) return false;
     const { plan, known } = await this.knownPlan(fresh);
     if (!known || plan !== "free") return false;
     const sql = this.ctx.storage.sql;
@@ -1383,7 +1397,69 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
           : { installed: false },
       plan: await this.plan(),
       ...(userId ? { agent: this.access.agents.view(userId) } : {}),
+      modelKeys: this.modelKeysView(),
     };
+  }
+
+  // ------------------------------------------------------------------ the organization's own model keys (org-model-keys.ts)
+
+  /**
+   * PUT /v1/computer/model-keys/:provider: an admin sets the organization's
+   * key. Checked with Anthropic first (a rejected key is not saved; one
+   * Anthropic cannot answer for is), then sealed, and the host is told its
+   * managed route changed.
+   */
+  async modelKeySet(accountId: string, provider: OrgModelKeyProvider, raw: unknown, fetcher: typeof fetch = fetch): Promise<OrgModelKeyResult> {
+    this.bind(accountId);
+    const key = cleanKey(raw);
+    if (!isAnthropicApiKey(key)) return { ok: false, ...ORG_MODEL_KEY_ERRORS.format };
+    const checked = await checkAnthropicKey(key, fetcher);
+    if (checked === "rejected") return { ok: false, ...ORG_MODEL_KEY_ERRORS.rejected };
+    this.put(`byok.${provider}.sealed`, await seal(key, this.env.BLUE_CHANNEL_ENCRYPTION_KEY, "org-model-key", orgModelKeyContext(accountId, provider)));
+    this.put(`byok.${provider}.last4`, key.slice(-4));
+    this.put(`byok.${provider}.setAt`, new Date().toISOString());
+    console.log(JSON.stringify({ level: "info", event: "computer.org_model_key_set", accountId, provider, verified: checked === "ok" }));
+    await this.modelRouteChanged();
+    return { ok: true, modelKeys: this.modelKeysView(), verified: checked === "ok" };
+  }
+
+  /** DELETE /v1/computer/model-keys/:provider: the organization's sessions go back to the managed models. */
+  async modelKeyDelete(accountId: string, provider: OrgModelKeyProvider): Promise<OrgModelKeysView> {
+    this.bind(accountId);
+    if (this.setting(`byok.${provider}.sealed`)) {
+      this.remove(`byok.${provider}.sealed`, `byok.${provider}.last4`, `byok.${provider}.setAt`);
+      console.log(JSON.stringify({ level: "info", event: "computer.org_model_key_deleted", accountId, provider }));
+      await this.modelRouteChanged();
+    }
+    return this.modelKeysView();
+  }
+
+  private modelKeysView(): OrgModelKeysView {
+    const view = {} as OrgModelKeysView;
+    for (const provider of ORG_MODEL_KEY_PROVIDERS) {
+      const last4 = this.setting(`byok.${provider}.sealed`) ? this.setting(`byok.${provider}.last4`) : undefined;
+      view[provider] = last4 ? { last4, setAt: this.setting(`byok.${provider}.setAt`) ?? "" } : null;
+    }
+    return view;
+  }
+
+  /** The organization's own key for `provider`, or null (none set, or one that no longer opens, which is logged). */
+  private async orgModelKey(provider: OrgModelKeyProvider): Promise<string | null> {
+    const sealed = this.setting(`byok.${provider}.sealed`);
+    const accountId = this.setting("accountId");
+    if (!sealed || !accountId) return null;
+    try {
+      return await this.unsealCached(sealed, "org-model-key", orgModelKeyContext(accountId, provider));
+    } catch {
+      console.error(JSON.stringify({ level: "error", event: "computer.org_model_key_undecryptable", accountId, provider }));
+      return null;
+    }
+  }
+
+  /** The managed route changed: a connected host gets its credentials (and with them the default route) again. */
+  private async modelRouteChanged(): Promise<void> {
+    if (!this.socket()) return;
+    this.send({ t: "credentials", ...(await this.hostCredentials()) });
   }
 
   // ------------------------------------------------------------------ the person's agent (routes.ts, work 081)
@@ -2619,6 +2695,9 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
 
   /** The organization's managed models: no key in the host's credentials; the profile route that carries it, or a refusal. */
   private async managedModel(key: string | null): Promise<{ credentials: ModelCredentials; route: ModelRoute; fallback: boolean }> {
+    // The organization's own key (org-model-keys.ts) replaces the managed models, whatever its plan: it pays Anthropic itself.
+    const own = await this.orgModelKey("anthropic");
+    if (own) return { credentials: {}, ...(await managedModelRoute(own, this.env, this.liveHost()?.profiles)) };
     // A free organization (trial, or no plan) never runs on the managed models, whatever its key (2026-12-01):
     // the route is a refusal that says to connect a plan. Billing that cannot answer counts as paid (plan.ts).
     const { plan, known } = isPoolId(this.setting("accountId") ?? "") ? { plan: "paid", known: false } : await this.knownPlan();
