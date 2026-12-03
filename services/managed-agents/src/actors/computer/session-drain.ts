@@ -145,8 +145,8 @@ export interface SessionsApiDeps {
   /** The connected host, once welcomed; undefined when none is. */
   host: () => object | undefined;
   send: (frame: CalvinGatewayToHost) => boolean;
-  /** Resolves the owner's subscription and runner before starting or delivering a turn. */
-  routeSession?: (session: CalvinSessionSpec, member?: string) => Promise<RoutedApiSession>;
+  /** Resolves the owner's subscription and runner before starting or delivering a turn; `slackUser`: who posted it, for a Slack turn. */
+  routeSession?: (session: CalvinSessionSpec, member?: string, slackUser?: string) => Promise<RoutedApiSession>;
   closeHost: (code: number, reason: string) => void;
   /** Starts or wakes the computer (no Slack notice). */
   wake: () => Promise<void>;
@@ -535,7 +535,7 @@ export class ComputerSessionsApi {
     let model: RoutedApiSession["model"];
     if (SPENDS.has(entry.kind)) {
       if (this.deps.routeSession) {
-        const routed = await this.deps.routeSession(session, entry.actor.subject);
+        const routed = await this.deps.routeSession(session, entry.actor.subject, slackPoster(entry));
         if (routed.refused) return { ok: false, code: "model_refused", message: routed.error?.message ?? "The model is not available." };
         if (routed.error?.code === "computer_unavailable") return "lost";
         if (routed.error) {
@@ -1075,6 +1075,13 @@ function parseMetadata(raw: string | null): Record<string, string> {
 }
 
 /** An inbox entry as a dispatch's dimensions (the dispatch alerts): its id, and its trace when it has one. */
+/** The Slack user who posted a turn the Slack actor accepted; never read from a body any other caller wrote. */
+function slackPoster(entry: InboxEntry): string | undefined {
+  if (entry.actor.via !== "slack" || !entry.body || typeof entry.body !== "object") return undefined;
+  const slack = (entry.body as { slack?: { userId?: unknown } }).slack;
+  return typeof slack?.userId === "string" && slack.userId ? slack.userId : undefined;
+}
+
 function dispatchOf(entry: InboxEntry): { dispatch_id: string; trace_id?: string } {
   return { dispatch_id: entry.id, ...(entry.trace ? { trace_id: entry.trace } : {}) };
 }
