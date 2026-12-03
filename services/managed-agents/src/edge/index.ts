@@ -4487,12 +4487,6 @@ async function gitHubAuthorizationCallback(
       400,
     );
   }
-  if (!/^[A-Za-z0-9_-]{1,512}$/.test(code)) {
-    return html(
-      renderConnectionCallback({ provider: "GitHub", status: "error" }),
-      400,
-    );
-  }
   const state = await account.consumeGitHubConnectState(
     await sha256(decoded.nonce),
   );
@@ -4502,6 +4496,26 @@ async function gitHubAuthorizationCallback(
         provider: "GitHub",
         status: "error",
       }),
+      400,
+    );
+  }
+  const appUrl = env.OPENCOMPUTER_APP_URL?.trim();
+  // A member who cannot install the app on an org only files a request for
+  // an org owner to approve; there is no installation to bind until then.
+  if (url.searchParams.get("setup_action") === "request") {
+    return html(
+      renderConnectionCallback({
+        provider: "GitHub",
+        status: "pending",
+        message:
+          "GitHub sent your request to install OpenComputer to the organization's owners. Once one of them approves it, connect GitHub again from where you started.",
+        ...(appUrl ? { dashboardUrl: new URL("/", appUrl).toString() } : {}),
+      }),
+    );
+  }
+  if (!/^[A-Za-z0-9_-]{1,512}$/.test(code)) {
+    return html(
+      renderConnectionCallback({ provider: "GitHub", status: "error" }),
       400,
     );
   }
@@ -4536,7 +4550,6 @@ async function gitHubAuthorizationCallback(
       );
       return null;
     });
-  const appUrl = env.OPENCOMPUTER_APP_URL?.trim();
   return installation
     ? html(
         renderConnectionCallback({

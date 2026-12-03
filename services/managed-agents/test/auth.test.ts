@@ -207,6 +207,18 @@ describe("connection callback", () => {
     expect(failure).not.toContain("<Provider>");
   });
 
+  it("renders a pending approval state", () => {
+    const pending = renderConnectionCallback({
+      provider: "GitHub",
+      status: "pending",
+      dashboardUrl: "https://app.example/",
+    });
+    expect(pending).toContain("GitHub approval requested");
+    expect(pending).toContain("Approval pending");
+    expect(pending).toContain("Open dashboard");
+    expect(pending).not.toContain("connection failed");
+  });
+
   it("offers one call to action and drops unsafe links", () => {
     const nextStep = {
       title: "Hand it your first task",
