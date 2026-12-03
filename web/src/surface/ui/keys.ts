@@ -68,6 +68,7 @@ export function bindKeys(root: HTMLElement, surface: Surface): () => void {
       j: plain(() => move(1)),
       k: plain(() => move(-1)),
       n: plain(() => surface.openStart()),
+      'Shift+N': plain(() => surface.startTrack()),
       '$mod+k': (e) => {
         e.preventDefault()
         surface.setPalette(!surface.get().palette)
