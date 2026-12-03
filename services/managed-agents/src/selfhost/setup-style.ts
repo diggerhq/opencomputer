@@ -1,17 +1,17 @@
 // The look of /setup (setup.ts): the dashboard's design tokens, inlined. Values are taken from
 // web/src/index.css (paper/ink palette, the warm dark theme, status colors, radius, shadows, the
 // Geist stacks), the button and input from web/src/components/ui/button.tsx and input.tsx, the mark
-// from web/public/favicon.svg and the wordmark from web/src/components/app-shell.tsx (Brand).
+// from web/src/components/rail-layout.tsx (OpenComputerMark) and the wordmark from
+// web/src/components/app-shell.tsx (Brand).
 //
 // Self-contained under /setup's CSP (style-src 'unsafe-inline', nothing else): no @font-face or
 // url(), so Geist is used only where it is installed and the system stack covers the rest. Dark
 // follows prefers-color-scheme, since /setup has no theme toggle.
 
-/** The `>_` mark (favicon.svg), drawn in currentColor on the page's own surface. */
+/** The O mark (OpenComputerMark, favicon.svg), drawn in currentColor on the page's own surface. */
 export const LOGO_SVG = `<svg class="mark" viewBox="0 0 32 32" width="24" height="24" aria-hidden="true" focusable="false">
-<rect x="1" y="1" width="30" height="30" rx="6.5" fill="var(--card)" stroke="currentColor" stroke-width="1.5"/>
-<path d="M10 11l5 5-5 5" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
-<path d="M17.5 21.2h5.5" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"/></svg>`;
+<rect x="0.75" y="0.75" width="30.5" height="30.5" rx="7" fill="var(--card)" stroke="currentColor" stroke-opacity="0.3" stroke-width="1.5"/>
+<path fill="currentColor" fill-rule="evenodd" d="M16 5.7c-5.3 0-9.4 4.6-9.4 10.3S10.7 26.3 16 26.3s9.4-4.6 9.4-10.3S21.3 5.7 16 5.7Zm0 1c-2.6 0-4.2 4.1-4.2 9.3s1.6 9.3 4.2 9.3 4.2-4.1 4.2-9.3S18.6 6.7 16 6.7Z"/></svg>`;
 
 export const STYLE = `:root{color-scheme:light;
 --bg:hsl(40 33% 97%);--fg:hsl(45 8% 8%);--strong:hsl(45 10% 6%);--card:hsl(40 40% 99%);--inset:hsl(40 22% 94%);
