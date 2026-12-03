@@ -261,11 +261,25 @@ describe("the Slack actor: the working status", () => {
     await slackOf(org).accept(message({ text: "hi", ts: "1130.1", user: "UGUEST9" }));
     await settled(org);
     await until(async () => (seen.push(...(await calls())), seen.filter(([m]) => m === "reactions.remove").length === 2));
-    for (const ts of ["1120.1", "1130.1"]) {
+    // Slack takes no empty status: a thread with a session goes back to `active`, one without is `closed`.
+    for (const [ts, off] of [["1120.1", "active"], ["1130.1", "closed"]] as const) {
       const status = seen.filter(([m, b]) => m === "agents.sessions.setStatus" && b.thread_ts === ts).map(([, b]) => b.status);
-      expect(status).toEqual(["processing", ""]);
+      expect(status).toEqual(["processing", off]);
       expect(seen.filter(([m, b]) => m === "reactions.remove" && b.timestamp === ts).map(([, b]) => b.name)).toEqual(["eyes"]);
     }
+    expect(await inSlack(org, (exec) => exec("SELECT * FROM acks"))).toEqual([]);
+  });
+
+  it("is not started in a thread nobody addressed, even while an earlier message there is still queued", async () => {
+    const org = "org_ack_unaddressed";
+    await linked(org);
+    const calls = await recordSlack(org, people);
+    // An earlier reply in this people-only thread, its `process` still owed (held an hour off).
+    const earlier = { eventId: "Ev1150.2", teamId: "T1", channelId: "C1", threadTs: "1150.1", messageTs: "1150.2", userId: "U1", text: "chat", mentioned: false, channelType: "channel", receivedAt: Date.now() };
+    await inSlack(org, (exec) => exec("INSERT INTO _owed (grp, key, call, body, at, schedule) VALUES ('thread:C1:1150.1', NULL, 'process', ?, ?, NULL)", JSON.stringify(earlier), Date.now() + 3_600_000));
+    await slackOf(org).accept(message({ text: "more chat", ts: "1150.3", thread: "1150.1", mention: false }));
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect(statuses(await calls())).toEqual([]);
     expect(await inSlack(org, (exec) => exec("SELECT * FROM acks"))).toEqual([]);
   });
 
