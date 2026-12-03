@@ -274,7 +274,7 @@ export class SlackDurableObject extends DurableObject<SlackEnv> implements Slack
     const key = sessionKey(job.teamId, job.channelId, job.threadTs);
     const turn =
       !slackCommand(commandWord(commandText(job.text))) &&
-      (job.mentioned || job.channelType === "im" || threads.sessionOf(this.sql, key) !== undefined || owed.pending(this.sql, processGroup(threadKey)));
+      (job.mentioned || job.channelType === "im" || threads.sessionOf(this.sql, key) !== undefined || this.turnOwed(threadKey));
     if (!turn) {
       oweProcess(this.sql, threadKey, plain);
       return null;
@@ -283,6 +283,12 @@ export class SlackDurableObject extends DurableObject<SlackEnv> implements Slack
     this.sql.exec("INSERT INTO acks (thread_key, user_id, ts) VALUES (?, ?, ?) ON CONFLICT(thread_key) DO UPDATE SET user_id = excluded.user_id, ts = excluded.ts", key, job.userId, job.messageTs);
     oweProcess(this.sql, threadKey, marked);
     return marked;
+  }
+
+  /** A message owed in this thread that will run as a turn (about to start its session); an unaddressed one queued before it is not. */
+  private turnOwed(threadKey: string): boolean {
+    const rows = this.sql.exec<{ body: string | null }>("SELECT body FROM _owed WHERE grp = ? AND call = 'process'", processGroup(threadKey));
+    return rows.some((r) => r.body !== null && (JSON.parse(r.body) as { acked?: boolean }).acked === true);
   }
 
 
@@ -835,7 +841,8 @@ export class SlackDurableObject extends DurableObject<SlackEnv> implements Slack
   private oweAckOff(key: string, ts: string | undefined): void {
     const where = parseSessionKey(key);
     if (!where) return;
-    owePost(this.sql, key, "agents.sessions.setStatus", { channel_id: where.channelId, thread_ts: where.threadTs, status: "" });
+    // Slack takes no empty status (`invalid_status`): a thread with a session goes back to idle, one without is closed.
+    owePost(this.sql, key, "agents.sessions.setStatus", { channel_id: where.channelId, thread_ts: where.threadTs, status: threads.sessionOf(this.sql, key) ? "active" : "closed" });
     if (!ts) return;
     owePost(this.sql, key, "reactions.remove", { channel: where.channelId, timestamp: ts, name: "eyes" });
     this.sql.exec("DELETE FROM acks WHERE thread_key = ? AND ts = ?", key, ts);
