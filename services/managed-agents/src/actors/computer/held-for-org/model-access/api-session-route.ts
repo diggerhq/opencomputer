@@ -37,6 +37,7 @@ export async function routeApiSession(
   },
   session: CalvinSessionSpec,
   member?: string,
+  slackUser?: string,
 ): Promise<RoutedApiSession> {
   const ownerOf = (id: string | undefined) => apiSubscriptionOwner(deps.access, id);
   const owner = session.owner.slackUserId || ownerOf(session.owner.userId);
@@ -50,7 +51,8 @@ export async function routeApiSession(
     ? { session, error: { code: "model_unavailable", status: 403, message: "This model requires a linked Codex connection." } }
     : { session };
   deps.access.models.setHarness(session.key, wanted);
-  const poster = !member || member === session.owner.userId ? owner : slackUserOf(member) ?? ownerOf(member) ?? webOwner(member);
+  // A Slack turn names its poster outright: a linked person's member id need not map back through people_links.
+  const poster = slackUser ?? (!member || member === session.owner.userId ? owner : slackUserOf(member) ?? ownerOf(member) ?? webOwner(member));
   const { route } = await deps.access.models.forDelivery({ key: session.key, ownerId: owner }, poster);
   if (route.mode === "refuse") return { session, refused: true, error: { code: "model_unavailable", status: 403, message: route.reason } };
   const harness = route.mode === "subscription"

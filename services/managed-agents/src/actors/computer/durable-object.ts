@@ -595,7 +595,7 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
       organizationId: () => this.accountId(),
       host: () => this.apiHost(),
       send: (frame) => this.send(frame),
-      routeSession: (session, member) => routeApiSession({ access: this.access, profiles: () => this.liveHost()?.profiles, send: (frame) => this.send(frame) }, session, member),
+      routeSession: (session, member, slackUser) => routeApiSession({ access: this.access, profiles: () => this.liveHost()?.profiles, send: (frame) => this.send(frame) }, session, member, slackUser),
       closeHost: (code, reason) => this.socket()?.close(code, reason),
       wake: () => this.wakeForApi(),
       computerStatus: () => this.apiComputerStatus(),

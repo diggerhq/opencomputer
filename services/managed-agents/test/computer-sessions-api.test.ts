@@ -370,6 +370,21 @@ describe("writes: every one through the inbox and the drain (spec 36.2, 36.3)", 
     expect(frames[1]).not.toHaveProperty("attachments");
   });
 
+  it("a Slack turn routes its model as the Slack user who posted it; a body from any other caller names nobody", async () => {
+    const routed: Array<[string | undefined, string | undefined]> = [];
+    const f = fixture({ routeSession: async (session, member, slackUser) => (routed.push([member, slackUser]), { session }) });
+    await created(f);
+    f.answers.set("turns.send", () => ({ result: { turn: {}, delivery: "started", duplicate: false, seq: 1 } }));
+    const fromSlack = { ...entry("tn_4m8q2x7c1v9b", "turn", { input: "hi", slack: { userId: "U2" } }), actor: { subject: "usr_linked", kind: "member" as const, via: "slack" as const, admin: false } };
+    f.logOf(SID).entries = [fromSlack, entry("tn_4m8q2x7c1v9c", "turn", { input: "hi", slack: { userId: "U1" } })];
+    await f.api.drain(SID);
+    // The deliveries' routes (a `start` before them routes as the owner).
+    expect(routed.slice(-2)).toEqual([
+      ["usr_linked", "U2"],
+      [OWNER, undefined],
+    ]);
+  });
+
   it("a session's runner resumes its conversation: the reported sdkSessionId rides on the frame's session", async () => {
     const f = fixture();
     await created(f);
