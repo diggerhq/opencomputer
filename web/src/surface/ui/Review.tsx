@@ -28,7 +28,7 @@ import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import { useTheme } from '@/hooks/useTheme'
 import { cn } from '@/lib/utils'
 import { I } from './icons'
-import { HD, LEFT } from './pane-classes'
+import { HD } from './pane-classes'
 import { mergeable } from '../store/pulls'
 import { MergeButton } from './MergeButton'
 import { pullState, resultTitle } from './result-text'
@@ -948,7 +948,7 @@ function Head({
     return () => window.removeEventListener('keydown', key)
   }, [surface])
   return (
-    <div className={cn(HD, LEFT, 'max-[700px]:gap-1')}>
+    <div className={cn(HD, 'max-[700px]:gap-1')}>
       <Button
         variant="ghost"
         size="sm"
@@ -1034,7 +1034,12 @@ function Changes({ result }: { result: ResultRow }) {
           </Button>
         )}
         {/* Merging is its own act, not Done: offered first, as in the thread pane. */}
-        <MergeButton result={result} variant="default" size="sm" className={cn(BTN, 'ml-2')} />
+        <MergeButton
+          result={result}
+          variant="default"
+          size="sm"
+          className={cn(BTN, 'ml-2')}
+        />
         {thread && !thread.done && (
           <Button
             size="sm"

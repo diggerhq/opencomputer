@@ -231,7 +231,8 @@ describe('a refused message with files', () => {
     fail({ entry, code: 'attachment_too_large', reason: '' })
     expect(s.get().drafts['t:cs_1']).toBe('look')
     expect(s.get().draftAttachments['t:cs_1']).toEqual(['at_7'])
-    expect(s.get().toasts.slice(-1)[0]?.text).toBe('Your message was not sent: a file is over the size limit')
+    expect(s.get().sendFailures.tn_1?.message).toBe('A file is over the size limit.')
+    expect(s.get().toasts).toEqual([])
     s.close()
   })
 
@@ -246,7 +247,8 @@ describe('a refused message with files', () => {
     expect(s.get().drafts['t:cs_1']).toBe('look')
     expect(s.get().draftAttachments['t:cs_1']).toEqual(['at_7', 'at_8'])
     expect(s.get().attachments.find((a) => a.id === 'at_8')?.state).toBe('failed')
-    expect(s.get().toasts.slice(-1)[0]?.text).toBe('Your message was not sent: attachment deleted')
+    expect(s.get().sendFailures.tn_3?.message).toBe('attachment deleted')
+    expect(s.get().toasts).toEqual([])
     s.close()
   })
 

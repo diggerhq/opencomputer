@@ -388,9 +388,15 @@ export function unsent(
   inbox: readonly InboxEntry[],
   sid: string,
   attachments: readonly PendingAttachment[] = [],
+  failures: readonly { sessionId: string; turnId: string; text: string; at: number; code: string }[] = [],
+  dismissed?: ReadonlySet<string>,
 ): Item[] {
   const seen = new Set<string>()
-  for (const e of events) if (e.type === 'message.received') seen.add(messageKey(e))
+  for (const e of events) {
+    if (e.type !== 'message.received') continue
+    seen.add(messageKey(e))
+    if (e.turnId) seen.add(e.turnId)
+  }
   const out: Item[] = []
   const mine = new Set<string>()
   const files = (ids: string[] | undefined): Pick<Item & { kind: 'user' }, 'attachments'> => {
@@ -419,9 +425,15 @@ export function unsent(
     }
   }
   for (const i of inbox) {
+    if (dismissed?.has(i.id)) continue
     if (i.kind !== 'turn' || seen.has(i.id) || mine.has(i.id) || !i.text) continue
     if (i.by.startsWith('agent:') || i.by === 'platform') continue
     out.push({ kind: 'user', key: i.id, text: i.text, author: null, at: i.at, state: i.error ? 'failed' : 'queued', reason: i.error ?? undefined })
+  }
+  for (const f of failures) {
+    if (f.sessionId !== sid || dismissed?.has(f.turnId) || seen.has(f.turnId) || mine.has(f.turnId)) continue
+    if (out.some((i) => i.key === f.turnId)) continue
+    out.push({ kind: 'user', key: f.turnId, text: f.text, author: null, at: new Date(f.at).toISOString(), state: 'failed', reason: f.code })
   }
   return out
 }

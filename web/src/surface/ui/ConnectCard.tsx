@@ -6,14 +6,23 @@ import { notifyError } from '@/lib/errors'
 import { launchAuthorizationWindow } from '@/managed-agents/authorization-window'
 import { computerQueryKey, getComputer } from '@/managed-agents/computer-api'
 import { addManagedGitHubConnection } from '@/managed-agents/api'
-import { useSurface } from '../hooks'
+import { useS, useSurface } from '../hooks'
+import { PLAN_REFUSAL } from '../store/failure-text'
 
 // Asked here, in the thread, when GitHub is not connected. Not a trip to
 // settings. Dismissed for this view; the next thread asks again.
-export function ConnectCard() {
+export function ConnectCard({ sid }: { sid: string }) {
   const surface = useSurface()
   const [hidden, setHidden] = useState(false)
   const [starting, setStarting] = useState(false)
+  const plan = useS(
+    (s) =>
+      Object.values(s.sendFailures).some(
+        (f) => f.sessionId === sid && f.code === PLAN_REFUSAL,
+      ) ||
+      (s.rows.session.get(sid)?.inbox.some((i) => i.error === PLAN_REFUSAL) ??
+        false),
+  )
   const computer = useQuery({
     queryKey: computerQueryKey,
     queryFn: getComputer,
@@ -21,7 +30,8 @@ export function ConnectCard() {
     staleTime: 30_000,
     retry: false,
   })
-  if (hidden || computer.data?.github.connected !== false) return null
+  // A missing model plan is the blocker. GitHub is a later step, not this one.
+  if (plan || hidden || computer.data?.github.connected !== false) return null
   return (
     <div
       role="status"

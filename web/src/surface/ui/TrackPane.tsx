@@ -6,7 +6,7 @@ import { cn } from '@/lib/utils'
 import { useS, useSurface, useTrack } from '../hooks'
 import type { ThreadView, TrackView } from '../store/views'
 import { I } from './icons'
-import { ACTS, BLOCK, COMPOSER, HD, IN, LEFT, MEASURE } from './pane-classes'
+import { ACTS, BLOCK, COMPOSER, HD, IN, MEASURE } from './pane-classes'
 import { resultDetail, resultTitle } from './result-text'
 import { BackToList } from './BackToList'
 import { LiveStatus } from './LiveStatus'
@@ -118,11 +118,7 @@ export function TrackPane({ tid }: { tid: string }) {
     <div className={IN} data-pane="track">
       {dialog}
       <div
-        className={cn(
-          HD,
-          LEFT,
-          'h-auto min-h-12 flex-wrap py-1.5 whitespace-normal',
-        )}
+        className={cn(HD, 'h-auto min-h-12 flex-wrap py-1.5 whitespace-normal')}
       >
         <BackToList />
         {renaming ? (

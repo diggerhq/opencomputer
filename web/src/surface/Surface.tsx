@@ -89,26 +89,53 @@ function Shell({
     () => (root.current ? bindKeys(root.current, surface) : undefined),
     [surface],
   )
-  // On a phone the list and the composer stack, so the composer is never
-  // covered. A thread or track steps the list aside; a deep link that is
-  // already open does that on the first paint too. The start box keeps the
-  // list, the same shape as the loading skeleton.
+  // Wide screens keep the list open. Below about 900px it collapses to a
+  // toggle that has its own column. On a phone the list and the open thread
+  // or track are separate screens: /computer/work is the list, even when a
+  // track was open last time.
   const where = `${loc.thread}|${loc.track}|${loc.result}|${loc.start}`
-  const lastWhere = useRef(where)
-  const phoneSeen = useRef(false)
+  const wideOpened = useRef(false)
+  const autoCollapsed = useRef(false)
   useEffect(() => {
-    const phone = window.matchMedia('(max-width: 700px)').matches
-    if (!phone) return
-    const open = Boolean(loc.thread || loc.track)
-    if (!phoneSeen.current) {
-      phoneSeen.current = true
-      if (open && !listHidden) surface.toggleList()
-      return
+    const wide = window.matchMedia('(min-width: 900px)')
+    const phone = window.matchMedia('(max-width: 700px)')
+    const bare = () => location.pathname.replace(/\/$/, '') === '/computer/work'
+    const setList = (hidden: boolean) => {
+      if (surface.get().listHidden !== hidden) surface.toggleList()
     }
-    if (lastWhere.current === where) return
-    lastWhere.current = where
-    if (open && !listHidden) surface.toggleList()
-  }, [where, listHidden, surface, loc.thread, loc.track])
+    const sync = () => {
+      if (phone.matches) {
+        const s = surface.get()
+        const open = Boolean(s.loc.thread || s.loc.track || s.loc.start)
+        setList(!bare() && open)
+        return
+      }
+      if (wide.matches) {
+        if (!wideOpened.current && surface.get().listHidden) {
+          wideOpened.current = true
+          setList(false)
+          return
+        }
+        wideOpened.current = true
+        if (autoCollapsed.current && surface.get().listHidden) {
+          autoCollapsed.current = false
+          setList(false)
+        }
+        return
+      }
+      if (!surface.get().listHidden) {
+        autoCollapsed.current = true
+        setList(true)
+      }
+    }
+    sync()
+    wide.addEventListener('change', sync)
+    phone.addEventListener('change', sync)
+    return () => {
+      wide.removeEventListener('change', sync)
+      phone.removeEventListener('change', sync)
+    }
+  }, [surface, where])
   // The tab says when something is blocked on the person (R27).
   useEffect(() => {
     document.title = `${blocked ? '● ' : ''}OpenComputer`
@@ -124,7 +151,7 @@ function Shell({
   const me = surface.host.name ?? ''
   const desktop = surface.host.platform === 'desktop'
 
-  const sideButton = (
+  const listToggle = () => (
     <Tip
       label={
         <>
@@ -137,10 +164,7 @@ function Shell({
       <Button
         variant="ghost"
         size="icon-sm"
-        className={cn(
-          'text-muted-foreground max-[700px]:hidden',
-          listHidden && 'fixed top-2.5 left-2 z-10',
-        )}
+        className="text-muted-foreground max-[700px]:hidden"
         aria-label={listHidden ? 'Show list' : 'Hide list'}
         onClick={() => surface.toggleList()}
       >
@@ -165,8 +189,9 @@ function Shell({
           <div className="flex min-h-0 flex-1 max-[700px]:flex-col">
             <aside
               className={cn(
-                'bg-sidebar relative flex w-68 flex-none flex-col border-r transition-[margin] duration-200 ease-out select-none max-[700px]:max-h-[42%] max-[700px]:min-h-0 max-[700px]:w-full max-[700px]:flex-1 max-[700px]:border-r-0 max-[700px]:border-b',
-                listHidden && '-ml-68 max-[700px]:ml-0 max-[700px]:hidden',
+                'bg-sidebar relative flex w-68 flex-none flex-col border-r select-none',
+                'max-[700px]:w-full max-[700px]:max-w-none max-[700px]:flex-1 max-[700px]:border-r-0',
+                listHidden && 'hidden',
               )}
             >
               <div
@@ -182,7 +207,7 @@ function Shell({
                     {account}
                   </div>
                 )}
-                {sideButton}
+                {listToggle()}
               </div>
               <Button
                 variant="ghost"
@@ -247,8 +272,13 @@ function Shell({
                 </Tip>
               </div>
             </aside>
+            {listHidden && (
+              <div className="flex h-12 w-12 shrink-0 items-center justify-center max-[700px]:hidden">
+                {listToggle()}
+              </div>
+            )}
             <main
-              className="relative flex min-w-0 flex-1 max-[700px]:overflow-clip"
+              className="relative flex min-w-0 flex-1 max-[700px]:overflow-clip max-[700px]:in-data-[list=shown]:hidden"
               data-mode={mode}
             >
               <section

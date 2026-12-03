@@ -21,14 +21,14 @@ import { blockedIn } from './blocked'
 import { watchConversations } from './conversations'
 import { hotPathMeter, appTurnFact } from './hot-path'
 import { saveMerged } from './doc-save'
-import { OUT_OF_CREDITS, sayFailure, sayMergeFailure, whatFailed } from './failure-text'
+import { OUT_OF_CREDITS, noticeText, sayFailure, sayMergeFailure, whatFailed } from './failure-text'
 import { mergeable, pullNumber, revertOf, underWay } from './pulls'
 import { hurriedClient } from './hurried-client'
-import { overlay } from './overlay'
+import { holdFailures, overlay } from './overlay'
 import { pageWake } from './page-wake'
 import { serverReads } from './server-reads'
 import { readRow, applyFrame, Draft, emptyRows, type Rows } from './rows'
-import { KEPT, NO_COUNTS, type Kept, type Layout, type State, type SurfaceOptions, type Theme, type Toast, type TrackTab } from './surface-state'
+import { KEPT, NO_COUNTS, type Kept, type Layout, type SendFailure, type State, type SurfaceOptions, type Theme, type Toast, type TrackTab } from './surface-state'
 import { listView, threadView, type Counts, type ListView } from './views'
 
 // The surface's one store (spec 26.2): what the server last said, the
@@ -65,6 +65,8 @@ export function createSurface(o: SurfaceOptions) {
     base: emptyRows(),
     rows: emptyRows(),
     pending: [],
+    sendFailures: {},
+    dismissedTurns: {},
     attachments: [],
     canAttach: true,
     counts: NO_COUNTS,
@@ -98,7 +100,7 @@ export function createSurface(o: SurfaceOptions) {
   // Rows read by query (Earlier's pages, search): beneath the feed's.
   let under: Rows = emptyRows()
   const answered = new Map<string, Extract<Pending, { kind: 'answer' | 'dismiss' }>>()
-  const compose = (base: Rows, pending: Pending[]): Rows => {
+  const compose = (base: Rows, pending: Pending[], failures: SendFailure[]): Rows => {
     const d = new Draft(base)
     for (const kind of ['session', 'place', 'track', 'result'] as const)
       for (const row of under[kind].values()) {
@@ -115,12 +117,13 @@ export function createSurface(o: SurfaceOptions) {
       if (base.session.get(p.sessionId)?.asks.some((x) => x.id === p.askId && x.status === 'open')) held.push(p)
       else answered.delete(key)
     }
-    return overlay(d.done(), held.length ? [...pending, ...held] : pending, me)
+    return holdFailures(overlay(d.done(), held.length ? [...pending, ...held] : pending, me), failures, me)
   }
   const recompose = (change: Partial<State> = {}) => {
-    const s = { ...get(), ...change }
-    set({ ...change, rows: compose(s.base, s.pending) })
-    after()
+    const prev = get()
+    const s = { ...prev, ...change }
+    set({ ...change, rows: compose(s.base, s.pending, Object.values(s.sendFailures)) })
+    after(prev)
   }
   // The server counts every thread under Earlier; the ones read by query are
   // then held as rows too, so the count shown leaves those out.
@@ -170,7 +173,7 @@ export function createSurface(o: SurfaceOptions) {
   }
   const visible = o.visible ?? (() => typeof document === 'undefined' || document.visibilityState === 'visible')
 
-  function after() {
+  function after(prev?: State) {
     const s = get()
     if (!s.ready) return
     // Opening a thread reads it (R7): the bold and the ring clear.
@@ -189,10 +192,20 @@ export function createSurface(o: SurfaceOptions) {
     // and the feed does not hold is read by itself; one the server does not
     // have is shown as not found.
     if (sid && s.synced && !s.rows.session.has(sid)) {
-      let track: string | null = null
-      for (const t of s.rows.track.values()) if (t.createdBy === `agent:${sid}`) track = t.id
-      if (track || shown.has(sid)) go({ ...NOWHERE, track, start: !track }, { replace: true })
-      else lookUp(sid)
+      const wasPending = prev?.pending.some((p) => 'sessionId' in p && p.sessionId === sid) ?? false
+      const leave = () => {
+        const now = get()
+        if (now.loc.thread !== sid || now.rows.session.has(sid)) return
+        if (Object.values(now.sendFailures).some((f) => f.sessionId === sid)) return
+        let track: string | null = null
+        for (const t of now.rows.track.values()) if (t.createdBy === `agent:${sid}`) track = t.id
+        if (track || shown.has(sid)) go({ ...NOWHERE, track, start: !track }, { replace: true })
+        else lookUp(sid)
+      }
+      // A refusal is reported just after the write leaves the queue. Hold the
+      // thread across that turn so the message and its notice can take its place.
+      if (wasPending) queueMicrotask(leave)
+      else leave()
     } else if (!sid && s.loc.track && s.synced && !s.rows.track.has(s.loc.track)) {
       go({ ...NOWHERE, start: true }, { replace: true })
     }
@@ -294,8 +307,19 @@ export function createSurface(o: SurfaceOptions) {
 
   const onFailure = (f: Failure) => {
     answered.delete(f.entry.key)
-    sync()
     const e = f.entry
+    let sendFailures = get().sendFailures
+    if (e.kind === 'turn' || e.kind === 'session') {
+      const input = e.kind === 'turn' ? e.input : e.body.input
+      const turnId = e.kind === 'turn' ? e.turnId : e.body.turnId
+      if (input && turnId) {
+        sendFailures = {
+          ...sendFailures,
+          [turnId]: { sessionId: e.sessionId, turnId, text: input, code: f.code, message: noticeText(f.code, f.reason), at: e.at },
+        }
+      }
+    }
+    recompose({ pending: client.pending().get(), sendFailures })
     if (e.kind === 'mutation' && e.name === 'read.set') return
     // saveDoc merges and saves again.
     if (e.kind === 'mutation' && e.name === 'doc.save' && f.code === 'conflict') return
@@ -321,11 +345,16 @@ export function createSurface(o: SurfaceOptions) {
       }
     }
     const billing = host.billing
-    toast({
-      text: `${what}: ${sayFailure(f)}`,
-      tone: 'error',
-      action: billing && OUT_OF_CREDITS.has(f.code) ? { label: 'Add credits', run: () => host.openExternal(billing) } : undefined,
-    })
+    // A refused message is said under the message. Out of credits still toasts,
+    // because that toast is where Add credits lives.
+    const inline = e.kind === 'turn' || e.kind === 'session'
+    if (!inline || OUT_OF_CREDITS.has(f.code)) {
+      toast({
+        text: `${what}: ${sayFailure(f)}`,
+        tone: 'error',
+        action: billing && OUT_OF_CREDITS.has(f.code) ? { label: 'Add credits', run: () => host.openExternal(billing) } : undefined,
+      })
+    }
   }
   // The composer a session's messages are typed in: its track's, or its own.
   const draftKeyOf = (sid: string) => {
@@ -434,6 +463,24 @@ export function createSurface(o: SurfaceOptions) {
     },
     openStart() {
       go({ ...NOWHERE, start: true })
+    },
+    // Phone: the list is the work home. The open thread or track steps aside.
+    showList() {
+      if (get().listHidden) set({ listHidden: false })
+      go({ ...NOWHERE })
+    },
+    // Send the same text again. A session the server has is a reply; one that never landed starts over.
+    retrySend(sid: string, turnId: string, text: string) {
+      const textToSend = text.trim()
+      if (!textToSend) return
+      const onServer = get().base.session.has(sid)
+      const sendFailures = { ...get().sendFailures }
+      delete sendFailures[turnId]
+      const dismissedTurns = { ...get().dismissedTurns, [turnId]: true as const }
+      if (!onServer) actions.start(textToSend, { open: true })
+      set({ sendFailures, dismissedTurns })
+      recompose()
+      if (onServer) actions.send(sid, textToSend, { draftKey: `t:${sid}` })
     },
     // A thread a link named that could not be read: read it again.
     retryThread(sid: string) {

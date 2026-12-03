@@ -423,13 +423,7 @@ export function ThreadPane({ sid }: { sid: string }) {
   return (
     <div className={IN} data-pane="thread">
       {dialog}
-      <div
-        className={cn(
-          HD,
-          'h-auto min-h-12 flex-wrap whitespace-normal',
-          'in-data-[list=hidden]:in-data-[mode=t]:pl-4 max-[960px]:in-data-[list=hidden]:pl-4',
-        )}
-      >
+      <div className={cn(HD, 'h-auto min-h-12 flex-wrap whitespace-normal')}>
         <BackToList />
         <Name
           thread={thread}
@@ -447,7 +441,7 @@ export function ThreadPane({ sid }: { sid: string }) {
           ) : working ? (
             <span className="inline-flex items-center gap-1.5 text-[var(--live)]">
               <Mk mark="working" small />
-              Running
+              {status === 'starting' && !liveTurn ? 'Starting…' : 'Running'}
             </span>
           ) : track && layout === 'L3' ? (
             `in ${track.name}`
@@ -528,7 +522,7 @@ export function ThreadPane({ sid }: { sid: string }) {
           <Proposal key={p.id} p={p} thread={thread} />
         ))}
       </Conversation>
-      <ConnectCard />
+      <ConnectCard sid={sid} />
       <LiveStatus sid={sid} />
       <Composer
         draftKey={`t:${sid}`}

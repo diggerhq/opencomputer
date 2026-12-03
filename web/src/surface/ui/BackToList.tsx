@@ -16,7 +16,10 @@ export function BackToList() {
       data-phone-only=""
       className="inline-flex size-11 shrink-0"
       aria-label="Back to threads"
-      onClick={() => surface.toggleList()}
+      onClick={() => {
+        if (window.matchMedia('(max-width: 700px)').matches) surface.showList()
+        else surface.toggleList()
+      }}
     >
       <ArrowLeft className="size-5" />
     </Button>

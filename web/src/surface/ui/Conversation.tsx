@@ -20,7 +20,8 @@ import {
   MarkdownLinkContext,
   type MarkdownLink,
 } from '@/managed-agents/markdown-link'
-import { useConversation, useSurface } from '../hooks'
+import { useConversation, useS, useSurface } from '../hooks'
+import { noticeText, PLAN_REFUSAL } from '../store/failure-text'
 import { GROUP, ThreadGroup } from './ThreadRows'
 import {
   formatDuration,
@@ -501,33 +502,76 @@ function useLate(on: boolean, ms: number): boolean {
 
 // On the measure like the agent's text, so the reading edge stays put; a
 // quiet fill says whose turn it is.
-function UserTurn({ item }: { item: Extract<Item, { kind: 'user' }> }) {
+function UserTurn({
+  item,
+  sid,
+}: {
+  item: Extract<Item, { kind: 'user' }>
+  sid: string
+}) {
   const slow = useLate(item.state === 'sending', SLOW_SEND_MS)
   const pending =
     item.state && (item.state !== 'sending' || slow) && PENDING[item.state]
   return (
-    <div className="bg-foreground/7 dark:bg-muted/60 max-w-180 rounded-lg px-3.5 py-2.5">
-      {(item.author || item.via) && (
-        <div className="text-muted-foreground text-meta">
-          {[item.author, item.via].filter(Boolean).join(' · ')}
-        </div>
-      )}
-      <div className={cn(pending && 'opacity-60')}>
-        {item.text && <Rich text={item.text} size="reading" />}
-        {item.attachments && (
-          <MessageAttachments
-            attachments={item.attachments}
-            sending={item.state === 'sending'}
-            className={cn(item.text && 'mt-2')}
-          />
+    <div className="max-w-180">
+      <div className="bg-foreground/7 dark:bg-muted/60 rounded-lg px-3.5 py-2.5">
+        {(item.author || item.via) && (
+          <div className="text-muted-foreground text-meta">
+            {[item.author, item.via].filter(Boolean).join(' · ')}
+          </div>
         )}
-      </div>
-      {pending && <div className="text-faint text-meta mt-1">{pending}</div>}
-      {item.state === 'failed' && (
-        <div className={cn(WARN, 'text-meta mt-1')}>
-          Not sent{item.reason ? ` · ${item.reason}` : ''}
+        <div className={cn(pending && 'opacity-60')}>
+          {item.text && <Rich text={item.text} size="reading" />}
+          {item.attachments && (
+            <MessageAttachments
+              attachments={item.attachments}
+              sending={item.state === 'sending'}
+              className={cn(item.text && 'mt-2')}
+            />
+          )}
         </div>
-      )}
+        {pending && <div className="text-faint text-meta mt-1">{pending}</div>}
+      </div>
+      {item.state === 'failed' && <SendNotice item={item} sid={sid} />}
+    </div>
+  )
+}
+
+// A refused send, in the thread: what happened, and the one next step.
+function SendNotice({ item, sid }: { item: UserItem; sid: string }) {
+  const surface = useSurface()
+  const held = useS((s) => s.sendFailures[item.key])
+  const code = held?.code ?? item.reason ?? ''
+  const message = held?.message || noticeText(code)
+  const plan = code === PLAN_REFUSAL
+  return (
+    <div
+      role="status"
+      data-send-notice={code}
+      className="border-border bg-card mt-2 max-w-180 rounded-lg border px-3.5 py-3"
+    >
+      <p className="text-foreground text-sm leading-6">{message}</p>
+      <div className="mt-3 flex flex-wrap items-center gap-2">
+        {plan && surface.host.platform === 'web' && (
+          <Button
+            type="button"
+            size="sm"
+            className="min-h-11"
+            onClick={() => location.assign('/managed-agents/connections')}
+          >
+            Connect a model plan
+          </Button>
+        )}
+        <Button
+          type="button"
+          size="sm"
+          variant={plan ? 'outline' : 'default'}
+          className="min-h-11"
+          onClick={() => surface.retrySend(sid, item.key, item.text)}
+        >
+          Retry
+        </Button>
+      </div>
     </div>
   )
 }
@@ -561,10 +605,16 @@ function dock(
   all: Item[],
   working: boolean,
 ): { items: Item[]; waiting: UserItem[] } {
+  // The message that starts a thread stays in the transcript. Docking it
+  // left the thread blank until the stream arrived.
+  const begun = all.some((i) => i.kind !== 'user')
   const items: Item[] = []
   const waiting: UserItem[] = []
   for (const i of all) {
-    if (docked(i, working)) waiting.push(i)
+    const park =
+      docked(i, working) &&
+      (begun || (i.state !== 'sending' && i.state !== 'queued'))
+    if (park && i.kind === 'user') waiting.push(i)
     else items.push(i)
   }
   return { items, waiting }
@@ -680,10 +730,16 @@ const sameItem = (a: { item: Item }, b: { item: Item }) => {
   )
 }
 
-const ItemView = memo(function ItemView({ item }: { item: Item }) {
+const ItemView = memo(function ItemView({
+  item,
+  sid,
+}: {
+  item: Item
+  sid: string
+}) {
   switch (item.kind) {
     case 'user':
-      return <UserTurn item={item} />
+      return <UserTurn item={item} sid={sid} />
     case 'agent':
       return <Reply text={item.text} streaming={!!item.streaming} />
     case 'work':
@@ -914,7 +970,7 @@ function Transcript(props: {
                     style={{ transform: `translateY(${it.start}px)` }}
                   >
                     {row.item ? (
-                      <ItemView item={row.item} />
+                      <ItemView item={row.item} sid={sid} />
                     ) : (
                       <DayLine at={row.day!} />
                     )}

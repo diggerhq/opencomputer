@@ -1,4 +1,9 @@
-import type { ApiEvent, Pending, PendingAttachment, Storage } from '@opencomputer/sdk/computer'
+import type {
+  ApiEvent,
+  Pending,
+  PendingAttachment,
+  Storage,
+} from '@opencomputer/sdk/computer'
 import type { Host, Location } from '../host'
 import type { Refusal } from './pulls'
 import type { Rows } from './rows'
@@ -11,6 +16,17 @@ import type { Counts } from './views'
 export type Layout = 'L1' | 'L2' | 'L3'
 export type TrackTab = 'activity' | 'threads' | 'doc' | 'results'
 export type Theme = 'system' | 'light' | 'dark'
+
+// A message the server refused, kept so the thread can say why after the
+// write has left the queue. Not kept across reloads: the inbox still has the code.
+export interface SendFailure {
+  sessionId: string
+  turnId: string
+  text: string
+  code: string
+  message: string
+  at: number
+}
 
 export interface Toast {
   id: string
@@ -61,6 +77,9 @@ export interface State extends Kept {
   base: Rows
   rows: Rows
   pending: Pending[]
+  // Refused sends, by turn id, and turns whose notice was dismissed by Retry.
+  sendFailures: Record<string, SendFailure>
+  dismissedTurns: Record<string, true>
   // Every file attached and not yet sent, with its upload's progress.
   attachments: PendingAttachment[]
   // The deployment has a store for files (the capabilities' `features.attachments`);

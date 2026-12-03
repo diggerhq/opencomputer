@@ -1,52 +1,7 @@
 import { useEffect, useState } from 'react'
-import { useConversation } from '../hooks'
-import type { Item, Step } from '../store/transcript'
+import { useConversation, useS } from '../hooks'
 import { Mk } from './Mark'
-
-// One line above the composer while a turn runs. The words change in place.
-// The clock is the turn's, so a new step does not start it over. Between
-// tools the line says Thinking, and it leaves when the turn ends.
-
-const ING: Record<string, string> = {
-  read: 'Reading',
-  run: 'Running',
-  edit: 'Editing',
-  search: 'Searching',
-  write: 'Writing',
-  open: 'Opening',
-  check: 'Checking',
-  look: 'Looking',
-}
-
-function present(title: string): string {
-  const plain = title.replace(/`/g, '').trim()
-  const m = /^([A-Za-z]+)\b([\s\S]*)$/.exec(plain)
-  if (!m) return plain
-  const ing = ING[m[1].toLowerCase()]
-  return ing ? `${ing}${m[2]}` : plain
-}
-
-function liveOf(
-  items: Item[],
-  working: boolean,
-): { label: string; since: string | null } | null {
-  if (!working) return null
-  const work = [...items]
-    .reverse()
-    .find(
-      (i): i is Extract<Item, { kind: 'work' }> =>
-        i.kind === 'work' && !i.settled,
-    )
-  const step = work
-    ? [...work.entries]
-        .reverse()
-        .find((e): e is Step => e.kind === 'step' && e.status === 'running')
-    : undefined
-  return {
-    label: step ? present(step.title) : 'Thinking',
-    since: work?.at ?? null,
-  }
-}
+import { liveOf } from './live-line'
 
 function clock(seconds: number): string {
   const s = Math.max(0, seconds)
@@ -60,7 +15,13 @@ function clock(seconds: number): string {
 
 export function LiveStatus({ sid }: { sid: string }) {
   const convo = useConversation(sid)
-  const live = liveOf(convo.items, convo.working)
+  const session = useS((s) => (sid ? s.rows.session.get(sid) : undefined))
+  const live = liveOf(
+    convo.items,
+    convo.working,
+    session?.status,
+    session?.createdAt,
+  )
   // The work row's start. A new step does not change it, so the clock holds.
   const since = live?.since ?? null
   const [now, setNow] = useState(() => Date.now())
@@ -85,9 +46,11 @@ export function LiveStatus({ sid }: { sid: string }) {
       >
         {live.label}
       </span>
-      <span className="text-faint text-meta shrink-0 tabular-nums">
-        {clock(elapsed)}
-      </span>
+      {since && (
+        <span className="text-faint text-meta shrink-0 tabular-nums">
+          {clock(elapsed)}
+        </span>
+      )}
     </div>
   )
 }
