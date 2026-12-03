@@ -10,7 +10,8 @@ export interface ConnectionCallbackNextStep extends ConnectionCallbackAction {
 
 export interface ConnectionCallbackOptions {
   provider: string;
-  status: "success" | "error";
+  /** "pending" means the provider is waiting on someone else, such as an org admin. */
+  status: "success" | "pending" | "error";
   /** Overrides the default one-line explanation under the heading. */
   message?: string;
   /** The suggested next action; rendered as the primary button. */
@@ -46,15 +47,24 @@ export function renderConnectionCallback(
 ): string {
   const provider = escapeHtml(options.provider);
   const success = options.status === "success";
+  const pending = options.status === "pending";
   const title = success
     ? `${provider} connected`
-    : `${provider} connection failed`;
-  const eyebrow = success ? "Connection complete" : "Connection incomplete";
+    : pending
+      ? `${provider} approval requested`
+      : `${provider} connection failed`;
+  const eyebrow = success
+    ? "Connection complete"
+    : pending
+      ? "Approval pending"
+      : "Connection incomplete";
   const message = options.message
     ? escapeHtml(options.message)
     : success
       ? `OpenComputer can now use ${provider} within the connection's configured scope.`
-      : `OpenComputer could not finish connecting ${provider}. Go back to where you started and try again.`;
+      : pending
+        ? `OpenComputer is waiting for an administrator to approve the ${provider} connection. Once they do, connect again.`
+        : `OpenComputer could not finish connecting ${provider}. Go back to where you started and try again.`;
   const dashboardHref = safeHref(options.dashboardUrl);
   const nextHref = success ? safeHref(options.nextStep?.href) : undefined;
   const nextStep =
@@ -73,7 +83,7 @@ export function renderConnectionCallback(
   }
   // One call to action: with a next step, the dashboard stays on the wordmark.
   if (dashboardHref && !actions.length) {
-    const label = success ? "Open dashboard" : "Back to dashboard";
+    const label = success || pending ? "Open dashboard" : "Back to dashboard";
     actions.push(`<a class="button primary" href="${dashboardHref}">${label}</a>`);
   }
   const brand = dashboardHref
@@ -96,8 +106,8 @@ export function renderConnectionCallback(
       --ink: hsl(45 8% 8%);
       --muted: hsl(40 5% 38%);
       --border: hsl(40 14% 87%);
-      --tone: ${success ? "hsl(142 68% 27%)" : "hsl(0 65% 42%)"};
-      --tone-bg: ${success ? "hsl(142 44% 92%)" : "hsl(0 66% 95%)"};
+      --tone: ${success ? "hsl(142 68% 27%)" : pending ? "hsl(35 90% 30%)" : "hsl(0 65% 42%)"};
+      --tone-bg: ${success ? "hsl(142 44% 92%)" : pending ? "hsl(43 80% 91%)" : "hsl(0 66% 95%)"};
       --sans: "Inter Variable", Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
       --mono: "Geist Mono Variable", "Geist Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
     }
@@ -150,7 +160,9 @@ export function renderConnectionCallback(
     <p class="note">${
       success
         ? "Started from the terminal? It picks up the connection on its own, so you can close this tab."
-        : "Started from the terminal? It shows the details there."
+        : pending
+          ? "Started from the terminal? You can close this tab and run the connect command again once the request is approved."
+          : "Started from the terminal? It shows the details there."
     }</p>
   </main>
 </body>
