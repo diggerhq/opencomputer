@@ -30,8 +30,8 @@ const DocEditor = lazy(() =>
 const ROW =
   'hover:bg-accent focus-visible:bg-accent rounded-md outline-none transition-colors'
 
-// The track pane (S2): name, stand, and one of Activity, Threads, Doc or
-// Results.
+// The track pane (S2): name, stand, and one of Activity, Doc or Results;
+// its threads open above the activity.
 
 export function TrackPane({ tid }: { tid: string }) {
   const surface = useSurface()
@@ -231,10 +231,8 @@ export function TrackPane({ tid }: { tid: string }) {
         <Doc key={tid} track={track} />
       ) : tab === 'results' ? (
         <Results track={track} />
-      ) : tab === 'threads' ? (
-        <Threads track={track} />
       ) : (
-        <Activity track={track} />
+        <Activity track={track} showThreads={() => setThreadsOpen(true)} />
       )}
     </div>
   )
@@ -262,7 +260,13 @@ const focus = (el: HTMLElement | null) => {
 
 // ---- Activity ----
 
-function Activity({ track }: { track: TrackView }) {
+function Activity({
+  track,
+  showThreads,
+}: {
+  track: TrackView
+  showThreads: () => void
+}) {
   const surface = useSurface()
   const tid = track.id
   const blocks = track.proposals.filter((p) => p.type !== 'edit')
@@ -312,7 +316,7 @@ function Activity({ track }: { track: TrackView }) {
           <div className="flex justify-center pt-2">
             <button
               className="bg-status-pending-bg border-status-pending/25 hover:border-status-pending/50 text-meta inline-flex h-7 items-center gap-2 rounded-full border px-3 transition-colors outline-none focus-visible:underline"
-              onClick={() => surface.setTrackTab(tid, 'threads')}
+              onClick={showThreads}
             >
               <Mk mark="blocked" small />
               {waiting === 1 ? '1 thread waits' : `${waiting} threads wait`} on
