@@ -69,12 +69,15 @@ describe("computer routes", () => {
       plan: "paid",
       // Work 081: the dashboard user's agent.
       agent: { choice: null, linked: false, subscription: null, subscriptions: { claude: null, codex: null }, managedModel: "Claude Opus 5.5", harnesses: ["claude", "codex"] },
+      // The organization's own model keys (org-model-keys.ts): none set.
+      modelKeys: { anthropic: null },
+      canManageModelKeys: false,
     });
 
     // POST creates it; the body is GET's.
     const created = await api("/v1/computer", { method: "POST" });
     expect(created.status).toBe(202);
-    expect(Object.keys(created.body).sort()).toEqual(["agent", "computer", "github", "plan", "slack"]);
+    expect(Object.keys(created.body).sort()).toEqual(["agent", "canManageModelKeys", "computer", "github", "modelKeys", "plan", "slack"]);
     expect(created.body.computer).toEqual({
       state: "provisioning",
       connected: false,

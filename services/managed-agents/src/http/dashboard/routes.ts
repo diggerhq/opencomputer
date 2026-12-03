@@ -14,7 +14,10 @@
 //   PUT    /v1/computer/agent/choice    {choice} → { agent }
 //   POST   /v1/computer/agent/connect-code {purpose?} → { code, expiresAt } (work 082, CLI connect;
 //                                                  purpose connect|link, work 083)
-//   GET and POST /v1/computer also carry `agent`, the caller's (work 081).
+//   PUT    /v1/computer/model-keys/anthropic {key} → { modelKeys, verified } (admins; org-model-keys.ts)
+//   DELETE /v1/computer/model-keys/anthropic → { modelKeys }                  (admins)
+//   GET and POST /v1/computer also carry `agent`, the caller's (work 081), `modelKeys` and
+//   `canManageModelKeys` (whether the caller may change them).
 //
 // Provider and host routes, without the assertion (their own auth):
 //   GET  /v1/computer/host?organizationId=<id>     WebSocket; the organization's host token
@@ -32,6 +35,7 @@
 import type { RequestIdentity } from "../../edge/auth.js";
 import { json, problem } from "../../edge/http.js";
 import { AGENT_CHOICES, type AgentChoice } from "../../actors/computer/held-for-org/model-access/model-access.js";
+import { ORG_MODEL_KEY_ERRORS } from "../../actors/computer/held-for-org/model-access/org-model-keys.js";
 import type { GitHubInstallation } from "../../protocol.js";
 import { type ComputerEdgeEnv } from "../../actors/computer/config.js";
 import type { ComputerOverview } from "../../actors/computer/durable-object.js";
@@ -67,7 +71,13 @@ async function gitHubOf(env: ComputerEdgeEnv, accountId: string) {
   return { connected: installations.length > 0, installations };
 }
 
-async function body(env: ComputerEdgeEnv, accountId: string, userId?: string, overview?: ComputerOverview) {
+/** Whether the caller may change the organization's own model keys: an admin, from the dashboard (not an API key). */
+function managesModelKeys(identity: RequestIdentity): boolean {
+  return !identity.apiKey && identity.role === "admin";
+}
+
+async function body(env: ComputerEdgeEnv, accountId: string, identity: RequestIdentity, overview?: ComputerOverview) {
+  const userId = identity.userId;
   const view = overview ?? (await computerOf(env, accountId).overview(accountId, userId));
   return {
     computer: view.computer,
@@ -75,6 +85,8 @@ async function body(env: ComputerEdgeEnv, accountId: string, userId?: string, ov
     github: await gitHubOf(env, accountId),
     plan: view.plan,
     ...(view.agent ? { agent: view.agent } : {}),
+    modelKeys: view.modelKeys,
+    canManageModelKeys: managesModelKeys(identity),
   };
 }
 
@@ -155,6 +167,8 @@ export async function routeComputerDashboard(
     "DELETE /v1/computer/agent/codex",
     "PUT /v1/computer/agent/choice",
     "POST /v1/computer/agent/connect-code",
+    "PUT /v1/computer/model-keys/anthropic",
+    "DELETE /v1/computer/model-keys/anthropic",
   ];
   if (!known.includes(route)) return null;
   if (identity.kind !== "user" || identity.projectId) {
@@ -165,7 +179,7 @@ export async function routeComputerDashboard(
   if (reservedName(accountId) || isPoolId(accountId)) return problem(403, "forbidden", "Not an organization");
   const computer = computerOf(env, accountId);
 
-  if (route === "GET /v1/computer") return json(await body(env, accountId, identity.userId));
+  if (route === "GET /v1/computer") return json(await body(env, accountId, identity));
 
   // Work 081. The token is in the request body only: never logged, never echoed.
   if (route === "PUT /v1/computer/agent/claude") {
@@ -213,6 +227,17 @@ export async function routeComputerDashboard(
     return json({ agent: await computer.agentChoose(accountId, identity.userId, choice as AgentChoice) });
   }
 
+  // The organization's own key: admins only, from the dashboard (never an API key). In the body only: never logged, never echoed.
+  if (route === "PUT /v1/computer/model-keys/anthropic" || route === "DELETE /v1/computer/model-keys/anthropic") {
+    if (!managesModelKeys(identity)) return problem(ORG_MODEL_KEY_ERRORS.notAdmin.status, ORG_MODEL_KEY_ERRORS.notAdmin.code, ORG_MODEL_KEY_ERRORS.notAdmin.message);
+    if (request.method === "DELETE") return json({ modelKeys: await computer.modelKeyDelete(accountId, "anthropic") });
+    const input = await agentBody(request);
+    if (input instanceof Response) return input;
+    const result = await computer.modelKeySet(accountId, "anthropic", input.key);
+    if (!result.ok) return problem(result.status, result.code, result.message);
+    return json({ modelKeys: result.modelKeys, verified: result.verified });
+  }
+
   if (route === "POST /v1/computer") {
     const reply = await computer.ensureComputer(accountId);
     if (reply.status === 503) {
@@ -227,7 +252,7 @@ export async function routeComputerDashboard(
       console.error(JSON.stringify({ level: "error", event: "computer.create_failed", status: reply.status, message: reply.error }));
       return problem(503, "computer_unavailable", "The computer cannot be started right now");
     }
-    return json(await body(env, accountId, identity.userId), reply.status === 202 ? 202 : 200);
+    return json(await body(env, accountId, identity), reply.status === 202 ? 202 : 200);
   }
 
   if (route === "GET /v1/computer/sessions") return json({ sessions: await computer.sessions(accountId) });

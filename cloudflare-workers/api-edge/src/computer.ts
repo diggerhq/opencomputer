@@ -48,6 +48,13 @@ export const COMPUTER_ERROR_MESSAGES: Record<string, string> = {
     "That connect code is not valid. Get a new one from the dashboard.",
   computer_harness_unavailable:
     "That agent isn't available on this computer yet.",
+  // The organization's own model API key.
+  computer_model_key_format:
+    "That's not an Anthropic API key. It starts with sk-ant-api.",
+  computer_model_key_rejected:
+    "Anthropic didn't accept that key. Check it in the Anthropic Console and paste it again.",
+  computer_model_key_admin_only:
+    "Only an organization admin can change its API keys.",
   invalid_request: "That choice isn't valid.",
 };
 
@@ -245,6 +252,39 @@ function publicComputerStatus(body: Record<string, unknown>) {
     },
     plan: body.plan === "paid" ? "paid" : "free",
     ...(agent ? { agent } : {}),
+    // An older backend sends neither, and the dashboard then hides the key.
+    ...(record(body.modelKeys)
+      ? {
+          modelKeys: publicModelKeys(body.modelKeys),
+          canManageModelKeys: body.canManageModelKeys === true,
+        }
+      : {}),
+  };
+}
+
+/** The organization's own model keys: which are set, by their last four characters, never the keys. */
+function publicModelKeys(value: unknown) {
+  const keys = record(value) ?? {};
+  const anthropic = record(keys.anthropic);
+  return {
+    anthropic:
+      anthropic &&
+      typeof anthropic.last4 === "string" &&
+      /^[A-Za-z0-9_-]{4}$/.test(anthropic.last4)
+        ? {
+            last4: anthropic.last4,
+            ...(typeof anthropic.setAt === "string"
+              ? { setAt: anthropic.setAt }
+              : {}),
+          }
+        : null,
+  };
+}
+
+function publicModelKeysResult(body: Record<string, unknown>) {
+  return {
+    modelKeys: publicModelKeys(body.modelKeys),
+    ...(typeof body.verified === "boolean" ? { verified: body.verified } : {}),
   };
 }
 
@@ -360,6 +400,17 @@ const COMPUTER_ROUTES: ReadonlyArray<{
   },
   { method: "PUT", suffix: "/computer/agent/codex", shape: publicAgentOnly },
   { method: "DELETE", suffix: "/computer/agent/codex", shape: null },
+  // The organization's own Anthropic API key (admins; the backend checks).
+  {
+    method: "PUT",
+    suffix: "/computer/model-keys/anthropic",
+    shape: publicModelKeysResult,
+  },
+  {
+    method: "DELETE",
+    suffix: "/computer/model-keys/anthropic",
+    shape: publicModelKeysResult,
+  },
 ];
 
 function computerRoute(method: string, suffix: string) {

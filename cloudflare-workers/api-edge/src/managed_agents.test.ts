@@ -6740,6 +6740,26 @@ describe("organization computer (work 052)", () => {
     await expect(response.json()).resolves.toEqual({ ...computerStatus, agent });
   });
 
+  it("passes the organization's model keys as last four and date only", async () => {
+    const { response } = await call(
+      "GET",
+      "/computer",
+      Response.json({
+        ...computerStatus,
+        modelKeys: {
+          anthropic: { last4: "AbC1", setAt: "2026-12-03T00:00:00.000Z", sealed: "secret" },
+          openai: { last4: "<script>", setAt: "x" },
+        },
+        canManageModelKeys: true,
+      }),
+    );
+    await expect(response.json()).resolves.toEqual({
+      ...computerStatus,
+      modelKeys: { anthropic: { last4: "AbC1", setAt: "2026-12-03T00:00:00.000Z" } },
+      canManageModelKeys: true,
+    });
+  });
+
   it("keeps the minimal agent block and omits absent optionals", async () => {
     const minimal = {
       choice: "credits",

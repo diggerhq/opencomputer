@@ -1,6 +1,13 @@
 import { useContext, useEffect, useRef, useState, type ReactNode } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { Cpu, ExternalLink, Loader2, Plus, RefreshCw } from 'lucide-react'
+import {
+  Cpu,
+  ExternalLink,
+  KeyRound,
+  Loader2,
+  Plus,
+  RefreshCw,
+} from 'lucide-react'
 import { useSearchParams } from 'react-router-dom'
 import { ConfirmDialog } from '@/components/confirm-dialog'
 import { GithubMark } from '@/components/github-mark'
@@ -31,13 +38,15 @@ import {
   openAuthorizationWindow,
 } from './authorization-window'
 import { AgentManage, LinkSlack } from './AgentStep'
+import { OrgModelKey } from './OrgModelKey'
 import { computerQueryKey, getComputer } from './computer-api'
 import { SlackInstallButton, UnlinkSlackDialog } from './computer-slack'
 import { slackLinks } from './computer-state'
 
 // The organization's connections: the Slack app the computer answers in and
 // the GitHub accounts it works in, each person's model subscriptions (and
-// the Slack user they belong to, work 083), then, less prominently, the Google and
+// the Slack user they belong to, work 083) and the organization's own API
+// key for everyone else's threads, then, less prominently, the Google and
 // Linear accounts agents call through callService(). Serverless agents also
 // send people here to link a channel identity or connect an account
 // (`?channel_link=…`, `?connect=1&service=…`).
@@ -196,6 +205,7 @@ export default function ManagedAgentConnections() {
 
         {computerEnabled ? <SlackConnection /> : null}
         {computerEnabled ? <ModelConnection /> : null}
+        {computerEnabled ? <ApiKeyConnection /> : null}
         <GitHubConnection />
         <OtherConnections />
       </div>
@@ -396,6 +406,27 @@ function ModelConnection() {
         <AgentManage
           agent={agent}
           slackInstalled={status.data?.slack.installed ?? false}
+        />
+      </div>
+    </ServiceCard>
+  )
+}
+
+/** The organization's own API key, for every thread without a subscription. */
+function ApiKeyConnection() {
+  const status = useQuery({ queryKey: computerQueryKey, queryFn: getComputer })
+  const modelKeys = status.data?.modelKeys
+  if (!modelKeys) return null
+  return (
+    <ServiceCard
+      icon={<KeyRound className="size-4" aria-hidden />}
+      title="Organization API key"
+      summary="Run everyone's threads on your own Anthropic account."
+    >
+      <div className="px-5 py-4 sm:pl-18">
+        <OrgModelKey
+          modelKeys={modelKeys}
+          canManage={status.data?.canManageModelKeys ?? false}
         />
       </div>
     </ServiceCard>
