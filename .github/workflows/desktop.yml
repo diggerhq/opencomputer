@@ -153,9 +153,11 @@ jobs:
       # CSC_LINK: ${{ secrets.WIN_CERTIFICATE_P12_BASE64 }}
       # CSC_KEY_PASSWORD: ${{ secrets.WIN_CERTIFICATE_PASSWORD }}
       CSC_IDENTITY_AUTO_DISCOVERY: "false"
+    # A job's defaults replace the workflow's, so restate the directory.
     defaults:
       run:
         shell: bash
+        working-directory: desktop
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
