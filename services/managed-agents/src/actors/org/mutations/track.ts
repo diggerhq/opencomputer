@@ -19,6 +19,10 @@ import { applied, refuse, type MutationFn, type MutationRefusal } from "./outcom
 import type { MutationName } from "./table.js";
 import { deleteThread, threadOf } from "./thread.js";
 
+// The web app's placeholder for a track with no name yet; sent as a name, it is not a person's choice.
+const DEFAULT_TRACK_NAME = "New track";
+const isDefaultName = (name: string | null) => name !== null && name.trim() === DEFAULT_TRACK_NAME;
+
 const isRefusal = (v: unknown): v is MutationRefusal => typeof v === "object" && v !== null && (v as { ok?: unknown }).ok === false;
 
 /** The track `tid` names, if `p` may see it. */
@@ -83,7 +87,7 @@ const trackCreate: MutationFn = (tx, p, args, { person }) => {
   const source = (w ?? startBox)?.s ?? null;
   const origin = source ? parse<Origin>(source.origin, { type: "api", client: null, slack: null }) : { type: "api", client: null, slack: null };
   const audience = `member:${owner}`;
-  const title = typeof name === "string" && name.trim() !== "" ? name.trim() : null;
+  const title = typeof name === "string" && name.trim() !== "" && !isDefaultName(name) ? name.trim() : null;
   tx.sql.exec(
     "INSERT INTO track (id, owner, name, name_by, agent_session, position, created_by, version, audience) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
     tid,
@@ -133,7 +137,7 @@ const trackRename: MutationFn = (tx, p, args) => {
   const t = trackOf(tx, p, args.tid);
   if (isRefusal(t)) return t;
   if (!ownerOrRole(p, t)) return refuse("not_found");
-  if (p.kind === "agent" && isPerson(t.name_by)) return refuse("refused", "user_set");
+  if (p.kind === "agent" && isPerson(t.name_by) && !isDefaultName(t.name)) return refuse("refused", "user_set");
   const by = byFor(p, args);
   const former = parse<string[]>(t.former_names, []);
   if (t.name !== null) former.push(t.name);

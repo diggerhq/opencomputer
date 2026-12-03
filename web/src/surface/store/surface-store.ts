@@ -621,7 +621,7 @@ export function createSurface(o: SurfaceOptions) {
     // From the empty page or a track: a track with no thread yet.
     startTrack() {
       const tid = makeId('trk')
-      mutate('track.create', { tid, agentSessionId: makeId('cs'), name: 'New track' })
+      mutate('track.create', { tid, agentSessionId: makeId('cs') })
       set({ openTracks: { ...get().openTracks, [tid]: true } })
       go({ ...NOWHERE, track: tid })
     },
