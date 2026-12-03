@@ -25,8 +25,6 @@ export function TrackDoc({ track }: { track: TrackView }) {
   const key = `d:${tid}`
   const doc = useS((s) => s.rows.doc.get(tid))
   const draft = useS((s) => s.drafts[key])
-  const beside = useS((s) => s.loc.thread !== null)
-  const layout = useS((s) => s.layout[tid] ?? 'L1')
   // Unsaved text found here means the editor was left open.
   const [editing, setEditing] = useState(draft !== undefined)
   // The Doc the edit started from: a save over a newer one is merged with it.
@@ -110,22 +108,9 @@ export function TrackDoc({ track }: { track: TrackView }) {
             </Button>
           </>
         ) : (
-          <>
-            {beside && (
-              <Button
-                size="xs"
-                variant="outline"
-                onClick={() =>
-                  surface.setLayout(tid, layout === 'L2' ? 'L1' : 'L2')
-                }
-              >
-                {layout === 'L2' ? 'Narrow' : 'Read wide'}
-              </Button>
-            )}
-            <Button size="xs" variant="outline" onClick={() => start(doc)}>
-              Edit
-            </Button>
-          </>
+          <Button size="xs" variant="outline" onClick={() => start(doc)}>
+            Edit
+          </Button>
         )}
       </div>
       {editing ? (

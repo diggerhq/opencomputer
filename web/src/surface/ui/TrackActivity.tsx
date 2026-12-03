@@ -12,7 +12,14 @@ import { SettingsPickers } from './SettingsPickers'
 
 // A track's conversation: its agent's turns, its proposals, and the composer.
 
-export function TrackActivity({ track }: { track: TrackView }) {
+// `onThreads`: the "waiting on you" pill opens the side pane's Threads.
+export function TrackActivity({
+  track,
+  onThreads,
+}: {
+  track: TrackView
+  onThreads: () => void
+}) {
   const surface = useSurface()
   const tid = track.id
   const blocks = track.proposals.filter((p) => p.type !== 'edit')
@@ -62,7 +69,7 @@ export function TrackActivity({ track }: { track: TrackView }) {
           <div className="flex justify-center pt-2">
             <button
               className="bg-status-pending-bg border-status-pending/25 hover:border-status-pending/50 text-meta inline-flex h-7 items-center gap-2 rounded-full border px-3 transition-colors outline-none focus-visible:underline"
-              onClick={() => surface.setTrackTab(tid, 'threads')}
+              onClick={onThreads}
             >
               <Mk mark="blocked" small />
               {waiting === 1 ? '1 thread waits' : `${waiting} threads wait`} on

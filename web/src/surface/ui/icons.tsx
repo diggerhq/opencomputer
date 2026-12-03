@@ -40,6 +40,7 @@ export const I = {
   up: <ArrowUp className={ic} />,
   back: <ArrowLeft className={ic} />,
   side: <PanelLeft className="size-4" />,
+  pane: <PanelRight className="size-4" />,
   compose: <SquarePen className="size-4" />,
   theme: <SunMoon className="size-4" />,
   help: <CircleHelp className="size-4" />,
