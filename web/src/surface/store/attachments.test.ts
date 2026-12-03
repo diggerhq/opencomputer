@@ -200,6 +200,13 @@ describe('after a reload', () => {
     held = []
     s.close()
   })
+
+  it("keeps a track's Doc and Results tab, and drops the Threads tab that hid its conversation", async () => {
+    const kept = JSON.stringify({ trackTab: { tr_a: 'threads', tr_b: 'doc', tr_c: 'results', tr_d: 'activity' } })
+    const { s } = await open(kept)
+    expect(s.get().trackTab).toEqual({ tr_b: 'doc', tr_c: 'results' })
+    s.close()
+  })
 })
 
 describe('a deployment with no store for files', () => {

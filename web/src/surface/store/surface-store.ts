@@ -77,7 +77,6 @@ export function createSurface(o: SurfaceOptions) {
     missing: {},
     unopened: {},
     layout: {},
-    trackTab: {},
     listHidden: false,
     openTracks: {},
     earlierOpen: false,
@@ -89,6 +88,11 @@ export function createSurface(o: SurfaceOptions) {
     reviewMode: 'summary',
     ...kept,
     loc: somewhere ? here : (kept.loc ?? NOWHERE),
+    // A track's tab kept by an older version may be one the pane no longer
+    // has ('threads'), which would hide its conversation.
+    trackTab: Object.fromEntries(
+      Object.entries(kept.trackTab ?? {}).filter(([, t]) => t === 'doc' || t === 'results'),
+    ),
   }))
   const get = store.getState
   const set = store.setState
