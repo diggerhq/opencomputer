@@ -51,8 +51,8 @@ main {
 
 /* The pitch */
 .mark { width: 36px; height: 36px; margin-bottom: 28px; display: block; }
-.mark rect { fill: var(--paper); stroke: var(--ink); stroke-width: 1.5; }
-.mark path { fill: none; stroke: var(--ink); stroke-width: 2.6; stroke-linecap: round; stroke-linejoin: round; }
+.mark rect { fill: var(--paper); stroke: var(--ink); stroke-opacity: 0.12; stroke-width: 1.5; }
+.mark path { fill: var(--ink); }
 h1 {
   font-size: 34px;
   line-height: 1.15;
