@@ -60,7 +60,7 @@ export function StartBox() {
       />
       <p className="text-muted-foreground mt-4 text-center text-sm">
         No need to say what kind of thing it is.
-        {surface.host.platform === 'desktop' && ' From any other app: ⌥Space.'}
+        {surface.host.hotkey && ` From any other app: ${surface.host.hotkey}.`}
       </p>
       <Button
         type="button"

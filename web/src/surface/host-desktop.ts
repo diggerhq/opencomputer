@@ -20,7 +20,7 @@ type FromMain =
 export interface Bridge {
   send(msg: Record<string, unknown>): void
   on(cb: (msg: FromMain) => void): void
-  host: { platform: 'desktop'; principal: Principal; name?: string }
+  host: { platform: 'desktop'; principal: Principal; name?: string; hotkey?: string }
 }
 
 declare global {
@@ -57,6 +57,7 @@ export function desktopHost(oc: Bridge): Host {
     platform: 'desktop',
     principal: oc.host.principal,
     name: oc.host.name,
+    hotkey: oc.host.hotkey,
     // The shell answers `/api` only to its own page, which says so (spec 24.2).
     api: {
       fetch(path, init) {

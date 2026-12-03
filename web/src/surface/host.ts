@@ -17,6 +17,8 @@ export interface Host {
   principal: Principal
   // The person's name, where the host knows it.
   name?: string
+  // The system-wide shortcut to the start box, as the host names it (desktop only).
+  hotkey?: string
   api: {
     fetch(path: string, init?: RequestInit): Promise<Response>
     // An attachment's bytes to their signed URL, with progress (work 126, K3):
