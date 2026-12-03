@@ -1,6 +1,9 @@
-import { useContext, useMemo, type ComponentProps } from 'react'
+import { useContext, useMemo, type ComponentProps, type ReactNode } from 'react'
 import ReactMarkdown, { defaultUrlTransform } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
+import { Button } from '@/components/ui/button'
+import { CopyLabel } from '@/components/copy-row'
+import { useCopy } from '@/lib/use-copy'
 import { cn } from '@/lib/utils'
 import { MarkdownLinkContext } from './markdown-link'
 import { MermaidBlock } from './MermaidBlock'
@@ -87,6 +90,32 @@ function Anchor({ children, ...props }: ComponentProps<'a'>) {
     </a>
   )
   return link ? link(props.href, plain) : plain
+}
+
+// A code block with Copy in its top right corner, shown on hover (always on a
+// touch screen), the same as a diagram's.
+function CopyableBlock({
+  source,
+  children,
+}: {
+  source: string
+  children: ReactNode
+}) {
+  const [copied, copy] = useCopy(source.replace(/\n$/, ''))
+  return (
+    <div className="group/code relative my-3 [&>div:first-child]:my-0">
+      {children}
+      <Button
+        variant="ghost"
+        size="xs"
+        className="bg-background/80 absolute top-1.5 right-1.5 opacity-0 transition-opacity group-hover/code:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:opacity-100"
+        onClick={copy}
+        aria-label="Copy code"
+      >
+        <CopyLabel copied={copied} />
+      </Button>
+    </div>
+  )
 }
 
 // Made once per size, not per render: a component made anew each render is a
@@ -180,17 +209,17 @@ function markdownComponents(
         </div>
       )
       const code = node?.children[0]
+      if (code?.type !== 'element') return block
+      const source = code.children
+        .map((c) => (c.type === 'text' ? c.value : ''))
+        .join('')
       if (
-        code?.type !== 'element' ||
         !String(code.properties.className ?? '')
           .split(/[\s,]+/)
           .includes('language-mermaid')
       ) {
-        return block
+        return <CopyableBlock source={source}>{block}</CopyableBlock>
       }
-      const source = code.children
-        .map((c) => (c.type === 'text' ? c.value : ''))
-        .join('')
       return (
         <MermaidBlock
           source={source}
