@@ -381,6 +381,27 @@ describe("track mutations", () => {
     });
   });
 
+  it("the track's agent renames a track still under the default \"New track\" name", async () => {
+    await withOrg((sql) => {
+      ok(run(sql, A, "track.create", { tid: tid(1), agentSessionId: agentSid(1), name: "New track" }));
+      expect(track(sql, tid(1))).toMatchObject({ name: null, name_by: null });
+      ok(run(sql, agent(agentSid(1)), "track.rename", { tid: tid(1), name: "Dock" }));
+      expect(track(sql, tid(1))).toMatchObject({ name: "Dock", name_by: `agent:${agentSid(1)}` });
+      // A person's own name still holds.
+      ok(run(sql, A, "track.rename", { tid: tid(1), name: "Harbor" }));
+      expect(run(sql, agent(agentSid(1)), "track.rename", { tid: tid(1), name: "Port" })).toMatchObject({ ok: false, code: "refused", reason: "user_set" });
+    });
+  });
+
+  it("an older track a person left as \"New track\" is still the agent's to rename", async () => {
+    await withOrg((sql) => {
+      ok(run(sql, A, "track.create", { tid: tid(1), agentSessionId: agentSid(1) }));
+      sql.exec("UPDATE track SET name = 'New track', name_by = 'user:usr_a' WHERE id = ?", tid(1));
+      ok(run(sql, agent(agentSid(1)), "track.rename", { tid: tid(1), name: "Dock" }));
+      expect(track(sql, tid(1))).toMatchObject({ name: "Dock", name_by: `agent:${agentSid(1)}` });
+    });
+  });
+
   it("track.dissolve with threads: 'stop' interrupts the working threads", async () => {
     await withOrg((sql) => {
       seedThread(sql, sid(1), "usr_a", { summary: { status: "running" } });
