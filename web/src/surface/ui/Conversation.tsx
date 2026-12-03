@@ -23,6 +23,7 @@ import {
 import { useConversation, useSurface } from '../hooks'
 import { GROUP, ThreadGroup } from './ThreadRows'
 import {
+  failuresThatMatter,
   formatDuration,
   type Entry,
   type Item,
@@ -154,19 +155,20 @@ const SLOT = 'flex size-3.5 flex-none items-center justify-center'
 const FOLD =
   'group text-muted-foreground hover:text-foreground focus-visible:text-foreground flex max-w-full min-w-0 items-center gap-1.5 rounded-sm text-meta outline-none'
 
-function StepLine({ step }: { step: Step }) {
+// A failure the agent got past keeps its × and its word, in the plain color.
+function StepLine({ step, loud }: { step: Step; loud: boolean }) {
   return (
     <div
       className={cn(
         'text-muted-foreground text-meta flex items-start gap-2',
-        step.status === 'failed' && 'text-status-error',
+        loud && 'text-status-error',
       )}
     >
       <span
         className={cn(
           SLOT,
           '[&>svg]:text-faint h-lh',
-          step.status === 'failed' && '[&>svg]:text-status-error',
+          loud && '[&>svg]:text-status-error',
         )}
       >
         {step.status === 'running' ? (
@@ -187,8 +189,9 @@ function StepLine({ step }: { step: Step }) {
 
 const seconds = (ms: number) => `${Math.max(1, Math.round(ms / 1000))}s`
 
-function EntryView({ entry }: { entry: Entry }) {
-  if (entry.kind === 'step') return <StepLine step={entry} />
+function EntryView({ entry, loud }: { entry: Entry; loud: Set<Step> }) {
+  if (entry.kind === 'step')
+    return <StepLine step={entry} loud={loud.has(entry)} />
   if (entry.kind === 'text')
     return (
       <div className="text-foreground/85 text-meta">
@@ -256,9 +259,8 @@ function liveClock(ms: number): string {
 function LiveWork({ item }: { item: Extract<Item, { kind: 'work' }> }) {
   const now = useNow(true)
   const elapsed = Math.max(0, now - Date.parse(item.at))
-  const failed = item.entries.filter(
-    (en) => en.kind === 'step' && en.status === 'failed',
-  ).length
+  const loud = failuresThatMatter(item.entries)
+  const failed = loud.size
   const nowEntry = current(item)
   const spoken =
     nowEntry?.kind === 'step'
@@ -286,7 +288,9 @@ function LiveWork({ item }: { item: Extract<Item, { kind: 'work' }> }) {
         {item.entries.length === 0 ? (
           <div className="text-muted-foreground text-meta">Starting</div>
         ) : (
-          item.entries.map((en) => <EntryView key={en.key} entry={en} />)
+          item.entries.map((en) => (
+            <EntryView key={en.key} entry={en} loud={loud} />
+          ))
         )}
       </div>
       <span className="sr-only" role="status">
@@ -303,9 +307,8 @@ function Work({ item }: { item: Extract<Item, { kind: 'work' }> }) {
 }
 
 function SettledWork({ item }: { item: Extract<Item, { kind: 'work' }> }) {
-  const failed = item.entries.filter(
-    (en) => en.kind === 'step' && en.status === 'failed',
-  ).length
+  const loud = failuresThatMatter(item.entries)
+  const failed = loud.size
   // The working mark is for a step running now, not for a turn that is waiting.
   const now = current(item)
   const running =
@@ -327,7 +330,7 @@ function SettledWork({ item }: { item: Extract<Item, { kind: 'work' }> }) {
       </CollapsibleTrigger>
       <CollapsibleContent className={cn(FOLD_BODY, 'mt-1.5 ml-1.5')}>
         {item.entries.map((en) => (
-          <EntryView key={en.key} entry={en} />
+          <EntryView key={en.key} entry={en} loud={loud} />
         ))}
       </CollapsibleContent>
     </Collapsible>
@@ -365,6 +368,7 @@ function SubagentGroup({ subs }: { subs: SubRow[] }) {
 // Opened in place: what kind it is and what it spent, its steps and answer.
 function SubagentRow({ row: r }: { row: SubRow }) {
   const { sub, steps } = r
+  const loud = failuresThatMatter(steps)
   const running = sub.status === 'running'
   const failed = sub.status === 'failed'
   const meta = [
@@ -420,10 +424,10 @@ function SubagentRow({ row: r }: { row: SubRow }) {
           <div className="text-faint tabular-nums">{meta.join(' · ')}</div>
         )}
         {r.before.map((en) => (
-          <EntryView key={en.key} entry={en} />
+          <EntryView key={en.key} entry={en} loud={loud} />
         ))}
         {steps.map((st) => (
-          <StepLine key={st.key} step={st} />
+          <StepLine key={st.key} step={st} loud={loud.has(st)} />
         ))}
         {!steps.length && !answer && (
           <div className="text-muted-foreground">No steps yet</div>
