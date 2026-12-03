@@ -199,7 +199,7 @@ function Shell({
                 className="text-muted-foreground hover:bg-row-hover mx-2 mb-1 min-h-11 justify-start gap-2 px-2 font-normal"
                 onClick={() => surface.startTrack()}
               >
-                {I.track}Start a track
+                {I.track}Start a track<Kbd className="ml-auto">⇧N</Kbd>
               </Button>
               {ready ? <List /> : <div className="flex-1" />}
               <div className="text-muted-foreground text-meta flex items-center gap-1 border-t px-2 py-2 max-[700px]:hidden">
