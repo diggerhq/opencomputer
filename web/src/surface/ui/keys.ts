@@ -24,7 +24,7 @@ export function bindKeys(root: HTMLElement, surface: Surface): () => void {
   const plain = (fn: (e: KeyboardEvent) => void) => (e: KeyboardEvent) => {
     if (typing(e) || e.metaKey || e.ctrlKey || e.altKey) return
     const s = surface.get()
-    if (s.palette || s.keysSheet) return
+    if (s.palette || s.keysSheet || s.mergeBlocked) return
     e.preventDefault()
     fn(e)
   }
@@ -110,7 +110,7 @@ export function bindKeys(root: HTMLElement, surface: Surface): () => void {
       m: plain(() => {
         const t = openThread()
         if (!t || t.done || !t.proposals.some((x) => x.type === 'done')) return
-        const pulls = t.results.filter(mergeable)
+        const pulls = t.results.filter((r) => mergeable(r))
         if (pulls.length === 1) surface.merge(pulls[0].id)
       }),
       t: plain(() => {

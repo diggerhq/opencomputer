@@ -21,7 +21,7 @@ import { blockedIn } from './blocked'
 import { watchConversations } from './conversations'
 import { hotPathMeter, appTurnFact } from './hot-path'
 import { saveMerged } from './doc-save'
-import { OUT_OF_CREDITS, sayFailure, sayMergeFailure, whatFailed } from './failure-text'
+import { FORCEABLE, OUT_OF_CREDITS, sayFailure, sayMergeFailure, whatFailed } from './failure-text'
 import { mergeable, pullNumber, revertOf, underWay } from './pulls'
 import { hurriedClient } from './hurried-client'
 import { overlay } from './overlay'
@@ -76,6 +76,7 @@ export function createSurface(o: SurfaceOptions) {
     convos: {},
     toasts: [],
     unmerged: {},
+    mergeBlocked: null,
     palette: false,
     keysSheet: false,
     earlierNext: {},
@@ -311,6 +312,8 @@ export function createSurface(o: SurfaceOptions) {
       const why = sayMergeFailure(f)
       const id = (e.args as { resultId: string }).resultId
       if (e.name === 'result.merge') set({ unmerged: { ...get().unmerged, [id]: { why, head: get().base.result.get(id)?.pull?.head ?? null } } })
+      // Held back by checks or reviews, not by GitHub: theirs to force or wait on.
+      if (e.name === 'result.merge' && FORCEABLE.has(f.reason) && !(e.args as { force?: boolean }).force) return set({ mergeBlocked: { resultId: id, why } })
       return toast({ text: `${what}: ${why}`, tone: 'error' })
     }
     // What the person typed is not lost: it goes back in its box, unless
@@ -716,16 +719,17 @@ export function createSurface(o: SurfaceOptions) {
       if (op?.name === 'result.merge') return actions.revert((op.args as { resultId: string }).resultId)
       mutate('undo', { opId })
     },
-    // Work 118: one click merges the pull request as the person saw it. Nothing is asked first; Undo reverts it.
-    merge(resultId: string) {
+    // Work 118: one click merges the pull request as the person saw it; Undo reverts it. Checks still
+    // running or reviews not given hold it back, and the person is asked (`mergeBlocked`); `force` merges past them.
+    merge(resultId: string, force = false) {
       const r = get().rows.result.get(resultId)
-      if (!r || !mergeable(r)) return
+      if (!r || !mergeable(r, Date.now(), force)) return
       const unmerged = { ...get().unmerged }
       delete unmerged[resultId]
       set({ unmerged })
       // `head`: what they saw; `at`: when they clicked, so one queued offline does not land much later.
       const head = r.pull?.head
-      const sent = mutate('result.merge', { resultId, ...(head ? { head } : {}), at: Date.now() })
+      const sent = mutate('result.merge', { resultId, ...(head ? { head } : {}), at: Date.now(), ...(force ? { force } : {}) })
       const n = pullNumber(r) ?? ''
       sent.settled.then(
         () => {
@@ -735,6 +739,15 @@ export function createSurface(o: SurfaceOptions) {
         },
         () => {},
       )
+    },
+    forceMerge() {
+      const b = get().mergeBlocked
+      set({ mergeBlocked: null })
+      if (b) actions.merge(b.resultId, true)
+    },
+    // Wait: the refusal stays on the result until its pull request moves.
+    dismissMergeBlocked() {
+      set({ mergeBlocked: null })
     },
     revert(resultId: string) {
       const r = get().rows.result.get(resultId)

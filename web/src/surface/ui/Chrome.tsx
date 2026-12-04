@@ -1,6 +1,16 @@
 import { useEffect, useRef } from 'react'
 import { toast } from 'sonner'
 import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from '@/components/ui/alert-dialog'
+import {
   Dialog,
   DialogContent,
   DialogDescription,
@@ -9,6 +19,7 @@ import {
 } from '@/components/ui/dialog'
 import { Kbd, KbdGroup } from '@/components/ui/kbd'
 import { useS, useSurface } from '../hooks'
+import { pullNumber } from '../store/pulls'
 import { oneLayer } from './one-layer'
 
 // What the surface says, through sonner: the store decides when a toast comes
@@ -111,5 +122,34 @@ export function KeysSheet() {
         </dl>
       </DialogContent>
     </Dialog>
+  )
+}
+
+// A merge held back by checks or reviews (work 118): the person says whether
+// to force it past them or wait. GitHub's own rules still hold either way.
+export function MergeBlocked() {
+  const surface = useSurface()
+  const blocked = useS((s) => s.mergeBlocked)
+  const n = useS((s) => {
+    const r = s.mergeBlocked ? s.rows.result.get(s.mergeBlocked.resultId) : undefined
+    return r ? pullNumber(r) : null
+  })
+  return (
+    <AlertDialog open={blocked !== null} onOpenChange={(open) => !open && surface.dismissMergeBlocked()}>
+      <AlertDialogContent onEscapeKeyDown={oneLayer}>
+        <AlertDialogHeader>
+          <AlertDialogTitle>Merge blocked</AlertDialogTitle>
+          <AlertDialogDescription>
+            {n ? `#${n}` : 'The pull request'} was not merged: {blocked?.why}. Wait for it, or force the merge now.
+          </AlertDialogDescription>
+        </AlertDialogHeader>
+        <AlertDialogFooter>
+          <AlertDialogCancel>Wait</AlertDialogCancel>
+          <AlertDialogAction variant="destructive" onClick={() => surface.forceMerge()}>
+            Force merge
+          </AlertDialogAction>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
   )
 }

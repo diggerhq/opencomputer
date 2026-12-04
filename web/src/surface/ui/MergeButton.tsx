@@ -4,8 +4,9 @@ import { Button } from '@/components/ui/button'
 import { useSurface } from '../hooks'
 import { mergeable, pullNumber } from '../store/pulls'
 
-// Merge, wherever a pull request result is drawn (work 118): one click, nothing
-// asked, and nothing at all where the pull request cannot merge. It sits
+// Merge, wherever a pull request result is drawn (work 118): one click, asked
+// only when checks or reviews hold it back (MergeBlocked), and nothing at all
+// where the pull request cannot merge. It sits
 // inside rows and cards that are themselves clicked, so its click and its
 // Enter are its own.
 export function MergeButton({

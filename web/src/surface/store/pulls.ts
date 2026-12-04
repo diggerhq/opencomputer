@@ -61,9 +61,11 @@ const CLEAN = new Set(['success', 'neutral', 'skipped'])
 
 // Whether one click merges this pull request: it is open, not a draft, and
 // its checks, if it has any, passed. One GitHub has said nothing about yet
-// (no state) is taken as open. GitHub has the last word.
-export function mergeable(r: ResultRow, now = Date.now()): boolean {
+// (no state) is taken as open. GitHub has the last word. `force`: the person
+// chose to merge past its checks.
+export function mergeable(r: ResultRow, now = Date.now(), force = false): boolean {
   if (r.type !== 'pr' || (r.state ?? 'open') !== 'open' || r.pull?.draft === true || underWay(r, now)) return false
+  if (force) return true
   const checks = r.pull?.checks
   return typeof checks !== 'string' || CLEAN.has(checks)
 }

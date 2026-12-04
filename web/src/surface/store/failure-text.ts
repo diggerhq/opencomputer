@@ -42,6 +42,9 @@ export function sayFailure(f: Pick<Failure, 'code' | 'reason'>): string {
   return f.reason || CODES[f.code] || f.code
 }
 
+// Refusals a person may choose to merge past (work 118): they are asked, not told.
+export const FORCEABLE = new Set(['checks_running', 'checks_failing', 'review_pending', 'changes_requested'])
+
 // Why a pull request was not merged, or its merge not reverted (work 118).
 const MERGE: Record<string, string> = {
   changed: 'it changed since you looked',
@@ -52,14 +55,17 @@ const MERGE: Record<string, string> = {
   stale: 'that click was a while ago, so merge again if you still mean it',
   checks_failing: 'a check did not pass',
   checks_running: 'its checks are still running',
+  review_pending: 'a review is still pending',
+  changes_requested: 'a reviewer asked for changes',
   merging: 'someone else is merging it',
   writers_only: 'only people who can write to this thread can merge it',
   github_not_connected: 'GitHub is not connected',
 }
 export function sayMergeFailure(f: Pick<Failure, 'code' | 'reason' | 'detail'>): string {
-  const { message, check } = (f.detail ?? {}) as { message?: unknown; check?: unknown }
+  const { message, check, reviewer } = (f.detail ?? {}) as { message?: unknown; check?: unknown; reviewer?: unknown }
   if (f.reason === 'checks_failing' && typeof check === 'string') return `its check “${check}” did not pass`
   if (f.reason === 'checks_running' && typeof check === 'string') return `its check “${check}” is still running`
+  if (f.reason === 'review_pending' && typeof reviewer === 'string') return `a review from ${reviewer} is still pending`
   const said = MERGE[f.reason] ?? MERGE[f.code]
   if (said) return said
   // GitHub's own words: a rule of the repository, a failing required check.
