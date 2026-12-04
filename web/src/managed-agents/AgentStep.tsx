@@ -382,29 +382,33 @@ function AgentOption({
       aria-checked={checked}
       onClick={onSelect}
       className={cn(
-        'bg-panel focus-visible:ring-ring/50 flex items-start gap-3 rounded-lg border p-4 text-left transition-colors outline-none focus-visible:ring-3',
+        'bg-panel focus-visible:ring-ring/50 flex flex-col gap-3 rounded-lg border p-4 text-left transition-colors outline-none focus-visible:ring-3',
         checked
           ? 'border-foreground ring-foreground ring-1'
           : 'hover:bg-muted/40',
       )}
     >
-      <span
-        className="[&>span]:flex [&>span]:size-6 [&>span]:items-center [&>span]:justify-center [&>span]:rounded-md [&>span]:text-xs"
-        aria-hidden
-      >
-        {mark}
+      {/* The mark and the radio share the top row, so the name and plans get
+          the card's full width and break between words, never inside one. */}
+      <span className="flex w-full items-center justify-between">
+        <span
+          className="[&>span]:flex [&>span]:size-6 [&>span]:items-center [&>span]:justify-center [&>span]:rounded-md [&>span]:text-xs"
+          aria-hidden
+        >
+          {mark}
+        </span>
+        <span
+          className={cn(
+            'size-4 shrink-0 rounded-full border',
+            checked && 'border-foreground border-[5px]',
+          )}
+          aria-hidden
+        />
       </span>
-      <span className="min-w-0 flex-1">
+      <span className="block [overflow-wrap:normal]">
         <span className="text-foreground block font-semibold">{name}</span>
         <span className="block">{plans}</span>
       </span>
-      <span
-        className={cn(
-          'mt-0.5 size-4 shrink-0 rounded-full border',
-          checked && 'border-foreground border-[5px]',
-        )}
-        aria-hidden
-      />
     </button>
   )
 }
