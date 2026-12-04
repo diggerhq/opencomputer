@@ -190,7 +190,7 @@ describe("merging a result's pull request (work 118)", () => {
   const github = (answers: Record<string, (body: Record<string, unknown>) => Response>) => {
     const mock = vi.fn(async (url: string, init: RequestInit) => {
       const key = `${init.method ?? "GET"} ${url.replace("https://api.github.com", "").replace("/repos/o/r", "")}`;
-      const answer = answers[key];
+      const answer = { ...QUIET, ...answers }[key];
       if (!answer) throw new Error(`unexpected ${key}`);
       return answer(init.body ? (JSON.parse(init.body as string) as Record<string, unknown>) : {});
     });
@@ -199,6 +199,14 @@ describe("merging a result's pull request (work 118)", () => {
   };
   const sent = (mock: ReturnType<typeof github>) => mock.mock.calls.map(([url, init]) => `${init.method ?? "GET"} ${url.replace("https://api.github.com", "").replace("/repos/o/r", "")}`);
   const CHECKS = `GET /commits/${HEAD}/check-runs?per_page=100&filter=latest`;
+  const STATUS = `GET /commits/${HEAD}/status?per_page=100`;
+  const REVIEWS = "POST /graphql";
+  /** What a merge reads beside the check runs: no commit statuses, no review asked for. */
+  const QUIET: Record<string, (body: Record<string, unknown>) => Response> = {
+    [STATUS]: () => Response.json({ statuses: [] }),
+    [REVIEWS]: () => Response.json({ data: { node: { reviewDecision: null } } }),
+  };
+  const READS = [CHECKS, STATUS, REVIEWS];
   const REPO = "GET ";
   const BASED = "GET /pulls?state=open&base=feat%2Fx&per_page=1";
   const DELETE = "DELETE /git/refs/heads/feat/x";
@@ -218,14 +226,14 @@ describe("merging a result's pull request (work 118)", () => {
     });
     const r = await setup({ ORGS: ns(org), ACCOUNTS: ns(acc) })("POST", `/work/results/${RID}/merge`, { body: { head: HEAD, at: Date.now() }, headers: { "idempotency-key": "k1" } });
     expect(r).toMatchObject({ status: 200, body: { protocol: 1 } });
-    expect(acc.mintGitHubInstallationToken).toHaveBeenCalledWith({ installationId: "5", repositories: ["r"], permissions: { contents: "write", pull_requests: "write", checks: "read" } });
-    expect(sent(mock)).toEqual(["GET /pulls/7", CHECKS, "PUT /pulls/7/merge", "PUT /pulls/7/merge", REPO, BASED, DELETE]);
-    expect(JSON.parse(mock.mock.calls[3]![1].body as string)).toMatchObject({ merge_method: "merge", sha: HEAD, commit_message: expect.stringMatching(/^Merged .*via OpenComputer\./) });
+    expect(acc.mintGitHubInstallationToken).toHaveBeenCalledWith({ installationId: "5", repositories: ["r"], permissions: { contents: "write", pull_requests: "write", checks: "read", statuses: "read" } });
+    expect(sent(mock)).toEqual(["GET /pulls/7", ...READS, "PUT /pulls/7/merge", "PUT /pulls/7/merge", REPO, BASED, DELETE]);
+    expect(JSON.parse(mock.mock.calls[5]![1].body as string)).toMatchObject({ merge_method: "merge", sha: HEAD, commit_message: expect.stringMatching(/^Merged .*via OpenComputer\./) });
     const args = { resultId: RID, head: HEAD, at: expect.any(Number) };
     expect(org.mergeStart).toHaveBeenCalledWith(expect.objectContaining({ kind: "member" }), RID, { name: "result.merge", args, idem: "k1" });
     // Org hears of the merge before GitHub is asked for it.
     expect(org.mergeIntent).toHaveBeenCalledWith(expect.objectContaining({ kind: "member" }), RID, { head: HEAD });
-    expect(org.mergeIntent.mock.invocationCallOrder[0]!).toBeLessThan(mock.mock.invocationCallOrder[2]!);
+    expect(org.mergeIntent.mock.invocationCallOrder[0]!).toBeLessThan(mock.mock.invocationCallOrder[4]!);
     expect(org.mutate).toHaveBeenCalledWith(expect.objectContaining({ kind: "member" }), {
       name: "result.merge",
       args,
@@ -239,7 +247,7 @@ describe("merging a result's pull request (work 118)", () => {
       const org = orgOf(row());
       const mock = github({ "GET /pulls/7": () => Response.json(open), [CHECKS]: runs(), "PUT /pulls/7/merge": () => Response.json({ sha: "b".repeat(40) }), ...after });
       await setup({ ORGS: ns(org), ACCOUNTS: ns(accounts()) })("POST", `/work/results/${RID}/merge`, { body: {} });
-      return { deleted: (org.mutate.mock.calls[0] as unknown as [unknown, { merge: { branchDeleted: boolean } }])[1].merge.branchDeleted, calls: sent(mock).slice(3) };
+      return { deleted: (org.mutate.mock.calls[0] as unknown as [unknown, { merge: { branchDeleted: boolean } }])[1].merge.branchDeleted, calls: sent(mock).slice(5) };
     };
     const off = () => Response.json({ delete_branch_on_merge: false });
     expect(await merge({ [REPO]: () => Response.json({ delete_branch_on_merge: true }) })).toEqual({ deleted: true, calls: [REPO] });
@@ -250,7 +258,7 @@ describe("merging a result's pull request (work 118)", () => {
     const fork = orgOf(row());
     const mock = github({ "GET /pulls/7": () => Response.json({ ...open, head: { ...open.head, repo: { full_name: "them/r" } } }), [CHECKS]: runs(), "PUT /pulls/7/merge": () => Response.json({ sha: "b".repeat(40) }) });
     await setup({ ORGS: ns(fork), ACCOUNTS: ns(accounts()) })("POST", `/work/results/${RID}/merge`, { body: {} });
-    expect(sent(mock)).toHaveLength(3);
+    expect(sent(mock)).toHaveLength(5);
   });
 
   it("refuses with the reason and merges nothing: changed, draft, closed, conflicts, checks, a stale click, GitHub's own", async () => {
@@ -270,10 +278,39 @@ describe("merging a result's pull request (work 118)", () => {
     expect(await refusal({}, { at: Date.now() - 6 * 60_000 })).toMatchObject({ reason: "stale", calls: [] });
     // The checks of the head as GitHub has it now, whatever the surface last heard.
     expect(await refusal({}, {}, undefined, runs({ name: "ci", status: "completed", conclusion: "success" }, { name: "lint", status: "completed", conclusion: "failure" }))).toMatchObject({ reason: "checks_failing", message: "A check did not pass: lint.", intents: [] });
-    expect(await refusal({}, {}, undefined, runs({ name: "ci", status: "in_progress", conclusion: null }))).toMatchObject({ reason: "checks_running", message: "Checks are still running: ci.", calls: ["GET /pulls/7", CHECKS] });
+    expect(await refusal({}, {}, undefined, runs({ name: "ci", status: "in_progress", conclusion: null }))).toMatchObject({ reason: "checks_running", message: "Checks are still running: ci.", calls: ["GET /pulls/7", ...READS] });
     // GitHub's refusal takes the begun merge off again.
-    expect(await refusal({}, {}, () => Response.json({ message: "Required status check \"ci\" is expected." }, { status: 405 }))).toMatchObject({ reason: "blocked", message: "Required status check \"ci\" is expected.", calls: ["GET /pulls/7", CHECKS, "PUT /pulls/7/merge"], intents: [{ head: HEAD }, null] });
+    expect(await refusal({}, {}, () => Response.json({ message: "Required status check \"ci\" is expected." }, { status: 405 }))).toMatchObject({ reason: "blocked", message: "Required status check \"ci\" is expected.", calls: ["GET /pulls/7", ...READS, "PUT /pulls/7/merge"], intents: [{ head: HEAD }, null] });
     expect(await refusal({}, {}, () => Response.json({ message: "Head branch was modified." }, { status: 409 }))).toMatchObject({ reason: "changed" });
+  });
+
+  it("commit statuses and reviews hold a merge back as check runs do, and force merges past them", async () => {
+    const attempt = async (answers: Record<string, (body: Record<string, unknown>) => Response>, pull: Record<string, unknown> = {}, body: unknown = {}) => {
+      const org = orgOf(row());
+      const mock = github({ "GET /pulls/7": () => Response.json({ ...open, ...pull }), [CHECKS]: passed, "PUT /pulls/7/merge": () => Response.json({ sha: "b".repeat(40) }), [REPO]: () => Response.json({ delete_branch_on_merge: true }), ...answers });
+      const r = await setup({ ORGS: ns(org), ACCOUNTS: ns(accounts()) })("POST", `/work/results/${RID}/merge`, { body });
+      return { status: r.status, error: r.body.error, merged: sent(mock).includes("PUT /pulls/7/merge"), args: (org.mergeStart.mock.calls[0] as unknown as unknown[] | undefined)?.[2] };
+    };
+    const vercel = { [STATUS]: () => Response.json({ statuses: [{ context: "Vercel", state: "pending" }] }) };
+    expect(await attempt(vercel)).toMatchObject({ status: 409, error: { reason: "checks_running", check: "Vercel" }, merged: false });
+    expect(await attempt({ [STATUS]: () => Response.json({ statuses: [{ context: "Vercel", state: "failure" }] }) })).toMatchObject({ error: { reason: "checks_failing", check: "Vercel" }, merged: false });
+    expect(await attempt({}, { requested_reviewers: [{ login: "sam" }] })).toMatchObject({ error: { reason: "review_pending", reviewer: "sam", message: "A review from sam is pending." }, merged: false });
+    expect(await attempt({ [REVIEWS]: () => Response.json({ data: { node: { reviewDecision: "REVIEW_REQUIRED" } } }) })).toMatchObject({ error: { reason: "review_pending" }, merged: false });
+    expect(await attempt({ [REVIEWS]: () => Response.json({ data: { node: { reviewDecision: "CHANGES_REQUESTED" } } }) })).toMatchObject({ error: { reason: "changes_requested" }, merged: false });
+    // Told, the person chose: neither checks nor reviews are read, and GitHub's own rules decide.
+    expect(await attempt({ ...vercel, [CHECKS]: runs({ name: "ci", status: "in_progress" }) }, { requested_reviewers: [{ login: "sam" }] }, { force: true })).toMatchObject({ status: 200, merged: true, args: { args: { resultId: RID, force: true } } });
+    expect((await attempt({}, {}, { force: "yes" })).status).toBe(400);
+  });
+
+  it("an app not granted commit statuses still merges, with the token it had", async () => {
+    const acc = {
+      ...accounts(),
+      mintGitHubInstallationToken: vi.fn(async (input: { permissions: Record<string, string> }) => (input.permissions.statuses ? { outcome: "failed" } : { outcome: "minted", token: "t" })),
+    };
+    github({ "GET /pulls/7": () => Response.json(open), [CHECKS]: passed, "PUT /pulls/7/merge": () => Response.json({ sha: "b".repeat(40) }), [REPO]: () => Response.json({ delete_branch_on_merge: true }) });
+    const r = await setup({ ORGS: ns(orgOf(row())), ACCOUNTS: ns(acc) })("POST", `/work/results/${RID}/merge`, { body: {} });
+    expect(r.status).toBe(200);
+    expect(acc.mintGitHubInstallationToken).toHaveBeenLastCalledWith(expect.objectContaining({ permissions: { contents: "write", pull_requests: "write", checks: "read" } }));
   });
 
   it("GitHub not answering the merge is 503 and the begun merge stands; another person's begun merge refuses this one", async () => {
@@ -286,7 +323,7 @@ describe("merging a result's pull request (work 118)", () => {
     org.mergeIntent.mockResolvedValue({ ok: false, code: "refused", reason: "merging", by: "user:usr_b" } as never);
     const mock = github({ "GET /pulls/7": () => Response.json(open), [CHECKS]: passed });
     expect((await call("POST", `/work/results/${RID}/merge`, { body: {} })).body.error).toMatchObject({ code: "refused", reason: "merging", by: "user:usr_b" });
-    expect(sent(mock)).toEqual(["GET /pulls/7", CHECKS]);
+    expect(sent(mock)).toEqual(["GET /pulls/7", ...READS]);
   });
 
   it("a pull request merged before is recorded, not merged again; a request already answered, Org's refusal and a bad head stop before GitHub", async () => {
