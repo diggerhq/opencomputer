@@ -311,7 +311,10 @@ export function createSurface(o: SurfaceOptions) {
       const why = sayMergeFailure(f)
       const id = (e.args as { resultId: string }).resultId
       if (e.name === 'result.merge') set({ unmerged: { ...get().unmerged, [id]: { why, head: get().base.result.get(id)?.pull?.head ?? null } } })
-      return toast({ text: `${what}: ${why}`, tone: 'error' })
+      // A check that failed or is still running is ours to hold back on, not GitHub's: the person may merge anyway,
+      // and GitHub still refuses it if the repository requires that check.
+      const checks = e.name === 'result.merge' && (f.reason === 'checks_failing' || f.reason === 'checks_running')
+      return toast({ text: `${what}: ${why}`, tone: 'error', action: checks ? { label: 'Merge anyway', run: () => actions.merge(id, { force: true }) } : undefined })
     }
     // What the person typed is not lost: it goes back in its box, unless
     // something new was typed there meanwhile.
@@ -717,15 +720,15 @@ export function createSurface(o: SurfaceOptions) {
       mutate('undo', { opId })
     },
     // Work 118: one click merges the pull request as the person saw it. Nothing is asked first; Undo reverts it.
-    merge(resultId: string) {
+    merge(resultId: string, { force = false }: { force?: boolean } = {}) {
       const r = get().rows.result.get(resultId)
-      if (!r || !mergeable(r)) return
+      if (!r || !mergeable(r, Date.now(), force)) return
       const unmerged = { ...get().unmerged }
       delete unmerged[resultId]
       set({ unmerged })
       // `head`: what they saw; `at`: when they clicked, so one queued offline does not land much later.
       const head = r.pull?.head
-      const sent = mutate('result.merge', { resultId, ...(head ? { head } : {}), at: Date.now() })
+      const sent = mutate('result.merge', { resultId, ...(head ? { head } : {}), at: Date.now(), ...(force ? { force } : {}) })
       const n = pullNumber(r) ?? ''
       sent.settled.then(
         () => {
