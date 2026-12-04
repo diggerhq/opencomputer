@@ -252,7 +252,7 @@ describe("track mutations", () => {
       sql.exec("DELETE FROM _owed");
       const out = ok(run(sql, A, "track.create", { tid: tid(1), agentSessionId: agentSid(1), name: "Dock", sid: sid(1) }));
       expect(out.value).toMatchObject({ trackId: tid(1) });
-      expect(track(sql, tid(1))).toMatchObject({ owner: "usr_a", name: "Dock", name_by: "user:usr_a", agent_session: agentSid(1), created_by: "user:usr_a", audience: "member:usr_a" });
+      expect(track(sql, tid(1))).toMatchObject({ owner: "usr_a", name: "Dock", name_by: null, agent_session: agentSid(1), created_by: "user:usr_a", audience: "member:usr_a" });
       expect(sql.exec("SELECT rev, text FROM doc WHERE track_id = ?", tid(1))).toEqual([{ rev: 0, text: "" }]);
       expect(sql.exec("SELECT role, writers, audience FROM session WHERE id = ?", agentSid(1))).toEqual([{ role: "track", writers: '["user:usr_a"]', audience: "member:usr_a" }]);
       expect(place(sql, agentSid(1))).toBeUndefined();
@@ -357,12 +357,12 @@ describe("track mutations", () => {
     },
   ];
   for (const c of owned) {
-    it(`${c.name}: the owner does it; another member and the track's agent${c.name === "track.rename" || c.name === "track.set_stand" ? " (on a person's name)" : ""} cannot`, async () => {
+    it(`${c.name}: the owner does it; another member${c.name === "track.rename" || c.name === "track.set_stand" ? "" : " and the track's agent"} cannot`, async () => {
       await withOrg((sql) => {
         seedTrack(sql);
         const args = { tid: tid(1), ...c.args };
         expect(run(sql, B, c.name, args)).toMatchObject({ ok: false, code: "not_found" });
-        if (c.name !== "track.set_stand") expect(run(sql, agent(agentSid(1)), c.name, args)).toMatchObject({ ok: false, code: c.name === "track.rename" ? "refused" : "not_found" });
+        if (c.name !== "track.set_stand" && c.name !== "track.rename") expect(run(sql, agent(agentSid(1)), c.name, args)).toMatchObject({ ok: false, code: "not_found" });
         const before = sql.exec("SELECT COUNT(*) AS n FROM op")[0]!.n as number;
         ok(run(sql, A, c.name, args));
         c.check(sql);
@@ -378,6 +378,25 @@ describe("track mutations", () => {
       ok(run(sql, agent(agentSid(1)), "track.set_stand", { tid: tid(1), stand: "Two threads running" }));
       ok(run(sql, agent(agentSid(1)), "track.rename", { tid: tid(1), name: "Dock" }));
       expect(track(sql, tid(1))).toMatchObject({ name: "Dock", name_by: `agent:${agentSid(1)}`, stand: "Two threads running" });
+    });
+  });
+
+  it("the track's agent renames a fresh track a person made with a default name", async () => {
+    await withOrg((sql) => {
+      ok(run(sql, A, "track.create", { tid: tid(1), agentSessionId: agentSid(1), name: "New track" }));
+      expect(track(sql, tid(1))).toMatchObject({ name: "New track", name_by: null });
+      ok(run(sql, agent(agentSid(1)), "track.rename", { tid: tid(1), name: "Dock redesign" }));
+      expect(track(sql, tid(1))).toMatchObject({ name: "Dock redesign", name_by: `agent:${agentSid(1)}`, former_names: '["New track"]' });
+    });
+  });
+
+  it("the track's agent cannot rename a track once a person renamed it", async () => {
+    await withOrg((sql) => {
+      ok(run(sql, A, "track.create", { tid: tid(1), agentSessionId: agentSid(1), name: "New track" }));
+      ok(run(sql, agent(agentSid(1)), "track.rename", { tid: tid(1), name: "Dock redesign" }));
+      ok(run(sql, A, "track.rename", { tid: tid(1), name: "Harbor" }));
+      expect(run(sql, agent(agentSid(1)), "track.rename", { tid: tid(1), name: "Dock" })).toMatchObject({ ok: false, code: "refused", reason: "user_set" });
+      expect(track(sql, tid(1))).toMatchObject({ name: "Harbor", name_by: "user:usr_a" });
     });
   });
 
