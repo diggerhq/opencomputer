@@ -13,10 +13,15 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog'
 import { Kbd } from '@/components/ui/kbd'
+import { cn } from '@/lib/utils'
 import { useList, useS, useSurface } from '../hooks'
 import type { Mark } from '../store/views'
+import { DraftChips } from './Attachments'
+import { useFileDrop } from './file-drop'
 import { oneLayer } from './one-layer'
 import { Mk } from './Mark'
+
+const NONE: string[] = []
 
 interface Hit {
   kind: 'thread' | 'track'
@@ -27,7 +32,9 @@ interface Hit {
   within?: string
 }
 
-// S11: a small start box over whatever is open.
+// S11: a small start box over whatever is open. Files pasted or dropped on it
+// are the start box's (draft `new`): one set of files waits for the next
+// thread, whichever box starts it.
 export function Palette() {
   const surface = useSurface()
   const on = useS((s) => s.palette)
@@ -59,6 +66,14 @@ function Open() {
   const [unsearched, setUnsearched] = useState(false)
   const box = useRef<HTMLDivElement>(null)
   const meta = useRef(false)
+  const ids = useS((s) => s.draftAttachments.new ?? NONE)
+  const held = useS((s) => s.attachments.some((a) => ids.includes(a.id)))
+  const failed = useS((s) => s.attachments.some((a) => a.state === 'failed' && ids.includes(a.id)))
+  const canAttach = useS((s) => s.canAttach !== false)
+  const attach = (files: FileList | File[]) => {
+    if (canAttach && files.length) surface.attach('new', [...files])
+  }
+  const drop = useFileDrop(canAttach, attach)
   useEffect(() => box.current?.querySelector('textarea')?.focus(), [])
 
   useEffect(() => {
@@ -133,7 +148,10 @@ function Open() {
   }
   const start = (open: boolean) => {
     const input = text.trim()
-    if (!input) return
+    if ((!input && !held) || failed) {
+      if (failed) surface.toast({ text: 'Remove the failed file to start', tone: 'error' })
+      return
+    }
     surface.setDraft('pal', '')
     surface.start(input, { open })
     close()
@@ -150,7 +168,12 @@ function Open() {
       loop={false}
       className="rounded-none p-0"
     >
-      <div ref={box}>
+      <div
+        ref={box}
+        className={cn(drop.over && 'bg-accent/50')}
+        data-dragging={drop.over || undefined}
+        {...drop.handlers}
+      >
         <ChatTextarea
           placeholder="What do you want done?"
           value={text}
@@ -181,12 +204,21 @@ function Open() {
               setSel(Math.max(-1, sel - 1))
             }
           }}
+          onPaste={(e) => {
+            const files = [...e.clipboardData.files]
+            if (!files.length || !canAttach) return
+            e.preventDefault()
+            attach(files)
+          }}
           onSend={() => {
             if (!meta.current && hits[sel]) go(hits[sel])
             else start(meta.current)
           }}
           className="min-h-21 border-0 bg-transparent px-4 pt-4 pb-2 text-lg shadow-none focus-visible:ring-0 md:text-lg dark:bg-transparent"
         />
+        <div className="px-2.5 pb-2 empty:hidden">
+          <DraftChips draftKey="new" ids={ids} />
+        </div>
       </div>
       {hits.length > 0 && (
         <CommandList className="border-t px-2 py-1">
