@@ -3,7 +3,6 @@ import type { ProposalRow, ResultRow } from '@opencomputer/sdk/computer'
 import { Button } from '@/components/ui/button'
 import { Kbd } from '@/components/ui/kbd'
 import { SlackMark } from '@/components/slack-mark'
-import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import { cn } from '@/lib/utils'
 import {
   useConversation,
@@ -13,7 +12,6 @@ import {
   useThread,
   useTrack,
 } from '../hooks'
-import type { Layout } from '../store/surface-state'
 import type { ThreadView } from '../store/views'
 import { I } from './icons'
 import { ACTS, BLOCK, COMPOSER, HD, IN } from './pane-classes'
@@ -39,13 +37,8 @@ import {
   trackShareOpened,
 } from '@/lib/funnel-analytics'
 
-// S3: the thread pane.
-
-const LAYOUTS: { v: Layout; tip: string }[] = [
-  { v: 'L1', tip: 'Thread wide  1' },
-  { v: 'L2', tip: 'Track wide  2' },
-  { v: 'L3', tip: 'Thread only  3' },
-]
+// S3: the thread pane. A thread in a track opens here in focus (work 155):
+// full width, a way back to its track, and the track's side pane on demand.
 
 function Name({
   thread,
@@ -280,7 +273,7 @@ export function ThreadPane({ sid }: { sid: string }) {
   const track = useTrack(thread?.trackId ?? null)
   const tracks = useList().tracks
   const trackId = thread?.trackId ?? null
-  const layout = useS((s) => (trackId ? (s.layout[trackId] ?? 'L1') : null))
+  const side = useS((s) => s.focusSide)
   // Whose name is being edited, so moving to another thread ends the edit.
   const [renaming, setRenaming] = useState<string | null>(null)
   const [confirm, dialog] = useConfirm()
@@ -421,10 +414,39 @@ export function ThreadPane({ sid }: { sid: string }) {
           HD,
           'h-auto min-h-12 flex-wrap whitespace-normal',
           // Room for the list's button, which a phone hides (BackToList stands in).
-          'in-data-[list=hidden]:in-data-[mode=t]:pl-12 max-[960px]:in-data-[list=hidden]:pl-12 max-[700px]:in-data-[list=hidden]:pl-4',
+          'in-data-[list=hidden]:pl-12 max-[700px]:in-data-[list=hidden]:pl-4',
         )}
       >
         <BackToList />
+        {track && (
+          <>
+            <Tip
+              label={
+                <>
+                  Back to the track<Kbd>Esc</Kbd>
+                </>
+              }
+            >
+              <Button
+                variant="ghost"
+                size="icon-sm"
+                className="text-muted-foreground -ml-2 max-[700px]:hidden"
+                aria-label="Back to the track"
+                onClick={() => surface.unfocus()}
+              >
+                {I.back}
+              </Button>
+            </Tip>
+            <button
+              type="button"
+              className="text-muted-foreground hover:text-foreground max-w-60 min-w-0 shrink truncate max-[700px]:hidden"
+              onClick={() => surface.unfocus()}
+            >
+              {track.name}
+            </button>
+            <span className="text-faint max-[700px]:hidden">/</span>
+          </>
+        )}
         <Name
           thread={thread}
           editing={renaming === sid}
@@ -443,18 +465,11 @@ export function ThreadPane({ sid }: { sid: string }) {
               <Mk mark="working" small />
               Running
             </span>
-          ) : track && layout === 'L3' ? (
-            `in ${track.name}`
           ) : (
             ''
           )}
           {owner &&
-            (thread.done ||
-            thread.waiting ||
-            working ||
-            (track && layout === 'L3')
-              ? ` · ${owner}`
-              : owner)}
+            (thread.done || thread.waiting || working ? ` · ${owner}` : owner)}
         </span>
         <span className="flex-1 max-[700px]:hidden" />
         {slack?.url && (
@@ -491,25 +506,27 @@ export function ThreadPane({ sid }: { sid: string }) {
           </Tip>
         )}
         {trackId && (
-          <ToggleGroup
-            type="single"
-            size="sm"
-            className="max-[960px]:hidden"
-            value={layout ?? 'L1'}
-            onValueChange={(v) => v && surface.setLayout(trackId, v as Layout)}
+          <Tip
+            label={
+              <>
+                {side ? 'Hide side pane' : 'Show side pane'}
+                <Kbd>]</Kbd>
+              </>
+            }
           >
-            {LAYOUTS.map((l) => (
-              <Tip key={l.v} label={l.tip}>
-                <ToggleGroupItem
-                  value={l.v}
-                  aria-label={l.tip}
-                  className="text-muted-foreground data-[state=on]:text-foreground px-2"
-                >
-                  {I[l.v]}
-                </ToggleGroupItem>
-              </Tip>
-            ))}
-          </ToggleGroup>
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              className={cn(
+                'text-muted-foreground max-[700px]:hidden',
+                side && 'text-foreground',
+              )}
+              aria-label={side ? 'Hide side pane' : 'Show side pane'}
+              onClick={() => surface.toggleSide()}
+            >
+              {I.pane}
+            </Button>
+          </Tip>
         )}
         <MenuButton items={menu} />
       </div>

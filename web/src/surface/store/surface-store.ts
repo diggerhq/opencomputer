@@ -28,7 +28,7 @@ import { overlay } from './overlay'
 import { pageWake } from './page-wake'
 import { serverReads } from './server-reads'
 import { readRow, applyFrame, Draft, emptyRows, type Rows } from './rows'
-import { KEPT, NO_COUNTS, type Kept, type Layout, type State, type SurfaceOptions, type Theme, type Toast, type TrackTab, SIDE_WIDTH, TRACK_TABS, detailsOf } from './surface-state'
+import { KEPT, NO_COUNTS, type Kept, type State, type SurfaceOptions, type Theme, type Toast, type TrackTab, SIDE_WIDTH, TRACK_TABS, detailsOf } from './surface-state'
 import { listView, threadView, type Counts, type ListView } from './views'
 
 // The surface's one store (spec 26.2): what the server last said, the
@@ -59,6 +59,8 @@ export function createSurface(o: SurfaceOptions) {
     kept.trackTab = Object.fromEntries(
       Object.entries(kept.trackTab).filter(([, t]) => (TRACK_TABS as readonly string[]).includes(t)),
     )
+  // Thread layouts kept before focus mode (L1/L2/L3) mean nothing now.
+  delete (kept as Record<string, unknown>).layout
   const here = host.location.get()
   const somewhere = here.thread || here.track || here.start
 
@@ -81,12 +83,12 @@ export function createSurface(o: SurfaceOptions) {
     earlierNext: {},
     missing: {},
     unopened: {},
-    layout: {},
     trackTab: {},
     trackThread: {},
     listHidden: false,
     sideHidden: false,
     sideWidth: SIDE_WIDTH,
+    focusSide: false,
     openTracks: {},
     earlierOpen: false,
     trackEarlierOpen: {},
@@ -184,8 +186,8 @@ export function createSurface(o: SurfaceOptions) {
     // Opening a thread reads it (R7): the bold and the ring clear. Its
     // details in a track's side pane read it too.
     const sid = s.loc.thread
-    const reading = sid ?? detailsOf(s)
-    if (reading && visible() && !s.loc.result) {
+    for (const reading of [sid, detailsOf(s)]) {
+      if (!reading || !visible() || s.loc.result) continue
       const row = s.rows.session.get(reading)
       const read = readRow((id) => s.rows.read.get(id), me, reading)?.readSeq ?? 0
       if (row && row.lastSeq > read && onServer(reading)) mutate('read.set', { sid: reading, seq: row.lastSeq })
@@ -429,6 +431,11 @@ export function createSurface(o: SurfaceOptions) {
   )
 
   const place = (sid: string) => get().rows.place.get(sid)
+  // A thread of this track is open in focus.
+  const focusIn = (tid: string) => {
+    const sid = get().loc.thread
+    return !!sid && place(sid)?.trackId === tid
+  }
   const stopIfWorking = (sid: string) => {
     const st = get().rows.session.get(sid)?.status
     if (st === 'running' || st === 'starting') settle(client.interrupt(sid))
@@ -436,8 +443,16 @@ export function createSurface(o: SurfaceOptions) {
 
   const actions = {
     // -- going places (only ever on the person's click, R22) --
+    // A thread on its own, full width: focus mode on a thread in a track
+    // (work 155). It opens without the side pane.
     openThread(sid: string) {
+      set({ focusSide: false })
       go({ ...NOWHERE, thread: sid })
+    },
+    // Back from focus to the thread's track, the thread's details in its side pane.
+    unfocus() {
+      const sid = get().loc.thread
+      if (sid && place(sid)?.trackId) actions.openDetails(sid)
     },
     openTrack(tid: string) {
       go({ ...NOWHERE, track: tid })
@@ -462,16 +477,17 @@ export function createSurface(o: SurfaceOptions) {
       const s = get()
       if (s.loc.result) go({ ...s.loc, result: null })
     },
-    setLayout(tid: string, layout: Layout) {
-      set({ layout: { ...get().layout, [tid]: layout } })
-    },
-    // Flips the track's side pane to a tab, opening the pane; from a thread,
-    // to the track, where the pane is.
+    // Flips the track's side pane to a tab, opening the pane: beside a
+    // thread of the track in focus, or else on the track's page.
     setTrackTab(tid: string, tab: TrackTab) {
       const s = get()
-      set({ trackTab: { ...s.trackTab, [tid]: tab }, sideHidden: false })
-      if (s.loc.thread) actions.openTrack(tid)
-      else after()
+      set({ trackTab: { ...s.trackTab, [tid]: tab } })
+      if (focusIn(tid)) set({ focusSide: true })
+      else {
+        set({ sideHidden: false })
+        if (s.loc.thread || s.loc.track !== tid) return actions.openTrack(tid)
+      }
+      after()
     },
     // A thread's details in its track's side pane (work 155), the track's
     // conversation beside. A thread in no track opens on its own.
@@ -482,10 +498,14 @@ export function createSurface(o: SurfaceOptions) {
       set({
         trackTab: { ...s.trackTab, [tid]: 'thread' },
         trackThread: { ...s.trackThread, [tid]: sid },
-        sideHidden: false,
       })
-      if (s.loc.thread || s.loc.track !== tid || s.loc.result) actions.openTrack(tid)
-      else after()
+      // Another thread of the track in focus opens beside it; focus stays.
+      if (s.loc.thread !== sid && focusIn(tid)) set({ focusSide: true })
+      else {
+        set({ sideHidden: false })
+        if (s.loc.thread || s.loc.track !== tid || s.loc.result) return actions.openTrack(tid)
+      }
+      after()
     },
     closeDetails(tid: string) {
       const s = get()
@@ -494,8 +514,11 @@ export function createSurface(o: SurfaceOptions) {
         ...(s.trackTab[tid] === 'thread' && { trackTab: { ...s.trackTab, [tid]: 'threads' as const } }),
       })
     },
+    // The side pane on the track page, or beside the thread in focus.
     toggleSide() {
-      set({ sideHidden: !get().sideHidden })
+      const s = get()
+      if (s.loc.thread) set({ focusSide: !s.focusSide })
+      else set({ sideHidden: !s.sideHidden })
       after()
     },
     setSideWidth(px: number) {

@@ -25,6 +25,7 @@ import {
   type Surface as SurfaceApi,
 } from './store/surface-store'
 import { idbStorage } from './store/idb'
+import { sideOf } from './store/surface-state'
 import { WorkSkeleton } from '@/components/work-skeleton'
 import { I } from './ui/icons'
 import { DRAG } from './ui/pane-classes'
@@ -35,32 +36,28 @@ import { List } from './ui/List'
 import { Palette } from './ui/Palette'
 import { StartBox } from './ui/StartBox'
 import { ThreadPane } from './ui/ThreadPane'
-import { TrackPane } from './ui/TrackPane'
+import { FocusSide, TrackPane } from './ui/TrackPane'
 
 // The surface (spec part one): the list, the two panes, and what opens over
 // them. The same tree in the web tab and the Mac app; `host` is the difference.
 
 const Review = lazy(() => import('./ui/Review'))
 
-type Mode = 'tp' | 'kp' | 't' | 'k' | 'new'
-const MODE = { L1: 'tp', L2: 'kp', L3: 't' } as const
+// The track page (`k`): its conversation, with the side pane in it. Focus:
+// one thread full width, its track's side pane beside it on demand (work 155).
+type Mode = 'k' | 'focus' | 'new'
 
-// How the two panes share the width in each mode. Too narrow for two panes,
-// the thread or its track shows alone, picked from the list.
+// How the two sections share the width in each mode.
 const PANE =
   'flex min-w-0 flex-col overflow-hidden transition-[flex-grow,flex-basis,opacity] duration-200 ease-out'
 const TRACK: Record<Mode, string> = {
-  tp: 'basis-[348px] grow-0 shrink-0 border-r max-[960px]:basis-0 max-[960px]:opacity-0 max-[960px]:border-0',
-  kp: 'basis-0 grow border-r max-[960px]:grow-0 max-[960px]:opacity-0 max-[960px]:border-0',
-  t: 'basis-0 grow-0 opacity-0',
   k: 'basis-0 grow',
+  focus: 'basis-0 grow-0 opacity-0',
   new: 'basis-0 grow-0 opacity-0',
 }
 const THREAD: Record<Mode, string> = {
-  tp: 'basis-0 grow',
-  kp: 'basis-[420px] grow-0 shrink-0 max-[1100px]:basis-[380px] max-[960px]:basis-0 max-[960px]:grow',
-  t: 'basis-0 grow',
   k: 'basis-0 grow-0 opacity-0',
+  focus: 'basis-0 grow',
   new: 'basis-0 grow-0 opacity-0',
 }
 
@@ -80,7 +77,7 @@ function Shell({
   const listHidden = useS((s) => s.listHidden)
   const status = useS((s) => s.status)
   const trackId = useOpenTrackId()
-  const layout = useS((s) => (trackId ? (s.layout[trackId] ?? 'L1') : 'L1'))
+  const side = useS(sideOf)
   const blocked = useList().blocked
   // The dashboard's theme (`.dark` on <html>), so the two toggles agree.
   const { dark, setDark } = useTheme()
@@ -114,13 +111,9 @@ function Shell({
     document.title = `${blocked ? '● ' : ''}OpenComputer`
   }, [blocked])
 
-  const mode: Mode = loc.thread
-    ? trackId
-      ? MODE[layout]
-      : 't'
-    : loc.track
-      ? 'k'
-      : 'new'
+  const mode: Mode = loc.thread ? 'focus' : loc.track ? 'k' : 'new'
+  // The track's side pane beside the thread in focus.
+  const focusTrack = mode === 'focus' && side ? side : null
   const me = surface.host.name ?? ''
   const desktop = surface.host.platform === 'desktop'
 
@@ -265,6 +258,9 @@ function Shell({
                   <ThreadPane key={loc.thread} sid={loc.thread} />
                 )}
               </section>
+              {ready && focusTrack && loc.thread && (
+                <FocusSide tid={focusTrack} sid={loc.thread} />
+              )}
               {loc.result && (
                 <Suspense fallback={null}>
                   <Review key={loc.result} resultId={loc.result} />
