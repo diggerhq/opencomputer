@@ -898,7 +898,7 @@ const POST_ROUTES: [RegExp, () => unknown][] = [
   [
     /^\/managed-agents\/computer\/slack\/install$/,
     // Round-trips through the page's Slack return handling.
-    () => ({ url: `${window.location.origin}/computer?slack=connected` }),
+    () => ({ url: `${window.location.origin}/?slack=connected` }),
   ],
   [
     /^\/managed-agents\/projects$/,

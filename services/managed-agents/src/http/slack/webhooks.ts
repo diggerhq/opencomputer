@@ -150,7 +150,7 @@ async function interactions(request: Request, env: SlackRouteEnv): Promise<Respo
 }
 
 function redirect(env: SlackRouteEnv, outcome: { ok: true } | { ok: false; reason: string; notified?: boolean }): Response {
-  const target = new URL(`${publicOrigin(env)}/computer`);
+  const target = new URL(`${publicOrigin(env)}/`);
   if (outcome.ok) target.searchParams.set("slack", "connected");
   else {
     target.searchParams.set("slack", "error");

@@ -122,8 +122,8 @@ function Onboarding() {
 }
 
 /**
- * The automation project list. At `/`, `/getting-started`, and `/computer`
- * (`list` unset) a brand-new workspace sees setup; every other sign-in lands
+ * The automation project list. At `/` and `/getting-started` (`list`
+ * unset) a brand-new workspace sees setup; every other sign-in lands
  * on work. At `/automations` it always sees the project list.
  */
 export default function ProjectsHome({ list = false }: { list?: boolean }) {

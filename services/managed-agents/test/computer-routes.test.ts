@@ -136,18 +136,18 @@ describe("computer routes", () => {
     const state = authorize.searchParams.get("state")!;
 
     const forged = await SELF.fetch(`${ORIGIN}/v1/computer/slack/callback?code=x&state=${encodeURIComponent(`${state.split(".")[0]}.${"x".repeat(43)}`)}`, { redirect: "manual" });
-    expect(forged.headers.get("location")).toBe("https://app.example/computer?slack=error&reason=invalid_state");
+    expect(forged.headers.get("location")).toBe("https://app.example/?slack=error&reason=invalid_state");
     const cancelled = await SELF.fetch(`${ORIGIN}/v1/computer/slack/callback?error=access_denied&state=${state}`, { redirect: "manual" });
-    expect(cancelled.headers.get("location")).toBe("https://app.example/computer?slack=error&reason=access_denied");
+    expect(cancelled.headers.get("location")).toBe("https://app.example/?slack=error&reason=access_denied");
 
     const credentialsFrame = nextMessage(socket, "credentials");
     const callback = await SELF.fetch(`${ORIGIN}/v1/computer/slack/callback?code=good&state=${encodeURIComponent(state)}`, { redirect: "manual" });
     expect(callback.status).toBe(302);
-    expect(callback.headers.get("location")).toBe("https://app.example/computer?slack=connected");
+    expect(callback.headers.get("location")).toBe("https://app.example/?slack=connected");
     expect((await credentialsFrame).credentials).toMatchObject({ slackBotToken: SLACK_BOT_TOKEN, slackBotUserId: "UBOT", teamId: "T0ACME" });
     // The nonce is spent.
     const replay = await SELF.fetch(`${ORIGIN}/v1/computer/slack/callback?code=good&state=${encodeURIComponent(state)}`, { redirect: "manual" });
-    expect(replay.headers.get("location")).toBe("https://app.example/computer?slack=error&reason=invalid_state");
+    expect(replay.headers.get("location")).toBe("https://app.example/?slack=error&reason=invalid_state");
 
     const linked = await api("/v1/computer");
     expect(linked.body.slack).toEqual({ installed: true, teamId: "T0ACME", teamName: "Acme", botUserId: "UBOT" });
@@ -181,7 +181,7 @@ describe("computer routes", () => {
     // the computer provisioning, and the alarm builds it.
     const callback = await slackInstall(ORG, "join:T0INSTALL:U0INSTALLER");
     expect(callback.status).toBe(302);
-    expect(callback.headers.get("location")).toBe("https://app.example/computer?slack=connected");
+    expect(callback.headers.get("location")).toBe("https://app.example/?slack=connected");
     const after = await org().overview(ORG);
     expect(after.slack).toEqual({ installed: true, teamId: "T0INSTALL", teamName: "Acme", botUserId: "UBOT" });
     // Slack.forHost names the installer and the team (the day-6 unpaid DM goes to the installer).
@@ -203,7 +203,7 @@ describe("computer routes", () => {
       await runDurableObjectAlarm(org());
     }
     expect((await row())?.state).toBe("parked");
-    expect((await slackInstall(ORG, "join:T0INSTALL:U0INSTALLER")).headers.get("location")).toBe("https://app.example/computer?slack=connected");
+    expect((await slackInstall(ORG, "join:T0INSTALL:U0INSTALLER")).headers.get("location")).toBe("https://app.example/?slack=connected");
     expect((await row())?.state).toBe("parked");
   });
 
