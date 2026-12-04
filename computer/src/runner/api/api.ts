@@ -93,6 +93,12 @@ export interface SessionApiOptions {
    */
   attachments?(atts: ApiAttachment[]): Promise<Attachment[]>;
   now?: () => number;
+  /**
+   * Why this runner may run no turn now (model-access.ts's `refusal()`: the host refused its route, or none fits
+   * its harness). A message then fails its turn with the reason instead of starting the harness, as a Slack
+   * message is answered with it. Absent or undefined: turns run.
+   */
+  refusal?(): string | undefined;
   /** Each write call, once it returns (api.write telemetry: write-events.ts). Never awaited. */
   onWrite?(w: ApiWrite): void;
 }
@@ -320,6 +326,11 @@ export class SessionApi implements Writer {
   }
 
   private async start(w: Waiting, from: Omit<SentFrom, 'actor' | 'turnId'>): Promise<CallOutcome> {
+    const refused = this.o.refusal?.();
+    if (refused) {
+      this.tap.refused(w.text, { ...this.sentFrom(w), ...from }, refused);
+      return this.sent(w.turnId, from.recorded ? 'queued' : 'started');
+    }
     await this.run(() => this.session.send(w.text, undefined, this.files(w.attachments), undefined, { ...this.sentFrom(w), ...from }));
     return this.sent(w.turnId, from.recorded ? 'queued' : 'started');
   }

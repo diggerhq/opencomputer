@@ -3,6 +3,7 @@ import type { ApiRequest } from "../src/actors/computer/contract.js";
 import { describe, expect, it } from "vitest";
 
 import type { ComputerDurableObject } from "../src/actors/computer/durable-object.js";
+import { memberId } from "../src/ids/session-ids.js";
 
 type Stub = DurableObjectStub<ComputerDurableObject>;
 const computers = () => (env as unknown as { COMPUTERS: DurableObjectNamespace<ComputerDurableObject> }).COMPUTERS;
@@ -34,6 +35,47 @@ it("tracks web sessions on the linked subscription for refreshes and reconnects"
   });
   expect(tracked.session).toMatchObject({ key: "cs_0000000000000001", ownerId: "ULINKED" });
   expect(tracked.live).toEqual([{ ...tracked.session, status: "busy", activeAt: 2 }]);
+});
+
+it("routes a web session of a UUID dashboard user on their plan once the dashboard named them (work 157)", async () => {
+  const org = "org_web_uuid_subscription";
+  const stub = computers().getByName(org);
+  const user = "51bc560c-0000-4000-8000-000000000157";
+  const member = await memberId(user);
+  expect(member).toMatch(/^usr_x/);
+  const key = "cs_0000000000000157";
+  const route = { mode: "subscription", provider: "claude", owner: `web:${user}`, token: "fixture" };
+  const before = await inside(stub, async (instance, state) => {
+    state.storage.sql.exec(
+      `INSERT INTO sessions (runner_key, team_id, channel_id, thread_ts, title, status, created_at, updated_at, session_id, origin_type, owner_user_id)
+       VALUES (?, '', '', '', 'Web session', 'idle', 1, 2, ?, 'dashboard', ?)`,
+      key, key, member,
+    );
+    instance.deliveries = [];
+    instance.access.models.forDelivery = async (session: { ownerId: string }, poster: string) => {
+      instance.deliveries.push({ owner: session.ownerId, poster });
+      return { route };
+    };
+    instance.frames = [];
+    instance.send = (frame: unknown) => (instance.frames.push(frame), true);
+    instance.apiHost = () => ({ features: [] });
+    return instance.modelSession(key);
+  });
+  // Before the dashboard named the user, nothing maps the hashed member back.
+  expect(before).toBeUndefined();
+
+  await inside(stub, (instance) => instance.overview(org, user));
+  await inside(stub, (instance) => instance.api.onHostFrame({ t: "wake", sessionId: key }));
+  const sent = await until(
+    () => inside(stub, (instance) => instance.frames as Array<{ t: string; model?: unknown; session?: { harness?: string } }>),
+    (frames) => frames.some((f) => f.t === "start"),
+    "start",
+  );
+  const deliveries = await inside(stub, (instance) => instance.deliveries);
+  expect(deliveries).toEqual([{ owner: `web:${user}`, poster: `web:${user}` }]);
+  expect(sent.find((f) => f.t === "model")).toMatchObject({ model: route });
+  expect(sent.find((f) => f.t === "start")).toMatchObject({ session: { harness: "claude" } });
+  expect(await inside(stub, (instance) => instance.modelSession(key))).toMatchObject({ key, ownerId: `web:${user}` });
 });
 
 describe("vault secrets for API sessions", () => {
