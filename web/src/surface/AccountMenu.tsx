@@ -4,7 +4,6 @@ import { useNavigate } from 'react-router-dom'
 import {
   CalendarClock,
   Check,
-  Computer,
   CreditCard,
   KeyRound,
   LockKeyhole,
@@ -115,22 +114,13 @@ export function AccountMenu({
         ) : null}
         <DropdownMenuSeparator />
         {computer ? (
-          <>
-            <DropdownMenuItem
-              className="min-h-11"
-              onClick={go('/computer/work')}
-            >
-              <SquareKanban className="size-4 opacity-60" aria-hidden />
-              Work
-            </DropdownMenuItem>
-            <DropdownMenuItem
-              className="min-h-11"
-              onClick={go('/computer/status')}
-            >
-              <Computer className="size-4 opacity-60" aria-hidden />
-              Computer
-            </DropdownMenuItem>
-          </>
+          <DropdownMenuItem
+            className="min-h-11"
+            onClick={go('/computer/work')}
+          >
+            <SquareKanban className="size-4 opacity-60" aria-hidden />
+            Work
+          </DropdownMenuItem>
         ) : null}
         <DropdownMenuItem className="min-h-11" onClick={go('/automations')}>
           <CalendarClock className="size-4 opacity-60" aria-hidden />
