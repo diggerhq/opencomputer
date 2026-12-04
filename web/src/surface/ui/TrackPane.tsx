@@ -8,6 +8,7 @@ import { HD, IN, LEFT } from './pane-classes'
 import { BackToList } from './BackToList'
 import { useConfirm } from './use-confirm'
 import { MenuButton, type MenuItem } from './MenuButton'
+import { Mk } from './Mark'
 import { TrackActivity } from './TrackActivity'
 import { TrackSide } from './TrackSide'
 import { Tip } from './Tip'
@@ -19,6 +20,10 @@ import { Tip } from './Tip'
 
 const PHONE = '(max-width: 700px)'
 
+// A header chip: what waits on the person, opening the Threads tab at it.
+const CHIP =
+  'text-muted-foreground hover:bg-row-hover hover:text-foreground text-meta inline-flex h-6 flex-none items-center gap-1.5 rounded-md px-1.5 whitespace-nowrap tabular-nums outline-none focus-visible:bg-row-hover'
+
 export function TrackPane({ tid }: { tid: string }) {
   const surface = useSurface()
   const track = useTrack(tid)
@@ -29,6 +34,21 @@ export function TrackPane({ tid }: { tid: string }) {
   const [sheet, setSheet] = useState(false)
   const [confirm, dialog] = useConfirm()
   if (!track) return <div className={IN} data-pane="track" />
+
+  const waiting = track.threads.filter((t) => t.mark === 'blocked').length
+  const review = track.threads.filter((t) => t.mark === 'ready').length
+
+  // The side pane's Threads, scrolled to a group once it is drawn.
+  const threads = (group?: 'blocked' | 'ready') => {
+    surface.setTrackTab(tid, 'threads')
+    setSheet(true)
+    if (group)
+      requestAnimationFrame(() =>
+        document
+          .querySelector(`[aria-label="Side pane"] [data-group="${group}"]`)
+          ?.scrollIntoView({ block: 'start', behavior: 'smooth' }),
+      )
+  }
 
   const toggle = () => {
     if (window.matchMedia(PHONE).matches) setSheet(true)
@@ -141,6 +161,24 @@ export function TrackPane({ tid }: { tid: string }) {
           >
             {track.track.stand}
           </span>
+          {waiting > 0 && (
+            <button
+              className={cn(
+                CHIP,
+                'text-status-pending hover:text-status-pending',
+              )}
+              onClick={() => threads('blocked')}
+            >
+              <Mk mark="blocked" small />
+              {waiting} wait on you
+            </button>
+          )}
+          {review > 0 && (
+            <button className={CHIP} onClick={() => threads('ready')}>
+              <Mk mark="ready" small />
+              {review} to review
+            </button>
+          )}
           {side && (
             <Tip
               label={
@@ -166,13 +204,7 @@ export function TrackPane({ tid }: { tid: string }) {
           )}
           <MenuButton items={menu} />
         </div>
-        <TrackActivity
-          track={track}
-          onThreads={() => {
-            surface.setTrackTab(tid, 'threads')
-            setSheet(true)
-          }}
-        />
+        <TrackActivity track={track} onThreads={() => threads('blocked')} />
       </div>
       {side && <TrackSide track={track} sheet={sheet} onSheet={setSheet} />}
     </div>
