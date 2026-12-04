@@ -52,23 +52,68 @@ export function urlLocation(base: string): Host['location'] {
   }
 }
 
+// A half-open socket (a sleep, a network change, a dropped connection) may not close for minutes, and
+// until it does nothing arrives and nothing says so. A socket quiet for PROBE_EVERY_MS, or one on a tab
+// just shown, is sent a bare ping, answered at the edge without waking Live; one that answers nothing
+// within PROBE_WAIT_MS is closed, so the client reconnects. The desktop app's socket does the same.
+export const PROBE_EVERY_MS = 30_000
+export const PROBE_WAIT_MS = 10_000
+const PING = '{"t":"ping"}'
+const PONG = '{"t":"pong"}'
+
 export function socketChannel(url: string, protocols: string[]): Channel {
   const ws = new WebSocket(url, protocols)
   const queue: string[] = []
   let frame: (f: ServerFrame) => void = () => {}
   let state: (s: 'open' | 'closed') => void = () => {}
   let closed = false
+  let heardAt = Date.now()
+  // When the ping out was sent; null when none is waiting for an answer.
+  let pingedAt: number | null = null
+  let timer: ReturnType<typeof setTimeout> | null = null
+  const probe = (now: boolean) => {
+    if (timer) clearTimeout(timer)
+    timer = null
+    if (closed || ws.readyState !== WebSocket.OPEN) return
+    const at = Date.now()
+    if (pingedAt !== null) {
+      if (at - pingedAt >= PROBE_WAIT_MS) return void (ws.close(), close())
+      timer = setTimeout(() => probe(false), PROBE_WAIT_MS - (at - pingedAt))
+      return
+    }
+    const quiet = at - heardAt
+    if (now || quiet >= PROBE_EVERY_MS) {
+      pingedAt = at
+      ws.send(PING)
+      timer = setTimeout(() => probe(false), PROBE_WAIT_MS)
+      return
+    }
+    timer = setTimeout(() => probe(false), PROBE_EVERY_MS - quiet)
+  }
+  const shown = () => {
+    if (document.visibilityState === 'visible') probe(true)
+  }
   const close = () => {
     if (closed) return
     closed = true
+    if (timer) clearTimeout(timer)
+    removeEventListener('online', shown)
+    document.removeEventListener('visibilitychange', shown)
     state('closed')
   }
+  addEventListener('online', shown)
+  document.addEventListener('visibilitychange', shown)
   ws.onopen = () => {
     for (const f of queue.splice(0)) ws.send(f)
+    heardAt = Date.now()
     state('open')
+    probe(false)
   }
   ws.onmessage = (e) => {
-    if (typeof e.data !== 'string') return
+    heardAt = Date.now()
+    pingedAt = null
+    // The answer to a liveness ping is this channel's, not the client's.
+    if (typeof e.data !== 'string' || e.data === PONG) return
     try {
       frame(JSON.parse(e.data) as ServerFrame)
     } catch {
