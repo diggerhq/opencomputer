@@ -10,8 +10,8 @@ import type { Counts } from './views'
 
 export type Layout = 'L1' | 'L2' | 'L3'
 // The side pane's tabs on a track page (work 155); the conversation is always
-// the main pane.
-export const TRACK_TABS = ['threads', 'doc', 'results'] as const
+// the main pane. `thread` is one thread's details, the one in `trackThread`.
+export const TRACK_TABS = ['threads', 'doc', 'results', 'thread'] as const
 export type TrackTab = (typeof TRACK_TABS)[number]
 // The side pane's width when nothing was dragged, and its bounds.
 export const SIDE_WIDTH = 440
@@ -40,6 +40,8 @@ export interface Kept {
   loc: Location
   layout: Record<string, Layout>
   trackTab: Record<string, TrackTab>
+  // The thread whose details are open in each track's side pane, as a closable tab.
+  trackThread: Record<string, string>
   listHidden: boolean
   // The track page's side pane: collapsed to a rail, and its dragged width.
   sideHidden: boolean
@@ -91,10 +93,20 @@ export interface State extends Kept {
   unopened: Record<string, true>
 }
 
+// The thread whose details show in the open track's side pane (work 155),
+// while it is still in that track.
+export function detailsOf(s: Pick<State, 'loc' | 'trackTab' | 'trackThread' | 'sideHidden' | 'rows'>): string | null {
+  const tid = s.loc.track
+  if (s.loc.thread || !tid || s.sideHidden || s.trackTab[tid] !== 'thread') return null
+  const sid = s.trackThread[tid]
+  return sid && s.rows.place.get(sid)?.trackId === tid ? sid : null
+}
+
 export const KEPT: (keyof Kept)[] = [
   'loc',
   'layout',
   'trackTab',
+  'trackThread',
   'listHidden',
   'sideHidden',
   'sideWidth',

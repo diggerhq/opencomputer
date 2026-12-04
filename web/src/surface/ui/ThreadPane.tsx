@@ -32,6 +32,7 @@ import { ConnectCard } from './ConnectCard'
 import { Conversation } from './Conversation'
 import { LiveStatus } from './LiveStatus'
 import { Delivered } from './Delivered'
+import { replyTo } from './thread-acts'
 import { SettingsPickers } from './SettingsPickers'
 import {
   trackFirstCompletedSessionOnce,
@@ -90,7 +91,13 @@ function Name({
   )
 }
 
-function Proposal({ p, thread }: { p: ProposalRow; thread: ThreadView }) {
+export function Proposal({
+  p,
+  thread,
+}: {
+  p: ProposalRow
+  thread: ThreadView
+}) {
   const surface = useSurface()
   const change = thread.results.find(
     (r) => r.type === 'pr' || r.type === 'changes',
@@ -172,7 +179,7 @@ function Proposal({ p, thread }: { p: ProposalRow; thread: ThreadView }) {
 }
 
 // The thread's results, two rows of them; the rest behind "+N more".
-function Results({
+export function Results({
   results,
   ring,
 }: {
@@ -341,21 +348,7 @@ export function ThreadPane({ sid }: { sid: string }) {
   const settings = thread.session.settings
   const working = status === 'running' || status === 'starting' || liveTurn
 
-  // A typed reply to a single open question is its answer (T3); one with
-  // files is a message, since an answer carries none.
-  const reply = (text: string, e: { meta: boolean }) => {
-    const ask = thread.ask
-    const qs =
-      ask?.kind === 'question'
-        ? ((ask.question?.questions ?? []) as { id?: string }[])
-        : []
-    const files = surface.get().draftAttachments[`t:${sid}`]?.length
-    if (ask && qs.length === 1 && !files)
-      surface.answer(sid, ask.id, {
-        answers: [{ questionId: qs[0].id ?? '0', choices: [], text }],
-      })
-    else surface.send(sid, text, { now: e.meta, draftKey: `t:${sid}` })
-  }
+  const reply = replyTo(surface, thread)
 
   const menu = (): MenuItem[] => {
     const others = tracks.filter((k) => k.id !== trackId)
