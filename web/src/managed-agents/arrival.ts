@@ -1,4 +1,4 @@
-// Where `/`, `/getting-started`, and `/computer` go once auth is known.
+// Where `/` and `/getting-started` go once auth is known.
 // A session or an automation project on the server means this workspace has
 // been here before, on any device. GitHub skipped in one browser is not a
 // signal. While that is still unknown, stay on the skeleton: never the old

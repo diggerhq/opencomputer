@@ -1,6 +1,12 @@
 import { SELFHOST } from '@/lib/selfhost'
 import { lazy, Suspense } from 'react'
-import { Routes, Route, Navigate, useSearchParams } from 'react-router-dom'
+import {
+  Routes,
+  Route,
+  Navigate,
+  useLocation,
+  useSearchParams,
+} from 'react-router-dom'
 import { AuthProvider } from './hooks/auth-provider'
 import ProtectedRoute from './components/ProtectedRoute'
 import AppShell from './components/app-shell'
@@ -16,7 +22,6 @@ const Settings = lazy(() => import('./pages/Settings'))
 const Billing = lazy(() => import('./pages/Billing'))
 const DeferredAction = lazy(() => import('./pages/DeferredAction'))
 const ManagedAgentsHome = lazy(() => import('./managed-agents/Home'))
-const ManagedComputer = lazy(() => import('./managed-agents/Computer'))
 const ManagedComputerSecrets = lazy(
   () => import('./managed-agents/ComputerSecrets'),
 )
@@ -66,6 +71,13 @@ function HomeRoute() {
   return <ManagedAgentsHome />
 }
 
+// `/computer` and `/computer/status` are gone; their links land home with the
+// query intact, so an older Slack install redirect's `?slack=` still reads.
+function RetiredComputerRedirect() {
+  const { search } = useLocation()
+  return <Navigate to={{ pathname: '/', search }} replace />
+}
+
 export default function App() {
   return (
     <AuthProvider>
@@ -97,13 +109,11 @@ export default function App() {
               </Suspense>
             }
           />
+          {/* The retired computer page's links (bookmarks, old emails). */}
+          <Route path="computer" element={<RetiredComputerRedirect />} />
           <Route
-            path="computer"
-            element={
-              <Suspense fallback={<WorkSkeleton />}>
-                <HomeRoute />
-              </Suspense>
-            }
+            path="computer/status"
+            element={<RetiredComputerRedirect />}
           />
           <Route element={<AppShell />}>
             <Route path="security" element={<ManagedSecurityOnboarding />} />
@@ -156,7 +166,6 @@ export default function App() {
               </Suspense>
             }
           >
-            <Route path="computer/status" element={<ManagedComputer />} />
             <Route
               path="computer/secrets"
               element={<ManagedComputerSecrets />}

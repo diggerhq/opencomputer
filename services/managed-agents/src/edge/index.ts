@@ -4571,9 +4571,9 @@ async function gitHubAuthorizationCallback(
 }
 
 /**
- * Where the dashboard takes someone who has just connected GitHub: the
- * Computer (the Slack bot) checklist's step after GitHub, the first hand-off
- * in Slack. Project-scoped connects get the same page; the Slack bot
+ * Where the dashboard takes someone who has just connected GitHub: home,
+ * where the setup checklist picks up at its step after GitHub, the first
+ * hand-off in Slack. Project-scoped connects get the same page; the Slack bot
  * experience wins where the two would differ.
  */
 function gitHubNextStep(
@@ -4584,9 +4584,9 @@ function gitHubNextStep(
     nextStep: {
       title: "Hand it your first task",
       description:
-        "Mention @OpenComputer in any Slack channel, or DM it. Try: \u201cwhy is the checkout test flaky? Fix it and open a PR.\u201d Not in Slack yet? Your computer page has the one-click invite.",
-      label: "Open your computer",
-      href: new URL("/computer", appUrl).toString(),
+        "Mention @OpenComputer in any Slack channel, or DM it. Try: \u201cwhy is the checkout test flaky? Fix it and open a PR.\u201d Not in Slack yet? The dashboard has the one-click invite.",
+      label: "Open the dashboard",
+      href: new URL("/", appUrl).toString(),
     },
   };
 }

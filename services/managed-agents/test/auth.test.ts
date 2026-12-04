@@ -223,8 +223,8 @@ describe("connection callback", () => {
     const nextStep = {
       title: "Hand it your first task",
       description: "Mention it in Slack.",
-      label: "Open your computer",
-      href: "https://app.example/computer",
+      label: "Open the dashboard",
+      href: "https://app.example/",
     };
     const success = renderConnectionCallback({
       provider: "GitHub",
@@ -232,7 +232,7 @@ describe("connection callback", () => {
       dashboardUrl: "https://app.example/",
       nextStep,
     });
-    expect(success).toContain('class="button primary" href="https://app.example/computer"');
+    expect(success).toContain('class="button primary" href="https://app.example/"');
     expect(success).not.toContain("Open dashboard");
 
     const failure = renderConnectionCallback({

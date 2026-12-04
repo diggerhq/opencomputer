@@ -3197,8 +3197,8 @@ export async function handleManagedLinearCallback(
 /**
  * Slack's OAuth redirect for the organization-level OpenComputer Slack app
  * (work 052). The backend binds the workspace to the organization named by
- * its single-use state and redirects to `/computer?slack=connected` or
- * `/computer?slack=error&reason=<code>`; the redirect passes through as is.
+ * its single-use state and redirects to `/?slack=connected` or
+ * `/?slack=error&reason=<code>`; the redirect passes through as is.
  */
 export async function handleComputerSlackCallback(
   request: Request,
