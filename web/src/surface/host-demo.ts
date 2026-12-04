@@ -100,6 +100,36 @@ function withFiles(recorded: unknown): unknown {
   return { ...r, events: r.events.map((e) => (e.id === WITH_FILES ? { ...e, data: { ...e.data, attachments: FILES } } : e)) }
 }
 
+// The layout pull request's diff and the agent's summary of it, so its card
+// and its review have something to show: the recording has neither.
+const PULL = 'res_vmzk5sz6fq7y6w60'
+const lines = (n: number, f: (i: number) => string) =>
+  Array.from({ length: n }, (_, i) => `+${f(i)}`).join('\n')
+const added = (path: string, n: number, f: (i: number) => string) =>
+  `diff --git a/${path} b/${path}\nnew file mode 100644\n--- /dev/null\n+++ b/${path}\n@@ -0,0 +1,${n} @@\n${lines(n, f)}\n`
+const PULL_DIFF = [
+  added('web/src/billing/BillingPage.tsx', 24, (i) => `  <section data-row="${i}" />`),
+  added('web/src/billing/PlanCard.tsx', 18, (i) => `  <div className="plan-${i}" />`),
+  added('web/src/billing/InvoiceTable.tsx', 31, (i) => `  <tr key={${i}} />`),
+  'diff --git a/web/src/routes.tsx b/web/src/routes.tsx\n--- a/web/src/routes.tsx\n+++ b/web/src/routes.tsx\n@@ -10,3 +10,4 @@\n   { path: "/settings", element: <Settings /> },\n-  { path: "/billing", element: <Soon /> },\n+  { path: "/billing", element: <BillingPage /> },\n+  { path: "/billing/invoices", element: <BillingPage tab="invoices" /> },\n }\n',
+].join('')
+const PULL_REVIEW = {
+  resultId: PULL,
+  head: 'a1b2c3d',
+  parts: [
+    {
+      title: 'The page and its route',
+      claim: '`/billing` now renders `BillingPage` instead of the placeholder.',
+      files: [{ path: 'web/src/billing/BillingPage.tsx' }, { path: 'web/src/routes.tsx' }],
+    },
+    {
+      title: 'Plan card and invoices',
+      claim: 'The plan card and the invoice table, on stub data until the Stripe thread lands.',
+      files: [{ path: 'web/src/billing/PlanCard.tsx' }, { path: 'web/src/billing/InvoiceTable.tsx' }],
+    },
+  ],
+}
+
 function reply(path: string, empty: boolean): Response {
   const url = new URL(path, 'http://demo')
   const after = url.searchParams.get('after')
@@ -119,6 +149,10 @@ function reply(path: string, empty: boolean): Response {
   }
   if (after !== null)
     return json(200, { events: [], cursor: after, hasMore: false })
+  if (!empty && url.pathname === `/work/results/${PULL}/diff`)
+    return json(200, { head: PULL_REVIEW.head, diff: PULL_DIFF })
+  if (!empty && url.pathname === `/work/results/${PULL}/review`)
+    return json(200, { review: PULL_REVIEW })
   const recorded =
     empty && url.pathname !== '/capabilities'
       ? undefined

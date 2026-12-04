@@ -1,4 +1,4 @@
-import { useRef } from 'react'
+import { lazy, Suspense, useRef } from 'react'
 import { Button } from '@/components/ui/button'
 import { Kbd } from '@/components/ui/kbd'
 import { cn } from '@/lib/utils'
@@ -13,9 +13,14 @@ import { TrackResults } from './TrackResults'
 import { TrackThreads } from './TrackThreads'
 import { ThreadDetails } from './ThreadDetails'
 import { Mk } from './Mark'
+import { pullNumber } from '../store/pulls'
+
+// The card reads the review's diff, so it loads with the review's code.
+const PullCard = lazy(() => import('./PullCard'))
 
 // The track page's side pane (work 155): Threads, Doc and Results as tabs,
-// then one thread's details as a closable tab, all kept per track. Docked on the right at a width the person drags
+// then one thread's details and one pull request's card as closable tabs,
+// all kept per track. Docked on the right at a width the person drags
 // (double-click resets it), collapsed to a rail with `]`. On a phone it is a
 // sheet over the conversation, open on demand (`sheet`).
 
@@ -40,8 +45,14 @@ export function TrackSide({
   const open =
     track.threads.find((t) => t.id === sid) ??
     track.earlierThreads.find((t) => t.id === sid)
+  // The pull request whose card is open here, while its thread is in the track.
+  const pull = useS((s) => {
+    const r = s.rows.result.get(s.trackPull[tid] ?? '')
+    return r && s.rows.place.get(r.sessionId)?.trackId === tid ? r : undefined
+  })
   const kept = useS((s) => s.trackTab[tid] ?? 'threads')
-  const tab = kept === 'thread' && !open ? 'threads' : kept
+  const tab =
+    (kept === 'thread' && !open) || (kept === 'pr' && !pull) ? 'threads' : kept
   const hidden = useS((s) => s.sideHidden)
   const width = useS((s) => s.sideWidth)
   const pane = useRef<HTMLElement>(null)
@@ -203,6 +214,47 @@ export function TrackSide({
                 </div>
               </>
             )}
+            {pull && (
+              // One slot for a pull request's card: opening another replaces it.
+              <>
+                {!open && (
+                  <span className="bg-border mx-1.5 my-3.5 w-px flex-none" />
+                )}
+                <div
+                  className={cn(
+                    'text-muted-foreground hover:text-foreground relative flex min-w-0 items-center',
+                    tab === 'pr' &&
+                      'text-foreground after:bg-foreground after:absolute after:inset-x-2 after:-bottom-px after:h-0.5',
+                  )}
+                >
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={tab === 'pr'}
+                    className={cn(
+                      'flex min-w-0 items-center gap-1.5 self-stretch pl-2 whitespace-nowrap outline-none focus-visible:underline',
+                      tab === 'pr' && 'font-medium',
+                    )}
+                    title={pull.title ?? pull.ref}
+                    onClick={() => surface.setTrackTab(tid, 'pr')}
+                  >
+                    <span className="flex flex-none">{I.pr}</span>
+                    <span className="tabular-nums">
+                      {pullNumber(pull) ? `#${pullNumber(pull)}` : 'PR'}
+                    </span>
+                  </button>
+                  <Button
+                    variant="ghost"
+                    size="icon-xs"
+                    className="text-muted-foreground mr-1 ml-0.5"
+                    aria-label="Close pull request"
+                    onClick={() => surface.closePull(tid)}
+                  >
+                    {I.x}
+                  </Button>
+                </div>
+              </>
+            )}
           </div>
           <span className="flex-1" />
           <Tip
@@ -223,7 +275,11 @@ export function TrackSide({
             </Button>
           </Tip>
         </div>
-        {tab === 'thread' && open ? (
+        {tab === 'pr' && pull ? (
+          <Suspense fallback={<div className="flex-1" />}>
+            <PullCard key={pull.id} result={pull} />
+          </Suspense>
+        ) : tab === 'thread' && open ? (
           <ThreadDetails key={open.id} sid={open.id} />
         ) : tab === 'doc' ? (
           <TrackDoc key={tid} track={track} />

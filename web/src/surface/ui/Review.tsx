@@ -8,14 +8,9 @@ import {
   type RefObject,
 } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import {
-  parsePatchFiles,
-  type FileDiffMetadata,
-  type SelectedLineRange,
-} from '@pierre/diffs'
+import { type FileDiffMetadata, type SelectedLineRange } from '@pierre/diffs'
 import { FileDiff, Virtualizer } from '@pierre/diffs/react'
 import {
-  ReviewSummary,
   type ResultRow,
   type Review as Written,
   type ReviewExcerpt,
@@ -40,47 +35,7 @@ import {
 } from './sent-file'
 import { Mk } from './Mark'
 import { Rich } from './Rich'
-
-// ---- the diff as GitHub sends it, parsed and drawn by @pierre/diffs ----
-
-interface DiffFile {
-  path: string
-  tag: string
-  add: number
-  del: number
-  meta: FileDiffMetadata
-}
-
-const TAG: Record<FileDiffMetadata['type'], string> = {
-  change: '',
-  new: 'new file',
-  deleted: 'deleted',
-  'rename-pure': 'renamed',
-  'rename-changed': 'renamed',
-}
-
-function parseDiff(text: string): {
-  files: DiffFile[]
-  add: number
-  del: number
-} {
-  const files = parsePatchFiles(text)
-    .flatMap((p) => p.files)
-    .map((meta): DiffFile => {
-      let add = 0
-      let del = 0
-      for (const h of meta.hunks) {
-        add += h.additionLines
-        del += h.deletionLines
-      }
-      return { path: meta.name, tag: TAG[meta.type], add, del, meta }
-    })
-  return {
-    files,
-    add: files.reduce((k, f) => k + f.add, 0),
-    del: files.reduce((k, f) => k + f.del, 0),
-  }
-}
+import { filesWord, nf, placeOf, useChange, type DiffFile } from './review-data'
 
 // A file's diff cut to some of its hunks, numbered as in the whole file.
 function cut(
@@ -124,33 +79,6 @@ function excerpted(
     return from <= x.end && x.start < from + Math.max(n, 1)
   })
   return hunks.length ? cut(meta, hunks) : null
-}
-
-// A summary the agent wrote, if it fits the summary's schema (the SDK's, the
-// one Org saves it by). Anything else reads as none written.
-function readable(r: Written | null | undefined): Written | null {
-  const s = ReviewSummary.safeParse({ head: r?.head, parts: r?.parts })
-  return r && s.success ? { ...s.data, resultId: r.resultId } : null
-}
-
-// ---- what is held, so reopening is instant ----
-
-function useChange(resultId: string) {
-  const surface = useSurface()
-  const review = useQuery({
-    queryKey: ['surface', 'review', resultId],
-    // null: the agent has not written one (or wrote one this cannot read).
-    queryFn: () => surface.review(resultId).then(readable, () => null),
-    retry: false,
-    refetchOnWindowFocus: false,
-  })
-  const diff = useQuery({
-    queryKey: ['surface', 'diff', resultId],
-    queryFn: async () => parseDiff(await surface.diff(resultId)),
-    retry: false,
-    refetchOnWindowFocus: false,
-  })
-  return { review: review.data, diff: diff.data, failed: diff.isError }
 }
 
 // ---- parts: the agent's reading order over the files of the diff ----
@@ -231,24 +159,8 @@ function group(
   return parts
 }
 
-// Where the reader is, kept across Summary and Full diff.
-interface Place {
-  file: string | null
-  part: number
-  sumTop: number | null
-}
-const places = new Map<string, Place>()
-function placeOf(resultId: string): Place {
-  let p = places.get(resultId)
-  if (!p) places.set(resultId, (p = { file: null, part: 0, sumTop: null }))
-  return p
-}
-
-const nf = (n: number) => n.toLocaleString('en-US')
-const filesWord = (n: number) => `${nf(n)} ${n === 1 ? 'file' : 'files'}`
-
 // Counts; a zero is faint.
-function Pm({
+export function Pm({
   add,
   del,
   a,
@@ -428,7 +340,7 @@ function PartFiles({
 }
 
 // A file's path, cut from the left when long.
-function PathText({ path }: { path: string }) {
+export function PathText({ path }: { path: string }) {
   return (
     <span className={PATH}>
       {'‎'}
@@ -1034,7 +946,12 @@ function Changes({ result }: { result: ResultRow }) {
           </Button>
         )}
         {/* Merging is its own act, not Done: offered first, as in the thread pane. */}
-        <MergeButton result={result} variant="default" size="sm" className={cn(BTN, 'ml-2')} />
+        <MergeButton
+          result={result}
+          variant="default"
+          size="sm"
+          className={cn(BTN, 'ml-2')}
+        />
         {thread && !thread.done && (
           <Button
             size="sm"
