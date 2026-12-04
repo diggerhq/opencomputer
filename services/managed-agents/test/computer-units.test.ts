@@ -713,6 +713,30 @@ describe("thread links (work 049 L3)", () => {
     expect(slack.mock.calls.filter(([method]) => method === "conversations.info")).toHaveLength(2);
     expect(slack.mock.calls.filter(([method]) => method === "users.info")).toHaveLength(1);
   });
+  it("hands over the files of the messages it shows, small ones with a download link only", async () => {
+    const file = (id: string, size: number, url = true) => ({ id, name: `${id}.png`, mimetype: "image/png", size, ...(url ? { url_private: `https://files.slack.com/${id}` } : {}) });
+    const slack = vi.fn(async (method: string) => {
+      if (method === "auth.test") return { ok: true, url: "https://acme.slack.com/", team_id: "T0ACME" };
+      if (method === "conversations.info") return { ok: true, channel: { name: "general", is_channel: true, is_member: true } };
+      if (method === "users.info") return { ok: true, user: { name: "ada" } };
+      if (method === "conversations.replies")
+        return {
+          ok: true,
+          messages: [
+            { ts: "1700000001.000100", user: "U1", text: "see screenshot", files: [file("F1", 1000), file("FBIG", 30 * 1024 * 1024), file("FGONE", 10, false)] },
+            { ts: "1700000001.000200", user: "U1", text: "@Computer why", files: [file("F2", 10)] },
+          ],
+        };
+      return { ok: false, error: "unexpected" };
+    });
+    const access = new ThreadAccess(slack as never, "T0ACME");
+    const ref = { url: "", channel: "C0PUB", ts: "1700000001.000200", threadTs: "1700000001.000100" };
+    const linked = await access.read(ref, { owner: "U1", destination: "C0PUB" }, ref.ts);
+    if (!linked.ok) throw new Error(linked.reason);
+    expect(linked.messages[0]!.files).toEqual(["F1.png", "FBIG.png", "FGONE.png"]);
+    // The mention's own file is its own upload, not context; the big and the undownloadable stay names.
+    expect(linked.attached).toEqual([{ id: "F1", name: "F1.png", mimetype: "image/png", size: 1000, url_private: "https://files.slack.com/F1", from: "ada" }]);
+  });
   it("with `before`, keeps only the messages above it, and does not call the rest unread", async () => {
     const slack = vi.fn(async (method: string) => {
       if (method === "auth.test") return { ok: true, url: "https://acme.slack.com/", team_id: "T0ACME" };
