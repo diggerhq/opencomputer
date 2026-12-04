@@ -128,7 +128,7 @@ function Proposal({ p, thread }: { p: ProposalRow; thread: ThreadView }) {
               variant={pull ? 'outline' : 'default'}
               onClick={accept}
             >
-              Done
+              Mark as done
               {pull ? (
                 <Kbd>E</Kbd>
               ) : (

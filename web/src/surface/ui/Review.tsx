@@ -1046,8 +1046,14 @@ function Changes({ result }: { result: ResultRow }) {
               surface.closeResult()
             }}
           >
-            Done
-            <Kbd className="bg-primary-foreground/20 text-primary-foreground/80 ml-0.5 max-[1100px]:hidden">
+            Mark as done
+            {/* Outline beside Merge: the default key cap, else it vanishes on white. */}
+            <Kbd
+              className={cn(
+                'ml-0.5 max-[1100px]:hidden',
+                !merge && 'bg-primary-foreground/20 text-primary-foreground/80',
+              )}
+            >
               E
             </Kbd>
           </Button>
