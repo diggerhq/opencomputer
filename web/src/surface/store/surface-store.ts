@@ -28,7 +28,7 @@ import { overlay } from './overlay'
 import { pageWake } from './page-wake'
 import { serverReads } from './server-reads'
 import { readRow, applyFrame, Draft, emptyRows, type Rows } from './rows'
-import { KEPT, NO_COUNTS, type Kept, type Layout, type State, type SurfaceOptions, type Theme, type Toast, type TrackTab } from './surface-state'
+import { KEPT, NO_COUNTS, type Kept, type Layout, type State, type SurfaceOptions, type Theme, type Toast, type TrackTab, SIDE_WIDTH, TRACK_TABS } from './surface-state'
 import { listView, threadView, type Counts, type ListView } from './views'
 
 // The surface's one store (spec 26.2): what the server last said, the
@@ -54,6 +54,11 @@ export function createSurface(o: SurfaceOptions) {
   } catch {
     // A cache that does not parse is dropped.
   }
+  // Tabs kept before the two-pane page (`activity`) are dropped: the side pane opens on its default.
+  if (kept.trackTab)
+    kept.trackTab = Object.fromEntries(
+      Object.entries(kept.trackTab).filter(([, t]) => (TRACK_TABS as readonly string[]).includes(t)),
+    )
   const here = host.location.get()
   const somewhere = here.thread || here.track || here.start
 
@@ -79,6 +84,8 @@ export function createSurface(o: SurfaceOptions) {
     layout: {},
     trackTab: {},
     listHidden: false,
+    sideHidden: false,
+    sideWidth: SIDE_WIDTH,
     openTracks: {},
     earlierOpen: false,
     trackEarlierOpen: {},
@@ -455,8 +462,18 @@ export function createSurface(o: SurfaceOptions) {
     setLayout(tid: string, layout: Layout) {
       set({ layout: { ...get().layout, [tid]: layout } })
     },
+    // Flips the track's side pane to a tab, opening the pane; from a thread,
+    // to the track, where the pane is.
     setTrackTab(tid: string, tab: TrackTab) {
-      set({ trackTab: { ...get().trackTab, [tid]: tab } })
+      const s = get()
+      set({ trackTab: { ...s.trackTab, [tid]: tab }, sideHidden: false })
+      if (s.loc.thread) actions.openTrack(tid)
+    },
+    toggleSide() {
+      set({ sideHidden: !get().sideHidden })
+    },
+    setSideWidth(px: number) {
+      set({ sideWidth: Math.round(px) })
     },
     toggleList() {
       set({ listHidden: !get().listHidden })

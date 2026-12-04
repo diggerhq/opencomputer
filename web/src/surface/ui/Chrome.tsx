@@ -78,6 +78,7 @@ const KEYS: [string, string[]][] = [
   ['Summary or full diff, in a review', ['F']],
   ['Layout', ['1', '2', '3']],
   ['Hide or show the list', ['[']],
+  ['Hide or show the side pane, on a track', [']']],
   ['Close one layer', ['Esc']],
   ['This sheet', ['?']],
 ]

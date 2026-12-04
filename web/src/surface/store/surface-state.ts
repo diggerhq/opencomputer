@@ -9,7 +9,13 @@ import type { Counts } from './views'
 // person's unconfirmed writes replayed on top, and what is open on screen.
 
 export type Layout = 'L1' | 'L2' | 'L3'
-export type TrackTab = 'activity' | 'threads' | 'doc' | 'results'
+// The side pane's tabs on a track page (work 155); the conversation is always
+// the main pane.
+export const TRACK_TABS = ['threads', 'doc', 'results'] as const
+export type TrackTab = (typeof TRACK_TABS)[number]
+// The side pane's width when nothing was dragged, and its bounds.
+export const SIDE_WIDTH = 440
+export const SIDE_MIN = 320
 export type Theme = 'system' | 'light' | 'dark'
 
 export interface Toast {
@@ -35,6 +41,9 @@ export interface Kept {
   layout: Record<string, Layout>
   trackTab: Record<string, TrackTab>
   listHidden: boolean
+  // The track page's side pane: collapsed to a rail, and its dragged width.
+  sideHidden: boolean
+  sideWidth: number
   openTracks: Record<string, boolean>
   earlierOpen: boolean
   trackEarlierOpen: Record<string, boolean>
@@ -87,6 +96,8 @@ export const KEPT: (keyof Kept)[] = [
   'layout',
   'trackTab',
   'listHidden',
+  'sideHidden',
+  'sideWidth',
   'openTracks',
   'earlierOpen',
   'trackEarlierOpen',
