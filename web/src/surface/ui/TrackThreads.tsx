@@ -7,11 +7,12 @@ import { GROUP, ThreadRow } from './ThreadRows'
 
 // Its threads by what they need: the person first, then what is ready, then
 // what is still going. Done is folded away.
+// The header's chips scroll to a group by its `data-group`.
 const GROUPS = [
-  ['Waiting on you', (t: ThreadView) => t.mark === 'blocked'],
-  ['Ready for you', (t: ThreadView) => t.mark === 'ready'],
-  ['Working', (t: ThreadView) => t.mark === 'working'],
-  ['Quiet', (t: ThreadView) => !t.mark && !t.done],
+  ['Waiting on you', 'blocked', (t: ThreadView) => t.mark === 'blocked'],
+  ['Ready for you', 'ready', (t: ThreadView) => t.mark === 'ready'],
+  ['Working', 'working', (t: ThreadView) => t.mark === 'working'],
+  ['Quiet', 'quiet', (t: ThreadView) => !t.mark && !t.done],
 ] as const
 
 const GH =
@@ -25,11 +26,11 @@ export function TrackThreads({ track }: { track: TrackView }) {
   const ndone = track.threads.filter((t) => t.done).length + track.earlier
   return (
     <div className={cn('flex-1 overflow-auto pt-1 pb-6 *:max-w-180', MEASURE)}>
-      {GROUPS.map(([name, test]) => {
+      {GROUPS.map(([name, group, test]) => {
         const ts = track.threads.filter(test)
         if (!ts.length) return null
         return (
-          <section key={name}>
+          <section key={name} data-group={group} className="scroll-mt-2">
             <h3
               className={cn(
                 GH,

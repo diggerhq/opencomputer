@@ -14,7 +14,8 @@ import { ago, when } from './day-label'
 import { Mk } from './Mark'
 
 // S1: the list. Tracks, then threads on their own, then Earlier, drawn as one
-// virtual list of rows so a long Earlier costs only what is on screen.
+// virtual list of rows so a long Earlier costs only what is on screen. Tracks
+// start collapsed on every load; only a track's arrow expands it (work 155).
 
 // A row; `data-sel` marks the open one, which J and K move from.
 const ROW =
@@ -146,7 +147,12 @@ const blocked = (r: Row, openTracks: Record<string, boolean>) =>
 function TrackRow({ k }: { k: TrackView }) {
   const surface = useSurface()
   const open = useS((s) => !!s.openTracks[k.id])
-  const sel = useS((s) => !s.loc.thread && s.loc.track === k.id)
+  // Selected when it is open, or when a thread in it is and it is collapsed.
+  const sel = useS((s) =>
+    s.loc.thread
+      ? !open && s.rows.place.get(s.loc.thread)?.trackId === k.id
+      : s.loc.track === k.id,
+  )
   return (
     <div
       className={cn(ROW, 'h-11 items-start pt-1.5')}
@@ -200,13 +206,14 @@ export function List() {
   const earlierOpen = useS((s) => s.earlierOpen)
   const more = useS((s) => s.earlierNext[''])
   const selTrack = useS((s) => (s.loc.thread ? null : s.loc.track))
-  const selKey = useS((s) =>
-    s.loc.thread
-      ? `thread:${s.loc.thread}`
-      : s.loc.track
-        ? `track:${s.loc.track}`
-        : null,
-  )
+  const selKey = useS((s) => {
+    if (!s.loc.thread) return s.loc.track ? `track:${s.loc.track}` : null
+    // A thread in a collapsed track is drawn as its track.
+    const around = s.rows.place.get(s.loc.thread)?.trackId
+    return around && !s.openTracks[around]
+      ? `track:${around}`
+      : `thread:${s.loc.thread}`
+  })
   const synced = useS((s) => s.synced)
   const ref = useRef<HTMLDivElement>(null)
   const rows = rowsOf(list, openTracks, trackEarlierOpen, earlierOpen, more)
