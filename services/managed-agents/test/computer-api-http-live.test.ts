@@ -274,6 +274,28 @@ describe("merging a result's pull request (work 118)", () => {
     // GitHub's refusal takes the begun merge off again.
     expect(await refusal({}, {}, () => Response.json({ message: "Required status check \"ci\" is expected." }, { status: 405 }))).toMatchObject({ reason: "blocked", message: "Required status check \"ci\" is expected.", calls: ["GET /pulls/7", CHECKS, "PUT /pulls/7/merge"], intents: [{ head: HEAD }, null] });
     expect(await refusal({}, {}, () => Response.json({ message: "Head branch was modified." }, { status: 409 }))).toMatchObject({ reason: "changed" });
+    // Forced past a failing check, GitHub is asked, and a check the repository requires is still its refusal.
+    const required = () => Response.json({ message: "Required status check \"lint\" is failing." }, { status: 405 });
+    expect(await refusal({}, { force: true }, required, runs({ name: "lint", status: "completed", conclusion: "failure" }))).toMatchObject({ reason: "blocked", calls: ["GET /pulls/7", CHECKS, "PUT /pulls/7/merge"] });
+    // Forcing skips only the checks: a conflict still refuses.
+    expect(await refusal({ mergeable: false }, { force: true })).toMatchObject({ reason: "conflicts" });
+  });
+
+  it("forced, it merges despite a failing check and the commit says so; force is a boolean", async () => {
+    const org = orgOf(row());
+    const mock = github({
+      "GET /pulls/7": () => Response.json(open),
+      [CHECKS]: runs({ name: "Mac build", status: "completed", conclusion: "failure" }),
+      "PUT /pulls/7/merge": () => Response.json({ sha: "b".repeat(40), merged: true }),
+      [REPO]: () => Response.json({ delete_branch_on_merge: true }),
+    });
+    const call = setup({ ORGS: ns(org), ACCOUNTS: ns(accounts()) });
+    const r = await call("POST", `/work/results/${RID}/merge`, { body: { head: HEAD, force: true } });
+    expect(r.status).toBe(200);
+    const put = mock.mock.calls.find(([url, init]) => init.method === "PUT" && url.endsWith("/pulls/7/merge"))!;
+    expect(JSON.parse(put[1].body as string)).toMatchObject({ commit_message: expect.stringMatching(/via OpenComputer despite its check “Mac build”\./) });
+    expect(org.mergeStart).toHaveBeenCalledWith(expect.anything(), RID, { name: "result.merge", args: { resultId: RID, head: HEAD, force: true } });
+    expect(await call("POST", `/work/results/${RID}/merge`, { body: { force: "yes" } })).toMatchObject({ status: 400, body: { error: { field: "force" } } });
   });
 
   it("GitHub not answering the merge is 503 and the begun merge stands; another person's begun merge refuses this one", async () => {

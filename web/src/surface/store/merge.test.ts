@@ -115,6 +115,26 @@ describe('merge', () => {
     theirs.close()
   })
 
+  it('a check that held it back offers Merge anyway, which sends force; other refusals do not', async () => {
+    const s = await open([pr()])
+    const entry = { key: 'k1', kind: 'mutation', name: 'result.merge', args: { resultId: 'res_1' }, at: 0 } as unknown as Pending
+    fail({ entry, code: 'refused', reason: 'checks_failing', detail: { check: 'Mac build' } })
+    const t = s.get().toasts.slice(-1)[0]
+    expect(t).toMatchObject({ text: 'Not merged: its check “Mac build” did not pass', action: { label: 'Merge anyway' } })
+    t.action!.run()
+    expect(sent).toEqual([['result.merge', { resultId: 'res_1', head: HEAD, at: expect.any(Number) as number, force: true }]])
+    fail({ entry, code: 'refused', reason: 'conflicts' })
+    expect(s.get().toasts.slice(-1)[0]?.action).toBeUndefined()
+    s.close()
+  })
+
+  it('forced, a pull request whose checks failed is sent', async () => {
+    const s = await open([pr({ pull: { checks: 'failure', head: HEAD } })])
+    s.merge('res_1', { force: true })
+    expect(sent).toEqual([['result.merge', { resultId: 'res_1', head: HEAD, at: expect.any(Number) as number, force: true }]])
+    s.close()
+  })
+
   it('sends nothing for a pull request that cannot merge', async () => {
     const s = await open([pr({ pull: { checks: 'failure' } })])
     s.merge('res_1')
