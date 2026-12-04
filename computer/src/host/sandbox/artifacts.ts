@@ -18,6 +18,12 @@
 //   script or a terminal is in, or was since git was asked, and none enters
 //   during the removal (use.ts `claim`).
 // - A thread is looked at again only once it was used again.
+// - An idle thread's stopped container is removed too, its home volume and
+//   workspace kept: what the session wrote anywhere else (`/tmp` above all,
+//   scratch worktrees and their builds) lives in the container's writable
+//   layer, which nothing else empties before the 14-day prune. The next start
+//   finds no container and creates it again (start.ts), as for a thread
+//   prune.ts kept.
 
 import { lstat } from 'node:fs/promises';
 import path from 'node:path';
@@ -26,7 +32,7 @@ import { artifactQuestion, artifactsIdle, ignoredArtifacts, stillInside } from '
 import type { ScriptRunner } from '../../workspaces/script-runner.js';
 import { CLONES, type Mounts, WORKSPACE } from './mounts.js';
 import type { AsRunner } from './podman.js';
-import { type Bind, unshareRmArgs } from './podman-args.js';
+import { type Bind, recreateRemoveArgs, unshareRmArgs } from './podman-args.js';
 import type { Records, SandboxRecord } from './records.js';
 import type { ThreadLocks } from './thread-lock.js';
 
@@ -93,7 +99,23 @@ export function sandboxArtifacts(d: ArtifactsDeps) {
     });
   }
 
-  /** Prune the build and dependency directories of `person`'s threads idle for SP_ARTIFACTS_IDLE_HOURS, except those with a runner. */
+  /** Remove a stopped thread's container, its home volume and workspace kept. True when it was removed. */
+  async function dropContainer(r: SandboxRecord): Promise<boolean> {
+    const asked = Date.now();
+    return d.locks.run(r.person, r.key, async () => {
+      if (d.running(r.id) || d.records.get(r.id)?.usedAt !== r.usedAt) return false;
+      const free = d.claim(r.id, asked);
+      if (!free) return false;
+      try {
+        await d.as.podman(recreateRemoveArgs(r.id), { timeoutMs: REMOVE_TIMEOUT_MS, repeatable: true });
+        return true;
+      } finally {
+        free();
+      }
+    });
+  }
+
+  /** Prune the build and dependency directories and the container of `person`'s threads idle for SP_ARTIFACTS_IDLE_HOURS, except those with a runner. */
   async function pruneIdle(person: string): Promise<void> {
     for (const r of d.records.all()) {
       if (r.person !== person || d.running(r.id)) continue;
@@ -102,9 +124,11 @@ export function sandboxArtifacts(d: ArtifactsDeps) {
       const ws = m.workspace(r);
       const removed = await pruneArtifacts(r).catch((e) => (log.warn(`workspaces: artifacts of ${ws}: ${(e as Error)?.message ?? e}`), [] as string[]));
       if (removed.length) log.info(`workspaces: removed ${removed.length} build/dependency dirs from idle thread ${r.key} (${r.person}): ${removed.map((x) => path.relative(ws, x)).join(', ')}`);
+      if (await dropContainer(r).catch((e) => (log.warn(`workspaces: container of idle thread ${r.key}: ${(e as Error)?.message ?? e}`), false)))
+        log.info(`workspaces: removed the container of idle thread ${r.key} (${r.person}), sandbox ${r.id}`);
       pruned.set(r.id, used);
     }
   }
 
-  return { lastUsed, pruneArtifacts, pruneIdle };
+  return { lastUsed, pruneArtifacts, dropContainer, pruneIdle };
 }
