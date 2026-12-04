@@ -273,6 +273,20 @@ export class Tap implements SessionTap {
     this.closeTurn();
   }
 
+  /**
+   * A message the runner may not run (no model route: model-access.ts's refusal): its turn starts and fails at once
+   * with the reason, `model_unavailable`, and the harness never sees it.
+   */
+  refused(text: string, from: SentFrom, reason: string) {
+    if (this.cur) return;
+    this.sent(text, undefined, false, from);
+    this.began();
+    const t = this.cur!;
+    this.settle(t.id, 'turn.failed');
+    this.append('turn.failed', { error: { code: 'model_unavailable', message: reason } }, t.id);
+    this.closeTurn();
+  }
+
   /** The api gave up waiting for the harness to stop (10 s): the turn ends now, `forced`. */
   forceCancel(): boolean {
     const t = this.cur;

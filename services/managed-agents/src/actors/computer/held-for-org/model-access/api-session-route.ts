@@ -17,16 +17,23 @@ export type RoutedApiSession = { session: CalvinSessionSpec; error?: CalvinApiEr
 /** The Slack user of a `slack:<team>:<user>` subject. */
 const slackUserOf = (subject: string | undefined): string | undefined => (subject?.startsWith("slack:") ? subject.split(":").pop() : undefined);
 
+/**
+ * The dashboard user id behind a member id (`usr_…`), which model access keys people by. `workOsUserOf`
+ * inverts only WorkOS ids; the Computer also knows the hashed members (`usr_x…`) of the dashboard users
+ * who called it (work 157).
+ */
+export type DashboardUserOf = (member: string) => string | null | undefined;
+
 /** The Slack user a dashboard member (`usr_…`) linked (work 083), if any. */
-export function linkedSlackUser(access: ModelAccess, member: string | undefined): string | undefined {
-  const user = member && workOsUserOf(member);
+export function linkedSlackUser(access: ModelAccess, member: string | undefined, userOf: DashboardUserOf = workOsUserOf): string | undefined {
+  const user = member && userOf(member);
   return user ? access.agents.view(user).linkedSlackUser?.id : undefined;
 }
 
 /** The subscription identity shared by a dashboard member and their Slack login. */
-export function apiSubscriptionOwner(access: ModelAccess, member: string | undefined): string | undefined {
-  const user = member && workOsUserOf(member);
-  return user ? linkedSlackUser(access, member) ?? webOwner(user) : undefined;
+export function apiSubscriptionOwner(access: ModelAccess, member: string | undefined, userOf: DashboardUserOf = workOsUserOf): string | undefined {
+  const user = member && userOf(member);
+  return user ? linkedSlackUser(access, member, userOf) ?? webOwner(user) : undefined;
 }
 
 export async function routeApiSession(
@@ -34,19 +41,21 @@ export async function routeApiSession(
     access: ModelAccess;
     profiles: () => ModelProfile[] | undefined;
     send: (frame: CalvinGatewayToHost) => boolean;
+    /** Member → dashboard user; `workOsUserOf` when absent. */
+    userOf?: DashboardUserOf;
   },
   session: CalvinSessionSpec,
   member?: string,
   slackUser?: string,
 ): Promise<RoutedApiSession> {
-  const ownerOf = (id: string | undefined) => apiSubscriptionOwner(deps.access, id);
+  const ownerOf = (id: string | undefined) => apiSubscriptionOwner(deps.access, id, deps.userOf);
   const owner = session.owner.slackUserId || ownerOf(session.owner.userId);
   let wanted = deps.access.models.harness(session.key);
   if (session.kind === "api") {
     if (session.model?.startsWith("gpt-")) wanted = "codex";
     else if (session.model?.startsWith("claude-")) wanted = "claude";
   }
-  // A non-WorkOS API identity has no personal subscription to resolve.
+  // An API identity that is no known dashboard user has no personal subscription to resolve.
   if (!owner) return wanted === "codex"
     ? { session, error: { code: "model_unavailable", status: 403, message: "This model requires a linked Codex connection." } }
     : { session };

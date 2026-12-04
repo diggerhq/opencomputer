@@ -61,7 +61,7 @@
 // For the Slack queue it is the fallback: an accept drains the queue inline
 // (work 068 §3), and the alarm runs it first, before any other purpose.
 
-import { isSessionId, workOsUserOf } from "../../ids/session-ids.js";
+import { isSessionId, memberId, workOsUserOf } from "../../ids/session-ids.js";
 import type { AccessCarry, ComputerRpc, SlackCarry, SlackModalReply, StartSpec } from "./contract.js";
 import type { BillingNotice, SlackRpc } from "../slack/contract.js";
 import { type Access, type Principal, byOf } from "../../auth/principal.js";
@@ -439,6 +439,7 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
       );
       CREATE TABLE IF NOT EXISTS notices (thread_key TEXT NOT NULL, kind TEXT NOT NULL, PRIMARY KEY (thread_key, kind));
       CREATE TABLE IF NOT EXISTS billing_warnings (recipient TEXT NOT NULL, kind TEXT NOT NULL, PRIMARY KEY (recipient, kind));
+      CREATE TABLE IF NOT EXISTS dashboard_members (member TEXT PRIMARY KEY, user_id TEXT NOT NULL);
     `);
     // Columns added after the table first shipped (lifecycle.ts's pattern). `thread_key`:
     // `<channel>:<thread ts>`, a row's chain (NULL on older rows: a chain of its own).
@@ -595,7 +596,7 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
       organizationId: () => this.accountId(),
       host: () => this.apiHost(),
       send: (frame) => this.send(frame),
-      routeSession: (session, member, slackUser) => routeApiSession({ access: this.access, profiles: () => this.liveHost()?.profiles, send: (frame) => this.send(frame) }, session, member, slackUser),
+      routeSession: (session, member, slackUser) => routeApiSession({ access: this.access, profiles: () => this.liveHost()?.profiles, send: (frame) => this.send(frame), userOf: this.userOf }, session, member, slackUser),
       closeHost: (code, reason) => this.socket()?.close(code, reason),
       wake: () => this.wakeForApi(),
       computerStatus: () => this.apiComputerStatus(),
@@ -629,6 +630,27 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
   }
 
   // ------------------------------------------------------------------ settings
+
+  /**
+   * Records which dashboard user a member id is (work 157). A dashboard user id that is no WorkOS id (our own
+   * UUIDs) hashes to its member id (`usr_x…`), which nothing can invert; model access keys the person by the
+   * dashboard user id. Every dashboard call that names the user records it, so an API session's owner resolves.
+   */
+  private async noteDashboardUser(userId: string): Promise<void> {
+    const member = await memberId(userId);
+    if (workOsUserOf(member)) return;
+    this.ctx.storage.sql.exec(
+      "INSERT INTO dashboard_members (member, user_id) VALUES (?, ?) ON CONFLICT(member) DO UPDATE SET user_id = excluded.user_id",
+      member,
+      userId,
+    );
+  }
+
+  /** The dashboard user id behind a member id: a WorkOS member's own, else the one a dashboard call recorded. */
+  private readonly userOf = (member: string): string | null =>
+    workOsUserOf(member) ??
+    [...this.ctx.storage.sql.exec<{ userId: string }>("SELECT user_id AS userId FROM dashboard_members WHERE member = ?", member)][0]?.userId ??
+    null;
 
   private setting(key: string): string | undefined {
     return [...this.ctx.storage.sql.exec<{ value: string }>("SELECT value FROM settings WHERE key = ?", key)][0]?.value;
@@ -873,7 +895,7 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
       if (before !== slack.teamId) {
         this.put("slackLinked", slack.teamId);
         // Model access keys people by their WorkOS user; the Slack actor names the installer's member id.
-        const dashboardUser = installer?.member ? workOsUserOf(installer.member) : null;
+        const dashboardUser = installer?.member ? this.userOf(installer.member) : null;
         if (installer && dashboardUser) await this.access.agents.rekey(dashboardUser, installer.slackUser);
         if (installer) this.put("slackLinkedInstaller", installer.slackUser);
         else this.remove("slackLinkedInstaller");
@@ -931,7 +953,7 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
     this.bind(p.org);
     // A linked person's subject is their member id; from Slack, the credential still names the Slack user.
     const slackUser = (id: string) => (id.startsWith("slack:") ? id.slice(id.lastIndexOf(":") + 1) : undefined);
-    const userId = slackUser(p.credential.id) ?? slackUser(p.subject) ?? linkedSlackUser(this.access, p.subject);
+    const userId = slackUser(p.credential.id) ?? slackUser(p.subject) ?? linkedSlackUser(this.access, p.subject, this.userOf);
     if (!userId) return { reply: "This command works from Slack." };
     const row = c.sessionId
       ? [...this.ctx.storage.sql.exec<{ key: string; channelId: string; threadTs: string; ownerId: string | null }>(
@@ -1369,6 +1391,7 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
   /** `userId`: the dashboard user asking, for their `agent` block (work 081); none, no block. */
   async overview(accountId: string, userId?: string): Promise<ComputerOverview> {
     this.bind(accountId);
+    if (userId) await this.noteDashboardUser(userId);
     this.kickPool();
     // The link is the Slack actor's: what it last told this object, or this object's own until it has.
     const seen = this.setting("slackSeen");
@@ -1390,32 +1413,39 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
 
   async agentConnect(accountId: string, userId: string, token: unknown): Promise<ConnectResult> {
     this.bind(accountId);
+    await this.noteDashboardUser(userId);
     return this.access.agents.connect(userId, token);
   }
 
   async agentDisconnect(accountId: string, userId: string): Promise<void> {
     this.bind(accountId);
+    await this.noteDashboardUser(userId);
     await this.access.agents.disconnect(userId);
   }
 
   /** PUT /v1/computer/agent/codex (work 082): the Codex CLI's auth.json. */
   async agentConnectCodex(accountId: string, userId: string, authJson: unknown): Promise<CodexConnectResult> {
     this.bind(accountId);
+    await this.noteDashboardUser(userId);
     return this.access.agents.connectCodex(userId, authJson);
   }
 
   async agentDisconnectCodex(accountId: string, userId: string): Promise<void> {
     this.bind(accountId);
+    await this.noteDashboardUser(userId);
     await this.access.agents.disconnectCodex(userId);
   }
 
   async agentResume(accountId: string, userId: string): Promise<AgentView> {
     this.bind(accountId);
+    await this.noteDashboardUser(userId);
     return this.access.agents.resume(userId);
   }
 
   agentChoose(accountId: string, userId: string, choice: AgentChoice): AgentView {
     this.bind(accountId);
+    // Synchronous for its callers; the record lands once the member id is hashed.
+    this.ctx.waitUntil(this.noteDashboardUser(userId));
     this.access.agents.setChoice(userId, choice);
     return this.access.agents.view(userId);
   }
@@ -1432,6 +1462,7 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
     purpose: ConnectCodePurpose = "connect",
   ): Promise<MintResult> {
     this.bind(accountId);
+    await this.noteDashboardUser(userId);
     const unlinked = this.access.agents.needsLink(userId);
     if (purpose === "link" && !unlinked) return { ok: false, ...AGENT_ERRORS.linkNotNeeded };
     if (purpose === "connect" && unlinked) return { ok: false, ...AGENT_ERRORS.connectInSlack };
@@ -2572,7 +2603,7 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
     const slack = this.runnerSession(key);
     if (slack) return slack;
     const row = this.api.row(key);
-    const ownerId = row?.ownerUserId ? apiSubscriptionOwner(this.access, row.ownerUserId) : undefined;
+    const ownerId = row?.ownerUserId ? apiSubscriptionOwner(this.access, row.ownerUserId, this.userOf) : undefined;
     return row && ownerId ? { key: row.key, ownerId, channelId: row.channelId, threadTs: row.threadTs } : undefined;
   }
 
@@ -2818,7 +2849,7 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
    * Slack actor's, which is the one that named them by their member id.
    */
   private async slackOfMember(member: string): Promise<string | undefined> {
-    const linked = linkedSlackUser(this.access, member);
+    const linked = linkedSlackUser(this.access, member, this.userOf);
     if (linked) return linked;
     try {
       return await this.actors.slack().slackUserOf(member);
@@ -2861,7 +2892,7 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
    * the Slack user they linked (work 083). Undefined: the session's and the workspace's secrets only.
    */
   private secretsOwner(row: { ownerId: string | null; ownerUserId: string | null }): string | undefined {
-    return row.ownerId ?? linkedSlackUser(this.access, row.ownerUserId ?? undefined);
+    return row.ownerId ?? linkedSlackUser(this.access, row.ownerUserId ?? undefined, this.userOf);
   }
 
   /** Secrets changed: send each affected running session its new set. */
