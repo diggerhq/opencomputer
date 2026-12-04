@@ -3,7 +3,7 @@
 // person to log in again, once, whatever request found it.
 
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { urlLink, webHost } from './host-web'
+import { PROBE_EVERY_MS, PROBE_WAIT_MS, socketChannel, urlLink, webHost } from './host-web'
 import { NOWHERE } from './host'
 
 afterEach(() => vi.unstubAllGlobals())
@@ -47,5 +47,72 @@ describe('urlLink', () => {
     const link = urlLink('/computer/work')
     expect(link({ ...NOWHERE, thread: 'cs_1' })).toBe(`${location.origin}/computer/work/t/cs_1`)
     expect(link({ ...NOWHERE, track: 'trk_1', result: 'res_1' })).toBe(`${location.origin}/computer/work/k/trk_1?r=res_1`)
+  })
+})
+
+class FakeWS {
+  static OPEN = 1
+  static CONNECTING = 0
+  static all: FakeWS[] = []
+  readyState = 0
+  sent: string[] = []
+  onopen: (() => void) | null = null
+  onmessage: ((e: { data: unknown }) => void) | null = null
+  onclose: (() => void) | null = null
+  onerror: (() => void) | null = null
+  constructor() {
+    FakeWS.all.push(this)
+  }
+  send(text: string) {
+    this.sent.push(text)
+  }
+  close() {
+    this.readyState = 3
+  }
+  open() {
+    this.readyState = 1
+    this.onopen?.()
+  }
+}
+
+describe('socketChannel: a half-open socket is found and closed', () => {
+  const channel = () => {
+    vi.useFakeTimers()
+    FakeWS.all = []
+    vi.stubGlobal('WebSocket', FakeWS)
+    const ch = socketChannel('wss://edge/live', ['oc.live.v1'])
+    const states: string[] = []
+    const frames: unknown[] = []
+    ch.onState((s) => states.push(s))
+    ch.onFrame((f) => frames.push(f))
+    const ws = FakeWS.all[0]
+    ws.open()
+    return { ch, ws, states, frames }
+  }
+  afterEach(() => vi.useRealTimers())
+
+  it('keeps a socket whose ping is answered, and keeps the pong to itself', () => {
+    const { ws, states, frames } = channel()
+    vi.advanceTimersByTime(PROBE_EVERY_MS)
+    expect(ws.sent).toEqual(['{"t":"ping"}'])
+    ws.onmessage?.({ data: '{"t":"pong"}' })
+    vi.advanceTimersByTime(PROBE_WAIT_MS)
+    expect(states).toEqual(['open'])
+    expect(frames).toEqual([])
+  })
+
+  it('closes a socket whose ping goes unanswered', () => {
+    const { ws, states } = channel()
+    vi.advanceTimersByTime(PROBE_EVERY_MS + PROBE_WAIT_MS)
+    expect(ws.readyState).toBe(3)
+    expect(states).toEqual(['open', 'closed'])
+  })
+
+  it('asks at once when the tab is shown', () => {
+    const { ws, states } = channel()
+    document.dispatchEvent(new Event('visibilitychange'))
+    expect(ws.sent).toEqual(['{"t":"ping"}'])
+    vi.advanceTimersByTime(PROBE_WAIT_MS)
+    expect(states).toEqual(['open', 'closed'])
   })
 })
