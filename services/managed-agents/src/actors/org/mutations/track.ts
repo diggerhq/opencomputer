@@ -84,12 +84,14 @@ const trackCreate: MutationFn = (tx, p, args, { person }) => {
   const origin = source ? parse<Origin>(source.origin, { type: "api", client: null, slack: null }) : { type: "api", client: null, slack: null };
   const audience = `member:${owner}`;
   const title = typeof name === "string" && name.trim() !== "" ? name.trim() : null;
+  // A name given at creation is a starting label (the app's "New track", a wrap proposal's), not a
+  // choice: `name_by` stays null so the track's agent may replace it. Only `track.rename` records who named it.
   tx.sql.exec(
     "INSERT INTO track (id, owner, name, name_by, agent_session, position, created_by, version, audience) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
     tid,
     owner,
     title,
-    title === null ? null : by,
+    null,
     agentSessionId,
     tx.now,
     by,
