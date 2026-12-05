@@ -3,7 +3,9 @@ name: Desktop
 # CI for desktop/ (the desktop app's Electron shell): typecheck, unit tests,
 # the end-to-end test against a fake edge (and, for the surface, the
 # managed-agents Worker run locally), and Mac, Windows and Linux builds
-# uploaded as artifacts. Nothing here deploys or publishes.
+# uploaded as artifacts. A desktop-v* tag also publishes: every build at the
+# tag's version, then Publish uploads them to the update feed on the edge
+# (desktop/README.md, "Releases").
 #
 # The Windows build is unsigned, and the Linux build needs no signature.
 # The Mac build is signed with a Developer ID when the signing secrets exist
@@ -138,6 +140,13 @@ jobs:
           (cd sdks/typescript && npm ci --no-audit --no-fund) & b=$!
           (cd web && npm ci --no-audit --no-fund) & c=$!
           wait $a; wait $b; wait $c
+      # A release builds at the tag's version: desktop-v0.2.0, or desktop-v0.2.0-beta.1 for the beta channel.
+      - name: Version from the tag
+        if: startsWith(github.ref, 'refs/tags/desktop-v')
+        run: |
+          v="${GITHUB_REF_NAME#desktop-v}"
+          echo "$v" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$' || { echo "::error::$GITHUB_REF_NAME is not desktop-v<semver>"; exit 1; }
+          npm version --no-git-tag-version "$v"
       - name: The surface's desktop bundle
         working-directory: web
         run: npm run build:desktop
@@ -151,7 +160,10 @@ jobs:
           APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
         run: |
-          if [ -z "$CSC_LINK" ]; then
+          if [ -z "$CSC_LINK" ] && [[ "$GITHUB_REF" == refs/tags/desktop-v* ]]; then
+            echo "::error::A release must be signed: the signing secrets are missing"
+            exit 1
+          elif [ -z "$CSC_LINK" ]; then
             echo "::warning::No signing certificate: this build is ad-hoc signed and not notarised"
             unset CSC_LINK CSC_KEY_PASSWORD
             export CSC_IDENTITY_AUTO_DISCOVERY=false
@@ -183,6 +195,9 @@ jobs:
           path: |
             desktop/release/*.dmg
             desktop/release/*.zip
+            desktop/release/*.blockmap
+            desktop/release/*.yml
+            !desktop/release/builder-*.yml
           retention-days: 14
 
   windows:
@@ -231,6 +246,13 @@ jobs:
       - name: The surface's desktop bundle
         working-directory: web
         run: npm run build:desktop
+      # A release builds at the tag's version: desktop-v0.2.0, or desktop-v0.2.0-beta.1 for the beta channel.
+      - name: Version from the tag
+        if: startsWith(github.ref, 'refs/tags/desktop-v')
+        run: |
+          v="${GITHUB_REF_NAME#desktop-v}"
+          echo "$v" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$' || { echo "::error::$GITHUB_REF_NAME is not desktop-v<semver>"; exit 1; }
+          npm version --no-git-tag-version "$v"
       - name: Build
         run: npm run dist:win -- --publish never
       - name: Check the fuses
@@ -240,7 +262,9 @@ jobs:
           name: OpenComputer-windows
           path: |
             desktop/release/*.exe
-            desktop/release/latest.yml
+            desktop/release/*.blockmap
+            desktop/release/*.yml
+            !desktop/release/builder-*.yml
           retention-days: 14
 
   linux:
@@ -280,6 +304,13 @@ jobs:
       - name: The surface's desktop bundle
         working-directory: web
         run: npm run build:desktop
+      # A release builds at the tag's version: desktop-v0.2.0, or desktop-v0.2.0-beta.1 for the beta channel.
+      - name: Version from the tag
+        if: startsWith(github.ref, 'refs/tags/desktop-v')
+        run: |
+          v="${GITHUB_REF_NAME#desktop-v}"
+          echo "$v" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$' || { echo "::error::$GITHUB_REF_NAME is not desktop-v<semver>"; exit 1; }
+          npm version --no-git-tag-version "$v"
       - name: Build
         run: npm run dist:linux -- --publish never
       - name: Check the package and the fuses
@@ -293,5 +324,46 @@ jobs:
           path: |
             desktop/release/*.AppImage
             desktop/release/*.deb
-            desktop/release/latest-linux.yml
+            desktop/release/*.yml
+            !desktop/release/builder-*.yml
           retention-days: 14
+
+  publish:
+    name: Publish
+    # Only a desktop-v* tag, and only once every build and the tests passed.
+    if: startsWith(github.ref, 'refs/tags/desktop-v')
+    needs: [test, mac, windows, linux]
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    # Holds the R2 token; its deployment branch rule admits desktop-v* tags only.
+    environment: desktop-release
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: OpenComputer-*
+          path: desktop/out
+          merge-multiple: true
+      - name: Upload to the feed
+        env:
+          R2_ACCOUNT_ID: ${{ vars.DESKTOP_R2_ACCOUNT_ID }}
+          R2_BUCKET: ${{ vars.DESKTOP_R2_BUCKET || 'opencomputer-desktop-releases' }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.DESKTOP_R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.DESKTOP_R2_SECRET_ACCESS_KEY }}
+        run: |
+          ls -l out
+          node scripts/publish-release.mjs "${GITHUB_REF_NAME#desktop-v}" out
+      - name: Check the feed on the edge
+        run: |
+          v="${GITHUB_REF_NAME#desktop-v}"
+          channel=latest; case "$v" in *-*) channel="$(echo "${v#*-}" | cut -d. -f1)";; esac
+          for f in "$channel.yml" "$channel-mac.yml" "$channel-linux.yml"; do
+            curl -fsS "https://app.opencomputer.dev/desktop/updates/$f" | grep -qx "version: $v" || { echo "::error::$f does not name $v"; exit 1; }
+          done
+          if [ "$channel" = latest ]; then
+            for t in mac windows linux-appimage linux-deb; do
+              curl -fsSI "https://app.opencomputer.dev/desktop/download/$t" | grep -qi "^location: .*$v" || { echo "::error::/desktop/download/$t is not $v"; exit 1; }
+            done
+          fi
