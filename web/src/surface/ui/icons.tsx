@@ -17,7 +17,6 @@ import {
   Paperclip,
   PanelLeft,
   PanelRight,
-  RectangleHorizontal,
   SquarePen,
   Square,
   SunMoon,
@@ -50,7 +49,4 @@ export const I = {
   expand: <Maximize2 className={ic} />,
   file: <File className={ic} />,
   download: <Download className={ic} />,
-  L1: <PanelLeft className="size-4" />,
-  L2: <PanelRight className="size-4" />,
-  L3: <RectangleHorizontal className="size-4" />,
 }

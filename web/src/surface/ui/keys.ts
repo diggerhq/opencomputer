@@ -1,6 +1,7 @@
 import { EditorView } from '@codemirror/view'
 import { tinykeys } from 'tinykeys'
 import { mergeable } from '../store/pulls'
+import { detailsOf } from '../store/surface-state'
 import type { Surface } from '../store/surface-store'
 
 // Spec section 12: one key per frequent action. Letters act only while the
@@ -57,10 +58,6 @@ export function bindKeys(root: HTMLElement, surface: Surface): () => void {
     const t = openThread()
     const r = t?.results.find((x) => x.type === 'pr' || x.type === 'changes')
     if (r) surface.openResult(r)
-  }
-  const layout = (l: 'L1' | 'L2' | 'L3') => {
-    const t = openThread()
-    if (t?.trackId) surface.setLayout(t.trackId, l)
   }
   return tinykeys(
     window,
@@ -121,18 +118,22 @@ export function bindKeys(root: HTMLElement, surface: Surface): () => void {
         if (surface.get().loc.result) surface.closeResult()
         else review()
       }),
+      // In a review, summary or full diff; else focus on the thread whose
+      // details are in the side pane (work 155).
       f: plain(() => {
         const s = surface.get()
         if (s.loc.result)
-          surface.setReviewMode(s.reviewMode === 'full' ? 'summary' : 'full')
+          return surface.setReviewMode(
+            s.reviewMode === 'full' ? 'summary' : 'full',
+          )
+        const sid = detailsOf(s)
+        if (sid) surface.openThread(sid)
       }),
-      '1': plain(() => layout('L1')),
-      '2': plain(() => layout('L2')),
-      '3': plain(() => layout('L3')),
       '[': plain(() => surface.toggleList()),
-      // The track page's side pane; a thread open beside its track has none yet.
+      // The side pane: on the track page, or beside a thread of a track in focus.
       ']': plain(() => {
-        if (!surface.get().loc.thread) surface.toggleSide()
+        const s = surface.get()
+        if (s.loc.track || openThread()?.trackId) surface.toggleSide()
       }),
       'Shift+?': plain(() => surface.setKeysSheet(true)),
       Escape: (e) => {
@@ -141,6 +142,7 @@ export function bindKeys(root: HTMLElement, surface: Surface): () => void {
         if (s.palette) return surface.setPalette(false)
         if (typing(e)) return (e.target as HTMLElement).blur()
         if (s.loc.result) return surface.closeResult()
+        if (s.loc.thread) surface.unfocus()
       },
       // Each handler decides about fields itself: ⌘K and Escape work while typing.
     },
