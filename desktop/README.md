@@ -94,6 +94,11 @@ auto-update. For a build anyone can open, add these repository secrets:
 Both need a paid Apple Developer Program membership for the organization;
 the Account Holder creates the certificate.
 
+With the certificate, every Mac build is signed with the Developer ID, but
+only a `desktop-v*` tag (plain `v*` tags are the CLI's) or a manual run of the workflow (its `notarize` input,
+default on) notarises it: notarisation adds minutes, and only those builds
+are meant to ship.
+
 ## Updates
 
 - **The app**: `electron-updater` against the `publish` URL in

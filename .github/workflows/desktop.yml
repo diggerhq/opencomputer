@@ -6,10 +6,12 @@ name: Desktop
 # uploaded as artifacts. Nothing here deploys or publishes.
 #
 # The Windows build is unsigned, and the Linux build needs no signature.
-# The Mac build is signed with a Developer ID and notarised when the signing
-# secrets exist (desktop/README.md lists them); without them it is ad-hoc
-# signed, which runs on the machine that removes its quarantine flag and
-# cannot auto-update.
+# The Mac build is signed with a Developer ID when the signing secrets exist
+# (desktop/README.md lists them); without them it is ad-hoc signed, which runs
+# on the machine that removes its quarantine flag and cannot auto-update.
+# A Developer ID build is notarised only on a desktop-v* tag or a manual run
+# with `notarize` set: notarisation adds minutes, and other builds are not
+# shipped. (Plain v* tags are the CLI's releases.)
 
 on:
   pull_request:
@@ -21,6 +23,9 @@ on:
       - .github/workflows/desktop.yml
   push:
     branches: [main, tracks-and-threads]
+    # A desktop release: path filters are not applied to tag pushes, and jobs
+    # tell it apart with startsWith(github.ref, 'refs/tags/desktop-v').
+    tags: ["desktop-v*"]
     paths:
       - desktop/**
       - web/src/surface/**
@@ -32,6 +37,10 @@ on:
       edge:
         description: The edge this build signs in against
         default: https://app.opencomputer.dev
+      notarize:
+        description: Notarise the Mac build (when it is signed with the Developer ID)
+        type: boolean
+        default: true
 
 permissions:
   contents: read
@@ -59,20 +68,32 @@ jobs:
             desktop/package-lock.json
             sdks/typescript/package-lock.json
             services/managed-agents/package-lock.json
-      - run: npm ci
-      # The fake edge and the typecheck read the SDK's source, which imports zod.
-      - name: The SDK's dependencies
-        working-directory: sdks/typescript
-        run: npm ci
-      # Tests run against the managed-agents Worker, started locally by its test/fixtures/stack.ts.
-      - name: The managed-agents Worker's dependencies
-        working-directory: services/managed-agents
-        run: npm ci
+            web/package-lock.json
+      # The Electron binary the end-to-end test launches.
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/electron
+          key: electron-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('desktop/package-lock.json') }}
+          restore-keys: electron-${{ runner.os }}-${{ runner.arch }}-
+      # In parallel: the desktop app's; the SDK's, whose source the fake edge, the
+      # typecheck and the surface's bundle read (it imports zod); the managed-agents
+      # Worker's, which the surface test starts locally (test/fixtures/stack.ts); and
+      # the surface's. The Worker's skip install scripts: they fetch CLIs (depot,
+      # opencode) the test never runs, and wrangler finds workerd's and esbuild's
+      # binaries without them.
+      - name: Dependencies
+        working-directory: .
+        run: |
+          (cd desktop && npm ci --no-audit --no-fund) & a=$!
+          (cd sdks/typescript && npm ci --no-audit --no-fund) & b=$!
+          (cd services/managed-agents && npm ci --no-audit --no-fund --ignore-scripts) & c=$!
+          (cd web && npm ci --no-audit --no-fund) & d=$!
+          wait $a; wait $b; wait $c; wait $d
       - run: npm run typecheck
       - run: npm test
       - name: The surface's desktop bundle
         working-directory: web
-        run: npm ci && npm run build:desktop
+        run: npm run build:desktop
       - run: xvfb-run -a npm run test:e2e
 
   mac:
@@ -86,6 +107,7 @@ jobs:
       CSC_FOR_PULL_REQUEST: "true"
       CSC_LINK: ${{ secrets.MAC_CERTIFICATE_P12_BASE64 }}
       CSC_KEY_PASSWORD: ${{ secrets.MAC_CERTIFICATE_PASSWORD }}
+      NOTARIZE: ${{ startsWith(github.ref, 'refs/tags/desktop-v') || (github.event_name == 'workflow_dispatch' && inputs.notarize) }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -95,41 +117,63 @@ jobs:
           cache-dependency-path: |
             desktop/package-lock.json
             sdks/typescript/package-lock.json
-            services/managed-agents/package-lock.json
-      - run: npm ci
-      # The fake edge and the typecheck read the SDK's source, which imports zod.
-      - name: The SDK's dependencies
-        working-directory: sdks/typescript
-        run: npm ci
-      # Tests run against the managed-agents Worker, started locally by its test/fixtures/stack.ts.
-      - name: The managed-agents Worker's dependencies
-        working-directory: services/managed-agents
-        run: npm ci
+            web/package-lock.json
+      # Electron (for the end-to-end test) and electron-builder's downloads
+      # (Electron's zip, 7zip, dmgbuild).
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/Library/Caches/electron
+            ~/Library/Caches/electron-builder
+          key: electron-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('desktop/package-lock.json') }}
+          restore-keys: electron-${{ runner.os }}-${{ runner.arch }}-
+      # In parallel: the desktop app's, the SDK's (the surface's bundle reads its
+      # source, which imports zod) and the surface's.
+      - name: Dependencies
+        working-directory: .
+        run: |
+          (cd desktop && npm ci --no-audit --no-fund) & a=$!
+          (cd sdks/typescript && npm ci --no-audit --no-fund) & b=$!
+          (cd web && npm ci --no-audit --no-fund) & c=$!
+          wait $a; wait $b; wait $c
       - name: The surface's desktop bundle
         working-directory: web
-        run: npm ci && npm run build:desktop
-      - name: The end-to-end test, on the Mac
-        run: npm run test:e2e
+        run: npm run build:desktop
+      # Only the shell's test: its dock badge and open-url checks run on the Mac
+      # alone. The surface's test is the same on every platform and runs in Test.
+      - name: The shell's end-to-end test, on the Mac
+        run: node build.mjs && npx vitest run test/e2e/shell.test.ts
       - name: Build
         env:
           APPLE_ID: ${{ secrets.APPLE_ID }}
           APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
         run: |
-          if [ -n "$CSC_LINK" ]; then
-            echo "Signing with the Developer ID certificate"
-            npm run dist -- --publish never
-          else
+          if [ -z "$CSC_LINK" ]; then
             echo "::warning::No signing certificate: this build is ad-hoc signed and not notarised"
             unset CSC_LINK CSC_KEY_PASSWORD
             export CSC_IDENTITY_AUTO_DISCOVERY=false
             npm run dist -- --publish never -c.mac.identity=- -c.mac.notarize=false
+          elif [ "$NOTARIZE" = true ]; then
+            echo "Signing with the Developer ID certificate and notarising"
+            npm run dist -- --publish never
+          else
+            echo "Signing with the Developer ID certificate, not notarising"
+            unset APPLE_ID APPLE_APP_SPECIFIC_PASSWORD APPLE_TEAM_ID
+            npm run dist -- --publish never -c.mac.notarize=false
           fi
       - name: Check the signature and the fuses
         run: |
           app="$(ls -d release/mac*/OpenComputer.app | head -1)"
           codesign --verify --deep --strict --verbose=2 "$app"
-          codesign -dv "$app" 2>&1 | grep -E 'Identifier|Authority|Signature|TeamIdentifier' || true
+          codesign -dvv "$app" 2>&1 | grep -E 'Identifier|Authority|Signature|TeamIdentifier' || true
+          if [ -n "$CSC_LINK" ]; then
+            codesign -dvv "$app" 2>&1 | grep -q '^Authority=Developer ID Application'
+            if [ "$NOTARIZE" = true ]; then
+              xcrun stapler validate "$app"
+              spctl --assess --type execute --verbose=2 "$app"
+            fi
+          fi
           npx --yes @electron/fuses read --app "$app"
       - uses: actions/upload-artifact@v4
         with:
@@ -164,14 +208,27 @@ jobs:
           cache-dependency-path: |
             desktop/package-lock.json
             sdks/typescript/package-lock.json
-      - run: npm ci
-      # The surface's bundle reads the SDK's source, which imports zod.
-      - name: The SDK's dependencies
-        working-directory: sdks/typescript
-        run: npm ci
+            web/package-lock.json
+      # electron-builder's downloads (Electron's zip, NSIS, winCodeSign).
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/AppData/Local/electron/Cache
+            ~/AppData/Local/electron-builder/Cache
+          key: electron-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('desktop/package-lock.json') }}
+          restore-keys: electron-${{ runner.os }}-${{ runner.arch }}-
+      # In parallel: the desktop app's, the SDK's (the surface's bundle reads its
+      # source, which imports zod) and the surface's.
+      - name: Dependencies
+        working-directory: .
+        run: |
+          (cd desktop && npm ci --no-audit --no-fund) & a=$!
+          (cd sdks/typescript && npm ci --no-audit --no-fund) & b=$!
+          (cd web && npm ci --no-audit --no-fund) & c=$!
+          wait $a; wait $b; wait $c
       - name: The surface's desktop bundle
         working-directory: web
-        run: npm ci && npm run build:desktop
+        run: npm run build:desktop
       - name: Build
         run: npm run dist:win -- --publish never
       - name: Check the fuses
@@ -200,14 +257,27 @@ jobs:
           cache-dependency-path: |
             desktop/package-lock.json
             sdks/typescript/package-lock.json
-      - run: npm ci
-      # The surface's bundle reads the SDK's source, which imports zod.
-      - name: The SDK's dependencies
-        working-directory: sdks/typescript
-        run: npm ci
+            web/package-lock.json
+      # electron-builder's downloads (Electron's zip, appimage, fpm).
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache/electron
+            ~/.cache/electron-builder
+          key: electron-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('desktop/package-lock.json') }}
+          restore-keys: electron-${{ runner.os }}-${{ runner.arch }}-
+      # In parallel: the desktop app's, the SDK's (the surface's bundle reads its
+      # source, which imports zod) and the surface's.
+      - name: Dependencies
+        working-directory: .
+        run: |
+          (cd desktop && npm ci --no-audit --no-fund) & a=$!
+          (cd sdks/typescript && npm ci --no-audit --no-fund) & b=$!
+          (cd web && npm ci --no-audit --no-fund) & c=$!
+          wait $a; wait $b; wait $c
       - name: The surface's desktop bundle
         working-directory: web
-        run: npm ci && npm run build:desktop
+        run: npm run build:desktop
       - name: Build
         run: npm run dist:linux -- --publish never
       - name: Check the package and the fuses
