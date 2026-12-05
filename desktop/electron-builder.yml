@@ -22,8 +22,8 @@ mac:
   gatekeeperAssess: false
   entitlements: build/entitlements.mac.plist
   entitlementsInherit: build/entitlements.mac.plist
-  # Notarisation runs when APPLE_API_KEY, APPLE_API_KEY_ID and APPLE_API_ISSUER
-  # are set and the build is signed with a Developer ID (CSC_LINK); see README.
+  # CI notarises Developer ID builds using APPLE_ID,
+  # APPLE_APP_SPECIFIC_PASSWORD and APPLE_TEAM_ID. See README.
   notarize: true
 win:
   target:

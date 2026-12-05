@@ -89,7 +89,7 @@ auto-update. For a build anyone can open, add these repository secrets:
 | Secret | What |
 |---|---|
 | `MAC_CERTIFICATE_P12_BASE64`, `MAC_CERTIFICATE_PASSWORD` | A "Developer ID Application" certificate with its private key, exported as `.p12`, base64 |
-| `APPLE_API_KEY_P8_BASE64`, `APPLE_API_KEY_ID`, `APPLE_API_ISSUER` | An App Store Connect API key (team key, "Developer" role) for `notarytool` |
+| `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD`, `APPLE_TEAM_ID` | Apple Account email, app-specific password, and Apple Developer Team ID for `notarytool` |
 
 Both need a paid Apple Developer Program membership for the organization;
 the Account Holder creates the certificate.
