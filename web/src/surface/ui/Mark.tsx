@@ -9,7 +9,7 @@ const MARK: Record<string, string> = {
   blocked: 'bg-status-pending',
   ready: 'shadow-[inset_0_0_0_2px_var(--muted-foreground)]',
   working:
-    'bg-[var(--live,#1264A3)] animate-breathe motion-reduce:animate-none motion-reduce:opacity-70',
+    'bg-[var(--live,var(--muted-foreground))] animate-breathe motion-reduce:animate-none motion-reduce:opacity-70',
 }
 export function Mk({
   mark,

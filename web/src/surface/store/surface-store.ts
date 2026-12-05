@@ -331,14 +331,19 @@ export function createSurface(o: SurfaceOptions) {
       return toast({ text: `${what}: ${why}`, tone: 'error' })
     }
     // What the person typed is not lost: it goes back in its box, unless
-    // something new was typed there meanwhile.
+    // something new was typed there meanwhile. A message of text alone held
+    // under its notice stays there instead, with Retry: back in the box too,
+    // it would be there twice, and the start box would open on it again later.
     if (e.kind === 'turn' || e.kind === 'session') {
       const input = e.kind === 'turn' ? e.input : e.body.input
+      const turnId = e.kind === 'turn' ? e.turnId : e.body.turnId
       const key = e.kind === 'session' ? 'new' : draftKeyOf(e.sessionId)
-      if (input && !get().drafts[key]) actions.setDraft(key, input)
       // Its files too (work 126): the client still holds them, and one that
       // failed (the server refused the message for it) shows why, to be taken out.
       const ids = e.kind === 'turn' ? e.attachments : e.body.attachments
+      // Retry sends the text alone, so a message with files goes back whole.
+      const held = !!turnId && !!sendFailures[turnId] && !ids?.length
+      if (input && !held && !get().drafts[key]) actions.setDraft(key, input)
       if (ids?.length && !get().draftAttachments[key]?.length) {
         setDraftAttachments(key, ids)
         if (e.kind === 'session' && !get().startSession) set({ startSession: e.sessionId })

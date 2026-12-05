@@ -65,19 +65,21 @@ const turn = (sessionId: string, input: string): Pending => ({ key: 'k1', kind: 
 const refused = (entry: Pending, code: string, reason = ''): Failure => ({ entry, code, reason })
 
 describe('a refused message', () => {
-  it("goes back in its thread's box", async () => {
+  it("stays under its notice, not back in its thread's box", async () => {
     feedRows = []
     const { s } = await open()
     fail(refused(turn('cs_1', 'deploy it'), 'conflict', 'Not now.'))
-    expect(s.get().drafts['t:cs_1']).toBe('deploy it')
+    expect(s.get().sendFailures.tn_1?.text).toBe('deploy it')
+    expect(s.get().drafts['t:cs_1']).toBeUndefined()
     s.close()
   })
 
-  it("goes back in its track's box when it was to the track's agent", async () => {
+  it("stays out of its track's box when it was to the track's agent", async () => {
     feedRows = [{ kind: 'track', id: 'trk_1', version: 1, agentSession: 'cs_agent', name: 'T' } as unknown as Row]
     const { s } = await open()
     fail(refused(turn('cs_agent', 'next step'), 'conflict'))
-    expect(s.get().drafts['k:trk_1']).toBe('next step')
+    expect(s.get().sendFailures.tn_1?.text).toBe('next step')
+    expect(s.get().drafts['k:trk_1']).toBeUndefined()
     feedRows = []
     s.close()
   })
@@ -94,12 +96,13 @@ describe('a refused message', () => {
     s.close()
   })
 
-  it('goes back in the start box when it started a thread', async () => {
+  it('does not go back in the start box when it started a thread', async () => {
     feedRows = []
     const { s } = await open()
     const entry: Pending = { key: 'k2', kind: 'session', sessionId: 'cs_2', body: { id: 'cs_2', turnId: 'tn_2', input: 'build a thing' }, at: 0 }
     fail(refused(entry, 'insufficient_credits'))
-    expect(s.get().drafts.new).toBe('build a thing')
+    expect(s.get().sendFailures.tn_2?.text).toBe('build a thing')
+    expect(s.get().drafts.new).toBeUndefined()
     s.close()
   })
 

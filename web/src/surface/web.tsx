@@ -29,6 +29,9 @@ async function makeHost(fake: string | null, email?: string): Promise<Host> {
     const { demoHost } = await import('./host-demo')
     return demoHost({ base: BASE, empty: fake === 'empty' })
   }
+  // The host's code loads while the principal is read, not after it.
+  const hostWeb = import('./host-web')
+  hostWeb.catch(() => {})
   // The principal as the server names it (`usr_…`, not the dashboard's user
   // id): every feed frame carries it, and the client drops frames that differ.
   const feed = await fetch(`${API}/feed?kinds=pref`, { credentials: 'include' })
@@ -38,7 +41,7 @@ async function makeHost(fake: string | null, email?: string): Promise<Host> {
     org: string
     subject: string
   }
-  const { webHost } = await import('./host-web')
+  const { webHost } = await hostWeb
   return webHost({
     principal: { org, subject },
     name: email?.split('@')[0],
