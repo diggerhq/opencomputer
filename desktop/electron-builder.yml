@@ -15,9 +15,14 @@ protocols:
     schemes: [opencomputer]
 mac:
   category: public.app-category.developer-tools
+  # One universal build, so one download link serves Apple silicon and Intel;
+  # the zip is what electron-updater installs.
   target:
     - target: dmg
+      arch: [universal]
     - target: zip
+      arch: [universal]
+  artifactName: ${productName}-${version}-${arch}.${ext}
   hardenedRuntime: true
   gatekeeperAssess: false
   entitlements: build/entitlements.mac.plist
@@ -67,6 +72,13 @@ electronFuses:
   enableEmbeddedAsarIntegrityValidation: true
   enableCookieEncryption: true
   grantFileProtocolExtraPrivileges: false
+# The feed: the release workflow uploads release/ to the edge's bucket
+# (README, "Releases"). The app sets the URL itself (UPDATE_URL, compiled in),
+# with the channel its version names.
 publish:
   provider: generic
   url: https://app.opencomputer.dev/desktop/updates
+  # The edge serves one byte range per request.
+  useMultipleRangeRequest: false
+# A stable release also writes beta*.yml, so a beta install moves on to it.
+generateUpdatesFilesForAllChannels: true

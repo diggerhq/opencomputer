@@ -9,6 +9,7 @@ import { join, resolve } from 'node:path'
 import {
   app,
   BrowserWindow,
+  dialog,
   globalShortcut,
   ipcMain,
   Menu,
@@ -27,12 +28,13 @@ import {
 import { APP_ORIGIN, IPC_PRINCIPAL, IPC_TO_MAIN, IPC_TO_PAGE, type Frame, type MainToPage, type Notice, type OpenTarget, type PageToMain } from '../shared/bridge'
 import { Auth } from './auth'
 import { builtinVersion, chooseBundle, fetchBundle } from './bundle'
-import { edgeUrl, LIVE_PATH, START_HOTKEY, UI_BUNDLE_KEY } from './config'
+import { edgeUrl, LIVE_PATH, START_HOTKEY, UI_BUNDLE_KEY, UPDATE_URL } from './config'
 import { locationTarget, parseDeepLink } from './deeplink'
 import { Router } from './router'
 import { createHandler } from './scheme'
 import { LiveSocket } from './socket'
-import { startUpdates } from './updates'
+import { autoUpdater } from 'electron-updater'
+import { channelOf, CHECK_EVERY_MS, menuLabel, Updates } from './updates'
 
 const APP = `${APP_ORIGIN}/`
 const SIGN_IN = `${APP}__shell/signin.html`
@@ -462,44 +464,86 @@ async function main(): Promise<void> {
     void win.loadURL(SIGN_IN).then(() => ses.clearStorageData())
   })
 
+  // ---- Updates (spec section 24.1) ----
+
+  const version = app.getVersion()
+  app.setAboutPanelOptions({ applicationName: app.name, applicationVersion: version, version: '', copyright: 'Copyright © OpenComputer', website: 'https://opencomputer.dev' })
+  const updates = new Updates(
+    autoUpdater,
+    version,
+    {
+      changed: () => setMenu(),
+      notifyReady: (v) => {
+        if (!Notification.isSupported()) return
+        const n = new Notification({ title: 'Restart to update', body: `OpenComputer ${v} is ready. It installs when you restart or quit.` })
+        n.on('click', () => updates.restart())
+        n.show()
+      },
+      tell: (m) => void tellUpdate(m),
+    },
+    !app.isPackaged
+      ? 'A development build does not update itself.'
+      : process.platform === 'linux' && !process.env.APPIMAGE
+        ? 'This install updates with your package manager, or from opencomputer.dev.'
+        : undefined,
+  )
+  async function tellUpdate(m: { title: string; detail: string; restart?: boolean }): Promise<void> {
+    const options = { type: 'info' as const, message: m.title, detail: m.detail, buttons: m.restart ? ['Restart', 'Later'] : ['OK'], defaultId: 0, cancelId: m.restart ? 1 : 0 }
+    const win = BrowserWindow.getFocusedWindow() ?? mainWindow
+    const { response } = await (win && !win.isDestroyed() ? dialog.showMessageBox(win, options) : dialog.showMessageBox(options))
+    if (m.restart && response === 0) updates.restart()
+  }
+  function about(): void {
+    if (process.platform === 'darwin') return app.showAboutPanel()
+    void dialog.showMessageBox({ type: 'info', message: app.name, detail: `Version ${version}\nCopyright © OpenComputer`, buttons: ['OK'] })
+  }
+
   // ---- The menu ----
 
-  Menu.setApplicationMenu(
-    Menu.buildFromTemplate([
-      ...(process.platform === 'darwin'
-        ? [
-            {
-              label: app.name,
-              submenu: [
-                { role: 'about' as const },
-                { type: 'separator' as const },
-                { label: 'Sign Out', click: () => void auth.signOut() },
-                { type: 'separator' as const },
-                { role: 'hide' as const },
-                { role: 'hideOthers' as const },
-                { role: 'unhide' as const },
-                { type: 'separator' as const },
-                { role: 'quit' as const },
-              ],
-            },
-          ]
-        : []),
-      {
-        label: 'File',
-        submenu: [
-          { label: 'New Thread', accelerator: 'CommandOrControl+N', click: () => deliverOpen({ new: true }) },
-          { role: 'close' as const },
-          // On a Mac these are in the app's menu.
-          ...(process.platform === 'darwin'
-            ? []
-            : [{ type: 'separator' as const }, { label: 'Sign Out', click: () => void auth.signOut() }, { type: 'separator' as const }, { role: 'quit' as const }]),
-        ],
-      },
-      { role: 'editMenu' as const },
-      { label: 'View', submenu: [{ role: 'resetZoom' as const }, { role: 'zoomIn' as const }, { role: 'zoomOut' as const }, { type: 'separator' as const }, { role: 'togglefullscreen' as const }, ...(app.isPackaged ? [] : [{ role: 'reload' as const }, { role: 'toggleDevTools' as const }])] },
-      { role: 'windowMenu' as const },
-    ]),
-  )
+  function setMenu(): void {
+    const u = menuLabel(updates.state)
+    const updateItem = { label: u.label, enabled: u.enabled, click: () => (updates.state.kind === 'ready' ? updates.restart() : updates.check(true)) }
+    Menu.setApplicationMenu(
+      Menu.buildFromTemplate([
+        ...(process.platform === 'darwin'
+          ? [
+              {
+                label: app.name,
+                submenu: [
+                  { label: `About ${app.name}`, click: about },
+                  updateItem,
+                  { type: 'separator' as const },
+                  { label: 'Sign Out', click: () => void auth.signOut() },
+                  { type: 'separator' as const },
+                  { role: 'hide' as const },
+                  { role: 'hideOthers' as const },
+                  { role: 'unhide' as const },
+                  { type: 'separator' as const },
+                  { role: 'quit' as const },
+                ],
+              },
+            ]
+          : []),
+        {
+          label: 'File',
+          submenu: [
+            { label: 'New Thread', accelerator: 'CommandOrControl+N', click: () => deliverOpen({ new: true }) },
+            { role: 'close' as const },
+            // On a Mac these are in the app's menu.
+            ...(process.platform === 'darwin'
+              ? []
+              : [{ type: 'separator' as const }, { label: 'Sign Out', click: () => void auth.signOut() }, { type: 'separator' as const }, { role: 'quit' as const }]),
+          ],
+        },
+        { role: 'editMenu' as const },
+        { label: 'View', submenu: [{ role: 'resetZoom' as const }, { role: 'zoomIn' as const }, { role: 'zoomOut' as const }, { type: 'separator' as const }, { role: 'togglefullscreen' as const }, ...(app.isPackaged ? [] : [{ role: 'reload' as const }, { role: 'toggleDevTools' as const }])] },
+        { role: 'windowMenu' as const },
+        // On a Mac these are in the app's menu.
+        ...(process.platform === 'darwin' ? [] : [{ label: 'Help', submenu: [updateItem, { type: 'separator' as const }, { label: `About ${app.name}`, click: about }] }]),
+      ]),
+    )
+  }
+  setMenu()
 
   // ---- Start ----
 
@@ -513,7 +557,13 @@ async function main(): Promise<void> {
 
   createMainWindow()
   if (auth.principal) signedIn()
-  startUpdates()
+  if (updates.state.kind !== 'unsupported') {
+    autoUpdater.setFeedURL({ provider: 'generic', url: UPDATE_URL, channel: channelOf(version), useMultipleRangeRequest: false })
+    autoUpdater.autoDownload = true
+    autoUpdater.autoInstallOnAppQuit = true
+    updates.check()
+    setInterval(() => updates.check(), CHECK_EVERY_MS)
+  }
 }
 
 /** A filled red circle, `size` pixels across: the Windows taskbar's unread dot. */

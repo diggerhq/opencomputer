@@ -11,6 +11,7 @@
 //   POST /webhooks/stripe      — Stripe webhook → DO /mark-pro or /mark-free
 //   ANY  /api/managed-agents/* — managed agents, behind the credit gate
 //   ANY  /api/dashboard/*      — dashboard API (dashboard.ts)
+//   GET  /desktop/updates/*, /desktop/download/* — the desktop app's releases (desktop_releases.ts)
 //   GET  /health
 //
 // The sandbox API (/api/sandboxes, snapshots, preview hosts, the cell proxy,
@@ -35,6 +36,7 @@ import {
 import { runAutumnMeter } from "./autumn_meter";
 import { runBillingClock } from "./billing_clock";
 import { PUBLIC_PROMO_PREFIX, handlePublicPromo, runPromoRevertSweep } from "./promo";
+import { handleDesktopRelease, isDesktopReleasePath, type DesktopReleasesEnv } from "./desktop_releases";
 import { isWorkEmail, runSlackConnectInvites } from "./slack_connect";
 import { runActivationAlerts } from "./slack_alerts";
 import { disableManagedBilling, enableManagedBilling } from "./model_billing";
@@ -119,7 +121,7 @@ import {
   type SelfhostEnv,
 } from "./selfhost";
 
-export interface Env extends DashboardEnv, AgentFeedbackEnv, BillingEventsEnv, LoopsEnv, SelfhostEnv {
+export interface Env extends DashboardEnv, AgentFeedbackEnv, BillingEventsEnv, LoopsEnv, SelfhostEnv, DesktopReleasesEnv {
   CF_ADMIN_SECRET: string;
   STRIPE_WEBHOOK_SECRET: string;
   EVENT_SECRET: string;
@@ -2164,6 +2166,12 @@ export default {
     // CORS *, ahead of the /api/* API-key gate.
     if (path.startsWith(PUBLIC_PROMO_PREFIX)) {
       return handlePublicPromo(req, env.OPENCOMPUTER_DB, path);
+    }
+
+    // The desktop app's update feed and download links (desktop_releases.ts):
+    // anonymous, ahead of the SPA fallthrough, which would answer them with index.html.
+    if (isDesktopReleasePath(path)) {
+      return handleDesktopRelease(req, env, path);
     }
 
 
