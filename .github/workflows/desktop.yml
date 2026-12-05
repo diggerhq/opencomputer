@@ -166,9 +166,9 @@ jobs:
         run: |
           app="$(ls -d release/mac*/OpenComputer.app | head -1)"
           codesign --verify --deep --strict --verbose=2 "$app"
-          codesign -dv "$app" 2>&1 | grep -E 'Identifier|Authority|Signature|TeamIdentifier' || true
+          codesign -dvv "$app" 2>&1 | grep -E 'Identifier|Authority|Signature|TeamIdentifier' || true
           if [ -n "$CSC_LINK" ]; then
-            codesign -dv "$app" 2>&1 | grep -q '^Authority=Developer ID Application'
+            codesign -dvv "$app" 2>&1 | grep -q '^Authority=Developer ID Application'
             if [ "$NOTARIZE" = true ]; then
               xcrun stapler validate "$app"
               spctl --assess --type execute --verbose=2 "$app"
