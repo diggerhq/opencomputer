@@ -89,8 +89,10 @@ interface OpenTurn {
   texts: string[];
   firstTokenMs: number | null;
   silent?: boolean; // the agent chose not to reply (SILENT)
-  error?: Extract<HarnessEvent, { t: 'error' }>; context?: boolean;
+  error?: Extract<HarnessEvent, { t: 'error' }>; context?: boolean; credits?: boolean;
 }
+
+const OUT_OF_CREDITS = 'Out of model credits. Connect your Claude or ChatGPT account under Connections to use your own plan, or add credits.';
 
 const clip = (v: unknown): { value: unknown; truncated: boolean } => {
   const s = typeof v === 'string' ? v : JSON.stringify(v ?? null);
@@ -263,6 +265,7 @@ export class Tap implements SessionTap {
     const t = this.cur;
     if (!t) return;
     const reason = this.cancelling;
+    if (!failure && t.credits) failure = 'out_of_credits'; // the harness ends a credits refusal as done, with no reply
     const cancelled = failure === 'interrupted' || (failure === 'error_during_execution' && (reason || !t.error));
     const ending = !failure ? 'turn.completed' : cancelled ? 'turn.cancelled' : 'turn.failed';
     this.settle(t.id, ending);
@@ -316,6 +319,7 @@ export class Tap implements SessionTap {
 
   private failure(detail: string, t: OpenTurn): TurnError {
     if (detail === 'crashed') return { code: 'runtime_failed', message: 'the agent process ended during the turn' };
+    if (t.credits) return { code: 'model_rejected', message: OUT_OF_CREDITS };
     const e = t.error;
     const message = e?.message ?? `the turn ended: ${detail}`;
     if (t.context) return { code: 'context_too_long', message };
@@ -424,6 +428,7 @@ export class Tap implements SessionTap {
         return;
       case 'limit':
         if (e.kind === 'context' && t) t.context = true;
+        if (e.kind === 'credits' && t) t.credits = true;
         if (e.kind === 'rate')
           this.append('model.rate_limited', { model: this.h.settings().model, retryAfterMs: e.resetAt ? count(e.resetAt - this.now()) : null, attempt: ++this.rateAttempt }, turnId);
         return;

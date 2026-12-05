@@ -25,8 +25,12 @@ export function Select({
   onValueChange: (value: string) => void
   // A `{ separator: true }` entry renders a divider between groups (e.g. models
   // grouped by provider) rather than a selectable item. An optional `hint` renders
-  // right-aligned + muted (e.g. a timezone's UTC offset).
-  options: ({ value: string; label: string; hint?: string } | { separator: true })[]
+  // right-aligned + muted (e.g. a timezone's UTC offset). A `disabled` one shows
+  // but can't be picked.
+  options: (
+    | { value: string; label: string; hint?: string; disabled?: boolean }
+    | { separator: true }
+  )[]
   id?: string
   placeholder?: string
   disabled?: boolean
@@ -73,6 +77,7 @@ export function Select({
                 <SelectPrimitive.Item
                   key={o.value}
                   value={o.value}
+                  disabled={o.disabled}
                   className="focus:bg-row-selected focus:text-accent-foreground relative flex cursor-default items-center rounded-sm py-[5px] pr-8 pl-2 text-meta outline-hidden select-none data-disabled:pointer-events-none data-disabled:opacity-50"
                 >
                   <SelectPrimitive.ItemText>{o.label}</SelectPrimitive.ItemText>

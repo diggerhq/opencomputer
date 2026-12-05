@@ -14,6 +14,12 @@ describe('isOutOfCredits', () => {
     expect(isOutOfCredits(assistant('API Error: 402 This request requires more credits, or fewer max_tokens.'))).toBe(true);
   });
 
+  it("is OpenRouter's spent key, rendered as a 403 auth failure", () => {
+    const text = 'Failed to authenticate. API Error: 403 Key limit exceeded (total limit). Manage it using https://openrouter.ai/workspaces/default/keys/abc $4.04 of $4.04 used; does not reset. Limit: Per-API key limit.';
+    expect(isOutOfCredits(assistant(text, { error: 'authentication_failed' }))).toBe(true);
+    expect(isOutOfCredits(assistant('Failed to authenticate. API Error: 401 Invalid API key', { error: 'authentication_failed' }))).toBe(false);
+  });
+
   it("is not another failure, a reply that mentions 402, or a subagent's call", () => {
     expect(isOutOfCredits(assistant('API Error: 429 rate limited', { error: 'rate_limit' }))).toBe(false);
     expect(isOutOfCredits(assistant('The endpoint answers API Error: 402 when the key runs out.'))).toBe(false);
