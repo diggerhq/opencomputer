@@ -457,13 +457,13 @@
 
 /* The work surface (/computer/work) is its own full-screen page. Tokens live
    on <html> so portaled menus and tooltips inherit them, and leave with the
-   page. Filled actions stay ink; brand blue is the live state and the focus
-   ring. Body is 400, emphasis is 500. */
+   page. Filled actions stay ink; the live state is muted ink, and brand blue
+   is the focus ring alone. Body is 400, emphasis is 500. */
 html:has(.surface) {
   --font-sans:
     'Inter Variable', ui-sans-serif, system-ui, -apple-system, 'Segoe UI',
     Roboto, Helvetica, Arial, sans-serif;
-  --live: #1264a3;
+  --live: var(--muted-foreground);
   --ring: #1264a3;
   caret-color: var(--live);
   scrollbar-color: color-mix(in oklab, var(--foreground) 28%, transparent)
@@ -482,7 +482,6 @@ html:not(.dark):has(.surface) {
   --accent-foreground: #1c1b16;
 }
 html.dark:has(.surface) {
-  --live: #8ec6ef;
   --ring: #8ec6ef;
 }
 @media (min-width: 701px) {
