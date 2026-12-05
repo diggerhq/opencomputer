@@ -101,7 +101,9 @@ jobs:
     # Not on pull requests into a working branch: only the ones into main, pushes and manual runs.
     if: github.event_name != 'pull_request' || github.base_ref == 'main'
     runs-on: macos-latest
-    timeout-minutes: 30
+    # Notarisation waits on Apple, which can take well over the half hour a
+    # plain build needs. (The env context is not available here.)
+    timeout-minutes: ${{ (startsWith(github.ref, 'refs/tags/desktop-v') || (github.event_name == 'workflow_dispatch' && inputs.notarize)) && 90 || 30 }}
     env:
       OC_EDGE_URL: ${{ inputs.edge || 'https://app.opencomputer.dev' }}
       CSC_FOR_PULL_REQUEST: "true"
