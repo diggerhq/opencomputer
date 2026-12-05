@@ -2,6 +2,7 @@ import type { Answer, Ask } from '@opencomputer/sdk/computer'
 import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
 import { useS, useSurface, useThread } from '../hooks'
+import { detailsOf } from '../store/surface-state'
 import { askLine, type ThreadView } from '../store/views'
 import { ago } from './day-label'
 import { I } from './icons'
@@ -9,6 +10,7 @@ import { Mk } from './Mark'
 import { MergeButton } from './MergeButton'
 import { ResultIcon } from './ResultIcon'
 import { resultTitle } from './result-text'
+import { openFromTrack } from './thread-acts'
 
 // A track's threads as rows (work: track layout, round 2): one border around
 // a group, a hairline between rows, one line per thread. Only a thread that
@@ -117,7 +119,7 @@ export function ThreadRow({
   time?: boolean
 }) {
   const surface = useSurface()
-  const sel = useS((s) => s.loc.thread === t.id)
+  const sel = useS((s) => s.loc.thread === t.id || detailsOf(s) === t.id)
   const ask = t.mark === 'blocked' ? t.ask : null
   const opts = ask ? choices(ask) : []
   const shown = rowResult(t)
@@ -125,7 +127,7 @@ export function ThreadRow({
   const line = t.done
     ? t.outcome
     : ((ask && askLine(ask)) ?? t.line ?? t.waiting ?? 'Just started')
-  const open = () => surface.openThread(t.id)
+  const open = () => openFromTrack(surface, t.id)
   return (
     // Buttons cannot sit inside a button, so a row is a div that behaves as one.
     <div

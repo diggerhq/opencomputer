@@ -724,6 +724,9 @@ export function Conversation(props: {
   id?: string
   // Short feeds sit on the composer. Long ones scroll upward from there.
   anchor?: 'end'
+  // How many items show before "Show earlier": a thread's details show only
+  // its last few (work 155).
+  page?: number
 }) {
   // One list per conversation: its measured sizes are its own.
   return (
@@ -741,8 +744,11 @@ function Transcript(props: {
   children?: ReactNode
   id?: string
   anchor?: 'end'
+  page?: number
 }) {
-  const { sid, trackId, children, id, anchor } = props
+  const { sid, trackId, children, id, anchor, page = PAGE } = props
+  // A short view of a conversation keeps its own place.
+  const key = page === PAGE ? sid : `${sid}:${page}`
   const convo = useConversation(sid, trackId)
   // What the agent has not read yet waits by the composer, and joins the
   // conversation where the agent reads it (work 134).
@@ -763,7 +769,7 @@ function Transcript(props: {
   // Where the pane was when last looked at, by the reader or by itself.
   const seen = useRef<Seen>({ top: 0, bottom: 0, view: 0 })
 
-  const [n, setN] = useState(PAGE)
+  const [n, setN] = useState(page)
   const shown = items.length > n ? items.slice(items.length - n) : items
 
   const rows: Row[] = []
@@ -794,10 +800,10 @@ function Transcript(props: {
     // The list starts below the pane's padding and "Show earlier", which is
     // not counted: the rows drawn either side of the view cover it.
     overscan: 6,
-    initialMeasurementsCache: places.get(sid)?.sizes,
+    initialMeasurementsCache: places.get(key)?.sizes,
   })
   const remember = (el: HTMLDivElement, end: boolean) =>
-    places.set(sid, { top: el.scrollTop, end, sizes: v.measurementsCache })
+    places.set(key, { top: el.scrollTop, end, sizes: v.measurementsCache })
   const toEnd = (el: HTMLDivElement) => {
     el.scrollTop = el.scrollHeight
     seen.current = at(el)
@@ -816,7 +822,7 @@ function Transcript(props: {
   useLayoutEffect(() => {
     const el = ref.current
     if (!el) return
-    const was = places.get(sid)
+    const was = places.get(key)
     pin(was ? was.end : true)
     if (was && !was.end) {
       el.scrollTop = was.top

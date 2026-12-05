@@ -12,6 +12,8 @@ import type { ListView, ThreadView, TrackView } from '../store/views'
 import { I } from './icons'
 import { ago, when } from './day-label'
 import { Mk } from './Mark'
+import { openFromTrack } from './thread-acts'
+import { detailsOf } from '../store/surface-state'
 
 // S1: the list. Tracks, then threads on their own, then Earlier, drawn as one
 // virtual list of rows so a long Earlier costs only what is on screen.
@@ -41,14 +43,18 @@ function reveal(
 
 function ThreadRow({ t, kid }: { t: ThreadView; kid?: boolean }) {
   const surface = useSurface()
-  const sel = useS((s) => s.loc.thread === t.id)
+  const sel = useS((s) => s.loc.thread === t.id || detailsOf(s) === t.id)
   return (
     <button
       className={cn(ROW, kid && 'pl-7')}
       data-nav={`thread:${t.id}`}
       data-sel={sel || undefined}
       data-mark={t.mark ?? ''}
-      onClick={() => reveal(surface, sel, () => surface.openThread(t.id))}
+      onClick={() =>
+        reveal(surface, sel, () =>
+          kid ? openFromTrack(surface, t.id) : surface.openThread(t.id),
+        )
+      }
     >
       <Mk mark={t.mark} />
       <span
