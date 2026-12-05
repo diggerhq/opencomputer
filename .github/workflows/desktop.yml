@@ -9,8 +9,9 @@ name: Desktop
 # The Mac build is signed with a Developer ID when the signing secrets exist
 # (desktop/README.md lists them); without them it is ad-hoc signed, which runs
 # on the machine that removes its quarantine flag and cannot auto-update.
-# A Developer ID build is notarised only on a v* tag or a manual run with
-# `notarize` set: notarisation adds minutes, and other builds are not shipped.
+# A Developer ID build is notarised only on a desktop-v* tag or a manual run
+# with `notarize` set: notarisation adds minutes, and other builds are not
+# shipped. (Plain v* tags are the CLI's releases.)
 
 on:
   pull_request:
@@ -22,8 +23,9 @@ on:
       - .github/workflows/desktop.yml
   push:
     branches: [main, tracks-and-threads]
-    # Path filters are not applied to tag pushes.
-    tags: ["v*"]
+    # A desktop release: path filters are not applied to tag pushes, and jobs
+    # tell it apart with startsWith(github.ref, 'refs/tags/desktop-v').
+    tags: ["desktop-v*"]
     paths:
       - desktop/**
       - web/src/surface/**
@@ -105,7 +107,7 @@ jobs:
       CSC_FOR_PULL_REQUEST: "true"
       CSC_LINK: ${{ secrets.MAC_CERTIFICATE_P12_BASE64 }}
       CSC_KEY_PASSWORD: ${{ secrets.MAC_CERTIFICATE_PASSWORD }}
-      NOTARIZE: ${{ startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.notarize) }}
+      NOTARIZE: ${{ startsWith(github.ref, 'refs/tags/desktop-v') || (github.event_name == 'workflow_dispatch' && inputs.notarize) }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
