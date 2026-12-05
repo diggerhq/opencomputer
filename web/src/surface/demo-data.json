@@ -351,9 +351,16 @@
      "type": "pr",
      "ref": "https://github.com/acme/app/pull/42",
      "title": "Billing page layout",
-     "state": null,
+     "state": "open",
      "stateAt": null,
-     "meta": null
+     "meta": {
+      "branch": "billing/layout"
+     },
+     "pull": {
+      "head": "a1b2c3d",
+      "draft": false,
+      "checks": "success"
+     }
     },
     {
      "kind": "proposal",
@@ -1731,9 +1738,16 @@
      "type": "pr",
      "ref": "https://github.com/acme/app/pull/42",
      "title": "Billing page layout",
-     "state": null,
+     "state": "open",
      "stateAt": null,
-     "meta": null
+     "meta": {
+      "branch": "billing/layout"
+     },
+     "pull": {
+      "head": "a1b2c3d",
+      "draft": false,
+      "checks": "success"
+     }
     }
    ],
    "next": null
