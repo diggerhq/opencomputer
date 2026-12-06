@@ -78,6 +78,7 @@ describe('calvin-send-file', () => {
       expect(r.ok).toBe(true);
       expect(r.text).toMatch(/result on this thread/);
       expect(r.text).toMatch(/Do not say you posted it above/);
+      expect(r.text).toMatch(/It has no URL: asked for a link, say it is in the thread's results, and never write one/);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

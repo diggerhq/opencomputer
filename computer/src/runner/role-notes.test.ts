@@ -17,6 +17,10 @@ describe('prefaced', () => {
     expect(APP_NOTE).toMatch(/never say you posted a screenshot or file above/);
     expect(prefaced(work({ id: 'cs_1', slackThread: 'T1:C1:1.2' }), 'hi')).not.toContain('never say you posted');
   });
+  it('tells an app session a file has no URL to give', () => {
+    expect(APP_NOTE).toMatch(/it has no URL: asked for a link, point to the results, never make one up/);
+  });
+
   it('tells app and track sessions to hand files over with send_file, never through an outside host', () => {
     for (const note of [APP_NOTE, TRACK_NOTE]) expect(note).toMatch(/goes to them with send_file, never to an outside file host/);
   });
