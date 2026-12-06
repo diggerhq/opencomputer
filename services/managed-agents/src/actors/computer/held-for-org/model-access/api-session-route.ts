@@ -3,7 +3,7 @@
 // host never falls back to the organization's Claude route for a Codex model.
 
 import { harnessOnProfile } from "./harnesses.js";
-import type { ModelAccess } from "./model-access.js";
+import type { ModelAccess, RouteReason } from "./model-access.js";
 import { webOwner } from "./model-access.js";
 import type { CalvinApiError } from "../../../../host-protocol/api-shapes.js";
 import type { CalvinGatewayToHost } from "../../../../host-protocol/frames.js";
@@ -11,8 +11,11 @@ import type { ModelProfile, ModelRoute } from "../../../../host-protocol/model.j
 import type { CalvinSessionSpec } from "../../../../host-protocol/session.js";
 import { workOsUserOf } from "../../../../ids/session-ids.js";
 
-/** `model`: the route an `api` or `start` frame carries (protocol 6). `refused`: the route itself was `refuse`. */
-export type RoutedApiSession = { session: CalvinSessionSpec; error?: CalvinApiError; model?: ModelRoute; refused?: true };
+/**
+ * `model`: the route an `api` or `start` frame carries (protocol 6). `refused`: the route itself was `refuse`.
+ * `reason`: why model access chose the route (`subscription` when the owner's seat serves it), when it was asked.
+ */
+export type RoutedApiSession = { session: CalvinSessionSpec; error?: CalvinApiError; model?: ModelRoute; refused?: true; reason?: RouteReason };
 
 /** The Slack user of a `slack:<team>:<user>` subject. */
 const slackUserOf = (subject: string | undefined): string | undefined => (subject?.startsWith("slack:") ? subject.split(":").pop() : undefined);
@@ -62,8 +65,8 @@ export async function routeApiSession(
   deps.access.models.setHarness(session.key, wanted);
   // A Slack turn names its poster outright: a linked person's member id need not map back through people_links.
   const poster = slackUser ?? (!member || member === session.owner.userId ? owner : slackUserOf(member) ?? ownerOf(member) ?? webOwner(member));
-  const { route } = await deps.access.models.forDelivery({ key: session.key, ownerId: owner }, poster);
-  if (route.mode === "refuse") return { session, refused: true, error: { code: "model_unavailable", status: 403, message: route.reason } };
+  const { route, reason } = await deps.access.models.forDelivery({ key: session.key, ownerId: owner }, poster);
+  if (route.mode === "refuse") return { session, refused: true, reason, error: { code: "model_unavailable", status: 403, message: route.reason } };
   const harness = route.mode === "subscription"
     ? route.provider === "chatgpt" ? "codex" : "claude"
     : route.mode === "profile" ? harnessOnProfile(deps.profiles(), route.profile, wanted) : "claude";
@@ -72,10 +75,10 @@ export async function routeApiSession(
   }
   // The public build has no subscription router. Its managed credentials are
   // already in welcome; no per-session override is needed for that route.
-  if (route.mode === "managed") return { session: { ...session, harness } };
+  if (route.mode === "managed") return { session: { ...session, harness }, reason };
   if (!deps.send({ t: "model", sessionKey: session.key, model: route })) {
     return { session, error: { code: "computer_unavailable", status: 503, message: "The computer disconnected. Retry the request.", retryable: true } };
   }
   deps.access.models.noteSent(session.key, route);
-  return { session: { ...session, harness }, model: route };
+  return { session: { ...session, harness }, model: route, reason };
 }

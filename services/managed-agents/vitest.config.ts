@@ -334,6 +334,41 @@ export default defineConfig({
         },
       },
       {
+        // The organization's Anthropic API key: admin-only writes signed by the edge,
+        // the host's route, and telemetry on a Tinybird host of its own.
+        plugins: [
+          cloudflareTest({
+            wrangler: {
+              configPath: "./wrangler.jsonc",
+            },
+            miniflare: {
+              bindings: {
+                COMPUTER_HOST_TOKEN_KEY: "test-computer-host-token-key",
+                COMPUTER_HOST_GATEWAY_URL: "wss://managedagents.test",
+                COMPUTER_PUBLIC_ORIGIN: "https://app.example",
+                SLACK_COMPUTER_CLIENT_ID: "111.222",
+                SLACK_COMPUTER_CLIENT_SECRET: "computer-client-secret",
+                SLACK_COMPUTER_SIGNING_SECRET: "computer-signing-secret",
+                SLACK_COMPUTER_SCOPES: "app_mentions:read,chat:write",
+                COMPUTER_ANTHROPIC_API_KEY: "sk-ant-test",
+                TINYBIRD_API_URL: "https://orgkey.tinybird.test",
+                TINYBIRD_APPEND_TOKEN: "p.test-append",
+                OC_MANAGED_AGENTS_SECRET: "test-managed-agent-secret-at-least-32-bytes",
+              },
+              serviceBindings: {
+                RUNTIMES: fakeComputerPlatform,
+              },
+              outboundService: fakeComputerOutbound,
+            },
+          }),
+        ],
+        test: {
+          name: "computer-org-model-key",
+          include: ["test/computer-org-model-key-do.test.ts"],
+          testTimeout: 30_000,
+        },
+      },
+      {
         // Work 052, warm pool: the same Worker with COMPUTER_POOL_SIZE set,
         // so the pool object refills, pool computers connect and
         // organizations claim them.
@@ -472,6 +507,7 @@ export default defineConfig({
             "test/computer-grants.test.ts",
             "test/computer-model-access.test.ts",
             "test/computer-model-profiles.test.ts",
+            "test/computer-org-model-key.test.ts",
             "test/computer-disk-growth.test.ts",
             "test/deployment-region.test.ts",
             "test/session-runtime-selection.test.ts",

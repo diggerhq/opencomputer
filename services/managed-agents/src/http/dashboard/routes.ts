@@ -12,6 +12,9 @@
 //   PUT    /v1/computer/agent/codex     {authJson} → { agent }             (work 082)
 //   DELETE /v1/computer/agent/codex     → 204
 //   PUT    /v1/computer/agent/choice    {choice} → { agent }
+//   GET    /v1/computer/model-key       → { key: { set, last4?, setAt? } }   (the organization's Anthropic API key)
+//   PUT    /v1/computer/model-key       {key} → { key }   admins only; the key is never echoed
+//   DELETE /v1/computer/model-key       → 204             admins only
 //   POST   /v1/computer/agent/connect-code {purpose?} → { code, expiresAt } (work 082, CLI connect;
 //                                                  purpose connect|link, work 083)
 //   GET and POST /v1/computer also carry `agent`, the caller's (work 081).
@@ -155,6 +158,9 @@ export async function routeComputerDashboard(
     "DELETE /v1/computer/agent/codex",
     "PUT /v1/computer/agent/choice",
     "POST /v1/computer/agent/connect-code",
+    "GET /v1/computer/model-key",
+    "PUT /v1/computer/model-key",
+    "DELETE /v1/computer/model-key",
   ];
   if (!known.includes(route)) return null;
   if (identity.kind !== "user" || identity.projectId) {
@@ -211,6 +217,22 @@ export async function routeComputerDashboard(
       return problem(400, "invalid_request", "choice must be one of claude, codex, credits");
     }
     return json({ agent: await computer.agentChoose(accountId, identity.userId, choice as AgentChoice) });
+  }
+
+  // The organization's Anthropic API key (org-model-key.ts): every member sees whether one is set and its last
+  // four characters; only an admin sets or clears it. The key is in the request body only: never logged, never echoed.
+  if (route === "GET /v1/computer/model-key") return json({ key: await computer.orgModelKeyView(accountId) });
+  if (route === "PUT /v1/computer/model-key" || route === "DELETE /v1/computer/model-key") {
+    // An admin per the edge assertion, or the operator of a development or self-hosted deployment; the computer refuses anyone else.
+    const admin = identity.role === "admin" || identity.ocPrincipal?.admin === true;
+    if (route === "DELETE /v1/computer/model-key") {
+      const cleared = await computer.clearOrgModelKey(accountId, admin);
+      return cleared.ok ? new Response(null, { status: 204 }) : problem(cleared.status, cleared.code, cleared.message);
+    }
+    const input = await agentBody(request);
+    if (input instanceof Response) return input;
+    const result = await computer.setOrgModelKey(accountId, admin, input.key);
+    return result.ok ? json({ key: result.key }) : problem(result.status, result.code, result.message);
   }
 
   if (route === "POST /v1/computer") {

@@ -329,3 +329,38 @@ export function connectCommand(provider: SubscriptionProvider, code: string) {
 export async function disconnectCodexSubscription() {
   await apiFetch('/managed-agents/computer/agent/codex', { method: 'DELETE' })
 }
+
+// The organization's Anthropic API key (sessions with no member's subscription
+// run on it). Only an admin can set or clear it; reads show the last four.
+export const orgModelKeySchema = z.union([
+  z.object({ set: z.literal(false) }),
+  z.object({ set: z.literal(true), last4: z.string(), setAt: z.string() }),
+])
+
+export type OrgModelKey = z.infer<typeof orgModelKeySchema>
+
+export const orgModelKeyQueryKey = ['managed-computer', 'model-key'] as const
+
+export async function getOrgModelKey() {
+  return (
+    await apiFetch(
+      '/managed-agents/computer/model-key',
+      undefined,
+      z.object({ key: orgModelKeySchema }),
+    )
+  ).key
+}
+
+export async function setOrgModelKey(key: string) {
+  return (
+    await apiFetch(
+      '/managed-agents/computer/model-key',
+      { method: 'PUT', body: JSON.stringify({ key }) },
+      z.object({ key: orgModelKeySchema }),
+    )
+  ).key
+}
+
+export async function clearOrgModelKey() {
+  await apiFetch('/managed-agents/computer/model-key', { method: 'DELETE' })
+}
