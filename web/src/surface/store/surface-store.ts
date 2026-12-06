@@ -95,6 +95,7 @@ export function createSurface(o: SurfaceOptions) {
     startSession: null,
     theme: 'system',
     reviewMode: 'summary',
+    previewsHidden: false,
     ...kept,
     loc: somewhere ? here : (kept.loc ?? NOWHERE),
   }))
@@ -526,6 +527,9 @@ export function createSurface(o: SurfaceOptions) {
     },
     setReviewMode(reviewMode: 'summary' | 'full') {
       set({ reviewMode })
+    },
+    setPreviewsHidden(previewsHidden: boolean) {
+      set({ previewsHidden })
     },
     setPalette(palette: boolean) {
       set({ palette })

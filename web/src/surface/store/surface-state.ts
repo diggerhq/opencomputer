@@ -59,6 +59,8 @@ export interface Kept {
   startSession: string | null
   theme: Theme
   reviewMode: 'summary' | 'full'
+  // The thread's strip of image and page previews is folded away.
+  previewsHidden: boolean
 }
 
 export interface State extends Kept {
@@ -118,6 +120,7 @@ export const KEPT: (keyof Kept)[] = [
   'startSession',
   'theme',
   'reviewMode',
+  'previewsHidden',
 ]
 
 export const NO_COUNTS: Counts = { earlier: 0, trackEarlier: {} }
