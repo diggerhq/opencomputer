@@ -55,12 +55,14 @@ function computerPath(pathname: string): boolean {
 }
 
 /**
- * Dashboard reads outside the Computer path, which the self-hosted account answers as empty or not
- * set up (account.ts) so the Connections page shows its normal empty states instead of a 404.
+ * The dashboard's Connections page outside the Computer path: GitHub through the hosted routes and
+ * the self-hosted account's GitHub App (account.ts), and the other reads, which it answers as empty.
+ * GET /v1/github/callback is where GitHub sends the browser after an install (<PUBLIC_URL>/v1/github/callback,
+ * /setup's GitHub step); it is public, and binds nothing without the state a connect created.
  */
 export function dashboardRoute(method: string, pathname: string): boolean {
   return (
-    (method === "GET" && (pathname === "/v1/github" || pathname === "/v1/connections" || pathname === "/v1/agents")) ||
+    (method === "GET" && (pathname === "/v1/github" || pathname === "/v1/github/callback" || pathname === "/v1/connections" || pathname === "/v1/agents")) ||
     (method === "POST" && pathname === "/v1/github/connect")
   );
 }

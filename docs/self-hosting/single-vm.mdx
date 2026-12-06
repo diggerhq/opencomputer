@@ -112,7 +112,7 @@ The page has these sections:
 3. **Sign-in and people** (optional). The WorkOS app for the dashboard. See [Dashboard](#dashboard).
 4. **Slack app** (optional). See [Slack](#slack).
 5. **OIDC** (optional). Stored only.
-6. **GitHub App** (optional). Stored only: the dashboard's GitHub card shows that GitHub isn't set up.
+6. **GitHub App** (optional). See [GitHub](#github).
 
 Once the Claude credential is set and the host is connected or acknowledged, set up sign-in and Slack below if you want them, then select **Finish setup** at the bottom of `/setup`. Saving the required steps alone never closes setup. After you finish, every `/setup` URL returns 404. To change something later, set `SP_SETUP_OPEN=1` in `.env` and restart the gateway. When you're done, clear it and restart again.
 
@@ -136,6 +136,22 @@ Slack needs `PUBLIC_URL` set to an HTTPS origin.
 3. Select **Install to Slack** and approve.
 
 To start a session, mention the app in a channel or DM it.
+
+## GitHub
+
+With a GitHub App, people connect GitHub from the dashboard's **Connections** page, and sessions get installation tokens for `git` and `gh` on the repositories the app is installed on. The app is yours: create it once per gateway. `PUBLIC_URL` must be set first.
+
+**In one click.** In the **GitHub App** section of `/setup`, enter an organization (or leave it empty for your personal account) and select **Create the app on GitHub**. GitHub shows the app's settings; select **Create GitHub App**. GitHub sends you back to `/setup`, which saves the App ID, slug, client ID, client secret and private key. GitHub sends you back to the address you opened `/setup` at, such as `http://localhost:8080` through the SSH tunnel, so keep the tunnel open.
+
+**By hand.** In GitHub, open **Settings > Developer settings > GitHub Apps > New GitHub App** (under the organization's settings for an organization app) and set:
+
+- **Callback URL**: `<PUBLIC_URL>/v1/github/callback`. Check **Request user authorization (OAuth) during installation**.
+- **Setup URL**: `<PUBLIC_URL>/v1/github/callback`, with **Redirect on update** checked. GitHub greys the field out once the OAuth box is checked; the callback URL serves both.
+- **Webhook**: uncheck **Active**. The gateway has no webhook endpoint.
+- **Repository permissions**: Contents: Read and write, Pull requests: Read and write, Checks: Read and write, Metadata: Read-only.
+- **Where can this GitHub App be installed?**: Only on this account.
+
+After you create it, generate a client secret and a private key. In `/setup`, paste the App ID, slug (the last part of the app's URL), client ID, client secret and the private key file's contents, then select **Save**. `/setup` shows the exact URLs for your gateway. The client secret and private key are stored encrypted and never shown again.
 
 ## Attachments
 

@@ -157,15 +157,7 @@ import type {
   ModelRoute,
   DeploymentRuntimeMode,
 } from "../protocol.js";
-import {
-  exchangeGitHubUserCode,
-  GitHubMintError,
-  listGitHubUserInstallations,
-  waitForGitHubUserInstallation,
-  gitHubAppJwt,
-  importGitHubAppKey,
-  mintGitHubInstallationToken,
-} from "./github.js";
+import { authorizedGitHubInstallations, mintGitHubAppToken } from "./github-app.js";
 import { labelsMatch, readLabels } from "./session-labels.js";
 import { startSandboxSessionRuntime } from "./sandbox-runtime-start.js";
 import type { SessionDurableObject } from "./session-do.js";
@@ -3137,38 +3129,12 @@ export class AccountDurableObject extends DurableObject<Env> {
     if (input.projectId && !this.getProject(input.projectId)) return null;
     const config = this.gitHubAppConfig();
     if (!config) return null;
-    const userToken = await exchangeGitHubUserCode({
-      clientId: config.clientId,
-      clientSecret: config.clientSecret,
+    const summaries = await authorizedGitHubInstallations(config, {
+      ...(input.githubInstallationId ? { githubInstallationId: input.githubInstallationId } : {}),
       code: input.code,
+      single: !!input.projectId,
     });
-    let summaries: Awaited<ReturnType<typeof listGitHubUserInstallations>>;
-    if (input.githubInstallationId) {
-      summaries = [
-        await waitForGitHubUserInstallation(
-          userToken,
-          input.githubInstallationId,
-        ),
-      ];
-    } else {
-      const matching = (await listGitHubUserInstallations(userToken)).filter(
-        (installation) => installation.appId === config.appId,
-      );
-      if (matching.length === 0) {
-        throw new GitHubMintError(
-          "installation_not_found",
-          "No installation is accessible to the authorizing user",
-        );
-      }
-      if (input.projectId && matching.length !== 1) {
-        throw new GitHubMintError(
-          "installation_ambiguous",
-          "More than one installation is accessible to the authorizing user",
-        );
-      }
-      summaries = matching;
-    }
-    if (summaries.some((summary) => summary.appId !== config.appId)) return null;
+    if (!summaries) return null;
     const now = new Date().toISOString();
     const installationIds = new Map<number, string>();
     this.ctx.storage.transactionSync(() => {
@@ -3407,38 +3373,21 @@ export class AccountDurableObject extends DurableObject<Env> {
   ): Promise<GitHubTokenMint> {
     const config = this.gitHubAppConfig();
     if (!config) return { outcome: "app_not_configured" };
-    try {
-      const key = await importGitHubAppKey(config.privateKey);
-      const minted = await mintGitHubInstallationToken({
-        appJwt: await gitHubAppJwt(config.appId, key),
-        installationId: installation.github_installation_id,
-        ...(permissions ? { permissions } : {}),
-        ...(repositories?.length ? { repositories } : {}),
-      });
-      return { outcome: "minted", token: minted.token, expiresAt: minted.expiresAt };
-    } catch (error) {
-      if (error instanceof GitHubMintError) {
-        if (error.code === "installation_not_found") {
-          this.ctx.storage.sql.exec(
-            `UPDATE github_installations
-                SET state = 'deleted', updated_at = ?
-              WHERE id = ?`,
-            new Date().toISOString(),
-            installation.id,
-          );
-        }
-        return {
-          outcome: "failed",
-          code: error.code,
-          message: error.message,
-          retryable: error.retryable,
-          ...(error.retryAfterSeconds !== undefined
-            ? { retryAfterSeconds: error.retryAfterSeconds }
-            : {}),
-        };
-      }
-      throw error;
+    const minted = await mintGitHubAppToken(config, {
+      githubInstallationId: installation.github_installation_id,
+      ...(permissions ? { permissions } : {}),
+      ...(repositories?.length ? { repositories } : {}),
+    });
+    if (minted.outcome === "failed" && minted.code === "installation_not_found") {
+      this.ctx.storage.sql.exec(
+        `UPDATE github_installations
+            SET state = 'deleted', updated_at = ?
+          WHERE id = ?`,
+        new Date().toISOString(),
+        installation.id,
+      );
     }
+    return minted;
   }
 
   // ── Linear (work 037 S4) ────────────────────────────────────────────────────
