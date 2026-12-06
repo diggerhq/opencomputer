@@ -231,6 +231,9 @@ export interface Summary extends LogSummary {
   /** seq of the newest message.completed, ask.opened, turn.completed or turn.failed. */
   lastAgentSeq: number;
   agentTitle: string | null;
-  /** The entries that are `waiting` or `refused`. `text` is the first 280 characters of a turn's input. */
-  inbox: { id: string; kind: string; by: string; at: string; text: string | null; error: string | null }[];
+  /**
+   * The entries that are `waiting` or `refused`. `text` is the first 280 characters of a turn's input; a refused
+   * entry's `error` is the host's code and `message` its words for the person (first 280 characters).
+   */
+  inbox: { id: string; kind: string; by: string; at: string; text: string | null; error: string | null; message?: string | null }[];
 }

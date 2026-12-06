@@ -248,6 +248,14 @@ describe('attachments', () => {
     expect(buildTranscript([ev('message.received', 't2', { input: '' })])).toEqual([])
   })
 
+  it('say why the host refused a message, in its words or the code\'s', () => {
+    const entry = { id: 'tn_1', kind: 'turn', by: 'usr_1', at: '2026-12-06T00:00:00Z', text: 'hi', error: 'unavailable' }
+    const told = unsent([], [], [{ ...entry, message: 'The agent could not be started: no runner came' }], 'cs_1')
+    expect(told).toMatchObject([{ kind: 'user', state: 'failed', reason: 'The agent could not be started: no runner came' }])
+    expect(unsent([], [], [entry], 'cs_1')).toMatchObject([{ state: 'failed', reason: 'the service is not reachable right now' }])
+    expect(unsent([], [], [{ ...entry, error: 'odd_code', message: null }], 'cs_1')).toMatchObject([{ reason: 'odd_code' }])
+  })
+
   it('show how far their uploads are while the message is pending', () => {
     const pending = [{ key: 'k', kind: 'turn' as const, sessionId: 'cs_1', turnId: 'tn_9', input: 'x', attachments: ['at_1', 'at_lost'], at: 0 }]
     const held = [{ id: 'at_1', sessionId: 'cs_1', name: 'shot.png', mimetype: 'image/png', bytes: 10, state: 'uploading' as const, progress: 0.5 }]

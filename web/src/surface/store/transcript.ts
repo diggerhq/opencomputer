@@ -1,4 +1,5 @@
 import type { ApiEvent, Ask, AttachmentRef, InboxEntry, OpRow, Pending, PendingAttachment, Subagent } from '@opencomputer/sdk/computer'
+import { sayFailure } from './failure-text'
 
 // Folds a session's events into what a conversation shows: people's messages,
 // the agent's replies, its steps as single lines, its asks, and the subagents
@@ -421,7 +422,7 @@ export function unsent(
   for (const i of inbox) {
     if (i.kind !== 'turn' || seen.has(i.id) || mine.has(i.id) || !i.text) continue
     if (i.by.startsWith('agent:') || i.by === 'platform') continue
-    out.push({ kind: 'user', key: i.id, text: i.text, author: null, at: i.at, state: i.error ? 'failed' : 'queued', reason: i.error ?? undefined })
+    out.push({ kind: 'user', key: i.id, text: i.text, author: null, at: i.at, state: i.error ? 'failed' : 'queued', reason: i.error ? sayFailure({ code: i.error, reason: i.message ?? '' }) : undefined })
   }
   return out
 }
