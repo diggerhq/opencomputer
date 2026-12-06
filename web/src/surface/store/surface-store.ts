@@ -173,6 +173,8 @@ export function createSurface(o: SurfaceOptions) {
   // ---- what follows a change: reading, notifying, staying somewhere real ----
 
   let blockedBefore: Set<string> | null = null
+  // What the host was last told waits on the person, so it is told only of a change.
+  let waitingSent: string | null = null
   const list = (): ListView => {
     const s = get()
     return listView(s.rows, me, s.loc.thread, s.counts)
@@ -226,6 +228,12 @@ export function createSurface(o: SurfaceOptions) {
               : undefined,
           })
     if (!blockedBefore || blockedBefore.size !== now.size) host.badge(now.size)
+    if (host.waiting) {
+      const items = [...now].map(([threadId, b]) => ({ threadId, askId: b.askId, title: b.title, body: b.body }))
+      const key = JSON.stringify(items)
+      if (key !== waitingSent) host.waiting(items)
+      waitingSent = key
+    }
     blockedBefore = new Set(now.keys())
   }
 

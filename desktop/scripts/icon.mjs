@@ -1,12 +1,15 @@
 // Renders the app icon from its SVG masters into the bitmaps electron-builder
 // picks up from build/: icon.png (1024), icon.icns (macOS) and icon.ico
 // (Windows). icon-small.svg draws 16 to 32 px, icon.svg everything larger.
+// It also renders the menu bar icon into build/tray/, which build.mjs ships:
+// tray.svg and tray-dot.svg as macOS template images, and the small icon
+// (with a red dot) for the Windows and Linux notification area.
 //
 //   node scripts/icon.mjs
 //
 // Needs a Chromium for playwright-core (`npx playwright install chromium`),
 // or one named by CHROME_PATH.
-import { readFileSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { chromium } from 'playwright-core'
 
@@ -27,6 +30,24 @@ for (const size of [16, 24, 32, 48, 64, 128, 256, 512, 1024]) {
   )
   png[size] = await page.screenshot({ omitBackground: true })
 }
+
+// Each at 1x and @2x, which nativeImage.createFromPath picks up by name.
+const trayDir = join(dir, 'tray')
+mkdirSync(trayDir, { recursive: true })
+const dot = '<i style="position:absolute;right:0;top:0;width:44%;height:44%;border-radius:50%;background:#E53B30;box-shadow:0 0 0 1px #fff"></i>'
+const trays = {
+  trayTemplate: readFileSync(join(dir, 'tray.svg'), 'utf8'),
+  trayDotTemplate: readFileSync(join(dir, 'tray-dot.svg'), 'utf8'),
+  tray: masters.small,
+  trayDot: masters.small + dot,
+}
+for (const [name, svg] of Object.entries(trays))
+  for (const [scale, suffix] of [[1, ''], [2, '@2x']]) {
+    const size = 16 * scale
+    await page.setViewportSize({ width: size, height: size })
+    await page.setContent(`<style>*{margin:0}body{position:relative;width:${size}px;height:${size}px}svg{display:block;width:${size}px;height:${size}px}</style>${svg}`)
+    writeFileSync(join(trayDir, `${name}${suffix}.png`), await page.screenshot({ omitBackground: true }))
+  }
 await browser.close()
 
 // An ICNS file is a list of typed PNG entries; each @2x type holds the

@@ -15,6 +15,9 @@ export type Notice = {
   choices?: { id: string; label: string }[]
 }
 
+/** A thread waiting on the person (work 159): listed in the menu bar icon's menu. */
+export type Waiting = { threadId: string; askId?: string; title: string; body: string }
+
 export type BackupKind = 'queue' | 'drafts'
 
 /** A socket frame. The main process reads `t`, `stream` and `session` to route, nothing else. */
@@ -28,6 +31,8 @@ export type PageToMain =
   | { t: 'open.external'; url: string }
   | { t: 'location'; path: string }
   | { t: 'badge'; count: number }
+  // Not in the spec's table (work 159): which threads the badge counts.
+  | { t: 'waiting'; items: Waiting[] }
   | { t: 'notify'; n: Notice }
   // Not in the spec's table (build log, lane 5): the sign-in page and the
   // surface start and end a sign-in.
@@ -50,12 +55,14 @@ export interface OcBridge {
   send(msg: PageToMain): void
   /** Messages that arrived before the first listener are delivered to it. Returns an unsubscribe. */
   on(cb: (msg: MainToPage) => void): () => void
-  host: { platform: 'desktop'; principal: Principal | null; hotkey: string }
+  host: { platform: 'desktop'; principal: Principal | null; hotkey?: string }
 }
 
 export const IPC_TO_MAIN = 'oc:to-main'
 export const IPC_TO_PAGE = 'oc:to-page'
 export const IPC_PRINCIPAL = 'oc:principal'
+/** The new-thread shortcut as the start box names it, or null when the person turned it off. */
+export const IPC_HOTKEY = 'oc:hotkey'
 
 /** The origin every app page lives on. */
 export const APP_ORIGIN = 'oc://app'

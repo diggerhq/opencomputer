@@ -2,9 +2,9 @@
 // Runs in the page: the surface's desktop entry imports `createDesktopHost`
 // and hands the result to the surface. No dependency on Electron, Node or
 // React, so the web build can bundle it as is.
-import { type BackupKind, type Frame, type MainToPage, type Notice, type OcBridge, type OpenTarget, type Principal } from '../shared/bridge'
+import { type BackupKind, type Frame, type MainToPage, type Notice, type OcBridge, type OpenTarget, type Principal, type Waiting } from '../shared/bridge'
 
-export type { Frame, Notice, OpenTarget, Principal } from '../shared/bridge'
+export type { Frame, Notice, OpenTarget, Principal, Waiting } from '../shared/bridge'
 
 export interface Channel {
   send(frame: Frame): void
@@ -21,6 +21,8 @@ export interface DesktopHost {
   connect(): Channel
   notify(n: Notice): void
   badge(count: number): void
+  /** The threads the badge counts, for the menu bar icon's menu (work 159). */
+  waiting(items: Waiting[]): void
   openExternal(url: string): void
   onOpen(cb: (target: OpenTarget) => void): void
   backup: { read(what: BackupKind): Promise<Uint8Array | null>; write(what: BackupKind, v: Uint8Array): Promise<void> }
@@ -94,6 +96,7 @@ export function createDesktopHost(oc: OcBridge | undefined = window.oc): Desktop
     },
     notify: (n) => bridge.send({ t: 'notify', n }),
     badge: (count) => bridge.send({ t: 'badge', count }),
+    waiting: (items) => bridge.send({ t: 'waiting', items }),
     openExternal: (url) => bridge.send({ t: 'open.external', url }),
     onOpen: (cb) => void on('open', (m) => cb(m.target)),
     backup: {

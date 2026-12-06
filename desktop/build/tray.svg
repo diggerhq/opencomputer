@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
+  <!-- The menu bar icon's master (work 159): the app's mark as one solid tile
+       with the O cut through it, black on clear, which macOS tints as a
+       template image. tray-dot.svg adds the dot for "something waits". -->
+  <path fill="#000" fill-rule="evenodd" d="M8 2h16a6 6 0 0 1 6 6v16a6 6 0 0 1-6 6H8a6 6 0 0 1-6-6V8a6 6 0 0 1 6-6Z M16 6.2c-4.9 0-8.6 4.3-8.6 9.8s3.7 9.8 8.6 9.8 8.6-4.3 8.6-9.8-3.7-9.8-8.6-9.8Z M16 9.2c-1.9 0-3.3 3-3.3 6.8s1.4 6.8 3.3 6.8 3.3-3 3.3-6.8-1.4-6.8-3.3-6.8Z" />
+</svg>

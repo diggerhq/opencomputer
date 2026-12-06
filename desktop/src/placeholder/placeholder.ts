@@ -59,6 +59,7 @@ function page(): void {
     ],
     ['badge', 'Badge 3', () => host.badge(3)],
     ['badge0', 'Badge 0', () => host.badge(0)],
+    ['waiting', 'Waiting 1', () => host.waiting([{ threadId: 'cs_0000000000000000', askId: 'ak_000000000000', title: 'Placeholder thread', body: 'Wants to run a command' }])],
     [
       'backup',
       'Backup write, read',

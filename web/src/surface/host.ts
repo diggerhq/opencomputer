@@ -36,6 +36,10 @@ export interface Host {
     choices?: { id: string; label: string }[]
   }): void
   badge(count: number): void
+  // Which threads the badge counts, for the Mac app's menu bar icon (work 159).
+  waiting?(
+    items: { threadId: string; askId?: string; title: string; body: string }[],
+  ): void
   openExternal(url: string): void
   // Where the person adds credits, where the host has such a page.
   billing?: string

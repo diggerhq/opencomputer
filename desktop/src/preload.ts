@@ -1,7 +1,7 @@
 // The one preload script (spec sections 24.2, 42.3). Sandboxed; exposes
 // `window.oc` and nothing else of Electron or Node.
 import { contextBridge, ipcRenderer } from 'electron'
-import { IPC_PRINCIPAL, IPC_TO_MAIN, IPC_TO_PAGE, type MainToPage, type OcBridge, type PageToMain } from './shared/bridge'
+import { IPC_HOTKEY, IPC_PRINCIPAL, IPC_TO_MAIN, IPC_TO_PAGE, type MainToPage, type OcBridge, type PageToMain } from './shared/bridge'
 
 const listeners = new Set<(msg: MainToPage) => void>()
 // Messages from the main process can arrive before the page's script has
@@ -29,8 +29,8 @@ const bridge: OcBridge = {
   host: {
     platform: 'desktop',
     principal: ipcRenderer.sendSync(IPC_PRINCIPAL) ?? null,
-    // START_HOTKEY in src/main/config.ts, as the start box names it.
-    hotkey: process.platform === 'darwin' ? '⌥Space' : 'Ctrl+Alt+Space',
+    // The person's choice in Settings (src/main/settings.ts); none when they turned it off.
+    hotkey: ipcRenderer.sendSync(IPC_HOTKEY) ?? undefined,
   },
 }
 

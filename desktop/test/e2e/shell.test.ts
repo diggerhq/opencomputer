@@ -2,7 +2,7 @@
 // browser", the placeholder page on oc://app/ exercising the bridge, the API
 // proxy and its gate, the socket relay, the fence. Needs a display (xvfb-run
 // on Linux).
-import { mkdtempSync, readdirSync, rmSync } from 'node:fs'
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { _electron as electron, type ElectronApplication, type Page } from 'playwright-core'
@@ -129,6 +129,29 @@ test('backup, badge and a deep link', async () => {
   })
   await expect.poll(log).toContain('open {"threadId":"cs_0123456789ABCDEF","askId":"ak_0123456789AB"}')
   expect(await log()).not.toContain('stolen')
+})
+
+test('settings: chosen in the app menu, kept in the profile, and the start box hears the shortcut (work 159)', async () => {
+  await press('waiting')
+  expect(await page.evaluate(() => window.oc!.host.hotkey)).toBe(process.platform === 'darwin' ? '⌥Space' : 'Ctrl+Alt+Space')
+  // The menu bar icon: hidden, and the shortcut turned off, from Settings.
+  await app.evaluate(({ Menu }) => {
+    const find = (items: Electron.MenuItem[], label: string): Electron.MenuItem | undefined => {
+      for (const i of items) {
+        if (i.label === label) return i
+        const deeper = i.submenu && find(i.submenu.items, label)
+        if (deeper) return deeper
+      }
+    }
+    const menu = Menu.getApplicationMenu()!.items
+    const settings = find(menu, 'Settings')!.submenu!.items
+    find(settings, 'Hidden')!.click()
+    // The menu is rebuilt after each change.
+    find(Menu.getApplicationMenu()!.items, 'None')!.click()
+  })
+  await expect.poll(() => JSON.parse(readFileSync(join(userData, 'settings.json'), 'utf8'))).toMatchObject({ menuBar: 'off', hotkey: null })
+  await page.reload()
+  expect(await page.evaluate(() => window.oc!.host.hotkey)).toBeUndefined()
 })
 
 test('a relaunch is signed in from the stored refresh token and reopens where it was', async () => {

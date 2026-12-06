@@ -17,6 +17,7 @@ a placeholder page that exercises every message of the bridge.
 | `src/preload.ts` | Exposes `window.oc`, and nothing else |
 | `src/host/` | The desktop `Host` (spec section 25), for the surface's desktop entry: `createDesktopHost()` |
 | `src/main/index.ts` | Windows, the fence, notifications, the hotkey, the bridge's other end |
+| `src/main/settings.ts`, `menubar.ts` | The person's settings (menu bar icon, Dock badge, shortcut), and the menu bar icon's menu (work 159) |
 | `src/main/auth.ts` | Sign-in (authorization code with PKCE, loopback redirect) and the token |
 | `src/main/scheme.ts` | `oc://app/`: the UI's files, and `/api/*` proxied to the edge with the token |
 | `src/main/socket.ts`, `router.ts` | The one socket and its fan-out to windows |
@@ -24,6 +25,7 @@ a placeholder page that exercises every message of the bridge.
 | `src/placeholder/` | The stand-in page |
 | `test/fake-edge.ts` | The edge's sign-in routes, one API route and the socket, for tests |
 | `build/icon.svg`, `icon-small.svg` | The app icon's masters; `node scripts/icon.mjs` renders `icon.png`, `.icns` and `.ico`, which electron-builder picks up |
+| `build/tray.svg`, `tray-dot.svg` | The menu bar icon's masters; the same script renders them into `build/tray/`, which `build.mjs` ships |
 
 ## Run
 
@@ -48,7 +50,7 @@ serves that in place of the placeholder. What the bundle can rely on:
   surface mirrors it with `location` (`/t/<thread>`, `/k/<track>`, `/new`),
   and the shell answers with an `open` message after the page's first
   `hello`: a waiting deep link or notification, or else the mirrored place.
-- The hotkey (Option-Space on a Mac, Ctrl+Alt+Space elsewhere) and File > New Thread send `open` with
+- The hotkey (Option-Space on a Mac, Ctrl+Alt+Space elsewhere, unless the person chose another or none in Settings) and File > New Thread send `open` with
   `{ new: true }`.
 - Scripts and styles must be files (the content security policy allows no
   inline script, no foreign origin and no frames).
