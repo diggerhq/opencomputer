@@ -29,6 +29,11 @@ export const COMPUTER_ERROR_MESSAGES: Record<string, string> = {
     "No Slack workspace is linked to this organization.",
   computer_slack_already_linked:
     "That Slack workspace is already linked to another organization.",
+  // The organization's Anthropic API key.
+  computer_org_key_format:
+    "That's not an Anthropic API key. It starts with sk-ant-api.",
+  computer_org_key_forbidden:
+    "Only an organization admin can change the organization's API key.",
   // Choose your agent (work 081).
   computer_agent_token_format:
     "That's not a setup token. It starts with sk-ant-oat01-.",
@@ -304,6 +309,23 @@ function publicAgentOnly(body: Record<string, unknown>) {
   return { agent: requiredAgent(body.agent) };
 }
 
+/** The organization's Anthropic API key as anyone may see it: set or not, and its last four characters. */
+function publicOrgModelKey(body: Record<string, unknown>) {
+  const key = record(body.key);
+  if (!key || typeof key.set !== "boolean") {
+    throw new Error("Invalid computer model key response");
+  }
+  if (!key.set) return { key: { set: false } };
+  if (
+    typeof key.last4 !== "string" ||
+    key.last4.length !== 4 ||
+    typeof key.setAt !== "string"
+  ) {
+    throw new Error("Invalid computer model key response");
+  }
+  return { key: { set: true, last4: key.last4, setAt: key.setAt } };
+}
+
 function publicConnectCode(body: Record<string, unknown>) {
   if (
     typeof body.code !== "string" ||
@@ -360,6 +382,10 @@ const COMPUTER_ROUTES: ReadonlyArray<{
   },
   { method: "PUT", suffix: "/computer/agent/codex", shape: publicAgentOnly },
   { method: "DELETE", suffix: "/computer/agent/codex", shape: null },
+  // The organization's Anthropic API key: members without a subscription run on it.
+  { method: "GET", suffix: "/computer/model-key", shape: publicOrgModelKey },
+  { method: "PUT", suffix: "/computer/model-key", shape: publicOrgModelKey },
+  { method: "DELETE", suffix: "/computer/model-key", shape: null },
 ];
 
 function computerRoute(method: string, suffix: string) {

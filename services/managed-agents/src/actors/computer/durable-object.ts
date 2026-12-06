@@ -103,6 +103,7 @@ import { hostToken } from "./host-link/host-token.js";
 import { type AdoptedComputer, ComputerLifecycle, type ComputerState, type LifecycleReply } from "./machine/lifecycle.js";
 import { MANAGED_MODEL_PROVIDER, type ModelCredentials, freePlanRefusal, managedModelRoute, requestManagedModelKey } from "./held-for-org/model-access/model-key.js";
 import { apiSubscriptionOwner, linkedSlackUser, routeApiSession } from "./held-for-org/model-access/api-session-route.js";
+import { ORG_MODEL_KEY_ERRORS, type OrgModelKeyView, last4, parseOrgModelKey, routeCredential } from "./held-for-org/model-access/org-model-key.js";
 import { mintOpenComputerKey } from "./held-for-org/keys/opencomputer-key.js";
 import { type AutomationRepositoryEnv, automationRepositoryCredential } from "../../edge/automation-repository.js";
 import { daysUnpaid, idleParkMs, parkingDecision, unpaidStage, unpaidWarning, unpaidWarningGiven } from "./machine/parking.js";
@@ -149,6 +150,7 @@ import {
   type ProbeOutcome,
   type RedeemInput,
   type RedeemResult,
+  type RouteReason,
   WEB_OWNER_PREFIX,
   parseClaudeCommand,
   parseCodexCommand,
@@ -596,7 +598,11 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
       organizationId: () => this.accountId(),
       host: () => this.apiHost(),
       send: (frame) => this.send(frame),
-      routeSession: (session, member, slackUser) => routeApiSession({ access: this.access, profiles: () => this.liveHost()?.profiles, send: (frame) => this.send(frame), userOf: this.userOf }, session, member, slackUser),
+      routeSession: async (session, member, slackUser) => {
+        const routed = await routeApiSession({ access: this.access, profiles: () => this.liveHost()?.profiles, send: (frame) => this.send(frame), userOf: this.userOf }, session, member, slackUser);
+        this.routeResolved(session.key, routed);
+        return routed;
+      },
       closeHost: (code, reason) => this.socket()?.close(code, reason),
       wake: () => this.wakeForApi(),
       computerStatus: () => this.apiComputerStatus(),
@@ -1261,6 +1267,7 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
     if (isPoolId(this.setting("accountId") ?? "")) return false;
     const { plan, known } = await this.knownPlan(fresh);
     if (!known || plan !== "free") return false;
+    if (this.setting("orgModelKeySealed")) return false;
     const sql = this.ctx.storage.sql;
     if (![...sql.exec("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'model_subscriptions'")].length) return true;
     return ![...sql.exec("SELECT 1 FROM model_subscriptions LIMIT 1")].length;
@@ -2654,7 +2661,74 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
     // the route is a refusal that says to connect a plan. Billing that cannot answer counts as paid (plan.ts).
     const { plan, known } = isPoolId(this.setting("accountId") ?? "") ? { plan: "paid", known: false } : await this.knownPlan();
     const freePlan = known && plan === "free" ? { origin: publicOrigin(this.env) } : undefined;
-    return { credentials: {}, ...(await managedModelRoute(key, this.env, this.liveHost()?.profiles, freePlan)) };
+    return { credentials: {}, ...(await managedModelRoute(key, this.env, this.liveHost()?.profiles, freePlan, await this.orgModelKey())) };
+  }
+
+  // ------------------------------------------------------------------ the organization's API key (org-model-key.ts)
+
+  /** The organization's Anthropic API key, unsealed; null when none is set or it cannot be opened. */
+  private async orgModelKey(): Promise<string | null> {
+    const sealed = this.setting("orgModelKeySealed");
+    const accountId = this.setting("accountId");
+    if (!sealed || !accountId) return null;
+    try {
+      return await this.unsealCached(sealed, "org-model-key", orgModelKeyContext(accountId));
+    } catch {
+      console.error(JSON.stringify({ level: "error", event: "computer.org_model_key_undecryptable", accountId }));
+      return null;
+    }
+  }
+
+  /** GET /v1/computer/model-key: whether a key is set, and its last four characters. Any member may look. */
+  async orgModelKeyView(accountId: string): Promise<OrgModelKeyView> {
+    this.bind(accountId);
+    const shown = this.setting("orgModelKeyLast4");
+    const setAt = this.setting("orgModelKeySetAt");
+    return this.setting("orgModelKeySealed") && shown && setAt ? { set: true, last4: shown, setAt } : { set: false };
+  }
+
+  /** PUT /v1/computer/model-key, by an admin (`admin` is the edge's word). The key is never logged or echoed. */
+  async setOrgModelKey(accountId: string, admin: boolean, raw: unknown): Promise<{ ok: true; key: OrgModelKeyView } | OrgModelKeyRefusal> {
+    if (!admin) return { ok: false, ...ORG_MODEL_KEY_ERRORS.forbidden };
+    this.bind(accountId);
+    const key = parseOrgModelKey(raw);
+    if (!key) return { ok: false, ...ORG_MODEL_KEY_ERRORS.format };
+    this.put("orgModelKeySealed", await seal(key, this.env.BLUE_CHANNEL_ENCRYPTION_KEY, "org-model-key", orgModelKeyContext(accountId)));
+    this.put("orgModelKeyLast4", last4(key));
+    this.put("orgModelKeySetAt", new Date().toISOString());
+    console.log(JSON.stringify({ level: "info", event: "computer.org_model_key_set", accountId }));
+    await this.orgModelKeyChanged();
+    return { ok: true, key: await this.orgModelKeyView(accountId) };
+  }
+
+  /** DELETE /v1/computer/model-key (admins): sessions go back to the platform's managed models. */
+  async clearOrgModelKey(accountId: string, admin: boolean): Promise<{ ok: true } | OrgModelKeyRefusal> {
+    if (!admin) return { ok: false, ...ORG_MODEL_KEY_ERRORS.forbidden };
+    this.bind(accountId);
+    if (!this.setting("orgModelKeySealed")) return { ok: true };
+    this.remove("orgModelKeySealed", "orgModelKeyLast4", "orgModelKeySetAt");
+    console.log(JSON.stringify({ level: "info", event: "computer.org_model_key_cleared", accountId }));
+    await this.orgModelKeyChanged();
+    return { ok: true };
+  }
+
+  /** The managed route changed: the host gets it as `models` now; a session sent the old one explicitly gets the new one at its next turn. */
+  private async orgModelKeyChanged(): Promise<void> {
+    this.unsealed.clear();
+    if (this.socket()) this.send({ t: "credentials", ...(await this.hostCredentials()) });
+  }
+
+  /** `model.route_resolved`: which credential a session's turn runs on. Names the kind only, never a key or a fingerprint. */
+  private routeResolved(sessionKey: string, routed: { model?: ModelRoute; refused?: true; reason?: RouteReason; error?: unknown }): void {
+    if (routed.error && !routed.refused) return;
+    const route = routed.refused ? { mode: "refuse" } : (routed.model ?? { mode: "managed" });
+    const orgKeySet = !!this.setting("orgModelKeySealed");
+    void this.telemetry.within(undefined, async (t) => {
+      let credential = routeCredential(route, routed.reason, orgKeySet);
+      // The managed route of a free organization without its own key is the plan refusal: nothing is spent.
+      if (credential === "platform_fallback" && (await this.needsSubscription().catch(() => false))) credential = "none";
+      t.emit("model.route_resolved", { session_key: sessionKey, data: { credential, ...(routed.reason ? { reason: routed.reason } : {}) } });
+    });
   }
 
   /**
@@ -3067,6 +3141,13 @@ function paywallShown(t: GatewayTelemetry, haltReason: string | null): void {
 
 function errorText(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
+}
+
+/** The AAD of an organization's sealed Anthropic API key (org-model-key.ts). */
+type OrgModelKeyRefusal = { ok: false; status: number; code: string; message: string };
+
+function orgModelKeyContext(accountId: string): string {
+  return `${accountId}\0org-anthropic-api-key`;
 }
 
 /** The AAD of an organization's sealed model key. */

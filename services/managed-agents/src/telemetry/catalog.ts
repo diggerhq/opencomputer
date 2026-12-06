@@ -112,6 +112,10 @@ export const CATALOG = {
   // `!link <code>` refused; `reason` malformed|unknown|expired|wrong_purpose|not_member; `failures` with this one
   // and `kept` the code survives (absent when there was no live code).
   'subscription.link_refused': gateway('reason', 'failures', 'kept'),
+  // Which credential a session's turn runs on (org-model-key.ts `routeCredential`): `credential`
+  // personal_sub|org_api_key|platform_fallback|none; `reason` model access's (subscription, no_subscription, …).
+  // Never a key, a token or a fingerprint.
+  'model.route_resolved': gateway('credential', 'reason'),
   // ---------------------------------------------------------------- host
   'deliver.received': host(),
   'workspace.ensured': host('cloned', 'repos'),

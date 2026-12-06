@@ -73,6 +73,19 @@ describe("managedModelRoute", () => {
     expect((await managedModelRoute("sk-ant-oat01-org", env, undefined)).route).toMatchObject({ mode: "profile", profile: "claude-oauth", vars: { token: "sk-ant-oat01-org" } });
   });
 
+  it("routes the organization's own Anthropic API key first, over its OpenRouter key, the shared key and the free-plan refusal", async () => {
+    const org = "sk-ant-api03-own";
+    const expected = {
+      route: { mode: "profile", profile: "anthropic-key", vars: { token: org }, key: await modelKey("anthropic-key", { token: org }) },
+      fallback: false,
+    };
+    expect(await managedModelRoute("sk-or-org", env, LISTED, undefined, org)).toEqual(expected);
+    expect(await managedModelRoute(null, env, LISTED, undefined, org)).toEqual(expected);
+    expect(await managedModelRoute("sk-or-org", env, LISTED, { origin: "https://app.example" }, org)).toEqual(expected);
+    // Without one: what it was before.
+    expect(await managedModelRoute("sk-or-org", env, LISTED, undefined, null)).toEqual(await managedModelRoute("sk-or-org", env, LISTED));
+  });
+
   it("refuses when there is no managed credential at all", async () => {
     expect(await managedModelRoute(null, {}, LISTED)).toEqual({ route: { mode: "refuse", reason: NO_MODEL_CREDENTIAL }, fallback: true });
   });

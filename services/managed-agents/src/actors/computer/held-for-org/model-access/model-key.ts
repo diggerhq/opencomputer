@@ -111,13 +111,19 @@ export function organizationKeyProfile(key: string): string {
   return MANAGED_MODEL_PROFILE;
 }
 
-/** Protocol 5's `modelCredentials`: the managed route of a host that lists `profiles`, and whether it is the shared key's. */
+/**
+ * Protocol 5's `modelCredentials`: the managed route of a host that lists `profiles`, and whether it is the shared key's.
+ * `orgApiKey`, the Anthropic API key an admin connected (org-model-key.ts), comes first, on any plan: the
+ * organization pays Anthropic for it, so the free plan's refusal of the platform's models does not apply.
+ */
 export async function managedModelRoute(
   organizationKey: string | null,
   env: SharedModelEnv,
   profiles: readonly ModelProfile[] | undefined,
   freePlan?: { origin: string },
+  orgApiKey?: string | null,
 ): Promise<{ route: ModelRoute; fallback: boolean }> {
+  if (orgApiKey) return { route: await profileRoute(profiles, SHARED_KEY_PROFILE, { token: orgApiKey }), fallback: false };
   if (freePlan) return { route: { mode: "refuse", reason: freePlanRefusal(freePlan.origin) }, fallback: false };
   if (organizationKey) return { route: await profileRoute(profiles, organizationKeyProfile(organizationKey), { token: organizationKey }), fallback: false };
   if (env.COMPUTER_ANTHROPIC_API_KEY) return { route: await profileRoute(profiles, SHARED_KEY_PROFILE, { token: env.COMPUTER_ANTHROPIC_API_KEY }), fallback: true };

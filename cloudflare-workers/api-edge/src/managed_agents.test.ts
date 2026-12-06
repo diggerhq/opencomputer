@@ -6920,6 +6920,54 @@ describe("organization computer (work 052)", () => {
     );
   });
 
+  it("returns only the organization key's contract: set, last four and when", async () => {
+    const { response, fetchMock } = await call(
+      "GET",
+      "/computer/model-key",
+      Response.json({
+        key: {
+          set: true,
+          last4: "9Q7Z",
+          setAt: "2026-12-06T10:00:00.000Z",
+          sealed: "v1.private",
+        },
+      }),
+    );
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toEqual({
+      key: { set: true, last4: "9Q7Z", setAt: "2026-12-06T10:00:00.000Z" },
+    });
+    expect(fetchMock.mock.calls[0]?.[0].toString()).toBe(
+      "https://managedagents.test/v1/computer/model-key",
+    );
+  });
+
+  it("refuses an organization key response that shows more than four characters", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    const { response } = await call(
+      "GET",
+      "/computer/model-key",
+      Response.json({
+        key: {
+          set: true,
+          last4: "sk-ant-api03-x",
+          setAt: "2026-12-06T10:00:00.000Z",
+        },
+      }),
+    );
+    error.mockRestore();
+    expect(response.status).toBe(502);
+  });
+
+  it("answers an organization key removal with no content", async () => {
+    const { response } = await call(
+      "DELETE",
+      "/computer/model-key",
+      new Response(null, { status: 204 }),
+    );
+    expect(response.status).toBe(204);
+  });
+
   it("forwards a connect with its body and returns the contract", async () => {
     const token = `sk-ant-oat01-${"a".repeat(40)}`;
     const logs = [
