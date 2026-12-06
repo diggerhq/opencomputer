@@ -106,7 +106,7 @@ export function fileSender(
 
 /** What `send_file` tells the model on a session with no Slack thread: the file is a result, not a picture in the message. */
 export const appFilePosted = (name: string) =>
-  `Added ${name} as a result on this thread. The person opens it from the thread's results; it is not inserted into your message. Do not say you posted it above.`;
+  `Added ${name} as a result on this thread. The person opens it from the thread's results; it is not inserted into your message. Do not say you posted it above. It has no URL: asked for a link, say it is in the thread's results, and never write one (an app.opencomputer.dev/workspace/... address does not exist).`;
 
 export type FileSender = ReturnType<typeof fileSender>;
 
