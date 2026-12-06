@@ -693,8 +693,9 @@ export class SessionLogDurableObject extends DurableObject<SessionLogEnv> implem
       .toArray()
       .map((row) => {
         const input = row.kind === "turn" ? (JSON.parse(row.body) as { input?: unknown } | null)?.input : null;
-        const error = row.error === null ? null : (JSON.parse(row.error) as { code: string }).code;
-        return { id: row.id, kind: row.kind, by: row.by, at: new Date(row.at).toISOString(), text: typeof input === "string" ? input.slice(0, INBOX_TEXT_CHARS) : null, error };
+        const refusal = row.error === null ? null : (JSON.parse(row.error) as { code: string; message?: unknown });
+        const message = typeof refusal?.message === "string" && refusal.message ? refusal.message.slice(0, INBOX_TEXT_CHARS) : null;
+        return { id: row.id, kind: row.kind, by: row.by, at: new Date(row.at).toISOString(), text: typeof input === "string" ? input.slice(0, INBOX_TEXT_CHARS) : null, error: refusal?.code ?? null, message };
       });
     return { ...this.meta.summary, revision: this.meta.revision, agentTitle: this.meta.summary.title, inbox };
   }

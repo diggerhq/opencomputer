@@ -19,8 +19,10 @@ export interface InboxEntry {
   by: By;
   at: string;
   text: string | null;
-  /** Set when the host refused the entry. */
+  /** Set when the host refused the entry: its code. */
   error: string | null;
+  /** The host's words for the person when it refused the entry; absent on rows from before it was carried. */
+  message?: string | null;
 }
 
 export interface SessionRow extends RowBase<"session">, Omit<Session, "id"> {
