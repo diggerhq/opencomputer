@@ -1,5 +1,6 @@
 import { env, SELF } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
+import { hostToken } from "../src/actors/computer/host-link/host-token.js";
 
 const KEY = "selfhost-test-key";
 const call = (method: string, path: string) =>
@@ -13,6 +14,20 @@ type Account = {
   mintGitHubInstallationToken(input: { installationId: string; repositories?: string[] }): Promise<{ outcome: string; token?: string; code?: string }>;
 };
 const account = () => (env as unknown as { ACCOUNTS: DurableObjectNamespace }).ACCOUNTS.getByName("org_selfhost") as unknown as Account;
+
+function nextMessage(socket: WebSocket, type: string): Promise<any> {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error(`no ${type} frame`)), 5000);
+    const listener = (event: MessageEvent) => {
+      const frame = JSON.parse(String(event.data));
+      if (frame.t !== type) return;
+      clearTimeout(timer);
+      socket.removeEventListener("message", listener);
+      resolve(frame);
+    };
+    socket.addEventListener("message", listener);
+  });
+}
 
 /** A real RSA key for the app JWT, its PEM armor built here so the secret scan does not take it for a committed one. */
 async function appKeyPem(): Promise<string> {
@@ -101,5 +116,36 @@ describe("self-hosted gateway: GitHub on the dashboard", () => {
     const res = await SELF.fetch(`https://gateway.test/v1/github/callback?${new URLSearchParams({ code: "stolen-code", installation_id: "42", state: installUrl.searchParams.get("state")! })}`);
     expect(res.status).toBe(502);
     expect(await account().listGitHubInstallations()).toEqual(before);
+  });
+
+  it("hands a session's host an installation token for git and gh, through the Computer", async () => {
+    // The app stored and installation 42 connected, as the dashboard does it.
+    await account().write({ step: "github", appId: "4242", slug: "oc-selfhost", clientId: "Iv1.selfhost", privateKey: await appKeyPem(), clientSecret: "client-secret-value" });
+    const state = new URL(((await (await call("POST", "/v1/github/connect")).json()) as { installUrl: string }).installUrl).searchParams.get("state")!;
+    expect((await SELF.fetch(`https://gateway.test/v1/github/callback?${new URLSearchParams({ code: "good-code", installation_id: "42", state })}`)).status).toBe(200);
+
+    // The host as serve.mjs links it: organizationId = BLUE_ACCOUNT_ID, the account the dashboard connected.
+    const upgraded = await SELF.fetch("https://gateway.test/v1/computer/host?organizationId=org_selfhost", {
+      headers: { upgrade: "websocket", authorization: `Bearer ${await hostToken("selfhost-host-token-key", "org_selfhost")}` },
+    });
+    expect(upgraded.status).toBe(101);
+    const socket = upgraded.webSocket!;
+    socket.accept();
+    const welcomed = nextMessage(socket, "welcome");
+    socket.send(JSON.stringify({ t: "hello", protocol: 6, hostId: "org_selfhost", version: "test", sessions: [] }));
+    await welcomed;
+
+    // What the runner's git credential helper and GH_TOKEN ask the host for (computer/src/host/tokens.ts).
+    const answered = nextMessage(socket, "token");
+    socket.send(JSON.stringify({ t: "token", id: "tok_1", sessionKey: "cs_0000000000000000", kind: "github", repos: ["octo-org/app"] }));
+    const answer = await answered;
+    expect(answer).toMatchObject({ id: "tok_1", result: { token: "ghs_installation_token", expiresAt: "2099-01-01T00:00:00Z" } });
+    expect(answer.error).toBeUndefined();
+
+    // A repository no installation grants: an error for the model, no token.
+    const refused = nextMessage(socket, "token");
+    socket.send(JSON.stringify({ t: "token", id: "tok_2", kind: "github", repos: ["someone-else/repo"] }));
+    expect(await refused).toMatchObject({ id: "tok_2", error: expect.any(String) });
+    socket.close();
   });
 });

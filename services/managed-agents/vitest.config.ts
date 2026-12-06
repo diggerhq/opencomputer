@@ -45,7 +45,7 @@ export default defineConfig({
             wrangler: { configPath: "./wrangler.selfhost.jsonc" },
             miniflare: {
               // A test-only sealing key: 32 zero bytes, base64.
-              bindings: { BLUE_API_KEY: "selfhost-test-key", BLUE_CHANNEL_ENCRYPTION_KEY: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=" },
+              bindings: { BLUE_API_KEY: "selfhost-test-key", COMPUTER_HOST_TOKEN_KEY: "selfhost-host-token-key", BLUE_CHANNEL_ENCRYPTION_KEY: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=" },
               outboundService: fakeGitHubOutbound,
             },
           }),

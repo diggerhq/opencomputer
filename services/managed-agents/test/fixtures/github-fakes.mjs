@@ -1,6 +1,6 @@
 // GitHub, faked for the self-hosted gateway's tests (selfhost-entry.test.ts): app 4242's OAuth code
 // `good-code` belongs to a person who can reach installation 42 (account `octo-org`); installation 42
-// mints tokens for an app JWT, and an unknown installation is gone (404).
+// mints tokens for an app JWT and grants `octo-org/app`; an unknown installation is gone (404).
 const APP_ID = 4242;
 const json = (body, status = 200) => Response.json(body, { status });
 
@@ -14,6 +14,9 @@ export async function fakeGitHubOutbound(request) {
   if (url.hostname !== "api.github.com") return new Response("not found", { status: 404 });
   if (url.pathname === "/user/installations" && request.headers.get("authorization") === "Bearer user-token") {
     return json({ installations: [{ id: 42, app_id: APP_ID, account: { id: 7, login: "octo-org", type: "Organization" }, repository_selection: "selected" }] });
+  }
+  if (url.pathname === "/installation/repositories" && request.headers.get("authorization") === "Bearer ghs_installation_token") {
+    return json({ total_count: 1, repositories: [{ name: "app", full_name: "octo-org/app", default_branch: "main", archived: false }] });
   }
   const mint = /^\/app\/installations\/(\d+)\/access_tokens$/.exec(url.pathname);
   if (mint && request.method === "POST") {
