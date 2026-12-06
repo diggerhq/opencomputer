@@ -114,8 +114,11 @@ export type FileSender = ReturnType<typeof fileSender>;
 export function sendFileTool(send: FileSender) {
   return tool(
     'send_file',
-    'Post a file into this Slack thread so the person sees it: an image (PNG, JPEG, GIF, WebP render inline), a PDF, a log, ' +
-      'any file. Use it to show screenshots, rendered charts or diagrams, or generated artifacts. ' +
+    'Give the person a file: an image (PNG, JPEG, GIF, WebP render inline), a PDF, a log, any file. In a Slack thread it is ' +
+      'posted into the thread; in the app it becomes a result on the thread the person opens and downloads. Use it to show ' +
+      'screenshots, rendered charts or diagrams, or generated artifacts, and whenever the person asks for a file or a download link. ' +
+      'It is the only way to hand over a file: never upload a file or its contents to an outside host (tmpfiles.org, transfer.sh, ' +
+      '0x0.st, file.io, a pastebin, a gist, an image host) to make a link, since that publishes the person\'s files. ' +
       'The file must be inside the workspace or the temp directory; save it there first. ' +
       'From a script that renders, `calvin-send-file <path> [comment]` posts the same way without a step of yours in between.',
     {

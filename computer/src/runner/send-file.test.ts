@@ -5,7 +5,7 @@ import path from 'node:path';
 import { promisify } from 'node:util';
 import { afterAll, describe, expect, it } from 'vitest';
 import { serveFiles } from './send-file-socket.js';
-import { appFilePosted, checkSendable, type FileUpload, fileSender, kindOf, type Posted } from './send-file.js';
+import { appFilePosted, checkSendable, type FileUpload, fileSender, kindOf, type Posted, sendFileTool } from './send-file.js';
 
 const run = promisify(execFile);
 const BIN = path.resolve(import.meta.dirname, '../../bin/calvin-send-file');
@@ -81,6 +81,13 @@ describe('calvin-send-file', () => {
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+
+  it('describes itself for every surface, and as the only way to hand over a file', () => {
+    const { description } = sendFileTool(fileSender(os.tmpdir(), async () => {}, () => undefined, () => {}));
+    expect(description).not.toMatch(/this Slack thread/);
+    expect(description).toMatch(/in the app it becomes a result/);
+    expect(description).toMatch(/never upload a file or its contents to an outside host \(tmpfiles\.org/);
   });
 
   it('says where it works when not in a session', async () => {
