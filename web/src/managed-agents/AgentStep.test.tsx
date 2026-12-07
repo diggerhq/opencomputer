@@ -555,7 +555,7 @@ describe('choosing the coding agent', () => {
     act(() => claudeCard().click())
     await settle(() => command() !== undefined, 'command')
     expect(command()).toBe(
-      `npx -y @opencomputer/cli model connect claude --code ${CODE}`,
+      `npx -y @opencomputer/cli@latest model connect claude --code ${CODE}`,
     )
     // One line, scrolled sideways when narrow, never broken mid-word.
     const row = [...document.body.querySelectorAll('code')].find((c) =>
@@ -581,7 +581,7 @@ describe('choosing the coding agent', () => {
     act(() => codexCard().click())
     await settle(() => command()?.includes(' codex ') === true, 'codex command')
     expect(command()).toBe(
-      `npx -y @opencomputer/cli model connect codex --code ${CODE}`,
+      `npx -y @opencomputer/cli@latest model connect codex --code ${CODE}`,
     )
     expect(text()).toContain(
       'Run this in a terminal; it opens ChatGPT to sign in.',

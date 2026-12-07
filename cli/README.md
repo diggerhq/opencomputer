@@ -51,8 +51,8 @@ code (like `oc_7KQM2XP94HTRWN3F`) that works once and lasts 10 minutes. Run it a
 OpenComputer login:
 
 ```bash
-npx -y @opencomputer/cli model connect claude --code <code>
-npx -y @opencomputer/cli model connect codex --code <code>
+npx -y @opencomputer/cli@latest model connect claude --code <code>
+npx -y @opencomputer/cli@latest model connect codex --code <code>
 ```
 
 `claude` runs `claude setup-token` (through `npx -y @anthropic-ai/claude-code`
@@ -60,7 +60,7 @@ when Claude Code is not installed): sign in, and the CLI reads the token it
 prints and sends it with the code. On macOS and Linux the TUI runs under
 `script` so the CLI can read what it draws; elsewhere you paste the token when
 asked. To supply the token yourself, pipe it in:
-`printf %s "$TOKEN" | npx -y @opencomputer/cli model connect claude --code <code> --token-stdin`.
+`printf %s "$TOKEN" | npx -y @opencomputer/cli@latest model connect claude --code <code> --token-stdin`.
 
 `codex` opens a ChatGPT sign-in in your browser. Each connect is its own
 sign-in; it never reads or reuses `~/.codex/auth.json`, so your own Codex CLI
