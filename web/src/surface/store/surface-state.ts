@@ -8,7 +8,6 @@ import type { Counts } from './views'
 // What the surface's store holds (spec 26.2): what the server last said, the
 // person's unconfirmed writes replayed on top, and what is open on screen.
 
-export type Layout = 'L1' | 'L2' | 'L3'
 // The side pane's tabs on a track page (work 155); the conversation is always
 // the main pane. `thread` is one thread's details, the one in `trackThread`.
 export const TRACK_TABS = ['threads', 'doc', 'results', 'thread'] as const
@@ -38,7 +37,6 @@ export interface Convo {
 // What is kept across reloads, beside the rows.
 export interface Kept {
   loc: Location
-  layout: Record<string, Layout>
   trackTab: Record<string, TrackTab>
   // The thread whose details are open in each track's side pane, as a closable tab.
   trackThread: Record<string, string>
@@ -46,6 +44,9 @@ export interface Kept {
   // The track page's side pane: collapsed to a rail, and its dragged width.
   sideHidden: boolean
   sideWidth: number
+  // In focus (one thread full width), its track's side pane open beside it.
+  // Entering focus closes it.
+  focusSide: boolean
   openTracks: Record<string, boolean>
   earlierOpen: boolean
   trackEarlierOpen: Record<string, boolean>
@@ -95,23 +96,30 @@ export interface State extends Kept {
   unopened: Record<string, true>
 }
 
-// The thread whose details show in the open track's side pane (work 155),
-// while it is still in that track.
-export function detailsOf(s: Pick<State, 'loc' | 'trackTab' | 'trackThread' | 'sideHidden' | 'rows'>): string | null {
-  const tid = s.loc.track
-  if (s.loc.thread || !tid || s.sideHidden || s.trackTab[tid] !== 'thread') return null
+// The track whose side pane is on screen (work 155): the open track's, or
+// in focus the thread's track's, while the pane is open beside it.
+export function sideOf(s: Pick<State, 'loc' | 'sideHidden' | 'focusSide' | 'rows'>): string | null {
+  if (s.loc.thread) return s.focusSide ? (s.rows.place.get(s.loc.thread)?.trackId ?? null) : null
+  return s.loc.track && !s.sideHidden ? s.loc.track : null
+}
+
+// The thread whose details show in that side pane, while it is still in the
+// track; not the thread in focus beside it.
+export function detailsOf(s: Pick<State, 'loc' | 'trackTab' | 'trackThread' | 'sideHidden' | 'focusSide' | 'rows'>): string | null {
+  const tid = sideOf(s)
+  if (!tid || s.trackTab[tid] !== 'thread') return null
   const sid = s.trackThread[tid]
-  return sid && s.rows.place.get(sid)?.trackId === tid ? sid : null
+  return sid && sid !== s.loc.thread && s.rows.place.get(sid)?.trackId === tid ? sid : null
 }
 
 export const KEPT: (keyof Kept)[] = [
   'loc',
-  'layout',
   'trackTab',
   'trackThread',
   'listHidden',
   'sideHidden',
   'sideWidth',
+  'focusSide',
   'openTracks',
   'earlierOpen',
   'trackEarlierOpen',

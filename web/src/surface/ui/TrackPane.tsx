@@ -14,8 +14,8 @@ import { Tip } from './Tip'
 
 // The track page (work 155): the track's conversation under a one-row header,
 // and beside it the side pane with its Threads, Doc and Results. With one of
-// its threads open, the thread takes the side's place and the conversation
-// shows alone.
+// its threads open in focus, the page is out of sight and the pane opens
+// beside the thread on demand (FocusSide).
 
 const PHONE = '(max-width: 700px)'
 
@@ -183,3 +183,23 @@ export function TrackPane({ tid }: { tid: string }) {
 const focus = (el: HTMLElement | null) => {
   el?.focus()
 }
+
+// In focus, the track's side pane beside the thread (work 155). Narrower than
+// both fit, it lies over the thread with a scrim that closes it.
+export function FocusSide({ tid, sid }: { tid: string; sid: string }) {
+  const surface = useSurface()
+  const track = useTrack(tid)
+  if (!track) return null
+  return (
+    <>
+      <div
+        className="absolute inset-0 z-10 hidden bg-black/30 min-[701px]:max-[960px]:block"
+        aria-hidden
+        onClick={() => surface.toggleSide()}
+      />
+      <TrackSide track={track} sheet={false} onSheet={noop} focus={sid} />
+    </>
+  )
+}
+
+const noop = () => {}

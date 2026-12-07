@@ -17,7 +17,9 @@ import { Mk } from './Mark'
 // The track page's side pane (work 155): Threads, Doc and Results as tabs,
 // then one thread's details as a closable tab, all kept per track. Docked on the right at a width the person drags
 // (double-click resets it), collapsed to a rail with `]`. On a phone it is a
-// sheet over the conversation, open on demand (`sheet`).
+// sheet over the conversation, open on demand (`sheet`). In focus (`focus`,
+// the thread full width) the same pane opens beside the thread on demand;
+// narrower than both fit, it lies over the thread.
 
 // The widest the pane is dragged: a share of the track page, leaving the
 // conversation at least 22rem (352px). The class below holds the same bounds.
@@ -28,21 +30,27 @@ export function TrackSide({
   track,
   sheet,
   onSheet,
+  focus,
 }: {
   track: TrackView
   sheet: boolean
   onSheet: (open: boolean) => void
+  focus?: string
 }) {
   const surface = useSurface()
   const tid = track.id
   // The thread whose details are open here, while it is still in the track.
   const sid = useS((s) => s.trackThread[tid] ?? null)
+  // Not the thread in focus: it is beside the pane already.
   const open =
-    track.threads.find((t) => t.id === sid) ??
-    track.earlierThreads.find((t) => t.id === sid)
+    sid === focus
+      ? undefined
+      : (track.threads.find((t) => t.id === sid) ??
+        track.earlierThreads.find((t) => t.id === sid))
   const kept = useS((s) => s.trackTab[tid] ?? 'threads')
   const tab = kept === 'thread' && !open ? 'threads' : kept
-  const hidden = useS((s) => s.sideHidden)
+  // In focus the pane is shown or not at all; there is no rail.
+  const hidden = useS((s) => !focus && s.sideHidden)
   const width = useS((s) => s.sideWidth)
   const pane = useRef<HTMLElement>(null)
 
@@ -113,12 +121,17 @@ export function TrackSide({
           'max-[700px]:absolute max-[700px]:inset-0 max-[700px]:z-10 max-[700px]:w-full! max-[700px]:max-w-full max-[700px]:border-l-0',
           hidden && 'min-[701px]:hidden',
           !sheet && 'max-[700px]:hidden',
+          focus &&
+            'max-[960px]:absolute max-[960px]:inset-y-0 max-[960px]:right-0 max-[960px]:z-20 max-[960px]:max-w-[85%] max-[960px]:shadow-xl',
         )}
         aria-label="Side pane"
         data-side={tab}
       >
         <div
-          className="hover:bg-ring/40 active:bg-ring/60 absolute inset-y-0 -left-0.75 z-10 w-1.5 cursor-col-resize transition-colors max-[700px]:hidden"
+          className={cn(
+            'hover:bg-ring/40 active:bg-ring/60 absolute inset-y-0 -left-0.75 z-10 w-1.5 cursor-col-resize transition-colors max-[700px]:hidden',
+            focus && 'max-[960px]:hidden',
+          )}
           role="separator"
           aria-orientation="vertical"
           aria-label="Resize the side pane"

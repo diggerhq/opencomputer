@@ -76,10 +76,10 @@ const KEYS: [string, string[]][] = [
   ['Put the thread in a track', ['T']],
   ['Review changes', ['Space']],
   ['Summary or full diff, in a review', ['F']],
-  ['Layout', ['1', '2', '3']],
+  ['Focus on the thread in the side pane', ['F']],
   ['Hide or show the list', ['[']],
-  ['Hide or show the side pane, on a track', [']']],
-  ['Close one layer', ['Esc']],
+  ['Hide or show the side pane', [']']],
+  ['Close one layer; from focus, back to the track', ['Esc']],
   ['This sheet', ['?']],
 ]
 
