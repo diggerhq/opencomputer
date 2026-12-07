@@ -135,7 +135,7 @@ export function Proposal({
               variant={pull ? 'outline' : 'default'}
               onClick={accept}
             >
-              Done
+              Mark as done
               {pull ? (
                 <Kbd>E</Kbd>
               ) : (
