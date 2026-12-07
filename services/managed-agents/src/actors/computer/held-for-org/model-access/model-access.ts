@@ -384,6 +384,11 @@ export interface ModelAccessDeps {
    * as `models`. For a session that must be told so, having been sent another route.
    */
   managedRoute(): Promise<ModelRoute>;
+  /**
+   * A Codex session's route when its owner's ChatGPT seat cannot serve it: the `openai-key` profile route with
+   * the organization's OpenAI key (org-model-key.ts), or undefined when none is set or the host cannot take it.
+   */
+  orgCodexRoute(): Promise<ModelRoute | undefined>;
   /** A frame to the host; false when none is connected. */
   send(frame: CalvinGatewayToHost): boolean;
   /** The object's alarm for one purpose: `at` arms it, null disarms it. */

@@ -101,9 +101,18 @@ import { LOOKUP_FAILED_TEXT } from "../../slack-api/threads.js";
 import { type ComputerInstallation, type ComputerRepository, selectTokenTarget, workspaceDefinition } from "./held-for-org/github.js";
 import { hostToken } from "./host-link/host-token.js";
 import { type AdoptedComputer, ComputerLifecycle, type ComputerState, type LifecycleReply } from "./machine/lifecycle.js";
-import { MANAGED_MODEL_PROVIDER, type ModelCredentials, freePlanRefusal, managedModelRoute, requestManagedModelKey } from "./held-for-org/model-access/model-key.js";
+import { MANAGED_MODEL_PROVIDER, type ModelCredentials, freePlanRefusal, managedModelRoute, orgCodexRoute, requestManagedModelKey } from "./held-for-org/model-access/model-key.js";
 import { apiSubscriptionOwner, linkedSlackUser, routeApiSession } from "./held-for-org/model-access/api-session-route.js";
-import { ORG_MODEL_KEY_ERRORS, type OrgModelKeyView, last4, parseOrgModelKey, routeCredential } from "./held-for-org/model-access/org-model-key.js";
+import {
+  ORG_KEY_PROVIDERS,
+  ORG_MODEL_KEY_ERRORS,
+  type OrgKeyProvider,
+  type OrgModelKeyView,
+  type OrgModelKeysView,
+  last4,
+  parseOrgModelKey,
+  routeCredential,
+} from "./held-for-org/model-access/org-model-key.js";
 import { mintOpenComputerKey } from "./held-for-org/keys/opencomputer-key.js";
 import { type AutomationRepositoryEnv, automationRepositoryCredential } from "../../edge/automation-repository.js";
 import { daysUnpaid, idleParkMs, parkingDecision, unpaidStage, unpaidWarning, unpaidWarningGiven } from "./machine/parking.js";
@@ -500,6 +509,7 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
       harnesses: () => this.harnesses(),
       host: () => this.liveHost(),
       managedRoute: async () => (await this.managedModel((await this.organizationModelKey()).key)).route,
+      orgCodexRoute: async () => orgCodexRoute(this.liveHost()?.profiles, await this.orgModelKey("openai")),
       send: (frame) => this.send(frame),
       schedule: (purpose) => this.purposeScheduler(purpose),
       liveSessions: () => this.liveSessions(),
@@ -1267,7 +1277,7 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
     if (isPoolId(this.setting("accountId") ?? "")) return false;
     const { plan, known } = await this.knownPlan(fresh);
     if (!known || plan !== "free") return false;
-    if (this.setting("orgModelKeySealed")) return false;
+    if (ORG_KEY_PROVIDERS.some((provider) => this.setting(ORG_KEY_SETTINGS[provider].sealed))) return false;
     const sql = this.ctx.storage.sql;
     if (![...sql.exec("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'model_subscriptions'")].length) return true;
     return ![...sql.exec("SELECT 1 FROM model_subscriptions LIMIT 1")].length;
@@ -2655,6 +2665,13 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
     });
   }
 
+  /** Billing says the organization is on the free plan (a pool slot is not). */
+  private async freePlanKnown(): Promise<boolean> {
+    if (isPoolId(this.setting("accountId") ?? "")) return false;
+    const { plan, known } = await this.knownPlan();
+    return known && plan === "free";
+  }
+
   /** The organization's managed models: no key in the host's credentials; the profile route that carries it, or a refusal. */
   private async managedModel(key: string | null): Promise<{ credentials: ModelCredentials; route: ModelRoute; fallback: boolean }> {
     // A free organization (trial, or no plan) never runs on the managed models, whatever its key (2026-12-01):
@@ -2664,69 +2681,81 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
     return { credentials: {}, ...(await managedModelRoute(key, this.env, this.liveHost()?.profiles, freePlan, await this.orgModelKey())) };
   }
 
-  // ------------------------------------------------------------------ the organization's API key (org-model-key.ts)
+  // ------------------------------------------------------------------ the organization's API keys (org-model-key.ts)
 
-  /** The organization's Anthropic API key, unsealed; null when none is set or it cannot be opened. */
-  private async orgModelKey(): Promise<string | null> {
-    const sealed = this.setting("orgModelKeySealed");
+  /** The organization's API key for `provider`, unsealed; null when none is set or it cannot be opened. */
+  private async orgModelKey(provider: OrgKeyProvider = "anthropic"): Promise<string | null> {
+    const names = ORG_KEY_SETTINGS[provider];
+    const sealed = this.setting(names.sealed);
     const accountId = this.setting("accountId");
     if (!sealed || !accountId) return null;
     try {
-      return await this.unsealCached(sealed, "org-model-key", orgModelKeyContext(accountId));
+      return await this.unsealCached(sealed, names.purpose, orgModelKeyContext(accountId, provider));
     } catch {
-      console.error(JSON.stringify({ level: "error", event: "computer.org_model_key_undecryptable", accountId }));
+      console.error(JSON.stringify({ level: "error", event: "computer.org_model_key_undecryptable", accountId, provider }));
       return null;
     }
   }
 
-  /** GET /v1/computer/model-key: whether a key is set, and its last four characters. Any member may look. */
-  async orgModelKeyView(accountId: string): Promise<OrgModelKeyView> {
-    this.bind(accountId);
-    const shown = this.setting("orgModelKeyLast4");
-    const setAt = this.setting("orgModelKeySetAt");
-    return this.setting("orgModelKeySealed") && shown && setAt ? { set: true, last4: shown, setAt } : { set: false };
+  private orgKeyView(provider: OrgKeyProvider): OrgModelKeyView {
+    const names = ORG_KEY_SETTINGS[provider];
+    const shown = this.setting(names.last4);
+    const setAt = this.setting(names.setAt);
+    return this.setting(names.sealed) && shown && setAt ? { set: true, last4: shown, setAt } : { set: false };
   }
 
-  /** PUT /v1/computer/model-key, by an admin (`admin` is the edge's word). The key is never logged or echoed. */
-  async setOrgModelKey(accountId: string, admin: boolean, raw: unknown): Promise<{ ok: true; key: OrgModelKeyView } | OrgModelKeyRefusal> {
-    if (!admin) return { ok: false, ...ORG_MODEL_KEY_ERRORS.forbidden };
+  /** GET /v1/computer/model-key: per provider, whether a key is set and its last four characters. Any member may look. */
+  async orgModelKeyView(accountId: string): Promise<OrgModelKeysView> {
     this.bind(accountId);
-    const key = parseOrgModelKey(raw);
-    if (!key) return { ok: false, ...ORG_MODEL_KEY_ERRORS.format };
-    this.put("orgModelKeySealed", await seal(key, this.env.BLUE_CHANNEL_ENCRYPTION_KEY, "org-model-key", orgModelKeyContext(accountId)));
-    this.put("orgModelKeyLast4", last4(key));
-    this.put("orgModelKeySetAt", new Date().toISOString());
-    console.log(JSON.stringify({ level: "info", event: "computer.org_model_key_set", accountId }));
-    await this.orgModelKeyChanged();
-    return { ok: true, key: await this.orgModelKeyView(accountId) };
+    return { anthropic: this.orgKeyView("anthropic"), openai: this.orgKeyView("openai") };
   }
 
-  /** DELETE /v1/computer/model-key (admins): sessions go back to the platform's managed models. */
-  async clearOrgModelKey(accountId: string, admin: boolean): Promise<{ ok: true } | OrgModelKeyRefusal> {
+  /** PUT /v1/computer/model-key/{provider}, by an admin (`admin` is the edge's word). The key is never logged or echoed. */
+  async setOrgModelKey(accountId: string, admin: boolean, raw: unknown, provider: OrgKeyProvider = "anthropic"): Promise<{ ok: true; key: OrgModelKeyView } | OrgModelKeyRefusal> {
     if (!admin) return { ok: false, ...ORG_MODEL_KEY_ERRORS.forbidden };
     this.bind(accountId);
-    if (!this.setting("orgModelKeySealed")) return { ok: true };
-    this.remove("orgModelKeySealed", "orgModelKeyLast4", "orgModelKeySetAt");
-    console.log(JSON.stringify({ level: "info", event: "computer.org_model_key_cleared", accountId }));
-    await this.orgModelKeyChanged();
+    const key = parseOrgModelKey(raw, provider);
+    if (!key) return { ok: false, ...(provider === "openai" ? ORG_MODEL_KEY_ERRORS.openaiFormat : ORG_MODEL_KEY_ERRORS.format) };
+    const names = ORG_KEY_SETTINGS[provider];
+    this.put(names.sealed, await seal(key, this.env.BLUE_CHANNEL_ENCRYPTION_KEY, names.purpose, orgModelKeyContext(accountId, provider)));
+    this.put(names.last4, last4(key));
+    this.put(names.setAt, new Date().toISOString());
+    console.log(JSON.stringify({ level: "info", event: "computer.org_model_key_set", accountId, provider }));
+    await this.orgModelKeyChanged(provider);
+    return { ok: true, key: this.orgKeyView(provider) };
+  }
+
+  /** DELETE /v1/computer/model-key/{provider} (admins): sessions go back to what runs without it. */
+  async clearOrgModelKey(accountId: string, admin: boolean, provider: OrgKeyProvider = "anthropic"): Promise<{ ok: true } | OrgModelKeyRefusal> {
+    if (!admin) return { ok: false, ...ORG_MODEL_KEY_ERRORS.forbidden };
+    this.bind(accountId);
+    const names = ORG_KEY_SETTINGS[provider];
+    if (!this.setting(names.sealed)) return { ok: true };
+    this.remove(names.sealed, names.last4, names.setAt);
+    console.log(JSON.stringify({ level: "info", event: "computer.org_model_key_cleared", accountId, provider }));
+    await this.orgModelKeyChanged(provider);
     return { ok: true };
   }
 
-  /** The managed route changed: the host gets it as `models` now; a session sent the old one explicitly gets the new one at its next turn. */
-  private async orgModelKeyChanged(): Promise<void> {
+  /**
+   * A key changed. The Anthropic key is the managed route: the host gets it as `models` now, and a session sent
+   * the old one explicitly gets the new one at its next turn. The OpenAI key is a per-session route only: each
+   * Codex turn is routed again, so the next one runs on the new key, or is refused without one.
+   */
+  private async orgModelKeyChanged(provider: OrgKeyProvider): Promise<void> {
     this.unsealed.clear();
-    if (this.socket()) this.send({ t: "credentials", ...(await this.hostCredentials()) });
+    if (provider === "anthropic" && this.socket()) this.send({ t: "credentials", ...(await this.hostCredentials()) });
   }
 
   /** `model.route_resolved`: which credential a session's turn runs on. Names the kind only, never a key or a fingerprint. */
   private routeResolved(sessionKey: string, routed: { model?: ModelRoute; refused?: true; reason?: RouteReason; error?: unknown }): void {
     if (routed.error && !routed.refused) return;
     const route = routed.refused ? { mode: "refuse" } : (routed.model ?? { mode: "managed" });
-    const orgKeySet = !!this.setting("orgModelKeySealed");
+    const orgKeySet = !!this.setting(ORG_KEY_SETTINGS.anthropic.sealed);
     void this.telemetry.within(undefined, async (t) => {
       let credential = routeCredential(route, routed.reason, orgKeySet);
-      // The managed route of a free organization without its own key is the plan refusal: nothing is spent.
-      if (credential === "platform_fallback" && (await this.needsSubscription().catch(() => false))) credential = "none";
+      // The managed route of a free organization without its own Anthropic key is the plan refusal: nothing is spent.
+      if (credential === "platform_fallback" && (await this.freePlanKnown().catch(() => false))) credential = "none";
       t.emit("model.route_resolved", { session_key: sessionKey, data: { credential, ...(routed.reason ? { reason: routed.reason } : {}) } });
     });
   }
@@ -3143,11 +3172,17 @@ function errorText(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-/** The AAD of an organization's sealed Anthropic API key (org-model-key.ts). */
 type OrgModelKeyRefusal = { ok: false; status: number; code: string; message: string };
 
-function orgModelKeyContext(accountId: string): string {
-  return `${accountId}\0org-anthropic-api-key`;
+/** Where each of the organization's API keys is kept (org-model-key.ts), and the seal purpose that keeps it. */
+const ORG_KEY_SETTINGS = {
+  anthropic: { sealed: "orgModelKeySealed", last4: "orgModelKeyLast4", setAt: "orgModelKeySetAt", purpose: "org-model-key" },
+  openai: { sealed: "orgOpenaiKeySealed", last4: "orgOpenaiKeyLast4", setAt: "orgOpenaiKeySetAt", purpose: "org-openai-key" },
+} as const satisfies Record<OrgKeyProvider, { sealed: string; last4: string; setAt: string; purpose: SealPurpose }>;
+
+/** The AAD of an organization's sealed API key for `provider`. */
+function orgModelKeyContext(accountId: string, provider: OrgKeyProvider): string {
+  return `${accountId}\0org-${provider}-api-key`;
 }
 
 /** The AAD of an organization's sealed model key. */
