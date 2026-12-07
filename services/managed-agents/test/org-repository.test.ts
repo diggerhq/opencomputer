@@ -37,6 +37,14 @@ describe("checkChoice", () => {
     });
   });
 
+  it("accepts an empty repository, which has no branches yet", async () => {
+    const gh = github({ "/repos/acme/knowledge": repo, "/repos/acme/knowledge/git/ref/heads/trunk": [409, { message: "Git Repository is empty." }] });
+    expect(await checkChoice(account(), gh.fetch, { installationId: "12", owner: "acme", name: "knowledge" })).toEqual({
+      ok: true,
+      repository: { installationId: "12", owner: "acme", name: "Knowledge", branch: "trunk", id: 7 },
+    });
+  });
+
   it("refuses another account's owner, a missing repository or branch, and answers 503 when GitHub is down", async () => {
     const gh = github({ "/repos/acme/knowledge": repo });
     expect(await checkChoice(account(), gh.fetch, { installationId: "12", owner: "other", name: "knowledge" })).toMatchObject({ ok: false, status: 400, field: "owner", reason: "owner_mismatch" });
