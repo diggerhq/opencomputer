@@ -68,6 +68,8 @@ export const MANAGED_MODEL_PROFILE = "openrouter";
 export const SHARED_KEY_PROFILE = "anthropic-key";
 /** The proxy's profile for a Claude subscription's OAuth token (computer/modelproxy/profiles/default.json). */
 export const CLAUDE_OAUTH_PROFILE = "claude-oauth";
+/** The profile that spends an OpenAI API key for Codex: only ever the organization's own (org-model-key.ts). */
+export const OPENAI_KEY_PROFILE = "openai-key";
 
 /** What a thread hears when its computer has no managed credential at all; the host says the same of a session with no route. */
 export const NO_MODEL_CREDENTIAL = "No model credential is configured for this computer.";
@@ -128,6 +130,15 @@ export async function managedModelRoute(
   if (organizationKey) return { route: await profileRoute(profiles, organizationKeyProfile(organizationKey), { token: organizationKey }), fallback: false };
   if (env.COMPUTER_ANTHROPIC_API_KEY) return { route: await profileRoute(profiles, SHARED_KEY_PROFILE, { token: env.COMPUTER_ANTHROPIC_API_KEY }), fallback: true };
   return { route: { mode: "refuse", reason: NO_MODEL_CREDENTIAL }, fallback: true };
+}
+
+/**
+ * A Codex session's route on the organization's OpenAI key (org-model-key.ts); undefined without a key, or
+ * when the host's hello does not list the `openai-key` profile (a host that lists none predates Codex).
+ */
+export async function orgCodexRoute(profiles: readonly ModelProfile[] | undefined, openaiKey: string | null): Promise<ModelRoute | undefined> {
+  if (!openaiKey || !profiles?.some((p) => p.name === OPENAI_KEY_PROFILE)) return undefined;
+  return profileRoute(profiles, OPENAI_KEY_PROFILE, { token: openaiKey });
 }
 
 export interface ProvisionEnv {

@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { harnessOnProfile, helloProfiles, profileHarnesses } from "../src/actors/computer/held-for-org/model-access/harnesses.js";
 import { noModelAccess } from "../src/actors/computer/held-for-org/model-access/model-access.js";
-import { NO_MODEL_CREDENTIAL, freePlanRefusal, listsProfile, managedModelRoute, modelKey } from "../src/actors/computer/held-for-org/model-access/model-key.js";
+import { NO_MODEL_CREDENTIAL, OPENAI_KEY_PROFILE, freePlanRefusal, listsProfile, managedModelRoute, modelKey, orgCodexRoute } from "../src/actors/computer/held-for-org/model-access/model-key.js";
 import type { ModelProfile } from "../src/host-protocol/model.js";
 
 /**
@@ -88,6 +88,25 @@ describe("managedModelRoute", () => {
 
   it("refuses when there is no managed credential at all", async () => {
     expect(await managedModelRoute(null, {}, LISTED)).toEqual({ route: { mode: "refuse", reason: NO_MODEL_CREDENTIAL }, fallback: true });
+  });
+});
+
+describe("orgCodexRoute: the organization's OpenAI key for Codex threads", () => {
+  const KEY = "sk-proj-abcdefghijklmnopqrstuvwxyz0123";
+
+  it("routes it on the host's `openai-key` profile", async () => {
+    expect(await orgCodexRoute([profile("anthropic-key", "claude"), profile(OPENAI_KEY_PROFILE, "codex")], KEY)).toEqual({
+      mode: "profile",
+      profile: OPENAI_KEY_PROFILE,
+      vars: { token: KEY },
+      key: await modelKey(OPENAI_KEY_PROFILE, { token: KEY }),
+    });
+  });
+
+  it("is nothing without a key, or on a host that does not list the profile: the thread keeps its old order", async () => {
+    expect(await orgCodexRoute([profile(OPENAI_KEY_PROFILE, "codex")], null)).toBeUndefined();
+    expect(await orgCodexRoute([profile("anthropic-key", "claude")], KEY)).toBeUndefined();
+    expect(await orgCodexRoute(undefined, KEY)).toBeUndefined();
   });
 });
 
