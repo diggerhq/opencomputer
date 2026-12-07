@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { harnessOnProfile, helloProfiles, profileHarnesses } from "../src/actors/computer/held-for-org/model-access/harnesses.js";
 import { noModelAccess } from "../src/actors/computer/held-for-org/model-access/model-access.js";
-import { NO_MODEL_CREDENTIAL, OPENAI_KEY_PROFILE, freePlanRefusal, listsProfile, managedModelRoute, modelKey, orgCodexRoute } from "../src/actors/computer/held-for-org/model-access/model-key.js";
+import { NO_MODEL_CREDENTIAL, OPENAI_KEY_PROFILE, freePlanRefusal, listsProfile, managedModelRoute, modelKey, orgClaudeRoute, orgCodexRoute } from "../src/actors/computer/held-for-org/model-access/model-key.js";
 import type { ModelProfile } from "../src/host-protocol/model.js";
 
 /**
@@ -153,5 +153,19 @@ describe("noModelAccess at protocol 5", () => {
     expect(await access.models.observed?.({ sessionKey: "T:C:1", key: "k", profile: "openrouter", status: 401 })).toBeUndefined();
     expect(access.models.responded?.({ id: "r1", status: 200 })).toBeUndefined();
     access.models.bound("T:C:1", "profile", "k", "openrouter");
+  });
+});
+
+describe("orgClaudeRoute: the organization's Anthropic key alone, for `!claude fallback none`", () => {
+  const KEY = "sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123";
+
+  it("routes it on the shared key's profile, as the managed route does", async () => {
+    const route = await orgClaudeRoute(LISTED, KEY);
+    expect(route).toEqual({ mode: "profile", profile: "anthropic-key", vars: { token: KEY }, key: await modelKey("anthropic-key", { token: KEY }) });
+    expect(route).toEqual((await managedModelRoute(null, { COMPUTER_ANTHROPIC_API_KEY: "sk-ant-api03-platformplatformplatform" }, LISTED, undefined, KEY)).route);
+  });
+
+  it("is nothing without a key: never the platform's models", async () => {
+    expect(await orgClaudeRoute(LISTED, null)).toBeUndefined();
   });
 });

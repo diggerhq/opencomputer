@@ -136,6 +136,15 @@ export async function managedModelRoute(
  * A Codex session's route on the organization's OpenAI key (org-model-key.ts); undefined without a key, or
  * when the host's hello does not list the `openai-key` profile (a host that lists none predates Codex).
  */
+/**
+ * A Claude session's route on the organization's Anthropic key (org-model-key.ts) and nothing else; undefined
+ * without a key. `managedModelRoute` puts the key first too, but falls back to the platform's models.
+ */
+export async function orgClaudeRoute(profiles: readonly ModelProfile[] | undefined, anthropicKey: string | null): Promise<ModelRoute | undefined> {
+  if (!anthropicKey) return undefined;
+  return profileRoute(profiles, SHARED_KEY_PROFILE, { token: anthropicKey });
+}
+
 export async function orgCodexRoute(profiles: readonly ModelProfile[] | undefined, openaiKey: string | null): Promise<ModelRoute | undefined> {
   if (!openaiKey || !profiles?.some((p) => p.name === OPENAI_KEY_PROFILE)) return undefined;
   return profileRoute(profiles, OPENAI_KEY_PROFILE, { token: openaiKey });
