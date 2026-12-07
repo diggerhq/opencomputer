@@ -101,6 +101,11 @@ import {
   type MemoryEditDraft,
   type MemoryResourceSummary,
 } from "./memory-commands.js";
+import {
+  COMPUTER_MODEL_KEY_USAGE,
+  formatOrgModelKeys,
+  orgKeyProvider,
+} from "./computer-model-key.js";
 
 export interface GlobalOptions {
   apiUrl?: string;
@@ -2218,6 +2223,53 @@ export async function runCommand(
     throw new Error(
       "Use `opencomputer connection connect|reconnect|list|status|attach|detach|remove`.",
     );
+  }
+
+  // The organization's model API keys on its computer: members without a
+  // subscription of their own run on them. The key is read hidden or from
+  // standard input and never printed; only its last four come back.
+  if (command === "computer" && args[0] === "model-key") {
+    args.shift();
+    const action = args.shift();
+    if (action === "show" || action === "list" || action === undefined) {
+      if (args.length) throw new Error(`Unexpected argument: ${args[0]}`);
+      const keys = await client.computerModelKeys();
+      if (globals.json) printJSON({ keys });
+      else process.stdout.write(formatOrgModelKeys(keys));
+      return;
+    }
+    if (action === "set") {
+      const provider = orgKeyProvider(option(args, "--provider"));
+      const valueStdin = flag(args, "--value-stdin");
+      if (args.length)
+        throw new Error(
+          `Unexpected argument: ${args[0]}. The key is read hidden or with --value-stdin, never from the command line.`,
+        );
+      const raw = valueStdin
+        ? await readStdinValue(true)
+        : await readTemplateSecretValue(
+            `${provider === "openai" ? "OpenAI" : "Anthropic"} API key (hidden): `,
+          );
+      const key = await client.setComputerModelKey(provider, raw.trim());
+      if (globals.json) printJSON({ provider, key });
+      else
+        process.stdout.write(
+          `Saved the organization's ${provider === "openai" ? "OpenAI" : "Anthropic"} key${key.set ? ` ending …${key.last4}` : ""}.\n`,
+        );
+      return;
+    }
+    if (action === "remove" || action === "clear") {
+      const provider = orgKeyProvider(option(args, "--provider"));
+      if (args.length) throw new Error(`Unexpected argument: ${args[0]}`);
+      await client.removeComputerModelKey(provider);
+      if (globals.json) printJSON({ provider, removed: true });
+      else
+        process.stdout.write(
+          `Removed the organization's ${provider === "openai" ? "OpenAI" : "Anthropic"} key.\n`,
+        );
+      return;
+    }
+    throw new Error(COMPUTER_MODEL_KEY_USAGE);
   }
 
   // `model` is the noun; `models` and `model-access` (the original name) are

@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import type { AutomationsRepositoryCredential } from "./push.js";
 import type { ResolvedConfig } from "./config.js";
 import type { MemoryDeclaration, ProjectResourceManifest } from "./project.js";
+import type { OrgKeyProvider, OrgModelKey } from "./computer-model-key.js";
 
 export interface OpenComputerIdentity {
   user_id: string | null;
@@ -1035,6 +1036,35 @@ export class OpenComputerClient {
       method: "POST",
       body: JSON.stringify(input),
     });
+  }
+
+  /** `GET /api/managed-agents/computer/model-key`: both organization keys, last four only. */
+  async computerModelKeys(): Promise<Record<OrgKeyProvider, OrgModelKey>> {
+    return (
+      await this.request<{ keys: Record<OrgKeyProvider, OrgModelKey> }>(
+        "/api/managed-agents/computer/model-key",
+      )
+    ).keys;
+  }
+
+  /** An admin sets the organization's key for one provider; the backend checks its format. */
+  async setComputerModelKey(
+    provider: OrgKeyProvider,
+    key: string,
+  ): Promise<OrgModelKey> {
+    return (
+      await this.request<{ key: OrgModelKey }>(
+        `/api/managed-agents/computer/model-key/${provider}`,
+        { method: "PUT", body: JSON.stringify({ key }) },
+      )
+    ).key;
+  }
+
+  async removeComputerModelKey(provider: OrgKeyProvider): Promise<void> {
+    await this.request<void>(
+      `/api/managed-agents/computer/model-key/${provider}`,
+      { method: "DELETE" },
+    );
   }
 
   connectModelAccessApiKey(input: {
