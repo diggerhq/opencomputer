@@ -89,6 +89,9 @@ class Gone extends Error {
   }
 }
 
+/** GitHub's 409 for a repository with no commits: it has no branches yet. */
+class Empty extends Error {}
+
 /** A temporary failure; `retryAfterMs` when GitHub asked us to wait. */
 class Unavailable extends Error {
   constructor(readonly retryAfterMs = 5_000) {
@@ -135,6 +138,7 @@ async function get<T>(fetch: Fetch, bearer: string, path: string): Promise<T | n
   }
   const retryAfter = Number.parseInt(res.headers.get("retry-after") ?? "", 10);
   if (Number.isFinite(retryAfter)) throw new Unavailable(Math.max(1000, retryAfter * 1000));
+  if (res.status === 409) throw new Empty("The repository is empty.");
   if (res.status === 403 && /resource not accessible by integration/i.test(text)) throw new Gone("access_denied", "The GitHub App installation cannot read the repository's contents.");
   throw new Unavailable(res.status === 429 || res.headers.get("x-ratelimit-remaining") === "0" ? 60_000 : 5_000);
 }
@@ -162,7 +166,11 @@ export async function checkChoice(account: TokenMinter, fetch: Fetch, choice: Re
     if (!found) throw new Gone("repository_not_found", NO_REPOSITORY);
     if (typeof found.name !== "string" || typeof found.owner?.login !== "string") throw new Unavailable();
     const branch = choice.branch ?? (typeof found.default_branch === "string" ? found.default_branch : "main");
-    const ref = await get(fetch, bearer, `${repoPath}/git/ref/heads/${branch.split("/").map(encodeURIComponent).join("/")}`);
+    // An empty repository has no branches yet: it is accepted, and its first push creates the branch.
+    const ref = await get(fetch, bearer, `${repoPath}/git/ref/heads/${branch.split("/").map(encodeURIComponent).join("/")}`).catch((e: unknown) => {
+      if (e instanceof Empty) return {};
+      throw e;
+    });
     if (!ref) throw new Gone("branch_not_found", `The repository has no branch ${branch}.`);
     return {
       ok: true,
