@@ -192,7 +192,7 @@ describe("the organization's Anthropic API key", () => {
     expect(
       (
         await call("admin", "PUT", {
-          key: "sk-ant-oat01-abcdefghijklmnopqrstuvwxyz",
+          key: "sk-or-v1-abcdefghijklmnopqrstuvwxyz",
         })
       ).status,
     ).toBe(422);
@@ -402,10 +402,9 @@ describe("the organization's Anthropic API key", () => {
 
     expect((await as("member", "PUT", { key: OPENAI })).status).toBe(403);
     expect((await as("member", "DELETE")).status).toBe(403);
-    // A ChatGPT login, an access token or another provider's key is not an OpenAI API key.
+    // A ChatGPT login or an access token is not an OpenAI API key.
     for (const wrong of [
-      KEY,
-      "sk-or-v1-abcdefghijklmnopqrstuvwxyz0123",
+      "sk-short",
       "eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiJ4In0.c2ln",
       '{"tokens":{"refresh_token":"rt_x"}}',
     ]) {

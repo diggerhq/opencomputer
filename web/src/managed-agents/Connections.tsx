@@ -352,7 +352,7 @@ const ORG_KEY_COPY = {
     title: 'Organization Anthropic API key',
     who: 'Members without their own Claude subscription',
     label: 'Anthropic API key',
-    placeholder: 'sk-ant-api…',
+    placeholder: 'sk-ant-…',
   },
   openai: {
     title: 'Organization OpenAI API key',

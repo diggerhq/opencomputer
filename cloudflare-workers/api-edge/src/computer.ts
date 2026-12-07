@@ -31,7 +31,7 @@ export const COMPUTER_ERROR_MESSAGES: Record<string, string> = {
     "That Slack workspace is already linked to another organization.",
   // The organization's model API keys (Anthropic; OpenAI's copy is below).
   computer_org_key_format:
-    "That's not an Anthropic API key. It starts with sk-ant-api.",
+    "That's not an Anthropic API key. Anthropic keys start with sk-ant-.",
   computer_org_key_forbidden:
     "Only an organization admin can change the organization's API key.",
   // Choose your agent (work 081).
@@ -472,7 +472,7 @@ function modelKeyRoute(method: string, suffix: string) {
 }
 
 const OPENAI_KEY_FORMAT =
-  "That's not an OpenAI API key. It starts with sk-. A ChatGPT login doesn't go here: connect it under Codex.";
+  "That's not an OpenAI API key. OpenAI keys start with sk-. A ChatGPT login doesn't go here: connect it under Codex.";
 
 export const computerModelKeyFamily: RouteFamily = {
   owns: (suffix) => MODEL_KEY_ROUTE.test(suffix),
