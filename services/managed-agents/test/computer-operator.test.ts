@@ -2,6 +2,7 @@ import { env, runDurableObjectAlarm, runInDurableObject, SELF } from "cloudflare
 import { describe, expect, it } from "vitest";
 
 import type { ComputerDurableObject } from "../src/actors/computer/durable-object.js";
+import { connectAPlan } from "./plan-connected.js";
 
 /**
  * Work 092, step 4: an operator reads an organization's computer and wakes
@@ -57,9 +58,7 @@ describe("operator computer routes", () => {
     try {
       // A trial gets no computer until a Claude or ChatGPT plan is connected (2026-12-01).
       expect(await org().ensureComputer(ORG)).toMatchObject({ status: 402 });
-      await inside((_instance, state) =>
-        state.storage.sql.exec("CREATE TABLE IF NOT EXISTS model_subscriptions (owner TEXT); INSERT INTO model_subscriptions (owner) VALUES ('U1')"),
-      );
+      await inside((_instance, state) => connectAPlan(state.storage.sql));
       expect(await org().ensureComputer(ORG)).toMatchObject({ status: 202 });
       await settle("ready");
 
