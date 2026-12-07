@@ -556,6 +556,7 @@ function Summary({
   heading,
   resultId,
   toFull,
+  onFix,
 }: {
   review: Written | null
   parts: Part[]
@@ -566,6 +567,8 @@ function Summary({
   heading: string
   resultId: string
   toFull: (file?: string) => void
+  // Hand what is worth the eye back to the thread that made the change.
+  onFix?: (eyes: ReviewEye[]) => void
 }) {
   const scroller = useRef<HTMLDivElement>(null)
   const [cur, setCur] = useState(0)
@@ -663,33 +666,63 @@ function Summary({
           )}
           {eyes.length > 0 && (
             <div className="bg-status-pending-bg ring-status-pending/25 mb-2 rounded-xl px-4 py-3 ring-1 ring-inset">
-              <b className="font-semibold">
-                {eyes.length === 1 ? 'One thing' : `${eyes.length} things`}{' '}
-                worth your eye
-              </b>
+              <div className="flex items-baseline gap-2">
+                <b className="flex-1 font-semibold">
+                  {eyes.length === 1 ? 'One thing' : `${eyes.length} things`}{' '}
+                  worth your eye
+                </b>
+                {onFix && (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    className="text-meta h-7 bg-transparent"
+                    title="Send these to the thread to fix"
+                    onClick={() => onFix(eyes.map(({ e }) => e))}
+                  >
+                    {eyes.length === 1
+                      ? 'Fix with agent'
+                      : 'Fix all with agent'}
+                  </Button>
+                )}
+              </div>
               {eyes.map(({ e, i }, k) => (
-                <button
-                  className="hover:bg-accent focus-visible:bg-accent active:bg-row-selected mt-2 -ml-1 flex w-full items-baseline gap-2.5 rounded-md px-1 py-0.5 text-left transition-colors outline-none"
+                <div
+                  className="group mt-2 -ml-1 flex items-baseline gap-1"
                   key={k}
-                  title={e.path ? 'Open in the full diff' : undefined}
-                  onClick={() => (e.path ? toFull(e.path) : go(i))}
                 >
-                  <Mk mark="blocked" small className="-translate-y-px" />
-                  <span className="min-w-0 flex-1">
-                    <Rich text={e.text} />
-                    {e.path && (
-                      <span className="text-muted-foreground ml-2 font-mono text-xs whitespace-nowrap">
-                        {e.path}
-                        {e.line ? `:${e.line}` : ''}
+                  <button
+                    className="hover:bg-accent focus-visible:bg-accent active:bg-row-selected flex min-w-0 flex-1 items-baseline gap-2.5 rounded-md px-1 py-0.5 text-left transition-colors outline-none"
+                    title={e.path ? 'Open in the full diff' : undefined}
+                    onClick={() => (e.path ? toFull(e.path) : go(i))}
+                  >
+                    <Mk mark="blocked" small className="-translate-y-px" />
+                    <span className="min-w-0 flex-1">
+                      <Rich text={e.text} />
+                      {e.path && (
+                        <span className="text-muted-foreground ml-2 font-mono text-xs whitespace-nowrap">
+                          {e.path}
+                          {e.line ? `:${e.line}` : ''}
+                        </span>
+                      )}
+                    </span>
+                    {named && (
+                      <span className="text-faint flex-none font-mono text-xs">
+                        {i + 1}
                       </span>
                     )}
-                  </span>
-                  {named && (
-                    <span className="text-faint flex-none font-mono text-xs">
-                      {i + 1}
-                    </span>
+                  </button>
+                  {onFix && eyes.length > 1 && (
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      className="text-muted-foreground text-meta h-6 flex-none px-2 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 max-[700px]:opacity-100"
+                      title="Send this one to the thread to fix"
+                      onClick={() => onFix([e])}
+                    >
+                      Fix
+                    </Button>
                   )}
-                </button>
+                </div>
               ))}
             </div>
           )}
@@ -964,6 +997,18 @@ function Head({
   )
 }
 
+// The message that asks the thread to fix what the review flagged.
+function fixAsk(title: string, ref: string, eyes: ReviewEye[]) {
+  const where = (e: ReviewEye) =>
+    e.path ? ` (\`${e.path}${e.line ? `:${e.line}` : ''}\`)` : ''
+  const lines = eyes.map((e) => `- ${e.text}${where(e)}`)
+  const of = isHttp(ref) ? `${title} (${ref})` : title
+  return [
+    `Fix ${eyes.length === 1 ? 'this point' : 'these points'} from the review of ${of}, push to the same branch, and update the review summary:`,
+    ...lines,
+  ].join('\n')
+}
+
 const isHttp = (ref: string) => /^https?:\/\//.test(ref)
 
 // The header's pieces.
@@ -1034,7 +1079,12 @@ function Changes({ result }: { result: ResultRow }) {
           </Button>
         )}
         {/* Merging is its own act, not Done: offered first, as in the thread pane. */}
-        <MergeButton result={result} variant="default" size="sm" className={cn(BTN, 'ml-2')} />
+        <MergeButton
+          result={result}
+          variant="default"
+          size="sm"
+          className={cn(BTN, 'ml-2')}
+        />
         {thread && !thread.done && (
           <Button
             size="sm"
@@ -1069,6 +1119,17 @@ function Changes({ result }: { result: ResultRow }) {
                   : title
               }
               resultId={result.id}
+              onFix={
+                thread
+                  ? (eyes) => {
+                      surface.send(
+                        result.sessionId,
+                        fixAsk(title, result.ref, eyes),
+                      )
+                      surface.closeResult()
+                    }
+                  : undefined
+              }
               toFull={(file) => {
                 if (file) placeOf(result.id).file = file
                 surface.setReviewMode('full')

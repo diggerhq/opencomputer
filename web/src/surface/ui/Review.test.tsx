@@ -244,5 +244,17 @@ describe('Review summary', () => {
     // Only the excerpt is drawn as code: a summary with excerpts lists the
     // other files rather than opening each.
     expect(container.querySelectorAll('[data-testid="diff"]')).toHaveLength(1)
+
+    // Fix with agent: the thing worth the eye goes back to the thread.
+    const send = vi.spyOn(s, 'send').mockImplementation(() => {})
+    const fix = [...container.querySelectorAll('button')].find(
+      (b) => b.textContent === 'Fix with agent',
+    )!
+    act(() => fix.click())
+    expect(send).toHaveBeenCalledWith(
+      sid,
+      'Fix this point from the review of PR #1 (https://github.com/acme/console/pull/1), push to the same branch, and update the review summary:\n' +
+        '- The order of the rows now comes from the query, not from the loop. (`src/handler.ts:12`)',
+    )
   }, 30_000)
 })
