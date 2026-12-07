@@ -42,4 +42,6 @@ export const STEPS: ((sql: Sql) => void)[] = [
     `.split(";"))
       if (statement.trim()) sql.exec(statement);
   },
+  // The dashboard page the install started from, so the callback returns there.
+  (sql) => sql.exec("ALTER TABLE install_nonces ADD COLUMN return_to TEXT"),
 ];

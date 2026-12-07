@@ -55,6 +55,8 @@ import {
   sessionGoneText,
 } from "./access.js";
 import {
+  type InstallReturn,
+  isInstallReturn,
   joinRequestMessages,
   normalizeJob,
   OFFLINE_NOTICE,
@@ -1065,23 +1067,23 @@ export class SlackDurableObject extends DurableObject<SlackEnv> implements Slack
     this.access = undefined;
   }
 
-  async startInstall(p: Principal, nonce: string): Promise<void> {
+  async startInstall(p: Principal, nonce: string, returnTo?: InstallReturn): Promise<void> {
     await this.ready();
     this.org();
     this.mayInstall(p);
     const now = Date.now();
     this.sql.exec("DELETE FROM install_nonces WHERE expires_at < ?", now);
-    this.sql.exec("INSERT INTO install_nonces (nonce_hash, user_id, expires_at) VALUES (?, ?, ?)", await sha256Hex(nonce), p.subject, now + INSTALL_NONCE_TTL_MS);
+    this.sql.exec("INSERT INTO install_nonces (nonce_hash, user_id, expires_at, return_to) VALUES (?, ?, ?, ?)", await sha256Hex(nonce), p.subject, now + INSTALL_NONCE_TTL_MS, returnTo ?? null);
   }
 
-  async consumeInstall(nonce: string): Promise<{ ok: true; subject: string } | { ok: false; reason: "invalid_state" | "state_expired" }> {
+  async consumeInstall(nonce: string): Promise<{ ok: true; subject: string; returnTo?: InstallReturn } | { ok: false; reason: "invalid_state" | "state_expired" }> {
     await this.ready();
     const hash = await sha256Hex(nonce);
-    const row = this.sql.exec<{ subject: string; expiresAt: number }>("SELECT user_id AS subject, expires_at AS expiresAt FROM install_nonces WHERE nonce_hash = ?", hash)[0];
+    const row = this.sql.exec<{ subject: string; expiresAt: number; returnTo: string | null }>("SELECT user_id AS subject, expires_at AS expiresAt, return_to AS returnTo FROM install_nonces WHERE nonce_hash = ?", hash)[0];
     if (!row) return { ok: false, reason: "invalid_state" };
     this.sql.exec("DELETE FROM install_nonces WHERE nonce_hash = ?", hash);
     if (row.expiresAt < Date.now()) return { ok: false, reason: "state_expired" };
-    return { ok: true, subject: row.subject };
+    return { ok: true, subject: row.subject, ...(isInstallReturn(row.returnTo) ? { returnTo: row.returnTo } : {}) };
   }
 
   async unlinkRevoked(teamId: string): Promise<{ unlinked: boolean }> {

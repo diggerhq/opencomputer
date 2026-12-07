@@ -137,8 +137,15 @@ describe("computer routes", () => {
 
     const forged = await SELF.fetch(`${ORIGIN}/v1/computer/slack/callback?code=x&state=${encodeURIComponent(`${state.split(".")[0]}.${"x".repeat(43)}`)}`, { redirect: "manual" });
     expect(forged.headers.get("location")).toBe("https://app.example/?slack=error&reason=invalid_state");
-    const cancelled = await SELF.fetch(`${ORIGIN}/v1/computer/slack/callback?error=access_denied&state=${state}`, { redirect: "manual" });
-    expect(cancelled.headers.get("location")).toBe("https://app.example/?slack=error&reason=access_denied");
+    // An install started from Connections returns there, even when cancelled in Slack; an unknown page returns home.
+    const fromConnections = await api("/v1/computer/slack/install", { method: "POST", body: JSON.stringify({ returnTo: "connections" }) });
+    const connectionsState = new URL(fromConnections.body.url).searchParams.get("state")!;
+    const cancelled = await SELF.fetch(`${ORIGIN}/v1/computer/slack/callback?error=access_denied&state=${encodeURIComponent(connectionsState)}`, { redirect: "manual" });
+    expect(cancelled.headers.get("location")).toBe("https://app.example/managed-agents/connections?slack=error&reason=access_denied");
+    const elsewhere = await api("/v1/computer/slack/install", { method: "POST", body: JSON.stringify({ returnTo: "https://evil.example" }) });
+    const elsewhereState = new URL(elsewhere.body.url).searchParams.get("state")!;
+    const cancelledElsewhere = await SELF.fetch(`${ORIGIN}/v1/computer/slack/callback?error=access_denied&state=${encodeURIComponent(elsewhereState)}`, { redirect: "manual" });
+    expect(cancelledElsewhere.headers.get("location")).toBe("https://app.example/?slack=error&reason=access_denied");
 
     const credentialsFrame = nextMessage(socket, "credentials");
     const callback = await SELF.fetch(`${ORIGIN}/v1/computer/slack/callback?code=good&state=${encodeURIComponent(state)}`, { redirect: "manual" });

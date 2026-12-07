@@ -11,7 +11,7 @@ import { randomToken, sha256Hex } from "../../crypto/seal.js";
 import type { Principal } from "../../auth/principal.js";
 import { slackOf, type ActorEnv } from "../../actors/addresses.js";
 import { coloTeamOrgs, TEAM_ORG_TTL_MS, TeamOrgCache } from "./team-orgs.js";
-import { decodeInstallState, encodeInstallState, parseInteraction, parseSlackEnvelope, slackAuthorizeUrl, slackTeamLinkName } from "../../slack-api/web-api.js";
+import { decodeInstallState, encodeInstallState, INSTALL_RETURNS, type InstallReturn, isInstallReturn, parseInteraction, parseSlackEnvelope, slackAuthorizeUrl, slackTeamLinkName } from "../../slack-api/web-api.js";
 
 export type SlackRouteEnv = ComputerEdgeEnv & ActorEnv;
 
@@ -72,7 +72,8 @@ export async function routeSlackDashboard(request: Request, env: SlackRouteEnv, 
   const slack = slackOf(env, principal.org);
   if (route === "POST /v1/computer/slack/install") {
     const nonce = randomToken();
-    await slack.startInstall(principal, nonce);
+    const body = (await request.json().catch(() => null)) as { returnTo?: unknown } | null;
+    await slack.startInstall(principal, nonce, isInstallReturn(body?.returnTo) ? body.returnTo : undefined);
     return json({
       url: slackAuthorizeUrl({
         clientId: env.SLACK_COMPUTER_CLIENT_ID!,
@@ -149,8 +150,8 @@ async function interactions(request: Request, env: SlackRouteEnv): Promise<Respo
   return new Response(null, { status: 200 });
 }
 
-function redirect(env: SlackRouteEnv, outcome: { ok: true } | { ok: false; reason: string; notified?: boolean }): Response {
-  const target = new URL(`${publicOrigin(env)}/`);
+function redirect(env: SlackRouteEnv, outcome: { ok: true } | { ok: false; reason: string; notified?: boolean }, returnTo?: InstallReturn): Response {
+  const target = new URL(`${publicOrigin(env)}${returnTo ? INSTALL_RETURNS[returnTo] : "/"}`);
   if (outcome.ok) target.searchParams.set("slack", "connected");
   else {
     target.searchParams.set("slack", "error");
@@ -166,17 +167,21 @@ function installer(org: string, subject: string): Principal {
 }
 
 async function callback(env: SlackRouteEnv, url: URL): Promise<Response> {
-  const fail = (reason: string) => redirect(env, { ok: false, reason });
+  // Where the install started is known once its nonce is spent; failures before that return home.
+  let returnTo: InstallReturn | undefined;
+  const fail = (reason: string) => redirect(env, { ok: false, reason }, returnTo);
+  const state = decodeInstallState(url.searchParams.get("state") ?? "");
+  // Spent even when Slack reports an error, so a cancelled install also returns where it started.
+  const consumed = state && configured(env) ? await slackOf(env, state.accountId).consumeInstall(state.nonce) : null;
+  if (consumed?.ok) returnTo = consumed.returnTo;
   const slackError = url.searchParams.get("error");
   if (slackError) return fail(slackError === "access_denied" ? "access_denied" : "slack_error");
   const code = url.searchParams.get("code");
-  const state = decodeInstallState(url.searchParams.get("state") ?? "");
   if (!code || !state) return fail("invalid_state");
-  if (!configured(env)) return fail("not_configured");
+  if (!consumed) return fail("not_configured");
+  if (!consumed.ok) return fail(consumed.reason);
   const org = state.accountId;
   const slack = slackOf(env, org);
-  const consumed = await slack.consumeInstall(state.nonce);
-  if (!consumed.ok) return fail(consumed.reason);
   let grant;
   try {
     grant = await exchangeSlackOAuthCode({ clientId: env.SLACK_COMPUTER_CLIENT_ID!, clientSecret: env.SLACK_COMPUTER_CLIENT_SECRET!, code, redirectUri: slackRedirectUri(env) });
@@ -199,7 +204,7 @@ async function callback(env: SlackRouteEnv, url: URL): Promise<Response> {
         console.error(JSON.stringify({ level: "error", event: "slack.join_request_failed", message: errorText(error) }));
       }
     }
-    return redirect(env, { ok: false, reason: "team_already_linked", notified: installerNotified });
+    return redirect(env, { ok: false, reason: "team_already_linked", notified: installerNotified }, returnTo);
   }
   const previousTeamId = (await slack.forHost()).slack?.teamId;
   await slack.install(installer(org, consumed.subject), {
@@ -212,7 +217,7 @@ async function callback(env: SlackRouteEnv, url: URL): Promise<Response> {
   if (previousTeamId && previousTeamId !== grant.teamId) await releaseTeam(env, previousTeamId, org);
   await teamOrgs.remember(grant.teamId, org);
   console.log(JSON.stringify({ level: "info", event: "slack.linked", org, teamId: grant.teamId, by: consumed.subject }));
-  return redirect(env, { ok: true });
+  return redirect(env, { ok: true }, returnTo);
 }
 
 /** Unlinks `holder` from `teamId` and frees the workspace when Slack says its token is dead. Whether it did; never throws. */
