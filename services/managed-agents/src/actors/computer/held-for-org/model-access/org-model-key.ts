@@ -59,12 +59,13 @@ export const ORG_MODEL_KEY_ERRORS = {
   format: {
     status: 422,
     code: "computer_org_key_format",
-    message: "That's not an Anthropic API key. It starts with sk-ant-api.",
+    message:
+      "That's not an Anthropic API key. Anthropic keys start with sk-ant-.",
   },
   openaiFormat: {
     status: 422,
     code: "computer_org_key_format",
-    message: "That's not an OpenAI API key. It starts with sk-.",
+    message: "That's not an OpenAI API key. OpenAI keys start with sk-.",
   },
   forbidden: {
     status: 403,
@@ -74,10 +75,9 @@ export const ORG_MODEL_KEY_ERRORS = {
 } as const;
 
 /**
- * The key as stored, or null when `raw` is not an API key of `provider`. Subscription logins are refused:
- * members connect those. Anthropic: `sk-ant-api…`, never a `sk-ant-oat…` setup token. OpenAI: a project,
- * service-account or legacy user key (`sk-proj-…`, `sk-svcacct-…`, `sk-…`), never a ChatGPT login (a JWT or
- * Codex's auth.json), an admin key (`sk-admin-…`, which cannot call models) or another provider's `sk-…`.
+ * The key as stored, or null when `raw` does not look like an API key of `provider`. Deliberately loose:
+ * Anthropic issues keys under several `sk-ant-…` prefixes and OpenAI under several `sk-…` ones, so the check
+ * is the prefix, one token of printable characters and a sane length; the provider is the judge of the rest.
  */
 export function parseOrgModelKey(
   raw: unknown,
@@ -85,11 +85,14 @@ export function parseOrgModelKey(
 ): string | null {
   if (typeof raw !== "string") return null;
   const key = raw.trim();
-  if (provider === "anthropic")
-    return /^sk-ant-api\d{2}-[A-Za-z0-9_-]{20,300}$/.test(key) ? key : null;
-  if (/^sk-(ant|or|admin)-/.test(key)) return null;
-  return /^sk-[A-Za-z0-9_-]{20,300}$/.test(key) ? key : null;
+  return ORG_KEY_FORMATS[provider].test(key) ? key : null;
 }
+
+/** Prefix, then 16 to 400 printable ASCII characters with no spaces. */
+const ORG_KEY_FORMATS: Record<OrgKeyProvider, RegExp> = {
+  anthropic: /^sk-ant-[\x21-\x7e]{16,400}$/,
+  openai: /^sk-[\x21-\x7e]{16,400}$/,
+};
 
 /** The last four characters, the only part ever shown. */
 export function last4(key: string): string {

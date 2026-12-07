@@ -11,21 +11,30 @@ import {
 const KEY = "sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789-_WXYZ";
 
 describe("parseOrgModelKey", () => {
-  it("takes an Anthropic API key, trimmed", () => {
-    expect(parseOrgModelKey(KEY)).toBe(KEY);
+  it("takes any sk-ant- key, trimmed: API keys under every prefix Anthropic issues", () => {
+    for (const key of [
+      KEY,
+      "sk-ant-usr01-abcdefghijklmnopqrstuvwxyz0123456789",
+      "sk-ant-oat01-abcdefghijklmnopqrstuvwxyz",
+      "sk-ant-admin01-abcdefghijklmnopqrstuvwxyz",
+    ]) {
+      expect(parseOrgModelKey(key)).toBe(key);
+    }
     expect(parseOrgModelKey(`  ${KEY}\n`)).toBe(KEY);
   });
 
-  it("refuses anything else, a subscription token included", () => {
+  it("refuses what is not one, too short, too long or more than one token", () => {
     for (const raw of [
       undefined,
       null,
       7,
       "",
       "sk-or-v1-abcdefghijklmnopqrstuvwxyz",
-      "sk-ant-oat01-abcdefghijklmnopqrstuvwxyz",
-      "sk-ant-api03-short",
+      "sk-proj-abcdefghijklmnopqrstuvwxyz0123",
+      "sk-ant-short",
+      `sk-ant-${"a".repeat(401)}`,
       `${KEY} extra`,
+      "sk-ant-api03-abcdefghij\u00e9klmnopqrstuvwxyz",
     ]) {
       expect(parseOrgModelKey(raw)).toBeNull();
     }
@@ -35,10 +44,11 @@ describe("parseOrgModelKey", () => {
 describe("parseOrgModelKey: OpenAI", () => {
   const OPENAI = "sk-proj-abcdefghijklmnopqrstuvwxyz0123456789_-4H2K";
 
-  it("takes a project, service-account or legacy OpenAI API key, trimmed", () => {
+  it("takes any sk- key, trimmed: project, service-account, admin and legacy keys", () => {
     for (const key of [
       OPENAI,
       "sk-svcacct-abcdefghijklmnopqrstuvwxyz012345",
+      "sk-admin-abcdefghijklmnopqrstuvwxyz0123",
       "sk-abcdefghijklmnopqrstuvwxyz0123456789ABCD",
     ]) {
       expect(parseOrgModelKey(key, "openai")).toBe(key);
@@ -46,13 +56,10 @@ describe("parseOrgModelKey: OpenAI", () => {
     expect(parseOrgModelKey(`\t${OPENAI} \n`, "openai")).toBe(OPENAI);
   });
 
-  it("refuses a ChatGPT login, an access token, an admin key and other providers' keys", () => {
+  it("refuses a ChatGPT login, a short key and anything that is not one token", () => {
     for (const raw of [
       undefined,
       "",
-      KEY,
-      "sk-or-v1-abcdefghijklmnopqrstuvwxyz0123",
-      "sk-admin-abcdefghijklmnopqrstuvwxyz0123",
       "sk-short",
       "eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiJ4In0.c2lnbmF0dXJl",
       '{"tokens":{"access_token":"x","refresh_token":"rt_abc"}}',
@@ -62,7 +69,7 @@ describe("parseOrgModelKey: OpenAI", () => {
     }
   });
 
-  it("and the Anthropic check still refuses an OpenAI key", () =>
+  it("and the Anthropic check refuses an OpenAI key", () =>
     expect(parseOrgModelKey(OPENAI)).toBeNull());
 });
 
