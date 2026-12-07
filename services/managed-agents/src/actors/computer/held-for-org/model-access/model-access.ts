@@ -389,6 +389,12 @@ export interface ModelAccessDeps {
    * the organization's OpenAI key (org-model-key.ts), or undefined when none is set or the host cannot take it.
    */
   orgCodexRoute(): Promise<ModelRoute | undefined>;
+  /**
+   * A Claude session's route on the organization's Anthropic key alone (org-model-key.ts), never the platform's:
+   * what an organization that does not fall back to the platform's models (`!claude fallback none`) still runs
+   * on off a seat. Undefined when none is set.
+   */
+  orgClaudeRoute(): Promise<ModelRoute | undefined>;
   /** A frame to the host; false when none is connected. */
   send(frame: CalvinGatewayToHost): boolean;
   /** The object's alarm for one purpose: `at` arms it, null disarms it. */

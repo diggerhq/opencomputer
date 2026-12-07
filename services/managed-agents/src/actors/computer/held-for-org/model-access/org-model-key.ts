@@ -9,14 +9,22 @@
 //   3. the platform fallback (model-key.ts `managedModelRoute`);
 //   4. a refusal that says why.
 // Step 1 is the overlay's; 2 to 4 are the managed route the overlay falls back
-// to (ModelAccessDeps.managedRoute) and the host takes as `models`.
+// to (ModelAccessDeps.managedRoute) and the host takes as `models`. An
+// organization that does not fall back to the platform (`!claude fallback
+// none`) skips step 3 only: the overlay takes the key alone
+// (ModelAccessDeps.orgClaudeRoute), and refuses without one.
 //
 // A Codex session's (overlay `resolveChatgpt`):
 //   1. the session owner's ChatGPT subscription;
-//   2. the OpenAI key, when an admin connected one (ModelAccessDeps.orgCodexRoute);
+//   2. the OpenAI key, when an admin connected one (ModelAccessDeps.orgCodexRoute),
+//      whatever the fallback policy;
 //   3. Codex has no platform fallback of its own: a seat at its usage limit
-//      runs Claude Code on the managed route, as before; anything else is
+//      runs Claude Code on the managed route when the policy falls back, as
+//      before; anything else is
 //   4. a refusal that says why.
+// A guest's turn in a thread that runs on a member's seat is refused before
+// either key: the keys stand in for a seat the owner lacks, not for one the
+// poster may not use.
 //
 // Invariants: a key is stored sealed (purposes `org-model-key` and
 // `org-openai-key`), never logged, never sent to the dashboard or a runner;
