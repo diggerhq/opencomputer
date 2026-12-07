@@ -330,8 +330,11 @@ export async function disconnectCodexSubscription() {
   await apiFetch('/managed-agents/computer/agent/codex', { method: 'DELETE' })
 }
 
-// The organization's Anthropic API key (sessions with no member's subscription
-// run on it). Only an admin can set or clear it; reads show the last four.
+// The organization's model API keys: sessions with no member's subscription run
+// on them, Claude Code threads on the Anthropic key and Codex threads on the
+// OpenAI key. Only an admin can set or clear one; reads show the last four.
+export type OrgKeyProvider = 'anthropic' | 'openai'
+
 export const orgModelKeySchema = z.union([
   z.object({ set: z.literal(false) }),
   z.object({ set: z.literal(true), last4: z.string(), setAt: z.string() }),
@@ -341,26 +344,33 @@ export type OrgModelKey = z.infer<typeof orgModelKeySchema>
 
 export const orgModelKeyQueryKey = ['managed-computer', 'model-key'] as const
 
-export async function getOrgModelKey() {
+export async function getOrgModelKeys() {
   return (
     await apiFetch(
       '/managed-agents/computer/model-key',
       undefined,
-      z.object({ key: orgModelKeySchema }),
+      z.object({
+        keys: z.object({
+          anthropic: orgModelKeySchema,
+          openai: orgModelKeySchema,
+        }),
+      }),
     )
-  ).key
+  ).keys
 }
 
-export async function setOrgModelKey(key: string) {
+export async function setOrgModelKey(provider: OrgKeyProvider, key: string) {
   return (
     await apiFetch(
-      '/managed-agents/computer/model-key',
+      `/managed-agents/computer/model-key/${provider}`,
       { method: 'PUT', body: JSON.stringify({ key }) },
       z.object({ key: orgModelKeySchema }),
     )
   ).key
 }
 
-export async function clearOrgModelKey() {
-  await apiFetch('/managed-agents/computer/model-key', { method: 'DELETE' })
+export async function clearOrgModelKey(provider: OrgKeyProvider) {
+  await apiFetch(`/managed-agents/computer/model-key/${provider}`, {
+    method: 'DELETE',
+  })
 }

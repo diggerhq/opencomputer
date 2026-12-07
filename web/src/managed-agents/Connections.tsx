@@ -42,9 +42,10 @@ import {
   clearOrgModelKey,
   computerQueryKey,
   getComputer,
-  getOrgModelKey,
+  getOrgModelKeys,
   orgModelKeyQueryKey,
   setOrgModelKey,
+  type OrgKeyProvider,
 } from './computer-api'
 import { SlackInstallButton, UnlinkSlackDialog } from './computer-slack'
 import { slackLinks } from './computer-state'
@@ -340,47 +341,63 @@ function ModelConnection() {
           slackInstalled={status.data?.slack.installed ?? false}
         />
       </div>
-      <OrgModelKey />
+      <OrgModelKey provider="anthropic" />
+      <OrgModelKey provider="openai" />
     </ServiceCard>
   )
 }
 
+const ORG_KEY_COPY = {
+  anthropic: {
+    title: 'Organization Anthropic API key',
+    who: 'Members without their own Claude subscription',
+    label: 'Anthropic API key',
+    placeholder: 'sk-ant-api…',
+  },
+  openai: {
+    title: 'Organization OpenAI API key',
+    who: 'Codex threads of members without their own ChatGPT subscription',
+    label: 'OpenAI API key',
+    placeholder: 'sk-proj-…',
+  },
+} as const
+
 /**
- * The organization's Anthropic API key: members with no subscription of their
- * own run on it. Only an admin can set or clear it (the server says so to
- * anyone else); only its last four characters ever come back.
+ * One of the organization's model API keys: members with no subscription of
+ * their own run on it, Claude Code threads on the Anthropic key and Codex
+ * threads on the OpenAI key. Only an admin can set or clear it (the server
+ * says so to anyone else); only its last four characters ever come back.
  */
-function OrgModelKey() {
+function OrgModelKey({ provider }: { provider: OrgKeyProvider }) {
+  const copy = ORG_KEY_COPY[provider]
   const queryClient = useQueryClient()
-  const key = useQuery({
+  const keys = useQuery({
     queryKey: orgModelKeyQueryKey,
-    queryFn: getOrgModelKey,
+    queryFn: getOrgModelKeys,
   })
+  const key = keys.data?.[provider]
   const [value, setValue] = useState('')
   const [clearing, setClearing] = useState(false)
   const refresh = () =>
     queryClient.invalidateQueries({ queryKey: orgModelKeyQueryKey })
   const save = useMutation({
-    mutationFn: setOrgModelKey,
+    mutationFn: (raw: string) => setOrgModelKey(provider, raw),
     onSuccess: async () => {
       setValue('')
       await refresh()
-      notifySuccess(
-        'Organization key saved.',
-        'Members without a subscription run on it.',
-      )
+      notifySuccess('Organization key saved.', `${copy.who} run on it.`)
     },
     onError: (error) => notifyError("Couldn't save the key.", error),
   })
   const clear = useMutation({
-    mutationFn: clearOrgModelKey,
+    mutationFn: () => clearOrgModelKey(provider),
     onSuccess: async () => {
       setClearing(false)
       await refresh()
     },
     onError: (error) => notifyError("Couldn't remove the key.", error),
   })
-  if (!key.data) return null
+  if (!key) return null
 
   function submit(event: FormEvent) {
     event.preventDefault()
@@ -389,19 +406,19 @@ function OrgModelKey() {
 
   return (
     <div className="border-t px-5 py-4 text-sm sm:pl-18">
-      <p className="font-medium">Organization Anthropic API key</p>
+      <p className="font-medium">{copy.title}</p>
       <p className="text-muted-foreground mt-0.5">
-        {key.data.set
-          ? `Members without their own Claude subscription run on the key ending …${key.data.last4}.`
-          : 'Members without their own Claude subscription run on it. Admins only.'}
+        {key.set
+          ? `${copy.who} run on the key ending …${key.last4}.`
+          : `${copy.who} run on it. Admins only.`}
       </p>
       <form onSubmit={submit} className="mt-3 flex gap-2">
         <Input
           type="password"
           autoComplete="off"
-          aria-label="Anthropic API key"
+          aria-label={copy.label}
           placeholder={
-            key.data.set ? 'Replace with sk-ant-api…' : 'sk-ant-api…'
+            key.set ? `Replace with ${copy.placeholder}` : copy.placeholder
           }
           value={value}
           onChange={(event) => setValue(event.target.value)}
@@ -409,7 +426,7 @@ function OrgModelKey() {
         <Button type="submit" disabled={!value.trim() || save.isPending}>
           {save.isPending ? <Loader2 className="animate-spin" /> : 'Save'}
         </Button>
-        {key.data.set && (
+        {key.set && (
           <Button
             type="button"
             variant="outline"
@@ -422,8 +439,12 @@ function OrgModelKey() {
       <ConfirmDialog
         open={clearing}
         onOpenChange={setClearing}
-        title="Remove the organization key?"
-        description="Members without their own subscription fall back to the platform's models."
+        title={`Remove the ${copy.title.replace('Organization ', 'organization ')}?`}
+        description={
+          provider === 'anthropic'
+            ? "Members without their own subscription fall back to the platform's models."
+            : "Codex threads without a ChatGPT subscription can't run until a member connects one."
+        }
         confirmLabel="Remove"
         destructive
         pending={clear.isPending}
