@@ -1317,9 +1317,11 @@ function ProviderRow({
         onOpenChange={setConfirmDisconnect}
         title={`Disconnect ${name}?`}
         description={
-          runs
-            ? `Threads run on OpenComputer credits (${agent.managedModel}) until you connect one again.`
-            : `${name} stays off until you connect it again.`
+          !runs
+            ? `${name} stays off until you connect it again.`
+            : OFFER_CREDITS
+              ? `Threads run on OpenComputer credits (${agent.managedModel}) until you connect one again.`
+              : 'Threads stop until you connect a Claude or ChatGPT plan again.'
         }
         confirmLabel="Disconnect"
         pending={disconnect.isPending}
