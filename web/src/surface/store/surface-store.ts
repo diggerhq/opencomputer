@@ -35,6 +35,9 @@ import { listView, threadView, type Counts, type ListView } from './views'
 // person's unconfirmed writes replayed on top, and what is open on screen.
 // Components read it through selectors and never await.
 
+// A phone's width, where the side pane is a sheet over the conversation.
+const phone = () => typeof matchMedia === 'function' && matchMedia('(max-width: 700px)').matches
+
 function without<T>(r: Record<string, T>, key: string): Record<string, T> {
   const next = { ...r }
   delete next[key]
@@ -84,6 +87,7 @@ export function createSurface(o: SurfaceOptions) {
     layout: {},
     trackTab: {},
     trackThread: {},
+    trackPull: {},
     listHidden: false,
     sideHidden: false,
     sideWidth: SIDE_WIDTH,
@@ -451,13 +455,36 @@ export function createSurface(o: SurfaceOptions) {
       set({ unopened: without(get().unopened, sid) })
       lookUp(sid)
     },
+    // A result clicked. On a track page, one of its threads' pull requests
+    // opens as a card in the side pane (work 155); its Review opens the whole
+    // review. Elsewhere, and on a phone, the review opens at once.
     openResult(r: ResultRow) {
+      const s = get()
+      const tid = s.loc.track
+      if (r.type === 'pr' && tid && !s.loc.thread && !s.loc.result && place(r.sessionId)?.trackId === tid && !phone()) {
+        set({
+          trackTab: { ...s.trackTab, [tid]: 'pr' },
+          trackPull: { ...s.trackPull, [tid]: r.id },
+          sideHidden: false,
+        })
+        return
+      }
+      actions.openReview(r)
+    },
+    openReview(r: ResultRow) {
       // A preview opens in the browser: the app's shell allows no frames (spec 24.2).
       if (r.type === 'preview') return host.openExternal(r.ref)
       // A file at an address opens there; one in the workspace opens in the review pane.
       if ((r.type === 'file' || r.type === 'document') && /^https?:/.test(r.ref)) return host.openExternal(r.ref)
       const s = get()
       go({ ...NOWHERE, thread: s.loc.thread, track: s.loc.track, result: r.id })
+    },
+    closePull(tid: string) {
+      const s = get()
+      set({
+        trackPull: without(s.trackPull, tid),
+        ...(s.trackTab[tid] === 'pr' && { trackTab: { ...s.trackTab, [tid]: 'threads' as const } }),
+      })
     },
     closeResult() {
       const s = get()

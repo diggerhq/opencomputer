@@ -10,8 +10,9 @@ import type { Counts } from './views'
 
 export type Layout = 'L1' | 'L2' | 'L3'
 // The side pane's tabs on a track page (work 155); the conversation is always
-// the main pane. `thread` is one thread's details, the one in `trackThread`.
-export const TRACK_TABS = ['threads', 'doc', 'results', 'thread'] as const
+// the main pane. `thread` is one thread's details, the one in `trackThread`;
+// `pr` is a pull request's card, the result in `trackPull`.
+export const TRACK_TABS = ['threads', 'doc', 'results', 'thread', 'pr'] as const
 export type TrackTab = (typeof TRACK_TABS)[number]
 // The side pane's width when nothing was dragged, and its bounds.
 export const SIDE_WIDTH = 440
@@ -42,6 +43,8 @@ export interface Kept {
   trackTab: Record<string, TrackTab>
   // The thread whose details are open in each track's side pane, as a closable tab.
   trackThread: Record<string, string>
+  // The pull request result whose card is open in each track's side pane, as a closable tab.
+  trackPull: Record<string, string>
   listHidden: boolean
   // The track page's side pane: collapsed to a rail, and its dragged width.
   sideHidden: boolean
@@ -109,6 +112,7 @@ export const KEPT: (keyof Kept)[] = [
   'layout',
   'trackTab',
   'trackThread',
+  'trackPull',
   'listHidden',
   'sideHidden',
   'sideWidth',
