@@ -5,6 +5,7 @@ import { cn } from '@/lib/utils'
 import { MarkdownLinkContext } from './markdown-link'
 import { MermaidBlock } from './MermaidBlock'
 import { remarkFenceClosed } from './mermaid'
+import { slackTokens } from './slack-tokens'
 
 // Two sizes. sm sits in the dashboard's panels and tables. reading is for a
 // thread, read for long stretches: a larger body, prose held to a measure
@@ -65,7 +66,7 @@ export function AgentMarkdown({
         }
         components={components}
       >
-        {children}
+        {slackTokens(children)}
       </ReactMarkdown>
     </Wrap>
   )
