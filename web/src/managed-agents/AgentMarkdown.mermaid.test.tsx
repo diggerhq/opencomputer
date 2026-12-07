@@ -167,6 +167,23 @@ describe('mermaid blocks in AgentMarkdown', () => {
     await settle()
     expect(mermaid.render).not.toHaveBeenCalled()
     expect(container.querySelector('pre')?.textContent).toContain('const a')
-    expect(container.querySelector('button')).toBeNull()
+    expect(
+      container.querySelector('button[aria-label="Copy diagram source"]'),
+    ).toBeNull()
+  })
+
+  it('copies a plain code block', async () => {
+    const writeText = vi.fn(() => Promise.resolve())
+    Object.defineProperty(navigator, 'clipboard', {
+      value: { writeText },
+      configurable: true,
+    })
+    show('```ts\nconst a = 1\n```')
+    const copy = container.querySelector<HTMLButtonElement>(
+      'button[aria-label="Copy code"]',
+    )
+    act(() => copy?.click())
+    await act(() => Promise.resolve())
+    expect(writeText).toHaveBeenCalledWith('const a = 1')
   })
 })
