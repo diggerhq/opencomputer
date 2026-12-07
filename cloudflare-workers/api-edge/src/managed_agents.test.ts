@@ -6920,22 +6920,29 @@ describe("organization computer (work 052)", () => {
     );
   });
 
-  it("returns only the organization key's contract: set, last four and when", async () => {
+  it("returns only the organization keys' contract: set, last four and when, per provider", async () => {
     const { response, fetchMock } = await call(
       "GET",
       "/computer/model-key",
       Response.json({
-        key: {
-          set: true,
-          last4: "9Q7Z",
-          setAt: "2026-12-06T10:00:00.000Z",
-          sealed: "v1.private",
+        keys: {
+          anthropic: {
+            set: true,
+            last4: "9Q7Z",
+            setAt: "2026-12-06T10:00:00.000Z",
+            sealed: "v1.private",
+          },
+          openai: { set: false, sealed: "v1.private" },
+          other: { set: true },
         },
       }),
     );
     expect(response.status).toBe(200);
     await expect(response.json()).resolves.toEqual({
-      key: { set: true, last4: "9Q7Z", setAt: "2026-12-06T10:00:00.000Z" },
+      keys: {
+        anthropic: { set: true, last4: "9Q7Z", setAt: "2026-12-06T10:00:00.000Z" },
+        openai: { set: false },
+      },
     });
     expect(fetchMock.mock.calls[0]?.[0].toString()).toBe(
       "https://managedagents.test/v1/computer/model-key",
@@ -6948,10 +6955,13 @@ describe("organization computer (work 052)", () => {
       "GET",
       "/computer/model-key",
       Response.json({
-        key: {
-          set: true,
-          last4: "sk-ant-api03-x",
-          setAt: "2026-12-06T10:00:00.000Z",
+        keys: {
+          anthropic: { set: false },
+          openai: {
+            set: true,
+            last4: "sk-proj-x",
+            setAt: "2026-12-06T10:00:00.000Z",
+          },
         },
       }),
     );
@@ -6959,13 +6969,86 @@ describe("organization computer (work 052)", () => {
     expect(response.status).toBe(502);
   });
 
-  it("answers an organization key removal with no content", async () => {
+  it.each(["anthropic", "openai"])("sets and removes the %s key under its provider", async (provider) => {
+    const set = await call(
+      "PUT",
+      `/computer/model-key/${provider}`,
+      Response.json({
+        key: { set: true, last4: "4H2K", setAt: "2026-12-06T10:00:00.000Z" },
+      }),
+    );
+    expect(set.response.status).toBe(200);
+    await expect(set.response.json()).resolves.toEqual({
+      key: { set: true, last4: "4H2K", setAt: "2026-12-06T10:00:00.000Z" },
+    });
+    expect(set.fetchMock.mock.calls[0]?.[0].toString()).toBe(
+      `https://managedagents.test/v1/computer/model-key/${provider}`,
+    );
     const { response } = await call(
       "DELETE",
-      "/computer/model-key",
+      `/computer/model-key/${provider}`,
       new Response(null, { status: 204 }),
     );
     expect(response.status).toBe(204);
+  });
+
+  it("has no bare write and no other provider", async () => {
+    for (const [method, path] of [
+      ["PUT", "/computer/model-key"],
+      ["DELETE", "/computer/model-key"],
+      ["PUT", "/computer/model-key/openrouter"],
+    ]) {
+      const { response, fetchMock } = await call(method, path, new Response(null, { status: 204 }));
+      expect(response.status).toBe(404);
+      expect(fetchMock).not.toHaveBeenCalled();
+    }
+  });
+
+  it("words a refused OpenAI key as OpenAI's, and an Anthropic one as Anthropic's", async () => {
+    const refusal = () =>
+      Response.json(
+        { error: { code: "computer_org_key_format", message: "backend copy" } },
+        { status: 422 },
+      );
+    const openai = await call("PUT", "/computer/model-key/openai", refusal());
+    expect(openai.response.status).toBe(422);
+    expect(JSON.stringify(await openai.response.json())).toContain("That's not an OpenAI API key");
+    const anthropic = await call("PUT", "/computer/model-key/anthropic", refusal());
+    expect(JSON.stringify(await anthropic.response.json())).toContain("That's not an Anthropic API key");
+  });
+
+  it("lets an API key (the CLI) reach the model keys, and nothing else of the computer", async () => {
+    const api = "/api/managed-agents";
+    const keys = await call(
+      "GET",
+      "/computer/model-key",
+      Response.json({ keys: { anthropic: { set: false }, openai: { set: false } } }),
+      api,
+    );
+    expect(keys.response.status).toBe(200);
+    const write = await call(
+      "PUT",
+      "/computer/model-key/openai",
+      Response.json({ key: { set: true, last4: "4H2K", setAt: "2026-12-06T10:00:00.000Z" } }),
+      api,
+    );
+    expect(write.response.status).toBe(200);
+    const status = await call("GET", "/computer", Response.json(computerStatus), api);
+    expect(status.response.status).toBe(404);
+    expect(status.fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("never lets the computer's own key write a model key", async () => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+    const response = await proxyManagedAgents(
+      new Request("https://app.opencomputer.dev/api/managed-agents/computer/model-key/openai", { method: "PUT" }),
+      env,
+      { ...caller, principal: "computer" },
+      "/api/managed-agents",
+    );
+    expect(response.status).toBe(403);
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 
   it("forwards a connect with its body and returns the contract", async () => {

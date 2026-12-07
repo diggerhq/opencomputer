@@ -29,7 +29,7 @@ export const COMPUTER_ERROR_MESSAGES: Record<string, string> = {
     "No Slack workspace is linked to this organization.",
   computer_slack_already_linked:
     "That Slack workspace is already linked to another organization.",
-  // The organization's Anthropic API key.
+  // The organization's model API keys (Anthropic; OpenAI's copy is below).
   computer_org_key_format:
     "That's not an Anthropic API key. It starts with sk-ant-api.",
   computer_org_key_forbidden:
@@ -309,13 +309,13 @@ function publicAgentOnly(body: Record<string, unknown>) {
   return { agent: requiredAgent(body.agent) };
 }
 
-/** The organization's Anthropic API key as anyone may see it: set or not, and its last four characters. */
-function publicOrgModelKey(body: Record<string, unknown>) {
-  const key = record(body.key);
+/** One organization model API key as anyone may see it: set or not, and its last four characters. */
+function publicOrgModelKeyView(value: unknown) {
+  const key = record(value);
   if (!key || typeof key.set !== "boolean") {
     throw new Error("Invalid computer model key response");
   }
-  if (!key.set) return { key: { set: false } };
+  if (!key.set) return { set: false };
   if (
     typeof key.last4 !== "string" ||
     key.last4.length !== 4 ||
@@ -323,7 +323,23 @@ function publicOrgModelKey(body: Record<string, unknown>) {
   ) {
     throw new Error("Invalid computer model key response");
   }
-  return { key: { set: true, last4: key.last4, setAt: key.setAt } };
+  return { set: true, last4: key.last4, setAt: key.setAt };
+}
+
+function publicOrgModelKey(body: Record<string, unknown>) {
+  return { key: publicOrgModelKeyView(body.key) };
+}
+
+/** Both of the organization's keys: Anthropic for Claude Code threads, OpenAI for Codex threads. */
+function publicOrgModelKeys(body: Record<string, unknown>) {
+  const keys = record(body.keys);
+  if (!keys) throw new Error("Invalid computer model key response");
+  return {
+    keys: {
+      anthropic: publicOrgModelKeyView(keys.anthropic),
+      openai: publicOrgModelKeyView(keys.openai),
+    },
+  };
 }
 
 function publicConnectCode(body: Record<string, unknown>) {
@@ -342,11 +358,13 @@ function publicConnectCode(body: Record<string, unknown>) {
  * backend's; `null` means the route answers with no content (unlinking
  * Slack, disconnecting the agent), whatever the backend sent beside 204.
  */
-const COMPUTER_ROUTES: ReadonlyArray<{
+interface ComputerRoute {
   method: string;
   suffix: string;
   shape: ((body: Record<string, unknown>) => unknown) | null;
-}> = [
+}
+
+const COMPUTER_ROUTES: ReadonlyArray<ComputerRoute> = [
   { method: "GET", suffix: "/computer", shape: publicComputerStatus },
   { method: "POST", suffix: "/computer", shape: publicComputerStatus },
   {
@@ -382,10 +400,6 @@ const COMPUTER_ROUTES: ReadonlyArray<{
   },
   { method: "PUT", suffix: "/computer/agent/codex", shape: publicAgentOnly },
   { method: "DELETE", suffix: "/computer/agent/codex", shape: null },
-  // The organization's Anthropic API key: members without a subscription run on it.
-  { method: "GET", suffix: "/computer/model-key", shape: publicOrgModelKey },
-  { method: "PUT", suffix: "/computer/model-key", shape: publicOrgModelKey },
-  { method: "DELETE", suffix: "/computer/model-key", shape: null },
 ];
 
 function computerRoute(method: string, suffix: string) {
@@ -423,6 +437,62 @@ export const computerFamily: RouteFamily = {
   errorMessage: (code, status, suffix, backendMessage) =>
     BACKEND_WORDED_CODES.has(code) && PERSON_READABLE.test(backendMessage)
       ? backendMessage
+      : Object.hasOwn(COMPUTER_ERROR_MESSAGES, code)
+        ? COMPUTER_ERROR_MESSAGES[code]
+        : computerFallbackMessage(status, suffix),
+};
+
+// The organization's model API keys: members without a subscription of their
+// own run on them, Claude Code threads on the Anthropic key and Codex threads
+// on the OpenAI key. Every member reads them (last four only); an admin sets
+// them, from the dashboard or with an API key (the CLI), so this family is not
+// dashboard-only like the rest of the computer's routes. The backend refuses a
+// member, a project key and the computer's own key.
+const MODEL_KEY_ROUTE = /^\/computer\/model-key(?:\/(?:anthropic|openai))?$/;
+const MODEL_KEY_ROUTES: ReadonlyArray<ComputerRoute> = [
+  { method: "GET", suffix: "/computer/model-key", shape: publicOrgModelKeys },
+  ...(["anthropic", "openai"] as const).flatMap((provider) => [
+    {
+      method: "PUT",
+      suffix: `/computer/model-key/${provider}`,
+      shape: publicOrgModelKey,
+    },
+    {
+      method: "DELETE",
+      suffix: `/computer/model-key/${provider}`,
+      shape: null,
+    },
+  ]),
+];
+
+function modelKeyRoute(method: string, suffix: string) {
+  return MODEL_KEY_ROUTES.find(
+    (route) => route.method === method && route.suffix === suffix,
+  );
+}
+
+const OPENAI_KEY_FORMAT =
+  "That's not an OpenAI API key. It starts with sk-. A ChatGPT login doesn't go here: connect it under Codex.";
+
+export const computerModelKeyFamily: RouteFamily = {
+  owns: (suffix) => MODEL_KEY_ROUTE.test(suffix),
+  allows: (method, suffix) => modelKeyRoute(method, suffix) !== undefined,
+  dashboardOnly: false,
+  enabledFor: computerEnabledFor,
+  async shapeSuccess(method, suffix, upstream) {
+    const route = modelKeyRoute(method, suffix);
+    if (!route) throw new Error("Unsupported computer response");
+    const headers = { "cache-control": "no-store" };
+    if (!route.shape) return new Response(null, { status: 204, headers });
+    const body = record(await upstream.json()) ?? {};
+    return Response.json(route.shape(body), {
+      status: upstream.status,
+      headers,
+    });
+  },
+  errorMessage: (code, status, suffix) =>
+    code === "computer_org_key_format" && suffix.endsWith("/openai")
+      ? OPENAI_KEY_FORMAT
       : Object.hasOwn(COMPUTER_ERROR_MESSAGES, code)
         ? COMPUTER_ERROR_MESSAGES[code]
         : computerFallbackMessage(status, suffix),
