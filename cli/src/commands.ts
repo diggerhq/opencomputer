@@ -369,7 +369,7 @@ async function claudeTokenFromStdin(): Promise<string> {
     throw new CLIError(
       "value_stdin_required",
       "--token-stdin needs the token piped in.",
-      'Use `printf %s "$TOKEN" | npx -y @opencomputer/cli model connect claude --code <code> --token-stdin`, or drop --token-stdin to run `claude setup-token`.',
+      'Use `printf %s "$TOKEN" | npx -y @opencomputer/cli@latest model connect claude --code <code> --token-stdin`, or drop --token-stdin to run `claude setup-token`.',
     );
   const token = (await readStdinValue(true)).trim();
   if (!isClaudeSetupToken(token))

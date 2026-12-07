@@ -323,7 +323,7 @@ export function isHarnessAvailable(
 
 /** The one command a person runs to connect a subscription with a code. */
 export function connectCommand(provider: SubscriptionProvider, code: string) {
-  return `npx -y @opencomputer/cli model connect ${provider} --code ${code}`
+  return `npx -y @opencomputer/cli@latest model connect ${provider} --code ${code}`
 }
 
 export async function disconnectCodexSubscription() {

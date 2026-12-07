@@ -74,7 +74,7 @@ import { agentSummary, linkedSlackUserLine } from './computer-state'
  * Setup step 1 and the Your agent card (serverless-agents-ws work 081): the
  * person brings their own Claude subscription or ChatGPT plan, or starts on
  * free credits. Since work 082 a subscription connects with one command
- * (`npx -y @opencomputer/cli model connect … --code …`) that signs in in the
+ * (`npx -y @opencomputer/cli@latest model connect … --code …`) that signs in in the
  * browser and hands the login to the computer; a Claude setup token can
  * still be pasted. Copy is the doc's Copy table, kept short.
  */
