@@ -123,7 +123,7 @@ describe("the Slack actor: accept, the queue, turns", () => {
     expect(p).toMatchObject({ org, subject: "slack:T1:U1", kind: "member", via: "slack", audiences: [], admin: false });
     // Who drives it is Org's: the organization's Slack default.
     expect(body.writers).toBeUndefined();
-    expect(body).toMatchObject({ id: sid, slackThread: key, harness: "codex", origin: { type: "slack", slack: { teamId: "T1", channelId: "C1", threadTs: "200.1" } } });
+    expect(body).toMatchObject({ id: sid, slackThread: key, titleInput: "fix the build", harness: "codex", origin: { type: "slack", slack: { teamId: "T1", channelId: "C1", threadTs: "200.1" } } });
 
     const [accepted] = await callsOf(logOf(sid));
     const [tp, entry] = accepted!.args as [Record<string, unknown>, Record<string, unknown>];

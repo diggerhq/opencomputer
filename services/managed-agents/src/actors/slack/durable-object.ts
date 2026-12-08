@@ -373,6 +373,7 @@ export class SlackDurableObject extends DurableObject<SlackEnv> implements Slack
       const created = await orgOf(this.env, this.org()).createSession(p, {
         id: sid,
         slackThread: key,
+        titleInput: job.text,
         origin: this.origin(teamId, job.channelId, job.threadTs),
         ...(job.harness ? { harness: job.harness } : {}),
       });

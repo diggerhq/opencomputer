@@ -86,6 +86,8 @@ export type CreateSession = CreateSessionBody & {
   role?: "start";
   writers?: "members" | string[];
   slackThread?: string;
+  /** The Slack actor only: the message that starts the thread, for the session's title when it has no `input`. Not part of the create's idempotency. */
+  titleInput?: string;
   /** The creating member's name and email, for `Session.owner`: the edge's, from its credential. An agent's child takes its parent's. */
   person?: { name: string | null; email: string | null };
   /** With `input`: its turn's id (`tn_…`, the client's); absent, the session's first turn id (ids/session-ids.ts `firstTurnId`). */

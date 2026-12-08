@@ -257,7 +257,7 @@ export class OrgDurableObject extends DurableObject<OrgEnv> implements OrgRpc {
   async createSession(p: Principal, body: CreateSession): Promise<Reply<{ session: SessionRow; place: PlaceRow | null; duplicate: boolean }>> {
     this.seen(p);
     body = { ...body, ...(body.access !== undefined ? { access: await memberIds(body.access) } : {}) };
-    const { person: _person, trace: _trace, analyticsUserId, ...hashed } = body;
+    const { person: _person, trace: _trace, titleInput: _titleInput, analyticsUserId, ...hashed } = body;
     const hash = await hashOf(hashed);
     const out = sessions.createSession(this.sql, Date.now(), p, body, hash, this.org);
     if (out.ok && !out.duplicate) this.reportSessionCreated(p, out.session.id, analyticsUserId, body.input !== undefined);

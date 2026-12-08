@@ -205,7 +205,9 @@ export function createSession(
       if ("ok" in wanted) return wanted;
       rows = accessRows(owner, { mode: wanted.mode, people: wanted.people.filter((m) => m !== owner) });
     }
-    const summary = emptySummary({ model: body.model, effort: body.effort, mode: body.mode, speed: body.speed }, body.title === undefined && body.input ? titleFrom(body.input) : null);
+    // A Slack session starts without `input` (its first message is a turn of its own): titled from that message.
+    const firstText = body.input || body.titleInput;
+    const summary = emptySummary({ model: body.model, effort: body.effort, mode: body.mode, speed: body.speed }, body.title === undefined && firstText ? titleFrom(firstText) : null);
     const session = tx.addSession({
       id,
       owner,
