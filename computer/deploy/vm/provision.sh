@@ -537,6 +537,12 @@ fi
 # `current`: the script and the image belong to the code about to run.
 SP_IMAGE="$(sed -n 's/^SP_IMAGE=//p' "$release/.sp-version.env")"
 [[ -n $SP_IMAGE ]] || die "$release/.sp-version.env names no SP_IMAGE (built by an older provision.sh? remove $release/.sp-ready to rebuild it)"
+# Every rootless container with a network has a `pasta` holding an inotify
+# instance, and they all count against the agent's one limit. At the default
+# 128 a busy host ran out: containers died at birth and threads were refused
+# "no runner came" (2026-12-08).
+printf '# Written by deploy/vm/provision.sh.\nfs.inotify.max_user_instances = 8192\n' > /etc/sysctl.d/90-slack-presence-inotify.conf
+sysctl -q -p /etc/sysctl.d/90-slack-presence-inotify.conf || warn "could not set fs.inotify.max_user_instances=8192"
 AGENT_USER="$AGENT_USER" AGENT_UID="$AGENT_UID" SP_DATA="$DATA" bash "$release/deploy/vm/sandbox.sh" install
 AGENT_USER="$AGENT_USER" AGENT_UID="$AGENT_UID" bash "$release/deploy/vm/sandbox.sh" image "$SP_IMAGE"
 
