@@ -69,6 +69,8 @@ let scripts: (clonesDir: string) => ScriptRunner = hostScripts;
 export const useScripts = (f: (clonesDir: string) => ScriptRunner) => void (scripts = f);
 /** The scripts (script-runner.ts) for the clones directory this clone is in, and its name there. */
 export const scriptsFor = (clone: string) => ({ s: scripts(path.dirname(clone)), repo: path.basename(clone) });
+/** The scripts for a whole clones directory (a person's `ws`): one run for many of its clones. */
+export const scriptsIn = (clonesDir: string) => scripts(clonesDir);
 export function errText(e: any): string {
   if (e?.killed) return 'timed out';
   const lines = String(e?.stderr || e?.message || e).trim().split('\n').filter(Boolean);
@@ -103,6 +105,9 @@ export const observe = (f: () => void) => {
 
 // One queue per clone: no concurrent clone, worktree add, prune or fast-forward on the same repository.
 export const serial = keyedQueue();
+/** `fn` with every one of these clones' worktree locks held, taken in one order whoever asks. */
+export const holding = <T>(clones: string[], fn: () => Promise<T>): Promise<T> =>
+  [...new Set(clones)].sort().reduceRight<() => Promise<T>>((inner, c) => () => serial(c, inner), fn)();
 // Fetches have their own lane per clone, so worktree operations never wait behind one.
 export const fetchLane = keyedQueue();
 export const freshness = new Freshness();
@@ -117,6 +122,11 @@ export async function defaultBranch(clone: string, repo: RepoDef) {
   branches.set(clone, b);
   return b;
 }
+
+/** The branch a clone's forks start from, when known without a script: the definition's, or one found before. */
+export const knownBranch = (clone: string, repo: RepoDef) => repo.branch ?? branches.get(clone);
+/** A branch a script found (housekeep.ts `syncAll`), so later calls of defaultBranch need none. */
+export const rememberBranch = (clone: string, b: string) => void (b && branches.set(clone, b));
 
 export const fetchedAt = new Map<string, string>();
 const PREPARED_FILE = '.workspace-prepared';
