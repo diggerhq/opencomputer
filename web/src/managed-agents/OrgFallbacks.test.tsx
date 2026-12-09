@@ -11,6 +11,12 @@ vi.mock('./computer-api', async (importOriginal) => ({
   ...computerApi,
 }))
 
+const client = vi.hoisted(() => ({ getOrgMembers: vi.fn() }))
+vi.mock('@/api/client', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/api/client')>()),
+  ...client,
+}))
+
 const { OrgFallbacks } = await import('./OrgFallbacks')
 
 const backupKey = {
@@ -59,6 +65,11 @@ beforeEach(() => {
   ;(
     globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }
   ).IS_REACT_ACT_ENVIRONMENT = true
+  client.getOrgMembers.mockResolvedValue([
+    { email: 'igor@acme.dev', name: 'Igor', role: 'owner' },
+    { email: 'alex@acme.dev', name: 'Alex', role: 'member' },
+    { email: 'mo@acme.dev', name: 'Mohamed', role: 'admin' },
+  ])
 })
 
 afterEach(() => {
@@ -78,6 +89,8 @@ describe('OrgFallbacks', () => {
       container.querySelector('[aria-label="Actions for Backup key"]'),
     ).not.toBeNull()
     expect(container.textContent).not.toContain('Only an organization admin')
+    // An admin doesn't need anyone's name: the member list isn't fetched.
+    expect(client.getOrgMembers).not.toHaveBeenCalled()
   })
 
   it('tells a member that only an admin can change them', async () => {
@@ -85,6 +98,8 @@ describe('OrgFallbacks', () => {
     expect(container.textContent).toContain(
       'Only an organization admin can add, reorder or remove fallbacks.',
     )
+    expect(container.textContent).toContain('Ask Igor or Mohamed to add one.')
+    expect(container.textContent).not.toContain('Alex')
     // Each list keeps its Add button in place, disabled, so the reason is where they look.
     expect(addButtons()).toHaveLength(2)
     expect(
@@ -101,5 +116,27 @@ describe('OrgFallbacks', () => {
     // Clicking it opens nothing.
     act(() => addButtons()[0].click())
     expect(document.querySelector('[role="dialog"]')).toBeNull()
+  })
+
+  it('names two admins at most', async () => {
+    client.getOrgMembers.mockResolvedValue(
+      ['Igor', 'Mohamed', 'Sam'].map((name) => ({
+        email: `${name}@acme.dev`,
+        name,
+        role: 'admin',
+      })),
+    )
+    await render(false)
+    expect(container.textContent).toContain(
+      'Ask Igor, Mohamed or another admin to add one.',
+    )
+  })
+
+  it('still says to ask an admin when the member list is unavailable', async () => {
+    client.getOrgMembers.mockRejectedValue(new Error('offline'))
+    await render(false)
+    expect(container.textContent).toContain(
+      'Ask one if you need a fallback added.',
+    )
   })
 })

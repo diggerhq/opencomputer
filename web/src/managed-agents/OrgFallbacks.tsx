@@ -18,6 +18,7 @@ import {
   TriangleAlert,
   UserRound,
 } from 'lucide-react'
+import { getOrgMembers } from '@/api/client'
 import { ConfirmDialog } from '@/components/confirm-dialog'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -74,6 +75,17 @@ const COPY = {
 // What a member sees in place of the controls: only an admin changes the lists.
 const ADMIN_ONLY =
   'Only an organization admin can add, reorder or remove fallbacks.'
+
+/**
+ * Who a member asks, from the org's member list (every member may read it):
+ * up to two admins by name, then "another admin". Generic when it's unknown.
+ */
+function askAdmins(names: string[]) {
+  if (!names.length) return 'Ask one if you need a fallback added.'
+  if (names.length === 1) return `Ask ${names[0]} to add one.`
+  if (names.length === 2) return `Ask ${names[0]} or ${names[1]} to add one.`
+  return `Ask ${names[0]}, ${names[1]} or another admin to add one.`
+}
 
 const count = (n: number) => `${n} fallback${n === 1 ? '' : 's'}`
 
@@ -319,6 +331,15 @@ export function OrgFallbacks() {
     queryKey: orgFallbacksQueryKey,
     queryFn: getOrgFallbacks,
   })
+  // Only a member needs the admins' names, to know whom to ask.
+  const members = useQuery({
+    queryKey: ['org-members'],
+    queryFn: getOrgMembers,
+    enabled: lists.data?.canManage === false,
+  })
+  const admins = (members.data ?? [])
+    .filter((m) => m.role === 'owner' || m.role === 'admin')
+    .map((m) => m.name || m.email)
   const [adding, setAdding] = useState<OrgKeyProvider | null>(null)
   if (!lists.data) return null
   const { fallbacks, canManage } = lists.data
@@ -337,7 +358,7 @@ export function OrgFallbacks() {
               className="text-muted-foreground size-3.5 shrink-0"
               aria-hidden
             />
-            {ADMIN_ONLY} Ask one if you need a fallback added.
+            {ADMIN_ONLY} {askAdmins(admins)}
           </p>
         )}
       </div>
