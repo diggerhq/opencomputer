@@ -515,3 +515,95 @@ export function computerEnabledFor(
     .map((id) => id.trim())
     .includes(orgID);
 }
+
+// The organization's model fallbacks (work 164): an ordered list per agent,
+// each an API key or (Claude only) a subscription token, the first healthy one
+// serving members without a subscription of their own. Every member reads the
+// lists (last four only); admins change them, from the dashboard or with an API
+// key (the CLI), like the single key above.
+const MODEL_FALLBACKS_ROUTE =
+  /^\/computer\/model-fallbacks(?:\/(?:anthropic|openai)(?:\/order)?|\/fb_[0-9a-f]{16})?$/;
+const FALLBACK_HEALTH = new Set(["serving", "standby", "limited", "invalid"]);
+
+/** One fallback as anyone may see it: never its value, only the last four. */
+function publicOrgFallback(value: unknown) {
+  const fallback = record(value);
+  if (
+    !fallback ||
+    typeof fallback.id !== "string" ||
+    (fallback.kind !== "api_key" && fallback.kind !== "subscription") ||
+    typeof fallback.label !== "string" ||
+    typeof fallback.last4 !== "string" ||
+    fallback.last4.length !== 4 ||
+    typeof fallback.setAt !== "string" ||
+    typeof fallback.health !== "string" ||
+    !FALLBACK_HEALTH.has(fallback.health)
+  ) {
+    throw new Error("Invalid computer model fallback response");
+  }
+  return {
+    id: fallback.id,
+    kind: fallback.kind,
+    label: fallback.label,
+    last4: fallback.last4,
+    ...(typeof fallback.addedBy === "string" ? { addedBy: fallback.addedBy } : {}),
+    setAt: fallback.setAt,
+    health: fallback.health,
+    ...(typeof fallback.limitedUntil === "string" ? { limitedUntil: fallback.limitedUntil } : {}),
+  };
+}
+
+function publicOrgFallbackList(value: unknown) {
+  if (!Array.isArray(value)) throw new Error("Invalid computer model fallback response");
+  return value.map(publicOrgFallback);
+}
+
+function modelFallbacksShape(method: string, suffix: string) {
+  const rest = suffix.slice("/computer/model-fallbacks".length);
+  if (method === "GET" && rest === "") {
+    return (body: Record<string, unknown>) => {
+      const lists = record(body.fallbacks);
+      if (!lists) throw new Error("Invalid computer model fallback response");
+      return {
+        fallbacks: {
+          anthropic: publicOrgFallbackList(lists.anthropic),
+          openai: publicOrgFallbackList(lists.openai),
+        },
+        canManage: body.canManage === true,
+      };
+    };
+  }
+  if (method === "POST" && /^\/(?:anthropic|openai)$/.test(rest)) {
+    return (body: Record<string, unknown>) => ({ fallback: publicOrgFallback(body.fallback) });
+  }
+  if (method === "PUT" && /^\/(?:anthropic|openai)\/order$/.test(rest)) {
+    return (body: Record<string, unknown>) => ({ fallbacks: publicOrgFallbackList(body.fallbacks) });
+  }
+  if (method === "PATCH" && /^\/fb_/.test(rest)) {
+    return (body: Record<string, unknown>) => ({ fallback: publicOrgFallback(body.fallback) });
+  }
+  if (method === "DELETE" && /^\/fb_/.test(rest)) return null;
+  return undefined;
+}
+
+export const computerModelFallbacksFamily: RouteFamily = {
+  owns: (suffix) => MODEL_FALLBACKS_ROUTE.test(suffix),
+  allows: (method, suffix) => modelFallbacksShape(method, suffix) !== undefined,
+  dashboardOnly: false,
+  enabledFor: computerEnabledFor,
+  async shapeSuccess(method, suffix, upstream) {
+    const shape = modelFallbacksShape(method, suffix);
+    if (shape === undefined) throw new Error("Unsupported computer response");
+    const headers = { "cache-control": "no-store" };
+    if (!shape) return new Response(null, { status: 204, headers });
+    const body = record(await upstream.json()) ?? {};
+    return Response.json(shape(body), { status: upstream.status, headers });
+  },
+  // The backend's refusals here are written for people and differ by kind (a key or a subscription token).
+  errorMessage: (code, status, suffix, backendMessage) =>
+    code.startsWith("computer_org_") && PERSON_READABLE.test(backendMessage)
+      ? backendMessage
+      : Object.hasOwn(COMPUTER_ERROR_MESSAGES, code)
+        ? COMPUTER_ERROR_MESSAGES[code]
+        : computerFallbackMessage(status, suffix),
+};

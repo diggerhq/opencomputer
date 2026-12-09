@@ -5,6 +5,10 @@ import type { SessionSettings } from "../../api-objects/objects.js";
 import type { Access, Principal } from "../../auth/principal.js";
 import type { RoleSpec, SessionRow } from "../org/contract.js";
 import type { AssertedApiKey } from "../../edge/auth.js";
+import type { OrgFallbackKind, OrgKeyProvider } from "./held-for-org/model-access/org-model-key.js";
+
+/** The organization's model fallbacks (work 164), as the dashboard routes name them. */
+export type { OrgFallbackKind, OrgKeyProvider };
 
 // ------------------------------------------------------------------ Computer (36.3)
 

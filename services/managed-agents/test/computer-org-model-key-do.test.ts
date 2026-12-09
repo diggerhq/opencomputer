@@ -225,10 +225,10 @@ describe("the organization's Anthropic API key", () => {
     });
 
     // Stored sealed, never in the clear.
-    const stored = await inside(stub, (instance) => [
-      instance.setting("orgModelKeySealed"),
-      instance.setting("orgModelKeyLast4"),
-    ]);
+    const stored = await inside(stub, (instance) => {
+      const rows = [...instance.ctx.storage.sql.exec("SELECT sealed, last4 FROM org_model_fallbacks WHERE provider = 'anthropic'")] as Array<{ sealed: string; last4: string }>;
+      return [rows[0]?.sealed, rows[0]?.last4];
+    });
     expect(stored[0]).toBeTruthy();
     expect(stored[0]).not.toContain(KEY);
     expect(stored[1]).toBe("9Q7Z");
@@ -432,12 +432,11 @@ describe("the organization's Anthropic API key", () => {
       keys: { anthropic: none, openai: { set: true, last4: "4H2K" } },
     });
 
-    // Sealed under its own purpose and settings; the Anthropic key's are untouched.
-    const stored = await inside(stub, (instance) => [
-      instance.setting("orgOpenaiKeySealed"),
-      instance.setting("orgOpenaiKeyLast4"),
-      instance.setting("orgModelKeySealed"),
-    ]);
+    // Sealed as an OpenAI fallback; the Anthropic list is untouched.
+    const stored = await inside(stub, (instance) => {
+      const rows = [...instance.ctx.storage.sql.exec("SELECT sealed, last4 FROM org_model_fallbacks WHERE provider = 'openai'")] as Array<{ sealed: string; last4: string }>;
+      return [rows[0]?.sealed, rows[0]?.last4, ([...instance.ctx.storage.sql.exec("SELECT sealed, last4 FROM org_model_fallbacks WHERE provider = 'anthropic'")]).length > 0];
+    });
     expect(stored[0]).toBeTruthy();
     expect(stored[0]).not.toContain(OPENAI);
     expect(stored[1]).toBe("4H2K");

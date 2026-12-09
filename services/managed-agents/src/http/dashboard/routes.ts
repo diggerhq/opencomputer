@@ -15,6 +15,11 @@
 //   GET    /v1/computer/model-key       → { keys: { anthropic, openai } }, each { set, last4?, setAt? }   (the organization's API keys)
 //   PUT    /v1/computer/model-key/{anthropic|openai}  {key} → { key }   admins only; the key is never echoed
 //   DELETE /v1/computer/model-key/{anthropic|openai}  → 204             admins only
+//   GET    /v1/computer/model-fallbacks → { fallbacks: { anthropic, openai }, canManage }, each a list in order (work 164)
+//   POST   /v1/computer/model-fallbacks/{anthropic|openai}  {kind, label?, key} → { fallback }   admins only
+//   PUT    /v1/computer/model-fallbacks/{anthropic|openai}/order  {ids} → { fallbacks }    admins only
+//   PATCH  /v1/computer/model-fallbacks/{id}  {label} → { fallback }       admins only
+//   DELETE /v1/computer/model-fallbacks/{id}  → 204                        admins only
 //   POST   /v1/computer/agent/connect-code {purpose?} → { code, expiresAt } (work 082, CLI connect;
 //                                                  purpose connect|link, work 083)
 //   GET and POST /v1/computer also carry `agent`, the caller's (work 081).
@@ -38,12 +43,28 @@ import { AGENT_CHOICES, type AgentChoice } from "../../actors/computer/held-for-
 import type { GitHubInstallation } from "../../protocol.js";
 import { type ComputerEdgeEnv } from "../../actors/computer/config.js";
 import type { ComputerOverview } from "../../actors/computer/durable-object.js";
+import type { OrgKeyProvider } from "../../actors/computer/contract.js";
 import { isPoolId } from "../../ids/computer-names.js";
 import { liveOf } from "../../actors/addresses.js";
 import { apiRefusal, type ComputerApiStub, routeComputerApi } from "../api/dispatch.js";
 import { memberId } from "../../ids/session-ids.js";
 import { agentBody, CODEX_BODY_MAX_BYTES } from "../agent-body.js";
 import { computerOf, reservedName } from "../computer-objects.js";
+
+/** The fallback routes (work 164): the list, one provider's (add, `/order`), or one fallback by id. */
+const FALLBACK_ROUTE = /^(GET|POST|PUT|PATCH|DELETE) \/v1\/computer\/model-fallbacks(?:\/(anthropic|openai)(\/order)?|\/(fb_[0-9a-f]{16}))?$/;
+
+function fallbackRouteOf(route: string): RegExpExecArray | null {
+  const match = FALLBACK_ROUTE.exec(route);
+  if (!match) return null;
+  const [, method, provider, order, id] = match;
+  const valid =
+    (method === "GET" && !provider && !id) ||
+    (method === "POST" && provider && !order) ||
+    (method === "PUT" && provider && order) ||
+    ((method === "PATCH" || method === "DELETE") && id);
+  return valid ? match : null;
+}
 
 /**
  * The organization's managed model key was bound or deleted (work 058): its
@@ -164,7 +185,8 @@ export async function routeComputerDashboard(
     "PUT /v1/computer/model-key/openai",
     "DELETE /v1/computer/model-key/openai",
   ];
-  if (!known.includes(route)) return null;
+  const fallbackRoute = fallbackRouteOf(route);
+  if (!known.includes(route) && !fallbackRoute) return null;
   if (identity.kind !== "user" || identity.projectId) {
     return problem(403, "forbidden", "The computer is managed from the dashboard");
   }
@@ -237,8 +259,34 @@ export async function routeComputerDashboard(
     }
     const input = await agentBody(request);
     if (input instanceof Response) return input;
-    const result = await computer.setOrgModelKey(accountId, admin, input.key, provider);
+    const result = await computer.setOrgModelKey(accountId, admin, input.key, provider, identity.userName ?? identity.userEmail);
     return result.ok ? json({ key: result.key }) : problem(result.status, result.code, result.message);
+  }
+
+  // The organization's fallbacks (work 164; org-model-key.ts, org-fallbacks.ts): every member reads the lists,
+  // an admin changes them. Values travel in request bodies only: never logged, never echoed.
+  if (fallbackRoute) {
+    const [, method, provider, order, id] = fallbackRoute as unknown as [string, string, OrgKeyProvider | undefined, string | undefined, string | undefined];
+    const admin = (identity.role === "admin" || identity.ocPrincipal?.admin === true) && !identity.principal;
+    // `canManage`: whether this caller may change them, so the dashboard shows the controls to admins only.
+    if (method === "GET") return json({ fallbacks: await computer.orgFallbacksView(accountId), canManage: admin });
+    if (method === "DELETE") {
+      const removed = await computer.removeOrgFallback(accountId, admin, id!);
+      return removed.ok ? new Response(null, { status: 204 }) : problem(removed.status, removed.code, removed.message);
+    }
+    const input = await agentBody(request);
+    if (input instanceof Response) return input;
+    if (order) {
+      const result = await computer.reorderOrgFallbacks(accountId, admin, provider!, input.ids);
+      return result.ok ? json({ fallbacks: result.fallbacks }) : problem(result.status, result.code, result.message);
+    }
+    if (method === "PATCH") {
+      const result = await computer.renameOrgFallback(accountId, admin, id!, input.label);
+      return result.ok ? json({ fallback: result.fallback }) : problem(result.status, result.code, result.message);
+    }
+    if (input.kind !== "api_key" && input.kind !== "subscription") return problem(400, "invalid_request", "kind must be api_key or subscription");
+    const result = await computer.addOrgFallback(accountId, admin, provider!, { kind: input.kind, label: input.label, key: input.key }, identity.userName ?? identity.userEmail);
+    return result.ok ? json({ fallback: result.fallback }, 201) : problem(result.status, result.code, result.message);
   }
 
   if (route === "POST /v1/computer") {

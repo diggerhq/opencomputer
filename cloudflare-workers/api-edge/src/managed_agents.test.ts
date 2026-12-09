@@ -7051,6 +7051,93 @@ describe("organization computer (work 052)", () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
+  const fallback = {
+    id: "fb_0123456789abcdef",
+    kind: "subscription",
+    label: "Team Max",
+    last4: "BBBB",
+    addedBy: "Ada",
+    setAt: "2026-12-09T10:00:00.000Z",
+    health: "limited",
+    limitedUntil: "2026-12-09T11:00:00.000Z",
+  };
+
+  it("returns only the fallbacks' contract: no value, no sealed field", async () => {
+    const { response, fetchMock } = await call(
+      "GET",
+      "/computer/model-fallbacks",
+      Response.json({ fallbacks: { anthropic: [{ ...fallback, sealed: "v1.private" }], openai: [] }, canManage: true }),
+    );
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toEqual({ fallbacks: { anthropic: [fallback], openai: [] }, canManage: true });
+    expect(fetchMock.mock.calls[0]?.[0].toString()).toBe("https://managedagents.test/v1/computer/model-fallbacks");
+  });
+
+  it("refuses a fallback response that shows more than four characters", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    const { response } = await call(
+      "GET",
+      "/computer/model-fallbacks",
+      Response.json({ fallbacks: { anthropic: [{ ...fallback, last4: "sk-ant-oat" }], openai: [] } }),
+    );
+    error.mockRestore();
+    expect(response.status).toBe(502);
+  });
+
+  it("adds, reorders, renames and removes fallbacks, and has no other route", async () => {
+    const added = await call("POST", "/computer/model-fallbacks/anthropic", Response.json({ fallback }, { status: 201 }));
+    expect(added.response.status).toBe(201);
+    await expect(added.response.json()).resolves.toEqual({ fallback });
+    const ordered = await call("PUT", "/computer/model-fallbacks/openai/order", Response.json({ fallbacks: [] }));
+    await expect(ordered.response.json()).resolves.toEqual({ fallbacks: [] });
+    const renamed = await call("PATCH", `/computer/model-fallbacks/${fallback.id}`, Response.json({ fallback }));
+    await expect(renamed.response.json()).resolves.toEqual({ fallback });
+    const removed = await call("DELETE", `/computer/model-fallbacks/${fallback.id}`, new Response(null, { status: 204 }));
+    expect(removed.response.status).toBe(204);
+    for (const [method, path] of [
+      ["POST", "/computer/model-fallbacks"],
+      ["DELETE", "/computer/model-fallbacks/anthropic"],
+      ["POST", "/computer/model-fallbacks/openrouter"],
+      ["PATCH", "/computer/model-fallbacks/anthropic/order"],
+      ["DELETE", "/computer/model-fallbacks/fb_nothex"],
+    ]) {
+      const { response, fetchMock } = await call(method!, path!, new Response(null, { status: 204 }));
+      expect(response.status).toBe(404);
+      expect(fetchMock).not.toHaveBeenCalled();
+    }
+  });
+
+  it("passes a fallback refusal's own words through", async () => {
+    const message = "That's not a Claude subscription token. Run `claude setup-token` and paste the sk-ant-oat token it prints.";
+    const refused = await call(
+      "POST",
+      "/computer/model-fallbacks/anthropic",
+      Response.json({ error: { code: "computer_org_key_format", message } }, { status: 422 }),
+    );
+    expect(refused.response.status).toBe(422);
+    expect(JSON.stringify(await refused.response.json())).toContain("claude setup-token");
+  });
+
+  it("lets an API key (the CLI) reach the fallbacks, but never the computer's own key a write", async () => {
+    const list = await call(
+      "GET",
+      "/computer/model-fallbacks",
+      Response.json({ fallbacks: { anthropic: [], openai: [] } }),
+      "/api/managed-agents",
+    );
+    expect(list.response.status).toBe(200);
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+    const response = await proxyManagedAgents(
+      new Request("https://app.opencomputer.dev/api/managed-agents/computer/model-fallbacks/anthropic", { method: "POST" }),
+      env,
+      { ...caller, principal: "computer" },
+      "/api/managed-agents",
+    );
+    expect(response.status).toBe(403);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
   it("forwards a connect with its body and returns the contract", async () => {
     const token = `sk-ant-oat01-${"a".repeat(40)}`;
     const logs = [

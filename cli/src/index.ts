@@ -106,6 +106,14 @@ Usage:
   opencomputer model list
   opencomputer model disconnect codex
       "models" and "model-access" are aliases of "model"
+  opencomputer computer model-fallbacks list
+  opencomputer computer model-fallbacks add --provider anthropic|openai [--kind api_key|subscription] [--label <name>] [--value-stdin]
+  opencomputer computer model-fallbacks move <id> --to <position>
+  opencomputer computer model-fallbacks rename <id> --label <name>
+  opencomputer computer model-fallbacks remove <id>
+      the organization's fallbacks, in order: members without their own subscription
+      run on the first healthy one. A subscription is a \`claude setup-token\` token
+      (anthropic only). Admins only; values are read hidden and only the last four is shown
   opencomputer computer model-key show
   opencomputer computer model-key set --provider anthropic|openai [--value-stdin]
   opencomputer computer model-key remove --provider anthropic|openai

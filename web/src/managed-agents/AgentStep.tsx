@@ -56,7 +56,9 @@ import {
   disconnectClaudeSubscription,
   disconnectCodexSubscription,
   getComputer,
+  getOrgFallbacks,
   isHarnessAvailable,
+  orgFallbacksQueryKey,
   resumeClaudeSubscription,
   setAgentChoice,
   subscriptionProviderSchema,
@@ -69,6 +71,7 @@ import {
   type SubscriptionProvider,
 } from './computer-api'
 import { agentSummary, linkedSlackUserLine } from './computer-state'
+import { OrgCoversYou } from './OrgFallbacks'
 
 /**
  * Setup step 1 and the Your agent card (serverless-agents-ws work 081): the
@@ -244,10 +247,30 @@ export function AgentSetup({
   const onCredits = !agent.subscription && agent.choice === 'credits'
   // No subscription yet: the trial is the way in. Bringing a Claude or
   // ChatGPT plan stays available, underneath, and only then shows a command.
-  const creditsLead = OFFER_CREDITS && !SELFHOST && !agent.subscription
+  // Work 164: an organization with fallbacks covers a member without a
+  // subscription; the managed route ("credits") runs on them first.
+  const orgFallbacks = useQuery({
+    queryKey: orgFallbacksQueryKey,
+    queryFn: getOrgFallbacks,
+  })
+  const orgCovers =
+    !agent.subscription &&
+    !!orgFallbacks.data &&
+    orgFallbacks.data.fallbacks.anthropic.length +
+      orgFallbacks.data.fallbacks.openai.length >
+      0
+  const creditsLead =
+    !orgCovers && OFFER_CREDITS && !SELFHOST && !agent.subscription
 
   return (
     <>
+      {orgCovers ? (
+        <OrgCoversYou
+          pending={choose.isPending && choose.variables === 'credits'}
+          done={onCredits}
+          onUse={() => choose.mutate('credits')}
+        />
+      ) : null}
       {creditsLead ? (
         <div className="flex flex-wrap items-center justify-between gap-4 rounded-lg border px-4 py-3">
           <div className="min-w-0">
@@ -270,11 +293,11 @@ export function AgentSetup({
       <div className="space-y-3">
         <div>
           <p className="text-foreground font-medium">
-            {creditsLead
+            {creditsLead || orgCovers
               ? 'Or bring your own subscription'
               : 'Bring your own subscription.'}
           </p>
-          {creditsLead ? (
+          {creditsLead || orgCovers ? (
             <p>
               Claude Pro or Max, or ChatGPT Plus or Pro. You sign in from a
               terminal.

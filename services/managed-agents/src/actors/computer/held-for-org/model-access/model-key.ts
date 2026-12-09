@@ -115,8 +115,9 @@ export function organizationKeyProfile(key: string): string {
 
 /**
  * Protocol 5's `modelCredentials`: the managed route of a host that lists `profiles`, and whether it is the shared key's.
- * `orgApiKey`, the Anthropic API key an admin connected (org-model-key.ts), comes first, on any plan: the
- * organization pays Anthropic for it, so the free plan's refusal of the platform's models does not apply.
+ * `orgApiKey`, the serving Anthropic fallback an admin connected (org-model-key.ts), an API key or a Claude
+ * subscription's token, comes first, on any plan: the organization pays Anthropic for it, so the free plan's
+ * refusal of the platform's models does not apply.
  */
 export async function managedModelRoute(
   organizationKey: string | null,
@@ -125,26 +126,31 @@ export async function managedModelRoute(
   freePlan?: { origin: string },
   orgApiKey?: string | null,
 ): Promise<{ route: ModelRoute; fallback: boolean }> {
-  if (orgApiKey) return { route: await profileRoute(profiles, SHARED_KEY_PROFILE, { token: orgApiKey }), fallback: false };
+  if (orgApiKey) return { route: await profileRoute(profiles, anthropicFallbackProfile(orgApiKey), { token: orgApiKey }), fallback: false };
   if (freePlan) return { route: { mode: "refuse", reason: freePlanRefusal(freePlan.origin) }, fallback: false };
   if (organizationKey) return { route: await profileRoute(profiles, organizationKeyProfile(organizationKey), { token: organizationKey }), fallback: false };
   if (env.COMPUTER_ANTHROPIC_API_KEY) return { route: await profileRoute(profiles, SHARED_KEY_PROFILE, { token: env.COMPUTER_ANTHROPIC_API_KEY }), fallback: true };
   return { route: { mode: "refuse", reason: NO_MODEL_CREDENTIAL }, fallback: true };
 }
 
+/** The proxy profile that spends an Anthropic fallback (org-model-key.ts): a subscription's token goes as OAuth, a key as an API key. */
+export function anthropicFallbackProfile(value: string): string {
+  return value.startsWith("sk-ant-oat") ? CLAUDE_OAUTH_PROFILE : SHARED_KEY_PROFILE;
+}
+
 /**
- * A Codex session's route on the organization's OpenAI key (org-model-key.ts); undefined without a key, or
- * when the host's hello does not list the `openai-key` profile (a host that lists none predates Codex).
- */
-/**
- * A Claude session's route on the organization's Anthropic key (org-model-key.ts) and nothing else; undefined
- * without a key. `managedModelRoute` puts the key first too, but falls back to the platform's models.
+ * A Claude session's route on the organization's serving Anthropic fallback (org-model-key.ts) and nothing
+ * else; undefined without one. `managedModelRoute` puts it first too, but falls back to the platform's models.
  */
 export async function orgClaudeRoute(profiles: readonly ModelProfile[] | undefined, anthropicKey: string | null): Promise<ModelRoute | undefined> {
   if (!anthropicKey) return undefined;
-  return profileRoute(profiles, SHARED_KEY_PROFILE, { token: anthropicKey });
+  return profileRoute(profiles, anthropicFallbackProfile(anthropicKey), { token: anthropicKey });
 }
 
+/**
+ * A Codex session's route on the organization's serving OpenAI fallback (org-model-key.ts); undefined without
+ * one, or when the host's hello does not list the `openai-key` profile (a host that lists none predates Codex).
+ */
 export async function orgCodexRoute(profiles: readonly ModelProfile[] | undefined, openaiKey: string | null): Promise<ModelRoute | undefined> {
   if (!openaiKey || !profiles?.some((p) => p.name === OPENAI_KEY_PROFILE)) return undefined;
   return profileRoute(profiles, OPENAI_KEY_PROFILE, { token: openaiKey });
