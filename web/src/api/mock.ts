@@ -944,6 +944,136 @@ const POST_ROUTES: [RegExp, () => unknown][] = [
   ],
 ]
 
+// The organization's model fallbacks (work 164), stateful in the preview.
+// `?fallbacks=none` starts empty; `?role=member` reads them without controls.
+type PreviewFallback = {
+  id: string
+  kind: 'api_key' | 'subscription'
+  label: string
+  last4: string
+  addedBy?: string
+  setAt: string
+  health: 'serving' | 'standby' | 'limited' | 'invalid'
+  limitedUntil?: string
+}
+const previewParams = () =>
+  new URLSearchParams(
+    typeof window === 'undefined' ? '' : window.location.search,
+  )
+let previewFallbacks: Record<'anthropic' | 'openai', PreviewFallback[]> | null =
+  null
+function previewFallbackLists() {
+  previewFallbacks ??=
+    previewParams().get('fallbacks') === 'none'
+      ? { anthropic: [], openai: [] }
+      : {
+          anthropic: [
+            {
+              id: 'fb_00000000000000a1',
+              kind: 'api_key',
+              label: 'Production key',
+              last4: 'q7Xa',
+              addedBy: 'Mohamed',
+              setAt: new Date(BASE - 3 * 86_400_000).toISOString(),
+              health: 'limited',
+              limitedUntil: new Date(BASE + 40 * 60_000).toISOString(),
+            },
+            {
+              id: 'fb_00000000000000a2',
+              kind: 'api_key',
+              label: 'Backup key',
+              last4: '9fLe',
+              addedBy: 'Igor',
+              setAt: new Date(BASE - 86_400_000).toISOString(),
+              health: 'serving',
+            },
+            {
+              id: 'fb_00000000000000a3',
+              kind: 'subscription',
+              label: 'ops@digger.dev',
+              last4: 'Xk2P',
+              addedBy: 'Mohamed',
+              setAt: new Date(BASE - 86_400_000).toISOString(),
+              health: 'standby',
+            },
+          ],
+          openai: [
+            {
+              id: 'fb_00000000000000b1',
+              kind: 'api_key',
+              label: 'Codex key',
+              last4: 'T2kd',
+              addedBy: 'Mohamed',
+              setAt: new Date(BASE - 2 * 86_400_000).toISOString(),
+              health: 'serving',
+            },
+          ],
+        }
+  return previewFallbacks
+}
+/** Health in order: the first healthy one serves, the rest stand by. */
+function rehealth(list: PreviewFallback[]) {
+  let served = false
+  for (const f of list) {
+    if (f.health === 'limited' || f.health === 'invalid') continue
+    f.health = served ? 'standby' : 'serving'
+    served = true
+  }
+}
+function previewFallbackRequest(path: string, method: string, body: unknown) {
+  const lists = previewFallbackLists()
+  const input = (typeof body === 'string' ? JSON.parse(body) : {}) as {
+    kind?: 'api_key' | 'subscription'
+    label?: string
+    key?: string
+    ids?: string[]
+  }
+  const rest = path.slice('/managed-agents/computer/model-fallbacks'.length)
+  if (method === 'GET' && !rest)
+    return {
+      fallbacks: lists,
+      canManage: previewParams().get('role') !== 'member',
+    }
+  const providerMatch = /^\/(anthropic|openai)(\/order)?$/.exec(rest)
+  if (providerMatch) {
+    const list = lists[providerMatch[1] as 'anthropic' | 'openai']
+    if (providerMatch[2]) {
+      list.sort(
+        (a, b) =>
+          (input.ids ?? []).indexOf(a.id) - (input.ids ?? []).indexOf(b.id),
+      )
+      rehealth(list)
+      return { fallbacks: list }
+    }
+    const kind = input.kind ?? 'api_key'
+    const fallback: PreviewFallback = {
+      id: `fb_${Math.random().toString(16).slice(2, 18).padEnd(16, '0')}`,
+      kind,
+      label: input.label || (kind === 'api_key' ? 'API key' : 'Subscription'),
+      last4: (input.key ?? '').slice(-4),
+      addedBy: 'You',
+      setAt: new Date().toISOString(),
+      health: 'standby',
+    }
+    list.push(fallback)
+    rehealth(list)
+    return { fallback }
+  }
+  const id = rest.slice(1)
+  for (const list of Object.values(lists)) {
+    const at = list.findIndex((f) => f.id === id)
+    if (at < 0) continue
+    if (method === 'DELETE') {
+      list.splice(at, 1)
+      rehealth(list)
+      return undefined
+    }
+    list[at].label = input.label ?? list[at].label
+    return { fallback: list[at] }
+  }
+  throw new ApiError('Not found', 404)
+}
+
 export function mockFetch<T>(
   path: string,
   options: RequestInit = {},
@@ -971,6 +1101,8 @@ function mockFetchNow<T>(path: string, options: RequestInit = {}): T {
   const method = (options.method ?? 'GET').toUpperCase()
   const work = workMock(path, method, options.body)
   if (work !== undefined) return work as T
+  if (path.startsWith('/managed-agents/computer/model-fallbacks'))
+    return previewFallbackRequest(path, method, options.body) as T
   if (
     /^\/managed-agents\/projects\/[^/]+\/service-connections$/.test(path) &&
     (method === 'POST' || method === 'DELETE')

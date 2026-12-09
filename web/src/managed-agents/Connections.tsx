@@ -1,12 +1,5 @@
-import {
-  type FormEvent,
-  useContext,
-  useEffect,
-  useRef,
-  useState,
-  type ReactNode,
-} from 'react'
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useContext, useEffect, useRef, useState, type ReactNode } from 'react'
+import { useQuery } from '@tanstack/react-query'
 import { Cpu, ExternalLink, Loader2, Plus } from 'lucide-react'
 import { useSearchParams } from 'react-router-dom'
 import { ConfirmDialog } from '@/components/confirm-dialog'
@@ -16,10 +9,9 @@ import { ServiceLogo } from '@/components/service-logo'
 import { SlackMark } from '@/components/slack-mark'
 import { StatusBadge } from '@/components/status-badge'
 import { Button } from '@/components/ui/button'
-import { Input } from '@/components/ui/input'
 import { Skeleton } from '@/components/ui/skeleton'
 import { AuthContext } from '@/hooks/useAuth'
-import { notifyError, notifySuccess } from '@/lib/errors'
+import { notifyError } from '@/lib/errors'
 import { cn } from '@/lib/utils'
 import {
   addManagedGitHubConnection,
@@ -38,15 +30,8 @@ import {
 import { AgentManage, LinkSlack } from './AgentStep'
 import { ServiceCard, ServiceRow } from './connections-card'
 import { GitHubConnection } from './connections-github'
-import {
-  clearOrgModelKey,
-  computerQueryKey,
-  getComputer,
-  getOrgModelKeys,
-  orgModelKeyQueryKey,
-  setOrgModelKey,
-  type OrgKeyProvider,
-} from './computer-api'
+import { OrgFallbacks } from './OrgFallbacks'
+import { computerQueryKey, getComputer } from './computer-api'
 import { SlackInstallButton, UnlinkSlackDialog } from './computer-slack'
 import { slackLinks } from './computer-state'
 
@@ -341,116 +326,8 @@ function ModelConnection() {
           slackInstalled={status.data?.slack.installed ?? false}
         />
       </div>
-      <OrgModelKey provider="anthropic" />
-      <OrgModelKey provider="openai" />
+      <OrgFallbacks />
     </ServiceCard>
-  )
-}
-
-const ORG_KEY_COPY = {
-  anthropic: {
-    title: 'Organization Anthropic API key',
-    who: 'Members without their own Claude subscription',
-    label: 'Anthropic API key',
-    placeholder: 'sk-ant-…',
-  },
-  openai: {
-    title: 'Organization OpenAI API key',
-    who: 'Codex threads of members without their own ChatGPT subscription',
-    label: 'OpenAI API key',
-    placeholder: 'sk-proj-…',
-  },
-} as const
-
-/**
- * One of the organization's model API keys: members with no subscription of
- * their own run on it, Claude Code threads on the Anthropic key and Codex
- * threads on the OpenAI key. Only an admin can set or clear it (the server
- * says so to anyone else); only its last four characters ever come back.
- */
-function OrgModelKey({ provider }: { provider: OrgKeyProvider }) {
-  const copy = ORG_KEY_COPY[provider]
-  const queryClient = useQueryClient()
-  const keys = useQuery({
-    queryKey: orgModelKeyQueryKey,
-    queryFn: getOrgModelKeys,
-  })
-  const key = keys.data?.[provider]
-  const [value, setValue] = useState('')
-  const [clearing, setClearing] = useState(false)
-  const refresh = () =>
-    queryClient.invalidateQueries({ queryKey: orgModelKeyQueryKey })
-  const save = useMutation({
-    mutationFn: (raw: string) => setOrgModelKey(provider, raw),
-    onSuccess: async () => {
-      setValue('')
-      await refresh()
-      notifySuccess('Organization key saved.', `${copy.who} run on it.`)
-    },
-    onError: (error) => notifyError("Couldn't save the key.", error),
-  })
-  const clear = useMutation({
-    mutationFn: () => clearOrgModelKey(provider),
-    onSuccess: async () => {
-      setClearing(false)
-      await refresh()
-    },
-    onError: (error) => notifyError("Couldn't remove the key.", error),
-  })
-  if (!key) return null
-
-  function submit(event: FormEvent) {
-    event.preventDefault()
-    if (value.trim()) save.mutate(value.trim())
-  }
-
-  return (
-    <div className="border-t px-5 py-4 text-sm sm:pl-18">
-      <p className="font-medium">{copy.title}</p>
-      <p className="text-muted-foreground mt-0.5">
-        {key.set
-          ? `${copy.who} run on the key ending …${key.last4}.`
-          : `${copy.who} run on it. Admins only.`}
-      </p>
-      <form onSubmit={submit} className="mt-3 flex gap-2">
-        <Input
-          type="password"
-          autoComplete="off"
-          aria-label={copy.label}
-          placeholder={
-            key.set ? `Replace with ${copy.placeholder}` : copy.placeholder
-          }
-          value={value}
-          onChange={(event) => setValue(event.target.value)}
-        />
-        <Button type="submit" disabled={!value.trim() || save.isPending}>
-          {save.isPending ? <Loader2 className="animate-spin" /> : 'Save'}
-        </Button>
-        {key.set && (
-          <Button
-            type="button"
-            variant="outline"
-            onClick={() => setClearing(true)}
-          >
-            Remove
-          </Button>
-        )}
-      </form>
-      <ConfirmDialog
-        open={clearing}
-        onOpenChange={setClearing}
-        title={`Remove the ${copy.title.replace('Organization ', 'organization ')}?`}
-        description={
-          provider === 'anthropic'
-            ? "Members without their own subscription fall back to the platform's models."
-            : "Codex threads without a ChatGPT subscription can't run until a member connects one."
-        }
-        confirmLabel="Remove"
-        destructive
-        pending={clear.isPending}
-        onConfirm={() => clear.mutate()}
-      />
-    </div>
   )
 }
 

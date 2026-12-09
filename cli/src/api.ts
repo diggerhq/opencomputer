@@ -4,6 +4,7 @@ import type { AutomationsRepositoryCredential } from "./push.js";
 import type { ResolvedConfig } from "./config.js";
 import type { MemoryDeclaration, ProjectResourceManifest } from "./project.js";
 import type { OrgKeyProvider, OrgModelKey } from "./computer-model-key.js";
+import type { OrgFallback, OrgFallbackKind, OrgFallbacks } from "./computer-model-fallbacks.js";
 
 export interface OpenComputerIdentity {
   user_id: string | null;
@@ -1063,6 +1064,56 @@ export class OpenComputerClient {
   async removeComputerModelKey(provider: OrgKeyProvider): Promise<void> {
     await this.request<void>(
       `/api/managed-agents/computer/model-key/${provider}`,
+      { method: "DELETE" },
+    );
+  }
+
+  /** `GET /api/managed-agents/computer/model-fallbacks`: both providers' fallbacks in order, last four only. */
+  async computerModelFallbacks(): Promise<OrgFallbacks> {
+    return (
+      await this.request<{ fallbacks: OrgFallbacks }>(
+        "/api/managed-agents/computer/model-fallbacks",
+      )
+    ).fallbacks;
+  }
+
+  /** An admin appends a fallback; the backend checks the value's format for its kind. */
+  async addComputerModelFallback(
+    provider: OrgKeyProvider,
+    input: { kind: OrgFallbackKind; label?: string; key: string },
+  ): Promise<OrgFallback> {
+    return (
+      await this.request<{ fallback: OrgFallback }>(
+        `/api/managed-agents/computer/model-fallbacks/${provider}`,
+        { method: "POST", body: JSON.stringify(input) },
+      )
+    ).fallback;
+  }
+
+  async reorderComputerModelFallbacks(
+    provider: OrgKeyProvider,
+    ids: string[],
+  ): Promise<OrgFallback[]> {
+    return (
+      await this.request<{ fallbacks: OrgFallback[] }>(
+        `/api/managed-agents/computer/model-fallbacks/${provider}/order`,
+        { method: "PUT", body: JSON.stringify({ ids }) },
+      )
+    ).fallbacks;
+  }
+
+  async renameComputerModelFallback(id: string, label: string): Promise<OrgFallback> {
+    return (
+      await this.request<{ fallback: OrgFallback }>(
+        `/api/managed-agents/computer/model-fallbacks/${encodeURIComponent(id)}`,
+        { method: "PATCH", body: JSON.stringify({ label }) },
+      )
+    ).fallback;
+  }
+
+  async removeComputerModelFallback(id: string): Promise<void> {
+    await this.request<void>(
+      `/api/managed-agents/computer/model-fallbacks/${encodeURIComponent(id)}`,
       { method: "DELETE" },
     );
   }

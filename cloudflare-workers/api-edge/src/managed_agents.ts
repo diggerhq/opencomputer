@@ -1,6 +1,6 @@
 import { getAutumnCustomer } from "./autumn_webhook";
 import { FREE_CREDITS_PAYWALL } from "./billing_onramp";
-import { computerFamily, computerModelKeyFamily } from "./computer";
+import { computerFamily, computerModelFallbacksFamily, computerModelKeyFamily } from "./computer";
 import { computerApiFamily } from "./computer_api";
 import { signJWT } from "./jwt";
 import type { Principal } from "./principal";
@@ -2740,7 +2740,8 @@ export function isGrantRoute(method: string, suffix: string): boolean {
     suffix === "/channel-connections/claim" ||
     suffix === "/github/connect" ||
     /^\/projects\/[^/]+\/github(?:\/(?:connect|attach))?$/.test(suffix) ||
-    /^\/computer\/model-key\//.test(suffix)
+    /^\/computer\/model-key\//.test(suffix) ||
+    /^\/computer\/model-fallbacks\//.test(suffix)
   );
 }
 
@@ -2748,10 +2749,11 @@ export function isGrantRoute(method: string, suffix: string): boolean {
 // Only the organization's computer so far: its dashboard surface (work 052)
 // on the dashboard mount and its session API (work 084) on the API mount; the
 // other surfaces keep their branches below until each is ported.
-// The organization's model API keys come first: they sit under /computer but,
+// The organization's model API keys and fallbacks come first: they sit under /computer but,
 // unlike the rest of it, an admin's API key reaches them (the CLI).
 const ROUTE_FAMILIES: ReadonlyArray<RouteFamily> = [
   computerModelKeyFamily,
+  computerModelFallbacksFamily,
   computerFamily,
   computerApiFamily,
 ];

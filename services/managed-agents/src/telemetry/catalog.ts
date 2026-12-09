@@ -113,9 +113,14 @@ export const CATALOG = {
   // and `kept` the code survives (absent when there was no live code).
   'subscription.link_refused': gateway('reason', 'failures', 'kept'),
   // Which credential a session's turn runs on (org-model-key.ts `routeCredential`): `credential`
-  // personal_sub|org_api_key|platform_fallback|none; `reason` model access's (subscription, no_subscription, …).
+  // personal_sub|org_api_key|org_subscription|platform_fallback|none; `reason` model access's (subscription,
+  // no_subscription, …); `fallback_position` which of the organization's fallbacks served, from 1 (work 164).
   // Never a key, a token or a fingerprint.
-  'model.route_resolved': gateway('credential', 'reason'),
+  'model.route_resolved': gateway('credential', 'reason', 'fallback_position'),
+  // One of the organization's fallbacks changed health from what the proxy saw (work 164; org-fallbacks.ts
+  // `observed`): `provider` anthropic|openai, `position` from 1, `kind` api_key|subscription, `health`
+  // limited|invalid. Never a key or a fingerprint.
+  'model.org_fallback_health': gateway('provider', 'position', 'kind', 'health'),
   // ---------------------------------------------------------------- host
   'deliver.received': host(),
   'workspace.ensured': host('cloned', 'repos'),

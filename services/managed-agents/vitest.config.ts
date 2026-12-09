@@ -364,7 +364,7 @@ export default defineConfig({
         ],
         test: {
           name: "computer-org-model-key",
-          include: ["test/computer-org-model-key-do.test.ts"],
+          include: ["test/computer-org-model-key-do.test.ts", "test/computer-org-fallbacks-do.test.ts"],
           testTimeout: 30_000,
         },
       },

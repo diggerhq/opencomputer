@@ -101,18 +101,18 @@ import { LOOKUP_FAILED_TEXT } from "../../slack-api/threads.js";
 import { type ComputerInstallation, type ComputerRepository, selectTokenTarget, workspaceDefinition } from "./held-for-org/github.js";
 import { hostToken } from "./host-link/host-token.js";
 import { type AdoptedComputer, ComputerLifecycle, type ComputerState, type LifecycleReply } from "./machine/lifecycle.js";
-import { MANAGED_MODEL_PROVIDER, type ModelCredentials, freePlanRefusal, managedModelRoute, orgClaudeRoute, orgCodexRoute, requestManagedModelKey } from "./held-for-org/model-access/model-key.js";
+import { MANAGED_MODEL_PROVIDER, OPENAI_KEY_PROFILE, type ModelCredentials, freePlanRefusal, managedModelRoute, orgClaudeRoute, orgCodexRoute, requestManagedModelKey } from "./held-for-org/model-access/model-key.js";
 import { apiSubscriptionOwner, linkedSlackUser, routeApiSession } from "./held-for-org/model-access/api-session-route.js";
 import {
-  ORG_KEY_PROVIDERS,
   ORG_MODEL_KEY_ERRORS,
+  type OrgFallbackKind,
+  type OrgFallbackView,
+  type OrgFallbacksView,
   type OrgKeyProvider,
-  type OrgModelKeyView,
   type OrgModelKeysView,
-  last4,
-  parseOrgModelKey,
   routeCredential,
 } from "./held-for-org/model-access/org-model-key.js";
+import { type OrgFallbackRefusal, OrgFallbacks } from "./held-for-org/model-access/org-fallbacks.js";
 import { mintOpenComputerKey } from "./held-for-org/keys/opencomputer-key.js";
 import { type AutomationRepositoryEnv, automationRepositoryCredential } from "../../edge/automation-repository.js";
 import { daysUnpaid, idleParkMs, parkingDecision, unpaidStage, unpaidWarning, unpaidWarningGiven } from "./machine/parking.js";
@@ -314,7 +314,7 @@ const DEFINITION_TIMEOUT_MS = 10_000;
 /** A drain re-reads the organization's repositories at most this often (`definitionCheckedAt`). */
 const DEFINITION_RECHECK_MS = 60_000;
 
-type AlarmPurpose = typeof OWED_PURPOSE | "lifecycle" | "slack" | "idle" | "pool" | "assign" | "billing" | "size" | "model" | "agent" | "recover" | "machine" | "dial";
+type AlarmPurpose = typeof OWED_PURPOSE | "lifecycle" | "slack" | "idle" | "pool" | "assign" | "billing" | "size" | "model" | "agent" | "recover" | "machine" | "dial" | "fallback";
 
 /** How soon a refused `Org.acceptMachine` is tried again. */
 const MACHINE_RETRY_MS = 30_000;
@@ -358,6 +358,7 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
    * `!codex`, `!link` and their modals, undefined in the public build.
    */
   private readonly access: ModelAccess;
+  private readonly fallbacks: OrgFallbacks;
   private readonly connections: ComputerConnections;
   private readonly billing: ComputerRuntimeBilling;
   /** Work 054: the gateway's telemetry events (telemetry/computer.ts); sends nothing unless configured. */
@@ -499,6 +500,16 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
       isAdmin: (member) => this.actors.org().isAdmin(member),
       name: (slackUserId) => this.actors.slack().userName(slackUserId),
       wake: (session, userId, text, ts) => this.wakeSession(session, userId, text, ts),
+    });
+    this.fallbacks = new OrgFallbacks({
+      sql,
+      encryptionKey: () => env.BLUE_CHANNEL_ENCRYPTION_KEY,
+      accountId: () => this.setting("accountId"),
+      legacy: (provider) => this.legacyOrgKey(provider),
+      dropLegacy: (provider) => {
+        const names = ORG_KEY_SETTINGS[provider];
+        this.remove(names.sealed, names.last4, names.setAt);
+      },
     });
     this.access = createModelAccess({
       sql,
@@ -1087,6 +1098,7 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
         else if (purpose === "agent") await this.access.agents.expire();
         else if (purpose === "recover") await this.api.recoverTick();
         else if (purpose === "dial") await this.dialCheck();
+        else if (purpose === "fallback") await this.fallbackRecovered();
       } catch (error) {
         failed(purpose)(error);
       }
@@ -1278,7 +1290,7 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
     if (isPoolId(this.setting("accountId") ?? "")) return false;
     const { plan, known } = await this.knownPlan(fresh);
     if (!known || plan !== "free") return false;
-    if (ORG_KEY_PROVIDERS.some((provider) => this.setting(ORG_KEY_SETTINGS[provider].sealed))) return false;
+    if (await this.fallbacks.any()) return false;
     const sql = this.ctx.storage.sql;
     if (![...sql.exec("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'model_subscriptions'")].length) return true;
     return ![...sql.exec("SELECT 1 FROM model_subscriptions LIMIT 1")].length;
@@ -2408,6 +2420,7 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
         return this.access.models.bound(event.sessionKey, event.mode, event.key ?? event.fingerprint, event.profile);
       // Work 097, protocol 5: what an upstream answered on a session's credential, and the answer to a `model-request`.
       case "model-observed":
+        await this.fallbackObserved(event);
         return this.access.models.observed?.(event);
       case "model-response":
         return this.access.models.responded?.(event);
@@ -2684,64 +2697,126 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
 
   // ------------------------------------------------------------------ the organization's API keys (org-model-key.ts)
 
-  /** The organization's API key for `provider`, unsealed; null when none is set or it cannot be opened. */
+  /** The organization's serving fallback for `provider` (the first healthy one), unsealed; null when none is. */
   private async orgModelKey(provider: OrgKeyProvider = "anthropic"): Promise<string | null> {
+    if (!this.setting("accountId")) return null;
+    return (await this.fallbacks.serving(provider))?.value ?? null;
+  }
+
+  /** The single key per provider stored before work 164 (`ORG_KEY_SETTINGS`), for `OrgFallbacks` to migrate. */
+  private async legacyOrgKey(provider: OrgKeyProvider): Promise<{ value: string; setAt: string } | undefined> {
     const names = ORG_KEY_SETTINGS[provider];
     const sealed = this.setting(names.sealed);
     const accountId = this.setting("accountId");
-    if (!sealed || !accountId) return null;
+    if (!sealed || !accountId) return undefined;
     try {
-      return await this.unsealCached(sealed, names.purpose, orgModelKeyContext(accountId, provider));
+      return { value: await unseal(sealed, this.env.BLUE_CHANNEL_ENCRYPTION_KEY, names.purpose, orgModelKeyContext(accountId, provider)), setAt: this.setting(names.setAt) ?? new Date().toISOString() };
     } catch {
       console.error(JSON.stringify({ level: "error", event: "computer.org_model_key_undecryptable", accountId, provider }));
-      return null;
+      return undefined;
     }
   }
 
-  private orgKeyView(provider: OrgKeyProvider): OrgModelKeyView {
-    const names = ORG_KEY_SETTINGS[provider];
-    const shown = this.setting(names.last4);
-    const setAt = this.setting(names.setAt);
-    return this.setting(names.sealed) && shown && setAt ? { set: true, last4: shown, setAt } : { set: false };
-  }
-
-  /** GET /v1/computer/model-key: per provider, whether a key is set and its last four characters. Any member may look. */
+  /** GET /v1/computer/model-key (the installed CLI): per provider, the serving fallback as the single key it knew. Any member may look. */
   async orgModelKeyView(accountId: string): Promise<OrgModelKeysView> {
     this.bind(accountId);
-    return { anthropic: this.orgKeyView("anthropic"), openai: this.orgKeyView("openai") };
+    return { anthropic: await this.fallbacks.firstView("anthropic"), openai: await this.fallbacks.firstView("openai") };
   }
 
-  /** PUT /v1/computer/model-key/{provider}, by an admin (`admin` is the edge's word). The key is never logged or echoed. */
-  async setOrgModelKey(accountId: string, admin: boolean, raw: unknown, provider: OrgKeyProvider = "anthropic"): Promise<{ ok: true; key: OrgModelKeyView } | OrgModelKeyRefusal> {
+  /** PUT /v1/computer/model-key/{provider}, by an admin (`admin` is the edge's word): replaces the first fallback of its kind. Never logged or echoed. */
+  async setOrgModelKey(accountId: string, admin: boolean, raw: unknown, provider: OrgKeyProvider = "anthropic", addedBy?: string): Promise<{ ok: true; key: OrgModelKeysView[OrgKeyProvider] } | OrgModelKeyRefusal> {
     if (!admin) return { ok: false, ...ORG_MODEL_KEY_ERRORS.forbidden };
     this.bind(accountId);
-    const key = parseOrgModelKey(raw, provider);
-    if (!key) return { ok: false, ...(provider === "openai" ? ORG_MODEL_KEY_ERRORS.openaiFormat : ORG_MODEL_KEY_ERRORS.format) };
-    const names = ORG_KEY_SETTINGS[provider];
-    this.put(names.sealed, await seal(key, this.env.BLUE_CHANNEL_ENCRYPTION_KEY, names.purpose, orgModelKeyContext(accountId, provider)));
-    this.put(names.last4, last4(key));
-    this.put(names.setAt, new Date().toISOString());
+    const result = await this.fallbacks.putKey(provider, raw, addedBy);
+    if (!result.ok) return result;
     console.log(JSON.stringify({ level: "info", event: "computer.org_model_key_set", accountId, provider }));
     await this.orgModelKeyChanged(provider);
-    return { ok: true, key: this.orgKeyView(provider) };
+    return { ok: true, key: await this.fallbacks.firstView(provider) };
   }
 
-  /** DELETE /v1/computer/model-key/{provider} (admins): sessions go back to what runs without it. */
+  /** DELETE /v1/computer/model-key/{provider} (admins): every fallback of the provider goes; sessions go back to what runs without them. */
   async clearOrgModelKey(accountId: string, admin: boolean, provider: OrgKeyProvider = "anthropic"): Promise<{ ok: true } | OrgModelKeyRefusal> {
     if (!admin) return { ok: false, ...ORG_MODEL_KEY_ERRORS.forbidden };
     this.bind(accountId);
-    const names = ORG_KEY_SETTINGS[provider];
-    if (!this.setting(names.sealed)) return { ok: true };
-    this.remove(names.sealed, names.last4, names.setAt);
+    if (!(await this.fallbacks.clear(provider))) return { ok: true };
     console.log(JSON.stringify({ level: "info", event: "computer.org_model_key_cleared", accountId, provider }));
     await this.orgModelKeyChanged(provider);
     return { ok: true };
   }
 
+  // ------------------------------------------------------------------ the organization's fallbacks (work 164, org-fallbacks.ts)
+
+  /** GET /v1/computer/model-fallbacks: every member sees the lists, last four characters only. */
+  async orgFallbacksView(accountId: string): Promise<OrgFallbacksView> {
+    this.bind(accountId);
+    return this.fallbacks.view();
+  }
+
+  /** POST /v1/computer/model-fallbacks/{provider} (admins): appended at the bottom. */
+  async addOrgFallback(
+    accountId: string,
+    admin: boolean,
+    provider: OrgKeyProvider,
+    input: { kind: OrgFallbackKind; label?: unknown; key?: unknown },
+    addedBy?: string,
+  ): Promise<{ ok: true; fallback: OrgFallbackView } | OrgFallbackRefusal> {
+    if (!admin) return { ok: false, ...ORG_MODEL_KEY_ERRORS.forbidden };
+    this.bind(accountId);
+    const result = await this.fallbacks.add(provider, input.kind, input.label, input.key, addedBy);
+    if (!result.ok) return result;
+    console.log(JSON.stringify({ level: "info", event: "computer.org_fallback_added", accountId, provider, kind: input.kind }));
+    await this.orgModelKeyChanged(provider);
+    return result;
+  }
+
+  /** PATCH /v1/computer/model-fallbacks/{id} (admins): a new name. */
+  async renameOrgFallback(accountId: string, admin: boolean, id: string, label: unknown): Promise<{ ok: true; fallback: OrgFallbackView } | OrgFallbackRefusal> {
+    if (!admin) return { ok: false, ...ORG_MODEL_KEY_ERRORS.forbidden };
+    this.bind(accountId);
+    return this.fallbacks.rename(id, label);
+  }
+
+  /** PUT /v1/computer/model-fallbacks/{provider}/order (admins). */
+  async reorderOrgFallbacks(accountId: string, admin: boolean, provider: OrgKeyProvider, ids: unknown): Promise<{ ok: true; fallbacks: OrgFallbackView[] } | OrgFallbackRefusal> {
+    if (!admin) return { ok: false, ...ORG_MODEL_KEY_ERRORS.forbidden };
+    this.bind(accountId);
+    const result = await this.fallbacks.reorder(provider, ids);
+    if (result.ok) await this.orgModelKeyChanged(provider);
+    return result;
+  }
+
+  /** DELETE /v1/computer/model-fallbacks/{id} (admins). */
+  async removeOrgFallback(accountId: string, admin: boolean, id: string): Promise<{ ok: true } | OrgFallbackRefusal> {
+    if (!admin) return { ok: false, ...ORG_MODEL_KEY_ERRORS.forbidden };
+    this.bind(accountId);
+    const { provider } = await this.fallbacks.remove(id);
+    if (provider) {
+      console.log(JSON.stringify({ level: "info", event: "computer.org_fallback_removed", accountId, provider }));
+      await this.orgModelKeyChanged(provider);
+    }
+    return { ok: true };
+  }
+
+  /** The proxy saw a fallback rate-limited or rejected: sessions move to the next one, and come back when it recovers. */
+  private async fallbackObserved(observed: { key: string; status?: number; headers?: Record<string, string> }): Promise<void> {
+    if (!this.setting("accountId")) return;
+    const change = await this.fallbacks.observed(observed);
+    if (!change) return;
+    void this.telemetry.within(undefined, async (t) => t.emit("model.org_fallback_health", { data: change }));
+    await this.orgModelKeyChanged(change.provider);
+    await this.purposeScheduler("fallback")(this.fallbacks.nextRecovery());
+  }
+
+  /** The "fallback" alarm: a rate-limited fallback's limit passed; one higher in the list serves again. */
+  private async fallbackRecovered(): Promise<void> {
+    await this.orgModelKeyChanged("anthropic");
+    await this.purposeScheduler("fallback")(this.fallbacks.nextRecovery());
+  }
+
   /**
-   * A key changed. The Anthropic key is the managed route: the host gets it as `models` now, and a session sent
-   * the old one explicitly gets the new one at its next turn. The OpenAI key is a per-session route only: each
-   * Codex turn is routed again, so the next one runs on the new key, or is refused without one.
+   * The serving fallback may have changed. Anthropic's is the managed route: the host gets it as `models` now,
+   * and a session sent the old one explicitly gets the new one at its next turn. OpenAI's is a per-session
+   * route only: each Codex turn is routed again, so the next one runs on the new fallback, or is refused without one.
    */
   private async orgModelKeyChanged(provider: OrgKeyProvider): Promise<void> {
     this.unsealed.clear();
@@ -2752,12 +2827,17 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
   private routeResolved(sessionKey: string, routed: { model?: ModelRoute; refused?: true; reason?: RouteReason; error?: unknown }): void {
     if (routed.error && !routed.refused) return;
     const route = routed.refused ? { mode: "refuse" } : (routed.model ?? { mode: "managed" });
-    const orgKeySet = !!this.setting(ORG_KEY_SETTINGS.anthropic.sealed);
     void this.telemetry.within(undefined, async (t) => {
-      let credential = routeCredential(route, routed.reason, orgKeySet);
+      const orgServing = this.setting("accountId") ? await this.fallbacks.serving("anthropic") : undefined;
+      let credential = routeCredential(route, routed.reason, orgServing?.kind);
       // The managed route of a free organization without its own Anthropic key is the plan refusal: nothing is spent.
       if (credential === "platform_fallback" && (await this.freePlanKnown().catch(() => false))) credential = "none";
-      t.emit("model.route_resolved", { session_key: sessionKey, data: { credential, ...(routed.reason ? { reason: routed.reason } : {}) } });
+      const codexKey = route.mode === "profile" && (route as { profile?: string }).profile === OPENAI_KEY_PROFILE;
+      const position = credential === "org_api_key" || credential === "org_subscription" ? (codexKey ? (await this.fallbacks.serving("openai"))?.position : orgServing?.position) : undefined;
+      t.emit("model.route_resolved", {
+        session_key: sessionKey,
+        data: { credential, ...(routed.reason ? { reason: routed.reason } : {}), ...(position ? { fallback_position: position } : {}) },
+      });
     });
   }
 
@@ -3175,7 +3255,7 @@ function errorText(error: unknown): string {
 
 type OrgModelKeyRefusal = { ok: false; status: number; code: string; message: string };
 
-/** Where each of the organization's API keys is kept (org-model-key.ts), and the seal purpose that keeps it. */
+/** Where each of the organization's API keys was kept before work 164 (org-fallbacks.ts migrates them), and the seal purpose that kept it. */
 const ORG_KEY_SETTINGS = {
   anthropic: { sealed: "orgModelKeySealed", last4: "orgModelKeyLast4", setAt: "orgModelKeySetAt", purpose: "org-model-key" },
   openai: { sealed: "orgOpenaiKeySealed", last4: "orgOpenaiKeyLast4", setAt: "orgOpenaiKeySetAt", purpose: "org-openai-key" },
