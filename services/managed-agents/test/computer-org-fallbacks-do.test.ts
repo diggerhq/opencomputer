@@ -197,8 +197,10 @@ describe("the organization's model fallbacks", () => {
       instance.put("orgModelKeyLast4", "AAAA");
       instance.put("orgModelKeySetAt", "2026-11-01T00:00:00.000Z");
       // As if this object had just woken on the new code: the migration runs once per wake.
-      instance.fallbacks.migrated = false;
+      instance.fallbacks.migration = undefined;
     });
+    // Two calls at once still migrate it once.
+    await inside(stub, (instance) => Promise.all([instance.fallbacks.any(), instance.fallbacks.any()]));
     expect((await (await as(org)("member", "GET")).json<any>()).fallbacks.anthropic).toEqual([
       expect.objectContaining({ kind: "api_key", last4: "AAAA", health: "serving" }),
     ]);

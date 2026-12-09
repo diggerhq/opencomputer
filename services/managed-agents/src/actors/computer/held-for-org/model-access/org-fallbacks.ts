@@ -67,7 +67,7 @@ type Row = {
 };
 
 export class OrgFallbacks {
-  private migrated = false;
+  private migration: Promise<void> | undefined;
   /** Unsealed values by ciphertext, and route keys by ciphertext: a fallback's value never changes under its row. */
   private readonly opened = new Map<string, string>();
   private readonly routeKeys = new Map<string, string>();
@@ -132,8 +132,17 @@ export class OrgFallbacks {
   }
 
   /** The single key from before work 164 becomes position 1 of its provider, once. */
-  private async migrate(): Promise<void> {
-    if (this.migrated || !this.deps.accountId()) return;
+  // Concurrent callers share one run: seal() awaits before the insert, so two runs would both see no rows and insert twice.
+  private migrate(): Promise<void> {
+    if (!this.deps.accountId()) return Promise.resolve();
+    this.migration ??= this.runMigration().catch((error: unknown) => {
+      this.migration = undefined;
+      throw error;
+    });
+    return this.migration;
+  }
+
+  private async runMigration(): Promise<void> {
     for (const provider of ORG_KEY_PROVIDERS) {
       const legacy = await this.deps.legacy(provider);
       if (!legacy) continue;
@@ -144,7 +153,6 @@ export class OrgFallbacks {
       }
       this.deps.dropLegacy(provider);
     }
-    this.migrated = true;
   }
 
   private async insert(provider: OrgKeyProvider, kind: OrgFallbackKind, label: string, value: string, addedBy: string | null, setAt: string): Promise<OrgFallbackRow> {
