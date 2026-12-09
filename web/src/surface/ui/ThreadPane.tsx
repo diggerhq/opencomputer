@@ -34,7 +34,7 @@ import { LiveStatus } from './LiveStatus'
 import { Delivered } from './Delivered'
 import { replyTo } from './thread-acts'
 import { SettingsPickers } from './SettingsPickers'
-import { deviceOf } from './DevicePanel'
+import { deviceOf } from './device-meta'
 import { ThreadSide } from './ThreadSide'
 import {
   trackFirstCompletedSessionOnce,
@@ -354,6 +354,9 @@ export function ThreadPane({ sid }: { sid: string }) {
 
   const reply = replyTo(surface, thread)
   const device = deviceOf(thread.results)
+  // In a track the device is a tab of the track's side pane (TrackSide), so
+  // the page stays two panes; a thread on its own has its own side pane.
+  const side = device && !trackId
 
   const menu = (): MenuItem[] => {
     const others = tracks.filter((k) => k.id !== trackId)
@@ -419,7 +422,7 @@ export function ThreadPane({ sid }: { sid: string }) {
   }
 
   const pane = (
-    <div className={cn(IN, device && 'flex-1')} data-pane="thread">
+    <div className={cn(IN, side && 'flex-1')} data-pane="thread">
       {dialog}
       <div
         className={cn(
@@ -517,15 +520,22 @@ export function ThreadPane({ sid }: { sid: string }) {
           </ToggleGroup>
         )}
         {device && (
-          <Button
-            variant="ghost"
-            size="icon-sm"
-            className="text-muted-foreground min-[701px]:hidden"
-            aria-label="Device"
-            onClick={() => setSheet(true)}
-          >
-            {I.device}
-          </Button>
+          <Tip label="Device">
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              className={cn(
+                'text-muted-foreground',
+                side && 'min-[701px]:hidden',
+              )}
+              aria-label="Device"
+              onClick={() =>
+                side ? setSheet(true) : surface.openResult(device)
+              }
+            >
+              {I.device}
+            </Button>
+          </Tip>
         )}
         <MenuButton items={menu} />
       </div>
@@ -564,7 +574,7 @@ export function ThreadPane({ sid }: { sid: string }) {
       />
     </div>
   )
-  if (!device) return pane
+  if (!side) return pane
   return (
     <div className="flex h-full min-w-0" data-pane-row="thread">
       {pane}

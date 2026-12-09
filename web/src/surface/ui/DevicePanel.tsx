@@ -3,6 +3,7 @@ import type { ResultRow } from '@opencomputer/sdk/computer'
 import { cn } from '@/lib/utils'
 import { useSurface } from '../hooks'
 import { resultTitle } from './result-text'
+import { deviceMeta } from './device-meta'
 
 // A thread's Device tab (native-apps-ws work 002): the simulator or emulator
 // the agent builds and tests on (the `device` tool, computer/src/runner/device.ts),
@@ -10,34 +11,6 @@ import { resultTitle } from './result-text'
 // A device is ephemeral: once it ends, the tab says so and keeps the details.
 
 const DeviceScreen = lazy(() => import('./DeviceScreen'))
-
-/** A device result's meta, as the tool writes it (DeviceMeta there). */
-export interface DeviceMeta {
-  provider?: string
-  platform?: 'ios' | 'android'
-  state?: 'ready' | 'ended'
-  startedAt?: number
-  endedAt?: number
-  app?: {
-    name?: string
-    bundleId?: string
-    version?: string
-    branch?: string
-    commit?: string
-    buildSeconds?: number
-    note?: string
-  }
-  stream?: { url: string; token: string }
-}
-
-export const deviceMeta = (r: ResultRow): DeviceMeta =>
-  (r.meta ?? {}) as DeviceMeta
-
-/** The device to show of a thread's results: the live one, else the last. */
-export function deviceOf(results: ResultRow[]): ResultRow | undefined {
-  const all = results.filter((r) => r.type === 'device').reverse()
-  return all.find((r) => deviceMeta(r).state === 'ready') ?? all[0]
-}
 
 const PLATFORM = { ios: 'iOS simulator', android: 'Android emulator' }
 const MEDIA = /\.(mp4|mov|webm|gif|png|jpe?g)$/i
@@ -67,7 +40,10 @@ export function DevicePanel({
   const captures = results.filter(
     (r) => (r.type === 'file' || r.type === 'document') && MEDIA.test(r.ref),
   )
-  const rows: [string, React.ReactNode][] = [
+  const rows: [
+    string,
+    React.ReactElement | string | number | false | undefined,
+  ][] = [
     ['App', a.name],
     ['Bundle', a.bundleId && <code>{a.bundleId}</code>],
     ['Version', a.version],
@@ -146,7 +122,7 @@ export function DevicePanel({
                 key={r.id}
                 type="button"
                 className="hover:text-foreground text-muted-foreground truncate text-left underline-offset-2 hover:underline"
-                onClick={() => surface.openResult(r)}
+                onClick={() => void surface.openResult(r)}
               >
                 {resultTitle(r)}
               </button>

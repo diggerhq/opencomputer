@@ -67,7 +67,9 @@ export function ThreadSide({
           aria-orientation="vertical"
           aria-label="Resize the side pane"
           title="Drag to resize; double-click to reset"
-          onPointerDown={sideDrag(pane, surface.setSideWidth)}
+          onPointerDown={(e) =>
+            sideDrag(pane, (w) => surface.setSideWidth(w))(e)
+          }
           onDoubleClick={() => surface.setSideWidth(SIDE_WIDTH)}
         />
         <div
