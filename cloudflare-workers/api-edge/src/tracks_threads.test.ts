@@ -547,7 +547,7 @@ describe("the Mac app's sign-in: PKCE, refresh, devices", () => {
       subject: SUBJECT,
       kind: "member",
       via: "app",
-      scopes: ["sessions:read", "sessions:write", "asks:answer", "work:read", "work:write"],
+      scopes: ["sessions:read", "sessions:write", "asks:answer", "secrets:write", "work:read", "work:write"],
       credential: { id: tokens.device_id, expiresAt: (access.exp as number) * 1000 },
     });
     // ...and on /live, but never as a cookie.
