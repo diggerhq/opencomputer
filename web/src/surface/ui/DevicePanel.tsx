@@ -1,5 +1,6 @@
 import { lazy, Suspense, useState } from 'react'
 import type { ResultRow } from '@opencomputer/sdk/computer'
+import { Badge } from '@/components/ui/badge'
 import { cn } from '@/lib/utils'
 import { useSurface } from '../hooks'
 import { resultTitle } from './result-text'
@@ -131,5 +132,20 @@ export function DevicePanel({
         )}
       </div>
     </div>
+  )
+}
+
+/** The Device tab's label: devices are in beta. */
+export function DeviceLabel() {
+  return (
+    <>
+      Device
+      <Badge
+        variant="outline"
+        className="text-muted-foreground h-4 px-1.5 text-[10px] font-normal"
+      >
+        Beta
+      </Badge>
+    </>
   )
 }

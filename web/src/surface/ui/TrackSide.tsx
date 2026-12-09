@@ -14,7 +14,7 @@ import { TrackResults } from './TrackResults'
 import { TrackThreads } from './TrackThreads'
 import { ThreadDetails } from './ThreadDetails'
 import { Mk } from './Mark'
-import { DevicePanel } from './DevicePanel'
+import { DeviceLabel, DevicePanel } from './DevicePanel'
 import { deviceOf } from './device-meta'
 
 // The track page's side pane (work 155): Threads, Doc and Results as tabs,
@@ -163,7 +163,7 @@ export function TrackSide({
                 on={tab === 'device'}
                 title={`Device · ${dev.thread.title}`}
                 icon={I.device}
-                label="Device"
+                label={<DeviceLabel />}
                 closeLabel="Close the device"
                 onOpen={() => surface.setTrackTab(tid, 'device')}
                 onClose={() => surface.closeDevice(tid)}

@@ -5,7 +5,7 @@ import { Kbd } from '@/components/ui/kbd'
 import { cn } from '@/lib/utils'
 import { useS, useSurface } from '../hooks'
 import { SIDE_WIDTH } from '../store/surface-state'
-import { DevicePanel } from './DevicePanel'
+import { DeviceLabel, DevicePanel } from './DevicePanel'
 import { I } from './icons'
 import { DRAG } from './pane-classes'
 import { sideDrag } from './side-drag'
@@ -94,7 +94,7 @@ export function ThreadSide({
               aria-selected
               className="text-foreground after:bg-foreground relative flex items-center gap-1.5 px-2 font-medium whitespace-nowrap outline-none after:absolute after:inset-x-2 after:-bottom-px after:h-0.5 focus-visible:underline"
             >
-              Device
+              <DeviceLabel />
             </button>
           </div>
           <span className="flex-1" />
