@@ -1,6 +1,9 @@
 // The organization's own model credentials (work 164): per provider, an
-// ordered list of fallbacks an admin connects, each an API key or (Anthropic
-// only) an organization-owned Claude subscription. Every session that runs on
+// ordered list of fallbacks an admin connects, each an API key or an
+// organization-owned subscription: a Claude setup token, or a ChatGPT login
+// for Codex (work 164 follow-up), connected with a `model connect` code
+// (model-access.ts `mintOrgFallback`) and kept refreshed by the hosted
+// overlay (`ModelAccess.orgCodex`). Every session that runs on
 // no member's subscription runs on the first healthy fallback for its
 // harness, before the platform's managed models (OpenRouter, or the shared
 // Anthropic key).
@@ -28,19 +31,23 @@
 // either: the fallbacks stand in for a seat the owner lacks, not for one the
 // poster may not use.
 //
-// Healthy: not rejected (a 401 marks it invalid until an admin removes it) and
-// not rate-limited (a 429 skips it until its limit resets). The upstream's
+// Healthy: not rejected (a 401 marks it invalid until an admin removes it;
+// on a ChatGPT login it asks for a refresh first, and only a refused refresh
+// marks it invalid) and not rate-limited (a 429 skips it until its limit
+// resets). The upstream's
 // answers arrive as the proxy's `model-observed` (`observedFallbackHealth`).
 // All of them unhealthy is step 3, as if none were set.
 //
 // Invariants: a credential is stored sealed (purpose `org-model-fallback`),
 // never logged, never sent to the dashboard or a runner; only its last four
-// characters are shown. It travels to the host as the route variable `token`
-// of profile `anthropic-key`, `claude-oauth` or `openai-key`, and the proxy
-// holds the value.
+// characters are shown (of a ChatGPT login, the account id's). It travels to
+// the host as the route variable `token` of profile `anthropic-key`,
+// `claude-oauth` or `openai-key`, or as `token` and `accountId` of `chatgpt`
+// (the access token only: the refresh token never leaves the object), and
+// the proxy holds the value.
 
 import type { RouteReason } from "./model-access.js";
-import { OPENAI_KEY_PROFILE } from "./model-key.js";
+import { CHATGPT_PROFILE, OPENAI_KEY_PROFILE } from "./model-key.js";
 
 /** The providers an organization connects a key for; each serves one harness. */
 export const ORG_KEY_PROVIDERS = ["anthropic", "openai"] as const;
@@ -88,7 +95,7 @@ export const ORG_MODEL_KEY_ERRORS = {
   subscriptionProvider: {
     status: 422,
     code: "computer_org_fallback_kind",
-    message: "Only a Claude subscription can be an organization fallback; Codex takes an OpenAI API key.",
+    message: "A ChatGPT subscription is connected with `opencomputer model connect codex`, not pasted.",
   },
   label: {
     status: 422,
@@ -109,6 +116,16 @@ export const ORG_MODEL_KEY_ERRORS = {
     status: 422,
     code: "computer_org_fallback_full",
     message: "An organization can have up to 10 fallbacks per agent.",
+  },
+  chatgptLogin: {
+    status: 422,
+    code: "computer_org_key_format",
+    message: "That ChatGPT login is incomplete. Run `opencomputer model connect codex` again.",
+  },
+  connectUnavailable: {
+    status: 404,
+    code: "not_available",
+    message: "Subscriptions can't be connected with a command on this computer; paste a Claude setup token instead.",
   },
 } as const;
 
@@ -152,6 +169,9 @@ export function routeCredential(
   if (reason === "subscription") return "personal_sub";
   if (route.mode === "profile" && route.profile === OPENAI_KEY_PROFILE)
     return "org_api_key";
+  // A ChatGPT route that is not the owner's seat is the organization's ChatGPT fallback.
+  if (route.mode === "profile" && route.profile === CHATGPT_PROFILE)
+    return "org_subscription";
   if (orgServing === "subscription") return "org_subscription";
   return orgServing ? "org_api_key" : "platform_fallback";
 }
@@ -233,7 +253,7 @@ export function fallbackViews(rows: readonly OrgFallbackRow[], now: number): Org
 /**
  * The credential as stored, or the refusal. An Anthropic API key is any `sk-ant-` key but a subscription's
  * `sk-ant-oat` token; a Claude subscription is that token (from `claude setup-token`); an OpenAI key is
- * `sk-…`. A ChatGPT login is not a fallback: it needs the refresh the overlay runs for members' seats.
+ * `sk-…`. A ChatGPT login is never pasted: it comes by a connect code (`OrgFallbacks.addChatgpt`).
  */
 export function parseFallback(
   provider: OrgKeyProvider,
@@ -273,19 +293,22 @@ export function defaultLabel(kind: OrgFallbackKind, position: number): string {
 
 /**
  * What an upstream's answer on a fallback means for its health (the proxy's `model-observed`): limited until
- * a time, invalid, or nothing. `headers` are the profile's `report` (lower-case names). A 429 on a Claude
- * subscription counts only when Anthropic says the seat's own limit is reached (`unified-status: rejected`),
- * as the overlay judges members' seats; on an API key every 429 is the key's.
+ * a time, invalid, a refresh, or nothing. `headers` are the profile's `report` (lower-case names). A 429 on a
+ * Claude subscription counts only when Anthropic says the seat's own limit is reached (`unified-status:
+ * rejected`), as the overlay judges members' seats; on an API key or a ChatGPT login every 429 is its own. A
+ * 401 on a ChatGPT login is an access token to refresh: only a refused refresh makes it invalid.
  */
 export function observedFallbackHealth(
   kind: OrgFallbackKind,
   observed: { status?: number; headers?: Record<string, string> },
   now: number,
-): { status: "limited"; until: number } | { status: "invalid" } | undefined {
-  if (observed.status === 401) return { status: "invalid" };
+  provider: OrgKeyProvider = "anthropic",
+): { status: "limited"; until: number } | { status: "invalid" } | { status: "refresh" } | undefined {
+  const chatgpt = provider === "openai" && kind === "subscription";
+  if (observed.status === 401) return chatgpt ? { status: "refresh" } : { status: "invalid" };
   if (observed.status !== 429) return undefined;
   const h = observed.headers ?? {};
-  if (kind === "subscription" && h["anthropic-ratelimit-unified-status"]?.trim().toLowerCase() !== "rejected") return undefined;
+  if (kind === "subscription" && !chatgpt && h["anthropic-ratelimit-unified-status"]?.trim().toLowerCase() !== "rejected") return undefined;
   return { status: "limited", until: limitedUntil(h, now) };
 }
 
@@ -302,4 +325,40 @@ function limitedUntil(h: Record<string, string>, now: number): number {
     .map(([, value]) => (/^\d+$/.test(value.trim()) ? Number(value) * 1000 : Date.parse(value)))
     .filter((at) => Number.isFinite(at) && at > now);
   return resets.length ? Math.max(...resets) : now + DEFAULT_FALLBACK_LIMIT_MS;
+}
+
+// ------------------------------------------------------------------ ChatGPT logins (Codex subscription fallbacks)
+
+/** What an organization's ChatGPT fallback seals: both tokens together, so a refresh replaces them in one write. */
+export interface ChatgptFallbackTokens {
+  accessToken: string;
+  refreshToken: string;
+  accountId: string;
+  /** The access token's expiry, epoch ms. */
+  expiresAt: number;
+}
+
+/** A ChatGPT account id as the `chatgpt` profile takes it (a header, so nothing else gets in). */
+const CHATGPT_ACCOUNT_ID = /^[A-Za-z0-9_-]{1,64}$/;
+
+/** The sealed value of a ChatGPT fallback. */
+export function chatgptValue(tokens: ChatgptFallbackTokens): string {
+  return JSON.stringify({ a: tokens.accessToken, r: tokens.refreshToken, id: tokens.accountId, exp: tokens.expiresAt });
+}
+
+/** The tokens a ChatGPT fallback's value holds, or null when it is not one. */
+export function parseChatgptValue(value: string): ChatgptFallbackTokens | null {
+  try {
+    const v = JSON.parse(value) as Record<string, unknown>;
+    if (typeof v.a !== "string" || !v.a || typeof v.r !== "string" || !v.r) return null;
+    if (typeof v.id !== "string" || !CHATGPT_ACCOUNT_ID.test(v.id) || typeof v.exp !== "number") return null;
+    return { accessToken: v.a, refreshToken: v.r, accountId: v.id, expiresAt: v.exp };
+  } catch {
+    return null;
+  }
+}
+
+/** Tokens the overlay hands over are checked as stored: both tokens, a valid account id, a finite expiry. */
+export function validChatgptTokens(tokens: ChatgptFallbackTokens): boolean {
+  return parseChatgptValue(chatgptValue(tokens)) !== null && Number.isFinite(tokens.expiresAt);
 }

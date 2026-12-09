@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { harnessOnProfile, helloProfiles, profileHarnesses } from "../src/actors/computer/held-for-org/model-access/harnesses.js";
 import { noModelAccess } from "../src/actors/computer/held-for-org/model-access/model-access.js";
-import { NO_MODEL_CREDENTIAL, OPENAI_KEY_PROFILE, freePlanRefusal, listsProfile, managedModelRoute, modelKey, orgClaudeRoute, orgCodexRoute } from "../src/actors/computer/held-for-org/model-access/model-key.js";
+import { CHATGPT_PROFILE, NO_MODEL_CREDENTIAL, OPENAI_KEY_PROFILE, chatgptFallbackKey, freePlanRefusal, listsProfile, managedModelRoute, modelKey, orgClaudeRoute, orgCodexRoute } from "../src/actors/computer/held-for-org/model-access/model-key.js";
 import type { ModelProfile } from "../src/host-protocol/model.js";
 
 /**
@@ -107,6 +107,16 @@ describe("orgCodexRoute: the organization's OpenAI key for Codex threads", () =>
     expect(await orgCodexRoute([profile(OPENAI_KEY_PROFILE, "codex")], null)).toBeUndefined();
     expect(await orgCodexRoute([profile("anthropic-key", "claude")], KEY)).toBeUndefined();
     expect(await orgCodexRoute(undefined, KEY)).toBeUndefined();
+  });
+
+  it("routes a ChatGPT login on the hosted `chatgpt` profile, under a key that outlives its refreshes", async () => {
+    const login = { id: "fb_0123456789abcdef", token: "chatgpt-access", accountId: "acct_1" };
+    const route = await orgCodexRoute([profile(OPENAI_KEY_PROFILE, "codex"), profile(CHATGPT_PROFILE, "codex")], login);
+    expect(route).toEqual({ mode: "profile", profile: CHATGPT_PROFILE, vars: { token: "chatgpt-access", accountId: "acct_1" }, key: await chatgptFallbackKey(login.id) });
+    expect(await orgCodexRoute([profile(CHATGPT_PROFILE, "codex")], { ...login, token: "refreshed" })).toMatchObject({ vars: { token: "refreshed" }, key: await chatgptFallbackKey(login.id) });
+    // A host without the profile (the public build's) takes no ChatGPT login.
+    expect(await orgCodexRoute([profile(OPENAI_KEY_PROFILE, "codex")], login)).toBeUndefined();
+    expect(await orgCodexRoute(undefined, login)).toBeUndefined();
   });
 });
 

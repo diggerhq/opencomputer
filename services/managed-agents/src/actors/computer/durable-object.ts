@@ -112,7 +112,7 @@ import {
   type OrgModelKeysView,
   routeCredential,
 } from "./held-for-org/model-access/org-model-key.js";
-import { type OrgFallbackRefusal, OrgFallbacks } from "./held-for-org/model-access/org-fallbacks.js";
+import { type FallbackChange, type OrgFallbackRefusal, OrgFallbacks } from "./held-for-org/model-access/org-fallbacks.js";
 import { mintOpenComputerKey } from "./held-for-org/keys/opencomputer-key.js";
 import { type AutomationRepositoryEnv, automationRepositoryCredential } from "../../edge/automation-repository.js";
 import { daysUnpaid, idleParkMs, parkingDecision, unpaidStage, unpaidWarning, unpaidWarningGiven } from "./machine/parking.js";
@@ -314,7 +314,7 @@ const DEFINITION_TIMEOUT_MS = 10_000;
 /** A drain re-reads the organization's repositories at most this often (`definitionCheckedAt`). */
 const DEFINITION_RECHECK_MS = 60_000;
 
-type AlarmPurpose = typeof OWED_PURPOSE | "lifecycle" | "slack" | "idle" | "pool" | "assign" | "billing" | "size" | "model" | "agent" | "recover" | "machine" | "dial" | "fallback";
+type AlarmPurpose = typeof OWED_PURPOSE | "lifecycle" | "slack" | "idle" | "pool" | "assign" | "billing" | "size" | "model" | "agent" | "recover" | "machine" | "dial" | "fallback" | "org-codex";
 
 /** How soon a refused `Org.acceptMachine` is tried again. */
 const MACHINE_RETRY_MS = 30_000;
@@ -520,8 +520,18 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
       harnesses: () => this.harnesses(),
       host: () => this.liveHost(),
       managedRoute: async () => (await this.managedModel((await this.organizationModelKey()).key)).route,
-      orgCodexRoute: async () => orgCodexRoute(this.liveHost()?.profiles, await this.orgModelKey("openai")),
+      orgCodexRoute: () => this.orgCodexRoute(),
       orgClaudeRoute: async () => orgClaudeRoute(this.liveHost()?.profiles, await this.orgModelKey("anthropic")),
+      orgFallbacks: {
+        addClaude: (label, token, addedBy) => this.fallbackConnected("anthropic", () => this.fallbacks.add("anthropic", "subscription", label, token, addedBy)),
+        addChatgpt: (label, tokens, addedBy) => this.fallbackConnected("openai", () => this.fallbacks.addChatgpt(label, tokens, addedBy)),
+        chatgptLogins: () => this.fallbacks.chatgptLogins(),
+        updateChatgpt: (id, tokens) => this.fallbacks.updateChatgpt(id, tokens),
+        invalidate: async (id) => {
+          const change = this.fallbacks.invalidate(id);
+          if (change) await this.fallbackChanged(change);
+        },
+      },
       send: (frame) => this.send(frame),
       schedule: (purpose) => this.purposeScheduler(purpose),
       liveSessions: () => this.liveSessions(),
@@ -1099,6 +1109,7 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
         else if (purpose === "recover") await this.api.recoverTick();
         else if (purpose === "dial") await this.dialCheck();
         else if (purpose === "fallback") await this.fallbackRecovered();
+        else if (purpose === "org-codex") await this.access.orgCodex?.expire();
       } catch (error) {
         failed(purpose)(error);
       }
@@ -1497,6 +1508,33 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
     if (purpose === "link" && !unlinked) return { ok: false, ...AGENT_ERRORS.linkNotNeeded };
     if (purpose === "connect" && unlinked) return { ok: false, ...AGENT_ERRORS.connectInSlack };
     return this.access.codes.mint({ dashboard: userId }, "dashboard", purpose);
+  }
+
+  /**
+   * POST /v1/computer/model-fallbacks/{provider}/connect-code (admins): a code whose `model connect` login
+   * becomes the organization's next fallback of `provider`, named `label`. Separate from the admin's own
+   * connect code. Refused where codes can't add fallbacks (the public build).
+   */
+  async orgFallbackConnectCode(
+    accountId: string,
+    admin: boolean,
+    userId: string,
+    provider: OrgKeyProvider,
+    label: unknown,
+    addedBy?: string,
+  ): Promise<MintResult | OrgFallbackRefusal> {
+    if (!admin) return { ok: false, ...ORG_MODEL_KEY_ERRORS.forbidden };
+    this.bind(accountId);
+    const mint = this.access.codes.mintOrgFallback;
+    if (!mint) return { ok: false, ...ORG_MODEL_KEY_ERRORS.connectUnavailable };
+    const checked = await this.fallbacks.nextLabel(provider, "subscription", label);
+    if (!checked.ok) return checked;
+    return mint.call(this.access.codes, userId, { provider, label: checked.label, ...(addedBy ? { addedBy } : {}) });
+  }
+
+  /** Whether subscriptions can be added as fallbacks by a connect code here (GET /v1/computer/model-fallbacks `connect`). */
+  orgFallbackCodes(): boolean {
+    return !!this.access.codes.mintOrgFallback;
   }
 
   /**
@@ -2703,6 +2741,12 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
     return (await this.fallbacks.serving(provider))?.value ?? null;
   }
 
+  /** A Codex session's route on the organization's serving OpenAI fallback, an API key or a ChatGPT login (model-key.ts `orgCodexRoute`). */
+  private async orgCodexRoute(): Promise<ModelRoute | undefined> {
+    if (!this.setting("accountId")) return undefined;
+    return orgCodexRoute(this.liveHost()?.profiles, await this.fallbacks.servingCodex());
+  }
+
   /** The single key per provider stored before work 164 (`ORG_KEY_SETTINGS`), for `OrgFallbacks` to migrate. */
   private async legacyOrgKey(provider: OrgKeyProvider): Promise<{ value: string; setAt: string } | undefined> {
     const names = ORG_KEY_SETTINGS[provider];
@@ -2797,11 +2841,39 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
     return { ok: true };
   }
 
-  /** The proxy saw a fallback rate-limited or rejected: sessions move to the next one, and come back when it recovers. */
+  /** A fallback added by a connect code (the overlay's redeem): logged, and the sessions told, as a POST is. */
+  private async fallbackConnected(
+    provider: OrgKeyProvider,
+    add: () => Promise<{ ok: true; fallback: OrgFallbackView } | OrgFallbackRefusal>,
+  ): Promise<{ ok: true; fallback: OrgFallbackView } | OrgFallbackRefusal> {
+    const result = await add();
+    if (!result.ok) return result;
+    console.log(JSON.stringify({ level: "info", event: "computer.org_fallback_added", accountId: this.setting("accountId"), provider, kind: "subscription", via: "code" }));
+    await this.orgModelKeyChanged(provider);
+    return result;
+  }
+
+  /**
+   * The proxy saw a fallback rate-limited or rejected: sessions move to the next one, and come back when it
+   * recovers. A ChatGPT login's 401 goes to the refresh first; without one (the public build) it is invalid.
+   */
   private async fallbackObserved(observed: { key: string; status?: number; headers?: Record<string, string> }): Promise<void> {
     if (!this.setting("accountId")) return;
-    const change = await this.fallbacks.observed(observed);
-    if (!change) return;
+    const seen = await this.fallbacks.observed(observed);
+    if (!seen) return;
+    if ("refresh" in seen) {
+      if (this.access.orgCodex) await this.access.orgCodex.unauthorized(seen.refresh);
+      else {
+        const change = this.fallbacks.invalidate(seen.refresh);
+        if (change) await this.fallbackChanged(change);
+      }
+      return;
+    }
+    await this.fallbackChanged(seen.change);
+  }
+
+  /** A fallback's health changed: telemetry, the sessions, and the recovery alarm. */
+  private async fallbackChanged(change: FallbackChange): Promise<void> {
     void this.telemetry.within(undefined, async (t) => t.emit("model.org_fallback_health", { data: change }));
     await this.orgModelKeyChanged(change.provider);
     await this.purposeScheduler("fallback")(this.fallbacks.nextRecovery());

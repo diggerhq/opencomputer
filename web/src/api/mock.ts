@@ -1033,10 +1033,32 @@ function previewFallbackRequest(path: string, method: string, body: unknown) {
     return {
       fallbacks: lists,
       canManage: previewParams().get('role') !== 'member',
+      connect: true,
     }
-  const providerMatch = /^\/(anthropic|openai)(\/order)?$/.exec(rest)
+  const providerMatch = /^\/(anthropic|openai)(\/order|\/connect-code)?$/.exec(
+    rest,
+  )
   if (providerMatch) {
     const list = lists[providerMatch[1] as 'anthropic' | 'openai']
+    if (providerMatch[2] === '/connect-code') {
+      // The preview's sign-in "lands" a few seconds after the code is shown.
+      setTimeout(() => {
+        list.push({
+          id: `fb_${Math.random().toString(16).slice(2, 18).padEnd(16, '0')}`,
+          kind: 'subscription',
+          label: input.label || `Subscription ${list.length + 1}`,
+          last4: providerMatch[1] === 'openai' ? 'team' : 'Qa7M',
+          addedBy: 'You',
+          setAt: new Date().toISOString(),
+          health: 'standby',
+        })
+        rehealth(list)
+      }, 5_000)
+      return {
+        code: 'oc_7K2M9QXH4TRW8BNA',
+        expiresAt: new Date(Date.now() + 600_000).toISOString(),
+      }
+    }
     if (providerMatch[2]) {
       list.sort(
         (a, b) =>

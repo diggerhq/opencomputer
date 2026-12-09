@@ -3,10 +3,12 @@ import { describe, expect, it } from "vitest";
 import {
   DEFAULT_FALLBACK_LIMIT_MS,
   type OrgFallbackRow,
+  chatgptValue,
   fallbackViews,
   last4,
   observedFallbackHealth,
   parseFallback,
+  parseChatgptValue,
   parseLabel,
   parseOrgModelKey,
   routeCredential,
@@ -110,6 +112,12 @@ describe("routeCredential: the order a session's credential is chosen in", () =>
       expect(routeCredential({ mode: "profile", profile: "openai-key" }, "no_subscription", kind)).toBe("org_api_key");
   });
 
+  it("a Codex thread on the organization's ChatGPT login is an organization subscription", () => {
+    expect(routeCredential({ mode: "profile", profile: "chatgpt" }, "no_subscription", undefined)).toBe("org_subscription");
+    // The owner's own ChatGPT seat is theirs.
+    expect(routeCredential({ mode: "profile", profile: "chatgpt" }, "subscription", undefined)).toBe("personal_sub");
+  });
+
   it("a refusal spends nothing", () => {
     expect(routeCredential({ mode: "refuse" }, "no_subscription", "api_key")).toBe("none");
   });
@@ -164,10 +172,11 @@ describe("parseFallback", () => {
     expect(parseFallback("anthropic", "subscription", ` ${OAT} `)).toEqual({ ok: true, value: OAT });
     expect(parseFallback("anthropic", "subscription", KEY).ok).toBe(false);
   });
-  it("Codex takes an OpenAI key, never a subscription", () => {
+  it("Codex takes a pasted OpenAI key; a ChatGPT subscription comes by a connect code, never pasted", () => {
     expect(parseFallback("openai", "api_key", "sk-proj-abcdefghijklmnopqrstuvwxyz0123").ok).toBe(true);
     const refused = parseFallback("openai", "subscription", OAT);
     expect(refused.ok === false && refused.refusal.code).toBe("computer_org_fallback_kind");
+    expect(refused.ok === false && refused.refusal.message).toContain("model connect codex");
   });
 });
 
@@ -199,5 +208,24 @@ describe("observedFallbackHealth", () => {
   });
   it("anything else says nothing", () => {
     for (const status of [200, 400, 500, undefined]) expect(observedFallbackHealth("api_key", { status }, NOW)).toBeUndefined();
+  });
+  it("on a ChatGPT login, a 401 asks for a refresh and every 429 is its own", () => {
+    expect(observedFallbackHealth("subscription", { status: 401 }, NOW, "openai")).toEqual({ status: "refresh" });
+    expect(observedFallbackHealth("subscription", { status: 429, headers: { "retry-after": "90" } }, NOW, "openai")).toEqual({ status: "limited", until: NOW + 90_000 });
+    expect(observedFallbackHealth("subscription", { status: 429 }, NOW, "openai")).toEqual({ status: "limited", until: NOW + DEFAULT_FALLBACK_LIMIT_MS });
+    // An OpenAI key's 401 is still final.
+    expect(observedFallbackHealth("api_key", { status: 401 }, NOW, "openai")).toEqual({ status: "invalid" });
+  });
+});
+
+describe("a ChatGPT login's sealed value", () => {
+  const tokens = { accessToken: "at-1", refreshToken: "rt-1", accountId: "acct_123-AB", expiresAt: NOW + 3_600_000 };
+  it("round-trips", () => {
+    expect(parseChatgptValue(chatgptValue(tokens))).toEqual(tokens);
+  });
+  it("is refused without both tokens or with an account id that is not one", () => {
+    expect(parseChatgptValue(chatgptValue({ ...tokens, refreshToken: "" }))).toBeNull();
+    expect(parseChatgptValue(chatgptValue({ ...tokens, accountId: "a\r\nX-Injected: 1" }))).toBeNull();
+    expect(parseChatgptValue("sk-proj-not-json")).toBeNull();
   });
 });

@@ -1,10 +1,15 @@
 // The organization's model fallbacks (work 164): an ordered list per agent,
-// each an API key or (Claude Code only) an organization-owned subscription.
-// Members without a subscription of their own run on the first healthy one;
-// a rate-limited or rejected one is skipped. Every member sees the lists;
-// admins (`canManage`) add, reorder, rename and remove.
+// each an API key or an organization-owned subscription. Members without a
+// subscription of their own run on the first healthy one; a rate-limited or
+// rejected one is skipped. Every member sees the lists; admins (`canManage`)
+// add, reorder, rename and remove.
+//
+// A subscription is added with the same one-line `model connect` command a
+// member uses for their own, run with a code minted for this fallback
+// (`connect`, hosted computers); a Claude setup token can still be pasted.
+// Without `connect`, Codex takes API keys only.
 
-import { useContext, useState, type FormEvent } from 'react'
+import { useContext, useEffect, useRef, useState, type FormEvent } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   ArrowDown,
@@ -18,6 +23,7 @@ import {
   UserRound,
 } from 'lucide-react'
 import { ConfirmDialog } from '@/components/confirm-dialog'
+import { CopyCommand } from '@/components/copy-row'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import {
@@ -39,6 +45,8 @@ import { notifyError, notifySuccess } from '@/lib/errors'
 import { cn } from '@/lib/utils'
 import {
   addOrgFallback,
+  connectCommand,
+  createOrgFallbackConnectCode,
   getOrgFallbacks,
   orgFallbacksQueryKey,
   removeOrgFallback,
@@ -54,12 +62,20 @@ const COPY = {
     title: 'Claude Code',
     key: 'Anthropic API key',
     placeholder: 'sk-ant-…',
+    subscription: 'Claude',
+    plans: 'A Claude Pro or Max login',
+    command: 'claude',
+    vendor: 'Anthropic',
     then: 'OpenComputer credits, when your plan includes them',
   },
   openai: {
     title: 'Codex',
     key: 'OpenAI API key',
     placeholder: 'sk-proj-…',
+    subscription: 'ChatGPT',
+    plans: 'A ChatGPT Plus, Pro or Business login',
+    command: 'codex',
+    vendor: 'OpenAI',
     then: "Codex threads need a member's ChatGPT subscription",
   },
 } as const
@@ -142,7 +158,7 @@ function FallbackRow({
   const what =
     fallback.kind === 'api_key'
       ? `${COPY[provider].key} …${fallback.last4}`
-      : `Claude subscription …${fallback.last4}`
+      : `${COPY[provider].subscription} subscription …${fallback.last4}`
   const detail = [
     what,
     fallback.addedBy
@@ -292,7 +308,7 @@ export function OrgFallbacks() {
   })
   const [adding, setAdding] = useState<OrgKeyProvider | null>(null)
   if (!lists.data) return null
-  const { fallbacks, canManage } = lists.data
+  const { fallbacks, canManage, connect = false } = lists.data
   return (
     <>
       <div className="border-t px-5 py-4 text-sm sm:pl-18">
@@ -317,6 +333,7 @@ export function OrgFallbacks() {
         <AddFallbackDialog
           provider={adding}
           existing={fallbacks[adding]}
+          connect={connect}
           onClose={() => setAdding(null)}
         />
       ) : null}
@@ -378,21 +395,45 @@ function RenameDialog({
   )
 }
 
+function TermsWarning({ provider }: { provider: OrgKeyProvider }) {
+  return (
+    <div className="bg-status-pending-bg text-foreground flex gap-2 rounded-lg px-3 py-2 text-xs">
+      <TriangleAlert
+        className="text-status-pending mt-0.5 size-3.5 shrink-0"
+        aria-hidden
+      />
+      <span>
+        A {COPY[provider].subscription} subscription is for one person. Sharing
+        it with the organization may break {COPY[provider].vendor}&apos;s terms
+        and get the account limited.
+      </span>
+    </div>
+  )
+}
+
 function AddFallbackDialog({
   provider,
   existing,
+  connect,
   onClose,
 }: {
   provider: OrgKeyProvider
   existing: OrgFallback[]
+  connect: boolean
   onClose: () => void
 }) {
   const refresh = useRefresh()
-  // A ChatGPT login needs a refresh flow the organization doesn't run yet: Codex takes API keys only.
-  const subscriptions = provider === 'anthropic'
+  // A ChatGPT login is only connected with the command: without it, Codex
+  // takes API keys only.
+  const subscriptions = provider === 'anthropic' || connect
   const [kind, setKind] = useState<OrgFallbackKind>('api_key')
+  // A Claude subscription by pasting a setup token rather than the command.
+  const [paste, setPaste] = useState(!connect)
   const [label, setLabel] = useState('')
   const [key, setKey] = useState('')
+  // The command, once asked for: the name is fixed with the code.
+  const [command, setCommand] = useState<string | null>(null)
+  const byCommand = kind === 'subscription' && connect && !paste
   const add = useMutation({
     mutationFn: () =>
       addOrgFallback(provider, {
@@ -414,7 +455,8 @@ function AddFallbackDialog({
   })
   function submit(event: FormEvent) {
     event.preventDefault()
-    if (key.trim()) add.mutate()
+    if (byCommand) setCommand(label.trim())
+    else if (key.trim()) add.mutate()
   }
   const after = existing.map((f) => f.label)
   return (
@@ -428,68 +470,109 @@ function AddFallbackDialog({
               : 'Members without their own subscription run on it as soon as it is added.'}
           </DialogDescription>
         </DialogHeader>
-        <form onSubmit={submit} className="space-y-4">
-          {subscriptions ? (
-            <div role="radiogroup" className="grid grid-cols-2 gap-2 text-sm">
-              {(
-                [
-                  [
-                    'api_key',
-                    KeyRound,
-                    'API key',
-                    'Billed by Anthropic per token',
-                  ],
-                  [
-                    'subscription',
-                    UserRound,
-                    'Subscription',
-                    'A Claude Pro or Max login',
-                  ],
-                ] as const
-              ).map(([value, Icon, name, note]) => (
-                <button
-                  key={value}
-                  type="button"
-                  role="radio"
-                  aria-checked={kind === value}
-                  onClick={() => setKind(value)}
-                  className={cn(
-                    'border-border rounded-lg border px-3 py-2.5 text-left outline-none',
-                    kind === value && 'border-primary ring-primary/30 ring-2',
-                  )}
-                >
-                  <span className="flex items-center gap-2 font-medium">
-                    <Icon className="size-3.5" aria-hidden /> {name}
-                  </span>
-                  <span className="text-muted-foreground text-xs">{note}</span>
-                </button>
-              ))}
+        {command !== null ? (
+          <div className="space-y-4 text-sm">
+            <FallbackCommand
+              provider={provider}
+              label={command}
+              existing={existing}
+              onDone={onClose}
+            />
+            <TermsWarning provider={provider} />
+            <div className="flex justify-end">
+              <Button type="button" variant="outline" onClick={onClose}>
+                Cancel
+              </Button>
             </div>
-          ) : null}
-          <div className="space-y-2 text-sm">
-            <Input
-              aria-label="Name"
-              maxLength={60}
-              placeholder="Name, e.g. Backup key"
-              value={label}
-              onChange={(event) => setLabel(event.target.value)}
-            />
-            <Input
-              type="password"
-              autoComplete="off"
-              aria-label={
-                kind === 'api_key' ? COPY[provider].key : 'Setup token'
-              }
-              placeholder={
-                kind === 'api_key'
-                  ? COPY[provider].placeholder
-                  : 'Setup token, sk-ant-oat01-…'
-              }
-              value={key}
-              onChange={(event) => setKey(event.target.value)}
-            />
-            {kind === 'subscription' ? (
-              <>
+          </div>
+        ) : (
+          <form onSubmit={submit} className="space-y-4">
+            {subscriptions ? (
+              <div role="radiogroup" className="grid grid-cols-2 gap-2 text-sm">
+                {(
+                  [
+                    [
+                      'api_key',
+                      KeyRound,
+                      'API key',
+                      `Billed by ${COPY[provider].vendor} per token`,
+                    ],
+                    [
+                      'subscription',
+                      UserRound,
+                      'Subscription',
+                      COPY[provider].plans,
+                    ],
+                  ] as const
+                ).map(([value, Icon, name, note]) => (
+                  <button
+                    key={value}
+                    type="button"
+                    role="radio"
+                    aria-checked={kind === value}
+                    onClick={() => setKind(value)}
+                    className={cn(
+                      'border-border rounded-lg border px-3 py-2.5 text-left outline-none',
+                      kind === value && 'border-primary ring-primary/30 ring-2',
+                    )}
+                  >
+                    <span className="flex items-center gap-2 font-medium">
+                      <Icon className="size-3.5" aria-hidden /> {name}
+                    </span>
+                    <span className="text-muted-foreground text-xs">
+                      {note}
+                    </span>
+                  </button>
+                ))}
+              </div>
+            ) : null}
+            <div className="space-y-2 text-sm">
+              <Input
+                aria-label="Name"
+                maxLength={60}
+                placeholder={
+                  kind === 'api_key'
+                    ? 'Name, e.g. Backup key'
+                    : 'Name, e.g. ops@ login'
+                }
+                value={label}
+                onChange={(event) => setLabel(event.target.value)}
+              />
+              {byCommand ? (
+                <p className="text-muted-foreground text-xs">
+                  Next you get a command to run in a terminal. It opens{' '}
+                  {COPY[provider].subscription} to sign in as the
+                  subscription&apos;s account.
+                  {provider === 'anthropic' ? (
+                    <>
+                      {' '}
+                      <button
+                        type="button"
+                        className="text-foreground underline"
+                        onClick={() => setPaste(true)}
+                      >
+                        Or paste a setup token
+                      </button>
+                    </>
+                  ) : null}
+                </p>
+              ) : (
+                <Input
+                  type="password"
+                  autoComplete="off"
+                  aria-label={
+                    kind === 'api_key' ? COPY[provider].key : 'Setup token'
+                  }
+                  placeholder={
+                    kind === 'api_key'
+                      ? COPY[provider].placeholder
+                      : 'Setup token, sk-ant-oat01-…'
+                  }
+                  value={key}
+                  onChange={(event) => setKey(event.target.value)}
+                />
+              )}
+              {kind === 'subscription' && !byCommand ? (
                 <p className="text-muted-foreground text-xs">
                   Run{' '}
                   <code className="bg-muted rounded px-1">
@@ -497,36 +580,185 @@ function AddFallbackDialog({
                   </code>{' '}
                   signed in as the subscription&apos;s account, and paste what
                   it prints.
+                  {connect ? (
+                    <>
+                      {' '}
+                      <button
+                        type="button"
+                        className="text-foreground underline"
+                        onClick={() => setPaste(false)}
+                      >
+                        Use the command instead
+                      </button>
+                    </>
+                  ) : null}
                 </p>
-                <div className="bg-status-pending-bg text-foreground flex gap-2 rounded-lg px-3 py-2 text-xs">
-                  <TriangleAlert
-                    className="text-status-pending mt-0.5 size-3.5 shrink-0"
-                    aria-hidden
-                  />
-                  <span>
-                    A Claude subscription is for one person. Sharing it with the
-                    organization may break Anthropic&apos;s terms and get the
-                    account limited.
-                  </span>
-                </div>
-              </>
-            ) : null}
-          </div>
-          <div className="flex justify-end gap-2">
-            <Button type="button" variant="outline" onClick={onClose}>
-              Cancel
-            </Button>
-            <Button type="submit" disabled={!key.trim() || add.isPending}>
-              {add.isPending ? (
-                <Loader2 className="animate-spin" />
+              ) : null}
+              {kind === 'subscription' ? (
+                <TermsWarning provider={provider} />
+              ) : null}
+            </div>
+            <div className="flex justify-end gap-2">
+              <Button type="button" variant="outline" onClick={onClose}>
+                Cancel
+              </Button>
+              {byCommand ? (
+                <Button type="submit">Get the command</Button>
               ) : (
-                'Add fallback'
+                <Button type="submit" disabled={!key.trim() || add.isPending}>
+                  {add.isPending ? (
+                    <Loader2 className="animate-spin" />
+                  ) : (
+                    'Add fallback'
+                  )}
+                </Button>
               )}
-            </Button>
-          </div>
-        </form>
+            </div>
+          </form>
+        )}
       </DialogContent>
     </Dialog>
+  )
+}
+
+// Waiting for the sign-in: fast at first, then slower, then not at all (the
+// code is good for 10 minutes).
+const WAIT_FAST_MS = 3_000
+const WAIT_SLOW_MS = 10_000
+const WAIT_FAST_FOR_MS = 2 * 60_000
+const WAIT_FOR_MS = 10 * 60_000
+
+/**
+ * The `model connect` command whose sign-in becomes this fallback, and the
+ * wait for it: done when a fallback of `provider` shows up that wasn't in
+ * `existing`. "Get a new command" mints another code (the last one stops
+ * working).
+ */
+function FallbackCommand({
+  provider,
+  label,
+  existing,
+  onDone,
+}: {
+  provider: OrgKeyProvider
+  label: string
+  existing: OrgFallback[]
+  onDone: () => void
+}) {
+  const [mintedAt, setMintedAt] = useState(() => Date.now())
+  const code = useQuery({
+    queryKey: ['org-fallback-connect-code', provider, label, mintedAt],
+    queryFn: () => createOrgFallbackConnectCode(provider, label || undefined),
+    staleTime: Infinity,
+    gcTime: 0,
+    retry: false,
+    refetchOnWindowFocus: false,
+  })
+  const [before] = useState(() => new Set(existing.map((f) => f.id)))
+  const lists = useQuery({
+    queryKey: orgFallbacksQueryKey,
+    queryFn: getOrgFallbacks,
+    enabled: code.isSuccess,
+    refetchInterval: () => {
+      const waited = Date.now() - mintedAt
+      if (waited >= WAIT_FOR_MS) return false
+      return waited < WAIT_FAST_FOR_MS ? WAIT_FAST_MS : WAIT_SLOW_MS
+    },
+  })
+  const now = lists.data?.fallbacks[provider] ?? []
+  const at = now.findIndex((f) => !before.has(f.id))
+  const added = at < 0 ? undefined : now[at]
+  const announced = useRef(false)
+  useEffect(() => {
+    if (!added || announced.current) return
+    announced.current = true
+    notifySuccess(
+      `${added.label} is connected.`,
+      added.health === 'serving'
+        ? 'Members without their own subscription run on it now.'
+        : `It's number ${at + 1} in the list.`,
+    )
+    onDone()
+  }, [added, at, onDone])
+  // The code this command shows ran out: say so rather than keep a dead
+  // command and a spinner up.
+  const [expiredCode, setExpiredCode] = useState<string | null>(null)
+  const codeValue = code.data?.code
+  const expiresAt = code.data?.expiresAt
+  useEffect(() => {
+    if (!codeValue || !expiresAt) return
+    const left = new Date(expiresAt).getTime() - Date.now()
+    const timer = window.setTimeout(
+      () => setExpiredCode(codeValue),
+      Math.max(0, left),
+    )
+    return () => window.clearTimeout(timer)
+  }, [codeValue, expiresAt])
+  const expired = Boolean(codeValue) && expiredCode === codeValue
+  const renew = () => setMintedAt(Date.now())
+
+  if (code.isError) {
+    return (
+      <div className="bg-muted/60 space-y-3 rounded-lg p-4">
+        <p role="alert" className="text-destructive">
+          {code.error instanceof Error && code.error.message
+            ? code.error.message
+            : "Couldn't get a command."}
+        </p>
+        <Button size="sm" variant="outline" onClick={renew}>
+          Try again
+        </Button>
+      </div>
+    )
+  }
+  const lead = (
+    <>
+      Run this in a terminal; it opens {COPY[provider].subscription} to sign in.
+      Sign in as the subscription&apos;s account.
+    </>
+  )
+  return (
+    <div className="bg-muted/60 space-y-3 rounded-lg p-4">
+      {code.data ? (
+        <CopyCommand
+          value={connectCommand(COPY[provider].command, code.data.code)}
+          lead={lead}
+        />
+      ) : (
+        <>
+          <p>{lead}</p>
+          <div
+            className="bg-panel-2 text-muted-foreground flex items-center gap-2 rounded-md border px-3 py-2 text-[13px]"
+            aria-busy
+          >
+            <Loader2 className="size-3.5 animate-spin" aria-hidden />
+            Getting the command…
+          </div>
+        </>
+      )}
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+        {expired ? (
+          <span aria-live="polite">This command expired.</span>
+        ) : (
+          <>
+            <span className="flex items-center gap-1.5" aria-live="polite">
+              <Loader2 className="size-3 animate-spin" aria-hidden />
+              Waiting for the sign-in…
+            </span>
+            <span>Works once, for 10 minutes.</span>
+          </>
+        )}
+        <Button
+          variant="link"
+          size="xs"
+          className="text-foreground h-auto px-0 text-sm underline"
+          disabled={code.isFetching}
+          onClick={renew}
+        >
+          Get a new command
+        </Button>
+      </div>
+    </div>
   )
 }
 
