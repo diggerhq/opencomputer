@@ -9,6 +9,7 @@ const ICON: Record<string, ReactNode> = {
   preview: I.globe,
   file: I.doc,
   document: I.doc,
+  device: I.device,
 }
 
 // A result's icon; the ring instead while it is what the thread waits on (R20).

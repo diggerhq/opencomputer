@@ -69,7 +69,7 @@ export interface TrackRow extends RowBase<"track"> {
   createdBy: By;
 }
 
-export type ResultKind = "pr" | "changes" | "preview" | "file" | "document";
+export type ResultKind = "pr" | "changes" | "preview" | "file" | "document" | "device";
 
 export interface ResultRow extends RowBase<"result"> {
   sessionId: string;

@@ -3,10 +3,11 @@ import { Button } from '@/components/ui/button'
 import { Kbd } from '@/components/ui/kbd'
 import { cn } from '@/lib/utils'
 import { useS, useSurface } from '../hooks'
-import { SIDE_MIN, SIDE_WIDTH, type TrackTab } from '../store/surface-state'
+import { SIDE_WIDTH, type TrackTab } from '../store/surface-state'
 import type { TrackView } from '../store/views'
 import { I } from './icons'
 import { DRAG } from './pane-classes'
+import { sideDrag } from './side-drag'
 import { Tip } from './Tip'
 import { TrackDoc } from './TrackDoc'
 import { TrackResults } from './TrackResults'
@@ -18,11 +19,6 @@ import { Mk } from './Mark'
 // then one thread's details as a closable tab, all kept per track. Docked on the right at a width the person drags
 // (double-click resets it), collapsed to a rail with `]`. On a phone it is a
 // sheet over the conversation, open on demand (`sheet`).
-
-// The widest the pane is dragged: a share of the track page, leaving the
-// conversation at least 22rem (352px). The class below holds the same bounds.
-const MAX = 0.6
-const MAIN_MIN = 352
 
 export function TrackSide({
   track,
@@ -53,31 +49,7 @@ export function TrackSide({
   )
   const waiting = track.threads.some((t) => t.mark === 'blocked')
 
-  // Dragged on the element itself, kept once the drag ends.
-  const drag = (e: React.PointerEvent<HTMLDivElement>) => {
-    const el = pane.current
-    const row = el?.parentElement
-    if (!el || !row || e.button !== 0) return
-    e.preventDefault()
-    const handle = e.currentTarget
-    handle.setPointerCapture(e.pointerId)
-    const right = row.getBoundingClientRect().right
-    const max = Math.min(row.clientWidth * MAX, row.clientWidth - MAIN_MIN)
-    let w = el.offsetWidth
-    const move = (m: PointerEvent) => {
-      w = Math.min(max, Math.max(SIDE_MIN, right - m.clientX))
-      el.style.width = `${w}px`
-    }
-    const up = () => {
-      handle.removeEventListener('pointermove', move)
-      handle.removeEventListener('pointerup', up)
-      handle.removeEventListener('pointercancel', up)
-      surface.setSideWidth(w)
-    }
-    handle.addEventListener('pointermove', move)
-    handle.addEventListener('pointerup', up)
-    handle.addEventListener('pointercancel', up)
-  }
+  const drag = sideDrag(pane, surface.setSideWidth)
 
   const tabs: [TrackTab, string, number][] = [
     ['threads', 'Threads', nthreads],

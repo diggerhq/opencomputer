@@ -457,6 +457,12 @@ export function createSurface(o: SurfaceOptions) {
       // A file at an address opens there; one in the workspace opens in the review pane.
       if ((r.type === 'file' || r.type === 'document') && /^https?:/.test(r.ref)) return host.openExternal(r.ref)
       const s = get()
+      // A device opens in its thread's side pane.
+      if (r.type === 'device') {
+        set({ sideHidden: false })
+        if (s.loc.thread === r.sessionId) return after()
+        return go({ ...NOWHERE, thread: r.sessionId, track: s.loc.track })
+      }
       go({ ...NOWHERE, thread: s.loc.thread, track: s.loc.track, result: r.id })
     },
     closeResult() {

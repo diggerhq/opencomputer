@@ -30,7 +30,7 @@ export interface MutationArgs {
   "read.set": { sid: string; seq: number };
   "pref.set": { key: string; value: unknown };
   "doc.save": { tid: string; baseRev: number; text: string; spans: { from: number; to: number; by: string }[] };
-  "result.add": { resultId: string; sid: string; kind: "pr" | "changes" | "preview" | "file" | "document"; ref: string; title: string; meta?: Record<string, unknown> };
+  "result.add": { resultId: string; sid: string; kind: "pr" | "changes" | "preview" | "file" | "document" | "device"; ref: string; title: string; meta?: Record<string, unknown> };
   /** `parts` as review.v1.json has them. */
   "review.save": { resultId: string; head: string; parts: unknown[] };
   /** Merge the result's pull request on GitHub. `head`: the commit the caller saw; another head is `refused` `changed`. */

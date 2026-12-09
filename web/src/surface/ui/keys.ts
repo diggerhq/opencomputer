@@ -130,10 +130,8 @@ export function bindKeys(root: HTMLElement, surface: Surface): () => void {
       '2': plain(() => layout('L2')),
       '3': plain(() => layout('L3')),
       '[': plain(() => surface.toggleList()),
-      // The track page's side pane; a thread open beside its track has none yet.
-      ']': plain(() => {
-        if (!surface.get().loc.thread) surface.toggleSide()
-      }),
+      // The side pane: the track page's, or a thread's (its Device tab).
+      ']': plain(() => surface.toggleSide()),
       'Shift+?': plain(() => surface.setKeysSheet(true)),
       Escape: (e) => {
         const s = surface.get()

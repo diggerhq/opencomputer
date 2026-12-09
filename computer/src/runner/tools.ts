@@ -1,6 +1,6 @@
 // Calvin's tools for a session: send_file and post_card always; the tools that
 // reach the cloud (section 41: start_thread, read_thread, post_thread and the
-// work tools), checkout_repo, request_secret, preview and unpreview when the
+// work tools, device), checkout_repo, request_secret, preview and unpreview when the
 // process that hosts the session wires the hook that serves them (the runner
 // does). `cwd` is read when a tool runs: a spare's tools (work 069) exist
 // before its session has a folder. For the same reason the list is one for
@@ -8,6 +8,7 @@
 // called, and Org enforces the split whatever a runner offers.
 
 import { checkoutTool } from './checkout.js';
+import { deviceTool, LIMRUN_KEY } from './device.js';
 import { type CardSender, postCardTool } from './post-card.js';
 import { type FileSender, sendFileTool } from './send-file.js';
 import type { SessionHooks } from './session.js';
@@ -24,6 +25,7 @@ export function calvinTools(cwd: () => string, hooks: SessionHooks, send: FileSe
     sendFileTool(send),
     postCardTool(card),
     ...(hooks.work ? [startThreadTool(cwd, hooks.work), ...threadTools(hooks.work), ...workTools(hooks.work), ...trackTools(hooks.work)] : []),
+    ...(hooks.work ? [deviceTool(hooks.work, { key: () => hooks.secrets?.value(LIMRUN_KEY) })] : []),
     ...(hooks.checkout ? [checkoutTool(hooks.checkout)] : []),
     ...(hooks.requestSecret ? [requestSecretTool(hooks.requestSecret, () => hooks.secrets?.names ?? [])] : []),
     ...(hooks.previews ? previewTools(hooks.previews) : []),
