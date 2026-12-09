@@ -13,6 +13,7 @@ import {
   Ellipsis,
   KeyRound,
   Loader2,
+  Lock,
   Plus,
   TriangleAlert,
   UserRound,
@@ -34,6 +35,12 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import { Input } from '@/components/ui/input'
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipProvider,
+  TooltipTrigger,
+} from '@/components/ui/tooltip'
 import { AuthContext } from '@/hooks/useAuth'
 import { notifyError, notifySuccess } from '@/lib/errors'
 import { cn } from '@/lib/utils'
@@ -63,6 +70,10 @@ const COPY = {
     then: "Codex threads need a member's ChatGPT subscription",
   },
 } as const
+
+// What a member sees in place of the controls: only an admin changes the lists.
+const ADMIN_ONLY =
+  'Only an organization admin can add, reorder or remove fallbacks.'
 
 const count = (n: number) => `${n} fallback${n === 1 ? '' : 's'}`
 
@@ -260,7 +271,25 @@ function FallbackList({
           <Button variant="outline" size="sm" onClick={onAdd}>
             <Plus /> Add fallback
           </Button>
-        ) : null}
+        ) : (
+          <TooltipProvider>
+            <Tooltip>
+              <TooltipTrigger asChild>
+                {/* aria-disabled, not disabled: it stays focusable, so the tooltip shows on hover and focus. */}
+                <Button
+                  variant="outline"
+                  size="sm"
+                  aria-disabled
+                  aria-label={`Add fallback. ${ADMIN_ONLY}`}
+                  className="hover:bg-card cursor-not-allowed opacity-50 active:scale-100"
+                >
+                  <Lock /> Add fallback
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent>{ADMIN_ONLY}</TooltipContent>
+            </Tooltip>
+          </TooltipProvider>
+        )}
       </div>
       <ol className="sm:ml-12">
         {items.map((fallback, index) => (
@@ -301,8 +330,16 @@ export function OrgFallbacks() {
           Members without their own subscription run on the first healthy
           fallback, top to bottom. A rate-limited or rejected one is skipped
           until it recovers.
-          {canManage ? '' : ' Admins manage them.'}
         </p>
+        {canManage ? null : (
+          <p className="bg-muted text-foreground mt-3 flex items-center gap-2 rounded-lg px-3 py-2 text-xs">
+            <Lock
+              className="text-muted-foreground size-3.5 shrink-0"
+              aria-hidden
+            />
+            {ADMIN_ONLY} Ask one if you need a fallback added.
+          </p>
+        )}
       </div>
       {(['anthropic', 'openai'] as const).map((provider) => (
         <FallbackList
