@@ -5,6 +5,7 @@
 //
 //   <SP_DATA>/state/telemetry/spool/        the spool (telemetry-spool.ts), on the data volume so it outlives a reboot
 //   <SP_DATA>/state/telemetry/credential    the latest credential from a `welcome`, which wins over host.env's
+//   <SP_DATA>/state/telemetry/url           the collector URL a `welcome` brought, for the host's log shipper (deploy/vm/logship.sh)
 //
 // Invariants: nothing here throws into the host; every record that will not
 // leave is counted and reported as `telemetry.dropped`. Only runner events
@@ -52,7 +53,7 @@ export function startHostTelemetry(o: HostTelemetryOptions): HostTelemetry {
   // Under state/, which the host user owns (identity.json lives there); <SP_DATA> itself may be root's.
   const dir = path.join(o.dataDir, 'state', 'telemetry');
   const credentialFile = path.join(dir, 'credential');
-  let credential = readCredential(credentialFile) ?? (o.credential || undefined);
+  let credential = readLine(credentialFile) ?? (o.credential || undefined);
   const pending: Partial<Record<DropReason, number>> = {};
   let extra = 0;
   const drop = (reason: DropReason, n: number) => {
@@ -119,6 +120,14 @@ export function startHostTelemetry(o: HostTelemetryOptions): HostTelemetry {
           // Stays off until a restart.
         }
       }
+      if (url && /^https?:\/\//.test(url) && url !== readLine(path.join(dir, 'url'))) {
+        try {
+          mkdirSync(dir, { recursive: true });
+          writeFileSync(path.join(dir, 'url'), `${url}\n`, { mode: 0o600 });
+        } catch {
+          // The log shipper falls back to host.env's URL.
+        }
+      }
       if (!next || next === credential) return;
       credential = next;
       try {
@@ -156,7 +165,7 @@ export function workspaceTelemetry(tm: Telemetry, context: () => Dimensions | un
   };
 }
 
-function readCredential(file: string): string | undefined {
+function readLine(file: string): string | undefined {
   try {
     return readFileSync(file, 'utf8').trim() || undefined;
   } catch {

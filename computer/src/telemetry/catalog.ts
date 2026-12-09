@@ -139,9 +139,16 @@ export const CATALOG = {
     'containers_exited',
     'containers_created',
     'containers_other',
+    'volumes',
     'data_used_pct',
     'podman_bytes',
     'model_proxy_down_s',
+    // Pressure stall information (work 163), share of the last 10 s, 0–100.
+    'io_some_avg10',
+    'io_full_avg10',
+    'mem_some_avg10',
+    'mem_full_avg10',
+    'cpu_some_avg10',
   ),
   // ---------------------------------------------------------------- host: the computer API (work 084 instrumentation)
   // /tmp/build084/instrumentation-catalog.md (v2) is the contract (blue mirrors it). One event per unit of work, never a

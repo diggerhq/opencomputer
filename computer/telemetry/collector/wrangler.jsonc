@@ -3,6 +3,8 @@
 // Secrets (`wrangler secret put`): TINYBIRD_APPEND_TOKEN, REPO_DIGEST_KEY,
 // CREDENTIAL_PUBLIC_KEY. TINYBIRD_API_URL and CREDENTIAL_DENYLIST are vars,
 // set below (a deploy replaces vars not listed here). See README.md.
+// Host logs (work 163): secret AXIOM_INGEST_TOKEN (unset: /v1/logs discards),
+// vars AXIOM_URL and AXIOM_LOGS_DATASET.
 {
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "calvin-telemetry-dev",
@@ -15,5 +17,10 @@
     { "name": "RATE_LIMITER", "namespace_id": "5401", "simple": { "limit": 120, "period": 60 } }
   ],
   "observability": { "enabled": true },
-  "vars": { "TINYBIRD_API_URL": "https://api.us-east.tinybird.co", "CREDENTIAL_DENYLIST": "" }
+  "vars": {
+    "TINYBIRD_API_URL": "https://api.us-east.tinybird.co",
+    "CREDENTIAL_DENYLIST": "",
+    "AXIOM_URL": "https://api.axiom.co",
+    "AXIOM_LOGS_DATASET": "oc-platform-logs-dev"
+  }
 }
