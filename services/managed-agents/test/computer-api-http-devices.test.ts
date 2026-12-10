@@ -237,7 +237,7 @@ describe("a thread done or deleted", () => {
     const later: Promise<unknown>[] = [];
     const r = await call("PUT", `/work/threads/${SID}/done`, { identity: member, env, body: {}, waitUntil: (p) => later.push(p) });
     expect(r.status).toBe(200);
-    expect(o.mutate.mock.calls[0]![1]).toMatchObject({ name: "thread.done", args: { sid: SID } });
+    expect((o.mutate.mock.calls[0] as unknown[])[1]).toMatchObject({ name: "thread.done", args: { sid: SID } });
     await Promise.all(later);
     expect(seen.filter((s) => s.method === "DELETE").map((s) => s.url)).toEqual(["https://api.limrun.com/v1/ios_instances/ios_mine"]);
     expect(ended(o)![1]).toMatchObject({ args: { ref: "ios_mine", meta: { state: "ended" } } });
