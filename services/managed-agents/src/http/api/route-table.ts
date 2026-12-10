@@ -35,6 +35,7 @@ function workRoute(method: string, s: string[]): Route | null {
       // A session's cloud simulator or emulator (devices.ts): its agent's, on the server's Limrun account.
       if (is("POST", 1)) return { op: "work.device.start" };
       if (is("DELETE", 2)) return { op: "work.device.stop", sub: b! };
+      if (is("DELETE", 1)) return { op: "work.device.stop_all" };
       return null;
     case "tell-track":
       return is("POST", 1) ? { op: "work.tell" } : null;
@@ -42,6 +43,8 @@ function workRoute(method: string, s: string[]): Route | null {
       if (is("GET", 3) && c === "diff") return { op: "work.diff", sub: b! };
       if (is("GET", 3) && c === "review") return { op: "work.review", sub: b! };
       if (is("GET", 3) && c === "file") return { op: "work.file", sub: b! };
+      // A person stops the device a device result shows (devices.ts).
+      if (is("POST", 3) && c === "stop") return { op: "work.device.halt", sub: b! };
       return null;
     case "overview":
       return is("GET", 1) ? { op: "work.overview" } : null;
@@ -145,7 +148,7 @@ export function scopeOf(op: string): ApiScope | null {
   if (op === "asks.answer" || op === "asks.dismiss") return "asks:answer";
   if (op === "secrets" || op === "secrets.put" || op === "secrets.delete" || op === "secrets.session.put" || op === "secrets.session.delete") return "secrets:write";
   if (op === "secrets.events" || op === "secrets.session.list") return "sessions:read";
-  if (op === "work.repository.put" || op === "mutate" || op === "work.tell" || op === "work.merge" || op === "work.revert" || op === "work.device.start" || op === "work.device.stop") return "work:write";
+  if (op === "work.repository.put" || op === "mutate" || op === "work.tell" || op === "work.merge" || op === "work.revert" || op.startsWith("work.device.")) return "work:write";
   if (op === "live" || op === "attachments.url") return "sessions:read";
   if (op === "feed" || op === "occurrences" || op === "telemetry") return "sessions:read";
   if (op.startsWith("work.")) return "work:read";
@@ -161,6 +164,6 @@ export const ACTOR_OPS = new Set([
   "events.list", "turns.list", "turns.get", "asks.list", "asks.get", "subagents.list", "subagents.get",
   "feed", "occurrences", "mutate",
   "work.threads", "work.thread", "work.overview", "work.doc", "work.doc.revisions", "work.review", "work.search", "work.repository.get", "work.repository.put", "work.repositories",
-  "live", "work.tell", "work.device.start", "work.device.stop", "work.diff", "work.merge", "work.revert", "work.file", "slack.post", "settings.get", "settings.patch",
+  "live", "work.tell", "work.device.start", "work.device.stop", "work.device.stop_all", "work.device.halt", "work.diff", "work.merge", "work.revert", "work.file", "slack.post", "settings.get", "settings.patch",
   "attachments.list", "attachments.get", "attachments.delete", "attachments.put", "attachments.complete", "attachments.fail", "attachments.url",
 ]);

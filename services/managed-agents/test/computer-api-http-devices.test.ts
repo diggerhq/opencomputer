@@ -50,7 +50,7 @@ function limrun(running: Inst[] = [], builds: Inst[] = []) {
   return seen;
 }
 
-async function call(method: string, path: string, o: { body?: unknown; identity?: RequestIdentity; env?: Record<string, unknown> } = {}) {
+async function call(method: string, path: string, o: { body?: unknown; identity?: RequestIdentity; env?: Record<string, unknown>; waitUntil?: (p: Promise<unknown>) => void } = {}) {
   const url = new URL(`https://blue.test/v1/computer${path}`);
   const stub: ComputerApiStub = { computerApi: vi.fn() };
   const res = await routeComputerApi(
@@ -60,6 +60,7 @@ async function call(method: string, path: string, o: { body?: unknown; identity?
     ORG,
     stub,
     url.pathname.slice("/v1/computer".length),
+    o.waitUntil,
   );
   const text = await res.text();
   return { status: res.status, body: text ? JSON.parse(text) : null };
@@ -145,5 +146,112 @@ describe("DELETE /work/devices/{id}", () => {
     expect((await call("DELETE", "/work/devices/ios_foreign")).status).toBe(404);
     expect(seen.some((s) => s.method === "DELETE")).toBe(false);
     expect(await call("DELETE", "/work/devices/ios_gone")).toEqual({ status: 200, body: { id: "ios_gone", stopped: false } });
+  });
+});
+
+const member = memberIdentity(ORG, "user_01JABCDEFGHJKMNPQRSTVWXYZ0");
+const RID = "res_0123456789abcdef";
+const shown = { provider: "limrun", platform: "ios", state: "ready", startedAt: 1, app: { name: "Greeter" }, stream: { url: "wss://s", token: "stream" } };
+const deviceRow = (ref = "ios_mine", meta: Record<string, unknown> = shown) => ({ kind: "result", id: RID, version: 1, sessionId: SID, type: "device", ref, title: "iPhone · Greeter", state: null, pull: null, meta });
+
+/** Org: the result a person reads, the thread's rows, and the mutations it is asked for. */
+function org(row: ReturnType<typeof deviceRow> | null = deviceRow()) {
+  const o = {
+    result: vi.fn(async () => row),
+    thread: vi.fn(async () => ({ rows: row ? [{ kind: "session", id: SID, version: 1 }, row] : [] })),
+    mutate: vi.fn(async () => ({ protocol: 1, version: 2 })),
+  };
+  return { o, env: { LIM_API_KEY: "lim_key", ORGS: { getByName: vi.fn(() => o) } } };
+}
+/** The mutation that marked the result ended, as the platform. */
+const ended = (o: ReturnType<typeof org>["o"]) => o.mutate.mock.calls.map((c) => c as unknown[]).find((c) => (c[1] as { name: string }).name === "result.add");
+
+describe("DELETE /work/devices", () => {
+  it("deletes every device and build sandbox of the session, and marks its ready device results ended", async () => {
+    const seen = limrun([inst("ios_mine", mine), inst("android_mine", mine), inst("ios_old", mine, "terminated")], [inst("sandbox_1", mine)]);
+    vi.spyOn(console, "log").mockImplementation(() => undefined);
+    const { o, env } = org();
+    const r = await call("DELETE", "/work/devices", { env });
+    expect(r).toEqual({ status: 200, body: { stopped: ["ios_mine", "android_mine"] } });
+    // Listed by the session's labels only.
+    for (const s of seen.filter((x) => x.method === "GET")) expect(s.url).toContain("labelSelector=opencomputer-org%3Dorg_1%2Copencomputer-session%3Dcs_0123456789abcdef");
+    expect(seen.filter((s) => s.method === "DELETE").map((s) => s.url).sort()).toEqual([
+      "https://api.limrun.com/v1/android_instances/android_mine",
+      "https://api.limrun.com/v1/gradle_instances/sandbox_1",
+      "https://api.limrun.com/v1/ios_instances/ios_mine",
+      "https://api.limrun.com/v1/xcode_instances/sandbox_1",
+    ]);
+    const [p, m] = ended(o)!;
+    expect(p).toMatchObject({ kind: "platform", org: ORG });
+    expect(m).toMatchObject({ name: "result.add", args: { resultId: RID, sid: SID, kind: "device", ref: "ios_mine", title: "iPhone · Greeter", meta: { state: "ended", app: { name: "Greeter" }, endedAt: expect.any(Number) } } });
+    expect((m as { args: { meta: object } }).args.meta).not.toHaveProperty("stream");
+  });
+
+  it("is only a session's agent's", async () => {
+    const seen = limrun([inst("ios_mine", mine)]);
+    expect((await call("DELETE", "/work/devices", { identity: member, env: org().env })).status).toBe(403);
+    expect(seen).toEqual([]);
+  });
+});
+
+describe("POST /work/results/{id}/stop", () => {
+  it("a person stops the device a result they see shows, and the result is marked ended", async () => {
+    const seen = limrun([inst("ios_mine", mine)], [inst("sandbox_1", mine)]);
+    vi.spyOn(console, "log").mockImplementation(() => undefined);
+    const { o, env } = org();
+    const r = await call("POST", `/work/results/${RID}/stop`, { identity: member, env });
+    expect(r).toEqual({ status: 200, body: { id: "ios_mine", stopped: true } });
+    expect(o.result).toHaveBeenCalledWith(expect.objectContaining({ kind: "member", org: ORG }), RID);
+    expect(seen.filter((s) => s.method === "DELETE").map((s) => s.url).sort()).toEqual([
+      "https://api.limrun.com/v1/ios_instances/ios_mine",
+      "https://api.limrun.com/v1/xcode_instances/sandbox_1",
+    ]);
+    expect(ended(o)![1]).toMatchObject({ args: { resultId: RID, ref: "ios_mine", meta: { state: "ended" } } });
+    expect(console.log).toHaveBeenCalledWith(expect.stringContaining('"by":"person"'));
+  });
+
+  it("refuses a result it cannot see, one not a device, an instance of another session, and an agent", async () => {
+    const seen = limrun([inst("ios_other", { "opencomputer-org": ORG, "opencomputer-session": "cs_aaaaaaaaaaaaaaaa" })]);
+    expect((await call("POST", `/work/results/${RID}/stop`, { identity: member, env: org(null).env })).status).toBe(404);
+    expect((await call("POST", `/work/results/${RID}/stop`, { identity: member, env: org({ ...deviceRow(), type: "pr" }).env })).status).toBe(404);
+    const other = org(deviceRow("ios_other"));
+    expect((await call("POST", `/work/results/${RID}/stop`, { identity: member, env: other.env })).status).toBe(404);
+    expect(other.o.mutate).not.toHaveBeenCalled();
+    expect((await call("POST", `/work/results/${RID}/stop`, { env: org().env })).status).toBe(403);
+    expect(seen.some((s) => s.method === "DELETE")).toBe(false);
+  });
+
+  it("a device already gone: the result is still marked ended", async () => {
+    limrun();
+    const { o, env } = org();
+    expect(await call("POST", `/work/results/${RID}/stop`, { identity: member, env })).toEqual({ status: 200, body: { id: "ios_mine", stopped: false } });
+    expect(ended(o)![1]).toMatchObject({ args: { meta: { state: "ended" } } });
+  });
+});
+
+describe("a thread done or deleted", () => {
+  it("stops the session's devices after the reply and marks their results ended", async () => {
+    const seen = limrun([inst("ios_mine", mine)]);
+    vi.spyOn(console, "log").mockImplementation(() => undefined);
+    const { o, env } = org();
+    const later: Promise<unknown>[] = [];
+    const r = await call("PUT", `/work/threads/${SID}/done`, { identity: member, env, body: {}, waitUntil: (p) => later.push(p) });
+    expect(r.status).toBe(200);
+    expect(o.mutate.mock.calls[0]![1]).toMatchObject({ name: "thread.done", args: { sid: SID } });
+    await Promise.all(later);
+    expect(seen.filter((s) => s.method === "DELETE").map((s) => s.url)).toEqual(["https://api.limrun.com/v1/ios_instances/ios_mine"]);
+    expect(ended(o)![1]).toMatchObject({ args: { ref: "ios_mine", meta: { state: "ended" } } });
+    expect(console.log).toHaveBeenCalledWith(expect.stringContaining('"by":"thread.done"'));
+  });
+
+  it("does nothing without devices on the server, and a refused done stops nothing", async () => {
+    const seen = limrun([inst("ios_mine", mine)]);
+    const later: Promise<unknown>[] = [];
+    const { o, env } = org();
+    await call("PUT", `/work/threads/${SID}/done`, { identity: member, env: { ORGS: env.ORGS }, body: {}, waitUntil: (p) => later.push(p) });
+    o.mutate.mockResolvedValueOnce({ error: { code: "not_found" } } as never);
+    expect((await call("PUT", `/work/threads/${SID}/done`, { identity: member, env, body: {}, waitUntil: (p) => later.push(p) })).status).toBe(404);
+    await Promise.all(later);
+    expect(seen).toEqual([]);
   });
 });
