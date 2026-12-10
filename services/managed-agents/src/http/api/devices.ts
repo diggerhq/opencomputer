@@ -29,7 +29,7 @@ export const LIMRUN_API = "https://api.limrun.com";
 /** Devices one organization may run at once. */
 export const DEVICES_PER_ORG = 2;
 /** Limrun deletes an instance nobody has used for this long, and any instance after HARD_TIMEOUT. */
-export const INACTIVITY = "15m";
+export const INACTIVITY = "5m";
 export const HARD_TIMEOUT = "4h";
 export const ORG_LABEL = "opencomputer-org";
 export const SESSION_LABEL = "opencomputer-session";

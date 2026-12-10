@@ -23,7 +23,7 @@ import { tool, type CalvinTool } from './tool.js';
 import { answer, keyOf, said, type Work, workId } from './work.js';
 
 /** Limrun deletes a device nobody has used for this long (set by the edge). */
-export const INACTIVITY = '15m';
+export const INACTIVITY = '5m';
 /** Starting waits for the device and its build sandbox to be ready. */
 const START_TIMEOUT = 300_000;
 
