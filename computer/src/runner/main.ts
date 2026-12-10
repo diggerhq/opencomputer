@@ -66,6 +66,7 @@ import type {
 import { log } from '../log.js';
 import { askKey, cloudApi } from './cloud.js';
 import type { Work } from './work.js';
+import { endDevices } from './device.js';
 import { fileResult } from './work-tools.js';
 import { createTelemetry } from '../telemetry/emitter.js';
 import type { Dimensions } from '../telemetry/envelope.js';
@@ -337,7 +338,9 @@ let api: AttachedApi | undefined;
 /** The session's API writer (work 084): takes the journal's lock, serves the API socket. */
 async function link(b: Bound, a: RunnerApi | undefined = spec.api) {
   if (!a?.token || !s || api) return;
-  api = await attachApi(a, s, { owner: b.owner, spec: b, redact: (t) => guard.redact(secrets.redact(t)), suspend: () => ((exiting = true), quit()), slack: slackMessage, attachments: apiAttachments, refusal: () => sub.refusal(), telemetry });
+  // A suspend ends the session, so its devices stop first (device.ts endDevices). An idle exit or a restart
+  // does not: Limrun's inactivity timeout ends an unused device, and the edge stops them when the thread is done.
+  api = await attachApi(a, s, { owner: b.owner, spec: b, redact: (t) => guard.redact(secrets.redact(t)), suspend: () => ((exiting = true), void endDevices(work).finally(quit)), slack: slackMessage, attachments: apiAttachments, refusal: () => sub.refusal(), telemetry });
   // A resume on a machine without them: the API attachments the conversation named come back at their paths, off the turn.
   if (b.sessionId) void restoreAttachments(b.sessionId, { api: work.api }, attachmentsOf(b)).catch((e) => log.warn('attachments: not restored:', e?.message ?? e));
 }

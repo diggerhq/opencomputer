@@ -8,19 +8,27 @@
 // Invariants:
 // - A device is ephemeral; the branch is the source of truth. Limrun ends an
 //   idle device itself (INACTIVITY), the agent stops it when the work is done,
-//   and starting again rebuilds from the branch.
+//   the edge stops it when its thread is done or deleted, a person may stop it
+//   from the Device tab, the runner stops this session's when the session is
+//   suspended (endDevices), and starting again rebuilds from the branch. A turn
+//   ending does not stop it: the person may be trying the build on it.
 // - One device per thread and platform: start reuses this session's (the edge
 //   labels every instance with the organization and session).
 // - OpenComputer's Limrun key stays on the edge (POST and DELETE /work/devices,
 //   services/managed-agents/src/http/api/devices.ts), which creates and deletes
 //   instances and enforces the organization's limit. The agent holds only each
-//   instance's own URL and token (the device's and its build sandbox's), used
-//   with the keyless `lim … set-instance`; the browser gets only the stream
-//   token (view, touch, type), from the result's meta.
+//   instance's own URL and token (the device's and its build sandbox's); the
+//   browser gets only the stream token (view, touch, type), from the result's meta.
+// - The instances are pinned by environment (`pin`: LIM_<KIND>_INSTANCE_URL
+//   and _TOKEN in every command of the session, session-secrets.ts `layer`),
+//   not by `lim … set-instance`, which pins per git worktree: a build in another
+//   directory would find no pin and create an unmanaged sandbox. An env pin is
+//   never replaced, and builds pass --no-create, so a lost one errors instead.
 
 import { z } from 'zod';
+import { log } from '../log.js';
 import { tool, type CalvinTool } from './tool.js';
-import { answer, keyOf, said, type Work, workId } from './work.js';
+import { answer, keyOf, refusal, said, type Work, workId } from './work.js';
 
 /** Limrun deletes a device nobody has used for this long (set by the edge). */
 export const INACTIVITY = '5m';
@@ -67,8 +75,41 @@ export interface DeviceMeta {
 }
 
 const NAMES: Record<Platform, string> = { ios: 'iPhone', android: 'Android' };
+const BUILD_KIND: Record<Platform, 'xcode' | 'gradle'> = { ios: 'xcode', android: 'gradle' };
 
-export function deviceTool(w: Work): CalvinTool {
+/** Sets (or, with `{}`, drops) a layer of variables in every later command of the session. */
+export type Pin = (layer: string, vars: Record<string, string>) => void;
+
+/** The variables that point `lim` at a started device and its build sandbox. */
+export function pinVars(d: Started): Record<string, string> {
+  const P = d.platform.toUpperCase();
+  return {
+    [`LIM_${P}_INSTANCE_URL`]: d.apiUrl,
+    [`LIM_${P}_INSTANCE_TOKEN`]: d.token,
+    ...(d.adbUrl ? { LIM_ANDROID_INSTANCE_ADB_URL: d.adbUrl } : {}),
+    ...(d.build ? { [`LIM_${d.build.kind.toUpperCase()}_INSTANCE_URL`]: d.build.apiUrl, [`LIM_${d.build.kind.toUpperCase()}_INSTANCE_TOKEN`]: d.build.token } : {}),
+  };
+}
+
+/** Whether this process started a device: only then does `endDevices` call the edge. */
+let startedHere = false;
+
+/**
+ * The session ends (suspended): stop every device of the session through the edge, which marks
+ * their results ended, whichever runner process started them. Best effort: logged, never throws.
+ */
+export async function endDevices(w: Work): Promise<void> {
+  if (!startedHere) return;
+  try {
+    const r = (await w.api.call('DELETE', '/work/devices', { timeout: 8_000 })) as { stopped?: string[] };
+    startedHere = false;
+    log.info(`devices stopped as the session ends: ${r?.stopped?.join(', ') || 'none running'}`);
+  } catch (e) {
+    log.warn(`devices not stopped as the session ends: ${refusal(e)}`);
+  }
+}
+
+export function deviceTool(w: Work, pin?: Pin): CalvinTool {
   // The devices this session started, by instance id: what update and stop publish again.
   const mine = new Map<string, DeviceMeta>();
   const publish = (id: string, m: DeviceMeta, key: string) =>
@@ -85,12 +126,15 @@ export function deviceTool(w: Work): CalvinTool {
     'device',
     'A cloud iOS simulator or Android emulator (Limrun) for building, testing and recording the app this thread changes; the person watches and drives the same ' +
       'device live in the thread\'s Device tab. `start` returns the device and a cloud build sandbox attached to it (Xcode for iOS, Gradle for Android), ' +
-      'reusing this thread\'s if they run, with the `lim` commands that select them; pass `app` there or with `update` after each build so the tab shows what ' +
+      'reusing this thread\'s if they run, and pins both in every later command of this session (LIM_IOS_INSTANCE_URL and _TOKEN, LIM_XCODE_INSTANCE_URL and _TOKEN; ' +
+      'Android and Gradle alike), from any directory; pass `app` there or with `update` after each build so the tab shows what ' +
       'runs (name, bundle id, branch, commit, build time, a note on what to try). `stop` when the work is done: a device is ephemeral, it ends after ' +
-      `${INACTIVITY} unused, and you rebuild it from the branch when needed. An organization runs at most a few devices at once.\n` +
-      'Drive it with the `lim` CLI (preinstalled; if missing, `npm install --global lim`) after the `set-instance` commands start gives: `lim ios screenshot`, `lim ios ax tree`, `lim ios tap`, ' +
-      '`lim ios type`, `lim ios record start|stop -o demo.mp4` (Android: `lim android …`). Build in the sandbox from the project directory (`lim xcode build`, ' +
-      '`lim gradle build`): every build installs and launches on the device. Send recordings and screenshots to the person with send_file.',
+      `${INACTIVITY} unused and when the thread is done, and you rebuild it from the branch when needed. An organization runs at most a few devices at once.\n` +
+      'Drive it with the `lim` CLI (preinstalled; if missing, `npm install --global lim`): `lim ios screenshot`, `lim ios ax tree`, `lim ios tap`, ' +
+      '`lim ios type`, `lim ios record start|stop -o demo.mp4` (Android: `lim android …`). Build in the sandbox from the project directory (`lim xcode build . --no-create`, ' +
+      '`lim gradle build --no-create`): every build installs and launches on the device. Never run `lim … create`, `set-instance`, or a build without --no-create: ' +
+      'they would make an instance outside this thread, billed and never cleaned up; if a command finds no instance, run start again. ' +
+      'Send recordings and screenshots to the person with send_file.',
     {
       action: z.enum(['start', 'update', 'stop']),
       platform: z.enum(PLATFORMS).optional().describe('For start; default ios'),
@@ -111,8 +155,10 @@ export function deviceTool(w: Work): CalvinTool {
             stream: d.stream,
           };
           mine.set(d.id, m);
+          startedHere = true;
+          pin?.(`device-${platform}`, pinVars(d));
           await publish(d.id, m, keyOf(tc));
-          return JSON.stringify(started(d));
+          return JSON.stringify(started(d, !!pin));
         });
       const at = pick(id);
       if (!at) return said(id ? `${id} is not a device this thread started` : 'this thread has no running device; start one', true);
@@ -126,6 +172,7 @@ export function deviceTool(w: Work): CalvinTool {
         });
       return answer('device not stopped', async () => {
         await w.api.call('DELETE', `/work/devices/${encodeURIComponent(at)}`, { query: { platform: m.platform } });
+        pin?.(`device-${m.platform}`, {});
         const { stream: _, ...rest } = m;
         const next: DeviceMeta = { ...rest, state: 'ended', endedAt: Date.now() };
         mine.set(at, next);
@@ -138,29 +185,35 @@ export function deviceTool(w: Work): CalvinTool {
 
 const q = (v: string) => `'${v.replace(/'/g, `'\\''`)}'`;
 
-/** The start reply: the device, its build sandbox and the keyless `lim` commands that select them. */
-function started(d: Started) {
+/**
+ * The start reply: the device and its build sandbox, pinned in the session's environment
+ * (`pinned`), else the keyless `lim` exports that select them, to prefix commands with.
+ */
+function started(d: Started, pinned: boolean) {
   const pl = d.platform;
-  const select = [`lim ${pl} set-instance --api-url ${q(d.apiUrl)} --token ${q(d.token)}${d.adbUrl ? ` --adb-websocket-url ${q(d.adbUrl)}` : ''}`];
-  if (d.build) select.push(`lim ${d.build.kind} set-instance --api-url ${q(d.build.apiUrl)} --token ${q(d.build.token)}`);
+  const vars = pinVars(d);
+  const select = pinned
+    ? { pinned: `${Object.keys(vars).join(', ')} are set in every command of this session from now on: lim targets this device and sandbox from any directory` }
+    : { select: `prefix lim commands with: export ${Object.entries(vars).map(([k, v]) => `${k}=${q(v)}`).join(' ')};` };
+  const kind = BUILD_KIND[pl];
   const build = d.build
     ? {
         kind: d.build.kind,
         id: d.build.id,
         attached: d.build.attached,
         how: d.build.attached
-          ? `from the project directory: lim ${d.build.kind} build${d.build.kind === 'xcode' ? ' .' : ''}; every successful build installs and launches on the device`
-          : `the sandbox is not attached to the device: run start again (it reuses both and attaches them), or build with lim ${d.build.kind} build and install the result`,
+          ? `from the project directory: lim ${d.build.kind} build${d.build.kind === 'xcode' ? ' .' : ''} --no-create; every successful build installs and launches on the device`
+          : `the sandbox is not attached to the device: run start again (it reuses both and attaches them), or build with lim ${d.build.kind} build --no-create and install the result`,
       }
-    : { error: `no build sandbox: ${d.buildError ?? 'unknown'}; run start again to retry` };
+    : { error: `no build sandbox: ${d.buildError ?? 'unknown'}; run start again to retry (never build without --no-create: lim ${kind} build would create an unmanaged sandbox)` };
   return {
     id: d.id,
     platform: pl,
     state: 'ready',
-    select,
+    ...select,
     build,
     drive: `lim ${pl} screenshot | ax tree | tap | type | record start, then record stop -o demo.mp4 (send it with send_file)`,
     shownIn: 'the thread\'s Device tab',
-    note: 'These tokens drive only this device and sandbox, and end with them.',
+    note: 'These tokens drive only this device and sandbox, and end with them. Do not run lim set-instance or create.',
   };
 }
