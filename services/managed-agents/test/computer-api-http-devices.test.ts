@@ -96,6 +96,30 @@ describe("POST /work/devices", () => {
     expect(console.log).toHaveBeenCalledWith(expect.stringContaining('"event":"device.started"'));
   });
 
+  it("starts a macOS instance the same way, attached to the session's Xcode sandbox as its Mac", async () => {
+    const seen = limrun([inst("ios_mine", mine)]);
+    vi.spyOn(console, "log").mockImplementation(() => undefined);
+    const r = await call("POST", "/work/devices", { body: { platform: "macos" } });
+    expect(r).toMatchObject({ status: 200, body: {
+      id: "macos_new", platform: "macos", apiUrl: "https://macos_new.lim/api", token: "tok-macos_new",
+      stream: { url: "wss://macos_new.lim/ws", token: "stream-macos_new" },
+      build: { kind: "xcode", id: "sandbox_new", attached: true },
+    } });
+    const creates = seen.filter((s) => s.method === "POST" && s.url.startsWith("https://api.limrun.com"));
+    expect(creates.map((c) => c.url).sort()).toEqual([
+      "https://api.limrun.com/v1/macos_instances?reuseIfExists=true&wait=true",
+      "https://api.limrun.com/v1/xcode_instances?reuseIfExists=true&wait=true",
+    ]);
+    for (const c of creates) expect(c).toMatchObject({ body: { metadata: { labels: mine }, spec: { inactivityTimeout: INACTIVITY, hardTimeout: HARD_TIMEOUT } } });
+    expect(seen.find((s) => s.url === "https://sandbox_new.lim/api/macos")).toMatchObject({
+      method: "POST", auth: "Bearer tok-sandbox_new", body: { apiUrl: "https://macos_new.lim/api", token: "tok-macos_new" },
+    });
+    // Counted with the organization's other devices.
+    expect(seen.some((s) => s.method === "GET" && s.url.startsWith("https://api.limrun.com/v1/macos_instances?labelSelector=opencomputer-org%3Dorg_1"))).toBe(true);
+    limrun([inst("ios_a", { "opencomputer-org": ORG, "opencomputer-session": "cs_aaaaaaaaaaaaaaaa" }), inst("macos_b", { "opencomputer-org": ORG, "opencomputer-session": "cs_bbbbbbbbbbbbbbbb" })]);
+    expect((await call("POST", "/work/devices", { body: { platform: "ios" } })).status).toBe(429);
+  });
+
   it(`refuses a device past ${DEVICES_PER_ORG} running in the organization, but reuses this session's own`, async () => {
     const others = [inst("ios_a", { "opencomputer-org": ORG, "opencomputer-session": "cs_aaaaaaaaaaaaaaaa" }), inst("android_b", { "opencomputer-org": ORG, "opencomputer-session": "cs_bbbbbbbbbbbbbbbb" })];
     let seen = limrun(others);
@@ -119,7 +143,7 @@ describe("POST /work/devices", () => {
     expect(off.status).toBe(409);
     expect(off.body.error).toMatchObject({ code: "feature_unavailable", message: "Devices are not enabled on this server." });
     expect((await call("POST", "/work/devices", { body: { platform: "ios" }, identity: memberIdentity(ORG, "user_01JABCDEFGHJKMNPQRSTVWXYZ0") })).status).toBe(403);
-    expect((await call("POST", "/work/devices", { body: { platform: "macos" } })).status).toBe(400);
+    expect((await call("POST", "/work/devices", { body: { platform: "windows" } })).status).toBe(400);
     expect(seen).toEqual([]);
   });
 });
@@ -135,6 +159,24 @@ describe("DELETE /work/devices/{id}", () => {
       "https://api.limrun.com/v1/xcode_instances/sandbox_1",
     ]);
     expect(console.log).toHaveBeenCalledWith(expect.stringContaining('"event":"device.stopped"'));
+  });
+
+  it("a macOS instance: deletes it; the Xcode sandbox it shares with a running iPhone stays, detached from the Mac", async () => {
+    vi.spyOn(console, "log").mockImplementation(() => undefined);
+    let seen = limrun([inst("macos_mine", mine), inst("ios_mine", mine)], [inst("sandbox_1", mine)]);
+    expect(await call("DELETE", "/work/devices/macos_mine")).toEqual({ status: 200, body: { id: "macos_mine", stopped: true } });
+    expect(seen.filter((s) => s.method === "DELETE").map((s) => s.url).sort()).toEqual([
+      "https://api.limrun.com/v1/macos_instances/macos_mine",
+      "https://sandbox_1.lim/api/macos",
+    ]);
+    expect(seen.find((s) => s.url === "https://sandbox_1.lim/api/macos")).toMatchObject({ auth: "Bearer tok-sandbox_1" });
+    // Alone, its sandbox goes with it.
+    seen = limrun([inst("macos_mine", mine)], [inst("sandbox_1", mine)]);
+    await call("DELETE", "/work/devices/macos_mine?platform=macos");
+    expect(seen.filter((s) => s.method === "DELETE").map((s) => s.url).sort()).toEqual([
+      "https://api.limrun.com/v1/macos_instances/macos_mine",
+      "https://api.limrun.com/v1/xcode_instances/sandbox_1",
+    ]);
   });
 
   it("refuses a device of another session or organization, and a gone one is no error", async () => {
@@ -168,17 +210,18 @@ const ended = (o: ReturnType<typeof org>["o"]) => o.mutate.mock.calls.map((c) =>
 
 describe("DELETE /work/devices", () => {
   it("deletes every device and build sandbox of the session, and marks its ready device results ended", async () => {
-    const seen = limrun([inst("ios_mine", mine), inst("android_mine", mine), inst("ios_old", mine, "terminated")], [inst("sandbox_1", mine)]);
+    const seen = limrun([inst("ios_mine", mine), inst("android_mine", mine), inst("macos_mine", mine), inst("ios_old", mine, "terminated")], [inst("sandbox_1", mine)]);
     vi.spyOn(console, "log").mockImplementation(() => undefined);
     const { o, env } = org();
     const r = await call("DELETE", "/work/devices", { env });
-    expect(r).toEqual({ status: 200, body: { stopped: ["ios_mine", "android_mine"] } });
+    expect(r).toEqual({ status: 200, body: { stopped: ["ios_mine", "android_mine", "macos_mine"] } });
     // Listed by the session's labels only.
     for (const s of seen.filter((x) => x.method === "GET")) expect(s.url).toContain("labelSelector=opencomputer-org%3Dorg_1%2Copencomputer-session%3Dcs_0123456789abcdef");
     expect(seen.filter((s) => s.method === "DELETE").map((s) => s.url).sort()).toEqual([
       "https://api.limrun.com/v1/android_instances/android_mine",
       "https://api.limrun.com/v1/gradle_instances/sandbox_1",
       "https://api.limrun.com/v1/ios_instances/ios_mine",
+      "https://api.limrun.com/v1/macos_instances/macos_mine",
       "https://api.limrun.com/v1/xcode_instances/sandbox_1",
     ]);
     const [p, m] = ended(o)!;

@@ -331,7 +331,7 @@ export const CATALOG = {
   'billing.paywall_shown': edge('reason', 'surface'),
   // Devices (work 002 in native-apps-ws; src/http/api/devices.ts), edge only: a session's cloud simulator or
   // emulator started on OpenComputer's Limrun account, and stopped (Limrun's own timeouts end the rest).
-  // org_id and conversation_id (the session) are the envelope's; platform ios|android; instance_id the device's;
+  // org_id and conversation_id (the session) are the envelope's; platform ios|android|macos; instance_id the device's;
   // build_id its build sandbox's; reused: this session's running device was returned; attached: to the sandbox;
   // by: who stopped it, agent | person | thread.done | thread.delete.
   'device.started': edge('platform', 'instance_id', 'build_id', 'reused', 'attached'),

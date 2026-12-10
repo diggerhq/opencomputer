@@ -1,6 +1,6 @@
 // `POST /work/devices` and `DELETE /work/devices[/{id}]` (work 002 in native-apps-ws): a session's
-// agent starts and stops a cloud iOS simulator or Android emulator on OpenComputer's Limrun
-// account, following Limrun's sandboxed-agents model. The runner's `device` tool
+// agent starts and stops a cloud iOS simulator, Android emulator or macOS virtual machine on
+// OpenComputer's Limrun account, following Limrun's sandboxed-agents model. The runner's `device` tool
 // (computer/src/runner/device.ts) is their caller. A person stops the device a device result
 // shows with `POST /work/results/{id}/stop` (the Device tab's Stop), and marking a thread done
 // or deleting it stops its devices (`endSessionDevices`, after the reply).
@@ -13,6 +13,8 @@
 //   device of that platform (Limrun's reuseIfExists), and stop deletes only an instance whose
 //   labels name the caller's organization and session (a person's: the session of a result they
 //   may read).
+// - iOS and macOS share the session's one Xcode sandbox (same labels, reused), attached to both;
+//   stopping one of them detaches it and keeps the sandbox while the other runs.
 // - A stop the agent did not make (a person's, a thread done) marks the device's result `ended`
 //   itself, as the platform, as the tool's `stop` does.
 // - At most DEVICES_PER_ORG devices run at once per organization, counted from Limrun by label.
@@ -40,10 +42,17 @@ export const HARD_TIMEOUT = "4h";
 export const ORG_LABEL = "opencomputer-org";
 export const SESSION_LABEL = "opencomputer-session";
 
-export type Platform = "ios" | "android";
-const PLATFORMS: readonly Platform[] = ["ios", "android"];
+export type Platform = "ios" | "android" | "macos";
+const PLATFORMS: readonly Platform[] = ["ios", "android", "macos"];
 /** The build sandbox of each platform, and the path on it that attaches the device. */
-const BUILD = { ios: { kind: "xcode", attach: "simulator" }, android: { kind: "gradle", attach: "emulator" } } as const;
+const BUILD = {
+  ios: { kind: "xcode", attach: "simulator" },
+  android: { kind: "gradle", attach: "emulator" },
+  macos: { kind: "xcode", attach: "macos" },
+} as const;
+/** The build sandbox kinds, each once (iOS and macOS share Xcode). */
+const KINDS = [...new Set(PLATFORMS.map((pl) => BUILD[pl].kind))];
+const BAD_PLATFORM = "platform is ios, android or macos.";
 const LIVE = new Set(["creating", "assigned", "ready"]);
 const INSTANCE_ID = /^[A-Za-z0-9_][A-Za-z0-9._-]{0,199}$/;
 
@@ -101,7 +110,7 @@ export async function startDevice(request: Request, env: DevicesEnv, p: Principa
   if ("error" in parsed) return out.error(...parsed.error);
   const body = asObject(parsed.value);
   const platform = (body?.platform ?? "ios") as Platform;
-  if (!PLATFORMS.includes(platform)) return out.error(400, "invalid_request", "platform is ios or android.", { field: "platform" });
+  if (!PLATFORMS.includes(platform)) return out.error(400, "invalid_request", BAD_PLATFORM, { field: "platform" });
   const lim = limrun(key);
   const labels = { [ORG_LABEL]: who.org, [SESSION_LABEL]: who.sid };
   try {
@@ -162,38 +171,52 @@ export async function startDevice(request: Request, env: DevicesEnv, p: Principa
 type Lim = ReturnType<typeof limrun>;
 type Who = { org: string; sid: string };
 
-/** Delete a session's device of a platform when it is live, and the session's build sandboxes of that platform. `null`: no such instance; `false`: not this session's. */
+/**
+ * Delete a session's device of a platform when it is live, and the session's build sandboxes of
+ * that platform; while the session runs a device of another platform on the same sandbox (iOS and
+ * macOS on Xcode), the sandbox stays and only this device is detached. `null`: no such instance;
+ * `false`: not this session's.
+ */
 async function removeDevice(lim: Lim, who: Who, platform: Platform, id: string): Promise<{ was: boolean; build?: string } | null | false> {
-  const kind = BUILD[platform].kind;
+  const { kind, attach } = BUILD[platform];
   const device = await lim<Instance>("GET", `/v1/${platform}_instances/${encodeURIComponent(id)}`);
   if (!device) return null;
   const labels = device.metadata.labels ?? {};
   if (labels[ORG_LABEL] !== who.org || labels[SESSION_LABEL] !== who.sid) return false;
   const was = LIVE.has(device.status.state);
-  const builds = (await lim<Instance[]>("GET", `/v1/${kind}_instances?labelSelector=${selector({ [ORG_LABEL]: who.org, [SESSION_LABEL]: who.sid })}&limit=100`)) ?? [];
-  const live = builds.filter((b) => LIVE.has(b.status.state));
+  const mine = selector({ [ORG_LABEL]: who.org, [SESSION_LABEL]: who.sid });
+  const live = async (k: string) => ((await lim<Instance[]>("GET", `/v1/${k}_instances?labelSelector=${mine}&limit=100`)) ?? []).filter((i) => LIVE.has(i.status.state));
+  const sharing = PLATFORMS.filter((pl) => pl !== platform && BUILD[pl].kind === kind);
+  const [builds, others] = await Promise.all([live(kind), Promise.all(sharing.map(live)).then((l) => l.flat())]);
+  const keep = others.length > 0;
   await Promise.all([
     ...(was ? [lim("DELETE", `/v1/${platform}_instances/${encodeURIComponent(id)}`)] : []),
-    ...live.map((b) => lim("DELETE", `/v1/${kind}_instances/${encodeURIComponent(b.metadata.id)}`)),
+    ...builds.map((b) => (keep ? detach(b, attach) : lim("DELETE", `/v1/${kind}_instances/${encodeURIComponent(b.metadata.id)}`))),
   ]);
-  return { was, ...(live[0] ? { build: live[0].metadata.id } : {}) };
+  return { was, ...(builds[0] && !keep ? { build: builds[0].metadata.id } : {}) };
+}
+
+/** Detach a device from a build sandbox the session keeps; best effort (a build only warns when its device is gone). */
+function detach(build: Instance, attach: string): Promise<unknown> {
+  if (!build.status.apiUrl || !build.status.token) return Promise.resolve();
+  return fetch(`${build.status.apiUrl}/${attach}`, { method: "DELETE", headers: { authorization: `Bearer ${build.status.token}` } })
+    .then((r) => r.body?.cancel().catch(() => undefined), () => undefined);
 }
 
 /** Delete every live device and build sandbox labelled with this session; the devices' ids. */
 async function removeAll(env: DevicesEnv, lim: Lim, who: Who, by: string, waitUntil?: (p: Promise<unknown>) => void): Promise<string[]> {
   const mine = selector({ [ORG_LABEL]: who.org, [SESSION_LABEL]: who.sid });
   const live = async (kind: string) => ((await lim<Instance[]>("GET", `/v1/${kind}_instances?labelSelector=${mine}&limit=100`)) ?? []).filter((i) => LIVE.has(i.status.state)).map((i) => i.metadata.id);
-  const stopped = await Promise.all(PLATFORMS.map(async (platform) => {
-    const kind = BUILD[platform].kind;
-    const [devices, builds] = await Promise.all([live(`${platform}`), live(kind)]);
-    await Promise.all([
-      ...devices.map((id) => lim("DELETE", `/v1/${platform}_instances/${encodeURIComponent(id)}`)),
-      ...builds.map((id) => lim("DELETE", `/v1/${kind}_instances/${encodeURIComponent(id)}`)),
-    ]);
-    for (const id of devices) usage(env, who, "device.stopped", { platform, instance_id: id, by, ...(builds[0] ? { build_id: builds[0] } : {}) }, waitUntil);
-    return devices;
-  }));
-  return stopped.flat();
+  const [devices, builds] = await Promise.all([Promise.all(PLATFORMS.map(live)), Promise.all(KINDS.map(live))]);
+  await Promise.all([
+    ...PLATFORMS.flatMap((platform, i) => devices[i]!.map((id) => lim("DELETE", `/v1/${platform}_instances/${encodeURIComponent(id)}`))),
+    ...KINDS.flatMap((kind, i) => builds[i]!.map((id) => lim("DELETE", `/v1/${kind}_instances/${encodeURIComponent(id)}`))),
+  ]);
+  PLATFORMS.forEach((platform, i) => {
+    const build = builds[KINDS.indexOf(BUILD[platform].kind)]![0];
+    for (const id of devices[i]!) usage(env, who, "device.stopped", { platform, instance_id: id, by, ...(build ? { build_id: build } : {}) }, waitUntil);
+  });
+  return devices.flat();
 }
 
 /** A device result's meta once its device ended: the tool's `stop` (DeviceMeta there), without the stream. */
@@ -221,7 +244,7 @@ export async function stopDevice(env: DevicesEnv, p: Principal, id: string, quer
   if (!key) return unavailable(out);
   const named = query.get("platform");
   const platform = (named ?? PLATFORMS.find((pl) => id.startsWith(`${pl}_`))) as Platform | undefined;
-  if (!platform || !PLATFORMS.includes(platform)) return out.error(400, "invalid_request", "platform is ios or android.", { field: "platform" });
+  if (!platform || !PLATFORMS.includes(platform)) return out.error(400, "invalid_request", BAD_PLATFORM, { field: "platform" });
   const notFound = () => out.error(404, "not_found", "No such device of this session.");
   if (!INSTANCE_ID.test(id)) return notFound();
   try {
