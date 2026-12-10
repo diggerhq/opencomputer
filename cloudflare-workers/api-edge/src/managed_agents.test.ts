@@ -6920,6 +6920,224 @@ describe("organization computer (work 052)", () => {
     );
   });
 
+  it("returns only the organization keys' contract: set, last four and when, per provider", async () => {
+    const { response, fetchMock } = await call(
+      "GET",
+      "/computer/model-key",
+      Response.json({
+        keys: {
+          anthropic: {
+            set: true,
+            last4: "9Q7Z",
+            setAt: "2026-12-06T10:00:00.000Z",
+            sealed: "v1.private",
+          },
+          openai: { set: false, sealed: "v1.private" },
+          other: { set: true },
+        },
+      }),
+    );
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toEqual({
+      keys: {
+        anthropic: { set: true, last4: "9Q7Z", setAt: "2026-12-06T10:00:00.000Z" },
+        openai: { set: false },
+      },
+    });
+    expect(fetchMock.mock.calls[0]?.[0].toString()).toBe(
+      "https://managedagents.test/v1/computer/model-key",
+    );
+  });
+
+  it("refuses an organization key response that shows more than four characters", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    const { response } = await call(
+      "GET",
+      "/computer/model-key",
+      Response.json({
+        keys: {
+          anthropic: { set: false },
+          openai: {
+            set: true,
+            last4: "sk-proj-x",
+            setAt: "2026-12-06T10:00:00.000Z",
+          },
+        },
+      }),
+    );
+    error.mockRestore();
+    expect(response.status).toBe(502);
+  });
+
+  it.each(["anthropic", "openai"])("sets and removes the %s key under its provider", async (provider) => {
+    const set = await call(
+      "PUT",
+      `/computer/model-key/${provider}`,
+      Response.json({
+        key: { set: true, last4: "4H2K", setAt: "2026-12-06T10:00:00.000Z" },
+      }),
+    );
+    expect(set.response.status).toBe(200);
+    await expect(set.response.json()).resolves.toEqual({
+      key: { set: true, last4: "4H2K", setAt: "2026-12-06T10:00:00.000Z" },
+    });
+    expect(set.fetchMock.mock.calls[0]?.[0].toString()).toBe(
+      `https://managedagents.test/v1/computer/model-key/${provider}`,
+    );
+    const { response } = await call(
+      "DELETE",
+      `/computer/model-key/${provider}`,
+      new Response(null, { status: 204 }),
+    );
+    expect(response.status).toBe(204);
+  });
+
+  it("has no bare write and no other provider", async () => {
+    for (const [method, path] of [
+      ["PUT", "/computer/model-key"],
+      ["DELETE", "/computer/model-key"],
+      ["PUT", "/computer/model-key/openrouter"],
+    ]) {
+      const { response, fetchMock } = await call(method, path, new Response(null, { status: 204 }));
+      expect(response.status).toBe(404);
+      expect(fetchMock).not.toHaveBeenCalled();
+    }
+  });
+
+  it("words a refused OpenAI key as OpenAI's, and an Anthropic one as Anthropic's", async () => {
+    const refusal = () =>
+      Response.json(
+        { error: { code: "computer_org_key_format", message: "backend copy" } },
+        { status: 422 },
+      );
+    const openai = await call("PUT", "/computer/model-key/openai", refusal());
+    expect(openai.response.status).toBe(422);
+    expect(JSON.stringify(await openai.response.json())).toContain("That's not an OpenAI API key");
+    const anthropic = await call("PUT", "/computer/model-key/anthropic", refusal());
+    expect(JSON.stringify(await anthropic.response.json())).toContain("That's not an Anthropic API key");
+  });
+
+  it("lets an API key (the CLI) reach the model keys, and nothing else of the computer", async () => {
+    const api = "/api/managed-agents";
+    const keys = await call(
+      "GET",
+      "/computer/model-key",
+      Response.json({ keys: { anthropic: { set: false }, openai: { set: false } } }),
+      api,
+    );
+    expect(keys.response.status).toBe(200);
+    const write = await call(
+      "PUT",
+      "/computer/model-key/openai",
+      Response.json({ key: { set: true, last4: "4H2K", setAt: "2026-12-06T10:00:00.000Z" } }),
+      api,
+    );
+    expect(write.response.status).toBe(200);
+    const status = await call("GET", "/computer", Response.json(computerStatus), api);
+    expect(status.response.status).toBe(404);
+    expect(status.fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("never lets the computer's own key write a model key", async () => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+    const response = await proxyManagedAgents(
+      new Request("https://app.opencomputer.dev/api/managed-agents/computer/model-key/openai", { method: "PUT" }),
+      env,
+      { ...caller, principal: "computer" },
+      "/api/managed-agents",
+    );
+    expect(response.status).toBe(403);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  const fallback = {
+    id: "fb_0123456789abcdef",
+    kind: "subscription",
+    label: "Team Max",
+    last4: "BBBB",
+    addedBy: "Ada",
+    setAt: "2026-12-09T10:00:00.000Z",
+    health: "limited",
+    limitedUntil: "2026-12-09T11:00:00.000Z",
+  };
+
+  it("returns only the fallbacks' contract: no value, no sealed field", async () => {
+    const { response, fetchMock } = await call(
+      "GET",
+      "/computer/model-fallbacks",
+      Response.json({ fallbacks: { anthropic: [{ ...fallback, sealed: "v1.private" }], openai: [] }, canManage: true }),
+    );
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toEqual({ fallbacks: { anthropic: [fallback], openai: [] }, canManage: true });
+    expect(fetchMock.mock.calls[0]?.[0].toString()).toBe("https://managedagents.test/v1/computer/model-fallbacks");
+  });
+
+  it("refuses a fallback response that shows more than four characters", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    const { response } = await call(
+      "GET",
+      "/computer/model-fallbacks",
+      Response.json({ fallbacks: { anthropic: [{ ...fallback, last4: "sk-ant-oat" }], openai: [] } }),
+    );
+    error.mockRestore();
+    expect(response.status).toBe(502);
+  });
+
+  it("adds, reorders, renames and removes fallbacks, and has no other route", async () => {
+    const added = await call("POST", "/computer/model-fallbacks/anthropic", Response.json({ fallback }, { status: 201 }));
+    expect(added.response.status).toBe(201);
+    await expect(added.response.json()).resolves.toEqual({ fallback });
+    const ordered = await call("PUT", "/computer/model-fallbacks/openai/order", Response.json({ fallbacks: [] }));
+    await expect(ordered.response.json()).resolves.toEqual({ fallbacks: [] });
+    const renamed = await call("PATCH", `/computer/model-fallbacks/${fallback.id}`, Response.json({ fallback }));
+    await expect(renamed.response.json()).resolves.toEqual({ fallback });
+    const removed = await call("DELETE", `/computer/model-fallbacks/${fallback.id}`, new Response(null, { status: 204 }));
+    expect(removed.response.status).toBe(204);
+    for (const [method, path] of [
+      ["POST", "/computer/model-fallbacks"],
+      ["DELETE", "/computer/model-fallbacks/anthropic"],
+      ["POST", "/computer/model-fallbacks/openrouter"],
+      ["PATCH", "/computer/model-fallbacks/anthropic/order"],
+      ["DELETE", "/computer/model-fallbacks/fb_nothex"],
+    ]) {
+      const { response, fetchMock } = await call(method!, path!, new Response(null, { status: 204 }));
+      expect(response.status).toBe(404);
+      expect(fetchMock).not.toHaveBeenCalled();
+    }
+  });
+
+  it("passes a fallback refusal's own words through", async () => {
+    const message = "That's not a Claude subscription token. Run `claude setup-token` and paste the sk-ant-oat token it prints.";
+    const refused = await call(
+      "POST",
+      "/computer/model-fallbacks/anthropic",
+      Response.json({ error: { code: "computer_org_key_format", message } }, { status: 422 }),
+    );
+    expect(refused.response.status).toBe(422);
+    expect(JSON.stringify(await refused.response.json())).toContain("claude setup-token");
+  });
+
+  it("lets an API key (the CLI) reach the fallbacks, but never the computer's own key a write", async () => {
+    const list = await call(
+      "GET",
+      "/computer/model-fallbacks",
+      Response.json({ fallbacks: { anthropic: [], openai: [] } }),
+      "/api/managed-agents",
+    );
+    expect(list.response.status).toBe(200);
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+    const response = await proxyManagedAgents(
+      new Request("https://app.opencomputer.dev/api/managed-agents/computer/model-fallbacks/anthropic", { method: "POST" }),
+      env,
+      { ...caller, principal: "computer" },
+      "/api/managed-agents",
+    );
+    expect(response.status).toBe(403);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
   it("forwards a connect with its body and returns the contract", async () => {
     const token = `sk-ant-oat01-${"a".repeat(40)}`;
     const logs = [

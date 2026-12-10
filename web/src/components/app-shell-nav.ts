@@ -4,10 +4,7 @@ import {
   Bot,
   BrainCircuit,
   CalendarClock,
-  Computer,
   Database,
-  FolderKanban,
-  KeyRound,
   KeySquare,
   MessagesSquare,
   Plug,
@@ -122,39 +119,7 @@ export function managedAgentsNav(options: {
     return groups
   }
 
-  if (!options.projectId) {
-    // The organization's computer comes first (work 052); Automations (the
-    // project list) is always there, so the computer's automations have a
-    // place to show up before the first one exists.
-    groups.push({
-      items: [
-        ...(options.computerEnabled
-          ? [
-              { to: '/computer', label: 'Computer', icon: Computer, end: true },
-              {
-                to: '/computer/sessions',
-                label: 'Sessions',
-                icon: MessagesSquare,
-                preview: true,
-              },
-              { to: '/computer/secrets', label: 'Secrets', icon: KeyRound },
-            ]
-          : []),
-        { to: '/automations', label: 'Automations', icon: FolderKanban },
-      ],
-    })
-  }
-
-  groups.push({
-    label: 'Account',
-    items: [
-      {
-        to: '/managed-agents/connections',
-        label: 'Connections',
-        icon: Plug,
-      },
-    ],
-  })
-
+  // Computer, Work, Secrets, Automations, and Connections live in the
+  // account menu. A project page keeps only that project's own links.
   return groups
 }

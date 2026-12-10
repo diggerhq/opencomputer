@@ -4,12 +4,13 @@ import type {
   ComputerAgentConnect,
   SubscriptionProvider,
 } from './computer-api'
+import type { SetupStep } from './computer-state'
 
 // Setup step 1 funnel on /computer (serverless-agents-ws work 081,
 // "Telemetry"). Same shape as `lib/billing-onramp.ts`: one named helper per
-// event. The organization is on the person's identity already
-// (`posthog.identify` in `hooks/auth-provider.tsx` carries `org_id`), so the
-// payloads don't repeat it. Nothing here ever receives a token.
+// event. The organization is the person's PostHog group
+// (`posthog.group` in `hooks/auth-provider.tsx`), so the payloads don't
+// repeat it. Nothing here ever receives a token.
 
 /** The code of a failed connect: the edge's `computer_agent_*` code, the
  * client-side format check, or `unknown` when the server was not reached. */
@@ -20,6 +21,20 @@ export type AgentFailureCode =
 
 export function trackAgentStepShown(): void {
   posthog.capture('computer.setup.agent_shown')
+}
+
+/** Which setup step is on screen. `agent_shown` stays for the existing funnel. */
+export function trackSetupStepShown(step: SetupStep): void {
+  posthog.capture('computer.setup.step_shown', { step })
+}
+
+export function trackGithubSkipped(): void {
+  posthog.capture('computer.setup.github_skipped')
+}
+
+/** A suggested first task was put into the composer. */
+export function trackSuggestionUsed(repoConnected: boolean): void {
+  posthog.capture('computer.work.suggestion_used', { repoConnected })
 }
 
 /**

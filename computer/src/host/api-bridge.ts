@@ -19,6 +19,9 @@
 //   again in `flushMs`; the spool keeps the events. Frames sent around the
 //   mirror (Slack's, `api-result`s) so queue behind at most that much. Only a
 //   write's own session goes regardless, before its `api-result`.
+// - Every other delta goes to the delta link (delta-link.ts, work 118), which
+//   sends those of a watched session as `delta` frames; so do the events, which
+//   close its blocks.
 // - `subagent.progress` deltas (never journaled) go up as `subagent-progress`
 //   frames: the latest values of the session's running subagents, at most once
 //   per `progressMs` (1 s) per session, best effort (lost with the link).
@@ -29,13 +32,13 @@
 //   `WriterPort` for whichever writes now, and `follow` is called whenever that
 //   changes.
 
-import type { CallContext, CallOutcome, SubscribeOptions } from '../api/writer.js';
-import { apiError } from '../api/writer.js';
-import type { Attached, Writer } from '../api/writer.js';
+import { type Attached, apiError, type CallContext, type CallOutcome, callContext, type SubscribeOptions, type Writer } from '../api/writer.js';
 import { isMethod, WRITER_METHODS } from '../api/schema-methods.js';
 import type { ApiError, GatewayToHost, HostToGateway, JournalDelta, JournalEvent, SubagentProgress } from '../protocol.js';
 import { log } from '../log.js';
 import { type DiskRead, Spool, SPOOL_BYTES } from './api-spool.js';
+import { deltaLink } from './delta-link.js';
+import { unavailable } from './unavailable.js';
 import type { MirrorMeter } from './mirror-meter.js';
 
 /** A subscription as the mirror holds it. */
@@ -103,6 +106,7 @@ export function apiBridge(d: BridgeDeps) {
   const holdBytes = d.holdBytes ?? HOLD_BYTES;
   /** Since when flushes have waited for the socket to drain (0: they do not). */
   let heldSince = 0;
+  const deltas = deltaLink({ send: d.send, buffered: () => d.buffered?.() ?? 0, holdBytes, epoch: (sessionId) => spool.get(sessionId)?.epoch });
   /** Per session: the latest progress of each running subagent, whether it changed since the last frame, and when that went. */
   type Progress = { by: Map<string, SubagentProgress>; dirty: boolean; at: number; timer?: NodeJS.Timeout };
   const progress = new Map<string, Progress>();
@@ -158,6 +162,7 @@ export function apiBridge(d: BridgeDeps) {
 
   function received(sessionId: string, e: JournalEvent) {
     if (!spool.push(sessionId, e)) return;
+    deltas.event(sessionId, e);
     const f = follows.get(sessionId);
     if (f && ++f.seen % 64 === 0) f.sub?.ack(e.seq);
     const ws = waiters.get(sessionId);
@@ -171,7 +176,7 @@ export function apiBridge(d: BridgeDeps) {
   }
 
   function progressed(sessionId: string, delta: JournalDelta) {
-    if (delta.type !== 'subagent.progress') return;
+    if (delta.type !== 'subagent.progress') return deltas.delta(sessionId, delta);
     const v = delta.data as SubagentProgress;
     if (typeof v?.subagentId !== 'string') return;
     const p: Progress = progress.get(sessionId) ?? { by: new Map(), dirty: false, at: 0 };
@@ -210,6 +215,7 @@ export function apiBridge(d: BridgeDeps) {
     const gen = ++f.gen;
     f.sub?.close();
     f.sub = undefined;
+    deltas.reset(sessionId); // the writer's catch-up says each open block again
     f.following = true; // `reached` waits for the subscription (review r1 P2-4)
     try {
       await subscribe(sessionId, f, gen);
@@ -232,7 +238,7 @@ export function apiBridge(d: BridgeDeps) {
     const r = await w
       .subscribe({
         after,
-        deltas: true, // `subagent.progress` alone: the writer sends a mirror no others (hub.ts)
+        deltas: true,
         mirror: true,
         onEvent: (e) => {
           if (gen !== f.gen) return;
@@ -291,7 +297,7 @@ export function apiBridge(d: BridgeDeps) {
       return reply({ error: apiError('invalid_request', `${m.method} is not a session writer's method`, 400, { field: 'method' }) });
     const params = withSession(m.params, m.sessionId);
     if ('error' in params) return reply(params);
-    const ctx: CallContext = { actor: m.actor, member: m.member, idempotencyKey: m.idempotencyKey, requestId: m.requestId };
+    const ctx = callContext(m);
     let issued: Promise<CallOutcome> = Promise.resolve({ error: apiError('session_not_found', `no session ${m.sessionId} on this computer`, 404) });
     const step = (chains.get(m.sessionId) ?? Promise.resolve()).then(async () => {
       const w = await d.writer(m.sessionId, true);
@@ -304,7 +310,9 @@ export function apiBridge(d: BridgeDeps) {
       await step;
       outcome = await issued;
     } catch (e) {
-      outcome = { error: apiError('unavailable', String((e as Error)?.message ?? e), 503, { retryable: true }) };
+      // The person reads this message (work 160): an Unavailable's words as they are, anything else in plain words.
+      log.warn(`api: ${m.method} for ${m.sessionId} failed: ${String((e as Error)?.message ?? e)}`);
+      outcome = { error: unavailable(e) ?? apiError('unavailable', 'The computer could not take this message right now.', 503, { retryable: true }) };
     } finally {
       if (chains.get(m.sessionId) === tail) chains.delete(m.sessionId);
     }
@@ -339,6 +347,9 @@ export function apiBridge(d: BridgeDeps) {
     follow,
     api,
     ack,
+    /** `watch` and `block` frames (delta-link.ts). */
+    watch: deltas.watch,
+    block: deltas.block,
     /** The gateway socket is new (after its hello): everything unacked goes again. */
     relinked() {
       d.meter?.relinked();
@@ -352,6 +363,7 @@ export function apiBridge(d: BridgeDeps) {
       f.gen++;
       f.sub?.close();
       follows.delete(sessionId);
+      deltas.forget(sessionId);
       forgetProgress(sessionId);
       d.meter?.forget(sessionId);
     },
@@ -362,6 +374,7 @@ export function apiBridge(d: BridgeDeps) {
     state: (sessionId: string) => spool.get(sessionId),
     stop() {
       stopped = true;
+      deltas.stop();
       if (timer) clearTimeout(timer);
       for (const id of [...progress.keys()]) forgetProgress(id);
       for (const f of follows.values()) {

@@ -26,19 +26,29 @@
 //   whole conversation: the owner's own words under their Slack name and photo
 //   when the app has `chat:write.customize`, anyone else's quoted under their name. Nothing else here posts
 //   to it beyond what the session's own commands (a model switch) say.
+// - a Slack message is a `turns.send` with `slack` (work 118, section 40.11),
+//   and a Slack button an `asks.answer` with `slack`, both only from an actor
+//   `via: 'slack'`: the message goes through the runner's Slack handling
+//   (commands, reactions, files, names) and starts, steers or answers as a
+//   Slack message always has, in the turn the cloud named (`turnId`); the
+//   button acts on its prompt as a click always has (prompts.ts).
 
 import { log } from '../../log.js';
 import { mintId } from '../../session-ids.js';
-import type { ApiActor, ApiDelivery, ApiError, Person } from '../../protocol.js';
+import { NOT_ASKED, type ApiActor, type ApiAttachment, type ApiError, type ApiSurface, type Person, type SlackFile } from '../../protocol.js';
+import type { Linked } from '../../links.js';
+import type { EventDataOf } from '../../api/schema-events.js';
 import type { Actor } from '../../api/schema-objects.js';
 import type { SessionLog } from '../../api/session-log.js';
-import { dispatch, idempotent, type WriteHandlers } from '../../api/read-methods.js';
+import { dispatch, type WriteHandlers } from '../../api/read-methods.js';
 import { apiError, type CallOutcome, type SubscribeOptions, type Subscription, type Writer } from '../../api/writer.js';
 import type { EffortLevel, PermissionMode } from '../../protocol.js';
 import { switchEffort, switchModel, switchSpeed } from '../model-switch.js';
 import type { Session } from '../session.js';
+import type { Attachment } from '../attachments.js';
 import type { AskAnswer } from './asks.js';
-import { type IfBusy, type SentFrom, Tap } from './tap.js';
+import { mayAnswer, prompts } from '../prompts.js';
+import { type IfBusy, messageOrigin, type SentFrom, Tap } from './tap.js';
 import type { ApiWrite } from './write-events.js';
 import { WRITES } from '../../api/schema-methods.js';
 
@@ -49,6 +59,23 @@ interface Waiting {
   turnId: string;
   text: string;
   actor: Actor;
+  attachments: ApiAttachment[];
+  /** The surface it was typed on (design 022 3.1); absent: none named. */
+  surfaceId?: string;
+}
+
+/** What a message carries beside its text, from the `api` frame: its files and its surface. */
+type MessageOrigin = Pick<SentFrom, 'attachments' | 'surfaceId'>;
+
+/** `turns.send`'s `slack`: the Slack message the input is, as the Slack actor read it. `context`: the messages held for the thread since its last turn (none, or one `context` entry). */
+export interface SlackTurn {
+  userId: string;
+  ts: string;
+  files?: SlackFile[];
+  mentioned?: boolean;
+  mentionedInline?: boolean;
+  context?: Linked[];
+  linked?: Linked[];
 }
 
 export interface SessionApiOptions {
@@ -58,7 +85,20 @@ export interface SessionApiOptions {
   suspend(): void;
   /** Runs API sends in order with the runner's Slack deliveries. */
   serial?<T>(job: () => Promise<T>): Promise<T>;
+  /** A Slack message (`turns.send` with `slack`): the runner's Slack handling, in order with its others. Absent: sent as any other message. */
+  slack?(text: string, m: SlackTurn, from: SentFrom): Promise<void>;
+  /**
+   * The files of a message (work 126): fetched with the session's credential into its temp directory, as a Slack
+   * message's are (runner/attachments.ts). Absent: the model is told each could not be downloaded.
+   */
+  attachments?(atts: ApiAttachment[]): Promise<Attachment[]>;
   now?: () => number;
+  /**
+   * Why this runner may run no turn now (model-access.ts's `refusal()`: the host refused its route, or none fits
+   * its harness). A message then fails its turn with the reason instead of starting the harness, as a Slack
+   * message is answered with it. Absent or undefined: turns run.
+   */
+  refusal?(): string | undefined;
   /** Each write call, once it returns (api.write telemetry: write-events.ts). Never awaited. */
   onWrite?(w: ApiWrite): void;
 }
@@ -72,7 +112,8 @@ export const personName = (p: Person): string => p.name ?? p.gitName.replace(/ v
 
 /** Longest echo of a message into Slack; the rest is cut. */
 export const ECHO_MAX = 3_000;
-const VIA: Record<string, string> = { dashboard: 'the web', opc: 'the CLI', api: 'the API' };
+// The service says `app` from work 150 piece 6 on; `dashboard` is what it said before (design 022 X14).
+const VIA: Record<string, string> = { app: 'the web', dashboard: 'the web', opc: 'the CLI', api: 'the API' };
 
 /** A message from outside Slack as posted under its sender's own name: the words, cut, mentions inert. */
 export function echoPlain(text: string): string {
@@ -89,8 +130,10 @@ export function echoText(text: string, actor: Actor): string {
 export class SessionApi implements Writer {
   readonly tap: Tap;
   readonly call: Writer['call'];
+  /** The session's connected surfaces as the platform last sent them on an `api` frame (design 022 3.1); undefined until one carried them. */
+  surfaces?: ApiSurface[];
   private queue: Waiting[] = [];
-  /** Every turn this runner queued or started from the queue: a Delivery.api for one is not queued again. */
+  /** Every turn this runner queued or started from the queue. */
   private taken = new Set<string>();
   private forceTimer?: NodeJS.Timeout;
   private forcing?: string;
@@ -113,17 +156,18 @@ export class SessionApi implements Writer {
     session.hooks.api = this.tap;
     const call = dispatch(log, this.handlers());
     const onWrite = o.onWrite;
-    this.call = !onWrite
-      ? call
-      : async (method, params, ctx) => {
-          if (!WRITES.has(method as never)) return call(method, params, ctx);
-          const t0 = performance.now();
-          const out = await call(method, params, ctx);
-          try {
-            onWrite({ method, params, ctx, ms: performance.now() - t0, out });
-          } catch {} // telemetry never fails a call
-          return out;
-        };
+    this.call = async (method, params, ctx) => {
+      if (ctx.surfaces) this.surfaces = ctx.surfaces;
+      if (!WRITES.has(method as never)) return call(method, params, ctx);
+      const t0 = performance.now();
+      const out = await call(method, params, ctx);
+      try {
+        onWrite?.({ method, params, ctx, ms: performance.now() - t0, out });
+      } catch {} // telemetry never fails a call
+      // A suspend ends the runner once its call is over (its idempotency kept); the socket writes the reply before it closes.
+      if (method === 'sessions.suspend' && !out.error && log.fold.status === 'suspended') this.o.suspend();
+      return out;
+    };
   }
 
   /** A person set the title over the API (kept in the session's info, across restarts): the computer's naming (work 093) leaves it alone. */
@@ -174,6 +218,18 @@ export class SessionApi implements Writer {
   }
 
   /**
+   * The runner serves the session: a journal that left it `suspended` or `starting` (a resume, a send, a wake)
+   * says the agent is up (`runtime.connected`) and idle until a turn runs.
+   */
+  connected() {
+    const was = this.log.fold.status;
+    if (was !== 'suspended' && was !== 'starting') return;
+    const resumed = was === 'suspended' || this.log.fold.turns().some((t) => t.status !== 'queued');
+    this.log.append('runtime.connected', { warm: false, resumed, durationMs: null }, { actor: null });
+    this.tap.setStatus('idle');
+  }
+
+  /**
    * The runner attached: the turns the journal holds `queued` (a runner that
    * died left them, or the host's writer recorded them while none ran) wait
    * here in order, and the first starts when the session is idle.
@@ -183,7 +239,7 @@ export class SessionApi implements Writer {
       // A turn without an author was started by the harness (a subagent ended), not by a message to resend.
       if (t.status !== 'queued' || this.taken.has(t.id) || !t.author) continue;
       this.taken.add(t.id);
-      this.queue.push({ turnId: t.id, text: t.input ?? '', actor: t.author });
+      this.queue.push({ turnId: t.id, text: t.input ?? '', actor: t.author, ...this.receivedOf(t.id) });
     }
     this.idle();
   }
@@ -198,41 +254,64 @@ export class SessionApi implements Writer {
 
   // ---------------------------------------------------------------- sending
 
-  /** A message into the session, as `turns.send` (and a Delivery.api) has it. */
-  async send(text: string, actor: Actor, ifBusy: IfBusy): Promise<CallOutcome> {
+  /** The message's files for the session (Session.send awaits them beside the names): none, or no fetcher, is a note per file that it could not be downloaded. */
+  private files(atts: ApiAttachment[]): Attachment[] | Promise<Attachment[]> {
+    if (!atts.length) return [];
+    if (!this.o.attachments) return atts.map((a) => ({ name: a.name, path: '', mimetype: a.mimetype, error: 'this session cannot fetch attachments' }));
+    return this.o.attachments(atts);
+  }
+
+  /**
+   * The files and the surface a queued turn's `message.received` recorded: its first event, by the journal's turn
+   * index (a resume, after the runner that queued it). So the turn is started as it was sent (piece 11 reads its surface).
+   */
+  private receivedOf(turnId: string): { attachments: ApiAttachment[]; surfaceId?: string } {
+    const first = this.log.journal.turns().find((t) => t.turnId === turnId)?.seq;
+    const e = first === undefined ? undefined : this.log.journal.read(first - 1, 1)[0];
+    const data = e?.type === 'message.received' && e.turnId === turnId ? (e.data as Partial<EventDataOf<'message.received'>>) : undefined;
+    const atts = data?.attachments;
+    // Only the session's own uploads are fetched. A person's Slack file (`external`, its size perhaps unknown) is not
+    // one; none is recorded until work 150 piece 8, which decides how a queued turn gets it.
+    const attachments = Array.isArray(atts) ? atts.flatMap(({ external, bytes, ...a }) => (external || bytes === null ? [] : [{ ...a, bytes }])) : [];
+    return { attachments, ...(data?.surfaceId ? { surfaceId: data.surfaceId } : {}) };
+  }
+
+  /** A message into the session, as `turns.send` has it; `turnId`: the turn it starts, when the caller named one (the cloud's inbox). */
+  async send(text: string, actor: Actor, ifBusy: IfBusy, turnId: string = mintId('tn'), origin: MessageOrigin = {}): Promise<CallOutcome> {
     await this.echo(text, actor);
-    if (!this.busy && !this.queue.length) return this.start({ turnId: mintId('tn'), text, actor }, { ifBusy });
+    const w: Waiting = { turnId, text, actor, attachments: origin.attachments ?? [], surfaceId: origin.surfaceId };
+    if (!this.busy && !this.queue.length) return this.start(w, { ifBusy });
     const cur = this.tap.cur;
-    if (ifBusy === 'interrupt') return this.interruptWith(text, actor);
+    if (ifBusy === 'interrupt') return this.interruptWith(w);
     if (ifBusy === 'steer' && cur) {
-      await this.run(() => this.session.send(text, undefined, [], undefined, { actor, ifBusy }));
+      await this.run(() => this.session.send(text, undefined, this.files(w.attachments), undefined, { ...this.sentFrom(w), ifBusy }));
       return this.sent(cur.id, 'steered');
     }
     if (this.queue.length >= QUEUE_MAX) return fail('queue_full', `at most ${QUEUE_MAX} turns may wait`, 409, { retryable: true, retryAfterMs: 5000 });
-    const w = { turnId: mintId('tn'), text, actor };
-    this.log.append('message.received', { input: text, ifBusy, delivery: 'queued', interruptedTurnIds: [], declinedAskIds: [] }, { turnId: w.turnId, actor });
+    this.log.append('message.received', { input: text, ifBusy, delivery: 'queued', interruptedTurnIds: [], declinedAskIds: [], ...messageOrigin(w) }, { turnId: w.turnId, actor });
     this.log.append('turn.queued', { position: this.queue.length + 1, trigger: 'message', subagentId: null }, { turnId: w.turnId, actor });
     this.queue.push(w);
     this.taken.add(w.turnId);
     return this.sent(w.turnId, 'queued');
   }
 
-  /** A Delivery.api: one the host's writer recorded while no runner ran (`turnId`) starts in that turn, in order; another is a `turns.send`. */
-  async deliver(text: string, d: ApiDelivery): Promise<CallOutcome> {
-    const actor = actorOf(d.actor);
-    if (!d.turnId) {
-      const ctx = { actor: d.actor, member: d.member, idempotencyKey: d.idempotencyKey };
-      return idempotent(this.log, 'turns.send', { sessionId: this.sessionId, input: text, ifBusy: d.ifBusy }, ctx, () => this.send(text, actor, d.ifBusy));
-    }
-    const t = this.log.fold.turn(d.turnId);
-    if (!this.taken.has(d.turnId) && (!t || t.status === 'queued')) {
-      this.taken.add(d.turnId);
-      await this.echo(text, actor);
-      this.queue.push({ turnId: d.turnId, text, actor });
-    }
-    this.taken.add(d.turnId);
-    this.idle();
-    return this.sent(d.turnId, 'queued');
+  /** A Slack message: the runner's Slack handling takes it; the turn it started, if it started one (a command, a steer and an answer to a prompt start none). */
+  private async slackTurn(text: string, m: SlackTurn, actor: Actor, turnId: string, surfaceId: string | undefined): Promise<CallOutcome> {
+    const cur = this.tap.cur?.id;
+    await this.run(() => this.o.slack!(text, m, { actor, turnId, surfaceId }));
+    const t = this.log.fold.turn(turnId);
+    return { result: { turn: t ?? (cur && this.log.fold.turn(cur)) ?? null, delivery: t ? 'started' : cur ? 'steered' : 'none', duplicate: false, seq: this.log.lastSeq } };
+  }
+
+  /** A Slack button: it acts on its prompt as a click does, for the person who pressed it. */
+  private async button(askId: string, b: { userId: string; value: string }): Promise<CallOutcome> {
+    const p = prompts.get(askId);
+    const folded = this.log.fold.ask(askId);
+    if (!p) return folded ? fail('ask_closed', `the ask is ${folded.status}`, 409, { ask: folded }) : fail('ask_not_found', `no ask ${askId}`, 404);
+    const owner = this.o.owner.slackUserId;
+    if (!mayAnswer(p, !owner || b.userId === owner ? 'owner' : 'driver', b.userId)) return fail(NOT_ASKED, 'the prompt waits on someone else', 403);
+    await p.onAction(b.value, b.userId);
+    return { result: { ask: this.log.fold.ask(askId) ?? folded, seq: this.log.lastSeq } };
   }
 
   /** A message from outside Slack, into a Slack session's thread (never throws: `say` logs Slack's refusals). The owner's
@@ -247,8 +326,18 @@ export class SessionApi implements Writer {
   }
 
   private async start(w: Waiting, from: Omit<SentFrom, 'actor' | 'turnId'>): Promise<CallOutcome> {
-    await this.run(() => this.session.send(w.text, undefined, [], undefined, { actor: w.actor, turnId: w.turnId, ...from }));
+    const refused = this.o.refusal?.();
+    if (refused) {
+      this.tap.refused(w.text, { ...this.sentFrom(w), ...from }, refused);
+      return this.sent(w.turnId, from.recorded ? 'queued' : 'started');
+    }
+    await this.run(() => this.session.send(w.text, undefined, this.files(w.attachments), undefined, { ...this.sentFrom(w), ...from }));
     return this.sent(w.turnId, from.recorded ? 'queued' : 'started');
+  }
+
+  /** A message as Session.send passes it to the tap. */
+  private sentFrom(w: Waiting): SentFrom {
+    return { actor: w.actor, turnId: w.turnId, attachments: w.attachments, surfaceId: w.surfaceId };
   }
 
   /** A turn ended: the next queued one starts. */
@@ -263,17 +352,17 @@ export class SessionApi implements Writer {
    * harness stop and the send follow in the background, in order with the
    * API's other sends (Slack's `!!` path, as a person typing it).
    */
-  private interruptWith(text: string, actor: Actor): CallOutcome {
-    const turnId = mintId('tn');
+  private interruptWith(w: Waiting): CallOutcome {
+    const { text, actor, turnId, attachments } = w;
     this.cancelQueued(actor);
     const cur = this.tap.cur;
     if (cur) this.cancelling(cur.id, 'interrupted', actor);
-    const from: SentFrom = { actor, turnId, ifBusy: 'interrupt', interrupts: cur?.id };
+    const from: SentFrom = { ...this.sentFrom(w), ifBusy: 'interrupt', interrupts: cur?.id };
     this.tap.sent(text, undefined, false, from);
     const asks = this.tap.asks.openIds().length > 0;
     void this.run(async () => {
       if (asks) await this.session.interrupt(); // a prompt would take the text as its answer
-      await this.session.send(`!! ${text}`, undefined, [], undefined, { ...from, recorded: true });
+      await this.session.send(`!! ${text}`, undefined, this.files(attachments), undefined, { ...from, recorded: true });
     }).catch((e) => log.error('api interrupt send', e));
     return this.sent(turnId, 'started');
   }
@@ -307,8 +396,15 @@ export class SessionApi implements Writer {
     const fold = this.log.fold;
     const s = this.session;
     return {
-      'turns.send': (p, ctx) => this.send(p.input, actorOf(ctx.actor), p.ifBusy ?? 'queue'),
-      'sessions.compact': (p, ctx) => this.send(`/compact${p.instructions ? ` ${p.instructions}` : ''}`, actorOf(ctx.actor), 'queue'),
+      'turns.send': (p, ctx) => {
+        const slack = p.slack && this.o.slack && ctx.actor.via === 'slack' ? (p.slack as SlackTurn) : undefined;
+        // A message is its text or its files (work 126); the schema allows empty text, so the files are checked here.
+        if (!p.input && !ctx.attachments?.length && !slack?.files?.length) return fail('invalid_request', 'a message needs text or an attachment', 400, { field: 'input' });
+        return slack
+          ? this.slackTurn(p.input, slack, actorOf(ctx.actor), p.turnId ?? mintId('tn'), ctx.surfaceId)
+          : this.send(p.input, actorOf(ctx.actor), p.ifBusy ?? 'queue', p.turnId, ctx);
+      },
+      'sessions.compact': (p, ctx) => this.send(`/compact${p.instructions ? ` ${p.instructions}` : ''}`, actorOf(ctx.actor), 'queue', undefined, { surfaceId: ctx.surfaceId }),
       'sessions.interrupt': (p, ctx) => {
         const actor = actorOf(ctx.actor);
         const cur = this.tap.cur;
@@ -360,10 +456,10 @@ export class SessionApi implements Writer {
         this.tap.asks.closeAll();
         this.log.append('runtime.suspended', { reason: 'requested' }, { actor });
         this.tap.setStatus('suspended');
-        const out = this.sessionResult();
-        this.o.suspend();
-        return out;
+        return this.sessionResult(); // the runner ends after the reply (`call`)
       },
+      // The host started this runner for the call (NEEDS_AGENT): the session is not suspended, so it is returned unchanged.
+      'sessions.resume': () => this.sessionResult(),
       'subagents.stop': async (p, ctx) => {
         const a = this.tap.subagents.get(p.subagentId) ?? fold.subagent(p.subagentId);
         if (!a) return fail('subagent_not_found', `no subagent ${p.subagentId}`, 404);
@@ -374,7 +470,11 @@ export class SessionApi implements Writer {
         await this.stopSubagent(a.id, actorOf(ctx.actor));
         return { result: { subagent: fold.subagent(a.id) ?? a, seq: this.log.lastSeq } };
       },
-      'asks.answer': (p, ctx) => this.ask(p.askId, (asks) => asks.answer(p.askId, p.answer as AskAnswer, actorOf(ctx.actor))),
+      'asks.answer': (p, ctx) => {
+        if (p.slack && ctx.actor.via === 'slack') return this.button(p.askId, p.slack);
+        if (!p.answer) return fail('invalid_request', 'answer is required', 400, { field: 'answer' });
+        return this.ask(p.askId, (asks) => asks.answer(p.askId, p.answer as AskAnswer, actorOf(ctx.actor)));
+      },
       'asks.dismiss': (p, ctx) => this.ask(p.askId, (asks) => asks.dismiss(p.askId, p.message, actorOf(ctx.actor))),
     };
   }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { channelNameFor, isInternalEmail, runSlackConnectInvites, type SlackConnectEnv } from "./slack_connect";
+import { channelNameFor, isInternalEmail, isWorkEmail, runSlackConnectInvites, type SlackConnectEnv } from "./slack_connect";
 
 // The cron's SQL runs against the real schema: the snapshot,
 // then every migration statement it does not already contain, in node:sqlite (see agent_feedback.test.ts for why
@@ -90,13 +90,30 @@ function fakeSlack(errors: Record<string, string | string[]> = {}, taken: string
   return { calls, fetchImpl, methods: () => calls.map((c) => c.method) };
 }
 
-function setup(users: [string, string, number?][]) {
+// blue's migrations 0001 + 0004.
+function sessionsDB(): DatabaseSync {
+  const db = new DatabaseSync(":memory:");
+  db.exec(`CREATE TABLE session_creations (
+    session_id TEXT PRIMARY KEY, account_id TEXT NOT NULL, source TEXT NOT NULL, created_at TEXT NOT NULL,
+    countable INTEGER NOT NULL DEFAULT 1, exclusion_reason TEXT, outcome_at TEXT)`);
+  return db;
+}
+
+// Each user owns org-<id>, which has run a session unless `active` is false.
+function setup(users: [string, string, number?, boolean?][]) {
   const db = schemaDB();
-  for (const [id, email, created] of users) {
+  const sessions = sessionsDB();
+  for (const [id, email, created, active] of users) {
     db.prepare("INSERT INTO users (id, email, created_at) VALUES (?, ?, ?)").run(id, email, created ?? SINCE + 60);
+    db.prepare(
+      `INSERT INTO orgs (id, name, slug, plan, home_cell, owner_user_id, created_at, updated_at)
+       VALUES (?, ?, ?, 'free', 'c1', ?, 0, 0)`,
+    ).run(`org-${id}`, id, `org-${id}`, id);
+    if (active !== false) addSession(sessions, `org-${id}`);
   }
   const env: SlackConnectEnv = {
     OPENCOMPUTER_DB: d1(db),
+    SERVERLESS_AGENTS_DB: d1(sessions),
     SLACK_CONNECT_TOKEN: "xoxp-test",
     SLACK_CONNECT_SINCE: String(SINCE),
     SLACK_CONNECT_TEAM_USER_IDS: "U1,U2,U3",
@@ -105,8 +122,23 @@ function setup(users: [string, string, number?][]) {
     db.prepare("SELECT user_id, channel_name, channel_id, status, attempts, last_error FROM slack_connect_invites ORDER BY user_id").all() as {
       user_id: string; channel_name: string; channel_id: string | null; status: string; attempts: number; last_error: string | null;
     }[];
-  return { db, env, rows };
+  return { db, sessions, env, rows };
 }
+
+let seq = 0;
+function addSession(sessions: DatabaseSync, orgID: string, countable = 1, at = new Date(NOW - 60_000).toISOString()) {
+  sessions
+    .prepare("INSERT INTO session_creations (session_id, account_id, source, created_at, countable) VALUES (?, ?, 'web', ?, ?)")
+    .run(`s${++seq}`, orgID, at, countable);
+}
+
+describe("work email", () => {
+  it("is a company domain, not a mailbox provider", () => {
+    expect(isWorkEmail("a@acme.com")).toBe(true);
+    expect(isWorkEmail("A@Gmail.com")).toBe(false);
+    expect(isWorkEmail("not-an-email")).toBe(false);
+  });
+});
 
 describe("channel names", () => {
   it("names work email by company and free email by address", () => {
@@ -124,11 +156,12 @@ describe("channel names", () => {
 });
 
 describe("runSlackConnectInvites", () => {
-  it("does nothing without a token or a start time", async () => {
+  it("does nothing without a token, a start time or the session index", async () => {
     const { env, rows } = setup([["u1", "jane@acme.com"]]);
     const slack = fakeSlack();
     await runSlackConnectInvites({ ...env, SLACK_CONNECT_TOKEN: undefined }, NOW, slack.fetchImpl);
     await runSlackConnectInvites({ ...env, SLACK_CONNECT_SINCE: undefined }, NOW, slack.fetchImpl);
+    await runSlackConnectInvites({ ...env, SERVERLESS_AGENTS_DB: undefined }, NOW, slack.fetchImpl);
     expect(slack.calls).toEqual([]);
     expect(rows()).toEqual([]);
   });
@@ -148,6 +181,37 @@ describe("runSlackConnectInvites", () => {
 
     await runSlackConnectInvites(env, NOW + 300_000, slack.fetchImpl);
     expect(slack.calls).toHaveLength(4);
+  });
+
+  it("waits for the first session, from any source", async () => {
+    const { env, sessions, rows } = setup([["u1", "jane@acme.com", SINCE + 1, false]]);
+    const slack = fakeSlack();
+    await runSlackConnectInvites(env, NOW, slack.fetchImpl);
+    expect(slack.calls).toEqual([]);
+    expect(rows()).toEqual([]);
+
+    // An uncountable session (an internal or excluded run) does not count.
+    addSession(sessions, "org-u1", 0);
+    await runSlackConnectInvites(env, NOW, slack.fetchImpl);
+    expect(rows()).toEqual([]);
+
+    addSession(sessions, "org-u1");
+    expect(await runSlackConnectInvites(env, NOW, slack.fetchImpl)).toMatchObject({ invited: 1 });
+    expect(rows()).toMatchObject([{ user_id: "u1", status: "invited" }]);
+  });
+
+  it("counts a session in an org the user is a member of", async () => {
+    const { db, sessions, env, rows } = setup([["u1", "jane@acme.com", SINCE + 1, false], ["u2", "bob@acme.com", SINCE + 2, false]]);
+    db.prepare("INSERT INTO org_memberships (org_id, user_id, role, created_at) VALUES ('org-u1', 'u2', 'member', 0)").run();
+    addSession(sessions, "org-u1");
+    await runSlackConnectInvites(env, NOW, fakeSlack().fetchImpl);
+    expect(rows().map((r) => [r.user_id, r.status])).toEqual([["u1", "invited"], ["u2", "invited"]]);
+  });
+
+  it("does not let an inactive signup hold up the queue", async () => {
+    const { env, rows } = setup([["u1", "a@a.com", SINCE + 1, false], ["u2", "b@b.com", SINCE + 2]]);
+    await runSlackConnectInvites({ ...env, SLACK_CONNECT_BATCH: "1" }, NOW, fakeSlack().fetchImpl);
+    expect(rows().map((r) => r.user_id)).toEqual(["u2"]);
   });
 
   it("puts colleagues in one channel and free-email users in their own", async () => {

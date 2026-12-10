@@ -26,7 +26,7 @@ import { lstatSync, readFileSync } from 'node:fs';
 import { log } from '../../log.js';
 import type { CheckoutResult, Person } from '../../protocol.js';
 import {
-  cloneRepo, errText, fetchedAt, forkFetchFresh, freshness, isClone, prepareInBackground, safeKey, serial, workspacePrepared,
+  cloneRepo, errText, fetchedAt, forkFetchFresh, freshness, holding, isClone, prepareInBackground, safeKey, serial, workspacePrepared,
 } from '../../workspaces/clones.js';
 import { type Definition, isLazy, loadDefinition, workspacesEnabled } from '../../workspaces/definition.js';
 import { findRepo, type ForkInfo } from '../../workspaces/fork.js';
@@ -57,10 +57,6 @@ export interface WorkspaceDeps {
 }
 
 export type SandboxWorkspace = ReturnType<typeof sandboxWorkspaces>;
-
-/** `fn` with every one of these clones' worktree locks held, taken in one order whoever asks. */
-const holding = <T>(clones: string[], fn: () => Promise<T>): Promise<T> =>
-  [...new Set(clones)].sort().reduceRight<() => Promise<T>>((inner, c) => () => serial(c, inner), fn)();
 
 /** AGENTS.md and the other root files of the definition, as text, with the repository index when some repository is not checked out. */
 function rootFiles(def: Definition, checkedOut: string[]): TarFile[] {

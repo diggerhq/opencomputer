@@ -18,11 +18,11 @@
    not bundle the cyrillic / greek / latin-ext / vietnamese subsets or the
    unused italic / optical-size variants. */
 @font-face {
-  font-family: 'Inter Variable';
+  font-family: 'Geist Variable';
   font-style: normal;
   font-display: swap;
   font-weight: 100 900;
-  src: url('@fontsource-variable/inter/files/inter-latin-wght-normal.woff2')
+  src: url('@fontsource-variable/geist/files/geist-latin-wght-normal.woff2')
     format('woff2-variations');
 }
 @font-face {
@@ -33,19 +33,41 @@
   src: url('@fontsource-variable/geist-mono/files/geist-mono-latin-wght-normal.woff2')
     format('woff2-variations');
 }
+/* Work surface only (Inter 400 body, 500 emphasis). The rest of the dashboard
+   stays on Geist. Latin subset, same as the faces above. */
+@font-face {
+  font-family: 'Inter Variable';
+  font-style: normal;
+  font-display: swap;
+  font-weight: 100 900;
+  src: url('@fontsource-variable/inter/files/inter-latin-wght-normal.woff2')
+    format('woff2-variations');
+}
 
 @custom-variant dark (&:is(.dark *));
 
 @theme inline {
   /* Type */
   --font-sans:
-    'Inter Variable', ui-sans-serif, system-ui, -apple-system, 'Segoe UI',
-    Roboto, Helvetica, Arial, sans-serif;
+    'Inter Variable', 'Geist Variable', ui-sans-serif, system-ui, -apple-system,
+    'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
   --font-mono:
     'Geist Mono Variable', ui-monospace, 'SF Mono', 'Menlo', 'Consolas',
     monospace;
-  /* Headings use the UI sans (Inter) — serif felt out of place in the app. */
+  /* Headings use the UI sans (Geist) — serif felt out of place in the app. */
   --font-heading: var(--font-sans);
+
+  /* Type sizes beyond Tailwind's scale. reading: agent replies and the
+     person's messages in a thread, read for long stretches. meta: secondary
+     lines, folds and small controls, between xs and sm. mono: code at the
+     reading size, a step under it. (Register new names in lib/utils.ts.) */
+  --text-reading: 15px;
+  --text-reading--line-height: 24px;
+  --text-reading--letter-spacing: -0.005em;
+  --text-meta: 13px;
+  --text-meta--line-height: 20px;
+  --text-mono: 13px;
+  --text-mono--line-height: 21px;
 
   /* shadcn semantic colors -> our tokens */
   --color-background: var(--background);
@@ -60,6 +82,8 @@
   --color-secondary-foreground: var(--secondary-foreground);
   --color-muted: var(--muted);
   --color-muted-foreground: var(--muted-foreground);
+  --color-strong: var(--strong);
+  --color-faint: var(--faint);
   --color-accent: var(--accent);
   --color-accent-foreground: var(--accent-foreground);
   --color-destructive: var(--destructive);
@@ -73,6 +97,10 @@
   --color-panel-2: var(--panel-2);
   --color-row-hover: var(--row-hover);
   --color-row-selected: var(--row-selected);
+  /* hover and pressed as an ink wash, so one class reads on any surface */
+  --color-hover: color-mix(in oklab, var(--foreground) 4%, transparent);
+  --color-pressed: color-mix(in oklab, var(--foreground) 7%, transparent);
+  --ease-snappy: cubic-bezier(0.2, 0, 0, 1);
 
   /* Sidebar */
   --color-sidebar: var(--sidebar);
@@ -119,11 +147,38 @@
 /* Non-inline so the overlay shadow resolves through var(--shadow-overlay) at
    runtime and .dark can deepen it below. */
 @theme {
+  /* The working mark (surface Mark.tsx): a slow fade, calmer than a spin. */
+  --animate-breathe: breathe 2.4s ease-in-out infinite;
+  @keyframes breathe {
+    0%,
+    100% {
+      opacity: 1;
+    }
+    50% {
+      opacity: 0.3;
+    }
+  }
+  @keyframes oc-shimmer {
+    0% {
+      background-position: 120% 0;
+    }
+    100% {
+      background-position: -20% 0;
+    }
+  }
   /* Soft, diffuse elevation for overlays (dialogs, menus, sheets) — large
      blur + negative spread + low opacity, warm-ink tinted, so it reads as a
      gentle lift rather than a crude default drop shadow. */
   --shadow-overlay:
-    0 10px 30px -14px rgb(20 19 17 / 0.1), 0 1px 2px -1px rgb(20 19 17 / 0.04);
+    0 0 0 1px rgb(20 19 17 / 0.03), 0 12px 32px -12px rgb(20 19 17 / 0.12),
+    0 2px 6px -2px rgb(20 19 17 / 0.04);
+  /* raised surfaces (composer, cards) and raised controls (outline,
+     primary). Two layers: a tight contact shadow and a soft ambient one. */
+  --shadow-raised:
+    0 1px 1px rgb(20 19 17 / 0.02), 0 4px 12px -6px rgb(20 19 17 / 0.06);
+  --shadow-control: 0 1px 1px rgb(20 19 17 / 0.04);
+  --shadow-primary:
+    inset 0 1px 0 rgb(255 255 255 / 0.08), 0 1px 1.5px rgb(20 19 17 / 0.14);
 }
 
 /* ------------------------------------------------------------------
@@ -136,42 +191,43 @@
   color-scheme: light;
 
   /* Brand base (verbatim from opencomputer-site-v1) */
-  --background: hsl(40 33% 97%); /* paper #f8f6f1 */
-  --foreground: hsl(45 8% 8%); /* ink */
-  --primary: hsl(45 8% 8%); /* ink */
-  --primary-foreground: hsl(40 33% 97%); /* paper */
-  --radius: 0.25rem; /* sharper corners (was 0.375rem) */
+  --background: #f6f4ef; /* paper */
+  --foreground: #1c1b16; /* ink */
+  --primary: #1c1b16; /* ink buttons */
+  --primary-foreground: #f6f4ef;
+  --radius: 0.3125rem; /* sm 4 · md 5 · lg 7 · xl 9 */
 
   /* Raised surfaces (cards, popovers, dropdowns, dialogs) — warm near-white */
-  --card: hsl(40 40% 99%);
-  --card-foreground: hsl(45 8% 8%);
-  --popover: hsl(40 40% 99%);
-  --popover-foreground: hsl(45 8% 8%);
-  --panel: hsl(40 40% 99%);
-  --panel-2: hsl(40 22% 94%); /* inset surface: table head, code chrome */
+  --card: #fcfaf6;
+  --card-foreground: #1c1b16;
+  --popover: #fcfaf6;
+  --popover-foreground: #1c1b16;
+  --panel: #fcfaf6;
+  --panel-2: #efece4;
 
   /* Subtle fills (hover, secondary buttons, muted chips) */
-  --secondary: hsl(40 22% 94%);
-  --secondary-foreground: hsl(45 8% 8%);
-  --muted: hsl(40 22% 94%);
-  --accent: hsl(40 22% 94%);
-  --accent-foreground: hsl(45 8% 8%);
+  --secondary: #efece4;
+  --secondary-foreground: #1c1b16;
+  --muted: #efece4;
+  --accent: #efece4;
+  --accent-foreground: #1c1b16;
 
-  /* Text ramp (verified on paper) */
-  --muted-foreground: hsl(
-    40 5% 38%
-  ); /* secondary text — ~5.4:1 on paper (site's 53% fails AA) */
+  /* Text ramp (verified on paper): strong for headings and bold, foreground
+     for body, muted for secondary, faint for meta only. */
+  --strong: #12110e;
+  --muted-foreground: #5c564c; /* 6.6:1 on paper */
+  --faint: #625c52; /* 6.0:1 on paper */
 
   /* Lines + focus */
-  --border: hsl(40 14% 87%);
-  --input: hsl(40 14% 82%);
-  --ring: hsl(
-    45 5% 48%
-  ); /* soft grey focus ring (ink was too heavy on inputs) */
+  --border: #e3ddd2;
+  --input: #d8d1c4;
+  --ring: #1264a3; /* brand blue, focus only */
 
   /* Table rows */
-  --row-hover: hsl(40 22% 93%);
-  --row-selected: hsl(40 26% 90%);
+  /* ink washes, so hover is half of selected on any surface (paper,
+     sidebar, card) instead of a fixed colour that matches one of them. */
+  --row-hover: color-mix(in oklab, var(--foreground) 3.5%, transparent);
+  --row-selected: color-mix(in oklab, var(--foreground) 7%, transparent);
 
   /* Destructive (solid button bg; darker than site 60% for AA white text) */
   --destructive: hsl(0 70% 45%);
@@ -206,11 +262,11 @@
   --chart-5: hsl(40 10% 84%);
 
   /* Sidebar (warm, one step off the app bg) */
-  --sidebar: hsl(40 28% 96%);
-  --sidebar-foreground: hsl(45 8% 8%);
-  --sidebar-border: hsl(40 14% 87%);
-  --sidebar-accent: hsl(40 24% 92%);
-  --sidebar-accent-foreground: hsl(45 8% 8%);
+  --sidebar: #f0ede6;
+  --sidebar-foreground: #1c1b16;
+  --sidebar-border: #e3ddd2;
+  --sidebar-accent: #e7e2d8;
+  --sidebar-accent-foreground: #1c1b16;
 
   /* z-index convention (documentation): app chrome stays BELOW Radix
      overlays (which portal at z-50). header z-20 < sidebar z-30 <
@@ -219,65 +275,64 @@
 }
 
 /* Dark theme — the warm-light palette inverted, not a generic cool-dark.
-   Hues stay at 36–40 (paper/ink warmth) and the ramp is lifted off pure
-   black (bg ~12%) so the shell reads as the same product at night rather
-   than a void; surfaces go background → panel → inset as *lighter*
-   steps (light mode's inset-darker relationship mirrors to raised-darker).
-   Status solids brighten for AA text on their now-dark tints; code and
-   terminal surfaces keep their existing warm-dark values since they're
-   already the app's own dark. */
+   Hues stay at 36–40 (paper/ink warmth) with saturation down to 4–6%, so it
+   reads as graphite rather than brown. The shell sits at ~7.5% and surfaces
+   go background → panel → inset as *lighter* steps (light mode's
+   inset-darker relationship mirrors to raised-darker). Body text is held at
+   ~13:1 rather than near-white to cut glare; headings and bold take the
+   brighter --strong. Status tints stay a step off the shell — a tint of the
+   hue, not a slab of it. Work doc 127 has the audit behind these values. */
 .dark {
   color-scheme: dark;
 
-  --background: hsl(36 8% 12%);
-  --foreground: hsl(40 12% 90%);
+  --background: #1a1916;
+  --foreground: #e7e2d6;
+  --strong: #f4f0e6;
 
-  --card: hsl(36 7% 15%);
-  --card-foreground: hsl(40 12% 90%);
-  --popover: hsl(36 7% 15%);
-  --popover-foreground: hsl(40 12% 90%);
-  --panel: hsl(36 7% 15%);
-  --panel-2: hsl(36 6% 18%);
+  --card: hsl(40 6% 10%);
+  --card-foreground: hsl(38 13% 84%);
+  --popover: hsl(40 5% 11.5%);
+  --popover-foreground: hsl(38 13% 84%);
+  --panel: hsl(40 6% 10%);
+  --panel-2: hsl(40 5% 12.7%);
 
-  --secondary: hsl(36 6% 19%);
-  --secondary-foreground: hsl(40 12% 90%);
-  --muted: hsl(36 6% 19%);
-  --accent: hsl(36 6% 19%);
-  --accent-foreground: hsl(40 12% 90%);
+  --secondary: hsl(40 5% 12.7%);
+  --secondary-foreground: hsl(38 13% 84%);
+  --muted: hsl(40 5% 12.7%);
+  --accent: hsl(40 5% 12.7%);
+  --accent-foreground: hsl(38 13% 84%);
 
-  --muted-foreground: hsl(40 6% 62%); /* ~6:1 on background */
+  --muted-foreground: #b3ac9e;
+  --faint: #9c9588;
 
-  --border: hsl(36 6% 22%);
-  --input: hsl(36 6% 28%);
-  --ring: hsl(40 8% 60%);
+  --border: hsl(40 5% 15.7%);
+  --input: hsl(40 6% 21%);
+  --ring: #7eb6e6;
 
-  --row-hover: hsl(36 6% 17%);
-  --row-selected: hsl(36 7% 21%);
-
-  --primary: hsl(40 12% 90%);
-  --primary-foreground: hsl(36 8% 12%);
+  --primary: #e7e2d6;
+  --primary-foreground: #1a1916;
 
   --destructive: hsl(0 62% 50%);
   --destructive-foreground: hsl(0 0% 100%);
 
   --status-running: hsl(142 55% 50%);
-  --status-running-bg: hsl(142 30% 16%);
+  --status-running-bg: hsl(142 25% 10%);
   --status-stopped: hsl(40 6% 65%);
-  --status-stopped-bg: hsl(40 8% 19%);
+  --status-stopped-bg: hsl(40 5% 12.7%);
   --status-hibernated: hsl(222 65% 70%);
-  --status-hibernated-bg: hsl(222 30% 19%);
+  --status-hibernated-bg: hsl(222 25% 12%);
   --status-error: hsl(0 70% 65%);
-  --status-error-bg: hsl(0 35% 19%);
-  --status-pending: hsl(38 85% 60%);
-  --status-pending-bg: hsl(38 40% 18%);
+  --status-error-bg: hsl(0 30% 11%);
+  --status-pending: hsl(36 77% 60%);
+  --status-pending-bg: hsl(37 25% 10%);
 
   /* Code blocks sit a step above the shell bg so they still read as a
-     distinct surface; the terminal stays near-black (recessed). */
-  --code: hsl(36 8% 15%);
+     distinct surface; the terminal stays below it (recessed). */
+  --code: hsl(40 6% 10%);
   --code-foreground: hsl(40 12% 88%);
   --code-muted: hsl(40 6% 54%);
-  --code-border: hsl(36 7% 22%);
-  --terminal: hsl(36 13% 8%);
+  --code-border: hsl(40 5% 15.7%);
+  --terminal: hsl(40 4% 5.7%);
 
   /* Charts — neutral paper ramp (dark → light), inverted from light mode */
   --chart-1: hsl(40 12% 85%);
@@ -286,16 +341,31 @@
   --chart-4: hsl(36 6% 36%);
   --chart-5: hsl(36 6% 26%);
 
-  --sidebar: hsl(36 8% 10%);
-  --sidebar-foreground: hsl(40 12% 90%);
-  --sidebar-border: hsl(36 6% 22%);
-  --sidebar-accent: hsl(36 6% 18%);
-  --sidebar-accent-foreground: hsl(40 12% 90%);
+  --sidebar: #141311;
+  --sidebar-foreground: #e7e2d6;
+  --sidebar-border: hsl(40 4% 13%);
+  --sidebar-accent: hsl(40 5% 12.7%);
+  --sidebar-accent-foreground: hsl(38 13% 84%);
 
   /* Overlays need real elevation on dark — the light-tinted shadow is
      invisible against a dark shell. */
   --shadow-overlay:
-    0 10px 30px -12px rgb(0 0 0 / 0.5), 0 1px 3px -1px rgb(0 0 0 / 0.35);
+    inset 0 1px 0 rgb(255 255 255 / 0.04), 0 16px 40px -12px rgb(0 0 0 / 0.6),
+    0 2px 6px -1px rgb(0 0 0 / 0.3);
+  /* Dark raises with light, not shadow: a 1px top highlight. */
+  --shadow-raised:
+    inset 0 1px 0 rgb(255 255 255 / 0.025), 0 1px 2px rgb(0 0 0 / 0.3),
+    0 6px 18px -10px rgb(0 0 0 / 0.4);
+  --shadow-control:
+    inset 0 1px 0 rgb(255 255 255 / 0.03), 0 1px 1px rgb(0 0 0 / 0.25);
+  --shadow-primary: 0 1px 1.5px rgb(0 0 0 / 0.3);
+}
+
+/* the one focus ring for controls (fields change border instead).
+   1px with a 2px gap: visible on any surface, never a halo. */
+@utility focus-ring {
+  outline: 1px solid var(--ring);
+  outline-offset: 2px;
 }
 
 @layer base {
@@ -310,6 +380,29 @@
   }
   body {
     @apply bg-background text-foreground font-sans antialiased;
+  }
+  ::selection {
+    background: color-mix(in oklab, var(--foreground) 14%, transparent);
+  }
+  table {
+    font-variant-numeric: tabular-nums;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    ::before,
+    ::after {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.01ms !important;
+    }
+  }
+  /* Geist Mono's ligatures draw " --" as if the space were gone: show code as typed. */
+  code,
+  kbd,
+  samp,
+  pre,
+  .font-mono {
+    font-variant-ligatures: none;
   }
 }
 
@@ -336,5 +429,116 @@
   }
   .dark .work-doc .task-list-item > input[type='checkbox']:checked {
     background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 14 14' fill='none' stroke='%23161616' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3.5 7.25l2.25 2.25L10.5 4.75'/%3E%3C/svg%3E");
+  }
+}
+
+/* The caret at the end of a reply that is still streaming (surface Conversation.tsx).
+   A short pulse in the live color, ending visible so reduced motion keeps it. */
+.caret-end::after {
+  content: '';
+  display: inline-block;
+  width: 7px;
+  height: 0.875rem;
+  margin-left: 2px;
+  vertical-align: -2px;
+  border-radius: 1px;
+  background: var(--live, var(--foreground));
+  animation: caret-pulse 1.1s ease-in-out infinite;
+}
+@keyframes caret-pulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.25;
+  }
+}
+
+/* The work surface (/computer/work) is its own full-screen page. Tokens live
+   on <html> so portaled menus and tooltips inherit them, and leave with the
+   page. Filled actions stay ink; brand blue is the live state and the focus
+   ring. Body is 400, emphasis is 500. */
+html:has(.surface) {
+  --font-sans:
+    'Inter Variable', ui-sans-serif, system-ui, -apple-system, 'Segoe UI',
+    Roboto, Helvetica, Arial, sans-serif;
+  --live: #1264a3;
+  --ring: #1264a3;
+  caret-color: var(--live);
+  scrollbar-color: color-mix(in oklab, var(--foreground) 28%, transparent)
+    transparent;
+}
+html:has(.surface) body {
+  font-family: var(--font-sans);
+}
+html:not(.dark):has(.surface) {
+  --foreground: #1c1b16;
+  --strong: #12110e;
+  --card-foreground: #1c1b16;
+  --popover-foreground: #1c1b16;
+  --sidebar-foreground: #1c1b16;
+  --secondary-foreground: #1c1b16;
+  --accent-foreground: #1c1b16;
+}
+html.dark:has(.surface) {
+  --live: #8ec6ef;
+  --ring: #8ec6ef;
+}
+@media (min-width: 701px) {
+  [data-phone-only] {
+    display: none !important;
+  }
+}
+html:has(.surface) :where(p, li, h1, h2, h3) {
+  overflow-wrap: anywhere;
+}
+html:has(.surface) pre {
+  overflow-wrap: normal;
+}
+html:has(.surface) .font-medium,
+html:has(.surface) .font-semibold,
+html:has(.surface) .font-bold {
+  font-weight: 500;
+}
+html:has(.surface) ::selection {
+  background: color-mix(in oklab, var(--live) 28%, transparent);
+}
+html:has(.surface) * {
+  scrollbar-color: color-mix(in oklab, var(--foreground) 28%, transparent)
+    transparent;
+}
+
+/* The live line swaps its words without moving the row. */
+@keyframes oc-line-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+.oc-live-text {
+  animation: oc-line-in 180ms ease-out;
+}
+
+/* A sheen on paper (#F6F4EF): the bar is a few percent of ink, and the pass
+   is only a little lighter. Reduced motion holds the bar still. */
+.oc-shimmer {
+  background-color: color-mix(in oklab, var(--foreground) 7%, transparent);
+  background-image: linear-gradient(
+    100deg,
+    transparent 0%,
+    transparent 38%,
+    color-mix(in oklab, #f6f4ef 70%, transparent) 50%,
+    transparent 62%,
+    transparent 100%
+  );
+  background-size: 220% 100%;
+  animation: oc-shimmer 1.6s ease-in-out infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .oc-shimmer {
+    animation: none;
   }
 }

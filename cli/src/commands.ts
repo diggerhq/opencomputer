@@ -102,6 +102,18 @@ import {
   type MemoryEditDraft,
   type MemoryResourceSummary,
 } from "./memory-commands.js";
+import {
+  COMPUTER_MODEL_KEY_USAGE,
+  formatOrgModelKeys,
+  ORG_KEY_PROVIDERS,
+  orgKeyProvider,
+} from "./computer-model-key.js";
+import {
+  COMPUTER_MODEL_FALLBACKS_USAGE,
+  formatOrgFallbacks,
+  movedOrder,
+  orgFallbackKind,
+} from "./computer-model-fallbacks.js";
 
 export interface GlobalOptions {
   apiUrl?: string;
@@ -370,7 +382,7 @@ async function claudeTokenFromStdin(): Promise<string> {
     throw new CLIError(
       "value_stdin_required",
       "--token-stdin needs the token piped in.",
-      'Use `printf %s "$TOKEN" | npx -y @opencomputer/cli model connect claude --code <code> --token-stdin`, or drop --token-stdin to run `claude setup-token`.',
+      'Use `printf %s "$TOKEN" | npx -y @opencomputer/cli@latest model connect claude --code <code> --token-stdin`, or drop --token-stdin to run `claude setup-token`.',
     );
   const token = (await readStdinValue(true)).trim();
   if (!isClaudeSetupToken(token))
@@ -2355,6 +2367,130 @@ export async function runCommand(
     throw new Error(
       "Use `opencomputer connection connect|reconnect|list|status|attach|detach|grant|revoke|grants|fetch|remove`.",
     );
+  }
+
+  // The organization's model fallbacks (work 164): an ordered list per
+  // provider, the first healthy one serving members without a subscription of
+  // their own. Values are read hidden or from standard input, never printed.
+  if (command === "computer" && args[0] === "model-fallbacks") {
+    args.shift();
+    const action = args.shift();
+    if (action === "list" || action === "show" || action === undefined) {
+      if (args.length) throw new Error(`Unexpected argument: ${args[0]}`);
+      const fallbacks = await client.computerModelFallbacks();
+      if (globals.json) printJSON({ fallbacks });
+      else process.stdout.write(formatOrgFallbacks(fallbacks));
+      return;
+    }
+    if (action === "add") {
+      const provider = orgKeyProvider(option(args, "--provider"));
+      const kind = orgFallbackKind(option(args, "--kind"));
+      const label = option(args, "--label");
+      const valueStdin = flag(args, "--value-stdin");
+      if (args.length)
+        throw new Error(
+          `Unexpected argument: ${args[0]}. The value is read hidden or with --value-stdin, never from the command line.`,
+        );
+      const raw = valueStdin
+        ? await readStdinValue(true)
+        : await readTemplateSecretValue(
+            kind === "subscription"
+              ? "Claude setup token from `claude setup-token` (hidden): "
+              : `${provider === "openai" ? "OpenAI" : "Anthropic"} API key (hidden): `,
+          );
+      const fallback = await client.addComputerModelFallback(provider, {
+        kind,
+        key: raw.trim(),
+        ...(label ? { label } : {}),
+      });
+      if (globals.json) printJSON({ provider, fallback });
+      else
+        process.stdout.write(
+          `Added ${fallback.label} (…${fallback.last4}) to the ${provider} fallbacks${fallback.health === "serving" ? "; it serves now" : ""}.\n`,
+        );
+      return;
+    }
+    if (action === "move") {
+      const id = args.shift();
+      const to = Number(option(args, "--to"));
+      if (!id || !Number.isInteger(to) || to < 1 || args.length)
+        throw new Error(COMPUTER_MODEL_FALLBACKS_USAGE);
+      const all = await client.computerModelFallbacks();
+      const provider = ORG_KEY_PROVIDERS.find((p) => all[p].some((f) => f.id === id));
+      if (!provider) throw new Error(`No fallback ${id}.`);
+      const fallbacks = await client.reorderComputerModelFallbacks(
+        provider,
+        movedOrder(all[provider].map((f) => f.id), id, to),
+      );
+      if (globals.json) printJSON({ provider, fallbacks });
+      else process.stdout.write(formatOrgFallbacks({ ...all, [provider]: fallbacks }));
+      return;
+    }
+    if (action === "rename") {
+      const id = args.shift();
+      const label = option(args, "--label");
+      if (!id || !label || args.length) throw new Error(COMPUTER_MODEL_FALLBACKS_USAGE);
+      const fallback = await client.renameComputerModelFallback(id, label);
+      if (globals.json) printJSON({ fallback });
+      else process.stdout.write(`Renamed ${id} to ${fallback.label}.\n`);
+      return;
+    }
+    if (action === "remove") {
+      const id = args.shift();
+      if (!id || args.length) throw new Error(COMPUTER_MODEL_FALLBACKS_USAGE);
+      await client.removeComputerModelFallback(id);
+      if (globals.json) printJSON({ id, removed: true });
+      else process.stdout.write(`Removed ${id}.\n`);
+      return;
+    }
+    throw new Error(COMPUTER_MODEL_FALLBACKS_USAGE);
+  }
+
+  // The organization's model API keys on its computer: members without a
+  // subscription of their own run on them. The key is read hidden or from
+  // standard input and never printed; only its last four come back.
+  if (command === "computer" && args[0] === "model-key") {
+    args.shift();
+    const action = args.shift();
+    if (action === "show" || action === "list" || action === undefined) {
+      if (args.length) throw new Error(`Unexpected argument: ${args[0]}`);
+      const keys = await client.computerModelKeys();
+      if (globals.json) printJSON({ keys });
+      else process.stdout.write(formatOrgModelKeys(keys));
+      return;
+    }
+    if (action === "set") {
+      const provider = orgKeyProvider(option(args, "--provider"));
+      const valueStdin = flag(args, "--value-stdin");
+      if (args.length)
+        throw new Error(
+          `Unexpected argument: ${args[0]}. The key is read hidden or with --value-stdin, never from the command line.`,
+        );
+      const raw = valueStdin
+        ? await readStdinValue(true)
+        : await readTemplateSecretValue(
+            `${provider === "openai" ? "OpenAI" : "Anthropic"} API key (hidden): `,
+          );
+      const key = await client.setComputerModelKey(provider, raw.trim());
+      if (globals.json) printJSON({ provider, key });
+      else
+        process.stdout.write(
+          `Saved the organization's ${provider === "openai" ? "OpenAI" : "Anthropic"} key${key.set ? ` ending …${key.last4}` : ""}.\n`,
+        );
+      return;
+    }
+    if (action === "remove" || action === "clear") {
+      const provider = orgKeyProvider(option(args, "--provider"));
+      if (args.length) throw new Error(`Unexpected argument: ${args[0]}`);
+      await client.removeComputerModelKey(provider);
+      if (globals.json) printJSON({ provider, removed: true });
+      else
+        process.stdout.write(
+          `Removed the organization's ${provider === "openai" ? "OpenAI" : "Anthropic"} key.\n`,
+        );
+      return;
+    }
+    throw new Error(COMPUTER_MODEL_KEY_USAGE);
   }
 
   // `model` is the noun; `models` and `model-access` (the original name) are

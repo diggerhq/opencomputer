@@ -1,6 +1,6 @@
 // Billing funnel events (serverless-agents-ws 086, "Funnel events"): the same
 // event, by name, to Tinybird (`calvin_events`, the envelope edge.request uses;
-// catalogued as `edge` entries in blue's src/computer/telemetry/catalog.ts) and
+// catalogued as `edge` entries in blue's src/telemetry/catalog.ts) and
 // to PostHog, keyed by org id plus the user id where there is one.
 //
 // Each sink is off unless configured: TINYBIRD_API_URL + TINYBIRD_APPEND_TOKEN,
@@ -85,6 +85,37 @@ export function billingPostHogEvent(
       ...(event.userId ? {} : { $process_person_profile: false }),
     },
   };
+}
+
+/** A product event on the organization group. Same capture shape as billing, ids only. */
+export async function captureOrgEvent(
+  env: BillingEventsEnv,
+  name: string,
+  distinctId: string,
+  orgId: string,
+  data: BillingEvent["data"] = {},
+): Promise<void> {
+  const token = env.POSTHOG_PROJECT_TOKEN?.trim();
+  if (!token || !distinctId || !orgId) return;
+  try {
+    await post(
+      `${(env.POSTHOG_HOST?.trim() || DEFAULT_POSTHOG_HOST).replace(/\/+$/, "")}/i/v0/e/`,
+      { "content-type": "application/json" },
+      JSON.stringify({
+        api_key: token,
+        event: name,
+        distinct_id: distinctId,
+        timestamp: new Date().toISOString(),
+        properties: {
+          ...withoutNulls(data),
+          org_id: orgId,
+          $groups: { organization: orgId },
+        },
+      }),
+    );
+  } catch {
+    // Telemetry never fails the path that asked.
+  }
 }
 
 export async function emitBillingEvent(

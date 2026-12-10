@@ -678,6 +678,12 @@ EOF
 # the runners slice and the host agent's MemoryMax.
 AGENT_UID="$AGENT_UID" bash "$SP_CURRENT/deploy/vm/limits.sh" install
 
+# Sessions cannot resolve public file-drop and paste hosts (tmpfiles.org and
+# the like): an agent once uploaded a person's files to one for a download
+# link. A local resolver answers NXDOMAIN for them, and a nat rule sends the
+# agent's DNS to it; it fails open (deploy/vm/dns-deny.sh).
+AGENT_UID="$AGENT_UID" bash "$SP_CURRENT/deploy/vm/dns-deny.sh" install
+
 # /data grows online when its disk is made bigger (Premium SSD v2 grows without
 # a reboot): a timer extends the ext4 to the disk; never formats, a no-op when
 # sizes match (deploy/vm/grow-data.sh).
@@ -883,7 +889,7 @@ if [[ -f $HOST_ENV ]]; then
   chmod 0600 "$HOST_ENV"; chown root:root "$HOST_ENV"
   log "starting slack-presence-host"
   systemctl enable slack-presence-host.service
-  # Restart picks up the new release; runners are unaffected (see KillMode).
+  # Restart picks up the new release; the new host stops the previous release's runners itself (src/host/release.ts).
   legacy_drain_restart || systemctl restart slack-presence-host.service # ONE-TIME systemd->podman migration (work 103): delete in step 11
   # The relay follows the release too (its clients reconnect after 1012); a no-op unless the host is sp-host.
   systemctl enable -q slack-presence-wire.service

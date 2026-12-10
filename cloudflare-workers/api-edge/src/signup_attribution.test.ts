@@ -166,9 +166,10 @@ describe("signup row and PostHog event", () => {
       NOW_SEC,
     );
     expect(row).toMatchObject({ utm_source: "test", gclid: "g1", channel: "google_ads", auth_method: "GoogleOAuth", first_seen_at: 100 });
-    const event = signupPostHogEvent("phc", row, "o1");
+    const event = signupPostHogEvent("phc", row, "o1", true);
     expect(event).toMatchObject({ event: "signed_up", distinct_id: "u1" });
-    expect(event.properties).toMatchObject({ has_gclid: true, utm_source: "test", channel: "google_ads", plan_intent: "pro" });
+    expect(event.properties).toMatchObject({ has_gclid: true, utm_source: "test", channel: "google_ads", plan_intent: "pro", work_email: true });
+    expect(signupPostHogEvent("phc", row, "o1", false).properties).toMatchObject({ work_email: false });
     expect(JSON.stringify(event)).not.toContain("g1");
   });
 
@@ -227,6 +228,8 @@ describe("browser signup records attribution", () => {
     expect(rows).toHaveLength(1);
     expect(rows[0]).toMatchObject({ utm_source: "test", channel: "referral", client: "web", auth_method: "GitHubOAuth", landing_path: "/" });
     expect(posthog.map((e) => e.event)).toEqual(["signed_up"]);
+    expect(posthog[0]?.properties).toMatchObject({ work_email: true });
+    expect(JSON.stringify(posthog[0])).not.toContain("new@example.com");
 
     // A second login by the same user is not a signup.
     await callback(`oc_ft=${encodeFirstTouch({ utm_source: "other" })}`);

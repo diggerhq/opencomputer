@@ -7,19 +7,8 @@ import {
   useNavigate,
 } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
-import {
-  KeyRound,
-  CreditCard,
-  Settings,
-  LogOut,
-  ChevronsUpDown,
-  Check,
-  Menu,
-  Loader2,
-  ChevronRight,
-} from 'lucide-react'
+import { ChevronsUpDown, Check, Menu, ChevronRight } from 'lucide-react'
 import { useAuth } from '@/hooks/useAuth'
-import { logout } from '@/api/client'
 import { Button } from '@/components/ui/button'
 import {
   Sheet,
@@ -36,6 +25,7 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import { ErrorBoundary } from '@/components/error-boundary'
+import { AccountMenu } from '@/surface/AccountMenu'
 import { ThemeToggle } from '@/components/theme-toggle'
 import { cn } from '@/lib/utils'
 import {
@@ -43,6 +33,7 @@ import {
   BillingWarningBanner,
   HaltModal,
 } from '@/components/billing-surfaces'
+import { PromoBanner, PromoWelcomeModal } from '@/components/promo-surfaces'
 import {
   getManagedMemoryResources,
   getManagedProject,
@@ -129,7 +120,7 @@ function ManagedProjectContext({
   )
 }
 
-function OrgSwitcher() {
+export function OrgSwitcher() {
   const { user, switchOrg } = useAuth()
   const [switching, setSwitching] = useState(false)
   const orgs = user?.orgs ?? []
@@ -179,67 +170,6 @@ function OrgSwitcher() {
             ) : null}
           </DropdownMenuItem>
         ))}
-      </DropdownMenuContent>
-    </DropdownMenu>
-  )
-}
-
-function ManagedProfileMenu({ onNavigate }: { onNavigate?: () => void }) {
-  const { user } = useAuth()
-  const navigate = useNavigate()
-  const goTo = (path: string) => {
-    void navigate(path)
-    onNavigate?.()
-  }
-
-  return (
-    <DropdownMenu>
-      <DropdownMenuTrigger asChild>
-        <button
-          type="button"
-          aria-label="Open profile menu"
-          className="hover:bg-sidebar-accent flex w-full items-center gap-2.5 rounded-md p-1.5 text-left transition-colors"
-        >
-          <span className="bg-secondary text-muted-foreground flex size-7 shrink-0 items-center justify-center rounded-full text-xs font-medium">
-            {user?.email?.charAt(0).toUpperCase() || '?'}
-          </span>
-          <span className="text-foreground min-w-0 flex-1 truncate text-xs">
-            {user?.email}
-          </span>
-          <ChevronsUpDown
-            className="text-muted-foreground/50 size-3.5 shrink-0"
-            aria-hidden
-          />
-        </button>
-      </DropdownMenuTrigger>
-      <DropdownMenuContent
-        side="top"
-        align="start"
-        className="w-(--radix-dropdown-menu-trigger-width) min-w-52"
-      >
-        <DropdownMenuLabel>Account</DropdownMenuLabel>
-        <DropdownMenuSeparator />
-        <DropdownMenuItem onClick={() => goTo('/api-keys')}>
-          <KeyRound className="size-4 opacity-60" aria-hidden />
-          API Keys
-        </DropdownMenuItem>
-        <DropdownMenuItem onClick={() => goTo('/billing')}>
-          <CreditCard className="size-4 opacity-60" aria-hidden />
-          Billing
-        </DropdownMenuItem>
-        <DropdownMenuItem onClick={() => goTo('/settings')}>
-          <Settings className="size-4 opacity-60" aria-hidden />
-          Settings
-        </DropdownMenuItem>
-        {user?.capabilities?.signOut !== false ? (
-          <>
-            <DropdownMenuSeparator />
-            <DropdownMenuItem onClick={() => void logout()}>
-              <LogOut className="size-4 opacity-60" aria-hidden />
-              Sign out
-            </DropdownMenuItem>
-          </>
-        ) : null}
       </DropdownMenuContent>
     </DropdownMenu>
   )
@@ -363,7 +293,7 @@ function SidebarNav({ onNavigate }: { onNavigate?: () => void }) {
       </nav>
 
       <div className="border-t p-3">
-        <ManagedProfileMenu onNavigate={onNavigate} />
+        <AccountMenu side="top" onNavigate={onNavigate} />
       </div>
     </div>
   )
@@ -441,7 +371,12 @@ export default function AppShell() {
       <header className="bg-sidebar sticky top-0 z-20 flex h-14 items-center gap-3 border-b px-4 md:hidden">
         <Sheet open={drawerOpen} onOpenChange={setDrawerOpen}>
           <SheetTrigger asChild>
-            <Button variant="ghost" size="icon" aria-label="Open navigation">
+            <Button
+              variant="ghost"
+              size="icon"
+              className="size-11"
+              aria-label="Open navigation"
+            >
               <Menu className="size-5" />
             </Button>
           </SheetTrigger>
@@ -475,8 +410,10 @@ export default function AppShell() {
       <div className="flex flex-1 flex-col md:pt-16 md:pl-60">
         <div className="sticky top-14 z-20 md:top-16">
           <BillingWarningBanner />
+          <PromoBanner />
         </div>
         <HaltModal />
+        <PromoWelcomeModal />
         <main
           className={cn(
             'mx-auto flex w-full flex-1 flex-col px-4 py-6 sm:px-8',
@@ -492,8 +429,14 @@ export default function AppShell() {
           <ErrorBoundary key={`${user?.orgId ?? ''}:${location.pathname}`}>
             <Suspense
               fallback={
-                <div className="flex min-h-[60vh] items-center justify-center">
-                  <Loader2 className="text-muted-foreground size-5 animate-spin" />
+                <div
+                  className="flex flex-col gap-3 py-2"
+                  role="status"
+                  aria-label="Loading"
+                >
+                  <div className="bg-muted h-6 w-48 animate-pulse rounded-md" />
+                  <div className="bg-muted h-4 w-full max-w-xl animate-pulse rounded-md" />
+                  <div className="bg-muted h-4 max-w-lg animate-pulse rounded-md" />
                 </div>
               }
             >

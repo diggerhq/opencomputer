@@ -1,5 +1,6 @@
 import { DurableObject } from "cloudflare:workers";
 import { Cron } from "croner";
+import { capturePostHog } from "../telemetry/posthog.js";
 
 import {
   appendSlackStream,
@@ -8917,6 +8918,21 @@ export class AccountDurableObject extends DurableObject<Env> {
     if (committed === "stale") return { result: "stale" };
     if (committed === "connected") {
       logSlackSetupPhase(setupId, "exchanging", "connected");
+      const installed = this.slackSetupRow(setupId);
+      const orgId = this.ctx.id.name ?? "";
+      const installer = installed?.owner_user_id ?? "";
+      if (orgId) {
+        this.ctx.waitUntil(capturePostHog(this.env, {
+          event: "slack.installed",
+          distinctId: installer || `org:${orgId}`,
+          orgId,
+          person: Boolean(installer),
+          properties: {
+            ...(installed?.team_id ? { workspace: installed.team_id } : {}),
+            ...(installer ? { installer } : {}),
+          },
+        }));
+      }
     }
     const setup = this.getSlackSetup(setupId)?.setup;
     if (!setup) return { result: "stale" };

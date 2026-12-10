@@ -1,16 +1,18 @@
+import { SELFHOST } from '@/lib/selfhost'
 import { useEffect } from 'react'
 import { Link } from 'react-router-dom'
 import { Sparkles } from 'lucide-react'
 import { Panel } from '@/components/panel'
 import { Button } from '@/components/ui/button'
 import { useCreditState } from '@/hooks/useCreditState'
+import { useBillingPromo } from '@/hooks/useBillingPromo'
+import { trackFirstCompletedSessionOnce } from '@/lib/funnel-analytics'
 import {
-  PLAN_OFFERS,
+  PLAN_NAMES,
   UPGRADE_PLAN,
   billingOnrampV2Enabled,
   formatMinutes,
   planPriceLabel,
-  trackFirstSessionCompleted,
   trackUpsellClicked,
   trackUpsellShown,
   upgradeHref,
@@ -42,7 +44,9 @@ function rememberSession(sessionId: string): { index: number; show: boolean } {
 // Shown under a serverless-agent session once it has finished a turn, during
 // the trial. Sessions don't expose per-session cost, so the card speaks in
 // terms of the trial's work minutes instead.
-export function PostSessionUpsell({
+export const PostSessionUpsell = SELFHOST ? () => null : PostSessionUpsellImpl
+
+function PostSessionUpsellImpl({
   sessionId,
   completed,
   className,
@@ -53,6 +57,8 @@ export function PostSessionUpsell({
 }) {
   const { billing, usagePlan, isHalted, creditsRemainingCents } =
     useCreditState()
+  const price = useBillingPromo().pricing(UPGRADE_PLAN)
+  const deal = price.normalPriceUsd != null
   const minutes = billing?.workMinutes ?? null
   const spentMinutes = minutes
     ? Math.max(0, minutes.granted - minutes.remaining)
@@ -68,12 +74,12 @@ export function PostSessionUpsell({
   const show = seen?.show ?? false
 
   useEffect(() => {
+    if (!completed) return
+    trackFirstCompletedSessionOnce({ sessionId, usagePlan })
+  }, [completed, sessionId, usagePlan])
+
+  useEffect(() => {
     if (!show) return
-    if (seen?.index === 0)
-      trackFirstSessionCompleted({
-        sessionId,
-        usagePlan,
-      })
     trackUpsellShown({
       surface: 'post_session_card',
       plan: UPGRADE_PLAN,
@@ -97,8 +103,18 @@ export function PostSessionUpsell({
             {formatMinutes(minutes.remaining)} left.
           </p>
           <p className="text-muted-foreground mt-0.5">
-            {planPriceLabel(UPGRADE_PLAN)} gives you{' '}
-            {formatMinutes(PLAN_OFFERS[UPGRADE_PLAN].minutes)} a month.
+            {deal ? (
+              <>
+                Black Friday: {PLAN_NAMES[UPGRADE_PLAN]} at ${price.priceUsd}
+                /mo (<s>${price.normalPriceUsd}</s>) gives you{' '}
+                {formatMinutes(price.minutes)} a month.
+              </>
+            ) : (
+              <>
+                {planPriceLabel(UPGRADE_PLAN)} gives you{' '}
+                {formatMinutes(price.minutes)} a month.
+              </>
+            )}
           </p>
         </div>
       </div>
@@ -114,7 +130,9 @@ export function PostSessionUpsell({
             })
           }
         >
-          Upgrade to {planPriceLabel(UPGRADE_PLAN)}
+          {deal
+            ? `Upgrade to ${PLAN_NAMES[UPGRADE_PLAN]} ($${price.priceUsd}/mo)`
+            : `Upgrade to ${planPriceLabel(UPGRADE_PLAN)}`}
         </Link>
       </Button>
     </Panel>

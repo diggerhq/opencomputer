@@ -1,0 +1,84 @@
+appId: dev.opencomputer.desktop
+productName: OpenComputer
+copyright: Copyright © OpenComputer
+directories:
+  output: release
+  buildResources: build
+files:
+  - dist/**
+  - ui/**
+  - package.json
+  - "!dist/**/*.map"
+asar: true
+protocols:
+  - name: OpenComputer
+    schemes: [opencomputer]
+mac:
+  category: public.app-category.developer-tools
+  # One universal build, so one download link serves Apple silicon and Intel;
+  # the zip is what electron-updater installs.
+  target:
+    - target: dmg
+      arch: [universal]
+    - target: zip
+      arch: [universal]
+  artifactName: ${productName}-${version}-${arch}.${ext}
+  hardenedRuntime: true
+  gatekeeperAssess: false
+  entitlements: build/entitlements.mac.plist
+  entitlementsInherit: build/entitlements.mac.plist
+  # CI notarises Developer ID builds using APPLE_ID,
+  # APPLE_APP_SPECIFIC_PASSWORD and APPLE_TEAM_ID. See README.
+  notarize: true
+win:
+  target:
+    - target: nsis
+      arch: [x64]
+  # Unsigned for now: SmartScreen warns on first run. To sign, set CSC_LINK
+  # (or WIN_CSC_LINK when the Mac's certificate is in CSC_LINK) and
+  # CSC_KEY_PASSWORD to a code-signing certificate, and name its subject here
+  # so electron-updater checks updates against it:
+  # publisherName: OpenComputer
+nsis:
+  # A per-user install with no prompts; electron-updater updates it in place.
+  oneClick: true
+  perMachine: false
+  artifactName: ${productName}-Setup-${version}.${ext}
+linux:
+  category: Development
+  # `protocols` above becomes the .desktop file's x-scheme-handler/opencomputer.
+  executableName: opencomputer
+  # The window's WM_CLASS matches the .desktop entry, so docks group them.
+  syncDesktopName: true
+  synopsis: Tracks and threads on OpenComputer
+  description: The OpenComputer desktop app
+  maintainer: OpenComputer <mo@opencomputer.dev>
+  target:
+    - target: AppImage
+      arch: [x64]
+    - target: deb
+      arch: [x64]
+  artifactName: ${productName}-${version}-${arch}.${ext}
+deb:
+  # Without a keyring (gnome-keyring or KWallet) the app keeps no credential
+  # and asks to sign in at each launch.
+  recommends: [gnome-keyring]
+# Section 24.1, "Signing".
+electronFuses:
+  runAsNode: false
+  enableNodeOptionsEnvironmentVariable: false
+  enableNodeCliInspectArguments: false
+  onlyLoadAppFromAsar: true
+  enableEmbeddedAsarIntegrityValidation: true
+  enableCookieEncryption: true
+  grantFileProtocolExtraPrivileges: false
+# The feed: the release workflow uploads release/ to the edge's bucket
+# (README, "Releases"). The app sets the URL itself (UPDATE_URL, compiled in),
+# with the channel its version names.
+publish:
+  provider: generic
+  url: https://app.opencomputer.dev/desktop/updates
+  # The edge serves one byte range per request.
+  useMultipleRangeRequest: false
+# A stable release also writes beta*.yml, so a beta install moves on to it.
+generateUpdatesFilesForAllChannels: true

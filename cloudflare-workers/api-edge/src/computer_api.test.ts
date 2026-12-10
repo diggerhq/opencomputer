@@ -52,6 +52,12 @@ class FakeStatement {
         role: "admin",
       } as T;
     }
+    if (this.sql.includes("SELECT role FROM org_memberships WHERE org_id")) {
+      return { role: "owner" } as T;
+    }
+    if (this.sql.includes("SELECT key_hash FROM api_keys WHERE id")) {
+      return { key_hash: `hash-${String(this.args[0])}` } as T;
+    }
     if (this.sql.includes("FROM org_memberships m LEFT JOIN users u")) {
       return { role: "owner", user_name: "Igor", user_email: "igor@example.com" } as T;
     }
@@ -240,6 +246,13 @@ describe("computer API allowlist", () => {
     ["GET", "/computer/sessions/cs_01h/asks/toolu_1"],
     ["POST", "/computer/sessions/cs_01h/asks/toolu_1/answer"],
     ["POST", "/computer/sessions/cs_01h/asks/toolu_1/dismiss"],
+    ["GET", "/computer/sessions/cs_01h/attachments"],
+    ["GET", "/computer/sessions/cs_01h/attachments/at_01h"],
+    ["DELETE", "/computer/sessions/cs_01h/attachments/at_01h"],
+    ["PUT", "/computer/sessions/cs_01h/attachments/at_01h"],
+    ["POST", "/computer/sessions/cs_01h/attachments/at_01h/complete"],
+    ["POST", "/computer/sessions/cs_01h/attachments/at_01h/fail"],
+    ["GET", "/computer/sessions/cs_01h/attachments/at_01h/url"],
     ["GET", "/computer/sessions/cs_01h/subagents"],
     ["GET", "/computer/sessions/cs_01h/subagents/sa_01h"],
     ["POST", "/computer/sessions/cs_01h/subagents/sa_01h/stop"],
@@ -257,10 +270,6 @@ describe("computer API allowlist", () => {
     ["GET", "/computer/work/repository"],
     ["PUT", "/computer/work/repository"],
     ["GET", "/computer/work/repositories"],
-    ["GET", "/computer/work/items"],
-    ["GET", "/computer/work/items/22"],
-    ["GET", "/computer/work/items/22/history"],
-    ["GET", "/computer/work/sessions/cs_01h/items"],
     ["GET", "/computer/sessions/cs_01h/workspace/archive"],
     ["PUT", "/computer/sessions/cs_01h/workspace/archive"],
     ["GET", "/computer/sessions/cs_01h/workspace/file"],
@@ -277,6 +286,13 @@ describe("computer API allowlist", () => {
     ["POST", "/computer/sessions/cs_01h/aside"],
     ["PUT", "/computer/sessions/cs_01h/workspace/file"],
     ["POST", "/computer/sessions/cs_01h/turns/tn_1"],
+    // Attachments: the row is made by the PUT of its id, there is no POST; the bytes never come here.
+    ["POST", "/computer/sessions/cs_01h/attachments"],
+    ["GET", "/computer/sessions/cs_01h/attachments/at_01h/content"],
+    ["PUT", "/computer/sessions/cs_01h/attachments/at_01h/content"],
+    ["GET", "/computer/sessions/cs_01h/attachments/at_01h/complete"],
+    ["GET", "/computer/sessions/cs_01h/attachments/at_01h/fail"],
+    ["PUT", "/computer/sessions/cs_01h/attachments/at_01h/url"],
     ["GET", "/computer/sessions/../me"],
     ["GET", "/computer/sessions/.hidden"],
     ["GET", "/computer/sessions/a%2Fb"],
@@ -285,7 +301,14 @@ describe("computer API allowlist", () => {
     ["PUT", "/computer/service-connections"],
     ["PUT", "/computer/settings"],
     ["GET", "/computer/settings/apiAccessDefault"],
-    // Close and Reopen come with build step 5.
+    // No handler behind them in managed-agents.
+    ["GET", "/computer/work/items"],
+    ["GET", "/computer/work/items/22"],
+    ["GET", "/computer/work/items/22/history"],
+    ["GET", "/computer/work/sessions/cs_01h/items"],
+    ["GET", "/computer/webhooks"],
+    ["PUT", "/computer/webhooks/wh_1"],
+    ["DELETE", "/computer/webhooks/wh_1"],
     ["POST", "/computer/work/items/22/close"],
     ["DELETE", "/computer/work/repository"],
     ["PUT", "/computer/work/repositories"],
@@ -505,7 +528,6 @@ describe("computer API proxy to blue", () => {
       aud: "managedagents",
       org_id: ORG,
       user_id: USER,
-      role: "admin",
       key_id: `key-${keySeq}`,
       key_hash: await hashAPIKey(key),
       key_name: "laptop",
@@ -552,7 +574,9 @@ describe("computer API proxy to blue", () => {
     expect(url).toBe(`${BLUE}/v1/computer/sessions`);
     expect(headers.get("x-opencomputer-surface")).toBe("api");
     const payload = claims(headers.get("x-opencomputer-agent-token") ?? "");
-    expect(payload).toMatchObject({ org_id: ORG, user_id: USER, role: "admin" });
+    expect(payload).toMatchObject({ org_id: ORG, user_id: USER, oc_principal: { kind: "member", admin: true } });
+    // Who asks is the principal alone: no older role, principal or session claims.
+    for (const claim of ["role", "principal", "session_key"]) expect(payload[claim]).toBeUndefined();
     for (const claim of Object.keys(payload)) {
       expect(claim.startsWith("key_")).toBe(false);
     }
@@ -648,6 +672,49 @@ describe("computer API proxy to blue", () => {
     const { url, headers } = sent(fetchMock);
     expect(url).toBe(`${BLUE}/v1/computer/sessions`);
     expect(headers.get("x-opencomputer-surface")).toBeNull();
+    // The dashboard mount names the member's principal too (the Slack install and unlink need it).
+    expect(claims(headers.get("x-opencomputer-agent-token") ?? "").oc_principal).toMatchObject({ org: ORG, kind: "member", via: "dashboard" });
+  });
+});
+
+describe("attachments go to blue without their bytes", () => {
+  // Unlike workspace routes, attachments are a dashboard surface too: a cookie uploads what the composer picked.
+  it("sends a cookie's PUT of the row up, with the origin the caller reached", async () => {
+    const upload = { url: `${ORIGIN}/v1/computer/attachment-objects/o/cs_1/at_1?sig=s`, method: "PUT", headers: { "content-type": "image/png" } };
+    const fetchMock = vi.fn().mockResolvedValue(Response.json({ attachment: { id: "at_1", state: "uploading" }, upload }, { status: 201 }));
+    vi.stubGlobal("fetch", fetchMock);
+    const res = await worker.fetch(
+      api("/sessions/cs_1/attachments/at_1", {
+        method: "PUT",
+        headers: { cookie: await sessionCookie(), origin: ORIGIN, "content-type": "application/json", "x-opencomputer-public-origin": "https://evil.test" },
+        body: JSON.stringify({ name: "a.png", mimetype: "image/png", bytes: 2 }),
+      }),
+      testEnv(new FakeDB()),
+      testCtx().ctx,
+    );
+    expect(res.status).toBe(201);
+    expect(await res.json()).toMatchObject({ upload });
+    const { url, init, headers } = sent(fetchMock);
+    expect(url).toBe(`${BLUE}/v1/computer/sessions/cs_1/attachments/at_1`);
+    expect(init.method).toBe("PUT");
+    // Ours, never the caller's own header.
+    expect(headers.get("x-opencomputer-public-origin")).toBe(ORIGIN);
+    expect(headers.get("x-opencomputer-agent-token")).toEqual(expect.any(String));
+  });
+
+  it("passes a key's complete and url calls through", async () => {
+    const db = new FakeDB();
+    const key = await addKey(db);
+    const fetchMock = vi.fn(async () => Response.json({ url: "https://store.test/x?sig=s", expiresAt: "2030-01-01T00:00:00.000Z" }));
+    vi.stubGlobal("fetch", fetchMock);
+    const done = await worker.fetch(api("/sessions/cs_1/attachments/at_1/complete", { method: "POST", headers: { authorization: `Bearer ${key}` } }), testEnv(db), testCtx().ctx);
+    expect(done.status).toBe(200);
+    expect(sent(fetchMock).url).toBe(`${BLUE}/v1/computer/sessions/cs_1/attachments/at_1/complete`);
+    const res = await worker.fetch(api("/sessions/cs_1/attachments/at_1/url?disposition=attachment", { headers: { authorization: `Bearer ${key}` } }), testEnv(db), testCtx().ctx);
+    expect(await res.json()).toMatchObject({ url: "https://store.test/x?sig=s" });
+    const { url, headers } = sent(fetchMock, 1);
+    expect(url).toBe(`${BLUE}/v1/computer/sessions/cs_1/attachments/at_1/url?disposition=attachment`);
+    expect(headers.get("x-opencomputer-public-origin")).toBe(ORIGIN);
   });
 });
 
@@ -778,7 +845,7 @@ describe("computer API CORS", () => {
     expect(res.status).toBe(204);
     expect(res.headers.get("access-control-allow-origin")).toBe(ORIGIN);
     expect(res.headers.get("access-control-allow-headers")).toBe(
-      "authorization, content-type, idempotency-key, x-request-id, if-none-match",
+      "authorization, content-type, idempotency-key, x-request-id, if-none-match, x-oc-trace, x-oc-principal",
     );
     expect(res.headers.get("access-control-allow-methods")).toBe("GET, POST, PATCH, PUT, DELETE");
     expect(res.headers.get("access-control-max-age")).toBe("600");
@@ -1103,6 +1170,7 @@ describe("computer API telemetry: one edge.request per call", () => {
         `/computer/sessions/${SID}/events`,
         `/computer/sessions/${SID}/asks/toolu_1/answer`,
         `/computer/sessions/${SID}/subagents`,
+        `/computer/sessions/${SID}/attachments/at_1/url`,
         "/computer/secrets",
         "/computer/me/secrets/X",
         "/computer/organization/secrets/X",
@@ -1114,7 +1182,7 @@ describe("computer API telemetry: one edge.request per call", () => {
       ].map(computerApiRouteFamily),
     ).toEqual([
       "me", "tickets", "sessions", "sessions", "sessions", "sessions", "control", "turns", "events", "asks",
-      "subagents", "secrets", "secrets", "secrets", "secrets", "workspace", "work", "work", "other",
+      "subagents", "attachments", "secrets", "secrets", "secrets", "secrets", "workspace", "work", "work", "other",
     ]);
   });
 });

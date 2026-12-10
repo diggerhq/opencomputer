@@ -9,14 +9,15 @@
 // Stack names must start with `devin-`. Only `opencomputer-api-edge-devin-*`
 // workers / `opencomputer-devin-*` databases are ever touched.
 //
-// Env: CLOUDFLARE_API_TOKEN (falls back to CLOUDFLARE_DEVIN_API_TOKEN),
+// Env: CLOUDFLARE_ACCOUNT_ID (the shared dev account; kept out of this public
+//      repository), CLOUDFLARE_API_TOKEN (falls back to CLOUDFLARE_DEVIN_API_TOKEN),
 //      WORKOS_STAGING_API_KEY/WORKOS_STAGING_CLIENT_ID (staging app only),
 //      OPENROUTER_PROVISIONING_KEY (optional), OC_STACK_AUTUMN_SECRET_KEY and
 //      OC_STACK_AUTUMN_WEBHOOK_SECRET (optional, Autumn sandbox), OC_STACK_HOME (default ~/.oc-stacks).
 //
 // Reads/writes $OC_STACK_HOME/<name>/stack.json and secrets.json shared with
-// the blue script (OC_MANAGED_AGENTS_SECRET, OC_MANAGED_CRED_HMAC_SECRET and
-// BLUE_USAGE_HMAC_SECRET must match on both sides). `seed-key` writes the
+// the blue script (OC_MANAGED_AGENTS_SECRET, OC_MANAGED_CRED_HMAC_SECRET
+// and BLUE_USAGE_HMAC_SECRET must match on both sides). `seed-key` writes the
 // CLI API key to $OC_STACK_HOME/<name>/api-key (mode 0600) — never to stdout.
 // `up` registers <apiEdgeUrl>/auth/callback as a redirect URI on the staging
 // WorkOS app (Management API) and `destroy` removes it. `add-member` pre-creates
@@ -35,7 +36,7 @@ const edgeRoot = path.resolve(
   "..",
 );
 const repoRoot = path.resolve(edgeRoot, "../..");
-const ACCOUNT_ID = "10a2123d1440c5fbf090968ca59bfb28";
+const ACCOUNT_ID = process.env.CLOUDFLARE_ACCOUNT_ID;
 
 const [, , rawName, command, ...rest] = process.argv;
 const flags = parseFlags(rest);
@@ -594,6 +595,7 @@ function env(primary, fallback) {
 function requireToken() {
   if (!cfToken)
     die("missing env CLOUDFLARE_API_TOKEN (or CLOUDFLARE_DEVIN_API_TOKEN)");
+  if (!ACCOUNT_ID) die("missing env CLOUDFLARE_ACCOUNT_ID (the shared dev account)");
 }
 
 function parseFlags(args) {

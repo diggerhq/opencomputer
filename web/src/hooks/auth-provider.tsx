@@ -4,6 +4,7 @@ import posthog from 'posthog-js'
 import { getMe, refreshSession, switchOrg as switchOrgApi } from '../api/client'
 import { ApiError } from '../api/errors'
 import { AuthContext, ME_QUERY_KEY } from './useAuth'
+import { clearFunnelContext, setFunnelContext } from '../lib/funnel-analytics'
 
 // Session cookies carry a fixed 8h expiry. Re-mint one whenever the user
 // comes back to the tab (and on load), throttled so a flurry of focus events
@@ -54,6 +55,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (user?.id) {
       posthog.identify(user.id, { email: user.email, org_id: user.orgId })
+      if (user.orgId) {
+        posthog.group('organization', user.orgId, { org_id: user.orgId })
+      }
+      setFunnelContext({ orgId: user.orgId, memberSince: user.memberSince })
+    } else {
+      clearFunnelContext()
     }
   }, [user])
 

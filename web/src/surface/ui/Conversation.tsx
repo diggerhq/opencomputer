@@ -1,0 +1,953 @@
+import {
+  memo,
+  useMemo,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react'
+import { useVirtualizer, type VirtualItem } from '@tanstack/react-virtual'
+import { ChevronRight } from 'lucide-react'
+import { Button } from '@/components/ui/button'
+import {
+  Collapsible,
+  CollapsibleContent,
+  CollapsibleTrigger,
+} from '@/components/ui/collapsible'
+import { cn } from '@/lib/utils'
+import {
+  MarkdownLinkContext,
+  type MarkdownLink,
+} from '@/managed-agents/markdown-link'
+import { useConversation, useSurface } from '../hooks'
+import { GROUP, ThreadGroup } from './ThreadRows'
+import {
+  formatDuration,
+  type Entry,
+  type Item,
+  type Step,
+  type SubRow,
+} from '../store/transcript'
+import { AskBlock } from './AskBlock'
+import { MessageAttachments, SessionScope } from './Attachments'
+import { I } from './icons'
+import { at, following, type Seen } from './follow'
+import { Mk } from './Mark'
+import { MEASURE } from './pane-classes'
+import { PullLink } from './PullLink'
+import { Rich } from './Rich'
+import { Tip } from './Tip'
+
+// The conversation of a thread or of a track's agent: messages, a turn's
+// steps (open while it runs, one line once it has ended), structural lines
+// with their Undo, and asks as blocks.
+
+const PAGE = 200
+// Where the reader was in each conversation, for when they return (R44), with
+// the sizes its items were measured at so the place is found again exactly.
+const places = new Map<
+  string,
+  { top: number; end: boolean; sizes?: VirtualItem[] }
+>()
+
+const WARN = 'text-status-pending'
+const LINK =
+  'text-foreground hover:decoration-muted-foreground underline underline-offset-2'
+
+const dayOf = (iso: string) => new Date(iso).toDateString()
+
+function dayLabel(iso: string): string {
+  const d = new Date(iso)
+  const days = Math.round(
+    (new Date().setHours(0, 0, 0, 0) - new Date(d).setHours(0, 0, 0, 0)) /
+      86400000,
+  )
+  if (days <= 0) return 'Today'
+  if (days === 1) return 'Yesterday'
+  return d.toLocaleDateString(undefined, {
+    weekday: 'long',
+    day: 'numeric',
+    month: 'short',
+  })
+}
+
+// ---- a structural line and its Undo (A18) ----
+
+function Line({ item }: { item: Extract<Item, { kind: 'line' }> }) {
+  const surface = useSurface()
+  // What the track started since, while the person is asked about it (T8u).
+  const [started, setStarted] = useState<string[] | null>(null)
+  const undo = (id: string) => {
+    const s = surface.get()
+    const op = s.rows.op.get(id)
+    const others =
+      op?.name === 'track.create' && op.trackId
+        ? [...s.rows.place.values()]
+            .filter((p) => p.trackId === op.trackId && p.id !== op.sessionId)
+            .map((p) => p.id)
+        : []
+    if (others.length) setStarted(others)
+    else surface.undo(id)
+  }
+  return (
+    <div
+      className={cn(
+        'text-muted-foreground text-meta flex max-w-180 items-center gap-2',
+        item.tone === 'error' && WARN,
+      )}
+    >
+      <span className="min-w-0">
+        <Rich text={item.text} />
+        {item.undo && !started && (
+          <>
+            {' · '}
+            <button className={LINK} onClick={() => undo(item.undo!)}>
+              Undo
+            </button>
+          </>
+        )}
+        {item.undo && started && (
+          <>
+            {` · It started ${started.length} more: `}
+            <button className={LINK} onClick={() => surface.undo(item.undo!)}>
+              keep{' '}
+              {started.length === 1 ? 'it on its own' : 'them on their own'}
+            </button>
+            {' · '}
+            <button
+              className={LINK}
+              onClick={() => {
+                for (const sid of started) surface.deleteThread(sid)
+                surface.undo(item.undo!)
+              }}
+            >
+              stop and remove {started.length === 1 ? 'it' : 'them'}
+            </button>
+            {' · '}
+            <button className={LINK} onClick={() => setStarted(null)}>
+              cancel
+            </button>
+          </>
+        )}
+        {item.undone && (
+          <>
+            {' · '}
+            <s className="text-faint">Undo</s>
+          </>
+        )}
+      </span>
+    </div>
+  )
+}
+
+// ---- a turn's work: one line, open to see its steps, thinking and messages ----
+
+// Inside a fold: a step's arguments read as plain mono, not as chips.
+const FOLD_BODY =
+  'flex flex-col gap-1.5 border-l pl-3.5 [&_code]:bg-transparent [&_code]:p-0 [&_code]:text-foreground'
+
+// One fixed slot for a row's status icon, so the small working dot and the
+// chevron or check that replaces it take the same room and the text holds still.
+const SLOT = 'flex size-3.5 flex-none items-center justify-center'
+
+const FOLD =
+  'group text-muted-foreground hover:text-foreground focus-visible:text-foreground flex max-w-full min-w-0 items-center gap-1.5 rounded-sm text-meta outline-none'
+
+function StepLine({ step }: { step: Step }) {
+  return (
+    <div
+      className={cn(
+        'text-muted-foreground text-meta flex items-start gap-2',
+        step.status === 'failed' && 'text-status-error',
+      )}
+    >
+      <span
+        className={cn(
+          SLOT,
+          '[&>svg]:text-faint h-lh',
+          step.status === 'failed' && '[&>svg]:text-status-error',
+        )}
+      >
+        {step.status === 'running' ? (
+          <Mk mark="working" small />
+        ) : step.status === 'done' ? (
+          I.check
+        ) : (
+          I.x
+        )}
+      </span>
+      <span className="min-w-0">
+        <Rich text={step.title} />
+        {step.status === 'failed' ? ' · failed' : ''}
+      </span>
+    </div>
+  )
+}
+
+const seconds = (ms: number) => `${Math.max(1, Math.round(ms / 1000))}s`
+
+function EntryView({ entry }: { entry: Entry }) {
+  if (entry.kind === 'step') return <StepLine step={entry} />
+  if (entry.kind === 'text')
+    return (
+      <div className="text-foreground/85 text-meta">
+        <Rich text={entry.text} />
+      </div>
+    )
+  // Thinking the model hid has nothing to show but its length.
+  return (
+    <div className="text-faint text-meta">
+      {entry.text ? (
+        <Rich text={entry.text} />
+      ) : (
+        `Thought${entry.ms === null ? '' : ` for ${seconds(entry.ms)}`}`
+      )}
+    </div>
+  )
+}
+
+// What a running turn is doing: its latest step or thinking (a message it
+// left is already in view, or was).
+const current = (item: Extract<Item, { kind: 'work' }>) =>
+  [...item.entries].reverse().find((en) => en.kind !== 'text')
+
+// What the line says: once settled, how long the turn worked; while running,
+// what it is doing now.
+function workLabel(item: Extract<Item, { kind: 'work' }>): ReactNode {
+  const n = item.entries.filter((en) => en.kind === 'step').length
+  const counted = n > 1 ? ` · ${n} steps` : ''
+  if (item.settled) {
+    if (item.ms !== null && item.ms >= 1000)
+      return `Worked for ${formatDuration(item.ms)}`
+    return n ? `Ran ${n} ${n === 1 ? 'step' : 'steps'}` : 'Thought'
+  }
+  const now = current(item)
+  return (
+    <>
+      <span className="truncate">
+        {now?.kind === 'step' ? (
+          <Rich text={now.title} />
+        ) : now?.kind === 'thinking' && now.ms !== null ? (
+          `Thought for ${seconds(now.ms)}`
+        ) : now ? (
+          'Thought'
+        ) : (
+          'Thinking'
+        )}
+      </span>
+      <span className="flex-none">{counted}</span>
+    </>
+  )
+}
+
+// m:ss, growing to h:mm:ss. Tabular figures keep the header from shifting.
+function liveClock(ms: number): string {
+  const s = Math.max(0, Math.floor(ms / 1000))
+  const m = Math.floor(s / 60)
+  const h = Math.floor(m / 60)
+  const pad = (n: number) => String(n % 60).padStart(2, '0')
+  if (h > 0) return `${h}:${pad(m)}:${pad(s)}`
+  return `${m}:${pad(s)}`
+}
+
+// While a turn is running its steps stay in view: a closed line reads as an
+// idle page. Settling collapses them, once, to the summary.
+function LiveWork({ item }: { item: Extract<Item, { kind: 'work' }> }) {
+  const now = useNow(true)
+  const elapsed = Math.max(0, now - Date.parse(item.at))
+  const failed = item.entries.filter(
+    (en) => en.kind === 'step' && en.status === 'failed',
+  ).length
+  const nowEntry = current(item)
+  const spoken =
+    nowEntry?.kind === 'step'
+      ? nowEntry.title
+      : nowEntry?.kind === 'thinking'
+        ? 'Thinking'
+        : item.entries.length
+          ? 'Working'
+          : 'Starting'
+  return (
+    <div className="max-w-180" data-live="running">
+      <div className="text-meta flex h-6 items-center gap-2">
+        <span className={SLOT}>
+          <Mk mark="working" small />
+        </span>
+        <span className="font-medium text-[var(--live)]">Running</span>
+        {failed > 0 && (
+          <span className="text-status-error flex-none">{failed} failed</span>
+        )}
+        <span className="text-muted-foreground ml-auto w-12 flex-none text-right tabular-nums">
+          {liveClock(Number.isNaN(elapsed) ? 0 : elapsed)}
+        </span>
+      </div>
+      <div className="mt-1.5 flex flex-col gap-1.5 pl-5">
+        {item.entries.length === 0 ? (
+          <div className="text-muted-foreground text-meta">Starting</div>
+        ) : (
+          item.entries.map((en) => <EntryView key={en.key} entry={en} />)
+        )}
+      </div>
+      <span className="sr-only" role="status">
+        Running. {spoken}
+        {failed > 0 ? `. ${failed} failed` : ''}
+      </span>
+    </div>
+  )
+}
+
+function Work({ item }: { item: Extract<Item, { kind: 'work' }> }) {
+  if (!item.settled) return <LiveWork item={item} />
+  return <SettledWork item={item} />
+}
+
+function SettledWork({ item }: { item: Extract<Item, { kind: 'work' }> }) {
+  const failed = item.entries.filter(
+    (en) => en.kind === 'step' && en.status === 'failed',
+  ).length
+  // The working mark is for a step running now, not for a turn that is waiting.
+  const now = current(item)
+  const running =
+    !item.settled && now?.kind === 'step' && now.status === 'running'
+  return (
+    <Collapsible className="-my-1 max-w-180">
+      <CollapsibleTrigger className={FOLD}>
+        <span className={SLOT}>
+          {running ? (
+            <Mk mark="working" small />
+          ) : (
+            <ChevronRight className="size-3.5 transition-transform group-data-[state=open]:rotate-90" />
+          )}
+        </span>
+        {workLabel(item)}
+        {failed > 0 && (
+          <span className={cn(WARN, 'flex-none')}>· {failed} failed</span>
+        )}
+      </CollapsibleTrigger>
+      <CollapsibleContent className={cn(FOLD_BODY, 'mt-1.5 ml-1.5')}>
+        {item.entries.map((en) => (
+          <EntryView key={en.key} entry={en} />
+        ))}
+      </CollapsibleContent>
+    </Collapsible>
+  )
+}
+
+// ---- subagents: one group of rows, one line each (work 148) ----
+
+const count = (n: number) =>
+  n >= 1000 ? `${(n / 1000).toFixed(n >= 10000 ? 0 : 1)}k` : String(n)
+
+// What a row says after its name: what it does now while it runs, else how it
+// ended, by its answer's first line.
+function subLine(r: SubRow): string {
+  const { sub } = r
+  if (sub.status === 'running') return r.activity ?? 'Starting'
+  if (sub.status === 'failed') return sub.error?.message ?? 'Failed'
+  if (sub.status === 'stopped') return 'Stopped'
+  const first = sub.result?.split('\n').find((l) => l.trim())
+  return first?.replace(/^[#>*\-\s]+/, '') ?? 'Done'
+}
+
+function SubagentGroup({ subs }: { subs: SubRow[] }) {
+  return (
+    <div className={GROUP} data-subagents>
+      {subs.map((r) => (
+        <SubagentRow key={r.key} row={r} />
+      ))}
+    </div>
+  )
+}
+
+// The track's thread row (ThreadRows): mark, name, a line. No time while it
+// runs, since the turn's live line ticks; how long it took once it has ended.
+// Opened in place: what kind it is and what it spent, its steps and answer.
+function SubagentRow({ row: r }: { row: SubRow }) {
+  const { sub, steps } = r
+  const running = sub.status === 'running'
+  const failed = sub.status === 'failed'
+  const meta = [
+    sub.agentType,
+    sub.background && 'background',
+    sub.toolCalls &&
+      `${sub.toolCalls} ${sub.toolCalls === 1 ? 'tool call' : 'tool calls'}`,
+    sub.tokens && `${count(sub.tokens)} tokens`,
+  ].filter(Boolean)
+  const answer = sub.error?.message ?? sub.result
+  return (
+    <Collapsible data-subagent={sub.status}>
+      <CollapsibleTrigger className="hover:bg-accent focus-visible:bg-accent flex h-9 w-full cursor-default items-center gap-2 px-3 text-left transition-colors outline-none">
+        <span
+          className={cn(
+            'text-faint flex w-4 flex-none justify-center',
+            failed && WARN,
+          )}
+        >
+          {running ? (
+            <Mk mark="working" />
+          ) : sub.status === 'completed' ? (
+            I.check
+          ) : (
+            I.x
+          )}
+        </span>
+        <span
+          className={cn(
+            'max-w-[55%] flex-none truncate font-medium',
+            !running && 'text-muted-foreground',
+          )}
+          title={sub.name}
+        >
+          {sub.name}
+        </span>
+        <span
+          className={cn(
+            'text-muted-foreground text-meta min-w-0 flex-1 truncate',
+            failed && WARN,
+          )}
+        >
+          <Rich text={subLine(r)} />
+        </span>
+        {!running && sub.durationMs ? (
+          <span className="text-faint flex-none text-xs tabular-nums">
+            {formatDuration(sub.durationMs)}
+          </span>
+        ) : null}
+      </CollapsibleTrigger>
+      <CollapsibleContent className="text-meta flex flex-col gap-1.5 pr-3 pb-2.5 pl-9">
+        {meta.length > 0 && (
+          <div className="text-faint tabular-nums">{meta.join(' · ')}</div>
+        )}
+        {r.before.map((en) => (
+          <EntryView key={en.key} entry={en} />
+        ))}
+        {steps.map((st) => (
+          <StepLine key={st.key} step={st} />
+        ))}
+        {!steps.length && !answer && (
+          <div className="text-muted-foreground">No steps yet</div>
+        )}
+        {answer && (
+          <div
+            className={cn(
+              'text-foreground/85 max-h-60 overflow-y-auto',
+              sub.error && WARN,
+            )}
+          >
+            <Rich text={answer} />
+            {sub.resultTruncated && (
+              <span className="text-muted-foreground"> …</span>
+            )}
+          </div>
+        )}
+      </CollapsibleContent>
+    </Collapsible>
+  )
+}
+
+// ---- one item ----
+
+// A turn on its way, dimmed until it lands, with a word on why.
+const PENDING: Record<string, string> = {
+  sending: 'Sending…',
+  queued: 'Queued',
+}
+
+// Rows' one-line heights by kind, as drawn (with the gap between rows).
+const ESTIMATE: Partial<Record<Item['kind'], number>> = {
+  user: 60,
+  agent: 40,
+  work: 28,
+}
+
+// A reply, with a caret at the end of its last line while it streams: inside
+// the text, so the reply is as tall streaming as it is when complete.
+function Reply({ text, streaming }: { text: string; streaming: boolean }) {
+  const ref = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    if (!streaming) return
+    const last = [
+      ...(ref.current?.querySelectorAll(
+        'p, li, h1, h2, h3, h4, h5, h6, pre, td',
+      ) ?? []),
+    ].pop()
+    last?.classList.add('caret-end')
+    return () => last?.classList.remove('caret-end')
+  }, [text, streaming])
+  return (
+    <div ref={ref} className="max-w-180">
+      <Rich text={text} size="reading" />
+    </div>
+  )
+}
+
+// A message is drawn as sent at once (B2): "Sending…" only once sending is
+// slow, so the usual echo, a moment later, changes nothing drawn.
+const SLOW_SEND_MS = 1500
+
+function useLate(on: boolean, ms: number): boolean {
+  const [late, setLate] = useState(false)
+  useEffect(() => {
+    if (!on) return
+    const t = setTimeout(() => setLate(true), ms)
+    return () => {
+      clearTimeout(t)
+      setLate(false)
+    }
+  }, [on, ms])
+  return on && late
+}
+
+// On the measure like the agent's text, so the reading edge stays put; a
+// quiet fill says whose turn it is.
+function UserTurn({ item }: { item: Extract<Item, { kind: 'user' }> }) {
+  const slow = useLate(item.state === 'sending', SLOW_SEND_MS)
+  const pending =
+    item.state && (item.state !== 'sending' || slow) && PENDING[item.state]
+  return (
+    <div className="bg-foreground/7 dark:bg-muted/60 max-w-180 rounded-lg px-3.5 py-2.5">
+      {(item.author || item.via) && (
+        <div className="text-muted-foreground text-meta">
+          {[item.author, item.via].filter(Boolean).join(' · ')}
+        </div>
+      )}
+      <div className={cn(pending && 'opacity-60')}>
+        {item.text && <Rich text={item.text} size="reading" />}
+        {item.attachments && (
+          <MessageAttachments
+            attachments={item.attachments}
+            sending={item.state === 'sending'}
+            className={cn(item.text && 'mt-2')}
+          />
+        )}
+      </div>
+      {pending && <div className="text-faint text-meta mt-1">{pending}</div>}
+      {item.state === 'failed' && (
+        <div className={cn(WARN, 'text-meta mt-1')}>
+          Not sent{item.reason ? ` · ${item.reason}` : ''}
+        </div>
+      )}
+    </div>
+  )
+}
+
+// ---- what the agent has not read yet (work 134) ----
+
+type UserItem = Extract<Item, { kind: 'user' }>
+
+// A waiting message offers to stop the agent once the wait is long enough to
+// notice: a step that has run this long may run for minutes.
+const LONG_WAIT_MS = 8_000
+
+function useNow(on: boolean, ms = 1000): number {
+  const [now, setNow] = useState(() => Date.now())
+  useEffect(() => {
+    if (!on) return
+    const t = setInterval(() => setNow(Date.now()), ms)
+    return () => clearInterval(t)
+  }, [on, ms])
+  return now
+}
+
+// What waits by the composer: not read yet, or on its way to a working agent.
+const docked = (i: Item, working: boolean): i is UserItem =>
+  i.kind === 'user' &&
+  (i.state === 'waiting' ||
+    i.state === 'next' ||
+    (working && (i.state === 'sending' || i.state === 'queued')))
+
+function dock(
+  all: Item[],
+  working: boolean,
+): { items: Item[]; waiting: UserItem[] } {
+  const items: Item[] = []
+  const waiting: UserItem[] = []
+  for (const i of all) {
+    if (docked(i, working)) waiting.push(i)
+    else items.push(i)
+  }
+  return { items, waiting }
+}
+
+// Above the composer, in the order sent: each message the agent will read,
+// with what it waits on and a way to send it now.
+function Dock({ sid, items }: { sid: string; items: UserItem[] }) {
+  const surface = useSurface()
+  const now = useNow(items.some((i) => i.behind))
+  // One "Send now" for the stack: it stops the turn, and every waiting message goes in.
+  const last = items[items.length - 1]
+  return (
+    <div
+      className={cn('flex flex-none flex-col gap-1.5 pt-2', MEASURE)}
+      data-dock
+    >
+      {items.map((item) => (
+        <Waiting
+          key={item.key}
+          item={item}
+          now={now}
+          action={item === last && item.state !== 'sending'}
+          onSendNow={() => surface.stop(sid)}
+        />
+      ))}
+    </div>
+  )
+}
+
+function Waiting({
+  item,
+  now,
+  action,
+  onSendNow,
+}: {
+  item: UserItem
+  now: number
+  action: boolean
+  onSendNow: () => void
+}) {
+  const slow = useLate(item.state === 'sending', SLOW_SEND_MS)
+  // From when it began waiting: the later of the step's start and its own.
+  const waited = item.behind
+    ? now - Math.max(Date.parse(item.behind.since), Date.parse(item.at))
+    : 0
+  const long = waited >= LONG_WAIT_MS
+  const status =
+    item.state === 'sending'
+      ? slow
+        ? 'Sending…'
+        : 'Sent'
+      : item.state === 'queued'
+        ? 'Queued · the computer is starting'
+        : item.state === 'next'
+          ? 'Read when this turn ends'
+          : item.behind
+            ? null
+            : 'Read at the next step'
+  return (
+    <div
+      className="border-border/80 max-w-180 rounded-lg border border-dashed px-3.5 py-2.5"
+      data-waiting={item.state}
+    >
+      {(item.author || item.via) && (
+        <div className="text-muted-foreground text-meta">
+          {[item.author, item.via].filter(Boolean).join(' · ')}
+        </div>
+      )}
+      <div className="text-foreground/80 line-clamp-3">
+        <Rich text={item.text} size="reading" />
+      </div>
+      <div className="text-faint text-meta mt-1.5 flex min-h-6 items-center gap-2">
+        <Mk mark="working" small />
+        <span className="min-w-0 flex-1 truncate">
+          {status ?? (
+            <>
+              Waits for <Rich text={item.behind!.title} />
+              {long && (
+                <span className="tabular-nums">
+                  {' '}
+                  · {formatDuration(waited)}
+                </span>
+              )}
+            </>
+          )}
+        </span>
+        {action && (
+          <Tip label="Stop the current step so the agent reads this now (⌘↵ or Ctrl+↵ when sending)">
+            <Button
+              size="xs"
+              variant={long ? 'secondary' : 'ghost'}
+              className="text-meta h-6 flex-none"
+              onClick={onSendNow}
+            >
+              Send now
+            </Button>
+          </Tip>
+        )}
+      </div>
+    </div>
+  )
+}
+
+// The transcript is rebuilt whenever an event arrives, so an unchanged item
+// is a new object with the same fields: compare those.
+const sameItem = (a: { item: Item }, b: { item: Item }) => {
+  const x = a.item as unknown as Record<string, unknown>
+  const y = b.item as unknown as Record<string, unknown>
+  const keys = Object.keys(x)
+  return (
+    keys.length === Object.keys(y).length && keys.every((k) => x[k] === y[k])
+  )
+}
+
+const ItemView = memo(function ItemView({ item }: { item: Item }) {
+  switch (item.kind) {
+    case 'user':
+      return <UserTurn item={item} />
+    case 'agent':
+      return <Reply text={item.text} streaming={!!item.streaming} />
+    case 'work':
+      return <Work item={item} />
+    case 'ask':
+      return <AskBlock ask={item.ask} />
+    case 'subagents':
+      return <SubagentGroup subs={item.subs} />
+    case 'line':
+      return <Line item={item} />
+    case 'threads':
+      return <ThreadGroup ids={item.ids} />
+  }
+}, sameItem)
+
+// ---- the scroll area ----
+
+// A day's first item, or the item itself: what the virtual list draws.
+type Row = { key: string; day?: string; item?: Item }
+
+function DayLine({ at }: { at: string }) {
+  return (
+    <div className="text-faint after:bg-border text-meta flex max-w-180 items-center gap-3 font-medium after:h-px after:flex-1 after:content-['']">
+      {dayLabel(at)}
+    </div>
+  )
+}
+
+// A link to one of the reader's pull requests is drawn as that result (work 118).
+const pullLink: MarkdownLink = (href, plain) => (
+  <PullLink href={href} plain={plain} />
+)
+
+export function Conversation(props: {
+  sid: string
+  trackId?: string
+  children?: ReactNode
+  id?: string
+  // Short feeds sit on the composer. Long ones scroll upward from there.
+  anchor?: 'end'
+  // How many items show before "Show earlier": a thread's details show only
+  // its last few (work 155).
+  page?: number
+}) {
+  // One list per conversation: its measured sizes are its own.
+  return (
+    <SessionScope sid={props.sid}>
+      <MarkdownLinkContext.Provider value={pullLink}>
+        <Transcript key={props.sid} {...props} />
+      </MarkdownLinkContext.Provider>
+    </SessionScope>
+  )
+}
+
+function Transcript(props: {
+  sid: string
+  trackId?: string
+  children?: ReactNode
+  id?: string
+  anchor?: 'end'
+  page?: number
+}) {
+  const { sid, trackId, children, id, anchor, page = PAGE } = props
+  // A short view of a conversation keeps its own place.
+  const key = page === PAGE ? sid : `${sid}:${page}`
+  const convo = useConversation(sid, trackId)
+  // What the agent has not read yet waits by the composer, and joins the
+  // conversation where the agent reads it (work 134).
+  const { items, waiting } = useMemo(
+    () => dock(convo.items, convo.working),
+    [convo.items, convo.working],
+  )
+  const ref = useRef<HTMLDivElement>(null)
+  const pinned = useRef(true)
+  const [atEnd, setAtEnd] = useState(true)
+  const pin = (next: boolean) => {
+    pinned.current = next
+    setAtEnd((prev) => (prev === next ? prev : next))
+  }
+  // Distance from the end to hold when earlier items are revealed above.
+  const hold = useRef<number | null>(null)
+  const lastKey = useRef<string | undefined>(undefined)
+  // Where the pane was when last looked at, by the reader or by itself.
+  const seen = useRef<Seen>({ top: 0, bottom: 0, view: 0 })
+
+  const [n, setN] = useState(page)
+  const shown = items.length > n ? items.slice(items.length - n) : items
+
+  const rows: Row[] = []
+  let day = ''
+  shown.forEach((item, i) => {
+    const d = dayOf(item.at)
+    if (i > 0 && d !== day) rows.push({ key: `day-${item.key}`, day: item.at })
+    day = d
+    rows.push({ key: item.key, item })
+  })
+
+  const v = useVirtualizer({
+    count: rows.length,
+    getScrollElement: () => ref.current,
+    // A row's height before it is drawn: its kind's one-line height, so a
+    // new row (a reply's first words) mounts at about its size, and following
+    // the end does not overshoot and come back once it is measured.
+    estimateSize: (i) => {
+      const r = rows[i]
+      if (r.day) return 36
+      // A running turn is as tall as its steps, so following the end does not
+      // jump when the row is measured.
+      if (r.item?.kind === 'work' && !r.item.settled)
+        return 32 + Math.max(1, r.item.entries.length) * 26
+      return (r.item && ESTIMATE[r.item.kind]) || 72
+    },
+    getItemKey: (i) => rows[i].key,
+    // The list starts below the pane's padding and "Show earlier", which is
+    // not counted: the rows drawn either side of the view cover it.
+    overscan: 6,
+    initialMeasurementsCache: places.get(key)?.sizes,
+  })
+  const remember = (el: HTMLDivElement, end: boolean) =>
+    places.set(key, { top: el.scrollTop, end, sizes: v.measurementsCache })
+  const toEnd = (el: HTMLDivElement) => {
+    el.scrollTop = el.scrollHeight
+    seen.current = at(el)
+    remember(el, true)
+  }
+  // Whether the reader has left the end or come back to it since last seen.
+  // Every render looks first, since the virtualizer re-renders on a scroll
+  // before the pane's own scroll handler runs.
+  const look = (el: HTMLDivElement) => {
+    const now = at(el)
+    pin(following(pinned.current, seen.current, now))
+    seen.current = now
+  }
+
+  // Opening a conversation: where the reader left it, else its end.
+  useLayoutEffect(() => {
+    const el = ref.current
+    if (!el) return
+    const was = places.get(key)
+    pin(was ? was.end : true)
+    if (was && !was.end) {
+      el.scrollTop = was.top
+      seen.current = at(el)
+    } else toEnd(el)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+
+  // After every change: follow the end only if the reader is at it. Safari
+  // has no scroll anchoring, so content revealed above is compensated here;
+  // items measured above the view are compensated by the virtualizer.
+  useLayoutEffect(() => {
+    const el = ref.current
+    if (!el) return
+    look(el)
+    const last = items[items.length - 1]
+    // The person's own new message takes them to it.
+    if (
+      last &&
+      last.key !== lastKey.current &&
+      last.kind === 'user' &&
+      last.state === 'sending'
+    )
+      pin(true)
+    lastKey.current = last?.key
+    if (hold.current !== null) {
+      el.scrollTop = el.scrollHeight - hold.current
+      seen.current = at(el)
+      hold.current = null
+    } else if (pinned.current) toEnd(el)
+  })
+
+  // The pane changing size (a growing composer, a layout change) keeps the end in view.
+  useEffect(() => {
+    const el = ref.current
+    if (!el || typeof ResizeObserver === 'undefined') return
+    const ro = new ResizeObserver(() => {
+      if (pinned.current) toEnd(el)
+    })
+    ro.observe(el)
+    return () => ro.disconnect()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+
+  const onScroll = () => {
+    const el = ref.current
+    if (!el) return
+    look(el)
+    remember(el, pinned.current)
+  }
+
+  return (
+    <div className="flex min-h-0 flex-1 flex-col">
+      <div className="relative flex min-h-0 flex-1 flex-col">
+        <div
+          className={cn(
+            'flex min-h-0 w-full min-w-0 flex-1 [scrollbar-width:thin] flex-col gap-4 overflow-x-hidden overflow-y-auto pt-6 pb-8 [overflow-anchor:none]',
+            MEASURE,
+          )}
+          id={id}
+          ref={ref}
+          onScroll={onScroll}
+        >
+          {anchor === 'end' && <div className="min-h-0 flex-1" aria-hidden />}
+          {items.length > n && (
+            <Button
+              variant="outline"
+              size="sm"
+              className="flex-none self-center"
+              onClick={() => {
+                const el = ref.current
+                if (el) hold.current = el.scrollHeight - el.scrollTop
+                setN(n + PAGE)
+              }}
+            >
+              Show earlier
+            </Button>
+          )}
+          {rows.length > 0 && (
+            <div
+              className="relative flex-none"
+              style={{ height: v.getTotalSize() }}
+            >
+              {v.getVirtualItems().map((it) => {
+                const row = rows[it.index]
+                return (
+                  <div
+                    key={it.key}
+                    ref={v.measureElement}
+                    data-index={it.index}
+                    className={cn(
+                      'absolute top-0 left-0 flex w-full flex-col',
+                      it.index > 0 && 'pt-4',
+                    )}
+                    style={{ transform: `translateY(${it.start}px)` }}
+                  >
+                    {row.item ? (
+                      <ItemView item={row.item} />
+                    ) : (
+                      <DayLine at={row.day!} />
+                    )}
+                  </div>
+                )
+              })}
+            </div>
+          )}
+          {children}
+        </div>
+        {!atEnd && (
+          <Button
+            size="sm"
+            variant="outline"
+            className="bg-popover shadow-overlay absolute bottom-3 left-1/2 z-[2] -translate-x-1/2 rounded-full"
+            onClick={() => {
+              const el = ref.current
+              if (!el) return
+              pin(true)
+              toEnd(el)
+            }}
+          >
+            Jump to latest
+          </Button>
+        )}
+      </div>
+      {waiting.length > 0 && <Dock sid={sid} items={waiting} />}
+    </div>
+  )
+}

@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>OpenComputer</title>
+    <link rel="stylesheet" href="signin.css" />
+  </head>
+  <body>
+    <main>
+      <section class="pitch">
+        <svg class="mark" viewBox="0 0 32 32" aria-hidden="true">
+          <rect x="0.75" y="0.75" width="30.5" height="30.5" rx="7" />
+          <path fill-rule="evenodd" d="M16 5.7c-5.3 0-9.4 4.6-9.4 10.3S10.7 26.3 16 26.3s9.4-4.6 9.4-10.3S21.3 5.7 16 5.7Zm0 1c-2.6 0-4.2 4.1-4.2 9.3s1.6 9.3 4.2 9.3 4.2-4.1 4.2-9.3S18.6 6.7 16 6.7Z" />
+        </svg>
+        <h1>Hand off the task.<br />Get back a pull request.</h1>
+        <p class="lede">
+          OpenComputer agents work on your repositories, each on its own computer. Start as many as you like and steer them from one place.
+        </p>
+        <ul class="benefits">
+          <li>
+            <strong>Parallel threads.</strong>
+            One task per thread, all running at once, none of them on your laptop.
+          </li>
+          <li>
+            <strong>Organized into tracks.</strong>
+            Related threads stay together, so a bigger change reads as one piece of work.
+          </li>
+          <li>
+            <strong>Slack or the app.</strong>
+            Start a thread in Slack and follow it here. It is the same thread.
+          </li>
+        </ul>
+        <div class="act">
+          <button id="go">Sign in or create account</button>
+          <p id="line">Opens your browser.</p>
+        </div>
+        <p id="error" role="alert"></p>
+      </section>
+
+      <!-- A glimpse of the surface, drawn in code: a track and its threads,
+           with the surface's own marks (Mark.tsx). Decorative only. -->
+      <section class="glimpse" aria-hidden="true">
+        <div class="window">
+          <div class="bar"><i></i><i></i><i></i></div>
+          <div class="track">
+            <div class="track-head">
+              <span class="track-name">Checkout v2</span>
+              <span class="meta">4 threads</span>
+            </div>
+            <ol class="threads">
+              <li>
+                <span class="mk working"></span>
+                <div>
+                  <div class="title">Retry failed card payments <code>api</code></div>
+                  <div class="steps">
+                    <span>Reading <code>billing/retry.go</code></span>
+                    <span>Writing tests for backoff</span>
+                    <span>Running tests · 41 passed</span>
+                  </div>
+                </div>
+              </li>
+              <li>
+                <span class="mk working"></span>
+                <div>
+                  <div class="title">Add Apple Pay to checkout <code>web</code></div>
+                  <div class="steps late">
+                    <span>Editing <code>checkout/Pay.tsx</code></span>
+                    <span>Starting a preview</span>
+                    <span>Checking the preview in a browser</span>
+                  </div>
+                </div>
+              </li>
+              <li>
+                <span class="mk blocked"></span>
+                <div>
+                  <div class="title">Migrate the orders table <code>api</code></div>
+                  <div class="detail ask">Needs you: run the migration on staging?</div>
+                </div>
+              </li>
+              <li>
+                <span class="mk ready"></span>
+                <div>
+                  <div class="title">Fix the flaky cart test <code>web</code></div>
+                  <div class="detail">Pull request #482 is ready · from Slack</div>
+                </div>
+              </li>
+            </ol>
+          </div>
+        </div>
+      </section>
+    </main>
+    <script src="signin.js"></script>
+  </body>
+</html>

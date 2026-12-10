@@ -1,0 +1,369 @@
+name: Desktop
+
+# CI for desktop/ (the desktop app's Electron shell): typecheck, unit tests,
+# the end-to-end test against a fake edge (and, for the surface, the
+# managed-agents Worker run locally), and Mac, Windows and Linux builds
+# uploaded as artifacts. A desktop-v* tag also publishes: every build at the
+# tag's version, then Publish uploads them to the update feed on the edge
+# (desktop/README.md, "Releases").
+#
+# The Windows build is unsigned, and the Linux build needs no signature.
+# The Mac build is signed with a Developer ID when the signing secrets exist
+# (desktop/README.md lists them); without them it is ad-hoc signed, which runs
+# on the machine that removes its quarantine flag and cannot auto-update.
+# A Developer ID build is notarised only on a desktop-v* tag or a manual run
+# with `notarize` set: notarisation adds minutes, and other builds are not
+# shipped. (Plain v* tags are the CLI's releases.)
+
+on:
+  pull_request:
+    paths:
+      - desktop/**
+      - web/src/surface/**
+      - sdks/typescript/**
+      - services/managed-agents/**
+      - .github/workflows/desktop.yml
+  push:
+    branches: [main, tracks-and-threads]
+    # A desktop release: path filters are not applied to tag pushes, and jobs
+    # tell it apart with startsWith(github.ref, 'refs/tags/desktop-v').
+    tags: ["desktop-v*"]
+    paths:
+      - desktop/**
+      - web/src/surface/**
+      - sdks/typescript/**
+      - services/managed-agents/**
+      - .github/workflows/desktop.yml
+  workflow_dispatch:
+    inputs:
+      edge:
+        description: The edge this build signs in against
+        default: https://app.opencomputer.dev
+      notarize:
+        description: Notarise the Mac build (when it is signed with the Developer ID)
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+defaults:
+  run:
+    working-directory: desktop
+
+jobs:
+  test:
+    name: Test
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            desktop/package-lock.json
+            sdks/typescript/package-lock.json
+            services/managed-agents/package-lock.json
+            web/package-lock.json
+      # The Electron binary the end-to-end test launches.
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/electron
+          key: electron-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('desktop/package-lock.json') }}
+          restore-keys: electron-${{ runner.os }}-${{ runner.arch }}-
+      # In parallel: the desktop app's; the SDK's, whose source the fake edge, the
+      # typecheck and the surface's bundle read (it imports zod); the managed-agents
+      # Worker's, which the surface test starts locally (test/fixtures/stack.ts); and
+      # the surface's. The Worker's skip install scripts: they fetch CLIs (depot,
+      # opencode) the test never runs, and wrangler finds workerd's and esbuild's
+      # binaries without them.
+      - name: Dependencies
+        working-directory: .
+        run: |
+          (cd desktop && npm ci --no-audit --no-fund) & a=$!
+          (cd sdks/typescript && npm ci --no-audit --no-fund) & b=$!
+          (cd services/managed-agents && npm ci --no-audit --no-fund --ignore-scripts) & c=$!
+          (cd web && npm ci --no-audit --no-fund) & d=$!
+          wait $a; wait $b; wait $c; wait $d
+      - run: npm run typecheck
+      - run: npm test
+      - name: The surface's desktop bundle
+        working-directory: web
+        run: npm run build:desktop
+      - run: xvfb-run -a npm run test:e2e
+
+  mac:
+    name: Mac build
+    # Not on pull requests into a working branch: only the ones into main, pushes and manual runs.
+    if: github.event_name != 'pull_request' || github.base_ref == 'main'
+    runs-on: macos-latest
+    # Notarisation waits on Apple, which can take well over the half hour a
+    # plain build needs. (The env context is not available here.)
+    timeout-minutes: ${{ (startsWith(github.ref, 'refs/tags/desktop-v') || (github.event_name == 'workflow_dispatch' && inputs.notarize)) && 90 || 30 }}
+    env:
+      OC_EDGE_URL: ${{ inputs.edge || 'https://app.opencomputer.dev' }}
+      CSC_FOR_PULL_REQUEST: "true"
+      CSC_LINK: ${{ secrets.MAC_CERTIFICATE_P12_BASE64 }}
+      CSC_KEY_PASSWORD: ${{ secrets.MAC_CERTIFICATE_PASSWORD }}
+      NOTARIZE: ${{ startsWith(github.ref, 'refs/tags/desktop-v') || (github.event_name == 'workflow_dispatch' && inputs.notarize) }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            desktop/package-lock.json
+            sdks/typescript/package-lock.json
+            web/package-lock.json
+      # Electron (for the end-to-end test) and electron-builder's downloads
+      # (Electron's zip, 7zip, dmgbuild).
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/Library/Caches/electron
+            ~/Library/Caches/electron-builder
+          key: electron-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('desktop/package-lock.json') }}
+          restore-keys: electron-${{ runner.os }}-${{ runner.arch }}-
+      # In parallel: the desktop app's, the SDK's (the surface's bundle reads its
+      # source, which imports zod) and the surface's.
+      - name: Dependencies
+        working-directory: .
+        run: |
+          (cd desktop && npm ci --no-audit --no-fund) & a=$!
+          (cd sdks/typescript && npm ci --no-audit --no-fund) & b=$!
+          (cd web && npm ci --no-audit --no-fund) & c=$!
+          wait $a; wait $b; wait $c
+      # A release builds at the tag's version: desktop-v0.2.0, or desktop-v0.2.0-beta.1 for the beta channel.
+      - name: Version from the tag
+        if: startsWith(github.ref, 'refs/tags/desktop-v')
+        run: |
+          v="${GITHUB_REF_NAME#desktop-v}"
+          echo "$v" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$' || { echo "::error::$GITHUB_REF_NAME is not desktop-v<semver>"; exit 1; }
+          npm version --no-git-tag-version "$v"
+      - name: The surface's desktop bundle
+        working-directory: web
+        run: npm run build:desktop
+      # Only the shell's test: its dock badge and open-url checks run on the Mac
+      # alone. The surface's test is the same on every platform and runs in Test.
+      - name: The shell's end-to-end test, on the Mac
+        run: node build.mjs && npx vitest run test/e2e/shell.test.ts
+      - name: Build
+        env:
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          if [ -z "$CSC_LINK" ] && [[ "$GITHUB_REF" == refs/tags/desktop-v* ]]; then
+            echo "::error::A release must be signed: the signing secrets are missing"
+            exit 1
+          elif [ -z "$CSC_LINK" ]; then
+            echo "::warning::No signing certificate: this build is ad-hoc signed and not notarised"
+            unset CSC_LINK CSC_KEY_PASSWORD
+            export CSC_IDENTITY_AUTO_DISCOVERY=false
+            npm run dist -- --publish never -c.mac.identity=- -c.mac.notarize=false
+          elif [ "$NOTARIZE" = true ]; then
+            echo "Signing with the Developer ID certificate and notarising"
+            npm run dist -- --publish never
+          else
+            echo "Signing with the Developer ID certificate, not notarising"
+            unset APPLE_ID APPLE_APP_SPECIFIC_PASSWORD APPLE_TEAM_ID
+            npm run dist -- --publish never -c.mac.notarize=false
+          fi
+      - name: Check the signature and the fuses
+        run: |
+          app="$(ls -d release/mac*/OpenComputer.app | head -1)"
+          codesign --verify --deep --strict --verbose=2 "$app"
+          codesign -dvv "$app" 2>&1 | grep -E 'Identifier|Authority|Signature|TeamIdentifier' || true
+          if [ -n "$CSC_LINK" ]; then
+            codesign -dvv "$app" 2>&1 | grep -q '^Authority=Developer ID Application'
+            if [ "$NOTARIZE" = true ]; then
+              xcrun stapler validate "$app"
+              spctl --assess --type execute --verbose=2 "$app"
+            fi
+          fi
+          npx --yes @electron/fuses read --app "$app"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: OpenComputer-mac
+          path: |
+            desktop/release/*.dmg
+            desktop/release/*.zip
+            desktop/release/*.blockmap
+            desktop/release/*.yml
+            !desktop/release/builder-*.yml
+          retention-days: 14
+
+  windows:
+    name: Windows build
+    if: github.event_name != 'pull_request' || github.base_ref == 'main'
+    runs-on: windows-latest
+    timeout-minutes: 30
+    env:
+      OC_EDGE_URL: ${{ inputs.edge || 'https://app.opencomputer.dev' }}
+      # Unsigned for now. To sign, add the certificate as secrets and uncomment:
+      # CSC_LINK: ${{ secrets.WIN_CERTIFICATE_P12_BASE64 }}
+      # CSC_KEY_PASSWORD: ${{ secrets.WIN_CERTIFICATE_PASSWORD }}
+      CSC_IDENTITY_AUTO_DISCOVERY: "false"
+    # A job's defaults replace the workflow's, so restate the directory.
+    defaults:
+      run:
+        shell: bash
+        working-directory: desktop
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            desktop/package-lock.json
+            sdks/typescript/package-lock.json
+            web/package-lock.json
+      # electron-builder's downloads (Electron's zip, NSIS, winCodeSign).
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/AppData/Local/electron/Cache
+            ~/AppData/Local/electron-builder/Cache
+          key: electron-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('desktop/package-lock.json') }}
+          restore-keys: electron-${{ runner.os }}-${{ runner.arch }}-
+      # In parallel: the desktop app's, the SDK's (the surface's bundle reads its
+      # source, which imports zod) and the surface's.
+      - name: Dependencies
+        working-directory: .
+        run: |
+          (cd desktop && npm ci --no-audit --no-fund) & a=$!
+          (cd sdks/typescript && npm ci --no-audit --no-fund) & b=$!
+          (cd web && npm ci --no-audit --no-fund) & c=$!
+          wait $a; wait $b; wait $c
+      - name: The surface's desktop bundle
+        working-directory: web
+        run: npm run build:desktop
+      # A release builds at the tag's version: desktop-v0.2.0, or desktop-v0.2.0-beta.1 for the beta channel.
+      - name: Version from the tag
+        if: startsWith(github.ref, 'refs/tags/desktop-v')
+        run: |
+          v="${GITHUB_REF_NAME#desktop-v}"
+          echo "$v" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$' || { echo "::error::$GITHUB_REF_NAME is not desktop-v<semver>"; exit 1; }
+          npm version --no-git-tag-version "$v"
+      - name: Build
+        run: npm run dist:win -- --publish never
+      - name: Check the fuses
+        run: npx --yes @electron/fuses read --app release/win-unpacked/OpenComputer.exe
+      - uses: actions/upload-artifact@v4
+        with:
+          name: OpenComputer-windows
+          path: |
+            desktop/release/*.exe
+            desktop/release/*.blockmap
+            desktop/release/*.yml
+            !desktop/release/builder-*.yml
+          retention-days: 14
+
+  linux:
+    name: Linux build
+    if: github.event_name != 'pull_request' || github.base_ref == 'main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      OC_EDGE_URL: ${{ inputs.edge || 'https://app.opencomputer.dev' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            desktop/package-lock.json
+            sdks/typescript/package-lock.json
+            web/package-lock.json
+      # electron-builder's downloads (Electron's zip, appimage, fpm).
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache/electron
+            ~/.cache/electron-builder
+          key: electron-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('desktop/package-lock.json') }}
+          restore-keys: electron-${{ runner.os }}-${{ runner.arch }}-
+      # In parallel: the desktop app's, the SDK's (the surface's bundle reads its
+      # source, which imports zod) and the surface's.
+      - name: Dependencies
+        working-directory: .
+        run: |
+          (cd desktop && npm ci --no-audit --no-fund) & a=$!
+          (cd sdks/typescript && npm ci --no-audit --no-fund) & b=$!
+          (cd web && npm ci --no-audit --no-fund) & c=$!
+          wait $a; wait $b; wait $c
+      - name: The surface's desktop bundle
+        working-directory: web
+        run: npm run build:desktop
+      # A release builds at the tag's version: desktop-v0.2.0, or desktop-v0.2.0-beta.1 for the beta channel.
+      - name: Version from the tag
+        if: startsWith(github.ref, 'refs/tags/desktop-v')
+        run: |
+          v="${GITHUB_REF_NAME#desktop-v}"
+          echo "$v" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$' || { echo "::error::$GITHUB_REF_NAME is not desktop-v<semver>"; exit 1; }
+          npm version --no-git-tag-version "$v"
+      - name: Build
+        run: npm run dist:linux -- --publish never
+      - name: Check the package and the fuses
+        run: |
+          dpkg-deb --info release/*.deb
+          dpkg-deb --fsys-tarfile release/*.deb | tar -xO --wildcards '*/opencomputer.desktop' | grep -q 'x-scheme-handler/opencomputer'
+          npx --yes @electron/fuses read --app release/linux-unpacked/opencomputer
+      - uses: actions/upload-artifact@v4
+        with:
+          name: OpenComputer-linux
+          path: |
+            desktop/release/*.AppImage
+            desktop/release/*.deb
+            desktop/release/*.yml
+            !desktop/release/builder-*.yml
+          retention-days: 14
+
+  publish:
+    name: Publish
+    # Only a desktop-v* tag, and only once every build and the tests passed.
+    if: startsWith(github.ref, 'refs/tags/desktop-v')
+    needs: [test, mac, windows, linux]
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    # Holds the R2 token; its deployment branch rule admits desktop-v* tags only.
+    environment: desktop-release
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: OpenComputer-*
+          path: desktop/out
+          merge-multiple: true
+      - name: Upload to the feed
+        env:
+          R2_ACCOUNT_ID: ${{ vars.DESKTOP_R2_ACCOUNT_ID }}
+          R2_BUCKET: ${{ vars.DESKTOP_R2_BUCKET || 'opencomputer-desktop-releases' }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.DESKTOP_R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.DESKTOP_R2_SECRET_ACCESS_KEY }}
+        run: |
+          ls -l out
+          node scripts/publish-release.mjs "${GITHUB_REF_NAME#desktop-v}" out
+      - name: Check the feed on the edge
+        run: |
+          v="${GITHUB_REF_NAME#desktop-v}"
+          channel=latest; case "$v" in *-*) channel="$(echo "${v#*-}" | cut -d. -f1)";; esac
+          for f in "$channel.yml" "$channel-mac.yml" "$channel-linux.yml"; do
+            curl -fsS "https://app.opencomputer.dev/desktop/updates/$f" | grep -qx "version: $v" || { echo "::error::$f does not name $v"; exit 1; }
+          done
+          if [ "$channel" = latest ]; then
+            for t in mac windows linux-appimage linux-deb; do
+              curl -fsSI "https://app.opencomputer.dev/desktop/download/$t" | grep -qi "^location: .*$v" || { echo "::error::/desktop/download/$t is not $v"; exit 1; }
+            done
+          fi

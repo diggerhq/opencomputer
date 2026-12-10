@@ -1,6 +1,8 @@
+import { OFFER_CREDITS } from '@/lib/billing-onramp'
 import {
   useContext,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -48,6 +50,7 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import { notifyError, notifySuccess } from '@/lib/errors'
+import { holdPromoForFirstRun, releasePromoAfterFirstValue } from '@/lib/promo'
 import { cn } from '@/lib/utils'
 import { useTransientFlag } from '@/lib/use-transient-flag'
 import { PixelScene } from './pixel-scene'
@@ -62,9 +65,11 @@ import {
 } from './computer-slack'
 import {
   trackFirstSessionStartClicked,
+  trackGithubSkipped,
   trackSetupSlackClicked,
+  trackSetupStepShown,
 } from './computer-analytics'
-import { createSession } from './computer-sessions-api'
+import { trackOnboardingCompleted } from '@/lib/funnel-analytics'
 import { ChatTextarea } from '@/components/chat-textarea'
 import {
   AgentCard,
@@ -76,14 +81,15 @@ import {
   computerQueryKey,
   computerSessionsQueryKey,
   createComputer,
+  createSession,
   getComputer,
   getComputerSessions,
   type ComputerSession,
   type ComputerStatus,
 } from './computer-api'
 import {
-  EXAMPLE_ASKS,
   SETUP_STEPS,
+  exampleAsks,
   agentSummary,
   SLACK_RETURN_PARAMS,
   alreadyLinkedCopy,
@@ -100,10 +106,12 @@ import {
   sessionIsLive,
   sessionPollInterval,
   firstTaskLead,
+  setupItemState,
   setupStep,
   slackLinks,
   slackReturnFromSearch,
   splitSessions,
+  type SetupItemState,
   type SetupStep,
   type SlackReturn,
 } from './computer-state'
@@ -193,22 +201,43 @@ function ComputerPageContent() {
   const skipGithub = () => {
     localStorage.setItem(GITHUB_SKIPPED_KEY, '1')
     setGithubSkipped(true)
+    trackGithubSkipped()
   }
   const step = status.data
     ? setupStep(status.data, sessions.data, githubSkipped)
     : null
+  const orgId = useContext(AuthContext)?.user?.orgId ?? ''
+  // The deal stays off this page until a session exists. Recorded before
+  // paint so the welcome card does not flash over setup.
+  useLayoutEffect(() => {
+    if (!orgId) return
+    if (status.isLoading || step) holdPromoForFirstRun(orgId)
+    else if ((sessions.data?.length ?? 0) > 0)
+      releasePromoAfterFirstValue(orgId)
+  }, [orgId, status.isLoading, step, sessions.data])
+  // Setup finished in this visit. Distinct from computer.setup.step_shown,
+  // which records each step while it is on screen.
+  const sawSetup = useRef(false)
+  useEffect(() => {
+    if (step) {
+      sawSetup.current = true
+      return
+    }
+    if (!sawSetup.current || !status.data) return
+    sawSetup.current = false
+    const viaSlack = (sessions.data ?? []).some((s) => s.slackUrl != null)
+    trackOnboardingCompleted(viaSlack ? 'slack' : 'web')
+  }, [step, status.data, sessions.data])
   const [waitedForFirstTask, setWaitedForFirstTask] = useState(false)
   const [firstTaskDismissed, setFirstTaskDismissed] = useState(false)
   if (step === 'start' && !waitedForFirstTask) setWaitedForFirstTask(true)
 
   if (status.isLoading) {
     return (
-      <div
-        role="status"
-        aria-label="Loading"
-        className="flex min-h-64 items-center justify-center"
-      >
-        <Loader2 className="text-muted-foreground size-5 animate-spin" />
+      <div role="status" aria-label="Loading" className="flex flex-col gap-3">
+        <div className="bg-muted h-6 w-48 animate-pulse rounded-md" />
+        <div className="bg-muted h-4 w-full max-w-xl animate-pulse rounded-md" />
+        <div className="bg-muted h-4 max-w-lg animate-pulse rounded-md" />
       </div>
     )
   }
@@ -253,12 +282,10 @@ function ComputerPageContent() {
   // work, so wait for the sessions rather than flash one and then the other.
   if (sessionsLoading && step === null) {
     return (
-      <div
-        role="status"
-        aria-label="Loading"
-        className="flex min-h-64 items-center justify-center"
-      >
-        <Loader2 className="text-muted-foreground size-5 animate-spin" />
+      <div role="status" aria-label="Loading" className="flex flex-col gap-3">
+        <div className="bg-muted h-6 w-48 animate-pulse rounded-md" />
+        <div className="bg-muted h-4 w-full max-w-xl animate-pulse rounded-md" />
+        <div className="bg-muted h-4 max-w-lg animate-pulse rounded-md" />
       </div>
     )
   }
@@ -297,7 +324,7 @@ function ComputerPageContent() {
             failed={sessions.isError}
           />
           <AgentCard status={status.data} />
-          <IdeasToTry />
+          <IdeasToTry repoConnected={status.data.github.connected} />
         </div>
       </WithDeveloperFooter>
     )
@@ -334,7 +361,7 @@ function WithDeveloperFooter({ children }: { children: ReactNode }) {
           Building your own agent?
           <Link
             to="/new"
-            className="hover:text-foreground decoration-muted-foreground/40 inline-flex items-center gap-1 underline underline-offset-4 transition-colors"
+            className="text-foreground decoration-foreground/40 hover:decoration-foreground inline-flex items-center gap-1 underline underline-offset-4 transition-colors"
           >
             Set it up on OpenComputer infrastructure
             <ArrowRight className="size-3" aria-hidden />
@@ -596,10 +623,10 @@ function Connection({
   )
 }
 
-function IdeasToTry() {
+function IdeasToTry({ repoConnected }: { repoConnected: boolean }) {
   return (
     <details className="group">
-      <summary className="text-muted-foreground hover:text-foreground focus-visible:ring-ring/50 inline-flex cursor-pointer list-none items-center gap-1.5 rounded-sm text-sm transition-colors outline-none focus-visible:ring-3 [&::-webkit-details-marker]:hidden">
+      <summary className="text-foreground hover:text-foreground focus-visible:ring-ring/50 inline-flex cursor-pointer list-none items-center gap-1.5 rounded-sm text-sm transition-colors outline-none focus-visible:ring-3 [&::-webkit-details-marker]:hidden">
         <ChevronRight
           className="size-3.5 transition-transform group-open:rotate-90"
           aria-hidden
@@ -607,7 +634,7 @@ function IdeasToTry() {
         Ideas to try
       </summary>
       <div className="mt-3 grid gap-2">
-        {EXAMPLE_ASKS.map((ask) => (
+        {exampleAsks(repoConnected).map((ask) => (
           <CopyRow key={ask} value={`@OpenComputer ${ask}`} />
         ))}
       </div>
@@ -839,23 +866,22 @@ function Setup({
   const position = steps.indexOf(step) + 1
   const number = (id: SetupStep) => steps.indexOf(id) + 1
   const boot = bootProgress(status)
-  const [agentCard, setAgentCard] = useState<AgentCardChoice>(
-    agent?.choice === 'codex' ? 'codex' : 'claude',
+  const [agentCard, setAgentCard] = useState<AgentCardChoice | null>(
+    agent?.choice === 'codex' || agent?.choice === 'claude'
+      ? agent.choice
+      : null,
   )
-  const done: Record<SetupStep, boolean> = {
-    // An installed organization that never chose and has no subscription
-    // reads "free credits": routing decides from the subscription row alone,
-    // so that is what runs its threads.
-    agent: Boolean(agent) && step !== 'agent',
-    // Skipped counts as done; its row still offers to connect.
-    github: step !== 'github',
-    start: false,
-  }
+  // Done only for steps already passed. GitHub is not done while the
+  // person is still on the agent step, and a skip counts once they move on.
+  const progress = (id: SetupStep): SetupItemState =>
+    setupItemState(steps, step, id)
   const slack = slackLinks(status.slack)
   // The last step holds the most; the others leave the bottom free.
   const stepsRunLong = step === 'start'
-  const progress = (id: SetupStep): SetupItemState =>
-    id === step ? 'current' : done[id] ? 'done' : 'upcoming'
+  const asks = exampleAsks(status.github.connected)
+  useEffect(() => {
+    trackSetupStepShown(step)
+  }, [step])
   return (
     <WithDeveloperFooter>
       <div className="flex flex-1 flex-col gap-6">
@@ -876,19 +902,19 @@ function Setup({
             Set up your computer
           </h1>
           <div className="mt-4 flex gap-1.5" aria-hidden>
-            {steps.map((id) => (
-              <span
-                key={id}
-                className={cn(
-                  'h-1 flex-1 rounded-full transition-colors',
-                  done[id]
-                    ? 'bg-primary'
-                    : id === step
-                      ? 'bg-primary/35'
-                      : 'bg-muted',
-                )}
-              />
-            ))}
+            {steps.map((id) => {
+              const state = progress(id)
+              return (
+                <span
+                  key={id}
+                  data-setup-state={state}
+                  className={cn(
+                    'h-1 flex-1 rounded-full',
+                    state === 'upcoming' ? 'bg-muted' : 'bg-primary',
+                  )}
+                />
+              )
+            })}
           </div>
         </header>
 
@@ -961,15 +987,16 @@ function Setup({
                 Pick the repositories it can work in. It reads and runs the code
                 to answer, and changes it when you say so.
               </p>
-              <div className="flex flex-wrap items-center gap-x-5 gap-y-3">
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-3">
                 <GitHubAction size="lg" />
-                <button
+                <Button
                   type="button"
+                  variant="outline"
+                  size="lg"
                   onClick={onSkipGithub}
-                  className="hover:text-foreground decoration-muted-foreground/40 underline underline-offset-4 transition-colors"
                 >
                   Skip for now
-                </button>
+                </Button>
               </div>
             </SetupItem>
             <SetupItem
@@ -980,7 +1007,7 @@ function Setup({
               {status.slack.installed ? (
                 <>
                   <p>{firstTaskLead(computer)} For example:</p>
-                  <CopyRow value={`@OpenComputer ${EXAMPLE_ASKS[0]}`} />
+                  <CopyRow value={`@OpenComputer ${asks[0]}`} />
                   <div className="flex flex-wrap items-center gap-x-5 gap-y-3">
                     {slack.dm ? (
                       <Button size="lg" asChild>
@@ -996,7 +1023,7 @@ function Setup({
                           href={slack.web}
                           target="_blank"
                           rel="noreferrer"
-                          className="hover:text-foreground decoration-muted-foreground/40 underline underline-offset-4 transition-colors"
+                          className="text-foreground decoration-foreground/40 hover:decoration-foreground text-sm underline underline-offset-4 transition-colors"
                         >
                           Open Slack in the browser
                         </a>
@@ -1014,7 +1041,7 @@ function Setup({
                     <PulseDot tone="busy" />
                     Waiting for its first task. This page moves on by itself.
                   </p>
-                  <WebStart />
+                  <WebStart example={asks[0]} />
                 </>
               ) : (
                 <WebFirstStart />
@@ -1022,7 +1049,7 @@ function Setup({
             </SetupItem>
           </ol>
           <div className="flex flex-col gap-6 self-start xl:[grid-area:context]">
-            <SetupContext step={step} agentCard={agentCard} />
+            <SetupContext step={step} agentCard={agentCard} asks={asks} />
             <GitHubStarBonus />
           </div>
           {/* The scene only uses height nobody else needs: its area is a size
@@ -1053,17 +1080,19 @@ const GITHUB_SKIPPED_KEY = 'computer.setup.githubSkipped'
  * The first task, asked right here: starting it brings the computer to life
  * when there is none yet, then opens the session.
  */
-function FirstTaskComposer() {
+function FirstTaskComposer({ example }: { example: string }) {
   const navigate = useNavigate()
   const queryClient = useQueryClient()
+  const orgId = useContext(AuthContext)?.user?.orgId ?? ''
   const [input, setInput] = useState('')
   const [booting, setBooting] = useState(false)
   const start = useMutation({
-    mutationFn: () => createSession(input.trim(), {}, () => setBooting(true)),
+    mutationFn: () => createSession(input.trim(), () => setBooting(true)),
     onSettled: () => setBooting(false),
     onSuccess: (session) => {
+      releasePromoAfterFirstValue(orgId)
       void queryClient.invalidateQueries({ queryKey: computerQueryKey })
-      void navigate(`/computer/sessions/${session.id}`)
+      void navigate(`/computer/work/t/${encodeURIComponent(session.id)}`)
     },
     onError: (error) => notifyError('Could not start the session', error),
   })
@@ -1078,7 +1107,7 @@ function FirstTaskComposer() {
           value={input}
           onChange={(event) => setInput(event.target.value)}
           onSend={send}
-          placeholder={`For example: ${EXAMPLE_ASKS[0]}`}
+          placeholder={`For example: ${example}`}
           className="text-foreground min-h-16 resize-none border-0 bg-transparent px-3 pt-2.5 shadow-none focus-visible:ring-0 dark:bg-transparent"
         />
         <div className="flex justify-end px-2 pb-2">
@@ -1116,10 +1145,7 @@ function WebFirstStart() {
       </p>
       <div className="flex flex-wrap items-center gap-x-5 gap-y-3">
         <Button size="lg" asChild>
-          <Link
-            to="/computer/sessions/new"
-            onClick={trackFirstSessionStartClicked}
-          >
+          <Link to="/computer/work/new" onClick={trackFirstSessionStartClicked}>
             Start your first session
             <ArrowRight className="size-4" aria-hidden />
           </Link>
@@ -1138,7 +1164,7 @@ function WebFirstStart() {
  * and the composer only opens on request (Mohamed, 2026-11-18: shown upfront,
  * everyone would take the text box).
  */
-function WebStart() {
+function WebStart({ example }: { example: string }) {
   const [open, setOpen] = useState(false)
   return (
     <div className="border-t pt-4">
@@ -1147,13 +1173,13 @@ function WebStart() {
           <p className="text-foreground font-medium">
             Give it a first task here
           </p>
-          <FirstTaskComposer />
+          <FirstTaskComposer example={example} />
         </div>
       ) : (
         <button
           type="button"
           onClick={() => setOpen(true)}
-          className="hover:text-foreground decoration-muted-foreground/40 inline-flex items-center gap-1 underline underline-offset-4 transition-colors"
+          className="text-foreground decoration-foreground/40 hover:decoration-foreground inline-flex min-h-9 items-center gap-1 text-sm underline underline-offset-4 transition-colors"
         >
           Prefer to start on the web? Give it a first task here
           <ArrowRight className="size-3" aria-hidden />
@@ -1191,10 +1217,12 @@ function SlackNudge() {
 function SetupContext({
   step,
   agentCard,
+  asks,
   className,
 }: {
   step: SetupStep
-  agentCard: AgentCardChoice
+  agentCard: AgentCardChoice | null
+  asks: readonly string[]
   className?: string
 }) {
   return (
@@ -1206,9 +1234,13 @@ function SetupContext({
         <div className="bg-panel rounded-xl border p-5 shadow-sm">
           <h2 className="font-semibold">Your agent, in the cloud</h2>
           <p className="text-muted-foreground mt-2">
-            {agentCard === 'codex' ? 'Codex' : 'Claude Code'} on its own
-            machine, with your repos. Ask in Slack; it runs tests, opens PRs and
-            fixes CI.
+            {agentCard === 'codex'
+              ? 'Codex on its own machine, with your repos. Ask in Slack; it runs tests, opens PRs and fixes CI.'
+              : agentCard === 'claude'
+                ? 'Claude Code on its own machine, with your repos. Ask in Slack; it runs tests, opens PRs and fixes CI.'
+                : OFFER_CREDITS
+                  ? 'It runs in the cloud on your trial credits. Ask it to build something, and watch it work in the browser.'
+                  : 'Your agent on its own machine, with your repos. Bring your Claude or ChatGPT plan to start.'}
           </p>
         </div>
       ) : step === 'github' ? (
@@ -1227,7 +1259,7 @@ function SetupContext({
         <>
           <ContextHeading>More to try</ContextHeading>
           <ul className="space-y-1">
-            {EXAMPLE_ASKS.slice(1).map((ask) => (
+            {asks.slice(1).map((ask) => (
               <AskItem key={ask} ask={ask} />
             ))}
           </ul>
@@ -1241,7 +1273,7 @@ function ContextHeading({ children }: { children: ReactNode }) {
   return (
     // Above the aside on wide screens, so the card below it starts level
     // with the steps.
-    <h2 className="text-muted-foreground mb-3 text-xs font-medium tracking-wide uppercase xl:absolute xl:bottom-full xl:left-0">
+    <h2 className="text-foreground mb-3 text-sm font-medium xl:absolute xl:bottom-full xl:left-0">
       {children}
     </h2>
   )
@@ -1268,23 +1300,21 @@ function ContextPoints({
 function TerminalPreview() {
   return (
     <div
-      className="bg-panel text-muted-foreground space-y-1.5 rounded-lg border p-4 font-mono text-xs"
+      className="bg-panel text-foreground space-y-1.5 rounded-lg border p-4 font-mono text-xs"
       aria-hidden
     >
-      <p className="opacity-70">~/acme/web</p>
+      <p className="text-muted-foreground">~/acme/web</p>
       <p>
-        <span className="opacity-70">$ </span>
+        <span className="text-muted-foreground">$ </span>
         {'pnpm test cart'}
       </p>
       <p>
-        <span className="text-emerald-600/70 dark:text-emerald-400/70">
-          {'✓ '}
-        </span>
+        <span className="text-emerald-700 dark:text-emerald-400">{'✓ '}</span>
         {'214 passed '}
-        <span className="opacity-70">{'· 50 runs · 3.1s'}</span>
+        <span className="text-muted-foreground">{'· 50 runs · 3.1s'}</span>
       </p>
       <p>
-        <span className="opacity-70">$ </span>
+        <span className="text-muted-foreground">$ </span>
         {'git push origin fix/cart-clock'}
       </p>
     </div>
@@ -1306,7 +1336,7 @@ function AskItem({ ask }: { ask: string }) {
             .catch((error: unknown) => notifyError("Couldn't copy.", error))
         }}
       >
-        <span className="text-muted-foreground group-hover:text-foreground flex-1 transition-colors">
+        <span className="text-foreground flex-1">
           {ask.charAt(0).toUpperCase() + ask.slice(1)}
         </span>
         <span className="sr-only" aria-live="polite">
@@ -1327,8 +1357,6 @@ function AskItem({ ask }: { ask: string }) {
     </li>
   )
 }
-
-type SetupItemState = 'done' | 'current' | 'upcoming'
 
 function SetupItem({
   number,
@@ -1387,7 +1415,7 @@ function SetupItem({
         {state === 'done' ? doneAction : null}
       </div>
       {current ? (
-        <div className="text-muted-foreground mt-3 space-y-4 pl-10 text-sm">
+        <div className="text-foreground mt-3 space-y-4 pl-10 text-sm leading-6">
           {children}
         </div>
       ) : null}

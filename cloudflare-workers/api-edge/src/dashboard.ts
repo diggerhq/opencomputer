@@ -25,21 +25,29 @@ import {
   autumnCancelPlan,
 } from "./autumn_webhook";
 import { planSchedule, summarizeWorkMinutePlan, trialEndsAt } from "./billing_summary";
-import { emitBillingEvent, type BillingEventsEnv } from "./billing_events";
+import { dashboardPromo, promoCheckout, type PromoCheckout } from "./promo";
+import { BFCM_2026 } from "./promo_claims";
+import { captureOrgEvent, emitBillingEvent, type BillingEventsEnv } from "./billing_events";
+import { cleanToken, orgCampaign } from "./funnel_attribution";
+import { isWorkEmail } from "./slack_connect";
 import { KEY_SCOPES, createAPIKeyWithHash } from "./api_keys";
 import { createdKeyForSync, revokeComputerKey, syncComputerKey } from "./computer_keys";
+import { evictAuth } from "./auth_cache";
 import {
   proxyManagedAgents,
   proxyPublicTemplateInspection,
 } from "./managed_agents";
 import { computerEnabledFor } from "./computer";
+import { cookieCredentialId, memberPrincipal } from "./principal";
+import { mintSessionJWT, SESSION_TTL_SEC, verifySessionJWT, type SessionClaims } from "./jwt";
 import { enableManagedBilling } from "./model_billing";
 import { paywallContext } from "./billing_onramp";
 import { insufficientManagedAgentCredits } from "./managed_agent_credit_gate";
 import { sendSlackAlert, teammateInvitedAlert } from "./slack_alerts";
+import { isSelfhost, type SelfhostEnv } from "./selfhost";
 import { handleGitHubStarClaim, handleGitHubStarStart, handleGitHubStarState } from "./github_star";
 
-export interface DashboardEnv extends BillingEventsEnv {
+export interface DashboardEnv extends BillingEventsEnv, SelfhostEnv {
   /** Computer rollout (work 052): see computerEnabledFor in computer.ts. */
   COMPUTER_ENABLED_FOR_ALL?: string;
   COMPUTER_ENABLED_ORGS?: string;
@@ -71,17 +79,6 @@ export interface DashboardEnv extends BillingEventsEnv {
 }
 
 const SESSION_COOKIE = "oc_session";
-const SESSION_TTL_SEC = 60 * 60 * 8;
-
-interface SessionClaims {
-  iss?: string;
-  sub: string;
-  iat: number;
-  exp: number;
-  org_id: string;
-  user_id: string;
-  plan: string;
-}
 
 interface Caller {
   orgID: string;
@@ -89,6 +86,25 @@ interface Caller {
   plan: string;
   claims: SessionClaims;
 }
+
+type OrgRole = "owner" | "admin" | "member";
+
+// A caller whose membership in the session's org was read on this request.
+interface MemberCaller extends Caller {
+  role: OrgRole;
+}
+
+const ROLE_RANK: Record<OrgRole, number> = { member: 0, admin: 1, owner: 2 };
+
+function isOrgRole(role: unknown): role is OrgRole {
+  return role === "owner" || role === "admin" || role === "member";
+}
+
+// Org admins (owners included) manage org-level things: every key, admin invites.
+function isOrgAdmin(caller: MemberCaller): boolean {
+  return caller.role === "owner" || caller.role === "admin";
+}
+
 
 // ── auth ─────────────────────────────────────────────────────────────────
 
@@ -101,48 +117,8 @@ export async function authDashboard(req: Request, env: DashboardEnv): Promise<Ca
   return { orgID: claims.org_id, userID: claims.user_id, plan: claims.plan, claims };
 }
 
-async function verifySessionJWT(secret: string, token: string): Promise<SessionClaims | null> {
-  const parts = token.split(".");
-  if (parts.length !== 3) return null;
-  const [headerB64, payloadB64, sigB64] = parts;
-  const enc = new TextEncoder();
-  const key = await crypto.subtle.importKey("raw", enc.encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
-  const expected = await crypto.subtle.sign("HMAC", key, enc.encode(`${headerB64}.${payloadB64}`));
-  if (b64url(expected) !== sigB64) return null;
-  try {
-    const payload = JSON.parse(atob(payloadB64.replace(/-/g, "+").replace(/_/g, "/"))) as SessionClaims;
-    if (payload.iss !== "opensandbox-session") return null;
-    if (payload.exp < Math.floor(Date.now() / 1000)) return null;
-    return payload;
-  } catch {
-    return null;
-  }
-}
-
-async function mintSessionJWT(secret: string, orgID: string, userID: string, plan: string): Promise<string> {
-  const now = Math.floor(Date.now() / 1000);
-  const header = { alg: "HS256", typ: "JWT" };
-  const payload = {
-    iss: "opensandbox-session", sub: userID, iat: now, exp: now + SESSION_TTL_SEC,
-    org_id: orgID, user_id: userID, plan,
-  };
-  const enc = new TextEncoder();
-  const signingInput =
-    b64url(enc.encode(JSON.stringify(header))) + "." + b64url(enc.encode(JSON.stringify(payload)));
-  const key = await crypto.subtle.importKey("raw", enc.encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
-  const sig = await crypto.subtle.sign("HMAC", key, enc.encode(signingInput));
-  return signingInput + "." + b64url(sig);
-}
-
 function setSessionCookie(jwt: string): string {
   return `${SESSION_COOKIE}=${jwt}; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=${SESSION_TTL_SEC}`;
-}
-
-function b64url(buf: ArrayBuffer | Uint8Array): string {
-  const bytes = buf instanceof Uint8Array ? buf : new Uint8Array(buf);
-  let s = "";
-  for (const b of bytes) s += String.fromCharCode(b);
-  return btoa(s).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 }
 
 function json(body: unknown, status = 200, extraHeaders: Record<string, string> = {}): Response {
@@ -236,12 +212,18 @@ async function handleMe(req: Request, env: DashboardEnv, caller: Caller): Promis
     id: r.id, name: r.name, isPersonal: !!r.is_personal, isActive: r.id === caller.orgID,
   }));
 
+  const membership = await env.OPENCOMPUTER_DB.prepare(
+    `SELECT created_at FROM org_memberships WHERE org_id = ?1 AND user_id = ?2`,
+  ).bind(caller.orgID, caller.userID).first<{ created_at: number }>();
+  const memberSince = epochToISO(membership?.created_at);
+
   return json({
     id: user.id,
     email: user.email,
     name: user.name,
     orgId: caller.orgID,
     orgs,
+    ...(memberSince ? { memberSince } : {}),
     durableSessionsEnabled: !!user.durable_sessions_enabled,
     infrastructureEnabled: !!user.infrastructure_enabled,
     computerEnabled: computerEnabledFor(env, caller.orgID),
@@ -361,11 +343,30 @@ async function handleListMembers(_req: Request, env: DashboardEnv, caller: Calle
   })));
 }
 
-async function handleRemoveMember(_req: Request, env: DashboardEnv, caller: Caller, memberUserID: string): Promise<Response> {
+async function handleRemoveMember(
+  _req: Request,
+  env: DashboardEnv,
+  ctx: ExecutionContext | undefined,
+  caller: Caller,
+  memberUserID: string,
+): Promise<Response> {
   if (memberUserID === caller.userID) return json({ error: "cannot remove self" }, 400);
   const org = await env.OPENCOMPUTER_DB.prepare(`SELECT owner_user_id FROM orgs WHERE id = ?1`).bind(caller.orgID).first<{ owner_user_id: string | null }>();
   if (!org || org.owner_user_id !== caller.userID) return json({ error: "only owner can remove members" }, 403);
-  await env.OPENCOMPUTER_DB.prepare(`DELETE FROM org_memberships WHERE org_id = ?1 AND user_id = ?2`).bind(caller.orgID, memberUserID).run();
+  // Their keys in this org go with the membership (key auth also refuses a
+  // non-member's key, so a key that slips past this is still dead).
+  const { results: keys } = await env.OPENCOMPUTER_DB.prepare(
+    `SELECT id, key_hash FROM api_keys WHERE org_id = ?1 AND created_by = ?2`,
+  ).bind(caller.orgID, memberUserID).all<{ id: string; key_hash: string }>();
+  await env.OPENCOMPUTER_DB.batch([
+    env.OPENCOMPUTER_DB.prepare(`DELETE FROM org_memberships WHERE org_id = ?1 AND user_id = ?2`).bind(caller.orgID, memberUserID),
+    env.OPENCOMPUTER_DB.prepare(`DELETE FROM api_keys WHERE org_id = ?1 AND created_by = ?2`).bind(caller.orgID, memberUserID),
+  ]);
+  const revoked = keys ?? [];
+  if (revoked.length) {
+    await evictAuth(revoked.map((k) => k.key_hash));
+    for (const k of revoked) ctx?.waitUntil(revokeComputerKey(env, caller.orgID, caller.userID, k.id));
+  }
   return new Response(null, { status: 204 });
 }
 
@@ -387,12 +388,17 @@ async function handleListInvitations(_req: Request, env: DashboardEnv, caller: C
   })));
 }
 
-async function handleSendInvitation(req: Request, env: DashboardEnv, caller: Caller): Promise<Response> {
+async function handleSendInvitation(req: Request, env: DashboardEnv, caller: MemberCaller): Promise<Response> {
   const body = await req.json<{ email?: string; role?: string }>().catch(() => ({} as { email?: string; role?: string }));
   const email = (body.email ?? "").trim().toLowerCase();
   const role = body.role || "member";
   if (!email) return json({ error: "email required" }, 400);
-  if (!["owner", "admin", "member"].includes(role)) return json({ error: "invalid role" }, 400);
+  if (!isOrgRole(role)) return json({ error: "invalid role" }, 400);
+  // No one grants more than they hold: members invite members, admins up to
+  // admin, and only an owner invites an owner.
+  if (role !== "member" && ROLE_RANK[role] > ROLE_RANK[caller.role]) {
+    return json({ error: `only an org ${role === "owner" ? "owner" : "admin or owner"} can invite as ${role}` }, 403);
+  }
 
   const now = Math.floor(Date.now() / 1000);
   // WorkOS invitation send. Returns the WorkOS invitation ID we mirror in D1.
@@ -436,6 +442,7 @@ async function handleSendInvitation(req: Request, env: DashboardEnv, caller: Cal
      VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'pending', ?7, ?8)`,
   ).bind(id, caller.orgID, email, role, caller.userID, workosInviteID, now + 7 * 86400, now).run();
   await sendSlackAlert(env, teammateInvitedAlert(caller.orgID, email));
+  await captureOrgEvent(env, "member.invited", caller.userID, caller.orgID, { role, work_email: isWorkEmail(email) });
   return json({ id, email, role, status: "pending", workos_invitation_id: workosInviteID, expires_at: now + 7 * 86400 }, 201);
 }
 
@@ -461,14 +468,22 @@ async function handleRevokeInvitation(_req: Request, env: DashboardEnv, caller: 
 
 // ── API keys ─────────────────────────────────────────────────────────────
 
-async function handleListAPIKeys(_req: Request, env: DashboardEnv, caller: Caller): Promise<Response> {
+// Members see and manage only the keys they created; org admins manage every
+// key in the org, including the computer's and legacy keys with no creator.
+// Bound as ?3 in the key queries below: NULL for an admin matches every row.
+function keyHolderFilter(caller: MemberCaller): string | null {
+  return isOrgAdmin(caller) ? null : caller.userID;
+}
+
+async function handleListAPIKeys(_req: Request, env: DashboardEnv, caller: MemberCaller): Promise<Response> {
   // Expired one-hour computer keys (/internal/computer-keys) are noise: hidden.
   const { results } = await env.OPENCOMPUTER_DB.prepare(
     `SELECT id, name, key_prefix, scopes, last_used, expires_at, created_at, created_by
        FROM api_keys WHERE org_id = ?1
         AND NOT (created_by = 'computer' AND expires_at < ?2)
+        AND (?3 IS NULL OR created_by = ?3)
       ORDER BY created_at DESC`,
-  ).bind(caller.orgID, Math.floor(Date.now() / 1000)).all<{
+  ).bind(caller.orgID, Math.floor(Date.now() / 1000), keyHolderFilter(caller)).all<{
     id: string; name: string; key_prefix: string; scopes: string;
     last_used: number | null; expires_at: number | null; created_at: number; created_by: string | null;
   }>();
@@ -519,26 +534,31 @@ async function handleDeleteAPIKey(
   _req: Request,
   env: DashboardEnv,
   ctx: ExecutionContext | undefined,
-  caller: Caller,
+  caller: MemberCaller,
   keyID: string,
 ): Promise<Response> {
+  const row = await env.OPENCOMPUTER_DB.prepare(
+    `SELECT key_hash FROM api_keys WHERE id = ?1 AND org_id = ?2 AND (?3 IS NULL OR created_by = ?3)`,
+  ).bind(keyID, caller.orgID, keyHolderFilter(caller)).first<{ key_hash: string }>();
+  if (!row) return json({ error: "api key not found" }, 404);
   const result = await env.OPENCOMPUTER_DB.prepare(`DELETE FROM api_keys WHERE id = ?1 AND org_id = ?2`).bind(keyID, caller.orgID).run();
   // Only a key this org held is reported revoked (D1 says how many rows went).
   if (result?.meta?.changes !== 0) {
+    await evictAuth([row.key_hash]);
     ctx?.waitUntil(revokeComputerKey(env, caller.orgID, caller.userID, keyID));
   }
   return new Response(null, { status: 204 });
 }
 
-async function handleRenameAPIKey(req: Request, env: DashboardEnv, caller: Caller, keyID: string): Promise<Response> {
+async function handleRenameAPIKey(req: Request, env: DashboardEnv, caller: MemberCaller, keyID: string): Promise<Response> {
   const body = await req.json<{ name?: unknown }>().catch(() => ({} as { name?: unknown }));
   const name = typeof body.name === "string" ? body.name.trim() : "";
   if (!name) return json({ error: "name is required" }, 400);
 
   const row = await env.OPENCOMPUTER_DB.prepare(
     `SELECT id, key_prefix, scopes, last_used, expires_at, created_at
-       FROM api_keys WHERE id = ?1 AND org_id = ?2`,
-  ).bind(keyID, caller.orgID).first<{
+       FROM api_keys WHERE id = ?1 AND org_id = ?2 AND (?3 IS NULL OR created_by = ?3)`,
+  ).bind(keyID, caller.orgID, keyHolderFilter(caller)).first<{
     id: string; key_prefix: string; scopes: string;
     last_used: number | null; expires_at: number | null; created_at: number;
   }>();
@@ -632,8 +652,8 @@ export async function handleDashboard(
   const sub = path.replace(/^\/api\/dashboard/, "");
   const method = req.method.toUpperCase();
 
-  const caller = await authDashboard(req, env);
-  if (!caller) {
+  const signedIn = await authDashboard(req, env);
+  if (!signedIn) {
     // Template preview is the one anonymous entry point: visitors can see
     // a template's deploy form before signing up.
     if (sub === "/managed-agents/template-inspections" && method === "POST") {
@@ -642,9 +662,24 @@ export async function handleDashboard(
     return json({ error: "unauthenticated" }, 401);
   }
 
+  // These need no membership in the session's org, so someone removed from
+  // their active org can still see their own orgs and switch away.
+  if (sub === "/me" && method === "GET") return handleMe(req, env, signedIn);
+  if (sub === "/orgs" && method === "GET") return handleListOrgs(req, env, signedIn);
+  if (sub === "/me/preferences" && method === "PUT") return handleUpdateMePreferences(req, env, signedIn);
+  if (sub === "/org/switch" && method === "POST") return handleOrgSwitch(req, env, signedIn);
+  // Everything else is the org's: re-read the role, since the cookie outlives
+  // a removal or role change by up to SESSION_TTL_SEC.
+  const membership = await env.OPENCOMPUTER_DB.prepare(
+    `SELECT role FROM org_memberships WHERE org_id = ?1 AND user_id = ?2`,
+  ).bind(signedIn.orgID, signedIn.userID).first<{ role: string }>();
+  if (!membership) return json({ error: "not a member of this org" }, 403);
+  const caller: MemberCaller = { ...signedIn, role: isOrgRole(membership.role) ? membership.role : "member" };
+
   // ── Managed Agents experiment ───────────────────────────────────────────
   if (sub === "/managed-agents" || sub.startsWith("/managed-agents/")) {
-    if (sub === "/managed-agents/sessions" && method === "POST") {
+    // No billing on the self-hosted gateway (selfhost.ts).
+    if (sub === "/managed-agents/sessions" && method === "POST" && !isSelfhost(env)) {
       try {
         // Re-check Autumn and re-project D1 (the same projection projectOrg
         // writes; it no longer dispatches anywhere since 097 step 7.2).
@@ -668,35 +703,38 @@ export async function handleDashboard(
         return json({ error: "managed model billing is unavailable" }, 503);
       }
     }
-    const membership = await env.OPENCOMPUTER_DB.prepare(
-      `SELECT role FROM org_memberships WHERE org_id = ?1 AND user_id = ?2`,
-    ).bind(caller.orgID, caller.userID).first<{ role: string }>();
+    const role = isOrgAdmin(caller) ? "admin" : caller.role;
+    const token = (req.headers.get("cookie") ?? "").match(new RegExp(`(?:^|;\\s*)${SESSION_COOKIE}=([^;]+)`))?.[1] ?? "";
     return proxyManagedAgents(
       req,
       env,
       {
         orgID: caller.orgID,
         userID: caller.userID,
-        role:
-          membership?.role === "owner" || membership?.role === "admin"
-            ? "admin"
-            : membership?.role,
+        role,
+        // The one principal (tracks and threads spec 34.3): the dashboard's Slack install and unlink need it.
+        ocPrincipal: await memberPrincipal({
+          org: caller.orgID,
+          userId: caller.userID,
+          admin: role === "admin",
+          via: "dashboard",
+          credential: {
+            id: await cookieCredentialId(token, caller.orgID, caller.userID, caller.claims.exp),
+            expiresAt: caller.claims.exp * 1000,
+          },
+        }),
       },
       "/api/dashboard/managed-agents",
     );
   }
 
   // ── identity / org ─────────────────────────────────────────────────────
-  if (sub === "/me" && method === "GET") return handleMe(req, env, caller);
-  if (sub === "/orgs" && method === "GET") return handleListOrgs(req, env, caller);
-  if (sub === "/me/preferences" && method === "PUT") return handleUpdateMePreferences(req, env, caller);
   if (sub === "/org" && method === "GET") return handleGetOrg(req, env, caller);
   if (sub === "/org" && method === "PUT") return handleUpdateOrg(req, env, caller);
-  if (sub === "/org/switch" && method === "POST") return handleOrgSwitch(req, env, caller);
   if (sub === "/org/members" && method === "GET") return handleListMembers(req, env, caller);
   {
     const m = sub.match(/^\/org\/members\/([^/]+)$/);
-    if (m && method === "DELETE") return handleRemoveMember(req, env, caller, m[1]);
+    if (m && method === "DELETE") return handleRemoveMember(req, env, ctx, caller, m[1]);
   }
   if (sub === "/org/invitations" && method === "GET") return handleListInvitations(req, env, caller);
   if (sub === "/org/invitations" && method === "POST") return handleSendInvitation(req, env, caller);
@@ -824,6 +862,9 @@ export async function handleDashboard(
   }
   if (sub === "/billing/autumn/plan" && method === "POST") {
     return handleAutumnUsagePlan(req, env, caller);
+  }
+  if (sub === "/billing/promo" && method === "GET") {
+    return handleBillingPromo(env, caller);
   }
   if (sub === "/billing/autumn/concurrency" && method === "POST") {
     return handleAutumnConcurrency(req, env, caller);
@@ -1096,12 +1137,25 @@ async function billingWarning(env: DashboardEnv, orgID: string): Promise<string 
 // Where a checkout was opened from (086 funnel); anything else is the Billing page.
 const CHECKOUT_FROM = new Set(["paywall", "warning", "billing_page", "signup"]);
 
-// POST /api/dashboard/billing/autumn/plan { plan, from? } — subscribe to or switch
-// between the recurring Pro and Max shared-credit plans. Usage remains the
-// automatic fallback when a paid subscription is cancelled in Stripe.
+// GET /api/dashboard/billing/promo — the current promotion (promo.ts), whether
+// this org may claim it, and its claim once active.
+async function handleBillingPromo(env: DashboardEnv, caller: { orgID: string }): Promise<Response> {
+  try {
+    return json(await dashboardPromo(env.OPENCOMPUTER_DB, caller.orgID, BFCM_2026));
+  } catch (e) {
+    console.error("billing/promo:", e);
+    return json({ error: "promo unavailable" }, 503);
+  }
+}
+
+// POST /api/dashboard/billing/autumn/plan { plan, from?, promo? } — subscribe to
+// or switch between the recurring Pro and Max shared-credit plans. Usage remains
+// the automatic fallback when a paid subscription is cancelled in Stripe. With
+// `promo`, an eligible org reserves its claim and attaches at the promo's price
+// and minutes (promo.ts).
 async function handleAutumnUsagePlan(req: Request, env: DashboardEnv, caller: { orgID: string; userID?: string }): Promise<Response> {
   if (!env.AUTUMN_SECRET_KEY) return json({ error: "autumn billing not configured" }, 503);
-  let body: { plan?: string; from?: string };
+  let body: { plan?: string; from?: string; promo?: string | null; campaign?: string | null };
   try {
     body = await req.json();
   } catch {
@@ -1111,21 +1165,40 @@ async function handleAutumnUsagePlan(req: Request, env: DashboardEnv, caller: { 
   if (plan !== "pro" && plan !== "max") {
     return json({ error: `unknown usage plan '${plan}'` }, 400);
   }
+  if (body.promo != null && typeof body.promo !== "string") {
+    return json({ error: "promo must be a string" }, 400);
+  }
+  if (body.campaign != null && typeof body.campaign !== "string") {
+    return json({ error: "campaign must be a string" }, 400);
+  }
   const origin = new URL(req.url).origin;
   try {
+    let promo: Extract<PromoCheckout, { ok: true }> | null = null;
+    if (body.promo) {
+      const admitted = await promoCheckout(env, caller.orgID, body.promo, plan);
+      if (!admitted.ok) return json({ error: admitted.error }, admitted.status);
+      promo = admitted;
+    }
     const current = await env.OPENCOMPUTER_DB.prepare("SELECT usage_plan FROM orgs WHERE id = ?1")
       .bind(caller.orgID)
       .first<{ usage_plan: string | null }>();
     const co = await autumnUsagePlanPurchase(env, {
       customerId: caller.orgID,
       planId: plan,
-      successUrl: `${origin}/billing?usage-plan=${plan}`,
+      successUrl: `${origin}/billing?usage-plan=${plan}${promo ? `&promo=${promo.offer.id}` : ""}`,
       planSchedule: planSchedule(current?.usage_plan === "max" ? "max" : "base", plan),
+      ...(promo ? { customize: promo.customize, customer: promo.customer } : {}),
     });
+    const campaign = cleanToken(body.campaign) ?? (await orgCampaign(env.OPENCOMPUTER_DB, caller.orgID, caller.userID));
     await emitBillingEvent(env, "billing.checkout_opened", {
       orgId: caller.orgID,
       userId: caller.userID,
-      data: { plan, from: CHECKOUT_FROM.has(body.from ?? "") ? body.from! : "billing_page" },
+      data: {
+        plan,
+        from: CHECKOUT_FROM.has(body.from ?? "") ? body.from! : "billing_page",
+        ...(promo ? { promo: promo.offer.id } : {}),
+        ...(campaign ? { campaign } : {}),
+      },
     });
     return json({ url: co.url });
   } catch (e) {

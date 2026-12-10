@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { isGrantRoute, mintManagedAgentsAssertion, proxyManagedAgents } from "./managed_agents";
 
-const SESSION = "T06GJFPHY5R:C0C9F5SV47Q:1792176058.240229";
+const SESSION = "T0TESTTEAM1:C0TESTCHAN1:1792176058.240229";
 const COMPUTER = { orgID: "org_test", userID: "computer", principal: "computer" as const, sessionKey: SESSION };
 const ENV = { MANAGED_AGENTS_API_URL: "https://managedagents.test", OC_MANAGED_AGENTS_SECRET: "test-secret" };
 

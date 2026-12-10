@@ -49,12 +49,12 @@ export function toolTitle(name: string, input: any, cwd: string): string {
       return 'Question';
     case 'mcp__calvin__send_file':
       return `Send ${path.basename(String(input.path ?? ''))}`;
-    case 'mcp__calvin__spawn_thread':
+    case 'mcp__calvin__start_thread':
       return `New thread: ${one(input.task ?? '', 100)}`;
     case 'mcp__calvin__read_thread':
-      return `Read thread ${one(input.url ?? `${input.channel ?? ''} ${input.ts ?? ''}`, 100)}`;
+      return `Read thread ${one(input.thread ?? '', 100)}`;
     case 'mcp__calvin__post_thread':
-      return `Post to thread ${one(input.url ?? `${input.channel ?? ''} ${input.ts ?? ''}`, 100)}`;
+      return `Post to thread ${one(input.thread ?? '', 100)}`;
     case 'mcp__calvin__request_secret':
       return `Ask for $${one(input.name, 60)}`;
     default:
@@ -114,6 +114,14 @@ export function summarizeOutput(name: string, text: string): string | undefined 
 
 export function fmtTokens(n: number) {
   return n >= 1000 ? `${(n / 1000).toFixed(1)}k` : String(n);
+}
+
+/** A size for a person or the model: `812 B`, `3.4 KB`, `45 MB`, `1.2 GB` (1024s). */
+export function fmtBytes(n: number) {
+  const units = ['B', 'KB', 'MB', 'GB'];
+  let i = 0;
+  for (; n >= 1024 && i < units.length - 1; i++) n /= 1024;
+  return `${i === 0 || n >= 100 ? Math.round(n) : n.toFixed(1)} ${units[i]}`;
 }
 
 export function fmtDuration(ms: number) {

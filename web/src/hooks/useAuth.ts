@@ -10,6 +10,8 @@ export interface AuthUser {
   orgs?: OrgInfo[]
   computerEnabled?: boolean
   onboardingExperience?: MeResponse['onboardingExperience']
+  /** When this membership started. Sharing events use it for `new_to_org`. */
+  memberSince?: string
   authMode?: string
   capabilities?: {
     signOut: boolean

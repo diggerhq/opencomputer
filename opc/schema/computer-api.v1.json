@@ -23,6 +23,8 @@
     "tool.failed",
     "subagent.started",
     "subagent.ended",
+    "attachment.shared",
+    "card.posted",
     "ask.opened",
     "ask.closed",
     "usage.recorded",
@@ -35,8 +37,6 @@
     "terminal.closed"
   ],
   "x-methods": {
-    "sessions.attach": "-",
-    "sessions.detach": "-",
     "sessions.get": "GET /sessions/{id}",
     "sessions.update": "PATCH /sessions/{id}",
     "sessions.interrupt": "POST /sessions/{id}/interrupt",
@@ -125,77 +125,6 @@
     "methods": {
       "type": "object",
       "properties": {
-        "sessions.attach": {
-          "type": "object",
-          "properties": {
-            "params": {
-              "type": "object",
-              "properties": {
-                "sessionId": {
-                  "$ref": "#/$defs/SessionId"
-                },
-                "after": {
-                  "type": "integer",
-                  "minimum": 0,
-                  "maximum": 9007199254740991
-                },
-                "tailTurns": {
-                  "type": "integer",
-                  "minimum": 1,
-                  "maximum": 50
-                },
-                "deltas": {
-                  "type": "boolean"
-                },
-                "resume": {
-                  "type": "boolean"
-                },
-                "readOnly": {
-                  "type": "boolean"
-                }
-              },
-              "required": [
-                "sessionId"
-              ],
-              "additionalProperties": true
-            },
-            "result": {
-              "$ref": "#/$defs/AttachResult"
-            }
-          },
-          "required": [
-            "params",
-            "result"
-          ],
-          "additionalProperties": true
-        },
-        "sessions.detach": {
-          "type": "object",
-          "properties": {
-            "params": {
-              "type": "object",
-              "properties": {
-                "sessionId": {
-                  "$ref": "#/$defs/SessionId"
-                }
-              },
-              "required": [
-                "sessionId"
-              ],
-              "additionalProperties": true
-            },
-            "result": {
-              "not": {
-                "type": "null"
-              }
-            }
-          },
-          "required": [
-            "params",
-            "result"
-          ],
-          "additionalProperties": true
-        },
         "sessions.get": {
           "type": "object",
           "properties": {
@@ -441,7 +370,6 @@
                 },
                 "input": {
                   "type": "string",
-                  "minLength": 1,
                   "maxLength": 100000
                 },
                 "ifBusy": {
@@ -451,6 +379,42 @@
                     "steer",
                     "interrupt"
                   ]
+                },
+                "turnId": {
+                  "type": "string",
+                  "pattern": "^tn_[0-9a-hjkmnp-tv-z]{12}$",
+                  "description": "`tn_` + 12 lowercase Crockford base32"
+                },
+                "slack": {
+                  "type": "object",
+                  "properties": {
+                    "userId": {
+                      "type": "string"
+                    },
+                    "ts": {
+                      "type": "string"
+                    },
+                    "files": {
+                      "type": "array"
+                    },
+                    "mentioned": {
+                      "type": "boolean"
+                    },
+                    "mentionedInline": {
+                      "type": "boolean"
+                    },
+                    "context": {
+                      "type": "array"
+                    },
+                    "linked": {
+                      "type": "array"
+                    }
+                  },
+                  "required": [
+                    "userId",
+                    "ts"
+                  ],
+                  "additionalProperties": true
                 }
               },
               "required": [
@@ -482,14 +446,6 @@
                   "type": "string",
                   "pattern": "^tn_[0-9a-hjkmnp-tv-z]{12}$",
                   "description": "`tn_` + 12 lowercase Crockford base32"
-                },
-                "waitMs": {
-                  "type": "integer",
-                  "minimum": 0,
-                  "maximum": 60000
-                },
-                "status": {
-                  "type": "string"
                 },
                 "minSeq": {
                   "type": "integer",
@@ -700,12 +656,27 @@
                       "$ref": "#/$defs/QuestionAnswer"
                     }
                   ]
+                },
+                "slack": {
+                  "type": "object",
+                  "properties": {
+                    "userId": {
+                      "type": "string"
+                    },
+                    "value": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "userId",
+                    "value"
+                  ],
+                  "additionalProperties": true
                 }
               },
               "required": [
                 "sessionId",
-                "askId",
-                "answer"
+                "askId"
               ],
               "additionalProperties": true
             },
@@ -931,11 +902,6 @@
                   "type": "integer",
                   "minimum": 1,
                   "maximum": 500
-                },
-                "waitMs": {
-                  "type": "integer",
-                  "minimum": 0,
-                  "maximum": 60000
                 },
                 "tailTurns": {
                   "type": "integer",
@@ -1226,8 +1192,6 @@
         }
       },
       "required": [
-        "sessions.attach",
-        "sessions.detach",
         "sessions.get",
         "sessions.update",
         "sessions.interrupt",
@@ -1336,171 +1300,6 @@
           ],
           "additionalProperties": true
         },
-        "sessions.attached": {
-          "type": "object",
-          "properties": {
-            "sessionId": {
-              "$ref": "#/$defs/SessionId"
-            },
-            "error": {
-              "anyOf": [
-                {
-                  "$ref": "#/$defs/Error"
-                },
-                {
-                  "type": "null"
-                }
-              ]
-            },
-            "session": {
-              "anyOf": [
-                {
-                  "$ref": "#/$defs/Session"
-                },
-                {
-                  "type": "null"
-                }
-              ]
-            },
-            "logEpoch": {
-              "anyOf": [
-                {
-                  "type": "integer",
-                  "minimum": 0,
-                  "maximum": 9007199254740991
-                },
-                {
-                  "type": "null"
-                }
-              ]
-            },
-            "epochStartSeq": {
-              "anyOf": [
-                {
-                  "type": "integer",
-                  "minimum": 0,
-                  "maximum": 9007199254740991
-                },
-                {
-                  "type": "null"
-                }
-              ]
-            },
-            "capabilities": {
-              "anyOf": [
-                {
-                  "$ref": "#/$defs/Capabilities"
-                },
-                {
-                  "type": "null"
-                }
-              ]
-            },
-            "earlierTurns": {
-              "anyOf": [
-                {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/$defs/Turn"
-                  }
-                },
-                {
-                  "type": "null"
-                }
-              ]
-            },
-            "timing": {
-              "anyOf": [
-                {
-                  "type": "object",
-                  "properties": {
-                    "serverUs": {
-                      "type": "integer",
-                      "minimum": 0,
-                      "maximum": 9007199254740991
-                    }
-                  },
-                  "required": [
-                    "serverUs"
-                  ],
-                  "additionalProperties": true
-                },
-                {
-                  "type": "null"
-                }
-              ]
-            }
-          },
-          "required": [
-            "sessionId",
-            "error",
-            "session",
-            "logEpoch",
-            "epochStartSeq",
-            "capabilities",
-            "earlierTurns",
-            "timing"
-          ],
-          "additionalProperties": true
-        },
-        "event": {
-          "$ref": "#/$defs/Event"
-        },
-        "delta": {
-          "$ref": "#/$defs/Delta"
-        },
-        "session.detached": {
-          "type": "object",
-          "properties": {
-            "sessionId": {
-              "$ref": "#/$defs/SessionId"
-            },
-            "reason": {
-              "type": "string"
-            },
-            "logEpoch": {
-              "anyOf": [
-                {
-                  "type": "number"
-                },
-                {
-                  "type": "string",
-                  "enum": [
-                    "Infinity",
-                    "-Infinity",
-                    "NaN"
-                  ]
-                },
-                {
-                  "type": "null"
-                }
-              ]
-            },
-            "epochStartSeq": {
-              "anyOf": [
-                {
-                  "type": "number"
-                },
-                {
-                  "type": "string",
-                  "enum": [
-                    "Infinity",
-                    "-Infinity",
-                    "NaN"
-                  ]
-                },
-                {
-                  "type": "null"
-                }
-              ]
-            }
-          },
-          "required": [
-            "sessionId",
-            "reason"
-          ],
-          "additionalProperties": true
-        },
         "terminal.exited": {
           "type": "object",
           "properties": {
@@ -1542,10 +1341,6 @@
       },
       "required": [
         "ready",
-        "sessions.attached",
-        "event",
-        "delta",
-        "session.detached",
         "terminal.exited"
       ],
       "additionalProperties": true
@@ -1553,24 +1348,6 @@
     "clientNotifications": {
       "type": "object",
       "properties": {
-        "sessions.ack": {
-          "type": "object",
-          "properties": {
-            "sessionId": {
-              "$ref": "#/$defs/SessionId"
-            },
-            "seq": {
-              "type": "integer",
-              "minimum": 0,
-              "maximum": 9007199254740991
-            }
-          },
-          "required": [
-            "sessionId",
-            "seq"
-          ],
-          "additionalProperties": true
-        },
         "telemetry": {
           "type": "object",
           "properties": {
@@ -1688,7 +1465,6 @@
         }
       },
       "required": [
-        "sessions.ack",
         "telemetry"
       ],
       "additionalProperties": true
@@ -2820,16 +2596,6 @@
           "minimum": 0,
           "maximum": 9007199254740991
         },
-        "logEpoch": {
-          "type": "integer",
-          "minimum": 1,
-          "maximum": 9007199254740991
-        },
-        "epochStartSeq": {
-          "type": "integer",
-          "minimum": 0,
-          "maximum": 9007199254740991
-        },
         "createdAt": {
           "type": "string",
           "description": "ISO 8601, UTC, milliseconds",
@@ -2889,8 +2655,6 @@
         "lastText",
         "context",
         "lastSeq",
-        "logEpoch",
-        "epochStartSeq",
         "createdAt",
         "lastActiveAt",
         "syncedAt",
@@ -3224,7 +2988,7 @@
       "properties": {
         "code": {
           "type": "string",
-          "description": "One of `invalid_request`, `unsupported_model`, `unsupported_effort`, `unsupported_mode`, `invalid_answer`, `answer_with_secret`, `invalid_path`, `invalid_archive`, `invalid_cursor`, `unauthenticated`, `insufficient_credits`, `forbidden`, `admin_required`, `not_found`, `session_not_found`, `turn_not_found`, `ask_not_found`, `path_not_found`, `secret_not_found`, `id_conflict`, `idempotency_conflict`, `ask_closed`, `session_busy`, `turn_not_cancellable`, `queue_full`, `cursor_ahead`, `path_exists`, `feature_unavailable`, `computer_not_set_up`, `too_large`, `upgrade_required`, `rate_limited`, `internal`, `computer_unavailable`, `unavailable`, `terminal_not_found`, `too_far_behind`, `too_many_attached`, `too_many_terminals`, `subagent_not_found`, `subagent_ended`; may gain values.",
+          "description": "One of `invalid_request`, `unsupported_model`, `unsupported_effort`, `unsupported_mode`, `invalid_answer`, `answer_with_secret`, `invalid_path`, `invalid_archive`, `invalid_cursor`, `unauthenticated`, `insufficient_credits`, `forbidden`, `admin_required`, `not_found`, `session_not_found`, `turn_not_found`, `ask_not_found`, `path_not_found`, `secret_not_found`, `id_conflict`, `idempotency_conflict`, `ask_closed`, `session_busy`, `turn_not_cancellable`, `queue_full`, `path_exists`, `feature_unavailable`, `computer_not_set_up`, `too_large`, `upgrade_required`, `rate_limited`, `internal`, `computer_unavailable`, `unavailable`, `terminal_not_found`, `too_far_behind`, `too_many_terminals`, `subagent_not_found`, `subagent_ended`; may gain values.",
           "examples": [
             "invalid_request"
           ]
@@ -3614,6 +3378,68 @@
       ],
       "additionalProperties": true
     },
+    "AttachmentRef": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "mimetype": {
+          "type": "string",
+          "description": "`application/octet-stream` when not known"
+        },
+        "bytes": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "null only for a person's Slack file whose size Slack does not give"
+        },
+        "external": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "surfaceId": {
+                  "type": "string",
+                  "pattern": "^sf_[0-9a-hjkmnp-tv-z]{16}$",
+                  "description": "`sf_` + 16 lowercase Crockford base32"
+                },
+                "url": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "surfaceId",
+                "url"
+              ],
+              "additionalProperties": true
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Where a person's file came from (a Slack permalink); null otherwise"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "mimetype",
+        "bytes",
+        "external"
+      ],
+      "additionalProperties": true
+    },
     "Event.message.received": {
       "type": "object",
       "properties": {
@@ -3698,6 +3524,29 @@
                 "pattern": "^ak_[0-9a-hjkmnp-tv-z]{12}$",
                 "description": "`ak_` + 12 lowercase Crockford base32"
               }
+            },
+            "messageId": {
+              "type": "string",
+              "pattern": "^tn_[0-9a-hjkmnp-tv-z]{12}$",
+              "description": "`tn_` + 12 lowercase Crockford base32"
+            },
+            "attachments": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/AttachmentRef"
+              }
+            },
+            "surfaceId": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^sf_[0-9a-hjkmnp-tv-z]{16}$",
+                  "description": "`sf_` + 16 lowercase Crockford base32"
+                },
+                {
+                  "type": "null"
+                }
+              ]
             }
           },
           "required": [
@@ -3705,7 +3554,9 @@
             "ifBusy",
             "delivery",
             "interruptedTurnIds",
-            "declinedAskIds"
+            "declinedAskIds",
+            "attachments",
+            "surfaceId"
           ],
           "additionalProperties": true
         }
@@ -5117,6 +4968,264 @@
       ],
       "additionalProperties": true
     },
+    "Event.attachment.shared": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^ev_[0-9a-hjkmnp-tv-z]{16}$",
+          "description": "`ev_` + 16 lowercase Crockford base32"
+        },
+        "seq": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "createdAt": {
+          "type": "string",
+          "description": "ISO 8601, UTC, milliseconds",
+          "format": "date-time"
+        },
+        "sessionId": {
+          "$ref": "#/$defs/SessionId"
+        },
+        "turnId": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^tn_[0-9a-hjkmnp-tv-z]{12}$",
+              "description": "`tn_` + 12 lowercase Crockford base32"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "actor": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Actor"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "type": {
+          "type": "string",
+          "enum": [
+            "attachment.shared"
+          ]
+        },
+        "data": {
+          "type": "object",
+          "properties": {
+            "subagentId": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^sa_[0-9a-hjkmnp-tv-z]{12}$",
+                  "description": "`sa_` + 12 lowercase Crockford base32"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "attachment": {
+              "$ref": "#/$defs/AttachmentRef"
+            },
+            "caption": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Markdown, at most 3,000 characters: the tool's `comment`"
+            },
+            "title": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "alt": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The tool's `alt_text`"
+            },
+            "callId": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The tool call; null when the harness gives none, and from calvin-send-file"
+            }
+          },
+          "required": [
+            "subagentId",
+            "attachment",
+            "caption",
+            "title",
+            "alt",
+            "callId"
+          ],
+          "additionalProperties": true
+        }
+      },
+      "required": [
+        "id",
+        "seq",
+        "createdAt",
+        "sessionId",
+        "turnId",
+        "actor",
+        "type",
+        "data"
+      ],
+      "additionalProperties": true
+    },
+    "Card": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^cd_[0-9a-hjkmnp-tv-z]{16}$",
+          "description": "`cd_` + 16 lowercase Crockford base32"
+        },
+        "catalog": {
+          "type": "string",
+          "description": "The catalog version the spec was written against"
+        },
+        "spec": {},
+        "fallback": {
+          "type": "string"
+        },
+        "callId": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The tool call that posted it; null when the harness gives none"
+        },
+        "subagentId": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^sa_[0-9a-hjkmnp-tv-z]{12}$",
+              "description": "`sa_` + 12 lowercase Crockford base32"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "catalog",
+        "spec",
+        "fallback",
+        "callId",
+        "subagentId"
+      ],
+      "additionalProperties": true
+    },
+    "Event.card.posted": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^ev_[0-9a-hjkmnp-tv-z]{16}$",
+          "description": "`ev_` + 16 lowercase Crockford base32"
+        },
+        "seq": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "createdAt": {
+          "type": "string",
+          "description": "ISO 8601, UTC, milliseconds",
+          "format": "date-time"
+        },
+        "sessionId": {
+          "$ref": "#/$defs/SessionId"
+        },
+        "turnId": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^tn_[0-9a-hjkmnp-tv-z]{12}$",
+              "description": "`tn_` + 12 lowercase Crockford base32"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "actor": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Actor"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "type": {
+          "type": "string",
+          "enum": [
+            "card.posted"
+          ]
+        },
+        "data": {
+          "type": "object",
+          "properties": {
+            "card": {
+              "$ref": "#/$defs/Card"
+            }
+          },
+          "required": [
+            "card"
+          ],
+          "additionalProperties": true
+        }
+      },
+      "required": [
+        "id",
+        "seq",
+        "createdAt",
+        "sessionId",
+        "turnId",
+        "actor",
+        "type",
+        "data"
+      ],
+      "additionalProperties": true
+    },
     "Event.ask.opened": {
       "type": "object",
       "properties": {
@@ -6170,6 +6279,12 @@
           "$ref": "#/$defs/Event.subagent.ended"
         },
         {
+          "$ref": "#/$defs/Event.attachment.shared"
+        },
+        {
+          "$ref": "#/$defs/Event.card.posted"
+        },
+        {
           "$ref": "#/$defs/Event.ask.opened"
         },
         {
@@ -6600,63 +6715,6 @@
         }
       ]
     },
-    "AttachResult": {
-      "type": "object",
-      "properties": {
-        "session": {
-          "$ref": "#/$defs/Session"
-        },
-        "logEpoch": {
-          "type": "integer",
-          "minimum": 0,
-          "maximum": 9007199254740991
-        },
-        "epochStartSeq": {
-          "type": "integer",
-          "minimum": 0,
-          "maximum": 9007199254740991
-        },
-        "capabilities": {
-          "$ref": "#/$defs/Capabilities"
-        },
-        "earlierTurns": {
-          "anyOf": [
-            {
-              "type": "array",
-              "items": {
-                "$ref": "#/$defs/Turn"
-              }
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "timing": {
-          "type": "object",
-          "properties": {
-            "serverUs": {
-              "type": "integer",
-              "minimum": 0,
-              "maximum": 9007199254740991
-            }
-          },
-          "required": [
-            "serverUs"
-          ],
-          "additionalProperties": true
-        }
-      },
-      "required": [
-        "session",
-        "logEpoch",
-        "epochStartSeq",
-        "capabilities",
-        "earlierTurns",
-        "timing"
-      ],
-      "additionalProperties": true
-    },
     "SessionResult": {
       "type": "object",
       "properties": {
@@ -6807,11 +6865,6 @@
     "Limits": {
       "type": "object",
       "properties": {
-        "maxAttached": {
-          "type": "integer",
-          "minimum": 0,
-          "maximum": 9007199254740991
-        },
         "maxMessageBytes": {
           "type": "integer",
           "minimum": 0,
@@ -6824,7 +6877,6 @@
         }
       },
       "required": [
-        "maxAttached",
         "maxMessageBytes",
         "maxRequestsPerSecond"
       ],
@@ -6864,7 +6916,6 @@
         },
         "input": {
           "type": "string",
-          "minLength": 1,
           "maxLength": 100000
         },
         "title": {

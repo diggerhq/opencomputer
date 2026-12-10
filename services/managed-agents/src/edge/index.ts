@@ -309,32 +309,34 @@ import {
   routeGitDeployTaskRequest,
 } from "./git-deploy-service.js";
 import { projectRepositoryArchive } from "../templates/code-storage.js";
-import { ComputerDurableObject } from "../computer/durable-object.js";
+import { ComputerDurableObject } from "../actors/computer/durable-object.js";
 import {
   COMPUTER_GRANT_HINT,
   computerGrantedConnections,
   computerReachableConnections,
 } from "./computer-grants.js";
-import { SessionLogDurableObject } from "../computer/session-log.js";
-import { WorkIndexDurableObject } from "../computer/work/index-do.js";
-import { DeliveryDurableObject } from "../delivery/durable-object.js";
-import { OrgDurableObject } from "../org/durable-object.js";
-import { SlackDurableObject } from "../slack/durable-object.js";
-import type { ComputerEdgeEnv } from "../computer/config.js";
+import { SessionLogDurableObject } from "../actors/session-log/durable-object.js";
+// Kept for the class that exists in production; removed with a deleted_classes migration (org/work-index.ts).
+import { WorkIndexDurableObject } from "../actors/org/work-index.js";
+import { OrgDurableObject } from "../actors/org/durable-object.js";
+import { SlackDurableObject } from "../actors/slack/durable-object.js";
+import type { ComputerEdgeEnv } from "../actors/computer/config.js";
 import {
   type Latency,
   latencyTelemetry,
   requestRegion,
   upstreamTiming,
 } from "./latency.js";
-import { computerModelKeyChanged, routeComputerDashboard, routeComputerPublic } from "../computer/routes.js";
+import { computerModelKeyChanged, routeComputerDashboard } from "../http/dashboard/routes.js";
+import { routeAttachmentObject } from "../http/api/attachment-objects.js";
+import { routeComputerPublic } from "../http/public-routes.js";
 import { routeComputerServiceConnections } from "./computer-service-connections.js";
 import { COMPUTER_PRINCIPAL, isComputerGrantRoute } from "./computer-principal.js";
+import { routeSlackDashboard, routeSlackPublic, type SlackRouteEnv } from "../http/slack/webhooks.js";
 
 export {
   AccountDurableObject,
   ComputerDurableObject,
-  DeliveryDurableObject,
   DeploymentPoolDurableObject,
   MemoryDurableObject,
   OrgDurableObject,
@@ -4485,12 +4487,6 @@ async function gitHubAuthorizationCallback(
       400,
     );
   }
-  if (!/^[A-Za-z0-9_-]{1,512}$/.test(code)) {
-    return html(
-      renderConnectionCallback({ provider: "GitHub", status: "error" }),
-      400,
-    );
-  }
   const state = await account.consumeGitHubConnectState(
     await sha256(decoded.nonce),
   );
@@ -4500,6 +4496,26 @@ async function gitHubAuthorizationCallback(
         provider: "GitHub",
         status: "error",
       }),
+      400,
+    );
+  }
+  const appUrl = env.OPENCOMPUTER_APP_URL?.trim();
+  // A member who cannot install the app on an org only files a request for
+  // an org owner to approve; there is no installation to bind until then.
+  if (url.searchParams.get("setup_action") === "request") {
+    return html(
+      renderConnectionCallback({
+        provider: "GitHub",
+        status: "pending",
+        message:
+          "GitHub sent your request to install OpenComputer to the organization's owners. Once one of them approves it, connect GitHub again from where you started.",
+        ...(appUrl ? { dashboardUrl: new URL("/", appUrl).toString() } : {}),
+      }),
+    );
+  }
+  if (!/^[A-Za-z0-9_-]{1,512}$/.test(code)) {
+    return html(
+      renderConnectionCallback({ provider: "GitHub", status: "error" }),
       400,
     );
   }
@@ -4534,7 +4550,6 @@ async function gitHubAuthorizationCallback(
       );
       return null;
     });
-  const appUrl = env.OPENCOMPUTER_APP_URL?.trim();
   return installation
     ? html(
         renderConnectionCallback({
@@ -4556,9 +4571,9 @@ async function gitHubAuthorizationCallback(
 }
 
 /**
- * Where the dashboard takes someone who has just connected GitHub: the
- * Computer (the Slack bot) checklist's step after GitHub, the first hand-off
- * in Slack. Project-scoped connects get the same page; the Slack bot
+ * Where the dashboard takes someone who has just connected GitHub: home,
+ * where the setup checklist picks up at its step after GitHub, the first
+ * hand-off in Slack. Project-scoped connects get the same page; the Slack bot
  * experience wins where the two would differ.
  */
 function gitHubNextStep(
@@ -4569,9 +4584,9 @@ function gitHubNextStep(
     nextStep: {
       title: "Hand it your first task",
       description:
-        "Mention @OpenComputer in any Slack channel, or DM it. Try: \u201cwhy is the checkout test flaky? Fix it and open a PR.\u201d Not in Slack yet? Your computer page has the one-click invite.",
-      label: "Open your computer",
-      href: new URL("/computer", appUrl).toString(),
+        "Mention @OpenComputer in any Slack channel, or DM it. Try: \u201cwhy is the checkout test flaky? Fix it and open a PR.\u201d Not in Slack yet? The dashboard has the one-click invite.",
+      label: "Open the dashboard",
+      href: new URL("/", appUrl).toString(),
     },
   };
 }
@@ -10624,6 +10639,11 @@ export default {
     context: ExecutionContext,
   ): Promise<Response> {
     try {
+      // An attachment's bytes on a deployment without an S3 endpoint (work 126):
+      // the URL's signature is the credential, and any origin may call it, so
+      // it answers its own preflight and keeps its CORS headers.
+      const attachmentObject = await routeAttachmentObject(request, env as Env & ComputerEdgeEnv);
+      if (attachmentObject) return attachmentObject;
       if (request.method === "OPTIONS") {
         return withCors(new Response(null, { status: 204 }));
       }
@@ -10685,6 +10705,9 @@ export default {
           env as Env & PlatformEnv,
         );
       }
+      // Slack's webhooks and OAuth callback go to the Slack actor (tracks and threads).
+      const slackPublicResponse = await routeSlackPublic(request, env as Env & SlackRouteEnv, context);
+      if (slackPublicResponse) return withCors(slackPublicResponse);
       // The computer's Slack webhooks, OAuth callback and host WebSocket
       // (work 052) carry their own authentication, not the edge assertion.
       const computerPublicResponse = await routeComputerPublic(
@@ -11319,6 +11342,13 @@ export default {
 
       const computerGrants = await routeComputerServiceConnections(request, env, identity);
       if (computerGrants) return withCors(computerGrants);
+
+      const slackResponse = await routeSlackDashboard(
+        request,
+        env as Env & SlackRouteEnv,
+        async () => identity.ocPrincipal ?? null,
+      );
+      if (slackResponse) return withCors(slackResponse);
 
       const computerResponse = await routeComputerDashboard(
         request,

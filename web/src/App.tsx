@@ -1,10 +1,20 @@
+import { SELFHOST } from '@/lib/selfhost'
 import { lazy, Suspense } from 'react'
-import { Routes, Route, Navigate, useSearchParams } from 'react-router-dom'
+import {
+  Routes,
+  Route,
+  Navigate,
+  useLocation,
+  useSearchParams,
+} from 'react-router-dom'
 import { AuthProvider } from './hooks/auth-provider'
 import ProtectedRoute from './components/ProtectedRoute'
 import AppShell from './components/app-shell'
+import OldSessionRedirect from './components/old-session-redirect'
 import PublicTemplateRoute from './components/PublicTemplateRoute'
 import { templateDeployPathFromSearch } from './managed-agents/templates'
+import { promoIntentPath } from './lib/promo'
+import { WorkSkeleton } from './components/work-skeleton'
 
 // Route pages are code-split so the initial bundle stays small.
 const APIKeys = lazy(() => import('./pages/APIKeys'))
@@ -12,21 +22,12 @@ const Settings = lazy(() => import('./pages/Settings'))
 const Billing = lazy(() => import('./pages/Billing'))
 const DeferredAction = lazy(() => import('./pages/DeferredAction'))
 const ManagedAgentsHome = lazy(() => import('./managed-agents/Home'))
-const ManagedComputer = lazy(() => import('./managed-agents/Computer'))
 const ManagedComputerSecrets = lazy(
   () => import('./managed-agents/ComputerSecrets'),
 )
-const ComputerSessionsLayout = lazy(
-  () => import('./managed-agents/computer-sessions/Layout'),
-)
-const ComputerSessionsHome = lazy(
-  () => import('./managed-agents/computer-sessions/Home'),
-)
-const ComputerSession = lazy(
-  () => import('./managed-agents/computer-sessions/Session'),
-)
-const WorkBoard = lazy(() => import('./managed-agents/work/Board'))
-const WorkItem = lazy(() => import('./managed-agents/work/Item'))
+const RailLayout = lazy(() => import('./components/rail-layout'))
+// Tracks and threads: its own full-screen surface, with its own navigation inside.
+const WorkSurface = lazy(() => import('./surface/web'))
 const ManagedAgentDetail = lazy(() => import('./managed-agents/Detail'))
 const ManagedProjectDetail = lazy(() => import('./managed-agents/Project'))
 const ManagedSessionDetail = lazy(() => import('./managed-agents/Session'))
@@ -58,12 +59,23 @@ function NewProject() {
 }
 
 // `app.opencomputer.dev/?security=1` drops into the independent CVE Swarm
-// onboarding path; the param survives the login round-trip via returnTo.
+// onboarding path; `?promo=bfcm2026` (with an optional `plan=`) opens that
+// plan's checkout on Billing with the deal. Both survive the login round-trip
+// via returnTo.
 function HomeRoute() {
   const [searchParams] = useSearchParams()
   if (searchParams.get('security') === '1')
     return <Navigate to="/security" replace />
+  const promoPath = SELFHOST ? null : promoIntentPath(searchParams)
+  if (promoPath) return <Navigate to={promoPath} replace />
   return <ManagedAgentsHome />
+}
+
+// `/computer` and `/computer/status` are gone; their links land home with the
+// query intact, so an older Slack install redirect's `?slack=` still reads.
+function RetiredComputerRedirect() {
+  const { search } = useLocation()
+  return <Navigate to={{ pathname: '/', search }} replace />
 }
 
 export default function App() {
@@ -79,11 +91,32 @@ export default function App() {
           <Route path="template" element={<ManagedTemplateNew />} />
         </Route>
         <Route element={<ProtectedRoute />}>
+          {/* Landing is chosen before any shell, so the old sidebar never
+              paints while auth or setup status is still unknown. */}
+          <Route
+            index
+            element={
+              <Suspense fallback={<WorkSkeleton />}>
+                <HomeRoute />
+              </Suspense>
+            }
+          />
+          <Route
+            path="getting-started"
+            element={
+              <Suspense fallback={<WorkSkeleton />}>
+                <HomeRoute />
+              </Suspense>
+            }
+          />
+          {/* The retired computer page's links (bookmarks, old emails). */}
+          <Route path="computer" element={<RetiredComputerRedirect />} />
+          <Route
+            path="computer/status"
+            element={<RetiredComputerRedirect />}
+          />
           <Route element={<AppShell />}>
-            <Route index element={<HomeRoute />} />
             <Route path="security" element={<ManagedSecurityOnboarding />} />
-            <Route path="getting-started" element={<ManagedAgentsHome />} />
-            <Route path="computer" element={<ManagedComputer />} />
             {/* Projects keep the old shell for now: their pages lean on its
                 sidebar and environment switcher. */}
             <Route
@@ -115,28 +148,28 @@ export default function App() {
               element={<ManagedAgentDetail />}
             />
           </Route>
-          {/* The computer's sessions are their own full-screen view, with
-              their own rail and sidebar (work 107); every other page opens in
-              the same rail, without the sessions sidebar. */}
+          <Route
+            path="computer/work/*"
+            element={
+              <Suspense fallback={<WorkSkeleton />}>
+                <WorkSurface />
+              </Suspense>
+            }
+          />
+          {/* The old session pages' links (opc prints them). */}
+          <Route path="computer/sessions/*" element={<OldSessionRedirect />} />
+          {/* Every other page opens in the same rail. */}
           <Route
             element={
-              <Suspense fallback={null}>
-                <ComputerSessionsLayout />
+              <Suspense fallback={<WorkSkeleton />}>
+                <RailLayout />
               </Suspense>
             }
           >
-            <Route path="computer/sessions">
-              <Route index element={<ComputerSessionsHome />} />
-              {/* The same home, for a phone, where the index is the list. */}
-              <Route path="new" element={<ComputerSessionsHome />} />
-              <Route path=":id" element={<ComputerSession />} />
-            </Route>
             <Route
               path="computer/secrets"
               element={<ManagedComputerSecrets />}
             />
-            <Route path="computer/work" element={<WorkBoard />} />
-            <Route path="computer/work/:number" element={<WorkItem />} />
             <Route path="automations" element={<ManagedAgentsHome list />} />
             <Route
               path="model-access/callback"
@@ -152,7 +185,10 @@ export default function App() {
             />
             <Route path="new" element={<NewProject />} />
             <Route path="api-keys" element={<APIKeys />} />
-            <Route path="billing" element={<Billing />} />
+            <Route
+              path="billing"
+              element={SELFHOST ? <Navigate to="/" replace /> : <Billing />}
+            />
             <Route path="settings" element={<Settings />} />
           </Route>
           {/* A swarm run is its own full-screen view: no app-shell sidebar, so

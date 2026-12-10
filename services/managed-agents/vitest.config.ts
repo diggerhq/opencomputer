@@ -4,6 +4,7 @@ import { cloudflareTest } from "@cloudflare/vitest-pool-workers";
 import { defineConfig } from "vitest/config";
 
 import { fakeWorkerdRuntime } from "./test/fixtures/fake-workerd-runtime.mjs";
+import { fakeSlackOutbound } from "./test/fixtures/slack-fakes.mjs";
 import { fakeComputerOutbound, fakeComputerPlatform } from "./test/fixtures/computer-fakes.mjs";
 import { artifactBundle, mockModel } from "./test/fixtures/memory-integrated-fixture.mjs";
 import {
@@ -31,6 +32,31 @@ export default defineConfig({
   test: {
     exclude: ["**/.blue/**", "**/node_modules/**", "**/dist/**"],
     projects: [
+      {
+        // Tracks and threads: Live alone, with fakes of SessionLog, Computer and the edge.
+        plugins: [cloudflareTest({ wrangler: { configPath: "./wrangler.live-test.jsonc" } })],
+        test: { name: "live", include: ["test/live.test.ts"] },
+      },
+      {
+        // The self-hosted gateway's Worker (selfhost/gateway): its routes outside the Computer path.
+        plugins: [
+          cloudflareTest({
+            wrangler: { configPath: "./wrangler.selfhost.jsonc" },
+            miniflare: { bindings: { BLUE_API_KEY: "selfhost-test-key" } },
+          }),
+        ],
+        test: { name: "selfhost", include: ["test/selfhost-entry.test.ts"] },
+      },
+      {
+        // Tracks and threads: the Slack actor alone, with fakes of Org, SessionLog, Computer and Slack's Web API.
+        plugins: [
+          cloudflareTest({
+            wrangler: { configPath: "./wrangler.slack-test.jsonc" },
+            miniflare: { outboundService: fakeSlackOutbound },
+          }),
+        ],
+        test: { name: "slack", include: ["test/slack-actor.test.ts"] },
+      },
       {
         plugins: [
           cloudflareTest({
@@ -270,7 +296,7 @@ export default defineConfig({
         ],
         test: {
           name: "computer",
-          include: ["test/computer-routes.test.ts", "test/computer-operator.test.ts", "test/computer-pool-probe-do.test.ts", "test/computer-agent-routes.test.ts", "test/computer-size.test.ts", "test/computer-self-managed.test.ts", "test/computer-spawn.test.ts", "test/computer-threads.test.ts", "test/computer-queue.test.ts", "test/computer-disk.test.ts", "test/computer-model-access-do.test.ts", "test/computer-model-profiles-do.test.ts", "test/computer-hosted-do.test.ts", "test/computer-access-do.test.ts"],
+          include: ["test/computer-routes.test.ts", "test/computer-operator.test.ts", "test/computer-pool-probe-do.test.ts", "test/computer-agent-routes.test.ts", "test/computer-size.test.ts", "test/computer-self-managed.test.ts", "test/computer-disk.test.ts", "test/computer-model-access-do.test.ts", "test/computer-model-profiles-do.test.ts", "test/computer-hosted-do.test.ts", "test/computer-tracks.test.ts", "test/computer-attachment-objects.test.ts"],
         },
       },
       {
@@ -304,6 +330,41 @@ export default defineConfig({
         test: {
           name: "computer-telemetry",
           include: ["test/computer-telemetry-flow.test.ts"],
+          testTimeout: 30_000,
+        },
+      },
+      {
+        // The organization's Anthropic API key: admin-only writes signed by the edge,
+        // the host's route, and telemetry on a Tinybird host of its own.
+        plugins: [
+          cloudflareTest({
+            wrangler: {
+              configPath: "./wrangler.jsonc",
+            },
+            miniflare: {
+              bindings: {
+                COMPUTER_HOST_TOKEN_KEY: "test-computer-host-token-key",
+                COMPUTER_HOST_GATEWAY_URL: "wss://managedagents.test",
+                COMPUTER_PUBLIC_ORIGIN: "https://app.example",
+                SLACK_COMPUTER_CLIENT_ID: "111.222",
+                SLACK_COMPUTER_CLIENT_SECRET: "computer-client-secret",
+                SLACK_COMPUTER_SIGNING_SECRET: "computer-signing-secret",
+                SLACK_COMPUTER_SCOPES: "app_mentions:read,chat:write",
+                COMPUTER_ANTHROPIC_API_KEY: "sk-ant-test",
+                TINYBIRD_API_URL: "https://orgkey.tinybird.test",
+                TINYBIRD_APPEND_TOKEN: "p.test-append",
+                OC_MANAGED_AGENTS_SECRET: "test-managed-agent-secret-at-least-32-bytes",
+              },
+              serviceBindings: {
+                RUNTIMES: fakeComputerPlatform,
+              },
+              outboundService: fakeComputerOutbound,
+            },
+          }),
+        ],
+        test: {
+          name: "computer-org-model-key",
+          include: ["test/computer-org-model-key-do.test.ts", "test/computer-org-fallbacks-do.test.ts"],
           testTimeout: 30_000,
         },
       },
@@ -398,7 +459,21 @@ export default defineConfig({
         ],
         test: {
           name: "session-log",
-          include: ["test/session-log.test.ts", "test/actor-shells.test.ts"],
+          include: ["test/session-log*.test.ts", "test/actor-shells.test.ts", "test/actor-module.test.ts"],
+        },
+      },
+      {
+        // Tracks and threads: the Org Durable Object and its mutations, on their own instance.
+        plugins: [
+          cloudflareTest({
+            wrangler: {
+              configPath: "./wrangler.jsonc",
+            },
+          }),
+        ],
+        test: {
+          name: "org",
+          include: ["test/org*.test.ts"],
         },
       },
       {
@@ -417,15 +492,22 @@ export default defineConfig({
         },
       },
       {
+        // Tracks and threads: the HTTP API (spec 37) with fakes of the actors.
+        test: { name: "computer-api", environment: "node", include: ["test/computer-api-http*.test.ts"] },
+      },
+      {
         resolve: egressRegistryFixture,
         test: {
           name: "node",
           environment: "node",
           include: [
             "test/auth.test.ts",
+            "test/boundaries.test.ts",
+            "test/selfhost-setup.test.ts",
             "test/computer-grants.test.ts",
             "test/computer-model-access.test.ts",
             "test/computer-model-profiles.test.ts",
+            "test/computer-org-model-key.test.ts",
             "test/computer-disk-growth.test.ts",
             "test/deployment-region.test.ts",
             "test/session-runtime-selection.test.ts",
@@ -467,7 +549,6 @@ export default defineConfig({
             "test/previews.test.ts",
             "test/computer-previews.test.ts",
             "test/computer-sessions-api.test.ts",
-            "test/computer-session-access.test.ts",
           "test/git-deploy.test.ts",
             "test/automation-repository.test.ts",
             "test/github-credential.test.ts",
@@ -496,9 +577,6 @@ export default defineConfig({
             "test/computer-pool-probe.test.ts",
             "test/computer-token-check.test.ts",
             "test/computer-secrets.test.ts", "test/computer-secrets-scopes.test.ts",
-            "test/work-item.test.ts",
-            "test/work-index.test.ts",
-            "test/work-api.test.ts",
             "test/computer-connections.test.ts",
             "test/computer-model-subscriptions.test.ts",
             "test/computer-codex-subscriptions.test.ts",
@@ -507,14 +585,16 @@ export default defineConfig({
             "test/computer-connect-codes.test.ts",
             "test/computer-units.test.ts",
             "test/computer-access.test.ts",
-            "test/computer-access-store.test.ts", "test/computer-access-flow.test.ts", "test/computer-access-ui.test.ts",
             "test/session-fold.test.ts",
             "test/computer-calvin-contract.test.ts",
             "test/computer-telemetry.test.ts",
             "test/computer-api-telemetry.test.ts",
+            "test/app-telemetry.test.ts",
             "test/opencomputer-key.test.ts",
             "test/telemetry-emitter.test.ts",
             "test/telemetry-validate.test.ts",
+            "test/posthog.test.ts",
+            "test/session-analytics.test.ts",
             "test/serverless-latency.test.ts",
           ],
         },

@@ -213,6 +213,8 @@ export interface SignupAttributionInput {
   planIntent: string | null;
   /** The raw `oc_ft` cookie value; null when the signup carried none. */
   cookie: string | null;
+  /** True when the address's domain is not a mailbox provider. The address itself is not stored or sent. */
+  workEmail?: boolean;
 }
 
 export interface SignupAttributionEnv extends BillingEventsEnv {
@@ -250,13 +252,14 @@ export function signupAttributionRow(input: SignupAttributionInput, nowSec: numb
 export type SignupAttributionRow = ReturnType<typeof signupAttributionRow>;
 
 /** The PostHog `signed_up` capture: the row minus click ids, which become booleans. */
-export function signupPostHogEvent(token: string, row: SignupAttributionRow, orgId: string): Record<string, unknown> {
+export function signupPostHogEvent(token: string, row: SignupAttributionRow, orgId: string, workEmail = false): Record<string, unknown> {
   const properties: Record<string, unknown> = {
     channel: row.channel,
     client: row.client,
     has_gclid: row.gclid !== null,
     has_fbclid: row.fbclid !== null,
     has_li_fat_id: row.li_fat_id !== null,
+    work_email: workEmail,
     org_id: orgId,
     $groups: { organization: orgId },
   };
@@ -309,7 +312,7 @@ export async function recordSignupAttribution(env: SignupAttributionEnv, input: 
     const res = await fetch(`${(env.POSTHOG_HOST?.trim() || DEFAULT_POSTHOG_HOST).replace(/\/+$/, "")}/i/v0/e/`, {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify(signupPostHogEvent(token, row, input.orgId)),
+      body: JSON.stringify(signupPostHogEvent(token, row, input.orgId, input.workEmail === true)),
       signal: AbortSignal.timeout(POSTHOG_TIMEOUT_MS),
     });
     await res.body?.cancel().catch(() => {});

@@ -26,8 +26,11 @@ const api = vi.hoisted(() => ({
   linkManagedAgentConnection: vi.fn(),
 }))
 vi.mock('./api', () => api)
+const errors = vi.hoisted(() => ({ notifyError: vi.fn() }))
+vi.mock('@/lib/errors', () => errors)
 
 const { default: ConnectionsPage } = await import('./Connections')
+const { ApiError } = await import('@/api/errors')
 const { AuthContext } = await import('@/hooks/useAuth')
 const auth = {
   user: {
@@ -167,6 +170,44 @@ describe('Connections', () => {
     expect(buttons.filter((label) => label === 'Connect')).toHaveLength(4)
     expect(buttons).toContain('Add account')
     expect(buttons).toContain('Remove')
+  })
+
+  it('says GitHub is not set up when the deployment has no GitHub App', async () => {
+    api.getManagedGitHubConnections.mockResolvedValue({
+      connections: [],
+      app: null,
+    })
+    await render()
+    const card = container.querySelector('section[aria-label="GitHub"]')
+    const text = card?.textContent ?? ''
+    expect(text).toContain("GitHub isn't set up on this OpenComputer.")
+    expect(text).not.toContain('temporarily unavailable')
+    expect(text).not.toContain('No accounts yet')
+    expect(card?.querySelectorAll('button')).toHaveLength(0)
+  })
+
+  it('names a missing GitHub App when adding an account is refused', async () => {
+    vi.spyOn(window, 'open').mockReturnValue({
+      opener: null,
+      document: { title: '', body: { textContent: '' } },
+      location: { replace: vi.fn() },
+      close: vi.fn(),
+    } as unknown as Window)
+    api.addManagedGitHubConnection.mockRejectedValue(
+      new ApiError('not configured', 503, 'github_app_not_configured'),
+    )
+    await render()
+    const card = container.querySelector('section[aria-label="GitHub"]')
+    const add = [...(card?.querySelectorAll('button') ?? [])].find(
+      (button) => button.textContent === 'Add account',
+    )
+    await act(async () => {
+      add?.click()
+      await new Promise((resolve) => setTimeout(resolve, 0))
+    })
+    expect(errors.notifyError).toHaveBeenCalledWith(
+      "GitHub isn't set up on this OpenComputer.",
+    )
   })
 
   it('connects a service in a new window, named after the service', async () => {

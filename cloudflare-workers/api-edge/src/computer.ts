@@ -29,6 +29,11 @@ export const COMPUTER_ERROR_MESSAGES: Record<string, string> = {
     "No Slack workspace is linked to this organization.",
   computer_slack_already_linked:
     "That Slack workspace is already linked to another organization.",
+  // The organization's model API keys (Anthropic; OpenAI's copy is below).
+  computer_org_key_format:
+    "That's not an Anthropic API key. Anthropic keys start with sk-ant-.",
+  computer_org_key_forbidden:
+    "Only an organization admin can change the organization's API key.",
   // Choose your agent (work 081).
   computer_agent_token_format:
     "That's not a setup token. It starts with sk-ant-oat01-.",
@@ -304,6 +309,39 @@ function publicAgentOnly(body: Record<string, unknown>) {
   return { agent: requiredAgent(body.agent) };
 }
 
+/** One organization model API key as anyone may see it: set or not, and its last four characters. */
+function publicOrgModelKeyView(value: unknown) {
+  const key = record(value);
+  if (!key || typeof key.set !== "boolean") {
+    throw new Error("Invalid computer model key response");
+  }
+  if (!key.set) return { set: false };
+  if (
+    typeof key.last4 !== "string" ||
+    key.last4.length !== 4 ||
+    typeof key.setAt !== "string"
+  ) {
+    throw new Error("Invalid computer model key response");
+  }
+  return { set: true, last4: key.last4, setAt: key.setAt };
+}
+
+function publicOrgModelKey(body: Record<string, unknown>) {
+  return { key: publicOrgModelKeyView(body.key) };
+}
+
+/** Both of the organization's keys: Anthropic for Claude Code threads, OpenAI for Codex threads. */
+function publicOrgModelKeys(body: Record<string, unknown>) {
+  const keys = record(body.keys);
+  if (!keys) throw new Error("Invalid computer model key response");
+  return {
+    keys: {
+      anthropic: publicOrgModelKeyView(keys.anthropic),
+      openai: publicOrgModelKeyView(keys.openai),
+    },
+  };
+}
+
 function publicConnectCode(body: Record<string, unknown>) {
   if (
     typeof body.code !== "string" ||
@@ -320,11 +358,13 @@ function publicConnectCode(body: Record<string, unknown>) {
  * backend's; `null` means the route answers with no content (unlinking
  * Slack, disconnecting the agent), whatever the backend sent beside 204.
  */
-const COMPUTER_ROUTES: ReadonlyArray<{
+interface ComputerRoute {
   method: string;
   suffix: string;
   shape: ((body: Record<string, unknown>) => unknown) | null;
-}> = [
+}
+
+const COMPUTER_ROUTES: ReadonlyArray<ComputerRoute> = [
   { method: "GET", suffix: "/computer", shape: publicComputerStatus },
   { method: "POST", suffix: "/computer", shape: publicComputerStatus },
   {
@@ -402,6 +442,62 @@ export const computerFamily: RouteFamily = {
         : computerFallbackMessage(status, suffix),
 };
 
+// The organization's model API keys: members without a subscription of their
+// own run on them, Claude Code threads on the Anthropic key and Codex threads
+// on the OpenAI key. Every member reads them (last four only); an admin sets
+// them, from the dashboard or with an API key (the CLI), so this family is not
+// dashboard-only like the rest of the computer's routes. The backend refuses a
+// member, a project key and the computer's own key.
+const MODEL_KEY_ROUTE = /^\/computer\/model-key(?:\/(?:anthropic|openai))?$/;
+const MODEL_KEY_ROUTES: ReadonlyArray<ComputerRoute> = [
+  { method: "GET", suffix: "/computer/model-key", shape: publicOrgModelKeys },
+  ...(["anthropic", "openai"] as const).flatMap((provider) => [
+    {
+      method: "PUT",
+      suffix: `/computer/model-key/${provider}`,
+      shape: publicOrgModelKey,
+    },
+    {
+      method: "DELETE",
+      suffix: `/computer/model-key/${provider}`,
+      shape: null,
+    },
+  ]),
+];
+
+function modelKeyRoute(method: string, suffix: string) {
+  return MODEL_KEY_ROUTES.find(
+    (route) => route.method === method && route.suffix === suffix,
+  );
+}
+
+const OPENAI_KEY_FORMAT =
+  "That's not an OpenAI API key. OpenAI keys start with sk-. A ChatGPT login doesn't go here: connect it under Codex.";
+
+export const computerModelKeyFamily: RouteFamily = {
+  owns: (suffix) => MODEL_KEY_ROUTE.test(suffix),
+  allows: (method, suffix) => modelKeyRoute(method, suffix) !== undefined,
+  dashboardOnly: false,
+  enabledFor: computerEnabledFor,
+  async shapeSuccess(method, suffix, upstream) {
+    const route = modelKeyRoute(method, suffix);
+    if (!route) throw new Error("Unsupported computer response");
+    const headers = { "cache-control": "no-store" };
+    if (!route.shape) return new Response(null, { status: 204, headers });
+    const body = record(await upstream.json()) ?? {};
+    return Response.json(route.shape(body), {
+      status: upstream.status,
+      headers,
+    });
+  },
+  errorMessage: (code, status, suffix) =>
+    code === "computer_org_key_format" && suffix.endsWith("/openai")
+      ? OPENAI_KEY_FORMAT
+      : Object.hasOwn(COMPUTER_ERROR_MESSAGES, code)
+        ? COMPUTER_ERROR_MESSAGES[code]
+        : computerFallbackMessage(status, suffix),
+};
+
 /**
  * Whether an organization has its computer (work 052 rollout). Until
  * COMPUTER_ENABLED_FOR_ALL is "true", only organizations listed in
@@ -419,3 +515,95 @@ export function computerEnabledFor(
     .map((id) => id.trim())
     .includes(orgID);
 }
+
+// The organization's model fallbacks (work 164): an ordered list per agent,
+// each an API key or (Claude only) a subscription token, the first healthy one
+// serving members without a subscription of their own. Every member reads the
+// lists (last four only); admins change them, from the dashboard or with an API
+// key (the CLI), like the single key above.
+const MODEL_FALLBACKS_ROUTE =
+  /^\/computer\/model-fallbacks(?:\/(?:anthropic|openai)(?:\/order)?|\/fb_[0-9a-f]{16})?$/;
+const FALLBACK_HEALTH = new Set(["serving", "standby", "limited", "invalid"]);
+
+/** One fallback as anyone may see it: never its value, only the last four. */
+function publicOrgFallback(value: unknown) {
+  const fallback = record(value);
+  if (
+    !fallback ||
+    typeof fallback.id !== "string" ||
+    (fallback.kind !== "api_key" && fallback.kind !== "subscription") ||
+    typeof fallback.label !== "string" ||
+    typeof fallback.last4 !== "string" ||
+    fallback.last4.length !== 4 ||
+    typeof fallback.setAt !== "string" ||
+    typeof fallback.health !== "string" ||
+    !FALLBACK_HEALTH.has(fallback.health)
+  ) {
+    throw new Error("Invalid computer model fallback response");
+  }
+  return {
+    id: fallback.id,
+    kind: fallback.kind,
+    label: fallback.label,
+    last4: fallback.last4,
+    ...(typeof fallback.addedBy === "string" ? { addedBy: fallback.addedBy } : {}),
+    setAt: fallback.setAt,
+    health: fallback.health,
+    ...(typeof fallback.limitedUntil === "string" ? { limitedUntil: fallback.limitedUntil } : {}),
+  };
+}
+
+function publicOrgFallbackList(value: unknown) {
+  if (!Array.isArray(value)) throw new Error("Invalid computer model fallback response");
+  return value.map(publicOrgFallback);
+}
+
+function modelFallbacksShape(method: string, suffix: string) {
+  const rest = suffix.slice("/computer/model-fallbacks".length);
+  if (method === "GET" && rest === "") {
+    return (body: Record<string, unknown>) => {
+      const lists = record(body.fallbacks);
+      if (!lists) throw new Error("Invalid computer model fallback response");
+      return {
+        fallbacks: {
+          anthropic: publicOrgFallbackList(lists.anthropic),
+          openai: publicOrgFallbackList(lists.openai),
+        },
+        canManage: body.canManage === true,
+      };
+    };
+  }
+  if (method === "POST" && /^\/(?:anthropic|openai)$/.test(rest)) {
+    return (body: Record<string, unknown>) => ({ fallback: publicOrgFallback(body.fallback) });
+  }
+  if (method === "PUT" && /^\/(?:anthropic|openai)\/order$/.test(rest)) {
+    return (body: Record<string, unknown>) => ({ fallbacks: publicOrgFallbackList(body.fallbacks) });
+  }
+  if (method === "PATCH" && /^\/fb_/.test(rest)) {
+    return (body: Record<string, unknown>) => ({ fallback: publicOrgFallback(body.fallback) });
+  }
+  if (method === "DELETE" && /^\/fb_/.test(rest)) return null;
+  return undefined;
+}
+
+export const computerModelFallbacksFamily: RouteFamily = {
+  owns: (suffix) => MODEL_FALLBACKS_ROUTE.test(suffix),
+  allows: (method, suffix) => modelFallbacksShape(method, suffix) !== undefined,
+  dashboardOnly: false,
+  enabledFor: computerEnabledFor,
+  async shapeSuccess(method, suffix, upstream) {
+    const shape = modelFallbacksShape(method, suffix);
+    if (shape === undefined) throw new Error("Unsupported computer response");
+    const headers = { "cache-control": "no-store" };
+    if (!shape) return new Response(null, { status: 204, headers });
+    const body = record(await upstream.json()) ?? {};
+    return Response.json(shape(body), { status: upstream.status, headers });
+  },
+  // The backend's refusals here are written for people and differ by kind (a key or a subscription token).
+  errorMessage: (code, status, suffix, backendMessage) =>
+    code.startsWith("computer_org_") && PERSON_READABLE.test(backendMessage)
+      ? backendMessage
+      : Object.hasOwn(COMPUTER_ERROR_MESSAGES, code)
+        ? COMPUTER_ERROR_MESSAGES[code]
+        : computerFallbackMessage(status, suffix),
+};

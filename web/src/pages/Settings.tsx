@@ -1,3 +1,4 @@
+import { SELFHOST } from '@/lib/selfhost'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
@@ -30,7 +31,6 @@ import { PageHeader } from '@/components/page-header'
 import {
   SettingsAction,
   SettingsRow,
-  SettingsRowSkeleton,
   SettingsSection,
 } from '@/components/settings'
 import {
@@ -92,6 +92,7 @@ function Organization() {
   const { data: billing, isLoading: isBillingLoading } = useQuery({
     queryKey: ['billing'],
     queryFn: getBilling,
+    enabled: !SELFHOST,
   })
   const usesAutumnBilling = billing?.billingProvider === 'autumn'
   const { data: autumn, isLoading: isAutumnLoading } = useQuery({
@@ -126,10 +127,26 @@ function Organization() {
       description="Your organization's name and plan."
     >
       {loading ? (
+        // The loaded rows, with their labels already in place, so the
+        // sections below (Members, Invite) do not move when this resolves.
         <div role="status" aria-label="Loading" className="divide-y">
-          <SettingsRowSkeleton />
-          <SettingsRowSkeleton />
-          <SettingsRowSkeleton />
+          <SettingsRow label="Name" htmlFor="org-name">
+            <Skeleton className="h-8 max-w-80" />
+          </SettingsRow>
+          {!SELFHOST && (
+            <SettingsRow
+              label="Plan"
+              action={<Skeleton className="h-7 w-28 rounded-md" />}
+            >
+              <Skeleton className="h-4 w-16" />
+            </SettingsRow>
+          )}
+          <SettingsRow
+            label="Organization ID"
+            action={<Skeleton className="size-7 rounded-md" />}
+          >
+            <Skeleton className="h-4 w-40" />
+          </SettingsRow>
         </div>
       ) : (
         <>
@@ -183,18 +200,20 @@ function Organization() {
               />
             </form>
           </SettingsRow>
-          <SettingsRow
-            label="Plan"
-            action={
-              <SettingsAction asChild>
-                <Link to="/billing">Manage billing</Link>
-              </SettingsAction>
-            }
-          >
-            <span className="font-medium">
-              {organizationPlanLabel(org, billing, autumn)}
-            </span>
-          </SettingsRow>
+          {!SELFHOST && (
+            <SettingsRow
+              label="Plan"
+              action={
+                <SettingsAction asChild>
+                  <Link to="/billing">Manage billing</Link>
+                </SettingsAction>
+              }
+            >
+              <span className="font-medium">
+                {organizationPlanLabel(org, billing, autumn)}
+              </span>
+            </SettingsRow>
+          )}
           <SettingsRow
             label="Organization ID"
             action={org?.id ? <CopyButton value={org.id} /> : null}

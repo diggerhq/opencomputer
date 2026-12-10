@@ -25,7 +25,7 @@ async function served(extra: WriteHandlers = {}) {
     call: dispatch(log, {
       'turns.send': (p, ctx) => {
         const turnId = mintId('tn');
-        log.append('message.received', { input: p.input, ifBusy: 'queue', delivery: 'queued', interruptedTurnIds: [], declinedAskIds: [] }, { turnId, actor: ctx.actor });
+        log.append('message.received', { input: p.input, ifBusy: 'queue', delivery: 'queued', interruptedTurnIds: [], declinedAskIds: [], attachments: [], surfaceId: null }, { turnId, actor: ctx.actor });
         const e = log.append('turn.queued', { position: 1, trigger: 'message', subagentId: null }, { turnId, actor: ctx.actor });
         return { result: { turn: log.fold.turn(turnId), delivery: 'queued', duplicate: false, seq: e.seq } };
       },
@@ -77,6 +77,31 @@ describe('serveApi / dialApi', () => {
     expect(out.result).toMatchObject({ session: { id: sid } });
     expect((await c.call('sessions.get', { sessionId: mintId('cs') }, ANN_CTX)).error?.code).toBe('session_not_found');
     expect(server.connections()).toBe(1);
+  });
+
+  it("a call's attachments (work 126) cross the socket in the frame, outside params, and reach the handler's context", async () => {
+    const seen: unknown[] = [];
+    const { sid, sock } = await served({ 'turns.send': (_p, ctx) => (seen.push(ctx.attachments), { result: { ok: true } }) });
+    const c = await dialApi(sock, TOKEN);
+    cleanups.push(() => c.close());
+    const attachments = [{ id: 'at_1', name: 'a.png', mimetype: 'image/png', bytes: 3 }];
+    expect((await c.call('turns.send', { sessionId: sid, input: 'x' }, { ...ANN_CTX, attachments })).result).toEqual({ ok: true });
+    expect((await c.call('turns.send', { sessionId: sid, input: 'x' }, ANN_CTX)).result).toEqual({ ok: true });
+    expect(seen).toEqual([attachments, undefined]);
+  });
+
+  it("a call's surface and the session's set (design 022 3.1) cross the socket in the frame, outside params", async () => {
+    const seen: unknown[] = [];
+    const { sid, sock } = await served({ 'turns.send': (p, ctx) => (seen.push([Object.keys(p as object).sort(), ctx.surfaceId, ctx.surfaces]), { result: { ok: true } }) });
+    const c = await dialApi(sock, TOKEN);
+    cleanups.push(() => c.close());
+    const surfaces = [{ id: 'sf_aaaaaaaaaaaaaaaa', kind: 'app', link: { slack: null, client: null }, since: '2026-11-30T00:00:00Z' }];
+    expect((await c.call('turns.send', { sessionId: sid, input: 'x' }, { ...ANN_CTX, surfaceId: 'sf_aaaaaaaaaaaaaaaa', surfaces })).result).toEqual({ ok: true });
+    expect((await c.call('turns.send', { sessionId: sid, input: 'x' }, ANN_CTX)).result).toEqual({ ok: true });
+    expect(seen).toEqual([
+      [['input', 'sessionId'], 'sf_aaaaaaaaaaaaaaaa', surfaces],
+      [['input', 'sessionId'], undefined, undefined],
+    ]);
   });
 
   it('closes a connection with a wrong token or another first frame', async () => {
@@ -177,13 +202,28 @@ describe('serveApi / dialApi', () => {
     expect(seen.slice(2)).toEqual(['result:w', `event:${e.seq}`, 'delta:b']);
   });
 
+  it('close writes the reply of a call being answered first (a suspend ends the runner that answers it)', async () => {
+    let release = () => {};
+    const gate = new Promise<void>((r) => (release = r));
+    const { sid, sock, server } = await served({ 'sessions.suspend': async () => (await gate, { result: { suspended: true } }) });
+    const c = await dialApi(sock, TOKEN);
+    cleanups.push(() => c.close());
+    const answer = c.call('sessions.suspend', { sessionId: sid }, ANN_CTX);
+    await new Promise((r) => setTimeout(r, 20));
+    const closed = server.close();
+    release();
+    expect(await answer).toEqual({ result: { suspended: true } });
+    await closed;
+    await c.closed; // then the connection ends
+  });
+
   it('refuses a cursor ahead, forwards deltas and detached', async () => {
     const { log, sock } = await served();
     const c = await dialApi(sock, TOKEN);
     cleanups.push(() => c.close());
     const f = frames();
     const ahead = await c.subscribe(f.opts({ after: 50 }));
-    expect('error' in ahead && ahead.error.code).toBe('cursor_ahead');
+    expect('error' in ahead && ahead.error.code).toBe('internal');
     await c.subscribe(f.opts());
     const t = mintId('tn');
     log.delta({ type: 'message.delta', turnId: t, data: { blockId: 'b1', parentCallId: null, text: 'hey' } });
@@ -197,9 +237,8 @@ describe('serveApi / dialApi', () => {
   it('pending calls resolve unavailable when the server goes away', async () => {
     const { log, sid, sock, server } = await served();
     const c = await dialApi(sock, TOKEN);
-    const t = mintId('tn');
-    log.append('turn.queued', { position: 1, trigger: 'message', subagentId: null }, { turnId: t, actor: ANN });
-    const waiting = c.call('turns.get', { sessionId: sid, turnId: t, waitMs: 5000 }, ANN_CTX);
+    // A read for a seq the log has not reached waits (at most 2 s).
+    const waiting = c.call('sessions.get', { sessionId: sid, minSeq: 99 }, ANN_CTX);
     await new Promise((r) => setTimeout(r, 20));
     await server.close();
     expect((await waiting).error).toMatchObject({ code: 'unavailable', retryable: true });

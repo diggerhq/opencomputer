@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
 
-import { harnessOnProfile, helloProfiles, profileHarnesses } from "../src/computer/harnesses.js";
-import { noModelAccess } from "../src/computer/model-access.js";
-import { NO_MODEL_CREDENTIAL, listsProfile, managedModelRoute, modelKey } from "../src/computer/model-key.js";
-import type { ModelProfile } from "../src/computer/protocol.js";
+import { harnessOnProfile, helloProfiles, profileHarnesses } from "../src/actors/computer/held-for-org/model-access/harnesses.js";
+import { noModelAccess } from "../src/actors/computer/held-for-org/model-access/model-access.js";
+import { NO_MODEL_CREDENTIAL, OPENAI_KEY_PROFILE, freePlanRefusal, listsProfile, managedModelRoute, modelKey, orgClaudeRoute, orgCodexRoute } from "../src/actors/computer/held-for-org/model-access/model-key.js";
+import type { ModelProfile } from "../src/host-protocol/model.js";
 
 /**
  * Work 097, protocol 5 (design C2 and C8): a model route names a profile of
@@ -46,6 +46,14 @@ describe("managedModelRoute", () => {
     });
   });
 
+  it("refuses a free organization, with its key or the shared one, and says how to go on", async () => {
+    const free = { origin: "https://app.example" };
+    for (const key of ["sk-or-org", null]) {
+      expect(await managedModelRoute(key, env, LISTED, free)).toEqual({ route: { mode: "refuse", reason: freePlanRefusal(free.origin) }, fallback: false });
+    }
+    expect(freePlanRefusal(free.origin)).toContain("https://app.example/billing");
+  });
+
   it("refuses, in the backend's words, a profile the host's hello does not list", async () => {
     expect(await managedModelRoute("sk-or-org", env, [profile("anthropic-key", "claude")])).toEqual({
       route: { mode: "refuse", reason: "This computer has no model profile `openrouter`." },
@@ -60,8 +68,45 @@ describe("managedModelRoute", () => {
     expect(listsProfile([], "openrouter")).toBe(false);
   });
 
+  it("routes a self-hosted organization's Anthropic key or Claude subscription token on its own profile", async () => {
+    expect((await managedModelRoute("sk-ant-api03-org", env, undefined)).route).toMatchObject({ mode: "profile", profile: "anthropic-key", vars: { token: "sk-ant-api03-org" } });
+    expect((await managedModelRoute("sk-ant-oat01-org", env, undefined)).route).toMatchObject({ mode: "profile", profile: "claude-oauth", vars: { token: "sk-ant-oat01-org" } });
+  });
+
+  it("routes the organization's own Anthropic API key first, over its OpenRouter key, the shared key and the free-plan refusal", async () => {
+    const org = "sk-ant-api03-own";
+    const expected = {
+      route: { mode: "profile", profile: "anthropic-key", vars: { token: org }, key: await modelKey("anthropic-key", { token: org }) },
+      fallback: false,
+    };
+    expect(await managedModelRoute("sk-or-org", env, LISTED, undefined, org)).toEqual(expected);
+    expect(await managedModelRoute(null, env, LISTED, undefined, org)).toEqual(expected);
+    expect(await managedModelRoute("sk-or-org", env, LISTED, { origin: "https://app.example" }, org)).toEqual(expected);
+    // Without one: what it was before.
+    expect(await managedModelRoute("sk-or-org", env, LISTED, undefined, null)).toEqual(await managedModelRoute("sk-or-org", env, LISTED));
+  });
+
   it("refuses when there is no managed credential at all", async () => {
     expect(await managedModelRoute(null, {}, LISTED)).toEqual({ route: { mode: "refuse", reason: NO_MODEL_CREDENTIAL }, fallback: true });
+  });
+});
+
+describe("orgCodexRoute: the organization's OpenAI key for Codex threads", () => {
+  const KEY = "sk-proj-abcdefghijklmnopqrstuvwxyz0123";
+
+  it("routes it on the host's `openai-key` profile", async () => {
+    expect(await orgCodexRoute([profile("anthropic-key", "claude"), profile(OPENAI_KEY_PROFILE, "codex")], KEY)).toEqual({
+      mode: "profile",
+      profile: OPENAI_KEY_PROFILE,
+      vars: { token: KEY },
+      key: await modelKey(OPENAI_KEY_PROFILE, { token: KEY }),
+    });
+  });
+
+  it("is nothing without a key, or on a host that does not list the profile: the thread keeps its old order", async () => {
+    expect(await orgCodexRoute([profile(OPENAI_KEY_PROFILE, "codex")], null)).toBeUndefined();
+    expect(await orgCodexRoute([profile("anthropic-key", "claude")], KEY)).toBeUndefined();
+    expect(await orgCodexRoute(undefined, KEY)).toBeUndefined();
   });
 });
 
@@ -108,5 +153,19 @@ describe("noModelAccess at protocol 5", () => {
     expect(await access.models.observed?.({ sessionKey: "T:C:1", key: "k", profile: "openrouter", status: 401 })).toBeUndefined();
     expect(access.models.responded?.({ id: "r1", status: 200 })).toBeUndefined();
     access.models.bound("T:C:1", "profile", "k", "openrouter");
+  });
+});
+
+describe("orgClaudeRoute: the organization's Anthropic key alone, for `!claude fallback none`", () => {
+  const KEY = "sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123";
+
+  it("routes it on the shared key's profile, as the managed route does", async () => {
+    const route = await orgClaudeRoute(LISTED, KEY);
+    expect(route).toEqual({ mode: "profile", profile: "anthropic-key", vars: { token: KEY }, key: await modelKey("anthropic-key", { token: KEY }) });
+    expect(route).toEqual((await managedModelRoute(null, { COMPUTER_ANTHROPIC_API_KEY: "sk-ant-api03-platformplatformplatform" }, LISTED, undefined, KEY)).route);
+  });
+
+  it("is nothing without a key: never the platform's models", async () => {
+    expect(await orgClaudeRoute(LISTED, null)).toBeUndefined();
   });
 });

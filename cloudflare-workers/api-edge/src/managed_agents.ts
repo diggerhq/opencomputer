@@ -1,10 +1,13 @@
 import { getAutumnCustomer } from "./autumn_webhook";
 import { FREE_CREDITS_PAYWALL } from "./billing_onramp";
-import { computerFamily } from "./computer";
+import { computerFamily, computerModelFallbacksFamily, computerModelKeyFamily } from "./computer";
 import { computerApiFamily } from "./computer_api";
+import { signJWT } from "./jwt";
+import type { Principal } from "./principal";
 import type { RouteFamily } from "./route_family";
+import { isSelfhost, type SelfhostEnv } from "./selfhost";
 
-export interface ManagedAgentsEnv {
+export interface ManagedAgentsEnv extends SelfhostEnv {
   /** Computer rollout (work 052): see computerEnabledFor. */
   COMPUTER_ENABLED_FOR_ALL?: string;
   COMPUTER_ENABLED_ORGS?: string;
@@ -53,6 +56,8 @@ export interface ManagedAgentsCaller {
   /** The key creator's (or the dashboard member's) name and email, when the auth read loaded them. */
   userName?: string | null;
   userEmail?: string | null;
+  /** Who is asking (tracks and threads spec 34.3), as the `oc_principal` claim. */
+  ocPrincipal?: Principal;
 }
 
 const DEFAULT_MANAGED_AGENTS_API_URL = "https://managedagents.opencomputer.dev";
@@ -63,6 +68,8 @@ export async function hasBYOKPlanAccess(
   env: ManagedAgentsEnv,
   orgID: string,
 ): Promise<boolean> {
+  // No plans on the self-hosted gateway (selfhost.ts): bringing your own model is always allowed.
+  if (isSelfhost(env)) return true;
   if (!env.OPENCOMPUTER_DB) return false;
   const org = await env.OPENCOMPUTER_DB.prepare(
     "SELECT plan, billing_provider FROM orgs WHERE id = ?1",
@@ -107,22 +114,11 @@ function byokPlanRequired(): Response {
   );
 }
 
-function b64url(value: ArrayBuffer | Uint8Array): string {
-  const bytes = value instanceof Uint8Array ? value : new Uint8Array(value);
-  let encoded = "";
-  for (const byte of bytes) encoded += String.fromCharCode(byte);
-  return btoa(encoded)
-    .replace(/\+/g, "-")
-    .replace(/\//g, "_")
-    .replace(/=+$/, "");
-}
-
 export async function mintManagedAgentsAssertion(
   secret: string,
   caller: ManagedAgentsCaller,
 ): Promise<string> {
   const now = Math.floor(Date.now() / 1000);
-  const header = { alg: "HS256", typ: "JWT" };
   const payload: Record<string, unknown> = {
     iss: "opencomputer-edge",
     aud: "managedagents",
@@ -147,23 +143,8 @@ export async function mintManagedAgentsAssertion(
   // A key's creator, or a dashboard session's member (work tracking 3.10).
   if (caller.userName) payload.user_name = caller.userName;
   if (caller.userEmail) payload.user_email = caller.userEmail;
-  const encoder = new TextEncoder();
-  const signingInput =
-    `${b64url(encoder.encode(JSON.stringify(header)))}.` +
-    b64url(encoder.encode(JSON.stringify(payload)));
-  const key = await crypto.subtle.importKey(
-    "raw",
-    encoder.encode(secret),
-    { name: "HMAC", hash: "SHA-256" },
-    false,
-    ["sign"],
-  );
-  const signature = await crypto.subtle.sign(
-    "HMAC",
-    key,
-    encoder.encode(signingInput),
-  );
-  return `${signingInput}.${b64url(signature)}`;
+  if (caller.ocPrincipal) payload.oc_principal = caller.ocPrincipal;
+  return signJWT(secret, payload);
 }
 
 function copyRequestHeaders(request: Request): Headers {
@@ -2759,7 +2740,9 @@ export function isGrantRoute(method: string, suffix: string): boolean {
     /^\/channels(?:\/|$)/.test(suffix) ||
     suffix === "/channel-connections/claim" ||
     suffix === "/github/connect" ||
-    /^\/projects\/[^/]+\/github(?:\/(?:connect|attach))?$/.test(suffix)
+    /^\/projects\/[^/]+\/github(?:\/(?:connect|attach))?$/.test(suffix) ||
+    /^\/computer\/model-key\//.test(suffix) ||
+    /^\/computer\/model-fallbacks\//.test(suffix)
   );
 }
 
@@ -2767,7 +2750,11 @@ export function isGrantRoute(method: string, suffix: string): boolean {
 // Only the organization's computer so far: its dashboard surface (work 052)
 // on the dashboard mount and its session API (work 084) on the API mount; the
 // other surfaces keep their branches below until each is ported.
+// The organization's model API keys and fallbacks come first: they sit under /computer but,
+// unlike the rest of it, an admin's API key reaches them (the CLI).
 const ROUTE_FAMILIES: ReadonlyArray<RouteFamily> = [
+  computerModelKeyFamily,
+  computerModelFallbacksFamily,
   computerFamily,
   computerApiFamily,
 ];
@@ -3217,8 +3204,8 @@ export async function handleManagedLinearCallback(
 /**
  * Slack's OAuth redirect for the organization-level OpenComputer Slack app
  * (work 052). The backend binds the workspace to the organization named by
- * its single-use state and redirects to `/computer?slack=connected` or
- * `/computer?slack=error&reason=<code>`; the redirect passes through as is.
+ * its single-use state and redirects to `/?slack=connected` or
+ * `/?slack=error&reason=<code>`; the redirect passes through as is.
  */
 export async function handleComputerSlackCallback(
   request: Request,

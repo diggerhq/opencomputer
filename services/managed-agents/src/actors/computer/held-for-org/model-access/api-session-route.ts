@@ -1,0 +1,84 @@
+// Session API writes resolve the owner's model seat before a runner starts,
+// just as Slack deliveries do. The model frame precedes the API frame so the
+// host never falls back to the organization's Claude route for a Codex model.
+
+import { harnessOnProfile } from "./harnesses.js";
+import type { ModelAccess, RouteReason } from "./model-access.js";
+import { webOwner } from "./model-access.js";
+import type { CalvinApiError } from "../../../../host-protocol/api-shapes.js";
+import type { CalvinGatewayToHost } from "../../../../host-protocol/frames.js";
+import type { ModelProfile, ModelRoute } from "../../../../host-protocol/model.js";
+import type { CalvinSessionSpec } from "../../../../host-protocol/session.js";
+import { workOsUserOf } from "../../../../ids/session-ids.js";
+
+/**
+ * `model`: the route an `api` or `start` frame carries (protocol 6). `refused`: the route itself was `refuse`.
+ * `reason`: why model access chose the route (`subscription` when the owner's seat serves it), when it was asked.
+ */
+export type RoutedApiSession = { session: CalvinSessionSpec; error?: CalvinApiError; model?: ModelRoute; refused?: true; reason?: RouteReason };
+
+/** The Slack user of a `slack:<team>:<user>` subject. */
+const slackUserOf = (subject: string | undefined): string | undefined => (subject?.startsWith("slack:") ? subject.split(":").pop() : undefined);
+
+/**
+ * The dashboard user id behind a member id (`usr_…`), which model access keys people by. `workOsUserOf`
+ * inverts only WorkOS ids; the Computer also knows the hashed members (`usr_x…`) of the dashboard users
+ * who called it (work 157).
+ */
+export type DashboardUserOf = (member: string) => string | null | undefined;
+
+/** The Slack user a dashboard member (`usr_…`) linked (work 083), if any. */
+export function linkedSlackUser(access: ModelAccess, member: string | undefined, userOf: DashboardUserOf = workOsUserOf): string | undefined {
+  const user = member && userOf(member);
+  return user ? access.agents.view(user).linkedSlackUser?.id : undefined;
+}
+
+/** The subscription identity shared by a dashboard member and their Slack login. */
+export function apiSubscriptionOwner(access: ModelAccess, member: string | undefined, userOf: DashboardUserOf = workOsUserOf): string | undefined {
+  const user = member && userOf(member);
+  return user ? linkedSlackUser(access, member, userOf) ?? webOwner(user) : undefined;
+}
+
+export async function routeApiSession(
+  deps: {
+    access: ModelAccess;
+    profiles: () => ModelProfile[] | undefined;
+    send: (frame: CalvinGatewayToHost) => boolean;
+    /** Member → dashboard user; `workOsUserOf` when absent. */
+    userOf?: DashboardUserOf;
+  },
+  session: CalvinSessionSpec,
+  member?: string,
+  slackUser?: string,
+): Promise<RoutedApiSession> {
+  const ownerOf = (id: string | undefined) => apiSubscriptionOwner(deps.access, id, deps.userOf);
+  const owner = session.owner.slackUserId || ownerOf(session.owner.userId);
+  let wanted = deps.access.models.harness(session.key);
+  if (session.kind === "api") {
+    if (session.model?.startsWith("gpt-")) wanted = "codex";
+    else if (session.model?.startsWith("claude-")) wanted = "claude";
+  }
+  // An API identity that is no known dashboard user has no personal subscription to resolve.
+  if (!owner) return wanted === "codex"
+    ? { session, error: { code: "model_unavailable", status: 403, message: "This model requires a linked Codex connection." } }
+    : { session };
+  deps.access.models.setHarness(session.key, wanted);
+  // A Slack turn names its poster outright: a linked person's member id need not map back through people_links.
+  const poster = slackUser ?? (!member || member === session.owner.userId ? owner : slackUserOf(member) ?? ownerOf(member) ?? webOwner(member));
+  const { route, reason } = await deps.access.models.forDelivery({ key: session.key, ownerId: owner }, poster);
+  if (route.mode === "refuse") return { session, refused: true, reason, error: { code: "model_unavailable", status: 403, message: route.reason } };
+  const harness = route.mode === "subscription"
+    ? route.provider === "chatgpt" ? "codex" : "claude"
+    : route.mode === "profile" ? harnessOnProfile(deps.profiles(), route.profile, wanted) : "claude";
+  if (wanted === "codex" && harness !== "codex") {
+    return { session, error: { code: "model_unavailable", status: 403, message: "This model requires an available Codex connection. Connect ChatGPT or select a Claude model." } };
+  }
+  // The public build has no subscription router. Its managed credentials are
+  // already in welcome; no per-session override is needed for that route.
+  if (route.mode === "managed") return { session: { ...session, harness }, reason };
+  if (!deps.send({ t: "model", sessionKey: session.key, model: route })) {
+    return { session, error: { code: "computer_unavailable", status: 503, message: "The computer disconnected. Retry the request.", retryable: true } };
+  }
+  deps.access.models.noteSent(session.key, route);
+  return { session: { ...session, harness }, model: route, reason };
+}

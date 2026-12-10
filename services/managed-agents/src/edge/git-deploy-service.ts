@@ -16,6 +16,9 @@ import type {
   ProjectResourceManifest,
   RegisterDeploymentInput,
 } from "../protocol.js";
+import { type ActorEnv, orgOf } from "../actors/addresses.js";
+import type { PullPub } from "../actors/org/contract.js";
+import { pullPub, readPull, repoCall, type Pull } from "./github-pull.js";
 import type { RequestIdentity } from "./auth.js";
 import {
   createGitHubCheckRun,
@@ -1212,6 +1215,7 @@ export async function receiveGitHubWebhook(
   if (typeof installation !== "number" || !repository) {
     return json({ handled: false });
   }
+  await acceptPulls(env, installation, repository, event, payload);
   const sources = await sourcesForRepository(env, installation, repository.id);
   if (sources.length === 0) return json({ handled: false });
 
@@ -1335,6 +1339,68 @@ export async function receiveGitHubWebhook(
     return json({ handled: handled > 0 });
   }
   return json({ handled: false });
+}
+
+const PULL_ACTIONS = new Set(["opened", "closed", "reopened", "synchronize", "ready_for_review", "converted_to_draft"]);
+
+/**
+ * Spec 40.9: a `pull_request` event (`opened`, `closed`, `reopened`, `synchronize`) or a completed
+ * `check_suite`, for any repository of the installation, goes to `Org.acceptPull` of every
+ * organization that chose a Work repository through it (`github_installation_orgs`). A pull
+ * request event carries no checks (null); a check suite carries its conclusion, and each of its
+ * pull requests is read from GitHub for its state and title; the conclusion is taken only for the
+ * pull request whose head is the suite's commit. Best effort: a failure is logged and
+ * the deploy handling below goes on.
+ */
+async function acceptPulls(
+  env: GitDeployEnv,
+  githubInstallationId: number,
+  repository: WebhookRepository,
+  event: string | null,
+  payload: Record<string, unknown>,
+): Promise<void> {
+  const pullEvent = event === "pull_request" && typeof payload.action === "string" && PULL_ACTIONS.has(payload.action) && isRecord(payload.pull_request);
+  const suite = event === "check_suite" && payload.action === "completed" && isRecord(payload.check_suite) ? payload.check_suite : null;
+  if (!pullEvent && !suite) return;
+  try {
+    const { results: orgs } = await env.SERVERLESS_AGENTS_DB.prepare(
+      "SELECT account_id, installation_id FROM github_installation_orgs WHERE github_installation_id = ?",
+    )
+      .bind(githubInstallationId)
+      .all<{ account_id: string; installation_id: string }>();
+    if (orgs.length === 0) return;
+    let pubs: PullPub[] = [];
+    if (pullEvent) {
+      const pub = pullPub(repository.full_name, payload.pull_request as Pull, null, Date.now());
+      if (pub) pubs = [pub];
+    } else {
+      const conclusion = typeof suite!.conclusion === "string" ? suite!.conclusion : null;
+      const numbers = (Array.isArray(suite!.pull_requests) ? suite!.pull_requests : [])
+        .map((pr: unknown) => (isRecord(pr) && typeof pr.number === "number" ? pr.number : null))
+        .filter((n): n is number => n !== null)
+        .slice(0, 10);
+      if (numbers.length === 0) return;
+      const minted = await env.ACCOUNTS.getByName(orgs[0]!.account_id).mintGitHubInstallationToken({
+        installationId: orgs[0]!.installation_id,
+        permissions: { pull_requests: "read" },
+      });
+      if (minted.outcome !== "minted") return;
+      const [owner, name] = repository.full_name.split("/") as [string, string];
+      const github = repoCall(minted.token, owner, name);
+      for (const number of numbers) {
+        const read = await readPull(github, number);
+        if (!read.ok) continue;
+        // A suite is of one commit: its conclusion says nothing of a head pushed since.
+        const pub = pullPub(repository.full_name, read.pr, read.pr.head?.sha === suite!.head_sha ? conclusion : null, Date.now());
+        if (pub) pubs.push(pub);
+      }
+    }
+    for (const { account_id } of orgs) {
+      for (const pub of pubs) await orgOf(env as unknown as ActorEnv, account_id).acceptPull(pub);
+    }
+  } catch (error) {
+    console.error(JSON.stringify({ level: "error", event: "git.accept_pull_failed", message: error instanceof Error ? error.message : String(error) }));
+  }
 }
 
 /**

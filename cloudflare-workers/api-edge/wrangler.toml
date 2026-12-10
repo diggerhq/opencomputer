@@ -7,7 +7,8 @@ name = "opensandbox-edge-dev"
 main = "src/index.ts"
 compatibility_date = "2026-04-28"
 compatibility_flags = ["nodejs_compat"]
-account_id = "1241f114453e32d292197e3fb36210b2"
+# No account_id: set CLOUDFLARE_ACCOUNT_ID to the dev account (kept out of this
+# public repository).
 
 routes = [
   # Pinned so `wrangler delete && wrangler deploy` (the branch-swap reset

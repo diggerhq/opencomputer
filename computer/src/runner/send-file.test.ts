@@ -5,7 +5,7 @@ import path from 'node:path';
 import { promisify } from 'node:util';
 import { afterAll, describe, expect, it } from 'vitest';
 import { serveFiles } from './send-file-socket.js';
-import { type FileUpload, fileSender, kindOf, type Posted } from './send-file.js';
+import { appFilePosted, checkSendable, type FileUpload, fileSender, kindOf, type Posted, sendFileTool } from './send-file.js';
 
 const run = promisify(execFile);
 const BIN = path.resolve(import.meta.dirname, '../../bin/calvin-send-file');
@@ -33,7 +33,7 @@ describe('calvin-send-file', () => {
     expect(stdout).toBe('Posted shot.png to the thread.\n');
     expect(uploads.at(-1)).toMatchObject({ filename: 'shot.png', comment: 'the new page', title: 'Setup' });
     expect(uploads.at(-1)!.path.endsWith(path.join('out', 'shot.png'))).toBe(true);
-    expect(posted.at(-1)).toEqual({ kind: 'image', bytes: 3, source: 'script' });
+    expect(posted.at(-1)).toEqual({ kind: 'image', bytes: 3, source: 'script', ms: expect.any(Number) });
   });
 
   it('answers with the reason when the read itself fails, instead of leaving the script waiting', async () => {
@@ -52,6 +52,43 @@ describe('calvin-send-file', () => {
     await expect(cli(['/etc/hostname'])).rejects.toMatchObject({ code: 1, stderr: expect.stringContaining('only files inside the workspace') });
     await expect(cli(['secret.txt'])).rejects.toMatchObject({ stderr: expect.stringContaining('secret $TOKEN') });
     expect(uploads.length).toBe(n);
+  });
+
+  it('sends a file a person attached: the attachments directory is a root beside the workspace and the temp directory', async () => {
+    // Outside both other roots, as the home volume is.
+    const outside = mkdtempSync(path.resolve(import.meta.dirname, '../../node_modules/.sf-att-'));
+    try {
+      const file = path.join(outside, 'attachments', 'k', 'at_1-spec.pdf');
+      mkdirSync(path.dirname(file), { recursive: true });
+      writeFileSync(file, 'pdf');
+      writeFileSync(path.join(outside, 'beside.txt'), 'x');
+      await expect(checkSendable(cwd, file, path.join(outside, 'attachments'))).resolves.toMatchObject({ size: 3 });
+      await expect(checkSendable(cwd, path.join(outside, 'beside.txt'), path.join(outside, 'attachments'))).rejects.toThrow('only files inside the workspace');
+    } finally {
+      rmSync(outside, { recursive: true, force: true });
+    }
+  });
+
+  it('tells an app session the file is a result, not a picture in the message', async () => {
+    const dir = mkdtempSync(path.join(os.tmpdir(), 'sf-app-'));
+    try {
+      writeFileSync(path.join(dir, 'shot.png'), 'png');
+      const send = fileSender(dir, async () => {}, () => undefined, () => {}, appFilePosted);
+      const r = await send({ path: 'shot.png' });
+      expect(r.ok).toBe(true);
+      expect(r.text).toMatch(/result on this thread/);
+      expect(r.text).toMatch(/Do not say you posted it above/);
+      expect(r.text).toMatch(/It has no URL: asked for a link, say it is in the thread's results, and never write one/);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('describes itself for every surface, and as the only way to hand over a file', () => {
+    const { description } = sendFileTool(fileSender(os.tmpdir(), async () => {}, () => undefined, () => {}));
+    expect(description).not.toMatch(/this Slack thread/);
+    expect(description).toMatch(/in the app it becomes a result/);
+    expect(description).toMatch(/never upload a file or its contents to an outside host \(tmpfiles\.org/);
   });
 
   it('says where it works when not in a session', async () => {

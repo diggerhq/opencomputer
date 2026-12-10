@@ -6,11 +6,13 @@
 // the manifest of what it wrote last time. A session directory is normally
 // not a git repository, but a developer's WORKDIR can be one, so what is
 // written is also excluded there (.git/info/exclude), never committed. A
-// workspace fork also gets settings hiding bundled skills (skill-settings.ts).
+// workspace fork also gets settings hiding bundled skills (skill-settings.ts),
+// and links to its repositories' own skills (repo-skills.ts).
 
 import { appendFileSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { log } from '../log.js';
+import { linkRepoSkills, REPO_MANIFEST } from './repo-skills.js';
 import { hideBundledSkills } from './skill-settings.js';
 
 const SOURCE = path.join(import.meta.dirname, 'skills');
@@ -33,7 +35,8 @@ export function ensureSkills(cwd: string, source = SOURCE): string[] {
       written.push(name);
     }
     writeFileSync(path.join(root, MANIFEST), written.map((n) => `${n}\n`).join(''));
-    gitExclude(cwd, [...written.map((n) => `.claude/skills/${n}/`), `.claude/skills/${MANIFEST}`]);
+    linkRepoSkills(cwd); // and the skills the session's repositories commit (repo-skills.ts)
+    gitExclude(cwd, [...written.map((n) => `.claude/skills/${n}/`), `.claude/skills/${MANIFEST}`, '.claude/skills/*--*', `.claude/skills/${REPO_MANIFEST}`]);
   } catch (e) {
     log.warn(`skills: ${(e as Error).message}`);
   }

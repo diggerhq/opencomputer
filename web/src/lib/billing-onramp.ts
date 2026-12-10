@@ -17,6 +17,12 @@ export type PaidPlanId = 'pro' | 'max'
 export const TRIAL_DAYS = 3
 export const TRIAL_MINUTES = 600
 export const TRIAL_CREDITS_USD = 10
+/**
+ * Whether setup offers OpenComputer credits as a way in. Off for now: a wave
+ * of signups came for the free model credits, so new setups bring their own
+ * Claude or ChatGPT plan. Turn back on to restore the credits cards.
+ */
+export const OFFER_CREDITS = false
 export const OVERAGE_USD_PER_MINUTE = 0.01
 export const CREDIT_PACKS_USD = [10, 50, 200] as const
 export type CreditPackUsd = (typeof CREDIT_PACKS_USD)[number]
@@ -176,12 +182,19 @@ const TRIAL_HALTS: Record<string, string> = {
 }
 
 // The blocking modal shown on every page while the org is halted, worded by
-// orgs.halt_reason.
-export function haltNotice(reason: string | null | undefined): BillingNotice {
+// orgs.halt_reason. `prices` is what each plan costs this org now (a deal can
+// lower it).
+export function haltNotice(
+  reason: string | null | undefined,
+  prices: Record<PaidPlanId, number> = {
+    pro: PLAN_OFFERS.pro.priceUsd,
+    max: PLAN_OFFERS.max.priceUsd,
+  },
+): BillingNotice {
   if (reason && reason in TRIAL_HALTS) {
     return {
       title: TRIAL_OVER.replace(/\.$/, ''),
-      body: `${TRIAL_HALTS[reason]} Choose Pro ($20/mo) or Max ($200/mo) to keep your computer and automations running.`,
+      body: `${TRIAL_HALTS[reason]} Choose Pro ($${prices.pro}/mo) or Max ($${prices.max}/mo) to keep your computer and automations running.`,
       actions: ['plans'],
     }
   }
@@ -304,6 +317,8 @@ export type UpsellSurface =
   | 'byok_gate'
   | 'billing_page'
   | 'billing_deeplink'
+  | 'promo_banner'
+  | 'promo_welcome'
 
 interface UpsellProps {
   surface: UpsellSurface

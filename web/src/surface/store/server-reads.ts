@@ -1,0 +1,107 @@
+import type { StoreApi } from 'zustand/vanilla'
+import type { Capabilities, Client, Review, Row, SearchReply, ThreadsPage } from '@opencomputer/sdk/computer'
+import type { State } from './surface-state'
+
+// The surface's reads that are not streams: Earlier's pages, search, a
+// result's review, diff and file, and what a session may be started with.
+// And one write that is not a queued mutation: stopping a device.
+export function serverReads({
+  client,
+  fetch,
+  store,
+  addUnder,
+  toast,
+}: {
+  client: Client
+  // The API's own fetch, for a read that is bytes, not JSON.
+  fetch: (path: string, init?: RequestInit) => Promise<Response>
+  store: StoreApi<State>
+  // Rows read by query are held beneath the feed's.
+  addUnder: (rows: Row[]) => void
+  toast: (t: { text: string; tone?: 'error' }) => void
+}) {
+  const get = store.getState
+  const set = store.setState
+  // One read of the capabilities at a time, whoever asks.
+  let capabilities: Promise<Capabilities> | null = null
+  return {
+    async loadEarlier(tid?: string) {
+      const key = tid ?? ''
+      const before = get().earlierNext[key]
+      if (before === null) return
+      const q = new URLSearchParams({ earlier: '1', limit: '50' })
+      if (tid) q.set('track', tid)
+      if (before) q.set('before', before)
+      try {
+        const page = await client.read<ThreadsPage>(`/work/threads?${q}`)
+        set({ earlierNext: { ...get().earlierNext, [key]: page.next } })
+        addUnder(page.rows)
+      } catch {
+        // Offline: Earlier shows what is held. Online, a failed read says so.
+        if (get().status === 'online') toast({ text: 'Could not load earlier threads', tone: 'error' })
+      }
+    },
+    async search(q: string) {
+      const reply = await client.read<SearchReply>(`/work/search?q=${encodeURIComponent(q)}&limit=20`)
+      addUnder(reply.rows)
+      return reply.rows
+    },
+    async review(resultId: string) {
+      return (await client.read<{ review: Review }>(`/work/results/${resultId}/review`)).review
+    },
+    // What a session may be started with or changed to (the model and effort pickers).
+    // Whether files can be attached is kept in the store from here, for the
+    // composers (each has the pickers, which ask); a server that does not say
+    // can take them.
+    capabilities(): Promise<Capabilities> {
+      capabilities ??= client
+        .read<{ capabilities: Capabilities }>('/capabilities')
+        .then(({ capabilities: c }) => {
+          const canAttach = c.features?.attachments !== false
+          if (canAttach !== get().canAttach) set({ canAttach })
+          return c
+        })
+        .finally(() => (capabilities = null))
+      return capabilities
+    },
+    async diff(resultId: string) {
+      return (await client.read<{ head: string; diff: string }>(`/work/results/${resultId}/diff`)).diff
+    },
+    // A file the agent sent (send_file in a session with no Slack thread), as it is in the workspace.
+    async file(resultId: string) {
+      const reply = await fetch(`/work/results/${resultId}/file`)
+      if (!reply.ok) {
+        let detail = ''
+        try {
+          const body = (await reply.json()) as {
+            error?: { message?: string }
+            message?: string
+          }
+          detail = body.error?.message ?? body.message ?? ''
+        } catch {
+          // A non-JSON failure still carries its status.
+        }
+        const error = new Error(detail || `file: ${reply.status}`) as Error & {
+          status: number
+        }
+        error.status = reply.status
+        throw error
+      }
+      return reply.blob()
+    },
+    // The Device tab's Stop: the edge deletes the device and marks its result
+    // ended, which the feed brings back. Not queued: a stop sent later is no use.
+    async stopDevice(resultId: string) {
+      const reply = await fetch(`/work/results/${resultId}/stop`, { method: 'POST' }).catch(() => null)
+      if (reply?.ok) return true
+      let detail = ''
+      try {
+        detail = ((await reply?.json()) as { error?: { message?: string } } | undefined)?.error?.message ?? ''
+      } catch {
+        // A non-JSON failure: the toast says only that it failed.
+      }
+      toast({ text: `Could not stop the device${detail ? `: ${detail.replace(/\.$/, '')}` : ''}`, tone: 'error' })
+      return false
+    },
+  }
+}
