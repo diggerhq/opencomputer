@@ -1,7 +1,7 @@
 // The shape of a Session (session.ts): what it persists about its
 // conversation, and the observers a hosting process gives it.
 
-import type { CheckoutResult, EffortLevel, PermissionMode, SecretRequest, Speed } from '../protocol.js';
+import type { CheckoutResult, ConnectionRequest, EffortLevel, PermissionMode, SecretRequest, Speed } from '../protocol.js';
 import type { SessionTap } from './api/tap.js';
 import type { HarnessEvent } from './harness/types.js';
 import type { PreviewHooks } from './preview.js';
@@ -43,6 +43,8 @@ export interface SessionHooks {
   guard?: PromptGuard;
   /** Ask the person for a secret through the gateway; offers the request_secret tool when set. */
   requestSecret?(req: SecretRequest): Promise<void>;
+  /** Ask the person to grant a connection (work 080) through the gateway; offers the request_connection tool when set. */
+  requestConnection?(req: ConnectionRequest): Promise<void>;
   /** Check out workspace repositories through the host (work 056); offers the checkout_repo tool when set. */
   checkout?(repos: string[]): Promise<CheckoutResult[]>;
   /** `!restart`: exit once the turn is over, so the next message starts on the deployed code and resumes. */

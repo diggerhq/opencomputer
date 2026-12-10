@@ -93,6 +93,7 @@ import { gatewayLink } from './gateway-link.js';
 import { ofAnotherRelease, updateOnClose, updateOnWelcome } from './release.js';
 import { gatewayUpdates } from './gateway-updates.js';
 import { callRunner as call } from './runner-call.js';
+import { relayed } from './spare-frames.js';
 import { apiHost, type StartOptions } from './api-host.js';
 import { wireFor } from './api-wire.js';
 import { sandboxHost, sandboxWorkspace } from './sandbox/host.js';
@@ -239,12 +240,14 @@ async function onRunner(r: Runner, m: RunnerToHost) {
       return pool.changed(r);
     case 'reply':
       return r.calls.get(m.id)?.(m);
-    case 'secret-request': {
+    case 'secret-request':
+    case 'connection-request': {
       // The ids are UUIDs, so the runner's id carries through to the gateway and back.
-      if (!link.connected) return send(r.sock, { t: 'secret-asked', id: m.id, error: 'gateway not connected' } satisfies HostToRunner);
+      const answer = m.t === 'secret-request' ? 'secret-asked' : 'connection-asked';
+      if (!link.connected) return send(r.sock, { t: answer, id: m.id, error: 'gateway not connected' } satisfies HostToRunner);
       spawning.set(m.id, r);
       setTimeout(() => spawning.delete(m.id), 60_000).unref();
-      return toGateway({ ...m, from: r.key });
+      return toGateway(relayed(m, r.key));
     }
     case 'preview': // the host probes the port between the gateway's answer and the runner's (previews.ts)
     case 'unpreview': return previews.request(r.key, m, r.sandbox?.record.id).then((a) => send(r.sock, a satisfies HostToRunner));
@@ -360,7 +363,8 @@ async function onGateway(m: GatewayToHost) {
       );
     case 'token':
       return tokens.answer(m);
-    case 'secret-asked': {
+    case 'secret-asked':
+    case 'connection-asked': {
       const r = spawning.get(m.id);
       spawning.delete(m.id);
       if (r) send(r.sock, m satisfies HostToRunner);

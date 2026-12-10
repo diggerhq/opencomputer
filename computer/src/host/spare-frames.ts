@@ -16,10 +16,17 @@ export const NO_THREAD = 'this runner serves no thread';
 const ANSWERS = {
   token: 'token',
   'secret-request': 'secret-asked',
+  'connection-request': 'connection-asked',
   preview: 'previewed',
   unpreview: 'previewed',
   checkout: 'checked-out',
 } as const;
+
+/**
+ * A runner's request as the gateway gets it (work 080): from the session the host serves on that runner's socket. A
+ * `from` the runner wrote itself is overwritten, so a thread asks for secrets or connections only for itself.
+ */
+export const relayed = <M extends Extract<RunnerToHost, { t: 'secret-request' | 'connection-request' }>>(m: M, key: string) => ({ ...m, from: key });
 
 /** True for what a runner with no thread is heard on. A `report` is not among them: start-runner.ts stops the runner that sends one. */
 export const spareMay = (m: RunnerToHost) => m.t === 'spare' || m.t === 'telemetry' || m.t === 'reply';

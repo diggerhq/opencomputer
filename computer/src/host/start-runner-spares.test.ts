@@ -198,10 +198,11 @@ describe('a new thread on a podman host with a spare', () => {
     { t: 'unpreview', id: 'q3', req: { name: 'x' } },
     { t: 'secret-request', id: 'q4', req: {} as never },
     { t: 'checkout', id: 'q5', repos: ['a'] },
+    { t: 'connection-request', id: 'q6', req: {} as never },
     { t: 'out-of-credits' },
     { t: 'model-denied', model: 'm', fallbackTo: 'n' },
   ];
-  const refusals = ['token', 'previewed', 'previewed', 'secret-asked', 'checked-out'].map((t, i) => ({ t, id: `q${i + 1}`, error: 'this runner serves no thread' }));
+  const refusals = ['token', 'previewed', 'previewed', 'secret-asked', 'checked-out', 'connection-asked'].map((t, i) => ({ t, id: `q${i + 1}`, error: 'this runner serves no thread' }));
 
   it('what a parked spare asks for is refused, never handled: it serves no thread', async () => {
     const t = await rig();
