@@ -3,26 +3,25 @@ import { Button } from '@/components/ui/button'
 import { Kbd } from '@/components/ui/kbd'
 import { cn } from '@/lib/utils'
 import { useS, useSurface } from '../hooks'
-import { SIDE_MIN, SIDE_WIDTH, type TrackTab } from '../store/surface-state'
+import { SIDE_WIDTH, type TrackTab } from '../store/surface-state'
 import type { TrackView } from '../store/views'
 import { I } from './icons'
 import { DRAG } from './pane-classes'
+import { sideDrag } from './side-drag'
 import { Tip } from './Tip'
 import { TrackDoc } from './TrackDoc'
 import { TrackResults } from './TrackResults'
 import { TrackThreads } from './TrackThreads'
 import { ThreadDetails } from './ThreadDetails'
 import { Mk } from './Mark'
+import { DeviceLabel, DevicePanel } from './DevicePanel'
+import { deviceOf } from './device-meta'
 
 // The track page's side pane (work 155): Threads, Doc and Results as tabs,
-// then one thread's details as a closable tab, all kept per track. Docked on the right at a width the person drags
+// then one thread's details and one thread's device as closable tabs, all
+// kept per track. Docked on the right at a width the person drags
 // (double-click resets it), collapsed to a rail with `]`. On a phone it is a
 // sheet over the conversation, open on demand (`sheet`).
-
-// The widest the pane is dragged: a share of the track page, leaving the
-// conversation at least 22rem (352px). The class below holds the same bounds.
-const MAX = 0.6
-const MAIN_MIN = 352
 
 export function TrackSide({
   track,
@@ -40,8 +39,12 @@ export function TrackSide({
   const open =
     track.threads.find((t) => t.id === sid) ??
     track.earlierThreads.find((t) => t.id === sid)
+  const dev = useDevice(track)
   const kept = useS((s) => s.trackTab[tid] ?? 'threads')
-  const tab = kept === 'thread' && !open ? 'threads' : kept
+  const tab =
+    (kept === 'thread' && !open) || (kept === 'device' && !dev)
+      ? 'threads'
+      : kept
   const hidden = useS((s) => s.sideHidden)
   const width = useS((s) => s.sideWidth)
   const pane = useRef<HTMLElement>(null)
@@ -52,32 +55,6 @@ export function TrackSide({
     0,
   )
   const waiting = track.threads.some((t) => t.mark === 'blocked')
-
-  // Dragged on the element itself, kept once the drag ends.
-  const drag = (e: React.PointerEvent<HTMLDivElement>) => {
-    const el = pane.current
-    const row = el?.parentElement
-    if (!el || !row || e.button !== 0) return
-    e.preventDefault()
-    const handle = e.currentTarget
-    handle.setPointerCapture(e.pointerId)
-    const right = row.getBoundingClientRect().right
-    const max = Math.min(row.clientWidth * MAX, row.clientWidth - MAIN_MIN)
-    let w = el.offsetWidth
-    const move = (m: PointerEvent) => {
-      w = Math.min(max, Math.max(SIDE_MIN, right - m.clientX))
-      el.style.width = `${w}px`
-    }
-    const up = () => {
-      handle.removeEventListener('pointermove', move)
-      handle.removeEventListener('pointerup', up)
-      handle.removeEventListener('pointercancel', up)
-      surface.setSideWidth(w)
-    }
-    handle.addEventListener('pointermove', move)
-    handle.addEventListener('pointerup', up)
-    handle.addEventListener('pointercancel', up)
-  }
 
   const tabs: [TrackTab, string, number][] = [
     ['threads', 'Threads', nthreads],
@@ -123,7 +100,9 @@ export function TrackSide({
           aria-orientation="vertical"
           aria-label="Resize the side pane"
           title="Drag to resize; double-click to reset"
-          onPointerDown={drag}
+          onPointerDown={(e) =>
+            sideDrag(pane, (w) => surface.setSideWidth(w))(e)
+          }
           onDoubleClick={() => surface.setSideWidth(SIDE_WIDTH)}
         />
         <div
@@ -163,45 +142,32 @@ export function TrackSide({
                 )}
               </button>
             ))}
+            {(open || dev) && (
+              <span className="bg-border mx-1.5 my-3.5 w-px flex-none" />
+            )}
             {open && (
-              // One slot for a thread's details, after a divider: opening
-              // another replaces it.
-              <>
-                <span className="bg-border mx-1.5 my-3.5 w-px flex-none" />
-                <div
-                  className={cn(
-                    'text-muted-foreground hover:text-foreground relative flex min-w-0 items-center',
-                    tab === 'thread' &&
-                      'text-foreground after:bg-foreground after:absolute after:inset-x-2 after:-bottom-px after:h-0.5',
-                  )}
-                >
-                  <button
-                    type="button"
-                    role="tab"
-                    aria-selected={tab === 'thread'}
-                    className={cn(
-                      'flex min-w-0 items-center gap-1.5 self-stretch pl-2 outline-none focus-visible:underline',
-                      tab === 'thread' && 'font-medium',
-                    )}
-                    title={open.title}
-                    onClick={() => surface.setTrackTab(tid, 'thread')}
-                  >
-                    <span className="flex w-3 flex-none justify-center">
-                      {open.done ? I.check : <Mk mark={open.mark} small />}
-                    </span>
-                    <span className="max-w-40 truncate">{open.title}</span>
-                  </button>
-                  <Button
-                    variant="ghost"
-                    size="icon-xs"
-                    className="text-muted-foreground mr-1 ml-0.5"
-                    aria-label="Close thread details"
-                    onClick={() => surface.closeDetails(tid)}
-                  >
-                    {I.x}
-                  </Button>
-                </div>
-              </>
+              // One slot for a thread's details: opening another replaces it.
+              <Closable
+                on={tab === 'thread'}
+                title={open.title}
+                icon={open.done ? I.check : <Mk mark={open.mark} small />}
+                label={<span className="max-w-40 truncate">{open.title}</span>}
+                closeLabel="Close thread details"
+                onOpen={() => surface.setTrackTab(tid, 'thread')}
+                onClose={() => surface.closeDetails(tid)}
+              />
+            )}
+            {dev && (
+              // And one for a thread's device.
+              <Closable
+                on={tab === 'device'}
+                title={`Device · ${dev.thread.title}`}
+                icon={I.device}
+                label={<DeviceLabel />}
+                closeLabel="Close the device"
+                onOpen={() => surface.setTrackTab(tid, 'device')}
+                onClose={() => surface.closeDevice(tid)}
+              />
             )}
           </div>
           <span className="flex-1" />
@@ -223,7 +189,13 @@ export function TrackSide({
             </Button>
           </Tip>
         </div>
-        {tab === 'thread' && open ? (
+        {tab === 'device' && dev ? (
+          <DevicePanel
+            key={dev.thread.id}
+            device={dev.device}
+            results={dev.thread.results}
+          />
+        ) : tab === 'thread' && open ? (
           <ThreadDetails key={open.id} sid={open.id} />
         ) : tab === 'doc' ? (
           <TrackDoc key={tid} track={track} />
@@ -234,5 +206,69 @@ export function TrackSide({
         )}
       </aside>
     </>
+  )
+}
+
+// The device open in the track's side pane, while its thread is in the track
+// and has one.
+function useDevice(track: TrackView) {
+  const sid = useS((s) => s.trackDevice[track.id] ?? null)
+  const thread =
+    track.threads.find((t) => t.id === sid) ??
+    track.earlierThreads.find((t) => t.id === sid)
+  const device = thread && deviceOf(thread.results)
+  return thread && device ? { thread, device } : null
+}
+
+// A closable tab after the fixed ones.
+function Closable({
+  on,
+  title,
+  icon,
+  label,
+  closeLabel,
+  onOpen,
+  onClose,
+}: {
+  on: boolean
+  title: string
+  icon: React.ReactNode
+  label: React.ReactNode
+  closeLabel: string
+  onOpen: () => void
+  onClose: () => void
+}) {
+  return (
+    <div
+      className={cn(
+        'text-muted-foreground hover:text-foreground relative flex min-w-0 items-center',
+        on &&
+          'text-foreground after:bg-foreground after:absolute after:inset-x-2 after:-bottom-px after:h-0.5',
+      )}
+    >
+      <button
+        type="button"
+        role="tab"
+        aria-selected={on}
+        className={cn(
+          'flex min-w-0 items-center gap-1.5 self-stretch pl-2 outline-none focus-visible:underline',
+          on && 'font-medium',
+        )}
+        title={title}
+        onClick={onOpen}
+      >
+        <span className="flex w-3 flex-none justify-center">{icon}</span>
+        {label}
+      </button>
+      <Button
+        variant="ghost"
+        size="icon-xs"
+        className="text-muted-foreground mr-1 ml-0.5"
+        aria-label={closeLabel}
+        onClick={onClose}
+      >
+        {I.x}
+      </Button>
+    </div>
   )
 }

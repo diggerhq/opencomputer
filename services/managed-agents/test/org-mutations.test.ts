@@ -508,6 +508,17 @@ describe("read, pref, result, review", () => {
     });
   });
 
+  it("result.add of a device keeps one row per instance, its meta replaced on each update, and does not make the thread Ready", async () => {
+    await withOrg((sql) => {
+      seedThread(sql, sid(1), "usr_a", { summary: { lastSeq: 4 } });
+      const device = { sid: sid(1), kind: "device", ref: "ios_usea_1", title: "iPhone · Greeter" };
+      ok(run(sql, agent(sid(1)), "result.add", { resultId: "res_0000000000000001", ...device, meta: { state: "ready", streamToken: "t" } }));
+      ok(run(sql, agent(sid(1)), "result.add", { resultId: "res_0000000000000002", ...device, meta: { state: "ended" } }));
+      expect(sql.exec("SELECT id, kind, meta FROM result")).toEqual([{ id: "res_0000000000000001", kind: "device", meta: JSON.stringify({ state: "ended" }) }]);
+      expect(place(sql, sid(1))).toMatchObject({ ready_seq: null });
+    });
+  });
+
   it("review.save takes only a summary that fits its schema, and says what does not", async () => {
     await withOrg((sql) => {
       seedThread(sql, sid(1));

@@ -1,0 +1,186 @@
+// `POST /work/devices` and `DELETE /work/devices/{id}` (work 002 in native-apps-ws): a session's
+// agent starts and stops a cloud iOS simulator or Android emulator on OpenComputer's Limrun
+// account, following Limrun's sandboxed-agents model. The runner's `device` tool
+// (computer/src/runner/device.ts) is the only caller.
+//
+// Invariants:
+// - LIM_API_KEY stays here. The agent gets only each instance's own `apiUrl` and `token` (the
+//   device's and its build sandbox's), which drive that one instance and cannot create, list or
+//   delete anything; the browser later gets only the stream token, from the device result.
+// - Every instance is labelled with the organization and the session; start reuses this session's
+//   device of that platform (Limrun's reuseIfExists), and stop deletes only an instance whose
+//   labels name the caller's organization and session.
+// - At most DEVICES_PER_ORG devices run at once per organization, counted from Limrun by label.
+//   The count and the create are not atomic: two starts at the same moment can both pass.
+// - Free during beta; every start and stop is one `device.*` telemetry event and one log line,
+//   what billing will read.
+
+import type { Principal } from "../../auth/principal.js";
+import { gatewayTelemetry, type TelemetryEnv } from "../../telemetry/gateway.js";
+import type { Reply } from "./reply.js";
+import { asObject, bodyOf } from "./request-body.js";
+
+export interface DevicesEnv extends TelemetryEnv {
+  /** OpenComputer's Limrun API key (a secret); unset: devices are off on this server. */
+  LIM_API_KEY?: string;
+}
+
+export const LIMRUN_API = "https://api.limrun.com";
+/** Devices one organization may run at once. */
+export const DEVICES_PER_ORG = 2;
+/** Limrun deletes an instance nobody has used for this long, and any instance after HARD_TIMEOUT. */
+export const INACTIVITY = "15m";
+export const HARD_TIMEOUT = "4h";
+export const ORG_LABEL = "opencomputer-org";
+export const SESSION_LABEL = "opencomputer-session";
+
+export type Platform = "ios" | "android";
+const PLATFORMS: readonly Platform[] = ["ios", "android"];
+/** The build sandbox of each platform, and the path on it that attaches the device. */
+const BUILD = { ios: { kind: "xcode", attach: "simulator" }, android: { kind: "gradle", attach: "emulator" } } as const;
+const LIVE = new Set(["creating", "assigned", "ready"]);
+const INSTANCE_ID = /^[A-Za-z0-9_][A-Za-z0-9._-]{0,199}$/;
+
+/** A Limrun instance, the fields used here. */
+interface Instance {
+  metadata: { id: string; labels?: Record<string, string> };
+  status: { state: string; apiUrl?: string; token?: string; endpointWebSocketUrl?: string; streamToken?: string; adbWebSocketUrl?: string; errorMessage?: string };
+}
+
+class LimrunError extends Error {
+  constructor(readonly status: number, message: string) {
+    super(message);
+  }
+}
+
+function limrun(key: string) {
+  return async <T>(method: string, path: string, body?: unknown): Promise<T | null> => {
+    const r = await fetch(`${LIMRUN_API}${path}`, {
+      method,
+      headers: { authorization: `Bearer ${key}`, ...(body ? { "content-type": "application/json" } : {}) },
+      ...(body ? { body: JSON.stringify(body) } : {}),
+    });
+    if (r.status === 404 && method !== "POST") return null;
+    if (!r.ok) throw new LimrunError(r.status, `Limrun answered ${r.status}: ${(await r.text()).slice(0, 300)}`);
+    return r.status === 204 ? null : ((await r.json()) as T);
+  };
+}
+
+const selector = (labels: Record<string, string>) => encodeURIComponent(Object.entries(labels).map(([k, v]) => `${k}=${v}`).join(","));
+
+/** Who is asking: only a session's own agent, which names its organization and session. */
+function caller(p: Principal, out: Reply): { org: string; sid: string } | Response {
+  if (p.kind !== "agent" || !p.session) return out.error(403, "forbidden", "Only a session's agent starts or stops a device.", { reason: "agents_only" });
+  return { org: p.org, sid: p.session };
+}
+
+const unavailable = (out: Reply) => out.error(409, "feature_unavailable", "Devices are not enabled on this server.", { feature: "devices" });
+
+/** One `device.*` fact: a telemetry event (sent after the response) and a Workers Logs line. */
+function usage(env: DevicesEnv, who: { org: string; sid: string }, name: "device.started" | "device.stopped", data: Record<string, string | number | boolean>, waitUntil?: (p: Promise<unknown>) => void) {
+  console.log(JSON.stringify({ level: "info", event: name, org_id: who.org, session_id: who.sid, at: Date.now(), ...data }));
+  const t = gatewayTelemetry(env, { service: "edge", base: { org_id: who.org, conversation_id: who.sid } });
+  t.emit(name, { data });
+  const sent = t.done();
+  if (waitUntil) waitUntil(sent);
+}
+
+/** `POST /work/devices { platform }`: start (or reuse) this session's device and its build sandbox. */
+export async function startDevice(request: Request, env: DevicesEnv, p: Principal, out: Reply, waitUntil?: (p: Promise<unknown>) => void): Promise<Response> {
+  const who = caller(p, out);
+  if (who instanceof Response) return who;
+  const key = env.LIM_API_KEY?.trim();
+  if (!key) return unavailable(out);
+  const parsed = await bodyOf(request);
+  if ("error" in parsed) return out.error(...parsed.error);
+  const body = asObject(parsed.value);
+  const platform = (body?.platform ?? "ios") as Platform;
+  if (!PLATFORMS.includes(platform)) return out.error(400, "invalid_request", "platform is ios or android.", { field: "platform" });
+  const lim = limrun(key);
+  const labels = { [ORG_LABEL]: who.org, [SESSION_LABEL]: who.sid };
+  try {
+    // The organization's running devices; this session's of this platform is reused, so it does not count.
+    const running = (await Promise.all(PLATFORMS.map(async (pl) => {
+      const list = (await lim<Instance[]>("GET", `/v1/${pl}_instances?labelSelector=${selector({ [ORG_LABEL]: who.org })}&limit=100`)) ?? [];
+      return list.filter((i) => LIVE.has(i.status.state)).map((i) => ({ platform: pl, session: i.metadata.labels?.[SESSION_LABEL], id: i.metadata.id }));
+    }))).flat();
+    const own = running.find((d) => d.platform === platform && d.session === who.sid);
+    if (!own && running.length >= DEVICES_PER_ORG) {
+      return out.error(429, "device_limit", `Your organization already runs ${running.length} devices, the most it may run at once (${DEVICES_PER_ORG}); stop one before starting another.`, {
+        reason: "device_limit", limit: DEVICES_PER_ORG, retryable: false,
+      });
+    }
+    const create = (kind: string) =>
+      lim<Instance>("POST", `/v1/${kind}_instances?reuseIfExists=true&wait=true`, {
+        metadata: { displayName: `OpenComputer ${who.sid}`, labels },
+        spec: { inactivityTimeout: INACTIVITY, hardTimeout: HARD_TIMEOUT },
+      });
+    const { kind, attach } = BUILD[platform];
+    // The build sandbox is a help, not the device: without one the device still starts.
+    const [device, build] = await Promise.all([create(platform), create(kind).catch((e: unknown) => (e instanceof Error ? e : new Error(String(e))))]);
+    const s = device?.status;
+    if (!device || !s || s.state !== "ready" || !s.apiUrl || !s.token || !s.endpointWebSocketUrl || !s.streamToken) {
+      return out.error(502, "device_failed", `The device is ${s?.state ?? "missing"}${s?.errorMessage ? `: ${s.errorMessage}` : ""}.`, { retryable: true });
+    }
+    let buildOut: Record<string, unknown> | null = null;
+    let buildError: string | undefined;
+    if (build instanceof Error || !build?.status.apiUrl || !build.status.token || build.status.state !== "ready") {
+      buildError = build instanceof Error ? build.message : `the ${kind} sandbox is ${build?.status.state ?? "missing"}`;
+    } else {
+      // Attach on the sandbox itself (its token, the device's pair): every successful build then installs and launches.
+      const attached = await fetch(`${build.status.apiUrl}/${attach}`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${build.status.token}`, "content-type": "application/json" },
+        body: JSON.stringify({ apiUrl: s.apiUrl, token: s.token }),
+      }).then(async (r) => (await r.body?.cancel().catch(() => undefined), r.ok), () => false);
+      buildOut = { kind, id: build.metadata.id, apiUrl: build.status.apiUrl, token: build.status.token, attached };
+    }
+    usage(env, who, "device.started", {
+      platform, instance_id: device.metadata.id, reused: own?.id === device.metadata.id, ...(buildOut ? { build_id: String(buildOut.id), attached: Boolean(buildOut.attached) } : {}),
+    }, waitUntil);
+    return out.send(200, {
+      id: device.metadata.id,
+      platform,
+      apiUrl: s.apiUrl,
+      token: s.token,
+      ...(s.adbWebSocketUrl ? { adbUrl: s.adbWebSocketUrl } : {}),
+      stream: { url: s.endpointWebSocketUrl, token: s.streamToken },
+      build: buildOut,
+      ...(buildError ? { buildError } : {}),
+    });
+  } catch (e) {
+    return out.error(502, "device_failed", e instanceof Error ? e.message : String(e), { retryable: true });
+  }
+}
+
+/** `DELETE /work/devices/{id}?platform=`: stop this session's device and its build sandbox. */
+export async function stopDevice(env: DevicesEnv, p: Principal, id: string, query: URLSearchParams, out: Reply, waitUntil?: (p: Promise<unknown>) => void): Promise<Response> {
+  const who = caller(p, out);
+  if (who instanceof Response) return who;
+  const key = env.LIM_API_KEY?.trim();
+  if (!key) return unavailable(out);
+  const named = query.get("platform");
+  const platform = (named ?? PLATFORMS.find((pl) => id.startsWith(`${pl}_`))) as Platform | undefined;
+  if (!platform || !PLATFORMS.includes(platform)) return out.error(400, "invalid_request", "platform is ios or android.", { field: "platform" });
+  const notFound = () => out.error(404, "not_found", "No such device of this session.");
+  if (!INSTANCE_ID.test(id)) return notFound();
+  const lim = limrun(key);
+  const kind = BUILD[platform].kind;
+  try {
+    const device = await lim<Instance>("GET", `/v1/${platform}_instances/${encodeURIComponent(id)}`);
+    if (!device) return out.send(200, { id, stopped: false });
+    const labels = device.metadata.labels ?? {};
+    if (labels[ORG_LABEL] !== who.org || labels[SESSION_LABEL] !== who.sid) return notFound();
+    const was = LIVE.has(device.status.state);
+    const builds = (await lim<Instance[]>("GET", `/v1/${kind}_instances?labelSelector=${selector({ [ORG_LABEL]: who.org, [SESSION_LABEL]: who.sid })}&limit=100`)) ?? [];
+    const live = builds.filter((b) => LIVE.has(b.status.state));
+    await Promise.all([
+      ...(was ? [lim("DELETE", `/v1/${platform}_instances/${encodeURIComponent(id)}`)] : []),
+      ...live.map((b) => lim("DELETE", `/v1/${kind}_instances/${encodeURIComponent(b.metadata.id)}`)),
+    ]);
+    if (was) usage(env, who, "device.stopped", { platform, instance_id: id, ...(live[0] ? { build_id: live[0].metadata.id } : {}) }, waitUntil);
+    return out.send(200, { id, stopped: was });
+  } catch (e) {
+    return out.error(502, "device_failed", e instanceof Error ? e.message : String(e), { retryable: true });
+  }
+}

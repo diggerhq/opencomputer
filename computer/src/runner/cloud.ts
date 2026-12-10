@@ -25,6 +25,8 @@ export interface CloudCall {
   body?: unknown;
   /** The Idempotency-Key of a write. */
   key?: string;
+  /** Milliseconds before the call is abandoned; default 30 s (a device start waits for Limrun). */
+  timeout?: number;
 }
 
 /** An API error: `code` is the API's (`refused`, `not_found`, …), `reason` its reason when it gave one. */
@@ -87,7 +89,7 @@ export function cloudApi(o: { key: () => Promise<CloudKey>; fetch?: typeof fetch
         ...(c.key ? { 'idempotency-key': c.key } : {}),
       },
       ...(c.body !== undefined ? { body: JSON.stringify(c.body) } : {}),
-      signal: AbortSignal.timeout(30_000),
+      signal: AbortSignal.timeout(c.timeout ?? 30_000),
     });
   };
   return {

@@ -70,6 +70,8 @@ export interface ComputerEdgeEnv extends PreviewsEnv, ActorEnv, AttachmentsEnv {
   SLACK_COMPUTER_CLIENT_SECRET?: string;
   SLACK_COMPUTER_SIGNING_SECRET?: string;
   SLACK_COMPUTER_SCOPES?: string;
+  /** OpenComputer's Limrun API key (a secret): sessions' cloud devices (http/api/devices.ts); unset: devices are off. */
+  LIM_API_KEY?: string;
   /** The shared API key, used only for an organization without its own managed key (model-key.ts). */
   COMPUTER_ANTHROPIC_API_KEY?: string;
   /**

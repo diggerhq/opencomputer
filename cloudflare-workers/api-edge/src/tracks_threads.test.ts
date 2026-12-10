@@ -215,6 +215,8 @@ describe("the allowlist of tracks and threads", () => {
     ["PUT", "/work/prefs/layout"],
     ["PUT", "/work/tracks/trk_1/doc"],
     ["PUT", "/work/results/res_1"],
+    ["POST", "/work/devices"],
+    ["DELETE", "/work/devices/ios_1"],
     ["PUT", "/work/results/res_1/review"],
     ["POST", "/work/results/res_1/merge"],
     ["POST", "/work/results/res_1/revert"],

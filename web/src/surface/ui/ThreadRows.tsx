@@ -91,6 +91,7 @@ function chip(r: Result): string {
   const pr = r.type === 'pr' ? /\/pull\/(\d+)/.exec(r.ref) : null
   if (pr) return `#${pr[1]}`
   if (r.type === 'preview') return 'Preview'
+  if (r.type === 'device') return 'Device'
   if (r.type === 'changes') return 'Changes'
   return resultTitle(r)
 }

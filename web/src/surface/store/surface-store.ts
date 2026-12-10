@@ -84,6 +84,7 @@ export function createSurface(o: SurfaceOptions) {
     layout: {},
     trackTab: {},
     trackThread: {},
+    trackDevice: {},
     listHidden: false,
     sideHidden: false,
     sideWidth: SIDE_WIDTH,
@@ -457,6 +458,23 @@ export function createSurface(o: SurfaceOptions) {
       // A file at an address opens there; one in the workspace opens in the review pane.
       if ((r.type === 'file' || r.type === 'document') && /^https?:/.test(r.ref)) return host.openExternal(r.ref)
       const s = get()
+      // A device opens as a tab in its track's side pane, the track's
+      // conversation beside; a thread in no track has its own side pane.
+      if (r.type === 'device') {
+        const tid = place(r.sessionId)?.trackId
+        if (tid) {
+          set({
+            trackTab: { ...s.trackTab, [tid]: 'device' },
+            trackDevice: { ...s.trackDevice, [tid]: r.sessionId },
+            sideHidden: false,
+          })
+          if (s.loc.thread || s.loc.track !== tid || s.loc.result) return actions.openTrack(tid)
+          return after()
+        }
+        set({ sideHidden: false })
+        if (s.loc.thread === r.sessionId) return after()
+        return actions.openThread(r.sessionId)
+      }
       go({ ...NOWHERE, thread: s.loc.thread, track: s.loc.track, result: r.id })
     },
     closeResult() {
@@ -493,6 +511,13 @@ export function createSurface(o: SurfaceOptions) {
       set({
         trackThread: without(s.trackThread, tid),
         ...(s.trackTab[tid] === 'thread' && { trackTab: { ...s.trackTab, [tid]: 'threads' as const } }),
+      })
+    },
+    closeDevice(tid: string) {
+      const s = get()
+      set({
+        trackDevice: without(s.trackDevice, tid),
+        ...(s.trackTab[tid] === 'device' && { trackTab: { ...s.trackTab, [tid]: 'threads' as const } }),
       })
     },
     toggleSide() {

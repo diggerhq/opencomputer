@@ -8,6 +8,7 @@ import { describe, expect, it, vi } from 'vitest'
 import type {
   FeedFrame,
   PlaceRow,
+  ResultRow,
   Row,
   SessionRow,
 } from '@opencomputer/sdk/computer'
@@ -193,6 +194,32 @@ describe("a thread's details in the side pane", () => {
     s.openDetails(SID)
     s.openThread(SID)
     expect(detailsOf(s.get())).toBeNull()
+    s.close()
+  })
+})
+
+describe("a thread's device", () => {
+  const device = (sessionId: string) =>
+    ({ id: 'res_dev', sessionId, type: 'device', ref: '' }) as ResultRow
+
+  it("opens as the track's Device tab, not beside the thread", async () => {
+    const { s, loc } = open({ ...NOWHERE, thread: SID })
+    await settle()
+    s.openResult(device(SID))
+    expect(loc()).toEqual({ ...NOWHERE, track: TID })
+    expect(s.get().trackTab[TID]).toBe('device')
+    expect(s.get().trackDevice[TID]).toBe(SID)
+    s.closeDevice(TID)
+    expect(s.get().trackTab[TID]).toBe('threads')
+    expect(s.get().trackDevice[TID]).toBeUndefined()
+    s.close()
+  })
+
+  it('opens beside a thread in no track', async () => {
+    const { s, loc } = open({ ...NOWHERE, track: TID })
+    await settle()
+    s.openResult(device(LOOSE))
+    expect(loc()).toEqual({ ...NOWHERE, thread: LOOSE })
     s.close()
   })
 })
