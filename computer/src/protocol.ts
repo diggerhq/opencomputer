@@ -46,6 +46,8 @@ export * from './protocol-workspace.js';
 // Still 6 (design 022 3.1): it may carry `surfaceId` and `surfaces` (ApiSurface[]) too, for the same reason.
 // Optional and additive, so a 6 without it reads unchanged and no field changed meaning; a bump
 // would force the gateway and every host to update in lockstep for a field either side may omit.
+// Still 6 (work 080): `connection-request` up and `connection-asked` down are new frames, as the
+// gateway already speaks them (managed-agents host-protocol/frames.ts); no field changed meaning.
 export const PROTOCOL_VERSION = 6;
 
 /** Which agent runs a session's turns (work 082). Absent: claude. */
@@ -283,6 +285,13 @@ export interface SecretRequest {
   file?: boolean;
 }
 
+/** request_connection (work 080): ask the person in the thread to grant the computer a connection. */
+export interface ConnectionRequest {
+  service: string;
+  /** One line: what it is for, shown with the button. */
+  reason: string;
+}
+
 export interface GitHubToken {
   token: string;
   /** ISO time. */
@@ -317,6 +326,8 @@ export type HostToGateway =
   | { t: 'token'; id: string; sessionKey?: string; repos?: string[]; kind?: TokenKind }
   /** Session `from` asks its person for a secret; answered by `secret-asked`. */
   | { t: 'secret-request'; id: string; from: string; req: SecretRequest }
+  /** Session `from` asks its person to grant it a connection (work 080); answered by `connection-asked`. */
+  | { t: 'connection-request'; id: string; from: string; req: ConnectionRequest }
   /** Session `from` registers a port's public URL, or releases a name (work 074); both answered by `previewed`. */
   | { t: 'preview'; id: string; from: string; req: PreviewRequest }
   | { t: 'unpreview'; id: string; from: string; req: { name: string } }
@@ -365,6 +376,8 @@ export type GatewayToHost =
   /** Answers `preview` and `unpreview`; `error` is a sentence for the model. */
   | { t: 'previewed'; id: string; result?: PreviewResult; error?: string }
   | { t: 'secret-asked'; id: string; error?: string }
+  /** Work 080: answers `connection-request` once the button is posted. */
+  | { t: 'connection-asked'; id: string; error?: string }
   | GatewayToHostModel
   | GatewayToHostV4;
 
@@ -408,6 +421,7 @@ export type HostToRunner =
   /** The session's secrets, all of them: sent before a delivery and whenever they change. */
   | { t: 'secrets'; secrets: SessionSecret[] }
   | { t: 'secret-asked'; id: string; error?: string }
+  | { t: 'connection-asked'; id: string; error?: string }
   | { t: 'checked-out'; id: string; result?: CheckoutResult[]; error?: string }
   /**
    * A spare becomes this session's runner (work 069): its fork is complete.
@@ -442,6 +456,7 @@ export type RunnerToHost =
   | { t: 'preview'; id: string; req: PreviewRequest }
   | { t: 'unpreview'; id: string; req: { name: string } }
   | { t: 'secret-request'; id: string; req: SecretRequest }
+  | { t: 'connection-request'; id: string; req: ConnectionRequest }
   /** Check repositories (names or owner/name) out into this session's fork; answered by `checked-out`. */
   | { t: 'checkout'; id: string; repos: string[] }
   /** Telemetry the runner buffered (work 054); the host re-validates and ships it. */

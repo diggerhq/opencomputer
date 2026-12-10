@@ -1,6 +1,6 @@
 // Calvin's tools for a session: send_file and post_card always; the tools that
 // reach the cloud (section 41: start_thread, read_thread, post_thread and the
-// work tools, device), checkout_repo, request_secret, preview and unpreview when the
+// work tools, device), checkout_repo, request_secret, request_connection, preview and unpreview when the
 // process that hosts the session wires the hook that serves them (the runner
 // does). `cwd` is read when a tool runs: a spare's tools (work 069) exist
 // before its session has a folder. For the same reason the list is one for
@@ -13,6 +13,7 @@ import { linkRepoSkills } from './repo-skills.js';
 import { type CardSender, postCardTool } from './post-card.js';
 import { type FileSender, sendFileTool } from './send-file.js';
 import type { SessionHooks } from './session.js';
+import { requestConnectionTool } from './request-connection.js';
 import { requestSecretTool } from './session-secrets.js';
 import { startThreadTool } from './spawn.js';
 import { previewTools } from './preview.js';
@@ -29,6 +30,7 @@ export function calvinTools(cwd: () => string, hooks: SessionHooks, send: FileSe
     ...(hooks.work ? [deviceTool(hooks.work, hooks.secrets && ((layer, vars) => hooks.secrets!.layer(layer, vars)))] : []),
     ...(hooks.checkout ? [checkoutTool(hooks.checkout, () => linkRepoSkills(cwd()))] : []),
     ...(hooks.requestSecret ? [requestSecretTool(hooks.requestSecret, () => hooks.secrets?.names ?? [])] : []),
+    ...(hooks.requestConnection ? [requestConnectionTool(hooks.requestConnection)] : []),
     ...(hooks.previews ? previewTools(hooks.previews) : []),
   ];
 }
