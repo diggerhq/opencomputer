@@ -8,6 +8,7 @@ import { hostname } from 'node:os'
 import { join, resolve } from 'node:path'
 import {
   app,
+  autoUpdater as nativeUpdater,
   BrowserWindow,
   dialog,
   globalShortcut,
@@ -186,6 +187,9 @@ async function main(): Promise<void> {
 
   let quitting = false
   app.on('before-quit', () => (quitting = true))
+  // Restarting into an update closes the windows before 'before-quit': without
+  // this the Mac's close handler hides the window, and the app never quits.
+  nativeUpdater.on('before-quit-for-update', () => (quitting = true))
 
   let mainWindow: BrowserWindow | null = null
   // The page has said hello on its channel: its listeners are in place, so
