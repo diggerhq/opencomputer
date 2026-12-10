@@ -1,7 +1,9 @@
-// `POST /work/devices` and `DELETE /work/devices/{id}` (work 002 in native-apps-ws): a session's
-// agent starts and stops a cloud iOS simulator or Android emulator on OpenComputer's Limrun
-// account, following Limrun's sandboxed-agents model. The runner's `device` tool
-// (computer/src/runner/device.ts) is the only caller.
+// `POST /work/devices` and `DELETE /work/devices[/{id}]` (work 002 in native-apps-ws): a session's
+// agent starts and stops a cloud iOS simulator, Android emulator or macOS virtual machine on
+// OpenComputer's Limrun account, following Limrun's sandboxed-agents model. The runner's `device` tool
+// (computer/src/runner/device.ts) is their caller. A person stops the device a device result
+// shows with `POST /work/results/{id}/stop` (the Device tab's Stop), and marking a thread done
+// or deleting it stops its devices (`endSessionDevices`, after the reply).
 //
 // Invariants:
 // - LIM_API_KEY stays here. The agent gets only each instance's own `apiUrl` and `token` (the
@@ -9,13 +11,19 @@
 //   delete anything; the browser later gets only the stream token, from the device result.
 // - Every instance is labelled with the organization and the session; start reuses this session's
 //   device of that platform (Limrun's reuseIfExists), and stop deletes only an instance whose
-//   labels name the caller's organization and session.
+//   labels name the caller's organization and session (a person's: the session of a result they
+//   may read).
+// - iOS and macOS share the session's one Xcode sandbox (same labels, reused), attached to both;
+//   stopping one of them detaches it and keeps the sandbox while the other runs.
+// - A stop the agent did not make (a person's, a thread done) marks the device's result `ended`
+//   itself, as the platform, as the tool's `stop` does.
 // - At most DEVICES_PER_ORG devices run at once per organization, counted from Limrun by label.
 //   The count and the create are not atomic: two starts at the same moment can both pass.
 // - Free during beta; every start and stop is one `device.*` telemetry event and one log line,
 //   what billing will read.
 
-import type { Principal } from "../../auth/principal.js";
+import type { OrgRpc } from "../../actors/org/contract.js";
+import { isPerson, platformPrincipal, type Principal } from "../../auth/principal.js";
 import { gatewayTelemetry, type TelemetryEnv } from "../../telemetry/gateway.js";
 import type { Reply } from "./reply.js";
 import { asObject, bodyOf } from "./request-body.js";
@@ -29,15 +37,22 @@ export const LIMRUN_API = "https://api.limrun.com";
 /** Devices one organization may run at once. */
 export const DEVICES_PER_ORG = 2;
 /** Limrun deletes an instance nobody has used for this long, and any instance after HARD_TIMEOUT. */
-export const INACTIVITY = "15m";
+export const INACTIVITY = "5m";
 export const HARD_TIMEOUT = "4h";
 export const ORG_LABEL = "opencomputer-org";
 export const SESSION_LABEL = "opencomputer-session";
 
-export type Platform = "ios" | "android";
-const PLATFORMS: readonly Platform[] = ["ios", "android"];
+export type Platform = "ios" | "android" | "macos";
+const PLATFORMS: readonly Platform[] = ["ios", "android", "macos"];
 /** The build sandbox of each platform, and the path on it that attaches the device. */
-const BUILD = { ios: { kind: "xcode", attach: "simulator" }, android: { kind: "gradle", attach: "emulator" } } as const;
+const BUILD = {
+  ios: { kind: "xcode", attach: "simulator" },
+  android: { kind: "gradle", attach: "emulator" },
+  macos: { kind: "xcode", attach: "macos" },
+} as const;
+/** The build sandbox kinds, each once (iOS and macOS share Xcode). */
+const KINDS = [...new Set(PLATFORMS.map((pl) => BUILD[pl].kind))];
+const BAD_PLATFORM = "platform is ios, android or macos.";
 const LIVE = new Set(["creating", "assigned", "ready"]);
 const INSTANCE_ID = /^[A-Za-z0-9_][A-Za-z0-9._-]{0,199}$/;
 
@@ -95,7 +110,7 @@ export async function startDevice(request: Request, env: DevicesEnv, p: Principa
   if ("error" in parsed) return out.error(...parsed.error);
   const body = asObject(parsed.value);
   const platform = (body?.platform ?? "ios") as Platform;
-  if (!PLATFORMS.includes(platform)) return out.error(400, "invalid_request", "platform is ios or android.", { field: "platform" });
+  if (!PLATFORMS.includes(platform)) return out.error(400, "invalid_request", BAD_PLATFORM, { field: "platform" });
   const lim = limrun(key);
   const labels = { [ORG_LABEL]: who.org, [SESSION_LABEL]: who.sid };
   try {
@@ -153,6 +168,74 @@ export async function startDevice(request: Request, env: DevicesEnv, p: Principa
   }
 }
 
+type Lim = ReturnType<typeof limrun>;
+type Who = { org: string; sid: string };
+
+/**
+ * Delete a session's device of a platform when it is live, and the session's build sandboxes of
+ * that platform; while the session runs a device of another platform on the same sandbox (iOS and
+ * macOS on Xcode), the sandbox stays and only this device is detached. `null`: no such instance;
+ * `false`: not this session's.
+ */
+async function removeDevice(lim: Lim, who: Who, platform: Platform, id: string): Promise<{ was: boolean; build?: string } | null | false> {
+  const { kind, attach } = BUILD[platform];
+  const device = await lim<Instance>("GET", `/v1/${platform}_instances/${encodeURIComponent(id)}`);
+  if (!device) return null;
+  const labels = device.metadata.labels ?? {};
+  if (labels[ORG_LABEL] !== who.org || labels[SESSION_LABEL] !== who.sid) return false;
+  const was = LIVE.has(device.status.state);
+  const mine = selector({ [ORG_LABEL]: who.org, [SESSION_LABEL]: who.sid });
+  const live = async (k: string) => ((await lim<Instance[]>("GET", `/v1/${k}_instances?labelSelector=${mine}&limit=100`)) ?? []).filter((i) => LIVE.has(i.status.state));
+  const sharing = PLATFORMS.filter((pl) => pl !== platform && BUILD[pl].kind === kind);
+  const [builds, others] = await Promise.all([live(kind), Promise.all(sharing.map(live)).then((l) => l.flat())]);
+  const keep = others.length > 0;
+  await Promise.all([
+    ...(was ? [lim("DELETE", `/v1/${platform}_instances/${encodeURIComponent(id)}`)] : []),
+    ...builds.map((b) => (keep ? detach(b, attach) : lim("DELETE", `/v1/${kind}_instances/${encodeURIComponent(b.metadata.id)}`))),
+  ]);
+  return { was, ...(builds[0] && !keep ? { build: builds[0].metadata.id } : {}) };
+}
+
+/** Detach a device from a build sandbox the session keeps; best effort (a build only warns when its device is gone). */
+function detach(build: Instance, attach: string): Promise<unknown> {
+  if (!build.status.apiUrl || !build.status.token) return Promise.resolve();
+  return fetch(`${build.status.apiUrl}/${attach}`, { method: "DELETE", headers: { authorization: `Bearer ${build.status.token}` } })
+    .then((r) => r.body?.cancel().catch(() => undefined), () => undefined);
+}
+
+/** Delete every live device and build sandbox labelled with this session; the devices' ids. */
+async function removeAll(env: DevicesEnv, lim: Lim, who: Who, by: string, waitUntil?: (p: Promise<unknown>) => void): Promise<string[]> {
+  const mine = selector({ [ORG_LABEL]: who.org, [SESSION_LABEL]: who.sid });
+  const live = async (kind: string) => ((await lim<Instance[]>("GET", `/v1/${kind}_instances?labelSelector=${mine}&limit=100`)) ?? []).filter((i) => LIVE.has(i.status.state)).map((i) => i.metadata.id);
+  const [devices, builds] = await Promise.all([Promise.all(PLATFORMS.map(live)), Promise.all(KINDS.map(live))]);
+  await Promise.all([
+    ...PLATFORMS.flatMap((platform, i) => devices[i]!.map((id) => lim("DELETE", `/v1/${platform}_instances/${encodeURIComponent(id)}`))),
+    ...KINDS.flatMap((kind, i) => builds[i]!.map((id) => lim("DELETE", `/v1/${kind}_instances/${encodeURIComponent(id)}`))),
+  ]);
+  PLATFORMS.forEach((platform, i) => {
+    const build = builds[KINDS.indexOf(BUILD[platform].kind)]![0];
+    for (const id of devices[i]!) usage(env, who, "device.stopped", { platform, instance_id: id, by, ...(build ? { build_id: build } : {}) }, waitUntil);
+  });
+  return devices.flat();
+}
+
+/** A device result's meta once its device ended: the tool's `stop` (DeviceMeta there), without the stream. */
+function endedMeta(meta: unknown): Record<string, unknown> {
+  const { stream: _, ...rest } = (asObject(meta) ?? {}) as Record<string, unknown>;
+  return { ...rest, state: "ended", endedAt: Date.now() };
+}
+
+/** Mark ended, as the platform, the session's device results still `ready` (only those of `refs` when given). */
+async function endResults(org: OrgRpc, who: Who, refs?: string[]): Promise<void> {
+  const p = platformPrincipal(who.org);
+  const thread = await org.thread(p, who.sid);
+  const rows = (thread?.rows ?? []).filter((r) => r.kind === "result" && r.type === "device" && asObject(r.meta)?.state === "ready" && (!refs || refs.includes(String(r.ref))));
+  await Promise.all(rows.map((r) => org.mutate(p, {
+    name: "result.add",
+    args: { resultId: r.id, sid: who.sid, kind: "device", ref: r.ref, title: r.title ?? undefined, meta: endedMeta(r.meta) },
+  })));
+}
+
 /** `DELETE /work/devices/{id}?platform=`: stop this session's device and its build sandbox. */
 export async function stopDevice(env: DevicesEnv, p: Principal, id: string, query: URLSearchParams, out: Reply, waitUntil?: (p: Promise<unknown>) => void): Promise<Response> {
   const who = caller(p, out);
@@ -161,26 +244,76 @@ export async function stopDevice(env: DevicesEnv, p: Principal, id: string, quer
   if (!key) return unavailable(out);
   const named = query.get("platform");
   const platform = (named ?? PLATFORMS.find((pl) => id.startsWith(`${pl}_`))) as Platform | undefined;
-  if (!platform || !PLATFORMS.includes(platform)) return out.error(400, "invalid_request", "platform is ios or android.", { field: "platform" });
+  if (!platform || !PLATFORMS.includes(platform)) return out.error(400, "invalid_request", BAD_PLATFORM, { field: "platform" });
   const notFound = () => out.error(404, "not_found", "No such device of this session.");
   if (!INSTANCE_ID.test(id)) return notFound();
-  const lim = limrun(key);
-  const kind = BUILD[platform].kind;
   try {
-    const device = await lim<Instance>("GET", `/v1/${platform}_instances/${encodeURIComponent(id)}`);
-    if (!device) return out.send(200, { id, stopped: false });
-    const labels = device.metadata.labels ?? {};
-    if (labels[ORG_LABEL] !== who.org || labels[SESSION_LABEL] !== who.sid) return notFound();
-    const was = LIVE.has(device.status.state);
-    const builds = (await lim<Instance[]>("GET", `/v1/${kind}_instances?labelSelector=${selector({ [ORG_LABEL]: who.org, [SESSION_LABEL]: who.sid })}&limit=100`)) ?? [];
-    const live = builds.filter((b) => LIVE.has(b.status.state));
-    await Promise.all([
-      ...(was ? [lim("DELETE", `/v1/${platform}_instances/${encodeURIComponent(id)}`)] : []),
-      ...live.map((b) => lim("DELETE", `/v1/${kind}_instances/${encodeURIComponent(b.metadata.id)}`)),
-    ]);
-    if (was) usage(env, who, "device.stopped", { platform, instance_id: id, ...(live[0] ? { build_id: live[0].metadata.id } : {}) }, waitUntil);
-    return out.send(200, { id, stopped: was });
+    const r = await removeDevice(limrun(key), who, platform, id);
+    if (r === false) return notFound();
+    if (r?.was) usage(env, who, "device.stopped", { platform, instance_id: id, by: "agent", ...(r.build ? { build_id: r.build } : {}) }, waitUntil);
+    return out.send(200, { id, stopped: !!r?.was });
   } catch (e) {
     return out.error(502, "device_failed", e instanceof Error ? e.message : String(e), { retryable: true });
+  }
+}
+
+/**
+ * `DELETE /work/devices`: stop every device and build sandbox of this session, and mark its device
+ * results ended. The runner's last call when its session ends, whatever process started them.
+ */
+export async function stopSessionDevices(env: DevicesEnv, p: Principal, org: () => OrgRpc, out: Reply, waitUntil?: (p: Promise<unknown>) => void): Promise<Response> {
+  const who = caller(p, out);
+  if (who instanceof Response) return who;
+  const key = env.LIM_API_KEY?.trim();
+  if (!key) return unavailable(out);
+  try {
+    const stopped = await removeAll(env, limrun(key), who, "agent", waitUntil);
+    await endResults(org(), who);
+    return out.send(200, { stopped });
+  } catch (e) {
+    return out.error(502, "device_failed", e instanceof Error ? e.message : String(e), { retryable: true });
+  }
+}
+
+/**
+ * `POST /work/results/{id}/stop`: a person stops the device a device result shows (the Device
+ * tab's Stop). They must see the result; the instance's labels must name their organization and
+ * the result's session. The result is marked ended, as the tool's `stop` marks it.
+ */
+export async function stopDeviceResult(env: DevicesEnv, p: Principal, resultId: string, org: () => OrgRpc, out: Reply, waitUntil?: (p: Promise<unknown>) => void): Promise<Response> {
+  if (!isPerson(p)) return out.error(403, "forbidden", "Only a person stops a device here; a session's agent uses DELETE /work/devices.", { reason: "people_only" });
+  const key = env.LIM_API_KEY?.trim();
+  if (!key) return unavailable(out);
+  const notFound = () => out.error(404, "not_found", "No such device.");
+  const row = await org().result(p, resultId);
+  if (!row || row.type !== "device") return notFound();
+  const id = row.ref;
+  const meta = asObject(row.meta);
+  const platform = (meta?.platform ?? PLATFORMS.find((pl) => id.startsWith(`${pl}_`))) as Platform | undefined;
+  if (!platform || !PLATFORMS.includes(platform) || !INSTANCE_ID.test(id)) return notFound();
+  const who = { org: p.org, sid: row.sessionId };
+  try {
+    const r = await removeDevice(limrun(key), who, platform, id);
+    if (r === false) return notFound();
+    if (r?.was) usage(env, who, "device.stopped", { platform, instance_id: id, by: "person", ...(r.build ? { build_id: r.build } : {}) }, waitUntil);
+    if (meta?.state === "ready") await endResults(org(), who, [id]);
+    return out.send(200, { id, stopped: !!r?.was });
+  } catch (e) {
+    return out.error(502, "device_failed", e instanceof Error ? e.message : String(e), { retryable: true });
+  }
+}
+
+/**
+ * A thread done or deleted: stop its devices and mark their results ended, after the reply. Best
+ * effort: never throws, and does nothing on a server without devices.
+ */
+export async function endSessionDevices(env: DevicesEnv, who: Who, org: () => OrgRpc, why: string): Promise<void> {
+  const key = env.LIM_API_KEY?.trim();
+  if (!key) return;
+  try {
+    const stopped = await removeAll(env, limrun(key), who, why);
+    if (stopped.length) await endResults(org(), who, stopped);
+  } catch (e) {
+    console.log(JSON.stringify({ level: "warn", event: "device.end_failed", org_id: who.org, session_id: who.sid, why, error: e instanceof Error ? e.message : String(e) }));
   }
 }

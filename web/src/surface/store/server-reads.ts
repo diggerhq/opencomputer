@@ -4,6 +4,7 @@ import type { State } from './surface-state'
 
 // The surface's reads that are not streams: Earlier's pages, search, a
 // result's review, diff and file, and what a session may be started with.
+// And one write that is not a queued mutation: stopping a device.
 export function serverReads({
   client,
   fetch,
@@ -87,6 +88,20 @@ export function serverReads({
         throw error
       }
       return reply.blob()
+    },
+    // The Device tab's Stop: the edge deletes the device and marks its result
+    // ended, which the feed brings back. Not queued: a stop sent later is no use.
+    async stopDevice(resultId: string) {
+      const reply = await fetch(`/work/results/${resultId}/stop`, { method: 'POST' }).catch(() => null)
+      if (reply?.ok) return true
+      let detail = ''
+      try {
+        detail = ((await reply?.json()) as { error?: { message?: string } } | undefined)?.error?.message ?? ''
+      } catch {
+        // A non-JSON failure: the toast says only that it failed.
+      }
+      toast({ text: `Could not stop the device${detail ? `: ${detail.replace(/\.$/, '')}` : ''}`, tone: 'error' })
+      return false
     },
   }
 }

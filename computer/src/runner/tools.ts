@@ -25,7 +25,7 @@ export function calvinTools(cwd: () => string, hooks: SessionHooks, send: FileSe
     sendFileTool(send),
     postCardTool(card),
     ...(hooks.work ? [startThreadTool(cwd, hooks.work), ...threadTools(hooks.work), ...workTools(hooks.work), ...trackTools(hooks.work)] : []),
-    ...(hooks.work ? [deviceTool(hooks.work)] : []),
+    ...(hooks.work ? [deviceTool(hooks.work, hooks.secrets && ((layer, vars) => hooks.secrets!.layer(layer, vars)))] : []),
     ...(hooks.checkout ? [checkoutTool(hooks.checkout)] : []),
     ...(hooks.requestSecret ? [requestSecretTool(hooks.requestSecret, () => hooks.secrets?.names ?? [])] : []),
     ...(hooks.previews ? previewTools(hooks.previews) : []),

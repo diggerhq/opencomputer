@@ -7,9 +7,9 @@ import type { CreateSession, OrgSettings, SessionRow } from "../../actors/org/co
 import type { LogSummary, TurnStatus } from "../../api-objects/objects.js";
 import type { Principal } from "../../auth/principal.js";
 import { cursor } from "../../durable/cursor.js";
-import { firstTurnId, isSessionId, mintId } from "../../ids/session-ids.js";
+import { firstTurnId, isId, isSessionId, mintId } from "../../ids/session-ids.js";
 import { slackPost, tellTrack } from "./agent-posts.js";
-import { startDevice, stopDevice, type DevicesEnv } from "./devices.js";
+import { endSessionDevices, startDevice, stopDevice, stopDeviceResult, stopSessionDevices, type DevicesEnv } from "./devices.js";
 import { resultMerge, resultRevert, seedPull } from "./result-merge.js";
 import { liveUpgrade } from "./live-upgrade.js";
 import { logRefusalOf, refusalOf, strip, type LogRefused, type Reply } from "./reply.js";
@@ -123,6 +123,11 @@ export async function actorRoute(request: Request, env: ResultDiffEnv & Attachme
       return startDevice(request, env, p, out, waitUntil);
     case "work.device.stop":
       return stopDevice(env, p, route.sub!, query, out, waitUntil);
+    case "work.device.stop_all":
+      return stopSessionDevices(env, p, org, out, waitUntil);
+    case "work.device.halt":
+      if (!isId("res", route.sub!)) return out.error(404, "not_found", "No such result.");
+      return stopDeviceResult(env, p, route.sub!, org, out, waitUntil);
     case "work.diff":
       return resultDiff(request, env, p, route.sub!, org, out);
     case "work.merge":
@@ -146,6 +151,8 @@ export async function actorRoute(request: Request, env: ResultDiffEnv & Attachme
     const response = await orgRoute(request, p, person, route, query, idem, trace, org, out);
     // A pull request just added is read from GitHub once (result-merge.ts), after the reply.
     if (route.name === "result.add" && response.ok && waitUntil) waitUntil(seedPull(env, p, route.args!.resultId!, org, out.requestId).catch(() => undefined));
+    // A thread done or deleted: its devices stop (devices.ts), after the reply.
+    if ((route.name === "thread.done" || route.name === "thread.delete") && response.ok && waitUntil) waitUntil(endSessionDevices(env, { org: p.org, sid: route.args!.sid! }, org, route.name));
     return response;
   }
 

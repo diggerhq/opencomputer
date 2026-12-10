@@ -1,19 +1,27 @@
 import { lazy, Suspense, useState } from 'react'
 import type { ResultRow } from '@opencomputer/sdk/computer'
 import { Badge } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
 import { useSurface } from '../hooks'
 import { resultTitle } from './result-text'
-import { deviceMeta } from './device-meta'
+import { deviceMeta, liveDevices, PLATFORM_NAME } from './device-meta'
 
 // A thread's Device tab (native-apps-ws work 002): the simulator or emulator
-// the agent builds and tests on (the `device` tool, computer/src/runner/device.ts),
-// live and drivable, then what runs on it and the captures the agent sent.
+// or macOS virtual machine the agent builds and tests on (the `device` tool,
+// computer/src/runner/device.ts), live and drivable (a Mac in a MacBook frame), then what runs on it and the captures the agent sent.
 // A device is ephemeral: once it ends, the tab says so and keeps the details.
+// Stop ends it now (it bills by the minute); the result is marked ended.
+// With several live (an iPhone and a Mac), it shows the one started last and
+// lets the person switch.
 
 const DeviceScreen = lazy(() => import('./DeviceScreen'))
 
-const PLATFORM = { ios: 'iOS simulator', android: 'Android emulator' }
+const PLATFORM = {
+  ios: 'iOS simulator',
+  android: 'Android emulator',
+  macos: 'Mac (macOS virtual machine)',
+}
 const MEDIA = /\.(mp4|mov|webm|gif|png|jpe?g)$/i
 
 const since = (t: number) => {
@@ -26,16 +34,22 @@ const since = (t: number) => {
 }
 
 export function DevicePanel({
-  device,
+  device: latest,
   results,
 }: {
   device: ResultRow
   results: ResultRow[]
 }) {
   const surface = useSurface()
+  // The live device the person switched to, while `latest` is the same.
+  const [pick, setPick] = useState<{ over: string; id: string } | null>(null)
+  const lives = liveDevices(results)
+  const device =
+    (pick?.over === latest.id && lives.find((r) => r.id === pick.id)) || latest
   const m = deviceMeta(device)
   // The stream said the instance is gone before the agent did.
   const [gone, setGone] = useState<string | null>(null)
+  const [stopping, setStopping] = useState(false)
   const live = m.state === 'ready' && !!m.stream && gone !== device.ref
   const a = m.app ?? {}
   const captures = results.filter(
@@ -67,7 +81,11 @@ export function DevicePanel({
       <div
         className={cn(
           'relative flex flex-none items-center justify-center border-b',
-          live ? 'h-[min(70vh,44rem)] p-3' : 'h-40',
+          !live
+            ? 'h-40'
+            : m.platform === 'macos'
+              ? 'aspect-[16/11] max-h-[70vh] p-3'
+              : 'h-[min(70vh,44rem)] p-3',
         )}
         data-device={live ? 'live' : 'ended'}
       >
@@ -92,6 +110,23 @@ export function DevicePanel({
         )}
       </div>
       <div className="flex flex-col gap-4 px-4 py-3 text-sm">
+        {lives.length > 1 && (
+          <div className="flex gap-1" data-device-switch>
+            {lives.map((r) => {
+              const p = deviceMeta(r).platform
+              return (
+                <Button
+                  key={r.id}
+                  variant={r.id === device.id ? 'secondary' : 'ghost'}
+                  size="xs"
+                  onClick={() => setPick({ over: latest.id, id: r.id })}
+                >
+                  {(p && PLATFORM_NAME[p]) || r.ref}
+                </Button>
+              )
+            })}
+          </div>
+        )}
         <div className="flex items-center gap-2">
           <span
             className={cn(
@@ -103,6 +138,24 @@ export function DevicePanel({
           <span className="text-muted-foreground">
             {live ? 'Live' : 'Ended'}
           </span>
+          {live && (
+            <Button
+              variant="secondary"
+              size="xs"
+              className="ml-auto"
+              disabled={stopping}
+              title="End this device now; ask the agent to start it again"
+              onClick={() => {
+                setStopping(true)
+                void surface
+                  .stopDevice(device.id)
+                  .then((ok) => ok && setGone(device.ref))
+                  .finally(() => setStopping(false))
+              }}
+            >
+              {stopping ? 'Stopping…' : 'Stop'}
+            </Button>
+          )}
         </div>
         {a.note && <p className="text-muted-foreground">{a.note}</p>}
         <dl className="grid grid-cols-[6rem_1fr] gap-x-3 gap-y-1.5">

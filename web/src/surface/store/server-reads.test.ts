@@ -1,7 +1,10 @@
 import { describe, expect, it } from 'vitest'
 import { serverReads } from './server-reads'
 
-function reads(fetch: (path: string, init?: RequestInit) => Promise<Response>) {
+function reads(
+  fetch: (path: string, init?: RequestInit) => Promise<Response>,
+  toast: (t: { text: string; tone?: 'error' }) => void = () => {},
+) {
   return serverReads({
     client: {} as never,
     fetch,
@@ -10,7 +13,7 @@ function reads(fetch: (path: string, init?: RequestInit) => Promise<Response>) {
       setState: () => {},
     } as never,
     addUnder: () => {},
-    toast: () => {},
+    toast,
   })
 }
 
@@ -44,5 +47,32 @@ describe('a sent file', () => {
       status: 404,
       message: 'The file is no longer in the workspace.',
     })
+  })
+})
+
+describe('stopping a device', () => {
+  it('posts the stop of the result, and says why when it fails', async () => {
+    const seen: [string, string | undefined][] = []
+    const ok = reads((p, init) => {
+      seen.push([p, init?.method])
+      return Promise.resolve(Response.json({ id: 'ios_1', stopped: true }))
+    })
+    expect(await ok.stopDevice('res_0123456789abcdef')).toBe(true)
+    expect(seen).toEqual([['/work/results/res_0123456789abcdef/stop', 'POST']])
+    const toasts: string[] = []
+    const refused = reads(
+      () =>
+        Promise.resolve(
+          Response.json(
+            { error: { message: 'Devices are not enabled on this server.' } },
+            { status: 409 },
+          ),
+        ),
+      (t) => toasts.push(t.text),
+    )
+    expect(await refused.stopDevice('res_1')).toBe(false)
+    expect(toasts).toEqual([
+      'Could not stop the device: Devices are not enabled on this server',
+    ])
   })
 })
