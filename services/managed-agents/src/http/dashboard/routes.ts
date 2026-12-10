@@ -184,6 +184,8 @@ export async function routeComputerDashboard(
     "DELETE /v1/computer/model-key/anthropic",
     "PUT /v1/computer/model-key/openai",
     "DELETE /v1/computer/model-key/openai",
+    "POST /v1/computer/connection-link",
+    "POST /v1/computer/connection-link/grant",
   ];
   const fallbackRoute = fallbackRouteOf(route);
   if (!known.includes(route) && !fallbackRoute) return null;
@@ -241,6 +243,23 @@ export async function routeComputerDashboard(
       return problem(400, "invalid_request", "choice must be one of claude, codex, credits");
     }
     return json({ agent: await computer.agentChoose(accountId, identity.userId, choice as AgentChoice) });
+  }
+
+  // Work 080: a Connect link from a Slack thread's Grant button. A person's own sign-in only, never an API key:
+  // the link is bound to the first dashboard user who opens it, and the grant is of their own connection.
+  if (route === "POST /v1/computer/connection-link" || route === "POST /v1/computer/connection-link/grant") {
+    if (identity.apiKey || identity.principal) return problem(403, "forbidden", "Open the link in the dashboard");
+    const input = await agentBody(request);
+    if (input instanceof Response) return input;
+    if (typeof input.link !== "string" || !input.link || input.link.length > 100) return problem(400, "invalid_request", "link is required");
+    if (route === "POST /v1/computer/connection-link") {
+      const r = await computer.connectionLinkView(accountId, identity.userId, identity.userEmail, input.link);
+      return r.ok ? json(r.view) : problem(r.status, "computer_connection_link", r.error);
+    }
+    if (typeof input.connectionId !== "string" || !input.connectionId) return problem(400, "invalid_request", "connectionId is required");
+    if (input.scope !== "session" && input.scope !== "user") return problem(400, "invalid_request", "scope must be session or user");
+    const r = await computer.connectionLinkGrant(accountId, identity.userId, identity.userEmail, input.link, input.connectionId, input.scope);
+    return r.ok ? json({ granted: true }) : problem(r.status, "computer_connection_link", r.error);
   }
 
   // The organization's API keys (org-model-key.ts), one per provider: every member sees whether each is set and

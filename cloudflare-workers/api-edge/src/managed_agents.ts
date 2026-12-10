@@ -2741,7 +2741,8 @@ export function isGrantRoute(method: string, suffix: string): boolean {
     suffix === "/github/connect" ||
     /^\/projects\/[^/]+\/github(?:\/(?:connect|attach))?$/.test(suffix) ||
     /^\/computer\/model-key\//.test(suffix) ||
-    /^\/computer\/model-fallbacks\//.test(suffix)
+    /^\/computer\/model-fallbacks\//.test(suffix) ||
+    /^\/computer\/connection-link(?:\/|$)/.test(suffix)
   );
 }
 
