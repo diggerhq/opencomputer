@@ -438,7 +438,7 @@ async function handle(text: string, m: SlackTurn, from: SentFrom) {
   exiting = false; // new work cancels a pending idle exit
   // The owner rule (section 40.11): the session's owner, or someone who may write to it (SessionLog let the message in).
   const owner = !ss.owner.slackUserId || m.userId === ss.owner.slackUserId;
-  if (text.startsWith('!')) {
+  if (text.startsWith('!') && !text.startsWith('!!')) {
     if (!owner && commandAction(text) === 'settings') await s.say(`<@${m.userId}> only the session's owner can use \`!${commandWord(text)}\`.`);
     else await s.command(text, m.userId);
     return clearFeedback(m.ts);
