@@ -9,6 +9,7 @@
 
 import { checkoutTool } from './checkout.js';
 import { deviceTool } from './device.js';
+import { linkRepoSkills } from './repo-skills.js';
 import { type CardSender, postCardTool } from './post-card.js';
 import { type FileSender, sendFileTool } from './send-file.js';
 import type { SessionHooks } from './session.js';
@@ -26,7 +27,7 @@ export function calvinTools(cwd: () => string, hooks: SessionHooks, send: FileSe
     postCardTool(card),
     ...(hooks.work ? [startThreadTool(cwd, hooks.work), ...threadTools(hooks.work), ...workTools(hooks.work), ...trackTools(hooks.work)] : []),
     ...(hooks.work ? [deviceTool(hooks.work, hooks.secrets && ((layer, vars) => hooks.secrets!.layer(layer, vars)))] : []),
-    ...(hooks.checkout ? [checkoutTool(hooks.checkout)] : []),
+    ...(hooks.checkout ? [checkoutTool(hooks.checkout, () => linkRepoSkills(cwd()))] : []),
     ...(hooks.requestSecret ? [requestSecretTool(hooks.requestSecret, () => hooks.secrets?.names ?? [])] : []),
     ...(hooks.previews ? previewTools(hooks.previews) : []),
   ];
