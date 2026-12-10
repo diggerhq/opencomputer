@@ -69,6 +69,12 @@ export type OpenBlock = { blockId: string; type: string; turnId: string; text: s
 
 const str = (v: unknown): string | null => (typeof v === 'string' ? v : null)
 
+// The thread's bookkeeping (marks, results, files): calls that do not change
+// the answer, so a message they follow is not folded away by the next one,
+// which is often only a line about the mark ("I've marked this as waiting").
+const QUIET = /(^|__)(need_you|mark_ready|propose_done|add_result|review_summary|send_file|rename)$/
+const quietTool = (name: string | null) => !!name && QUIET.test(name)
+
 const withoutSlackHeader = (text: string | null): string | null =>
   text && text.replace(/^\[Slack: from [^\n]*\]\n?/gm, '').trim()
 
@@ -86,6 +92,7 @@ const withoutSlackHeader = (text: string | null): string | null =>
 export function buildTranscript(events: readonly ApiEvent[], me?: string, open?: OpenBlock | null): Item[] {
   const items: Built[] = []
   const steps = new Map<string, Step>()
+  const quiet = new Set<Entry>()
   type Work = Extract<Item, { kind: 'work' }>
   type Agent = Extract<Item, { kind: 'agent' }>
   // A run of a turn's own items: its work line and its latest message, with
@@ -141,11 +148,14 @@ export function buildTranscript(events: readonly ApiEvent[], me?: string, open?:
     workOf(seg, key, e.createdAt).entries.push(entry)
     seg.end = e.createdAt
   }
-  // A message: the segment's latest, in its predecessor's place, which folds into the work line.
+  // A message: the segment's latest, in its predecessor's place, which folds
+  // into the work line; after only bookkeeping, below it, both in view.
   const say = (turnId: string, msg: Agent) => {
     const seg = segment(turnId, msg.at)
     const was = seg.agent
-    if (was) {
+    const since = seg.work?.entries.slice(seg.said) ?? []
+    if (was && since.length && since.every((en) => quiet.has(en))) items.push(msg)
+    else if (was) {
       workOf(seg, `work-${was.key}`, was.at).entries.splice(seg.said, 0, { kind: 'text', key: was.key, text: was.text })
       items[items.indexOf(was)] = msg
     } else items.push(msg)
@@ -226,6 +236,7 @@ export function buildTranscript(events: readonly ApiEvent[], me?: string, open?:
         else {
           step = { kind: 'step', key: `step-${callId}`, title: str(d.title) ?? str(d.toolName) ?? 'Tool', status }
           steps.set(callId, step)
+          if (quietTool(str(d.toolName))) quiet.add(step)
           if (sub) sub.steps.push(step)
           else addEntry(e, `work-${callId}`, step)
         }
