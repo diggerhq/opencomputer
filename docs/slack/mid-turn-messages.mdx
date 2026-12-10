@@ -12,7 +12,7 @@ description: "A message sent during a turn steers it after the current tool call
 | A message | A turn is running | Steer: the model sees the message after the tool call in progress returns. The turn continues. |
 | A message | An approval, question or plan is open | Answers or declines the prompt. See [Approvals, questions and plans](/slack/approvals-questions-plans). |
 | `!stop` or `!esc` | A turn is running | The turn stops. Open prompts are cancelled. |
-| `!! <text>` | Any time | Listed in `!help` as interrupt-and-redirect, but answers "unknown command `!!`, try `!help`" and interrupts nothing. Send `!stop`, then the new message. |
+| `!! <text>` | Any time | Stops the running turn and sends `<text>` as the next message. With no turn running, it is an ordinary message. See [Message prefixes](/reference/slack-commands#message-prefixes). |
 | Slack's stop button on the agent status | A turn is running | Same as `!stop`. |
 | Another `!` command | Any time | Runs at once, outside the turn. |
 | A model tier alone (`+smart`, `+fast`, `+default`) | Any time | Switches the session's model; nothing is sent to the agent. |
