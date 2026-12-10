@@ -25,6 +25,9 @@ const ManagedAgentsHome = lazy(() => import('./managed-agents/Home'))
 const ManagedComputerSecrets = lazy(
   () => import('./managed-agents/ComputerSecrets'),
 )
+const ManagedComputerConnect = lazy(
+  () => import('./managed-agents/ComputerConnect'),
+)
 const RailLayout = lazy(() => import('./components/rail-layout'))
 // Tracks and threads: its own full-screen surface, with its own navigation inside.
 const WorkSurface = lazy(() => import('./surface/web'))
@@ -111,10 +114,7 @@ export default function App() {
           />
           {/* The retired computer page's links (bookmarks, old emails). */}
           <Route path="computer" element={<RetiredComputerRedirect />} />
-          <Route
-            path="computer/status"
-            element={<RetiredComputerRedirect />}
-          />
+          <Route path="computer/status" element={<RetiredComputerRedirect />} />
           <Route element={<AppShell />}>
             <Route path="security" element={<ManagedSecurityOnboarding />} />
             {/* Projects keep the old shell for now: their pages lean on its
@@ -169,6 +169,11 @@ export default function App() {
             <Route
               path="computer/secrets"
               element={<ManagedComputerSecrets />}
+            />
+            {/* A Slack thread's Grant button (work 080). */}
+            <Route
+              path="computer/connect"
+              element={<ManagedComputerConnect />}
             />
             <Route path="automations" element={<ManagedAgentsHome list />} />
             <Route

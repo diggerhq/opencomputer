@@ -9,7 +9,9 @@ import {
   driversOnlyText,
   type GrantScope,
 } from "../src/actors/computer/held-for-org/connections.js";
+import { ConnectionLinks, LINK_TTL_MS } from "../src/actors/computer/held-for-org/connection-links.js";
 import type { SlackResult } from "../src/slack-api/web-api.js";
+import { sqlStorage } from "./fixtures/computer-sql.js";
 import { LOOKUP_FAILED_TEXT } from "../src/slack-api/threads.js";
 
 const SESSION = { key: "T1:C1:100.1", ownerId: "U_OWNER", channelId: "C1", threadTs: "100.1" };
@@ -26,11 +28,13 @@ let calls: Array<{ method: string; body: Record<string, unknown> }>;
 let grants: Array<{ connectionId: string; ownerUserId: string; scope: GrantScope; subject: string; grantedBy: string }>;
 let woken: Array<{ userId: string; text: string }>;
 let c: ComputerConnections;
+let now: number;
 
 beforeEach(() => {
   calls = [];
   grants = [];
   woken = [];
+  now = 1_000_000;
   drivers = new Set(["U_OWNER", "U_OTHER", "U_UNLINKED", "U_DRIVER"]);
   c = new ComputerConnections({
     slack: async (method, body): Promise<SlackResult> => {
@@ -48,6 +52,9 @@ beforeEach(() => {
     grant: async (input) => void grants.push(input),
     wake: async (_session, userId, text) => void woken.push({ userId, text }),
     origin: () => "https://app.test",
+    links: new ConnectionLinks(sqlStorage(), () => now),
+    slackEmail: (slackUserId) => ({ U_UNLINKED: "unlinked@example.com", U_OTHER: "u_other@users.noreply.opencomputer.dev" })[slackUserId],
+    threadUrl: () => "https://slack.test/archives/C1/p1001",
   });
 });
 
@@ -82,12 +89,13 @@ describe("granting a connection from Slack (work 080)", () => {
     expect(options("scope")).toEqual(["session", "user"]);
   });
 
-  it("explains how to link, or to connect, instead of offering anything", async () => {
-    await c.open(button, "trig", { userId: "U_UNLINKED" });
-    expect(last("views.open").view.callback_id).toBeUndefined();
-    expect(JSON.stringify(last("views.open").view)).toContain("!link");
-    await c.open(button, "trig", { userId: "U_OTHER" });
-    expect(JSON.stringify(last("views.open").view)).toContain("https://app.test/managed-agents/connections");
+  it("gives a clicker with nothing to grant, or no `!link`, a Connect link instead", async () => {
+    for (const userId of ["U_UNLINKED", "U_OTHER"]) {
+      await c.open(button, "trig", { userId, channelId: "C1", messageTs: "300.1" });
+      const view = last("views.open").view;
+      expect(view.callback_id).toBeUndefined();
+      expect(view.blocks[1].elements[0].url).toMatch(/^https:\/\/app\.test\/computer\/connect\?link=[\w-]{43}$/);
+    }
   });
 
   it("grants to the thread, updates the request and wakes the session", async () => {
@@ -151,5 +159,75 @@ describe("granting a connection from Slack (work 080)", () => {
     expect(last("chat.postEphemeral").text).toBe(LOOKUP_FAILED_TEXT);
     expect((await c.submit(submission("conn_owner", "session"), "U_OWNER")).errors).toEqual({ conn: LOOKUP_FAILED_TEXT });
     expect(grants).toEqual([]);
+  });
+
+  describe("the Connect link", () => {
+    async function mint(userId = "U_UNLINKED"): Promise<string> {
+      await c.open(button, "trig", { userId, channelId: "C1", messageTs: "300.1" });
+      return new URL(last("views.open").view.blocks[1].elements[0].url).searchParams.get("link")!;
+    }
+
+    it("shows the signed-in person their own connections, the thread and who asked", async () => {
+      const link = await mint();
+      const r = await c.linkView(link, "dash_driver", "driver@example.com");
+      expect(r).toEqual({
+        ok: true,
+        value: {
+          service: "linear",
+          name: "Linear",
+          requestedBy: "U_UNLINKED",
+          threadUrl: "https://slack.test/archives/C1/p1001",
+          scopes: ["session"],
+          connections: [{ id: "conn_driver", label: "driver's" }],
+        },
+      });
+    });
+
+    it("grants to the thread, updates the request, wakes the session and is spent", async () => {
+      const link = await mint();
+      await c.linkView(link, "dash_driver", undefined);
+      const r = await c.linkGrant(link, "dash_driver", undefined, "conn_driver", "session");
+      expect(r.ok).toBe(true);
+      if (r.ok) await r.value.after();
+      expect(grants).toEqual([{ connectionId: "conn_driver", ownerUserId: "dash_driver", scope: "session", subject: SESSION.key, grantedBy: "U_UNLINKED" }]);
+      expect(last("chat.update")).toMatchObject({ channel: "C1", ts: "300.1" });
+      expect(woken).toEqual([{ userId: "U_UNLINKED", text: 'Linear is granted to this session (connection "driver\'s"). Continue.' }]);
+      expect(await c.linkGrant(link, "dash_driver", undefined, "conn_driver", "session")).toMatchObject({ ok: false, status: 404 });
+      expect(grants).toHaveLength(1);
+    });
+
+    it("is the first opener's alone", async () => {
+      const link = await mint();
+      await c.linkView(link, "dash_driver", undefined);
+      expect(await c.linkView(link, "dash_stranger", undefined)).toMatchObject({ ok: false, status: 403 });
+      expect(await c.linkGrant(link, "dash_stranger", undefined, "conn_stranger", "session")).toMatchObject({ ok: false, status: 403 });
+      expect(grants).toEqual([]);
+    });
+
+    it("grants to all the clicker's threads only when the signed-in person is them", async () => {
+      const link = await mint();
+      expect(await c.linkGrant(link, "dash_driver", "driver@example.com", "conn_driver", "user")).toMatchObject({ ok: false, status: 403 });
+      const view = await c.linkView(link, "dash_driver", "Unlinked@Example.com");
+      expect(view.ok && view.value.scopes).toEqual(["session", "user"]);
+      expect((await c.linkGrant(link, "dash_driver", "Unlinked@Example.com", "conn_driver", "user")).ok).toBe(true);
+      expect(grants[0]).toMatchObject({ scope: "user", subject: "U_UNLINKED", ownerUserId: "dash_driver" });
+    });
+
+    it("never matches the no-reply address the computer gives a Slack user with no email", async () => {
+      const link = await mint("U_OTHER");
+      const view = await c.linkView(link, "dash_driver", "u_other@users.noreply.opencomputer.dev");
+      expect(view.ok && view.value.scopes).toEqual(["session"]);
+    });
+
+    it("refuses a connection the signed-in person does not own, an expired link and a clicker who can no longer drive", async () => {
+      const link = await mint();
+      expect(await c.linkGrant(link, "dash_driver", undefined, "conn_owner", "session")).toMatchObject({ ok: false, status: 404 });
+      drivers = new Set(["U_OWNER"]);
+      expect(await c.linkGrant(link, "dash_driver", undefined, "conn_driver", "session")).toMatchObject({ ok: false, error: driversOnlyText("Linear") });
+      drivers = new Set(["U_UNLINKED"]);
+      now += LINK_TTL_MS;
+      expect(await c.linkGrant(link, "dash_driver", undefined, "conn_driver", "session")).toMatchObject({ ok: false, status: 404 });
+      expect(grants).toEqual([]);
+    });
   });
 });

@@ -6882,6 +6882,49 @@ describe("organization computer (work 052)", () => {
     expect(init.method).toBe("POST");
   });
 
+  it("returns only a Connect link's contract (work 080)", async () => {
+    const { response, fetchMock } = await call(
+      "POST",
+      "/computer/connection-link",
+      Response.json({
+        service: "linear",
+        name: "Linear",
+        requestedBy: "U1",
+        threadUrl: "https://acme.slack.com/archives/C1/p1001",
+        scopes: ["session", "everyone"],
+        connections: [{ id: "c1", label: "work", ownerUserId: "user_private" }],
+        sessionKey: "T1:C1:100.1",
+      }),
+    );
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toEqual({
+      service: "linear",
+      name: "Linear",
+      requestedBy: "U1",
+      threadUrl: "https://acme.slack.com/archives/C1/p1001",
+      scopes: ["session"],
+      connections: [{ id: "c1", label: "work", displayName: null }],
+    });
+    const [target, init] = fetchMock.mock.calls[0] as [URL, RequestInit];
+    expect(target.toString()).toBe(
+      "https://managedagents.test/v1/computer/connection-link",
+    );
+    expect(init.method).toBe("POST");
+  });
+
+  it("passes on why a Connect link cannot be used", async () => {
+    const { response } = await call(
+      "POST",
+      "/computer/connection-link/grant",
+      Response.json(
+        { error: { code: "computer_connection_link", message: "This link has expired or was used. Click Grant in the thread again for a new one." } },
+        { status: 404 },
+      ),
+    );
+    expect(response.status).toBe(404);
+    expect(JSON.stringify(await response.json())).toContain("This link has expired or was used.");
+  });
+
   it("refuses a connect-code response without a code", async () => {
     const error = vi.spyOn(console, "error").mockImplementation(() => {});
     const { response } = await call(

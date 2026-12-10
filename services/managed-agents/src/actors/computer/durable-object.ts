@@ -138,7 +138,8 @@ import { type SubmittedView, parseSecretCommand } from "./held-for-org/secrets/s
 import { parseVariableCommand } from "./held-for-org/secrets/variables.js";
 import { type SecretsApiOp, SecretsStore } from "./held-for-org/secrets/secrets-store.js";
 import { ACCESS_DEFAULT_SETTING, driversCommandText } from "./copied/access.js";
-import { CONNECTION_VIEW, ComputerConnections, type ConnectionRequest, type GrantableConnection } from "./held-for-org/connections.js";
+import { ConnectionLinks } from "./held-for-org/connection-links.js";
+import { CONNECTION_VIEW, ComputerConnections, type ConnectionRequest, type GrantableConnection, type GrantScope, type LinkView } from "./held-for-org/connections.js";
 import {
   AGENT_ERRORS,
   type AgentChoice,
@@ -555,6 +556,10 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
       grant: (input) => this.account().grantOwnComputerServiceConnection(input),
       wake: (session, userId, text, ts) => this.wakeSession(session, userId, text, ts),
       origin: () => publicOrigin(this.env),
+      links: new ConnectionLinks(sql),
+      slackEmail: (slackUserId) =>
+        [...sql.exec<{ git_email: string }>("SELECT git_email FROM people WHERE slack_user_id = ?", slackUserId)][0]?.git_email,
+      threadUrl: (session) => slackThreadUrl(this.setting("slackTeamId") ?? "", session.channelId, session.threadTs) ?? undefined,
     });
     this.billing = new ComputerRuntimeBilling({
       sql,
@@ -1487,6 +1492,34 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
    * installed and they have no Slack half; then a connect code is refused,
    * as their PUTs are (they link first, or connect from Slack).
    */
+  /** Work 080: the dashboard's Connect page opened a link minted in Slack. */
+  async connectionLinkView(
+    accountId: string,
+    userId: string,
+    email: string | undefined,
+    token: string,
+  ): Promise<{ ok: true; view: LinkView } | { ok: false; status: number; error: string }> {
+    this.bind(accountId);
+    const r = await this.connections.linkView(token, userId, email);
+    return r.ok ? { ok: true, view: r.value } : r;
+  }
+
+  /** Work 080: the Connect page grants; the thread hears of it and the session that asked continues. */
+  async connectionLinkGrant(
+    accountId: string,
+    userId: string,
+    email: string | undefined,
+    token: string,
+    connectionId: string,
+    scope: GrantScope,
+  ): Promise<{ ok: true } | { ok: false; status: number; error: string }> {
+    this.bind(accountId);
+    const r = await this.connections.linkGrant(token, userId, email, connectionId, scope);
+    if (!r.ok) return r;
+    this.ctx.waitUntil(r.value.after().catch((error) => console.error("computer.connection_followup_failed", errorText(error))));
+    return { ok: true };
+  }
+
   async agentConnectCode(
     accountId: string,
     userId: string,
