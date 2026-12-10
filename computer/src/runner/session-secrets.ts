@@ -17,6 +17,8 @@
 // a spare runner's Claude Code (work 069) started before the session was
 // known, so its Bash tool gets SP_SESSION_KEY, SP_SESSION_ID and the git
 // author only from here. Codex commands source the same file (BASH_ENV).
+// A tool's variables (`layer`: the device tool's Limrun pins) follow them,
+// replaced by name and unset once dropped.
 //
 // Out of Slack: every known value is replaced with `[secret:NAME]` in what the
 // runner posts. Variables (`!var`, `variable: true`) reach the environment the
@@ -55,6 +57,9 @@ export class SessionSecrets {
   readonly envFile: string;
   private current: SessionSecret[] = [];
   private vars: Record<string, string> = {};
+  private layers: Record<string, Record<string, string>> = {};
+  /** Every variable a layer ever set: those no layer sets now are unset. */
+  private layered = new Set<string>();
   private patterns: { text: string; label: string }[] = [];
 
   constructor(readonly dir: string) {
@@ -93,6 +98,16 @@ export class SessionSecrets {
     this.write(this.current);
   }
 
+  /** A tool's variables (its `name`), replacing what that layer set before: in every command from the next, and in this process. */
+  layer(name: string, vars: Record<string, string>) {
+    for (const k of Object.keys(this.layers[name] ?? {})) delete process.env[k];
+    if (Object.keys(vars).length) this.layers[name] = vars;
+    else delete this.layers[name];
+    for (const l of Object.values(this.layers)) Object.assign(process.env, l);
+    for (const k of Object.keys(vars)) this.layered.add(k);
+    this.write(this.current);
+  }
+
   get names() {
     return this.current.map((s) => s.name);
   }
@@ -104,6 +119,9 @@ export class SessionSecrets {
   private write(list: SessionSecret[]) {
     const lines = ['# written by the runner; replaced on every change'];
     for (const [k, v] of Object.entries(this.vars)) lines.push(`export ${k}=${quote(v)}`);
+    const set = Object.assign({}, ...Object.values(this.layers)) as Record<string, string>;
+    for (const k of this.layered) if (!(k in set)) lines.push(`unset ${k}`);
+    for (const [k, v] of Object.entries(set)) lines.push(`export ${k}=${quote(v)}`);
     for (const s of this.current) if (!list.some((n) => n.name === s.name)) lines.push(`unset ${s.name}`);
     for (const s of list) {
       if (s.file) {
