@@ -97,12 +97,6 @@ export class SessionSecrets {
     return this.current.map((s) => s.name);
   }
 
-  /** A secret's value as set now (a file secret's path), for a tool that calls a service with it. */
-  value(name: string): string | undefined {
-    const s = this.current.find((c) => c.name === name);
-    return s && (s.file ? this.filePath(s.name) : s.value);
-  }
-
   private filePath(name: string) {
     return path.join(this.dir, 'files', name);
   }

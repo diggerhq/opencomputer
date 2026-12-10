@@ -143,6 +143,9 @@ const COMPUTER_API_ROUTES: ReadonlyArray<{
   { methods: new Set(["DELETE"]), pattern: route(`/work/tracks/${SEG}`), scope: "work:write" },
   { methods: new Set(["PUT"]), pattern: route(`/work/reads/${SEG}`), scope: "work:write" },
   { methods: new Set(["PUT"]), pattern: route(`/work/prefs/${SEG}`), scope: "work:write" },
+  // A session's cloud device (Limrun): the key stays on Blue's edge, which creates and deletes instances.
+  { methods: new Set(["POST"]), pattern: route("/work/devices"), scope: "work:write" },
+  { methods: new Set(["DELETE"]), pattern: route(`/work/devices/${SEG}`), scope: "work:write" },
   { methods: new Set(["PUT"]), pattern: route(`/work/results/${SEG}`), scope: "work:write" },
   { methods: new Set(["PUT"]), pattern: route(`/work/results/${SEG}/review`), scope: "work:write" },
   // A person merges a thread's pull request, and reverts the merge (work 118).

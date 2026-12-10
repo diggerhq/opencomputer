@@ -9,24 +9,23 @@
 // - A device is ephemeral; the branch is the source of truth. Limrun ends an
 //   idle device itself (INACTIVITY), the agent stops it when the work is done,
 //   and starting again rebuilds from the branch.
-// - One device per thread and platform: start reuses the one labelled with
-//   this session (Limrun's reuseIfExists).
-// - The browser gets only `status.streamToken` (view, touch, type), never the
-//   instance's control token or the organization's key.
-// - v1 reads the organization's LIM_API_KEY from the session's secrets; the
-//   target shape keeps it on the host behind a relay, like build offload
-//   (work 136), with this tool's interface unchanged.
+// - One device per thread and platform: start reuses this session's (the edge
+//   labels every instance with the organization and session).
+// - OpenComputer's Limrun key stays on the edge (POST and DELETE /work/devices,
+//   services/managed-agents/src/http/api/devices.ts), which creates and deletes
+//   instances and enforces the organization's limit. The agent holds only each
+//   instance's own URL and token (the device's and its build sandbox's), used
+//   with the keyless `lim … set-instance`; the browser gets only the stream
+//   token (view, touch, type), from the result's meta.
 
 import { z } from 'zod';
 import { tool, type CalvinTool } from './tool.js';
 import { answer, keyOf, said, type Work, workId } from './work.js';
 
-export const LIMRUN_API = 'https://api.limrun.com';
-export const LIMRUN_KEY = 'LIM_API_KEY';
-/** Limrun deletes a device nobody has used for this long. */
+/** Limrun deletes a device nobody has used for this long (set by the edge). */
 export const INACTIVITY = '15m';
-/** And any device after this long, whatever happens here. */
-export const HARD_TIMEOUT = '4h';
+/** Starting waits for the device and its build sandbox to be ready. */
+const START_TIMEOUT = 300_000;
 
 const PLATFORMS = ['ios', 'android'] as const;
 type Platform = (typeof PLATFORMS)[number];
@@ -44,10 +43,16 @@ const app = z
   .describe('What runs on the device, as the person sees it in the Device tab');
 type App = z.infer<typeof app>;
 
-/** A Limrun instance, the fields used here. */
-interface Instance {
-  metadata: { id: string };
-  status: { state: string; apiUrl?: string; endpointWebSocketUrl?: string; streamToken?: string; errorMessage?: string };
+/** What the edge's `POST /work/devices` answers. */
+interface Started {
+  id: string;
+  platform: Platform;
+  apiUrl: string;
+  token: string;
+  adbUrl?: string;
+  stream: { url: string; token: string };
+  build: { kind: 'xcode' | 'gradle'; id: string; apiUrl: string; token: string; attached: boolean } | null;
+  buildError?: string;
 }
 
 /** What a device result's meta holds; the web reads it (web/src/surface/ui/DevicePanel.tsx). */
@@ -61,29 +66,9 @@ export interface DeviceMeta {
   stream?: { url: string; token: string };
 }
 
-export interface LimrunDeps {
-  /** The organization's Limrun key, read when a call runs: secrets change during a session. */
-  key(): string | undefined;
-  fetch?: typeof fetch;
-  base?: string;
-}
-
-const LABEL = 'opencomputer-session';
 const NAMES: Record<Platform, string> = { ios: 'iPhone', android: 'Android' };
 
-export function deviceTool(w: Work, lim: LimrunDeps): CalvinTool {
-  const call = async (method: string, p: string, body?: unknown): Promise<unknown> => {
-    const key = lim.key();
-    if (!key) throw new Error(`no Limrun key: the organization's secret ${LIMRUN_KEY} is not set`);
-    const r = await (lim.fetch ?? fetch)(`${lim.base ?? LIMRUN_API}${p}`, {
-      method,
-      headers: { authorization: `Bearer ${key}`, ...(body ? { 'content-type': 'application/json' } : {}) },
-      ...(body ? { body: JSON.stringify(body) } : {}),
-    });
-    if (r.status === 404 && method === 'DELETE') return null;
-    if (!r.ok) throw new Error(`Limrun answered ${r.status}: ${(await r.text()).slice(0, 300)}`);
-    return r.status === 204 ? null : r.json();
-  };
+export function deviceTool(w: Work): CalvinTool {
   // The devices this session started, by instance id: what update and stop publish again.
   const mine = new Map<string, DeviceMeta>();
   const publish = (id: string, m: DeviceMeta, key: string) =>
@@ -99,13 +84,13 @@ export function deviceTool(w: Work, lim: LimrunDeps): CalvinTool {
   return tool(
     'device',
     'A cloud iOS simulator or Android emulator (Limrun) for building, testing and recording the app this thread changes; the person watches and drives the same ' +
-      'device live in the thread\'s Device tab. `start` returns its instance id (reusing this thread\'s device if one runs); pass `app` there or with `update` ' +
-      'after each build so the tab shows what runs (name, bundle id, branch, commit, build time, a note on what to try). `stop` when the work is done: a device is ' +
-      `ephemeral, Limrun ends it after ${INACTIVITY} unused, and you rebuild it from the branch when needed.\n` +
-      'Drive it with the `lim` CLI (`npx -y lim`, authenticated by LIM_API_KEY), naming the device with `--id <id>`: `lim ios screenshot`, `lim ios ax tree`, ' +
-      '`lim ios tap`, `lim ios type`, `lim ios record start|stop -o demo.mp4` (Android: `lim android …`). Build iOS apps in a cloud Xcode sandbox attached to ' +
-      'it (`lim xcode create`, `lim ios attach-xcode`, `lim xcode build`): every build installs and launches on the device. `lim skills install` adds the full guide. ' +
-      'Send recordings and screenshots to the person with send_file.',
+      'device live in the thread\'s Device tab. `start` returns the device and a cloud build sandbox attached to it (Xcode for iOS, Gradle for Android), ' +
+      'reusing this thread\'s if they run, with the `lim` commands that select them; pass `app` there or with `update` after each build so the tab shows what ' +
+      'runs (name, bundle id, branch, commit, build time, a note on what to try). `stop` when the work is done: a device is ephemeral, it ends after ' +
+      `${INACTIVITY} unused, and you rebuild it from the branch when needed. An organization runs at most a few devices at once.\n` +
+      'Drive it with the `lim` CLI (`npx -y lim`) after the `set-instance` commands start gives: `lim ios screenshot`, `lim ios ax tree`, `lim ios tap`, ' +
+      '`lim ios type`, `lim ios record start|stop -o demo.mp4` (Android: `lim android …`). Build in the sandbox from the project directory (`lim xcode build`, ' +
+      '`lim gradle build`): every build installs and launches on the device. Send recordings and screenshots to the person with send_file.',
     {
       action: z.enum(['start', 'update', 'stop']),
       platform: z.enum(PLATFORMS).optional().describe('For start; default ios'),
@@ -115,28 +100,19 @@ export function deviceTool(w: Work, lim: LimrunDeps): CalvinTool {
     async ({ action, platform = 'ios', id, app: a }, tc) => {
       if (action === 'start')
         return answer('no device started', async () => {
-          const sid = w.session().id;
-          const q = new URLSearchParams({ reuseIfExists: 'true', wait: 'true' });
-          const inst = (await call('POST', `/v1/${platform}_instances?${q}`, {
-            metadata: { displayName: `OpenComputer ${sid}`, labels: { [LABEL]: sid } },
-            spec: { inactivityTimeout: INACTIVITY, hardTimeout: HARD_TIMEOUT },
-          })) as Instance;
-          const s = inst.status;
-          if (s.state !== 'ready' || !s.endpointWebSocketUrl || !s.streamToken)
-            throw new Error(`the device is ${s.state}${s.errorMessage ? `: ${s.errorMessage}` : ''}`);
-          const iid = inst.metadata.id;
-          const was = mine.get(iid);
+          const d = (await w.api.call('POST', '/work/devices', { body: { platform }, timeout: START_TIMEOUT })) as Started;
+          const was = mine.get(d.id);
           const m: DeviceMeta = {
             provider: 'limrun',
             platform,
             state: 'ready',
             startedAt: was?.state === 'ready' ? was.startedAt : Date.now(),
             ...((a ?? was?.app) ? { app: { ...was?.app, ...a } } : {}),
-            stream: { url: s.endpointWebSocketUrl, token: s.streamToken },
+            stream: d.stream,
           };
-          mine.set(iid, m);
-          await publish(iid, m, keyOf(tc));
-          return JSON.stringify({ id: iid, platform, state: 'ready', drive: `lim ${platform} <command> --id ${iid}`, shownIn: 'the thread\'s Device tab' });
+          mine.set(d.id, m);
+          await publish(d.id, m, keyOf(tc));
+          return JSON.stringify(started(d));
         });
       const at = pick(id);
       if (!at) return said(id ? `${id} is not a device this thread started` : 'this thread has no running device; start one', true);
@@ -149,7 +125,7 @@ export function deviceTool(w: Work, lim: LimrunDeps): CalvinTool {
           return `Updated what the Device tab shows for ${at}.`;
         });
       return answer('device not stopped', async () => {
-        await call('DELETE', `/v1/${m.platform}_instances/${encodeURIComponent(at)}`);
+        await w.api.call('DELETE', `/work/devices/${encodeURIComponent(at)}`, { query: { platform: m.platform } });
         const { stream: _, ...rest } = m;
         const next: DeviceMeta = { ...rest, state: 'ended', endedAt: Date.now() };
         mine.set(at, next);
@@ -158,4 +134,33 @@ export function deviceTool(w: Work, lim: LimrunDeps): CalvinTool {
       });
     },
   ) as CalvinTool;
+}
+
+const q = (v: string) => `'${v.replace(/'/g, `'\\''`)}'`;
+
+/** The start reply: the device, its build sandbox and the keyless `lim` commands that select them. */
+function started(d: Started) {
+  const pl = d.platform;
+  const select = [`lim ${pl} set-instance --api-url ${q(d.apiUrl)} --token ${q(d.token)}${d.adbUrl ? ` --adb-websocket-url ${q(d.adbUrl)}` : ''}`];
+  if (d.build) select.push(`lim ${d.build.kind} set-instance --api-url ${q(d.build.apiUrl)} --token ${q(d.build.token)}`);
+  const build = d.build
+    ? {
+        kind: d.build.kind,
+        id: d.build.id,
+        attached: d.build.attached,
+        how: d.build.attached
+          ? `from the project directory: lim ${d.build.kind} build${d.build.kind === 'xcode' ? ' .' : ''}; every successful build installs and launches on the device`
+          : `the sandbox is not attached to the device: run start again (it reuses both and attaches them), or build with lim ${d.build.kind} build and install the result`,
+      }
+    : { error: `no build sandbox: ${d.buildError ?? 'unknown'}; run start again to retry` };
+  return {
+    id: d.id,
+    platform: pl,
+    state: 'ready',
+    select,
+    build,
+    drive: `lim ${pl} screenshot | ax tree | tap | type | record start, then record stop -o demo.mp4 (send it with send_file)`,
+    shownIn: 'the thread\'s Device tab',
+    note: 'These tokens drive only this device and sandbox, and end with them.',
+  };
 }

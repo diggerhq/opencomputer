@@ -324,6 +324,12 @@ export const CATALOG = {
   // credits_exhausted for the credit rule; in Slack once per thread.
   'billing.warning_shown': edge('reason', 'surface'),
   'billing.paywall_shown': edge('reason', 'surface'),
+  // Devices (work 002 in native-apps-ws; src/http/api/devices.ts), edge only: a session's cloud simulator or
+  // emulator started on OpenComputer's Limrun account, and stopped by its agent (Limrun's own timeouts end the rest).
+  // org_id and conversation_id (the session) are the envelope's; platform ios|android; instance_id the device's;
+  // build_id its build sandbox's; reused: this session's running device was returned; attached: to the sandbox.
+  'device.started': edge('platform', 'instance_id', 'build_id', 'reused', 'attached'),
+  'device.stopped': edge('platform', 'instance_id', 'build_id'),
   // From the computer's object: a paid computer's VM deleted (parked, disks kept) after `days_unpaid` days halted.
   'billing.vm_terminated': gateway('days_unpaid'),
   // ---------------------------------------------------------------- collector

@@ -8,7 +8,7 @@
 // called, and Org enforces the split whatever a runner offers.
 
 import { checkoutTool } from './checkout.js';
-import { deviceTool, LIMRUN_KEY } from './device.js';
+import { deviceTool } from './device.js';
 import { type CardSender, postCardTool } from './post-card.js';
 import { type FileSender, sendFileTool } from './send-file.js';
 import type { SessionHooks } from './session.js';
@@ -25,7 +25,7 @@ export function calvinTools(cwd: () => string, hooks: SessionHooks, send: FileSe
     sendFileTool(send),
     postCardTool(card),
     ...(hooks.work ? [startThreadTool(cwd, hooks.work), ...threadTools(hooks.work), ...workTools(hooks.work), ...trackTools(hooks.work)] : []),
-    ...(hooks.work ? [deviceTool(hooks.work, { key: () => hooks.secrets?.value(LIMRUN_KEY) })] : []),
+    ...(hooks.work ? [deviceTool(hooks.work)] : []),
     ...(hooks.checkout ? [checkoutTool(hooks.checkout)] : []),
     ...(hooks.requestSecret ? [requestSecretTool(hooks.requestSecret, () => hooks.secrets?.names ?? [])] : []),
     ...(hooks.previews ? previewTools(hooks.previews) : []),
