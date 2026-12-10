@@ -45,7 +45,7 @@ describe('device', () => {
     expect(calls[0]).toMatchObject({ method: 'POST', path: '/work/devices', body: { platform: 'ios' } });
     expect(calls[0]!.timeout).toBeGreaterThan(30_000);
     const out = JSON.parse(r.text);
-    expect(out).toMatchObject({ id: 'ios_usea_1', build: { kind: 'xcode', attached: true, how: expect.stringContaining('lim xcode build . --no-create') } });
+    expect(out).toMatchObject({ id: 'ios_usea_1', build: { kind: 'xcode', attached: true, how: expect.stringContaining('lim xcode build . --sdk iphonesimulator --no-create') } });
     // Pinned by environment, not per directory: a build anywhere targets the attached sandbox.
     expect(pins).toEqual([['device-ios', {
       LIM_IOS_INSTANCE_URL: 'https://a',
@@ -73,6 +73,31 @@ describe('device', () => {
     expect(pins).toEqual([['device-android', { LIM_ANDROID_INSTANCE_URL: 'https://a', LIM_ANDROID_INSTANCE_TOKEN: 'control', LIM_ANDROID_INSTANCE_ADB_URL: 'wss://adb' }]]);
     expect(out.build.error).toContain('Limrun answered 503');
     expect(out.build.error).toContain('--no-create');
+  });
+
+  it('starts a Mac: pins the macOS instance and its Xcode sandbox, builds with --sdk macosx, and drives it with lim macos', async () => {
+    const MAC = { ...STARTED, id: 'macos_usea_1', platform: 'macos', apiUrl: 'https://m', token: 'mactok' };
+    let next: unknown = STARTED;
+    const { run, pins, puts } = rig(() => next);
+    await run({ action: 'start' });
+    next = MAC;
+    const out = JSON.parse((await run({ action: 'start', platform: 'macos', app: { name: 'Notes' } })).text);
+    expect(pins.at(-1)).toEqual(['device-macos', {
+      LIM_MACOS_INSTANCE_URL: 'https://m',
+      LIM_MACOS_INSTANCE_TOKEN: 'mactok',
+      LIM_XCODE_INSTANCE_URL: 'https://x',
+      LIM_XCODE_INSTANCE_TOKEN: 'buildtok',
+    }]);
+    expect(out.build.how).toContain('lim xcode build --sdk macosx --no-create');
+    expect(out.drive).toContain('lim macos screenshot');
+    expect(out.drive).toContain('app-log');
+    // The thread's iPhone is on the same sandbox: each build names its SDK.
+    expect(out.build.shared).toContain('--sdk macosx');
+    expect(out.build.shared).toContain('--sdk iphonesimulator');
+    expect(puts.at(-1)).toMatchObject({ ref: 'macos_usea_1', title: 'Mac · Notes', meta: { platform: 'macos', state: 'ready' } });
+    // A Mac alone says nothing of a shared sandbox.
+    const alone = JSON.parse((await rig(() => MAC).run({ action: 'start', platform: 'macos' })).text);
+    expect(alone.build.shared).toBeUndefined();
   });
 
   it('without a session environment, answers the exports to prefix commands with', async () => {

@@ -1,5 +1,5 @@
-// `device` (work 002 in native-apps-ws): a thread's agent starts a simulator
-// or emulator on Limrun to build, test and record the app it is changing, and
+// `device` (work 002 in native-apps-ws): a thread's agent starts a simulator,
+// emulator or macOS virtual machine on Limrun to build, test and record the app it is changing, and
 // the person watches and drives the same device in the thread's Device tab.
 // The device is a result of kind `device` (ref: the Limrun instance id) whose
 // meta is everything the tab shows: platform, state, the app's details and
@@ -13,7 +13,9 @@
 //   suspended (endDevices), and starting again rebuilds from the branch. A turn
 //   ending does not stop it: the person may be trying the build on it.
 // - One device per thread and platform: start reuses this session's (the edge
-//   labels every instance with the organization and session).
+//   labels every instance with the organization and session). An iPhone and a
+//   Mac in one thread share its Xcode sandbox, attached to both: each build
+//   names its SDK (iphonesimulator or macosx) and installs on that device.
 // - OpenComputer's Limrun key stays on the edge (POST and DELETE /work/devices,
 //   services/managed-agents/src/http/api/devices.ts), which creates and deletes
 //   instances and enforces the organization's limit. The agent holds only each
@@ -35,13 +37,13 @@ export const INACTIVITY = '5m';
 /** Starting waits for the device and its build sandbox to be ready. */
 const START_TIMEOUT = 300_000;
 
-const PLATFORMS = ['ios', 'android'] as const;
+const PLATFORMS = ['ios', 'android', 'macos'] as const;
 type Platform = (typeof PLATFORMS)[number];
 
 const app = z
   .object({
     name: z.string().max(200).optional(),
-    bundleId: z.string().max(300).optional().describe('Bundle id (iOS) or application id (Android)'),
+    bundleId: z.string().max(300).optional().describe('Bundle id (iOS, macOS) or application id (Android)'),
     version: z.string().max(100).optional(),
     branch: z.string().max(300).optional().describe('The branch the build on the device came from'),
     commit: z.string().max(100).optional(),
@@ -74,8 +76,22 @@ export interface DeviceMeta {
   stream?: { url: string; token: string };
 }
 
-const NAMES: Record<Platform, string> = { ios: 'iPhone', android: 'Android' };
-const BUILD_KIND: Record<Platform, 'xcode' | 'gradle'> = { ios: 'xcode', android: 'gradle' };
+const NAMES: Record<Platform, string> = { ios: 'iPhone', android: 'Android', macos: 'Mac' };
+const BUILD_KIND: Record<Platform, 'xcode' | 'gradle'> = { ios: 'xcode', android: 'gradle', macos: 'xcode' };
+/** The build that installs and launches on each platform's device; the Xcode ones name their SDK, as iOS and macOS share the sandbox. */
+const BUILD_CMD: Record<Platform, string> = {
+  ios: 'lim xcode build . --sdk iphonesimulator --no-create',
+  android: 'lim gradle build --no-create',
+  macos: 'lim xcode build --sdk macosx --no-create',
+};
+/** How to drive each platform's device with `lim`. */
+const DRIVE: Record<Platform, string> = {
+  ios: 'lim ios screenshot | ax tree | tap | type | record start, then record stop -o demo.mp4 (send it with send_file)',
+  android: 'lim android screenshot | ax tree | tap | type | record start, then record stop -o demo.mp4 (send it with send_file)',
+  macos:
+    'lim macos screenshot shot.jpg | tap X Y (a click; --right for a context menu) | type TEXT [--enter] | press-key | scroll | ax tree | ' +
+    'record start, then record stop -o demo.mp4 (send it with send_file) | app-log <bundle id> [--follow]',
+};
 
 /** Sets (or, with `{}`, drops) a layer of variables in every later command of the session. */
 export type Pin = (layer: string, vars: Record<string, string>) => void;
@@ -124,15 +140,17 @@ export function deviceTool(w: Work, pin?: Pin): CalvinTool {
 
   return tool(
     'device',
-    'A cloud iOS simulator or Android emulator (Limrun) for building, testing and recording the app this thread changes; the person watches and drives the same ' +
-      'device live in the thread\'s Device tab. `start` returns the device and a cloud build sandbox attached to it (Xcode for iOS, Gradle for Android), ' +
-      'reusing this thread\'s if they run, and pins both in every later command of this session (LIM_IOS_INSTANCE_URL and _TOKEN, LIM_XCODE_INSTANCE_URL and _TOKEN; ' +
-      'Android and Gradle alike), from any directory; pass `app` there or with `update` after each build so the tab shows what ' +
+    'A cloud iOS simulator, Android emulator or macOS virtual machine (Limrun) for building, testing and recording the app this thread changes (`macos` for a Mac ' +
+      'desktop app); the person watches and drives the same device live in the thread\'s Device tab. `start` returns the device and a cloud build sandbox attached ' +
+      'to it (Xcode for iOS and macOS, one sandbox shared by both; Gradle for Android), reusing this thread\'s if they run, and pins both in every later command of ' +
+      'this session (LIM_IOS_INSTANCE_URL and _TOKEN, LIM_XCODE_INSTANCE_URL and _TOKEN; LIM_MACOS_…, Android and Gradle alike), from any directory; pass `app` there or with `update` after each build so the tab shows what ' +
       'runs (name, bundle id, branch, commit, build time, a note on what to try). `stop` when the work is done: a device is ephemeral, it ends after ' +
       `${INACTIVITY} unused and when the thread is done, and you rebuild it from the branch when needed. An organization runs at most a few devices at once.\n` +
       'Drive it with the `lim` CLI (preinstalled; if missing, `npm install --global lim`): `lim ios screenshot`, `lim ios ax tree`, `lim ios tap`, ' +
-      '`lim ios type`, `lim ios record start|stop -o demo.mp4` (Android: `lim android …`). Build in the sandbox from the project directory (`lim xcode build . --no-create`, ' +
-      '`lim gradle build --no-create`): every build installs and launches on the device. Never run `lim … create`, `set-instance`, or a build without --no-create: ' +
+      '`lim ios type`, `lim ios record start|stop -o demo.mp4` (Android: `lim android …`; macOS: `lim macos screenshot shot.jpg`, `tap X Y` to click, `type`, ' +
+      '`record`, `app-log <bundle id>`). Build in the sandbox from the project directory (iOS `lim xcode build . --sdk iphonesimulator --no-create`, macOS ' +
+      '`lim xcode build --sdk macosx --no-create`, `lim gradle build --no-create`): every build installs and launches on the device. Never run `lim … create` ' +
+      '(`lim macos create` included), `set-instance`, or a build without --no-create: ' +
       'they would make an instance outside this thread, billed and never cleaned up; if a command finds no instance, run start again. ' +
       'Send recordings and screenshots to the person with send_file.',
     {
@@ -158,7 +176,8 @@ export function deviceTool(w: Work, pin?: Pin): CalvinTool {
           startedHere = true;
           pin?.(`device-${platform}`, pinVars(d));
           await publish(d.id, m, keyOf(tc));
-          return JSON.stringify(started(d, !!pin));
+          const shared = [...mine].find(([i, o]) => i !== d.id && o.state === 'ready' && o.platform !== platform && BUILD_KIND[o.platform] === BUILD_KIND[platform]);
+          return JSON.stringify(started(d, !!pin, shared?.[1].platform));
         });
       const at = pick(id);
       if (!at) return said(id ? `${id} is not a device this thread started` : 'this thread has no running device; start one', true);
@@ -189,7 +208,7 @@ const q = (v: string) => `'${v.replace(/'/g, `'\\''`)}'`;
  * The start reply: the device and its build sandbox, pinned in the session's environment
  * (`pinned`), else the keyless `lim` exports that select them, to prefix commands with.
  */
-function started(d: Started, pinned: boolean) {
+function started(d: Started, pinned: boolean, shares?: Platform) {
   const pl = d.platform;
   const vars = pinVars(d);
   const select = pinned
@@ -202,8 +221,15 @@ function started(d: Started, pinned: boolean) {
         id: d.build.id,
         attached: d.build.attached,
         how: d.build.attached
-          ? `from the project directory: lim ${d.build.kind} build${d.build.kind === 'xcode' ? ' .' : ''} --no-create; every successful build installs and launches on the device`
-          : `the sandbox is not attached to the device: run start again (it reuses both and attaches them), or build with lim ${d.build.kind} build --no-create and install the result`,
+          ? `from the project directory: ${BUILD_CMD[pl]}; every successful build installs and launches on the device`
+          : `the sandbox is not attached to the device: run start again (it reuses both and attaches them), or build with ${BUILD_CMD[pl]} and install the result`,
+        ...(shares
+          ? {
+              shared:
+                `this thread's ${NAMES[shares]} (${shares}) is attached to the same Xcode sandbox: always name the SDK, --sdk macosx for the Mac app and ` +
+                '--sdk iphonesimulator for the iOS app; each build installs only on the device of its SDK',
+            }
+          : {}),
       }
     : { error: `no build sandbox: ${d.buildError ?? 'unknown'}; run start again to retry (never build without --no-create: lim ${kind} build would create an unmanaged sandbox)` };
   return {
@@ -212,7 +238,7 @@ function started(d: Started, pinned: boolean) {
     state: 'ready',
     ...select,
     build,
-    drive: `lim ${pl} screenshot | ax tree | tap | type | record start, then record stop -o demo.mp4 (send it with send_file)`,
+    drive: DRIVE[pl],
     shownIn: 'the thread\'s Device tab',
     note: 'These tokens drive only this device and sandbox, and end with them. Do not run lim set-instance or create.',
   };
