@@ -88,7 +88,7 @@ export function deviceTool(w: Work): CalvinTool {
       'reusing this thread\'s if they run, with the `lim` commands that select them; pass `app` there or with `update` after each build so the tab shows what ' +
       'runs (name, bundle id, branch, commit, build time, a note on what to try). `stop` when the work is done: a device is ephemeral, it ends after ' +
       `${INACTIVITY} unused, and you rebuild it from the branch when needed. An organization runs at most a few devices at once.\n` +
-      'Drive it with the `lim` CLI (`npx -y lim`) after the `set-instance` commands start gives: `lim ios screenshot`, `lim ios ax tree`, `lim ios tap`, ' +
+      'Drive it with the `lim` CLI (preinstalled; if missing, `npm install --global lim`) after the `set-instance` commands start gives: `lim ios screenshot`, `lim ios ax tree`, `lim ios tap`, ' +
       '`lim ios type`, `lim ios record start|stop -o demo.mp4` (Android: `lim android …`). Build in the sandbox from the project directory (`lim xcode build`, ' +
       '`lim gradle build`): every build installs and launches on the device. Send recordings and screenshots to the person with send_file.',
     {
