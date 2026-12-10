@@ -1,6 +1,7 @@
 import { lazy, Suspense, useState } from 'react'
 import type { ResultRow } from '@opencomputer/sdk/computer'
 import { Badge } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
 import { useSurface } from '../hooks'
 import { resultTitle } from './result-text'
@@ -10,6 +11,7 @@ import { deviceMeta } from './device-meta'
 // the agent builds and tests on (the `device` tool, computer/src/runner/device.ts),
 // live and drivable, then what runs on it and the captures the agent sent.
 // A device is ephemeral: once it ends, the tab says so and keeps the details.
+// Stop ends it now (it bills by the minute); the result is marked ended.
 
 const DeviceScreen = lazy(() => import('./DeviceScreen'))
 
@@ -36,6 +38,7 @@ export function DevicePanel({
   const m = deviceMeta(device)
   // The stream said the instance is gone before the agent did.
   const [gone, setGone] = useState<string | null>(null)
+  const [stopping, setStopping] = useState(false)
   const live = m.state === 'ready' && !!m.stream && gone !== device.ref
   const a = m.app ?? {}
   const captures = results.filter(
@@ -103,6 +106,24 @@ export function DevicePanel({
           <span className="text-muted-foreground">
             {live ? 'Live' : 'Ended'}
           </span>
+          {live && (
+            <Button
+              variant="secondary"
+              size="xs"
+              className="ml-auto"
+              disabled={stopping}
+              title="End this device now; ask the agent to start it again"
+              onClick={() => {
+                setStopping(true)
+                void surface
+                  .stopDevice(device.id)
+                  .then((ok) => ok && setGone(device.ref))
+                  .finally(() => setStopping(false))
+              }}
+            >
+              {stopping ? 'Stopping…' : 'Stop'}
+            </Button>
+          )}
         </div>
         {a.note && <p className="text-muted-foreground">{a.note}</p>}
         <dl className="grid grid-cols-[6rem_1fr] gap-x-3 gap-y-1.5">
