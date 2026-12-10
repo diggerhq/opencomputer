@@ -35,6 +35,7 @@ import { pullState, resultTitle } from './result-text'
 import {
   fileFailureWhy,
   isHtmlFile,
+  isVideoFile,
   loadSentFile,
   rawFileHref,
 } from './sent-file'
@@ -1034,7 +1035,12 @@ function Changes({ result }: { result: ResultRow }) {
           </Button>
         )}
         {/* Merging is its own act, not Done: offered first, as in the thread pane. */}
-        <MergeButton result={result} variant="default" size="sm" className={cn(BTN, 'ml-2')} />
+        <MergeButton
+          result={result}
+          variant="default"
+          size="sm"
+          className={cn(BTN, 'ml-2')}
+        />
         {thread && !thread.done && (
           <Button
             size="sm"
@@ -1120,8 +1126,8 @@ function Site({ result }: { result: ResultRow }) {
 }
 
 // A file the agent sent from a session with no Slack thread: an image is
-// shown, an HTML page is rendered in a sandbox, text is printed, anything
-// else is offered as a download.
+// shown, a video played, an HTML page is rendered in a sandbox, text is
+// printed, anything else is offered as a download.
 function SentFile({ result }: { result: ResultRow }) {
   const surface = useSurface()
   const thread = useThread(result.sessionId)
@@ -1174,6 +1180,14 @@ function SentFile({ result }: { result: ResultRow }) {
             src={url}
             alt={name}
             className="max-h-full max-w-full object-contain"
+          />
+        ) : isVideoFile(result.ref, file.data.blob.type) ? (
+          <video
+            src={url}
+            controls
+            playsInline
+            title={name}
+            className="max-h-full max-w-full"
           />
         ) : html && text !== null ? (
           // A document of its own, with no scripts and no access to this page.

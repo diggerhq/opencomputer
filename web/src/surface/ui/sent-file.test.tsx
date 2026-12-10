@@ -157,6 +157,22 @@ describe('the review of a sent file', () => {
     expect(img?.getAttribute('src')?.startsWith('blob:')).toBe(true)
   })
 
+  it('plays a video the agent saved, even when it arrives as bytes', async () => {
+    draw(
+      row({ type: 'file', ref: '.sent/ab/demo.mp4', title: 'CounterMac demo' }),
+      () =>
+        Promise.resolve(
+          new Blob([new Uint8Array([1, 2, 3])], {
+            type: 'application/octet-stream',
+          }),
+        ),
+    )
+    await until(() => !!el.querySelector('video'))
+    const video = el.querySelector('video')
+    expect(video?.hasAttribute('controls')).toBe(true)
+    expect(video?.getAttribute('src')?.startsWith('blob:')).toBe(true)
+  })
+
   it('offers another try and the raw file when the read 404s', async () => {
     draw(
       row({
