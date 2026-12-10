@@ -23,6 +23,8 @@ export type Item =
       at: string
       state?: Delivery
       reason?: string
+      // A refused message's session, to dismiss it from.
+      sessionId?: string
       behind?: Behind
       attachments?: ItemAttachment[]
     }
@@ -391,7 +393,14 @@ export function unsent(
   attachments: readonly PendingAttachment[] = [],
 ): Item[] {
   const seen = new Set<string>()
-  for (const e of events) if (e.type === 'message.received') seen.add(messageKey(e))
+  // When the agent last took a message: a refusal before it is past (the
+  // computer was down a moment, and is back), so it is not shown.
+  let took = ''
+  for (const e of events)
+    if (e.type === 'message.received') {
+      seen.add(messageKey(e))
+      if (e.createdAt > took) took = e.createdAt
+    }
   const out: Item[] = []
   const mine = new Set<string>()
   const files = (ids: string[] | undefined): Pick<Item & { kind: 'user' }, 'attachments'> => {
@@ -422,7 +431,10 @@ export function unsent(
   for (const i of inbox) {
     if (i.kind !== 'turn' || seen.has(i.id) || mine.has(i.id) || !i.text) continue
     if (i.by.startsWith('agent:') || i.by === 'platform') continue
-    out.push({ kind: 'user', key: i.id, text: i.text, author: null, at: i.at, state: i.error ? 'failed' : 'queued', reason: i.error ? sayFailure({ code: i.error, reason: i.message ?? '' }) : undefined })
+    if (i.error) {
+      if (took && Date.parse(i.at) < Date.parse(took)) continue
+      out.push({ kind: 'user', key: i.id, text: i.text, author: null, at: i.at, state: 'failed', reason: sayFailure({ code: i.error, reason: i.message ?? '' }), sessionId: sid })
+    } else out.push({ kind: 'user', key: i.id, text: i.text, author: null, at: i.at, state: 'queued' })
   }
   return out
 }

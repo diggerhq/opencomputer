@@ -502,6 +502,7 @@ function useLate(on: boolean, ms: number): boolean {
 // On the measure like the agent's text, so the reading edge stays put; a
 // quiet fill says whose turn it is.
 function UserTurn({ item }: { item: Extract<Item, { kind: 'user' }> }) {
+  const surface = useSurface()
   const slow = useLate(item.state === 'sending', SLOW_SEND_MS)
   const pending =
     item.state && (item.state !== 'sending' || slow) && PENDING[item.state]
@@ -526,6 +527,18 @@ function UserTurn({ item }: { item: Extract<Item, { kind: 'user' }> }) {
       {item.state === 'failed' && (
         <div className={cn(WARN, 'text-meta mt-1')}>
           Not sent{item.reason ? ` · ${item.reason}` : ''}
+          {item.sessionId && (
+            <>
+              {' · '}
+              <button
+                type="button"
+                className="hover:text-foreground underline-offset-2 hover:underline"
+                onClick={() => surface.dismissUnsent(item.sessionId!, item.key)}
+              >
+                Dismiss
+              </button>
+            </>
+          )}
         </div>
       )}
     </div>
