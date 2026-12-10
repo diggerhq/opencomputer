@@ -238,12 +238,6 @@ log "OpenComputer CLI"
 npm install -g --no-audit --no-fund @opencomputer/cli@latest >/dev/null
 opencomputer --version || warn "opencomputer --version failed"
 
-# Limrun CLI, so sessions drive the device the `device` tool starts (work 166):
-# keyless, pinned to one instance with `lim <kind> set-instance`.
-log "Limrun CLI"
-npm install -g --no-audit --no-fund lim@latest >/dev/null
-lim --version || warn "lim --version failed"
-
 # Go: the latest stable series, for sessions and for the VM's own Go services.
 # Newer Go builds older modules (opencomputer/go.mod says `go 1.25.0`).
 # Install the latest patch of that series from go.dev, checksum-verified.
