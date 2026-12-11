@@ -13,6 +13,7 @@
 // or a reply to the host. Calvin's runner frames it (src/links.ts
 // `linkedBlock`) in a delimited block marked as other people's data.
 
+import type { CalvinSlackFile } from "../host-protocol/slack-file.js";
 import type { SlackResult } from "./web-api.js";
 import { decodeSlack } from "./web-api.js";
 
@@ -40,6 +41,8 @@ export type Linked =
       ok: true;
       where: string;
       messages: LinkedMessage[];
+      /** The files of `messages` the runner downloads for the session, oldest first (`attachable`). */
+      attached?: LinkedFile[];
       omitted?: number;
       unread?: boolean;
       here?: boolean;
@@ -47,6 +50,12 @@ export type Linked =
       context?: boolean;
     }
   | { url: string; ok: false; reason: string; here?: boolean };
+
+/** A file of a linked message that the session gets, downloaded like an upload of its own (calvin src/links.ts `LinkedFile`). */
+export interface LinkedFile extends CalvinSlackFile {
+  /** Who posted the message it was in. */
+  from: string;
+}
 
 /** A message forwarded into Slack ("Forward message"): Slack attaches its copy instead of putting it in `text`. */
 export interface ForwardedMessage {
@@ -372,7 +381,12 @@ export class ThreadAccess {
   }
 
   /** The root, the linked reply, and as many of the latest replies as fit (D5); with `before`, only those older than it. */
-  private async thread(ref: ThreadRef, deadline?: number, before?: string, followed = false): Promise<{ messages: LinkedMessage[]; omitted?: number; unread?: boolean }> {
+  private async thread(
+    ref: ThreadRef,
+    deadline?: number,
+    before?: string,
+    followed = false,
+  ): Promise<{ messages: LinkedMessage[]; attached?: LinkedFile[]; omitted?: number; unread?: boolean }> {
     const all: SlackMessage[] = [];
     let cursor: string | undefined;
     // Past `before` nothing more is needed: anything not fetched comes after it.
@@ -446,7 +460,10 @@ export class ThreadAccess {
     const unread = !!cursor && !reached;
     // The root's reply_count counts replies after `before` too.
     const omitted = (before ? replies.length : Math.max(replies.length, Number(all[0]!.reply_count) || 0)) - keep.size;
-    return { messages, ...(omitted > 0 ? { omitted } : {}), ...(unread ? { unread } : {}) };
+    // Only of the messages shown: a file of a reply left out would have no message to belong to.
+    const shown = new Set(messages.map((m) => m.ts));
+    const attached = attachable(all.filter((m) => m.ts && shown.has(m.ts)).map((m) => ({ from: name(m), files: m.files })));
+    return { messages, ...(attached.length ? { attached } : {}), ...(omitted > 0 ? { omitted } : {}), ...(unread ? { unread } : {}) };
   }
 }
 
@@ -473,10 +490,37 @@ interface SlackMessage {
   bot_profile?: { name?: string };
   text?: string;
   reply_count?: number;
-  files?: Array<{ id?: string; name?: string }>;
+  files?: Array<Partial<CalvinSlackFile>>;
 }
 
 type Replies = SlackResult & Paged & { messages?: SlackMessage[] };
+
+/** Files handed over per linked thread: the newest few, each small enough to be worth fetching unasked (calvin src/links.ts). */
+export const MAX_LINKED_FILES = 5;
+const MAX_LINKED_FILE_BYTES = 20 * 1024 * 1024;
+
+/**
+ * The files of a linked thread's messages (oldest first) that go to the
+ * session. The person linked the thread, not each file, so the budget is
+ * tighter than for an upload: only files Slack offers a download for (not a
+ * deleted one, nor one of another organization) and says are small. The rest
+ * stay names in the block, marked as not attached.
+ */
+function attachable(messages: { from: string; files?: SlackMessage["files"] }[]): LinkedFile[] {
+  return messages
+    .flatMap((m) => (m.files ?? []).map((f) => ({ f, from: m.from })))
+    .filter(({ f }) => f?.id && (f.url_private_download ?? f.url_private) && typeof f.size === "number" && f.size <= MAX_LINKED_FILE_BYTES)
+    .slice(-MAX_LINKED_FILES)
+    .map(({ f, from }) => ({
+      id: f.id!,
+      ...(f.name ? { name: f.name } : {}),
+      ...(f.mimetype ? { mimetype: f.mimetype } : {}),
+      size: f.size,
+      ...(f.url_private ? { url_private: f.url_private } : {}),
+      ...(f.url_private_download ? { url_private_download: f.url_private_download } : {}),
+      from,
+    }));
+}
 
 const cap = (s: string) => (s.length > MAX_MESSAGE_CHARS ? `${s.slice(0, MAX_MESSAGE_CHARS)} …[cut]` : s);
 
