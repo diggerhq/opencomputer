@@ -256,6 +256,14 @@ describe('attachments', () => {
     expect(unsent([], [], [{ ...entry, error: 'odd_code', message: null }], 'cs_1')).toMatchObject([{ reason: 'odd_code' }])
   })
 
+  it('drop a refused message once a later one got through, and offer to dismiss it until then', () => {
+    const refused = { id: 'tn_1', kind: 'turn', by: 'usr_1', at: '1970-01-01T00:00:00.500Z', text: 'hello?', error: 'unavailable' }
+    expect(unsent([], [], [refused], 'cs_1')).toMatchObject([{ state: 'failed', sessionId: 'cs_1' }])
+    expect(unsent([ev('message.received', 't9', { input: 'alright' })], [], [refused], 'cs_1')).toEqual([])
+    const later = { ...refused, at: '2100-01-01T00:00:00Z' }
+    expect(unsent([ev('message.received', 't10', { input: 'earlier' })], [], [later], 'cs_1')).toHaveLength(1)
+  })
+
   it('show how far their uploads are while the message is pending', () => {
     const pending = [{ key: 'k', kind: 'turn' as const, sessionId: 'cs_1', turnId: 'tn_9', input: 'x', attachments: ['at_1', 'at_lost'], at: 0 }]
     const held = [{ id: 'at_1', sessionId: 'cs_1', name: 'shot.png', mimetype: 'image/png', bytes: 10, state: 'uploading' as const, progress: 0.5 }]

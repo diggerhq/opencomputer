@@ -642,6 +642,11 @@ export function createSurface(o: SurfaceOptions) {
     dismissAsk(sid: string, askId: string) {
       settle(client.dismiss(sid, askId))
     },
+    // A message the host refused ("Not sent"): the server takes a dismiss
+    // naming it as removing it (spec 40.2 step 6).
+    dismissUnsent(sid: string, entryId: string) {
+      settle(client.dismiss(sid, entryId))
+    },
     // Also "Send now" for messages waiting on the running turn: it stops, and
     // the agent starts again from what is waiting (work 134).
     stop(sid: string) {
