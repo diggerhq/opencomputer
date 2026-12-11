@@ -551,6 +551,29 @@ const HEAL_CACHE_CAP = 10_000;
 // and re-project D1, so a user who just topped up isn't stuck behind a lagging
 // webhook/reconciler. Returns whether the org is STILL halted afterward — the
 // caller 402s on true, proceeds on false.
+/**
+ * The internal usage routes' signature: `X-Signature` = HMAC-SHA256(secret,
+ * `${X-Timestamp}.${path}.${body}`), within SVIX_TOLERANCE_SEC. Null when it
+ * holds; otherwise the response to send.
+ */
+export async function verifyInternalUsageSignature(
+  req: Request,
+  rawBody: string,
+  secret: string | undefined,
+): Promise<Response | null> {
+  const ts = req.headers.get("X-Timestamp") ?? "";
+  const sig = req.headers.get("X-Signature") ?? "";
+  if (!ts || !sig) return json({ error: "missing signature headers" }, 400);
+  const tsNum = parseInt(ts, 10);
+  if (!Number.isFinite(tsNum) || Math.abs(Date.now() / 1000 - tsNum) > SVIX_TOLERANCE_SEC) {
+    return json({ error: "timestamp out of window" }, 401);
+  }
+  if (!secret) return json({ error: "usage billing is not configured" }, 503);
+  const expected = await hmacHex(secret, `${ts}.${new URL(req.url).pathname}.${rawBody}`);
+  if (!timingSafeEqual(expected, sig)) return json({ error: "signature mismatch" }, 401);
+  return null;
+}
+
 export async function selfHealHalt(env: AutumnEnv, orgID: string): Promise<boolean> {
   const now = Date.now();
   const last = lastHealCheck.get(orgID) ?? 0;

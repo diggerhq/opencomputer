@@ -1,0 +1,47 @@
+// Builds the CI overflow launcher from a Worker's environment (work 168 PR 5). The CI router
+// (CiQueue, PR 4) wires it in place of `unavailableOverflow`, with its GitHub runner API for the
+// JIT runners; without the AWS settings there is no overflow and the router keeps failing such jobs
+// with a reason.
+
+import type { ManagedAgentBillingService } from "../edge/billing-admission.js";
+import type { AgentRuntimeUsageConfig } from "../edge/runtime-usage.js";
+import type { OverflowJob } from "./contract.js";
+import { ciOverflowConfig, MicrovmOverflow, type CiOverflowEnv, type JitRunner, type MicrovmOverflowDeps } from "./launcher.js";
+import { microvmsClient } from "./microvms.js";
+import { postCiUsage } from "./usage.js";
+
+export type { CiSize, OverflowFinish, OverflowJob, OverflowLaunch, OverflowLauncher } from "./contract.js";
+export { MicrovmOverflow } from "./launcher.js";
+
+export interface CiOverflowWiringEnv extends CiOverflowEnv, AgentRuntimeUsageConfig {
+  OPENCOMPUTER_BILLING?: ManagedAgentBillingService;
+}
+
+export interface CiOverflowRunners {
+  jitRunner(job: OverflowJob, name: string): Promise<JitRunner>;
+  removeRunner(job: OverflowJob, runnerId: number): Promise<void>;
+}
+
+/** Null when this environment has no overflow (no AWS settings). */
+export function ciOverflowLauncher(
+  env: CiOverflowWiringEnv,
+  runners: CiOverflowRunners,
+  log?: MicrovmOverflowDeps["log"],
+): MicrovmOverflow | null {
+  const config = ciOverflowConfig(env);
+  if (!config) return null;
+  return new MicrovmOverflow({
+    config,
+    microvms: microvmsClient(config.credentials),
+    async admission(accountId, capUsd) {
+      const billing = env.OPENCOMPUTER_BILLING;
+      // Overflow spends credits: with no billing service to ask, it is refused, never free.
+      if (!billing?.ciOverflowAdmission) return { allowed: false, reason: "billing_unavailable" };
+      return billing.ciOverflowAdmission(accountId, capUsd);
+    },
+    jitRunner: runners.jitRunner,
+    removeRunner: runners.removeRunner,
+    usage: (usage) => postCiUsage(env, usage),
+    log,
+  });
+}

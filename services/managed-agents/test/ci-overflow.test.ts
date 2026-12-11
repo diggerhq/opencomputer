@@ -1,0 +1,309 @@
+import { describe, expect, it } from "vitest";
+
+import type { OverflowJob } from "../src/ci-overflow/contract.js";
+import {
+  ciOverflowConfig,
+  imageArn,
+  maxDurationSeconds,
+  MicrovmOverflow,
+  parseRef,
+  runInput,
+  timeMs,
+  type MicrovmOverflowDeps,
+} from "../src/ci-overflow/launcher.js";
+import { failsOver, microvmsClient, MicrovmApiError, type Microvm, type MicrovmsClient } from "../src/ci-overflow/microvms.js";
+import { ciUsageIdempotencyKey, postCiUsage, type CiOverflowUsage } from "../src/ci-overflow/usage.js";
+import { hmacSha256Hex } from "../src/edge/runtime-usage.js";
+
+const JIT = "SECRET-JIT-CONFIG-abc123";
+const config = { accountId: "111122223333", regions: ["us-east-1", "us-east-2", "us-west-2"], imagePrefix: "oc-ci-runner" };
+const job: OverflowJob = {
+  accountId: "org-1",
+  org: "acme",
+  installationId: "42",
+  jobId: 9001,
+  size: "2x8",
+  labels: ["opencomputer"],
+  capUsd: 50,
+};
+
+function awsError(status: number, type: string): Response {
+  return new Response(JSON.stringify({ message: `${type} happened` }), {
+    status,
+    headers: { "x-amzn-ErrorType": `${type}:http://internal.amazon.com/coral/`, "content-type": "application/json" },
+  });
+}
+
+describe("microvms client (SigV4 REST)", () => {
+  it("signs RunMicrovm for lambda in the region it calls, with the SDK's path and body", async () => {
+    const seen: Request[] = [];
+    const client = microvmsClient({ accessKeyId: "AKIDEXAMPLE", secretAccessKey: "secret" }, async (r) => {
+      seen.push(r);
+      return new Response(JSON.stringify({ microvmId: "mv-1", state: "PENDING" }), { status: 200 });
+    });
+    const input = runInput(config, "us-east-2", job);
+    const vm = await client.run("us-east-2", input);
+    expect(vm.microvmId).toBe("mv-1");
+    const r = seen[0]!;
+    expect(r.method).toBe("POST");
+    expect(r.url).toBe("https://lambda.us-east-2.amazonaws.com/2025-09-09/microvms");
+    expect(r.headers.get("authorization")).toMatch(/^AWS4-HMAC-SHA256 Credential=AKIDEXAMPLE\/\d{8}\/us-east-2\/lambda\/aws4_request, SignedHeaders=.*host.*x-amz-date/);
+    expect(r.headers.get("x-amz-date")).toMatch(/^\d{8}T\d{6}Z$/);
+    const body = JSON.parse(await r.text());
+    expect(body).toEqual({
+      imageIdentifier: "arn:aws:lambda:us-east-2:111122223333:microvm-image:oc-ci-runner-4g",
+      clientToken: "oc-ci-org-1-9001",
+      maximumDurationInSeconds: 360 * 60 + 300,
+      idlePolicy: { maxIdleDurationSeconds: 360 * 60 + 300, suspendedDurationSeconds: 60, autoResumeEnabled: false },
+      logging: { disabled: {} },
+    });
+  });
+
+  it("maps AWS errors to their type, treats a gone MicroVM as terminated, and gets auth tokens", async () => {
+    const answers = [
+      awsError(402, "ServiceQuotaExceededException"),
+      awsError(404, "ResourceNotFoundException"),
+      awsError(404, "ResourceNotFoundException"),
+      new Response(JSON.stringify({ authToken: { "X-aws-proxy-auth": "tok" } })),
+    ];
+    const seen: Request[] = [];
+    const client = microvmsClient({ accessKeyId: "A", secretAccessKey: "S", sessionToken: "T" }, async (r) => {
+      seen.push(r);
+      return answers.shift()!;
+    });
+    const error = await client.run("us-east-1", runInput(config, "us-east-1", job)).catch((e) => e);
+    expect(error).toBeInstanceOf(MicrovmApiError);
+    expect(error.type).toBe("ServiceQuotaExceededException");
+    expect(failsOver(error)).toBe(true);
+    await expect(client.terminate("us-east-1", "mv-x")).resolves.toBeUndefined();
+    await expect(client.get("us-east-1", "mv-x")).resolves.toBeNull();
+    await expect(client.authToken("us-east-1", "mv-x", 8080, 15)).resolves.toBe("tok");
+    expect(seen[1]!.method).toBe("DELETE");
+    expect(seen[1]!.url).toBe("https://lambda.us-east-1.amazonaws.com/2025-09-09/microvms/mv-x");
+    expect(seen[3]!.url).toBe("https://lambda.us-east-1.amazonaws.com/2025-09-09/microvms/mv-x/auth-token");
+    expect(JSON.parse(await seen[3]!.text())).toEqual({ expirationInMinutes: 15, allowedPorts: [{ port: 8080 }] });
+    expect(seen[0]!.headers.get("x-amz-security-token")).toBe("T");
+  });
+
+  it("fails over on quota, capacity, throttling and 5xx, not on access or validation", () => {
+    for (const type of ["ServiceQuotaExceededException", "InsufficientCapacityException", "ThrottlingException", "TooManyRequestsException"]) {
+      expect(failsOver(new MicrovmApiError(400, type, ""))).toBe(true);
+    }
+    expect(failsOver(new MicrovmApiError(503, "Whatever", ""))).toBe(true);
+    expect(failsOver(new MicrovmApiError(403, "AccessDeniedException", ""))).toBe(false);
+    expect(failsOver(new MicrovmApiError(400, "ValidationException", ""))).toBe(false);
+    expect(failsOver(new TypeError("fetch failed"))).toBe(true);
+  });
+});
+
+describe("sizes, durations and config", () => {
+  it("maps sizes to images by baseline memory", () => {
+    expect(imageArn(config, "us-east-1", "2x8")).toMatch(/:microvm-image:oc-ci-runner-4g$/);
+    expect(imageArn(config, "us-east-1", "4x16")).toMatch(/:microvm-image:oc-ci-runner-8g$/);
+    expect(imageArn(config, "us-east-1", "8x32")).toMatch(/:microvm-image:oc-ci-runner-8g$/);
+  });
+
+  it("bounds a MicroVM by the job's timeout plus grace, at most 8 h", () => {
+    expect(maxDurationSeconds(undefined)).toBe(6 * 3600 + 300);
+    expect(maxDurationSeconds(30)).toBe(30 * 60 + 300);
+    expect(maxDurationSeconds(600)).toBe(8 * 3600);
+  });
+
+  it("reads config from the environment, and none without credentials", () => {
+    expect(ciOverflowConfig({})).toBeNull();
+    expect(ciOverflowConfig({ CI_OVERFLOW_AWS_ACCOUNT_ID: "111122223333", CI_OVERFLOW_AWS_ACCESS_KEY_ID: "A" })).toBeNull();
+    const c = ciOverflowConfig({
+      CI_OVERFLOW_AWS_ACCOUNT_ID: "111122223333",
+      CI_OVERFLOW_AWS_ACCESS_KEY_ID: "A",
+      CI_OVERFLOW_AWS_SECRET_ACCESS_KEY: "S",
+      CI_OVERFLOW_REGIONS: "us-east-1, us-west-2,not a region",
+    })!;
+    expect(c.regions).toEqual(["us-east-1", "us-west-2"]);
+    expect(c.imagePrefix).toBe("oc-ci-runner");
+    expect(ciOverflowConfig({ CI_OVERFLOW_AWS_ACCOUNT_ID: "1", CI_OVERFLOW_AWS_ACCESS_KEY_ID: "A", CI_OVERFLOW_AWS_SECRET_ACCESS_KEY: "S" })).toBeNull();
+  });
+
+  it("reads AWS timestamps in seconds or ISO", () => {
+    expect(timeMs(1_765_000_000)).toBe(1_765_000_000_000);
+    expect(timeMs(1_765_000_000_123)).toBe(1_765_000_000_123);
+    expect(timeMs("2026-12-11T00:00:00Z")).toBe(Date.parse("2026-12-11T00:00:00Z"));
+    expect(timeMs(undefined)).toBeNull();
+  });
+});
+
+interface Fake {
+  deps: MicrovmOverflowDeps;
+  calls: string[];
+  logs: string[];
+  usage: CiOverflowUsage[];
+  agentBodies: string[];
+  removed: number[];
+}
+
+function fake(opts: {
+  runAnswers?: Record<string, () => Microvm>;
+  states?: Microvm[];
+  admission?: { allowed: boolean; reason: string | null };
+  agent?: Response[];
+}): Fake {
+  const calls: string[] = [];
+  const logs: string[] = [];
+  const usage: CiOverflowUsage[] = [];
+  const agentBodies: string[] = [];
+  const removed: number[] = [];
+  const states = [...(opts.states ?? [])];
+  let clock = 1_000_000;
+  const microvms: MicrovmsClient = {
+    async run(region) {
+      calls.push(`run ${region}`);
+      const answer = opts.runAnswers?.[region];
+      if (!answer) throw new MicrovmApiError(400, "ServiceQuotaExceededException", "quota");
+      return answer();
+    },
+    async get(region, id) {
+      calls.push(`get ${region} ${id}`);
+      return states.shift() ?? { microvmId: id, state: "RUNNING", endpoint: "mv.example" };
+    },
+    async terminate(region, id) {
+      calls.push(`terminate ${region} ${id}`);
+    },
+    async authToken(region, id) {
+      calls.push(`token ${region} ${id}`);
+      return "proxy-token";
+    },
+  };
+  const agent = [...(opts.agent ?? [])];
+  const deps: MicrovmOverflowDeps = {
+    config,
+    microvms,
+    admission: async () => opts.admission ?? { allowed: true, reason: null },
+    jitRunner: async () => ({ runnerId: 77, encodedJitConfig: JIT }),
+    removeRunner: async (_job, id) => void removed.push(id),
+    usage: async (u) => void usage.push(u),
+    agentFetch: (async (_url: string, init: RequestInit) => {
+      agentBodies.push(String(init.body));
+      return agent.shift() ?? new Response("{}", { status: 200 });
+    }) as unknown as typeof fetch,
+    now: () => (clock += 100),
+    sleep: async () => {},
+    log: (_level, event, fields) => void logs.push(JSON.stringify({ event, ...fields })),
+  };
+  return { deps, calls, logs, usage, agentBodies, removed };
+}
+
+describe("MicrovmOverflow.launch", () => {
+  it("refuses without touching AWS when billing says no", async () => {
+    const f = fake({ admission: { allowed: false, reason: "cap_reached" } });
+    expect(await new MicrovmOverflow(f.deps).launch(job)).toEqual({ outcome: "refused", reason: "cap_reached" });
+    expect(f.calls).toEqual([]);
+  });
+
+  it("fails over to the next region on quota, then hands the JIT config to the agent only", async () => {
+    const f = fake({
+      runAnswers: { "us-east-2": () => ({ microvmId: "mv-2", state: "PENDING" }) },
+      states: [{ microvmId: "mv-2", state: "PENDING" }, { microvmId: "mv-2", state: "RUNNING", endpoint: "mv-2.lambda.example" }],
+      agent: [new Response("", { status: 503 }), new Response("{}", { status: 200 })],
+    });
+    const out = await new MicrovmOverflow(f.deps).launch(job);
+    expect(out.outcome).toBe("launched");
+    expect(parseRef((out as { ref: string }).ref)).toMatchObject({ region: "us-east-2", microvmId: "mv-2" });
+    expect(f.calls.slice(0, 2)).toEqual(["run us-east-1", "run us-east-2"]);
+    expect(f.calls).toContain("token us-east-2 mv-2");
+    expect(f.agentBodies).toHaveLength(2);
+    expect(JSON.parse(f.agentBodies[1]!)).toEqual({ jobId: 9001, jitConfig: JIT });
+    expect(f.logs.join("\n")).not.toContain(JIT);
+    expect((out as { ref: string }).ref).not.toContain(JIT);
+  });
+
+  it("stops at an error that is not about capacity", async () => {
+    const f = fake({});
+    f.deps.microvms.run = async (region) => {
+      f.calls.push(`run ${region}`);
+      throw new MicrovmApiError(403, "AccessDeniedException", "no");
+    };
+    const out = await new MicrovmOverflow(f.deps).launch(job);
+    expect(out.outcome).toBe("unavailable");
+    expect(f.calls).toEqual(["run us-east-1"]);
+  });
+
+  it("is unavailable when every region is out of quota", async () => {
+    const f = fake({});
+    const out = await new MicrovmOverflow(f.deps).launch(job);
+    expect(out).toMatchObject({ outcome: "unavailable" });
+    expect(f.calls).toEqual(["run us-east-1", "run us-east-2", "run us-west-2"]);
+  });
+
+  it("terminates the MicroVM and deletes the runner when the MicroVM dies while starting", async () => {
+    const f = fake({
+      runAnswers: { "us-east-1": () => ({ microvmId: "mv-1", state: "PENDING" }) },
+      states: [{ microvmId: "mv-1", state: "TERMINATED", stateReason: "boom" }],
+    });
+    const out = await new MicrovmOverflow(f.deps).launch(job);
+    expect(out.outcome).toBe("unavailable");
+    expect(f.calls).toContain("terminate us-east-1 mv-1");
+    expect(f.removed).toEqual([77]);
+    expect(f.logs.join("\n")).not.toContain(JIT);
+  });
+
+  it("gives up on an agent that refuses the job, without leaking the config", async () => {
+    const f = fake({
+      runAnswers: { "us-east-1": () => ({ microvmId: "mv-1", state: "RUNNING", endpoint: "mv-1.example" }) },
+      agent: [new Response("bad", { status: 400 })],
+    });
+    const out = await new MicrovmOverflow(f.deps).launch(job);
+    expect(out).toMatchObject({ outcome: "unavailable" });
+    expect(JSON.stringify(out)).not.toContain(JIT);
+    expect(f.calls).toContain("terminate us-east-1 mv-1");
+  });
+});
+
+describe("MicrovmOverflow.finish", () => {
+  it("terminates and meters from AWS's start to its end", async () => {
+    const f = fake({
+      states: [
+        { microvmId: "mv-1", state: "RUNNING", startedAt: 1_765_000_000 },
+        { microvmId: "mv-1", state: "TERMINATED", startedAt: 1_765_000_000, terminatedAt: 1_765_000_000 + 754 },
+      ],
+    });
+    const usage = await new MicrovmOverflow(f.deps).finish({ accountId: "org-1", jobId: 9001, size: "4x16", ref: "us-east-1/mv-1/1764999999000" });
+    expect(f.calls).toEqual(["get us-east-1 mv-1", "terminate us-east-1 mv-1", "get us-east-1 mv-1"]);
+    expect(usage).toEqual({
+      orgId: "org-1",
+      jobId: 9001,
+      size: "4x16",
+      region: "us-east-1",
+      microvmId: "mv-1",
+      startedAtMs: 1_765_000_000_000,
+      endedAtMs: 1_765_000_754_000,
+    });
+    expect(f.usage).toHaveLength(1);
+  });
+
+  it("falls back to the launch time and caps at 8 h when AWS has forgotten the MicroVM", async () => {
+    const f = fake({ states: [null as unknown as Microvm] });
+    f.deps.microvms.get = async () => null;
+    f.deps.now = () => 1_000 + 20 * 3600 * 1000;
+    const usage = await new MicrovmOverflow(f.deps).finish({ accountId: "org-1", jobId: 1, size: "2x8", ref: "us-east-1/mv-9/1000" });
+    expect(usage!.startedAtMs).toBe(1000);
+    expect(usage!.endedAtMs).toBe(1000 + 8 * 3600 * 1000);
+  });
+});
+
+describe("postCiUsage", () => {
+  it("signs `${ts}.${path}.${body}` like agent runtime usage and keys by the job", async () => {
+    let seen: { url: string; init: RequestInit } | undefined;
+    await postCiUsage(
+      { OPENCOMPUTER_APP_URL: "https://app.example", BLUE_USAGE_HMAC_SECRET: "s3cret" },
+      { orgId: "org-1", jobId: 5, size: "2x8", region: "us-east-1", microvmId: "mv", startedAtMs: 0, endedAtMs: 60_000 },
+      (async (url: URL, init: RequestInit) => {
+        seen = { url: String(url), init };
+        return new Response(null, { status: 200 });
+      }) as unknown as typeof fetch,
+    );
+    expect(seen!.url).toBe("https://app.example/internal/ci-usage");
+    const headers = seen!.init.headers as Record<string, string>;
+    const body = String(seen!.init.body);
+    expect(headers["X-Signature"]).toBe(await hmacSha256Hex("s3cret", `${headers["X-Timestamp"]}./internal/ci-usage.${body}`));
+    expect(JSON.parse(body)).toMatchObject({ org_id: "org-1", job_id: 5, size: "2x8", idempotency_key: ciUsageIdempotencyKey("org-1", 5) });
+  });
+});

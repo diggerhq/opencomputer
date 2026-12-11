@@ -523,6 +523,7 @@ export default defineConfig({
             "test/ci-queue-github-runners.test.ts",
             "test/ci-webhook.test.ts",
             "test/computer-ci-link.test.ts",
+            "test/ci-overflow.test.ts",
             "test/managed-model-fallback.test.ts",
             "test/workspace-export.test.ts",
             "test/code-tools.test.ts",
