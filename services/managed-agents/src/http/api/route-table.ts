@@ -74,6 +74,8 @@ export function matchApiRoute(method: string, suffix: string): Route | null {
   // The organization's settings for sessions (sessions.mdx#organization-default): Org's.
   if (p[0] === "settings" && p.length === 1 && (method === "GET" || method === "PATCH")) return { op: method === "GET" ? "settings.get" : "settings.patch" };
   if (is("POST", 1) && p[0] === "tickets") return { op: "ticket" };
+  // The organization's CI runners (work 168, ci-status.ts): its CiQueue and GitHub runner permission.
+  if (is("GET", 1) && p[0] === "ci") return { op: "ci.get" };
   // Secret writes: organization and session layers; personal secrets remain unavailable over HTTP.
   if (is("GET", 1) && p[0] === "secrets") return { op: "secrets.list" };
   if (is("GET", 3) && p[0] === "secrets" && p[2] === "events") return { op: "secrets.events", sub: p[1] };
@@ -164,6 +166,6 @@ export const ACTOR_OPS = new Set([
   "events.list", "turns.list", "turns.get", "asks.list", "asks.get", "subagents.list", "subagents.get",
   "feed", "occurrences", "mutate",
   "work.threads", "work.thread", "work.overview", "work.doc", "work.doc.revisions", "work.review", "work.search", "work.repository.get", "work.repository.put", "work.repositories",
-  "live", "work.tell", "work.device.start", "work.device.stop", "work.device.stop_all", "work.device.halt", "work.diff", "work.merge", "work.revert", "work.file", "slack.post", "settings.get", "settings.patch",
+  "live", "work.tell", "work.device.start", "work.device.stop", "work.device.stop_all", "work.device.halt", "work.diff", "work.merge", "work.revert", "work.file", "slack.post", "settings.get", "settings.patch", "ci.get",
   "attachments.list", "attachments.get", "attachments.delete", "attachments.put", "attachments.complete", "attachments.fail", "attachments.url",
 ]);

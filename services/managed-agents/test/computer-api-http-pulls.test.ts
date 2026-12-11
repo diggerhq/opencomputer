@@ -71,7 +71,8 @@ describe("pull request webhooks (spec 40.9)", () => {
       repository,
       workflow_job: { id: 1, labels: ["opencomputer"] },
     });
-    expect(await response.json()).toEqual({ handled: false });
+    // Without CI_QUEUE (a deployment without CI runners) nothing takes it.
+    expect(await response.json()).toEqual({ handled: false, skip: "not_deployed" });
     expect(prepare).not.toHaveBeenCalled();
   });
 });

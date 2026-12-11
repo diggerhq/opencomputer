@@ -9,6 +9,15 @@
 #   {"op":"prep","epochMs":..,"hostname":..,"machineId":..,"seed":"<base64>"}
 #                                                       -> {"t":"prepped"}
 #   {"op":"run","jitConfig":".."}                       -> {"t":"out","line":..}* {"t":"exit","code":N}
+#   {"op":"reject","jitConfig":"..","message":".."}     -> as run
+#
+# `reject` (work 168 PR 4) is how the platform fails a queued job it will not
+# run: GitHub cannot fail one queued job, so a runner takes it with
+# ACTIONS_RUNNER_HOOK_JOB_STARTED set to a root-owned script that prints the
+# message and exits 1. The runner fails the job at "Set up job", before any of
+# its steps; the VM is destroyed after it like every other. The hook is written
+# before the runner starts and nothing else is run, so a reject never runs user
+# code. An image without this op answers "unknown op" and the job is not taken.
 #
 # Every clone wakes from the same snapshot: same clock (stale by however long
 # the golden sat), hostname, machine-id and kernel RNG state. `prep` replaces
@@ -29,6 +38,7 @@ import time
 PORT = int(os.environ.get("OC_CI_GUEST_PORT", "1024"))
 RUNNER_DIR = os.environ.get("OC_CI_RUNNER_DIR", "/opt/runner")
 RUNNER_USER = os.environ.get("OC_CI_RUNNER_USER", "runner")
+REJECT_DIR = "/etc/oc-ci-reject"
 RNDADDENTROPY = 0x40085203
 RNDRESEEDCRNG = 0x5207
 ran = False
@@ -65,15 +75,35 @@ def prep(m):
         f.write("\n".join(hosts + [f"127.0.1.1 {name}"]) + "\n")
 
 
-def run(conn, m):
+def reject_hook(message):
+    """The job-started hook of a reject: root-owned, read-only to the runner; prints the message, exits 1."""
+    if not isinstance(message, str) or not message.strip() or len(message) > 2000:
+        raise ValueError("reject needs a message of at most 2000 characters")
+    os.makedirs(REJECT_DIR, mode=0o755, exist_ok=True)
+    os.chmod(REJECT_DIR, 0o755)
+    msg = os.path.join(REJECT_DIR, "message")
+    with open(msg, "w") as f:
+        f.write(message.rstrip("\n") + "\n")
+    os.chmod(msg, 0o644)
+    hook = os.path.join(REJECT_DIR, "job-started.sh")
+    with open(hook, "w") as f:
+        # The message is read from its file, never interpolated into the script.
+        f.write(f"#!/bin/sh\n# oc-ci reject (work 168): fail the job before its first step.\ncat {msg}\nexit 1\n")
+    os.chmod(hook, 0o755)
+    return hook
+
+
+def run(conn, m, hook=None):
     global ran
     if ran:
         raise RuntimeError("this VM ran its job already")
     ran = True
+    env = {"PATH": "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin", "HOME": f"/home/{RUNNER_USER}", "LANG": "C.UTF-8"}
+    if hook:
+        env["ACTIONS_RUNNER_HOOK_JOB_STARTED"] = hook
     cmd = ["runuser", "-u", RUNNER_USER, "--", f"{RUNNER_DIR}/run.sh", "--jitconfig", m["jitConfig"]]
     p = subprocess.Popen(cmd, cwd=RUNNER_DIR, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                         start_new_session=True, env={"PATH": "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
-                                                      "HOME": f"/home/{RUNNER_USER}", "LANG": "C.UTF-8"})
+                         start_new_session=True, env=env)
     try:
         for raw in p.stdout:
             send(conn, {"t": "out", "line": raw.decode("utf-8", "replace").rstrip("\n")})
@@ -104,6 +134,9 @@ def serve(conn):
                     send(conn, {"t": "prepped"})
                 elif op == "run":
                     run(conn, m)
+                elif op == "reject":
+                    # The hook first: if it cannot be written, no runner starts.
+                    run(conn, m, reject_hook(m.get("message")))
                 else:
                     send(conn, {"t": "error", "error": f"unknown op {op}"})
             except OSError:

@@ -9,10 +9,14 @@
 #   ci-runner.sh enable     turn CI on: the marker, ci.slice (slack-presence-limits), the services
 #   ci-runner.sh disable    turn CI off: stop the services (running jobs are cancelled), the
 #                           marker and ci.slice gone, the sessions' limits back
+#   ci-runner.sh apply      what the platform wants (work 168 PR 4): the host agent writes `on` or
+#                           `off` to $SP_RUN/ci-want when the gateway's `ci-marker` says so, and
+#                           oc-ci-want.path runs this, which enables or disables when it differs
 #
-# CI is on when /etc/opencomputer/ci.enabled exists (work 168 PR 4 will set it
-# for organizations on Max). Without it, `install` changes nothing a session
-# notices: no ci.slice, no lower session limits, no service running, no rules.
+# CI is on when /etc/opencomputer/ci.enabled exists; the platform sets it for an
+# organization on Max that turned CI on, and removes it when either stops being
+# so. Without it, `install` changes nothing a session notices: no ci.slice, no
+# lower session limits, no service running, no rules.
 #
 # What `install` puts down (each step a no-op when already so):
 #   user oc-ci (system, no home, groups kvm), group kvm if missing
@@ -42,6 +46,8 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 ETC=/etc/opencomputer
 MARKER=$ETC/ci.enabled
+SP_RUN="${SP_RUN:-/run/slack-presence}"
+WANT=$SP_RUN/ci-want
 NO_KVM=$ETC/ci.no-kvm
 CI_ENV=$ETC/ci.env
 LIBEXEC=/usr/local/libexec/oc-ci
@@ -236,10 +242,35 @@ PrivateTmp=yes
 WantedBy=multi-user.target
 EOF
   local units_changed=$CHANGED
+  # The platform's switch (`apply`): the host agent writes $WANT; root acts on it.
+  CHANGED=0
+  put "$UNITS/oc-ci-want.path" <<EOF
+# Written by deploy/vm/ci-runner.sh.
+[Unit]
+Description=oc-ci: the platform's CI switch, written by the host agent (work 168)
+
+[Path]
+PathChanged=$WANT
+Unit=oc-ci-want.service
+
+[Install]
+WantedBy=multi-user.target
+EOF
+  put "$UNITS/oc-ci-want.service" <<EOF
+# Written by deploy/vm/ci-runner.sh.
+[Unit]
+Description=oc-ci: turn CI on or off as the platform wants (work 168)
+
+[Service]
+Type=oneshot
+Environment=SP_CURRENT=$SP_CURRENT AGENT_USER=$AGENT_USER SP_RUN=$SP_RUN
+ExecStart=/usr/bin/bash $SP_CURRENT/deploy/vm/ci-runner.sh apply
+EOF
+  if (( CHANGED )); then units_changed=1; fi
   if (( units_changed )); then systemctl daemon-reload; fi
   udevadm control --reload 2>/dev/null || true
   systemctl enable -q oc-ci-net.service oc-ci.service oc-ci-disk.service
-  systemctl enable -q --now oc-ci-disk.timer
+  systemctl enable -q --now oc-ci-disk.timer oc-ci-want.path
   # CI's disk now rather than at the next tick; a failure leaves CI on /data/ci.
   "$LIBEXEC/oc-ci-disk" run || warn "oc-ci-disk failed; CI stays on its current root"
 
@@ -295,8 +326,17 @@ case "${1:-}" in
     [[ -x /usr/local/sbin/slack-presence-limits ]] && /usr/local/sbin/slack-presence-limits
     log "CI off"
     ;;
+  apply)
+    # Only `on` or `off`, from the host agent; anything else (or no file) leaves CI as it is.
+    want="$(head -c 8 "$WANT" 2>/dev/null | tr -d '[:space:]')" || want=
+    case "$want" in
+      on) if [[ -f "$MARKER" ]]; then log "CI on already"; else exec bash "${BASH_SOURCE[0]}" enable; fi ;;
+      off) if [[ -f "$MARKER" ]]; then exec bash "${BASH_SOURCE[0]}" disable; else log "CI off already"; fi ;;
+      *) log "nothing wanted (${want:-no $WANT})" ;;
+    esac
+    ;;
   *)
-    echo "usage: ci-runner.sh install | enable | disable" >&2
+    echo "usage: ci-runner.sh install | enable | disable | apply" >&2
     exit 2
     ;;
 esac

@@ -68,16 +68,19 @@ export class GitHubMintError extends Error {
   readonly code: GitHubMintErrorCode;
   readonly retryable: boolean;
   readonly retryAfterSeconds?: number;
+  /** The HTTP status GitHub answered, where one was read (the CI router's runner-group fallback reads 403 and 422). */
+  readonly status?: number;
 
   constructor(
     code: GitHubMintErrorCode,
     message: string,
-    options: { retryable?: boolean; retryAfterSeconds?: number } = {},
+    options: { retryable?: boolean; retryAfterSeconds?: number; status?: number } = {},
   ) {
     super(message);
     this.code = code;
     this.retryable = options.retryable ?? false;
     this.retryAfterSeconds = options.retryAfterSeconds;
+    if (options.status !== undefined) this.status = options.status;
   }
 }
 
@@ -755,7 +758,7 @@ async function gitHubJson<T>(
     throw new GitHubMintError(
       "github_unavailable",
       `GitHub request failed with ${response.status}`,
-      { retryable: response.status >= 500 },
+      { retryable: response.status >= 500, status: response.status },
     );
   }
   if (response.status === 204) return undefined as T;
@@ -898,7 +901,7 @@ export async function createGitHubCheckRun(input: {
   headSha: string;
   name: string;
   status?: "queued" | "completed";
-  conclusion?: "skipped";
+  conclusion?: "skipped" | "failure";
   detailsUrl?: string;
   output: GitHubCheckRunOutput;
 }): Promise<number | null> {
@@ -1003,7 +1006,7 @@ export async function listGitHubPullRequestFiles(input: {
  * else. These permissions are the App's, never an agent's: they stay out of
  * `GITHUB_PERMISSION_KEYS` and `AGENT_GITHUB_PERMISSIONS`.
  */
-const RUNNER_GITHUB_PERMISSIONS: Readonly<GitHubPermissions> = Object.freeze({
+export const RUNNER_GITHUB_PERMISSIONS: Readonly<GitHubPermissions> = Object.freeze({
   organization_self_hosted_runners: "write",
   metadata: "read",
 });

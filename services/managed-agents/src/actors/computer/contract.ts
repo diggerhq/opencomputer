@@ -6,6 +6,7 @@ import type { Access, Principal } from "../../auth/principal.js";
 import type { RoleSpec, SessionRow } from "../org/contract.js";
 import type { AssertedApiKey } from "../../edge/auth.js";
 import type { OrgFallbackKind, OrgKeyProvider } from "./held-for-org/model-access/org-model-key.js";
+import type { CalvinCiSize, CalvinCiStatus } from "../../host-protocol/frames.js";
 
 /** The organization's model fallbacks (work 164), as the dashboard routes name them. */
 export type { OrgFallbackKind, OrgKeyProvider };
@@ -77,7 +78,43 @@ export interface ComputerRpc {
   interaction(p: Principal, c: { interaction: unknown; sessionId?: string }): Promise<SlackModalReply>;
   /** A person left the workspace, was deactivated or became a guest; their subscriptions go. */
   memberLeft(slackUserId: string): Promise<void>;
+
+  // ---------------------------------------------------------------- the CI queue (work 168)
+  /**
+   * Whether the computer can take CI jobs now. With `wake`, a parked or missing computer is started
+   * (the API's wake path), and the answer is `waking` until its host is welcomed.
+   */
+  ciPrepare(wake: boolean): Promise<CiReadiness>;
+  /** One request to oc-ci on the host (`ci-assign`, `ci-status`, `ci-drain`); never throws. */
+  ciAsk(req: CiAsk): Promise<CiAnswer>;
+  /** CI jobs run here until `until` (epoch ms): the computer is busy (no park, no resize) until then. 0 ends it. */
+  ciLease(until: number): Promise<void>;
 }
+
+/** The CI queue's requests to oc-ci, as the `ci-*` frames without their id. */
+export type CiAsk =
+  | { t: "ci-assign"; jobId: string; size: CalvinCiSize; jitConfig: string; reject?: string }
+  | { t: "ci-status" }
+  | { t: "ci-drain"; cancel?: boolean };
+
+/** oc-ci's answer (`ci-result` without its id); `code` `unavailable` or `timeout` when the host could not be asked. */
+export interface CiAnswer {
+  ok: boolean;
+  code?: string;
+  error?: string;
+  index?: number;
+  status?: CalvinCiStatus;
+  drained?: boolean;
+}
+
+export type CiReadiness =
+  | { state: "ready" }
+  /** Started or waking; ask again. */
+  | { state: "waking" }
+  /** Parked, not asked to wake. */
+  | { state: "asleep" }
+  /** It cannot take CI jobs (a host too old for protocol 7, or a computer that will not wake). */
+  | { state: "unavailable"; reason: string };
 
 /** A Slack modal's answer, as the edge returns it to Slack. */
 export interface SlackModalReply {

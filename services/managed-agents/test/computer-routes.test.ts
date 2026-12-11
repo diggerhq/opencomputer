@@ -108,7 +108,8 @@ describe("computer routes", () => {
     const welcomed = nextMessage(socket, "welcome");
     socket.send(JSON.stringify({ t: "hello", protocol: 6, hostId: ACCOUNT, version: "test", sessions: [] }));
     const welcome = await welcomed;
-    expect(welcome).toMatchObject({ protocol: CALVIN_PROTOCOL_VERSION, people: [], credentials: { slackBotToken: "" } });
+    // A host at protocol 6 is welcomed at 6 (the agreed protocol: min of the two; work 168).
+    expect(welcome).toMatchObject({ protocol: 6, people: [], credentials: { slackBotToken: "" } });
     // No managed key bound for the organization yet: the shared key, on Anthropic.
     expect(welcome.credentials.anthropicBaseUrl).toBeUndefined();
     // Telemetry is off (work 054: no TELEMETRY_SIGNING_KEY): no host credential.

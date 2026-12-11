@@ -43,6 +43,8 @@ const COMPUTER_API_ROUTES: ReadonlyArray<{
   { methods: new Set(["POST"]), pattern: route("/tickets") },
   // The organization's API settings: apiAccessDefault (docs/api/sessions.mdx).
   { methods: new Set(["GET", "PATCH"]), pattern: route("/settings") },
+  // The organization's CI runners: queue, overflow use, GitHub runner permission (work 168).
+  { methods: new Set(["GET"]), pattern: route("/ci") },
   { methods: new Set(["GET", "POST"]), pattern: route("/sessions") },
   { methods: new Set(["GET", "PATCH"]), pattern: route(`/sessions/${SEG}`) },
   {

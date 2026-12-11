@@ -13,12 +13,15 @@
 //   (the reaper leaves a leased index alone).
 // - Draining is one way: no new job is taken, and with `cancel` the running
 //   ones are stopped too. The service's stop (SIGTERM) is a drain with cancel.
+// - A reject (work 168 PR 4) holds no slot units: its clone takes one of the
+//   reject indexes (ci-protocol.ts), restores the golden's own size, and runs
+//   the guest's `reject`, never `run`; a full reject pool is `full`.
 
-import { CI_SIZES, type CiErrorCode, type CiSize, type CiStatus, type CloneView } from '../ci-protocol.js';
+import { CI_SIZES, type CiErrorCode, type CiSize, type CiStatus, type CloneView, MAX_REJECTS, REJECT_INDEX_BASE } from '../ci-protocol.js';
 import { Clone, type CloneDeps } from './clone.js';
 import { type Golden, howServed, resolveGolden, servedSizes, stage } from './golden.js';
 import { errMsg } from './log.js';
-import { Slots } from './slots.js';
+import { type Lease, Slots } from './slots.js';
 
 export class Refused extends Error {
   constructor(
@@ -40,6 +43,8 @@ export class CiService {
   readonly slots: Slots;
   private readonly clones = new Map<string, { clone: Clone; done: Promise<CloneView> }>();
   private readonly recent: CloneView[] = [];
+  /** Live reject clones: jobId → index. */
+  private readonly rejects = new Map<string, number>();
   private golden?: Golden;
   private notReady?: string = 'starting';
   draining = false;
@@ -70,11 +75,13 @@ export class CiService {
     }
   }
 
-  /** Take a job: a slot lease and a clone, started now. Throws `Refused`. */
-  assign(jobId: string, size: CiSize, jitConfig: string): { index: number } {
+  /** Take a job: a slot lease and a clone, started now; with `reject`, a reject clone (no slot units). Throws `Refused`. */
+  assign(jobId: string, size: CiSize, jitConfig: string, reject?: string): { index: number } {
     if (this.draining) throw new Refused('draining', 'this computer is draining; it takes no new CI jobs');
     const g = this.golden;
     if (this.notReady || !g) throw new Refused('unavailable', this.notReady ?? 'no golden image');
+    if (this.clones.has(jobId)) throw new Refused('duplicate', `job ${jobId} is already running here`);
+    if (reject !== undefined) return this.reject(g, jobId, jitConfig, reject);
     const how = howServed(g.meta, size);
     if (!how) throw new Refused('unsupported-size', `golden ${g.name} does not serve ${size} (it serves ${servedSizes(g.meta).join(', ')})`);
     const lease = this.slots.take(jobId, size);
@@ -83,14 +90,35 @@ export class CiService {
     if (lease === 'full') throw new Refused('full', `${size} needs ${CI_SIZES[size].slots} slots; ${this.slots.free} of ${this.slots.total} free`);
     const clone = new Clone(this.d, lease, g, how === 'resize');
     this.d.log('info', 'clone.assigned', { jobId, size, index: lease.index, golden: g.name, freeSlots: this.slots.free });
+    this.start(clone, jitConfig, () => this.slots.release(jobId));
+    return { index: lease.index };
+  }
+
+  /** A reject clone: the golden's own size (the smallest served, when it has none), a reject index, no slot units. */
+  private reject(g: Golden, jobId: string, jitConfig: string, message: string): { index: number } {
+    const size = servedSizes(g.meta).find((s) => howServed(g.meta, s) === 'exact') ?? servedSizes(g.meta)[0];
+    if (!size) throw new Refused('unavailable', `golden ${g.name} serves no size`);
+    const taken = new Set([...this.rejects.values()]);
+    let index = REJECT_INDEX_BASE;
+    while (taken.has(index)) index++;
+    if (index >= REJECT_INDEX_BASE + MAX_REJECTS) throw new Refused('full', `${MAX_REJECTS} rejects are running already`);
+    this.rejects.set(jobId, index);
+    const lease: Lease = { jobId, size, index, units: 0 };
+    const clone = new Clone(this.d, lease, g, howServed(g.meta, size) === 'resize', message);
+    this.d.log('info', 'clone.assigned', { jobId, size, index, golden: g.name, reject: true });
+    this.start(clone, jitConfig, () => this.rejects.delete(jobId));
+    return { index };
+  }
+
+  private start(clone: Clone, jitConfig: string, release: () => void) {
+    const jobId = clone.lease.jobId;
     const done = clone.run(jitConfig).finally(() => {
-      this.slots.release(jobId);
+      release();
       this.clones.delete(jobId);
       this.recent.unshift({ ...clone.view });
       this.recent.length = Math.min(this.recent.length, RECENT);
     });
     this.clones.set(jobId, { clone, done });
-    return { index: lease.index };
   }
 
   status(): CiStatus {
@@ -122,9 +150,9 @@ export class CiService {
     return r;
   }
 
-  /** The indexes the reaper leaves alone. */
+  /** The indexes the reaper leaves alone: the slots' and the rejects'. */
   live(): Set<number> {
-    return this.slots.indexes();
+    return new Set([...this.slots.indexes(), ...this.rejects.values()]);
   }
 }
 

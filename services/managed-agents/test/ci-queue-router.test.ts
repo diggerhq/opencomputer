@@ -1,0 +1,275 @@
+// Work 168 PR 4: the CI queue's router (src/actors/ci-queue/router.ts) over a real SQLite store,
+// with GitHub, the computer and the clock faked: idempotency, assignment, the wait and its
+// deadline, the fail path, runner swaps and releases, and the reaper.
+
+import { describe, expect, it, vi } from "vitest";
+
+import type { CiAnswer, CiAsk, CiReadiness } from "../src/actors/computer/contract.js";
+import type { CiJobEvent } from "../src/actors/ci-queue/contract.js";
+import { unavailableOverflow, type OverflowLauncher } from "../src/actors/ci-queue/overflow.js";
+import type { Eligibility } from "../src/actors/ci-queue/route.js";
+import { ASSIGN_TIMEOUT_MS, CiRouter, LEASE_MS, RUN_TIMEOUT_MS } from "../src/actors/ci-queue/router.js";
+import { CiJobStore } from "../src/actors/ci-queue/store.js";
+import { sqlStorage } from "./fixtures/computer-sql.js";
+
+const T0 = 1_700_000_000_000;
+
+function harness(opts: { eligibility?: Eligibility; overflow?: OverflowLauncher } = {}) {
+  const clock = { now: T0 };
+  let nextRunner = 100;
+  const store = new CiJobStore(sqlStorage());
+  const github = {
+    jitRunner: vi.fn(async (r: { name: string }) => ({ runnerId: nextRunner++, name: r.name, encodedJitConfig: "jit-secret" })),
+    deleteRunner: vi.fn(async (_r: { runnerId: number }) => undefined),
+    failCheck: vi.fn(async () => true),
+  };
+  const state: { readiness: CiReadiness; answer: (req: CiAsk) => CiAnswer } = {
+    readiness: { state: "ready" },
+    answer: () => ({ ok: true, index: 1 }),
+  };
+  const computer = {
+    ciPrepare: vi.fn(async (_wake: boolean) => state.readiness),
+    ciAsk: vi.fn(async (req: CiAsk) => state.answer(req)),
+    ciLease: vi.fn(async (_until: number) => undefined),
+  };
+  const ctl = { eligibility: opts.eligibility ?? ({ kind: "eligible", overflow: false } as Eligibility), throws: false };
+  const router = new CiRouter({
+    store,
+    accountId: "org_1",
+    github,
+    computer,
+    eligibility: async () => {
+      if (ctl.throws) throw new Error("billing down");
+      return { eligibility: ctl.eligibility, overflowCapUsd: 50 };
+    },
+    overflow: opts.overflow ?? unavailableOverflow,
+    appUrl: "https://app.test",
+    now: () => clock.now,
+    log: () => undefined,
+    runnerName: (jobId) => `oc-${String(jobId)}`,
+  });
+  let delivery = 0;
+  const event = (action: CiJobEvent["action"], jobId: number, extra: Partial<CiJobEvent> = {}) =>
+    router.event({
+      action,
+      deliveryId: `d${String(++delivery)}`,
+      jobId,
+      runId: 9,
+      installationId: "ghi_1",
+      githubInstallationId: 42,
+      org: "acme",
+      repository: "acme/app",
+      privateRepository: true,
+      headSha: "a".repeat(40),
+      labels: ["opencomputer"],
+      size: "2x8",
+      ...extra,
+    });
+  return { clock, store, github, computer, state, ctl, router, event };
+}
+
+describe("CI router", () => {
+  it("queues a job and assigns it to the computer with a JIT runner, leasing the computer busy", async () => {
+    const h = harness();
+    expect(await h.event("queued", 1)).toEqual({ outcome: "taken", state: "queued" });
+    await h.router.pump();
+    expect(h.store.get(1)).toMatchObject({ state: "assigned", runnerId: 100, runnerName: "oc-1" });
+    expect(h.computer.ciPrepare).toHaveBeenCalledWith(true);
+    expect(h.computer.ciAsk).toHaveBeenCalledWith({ t: "ci-assign", jobId: "1", size: "2x8", jitConfig: "jit-secret" });
+    expect(h.github.jitRunner).toHaveBeenCalledWith({ org: "acme", installationId: "ghi_1", name: "oc-1", labels: ["opencomputer"] });
+    expect(h.computer.ciLease).toHaveBeenLastCalledWith(T0 + LEASE_MS);
+  });
+
+  it("is idempotent: a redelivery and a second queued for the job change nothing", async () => {
+    const h = harness();
+    const e = { action: "queued" as const, deliveryId: "same", jobId: 1, runId: 9, installationId: "ghi_1", githubInstallationId: 42, org: "acme", repository: "acme/app", privateRepository: true, headSha: "a".repeat(40), labels: ["opencomputer"], size: "2x8" as const };
+    expect((await h.router.event(e)).outcome).toBe("taken");
+    expect((await h.router.event(e)).outcome).toBe("duplicate");
+    await h.router.pump();
+    expect(await h.event("queued", 1)).toEqual({ outcome: "duplicate", state: "assigned" });
+    await h.router.pump();
+    expect(h.github.jitRunner).toHaveBeenCalledTimes(1);
+  });
+
+  it("runs, completes and deletes a runner that did not remove itself; the lease ends", async () => {
+    const h = harness();
+    await h.event("queued", 1);
+    await h.router.pump();
+    expect((await h.event("in_progress", 1, { runnerId: 100, runnerName: "oc-1" })).state).toBe("running");
+    h.clock.now = T0 + 3 * 60_000;
+    expect(await h.event("completed", 1, { runnerId: 100, conclusion: "success" })).toEqual({ outcome: "taken", state: "done" });
+    expect(h.store.recent(h.clock.now)[0]).toMatchObject({ status: "succeeded", ranOn: "computer", minutes: 3, reason: null });
+    expect(h.github.deleteRunner).toHaveBeenCalledWith({ org: "acme", installationId: "ghi_1", runnerId: 100 });
+    expect(await h.event("completed", 1, { runnerId: 100 })).toEqual({ outcome: "duplicate", state: "done" });
+    await h.router.tick();
+    expect(h.computer.ciLease).toHaveBeenLastCalledWith(0);
+  });
+
+  it("counts units: an 8x32 job takes 4, and the host's full stops a burst", async () => {
+    const h = harness();
+    await h.event("queued", 1, { size: "8x32", labels: ["opencomputer-8cpu"] });
+    await h.event("queued", 2, { size: "8x32", labels: ["opencomputer-8cpu"] });
+    await h.event("queued", 3);
+    h.state.answer = (req) => (req.t === "ci-assign" && req.jobId === "2" ? { ok: false, code: "full", error: "no memory" } : { ok: true });
+    await h.router.pump();
+    expect(h.store.get(1)?.state).toBe("assigned");
+    expect(h.store.get(2)?.state).toBe("queued");
+    // After `full`, nothing else is tried on the host in that pass; the unused runner is deleted.
+    expect(h.store.get(3)?.state).toBe("queued");
+    expect(h.github.deleteRunner).toHaveBeenCalledWith(expect.objectContaining({ runnerId: 101 }));
+    expect(h.store.usedUnits()).toBe(4);
+  });
+
+  it("waits for a slot, then fails at 5 minutes with a check run and a reject runner", async () => {
+    const h = harness();
+    h.state.answer = (req) => (req.t === "ci-assign" && !req.reject ? { ok: false, code: "full" } : { ok: true });
+    await h.event("queued", 1);
+    await h.router.pump();
+    expect(h.store.get(1)).toMatchObject({ state: "queued", reason: "every slot is taken" });
+    h.clock.now = T0 + 5 * 60_000;
+    await h.router.tick();
+    expect(h.github.failCheck).toHaveBeenCalledWith(
+      { installationId: "ghi_1", repository: "acme/app", headSha: "a".repeat(40) },
+      expect.objectContaining({ title: "No OpenComputer CI slot was free for 5 minutes", link: "https://app.test/ci#overflow" }),
+    );
+    const reject = h.computer.ciAsk.mock.calls.map((c) => c[0]).find((r) => r.t === "ci-assign" && r.reject);
+    expect(reject).toMatchObject({ t: "ci-assign", jobId: "1", size: "2x8" });
+    expect((reject as { reject: string }).reject).toContain("https://app.test/ci#overflow");
+    expect(h.store.get(1)).toMatchObject({ state: "rejecting", failCode: "overflow_off" });
+    expect(h.store.recent(h.clock.now)[0]).toMatchObject({ id: "1", status: "failed", reason: "overflow_off", ranOn: null });
+    // A reject holds no units.
+    expect(h.store.usedUnits()).toBe(0);
+  });
+
+  it("not Max fails at once with the check run alone (oc-ci is off there)", async () => {
+    const h = harness({ eligibility: { kind: "ineligible", code: "not_max" } });
+    await h.event("queued", 1);
+    await h.router.pump();
+    expect(h.store.get(1)).toMatchObject({ state: "failed", failCode: "plan_required" });
+    expect(h.github.failCheck).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ link: "https://app.test/billing" }));
+    expect(h.computer.ciAsk).not.toHaveBeenCalled();
+    expect(h.github.jitRunner).not.toHaveBeenCalled();
+  });
+
+  it("a public repository and a personal account fail on the webhook, with no runner", async () => {
+    const h = harness();
+    expect((await h.event("queued", 1, { privateRepository: false })).state).toBe("failed");
+    expect((await h.event("queued", 2, { org: null })).state).toBe("failed");
+    expect(h.github.failCheck).toHaveBeenCalledTimes(2);
+    expect(h.github.jitRunner).not.toHaveBeenCalled();
+  });
+
+  it("a waking computer: the wake counts against the wait; a computer still down gets no reject", async () => {
+    const h = harness();
+    h.state.readiness = { state: "waking" };
+    await h.event("queued", 1);
+    await h.router.pump();
+    expect(h.store.get(1)).toMatchObject({ state: "queued", reason: "the computer is waking" });
+    h.clock.now = T0 + 5 * 60_000;
+    await h.router.tick();
+    expect(h.store.get(1)?.state).toBe("failed");
+    expect(h.computer.ciAsk).not.toHaveBeenCalled();
+  });
+
+  it("billing that throws is an unknown plan: the job waits", async () => {
+    const h = harness();
+    h.ctl.throws = true;
+    await h.event("queued", 1);
+    await h.router.pump();
+    expect(h.store.get(1)).toMatchObject({ state: "queued", reason: "confirming the plan" });
+    h.ctl.throws = false;
+    await h.router.pump();
+    expect(h.store.get(1)?.state).toBe("assigned");
+  });
+
+  it("overflow takes a job the computer cannot, and holds no units for it", async () => {
+    const launch = vi.fn(async () => ({ outcome: "launched" as const, ref: "lmv-1" }));
+    const h = harness({ eligibility: { kind: "eligible", overflow: true }, overflow: { launch } });
+    h.state.answer = () => ({ ok: false, code: "full" });
+    await h.event("queued", 1);
+    await h.router.pump();
+    expect(h.store.get(1)?.state).toBe("overflow");
+    expect(launch).toHaveBeenCalledWith(expect.objectContaining({ accountId: "org_1", jobId: 1, capUsd: 50 }));
+    expect(h.store.usedUnits()).toBe(0);
+    expect(h.store.recent(h.clock.now)[0]).toMatchObject({ status: "running", ranOn: "overflow" });
+  });
+
+  it("an overflow refusal fails the job at its deadline with overflow's reason code", async () => {
+    const launch = vi.fn(async () => ({ outcome: "refused" as const, reason: "the overflow cap is reached", code: "cap_reached" }));
+    const h = harness({ eligibility: { kind: "eligible", overflow: true }, overflow: { launch } });
+    h.state.answer = (req) => (req.t === "ci-assign" && !req.reject ? { ok: false, code: "full" } : { ok: true });
+    await h.event("queued", 1);
+    h.clock.now = T0 + 5 * 60_000;
+    await h.router.tick();
+    expect(h.store.get(1)).toMatchObject({ state: "rejecting", failCode: "cap_reached" });
+  });
+
+  it("a job that starts on another job's runner takes it; the other takes the starter's", async () => {
+    const h = harness();
+    await h.event("queued", 1);
+    await h.event("queued", 2);
+    await h.router.pump();
+    expect(h.store.get(1)?.runnerId).toBe(100);
+    expect(h.store.get(2)?.runnerId).toBe(101);
+    await h.event("in_progress", 2, { runnerId: 100, runnerName: "oc-1" });
+    expect(h.store.get(2)).toMatchObject({ state: "running", runnerId: 100 });
+    expect(h.store.get(1)).toMatchObject({ state: "assigned", runnerId: 101 });
+    await h.event("in_progress", 1, { runnerId: 101 });
+    expect(h.store.get(1)).toMatchObject({ state: "running", runnerId: 101 });
+    expect(h.store.usedUnits()).toBe(2);
+  });
+
+  it("a job cancelled while assigned hands its runner to a waiting job with its labels", async () => {
+    const h = harness();
+    h.state.answer = (req) => (req.t === "ci-assign" && req.jobId === "2" ? { ok: false, code: "full" } : { ok: true });
+    await h.event("queued", 1);
+    await h.event("queued", 2);
+    await h.router.pump();
+    expect(h.store.get(2)?.state).toBe("queued");
+    h.github.deleteRunner.mockClear();
+    await h.event("completed", 1, { conclusion: "cancelled" });
+    expect(h.store.get(1)?.state).toBe("done");
+    expect(h.store.get(2)).toMatchObject({ state: "assigned", runnerId: 100 });
+    expect(h.github.deleteRunner).not.toHaveBeenCalled();
+  });
+
+  it("a runner no job started on is taken back and the job assigned again", async () => {
+    const h = harness();
+    await h.event("queued", 1);
+    await h.router.pump();
+    h.clock.now = T0 + ASSIGN_TIMEOUT_MS;
+    await h.router.tick();
+    expect(h.github.deleteRunner).toHaveBeenCalledWith(expect.objectContaining({ runnerId: 100 }));
+    expect(h.store.get(1)).toMatchObject({ state: "assigned", runnerId: 101 });
+  });
+
+  it("a runner GitHub will not delete (busy) is kept: its job did start", async () => {
+    const h = harness();
+    await h.event("queued", 1);
+    await h.router.pump();
+    h.github.deleteRunner.mockRejectedValueOnce(new Error("runner is busy"));
+    h.clock.now = T0 + ASSIGN_TIMEOUT_MS;
+    await h.router.tick();
+    expect(h.store.get(1)).toMatchObject({ state: "assigned", runnerId: 100 });
+  });
+
+  it("a running job past the run timeout ends and frees its units", async () => {
+    const h = harness();
+    await h.event("queued", 1);
+    await h.router.pump();
+    await h.event("in_progress", 1, { runnerId: 100 });
+    h.clock.now = T0 + RUN_TIMEOUT_MS;
+    expect(await h.router.tick()).toBeNull();
+    expect(h.store.get(1)).toMatchObject({ state: "done", reason: "timed out" });
+    expect(h.store.usedUnits()).toBe(0);
+  });
+
+  it("the alarm comes back in 15 seconds while a job waits, sooner at its deadline", async () => {
+    const h = harness();
+    h.state.readiness = { state: "waking" };
+    await h.event("queued", 1);
+    expect(await h.router.tick()).toBe(T0 + 15_000);
+    h.clock.now = T0 + 5 * 60_000 - 5_000;
+    expect(await h.router.tick()).toBe(T0 + 5 * 60_000);
+  });
+});

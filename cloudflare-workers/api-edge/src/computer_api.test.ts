@@ -226,6 +226,7 @@ describe("computer API allowlist", () => {
     ["POST", "/computer/tickets"],
     ["GET", "/computer/settings"],
     ["PATCH", "/computer/settings"],
+    ["GET", "/computer/ci"],
     ["GET", "/computer/sessions"],
     ["POST", "/computer/sessions"],
     ["GET", "/computer/sessions/cs_01h"],
@@ -297,6 +298,8 @@ describe("computer API allowlist", () => {
     ["POST", "/computer/slack/install"],
     ["PUT", "/computer/settings"],
     ["GET", "/computer/settings/apiAccessDefault"],
+    ["POST", "/computer/ci"],
+    ["GET", "/computer/ci/jobs"],
     // No handler behind them in managed-agents.
     ["GET", "/computer/work/items"],
     ["GET", "/computer/work/items/22"],
