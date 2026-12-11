@@ -7,7 +7,6 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ApiError } from '@/api/errors'
 import { AuthContext, type AuthContextValue } from '@/hooks/useAuth'
-import { switchWorkflowsPrompt } from '@/lib/ci'
 
 const capture = vi.hoisted(() => vi.fn())
 vi.mock('posthog-js', () => ({ default: { capture } }))
@@ -25,11 +24,6 @@ const ci = vi.hoisted(() => ({
 vi.mock('@/managed-agents/ci-api', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/managed-agents/ci-api')>()),
   ...ci,
-}))
-const computer = vi.hoisted(() => ({ createSession: vi.fn() }))
-vi.mock('@/managed-agents/computer-api', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('@/managed-agents/computer-api')>()),
-  ...computer,
 }))
 const work = vi.hoisted(() => ({ getRepositories: vi.fn() }))
 vi.mock('@/managed-agents/work/api', async (importOriginal) => ({
@@ -141,7 +135,6 @@ beforeEach(() => {
   ci.putCiSettings.mockImplementation((next: unknown) => Promise.resolve(next))
   ci.getCiStatus.mockResolvedValue(status())
   work.getRepositories.mockResolvedValue(repos)
-  computer.createSession.mockResolvedValue({ id: 'cs_1' })
 })
 
 afterEach(() => {
@@ -168,10 +161,6 @@ async function render() {
           <MemoryRouter initialEntries={['/ci']}>
             <Routes>
               <Route path="/ci" element={<CI />} />
-              <Route
-                path="/computer/work/t/:id"
-                element={<p data-testid="thread">thread</p>}
-              />
             </Routes>
           </MemoryRouter>
         </QueryClientProvider>
@@ -242,8 +231,6 @@ describe('CI page', () => {
     expect(link('Approve on GitHub')?.getAttribute('href')).toContain(
       '/permissions/update',
     )
-    expect(button('Switch to OpenComputer CI')?.disabled).toBe(true)
-    expect(text()).toContain('Approve the runner permission first.')
   })
 
   it('shows why a job failed, with the fix', async () => {
@@ -275,24 +262,20 @@ describe('CI page', () => {
     expect(link('Raise the cap')?.getAttribute('href')).toBe('#overflow')
   })
 
-  it('starts an agent session that switches the workflows', async () => {
+  it('shows a prompt to copy and the repositories that can run CI', async () => {
     await render()
-    act(() => button('Switch to OpenComputer CI')?.click())
-    for (let i = 0; i < 5; i++) await flush()
-    expect(computer.createSession).toHaveBeenCalledWith(
-      switchWorkflowsPrompt({ owner: 'acme', name: 'app' }),
-      expect.any(Function),
+    expect(text()).toContain('1 repository can run CI here')
+    expect(text()).toContain(
+      "Switch this repository's GitHub Actions workflows",
     )
-    expect(container.querySelector('[data-testid="thread"]')).not.toBeNull()
+    expect(button('Copy')).toBeDefined()
   })
 
-  it('keeps the switch off until CI is on', async () => {
+  it('keeps the CI switch off until it is turned on', async () => {
     ci.getCiSettings.mockResolvedValue(null)
     await render()
     const enabled = container.querySelector('#ci-enabled')
     expect(enabled?.getAttribute('aria-checked')).toBe('false')
-    expect(button('Switch to OpenComputer CI')?.disabled).toBe(true)
-    expect(text()).toContain('Turn on CI first.')
   })
 
   it('reads a 404 status as no CI data yet, not an error', async () => {

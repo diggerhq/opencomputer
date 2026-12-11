@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Link, useNavigate } from 'react-router-dom'
+import { Link } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   CircleAlert,
@@ -7,7 +7,6 @@ import {
   Gauge,
   GitPullRequest,
   Layers,
-  Loader2,
   type LucideIcon,
 } from 'lucide-react'
 import { ApiError } from '@/api/errors'
@@ -20,6 +19,7 @@ import {
   SettingsSection,
 } from '@/components/settings'
 import { StatusBadge } from '@/components/status-badge'
+import { CopyLabel } from '@/components/copy-row'
 import { Input } from '@/components/form'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
@@ -46,10 +46,11 @@ import {
   ciReason,
   formatCiUsd,
   parseCap,
-  switchWorkflowsPrompt,
+  SWITCH_WORKFLOWS_PROMPT,
   topupNudge,
 } from '@/lib/ci'
 import { notifyError } from '@/lib/errors'
+import { useCopy } from '@/lib/use-copy'
 import { cn } from '@/lib/utils'
 import {
   CI_DEFAULTS,
@@ -62,20 +63,14 @@ import {
   type CiSettings,
   type CiStatus,
 } from '@/managed-agents/ci-api'
-import { createSession } from '@/managed-agents/computer-api'
 import { relativeTime } from '@/managed-agents/computer-state'
 import { githubInstallationSettingsUrl } from '@/managed-agents/github-connection'
-import {
-  getRepositories,
-  useOrg,
-  workKeys,
-  type GrantingInstallation,
-} from '@/managed-agents/work/api'
+import { getRepositories, useOrg, workKeys } from '@/managed-agents/work/api'
 
 // CI runners on the computer (serverless-agents-ws work 168): the Max gate,
 // the two ticks and the overflow cap, the GitHub permission, the slots and
-// this month's overflow, recent jobs, and the agent that switches a
-// repository's workflows.
+// this month's overflow, recent jobs, and a prompt that switches a
+// repository's workflows in the person's own coding agent.
 
 const CAPACITY = `${CI_GUARANTEED_SLOTS} jobs at once guaranteed, up to ${CI_BURST_SLOTS} when they fit. Overflow runs the rest at $${CI_OVERFLOW_USD_PER_MINUTE}/min per 2 vCPU.`
 
@@ -142,8 +137,8 @@ function CiUpgrade({ usagePlan }: { usagePlan: UsagePlanId | undefined }) {
           >
             Per 2 vCPU, from prepaid credits, up to a monthly cap you set.
           </Feature>
-          <Feature icon={GitPullRequest} title="Switched for you">
-            An agent opens the pull request that moves your workflows.
+          <Feature icon={GitPullRequest} title="One prompt to switch">
+            Paste it into your coding agent; it opens the pull request.
           </Feature>
         </div>
       </div>
@@ -248,10 +243,7 @@ function CiMax() {
         loading={status.isLoading}
         notWired={notWired}
       />
-      <SwitchSection
-        enabled={ci?.enabled ?? false}
-        installations={status.data?.github.installations}
-      />
+      <SwitchSection />
     </div>
   )
 }
@@ -702,121 +694,69 @@ function JobRow({ job }: { job: CiJob }) {
   )
 }
 
-const REPOS_SHOWN = 6
-
-function SwitchSection({
-  enabled,
-  installations,
-}: {
-  enabled: boolean
-  installations: CiInstallation[] | undefined
-}) {
+function SwitchSection() {
   const org = useOrg()
   const repos = useQuery({
     queryKey: workKeys.repositories(org),
     queryFn: getRepositories,
   })
-  const [all, setAll] = useState(false)
-  const permission = new Map(installations?.map((i) => [i.id, i.runners]))
-  const rows = (repos.data ?? [])
-    .filter((i) => !isPersonal(i))
-    .flatMap((i) => i.repositories.map((r) => ({ installation: i, repo: r })))
-  const shown = all ? rows : rows.slice(0, REPOS_SHOWN)
+  const [copied, copy] = useCopy(SWITCH_WORKFLOWS_PROMPT)
+  const orgs = (repos.data ?? []).filter((i) => !isPersonal(i))
+  const all = orgs.flatMap((i) => i.repositories)
+  const runnable = all.filter((r) => r.private).length
   return (
     <SettingsSection
       title="Switch your workflows"
-      description={`An agent opens a pull request that changes ubuntu-latest jobs to ${CI_LABELS.small}. macOS, Windows and self-hosted jobs stay as they are.`}
-      action={
-        rows.length > REPOS_SHOWN ? (
-          <SettingsAction onClick={() => setAll((v) => !v)}>
-            {all ? 'Show fewer' : `Show all ${rows.length}`}
-          </SettingsAction>
-        ) : null
-      }
+      description="Paste this into your coding agent, in each repository you want on OpenComputer CI. It opens one pull request."
     >
-      {repos.isLoading ? (
-        <SettingsRowSkeleton label={false} />
-      ) : rows.length === 0 ? (
-        <SettingsRow
-          action={
+      <SettingsRow
+        action={
+          orgs.length === 1 ? (
             <SettingsAction asChild>
-              <Link to="/managed-agents/connections">Connect GitHub</Link>
+              <a href={orgs[0].settingsUrl} target="_blank" rel="noreferrer">
+                Configure
+                <ExternalLink aria-hidden />
+              </a>
             </SettingsAction>
-          }
-        >
-          <p className="text-muted-foreground">
-            {repos.isError
-              ? "Couldn't load your repositories."
-              : 'No repositories from a GitHub organization yet.'}
-          </p>
-        </SettingsRow>
-      ) : (
-        shown.map(({ installation, repo }) => (
-          <SwitchRow
-            key={`${installation.id}:${repo.id}`}
-            installation={installation}
-            repo={repo}
-            blocked={
-              !enabled
-                ? 'Turn on CI first.'
-                : permission.get(installation.id) === 'missing'
-                  ? 'Approve the runner permission first.'
-                  : !repo.private
-                    ? 'Public repositories run on GitHub.'
-                    : null
-            }
-          />
-        ))
-      )}
-    </SettingsSection>
-  )
-}
-
-function SwitchRow({
-  installation,
-  repo,
-  blocked,
-}: {
-  installation: GrantingInstallation
-  repo: GrantingInstallation['repositories'][number]
-  blocked: string | null
-}) {
-  const navigate = useNavigate()
-  const [booting, setBooting] = useState(false)
-  const start = useMutation({
-    mutationFn: () =>
-      createSession(switchWorkflowsPrompt(repo), () => setBooting(true)),
-    onSettled: () => setBooting(false),
-    onSuccess: (session) =>
-      void navigate(`/computer/work/t/${encodeURIComponent(session.id)}`),
-    onError: (error) => notifyError("Couldn't start the agent.", error),
-  })
-  return (
-    <SettingsRow
-      action={
+          ) : (
+            <SettingsAction asChild>
+              <Link to="/managed-agents/connections">
+                {orgs.length === 0 ? 'Connect GitHub' : 'Configure'}
+              </Link>
+            </SettingsAction>
+          )
+        }
+      >
+        {repos.isLoading ? (
+          <Skeleton className="h-4 w-40" />
+        ) : (
+          <>
+            <p>
+              {repos.isError
+                ? "Couldn't load your repositories."
+                : `${runnable} ${runnable === 1 ? 'repository' : 'repositories'} can run CI here`}
+            </p>
+            {all.length > runnable ? (
+              <p className="text-muted-foreground text-xs">
+                Public repositories run on GitHub.
+              </p>
+            ) : null}
+          </>
+        )}
+      </SettingsRow>
+      <div className="relative px-5 py-4">
+        <pre className="bg-panel-2 text-foreground max-h-64 overflow-auto rounded-md border px-3 py-2 pr-20 font-mono text-[12px] whitespace-pre-wrap [font-variant-ligatures:none]">
+          {SWITCH_WORKFLOWS_PROMPT}
+        </pre>
         <Button
-          size="sm"
           variant="outline"
-          disabled={blocked !== null || start.isPending}
-          onClick={() => start.mutate()}
+          size="xs"
+          className="absolute top-6 right-7"
+          onClick={copy}
         >
-          {start.isPending ? (
-            <Loader2 className="animate-spin" aria-hidden />
-          ) : null}
-          Switch to OpenComputer CI
+          <CopyLabel copied={copied} />
         </Button>
-      }
-    >
-      <p className="truncate">
-        {installation.accountLogin}/{repo.name}
-      </p>
-      {booting ? (
-        <p role="status" className="text-muted-foreground text-xs">
-          Starting your computer…
-        </p>
-      ) : blocked ? (
-        <p className="text-muted-foreground text-xs">{blocked}</p>
-      ) : null}
-    </SettingsRow>
+      </div>
+    </SettingsSection>
   )
 }
