@@ -517,12 +517,14 @@ export function computerEnabledFor(
 }
 
 // The organization's model fallbacks (work 164): an ordered list per agent,
-// each an API key or (Claude only) a subscription token, the first healthy one
-// serving members without a subscription of their own. Every member reads the
-// lists (last four only); admins change them, from the dashboard or with an API
-// key (the CLI), like the single key above.
+// each an API key or a subscription, the first healthy one serving members
+// without a subscription of their own. Every member reads the lists (last four
+// only); admins change them, from the dashboard or with an API key (the CLI),
+// like the single key above. A subscription comes in by a connect code
+// (`/connect-code`, redeemed by `model connect`) where the computer can mint
+// one (`connect`), or as a pasted Claude setup token.
 const MODEL_FALLBACKS_ROUTE =
-  /^\/computer\/model-fallbacks(?:\/(?:anthropic|openai)(?:\/order)?|\/fb_[0-9a-f]{16})?$/;
+  /^\/computer\/model-fallbacks(?:\/(?:anthropic|openai)(?:\/order|\/connect-code)?|\/fb_[0-9a-f]{16})?$/;
 const FALLBACK_HEALTH = new Set(["serving", "standby", "limited", "invalid"]);
 
 /** One fallback as anyone may see it: never its value, only the last four. */
@@ -570,9 +572,11 @@ function modelFallbacksShape(method: string, suffix: string) {
           openai: publicOrgFallbackList(lists.openai),
         },
         canManage: body.canManage === true,
+        connect: body.connect === true,
       };
     };
   }
+  if (method === "POST" && /^\/(?:anthropic|openai)\/connect-code$/.test(rest)) return publicConnectCode;
   if (method === "POST" && /^\/(?:anthropic|openai)$/.test(rest)) {
     return (body: Record<string, unknown>) => ({ fallback: publicOrgFallback(body.fallback) });
   }

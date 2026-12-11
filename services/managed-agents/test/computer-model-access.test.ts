@@ -13,7 +13,7 @@ import { MODEL_ACCESS_UNAVAILABLE, noModelAccess } from "../src/actors/computer/
  */
 
 const SRC = join(__dirname, "..", "src");
-const HOSTED = ["model-subscriptions", "model-subscriptions-store", "model-subscriptions-slack", "agent-connect", "connect-codes", "token-check"];
+const HOSTED = ["model-subscriptions", "model-subscriptions-store", "model-subscriptions-slack", "agent-connect", "connect-codes", "token-check", "org-fallback-connect", "org-codex-refresh"];
 
 function sourceFiles(dir: string): string[] {
   return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
