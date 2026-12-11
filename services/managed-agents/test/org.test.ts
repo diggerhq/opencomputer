@@ -391,6 +391,16 @@ describe("Org: session access (spec 36.2)", () => {
     });
   });
 
+  it("titles a Slack session from its first message, which is no part of the create's idempotency", async () => {
+    await withActor("slack-title", async (org) => {
+      const a = member("usr_a", "slack-title");
+      const origin = { type: "slack" as const, client: null, slack: null };
+      await org.createSession(a, { id: SID, titleInput: "Fix the login redirect\nmore", origin });
+      expect(await org.createSession(a, { id: SID, titleInput: "another", origin })).toMatchObject({ ok: true, duplicate: true });
+      expect(await org.getSession(a, SID)).toMatchObject({ ok: true, session: { title: "Fix the login redirect" } });
+    });
+  });
+
   it("gives an agent's thread its parent's access, whatever the default", async () => {
     await withActor("access-child", async (org) => {
       const a = member("usr_a", "access-child");
