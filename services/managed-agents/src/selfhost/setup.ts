@@ -21,7 +21,8 @@
 // entry builds the deps from the actors (the ACCOUNTS stand-in, account.ts; Computer; Slack).
 
 import { hostedSlackManifest } from "../channels/slack-manifest.js";
-import { LOGO_SVG, STYLE } from "./setup-style.js";
+import { alert, back, card, esc, notFound, page, pill, redirect, type Tone } from "./setup-style.js";
+import { GITHUB_MANIFEST_CALLBACK_PATH, gitHubCard, gitHubManifestCallback, gitHubStep } from "./setup-github.js";
 
 // ------------------------------------------------------------------ the store's shapes (account.ts)
 
@@ -33,7 +34,7 @@ export interface SetupStatus {
   slack: { clientId: string; clientSecret: boolean; signingSecret: boolean } | null;
   oidc: { issuer: string; clientId: string; clientSecret: boolean } | null;
   workos: { clientId: string; apiKey: boolean; ownerEmail: string | null } | null;
-  github: { appId: string; slug: string; privateKey: boolean } | null;
+  github: { appId: string; slug: string; clientId: string | null; privateKey: boolean; clientSecret: boolean } | null;
 }
 
 export type SetupWrite =
@@ -45,7 +46,7 @@ export type SetupWrite =
   | { step: "oidc"; issuer: string; clientId: string; clientSecret?: string }
   | { step: "workos"; clientId: string; apiKey?: string; ownerEmail: string }
   // No webhook secret: the gateway has no GitHub webhook endpoint (account.ts keeps one stored earlier).
-  | { step: "github"; appId: string; slug: string; privateKey?: string };
+  | { step: "github"; appId: string; slug: string; clientId: string; privateKey?: string; clientSecret?: string };
 
 export interface SetupStore {
   status(): Promise<SetupStatus>;
@@ -74,6 +75,8 @@ export interface SetupDeps {
   /** Starts the existing Slack OAuth install (POST /v1/computer/slack/install): Slack's authorize URL, or a problem's message. */
   slackInstall(): Promise<{ url: string } | { error: string }>;
   now?: () => number;
+  /** GitHub's API, for the GitHub App manifest's conversion; default the global fetch. */
+  fetch?: typeof fetch;
 }
 
 // ------------------------------------------------------------------ constants
@@ -119,48 +122,19 @@ async function constantTimeEqual(a: string, b: string): Promise<boolean> {
 /** The key cookies and CSRF fields are signed with: derived from SETUP_TOKEN, never the token itself. */
 const cookieKey = (token: string) => hmac(token, "opencomputer selfhost setup v1");
 
-// ------------------------------------------------------------------ html
+const MANIFEST_STATE_TTL_S = 3600;
 
-const esc = (s: unknown) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
-
-function headers(extra: Record<string, string> = {}): Headers {
-  return new Headers({
-    "content-type": "text/html; charset=utf-8",
-    "cache-control": "no-store",
-    "x-frame-options": "DENY",
-    "x-content-type-options": "nosniff",
-    "referrer-policy": "same-origin",
-    // No script at all; forms post here, and the Slack install redirects to slack.com.
-    "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'; form-action 'self' https://slack.com; frame-ancestors 'none'; base-uri 'none'",
-    ...extra,
-  });
+/** The GitHub App manifest flow's state: an expiry signed with the cookie key, so only a signed-in /setup starts one. */
+async function manifestState(token: string, now: number): Promise<string> {
+  const exp = Math.floor(now / 1000) + MANIFEST_STATE_TTL_S;
+  return `${exp}.${await hmac(await cookieKey(token), `github-manifest.${exp}`)}`;
 }
 
-/** A page: the header (mark, wordmark, "Setup", the organization and `aside`), the title and the body. */
-function page(status: number, title: string, body: string, opts: { org?: string; aside?: string } = {}): Response {
-  const org = opts.org ? `<span class="org pill neutral" title="Organization">${esc(opts.org)}</span>` : "";
-  const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>${esc(title)} · OpenComputer</title><style>${STYLE}</style></head><body><div class="wrap">
-<header class="top">${LOGO_SVG}<span class="wordmark">opencomputer</span><span class="crumb">/ <b>Setup</b></span>${org}${opts.aside ?? ""}</header>
-<main><h1>${esc(title)}</h1>${body}</main></div></body></html>`;
-  return new Response(html, { status, headers: headers() });
+async function manifestStateOk(token: string, state: string, now: number): Promise<boolean> {
+  const m = state.match(/^(\d+)\.([A-Za-z0-9_-]+)$/);
+  if (!m || Number(m[1]) * 1000 <= now) return false;
+  return constantTimeEqual(m[2]!, await hmac(await cookieKey(token), `github-manifest.${m[1]}`));
 }
-
-type Tone = "ok" | "warn" | "neutral" | "err";
-const pill = (tone: Tone, label: string) => `<span class="pill ${tone}">${esc(label)}</span>`;
-const alert = (tone: "ok" | "err", text: string) => `<p class="alert ${tone}" role="${tone === "err" ? "alert" : "status"}">${esc(text)}</p>`;
-
-/** A step: a numbered card with its title and status pill. */
-const card = (id: string, num: string, title: string, status: string, inner: string, cls = "") =>
-  `<section class="card${cls ? ` ${cls}` : ""}" aria-labelledby="${id}"><div class="card-head"><span class="num" aria-hidden="true">${num}</span><h2 id="${id}">${title}</h2>${status}</div>${inner}</section>`;
-
-function redirect(location: string, extra: Record<string, string> = {}): Response {
-  return new Response(null, { status: 303, headers: { location, "cache-control": "no-store", "referrer-policy": "same-origin", ...extra } });
-}
-
-const notFound = () => new Response(JSON.stringify({ error: "not_found" }), { status: 404, headers: { "content-type": "application/json" } });
-
-const back = '<p><a class="button outline" href="/setup">Back to setup</a></p>';
 
 function loginPage(status: number, message?: string): Response {
   return page(
@@ -372,13 +346,7 @@ ${form(
   "Save",
 )}`)}
 
-${card("s-github", "6", "GitHub App <span class=\"note\">limited</span>", setPill(!!status.github, "neutral", "optional"), `<p class="note">Stored only: this gateway's GitHub installations are not wired yet (the Account object is a stand-in), so sessions do not get GitHub tokens from it. Sessions can still use credentials you give them as secrets.</p>
-${form(
-  "/setup/github",
-  field("app_id", "App ID", status.github?.appId ?? "") + field("slug", "App slug", status.github?.slug ?? "") +
-    `<label>Private key (PEM) ${setPill(!!status.github?.privateKey)}<textarea name="private_key" rows="3" autocomplete="off" placeholder="${status.github?.privateKey ? "leave empty to keep" : ""}"></textarea></label>`,
-  "Save",
-)}`)}
+${gitHubCard("6", status.github, origin, { form, field, secret })}
 
 ${card(
   "s-finish",
@@ -415,7 +383,10 @@ function httpsUrl(value: string | null): boolean {
   }
 }
 
-async function step(path: string, form: URLSearchParams, deps: SetupDeps): Promise<{ write?: SetupWrite; error?: string; done?: string } | Response> {
+async function step(path: string, form: URLSearchParams, deps: SetupDeps, request: Request): Promise<{ write?: SetupWrite; error?: string; done?: string } | Response> {
+  const now = (deps.now ?? Date.now)();
+  const github = await gitHubStep(path, form, { publicUrl: deps.publicUrl, origin: new URL(request.url).origin, manifestState: () => manifestState(deps.setupToken!, now) });
+  if (github) return github;
   switch (path) {
     case "/setup/claude": {
       const token = (form.get("token") ?? "").trim();
@@ -462,18 +433,6 @@ async function step(path: string, form: URLSearchParams, deps: SetupDeps): Promi
       if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(ownerEmail)) return { error: "The owner's email is required." };
       return { write: { step: "workos", clientId: clientId!, ...(apiKey ? { apiKey } : {}), ownerEmail }, done: "Sign-in saved. The owner can sign in to the dashboard now." };
     }
-    case "/setup/github": {
-      const appId = text(form, "app_id", 50);
-      const slug = text(form, "slug", 100);
-      const privateKey = text(form, "private_key", SECRET_MAX) ?? "";
-      if (!appId || !/^\d{1,20}$/.test(appId)) return { error: "The App ID is a number." };
-      if (!slug || !/^[a-z0-9-]{1,100}$/.test(slug)) return { error: "The slug is the app's URL name (lowercase letters, digits, dashes)." };
-      if (privateKey && !/^-----BEGIN [A-Z ]*PRIVATE KEY-----/.test(privateKey)) return { error: "The private key must be the PEM file's contents." };
-      return {
-        write: { step: "github", appId, slug, ...(privateKey ? { privateKey } : {}) },
-        done: "GitHub App saved.",
-      };
-    }
   }
   return notFound();
 }
@@ -500,6 +459,12 @@ export async function handleSetup(request: Request, deps: SetupDeps): Promise<Re
   }
 
   const auth = await authenticate(request, token, now);
+  if (request.method === "GET" && url.pathname === GITHUB_MANIFEST_CALLBACK_PATH) {
+    const outcome = await gitHubManifestCallback(url, { signedIn: !!auth, stateOk: (state) => manifestStateOk(token, state, now), fetch: deps.fetch ?? fetch });
+    if (outcome instanceof Response) return outcome;
+    await deps.store.write(outcome.write);
+    return redirect("/setup#s-github");
+  }
   if (!auth) return request.method === "GET" && url.pathname === "/setup" && !request.headers.has("authorization") ? loginPage(401) : loginPage(401, "Not signed in.");
 
   if (request.method === "GET") {
@@ -522,7 +487,7 @@ export async function handleSetup(request: Request, deps: SetupDeps): Promise<Re
   if (!form) return page(400, "Bad request", `${alert("err", "Send the form as application/x-www-form-urlencoded, at most 64 KiB.")}${back}`);
   if (!(await csrfOk(request, auth, form, deps.publicUrl))) return page(403, "Forbidden", `${alert("err", "Stale form; reload setup.")}${back}`);
 
-  const outcome = await step(url.pathname, form, deps);
+  const outcome = await step(url.pathname, form, deps, request);
   if (outcome instanceof Response) return outcome;
   if (outcome.error) return page(400, "Not saved", `${alert("err", outcome.error)}${back}`);
   if (outcome.write) {

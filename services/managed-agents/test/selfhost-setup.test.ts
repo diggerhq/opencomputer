@@ -20,6 +20,9 @@ const HOST_TOKEN = "sph_hosttokenvalue0123456789";
 const API_KEY = "sk-ant-api03-SECRETVALUEabcdefghijklmnop";
 const OAUTH = "sk-ant-oat01-SECRETOAUTHabcdefghijklmnop";
 const ORIGIN = "https://gw.example.test";
+/** A fake key, its PEM armor built here so the secret scan does not take it for a real one. */
+const armor = (edge: string) => `${"-".repeat(5)}${edge} RSA PRIVATE KEY${"-".repeat(5)}`;
+const fakePem = (body: string) => [armor("BEGIN"), body, armor("END")].join("\n");
 
 /** An in-memory store shaped like account.ts: it keeps the values, status shows only whether they are set. */
 function fakeDeps(over: Partial<SetupDeps> = {}) {
@@ -72,7 +75,8 @@ function fakeDeps(over: Partial<SetupDeps> = {}) {
             break;
           case "github":
             if (w.privateKey) kept.ghKey = w.privateKey;
-            status.github = { appId: w.appId, slug: w.slug, privateKey: !!kept.ghKey };
+            if (w.clientSecret) kept.ghSecret = w.clientSecret;
+            status.github = { appId: w.appId, slug: w.slug, clientId: w.clientId, privateKey: !!kept.ghKey, clientSecret: !!kept.ghSecret };
             break;
         }
       },
@@ -175,19 +179,19 @@ describe("selfhost /setup", () => {
   it("never writes stored secrets or the host token into a page", async () => {
     const { deps } = fakeDeps();
     const secrets = { slack: "slack-client-secret-XYZ", signing: "slack-signing-secret-XYZ", oidc: "oidc-secret-XYZ", workos: "sk_workos_XYZ" };
-    const pem = "-----BEGIN RSA PRIVATE KEY-----\nPEMSECRETXYZ\n-----END RSA PRIVATE KEY-----";
+    const pem = fakePem("PEMSECRETXYZ");
     const responses = [
       await handleSetup(post("/setup/claude", { token: API_KEY }), deps),
       await handleSetup(post("/setup/slack", { client_id: "123.456", client_secret: secrets.slack, signing_secret: secrets.signing }), deps),
       await handleSetup(post("/setup/sso/oidc", { issuer: "https://idp.example.test", client_id: "abc", client_secret: secrets.oidc }), deps),
       await handleSetup(post("/setup/sso/workos", { client_id: "client_01", api_key: secrets.workos, owner_email: "owner@example.com" }), deps),
-      await handleSetup(post("/setup/github", { app_id: "42", slug: "my-app", private_key: pem }), deps),
+      await handleSetup(post("/setup/github", { app_id: "42", slug: "my-app", client_id: "Iv23liABC", client_secret: "gh-client-secret-XYZ", private_key: pem }), deps),
       await handleSetup(get("/setup", bearer), deps),
     ];
     for (const response of responses) {
       expect(response.status).toBe(200);
       const body = await response.text();
-      for (const value of [TOKEN, HOST_TOKEN, API_KEY, "SECRETVALUE", ...Object.values(secrets), "PEMSECRETXYZ"]) expect(body).not.toContain(value);
+      for (const value of [TOKEN, HOST_TOKEN, API_KEY, "SECRETVALUE", ...Object.values(secrets), "PEMSECRETXYZ", "gh-client-secret-XYZ"]) expect(body).not.toContain(value);
       for (const value of response.headers.values()) expect(value).not.toContain(TOKEN);
     }
     // The install command shows the host token masked; only the explicit reveal (a POST) has it.
@@ -202,12 +206,76 @@ describe("selfhost /setup", () => {
     const page = await (await handleSetup(get("/setup", bearer), deps)).text();
     const github = page.slice(page.indexOf('action="/setup/github"'));
     expect(github.slice(0, github.indexOf("</form>"))).not.toMatch(/webhook/i);
-    // A fake key, its PEM armor built here so the secret scan does not take it for a real one.
-    const armor = (edge: string) => `${"-".repeat(5)}${edge} RSA PRIVATE KEY${"-".repeat(5)}`;
-    const pem = [armor("BEGIN"), "not-a-real-key", armor("END")].join("\n");
-    const saved = await handleSetup(post("/setup/github", { app_id: "42", slug: "my-app", private_key: pem, webhook_secret: "old-form" }), deps);
+    const pem = fakePem("not-a-real-key");
+    const saved = await handleSetup(post("/setup/github", { app_id: "42", slug: "my-app", client_id: "Iv23liABC", private_key: pem, webhook_secret: "old-form" }), deps);
     expect(saved.status).toBe(200);
-    expect(calls.writes.at(-1)).toEqual({ step: "github", appId: "42", slug: "my-app", privateKey: pem });
+    expect(calls.writes.at(-1)).toEqual({ step: "github", appId: "42", slug: "my-app", clientId: "Iv23liABC", privateKey: pem });
+    expect((await handleSetup(post("/setup/github", { app_id: "42", slug: "my-app" }), deps)).status).toBe(400);
+  });
+
+  it("shows the exact GitHub App settings, from PUBLIC_URL", async () => {
+    const { deps } = fakeDeps();
+    const page = await (await handleSetup(get("/setup", bearer), deps)).text();
+    const github = page.slice(page.indexOf('id="s-github"'), page.indexOf('id="s-finish"'));
+    expect(github).toContain(`Callback URL: <code>${ORIGIN}/v1/github/callback</code>`);
+    expect(github).toContain(`Setup URL: <code>${ORIGIN}/v1/github/callback</code>`);
+    expect(github).toContain("Request user authorization (OAuth) during installation");
+    expect(github).toContain("Redirect on update");
+    expect(github).toMatch(/Webhook: <b>Active<\/b> unchecked/);
+    for (const permission of ["Contents: Read and write", "Pull requests: Read and write", "Checks: Read and write", "Metadata: Read-only"]) expect(github).toContain(permission);
+    // Setup itself is loopback-only: GitHub sends people to the gateway's public API, never to /setup.
+    expect(github).not.toContain(`${ORIGIN}/setup`);
+    const without = await (await handleSetup(get("/setup", bearer), fakeDeps({ publicUrl: null }).deps)).text();
+    expect(without).toContain("Set <code>PUBLIC_URL</code> to the gateway's public origin");
+  });
+
+  it("creates the GitHub App from a manifest, and stores what GitHub converts it to", async () => {
+    const pem = fakePem("MANIFESTKEY");
+    const conversions: string[] = [];
+    const fakeFetch = (async (input: RequestInfo | URL) => {
+      conversions.push(String(input));
+      return Response.json({ id: 77, slug: "opencomputer-gw", client_id: "Iv23liMANIFEST", client_secret: "manifest-secret", pem, webhook_secret: null }, { status: 201 });
+    }) as typeof fetch;
+    const { deps, calls } = fakeDeps({ fetch: fakeFetch });
+    const { cookie, csrf } = await login(deps);
+    const started = await handleSetup(post("/setup/github/manifest", { organization: "my-org", csrf }, { cookie, origin: ORIGIN }), deps);
+    expect(started.status).toBe(200);
+    expect(started.headers.get("content-security-policy")).toContain("form-action 'self' https://slack.com https://github.com");
+    const html = await started.text();
+    const action = new URL(/action="([^"]+)"/.exec(html)![1]!.replaceAll("&amp;", "&"));
+    expect(action.origin + action.pathname).toBe("https://github.com/organizations/my-org/settings/apps/new");
+    const manifest = JSON.parse(/name="manifest" value="([^"]+)"/.exec(html)![1]!.replaceAll("&quot;", '"').replaceAll("&amp;", "&"));
+    expect(manifest).toMatchObject({
+      redirect_url: `${ORIGIN}/setup/github/manifest/callback`,
+      callback_urls: [`${ORIGIN}/v1/github/callback`],
+      setup_url: `${ORIGIN}/v1/github/callback`,
+      setup_on_update: true,
+      request_oauth_on_install: true,
+      public: false,
+      default_permissions: { metadata: "read", contents: "write", pull_requests: "write", checks: "write" },
+    });
+    expect(manifest.hook_attributes).toBeUndefined();
+    const state = action.searchParams.get("state")!;
+    const callback = `/setup/github/manifest/callback?code=abc123&state=${encodeURIComponent(state)}`;
+
+    // GitHub's redirect is cross-site, so the Strict cookie is missing: a same-origin link to continue.
+    const bare = await handleSetup(get(callback), deps);
+    expect(bare.status).toBe(200);
+    expect(await bare.text()).toContain(`href="${callback.replaceAll("&", "&amp;")}"`);
+    expect(conversions).toEqual([]);
+
+    // A forged or stale state converts nothing.
+    expect((await handleSetup(get("/setup/github/manifest/callback?code=abc123&state=9999999999.forged", { cookie }), deps)).status).toBe(400);
+    expect(conversions).toEqual([]);
+
+    const saved = await handleSetup(get(callback, { cookie }), deps);
+    expect(saved.status).toBe(303);
+    expect(saved.headers.get("location")).toBe("/setup#s-github");
+    expect(conversions).toEqual(["https://api.github.com/app-manifests/abc123/conversions"]);
+    expect(calls.writes.at(-1)).toEqual({ step: "github", appId: "77", slug: "opencomputer-gw", clientId: "Iv23liMANIFEST", privateKey: pem, clientSecret: "manifest-secret" });
+    const page = await (await handleSetup(get("/setup", { cookie }), deps)).text();
+    expect(page).not.toContain("MANIFESTKEY");
+    expect(page).not.toContain("manifest-secret");
   });
 
   it("stores sign-in's WorkOS app with the owner's email and shows the redirect URI", async () => {

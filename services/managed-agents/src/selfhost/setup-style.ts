@@ -1,4 +1,4 @@
-// The look of /setup (setup.ts): the dashboard's design tokens, inlined. Values are taken from
+// The look of /setup (setup.ts, setup-github.ts): the dashboard's design tokens, inlined. Values are taken from
 // web/src/index.css (paper/ink palette, the warm dark theme, status colors, radius, shadows, the
 // Geist stacks), the button and input from web/src/components/ui/button.tsx and input.tsx, the mark
 // from web/src/components/rail-layout.tsx (OpenComputerMark) and the wordmark from
@@ -81,3 +81,47 @@ ol{padding-left:1.25rem;margin:.5rem 0}li{margin:.2rem 0}
 ::selection{background:color-mix(in oklab,var(--fg) 14%,transparent)}
 @media (max-width:540px){.wrap{padding:1rem .75rem 3rem}.card{padding:.85rem}.top .org{margin-left:0;width:100%}h1{font-size:1.3rem}}
 @media (prefers-reduced-motion:reduce){*{transition:none!important}}`;
+
+// ------------------------------------------------------------------ pages
+
+export const esc = (s: unknown) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
+
+export function headers(extra: Record<string, string> = {}): Headers {
+  return new Headers({
+    "content-type": "text/html; charset=utf-8",
+    "cache-control": "no-store",
+    "x-frame-options": "DENY",
+    "x-content-type-options": "nosniff",
+    "referrer-policy": "same-origin",
+    // No script at all; forms post here, the Slack install redirects to slack.com, and the GitHub
+    // step's "Create the app on GitHub" posts its manifest to github.com.
+    "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'; form-action 'self' https://slack.com https://github.com; frame-ancestors 'none'; base-uri 'none'",
+    ...extra,
+  });
+}
+
+/** A page: the header (mark, wordmark, "Setup", the organization and `aside`), the title and the body. */
+export function page(status: number, title: string, body: string, opts: { org?: string; aside?: string } = {}): Response {
+  const org = opts.org ? `<span class="org pill neutral" title="Organization">${esc(opts.org)}</span>` : "";
+  const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>${esc(title)} · OpenComputer</title><style>${STYLE}</style></head><body><div class="wrap">
+<header class="top">${LOGO_SVG}<span class="wordmark">opencomputer</span><span class="crumb">/ <b>Setup</b></span>${org}${opts.aside ?? ""}</header>
+<main><h1>${esc(title)}</h1>${body}</main></div></body></html>`;
+  return new Response(html, { status, headers: headers() });
+}
+
+export type Tone = "ok" | "warn" | "neutral" | "err";
+export const pill = (tone: Tone, label: string) => `<span class="pill ${tone}">${esc(label)}</span>`;
+export const alert = (tone: "ok" | "err", text: string) => `<p class="alert ${tone}" role="${tone === "err" ? "alert" : "status"}">${esc(text)}</p>`;
+
+/** A step: a numbered card with its title and status pill. */
+export const card = (id: string, num: string, title: string, status: string, inner: string, cls = "") =>
+  `<section class="card${cls ? ` ${cls}` : ""}" aria-labelledby="${id}"><div class="card-head"><span class="num" aria-hidden="true">${num}</span><h2 id="${id}">${title}</h2>${status}</div>${inner}</section>`;
+
+export function redirect(location: string, extra: Record<string, string> = {}): Response {
+  return new Response(null, { status: 303, headers: { location, "cache-control": "no-store", "referrer-policy": "same-origin", ...extra } });
+}
+
+export const notFound = () => new Response(JSON.stringify({ error: "not_found" }), { status: 404, headers: { "content-type": "application/json" } });
+
+export const back = '<p><a class="button outline" href="/setup">Back to setup</a></p>';

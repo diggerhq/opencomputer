@@ -4,6 +4,7 @@ import { cloudflareTest } from "@cloudflare/vitest-pool-workers";
 import { defineConfig } from "vitest/config";
 
 import { fakeWorkerdRuntime } from "./test/fixtures/fake-workerd-runtime.mjs";
+import { fakeGitHubOutbound } from "./test/fixtures/github-fakes.mjs";
 import { fakeSlackOutbound } from "./test/fixtures/slack-fakes.mjs";
 import { fakeComputerOutbound, fakeComputerPlatform } from "./test/fixtures/computer-fakes.mjs";
 import { artifactBundle, mockModel } from "./test/fixtures/memory-integrated-fixture.mjs";
@@ -42,7 +43,11 @@ export default defineConfig({
         plugins: [
           cloudflareTest({
             wrangler: { configPath: "./wrangler.selfhost.jsonc" },
-            miniflare: { bindings: { BLUE_API_KEY: "selfhost-test-key" } },
+            miniflare: {
+              // A test-only sealing key: 32 zero bytes, base64.
+              bindings: { BLUE_API_KEY: "selfhost-test-key", COMPUTER_HOST_TOKEN_KEY: "selfhost-host-token-key", BLUE_CHANNEL_ENCRYPTION_KEY: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=" },
+              outboundService: fakeGitHubOutbound,
+            },
           }),
         ],
         test: { name: "selfhost", include: ["test/selfhost-entry.test.ts"] },
