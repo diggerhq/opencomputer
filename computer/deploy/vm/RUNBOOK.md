@@ -142,3 +142,51 @@ No proxy (not installed, or the host has no `SP_MODEL_PROXY`, as on a
 computer not migrated to `sp-host`): the host logs an error and no session
 starts; the person sees "This computer's model proxy is not running." A
 session bound to no credential gets the host's reason in the thread.
+
+## CI runners (work 168)
+
+`oc-ci.service`, user `oc-ci`, in `ci.slice`: GitHub Actions jobs, each in a
+Cloud Hypervisor microVM restored from a golden image's snapshot
+(`src/ci/`). `deploy/vm/ci-runner.sh install` runs on every provision and
+code-only update and puts down everything CI needs (pinned, sha256-checked
+`cloud-hypervisor`, `ch-remote`, `CLOUDHV.fd`; the root helper
+`/usr/local/libexec/oc-ci/oc-ci-vm`, which oc-ci runs by `sudo -n`; the
+units), but starts nothing and carves nothing out of the sessions' limits
+unless CI is on here: `/etc/opencomputer/ci.enabled`. Nothing calls the
+service yet; the host will, from the gateway (work 168 PR 4).
+
+```sh
+bash /opt/slack-presence/current/deploy/vm/ci-runner.sh enable    # marker, ci.slice, oc-ci-net + oc-ci
+bash /opt/slack-presence/current/deploy/vm/ci-runner.sh disable   # running jobs are cancelled; session limits back
+cat /etc/opencomputer/ci.no-kvm                                   # present: no svm/vmx here, CI cannot run
+cat /etc/systemd/system/ci.slice                                  # its cores (AllowedCPUs) and MemoryMax
+```
+
+Turning CI on moves 4 whole cores (the highest-numbered) and half the RAM to
+`ci.slice` on a 16 vCPU / 64 GiB computer, and lowers the sessions' caps by
+as much (formulas in `limits.sh`).
+
+| Where | What |
+|---|---|
+| `/run/oc-ci/control.sock` | `oc-ci:sp-host` 0660: `status`, `health`, `assign`, `drain` |
+| `/data/ci/golden/<name>/`, `golden/current` | golden images (built by hand: `deploy/vm/ci-golden/build.sh <name>`) |
+| `/dev/shm/oc-ci/<name>/` | the current golden's snapshot, staged in RAM at start |
+| `/data/ci/clones/<k>/` | clone k's overlay, sockets, serial log; seen by its VM as `/run/oc-ci-vm` |
+| `/data/ci/logs/<jobId>.log` | a finished job's runner output (the newest 50) |
+| `oc-ci-vm-<k>.service`, netns `oc-ci-<k>`, veth `vh-ci-<k>` (10.200.k.1/30) | clone k's VMM, network |
+| `oc-ci-net.service` | the host's rules: `iptables -S OC-CI-FWD`; clones reach the internet and Azure DNS only |
+
+```sh
+cd /opt/slack-presence/current
+sudo -u oc-ci ./node_modules/.bin/tsx src/ci/main.ts status           # slots, golden, clones, recent jobs
+journalctl -u oc-ci -o cat | jq -c 'select(.level != "info")'          # JSON lines: clone.*, golden.*, reaper.*
+sudo -u oc-ci ./node_modules/.bin/tsx src/ci/main.ts assign test-1 2x8 < jitconfig   # one job by hand
+sudo -u oc-ci ./node_modules/.bin/tsx src/ci/main.ts drain --timeout 600             # take no jobs, wait
+systemctl list-units 'oc-ci-vm-*'; ip netns list
+```
+
+A restart cancels every running job (SIGTERM is a drain with cancel), so
+`ci-runner.sh install` restarts oc-ci onto a new release only when it is idle;
+a busy one keeps its code until an update finds it idle. On start, the
+service removes every clone's unit, namespace and directory it finds (nothing
+is live yet), and every minute any that no job holds.

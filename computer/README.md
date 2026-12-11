@@ -546,6 +546,23 @@ environment, which any session can change.
 | `SP_OFFLOAD_SOURCE_MAX_MB` / `SP_OFFLOAD_ARTIFACT_MAX_MB` | `2048` / `2048` | upload and download caps |
 | `SP_OFFLOAD_CONTROL` | `/run/opencomputer-offload/control.sock` | the control socket (0660, group `sp-host`, or `SP_OFFLOAD_GROUP`) |
 
+**CI runners** (work 168; `src/ci/main.ts`, run by `oc-ci.service` as `oc-ci` in `ci.slice` on a computer with `/etc/opencomputer/ci.enabled`; installed by `deploy/vm/ci-runner.sh`; read from `/etc/opencomputer/ci.env`. The root helper `deploy/vm/ci-vm.sh` reads `OC_CI_ROOT` and `OC_CI_SHM` from the same file, never from the service)
+
+| Variable | Default | |
+|---|---|---|
+| `OC_CI_ROOT` | `/data/ci` | golden images (`golden/<name>/`, `golden/current`), clone overlays (`clones/<k>/`), job logs (`logs/<jobId>.log`) |
+| `OC_CI_SHM` | `/dev/shm/oc-ci` | where the golden's snapshot is staged in RAM; clones restore from it |
+| `OC_CI_SLOTS` | `4` (1 to 32) | slot units; one is 2 vCPU / 8 GiB, and `2x8` / `4x16` / `8x32` jobs take 1 / 2 / 4 |
+| `OC_CI_GOLDEN` | `current` | the golden image's name under `golden/` (`[a-z0-9._-]`) |
+| `OC_CI_RESTORE_MODE` | `ondemand` | Cloud Hypervisor's `memory_restore_mode`: `ondemand`, `ondemand_no_background_fetch_pages`, `copy`, `copyonwrite` |
+| `OC_CI_RESTORE_TIMEOUT_SEC` / `OC_CI_PREP_TIMEOUT_SEC` | `60` / `60` | restore until the guest agent answers; the guest's fresh identity |
+| `OC_CI_JOB_TIMEOUT_MIN` | `360` (at most 4320) | a job's longest run, then its VM is destroyed |
+| `OC_CI_KEEP_LOGS` | `50` | job logs kept in `logs/` |
+| `OC_CI_GUEST_PORT` | `1024` | the guest agent's vsock port (`deploy/vm/ci-golden/oc-ci-guest.py`) |
+| `OC_CI_CONTROL` | `/run/oc-ci/control.sock` | the control socket (0660, the host's group: `sp-host`, or the agent's before that migration) |
+| `OC_CI_GROUP` | `sp-host` | that group (the unit sets it) |
+| `OC_CI_HELPER` / `OC_CI_SUDO` / `OC_CI_CH_REMOTE` / `OC_CI_QEMU_IMG` | `/usr/local/libexec/oc-ci/oc-ci-vm` / `/usr/bin/sudo` / `/usr/local/libexec/oc-ci/ch-remote` / `/usr/bin/qemu-img` | the commands it runs |
+
 **Wire relay** (work 084; `dist/wire.js`, `src/wire/main.ts`, run by `slack-presence-wire.service` as `sp-wire`; see [`deploy/vm/RUNBOOK.md`](deploy/vm/RUNBOOK.md))
 
 | Variable | Default | |
