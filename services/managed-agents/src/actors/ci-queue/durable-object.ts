@@ -1,7 +1,8 @@
 // CiQueueDurableObject (work 168 PR 4): one per organization, named by its id. It takes the
 // organization's `workflow_job` events from the edge (ci-webhook.ts) and runs the CiRouter over its
 // SQLite, the organization's Computer (ciPrepare, ciAsk, ciLease), its Account object (GitHub
-// tokens), Org (the CI settings) and billing (the plan). Its alarm is the router's tick.
+// tokens), Org (the CI settings) and billing (the plan). Its alarm is the router's tick. Overflow is
+// the cloud runner launcher where the CI_OVERFLOW_* settings are present, else unavailable.
 
 import { DurableObject } from "cloudflare:workers";
 
@@ -9,7 +10,8 @@ import { computerOf, orgOf, type ActorEnv } from "../addresses.js";
 import type { ManagedAgentBillingService } from "../../edge/billing-admission.js";
 import type { CiJobEvent, CiJobOutcome, CiQueueRpc, CiQueueStatus } from "./contract.js";
 import { GitHubCiApi } from "./github-runners.js";
-import { unavailableOverflow } from "./overflow.js";
+import type { CiOverflowWiringEnv } from "../../ci-overflow/index.js";
+import { ciQueueOverflow } from "./overflow-wiring.js";
 import { BURST_UNITS, GUARANTEED_UNITS, eligibilityOf } from "./route.js";
 import { CiRouter, IDLE_TICK_MS } from "./router.js";
 import { CiJobStore } from "./store.js";
@@ -18,7 +20,7 @@ interface AccountMint {
   mintGitHubInstallationToken(input: { installationId: string; permissions?: Record<string, "read" | "write"> }): Promise<{ outcome: string; token?: string; message?: string }>;
 }
 
-export interface CiQueueEnv extends ActorEnv {
+export interface CiQueueEnv extends ActorEnv, CiOverflowWiringEnv {
   ACCOUNTS: DurableObjectNamespace;
   OPENCOMPUTER_BILLING?: ManagedAgentBillingService;
   /** The dashboard's origin, for the links a failed job carries. */
@@ -68,7 +70,7 @@ export class CiQueueDurableObject extends DurableObject<CiQueueEnv> implements C
     return {
       slots: { guaranteed: GUARANTEED_UNITS, burst: BURST_UNITS, busy: this.store.usedUnits() },
       queued: this.store.count("queued"),
-      // Overflow is metered in PR 5; until then nothing runs there.
+      // Billing's metered overflow; GET /computer/ci (ci-status.ts) puts it here.
       usage: { since: new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1)).toISOString(), overflowMinutes: 0, overflowCents: 0 },
       jobs: this.store.recent(now.getTime()),
     };
@@ -90,7 +92,7 @@ export class CiQueueDurableObject extends DurableObject<CiQueueEnv> implements C
   /** The alarm routes: at once when a job waits (or a slot may have freed), else while anything is held. */
   private async wakeAlarm(): Promise<void> {
     const waiting = this.store.inState("queued").length > 0;
-    const held = waiting || this.store.inState("assigned", "running", "rejecting", "overflow").length > 0;
+    const held = waiting || this.store.inState("assigned", "running", "rejecting", "overflow").length > 0 || this.store.withOverflow().length > 0;
     if (!held) return;
     const want = Date.now() + (waiting ? 0 : IDLE_TICK_MS);
     const current = await this.ctx.storage.getAlarm();
@@ -102,22 +104,23 @@ export class CiQueueDurableObject extends DurableObject<CiQueueEnv> implements C
     const accountId = this.store.setting("accountId")!;
     const env = this.env;
     const account = () => env.ACCOUNTS.getByName(accountId) as unknown as AccountMint;
+    const github = new GitHubCiApi({
+      mint: (installationId, permissions) => account().mintGitHubInstallationToken({ installationId, permissions }),
+      cached: (key) => this.store.setting(key),
+      cache: (key, value) => this.store.put(key, value),
+      now: () => Date.now(),
+      warn: (event, fields) => log("warn", event, { accountId, ...fields }),
+    });
     this.routerOf = new CiRouter({
       store: this.store,
       accountId,
-      github: new GitHubCiApi({
-        mint: (installationId, permissions) => account().mintGitHubInstallationToken({ installationId, permissions }),
-        cached: (key) => this.store.setting(key),
-        cache: (key, value) => this.store.put(key, value),
-        now: () => Date.now(),
-        warn: (event, fields) => log("warn", event, { accountId, ...fields }),
-      }),
+      github,
       computer: computerOf(env, accountId),
       eligibility: async () => {
         const [ci, plan] = await Promise.all([orgOf(env, accountId).ciSettings(), ciPlan(env.OPENCOMPUTER_BILLING, accountId)]);
         return { eligibility: eligibilityOf(ci, plan), overflowCapUsd: ci.overflowCapUsd };
       },
-      overflow: unavailableOverflow,
+      overflow: ciQueueOverflow(env, github, log),
       appUrl: env.OPENCOMPUTER_APP_URL || DEFAULT_APP_URL,
       now: () => Date.now(),
       log,

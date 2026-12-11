@@ -146,7 +146,7 @@ session bound to no credential gets the host's reason in the thread.
 ## CI runners (work 168)
 
 `oc-ci.service`, user `oc-ci`, in `ci.slice`: GitHub Actions jobs, each in a
-Cloud Hypervisor microVM restored from a golden image's snapshot
+Cloud Hypervisor VM restored from a golden image's snapshot
 (`src/ci/`). `deploy/vm/ci-runner.sh install` runs on every provision and
 code-only update and puts down everything CI needs (pinned, sha256-checked
 `cloud-hypervisor`, `ch-remote`, `CLOUDHV.fd`; the root helper

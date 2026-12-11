@@ -6,7 +6,9 @@ import { describe, expect, it, vi } from "vitest";
 
 import type { CiAnswer, CiAsk, CiReadiness } from "../src/actors/computer/contract.js";
 import type { CiJobEvent } from "../src/actors/ci-queue/contract.js";
-import { unavailableOverflow, type OverflowLauncher } from "../src/actors/ci-queue/overflow.js";
+import { unavailableOverflow, type OverflowFinish, type OverflowJob, type OverflowLauncher } from "../src/actors/ci-queue/overflow.js";
+import { ciQueueOverflow } from "../src/actors/ci-queue/overflow-wiring.js";
+import { CloudRunnerOverflow } from "../src/ci-overflow/launcher.js";
 import type { Eligibility } from "../src/actors/ci-queue/route.js";
 import { ASSIGN_TIMEOUT_MS, CiRouter, LEASE_MS, RUN_TIMEOUT_MS } from "../src/actors/ci-queue/router.js";
 import { CiJobStore } from "../src/actors/ci-queue/store.js";
@@ -192,7 +194,7 @@ describe("CI router", () => {
   });
 
   it("overflow takes a job the computer cannot, and holds no units for it", async () => {
-    const launch = vi.fn(async () => ({ outcome: "launched" as const, ref: "lmv-1" }));
+    const launch = vi.fn(async () => ({ outcome: "launched" as const, ref: "lvm-1" }));
     const h = harness({ eligibility: { kind: "eligible", overflow: true }, overflow: { launch } });
     h.state.answer = () => ({ ok: false, code: "full" });
     await h.event("queued", 1);
@@ -280,5 +282,177 @@ describe("CI router", () => {
     expect(await h.router.tick()).toBe(T0 + 15_000);
     h.clock.now = T0 + 10 * 60_000 - 5_000;
     expect(await h.router.tick()).toBe(T0 + 10 * 60_000);
+  });
+});
+
+describe("CI router with overflow (work 168 PR 5)", () => {
+  function launcher() {
+    let n = 0;
+    const launches: OverflowJob[] = [];
+    const finishes: OverflowFinish[] = [];
+    const ctl = { finishFails: false, refuse: null as null | { outcome: "refused" | "unavailable"; reason: string; code?: string } };
+    const overflow: OverflowLauncher = {
+      launch: vi.fn(async (job: OverflowJob) => {
+        launches.push(job);
+        if (ctl.refuse) return ctl.refuse;
+        n++;
+        return { outcome: "launched" as const, ref: `us-east-1/vm-${String(n)}/${String(T0)}`, runnerId: 500 + n, runnerName: `oc-overflow-${String(job.jobId)}` };
+      }),
+      finish: vi.fn(async (done: OverflowFinish) => {
+        if (ctl.finishFails) throw new Error("usage endpoint returned 502");
+        finishes.push(done);
+      }),
+    };
+    return { overflow, launches, finishes, ctl };
+  }
+  const full = (req: CiAsk): CiAnswer => (req.t === "ci-assign" && !req.reject ? { ok: false, code: "full" } : { ok: true });
+
+  it("keeps the cloud runner's ref and JIT runner, and finishes (ends and meters) it when GitHub says the job completed", async () => {
+    const o = launcher();
+    const h = harness({ eligibility: { kind: "eligible", overflow: true }, overflow: o.overflow });
+    h.state.answer = full;
+    await h.event("queued", 1);
+    await h.router.pump();
+    expect(h.store.get(1)).toMatchObject({ state: "overflow", ranOn: "overflow", overflowRef: `us-east-1/vm-1/${String(T0)}`, runnerId: 501 });
+    await h.event("in_progress", 1, { runnerId: 501 });
+    expect(h.store.get(1)?.state).toBe("overflow");
+    h.clock.now = T0 + 12 * 60_000;
+    await h.event("completed", 1, { runnerId: 501, conclusion: "success" });
+    expect(o.finishes).toEqual([{ accountId: "org_1", jobId: 1, size: "2x8", ref: `us-east-1/vm-1/${String(T0)}` }]);
+    expect(h.store.get(1)).toMatchObject({ state: "done", overflowRef: null });
+    expect(h.store.recent(h.clock.now)[0]).toMatchObject({ status: "succeeded", ranOn: "overflow", minutes: 12 });
+  });
+
+  it("a finish that fails is retried on the next tick, and the job keeps its reservation until then", async () => {
+    const o = launcher();
+    const h = harness({ eligibility: { kind: "eligible", overflow: true }, overflow: o.overflow });
+    h.state.answer = full;
+    await h.event("queued", 1);
+    await h.router.pump();
+    o.ctl.finishFails = true;
+    await h.event("completed", 1, { runnerId: 501, conclusion: "success" });
+    expect(h.store.get(1)).toMatchObject({ state: "done", overflowRef: expect.any(String) });
+    expect(h.router.overflowReservedUsd(h.clock.now)).toBeCloseTo(30 * 0.0012);
+    expect(await h.router.tick()).toBe(T0 + 5 * 60_000);
+    o.ctl.finishFails = false;
+    await h.router.tick();
+    expect(o.finishes).toHaveLength(1);
+    expect(h.store.get(1)?.overflowRef).toBeNull();
+    expect(h.router.overflowReservedUsd(h.clock.now)).toBe(0);
+  });
+
+  it("a burst of launches reserves each against the cap: admission sees every running overflow job", async () => {
+    const o = launcher();
+    const h = harness({ eligibility: { kind: "eligible", overflow: true }, overflow: o.overflow });
+    h.state.answer = full;
+    await h.event("queued", 1);
+    await h.event("queued", 2, { size: "4x16", labels: ["opencomputer-4"] });
+    await h.event("queued", 3, { size: "8x32", labels: ["opencomputer-8"] });
+    await h.router.pump();
+    // 30 minutes each: 2x8 is 1 unit, 4x16 is 2, at $0.0012 per unit-minute.
+    expect(o.launches.map((j) => j.reservedUsd)).toEqual([0, 0.036, 0.108]);
+    expect(o.launches.every((j) => j.capUsd === 50)).toBe(true);
+    // A job that runs past 30 minutes reserves its minutes so far.
+    h.clock.now = T0 + 90 * 60_000;
+    expect(h.router.overflowReservedUsd(h.clock.now)).toBeCloseTo((90 + 180 + 360) * 0.0012);
+  });
+
+  it("billing's refusal (credits, cap) reaches the fail path with its code and words", async () => {
+    const o = launcher();
+    o.ctl.refuse = { outcome: "refused", reason: "overflow was refused: your prepaid credits are empty", code: "credits_empty" };
+    const h = harness({ eligibility: { kind: "eligible", overflow: true }, overflow: o.overflow });
+    h.state.answer = full;
+    await h.event("queued", 1);
+    await h.router.pump();
+    expect(h.store.get(1)?.state).toBe("queued");
+    h.clock.now = T0 + 10 * 60_000;
+    await h.router.tick();
+    expect(h.store.get(1)).toMatchObject({ state: "rejecting", failCode: "credits_empty" });
+    expect(h.store.get(1)?.reason).toContain("Overflow was refused: your prepaid credits are empty");
+    expect(h.github.failCheck).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ text: expect.stringContaining("credits are empty") }));
+  });
+
+  it("the reaper ends an overflow job past the run timeout, removes its runner and finishes its cloud runner", async () => {
+    const o = launcher();
+    const h = harness({ eligibility: { kind: "eligible", overflow: true }, overflow: o.overflow });
+    h.state.answer = full;
+    await h.event("queued", 1);
+    await h.router.pump();
+    h.clock.now = T0 + RUN_TIMEOUT_MS;
+    expect(await h.router.tick()).toBeNull();
+    expect(h.store.get(1)).toMatchObject({ state: "done", reason: "timed out", overflowRef: null });
+    expect(h.github.deleteRunner).toHaveBeenCalledWith(expect.objectContaining({ runnerId: 501 }));
+    expect(o.finishes.map((f) => f.jobId)).toEqual([1]);
+  });
+
+  it("a job cancelled before its cloud runner's JIT runner took it hands the cloud runner to a waiting job with its labels", async () => {
+    const o = launcher();
+    const h = harness({ eligibility: { kind: "eligible", overflow: true }, overflow: o.overflow });
+    h.state.answer = full;
+    await h.event("queued", 1);
+    await h.router.pump();
+    o.ctl.refuse = { outcome: "unavailable", reason: "no region took the overflow runner" };
+    await h.event("queued", 2);
+    await h.router.pump();
+    expect(h.store.get(2)?.state).toBe("queued");
+    h.github.deleteRunner.mockClear();
+    await h.event("completed", 1, { conclusion: "cancelled" });
+    expect(h.store.get(1)).toMatchObject({ state: "done", overflowRef: null, ranOn: null });
+    expect(h.store.get(2)).toMatchObject({ state: "overflow", runnerId: 501, overflowRef: `us-east-1/vm-1/${String(T0)}` });
+    expect(o.finishes).toEqual([]);
+    expect(h.github.deleteRunner).not.toHaveBeenCalled();
+  });
+
+  it("with no job to take it, a cancelled overflow job's runner is removed and its cloud runner finished", async () => {
+    const o = launcher();
+    const h = harness({ eligibility: { kind: "eligible", overflow: true }, overflow: o.overflow });
+    h.state.answer = full;
+    await h.event("queued", 1);
+    await h.router.pump();
+    await h.event("completed", 1, { conclusion: "cancelled" });
+    expect(h.github.deleteRunner).toHaveBeenCalledWith(expect.objectContaining({ runnerId: 501 }));
+    expect(o.finishes.map((f) => f.jobId)).toEqual([1]);
+  });
+
+  it("a job that starts on another job's overflow runner takes its cloud runner; the other launches anew", async () => {
+    const o = launcher();
+    const h = harness({ eligibility: { kind: "eligible", overflow: true }, overflow: o.overflow });
+    h.state.answer = full;
+    await h.event("queued", 1);
+    await h.router.pump();
+    o.ctl.refuse = { outcome: "unavailable", reason: "busy" };
+    await h.event("queued", 2);
+    await h.router.pump();
+    await h.event("in_progress", 2, { runnerId: 501 });
+    expect(h.store.get(2)).toMatchObject({ state: "overflow", ranOn: "overflow", runnerId: 501, overflowRef: `us-east-1/vm-1/${String(T0)}` });
+    expect(h.store.get(1)).toMatchObject({ state: "queued", overflowRef: null, overflowAttempt: 1, runnerId: null });
+    o.ctl.refuse = null;
+    await h.router.pump();
+    expect(o.launches.at(-1)).toMatchObject({ jobId: 1, attempt: 1 });
+    expect(h.store.get(1)).toMatchObject({ state: "overflow", runnerId: 502 });
+    await h.event("completed", 2, { runnerId: 501, conclusion: "success" });
+    expect(o.finishes).toEqual([expect.objectContaining({ jobId: 2, ref: `us-east-1/vm-1/${String(T0)}` })]);
+  });
+});
+
+describe("CI queue overflow wiring", () => {
+  const github = { jitRunner: vi.fn(), deleteRunner: vi.fn() };
+
+  it("is unavailable without the CI_OVERFLOW_* settings", async () => {
+    const o = ciQueueOverflow({}, github);
+    expect(o).toBe(unavailableOverflow);
+    expect(await o.launch({} as OverflowJob)).toMatchObject({ outcome: "unavailable" });
+  });
+
+  it("is the cloud runner launcher with them, refusing without a billing service rather than running free", async () => {
+    const o = ciQueueOverflow(
+      { CI_OVERFLOW_AWS_ACCOUNT_ID: "111122223333", CI_OVERFLOW_AWS_ACCESS_KEY_ID: "AKID", CI_OVERFLOW_AWS_SECRET_ACCESS_KEY: "secret" },
+      github,
+    );
+    expect(o).toBeInstanceOf(CloudRunnerOverflow);
+    expect(typeof o.finish).toBe("function");
+    const out = await o.launch({ accountId: "org_1", org: "acme", installationId: "ghi_1", jobId: 1, size: "2x8", labels: ["opencomputer"], capUsd: 50 });
+    expect(out).toMatchObject({ outcome: "unavailable", code: "overflow_unavailable" });
+    expect(github.jitRunner).not.toHaveBeenCalled();
   });
 });

@@ -34,6 +34,7 @@ import {
   createAutumnCustomer,
 } from "./autumn_webhook";
 import { runAutumnMeter } from "./autumn_meter";
+import { ciUsageInternal } from "./ci_usage";
 import { runBillingClock } from "./billing_clock";
 import { PUBLIC_PROMO_PREFIX, handlePublicPromo, runPromoRevertSweep } from "./promo";
 import { handleDesktopRelease, isDesktopReleasePath, type DesktopReleasesEnv } from "./desktop_releases";
@@ -2150,8 +2151,8 @@ export default {
     const url = new URL(req.url);
     const path = url.pathname;
     if (isSelfhost(env)) {
-      // managed-agents reports runtime usage for billing; accepted and dropped, so it doesn't retry.
-      if (path === "/internal/agent-runtime-usage") return new Response(null, { status: 204 });
+      // managed-agents reports runtime and CI overflow usage for billing; accepted and dropped, so it doesn't retry.
+      if (path === "/internal/agent-runtime-usage" || path === "/internal/ci-usage") return new Response(null, { status: 204 });
       if (selfhostBillingPath(path)) return json({ error: "not found" }, 404);
       if (path.startsWith("/auth/") || path.startsWith("/api/")) env = await withSelfhostSignIn(env);
     }
@@ -2188,6 +2189,11 @@ export default {
     if (path === "/internal/agent-runtime-usage") {
       if (req.method !== "POST") return json({ error: "method not allowed" }, 405);
       return agentRuntimeUsageInternal(req, env);
+    }
+    // CI overflow jobs (work 168), signed like agent runtime usage.
+    if (path === "/internal/ci-usage") {
+      if (req.method !== "POST") return json({ error: "method not allowed" }, 405);
+      return ciUsageInternal(req, env);
     }
 
     // Migrate tool: flip D1 billing_provider for one org (EVENT_SECRET HMAC).

@@ -33,6 +33,8 @@ const job = (over: Partial<CiJob> = {}): CiJob => ({
   conclusion: null,
   failCode: null,
   ranOn: null,
+  overflowRef: null,
+  overflowAttempt: 0,
   ...over,
 });
 
