@@ -54,6 +54,8 @@ export function createSurface(o: SurfaceOptions) {
   } catch {
     // A cache that does not parse is dropped.
   }
+  // Expansion kept before tracks always started collapsed is dropped.
+  delete (kept as { openTracks?: unknown }).openTracks
   // Tabs kept before the two-pane page (`activity`) are dropped: the side pane opens on its default.
   if (kept.trackTab)
     kept.trackTab = Object.fromEntries(
@@ -192,9 +194,6 @@ export function createSurface(o: SurfaceOptions) {
       const read = readRow((id) => s.rows.read.get(id), me, reading)?.readSeq ?? 0
       if (row && row.lastSeq > read && onServer(reading)) mutate('read.set', { sid: reading, seq: row.lastSeq })
     }
-    // An agent wrapped the open thread in a new track (J3): its row stays in sight.
-    const around = sid ? s.rows.place.get(sid)?.trackId : null
-    if (around && s.openTracks[around] === undefined) set({ openTracks: { ...s.openTracks, [around]: true } })
     if (sid && s.rows.session.has(sid)) shown.add(sid)
     // The thread that was open is gone: a start-box thread that became a track
     // lands on the track (J5), anything else on the start box. One a link named
@@ -253,12 +252,7 @@ export function createSurface(o: SurfaceOptions) {
   // ---- where the person is ----
 
   function go(loc: Location, opt?: { replace?: boolean }) {
-    const s = get()
-    const change: Partial<State> = { loc }
-    const track = loc.thread ? (s.rows.place.get(loc.thread)?.trackId ?? null) : loc.track
-    // A track opens in the list when something in it is selected (R12).
-    if (track && !s.openTracks[track]) change.openTracks = { ...s.openTracks, [track]: true }
-    set(change)
+    set({ loc })
     host.location.set(loc, opt)
     after()
   }
@@ -687,14 +681,12 @@ export function createSurface(o: SurfaceOptions) {
     trackIt(sid: string) {
       const tid = makeId('trk')
       mutate('track.create', { tid, agentSessionId: makeId('cs'), sid })
-      set({ openTracks: { ...get().openTracks, [tid]: true } })
       toast({ text: 'Now in a track', undo: () => mutate('track.dissolve', { tid, threads: 'keep' }) })
     },
     // From the empty page or a track: a track with no thread yet.
     startTrack() {
       const tid = makeId('trk')
       mutate('track.create', { tid, agentSessionId: makeId('cs'), name: 'New track' })
-      set({ openTracks: { ...get().openTracks, [tid]: true } })
       go({ ...NOWHERE, track: tid })
     },
     place(sid: string, trackId: string | null) {

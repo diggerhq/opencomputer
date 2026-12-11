@@ -49,7 +49,6 @@ export interface Kept {
   // The track page's side pane: collapsed to a rail, and its dragged width.
   sideHidden: boolean
   sideWidth: number
-  openTracks: Record<string, boolean>
   earlierOpen: boolean
   trackEarlierOpen: Record<string, boolean>
   drafts: Record<string, string>
@@ -67,6 +66,9 @@ export interface Kept {
 }
 
 export interface State extends Kept {
+  // Tracks expanded in the list. Not kept: each load starts with every track
+  // collapsed, and only its arrow expands it (work 155).
+  openTracks: Record<string, boolean>
   me: string
   // Storage has been read: what was seen before is on screen (R43).
   ready: boolean
@@ -116,7 +118,6 @@ export const KEPT: (keyof Kept)[] = [
   'listHidden',
   'sideHidden',
   'sideWidth',
-  'openTracks',
   'earlierOpen',
   'trackEarlierOpen',
   'drafts',
