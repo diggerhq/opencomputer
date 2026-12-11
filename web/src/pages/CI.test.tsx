@@ -191,7 +191,7 @@ describe('CI page', () => {
   it('explains the feature and the upgrade off Max, without CI calls', async () => {
     client.getAutumnBilling.mockResolvedValue(billing('pro'))
     await render()
-    expect(text()).toContain('CI is part of Max')
+    expect(text()).toContain('Your CI, on your computer')
     expect(link('Upgrade to Max ($200/mo)')?.getAttribute('href')).toBe(
       '/billing?plan=max',
     )
