@@ -2,7 +2,15 @@ import { generateKeyPairSync, verify as nodeVerify } from "node:crypto";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
+  AGENT_GITHUB_PERMISSIONS,
+  CI_RUNNER_GROUP,
+  deleteGitHubRunner,
+  ensureGitHubRunnerGroup,
   exchangeGitHubUserCode,
+  generateGitHubJitConfig,
+  GITHUB_PERMISSION_KEYS,
+  mintGitHubRunnerToken,
+  permissionsWithin,
   getGitHubInstallation,
   getGitHubUserInstallation,
   listGitHubInstallationRepositories,
@@ -104,6 +112,7 @@ describe("GitHub App credentials", () => {
         account: { id: 99, login: "octo-org", type: "Organization" },
         repository_selection: "selected",
         suspended_at: null,
+        permissions: { contents: "write", metadata: "read", odd: 3 },
       }),
     );
     vi.stubGlobal("fetch", fetchMock);
@@ -116,6 +125,7 @@ describe("GitHub App credentials", () => {
       accountType: "Organization",
       repositorySelection: "selected",
       suspended: false,
+      permissions: { contents: "write", metadata: "read" },
     });
     expect(fetchMock).toHaveBeenCalledWith(
       "https://api.github.com/app/installations/123",
@@ -348,5 +358,166 @@ describe("GitHub installation repositories", () => {
     await expect(
       listGitHubInstallationRepositories({ token: "t", page: 1, perPage: 100 }),
     ).rejects.toMatchObject({ code: "github_unavailable", retryable: true });
+  });
+});
+
+describe("agent GitHub permissions", () => {
+  it("are today's App permissions and never runner or repository administration", () => {
+    expect(AGENT_GITHUB_PERMISSIONS).toEqual({
+      actions: "write",
+      checks: "write",
+      contents: "write",
+      issues: "write",
+      metadata: "read",
+      pull_requests: "write",
+      workflows: "write",
+    });
+    expect(AGENT_GITHUB_PERMISSIONS).not.toHaveProperty("organization_self_hosted_runners");
+    expect(AGENT_GITHUB_PERMISSIONS).not.toHaveProperty("administration");
+    expect(GITHUB_PERMISSION_KEYS.has("organization_self_hosted_runners")).toBe(false);
+  });
+
+  it("narrow a ceiling to what the installation grants, at the lower level", () => {
+    expect(
+      permissionsWithin(AGENT_GITHUB_PERMISSIONS, {
+        contents: "write",
+        metadata: "read",
+        pull_requests: "read",
+        issues: "admin",
+        organization_self_hosted_runners: "write",
+        administration: "write",
+      }),
+    ).toEqual({
+      contents: "write",
+      metadata: "read",
+      pull_requests: "read",
+      issues: "write",
+    });
+    expect(permissionsWithin({ metadata: "read" }, { metadata: "write" })).toEqual({ metadata: "read" });
+    expect(permissionsWithin(AGENT_GITHUB_PERMISSIONS, {})).toEqual({});
+  });
+});
+
+describe("GitHub self-hosted runners", () => {
+  const created = (body: unknown, status = 201) => Response.json(body, { status });
+
+  it("mints the runner token with only runner administration and metadata", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      created({ token: "runner-token", expires_at: "2026-12-11T20:00:00Z" }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    await expect(mintGitHubRunnerToken({ appJwt: "app-jwt", installationId: 7 })).resolves.toEqual({
+      token: "runner-token",
+      expiresAt: "2026-12-11T20:00:00Z",
+    });
+    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(url).toBe("https://api.github.com/app/installations/7/access_tokens");
+    expect(JSON.parse(String(init.body))).toEqual({
+      permissions: { organization_self_hosted_runners: "write", metadata: "read" },
+    });
+  });
+
+  it("reports an installation that has not approved runner administration", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response("{}", { status: 422 })));
+    await expect(mintGitHubRunnerToken({ appJwt: "app-jwt", installationId: 7 })).rejects.toMatchObject({
+      code: "github_permission_missing",
+    });
+  });
+
+  it("finds the opencomputer runner group across pages without creating one", async () => {
+    const others = Array.from({ length: 100 }, (_, index) => ({ id: index + 2, name: `group-${String(index)}` }));
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(Response.json({ total_count: 101, runner_groups: others }))
+      .mockResolvedValueOnce(Response.json({
+        total_count: 101,
+        runner_groups: [{ id: 500, name: "opencomputer", visibility: "all", allows_public_repositories: false }],
+      }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    await expect(ensureGitHubRunnerGroup({ token: "t", org: "octo-org" })).resolves.toEqual({
+      id: 500,
+      name: CI_RUNNER_GROUP,
+      visibility: "all",
+      allowsPublicRepositories: false,
+    });
+    expect(fetchMock.mock.calls.map(([url]) => String(url))).toEqual([
+      "https://api.github.com/orgs/octo-org/actions/runner-groups?per_page=100&page=1",
+      "https://api.github.com/orgs/octo-org/actions/runner-groups?per_page=100&page=2",
+    ]);
+  });
+
+  it("creates the runner group for all private repositories when missing", async () => {
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(Response.json({ total_count: 1, runner_groups: [{ id: 1, name: "Default" }] }))
+      .mockResolvedValueOnce(created({ id: 9, name: "opencomputer", visibility: "all", allows_public_repositories: false }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    await expect(ensureGitHubRunnerGroup({ token: "t", org: "octo-org" })).resolves.toMatchObject({ id: 9 });
+    const [url, init] = fetchMock.mock.calls[1] as [string, RequestInit];
+    expect(url).toBe("https://api.github.com/orgs/octo-org/actions/runner-groups");
+    expect(init.method).toBe("POST");
+    expect(new Headers(init.headers).get("authorization")).toBe("Bearer t");
+    expect(JSON.parse(String(init.body))).toEqual({
+      name: "opencomputer",
+      visibility: "all",
+      allows_public_repositories: false,
+    });
+  });
+
+  it("generates a just-in-time runner configuration in the group", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      created({ runner: { id: 23, name: "oc-job-1", labels: [] }, encoded_jit_config: "c2VjcmV0" }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    await expect(generateGitHubJitConfig({
+      token: "t",
+      org: "octo-org",
+      name: "oc-job-1",
+      runnerGroupId: 9,
+      labels: ["opencomputer"],
+    })).resolves.toEqual({ runnerId: 23, name: "oc-job-1", encodedJitConfig: "c2VjcmV0" });
+    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(url).toBe("https://api.github.com/orgs/octo-org/actions/runners/generate-jitconfig");
+    expect(init.method).toBe("POST");
+    expect(JSON.parse(String(init.body))).toEqual({
+      name: "oc-job-1",
+      runner_group_id: 9,
+      labels: ["opencomputer"],
+      work_folder: "_work",
+    });
+  });
+
+  it("refuses a JIT response without a configuration", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(created({ runner: { id: 23 } })));
+    await expect(generateGitHubJitConfig({
+      token: "t",
+      org: "octo-org",
+      name: "oc-job-1",
+      runnerGroupId: 9,
+      labels: ["opencomputer"],
+    })).rejects.toMatchObject({ code: "github_unavailable" });
+  });
+
+  it("deletes a runner, and reports one GitHub already removed", async () => {
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(new Response(null, { status: 204 }))
+      .mockResolvedValueOnce(new Response("{}", { status: 404 }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    await expect(deleteGitHubRunner({ token: "t", org: "octo-org", runnerId: 23 })).resolves.toBe(true);
+    await expect(deleteGitHubRunner({ token: "t", org: "octo-org", runnerId: 23 })).resolves.toBe(false);
+    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(url).toBe("https://api.github.com/orgs/octo-org/actions/runners/23");
+    expect(init.method).toBe("DELETE");
+  });
+
+  it("does not swallow other runner deletion failures", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response("{}", { status: 500 })));
+    await expect(deleteGitHubRunner({ token: "t", org: "octo-org", runnerId: 23 })).rejects.toMatchObject({
+      code: "github_unavailable",
+      retryable: true,
+    });
   });
 });

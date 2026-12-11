@@ -159,12 +159,14 @@ import type {
 } from "../protocol.js";
 import {
   exchangeGitHubUserCode,
+  getGitHubInstallation,
   GitHubMintError,
   listGitHubUserInstallations,
   waitForGitHubUserInstallation,
   gitHubAppJwt,
   importGitHubAppKey,
   mintGitHubInstallationToken,
+  permissionsWithin,
 } from "./github.js";
 import { labelsMatch, readLabels } from "./session-labels.js";
 import { startSandboxSessionRuntime } from "./sandbox-runtime-start.js";
@@ -1294,6 +1296,9 @@ function scheduleEnabledIn(
   return environment === "default" && enabled.includes("production");
 }
 
+/** How long an installation's granted permissions are trusted before GitHub is asked again. */
+const GRANTED_PERMISSIONS_TTL_MS = 10 * 60_000;
+
 export class AccountDurableObject extends DurableObject<Env> {
   /** Linear agent connections (work 037 S1): `LinearConnectionStore` plus their lifecycle. */
   protected readonly linearConnections = new LinearConnections({
@@ -1301,6 +1306,14 @@ export class AccountDurableObject extends DurableObject<Env> {
     encrypt: (value) => this.encryptSecret(value),
     decrypt: (ciphertext, iv) => this.decryptSecret(ciphertext, iv),
   });
+
+  /**
+   * What each installation grants the App, by GitHub installation id, for
+   * `permissionsUpTo` mints. Memory only: it changes when an admin approves
+   * new permissions, and a mint GitHub refuses for a permission no longer
+   * granted reads it again.
+   */
+  private readonly grantedPermissions = new Map<number, { permissions: Record<string, string>; readAt: number }>();
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
@@ -3375,8 +3388,14 @@ export class AccountDurableObject extends DurableObject<Env> {
   /** Mints a token for one of the account's installations, addressed by its connection id rather than a project attachment. */
   async mintGitHubInstallationToken(input: {
     installationId: string;
-    /** Omitted: every permission the installation grants (the computer's git and gh). */
+    /** Exactly these; GitHub refuses the mint when the installation lacks one. */
     permissions?: Record<string, GitHubAppPermission>;
+    /**
+     * Each of these the installation grants, at most at this level (the
+     * computer's git and gh: `AGENT_GITHUB_PERMISSIONS`). With neither,
+     * every permission the installation grants.
+     */
+    permissionsUpTo?: Record<string, GitHubAppPermission>;
     /** Narrow the token to these repositories (bare names in the installation's account). */
     repositories?: string[];
   }): Promise<GitHubTokenMint> {
@@ -3387,7 +3406,71 @@ export class AccountDurableObject extends DurableObject<Env> {
       )
       .toArray()[0];
     if (!installation) return { outcome: "not_connected" };
+    if (input.permissionsUpTo && !input.permissions) {
+      return this.mintWithinGrant(installation, input.permissionsUpTo, input.repositories);
+    }
     return this.mintForInstallation(installation, input.permissions, input.repositories);
+  }
+
+  /**
+   * A token with each permission of `ceiling` the installation grants. The
+   * grant is read from GitHub at most every `GRANTED_PERMISSIONS_TTL_MS`;
+   * when GitHub refuses the mint for a permission (the grant shrank since),
+   * it is read again and the mint tried once more.
+   */
+  private async mintWithinGrant(
+    installation: GitHubInstallationRow,
+    ceiling: Record<string, GitHubAppPermission>,
+    repositories?: string[],
+  ): Promise<GitHubTokenMint> {
+    const mint = async (permissions: Record<string, string>): Promise<GitHubTokenMint> => {
+      const within = permissionsWithin(ceiling, permissions);
+      // Never an empty set: GitHub could read it as no narrowing at all.
+      if (Object.keys(within).length === 0) {
+        return {
+          outcome: "failed",
+          code: "github_permission_missing",
+          message: "The installation grants none of the requested permissions",
+          retryable: false,
+        };
+      }
+      return this.mintForInstallation(installation, within, repositories);
+    };
+    let granted = await this.installationGrant(installation, false);
+    if (granted.outcome !== "granted") return granted;
+    const minted = await mint(granted.permissions);
+    if (!granted.cached || minted.outcome !== "failed" || minted.code !== "github_permission_missing") {
+      return minted;
+    }
+    granted = await this.installationGrant(installation, true);
+    if (granted.outcome !== "granted") return granted;
+    return mint(granted.permissions);
+  }
+
+  /** What the installation grants the App: remembered, or read from GitHub when `fresh` or stale. */
+  private async installationGrant(
+    installation: GitHubInstallationRow,
+    fresh: boolean,
+  ): Promise<{ outcome: "granted"; permissions: Record<string, string>; cached: boolean } | Exclude<GitHubTokenMint, { outcome: "minted" }>> {
+    const id = installation.github_installation_id;
+    const remembered = this.grantedPermissions.get(id);
+    if (!fresh && remembered && Date.now() - remembered.readAt < GRANTED_PERMISSIONS_TTL_MS) {
+      return { outcome: "granted", permissions: remembered.permissions, cached: true };
+    }
+    const config = this.gitHubAppConfig();
+    if (!config) return { outcome: "app_not_configured" };
+    try {
+      const summary = await getGitHubInstallation(
+        await gitHubAppJwt(config.appId, await importGitHubAppKey(config.privateKey)),
+        id,
+      );
+      const permissions = summary.permissions ?? {};
+      this.grantedPermissions.set(id, { permissions, readAt: Date.now() });
+      return { outcome: "granted", permissions, cached: false };
+    } catch (error) {
+      if (error instanceof GitHubMintError) return this.mintFailure(installation, error);
+      throw error;
+    }
   }
 
   getGitHubInstallation(installationId: string): GitHubInstallation | null {
@@ -3417,28 +3500,34 @@ export class AccountDurableObject extends DurableObject<Env> {
       });
       return { outcome: "minted", token: minted.token, expiresAt: minted.expiresAt };
     } catch (error) {
-      if (error instanceof GitHubMintError) {
-        if (error.code === "installation_not_found") {
-          this.ctx.storage.sql.exec(
-            `UPDATE github_installations
-                SET state = 'deleted', updated_at = ?
-              WHERE id = ?`,
-            new Date().toISOString(),
-            installation.id,
-          );
-        }
-        return {
-          outcome: "failed",
-          code: error.code,
-          message: error.message,
-          retryable: error.retryable,
-          ...(error.retryAfterSeconds !== undefined
-            ? { retryAfterSeconds: error.retryAfterSeconds }
-            : {}),
-        };
-      }
+      if (error instanceof GitHubMintError) return this.mintFailure(installation, error);
       throw error;
     }
+  }
+
+  /** A mint's failure as a value; an installation GitHub no longer knows is marked deleted. */
+  private mintFailure(
+    installation: GitHubInstallationRow,
+    error: GitHubMintError,
+  ): Extract<GitHubTokenMint, { outcome: "failed" }> {
+    if (error.code === "installation_not_found") {
+      this.ctx.storage.sql.exec(
+        `UPDATE github_installations
+            SET state = 'deleted', updated_at = ?
+          WHERE id = ?`,
+        new Date().toISOString(),
+        installation.id,
+      );
+    }
+    return {
+      outcome: "failed",
+      code: error.code,
+      message: error.message,
+      retryable: error.retryable,
+      ...(error.retryAfterSeconds !== undefined
+        ? { retryAfterSeconds: error.retryAfterSeconds }
+        : {}),
+    };
   }
 
   // ── Linear (work 037 S4) ────────────────────────────────────────────────────
