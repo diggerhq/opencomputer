@@ -166,7 +166,7 @@ export class CiRouter {
     this.store.update(job.jobId, { state: "done", endedAt: now, runnerId: null, ...(reason ? { reason } : {}) });
     if (!unused) return;
     if (job.state === "assigned") {
-      const heir = this.store.inState("queued").find((q) => sameLabels(q.labels, job.labels));
+      const heir = this.store.inState("queued").find((q) => q.privateRepository && sameLabels(q.labels, job.labels));
       if (heir) {
         this.store.update(heir.jobId, { state: "assigned", runnerId, runnerName: job.runnerName, units: job.units, size: job.size, assignedAt: now, reason: null });
         return;
@@ -258,6 +258,8 @@ export class CiRouter {
 
   /** Mint a runner for the job and hand it to the computer. */
   private async assign(job: CiJob, now: number): Promise<"assigned" | "full" | { reason: string }> {
+    // Public repositories fail on `queued` and never wait; this keeps it so should one ever be queued.
+    if (!job.privateRepository) return { reason: "a public repository never gets a runner" };
     let runner: { runnerId: number; name: string; encodedJitConfig: string };
     try {
       runner = await this.d.github.jitRunner({ org: job.org!, installationId: job.installationId, name: this.runnerName(job.jobId), labels: job.labels });

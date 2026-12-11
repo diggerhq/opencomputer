@@ -1051,6 +1051,27 @@ function runnerGroup(value: unknown): GitHubRunnerGroup | null {
   };
 }
 
+/** The organization's runner group `id` (GitHub's Default group is id 1). */
+export async function getGitHubRunnerGroup(input: {
+  token: string;
+  org: string;
+  id: number;
+}): Promise<GitHubRunnerGroup> {
+  const group = runnerGroup(
+    await gitHubJson<unknown>(
+      input.token,
+      `/orgs/${encodeURIComponent(input.org)}/actions/runner-groups/${String(input.id)}`,
+    ),
+  );
+  if (!group) {
+    throw new GitHubMintError(
+      "github_unavailable",
+      "GitHub returned an invalid runner group",
+    );
+  }
+  return group;
+}
+
 /** The organization's runner group named `name`, or null. */
 export async function findGitHubRunnerGroup(input: {
   token: string;

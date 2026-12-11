@@ -2,7 +2,7 @@
 
 import { describe, expect, it } from "vitest";
 
-import { BURST_UNITS, eligibilityOf, failMessage, rejectText, route, type RouteInput } from "../src/actors/ci-queue/route.js";
+import { BURST_UNITS, WAIT_MS, eligibilityOf, failMessage, rejectText, route, type RouteInput } from "../src/actors/ci-queue/route.js";
 
 const base: RouteInput = {
   eligibility: { kind: "eligible", overflow: false },
@@ -11,10 +11,14 @@ const base: RouteInput = {
   usedUnits: 0,
   hostFull: false,
   now: 1_000,
-  deadline: 301_000,
+  deadline: 1_000 + WAIT_MS,
 };
 
 describe("route", () => {
+  it("a job waits 10 minutes for a slot", () => {
+    expect(WAIT_MS).toBe(10 * 60_000);
+  });
+
   it("assigns to a free slot; past 4 units it is a burst, past 8 it does not fit", () => {
     expect(route(base)).toEqual({ action: "assign", burst: false });
     expect(route({ ...base, usedUnits: 3 })).toEqual({ action: "assign", burst: false });
@@ -71,6 +75,8 @@ describe("failMessage", () => {
     expect(failMessage("ci_disabled", "https://app.test").link).toBe("https://app.test/ci");
     expect(failMessage("no_slot", "https://app.test").link).toBe("https://app.test/ci#overflow");
     expect(failMessage("no_slot", "https://app.test", "every slot is taken").text).toMatch(/^Every slot is taken\. /);
+    expect(failMessage("no_slot", "https://app.test").title).toBe("No OpenComputer CI slot was free for 10 minutes");
+    expect(failMessage("plan_unknown", "https://app.test").text).toContain("10 minutes");
   });
   it("the reject text is printable ASCII within 1000 characters", () => {
     const text = rejectText({ title: "Tést\n", text: "x".repeat(2_000), link: "https://a" });

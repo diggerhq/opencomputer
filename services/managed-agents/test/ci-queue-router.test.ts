@@ -120,17 +120,22 @@ describe("CI router", () => {
     expect(h.store.usedUnits()).toBe(4);
   });
 
-  it("waits for a slot, then fails at 5 minutes with a check run and a reject runner", async () => {
+  it("waits for a slot, then fails at 10 minutes with a check run and a reject runner", async () => {
     const h = harness();
     h.state.answer = (req) => (req.t === "ci-assign" && !req.reject ? { ok: false, code: "full" } : { ok: true });
     await h.event("queued", 1);
     await h.router.pump();
     expect(h.store.get(1)).toMatchObject({ state: "queued", reason: "every slot is taken" });
+    // Still waiting at 5 minutes: the wait is WAIT_MS (10 minutes).
     h.clock.now = T0 + 5 * 60_000;
+    await h.router.tick();
+    expect(h.store.get(1)?.state).toBe("queued");
+    expect(h.github.failCheck).not.toHaveBeenCalled();
+    h.clock.now = T0 + 10 * 60_000;
     await h.router.tick();
     expect(h.github.failCheck).toHaveBeenCalledWith(
       { installationId: "ghi_1", repository: "acme/app", headSha: "a".repeat(40) },
-      expect.objectContaining({ title: "No OpenComputer CI slot was free for 5 minutes", link: "https://app.test/ci#overflow" }),
+      expect.objectContaining({ title: "No OpenComputer CI slot was free for 10 minutes", link: "https://app.test/ci#overflow" }),
     );
     const reject = h.computer.ciAsk.mock.calls.map((c) => c[0]).find((r) => r.t === "ci-assign" && r.reject);
     expect(reject).toMatchObject({ t: "ci-assign", jobId: "1", size: "2x8" });
@@ -165,7 +170,11 @@ describe("CI router", () => {
     await h.event("queued", 1);
     await h.router.pump();
     expect(h.store.get(1)).toMatchObject({ state: "queued", reason: "the computer is waking" });
-    h.clock.now = T0 + 5 * 60_000;
+    // The wake counts against the same 10 minutes from `queued`; one tick short, it still waits.
+    h.clock.now = T0 + 10 * 60_000 - 1;
+    await h.router.tick();
+    expect(h.store.get(1)?.state).toBe("queued");
+    h.clock.now = T0 + 10 * 60_000;
     await h.router.tick();
     expect(h.store.get(1)?.state).toBe("failed");
     expect(h.computer.ciAsk).not.toHaveBeenCalled();
@@ -199,7 +208,7 @@ describe("CI router", () => {
     const h = harness({ eligibility: { kind: "eligible", overflow: true }, overflow: { launch } });
     h.state.answer = (req) => (req.t === "ci-assign" && !req.reject ? { ok: false, code: "full" } : { ok: true });
     await h.event("queued", 1);
-    h.clock.now = T0 + 5 * 60_000;
+    h.clock.now = T0 + 10 * 60_000;
     await h.router.tick();
     expect(h.store.get(1)).toMatchObject({ state: "rejecting", failCode: "cap_reached" });
   });
@@ -269,7 +278,7 @@ describe("CI router", () => {
     h.state.readiness = { state: "waking" };
     await h.event("queued", 1);
     expect(await h.router.tick()).toBe(T0 + 15_000);
-    h.clock.now = T0 + 5 * 60_000 - 5_000;
-    expect(await h.router.tick()).toBe(T0 + 5 * 60_000);
+    h.clock.now = T0 + 10 * 60_000 - 5_000;
+    expect(await h.router.tick()).toBe(T0 + 10 * 60_000);
   });
 });

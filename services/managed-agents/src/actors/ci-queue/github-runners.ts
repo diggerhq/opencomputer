@@ -4,8 +4,14 @@
 // alone, or `checks: write` alone.
 //
 // Invariants:
-// - Runners register in the `opencomputer` group, created when missing; where GitHub refuses custom
-//   groups (403 or 422: they may need a paid GitHub plan), in the Default group (id 1).
+// - Runners register in the `opencomputer` group, created when missing with
+//   `allows_public_repositories: false`; where GitHub refuses custom groups (403 or 422: they may
+//   need a paid GitHub plan), in the Default group (id 1).
+// - No runner is minted into a group that allows public repositories, whichever group it is: a JIT
+//   runner takes any queued job in the org with its labels, so a public repository's job could
+//   otherwise take a runner minted for a private one. The group's setting is checked before its id
+//   is used (and again whenever the cached id expires); a group that allows public repositories is
+//   refused with PublicRunnerGroupError and the job waits, then fails.
 // - A runner's labels are exactly its job's `runs-on` labels, so a runner for one size never takes
 //   a job of another.
 // - Tokens and JIT configs are never logged or stored; the group id is cached for GROUP_TTL_MS.
@@ -18,7 +24,9 @@ import {
   deleteGitHubRunner,
   ensureGitHubRunnerGroup,
   generateGitHubJitConfig,
+  getGitHubRunnerGroup,
   type GitHubJitRunner,
+  type GitHubRunnerGroup,
 } from "../../edge/github.js";
 import type { FailMessage } from "./route.js";
 
@@ -26,6 +34,13 @@ import type { FailMessage } from "./route.js";
 export const DEFAULT_RUNNER_GROUP_ID = 1;
 const GROUP_TTL_MS = 60 * 60_000;
 export const CI_CHECK_NAME = "OpenComputer CI";
+
+/** The runner group allows public repositories: no runner is minted into it. */
+export class PublicRunnerGroupError extends Error {
+  constructor(readonly group: string) {
+    super(`the "${group}" runner group allows public repositories; turn that off in the organization's Actions runner groups`);
+  }
+}
 
 export interface CiGitHub {
   jitRunner(r: { org: string; installationId: string; name: string; labels: string[] }): Promise<GitHubJitRunner>;
@@ -65,16 +80,20 @@ export class GitHubCiApi implements CiGitHub {
       const [id, at] = cached.split(":").map(Number);
       if (id && at && this.d.now() - at < GROUP_TTL_MS) return id;
     }
-    let id: number;
+    let group: GitHubRunnerGroup;
     try {
-      id = (await ensureGitHubRunnerGroup({ token, org, name: CI_RUNNER_GROUP })).id;
+      group = await ensureGitHubRunnerGroup({ token, org, name: CI_RUNNER_GROUP });
     } catch (error) {
       if (!(error instanceof GitHubMintError && (error.status === 403 || error.status === 422))) throw error;
       this.d.warn("ci.runner_group_fallback", { org, status: error.status });
-      id = DEFAULT_RUNNER_GROUP_ID;
+      group = await getGitHubRunnerGroup({ token, org, id: DEFAULT_RUNNER_GROUP_ID });
     }
-    this.d.cache(key, `${String(id)}:${String(this.d.now())}`);
-    return id;
+    if (group.allowsPublicRepositories) {
+      this.d.warn("ci.runner_group_public", { org, group: group.name, id: group.id });
+      throw new PublicRunnerGroupError(group.name);
+    }
+    this.d.cache(key, `${String(group.id)}:${String(this.d.now())}`);
+    return group.id;
   }
 
   async jitRunner(r: { org: string; installationId: string; name: string; labels: string[] }): Promise<GitHubJitRunner> {

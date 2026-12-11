@@ -520,6 +520,7 @@ export default defineConfig({
             "test/ci-queue-route.test.ts",
             "test/ci-queue-router.test.ts",
             "test/ci-queue-job-view.test.ts",
+            "test/ci-queue-github-runners.test.ts",
             "test/ci-webhook.test.ts",
             "test/computer-ci-link.test.ts",
             "test/managed-model-fallback.test.ts",

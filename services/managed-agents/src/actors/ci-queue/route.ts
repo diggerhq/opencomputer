@@ -15,8 +15,12 @@ import type { CalvinCiSize } from "../../host-protocol/frames.js";
 /** Slot units guaranteed on the computer, and the burst ceiling (work 168 overcommit). */
 export const GUARANTEED_UNITS = 4;
 export const BURST_UNITS = 8;
-/** How long a job waits for a slot, from its `queued` webhook. */
-export const WAIT_MS = 5 * 60_000;
+/**
+ * How long a job waits for a slot, from its `queued` webhook (10 minutes: Mohamed, 2026-12-11).
+ * A computer waking up counts against it: the deadline is fixed when the job is queued.
+ */
+export const WAIT_MS = 10 * 60_000;
+const WAIT_MINUTES = WAIT_MS / 60_000;
 /** Slot units of each size: 2x8 is one slot (calvin src/ci-protocol.ts CI_SIZES). */
 export const SIZE_UNITS: Record<CalvinCiSize, number> = { "2x8": 1, "4x16": 2, "8x32": 4 };
 
@@ -92,14 +96,14 @@ export function failMessage(code: FailCode, appUrl: string, detail?: string): Fa
     case "ci_disabled":
       return { title: "OpenComputer CI is off", text: "An admin turns on CI runners on the CI page.", link: `${app}/ci` };
     case "plan_unknown":
-      return { title: "OpenComputer could not confirm your plan", text: "Billing did not answer for 5 minutes. Re-run the job.", link: `${app}/billing` };
+      return { title: "OpenComputer could not confirm your plan", text: `Billing did not answer for ${WAIT_MINUTES} minutes. Re-run the job.`, link: `${app}/billing` };
     case "personal_account":
       return { title: "OpenComputer CI needs a GitHub organization", text: "Runners register with an organization. Install the GitHub App on an organization.", link: `${app}/ci` };
     case "public_repository":
       return { title: "OpenComputer CI runs private repositories only", text: "A public repository's pull requests would run strangers' code on your computer.", link: `${app}/ci` };
     case "no_slot":
       return {
-        title: "No OpenComputer CI slot was free for 5 minutes",
+        title: `No OpenComputer CI slot was free for ${WAIT_MINUTES} minutes`,
         text: `${detail ? `${capitalize(detail)}. ` : ""}Turn on overflow, add credits, or raise the overflow cap.`,
         link: `${app}/ci#overflow`,
       };
