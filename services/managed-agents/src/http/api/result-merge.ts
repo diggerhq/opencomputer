@@ -27,13 +27,14 @@ const refused = (out: Reply, reason: string, message: string, more: Record<strin
 const agentsDoNot = (out: Reply) => out.error(403, "forbidden", "A person merges here; an agent does not.", { reason: "people_only" });
 
 /** The commit's body: who did it here, and as its co-author when their email is known, so GitHub shows them beside the app. */
-function commitMessage(verb: "Merged" | "Reverted", person: Person): string {
+function commitMessage(verb: "Merged" | "Reverted", person: Person, despite?: string): string {
   // One line each: a name is the person's own text, and a line break in it would start a trailer.
   const line = (v: string | null | undefined) => v?.replace(/[\r\n<>]+/g, " ").trim() || null;
   const email = line(person?.email);
   const name = line(person?.name) ?? email;
   const coauthor = email ? `\n\nCo-authored-by: ${name ?? email} <${email}>` : "";
-  return `${verb}${name ? ` by ${name}` : ""} via OpenComputer.${coauthor}`;
+  const why = despite ? ` despite its check “${line(despite) ?? "a check"}”` : "";
+  return `${verb}${name ? ` by ${name}` : ""} via OpenComputer${why}.${coauthor}`;
 }
 
 type Call = {
@@ -61,17 +62,22 @@ function record(c: Call, name: "result.merge" | "result.revert", args: Record<st
 const failedOf = (c: Call, unavailable: () => Response, f: Failed): Response =>
   f.status >= 500 ? unavailable() : f.status === 404 ? c.out.error(404, "not_found", "No such pull request.") : refused(c.out, "blocked", f.message);
 
-/** `POST /work/results/{id}/merge { head?, at? }`. `head`: the commit the person saw; `at`: when they clicked (ms). */
+/**
+ * `POST /work/results/{id}/merge { head?, at?, force? }`. `head`: the commit the person saw; `at`: when they clicked (ms);
+ * `force`: merge though a check failed or is running, which they chose after that refusal. GitHub still enforces the
+ * repository's required checks: only ours is skipped.
+ */
 export async function resultMerge(c: Call): Promise<Response> {
   const { out } = c;
   if (!PATH_ID.resultId!(c.resultId)) return out.error(404, "not_found", "No such result.");
   if (c.p.kind === "agent") return agentsDoNot(out);
   const parsed = await bodyOf(c.request);
   if ("error" in parsed) return out.error(...parsed.error);
-  const { head, at } = asObject(parsed.value) ?? {};
+  const { head, at, force } = asObject(parsed.value) ?? {};
   if (head !== undefined && head !== null && !(typeof head === "string" && SHA.test(head))) return out.error(400, "invalid_request", "head is a commit.", { field: "head" });
   if (at !== undefined && at !== null && !(typeof at === "number" && Number.isFinite(at))) return out.error(400, "invalid_request", "at is a time in milliseconds.", { field: "at" });
-  const args = { resultId: c.resultId, ...(typeof head === "string" ? { head } : {}), ...(typeof at === "number" ? { at } : {}) };
+  if (force !== undefined && force !== null && typeof force !== "boolean") return out.error(400, "invalid_request", "force is true or false.", { field: "force" });
+  const args = { resultId: c.resultId, ...(typeof head === "string" ? { head } : {}), ...(typeof at === "number" ? { at } : {}), ...(force === true ? { force } : {}) };
 
   const started = await timedDo(out.facts, c.org().mergeStart(c.p, c.resultId, { name: "result.merge", args, ...(c.idem ? { idem: c.idem } : {}) }));
   if (!started.ok) return refusalOf(out, started);
@@ -96,12 +102,13 @@ export async function resultMerge(c: Call): Promise<Response> {
   if (typeof head === "string" && head !== sha) return refused(out, "changed", "The pull request changed since you looked.", { head: sha });
   if (pr.mergeable === false) return refused(out, "conflicts", `The pull request conflicts with ${base}.`);
   const checks = await checksOf(github, sha);
-  if (checks.state === "failing") return refused(out, "checks_failing", `A check did not pass: ${checks.name}.`, { check: checks.name });
-  if (checks.state === "running") return refused(out, "checks_running", `Checks are still running: ${checks.name}.`, { check: checks.name });
+  const despite = checks.state === "failing" || checks.state === "running" ? checks.name : undefined;
+  if (force !== true && checks.state === "failing") return refused(out, "checks_failing", `A check did not pass: ${checks.name}.`, { check: checks.name });
+  if (force !== true && checks.state === "running") return refused(out, "checks_running", `Checks are still running: ${checks.name}.`, { check: checks.name });
 
   const intent = await timedDo(out.facts, c.org().mergeIntent(c.p, c.resultId, { head: sha }));
   if (!intent.ok) return refusalOf(out, intent);
-  const merged = await mergePull(github, number, commitMessage("Merged", c.person), sha);
+  const merged = await mergePull(github, number, commitMessage("Merged", c.person, force === true ? despite : undefined), sha);
   if (!merged.ok) {
     // No answer is not a refusal: GitHub may have merged, and then the webhook's merge is this person's.
     if (merged.status >= 500) return pull.unavailable();
