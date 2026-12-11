@@ -7,6 +7,12 @@
 // Parking (decision 10) deletes the VM and NIC and keeps both disks, so the
 // OS disk's deleteOption is Detach; waking PUTs the VM again attaching the
 // kept OS disk (createOption Attach: no image, no osProfile, no customData).
+//
+// A computer with CI on (work 168) has a third disk, `<prefix>-ci` at LUN 1:
+// Premium SSD v2 like the data disk, in the same zone, kept across a park and
+// deleted with the computer. The host mounts it at /ci (deploy/vm/ci-disk.sh)
+// for the CI microVMs' golden images and overlays, so CI never fills or slows
+// /data. Without it, CI falls back to /data/ci.
 
 import { computerName, isPoolId, ownerTag, validResourcePrefix } from "../../ids/computer-names.js";
 import { nvmeSize, validSize } from "../../actors/computer/machine/placement.js";
@@ -104,6 +110,18 @@ const DATA_DISK_IOPS = 20_000;
 const DATA_DISK_IOPS_PER_GIB = 500;
 const DATA_DISK_BASELINE_IOPS = 3_000;
 const DATA_DISK_MBPS = 600;
+/**
+ * The CI disk (work 168, "Disk: a separate CI disk"): 256 GiB holds a golden
+ * image (about 70 GB from runner-images) and the overlays of 4-8 jobs. Twice
+ * the free baseline: the POC's jobs were bound by the baseline's 3,000 IOPS,
+ * and raising IOPS is cheaper than a bigger disk. Both disks share the VM's
+ * uncached caps, so CI's own I/O is also weighted down (ci.slice IOWeight).
+ */
+export const CI_DISK_GIB = 256;
+const CI_DISK_IOPS = 6_000;
+const CI_DISK_MBPS = 250;
+/** The CI disk's LUN; the data disk is at 0. */
+export const CI_DISK_LUN = 1;
 const ADMIN_USER = "azureuser";
 const MAX_DISK_GIB = 65_536;
 
@@ -118,7 +136,7 @@ export function dataDevice(size: string): string {
   return nvmeSize(size) ? "/dev/disk/azure/data/by-lun/0" : "/dev/disk/azure/scsi1/lun0";
 }
 
-export type ComputerResourceKind = "vm" | "nic" | "dataDisk" | "osDisk";
+export type ComputerResourceKind = "vm" | "nic" | "dataDisk" | "osDisk" | "ciDisk";
 
 export interface ComputerResources {
   name: string;
@@ -126,6 +144,8 @@ export interface ComputerResources {
   nic: string;
   dataDisk: string;
   osDisk: string;
+  /** The CI disk (work 168): only computers with CI on have one. */
+  ciDisk: string;
 }
 
 /**
@@ -143,6 +163,7 @@ export function computerResources(placement: ComputerPlacement, prefix: string |
     nic: `${group}/providers/Microsoft.Network/networkInterfaces/${name}-nic`,
     dataDisk: `${group}/providers/Microsoft.Compute/disks/${name}-data`,
     osDisk: `${group}/providers/Microsoft.Compute/disks/${name}-os`,
+    ciDisk: `${group}/providers/Microsoft.Compute/disks/${name}-ci`,
   };
 }
 
@@ -151,6 +172,7 @@ export const RESOURCE_API: Record<ComputerResourceKind, string> = {
   nic: API_VERSIONS.networkInterfaces,
   dataDisk: API_VERSIONS.disks,
   osDisk: API_VERSIONS.disks,
+  ciDisk: API_VERSIONS.disks,
 };
 
 /**
@@ -189,6 +211,42 @@ export function dataDiskBody(
   };
 }
 
+/** The CI disk (work 168): like the data disk, with CI's own performance. */
+export function ciDiskBody(
+  placement: ComputerPlacement,
+  spec: { organizationId: string; diskGiB: number; zone: string },
+): unknown {
+  return {
+    location: placement.region,
+    zones: [spec.zone],
+    sku: { name: "PremiumV2_LRS" },
+    tags: computerTags(spec.organizationId),
+    properties: {
+      diskSizeGB: spec.diskGiB,
+      diskIOPSReadWrite: Math.max(DATA_DISK_BASELINE_IOPS, Math.min(CI_DISK_IOPS, spec.diskGiB * DATA_DISK_IOPS_PER_GIB)),
+      diskMBpsReadWrite: CI_DISK_MBPS,
+      creationData: { createOption: "Empty" },
+    },
+  };
+}
+
+/**
+ * The VM's data disks: the data disk at LUN 0 and, with `ciDisk`, the CI
+ * disk at LUN 1. Both outlive the VM (parking deletes only the VM). Used by
+ * the VM PUT and by the PATCH that hot-attaches the CI disk to a running VM
+ * (a PATCH replaces the whole array, so it carries LUN 0 too).
+ */
+export function vmDataDisks(resources: ComputerResources, options: { ciDisk?: boolean } = {}): unknown[] {
+  const attach = (lun: number, id: string) => ({
+    lun,
+    createOption: "Attach",
+    caching: "None",
+    managedDisk: { id },
+    deleteOption: "Detach",
+  });
+  return [attach(0, resources.dataDisk), ...(options.ciDisk ? [attach(CI_DISK_LUN, resources.ciDisk)] : [])];
+}
+
 /** A private address in the computers' subnet and nothing else: no public IP. */
 export function nicBody(placement: ComputerPlacement, spec: { organizationId: string }): unknown {
   return {
@@ -223,12 +281,14 @@ export interface VmSpec {
   /** create only: where the host dials, and its token. */
   gatewayUrl?: string;
   hostToken?: string;
+  /** Attach the CI disk at LUN 1 (work 168); it must exist. */
+  ciDisk?: boolean;
 }
 
 export function vmBody(placement: ComputerPlacement, spec: VmSpec): unknown {
   const resources = computerResources(placement, spec.prefix);
   const attach = spec.mode === "attach";
-  // Both disks and the NIC outlive the VM: parking deletes only the VM.
+  // The disks and the NIC outlive the VM: parking deletes only the VM.
   const osDisk = attach
     ? {
         name: `${resources.name}-os`,
@@ -281,15 +341,7 @@ export function vmBody(placement: ComputerPlacement, spec: VmSpec): unknown {
           ? {}
           : { imageReference: { publisher: "Canonical", offer: "ubuntu-24_04-lts", sku: "server", version: "latest" } }),
         osDisk,
-        dataDisks: [
-          {
-            lun: 0,
-            createOption: "Attach",
-            caching: "None",
-            managedDisk: { id: resources.dataDisk },
-            deleteOption: "Detach",
-          },
-        ],
+        dataDisks: vmDataDisks(resources, { ciDisk: spec.ciDisk }),
         ...(nvmeSize(spec.size) ? { diskControllerType: "NVMe" } : {}),
       },
       ...(osProfile ? { osProfile } : {}),

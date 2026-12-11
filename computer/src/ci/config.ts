@@ -19,7 +19,7 @@ export const RESTORE_MODES = ['ondemand', 'ondemand_no_background_fetch_pages', 
 export type RestoreMode = (typeof RESTORE_MODES)[number];
 
 export interface CiConfig {
-  /** Golden images (`golden/<name>/`) and clone overlays (`clones/<k>/`). /data/ci until the CI disk (work 168 PR 3). */
+  /** Golden images (`golden/<name>/`) and clone overlays (`clones/<k>/`). /ci on CI's own disk (deploy/vm/ci-disk.sh sets it), else /data/ci. */
   root: string;
   /** Where golden snapshots are staged in RAM (tmpfs); clones restore from here. */
   shm: string;

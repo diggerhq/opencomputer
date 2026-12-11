@@ -210,6 +210,7 @@ export interface ArmResource {
     provisioningState?: string;
     diskSizeGB?: number;
     hardwareProfile?: { vmSize?: string };
+    storageProfile?: { dataDisks?: Array<{ lun?: number }> };
     instanceView?: { statuses?: Array<{ code?: string; displayStatus?: string; message?: string }> };
   };
 }

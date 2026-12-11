@@ -166,13 +166,30 @@ Turning CI on moves 4 whole cores (the highest-numbered) and half the RAM to
 `ci.slice` on a 16 vCPU / 64 GiB computer, and lowers the sessions' caps by
 as much (formulas in `limits.sh`).
 
+`<root>` below is `/ci` when the computer has CI's own disk (a second Premium
+SSD v2 disk at LUN 1, which the gateway attaches when CI is enabled for the
+computer), else `/data/ci`. `oc-ci-disk` (`deploy/vm/ci-disk.sh`, run by
+`oc-ci-disk.service` before oc-ci and `oc-ci-disk.timer` every 2 minutes)
+formats that disk only when it is blank (ext4, label `oc-ci`), mounts it at
+`/ci` from fstab (`nofail`), and sets `OC_CI_ROOT` in `ci.env`. It changes the
+root only when oc-ci runs no clone, copying the goldens to `/ci` the first
+time; `/data/ci` keeps its own copy. A disk with any other filesystem is never
+touched (`journalctl -u oc-ci-disk` says why), and CI stays on `/data/ci`. An
+`OC_CI_ROOT` set to another path is left alone.
+
+```sh
+journalctl -u oc-ci-disk -n 20                                    # what it found, formatted, mounted, switched
+ls -l /dev/disk/azure/data/by-lun/ /dev/disk/azure/scsi1/ 2>/dev/null   # lun1: CI's disk is attached
+grep OC_CI_ROOT /etc/opencomputer/ci.env; findmnt /ci
+```
+
 | Where | What |
 |---|---|
 | `/run/oc-ci/control.sock` | `oc-ci:sp-host` 0660: `status`, `health`, `assign`, `drain` |
-| `/data/ci/golden/<name>/`, `golden/current` | golden images (built by hand: `deploy/vm/ci-golden/build.sh <name>`) |
+| `<root>/golden/<name>/`, `golden/current` | golden images (built by hand: `deploy/vm/ci-golden/build.sh <name>`) |
 | `/dev/shm/oc-ci/<name>/` | the current golden's snapshot, staged in RAM at start |
-| `/data/ci/clones/<k>/` | clone k's overlay, sockets, serial log; seen by its VM as `/run/oc-ci-vm` |
-| `/data/ci/logs/<jobId>.log` | a finished job's runner output (the newest 50) |
+| `<root>/clones/<k>/` | clone k's overlay, sockets, serial log; seen by its VM as `/run/oc-ci-vm` |
+| `<root>/logs/<jobId>.log` | a finished job's runner output (the newest 50) |
 | `oc-ci-vm-<k>.service`, netns `oc-ci-<k>`, veth `vh-ci-<k>` (10.200.k.1/30) | clone k's VMM, network |
 | `oc-ci-net.service` | the host's rules: `iptables -S OC-CI-FWD`; clones reach the internet and Azure DNS only |
 
