@@ -7,14 +7,18 @@ import type { ManagedAgentBillingService } from "../edge/billing-admission.js";
 import type { AgentRuntimeUsageConfig } from "../edge/runtime-usage.js";
 import type { OverflowJob } from "./contract.js";
 import { ciOverflowConfig, MicrovmOverflow, type CiOverflowEnv, type JitRunner, type MicrovmOverflowDeps } from "./launcher.js";
+import { d1CiImageStore, selectImageVersion } from "./images.js";
 import { microvmsClient } from "./microvms.js";
 import { postCiUsage } from "./usage.js";
 
 export type { CiSize, OverflowFinish, OverflowJob, OverflowLaunch, OverflowLauncher } from "./contract.js";
 export { MicrovmOverflow } from "./launcher.js";
+export { ciImageBuilderConfig, reconcileCiImages, d1CiImageStore, type CiImageBuilderEnv } from "./images.js";
 
 export interface CiOverflowWiringEnv extends CiOverflowEnv, AgentRuntimeUsageConfig {
   OPENCOMPUTER_BILLING?: ManagedAgentBillingService;
+  /** ci_runner_images: the versions the platform built (images.ts). */
+  SERVERLESS_AGENTS_DB?: D1Database;
 }
 
 export interface CiOverflowRunners {
@@ -42,6 +46,8 @@ export function ciOverflowLauncher(
     jitRunner: runners.jitRunner,
     removeRunner: runners.removeRunner,
     usage: (usage) => postCiUsage(env, usage),
+    imageVersion: (region, tier, arn) =>
+      selectImageVersion(config.imageVersion, env.SERVERLESS_AGENTS_DB ? d1CiImageStore(env.SERVERLESS_AGENTS_DB) : null, region, tier, arn),
     log,
   });
 }

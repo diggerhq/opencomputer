@@ -251,6 +251,13 @@ import {
 import { parseLabelPatch, parseLabelSelector, parseLabels } from "./session-labels.js";
 import { startSandboxSessionRuntime } from "./sandbox-runtime-start.js";
 import { sweepIdleSandboxes } from "./sandbox-sweep.js";
+import {
+  ciImageBuilderConfig,
+  d1CiImageStore,
+  reconcileCiImages,
+  type CiImageBuilderEnv,
+} from "../ci-overflow/images.js";
+import { CI_RUNNER_FILES } from "../ci-overflow/runner-files.generated.js";
 import { parseTurnAnswers, questionAdmissionProblem } from "./questions.js";
 import { parseLinearConnectionPrincipal } from "./linear-contract.js";
 import { parseSessionListQuery } from "./session-listing.js";
@@ -777,6 +784,24 @@ async function operatorAdminAccount(
   if (request.method !== "POST") {
     return problem(405, "method_not_allowed", "Method not allowed");
   }
+  const refused = await operatorRefusal(request, env);
+  if (refused) return refused;
+  const accountId = new URL(request.url).searchParams.get("account_id");
+  if (
+    !accountId ||
+    accountId.length > 200 ||
+    !/^[A-Za-z0-9_-]+$/.test(accountId)
+  ) {
+    return problem(400, "invalid_account_id", "A valid account_id is required");
+  }
+  return { accountId };
+}
+
+/** The operator credential (Bearer BLUE_SESSION_INDEX_ADMIN_SECRET): null when it is right, else the refusal. */
+async function operatorRefusal(
+  request: Request,
+  env: Env & PlatformEnv,
+): Promise<Response | null> {
   const configured = env.BLUE_SESSION_INDEX_ADMIN_SECRET;
   if (!configured) {
     return problem(
@@ -796,15 +821,41 @@ async function operatorAdminAccount(
   if (!provided || !timingSafeEqualHex(providedHash, configuredHash)) {
     return problem(401, "unauthorized", "Invalid operator credential");
   }
-  const accountId = new URL(request.url).searchParams.get("account_id");
-  if (
-    !accountId ||
-    accountId.length > 200 ||
-    !/^[A-Za-z0-9_-]+$/.test(accountId)
-  ) {
-    return problem(400, "invalid_account_id", "A valid account_id is required");
+  return null;
+}
+
+/**
+ * The CI overflow runner images the platform builds (work 168 PR 5, ci-overflow/images.ts): GET
+ * reads each region's and tier's build, POST runs a reconcile pass now (the cron runs one every
+ * tick); POST ?force=1 also retries a FAILED build of the current files.
+ */
+async function operatorCiOverflowImages(
+  request: Request,
+  env: Env & PlatformEnv & CiImageBuilderEnv,
+): Promise<Response> {
+  if (request.method !== "GET" && request.method !== "POST") {
+    return problem(405, "method_not_allowed", "Method not allowed");
   }
-  return { accountId };
+  const refused = await operatorRefusal(request, env);
+  if (refused) return refused;
+  const config = ciImageBuilderConfig(env);
+  if (!config) {
+    return problem(503, "not_configured", "The CI overflow image builder is not configured");
+  }
+  const store = d1CiImageStore(env.SERVERLESS_AGENTS_DB);
+  if (request.method === "GET") {
+    return json({ images: await store.list() });
+  }
+  const force = new URL(request.url).searchParams.get("force") === "1";
+  const result = await reconcileCiImages(
+    { config, store, files: CI_RUNNER_FILES, log: ciImageLog },
+    { force },
+  );
+  return json(result);
+}
+
+function ciImageLog(level: "info" | "warn" | "error", event: string, fields: Record<string, unknown>): void {
+  console[level === "info" ? "log" : level](JSON.stringify({ level, event, ...fields }));
 }
 
 /**
@@ -10709,6 +10760,9 @@ export default {
           url.pathname.endsWith("/wake") ? "wake" : "status",
         );
       }
+      if (url.pathname === "/internal/ci-overflow/images") {
+        return await operatorCiOverflowImages(request, env as Env & PlatformEnv & CiImageBuilderEnv);
+      }
       if (url.pathname === "/internal/session-index/backfill") {
         return await backfillSessionIndex(request, env as Env & PlatformEnv);
       }
@@ -13972,7 +14026,7 @@ export default {
     }
   },
 
-  /** The idle sandbox sweep (see sandbox-sweep.ts), on the cron trigger. */
+  /** The idle sandbox sweep (see sandbox-sweep.ts) and the CI runner image reconcile, on the cron trigger. */
   async scheduled(_controller: ScheduledController, env: Env): Promise<void> {
     try {
       await sweepIdleSandboxes(env);
@@ -13984,6 +14038,23 @@ export default {
           message: error instanceof Error ? error.message : String(error),
         }),
       );
+    }
+    // The CI overflow runner images (work 168 PR 5): built when the embedded files changed, polled
+    // while building; one D1 read when nothing changed. Off without the builder's settings.
+    const ciImages = ciImageBuilderConfig(env as Env & CiImageBuilderEnv);
+    if (ciImages) {
+      try {
+        await reconcileCiImages({
+          config: ciImages,
+          store: d1CiImageStore(env.SERVERLESS_AGENTS_DB),
+          files: CI_RUNNER_FILES,
+          log: ciImageLog,
+        });
+      } catch (error) {
+        ciImageLog("error", "ci_image.reconcile_failed", {
+          message: error instanceof Error ? error.message : String(error),
+        });
+      }
     }
   },
 } satisfies ExportedHandler<Env>;

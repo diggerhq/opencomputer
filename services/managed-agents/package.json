@@ -21,7 +21,8 @@
     "deploy:previews:production": "wrangler deploy --config wrangler.previews.jsonc",
     "deploy:dry-run": "wrangler deploy --dry-run",
     "check:startup": "wrangler check startup",
-    "telemetry-credential": "tsx scripts/telemetry-credential.mjs"
+    "telemetry-credential": "tsx scripts/telemetry-credential.mjs",
+    "gen:ci-runner-files": "node scripts/gen-ci-runner-files.mjs"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1094.0",

@@ -76,25 +76,38 @@ export interface MicrovmsClient {
 
 export type Fetch = (request: Request) => Promise<Response>;
 
+/**
+ * One signed REST-JSON call to Lambda MicroVMs in `region` (`path` after the API version); an error
+ * answer throws MicrovmApiError. Shared by the run client here and the image builder (images.ts).
+ */
+export async function lambdaMicrovmsCall<T>(
+  credentials: AwsCredentials,
+  fetcher: Fetch,
+  region: string,
+  method: string,
+  path: string,
+  body?: unknown,
+): Promise<T> {
+  const signer = new AwsV4Signer({
+    method,
+    url: `https://lambda.${region}.amazonaws.com/${API_VERSION}${path}`,
+    headers: body === undefined ? {} : { "content-type": "application/json" },
+    body: body === undefined ? undefined : JSON.stringify(body),
+    service: "lambda",
+    region,
+    accessKeyId: credentials.accessKeyId,
+    secretAccessKey: credentials.secretAccessKey,
+    sessionToken: credentials.sessionToken,
+  });
+  const signed = await signer.sign();
+  const response = await fetcher(new Request(signed.url, { method: signed.method, headers: signed.headers, body: signed.body }));
+  const text = await response.text();
+  if (!response.ok) throw apiError(response, text);
+  return (text ? JSON.parse(text) : {}) as T;
+}
+
 export function microvmsClient(credentials: AwsCredentials, fetcher: Fetch = (r) => fetch(r)): MicrovmsClient {
-  async function call<T>(region: string, method: string, path: string, body?: unknown): Promise<T> {
-    const signer = new AwsV4Signer({
-      method,
-      url: `https://lambda.${region}.amazonaws.com/${API_VERSION}${path}`,
-      headers: body === undefined ? {} : { "content-type": "application/json" },
-      body: body === undefined ? undefined : JSON.stringify(body),
-      service: "lambda",
-      region,
-      accessKeyId: credentials.accessKeyId,
-      secretAccessKey: credentials.secretAccessKey,
-      sessionToken: credentials.sessionToken,
-    });
-    const signed = await signer.sign();
-    const response = await fetcher(new Request(signed.url, { method: signed.method, headers: signed.headers, body: signed.body }));
-    const text = await response.text();
-    if (!response.ok) throw apiError(response, text);
-    return (text ? JSON.parse(text) : {}) as T;
-  }
+  const call = <T>(region: string, method: string, path: string, body?: unknown) => lambdaMicrovmsCall<T>(credentials, fetcher, region, method, path, body);
   const id = (microvmId: string) => encodeURIComponent(microvmId);
   const gone = (error: unknown) => error instanceof MicrovmApiError && (error.type === "ResourceNotFoundException" || error.status === 404);
   return {
@@ -131,7 +144,7 @@ export function microvmsClient(credentials: AwsCredentials, fetcher: Fetch = (r)
 }
 
 /** AWS REST-JSON errors name their type in x-amzn-ErrorType ("Type:uri") or the body's __type / code. */
-function apiError(response: Response, text: string): MicrovmApiError {
+export function apiError(response: Response, text: string): MicrovmApiError {
   let body: { __type?: string; code?: string; Code?: string; message?: string; Message?: string } = {};
   try {
     body = text ? JSON.parse(text) : {};

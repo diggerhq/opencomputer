@@ -110,11 +110,15 @@ export function maxDurationSeconds(timeoutMinutes: number | undefined): number {
   return Math.min(MAX_DURATION_SECONDS, Math.ceil(minutes * 60) + GRACE_SECONDS);
 }
 
-export function runInput(config: CiOverflowConfig, region: string, job: OverflowJob): RunMicrovmInput {
+/**
+ * `imageVersion`: the version to run (images.ts selectImageVersion: CI_OVERFLOW_IMAGE_VERSION, else
+ * the platform's last SUCCESSFUL build); none runs the image's latest.
+ */
+export function runInput(config: CiOverflowConfig, region: string, job: OverflowJob, imageVersion = config.imageVersion): RunMicrovmInput {
   const maximumDurationInSeconds = maxDurationSeconds(job.timeoutMinutes);
   return {
     imageIdentifier: imageArn(config, region, job.size),
-    ...(config.imageVersion ? { imageVersion: config.imageVersion } : {}),
+    ...(imageVersion ? { imageVersion } : {}),
     clientToken: `oc-ci-${job.accountId}-${job.jobId}`.slice(0, 64),
     maximumDurationInSeconds,
     idlePolicy: { maxIdleDurationSeconds: maximumDurationInSeconds, suspendedDurationSeconds: 60, autoResumeEnabled: false },
@@ -155,6 +159,11 @@ export interface MicrovmOverflowDeps {
   jitRunner(job: OverflowJob, name: string): Promise<JitRunner>;
   removeRunner(job: OverflowJob, runnerId: number): Promise<void>;
   usage(usage: CiOverflowUsage): Promise<void>;
+  /**
+   * The image version to run in a region (the platform's stored build); unset or undefined runs the
+   * image's latest. CI_OVERFLOW_IMAGE_VERSION (config.imageVersion) wins over it.
+   */
+  imageVersion?(region: string, tier: ImageTier, imageArn: string): Promise<string | undefined>;
   /** The MicroVM agent's HTTP: `fetch` in production. */
   agentFetch?: typeof fetch;
   now?: () => number;
@@ -212,8 +221,9 @@ export class MicrovmOverflow implements OverflowLauncher {
     const errors: string[] = [];
     for (const region of this.d.config.regions) {
       try {
+        const version = await this.version(region, job);
         const launchedAtMs = this.now();
-        const vm = await this.d.microvms.run(region, runInput(this.d.config, region, job));
+        const vm = await this.d.microvms.run(region, runInput(this.d.config, region, job, version));
         return { region, vm, launchedAtMs };
       } catch (error) {
         errors.push(`${region}: ${message(error)}`);
@@ -222,6 +232,18 @@ export class MicrovmOverflow implements OverflowLauncher {
       }
     }
     return { reason: `no region took the MicroVM (${errors.join("; ")})` };
+  }
+
+  /** The override, else the stored build; a store that cannot answer runs the latest rather than nothing. */
+  private async version(region: string, job: OverflowJob): Promise<string | undefined> {
+    if (this.d.config.imageVersion) return this.d.config.imageVersion;
+    if (!this.d.imageVersion) return undefined;
+    try {
+      return await this.d.imageVersion(region, SIZE_IMAGES[job.size].tier, imageArn(this.d.config, region, job.size));
+    } catch (error) {
+      this.log("warn", "ci_overflow_image_version_unknown", { region, error: message(error) });
+      return undefined;
+    }
   }
 
   /** Waits for RUNNING; answers the MicroVM with its endpoint. */
