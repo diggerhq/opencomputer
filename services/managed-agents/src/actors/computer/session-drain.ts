@@ -578,7 +578,8 @@ export class ComputerSessionsApi {
     if (sentAt !== undefined) {
       const duration_ms = Date.now() - sentAt;
       if (outcome.timedOut) this.emit("dispatch.replied", { ...dims, duration_ms, outcome: "timed_out", error_type: "timeout" }, "warn");
-      else if (outcome.error) this.emit("dispatch.replied", { ...dims, duration_ms, outcome: "failed", code: outcome.error.code });
+      // The host's message says why (an `unavailable` start: "no runner came", …); a code alone left an outage unexplained.
+      else if (outcome.error) this.emit("dispatch.replied", { ...dims, duration_ms, outcome: "failed", code: outcome.error.code, error: String(outcome.error.message ?? "").slice(0, 300) });
       else this.emit("dispatch.replied", { ...dims, duration_ms, outcome: "completed" });
     }
     if (!outcome.error) return { ok: true, result: outcome.result };
