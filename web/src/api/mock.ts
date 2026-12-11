@@ -12,6 +12,7 @@
 
 import { ApiError } from './errors'
 import { workMock } from './mock-work'
+import { ciMock } from './mock-ci'
 
 // Fixed clock so screenshots are deterministic.
 const BASE = new Date('2026-06-26T17:00:00Z').getTime()
@@ -895,6 +896,11 @@ const POST_ROUTES: [RegExp, () => unknown][] = [
     () => (githubStar = { ...githubStar, eligible: false, claimed: true }),
   ],
   [/^\/managed-agents\/computer$/, previewComputer],
+  // A started session (the CI page's workflow switch, the first task).
+  [
+    /^\/managed-agents\/computer\/sessions$/,
+    () => ({ session: { id: 'cs_preview_started' } }),
+  ],
   [
     /^\/managed-agents\/computer\/slack\/install$/,
     // Round-trips through the page's Slack return handling.
@@ -1101,6 +1107,8 @@ function mockFetchNow<T>(path: string, options: RequestInit = {}): T {
   const method = (options.method ?? 'GET').toUpperCase()
   const work = workMock(path, method, options.body)
   if (work !== undefined) return work as T
+  const ci = ciMock(path, method, options.body)
+  if (ci !== undefined) return ci as T
   if (path.startsWith('/managed-agents/computer/model-fallbacks'))
     return previewFallbackRequest(path, method, options.body) as T
   if (

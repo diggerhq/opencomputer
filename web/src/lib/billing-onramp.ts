@@ -319,6 +319,7 @@ export type UpsellSurface =
   | 'billing_deeplink'
   | 'promo_banner'
   | 'promo_welcome'
+  | 'ci_page'
 
 interface UpsellProps {
   surface: UpsellSurface
