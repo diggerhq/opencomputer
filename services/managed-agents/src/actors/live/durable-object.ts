@@ -6,6 +6,7 @@
 import { DurableObject } from "cloudflare:workers";
 
 import {
+  CLOSE_BEHIND,
   CLOSE_FORBIDDEN,
   CLOSE_PROTOCOL,
   CLOSE_UNAUTHENTICATED,
@@ -263,8 +264,11 @@ export class LiveDurableObject extends DurableObject<LiveEnv> implements LiveRpc
     this.forget(socket);
   }
 
-  override async webSocketError(socket: WebSocket): Promise<void> {
-    this.forget(socket);
+  override async webSocketError(socket: WebSocket, error: unknown): Promise<void> {
+    const a = this.sockets.get(socket);
+    console.warn(JSON.stringify({ level: "warn", event: "live.socket_error", connectionId: a?.c, org: a?.p.org, message: error instanceof Error ? error.message : String(error) }));
+    // Closed as well as forgotten, so its reader is not left on a socket nothing is sent to.
+    this.close(socket, CLOSE_BEHIND, "The connection failed: reconnect and resume.");
   }
 
   private async subscribe(socket: WebSocket, a: LiveAttachment, frame: Extract<ClientFrame, { t: "sub" }>): Promise<void> {
@@ -527,9 +531,12 @@ export class LiveDurableObject extends DurableObject<LiveEnv> implements LiveRpc
   private sendText(socket: WebSocket, text: string): void {
     try {
       socket.send(text);
-    } catch {
-      // A socket that cannot take a frame is gone; its reader resumes from its cursor.
-      this.forget(socket);
+    } catch (error) {
+      // A socket that cannot take a frame is gone: closed, so its reader reconnects and resumes from its
+      // cursor. Only forgotten, it would stay open and hear nothing more, its reader none the wiser.
+      const a = this.sockets.get(socket);
+      console.warn(JSON.stringify({ level: "warn", event: "live.send_failed", connectionId: a?.c, org: a?.p.org, message: error instanceof Error ? error.message : String(error) }));
+      this.close(socket, CLOSE_BEHIND, "A frame could not be sent: reconnect and resume.");
     }
   }
 
