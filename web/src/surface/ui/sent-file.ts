@@ -48,6 +48,12 @@ export function fileFailureWhy(error: unknown): string {
 export const isImageRef = (ref: string) =>
   /\.(png|jpe?g|gif|webp)$/i.test(ref.split(/[?#]/)[0] ?? ref)
 
+/** A video the review plays inline: by its type, or by its name while an older computer still sends it as bytes. */
+export function isVideoFile(ref: string, type: string): boolean {
+  if (type === 'video/mp4' || type === 'video/webm') return true
+  return /\.(mp4|webm)$/i.test(ref.split(/[?#]/)[0] ?? ref)
+}
+
 export function isHtmlFile(ref: string, text: string | null): boolean {
   if (/\.html?$/i.test(ref.split(/[?#]/)[0] ?? ref)) return text !== null
   return text !== null && /^\s*(?:<!doctype html|<html[\s>])/i.test(text)

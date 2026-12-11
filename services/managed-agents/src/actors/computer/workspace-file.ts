@@ -10,12 +10,12 @@
 // - The key id is `dashboard`: the relay's `/files` route does not look it up, and no key
 //   by that name exists to revoke.
 // - The relay's content type is not trusted where the dashboard serves it: only the image
-//   types a browser shows inline go back as they came; everything else is text or a download.
+//   and video types a browser shows inline go back as they came; everything else is text or a download.
 
 import { computerKey, signWireAuth, WIRE_SIGNATURE_TTL_MS } from "../../wire/auth.js";
 
 /** Types served as they are; any other is sent as a download (or plain text). */
-const INLINE = new Set(["image/png", "image/jpeg", "image/gif", "image/webp"]);
+const INLINE = new Set(["image/png", "image/jpeg", "image/gif", "image/webp", "video/mp4", "video/webm"]);
 const TEXT = /^(text\/|application\/(json|x-ndjson|yaml|x-yaml|xml)\b)/;
 
 export interface WorkspaceFileTarget {

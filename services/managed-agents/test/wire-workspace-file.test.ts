@@ -39,6 +39,12 @@ describe("safeFile", () => {
     expect(served("image/webp").get("x-content-type-options")).toBe("nosniff");
   });
 
+  it("serves mp4 and webm as they are, so the review can play them", () => {
+    expect(served("video/mp4").get("content-type")).toBe("video/mp4");
+    expect(served("video/webm").get("content-type")).toBe("video/webm");
+    expect(served("video/mp4").get("content-disposition")).toBeNull();
+  });
+
   it("serves markup as plain text or a download, never as a page", () => {
     expect(served("text/html; charset=utf-8").get("content-type")).toBe("text/plain; charset=utf-8");
     expect(served("image/svg+xml").get("content-type")).toBe("application/octet-stream");

@@ -84,6 +84,7 @@ describe('file', () => {
     expect(contentType('x.bin', Buffer.from([0, 1]))).toBe('application/octet-stream');
     expect(contentType('page.html', Buffer.from('<html>'))).toBe('text/plain; charset=utf-8');
     expect(contentType('x.png', Buffer.alloc(0))).toBe('image/png');
+    expect(contentType('demo.mp4', Buffer.from([0, 0, 0, 0x18]))).toBe('video/mp4');
   });
 });
 
