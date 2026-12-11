@@ -88,6 +88,8 @@ export interface State extends Kept {
   toasts: Toast[]
   // Why a result's pull request was not merged, and at which head: read with `refusalOf`, which drops it once the pull request moves (work 118).
   unmerged: Record<string, Refusal>
+  // A merge held back by checks or reviews: the person chooses to force it or wait.
+  mergeBlocked: { resultId: string; why: string } | null
   palette: boolean
   keysSheet: boolean
   earlierNext: Record<string, string | null | undefined>

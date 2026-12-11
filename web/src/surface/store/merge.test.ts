@@ -138,6 +138,26 @@ describe('merge', () => {
     s.close()
   })
 
+  it('checks or reviews holding a merge back ask whether to force it or wait, and Force merge sends force', async () => {
+    const s = await open([pr()])
+    const entry = { key: 'k1', kind: 'mutation', name: 'result.merge', args: { resultId: 'res_1' }, at: 0 } as unknown as Pending
+    const toasts = s.get().toasts.length
+    fail({ entry, code: 'refused', reason: 'review_pending', detail: { reviewer: 'sam' } })
+    expect(s.get().mergeBlocked).toEqual({ resultId: 'res_1', why: 'a review from sam is still pending' })
+    expect(s.get().toasts.length).toBe(toasts)
+    s.dismissMergeBlocked()
+    expect(s.get().mergeBlocked).toBeNull()
+    expect(s.get().unmerged.res_1.why).toBe('a review from sam is still pending')
+    fail({ entry, code: 'refused', reason: 'checks_running', detail: { check: 'vercel' } })
+    s.forceMerge()
+    expect(s.get().mergeBlocked).toBeNull()
+    expect(sent).toEqual([['result.merge', { resultId: 'res_1', head: HEAD, at: expect.any(Number) as number, force: true }]])
+    // A forced merge GitHub still refuses is only told.
+    fail({ entry: { ...entry, args: { resultId: 'res_1', force: true } } as Pending, code: 'refused', reason: 'checks_running', detail: { check: 'vercel' } })
+    expect(s.get().mergeBlocked).toBeNull()
+    s.close()
+  })
+
   it('a refusal is dropped once the pull request moves: a new commit, or a merge made elsewhere', () => {
     const refusals = { res_1: { why: 'it conflicts with its base branch', head: HEAD } }
     expect(refusalOf(pr(), refusals)).toBe('it conflicts with its base branch')

@@ -34,6 +34,8 @@ export type Pull = {
   merged_at?: string | null;
   draft?: boolean;
   mergeable?: boolean | null;
+  requested_reviewers?: { login?: string }[];
+  requested_teams?: { slug?: string }[];
   merge_commit_sha?: string | null;
   head?: { sha?: string; ref?: string; repo?: { full_name?: string } | null };
   base?: { ref?: string; repo?: { full_name?: string } };
@@ -73,19 +75,47 @@ export function pullPub(fullName: string, pr: Pull, checks: string | null, at: n
 const CLEAN = new Set(["success", "neutral", "skipped"]);
 
 /**
- * The check runs of a commit, as a merge takes them: `failing` names the first that did not pass,
+ * The checks of a commit, as a merge takes them: its check runs and its commit statuses (Vercel and
+ * many others report through statuses, not runs). `failing` names the first that did not pass,
  * `running` the first not finished. Read at the click, since what the surface last heard may be of
  * an older commit. `unknown`: GitHub would not say, and its own rules decide.
  */
 export async function checksOf(github: RepoCall, sha: string): Promise<{ state: "clean" | "unknown" } | { state: "failing" | "running"; name: string }> {
-  const response = await github(`/commits/${sha}/check-runs?per_page=100&filter=latest`).catch(() => null);
-  if (!response?.ok) return { state: "unknown" };
-  const runs = ((await response.json().catch(() => null)) as { check_runs?: { name?: string; status?: string; conclusion?: string | null }[] } | null)?.check_runs ?? [];
+  const [runsResponse, statusResponse] = await Promise.all([
+    github(`/commits/${sha}/check-runs?per_page=100&filter=latest`).catch(() => null),
+    github(`/commits/${sha}/status?per_page=100`).catch(() => null),
+  ]);
+  if (!runsResponse?.ok && !statusResponse?.ok) return { state: "unknown" };
+  const runs = runsResponse?.ok ? (((await runsResponse.json().catch(() => null)) as { check_runs?: { name?: string; status?: string; conclusion?: string | null }[] } | null)?.check_runs ?? []) : [];
+  const statuses = statusResponse?.ok ? (((await statusResponse.json().catch(() => null)) as { statuses?: { context?: string; state?: string }[] } | null)?.statuses ?? []) : [];
   const failing = runs.find((r) => r.status === "completed" && !CLEAN.has(r.conclusion ?? ""));
   if (failing) return { state: "failing", name: failing.name ?? "a check" };
+  const failed = statuses.find((s) => s.state === "failure" || s.state === "error");
+  if (failed) return { state: "failing", name: failed.context ?? "a check" };
   const running = runs.find((r) => r.status !== "completed");
   if (running) return { state: "running", name: running.name ?? "a check" };
+  const pending = statuses.find((s) => s.state === "pending");
+  if (pending) return { state: "running", name: pending.context ?? "a check" };
   return { state: "clean" };
+}
+
+const REVIEW_DECISION = "query($id: ID!) { node(id: $id) { ... on PullRequest { reviewDecision } } }";
+
+/**
+ * Where a pull request's reviews stand, as a merge takes them: `changes` when a reviewer asked for
+ * changes, `pending` when a review is required or requested and not given (`who`: the first asked).
+ * `clear` otherwise, or when GitHub would not say.
+ */
+export async function reviewsOf(github: RepoCall, pr: Pull): Promise<{ state: "clear" | "changes" } | { state: "pending"; who: string | null }> {
+  let decision: string | null = null;
+  if (typeof pr.node_id === "string") {
+    const response = await github(`${GITHUB_API}/graphql`, { method: "POST", body: { query: REVIEW_DECISION, variables: { id: pr.node_id } } }).catch(() => null);
+    if (response?.ok) decision = ((await response.json().catch(() => null)) as { data?: { node?: { reviewDecision?: string | null } | null } } | null)?.data?.node?.reviewDecision ?? null;
+  }
+  if (decision === "CHANGES_REQUESTED") return { state: "changes" };
+  const who = pr.requested_reviewers?.find((r) => r.login)?.login ?? pr.requested_teams?.find((t) => t.slug)?.slug ?? null;
+  if (decision === "REVIEW_REQUIRED" || who) return { state: "pending", who };
+  return { state: "clear" };
 }
 
 /** The methods in the order tried: the first the repository allows. */

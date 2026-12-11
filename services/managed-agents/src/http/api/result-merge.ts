@@ -7,7 +7,7 @@
 
 import type { CreateSession, MergeFacts, OrgRpc, RevertFacts } from "../../actors/org/contract.js";
 import type { Principal } from "../../auth/principal.js";
-import { checksOf, deleteMergedBranch, findRevert, mergePull, openRevert, pullPub, readPull, type Failed, type RevertPull } from "../../edge/github-pull.js";
+import { checksOf, deleteMergedBranch, findRevert, mergePull, openRevert, pullPub, readPull, reviewsOf, type Failed, type RevertPull } from "../../edge/github-pull.js";
 import { pullAccess, type PullEnv } from "./pull-access.js";
 import { refusalOf, Reply } from "./reply.js";
 import { asObject, bodyOf } from "./request-body.js";
@@ -18,6 +18,8 @@ import { mutateReplyOf } from "./work-routes.js";
 type Person = CreateSession["person"];
 
 const WRITE = { contents: "write", pull_requests: "write", checks: "read" } as const;
+/** With commit statuses too, where checks such as Vercel's report; an app not granted them merges with WRITE. */
+const WRITE_STATUSES = { ...WRITE, statuses: "read" } as const;
 const SHA = /^[0-9a-f]{40}$/;
 /** A click older than this is not merged: one queued while offline should not land as a surprise. */
 const STALE_MS = 5 * 60_000;
@@ -61,24 +63,30 @@ function record(c: Call, name: "result.merge" | "result.revert", args: Record<st
 const failedOf = (c: Call, unavailable: () => Response, f: Failed): Response =>
   f.status >= 500 ? unavailable() : f.status === 404 ? c.out.error(404, "not_found", "No such pull request.") : refused(c.out, "blocked", f.message);
 
-/** `POST /work/results/{id}/merge { head?, at? }`. `head`: the commit the person saw; `at`: when they clicked (ms). */
+/**
+ * `POST /work/results/{id}/merge { head?, at?, force? }`. `head`: the commit the person saw; `at`: when they clicked (ms);
+ * `force`: merge past checks still running or failing and reviews not given, once the person was told and chose to.
+ * GitHub's own rules (branch protection) still hold.
+ */
 export async function resultMerge(c: Call): Promise<Response> {
   const { out } = c;
   if (!PATH_ID.resultId!(c.resultId)) return out.error(404, "not_found", "No such result.");
   if (c.p.kind === "agent") return agentsDoNot(out);
   const parsed = await bodyOf(c.request);
   if ("error" in parsed) return out.error(...parsed.error);
-  const { head, at } = asObject(parsed.value) ?? {};
+  const { head, at, force } = asObject(parsed.value) ?? {};
   if (head !== undefined && head !== null && !(typeof head === "string" && SHA.test(head))) return out.error(400, "invalid_request", "head is a commit.", { field: "head" });
   if (at !== undefined && at !== null && !(typeof at === "number" && Number.isFinite(at))) return out.error(400, "invalid_request", "at is a time in milliseconds.", { field: "at" });
-  const args = { resultId: c.resultId, ...(typeof head === "string" ? { head } : {}), ...(typeof at === "number" ? { at } : {}) };
+  if (force !== undefined && force !== null && typeof force !== "boolean") return out.error(400, "invalid_request", "force is true or false.", { field: "force" });
+  const args = { resultId: c.resultId, ...(typeof head === "string" ? { head } : {}), ...(typeof at === "number" ? { at } : {}), ...(force === true ? { force } : {}) };
 
   const started = await timedDo(out.facts, c.org().mergeStart(c.p, c.resultId, { name: "result.merge", args, ...(c.idem ? { idem: c.idem } : {}) }));
   if (!started.ok) return refusalOf(out, started);
   // A retry of a request already answered: its reply, and GitHub is not asked again.
   if (started.replay) return mutateReplyOf(out, started.replay);
   if (typeof at === "number" && Date.now() - at > STALE_MS) return refused(out, "stale", "That click was a while ago. Merge again if you still mean it.");
-  const pull = await pullAccess(c.env, c.p, started.result, WRITE, out);
+  let pull = await pullAccess(c.env, c.p, started.result, WRITE_STATUSES, out);
+  if (pull instanceof Response && pull.status === 503) pull = await pullAccess(c.env, c.p, started.result, WRITE, out);
   if (pull instanceof Response) return pull;
   const { github } = pull;
   const read = await readPull(github, pull.number);
@@ -95,9 +103,14 @@ export async function resultMerge(c: Call): Promise<Response> {
   if (pr.draft) return refused(out, "draft", "The pull request is a draft.");
   if (typeof head === "string" && head !== sha) return refused(out, "changed", "The pull request changed since you looked.", { head: sha });
   if (pr.mergeable === false) return refused(out, "conflicts", `The pull request conflicts with ${base}.`);
-  const checks = await checksOf(github, sha);
-  if (checks.state === "failing") return refused(out, "checks_failing", `A check did not pass: ${checks.name}.`, { check: checks.name });
-  if (checks.state === "running") return refused(out, "checks_running", `Checks are still running: ${checks.name}.`, { check: checks.name });
+  // What a person may choose to merge past: checks and reviews. Told first, they decide (`force`).
+  if (force !== true) {
+    const [checks, reviews] = await Promise.all([checksOf(github, sha), reviewsOf(github, pr)]);
+    if (checks.state === "failing") return refused(out, "checks_failing", `A check did not pass: ${checks.name}.`, { check: checks.name });
+    if (checks.state === "running") return refused(out, "checks_running", `Checks are still running: ${checks.name}.`, { check: checks.name });
+    if (reviews.state === "changes") return refused(out, "changes_requested", "A reviewer asked for changes.");
+    if (reviews.state === "pending") return refused(out, "review_pending", reviews.who ? `A review from ${reviews.who} is pending.` : "A review is pending.", reviews.who ? { reviewer: reviews.who } : {});
+  }
 
   const intent = await timedDo(out.facts, c.org().mergeIntent(c.p, c.resultId, { head: sha }));
   if (!intent.ok) return refusalOf(out, intent);

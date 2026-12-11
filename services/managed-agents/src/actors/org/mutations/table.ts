@@ -33,8 +33,8 @@ export interface MutationArgs {
   "result.add": { resultId: string; sid: string; kind: "pr" | "changes" | "preview" | "file" | "document" | "device"; ref: string; title: string; meta?: Record<string, unknown> };
   /** `parts` as review.v1.json has them. */
   "review.save": { resultId: string; head: string; parts: unknown[] };
-  /** Merge the result's pull request on GitHub. `head`: the commit the caller saw; another head is `refused` `changed`. */
-  "result.merge": { resultId: string; head?: string; at?: number };
+  /** Merge the result's pull request on GitHub. `head`: the commit the caller saw; another head is `refused` `changed`. `force`: past checks and reviews not done. */
+  "result.merge": { resultId: string; head?: string; at?: number; force?: boolean };
   /** Undo a merge: open the pull request's revert on GitHub and merge it. */
   "result.revert": { resultId: string };
   "proposal.create": { proposalId: string; kind: "done" | "wrap" | "move" | "edit"; target: string; what: string; args?: Record<string, unknown> };

@@ -29,7 +29,7 @@ import { WorkSkeleton } from '@/components/work-skeleton'
 import { I } from './ui/icons'
 import { DRAG } from './ui/pane-classes'
 import { Tip } from './ui/Tip'
-import { KeysSheet, Toasts } from './ui/Chrome'
+import { KeysSheet, MergeBlocked, Toasts } from './ui/Chrome'
 import { bindKeys } from './ui/keys'
 import { List } from './ui/List'
 import { Palette } from './ui/Palette'
@@ -276,6 +276,7 @@ function Shell({
         </div>
         <Palette />
         <KeysSheet />
+        <MergeBlocked />
         <Toasts />
       </div>
     </TooltipProvider>
