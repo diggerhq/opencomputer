@@ -30,14 +30,34 @@ export const BOOT_TIMEOUT_MS = 120_000;
 export const TOKEN_MINUTES = 15;
 
 /**
- * A MicroVM's baseline is set by its image's memory, one vCPU per 2 GB, and it bursts to 4x.
- * The largest baseline is 8 GB / 4 vCPU (bursting to 32 GB / 16 vCPU), so 8x32 runs on it too.
+ * Lambda MicroVM sizing: an image sets only its baseline memory (`minimumMemoryInMiB`, at most 8 GB);
+ * the baseline vCPU follows at 1 per 2 GB, and a running MicroVM bursts to 4x both (at most
+ * 32 GB / 16 vCPU). The baseline is guaranteed and billed while running; use above it is billed per
+ * second. Burst memory is not guaranteed (a 2 GB-baseline build died near its 8 GB peak in the
+ * work 119 spike), so a size's memory must come from the baseline wherever the baseline can hold it.
+ *
+ * Every size runs on the one 8 GB / 4 vCPU baseline tier:
+ * - 2x8 (ubuntu-latest: 2 vCPU, 7-8 GB): 8 GB and 4 vCPU guaranteed.
+ * - 4x16: 4 vCPU guaranteed, 8 GB guaranteed + burst to 16 GB.
+ * - 8x32: 4 vCPU / 8 GB guaranteed, burst to 8 vCPU / 32 GB (the peak is 16 vCPU / 32 GB).
  */
-export const SIZE_IMAGES: Record<CiSize, { tier: "4g" | "8g"; memoryMiB: number; baselineVcpu: number }> = {
-  "2x8": { tier: "4g", memoryMiB: 4096, baselineVcpu: 2 },
-  "4x16": { tier: "8g", memoryMiB: 8192, baselineVcpu: 4 },
-  "8x32": { tier: "8g", memoryMiB: 8192, baselineVcpu: 4 },
+export const BASELINE_MIB_PER_VCPU = 2048;
+export const BURST_FACTOR = 4;
+export const MAX_BASELINE_MIB = 8192;
+export type ImageTier = "8g";
+export const TIERS: Record<ImageTier, { memoryMiB: number }> = { "8g": { memoryMiB: 8192 } };
+export const SIZE_IMAGES: Record<CiSize, { tier: ImageTier; vcpu: number; memoryMiB: number }> = {
+  "2x8": { tier: "8g", vcpu: 2, memoryMiB: 8192 },
+  "4x16": { tier: "8g", vcpu: 4, memoryMiB: 16384 },
+  "8x32": { tier: "8g", vcpu: 8, memoryMiB: 32768 },
 };
+
+/** What a tier guarantees (its baseline) and what it can burst to (4x, capped at AWS's 16 vCPU / 32 GB). */
+export function tierResources(tier: ImageTier): { baseline: { vcpu: number; memoryMiB: number }; peak: { vcpu: number; memoryMiB: number } } {
+  const mib = TIERS[tier].memoryMiB;
+  const vcpu = mib / BASELINE_MIB_PER_VCPU;
+  return { baseline: { vcpu, memoryMiB: mib }, peak: { vcpu: Math.min(16, vcpu * BURST_FACTOR), memoryMiB: Math.min(32768, mib * BURST_FACTOR) } };
+}
 
 export interface CiOverflowConfig {
   accountId: string;

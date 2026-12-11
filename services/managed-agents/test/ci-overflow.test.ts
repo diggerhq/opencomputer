@@ -2,8 +2,11 @@ import { describe, expect, it } from "vitest";
 
 import type { OverflowJob } from "../src/ci-overflow/contract.js";
 import {
+  MAX_BASELINE_MIB,
+  SIZE_IMAGES,
   ciOverflowConfig,
   imageArn,
+  tierResources,
   maxDurationSeconds,
   MicrovmOverflow,
   parseRef,
@@ -51,7 +54,7 @@ describe("microvms client (SigV4 REST)", () => {
     expect(r.headers.get("x-amz-date")).toMatch(/^\d{8}T\d{6}Z$/);
     const body = JSON.parse(await r.text());
     expect(body).toEqual({
-      imageIdentifier: "arn:aws:lambda:us-east-2:111122223333:microvm-image:oc-ci-runner-4g",
+      imageIdentifier: "arn:aws:lambda:us-east-2:111122223333:microvm-image:oc-ci-runner-8g",
       clientToken: "oc-ci-org-1-9001",
       maximumDurationInSeconds: 360 * 60 + 300,
       idlePolicy: { maxIdleDurationSeconds: 360 * 60 + 300, suspendedDurationSeconds: 60, autoResumeEnabled: false },
@@ -97,10 +100,26 @@ describe("microvms client (SigV4 REST)", () => {
 });
 
 describe("sizes, durations and config", () => {
-  it("maps sizes to images by baseline memory", () => {
-    expect(imageArn(config, "us-east-1", "2x8")).toMatch(/:microvm-image:oc-ci-runner-4g$/);
+  it("runs every size on the 8 GB / 4 vCPU baseline image", () => {
+    expect(imageArn(config, "us-east-1", "2x8")).toMatch(/:microvm-image:oc-ci-runner-8g$/);
     expect(imageArn(config, "us-east-1", "4x16")).toMatch(/:microvm-image:oc-ci-runner-8g$/);
     expect(imageArn(config, "us-east-1", "8x32")).toMatch(/:microvm-image:oc-ci-runner-8g$/);
+  });
+
+  it("gives 2x8 (ubuntu-latest) 8 GB and 2 vCPU guaranteed, and every size its vCPU and memory at peak", () => {
+    const r = tierResources(SIZE_IMAGES["2x8"].tier);
+    expect(r.baseline).toEqual({ vcpu: 4, memoryMiB: 8192 });
+    expect(r.peak).toEqual({ vcpu: 16, memoryMiB: 32768 });
+    expect(r.baseline.memoryMiB).toBeGreaterThanOrEqual(SIZE_IMAGES["2x8"].memoryMiB);
+    expect(r.baseline.vcpu).toBeGreaterThanOrEqual(SIZE_IMAGES["2x8"].vcpu);
+    for (const size of ["2x8", "4x16", "8x32"] as const) {
+      const { tier, vcpu, memoryMiB } = SIZE_IMAGES[size];
+      const t = tierResources(tier);
+      expect(t.baseline.memoryMiB).toBeLessThanOrEqual(MAX_BASELINE_MIB);
+      expect(t.peak.vcpu).toBeGreaterThanOrEqual(vcpu);
+      expect(t.peak.memoryMiB).toBeGreaterThanOrEqual(memoryMiB);
+      expect(`${String(vcpu)}x${String(memoryMiB / 1024)}`).toBe(size);
+    }
   });
 
   it("bounds a MicroVM by the job's timeout plus grace, at most 8 h", () => {

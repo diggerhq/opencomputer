@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
 # Builds and publishes the CI overflow runner MicroVM images (work 168 PR 5) from
-# computer/offload/ci-runner, one per size tier and region: <prefix>-4g (2x8 jobs) and
-# <prefix>-8g (4x16 and 8x32), the names services/managed-agents/src/ci-overflow/launcher.ts
-# runs. An unchanged build is reused. Prints the Worker vars to set.
+# computer/offload/ci-runner, one per size tier and region: <prefix>-8g, the 8 GB / 4 vCPU
+# baseline (bursting to 32 GB / 16 vCPU) that every size (2x8, 4x16, 8x32) runs on; the name
+# services/managed-agents/src/ci-overflow/launcher.ts runs. An unchanged build is reused.
+# Prints the Worker vars to set. The platform Worker builds the same images itself; this is the
+# manual fallback.
 #
 #   selfhost/aws/build-ci-runner-image.sh --regions LIST --bucket B --build-role-arn ARN [options]
 #
@@ -11,7 +13,7 @@
 #                         replaced with each region (the image build reads it in-region)
 #   --build-role-arn ARN  the role Lambda MicroVMs assumes to read the zip
 #   --prefix P            image name prefix [oc-ci-runner]
-#   --tiers LIST          tier:baseline MiB [4g:4096,8g:8192]
+#   --tiers LIST          tier:baseline MiB [8g:8192]
 #   --base-image-arn ARN  Lambda-managed base image [the only one listed]
 #   --dry-run             print the aws commands instead of running them
 #
@@ -29,7 +31,7 @@ SRC="$REPO_ROOT/computer/offload/ci-runner"
 FILES=(Dockerfile entrypoint.sh agent.mjs)
 POLL_SECONDS=15 POLL_LIMIT_SECONDS=$((30 * 60))
 
-REGIONS=us-east-1 BUCKET="" BUILD_ROLE_ARN="" PREFIX=oc-ci-runner TIERS="4g:4096,8g:8192" BASE_ARN="" DRY_RUN=0
+REGIONS=us-east-1 BUCKET="" BUILD_ROLE_ARN="" PREFIX=oc-ci-runner TIERS="8g:8192" BASE_ARN="" DRY_RUN=0
 while (($#)); do
   arg=$1 val=""
   case $arg in
