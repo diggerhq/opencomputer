@@ -97,15 +97,10 @@ export function formatCiUsd(cents: number): string {
 }
 
 /**
- * The first message of the agent session that switches one repository's
- * workflows: one pull request, Ubuntu x64 hosted jobs only.
+ * The prompt people paste into their own coding agent, in the repository
+ * they want on OpenComputer CI: one pull request, Ubuntu x64 hosted jobs only.
  */
-export function switchWorkflowsPrompt(repository: {
-  owner: string
-  name: string
-}): string {
-  const repo = `${repository.owner}/${repository.name}`
-  return `Switch the GitHub Actions workflows in ${repo} to OpenComputer CI, in one pull request.
+export const SWITCH_WORKFLOWS_PROMPT = `Switch this repository's GitHub Actions workflows to OpenComputer CI, in one pull request.
 
 In .github/workflows/*.yml and *.yaml:
 - Change runs-on: ubuntu-latest, and other GitHub-hosted Ubuntu x64 labels (ubuntu-24.04, ubuntu-22.04, ubuntu-20.04), to runs-on: ${CI_LABELS.small}. Do the same where the label sits in a matrix or a list.
@@ -114,4 +109,3 @@ In .github/workflows/*.yml and *.yaml:
 - Change nothing else.
 
 Title the pull request "Run CI on OpenComputer". In its description, list the jobs you switched and the ones you left alone, with why. If no job needs to change, open no pull request and say so.`
-}

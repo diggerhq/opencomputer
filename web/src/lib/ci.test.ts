@@ -5,15 +5,15 @@ import {
   ciReason,
   formatCiUsd,
   parseCap,
-  switchWorkflowsPrompt,
+  SWITCH_WORKFLOWS_PROMPT,
   topupNudge,
 } from './ci'
 
-describe('switchWorkflowsPrompt', () => {
-  const prompt = switchWorkflowsPrompt({ owner: 'acme', name: 'app' })
+describe('SWITCH_WORKFLOWS_PROMPT', () => {
+  const prompt = SWITCH_WORKFLOWS_PROMPT
 
-  it('names the repository and the one pull request', () => {
-    expect(prompt).toContain('acme/app')
+  it('asks for one pull request in this repository', () => {
+    expect(prompt).toContain("this repository's")
     expect(prompt).toContain('one pull request')
     expect(prompt).toContain('"Run CI on OpenComputer"')
   })
