@@ -10,7 +10,7 @@ const JIT = 'c2VjcmV0LWppdC1jb25maWc=';
 function clone(c: CiConfig, guest: FakeGuest, opts: { fail?: (line: string) => boolean; resize?: boolean; meta?: object } = {}) {
   const x = fakeExec((l) => (opts.fail?.(l) ? { code: 1, stderr: 'boom' } : undefined));
   const { log, events } = memLog();
-  const lease = { jobId: 'job-1', size: (opts.resize ? '4x16' : '2x8') as '2x8' | '4x16', index: 2, units: opts.resize ? 2 : 1 };
+  const lease = { jobId: 'job-1', size: (opts.resize ? '4x16' : '2x8') as '2x8' | '4x16', index: 2, units: opts.resize ? 2 : 1, burst: false };
   const cl = new Clone({ config: c, exec: x.exec, log, reach: async () => guest.conn() }, lease, golden(c.root, opts.meta), !!opts.resize);
   return { cl, lines: x.lines, events };
 }
@@ -28,12 +28,12 @@ describe('Clone', () => {
     expect(lines).toEqual([
       `/usr/bin/qemu-img create -q -f qcow2 -F qcow2 -b ${c.root}/golden/g1/disk.qcow2 ${c.root}/clones/2/disk.qcow2`,
       `${helper} net-up 2`,
-      `${helper} start 2 g1 8192 ondemand`,
+      `${helper} start 2 g1 8192 ondemand_no_background_fetch_pages`,
       `${helper} stop 2`,
       `${helper} net-down 2`,
     ]);
     expect(g.sent.map((m) => m.op)).toEqual(['prep', 'run']);
-    expect(g.sent[0]).toMatchObject({ hostname: expect.stringMatching(/^oc-ci-2-/), machineId: expect.stringMatching(/^[0-9a-f]{32}$/) });
+    expect(g.sent[0]).toMatchObject({ cpus: 2, hostname: expect.stringMatching(/^oc-ci-2-/), machineId: expect.stringMatching(/^[0-9a-f]{32}$/) });
     expect(g.sent[1]).toEqual({ op: 'run', jitConfig: JIT });
     expect(await exists(path.join(c.root, 'clones', '2'))).toBe(false);
     const kept = await readFile(path.join(c.root, 'logs', 'job-1.log'), 'utf8');
@@ -49,7 +49,7 @@ describe('Clone', () => {
     const c = await tmpConfig();
     const { cl, lines } = clone(c, new FakeGuest(), { resize: true });
     await cl.run(JIT);
-    expect(lines[2]).toMatch(/start 2 g1 16384 ondemand$/);
+    expect(lines[2]).toMatch(/start 2 g1 16384 ondemand_no_background_fetch_pages$/);
     expect(lines[3]).toBe(`/usr/local/libexec/oc-ci/ch-remote --api-socket ${c.root}/clones/2/api.sock resize --cpus 4 --memory 16384M`);
   });
 
@@ -57,6 +57,13 @@ describe('Clone', () => {
     const c = await tmpConfig();
     const { cl } = clone(c, new FakeGuest({ run: [{ t: 'exit', code: 3 }] }));
     expect(await cl.run(JIT)).toMatchObject({ state: 'failed', exitCode: 3 });
+  });
+
+  it('is failed when GitHub refuses the golden runner as deprecated, though it exits 0', async () => {
+    const c = await tmpConfig();
+    const line = 'An error occured: Runner version v2.328.0 is deprecated and cannot receive messages.';
+    const { cl } = clone(c, new FakeGuest({ run: [{ t: 'out', line }, { t: 'exit', code: 0 }] }));
+    expect(await cl.run(JIT)).toMatchObject({ state: 'failed', exitCode: 0, error: expect.stringMatching(/2\.328\.0 is deprecated/) });
   });
 
   it('tears down everything when a step fails, and keeps going when teardown steps fail', async () => {

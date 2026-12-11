@@ -13,6 +13,10 @@ describe('reaper plan', () => {
     });
     expect(plan({ units: [1], netns: [1], dirs: ['1'] }, new Set([1]))).toEqual({ stop: [], netDown: [], rmDirs: [] });
   });
+
+  it("leaves the golden build's namespace (index 63) alone", () => {
+    expect(plan({ units: [], netns: [2, 63], dirs: [] }, new Set())).toEqual({ stop: [], netDown: [2], rmDirs: [] });
+  });
 });
 
 describe('reap', () => {

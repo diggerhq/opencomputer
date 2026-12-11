@@ -156,7 +156,7 @@ $USER_ ALL=(root) NOPASSWD: $LIBEXEC/oc-ci-vm"
 # OC_CI_ROOT=/data/ci
 # OC_CI_SLOTS=4
 # OC_CI_GOLDEN=current
-# OC_CI_RESTORE_MODE=ondemand
+# OC_CI_RESTORE_MODE=ondemand_no_background_fetch_pages
 EOF
   chmod 0644 "$CI_ENV"
 

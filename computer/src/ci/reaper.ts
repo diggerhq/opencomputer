@@ -14,7 +14,7 @@
 import { readdir, rm } from 'node:fs/promises';
 import path from 'node:path';
 import * as cmd from './commands.js';
-import type { CiConfig } from './config.js';
+import { type CiConfig, MAX_SLOTS } from './config.js';
 import { type Exec, run } from './exec.js';
 import { errMsg } from './log.js';
 
@@ -31,15 +31,19 @@ export interface Plan {
   rmDirs: string[];
 }
 
-/** What to remove: everything observed whose index is not live. Pure. */
+/**
+ * What to remove: everything observed whose index is a clone's (below
+ * MAX_SLOTS) and not live. Index 63 is the golden build's (ci-golden/build.sh):
+ * never ours to reap, or a build running beside the service loses its network. Pure.
+ */
 export function plan(o: Observed, live: Set<number>): Plan {
-  const orphan = (k: number) => !live.has(k);
+  const orphan = (k: number) => k < MAX_SLOTS && !live.has(k);
   const uniq = (xs: number[]) => [...new Set(xs)].sort((a, b) => a - b);
   return {
     stop: uniq(o.units.filter(orphan)),
     netDown: uniq(o.netns.filter(orphan)),
     // A name that is not an index is not a clone's; it goes too (nothing else lives there).
-    rmDirs: o.dirs.filter((d) => !/^\d+$/.test(d) || orphan(Number(d))).sort(),
+    rmDirs: o.dirs.filter((d) => !/^\d+$/.test(d) || orphan(Number(d)) || Number(d) >= MAX_SLOTS).sort(),
   };
 }
 

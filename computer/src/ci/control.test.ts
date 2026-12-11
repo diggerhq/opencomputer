@@ -9,12 +9,16 @@ import { FakeGuest, fakeExec, golden, memLog, tmpConfig } from './test-fakes.js'
 
 const JIT = 'c2VjcmV0LWppdA==';
 
-async function service(opts: { hang?: boolean; meta?: object; noGolden?: boolean } = {}) {
-  const config = await tmpConfig();
+async function service(opts: { hang?: boolean; meta?: object; noGolden?: boolean; freeMiB?: () => number | undefined; env?: Record<string, string> } = {}) {
+  const config = await tmpConfig(opts.env);
   const { exec, lines } = fakeExec();
   const { log, events } = memLog();
   const s = new CiService({
     config, exec, log,
+    sliceMemory: () => {
+      const free = opts.freeMiB?.();
+      return free === undefined ? undefined : { maxMiB: 32768, currentMiB: 32768 - free, anonMiB: 0, fileMiB: 0, shmemMiB: 0, freeMiB: free };
+    },
     reach: async () => new FakeGuest({ run: opts.hang ? ['hang'] : [{ t: 'exit', code: 0 }] }).conn(),
     loadGolden: async () => {
       if (opts.noGolden) throw new Error('ENOENT golden/current');
@@ -49,10 +53,10 @@ describe('CiService and its control socket', () => {
     const assign = (jobId: string, size: string, jitConfig = JIT) => handle({ op: 'assign', jobId, size, jitConfig }, s, log);
     expect(await assign('a', '4x16')).toMatchObject({ ok: true, index: 0 });
     expect(await assign('a', '2x8')).toMatchObject({ ok: false, code: 'duplicate' });
-    expect(await assign('b', '8x32')).toMatchObject({ ok: false, code: 'full' });
+    expect(await assign('b', '8x32')).toMatchObject({ ok: false, code: 'no-memory' });
     expect(await assign('c', '2x8')).toMatchObject({ ok: true, index: 1 });
     expect(await assign('d', '2x8')).toMatchObject({ ok: true, index: 2 });
-    expect(await assign('e', '2x8')).toMatchObject({ ok: false, code: 'full' });
+    expect(await assign('e', '2x8')).toMatchObject({ ok: false, code: 'no-memory', error: expect.stringMatching(/memory is unknown/) });
     expect(await assign('f', '16x64')).toMatchObject({ ok: false, code: 'bad-request' });
     expect(await assign('../x', '2x8')).toMatchObject({ ok: false, code: 'bad-request' });
     expect(await assign('g', '2x8', 'not a config; rm -rf /')).toMatchObject({ ok: false, code: 'bad-request' });
@@ -62,6 +66,44 @@ describe('CiService and its control socket', () => {
     expect(await handle({ op: 'drain', timeoutSec: 5, cancel: true }, s, log)).toEqual({ ok: true, drained: true });
     expect(s.status()).toMatchObject({ ready: false, draining: true, freeSlots: 4, clones: [] });
     expect(await assign('h', '2x8')).toMatchObject({ ok: false, code: 'draining' });
+  });
+
+  it('bursts past the guaranteed slots only with the free memory, and reports it', async () => {
+    let free: number | undefined = 30_000;
+    const { s, log, events } = await service({ hang: true, freeMiB: () => free });
+    const assign = (jobId: string) => handle({ op: 'assign', jobId, size: '2x8', jitConfig: JIT }, s, log);
+    for (const j of ['a', 'b', 'c', 'd']) expect(await assign(j)).toMatchObject({ ok: true });
+    // Four clones start at once: each counts its 2 GiB start reserve until running.
+    expect(s.status()).toMatchObject({ freeSlots: 0, usedSlots: 4, burstUsed: 0, guaranteedSlots: 4, burstSlots: 8 });
+    expect(s.status().burstNeedMiB).toBeLessThanOrEqual(10240 + 4 * 2048);
+    await settle();
+    expect(s.status()).toMatchObject({ burstNeedMiB: 10240, burstFreeSlots: 4, memory: { freeMiB: 30_000 } });
+    expect(await assign('e')).toMatchObject({ ok: true, index: 4 });
+    expect(s.status().clones.find((c) => c.jobId === 'e')).toMatchObject({ burst: true });
+    expect(events.find((e) => e.event === 'clone.assigned' && e.fields?.jobId === 'e')?.fields).toMatchObject({ burst: true, freeMiB: 30_000 });
+    free = 10_000;
+    const r = await assign('f');
+    expect(r).toMatchObject({ ok: false, code: 'no-memory', error: expect.stringMatching(/10000 MiB free/) });
+    expect(s.status()).toMatchObject({ usedSlots: 5, burstUsed: 1, burstFreeSlots: 0 });
+    free = 20_000;
+    await settle();
+    for (const j of ['f', 'g', 'h']) expect(await assign(j)).toMatchObject({ ok: true });
+    expect(await assign('i')).toMatchObject({ ok: false, code: 'full' });
+    expect(s.status()).toMatchObject({ usedSlots: 8, burstUsed: 4, freeSlots: 0, burstFreeSlots: 0 });
+    expect(await s.drain(1000, true)).toBe(true);
+  });
+
+  it('counts a start reserve for clones not running yet', async () => {
+    const { s } = await service({ hang: true, freeMiB: () => 13_000, env: { OC_CI_SLOTS: '1', OC_CI_BURST_SLOTS: '3' } });
+    s.assign('a', '2x8', JIT);
+    // 'a' and 'b' are restoring: a burst job then needs the threshold and two start reserves.
+    expect(s.status().burstNeedMiB).toBe(10240 + 2048);
+    s.assign('b', '2x8', JIT);
+    expect(s.status().burstNeedMiB).toBe(10240 + 2 * 2048);
+    expect(() => s.assign('c', '2x8', JIT)).toThrow(/under the 14336 MiB/);
+    await settle();
+    expect(() => s.assign('c', '2x8', JIT)).not.toThrow();
+    await s.drain(1000, true);
   });
 
   it('refuses a size its golden does not serve', async () => {

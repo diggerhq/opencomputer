@@ -60,7 +60,7 @@ async function serve(): Promise<number | undefined> {
   await s.reload();
   const server = serveControl(config.control, s, log, gidOf(config.group));
   const st = s.status();
-  log('info', 'service.started', { control: config.control, slots: st.slots, ready: st.ready, reason: st.reason, golden: st.golden, sizes: st.sizes });
+  log('info', 'service.started', { control: config.control, guaranteedSlots: st.guaranteedSlots, burstSlots: st.burstSlots, ready: st.ready, reason: st.reason, golden: st.golden, sizes: st.sizes });
   const tick = setInterval(() => {
     if (!s.ready && !s.draining) void s.reload();
     void reap(config, exec, () => s.live()).then(reapLogged, (e) => log('warn', 'reaper.error', { error: errMsg(e) }));
