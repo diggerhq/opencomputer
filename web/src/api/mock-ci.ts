@@ -130,7 +130,7 @@ function status() {
           null,
           3,
           null,
-          'opencomputer-4',
+          'opencomputer-4cpu',
         ),
         job(
           '9098',

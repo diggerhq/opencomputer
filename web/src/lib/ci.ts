@@ -14,8 +14,8 @@ export const CI_WAIT_MINUTES = 5
 /** The `runs-on` labels, by size. The router (work 168 PR 4) owns them. */
 export const CI_LABELS = {
   small: 'opencomputer',
-  medium: 'opencomputer-4',
-  large: 'opencomputer-8',
+  medium: 'opencomputer-4cpu',
+  large: 'opencomputer-8cpu',
 } as const
 
 /** The section of /ci that holds the overflow controls, as a link target. */
