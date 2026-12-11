@@ -34,6 +34,10 @@ import { type GuestConn, freshIdentity, reachGuest } from './guest.js';
 import type { Lease } from './slots.js';
 import { type Logger, errMsg } from './log.js';
 
+// A JIT runner never updates itself (verified 2026-12-11: 2.338.2 ran a job
+// as is while 2.339.0 was current; 2.328.0 got this line and exited 0).
+const DEPRECATED = /Runner version v?(\d+\.\d+\.\d+) is deprecated and cannot receive messages/;
+
 export interface CloneDeps {
   config: CiConfig;
   exec: Exec;
@@ -65,7 +69,7 @@ export class Clone {
   ) {
     this.now = d.now ?? Date.now;
     this.paths = cmd.clonePaths(d.config.root, lease.index);
-    this.view = { jobId: lease.jobId, size: lease.size, index: lease.index, state: 'restoring', assignedAt: this.now(), ...(rejectWith !== undefined ? { reject: true as const } : {}) };
+    this.view = { jobId: lease.jobId, size: lease.size, index: lease.index, burst: lease.burst, state: 'restoring', assignedAt: this.now(), ...(rejectWith !== undefined ? { reject: true as const } : {}) };
   }
 
   private set(state: CloneState, extra: Partial<CloneView> = {}) {
@@ -120,7 +124,7 @@ export class Clone {
 
   private async prep() {
     const conn = this.conn!;
-    conn.send({ op: 'prep', ...freshIdentity(this.lease.index, this.now()) });
+    conn.send({ op: 'prep', ...freshIdentity(this.lease.index, this.now()), cpus: CI_SIZES[this.lease.size].cpus });
     const m = await conn.next(this.d.config.prepTimeoutMs);
     this.check();
     if (m?.t !== 'prepped') throw new Error(`prep: the guest answered ${m ? (m.t === 'error' ? m.error : m.t) : 'nothing (connection closed)'}`);
@@ -131,15 +135,20 @@ export class Clone {
     const conn = this.conn!;
     conn.send(this.rejectWith !== undefined ? { op: 'reject', jitConfig, message: this.rejectWith } : { op: 'run', jitConfig });
     const deadline = (this.view.runningAt ?? this.now()) + this.d.config.jobTimeoutMs;
+    let deprecated: string | undefined;
     for (;;) {
       const left = deadline - this.now();
       if (left <= 0) throw new Error(`job ran past ${Math.round(this.d.config.jobTimeoutMs / 60_000)} min`);
       const m = await conn.next(left);
       this.check();
       if (!m) throw new Error('the guest closed the connection before the runner exited');
-      if (m.t === 'out') await this.note(m.line);
-      else if (m.t === 'exit') {
+      if (m.t === 'out') {
+        deprecated ??= m.line.match(DEPRECATED)?.[1];
+        await this.note(m.line);
+      } else if (m.t === 'exit') {
         this.view.exitCode = m.code;
+        // The listener exits 0 ("no retry needed") without taking the job, which stays queued.
+        if (deprecated) throw new Error(`the golden's runner ${deprecated} is deprecated, GitHub gives it no job: rebuild the golden with a current RUNNER_VERSION`);
         return;
       } else if (m.t === 'error') throw new Error(`guest: ${m.error}`);
     }

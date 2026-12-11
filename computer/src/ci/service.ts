@@ -8,6 +8,10 @@
 // Switching to another golden while ready takes a restart (drain first):
 // staging removes the old golden from RAM.
 //
+// Burst (slots.ts): beyond the guaranteed units a job is admitted only while
+// ci.slice's free memory (memory.ts) is at least the threshold plus a reserve
+// for every clone still starting, whose memory has not arrived yet.
+//
 // Invariants:
 // - A job holds its slot units from `assign` until its clone's teardown ends
 //   (the reaper leaves a leased index alone).
@@ -21,6 +25,7 @@ import { CI_SIZES, type CiErrorCode, type CiSize, type CiStatus, type CloneView,
 import { Clone, type CloneDeps } from './clone.js';
 import { type Golden, howServed, resolveGolden, servedSizes, stage } from './golden.js';
 import { errMsg } from './log.js';
+import { type SliceMemory, readSliceMemory } from './memory.js';
 import { type Lease, Slots } from './slots.js';
 
 export class Refused extends Error {
@@ -35,6 +40,8 @@ export class Refused extends Error {
 export interface ServiceDeps extends CloneDeps {
   /** Resolve and stage a golden (golden.ts; a fake in tests). */
   loadGolden?: () => Promise<Golden>;
+  /** ci.slice's memory now (memory.ts; a fake in tests); undefined when unknown. */
+  sliceMemory?: () => SliceMemory | undefined;
 }
 
 const RECENT = 20;
@@ -50,7 +57,22 @@ export class CiService {
   draining = false;
 
   constructor(private readonly d: ServiceDeps) {
-    this.slots = new Slots(d.config.slots);
+    this.slots = new Slots(d.config.slots, d.config.burstSlots);
+  }
+
+  private memory(): SliceMemory | undefined {
+    return (this.d.sliceMemory ?? (() => readSliceMemory(this.d.config.sliceCgroup)))();
+  }
+
+  /** Free memory a burst job needs now: the threshold, plus the reserve for each clone not yet running its job. */
+  private burstNeedMiB(): number {
+    let starting = 0;
+    for (const c of this.clones.values()) if (c.clone.view.state === 'restoring' || c.clone.view.state === 'prepping') starting++;
+    return this.d.config.burstMinFreeMiB + starting * this.d.config.burstStartReserveMiB;
+  }
+
+  private burstOk(mem = this.memory()): boolean {
+    return mem !== undefined && mem.freeMiB >= this.burstNeedMiB();
   }
 
   get ready() {
@@ -84,12 +106,21 @@ export class CiService {
     if (reject !== undefined) return this.reject(g, jobId, jitConfig, reject);
     const how = howServed(g.meta, size);
     if (!how) throw new Refused('unsupported-size', `golden ${g.name} does not serve ${size} (it serves ${servedSizes(g.meta).join(', ')})`);
-    const lease = this.slots.take(jobId, size);
+    let mem: SliceMemory | undefined;
+    const lease = this.slots.take(jobId, size, () => this.burstOk((mem = this.memory())));
     if (lease === 'duplicate') throw new Refused('duplicate', `job ${jobId} is already running here`);
     if (lease === 'unsupported-size') throw new Refused('unsupported-size', `${size} needs ${CI_SIZES[size].slots} slots; this computer has ${this.slots.total}`);
-    if (lease === 'full') throw new Refused('full', `${size} needs ${CI_SIZES[size].slots} slots; ${this.slots.free} of ${this.slots.total} free`);
+    if (lease === 'full') throw new Refused('full', `${size} needs ${CI_SIZES[size].slots} slots; ${this.slots.used} of ${this.slots.total} in use (${this.slots.guaranteed} guaranteed)`);
+    if (lease === 'no-memory') {
+      const why = mem ? `ci.slice has ${mem.freeMiB} MiB free, under the ${this.burstNeedMiB()} MiB a burst job needs` : 'ci.slice memory is unknown';
+      this.d.log('info', 'clone.refused', { jobId, size, code: 'no-memory', usedSlots: this.slots.used, freeMiB: mem?.freeMiB });
+      throw new Refused('no-memory', `${size} needs ${CI_SIZES[size].slots} slot${CI_SIZES[size].slots === 1 ? '' : 's'} beyond the ${this.slots.guaranteed} guaranteed (${this.slots.used} in use); ${why}`);
+    }
     const clone = new Clone(this.d, lease, g, how === 'resize');
-    this.d.log('info', 'clone.assigned', { jobId, size, index: lease.index, golden: g.name, freeSlots: this.slots.free });
+    this.d.log('info', 'clone.assigned', {
+      jobId, size, index: lease.index, golden: g.name, burst: lease.burst, usedSlots: this.slots.used, freeSlots: this.slots.free,
+      ...(lease.burst ? { freeMiB: mem?.freeMiB } : {}),
+    });
     this.start(clone, jitConfig, () => this.slots.release(jobId));
     return { index: lease.index };
   }
@@ -103,7 +134,7 @@ export class CiService {
     while (taken.has(index)) index++;
     if (index >= REJECT_INDEX_BASE + MAX_REJECTS) throw new Refused('full', `${MAX_REJECTS} rejects are running already`);
     this.rejects.set(jobId, index);
-    const lease: Lease = { jobId, size, index, units: 0 };
+    const lease: Lease = { jobId, size, index, units: 0, burst: false };
     const clone = new Clone(this.d, lease, g, howServed(g.meta, size) === 'resize', message);
     this.d.log('info', 'clone.assigned', { jobId, size, index, golden: g.name, reject: true });
     this.start(clone, jitConfig, () => this.rejects.delete(jobId));
@@ -123,12 +154,19 @@ export class CiService {
 
   status(): CiStatus {
     const reason = this.notReady ?? (this.draining ? 'draining' : undefined);
+    const mem = this.memory();
     return {
       ready: !reason,
       reason,
       draining: this.draining,
-      slots: this.slots.total,
+      guaranteedSlots: this.slots.guaranteed,
+      burstSlots: this.slots.total,
+      usedSlots: this.slots.used,
+      burstUsed: this.slots.burstUsed,
       freeSlots: this.slots.free,
+      burstFreeSlots: this.burstOk(mem) ? this.slots.burstHeadroom : 0,
+      memory: mem,
+      burstNeedMiB: this.burstNeedMiB(),
       sizes: this.golden && !this.notReady ? servedSizes(this.golden.meta).filter((s) => this.slots.fitsAtAll(s)) : [],
       golden: this.golden?.name,
       clones: [...this.clones.values()].map((c) => ({ ...c.clone.view })),

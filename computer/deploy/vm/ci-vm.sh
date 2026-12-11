@@ -10,7 +10,8 @@
 #   oc-ci-vm start <k> <golden> <mem-mib> <restore-mode>
 #                                          restore clone k from the staged golden, in unit oc-ci-vm-<k>
 #   oc-ci-vm stop <k>
-#   oc-ci-vm reap                          every oc-ci-vm-* unit, oc-ci-* namespace and vh-ci-* link
+#   oc-ci-vm reap                          every oc-ci-vm-* unit, oc-ci-* namespace and vh-ci-* link,
+#                                          but the golden build's (index 63, ci-golden/build.sh)
 #
 # Trust: the caller is the service, which a job could one day subvert. So the
 # helper takes only a clone index (0-63; 63 is the golden build's), a golden
@@ -38,6 +39,15 @@
 set -euo pipefail
 
 DRY="${OC_CI_VM_DRY:-}"
+# The service runs sandboxed (ProtectSystem, PrivateTmp: its own mount
+# namespace), and sudo keeps that namespace. `ip netns add` bind-mounts the
+# namespace under /run/netns; done in the service's namespace, the mount never
+# reaches the host's, and systemd (NetworkNamespacePath) finds an empty file:
+# "Failed to open network namespace path ...: Invalid argument" (verified on
+# Ubuntu 24.04, 2026-12-11). So the helper does all its work in PID 1's.
+if [[ -z "$DRY" && "$(readlink /proc/self/ns/mnt)" != "$(readlink /proc/1/ns/mnt)" ]]; then
+  exec nsenter -t 1 -m -- "$0" "$@"
+fi
 ENV_FILE=/etc/opencomputer/ci.env
 [[ -n "$DRY" && -n "${OC_CI_VM_ENV:-}" ]] && ENV_FILE="$OC_CI_VM_ENV"
 BIN=/usr/local/libexec/oc-ci
@@ -188,10 +198,10 @@ reap() {
     systemctl reset-failed "$u" 2>/dev/null || true
   done
   for k in $(ip netns list | sed -n 's/^oc-ci-\([0-9]\{1,2\}\)\b.*/\1/p'); do
-    ip netns del "oc-ci-$k" 2>/dev/null || true
+    (( k == 63 )) || ip netns del "oc-ci-$k" 2>/dev/null || true
   done
   for u in $(ip -o link show | sed -n 's/^[0-9]*: \(vh-ci-[0-9]\{1,2\}\)[@:].*/\1/p'); do
-    ip link del "$u" 2>/dev/null || true
+    [[ $u == vh-ci-63 ]] || ip link del "$u" 2>/dev/null || true
   done
 }
 

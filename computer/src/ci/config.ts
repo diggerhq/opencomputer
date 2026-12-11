@@ -16,6 +16,7 @@ export const ENABLE_MARKER = '/etc/opencomputer/ci.enabled';
 /** The most clones a computer runs; the helper refuses an index at or above it (index 63 is the golden build's). */
 export const MAX_SLOTS = 32;
 export const RESTORE_MODES = ['ondemand', 'ondemand_no_background_fetch_pages', 'copy', 'copyonwrite'] as const;
+export const DEFAULT_RESTORE_MODE = 'ondemand_no_background_fetch_pages';
 export type RestoreMode = (typeof RESTORE_MODES)[number];
 
 export interface CiConfig {
@@ -23,8 +24,16 @@ export interface CiConfig {
   root: string;
   /** Where golden snapshots are staged in RAM (tmpfs); clones restore from here. */
   shm: string;
-  /** Slot units (one is 2 vCPU / 8 GiB). */
+  /** Guaranteed slot units (one is 2 vCPU / 8 GiB): a job within them always starts. */
   slots: number;
+  /** All slot units, guaranteed and burst; beyond `slots` a job starts only with `burstMinFreeMiB` free in the slice. */
+  burstSlots: number;
+  /** ci.slice's free memory (memory.ts) a burst job needs at admission, MiB. */
+  burstMinFreeMiB: number;
+  /** Counted against that free memory for each clone not running its job yet (its memory is still coming), MiB. */
+  burstStartReserveMiB: number;
+  /** ci.slice's cgroup, read for burst admission. */
+  sliceCgroup: string;
   /** The golden image's name under `<root>/golden/`, or `current` (a symlink to it). */
   golden: string;
   restoreMode: RestoreMode;
@@ -72,16 +81,30 @@ export function loadCiConfig(env: NodeJS.ProcessEnv): Loaded {
   if (!/^[a-z0-9][a-z0-9._-]{0,63}$/.test(golden) || golden.includes('..')) {
     throw new Error(`OC_CI_GOLDEN=${golden} is not a golden image name ([a-z0-9._-], no ..)`);
   }
-  let restoreMode = str(env, 'OC_CI_RESTORE_MODE', 'ondemand') as RestoreMode;
+  // Not plain `ondemand`: Cloud Hypervisor then also copies every page of the
+  // snapshot into the clone in the background, so each clone costs its whole
+  // guest memory within seconds (8.2 GiB for a 2x8 clone on the 2026-12-11
+  // verify host, against about 200 MiB idle without the background fetch).
+  let restoreMode = str(env, 'OC_CI_RESTORE_MODE', DEFAULT_RESTORE_MODE) as RestoreMode;
   if (!RESTORE_MODES.includes(restoreMode)) {
-    warnings.push(`OC_CI_RESTORE_MODE=${restoreMode} is not one of ${RESTORE_MODES.join(', ')}; using ondemand`);
-    restoreMode = 'ondemand';
+    warnings.push(`OC_CI_RESTORE_MODE=${restoreMode} is not one of ${RESTORE_MODES.join(', ')}; using ${DEFAULT_RESTORE_MODE}`);
+    restoreMode = DEFAULT_RESTORE_MODE;
+  }
+  const slots = int(env, 'OC_CI_SLOTS', 4, 1, MAX_SLOTS, warnings);
+  let burstSlots = int(env, 'OC_CI_BURST_SLOTS', 8, 1, MAX_SLOTS, warnings);
+  if (burstSlots < slots) {
+    if (env.OC_CI_BURST_SLOTS?.trim()) warnings.push(`OC_CI_BURST_SLOTS=${burstSlots} is under OC_CI_SLOTS=${slots}; no burst`);
+    burstSlots = slots;
   }
   return {
     config: {
       root: str(env, 'OC_CI_ROOT', '/data/ci'),
       shm: str(env, 'OC_CI_SHM', '/dev/shm/oc-ci'),
-      slots: int(env, 'OC_CI_SLOTS', 4, 1, MAX_SLOTS, warnings),
+      slots,
+      burstSlots,
+      burstMinFreeMiB: int(env, 'OC_CI_BURST_MIN_FREE_MIB', 10240, 0, 1 << 20, warnings),
+      burstStartReserveMiB: int(env, 'OC_CI_BURST_START_RESERVE_MIB', 2048, 0, 1 << 20, warnings),
+      sliceCgroup: str(env, 'OC_CI_SLICE_CGROUP', '/sys/fs/cgroup/ci.slice'),
       golden,
       restoreMode,
       control: str(env, 'OC_CI_CONTROL', CI_CONTROL),

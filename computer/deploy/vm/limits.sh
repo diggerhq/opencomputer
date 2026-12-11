@@ -207,7 +207,7 @@ main() {
   eval "$(sp_limits "$kib" "$n" "$ci" $sib)"
   echo "machine: ${MEM_TOTAL_MIB} MiB, $NPROC CPUs -> user-$AGENT_UID.slice ${USER_CPU}% ${USER_HIGH_MIB}M/${USER_MAX_MIB}M," \
     "runners ${RUNNERS_CPU}% ${RUNNERS_HIGH_MIB}M/${RUNNERS_MAX_MIB}M, host ${HOST_MAX_MIB}M," \
-    "ci ${CI_CPUS:+CPUs $CI_CPUS ${CI_MEM_MIB}M}${CI_CPUS:-off}"
+    "ci $(if [[ -n $CI_CPUS ]]; then echo "CPUs $CI_CPUS ${CI_MEM_MIB}M"; else echo off; fi)"
 
   local sys_changed=0 user_changed=0
   install -d /etc/systemd/system/user-"$AGENT_UID".slice.d /etc/systemd/system/slack-presence-host.service.d /etc/systemd/user

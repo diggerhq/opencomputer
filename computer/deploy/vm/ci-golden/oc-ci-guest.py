@@ -6,7 +6,7 @@
 #
 # JSON lines, one connection at a time:
 #   {"op":"ping"}                                       -> {"t":"pong"}
-#   {"op":"prep","epochMs":..,"hostname":..,"machineId":..,"seed":"<base64>"}
+#   {"op":"prep","epochMs":..,"hostname":..,"machineId":..,"seed":"<base64>","cpus":N}
 #                                                       -> {"t":"prepped"}
 #   {"op":"run","jitConfig":".."}                       -> {"t":"out","line":..}* {"t":"exit","code":N}
 #   {"op":"reject","jitConfig":"..","message":".."}     -> as run
@@ -21,7 +21,10 @@
 #
 # Every clone wakes from the same snapshot: same clock (stale by however long
 # the golden sat), hostname, machine-id and kernel RNG state. `prep` replaces
-# all four before any job code runs. `run` starts the runner once per boot, as
+# all four before any job code runs. `cpus` (optional) is the job's vCPU count:
+# a clone resized after restore gets its extra vCPUs hot-added offline, and
+# nothing in the image onlines them (verified 2026-12-11: a 4x16 clone of a 2x8
+# golden had 16 GiB but nproc 2), so prep onlines them and waits for them. `run` starts the runner once per boot, as
 # user runner; a dropped connection kills it (the host destroys the VM anyway).
 import base64
 import fcntl
@@ -48,7 +51,42 @@ def send(conn, msg):
     conn.sendall((json.dumps(msg) + "\n").encode())
 
 
+def online_count():
+    n = 0
+    with open("/sys/devices/system/cpu/online") as f:
+        for part in f.read().strip().split(","):
+            a, _, b = part.partition("-")
+            n += int(b or a) - int(a) + 1
+    return n
+
+
+def online_cpus(want, timeout=10.0):
+    """Online every hot-added vCPU until `want` are online (they appear as the guest handles the ACPI event)."""
+    deadline = time.monotonic() + timeout
+    while True:
+        for name in os.listdir("/sys/devices/system/cpu"):
+            p = f"/sys/devices/system/cpu/{name}/online"
+            if not re.fullmatch(r"cpu[0-9]+", name) or not os.path.exists(p):
+                continue
+            try:
+                with open(p) as f:
+                    if f.read().strip() == "1":
+                        continue
+                with open(p, "w") as f:
+                    f.write("1")
+            except OSError:
+                pass
+        n = online_count()
+        if n >= want:
+            return
+        if time.monotonic() > deadline:
+            raise RuntimeError(f"{n} vCPUs online after {timeout:.0f} s, the job needs {want}")
+        time.sleep(0.05)
+
+
 def prep(m):
+    if m.get("cpus") is not None:
+        online_cpus(int(m["cpus"]))
     time.clock_settime(time.CLOCK_REALTIME, m["epochMs"] / 1000.0)
     seed = base64.b64decode(m["seed"])
     with open("/dev/urandom", "wb") as r:
