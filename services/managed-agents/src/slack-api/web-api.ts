@@ -372,6 +372,14 @@ export function slackAuthorizeUrl(input: { clientId: string; scopes: string; red
   return url.toString();
 }
 
+/** Dashboard pages an install may return to, by name; anything else returns to the home page. */
+export const INSTALL_RETURNS = { connections: "/managed-agents/connections" } as const;
+export type InstallReturn = keyof typeof INSTALL_RETURNS;
+
+export function isInstallReturn(value: unknown): value is InstallReturn {
+  return typeof value === "string" && Object.hasOwn(INSTALL_RETURNS, value);
+}
+
 /**
  * The install's `state`: the organization (so the callback finds its
  * Durable Object) and a random nonce that object stored, bound to the user

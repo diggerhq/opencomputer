@@ -11,9 +11,9 @@ import {
 
 // The organization's Slack app, shared by the computer page and Connections.
 
-function useSlackInstall() {
+function useSlackInstall(returnTo?: 'connections') {
   return useMutation({
-    mutationFn: startComputerSlackInstall,
+    mutationFn: () => startComputerSlackInstall(returnTo),
     onSuccess: (url) => window.location.assign(url),
     onError: (error) => notifyError("Couldn't start the Slack install.", error),
   })
@@ -23,12 +23,15 @@ export function SlackInstallButton({
   variant = 'default',
   size = 'default',
   label = 'Install Slack app',
+  returnTo,
 }: {
   variant?: 'default' | 'outline'
   size?: 'default' | 'sm' | 'lg'
   label?: string
+  /** The page Slack returns to after the install; home when unset. */
+  returnTo?: 'connections'
 }) {
-  const install = useSlackInstall()
+  const install = useSlackInstall(returnTo)
   return (
     <Button
       variant={variant}

@@ -33,7 +33,13 @@ import { GitHubConnection } from './connections-github'
 import { OrgFallbacks } from './OrgFallbacks'
 import { computerQueryKey, getComputer } from './computer-api'
 import { SlackInstallButton, UnlinkSlackDialog } from './computer-slack'
-import { slackLinks } from './computer-state'
+import {
+  alreadyLinkedCopy,
+  SLACK_RETURN_PARAMS,
+  slackLinks,
+  type SlackReturn,
+  slackReturnFromSearch,
+} from './computer-state'
 
 // The organization's connections: the Slack app the computer answers in and
 // the GitHub accounts it works in, each person's model subscriptions (and
@@ -171,7 +177,7 @@ export default function ManagedAgentConnections() {
               Connect {displayResourceName(requestedService)} as “
               {requestedAlias}”
             </p>
-            <p className="text-muted-foreground mt-0.5">
+            <p className="text-muted-foreground mt-0.5 text-xs">
               {connectionRequestState === 'connecting'
                 ? 'Opening secure authorization…'
                 : connectionRequestState === 'connected'
@@ -209,6 +215,37 @@ function SlackConnection() {
   const slack = status.data?.slack
   const web = slack ? slackLinks(slack).web : null
 
+  // An install started here comes back here with ?slack=connected|error. The
+  // outcome is read once from the URL it arrived with; the effect cleans it.
+  const queryClient = useQueryClient()
+  const [searchParams, setSearchParams] = useSearchParams()
+  const [slackProblem, setSlackProblem] = useState<Exclude<
+    SlackReturn,
+    { kind: 'connected' } | null
+  > | null>(() => {
+    const slackReturn = slackReturnFromSearch(searchParams)
+    return slackReturn?.kind === 'connected' ? null : slackReturn
+  })
+  const handledSlackReturn = useRef<string | null>(null)
+  useEffect(() => {
+    const slackReturn = slackReturnFromSearch(searchParams)
+    if (!slackReturn) return
+    const key = searchParams.toString()
+    if (handledSlackReturn.current === key) return
+    handledSlackReturn.current = key
+    if (slackReturn.kind === 'connected') notifySuccess('Slack is connected.')
+    void queryClient.invalidateQueries({ queryKey: computerQueryKey })
+    const next = new URLSearchParams(searchParams)
+    for (const param of SLACK_RETURN_PARAMS) next.delete(param)
+    setSearchParams(next, { replace: true })
+  }, [queryClient, searchParams, setSearchParams])
+  const slackProblemCopy =
+    slackProblem?.kind === 'already_linked'
+      ? alreadyLinkedCopy(slackProblem.notified)
+      : slackProblem?.kind === 'error'
+        ? { headline: 'Slack is not connected', body: slackProblem.message }
+        : null
+
   return (
     <ServiceCard
       icon={<SlackMark className="size-4" />}
@@ -234,10 +271,29 @@ function SlackConnection() {
             variant="outline"
             size="sm"
             label="Add to Slack"
+            returnTo="connections"
           />
         ) : null
       }
     >
+      {slackProblemCopy && !slack?.installed ? (
+        <div role="alert" className="flex items-start gap-3 py-2.5 pr-3 pl-18">
+          <div className="min-w-0 flex-1">
+            <p className="text-sm font-medium">{slackProblemCopy.headline}</p>
+            <p className="text-muted-foreground mt-0.5 text-xs">
+              {slackProblemCopy.body}
+            </p>
+          </div>
+          <Button
+            variant="ghost"
+            size="sm"
+            className="text-muted-foreground"
+            onClick={() => setSlackProblem(null)}
+          >
+            Dismiss
+          </Button>
+        </div>
+      ) : null}
       {status.isLoading ? (
         <ServiceRow title={<Skeleton className="h-4 w-28" />} />
       ) : slack?.installed ? (
