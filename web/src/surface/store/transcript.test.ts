@@ -45,6 +45,30 @@ describe('work', () => {
     expect(works(items)[0].entries.map((en) => en.kind)).toEqual(['thinking', 'step', 'text', 'step'])
   })
 
+  it('a message followed only by bookkeeping stays in view beside the next one', () => {
+    const items = buildTranscript([
+      ...running().slice(0, 6),
+      ev('tool.started', 't1', { callId: 'c3', toolName: 'mcp__calvin__need_you', title: 'Needs you' }),
+      ev('tool.completed', 't1', { callId: 'c3' }),
+      ev('message.completed', 't1', { text: 'I marked this as waiting on you.' }),
+      ev('turn.completed', 't1'),
+    ])
+    expect(items.map((i) => i.kind)).toEqual(['user', 'work', 'agent', 'agent'])
+    expect(items[2]).toMatchObject({ text: 'Found it.' })
+    expect(items[3]).toMatchObject({ text: 'I marked this as waiting on you.' })
+  })
+
+  it('a message followed by real work still folds, even when bookkeeping came too', () => {
+    const items = buildTranscript([
+      ...running(),
+      ev('tool.completed', 't1', { callId: 'c2' }),
+      ev('tool.started', 't1', { callId: 'c3', toolName: 'mcp__calvin__mark_ready', title: 'Ready' }),
+      ev('message.completed', 't1', { text: 'Done.' }),
+    ])
+    expect(items.map((i) => i.kind)).toEqual(['user', 'work', 'agent'])
+    expect(items[2]).toMatchObject({ text: 'Done.' })
+  })
+
   it('the reply being written is the answer from its first token, and keeps its key when complete', () => {
     const base = running().slice(0, 5)
     const open = { turnId: 't1', blockId: 'b9', type: 'text', text: 'The cause' }
