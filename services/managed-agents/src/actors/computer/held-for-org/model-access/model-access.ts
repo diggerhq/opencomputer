@@ -159,6 +159,10 @@ export interface ModelSession {
   status?: string;
   /** When the thread last had a turn or changed status (ms); absent from a seam that doesn't say. */
   activeAt?: number;
+  /** Where to open the thread: its Slack thread, else its page in the web app; absent when neither is known. */
+  url?: string;
+  /** The thread's title, when it has one. */
+  title?: string;
 }
 
 /** A session's route and why. `route.mode === "refuse"` is never delivered, only pushed. */

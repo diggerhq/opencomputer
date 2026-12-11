@@ -2632,10 +2632,17 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
   /** Subscription refreshes, disconnects and host reconnects include API sessions too. */
   private modelSession(key: string): ModelSession | undefined {
     const slack = this.runnerSession(key);
-    if (slack) return slack;
+    if (slack) return { ...slack, ...this.sessionLink(slack.channelId, slack.threadTs, this.api.rowByKey(key)) };
     const row = this.api.row(key);
     const ownerId = row?.ownerUserId ? apiSubscriptionOwner(this.access, row.ownerUserId, this.userOf) : undefined;
-    return row && ownerId ? { key: row.key, ownerId, channelId: row.channelId, threadTs: row.threadTs } : undefined;
+    return row && ownerId ? { key: row.key, ownerId, channelId: row.channelId, threadTs: row.threadTs, ...this.sessionLink(row.channelId, row.threadTs, row) } : undefined;
+  }
+
+  /** A thread's link and title for messages that list it: a thread started in the web app has no Slack channel. */
+  private sessionLink(channelId: string, threadTs: string, row: ApiRow | undefined): { url?: string; title?: string } {
+    const slack = channelId && threadTs ? slackThreadUrl(this.setting("slackTeamId") ?? "", channelId, threadTs) : null;
+    const url = slack ?? (row?.sessionId ? `${publicOrigin(this.env)}/computer/work/t/${encodeURIComponent(row.sessionId)}` : undefined);
+    return { ...(url ? { url } : {}), ...(row?.title ? { title: row.title } : {}) };
   }
 
   private socket(): WebSocket | undefined {
