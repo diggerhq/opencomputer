@@ -7,14 +7,17 @@
 // - `runners` is `granted` when the installation grants `organization_self_hosted_runners: write`,
 //   `missing` (with where an admin approves it) when not, `unknown` when GitHub did not say.
 // - A deployment without the CiQueue answers an empty queue, never an error.
+// - `usage` is billing's: this UTC month's metered overflow minutes and cost (api-edge
+//   ci_overflow_usage). Where billing cannot say, the queue's zeros stand.
 
 import { ciQueueOf, type ActorEnv } from "../../actors/addresses.js";
 import type { CiQueueStatus } from "../../actors/ci-queue/contract.js";
 import type { Principal } from "../../auth/principal.js";
+import type { ManagedAgentBillingService } from "../../edge/billing-admission.js";
 import type { Reply } from "./reply.js";
 import { timedDo } from "./request-facts.js";
 
-export type CiStatusEnv = ActorEnv & { ACCOUNTS: DurableObjectNamespace };
+export type CiStatusEnv = ActorEnv & { ACCOUNTS: DurableObjectNamespace; OPENCOMPUTER_BILLING?: ManagedAgentBillingService };
 
 type Installation = { id: string; githubInstallationId: number | string; accountLogin: string; accountType: string; state: string };
 
@@ -56,9 +59,11 @@ export function emptyCiStatus(now: Date): CiQueueStatus {
 export async function ciStatus(env: CiStatusEnv, p: Principal, out: Reply): Promise<Response> {
   const account = env.ACCOUNTS.getByName(p.org) as unknown as InstallationAccount;
   const queue = ciQueueOf(env, p.org);
-  const [installations, status] = await Promise.all([
+  const billing = env.OPENCOMPUTER_BILLING;
+  const [installations, status, usage] = await Promise.all([
     timedDo(out.facts, account.listGitHubInstallations()),
     queue ? timedDo(out.facts, queue.status()) : Promise.resolve(emptyCiStatus(new Date())),
+    billing?.ciOverflowUsage ? billing.ciOverflowUsage(p.org).catch(() => null) : Promise.resolve(null),
   ]);
   const views = await Promise.all(
     installations
@@ -69,5 +74,5 @@ export async function ciStatus(env: CiStatusEnv, p: Principal, out: Reply): Prom
         return runnerPermission(i, permissions);
       }),
   );
-  return out.send(200, { github: { installations: views }, ...status });
+  return out.send(200, { github: { installations: views }, ...status, ...(usage ? { usage } : {}) });
 }

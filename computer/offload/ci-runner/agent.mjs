@@ -4,33 +4,98 @@
 // terminates the MicroVM when GitHub says the job completed, and AWS ends it at its maximum
 // duration otherwise.
 //
-//   GET  /      {ok, version, state: idle|running|done, exitCode}
-//   POST /job   {jobId, jitConfig} -> 202; 409 once a job was taken
+//   GET  /      {ok, version, state: idle|running|done, exitCode, size, confined}
+//   POST /job   {jobId, size, jitConfig} -> 202; 409 once a job was taken
+//
+// The job runs at its label's size (2x8: 2 vCPU / 8 GB, 4x16, 8x32), not at the MicroVM's burst
+// ceiling (16 vCPU / 32 GB): before the runner starts, the agent sets the job cgroup's limits
+// (entrypoint.sh made it, OC_CI_CGROUP, and put dockerd in it, with every container under it):
+// cpuset.cpus to the first <vCPU> CPUs (so `nproc` says the size), cpu.max to <vCPU> CPUs of time,
+// memory.max to the size's memory and no swap. The runner starts in its `runner` child. Where the
+// cgroup cannot be set (no cgroup v2), the job runs unconfined and the agent says so
+// (`ci_runner_unconfined`, `confined: false`); OC_CI_REQUIRE_LIMITS=1 refuses the job instead (503).
+// The runner user has sudo, as on GitHub's images, so this bounds a job's use, not a hostile job.
 //
 // The JIT config is a credential: it is never logged, echoed or written to disk. It reaches the
 // runner as its --jitconfig argument, as GitHub's own ephemeral runners take it.
 //
 // Settings (env): PORT=8080, OC_CI_RUNNER=/opt/runner/run.sh, OC_CI_RUN_AS=runner (empty: as is),
-// OC_CI_EXIT_AFTER_MS=5000 (how long the final state stays readable after the runner exits).
+// OC_CI_EXIT_AFTER_MS=5000 (how long the final state stays readable after the runner exits),
+// OC_CI_CGROUP=/sys/fs/cgroup/oc-ci (the job cgroup), OC_CI_REQUIRE_LIMITS (1: no job unconfined).
 
 import { spawn } from 'node:child_process';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import http from 'node:http';
+import path from 'node:path';
 
-export const AGENT_VERSION = '1';
+export const AGENT_VERSION = '2';
 const MAX_BODY = 32 * 1024;
+const CPU_PERIOD_US = 100_000;
+
+/** Runner sizes, `<vCPU>x<GB>` (the router's CalvinCiSize). */
+export const SIZES = {
+  '2x8': { vcpu: 2, memoryGiB: 8 },
+  '4x16': { vcpu: 4, memoryGiB: 16 },
+  '8x32': { vcpu: 8, memoryGiB: 32 },
+};
+
+/** `0-3,8,10-11` -> [0, 1, 2, 3, 8, 10, 11]. */
+export function parseCpuList(list) {
+  const cpus = [];
+  for (const part of String(list).trim().split(',').filter(Boolean)) {
+    const [a, b] = part.split('-').map(Number);
+    if (!Number.isInteger(a)) continue;
+    for (let c = a; c <= (Number.isInteger(b) ? b : a); c++) cpus.push(c);
+  }
+  return cpus;
+}
+
+/**
+ * Sets the job cgroup's limits to the size. Answers {confined, cpus?, error?}; never throws.
+ * cpuset is best effort (a MicroVM with fewer online CPUs than the size keeps cpu.max alone);
+ * cpu.max and memory.max are the bound.
+ */
+export function confine(size, dir) {
+  const spec = SIZES[size];
+  if (!spec) return { confined: false, error: `unknown size ${size}` };
+  if (!existsSync(path.join(dir, 'cgroup.procs')) || !existsSync(path.join(dir, 'runner', 'cgroup.procs'))) {
+    return { confined: false, error: 'no job cgroup' };
+  }
+  try {
+    let cpus;
+    const effective = [path.join(dir, 'cpuset.cpus.effective'), path.join(path.dirname(dir), 'cpuset.cpus.effective')].find(existsSync);
+    if (existsSync(path.join(dir, 'cpuset.cpus')) && effective) {
+      const online = parseCpuList(readFileSync(effective, 'utf8'));
+      if (online.length >= spec.vcpu) {
+        cpus = online.slice(0, spec.vcpu).join(',');
+        writeFileSync(path.join(dir, 'cpuset.cpus'), cpus);
+      }
+    }
+    writeFileSync(path.join(dir, 'cpu.max'), `${spec.vcpu * CPU_PERIOD_US} ${CPU_PERIOD_US}`);
+    writeFileSync(path.join(dir, 'memory.max'), String(spec.memoryGiB * 1024 ** 3));
+    if (existsSync(path.join(dir, 'memory.swap.max'))) writeFileSync(path.join(dir, 'memory.swap.max'), '0');
+    return { confined: true, ...(cpus ? { cpus } : {}) };
+  } catch (e) {
+    return { confined: false, error: e?.code ?? 'error' };
+  }
+}
 
 export function createAgent(env = process.env, exit = (code) => process.exit(code)) {
   const runner = env.OC_CI_RUNNER || '/opt/runner/run.sh';
   const runAs = env.OC_CI_RUN_AS ?? 'runner';
   const exitAfter = Number(env.OC_CI_EXIT_AFTER_MS ?? 5000);
-  const state = { state: 'idle', jobId: null, exitCode: null };
+  const cgroup = env.OC_CI_CGROUP || '/sys/fs/cgroup/oc-ci';
+  const requireLimits = env.OC_CI_REQUIRE_LIMITS === '1';
+  const state = { state: 'idle', jobId: null, exitCode: null, size: null, confined: null };
 
-  function start(jobId, jitConfig) {
+  function start(jobId, size, jitConfig, limits) {
     const args = ['--jitconfig', jitConfig];
-    const [cmd, argv] = runAs ? ['runuser', ['-u', runAs, '--', runner, ...args]] : [runner, args];
+    let [cmd, argv] = runAs ? ['runuser', ['-u', runAs, '--', runner, ...args]] : [runner, args];
+    // Into the job cgroup's `runner` child before exec, so the runner and all it starts are confined.
+    if (limits.confined) [cmd, argv] = ['/bin/sh', ['-c', 'echo $$ > "$0" && exec "$@"', path.join(cgroup, 'runner', 'cgroup.procs'), cmd, ...argv]];
     const child = spawn(cmd, argv, { stdio: ['ignore', 'inherit', 'inherit'], env: { ...process.env, RUNNER_ALLOW_RUNASROOT: '' } });
-    Object.assign(state, { state: 'running', jobId });
-    console.log(JSON.stringify({ event: 'ci_runner_started', jobId }));
+    Object.assign(state, { state: 'running', jobId, size, confined: limits.confined });
+    console.log(JSON.stringify({ event: 'ci_runner_started', jobId, size, confined: limits.confined, ...(limits.cpus ? { cpus: limits.cpus } : {}) }));
     const done = (code) => {
       if (state.state === 'done') return;
       Object.assign(state, { state: 'done', exitCode: code });
@@ -68,12 +133,18 @@ export function createAgent(env = process.env, exit = (code) => process.exit(cod
       } catch {
         return send(res, 400, { error: 'bad json' });
       }
-      const { jobId, jitConfig } = body ?? {};
-      if (!Number.isSafeInteger(jobId) || typeof jitConfig !== 'string' || !/^[A-Za-z0-9+/=]{16,16384}$/.test(jitConfig)) {
-        return send(res, 400, { error: 'jobId (integer) and jitConfig (base64) required' });
+      const { jobId, size, jitConfig } = body ?? {};
+      if (!Number.isSafeInteger(jobId) || !Object.hasOwn(SIZES, size) || typeof jitConfig !== 'string' || !/^[A-Za-z0-9+/=]{16,16384}$/.test(jitConfig)) {
+        return send(res, 400, { error: 'jobId (integer), size (2x8, 4x16, 8x32) and jitConfig (base64) required' });
       }
-      start(jobId, jitConfig);
-      send(res, 202, { ok: true, jobId });
+      const limits = confine(size, cgroup);
+      if (!limits.confined) {
+        console.error(JSON.stringify({ event: 'ci_runner_unconfined', jobId, size, error: limits.error, refused: requireLimits }));
+        // 503: the launcher retries, then gives up and ends the MicroVM.
+        if (requireLimits) return send(res, 503, { error: 'the job cannot be confined to its size' });
+      }
+      start(jobId, size, jitConfig, limits);
+      send(res, 202, { ok: true, jobId, size, confined: limits.confined });
     });
   });
 }

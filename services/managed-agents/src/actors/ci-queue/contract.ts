@@ -1,8 +1,12 @@
 // The CI queue (work 168 PR 4): one CiQueueDurableObject per organization, named by its id, takes
 // the organization's GitHub Actions jobs labelled `opencomputer*` and runs each on the organization's
-// computer, on overflow (PR 5), or fails it with a reason. Its RPC methods and values; types only.
+// computer, on overflow (PR 5), or fails it with a reason. Its RPC methods and values; types only, but
+// for overflow's contract (overflow.ts), which the launcher in src/ci-overflow implements.
 
 import type { CalvinCiSize } from "../../host-protocol/frames.js";
+
+export type { OverflowFinish, OverflowJob, OverflowLaunch, OverflowLauncher } from "./overflow.js";
+export { overflowReserveUsd } from "./overflow.js";
 
 /** A `workflow_job` webhook, as the edge read it (ci-webhook.ts). */
 export interface CiJobEvent {

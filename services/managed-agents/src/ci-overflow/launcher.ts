@@ -18,6 +18,7 @@
 //   has none) but ends a suspended one quickly.
 // - Credentials, account and regions come from the environment; nothing names an account.
 
+import { overflowReserveUsd } from "../actors/ci-queue/contract.js";
 import type { CiSize, OverflowFinish, OverflowJob, OverflowLaunch, OverflowLauncher } from "./contract.js";
 import { failsOver, type Microvm, type MicrovmsClient, type RunMicrovmInput } from "./microvms.js";
 import type { CiOverflowUsage } from "./usage.js";
@@ -40,6 +41,12 @@ export const TOKEN_MINUTES = 15;
  * - 2x8 (ubuntu-latest: 2 vCPU, 7-8 GB): 8 GB and 4 vCPU guaranteed.
  * - 4x16: 4 vCPU guaranteed, 8 GB guaranteed + burst to 16 GB.
  * - 8x32: 4 vCPU / 8 GB guaranteed, burst to 8 vCPU / 32 GB (the peak is 16 vCPU / 32 GB).
+ *
+ * The MicroVM could burst past the label (to 16 vCPU / 32 GB); the image's agent confines the job to
+ * it (computer/offload/ci-runner: a cgroup with cpuset/cpu.max and memory.max from the size the
+ * launcher delivers, holding the runner, dockerd and every container), so a job uses at most its
+ * label's size. The customer is billed by the label (api-edge ci_usage.ts); AWS still bills us the
+ * MicroVM's actual use, which is now bounded by the label (and never below the 8 GB / 4 vCPU baseline).
  */
 export const BASELINE_MIB_PER_VCPU = 2048;
 export const BURST_FACTOR = 4;
@@ -119,12 +126,42 @@ export function runInput(config: CiOverflowConfig, region: string, job: Overflow
   return {
     imageIdentifier: imageArn(config, region, job.size),
     ...(imageVersion ? { imageVersion } : {}),
-    clientToken: `oc-ci-${job.accountId}-${job.jobId}`.slice(0, 64),
+    clientToken: clientToken(job),
     maximumDurationInSeconds,
     idlePolicy: { maxIdleDurationSeconds: maximumDurationInSeconds, suspendedDurationSeconds: 60, autoResumeEnabled: false },
     // The runner's own log (with the job's output) stays in GitHub; the MicroVM's console is not kept.
     logging: { disabled: {} },
   };
+}
+
+/** The job (and its attempt): a retried launch of the same job is the same MicroVM. */
+export function clientToken(job: OverflowJob): string {
+  return `oc-ci-${job.accountId}-${job.jobId}${job.attempt ? `-${job.attempt}` : ""}`.slice(0, 64);
+}
+
+/**
+ * The cap admission checks this launch against: the organization's cap less what its unmetered
+ * overflow jobs may cost and this job's own reservation. Billing refuses at or below zero.
+ */
+export function admissionCapUsd(job: OverflowJob): number {
+  const left = job.capUsd - (job.reservedUsd ?? 0) - overflowReserveUsd(job.size, 0);
+  return Math.round(left * 1e6) / 1e6;
+}
+
+/** Billing's refusal as the job's failure: words for the check run, and the dashboard's code. */
+export function refusal(reason: string | null): { outcome: "refused" | "unavailable"; reason: string; code: string } {
+  switch (reason) {
+    case "insufficient_credits":
+      return { outcome: "refused", reason: "overflow was refused: your prepaid credits are empty", code: "credits_empty" };
+    case "cap_reached":
+      return { outcome: "refused", reason: "overflow was refused: this month's overflow cap is reached", code: "cap_reached" };
+    case "halted":
+      return { outcome: "refused", reason: "overflow was refused: billing has paused the organization", code: "billing_halted" };
+    case "billing_unavailable":
+      return { outcome: "unavailable", reason: "overflow is unavailable: billing could not be asked", code: "overflow_unavailable" };
+    default:
+      return { outcome: "refused", reason: `overflow was refused (${reason ?? "not allowed"})`, code: "overflow_refused" };
+  }
 }
 
 /** `region/microvmId/launchedAtMs`. */
@@ -186,33 +223,34 @@ export class MicrovmOverflow implements OverflowLauncher {
   async launch(job: OverflowJob): Promise<OverflowLaunch> {
     let admission: CiOverflowAdmission;
     try {
-      admission = await this.d.admission(job.accountId, job.capUsd);
+      admission = await this.d.admission(job.accountId, admissionCapUsd(job));
     } catch (error) {
-      return { outcome: "unavailable", reason: `billing admission failed: ${message(error)}` };
+      return { outcome: "unavailable", reason: `billing admission failed: ${message(error)}`, code: "overflow_unavailable" };
     }
-    if (!admission.allowed) return { outcome: "refused", reason: admission.reason ?? "overflow is not allowed" };
+    if (!admission.allowed) return refusal(admission.reason);
 
     const placed = await this.place(job);
-    if ("reason" in placed) return { outcome: "unavailable", reason: placed.reason };
+    if ("reason" in placed) return { outcome: "unavailable", reason: placed.reason, code: "overflow_unavailable" };
     const { region, vm, launchedAtMs } = placed;
     let runner: JitRunner | undefined;
     try {
       // Minted while the MicroVM boots.
+      const runnerName = `oc-overflow-${job.jobId}${job.attempt ? `-${job.attempt}` : ""}`;
       const [minted, ready] = await Promise.allSettled([
-        this.d.jitRunner(job, `oc-overflow-${job.jobId}`),
+        this.d.jitRunner(job, runnerName),
         this.ready(region, vm),
       ]);
       if (minted.status === "fulfilled") runner = minted.value;
       if (minted.status === "rejected") throw minted.reason;
       if (ready.status === "rejected") throw ready.reason;
-      await this.deliver(region, ready.value, minted.value.encodedJitConfig, job.jobId);
+      await this.deliver(region, ready.value, minted.value.encodedJitConfig, job);
       this.log("info", "ci_overflow_launched", { accountId: job.accountId, jobId: job.jobId, region, microvmId: vm.microvmId, bootMs: this.now() - launchedAtMs });
-      return { outcome: "launched", ref: overflowRef(region, vm.microvmId, launchedAtMs) };
+      return { outcome: "launched", ref: overflowRef(region, vm.microvmId, launchedAtMs), runnerId: minted.value.runnerId, runnerName };
     } catch (error) {
       this.log("warn", "ci_overflow_start_failed", { accountId: job.accountId, jobId: job.jobId, region, microvmId: vm.microvmId, error: message(error) });
       await this.d.microvms.terminate(region, vm.microvmId).catch(() => {});
       if (runner) await this.d.removeRunner(job, runner.runnerId).catch(() => {});
-      return { outcome: "unavailable", reason: `the overflow runner did not start: ${message(error)}` };
+      return { outcome: "unavailable", reason: `the overflow runner did not start: ${message(error)}`, code: "overflow_unavailable" };
     }
   }
 
@@ -261,8 +299,11 @@ export class MicrovmOverflow implements OverflowLauncher {
     }
   }
 
-  /** Gives the JIT config to the image's agent (POST /job), retrying while the agent comes up. */
-  private async deliver(region: string, vm: Microvm & { endpoint: string }, jitConfig: string, jobId: number): Promise<void> {
+  /**
+   * Gives the JIT config to the image's agent (POST /job), retrying while the agent comes up. The
+   * size is the job's label: the agent confines the runner (and its containers) to it.
+   */
+  private async deliver(region: string, vm: Microvm & { endpoint: string }, jitConfig: string, job: OverflowJob): Promise<void> {
     const token = await this.d.microvms.authToken(region, vm.microvmId, AGENT_PORT, TOKEN_MINUTES);
     const base = /^https?:\/\//.test(vm.endpoint) ? vm.endpoint.replace(/\/$/, "") : `https://${vm.endpoint}`;
     const f = this.d.agentFetch ?? fetch;
@@ -273,7 +314,7 @@ export class MicrovmOverflow implements OverflowLauncher {
         const response = await f(`${base}/job`, {
           method: "POST",
           headers: { "X-aws-proxy-auth": token, "content-type": "application/json" },
-          body: JSON.stringify({ jobId, jitConfig }),
+          body: JSON.stringify({ jobId: job.jobId, size: job.size, jitConfig }),
           signal: AbortSignal.timeout(10_000),
         });
         // 409: a retried delivery the agent already took.

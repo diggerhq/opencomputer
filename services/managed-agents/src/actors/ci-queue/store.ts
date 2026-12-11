@@ -6,6 +6,8 @@
 // - A job's `units` count against the computer only while it is `assigned` or `running`.
 // - A runner id belongs to at most one job (`runner_id` is unique among jobs that hold one).
 // - No secret is stored: a JIT config is passed to the computer and dropped.
+// - An overflow job keeps its MicroVM's ref (`overflow_ref`) until overflow has metered it; while
+//   it is kept, the job counts against the organization's overflow cap.
 
 import type { CalvinCiSize } from "../../host-protocol/frames.js";
 import type { CiJobState, CiJobView } from "./contract.js";
@@ -38,6 +40,8 @@ export interface CiJobRow {
   conclusion: string | null;
   fail_code: string | null;
   ran_on: string | null;
+  overflow_ref: string | null;
+  overflow_attempt: number | null;
 }
 
 export interface CiJob {
@@ -71,6 +75,10 @@ export interface CiJob {
   failCode: string | null;
   /** Where it ran: `computer` or `overflow`. */
   ranOn: string | null;
+  /** Its overflow MicroVM, until overflow has ended and metered it. */
+  overflowRef: string | null;
+  /** Overflow launches given away to other jobs (runner swaps): the next launch's attempt. */
+  overflowAttempt: number;
 }
 
 const SCHEMA = `
@@ -99,7 +107,9 @@ CREATE TABLE IF NOT EXISTS jobs (
   url TEXT,
   conclusion TEXT,
   fail_code TEXT,
-  ran_on TEXT
+  ran_on TEXT,
+  overflow_ref TEXT,
+  overflow_attempt INTEGER
 );
 CREATE INDEX IF NOT EXISTS jobs_state ON jobs (state, queued_at);
 CREATE UNIQUE INDEX IF NOT EXISTS jobs_runner ON jobs (runner_id) WHERE runner_id IS NOT NULL;
@@ -136,12 +146,20 @@ const fromRow = (r: CiJobRow): CiJob => ({
   conclusion: r.conclusion,
   failCode: r.fail_code,
   ranOn: r.ran_on,
+  overflowRef: r.overflow_ref ?? null,
+  overflowAttempt: Number(r.overflow_attempt ?? 0),
 });
 
-export type NewCiJob = Omit<CiJob, "state" | "runnerId" | "runnerName" | "assignedAt" | "startedAt" | "endedAt" | "reason" | "conclusion" | "failCode" | "ranOn">;
+export type NewCiJob = Omit<
+  CiJob,
+  "state" | "runnerId" | "runnerName" | "assignedAt" | "startedAt" | "endedAt" | "reason" | "conclusion" | "failCode" | "ranOn" | "overflowRef" | "overflowAttempt"
+>;
 /** The fields a transition may set. */
 export type CiJobPatch = Partial<
-  Pick<CiJob, "state" | "runnerId" | "runnerName" | "assignedAt" | "startedAt" | "endedAt" | "reason" | "units" | "size" | "deadline" | "conclusion" | "failCode" | "ranOn">
+  Pick<
+    CiJob,
+    "state" | "runnerId" | "runnerName" | "assignedAt" | "startedAt" | "endedAt" | "reason" | "units" | "size" | "deadline" | "conclusion" | "failCode" | "ranOn" | "overflowRef" | "overflowAttempt"
+  >
 >;
 
 const COLUMNS: Record<keyof CiJobPatch, string> = {
@@ -158,11 +176,17 @@ const COLUMNS: Record<keyof CiJobPatch, string> = {
   conclusion: "conclusion",
   failCode: "fail_code",
   ranOn: "ran_on",
+  overflowRef: "overflow_ref",
+  overflowAttempt: "overflow_attempt",
 };
 
 export class CiJobStore {
   constructor(private readonly sql: SqlStorage) {
     sql.exec(SCHEMA);
+    // Queues created before overflow (work 168 PR 4) lack its columns.
+    const columns = sql.exec<{ name: string }>("PRAGMA table_info(jobs)").toArray().map((c) => c.name);
+    if (!columns.includes("overflow_ref")) sql.exec("ALTER TABLE jobs ADD COLUMN overflow_ref TEXT");
+    if (!columns.includes("overflow_attempt")) sql.exec("ALTER TABLE jobs ADD COLUMN overflow_attempt INTEGER");
   }
 
   /** False when the delivery was taken before. */
@@ -213,6 +237,11 @@ export class CiJobStore {
       .exec<CiJobRow>(`SELECT * FROM jobs WHERE state IN (${states.map(() => "?").join(", ")}) ORDER BY queued_at, job_id`, ...states)
       .toArray()
       .map(fromRow);
+  }
+
+  /** Jobs whose overflow MicroVM is not yet ended and metered, running or not. */
+  withOverflow(): CiJob[] {
+    return this.sql.exec<CiJobRow>("SELECT * FROM jobs WHERE overflow_ref IS NOT NULL ORDER BY queued_at, job_id").toArray().map(fromRow);
   }
 
   /** Units held on the computer: assigned and running jobs. */

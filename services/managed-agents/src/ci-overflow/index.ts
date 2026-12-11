@@ -1,7 +1,7 @@
 // Builds the CI overflow launcher from a Worker's environment (work 168 PR 5). The CI router
-// (CiQueue, PR 4) wires it in place of `unavailableOverflow`, with its GitHub runner API for the
-// JIT runners; without the AWS settings there is no overflow and the router keeps failing such jobs
-// with a reason.
+// (CiQueue, actors/ci-queue/overflow-wiring.ts) wires it in place of `unavailableOverflow`, with its
+// GitHub runner API for the JIT runners; without the AWS settings there is no overflow and the
+// router keeps failing such jobs with a reason.
 
 import type { ManagedAgentBillingService } from "../edge/billing-admission.js";
 import type { AgentRuntimeUsageConfig } from "../edge/runtime-usage.js";

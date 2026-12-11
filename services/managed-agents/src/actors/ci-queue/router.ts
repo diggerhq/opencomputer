@@ -17,11 +17,15 @@
 //   computer cannot take a reject.
 // - A runner minted and not handed to the computer is deleted on GitHub at once.
 // - The computer is leased busy while any job holds units here (ComputerRpc.ciLease).
+// - An overflow job's MicroVM is ended and metered (OverflowLauncher.finish) when GitHub says the job
+//   completed, when the job ran elsewhere and no waiting job takes its runner, or when the reaper
+//   ends it; a finish that fails is retried on the next tick. Until then the job reserves its
+//   projected cost against the cap (overflowReserveUsd).
 
 import type { CiAnswer, CiAsk, CiReadiness } from "../computer/contract.js";
 import type { CiJobEvent, CiJobOutcome } from "./contract.js";
 import type { CiGitHub } from "./github-runners.js";
-import type { OverflowLauncher } from "./overflow.js";
+import { type OverflowLauncher, overflowReserveUsd } from "./overflow.js";
 import { type ComputerView, type Eligibility, type FailCode, SIZE_UNITS, WAIT_MS, dashboardCode, failMessage, rejectText, route } from "./route.js";
 import type { CiJob, CiJobStore } from "./store.js";
 
@@ -126,15 +130,43 @@ export class CiRouter {
       await this.release(job, now, "ran on another runner");
       return { outcome: "taken", state: "done" };
     }
-    // GitHub gave our runner to another job: the starter takes it; the job it was minted for takes the starter's.
-    const theirs = { runnerId: job.runnerId, runnerName: job.runnerName, units: job.units, size: job.size, state: job.state, reason: job.reason };
+    // GitHub gave our runner to another job: the starter takes it (and, on overflow, its MicroVM);
+    // the job it was minted for takes the starter's.
+    const theirs = { runnerId: job.runnerId, runnerName: job.runnerName, units: job.units, size: job.size, state: job.state, reason: job.reason, overflowRef: job.overflowRef };
     this.store.update(holder.jobId, { runnerId: null });
-    if (holder.state === "rejecting") this.store.update(job.jobId, { state: "rejecting", runnerId: holder.runnerId, runnerName: e.runnerName ?? holder.runnerName, reason: holder.reason, startedAt: now });
-    else this.store.update(job.jobId, { state: "running", ranOn: "computer", runnerId: holder.runnerId, runnerName: e.runnerName ?? holder.runnerName, units: holder.units, size: holder.size, startedAt: now });
-    if (theirs.state === "assigned" || (theirs.state === "rejecting" && theirs.runnerId !== null)) {
-      this.store.update(holder.jobId, { state: theirs.state, runnerId: theirs.runnerId, runnerName: theirs.runnerName, units: theirs.units, size: theirs.size, reason: theirs.reason });
+    if (holder.state === "rejecting") {
+      this.store.update(job.jobId, { state: "rejecting", runnerId: holder.runnerId, runnerName: e.runnerName ?? holder.runnerName, reason: holder.reason, startedAt: now, overflowRef: null });
+    } else if (holder.state === "overflow") {
+      this.store.update(job.jobId, {
+        state: "overflow",
+        ranOn: "overflow",
+        runnerId: holder.runnerId,
+        runnerName: e.runnerName ?? holder.runnerName,
+        overflowRef: holder.overflowRef,
+        units: holder.units,
+        size: holder.size,
+        reason: null,
+        assignedAt: holder.assignedAt,
+        startedAt: now,
+      });
     } else {
-      this.store.update(holder.jobId, { state: "queued", runnerName: null, assignedAt: null, units: SIZE_UNITS[holder.size], reason: null });
+      this.store.update(job.jobId, { state: "running", ranOn: "computer", runnerId: holder.runnerId, runnerName: e.runnerName ?? holder.runnerName, units: holder.units, size: holder.size, startedAt: now, overflowRef: null });
+    }
+    if (theirs.state === "assigned" || theirs.state === "overflow" || (theirs.state === "rejecting" && theirs.runnerId !== null)) {
+      this.store.update(holder.jobId, {
+        state: theirs.state,
+        runnerId: theirs.runnerId,
+        runnerName: theirs.runnerName,
+        units: theirs.units,
+        size: theirs.size,
+        reason: theirs.reason,
+        overflowRef: theirs.overflowRef,
+        ranOn: theirs.state === "overflow" ? "overflow" : null,
+      });
+    } else {
+      // The MicroVM it launched went with its runner: a launch of its own later is a new MicroVM.
+      const gaveAway = holder.state === "overflow" ? { overflowAttempt: holder.overflowAttempt + 1 } : {};
+      this.store.update(holder.jobId, { state: "queued", runnerName: null, assignedAt: null, startedAt: null, ranOn: null, overflowRef: null, units: SIZE_UNITS[holder.size], reason: null, ...gaveAway });
     }
     this.d.log("info", "ci.runner_swapped", { accountId: this.d.accountId, jobId: job.jobId, mintedFor: holder.jobId, runnerId: e.runnerId });
     return { outcome: "taken", state: this.store.get(job.jobId)?.state };
@@ -152,6 +184,7 @@ export class CiRouter {
         this.d.log("warn", "ci.runner_delete_failed", { jobId: job.jobId, message: errText(error) }),
       );
       this.store.update(job.jobId, { state: "done", endedAt: now });
+      await this.endOverflow(job);
     } else {
       // Cancelled while waiting, or ran elsewhere: a runner it held but did not use goes to another job, or away.
       await this.release(job, now, job.state === "failed" ? job.reason : "completed elsewhere");
@@ -159,20 +192,59 @@ export class CiRouter {
     return { outcome: "taken", state: "done" };
   }
 
-  /** The job is done; a runner it holds unused is handed to a waiting job with its labels, or deleted. */
+  /**
+   * The job is done; a runner it holds unused (on the computer, or on its overflow MicroVM) is handed
+   * to a waiting job with its labels, or deleted, and an overflow MicroVM no job takes is ended.
+   */
   private async release(job: CiJob, now: number, reason: string | null): Promise<void> {
     const runnerId = job.runnerId;
-    const unused = runnerId !== null && (job.state === "assigned" || job.state === "rejecting");
+    const unused = runnerId !== null && (job.state === "assigned" || job.state === "rejecting" || job.state === "overflow");
     this.store.update(job.jobId, { state: "done", endedAt: now, runnerId: null, ...(reason ? { reason } : {}) });
-    if (!unused) return;
-    if (job.state === "assigned") {
+    if (job.state === "assigned" || (job.state === "overflow" && runnerId !== null && job.overflowRef !== null)) {
       const heir = this.store.inState("queued").find((q) => q.privateRepository && sameLabels(q.labels, job.labels));
-      if (heir) {
-        this.store.update(heir.jobId, { state: "assigned", runnerId, runnerName: job.runnerName, units: job.units, size: job.size, assignedAt: now, reason: null });
+      if (heir && runnerId !== null) {
+        if (job.state === "assigned") {
+          this.store.update(heir.jobId, { state: "assigned", runnerId, runnerName: job.runnerName, units: job.units, size: job.size, assignedAt: now, reason: null });
+        } else {
+          // The MicroVM and its runner go to the heir, which is metered for it; this job never ran there.
+          this.store.update(job.jobId, { overflowRef: null, ranOn: null, startedAt: null });
+          this.store.update(heir.jobId, {
+            state: "overflow",
+            ranOn: "overflow",
+            runnerId,
+            runnerName: job.runnerName,
+            overflowRef: job.overflowRef,
+            units: job.units,
+            size: job.size,
+            assignedAt: job.assignedAt ?? now,
+            startedAt: job.startedAt ?? now,
+            reason: null,
+          });
+        }
         return;
       }
     }
-    await this.dropRunner(job, runnerId);
+    if (unused) await this.dropRunner(job, runnerId);
+    await this.endOverflow(job);
+  }
+
+  /** Ends and meters the job's overflow MicroVM; kept for the next tick when overflow could not. */
+  private async endOverflow(job: Pick<CiJob, "jobId" | "size" | "overflowRef">): Promise<void> {
+    const ref = job.overflowRef;
+    if (!ref) return;
+    try {
+      await this.d.overflow.finish?.({ accountId: this.d.accountId, jobId: job.jobId, size: job.size, ref });
+      // A swap may have moved the MicroVM to another job meanwhile; only this ref is cleared.
+      if (this.store.get(job.jobId)?.overflowRef === ref) this.store.update(job.jobId, { overflowRef: null });
+    } catch (error) {
+      this.d.log("warn", "ci.overflow_finish_failed", { accountId: this.d.accountId, jobId: job.jobId, message: errText(error) });
+    }
+  }
+
+  /** What the organization's overflow jobs not yet metered may cost: each at least RESERVE_MINUTES of its size. */
+  overflowReservedUsd(now: number): number {
+    const total = this.store.withOverflow().reduce((sum, j) => sum + overflowReserveUsd(j.size, (j.endedAt ?? now) - (j.startedAt ?? j.assignedAt ?? now)), 0);
+    return Math.round(total * 1e6) / 1e6;
   }
 
   private async dropRunner(job: Pick<CiJob, "org" | "installationId" | "jobId">, runnerId: number): Promise<boolean> {
@@ -237,10 +309,29 @@ export class CiRouter {
         }
         if (r.action === "overflow") {
           const launched = job.org
-            ? await this.d.overflow.launch({ accountId: this.d.accountId, org: job.org, installationId: job.installationId, jobId: job.jobId, size: job.size, labels: job.labels, capUsd })
+            ? await this.d.overflow.launch({
+                accountId: this.d.accountId,
+                org: job.org,
+                installationId: job.installationId,
+                jobId: job.jobId,
+                size: job.size,
+                labels: job.labels,
+                capUsd,
+                reservedUsd: this.overflowReservedUsd(now),
+                ...(job.overflowAttempt ? { attempt: job.overflowAttempt } : {}),
+              })
             : { outcome: "unavailable" as const, reason: "no organization" };
           if (launched.outcome === "launched") {
-            this.store.update(job.jobId, { state: "overflow", ranOn: "overflow", reason: null, assignedAt: now, startedAt: now });
+            this.store.update(job.jobId, {
+              state: "overflow",
+              ranOn: "overflow",
+              reason: null,
+              assignedAt: now,
+              startedAt: now,
+              overflowRef: launched.ref,
+              runnerId: launched.runnerId ?? null,
+              runnerName: launched.runnerName ?? null,
+            });
             this.d.log("info", "ci.job_overflowed", { accountId: this.d.accountId, jobId: job.jobId });
             break;
           }
@@ -328,16 +419,25 @@ export class CiRouter {
       this.store.update(job.jobId, { state: "done", endedAt: now, reason: "timed out" });
       this.d.log("warn", "ci.run_timed_out", { accountId: this.d.accountId, jobId: job.jobId });
     }
-    for (const job of this.store.inState("rejecting", "overflow")) {
-      const limit = job.state === "rejecting" ? REJECT_TIMEOUT_MS : RUN_TIMEOUT_MS;
-      if (now - (job.assignedAt ?? job.queuedAt) >= limit) this.store.update(job.jobId, { state: "done", endedAt: now });
+    for (const job of this.store.inState("rejecting")) {
+      if (now - (job.assignedAt ?? job.queuedAt) >= REJECT_TIMEOUT_MS) this.store.update(job.jobId, { state: "done", endedAt: now });
+    }
+    for (const job of this.store.inState("overflow")) {
+      if (now - (job.startedAt ?? job.assignedAt ?? job.queuedAt) < RUN_TIMEOUT_MS) continue;
+      if (job.runnerId !== null) await this.dropRunner(job, job.runnerId);
+      this.store.update(job.jobId, { state: "done", endedAt: now, reason: "timed out", runnerId: null });
+      this.d.log("warn", "ci.overflow_timed_out", { accountId: this.d.accountId, jobId: job.jobId });
+    }
+    // Ended overflow jobs whose MicroVM is not yet ended and metered (the reaper's, and finishes that failed).
+    for (const job of this.store.withOverflow()) {
+      if (job.state !== "overflow") await this.endOverflow(job);
     }
     await this.pump();
     await this.lease();
     this.store.purge(now);
     const waiting = this.store.inState("queued");
     if (waiting.length) return Math.min(now + RETRY_MS, ...waiting.map((j) => j.deadline));
-    return this.store.inState("assigned", "running", "rejecting", "overflow").length ? now + IDLE_TICK_MS : null;
+    return this.store.inState("assigned", "running", "rejecting", "overflow").length || this.store.withOverflow().length ? now + IDLE_TICK_MS : null;
   }
 
   /** The computer is busy while units are held here; told once when they are all free. */

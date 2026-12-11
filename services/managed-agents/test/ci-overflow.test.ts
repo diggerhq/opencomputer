@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 
 import type { OverflowJob } from "../src/ci-overflow/contract.js";
 import {
+  admissionCapUsd,
+  clientToken,
   MAX_BASELINE_MIB,
   SIZE_IMAGES,
   ciOverflowConfig,
@@ -213,8 +215,47 @@ function fake(opts: {
 describe("MicrovmOverflow.launch", () => {
   it("refuses without touching AWS when billing says no", async () => {
     const f = fake({ admission: { allowed: false, reason: "cap_reached" } });
-    expect(await new MicrovmOverflow(f.deps).launch(job)).toEqual({ outcome: "refused", reason: "cap_reached" });
+    expect(await new MicrovmOverflow(f.deps).launch(job)).toEqual({
+      outcome: "refused",
+      reason: "overflow was refused: this month's overflow cap is reached",
+      code: "cap_reached",
+    });
     expect(f.calls).toEqual([]);
+  });
+
+  it("names billing's refusals with the dashboard's codes", async () => {
+    const out = async (reason: string) => new MicrovmOverflow(fake({ admission: { allowed: false, reason } }).deps).launch(job);
+    expect(await out("insufficient_credits")).toMatchObject({ outcome: "refused", code: "credits_empty", reason: expect.stringContaining("credits are empty") });
+    expect(await out("cap_reached")).toMatchObject({ outcome: "refused", code: "cap_reached" });
+    expect(await out("halted")).toMatchObject({ outcome: "refused", code: "billing_halted" });
+    expect(await out("billing_unavailable")).toMatchObject({ outcome: "unavailable", code: "overflow_unavailable" });
+  });
+
+  it("asks admission with the cap less what unmetered overflow jobs and this launch reserve", async () => {
+    const caps: number[] = [];
+    const f = fake({ runAnswers: { "us-east-1": () => ({ microvmId: "mv-1", state: "RUNNING", endpoint: "mv-1.example" }) } });
+    f.deps.admission = async (_account, cap) => {
+      caps.push(cap);
+      return { allowed: true, reason: null };
+    };
+    await new MicrovmOverflow(f.deps).launch({ ...job, size: "4x16", capUsd: 50, reservedUsd: 1.5 });
+    // 4x16 is 2 units: 30 minutes reserved is 30 x 2 x $0.0012 = $0.072.
+    expect(caps).toEqual([50 - 1.5 - 0.072]);
+    expect(admissionCapUsd({ ...job, capUsd: 0.01 })).toBeLessThan(0);
+  });
+
+  it("answers the runner it registered, and a later attempt is a new MicroVM and runner", async () => {
+    const names: string[] = [];
+    const f = fake({ runAnswers: { "us-east-1": () => ({ microvmId: "mv-1", state: "RUNNING", endpoint: "mv-1.example" }) } });
+    f.deps.jitRunner = async (_job, name) => {
+      names.push(name);
+      return { runnerId: 77, encodedJitConfig: JIT };
+    };
+    const out = await new MicrovmOverflow(f.deps).launch({ ...job, attempt: 2 });
+    expect(out).toMatchObject({ outcome: "launched", runnerId: 77, runnerName: "oc-overflow-9001-2" });
+    expect(names).toEqual(["oc-overflow-9001-2"]);
+    expect(clientToken(job)).toBe("oc-ci-org-1-9001");
+    expect(clientToken({ ...job, attempt: 2 })).toBe("oc-ci-org-1-9001-2");
   });
 
   it("fails over to the next region on quota, then hands the JIT config to the agent only", async () => {
@@ -229,7 +270,7 @@ describe("MicrovmOverflow.launch", () => {
     expect(f.calls.slice(0, 2)).toEqual(["run us-east-1", "run us-east-2"]);
     expect(f.calls).toContain("token us-east-2 mv-2");
     expect(f.agentBodies).toHaveLength(2);
-    expect(JSON.parse(f.agentBodies[1]!)).toEqual({ jobId: 9001, jitConfig: JIT });
+    expect(JSON.parse(f.agentBodies[1]!)).toEqual({ jobId: 9001, size: "2x8", jitConfig: JIT });
     expect(f.logs.join("\n")).not.toContain(JIT);
     expect((out as { ref: string }).ref).not.toContain(JIT);
   });
