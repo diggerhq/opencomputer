@@ -74,7 +74,7 @@ import { liveOf, logOf, orgOf, slackOf } from "../addresses.js";
 import { DurableObject } from "cloudflare:workers";
 
 import type { GitHubInstallation, GitHubTokenMint } from "../../protocol.js";
-import { listGitHubInstallationRepositories } from "../../edge/github.js";
+import { AGENT_GITHUB_PERMISSIONS, listGitHubInstallationRepositories } from "../../edge/github.js";
 import { type BillingWarning, type DeliveryAdmission, admitDelivery, refusal } from "./admission.js";
 import { ComputerRuntimeBilling } from "./machine/billing.js";
 import { PlatformComputerCloud } from "./machine/cloud.js";
@@ -179,6 +179,7 @@ interface AccountStub {
   mintGitHubInstallationToken(input: {
     installationId: string;
     permissions?: Record<string, "read" | "write">;
+    permissionsUpTo?: Record<string, "read" | "write">;
     repositories?: string[];
   }): Promise<GitHubTokenMint>;
   resolveManagedModelCredential(provider: string): Promise<{ id: string; key: string } | null>;
@@ -3181,7 +3182,11 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
     return this.setting("knowledge") || undefined;
   }
 
-  /** A host's `token`: from the installation that owns the requested repositories, narrowed to them. */
+  /**
+   * A host's `token`: from the installation that owns the requested
+   * repositories, narrowed to them and to what an agent may do
+   * (`AGENT_GITHUB_PERMISSIONS`, never the App's runner administration).
+   */
   private async mintToken(repos: string[] | undefined): Promise<{ token: string; expiresAt: string }> {
     const installations = await this.installations();
     let target = selectTokenTarget(repos, installations, this.cachedRepositories());
@@ -3191,6 +3196,7 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
     if (!target.ok) throw new Error(target.error);
     const minted = await this.account().mintGitHubInstallationToken({
       installationId: target.installationId,
+      permissionsUpTo: { ...AGENT_GITHUB_PERMISSIONS },
       ...(target.repositories ? { repositories: target.repositories } : {}),
     });
     if (minted.outcome === "minted") return { token: minted.token, expiresAt: minted.expiresAt };

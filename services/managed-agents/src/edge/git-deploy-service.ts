@@ -1211,6 +1211,9 @@ export async function receiveGitHubWebhook(
     await purgeGitHubRepositoryCache(env, installation);
     return json({ handled: true });
   }
+  // CI's runner jobs (work 168) are not deploy sources; skip the source lookup
+  // for each of them until the CI router takes them.
+  if (event === "workflow_job") return json({ handled: false });
   const repository = webhookRepository(payload.repository);
   if (typeof installation !== "number" || !repository) {
     return json({ handled: false });

@@ -62,4 +62,16 @@ describe("pull request webhooks (spec 40.9)", () => {
     await deliver(env, "check_suite", { action: "completed", installation: { id: 42 }, repository, check_suite: { conclusion: "success", head_sha: "0".repeat(40), pull_requests: [{ number: 3 }] } });
     expect(org.acceptPull).toHaveBeenLastCalledWith(expect.objectContaining({ head: "a".repeat(40), checks: null }));
   });
+
+  it("a workflow_job event (work 168) is not looked up as a deploy source", async () => {
+    const prepare = vi.fn();
+    const response = await deliver({ SERVERLESS_AGENTS_DB: { prepare } }, "workflow_job", {
+      action: "queued",
+      installation: { id: 42 },
+      repository,
+      workflow_job: { id: 1, labels: ["opencomputer"] },
+    });
+    expect(await response.json()).toEqual({ handled: false });
+    expect(prepare).not.toHaveBeenCalled();
+  });
 });
