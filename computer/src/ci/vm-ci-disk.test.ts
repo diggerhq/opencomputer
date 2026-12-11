@@ -182,7 +182,7 @@ describe('deploy/vm/ci-disk.sh', () => {
     const s = idle.run('run');
     expect(s.code, s.err).toBe(0);
     const order = s.log.filter((l) => /oc-ci.service$/.test(l) && !l.includes('is-active'));
-    expect(order).toEqual(['systemctl stop oc-ci.service', 'systemctl start oc-ci.service']);
+    expect(order).toEqual(['systemctl stop oc-ci.service', 'systemctl start --no-block oc-ci.service']);
     expect(readFileSync(path.join(idle.mnt, 'golden/noble-1/golden.json'), 'utf8')).toBe('{}');
     expect(existsSync(path.join(idle.data, 'ci/golden/noble-1/golden.json'))).toBe(true);
     expect(s.env).toContain(`OC_CI_ROOT=${idle.mnt}\n`);

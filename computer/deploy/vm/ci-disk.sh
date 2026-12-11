@@ -177,7 +177,9 @@ run() {
     write_env_root "$want"
     log "CI root is now $want"
   fi
-  if (( active )); then systemctl start oc-ci.service; fi
+  # --no-block: oc-ci.service is After=oc-ci-disk.service, so a blocking start
+  # from inside this unit waits on itself and both hang.
+  if (( active )); then systemctl start --no-block oc-ci.service; fi
 }
 
 case "${1:-run}" in
