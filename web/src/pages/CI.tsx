@@ -1,7 +1,15 @@
 import { useEffect, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { CircleAlert, ExternalLink, Loader2 } from 'lucide-react'
+import {
+  CircleAlert,
+  ExternalLink,
+  Gauge,
+  GitPullRequest,
+  Layers,
+  Loader2,
+  type LucideIcon,
+} from 'lucide-react'
 import { ApiError } from '@/api/errors'
 import { PageHeader } from '@/components/page-header'
 import { Panel } from '@/components/panel'
@@ -14,6 +22,7 @@ import {
 import { StatusBadge } from '@/components/status-badge'
 import { Input } from '@/components/form'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
+import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Switch } from '@/components/ui/switch'
@@ -97,45 +106,90 @@ function CiUpgrade({ usagePlan }: { usagePlan: UsagePlanId | undefined }) {
     trackUpsellShown({ surface: 'ci_page', plan: 'max', usagePlan: plan })
   }, [plan])
   return (
-    <Panel className="space-y-4 p-6 text-sm">
-      <h2 className="text-base font-semibold">CI is part of Max</h2>
-      <p>
-        Change <code className="font-mono">runs-on: ubuntu-latest</code> to{' '}
-        <code className="font-mono">runs-on: {CI_LABELS.small}</code> and each
-        job runs in a fresh, throwaway VM on your computer.
-      </p>
-      <ul className="text-muted-foreground list-disc space-y-1 pl-5">
-        <li>{CAPACITY}</li>
-        <li>
-          Overflow draws your prepaid credits, up to a monthly cap you set.
-        </li>
-        <li>An agent opens the pull request that switches your workflows.</li>
-      </ul>
-      <ol className="text-muted-foreground list-decimal space-y-1 pl-5">
-        <li>Connect a GitHub organization.</li>
-        <li>Upgrade to Max.</li>
-        <li>Turn on CI here and switch your workflows.</li>
-      </ol>
-      <div className="flex flex-wrap gap-2">
-        <Button asChild>
-          <Link
-            to={upgradeHref('max')}
-            onClick={() =>
-              trackUpsellClicked({
-                surface: 'ci_page',
-                plan: 'max',
-                usagePlan: plan,
-              })
-            }
+    <Panel className="overflow-hidden text-sm">
+      <div className="space-y-5 p-6">
+        <div className="space-y-1.5">
+          <Badge variant="secondary">Included with Max</Badge>
+          <h2 className="text-lg font-semibold tracking-tight">
+            Your CI, on your computer
+          </h2>
+          <p className="text-muted-foreground">
+            Change one line and each job runs in a fresh, throwaway VM next to
+            your agents.
+          </p>
+        </div>
+        <pre className="bg-muted/60 overflow-x-auto rounded-md border font-mono text-[13px] leading-6">
+          <code className="block px-4 py-2">
+            <span className="block text-red-600 dark:text-red-400">
+              - runs-on: ubuntu-latest
+            </span>
+            <span className="block text-emerald-700 dark:text-emerald-400">
+              + runs-on: {CI_LABELS.small}
+            </span>
+          </code>
+        </pre>
+        <div className="grid gap-3 sm:grid-cols-3">
+          <Feature
+            icon={Layers}
+            title={`${CI_GUARANTEED_SLOTS}–${CI_BURST_SLOTS} jobs at once`}
           >
-            Upgrade to {planPriceLabel('max')}
-          </Link>
-        </Button>
-        <Button variant="outline" asChild>
-          <Link to="/managed-agents/connections">Connect GitHub</Link>
-        </Button>
+            {CI_GUARANTEED_SLOTS} guaranteed, up to {CI_BURST_SLOTS} when they
+            fit.
+          </Feature>
+          <Feature
+            icon={Gauge}
+            title={`$${CI_OVERFLOW_USD_PER_MINUTE}/min overflow`}
+          >
+            Per 2 vCPU, from prepaid credits, up to a monthly cap you set.
+          </Feature>
+          <Feature icon={GitPullRequest} title="Switched for you">
+            An agent opens the pull request that moves your workflows.
+          </Feature>
+        </div>
+      </div>
+      <div className="bg-muted/40 flex flex-col gap-4 border-t px-6 py-4 sm:flex-row sm:items-center sm:justify-between">
+        <p className="text-muted-foreground">
+          Connect GitHub, upgrade, then turn on CI here.
+        </p>
+        <div className="flex flex-wrap gap-2">
+          <Button variant="outline" asChild>
+            <Link to="/managed-agents/connections">Connect GitHub</Link>
+          </Button>
+          <Button asChild>
+            <Link
+              to={upgradeHref('max')}
+              onClick={() =>
+                trackUpsellClicked({
+                  surface: 'ci_page',
+                  plan: 'max',
+                  usagePlan: plan,
+                })
+              }
+            >
+              Upgrade to {planPriceLabel('max')}
+            </Link>
+          </Button>
+        </div>
       </div>
     </Panel>
+  )
+}
+
+function Feature({
+  icon: Icon,
+  title,
+  children,
+}: {
+  icon: LucideIcon
+  title: string
+  children: React.ReactNode
+}) {
+  return (
+    <div className="space-y-1 rounded-md border p-3">
+      <Icon className="text-muted-foreground size-4" aria-hidden />
+      <div className="font-medium">{title}</div>
+      <p className="text-muted-foreground text-xs leading-5">{children}</p>
+    </div>
   )
 }
 
