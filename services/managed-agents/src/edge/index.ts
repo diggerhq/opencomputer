@@ -320,6 +320,7 @@ import { SessionLogDurableObject } from "../actors/session-log/durable-object.js
 import { WorkIndexDurableObject } from "../actors/org/work-index.js";
 import { OrgDurableObject } from "../actors/org/durable-object.js";
 import { SlackDurableObject } from "../actors/slack/durable-object.js";
+import { CiQueueDurableObject } from "../actors/ci-queue/durable-object.js";
 import type { ComputerEdgeEnv } from "../actors/computer/config.js";
 import {
   type Latency,
@@ -336,6 +337,7 @@ import { routeSlackDashboard, routeSlackPublic, type SlackRouteEnv } from "../ht
 
 export {
   AccountDurableObject,
+  CiQueueDurableObject,
   ComputerDurableObject,
   DeploymentPoolDurableObject,
   MemoryDurableObject,
@@ -842,6 +844,23 @@ async function backfillSessionIndex(
     admin.accountId,
   ).backfillSessionCreations(admin.accountId);
   return json({ account_id: admin.accountId, indexed });
+}
+
+/**
+ * Work 168: rebuild one account's rows of D1 `github_installation_orgs` from its
+ * Account object (github-installation-index.ts). Idempotent; the backfill
+ * script calls it for every organization once.
+ */
+async function backfillGitHubInstallationIndex(
+  request: Request,
+  env: Env & PlatformEnv,
+): Promise<Response> {
+  const admin = await operatorAdminAccount(request, env);
+  if (admin instanceof Response) return admin;
+  const outcome = await env.ACCOUNTS.getByName(
+    admin.accountId,
+  ).indexGitHubInstallations(admin.accountId);
+  return json({ account_id: admin.accountId, ...outcome });
 }
 
 /**
@@ -10692,6 +10711,9 @@ export default {
       }
       if (url.pathname === "/internal/session-index/backfill") {
         return await backfillSessionIndex(request, env as Env & PlatformEnv);
+      }
+      if (url.pathname === "/internal/github-installation-index/backfill") {
+        return await backfillGitHubInstallationIndex(request, env as Env & PlatformEnv);
       }
       if (url.pathname === "/internal/session-projection/reconcile") {
         return await reconcileSessionProjection(request, env as Env & PlatformEnv);

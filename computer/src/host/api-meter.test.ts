@@ -7,6 +7,7 @@ import { mintId } from '../session-ids.js';
 import { type Batch, createTelemetry } from '../telemetry/emitter.js';
 import type { TelemetryEvent } from '../telemetry/envelope.js';
 import { apiMeter } from './api-meter.js';
+import { PROTOCOL_VERSION } from '../protocol.js';
 
 const T0 = Date.UTC(2026, 9, 26, 12);
 const dirs: string[] = [];
@@ -103,7 +104,7 @@ describe('apiMeter: the host\'s own units', () => {
     await meter.sample();
     const [s] = await out();
     expect(s.event_name).toBe('api.sample');
-    expect(s.data).toEqual({ host_protocol: 6, open_journals: 3, runner_writers: 2, host_writers: 1, journal_bytes: 100, mirror_spooled_bytes: 5, mirror_unacked_max: 0, held_frames: 0 });
+    expect(s.data).toEqual({ host_protocol: PROTOCOL_VERSION, open_journals: 3, runner_writers: 2, host_writers: 1, journal_bytes: 100, mirror_spooled_bytes: 5, mirror_unacked_max: 0, held_frames: 0 });
     meter.stop();
   });
 });

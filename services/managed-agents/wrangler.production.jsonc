@@ -114,6 +114,8 @@
       // Tracks and threads: the organization's directory of work and its Slack link.
       { "name": "ORGS", "class_name": "OrgDurableObject" },
       { "name": "SLACK", "class_name": "SlackDurableObject" },
+      // Work 168: one per organization, its CI jobs' queue (src/actors/ci-queue).
+      { "name": "CI_QUEUE", "class_name": "CiQueueDurableObject" },
       // Tracks and threads 18.8: the fan-out actor, owned by the `opencomputer-live` Worker
       // (wrangler.live.jsonc; deploy it first).
       { "name": "LIVE", "class_name": "LiveDurableObject", "script_name": "opencomputer-live" },
@@ -174,7 +176,8 @@
     {
       "tag": "v8",
       "new_sqlite_classes": ["OrgDurableObject", "SlackDurableObject"]
-    }
+    },
+    { "tag": "v9", "new_sqlite_classes": ["CiQueueDurableObject"] }
   ],
   // Console output and exceptions go to Axiom (dataset oc-platform-edge)
   // through the tail Worker cloudflare-workers/log-tail.

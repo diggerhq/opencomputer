@@ -45,6 +45,8 @@ interface Fakes {
   org?: Record<string, unknown>;
   log?: Record<string, unknown>;
   computer?: Record<string, unknown>;
+  /** More bindings (ACCOUNTS, CI_QUEUE). */
+  env?: Record<string, unknown>;
 }
 
 function setup(f: Fakes) {
@@ -52,6 +54,7 @@ function setup(f: Fakes) {
     ORGS: ns(() => f.org ?? {}),
     SESSION_LOG: ns(() => f.log ?? {}),
     COMPUTERS: ns(() => f.computer ?? {}),
+    ...f.env,
   };
   const stub: ComputerApiStub = { computerApi: vi.fn() };
   const call = async (method: string, path: string, opts: { body?: unknown; headers?: Record<string, string>; identity?: RequestIdentity } = {}) => {
@@ -349,6 +352,44 @@ describe("session access through Org (docs/api/sessions.mdx#access)", () => {
     expect(org.setSettings).toHaveBeenCalledWith(expect.objectContaining({ admin: true }), { apiAccessDefault: "org" });
     expect((await call("PATCH", "/settings", { body: { apiAccessDefault: "org" } })).body.error.code).toBe("admin_required");
     expect((await call("PATCH", "/settings", { body: { apiAccessDefault: "org" }, identity: key(["sessions:read"]) })).status).toBe(403);
+  });
+
+  it("GET /ci: the CiQueue's status and each installation's runner permission, with sessions:read", async () => {
+    const installations = [
+      { id: "ghi_1", githubInstallationId: 11, accountLogin: "acme", accountType: "Organization", state: "active" },
+      { id: "ghi_2", githubInstallationId: 22, accountLogin: "beta", accountType: "Organization", state: "active" },
+      { id: "ghi_3", githubInstallationId: 33, accountLogin: "alice", accountType: "User", state: "active" },
+      { id: "ghi_4", githubInstallationId: 44, accountLogin: "gone", accountType: "Organization", state: "deleted" },
+    ];
+    const account = {
+      listGitHubInstallations: vi.fn(async () => installations),
+      gitHubInstallationPermissions: vi.fn(async (id: string) => (id === "ghi_1" ? { organization_self_hosted_runners: "write" } : { contents: "write" })),
+    };
+    const status = { slots: { guaranteed: 4, burst: 8, busy: 2 }, queued: 1, usage: { since: "2026-12-01T00:00:00.000Z", overflowMinutes: 0, overflowCents: 0 }, jobs: [] };
+    const queue = { status: vi.fn(async () => status) };
+    const { call, env } = setup({ env: { ACCOUNTS: ns(() => account), CI_QUEUE: ns(() => queue) } });
+    const r = await call("GET", "/ci", { identity: key(["sessions:read"]) });
+    expect(r.status).toBe(200);
+    expect(r.body).toEqual({
+      ...status,
+      github: {
+        installations: [
+          { id: "ghi_1", accountLogin: "acme", accountType: "Organization", runners: "granted", approveUrl: null },
+          { id: "ghi_2", accountLogin: "beta", accountType: "Organization", runners: "missing", approveUrl: "https://github.com/organizations/beta/settings/installations/22" },
+          { id: "ghi_3", accountLogin: "alice", accountType: "User", runners: "not_organization", approveUrl: null },
+        ],
+      },
+    });
+    expect((env as unknown as { CI_QUEUE: { getByName: ReturnType<typeof vi.fn> } }).CI_QUEUE.getByName).toHaveBeenCalledWith(ORG);
+    expect(account.gitHubInstallationPermissions).not.toHaveBeenCalledWith("ghi_3");
+    expect((await call("GET", "/ci", { identity: key([]) })).status).toBe(403);
+  });
+
+  it("GET /ci without a CiQueue deployed is an empty queue", async () => {
+    const account = { listGitHubInstallations: vi.fn(async () => []), gitHubInstallationPermissions: vi.fn() };
+    const { call } = setup({ env: { ACCOUNTS: ns(() => account) } });
+    const r = await call("GET", "/ci");
+    expect(r.body).toMatchObject({ github: { installations: [] }, slots: { guaranteed: 0, burst: 0, busy: 0 }, queued: 0, jobs: [] });
   });
 });
 

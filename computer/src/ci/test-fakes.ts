@@ -47,7 +47,7 @@ export class FakeGuest {
   send(m: Record<string, unknown>) {
     this.sent.push(m);
     if (m.op === 'prep') this.push(this.script.prep ?? { t: 'prepped' });
-    if (m.op === 'run') {
+    if (m.op === 'run' || m.op === 'reject') {
       for (const x of this.script.run ?? [{ t: 'exit', code: 0 }]) {
         if (x === 'close') this.close();
         else if (x !== 'hang') this.push(x);

@@ -45,8 +45,10 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import type net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
-import { mkdirSync } from 'node:fs';
-import { HOST_DATA, HOST_RUN, HOST_TOKEN_SOCKET, MODEL_SOCKET, PROTOCOL_VERSION } from '../protocol.js';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { HOST_DATA, HOST_RUN, HOST_TOKEN_SOCKET, MODEL_SOCKET, PROTOCOL_MIN, PROTOCOL_VERSION } from '../protocol.js';
+import { askCi } from '../ci-protocol.js';
+import { ciLink } from './ci-link.js';
 import { codexBin } from '../runner-env.js';
 import { prereadCodex } from './codex-preread.js';
 import type {
@@ -306,6 +308,7 @@ const link = gatewayLink({
 function toGateway(m: HostToGateway) {
   link.send(m);
 }
+const ci = ciLink({ ask: (req) => askCi(req), send: toGateway, want: (state) => writeFileSync(path.join(HOST_RUN, 'ci-want'), `${state}\n`), warn: (m) => log.warn(m) });
 const api = apiHost({ dataDir: HOST_DATA, stateDir: path.join(HOST_DATA, 'host-api'), runDir: path.join(HOST_RUN, 'host-api'),
   send: (m) => link.open && (link.send(m), true), buffered: () => link.buffered, start: startSession, retire: retireRunner,
   dial: LAUNCH === 'podman' ? checkedDial({ uid: runnerUser(RUNNER_USER)?.uid }) : undefined, // a container's sockets are its user's (checked-socket.ts)
@@ -319,7 +322,8 @@ setInterval(() => {
 }, 5 * 60_000).unref(); // the gateway grows /data near capacity (work 071)
 
 async function onGateway(m: GatewayToHost) {
-  if (m.t === 'welcome' && updateOnWelcome(m.protocol, PROTOCOL_VERSION, HOST_RUN)) return link.refuse(); // one protocol, both sides (release.ts)
+  if (m.t === 'welcome' && updateOnWelcome(m.protocol, PROTOCOL_VERSION, HOST_RUN, undefined, PROTOCOL_MIN)) return link.refuse(); // PROTOCOL_MIN to ours (release.ts)
+  if (ci.onGateway(m)) return; // `ci-assign`, `ci-status`, `ci-drain`, `ci-marker` (work 168, ci-link.ts)
   if (subs.onGateway(m)) return; // `model`, `model-request` (work 097); reads `models` from `welcome` and `credentials`
   if (await api.onGateway(m)) return; // `start`, `api`, `journal-ack`, `access`, `revoked` (work 084, api-host.ts)
   switch (m.t) {

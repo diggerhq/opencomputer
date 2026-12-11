@@ -174,6 +174,7 @@ import type { SessionDurableObject } from "./session-do.js";
 import { parseDeploymentRegion, regionPlacement } from "../deployment-region.js";
 import { parseDeploymentEgress } from "../deployment-egress.js";
 import { forgetEgressExit, recordEgressExit } from "./egress-exits.js";
+import { reconcileInstallationIndex } from "./github-installation-index.js";
 import {
   encodeSessionListCursor,
   type SessionListQuery,
@@ -3287,6 +3288,8 @@ export class AccountDurableObject extends DurableObject<Env> {
         );
       }
     });
+    // Work 168: the installation index follows the rows (D1 github_installation_orgs); never fails the bind.
+    await this.reindexGitHubInstallations("bind");
     const row = this.ctx.storage.sql
       .exec<GitHubInstallationRow>(
         "SELECT * FROM github_installations WHERE github_installation_id = ?",
@@ -3294,6 +3297,38 @@ export class AccountDurableObject extends DurableObject<Env> {
       )
       .toArray()[0];
     return row ? gitHubInstallationFromRow(row) : null;
+  }
+
+  /**
+   * Work 168: make D1 `github_installation_orgs` hold exactly this account's installations that are
+   * not deleted (github-installation-index.ts). The operator's backfill calls it for every account;
+   * a bind and a mint that finds an installation gone call it through `reindexGitHubInstallations`.
+   */
+  async indexGitHubInstallations(accountId: string): Promise<{ written: number; removed: number }> {
+    const rows = this.ctx.storage.sql
+      .exec<{ id: string; github_installation_id: number }>(
+        "SELECT id, github_installation_id FROM github_installations WHERE state != 'deleted' AND github_installation_id IS NOT NULL ORDER BY created_at, id",
+      )
+      .toArray();
+    // One installation, one row: the first bound (duplicates are merged on bind, but rows from before may remain).
+    const seen = new Set<number>();
+    const unique = rows.filter((row) => !seen.has(row.github_installation_id) && seen.add(row.github_installation_id));
+    return reconcileInstallationIndex(
+      this.env.SERVERLESS_AGENTS_DB,
+      accountId,
+      unique.map((row) => ({ githubInstallationId: row.github_installation_id, installationId: row.id })),
+    );
+  }
+
+  /** `indexGitHubInstallations` for this object's own account; logged, never thrown. */
+  private async reindexGitHubInstallations(why: string): Promise<void> {
+    const accountId = this.ctx.id.name;
+    if (!accountId || !this.env.SERVERLESS_AGENTS_DB) return;
+    try {
+      await this.indexGitHubInstallations(accountId);
+    } catch (error) {
+      console.warn(JSON.stringify({ level: "warn", event: "github_installation_index_failed", accountId, why, message: error instanceof Error ? error.message : String(error) }));
+    }
   }
 
   listGitHubInstallations(): GitHubInstallation[] {
@@ -3447,6 +3482,19 @@ export class AccountDurableObject extends DurableObject<Env> {
     return mint(granted.permissions);
   }
 
+  /**
+   * What an active installation grants the App (remembered for `GRANTED_PERMISSIONS_TTL_MS`), or
+   * null when it is not connected or GitHub did not say: the CI page's runner-permission state.
+   */
+  async gitHubInstallationPermissions(installationId: string): Promise<Record<string, string> | null> {
+    const installation = this.ctx.storage.sql
+      .exec<GitHubInstallationRow>("SELECT * FROM github_installations WHERE id = ? AND state = 'active'", installationId)
+      .toArray()[0];
+    if (!installation) return null;
+    const granted = await this.installationGrant(installation, false);
+    return granted.outcome === "granted" ? granted.permissions : null;
+  }
+
   /** What the installation grants the App: remembered, or read from GitHub when `fresh` or stale. */
   private async installationGrant(
     installation: GitHubInstallationRow,
@@ -3518,6 +3566,7 @@ export class AccountDurableObject extends DurableObject<Env> {
         new Date().toISOString(),
         installation.id,
       );
+      this.ctx.waitUntil(this.reindexGitHubInstallations("installation_not_found"));
     }
     return {
       outcome: "failed",

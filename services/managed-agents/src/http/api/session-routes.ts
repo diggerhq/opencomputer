@@ -3,12 +3,13 @@
 // caller's principal (spec 34.3).
 
 import { logOf, orgOf } from "../../actors/addresses.js";
-import type { CreateSession, OrgSettings, SessionRow } from "../../actors/org/contract.js";
+import type { CreateSession, OrgSettingsPatch, SessionRow } from "../../actors/org/contract.js";
 import type { LogSummary, TurnStatus } from "../../api-objects/objects.js";
 import type { Principal } from "../../auth/principal.js";
 import { cursor } from "../../durable/cursor.js";
 import { firstTurnId, isId, isSessionId, mintId } from "../../ids/session-ids.js";
 import { slackPost, tellTrack } from "./agent-posts.js";
+import { ciStatus } from "./ci-status.js";
 import { endSessionDevices, startDevice, stopDevice, stopDeviceResult, stopSessionDevices, type DevicesEnv } from "./devices.js";
 import { resultMerge, resultRevert, seedPull } from "./result-merge.js";
 import { liveUpgrade } from "./live-upgrade.js";
@@ -140,10 +141,12 @@ export async function actorRoute(request: Request, env: ResultDiffEnv & Attachme
       return slackPost(request, env, p, route.sub!, out);
     case "settings.get":
       return out.send(200, { settings: await timedDo(out.facts, org().settings(p)) });
+    case "ci.get":
+      return ciStatus(env, p, out);
     case "settings.patch": {
       const parsed = await bodyOf(request);
       if ("error" in parsed) return out.error(...parsed.error);
-      const r = await timedDo(out.facts, org().setSettings(p, parsed.value as Partial<OrgSettings>));
+      const r = await timedDo(out.facts, org().setSettings(p, parsed.value as OrgSettingsPatch));
       return r.ok ? out.send(200, { settings: r.settings }) : refusalOf(out, r);
     }
   }

@@ -94,7 +94,15 @@ export const STEPS: ((sql: Sql) => void)[] = [
   // An agent's files (design 022, 5.1, 5.3): the event a row is tied to, its author and `external`, a failed row's
   // `note`, and the private Slack ids a deletion there names, each indexed.
   addAgentFiles,
+  // CI runners (work 168): `meta.ci`, the organization's CI settings as JSON (org/ci-settings.ts); NULL is off.
+  addCiSettings,
 ];
+
+/** `meta.ci` (work 168); only when missing, so `completeFolded` may run it too. */
+function addCiSettings(sql: Sql): void {
+  if (sql.exec<{ name: string }>("PRAGMA table_info(meta)").some((column) => column.name === "ci")) return;
+  sql.exec("ALTER TABLE meta ADD COLUMN ci TEXT");
+}
 
 /** `result.pull` (work 118): what the platform holds of a pull request, apart from the agent's `meta`. `checks` moves to it. */
 function addPull(sql: Sql): void {
@@ -144,4 +152,5 @@ export function completeFolded(sql: Sql): void {
   if (!attachment.length) attachmentTable(sql);
   else if (!attachment.some((column) => column.name === "purge_at")) sql.exec("ALTER TABLE attachment ADD COLUMN purge_at INTEGER");
   addAgentFiles(sql);
+  addCiSettings(sql);
 }

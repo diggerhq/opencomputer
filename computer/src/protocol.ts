@@ -18,10 +18,12 @@ import type { Tier } from './tiers.js';
 import type { Linked } from './links.js';
 import type { Batch } from './telemetry/emitter.js';
 import type { GatewayToHostV4, HostToGatewayV4, HostToRunnerV4, JournalReport, RunnerApi, WireConfig } from './protocol-api.js';
+import type { GatewayToHostCi, HostToGatewayCi } from './protocol-ci.js';
 import type { GatewayToHostModel, HostToGatewayModel, ModelProfile, ModelRoute, ModelRoutes, RunnerModel, RunnerRefused } from './protocol-model.js';
 import type { WorkspaceDefinition } from './protocol-workspace.js';
 
 export * from './protocol-api.js';
+export * from './protocol-ci.js';
 export * from './protocol-model.js';
 export * from './protocol-workspace.js';
 
@@ -46,7 +48,14 @@ export * from './protocol-workspace.js';
 // Still 6 (design 022 3.1): it may carry `surfaceId` and `surfaces` (ApiSurface[]) too, for the same reason.
 // Optional and additive, so a 6 without it reads unchanged and no field changed meaning; a bump
 // would force the gateway and every host to update in lockstep for a field either side may omit.
-export const PROTOCOL_VERSION = 6;
+// 7 (work 168 PR 4, CI runners): `ci-assign`, `ci-status`, `ci-drain`, `ci-marker` in and `ci-result`
+// out (protocol-ci.ts). Nothing at 6 changed, so the two numbers are spoken together: the gateway
+// welcomes a host with the lower of its own and the host's, and sends the CI frames only to a host at
+// 7; a host takes any welcome from PROTOCOL_MIN to its own (host/release.ts), so neither side has to
+// update first.
+export const PROTOCOL_VERSION = 7;
+/** The oldest protocol this release still speaks: the gateway's welcome may say any number from here to PROTOCOL_VERSION. */
+export const PROTOCOL_MIN = 6;
 
 /** Which agent runs a session's turns (work 082). Absent: claude. */
 export type HarnessName = 'claude' | 'codex';
@@ -323,7 +332,8 @@ export type HostToGateway =
   /** The model provider refused session `sessionKey`'s turn for credits (a 402): the gateway tells the thread how to get more. */
   | { t: 'out-of-credits'; sessionKey: string }
   | HostToGatewayModel
-  | HostToGatewayV4;
+  | HostToGatewayV4
+  | HostToGatewayCi;
 
 export type GatewayToHost =
   /**
@@ -366,7 +376,8 @@ export type GatewayToHost =
   | { t: 'previewed'; id: string; result?: PreviewResult; error?: string }
   | { t: 'secret-asked'; id: string; error?: string }
   | GatewayToHostModel
-  | GatewayToHostV4;
+  | GatewayToHostV4
+  | GatewayToHostCi;
 
 // ---------------------------------------------------------------- host ⇄ runner
 

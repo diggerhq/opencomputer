@@ -119,7 +119,19 @@ export interface SettingsEntry {
 export type SlackAccessDefault = "open" | "owner";
 export interface OrgSettings {
   apiAccessDefault: "owner" | "org";
+  /** CI runners (work 168, org/ci-settings.ts). */
+  ci: OrgCiSettings;
 }
+/** Whether `runs-on: opencomputer` jobs run on the organization's Computer (Max only), and their overflow. */
+export interface OrgCiSettings {
+  enabled: boolean;
+  /** A job that finds no free slot runs on a Lambda MicroVM, billed from the balance. */
+  overflow: boolean;
+  /** The month's overflow spend at which overflow stops, in dollars. */
+  overflowCapUsd: number;
+}
+/** `PATCH /settings`: any field, and any field of `ci`. */
+export type OrgSettingsPatch = { apiAccessDefault?: OrgSettings["apiAccessDefault"]; ci?: OrgCiSettings };
 /** `GET /sessions`'s query, as today, plus `slackThread`. */
 export interface ListQuery {
   owner?: string;
@@ -217,7 +229,7 @@ export interface OrgRpc {
   listSessions(p: Principal, q: ListQuery): Promise<Reply<SessionPage>>;
   settings(p: Principal): Promise<OrgSettings>;
   /** Admins only (`admin_required`). */
-  setSettings(p: Principal, patch: Partial<OrgSettings>): Promise<Reply<{ settings: OrgSettings }>>;
+  setSettings(p: Principal, patch: OrgSettingsPatch): Promise<Reply<{ settings: OrgSettings }>>;
   /** The Slack actor only, `!access default`: who drives a new Slack session. Admins only (`admin_required`). */
   setSlackAccessDefault(p: Principal, value: SlackAccessDefault): Promise<Reply<{ value: SlackAccessDefault }>>;
 
@@ -251,7 +263,9 @@ export interface OrgRpc {
   /** SessionLog only, when it holds none. */
   access(sessionId: string): Promise<Access | null>;
   /** Computer only. */
-  forHost(machine: string): Promise<{ sessions: { sessionId: string; access: Access }[]; admins: string[]; knowledge: string | null }>;
+  forHost(machine: string): Promise<{ sessions: { sessionId: string; access: Access }[]; admins: string[]; knowledge: string | null; ci: OrgCiSettings }>;
+  /** The CI queue (work 168) only: the organization's CI settings. */
+  ciSettings(): Promise<OrgCiSettings>;
   /** Computer only: whether a member (`usr_…`) is an admin, as Org last saw them (a session secret's owner rule in Slack). */
   isAdmin(member: string): Promise<boolean>;
   repository(p: Principal): Promise<Repository | null>;

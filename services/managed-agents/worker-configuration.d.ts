@@ -26,6 +26,7 @@ interface __BaseEnv_Env {
 	WORK_INDEX: DurableObjectNamespace<import("./src/edge/index").WorkIndexDurableObject>;
 	ORGS: DurableObjectNamespace<import("./src/edge/index").OrgDurableObject>;
 	SLACK: DurableObjectNamespace<import("./src/edge/index").SlackDurableObject>;
+	CI_QUEUE: DurableObjectNamespace<import("./src/edge/index").CiQueueDurableObject>;
 }
 declare namespace Cloudflare {
 	interface GlobalProps {

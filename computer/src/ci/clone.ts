@@ -4,7 +4,10 @@
 //                from the staged snapshot (helper `start`), resized when the
 //                golden serves this size by hotplug, guest agent answering
 //   prepping     fresh clock, hostname, machine-id and RNG seed (guest.ts)
-//   running      `run.sh --jitconfig` as user runner; its output to the job log
+//   running      `run.sh --jitconfig` as user runner; its output to the job log.
+//                A reject clone sends the guest `reject` instead: the runner with
+//                a job-started hook that prints the reason and exits 1, so the
+//                job fails before its first step (work 168 PR 4)
 //   tearing-down VM stopped, namespace removed, overlay deleted, log kept
 //   done | failed
 //
@@ -57,10 +60,12 @@ export class Clone {
     readonly lease: Lease,
     private readonly golden: Golden,
     private readonly resize: boolean,
+    /** A reject clone's reason. */
+    private readonly rejectWith?: string,
   ) {
     this.now = d.now ?? Date.now;
     this.paths = cmd.clonePaths(d.config.root, lease.index);
-    this.view = { jobId: lease.jobId, size: lease.size, index: lease.index, state: 'restoring', assignedAt: this.now() };
+    this.view = { jobId: lease.jobId, size: lease.size, index: lease.index, state: 'restoring', assignedAt: this.now(), ...(rejectWith !== undefined ? { reject: true as const } : {}) };
   }
 
   private set(state: CloneState, extra: Partial<CloneView> = {}) {
@@ -124,7 +129,7 @@ export class Clone {
 
   private async job(jitConfig: string) {
     const conn = this.conn!;
-    conn.send({ op: 'run', jitConfig });
+    conn.send(this.rejectWith !== undefined ? { op: 'reject', jitConfig, message: this.rejectWith } : { op: 'run', jitConfig });
     const deadline = (this.view.runningAt ?? this.now()) + this.d.config.jobTimeoutMs;
     for (;;) {
       const left = deadline - this.now();

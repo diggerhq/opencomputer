@@ -13,12 +13,12 @@
 import { chmodSync, chownSync, rmSync, statSync } from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
-import { type CiResponse, CI_SIZES, JOB_ID, MAX_JIT_CONFIG, isCiSize } from '../ci-protocol.js';
+import { type CiResponse, CI_SIZES, JOB_ID, MAX_JIT_CONFIG, isCiSize, isRejectMessage } from '../ci-protocol.js';
 import { readLine } from '../offload-protocol.js';
 import { type Logger, errMsg } from './log.js';
 import { type CiService, Refused } from './service.js';
 
-type Req = { op?: unknown; jobId?: unknown; size?: unknown; jitConfig?: unknown; timeoutSec?: unknown; cancel?: unknown };
+type Req = { op?: unknown; jobId?: unknown; size?: unknown; jitConfig?: unknown; reject?: unknown; timeoutSec?: unknown; cancel?: unknown };
 
 const bad = (error: string): CiResponse => ({ ok: false, error, code: 'bad-request' });
 
@@ -32,13 +32,14 @@ export async function handle(req: Req, s: CiService, log: Logger): Promise<CiRes
       case 'status':
         return { ok: true, ...s.status() };
       case 'assign': {
-        const { jobId, size, jitConfig } = req;
+        const { jobId, size, jitConfig, reject } = req;
         if (typeof jobId !== 'string' || !JOB_ID.test(jobId)) return bad('assign needs a jobId of 1-128 [A-Za-z0-9._:-]');
         if (!isCiSize(size)) return bad(`assign needs a size, one of ${Object.keys(CI_SIZES).join(', ')}`);
         if (typeof jitConfig !== 'string' || !jitConfig || jitConfig.length > MAX_JIT_CONFIG || !/^[A-Za-z0-9+/=_-]+$/.test(jitConfig)) {
           return bad('assign needs a jitConfig (the encoded JIT runner config)');
         }
-        return { ok: true, ...s.assign(jobId, size, jitConfig) };
+        if (reject !== undefined && !isRejectMessage(reject)) return bad('assign reject is the reason: printable text, at most 2000 characters');
+        return { ok: true, ...s.assign(jobId, size, jitConfig, reject) };
       }
       case 'drain': {
         const sec = typeof req.timeoutSec === 'number' && Number.isFinite(req.timeoutSec) ? Math.min(Math.max(req.timeoutSec, 0), 3600) : 25;

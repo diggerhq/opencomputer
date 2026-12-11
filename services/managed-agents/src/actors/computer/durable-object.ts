@@ -62,7 +62,9 @@
 // (work 068 §3), and the alarm runs it first, before any other purpose.
 
 import { isSessionId, memberId, workOsUserOf } from "../../ids/session-ids.js";
-import type { AccessCarry, ComputerRpc, SlackCarry, SlackModalReply, StartSpec } from "./contract.js";
+import type { AccessCarry, CiAnswer, CiAsk, CiReadiness, ComputerRpc, SlackCarry, SlackModalReply, StartSpec } from "./contract.js";
+import { ComputerCiLink, agreedProtocol, socketProtocol } from "./ci-link.js";
+import type { OrgCiSettings } from "../org/contract.js";
 import type { BillingNotice, SlackRpc } from "../slack/contract.js";
 import { type Access, type Principal, byOf } from "../../auth/principal.js";
 import { type Dead, OWED_PURPOSE, owed } from "../../durable/outbox.js";
@@ -126,7 +128,7 @@ import { type ApiRow, ComputerSessionsApi } from "./session-drain.js";
 import type { ApiOp, ApiReply, ApiRequest } from "./contract.js";
 import type { PreviewComputerState } from "../../previews/worker.js";
 import type { CalvinGitHubToken } from "../../host-protocol/credentials.js";
-import { CALVIN_PROTOCOL_VERSION, UPGRADE_REQUIRED, type CalvinGatewayToHost, type CalvinHostToGateway } from "../../host-protocol/frames.js";
+import { CALVIN_PROTOCOL_MIN, UPGRADE_REQUIRED, type CalvinGatewayToHost, type CalvinHostToGateway } from "../../host-protocol/frames.js";
 import type { ModelProfile, ModelRoute } from "../../host-protocol/model.js";
 import { type CalvinPerson, personFor } from "../../host-protocol/person.js";
 import type { CalvinPreviewConfig } from "../../host-protocol/previews.js";
@@ -366,6 +368,8 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
   private readonly telemetry: ComputerTelemetry;
   /** Work 074: the organization's tunnel and preview names (previews.ts). */
   private readonly previews: ComputerPreviews;
+  /** Work 168: the CI queue's requests to oc-ci on the host (ci-link.ts). */
+  private readonly ci = new ComputerCiLink({ socket: () => this.socket() });
   /** Work 084: the organization's API keys as the wire knows them (keys.ts). */
   private readonly keys: ComputerKeys;
   private readonly apiTelemetry: ApiTelemetry;
@@ -884,6 +888,7 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
       this.put("knowledge", got.knowledge ?? "");
       for (const session of got.sessions) this.api.setAccess(session.sessionId, session.access, got.admins);
       if ((got.knowledge ?? "") !== before) await this.refreshDefinition();
+      if (got.ci) await this.syncCiMarker(got.ci);
     } catch (error) {
       console.warn(JSON.stringify({ level: "warn", event: "computer.org_read_failed", message: errorText(error) }));
     }
@@ -1187,6 +1192,8 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
     // The host's managed route follows the plan (managedModel): a refusal while free, the real route once paid.
     // A host connected before either was sent gets its credentials again, once per change.
     const routedAs = this.setting("managedRoutePlan");
+    // Work 168: CI is on only on Max, so a change of usage plan is the host's marker again.
+    if ((this.setting("usagePlan") ?? null) !== (resolved.usagePlan ?? null) && this.ci.speaksCi()) this.ctx.waitUntil(this.syncCiMarker());
     this.put("plan", resolved.plan);
     if (resolved.usagePlan) this.put("usagePlan", resolved.usagePlan);
     else this.remove("usagePlan");
@@ -1220,10 +1227,56 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
    */
   private workload(): { busySessions: number } {
     const count = (query: string) => [...this.ctx.storage.sql.exec<{ n: number }>(query)][0]?.n ?? 0;
+    // Work 168: CI jobs running here (the CI queue's lease) count as one busy session: no park, no resize under them.
+    const ci = Number(this.setting("ciBusyUntil") ?? 0) > Date.now() ? 1 : 0;
     return {
       // Work 084: a session whose subagents still run is working, even with its turn over.
-      busySessions: count("SELECT COUNT(*) AS n FROM sessions WHERE status IN ('starting', 'busy') OR subagents > 0"),
+      busySessions: count("SELECT COUNT(*) AS n FROM sessions WHERE status IN ('starting', 'busy') OR subagents > 0") + ci,
     };
+  }
+
+  // ------------------------------------------------------------------ CI runners (work 168)
+
+  async ciPrepare(wake: boolean): Promise<CiReadiness> {
+    const host = this.ci.hostProtocol();
+    if (host !== undefined) {
+      if (this.ci.speaksCi()) return { state: "ready" };
+      return { state: "unavailable", reason: `the computer's host speaks protocol ${String(host)}; CI needs 7 (it updates itself)` };
+    }
+    const row = this.lifecycle.row();
+    const asleep = !row || row.state === "deleted" || row.state === "failed" || row.state === "parked" || row.state === "parking";
+    if (!wake) return asleep ? { state: "asleep" } : { state: "waking" };
+    if (asleep && (await this.needsSubscription())) return { state: "unavailable", reason: "the computer does not wake for this organization" };
+    await this.wakeForApi();
+    return { state: "waking" };
+  }
+
+  async ciAsk(req: CiAsk): Promise<CiAnswer> {
+    const answer = await this.ci.ask(req);
+    if (req.t === "ci-assign" && answer.ok) this.noteActivity();
+    return answer;
+  }
+
+  async ciLease(until: number): Promise<void> {
+    if (until > Date.now()) {
+      this.put("ciBusyUntil", String(until));
+      this.noteActivity();
+    } else {
+      this.remove("ciBusyUntil");
+    }
+  }
+
+  /** The host's CI marker: on while the organization turned CI on and is on Max. An unknown plan changes nothing. Never throws. */
+  private async syncCiMarker(known?: OrgCiSettings): Promise<void> {
+    if (!this.ci.speaksCi() || isPoolId(this.setting("accountId") ?? "")) return;
+    try {
+      const settings = known ?? (await this.actors.org().ciSettings());
+      const plan = await this.knownPlan();
+      if (!plan.known) return;
+      this.ci.marker(settings.enabled && plan.usagePlan === "max");
+    } catch (error) {
+      console.warn(JSON.stringify({ level: "warn", event: "computer.ci_marker_failed", message: errorText(error) }));
+    }
   }
 
   /**
@@ -2339,9 +2392,11 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
     console.log(JSON.stringify({ level: "info", event: "computer.definition_refreshed", ms: Date.now() - started, changed: !!definition && JSON.stringify(definition) !== before }));
     if (!definition || JSON.stringify(definition) === before || !this.socket()) return;
     const preview = await this.previewWelcome();
+    const socket = this.socket();
+    if (!socket) return;
     this.send({
       t: "welcome",
-      protocol: CALVIN_PROTOCOL_VERSION,
+      protocol: socketProtocol(socket),
       ...(await this.hostCredentials()),
       people: this.people(),
       definition,
@@ -2424,6 +2479,9 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
         return;
       case "out-of-credits":
         return this.outOfCredits(event.sessionKey);
+      // Work 168: oc-ci's answer to a `ci-*` request (ci-link.ts).
+      case "ci-result":
+        return this.ci.answered(event);
       // Work 077: the model proxy's answers and reports, relayed by the host.
       case "probed":
         return this.access.models.probed(event.id, event.result, event.error);
@@ -2474,6 +2532,7 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
     if (this.ctx.getWebSockets().some((socket) => socket !== ws && socket.readyState === WebSocket.OPEN)) return;
     // Work 084: API calls waiting on the host fail now; lost writers are recovered later.
     this.api.onHostClosed();
+    this.ci.closed();
     // No host, no working session: stop billing now.
     this.billing.closeAll("host_disconnected", Date.now());
     await this.scheduleBilling();
@@ -2481,8 +2540,9 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
   }
 
   private async hello(ws: WebSocket, event: Extract<CalvinHostToGateway, { t: "hello" }>): Promise<void> {
-    // Protocol 6 (tracks and threads): one number on both sides; a host that says less upgrades first.
-    if (!(typeof event.protocol === "number" && event.protocol >= CALVIN_PROTOCOL_VERSION)) {
+    // Protocol 6 (tracks and threads) or more; a host that says less upgrades first. Welcomed with
+    // the lower of its number and ours (work 168: 7 adds only the CI frames).
+    if (!(typeof event.protocol === "number" && event.protocol >= CALVIN_PROTOCOL_MIN)) {
       console.warn(JSON.stringify({ level: "warn", event: "computer.host_upgrade_required", hostId: event.hostId, version: event.version, protocol: event.protocol }));
       ws.close(UPGRADE_REQUIRED, "upgrade required");
       return;
@@ -2497,6 +2557,7 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
       hostId: event.hostId,
       version: event.version,
       connectedAt: Date.now(),
+      protocol: agreedProtocol(event.protocol),
       ...(features ? { features } : {}),
       welcomed: false,
     } satisfies HostAttachment);
@@ -2529,7 +2590,7 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
     ws.send(
       JSON.stringify({
         t: "welcome",
-        protocol: CALVIN_PROTOCOL_VERSION,
+        protocol: socketProtocol(ws),
         ...(await this.hostCredentials()),
         people: this.people(),
         ...(definition ? { definition } : {}),
@@ -2595,7 +2656,7 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
     ws.send(
       JSON.stringify({
         t: "welcome",
-        protocol: CALVIN_PROTOCOL_VERSION,
+        protocol: socketProtocol(ws),
         credentials: { slackBotToken: "", slackBotUserId: "" },
         people: [],
       } satisfies CalvinGatewayToHost),
