@@ -1,0 +1,105 @@
+# Vector on a computer host (work 163): the host's own journal to Axiom,
+# through the telemetry collector's /v1/logs with this host's telemetry
+# credential. No Axiom token on the VM (work 072): the collector holds it,
+# stamps org_id/host_id from the credential and redacts secret-shaped text.
+#
+# What is read: the system units below, PID 1 (init.scope: unit failures and
+# restarts, the unit named in about_unit) and
+# the kernel (OOM kills, disk and I/O errors). Never a session's output: no
+# user units (runners under user@<agent>.service), no record that names a
+# container. What is kept of a record: the fields set in `shape`, nothing
+# else (no command lines, executables, cgroups or environment).
+#
+# Installed by deploy/vm/logship.sh as /etc/oc-logship/vector.yaml.tmpl;
+# `logship.sh env`, before every start, renders it to /run/oc-logship/ with
+# the collector's URL in place of @SP_TELEMETRY_URL@ (Vector refuses a sink
+# whose host comes from a variable), and writes /run/oc-logship/env for the
+# ${...}: the credential, region, release and launch mode.
+
+data_dir: /var/lib/oc-logship
+
+sources:
+  journal:
+    type: journald
+    current_boot_only: true
+    include_units:
+      - slack-presence-host.service
+      - slack-presence-wire.service
+      - oc-modelproxy.service
+      - slack-presence-limits.service
+      - slack-presence-self-update.service
+      - slack-presence-grow-data.service
+      - slack-presence-dns-deny.service
+      - slack-presence-imds-block.service
+      - sp-host-imds-block.service
+      - systemd-oomd.service
+      - init.scope
+    include_matches:
+      _TRANSPORT:
+        - kernel
+
+transforms:
+  shape:
+    type: remap
+    inputs:
+      - journal
+    drop_on_abort: true
+    source: |
+      if exists(.CONTAINER_ID) || exists(.CONTAINER_NAME) || exists(._SYSTEMD_USER_UNIT) || exists(.USER_UNIT) {
+        abort
+      }
+      priority = to_int(.PRIORITY) ?? 6
+      level = string(get(["emerg", "alert", "crit", "error", "warn", "notice", "info", "debug"], [priority]) ?? null) ?? "info"
+      transport = string(._TRANSPORT) ?? ""
+      unit = string(._SYSTEMD_UNIT) ?? ""
+      if transport == "kernel" { unit = "kernel" }
+      message = string(.message) ?? encode_json(.message)
+      . = {
+        "timestamp": .timestamp,
+        "source": "computer-host",
+        "unit": unit,
+        "about_unit": string(.UNIT) ?? "",
+        "identifier": string(.SYSLOG_IDENTIFIER) ?? "",
+        "priority": priority,
+        "level": level,
+        "message": message,
+        "boot_id": string(._BOOT_ID) ?? "",
+        "hostname": get_hostname() ?? "",
+        "region": get_env_var("SP_REGION") ?? "unknown",
+        "release": get_env_var("SP_VERSION") ?? "unknown",
+        "launch": get_env_var("SP_LAUNCH") ?? "unknown"
+      }
+
+sinks:
+  collector:
+    type: http
+    inputs:
+      - shape
+    uri: "@SP_TELEMETRY_URL@/v1/logs"
+    method: post
+    auth:
+      strategy: bearer
+      token: "${OC_LOGSHIP_CREDENTIAL}"
+    encoding:
+      codec: json
+    framing:
+      method: newline_delimited
+    compression: none
+    # Under the collector's 1 MiB and 5 000 records a batch.
+    batch:
+      max_bytes: 900000
+      max_events: 4000
+      timeout_secs: 5
+    # Under the collector's own budget for logs (120 a minute a host).
+    request:
+      timeout_secs: 30
+      rate_limit_duration_secs: 60
+      rate_limit_num: 60
+    # 429 and 5xx are retried from here; 400 and 401 are dropped (the
+    # collector's contract). Never blocks: full means the newest is dropped.
+    buffer:
+      type: disk
+      max_size: 268435488
+      when_full: drop_newest
+    healthcheck:
+      enabled: false

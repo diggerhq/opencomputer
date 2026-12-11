@@ -82,12 +82,14 @@ export interface SweepDeps {
 /** What one pass removed, by kind (`sandbox.swept`). */
 export interface Swept { containers: number; volumes: number; run_dirs: number; units: number }
 
-/** For `host.sample`: containers by Podman's state, `/data` used in percent, `podman system df`'s total in bytes. */
+/** For `host.sample`: containers by Podman's state, home volumes, `/data` used in percent, `podman system df`'s total in bytes. */
 export interface SandboxHealth {
   containers_running: number;
   containers_exited: number;
   containers_created: number;
   containers_other: number;
+  /** Home volumes Podman lists (work 163: they outnumbered containers on the busiest host). */
+  volumes: number;
   data_used_pct?: number;
   podman_bytes?: number;
 }
@@ -190,7 +192,7 @@ export function sandboxSweep(d: SweepDeps) {
     const named = ['running', 'exited', 'created'];
     const h: SandboxHealth = {
       containers_running: n((s) => s === 'running'), containers_exited: n((s) => s === 'exited'), containers_created: n((s) => s === 'created'),
-      containers_other: n((s) => !named.includes(s)),
+      containers_other: n((s) => !named.includes(s)), volumes: inventory.volumes.length,
     };
     try {
       const s = statfsSync(d.dataDir);

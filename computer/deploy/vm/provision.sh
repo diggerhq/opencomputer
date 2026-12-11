@@ -689,6 +689,11 @@ AGENT_UID="$AGENT_UID" bash "$SP_CURRENT/deploy/vm/dns-deny.sh" install
 # sizes match (deploy/vm/grow-data.sh).
 bash "$SP_CURRENT/deploy/vm/grow-data.sh" install
 
+# The host's own logs (its units, PID 1, the kernel) go to Axiom through the
+# telemetry collector, with the host's telemetry credential (work 163); never
+# a session's output. Never fails provision (deploy/vm/logship.sh).
+SP_DATA="$DATA" SP_CURRENT="$SP_CURRENT" bash "$SP_CURRENT/deploy/vm/logship.sh" install
+
 # Computers made by the backend pull Calvin's latest release (work 052): a timer
 # compares the published version with `current` and updates code-only
 # (deploy/vm/self-update.sh). A no-op on hosts without /root/calvin-computer.env.
