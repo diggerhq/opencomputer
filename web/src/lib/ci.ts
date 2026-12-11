@@ -8,8 +8,8 @@ export const CI_OVERFLOW_USD_PER_MINUTE = 0.0012
 /** Jobs that always fit on the computer, and the most it runs when memory allows. */
 export const CI_GUARANTEED_SLOTS = 4
 export const CI_BURST_SLOTS = 8
-/** How long a job waits for a slot before it fails (when it can't overflow). */
-export const CI_WAIT_MINUTES = 5
+/** How long a job waits for a slot before it fails (when it can't overflow): 10 minutes, the router's WAIT_MS (Mohamed, 2026-12-11). */
+export const CI_WAIT_MINUTES = 10
 
 /** The `runs-on` labels, by size. The router (work 168 PR 4) owns them. */
 export const CI_LABELS = {

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   CI_LABELS,
+  CI_WAIT_MINUTES,
   ciReason,
   formatCiUsd,
   parseCap,
@@ -32,6 +33,13 @@ describe('switchWorkflowsPrompt', () => {
 })
 
 describe('ciReason', () => {
+  it('says a job waited 10 minutes, as the router does', () => {
+    expect(CI_WAIT_MINUTES).toBe(10)
+    expect(ciReason('overflow_off', null)?.text).toBe(
+      'Your computer was busy for 10 minutes and overflow is off.',
+    )
+  })
+
   it('is null for a job that ran', () => {
     expect(ciReason(null, null)).toBeNull()
   })

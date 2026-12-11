@@ -207,6 +207,9 @@ describe('CI page', () => {
     await render()
     const overflow = container.querySelector<HTMLButtonElement>('#ci-overflow')
     expect(overflow?.getAttribute('aria-checked')).toBe('true')
+    expect(text()).toContain(
+      'a job waits up to 10 minutes for a slot, then fails',
+    )
     act(() => overflow?.click())
     await flush()
     expect(ci.putCiSettings.mock.calls[0]?.[0]).toEqual({
@@ -265,7 +268,9 @@ describe('CI page', () => {
       }),
     )
     await render()
-    expect(text()).toContain("overflow reached this month's cap")
+    expect(text()).toContain(
+      "Your computer was busy for 10 minutes and overflow reached this month's cap",
+    )
     expect(container.querySelector('[role="alert"]')).not.toBeNull()
     expect(link('Raise the cap')?.getAttribute('href')).toBe('#overflow')
   })
