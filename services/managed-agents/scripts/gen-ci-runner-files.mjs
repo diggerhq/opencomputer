@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Embeds the CI overflow runner image's build files (computer/offload/ci-runner) in the Worker
 // bundle as src/ci-overflow/runner-files.generated.ts, so the platform builds and publishes the
-// MicroVM images itself (src/ci-overflow/images.ts). Run it after changing those files:
+// runner images itself (src/ci-overflow/images.ts). Run it after changing those files:
 //
 //   node scripts/gen-ci-runner-files.mjs          write the module
 //   node scripts/gen-ci-runner-files.mjs --check  exit 1 when the module is stale

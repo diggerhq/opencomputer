@@ -3,12 +3,12 @@
 # which takes one job's JIT config and size, confines the job cgroup to that size and exits after
 # the job. Never echoes the environment or the agent's requests.
 #
-# The job cgroup (cgroup v2), so a job runs at its label's size, not the MicroVM's burst ceiling:
+# The job cgroup (cgroup v2), so a job runs at its label's size, not the runner's burst ceiling:
 #   /sys/fs/cgroup/oc-ci          the limits (agent.mjs sets cpuset.cpus, cpu.max, memory.max)
 #   /sys/fs/cgroup/oc-ci/runner   dockerd, containerd and, per job, the runner
 #   /sys/fs/cgroup/oc-ci/docker   every container (dockerd's cgroup-parent)
 # The agent stays outside it. Without cgroup v2 the job runs unconfined and the agent says so.
-# VERIFY on a MicroVM: cgroup2 is mounted (or mountable) and its controllers are writable.
+# VERIFY on an overflow runner: cgroup2 is mounted (or mountable) and its controllers are writable.
 set -eu
 
 cg=/sys/fs/cgroup
@@ -19,7 +19,7 @@ job_cgroup() {
     mkdir -p "$cg"
     mount -t cgroup2 none "$cg" 2>/dev/null || return 1
   fi
-  # A container runtime may mount it read-only; a MicroVM's own kernel does not.
+  # A container runtime may mount it read-only; a VM's own kernel does not.
   [ -w "$cg/cgroup.procs" ] || mount -o remount,rw "$cg" 2>/dev/null || true
   mkdir -p "$cg/oc-init" "$job/runner" "$job/docker" 2>/dev/null || return 1
   # Outside the true root a cgroup that hands controllers down holds no processes: move ours out.
@@ -41,8 +41,8 @@ else
   echo "oc-ci: no job cgroup (cgroup v2 cpu and memory); jobs run unconfined" >&2
 fi
 
-# Containers resolve through the MicroVM's resolver. VERIFY: Docker's embedded DNS on the
-# MicroVM network; use-vc (DNS over TCP) avoids the UDP path the offload spike found flaky.
+# Containers resolve through the runner's resolver. VERIFY: Docker's embedded DNS on the
+# runner's network; use-vc (DNS over TCP) avoids the UDP path the offload spike found flaky.
 dns="$(sed -n 's/^nameserver[[:space:]]*\([0-9.]*\)$/"\1"/p' /etc/resolv.conf | paste -sd, -)"
 mkdir -p /etc/docker
 printf '{"dns":[%s],"dns-opts":["use-vc"],"log-driver":"json-file","log-opts":{"max-size":"20m"}%s}\n' \

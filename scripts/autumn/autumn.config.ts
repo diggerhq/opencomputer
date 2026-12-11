@@ -84,8 +84,8 @@ export const workMinutes = feature({
   consumable: true,
 });
 
-// CI overflow (serverless-agents-ws work 168): GitHub Actions jobs run on AWS
-// Lambda MicroVMs when the org's computer has no free CI slot. One unit is one
+// CI overflow (serverless-agents-ws work 168): GitHub Actions jobs run on cloud
+// overflow runners when the org's computer has no free CI slot. One unit is one
 // minute per 2 vCPU of the job's size (2x8 = 1, 4x16 = 2, 8x32 = 4 a minute),
 // whole minutes per job; api-edge /internal/ci-usage tracks it against prepaid
 // credits.

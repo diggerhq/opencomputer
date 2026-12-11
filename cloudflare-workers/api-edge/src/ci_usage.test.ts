@@ -60,7 +60,7 @@ async function post(fields: Record<string, unknown>, e: AutumnEnv, secret = "usa
     job_id: 9001,
     size: "2x8",
     region: "us-east-1",
-    microvm_id: "mv-1",
+    instance_id: "vm-1",
     started_at: "2026-12-11T10:00:00.000Z",
     ended_at: "2026-12-11T10:12:34.000Z",
     idempotency_key: "ci-overflow-org_1-9001",
@@ -77,7 +77,7 @@ describe("CI overflow metering math", () => {
     expect(ciOverflowCharge("2x8", 754)).toEqual({ minutes: 13, units: 13, costUsd: 0.0156 });
     expect(ciOverflowCharge("4x16", 60)).toEqual({ minutes: 1, units: 2, costUsd: 0.0024 });
     expect(ciOverflowCharge("8x32", 3600)).toEqual({ minutes: 60, units: 240, costUsd: 0.288 });
-    // A MicroVM that ended at once still costs its first minute.
+    // A runner that ended at once still costs its first minute.
     expect(ciOverflowCharge("2x8", 0)).toEqual({ minutes: 1, units: 1, costUsd: 0.0012 });
     expect(ciOverflowCharge("16x64", 60)).toBeNull();
     expect(ciOverflowCharge("2x8", -1)).toBeNull();

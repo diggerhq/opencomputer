@@ -1,4 +1,4 @@
-// The CI queue's overflow (work 168 PR 5): the Lambda MicroVM launcher (src/ci-overflow) where the
+// The CI queue's overflow (work 168 PR 5): the cloud runner launcher (src/ci-overflow) where the
 // environment has the CI_OVERFLOW_* settings, its just-in-time runners minted and removed through
 // the queue's GitHub API (the organization's `opencomputer` runner group); without the settings,
 // `unavailableOverflow`, and jobs that find no slot wait, then fail with a reason.

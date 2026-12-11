@@ -1,5 +1,5 @@
 -- CI overflow (serverless-agents-ws work 168): one row per GitHub Actions job
--- that ran on an AWS Lambda MicroVM because the org's computer was full.
+-- that ran on a cloud overflow runner because the org's computer was full.
 -- Written by /internal/ci-usage when the job ends; the month's SUM(cost_usd)
 -- is what the org's monthly overflow cap is checked against before a launch.
 -- Autumn (ci_overflow_minutes) holds the charge; this is the cap's ledger.
@@ -10,7 +10,7 @@ CREATE TABLE IF NOT EXISTS ci_overflow_usage (
   month       TEXT NOT NULL,      -- 'YYYY-MM' (UTC) of started_at
   size        TEXT NOT NULL,      -- '2x8' | '4x16' | '8x32'
   region      TEXT,
-  microvm_id  TEXT NOT NULL,
+  instance_id TEXT NOT NULL,
   started_at  INTEGER NOT NULL,   -- unix seconds
   ended_at    INTEGER NOT NULL,   -- unix seconds
   minutes     INTEGER NOT NULL,   -- whole minutes, rounded up

@@ -6,7 +6,7 @@
 // - A job's `units` count against the computer only while it is `assigned` or `running`.
 // - A runner id belongs to at most one job (`runner_id` is unique among jobs that hold one).
 // - No secret is stored: a JIT config is passed to the computer and dropped.
-// - An overflow job keeps its MicroVM's ref (`overflow_ref`) until overflow has metered it; while
+// - An overflow job keeps its overflow runner's ref (`overflow_ref`) until overflow has metered it; while
 //   it is kept, the job counts against the organization's overflow cap.
 
 import type { CalvinCiSize } from "../../host-protocol/frames.js";
@@ -75,7 +75,7 @@ export interface CiJob {
   failCode: string | null;
   /** Where it ran: `computer` or `overflow`. */
   ranOn: string | null;
-  /** Its overflow MicroVM, until overflow has ended and metered it. */
+  /** Its overflow runner, until overflow has ended and metered it. */
   overflowRef: string | null;
   /** Overflow launches given away to other jobs (runner swaps): the next launch's attempt. */
   overflowAttempt: number;
@@ -239,7 +239,7 @@ export class CiJobStore {
       .map(fromRow);
   }
 
-  /** Jobs whose overflow MicroVM is not yet ended and metered, running or not. */
+  /** Jobs whose overflow runner is not yet ended and metered, running or not. */
   withOverflow(): CiJob[] {
     return this.sql.exec<CiJobRow>("SELECT * FROM jobs WHERE overflow_ref IS NOT NULL ORDER BY queued_at, job_id").toArray().map(fromRow);
   }

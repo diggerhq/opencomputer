@@ -1,4 +1,4 @@
--- The CI overflow runner's MicroVM images, built by the platform (work 168 PR 5,
+-- The CI overflow runner's images, built by the platform (work 168 PR 5,
 -- src/ci-overflow/images.ts): per region and tier, the newest build asked for
 -- (hash, version, state) and the last SUCCESSFUL version, the one the launcher runs.
 CREATE TABLE ci_runner_images (

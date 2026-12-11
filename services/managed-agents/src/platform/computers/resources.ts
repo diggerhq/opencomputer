@@ -11,7 +11,7 @@
 // A computer with CI on (work 168) has a third disk, `<prefix>-ci` at LUN 1:
 // Premium SSD v2 like the data disk, in the same zone, kept across a park and
 // deleted with the computer. The host mounts it at /ci (deploy/vm/ci-disk.sh)
-// for the CI microVMs' golden images and overlays, so CI never fills or slows
+// for the CI VMs' golden images and overlays, so CI never fills or slows
 // /data. Without it, CI falls back to /data/ci.
 
 import { computerName, isPoolId, ownerTag, validResourcePrefix } from "../../ids/computer-names.js";

@@ -104,7 +104,7 @@ test('refuses bad requests without taking the job', async () => {
   }
 });
 
-/** A stand-in cgroup v2 job cgroup, as entrypoint.sh makes it, on a 16-CPU MicroVM. */
+/** A stand-in cgroup v2 job cgroup, as entrypoint.sh makes it, on a 16-CPU overflow runner. */
 function fakeCgroup(name, { cpuset = true, online = '0-15' } = {}) {
   const root = path.join(tmp, name);
   const dir = path.join(root, 'oc-ci');

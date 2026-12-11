@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Builds and publishes the CI overflow runner MicroVM images (work 168 PR 5) from
+# Builds and publishes the CI overflow runner images (work 168 PR 5) from
 # computer/offload/ci-runner, one per size tier and region: <prefix>-8g, the 8 GB / 4 vCPU
 # baseline (bursting to 32 GB / 16 vCPU) that every size (2x8, 4x16, 8x32) runs on; the name
 # services/managed-agents/src/ci-overflow/launcher.ts runs. An unchanged build is reused.
@@ -11,16 +11,22 @@
 #   --regions LIST        comma-separated, failover order [us-east-1]
 #   --bucket B            S3 bucket for the build zip, one per region: "{region}" in B is
 #                         replaced with each region (the image build reads it in-region)
-#   --build-role-arn ARN  the role Lambda MicroVMs assumes to read the zip
+#   --build-role-arn ARN  the role the image build assumes to read the zip
 #   --prefix P            image name prefix [oc-ci-runner]
 #   --tiers LIST          tier:baseline MiB [8g:8192]
-#   --base-image-arn ARN  Lambda-managed base image [the only one listed]
+#   --base-image-arn ARN  provider-managed base image [the only one listed]
 #   --dry-run             print the aws commands instead of running them
 #
-# Needs an AWS CLI that knows `lambda-microvms`. Run it only with the account the Worker's
+# Needs an AWS CLI recent enough to know the runner image commands. Run it only with the account the Worker's
 # CI_OVERFLOW_AWS_ACCOUNT_ID names.
 
 set -euo pipefail
+
+# Wire names.
+CLI_SERVICE=lambda-microvms
+ARN_SERVICE=lambda
+INSTANCE=microvm
+IMAGE=microvm-image
 
 log()  { printf '==> %s\n' "$*" >&2; }
 die()  { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
@@ -66,7 +72,7 @@ aws_q() {
 }
 if ((!DRY_RUN)); then
   command -v aws >/dev/null || die "the AWS CLI is not installed"
-  aws lambda-microvms list-microvms --generate-cli-skeleton >/dev/null 2>&1 || die "this AWS CLI does not know lambda-microvms; update it"
+  aws "$CLI_SERVICE" "list-${INSTANCE}s" --generate-cli-skeleton >/dev/null 2>&1 || die "this AWS CLI does not know $CLI_SERVICE; update it"
 fi
 
 # ---- stage and hash; a fixed mtime so the same files make the same zip
@@ -95,46 +101,46 @@ for region in "${regions[@]}"; do
 
   base=$BASE_ARN
   if [[ -z $base ]]; then
-    if ((DRY_RUN)); then aws_q --region "$region" lambda-microvms list-managed-microvm-images --query 'items[].imageArn' --output text; base='<base-image-arn>'
+    if ((DRY_RUN)); then aws_q --region "$region" "$CLI_SERVICE" "list-managed-${IMAGE}s" --query 'items[].imageArn' --output text; base='<base-image-arn>'
     else
-      mapfile -t arns < <(aws --region "$region" lambda-microvms list-managed-microvm-images --query 'items[].imageArn' --output text | tr '\t' '\n' | sed '/^$/d')
+      mapfile -t arns < <(aws --region "$region" "$CLI_SERVICE" "list-managed-${IMAGE}s" --query 'items[].imageArn' --output text | tr '\t' '\n' | sed '/^$/d')
       ((${#arns[@]} == 1)) || die "$region: found ${#arns[@]} managed base images; choose one with --base-image-arn"
       base=${arns[0]}
     fi
   fi
   q="items[?status=='AVAILABLE' && contains(supportedCpuConfigurations[].architecture, 'X86_64')].imageVersion"
-  if ((DRY_RUN)); then aws_q --region "$region" lambda-microvms list-managed-microvm-image-versions --image-identifier "$base" --query "$q" --output text; bver='<base-image-version>'
+  if ((DRY_RUN)); then aws_q --region "$region" "$CLI_SERVICE" "list-managed-$IMAGE-versions" --image-identifier "$base" --query "$q" --output text; bver='<base-image-version>'
   else
-    bver="$(aws --region "$region" lambda-microvms list-managed-microvm-image-versions --image-identifier "$base" --query "$q" --output text | tr '\t' '\n' | sed '/^$/d' | sort -V | tail -1)"
+    bver="$(aws --region "$region" "$CLI_SERVICE" "list-managed-$IMAGE-versions" --image-identifier "$base" --query "$q" --output text | tr '\t' '\n' | sed '/^$/d' | sort -V | tail -1)"
     [[ -n $bver ]] || die "$region: no AVAILABLE X86_64 base image version"
   fi
 
   for t in "${tiers[@]}"; do
     tier=${t%%:*} mib=${t#*:}
     name="$PREFIX-$tier"
-    ident="arn:$PARTITION:lambda:$region:$ACCOUNT:microvm-image:$name"
+    ident="arn:$PARTITION:$ARN_SERVICE:$region:$ACCOUNT:$IMAGE:$name"
     token="oc-ci-$tier-$HASH-$(printf '%s|%s|%s|%s' "$BUILD_ROLE_ARN" "$base" "$bver" "$uri" | sha256sum | cut -c1-12)"
-    # Docker in the MicroVM needs the extra OS capabilities; the runner needs no hooks.
+    # Docker in the runner needs the extra OS capabilities; the runner needs no hooks.
     input="\"baseImageArn\":\"$base\",\"baseImageVersion\":\"$bver\",\"buildRoleArn\":\"$BUILD_ROLE_ARN\",\"description\":\"OpenComputer CI overflow runner, tier $tier ($mib MiB), $HASH\",\"codeArtifact\":{\"uri\":\"$uri\"},\"cpuConfigurations\":[{\"architecture\":\"X86_64\"}],\"resources\":[{\"minimumMemoryInMiB\":$mib}],\"additionalOsCapabilities\":[\"ALL\"],\"clientToken\":\"${token:0:64}\""
     key="$region/$tier"
     if ((DRY_RUN)); then
-      aws_q --region "$region" lambda-microvms create-microvm-image --cli-input-json "{\"name\":\"$name\",$input,\"tags\":{\"opencomputer:ci-overflow\":\"$HASH\"}}"
+      aws_q --region "$region" "$CLI_SERVICE" "create-$IMAGE" --cli-input-json "{\"name\":\"$name\",$input,\"tags\":{\"opencomputer:ci-overflow\":\"$HASH\"}}"
       echo "# or, when $name exists and no version has $uri:"
-      aws_q --region "$region" lambda-microvms update-microvm-image --cli-input-json "{\"imageIdentifier\":\"$ident\",$input}"
+      aws_q --region "$region" "$CLI_SERVICE" "update-$IMAGE" --cli-input-json "{\"imageIdentifier\":\"$ident\",$input}"
       ARN[$key]=$ident VERSION[$key]='<imageVersion>'
       continue
     fi
-    if out="$(aws --region "$region" lambda-microvms get-microvm-image --image-identifier "$ident" --query imageArn --output text 2>&1)"; then
+    if out="$(aws --region "$region" "$CLI_SERVICE" "get-$IMAGE" --image-identifier "$ident" --query imageArn --output text 2>&1)"; then
       ARN[$key]=$out
-      have="$(aws --region "$region" lambda-microvms list-microvm-image-versions --image-identifier "$ident" \
+      have="$(aws --region "$region" "$CLI_SERVICE" "list-$IMAGE-versions" --image-identifier "$ident" \
         --query "items[?codeArtifact.uri=='$uri' && state!='FAILED'].imageVersion | [0]" --output text)"
       if [[ -n $have && $have != None ]]; then log "$name ($region): already version $have"; VERSION[$key]=$have; continue; fi
       log "$name ($region): new version"
-      read -r "ARN[$key]" "VERSION[$key]" < <(aws --region "$region" lambda-microvms update-microvm-image \
+      read -r "ARN[$key]" "VERSION[$key]" < <(aws --region "$region" "$CLI_SERVICE" "update-$IMAGE" \
         --cli-input-json "{\"imageIdentifier\":\"$ident\",$input}" --query '[imageArn,imageVersion]' --output text)
     elif [[ $out == *ResourceNotFoundException* ]]; then
       log "$name ($region): create"
-      read -r "ARN[$key]" "VERSION[$key]" < <(aws --region "$region" lambda-microvms create-microvm-image \
+      read -r "ARN[$key]" "VERSION[$key]" < <(aws --region "$region" "$CLI_SERVICE" "create-$IMAGE" \
         --cli-input-json "{\"name\":\"$name\",$input,\"tags\":{\"opencomputer:ci-overflow\":\"$HASH\"}}" --query '[imageArn,imageVersion]' --output text)
     else
       die "$name ($region): $out"
@@ -148,7 +154,7 @@ if ((!DRY_RUN)); then
   while ((${#pending[@]})); do
     left=()
     for key in "${pending[@]}"; do
-      read -r state reason < <(aws --region "${key%%/*}" lambda-microvms get-microvm-image-version --image-identifier "${ARN[$key]}" \
+      read -r state reason < <(aws --region "${key%%/*}" "$CLI_SERVICE" "get-$IMAGE-version" --image-identifier "${ARN[$key]}" \
         --image-version "${VERSION[$key]}" --query '[state,stateReason]' --output text)
       case $state in
         SUCCESSFUL) log "$key: version ${VERSION[$key]} built" ;;

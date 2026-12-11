@@ -2,7 +2,7 @@
 // organization's `workflow_job` events from the edge (ci-webhook.ts) and runs the CiRouter over its
 // SQLite, the organization's Computer (ciPrepare, ciAsk, ciLease), its Account object (GitHub
 // tokens), Org (the CI settings) and billing (the plan). Its alarm is the router's tick. Overflow is
-// the MicroVM launcher where the CI_OVERFLOW_* settings are present, else unavailable.
+// the cloud runner launcher where the CI_OVERFLOW_* settings are present, else unavailable.
 
 import { DurableObject } from "cloudflare:workers";
 

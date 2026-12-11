@@ -1,16 +1,16 @@
 # The CI overflow runner (work 168 PR 5): a GitHub Actions job that finds no free slot on its
-# organization's computer runs in an AWS Lambda MicroVM built from this file. It matches the
+# organization's computer runs on a cloud overflow runner built from this file. It matches the
 # computer's CI golden image (computer/deploy/vm/ci-golden/build.sh) where practical: Ubuntu
 # 24.04 x86_64, user runner (docker group, passwordless sudo, like GitHub's images), Docker CE
 # with buildx and compose, actions/runner RUNNER_VERSION in /opt/runner, and a subset of the
 # ubuntu-latest toolset. selfhost/aws/build-ci-runner-image.sh zips this directory's Dockerfile,
-# entrypoint.sh and agent.mjs and has Lambda MicroVMs build it once per size tier.
+# entrypoint.sh and agent.mjs and has the cloud provider build it once per size tier.
 #
 # Lifecycle: entrypoint.sh makes the job cgroup and starts dockerd in it, then the agent
 # (agent.mjs) on :8080; the launcher (services/managed-agents/src/ci-overflow) POSTs the job's JIT
 # config and size to /job, the agent confines the job cgroup to the size (2x8: 2 vCPU / 8 GB, 4x16,
-# 8x32) so the job cannot burst to the MicroVM's 16 vCPU / 32 GB, the runner takes that one job,
-# and the agent exits. VERIFY: the MicroVM stops when its process exits (the
+# 8x32) so the job cannot burst to the runner's 16 vCPU / 32 GB, the runner takes that one job,
+# and the agent exits. VERIFY: the runner stops when its process exits (the
 # launcher terminates it on the job's completed webhook and AWS at its maximum duration anyway).
 FROM public.ecr.aws/ubuntu/ubuntu:24.04
 

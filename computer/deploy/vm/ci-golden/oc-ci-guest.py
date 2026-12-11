@@ -1,5 +1,5 @@
 #!/usr/bin/python3
-# oc-ci's agent inside a CI microVM (work 168), installed into the golden image
+# oc-ci's agent inside a CI VM (work 168), installed into the golden image
 # by build.sh as /usr/local/sbin/oc-ci-guest (unit oc-ci-guest.service, root).
 # The host side is computer/src/ci/guest.ts; it reaches this through the VM's
 # vsock (Cloud Hypervisor's hybrid vsock: `CONNECT 1024` on the host socket).

@@ -1,5 +1,5 @@
 // Overflow (work 168 PR 5): where a job goes when the organization's computer has no free slot and
-// overflow is on. The launcher (src/ci-overflow, MicrovmOverflow) runs it on a Lambda MicroVM after
+// overflow is on. The launcher (src/ci-overflow, CloudRunnerOverflow) runs it on a cloud runner after
 // billing admits it (credits and the month's cap), and meters its minutes when `finish` is called.
 // Environments without the CI_OVERFLOW_* settings get `unavailableOverflow`, and such jobs wait for
 // a slot, then fail with a reason.
@@ -30,12 +30,12 @@ export interface OverflowJob {
   reservedUsd?: number;
   /** The job's timeout, when known (GitHub's default is 360; the webhook does not carry it). */
   timeoutMinutes?: number;
-  /** Launches of this job before (its earlier MicroVM went to another job): a new MicroVM, not the old one. */
+  /** Launches of this job before (its earlier overflow runner went to another job): a new one, not the old one. */
   attempt?: number;
 }
 
 export type OverflowLaunch =
-  /** `ref` names the MicroVM for `finish`; the runner is the JIT runner it registered. */
+  /** `ref` names the overflow runner for `finish`; `runnerId` is the JIT runner it registered. */
   | { outcome: "launched"; ref: string; runnerId?: number; runnerName?: string }
   /** Overflow will not take it: the reason the job fails with. */
   | { outcome: "refused"; reason: string; code?: string }
@@ -51,7 +51,7 @@ export interface OverflowFinish {
 export interface OverflowLauncher {
   launch(job: OverflowJob): Promise<OverflowLaunch>;
   /**
-   * Ends the job's MicroVM and meters it. Idempotent; throws when the usage did not reach billing,
+   * Ends the job's overflow runner and meters it. Idempotent; throws when the usage did not reach billing,
    * and the queue calls it again. Absent: nothing to end.
    */
   finish?(done: OverflowFinish): Promise<unknown>;

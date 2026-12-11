@@ -6,13 +6,13 @@
 import type { ManagedAgentBillingService } from "../edge/billing-admission.js";
 import type { AgentRuntimeUsageConfig } from "../edge/runtime-usage.js";
 import type { OverflowJob } from "./contract.js";
-import { ciOverflowConfig, MicrovmOverflow, type CiOverflowEnv, type JitRunner, type MicrovmOverflowDeps } from "./launcher.js";
+import { ciOverflowConfig, CloudRunnerOverflow, type CiOverflowEnv, type JitRunner, type CloudRunnerOverflowDeps } from "./launcher.js";
 import { d1CiImageStore, selectImageVersion } from "./images.js";
-import { microvmsClient } from "./microvms.js";
+import { runnerClient } from "./provider.js";
 import { postCiUsage } from "./usage.js";
 
 export type { CiSize, OverflowFinish, OverflowJob, OverflowLaunch, OverflowLauncher } from "./contract.js";
-export { MicrovmOverflow } from "./launcher.js";
+export { CloudRunnerOverflow } from "./launcher.js";
 export { ciImageBuilderConfig, reconcileCiImages, d1CiImageStore, type CiImageBuilderEnv } from "./images.js";
 
 export interface CiOverflowWiringEnv extends CiOverflowEnv, AgentRuntimeUsageConfig {
@@ -30,13 +30,13 @@ export interface CiOverflowRunners {
 export function ciOverflowLauncher(
   env: CiOverflowWiringEnv,
   runners: CiOverflowRunners,
-  log?: MicrovmOverflowDeps["log"],
-): MicrovmOverflow | null {
+  log?: CloudRunnerOverflowDeps["log"],
+): CloudRunnerOverflow | null {
   const config = ciOverflowConfig(env);
   if (!config) return null;
-  return new MicrovmOverflow({
+  return new CloudRunnerOverflow({
     config,
-    microvms: microvmsClient(config.credentials),
+    cloud: runnerClient(config.credentials),
     async admission(accountId, capUsd) {
       const billing = env.OPENCOMPUTER_BILLING;
       // Overflow spends credits: with no billing service to ask, it is refused, never free.

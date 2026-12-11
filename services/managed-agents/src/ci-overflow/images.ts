@@ -2,7 +2,7 @@
 // runs a build by hand. The Worker carries the runner's files (computer/offload/ci-runner, embedded
 // at build time in runner-files.generated.ts); a reconcile pass, on the cron tick and on the
 // operator route POST /internal/ci-overflow/images, zips them, uploads the zip to S3 and creates or
-// updates the `<prefix>-<tier>` MicroVM image in every region, then polls the build on later passes
+// updates the `<prefix>-<tier>` runner image in every region, then polls the build on later passes
 // and stores each (region, tier)'s version in D1 (ci_runner_images). The launcher runs the stored
 // version; CI_OVERFLOW_IMAGE_VERSION still overrides it.
 // selfhost/aws/build-ci-runner-image.sh is the manual fallback and sends the same requests.
@@ -21,18 +21,18 @@
 import { AwsV4Signer } from "aws4fetch";
 
 import { ciOverflowConfig, TIERS, type CiOverflowEnv, type ImageTier } from "./launcher.js";
-import { lambdaMicrovmsCall, MicrovmApiError, type AwsCredentials, type Fetch } from "./microvms.js";
+import { cloudApiCall, CloudApiError, imageArnFor, WIRE, type AwsCredentials, type Fetch } from "./provider.js";
 import { contentHash, sha256Hex, storedZip, type ZipFile } from "./zip.js";
 
 export interface CiImageBuilderEnv extends CiOverflowEnv {
   CI_IMAGE_BUILDER_AWS_ACCESS_KEY_ID?: string;
   CI_IMAGE_BUILDER_AWS_SECRET_ACCESS_KEY?: string;
   CI_IMAGE_BUILDER_AWS_SESSION_TOKEN?: string;
-  /** The role Lambda MicroVMs assumes to read the zip. */
+  /** The role the image build assumes to read the zip. */
   CI_IMAGE_BUILD_ROLE_ARN?: string;
   /** The build zip's bucket, one per region: "{region}" is replaced with each region. */
   CI_IMAGE_BUCKET?: string;
-  /** The Lambda-managed base image; default: the only one listed in the region. */
+  /** The provider-managed base image; default: the only one listed in the region. */
   CI_IMAGE_BASE_ARN?: string;
 }
 
@@ -172,7 +172,7 @@ export function imageName(config: Pick<CiImageBuilderConfig, "imagePrefix">, tie
 }
 
 export function imageIdent(config: Pick<CiImageBuilderConfig, "partition" | "accountId" | "imagePrefix">, region: string, tier: ImageTier): string {
-  return `arn:${config.partition}:lambda:${region}:${config.accountId}:microvm-image:${imageName(config, tier)}`;
+  return imageArnFor(config.partition, region, config.accountId, imageName(config, tier));
 }
 
 export function bucketFor(config: Pick<CiImageBuilderConfig, "bucket">, region: string): string {
@@ -211,7 +211,7 @@ export async function imageInput(
     codeArtifact: { uri },
     cpuConfigurations: [{ architecture: "X86_64" }],
     resources: [{ minimumMemoryInMiB: mib }],
-    // Docker in the MicroVM needs the extra OS capabilities; the runner needs no hooks.
+    // Docker in the runner needs the extra OS capabilities; the runner needs no hooks.
     additionalOsCapabilities: ["ALL"],
     clientToken: `oc-ci-${tier}-${hash}-${digest}`.slice(0, 64),
   };
@@ -277,7 +277,7 @@ export async function reconcileCiImages(deps: ReconcileDeps, options: { force?: 
   const now = deps.now ?? (() => Date.now());
   const log = deps.log ?? (() => {});
   const call = <T>(region: string, method: string, path: string, body?: unknown) =>
-    lambdaMicrovmsCall<T>(config.credentials, fetcher, region, method, path, body);
+    cloudApiCall<T>(config.credentials, fetcher, region, method, path, body);
   const hash = await contentHash(deps.files);
   const tiers = Object.keys(TIERS) as ImageTier[];
   const result: ReconcileResult = { hash, images: [] };
@@ -349,7 +349,7 @@ type Call = <T>(region: string, method: string, path: string, body?: unknown) =>
 const enc = encodeURIComponent;
 
 async function pollVersion(call: Call, region: string, row: CiImageRow, nowMs: number): Promise<CiImageRow> {
-  const v = await call<ImageVersion>(region, "GET", `/microvm-images/${enc(row.imageArn)}/versions/${enc(row.imageVersion)}`);
+  const v = await call<ImageVersion>(region, "GET", `${WIRE.images}/${enc(row.imageArn)}/versions/${enc(row.imageVersion)}`);
   const state = v.state ?? row.state;
   const next: CiImageRow = { ...row, state, reason: state === "FAILED" ? (v.stateReason ?? "the build failed") : null, updatedAtMs: nowMs };
   if (state === "SUCCESSFUL") {
@@ -403,11 +403,11 @@ async function listAll<T>(call: Call, region: string, path: string): Promise<T[]
 export async function baseImage(call: Call, region: string, configured?: string): Promise<{ arn: string; version: string }> {
   let arn = configured;
   if (!arn) {
-    const images = (await listAll<{ imageArn?: string }>(call, region, "/managed-microvm-images")).map((i) => i.imageArn).filter((a): a is string => !!a);
+    const images = (await listAll<{ imageArn?: string }>(call, region, WIRE.managedImages)).map((i) => i.imageArn).filter((a): a is string => !!a);
     if (images.length !== 1) throw new Error(`${region}: found ${images.length} managed base images; set CI_IMAGE_BASE_ARN`);
     arn = images[0]!;
   }
-  const versions = (await listAll<ManagedVersion>(call, region, `/managed-microvm-images/${enc(arn)}/versions`))
+  const versions = (await listAll<ManagedVersion>(call, region, `${WIRE.managedImages}/${enc(arn)}/versions`))
     .filter((v) => v.status === "AVAILABLE" && v.supportedCpuConfigurations?.some((c) => c.architecture === "X86_64") && v.imageVersion)
     .map((v) => v.imageVersion!)
     .sort(compareVersions);
@@ -429,21 +429,21 @@ async function startBuild(
 ): Promise<{ imageArn?: string; imageVersion: string; state?: string; reused: boolean }> {
   let exists = true;
   try {
-    await call(region, "GET", `/microvm-images/${enc(ident)}`);
+    await call(region, "GET", `${WIRE.images}/${enc(ident)}`);
   } catch (error) {
-    if (!(error instanceof MicrovmApiError && (error.type === "ResourceNotFoundException" || error.status === 404))) throw error;
+    if (!(error instanceof CloudApiError && (error.type === "ResourceNotFoundException" || error.status === 404))) throw error;
     exists = false;
   }
   if (!exists) {
-    const r = await call<{ imageArn?: string; imageVersion?: string }>(region, "POST", "/microvm-images", createImageBody(name, input, hash));
-    if (!r.imageVersion) throw new Error("CreateMicrovmImage answered without a version");
+    const r = await call<{ imageArn?: string; imageVersion?: string }>(region, "POST", WIRE.images, createImageBody(name, input, hash));
+    if (!r.imageVersion) throw new Error("the image create request answered without a version");
     return { imageArn: r.imageArn, imageVersion: r.imageVersion, reused: false };
   }
   if (!retry) {
-    const have = (await listAll<ImageVersion>(call, region, `/microvm-images/${enc(ident)}/versions`)).find((v) => v.codeArtifact?.uri === uri && v.state !== "FAILED" && v.imageVersion);
+    const have = (await listAll<ImageVersion>(call, region, `${WIRE.images}/${enc(ident)}/versions`)).find((v) => v.codeArtifact?.uri === uri && v.state !== "FAILED" && v.imageVersion);
     if (have) return { imageArn: ident, imageVersion: have.imageVersion!, state: have.state, reused: true };
   }
-  const r = await call<{ imageArn?: string; imageVersion?: string }>(region, "PUT", `/microvm-images/${enc(ident)}`, input);
-  if (!r.imageVersion) throw new Error("UpdateMicrovmImage answered without a version");
+  const r = await call<{ imageArn?: string; imageVersion?: string }>(region, "PUT", `${WIRE.images}/${enc(ident)}`, input);
+  if (!r.imageVersion) throw new Error("the image update request answered without a version");
   return { imageArn: r.imageArn, imageVersion: r.imageVersion, reused: false };
 }

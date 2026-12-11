@@ -17,7 +17,7 @@
 //   computer cannot take a reject.
 // - A runner minted and not handed to the computer is deleted on GitHub at once.
 // - The computer is leased busy while any job holds units here (ComputerRpc.ciLease).
-// - An overflow job's MicroVM is ended and metered (OverflowLauncher.finish) when GitHub says the job
+// - An overflow job's cloud runner is ended and metered (OverflowLauncher.finish) when GitHub says the job
 //   completed, when the job ran elsewhere and no waiting job takes its runner, or when the reaper
 //   ends it; a finish that fails is retried on the next tick. Until then the job reserves its
 //   projected cost against the cap (overflowReserveUsd).
@@ -130,7 +130,7 @@ export class CiRouter {
       await this.release(job, now, "ran on another runner");
       return { outcome: "taken", state: "done" };
     }
-    // GitHub gave our runner to another job: the starter takes it (and, on overflow, its MicroVM);
+    // GitHub gave our runner to another job: the starter takes it (and, on overflow, its cloud runner);
     // the job it was minted for takes the starter's.
     const theirs = { runnerId: job.runnerId, runnerName: job.runnerName, units: job.units, size: job.size, state: job.state, reason: job.reason, overflowRef: job.overflowRef };
     this.store.update(holder.jobId, { runnerId: null });
@@ -164,7 +164,7 @@ export class CiRouter {
         ranOn: theirs.state === "overflow" ? "overflow" : null,
       });
     } else {
-      // The MicroVM it launched went with its runner: a launch of its own later is a new MicroVM.
+      // The cloud runner it launched went with its runner: a launch of its own later is a new one.
       const gaveAway = holder.state === "overflow" ? { overflowAttempt: holder.overflowAttempt + 1 } : {};
       this.store.update(holder.jobId, { state: "queued", runnerName: null, assignedAt: null, startedAt: null, ranOn: null, overflowRef: null, units: SIZE_UNITS[holder.size], reason: null, ...gaveAway });
     }
@@ -193,8 +193,8 @@ export class CiRouter {
   }
 
   /**
-   * The job is done; a runner it holds unused (on the computer, or on its overflow MicroVM) is handed
-   * to a waiting job with its labels, or deleted, and an overflow MicroVM no job takes is ended.
+   * The job is done; a runner it holds unused (on the computer, or on its cloud runner) is handed
+   * to a waiting job with its labels, or deleted, and a cloud runner no job takes is ended.
    */
   private async release(job: CiJob, now: number, reason: string | null): Promise<void> {
     const runnerId = job.runnerId;
@@ -206,7 +206,7 @@ export class CiRouter {
         if (job.state === "assigned") {
           this.store.update(heir.jobId, { state: "assigned", runnerId, runnerName: job.runnerName, units: job.units, size: job.size, assignedAt: now, reason: null });
         } else {
-          // The MicroVM and its runner go to the heir, which is metered for it; this job never ran there.
+          // The cloud runner and its JIT runner go to the heir, which is metered for it; this job never ran there.
           this.store.update(job.jobId, { overflowRef: null, ranOn: null, startedAt: null });
           this.store.update(heir.jobId, {
             state: "overflow",
@@ -228,13 +228,13 @@ export class CiRouter {
     await this.endOverflow(job);
   }
 
-  /** Ends and meters the job's overflow MicroVM; kept for the next tick when overflow could not. */
+  /** Ends and meters the job's cloud runner; kept for the next tick when overflow could not. */
   private async endOverflow(job: Pick<CiJob, "jobId" | "size" | "overflowRef">): Promise<void> {
     const ref = job.overflowRef;
     if (!ref) return;
     try {
       await this.d.overflow.finish?.({ accountId: this.d.accountId, jobId: job.jobId, size: job.size, ref });
-      // A swap may have moved the MicroVM to another job meanwhile; only this ref is cleared.
+      // A swap may have moved the cloud runner to another job meanwhile; only this ref is cleared.
       if (this.store.get(job.jobId)?.overflowRef === ref) this.store.update(job.jobId, { overflowRef: null });
     } catch (error) {
       this.d.log("warn", "ci.overflow_finish_failed", { accountId: this.d.accountId, jobId: job.jobId, message: errText(error) });
@@ -428,7 +428,7 @@ export class CiRouter {
       this.store.update(job.jobId, { state: "done", endedAt: now, reason: "timed out", runnerId: null });
       this.d.log("warn", "ci.overflow_timed_out", { accountId: this.d.accountId, jobId: job.jobId });
     }
-    // Ended overflow jobs whose MicroVM is not yet ended and metered (the reaper's, and finishes that failed).
+    // Ended overflow jobs whose cloud runner is not yet ended and metered (the reaper's, and finishes that failed).
     for (const job of this.store.withOverflow()) {
       if (job.state !== "overflow") await this.endOverflow(job);
     }

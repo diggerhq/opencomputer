@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # CI runners on the computer (work 168): GitHub Actions jobs in Cloud
-# Hypervisor microVMs, cloned from a golden image, run by the oc-ci service
+# Hypervisor VMs, cloned from a golden image, run by the oc-ci service
 # (src/ci/main.ts) as user oc-ci in ci.slice (limits.sh).
 #
 #   ci-runner.sh install    every provision and code-only update (provision.sh): what CI would
@@ -100,7 +100,7 @@ kvm() {
   local mod=
   if grep -qw svm /proc/cpuinfo; then mod=kvm_amd; elif grep -qw vmx /proc/cpuinfo; then mod=kvm_intel; fi
   if [[ -z "$mod" ]]; then
-    echo "no svm or vmx in /proc/cpuinfo: no nested virtualization on this machine, so no CI microVMs" > "$NO_KVM"
+    echo "no svm or vmx in /proc/cpuinfo: no nested virtualization on this machine, so no CI VMs" > "$NO_KVM"
     rm -f /etc/modules-load.d/oc-ci-kvm.conf
     return 0
   fi
@@ -208,7 +208,7 @@ EOF
   put "$UNITS/oc-ci.service" <<EOF
 # Written by deploy/vm/ci-runner.sh.
 [Unit]
-Description=oc-ci: GitHub Actions jobs in microVMs (work 168)
+Description=oc-ci: GitHub Actions jobs in CI VMs (work 168)
 ConditionPathExists=$MARKER
 ConditionPathExists=/dev/kvm
 ConditionPathExists=$UNITS/ci.slice

@@ -13,7 +13,8 @@ export interface CiOverflowUsage {
   jobId: number;
   size: CiSize;
   region: string;
-  microvmId: string;
+  /** The overflow runner instance. */
+  instanceId: string;
   startedAtMs: number;
   endedAtMs: number;
 }
@@ -36,7 +37,7 @@ export async function postCiUsage(
     job_id: usage.jobId,
     size: usage.size,
     region: usage.region,
-    microvm_id: usage.microvmId,
+    instance_id: usage.instanceId,
     started_at: new Date(usage.startedAtMs).toISOString(),
     ended_at: new Date(usage.endedAtMs).toISOString(),
     idempotency_key: ciUsageIdempotencyKey(usage.orgId, usage.jobId),

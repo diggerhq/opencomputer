@@ -1,26 +1,27 @@
-// CI overflow on AWS Lambda MicroVMs (work 168 PR 5): when the organization's computer has no free
-// CI slot, the router hands the job here. One job, one MicroVM, one just-in-time runner.
+// CI overflow on cloud runners (work 168 PR 5): when the organization's computer has no free CI
+// slot, the router hands the job here. One job, one overflow runner, one just-in-time runner.
 //
-// launch: billing admission (credits and the monthly cap, api-edge) -> RunMicrovm in the first
-// region that takes it (quota, capacity and throttling fail over to the next) -> the JIT runner is
-// minted while the MicroVM boots -> once it is RUNNING, the JIT config goes to the image's agent on
-// port 8080 through an auth token. Any failure after RunMicrovm terminates the MicroVM and deletes
-// the runner, so a refused or broken launch leaves nothing behind.
+// launch: billing admission (credits and the monthly cap, api-edge) -> run in the first region that
+// takes it (quota, capacity and throttling fail over to the next) -> the JIT runner is minted while
+// the overflow runner boots -> once it is RUNNING, the JIT config goes to the image's agent on port
+// 8080 through an auth token. Any failure after the run terminates the overflow runner and deletes
+// the JIT runner, so a refused or broken launch leaves nothing behind.
 //
-// finish: terminate (idempotent), then post the MicroVM's minutes to api-edge, which meters them.
+// finish: terminate (idempotent), then post the overflow runner's minutes to api-edge, which meters
+// them.
 //
 // Invariants:
 // - The JIT config is a credential: it goes only into the agent's request body, never into a log,
 //   an error message or the ref.
-// - clientToken is the job: a retried launch of the same job is the same MicroVM.
-// - AWS bounds every MicroVM: maximumDurationInSeconds is the job's timeout plus grace, at most
+// - clientToken is the job: a retried launch of the same job is the same overflow runner.
+// - AWS bounds every overflow runner: maximumDurationInSeconds is the job's timeout plus grace, at most
 //   8 h. The idle policy never suspends a running job (idle counts only inbound traffic, and a job
 //   has none) but ends a suspended one quickly.
 // - Credentials, account and regions come from the environment; nothing names an account.
 
 import { overflowReserveUsd } from "../actors/ci-queue/contract.js";
 import type { CiSize, OverflowFinish, OverflowJob, OverflowLaunch, OverflowLauncher } from "./contract.js";
-import { failsOver, type Microvm, type MicrovmsClient, type RunMicrovmInput } from "./microvms.js";
+import { failsOver, imageArnFor, type RunnerInstance, type RunnerClient, type RunRunnerInput } from "./provider.js";
 import type { CiOverflowUsage } from "./usage.js";
 
 export const AGENT_PORT = 8080;
@@ -31,8 +32,8 @@ export const BOOT_TIMEOUT_MS = 120_000;
 export const TOKEN_MINUTES = 15;
 
 /**
- * Lambda MicroVM sizing: an image sets only its baseline memory (`minimumMemoryInMiB`, at most 8 GB);
- * the baseline vCPU follows at 1 per 2 GB, and a running MicroVM bursts to 4x both (at most
+ * Overflow runner sizing: an image sets only its baseline memory (`minimumMemoryInMiB`, at most 8 GB);
+ * the baseline vCPU follows at 1 per 2 GB, and a running overflow runner bursts to 4x both (at most
  * 32 GB / 16 vCPU). The baseline is guaranteed and billed while running; use above it is billed per
  * second. Burst memory is not guaranteed (a 2 GB-baseline build died near its 8 GB peak in the
  * work 119 spike), so a size's memory must come from the baseline wherever the baseline can hold it.
@@ -42,11 +43,11 @@ export const TOKEN_MINUTES = 15;
  * - 4x16: 4 vCPU guaranteed, 8 GB guaranteed + burst to 16 GB.
  * - 8x32: 4 vCPU / 8 GB guaranteed, burst to 8 vCPU / 32 GB (the peak is 16 vCPU / 32 GB).
  *
- * The MicroVM could burst past the label (to 16 vCPU / 32 GB); the image's agent confines the job to
+ * The overflow runner could burst past the label (to 16 vCPU / 32 GB); the image's agent confines the job to
  * it (computer/offload/ci-runner: a cgroup with cpuset/cpu.max and memory.max from the size the
  * launcher delivers, holding the runner, dockerd and every container), so a job uses at most its
  * label's size. The customer is billed by the label (api-edge ci_usage.ts); AWS still bills us the
- * MicroVM's actual use, which is now bounded by the label (and never below the 8 GB / 4 vCPU baseline).
+ * overflow runner's actual use, which is now bounded by the label (and never below the 8 GB / 4 vCPU baseline).
  */
 export const BASELINE_MIB_PER_VCPU = 2048;
 export const BURST_FACTOR = 4;
@@ -108,7 +109,7 @@ export function ciOverflowConfig(env: CiOverflowEnv): (CiOverflowConfig & { cred
 }
 
 export function imageArn(config: CiOverflowConfig, region: string, size: CiSize): string {
-  return `arn:${config.partition ?? "aws"}:lambda:${region}:${config.accountId}:microvm-image:${config.imagePrefix}-${SIZE_IMAGES[size].tier}`;
+  return imageArnFor(config.partition ?? "aws", region, config.accountId, `${config.imagePrefix}-${SIZE_IMAGES[size].tier}`);
 }
 
 /** The job's timeout (GitHub's 6 h default when unknown) plus grace, at most AWS's 8 h. */
@@ -121,7 +122,7 @@ export function maxDurationSeconds(timeoutMinutes: number | undefined): number {
  * `imageVersion`: the version to run (images.ts selectImageVersion: CI_OVERFLOW_IMAGE_VERSION, else
  * the platform's last SUCCESSFUL build); none runs the image's latest.
  */
-export function runInput(config: CiOverflowConfig, region: string, job: OverflowJob, imageVersion = config.imageVersion): RunMicrovmInput {
+export function runInput(config: CiOverflowConfig, region: string, job: OverflowJob, imageVersion = config.imageVersion): RunRunnerInput {
   const maximumDurationInSeconds = maxDurationSeconds(job.timeoutMinutes);
   return {
     imageIdentifier: imageArn(config, region, job.size),
@@ -129,12 +130,12 @@ export function runInput(config: CiOverflowConfig, region: string, job: Overflow
     clientToken: clientToken(job),
     maximumDurationInSeconds,
     idlePolicy: { maxIdleDurationSeconds: maximumDurationInSeconds, suspendedDurationSeconds: 60, autoResumeEnabled: false },
-    // The runner's own log (with the job's output) stays in GitHub; the MicroVM's console is not kept.
+    // The runner's own log (with the job's output) stays in GitHub; the overflow runner's console is not kept.
     logging: { disabled: {} },
   };
 }
 
-/** The job (and its attempt): a retried launch of the same job is the same MicroVM. */
+/** The job (and its attempt): a retried launch of the same job is the same overflow runner. */
 export function clientToken(job: OverflowJob): string {
   return `oc-ci-${job.accountId}-${job.jobId}${job.attempt ? `-${job.attempt}` : ""}`.slice(0, 64);
 }
@@ -164,16 +165,16 @@ export function refusal(reason: string | null): { outcome: "refused" | "unavaila
   }
 }
 
-/** `region/microvmId/launchedAtMs`. */
-export function overflowRef(region: string, microvmId: string, launchedAtMs: number): string {
-  return `${region}/${microvmId}/${launchedAtMs}`;
+/** `region/instanceId/launchedAtMs`. */
+export function overflowRef(region: string, instanceId: string, launchedAtMs: number): string {
+  return `${region}/${instanceId}/${launchedAtMs}`;
 }
 
-export function parseRef(ref: string): { region: string; microvmId: string; launchedAtMs: number } | null {
-  const [region, microvmId, launched] = ref.split("/");
+export function parseRef(ref: string): { region: string; instanceId: string; launchedAtMs: number } | null {
+  const [region, instanceId, launched] = ref.split("/");
   const launchedAtMs = Number(launched);
-  if (!region || !microvmId || !Number.isFinite(launchedAtMs)) return null;
-  return { region, microvmId, launchedAtMs };
+  if (!region || !instanceId || !Number.isFinite(launchedAtMs)) return null;
+  return { region, instanceId, launchedAtMs };
 }
 
 export interface CiOverflowAdmission {
@@ -188,9 +189,9 @@ export interface JitRunner {
   encodedJitConfig: string;
 }
 
-export interface MicrovmOverflowDeps {
+export interface CloudRunnerOverflowDeps {
   config: CiOverflowConfig;
-  microvms: MicrovmsClient;
+  cloud: RunnerClient;
   admission(accountId: string, capUsd: number): Promise<CiOverflowAdmission>;
   /** A repository- or organization-level JIT runner for the job, with its labels. */
   jitRunner(job: OverflowJob, name: string): Promise<JitRunner>;
@@ -201,7 +202,7 @@ export interface MicrovmOverflowDeps {
    * image's latest. CI_OVERFLOW_IMAGE_VERSION (config.imageVersion) wins over it.
    */
   imageVersion?(region: string, tier: ImageTier, imageArn: string): Promise<string | undefined>;
-  /** The MicroVM agent's HTTP: `fetch` in production. */
+  /** The overflow runner agent's HTTP: `fetch` in production. */
   agentFetch?: typeof fetch;
   now?: () => number;
   sleep?: (ms: number) => Promise<void>;
@@ -209,12 +210,12 @@ export interface MicrovmOverflowDeps {
   log?: (level: "info" | "warn" | "error", event: string, fields: Record<string, unknown>) => void;
 }
 
-export class MicrovmOverflow implements OverflowLauncher {
+export class CloudRunnerOverflow implements OverflowLauncher {
   private readonly now: () => number;
   private readonly sleep: (ms: number) => Promise<void>;
-  private readonly log: NonNullable<MicrovmOverflowDeps["log"]>;
+  private readonly log: NonNullable<CloudRunnerOverflowDeps["log"]>;
 
-  constructor(private readonly d: MicrovmOverflowDeps) {
+  constructor(private readonly d: CloudRunnerOverflowDeps) {
     this.now = d.now ?? (() => Date.now());
     this.sleep = d.sleep ?? ((ms) => new Promise((r) => setTimeout(r, ms)));
     this.log = d.log ?? (() => {});
@@ -234,7 +235,7 @@ export class MicrovmOverflow implements OverflowLauncher {
     const { region, vm, launchedAtMs } = placed;
     let runner: JitRunner | undefined;
     try {
-      // Minted while the MicroVM boots.
+      // Minted while the overflow runner boots.
       const runnerName = `oc-overflow-${job.jobId}${job.attempt ? `-${job.attempt}` : ""}`;
       const [minted, ready] = await Promise.allSettled([
         this.d.jitRunner(job, runnerName),
@@ -244,24 +245,24 @@ export class MicrovmOverflow implements OverflowLauncher {
       if (minted.status === "rejected") throw minted.reason;
       if (ready.status === "rejected") throw ready.reason;
       await this.deliver(region, ready.value, minted.value.encodedJitConfig, job);
-      this.log("info", "ci_overflow_launched", { accountId: job.accountId, jobId: job.jobId, region, microvmId: vm.microvmId, bootMs: this.now() - launchedAtMs });
-      return { outcome: "launched", ref: overflowRef(region, vm.microvmId, launchedAtMs), runnerId: minted.value.runnerId, runnerName };
+      this.log("info", "ci_overflow_launched", { accountId: job.accountId, jobId: job.jobId, region, instanceId: vm.id, bootMs: this.now() - launchedAtMs });
+      return { outcome: "launched", ref: overflowRef(region, vm.id, launchedAtMs), runnerId: minted.value.runnerId, runnerName };
     } catch (error) {
-      this.log("warn", "ci_overflow_start_failed", { accountId: job.accountId, jobId: job.jobId, region, microvmId: vm.microvmId, error: message(error) });
-      await this.d.microvms.terminate(region, vm.microvmId).catch(() => {});
+      this.log("warn", "ci_overflow_start_failed", { accountId: job.accountId, jobId: job.jobId, region, instanceId: vm.id, error: message(error) });
+      await this.d.cloud.terminate(region, vm.id).catch(() => {});
       if (runner) await this.d.removeRunner(job, runner.runnerId).catch(() => {});
       return { outcome: "unavailable", reason: `the overflow runner did not start: ${message(error)}`, code: "overflow_unavailable" };
     }
   }
 
-  /** RunMicrovm in the first region that takes it. */
-  private async place(job: OverflowJob): Promise<{ region: string; vm: Microvm; launchedAtMs: number } | { reason: string }> {
+  /** Runs it in the first region that takes it. */
+  private async place(job: OverflowJob): Promise<{ region: string; vm: RunnerInstance; launchedAtMs: number } | { reason: string }> {
     const errors: string[] = [];
     for (const region of this.d.config.regions) {
       try {
         const version = await this.version(region, job);
         const launchedAtMs = this.now();
-        const vm = await this.d.microvms.run(region, runInput(this.d.config, region, job, version));
+        const vm = await this.d.cloud.run(region, runInput(this.d.config, region, job, version));
         return { region, vm, launchedAtMs };
       } catch (error) {
         errors.push(`${region}: ${message(error)}`);
@@ -269,7 +270,7 @@ export class MicrovmOverflow implements OverflowLauncher {
         if (!failsOver(error)) break;
       }
     }
-    return { reason: `no region took the MicroVM (${errors.join("; ")})` };
+    return { reason: `no region took the overflow runner (${errors.join("; ")})` };
   }
 
   /** The override, else the stored build; a store that cannot answer runs the latest rather than nothing. */
@@ -284,18 +285,18 @@ export class MicrovmOverflow implements OverflowLauncher {
     }
   }
 
-  /** Waits for RUNNING; answers the MicroVM with its endpoint. */
-  private async ready(region: string, vm: Microvm): Promise<Microvm & { endpoint: string }> {
+  /** Waits for RUNNING; answers the overflow runner with its endpoint. */
+  private async ready(region: string, vm: RunnerInstance): Promise<RunnerInstance & { endpoint: string }> {
     const deadline = this.now() + (this.d.bootTimeoutMs ?? BOOT_TIMEOUT_MS);
-    let current: Microvm | null = vm;
+    let current: RunnerInstance | null = vm;
     for (;;) {
-      if (current?.state === "RUNNING" && current.endpoint) return current as Microvm & { endpoint: string };
+      if (current?.state === "RUNNING" && current.endpoint) return current as RunnerInstance & { endpoint: string };
       if (!current || current.state === "TERMINATED" || current.state === "TERMINATING") {
-        throw new Error(`the MicroVM ended while starting${current?.stateReason ? ` (${current.stateReason})` : ""}`);
+        throw new Error(`the overflow runner ended while starting${current?.stateReason ? ` (${current.stateReason})` : ""}`);
       }
-      if (this.now() > deadline) throw new Error(`the MicroVM was not RUNNING after ${Math.round((this.d.bootTimeoutMs ?? BOOT_TIMEOUT_MS) / 1000)} s`);
+      if (this.now() > deadline) throw new Error(`the overflow runner was not RUNNING after ${Math.round((this.d.bootTimeoutMs ?? BOOT_TIMEOUT_MS) / 1000)} s`);
       await this.sleep(1_000);
-      current = await this.d.microvms.get(region, vm.microvmId);
+      current = await this.d.cloud.get(region, vm.id);
     }
   }
 
@@ -303,8 +304,8 @@ export class MicrovmOverflow implements OverflowLauncher {
    * Gives the JIT config to the image's agent (POST /job), retrying while the agent comes up. The
    * size is the job's label: the agent confines the runner (and its containers) to it.
    */
-  private async deliver(region: string, vm: Microvm & { endpoint: string }, jitConfig: string, job: OverflowJob): Promise<void> {
-    const token = await this.d.microvms.authToken(region, vm.microvmId, AGENT_PORT, TOKEN_MINUTES);
+  private async deliver(region: string, vm: RunnerInstance & { endpoint: string }, jitConfig: string, job: OverflowJob): Promise<void> {
+    const token = await this.d.cloud.authToken(region, vm.id, AGENT_PORT, TOKEN_MINUTES);
     const base = /^https?:\/\//.test(vm.endpoint) ? vm.endpoint.replace(/\/$/, "") : `https://${vm.endpoint}`;
     const f = this.d.agentFetch ?? fetch;
     const deadline = this.now() + (this.d.bootTimeoutMs ?? BOOT_TIMEOUT_MS);
@@ -331,16 +332,16 @@ export class MicrovmOverflow implements OverflowLauncher {
   }
 
   /**
-   * Tears the job's MicroVM down and meters it, from AWS's start to its end (or now). Idempotent:
-   * terminate of a gone MicroVM is success and the usage post is keyed by the job. Throws when the
-   * usage did not reach the edge, so the caller retries.
+   * Tears the job's overflow runner down and meters it, from AWS's start to its end (or now).
+   * Idempotent: terminate of a gone runner is success and the usage post is keyed by the job. Throws
+   * when the usage did not reach the edge, so the caller retries.
    */
   async finish(done: OverflowFinish): Promise<CiOverflowUsage | null> {
     const ref = parseRef(done.ref);
     if (!ref) return null;
-    const before = await this.d.microvms.get(ref.region, ref.microvmId);
-    if (before && before.state !== "TERMINATED") await this.d.microvms.terminate(ref.region, ref.microvmId);
-    const after = before && before.state !== "TERMINATED" ? await this.d.microvms.get(ref.region, ref.microvmId) : before;
+    const before = await this.d.cloud.get(ref.region, ref.instanceId);
+    if (before && before.state !== "TERMINATED") await this.d.cloud.terminate(ref.region, ref.instanceId);
+    const after = before && before.state !== "TERMINATED" ? await this.d.cloud.get(ref.region, ref.instanceId) : before;
     const startedAtMs = timeMs(after?.startedAt ?? before?.startedAt) ?? ref.launchedAtMs;
     const endCap = startedAtMs + MAX_DURATION_SECONDS * 1000;
     const endedAtMs = Math.max(startedAtMs, Math.min(timeMs(after?.terminatedAt) ?? this.now(), endCap));
@@ -349,12 +350,12 @@ export class MicrovmOverflow implements OverflowLauncher {
       jobId: done.jobId,
       size: done.size,
       region: ref.region,
-      microvmId: ref.microvmId,
+      instanceId: ref.instanceId,
       startedAtMs,
       endedAtMs,
     };
     await this.d.usage(usage);
-    this.log("info", "ci_overflow_finished", { accountId: done.accountId, jobId: done.jobId, region: ref.region, microvmId: ref.microvmId, seconds: Math.round((endedAtMs - startedAtMs) / 1000) });
+    this.log("info", "ci_overflow_finished", { accountId: done.accountId, jobId: done.jobId, region: ref.region, instanceId: ref.instanceId, seconds: Math.round((endedAtMs - startedAtMs) / 1000) });
     return usage;
   }
 }

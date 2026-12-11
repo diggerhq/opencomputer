@@ -16,14 +16,14 @@ import {
   type CiImageRow,
   type CiImageStore,
 } from "../src/ci-overflow/images.js";
-import { MicrovmOverflow, type MicrovmOverflowDeps } from "../src/ci-overflow/launcher.js";
-import type { MicrovmsClient, RunMicrovmInput } from "../src/ci-overflow/microvms.js";
+import { CloudRunnerOverflow, type CloudRunnerOverflowDeps } from "../src/ci-overflow/launcher.js";
+import { apiBase, imageArnFor, WIRE, type RunnerClient, type RunRunnerInput } from "../src/ci-overflow/provider.js";
 import { CI_RUNNER_FILES } from "../src/ci-overflow/runner-files.generated.js";
 import { contentHash, crc32, storedZip, type ZipFile } from "../src/ci-overflow/zip.js";
 
 const RUNNER_DIR = fileURLToPath(new URL("../../../computer/offload/ci-runner/", import.meta.url));
 const ROLE = "arn:aws:iam::111122223333:role/oc-ci-image-build";
-const BASE = "arn:aws:lambda:us-east-1::managed-microvm-image:al2023";
+const BASE = `arn:aws:${WIRE.service}:us-east-1::managed-${WIRE.imageResource}:al2023`;
 
 const files: ZipFile[] = [
   { name: "Dockerfile", mode: 0o644, text: "FROM ubuntu:24.04\n" },
@@ -162,7 +162,7 @@ function fakeAws(answers: Record<string, (body: string) => Response>) {
     const body = request.method === "GET" ? "" : request.url.includes(".s3.") ? `<${(await request.arrayBuffer()).byteLength} bytes>` : await request.text();
     sent.push({ method: request.method, url: request.url, auth: request.headers.get("authorization"), body });
     const url = new URL(request.url);
-    const key = url.host.includes(".s3.") ? `${request.method} s3://${url.host.split(".s3.")[0]}${url.pathname}` : `${request.method} ${decodeURIComponent(url.pathname.replace(/^\/2025-09-09/, ""))}`;
+    const key = url.host.includes(".s3.") ? `${request.method} s3://${url.host.split(".s3.")[0]}${url.pathname}` : `${request.method} ${decodeURIComponent(url.pathname.replace(`/${WIRE.apiVersion}`, ""))}`;
     const answer = answers[key];
     if (!answer) return new Response(JSON.stringify({ message: `no fake for ${key}` }), { status: 404, headers: { "x-amzn-ErrorType": "ResourceNotFoundException" } });
     return answer(body);
@@ -172,11 +172,11 @@ function fakeAws(answers: Record<string, (body: string) => Response>) {
 
 const ok = (value: unknown) => () => new Response(JSON.stringify(value), { status: 200 });
 const one = { ...config, regions: ["us-east-1"] };
-const IDENT = "arn:aws:lambda:us-east-1:111122223333:microvm-image:oc-ci-runner-8g";
+const IDENT = imageArnFor("aws", "us-east-1", "111122223333", "oc-ci-runner-8g");
 const baseAnswers = {
   "PUT s3://oc-ci-images-us-east-1/ci-runner/HASH.zip": () => new Response("", { status: 200 }),
-  "GET /managed-microvm-images": ok({ items: [{ imageArn: BASE }] }),
-  [`GET /managed-microvm-images/${BASE}/versions`]: ok({
+  [`GET ${WIRE.managedImages}`]: ok({ items: [{ imageArn: BASE }] }),
+  [`GET ${WIRE.managedImages}/${BASE}/versions`]: ok({
     items: [
       { imageVersion: "9", status: "AVAILABLE", supportedCpuConfigurations: [{ architecture: "X86_64" }] },
       { imageVersion: "10", status: "AVAILABLE", supportedCpuConfigurations: [{ architecture: "X86_64" }] },
@@ -199,7 +199,7 @@ describe("reconcileCiImages", () => {
     const store = memoryStore();
     const aws = fakeAws(
       await answersFor(hash, {
-        "POST /microvm-images": () => new Response(JSON.stringify({ imageArn: IDENT, imageVersion: "1" }), { status: 201 }),
+        [`POST ${WIRE.images}`]: () => new Response(JSON.stringify({ imageArn: IDENT, imageVersion: "1" }), { status: 201 }),
       }),
     );
     const out = await reconcileCiImages({ config: one, store, files, fetcher: aws.fetcher, now: () => 5 });
@@ -211,8 +211,8 @@ describe("reconcileCiImages", () => {
     expect(put.body).toBe(`<${storedZip(files).byteLength} bytes>`);
 
     const create = aws.sent.find((s) => s.method === "POST")!;
-    expect(create.url).toBe("https://lambda.us-east-1.amazonaws.com/2025-09-09/microvm-images");
-    expect(create.auth).toMatch(/\/us-east-1\/lambda\/aws4_request/);
+    expect(create.url).toBe(`${apiBase("us-east-1")}${WIRE.images}`);
+    expect(create.auth).toContain(`/us-east-1/${WIRE.service}/aws4_request`);
     const token = createHash("sha256").update(`${ROLE}|${BASE}|10|${uri}`).digest("hex").slice(0, 12);
     expect(JSON.parse(create.body)).toEqual({
       name: "oc-ci-runner-8g",
@@ -233,7 +233,7 @@ describe("reconcileCiImages", () => {
     expect(JSON.stringify(aws.sent)).not.toContain("SECRET-KEY-EXAMPLE");
 
     // Next pass: polls the build, which succeeded; it becomes the version in service.
-    const poll = fakeAws({ [`GET /microvm-images/${IDENT}/versions/1`]: ok({ imageVersion: "1", state: "SUCCESSFUL" }) });
+    const poll = fakeAws({ [`GET ${WIRE.images}/${IDENT}/versions/1`]: ok({ imageVersion: "1", state: "SUCCESSFUL" }) });
     expect((await reconcileCiImages({ config: one, store, files, fetcher: poll.fetcher, now: () => 6 })).images[0]).toMatchObject({ action: "built", version: "1" });
     expect(poll.sent.map((s) => s.method)).toEqual(["GET"]);
     expect(store.rows[0]).toMatchObject({ state: "SUCCESSFUL", activeVersion: "1", activeHash: hash });
@@ -252,14 +252,14 @@ describe("reconcileCiImages", () => {
     ]);
     const aws = fakeAws(
       await answersFor(hash, {
-        [`GET /microvm-images/${IDENT}`]: ok({ imageArn: IDENT }),
-        [`GET /microvm-images/${IDENT}/versions`]: ok({ items: [{ imageVersion: "1", state: "SUCCESSFUL", codeArtifact: { uri: "s3://oc-ci-images-us-east-1/ci-runner/oldhash.zip" } }] }),
-        [`PUT /microvm-images/${IDENT}`]: () => new Response(JSON.stringify({ imageArn: IDENT, imageVersion: "2" }), { status: 200 }),
+        [`GET ${WIRE.images}/${IDENT}`]: ok({ imageArn: IDENT }),
+        [`GET ${WIRE.images}/${IDENT}/versions`]: ok({ items: [{ imageVersion: "1", state: "SUCCESSFUL", codeArtifact: { uri: "s3://oc-ci-images-us-east-1/ci-runner/oldhash.zip" } }] }),
+        [`PUT ${WIRE.images}/${IDENT}`]: () => new Response(JSON.stringify({ imageArn: IDENT, imageVersion: "2" }), { status: 200 }),
       }),
     );
     const out = await reconcileCiImages({ config: one, store, files: changed, fetcher: aws.fetcher, now: () => 7 });
     expect(out.images[0]).toMatchObject({ action: "started", version: "2" });
-    const update = JSON.parse(aws.sent.find((s) => s.method === "PUT" && s.url.includes("lambda."))!.body);
+    const update = JSON.parse(aws.sent.find((s) => s.method === "PUT" && s.url.startsWith(apiBase("us-east-1")))!.body);
     expect(update).toEqual(await imageInput(config, "8g", hash, { arn: BASE, version: "10" }, `s3://oc-ci-images-us-east-1/ci-runner/${hash}.zip`));
     expect(update.name).toBeUndefined();
     expect(store.rows[0]).toMatchObject({ hash, imageVersion: "2", state: "PENDING", activeVersion: "1", activeHash: "oldhash" });
@@ -272,8 +272,8 @@ describe("reconcileCiImages", () => {
     const store = memoryStore();
     const aws = fakeAws(
       await answersFor(hash, {
-        [`GET /microvm-images/${IDENT}`]: ok({ imageArn: IDENT }),
-        [`GET /microvm-images/${IDENT}/versions`]: ok({
+        [`GET ${WIRE.images}/${IDENT}`]: ok({ imageArn: IDENT }),
+        [`GET ${WIRE.images}/${IDENT}/versions`]: ok({
           items: [
             { imageVersion: "3", state: "FAILED", codeArtifact: { uri } },
             { imageVersion: "4", state: "SUCCESSFUL", codeArtifact: { uri } },
@@ -282,7 +282,7 @@ describe("reconcileCiImages", () => {
       }),
     );
     expect((await reconcileCiImages({ config: one, store, files, fetcher: aws.fetcher, now: () => 8 })).images[0]).toMatchObject({ action: "reused", version: "4" });
-    expect(aws.sent.some((s) => s.url.includes("lambda.") && s.method !== "GET")).toBe(false);
+    expect(aws.sent.some((s) => s.url.startsWith(apiBase("us-east-1")) && s.method !== "GET")).toBe(false);
     expect(store.rows[0]).toMatchObject({ imageVersion: "4", state: "SUCCESSFUL", activeVersion: "4" });
   });
 
@@ -296,13 +296,13 @@ describe("reconcileCiImages", () => {
 
     const aws = fakeAws(
       await answersFor(hash, {
-        [`GET /microvm-images/${IDENT}`]: ok({ imageArn: IDENT }),
-        [`PUT /microvm-images/${IDENT}`]: () => new Response(JSON.stringify({ imageArn: IDENT, imageVersion: "6" }), { status: 200 }),
+        [`GET ${WIRE.images}/${IDENT}`]: ok({ imageArn: IDENT }),
+        [`PUT ${WIRE.images}/${IDENT}`]: () => new Response(JSON.stringify({ imageArn: IDENT, imageVersion: "6" }), { status: 200 }),
       }),
     );
     const out = await reconcileCiImages({ config: one, store, files, fetcher: aws.fetcher, now: () => 9 }, { force: true });
     expect(out.images[0]).toMatchObject({ action: "started", version: "6" });
-    const body = JSON.parse(aws.sent.find((s) => s.method === "PUT" && s.url.includes("lambda."))!.body);
+    const body = JSON.parse(aws.sent.find((s) => s.method === "PUT" && s.url.startsWith(apiBase("us-east-1")))!.body);
     const first = await imageInput(config, "8g", hash, { arn: BASE, version: "10" }, `s3://oc-ci-images-us-east-1/ci-runner/${hash}.zip`);
     expect(body.clientToken).not.toBe(first.clientToken);
     expect(store.rows[0]).toMatchObject({ imageVersion: "6", state: "PENDING", activeVersion: "4" });
@@ -315,7 +315,7 @@ describe("reconcileCiImages", () => {
       ...(await answersFor(hash, {})),
       [`PUT s3://oc-ci-images-us-east-1/ci-runner/${hash}.zip`]: () => new Response("<Error><Code>AccessDenied</Code></Error>", { status: 403 }),
       [`PUT s3://oc-ci-images-us-west-2/ci-runner/${hash}.zip`]: () => new Response("", { status: 200 }),
-      "POST /microvm-images": () => new Response(JSON.stringify({ imageVersion: "1" }), { status: 201 }),
+      [`POST ${WIRE.images}`]: () => new Response(JSON.stringify({ imageVersion: "1" }), { status: 201 }),
     });
     const out = await reconcileCiImages({ config, store, files, fetcher: aws.fetcher, now: () => 1 });
     expect(out.images).toEqual([
@@ -323,7 +323,7 @@ describe("reconcileCiImages", () => {
       { region: "us-west-2", tier: "8g", action: "started", version: "1" },
     ]);
     expect(store.rows.map((r) => r.region)).toEqual(["us-west-2"]);
-    expect(store.rows[0]!.imageArn).toBe("arn:aws:lambda:us-west-2:111122223333:microvm-image:oc-ci-runner-8g");
+    expect(store.rows[0]!.imageArn).toBe(imageArnFor("aws", "us-west-2", "111122223333", "oc-ci-runner-8g"));
   });
 });
 
@@ -342,21 +342,21 @@ describe("the version the launcher runs", () => {
 
   const job: OverflowJob = { accountId: "org-1", org: "acme", installationId: "42", jobId: 9001, size: "4x16", labels: ["opencomputer-4cpu"], capUsd: 50 };
 
-  async function launchWith(overrides: Partial<MicrovmOverflowDeps>): Promise<{ inputs: RunMicrovmInput[]; asked: string[] }> {
-    const inputs: RunMicrovmInput[] = [];
+  async function launchWith(overrides: Partial<CloudRunnerOverflowDeps>): Promise<{ inputs: RunRunnerInput[]; asked: string[] }> {
+    const inputs: RunRunnerInput[] = [];
     const asked: string[] = [];
-    const microvms: MicrovmsClient = {
+    const cloud: RunnerClient = {
       async run(_region, input) {
         inputs.push(input);
-        return { microvmId: "mv-1", state: "RUNNING", endpoint: "mv.example" };
+        return { id: "vm-1", state: "RUNNING", endpoint: "vm.example" };
       },
-      get: async (_r, id) => ({ microvmId: id, state: "RUNNING", endpoint: "mv.example" }),
+      get: async (_r, id) => ({ id: id, state: "RUNNING", endpoint: "vm.example" }),
       terminate: async () => {},
       authToken: async () => "proxy-token",
     };
-    const deps: MicrovmOverflowDeps = {
+    const deps: CloudRunnerOverflowDeps = {
       config: { accountId: "111122223333", regions: ["us-east-1"], imagePrefix: "oc-ci-runner" },
-      microvms,
+      cloud,
       admission: async () => ({ allowed: true, reason: null }),
       jitRunner: async () => ({ runnerId: 1, encodedJitConfig: "jit" }),
       removeRunner: async () => {},
@@ -369,7 +369,7 @@ describe("the version the launcher runs", () => {
       },
       ...overrides,
     };
-    expect((await new MicrovmOverflow(deps).launch(job)).outcome).toBe("launched");
+    expect((await new CloudRunnerOverflow(deps).launch(job)).outcome).toBe("launched");
     return { inputs, asked };
   }
 

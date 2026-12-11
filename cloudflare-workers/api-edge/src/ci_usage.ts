@@ -1,12 +1,12 @@
-// CI overflow billing (serverless-agents-ws work 168): jobs that run on AWS
-// Lambda MicroVMs when an org's computer has no free CI slot.
+// CI overflow billing (serverless-agents-ws work 168): jobs that run on cloud
+// overflow runners when an org's computer has no free CI slot.
 //
 // - Admission (ManagedAgentBillingService.ciOverflowAdmission, before launch):
 //   the org is not halted, its prepaid credits are above zero, and this UTC
 //   month's overflow spend is under the org's cap. Otherwise a reason, which
 //   the router puts on the failed job.
 // - Usage (POST /internal/ci-usage, after the job): managed-agents posts the
-//   MicroVM's start and end, signed like /internal/agent-runtime-usage. One
+//   overflow runner's start and end, signed like /internal/agent-runtime-usage. One
 //   row per job in ci_overflow_usage (the month's spend the cap reads), then
 //   `ci_overflow_minutes` tracked in Autumn under the job's idempotency key.
 //
@@ -26,7 +26,7 @@ import {
 export const CI_OVERFLOW_FEATURE_ID = "ci_overflow_minutes";
 export const CI_OVERFLOW_USD_PER_UNIT = 0.0012;
 const CREDITS_FEATURE_ID = "credits";
-/** AWS ends every MicroVM by 8 h; a longer report is wrong, not billable. */
+/** Every overflow runner is ended by 8 h; a longer report is wrong, not billable. */
 const MAX_JOB_SECONDS = 8 * 60 * 60 + 600;
 
 /** Billing units per minute: one per 2 vCPU of the job's size. */
@@ -134,7 +134,7 @@ export async function ciUsageInternal(req: Request, env: AutumnEnv): Promise<Res
     job_id?: number;
     size?: string;
     region?: string;
-    microvm_id?: string;
+    instance_id?: string;
     started_at?: string;
     ended_at?: string;
     idempotency_key?: string;
@@ -144,8 +144,8 @@ export async function ciUsageInternal(req: Request, env: AutumnEnv): Promise<Res
   } catch {
     return json({ error: "bad json" }, 400);
   }
-  if (!p.org_id || !Number.isSafeInteger(p.job_id) || !p.microvm_id || !p.idempotency_key) {
-    return json({ error: "org_id, job_id, microvm_id and idempotency_key required" }, 400);
+  if (!p.org_id || !Number.isSafeInteger(p.job_id) || !p.instance_id || !p.idempotency_key) {
+    return json({ error: "org_id, job_id, instance_id and idempotency_key required" }, 400);
   }
   const startedAt = Date.parse(p.started_at ?? "");
   const endedAt = Date.parse(p.ended_at ?? "");
@@ -159,7 +159,7 @@ export async function ciUsageInternal(req: Request, env: AutumnEnv): Promise<Res
   // The row first: it is what the cap reads, and a retry finds it (one per job).
   await env.OPENCOMPUTER_DB.prepare(
     `INSERT INTO ci_overflow_usage
-       (org_id, job_id, month, size, region, microvm_id, started_at, ended_at, minutes, units, cost_usd, created_at)
+       (org_id, job_id, month, size, region, instance_id, started_at, ended_at, minutes, units, cost_usd, created_at)
      VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
      ON CONFLICT (org_id, job_id) DO NOTHING`,
   )
@@ -169,7 +169,7 @@ export async function ciUsageInternal(req: Request, env: AutumnEnv): Promise<Res
       ciMonth(startedAt),
       p.size,
       p.region ?? null,
-      p.microvm_id,
+      p.instance_id,
       Math.floor(startedAt / 1000),
       Math.floor(endedAt / 1000),
       charge.minutes,

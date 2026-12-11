@@ -1,13 +1,13 @@
 // The CI overflow runner's agent (work 168 PR 5): the one process the launcher talks to, on
-// port 8080 through the MicroVM's auth-tokened endpoint. It takes one job's JIT runner config
+// port 8080 through the runner's auth-tokened endpoint. It takes one job's JIT runner config
 // (POST /job), runs actions/runner with it once, and exits when the runner does; the launcher
-// terminates the MicroVM when GitHub says the job completed, and AWS ends it at its maximum
+// terminates the runner when GitHub says the job completed, and AWS ends it at its maximum
 // duration otherwise.
 //
 //   GET  /      {ok, version, state: idle|running|done, exitCode, size, confined}
 //   POST /job   {jobId, size, jitConfig} -> 202; 409 once a job was taken
 //
-// The job runs at its label's size (2x8: 2 vCPU / 8 GB, 4x16, 8x32), not at the MicroVM's burst
+// The job runs at its label's size (2x8: 2 vCPU / 8 GB, 4x16, 8x32), not at the runner's burst
 // ceiling (16 vCPU / 32 GB): before the runner starts, the agent sets the job cgroup's limits
 // (entrypoint.sh made it, OC_CI_CGROUP, and put dockerd in it, with every container under it):
 // cpuset.cpus to the first <vCPU> CPUs (so `nproc` says the size), cpu.max to <vCPU> CPUs of time,
@@ -52,7 +52,7 @@ export function parseCpuList(list) {
 
 /**
  * Sets the job cgroup's limits to the size. Answers {confined, cpus?, error?}; never throws.
- * cpuset is best effort (a MicroVM with fewer online CPUs than the size keeps cpu.max alone);
+ * cpuset is best effort (a runner with fewer online CPUs than the size keeps cpu.max alone);
  * cpu.max and memory.max are the bound.
  */
 export function confine(size, dir) {
@@ -140,7 +140,7 @@ export function createAgent(env = process.env, exit = (code) => process.exit(cod
       const limits = confine(size, cgroup);
       if (!limits.confined) {
         console.error(JSON.stringify({ event: 'ci_runner_unconfined', jobId, size, error: limits.error, refused: requireLimits }));
-        // 503: the launcher retries, then gives up and ends the MicroVM.
+        // 503: the launcher retries, then gives up and ends the runner.
         if (requireLimits) return send(res, 503, { error: 'the job cannot be confined to its size' });
       }
       start(jobId, size, jitConfig, limits);
