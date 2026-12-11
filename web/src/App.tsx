@@ -20,6 +20,7 @@ import { WorkSkeleton } from './components/work-skeleton'
 const APIKeys = lazy(() => import('./pages/APIKeys'))
 const Settings = lazy(() => import('./pages/Settings'))
 const Billing = lazy(() => import('./pages/Billing'))
+const CI = lazy(() => import('./pages/CI'))
 const DeferredAction = lazy(() => import('./pages/DeferredAction'))
 const ManagedAgentsHome = lazy(() => import('./managed-agents/Home'))
 const ManagedComputerSecrets = lazy(
@@ -111,10 +112,7 @@ export default function App() {
           />
           {/* The retired computer page's links (bookmarks, old emails). */}
           <Route path="computer" element={<RetiredComputerRedirect />} />
-          <Route
-            path="computer/status"
-            element={<RetiredComputerRedirect />}
-          />
+          <Route path="computer/status" element={<RetiredComputerRedirect />} />
           <Route element={<AppShell />}>
             <Route path="security" element={<ManagedSecurityOnboarding />} />
             {/* Projects keep the old shell for now: their pages lean on its
@@ -188,6 +186,10 @@ export default function App() {
             <Route
               path="billing"
               element={SELFHOST ? <Navigate to="/" replace /> : <Billing />}
+            />
+            <Route
+              path="ci"
+              element={SELFHOST ? <Navigate to="/" replace /> : <CI />}
             />
             <Route path="settings" element={<Settings />} />
           </Route>

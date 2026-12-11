@@ -17,6 +17,10 @@
 //   a job-started hook that prints the reason and exits 1, so GitHub fails the
 //   job before any of its steps. It takes no slot units: its clone has an index
 //   of its own (REJECT_INDEX_BASE and up, at most MAX_REJECTS at once).
+// - Slots: `guaranteedSlots` units always start a job; beyond them, up to
+//   `burstSlots` in all, a job starts only while ci.slice has
+//   `burstMinFreeMiB` free (refused `no-memory` otherwise), so the asker
+//   (the router) sends it elsewhere.
 
 import { askLine } from './offload-protocol.js';
 
@@ -38,6 +42,8 @@ export interface CloneView {
   size: CiSize;
   /** The clone's index: its network namespace, veth and directory. */
   index: number;
+  /** Admitted beyond the guaranteed slots, on free memory. */
+  burst: boolean;
   state: CloneState;
   assignedAt: number;
   /** Restore to guest agent answering, ms. */
@@ -57,8 +63,21 @@ export interface CiStatus {
   /** Why not, when not. */
   reason?: string;
   draining: boolean;
-  slots: number;
+  /** Slot units that always start a job. */
+  guaranteedSlots: number;
+  /** All slot units, guaranteed and burst. */
+  burstSlots: number;
+  usedSlots: number;
+  /** Units in use beyond the guaranteed ones. */
+  burstUsed: number;
+  /** Guaranteed units free: a job of that many units starts, no question. */
   freeSlots: number;
+  /** Units beyond those a job could start in right now, the slice's memory allowing; 0 when it does not. */
+  burstFreeSlots: number;
+  /** ci.slice's memory, MiB (memory.ts); absent when unreadable (then no burst). */
+  memory?: { maxMiB: number; currentMiB: number; anonMiB: number; fileMiB: number; shmemMiB: number; freeMiB: number };
+  /** What a burst job needs free: the threshold plus a reserve per clone still starting, MiB. */
+  burstNeedMiB: number;
   /** The sizes this computer serves now (its golden image's, and larger ones by hotplug). */
   sizes: CiSize[];
   golden?: string;
@@ -73,7 +92,7 @@ export type CiRequest =
   | { op: 'assign'; jobId: string; size: CiSize; jitConfig: string; reject?: string }
   | { op: 'drain'; timeoutSec?: number; cancel?: boolean };
 
-export type CiErrorCode = 'unavailable' | 'full' | 'draining' | 'duplicate' | 'bad-request' | 'unsupported-size';
+export type CiErrorCode = 'unavailable' | 'full' | 'no-memory' | 'draining' | 'duplicate' | 'bad-request' | 'unsupported-size';
 
 export type CiResponse = ({ ok: true } & Record<string, unknown>) | { ok: false; error: string; code?: CiErrorCode };
 

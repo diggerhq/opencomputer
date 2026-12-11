@@ -552,9 +552,13 @@ environment, which any session can change.
 |---|---|---|
 | `OC_CI_ROOT` | `/data/ci` | set by `oc-ci-disk` (`deploy/vm/ci-disk.sh`): `/ci` on CI's own disk when attached, else `/data/ci`; golden images (`golden/<name>/`, `golden/current`), clone overlays (`clones/<k>/`), job logs (`logs/<jobId>.log`) |
 | `OC_CI_SHM` | `/dev/shm/oc-ci` | where the golden's snapshot is staged in RAM; clones restore from it |
-| `OC_CI_SLOTS` | `4` (1 to 32) | slot units; one is 2 vCPU / 8 GiB, and `2x8` / `4x16` / `8x32` jobs take 1 / 2 / 4 |
+| `OC_CI_SLOTS` | `4` (1 to 32) | guaranteed slot units; one is 2 vCPU / 8 GiB, and `2x8` / `4x16` / `8x32` jobs take 1 / 2 / 4. A job within them always starts |
+| `OC_CI_BURST_SLOTS` | `8` (at least `OC_CI_SLOTS`) | all slot units, guaranteed and burst. A job beyond the guaranteed ones starts only while `ci.slice` has the free memory below (`memory.max` less `memory.current` less reclaimable page cache), else it is refused `no-memory` |
+| `OC_CI_BURST_MIN_FREE_MIB` | `10240` | the free memory a burst job needs at admission |
+| `OC_CI_BURST_START_RESERVE_MIB` | `2048` | added to that for every clone still restoring or prepping (its memory has not arrived yet) |
+| `OC_CI_SLICE_CGROUP` | `/sys/fs/cgroup/ci.slice` | the cgroup read for that |
 | `OC_CI_GOLDEN` | `current` | the golden image's name under `golden/` (`[a-z0-9._-]`) |
-| `OC_CI_RESTORE_MODE` | `ondemand` | Cloud Hypervisor's `memory_restore_mode`: `ondemand`, `ondemand_no_background_fetch_pages`, `copy`, `copyonwrite` |
+| `OC_CI_RESTORE_MODE` | `ondemand_no_background_fetch_pages` | Cloud Hypervisor's `memory_restore_mode`: `ondemand_no_background_fetch_pages` (pages copied as the guest touches them), `ondemand` (also copies every other page in the background: each clone soon costs its whole memory), `copy`, `copyonwrite` |
 | `OC_CI_RESTORE_TIMEOUT_SEC` / `OC_CI_PREP_TIMEOUT_SEC` | `60` / `60` | restore until the guest agent answers; the guest's fresh identity |
 | `OC_CI_JOB_TIMEOUT_MIN` | `360` (at most 4320) | a job's longest run, then its VM is destroyed |
 | `OC_CI_KEEP_LOGS` | `50` | job logs kept in `logs/` |

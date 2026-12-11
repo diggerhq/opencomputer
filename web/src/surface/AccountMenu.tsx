@@ -13,6 +13,7 @@ import {
   Settings,
   SquareKanban,
   Sun,
+  Workflow,
 } from 'lucide-react'
 import { logout } from '@/api/client'
 import {
@@ -114,10 +115,7 @@ export function AccountMenu({
         ) : null}
         <DropdownMenuSeparator />
         {computer ? (
-          <DropdownMenuItem
-            className="min-h-11"
-            onClick={go('/computer/work')}
-          >
+          <DropdownMenuItem className="min-h-11" onClick={go('/computer/work')}>
             <SquareKanban className="size-4 opacity-60" aria-hidden />
             Work
           </DropdownMenuItem>
@@ -142,6 +140,12 @@ export function AccountMenu({
           <Plug className="size-4 opacity-60" aria-hidden />
           Connections
         </DropdownMenuItem>
+        {!SELFHOST && (
+          <DropdownMenuItem className="min-h-11" onClick={go('/ci')}>
+            <Workflow className="size-4 opacity-60" aria-hidden />
+            CI
+          </DropdownMenuItem>
+        )}
         <DropdownMenuSeparator />
         <DropdownMenuItem className="min-h-11" onClick={go('/settings')}>
           <Settings className="size-4 opacity-60" aria-hidden />

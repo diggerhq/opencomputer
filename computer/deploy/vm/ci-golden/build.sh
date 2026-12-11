@@ -112,14 +112,34 @@ write_files:
       Restart=always
       [Install]
       WantedBy=multi-user.target
+  - path: /usr/local/sbin/oc-ci-golden-install
+    permissions: '0755'
+    content: |
+      #!/bin/bash
+      # The golden's installs; any failure fails the build (build.sh looks for the OK line).
+      set -euxo pipefail
+      dl() { curl -fsSL --retry 8 --retry-delay 3 --retry-all-errors --connect-timeout 20 "\$@"; }
+      dl https://get.docker.com -o /tmp/get-docker.sh
+      for i in 1 2 3; do sh /tmp/get-docker.sh && break; sleep 10; [ "\$i" != 3 ]; done
+      usermod -aG docker runner
+      dl -o /tmp/$runner_tgz https://github.com/actions/runner/releases/download/v$RUNNER_VERSION/$runner_tgz
+      ${runner_check:-true}
+      mkdir -p /opt/runner
+      tar -xzf /tmp/$runner_tgz -C /opt/runner
+      /opt/runner/bin/installdependencies.sh
+      chown -R runner:runner /opt/runner
+      rm /tmp/$runner_tgz /tmp/get-docker.sh
+      systemctl enable oc-ci-guest.service docker.service
+      systemctl disable --now apt-daily.timer apt-daily-upgrade.timer unattended-upgrades.service motd-news.timer
+      docker --version
+      for t in git jq unzip zip make gcc python3 curl; do command -v "\$t"; done
+      touch /etc/cloud/cloud-init.disabled
+      truncate -s0 /etc/machine-id
+      cloud-init clean --logs
+      sync
+      echo OC-CI-GOLDEN-INSTALL-OK > /dev/console
 runcmd:
-  - [sh, -c, 'curl -fsSL https://get.docker.com | sh']
-  - [usermod, -aG, docker, runner]
-  - [sh, -c, 'curl -fsSL -o /tmp/$runner_tgz https://github.com/actions/runner/releases/download/v$RUNNER_VERSION/$runner_tgz && ${runner_check:-true} && mkdir -p /opt/runner && tar -xzf /tmp/$runner_tgz -C /opt/runner && /opt/runner/bin/installdependencies.sh && chown -R runner:runner /opt/runner && rm /tmp/$runner_tgz']
-  - [systemctl, enable, oc-ci-guest.service, docker.service]
-  - [systemctl, disable, --now, apt-daily.timer, apt-daily-upgrade.timer, unattended-upgrades.service, motd-news.timer]
-  - [touch, /etc/cloud/cloud-init.disabled]
-  - [sh, -c, 'truncate -s0 /etc/machine-id; cloud-init clean --logs; sync']
+  - [/usr/local/sbin/oc-ci-golden-install]
 power_state:
   mode: poweroff
   timeout: 60
@@ -162,7 +182,7 @@ wait_gone() {
 log "first boot (installs; 10-20 min)"
 vm --disk "path=$VIEW/seed.img,image_type=raw,readonly=on"
 wait_gone 2400
-grep -q "Cloud-init.*finished" "$WORK/serial.log" || log "note: no cloud-init 'finished' line on the serial console; check $WORK/serial.log"
+grep -aq OC-CI-GOLDEN-INSTALL-OK "$WORK/serial.log" || die "the installs failed; see $WORK/serial.log"
 rm -f "$WORK/seed.img" "$WORK/api.sock" "$WORK/vsock.sock"
 mv "$WORK/serial.log" "$WORK/serial-install.log"
 
