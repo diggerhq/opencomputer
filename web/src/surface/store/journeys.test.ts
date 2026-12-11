@@ -30,6 +30,7 @@ vi.setConfig({ testTimeout: 30_000 })
 const sleep = (ms: number) =>
   new Promise<void>((resolve) => setTimeout(resolve, ms))
 type Note = Parameters<Host['notify']>[0]
+type WaitingItem = Parameters<NonNullable<Host['waiting']>>[0][number]
 
 let stack: Stack
 let orgs = 0
@@ -59,6 +60,8 @@ async function open() {
   const computer = await stack.host(org)
   const net = me.net()
   const notes: Note[] = []
+  // Each list the host was told waits on the person (work 159).
+  const waits: WaitingItem[][] = []
   let loc: Location = NOWHERE
   const host: Host = {
     platform: 'web',
@@ -67,6 +70,7 @@ async function open() {
     connect: () => net.connect(),
     notify: (n) => void notes.push(n),
     badge: () => {},
+    waiting: (items) => void waits.push(items),
     openExternal: () => {},
     onOpen: () => {},
     location: {
@@ -187,6 +191,7 @@ async function open() {
     computer,
     s,
     notes,
+    waits,
     failures,
     wait,
     loose,
@@ -328,8 +333,17 @@ describe('journeys', () => {
   })
 
   it('J7/J8 a blocked thread: a dot on its row and on its track, announced once; answering clears it', async () => {
-    const { s, wait, track, settled, marks, notes, computer, startTrack } =
-      await open()
+    const {
+      s,
+      wait,
+      track,
+      settled,
+      marks,
+      notes,
+      waits,
+      computer,
+      startTrack,
+    } = await open()
     const { tid, threads } = await startTrack()
     const [sid, other] = threads
     expect(track(tid)!.mark).toBeNull()
@@ -362,6 +376,16 @@ describe('journeys', () => {
       askId,
       choices: [{ id: 'allow' }, { id: 'deny' }],
     })
+    // The menu bar icon hears which thread, once (work 159).
+    expect(waits.at(-1)).toEqual([
+      {
+        threadId: sid,
+        askId,
+        title: s.thread(sid)!.title,
+        body: notes[0].body,
+      },
+    ])
+    const told = waits.length
 
     const seen = marks(sid)
     s.answer(sid, askId, { decision: 'allow' })
@@ -377,6 +401,8 @@ describe('journeys', () => {
     expect(s.list().blocked).toBe(0)
     expect([...seen]).not.toContain('blocked')
     expect(notes).toHaveLength(1)
+    expect(waits.at(-1)).toEqual([])
+    expect(waits.length).toBe(told + 1)
   })
 
   it('J9 a thread with a pull request: ring, cleared by reading; Done, Undo, and a reply returns it to working', async () => {

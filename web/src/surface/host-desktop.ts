@@ -84,6 +84,7 @@ export function desktopHost(oc: Bridge): Host {
     },
     notify: (n) => oc.send({ t: 'notify', n }),
     badge: (count) => oc.send({ t: 'badge', count }),
+    waiting: (items) => oc.send({ t: 'waiting', items }),
     openExternal: (url) => oc.send({ t: 'open.external', url }),
     onOpen(cb) {
       open = cb

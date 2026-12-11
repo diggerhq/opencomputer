@@ -31,6 +31,8 @@ await Promise.all([
 mkdirSync(at('dist/shell'), { recursive: true })
 for (const f of ['signin.html', 'signin.css']) cpSync(at('src/shell', f), at('dist/shell', f))
 for (const f of ['index.html', 'placeholder.css']) cpSync(at('src/placeholder', f), at('dist/placeholder', f))
+// The menu bar icon's images, rendered by scripts/icon.mjs (work 159).
+cpSync(at('build/tray'), at('dist/tray'), { recursive: true })
 
 // Lane 4's second Vite entry. Its output directory is theirs to name; either is taken.
 rmSync(at('ui'), { recursive: true, force: true })

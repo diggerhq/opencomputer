@@ -22,17 +22,20 @@ import {
   safeStorage,
   session,
   shell,
+  Tray,
   type IpcMainEvent,
   type Session,
   type WebContents,
 } from 'electron'
-import { APP_ORIGIN, IPC_PRINCIPAL, IPC_TO_MAIN, IPC_TO_PAGE, type Frame, type MainToPage, type Notice, type OpenTarget, type PageToMain } from '../shared/bridge'
+import { APP_ORIGIN, IPC_HOTKEY, IPC_PRINCIPAL, IPC_TO_MAIN, IPC_TO_PAGE, type Frame, type MainToPage, type Notice, type OpenTarget, type PageToMain, type Waiting } from '../shared/bridge'
 import { Auth } from './auth'
 import { builtinVersion, chooseBundle, fetchBundle } from './bundle'
-import { edgeUrl, LIVE_PATH, START_HOTKEY, UI_BUNDLE_KEY, UPDATE_URL } from './config'
+import { edgeUrl, LIVE_PATH, UI_BUNDLE_KEY, UPDATE_URL } from './config'
 import { locationTarget, parseDeepLink } from './deeplink'
+import { iconFace, iconMenu, parseWaiting, settingsMenu } from './menubar'
 import { Router } from './router'
 import { createHandler } from './scheme'
+import { hotkeyLabel, parseSettings, type Settings } from './settings'
 import { LiveSocket } from './socket'
 import { autoUpdater } from 'electron-updater'
 import { channelOf, CHECK_EVERY_MS, menuLabel, Updates } from './updates'
@@ -89,6 +92,7 @@ async function main(): Promise<void> {
   const credentialFile = join(userData, 'credential.bin')
   const stateFile = join(userData, 'window-state.json')
   const backupRoot = join(userData, 'backup')
+  const settingsFile = join(userData, 'settings.json')
 
   const auth = new Auth({
     edge,
@@ -313,7 +317,57 @@ async function main(): Promise<void> {
     notification.show()
   }
 
-  // ---- The badge ----
+  // ---- Settings (work 159) ----
+
+  let settings: Settings = parseSettings(existsSync(settingsFile) ? readFileSync(settingsFile, 'utf8') : null)
+  function setSettings(change: Partial<Settings>): void {
+    const hotkeyChanged = 'hotkey' in change && change.hotkey !== settings.hotkey
+    settings = { ...settings, ...change }
+    writeFileSync(settingsFile, JSON.stringify(settings, null, 2))
+    if (hotkeyChanged) registerHotkey(true)
+    showBadge()
+    setMenu()
+  }
+
+  // ---- What waits on the person: the badge and the menu bar icon ----
+
+  // The page sends the count (`badge`) and, from work 159, which threads (`waiting`).
+  let waitingCount = 0
+  let waiting: Waiting[] = []
+
+  function showBadge(): void {
+    badge(settings.dockBadge ? waitingCount : 0)
+    showTray()
+  }
+
+  let tray: Tray | null = null
+  const trayImage = (dot: boolean) =>
+    nativeImage.createFromPath(join(app.getAppPath(), 'dist', 'tray', `${dot ? 'trayDot' : 'tray'}${process.platform === 'darwin' ? 'Template' : ''}.png`))
+  function showTray(): void {
+    if (!auth.principal || settings.menuBar === 'off') {
+      tray?.destroy()
+      tray = null
+      return
+    }
+    const face = iconFace(waitingCount, settings.menuBar)
+    if (!tray) {
+      tray = new Tray(trayImage(face.dot))
+      // Windows opens a tray icon's menu on a right click only.
+      tray.on('click', () => process.platform === 'win32' && tray?.popUpContextMenu())
+    } else tray.setImage(trayImage(face.dot))
+    if (process.platform === 'darwin') tray.setTitle(face.title)
+    tray.setToolTip(face.tooltip)
+    tray.setContextMenu(
+      Menu.buildFromTemplate(
+        iconMenu(waiting, waitingCount, settings, {
+          open: (target) => deliverOpen(target),
+          showMain: () => void showMain(),
+          set: setSettings,
+          quit: () => app.quit(),
+        }),
+      ),
+    )
+  }
 
   // macOS and Linux (Unity's launcher API) count on the app's icon; Windows
   // has no count, so the taskbar button gets a dot.
@@ -370,6 +424,9 @@ async function main(): Promise<void> {
   ipcMain.on(IPC_PRINCIPAL, (event) => {
     event.returnValue = trusted(event) && onApp(event.sender) ? auth.principal : null
   })
+  ipcMain.on(IPC_HOTKEY, (event) => {
+    event.returnValue = trusted(event) && settings.hotkey ? hotkeyLabel(settings.hotkey) : null
+  })
 
   const isString = (v: unknown, max: number): v is string => typeof v === 'string' && v.length <= max
   const isBackup = (v: unknown): v is 'queue' | 'drafts' => v === 'queue' || v === 'drafts'
@@ -424,8 +481,20 @@ async function main(): Promise<void> {
         }
         return
       case 'badge':
-        if (Number.isInteger(msg.count) && msg.count >= 0) badge(Math.min(msg.count, 9999))
+        if (Number.isInteger(msg.count) && msg.count >= 0) {
+          waitingCount = Math.min(msg.count, 9999)
+          showBadge()
+        }
         return
+      case 'waiting': {
+        const items = parseWaiting(msg.items)
+        if (items) {
+          waiting = items
+          waitingCount = items.length
+          showBadge()
+        }
+        return
+      }
       case 'notify': {
         const n = msg.n
         if (!n || !isString(n.threadId, 64) || !isString(n.title, 256) || !isString(n.body, 1024)) return
@@ -442,10 +511,22 @@ async function main(): Promise<void> {
 
   // ---- Signed in, signed out ----
 
+  // S11: the hotkey brings the window forward at the start box. Only one is
+  // ever registered: the person's choice, while signed in.
+  let hotkey: string | null = null
+  function registerHotkey(chosen = false): void {
+    if (hotkey) globalShortcut.unregister(hotkey)
+    hotkey = null
+    if (!auth.principal || !settings.hotkey) return
+    if (globalShortcut.register(settings.hotkey, () => deliverOpen({ new: true }))) hotkey = settings.hotkey
+    // Another app holds it. Said when the person just chose it; at launch it stays quiet.
+    else if (chosen) void tellUpdate({ title: `${hotkeyLabel(settings.hotkey)} is taken`, detail: 'Another app uses this shortcut. Choose another in Settings > New Thread Shortcut.' })
+  }
+
   function signedIn(): void {
     socket.start()
-    // S11: the hotkey brings the window forward at the start box.
-    if (!globalShortcut.isRegistered(START_HOTKEY)) globalShortcut.register(START_HOTKEY, () => deliverOpen({ new: true }))
+    registerHotkey()
+    showTray()
   }
 
   auth.onChange((principal) => {
@@ -458,9 +539,11 @@ async function main(): Promise<void> {
     // Signed out, or the credential was refused (section 20): the page is
     // told, then everything kept for that principal goes.
     socket.stop()
-    globalShortcut.unregister(START_HOTKEY)
+    registerHotkey()
     for (const win of windows()) send(win.webContents, { t: 'signed-out' })
-    badge(0)
+    waitingCount = 0
+    waiting = []
+    showBadge()
     windowState = { bounds: windowState.bounds }
     saveWindowState()
     rmSync(backupRoot, { recursive: true, force: true })
@@ -517,6 +600,8 @@ async function main(): Promise<void> {
                   { label: `About ${app.name}`, click: about },
                   updateItem,
                   { type: 'separator' as const },
+                  { label: 'Settings', submenu: settingsMenu(settings, { set: setSettings }) },
+                  { type: 'separator' as const },
                   { label: 'Sign Out', click: () => void auth.signOut() },
                   { type: 'separator' as const },
                   { role: 'hide' as const },
@@ -536,7 +621,14 @@ async function main(): Promise<void> {
             // On a Mac these are in the app's menu.
             ...(process.platform === 'darwin'
               ? []
-              : [{ type: 'separator' as const }, { label: 'Sign Out', click: () => void auth.signOut() }, { type: 'separator' as const }, { role: 'quit' as const }]),
+              : [
+                  { type: 'separator' as const },
+                  { label: 'Settings', submenu: settingsMenu(settings, { set: setSettings }) },
+                  { type: 'separator' as const },
+                  { label: 'Sign Out', click: () => void auth.signOut() },
+                  { type: 'separator' as const },
+                  { role: 'quit' as const },
+                ]),
           ],
         },
         { role: 'editMenu' as const },
