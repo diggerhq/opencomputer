@@ -43,6 +43,15 @@
 // stays there: no park, wake, resize, disk growth or alarm step; `delete`
 // only forgets the row. Whether the computer is usable is whether its host
 // is connected (`view().connected`).
+//
+// CI disk (work 168, `enableCiDisk`): a computer with CI on has a second
+// Premium SSD v2 disk at LUN 1 (`ci_disk_gib` set), which the host mounts at
+// /ci. Create and wake PUT it before the VM, in the row's zone, and the VM PUT
+// attaches it. A computer that is already running gets it hot-attached by the
+// alarm (`ci_disk_pending`, like `tags_pending`). It is CI's alone: any
+// failure to create or attach it is logged and retried later, never fails the
+// computer, which then runs without it (CI falls back to /data/ci). Parking
+// keeps it; deleting the computer deletes it (it holds only a cache).
 
 import type { CloudResource, CloudResourceKind, CloudTarget } from "./cloud-contract.js";
 import { CloudError, type ComputerCloud } from "./cloud.js";
@@ -51,6 +60,11 @@ import type { PublicComputerState } from "../contract.js";
 import { type FailureCode, failureMessage } from "./failure.js";
 import { POOL_TAG, computerName, ownerTag } from "../../../ids/computer-names.js";
 import { type Placement, candidates, isCapacity, isQuota, nvmeSize, sizeShape, validSize } from "./placement.js";
+
+/** The CI disk's size when CI is turned on (work 168; the platform's resources.ts CI_DISK_GIB). */
+export const CI_DISK_GIB = 256;
+/** The CI disk's LUN on the VM; the data disk is at 0. */
+const CI_DISK_LUN = 1;
 
 export type ComputerState =
   | "provisioning"
@@ -146,6 +160,10 @@ export type ComputerRow = {
   preferredSize: string | null;
   /** JSON `Attempt`: the placements of the create or wake under way (or last run). Null on rows from before work 106. */
   attempt: string | null;
+  /** Work 168: the CI disk's size, when CI is on; null: no CI disk. */
+  ciDiskGiB: number | null;
+  /** The CI disk is wanted but not attached yet: the alarm attaches it to the running VM. */
+  ciDiskPending: number;
   createdAt: number;
   updatedAt: number;
 };
@@ -214,7 +232,7 @@ const SELECT = `SELECT organization_id AS organizationId, state, size, disk_gib 
   ssh_public_key AS sshPublicKey, attempts, last_error AS lastError, failure_code AS failureCode, wake_after_park AS wakeAfterPark,
   delete_disk AS deleteDisk, os_initialized AS osInitialized, data_used AS dataUsed, replace_failed_vm AS replaceFailedVm, wakes,
   resource_prefix AS resourcePrefix, pool_slot AS poolSlot, tags_pending AS tagsPending,
-  preferred_size AS preferredSize, attempt, created_at AS createdAt,
+  preferred_size AS preferredSize, attempt, ci_disk_gib AS ciDiskGiB, ci_disk_pending AS ciDiskPending, created_at AS createdAt,
   updated_at AS updatedAt FROM computer WHERE id = 1`;
 
 const PUBLIC_STATE: Record<Exclude<ComputerState, "deleted" | "transferred">, PublicComputerState> = {
@@ -254,6 +272,8 @@ export class ComputerLifecycle {
         tags_pending INTEGER NOT NULL DEFAULT 0,
         preferred_size TEXT,
         attempt TEXT,
+        ci_disk_gib INTEGER,
+        ci_disk_pending INTEGER NOT NULL DEFAULT 0,
         created_at INTEGER NOT NULL,
         updated_at INTEGER NOT NULL
       );
@@ -280,6 +300,9 @@ export class ComputerLifecycle {
            ELSE 'internal' END
          WHERE state = 'failed'`,
       ],
+      // Work 168: no computer had a CI disk before.
+      ["ci_disk_gib INTEGER"],
+      ["ci_disk_pending INTEGER NOT NULL DEFAULT 0"],
     ];
     for (const [column, backfill] of added) {
       try {
@@ -606,6 +629,35 @@ export class ComputerLifecycle {
     return { status: 200 };
   }
 
+  /**
+   * Turns the CI disk on (work 168): idempotent. A running computer gets it
+   * hot-attached by the alarm (which only looks when it is attached already:
+   * calling again is how an attach that gave up is tried again); a parked,
+   * failed or still starting one on its next create or wake. 202: on its
+   * way. The disk keeps the size it was first given (409 for another).
+   */
+  async enableCiDisk(diskGiB: number = CI_DISK_GIB): Promise<LifecycleReply> {
+    const row = this.row();
+    if (!row || row.state === "deleted" || row.state === "transferred") return { status: 404, error: "no computer" };
+    if (this.selfManaged()) return { status: 409, error: SELF_MANAGED };
+    if (!Number.isInteger(diskGiB) || diskGiB < 1 || diskGiB > MAX_DISK_GIB) return { status: 400, error: `invalid disk size ${diskGiB}` };
+    if (row.ciDiskGiB !== null && row.ciDiskGiB !== diskGiB) {
+      return { status: 409, error: `the CI disk is ${row.ciDiskGiB} GiB already` };
+    }
+    if (row.state === "deleting") return { status: 409, error: "the computer is being deleted" };
+    // Running (or restarting on a new size): attach it now. Otherwise the next create or wake builds it.
+    const running = row.state === "ready" || row.state === "resizing";
+    this.deps.sql.exec(
+      "UPDATE computer SET ci_disk_gib = ?, ci_disk_pending = ?, updated_at = ? WHERE id = 1",
+      diskGiB,
+      running ? 1 : 0,
+      this.now(),
+    );
+    console.log(JSON.stringify({ level: "info", event: "computer.ci_disk_enabled", accountId: row.organizationId, diskGiB, state: row.state }));
+    if (row.state === "ready" || row.state === "provisioning" || row.state === "waking") await this.deps.setAlarm(this.now());
+    return { status: 202 };
+  }
+
   /** Deletes the VM, NIC and OS disk; the data disk only with `deleteDisk`. */
   async delete(options: { deleteDisk?: boolean } = {}): Promise<LifecycleReply> {
     const row = this.row();
@@ -629,13 +681,17 @@ export class ComputerLifecycle {
     const row = this.row();
     if (!row || this.selfManaged()) return;
     if (row.state === "ready" && row.tagsPending) return this.moveTags(row);
+    if (row.state === "ready" && row.ciDiskPending) return this.attachCiDisk(row);
     let next: number | null;
     try {
       if (row.state === "provisioning" || row.state === "waking") next = await this.ensureRunning(row);
       else if (row.state === "resizing") next = await this.awaitResize(row);
       else if (row.state === "parking") next = await this.teardown(row, ["vm", "nic"], "parked");
       else if (row.state === "deleting") {
-        next = await this.teardown(row, ["vm", "nic", "osDisk", ...(row.deleteDisk ? (["dataDisk"] as const) : [])], "deleted");
+        // The CI disk is a cache: it goes with the computer, kept data disk or not. Only a
+        // computer with CI on asks (a platform from before work 168 refuses the kind).
+        const ci = row.ciDiskGiB !== null ? (["ciDisk"] as const) : [];
+        next = await this.teardown(row, ["vm", "nic", "osDisk", ...ci, ...(row.deleteDisk ? (["dataDisk"] as const) : [])], "deleted");
       } else return;
       this.deps.sql.exec("UPDATE computer SET attempts = 0 WHERE id = 1 AND state = ?", row.state);
     } catch (error) {
@@ -677,6 +733,7 @@ export class ComputerLifecycle {
       await this.deps.cloud().claimTags(this.target(row));
       this.deps.sql.exec("UPDATE computer SET tags_pending = 0, attempts = 0, updated_at = ? WHERE id = 1", this.now());
       console.log(JSON.stringify({ level: "info", event: "computer.pool_tags_moved", accountId: row.organizationId, poolSlot: row.poolSlot }));
+      if (this.row()?.ciDiskPending) await this.deps.setAlarm(this.now());
     } catch (error) {
       const attempts = row.attempts + 1;
       const fatal = error instanceof ComputersNotConfigured || (error instanceof CloudError && !error.retryable);
@@ -700,6 +757,14 @@ export class ComputerLifecycle {
     if (disk?.zone && disk.zone !== row.zone) return this.clearZone(row, disk);
     disk ??= await cloud.putDataDisk(target, { diskGiB: row.diskGiB, zone: row.zone });
     if (!succeeded(disk)) return POLL_MS;
+
+    // CI's disk, when CI is on: built before the VM so its PUT attaches it.
+    let ciDisk = false;
+    if (row.ciDiskGiB !== null) {
+      const ci = await this.ensureCiDisk(row);
+      if (ci === "wait") return POLL_MS;
+      ciDisk = ci === "ready";
+    }
 
     let nic = this.ours(row, await cloud.get(target, "nic"), "network interface");
     nic ??= await cloud.putNic(target);
@@ -728,7 +793,7 @@ export class ComputerLifecycle {
       if (!osDisk && row.osInitialized) this.deps.sql.exec("UPDATE computer SET os_initialized = 0 WHERE id = 1");
       try {
         vm = osDisk
-          ? await cloud.putVm(target, { size: row.size, zone: row.zone, mode: "attach", sshPublicKey: row.sshPublicKey })
+          ? await cloud.putVm(target, { size: row.size, zone: row.zone, mode: "attach", sshPublicKey: row.sshPublicKey, ...(ciDisk ? { ciDisk } : {}) })
           : await cloud.putVm(target, {
               size: row.size,
               zone: row.zone,
@@ -736,6 +801,7 @@ export class ComputerLifecycle {
               sshPublicKey: row.sshPublicKey,
               gatewayUrl: this.deps.gatewayUrl(org),
               hostToken: await this.deps.hostToken(org),
+              ...(ciDisk ? { ciDisk } : {}),
             });
       } catch (error) {
         // Refused outright for capacity or quota (a zone's capacity is more often a VM that ends up Failed, below).
@@ -760,6 +826,9 @@ export class ComputerLifecycle {
     } catch (error) {
       console.warn(JSON.stringify({ level: "warn", event: "computer.os_disk_tag_failed", accountId: org, message: message(error) }));
     }
+    // A VM that was there before CI was turned on, or built without its disk: the alarm attaches it once ready.
+    const ciPending = row.ciDiskGiB !== null && !vm.dataDiskLuns?.includes(CI_DISK_LUN);
+    this.deps.sql.exec("UPDATE computer SET ci_disk_pending = ? WHERE id = 1", ciPending ? 1 : 0);
     this.ready(row);
     const attempt = readAttempt(row);
     console.log(
@@ -774,7 +843,7 @@ export class ComputerLifecycle {
       }),
     );
     this.deps.onReady?.();
-    return null;
+    return ciPending ? 0 : null;
   }
 
   private async awaitResize(row: ComputerRow): Promise<number | null> {
@@ -788,7 +857,8 @@ export class ComputerLifecycle {
     this.ready(row);
     // Messages queued during the restart go now.
     this.deps.onReady?.();
-    return null;
+    // CI was turned on during the restart: attach its disk now.
+    return this.row()?.ciDiskPending ? 0 : null;
   }
 
   /** Each resource in order, waiting for the one before to be gone: the VM holds the NIC and disks. */
@@ -808,6 +878,81 @@ export class ComputerLifecycle {
       await this.wake();
     }
     return null;
+  }
+
+  /**
+   * The CI disk in the row's zone, for a create or wake: "ready" to attach,
+   * "wait" while it is being built (or a stale one in another zone goes), or
+   * "skip": it could not be had, so the VM comes up without it and the alarm
+   * tries again once ready (`ci_disk_pending`). Never throws.
+   */
+  private async ensureCiDisk(row: ComputerRow): Promise<"ready" | "wait" | "skip"> {
+    try {
+      const next = await this.ciDiskStep(row);
+      return next === null ? "ready" : "wait";
+    } catch (error) {
+      console.warn(
+        JSON.stringify({ level: "warn", event: "computer.ci_disk_skipped", accountId: row.organizationId, state: row.state, message: message(error) }),
+      );
+      return "skip";
+    }
+  }
+
+  /**
+   * One step towards the CI disk existing in the row's zone: null when it
+   * does; otherwise how long to wait. A disk left in another zone (the row
+   * fell back while it was built) is deleted and built again: it is a cache.
+   */
+  private async ciDiskStep(row: ComputerRow): Promise<number | null> {
+    const cloud = this.deps.cloud();
+    const target = this.target(row);
+    let disk = this.ours(row, await cloud.get(target, "ciDisk"), "CI disk");
+    if (disk?.provisioningState === "Deleting") return POLL_MS;
+    if (disk?.zone && disk.zone !== row.zone) {
+      await cloud.delete(target, "ciDisk");
+      return POLL_MS;
+    }
+    disk ??= await cloud.putCiDisk(target, { diskGiB: row.ciDiskGiB ?? CI_DISK_GIB, zone: row.zone });
+    return succeeded(disk) ? null : POLL_MS;
+  }
+
+  /**
+   * A running computer whose CI disk is not attached yet (`ci_disk_pending`):
+   * build the disk, then hot-attach it to the VM (Azure attaches a data disk
+   * to a running VM; the host mounts it when it appears). Like `moveTags`,
+   * failures back off and then stop, never failing the computer; the next
+   * wake or `enableCiDisk` tries again.
+   */
+  private async attachCiDisk(row: ComputerRow): Promise<void> {
+    let next: number | null;
+    try {
+      next = await this.ciDiskStep(row);
+      if (next === null) {
+        const cloud = this.deps.cloud();
+        const vm = this.ours(row, await cloud.get(this.target(row), "vm"), "VM");
+        if (!vm) throw new Fatal("inconsistent", "the VM no longer exists");
+        if (vm.provisioningState !== "Succeeded") next = POLL_MS;
+        else if (vm.dataDiskLuns?.includes(CI_DISK_LUN)) {
+          this.deps.sql.exec("UPDATE computer SET ci_disk_pending = 0, attempts = 0, updated_at = ? WHERE id = 1 AND state = 'ready'", this.now());
+          console.log(JSON.stringify({ level: "info", event: "computer.ci_disk_attached", accountId: row.organizationId, diskGiB: row.ciDiskGiB }));
+        } else {
+          await cloud.attachCiDisk(this.target(row));
+          next = POLL_MS;
+        }
+      }
+    } catch (error) {
+      const attempts = row.attempts + 1;
+      const fatal = error instanceof Fatal || error instanceof ComputersNotConfigured || (error instanceof CloudError && !error.retryable);
+      console.error(
+        JSON.stringify({ level: "error", event: "computer.ci_disk_failed", accountId: row.organizationId, attempts, fatal, message: message(error) }),
+      );
+      const giveUp = fatal || attempts >= MAX_ATTEMPTS;
+      // Giving up drops the flag, so other alarms do not try again; the next wake or enable does.
+      this.deps.sql.exec("UPDATE computer SET attempts = ?, ci_disk_pending = ? WHERE id = 1", giveUp ? 0 : attempts, giveUp ? 0 : 1);
+      if (giveUp) return;
+      next = backoffMs(attempts);
+    }
+    if (next !== null) await this.deps.setAlarm(this.now() + next);
   }
 
   /** A resource under our name that another organization's tag claims is not ours to change. */

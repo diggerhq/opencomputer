@@ -23,6 +23,9 @@
 #     pinned releases, sha256-checked, downloaded only when the file differs
 #   /usr/local/libexec/oc-ci/oc-ci-vm (deploy/vm/ci-vm.sh), root's, the only thing oc-ci
 #     runs as root, by the one line in /etc/sudoers.d/oc-ci
+#   /usr/local/libexec/oc-ci/oc-ci-disk (deploy/vm/ci-disk.sh) with oc-ci-disk.service (before
+#     oc-ci) and oc-ci-disk.timer (every 2 minutes): CI's own disk at LUN 1, when the gateway
+#     attached one, mounted at /ci and made OC_CI_ROOT; without it CI uses /data/ci
 #   /data/ci/{golden,clones,logs} (oc-ci, 0750), /dev/shm/oc-ci and /run/oc-ci-vm (tmpfiles),
 #     /dev/userfaultfd to group oc-ci (udev; the VMM's on-demand restore)
 #   /etc/opencomputer/ci.env (only when missing: the operator's settings, src/ci/config.ts)
@@ -116,6 +119,7 @@ install_all() {
   pinned "$CH_URL/ch-remote-static" "$CH_REMOTE_SHA256" "$LIBEXEC/ch-remote" 0755
   pinned "$FW_URL" "$FW_SHA256" "$SHARE/CLOUDHV.fd" 0644
   install -m 0755 -o root -g root "$HERE/ci-vm.sh" "$LIBEXEC/oc-ci-vm"
+  install -m 0755 -o root -g root "$HERE/ci-disk.sh" "$LIBEXEC/oc-ci-disk"
 
   local sudoers tmp
   sudoers="# Written by deploy/vm/ci-runner.sh: oc-ci's one root command (it validates its arguments).
@@ -141,6 +145,8 @@ $USER_ ALL=(root) NOPASSWD: $LIBEXEC/oc-ci-vm"
 
   [[ -f "$CI_ENV" ]] || cat > "$CI_ENV" <<'EOF'
 # oc-ci settings (work 168; src/ci/config.ts, README "CI runners"). Kept across updates.
+# OC_CI_ROOT is oc-ci-disk's (deploy/vm/ci-disk.sh): /ci on CI's own disk, else /data/ci.
+# Set it to any other path to keep it yours.
 # OC_CI_ROOT=/data/ci
 # OC_CI_SLOTS=4
 # OC_CI_GOLDEN=current
@@ -167,6 +173,32 @@ ExecStop=$LIBEXEC/oc-ci-vm host-net down
 [Install]
 WantedBy=multi-user.target
 EOF
+  put "$UNITS/oc-ci-disk.service" <<EOF
+# Written by deploy/vm/ci-runner.sh.
+[Unit]
+Description=oc-ci: CI's own disk at /ci, and OC_CI_ROOT (work 168)
+After=local-fs.target
+Before=oc-ci.service
+
+[Service]
+Type=oneshot
+ExecStart=$LIBEXEC/oc-ci-disk run
+
+[Install]
+WantedBy=multi-user.target
+EOF
+  put "$UNITS/oc-ci-disk.timer" <<EOF
+# Written by deploy/vm/ci-runner.sh.
+[Unit]
+Description=oc-ci: mount CI's disk once the gateway hot-attaches it
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=2min
+
+[Install]
+WantedBy=timers.target
+EOF
   put "$UNITS/oc-ci.service" <<EOF
 # Written by deploy/vm/ci-runner.sh.
 [Unit]
@@ -175,7 +207,9 @@ ConditionPathExists=$MARKER
 ConditionPathExists=/dev/kvm
 ConditionPathExists=$UNITS/ci.slice
 Requires=oc-ci-net.service
-After=oc-ci-net.service network-online.target slack-presence-limits.service
+Wants=oc-ci-disk.service
+After=oc-ci-net.service oc-ci-disk.service network-online.target slack-presence-limits.service
+# /ci (CI's disk) is not required: oc-ci-disk.service points OC_CI_ROOT at /data/ci without it.
 RequiresMountsFor=/data
 
 [Service]
@@ -204,7 +238,10 @@ EOF
   local units_changed=$CHANGED
   if (( units_changed )); then systemctl daemon-reload; fi
   udevadm control --reload 2>/dev/null || true
-  systemctl enable -q oc-ci-net.service oc-ci.service
+  systemctl enable -q oc-ci-net.service oc-ci.service oc-ci-disk.service
+  systemctl enable -q --now oc-ci-disk.timer
+  # CI's disk now rather than at the next tick; a failure leaves CI on /data/ci.
+  "$LIBEXEC/oc-ci-disk" run || warn "oc-ci-disk failed; CI stays on its current root"
 
   if [[ -f "$MARKER" ]]; then
     command -v qemu-img >/dev/null || apt_qemu

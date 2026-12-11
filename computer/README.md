@@ -550,7 +550,7 @@ environment, which any session can change.
 
 | Variable | Default | |
 |---|---|---|
-| `OC_CI_ROOT` | `/data/ci` | golden images (`golden/<name>/`, `golden/current`), clone overlays (`clones/<k>/`), job logs (`logs/<jobId>.log`) |
+| `OC_CI_ROOT` | `/data/ci` | set by `oc-ci-disk` (`deploy/vm/ci-disk.sh`): `/ci` on CI's own disk when attached, else `/data/ci`; golden images (`golden/<name>/`, `golden/current`), clone overlays (`clones/<k>/`), job logs (`logs/<jobId>.log`) |
 | `OC_CI_SHM` | `/dev/shm/oc-ci` | where the golden's snapshot is staged in RAM; clones restore from it |
 | `OC_CI_SLOTS` | `4` (1 to 32) | slot units; one is 2 vCPU / 8 GiB, and `2x8` / `4x16` / `8x32` jobs take 1 / 2 / 4 |
 | `OC_CI_GOLDEN` | `current` | the golden image's name under `golden/` (`[a-z0-9._-]`) |

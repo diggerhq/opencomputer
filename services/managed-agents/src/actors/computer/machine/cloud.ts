@@ -33,6 +33,10 @@ export interface ComputerCloud {
   missing(): Promise<string[]>;
   get(target: CloudTarget, kind: CloudResourceKind, options?: { instanceView?: boolean }): Promise<CloudResource | null>;
   putDataDisk(target: CloudTarget, spec: { diskGiB: number; zone: string }): Promise<CloudResource>;
+  /** The CI disk (work 168). */
+  putCiDisk(target: CloudTarget, spec: { diskGiB: number; zone: string }): Promise<CloudResource>;
+  /** Hot-attaches the CI disk at LUN 1 to the existing VM; answers the VM. */
+  attachCiDisk(target: CloudTarget): Promise<CloudResource>;
   putNic(target: CloudTarget): Promise<CloudResource>;
   putVm(
     target: CloudTarget,
@@ -43,6 +47,7 @@ export interface ComputerCloud {
       sshPublicKey: string;
       gatewayUrl?: string;
       hostToken?: string;
+      ciDisk?: boolean;
     },
   ): Promise<CloudResource>;
   resizeVm(target: CloudTarget, size: string): Promise<CloudResource>;
@@ -84,6 +89,14 @@ export class PlatformComputerCloud implements ComputerCloud {
 
   async putDataDisk(target: CloudTarget, spec: { diskGiB: number; zone: string }) {
     return required(await this.call({ op: "putDataDisk", ...target, ...spec }));
+  }
+
+  async putCiDisk(target: CloudTarget, spec: { diskGiB: number; zone: string }) {
+    return required(await this.call({ op: "putCiDisk", ...target, ...spec }));
+  }
+
+  async attachCiDisk(target: CloudTarget) {
+    return required(await this.call({ op: "attachCiDisk", ...target }));
   }
 
   async putNic(target: CloudTarget) {

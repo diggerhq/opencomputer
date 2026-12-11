@@ -2008,6 +2008,16 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
     return this.lifecycle.growDisk(diskGiB);
   }
 
+  /**
+   * Turns on the computer's CI disk (work 168): a second disk at LUN 1 the
+   * host mounts at /ci. Idempotent; a running computer gets it hot-attached,
+   * any other on its next create or wake. PR 4 calls it for Max organizations.
+   */
+  enableComputerCi(accountId: string, diskGiB?: number): Promise<LifecycleReply> {
+    this.bind(accountId);
+    return this.lifecycle.enableCiDisk(diskGiB);
+  }
+
   // ------------------------------------------------------------------ preview URLs (work 074; the previews Worker asks)
 
   /** The `preview` part of a welcome; never fails the welcome (a broken tunnel row only costs previews). */

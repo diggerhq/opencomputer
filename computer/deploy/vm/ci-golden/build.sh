@@ -27,7 +27,7 @@
 # HOTPLUG_MIB (room to resize to larger sizes after restore; unverified, see
 # work 168), DISK_GB=40, RUNNER_VERSION, RUNNER_SHA256 (optional),
 # GUEST_DNS=168.63.129.16 (Azure's; the clones' rules allow only it),
-# SETTLE_SEC=30, CI_ROOT=/data/ci.
+# SETTLE_SEC=30, CI_ROOT (ci.env's OC_CI_ROOT, else /data/ci).
 set -euo pipefail
 
 NAME="${1:-}"
@@ -44,6 +44,8 @@ RUNNER_VERSION="${RUNNER_VERSION:-2.339.0}"
 RUNNER_SHA256="${RUNNER_SHA256:-}"
 GUEST_DNS="${GUEST_DNS:-168.63.129.16}"
 SETTLE_SEC="${SETTLE_SEC:-30}"
+# oc-ci's root, as ci-vm.sh reads it: /ci on CI's own disk (ci-disk.sh), else /data/ci.
+CI_ROOT="${CI_ROOT:-$(sed -n "s/^[[:space:]]*OC_CI_ROOT=[\"']\{0,1\}\([^\"']*\)[\"']\{0,1\}[[:space:]]*\$/\1/p" /etc/opencomputer/ci.env 2>/dev/null | tail -1)}"
 CI_ROOT="${CI_ROOT:-/data/ci}"
 IMG_BASE=https://cloud-images.ubuntu.com/noble/current
 IMG=noble-server-cloudimg-amd64.img

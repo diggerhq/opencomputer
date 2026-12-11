@@ -25,6 +25,8 @@ class FakeCloud implements ComputerCloud {
   /** Where every VM PUT asked to be. */
   vmPlacements: string[] = [];
   failNext?: CloudError;
+  /** Thrown by every CI disk call (work 168): a platform without them, or a refusal. */
+  ciFails?: CloudError;
   missingNames: string[] = [];
 
   private check(call: string, target?: CloudTarget) {
@@ -68,19 +70,38 @@ class FakeCloud implements ComputerCloud {
     return this.create("dataDisk", { diskSizeGB: spec.diskGiB, zone: spec.zone });
   }
 
+  async putCiDisk(target: CloudTarget, spec: { diskGiB: number; zone: string }) {
+    this.check("PUT ciDisk", target);
+    if (this.ciFails) throw this.ciFails;
+    return this.create("ciDisk", { diskSizeGB: spec.diskGiB, zone: spec.zone });
+  }
+
+  async attachCiDisk(target: CloudTarget) {
+    this.check("PATCH vm ciDisk", target);
+    if (this.ciFails) throw this.ciFails;
+    const vm = this.resources.get("vm")!;
+    Object.assign(vm, { dataDiskLuns: [0, 1], provisioningState: "Updating" });
+    return { ...vm };
+  }
+
   async putNic(target: CloudTarget) {
     this.check("PUT nic", target);
     return this.create("nic");
   }
 
-  async putVm(target: CloudTarget, spec: { size: string; zone: string; mode: "create" | "attach"; hostToken?: string; gatewayUrl?: string }) {
+  async putVm(
+    target: CloudTarget,
+    spec: { size: string; zone: string; mode: "create" | "attach"; hostToken?: string; gatewayUrl?: string; ciDisk?: boolean },
+  ) {
     this.check(`PUT vm ${spec.mode}`, target);
     this.vmPuts.push(spec);
     this.vmPlacements.push(`${spec.size}@${spec.zone}`);
     const diskZone = this.resources.get("dataDisk")?.zone;
     if (diskZone && diskZone !== spec.zone) throw new CloudError(400, "BadRequest", "the disk and the VM are in different zones");
+    const ciZone = this.resources.get("ciDisk")?.zone;
+    if (spec.ciDisk && ciZone !== spec.zone) throw new CloudError(400, "BadRequest", "the CI disk is missing or in another zone");
     if (spec.mode === "create") this.resources.set("osDisk", { provisioningState: "Succeeded", organization: null });
-    return this.create("vm", { vmSize: spec.size, zone: spec.zone });
+    return this.create("vm", { vmSize: spec.size, zone: spec.zone, dataDiskLuns: spec.ciDisk ? [0, 1] : [0] });
   }
 
   async resizeVm(target: CloudTarget, size: string) {
@@ -164,6 +185,15 @@ async function settle(limit = 20) {
   for (let i = 0; i < limit; i += 1) {
     const state = lifecycle.row()?.state;
     if (!state || !["provisioning", "waking", "parking", "deleting", "resizing"].includes(state)) return;
+    now += POLL_MS;
+    await lifecycle.tick();
+  }
+}
+
+/** `settle`, then the alarms of a ready computer with work left (the CI disk). */
+async function settleAll(limit = 20) {
+  await settle(limit);
+  for (let i = 0; i < limit && lifecycle.row()?.state === "ready" && lifecycle.row()?.ciDiskPending; i += 1) {
     now += POLL_MS;
     await lifecycle.tick();
   }
@@ -811,6 +841,164 @@ describe("computer lifecycle", () => {
   });
 });
 
+// Work 168: CI's own disk at LUN 1.
+describe("CI disk", () => {
+  it("a computer with CI on gets its disk before the VM, in its zone, attached by the VM PUT", async () => {
+    await lifecycle.create(ORG, OPTIONS);
+    expect(await lifecycle.enableCiDisk()).toEqual({ status: 202 });
+    await settleAll();
+    expect(lifecycle.row()).toMatchObject({ state: "ready", ciDiskGiB: 256, ciDiskPending: 0 });
+    expect(cloud.calls.filter((c) => c.startsWith("PUT"))).toEqual(["PUT dataDisk", "PUT ciDisk", "PUT nic", "PUT vm create"]);
+    expect(cloud.vmPuts[0]).toMatchObject({ ciDisk: true });
+    expect(cloud.resources.get("ciDisk")).toMatchObject({ diskSizeGB: 256, zone: lifecycle.row()!.zone });
+    expect(cloud.calls).not.toContain("PATCH vm ciDisk");
+    // Idempotent once attached: the alarm only looks. The size is the first one asked for.
+    cloud.calls = [];
+    expect(await lifecycle.enableCiDisk()).toEqual({ status: 202 });
+    await settleAll();
+    expect(cloud.calls.filter((c) => !c.startsWith("GET"))).toEqual([]);
+    expect(lifecycle.row()?.ciDiskPending).toBe(0);
+    expect(await lifecycle.enableCiDisk(512)).toMatchObject({ status: 409 });
+  });
+
+  it("is off unless enabled: no CI disk call at all, create to delete", async () => {
+    await lifecycle.create(ORG, OPTIONS);
+    await settleAll();
+    expect(cloud.vmPuts[0]).not.toHaveProperty("ciDisk");
+    await lifecycle.delete();
+    await settle();
+    expect(cloud.calls.some((c) => c.includes("ciDisk"))).toBe(false);
+  });
+
+  it("enabled on a running computer: builds the disk and hot-attaches it, without stopping the VM", async () => {
+    await lifecycle.create(ORG, OPTIONS);
+    await settle();
+    cloud.calls = [];
+    alarms = [];
+    expect(await lifecycle.enableCiDisk()).toEqual({ status: 202 });
+    expect(alarms).toEqual([now]);
+    expect(await lifecycle.enableCiDisk()).toEqual({ status: 202 });
+    await settleAll();
+    expect(lifecycle.row()).toMatchObject({ state: "ready", ciDiskPending: 0, wakes: 0 });
+    expect(cloud.calls.filter((c) => !c.startsWith("GET"))).toEqual(["PUT ciDisk", "PATCH vm ciDisk"]);
+    expect(cloud.resources.get("vm")?.dataDiskLuns).toEqual([0, 1]);
+  });
+
+  it("enabled on a parked computer: the wake brings the disk and the VM PUT attaches it; parking keeps it", async () => {
+    await lifecycle.create(ORG, OPTIONS);
+    await settle();
+    lifecycle.noteHostSeen();
+    await lifecycle.park();
+    await settle();
+    alarms = [];
+    expect(await lifecycle.enableCiDisk()).toEqual({ status: 202 });
+    expect(alarms).toEqual([]);
+    expect(lifecycle.row()).toMatchObject({ state: "parked", ciDiskGiB: 256 });
+    cloud.calls = [];
+    await lifecycle.wake();
+    await settleAll();
+    expect(lifecycle.row()).toMatchObject({ state: "ready", ciDiskPending: 0 });
+    expect(cloud.calls.filter((c) => c.startsWith("PUT") || c.startsWith("PATCH vm"))).toEqual(["PUT ciDisk", "PUT nic", "PUT vm attach"]);
+    expect(cloud.vmPuts.at(-1)).toMatchObject({ mode: "attach", ciDisk: true });
+    lifecycle.noteHostSeen();
+    await lifecycle.park();
+    await settle();
+    expect([...cloud.resources.keys()].sort()).toEqual(["ciDisk", "dataDisk", "osDisk"]);
+    cloud.calls = [];
+    await lifecycle.wake();
+    await settleAll();
+    expect(cloud.calls.filter((c) => c.startsWith("PUT"))).toEqual(["PUT nic", "PUT vm attach"]);
+    expect(cloud.vmPuts.at(-1)).toMatchObject({ ciDisk: true });
+  });
+
+  it("a CI disk the cloud refuses never fails the computer: it comes up without, and the alarm stops", async () => {
+    await lifecycle.create(ORG, OPTIONS);
+    await lifecycle.enableCiDisk();
+    cloud.ciFails = new CloudError(400, "invalid_request", "unknown op");
+    await settle();
+    expect(lifecycle.row()).toMatchObject({ state: "ready", ciDiskPending: 1, lastError: null });
+    expect(cloud.vmPuts[0]).not.toHaveProperty("ciDisk");
+    expect(readyCalls).toBe(1);
+    // Not retryable: one try on the alarm, then it stops, still ready.
+    alarms = [];
+    await lifecycle.tick();
+    expect(alarms).toEqual([]);
+    expect(lifecycle.row()).toMatchObject({ state: "ready", ciDiskPending: 0, attempts: 0 });
+    // A later enable (once the platform knows the CI disk) attaches it.
+    cloud.ciFails = undefined;
+    expect(await lifecycle.enableCiDisk()).toEqual({ status: 202 });
+    await settleAll();
+    expect(lifecycle.row()).toMatchObject({ state: "ready", ciDiskPending: 0 });
+    expect(cloud.resources.get("vm")?.dataDiskLuns).toEqual([0, 1]);
+  });
+
+  it("transient attach failures back off and stop after MAX_ATTEMPTS, leaving the computer ready", async () => {
+    await lifecycle.create(ORG, OPTIONS);
+    await settle();
+    await lifecycle.enableCiDisk();
+    cloud.ciFails = new CloudError(503, "unavailable", "try later");
+    for (let i = 0; i < 15; i += 1) {
+      now += POLL_MS;
+      await lifecycle.tick();
+    }
+    expect(lifecycle.row()).toMatchObject({ state: "ready", ciDiskPending: 0, attempts: 0 });
+    expect(cloud.calls.filter((c) => c === "PUT ciDisk").length).toBe(10);
+  });
+
+  it("a CI disk left in another zone is replaced, not attached", async () => {
+    await lifecycle.create(ORG, OPTIONS);
+    await lifecycle.enableCiDisk();
+    const zone = lifecycle.row()!.zone;
+    cloud.resources.set("ciDisk", { provisioningState: "Succeeded", organization: ORG, zone: zone === "1" ? "2" : "1" });
+    await settleAll();
+    expect(lifecycle.row()?.state).toBe("ready");
+    expect(cloud.calls).toContain("DELETE ciDisk");
+    expect(cloud.resources.get("ciDisk")?.zone).toBe(zone);
+  });
+
+  it("deleting the computer deletes the CI disk too, even keeping the data disk; CI stays on for a computer created again", async () => {
+    await lifecycle.create(ORG, OPTIONS);
+    await lifecycle.enableCiDisk();
+    await settleAll();
+    await lifecycle.delete();
+    await settle();
+    expect([...cloud.resources.keys()]).toEqual(["dataDisk"]);
+    expect(await lifecycle.enableCiDisk()).toMatchObject({ status: 404 });
+    await lifecycle.create(ORG, OPTIONS);
+    await settleAll();
+    expect(cloud.resources.get("vm")?.dataDiskLuns).toEqual([0, 1]);
+  });
+
+  it("a VM that does not report its LUNs is attached by the alarm (the PATCH is idempotent)", async () => {
+    await lifecycle.create(ORG, OPTIONS);
+    await lifecycle.enableCiDisk();
+    await settle();
+    delete cloud.resources.get("vm")!.dataDiskLuns;
+    deps.sql.exec("UPDATE computer SET state = 'provisioning'");
+    await settleAll();
+    expect(lifecycle.row()).toMatchObject({ state: "ready", ciDiskPending: 0 });
+    expect(cloud.calls).toContain("PATCH vm ciDisk");
+  });
+
+  it("refuses a computer that does not exist or is being deleted", async () => {
+    expect(await lifecycle.enableCiDisk()).toMatchObject({ status: 404 });
+    await lifecycle.create(ORG, OPTIONS);
+    await settle();
+    await lifecycle.delete();
+    expect(await lifecycle.enableCiDisk()).toMatchObject({ status: 409 });
+  });
+
+  it("adds its columns to a table from before work 168, CI off", () => {
+    const sql = sqlStorage();
+    sql.exec(`CREATE TABLE computer (id INTEGER PRIMARY KEY, organization_id TEXT NOT NULL, state TEXT NOT NULL, size TEXT NOT NULL,
+      disk_gib INTEGER NOT NULL, zone TEXT NOT NULL, ssh_public_key TEXT NOT NULL, attempts INTEGER NOT NULL DEFAULT 0, last_error TEXT,
+      wake_after_park INTEGER NOT NULL DEFAULT 0, delete_disk INTEGER NOT NULL DEFAULT 0, os_initialized INTEGER NOT NULL DEFAULT 0,
+      replace_failed_vm INTEGER NOT NULL DEFAULT 0, wakes INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL);`);
+    sql.exec("INSERT INTO computer (id, organization_id, state, size, disk_gib, zone, ssh_public_key, created_at, updated_at) VALUES (1, ?, 'ready', 'Standard_D2as_v7', 128, '1', 'k', 0, 0)", ORG);
+    expect(another(sql).row()).toMatchObject({ state: "ready", ciDiskGiB: null, ciDiskPending: 0 });
+  });
+});
+
 // Work 105: the operator runs the VM; the lifecycle never calls the cloud.
 describe("self-managed VMs", () => {
   beforeEach(() => {
@@ -840,6 +1028,7 @@ describe("self-managed VMs", () => {
 
   it("never parks, wakes, resizes or grows a disk", async () => {
     await lifecycle.create(ORG, OPTIONS);
+    expect(await lifecycle.enableCiDisk()).toMatchObject({ status: 409 });
     expect(await lifecycle.park()).toBe(false);
     expect(await lifecycle.wake()).toBe(false);
     expect(await lifecycle.resize("Standard_D8as_v7")).toMatchObject({ status: 409 });
