@@ -198,6 +198,25 @@ jobs:
           cat disk.json
           echo "disk.qcow2.zst: $(du -h disk.qcow2.zst | cut -f1) ($(stat -c %s disk.qcow2.zst) bytes; zstd $(( SECONDS - t0 )) s)" | tee -a "$GITHUB_STEP_SUMMARY"
 
+      # What a computer does with it (deploy/vm/ci-golden-pull.sh): the shipped file
+      # decompressed, booted once, the guest agent answering, paused and snapshotted.
+      - name: Test
+        if: steps.exists.outputs.found == 'false'
+        env:
+          OUT: ${{ steps.build.outputs.out }}
+        run: |
+          mkdir -p "$OUT/check" "$OUT/root/golden"
+          zstd -d -q --long=27 "$OUT/disk/disk.qcow2.zst" -o "$OUT/check/disk.qcow2"
+          cp "$OUT/disk/disk.json" "$OUT/check/disk.json"
+          t0=$SECONDS
+          sudo CI_ROOT="$OUT/root" GOLDEN_SOURCE="$REPOSITORY@sha256:$(printf '0%.0s' {1..64})" SETTLE_SEC=5 \
+            "$CONTEXT/build.sh" --from "$OUT/check/disk.qcow2" check
+          echo "snapshot from the disk in $(( SECONDS - t0 )) s" | tee -a "$GITHUB_STEP_SUMMARY"
+          sudo jq . "$OUT/root/golden/check/golden.json" "$OUT/root/golden/check/disk.json"
+          sudo ls -l "$OUT/root/golden/check" "$OUT/root/golden/check/snapshot"
+          sudo test -s "$OUT/root/golden/check/snapshot/config.json"
+          sudo rm -rf "$OUT/root" "$OUT/check"
+
       - name: Push
         id: push
         if: github.event_name != 'pull_request' && steps.exists.outputs.found == 'false'

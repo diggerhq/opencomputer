@@ -7,7 +7,8 @@
 #   ci-golden/build.sh --disk-only <outdir>        steps 1-2 only, anywhere with KVM and the VMM
 #                                                  (ci-runner.sh vmm): <outdir>/disk.qcow2 and
 #                                                  <outdir>/disk.json. CI builds it so
-#                                                  (.github/workflows/ci-golden.yml)
+#                                                  (.github/workflows/ci-golden.yml), and runs
+#                                                  --from on it once before it pushes
 #   ci-golden/build.sh --from <disk.qcow2> <name>  steps 3-4 only, on the computer, from such a
 #                                                  disk (ci-golden-pull.sh, from the release's pin)
 #

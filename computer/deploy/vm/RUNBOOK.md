@@ -186,7 +186,7 @@ grep OC_CI_ROOT /etc/opencomputer/ci.env; findmnt /ci
 | Where | What |
 |---|---|
 | `/run/oc-ci/control.sock` | `oc-ci:sp-host` 0660: `status`, `health`, `assign`, `drain` |
-| `<root>/golden/<name>/`, `golden/current` | golden images (built by hand: `deploy/vm/ci-golden/build.sh <name>`) |
+| `<root>/golden/<name>/`, `golden/current` | golden images: `ghcr-<digest>` pulled from the release's pin (below), or built by hand (`deploy/vm/ci-golden/build.sh <name>`) |
 | `/dev/shm/oc-ci/<name>/` | the current golden's snapshot, staged in RAM at start |
 | `<root>/clones/<k>/` | clone k's overlay, sockets, serial log; seen by its VM as `/run/oc-ci-vm` |
 | `<root>/logs/<jobId>.log` | a finished job's runner output (the newest 50) |
@@ -201,6 +201,42 @@ sudo -u oc-ci ./node_modules/.bin/tsx src/ci/main.ts assign test-1 2x8 < jitconf
 sudo -u oc-ci ./node_modules/.bin/tsx src/ci/main.ts drain --timeout 600             # take no jobs, wait
 systemctl list-units 'oc-ci-vm-*'; ip netns list
 ```
+
+### CI's golden image
+
+Main's CI builds the golden's disk (`.github/workflows/ci-golden.yml`:
+`ci-golden/build.sh --disk-only` on a GitHub runner, Ubuntu + Docker + the
+Actions runner + the guest agent) and pushes it, zstd-compressed, to the public
+`ghcr.io/diggerhq/oc-ci-golden:<tree of deploy/vm/ci-golden>` with a provenance
+attestation. The release pins it by digest (`deploy/ci-golden.pin`, written by
+the release pipeline with `deploy/ci-golden-pin.sh`). On a computer with CI on,
+`oc-ci-golden.service` (`deploy/vm/ci-golden-pull.sh`; started by
+`ci-runner.sh install`/`enable` and `oc-ci-golden.timer` every 30 minutes)
+pulls that digest anonymously when `golden/current` is not it, checks every
+blob's sha256, boots the disk once and snapshots it here (`build.sh --from`,
+~2 min plus the download) into `golden/ghcr-<digest>`, makes it current, and
+moves oc-ci onto it: by itself when oc-ci had no golden, by a restart only when
+it runs no job. Older `ghcr-*` goldens go once nothing serves them. The
+snapshot is never shipped: it holds vCPU state and is taken on the machine that
+restores it.
+
+No pin in the release (one from before this, or cut while main's disk build
+had not finished) leaves the golden as it is. To keep a golden built by hand,
+set `OC_CI_GOLDEN_PULL=off` in `ci.env`; otherwise the next pull replaces
+`current` (the hand-built one is kept on disk).
+
+```sh
+journalctl -u oc-ci-golden -n 30                                  # pinned, pulled, snapshotted, restarted
+cat /opt/slack-presence/current/deploy/ci-golden.pin
+jq . <root>/golden/current/golden.json <root>/golden/current/disk.json   # source digest; Ubuntu, runner, Docker
+systemctl start oc-ci-golden                                      # now rather than at the next timer
+```
+
+A new disk is built when `deploy/vm/ci-golden/` changes (a `RUNNER_VERSION`
+bump, the guest agent); to refresh Ubuntu and Docker alone, change the tree
+(e.g. a comment in `build.sh`) so main builds and the next release pins it.
+
+### Restarts
 
 A restart cancels every running job (SIGTERM is a drain with cancel), so
 `ci-runner.sh install` restarts oc-ci onto a new release only when it is idle;

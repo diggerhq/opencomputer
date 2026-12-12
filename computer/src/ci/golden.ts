@@ -1,5 +1,6 @@
-// The golden image a computer's clones restore from (work 168). Built by hand
-// for now (deploy/vm/ci-golden/build.sh) into `<root>/golden/<name>/`:
+// The golden image a computer's clones restore from (work 168). Built by
+// deploy/vm/ci-golden/build.sh into `<root>/golden/<name>/`: from the disk the
+// release pins (ci-golden-pull.sh, `ghcr-<digest>`), or by hand:
 //
 //   golden.json   what it is: { name, cpus, memoryMiB, hotplug?, createdAt }
 //   disk.qcow2    its frozen disk, the backing file of every clone's overlay
