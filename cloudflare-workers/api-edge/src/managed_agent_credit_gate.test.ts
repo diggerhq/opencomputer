@@ -363,9 +363,9 @@ describe("managed-agent credit admission", () => {
       upgradeUrl: "https://mo-oc-dev.com/billing?plan=max",
     });
     expect(body.error.message).toContain("https://mo-oc-dev.com/billing?plan=max");
-    expect(body.error.message).toContain("upgrade to Pro ($200/mo)");
+    expect(body.error.message).toContain("upgrade to Max ($20 the first month, then $200/mo)");
     expect(body.error.message).toContain("do not retry");
-    expect(body.error.message).not.toMatch(/top.?up|\$20\b/i);
+    expect(body.error.message).not.toMatch(/top.?up|\$20\/mo|\bPro\b/i);
   });
 
   it("allows active organizations and fails open when D1 is unavailable", async () => {

@@ -1,4 +1,4 @@
-import { feature, item, plan } from "atmn";
+import { feature, item, plan, reward } from "atmn";
 
 // This is the complete shared OpenComputer catalog. Keep existing production
 // IDs and prices stable: atmn push reconciles the whole target environment, so
@@ -232,6 +232,17 @@ export const max = plan({
       featureId: byoModelSubscriptions.id,
     }),
   ],
+});
+
+// Work 169: Max is $20 the first month, then $200. A one-off $180 coupon on
+// the first invoice; Stripe renews at the catalog price with nothing to revert.
+export const maxFirstMonth = reward({
+  id: "max_first_month",
+  name: "Max first month $20",
+  type: "fixed_discount",
+  value: 180,
+  duration: { type: "one_off" },
+  planIds: ["max"],
 });
 
 // Work-minute trial (serverless-agents-ws 086). Autumn attaches it to every

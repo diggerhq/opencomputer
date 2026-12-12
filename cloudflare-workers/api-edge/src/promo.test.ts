@@ -1,9 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { handleDashboard, type DashboardEnv } from "./dashboard";
 import { mintSessionJWT } from "./jwt";
-import { handlePublicPromo, resetPublicPromoMemo, runPromoRevertSweep } from "./promo";
+import { handlePublicPromo, promoCheckout, resetPublicPromoMemo, runPromoRevertSweep } from "./promo";
 import {
   BFCM_2026,
+  MAX_FIRST_MONTH,
   activatePromoClaim,
   addMonthsUTC,
   getPromoClaim,
@@ -12,14 +13,16 @@ import {
 import { syncAutumnToD1, type AutumnCustomer, type AutumnSyncEnv } from "./autumn_webhook";
 import { d1Of, schemaDB, type DatabaseSync } from "./test_sqlite_d1";
 
-// Black Friday 2026 (promo.ts / promo_claims.ts) against the real schema in
-// node:sqlite, with Autumn's REST API stubbed on fetch.
+// Plan promotions (promo.ts / promo_claims.ts): Black Friday 2026 and the Max
+// first month, against the real schema in node:sqlite, with Autumn's REST API
+// stubbed on fetch.
 
 const SECRET = "promo-test-secret";
 const ORG = "org-1";
 const USER = "user-1";
 const BEFORE_END = Date.parse("2026-11-28T12:00:00Z");
 const AFTER_END = Date.parse("2026-12-01T08:00:00Z");
+const MAX_ERA = Date.parse("2026-12-12T12:00:00Z");
 
 let db: DatabaseSync;
 let env: DashboardEnv;
@@ -83,11 +86,19 @@ async function dash(method: string, sub: string, body?: unknown): Promise<Respon
   return handleDashboard(req, env, { waitUntil() {} } as unknown as ExecutionContext, `/api/dashboard${sub}`);
 }
 
-function claimRow(org = ORG) {
-  return db.prepare("SELECT * FROM promo_claims WHERE promo_id = 'bfcm2026' AND org_id = ?").get(org) as
+function claimRow(org = ORG, promo = "bfcm2026") {
+  return db.prepare("SELECT * FROM promo_claims WHERE promo_id = ? AND org_id = ?").get(promo, org) as
     | Record<string, unknown>
     | undefined;
 }
+
+const MAX_CUSTOMIZE = {
+  price: { amount: 20, interval: "month" },
+  items: [
+    { feature_id: "work_minutes", included: 25000, reset: { interval: "month" } },
+    { feature_id: "byo_model_subscriptions" },
+  ],
+};
 
 describe("public promo endpoint", () => {
   it("serves the contract with CORS and a 30s cache", async () => {
@@ -173,57 +184,64 @@ describe("claim cap", () => {
 
 describe("promo checkout", () => {
   it("attaches with the promo price and minutes and reserves the claim", async () => {
-    const res = await dash("POST", "/billing/autumn/plan", { plan: "pro", promo: "bfcm2026" });
+    const res = await dash("POST", "/billing/autumn/plan", { plan: "max", promo: "bfcm2026" });
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({ url: "https://checkout.stripe.test/s" });
     expect(attachBodies).toHaveLength(1);
     expect(attachBodies[0]).toMatchObject({
       customer_id: ORG,
-      plan_id: "pro",
+      plan_id: "max",
       plan_schedule: "immediate",
-      success_url: "https://app.test/billing?usage-plan=pro&promo=bfcm2026",
+      success_url: "https://app.test/billing?usage-plan=max&promo=bfcm2026",
       customize: {
-        price: { amount: 10, interval: "month" },
+        price: { amount: 100, interval: "month" },
         items: [
-          { feature_id: "work_minutes", included: 4000, reset: { interval: "month" } },
+          { feature_id: "work_minutes", included: 50000, reset: { interval: "month" } },
           { feature_id: "byo_model_subscriptions" },
         ],
       },
     });
-    expect(claimRow()).toMatchObject({ status: "pending", plan: "pro" });
+    expect(claimRow()).toMatchObject({ status: "pending", plan: "max" });
 
     // Pending: still eligible, no claim to show yet.
     let promo = await (await dash("GET", "/billing/promo")).json();
     expect(promo).toMatchObject({ id: "bfcm2026", active: true, earlyLeft: 50, eligible: true, claim: null });
 
     // Paid: Autumn's projection activates the claim.
-    customers[ORG] = { id: ORG, subscriptions: [{ plan_id: "pro", add_on: false, status: "active" }], purchases: [] };
+    customers[ORG] = { id: ORG, subscriptions: [{ plan_id: "max", add_on: false, status: "active" }], purchases: [] };
     await syncAutumnToD1(env as unknown as AutumnSyncEnv, ORG);
     promo = await (await dash("GET", "/billing/promo")).json();
     expect(promo).toMatchObject({
       earlyLeft: 49,
       eligible: false,
-      claim: { plan: "pro", months: 12, endsAt: new Date(addMonthsUTC(BEFORE_END, 12)).toISOString() },
+      claim: { plan: "max", months: 12, endsAt: new Date(addMonthsUTC(BEFORE_END, 12)).toISOString() },
     });
 
     const again = await dash("POST", "/billing/autumn/plan", { plan: "max", promo: "bfcm2026" });
     expect(again.status).toBe(409);
+
+    // After the sale, the org still sees its Black Friday price lock.
+    vi.setSystemTime(MAX_ERA);
+    promo = await (await dash("GET", "/billing/promo")).json();
+    expect(promo).toMatchObject({ id: "bfcm2026", active: false, claim: { plan: "max", months: 12 } });
   });
 
-  it("leaves the plain checkout untouched", async () => {
+  it("leaves a paid org's plain checkout at the catalog price", async () => {
+    db.prepare("UPDATE orgs SET usage_plan = 'pro' WHERE id = ?").run(ORG);
+    customers[ORG] = { id: ORG, subscriptions: [{ plan_id: "pro", add_on: false, status: "active" }], purchases: [] };
     const res = await dash("POST", "/billing/autumn/plan", { plan: "max" });
     expect(res.status).toBe(200);
     expect(attachBodies[0].customize).toBeUndefined();
-    expect(claimRow()).toBeUndefined();
+    expect(db.prepare("SELECT COUNT(*) AS n FROM promo_claims").get()).toEqual({ n: 0 });
   });
 
   it("refuses existing paid subscribers, unknown promos and a closed window", async () => {
     customers[ORG] = { id: ORG, subscriptions: [{ plan_id: "pro", add_on: false, status: "active" }], purchases: [] };
     expect((await dash("POST", "/billing/autumn/plan", { plan: "max", promo: "bfcm2026" })).status).toBe(409);
-    expect((await dash("POST", "/billing/autumn/plan", { plan: "pro", promo: "nope" })).status).toBe(400);
+    expect((await dash("POST", "/billing/autumn/plan", { plan: "max", promo: "nope" })).status).toBe(400);
     vi.setSystemTime(AFTER_END);
     customers[ORG].subscriptions = [];
-    expect((await dash("POST", "/billing/autumn/plan", { plan: "pro", promo: "bfcm2026" })).status).toBe(410);
+    expect((await dash("POST", "/billing/autumn/plan", { plan: "max", promo: "bfcm2026" })).status).toBe(410);
     expect(attachBodies).toHaveLength(0);
     expect(claimRow()).toBeUndefined();
   });
@@ -300,5 +318,184 @@ describe("promo revert sweep", () => {
       await runPromoRevertSweep(env, at);
     }
     expect(claimRow()).toMatchObject({ status: "revert_failed", revert_attempts: 5 });
+  });
+});
+
+describe("Max first month", () => {
+  beforeEach(() => vi.setSystemTime(MAX_ERA));
+
+  function maxPlan(periodEndMs?: number) {
+    return { plan_id: "max", add_on: false, status: "active", ...(periodEndMs ? { current_period_end: periodEndMs } : {}) };
+  }
+
+  it("is permanent, Max only, with the full allowance", async () => {
+    const path = "/api/public/promo/max_first_month";
+    const res = await handlePublicPromo(new Request(`https://app.test${path}`), env.OPENCOMPUTER_DB, path);
+    expect(await res.json()).toEqual({
+      id: "max_first_month",
+      active: true,
+      endsAt: null,
+      earlyCap: 0,
+      earlyLeft: 0,
+      plans: { max: { price: 20, minutes: 25000, normalPrice: 200, normalMinutes: 25000 } },
+    });
+  });
+
+  it("is the dashboard's offer once the sale is over, eligible for a trial org", async () => {
+    const promo = await (await dash("GET", "/billing/promo")).json();
+    expect(promo).toMatchObject({ id: "max_first_month", active: true, endsAt: null, eligible: true, claim: null });
+  });
+
+  it("applies itself to a plan=max checkout as a coupon, once per org", async () => {
+    const res = await dash("POST", "/billing/autumn/plan", { plan: "max" });
+    expect(res.status).toBe(200);
+    // The catalog $200 plan with the one-off $180 reward: no customize.
+    expect(attachBodies[0]).toMatchObject({
+      plan_id: "max",
+      plan_schedule: "immediate",
+      success_url: "https://app.test/billing?usage-plan=max&promo=max_first_month",
+      discounts: [{ reward_id: "max_first_month" }],
+    });
+    expect(attachBodies[0].customize).toBeUndefined();
+    expect(claimRow(ORG, "max_first_month")).toMatchObject({ status: "pending", plan: "max" });
+
+    customers[ORG] = { id: ORG, subscriptions: [maxPlan()], purchases: [] };
+    await syncAutumnToD1(env as unknown as AutumnSyncEnv, ORG);
+    expect(claimRow(ORG, "max_first_month")).toMatchObject({
+      status: "active",
+      early_slot: null,
+      months: 1,
+      ends_at: Math.floor(addMonthsUTC(MAX_ERA, 1) / 1000),
+    });
+    expect(db.prepare("SELECT paid_plan_at FROM orgs WHERE id = ?").get(ORG)).toEqual({
+      paid_plan_at: Math.floor(MAX_ERA / 1000),
+    });
+    const promo = await (await dash("GET", "/billing/promo")).json();
+    expect(promo).toMatchObject({
+      id: "max_first_month",
+      eligible: false,
+      claim: { plan: "max", months: 1, endsAt: new Date(addMonthsUTC(MAX_ERA, 1)).toISOString() },
+    });
+
+    // Once per org: back on the trial later, it pays the catalog price.
+    customers[ORG] = { id: ORG, subscriptions: [{ plan_id: "trial", add_on: false, status: "active" }], purchases: [] };
+    await syncAutumnToD1(env as unknown as AutumnSyncEnv, ORG);
+    attachBodies = [];
+    expect((await dash("POST", "/billing/autumn/plan", { plan: "max" })).status).toBe(200);
+    expect(attachBodies[0].discounts).toBeUndefined();
+    expect((await dash("POST", "/billing/autumn/plan", { plan: "max", promo: "max_first_month" })).status).toBe(409);
+  });
+
+  it("is only for orgs that never paid", async () => {
+    // Paid once (stamped by an earlier projection), back on the trial now.
+    db.prepare("UPDATE orgs SET paid_plan_at = 1 WHERE id = ?").run(ORG);
+    expect(((await (await dash("GET", "/billing/promo")).json()) as { eligible: boolean }).eligible).toBe(false);
+    expect((await dash("POST", "/billing/autumn/plan", { plan: "max" })).status).toBe(200);
+    expect(attachBodies[0].discounts).toBeUndefined();
+    const refused = await dash("POST", "/billing/autumn/plan", { plan: "max", promo: "max_first_month" });
+    expect(refused.status).toBe(409);
+    expect(await refused.json()).toEqual({ error: "the promotion is for workspaces that have not had a paid plan" });
+
+    // Held a Black Friday deal, so it paid.
+    addOrg("org-bf");
+    db.prepare("INSERT INTO promo_claims (promo_id, org_id, plan, status, claimed_at) VALUES ('bfcm2026', 'org-bf', 'pro', 'ended', 0)").run();
+    // Autumn lists a paid plan D1 has not projected (here, cancelling).
+    addOrg("org-autumn");
+    customers["org-autumn"] = {
+      id: "org-autumn",
+      subscriptions: [{ plan_id: "pro", add_on: false, status: "active", canceled_at: 1 }],
+    };
+    for (const org of ["org-bf", "org-autumn"]) {
+      const out = await promoCheckout(env, org, "max_first_month", "max", MAX_ERA);
+      expect(out).toMatchObject({ ok: false, status: 409 });
+    }
+    expect(claimRow("org-bf", "max_first_month")).toBeUndefined();
+  });
+
+  it("leaves a Pro subscriber's upgrade at $200 without asking Autumn twice", async () => {
+    db.prepare("UPDATE orgs SET usage_plan = 'pro' WHERE id = ?").run(ORG);
+    customers[ORG] = { id: ORG, subscriptions: [{ plan_id: "pro", add_on: false, status: "active" }], purchases: [] };
+    const fetchSpy = vi.mocked(globalThis.fetch);
+    fetchSpy.mockClear();
+    expect((await dash("POST", "/billing/autumn/plan", { plan: "max" })).status).toBe(200);
+    expect(attachBodies[0].discounts).toBeUndefined();
+    const customerCalls = fetchSpy.mock.calls.filter(([u]) => String(u).includes("/customers/"));
+    expect(customerCalls).toHaveLength(1);
+  });
+
+  it("does not cover Pro", async () => {
+    db.prepare("UPDATE orgs SET usage_plan = 'pro' WHERE id = ?").run(ORG);
+    expect((await dash("POST", "/billing/autumn/plan", { plan: "pro", promo: "max_first_month" })).status).toBe(400);
+  });
+
+  it("drops an abandoned Black Friday checkout so only the new claim activates", async () => {
+    db.prepare("INSERT INTO promo_claims (promo_id, org_id, plan, status, claimed_at) VALUES ('bfcm2026', ?, 'max', 'pending', 0)").run(ORG);
+    expect((await dash("POST", "/billing/autumn/plan", { plan: "max" })).status).toBe(200);
+    expect(claimRow(ORG, "bfcm2026")).toBeUndefined();
+    customers[ORG] = { id: ORG, subscriptions: [maxPlan()], purchases: [] };
+    await syncAutumnToD1(env as unknown as AutumnSyncEnv, ORG);
+    expect(db.prepare("SELECT promo_id, status FROM promo_claims WHERE org_id = ?").all(ORG)).toEqual([
+      { promo_id: "max_first_month", status: "active" },
+    ]);
+  });
+
+  it("never activates on a plan it does not price", async () => {
+    await reservePromoClaim(env.OPENCOMPUTER_DB, MAX_FIRST_MONTH, ORG, "max", MAX_ERA);
+    expect(await activatePromoClaim(env.OPENCOMPUTER_DB, ORG, "pro", MAX_ERA)).toBe(false);
+    expect(claimRow(ORG, "max_first_month")).toMatchObject({ status: "pending" });
+  });
+
+  // The coupon is one-off: Stripe renews at the catalog $200 by itself, so the
+  // claim only records the use and the revert sweep leaves it alone.
+  describe("revert sweep", () => {
+    it("never touches a coupon claim, before or after its month", async () => {
+      await reservePromoClaim(env.OPENCOMPUTER_DB, MAX_FIRST_MONTH, ORG, "max", MAX_ERA);
+      await activatePromoClaim(env.OPENCOMPUTER_DB, ORG, "max", MAX_ERA);
+      customers[ORG] = { id: ORG, subscriptions: [maxPlan(addMonthsUTC(MAX_ERA, 1))] };
+      for (const at of [MAX_ERA + 3_600_000, addMonthsUTC(MAX_ERA, 1) + 3_600_000]) {
+        expect(await runPromoRevertSweep(env, at)).toEqual({ checked: 0, reverted: 0, ended: 0, failed: 0 });
+      }
+      expect(attachBodies).toEqual([]);
+      expect(claimRow(ORG, "max_first_month")).toMatchObject({ status: "active", checked_at: null });
+    });
+
+    it("still reverts a BFCM claim in its last period alongside one", async () => {
+      await reservePromoClaim(env.OPENCOMPUTER_DB, MAX_FIRST_MONTH, ORG, "max", MAX_ERA);
+      await activatePromoClaim(env.OPENCOMPUTER_DB, ORG, "max", MAX_ERA);
+      addOrg("org-bf");
+      await reservePromoClaim(env.OPENCOMPUTER_DB, BFCM_2026, "org-bf", "max", BEFORE_END);
+      await activatePromoClaim(env.OPENCOMPUTER_DB, "org-bf", "max", BEFORE_END);
+      const bf = (await getPromoClaim(env.OPENCOMPUTER_DB, BFCM_2026, "org-bf"))!;
+      // Not in month 1 of a 12-month claim.
+      customers["org-bf"] = { id: "org-bf", subscriptions: [maxPlan(addMonthsUTC(BEFORE_END, 1))] };
+      expect(await runPromoRevertSweep(env, BEFORE_END + 3_600_000)).toMatchObject({ checked: 0 });
+      // In its last period it reverts; the coupon claim is still not looked at.
+      customers["org-bf"] = { id: "org-bf", subscriptions: [maxPlan(bf.ends_at! * 1000)] };
+      customers[ORG] = { id: ORG, subscriptions: [maxPlan(bf.ends_at! * 1000)] };
+      const out = await runPromoRevertSweep(env, (bf.ends_at! - 86_400) * 1000);
+      expect(out).toMatchObject({ checked: 1, reverted: 1 });
+      expect(attachBodies).toEqual([{ customer_id: "org-bf", plan_id: "max", plan_schedule: "end_of_cycle" }]);
+      expect(claimRow(ORG, "max_first_month")).toMatchObject({ status: "active" });
+    });
+  });
+});
+
+describe("Pro is only for Pro orgs", () => {
+  beforeEach(() => vi.setSystemTime(MAX_ERA));
+
+  it("refuses Pro to trial and Max orgs, and sells it to a Pro org", async () => {
+    const trial = await dash("POST", "/billing/autumn/plan", { plan: "pro" });
+    expect(trial.status).toBe(409);
+    expect(await trial.json()).toEqual({ error: "Pro is no longer offered. Subscribe to Max instead." });
+
+    db.prepare("UPDATE orgs SET usage_plan = 'max' WHERE id = ?").run(ORG);
+    expect((await dash("POST", "/billing/autumn/plan", { plan: "pro" })).status).toBe(409);
+    expect(attachBodies).toHaveLength(0);
+
+    db.prepare("UPDATE orgs SET usage_plan = 'pro' WHERE id = ?").run(ORG);
+    customers[ORG] = { id: ORG, subscriptions: [{ plan_id: "pro", add_on: false, status: "active" }], purchases: [] };
+    expect((await dash("POST", "/billing/autumn/plan", { plan: "pro" })).status).toBe(200);
+    expect(attachBodies[0]).toMatchObject({ plan_id: "pro" });
+    expect(attachBodies[0].customize).toBeUndefined();
   });
 });

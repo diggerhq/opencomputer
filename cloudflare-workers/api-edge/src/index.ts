@@ -495,7 +495,7 @@ async function authenticateKey(apiKey: string, env: Env, ctx?: ExecutionContext,
 
 // The 402 for a halted Autumn org, so its message fits the org: a work-minute
 // halt names its reason and links Billing; on the credit rule, free gets the
-// paywall, legacy $20 Pro the upgrade to Pro, $200 Pro no upsell. Counted as
+// paywall, Pro the upgrade to Max, Max no upsell. Counted as
 // billing.paywall_shown. Only read on the (rare) halted path, after the
 // self-heal re-projected the row; any failure falls back to the paywall.
 async function haltedOrgResponse(

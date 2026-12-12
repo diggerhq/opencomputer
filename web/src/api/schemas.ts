@@ -188,6 +188,18 @@ export const BillingPromoSchema = z.object({
     .nullable(),
 })
 
+// What GET /billing/promo may answer: any offer, including the permanent Max
+// first month (`max_first_month`), which has no end and prices Max only. The
+// dashboard renders only offers that fit BillingPromoSchema (useBillingPromo)
+// until it sells the Max offer itself (serverless-agents-ws 169 step 2).
+export const BillingPromoWireSchema = BillingPromoSchema.extend({
+  endsAt: z.string().nullable(),
+  plans: z.object({
+    pro: PromoPlanSchema.optional(),
+    max: PromoPlanSchema.optional(),
+  }),
+})
+
 export const AgentSessionUsageRowSchema = z.object({
   id: z.string(),
   agentId: z.string(),
@@ -236,6 +248,7 @@ export type BillingState = z.infer<typeof BillingStateSchema>
 export type AutumnAutoTopup = z.infer<typeof AutumnAutoTopupSchema>
 export type AutumnBilling = z.infer<typeof AutumnBillingSchema>
 export type BillingPromo = z.infer<typeof BillingPromoSchema>
+export type BillingPromoWire = z.infer<typeof BillingPromoWireSchema>
 export type AgentSessionUsageRow = z.infer<typeof AgentSessionUsageRowSchema>
 export type AgentSessionUsage = z.infer<typeof AgentSessionUsageSchema>
 export type StripeInvoice = z.infer<typeof StripeInvoiceSchema>
