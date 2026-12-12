@@ -13,7 +13,7 @@
 #                                                  disk (ci-golden-pull.sh, from the release's
 #                                                  pin), which it moves into the golden
 #
-# Why split there: the installs (step 2) are the slow (1-3 h), network-bound
+# Why split there: the installs (step 2) are the slow (~50 min), network-bound
 # part and give the same disk anywhere; the snapshot (step 3) holds the vCPUs'
 # state, so it is taken on the computer that restores it and never shipped.
 #
@@ -277,7 +277,7 @@ install_boot() {
   fi
 }
 if [[ $MODE != from ]]; then
-  log "first install boot (runner-images $RUNNER_IMAGES_TAG; 1-3 h)"
+  log "first install boot (runner-images $RUNNER_IMAGES_TAG; ~40 min)"
   install_boot OC-CI-GOLDEN-PHASE1-OK
   log "second install boot (the template's reboot)"
   # Phase 2 says so at once (a unit that did not start would leave the VM up for hours).

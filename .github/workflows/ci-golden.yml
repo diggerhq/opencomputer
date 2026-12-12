@@ -11,7 +11,7 @@ name: CI golden disk
 #
 # What it ships is the installs' disk only (build.sh --disk-only: GitHub's
 # ubuntu-24.04 runner image from actions/runner-images, the Actions runner, the
-# guest agent; 1-3 h of installs, ~60 GB used), zstd-compressed and split in
+# guest agent; ~50 min of installs, ~56 GB used), zstd-compressed and split in
 # 2 GiB parts (GHCR refuses layers over 10 GB), one layer each
 # (disk.qcow2.zst.000, ...), and disk.json (what is in it). The snapshot is
 # not shipped: it holds the vCPUs' state, so each computer boots the disk once

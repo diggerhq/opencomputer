@@ -211,7 +211,7 @@ systemctl list-units 'oc-ci-vm-*'; ip netns list
 Main's CI builds the golden's disk (`.github/workflows/ci-golden.yml`:
 `ci-golden/build.sh --disk-only` on the `ubuntu-16-64-20` larger runner,
 16 vCPU / 64 GB with `/dev/kvm`; a fork's pull request builds on
-`ubuntu-latest` and never pushes; 1-3 h): GitHub's own
+`ubuntu-latest` and never pushes; ~50 min): GitHub's own
 ubuntu-24.04 runner image, from actions/runner-images at the release
 `build.sh` pins (`RUNNER_IMAGES_TAG`, `ci-golden/runner-images.sh` runs its
 Packer template's scripts in order and its tests), plus the Actions runner in
