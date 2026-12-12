@@ -3,7 +3,8 @@
 //   1. Not Max, or CI off: fail at once (an upgrade or settings link).
 //   2. A free slot on the organization's computer: assign. 4 units are guaranteed; up to 8 burst, and
 //      the host is the judge of a burst (oc-ci answers `full` when ci.slice lacks the memory).
-//   3. Otherwise overflow, when it is on and allowed (PR 5; today the launcher is unavailable).
+//   3. Otherwise overflow, when it is on and allowed (PR 5). While the computer prepares its first
+//      golden (`preparing`), overflow is free, and taken whether the organization turned it on or not.
 //   4. Otherwise wait, up to WAIT_MS from when the job was queued, waking the computer included; then fail.
 //
 // Invariants:
@@ -32,8 +33,16 @@ export type Eligibility =
   /** Billing did not answer: the job waits for it, up to its deadline. */
   | { kind: "unknown" };
 
-/** The computer as the queue sees it (ComputerRpc.ciPrepare). */
-export type ComputerView = { state: "ready" } | { state: "waking" } | { state: "asleep" } | { state: "unavailable"; reason: string };
+/**
+ * The computer as the queue sees it (ComputerRpc.ciPrepare). `preparing`: its oc-ci has no golden yet
+ * (CI just turned on), within the router's WARMUP_FREE_MS; past it, the router sees it `unavailable`.
+ */
+export type ComputerView =
+  | { state: "ready" }
+  | { state: "waking" }
+  | { state: "asleep" }
+  | { state: "unavailable"; reason: string }
+  | { state: "preparing"; reason: string };
 
 export interface RouteInput {
   eligibility: Eligibility;
@@ -51,7 +60,8 @@ export interface RouteInput {
 
 export type Route =
   | { action: "assign"; burst: boolean }
-  | { action: "overflow" }
+  /** `free`: no billing admission, no usage (the computer is preparing). */
+  | { action: "overflow"; free?: true }
   | { action: "wait"; why: string }
   | { action: "fail"; code: FailCode; detail?: string };
 
@@ -61,9 +71,10 @@ export function route(i: RouteInput): Route {
   if (i.eligibility.kind === "unknown") return late ? { action: "fail", code: "plan_unknown" } : { action: "wait", why: "confirming the plan" };
   const fits = i.usedUnits + i.units <= BURST_UNITS;
   if (i.computer.state === "ready" && fits && !i.hostFull) return { action: "assign", burst: i.usedUnits + i.units > GUARANTEED_UNITS };
-  if (i.eligibility.overflow && i.overflowRefused === undefined) return { action: "overflow" };
+  const preparing = i.computer.state === "preparing";
+  if ((i.eligibility.overflow || preparing) && i.overflowRefused === undefined) return preparing ? { action: "overflow", free: true } : { action: "overflow" };
   const why =
-    i.computer.state === "unavailable"
+    i.computer.state === "unavailable" || i.computer.state === "preparing"
       ? i.computer.reason
       : i.computer.state !== "ready"
         ? "the computer is waking"

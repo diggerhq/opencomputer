@@ -12,7 +12,7 @@ import { unavailableOverflow, type OverflowFinish, type OverflowJob, type Overfl
 import { ciQueueOverflow } from "../src/actors/ci-queue/overflow-wiring.js";
 import { CloudRunnerOverflow } from "../src/ci-overflow/launcher.js";
 import { type Eligibility, WAIT_MS } from "../src/actors/ci-queue/route.js";
-import { CHECK_AFTER_MS, CiRouter, LEASE_MS, RUN_TIMEOUT_MS, RUNNER_START_MS, TICK_MS } from "../src/actors/ci-queue/router.js";
+import { CHECK_AFTER_MS, CiRouter, LEASE_MS, RUN_TIMEOUT_MS, RUNNER_START_MS, TICK_MS, WARMUP_FREE_MS } from "../src/actors/ci-queue/router.js";
 import { CiJobStore } from "../src/actors/ci-queue/store.js";
 import type { GitHubWorkflowJob } from "../src/edge/github.js";
 import { sqlStorage } from "./fixtures/computer-sql.js";
@@ -546,6 +546,80 @@ describe("CI router", () => {
   });
 });
 
+describe("CI router while the computer prepares its first golden", () => {
+  const noGolden = (req: CiAsk): CiAnswer => (req.t === "ci-assign" ? { ok: false, code: "unavailable", error: "no golden image: no golden pulled yet" } : { ok: true });
+
+  it("overflows free with overflow off: no billing, nothing reserved, ended unmetered, and the window survives a restart", async () => {
+    const o = launcher();
+    const store = new CiJobStore(sqlStorage());
+    const h = harness({ overflow: o.overflow, store });
+    h.state.answer = noGolden;
+    await h.event("queued", 1);
+    await h.router.pump();
+    expect(o.launches[0]).toMatchObject({ name: "oc-o1", free: true });
+    expect(h.runner("oc-o1")).toMatchObject({ state: "pending", location: "overflow", free: true });
+    expect(h.router.overflowReservedUsd(h.clock.now)).toBe(0);
+    await h.event("in_progress", 1, { runnerId: 501, runnerName: "oc-o1" });
+    await h.event("completed", 1, { runnerId: 501, runnerName: "oc-o1", conclusion: "success" });
+    expect(o.finishes).toEqual([{ accountId: "org_1", jobId: 1, size: "2x8", ref: `us-east-1/vm-1/${String(T0)}`, free: true }]);
+    // When it first saw the computer preparing is in the queue's storage (a restart keeps it), and it is free until the window ends.
+    expect(store.setting("warmup_since")).toBe(String(T0));
+    h.clock.now = T0 + WARMUP_FREE_MS - 60_000;
+    await h.event("queued", 2);
+    await h.router.pump();
+    expect(o.launches[1]).toMatchObject({ free: true });
+  });
+
+  it("past the window it is unavailable: overflow off waits and fails, overflow on is billed", async () => {
+    const o = launcher();
+    const h = harness({ overflow: o.overflow });
+    h.state.answer = noGolden;
+    await h.event("queued", 1);
+    await h.router.pump();
+    h.clock.now = T0 + WARMUP_FREE_MS;
+    await h.event("queued", 2, { labels: ["opencomputer-x"] });
+    await h.router.pump();
+    expect(o.launches).toHaveLength(1);
+    expect(h.store.get(2)).toMatchObject({ state: "queued", reason: "no golden image: no golden pulled yet" });
+    h.ctl.eligibility = { kind: "eligible", overflow: true };
+    await h.router.pump();
+    expect(o.launches[1]).not.toHaveProperty("free");
+    expect(h.store.runnerNamed(o.launches[1]!.name)).toMatchObject({ free: false });
+  });
+
+  it("oc-ci not up yet counts as preparing; a computer that ever took a job is never free", async () => {
+    const o = launcher();
+    const h = harness({ overflow: o.overflow });
+    h.state.answer = (req) => (req.t === "ci-assign" ? { ok: false, code: "unavailable", error: "oc-ci is not reachable: connect ENOENT" } : { ok: true });
+    await h.event("queued", 1);
+    await h.router.pump();
+    expect(o.launches[0]).toMatchObject({ free: true });
+
+    const seasoned = harness({ overflow: o.overflow });
+    await seasoned.event("queued", 5);
+    await seasoned.router.pump();
+    expect(seasoned.runner("oc-c1")).toMatchObject({ location: "computer", state: "pending" });
+    seasoned.state.answer = noGolden;
+    await seasoned.event("queued", 6, { labels: ["opencomputer-x"] });
+    await seasoned.router.pump();
+    expect(o.launches).toHaveLength(1);
+    expect(seasoned.store.get(6)).toMatchObject({ state: "queued", reason: "no golden image: no golden pulled yet" });
+  });
+
+  it("other refusals (a host too old, the computer unavailable) stay billed", async () => {
+    const o = launcher();
+    const h = harness({ overflow: o.overflow });
+    h.state.readiness = { state: "unavailable", reason: "the computer's host speaks protocol 6; CI needs 7 (it updates itself)" };
+    await h.event("queued", 1);
+    await h.router.pump();
+    h.state.readiness = { state: "ready" };
+    h.state.answer = (req) => (req.t === "ci-assign" ? { ok: false, code: "unavailable", error: "no host that takes CI jobs is connected" } : { ok: true });
+    await h.router.pump();
+    expect(o.launches).toEqual([]);
+    expect(h.store.get(1)?.state).toBe("queued");
+  });
+});
+
 describe("CI router with overflow", () => {
   it("launches a cloud runner for a job the computer cannot take, holding no units, and meters it under the job it ran", async () => {
     const o = launcher();
@@ -776,6 +850,19 @@ describe("CI queue store migration", () => {
     await h.router.tick();
     expect(o.finishes.map((f) => [f.ref, f.jobId])).toEqual([["r5", 5]]);
     expect(o.launches).toEqual([]);
+  });
+
+  it("adds `free` to a runners table from before it: old rows are billed", () => {
+    const sql = sqlStorage();
+    new CiJobStore(sql);
+    sql.exec("DROP TABLE runners");
+    sql.exec(
+      "CREATE TABLE runners (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL UNIQUE, github_id INTEGER, kind TEXT NOT NULL, location TEXT NOT NULL, slot_key TEXT, overflow_ref TEXT, org TEXT NOT NULL, installation_id TEXT NOT NULL, pool TEXT NOT NULL, labels TEXT NOT NULL, size TEXT NOT NULL, units INTEGER NOT NULL, state TEXT NOT NULL, job_id INTEGER, reject_for INTEGER, created_at INTEGER NOT NULL, placed_at INTEGER, started_at INTEGER, ended_at INTEGER, checked_at INTEGER, reason TEXT)",
+    );
+    sql.exec("INSERT INTO runners (name, kind, location, overflow_ref, org, installation_id, pool, labels, size, units, state, created_at) VALUES ('oc-o9', 'job', 'overflow', 'r9', 'acme', 'ghi_1', '[]', '[]', '2x8', 0, 'pending', ?)", T0);
+    const s = new CiJobStore(sql);
+    expect(s.runnerNamed("oc-o9")).toMatchObject({ overflowRef: "r9", free: false });
+    expect(s.insertRunner({ name: "oc-o10", kind: "job", location: "overflow", org: "acme", installationId: "ghi_1", pool: "[]", labels: [], size: "2x8", units: 0, createdAt: T0, free: true }).free).toBe(true);
   });
 });
 

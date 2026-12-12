@@ -25,7 +25,11 @@
 // - The computer is leased busy while any runner holds units on it (ComputerRpc.ciLease).
 // - Every cloud runner is ended and metered once (OverflowLauncher.finish), under the job it ran or,
 //   when none is known, under minus its runner number; a finish that fails is retried on the next
-//   tick. Until then it reserves its projected cost against the cap (overflowReserveUsd).
+//   tick. Until then it reserves its projected cost against the cap (overflowReserveUsd); a free one
+//   (below) is ended and never metered, and reserves nothing.
+// - Overflow is free while the computer prepares its first golden (oc-ci refuses an assign with "no
+//   golden image", or is not up yet), for at most WARMUP_FREE_MS from when the queue first saw it so;
+//   never once a job runner was placed on the computer.
 // - A job waits at most its deadline (WAIT_MS) while it has no runner, and RUNNER_START_MS more while
 //   runners placed for it fail to come up; then it fails with a reason.
 
@@ -52,6 +56,8 @@ export const LEASE_MS = 15 * 60_000;
 export const CHECK_AFTER_MS = 2 * 60_000;
 export const CHECK_MS = 5 * 60_000;
 export const CHECKS_PER_TICK = 10;
+/** Overflow is free while the computer prepares its first golden (~10 minutes), for at most this from when the queue first saw it preparing. */
+export const WARMUP_FREE_MS = 2 * 60 * 60_000;
 
 export interface CiComputer {
   ciPrepare(wake: boolean): Promise<CiReadiness>;
@@ -76,7 +82,10 @@ export interface CiRouterDeps {
 /** What GitHub said of a job: a webhook, or its job API when the webhook never came. */
 type JobNews = Pick<CiJobEvent, "jobId" | "runnerId" | "runnerName" | "conclusion">;
 
-type Placed = "placed" | "full" | { reason: string; unsupportedSize?: true; attemptOnly?: true };
+type Placed = "placed" | "full" | { reason: string; unsupportedSize?: true; attemptOnly?: true; preparing?: true };
+
+/** oc-ci with no golden yet (computer src/ci/service.ts), or not up yet (the host's ci-link.ts): CI was just turned on. */
+const preparingError = (error: string | undefined) => !!error && (error.startsWith("no golden image") || error.startsWith("oc-ci is not reachable"));
 
 const errText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
@@ -257,16 +266,19 @@ export class CiRouter {
     const ref = r.overflowRef;
     const jobId = r.jobId ?? -r.id;
     try {
-      await this.d.overflow.finish?.({ accountId: this.d.accountId, jobId, size: r.size, ref });
+      await this.d.overflow.finish?.({ accountId: this.d.accountId, jobId, size: r.size, ref, ...(r.free ? { free: true } : {}) });
       this.store.updateRunner(r.id, { overflowRef: null });
     } catch (error) {
       this.d.log("warn", "ci.overflow_finish_failed", { accountId: this.d.accountId, runner: r.name, jobId, message: errText(error) });
     }
   }
 
-  /** What the organization's cloud runners not yet metered may cost: each at least RESERVE_MINUTES of its size. */
+  /** What the organization's cloud runners not yet metered may cost: each at least RESERVE_MINUTES of its size; free ones nothing. */
   overflowReservedUsd(now: number): number {
-    const total = this.store.runnersWithOverflow().reduce((sum, r) => sum + overflowReserveUsd(r.size, (r.endedAt ?? now) - r.createdAt), 0);
+    const total = this.store
+      .runnersWithOverflow()
+      .filter((r) => !r.free)
+      .reduce((sum, r) => sum + overflowReserveUsd(r.size, (r.endedAt ?? now) - r.createdAt), 0);
     return Math.round(total * 1e6) / 1e6;
   }
 
@@ -367,7 +379,8 @@ export class CiRouter {
         const now = this.d.now();
         const refusal = unsupported.get(job.size) ?? attemptRefusal;
         const view: ComputerView = refusal !== undefined ? { state: "unavailable", reason: refusal } : computer;
-        const failCodeOf = () => (eligibility.kind === "eligible" ? (eligibility.overflow ? (overflowCode ?? "overflow_unavailable") : "overflow_off") : undefined);
+        const failCodeOf = () =>
+          eligibility.kind === "eligible" ? (eligibility.overflow || overflowCode ? (overflowCode ?? "overflow_unavailable") : "overflow_off") : undefined;
         // Runners placed for it past its deadline that never came up: no more.
         if (now >= job.deadline + RUNNER_START_MS && eligibility.kind === "eligible") {
           await this.fail(job, "no_slot", overflowRefused ?? "no runner came online for it", view, failCodeOf());
@@ -384,7 +397,7 @@ export class CiRouter {
           break;
         }
         if (r.action === "overflow") {
-          const launched = await this.launch(job, capUsd);
+          const launched = await this.launch(job, capUsd, r.free === true);
           if (launched === "placed") break;
           overflowRefused = launched.reason;
           overflowCode = launched.code;
@@ -395,15 +408,31 @@ export class CiRouter {
         if (placed === "full") hostFull = true;
         else if (placed.unsupportedSize) unsupported.set(job.size, placed.reason);
         else if (placed.attemptOnly) attemptRefusal = placed.reason;
-        else computer = this.computerView = { state: "unavailable", reason: placed.reason };
+        else computer = this.computerView = placed.preparing ? this.preparing(placed.reason) : { state: "unavailable", reason: placed.reason };
       }
     }
+  }
+
+  /**
+   * The computer preparing its first golden: `preparing` (free overflow) within WARMUP_FREE_MS of when
+   * the queue first saw it so (kept in storage), else `unavailable`. A computer that ever took a job is
+   * past its first golden.
+   */
+  private preparing(reason: string): ComputerView {
+    const now = this.d.now();
+    let since = Number(this.store.setting("warmup_since") ?? NaN);
+    if (!Number.isFinite(since)) {
+      since = this.store.placedOnComputer() ? 0 : now;
+      this.store.put("warmup_since", String(since));
+      if (since) this.d.log("info", "ci.computer_preparing", { accountId: this.d.accountId, reason, freeUntil: since + WARMUP_FREE_MS });
+    }
+    return now - since < WARMUP_FREE_MS ? { state: "preparing", reason } : { state: "unavailable", reason };
   }
 
   /** The computer as the last pass saw it, for reject runners. */
   private computerView: ComputerView | undefined;
 
-  private newRunner(job: CiJob, kind: RunnerKind, location: "computer" | "overflow"): CiRunner {
+  private newRunner(job: CiJob, kind: RunnerKind, location: "computer" | "overflow", free = false): CiRunner {
     const name = this.d.runnerName?.(location) ?? `${location === "computer" ? "opencomputer" : "oc-ovf"}-${crypto.randomUUID().replace(/-/g, "").slice(0, 12)}`;
     return this.store.insertRunner({
       name,
@@ -418,6 +447,7 @@ export class CiRouter {
       units: location === "computer" && kind === "job" ? SIZE_UNITS[job.size] : 0,
       createdAt: this.d.now(),
       ...(kind === "reject" ? { rejectFor: job.jobId } : {}),
+      ...(free ? { free } : {}),
     });
   }
 
@@ -444,6 +474,8 @@ export class CiRouter {
       const now = this.d.now();
       // Gone while it was placed (the tick took it for lost): its clone is up, so its GitHub runner goes, or it is kept and counted.
       if (!this.store.updateRunner(row.id, { state: "pending", placedAt: now }, ["starting"]) && this.store.runner(row.id)?.state === "gone") await this.unregister(minted, ["gone"]);
+      // It has its golden: no free overflow from now on.
+      if (kind === "job" && this.store.setting("warmup_since") !== "0") this.store.put("warmup_since", "0");
       this.d.log("info", "ci.runner_placed", { accountId: this.d.accountId, runner: row.name, kind, forJob: job.jobId, size: job.size, index: answer.index, usedUnits: this.store.usedUnits() });
       await this.lease();
       return "placed";
@@ -455,17 +487,18 @@ export class CiRouter {
     const reason = answer.error ?? `the computer answered ${answer.code ?? "no"}`;
     // `duplicate`: oc-ci has a live clone under this runner's name. Names are unique, so this is not ours to use: only this attempt failed.
     if (answer.code === "duplicate") return { reason, attemptOnly: true };
-    return answer.code === "unsupported-size" ? { reason, unsupportedSize: true } : { reason };
+    if (answer.code === "unsupported-size") return { reason, unsupportedSize: true };
+    return answer.code === "unavailable" && preparingError(answer.error) ? { reason, preparing: true } : { reason };
   }
 
-  /** A cloud runner with the job's labels, when overflow admits it. */
-  private async launch(job: CiJob, capUsd: number): Promise<"placed" | { reason: string; code?: string }> {
+  /** A cloud runner with the job's labels, when overflow admits it; `free` ones are not asked of billing (the computer is preparing). */
+  private async launch(job: CiJob, capUsd: number, free: boolean): Promise<"placed" | { reason: string; code?: string }> {
     if (!job.org) return { reason: "no organization" };
     const now = this.d.now();
     const reservedUsd = this.overflowReservedUsd(now);
-    const row = this.newRunner(job, "job", "overflow");
+    const row = this.newRunner(job, "job", "overflow", free);
     const launched = await this.d.overflow
-      .launch({ accountId: this.d.accountId, org: job.org, installationId: job.installationId, jobId: row.id, name: row.name, size: job.size, labels: job.labels, capUsd, reservedUsd })
+      .launch({ accountId: this.d.accountId, org: job.org, installationId: job.installationId, jobId: row.id, name: row.name, size: job.size, labels: job.labels, capUsd, reservedUsd, ...(free ? { free } : {}) })
       .catch((error) => ({ outcome: "unavailable" as const, reason: errText(error), code: "overflow_unavailable" }));
     if (launched.outcome !== "launched") {
       this.store.updateRunner(row.id, { state: "gone", endedAt: this.d.now(), reason: `refused: ${launched.reason}` });
@@ -474,7 +507,7 @@ export class CiRouter {
     // Its ref is kept whatever happened meanwhile: a runner that already ran its job (or was removed) is ended now.
     this.store.updateRunner(row.id, { overflowRef: launched.ref, ...(launched.runnerId !== undefined ? { githubId: launched.runnerId } : {}) });
     if (!this.store.updateRunner(row.id, { state: "pending", placedAt: this.d.now() }, ["starting"])) await this.endOverflow(row.id);
-    this.d.log("info", "ci.runner_launched", { accountId: this.d.accountId, runner: row.name, forJob: job.jobId, size: job.size });
+    this.d.log("info", "ci.runner_launched", { accountId: this.d.accountId, runner: row.name, forJob: job.jobId, size: job.size, ...(free ? { free } : {}) });
     return "placed";
   }
 

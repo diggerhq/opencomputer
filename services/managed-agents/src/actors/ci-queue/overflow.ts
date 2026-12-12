@@ -9,7 +9,9 @@
 //   fails with at its deadline, and its dashboard code `credits_empty`, `cap_reached`, ...) or
 //   `unavailable`.
 // - A launched runner's slot is not on the computer: the queue holds no units for it.
-// - Until `finish` has metered it, every overflow runner counts against the cap at its projected cost
+// - A `free` runner (the organization's computer was preparing its first golden) is never admitted
+//   by billing, metered or reserved against the cap: we pay for it.
+// - Until `finish` has metered it, every other overflow runner counts against the cap at its projected cost
 //   (at least RESERVE_MINUTES of its size), so a burst of launches cannot overshoot the cap.
 
 import type { CalvinCiSize } from "../../host-protocol/frames.js";
@@ -37,6 +39,8 @@ export interface OverflowJob {
   reservedUsd?: number;
   /** The job's timeout, when known (GitHub's default is 360; the webhook does not carry it). */
   timeoutMinutes?: number;
+  /** Ours to pay (the computer is preparing its first golden): no billing admission. */
+  free?: boolean;
 }
 
 export type OverflowLaunch =
@@ -55,6 +59,8 @@ export interface OverflowFinish {
   jobId: number;
   size: CalvinCiSize;
   ref: string;
+  /** Launched `free`: ended, never metered. */
+  free?: boolean;
 }
 
 export interface OverflowLauncher {

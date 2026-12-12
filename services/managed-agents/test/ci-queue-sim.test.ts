@@ -12,6 +12,8 @@
 // - The computer's slot units never pass BURST_UNITS, on the host or in the queue's count.
 // - Billing never admits a launch over the cap, counting every cloud runner not yet metered.
 // Where overflow always admits and no runner is dead, no job fails and none waits past START_BOUND_MS.
+// While the computer prepares its first golden (`goldenAt`), overflow is free whether it is on or not,
+// within WARMUP_FREE_MS; never after, and free runners are never metered.
 //
 // Not modelled: a lost `queued` webhook (the queue cannot know a job it never heard of; GitHub's
 // job API is asked only about jobs the queue knows), and jobs cancelled once running.
@@ -22,7 +24,7 @@ import type { CiAnswer, CiAsk } from "../src/actors/computer/contract.js";
 import type { CiJobEvent } from "../src/actors/ci-queue/contract.js";
 import { overflowReserveUsd, OVERFLOW_BILLING_UNITS, OVERFLOW_USD_PER_UNIT_MINUTE, type OverflowFinish, type OverflowJob, type OverflowLaunch } from "../src/actors/ci-queue/overflow.js";
 import { BURST_UNITS, SIZE_UNITS, WAIT_MS } from "../src/actors/ci-queue/route.js";
-import { CiRouter, RUNNER_START_MS, TICK_MS } from "../src/actors/ci-queue/router.js";
+import { CiRouter, RUNNER_START_MS, TICK_MS, WARMUP_FREE_MS } from "../src/actors/ci-queue/router.js";
 import { CiJobStore } from "../src/actors/ci-queue/store.js";
 import type { CalvinCiSize } from "../src/host-protocol/frames.js";
 import { sqlStorage } from "./fixtures/computer-sql.js";
@@ -79,6 +81,8 @@ interface SimOpts {
   chaos: Chaos;
   /** Overflow always admits and no runner dies: no job may fail or wait past START_BOUND_MS. */
   available?: boolean;
+  /** oc-ci has no golden until then (CI just turned on): it refuses every assign. */
+  goldenAt?: number;
 }
 
 type GJob = {
@@ -97,7 +101,7 @@ type GJob = {
 };
 type GRunner = { id: number; name: string; labels: string[]; online: boolean; removed: boolean; reject: boolean; job?: GJob };
 type Clone = { key: string; gid: number; units: number; bootAt: number; dead: boolean };
-type Vm = { ref: string; gid: number | null; size: CalvinCiSize; createdAt: number; bootAt: number; dead: boolean; terminated: boolean; meteredAs?: number; finishes: number };
+type Vm = { ref: string; gid: number | null; size: CalvinCiSize; createdAt: number; bootAt: number; dead: boolean; terminated: boolean; meteredAs?: number; finishes: number; free: boolean };
 
 const SIZES: { size: CalvinCiSize; labels: string[]; weight: number }[] = [
   { size: "2x8", labels: ["opencomputer"], weight: 14 },
@@ -200,6 +204,7 @@ async function simulate(o: SimOpts) {
     },
     async ciAsk(req: CiAsk): Promise<CiAnswer> {
       if (req.t !== "ci-assign") return { ok: true };
+      if (o.goldenAt !== undefined && now < o.goldenAt) return { ok: false, code: "unavailable", error: "no golden image: pulling" };
       if (p(o.chaos.hostUnavailable)) return { ok: false, code: "unavailable", error: "oc-ci is restarting" };
       if (p(o.chaos.hostFull)) return { ok: false, code: "full", error: "ci.slice is out of memory" };
       if (p(o.chaos.hostNoMemory)) return { ok: false, code: "no-memory", error: "no memory" };
@@ -224,14 +229,17 @@ async function simulate(o: SimOpts) {
   const meteredIds = new Set<number>();
   let spentUsd = 0;
   let launches = 0;
+  let freeLaunches = 0;
   const overflow = {
     async launch(job: OverflowJob): Promise<OverflowLaunch> {
+      if (job.free && (o.goldenAt === undefined || now >= o.goldenAt || now >= T0 + WARMUP_FREE_MS)) violate(`a free launch with the golden ready or past the window`);
+      if (!job.free && !o.overflow) violate(`a billed launch with overflow off`);
       if (p(o.chaos.ovfUnavailable)) return { outcome: "unavailable", reason: "no region took the overflow runner", code: "overflow_unavailable" };
-      if (p(o.chaos.ovfRefuse)) return { outcome: "refused", reason: "overflow was refused: your prepaid credits are empty", code: "credits_empty" };
+      if (!job.free && p(o.chaos.ovfRefuse)) return { outcome: "refused", reason: "overflow was refused: your prepaid credits are empty", code: "credits_empty" };
       const own = overflowReserveUsd(job.size, 0);
-      if (spentUsd + (job.reservedUsd ?? 0) + own > job.capUsd) return { outcome: "refused", reason: "the overflow cap is reached", code: "cap_reached" };
-      const truth = [...vms.values()].filter((v) => v.meteredAs === undefined).reduce((s, v) => s + overflowReserveUsd(v.size, now - v.createdAt), 0);
-      if (spentUsd + truth + own > job.capUsd + 1e-9) violate(`admitted over the cap: spent ${spentUsd.toFixed(3)} + reserved ${truth.toFixed(3)} (queue said ${String(job.reservedUsd)}) + ${String(own)} > ${String(job.capUsd)}`);
+      if (!job.free && spentUsd + (job.reservedUsd ?? 0) + own > job.capUsd) return { outcome: "refused", reason: "the overflow cap is reached", code: "cap_reached" };
+      const truth = [...vms.values()].filter((v) => v.meteredAs === undefined && !v.free).reduce((s, v) => s + overflowReserveUsd(v.size, now - v.createdAt), 0);
+      if (!job.free && spentUsd + truth + own > job.capUsd + 1e-9) violate(`admitted over the cap: spent ${spentUsd.toFixed(3)} + reserved ${truth.toFixed(3)} (queue said ${String(job.reservedUsd)}) + ${String(own)} > ${String(job.capUsd)}`);
       const ref = `vm-${String(++launches)}`;
       let minted;
       try {
@@ -239,7 +247,8 @@ async function simulate(o: SimOpts) {
       } catch (error) {
         return { outcome: "unavailable", reason: `the overflow runner did not start: ${(error as Error).message}`, code: "overflow_unavailable" };
       }
-      vms.set(ref, { ref, gid: minted.runnerId, size: job.size, createdAt: now, bootAt: now + between(...BOOT_MS), dead: p(o.chaos.dead), terminated: false, finishes: 0 });
+      vms.set(ref, { ref, gid: minted.runnerId, size: job.size, createdAt: now, bootAt: now + between(...BOOT_MS), dead: p(o.chaos.dead), terminated: false, finishes: 0, free: !!job.free });
+      if (job.free) freeLaunches++;
       return { outcome: "launched", ref, runnerId: minted.runnerId, runnerName: job.name };
     },
     async finish(done: OverflowFinish) {
@@ -250,6 +259,7 @@ async function simulate(o: SimOpts) {
       }
       vm.terminated = true;
       vm.finishes++;
+      if (!!done.free !== vm.free) violate(`${done.ref} launched ${vm.free ? "free" : "billed"}, finished ${done.free ? "free" : "billed"}`);
       if (p(o.chaos.finishFail)) throw new Error("usage endpoint returned 502");
       if (vm.meteredAs !== undefined) {
         if (vm.meteredAs !== done.jobId) violate(`${done.ref} metered as ${String(vm.meteredAs)} and ${String(done.jobId)}`);
@@ -258,7 +268,7 @@ async function simulate(o: SimOpts) {
       if (meteredIds.has(done.jobId)) violate(`metering id ${String(done.jobId)} used twice (${done.ref})`);
       meteredIds.add(done.jobId);
       vm.meteredAs = done.jobId;
-      spentUsd += Math.max(1, Math.ceil((now - vm.createdAt) / 60_000)) * OVERFLOW_BILLING_UNITS[vm.size] * OVERFLOW_USD_PER_UNIT_MINUTE;
+      if (!vm.free) spentUsd += Math.max(1, Math.ceil((now - vm.createdAt) / 60_000)) * OVERFLOW_BILLING_UNITS[vm.size] * OVERFLOW_USD_PER_UNIT_MINUTE;
     },
   };
 
@@ -387,7 +397,7 @@ async function simulate(o: SimOpts) {
     else if (row?.failCode) outcomes.failed++;
     else outcomes.ran++;
   }
-  return { violations, outcomes, launches, maxHostUnits, endedAt: now };
+  return { violations, outcomes, launches, freeLaunches, maxHostUnits, endedAt: now };
 }
 
 const CHAOS: Chaos = {
@@ -436,6 +446,22 @@ describe("CI queue simulation", { timeout: 120_000 }, () => {
       expect(r.outcomes.failed).toBe(0);
     });
   }
+
+  for (const [seed, overflow] of [[31, false], [32, true]] as const) {
+    it(`seed ${String(seed)}: while the computer prepares its golden, overflow is free (overflow ${overflow ? "on" : "off"}), then the computer takes the jobs`, async () => {
+      const r = await simulate({ seed, jobs: 150, arrivalMs: 40 * 60_000, overflow, capUsd: 2, chaos: { ...CHAOS, ovfRefuse: 0 }, goldenAt: T0 + 12 * 60_000 });
+      expect(r.violations).toEqual([]);
+      expect(r.freeLaunches).toBeGreaterThan(5);
+      expect(r.outcomes.ran).toBeGreaterThan(50);
+    });
+  }
+
+  it("seed 33: a golden that never comes is free only within the window", async () => {
+    const r = await simulate({ seed: 33, jobs: 150, arrivalMs: WARMUP_FREE_MS + 60 * 60_000, overflow: false, capUsd: 0, chaos: CALM, goldenAt: Infinity });
+    expect(r.violations).toEqual([]);
+    expect(r.freeLaunches).toBeGreaterThan(5);
+    expect(r.outcomes.failed).toBeGreaterThan(0);
+  });
 
   it("is deterministic: a seed replays to the same outcome", async () => {
     const a = await simulate({ seed: 7, jobs: 120, arrivalMs: 30 * 60_000, overflow: true, capUsd: 5, chaos: CHAOS });
