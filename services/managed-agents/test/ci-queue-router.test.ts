@@ -452,6 +452,61 @@ describe("CI router with overflow (work 168 PR 5)", () => {
     await h.event("completed", 2, { runnerId: 501, conclusion: "success" });
     expect(o.finishes).toEqual([expect.objectContaining({ jobId: 2, ref: `us-east-1/vm-1/${String(T0)}` })]);
   });
+
+  it("a swap that hands a job an overflow runner no job starts on: the runner is taken back and the job routed again", async () => {
+    const o = launcher();
+    const h = harness({ eligibility: { kind: "eligible", overflow: true }, overflow: o.overflow });
+    h.state.answer = full;
+    await h.event("queued", 1);
+    await h.router.pump();
+    h.state.answer = () => ({ ok: true });
+    await h.event("queued", 2);
+    await h.router.pump();
+    const minted = h.store.get(2)!.runnerId!;
+    // GitHub gives the overflow job the runner minted for job 2; job 2 inherits a cloud runner that never takes it.
+    await h.event("in_progress", 1, { runnerId: minted });
+    expect(h.store.get(1)).toMatchObject({ state: "running", runnerId: minted });
+    expect(h.store.get(2)).toMatchObject({ state: "overflow", runnerId: 501, overflowRef: `us-east-1/vm-1/${String(T0)}` });
+    h.clock.now = T0 + ASSIGN_TIMEOUT_MS - 1;
+    await h.router.tick();
+    expect(h.store.get(2)?.state).toBe("overflow");
+    h.clock.now = T0 + ASSIGN_TIMEOUT_MS;
+    await h.router.tick();
+    expect(h.github.deleteRunner).toHaveBeenCalledWith(expect.objectContaining({ runnerId: 501 }));
+    expect(o.finishes).toEqual([expect.objectContaining({ jobId: 2, ref: `us-east-1/vm-1/${String(T0)}` })]);
+    expect(h.store.get(2)).toMatchObject({ state: "assigned", overflowRef: null, overflowAttempt: 1 });
+    expect(h.store.get(2)?.runnerId).not.toBe(501);
+  });
+
+  it("an overflow runner whose finish fails is kept until it is ended; then its job is routed again", async () => {
+    const o = launcher();
+    const h = harness({ eligibility: { kind: "eligible", overflow: true }, overflow: o.overflow });
+    h.state.answer = full;
+    await h.event("queued", 1);
+    await h.router.pump();
+    o.ctl.finishFails = true;
+    h.clock.now = T0 + ASSIGN_TIMEOUT_MS;
+    await h.router.tick();
+    expect(h.store.get(1)).toMatchObject({ state: "overflow", runnerId: null, overflowRef: `us-east-1/vm-1/${String(T0)}` });
+    o.ctl.finishFails = false;
+    await h.router.tick();
+    expect(o.launches.at(-1)).toMatchObject({ jobId: 1, attempt: 1 });
+    expect(h.store.get(1)).toMatchObject({ state: "overflow", runnerId: 502, overflowRef: `us-east-1/vm-2/${String(T0)}` });
+  });
+
+  it("an overflow job that started on its cloud runner is not taken back", async () => {
+    const o = launcher();
+    const h = harness({ eligibility: { kind: "eligible", overflow: true }, overflow: o.overflow });
+    h.state.answer = full;
+    await h.event("queued", 1);
+    await h.router.pump();
+    h.clock.now = T0 + 60_000;
+    await h.event("in_progress", 1, { runnerId: 501 });
+    h.clock.now = T0 + 2 * ASSIGN_TIMEOUT_MS;
+    await h.router.tick();
+    expect(h.store.get(1)).toMatchObject({ state: "overflow", runnerId: 501, startedAt: T0 + 60_000 });
+    expect(h.github.deleteRunner).not.toHaveBeenCalledWith(expect.objectContaining({ runnerId: 501 }));
+  });
 });
 
 describe("CI queue overflow wiring", () => {
