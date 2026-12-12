@@ -127,6 +127,9 @@ function autumnMock() {
       trialStartedAt: null,
       trialEndsAt: null,
       workMinutes: { granted: 0, remaining: 0, resetsAt: null },
+      // Signup halts it until it subscribes (169).
+      isHalted: true,
+      haltReason: 'no_plan',
     }
   if (scenario === 'pro' || scenario === 'max') return paid(scenario)
   if (scenario === 'max_downgrade')

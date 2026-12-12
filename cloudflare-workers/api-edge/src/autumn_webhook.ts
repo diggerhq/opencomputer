@@ -607,6 +607,10 @@ export type HaltReason =
   | "trial_tokens"
   | "credits_empty"
   | "payment"
+  // No paid plan and no trial (169): a signup that hasn't subscribed, or a plan
+  // that ended. Replaces "lapsed", which haltReason no longer returns; rows
+  // projected before 169 may still hold it until their next projection.
+  | "no_plan"
   | "lapsed"
   | "credits_exhausted";
 
@@ -621,15 +625,26 @@ function hasActiveSubscription(customer: AutumnCustomer, planID: string): boolea
   return (customer.subscriptions ?? []).some((s) => s.plan_id === planID && (!s.status || s.status === "active"));
 }
 
-// haltReason decides whether an org is halted, and why. An org is on work
-// minutes once Autumn shows a work_minutes balance; every other org keeps the
-// credit rule until it is migrated (step 8). trial_started_at alone is not
-// enough: signup stamps it even when the Autumn catalog has no trial plan yet.
+// The plans that put an org on a footing of its own: the credit rule's base,
+// the trial, and the paid plans. An Autumn customer with none of them has no
+// plan at all (169: the trial no longer auto-enables, and nothing replaces a
+// paid plan when it ends).
+const FOOTING_PLANS = ["base", "trial", "pro", "max"];
+
+// haltReason decides whether an org is halted, and why. An org with no plan
+// at all is halted as no_plan. Otherwise an org is on work minutes once
+// Autumn shows a work_minutes balance; every other org keeps the credit rule
+// until it is migrated (step 8). trial_started_at alone is not enough: signup
+// stamped it even when the Autumn catalog had no trial plan yet.
 export function haltReason(
   customer: AutumnCustomer,
   org: { trialStartedAt: number | null; paymentPastDueAt: number | null },
   nowSec: number,
 ): HaltReason | null {
+  // Checked before the credit rule: a customer with no plan has no balances
+  // either, which the credit rule would read as credits_exhausted, a halt that
+  // keeps a paid org's fallback model.
+  if (!FOOTING_PLANS.some((plan) => hasActiveSubscription(customer, plan))) return "no_plan";
   const credits = customer.balances?.[CREDITS_FEATURE_ID]?.remaining ?? 0;
   const minutesBalance = customer.balances?.[WORK_MINUTES_FEATURE_ID];
   if (minutesBalance === undefined) {
@@ -644,14 +659,16 @@ export function haltReason(
     return minutes <= 0 && credits <= 0 ? "credits_empty" : null;
   }
   if (hasActiveSubscription(customer, "trial")) {
-    // Autumn re-enables trial when a paid plan ends; the original start still
-    // counts, so a cancelled org gets no second trial.
+    // Until 169 Autumn re-enabled the trial when a paid plan ended; the
+    // original start still counts, so such an org gets no second trial.
     if (org.trialStartedAt != null && nowSec - org.trialStartedAt >= TRIAL_DAYS * DAY_SEC) return "trial_days";
     if (minutes <= 0) return "trial_minutes";
     if (credits <= 0) return "trial_tokens";
     return null;
   }
-  return "lapsed";
+  // Work minutes on base with no trial: a plan that ended, or the credit
+  // rule's base beside a stale minutes balance. Either way, no plan to run on.
+  return "no_plan";
 }
 
 // ── warnings before the stop (serverless-agents-ws 086, step 4) ─────────────
@@ -1262,8 +1279,10 @@ export async function autumnOpenCustomerPortal(
 
 // autumnCancelPlan cancels a paid plan at the end of its period, or with
 // `uncancel` keeps it (also dropping a scheduled downgrade) —
-// POST /billing.update. Autumn re-enables the trial when the plan ends, which
-// the halt rules read as lapsed.
+// POST /billing.update. Nothing replaces the plan when it ends (169: the trial
+// no longer auto-enables), so the webhook's projection halts the org as
+// no_plan; an org cancelled before 169 got the trial back, and its old start
+// halts it as trial_days.
 export async function autumnCancelPlan(
   env: AutumnApiEnv,
   params: { customerId: string; planId: "pro" | "max"; action: "cancel_end_of_cycle" | "uncancel" },

@@ -245,14 +245,21 @@ export const maxFirstMonth = reward({
   planIds: ["max"],
 });
 
-// Work-minute trial (serverless-agents-ws 086). Autumn attaches it to every
+// Work-minute trial (serverless-agents-ws 086). Autumn attached it to every
 // new customer, in place of base; the edge records the start and enforces
 // the day-3 end. Credits come from top_up in $10 / $50 / $200 packs.
+//
+// No trial for new customers (serverless-agents-ws 169): autoEnable is off, so
+// a new customer, and a paid plan that ends, has no plan, and the edge halts
+// it as no_plan until it subscribes to Max. The plan stays declared (as pro
+// does) so a push archives nothing that existing customers hold, and orgs
+// mid-trial finish theirs. Push with the edge deploy that writes the no_plan
+// halt at signup; rollback is that deploy reverted and autoEnable pushed back.
 
 export const trial = plan({
   id: "trial",
   name: "Trial",
-  autoEnable: true,
+  autoEnable: false,
   description: "3 days, 600 work minutes and $10 of model credits.",
   group: "usage_plan",
   items: [

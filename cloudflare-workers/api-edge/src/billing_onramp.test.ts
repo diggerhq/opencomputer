@@ -129,6 +129,9 @@ describe("billing_onramp", () => {
       credits_empty: "buy credits or upgrade",
       payment: "update their payment method",
       lapsed: "Your plan has ended. Ask the user to subscribe to Max at",
+      no_plan:
+        "This workspace has no plan. Ask the user to subscribe to Max at https://app.opencomputer.dev/billing to start " +
+        "($20 the first month for a workspace that has never paid, then $200/mo)",
     };
     for (const [haltReason, copy] of Object.entries(cases)) {
       for (const plan of ["base", "pro", "max"] as const) {

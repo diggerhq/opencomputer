@@ -60,7 +60,14 @@ const PAYWALL: Record<string, { why: string; action: string }> = {
     action: "Buy credits or upgrade to keep going",
   },
   payment: { why: "Your last payment didn't go through.", action: "Update your payment method to keep going" },
+  // No plan and no trial (work 169): a new workspace, which gets the first
+  // month at $20, or one whose plan ended, which doesn't.
+  no_plan: {
+    why: "This workspace has no plan.",
+    action: "Subscribe to Max ($20 the first month for a workspace that has never paid, then $200/mo) to start",
+  },
   // A lapsed org paid before, so the first month may not apply: no price.
+  // What no_plan replaced; an org projected before 169 may still report it.
   lapsed: { why: "Your plan has ended.", action: "Subscribe to Max to keep going" },
 };
 

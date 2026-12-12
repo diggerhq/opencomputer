@@ -289,7 +289,9 @@ describe("the computer's credit gate", () => {
     expect(outOfCreditsNotice("https://o", true, "credits_empty")).toContain("work minutes and your credits");
     expect(outOfCreditsNotice("https://o", false, "payment")).toContain("payment didn't go through");
     expect(outOfCreditsNotice("https://o", false, "lapsed")).toContain("plan has ended");
-    for (const reason of ["trial_days", "trial_minutes", "trial_tokens", "credits_empty", "payment", "lapsed"]) {
+    expect(outOfCreditsNotice("https://o", false, "no_plan")).toContain("no plan yet");
+    expect(outOfCreditsNotice("https://o", false, "no_plan")).toContain("Subscribe to Max");
+    for (const reason of ["trial_days", "trial_minutes", "trial_tokens", "credits_empty", "payment", "no_plan", "lapsed"]) {
       expect(outOfCreditsNotice("https://o", false, reason)).toContain("https://o/billing");
       expect(outOfCreditsNotice("https://o", false, reason)).not.toContain("plan=max");
     }
