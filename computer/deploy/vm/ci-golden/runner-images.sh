@@ -24,6 +24,9 @@
 # runner is uid 1001 as on GitHub's runners. The script list is the template's:
 # phase 1 checks it against the template before anything runs, so a new
 # RUNNER_IMAGES_TAG that adds, drops or reorders a script fails at once.
+# Scripts that resolve a "latest" at build time can break after the release;
+# `patches` applies upstream's later fix to them (each fails the build once a
+# newer tag has it, so it is dropped then).
 #
 # Settings: /etc/oc-ci-golden.env (build.sh writes it): RUNNER_IMAGES_TAG,
 # RUNNER_IMAGES_COMMIT, RUNNER_VERSION, RUNNER_SHA256 (may be empty).
@@ -108,6 +111,22 @@ LATE=(
   configure-snap.sh list-dpkg.sh cleanup.sh configure-system.sh post-build-validation.sh
 )
 
+# Fixes upstream made after the pinned release, to scripts that resolve a
+# "latest" at build time and broke since; each fails the build once its text is
+# gone (a newer RUNNER_IMAGES_TAG has the fix: drop it).
+patches() {
+  STEP=patches
+  # #15451 (7f49f534cd, 2026-12-07): Kotlin 2.5.0 added a
+  # kotlin-compiler-graalvm-native-image-*.zip, a second match.
+  local f="$INSTALLERS/install-kotlin.sh"
+  local old='"contains(\"kotlin-compiler\") and endswith(\".zip\")"'
+  local new='"test(\"/kotlin-compiler-[0-9][0-9.]*zip$\")"'
+  grep -qF -- "$old" "$f" || { say "patch: install-kotlin.sh changed; drop its patch"; exit 1; }
+  local text; text="$(cat "$f")"
+  printf '%s\n' "${text/"$old"/"$new"}" > "$f"
+  grep -qF -- "$new" "$f" || { say "patch: install-kotlin.sh not patched"; exit 1; }
+}
+
 if [[ $PHASE == 1 ]]; then
   # A first boot runs apt's daily jobs, which hold dpkg's and debconf's locks
   # that the scripts need (configure-apt.sh stops only their timers).
@@ -142,6 +161,7 @@ if [[ $PHASE == 1 ]]; then
   run root "$TPL/scripts/build/configure-limits.sh"
   cp -r "$TPL/scripts/build" "$INSTALLERS"
   chmod +x "$INSTALLERS"/*.sh
+  patches
   cp -r "$TPL/assets/post-gen" "$TPL/scripts/tests" "$TPL/scripts/docs-gen" "$IMAGE_FOLDER/"
   cp -r "$SRC/helpers/software-report-base" "$IMAGE_FOLDER/docs-gen/"
   cp "$TPL/toolsets/toolset-2404.json" "$INSTALLERS/toolset.json"
