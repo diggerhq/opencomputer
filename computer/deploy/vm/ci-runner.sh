@@ -38,6 +38,10 @@
 #     /dev/userfaultfd to group oc-ci (udev; the VMM's on-demand restore)
 #   /etc/opencomputer/ci.env (only when missing: the operator's settings, src/ci/config.ts)
 #   oc-ci-net.service (the host's rules for clones, ci-vm.sh host-net) and oc-ci.service
+#   oc-ci-golden.service and .timer (every 30 minutes): the golden the release pins
+#     (deploy/ci-golden.pin), pulled and snapshotted when golden/current is not it
+#     (deploy/vm/ci-golden-pull.sh; nothing while CI is off or without a pin). Started
+#     without waiting by install and enable while CI is on: a pull takes minutes
 #
 # A running oc-ci is restarted onto the new release only when it has no clone;
 # with clones it keeps its code until the next update finds it idle, since a
@@ -252,6 +256,32 @@ PrivateTmp=yes
 [Install]
 WantedBy=multi-user.target
 EOF
+  put "$UNITS/oc-ci-golden.service" <<EOF
+# Written by deploy/vm/ci-runner.sh.
+[Unit]
+Description=oc-ci: the release's golden, pulled and snapshotted (work 168)
+ConditionPathExists=$MARKER
+ConditionPathExists=/dev/kvm
+After=network-online.target oc-ci-disk.service oc-ci-net.service
+RequiresMountsFor=/data
+
+[Service]
+Type=oneshot
+Environment=SP_CURRENT=$SP_CURRENT
+ExecStart=/usr/bin/bash $SP_CURRENT/deploy/vm/ci-golden-pull.sh
+EOF
+  put "$UNITS/oc-ci-golden.timer" <<EOF
+# Written by deploy/vm/ci-runner.sh.
+[Unit]
+Description=oc-ci: retry the release's golden (a failed pull, a restart that waited for jobs)
+
+[Timer]
+OnBootSec=5min
+OnUnitInactiveSec=30min
+
+[Install]
+WantedBy=timers.target
+EOF
   local units_changed=$CHANGED
   # The platform's switch (`apply`): the host agent writes $WANT; root acts on it.
   CHANGED=0
@@ -281,7 +311,7 @@ EOF
   if (( units_changed )); then systemctl daemon-reload; fi
   udevadm control --reload 2>/dev/null || true
   systemctl enable -q oc-ci-net.service oc-ci.service oc-ci-disk.service
-  systemctl enable -q --now oc-ci-disk.timer oc-ci-want.path
+  systemctl enable -q --now oc-ci-disk.timer oc-ci-want.path oc-ci-golden.timer
   # CI's disk now rather than at the next tick; a failure leaves CI on /data/ci.
   "$LIBEXEC/oc-ci-disk" run || warn "oc-ci-disk failed; CI stays on its current root"
 
@@ -303,11 +333,13 @@ idle() {
   jq -e '.ok and (.clones | length == 0)' >/dev/null <<<"$s"
 }
 
-# CI on: rules up (idempotent, never torn down while clones run), and the service started,
-# or restarted onto this release when it has nothing running.
+# CI on: rules up (idempotent, never torn down while clones run), the release's golden
+# pulled in the background, and the service started, or restarted onto this release when
+# it has nothing running.
 start_or_refresh() {
   local units_changed=$1
   if systemctl is-active -q oc-ci-net.service; then "$LIBEXEC/oc-ci-vm" host-net up; else systemctl start oc-ci-net.service; fi
+  systemctl start --no-block oc-ci-golden.service
   [[ -e /dev/kvm && -f "$UNITS/ci.slice" ]] || { warn "CI is on but $( [[ -e /dev/kvm ]] || echo 'no /dev/kvm' ) $( [[ -f $UNITS/ci.slice ]] || echo 'no ci.slice (run slack-presence-limits)' ); oc-ci not started"; return 0; }
   if ! systemctl is-active -q oc-ci.service; then systemctl start oc-ci.service; return 0; fi
   if idle; then

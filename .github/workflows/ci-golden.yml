@@ -191,7 +191,7 @@ jobs:
           OUT: ${{ steps.build.outputs.out }}
         run: |
           cd "$OUT/disk"
-          sudo chown "$(id -u):$(id -g)" disk.qcow2 disk.json
+          sudo chown -R "$(id -u):$(id -g)" .
           t0=$SECONDS
           zstd -q -19 -T0 --long=27 disk.qcow2 -o disk.qcow2.zst
           rm disk.qcow2
