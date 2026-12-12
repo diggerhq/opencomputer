@@ -32,7 +32,8 @@
 # RUNNER_IMAGES_COMMIT, RUNNER_VERSION, RUNNER_SHA256 (may be empty).
 # Output: /var/log/oc-ci-golden/<phase>.log; the console (build.sh's serial log)
 # gets one line per step with the time, the end of the log when a step fails, and
-# OC-CI-GOLDEN-PHASE1-OK / OC-CI-GOLDEN-INSTALL-OK when a phase is done.
+# OC-CI-GOLDEN-PHASE1-OK / OC-CI-GOLDEN-INSTALL-OK when a phase is done (and
+# OC-CI-GOLDEN-PHASE2 when phase 2 starts: build.sh gives up without it in 15 min).
 set -Eeuo pipefail
 
 PHASE="${1:-}"
@@ -190,6 +191,7 @@ fi
 
 # Phase 2, after the reboot. The template pauses 5 minutes before cleanup.sh.
 STEP=pause
+say OC-CI-GOLDEN-PHASE2
 systemctl disable oc-ci-golden-install.service
 sleep 300
 run root "$(b cleanup.sh)"

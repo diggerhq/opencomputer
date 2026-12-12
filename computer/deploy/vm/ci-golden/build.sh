@@ -189,8 +189,14 @@ write_files:
     content: |
       [Unit]
       Description=oc-ci golden: the installs after runner-images' reboot
+      # After cloud-init's last stage, which is after multi-user.target: without
+      # DefaultDependencies=no, multi-user.target (which wants this) would also be
+      # after this, a cycle systemd breaks by dropping this unit's start.
+      DefaultDependencies=no
       Wants=network-online.target
       After=network-online.target cloud-final.service
+      Conflicts=shutdown.target
+      Before=shutdown.target
       [Service]
       Type=oneshot
       ExecStart=/usr/local/sbin/oc-ci-golden-install 2
@@ -233,24 +239,30 @@ vm() {
     --net "tap=tap0,mac=$GUEST_MAC" --vsock "cid=3,socket=$VIEW/vsock.sock" \
     --rng src=/dev/urandom --serial "file=$VIEW/serial.log" --console off
 }
+# wait_gone <s> [<marker> <s>]: until the VM is off, at most <s>; and, given a marker, at most
+# the second <s> for it on the console (a boot whose installs never start).
 wait_gone() {
-  local deadline=$((SECONDS + $1))
+  local deadline=$((SECONDS + $1)) marker=${2:-} by=$((SECONDS + ${3:-0}))
   while systemctl is-active -q "$UNIT.service"; do
     (( SECONDS < deadline )) || { echo "ERROR: golden $NAME: the VM did not power off in $1 s" >&2; return 1; }
+    if [[ -n $marker ]] && (( SECONDS >= by )) && ! grep -aq "$marker" "$WORK/serial.log" 2>/dev/null; then
+      echo "ERROR: golden $NAME: no $marker on the console in $3 s" >&2; return 1
+    fi
     sleep 5
   done
 }
 
-# An install boot: the VM with the seed, until it powers off; its console appended to serial-install.log.
+# install_boot <ok> [<started> <s>]: the VM with the seed, until it powers off; its console
+# appended to serial-install.log.
 install_boot() {
-  local ok=$1 stream=''
+  local ok=$1 started=${2:-} within=${3:-0} stream=''
   vm --disk "path=$VIEW/seed.img,image_type=raw,readonly=on"
   if [[ $CONSOLE_STREAM == 1 ]]; then
     { tail -n +1 -F "$WORK/serial.log" 2>/dev/null & echo $! > "$WORK/stream.pid"; wait; } \
       | sed -u -E $'s/\x1b\\[[0-9;?]*[A-Za-z]//g; s/\r//g' >&2 &
     stream=$!
   fi
-  wait_gone "$INSTALL_TIMEOUT_SEC" || systemctl stop "$UNIT.service"
+  wait_gone "$INSTALL_TIMEOUT_SEC" "$started" "$within" || systemctl stop "$UNIT.service"
   # Stops the tail once what was written is out; sed ends with it.
   if [[ -n $stream ]]; then
     sleep 2; kill "$(cat "$WORK/stream.pid" 2>/dev/null)" 2>/dev/null || true; wait "$stream" 2>/dev/null || true
@@ -268,7 +280,8 @@ if [[ $MODE != from ]]; then
   log "first install boot (runner-images $RUNNER_IMAGES_TAG; 1-3 h)"
   install_boot OC-CI-GOLDEN-PHASE1-OK
   log "second install boot (the template's reboot)"
-  install_boot OC-CI-GOLDEN-INSTALL-OK
+  # Phase 2 says so at once (a unit that did not start would leave the VM up for hours).
+  install_boot OC-CI-GOLDEN-INSTALL-OK OC-CI-GOLDEN-PHASE2 900
   rm -f "$WORK/seed.img"
 fi
 
