@@ -16,6 +16,7 @@
 //   whose job-started hook exits 1) and a failing check run, or the check run alone where the
 //   computer cannot take a reject.
 // - A runner minted and not handed to the computer is deleted on GitHub at once.
+// - An `assigned` job holds a runner minted for it (runnerId set): a swap never hands on a runner that does not exist.
 // - The computer is leased busy while any job holds units here (ComputerRpc.ciLease).
 // - An overflow job's cloud runner is ended and metered (OverflowLauncher.finish) when GitHub says the job
 //   completed, when the job ran elsewhere and no waiting job takes its runner, or when the reaper
@@ -123,11 +124,6 @@ export class CiRouter {
       return { outcome: "taken", state: this.store.get(job.jobId)?.state };
     }
     if (!holder) {
-      // A job oc-ci took again after a lost answer has no runner id yet: this is it.
-      if (job.state === "assigned" && job.runnerId === null && e.runnerId !== undefined) {
-        this.store.update(job.jobId, { state: "running", startedAt: now, ranOn: "computer", runnerId: e.runnerId, runnerName: e.runnerName ?? null });
-        return { outcome: "taken", state: "running" };
-      }
       // Not one of ours: whatever this job was waiting for or held is free.
       await this.release(job, now, "ran on another runner");
       return { outcome: "taken", state: "done" };
@@ -154,7 +150,9 @@ export class CiRouter {
     } else {
       this.store.update(job.jobId, { state: "running", ranOn: "computer", runnerId: holder.runnerId, runnerName: e.runnerName ?? holder.runnerName, units: holder.units, size: holder.size, startedAt: now, overflowRef: null });
     }
-    if (theirs.state === "assigned" || theirs.state === "overflow" || (theirs.state === "rejecting" && theirs.runnerId !== null)) {
+    // Only a runner that exists is handed on: a starter `assigned` with no runner (oc-ci said `duplicate`, before that
+    // answer was a refusal) has none, and a holder given nothing would wait 15 minutes for the reaper.
+    if ((theirs.state === "assigned" && theirs.runnerId !== null) || theirs.state === "overflow" || (theirs.state === "rejecting" && theirs.runnerId !== null)) {
       this.store.update(holder.jobId, {
         state: theirs.state,
         runnerId: theirs.runnerId,
@@ -301,11 +299,13 @@ export class CiRouter {
       const current = this.store.get(job.jobId);
       if (current?.state !== "queued") continue;
       let sizeRefusal = unsupported.get(job.size);
+      let jobRefusal: string | undefined;
       let overflowRefused: string | undefined;
       let overflowCode: string | undefined;
       for (let step = 0; step < 3; step++) {
         const now = this.d.now();
-        const view: ComputerView = sizeRefusal !== undefined ? { state: "unavailable", reason: sizeRefusal } : computer;
+        const refusal = sizeRefusal ?? jobRefusal;
+        const view: ComputerView = refusal !== undefined ? { state: "unavailable", reason: refusal } : computer;
         const r = route({ eligibility, computer: view, units: job.units, usedUnits: this.store.usedUnits(), hostFull, overflowRefused, now, deadline: job.deadline });
         if (r.action === "wait") {
           if (job.reason !== r.why) this.store.update(job.jobId, { reason: r.why });
@@ -353,13 +353,14 @@ export class CiRouter {
         if (placed === "assigned") break;
         if (placed === "full") hostFull = true;
         else if (placed.unsupportedSize) unsupported.set(job.size, (sizeRefusal = placed.reason));
+        else if (placed.jobOnly) jobRefusal = placed.reason;
         else computer = { state: "unavailable", reason: placed.reason };
       }
     }
   }
 
   /** Mint a runner for the job and hand it to the computer. */
-  private async assign(job: CiJob, now: number): Promise<"assigned" | "full" | { reason: string; unsupportedSize?: true }> {
+  private async assign(job: CiJob, now: number): Promise<"assigned" | "full" | { reason: string; unsupportedSize?: true; jobOnly?: true }> {
     // Public repositories fail on `queued` and never wait; this keeps it so should one ever be queued.
     if (!job.privateRepository) return { reason: "a public repository never gets a runner" };
     let runner: { runnerId: number; name: string; encodedJitConfig: string };
@@ -370,10 +371,8 @@ export class CiRouter {
       return { reason: `GitHub refused a runner (${errText(error)})` };
     }
     const answer = await this.d.computer.ciAsk({ t: "ci-assign", jobId: String(job.jobId), size: job.size, jitConfig: runner.encodedJitConfig });
-    if (answer.ok || answer.code === "duplicate") {
-      // `duplicate`: oc-ci holds this job from an assign whose answer was lost; the new runner is not needed.
-      if (!answer.ok) await this.dropRunner(job, runner.runnerId);
-      this.store.update(job.jobId, { state: "assigned", runnerId: answer.ok ? runner.runnerId : null, runnerName: answer.ok ? runner.name : null, assignedAt: now, reason: null });
+    if (answer.ok) {
+      this.store.update(job.jobId, { state: "assigned", runnerId: runner.runnerId, runnerName: runner.name, assignedAt: now, reason: null });
       this.d.log("info", "ci.job_assigned", { accountId: this.d.accountId, jobId: job.jobId, size: job.size, index: answer.index, usedUnits: this.store.usedUnits() });
       await this.lease();
       return "assigned";
@@ -382,6 +381,9 @@ export class CiRouter {
     this.d.log("info", "ci.assign_refused", { accountId: this.d.accountId, jobId: job.jobId, code: answer.code, error: answer.error });
     if (answer.code === "full") return "full";
     const reason = answer.error ?? `the computer answered ${answer.code ?? "no"}`;
+    // `duplicate`: oc-ci's clone for this job id is alive. It is the slot minted for this job, which another job took in a
+    // runner swap and still runs (or a runner just taken back): no runner of it is this job's. Only this job looks elsewhere.
+    if (answer.code === "duplicate") return { reason, jobOnly: true };
     return answer.code === "unsupported-size" ? { reason, unsupportedSize: true } : { reason };
   }
 
@@ -420,6 +422,12 @@ export class CiRouter {
   async tick(): Promise<number | null> {
     const now = this.d.now();
     for (const job of this.store.inState("assigned")) {
+      // No runner (rows from before `duplicate` was a refusal, or handed on in a swap): nothing can start it; route it again now.
+      if (job.runnerId === null) {
+        this.store.update(job.jobId, { state: "queued", runnerName: null, assignedAt: null, reason: "it held no runner" });
+        this.d.log("warn", "ci.assign_timed_out", { accountId: this.d.accountId, jobId: job.jobId, runnerless: true });
+        continue;
+      }
       if (job.assignedAt === null || now - job.assignedAt < ASSIGN_TIMEOUT_MS) continue;
       // Deleting a busy runner fails: then a job did start on it, and its webhook was lost; keep it.
       if (job.runnerId !== null && !(await this.dropRunner(job, job.runnerId))) continue;
