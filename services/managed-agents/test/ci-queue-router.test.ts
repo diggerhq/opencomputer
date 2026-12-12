@@ -478,6 +478,24 @@ describe("CI router with overflow (work 168 PR 5)", () => {
     expect(h.store.get(2)?.runnerId).not.toBe(501);
   });
 
+  it("a runner handed on in a swap keeps its age: a stale one is taken back 15 minutes after it was launched", async () => {
+    const o = launcher();
+    const h = harness({ eligibility: { kind: "eligible", overflow: true }, overflow: o.overflow });
+    h.state.answer = full;
+    await h.event("queued", 1);
+    await h.router.pump();
+    h.clock.now = T0 + 10 * 60_000;
+    h.state.answer = () => ({ ok: true });
+    await h.event("queued", 2);
+    await h.router.pump();
+    await h.event("in_progress", 1, { runnerId: h.store.get(2)!.runnerId! });
+    expect(h.store.get(2)).toMatchObject({ state: "overflow", runnerId: 501, assignedAt: T0 });
+    h.clock.now = T0 + ASSIGN_TIMEOUT_MS;
+    await h.router.tick();
+    expect(o.finishes).toEqual([expect.objectContaining({ jobId: 2, ref: `us-east-1/vm-1/${String(T0)}` })]);
+    expect(h.store.get(2)).toMatchObject({ state: "assigned", overflowRef: null, overflowAttempt: 1 });
+  });
+
   it("an overflow runner whose finish fails is kept until it is ended; then its job is routed again", async () => {
     const o = launcher();
     const h = harness({ eligibility: { kind: "eligible", overflow: true }, overflow: o.overflow });

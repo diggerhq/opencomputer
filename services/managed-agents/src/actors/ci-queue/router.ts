@@ -134,7 +134,7 @@ export class CiRouter {
     }
     // GitHub gave our runner to another job: the starter takes it (and, on overflow, its cloud runner);
     // the job it was minted for takes the starter's.
-    const theirs = { runnerId: job.runnerId, runnerName: job.runnerName, units: job.units, size: job.size, state: job.state, reason: job.reason, overflowRef: job.overflowRef };
+    const theirs = { runnerId: job.runnerId, runnerName: job.runnerName, units: job.units, size: job.size, state: job.state, reason: job.reason, overflowRef: job.overflowRef, assignedAt: job.assignedAt };
     this.store.update(holder.jobId, { runnerId: null });
     if (holder.state === "rejecting") {
       this.store.update(job.jobId, { state: "rejecting", runnerId: holder.runnerId, runnerName: e.runnerName ?? holder.runnerName, reason: holder.reason, startedAt: now, overflowRef: null });
@@ -164,6 +164,8 @@ export class CiRouter {
         reason: theirs.reason,
         overflowRef: theirs.overflowRef,
         ranOn: theirs.state === "overflow" ? "overflow" : null,
+        // The runner's age goes with it: one that has not started a job in 15 minutes is taken back on time.
+        assignedAt: theirs.assignedAt,
       });
     } else {
       // The cloud runner it launched went with its runner: a launch of its own later is a new one.
