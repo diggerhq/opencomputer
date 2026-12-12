@@ -248,6 +248,17 @@ describe("CloudRunnerOverflow.launch", () => {
     expect(admissionCapUsd({ ...job, capUsd: 0.01 })).toBeLessThan(0);
   });
 
+  it("launches a free job (its computer is preparing) without asking billing", async () => {
+    const f = fake({ admission: { allowed: false, reason: "insufficient_credits" }, runAnswers: { "us-east-1": () => ({ id: "vm-1", state: "RUNNING", endpoint: "vm-1.example" }) } });
+    let asked = 0;
+    f.deps.admission = async () => {
+      asked++;
+      return { allowed: false, reason: "insufficient_credits" };
+    };
+    expect(await new CloudRunnerOverflow(f.deps).launch({ ...job, capUsd: 0, free: true })).toMatchObject({ outcome: "launched" });
+    expect(asked).toBe(0);
+  });
+
   it("answers the runner it registered under its name, and another runner is another overflow runner", async () => {
     const names: string[] = [];
     const f = fake({ runAnswers: { "us-east-1": () => ({ id: "vm-1", state: "RUNNING", endpoint: "vm-1.example" }) } });
@@ -342,6 +353,24 @@ describe("CloudRunnerOverflow.finish", () => {
       endedAtMs: 1_765_000_754_000,
     });
     expect(f.usage).toHaveLength(1);
+  });
+
+  it("ends a free runner and logs its minutes, posting no usage", async () => {
+    const f = fake({
+      states: [
+        { id: "vm-1", state: "RUNNING", startedAt: 1_765_000_000 },
+        { id: "vm-1", state: "TERMINATED", startedAt: 1_765_000_000, terminatedAt: 1_765_000_000 + 754 },
+      ],
+    });
+    f.deps.usage = async () => {
+      throw new Error("a free runner is never metered");
+    };
+    const usage = await new CloudRunnerOverflow(f.deps).finish({ accountId: "org-1", jobId: 9001, size: "4x16", ref: "us-east-1/vm-1/1764999999000", free: true });
+    expect(f.calls).toContain("terminate us-east-1 vm-1");
+    expect(usage).toMatchObject({ jobId: 9001, endedAtMs: 1_765_000_754_000 });
+    expect(f.logs.map((l) => JSON.parse(l) as Record<string, unknown>)).toContainEqual(
+      expect.objectContaining({ event: "ci_overflow_warmup_free", accountId: "org-1", jobId: 9001, size: "4x16", seconds: 754 }),
+    );
   });
 
   it("falls back to the launch time and caps at 8 h when AWS has forgotten the overflow runner", async () => {

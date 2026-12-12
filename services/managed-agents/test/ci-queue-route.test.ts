@@ -53,6 +53,18 @@ describe("route", () => {
     expect(route({ ...base, computer: { state: "unavailable", reason: "the host is old" } })).toEqual({ action: "wait", why: "the host is old" });
     expect(route({ ...base, computer: { state: "asleep" }, now: base.deadline })).toEqual({ action: "fail", code: "no_slot", detail: "the computer is waking" });
   });
+
+  it("a computer preparing its first golden overflows free, even with overflow off; once, then waits and fails as unavailable", () => {
+    const preparing = { ...base, computer: { state: "preparing" as const, reason: "no golden image: none pulled" } };
+    expect(route(preparing)).toEqual({ action: "overflow", free: true });
+    expect(route({ ...preparing, eligibility: { kind: "eligible", overflow: true } })).toEqual({ action: "overflow", free: true });
+    expect(route({ ...preparing, overflowRefused: "no region took it" })).toEqual({ action: "wait", why: "no golden image: none pulled" });
+    expect(route({ ...preparing, overflowRefused: "no region took it", now: base.deadline })).toEqual({ action: "fail", code: "no_slot", detail: "no region took it" });
+    // Not Max, CI off and an unknown plan are as they were.
+    expect(route({ ...preparing, eligibility: { kind: "ineligible", code: "not_max" } })).toEqual({ action: "fail", code: "not_max" });
+    expect(route({ ...preparing, eligibility: { kind: "ineligible", code: "ci_disabled" } })).toEqual({ action: "fail", code: "ci_disabled" });
+    expect(route({ ...preparing, eligibility: { kind: "unknown" } }).action).toBe("wait");
+  });
 });
 
 describe("eligibilityOf", () => {

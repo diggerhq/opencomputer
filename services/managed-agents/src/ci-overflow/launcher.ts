@@ -8,7 +8,8 @@
 // the JIT runner, so a refused or broken launch leaves nothing behind.
 //
 // finish: terminate (idempotent), then post the overflow runner's minutes to api-edge, which meters
-// them.
+// them. A `free` job (its computer was preparing its first golden) skips admission and is never
+// metered: its minutes are only logged (`ci_overflow_warmup_free`), our cost.
 //
 // Invariants:
 // - The JIT config is a credential: it goes only into the agent's request body, never into a log,
@@ -222,13 +223,15 @@ export class CloudRunnerOverflow implements OverflowLauncher {
   }
 
   async launch(job: OverflowJob): Promise<OverflowLaunch> {
-    let admission: CiOverflowAdmission;
-    try {
-      admission = await this.d.admission(job.accountId, admissionCapUsd(job));
-    } catch (error) {
-      return { outcome: "unavailable", reason: `billing admission failed: ${message(error)}`, code: "overflow_unavailable" };
+    if (!job.free) {
+      let admission: CiOverflowAdmission;
+      try {
+        admission = await this.d.admission(job.accountId, admissionCapUsd(job));
+      } catch (error) {
+        return { outcome: "unavailable", reason: `billing admission failed: ${message(error)}`, code: "overflow_unavailable" };
+      }
+      if (!admission.allowed) return refusal(admission.reason);
     }
-    if (!admission.allowed) return refusal(admission.reason);
 
     const placed = await this.place(job);
     if ("reason" in placed) return { outcome: "unavailable", reason: placed.reason, code: "overflow_unavailable" };
@@ -245,7 +248,7 @@ export class CloudRunnerOverflow implements OverflowLauncher {
       if (minted.status === "rejected") throw minted.reason;
       if (ready.status === "rejected") throw ready.reason;
       await this.deliver(region, ready.value, minted.value.encodedJitConfig, job);
-      this.log("info", "ci_overflow_launched", { accountId: job.accountId, jobId: job.jobId, region, instanceId: vm.id, bootMs: this.now() - launchedAtMs });
+      this.log("info", "ci_overflow_launched", { accountId: job.accountId, jobId: job.jobId, region, instanceId: vm.id, bootMs: this.now() - launchedAtMs, ...(job.free ? { free: true } : {}) });
       return { outcome: "launched", ref: overflowRef(region, vm.id, launchedAtMs), runnerId: minted.value.runnerId, runnerName };
     } catch (error) {
       this.log("warn", "ci_overflow_start_failed", { accountId: job.accountId, jobId: job.jobId, region, instanceId: vm.id, error: message(error) });
@@ -332,9 +335,9 @@ export class CloudRunnerOverflow implements OverflowLauncher {
   }
 
   /**
-   * Tears the job's overflow runner down and meters it, from AWS's start to its end (or now).
-   * Idempotent: terminate of a gone runner is success and the usage post is keyed by the job. Throws
-   * when the usage did not reach the edge, so the caller retries.
+   * Tears the job's overflow runner down and meters it, from AWS's start to its end (or now); a free
+   * one is logged, not posted. Idempotent: terminate of a gone runner is success and the usage post is
+   * keyed by the job. Throws when the usage did not reach the edge, so the caller retries.
    */
   async finish(done: OverflowFinish): Promise<CiOverflowUsage | null> {
     const ref = parseRef(done.ref);
@@ -354,8 +357,13 @@ export class CloudRunnerOverflow implements OverflowLauncher {
       startedAtMs,
       endedAtMs,
     };
+    const seconds = Math.round((endedAtMs - startedAtMs) / 1000);
+    if (done.free) {
+      this.log("info", "ci_overflow_warmup_free", { accountId: done.accountId, jobId: done.jobId, size: done.size, region: ref.region, instanceId: ref.instanceId, seconds });
+      return usage;
+    }
     await this.d.usage(usage);
-    this.log("info", "ci_overflow_finished", { accountId: done.accountId, jobId: done.jobId, region: ref.region, instanceId: ref.instanceId, seconds: Math.round((endedAtMs - startedAtMs) / 1000) });
+    this.log("info", "ci_overflow_finished", { accountId: done.accountId, jobId: done.jobId, region: ref.region, instanceId: ref.instanceId, seconds });
     return usage;
   }
 }

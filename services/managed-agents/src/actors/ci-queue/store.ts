@@ -12,7 +12,7 @@
 // - A runner's name is unique; it is the GitHub runner's name and, on the computer, oc-ci's key for its
 //   clone (`slot_key`), so no two runners ever share a slot key.
 // - An overflow runner keeps its ref (`overflow_ref`) until overflow has ended and metered it; while
-//   it is kept it counts against the organization's overflow cap.
+//   it is kept it counts against the organization's overflow cap, unless it is `free` (never metered).
 // - No secret is stored: a JIT config is passed on and dropped.
 
 import type { CalvinCiSize } from "../../host-protocol/frames.js";
@@ -130,6 +130,8 @@ export interface CiRunner {
   endedAt: number | null;
   checkedAt: number | null;
   reason: string | null;
+  /** An overflow runner launched free (the computer was preparing its first golden): never metered. */
+  free: boolean;
 }
 
 interface CiRunnerRow {
@@ -156,6 +158,7 @@ interface CiRunnerRow {
   ended_at: number | null;
   checked_at: number | null;
   reason: string | null;
+  free: number | null;
 }
 
 const SCHEMA = `
@@ -211,7 +214,8 @@ CREATE TABLE IF NOT EXISTS runners (
   started_at INTEGER,
   ended_at INTEGER,
   checked_at INTEGER,
-  reason TEXT
+  reason TEXT,
+  free INTEGER
 );
 CREATE INDEX IF NOT EXISTS runners_state ON runners (state, pool);
 CREATE INDEX IF NOT EXISTS runners_github ON runners (github_id);
@@ -286,6 +290,7 @@ const runnerFromRow = (r: CiRunnerRow): CiRunner => ({
   endedAt: num(r.ended_at),
   checkedAt: num(r.checked_at),
   reason: r.reason,
+  free: Number(r.free ?? 0) === 1,
 });
 
 export type NewCiJob = Omit<
@@ -319,7 +324,7 @@ const COLUMNS: Record<keyof CiJobPatch, string> = {
 };
 
 export type NewCiRunner = Pick<CiRunner, "name" | "kind" | "location" | "org" | "installationId" | "pool" | "labels" | "size" | "units" | "createdAt"> &
-  Partial<Pick<CiRunner, "slotKey" | "rejectFor" | "githubId" | "overflowRef" | "state" | "jobId" | "placedAt" | "startedAt" | "endedAt">>;
+  Partial<Pick<CiRunner, "slotKey" | "rejectFor" | "githubId" | "overflowRef" | "state" | "jobId" | "placedAt" | "startedAt" | "endedAt" | "free">>;
 export type CiRunnerPatch = Partial<Pick<CiRunner, "githubId" | "overflowRef" | "state" | "jobId" | "placedAt" | "startedAt" | "endedAt" | "checkedAt" | "reason" | "units">>;
 
 const RUNNER_COLUMNS: Record<keyof CiRunnerPatch, string> = {
@@ -349,6 +354,9 @@ export class CiJobStore {
     ] as const) {
       if (!columns.includes(column)) sql.exec(`ALTER TABLE jobs ADD COLUMN ${column} ${type}`);
     }
+    // Before free warm-up overflow, runners had no `free`.
+    const runnerColumns = sql.exec<{ name: string }>("PRAGMA table_info(runners)").toArray().map((c) => c.name);
+    if (!runnerColumns.includes("free")) sql.exec("ALTER TABLE runners ADD COLUMN free INTEGER");
     // Runner ids were unique among jobs while a job held its runner; a job now names only the runner it ran on.
     sql.exec("DROP INDEX IF EXISTS jobs_runner");
     // Before #1452 an overflow launch set started_at with assigned_at: such a job had not started.
@@ -491,8 +499,8 @@ export class CiJobStore {
 
   insertRunner(r: NewCiRunner): CiRunner {
     this.sql.exec(
-      `INSERT INTO runners (name, github_id, kind, location, slot_key, overflow_ref, org, installation_id, pool, labels, size, units, state, job_id, reject_for, created_at, placed_at, started_at, ended_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO runners (name, github_id, kind, location, slot_key, overflow_ref, org, installation_id, pool, labels, size, units, state, job_id, reject_for, created_at, placed_at, started_at, ended_at, free)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       r.name,
       r.githubId ?? null,
       r.kind,
@@ -512,6 +520,7 @@ export class CiJobStore {
       r.placedAt ?? null,
       r.startedAt ?? null,
       r.endedAt ?? null,
+      r.free ? 1 : 0,
     );
     return this.runnerNamed(r.name)!;
   }
@@ -560,6 +569,11 @@ export class CiJobStore {
       ...(onlyIn ?? []),
     );
     return cursor.rowsWritten > 0;
+  }
+
+  /** Whether a job runner was ever placed on the computer (rows kept KEEP_MS): its oc-ci had a golden. */
+  placedOnComputer(): boolean {
+    return this.sql.exec("SELECT 1 FROM runners WHERE location = 'computer' AND kind = 'job' AND placed_at IS NOT NULL LIMIT 1").toArray().length > 0;
   }
 
   /** Units held on the computer: its runners that are not gone, busy or not. */
