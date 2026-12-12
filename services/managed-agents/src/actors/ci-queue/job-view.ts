@@ -22,10 +22,8 @@ export function jobStatus(job: CiJob): string {
   if (job.failCode) return "failed";
   switch (job.state) {
     case "queued":
-    case "assigned":
       return "queued";
     case "running":
-    case "overflow":
       return "running";
     case "rejecting":
     case "failed":

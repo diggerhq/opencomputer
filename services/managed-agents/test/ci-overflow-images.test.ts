@@ -340,7 +340,7 @@ describe("the version the launcher runs", () => {
     expect(await selectImageVersion(undefined, null, "us-east-1", "8g", IDENT)).toBeUndefined();
   });
 
-  const job: OverflowJob = { accountId: "org-1", org: "acme", installationId: "42", jobId: 9001, size: "4x16", labels: ["opencomputer-4cpu"], capUsd: 50 };
+  const job: OverflowJob = { accountId: "org-1", org: "acme", installationId: "42", jobId: 9001, name: "oc-ovf-9001-abc123", size: "4x16", labels: ["opencomputer-4cpu"], capUsd: 50 };
 
   async function launchWith(overrides: Partial<CloudRunnerOverflowDeps>): Promise<{ inputs: RunRunnerInput[]; asked: string[] }> {
     const inputs: RunRunnerInput[] = [];

@@ -33,16 +33,16 @@ const job = (over: Partial<CiJob> = {}): CiJob => ({
   conclusion: null,
   failCode: null,
   ranOn: null,
-  overflowRef: null,
-  overflowAttempt: 0,
+  pool: '["acme","opencomputer-4cpu","self-hosted"]',
+  checkedAt: null,
+  rejectText: null,
   ...over,
 });
 
 describe("CI job view", () => {
   it("names states as the dashboard does", () => {
     expect(jobStatus(job())).toBe("queued");
-    expect(jobStatus(job({ state: "assigned" }))).toBe("queued");
-    expect(jobStatus(job({ state: "overflow" }))).toBe("running");
+    expect(jobStatus(job({ state: "running", ranOn: "overflow" }))).toBe("running");
     expect(jobStatus(job({ state: "done", conclusion: "success" }))).toBe("succeeded");
     expect(jobStatus(job({ state: "done", conclusion: "cancelled" }))).toBe("cancelled");
     expect(jobStatus(job({ state: "done", reason: "timed out" }))).toBe("failed");

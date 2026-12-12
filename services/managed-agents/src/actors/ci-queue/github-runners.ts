@@ -25,8 +25,10 @@ import {
   ensureGitHubRunnerGroup,
   generateGitHubJitConfig,
   getGitHubRunnerGroup,
+  getGitHubWorkflowJob,
   type GitHubJitRunner,
   type GitHubRunnerGroup,
+  type GitHubWorkflowJob,
 } from "../../edge/github.js";
 import type { FailMessage } from "./route.js";
 
@@ -48,6 +50,8 @@ export interface CiGitHub {
   deleteRunner(r: { org: string; installationId: string; runnerId: number }): Promise<void>;
   /** A completed, failing check run on the head commit; false when it could not be written. */
   failCheck(r: { installationId: string; repository: string; headSha: string; jobName?: string }, m: FailMessage): Promise<boolean>;
+  /** The job as GitHub sees it now (`actions: read`), for webhooks that never came; null when GitHub no longer knows it. */
+  job?(r: { installationId: string; repository: string; jobId: number }): Promise<GitHubWorkflowJob | null>;
 }
 
 type Mint = (installationId: string, permissions: Record<string, "read" | "write">) => Promise<{ outcome: string; token?: string; message?: string }>;
@@ -105,6 +109,11 @@ export class GitHubCiApi implements CiGitHub {
   async deleteRunner(r: { org: string; installationId: string; runnerId: number }): Promise<void> {
     const token = await this.token(r.installationId, { ...RUNNER_GITHUB_PERMISSIONS } as Record<string, "read" | "write">);
     await deleteGitHubRunner({ token, org: r.org, runnerId: r.runnerId });
+  }
+
+  async job(r: { installationId: string; repository: string; jobId: number }): Promise<GitHubWorkflowJob | null> {
+    const token = await this.token(r.installationId, { actions: "read" });
+    return getGitHubWorkflowJob({ token, fullName: r.repository, jobId: r.jobId });
   }
 
   async failCheck(r: { installationId: string; repository: string; headSha: string; jobName?: string }, m: FailMessage): Promise<boolean> {

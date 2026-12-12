@@ -1198,6 +1198,37 @@ export async function deleteGitHubRunner(input: {
   }
 }
 
+export interface GitHubWorkflowJob {
+  /** `queued`, `in_progress`, `completed`, `waiting`, `pending`, `requested`. */
+  status: string;
+  conclusion: string | null;
+  runnerId: number | null;
+  runnerName: string | null;
+}
+
+/** A workflow job's status (`actions: read`); null when GitHub no longer knows it. */
+export async function getGitHubWorkflowJob(input: {
+  token: string;
+  fullName: string;
+  jobId: number;
+}): Promise<GitHubWorkflowJob | null> {
+  try {
+    const body = await gitHubJson<{ status?: unknown; conclusion?: unknown; runner_id?: unknown; runner_name?: unknown }>(
+      input.token,
+      `/repos/${input.fullName}/actions/jobs/${String(input.jobId)}`,
+    );
+    return {
+      status: typeof body.status === "string" ? body.status : "queued",
+      conclusion: typeof body.conclusion === "string" ? body.conclusion : null,
+      runnerId: typeof body.runner_id === "number" && body.runner_id > 0 ? body.runner_id : null,
+      runnerName: typeof body.runner_name === "string" && body.runner_name ? body.runner_name : null,
+    };
+  } catch (error) {
+    if (error instanceof GitHubMintError && error.code === "installation_not_found") return null;
+    throw error;
+  }
+}
+
 /** Verifies GitHub's `X-Hub-Signature-256` over the raw webhook body. */
 export async function verifyGitHubWebhookSignature(
   secret: string,
