@@ -26,10 +26,21 @@ USER root
 ENV DEBIAN_FRONTEND=noninteractive LANG=C.UTF-8
 
 # What the entrypoint and the agent need, from the base: the golden's runner user and
-# /opt/runner, dockerd, node, runuser. tini is Docker's own docker-init when the base has no tini.
+# /opt/runner, dockerd, node, runuser. tini: the base's, else Docker's own docker-init, else
+# tini's static release, pinned. GitHub's image has neither, and a dangling /usr/bin/tini is an
+# entrypoint the cloud provider refuses only at start ("invalid container entrypoint"); the build
+# fails here instead.
+ARG TINI_URL=https://github.com/krallin/tini/releases/download/v0.19.0/tini-static-amd64
+ARG TINI_SHA256=c5b0666b4cb676901f90dfcb37106783c5fe2077b04590973b885950611b30ee
 RUN set -eu; id -nG runner | grep -qw docker; test -x /opt/runner/run.sh; \
     command -v dockerd node runuser iptables >/dev/null; \
-    command -v tini >/dev/null || ln -s /usr/bin/docker-init /usr/bin/tini; \
+    if ! t="$(command -v tini)"; then \
+      if [ -x /usr/bin/docker-init ]; then t=/usr/bin/docker-init; \
+      else curl -fsSL --retry 5 -o /usr/bin/tini "$TINI_URL" \
+        && echo "$TINI_SHA256  /usr/bin/tini" | sha256sum -c - && chmod 0755 /usr/bin/tini; t=/usr/bin/tini; fi; \
+    fi; \
+    [ "$t" = /usr/bin/tini ] || ln -sf "$t" /usr/bin/tini; \
+    /usr/bin/tini --version; \
     mkdir -p /opt/oc-ci
 
 COPY entrypoint.sh agent.mjs /opt/oc-ci/
