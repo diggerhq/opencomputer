@@ -205,7 +205,9 @@ jobs:
         env:
           OUT: ${{ steps.build.outputs.out }}
         run: |
-          mkdir -p "$OUT/check" "$OUT/root/golden"
+          # $OUT is root's (the build step made it).
+          sudo install -d -o "$(id -u)" -g "$(id -g)" "$OUT/check"
+          sudo install -d "$OUT/root/golden"
           zstd -d -q --long=27 "$OUT/disk/disk.qcow2.zst" -o "$OUT/check/disk.qcow2"
           cp "$OUT/disk/disk.json" "$OUT/check/disk.json"
           t0=$SECONDS
