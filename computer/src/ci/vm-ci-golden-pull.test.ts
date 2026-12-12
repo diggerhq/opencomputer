@@ -25,24 +25,45 @@ interface Artifact {
   blobs: Map<string, Buffer>;
 }
 
-/** An artifact as ci-golden.yml pushes it: disk.qcow2.zst and disk.json, by mediaType. */
-function artifact(dir: string, opts: { corruptDisk?: boolean; artifactType?: string } = {}): Artifact {
+/**
+ * An artifact as ci-golden.yml pushes it: disk.json and the disk's zstd stream split in
+ * parts (disk.qcow2.zst.000, ...), one layer each, by mediaType and title. The parts are
+ * listed out of order (the pull orders them by title).
+ */
+function artifact(dir: string, opts: { corruptDisk?: boolean; artifactType?: string; allocatedBytes?: number; titles?: string[] } = {}): Artifact {
   const raw = path.join(dir, 'disk.qcow2');
   writeFileSync(raw, DISK);
   const z = spawnSync('zstd', ['-q', '-f', '--long=27', raw, '-o', `${raw}.zst`]);
   if (z.status !== 0) throw new Error(`zstd: ${z.stderr}`);
   const zst = readFileSync(`${raw}.zst`);
-  const meta = Buffer.from('{"runnerVersion":"2.339.0"}\n');
-  const served = opts.corruptDisk ? Buffer.concat([zst, Buffer.from('x')]) : zst;
-  const layer = (b: Buffer, mediaType: string) => ({ mediaType, digest: `sha256:${sha(b)}`, size: b.length });
-  const manifest = Buffer.from(JSON.stringify({
-    schemaVersion: 2,
-    mediaType: 'application/vnd.oci.image.manifest.v1+json',
-    artifactType: opts.artifactType ?? 'application/vnd.opencomputer.ci-golden.v1',
-    config: { mediaType: 'application/vnd.oci.empty.v1+json', digest: `sha256:${sha('{}')}`, size: 2 },
-    layers: [layer(zst, 'application/vnd.opencomputer.ci-golden.disk.v1.qcow2+zstd'), layer(meta, 'application/vnd.opencomputer.ci-golden.meta.v1+json')],
-  }));
-  const blobs = new Map([[`sha256:${sha(zst)}`, served], [`sha256:${sha(meta)}`, meta]]);
+  const third = Math.ceil(zst.length / 3);
+  const parts = [0, 1, 2].map((i) => zst.subarray(i * third, (i + 1) * third));
+  const meta = Buffer.from(`{"runnerVersion":"2.339.0","diskAllocatedBytes":${opts.allocatedBytes ?? DISK.length}}\n`);
+  const layer = (b: Buffer, mediaType: string, title: string) => ({
+    mediaType,
+    digest: `sha256:${sha(b)}`,
+    size: b.length,
+    annotations: { 'org.opencontainers.image.title': title },
+  });
+  const DISK_TYPE = 'application/vnd.opencomputer.ci-golden.disk.v1.qcow2+zstd';
+  const titles = opts.titles ?? ['disk.qcow2.zst.000', 'disk.qcow2.zst.001', 'disk.qcow2.zst.002'];
+  const manifest = Buffer.from(
+    JSON.stringify({
+      schemaVersion: 2,
+      mediaType: 'application/vnd.oci.image.manifest.v1+json',
+      artifactType: opts.artifactType ?? 'application/vnd.opencomputer.ci-golden.v1',
+      config: { mediaType: 'application/vnd.oci.empty.v1+json', digest: `sha256:${sha('{}')}`, size: 2 },
+      layers: [
+        layer(parts[2], DISK_TYPE, titles[2]),
+        layer(parts[0], DISK_TYPE, titles[0]),
+        layer(parts[1], DISK_TYPE, titles[1]),
+        layer(meta, 'application/vnd.opencomputer.ci-golden.meta.v1+json', 'disk.json'),
+      ],
+    }),
+  );
+  const blobs = new Map(parts.map((b) => [`sha256:${sha(b)}`, b]));
+  if (opts.corruptDisk) blobs.set(`sha256:${sha(parts[1])}`, Buffer.concat([parts[1], Buffer.from('x')]));
+  blobs.set(`sha256:${sha(meta)}`, meta);
   return { manifest, digest: `sha256:${sha(manifest)}`, blobs };
 }
 
@@ -57,7 +78,8 @@ beforeAll(async () => {
     if (url.startsWith('/token?')) return res.end(JSON.stringify({ token: 'anon' }));
     if (req.headers.authorization !== 'Bearer anon') return res.writeHead(401).end();
     const m = url.match(/^\/v2\/diggerhq\/oc-ci-golden\/(manifests|blobs)\/(sha256:[0-9a-f]{64})$/);
-    const body = !current || !m ? undefined : m[1] === 'manifests' ? (m[2] === current.digest ? current.manifest : undefined) : current.blobs.get(m[2]);
+    const body =
+      !current || !m ? undefined : m[1] === 'manifests' ? (m[2] === current.digest ? current.manifest : undefined) : current.blobs.get(m[2]);
     if (!body) return res.writeHead(404).end();
     res.end(body);
   });
@@ -69,7 +91,7 @@ afterAll(() => new Promise<void>((r) => server.close(() => r())));
 const STUB_BUILD = `#!/usr/bin/env bash
 # build.sh --from <disk> <name>, as far as the pull sees it.
 set -euo pipefail
-echo "build $* source=$GOLDEN_SOURCE" >> "$STUB/log"
+echo "build $* source=$GOLDEN_SOURCE hotplug=$MAX_CPUS/$HOTPLUG_MIB" >> "$STUB/log"
 cmp -s "$2" "$STUB/expected-disk" || { echo "not the disk" >&2; exit 1; }
 [ -f "$(dirname "$2")/disk.json" ] || { echo "no disk.json" >&2; exit 1; }
 d="$CI_ROOT/golden/$3"; mkdir -p "$d"
@@ -87,7 +109,11 @@ function fixture(setup: { pin?: string | null; enabled?: boolean; env?: string; 
     writeFileSync(f, body);
     chmodSync(f, mode);
   };
-  write(path.join(bin, 'systemctl'), `#!/usr/bin/env bash\necho "systemctl $*" >> "$STUB/log"\ncase "$1" in is-active) [ -f "$STUB/active" ];; esac\n`, 0o755);
+  write(
+    path.join(bin, 'systemctl'),
+    `#!/usr/bin/env bash\necho "systemctl $*" >> "$STUB/log"\ncase "$1" in is-active) [ -f "$STUB/active" ];; esac\n`,
+    0o755,
+  );
   write(path.join(bin, 'chown'), '#!/usr/bin/env bash\nexit 0\n', 0o755);
   write(path.join(dir, 'build.sh'), STUB_BUILD, 0o755);
   write(path.join(stub, 'log'), '');
@@ -132,7 +158,7 @@ describe.skipIf(!HAS_ZSTD)('deploy/vm/ci-golden-pull.sh', () => {
     requests.length = 0;
     const r = await f.run();
     expect(r.code, r.err).toBe(0);
-    expect(r.log).toContain(`build --from ${f.root}/golden/.pull-${current.digest.slice(7, 19)}/disk.qcow2 ${name} source=${pin}`);
+    expect(r.log).toContain(`build --from ${f.root}/golden/.pull-${current.digest.slice(7, 19)}/disk.qcow2 ${name} source=${pin} hotplug=8/24576`);
     expect(readlinkSync(path.join(f.root, 'golden/current'))).toBe(name);
     expect(r.log).toContain('systemctl restart oc-ci.service');
     expect(existsSync(path.join(f.root, `golden/.pull-${current.digest.slice(7, 19)}`))).toBe(false);
@@ -176,7 +202,7 @@ describe.skipIf(!HAS_ZSTD)('deploy/vm/ci-golden-pull.sh', () => {
     const bad = fixture({});
     const r = await bad.run();
     expect(r.code).toBe(1);
-    expect(r.err).toMatch(/disk\.qcow2\.zst is not \d+ bytes|is not sha256/);
+    expect(r.err).toMatch(/disk\.qcow2\.zst\.001 is not \d+ bytes/);
     expect(r.log.filter((l) => l.startsWith('build'))).toEqual([]);
     expect(existsSync(path.join(bad.root, 'golden/current'))).toBe(false);
 
@@ -184,6 +210,23 @@ describe.skipIf(!HAS_ZSTD)('deploy/vm/ci-golden-pull.sh', () => {
     const other = await fixture({}).run();
     expect(other.code).toBe(1);
     expect(other.err).toMatch(/is not a CI golden disk/);
+  });
+
+  it('refuses parts that are not .000 on, and a pull with no room for the disk', async () => {
+    current = artifact(mkdtempSync(path.join(tmpdir(), 'oc-ci-art-')), {
+      titles: ['disk.qcow2.zst.000', 'disk.qcow2.zst.002', 'disk.qcow2.zst.003'],
+    });
+    const gap = await fixture({}).run();
+    expect(gap.code).toBe(1);
+    expect(gap.err).toMatch(/parts are not disk\.qcow2\.zst\.000 on: 'disk\.qcow2\.zst\.002'/);
+
+    current = artifact(mkdtempSync(path.join(tmpdir(), 'oc-ci-art-')), { allocatedBytes: 2 ** 60 });
+    const full = fixture({});
+    const r = await full.run();
+    expect(r.code).toBe(1);
+    expect(r.err).toMatch(/GiB free; this pull needs \d+/);
+    expect(r.log.filter((l) => l.startsWith('build'))).toEqual([]);
+    expect(requests.some((u) => u.endsWith(current?.digest ?? '-'))).toBe(true);
   });
 
   it('does nothing without CI, without a pin, with OC_CI_GOLDEN_PULL=off, and refuses a malformed pin', async () => {
@@ -219,7 +262,16 @@ describe.skipIf(!HAS_ZSTD)('deploy/vm/ci-golden-pull.sh', () => {
 describe('deploy/vm/ci-golden/build.sh arguments', () => {
   const build = (...args: string[]) => spawnSync('bash', [BUILD, ...args], { encoding: 'utf8', env: { PATH: process.env.PATH } });
   it('refuses what is not <name>, --disk-only <outdir> or --from <disk> <name>, before anything runs', () => {
-    for (const args of [[], ['Bad Name'], ['current'], ['--disk-only'], ['--disk-only', '/tmp/x', 'extra'], ['--from', '/tmp/d.qcow2'], ['--from', '/tmp/d.qcow2', '../x'], ['a', 'b']]) {
+    for (const args of [
+      [],
+      ['Bad Name'],
+      ['current'],
+      ['--disk-only'],
+      ['--disk-only', '/tmp/x', 'extra'],
+      ['--from', '/tmp/d.qcow2'],
+      ['--from', '/tmp/d.qcow2', '../x'],
+      ['a', 'b'],
+    ]) {
       const r = build(...args);
       expect(r.status, JSON.stringify(args)).toBe(2);
       expect(r.stderr, JSON.stringify(args)).toMatch(/usage: build.sh/);

@@ -2,18 +2,22 @@ name: CI golden disk
 
 # The disk of oc-ci's golden image (work 168), built and pushed to
 # ghcr.io/diggerhq/oc-ci-golden as an OCI artifact. <tree> below is the git
-# tree hash of computer/deploy/vm/ci-golden (build.sh and the guest agent: all
-# that goes into the disk; the VMM that boots it here, pinned in ci-runner.sh,
-# does not, so a VMM bump needs no new disk).
+# tree hash of computer/deploy/vm/ci-golden (build.sh, runner-images.sh and the
+# guest agent: all that goes into the disk; the VMM that boots it here, pinned
+# in ci-runner.sh, does not, so a VMM bump needs no new disk).
 #
 #   main            pushes :<tree>, the disk releases pin (deploy/ci-golden.pin)
 #   another branch  pushes :branch-<tree>, for test computers only
 #
-# What it ships is the installs' disk only (build.sh --disk-only: Ubuntu, Docker,
-# the Actions runner, the guest agent; 10-20 min of downloads and installs), as
-# two layers: disk.qcow2.zst (zstd -19) and disk.json (what is in it). The
-# snapshot is not: it holds the vCPUs' state, so each computer boots the disk
-# once more and takes its own (deploy/vm/ci-golden-pull.sh, build.sh --from).
+# What it ships is the installs' disk only (build.sh --disk-only: GitHub's
+# ubuntu-24.04 runner image from actions/runner-images, the Actions runner, the
+# guest agent; 1-3 h of installs, ~60 GB used), zstd-compressed and split in
+# 2 GiB parts (GHCR refuses layers over 10 GB), one layer each
+# (disk.qcow2.zst.000, ...), and disk.json (what is in it). The snapshot is
+# not shipped: it holds the vCPUs' state, so each computer boots the disk once
+# more and takes its own (deploy/vm/ci-golden-pull.sh, build.sh --from); the
+# Test step does that here first, and a disk whose runner-images tests failed
+# is not pushed.
 #
 # The trust is computer-image.yml's: a tag proves nothing, every pushed digest
 # gets GitHub's build provenance attestation, and deploy/ci-golden-pin.sh (the
@@ -25,7 +29,9 @@ name: CI golden disk
 # A branch skips the build when :branch-<tree> exists, whoever pushed it.
 # Runs on a push to any branch, by hand (workflow_dispatch), and for a pull
 # request from a fork (builds, never pushes). The only credential is
-# GITHUB_TOKEN. The build needs KVM: GitHub's Linux runners have /dev/kvm.
+# GITHUB_TOKEN. The build needs KVM: GitHub's Linux runners have /dev/kvm, 4
+# vCPUs, 16 GB and a 145 GB disk, of which the build needs ~100 GB once the
+# runner's own preinstalled tools are removed (the "Room" step).
 
 on:
   workflow_dispatch:
@@ -85,7 +91,8 @@ jobs:
     name: Build and push
     needs: tag
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    # A job may run 6 h.
+    timeout-minutes: 355
     permissions:
       contents: read
       packages: write
@@ -156,11 +163,22 @@ jobs:
             exit 1
           fi
 
+      # The runner's preinstalled tools (~40 GB) are the room the disk needs.
+      - name: Room
+        if: steps.exists.outputs.found == 'false'
+        run: |
+          df -h /
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache \
+            /usr/share/swift /usr/local/share/powershell /usr/local/share/chromium /usr/lib/jvm /opt/az /opt/microsoft \
+            /usr/local/julia* /usr/share/miniconda /home/linuxbrew
+          sudo docker system prune -af -q >/dev/null 2>&1 || true
+          df -h /
+
       - name: KVM and the VMM
         if: steps.exists.outputs.found == 'false'
         run: |
           ls -l /dev/kvm
-          nproc; free -g; df -h / /mnt
+          nproc; free -g
           # The runner's package lists are older than its mirror: refreshed, or a 404.
           sudo apt-get update -q
           sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends qemu-utils cloud-image-utils zstd jq
@@ -175,7 +193,7 @@ jobs:
           if ! sudo install -d "$out" 2>/dev/null; then out="$RUNNER_TEMP/ci-golden"; fi
           t0=$SECONDS
           # The guest's size here only speeds the installs; the disk is the same.
-          sudo CPUS="$(nproc)" MEMORY_MIB=8192 "$CONTEXT/build.sh" --disk-only "$out/disk"
+          sudo CPUS="$(nproc)" MEMORY_MIB=12288 "$CONTEXT/build.sh" --disk-only "$out/disk"
           echo "disk built in $(( SECONDS - t0 )) s" | tee -a "$GITHUB_STEP_SUMMARY"
           echo "out=$out" >> "$GITHUB_OUTPUT"
 
@@ -183,7 +201,10 @@ jobs:
         if: always() && steps.build.conclusion != 'skipped'
         run: |
           f="$(ls /mnt/ci-golden/disk/serial-install.log "$RUNNER_TEMP/ci-golden/disk/serial-install.log" 2>/dev/null | head -1)" || true
-          [[ -n $f ]] && sudo tail -n 200 "$f" || echo "no install log"
+          [[ -n $f ]] || { echo "no install log"; exit 0; }
+          # One line per runner-images step, with its time; then the end.
+          sudo grep -a '^OC-CI-GOLDEN ' "$f" | tr -d '\r' || true
+          sudo tail -n 200 "$f"
 
       - name: Compress
         if: steps.exists.outputs.found == 'false'
@@ -192,11 +213,14 @@ jobs:
         run: |
           cd "$OUT/disk"
           sudo chown -R "$(id -u):$(id -g)" .
-          t0=$SECONDS
-          zstd -q -19 -T0 --long=27 disk.qcow2 -o disk.qcow2.zst
-          rm disk.qcow2
           cat disk.json
-          echo "disk.qcow2.zst: $(du -h disk.qcow2.zst | cut -f1) ($(stat -c %s disk.qcow2.zst) bytes; zstd $(( SECONDS - t0 )) s)" | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "disk.qcow2: $(du -h --apparent-size disk.qcow2 | cut -f1) file, $(du -h disk.qcow2 | cut -f1) allocated" | tee -a "$GITHUB_STEP_SUMMARY"
+          t0=$SECONDS
+          # -9: -19 takes ~3 min a GB on these 4 vCPUs, for ~10% less.
+          zstd -q -9 -T0 --long=27 -c disk.qcow2 | split -b 2G -d -a 3 - disk.qcow2.zst.
+          rm disk.qcow2
+          ls -l disk.qcow2.zst.*
+          echo "disk.qcow2.zst: $(cat disk.qcow2.zst.* | wc -c) bytes in $(ls disk.qcow2.zst.* | wc -l) parts; zstd $(( SECONDS - t0 )) s" | tee -a "$GITHUB_STEP_SUMMARY"
 
       # What a computer does with it (deploy/vm/ci-golden-pull.sh): the shipped file
       # decompressed, booted once, the guest agent answering, paused and snapshotted.
@@ -208,16 +232,21 @@ jobs:
           # $OUT is root's (the build step made it).
           sudo install -d -o "$(id -u)" -g "$(id -g)" "$OUT/check"
           sudo install -d "$OUT/root/golden"
-          zstd -d -q --long=27 "$OUT/disk/disk.qcow2.zst" -o "$OUT/check/disk.qcow2"
+          cat "$OUT"/disk/disk.qcow2.zst.* | zstd -d -q --long=27 -o "$OUT/check/disk.qcow2"
           cp "$OUT/disk/disk.json" "$OUT/check/disk.json"
           t0=$SECONDS
+          # The hotplug room ci-golden-pull.sh gives a computer's golden.
           sudo CI_ROOT="$OUT/root" GOLDEN_SOURCE="$REPOSITORY@sha256:$(printf '0%.0s' {1..64})" SETTLE_SEC=5 \
-            "$CONTEXT/build.sh" --from "$OUT/check/disk.qcow2" check
+            MAX_CPUS=8 HOTPLUG_MIB=24576 "$CONTEXT/build.sh" --from "$OUT/check/disk.qcow2" check
           echo "snapshot from the disk in $(( SECONDS - t0 )) s" | tee -a "$GITHUB_STEP_SUMMARY"
           sudo jq . "$OUT/root/golden/check/golden.json" "$OUT/root/golden/check/disk.json"
           sudo ls -l "$OUT/root/golden/check" "$OUT/root/golden/check/snapshot"
           sudo test -s "$OUT/root/golden/check/snapshot/config.json"
           sudo rm -rf "$OUT/root" "$OUT/check"
+          # runner-images' own tests, which fail GitHub's image build.
+          tests="$(jq -r .tests "$OUT/disk/disk.json")"
+          echo "runner-images tests: $tests" | tee -a "$GITHUB_STEP_SUMMARY"
+          [[ $tests == passed ]]
 
       - name: Push
         id: push
@@ -230,7 +259,7 @@ jobs:
           oras push "$REF" --artifact-type "$ARTIFACT_TYPE" \
             --annotation "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
             --annotation "org.opencontainers.image.revision=$GITHUB_SHA" \
-            "disk.qcow2.zst:$DISK_TYPE" "disk.json:$META_TYPE"
+            $(printf "%s:$DISK_TYPE " disk.qcow2.zst.*) "disk.json:$META_TYPE"
           # What the tag names in the registry now: the digest computers pull by.
           digest="$(oras resolve "$REF")"
           [[ $digest =~ ^sha256:[0-9a-f]{64}$ ]]

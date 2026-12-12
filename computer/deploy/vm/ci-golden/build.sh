@@ -10,26 +10,31 @@
 #                                                  (.github/workflows/ci-golden.yml), and runs
 #                                                  --from on it once before it pushes
 #   ci-golden/build.sh --from <disk.qcow2> <name>  steps 3-4 only, on the computer, from such a
-#                                                  disk (ci-golden-pull.sh, from the release's pin)
+#                                                  disk (ci-golden-pull.sh, from the release's
+#                                                  pin), which it moves into the golden
 #
-# Why split there: the installs (step 2) are the slow, network-bound part and
-# give the same disk anywhere; the snapshot (step 3) holds the vCPUs' state, so
-# it is taken on the computer that restores it and never shipped.
+# Why split there: the installs (step 2) are the slow (1-3 h), network-bound
+# part and give the same disk anywhere; the snapshot (step 3) holds the vCPUs'
+# state, so it is taken on the computer that restores it and never shipped.
 #
 # What it does:
 #   1. Ubuntu 24.04 (noble) cloud image, SHA256SUMS-checked, converted to qcow2
 #      and grown to DISK_GB.
-#   2. First boot with a cloud-init seed: user runner (docker group, passwordless
-#      sudo, like GitHub's images), Docker CE, actions/runner RUNNER_VERSION in
-#      /opt/runner (with its dependencies), the guest agent (oc-ci-guest.py), a
-#      static network (172.30.0.2/30 via 172.30.0.1, DNS GUEST_DNS), cloud-init
-#      and apt timers off; then it powers off. --disk-only then compacts the
-#      disk (qemu-img convert drops the clusters nothing uses; not -c: Cloud
-#      Hypervisor v55 reads compressed clusters, but would inflate one on every
-#      read of the backing file by every clone, and the second boot writes into
-#      it, so the workflow zstd-compresses the file it ships instead) and writes
-#      disk.json: the cloud image's sha256, the runner's and Docker's versions,
-#      the build's date.
+#   2. Two install boots with a cloud-init seed (a static network: 172.30.0.2/30
+#      via 172.30.0.1, DNS GUEST_DNS): GitHub's ubuntu-24.04 hosted runner image
+#      from actions/runner-images RUNNER_IMAGES_TAG (runner-images.sh: its Packer
+#      template's scripts in its order; the second boot is the template's
+#      reboot), then user runner (uid 1001, docker group, passwordless sudo, as
+#      on GitHub's runners), actions/runner RUNNER_VERSION in /opt/runner, the
+#      guest agent (oc-ci-guest.py), cloud-init and apt timers off; it powers off.
+#      The guest's fstrim punches the freed clusters out of the qcow2 (Cloud
+#      Hypervisor v55 does, for discard), so --disk-only keeps the file as it is
+#      (not qemu-img convert, a second copy of ~60 GB; not -c: the VMM reads
+#      compressed clusters, but would inflate one on every read of the backing
+#      file by every clone, so the workflow zstd-compresses what it ships) and
+#      writes disk.json: the cloud image's sha256, the runner-images release, the
+#      runner's and Docker's versions, whether the image's tests passed, the
+#      disk's sizes, the build's date.
 #   3. Second boot without the seed, at the clone path (/run/oc-ci-vm) in clone
 #      index 63's network; once the guest agent answers and SETTLE_SEC passed,
 #      pause and snapshot. That snapshot is what every clone restores.
@@ -43,8 +48,10 @@
 # of every clone's overlay, and the snapshot's memory matches it as it is.
 #
 # Settings (env): CPUS=2 MEMORY_MIB=8192 (the size it serves: 2x8), MAX_CPUS /
-# HOTPLUG_MIB (room to resize to larger sizes after restore; unverified, see
-# work 168), DISK_GB=40, RUNNER_VERSION, RUNNER_SHA256 (optional),
+# HOTPLUG_MIB (room to resize to larger sizes after restore: 4x16 verified,
+# 8x32 not; see work 168), DISK_GB=100 (the guest's; ~60 used),
+# RUNNER_IMAGES_TAG / RUNNER_IMAGES_COMMIT (both: a tag can move),
+# INSTALL_TIMEOUT_SEC=18000, RUNNER_VERSION, RUNNER_SHA256 (optional),
 # GUEST_DNS=168.63.129.16 (Azure's; the clones' rules allow only it, and
 # GitHub's hosted runners are Azure VMs, so a --disk-only build there resolves
 # with it too), SETTLE_SEC=30, CI_ROOT (ci.env's OC_CI_ROOT, else /data/ci),
@@ -66,7 +73,10 @@ CPUS="${CPUS:-2}"
 MEMORY_MIB="${MEMORY_MIB:-8192}"
 MAX_CPUS="${MAX_CPUS:-}"
 HOTPLUG_MIB="${HOTPLUG_MIB:-}"
-DISK_GB="${DISK_GB:-40}"
+DISK_GB="${DISK_GB:-100}"
+RUNNER_IMAGES_TAG="${RUNNER_IMAGES_TAG:-ubuntu24/20261129.29}"
+RUNNER_IMAGES_COMMIT="${RUNNER_IMAGES_COMMIT:-869a8c5bac4db14fb1aa56a3a3aa28db5b23e253}"
+INSTALL_TIMEOUT_SEC="${INSTALL_TIMEOUT_SEC:-18000}"
 RUNNER_VERSION="${RUNNER_VERSION:-2.339.0}"
 RUNNER_SHA256="${RUNNER_SHA256:-}"
 GUEST_DNS="${GUEST_DNS:-168.63.129.16}"
@@ -119,8 +129,9 @@ cleanup() {
 trap cleanup EXIT
 
 if [[ $MODE == from ]]; then
+  # Moved, not copied: the disk is ~60 GB, and a pull has room for it once.
   log "disk from $FROM"
-  cp --sparse=always "$FROM" "$WORK/disk.qcow2"
+  mv "$FROM" "$WORK/disk.qcow2"
   if [[ -f ${FROM%.qcow2}.json ]]; then cp "${FROM%.qcow2}.json" "$WORK/disk.json"; fi
 else
   log "cloud image"
@@ -133,25 +144,36 @@ else
   rm -f "$WORK/$IMG"
 
   log "cloud-init seed"
-  runner_tgz="actions-runner-linux-x64-$RUNNER_VERSION.tar.gz"
-  runner_check=""
-  [[ -n $RUNNER_SHA256 ]] && runner_check="echo '$RUNNER_SHA256  /tmp/$runner_tgz' | sha256sum -c"
-  guest_b64="$(base64 -w0 "$HERE/oc-ci-guest.py")"
+  [[ $RUNNER_VERSION =~ ^[0-9.]+$ && $RUNNER_SHA256 =~ ^([0-9a-f]{64})?$ ]] || die "RUNNER_VERSION or RUNNER_SHA256 is malformed"
+  [[ $RUNNER_IMAGES_TAG =~ ^ubuntu24/[0-9.]+$ && $RUNNER_IMAGES_COMMIT =~ ^[0-9a-f]{40}$ ]] \
+    || die "RUNNER_IMAGES_TAG is not ubuntu24/<version>, or RUNNER_IMAGES_COMMIT not a commit"
+  b64() { base64 -w0 "$HERE/$1"; }
+  settings="$(printf 'RUNNER_IMAGES_TAG=%s\nRUNNER_IMAGES_COMMIT=%s\nRUNNER_VERSION=%s\nRUNNER_SHA256=%s\n' \
+    "$RUNNER_IMAGES_TAG" "$RUNNER_IMAGES_COMMIT" "$RUNNER_VERSION" "$RUNNER_SHA256" | base64 -w0)"
+  # User packer is the build user runner-images.sh runs the scripts as (and removes).
   cat > "$WORK/user-data" <<EOF
 #cloud-config
 hostname: oc-ci-golden
 users:
-  - name: runner
+  - name: packer
+    uid: 1000
     shell: /bin/bash
     sudo: ALL=(ALL) NOPASSWD:ALL
     lock_passwd: true
 package_update: true
-packages: [ca-certificates, curl, git, jq, unzip, zip, build-essential, python3]
+packages: [ca-certificates, curl, git]
 write_files:
+  - path: /etc/oc-ci-golden.env
+    encoding: b64
+    content: $settings
+  - path: /usr/local/sbin/oc-ci-golden-install
+    permissions: '0755'
+    encoding: b64
+    content: $(b64 runner-images.sh)
   - path: /usr/local/sbin/oc-ci-guest
     permissions: '0755'
     encoding: b64
-    content: $guest_b64
+    content: $(b64 oc-ci-guest.py)
   - path: /etc/systemd/system/oc-ci-guest.service
     content: |
       [Unit]
@@ -161,38 +183,22 @@ write_files:
       Restart=always
       [Install]
       WantedBy=multi-user.target
-  - path: /usr/local/sbin/oc-ci-golden-install
-    permissions: '0755'
+  - path: /etc/systemd/system/oc-ci-golden-install.service
     content: |
-      #!/bin/bash
-      # The golden's installs; any failure fails the build (build.sh looks for the OK line).
-      set -euxo pipefail
-      dl() { curl -fsSL --retry 8 --retry-delay 3 --retry-all-errors --connect-timeout 20 "\$@"; }
-      dl https://get.docker.com -o /tmp/get-docker.sh
-      for i in 1 2 3; do sh /tmp/get-docker.sh && break; sleep 10; [ "\$i" != 3 ]; done
-      usermod -aG docker runner
-      dl -o /tmp/$runner_tgz https://github.com/actions/runner/releases/download/v$RUNNER_VERSION/$runner_tgz
-      ${runner_check:-true}
-      mkdir -p /opt/runner
-      tar -xzf /tmp/$runner_tgz -C /opt/runner
-      /opt/runner/bin/installdependencies.sh
-      chown -R runner:runner /opt/runner
-      rm /tmp/$runner_tgz /tmp/get-docker.sh
-      systemctl enable oc-ci-guest.service docker.service
-      systemctl disable --now apt-daily.timer apt-daily-upgrade.timer unattended-upgrades.service motd-news.timer
-      docker --version
-      for t in git jq unzip zip make gcc python3 curl; do command -v "\$t"; done
-      echo "OC-CI-GOLDEN-DOCKER=\$(docker --version)" > /dev/console
-      apt-get clean
-      touch /etc/cloud/cloud-init.disabled
-      truncate -s0 /etc/machine-id
-      cloud-init clean --logs
-      # Freed blocks back to the disk where the VMM takes discards: a smaller --disk-only file.
-      fstrim -av || true
-      sync
-      echo OC-CI-GOLDEN-INSTALL-OK > /dev/console
+      [Unit]
+      Description=oc-ci golden: the installs after runner-images' reboot
+      Wants=network-online.target
+      After=network-online.target cloud-final.service
+      [Service]
+      Type=oneshot
+      ExecStart=/usr/local/sbin/oc-ci-golden-install 2
+      ExecStopPost=/usr/bin/systemctl poweroff --no-block
+      TimeoutStartSec=infinity
+      [Install]
+      WantedBy=multi-user.target
 runcmd:
-  - [/usr/local/sbin/oc-ci-golden-install]
+  # Powers off either way; build.sh reads the console for how it went.
+  - [sh, -c, '/usr/local/sbin/oc-ci-golden-install 1 || true']
 power_state:
   mode: poweroff
   timeout: 60
@@ -228,35 +234,44 @@ vm() {
 wait_gone() {
   local deadline=$((SECONDS + $1))
   while systemctl is-active -q "$UNIT.service"; do
-    (( SECONDS < deadline )) || die "the VM did not power off in $1 s (serial log: $WORK/serial.log)"
+    (( SECONDS < deadline )) || { echo "ERROR: golden $NAME: the VM did not power off in $1 s" >&2; return 1; }
     sleep 5
   done
 }
 
-if [[ $MODE != from ]]; then
-  log "first boot (installs; 10-20 min)"
+# An install boot: the VM with the seed, until it powers off; its console appended to serial-install.log.
+install_boot() {
+  local ok=$1
   vm --disk "path=$VIEW/seed.img,image_type=raw,readonly=on"
-  wait_gone 2400
-  if ! grep -aq OC-CI-GOLDEN-INSTALL-OK "$WORK/serial.log"; then
+  wait_gone "$INSTALL_TIMEOUT_SEC" || systemctl stop "$UNIT.service"
+  cat "$WORK/serial.log" >> "$WORK/serial-install.log"
+  rm -f "$WORK/serial.log" "$WORK/api.sock" "$WORK/vsock.sock"
+  if ! grep -aq "$ok" "$WORK/serial-install.log"; then
     # A disk-only build's work directory goes with it: the log is all that is left to read.
-    if [[ $MODE == disk ]]; then cp "$WORK/serial.log" "$OUT/serial-install.log" || true; fi
+    if [[ $MODE == disk ]]; then cp "$WORK/serial-install.log" "$OUT/serial-install.log" || true; fi
     die "the installs failed; see $( [[ $MODE == disk ]] && echo "$OUT" || echo "$WORK" )/serial-install.log"
   fi
-  rm -f "$WORK/seed.img" "$WORK/api.sock" "$WORK/vsock.sock"
-  mv "$WORK/serial.log" "$WORK/serial-install.log"
+}
+if [[ $MODE != from ]]; then
+  log "first install boot (runner-images $RUNNER_IMAGES_TAG; 1-3 h)"
+  install_boot OC-CI-GOLDEN-PHASE1-OK
+  log "second install boot (the template's reboot)"
+  install_boot OC-CI-GOLDEN-INSTALL-OK
+  rm -f "$WORK/seed.img"
 fi
 
 if [[ $MODE == disk ]]; then
-  log "compacting the disk"
-  qemu-img convert -O qcow2 "$WORK/disk.qcow2" "$WORK/disk.compact.qcow2"
-  docker_v="$(sed -n 's/.*OC-CI-GOLDEN-DOCKER=\(.*\)$/\1/p' "$WORK/serial-install.log" | tr -d '\r' | tail -1)"
-  jq -n --arg image "$IMG_BASE/$IMG" --arg sha "$img_sha" --arg runner "$RUNNER_VERSION" --arg docker "$docker_v" \
-    --argjson disk_gb "$DISK_GB" --arg at "$(date -u +%FT%TZ)" \
-    '{ubuntuImage: $image, ubuntuSha256: $sha, runnerVersion: $runner, docker: $docker, diskGB: $disk_gb, builtAt: $at}' \
+  console() { sed -n "s/.*$1=\(.*\)\$/\1/p" "$WORK/serial-install.log" | tr -d '\r' | tail -1; }
+  jq -n --arg image "$IMG_BASE/$IMG" --arg sha "$img_sha" --arg tag "$RUNNER_IMAGES_TAG" --arg commit "$RUNNER_IMAGES_COMMIT" \
+    --arg runner "$RUNNER_VERSION" --arg docker "$(console OC-CI-GOLDEN-DOCKER)" --arg tests "$(console OC-CI-GOLDEN-TESTS)" \
+    --argjson disk_gb "$DISK_GB" --argjson bytes "$(stat -c %s "$WORK/disk.qcow2")" \
+    --argjson alloc "$(du -B1 "$WORK/disk.qcow2" | cut -f1)" --arg at "$(date -u +%FT%TZ)" \
+    '{ubuntuImage: $image, ubuntuSha256: $sha, runnerImages: {tag: $tag, commit: $commit}, runnerVersion: $runner,
+      docker: $docker, tests: $tests, diskGB: $disk_gb, diskBytes: $bytes, diskAllocatedBytes: $alloc, builtAt: $at}' \
     > "$OUT/disk.json"
   mv "$WORK/serial-install.log" "$OUT/serial-install.log"
-  mv "$WORK/disk.compact.qcow2" "$OUT/disk.qcow2"
-  log "done: $OUT/disk.qcow2 ($(du -h --apparent-size "$OUT/disk.qcow2" | cut -f1)), $OUT/disk.json"
+  mv "$WORK/disk.qcow2" "$OUT/disk.qcow2"
+  log "done: $OUT/disk.qcow2 ($(du -h "$OUT/disk.qcow2" | cut -f1) allocated), $OUT/disk.json"
   exit 0
 fi
 

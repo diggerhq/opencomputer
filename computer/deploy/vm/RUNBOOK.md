@@ -205,20 +205,28 @@ systemctl list-units 'oc-ci-vm-*'; ip netns list
 ### CI's golden image
 
 Main's CI builds the golden's disk (`.github/workflows/ci-golden.yml`:
-`ci-golden/build.sh --disk-only` on a GitHub runner, Ubuntu + Docker + the
-Actions runner + the guest agent) and pushes it, zstd-compressed, to the public
+`ci-golden/build.sh --disk-only` on a GitHub runner, 1-3 h): GitHub's own
+ubuntu-24.04 runner image, from actions/runner-images at the release
+`build.sh` pins (`RUNNER_IMAGES_TAG`, `ci-golden/runner-images.sh` runs its
+Packer template's scripts in order and its tests), plus the Actions runner in
+`/opt/runner` and the guest agent; ~60 GB used of a 100 GB disk. It pushes it,
+zstd-compressed in 2 GiB parts, to the public
 `ghcr.io/diggerhq/oc-ci-golden:<tree of deploy/vm/ci-golden>` with a provenance
 attestation. The release pins it by digest (`deploy/ci-golden.pin`, written by
 the release pipeline with `deploy/ci-golden-pin.sh`). On a computer with CI on,
 `oc-ci-golden.service` (`deploy/vm/ci-golden-pull.sh`; started by
 `ci-runner.sh install`/`enable` and `oc-ci-golden.timer` every 30 minutes)
 pulls that digest anonymously when `golden/current` is not it, checks every
-blob's sha256, boots the disk once and snapshots it here (`build.sh --from`,
-~2 min plus the download) into `golden/ghcr-<digest>`, makes it current, and
-moves oc-ci onto it: by itself when oc-ci had no golden, by a restart only when
-it runs no job. Older `ghcr-*` goldens go once nothing serves them. The
+blob's sha256, boots the disk once and snapshots it here (`build.sh --from`;
+2x8 with hotplug room to 8x32) into `golden/ghcr-<digest>`, makes it current,
+and moves oc-ci onto it: by itself when oc-ci had no golden, by a restart only
+when it runs no job. Older `ghcr-*` goldens go once nothing serves them. The
 snapshot is never shipped: it holds vCPU state and is taken on the machine that
 restores it.
+
+Room on CI's disk: a pull needs the parts plus the disk (~80 GB, it refuses
+with less), and until the old golden goes there are two (~70 GB each with the
+snapshot), beside the clones' overlays.
 
 No pin in the release (one from before this, or cut while main's disk build
 had not finished) leaves the golden as it is. To keep a golden built by hand,
@@ -232,9 +240,10 @@ jq . <root>/golden/current/golden.json <root>/golden/current/disk.json   # sourc
 systemctl start oc-ci-golden                                      # now rather than at the next timer
 ```
 
-A new disk is built when `deploy/vm/ci-golden/` changes (a `RUNNER_VERSION`
-bump, the guest agent); to refresh Ubuntu and Docker alone, change the tree
-(e.g. a comment in `build.sh`) so main builds and the next release pins it.
+A new disk is built when `deploy/vm/ci-golden/` changes: a new
+`RUNNER_IMAGES_TAG` and `RUNNER_IMAGES_COMMIT` (GitHub's weekly image release;
+`runner-images.sh` fails at once if the template's script list changed), a
+`RUNNER_VERSION` bump, the guest agent.
 
 ### Restarts
 
