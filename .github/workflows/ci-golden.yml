@@ -29,9 +29,11 @@ name: CI golden disk
 # A branch skips the build when :branch-<tree> exists, whoever pushed it.
 # Runs on a push to any branch, by hand (workflow_dispatch), and for a pull
 # request from a fork (builds, never pushes). The only credential is
-# GITHUB_TOKEN. The build needs KVM: GitHub's Linux runners have /dev/kvm, 4
-# vCPUs, 16 GB and a 145 GB disk, of which the build needs ~100 GB once the
-# runner's own preinstalled tools are removed (the "Room" step).
+# GITHUB_TOKEN. The build needs KVM and room: it runs on our GitHub larger
+# runner ubuntu-16-64-20 (16 vCPUs, 64 GB; Depot's runners have no /dev/kvm),
+# and a fork's pull request on ubuntu-latest (4 vCPUs, 16 GB, 145 GB disk), so
+# it never reaches the paid runner. The build needs ~100 GB once the runner's
+# own preinstalled tools are removed (the "Room" step).
 
 on:
   workflow_dispatch:
@@ -90,7 +92,7 @@ jobs:
   disk:
     name: Build and push
     needs: tag
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.event_name == 'pull_request' && 'ubuntu-latest' || 'ubuntu-16-64-20' }}
     # A job may run 6 h.
     timeout-minutes: 355
     permissions:
@@ -177,6 +179,10 @@ jobs:
       - name: KVM and the VMM
         if: steps.exists.outputs.found == 'false'
         run: |
+          # The build's VMM runs as root, but a runner image may leave /dev/kvm
+          # to the kvm group; open it as GitHub's own runners do.
+          test -c /dev/kvm || { echo "::error::this runner has no /dev/kvm"; exit 1; }
+          if ! sudo test -r /dev/kvm -a -w /dev/kvm || ! test -w /dev/kvm; then sudo chmod 666 /dev/kvm; fi
           ls -l /dev/kvm
           nproc; free -g
           # The runner's package lists are older than its mirror: refreshed, or a 404.
@@ -193,7 +199,9 @@ jobs:
           if ! sudo install -d "$out" 2>/dev/null; then out="$RUNNER_TEMP/ci-golden"; fi
           t0=$SECONDS
           # The guest's size here only speeds the installs; the disk is the same.
-          sudo CPUS="$(nproc)" MEMORY_MIB=12288 "$CONTEXT/build.sh" --disk-only "$out/disk"
+          # Three quarters of the runner's memory, at most 48 GiB.
+          mem=$(( $(free -m | awk '/^Mem:/ {print $2}') * 3 / 4 )); [ "$mem" -le 49152 ] || mem=49152
+          sudo CPUS="$(nproc)" MEMORY_MIB="$mem" "$CONTEXT/build.sh" --disk-only "$out/disk"
           echo "disk built in $(( SECONDS - t0 )) s" | tee -a "$GITHUB_STEP_SUMMARY"
           echo "out=$out" >> "$GITHUB_OUTPUT"
 
