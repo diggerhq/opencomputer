@@ -67,7 +67,10 @@ trap on_exit EXIT
 #   root    execute_command "sudo sh -c '{{ .Vars }} {{ .Path }}'"
 #   pwsh    execute_command "sudo sh -c '{{ .Vars }} pwsh -f {{ .Path }}'"
 #   user    the build user itself ("/bin/sh -c '{{ .Vars }} {{ .Path }}'", and inline
-#           steps without an execute_command)
+#           steps without an execute_command), over SSH: pam_env gives it
+#           /etc/environment, whose PATH has the installs' bin directories
+#           (/opt/pipx_bin: ansible, which the software report runs); sudo
+#           gives secure_path instead, so the step reads /etc/environment itself
 # Packer runs them over SSH with no terminal, so debconf falls back to
 # noninteractive even where the template sets no DEBIAN_FRONTEND
 # (configure-environment.sh's dpkg-reconfigure man-db); here the console is
@@ -80,7 +83,7 @@ run() {
   case $how in
     root) sudo -u "$BUILD_USER" -H -- sudo env "$D" "$@" sh -c "$cmd" ;;
     pwsh) sudo -u "$BUILD_USER" -H -- sudo env "$D" "$@" pwsh -f "$cmd" ;;
-    user) sudo -u "$BUILD_USER" -H -- env "$D" "$@" sh -c "$cmd" ;;
+    user) sudo -u "$BUILD_USER" -H -- env "$D" "$@" sh -c "set -a; . /etc/environment; set +a; $cmd" ;;
   esac </dev/null
 }
 H="HELPER_SCRIPTS=$HELPERS"
