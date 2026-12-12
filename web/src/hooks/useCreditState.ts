@@ -21,7 +21,7 @@ export interface CreditState {
   // orgs.halt_reason while halted, and orgs.billing_warning before that.
   haltReason: string | null
   warning: string | null
-  // The plan to prompt for: Pro from the trial, Max from Pro; null on Max.
+  // The plan to prompt for: Max for everyone not on it; null on Max.
   upgradePlan: UpgradePlanId | null
 }
 

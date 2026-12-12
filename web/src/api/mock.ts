@@ -140,35 +140,60 @@ function autumnMock() {
   return trial
 }
 
-// `?promo_state=` picks the Black Friday deal state: open (default), late (the
-// 12-month spots are gone), claimed, ineligible, none (404 → normal pricing).
+// `?promo_state=` picks the org's offer (GET /billing/promo): eligible for
+// Max at $20 the first month (default), paid (already paid once → $200/mo),
+// claimed (the first month is running), bfcm_claimed (a Black Friday Pro lock
+// from before that deal ended), none (404 → normal pricing).
 function promoMock() {
   const scenario =
     typeof window === 'undefined'
       ? null
       : new URLSearchParams(window.location.search).get('promo_state')
   if (scenario === 'none') return NOT_FOUND
-  const promo = {
-    id: 'bfcm2026',
+  if (scenario === 'bfcm_claimed')
+    return {
+      id: 'bfcm2026',
+      active: false,
+      endsAt: '2026-12-01T07:59:00Z',
+      earlyCap: 50,
+      earlyLeft: 0,
+      plans: {
+        pro: {
+          price: 10,
+          minutes: 4_000,
+          normalPrice: 20,
+          normalMinutes: 2_000,
+        },
+        max: {
+          price: 100,
+          minutes: 50_000,
+          normalPrice: 200,
+          normalMinutes: 25_000,
+        },
+      },
+      eligible: false,
+      claim: { plan: 'pro', months: 12, endsAt: '2027-11-27T00:00:00Z' },
+    }
+  return {
+    id: 'max_first_month',
     active: true,
-    endsAt: '2026-12-01T07:59:00Z',
-    earlyCap: 50,
-    earlyLeft: scenario === 'late' ? 0 : 37,
+    endsAt: null,
+    earlyCap: 0,
+    earlyLeft: 0,
     plans: {
-      pro: { price: 10, minutes: 4_000, normalPrice: 20, normalMinutes: 2_000 },
       max: {
-        price: 100,
-        minutes: 50_000,
+        price: 20,
+        minutes: 25_000,
         normalPrice: 200,
         normalMinutes: 25_000,
       },
     },
-    eligible: scenario !== 'ineligible' && scenario !== 'claimed',
-    claim: null as null | { plan: 'pro'; months: number; endsAt: string },
+    eligible: scenario !== 'paid' && scenario !== 'claimed',
+    claim:
+      scenario === 'claimed'
+        ? { plan: 'max', months: 1, endsAt: '2027-01-12T00:00:00Z' }
+        : null,
   }
-  if (scenario === 'claimed')
-    promo.claim = { plan: 'pro', months: 12, endsAt: '2027-11-27T00:00:00Z' }
-  return promo
 }
 
 const billing = {

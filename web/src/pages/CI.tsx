@@ -27,10 +27,11 @@ import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Switch } from '@/components/ui/switch'
 import { useAuth } from '@/hooks/useAuth'
+import { useBillingPromo } from '@/hooks/useBillingPromo'
 import { useCreditState } from '@/hooks/useCreditState'
 import {
   billingActionHref,
-  planPriceLabel,
+  maxUpgradeLabel,
   trackUpsellClicked,
   trackUpsellShown,
   upgradeHref,
@@ -94,9 +95,10 @@ export default function CI() {
   )
 }
 
-/** Not on Max: what CI is and the way in. */
+/** Not on Max: what CI is and the way in, at the price this org pays. */
 function CiUpgrade({ usagePlan }: { usagePlan: UsagePlanId | undefined }) {
   const plan = usagePlan
+  const { firstMonth } = useBillingPromo()
   useEffect(() => {
     trackUpsellShown({ surface: 'ci_page', plan: 'max', usagePlan: plan })
   }, [plan])
@@ -161,7 +163,7 @@ function CiUpgrade({ usagePlan }: { usagePlan: UsagePlanId | undefined }) {
                 })
               }
             >
-              Upgrade to {planPriceLabel('max')}
+              {maxUpgradeLabel(firstMonth)}
             </Link>
           </Button>
         </div>

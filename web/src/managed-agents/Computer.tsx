@@ -2,7 +2,6 @@ import { OFFER_CREDITS } from '@/lib/billing-onramp'
 import {
   useContext,
   useEffect,
-  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -50,7 +49,6 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import { notifyError, notifySuccess } from '@/lib/errors'
-import { holdPromoForFirstRun, releasePromoAfterFirstValue } from '@/lib/promo'
 import { cn } from '@/lib/utils'
 import { useTransientFlag } from '@/lib/use-transient-flag'
 import { PixelScene } from './pixel-scene'
@@ -206,15 +204,6 @@ function ComputerPageContent() {
   const step = status.data
     ? setupStep(status.data, sessions.data, githubSkipped)
     : null
-  const orgId = useContext(AuthContext)?.user?.orgId ?? ''
-  // The deal stays off this page until a session exists. Recorded before
-  // paint so the welcome card does not flash over setup.
-  useLayoutEffect(() => {
-    if (!orgId) return
-    if (status.isLoading || step) holdPromoForFirstRun(orgId)
-    else if ((sessions.data?.length ?? 0) > 0)
-      releasePromoAfterFirstValue(orgId)
-  }, [orgId, status.isLoading, step, sessions.data])
   // Setup finished in this visit. Distinct from computer.setup.step_shown,
   // which records each step while it is on screen.
   const sawSetup = useRef(false)
@@ -1083,14 +1072,12 @@ const GITHUB_SKIPPED_KEY = 'computer.setup.githubSkipped'
 function FirstTaskComposer({ example }: { example: string }) {
   const navigate = useNavigate()
   const queryClient = useQueryClient()
-  const orgId = useContext(AuthContext)?.user?.orgId ?? ''
   const [input, setInput] = useState('')
   const [booting, setBooting] = useState(false)
   const start = useMutation({
     mutationFn: () => createSession(input.trim(), () => setBooting(true)),
     onSettled: () => setBooting(false),
     onSuccess: (session) => {
-      releasePromoAfterFirstValue(orgId)
       void queryClient.invalidateQueries({ queryKey: computerQueryKey })
       void navigate(`/computer/work/t/${encodeURIComponent(session.id)}`)
     },

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Link, useLocation, useSearchParams } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
@@ -58,11 +58,9 @@ import {
 import { useBillingActions } from '@/hooks/useBillingActions'
 import { useBillingPromo } from '@/hooks/useBillingPromo'
 import {
+  BFCM_PROMO_ID,
+  MAX_FIRST_MONTH_PROMO_ID,
   activeClaim,
-  countdownText,
-  promoMonths,
-  promoTermText,
-  promoUnavailableText,
   type PlanPricing,
 } from '@/lib/promo'
 import { HaltNoticeBody } from '@/components/billing-surfaces'
@@ -300,8 +298,9 @@ function PrepaidPlan() {
   })
   const currentPlan: UsagePlanId = autumn?.usagePlan ?? 'trial'
   const promoState = useBillingPromo()
-  // `?plan=` (upsell or site deep link) opens that plan's upgrade confirmation,
-  // once any deal is known so the price it quotes doesn't change under the user.
+  // `?plan=` (upsell or site deep link) opens the Max upgrade confirmation,
+  // once the offer is known so the price it quotes doesn't change under the
+  // user.
   const deepLinkedPlan =
     billingOnrampV2Enabled && autumn && promoState.settled
       ? deepLinkedPlanFor(searchParams.get('plan'), autumn.usagePlan)
@@ -434,11 +433,7 @@ function PrepaidPlan() {
         </Panel>
       ) : null}
 
-      <PromoPanel
-        promo={promoState.promo}
-        applies={promoState.applies}
-        linked={searchParams.has('promo')}
-      />
+      <ClaimPanel promo={promoState.promo} />
 
       {autumn ? <UsageSummary autumn={autumn} /> : null}
 
@@ -498,8 +493,8 @@ function PrepaidPlan() {
           dialogPlan && dialogPricing
             ? dialogTiming === 'period_end'
               ? `You keep Max until ${periodEnd}. Then Pro starts at $${PLAN_OFFERS.pro.priceUsd}/month with ${formatMinutes(PLAN_OFFERS.pro.minutes)} a month.`
-              : dialogPricing.normalPriceUsd != null && promoState.promo
-                ? `${PLAN_NAMES[dialogPlan]} starts now at the Black Friday price: $${dialogPricing.priceUsd}/mo (normally $${dialogPricing.normalPriceUsd}) with ${formatMinutes(dialogPricing.minutes)} a month, locked for ${promoMonths(promoState.promo)} months. Then it returns to the normal price and minutes.`
+              : dialogPricing.firstMonth
+                ? `${PLAN_NAMES[dialogPlan]} starts now with ${formatMinutes(dialogPricing.minutes)} a month. You pay $${dialogPricing.priceUsd} today for the first month, then $${dialogPricing.normalPriceUsd}/mo.`
                 : `${PLAN_NAMES[dialogPlan]} ($${dialogPricing.priceUsd}/mo) starts now with ${formatMinutes(dialogPricing.minutes)} a month. Stripe prorates any change from your current plan.`
             : ''
         }
@@ -507,7 +502,9 @@ function PrepaidPlan() {
           dialogPlan && dialogPricing
             ? dialogTiming === 'period_end'
               ? `Switch on ${periodEnd}`
-              : `${PLAN_NAMES[dialogPlan]} — $${dialogPricing.priceUsd}/mo`
+              : dialogPricing.firstMonth
+                ? `${PLAN_NAMES[dialogPlan]} — $${dialogPricing.priceUsd} today, then $${dialogPricing.normalPriceUsd}/mo`
+                : `${PLAN_NAMES[dialogPlan]} — $${dialogPricing.priceUsd}/mo`
             : 'Continue'
         }
         pending={actions.subscribe.isPending}
@@ -635,10 +632,17 @@ function PlanPicker({
 }) {
   const paidCurrent =
     currentPlan === 'pro' || currentPlan === 'max' ? currentPlan : null
-  // The trial (or the old free tier) is listed only while the org is on it.
-  const plans: UsagePlanId[] = paidCurrent
-    ? PAID_PLANS
-    : [currentPlan, ...PAID_PLANS]
+  // Max is the plan on sale. The current plan is listed beside it: the trial
+  // (or the old free tier), or Pro for an org on it (or switching to it from
+  // Max, scheduled before Pro left sale). Nobody else sees Pro.
+  const shown: UsagePlanId[] = [
+    ...(paidCurrent === 'max' ? [] : [currentPlan]),
+    ...(scheduled?.to === 'pro' && currentPlan !== 'pro'
+      ? (['pro'] as const)
+      : []),
+    ...PAID_PLANS,
+  ]
+  const plans = [...new Set(shown)]
   const changeDate = scheduled?.at ? formatDate(scheduled.at) : null
   return (
     <Panel id="plans" className="scroll-mt-24 p-6">
@@ -682,14 +686,18 @@ function PlanPicker({
                 <div>
                   <div className="font-medium">{PLAN_NAMES[plan]}</div>
                   <div className="mt-1 font-mono text-xl font-semibold">
-                    {price?.normalPriceUsd != null ? (
+                    {price?.normalPriceUsd != null && !price.firstMonth ? (
                       <s className="text-muted-foreground mr-1.5 text-sm font-normal">
                         ${price.normalPriceUsd}
                       </s>
                     ) : null}
                     {price ? `$${price.priceUsd}` : '$0'}
                     <span className="text-muted-foreground text-xs font-normal">
-                      {paid ? '/mo' : ` for ${TRIAL_DAYS} days`}
+                      {!paid
+                        ? ` for ${TRIAL_DAYS} days`
+                        : price?.firstMonth
+                          ? ' the first month'
+                          : '/mo'}
                     </span>
                   </div>
                 </div>
@@ -697,8 +705,8 @@ function PlanPicker({
                   <StatusBadge status="active" label="Current" />
                 ) : startsLater ? (
                   <StatusBadge status="pending" label="Scheduled" />
-                ) : price?.normalPriceUsd != null ? (
-                  <DealBadge />
+                ) : price?.firstMonth ? (
+                  <OfferBadge>First month ${price.priceUsd}</OfferBadge>
                 ) : null}
               </div>
               <p className="text-muted-foreground mt-3 min-h-10 text-sm">
@@ -715,6 +723,16 @@ function PlanPicker({
                       formatMinutes(price.minutes)
                     )}{' '}
                     of work a month.
+                    {price.firstMonth ? (
+                      <>
+                        {' '}
+                        Then{' '}
+                        <span className="text-foreground font-medium">
+                          ${price.normalPriceUsd}/mo
+                        </span>
+                        .
+                      </>
+                    ) : null}
                   </>
                 ) : plan === 'trial' || plan === 'base' ? (
                   FREE_PLAN_DESCRIPTIONS[plan]
@@ -784,107 +802,43 @@ function PlanPicker({
   )
 }
 
-function DealBadge() {
+function OfferBadge({ children }: { children: ReactNode }) {
   return (
     <span className="bg-primary text-primary-foreground inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium">
       <Tag className="size-3" aria-hidden />
-      50% off
+      {children}
     </span>
   )
 }
 
-// The Black Friday deal above the plans: the offer with its countdown and
-// price lock while this org can claim it, the claim once it has, or why a
-// `?promo=` link doesn't apply. Nothing when the deal is unknown (the endpoint
-// failed or 404s), so the page shows normal pricing.
-function PromoPanel({
-  promo,
-  applies,
-  linked,
-}: {
-  promo: BillingPromo | undefined
-  applies: boolean
-  linked: boolean
-}) {
-  if (!promo) return null
-  if (promo.claim) {
-    const claim = activeClaim(promo)
-    if (!claim) return null
-    const deal = promo.plans[claim.plan]
-    return (
-      <Panel className="p-4">
-        <div className="flex items-start gap-3">
-          <Tag className="text-status-running mt-0.5 size-5 shrink-0" />
-          <div>
-            <h2 className="text-sm font-semibold">Black Friday deal claimed</h2>
-            <p className="text-muted-foreground mt-1 text-sm">
-              {PLAN_NAMES[claim.plan]} at ${deal.price}/mo with{' '}
-              {formatMinutes(deal.minutes)} a month, locked for {claim.months}{' '}
-              months until {formatDate(claim.endsAt)}. After that it returns to
-              ${deal.normalPrice}/mo with {formatMinutes(deal.normalMinutes)} a
-              month at the end of the billing cycle.
-            </p>
-          </div>
-        </div>
-      </Panel>
-    )
-  }
-  if (applies) {
-    return (
-      <Panel className="border-primary/40 p-6">
-        <div className="flex flex-wrap items-start justify-between gap-4">
-          <div className="max-w-xl min-w-0">
-            <div className="flex items-center gap-2">
-              <DealBadge />
-              <span className="text-muted-foreground text-xs font-medium tracking-wide uppercase">
-                Black Friday
-              </span>
-            </div>
-            <h2 className="mt-2 text-base font-semibold">
-              Pro and Max at half price with double the minutes.
-            </h2>
-            <p className="text-muted-foreground mt-1 text-sm">
-              Pro ${promo.plans.pro.price}/mo with{' '}
-              {formatMinutes(promo.plans.pro.minutes)}, Max $
-              {promo.plans.max.price}/mo with{' '}
-              {formatMinutes(promo.plans.max.minutes)} a month.{' '}
-              {promoTermText(promo)}
-            </p>
-          </div>
-          <div className="sm:text-right">
-            <div className="text-muted-foreground text-xs">Ends in</div>
-            <PromoCountdown endsAt={promo.endsAt} />
-            <div className="text-muted-foreground mt-1 font-mono text-[11px]">
-              {promo.earlyLeft > 0 ? '12-month' : '3-month'} price lock
-            </div>
-          </div>
-        </div>
-      </Panel>
-    )
-  }
-  const unavailable = linked ? promoUnavailableText(promo) : null
-  if (!unavailable) return null
+// An offer this org holds above the plans, while its price runs: the Max
+// first month, or a Black Friday price lock claimed before that deal ended.
+// Nothing otherwise (the plan card shows an offer it can still get).
+function ClaimPanel({ promo }: { promo: BillingPromo | undefined }) {
+  const claim = activeClaim(promo)
+  const deal = claim ? promo?.plans[claim.plan] : undefined
+  if (!promo || !claim || !deal) return null
+  const firstMonth = promo.id === MAX_FIRST_MONTH_PROMO_ID
   return (
     <Panel className="p-4">
-      <p className="text-muted-foreground flex items-center gap-2 text-sm">
-        <CircleAlert className="size-4 shrink-0" />
-        {unavailable}
-      </p>
+      <div className="flex items-start gap-3">
+        <Tag className="text-status-running mt-0.5 size-5 shrink-0" />
+        <div>
+          <h2 className="text-sm font-semibold">
+            {firstMonth
+              ? `First month of ${PLAN_NAMES[claim.plan]} at $${deal.price}`
+              : promo.id === BFCM_PROMO_ID
+                ? 'Black Friday deal claimed'
+                : 'Offer claimed'}
+          </h2>
+          <p className="text-muted-foreground mt-1 text-sm">
+            {firstMonth
+              ? `${PLAN_NAMES[claim.plan]} renews at $${deal.normalPrice}/mo on ${formatDate(claim.endsAt)}, with ${formatMinutes(deal.normalMinutes)} a month.`
+              : `${PLAN_NAMES[claim.plan]} at $${deal.price}/mo with ${formatMinutes(deal.minutes)} a month, locked for ${claim.months} months until ${formatDate(claim.endsAt)}. After that it returns to $${deal.normalPrice}/mo with ${formatMinutes(deal.normalMinutes)} a month at the end of the billing cycle.`}
+          </p>
+        </div>
+      </div>
     </Panel>
-  )
-}
-
-// Ticks on its own so the rest of the page doesn't re-render every second.
-function PromoCountdown({ endsAt }: { endsAt: string }) {
-  const [now, setNow] = useState(() => Date.now())
-  useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), 1_000)
-    return () => clearInterval(timer)
-  }, [])
-  return (
-    <div className="font-mono text-xl font-semibold tabular-nums">
-      {countdownText(endsAt, now) ?? 'Ended'}
-    </div>
   )
 }
 

@@ -45,19 +45,45 @@ const trial = {
   autoTopup: null,
 }
 
-const promo = {
-  id: 'bfcm2026',
+const offer = {
+  id: 'max_first_month',
   active: true,
-  endsAt: '2099-12-01T07:59:00Z',
-  earlyCap: 50,
-  earlyLeft: 37,
+  endsAt: null,
+  earlyCap: 0,
+  earlyLeft: 0,
   plans: {
-    pro: { price: 10, minutes: 4000, normalPrice: 20, normalMinutes: 2000 },
-    max: { price: 100, minutes: 50000, normalPrice: 200, normalMinutes: 25000 },
+    max: { price: 20, minutes: 25000, normalPrice: 200, normalMinutes: 25000 },
   },
   eligible: true,
   claim: null,
 }
+
+const bfcm = {
+  id: 'bfcm2026',
+  active: false,
+  endsAt: '2026-12-01T07:59:00Z',
+  earlyCap: 50,
+  earlyLeft: 0,
+  plans: {
+    pro: { price: 10, minutes: 4000, normalPrice: 20, normalMinutes: 2000 },
+    max: { price: 100, minutes: 50000, normalPrice: 200, normalMinutes: 25000 },
+  },
+  eligible: false,
+  claim: { plan: 'pro', months: 12, endsAt: '2099-11-27T00:00:00Z' },
+}
+
+const onPlan = (usagePlan: 'pro' | 'max') => ({
+  ...trial,
+  usagePlan,
+  hasPaidSubscription: true,
+  trialEndsAt: null,
+  periodEndsAt: '2026-12-27T00:00:00Z',
+  workMinutes: {
+    granted: usagePlan === 'pro' ? 2000 : 25000,
+    remaining: 1900,
+    resetsAt: null,
+  },
+})
 
 let container: HTMLDivElement
 let root: Root
@@ -116,82 +142,102 @@ const button = (text: string) =>
   )
 const plans = () => container.querySelector('#plans')!.textContent
 
-describe('billing page Black Friday deal', () => {
-  it('shows deal prices struck through against normal, with the price lock and a countdown', async () => {
-    client.getBillingPromo.mockResolvedValue(promo)
-    await render()
-    expect(container.textContent).toContain(
-      'Pro and Max at half price with double the minutes.',
-    )
-    expect(container.textContent).toContain('12-month price lock')
-    expect(container.textContent).not.toContain('spots left')
-    expect(container.textContent).toContain('Ends in')
-    const struck = [...container.querySelectorAll('#plans s')].map(
-      (s) => s.textContent,
-    )
-    expect(struck).toEqual(['$20', '2,000 min', '$200', '25,000 min'])
-    expect(plans()).toContain('$10/mo')
-    expect(plans()).toContain('4,000 min')
-    expect(plans()).toContain('$100/mo')
-  })
+const planNames = () =>
+  [...container.querySelectorAll('#plans .font-medium')]
+    .map((el) => el.textContent)
+    .filter((t) => t === 'Trial' || t === 'Pro' || t === 'Max')
 
-  it('sends the promo with the plan checkout', async () => {
-    client.getBillingPromo.mockResolvedValue(promo)
+describe('billing page: Max only', () => {
+  it('sells a trial org Max at $20 the first month, then $200/mo', async () => {
+    client.getBillingPromo.mockResolvedValue(offer)
     await render()
-    act(() => button('Upgrade to Pro')!.click())
+    expect(planNames()).toEqual(['Trial', 'Max'])
+    expect(plans()).toContain('$20 the first month')
+    expect(plans()).toContain('Then $200/mo')
+    expect(plans()).not.toContain('Black Friday')
+    act(() => button('Upgrade to Max')!.click())
     await flush()
-    expect(document.body.textContent).toContain('Black Friday price: $10/mo')
-    act(() => button('Pro — $10/mo')!.click())
+    expect(document.body.textContent).toContain(
+      'You pay $20 today for the first month, then $200/mo.',
+    )
+    act(() => button('Max — $20 today, then $200/mo')!.click())
     await flush()
+    // The edge applies the first month on its own; the page sends no promo.
     expect(client.autumnSubscribeUsagePlan).toHaveBeenCalledWith(
-      'pro',
+      'max',
       'billing_page',
-      'bfcm2026',
     )
   })
 
-  it('opens the deal checkout from a signup link and carries the promo', async () => {
-    client.getBillingPromo.mockResolvedValue(promo)
-    await render('/billing?plan=max&promo=bfcm2026&from=signup')
-    act(() => button('Max — $100/mo')!.click())
+  it('opens the Max checkout from an old Pro link', async () => {
+    client.getBillingPromo.mockResolvedValue(offer)
+    await render('/billing?plan=pro&from=signup')
+    act(() => button('Max — $20 today, then $200/mo')!.click())
     await flush()
     expect(client.autumnSubscribeUsagePlan).toHaveBeenCalledWith(
       'max',
       'signup',
-      'bfcm2026',
     )
   })
 
-  it('shows normal pricing and no promo when the endpoint fails', async () => {
-    client.getBillingPromo.mockRejectedValue(new ApiError('Not found', 404))
-    await render('/billing?promo=bfcm2026')
-    expect(container.textContent).not.toContain('Black Friday')
-    expect(container.querySelectorAll('#plans s')).toHaveLength(0)
-    expect(plans()).toContain('$20/mo')
-    act(() => button('Upgrade to Pro')!.click())
+  it('quotes $200/mo to an org that has paid before', async () => {
+    client.getBillingPromo.mockResolvedValue({ ...offer, eligible: false })
+    await render()
+    expect(plans()).toContain('$200/mo')
+    expect(plans()).not.toContain('first month')
+    act(() => button('Upgrade to Max')!.click())
     await flush()
-    act(() => button('Pro — $20/mo')!.click())
+    act(() => button('Max — $200/mo')!.click())
     await flush()
     expect(client.autumnSubscribeUsagePlan).toHaveBeenCalledWith(
-      'pro',
+      'max',
       'billing_page',
-      undefined,
     )
   })
 
-  it("shows the org's claim and keeps the deal price on the claimed plan", async () => {
+  it('shows normal pricing when the endpoint fails', async () => {
+    client.getBillingPromo.mockRejectedValue(new ApiError('Not found', 404))
+    await render()
+    expect(container.querySelectorAll('#plans s')).toHaveLength(0)
+    expect(plans()).toContain('$200/mo')
+    expect(button('Upgrade to Max')).toBeDefined()
+  })
+
+  it('lists Pro only for an org on it, as its plan, with Max above it', async () => {
+    client.getAutumnBilling.mockResolvedValue(onPlan('pro'))
+    client.getBillingPromo.mockResolvedValue({ ...offer, eligible: false })
+    await render()
+    expect(planNames()).toEqual(['Pro', 'Max'])
+    expect(button('Cancel plan')).toBeDefined()
+    expect(button('Upgrade to Max')).toBeDefined()
+  })
+
+  it('offers a Max org no switch to Pro', async () => {
+    client.getAutumnBilling.mockResolvedValue(onPlan('max'))
+    client.getBillingPromo.mockResolvedValue({ ...offer, eligible: false })
+    await render()
+    expect(planNames()).toEqual(['Max'])
+    expect(button('Switch to Pro')).toBeUndefined()
+  })
+
+  it('shows a running first month on Max', async () => {
+    client.getAutumnBilling.mockResolvedValue(onPlan('max'))
+    client.getBillingPromo.mockResolvedValue({
+      ...offer,
+      eligible: false,
+      claim: { plan: 'max', months: 1, endsAt: '2099-01-12T00:00:00Z' },
+    })
+    await render()
+    expect(container.textContent).toContain('First month of Max at $20')
+    expect(container.textContent).toContain('Max renews at $200/mo on')
+  })
+
+  it('keeps showing a Black Friday claim and its locked price', async () => {
     client.getAutumnBilling.mockResolvedValue({
-      ...trial,
-      usagePlan: 'pro',
-      hasPaidSubscription: true,
-      periodEndsAt: '2026-12-27T00:00:00Z',
+      ...onPlan('pro'),
       workMinutes: { granted: 4000, remaining: 3900, resetsAt: null },
     })
-    client.getBillingPromo.mockResolvedValue({
-      ...promo,
-      eligible: false,
-      claim: { plan: 'pro', months: 12, endsAt: '2099-11-27T00:00:00Z' },
-    })
+    client.getBillingPromo.mockResolvedValue(bfcm)
     await render()
     expect(container.textContent).toContain('Black Friday deal claimed')
     expect(container.textContent).toContain('locked for 12 months')
@@ -199,15 +245,7 @@ describe('billing page Black Friday deal', () => {
       (s) => s.textContent,
     )
     expect(struck).toEqual(['$20', '2,000 min'])
+    expect(plans()).toContain('$10/mo')
     expect(plans()).toContain('$200/mo')
-  })
-
-  it('explains why a promo link does not apply to an ineligible org', async () => {
-    client.getBillingPromo.mockResolvedValue({ ...promo, eligible: false })
-    await render('/billing?promo=bfcm2026')
-    expect(container.textContent).toContain(
-      "The Black Friday deal is for workspaces that aren't on a paid plan yet",
-    )
-    expect(container.querySelectorAll('#plans s')).toHaveLength(0)
   })
 })

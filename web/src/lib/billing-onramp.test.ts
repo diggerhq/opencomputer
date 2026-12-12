@@ -8,6 +8,8 @@ import {
   formatCredits,
   haltBlocksAgents,
   haltNotice,
+  maxPriceText,
+  maxUpgradeLabel,
   planChangeTiming,
   planPriceLabel,
   upgradeHref,
@@ -37,9 +39,9 @@ describe('billing on-ramp plans', () => {
     expect(billingActionHref('credits')).toBe('/billing#credits')
   })
 
-  it('prompts the trial to Pro and Pro to Max', () => {
-    expect(upgradePlanFor('trial')).toBe('pro')
-    expect(upgradePlanFor('base')).toBe('pro')
+  it('sells Max to everyone not on it', () => {
+    expect(upgradePlanFor('trial')).toBe('max')
+    expect(upgradePlanFor('base')).toBe('max')
     expect(upgradePlanFor('pro')).toBe('max')
     expect(upgradePlanFor('max')).toBeNull()
   })
@@ -51,7 +53,7 @@ describe('billing on-ramp plans', () => {
   })
 
   it('opens the linked checkout for upgrades only', () => {
-    expect(deepLinkedPlanFor('pro', 'trial')).toBe('pro')
+    expect(deepLinkedPlanFor('pro', 'trial')).toBe('max')
     expect(deepLinkedPlanFor('max', 'trial')).toBe('max')
     expect(deepLinkedPlanFor('max', 'pro')).toBe('max')
     expect(deepLinkedPlanFor('pro', 'pro')).toBeNull()
@@ -60,10 +62,19 @@ describe('billing on-ramp plans', () => {
     expect(deepLinkedPlanFor('top_up', 'trial')).toBeNull()
   })
 
-  it('states both plans in the paywall', () => {
+  it('offers Max in the paywall', () => {
     expect(TRIAL_PAYWALL).toBe(
-      'Your free trial is over. Choose $20 or $200 a month to keep going.',
+      'Your free trial is over. Get Max for $20 the first month, then $200/mo, to keep going.',
     )
+  })
+
+  it('quotes the first month only when the org gets it', () => {
+    expect(maxPriceText(true)).toBe('$20 the first month, then $200/mo')
+    expect(maxPriceText(false)).toBe('$200/mo')
+    expect(maxUpgradeLabel(true)).toBe(
+      'Upgrade to Max — $20 the first month, then $200/mo',
+    )
+    expect(maxUpgradeLabel(false)).toBe('Upgrade to Max ($200/mo)')
   })
 })
 
@@ -117,7 +128,11 @@ describe('haltNotice', () => {
     const notice = haltNotice('trial_days')
     expect(notice.title).toBe('Your free trial is over')
     expect(notice.body).toContain('3-day trial has ended')
-    expect(notice.body).toContain('$20')
+    expect(notice.body).toContain('Max for $200/mo')
+    expect(haltNotice('trial_days', true).body).toContain(
+      'Max for $20 the first month, then $200/mo',
+    )
+    expect(haltNotice('lapsed', true).body).not.toContain('$20')
   })
 })
 

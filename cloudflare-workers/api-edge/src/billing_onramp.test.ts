@@ -100,6 +100,9 @@ describe("billing_onramp", () => {
       ["pro", "Pro"],
       ["max", "Max"],
     ]);
+    expect(usagePlanOffers("base", true)).toEqual([
+      { id: "max", name: "Max", priceUsd: 200, creditsUsd: 2_000, firstMonthPriceUsd: 20 },
+    ]);
   });
 
   it("paywall copy names Max and its first-month price but not the grant amount", () => {
@@ -119,12 +122,13 @@ describe("billing_onramp", () => {
 
   it("402 names the work-minute halt reason, links Billing with no plan forced", async () => {
     const cases = {
-      trial_days: "Your 3-day trial has ended. Ask the user to pick a plan",
+      trial_days:
+        "Your 3-day trial has ended. Ask the user to subscribe to Max ($20 the first month, then $200/mo) at",
       trial_minutes: "You've used your trial's 600 work minutes.",
       trial_tokens: "You've used your trial's model credit.",
       credits_empty: "buy credits or upgrade",
       payment: "update their payment method",
-      lapsed: "Your plan has ended.",
+      lapsed: "Your plan has ended. Ask the user to subscribe to Max at",
     };
     for (const [haltReason, copy] of Object.entries(cases)) {
       for (const plan of ["base", "pro", "max"] as const) {
@@ -208,7 +212,11 @@ describe("billing_onramp", () => {
 
     // `opencomputer upgrade` looks the status up without showing the warning.
     const hidden = await status("https://app.opencomputer.dev/api/billing/credits");
-    expect(await hidden.json()).toMatchObject({ billingWarning: "trial_days" });
+    // A trial org has never paid: the CLI can quote the Max first month.
+    expect(await hidden.json()).toMatchObject({
+      billingWarning: "trial_days",
+      plans: [{ id: "max", priceUsd: 200, firstMonthPriceUsd: 20 }],
+    });
     await Promise.all(waits);
     expect(fetchMock).not.toHaveBeenCalled();
 
