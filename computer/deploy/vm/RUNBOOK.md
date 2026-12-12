@@ -175,7 +175,11 @@ formats that disk only when it is blank (ext4, label `oc-ci`), mounts it at
 root only when oc-ci runs no clone, copying the goldens to `/ci` the first
 time; `/data/ci` keeps its own copy. A disk with any other filesystem is never
 touched (`journalctl -u oc-ci-disk` says why), and CI stays on `/data/ci`. An
-`OC_CI_ROOT` set to another path is left alone.
+`OC_CI_ROOT` set to another path is left alone. The disk is 512 GiB
+(`CI_DISK_GIB`); one made at 256 is grown in place when CI is next synced
+(the gateway's `enableCiDisk`; Premium SSD v2 grows online), and
+`oc-ci-disk` grows `/ci`'s ext4 online (`resize2fs`) once the disk is 1 GiB
+bigger than it. A smaller size is refused (409): disks never shrink.
 
 ```sh
 journalctl -u oc-ci-disk -n 20                                    # what it found, formatted, mounted, switched
@@ -186,7 +190,7 @@ grep OC_CI_ROOT /etc/opencomputer/ci.env; findmnt /ci
 | Where | What |
 |---|---|
 | `/run/oc-ci/control.sock` | `oc-ci:sp-host` 0660: `status`, `health`, `assign`, `drain` |
-| `<root>/golden/<name>/`, `golden/current` | golden images (built by hand: `deploy/vm/ci-golden/build.sh <name>`) |
+| `<root>/golden/<name>/`, `golden/current` | golden images: `ghcr-<digest>` pulled from the release's pin (below), or built by hand (`deploy/vm/ci-golden/build.sh <name>`) |
 | `/dev/shm/oc-ci/<name>/` | the current golden's snapshot, staged in RAM at start |
 | `<root>/clones/<k>/` | clone k's overlay, sockets, serial log; seen by its VM as `/run/oc-ci-vm` |
 | `<root>/logs/<jobId>.log` | a finished job's runner output (the newest 50) |
@@ -201,6 +205,78 @@ sudo -u oc-ci ./node_modules/.bin/tsx src/ci/main.ts assign test-1 2x8 < jitconf
 sudo -u oc-ci ./node_modules/.bin/tsx src/ci/main.ts drain --timeout 600             # take no jobs, wait
 systemctl list-units 'oc-ci-vm-*'; ip netns list
 ```
+
+### CI's golden image
+
+Main's CI builds the golden's disk (`.github/workflows/ci-golden.yml`, on the
+`ubuntu-16-64-20` larger runner, 16 vCPU / 64 GB with `/dev/kvm`; a fork's pull
+request builds on `ubuntu-latest` and never pushes) in two parts:
+
+- **The base** (`ci-golden/build.sh --base`, ~50 min): GitHub's own ubuntu-24.04
+  runner image, from actions/runner-images at the release `ci-golden/base/base.env`
+  pins (`RUNNER_IMAGES_TAG` and its commit; `ci-golden/base/runner-images.sh` runs
+  its Packer template's scripts in order and its tests); ~60 GB used of a 100 GB
+  disk. Tagged `base-<tree of deploy/vm/ci-golden/base>`, so it is rebuilt only
+  when that directory changes. `.github/workflows/ci-golden-bump.yml` checks
+  weekly for a newer release and opens a draft pull request moving the pin, with
+  its build started.
+- **The layer** (`build.sh --layer`, minutes): ours on the base
+  (`ci-golden/layer.sh`: the Actions runner in `/opt/runner`, the guest agent), a
+  qcow2 overlay whose backing file is `base.qcow2`. Tagged `<tree of
+  deploy/vm/ci-golden>`; its `disk.json` names the base by digest (`base.ref`).
+
+Both are pushed zstd-compressed in 2 GiB parts to the public
+`ghcr.io/diggerhq/oc-ci-golden` with a provenance attestation. The release pins
+the layer by digest (`deploy/ci-golden.pin`, written by the release pipeline
+with `deploy/ci-golden-pin.sh`; only a layer main built on a base main built).
+On a computer with CI on, `oc-ci-golden.service` (`deploy/vm/ci-golden-pull.sh`;
+started by `ci-runner.sh install`/`enable` and `oc-ci-golden.timer` every 30
+minutes) pulls that digest anonymously when `golden/current` is not it, checks
+every blob's sha256, and pulls the base it names into `golden/.base/<digest>.qcow2`
+only when that is not there yet, so a new layer on the same base is a small pull.
+It hard-links the base beside the layer as `base.qcow2`, boots the disk once and
+snapshots it here (`build.sh --from`; 2x8 with hotplug room to 8x32) into
+`golden/ghcr-<digest>`, makes it current, and moves oc-ci onto it: by itself
+when oc-ci had no golden, by a restart only when it runs no job. Older `ghcr-*`
+goldens go once nothing serves them, and a base once no golden links it. The
+snapshot is never shipped: it holds vCPU state and is taken on the machine that
+restores it.
+
+Room on CI's disk: a pull needs the parts plus the disks they make plus 18 GiB,
+and at least `PULL_MIN_FREE_GIB` (140 GiB) when it pulls a base; it refuses with
+less. Until the old golden goes there are two: on one base, the base (~60 GB)
+once and two layers with their snapshots; on two bases, ~70 GB each.
+
+No pin in the release (one from before this, or cut while main's disk build
+had not finished) leaves the golden as it is. To keep a golden built by hand,
+set `OC_CI_GOLDEN_PULL=off` in `ci.env`; otherwise the next pull replaces
+`current` (the hand-built one is kept on disk).
+
+```sh
+journalctl -u oc-ci-golden -n 30                                  # pinned, pulled, snapshotted, restarted
+cat /opt/slack-presence/current/deploy/ci-golden.pin
+jq . <root>/golden/current/golden.json <root>/golden/current/disk.json   # source digest; Ubuntu, runner, Docker
+systemctl start oc-ci-golden                                      # now rather than at the next timer
+```
+
+A new base is built when `deploy/vm/ci-golden/base/` changes: a new
+`RUNNER_IMAGES_TAG` and `RUNNER_IMAGES_COMMIT` in `base.env` (GitHub's weekly
+image release, by the bump pull request; `runner-images.sh` fails at once if the
+template's script list changed). A new layer alone when anything else in
+`deploy/vm/ci-golden/` changes: a `RUNNER_VERSION` bump, the guest agent,
+`layer.sh`, `build.sh`. A branch uses main's base when main built one for its
+base tree, else builds `branch-base-<tree>`.
+
+The same disk (the layer on its base, flattened) is the overflow runner's base image (`ci-golden.yml`'s
+`container` job, on main and branches, never a pull request): its root
+filesystem, without the kernel, snaps, caches, logs and machine identity, as
+`ghcr.io/diggerhq/oc-ci-runner:<tag>` (all of it, GitHub's size: AWS Lambda's
+MicroVM image build takes it), linux/amd64, gzip layers of ~2 GiB cut by
+directory (`deploy/vm/ci-golden-container.sh`), public, with a provenance
+attestation. `offload/ci-runner/Dockerfile` builds `FROM` its pinned digest
+(`ARG BASE`); a new golden: re-pin it to main's `<tree>` digest.
+
+### Restarts
 
 A restart cancels every running job (SIGTERM is a drain with cancel), so
 `ci-runner.sh install` restarts oc-ci onto a new release only when it is idle;

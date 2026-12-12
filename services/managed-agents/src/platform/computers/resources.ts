@@ -111,13 +111,16 @@ const DATA_DISK_IOPS_PER_GIB = 500;
 const DATA_DISK_BASELINE_IOPS = 3_000;
 const DATA_DISK_MBPS = 600;
 /**
- * The CI disk (work 168, "Disk: a separate CI disk"): 256 GiB holds a golden
- * image (about 70 GB from runner-images) and the overlays of 4-8 jobs. Twice
+ * The CI disk (work 168, "Disk: a separate CI disk"): 512 GiB holds two
+ * goldens (about 70 GB each: GitHub's ubuntu-24.04 image from runner-images,
+ * the one in use and the next while it is pulled), a pull's ~80 GB of room,
+ * and the overlays of 4-8 jobs. Disks made at 256 are grown in place
+ * (lifecycle `enableCiDisk`). Twice
  * the free baseline: the POC's jobs were bound by the baseline's 3,000 IOPS,
  * and raising IOPS is cheaper than a bigger disk. Both disks share the VM's
  * uncached caps, so CI's own I/O is also weighted down (ci.slice IOWeight).
  */
-export const CI_DISK_GIB = 256;
+export const CI_DISK_GIB = 512;
 const CI_DISK_IOPS = 6_000;
 const CI_DISK_MBPS = 250;
 /** The CI disk's LUN; the data disk is at 0. */

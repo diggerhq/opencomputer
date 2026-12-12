@@ -62,7 +62,7 @@ import { POOL_TAG, computerName, ownerTag } from "../../../ids/computer-names.js
 import { type Placement, candidates, isCapacity, isQuota, nvmeSize, sizeShape, validSize } from "./placement.js";
 
 /** The CI disk's size when CI is turned on (work 168; the platform's resources.ts CI_DISK_GIB). */
-export const CI_DISK_GIB = 256;
+export const CI_DISK_GIB = 512;
 /** The CI disk's LUN on the VM; the data disk is at 0. */
 const CI_DISK_LUN = 1;
 
@@ -634,15 +634,17 @@ export class ComputerLifecycle {
    * hot-attached by the alarm (which only looks when it is attached already:
    * calling again is how an attach that gave up is tried again); a parked,
    * failed or still starting one on its next create or wake. 202: on its
-   * way. The disk keeps the size it was first given (409 for another).
+   * way. A bigger size grows the disk in place (Premium SSD v2 grows
+   * online; the host's oc-ci-disk grows /ci's ext4 within 2 minutes); a
+   * smaller one is 409: disks cannot shrink.
    */
   async enableCiDisk(diskGiB: number = CI_DISK_GIB): Promise<LifecycleReply> {
     const row = this.row();
     if (!row || row.state === "deleted" || row.state === "transferred") return { status: 404, error: "no computer" };
     if (this.selfManaged()) return { status: 409, error: SELF_MANAGED };
     if (!Number.isInteger(diskGiB) || diskGiB < 1 || diskGiB > MAX_DISK_GIB) return { status: 400, error: `invalid disk size ${diskGiB}` };
-    if (row.ciDiskGiB !== null && row.ciDiskGiB !== diskGiB) {
-      return { status: 409, error: `the CI disk is ${row.ciDiskGiB} GiB already` };
+    if (row.ciDiskGiB !== null && diskGiB < row.ciDiskGiB) {
+      return { status: 409, error: `the CI disk is ${row.ciDiskGiB} GiB already: disks cannot shrink` };
     }
     if (row.state === "deleting") return { status: 409, error: "the computer is being deleted" };
     // Running (or restarting on a new size): attach it now. Otherwise the next create or wake builds it.
@@ -658,12 +660,16 @@ export class ComputerLifecycle {
     return { status: 202 };
   }
 
-  /** Whether turning CI on still owes `enableCiDisk`: a computer of ours with no CI disk asked for yet. */
+  /**
+   * Whether turning CI on still owes `enableCiDisk`: a computer of ours with
+   * no CI disk asked for yet, or one smaller than CI_DISK_GIB (a disk made
+   * when it was smaller: syncCiMarker's enableCiDisk grows it).
+   */
   needsCiDisk(): boolean {
     const row = this.row();
     if (!row || this.selfManaged()) return false;
     if (row.state === "deleted" || row.state === "transferred" || row.state === "deleting") return false;
-    return row.ciDiskGiB === null;
+    return row.ciDiskGiB === null || row.ciDiskGiB < CI_DISK_GIB;
   }
 
   /** Deletes the VM, NIC and OS disk; the data disk only with `deleteDisk`. */
@@ -910,6 +916,7 @@ export class ComputerLifecycle {
    * One step towards the CI disk existing in the row's zone: null when it
    * does; otherwise how long to wait. A disk left in another zone (the row
    * fell back while it was built) is deleted and built again: it is a cache.
+   * One smaller than the row's size is grown: the same PUT, a bigger size.
    */
   private async ciDiskStep(row: ComputerRow): Promise<number | null> {
     const cloud = this.deps.cloud();
@@ -920,7 +927,13 @@ export class ComputerLifecycle {
       await cloud.delete(target, "ciDisk");
       return POLL_MS;
     }
-    disk ??= await cloud.putCiDisk(target, { diskGiB: row.ciDiskGiB ?? CI_DISK_GIB, zone: row.zone });
+    const diskGiB = row.ciDiskGiB ?? CI_DISK_GIB;
+    if (disk && succeeded(disk) && typeof disk.diskSizeGB === "number" && disk.diskSizeGB < diskGiB) {
+      await cloud.putCiDisk(target, { diskGiB, zone: row.zone });
+      console.log(JSON.stringify({ level: "info", event: "computer.ci_disk_grown", accountId: row.organizationId, from: disk.diskSizeGB, diskGiB }));
+      return POLL_MS;
+    }
+    disk ??= await cloud.putCiDisk(target, { diskGiB, zone: row.zone });
     return succeeded(disk) ? null : POLL_MS;
   }
 

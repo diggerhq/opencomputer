@@ -12,6 +12,10 @@
 #   ci-runner.sh apply      what the platform wants (work 168 PR 4): the host agent writes `on` or
 #                           `off` to $SP_RUN/ci-want when the gateway's `ci-marker` says so, and
 #                           oc-ci-want.path runs this, which enables or disables when it differs
+#   ci-runner.sh vmm        only what ci-golden/build.sh --base/--layer need, on any Ubuntu with
+#                           KVM (CI's golden build on a GitHub runner, ci-golden.yml): user oc-ci
+#                           (it owns the taps), the pinned VMM and firmware, oc-ci-vm and a
+#                           ci.env of defaults (when missing); no service, no sudoers
 #
 # CI is on when /etc/opencomputer/ci.enabled exists; the platform sets it for an
 # organization on Max that turned CI on, and removes it when either stops being
@@ -34,6 +38,10 @@
 #     /dev/userfaultfd to group oc-ci (udev; the VMM's on-demand restore)
 #   /etc/opencomputer/ci.env (only when missing: the operator's settings, src/ci/config.ts)
 #   oc-ci-net.service (the host's rules for clones, ci-vm.sh host-net) and oc-ci.service
+#   oc-ci-golden.service and .timer (every 30 minutes): the golden the release pins
+#     (deploy/ci-golden.pin), pulled and snapshotted when golden/current is not it
+#     (deploy/vm/ci-golden-pull.sh; nothing while CI is off or without a pin). Started
+#     without waiting by install and enable while CI is on: a pull takes minutes
 #
 # A running oc-ci is restarted onto the new release only when it has no clone;
 # with clones it keeps its code until the next update finds it idle, since a
@@ -111,7 +119,8 @@ kvm() {
   rm -f "$NO_KVM"
 }
 
-install_all() {
+# The user, KVM, the pinned VMM and firmware, and the root helper: what any VM of CI needs.
+install_vmm() {
   install -d -m 0755 "$ETC"
   getent group kvm >/dev/null || groupadd --system kvm
   if ! id "$USER_" >/dev/null 2>&1; then
@@ -125,6 +134,22 @@ install_all() {
   pinned "$CH_URL/ch-remote-static" "$CH_REMOTE_SHA256" "$LIBEXEC/ch-remote" 0755
   pinned "$FW_URL" "$FW_SHA256" "$SHARE/CLOUDHV.fd" 0644
   install -m 0755 -o root -g root "$HERE/ci-vm.sh" "$LIBEXEC/oc-ci-vm"
+
+  # oc-ci-vm reads it (and must find it); its defaults are the settings' defaults.
+  [[ -f "$CI_ENV" ]] || cat > "$CI_ENV" <<'EOF'
+# oc-ci settings (work 168; src/ci/config.ts, README "CI runners"). Kept across updates.
+# OC_CI_ROOT is oc-ci-disk's (deploy/vm/ci-disk.sh): /ci on CI's own disk, else /data/ci.
+# Set it to any other path to keep it yours.
+# OC_CI_ROOT=/data/ci
+# OC_CI_SLOTS=4
+# OC_CI_GOLDEN=current
+# OC_CI_RESTORE_MODE=ondemand_no_background_fetch_pages
+EOF
+  chmod 0644 "$CI_ENV"
+}
+
+install_all() {
+  install_vmm
   install -m 0755 -o root -g root "$HERE/ci-disk.sh" "$LIBEXEC/oc-ci-disk"
 
   local sudoers tmp
@@ -149,16 +174,6 @@ $USER_ ALL=(root) NOPASSWD: $LIBEXEC/oc-ci-vm"
     install -d -m 0750 -o "$USER_" -g "$USER_" "$CI_ROOT" "$CI_ROOT/golden" "$CI_ROOT/clones" "$CI_ROOT/logs"
   fi
 
-  [[ -f "$CI_ENV" ]] || cat > "$CI_ENV" <<'EOF'
-# oc-ci settings (work 168; src/ci/config.ts, README "CI runners"). Kept across updates.
-# OC_CI_ROOT is oc-ci-disk's (deploy/vm/ci-disk.sh): /ci on CI's own disk, else /data/ci.
-# Set it to any other path to keep it yours.
-# OC_CI_ROOT=/data/ci
-# OC_CI_SLOTS=4
-# OC_CI_GOLDEN=current
-# OC_CI_RESTORE_MODE=ondemand_no_background_fetch_pages
-EOF
-  chmod 0644 "$CI_ENV"
 
   local group; group="$(host_group)"
   CHANGED=0
@@ -241,6 +256,32 @@ PrivateTmp=yes
 [Install]
 WantedBy=multi-user.target
 EOF
+  put "$UNITS/oc-ci-golden.service" <<EOF
+# Written by deploy/vm/ci-runner.sh.
+[Unit]
+Description=oc-ci: the release's golden, pulled and snapshotted (work 168)
+ConditionPathExists=$MARKER
+ConditionPathExists=/dev/kvm
+After=network-online.target oc-ci-disk.service oc-ci-net.service
+RequiresMountsFor=/data
+
+[Service]
+Type=oneshot
+Environment=SP_CURRENT=$SP_CURRENT
+ExecStart=/usr/bin/bash $SP_CURRENT/deploy/vm/ci-golden-pull.sh
+EOF
+  put "$UNITS/oc-ci-golden.timer" <<EOF
+# Written by deploy/vm/ci-runner.sh.
+[Unit]
+Description=oc-ci: retry the release's golden (a failed pull, a restart that waited for jobs)
+
+[Timer]
+OnBootSec=5min
+OnUnitInactiveSec=30min
+
+[Install]
+WantedBy=timers.target
+EOF
   local units_changed=$CHANGED
   # The platform's switch (`apply`): the host agent writes $WANT; root acts on it.
   CHANGED=0
@@ -270,7 +311,7 @@ EOF
   if (( units_changed )); then systemctl daemon-reload; fi
   udevadm control --reload 2>/dev/null || true
   systemctl enable -q oc-ci-net.service oc-ci.service oc-ci-disk.service
-  systemctl enable -q --now oc-ci-disk.timer oc-ci-want.path
+  systemctl enable -q --now oc-ci-disk.timer oc-ci-want.path oc-ci-golden.timer
   # CI's disk now rather than at the next tick; a failure leaves CI on /data/ci.
   "$LIBEXEC/oc-ci-disk" run || warn "oc-ci-disk failed; CI stays on its current root"
 
@@ -292,11 +333,13 @@ idle() {
   jq -e '.ok and (.clones | length == 0)' >/dev/null <<<"$s"
 }
 
-# CI on: rules up (idempotent, never torn down while clones run), and the service started,
-# or restarted onto this release when it has nothing running.
+# CI on: rules up (idempotent, never torn down while clones run), the release's golden
+# pulled in the background, and the service started, or restarted onto this release when
+# it has nothing running.
 start_or_refresh() {
   local units_changed=$1
   if systemctl is-active -q oc-ci-net.service; then "$LIBEXEC/oc-ci-vm" host-net up; else systemctl start oc-ci-net.service; fi
+  systemctl start --no-block oc-ci-golden.service
   [[ -e /dev/kvm && -f "$UNITS/ci.slice" ]] || { warn "CI is on but $( [[ -e /dev/kvm ]] || echo 'no /dev/kvm' ) $( [[ -f $UNITS/ci.slice ]] || echo 'no ci.slice (run slack-presence-limits)' ); oc-ci not started"; return 0; }
   if ! systemctl is-active -q oc-ci.service; then systemctl start oc-ci.service; return 0; fi
   if idle; then
@@ -309,6 +352,11 @@ start_or_refresh() {
 case "${1:-}" in
   install)
     install_all
+    ;;
+  vmm)
+    install_vmm
+    [[ -e /dev/kvm ]] || die "no /dev/kvm ($(cat "$NO_KVM" 2>/dev/null || echo 'KVM did not load'))"
+    log "VMM installed ($CH_VERSION)"
     ;;
   enable)
     install_all
@@ -336,7 +384,7 @@ case "${1:-}" in
     esac
     ;;
   *)
-    echo "usage: ci-runner.sh install | enable | disable | apply" >&2
+    echo "usage: ci-runner.sh install | enable | disable | apply | vmm" >&2
     exit 2
     ;;
 esac

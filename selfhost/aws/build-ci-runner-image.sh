@@ -15,6 +15,9 @@
 #   --prefix P            image name prefix [oc-ci-runner]
 #   --tiers LIST          tier:baseline MiB [8g:8192]
 #   --base-image-arn ARN  provider-managed base image [the only one listed]
+#   --runner-base IMAGE   the Dockerfile's FROM (ARG BASE) [its pinned default, the CI golden's
+#                         image]; e.g. another golden's, under another --prefix:
+#                         ghcr.io/diggerhq/oc-ci-runner:<tag>@sha256:<digest>
 #   --dry-run             print the aws commands instead of running them
 #
 # Needs an AWS CLI recent enough to know the runner image commands. Run it only with the account the Worker's
@@ -35,9 +38,10 @@ usage() { sed -n '/^#   selfhost/,/^#$/p' "$0" | sed 's/^# \{0,1\}//'; exit "${1
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 SRC="$REPO_ROOT/computer/offload/ci-runner"
 FILES=(Dockerfile entrypoint.sh agent.mjs)
-POLL_SECONDS=15 POLL_LIMIT_SECONDS=$((30 * 60))
+# A base of tens of GB (the CI golden's) takes a while to pull and snapshot.
+POLL_SECONDS=15 POLL_LIMIT_SECONDS=$((90 * 60))
 
-REGIONS=us-east-1 BUCKET="" BUILD_ROLE_ARN="" PREFIX=oc-ci-runner TIERS="8g:8192" BASE_ARN="" DRY_RUN=0
+REGIONS=us-east-1 BUCKET="" BUILD_ROLE_ARN="" PREFIX=oc-ci-runner TIERS="8g:8192" BASE_ARN="" RUNNER_BASE="" DRY_RUN=0
 while (($#)); do
   arg=$1 val=""
   case $arg in
@@ -55,6 +59,7 @@ while (($#)); do
     --prefix) PREFIX=$val ;;
     --tiers) TIERS=$val ;;
     --base-image-arn) BASE_ARN=$val ;;
+    --runner-base) RUNNER_BASE=$val ;;
     *) die "unknown option $arg (--help)" ;;
   esac
 done
@@ -64,6 +69,8 @@ done
 [[ $BUILD_ROLE_ARN =~ ^arn:aws[a-z-]*:iam::[0-9]{12}:role/[A-Za-z0-9+=,.@_/-]+$ ]] || die "--build-role-arn: '$BUILD_ROLE_ARN'"
 [[ $PREFIX =~ ^[a-z][a-z0-9-]{0,40}$ ]] || die "--prefix: '$PREFIX'"
 [[ $TIERS =~ ^[a-z0-9]+:[0-9]+(,[a-z0-9]+:[0-9]+)*$ ]] || die "--tiers: '$TIERS'"
+[[ -z $RUNNER_BASE || $RUNNER_BASE =~ ^[a-z0-9.-]+(:[0-9]+)?/[a-z0-9._/-]+(:[A-Za-z0-9._-]+)?(@sha256:[0-9a-f]{64})?$ ]] \
+  || die "--runner-base: not an image reference: '$RUNNER_BASE'"
 [[ -z $BASE_ARN || $BASE_ARN =~ ^arn:aws[a-z-]*:[A-Za-z0-9:/._-]+$ ]] || die "--base-image-arn: '$BASE_ARN'"
 
 aws_q() {
@@ -78,11 +85,17 @@ fi
 # ---- stage and hash; a fixed mtime so the same files make the same zip
 STAGE="$(mktemp -d)"
 trap 'rm -rf "$STAGE"' EXIT
-for f in "${FILES[@]}"; do cp "$SRC/$f" "$STAGE/$f"; touch -d @315619200 "$STAGE/$f"; done
+for f in "${FILES[@]}"; do cp "$SRC/$f" "$STAGE/$f"; done
+# Another base is another Dockerfile, so another hash and image version.
+if [[ -n $RUNNER_BASE ]]; then
+  sed -i "s|^ARG BASE=.*|ARG BASE=$RUNNER_BASE|" "$STAGE/Dockerfile"
+  grep -qx "ARG BASE=$RUNNER_BASE" "$STAGE/Dockerfile" || die "could not set ARG BASE in the Dockerfile"
+fi
+for f in "${FILES[@]}"; do touch -d @315619200 "$STAGE/$f"; done
 HASH="$(cd "$STAGE" && cat "${FILES[@]}" | sha256sum | cut -c1-16)"
 ZIP="$STAGE/$HASH.zip"
 (cd "$STAGE" && TZ=UTC zip -X -q "$ZIP" "${FILES[@]}")
-log "ci runner $HASH"
+log "ci runner $HASH: $(grep -m1 '^ARG BASE=' "$STAGE/Dockerfile" || echo 'no ARG BASE')"
 
 if ((DRY_RUN)); then ACCOUNT="<account>" PARTITION=aws
 else

@@ -847,18 +847,36 @@ describe("CI disk", () => {
     await lifecycle.create(ORG, OPTIONS);
     expect(await lifecycle.enableCiDisk()).toEqual({ status: 202 });
     await settleAll();
-    expect(lifecycle.row()).toMatchObject({ state: "ready", ciDiskGiB: 256, ciDiskPending: 0 });
+    expect(lifecycle.row()).toMatchObject({ state: "ready", ciDiskGiB: 512, ciDiskPending: 0 });
     expect(cloud.calls.filter((c) => c.startsWith("PUT"))).toEqual(["PUT dataDisk", "PUT ciDisk", "PUT nic", "PUT vm create"]);
     expect(cloud.vmPuts[0]).toMatchObject({ ciDisk: true });
-    expect(cloud.resources.get("ciDisk")).toMatchObject({ diskSizeGB: 256, zone: lifecycle.row()!.zone });
+    expect(cloud.resources.get("ciDisk")).toMatchObject({ diskSizeGB: 512, zone: lifecycle.row()!.zone });
     expect(cloud.calls).not.toContain("PATCH vm ciDisk");
-    // Idempotent once attached: the alarm only looks. The size is the first one asked for.
+    // Idempotent once attached: the alarm only looks. Disks cannot shrink.
     cloud.calls = [];
     expect(await lifecycle.enableCiDisk()).toEqual({ status: 202 });
     await settleAll();
     expect(cloud.calls.filter((c) => !c.startsWith("GET"))).toEqual([]);
     expect(lifecycle.row()?.ciDiskPending).toBe(0);
-    expect(await lifecycle.enableCiDisk(512)).toMatchObject({ status: 409 });
+    expect(await lifecycle.enableCiDisk(256)).toMatchObject({ status: 409 });
+    expect(lifecycle.row()?.ciDiskGiB).toBe(512);
+  });
+
+  it("a CI disk made smaller than CI_DISK_GIB is grown in place on a running computer: no detach, no VM PUT", async () => {
+    await lifecycle.create(ORG, OPTIONS);
+    expect(await lifecycle.enableCiDisk(256)).toEqual({ status: 202 });
+    await settleAll();
+    expect(cloud.resources.get("ciDisk")).toMatchObject({ diskSizeGB: 256 });
+    // syncCiMarker's migration: needsCiDisk until it is CI_DISK_GIB.
+    expect(lifecycle.needsCiDisk()).toBe(true);
+    cloud.calls = [];
+    expect(await lifecycle.enableCiDisk()).toEqual({ status: 202 });
+    expect(lifecycle.needsCiDisk()).toBe(false);
+    await settleAll();
+    expect(lifecycle.row()).toMatchObject({ state: "ready", ciDiskGiB: 512, ciDiskPending: 0, wakes: 0 });
+    expect(cloud.calls.filter((c) => !c.startsWith("GET"))).toEqual(["PUT ciDisk"]);
+    expect(cloud.resources.get("ciDisk")).toMatchObject({ diskSizeGB: 512 });
+    expect(cloud.resources.get("vm")?.dataDiskLuns).toEqual([0, 1]);
   });
 
   it("needsCiDisk: until it is asked for once", async () => {
@@ -902,7 +920,7 @@ describe("CI disk", () => {
     alarms = [];
     expect(await lifecycle.enableCiDisk()).toEqual({ status: 202 });
     expect(alarms).toEqual([]);
-    expect(lifecycle.row()).toMatchObject({ state: "parked", ciDiskGiB: 256 });
+    expect(lifecycle.row()).toMatchObject({ state: "parked", ciDiskGiB: 512 });
     cloud.calls = [];
     await lifecycle.wake();
     await settleAll();

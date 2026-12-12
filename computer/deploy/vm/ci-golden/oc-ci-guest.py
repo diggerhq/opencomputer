@@ -25,7 +25,8 @@
 # a clone resized after restore gets its extra vCPUs hot-added offline, and
 # nothing in the image onlines them (verified 2026-12-11: a 4x16 clone of a 2x8
 # golden had 16 GiB but nproc 2), so prep onlines them and waits for them. `run` starts the runner once per boot, as
-# user runner; a dropped connection kills it (the host destroys the VM anyway).
+# user runner, with /etc/environment's variables as GitHub's runners have them;
+# a dropped connection kills it (the host destroys the VM anyway).
 import base64
 import fcntl
 import json
@@ -131,12 +132,32 @@ def reject_hook(message):
     return hook
 
 
+def runner_env():
+    """The runner's environment: /etc/environment, as on GitHub's runners (runner-images
+    puts PATH, ImageOS, the tool cache's and the tools' variables there), then ours."""
+    env = {"PATH": "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin", "LANG": "C.UTF-8"}
+    home = f"/home/{RUNNER_USER}"
+    try:
+        with open("/etc/environment") as f:
+            for line in f:
+                k, sep, v = line.strip().partition("=")
+                if not sep or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", k):
+                    continue
+                if len(v) >= 2 and v[0] == v[-1] and v[0] in "\"'":
+                    v = v[1:-1]
+                env[k] = v.replace("$HOME", home)
+    except FileNotFoundError:
+        pass
+    env["HOME"] = home
+    return env
+
+
 def run(conn, m, hook=None):
     global ran
     if ran:
         raise RuntimeError("this VM ran its job already")
     ran = True
-    env = {"PATH": "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin", "HOME": f"/home/{RUNNER_USER}", "LANG": "C.UTF-8"}
+    env = runner_env()
     if hook:
         env["ACTIONS_RUNNER_HOOK_JOB_STARTED"] = hook
     cmd = ["runuser", "-u", RUNNER_USER, "--", f"{RUNNER_DIR}/run.sh", "--jitconfig", m["jitConfig"]]

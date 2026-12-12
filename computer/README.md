@@ -557,7 +557,8 @@ environment, which any session can change.
 | `OC_CI_BURST_MIN_FREE_MIB` | `10240` | the free memory a burst job needs at admission |
 | `OC_CI_BURST_START_RESERVE_MIB` | `2048` | added to that for every clone still restoring or prepping (its memory has not arrived yet) |
 | `OC_CI_SLICE_CGROUP` | `/sys/fs/cgroup/ci.slice` | the cgroup read for that |
-| `OC_CI_GOLDEN` | `current` | the golden image's name under `golden/` (`[a-z0-9._-]`) |
+| `OC_CI_GOLDEN` | `current` | the golden image's name under `golden/` (`[a-z0-9._-]`). `current` is the release's pinned golden (`deploy/ci-golden.pin`, pulled and snapshotted by `deploy/vm/ci-golden-pull.sh`; see the runbook), or one built by hand |
+| `OC_CI_GOLDEN_PULL` | on | `off`: `ci-golden-pull.sh` never replaces `golden/current` (keep a golden built by hand) |
 | `OC_CI_RESTORE_MODE` | `ondemand_no_background_fetch_pages` | Cloud Hypervisor's `memory_restore_mode`: `ondemand_no_background_fetch_pages` (pages copied as the guest touches them), `ondemand` (also copies every other page in the background: each clone soon costs its whole memory), `copy`, `copyonwrite` |
 | `OC_CI_RESTORE_TIMEOUT_SEC` / `OC_CI_PREP_TIMEOUT_SEC` | `60` / `60` | restore until the guest agent answers; the guest's fresh identity |
 | `OC_CI_JOB_TIMEOUT_MIN` | `360` (at most 4320) | a job's longest run, then its VM is destroyed |

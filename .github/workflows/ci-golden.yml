@@ -1,0 +1,611 @@
+name: CI golden disk
+
+# The disk of oc-ci's golden image (work 168), built and pushed to
+# ghcr.io/diggerhq/oc-ci-golden as OCI artifacts, in two parts:
+#
+#   the base   GitHub's ubuntu-24.04 runner image (ci-golden/base: runner-images.sh at
+#              base.env's release; build.sh --base; ~50 min of installs, ~56 GB used), tagged
+#              base-<base tree>, <base tree> the git tree of computer/deploy/vm/ci-golden/base.
+#              Built only when that tree is new: ci-golden-bump.yml moves the release weekly.
+#   the layer  ours on the base (layer.sh: the Actions runner, the guest agent; build.sh
+#              --layer; minutes), a qcow2 overlay whose backing file is the base, tagged
+#              <tree>, the git tree of computer/deploy/vm/ci-golden (which holds base/, so
+#              it names one base). Its disk.json names the base by digest ("base.ref").
+#
+#   main            pushes :<tree> (the golden releases pin: deploy/ci-golden.pin) and
+#                   :base-<base tree>
+#   another branch  pushes :branch-<tree> and, when main has no base for its base tree,
+#                   :branch-base-<base tree>, for test computers only
+#
+# Each is shipped zstd-compressed and split in 2 GiB parts (GHCR refuses layers
+# over 10 GB), one layer each (disk.qcow2.zst.000, ...), and disk.json (what is
+# in it). A computer keeps the base it has and pulls a new layer (~hundreds of
+# MB) when only ours changed (deploy/vm/ci-golden-pull.sh). The snapshot is not
+# shipped: it holds the vCPUs' state, so each computer boots the disk once more
+# and takes its own (build.sh --from); the Test step does that here first, and
+# a base whose runner-images tests failed is not pushed.
+#
+# The trust is computer-image.yml's: a tag proves nothing, every pushed digest
+# gets GitHub's build provenance attestation, and deploy/ci-golden-pin.sh (the
+# release pipeline's check, image-pin.sh's with this package and this file)
+# names only a layer this workflow built on main from that tree; main builds
+# its layer only on a base main built (image-pin.sh, PIN_KIND=ci-golden-base).
+# A computer pulls that digest anonymously (the packages are public), checks
+# every blob's sha256 against it, and the base by the digest it names.
+#
+# A branch skips a build when its tag exists, whoever pushed it, and uses
+# main's base when main built one for its base tree. Runs on a push to any
+# branch, by hand (workflow_dispatch: ci-golden-bump.yml's branches), and for
+# a pull request from a fork (builds, never pushes; its layer only on a base in
+# the registry). The only credential is GITHUB_TOKEN. The builds need KVM and
+# room: they run on our GitHub larger runner ubuntu-16-64-20 (16 vCPUs, 64 GB;
+# Depot's runners have no /dev/kvm), and a fork's pull request on ubuntu-latest
+# (4 vCPUs, 16 GB, 145 GB disk), so it never reaches the paid runner. A base
+# needs ~100 GB once the runner's own preinstalled tools are removed (the
+# "Room" step).
+
+on:
+  workflow_dispatch:
+  push:
+    branches: ['**']
+    paths:
+      - computer/deploy/vm/ci-golden/**
+      - computer/deploy/vm/ci-runner.sh
+      - computer/deploy/vm/ci-vm.sh
+      - computer/deploy/vm/ci-golden-container.sh
+      - computer/deploy/vm/ci-golden-fetch.sh
+      - computer/deploy/vm/ci-golden-job.sh
+      - computer/deploy/image-pin.sh
+      - computer/deploy/ci-golden-pin.sh
+      - .github/workflows/ci-golden.yml
+  pull_request:
+    paths:
+      - computer/deploy/vm/ci-golden/**
+      - computer/deploy/vm/ci-runner.sh
+      - computer/deploy/vm/ci-vm.sh
+      - computer/deploy/vm/ci-golden-container.sh
+      - computer/deploy/vm/ci-golden-fetch.sh
+      - computer/deploy/vm/ci-golden-job.sh
+      - computer/deploy/image-pin.sh
+      - computer/deploy/ci-golden-pin.sh
+      - .github/workflows/ci-golden.yml
+
+permissions:
+  contents: read
+
+env:
+  REPOSITORY: ghcr.io/diggerhq/oc-ci-golden
+  CONTEXT: computer/deploy/vm/ci-golden
+  ARTIFACT_TYPE: application/vnd.opencomputer.ci-golden.v1
+  BASE_TYPE: application/vnd.opencomputer.ci-golden.base.v1
+  DISK_TYPE: application/vnd.opencomputer.ci-golden.disk.v1.qcow2+zstd
+  META_TYPE: application/vnd.opencomputer.ci-golden.meta.v1+json
+
+jobs:
+  # The tags, in a job of their own so that the builds' concurrency groups can name them.
+  tag:
+    name: Tag
+    # A branch of this repository is built by its push; only forks need the pull request.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      tree: ${{ steps.tag.outputs.tree }}
+      tag: ${{ steps.tag.outputs.tag }}
+      base_tree: ${{ steps.tag.outputs.base_tree }}
+      base_tag: ${{ steps.tag.outputs.base_tag }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Tag
+        id: tag
+        run: |
+          tree="$(git rev-parse "HEAD:$CONTEXT")"
+          base_tree="$(git rev-parse "HEAD:$CONTEXT/base")"
+          # refs/heads/main as in computer/deploy/image-pin.sh, which decides what a release runs.
+          if [[ $GITHUB_REF == refs/heads/main ]]; then p=''; else p=branch-; fi
+          printf 'tree=%s\ntag=%s\nbase_tree=%s\nbase_tag=%s\n' "$tree" "$p$tree" "$base_tree" "${p}base-$base_tree" \
+            | tee -a "$GITHUB_OUTPUT"
+
+  # The base: found (main's for this base tree, else a branch's), or built and pushed.
+  base:
+    name: Base disk
+    needs: tag
+    runs-on: ${{ github.event_name == 'pull_request' && 'ubuntu-latest' || 'ubuntu-16-64-20' }}
+    # A job may run 6 h.
+    timeout-minutes: 355
+    permissions:
+      contents: read
+      packages: write
+      # The attestation: the run's identity token signs it, and GitHub stores it.
+      id-token: write
+      attestations: write
+    outputs:
+      ref: ${{ steps.exists.outputs.ref || steps.push.outputs.ref }}
+    # One build per base tag at a time, whatever the branch: the second finds it
+    # and skips. A pull request never pushes, so it has a group of its own.
+    concurrency:
+      group: ci-golden-${{ github.event_name == 'pull_request' && github.run_id || needs.tag.outputs.base_tag }}
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: oras-project/setup-oras@ac735097e22fe643015b0d19645f7c9a69942128 # v2.0.4
+        with:
+          version: 1.4.0
+
+      - name: Log in to ghcr.io
+        if: github.event_name != 'pull_request'
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: echo "$GITHUB_TOKEN" | oras login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+
+      - name: Is the base there already?
+        id: exists
+        env:
+          BASE_TREE: ${{ needs.tag.outputs.base_tree }}
+          BASE_TAG: ${{ needs.tag.outputs.base_tag }}
+          EVENT: ${{ github.event_name }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          test "$(git rev-parse "HEAD:$CONTEXT/base")" = "$BASE_TREE"
+          # main's, built by main from this tree (image-pin.sh's checks): good for every branch.
+          if ref="$(PIN_KIND=ci-golden-base computer/deploy/image-pin.sh "$BASE_TREE")"; then
+            echo "the base is $ref, built by main; nothing to build"
+            echo "ref=$ref" >> "$GITHUB_OUTPUT"; exit 0
+          fi
+          if [[ $GITHUB_REF == refs/heads/main ]]; then
+            echo "main has no base of this tree; building"; exit 0
+          fi
+          # A branch's own; missing only when the registry says so (computer-image.yml's reasoning).
+          if digest="$(oras resolve "$REPOSITORY:$BASE_TAG" 2>/tmp/err)"; then
+            echo "the base is $REPOSITORY:$BASE_TAG ($digest); nothing to build"
+            echo "ref=$REPOSITORY@$digest" >> "$GITHUB_OUTPUT"
+          elif grep -qiE 'not found|manifest unknown|name unknown' /tmp/err; then
+            echo "$REPOSITORY:$BASE_TAG is not in the registry; building"
+          elif [[ $EVENT == pull_request ]]; then
+            echo "::warning::could not look up $REPOSITORY:$BASE_TAG; building without pushing: $(cat /tmp/err)"
+          else
+            echo "::error::could not tell whether $REPOSITORY:$BASE_TAG exists: $(cat /tmp/err)"; exit 1
+          fi
+
+      # The runner's preinstalled tools (~40 GB) are the room the disk needs.
+      - name: Room
+        if: steps.exists.outputs.ref == ''
+        run: |
+          df -h /
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache \
+            /usr/share/swift /usr/local/share/powershell /usr/local/share/chromium /usr/lib/jvm /opt/az /opt/microsoft \
+            /usr/local/julia* /usr/share/miniconda /home/linuxbrew
+          sudo docker system prune -af -q >/dev/null 2>&1 || true
+          df -h /
+
+      - name: KVM and the VMM
+        if: steps.exists.outputs.ref == ''
+        run: computer/deploy/vm/ci-golden-job.sh vmm
+
+      - name: Build the base
+        if: steps.exists.outputs.ref == ''
+        id: build
+        run: |
+          # /mnt: the runner's temporary disk, with more room than /.
+          out=/mnt/ci-golden
+          if ! sudo install -d "$out" 2>/dev/null; then out="$RUNNER_TEMP/ci-golden"; fi
+          echo "out=$out" >> "$GITHUB_OUTPUT"
+          t0=$SECONDS
+          # The guest's size here only speeds the installs; the disk is the same.
+          # Three quarters of the runner's memory, at most 48 GiB.
+          mem=$(( $(free -m | awk '/^Mem:/ {print $2}') * 3 / 4 )); [ "$mem" -le 49152 ] || mem=49152
+          # CONSOLE_STREAM: the guest's console here as it is written (a line per
+          # runner-images script, a failing one's last 300 log lines).
+          sudo CONSOLE_STREAM=1 CPUS="$(nproc)" MEMORY_MIB="$mem" "$CONTEXT/build.sh" --base "$out/base"
+          echo "base built in $(( SECONDS - t0 )) s" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Install log
+        if: always() && steps.build.outputs.out != ''
+        env:
+          F: ${{ steps.build.outputs.out }}/base/serial-install.log
+        run: computer/deploy/vm/ci-golden-job.sh log "$F"
+
+      - name: Install log artifact
+        if: failure() && steps.build.conclusion == 'failure'
+        uses: actions/upload-artifact@v4
+        with:
+          name: ci-golden-base-serial-install-log
+          path: ${{ runner.temp }}/serial-install.log
+          if-no-files-found: ignore
+          retention-days: 14
+
+      - name: Compress
+        if: steps.exists.outputs.ref == ''
+        env:
+          DIR: ${{ steps.build.outputs.out }}/base
+        run: computer/deploy/vm/ci-golden-job.sh compress "$DIR"
+
+      - name: Tests
+        if: steps.exists.outputs.ref == ''
+        env:
+          DIR: ${{ steps.build.outputs.out }}/base
+        run: |
+          # runner-images' own tests, which fail GitHub's image build.
+          tests="$(jq -r .tests "$DIR/disk.json")"
+          echo "runner-images tests: $tests" | tee -a "$GITHUB_STEP_SUMMARY"
+          [[ $tests == passed ]]
+
+      - name: Push
+        id: push
+        if: github.event_name != 'pull_request' && steps.exists.outputs.ref == ''
+        env:
+          BASE_TAG: ${{ needs.tag.outputs.base_tag }}
+          DIR: ${{ steps.build.outputs.out }}/base
+        run: |
+          cd "$DIR"
+          oras push "$REPOSITORY:$BASE_TAG" --artifact-type "$BASE_TYPE" \
+            --annotation "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
+            --annotation "org.opencontainers.image.revision=$GITHUB_SHA" \
+            $(printf "%s:$DISK_TYPE " disk.qcow2.zst.*) "disk.json:$META_TYPE"
+          digest="$(oras resolve "$REPOSITORY:$BASE_TAG")"
+          [[ $digest =~ ^sha256:[0-9a-f]{64}$ ]]
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+          echo "ref=$REPOSITORY@$digest" | tee -a "$GITHUB_OUTPUT" "$GITHUB_STEP_SUMMARY"
+
+      - name: Attest
+        if: steps.push.outputs.digest != ''
+        uses: actions/attest-build-provenance@v4
+        with:
+          subject-name: ${{ env.REPOSITORY }}
+          subject-digest: ${{ steps.push.outputs.digest }}
+
+  # The layer: ours on the base, in minutes; the golden a release pins.
+  disk:
+    name: Build and push
+    needs: [tag, base]
+    if: needs.base.outputs.ref != ''
+    runs-on: ${{ github.event_name == 'pull_request' && 'ubuntu-latest' || 'ubuntu-16-64-20' }}
+    timeout-minutes: 120
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+    # One build per tag at a time, whatever the branch: the second finds the
+    # tag and skips. A pull request never pushes, so it has a group of its own.
+    concurrency:
+      group: ci-golden-${{ github.event_name == 'pull_request' && github.run_id || needs.tag.outputs.tag }}
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: oras-project/setup-oras@ac735097e22fe643015b0d19645f7c9a69942128 # v2.0.4
+        with:
+          version: 1.4.0
+
+      - name: Tag
+        id: tag
+        env:
+          TREE: ${{ needs.tag.outputs.tree }}
+          TAG: ${{ needs.tag.outputs.tag }}
+        run: |
+          # The checkout is the one the tag job hashed.
+          test "$(git rev-parse "HEAD:$CONTEXT")" = "$TREE"
+          echo "ref=$REPOSITORY:$TAG" >> "$GITHUB_OUTPUT"
+
+      - name: Log in to ghcr.io
+        if: github.event_name != 'pull_request'
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: echo "$GITHUB_TOKEN" | oras login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+
+      - name: Is the disk there already?
+        id: exists
+        env:
+          REF: ${{ steps.tag.outputs.ref }}
+          TREE: ${{ needs.tag.outputs.tree }}
+          EVENT: ${{ github.event_name }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [[ $GITHUB_REF == refs/heads/main ]]; then
+            # On main "there" means built here, by main, from this tree; anything else is built again.
+            if pin="$(computer/deploy/ci-golden-pin.sh "$TREE")"; then
+              echo "$REF is $pin, built by main; nothing to build"
+              echo "found=true" >> "$GITHUB_OUTPUT"
+            else
+              echo "$REF is not a disk main built from this tree; building"
+              echo "found=false" >> "$GITHUB_OUTPUT"
+            fi
+            exit 0
+          fi
+          # Missing only when the registry says so (computer-image.yml's reasoning).
+          if err="$(oras manifest fetch --descriptor "$REF" 2>&1 >/dev/null)"; then
+            echo "$REF exists; nothing to build"
+            echo "found=true" >> "$GITHUB_OUTPUT"
+          elif grep -qiE 'not found|manifest unknown|name unknown' <<<"$err"; then
+            echo "$REF is not in the registry; building"
+            echo "found=false" >> "$GITHUB_OUTPUT"
+          elif [[ $EVENT == pull_request ]]; then
+            echo "::warning::could not look up $REF; building without pushing: $err"
+            echo "found=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "::error::could not tell whether $REF exists: $err"
+            exit 1
+          fi
+
+      # The runner's preinstalled tools (~40 GB) are the room the base needs (its parts, then the disk).
+      - name: Room
+        if: steps.exists.outputs.found == 'false'
+        run: |
+          df -h /
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache \
+            /usr/share/swift /usr/local/share/powershell /usr/local/share/chromium /usr/lib/jvm /opt/az /opt/microsoft \
+            /usr/local/julia* /usr/share/miniconda /home/linuxbrew
+          sudo docker system prune -af -q >/dev/null 2>&1 || true
+          df -h /
+
+      - name: KVM and the VMM
+        if: steps.exists.outputs.found == 'false'
+        run: computer/deploy/vm/ci-golden-job.sh vmm
+
+      - name: The base
+        if: steps.exists.outputs.found == 'false'
+        id: base
+        env:
+          BASE_REF: ${{ needs.base.outputs.ref }}
+        run: |
+          out=/mnt/ci-golden
+          if ! sudo install -d -o "$(id -u)" -g "$(id -g)" "$out" 2>/dev/null; then out="$RUNNER_TEMP/ci-golden"; mkdir -p "$out"; fi
+          echo "out=$out" >> "$GITHUB_OUTPUT"
+          df -h "$out"
+          t0=$SECONDS
+          computer/deploy/vm/ci-golden-fetch.sh "$BASE_REF" "$out/base"
+          echo "base \`$BASE_REF\` pulled and decompressed in $(( SECONDS - t0 )) s" | tee -a "$GITHUB_STEP_SUMMARY"
+          jq . "$out/base/disk.json"
+
+      - name: Build the layer
+        if: steps.exists.outputs.found == 'false'
+        id: build
+        env:
+          BASE_REF: ${{ needs.base.outputs.ref }}
+          OUT: ${{ steps.base.outputs.out }}
+        run: |
+          t0=$SECONDS
+          sudo CONSOLE_STREAM=1 BASE_REF="$BASE_REF" "$CONTEXT/build.sh" --layer "$OUT/base/disk.qcow2" "$OUT/disk"
+          echo "layer built in $(( SECONDS - t0 )) s" | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "out=$OUT" >> "$GITHUB_OUTPUT"
+
+      - name: Install log
+        if: always() && steps.base.outputs.out != ''
+        env:
+          F: ${{ steps.base.outputs.out }}/disk/serial-install.log
+        run: computer/deploy/vm/ci-golden-job.sh log "$F"
+
+      - name: Install log artifact
+        if: failure() && steps.build.conclusion == 'failure'
+        uses: actions/upload-artifact@v4
+        with:
+          name: ci-golden-serial-install-log
+          path: ${{ runner.temp }}/serial-install.log
+          if-no-files-found: ignore
+          retention-days: 14
+
+      - name: Compress
+        if: steps.exists.outputs.found == 'false'
+        env:
+          DIR: ${{ steps.build.outputs.out }}/disk
+        run: computer/deploy/vm/ci-golden-job.sh compress "$DIR"
+
+      # What a computer does with it (deploy/vm/ci-golden-pull.sh): the shipped layer
+      # decompressed beside its base, booted once, the guest agent answering, paused
+      # and snapshotted.
+      - name: Test
+        if: steps.exists.outputs.found == 'false'
+        env:
+          OUT: ${{ steps.build.outputs.out }}
+        run: |
+          sudo install -d -o "$(id -u)" -g "$(id -g)" "$OUT/check"
+          sudo install -d "$OUT/root/golden"
+          cat "$OUT"/disk/disk.qcow2.zst.* | zstd -d -q --long=27 -o "$OUT/check/disk.qcow2"
+          cp "$OUT/disk/disk.json" "$OUT/check/disk.json"
+          sudo ln "$OUT/disk/base.qcow2" "$OUT/check/base.qcow2"
+          t0=$SECONDS
+          # The hotplug room ci-golden-pull.sh gives a computer's golden.
+          sudo CI_ROOT="$OUT/root" GOLDEN_SOURCE="$REPOSITORY@sha256:$(printf '0%.0s' {1..64})" SETTLE_SEC=5 \
+            MAX_CPUS=8 HOTPLUG_MIB=24576 "$CONTEXT/build.sh" --from "$OUT/check/disk.qcow2" check
+          echo "snapshot from the layer in $(( SECONDS - t0 )) s" | tee -a "$GITHUB_STEP_SUMMARY"
+          sudo jq . "$OUT/root/golden/check/golden.json" "$OUT/root/golden/check/disk.json"
+          sudo ls -l "$OUT/root/golden/check" "$OUT/root/golden/check/snapshot"
+          sudo test -s "$OUT/root/golden/check/snapshot/config.json"
+          sudo rm -rf "$OUT/root" "$OUT/check"
+          # runner-images' own tests (the base's), which fail GitHub's image build.
+          tests="$(jq -r .tests "$OUT/disk/disk.json")"
+          echo "runner-images tests: $tests" | tee -a "$GITHUB_STEP_SUMMARY"
+          [[ $tests == passed ]]
+
+      - name: Push
+        id: push
+        if: github.event_name != 'pull_request' && steps.exists.outputs.found == 'false'
+        env:
+          REF: ${{ steps.tag.outputs.ref }}
+          OUT: ${{ steps.build.outputs.out }}
+          BASE_REF: ${{ needs.base.outputs.ref }}
+        run: |
+          cd "$OUT/disk"
+          oras push "$REF" --artifact-type "$ARTIFACT_TYPE" \
+            --annotation "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
+            --annotation "org.opencontainers.image.revision=$GITHUB_SHA" \
+            --annotation "org.opencontainers.image.base.name=$BASE_REF" \
+            $(printf "%s:$DISK_TYPE " disk.qcow2.zst.*) "disk.json:$META_TYPE"
+          # What the tag names in the registry now: the digest computers pull by.
+          digest="$(oras resolve "$REF")"
+          [[ $digest =~ ^sha256:[0-9a-f]{64}$ ]]
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+
+      - name: Attest
+        if: steps.push.outputs.digest != ''
+        uses: actions/attest-build-provenance@v4
+        with:
+          subject-name: ${{ env.REPOSITORY }}
+          subject-digest: ${{ steps.push.outputs.digest }}
+
+      # The release pipeline's own check, on what this run pushed: on main the
+      # line a release is pinned to, on a branch the same check for its test disk.
+      - name: Pin
+        if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || steps.push.outputs.digest != '')
+        env:
+          TREE: ${{ needs.tag.outputs.tree }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          pin="$(computer/deploy/ci-golden-pin.sh "$TREE" "$GITHUB_REF")"
+          echo "\`$pin\` (tree \`$TREE\`, $GITHUB_REF)" | tee -a "$GITHUB_STEP_SUMMARY"
+
+  # The same disk (the layer on its base) as the CI overflow runner's base image
+  # (computer/offload/ci-runner/Dockerfile):
+  # ghcr.io/diggerhq/oc-ci-runner:<tag> (the whole root filesystem, GitHub's size: the cloud's
+  # MicroVM image build takes it), from the disk this tag names in the registry (on main: the
+  # one main built, as a release pins it). ci-golden-container.sh cuts the layers (gzip, ~2 GiB
+  # each: the cloud's builder takes no zstd) and pushes them; the digest is attested like the
+  # disk. Never for a pull request (it pushes nothing to read).
+  container:
+    name: Runner container image
+    needs: [tag, disk]
+    if: github.event_name != 'pull_request'
+    runs-on: ${{ github.event_name == 'pull_request' && 'ubuntu-latest' || 'ubuntu-16-64-20' }}
+    timeout-minutes: 150
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+    concurrency:
+      group: ci-runner-${{ needs.tag.outputs.tag }}
+      cancel-in-progress: false
+    env:
+      IMAGE: ghcr.io/diggerhq/oc-ci-runner
+      # crane, pinned: google/go-containerregistry's release and its checksums.txt.
+      CRANE_VERSION: v0.22.1
+      CRANE_SHA256: 0ab7a1d6932a213aed964ce97666c3077fe691c8606413674a8b3e0b9ec4cda0
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: oras-project/setup-oras@ac735097e22fe643015b0d19645f7c9a69942128 # v2.0.4
+        with:
+          version: 1.4.0
+
+      - name: crane
+        run: |
+          tgz=go-containerregistry_Linux_x86_64.tar.gz
+          curl -fsSL --retry 5 -o "$RUNNER_TEMP/$tgz" \
+            "https://github.com/google/go-containerregistry/releases/download/$CRANE_VERSION/$tgz"
+          echo "$CRANE_SHA256  $RUNNER_TEMP/$tgz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/$tgz" -C "$RUNNER_TEMP" crane
+          sudo install -m 0755 "$RUNNER_TEMP/crane" /usr/local/bin/crane
+
+      - name: Log in to ghcr.io
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          echo "$GITHUB_TOKEN" | oras login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          echo "$GITHUB_TOKEN" | crane auth login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+
+      - name: Is the image there already?
+        id: exists
+        env:
+          TAG: ${{ needs.tag.outputs.tag }}
+        run: |
+          found=true ref="$IMAGE:$TAG"
+          if err="$(crane digest "$ref" 2>&1 >/dev/null)"; then
+            echo "$ref exists"
+          elif grep -qiE 'not found|manifest unknown|name unknown|NAME_UNKNOWN|MANIFEST_UNKNOWN' <<<"$err"; then
+            echo "$ref is not in the registry"; found=false
+          else
+            echo "::error::could not tell whether $ref exists: $err"; exit 1
+          fi
+          echo "found=$found" >> "$GITHUB_OUTPUT"
+
+      - name: The disk
+        id: disk
+        if: steps.exists.outputs.found == 'false'
+        env:
+          TREE: ${{ needs.tag.outputs.tree }}
+          TAG: ${{ needs.tag.outputs.tag }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # On main the disk a release would pin (main's build, attested); on a branch its own.
+          if [[ $GITHUB_REF == refs/heads/main ]]; then
+            ref="$(computer/deploy/ci-golden-pin.sh "$TREE")"
+          else
+            ref="$REPOSITORY@$(oras resolve "$REPOSITORY:$TAG")"
+          fi
+          echo "disk: \`$ref\`" | tee -a "$GITHUB_STEP_SUMMARY"
+          df -h /
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache \
+            /usr/share/swift /usr/local/share/powershell /usr/local/share/chromium /usr/lib/jvm /opt/az /opt/microsoft \
+            /usr/local/julia* /usr/share/miniconda /home/linuxbrew
+          sudo docker system prune -af -q >/dev/null 2>&1 || true
+          sudo apt-get update -q
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends qemu-utils zstd pigz
+          w=/mnt/oc-ci-runner
+          sudo install -d -o "$(id -u)" -g "$(id -g)" "$w" 2>/dev/null || { w="$RUNNER_TEMP/oc-ci-runner"; mkdir -p "$w"; }
+          df -h "$w"
+          t0=$SECONDS
+          # The layer and, beside it, the base it names (its backing file, base.qcow2).
+          computer/deploy/vm/ci-golden-fetch.sh "$ref" "$w"
+          echo "pulled and decompressed in $(( SECONDS - t0 )) s" | tee -a "$GITHUB_STEP_SUMMARY"
+          # Its root filesystem, read-only: by nbd, or a raw copy on a loop device without it.
+          if sudo modprobe nbd max_part=16 2>/dev/null && [[ -e /dev/nbd0 ]]; then
+            sudo qemu-nbd -r -f qcow2 -c /dev/nbd0 "$w/disk.qcow2"; dev=/dev/nbd0
+          else
+            qemu-img convert -p -O raw "$w/disk.qcow2" "$w/disk.raw" && rm -f "$w/disk.qcow2" "$w/base.qcow2"
+            dev="$(sudo losetup -r -P -f --show "$w/disk.raw")"
+          fi
+          sudo udevadm settle || true
+          for _ in $(seq 30); do
+            part="$(lsblk -nrpo NAME,LABEL "$dev" | awk '$2 == "cloudimg-rootfs" {print $1}' | head -1)"
+            [[ -n $part ]] && break; sleep 1
+          done
+          [[ -n $part ]] || { lsblk -o NAME,SIZE,FSTYPE,LABEL "$dev"; echo "::error::no root filesystem on the disk"; exit 1; }
+          sudo install -d "$w/root"
+          sudo mount -o ro,noload "$part" "$w/root"
+          echo "dev=$dev" >> "$GITHUB_OUTPUT"
+          echo "w=$w" >> "$GITHUB_OUTPUT"
+          sudo du -sh "$w/root"
+
+      - name: Image
+        id: images
+        if: steps.exists.outputs.found == 'false'
+        env:
+          TAG: ${{ needs.tag.outputs.tag }}
+          W: ${{ steps.disk.outputs.w }}
+        run: |
+          # Where the room goes.
+          sudo du -xh --max-depth=3 "$W/root" 2>/dev/null | sort -rh | head -40
+          t0=$SECONDS ref="$IMAGE:$TAG"
+          sudo computer/deploy/vm/ci-golden-container.sh "$W/root" "$W/full"
+          digest="$(computer/deploy/vm/ci-golden-container.sh push "$W/full" "$ref")"
+          echo "full=$digest" >> "$GITHUB_OUTPUT"
+          jq -c --arg ref "$ref@$digest" --arg s "$(( SECONDS - t0 ))" '. + {ref: $ref, seconds: ($s | tonumber)}' \
+            "$W/full/layers.json" | tee -a "$GITHUB_STEP_SUMMARY"
+          sudo rm -rf "$W/full"
+
+      - name: Unmount
+        if: always() && steps.disk.outputs.w != ''
+        env:
+          W: ${{ steps.disk.outputs.w }}
+          DEV: ${{ steps.disk.outputs.dev }}
+        run: |
+          sudo umount "$W/root" || true
+          if [[ $DEV == /dev/nbd* ]]; then sudo qemu-nbd -d "$DEV" || true; else sudo losetup -d "$DEV" || true; fi
+
+      - name: Attest the image
+        if: steps.images.outputs.full != ''
+        uses: actions/attest-build-provenance@v4
+        with:
+          subject-name: ${{ env.IMAGE }}
+          subject-digest: ${{ steps.images.outputs.full }}
