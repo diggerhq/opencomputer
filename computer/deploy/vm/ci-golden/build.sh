@@ -55,7 +55,8 @@
 # GUEST_DNS=168.63.129.16 (Azure's; the clones' rules allow only it, and
 # GitHub's hosted runners are Azure VMs, so a --disk-only build there resolves
 # with it too), SETTLE_SEC=30, CI_ROOT (ci.env's OC_CI_ROOT, else /data/ci),
-# GOLDEN_SOURCE (--from).
+# GOLDEN_SOURCE (--from), CONSOLE_STREAM=1 (the install boots' console on
+# stderr as it is written, without escapes: a CI job's live log).
 set -euo pipefail
 
 usage() { echo "usage: build.sh <name> | --disk-only <outdir> | --from <disk.qcow2> <name>   (name: [a-z0-9._-])" >&2; exit 2; }
@@ -81,6 +82,7 @@ RUNNER_VERSION="${RUNNER_VERSION:-2.339.0}"
 RUNNER_SHA256="${RUNNER_SHA256:-}"
 GUEST_DNS="${GUEST_DNS:-168.63.129.16}"
 SETTLE_SEC="${SETTLE_SEC:-30}"
+CONSOLE_STREAM="${CONSOLE_STREAM:-0}"
 GOLDEN_SOURCE="${GOLDEN_SOURCE:-}"
 # oc-ci's root, as ci-vm.sh reads it: /ci on CI's own disk (ci-disk.sh), else /data/ci.
 # No ci.env (a --disk-only build on a plain machine) is no setting, not a failure.
@@ -241,9 +243,19 @@ wait_gone() {
 
 # An install boot: the VM with the seed, until it powers off; its console appended to serial-install.log.
 install_boot() {
-  local ok=$1
+  local ok=$1 stream=''
   vm --disk "path=$VIEW/seed.img,image_type=raw,readonly=on"
+  if [[ $CONSOLE_STREAM == 1 ]]; then
+    { tail -n +1 -F "$WORK/serial.log" 2>/dev/null & echo $! > "$WORK/stream.pid"; wait; } \
+      | sed -u -E $'s/\x1b\\[[0-9;?]*[A-Za-z]//g; s/\r//g' >&2 &
+    stream=$!
+  fi
   wait_gone "$INSTALL_TIMEOUT_SEC" || systemctl stop "$UNIT.service"
+  # Stops the tail once what was written is out; sed ends with it.
+  if [[ -n $stream ]]; then
+    sleep 2; kill "$(cat "$WORK/stream.pid" 2>/dev/null)" 2>/dev/null || true; wait "$stream" 2>/dev/null || true
+    rm -f "$WORK/stream.pid"
+  fi
   cat "$WORK/serial.log" >> "$WORK/serial-install.log"
   rm -f "$WORK/serial.log" "$WORK/api.sock" "$WORK/vsock.sock"
   if ! grep -aq "$ok" "$WORK/serial-install.log"; then

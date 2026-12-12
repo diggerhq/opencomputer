@@ -57,7 +57,7 @@ cd /
 install -d -m 0755 "$LOGS"
 exec >>"$LOG" 2>&1
 say() { printf 'OC-CI-GOLDEN %s %s\n' "$(date -u +%T)" "$*" > /dev/console; echo "== $*"; }
-failed() { say "FAILED at $STEP; the end of $LOG:"; tail -n 150 "$LOG" > /dev/console || true; }
+failed() { say "FAILED at $STEP; the end of $LOG:"; tail -n 300 "$LOG" > /dev/console || true; }
 # On any exit but success, wherever it happened (a function, a subshell's exit).
 on_exit() { local rc=$?; [[ $rc == 0 ]] || failed; }
 trap on_exit EXIT

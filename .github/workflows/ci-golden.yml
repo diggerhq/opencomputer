@@ -203,7 +203,9 @@ jobs:
           # The guest's size here only speeds the installs; the disk is the same.
           # Three quarters of the runner's memory, at most 48 GiB.
           mem=$(( $(free -m | awk '/^Mem:/ {print $2}') * 3 / 4 )); [ "$mem" -le 49152 ] || mem=49152
-          sudo CPUS="$(nproc)" MEMORY_MIB="$mem" "$CONTEXT/build.sh" --disk-only "$out/disk"
+          # CONSOLE_STREAM: the guest's console here as it is written (a line per
+          # runner-images script, a failing one's last 300 log lines).
+          sudo CONSOLE_STREAM=1 CPUS="$(nproc)" MEMORY_MIB="$mem" "$CONTEXT/build.sh" --disk-only "$out/disk"
           echo "disk built in $(( SECONDS - t0 )) s" | tee -a "$GITHUB_STEP_SUMMARY"
           echo "out=$out" >> "$GITHUB_OUTPUT"
 
@@ -214,7 +216,17 @@ jobs:
           [[ -n $f ]] || { echo "no install log"; exit 0; }
           # One line per runner-images step, with its time; then the end.
           sudo grep -a '^OC-CI-GOLDEN ' "$f" | tr -d '\r' || true
-          sudo tail -n 200 "$f"
+          sudo tail -n 300 "$f" | sed -E $'s/\x1b\\[[0-9;?]*[A-Za-z]//g; s/\r//g'
+          sudo install -m 0644 "$f" "$RUNNER_TEMP/serial-install.log"
+
+      - name: Install log artifact
+        if: failure() && steps.build.conclusion == 'failure'
+        uses: actions/upload-artifact@v4
+        with:
+          name: ci-golden-serial-install-log
+          path: ${{ runner.temp }}/serial-install.log
+          if-no-files-found: ignore
+          retention-days: 14
 
       - name: Compress
         if: steps.exists.outputs.found == 'false'
