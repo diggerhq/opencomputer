@@ -1,10 +1,17 @@
 # The CI overflow runner (work 168 PR 5): a GitHub Actions job that finds no free slot on its
-# organization's computer runs on a cloud overflow runner built from this file. It matches the
-# computer's CI golden image (computer/deploy/vm/ci-golden/build.sh) where practical: Ubuntu
-# 24.04 x86_64, user runner (docker group, passwordless sudo, like GitHub's images), Docker CE
-# with buildx and compose, actions/runner RUNNER_VERSION in /opt/runner, and a subset of the
-# ubuntu-latest toolset. selfhost/aws/build-ci-runner-image.sh zips this directory's Dockerfile,
-# entrypoint.sh and agent.mjs and has the cloud provider build it once per size tier.
+# organization's computer runs on a cloud overflow runner built from this file. Its base is the
+# computer's CI golden disk (work 168 PR 7) as a container image: GitHub's own ubuntu-24.04
+# runner image from actions/runner-images (computer/deploy/vm/ci-golden/runner-images.sh), with
+# user runner (uid 1001, docker group, passwordless sudo), Docker CE with buildx and compose, and
+# actions/runner in /opt/runner. ci-golden.yml's container job publishes it from the disk
+# (computer/deploy/vm/ci-golden-container.sh) as ghcr.io/diggerhq/oc-ci-runner:<tag> (all of it,
+# GitHub's size: AWS Lambda's MicroVM image build takes it), public, linux/amd64, gzip layers.
+# This file adds only our layer: the agent and its entrypoint.
+# selfhost/aws/build-ci-runner-image.sh zips this directory's Dockerfile, entrypoint.sh and
+# agent.mjs and has the cloud provider build it once per size tier.
+#
+# BASE is pinned by digest and must work as it is (a builder may take no build arguments). A new
+# golden: re-pin to main's `<tree>` digest (`crane digest ghcr.io/diggerhq/oc-ci-runner:<tree>`).
 #
 # Lifecycle: entrypoint.sh makes the job cgroup and starts dockerd in it, then the agent
 # (agent.mjs) on :8080; the launcher (services/managed-agents/src/ci-overflow) POSTs the job's JIT
@@ -12,42 +19,18 @@
 # 8x32) so the job cannot burst to the runner's 16 vCPU / 32 GB, the runner takes that one job,
 # and the agent exits. VERIFY: the runner stops when its process exits (the
 # launcher terminates it on the job's completed webhook and AWS at its maximum duration anyway).
-FROM public.ecr.aws/ubuntu/ubuntu:24.04
+ARG BASE=ghcr.io/diggerhq/oc-ci-runner:branch-22399f8b9602c8a7f221ea42b1ecf6dfc43ae31c@sha256:80b0d73e8b2b913d37389f14ae4c8493f482be99ecc1e8d185b5d12ea210cf5c
+FROM ${BASE}
 
-ARG RUNNER_VERSION=2.339.0
-# Optional: the release's sha256 for actions-runner-linux-x64-$RUNNER_VERSION.tar.gz.
-ARG RUNNER_SHA256=
+USER root
 ENV DEBIAN_FRONTEND=noninteractive LANG=C.UTF-8
 
-# The golden image's packages, plus what ubuntu-latest jobs commonly assume.
-RUN apt-get update \
- && apt-get install -y --no-install-recommends \
-      ca-certificates curl wget git git-lfs jq unzip zip xz-utils zstd tar gzip bzip2 \
-      build-essential pkg-config make cmake python3 python3-pip python3-venv pipx \
-      openssh-client rsync gnupg lsb-release sudo tini iptables nodejs npm \
-      libicu74 libkrb5-3 liblttng-ust1t64 libssl3t64 zlib1g \
- && rm -rf /var/lib/apt/lists/*
-
-# Docker CE from Docker's apt repository (the golden image runs get.docker.com, which does this).
-RUN install -m 0755 -d /etc/apt/keyrings \
- && curl -fsSL --retry 5 https://download.docker.com/linux/ubuntu/gpg -o /etc/apt/keyrings/docker.asc \
- && echo "deb [arch=amd64 signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/ubuntu noble stable" \
-      > /etc/apt/sources.list.d/docker.list \
- && apt-get update \
- && apt-get install -y --no-install-recommends docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin \
- && rm -rf /var/lib/apt/lists/*
-
-RUN useradd -m -s /bin/bash runner \
- && usermod -aG docker runner \
- && echo 'runner ALL=(ALL) NOPASSWD:ALL' > /etc/sudoers.d/runner && chmod 0440 /etc/sudoers.d/runner
-
-RUN set -eu; tgz="actions-runner-linux-x64-$RUNNER_VERSION.tar.gz"; cd /tmp \
- && curl -fsSL --retry 5 -o "$tgz" "https://github.com/actions/runner/releases/download/v$RUNNER_VERSION/$tgz" \
- && if [ -n "$RUNNER_SHA256" ]; then echo "$RUNNER_SHA256  $tgz" | sha256sum -c -; fi \
- && mkdir -p /opt/runner && tar -xzf "$tgz" -C /opt/runner && rm "$tgz" \
- && /opt/runner/bin/installdependencies.sh \
- && chown -R runner:runner /opt/runner \
- && mkdir -p /opt/oc-ci
+# What the entrypoint and the agent need, from the base: the golden's runner user and
+# /opt/runner, dockerd, node, runuser. tini is Docker's own docker-init when the base has no tini.
+RUN set -eu; id -nG runner | grep -qw docker; test -x /opt/runner/run.sh; \
+    command -v dockerd node runuser iptables >/dev/null; \
+    command -v tini >/dev/null || ln -s /usr/bin/docker-init /usr/bin/tini; \
+    mkdir -p /opt/oc-ci
 
 COPY entrypoint.sh agent.mjs /opt/oc-ci/
 RUN chmod 0755 /opt/oc-ci/entrypoint.sh
