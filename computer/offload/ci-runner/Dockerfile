@@ -19,7 +19,7 @@
 # 8x32) so the job cannot burst to the runner's 16 vCPU / 32 GB, the runner takes that one job,
 # and the agent exits. VERIFY: the runner stops when its process exits (the
 # launcher terminates it on the job's completed webhook and AWS at its maximum duration anyway).
-ARG BASE=ghcr.io/diggerhq/oc-ci-runner:branch-22399f8b9602c8a7f221ea42b1ecf6dfc43ae31c@sha256:80b0d73e8b2b913d37389f14ae4c8493f482be99ecc1e8d185b5d12ea210cf5c
+ARG BASE=ghcr.io/diggerhq/oc-ci-runner:5982538f8fdf9e2f05c967a9721e6dece4ec234d@sha256:79c446ef9843fbb07676820e105b0b77d5f27067b7756550690f45ac272ebdb0
 FROM ${BASE}
 
 USER root
