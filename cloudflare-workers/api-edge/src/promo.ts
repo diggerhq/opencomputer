@@ -221,10 +221,11 @@ const RECHECK_SEC = 3_600;
 const PERIOD_TOLERANCE_SEC = 3 * DAY_SEC;
 // The revert (billing.update, autumnRevertUsagePlan) applies at once with no
 // proration: the price change lands at the next renewal, but the minute pool
-// changes the moment it runs. So it waits for the last days of the promo's last
-// period, leaving the customer the promo minutes they paid for until then; the
-// cron checks each claim hourly, so that is ~72 checks before the renewal.
-const REVERT_LEAD_SEC = 3 * DAY_SEC;
+// drops to the catalog's at once (sandbox, 2026-12-12: a BFCM Max at 50,000
+// with 1,000 used went to 25,000 with 1,000 used). So it waits for the last day
+// of the promo's last period, leaving the customer the promo minutes they paid
+// for until then; the cron checks each claim hourly, ~24 tries before renewal.
+const REVERT_LEAD_SEC = DAY_SEC;
 // After this many failures a claim is marked revert_failed (for a human to
 // look at) but keeps being retried, up to REVERT_GIVE_UP_ATTEMPTS. The second
 // round also picks up the claims the old billing.attach revert left in

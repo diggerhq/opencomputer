@@ -301,7 +301,7 @@ describe("promo revert sweep", () => {
     });
   });
 
-  it("reverts in the last days of the promo's last period", async () => {
+  it("reverts in the last day of the promo's last period", async () => {
     // Fill the early slots so this claim gets the 3-month term.
     for (let i = 0; i < 50; i++) await activeClaim(`org-early-${i}`, "pro", BEFORE_END);
     const claim = await activeClaim(ORG, "pro", BEFORE_END);
@@ -318,13 +318,13 @@ describe("promo revert sweep", () => {
     expect(claimRow()).toMatchObject({ status: "active" });
 
     // Last month: the current period ends when the promo does. The revert
-    // changes the minutes at once, so it waits for the period's last days.
+    // changes the minutes at once, so it waits for the period's last day.
     customers[ORG].subscriptions![0].current_period_end = endsAt * 1000;
     const mid = await runPromoRevertSweep(env, (endsAt - 20 * DAY) * 1000);
     expect(mid).toMatchObject({ checked: 1, reverted: 0 });
     expect(updateBodies).toEqual([]);
 
-    const due = await runPromoRevertSweep(env, (endsAt - 2 * DAY) * 1000);
+    const due = await runPromoRevertSweep(env, (endsAt - 12 * 3_600) * 1000);
     expect(due).toMatchObject({ reverted: 1 });
     expect(updateBodies).toEqual([revertBody(ORG, "pro")]);
     expect(attachBodies).toEqual([]);
