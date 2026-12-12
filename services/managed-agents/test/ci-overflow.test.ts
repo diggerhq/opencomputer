@@ -27,6 +27,7 @@ const job: OverflowJob = {
   org: "acme",
   installationId: "42",
   jobId: 9001,
+  name: "oc-ovf-9001-abc123",
   size: "2x8",
   labels: ["opencomputer"],
   capUsd: 50,
@@ -60,7 +61,7 @@ describe("cloud runner client (SigV4 REST)", () => {
     const body = JSON.parse(await r.text());
     expect(body).toEqual({
       imageIdentifier: imageArnFor("aws", "us-east-2", "111122223333", "oc-ci-runner-8g"),
-      clientToken: "oc-ci-org-1-9001",
+      clientToken: "oc-ovf-9001-abc123-org-1",
       maximumDurationInSeconds: 360 * 60 + 300,
       idlePolicy: { maxIdleDurationSeconds: 360 * 60 + 300, suspendedDurationSeconds: 60, autoResumeEnabled: false },
       logging: { disabled: {} },
@@ -247,18 +248,19 @@ describe("CloudRunnerOverflow.launch", () => {
     expect(admissionCapUsd({ ...job, capUsd: 0.01 })).toBeLessThan(0);
   });
 
-  it("answers the runner it registered, and a later attempt is a new overflow runner and JIT runner", async () => {
+  it("answers the runner it registered under its name, and another runner is another overflow runner", async () => {
     const names: string[] = [];
     const f = fake({ runAnswers: { "us-east-1": () => ({ id: "vm-1", state: "RUNNING", endpoint: "vm-1.example" }) } });
     f.deps.jitRunner = async (_job, name) => {
       names.push(name);
       return { runnerId: 77, encodedJitConfig: JIT };
     };
-    const out = await new CloudRunnerOverflow(f.deps).launch({ ...job, attempt: 2 });
-    expect(out).toMatchObject({ outcome: "launched", runnerId: 77, runnerName: "oc-overflow-9001-2" });
-    expect(names).toEqual(["oc-overflow-9001-2"]);
-    expect(clientToken(job)).toBe("oc-ci-org-1-9001");
-    expect(clientToken({ ...job, attempt: 2 })).toBe("oc-ci-org-1-9001-2");
+    const out = await new CloudRunnerOverflow(f.deps).launch({ ...job, jobId: 9002, name: "oc-ovf-9002-def456" });
+    expect(out).toMatchObject({ outcome: "launched", runnerId: 77, runnerName: "oc-ovf-9002-def456" });
+    expect(names).toEqual(["oc-ovf-9002-def456"]);
+    expect(clientToken(job)).toBe("oc-ovf-9001-abc123-org-1");
+    expect(clientToken({ ...job, name: "oc-ovf-9002-def456" })).toBe("oc-ovf-9002-def456-org-1");
+    expect(clientToken({ ...job, accountId: "x".repeat(80) })).toHaveLength(64);
   });
 
   it("fails over to the next region on quota, then hands the JIT config to the agent only", async () => {
