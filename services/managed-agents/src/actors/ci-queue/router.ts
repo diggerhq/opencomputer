@@ -58,6 +58,11 @@ export const CHECK_MS = 5 * 60_000;
 export const CHECKS_PER_TICK = 10;
 /** Overflow is free while the computer prepares its first golden (~10 minutes), for at most this from when the queue first saw it preparing. */
 export const WARMUP_FREE_MS = 2 * 60 * 60_000;
+/**
+ * Overflow launches a scale-up pass runs at once: each takes seconds while the runner boots, so a burst
+ * of 80 jobs one at a time waited 5 minutes for its last. Few enough to stay under AWS's API rates.
+ */
+export const OVERFLOW_LAUNCHES = 6;
 
 export interface CiComputer {
   ciPrepare(wake: boolean): Promise<CiReadiness>;
@@ -88,6 +93,35 @@ type Placed = "placed" | "full" | { reason: string; unsupportedSize?: true; atte
 const preparingError = (error: string | undefined) => !!error && (error.startsWith("no golden image") || error.startsWith("oc-ci is not reachable"));
 
 const errText = (e: unknown) => (e instanceof Error ? e.message : String(e));
+
+/** What one job of a scale-up pass learns for the others. */
+interface PassState {
+  computer: ComputerView;
+  /** oc-ci answered `full`. */
+  hostFull: boolean;
+  /** Sizes the computer's golden does not serve (`unsupported-size`), with oc-ci's words. */
+  unsupported: Map<string, string>;
+  /** The first overflow refusal. */
+  overflowRefused?: { reason: string; code?: string };
+}
+
+/** Runs at most `n` of the functions it is given at once. */
+function limiter(n: number): <T>(fn: () => Promise<T>) => Promise<T> {
+  let active = 0;
+  const queue: Array<() => void> = [];
+  return async (fn) => {
+    // A finished one hands its place to the next waiting, so none slips in between.
+    if (active < n) active++;
+    else await new Promise<void>((resolve) => queue.push(resolve));
+    try {
+      return await fn();
+    } finally {
+      const next = queue.shift();
+      if (next) next();
+      else active--;
+    }
+  };
+}
 
 export class CiRouter {
   private pumping: Promise<void> | undefined;
@@ -275,8 +309,9 @@ export class CiRouter {
 
   /** What the organization's cloud runners not yet metered may cost: each at least RESERVE_MINUTES of its size; free ones nothing. */
   overflowReservedUsd(now: number): number {
-    const total = this.store
-      .runnersWithOverflow()
+    // Launches still in flight (no ref yet) count too: a pass runs OVERFLOW_LAUNCHES at once.
+    const launching = this.store.runnersIn("starting").filter((r) => r.location === "overflow" && r.overflowRef === null);
+    const total = [...this.store.runnersWithOverflow(), ...launching]
       .filter((r) => !r.free)
       .reduce((sum, r) => sum + overflowReserveUsd(r.size, (r.endedAt ?? now) - r.createdAt), 0);
     return Math.round(total * 1e6) / 1e6;
@@ -367,49 +402,80 @@ export class CiRouter {
     let computer: ComputerView = { state: "waking" };
     if (eligibility.kind === "eligible") computer = await this.d.computer.ciPrepare(true).catch((error): ComputerView => ({ state: "unavailable", reason: errText(error) }));
     this.computerView = computer;
-    let hostFull = false;
-    // A size the computer's golden does not serve (`unsupported-size`): only that size's jobs look elsewhere.
-    const unsupported = new Map<string, string>();
-    for (const job of uncovered) {
-      if (this.store.get(job.jobId)?.state !== "queued") continue;
-      let attemptRefusal: string | undefined;
-      let overflowRefused: string | undefined;
-      let overflowCode: string | undefined;
-      for (let step = 0; step < 3; step++) {
+    const shared: PassState = { computer, hostFull: false, unsupported: new Map() };
+    // Decisions are taken one job at a time, oldest first (the computer's slots are counted as they are
+    // taken); only overflow launches, seconds each while the runner boots, overlap, OVERFLOW_LAUNCHES at once.
+    let turn: Promise<unknown> = Promise.resolve();
+    const serial = <T,>(fn: () => Promise<T>): Promise<T> => {
+      const run = turn.then(fn);
+      turn = run.catch(() => {});
+      return run;
+    };
+    const launches = limiter(OVERFLOW_LAUNCHES);
+    await Promise.all(uncovered.map((job) => this.placeJob(job, eligibility, capUsd, shared, serial, launches)));
+  }
+
+  /** One job of a scale-up pass: up to three tries at the computer, overflow, a wait or a failure. */
+  private async placeJob(
+    job: CiJob,
+    eligibility: Eligibility,
+    capUsd: number,
+    shared: PassState,
+    serial: <T>(fn: () => Promise<T>) => Promise<T>,
+    launches: <T>(fn: () => Promise<T>) => Promise<T>,
+  ): Promise<void> {
+    let attemptRefusal: string | undefined;
+    let overflowRefused: string | undefined;
+    let overflowCode: string | undefined;
+    let step = 0;
+    const decide = async (): Promise<"done" | "again" | { free: boolean }> => {
+        if (this.store.get(job.jobId)?.state !== "queued") return "done";
         const now = this.d.now();
-        const refusal = unsupported.get(job.size) ?? attemptRefusal;
-        const view: ComputerView = refusal !== undefined ? { state: "unavailable", reason: refusal } : computer;
+        const refusal = shared.unsupported.get(job.size) ?? attemptRefusal;
+        const view: ComputerView = refusal !== undefined ? { state: "unavailable", reason: refusal } : shared.computer;
         const failCodeOf = () =>
           eligibility.kind === "eligible" ? (eligibility.overflow || overflowCode ? (overflowCode ?? "overflow_unavailable") : "overflow_off") : undefined;
         // Runners placed for it past its deadline that never came up: no more.
         if (now >= job.deadline + RUNNER_START_MS && eligibility.kind === "eligible") {
           await this.fail(job, "no_slot", overflowRefused ?? "no runner came online for it", view, failCodeOf());
-          break;
+          return "done";
         }
-        const r = route({ eligibility, computer: view, units: job.units, usedUnits: this.store.usedUnits(), hostFull, overflowRefused, now, deadline: job.deadline });
+        const r = route({ eligibility, computer: view, units: job.units, usedUnits: this.store.usedUnits(), hostFull: shared.hostFull, overflowRefused, now, deadline: job.deadline });
         if (r.action === "wait") {
           if (job.reason !== r.why) this.store.update(job.jobId, { reason: r.why });
-          break;
+          return "done";
         }
         if (r.action === "fail") {
           // The dashboard's reason for a job that found no slot: overflow off, or why overflow did not take it.
           await this.fail(job, r.code, r.detail, view, r.code === "no_slot" ? failCodeOf() : undefined);
-          break;
+          return "done";
         }
-        if (r.action === "overflow") {
-          const launched = await this.launch(job, capUsd, r.free === true);
-          if (launched === "placed") break;
-          overflowRefused = launched.reason;
-          overflowCode = launched.code;
-          continue;
-        }
+        if (r.action === "overflow") return { free: r.free === true };
         const placed = await this.placeOnComputer(job, "job");
-        if (placed === "placed") break;
-        if (placed === "full") hostFull = true;
-        else if (placed.unsupportedSize) unsupported.set(job.size, placed.reason);
+        if (placed === "placed") return "done";
+        if (placed === "full") shared.hostFull = true;
+        else if (placed.unsupportedSize) shared.unsupported.set(job.size, placed.reason);
         else if (placed.attemptOnly) attemptRefusal = placed.reason;
-        else computer = this.computerView = placed.preparing ? this.preparing(placed.reason) : { state: "unavailable", reason: placed.reason };
-      }
+        else shared.computer = this.computerView = placed.preparing ? this.preparing(placed.reason) : { state: "unavailable", reason: placed.reason };
+        return "again";
+    };
+    while (step < 3) {
+      // A refused assign tries again in the same turn, before the next job's.
+      const next = await serial(async () => {
+        let d: Awaited<ReturnType<typeof decide>> = "again";
+        while (d === "again" && step++ < 3) d = await decide();
+        return d;
+      });
+      if (next === "done" || next === "again") return;
+      // Overflow refused once in this pass (billing, AWS quota or throttling): the rest wait for the next
+      // pass (RETRY_MS) rather than each asking again.
+      const launched = await launches(async () =>
+        shared.overflowRefused ?? (this.store.get(job.jobId)?.state === "queued" ? await this.launch(job, capUsd, next.free) : ("placed" as const)),
+      );
+      if (launched === "placed") return;
+      shared.overflowRefused ??= launched;
+      overflowRefused = launched.reason;
+      overflowCode = launched.code;
     }
   }
 
