@@ -11,6 +11,14 @@
 # VERIFY on an overflow runner: cgroup2 is mounted (or mountable) and its controllers are writable.
 set -eu
 
+# Open files: the VM's default is too few for jobs that GitHub's hosted runners (65536)
+# pass, e.g. actions/download-artifact of a many-file artifact fails with EMFILE. Set before
+# dockerd and the agent, so both and every job inherit it; the hard limit if 65536 is refused.
+# shellcheck disable=SC3045 # dash (the image's /bin/sh) has ulimit -n and -H.
+ulimit -n 65536 2>/dev/null || ulimit -n "$(ulimit -Hn)" 2>/dev/null || true
+# shellcheck disable=SC3045
+echo "oc-ci: open files $(ulimit -n)" >&2
+
 cg=/sys/fs/cgroup
 job="$cg/oc-ci"
 
