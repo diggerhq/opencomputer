@@ -1346,21 +1346,19 @@ function SetupContext({
           </p>
         </div>
       ) : step === 'pay' ? (
-        <>
-          <ContextHeading>What Max includes</ContextHeading>
-          <div className="bg-panel rounded-xl border p-5 shadow-sm [&>ul]:mt-0">
-            <ContextPoints
-              points={[
-                [
-                  ComputerIcon,
-                  `${formatMinutes(PLAN_OFFERS.max.minutes)} of work a month`,
-                ],
-                [MessagesSquare, 'Tasks from the web, Slack and the CLI'],
-                [RotateCcw, 'Automations that run on their own schedule'],
-              ]}
-            />
-          </div>
-        </>
+        <div className="bg-panel rounded-xl border p-5 shadow-sm">
+          <h2 className="font-semibold">What Max includes</h2>
+          <ContextPoints
+            points={[
+              [
+                ComputerIcon,
+                `${formatMinutes(PLAN_OFFERS.max.minutes)} of work a month`,
+              ],
+              [MessagesSquare, 'Tasks from the web, Slack and the CLI'],
+              [RotateCcw, 'Automations that run on their own schedule'],
+            ]}
+          />
+        </div>
       ) : step === 'github' ? (
         <>
           <ContextHeading>What it does with your code</ContextHeading>
