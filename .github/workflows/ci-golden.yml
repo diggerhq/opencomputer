@@ -43,6 +43,7 @@ on:
       - computer/deploy/vm/ci-golden/**
       - computer/deploy/vm/ci-runner.sh
       - computer/deploy/vm/ci-vm.sh
+      - computer/deploy/vm/ci-golden-container.sh
       - computer/deploy/image-pin.sh
       - computer/deploy/ci-golden-pin.sh
       - .github/workflows/ci-golden.yml
@@ -51,6 +52,7 @@ on:
       - computer/deploy/vm/ci-golden/**
       - computer/deploy/vm/ci-runner.sh
       - computer/deploy/vm/ci-vm.sh
+      - computer/deploy/vm/ci-golden-container.sh
       - computer/deploy/image-pin.sh
       - computer/deploy/ci-golden-pin.sh
       - .github/workflows/ci-golden.yml
@@ -290,3 +292,168 @@ jobs:
         run: |
           pin="$(computer/deploy/ci-golden-pin.sh "$TREE" "$GITHUB_REF")"
           echo "\`$pin\` (tree \`$TREE\`, $GITHUB_REF)" | tee -a "$GITHUB_STEP_SUMMARY"
+
+  # The same disk as the CI overflow runner's base image (computer/offload/ci-runner/Dockerfile):
+  # ghcr.io/diggerhq/oc-ci-runner:<tag> (the whole root filesystem) and :<tag>-slim (the most used
+  # tools, for the cloud's image build, which has little room), from the disk this tag names in
+  # the registry (on main: the one main built, as a release pins it). ci-golden-container.sh
+  # cuts the layers (gzip, ~2 GiB each: the cloud's builder takes no zstd) and pushes them; each
+  # digest is attested like the disk. Never for a pull request (it pushes nothing to read).
+  container:
+    name: Runner container image
+    needs: [tag, disk]
+    if: github.event_name != 'pull_request'
+    runs-on: ${{ github.event_name == 'pull_request' && 'ubuntu-latest' || 'ubuntu-16-64-20' }}
+    timeout-minutes: 150
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+    concurrency:
+      group: ci-runner-${{ needs.tag.outputs.tag }}
+      cancel-in-progress: false
+    env:
+      IMAGE: ghcr.io/diggerhq/oc-ci-runner
+      # crane, pinned: google/go-containerregistry's release and its checksums.txt.
+      CRANE_VERSION: v0.22.1
+      CRANE_SHA256: 0ab7a1d6932a213aed964ce97666c3077fe691c8606413674a8b3e0b9ec4cda0
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: oras-project/setup-oras@ac735097e22fe643015b0d19645f7c9a69942128 # v2.0.4
+        with:
+          version: 1.4.0
+
+      - name: crane
+        run: |
+          tgz=go-containerregistry_Linux_x86_64.tar.gz
+          curl -fsSL --retry 5 -o "$RUNNER_TEMP/$tgz" \
+            "https://github.com/google/go-containerregistry/releases/download/$CRANE_VERSION/$tgz"
+          echo "$CRANE_SHA256  $RUNNER_TEMP/$tgz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/$tgz" -C "$RUNNER_TEMP" crane
+          sudo install -m 0755 "$RUNNER_TEMP/crane" /usr/local/bin/crane
+
+      - name: Log in to ghcr.io
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          echo "$GITHUB_TOKEN" | oras login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          echo "$GITHUB_TOKEN" | crane auth login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+
+      - name: Are the images there already?
+        id: exists
+        env:
+          TAG: ${{ needs.tag.outputs.tag }}
+        run: |
+          found=true
+          for ref in "$IMAGE:$TAG" "$IMAGE:$TAG-slim"; do
+            if err="$(crane digest "$ref" 2>&1 >/dev/null)"; then
+              echo "$ref exists"
+            elif grep -qiE 'not found|manifest unknown|name unknown|NAME_UNKNOWN|MANIFEST_UNKNOWN' <<<"$err"; then
+              echo "$ref is not in the registry"; found=false
+            else
+              echo "::error::could not tell whether $ref exists: $err"; exit 1
+            fi
+          done
+          echo "found=$found" >> "$GITHUB_OUTPUT"
+
+      - name: The disk
+        id: disk
+        if: steps.exists.outputs.found == 'false'
+        env:
+          TREE: ${{ needs.tag.outputs.tree }}
+          TAG: ${{ needs.tag.outputs.tag }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # On main the disk a release would pin (main's build, attested); on a branch its own.
+          if [[ $GITHUB_REF == refs/heads/main ]]; then
+            ref="$(computer/deploy/ci-golden-pin.sh "$TREE")"
+          else
+            ref="$REPOSITORY@$(oras resolve "$REPOSITORY:$TAG")"
+          fi
+          echo "disk: \`$ref\`" | tee -a "$GITHUB_STEP_SUMMARY"
+          df -h /
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache \
+            /usr/share/swift /usr/local/share/powershell /usr/local/share/chromium /usr/lib/jvm /opt/az /opt/microsoft \
+            /usr/local/julia* /usr/share/miniconda /home/linuxbrew
+          sudo docker system prune -af -q >/dev/null 2>&1 || true
+          sudo apt-get update -q
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends qemu-utils zstd pigz
+          w=/mnt/oc-ci-runner
+          sudo install -d -o "$(id -u)" -g "$(id -g)" "$w" 2>/dev/null || { w="$RUNNER_TEMP/oc-ci-runner"; mkdir -p "$w"; }
+          df -h "$w"
+          t0=$SECONDS
+          oras pull "$ref" -o "$w/parts"
+          ls -l "$w/parts"
+          cat "$w"/parts/disk.qcow2.zst.* | zstd -d -q --long=27 -o "$w/disk.qcow2"
+          rm -rf "$w/parts"
+          echo "pulled and decompressed in $(( SECONDS - t0 )) s" | tee -a "$GITHUB_STEP_SUMMARY"
+          # Its root filesystem, read-only: by nbd, or a raw copy on a loop device without it.
+          if sudo modprobe nbd max_part=16 2>/dev/null && [[ -e /dev/nbd0 ]]; then
+            sudo qemu-nbd -r -f qcow2 -c /dev/nbd0 "$w/disk.qcow2"; dev=/dev/nbd0
+          else
+            qemu-img convert -p -O raw "$w/disk.qcow2" "$w/disk.raw" && rm "$w/disk.qcow2"
+            dev="$(sudo losetup -r -P -f --show "$w/disk.raw")"
+          fi
+          sudo udevadm settle || true
+          for _ in $(seq 30); do
+            part="$(lsblk -nrpo NAME,LABEL "$dev" | awk '$2 == "cloudimg-rootfs" {print $1}' | head -1)"
+            [[ -n $part ]] && break; sleep 1
+          done
+          [[ -n $part ]] || { lsblk -o NAME,SIZE,FSTYPE,LABEL "$dev"; echo "::error::no root filesystem on the disk"; exit 1; }
+          sudo install -d "$w/root"
+          sudo mount -o ro,noload "$part" "$w/root"
+          echo "dev=$dev" >> "$GITHUB_OUTPUT"
+          echo "w=$w" >> "$GITHUB_OUTPUT"
+          sudo du -sh "$w/root"
+
+      - name: Images
+        id: images
+        if: steps.exists.outputs.found == 'false'
+        env:
+          TAG: ${{ needs.tag.outputs.tag }}
+          W: ${{ steps.disk.outputs.w }}
+        run: |
+          # Where slim's room goes, to tune it.
+          sudo du -xh --max-depth=3 "$W/root" 2>/dev/null | sort -rh | head -40
+          for v in full slim; do
+            t0=$SECONDS
+            sudo computer/deploy/vm/ci-golden-container.sh "$W/root" "$v" "$W/$v"
+            if [[ $v == full ]]; then ref="$IMAGE:$TAG"; else ref="$IMAGE:$TAG-slim"; fi
+            digest="$(computer/deploy/vm/ci-golden-container.sh push "$W/$v" "$ref")"
+            echo "$v=$digest" >> "$GITHUB_OUTPUT"
+            jq -c --arg ref "$ref@$digest" --arg s "$(( SECONDS - t0 ))" '. + {ref: $ref, seconds: ($s | tonumber)}' \
+              "$W/$v/layers.json" | tee -a "$GITHUB_STEP_SUMMARY"
+            bytes="$(jq -r .bytes "$W/$v/layers.json")"
+            # slim's target: the cloud's builder reportedly has ~7.2 GB free.
+            if [[ $v == slim ]] && (( bytes > 6000000000 )); then
+              echo "::warning::slim is $(( bytes / 1000000 )) MB, over its ~6 GB target"
+            fi
+            sudo rm -rf "$W/$v"
+          done
+
+      - name: Unmount
+        if: always() && steps.disk.outputs.w != ''
+        env:
+          W: ${{ steps.disk.outputs.w }}
+          DEV: ${{ steps.disk.outputs.dev }}
+        run: |
+          sudo umount "$W/root" || true
+          if [[ $DEV == /dev/nbd* ]]; then sudo qemu-nbd -d "$DEV" || true; else sudo losetup -d "$DEV" || true; fi
+
+      - name: Attest the image
+        if: steps.images.outputs.full != ''
+        uses: actions/attest-build-provenance@v4
+        with:
+          subject-name: ${{ env.IMAGE }}
+          subject-digest: ${{ steps.images.outputs.full }}
+
+      - name: Attest the slim image
+        if: steps.images.outputs.slim != ''
+        uses: actions/attest-build-provenance@v4
+        with:
+          subject-name: ${{ env.IMAGE }}
+          subject-digest: ${{ steps.images.outputs.slim }}
