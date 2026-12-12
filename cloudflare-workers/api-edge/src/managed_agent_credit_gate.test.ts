@@ -171,7 +171,7 @@ describe("managed-agent credit admission", () => {
     },
   );
 
-  it.each(["credits_empty", "payment", "trial_days"])(
+  it.each(["credits_empty", "payment", "trial_days", "no_plan"])(
     "stops a paid org halted on the work-minute rule (%s)",
     async (reason) => {
       await expect(
@@ -193,6 +193,21 @@ describe("managed-agent credit admission", () => {
         "org_test",
       ),
     ).resolves.toMatchObject({ haltReason: "trial_minutes", warning: null, warningSince: null });
+  });
+
+  it("stops a new signup with no plan and no trial (169)", async () => {
+    const admission = await getManagedAgentBillingAdmission(
+      env(1, 1_793_500_000, "base", "free", "autumn", "no_plan"),
+      "org_test",
+    );
+    expect(admission).toMatchObject({
+      allowed: false,
+      isHalted: true,
+      reason: "insufficient_credits",
+      modelAccess: null,
+      haltReason: "no_plan",
+      trialEndsAt: null,
+    });
   });
 
   it("reports when a free org's trial ends, for its computer to stay on until then", async () => {

@@ -120,6 +120,7 @@ describe('haltNotice', () => {
     ['credits_exhausted', ['credits', 'plans']],
     ['payment', ['card']],
     ['lapsed', ['plans']],
+    ['no_plan', ['plans']],
     [null, ['plans']],
   ])('offers the way out of %s', (reason, actions) => {
     expect(haltNotice(reason).actions).toEqual(actions)
@@ -134,6 +135,15 @@ describe('haltNotice', () => {
       'Max for $20 the first month, then $200/mo',
     )
     expect(haltNotice('lapsed', true).body).not.toContain('$20')
+  })
+
+  it('offers Max to a workspace with no plan, at $20 only when it never paid (169)', () => {
+    const notice = haltNotice('no_plan', true)
+    expect(notice.title).toBe('Subscribe to Max')
+    expect(notice.body).toContain('no plan yet')
+    expect(notice.body).toContain('Max for $20 the first month, then $200/mo')
+    expect(haltNotice('no_plan', false).body).toContain('Max for $200/mo')
+    expect(haltNotice('no_plan', false).body).not.toContain('first month')
   })
 })
 

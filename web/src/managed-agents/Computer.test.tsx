@@ -988,7 +988,10 @@ describe('Computer page', () => {
     })
 
     it('stops a new unpaid org at the plan, after GitHub, with no way past it', async () => {
-      billingApi.getAutumnBilling.mockResolvedValue(billing())
+      // As signup leaves it: halted with no plan (169).
+      billingApi.getAutumnBilling.mockResolvedValue(
+        billing({ isHalted: true, haltReason: 'no_plan' }),
+      )
       billingApi.autumnSubscribeUsagePlan.mockReturnValue(new Promise(() => {}))
       projectsApi.getManagedProjects.mockResolvedValue([])
       computerApi.getComputer.mockResolvedValue(empty)

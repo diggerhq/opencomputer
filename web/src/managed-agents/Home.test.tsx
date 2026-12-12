@@ -159,13 +159,20 @@ describe('projects home onboarding', () => {
 })
 
 describe('the setup paywall (169)', () => {
+  // As signup leaves a new org (169): halted with no plan and no trial.
   const unpaid = {
     usagePlan: 'base',
-    isHalted: false,
+    isHalted: true,
+    haltReason: 'no_plan',
     trialStartedAt: null,
     trialEndsAt: null,
   }
-  const paid = { ...unpaid, usagePlan: 'max' }
+  const paid = {
+    ...unpaid,
+    usagePlan: 'max',
+    isHalted: false,
+    haltReason: null,
+  }
   // Setup remembers a GitHub skip; this suite renders on the server.
   beforeEach(() => {
     vi.stubGlobal('localStorage', { getItem: () => null, setItem: () => {} })

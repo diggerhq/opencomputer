@@ -29,4 +29,23 @@ describe("billing clock", () => {
     expect(sql).toMatch(/billing_warning IS NULL OR \(billing_warning <> 'trial_days' AND updated_at <= \?5\)/);
     expect(project.mock.calls.map((c) => c[1])).toEqual(["org_a", "org_b"]);
   });
+
+  it("leaves a signup with no plan alone: it is halted already and has no trial clock (169)", async () => {
+    vi.spyOn(autumn, "projectOrg").mockResolvedValue();
+    let sql = "";
+    const env = {
+      OPENCOMPUTER_DB: {
+        prepare: (q: string) => ({
+          bind: () => {
+            sql = q;
+            return { all: async () => ({ results: [] }) };
+          },
+        }),
+      },
+    } as unknown as autumn.AutumnEnv;
+    await runBillingClock(env, 1_800_000_000_000);
+    expect(sql).toContain("is_halted = 0");
+    // Every trial branch compares trial_started_at, which a no-plan signup leaves NULL.
+    expect(sql.match(/usage_plan = 'base' AND trial_started_at <= \?\d/g)).toHaveLength(2);
+  });
 });

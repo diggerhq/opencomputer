@@ -69,9 +69,12 @@ export function billingLinks(request: Request): BillingLinks {
 
 // Agent-facing paywall by orgs.halt_reason (serverless-agents-ws 086). Every
 // work-minute halt points at the Billing page with no plan forced: a trial org
-// gets Max at its first-month price (a trial org has never paid), a lapsed org
-// gets Max with no price (it paid before, so the first month may not apply), a
-// paid org buys credits or upgrades, and a failed payment updates its card. Wording follows blue's Slack paywall
+// gets Max at its first-month price (a trial org has never paid), an org with
+// no plan (169: a signup that hasn't subscribed, or a plan that ended) gets
+// Max with the first month said to be for a workspace that never paid, since
+// one that did pays $200, a paid org buys credits or upgrades, and a failed
+// payment updates its card. "lapsed" is what no_plan replaced; it stays for
+// rows projected before 169. Wording follows blue's Slack paywall
 // (src/computer/admission.ts outOfCreditsNotice).
 const WORK_MINUTE_PAYWALL: Record<Exclude<HaltReason, "credits_exhausted">, (billingUrl: string) => string> = {
   trial_days: (u) => `Your 3-day trial has ended. Ask the user to subscribe to ${MAX_OFFER_TEXT} at ${u} to keep going`,
@@ -82,6 +85,9 @@ const WORK_MINUTE_PAYWALL: Record<Exclude<HaltReason, "credits_exhausted">, (bil
   credits_empty: (u) =>
     `You've used this month's work minutes and your credits. Ask the user to buy credits or upgrade at ${u} to keep going`,
   payment: (u) => `The last payment didn't go through. Ask the user to update their payment method at ${u}`,
+  no_plan: (u) =>
+    `This workspace has no plan. Ask the user to subscribe to Max at ${u} to start ` +
+    `($${FIRST_MONTH_PRICE_USD} the first month for a workspace that has never paid, then $${UPGRADE_PLAN_PRICE_USD}/mo)`,
   lapsed: (u) => `Your plan has ended. Ask the user to subscribe to Max at ${u} to keep going`,
 };
 

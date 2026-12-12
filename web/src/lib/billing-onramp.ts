@@ -241,6 +241,15 @@ export function haltNotice(
       actions: ['credits', 'plans'],
     }
   }
+  // No plan and no trial (169): a new workspace, or one whose plan ended. The
+  // price comes from the promo, so only a workspace that never paid sees $20.
+  if (reason === 'no_plan') {
+    return {
+      title: 'Subscribe to Max',
+      body: `Your workspace has no plan yet. Get Max for ${maxPriceText(firstMonth)} to run your computer and automations.`,
+      actions: ['plans'],
+    }
+  }
   if (reason === 'payment') {
     return {
       title: 'Your payment failed',

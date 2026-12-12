@@ -829,9 +829,17 @@ async function provisionWorkOSIdentity(
     // home_cell is a legacy NOT NULL column from the sandbox era. A new org has
     // no cell, so it gets '' (no cell); max_concurrent_sandboxes keeps its
     // column default.
+    //
+    // No trial (serverless-agents-ws 169): a new Autumn customer has no plan
+    // (the catalog's trial no longer auto-enables), so the org starts halted
+    // with halt_reason 'no_plan' and no trial_started_at, and nothing runs
+    // until it subscribes to Max. Written here rather than left to the first
+    // projection, since the session gate reads only D1 and an unprojected org
+    // would otherwise run for free.
+    const noPlan = provider === "autumn";
     await env.OPENCOMPUTER_DB.prepare(
-      `INSERT INTO orgs (id, name, slug, plan, home_cell, is_personal, owner_user_id, billing_provider, trial_started_at, created_at, updated_at)
-       VALUES (?1, ?2, ?3, 'free', '', 1, ?4, ?6, ?7, ?5, ?5)`,
+      `INSERT INTO orgs (id, name, slug, plan, home_cell, is_personal, owner_user_id, billing_provider, usage_plan, is_halted, halted_at, halt_reason, created_at, updated_at)
+       VALUES (?1, ?2, ?3, 'free', '', 1, ?4, ?6, 'base', ?7, ?8, ?9, ?5, ?5)`,
     )
       .bind(
         orgID,
@@ -840,8 +848,9 @@ async function provisionWorkOSIdentity(
         userID,
         nowSec,
         provider,
-        // A new Autumn customer starts on the trial plan (autoEnable).
-        provider === "autumn" ? nowSec : null,
+        noPlan ? 1 : 0,
+        noPlan ? nowSec : null,
+        noPlan ? "no_plan" : null,
       )
       .run();
     await env.OPENCOMPUTER_DB.prepare(
@@ -850,6 +859,8 @@ async function provisionWorkOSIdentity(
       .bind(orgID, userID, nowSec)
       .run();
     if (provider === "autumn") {
+      // The funnel's signup event; its name predates 169, when signup started
+      // a trial. Kept so the #signups alert and the funnels keep counting.
       await emitBillingEvent(env, "billing.trial_started", {
         orgId: orgID,
         userId: userID,

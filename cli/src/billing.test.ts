@@ -84,6 +84,8 @@ test("run footer names the work-minute halt and links Billing with no plan force
     credits_empty: /Buy credits or upgrade/,
     payment: /Update your payment method/,
     lapsed: /Your plan has ended\. Subscribe to Max to keep going/,
+    no_plan:
+      /This workspace has no plan\. Subscribe to Max \(\$20 the first month for a workspace that has never paid, then \$200\/mo\) to start/,
   };
   for (const [haltReason, copy] of Object.entries(cases)) {
     for (const usagePlan of ["base", "pro", "max"] as const) {
@@ -122,6 +124,10 @@ test("run footer shows the pre-halt warning, and is otherwise quiet on work minu
   );
   assert.match(formatBilling({ ...trial, billingWarning: "trial_days" }), /trial ends soon/);
   assert.match(formatBilling({ ...trial, isHalted: true, haltReason: "lapsed" }), /^Your plan has ended\./);
+  assert.match(
+    formatBilling({ ...trial, isHalted: true, haltReason: "no_plan" }),
+    /^This workspace has no plan\. Subscribe to Max .* to start: https:\/\/app\.opencomputer\.dev\/billing/,
+  );
 });
 
 test("billing table lists only Max unless the org is on Pro", () => {
