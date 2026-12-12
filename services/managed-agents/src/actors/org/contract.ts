@@ -341,6 +341,8 @@ export interface GrantingInstallation {
   settingsUrl: string;
   repositories: GrantedRepository[];
   nextPage: number | null;
+  /** All the repositories it grants, as GitHub counts them; null when unknown. */
+  totalCount: number | null;
   truncated: boolean;
   problem: RepositoryProblem | null;
   problemMessage: string | null;

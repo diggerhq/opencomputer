@@ -65,7 +65,7 @@ import {
 } from '@/managed-agents/ci-api'
 import { relativeTime } from '@/managed-agents/computer-state'
 import { githubInstallationSettingsUrl } from '@/managed-agents/github-connection'
-import { getRepositories, useOrg, workKeys } from '@/managed-agents/work/api'
+import { getRepositoryInstallations, useOrg } from '@/managed-agents/work/api'
 
 // CI runners on the computer (serverless-agents-ws work 168): the Max gate,
 // the two ticks and the overflow cap, the GitHub permission, the slots and
@@ -205,10 +205,10 @@ function CiMax() {
     status.error instanceof ApiError && status.error.status === 404
   const ci = settings.data ?? (settings.isSuccess ? CI_DEFAULTS : undefined)
   // Without the status route the permission is unknown: list the connected
-  // installations from the repositories the switch step reads anyway.
+  // installations from the repositories' first page.
   const repos = useQuery({
-    queryKey: workKeys.repositories(org),
-    queryFn: getRepositories,
+    queryKey: ciKeys.installations(org),
+    queryFn: getRepositoryInstallations,
   })
   const fallback = repos.data?.map(
     (i): CiInstallation => ({
@@ -697,13 +697,15 @@ function JobRow({ job }: { job: CiJob }) {
 function SwitchSection() {
   const org = useOrg()
   const repos = useQuery({
-    queryKey: workKeys.repositories(org),
-    queryFn: getRepositories,
+    queryKey: ciKeys.installations(org),
+    queryFn: getRepositoryInstallations,
   })
   const [copied, copy] = useCopy(SWITCH_WORKFLOWS_PROMPT)
   const orgs = (repos.data ?? []).filter((i) => !isPersonal(i))
-  const all = orgs.flatMap((i) => i.repositories)
-  const runnable = all.filter((r) => r.private).length
+  const count = orgs.reduce(
+    (n, i) => n + (i.totalCount ?? i.repositories.length),
+    0,
+  )
   return (
     <SettingsSection
       title="Switch your workflows"
@@ -734,13 +736,11 @@ function SwitchSection() {
             <p>
               {repos.isError
                 ? "Couldn't load your repositories."
-                : `${runnable} ${runnable === 1 ? 'repository' : 'repositories'} can run CI here`}
+                : `${count} ${count === 1 ? 'repository' : 'repositories'} connected`}
             </p>
-            {all.length > runnable ? (
-              <p className="text-muted-foreground text-xs">
-                Public repositories run on GitHub.
-              </p>
-            ) : null}
+            <p className="text-muted-foreground text-xs">
+              Private ones run here; public ones stay on GitHub.
+            </p>
           </>
         )}
       </SettingsRow>

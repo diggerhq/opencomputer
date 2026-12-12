@@ -25,7 +25,7 @@ vi.mock('@/managed-agents/ci-api', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/managed-agents/ci-api')>()),
   ...ci,
 }))
-const work = vi.hoisted(() => ({ getRepositories: vi.fn() }))
+const work = vi.hoisted(() => ({ getRepositoryInstallations: vi.fn() }))
 vi.mock('@/managed-agents/work/api', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/managed-agents/work/api')>()),
   ...work,
@@ -134,7 +134,7 @@ beforeEach(() => {
   })
   ci.putCiSettings.mockImplementation((next: unknown) => Promise.resolve(next))
   ci.getCiStatus.mockResolvedValue(status())
-  work.getRepositories.mockResolvedValue(repos)
+  work.getRepositoryInstallations.mockResolvedValue(repos)
 })
 
 afterEach(() => {
@@ -264,11 +264,19 @@ describe('CI page', () => {
 
   it('shows a prompt to copy and the repositories that can run CI', async () => {
     await render()
-    expect(text()).toContain('1 repository can run CI here')
+    expect(text()).toContain('1 repository connected')
     expect(text()).toContain(
       "Switch this repository's GitHub Actions workflows",
     )
     expect(button('Copy')).toBeDefined()
+  })
+
+  it('counts every connected repository from the first page', async () => {
+    work.getRepositoryInstallations.mockResolvedValue([
+      { ...repos[0], totalCount: 314 },
+    ])
+    await render()
+    expect(text()).toContain('314 repositories connected')
   })
 
   it('keeps the CI switch off until it is turned on', async () => {

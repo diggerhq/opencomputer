@@ -52,6 +52,8 @@ const GrantingInstallationSchema = z.looseObject({
   settingsUrl: z.string(),
   repositories: z.array(GrantedRepositorySchema),
   nextPage: z.number().int().positive().nullable().optional(),
+  // Every repository it grants; absent from an older API.
+  totalCount: z.number().int().nonnegative().nullable().optional(),
   truncated: z.boolean(),
   problem: z.string().nullable(),
   problemMessage: z.string().nullable(),
@@ -108,6 +110,11 @@ function getRepositoriesPage(installation?: string, page = 1) {
  * picker: every page, read up front so a search covers them all. Most
  * recently pushed first, never pushed last.
  */
+/** The installations with their first page only: quick, for counts. */
+export function getRepositoryInstallations() {
+  return getRepositoriesPage()
+}
+
 export async function getRepositories() {
   const installations = await getRepositoriesPage()
   return Promise.all(
