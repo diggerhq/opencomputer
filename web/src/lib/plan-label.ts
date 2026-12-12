@@ -1,6 +1,7 @@
-// Display names of the Autumn usage plans (serverless-agents-ws 086): the
-// 3-day trial, Pro ($20/mo, 2,000 work minutes) and Max ($200/mo, 25,000).
-// `base` is the pre-trial free tier, until those orgs are migrated.
+// Display names of the Autumn usage plans (serverless-agents-ws 086, 169): the
+// 3-day trial, Max ($200/mo, 25,000 work minutes, the one plan on sale) and
+// Pro ($20/mo, 2,000), kept by its existing subscribers. `base` is the
+// pre-trial free tier, until those orgs are migrated.
 export const USAGE_PLAN_NAMES: Record<
   'trial' | 'base' | 'pro' | 'max',
   string

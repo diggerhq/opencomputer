@@ -35,6 +35,8 @@ import {
 } from './computer-api'
 import ComputerPage from './Computer'
 import { arrivalDecision, type Arrival } from './arrival'
+import { useCreditState } from '@/hooks/useCreditState'
+import { usePlanReturn } from '@/hooks/usePlanReturn'
 
 // Sessions or projects on the server mean this workspace is not brand-new.
 // The skeleton stays up until that is known. Setup is not decided from
@@ -136,6 +138,12 @@ export default function ProjectsHome({ list = false }: { list?: boolean }) {
   // already been used. It follows the same arrival as the default.
   const followArrival = !list && computerEnabled && !redirectToAutomations
   const arrival = useArrival(followArrival)
+  // No plan and no live trial: setup until it pays, whatever else is true
+  // (169). Before the automations redirect, which the paywall would only
+  // send back here. Stripe's return to setup stays on it until the plan is in.
+  const paywalled = !list && computerEnabled
+  const credit = useCreditState()
+  const planReturn = usePlanReturn()
   const needsProjects = !followArrival && !redirectToAutomations
   const queryClient = useQueryClient()
   // Always read afresh: projects are created elsewhere too (the CLI, a
@@ -225,6 +233,9 @@ export default function ProjectsHome({ list = false }: { list?: boolean }) {
   // list. Explicit /automations visits always keep the list. Everyone else
   // with a computer lands on work, or on setup when the server has never
   // seen a session or a project. Decided here, before any app shell.
+  if (paywalled && !credit.settled) return <WorkSkeleton />
+  if (paywalled && (credit.needsPlan || planReturn.pending))
+    return <Onboarding />
   if (redirectToAutomations) {
     return <Navigate to="/automations" replace />
   }

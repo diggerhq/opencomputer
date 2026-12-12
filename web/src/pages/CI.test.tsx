@@ -11,7 +11,10 @@ import { AuthContext, type AuthContextValue } from '@/hooks/useAuth'
 const capture = vi.hoisted(() => vi.fn())
 vi.mock('posthog-js', () => ({ default: { capture } }))
 
-const client = vi.hoisted(() => ({ getAutumnBilling: vi.fn() }))
+const client = vi.hoisted(() => ({
+  getAutumnBilling: vi.fn(),
+  getBillingPromo: vi.fn(),
+}))
 vi.mock('@/api/client', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/api/client')>()),
   ...client,
@@ -127,6 +130,7 @@ beforeEach(() => {
   document.body.appendChild(container)
   root = createRoot(container)
   client.getAutumnBilling.mockResolvedValue(billing('max'))
+  client.getBillingPromo.mockRejectedValue(new ApiError('Not found', 404))
   ci.getCiSettings.mockResolvedValue({
     enabled: true,
     overflow: true,
@@ -190,6 +194,33 @@ describe('CI page', () => {
       'upsell_shown',
       expect.objectContaining({ surface: 'ci_page', plan: 'max' }),
     )
+  })
+
+  it('quotes the Max first month to an org that has never paid', async () => {
+    client.getAutumnBilling.mockResolvedValue(billing('trial'))
+    client.getBillingPromo.mockResolvedValue({
+      id: 'max_first_month',
+      active: true,
+      endsAt: null,
+      earlyCap: 0,
+      earlyLeft: 0,
+      plans: {
+        max: {
+          price: 20,
+          minutes: 25000,
+          normalPrice: 200,
+          normalMinutes: 25000,
+        },
+      },
+      eligible: true,
+      claim: null,
+    })
+    await render()
+    expect(
+      link('Upgrade to Max — $20 the first month, then $200/mo')?.getAttribute(
+        'href',
+      ),
+    ).toBe('/billing?plan=max')
   })
 
   it('saves the whole settings object when a tick changes', async () => {

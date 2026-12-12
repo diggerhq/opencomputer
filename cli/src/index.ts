@@ -48,7 +48,7 @@ Usage:
   opencomputer logout [--local]
   opencomputer whoami
   opencomputer billing
-  opencomputer upgrade [pro]
+  opencomputer upgrade [max]
   opencomputer agents
   opencomputer init <directory|.>
   opencomputer template validate [directory] [--repository-url <url>] [--app-url <url>]

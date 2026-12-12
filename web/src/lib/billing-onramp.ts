@@ -10,10 +10,12 @@ export const billingOnrampV2Enabled =
 export type UsagePlanId = 'trial' | 'base' | 'pro' | 'max'
 export type PaidPlanId = 'pro' | 'max'
 
-// Work-minute plans (serverless-agents-ws 086): a 3-day trial with 600 work
-// minutes and $10 of model credits, then Pro ($20/mo, 2,000 min) or Max
-// ($200/mo, 25,000 min). Past the allowance, work draws prepaid credits at
-// $0.01/min, bought in packs.
+// Work-minute plans (serverless-agents-ws 086, 169): a 3-day trial with 600
+// work minutes and $10 of model credits for orgs that started one, then Max
+// ($200/mo, 25,000 min), $20 the first month for a workspace that has never
+// paid. Pro ($20/mo, 2,000 min) is no longer sold; its existing subscribers
+// keep it. Past the allowance, work draws prepaid credits at $0.01/min, bought
+// in packs.
 export const TRIAL_DAYS = 3
 export const TRIAL_MINUTES = 600
 export const TRIAL_CREDITS_USD = 10
@@ -27,7 +29,8 @@ export const OVERAGE_USD_PER_MINUTE = 0.01
 export const CREDIT_PACKS_USD = [10, 50, 200] as const
 export type CreditPackUsd = (typeof CREDIT_PACKS_USD)[number]
 
-export const PAID_PLANS: PaidPlanId[] = ['pro', 'max']
+// The plans on sale: Max only. Pro appears only to orgs on it (169).
+export const PAID_PLANS: PaidPlanId[] = ['max']
 
 export const PLAN_OFFERS: Record<
   PaidPlanId,
@@ -37,31 +40,51 @@ export const PLAN_OFFERS: Record<
   max: { priceUsd: 200, minutes: 25_000 },
 }
 
+// Max's first month for a workspace that has never paid (the edge's
+// `max_first_month` offer, applied to a Max checkout on its own).
+export const MAX_FIRST_MONTH_USD = 20
+
 export const PLAN_NAMES: Record<UsagePlanId, string> = USAGE_PLAN_NAMES
 
-// The entry plan, offered first wherever one plan is named.
-export const UPGRADE_PLAN = 'pro' as const satisfies PaidPlanId
+// The one plan prompts sell.
+export const UPGRADE_PLAN = 'max' as const satisfies PaidPlanId
 export type UpgradePlanId = PaidPlanId
 
-// "Pro ($20/mo)".
+// "Max ($200/mo)", "Pro ($20/mo)".
 export function planPriceLabel(plan: PaidPlanId): string {
   return `${PLAN_NAMES[plan]} ($${PLAN_OFFERS[plan].priceUsd}/mo)`
 }
 
-// How a prompt that doesn't name one plan sends people to the picker.
-export const CHOOSE_PLAN_LABEL = 'Choose a plan'
+// What Max costs this org: "$20 the first month, then $200/mo" while it may
+// still get the first-month offer, else "$200/mo".
+export function maxPriceText(firstMonth: boolean): string {
+  const monthly = `$${PLAN_OFFERS.max.priceUsd}/mo`
+  return firstMonth
+    ? `$${MAX_FIRST_MONTH_USD} the first month, then ${monthly}`
+    : monthly
+}
+
+// The upgrade call to action: "Upgrade to Max — $20 the first month, then
+// $200/mo" or "Upgrade to Max ($200/mo)".
+export function maxUpgradeLabel(firstMonth: boolean): string {
+  return firstMonth
+    ? `Upgrade to ${PLAN_NAMES.max} — ${maxPriceText(true)}`
+    : `Upgrade to ${planPriceLabel('max')}`
+}
+
+// How a prompt that doesn't name a plan sends people to Billing.
+export const CHOOSE_PLAN_LABEL = 'Upgrade to Max'
 
 // Composer and new-session gates while halted; the halt modal says why.
 export const WORK_PAUSED = 'Work is paused.'
 export const WORK_PAUSED_TITLE = `${WORK_PAUSED} Open Billing to resume.`
 
 export const TRIAL_OVER = 'Your free trial is over.'
-export const TRIAL_PAYWALL = `${TRIAL_OVER} Choose $20 or $200 a month to keep going.`
+export const TRIAL_PAYWALL = `${TRIAL_OVER} Get Max for ${maxPriceText(true)}, to keep going.`
 
-// The plan an org is prompted to upgrade to: Pro from the trial, Max from Pro.
+// The plan an org is prompted to upgrade to: Max, for everyone not on it.
 export function upgradePlanFor(plan: UsagePlanId): UpgradePlanId | null {
-  if (plan === 'max') return null
-  return plan === 'pro' ? 'max' : 'pro'
+  return plan === 'max' ? null : 'max'
 }
 
 // No plan → the picker on the Billing page.
@@ -93,6 +116,21 @@ export function haltBlocksAgents(
   return !(paid && (reason === null || reason === 'credits_exhausted'))
 }
 
+// Whether the org must subscribe before anything works (169, the setup
+// paywall): no Pro or Max plan and no live trial. Unknown billing (still
+// loading, a legacy org that 404s, the self-hosted build) never walls.
+export function needsPlan(
+  billing: { usagePlan: UsagePlanId; trialEndsAt?: string | null } | undefined,
+  now = Date.now(),
+): boolean {
+  if (!billing) return false
+  if (billing.usagePlan === 'pro' || billing.usagePlan === 'max') return false
+  const trialEnds = billing.trialEndsAt
+    ? new Date(billing.trialEndsAt).getTime()
+    : Number.NaN
+  return !(trialEnds > now)
+}
+
 // A picker's preset values plus the saved one, so a value set before the
 // presets existed (e.g. a $25 auto top-up pack) shows and saves unchanged.
 export function withSavedOption(
@@ -105,15 +143,16 @@ export function withSavedOption(
   return [...presets, saved].sort((a, b) => a - b)
 }
 
-// `?plan=` deep link → the checkout to open. Only upgrades: a link never
-// downgrades an org or reopens the plan it is on.
+// `?plan=` deep link → the checkout to open. Only upgrades to Max: a link
+// never downgrades an org or reopens the plan it is on. An older `?plan=pro`
+// link opens Max, the one plan on sale, for an org not on a paid plan.
 export function deepLinkedPlanFor(
   requested: string | null,
   current: UsagePlanId,
 ): PaidPlanId | null {
   if (requested !== 'pro' && requested !== 'max') return null
-  if (requested === current) return null
-  return planChangeTiming(current, requested) === 'now' ? requested : null
+  if (requested === 'pro' && current === 'pro') return null
+  return upgradePlanFor(current)
 }
 
 const minuteNumber = new Intl.NumberFormat('en-US', {
@@ -182,19 +221,16 @@ const TRIAL_HALTS: Record<string, string> = {
 }
 
 // The blocking modal shown on every page while the org is halted, worded by
-// orgs.halt_reason. `prices` is what each plan costs this org now (a deal can
-// lower it).
+// orgs.halt_reason. `firstMonth`: this org would get Max's first month at $20
+// (useBillingPromo).
 export function haltNotice(
   reason: string | null | undefined,
-  prices: Record<PaidPlanId, number> = {
-    pro: PLAN_OFFERS.pro.priceUsd,
-    max: PLAN_OFFERS.max.priceUsd,
-  },
+  firstMonth = false,
 ): BillingNotice {
   if (reason && reason in TRIAL_HALTS) {
     return {
       title: TRIAL_OVER.replace(/\.$/, ''),
-      body: `${TRIAL_HALTS[reason]} Choose Pro ($${prices.pro}/mo) or Max ($${prices.max}/mo) to keep your computer and automations running.`,
+      body: `${TRIAL_HALTS[reason]} Get Max for ${maxPriceText(firstMonth)} to keep your computer and automations running.`,
       actions: ['plans'],
     }
   }
@@ -214,7 +250,7 @@ export function haltNotice(
   }
   return {
     title: 'Your plan has ended',
-    body: 'Work is paused. Choose a plan to keep going.',
+    body: 'Work is paused. Subscribe to Max to keep going.',
     actions: ['plans'],
   }
 }

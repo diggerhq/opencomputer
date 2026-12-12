@@ -1,8 +1,6 @@
-import { useContext, useState } from 'react'
+import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import type { SettingsPatch } from '@opencomputer/sdk/computer'
-import { AuthContext } from '@/hooks/useAuth'
-import { releasePromoAfterFirstValue } from '@/lib/promo'
 import { computerQueryKey, getComputer } from '@/managed-agents/computer-api'
 import { exampleAsks } from '@/managed-agents/computer-state'
 import { trackSuggestionUsed } from '@/managed-agents/computer-analytics'
@@ -15,7 +13,6 @@ import { SettingsPickers } from './SettingsPickers'
 // S5: one composer, no choice of kind. Nothing exists until the first message is sent.
 export function StartBox() {
   const surface = useSurface()
-  const orgId = useContext(AuthContext)?.user?.orgId ?? ''
   const [settings, setSettings] = useState<SettingsPatch>({})
   // The dashboard's computer status says whether GitHub is connected. The
   // desktop shell does not serve that route, and a 404 there is a console
@@ -47,8 +44,6 @@ export function StartBox() {
         // eslint-disable-next-line jsx-a11y/no-autofocus
         autoFocus
         onSend={(text) => {
-          // The deal can show once they have asked for something.
-          releasePromoAfterFirstValue(orgId)
           surface.start(text, { open: true, settings })
         }}
         tools={

@@ -19,6 +19,7 @@ import {
   creditsSummary,
   fetchCredits,
   formatBilling,
+  upgradePlanLabel,
   upgradeUrlFor,
   UPGRADE_PLAN,
 } from "./billing.js";
@@ -1400,11 +1401,11 @@ export async function runCommand(
   }
 
   if (command === "upgrade") {
-    // `pro` and `max` are both accepted for older scripts; both open the one
-    // plan on sale, Pro ($200/mo), whose billing id is `max`.
-    const requested = args.shift() ?? "pro";
+    // `max` and `pro` are both accepted (older scripts say `pro`); both open
+    // the one plan on sale, Max.
+    const requested = args.shift() ?? "max";
     if (requested !== "pro" && requested !== "max") {
-      throw new Error("Usage: opencomputer upgrade [pro]");
+      throw new Error("Usage: opencomputer upgrade [max]");
     }
     if (args.length) throw new Error(`Unexpected argument: ${args[0]}`);
     const plan = UPGRADE_PLAN;
@@ -1413,12 +1414,10 @@ export async function runCommand(
     if (globals.json) {
       printJSON({ plan, url, credits: creditsSummary(status) });
     } else if (status?.usagePlan === plan) {
-      process.stdout.write(`This organization is already on Pro. Manage billing at ${status.billingUrl}\n`);
+      process.stdout.write(`This organization is already on Max. Manage billing at ${status.billingUrl}\n`);
     } else {
-      const offer = status?.plans.find((p) => p.id === plan);
       process.stdout.write(
-        "Open this link to upgrade to Pro" +
-          (offer ? ` ($${offer.priceUsd}/mo, $${offer.creditsUsd.toLocaleString("en-US")} in credits every month)` : " ($200/mo)") +
+        `Open this link to upgrade to ${upgradePlanLabel(status)}` +
           `:\n\n  ${url}\n\nCheckout completes in the browser; the CLI resumes working as soon as the plan is active.\n`,
       );
     }
