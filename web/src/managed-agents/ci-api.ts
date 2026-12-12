@@ -127,4 +127,5 @@ export function getCiStatus() {
 export const ciKeys = {
   settings: (org: string) => ['ci', org, 'settings'] as const,
   status: (org: string) => ['ci', org, 'status'] as const,
+  installations: (org: string) => ['ci', org, 'installations'] as const,
 }
