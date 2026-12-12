@@ -7,7 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { after, test } from 'node:test';
 
-import { SIZES, confine, createAgent, parseCpuList } from './agent.mjs';
+import { SIZES, confine, createAgent, noNewPrivs, parseCpuList } from './agent.mjs';
 
 const tmp = mkdtempSync(path.join(os.tmpdir(), 'oc-ci-agent-test-'));
 after(() => rmSync(tmp, { recursive: true, force: true }));
@@ -194,5 +194,59 @@ test('OC_CI_REQUIRE_LIMITS refuses a job it cannot confine; otherwise it runs, a
     assert.ok(existsSync(script));
   } finally {
     lax.stop();
+  }
+});
+
+test('reads the no_new_privs flag from a status file', () => {
+  const status = (v) => {
+    const f = path.join(tmp, `status-${v}`);
+    writeFileSync(f, `Name:\tnode\nUid:\t0\t0\t0\t0\nNoNewPrivs:\t${v}\nSeccomp:\t0\n`);
+    return f;
+  };
+  assert.equal(noNewPrivs(status(1)), true);
+  assert.equal(noNewPrivs(status(0)), false);
+  assert.equal(noNewPrivs(path.join(tmp, 'no-such-status')), false);
+});
+
+test('under no_new_privs the runner is not dropped to a user who could never sudo', async () => {
+  // A runner that records who it runs as and the runner's root switch.
+  const out = path.join(tmp, 'nnp-env');
+  const script = path.join(tmp, 'run-nnp.sh');
+  writeFileSync(script, `#!/bin/sh\n{ id -u; echo "allow=$RUNNER_ALLOW_RUNASROOT"; echo "home=$HOME"; } > '${out}'\n`);
+  chmodSync(script, 0o755);
+  const statusFile = path.join(tmp, 'status-nnp');
+  writeFileSync(statusFile, 'Name:\tnode\nNoNewPrivs:\t1\n');
+  let exited = false;
+  // OC_CI_RUN_AS names a user that does not exist: runuser would fail, so the job ran only if it was not used.
+  const agent = await start(script, () => (exited = true), { OC_CI_RUN_AS: 'oc-ci-no-such-user', OC_CI_PROC_STATUS: statusFile });
+  try {
+    assert.equal((await post(agent.url, { jobId: 11, size: '2x8', jitConfig: JIT })).status, 202);
+    for (let i = 0; i < 100 && !exited; i++) await sleep(20);
+    assert.deepEqual(readFileSync(out, 'utf8').trim().split('\n'), [String(process.getuid()), 'allow=1', `home=${os.userInfo().homedir}`]);
+    assert.equal((await (await fetch(agent.url)).json()).exitCode, 0);
+    const started = JSON.parse(agent.logs.find((l) => l.includes('ci_runner_started')));
+    assert.equal(started.noNewPrivs, true);
+    assert.equal(started.user, os.userInfo().username);
+  } finally {
+    agent.stop();
+  }
+});
+
+test('without no_new_privs the runner drops to OC_CI_RUN_AS through runuser', async () => {
+  const { script } = fakeRunner(0);
+  const statusFile = path.join(tmp, 'status-plain');
+  writeFileSync(statusFile, 'Name:\tnode\nNoNewPrivs:\t0\n');
+  let exited = false;
+  const agent = await start(script, () => (exited = true), { OC_CI_RUN_AS: 'oc-ci-no-such-user', OC_CI_PROC_STATUS: statusFile });
+  try {
+    assert.equal((await post(agent.url, { jobId: 12, size: '2x8', jitConfig: JIT })).status, 202);
+    for (let i = 0; i < 100 && !exited; i++) await sleep(20);
+    // runuser for a user that does not exist (or that a non-root test may not switch to) fails.
+    assert.notEqual((await (await fetch(agent.url)).json()).exitCode, 0);
+    const started = JSON.parse(agent.logs.find((l) => l.includes('ci_runner_started')));
+    assert.equal(started.user, 'oc-ci-no-such-user');
+    assert.equal(started.noNewPrivs, false);
+  } finally {
+    agent.stop();
   }
 });
