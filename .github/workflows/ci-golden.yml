@@ -307,9 +307,10 @@ jobs:
 
   # The same disk as the CI overflow runner's base image (computer/offload/ci-runner/Dockerfile):
   # ghcr.io/diggerhq/oc-ci-runner:<tag> (the whole root filesystem, GitHub's size: the cloud's
-  # MicroVM image build takes it), from the disk this tag names in the registry (on main: the one main built, as a release pins it). ci-golden-container.sh
-  # cuts the layers (gzip, ~2 GiB each: the cloud's builder takes no zstd) and pushes them; each
-  # digest is attested like the disk. Never for a pull request (it pushes nothing to read).
+  # MicroVM image build takes it), from the disk this tag names in the registry (on main: the
+  # one main built, as a release pins it). ci-golden-container.sh cuts the layers (gzip, ~2 GiB
+  # each: the cloud's builder takes no zstd) and pushes them; the digest is attested like the
+  # disk. Never for a pull request (it pushes nothing to read).
   container:
     name: Runner container image
     needs: [tag, disk]
