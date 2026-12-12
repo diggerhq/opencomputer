@@ -30,7 +30,7 @@
 # Output: /var/log/oc-ci-golden/<phase>.log; the console (build.sh's serial log)
 # gets one line per step with the time, the end of the log when a step fails, and
 # OC-CI-GOLDEN-PHASE1-OK / OC-CI-GOLDEN-INSTALL-OK when a phase is done.
-set -euo pipefail
+set -Eeuo pipefail
 
 PHASE="${1:-}"
 [[ $PHASE == 1 || $PHASE == 2 ]] || { echo "usage: runner-images.sh 1|2" >&2; exit 2; }
@@ -55,7 +55,9 @@ install -d -m 0755 "$LOGS"
 exec >>"$LOG" 2>&1
 say() { printf 'OC-CI-GOLDEN %s %s\n' "$(date -u +%T)" "$*" > /dev/console; echo "== $*"; }
 failed() { say "FAILED at $STEP; the end of $LOG:"; tail -n 150 "$LOG" > /dev/console || true; }
-trap failed ERR
+# On any exit but success, wherever it happened (a function, a subshell's exit).
+on_exit() { local rc=$?; [[ $rc == 0 ]] || failed; }
+trap on_exit EXIT
 
 # The template's three ways to run a script, with its variables (KEY=value ...):
 #   root    execute_command "sudo sh -c '{{ .Vars }} {{ .Path }}'"
@@ -102,6 +104,16 @@ LATE=(
 )
 
 if [[ $PHASE == 1 ]]; then
+  # A first boot runs apt's daily jobs, which hold dpkg's and debconf's locks
+  # that the scripts need (configure-apt.sh stops only their timers).
+  STEP=apt-daily
+  systemctl stop apt-daily.timer apt-daily-upgrade.timer apt-daily.service apt-daily-upgrade.service \
+    unattended-upgrades.service 2>/dev/null || true
+  for _ in $(seq 120); do
+    fuser /var/lib/dpkg/lock-frontend /var/lib/dpkg/lock /var/lib/apt/lists/lock /var/cache/debconf/config.dat \
+      >/dev/null 2>&1 || break
+    sleep 5
+  done
   STEP=source
   say "actions/runner-images $RUNNER_IMAGES_TAG"
   rm -rf "$SRC"; install -d "$(dirname "$SRC")"
