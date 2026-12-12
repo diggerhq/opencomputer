@@ -18,7 +18,10 @@ const STUBS: Record<string, string> = {
   'mkfs.ext4': `echo "mkfs.ext4 $*" >> "$STUB/log"; echo ext4 > "$STUB/fstype"; echo oc-ci > "$STUB/label"; echo 1111-2222 > "$STUB/uuid"`,
   mount: `echo "mount $*" >> "$STUB/log"; [ -f "$STUB/mount-fails" ] && exit 32; touch "$1/.stub-mounted"`,
   mountpoint: `[ -f "$2/.stub-mounted" ]`,
-  findmnt: `case "$*" in "-rno SOURCE") cat "$STUB/mounted" 2>/dev/null;; *" /") echo /dev/sda1;; *) cat "$STUB/datasrc" 2>/dev/null || exit 1;; esac`,
+  findmnt: `case "$*" in "-rno SOURCE") cat "$STUB/mounted" 2>/dev/null;; *" /") echo /dev/sda1;; "-no SOURCE "*/ci) cat "$STUB/cisrc" 2>/dev/null || exit 1;; *) cat "$STUB/datasrc" 2>/dev/null || exit 1;; esac`,
+  blockdev: `cat "$STUB/devbytes"`,
+  tune2fs: `printf 'Block count:              %s\\nBlock size:               4096\\n' "$(cat "$STUB/fsblocks")"`,
+  resize2fs: `echo "resize2fs $*" >> "$STUB/log"`,
   systemctl: `echo "systemctl $*" >> "$STUB/log"; case "$1" in is-active) [ -f "$STUB/active" ];; list-units) cat "$STUB/units" 2>/dev/null;; esac`,
   id: 'exit 1',
 };
@@ -195,6 +198,25 @@ describe('deploy/vm/ci-disk.sh', () => {
     expect(r.code).toBe(0);
     expect(r.err).toMatch(/mounting .* failed/);
     expect(r.env).toBe(TEMPLATE);
+  });
+
+  it("grows /ci's ext4 online when its disk grew, by 1 GiB or more, and never otherwise", () => {
+    const GiB = 2 ** 30;
+    for (const [disk, fs, grows] of [
+      [512, 256, true],
+      [256, 256, false],
+      [256.5, 256, false],
+    ] as const) {
+      const f = fixture({ device: { fstype: 'ext4', label: 'oc-ci' }, env: `OC_CI_ROOT=${path.join(tmpdir(), 'x')}\n`, mounted: true });
+      const stub = path.join(path.dirname(f.mnt), 'stub');
+      writeFileSync(path.join(stub, 'cisrc'), `${f.dev}\n`);
+      writeFileSync(path.join(stub, 'devbytes'), String(disk * GiB));
+      writeFileSync(path.join(stub, 'fsblocks'), String((fs * GiB) / 4096));
+      const r = f.run('run');
+      expect(r.code, r.err).toBe(0);
+      expect(r.log.includes(`resize2fs ${f.dev}`), `${disk}/${fs}`).toBe(grows);
+      if (grows) expect(r.out).toContain(`growing ${f.mnt} from 256 to 512 GiB`);
+    }
   });
 
   it('decides format, keep or refuse from what is on the device', () => {

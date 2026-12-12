@@ -17,6 +17,9 @@
 #      stays on /data/ci). Never the root disk, /data's disk, or a device
 #      mounted elsewhere. Mounted at /ci by UUID from fstab (nofail: a missing
 #      disk never blocks boot), with /ci/{golden,clones,logs} for oc-ci.
+#      A disk the gateway grew (a bigger CI_DISK_GIB: lifecycle
+#      `enableCiDisk` grows it in place) gets its ext4 grown online
+#      (resize2fs; a SCSI disk rescanned first) once it is 1 GiB bigger.
 #   2. OC_CI_ROOT in /etc/opencomputer/ci.env: /ci when it is mounted,
 #      /data/ci (the line commented out) when not. A root the operator set to
 #      anything else is theirs and left alone. Changing it waits until oc-ci
@@ -117,8 +120,8 @@ mount_disk() {
   uuid="$(blkid -p -o value -s UUID "$dev")"
   [[ -n $uuid ]] || { warn "no UUID on $dev"; return 1; }
   line="UUID=$uuid $MNT ext4 defaults,noatime,nofail,x-systemd.device-timeout=10s 0 2"
-  if grep -qE "^[^#]*[[:space:]]$MNT[[:space:]]" "$FSTAB"; then
-    grep -qxF "$line" "$FSTAB" || sed -i -E "\|^[^#]*[[:space:]]$MNT[[:space:]]|c\\$line" "$FSTAB" || return 1
+  if grep -qE "^[^#]*[[:space:]]${MNT}[[:space:]]" "$FSTAB"; then
+    grep -qxF "$line" "$FSTAB" || sed -i -E "\|^[^#]*[[:space:]]${MNT}[[:space:]]|c\\$line" "$FSTAB" || return 1
   else
     echo "$line" >> "$FSTAB" || return 1
   fi
@@ -126,6 +129,22 @@ mount_disk() {
   systemctl daemon-reload 2>/dev/null || true
   mount "$MNT" || { warn "mounting $dev at $MNT failed"; return 1; }
   log "mounted $dev at $MNT"
+}
+
+# /ci's ext4 to its disk's size, when the disk grew; online, never shrinking.
+grow_fs() {
+  local src kdev dev_bytes fs_bytes bc bs
+  src="$(findmnt -no SOURCE "$MNT" 2>/dev/null || true)"
+  [[ -n $src ]] && is_dev "$src" || return 0
+  kdev="$(basename "$(readlink -f "$src")")"
+  # A SCSI disk shows its new size after a rescan; an NVMe namespace by itself.
+  if [[ -w /sys/block/$kdev/device/rescan ]]; then echo 1 > "/sys/block/$kdev/device/rescan" 2>/dev/null || true; fi
+  dev_bytes="$(blockdev --getsize64 "$src" 2>/dev/null || echo 0)"
+  read -r bc bs < <(tune2fs -l "$src" 2>/dev/null | awk -F: '/^Block count/ {c=$2} /^Block size/ {s=$2} END {print c+0, s+0}')
+  fs_bytes=$(( bc * bs ))
+  (( fs_bytes > 0 && dev_bytes - fs_bytes >= 1073741824 )) || return 0
+  log "growing $MNT from $(( fs_bytes >> 30 )) to $(( dev_bytes >> 30 )) GiB: its disk grew"
+  resize2fs "$src" >/dev/null 2>&1 || warn "resize2fs $src failed; $MNT stays $(( fs_bytes >> 30 )) GiB"
 }
 
 # No clone running: oc-ci's clones are its transient oc-ci-vm-<k> units (ci-vm.sh).
@@ -148,6 +167,7 @@ run() {
   local want current active=0
   if ! mountpoint -q "$MNT" && find_device; then mount_disk || true; fi
   if mountpoint -q "$MNT"; then
+    grow_fs
     if id "$USER_" >/dev/null 2>&1; then
       install -d -m 0750 -o "$USER_" -g "$USER_" "$MNT/golden" "$MNT/clones" "$MNT/logs"
     else

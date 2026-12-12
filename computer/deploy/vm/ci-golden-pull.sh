@@ -24,7 +24,8 @@
 #      size; the parts joined and decompressed (~60 GB), then build.sh --from
 #      boots it once and snapshots it into golden/ghcr-<digest, 12>, which
 #      becomes golden/current. Needs room in CI's root for the parts, the disk
-#      and its snapshot (disk.json's sizes), plus PULL_MIN_FREE_GIB. The
+#      and its snapshot (disk.json's sizes) and 10 GiB, and at least
+#      PULL_MIN_FREE_GIB=140 (the pull's ~80 GB, and jobs' overlays beside it). The
 #      snapshot's vCPUs and memory are 2x8 with room to grow to MAX_CPUS=8 and
 #      8 GiB + HOTPLUG_MIB=24576 (8x32), so oc-ci can resize a clone to 4x16 or
 #      8x32 after restore (4x16 verified; 8x32 not yet).
@@ -53,7 +54,7 @@ REPOSITORY=ghcr.io/diggerhq/oc-ci-golden
 ARTIFACT_TYPE=application/vnd.opencomputer.ci-golden.v1
 DISK_TYPE=application/vnd.opencomputer.ci-golden.disk.v1.qcow2+zstd
 META_TYPE=application/vnd.opencomputer.ci-golden.meta.v1+json
-PULL_MIN_FREE_GIB="${PULL_MIN_FREE_GIB:-10}"
+PULL_MIN_FREE_GIB="${PULL_MIN_FREE_GIB:-140}"
 MAX_CPUS="${MAX_CPUS:-8}"
 HOTPLUG_MIB="${HOTPLUG_MIB:-24576}"
 DL=(--connect-timeout 15 --speed-limit 100000 --speed-time 30 --retry 5 --retry-delay 2 --retry-all-errors)
@@ -134,7 +135,8 @@ else
   zst="$(jq --arg t "$DISK_TYPE" '[.layers[] | select(.mediaType == $t) | .size] | add' "$work/manifest.json")"
   alloc="$(jq -r '.diskAllocatedBytes // .diskBytes // 0' "$work/disk.json")"
   [[ $zst =~ ^[0-9]+$ && $alloc =~ ^[0-9]+$ ]] || die "$pin's sizes are malformed"
-  need_gib=$(( (zst + alloc) / 1073741824 + 8 + PULL_MIN_FREE_GIB ))
+  need_gib=$(( (zst + alloc) / 1073741824 + 8 + 10 ))
+  (( need_gib >= PULL_MIN_FREE_GIB )) || need_gib=$PULL_MIN_FREE_GIB
   free_gib=$(( $(df --output=avail -k "$GOLDEN" | tail -1) / 1048576 ))
   (( free_gib >= need_gib )) || die "$GOLDEN has $free_gib GiB free; this pull needs $need_gib"
   i=0

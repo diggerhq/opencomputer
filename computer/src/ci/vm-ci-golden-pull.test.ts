@@ -99,7 +99,7 @@ printf '{"name":"%s","cpus":2,"memoryMiB":8192,"source":"%s"}\\n' "$3" "$GOLDEN_
 ln -sfn "$3" "$CI_ROOT/golden/current"
 `;
 
-function fixture(setup: { pin?: string | null; enabled?: boolean; env?: string; status?: object | null; active?: boolean }) {
+function fixture(setup: { pin?: string | null; enabled?: boolean; env?: string; status?: object | null; active?: boolean; minFreeGib?: string }) {
   const dir = mkdtempSync(path.join(tmpdir(), 'oc-ci-pull-'));
   const bin = path.join(dir, 'bin');
   const stub = path.join(dir, 'stub');
@@ -136,7 +136,7 @@ function fixture(setup: { pin?: string | null; enabled?: boolean; env?: string; 
           OC_CI_PULL_BUILD: path.join(dir, 'build.sh'),
           OC_CI_PULL_STATUS: `cat "${path.join(stub, 'status.json')}"`,
           OC_CI_PULL_LOCK: path.join(dir, 'lock'),
-          PULL_MIN_FREE_GIB: '0',
+          PULL_MIN_FREE_GIB: setup.minFreeGib ?? '0',
         },
       });
       let out = '';
@@ -227,6 +227,12 @@ describe.skipIf(!HAS_ZSTD)('deploy/vm/ci-golden-pull.sh', () => {
     expect(r.err).toMatch(/GiB free; this pull needs \d+/);
     expect(r.log.filter((l) => l.startsWith('build'))).toEqual([]);
     expect(requests.some((u) => u.endsWith(current?.digest ?? '-'))).toBe(true);
+
+    // A small disk, but less free than the floor.
+    current = artifact(mkdtempSync(path.join(tmpdir(), 'oc-ci-art-')));
+    const floor = await fixture({ minFreeGib: String(2 ** 40) }).run();
+    expect(floor.code).toBe(1);
+    expect(floor.err).toMatch(new RegExp(`GiB free; this pull needs ${2 ** 40}$`, 'm'));
   });
 
   it('does nothing without CI, without a pin, with OC_CI_GOLDEN_PULL=off, and refuses a malformed pin', async () => {
