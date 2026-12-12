@@ -1167,26 +1167,51 @@ export function usagePlanCustomize(terms: { price: number; workMinutes: number }
   };
 }
 
-// autumnRevertUsagePlan puts a promotional Pro/Max customer back on the
-// catalog plan (price and minutes) at the end of the current billing cycle.
-// Attaching the standard plan again is how Autumn moves a customer off a
-// custom version; plan_schedule defers it to the period end, so the promo
-// cycle already paid for runs out first.
+// The catalog Pro and Max: monthly price and work-minute pool, as
+// scripts/autumn/autumn.config.ts defines them. A promo revert restates these
+// with usagePlanCustomize; keep the two in step.
+export const USAGE_PLAN_CATALOG: Record<"pro" | "max", { price: number; workMinutes: number }> = {
+  pro: { price: 20, workMinutes: 2_000 },
+  max: { price: 200, workMinutes: 25_000 },
+};
+
+// autumnRevertUsagePlan puts a promotional Pro/Max customer (a `customize`
+// offer such as BFCM) back on the catalog price and minutes —
+// POST /billing.update with `customize` at the catalog terms
+// (USAGE_PLAN_CATALOG) and proration_behavior "none".
+//
+// Why not billing.attach of the catalog plan (the old revert, with
+// plan_schedule end_of_cycle): Autumn refuses to attach a plan the customer is
+// already on, customized version or not. Sandbox, 2026-12-12: 400
+// plan_already_attached, "Cannot attach because the customer's current product
+// 'Max' is the same as the product being attached" — so every revert failed.
+// billing.update on the same plan is the call that changes a subscription's
+// customization; in the sandbox its preview charged $0 now and $200 next
+// cycle, and the real call returned { payment_url: null } with no invoice.
+//
+// It takes effect in Autumn at once, with nothing prorated: Stripe bills the
+// catalog price from the next renewal. So the caller (runPromoRevertSweep)
+// makes it only near the end of the claim's last billing period.
 export async function autumnRevertUsagePlan(
   env: AutumnApiEnv,
   params: { customerId: string; planId: "pro" | "max" },
 ): Promise<void> {
   const base = env.AUTUMN_BASE_URL || DEFAULT_BASE_URL;
-  const resp = await fetch(`${base}/billing.attach`, {
+  const resp = await fetch(`${base}/billing.update`, {
     method: "POST",
     headers: {
       Authorization: `Bearer ${env.AUTUMN_SECRET_KEY}`,
       "content-type": "application/json",
       "x-api-version": "2.3.0",
     },
-    body: JSON.stringify({ customer_id: params.customerId, plan_id: params.planId, plan_schedule: "end_of_cycle" }),
+    body: JSON.stringify({
+      customer_id: params.customerId,
+      plan_id: params.planId,
+      proration_behavior: "none",
+      customize: usagePlanCustomize(USAGE_PLAN_CATALOG[params.planId]),
+    }),
   });
-  if (!resp.ok) throw new Error(`autumn billing.attach (revert) ${resp.status}: ${await resp.text()}`);
+  if (!resp.ok) throw new Error(`autumn billing.update (revert) ${resp.status}: ${await resp.text()}`);
 }
 
 // autumnSetupPayment creates a Stripe SETUP session that saves a card for future

@@ -8,9 +8,10 @@
 //        promoCheckout (a promo asked for) or autoPromoCheckout (plan=max)
 //
 // A `customize` offer (BFCM) is Autumn's per-customer price and minutes on
-// billing.attach; when the claim's months are up, runPromoRevertSweep schedules
-// the catalog plan for the end of that billing cycle. A `coupon` offer (Max
-// first month) attaches the catalog plan with an Autumn reward on the first
+// billing.attach; when the claim's months are up, runPromoRevertSweep sets the
+// catalog price and minutes back (billing.update) in the last days of that
+// billing cycle, so the next renewal bills the catalog price. A `coupon` offer
+// (Max first month) attaches the catalog plan with an Autumn reward on the first
 // invoice: Stripe renews at the catalog price, and the sweep skips its claims.
 
 import {
@@ -218,7 +219,21 @@ const RECHECK_SEC = 3_600;
 // promo's last one: the claim was activated when its subscription started, so
 // the two line up to within the checkout's minutes.
 const PERIOD_TOLERANCE_SEC = 3 * DAY_SEC;
+// The revert (billing.update, autumnRevertUsagePlan) applies at once with no
+// proration: the price change lands at the next renewal, but the minute pool
+// drops to the catalog's at once (sandbox, 2026-12-12: a BFCM Max at 50,000
+// with 1,000 used went to 25,000 with 1,000 used). So it waits for the last day
+// of the promo's last period, leaving the customer the promo minutes they paid
+// for until then; the cron checks each claim hourly, ~24 tries before renewal.
+const REVERT_LEAD_SEC = DAY_SEC;
+// After this many failures a claim is marked revert_failed (for a human to
+// look at) but keeps being retried, up to REVERT_GIVE_UP_ATTEMPTS. The second
+// round also picks up the claims the old billing.attach revert left in
+// revert_failed: every one of those failed on Autumn's plan_already_attached
+// (attach can't re-attach the plan a customer is on), so the billing.update
+// revert gets a fresh 5 tries at each without a migration.
 const MAX_REVERT_ATTEMPTS = 5;
+const REVERT_GIVE_UP_ATTEMPTS = 2 * MAX_REVERT_ATTEMPTS;
 const SWEEP_BATCH = 25;
 
 // Autumn reports times in milliseconds; older payloads used seconds.
@@ -236,9 +251,11 @@ export interface PromoRevertResult {
 
 /**
  * Cron: for each active claim nearing its end, once its subscription is in the
- * promo's last billing period, schedule the catalog plan for that period's end
- * (autumnRevertUsagePlan). A claim whose org has left the promo plan (its
- * subscription gone, or another plan switched to or scheduled) just ends.
+ * last days of the promo's last billing period (or the claim is past its end),
+ * set the plan back to its catalog price and minutes (autumnRevertUsagePlan);
+ * Stripe bills the catalog price from the next renewal. revert_failed claims
+ * are retried up to REVERT_GIVE_UP_ATTEMPTS. A claim whose org has left the
+ * promo plan (its subscription gone, or another plan switched to or scheduled) just ends.
  * Only `customize` offers' claims: a coupon claim has nothing to revert.
  */
 export async function runPromoRevertSweep(
@@ -248,16 +265,17 @@ export async function runPromoRevertSweep(
   const nowSec = Math.floor(nowMs / 1_000);
   const out: PromoRevertResult = { checked: 0, reverted: 0, ended: 0, failed: 0 };
   if (REVERTED_PROMO_IDS.length === 0) return out;
-  const ids = REVERTED_PROMO_IDS.map((_, i) => `?${i + 4}`).join(", ");
+  const ids = REVERTED_PROMO_IDS.map((_, i) => `?${i + 5}`).join(", ");
   const due = await env.OPENCOMPUTER_DB.prepare(
     `SELECT * FROM promo_claims
-     WHERE status = 'active' AND ends_at IS NOT NULL AND ends_at <= ?1
+     WHERE (status = 'active' OR (status = 'revert_failed' AND revert_attempts < ?4))
+       AND ends_at IS NOT NULL AND ends_at <= ?1
        AND (checked_at IS NULL OR checked_at <= ?2)
        AND promo_id IN (${ids})
      ORDER BY ends_at
      LIMIT ?3`,
   )
-    .bind(nowSec + REVERT_LOOKAHEAD_SEC, nowSec - RECHECK_SEC, SWEEP_BATCH, ...REVERTED_PROMO_IDS)
+    .bind(nowSec + REVERT_LOOKAHEAD_SEC, nowSec - RECHECK_SEC, SWEEP_BATCH, REVERT_GIVE_UP_ATTEMPTS, ...REVERTED_PROMO_IDS)
     .all<PromoClaimRow>();
   for (const claim of due.results ?? []) {
     out.checked++;
@@ -270,25 +288,30 @@ export async function runPromoRevertSweep(
       const subs = customer?.subscriptions ?? [];
       const sub = subs.find((s) => s.plan_id === claim.plan && (!s.status || s.status === "active"));
       // Another plan already scheduled for the period end (say Max → Pro)
-      // replaces the promo plan by itself; attaching would overwrite it.
+      // replaces the promo plan by itself; leave it be.
       const changeScheduled = subs.some(
         (s) => (s.plan_id === "pro" || s.plan_id === "max") && s.status === "scheduled",
       );
       // A pending cancellation can still be undone: keep watching, never
-      // attach (which would undo it for them).
+      // revert (it would reprice a plan they are leaving).
       if (sub && sub.canceled_at != null && !changeScheduled) continue;
       if (!sub || changeScheduled) {
         await env.OPENCOMPUTER_DB.prepare(
-          "UPDATE promo_claims SET status = 'ended' WHERE promo_id = ?1 AND org_id = ?2 AND status = 'active'",
+          "UPDATE promo_claims SET status = 'ended' WHERE promo_id = ?1 AND org_id = ?2 AND status IN ('active', 'revert_failed')",
         ).bind(...key).run();
         out.ended++;
         continue;
       }
+      // Only in the promo's last billing period: the revert reprices from the
+      // next renewal, which must be the first one after the claim's end. Within
+      // it, wait for its last REVERT_LEAD_SEC; a claim already past its end
+      // (the sweep missed that window) reverts at once.
+      const endsAt = claim.ends_at ?? 0;
       const periodEnd = toSec(sub.current_period_end);
-      const lastPeriod = periodEnd == null
-        ? nowSec >= (claim.ends_at ?? 0)
-        : periodEnd >= (claim.ends_at ?? 0) - PERIOD_TOLERANCE_SEC;
-      if (!lastPeriod) continue;
+      const revertNow = nowSec >= endsAt || (
+        periodEnd != null && periodEnd >= endsAt - PERIOD_TOLERANCE_SEC && periodEnd - nowSec <= REVERT_LEAD_SEC
+      );
+      if (!revertNow) continue;
       await autumnRevertUsagePlan(env, { customerId: claim.org_id, planId: claim.plan });
       await env.OPENCOMPUTER_DB.prepare(
         "UPDATE promo_claims SET status = 'reverted', reverted_at = ?3 WHERE promo_id = ?1 AND org_id = ?2",

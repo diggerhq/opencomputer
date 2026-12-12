@@ -3,6 +3,7 @@ import {
   autumnPurchase,
   autumnWebhook,
   autumnSetAutoTopup,
+  autumnRevertUsagePlan,
   autumnUsagePlanPurchase,
   billingWarning,
   billingWebhookEvents,
@@ -311,6 +312,46 @@ describe("Autumn shared-credit plan purchases", () => {
         }),
       }),
     );
+  });
+});
+
+describe("autumnRevertUsagePlan", () => {
+  afterEach(() => vi.restoreAllMocks());
+  const env = { AUTUMN_SECRET_KEY: "am_sk_test", AUTUMN_BASE_URL: "https://autumn.test/v1" };
+
+  // billing.attach of the plan the customer is on fails with
+  // plan_already_attached (sandbox, 2026-12-12); billing.update with the
+  // catalog customize, nothing prorated, is the revert Autumn accepts.
+  it("updates the plan to its catalog price and minutes, unprorated", async () => {
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(Response.json({ payment_url: null }));
+    await autumnRevertUsagePlan(env, { customerId: "org_1", planId: "max" });
+    expect(fetchMock).toHaveBeenCalledWith(
+      "https://autumn.test/v1/billing.update",
+      expect.objectContaining({
+        method: "POST",
+        headers: expect.objectContaining({ Authorization: "Bearer am_sk_test", "x-api-version": "2.3.0" }),
+      }),
+    );
+    expect(JSON.parse(String(fetchMock.mock.lastCall?.[1]?.body))).toEqual({
+      customer_id: "org_1",
+      plan_id: "max",
+      proration_behavior: "none",
+      customize: {
+        price: { amount: 200, interval: "month" },
+        items: [
+          { feature_id: "work_minutes", included: 25_000, reset: { interval: "month" } },
+          { feature_id: "byo_model_subscriptions" },
+        ],
+      },
+    });
+  });
+
+  it("restates Pro's catalog terms and throws on a refusal", async () => {
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(new Response("nope", { status: 400 }));
+    await expect(autumnRevertUsagePlan(env, { customerId: "org_1", planId: "pro" })).rejects.toThrow(/billing.update \(revert\) 400/);
+    const body = JSON.parse(String(fetchMock.mock.lastCall?.[1]?.body));
+    expect(body.customize.price).toEqual({ amount: 20, interval: "month" });
+    expect(body.customize.items[0]).toMatchObject({ included: 2_000 });
   });
 });
 

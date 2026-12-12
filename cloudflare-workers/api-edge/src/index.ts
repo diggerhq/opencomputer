@@ -2611,8 +2611,9 @@ export default {
     ctx.waitUntil(
       runBillingClock(env, Date.now()).catch((err) => console.error("billing-clock: run failed", err)),
     );
-    // Promotions whose months are up go back to the catalog plan at the end of
-    // that billing cycle (promo.ts).
+    // Promotions whose months are up go back to the catalog price and minutes
+    // in the last days of that billing cycle, billed from the next renewal
+    // (promo.ts).
     ctx.waitUntil(
       runPromoRevertSweep(env, Date.now()).catch((err) => console.error("promo-revert: run failed", err)),
     );
