@@ -512,6 +512,43 @@ describe("CI router with overflow (work 168 PR 5)", () => {
     expect(h.store.get(1)).toMatchObject({ state: "overflow", runnerId: 502, overflowRef: `us-east-1/vm-2/${String(T0)}` });
   });
 
+  it("a job handed a runner in a swap is not started, whatever start it had: the reaper takes back the runner", async () => {
+    const o = launcher();
+    const h = harness({ eligibility: { kind: "eligible", overflow: true }, overflow: o.overflow });
+    h.state.answer = full;
+    await h.event("queued", 1);
+    await h.event("queued", 2);
+    await h.router.pump();
+    // Job 2's row as a launch before #1452 left it: started at its launch, though no job started on its cloud runner.
+    h.store.update(2, { startedAt: h.store.get(2)!.assignedAt });
+    // GitHub gives job 2's runner to job 1; job 2 takes job 1's cloud runner, which never comes online.
+    await h.event("in_progress", 1, { runnerId: 502 });
+    expect(h.store.get(2)).toMatchObject({ state: "overflow", runnerId: 501, startedAt: null });
+    h.clock.now = T0 + ASSIGN_TIMEOUT_MS;
+    await h.router.tick();
+    expect(h.github.deleteRunner).toHaveBeenCalledWith(expect.objectContaining({ runnerId: 501 }));
+    expect(o.finishes).toEqual([expect.objectContaining({ jobId: 2, ref: `us-east-1/vm-1/${String(T0)}` })]);
+    expect(h.store.get(2)).toMatchObject({ state: "overflow", overflowAttempt: 1, runnerId: 503 });
+  });
+
+  it("an overflow row a launch before #1452 marked started (started at its launch) is taken back once the store opens", async () => {
+    const sql = sqlStorage();
+    const before = new CiJobStore(sql);
+    const job = { runId: 9, installationId: "ghi_1", org: "acme", repository: "acme/app", privateRepository: true, headSha: "a".repeat(40), labels: ["opencomputer"], size: "2x8" as const, units: 1, queuedAt: T0, deadline: T0 + 1, workflow: null, jobName: null, url: null };
+    before.insert({ ...job, jobId: 1 });
+    before.insert({ ...job, jobId: 2 });
+    before.update(1, { state: "overflow", ranOn: "overflow", runnerId: 501, overflowRef: "r1", assignedAt: T0, startedAt: T0 });
+    before.update(2, { state: "overflow", ranOn: "overflow", runnerId: 502, overflowRef: "r2", assignedAt: T0, startedAt: T0 + 60_000 });
+    // As a queue opened only by code before this change: rows written, the migration not yet run.
+    sql.exec("DELETE FROM settings WHERE key = 'overflow_launch_start_cleared'");
+    const after = new CiJobStore(sql);
+    expect(after.get(1)?.startedAt).toBeNull();
+    expect(after.get(2)?.startedAt).toBe(T0 + 60_000);
+    // Once only: a row like it later is the router's own.
+    after.update(1, { startedAt: T0 });
+    expect(new CiJobStore(sql).get(1)?.startedAt).toBe(T0);
+  });
+
   it("an overflow job that started on its cloud runner is not taken back", async () => {
     const o = launcher();
     const h = harness({ eligibility: { kind: "eligible", overflow: true }, overflow: o.overflow });

@@ -187,6 +187,14 @@ export class CiJobStore {
     const columns = sql.exec<{ name: string }>("PRAGMA table_info(jobs)").toArray().map((c) => c.name);
     if (!columns.includes("overflow_ref")) sql.exec("ALTER TABLE jobs ADD COLUMN overflow_ref TEXT");
     if (!columns.includes("overflow_attempt")) sql.exec("ALTER TABLE jobs ADD COLUMN overflow_attempt INTEGER");
+    // Before #1452 an overflow launch set started_at with assigned_at, so the reaper never took back a cloud runner no
+    // job started on (one that never came online, or one a runner swap handed on). A start is from in_progress now,
+    // always after the launch: such rows are not started. A job that did start keeps its runner (GitHub will not
+    // delete a busy one).
+    if (this.setting("overflow_launch_start_cleared") === undefined) {
+      sql.exec("UPDATE jobs SET started_at = NULL WHERE state = 'overflow' AND started_at IS NOT NULL AND started_at = assigned_at");
+      this.put("overflow_launch_start_cleared", "1");
+    }
   }
 
   /** False when the delivery was taken before. */
