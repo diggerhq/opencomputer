@@ -12,6 +12,10 @@
 #   ci-runner.sh apply      what the platform wants (work 168 PR 4): the host agent writes `on` or
 #                           `off` to $SP_RUN/ci-want when the gateway's `ci-marker` says so, and
 #                           oc-ci-want.path runs this, which enables or disables when it differs
+#   ci-runner.sh vmm        only what ci-golden/build.sh --disk-only needs, on any Ubuntu with
+#                           KVM (CI's golden build on a GitHub runner, ci-golden.yml): user oc-ci
+#                           (it owns the taps), the pinned VMM and firmware, oc-ci-vm; no
+#                           service, no sudoers, no ci.env (oc-ci-vm's defaults do)
 #
 # CI is on when /etc/opencomputer/ci.enabled exists; the platform sets it for an
 # organization on Max that turned CI on, and removes it when either stops being
@@ -111,7 +115,8 @@ kvm() {
   rm -f "$NO_KVM"
 }
 
-install_all() {
+# The user, KVM, the pinned VMM and firmware, and the root helper: what any VM of CI needs.
+install_vmm() {
   install -d -m 0755 "$ETC"
   getent group kvm >/dev/null || groupadd --system kvm
   if ! id "$USER_" >/dev/null 2>&1; then
@@ -125,6 +130,10 @@ install_all() {
   pinned "$CH_URL/ch-remote-static" "$CH_REMOTE_SHA256" "$LIBEXEC/ch-remote" 0755
   pinned "$FW_URL" "$FW_SHA256" "$SHARE/CLOUDHV.fd" 0644
   install -m 0755 -o root -g root "$HERE/ci-vm.sh" "$LIBEXEC/oc-ci-vm"
+}
+
+install_all() {
+  install_vmm
   install -m 0755 -o root -g root "$HERE/ci-disk.sh" "$LIBEXEC/oc-ci-disk"
 
   local sudoers tmp
@@ -310,6 +319,11 @@ case "${1:-}" in
   install)
     install_all
     ;;
+  vmm)
+    install_vmm
+    [[ -e /dev/kvm ]] || die "no /dev/kvm ($(cat "$NO_KVM" 2>/dev/null || echo 'KVM did not load'))"
+    log "VMM installed ($CH_VERSION)"
+    ;;
   enable)
     install_all
     [[ -e /dev/kvm ]] || die "no /dev/kvm ($(cat "$NO_KVM" 2>/dev/null || echo 'KVM did not load')); CI stays off"
@@ -336,7 +350,7 @@ case "${1:-}" in
     esac
     ;;
   *)
-    echo "usage: ci-runner.sh install | enable | disable | apply" >&2
+    echo "usage: ci-runner.sh install | enable | disable | apply | vmm" >&2
     exit 2
     ;;
 esac

@@ -30,16 +30,27 @@
 # repository. The package is public: the registry is read without credentials.
 set -euo pipefail
 
-REPOSITORY=ghcr.io/diggerhq/computer-session
+# ci-golden-pin.sh runs this same check for CI's golden disk with its own
+# package, workflow and tree (PIN_KIND=ci-golden); nothing else is settable.
+case "${PIN_KIND:-image}" in
+  image)
+    REPOSITORY=ghcr.io/diggerhq/computer-session
+    WORKFLOW=.github/workflows/computer-image.yml
+    CONTEXT=computer/deploy/image ;;
+  ci-golden)
+    REPOSITORY=ghcr.io/diggerhq/oc-ci-golden
+    WORKFLOW=.github/workflows/ci-golden.yml
+    CONTEXT=computer/deploy/vm/ci-golden ;;
+  *) echo "image-pin: PIN_KIND is image or ci-golden" >&2; exit 2 ;;
+esac
 SOURCE=diggerhq/opencomputer
-WORKFLOW=.github/workflows/computer-image.yml
-CONTEXT=computer/deploy/image
 MAIN=refs/heads/main
+ME="${PIN_KIND:-image}-pin"
 
-die() { echo "image-pin: $*" >&2; exit 1; }
+die() { echo "$ME: $*" >&2; exit 1; }
 
 tree="${1:-}" ref="${2:-$MAIN}"
-[[ $tree =~ ^[0-9a-f]{40}$ ]] || { echo "usage: image-pin.sh <tree of $CONTEXT> [<git ref>]" >&2; exit 2; }
+[[ $tree =~ ^[0-9a-f]{40}$ ]] || { echo "usage: $ME.sh <tree of $CONTEXT> [<git ref>]" >&2; exit 2; }
 tag="$tree"
 [[ $ref == "$MAIN" ]] || tag="branch-$tree"
 

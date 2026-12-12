@@ -1,0 +1,231 @@
+name: CI golden disk
+
+# The disk of oc-ci's golden image (work 168), built and pushed to
+# ghcr.io/diggerhq/oc-ci-golden as an OCI artifact. <tree> below is the git
+# tree hash of computer/deploy/vm/ci-golden (build.sh and the guest agent: all
+# that goes into the disk; the VMM that boots it here, pinned in ci-runner.sh,
+# does not, so a VMM bump needs no new disk).
+#
+#   main            pushes :<tree>, the disk releases pin (deploy/ci-golden.pin)
+#   another branch  pushes :branch-<tree>, for test computers only
+#
+# What it ships is the installs' disk only (build.sh --disk-only: Ubuntu, Docker,
+# the Actions runner, the guest agent; 10-20 min of downloads and installs), as
+# two layers: disk.qcow2.zst (zstd -19) and disk.json (what is in it). The
+# snapshot is not: it holds the vCPUs' state, so each computer boots the disk
+# once more and takes its own (deploy/vm/ci-golden-pull.sh, build.sh --from).
+#
+# The trust is computer-image.yml's: a tag proves nothing, every pushed digest
+# gets GitHub's build provenance attestation, and deploy/ci-golden-pin.sh (the
+# release pipeline's check, image-pin.sh's with this package and this file)
+# names only a digest this workflow built on main from that tree. A computer
+# pulls that digest anonymously (the package is public) and checks every
+# blob's sha256 against it.
+#
+# A branch skips the build when :branch-<tree> exists, whoever pushed it.
+# Runs on a push to any branch, by hand (workflow_dispatch), and for a pull
+# request from a fork (builds, never pushes). The only credential is
+# GITHUB_TOKEN. The build needs KVM: GitHub's Linux runners have /dev/kvm.
+
+on:
+  workflow_dispatch:
+  push:
+    branches: ['**']
+    paths:
+      - computer/deploy/vm/ci-golden/**
+      - computer/deploy/vm/ci-runner.sh
+      - computer/deploy/vm/ci-vm.sh
+      - computer/deploy/image-pin.sh
+      - computer/deploy/ci-golden-pin.sh
+      - .github/workflows/ci-golden.yml
+  pull_request:
+    paths:
+      - computer/deploy/vm/ci-golden/**
+      - computer/deploy/vm/ci-runner.sh
+      - computer/deploy/vm/ci-vm.sh
+      - computer/deploy/image-pin.sh
+      - computer/deploy/ci-golden-pin.sh
+      - .github/workflows/ci-golden.yml
+
+permissions:
+  contents: read
+
+env:
+  REPOSITORY: ghcr.io/diggerhq/oc-ci-golden
+  CONTEXT: computer/deploy/vm/ci-golden
+  ARTIFACT_TYPE: application/vnd.opencomputer.ci-golden.v1
+  DISK_TYPE: application/vnd.opencomputer.ci-golden.disk.v1.qcow2+zstd
+  META_TYPE: application/vnd.opencomputer.ci-golden.meta.v1+json
+
+jobs:
+  # The tag, in a job of its own so that the build's concurrency group can name it.
+  tag:
+    name: Tag
+    # A branch of this repository is built by its push; only forks need the pull request.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      tree: ${{ steps.tag.outputs.tree }}
+      tag: ${{ steps.tag.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Tag
+        id: tag
+        run: |
+          tree="$(git rev-parse "HEAD:$CONTEXT")"
+          # refs/heads/main as in computer/deploy/image-pin.sh, which decides what a release runs.
+          if [[ $GITHUB_REF == refs/heads/main ]]; then tag="$tree"; else tag="branch-$tree"; fi
+          printf 'tree=%s\ntag=%s\n' "$tree" "$tag" >> "$GITHUB_OUTPUT"
+
+  disk:
+    name: Build and push
+    needs: tag
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    permissions:
+      contents: read
+      packages: write
+      # The attestation: the run's identity token signs it, and GitHub stores it.
+      id-token: write
+      attestations: write
+    # One build per tag at a time, whatever the branch: the second finds the
+    # tag and skips. A pull request never pushes, so it has a group of its own.
+    concurrency:
+      group: ci-golden-${{ github.event_name == 'pull_request' && github.run_id || needs.tag.outputs.tag }}
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: oras-project/setup-oras@ac735097e22fe643015b0d19645f7c9a69942128 # v2.0.4
+        with:
+          version: 1.4.0
+
+      - name: Tag
+        id: tag
+        env:
+          TREE: ${{ needs.tag.outputs.tree }}
+          TAG: ${{ needs.tag.outputs.tag }}
+        run: |
+          # The checkout is the one the tag job hashed.
+          test "$(git rev-parse "HEAD:$CONTEXT")" = "$TREE"
+          echo "ref=$REPOSITORY:$TAG" >> "$GITHUB_OUTPUT"
+
+      - name: Log in to ghcr.io
+        if: github.event_name != 'pull_request'
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: echo "$GITHUB_TOKEN" | oras login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+
+      - name: Is the disk there already?
+        id: exists
+        env:
+          REF: ${{ steps.tag.outputs.ref }}
+          TREE: ${{ needs.tag.outputs.tree }}
+          EVENT: ${{ github.event_name }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [[ $GITHUB_REF == refs/heads/main ]]; then
+            # On main "there" means built here, by main, from this tree; anything else is built again.
+            if pin="$(computer/deploy/ci-golden-pin.sh "$TREE")"; then
+              echo "$REF is $pin, built by main; nothing to build"
+              echo "found=true" >> "$GITHUB_OUTPUT"
+            else
+              echo "$REF is not a disk main built from this tree; building"
+              echo "found=false" >> "$GITHUB_OUTPUT"
+            fi
+            exit 0
+          fi
+          # Missing only when the registry says so (computer-image.yml's reasoning).
+          if err="$(oras manifest fetch --descriptor "$REF" 2>&1 >/dev/null)"; then
+            echo "$REF exists; nothing to build"
+            echo "found=true" >> "$GITHUB_OUTPUT"
+          elif grep -qiE 'not found|manifest unknown|name unknown' <<<"$err"; then
+            echo "$REF is not in the registry; building"
+            echo "found=false" >> "$GITHUB_OUTPUT"
+          elif [[ $EVENT == pull_request ]]; then
+            echo "::warning::could not look up $REF; building without pushing: $err"
+            echo "found=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "::error::could not tell whether $REF exists: $err"
+            exit 1
+          fi
+
+      - name: KVM and the VMM
+        if: steps.exists.outputs.found == 'false'
+        run: |
+          ls -l /dev/kvm
+          nproc; free -g; df -h / /mnt
+          sudo computer/deploy/vm/ci-runner.sh vmm
+
+      - name: Build the disk
+        if: steps.exists.outputs.found == 'false'
+        id: build
+        run: |
+          # /mnt: the runner's temporary disk, with more room than /.
+          out=/mnt/ci-golden
+          if ! sudo install -d "$out" 2>/dev/null; then out="$RUNNER_TEMP/ci-golden"; fi
+          t0=$SECONDS
+          # The guest's size here only speeds the installs; the disk is the same.
+          sudo CPUS="$(nproc)" MEMORY_MIB=8192 "$CONTEXT/build.sh" --disk-only "$out/disk"
+          echo "disk built in $(( SECONDS - t0 )) s" | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "out=$out" >> "$GITHUB_OUTPUT"
+
+      - name: Install log
+        if: always() && steps.build.conclusion != 'skipped'
+        run: |
+          f="$(ls /mnt/ci-golden/disk/serial-install.log "$RUNNER_TEMP/ci-golden/disk/serial-install.log" 2>/dev/null | head -1)" || true
+          [[ -n $f ]] && sudo tail -n 200 "$f" || echo "no install log"
+
+      - name: Compress
+        if: steps.exists.outputs.found == 'false'
+        env:
+          OUT: ${{ steps.build.outputs.out }}
+        run: |
+          cd "$OUT/disk"
+          sudo chown "$(id -u):$(id -g)" disk.qcow2 disk.json
+          t0=$SECONDS
+          zstd -q -19 -T0 --long=27 disk.qcow2 -o disk.qcow2.zst
+          rm disk.qcow2
+          cat disk.json
+          echo "disk.qcow2.zst: $(du -h disk.qcow2.zst | cut -f1) ($(stat -c %s disk.qcow2.zst) bytes; zstd $(( SECONDS - t0 )) s)" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Push
+        id: push
+        if: github.event_name != 'pull_request' && steps.exists.outputs.found == 'false'
+        env:
+          REF: ${{ steps.tag.outputs.ref }}
+          OUT: ${{ steps.build.outputs.out }}
+        run: |
+          cd "$OUT/disk"
+          oras push "$REF" --artifact-type "$ARTIFACT_TYPE" \
+            --annotation "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
+            --annotation "org.opencontainers.image.revision=$GITHUB_SHA" \
+            "disk.qcow2.zst:$DISK_TYPE" "disk.json:$META_TYPE"
+          # What the tag names in the registry now: the digest computers pull by.
+          digest="$(oras resolve "$REF")"
+          [[ $digest =~ ^sha256:[0-9a-f]{64}$ ]]
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+
+      - name: Attest
+        if: steps.push.outputs.digest != ''
+        uses: actions/attest-build-provenance@v4
+        with:
+          subject-name: ${{ env.REPOSITORY }}
+          subject-digest: ${{ steps.push.outputs.digest }}
+
+      # The release pipeline's own check, on what this run pushed: on main the
+      # line a release is pinned to, on a branch the same check for its test disk.
+      - name: Pin
+        if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || steps.push.outputs.digest != '')
+        env:
+          TREE: ${{ needs.tag.outputs.tree }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          pin="$(computer/deploy/ci-golden-pin.sh "$TREE" "$GITHUB_REF")"
+          echo "\`$pin\` (tree \`$TREE\`, $GITHUB_REF)" | tee -a "$GITHUB_STEP_SUMMARY"
