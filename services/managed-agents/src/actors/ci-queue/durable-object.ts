@@ -13,7 +13,7 @@ import { GitHubCiApi } from "./github-runners.js";
 import type { CiOverflowWiringEnv } from "../../ci-overflow/index.js";
 import { ciQueueOverflow } from "./overflow-wiring.js";
 import { BURST_UNITS, GUARANTEED_UNITS, eligibilityOf } from "./route.js";
-import { CiRouter, IDLE_TICK_MS } from "./router.js";
+import { CiRouter } from "./router.js";
 import { CiJobStore } from "./store.js";
 
 interface AccountMint {
@@ -89,12 +89,10 @@ export class CiQueueDurableObject extends DurableObject<CiQueueEnv> implements C
     if (!bound) this.store.put("accountId", accountId);
   }
 
-  /** The alarm routes: at once when a job waits (or a slot may have freed), else while anything is held. */
+  /** The alarm runs the router: at once when jobs wait or runners idle, else on its tick while anything is active. */
   private async wakeAlarm(): Promise<void> {
-    const waiting = this.store.inState("queued").length > 0;
-    const held = waiting || this.store.inState("assigned", "running", "rejecting", "overflow").length > 0 || this.store.withOverflow().length > 0;
-    if (!held) return;
-    const want = Date.now() + (waiting ? 0 : IDLE_TICK_MS);
+    const want = this.router().wakeAt(Date.now());
+    if (want === null) return;
     const current = await this.ctx.storage.getAlarm();
     if (current === null || current > want) await this.ctx.storage.setAlarm(want);
   }
