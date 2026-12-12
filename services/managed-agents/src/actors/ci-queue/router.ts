@@ -29,7 +29,7 @@ import { type OverflowLauncher, overflowReserveUsd } from "./overflow.js";
 import { type ComputerView, type Eligibility, type FailCode, SIZE_UNITS, WAIT_MS, dashboardCode, failMessage, rejectText, route } from "./route.js";
 import type { CiJob, CiJobStore } from "./store.js";
 
-/** An assigned runner that no job started on within this is taken back. */
+/** An assigned runner, or an overflow job's cloud runner, that no job started on within this is taken back. */
 export const ASSIGN_TIMEOUT_MS = 15 * 60_000;
 /** GitHub's longest job on a self-hosted runner we allow (the default `timeout-minutes`, 360) and some. */
 export const RUN_TIMEOUT_MS = 6 * 60 * 60_000 + 15 * 60_000;
@@ -118,6 +118,8 @@ export class CiRouter {
     const holder = e.runnerId !== undefined ? this.store.byRunner(e.runnerId) : null;
     if (holder?.jobId === job.jobId) {
       if (job.state === "assigned") this.store.update(job.jobId, { state: "running", startedAt: now, ranOn: "computer", runnerName: e.runnerName ?? job.runnerName });
+      // An overflow job is started from its JIT runner's first job, not its launch: the reaper takes back one never started.
+      else if (job.state === "overflow" && job.startedAt === null) this.store.update(job.jobId, { startedAt: now });
       return { outcome: "taken", state: this.store.get(job.jobId)?.state };
     }
     if (!holder) {
@@ -217,7 +219,7 @@ export class CiRouter {
             units: job.units,
             size: job.size,
             assignedAt: job.assignedAt ?? now,
-            startedAt: job.startedAt ?? now,
+            startedAt: null,
             reason: null,
           });
         }
@@ -331,7 +333,7 @@ export class CiRouter {
               ranOn: "overflow",
               reason: null,
               assignedAt: now,
-              startedAt: now,
+              startedAt: null,
               overflowRef: launched.ref,
               runnerId: launched.runnerId ?? null,
               runnerName: launched.runnerName ?? null,
@@ -430,10 +432,31 @@ export class CiRouter {
       if (now - (job.assignedAt ?? job.queuedAt) >= REJECT_TIMEOUT_MS) this.store.update(job.jobId, { state: "done", endedAt: now });
     }
     for (const job of this.store.inState("overflow")) {
-      if (now - (job.startedAt ?? job.assignedAt ?? job.queuedAt) < RUN_TIMEOUT_MS) continue;
-      if (job.runnerId !== null) await this.dropRunner(job, job.runnerId);
-      this.store.update(job.jobId, { state: "done", endedAt: now, reason: "timed out", runnerId: null });
-      this.d.log("warn", "ci.overflow_timed_out", { accountId: this.d.accountId, jobId: job.jobId });
+      if (now - (job.startedAt ?? job.assignedAt ?? job.queuedAt) >= RUN_TIMEOUT_MS) {
+        if (job.runnerId !== null) await this.dropRunner(job, job.runnerId);
+        this.store.update(job.jobId, { state: "done", endedAt: now, reason: "timed out", runnerId: null });
+        this.d.log("warn", "ci.overflow_timed_out", { accountId: this.d.accountId, jobId: job.jobId });
+        continue;
+      }
+      // A cloud runner no job started on (one a swap handed on may be gone already): removed, ended, and the job
+      // routed again with a launch of its own. Its finish comes first, so the ref is never lost to a new launch.
+      if (job.startedAt !== null || now - (job.assignedAt ?? job.queuedAt) < ASSIGN_TIMEOUT_MS) continue;
+      if (job.runnerId !== null) {
+        if (!(await this.dropRunner(job, job.runnerId))) continue;
+        this.store.update(job.jobId, { runnerId: null });
+      }
+      await this.endOverflow(job);
+      if (this.store.get(job.jobId)?.overflowRef !== null) continue;
+      this.store.update(job.jobId, {
+        state: "queued",
+        runnerName: null,
+        assignedAt: null,
+        ranOn: null,
+        units: SIZE_UNITS[job.size],
+        reason: "its overflow runner never started",
+        overflowAttempt: job.overflowAttempt + 1,
+      });
+      this.d.log("warn", "ci.overflow_start_timed_out", { accountId: this.d.accountId, jobId: job.jobId });
     }
     // Ended overflow jobs whose cloud runner is not yet ended and metered (the reaper's, and finishes that failed).
     for (const job of this.store.withOverflow()) {
