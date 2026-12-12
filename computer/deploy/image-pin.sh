@@ -20,7 +20,8 @@
 # GitHub's provenance attestation saying "computer-image.yml, running on
 # refs/heads/main, built this digest": it is signed with the run's own
 # identity. The checks, in order:
-#   1. the tag (<tree> on main, branch-<tree> elsewhere) names a digest in the registry;
+#   1. the tag (<tree> on main, branch-<tree> elsewhere; ci-golden-base: base-<tree>,
+#      branch-base-<tree>) names a digest in the registry;
 #   2. that digest has an attestation from .github/workflows/computer-image.yml
 #      of this repository, run on <git ref>, on a GitHub-hosted runner;
 #   3. the commit that run built has <tree> at computer/deploy/image (an older
@@ -31,7 +32,10 @@
 set -euo pipefail
 
 # ci-golden-pin.sh runs this same check for CI's golden disk with its own
-# package, workflow and tree (PIN_KIND=ci-golden); nothing else is settable.
+# package, workflow and tree (PIN_KIND=ci-golden); ci-golden.yml for the
+# golden's base disk (PIN_KIND=ci-golden-base: the tree of ci-golden/base, tag
+# base-<tree>). Nothing else is settable.
+PREFIX=''
 case "${PIN_KIND:-image}" in
   image)
     REPOSITORY=ghcr.io/diggerhq/computer-session
@@ -41,7 +45,12 @@ case "${PIN_KIND:-image}" in
     REPOSITORY=ghcr.io/diggerhq/oc-ci-golden
     WORKFLOW=.github/workflows/ci-golden.yml
     CONTEXT=computer/deploy/vm/ci-golden ;;
-  *) echo "image-pin: PIN_KIND is image or ci-golden" >&2; exit 2 ;;
+  ci-golden-base)
+    REPOSITORY=ghcr.io/diggerhq/oc-ci-golden
+    WORKFLOW=.github/workflows/ci-golden.yml
+    CONTEXT=computer/deploy/vm/ci-golden/base
+    PREFIX=base- ;;
+  *) echo "image-pin: PIN_KIND is image, ci-golden or ci-golden-base" >&2; exit 2 ;;
 esac
 SOURCE=diggerhq/opencomputer
 MAIN=refs/heads/main
@@ -51,8 +60,8 @@ die() { echo "$ME: $*" >&2; exit 1; }
 
 tree="${1:-}" ref="${2:-$MAIN}"
 [[ $tree =~ ^[0-9a-f]{40}$ ]] || { echo "usage: $ME.sh <tree of $CONTEXT> [<git ref>]" >&2; exit 2; }
-tag="$tree"
-[[ $ref == "$MAIN" ]] || tag="branch-$tree"
+tag="$PREFIX$tree"
+[[ $ref == "$MAIN" ]] || tag="branch-$PREFIX$tree"
 
 registry="${REPOSITORY%%/*}" name="${REPOSITORY#*/}"
 token="$(curl -fsS -m 30 --retry 3 "https://$registry/token?scope=repository:$name:pull" | jq -r .token)" \

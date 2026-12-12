@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # CI's golden from the release (work 168 PR 7): the disk main's CI built
-# (.github/workflows/ci-golden.yml, ci-golden/build.sh --disk-only), pulled by
+# (.github/workflows/ci-golden.yml, ci-golden/build.sh --layer on --base), pulled by
 # the digest the release pins, and snapshotted here (build.sh --from), so
 # turning CI on needs no golden built by hand.
 #
@@ -23,9 +23,15 @@
 #      disk.qcow2.zst.000, ...) each checked against the manifest's sha256 and
 #      size; the parts joined and decompressed (~60 GB), then build.sh --from
 #      boots it once and snapshots it into golden/ghcr-<digest, 12>, which
-#      becomes golden/current. Needs room in CI's root for the parts, the disk
-#      and its snapshot (disk.json's sizes) and 10 GiB, and at least
-#      PULL_MIN_FREE_GIB=140 (the pull's ~80 GB, and jobs' overlays beside it). The
+#      becomes golden/current. A layered disk (disk.json "base.ref": a qcow2
+#      overlay on the runner-images base) needs its
+#      base: golden/.base/<base digest>.qcow2, pulled and checked the same way
+#      (artifact type ci-golden.base.v1) only when no earlier pull has it, and
+#      hard-linked into the golden as base.qcow2, the overlay's backing file. So
+#      a new layer on the same base pulls only the layer. Needs room in CI's
+#      root for the parts, the disks they make and the snapshot (disk.json's
+#      sizes) and 18 GiB; at least PULL_MIN_FREE_GIB=140 when a whole disk
+#      comes (the pull's ~80 GB, and jobs' overlays beside it). The
 #      snapshot's vCPUs and memory are 2x8 with room to grow to MAX_CPUS=8 and
 #      8 GiB + HOTPLUG_MIB=24576 (8x32), so oc-ci can resize a clone to 4x16 or
 #      8x32 after restore (4x16 verified; 8x32 not yet).
@@ -34,7 +40,8 @@
 #      with no clone running (a restart cancels every job), else the next
 #      timer run tries again.
 #   4. Every other ghcr-* golden is removed once oc-ci no longer serves it.
-#      A golden built by hand (any other name) is never removed.
+#      A golden built by hand (any other name) is never removed. Then every
+#      golden/.base/*.qcow2 that no golden links (link count 1).
 #
 # Test hooks (src/ci/vm-ci-golden-pull.test.ts): OC_CI_PULL_MARKER, OC_CI_PULL_ENV,
 # OC_CI_PULL_PIN, OC_CI_PULL_REGISTRY (http(s)://host[:port] instead of
@@ -52,6 +59,7 @@ BUILD="${OC_CI_PULL_BUILD:-$HERE/ci-golden/build.sh}"
 LOCK="${OC_CI_PULL_LOCK:-/run/oc-ci-golden-pull.lock}"
 REPOSITORY=ghcr.io/diggerhq/oc-ci-golden
 ARTIFACT_TYPE=application/vnd.opencomputer.ci-golden.v1
+BASE_TYPE=application/vnd.opencomputer.ci-golden.base.v1
 DISK_TYPE=application/vnd.opencomputer.ci-golden.disk.v1.qcow2+zstd
 META_TYPE=application/vnd.opencomputer.ci-golden.meta.v1+json
 PULL_MIN_FREE_GIB="${PULL_MIN_FREE_GIB:-140}"
@@ -109,46 +117,88 @@ else
   token="$(curl -fsS -m 30 --retry 3 "$REGISTRY/token?scope=repository:$repo:pull" | jq -r .token)" \
     || die "no pull token from $host"
   auth() { printf 'Authorization: Bearer %s\n' "$token"; }
-  work="$GOLDEN/.pull-${hex::12}"
+  work="$GOLDEN/.pull-${hex::12}" base_dir=''
   rm -rf "$work"; install -d -m 0700 "$work"
-  trap 'rm -rf "$work"' EXIT
-  curl "${DL[@]}" -fsS -H @<(auth) -H 'Accept: application/vnd.oci.image.manifest.v1+json' \
-    "$REGISTRY/v2/$repo/manifests/$digest" -o "$work/manifest.json" || die "no manifest $digest in $REPOSITORY"
-  echo "$hex  $work/manifest.json" | sha256sum -c --status || die "the manifest the registry sent is not $digest"
-  [[ "$(jq -r '.artifactType // .config.mediaType' "$work/manifest.json")" == "$ARTIFACT_TYPE" ]] \
-    || die "$pin is not a CI golden disk ($ARTIFACT_TYPE)"
-  # Each layer by its own digest, checked against it and its size: only what the pinned manifest names.
+  trap 'rm -rf "$work" ${base_dir:+"$base_dir"}' EXIT
+  # blob <dir> <digest> <size> <name>: a layer by its own digest, checked against it and its
+  # size: only what the pinned manifest names.
   blob() {
-    local d=$1 size=$2 out=$3
+    local w=$1 d=$2 size=$3 out=$4
     [[ $d =~ ^sha256:[0-9a-f]{64}$ && $size =~ ^[0-9]+$ ]] || die "$pin names a malformed layer for $out"
-    curl "${DL[@]}" -fsSL -H @<(auth) "$REGISTRY/v2/$repo/blobs/$d" -o "$work/$out" || die "download of $out ($d) failed"
-    [[ "$(stat -c %s "$work/$out")" == "$size" ]] || die "$out is not $size bytes"
-    echo "${d#sha256:}  $work/$out" | sha256sum -c --status || die "$out is not $d"
+    curl "${DL[@]}" -fsSL -H @<(auth) "$REGISTRY/v2/$repo/blobs/$d" -o "$w/$out" || die "download of $out ($d) failed"
+    [[ "$(stat -c %s "$w/$out")" == "$size" ]] || die "$out is not $size bytes"
+    echo "${d#sha256:}  $w/$out" | sha256sum -c --status || die "$out is not $d"
   }
-  # disk.json: one layer. The disk: its parts, in their names' order (disk.qcow2.zst.000, ...).
-  read -r d size < <(jq -r --arg t "$META_TYPE" '[.layers[] | select(.mediaType == $t)] | if length == 1 then "\(.[0].digest) \(.[0].size)" else "- -" end' "$work/manifest.json")
-  blob "$d" "$size" disk.json
-  mapfile -t parts < <(jq -r --arg t "$DISK_TYPE" '[.layers[] | select(.mediaType == $t)]
-    | sort_by(.annotations["org.opencontainers.image.title"]) | .[] | "\(.digest) \(.size) \(.annotations["org.opencontainers.image.title"])"' "$work/manifest.json")
-  (( ${#parts[@]} > 0 )) || die "$pin has no $DISK_TYPE layer"
-  # Room for the parts, the disk they make and its snapshot (the golden's memory), and some.
-  zst="$(jq --arg t "$DISK_TYPE" '[.layers[] | select(.mediaType == $t) | .size] | add' "$work/manifest.json")"
-  alloc="$(jq -r '.diskAllocatedBytes // .diskBytes // 0' "$work/disk.json")"
-  [[ $zst =~ ^[0-9]+$ && $alloc =~ ^[0-9]+$ ]] || die "$pin's sizes are malformed"
-  need_gib=$(( (zst + alloc) / 1073741824 + 8 + 10 ))
-  (( need_gib >= PULL_MIN_FREE_GIB )) || need_gib=$PULL_MIN_FREE_GIB
+  # manifest <dir> <digest> <artifact type> <what>: <dir>/manifest.json, checked, and its disk.json.
+  manifest() {
+    local w=$1 d=$2 type=$3 what=$4 m size
+    curl "${DL[@]}" -fsS -H @<(auth) -H 'Accept: application/vnd.oci.image.manifest.v1+json' \
+      "$REGISTRY/v2/$repo/manifests/$d" -o "$w/manifest.json" || die "no manifest $d in $REPOSITORY"
+    echo "${d#sha256:}  $w/manifest.json" | sha256sum -c --status || die "the manifest the registry sent is not $d"
+    [[ "$(jq -r '.artifactType // .config.mediaType' "$w/manifest.json")" == "$type" ]] \
+      || die "$REPOSITORY@$d is not a $what ($type)"
+    read -r m size < <(jq -r --arg t "$META_TYPE" '[.layers[] | select(.mediaType == $t)] | if length == 1 then "\(.[0].digest) \(.[0].size)" else "- -" end' "$w/manifest.json")
+    blob "$w" "$m" "$size" disk.json
+  }
+  # bytes <dir>: what its disk takes to pull: the parts and the disk they make (disk.json's sizes).
+  bytes() {
+    local zst alloc
+    zst="$(jq --arg t "$DISK_TYPE" '[.layers[] | select(.mediaType == $t) | .size] | add // 0' "$1/manifest.json")"
+    alloc="$(jq -r '.diskAllocatedBytes // .diskBytes // 0' "$1/disk.json")"
+    [[ $zst =~ ^[0-9]+$ && $alloc =~ ^[0-9]+$ ]] || die "$pin's sizes are malformed"
+    echo $(( zst + alloc ))
+  }
+  # disk <dir> <ref>: its parts, in their names' order (disk.qcow2.zst.000, ...), into <dir>/disk.qcow2.
+  disk() {
+    local w=$1 r=$2 i=0 p d size title parts
+    mapfile -t parts < <(jq -r --arg t "$DISK_TYPE" '[.layers[] | select(.mediaType == $t)]
+      | sort_by(.annotations["org.opencontainers.image.title"]) | .[] | "\(.digest) \(.size) \(.annotations["org.opencontainers.image.title"])"' "$w/manifest.json")
+    (( ${#parts[@]} > 0 )) || die "$r has no $DISK_TYPE layer"
+    for p in "${parts[@]}"; do
+      read -r d size title <<<"$p"
+      [[ $title == "$(printf 'disk.qcow2.zst.%03d' "$i")" ]] || die "$r's disk parts are not disk.qcow2.zst.000 on: '$title'"
+      blob "$w" "$d" "$size" "$title"
+      i=$(( i + 1 ))
+    done
+    log "$r: ${#parts[@]} parts, $(( $(cat "$w"/disk.qcow2.zst.* | wc -c) / 1048576 )) MiB; decompressing"
+    cat "$w"/disk.qcow2.zst.* | zstd -d -q --long=27 -o "$w/disk.qcow2"
+    rm -f "$w"/disk.qcow2.zst.*
+  }
+
+  manifest "$work" "$digest" "$ARTIFACT_TYPE" "CI golden disk"
+  # A layer names its base (disk.json "base.ref"): kept in golden/.base/<digest>.qcow2, hard-linked
+  # into each golden on it as base.qcow2 (the layer's backing file), pulled only when no golden has it.
+  base_ref="$(jq -r '.base.ref // empty' "$work/disk.json")" cached='' need=0
+  if [[ -n $base_ref ]]; then
+    [[ $base_ref =~ ^ghcr\.io/diggerhq/oc-ci-golden@(sha256:([0-9a-f]{64}))$ ]] \
+      || die "$pin names a base that is not $REPOSITORY@sha256:<digest>: '$base_ref'"
+    base_digest="${BASH_REMATCH[1]}" base_hex="${BASH_REMATCH[2]}"
+    cached="$GOLDEN/.base/$base_hex.qcow2"
+    if [[ -f $cached ]]; then
+      log "its base $base_ref is here already"
+    else
+      base_dir="$GOLDEN/.base/.pull-${base_hex::12}"
+      install -d -m 0755 "$GOLDEN/.base"
+      rm -rf "$base_dir"; install -d -m 0700 "$base_dir"
+      manifest "$base_dir" "$base_digest" "$BASE_TYPE" "CI golden base disk"
+      need="$(bytes "$base_dir")"
+    fi
+  fi
+  # Room for the parts, the disks they make and the snapshot (the golden's memory), and some; at
+  # least PULL_MIN_FREE_GIB when a whole disk comes (a base, or a disk without one).
+  need_gib=$(( ($(bytes "$work") + need) / 1073741824 + 8 + 10 ))
+  if [[ -z $base_ref || -n $base_dir ]] && (( need_gib < PULL_MIN_FREE_GIB )); then need_gib=$PULL_MIN_FREE_GIB; fi
   free_gib=$(( $(df --output=avail -k "$GOLDEN" | tail -1) / 1048576 ))
   (( free_gib >= need_gib )) || die "$GOLDEN has $free_gib GiB free; this pull needs $need_gib"
-  i=0
-  for p in "${parts[@]}"; do
-    read -r d size title <<<"$p"
-    [[ $title == "$(printf 'disk.qcow2.zst.%03d' "$i")" ]] || die "$pin's disk parts are not disk.qcow2.zst.000 on: '$title'"
-    blob "$d" "$size" "$title"
-    i=$(( i + 1 ))
-  done
-  log "${#parts[@]} parts, $(( zst / 1048576 )) MiB; decompressing"
-  cat "$work"/disk.qcow2.zst.* | zstd -d -q --long=27 -o "$work/disk.qcow2"
-  rm -f "$work"/disk.qcow2.zst.*
+  if [[ -n $base_dir ]]; then
+    disk "$base_dir" "$base_ref"
+    chmod 0440 "$base_dir/disk.qcow2"
+    chown oc-ci:oc-ci "$base_dir/disk.qcow2" 2>/dev/null || true
+    mv "$base_dir/disk.qcow2" "$cached"
+    rm -rf "$base_dir"
+  fi
+  disk "$work" "$pin"
+  if [[ -n $cached ]]; then ln "$cached" "$work/base.qcow2"; fi
   log "snapshotting it here (build.sh --from)"
   GOLDEN_SOURCE="$pin" CI_ROOT="$CI_ROOT" MAX_CPUS="$MAX_CPUS" HOTPLUG_MIB="$HOTPLUG_MIB" \
     bash "$BUILD" --from "$work/disk.qcow2" "$name"
@@ -181,4 +231,10 @@ for d in "$GOLDEN"/ghcr-*; do
   [[ $n == "$current" || $n == "$serving" ]] && continue
   log "removing golden/$n (neither current nor served)"
   rm -rf "$d"
+done
+# Bases no golden holds (one link: the cache's own).
+for b in "$GOLDEN"/.base/*.qcow2; do
+  [[ -f $b && "$(stat -c %h "$b")" == 1 ]] || continue
+  log "removing base $(basename "$b" .qcow2) (no golden on it)"
+  rm -f "$b"
 done

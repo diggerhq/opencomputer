@@ -1,11 +1,22 @@
 // CI's golden from the release (deploy/vm/ci-golden-pull.sh) is a shell script;
 // this runs it against a fake registry (token, manifest and blobs over HTTP),
-// a stub build.sh (--from: checks the disk it is given and lays the golden out
-// as build.sh does), a stub systemctl and a canned oc-ci status. Also
+// a stub build.sh (--from: checks the disk it is given, and a layer's base.qcow2
+// beside it, and lays the golden out as build.sh does), a stub systemctl and a canned oc-ci status. Also
 // ci-golden/build.sh's argument checks, which come before anything else.
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, symlinkSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  readlinkSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -17,6 +28,7 @@ const BUILD = path.resolve(import.meta.dirname, '../../deploy/vm/ci-golden/build
 const HAS_ZSTD = spawnSync('zstd', ['--version']).status === 0;
 const REPO = 'diggerhq/oc-ci-golden';
 const DISK = Buffer.from('QFI\xfb fake qcow2 for the test\n'.repeat(100), 'latin1');
+const BASE_DISK = Buffer.from('QFI\xfb fake base qcow2 for the test\n'.repeat(100), 'latin1');
 const sha = (b: Buffer | string) => createHash('sha256').update(b).digest('hex');
 
 interface Artifact {
@@ -30,15 +42,18 @@ interface Artifact {
  * parts (disk.qcow2.zst.000, ...), one layer each, by mediaType and title. The parts are
  * listed out of order (the pull orders them by title).
  */
-function artifact(dir: string, opts: { corruptDisk?: boolean; artifactType?: string; allocatedBytes?: number; titles?: string[] } = {}): Artifact {
+function artifact(
+  dir: string,
+  opts: { corruptDisk?: boolean; artifactType?: string; allocatedBytes?: number; titles?: string[]; disk?: Buffer; meta?: object } = {},
+): Artifact {
   const raw = path.join(dir, 'disk.qcow2');
-  writeFileSync(raw, DISK);
+  writeFileSync(raw, opts.disk ?? DISK);
   const z = spawnSync('zstd', ['-q', '-f', '--long=27', raw, '-o', `${raw}.zst`]);
   if (z.status !== 0) throw new Error(`zstd: ${z.stderr}`);
   const zst = readFileSync(`${raw}.zst`);
   const third = Math.ceil(zst.length / 3);
   const parts = [0, 1, 2].map((i) => zst.subarray(i * third, (i + 1) * third));
-  const meta = Buffer.from(`{"runnerVersion":"2.339.0","diskAllocatedBytes":${opts.allocatedBytes ?? DISK.length}}\n`);
+  const meta = Buffer.from(`${JSON.stringify({ runnerVersion: '2.339.0', diskAllocatedBytes: opts.allocatedBytes ?? DISK.length, ...opts.meta })}\n`);
   const layer = (b: Buffer, mediaType: string, title: string) => ({
     mediaType,
     digest: `sha256:${sha(b)}`,
@@ -67,9 +82,25 @@ function artifact(dir: string, opts: { corruptDisk?: boolean; artifactType?: str
   return { manifest, digest: `sha256:${sha(manifest)}`, blobs };
 }
 
+/** A base (ci-golden.yml's base job) and a layer on it, the layer naming it in disk.json "base.ref". */
+function layered(
+  runnerVersion = '2.339.0',
+  base = artifact(mkdtempSync(path.join(tmpdir(), 'oc-ci-base-')), {
+    disk: BASE_DISK,
+    artifactType: 'application/vnd.opencomputer.ci-golden.base.v1',
+  }),
+) {
+  const layer = artifact(mkdtempSync(path.join(tmpdir(), 'oc-ci-art-')), {
+    meta: { runnerVersion, base: { ref: `ghcr.io/${REPO}@${base.digest}` } },
+  });
+  return { base, layer };
+}
+
 let server: Server;
 let registry = '';
 let current: Artifact | undefined;
+/** Served besides current, by digest: bases. */
+let others: Artifact[] = [];
 const requests: string[] = [];
 beforeAll(async () => {
   server = createServer((req, res) => {
@@ -78,8 +109,12 @@ beforeAll(async () => {
     if (url.startsWith('/token?')) return res.end(JSON.stringify({ token: 'anon' }));
     if (req.headers.authorization !== 'Bearer anon') return res.writeHead(401).end();
     const m = url.match(/^\/v2\/diggerhq\/oc-ci-golden\/(manifests|blobs)\/(sha256:[0-9a-f]{64})$/);
-    const body =
-      !current || !m ? undefined : m[1] === 'manifests' ? (m[2] === current.digest ? current.manifest : undefined) : current.blobs.get(m[2]);
+    const all = [...(current ? [current] : []), ...others];
+    const body = !m
+      ? undefined
+      : m[1] === 'manifests'
+        ? all.find((a) => a.digest === m[2])?.manifest
+        : all.map((a) => a.blobs.get(m[2])).find(Boolean);
     if (!body) return res.writeHead(404).end();
     res.end(body);
   });
@@ -94,7 +129,13 @@ set -euo pipefail
 echo "build $* source=$GOLDEN_SOURCE hotplug=$MAX_CPUS/$HOTPLUG_MIB" >> "$STUB/log"
 cmp -s "$2" "$STUB/expected-disk" || { echo "not the disk" >&2; exit 1; }
 [ -f "$(dirname "$2")/disk.json" ] || { echo "no disk.json" >&2; exit 1; }
+b="$(dirname "$2")/base.qcow2"
+if [ -f "$STUB/expected-base" ]; then
+  cmp -s "$b" "$STUB/expected-base" || { echo "not the base" >&2; exit 1; }
+  [ "$(stat -c %h "$b")" -ge 2 ] || { echo "base.qcow2 is not linked from the cache" >&2; exit 1; }
+elif [ -e "$b" ]; then echo "a base.qcow2 for a disk without one" >&2; exit 1; fi
 d="$CI_ROOT/golden/$3"; mkdir -p "$d"
+if [ -f "$b" ]; then mv "$b" "$d/base.qcow2"; fi
 printf '{"name":"%s","cpus":2,"memoryMiB":8192,"source":"%s"}\\n' "$3" "$GOLDEN_SOURCE" > "$d/golden.json"
 ln -sfn "$3" "$CI_ROOT/golden/current"
 `;
@@ -123,7 +164,7 @@ function fixture(setup: { pin?: string | null; enabled?: boolean; env?: string; 
   if (setup.pin !== null) writeFileSync(path.join(dir, 'ci-golden.pin'), `${setup.pin ?? `ghcr.io/${REPO}@${current?.digest}`}\n`);
   if (setup.status !== null) writeFileSync(path.join(stub, 'status.json'), JSON.stringify(setup.status ?? { ok: true, clones: [] }));
   if (setup.active) writeFileSync(path.join(stub, 'active'), '');
-  const run = () =>
+  const run = (env: Record<string, string> = {}) =>
     new Promise<{ code: number | null; out: string; err: string; log: string[] }>((resolve) => {
       const p = spawn('bash', [SCRIPT], {
         env: {
@@ -137,6 +178,7 @@ function fixture(setup: { pin?: string | null; enabled?: boolean; env?: string; 
           OC_CI_PULL_STATUS: `cat "${path.join(stub, 'status.json')}"`,
           OC_CI_PULL_LOCK: path.join(dir, 'lock'),
           PULL_MIN_FREE_GIB: setup.minFreeGib ?? '0',
+          ...env,
         },
       });
       let out = '';
@@ -146,10 +188,15 @@ function fixture(setup: { pin?: string | null; enabled?: boolean; env?: string; 
       p.on('close', (code) => resolve({ code, out, err, log: readFileSync(path.join(stub, 'log'), 'utf8').trim().split('\n').filter(Boolean) }));
     });
   const status = (s: object) => writeFileSync(path.join(stub, 'status.json'), JSON.stringify(s));
-  return { dir, root, run, status };
+  const pin = (a: Artifact) => writeFileSync(path.join(dir, 'ci-golden.pin'), `ghcr.io/${REPO}@${a.digest}\n`);
+  const expectBase = (b: Buffer) => writeFileSync(path.join(stub, 'expected-base'), b);
+  return { dir, root, run, status, pin, expectBase };
 }
 
 describe.skipIf(!HAS_ZSTD)('deploy/vm/ci-golden-pull.sh', () => {
+  beforeAll(() => {
+    others = [];
+  });
   it('pulls the pinned digest, checks it, snapshots it with build.sh --from, and restarts an idle oc-ci serving another golden', async () => {
     current = artifact(mkdtempSync(path.join(tmpdir(), 'oc-ci-art-')));
     const f = fixture({ status: { ok: true, golden: 'noble-old', clones: [] }, active: true });
@@ -249,6 +296,80 @@ describe.skipIf(!HAS_ZSTD)('deploy/vm/ci-golden-pull.sh', () => {
     expect(requests).toEqual([]);
   });
 
+  it("pulls a layer's base once into golden/.base, links it beside the layer, and drops it when no golden is on it", async () => {
+    const one = layered('2.339.0');
+    current = one.layer;
+    others = [one.base];
+    const f = fixture({ status: { ok: true, clones: [] } });
+    f.expectBase(BASE_DISK);
+    const cache = path.join(f.root, `golden/.base/${one.base.digest.slice(7)}.qcow2`);
+    requests.length = 0;
+    const r = await f.run();
+    expect(r.code, r.err).toBe(0);
+    expect(requests.filter((u) => u.includes('/manifests/'))).toEqual([
+      `/v2/${REPO}/manifests/${one.layer.digest}`,
+      `/v2/${REPO}/manifests/${one.base.digest}`,
+    ]);
+    const first = `ghcr-${one.layer.digest.slice(7, 19)}`;
+    expect(readFileSync(cache)).toEqual(BASE_DISK);
+    expect(statSync(cache).mode & 0o777).toBe(0o440);
+    expect(statSync(cache).nlink).toBe(2);
+    expect(statSync(path.join(f.root, 'golden', first, 'base.qcow2')).ino).toBe(statSync(cache).ino);
+    expect(readdirSync(path.join(f.root, 'golden/.base'))).toEqual([path.basename(cache)]);
+
+    // A new layer on the same base: only the layer comes, and it needs no floor of room.
+    const two = layered('2.340.0', one.base);
+    current = two.layer;
+    f.pin(two.layer);
+    requests.length = 0;
+    const again = await f.run({ PULL_MIN_FREE_GIB: String(2 ** 40) });
+    expect(again.code, again.err).toBe(0);
+    expect(again.out).toContain('is here already');
+    expect(requests.filter((u) => u.includes('/manifests/'))).toEqual([`/v2/${REPO}/manifests/${two.layer.digest}`]);
+    expect(requests.some((u) => [...one.base.blobs.keys()].some((d) => u.endsWith(d)))).toBe(false);
+    expect(existsSync(path.join(f.root, 'golden', first))).toBe(false);
+    expect(statSync(cache).nlink).toBe(2);
+
+    // A layer on another base: that base comes (with the floor), and the old one goes with its last golden.
+    const BASE2 = Buffer.from('QFI\xfb another base\n'.repeat(50), 'latin1');
+    const three = layered(
+      '2.340.0',
+      artifact(mkdtempSync(path.join(tmpdir(), 'oc-ci-base-')), { disk: BASE2, artifactType: 'application/vnd.opencomputer.ci-golden.base.v1' }),
+    );
+    current = three.layer;
+    others = [three.base];
+    f.pin(three.layer);
+    f.expectBase(BASE2);
+    const floor = await f.run({ PULL_MIN_FREE_GIB: String(2 ** 40) });
+    expect(floor.code).toBe(1);
+    expect(floor.err).toMatch(new RegExp(`GiB free; this pull needs ${2 ** 40}$`, 'm'));
+    const third = await f.run();
+    expect(third.code, third.err).toBe(0);
+    expect(existsSync(cache)).toBe(false);
+    expect(readdirSync(path.join(f.root, 'golden/.base'))).toEqual([`${three.base.digest.slice(7)}.qcow2`]);
+  });
+
+  it('refuses a base that is not a base, or not in oc-ci-golden', async () => {
+    const wrong = layered('2.339.0', artifact(mkdtempSync(path.join(tmpdir(), 'oc-ci-base-')), { disk: BASE_DISK }));
+    current = wrong.layer;
+    others = [wrong.base];
+    const f = fixture({});
+    f.expectBase(BASE_DISK);
+    const r = await f.run();
+    expect(r.code).toBe(1);
+    expect(r.err).toMatch(/is not a CI golden base disk/);
+    expect(r.log.filter((l) => l.startsWith('build'))).toEqual([]);
+    expect(readdirSync(path.join(f.root, 'golden/.base'))).toEqual([]);
+
+    current = artifact(mkdtempSync(path.join(tmpdir(), 'oc-ci-art-')), {
+      meta: { base: { ref: `ghcr.io/diggerhq/other@sha256:${'a'.repeat(64)}` } },
+    });
+    const elsewhere = await fixture({}).run();
+    expect(elsewhere.code).toBe(1);
+    expect(elsewhere.err).toMatch(/names a base that is not ghcr.io\/diggerhq\/oc-ci-golden@sha256/);
+    others = [];
+  });
+
   it('makes an earlier pull of the pin current again without pulling', async () => {
     current = artifact(mkdtempSync(path.join(tmpdir(), 'oc-ci-art-')));
     const f = fixture({ status: null });
@@ -267,13 +388,16 @@ describe.skipIf(!HAS_ZSTD)('deploy/vm/ci-golden-pull.sh', () => {
 
 describe('deploy/vm/ci-golden/build.sh arguments', () => {
   const build = (...args: string[]) => spawnSync('bash', [BUILD, ...args], { encoding: 'utf8', env: { PATH: process.env.PATH } });
-  it('refuses what is not <name>, --disk-only <outdir> or --from <disk> <name>, before anything runs', () => {
+  it('refuses what is not <name>, --base <outdir>, --layer <base.qcow2> <outdir> or --from <disk> <name>, before anything runs', () => {
     for (const args of [
       [],
       ['Bad Name'],
       ['current'],
-      ['--disk-only'],
-      ['--disk-only', '/tmp/x', 'extra'],
+      ['--disk-only', '/tmp/x'],
+      ['--base'],
+      ['--base', '/tmp/x', 'extra'],
+      ['--layer', '/tmp/base.qcow2'],
+      ['--layer', '/tmp/base.qcow2', '/tmp/x', 'extra'],
       ['--from', '/tmp/d.qcow2'],
       ['--from', '/tmp/d.qcow2', '../x'],
       ['a', 'b'],
@@ -283,9 +407,14 @@ describe('deploy/vm/ci-golden/build.sh arguments', () => {
       expect(r.stderr, JSON.stringify(args)).toMatch(/usage: build.sh/);
     }
   });
-  it('takes the three forms (and then needs root)', () => {
+  it('takes the four forms (and then needs root)', () => {
     if (process.getuid?.() === 0) return;
-    for (const args of [['noble-2x8'], ['--disk-only', '/tmp/x'], ['--from', '/tmp/d.qcow2', 'ghcr-0123456789ab']]) {
+    for (const args of [
+      ['noble-2x8'],
+      ['--base', '/tmp/x'],
+      ['--layer', '/tmp/base.qcow2', '/tmp/x'],
+      ['--from', '/tmp/d.qcow2', 'ghcr-0123456789ab'],
+    ]) {
       const r = build(...args);
       expect(r.stderr, JSON.stringify(args)).toMatch(/run as root/);
     }

@@ -4,6 +4,10 @@
 //
 //   golden.json   what it is: { name, cpus, memoryMiB, hotplug?, createdAt }
 //   disk.qcow2    its frozen disk, the backing file of every clone's overlay
+//   base.qcow2    when disk.qcow2 is a layer (a pulled golden): its backing file, by the
+//                 relative name base.qcow2, a hard link of <root>/golden/.base/<digest>.qcow2
+//                 that every golden on that base shares (qemu-img and Cloud Hypervisor
+//                 resolve it beside disk.qcow2)
 //   snapshot/     Cloud Hypervisor's snapshot (config.json, state.json, memory-ranges)
 //
 // `<root>/golden/current` is a symlink to the one in use. The snapshot is staged

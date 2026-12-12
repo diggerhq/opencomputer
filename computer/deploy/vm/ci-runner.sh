@@ -12,7 +12,7 @@
 #   ci-runner.sh apply      what the platform wants (work 168 PR 4): the host agent writes `on` or
 #                           `off` to $SP_RUN/ci-want when the gateway's `ci-marker` says so, and
 #                           oc-ci-want.path runs this, which enables or disables when it differs
-#   ci-runner.sh vmm        only what ci-golden/build.sh --disk-only needs, on any Ubuntu with
+#   ci-runner.sh vmm        only what ci-golden/build.sh --base/--layer need, on any Ubuntu with
 #                           KVM (CI's golden build on a GitHub runner, ci-golden.yml): user oc-ci
 #                           (it owns the taps), the pinned VMM and firmware, oc-ci-vm and a
 #                           ci.env of defaults (when missing); no service, no sudoers

@@ -1,11 +1,13 @@
 #!/bin/bash
-# The golden's installs, inside the VM build.sh boots (work 168): GitHub's
-# ubuntu-24.04 hosted runner image, built from actions/runner-images at a pinned
-# release (RUNNER_IMAGES_TAG, its commit checked) by running what its Packer
-# template (images/ubuntu/templates/build.ubuntu-24_04.pkr.hcl) runs, in its
-# order and the way it runs it; then ours: user runner, the Actions runner in
-# /opt/runner, the guest agent. As Blacksmith, Ubicloud and RunsOn do: jobs
-# find the tools GitHub's runners have (shellcheck, the hosted tool cache, ...).
+# The golden's base disk, inside the VM build.sh --base boots (work 168):
+# GitHub's ubuntu-24.04 hosted runner image, built from actions/runner-images at
+# a pinned release (base.env: RUNNER_IMAGES_TAG, its commit checked) by running
+# what its Packer template (images/ubuntu/templates/build.ubuntu-24_04.pkr.hcl)
+# runs, in its order and the way it runs it, then GitHub's provisioning (user
+# runner). As Blacksmith, Ubicloud and RunsOn do: jobs find the tools GitHub's
+# runners have (shellcheck, the hosted tool cache, ...). Ours (the Actions
+# runner, the guest agent) is the layer on top (../layer.sh), so a change to it
+# never rebuilds this.
 #
 #   runner-images.sh 1   first install boot (cloud-init runcmd): the template up to
 #                        its reboot (list-dpkg.sh); the VM powers off and build.sh
@@ -15,8 +17,9 @@
 #                        post-build validation), then what GitHub's deprovisioning
 #                        and provisioning do: the build user goes, user runner is
 #                        made from the /etc/skel the scripts filled (nvm, rustup,
-#                        dotnet tools) and /opt/post-generation runs for it; then
-#                        ours, and the VM powers off
+#                        dotnet tools) and /opt/post-generation runs for it; the
+#                        base is cleaned for the layer's boot (cloud-init stays
+#                        on, cleaned, for its seed) and the VM powers off
 #
 # Packer runs each script as its build user through sudo ("sudo sh -c '{{ .Vars }}
 # {{ .Path }}'", so SUDO_USER is set: install-pypy.sh reads it); so does this,
@@ -29,11 +32,11 @@
 # newer tag has it, so it is dropped then), and skips the one test of Azure's
 # disks (sd*, nvme*n*) where there are none (the VM's are virtio-blk).
 #
-# Settings: /etc/oc-ci-golden.env (build.sh writes it): RUNNER_IMAGES_TAG,
-# RUNNER_IMAGES_COMMIT, RUNNER_VERSION, RUNNER_SHA256 (may be empty).
+# Settings: /etc/oc-ci-golden.env (seed.sh writes base.env there): RUNNER_IMAGES_TAG,
+# RUNNER_IMAGES_COMMIT.
 # Output: /var/log/oc-ci-golden/<phase>.log; the console (build.sh's serial log)
 # gets one line per step with the time, the end of the log when a step fails, and
-# OC-CI-GOLDEN-PHASE1-OK / OC-CI-GOLDEN-INSTALL-OK when a phase is done (and
+# OC-CI-GOLDEN-PHASE1-OK / OC-CI-GOLDEN-BASE-OK when a phase is done (and
 # OC-CI-GOLDEN-PHASE2 when phase 2 starts: build.sh gives up without it in 15 min).
 set -Eeuo pipefail
 
@@ -240,33 +243,18 @@ chmod 0440 /etc/sudoers.d/runner
 [[ "$(tail -1 /etc/passwd | cut -d: -f1)" == runner ]]
 for s in /opt/post-generation/*.sh; do STEP="post-generation/$(basename "$s")"; say "$STEP"; bash "$s"; done
 
-STEP=actions-runner
-say "actions/runner $RUNNER_VERSION in /opt/runner"
-tgz="actions-runner-linux-x64-$RUNNER_VERSION.tar.gz"
-curl -fsSL --retry 8 --retry-delay 3 --retry-all-errors --connect-timeout 20 -o "/tmp/$tgz" \
-  "https://github.com/actions/runner/releases/download/v$RUNNER_VERSION/$tgz"
-if [[ -n ${RUNNER_SHA256:-} ]]; then echo "$RUNNER_SHA256  /tmp/$tgz" | sha256sum -c; fi
-install -d /opt/runner
-tar -xzf "/tmp/$tgz" -C /opt/runner
-rm -f "/tmp/$tgz"
-/opt/runner/bin/installdependencies.sh
-chown -R runner:runner /opt/runner
-
-STEP=ours
-say "guest agent; timers off; deprovision"
-systemctl enable oc-ci-guest.service docker.service
-for u in apt-daily.timer apt-daily-upgrade.timer unattended-upgrades.service motd-news.timer; do
-  systemctl disable --now "$u" 2>/dev/null || true
-done
+STEP=clean
+say "cleaning the base for the layer's boot"
 for t in shellcheck docker git jq node python3 pwsh gh az aws kubectl; do command -v "$t" >/dev/null || { say "no $t"; exit 1; }; done
 printf 'OC-CI-GOLDEN-DOCKER=%s\nOC-CI-GOLDEN-TESTS=%s\n' "$(docker --version)" "$tests" > /dev/console
 df -h / > /dev/console
 apt-get clean
-rm -rf "$SRC" /tmp/* /root/.cache
-touch /etc/cloud/cloud-init.disabled
+rm -rf "$SRC" /tmp/* /root/.cache /etc/oc-ci-golden.env /usr/local/sbin/oc-ci-golden-install \
+  /etc/systemd/system/oc-ci-golden-install.service
 truncate -s0 /etc/machine-id
+# cloud-init stays on, as on a fresh instance: the layer's boot is its next, with the layer's seed.
 cloud-init clean --logs
 # Freed blocks back to the disk (the VMM punches holes in the qcow2): a smaller file to ship.
 fstrim -av || true
 sync
-say OC-CI-GOLDEN-INSTALL-OK
+say OC-CI-GOLDEN-BASE-OK
