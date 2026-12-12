@@ -861,6 +861,15 @@ describe("CI disk", () => {
     expect(await lifecycle.enableCiDisk(512)).toMatchObject({ status: 409 });
   });
 
+  it("needsCiDisk: until it is asked for once", async () => {
+    expect(lifecycle.needsCiDisk()).toBe(false);
+    await lifecycle.create(ORG, OPTIONS);
+    await settle();
+    expect(lifecycle.needsCiDisk()).toBe(true);
+    expect(await lifecycle.enableCiDisk()).toEqual({ status: 202 });
+    expect(lifecycle.needsCiDisk()).toBe(false);
+  });
+
   it("is off unless enabled: no CI disk call at all, create to delete", async () => {
     await lifecycle.create(ORG, OPTIONS);
     await settleAll();

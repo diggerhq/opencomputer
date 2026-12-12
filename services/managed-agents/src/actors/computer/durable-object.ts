@@ -1273,7 +1273,13 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
       const settings = known ?? (await this.actors.org().ciSettings());
       const plan = await this.knownPlan();
       if (!plan.known) return;
-      this.ci.marker(settings.enabled && plan.usagePlan === "max");
+      const on = settings.enabled && plan.usagePlan === "max";
+      this.ci.marker(on);
+      // CI's own disk at LUN 1, asked for once; turning CI off keeps it (it holds only a cache).
+      if (on && this.lifecycle.needsCiDisk()) {
+        const reply = await this.lifecycle.enableCiDisk();
+        if (reply.status >= 300) console.warn(JSON.stringify({ level: "warn", event: "computer.ci_disk_refused", status: reply.status, error: reply.error }));
+      }
     } catch (error) {
       console.warn(JSON.stringify({ level: "warn", event: "computer.ci_marker_failed", message: errorText(error) }));
     }

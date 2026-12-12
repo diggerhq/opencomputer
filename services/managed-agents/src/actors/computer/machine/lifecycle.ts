@@ -658,6 +658,14 @@ export class ComputerLifecycle {
     return { status: 202 };
   }
 
+  /** Whether turning CI on still owes `enableCiDisk`: a computer of ours with no CI disk asked for yet. */
+  needsCiDisk(): boolean {
+    const row = this.row();
+    if (!row || this.selfManaged()) return false;
+    if (row.state === "deleted" || row.state === "transferred" || row.state === "deleting") return false;
+    return row.ciDiskGiB === null;
+  }
+
   /** Deletes the VM, NIC and OS disk; the data disk only with `deleteDisk`. */
   async delete(options: { deleteDisk?: boolean } = {}): Promise<LifecycleReply> {
     const row = this.row();
