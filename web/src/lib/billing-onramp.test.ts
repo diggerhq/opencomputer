@@ -10,6 +10,7 @@ import {
   haltNotice,
   maxPriceText,
   maxUpgradeLabel,
+  needsPlan,
   planChangeTiming,
   planPriceLabel,
   upgradeHref,
@@ -207,5 +208,29 @@ describe('formatCredits', () => {
     expect(formatCredits(200_000)).toBe('2,000 credits')
     expect(formatCredits(100)).toBe('1 credit')
     expect(formatCredits(0)).toBe('0 credits')
+  })
+})
+
+describe('needsPlan (169)', () => {
+  it('walls an org with no plan and no live trial', () => {
+    expect(needsPlan({ usagePlan: 'base', trialEndsAt: null }, NOW)).toBe(true)
+    expect(needsPlan({ usagePlan: 'base' }, NOW)).toBe(true)
+    expect(
+      needsPlan({ usagePlan: 'trial', trialEndsAt: inDays(-1) }, NOW),
+    ).toBe(true)
+    expect(needsPlan({ usagePlan: 'base', trialEndsAt: inDays(-1) }, NOW)).toBe(
+      true,
+    )
+  })
+
+  it('lets a paid org, a live trial and unknown billing through', () => {
+    expect(needsPlan({ usagePlan: 'max', trialEndsAt: null }, NOW)).toBe(false)
+    expect(needsPlan({ usagePlan: 'pro', trialEndsAt: inDays(-30) }, NOW)).toBe(
+      false,
+    )
+    expect(needsPlan({ usagePlan: 'trial', trialEndsAt: inDays(1) }, NOW)).toBe(
+      false,
+    )
+    expect(needsPlan(undefined, NOW)).toBe(false)
   })
 })

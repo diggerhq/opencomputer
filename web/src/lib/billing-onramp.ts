@@ -116,6 +116,21 @@ export function haltBlocksAgents(
   return !(paid && (reason === null || reason === 'credits_exhausted'))
 }
 
+// Whether the org must subscribe before anything works (169, the setup
+// paywall): no Pro or Max plan and no live trial. Unknown billing (still
+// loading, a legacy org that 404s, the self-hosted build) never walls.
+export function needsPlan(
+  billing: { usagePlan: UsagePlanId; trialEndsAt?: string | null } | undefined,
+  now = Date.now(),
+): boolean {
+  if (!billing) return false
+  if (billing.usagePlan === 'pro' || billing.usagePlan === 'max') return false
+  const trialEnds = billing.trialEndsAt
+    ? new Date(billing.trialEndsAt).getTime()
+    : Number.NaN
+  return !(trialEnds > now)
+}
+
 // A picker's preset values plus the saved one, so a value set before the
 // presets existed (e.g. a $25 auto top-up pack) shows and saves unchanged.
 export function withSavedOption(

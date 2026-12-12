@@ -3,6 +3,7 @@ import { getAutumnBilling } from '@/api/client'
 import type { AutumnBilling } from '@/api/schemas'
 import {
   haltBlocksAgents,
+  needsPlan,
   upgradePlanFor,
   type UpgradePlanId,
   type UsagePlanId,
@@ -23,12 +24,17 @@ export interface CreditState {
   warning: string | null
   // The plan to prompt for: Max for everyone not on it; null on Max.
   upgradePlan: UpgradePlanId | null
+  // Billing has answered (or failed, or there is none to ask for): what
+  // depends on the paywall can decide without flashing.
+  settled: boolean
+  // No Pro or Max plan and no live trial: the setup paywall (169).
+  needsPlan: boolean
 }
 
 // Shares the same 30s poll as useHalted and the app shell via the
 // 'autumn-billing' key.
 export function useCreditState(): CreditState {
-  const { data } = useQuery({
+  const { data, isPending, isFetched } = useQuery({
     queryKey: ['autumn-billing'],
     queryFn: getAutumnBilling,
     // The self-hosted build has no billing: never halted, nothing to poll.
@@ -47,5 +53,9 @@ export function useCreditState(): CreditState {
     haltReason: isHalted ? (data?.haltReason ?? null) : null,
     warning: isHalted ? null : (data?.warning ?? null),
     upgradePlan: upgradePlanFor(usagePlan ?? 'trial'),
+    // Once answered it stays settled: a failed read (a legacy org's 404) is
+    // retried whenever another reader mounts, which puts it back to pending.
+    settled: SELFHOST || !isPending || isFetched,
+    needsPlan: !SELFHOST && needsPlan(data),
   }
 }
