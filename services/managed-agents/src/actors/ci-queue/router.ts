@@ -166,6 +166,8 @@ export class CiRouter {
         ranOn: theirs.state === "overflow" ? "overflow" : null,
         // The runner's age goes with it: one that has not started a job in 15 minutes is taken back on time.
         assignedAt: theirs.assignedAt,
+        // No job has started on the runner it takes: a start of its own (an older launch's) would keep the reaper off it.
+        startedAt: null,
       });
     } else {
       // The cloud runner it launched went with its runner: a launch of its own later is a new one.
