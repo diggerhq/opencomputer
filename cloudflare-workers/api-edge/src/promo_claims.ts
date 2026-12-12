@@ -1,12 +1,22 @@
-// Plan promotions: the offer itself and its claims in D1 (promo_claims,
-// migration 0026). No Autumn calls here, so autumn_webhook.ts can activate a
-// claim from its projection without an import cycle; the HTTP surfaces and the
+// Plan promotions: the offers and their claims in D1 (promo_claims, migration
+// 0026). No Autumn calls here, so autumn_webhook.ts can activate a claim from
+// its projection without an import cycle; the HTTP surfaces, checkout and the
 // revert sweep are in promo.ts.
 //
-// Black Friday 2026 (`bfcm2026`): Pro $10 with 4,000 work minutes and Max $100
-// with 50,000, claimable until Cyber Monday ends in Los Angeles. The first 50
-// orgs to activate keep it 12 months, everyone after 3; then the plan returns to
-// its catalog price and minutes at the end of that billing cycle.
+// Max first month (`max_first_month`, serverless-agents-ws 169): Max at $20
+// with its full 25,000 work minutes for one month, then the catalog $200.
+// Permanent, once per org, and only for orgs that have never had a paid plan
+// (new signups, trials, lapsed trials); a Pro subscriber upgrading pays $200.
+// A plan=max checkout applies it on its own when the org is eligible. It is an
+// Autumn coupon (reward `max_first_month`, scripts/autumn/autumn.config.ts): a
+// one-off $180 off the first invoice of the catalog plan, so Stripe renews at
+// $200 with nothing to revert. Its claim only records the once-per-org use.
+//
+// Black Friday 2026 (`bfcm2026`, ended): Pro $10 with 4,000 work minutes and
+// Max $100 with 50,000, claimable until Cyber Monday ended in Los Angeles. The
+// first 50 orgs to activate keep it 12 months, everyone after 3; then the plan
+// returns to its catalog price and minutes at the end of that billing cycle.
+// Kept so its claims still activate, show and revert.
 
 export type PromoPlan = "pro" | "max";
 
@@ -19,12 +29,27 @@ export interface PromoPlanTerms {
 
 export interface PromoOffer {
   id: string;
-  /** Unix ms; claims are accepted strictly before it. */
-  endsAtMs: number;
+  /** Unix ms; claims are accepted strictly before it. null: no end. */
+  endsAtMs: number | null;
   earlyCap: number;
   earlyMonths: number;
   lateMonths: number;
-  plans: Record<PromoPlan, PromoPlanTerms>;
+  /** The plans the offer covers, a subset of pro and max. */
+  plans: Partial<Record<PromoPlan, PromoPlanTerms>>;
+  /**
+   * Who may claim besides the one-claim-per-org rule: `no_active_paid`, any
+   * org not on an active Pro or Max subscription right now (unless
+   * PROMO_ALLOWS_EXISTING_PAID); `never_paid`, only an org that has never had
+   * a paid plan.
+   */
+  audience: "no_active_paid" | "never_paid";
+  /**
+   * How checkout prices it: `customize`, Autumn's per-customer price and
+   * minutes on billing.attach, which runPromoRevertSweep undoes when the
+   * claim's months are up; `coupon`, the catalog plan with an Autumn reward
+   * (`rewardId`) on the first invoice, which needs no revert.
+   */
+  pricing: { kind: "customize" } | { kind: "coupon"; rewardId: string };
 }
 
 export const BFCM_2026: PromoOffer = {
@@ -38,21 +63,57 @@ export const BFCM_2026: PromoOffer = {
     pro: { price: 10, minutes: 4_000, normalPrice: 20, normalMinutes: 2_000 },
     max: { price: 100, minutes: 50_000, normalPrice: 200, normalMinutes: 25_000 },
   },
+  audience: "no_active_paid",
+  pricing: { kind: "customize" },
 };
 
-// Whether an org already on an active paid Pro or Max subscription may claim.
-// Off for now: the offer is for new paid subscribers (trial and free orgs
-// included). Flip this one constant to open it to existing customers.
+export const MAX_FIRST_MONTH: PromoOffer = {
+  id: "max_first_month",
+  endsAtMs: null,
+  // No early slots: every claim gets the one month.
+  earlyCap: 0,
+  earlyMonths: 1,
+  lateMonths: 1,
+  plans: {
+    max: { price: 20, minutes: 25_000, normalPrice: 200, normalMinutes: 25_000 },
+  },
+  audience: "never_paid",
+  // $200 - $180 one-off = $20 for the first month; minutes are the catalog's.
+  pricing: { kind: "coupon", rewardId: "max_first_month" },
+};
+
+// Whether an org already on an active paid Pro or Max subscription may claim a
+// `no_active_paid` offer. Off: such offers are for new paid subscribers (trial
+// and free orgs included). Flip this one constant to open them to existing
+// customers.
 export const PROMO_ALLOWS_EXISTING_PAID = false;
 
-const PROMOS: Record<string, PromoOffer> = { [BFCM_2026.id]: BFCM_2026 };
+const PROMOS: Record<string, PromoOffer> = { [BFCM_2026.id]: BFCM_2026, [MAX_FIRST_MONTH.id]: MAX_FIRST_MONTH };
+
+// The offer a plan=max checkout applies without being asked, when the org is
+// eligible.
+export const AUTO_MAX_PROMO = MAX_FIRST_MONTH;
+
+// The offers whose claims runPromoRevertSweep reverts (coupon claims need none).
+export const REVERTED_PROMO_IDS: readonly string[] = Object.values(PROMOS)
+  .filter((o) => o.pricing.kind === "customize")
+  .map((o) => o.id);
 
 export function promoByID(id: string | null | undefined): PromoOffer | null {
-  return (id && PROMOS[id]) || null;
+  return (id && Object.hasOwn(PROMOS, id) && PROMOS[id]) || null;
 }
 
 export function promoActive(offer: PromoOffer, nowMs: number): boolean {
-  return nowMs < offer.endsAtMs;
+  return offer.endsAtMs == null || nowMs < offer.endsAtMs;
+}
+
+/**
+ * The offer the dashboard shows now: a running time-limited one first (a
+ * sale), else the permanent first-month offer.
+ */
+export function currentPromo(nowMs: number): PromoOffer {
+  const sale = Object.values(PROMOS).find((o) => o.endsAtMs != null && promoActive(o, nowMs));
+  return sale ?? MAX_FIRST_MONTH;
 }
 
 export type PromoClaimStatus = "pending" | "active" | "reverted" | "ended" | "revert_failed";
@@ -76,10 +137,11 @@ export interface PromoClaimRow {
 export interface PublicPromoBody {
   id: string;
   active: boolean;
-  endsAt: string;
+  /** null: the offer has no end. */
+  endsAt: string | null;
   earlyCap: number;
   earlyLeft: number;
-  plans: Record<PromoPlan, PromoPlanTerms>;
+  plans: Partial<Record<PromoPlan, PromoPlanTerms>>;
 }
 
 export interface DashboardPromoBody extends PublicPromoBody {
@@ -96,11 +158,11 @@ export async function earlySlotsTaken(db: D1Database, offer: PromoOffer): Promis
 }
 
 export async function publicPromoBody(db: D1Database, offer: PromoOffer, nowMs: number): Promise<PublicPromoBody> {
-  const taken = await earlySlotsTaken(db, offer);
+  const taken = offer.earlyCap > 0 ? await earlySlotsTaken(db, offer) : 0;
   return {
     id: offer.id,
     active: promoActive(offer, nowMs),
-    endsAt: new Date(offer.endsAtMs).toISOString().replace(".000Z", "Z"),
+    endsAt: offer.endsAtMs == null ? null : new Date(offer.endsAtMs).toISOString().replace(".000Z", "Z"),
     earlyCap: offer.earlyCap,
     earlyLeft: Math.max(0, offer.earlyCap - taken),
     plans: offer.plans,
@@ -114,20 +176,57 @@ export async function getPromoClaim(db: D1Database, offer: PromoOffer, orgID: st
     .first<PromoClaimRow>();
 }
 
+/** What an org has paid for, as far as eligibility goes. */
+export interface PaidHistory {
+  /** On an active Pro or Max subscription now. */
+  activePaid: boolean;
+  /** Has ever had a Pro or Max subscription (activePaid included). */
+  everPaid: boolean;
+}
+
+/**
+ * What D1 knows of an org's paid history, without asking Autumn: its projected
+ * plan (orgs.usage_plan), the first time a projection saw it on a paid plan
+ * (orgs.paid_plan_at, migration 0028) and any promo claim that was ever
+ * activated (activation needs a paid plan). An org that paid and lapsed before
+ * paid_plan_at existed, with no claim, is invisible here; promo.ts adds what
+ * Autumn still lists.
+ */
+export async function orgPaidHistory(db: D1Database, orgID: string): Promise<PaidHistory> {
+  const claimed = `EXISTS (SELECT 1 FROM promo_claims c WHERE c.org_id = o.id AND c.status <> 'pending')`;
+  let row: { usage_plan: string | null; paid_plan_at: number | null; claimed: number } | null;
+  try {
+    row = await db
+      .prepare(`SELECT o.usage_plan, o.paid_plan_at, ${claimed} AS claimed FROM orgs o WHERE o.id = ?1`)
+      .bind(orgID)
+      .first();
+  } catch {
+    // Before migration 0028: no paid_plan_at yet.
+    row = await db
+      .prepare(`SELECT o.usage_plan, NULL AS paid_plan_at, ${claimed} AS claimed FROM orgs o WHERE o.id = ?1`)
+      .bind(orgID)
+      .first();
+  }
+  const activePaid = row?.usage_plan === "pro" || row?.usage_plan === "max";
+  return { activePaid, everPaid: activePaid || row?.paid_plan_at != null || Number(row?.claimed ?? 0) > 0 };
+}
+
 /**
  * Whether an org may start a promo checkout: the offer is open, the org has no
- * claim past pending (one claim per org), and, unless PROMO_ALLOWS_EXISTING_PAID,
- * it holds no active paid plan.
+ * claim past pending (one claim per org), and it fits the offer's audience
+ * (`never_paid`: no paid plan ever; `no_active_paid`: none now, unless
+ * PROMO_ALLOWS_EXISTING_PAID).
  */
 export function promoEligible(
   offer: PromoOffer,
   nowMs: number,
   claim: Pick<PromoClaimRow, "status"> | null,
-  hasActivePaidPlan: boolean,
+  paid: PaidHistory,
 ): boolean {
   if (!promoActive(offer, nowMs)) return false;
   if (claim && claim.status !== "pending") return false;
-  if (hasActivePaidPlan && !PROMO_ALLOWS_EXISTING_PAID) return false;
+  if (offer.audience === "never_paid") return !paid.everPaid;
+  if (paid.activePaid && !PROMO_ALLOWS_EXISTING_PAID) return false;
   return true;
 }
 
@@ -139,7 +238,10 @@ export function claimSummary(claim: PromoClaimRow | null): DashboardPromoBody["c
 /**
  * Reserves the org's claim as it opens the promo checkout. A pending claim
  * follows the latest plan chosen; an activated (or finished) one is never
- * replaced. Returns the claim, or null when the org has already used the promo.
+ * replaced. The org's pending claims on other offers go: they are abandoned
+ * checkouts (one that was paid would have made this org ineligible), and left
+ * in place the next paid projection would activate them too. Returns the
+ * claim, or null when the org has already used the promo.
  */
 export async function reservePromoClaim(
   db: D1Database,
@@ -148,6 +250,10 @@ export async function reservePromoClaim(
   plan: PromoPlan,
   nowMs: number,
 ): Promise<PromoClaimRow | null> {
+  await db
+    .prepare("DELETE FROM promo_claims WHERE org_id = ?1 AND promo_id <> ?2 AND status = 'pending'")
+    .bind(orgID, offer.id)
+    .run();
   await db
     .prepare(
       `INSERT INTO promo_claims (promo_id, org_id, plan, status, claimed_at)
@@ -191,6 +297,8 @@ export async function activatePromoClaim(
   if (paidPlan !== "pro" && paidPlan !== "max") return false;
   let activated = false;
   for (const offer of Object.values(PROMOS)) {
+    // A claim only ever covers a plan its offer prices.
+    if (!offer.plans[paidPlan]) continue;
     const nowSec = Math.floor(nowMs / 1_000);
     const earlyEnds = Math.floor(addMonthsUTC(nowMs, offer.earlyMonths) / 1_000);
     const lateEnds = Math.floor(addMonthsUTC(nowMs, offer.lateMonths) / 1_000);

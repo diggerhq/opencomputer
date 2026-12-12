@@ -1,8 +1,8 @@
 import { useQuery } from '@tanstack/react-query'
 import { getBillingPromo } from '@/api/client'
-import type { BillingPromo } from '@/api/schemas'
+import { BillingPromoSchema, type BillingPromo } from '@/api/schemas'
 import { billingOnrampV2Enabled, type PaidPlanId } from '@/lib/billing-onramp'
-import { planPricing, promoApplies } from '@/lib/promo'
+import { BFCM_PROMO_ID, planPricing, promoApplies } from '@/lib/promo'
 import { SELFHOST } from '@/lib/selfhost'
 
 export interface BillingPromoState {
@@ -29,12 +29,18 @@ export function useBillingPromo(): BillingPromoState {
     staleTime: 30_000,
     refetchInterval: (q) => (q.state.error ? false : 60_000),
   })
-  const applies = promoApplies(data)
+  // Only the Black Friday deal has surfaces here yet; any other offer (the
+  // Max first month, which the edge applies to a Max checkout on its own) is
+  // normal pricing until the dashboard sells it (169 step 2).
+  const parsed =
+    data?.id === BFCM_PROMO_ID ? BillingPromoSchema.safeParse(data) : null
+  const promo = parsed?.success ? parsed.data : undefined
+  const applies = promoApplies(promo)
   return {
-    promo: data,
+    promo,
     settled: !enabled || !isPending,
     applies,
-    pricing: (plan) => planPricing(plan, data),
-    checkoutPromo: applies ? data?.id : undefined,
+    pricing: (plan) => planPricing(plan, promo),
+    checkoutPromo: applies ? promo?.id : undefined,
   }
 }

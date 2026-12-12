@@ -107,7 +107,7 @@ function byokPlanRequired(): Response {
     {
       error: {
         code: "model_access_plan_required",
-        message: "Upgrade to Pro ($200/mo) to connect or enable a BYOK account.",
+        message: "Upgrade to Max ($20 the first month, then $200/mo) to connect or enable a BYOK account.",
       },
     },
     { status: 403 },

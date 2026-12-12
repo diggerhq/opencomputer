@@ -863,6 +863,16 @@ export async function syncAutumnToD1(env: AutumnSyncEnv, orgID: string): Promise
   // Every projection runs this, so the webhook, the checkout return and the
   // billing page all get there; it is a no-op without a pending claim.
   if (isPaidUsagePlan(usagePlan)) {
+    // Remember that the org has paid (orgs.paid_plan_at, migration 0028): the
+    // Max first-month offer is for orgs that never did. Best-effort; a database
+    // without the column yet just skips it.
+    try {
+      await env.OPENCOMPUTER_DB.prepare("UPDATE orgs SET paid_plan_at = ?1 WHERE id = ?2 AND paid_plan_at IS NULL")
+        .bind(nowSec, orgID)
+        .run();
+    } catch (err) {
+      console.error(`billing: stamp paid_plan_at org=${orgID}`, err);
+    }
     await activatePromoClaim(env.OPENCOMPUTER_DB, orgID, usagePlan, nowSec * 1_000).catch((err) =>
       console.error(`promo: activate claim org=${orgID}`, err),
     );
@@ -1097,6 +1107,9 @@ export async function autumnUsagePlanPurchase(
     // A promotion's terms for this customer only (promo_claims.ts): Autumn's
     // attach `customize` replaces the plan's base price and its items.
     customize?: { price: number; workMinutes: number };
+    // An Autumn reward (coupon) on the checkout, e.g. `max_first_month`: the
+    // catalog plan with the reward's discount on the first invoice.
+    rewardId?: string;
     // The customer, when the caller has already loaded it.
     customer?: AutumnCustomer | null;
   },
@@ -1123,6 +1136,7 @@ export async function autumnUsagePlanPurchase(
     };
   }
   if (params.customize) body.customize = usagePlanCustomize(params.customize);
+  if (params.rewardId) body.discounts = [{ reward_id: params.rewardId }];
 
   const base = env.AUTUMN_BASE_URL || DEFAULT_BASE_URL;
   const resp = await fetch(`${base}/billing.attach`, {

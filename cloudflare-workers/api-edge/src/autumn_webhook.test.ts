@@ -262,6 +262,28 @@ describe("Autumn shared-credit plan purchases", () => {
     expect(body.carry_over_balances).toBeUndefined();
   });
 
+  it("attaches a coupon as discounts, without customize", async () => {
+    const fetchMock = vi.spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(Response.json({ payment_url: "https://checkout.stripe.test/s" }));
+
+    await autumnUsagePlanPurchase(env, {
+      customerId: "org_1",
+      planId: "max",
+      successUrl: "https://example.test/billing?usage-plan=max",
+      rewardId: "max_first_month",
+      customer: { id: "org_1", subscriptions: [{ plan_id: "trial", add_on: false, status: "active" }], purchases: [] },
+    });
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(String(fetchMock.mock.lastCall?.[1]?.body))).toEqual({
+      customer_id: "org_1",
+      plan_id: "max",
+      success_url: "https://example.test/billing?usage-plan=max",
+      plan_schedule: "immediate",
+      discounts: [{ reward_id: "max_first_month" }],
+    });
+  });
+
   it("does not roll paid monthly grants into another paid plan", async () => {
     const fetchMock = vi.spyOn(globalThis, "fetch")
       .mockResolvedValueOnce(Response.json({

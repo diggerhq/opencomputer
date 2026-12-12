@@ -329,7 +329,7 @@ export const autumnSubscribeUsagePlan = (
 // The current plan deal for this org. 404 when there is none (or the edge
 // predates it): callers show normal pricing.
 export const getBillingPromo = () =>
-  apiFetch('/billing/promo', {}, S.BillingPromoSchema)
+  apiFetch('/billing/promo', {}, S.BillingPromoWireSchema)
 
 // Cancel the paid plan at the end of the period, or undo that (undo also
 // drops a scheduled $200 → $20 downgrade).
