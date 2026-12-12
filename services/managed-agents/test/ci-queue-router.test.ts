@@ -790,7 +790,7 @@ describe("CI queue overflow wiring", () => {
 
   it("is the cloud runner launcher with them, refusing without a billing service rather than running free", async () => {
     const o = ciQueueOverflow(
-      { CI_OVERFLOW_AWS_ACCOUNT_ID: "111122223333", CI_OVERFLOW_AWS_ACCESS_KEY_ID: "AKID", CI_OVERFLOW_AWS_SECRET_ACCESS_KEY: "secret" },
+      { CI_OVERFLOW_AWS_ACCOUNT_ID: "123456789012", CI_OVERFLOW_AWS_ACCESS_KEY_ID: "AKID", CI_OVERFLOW_AWS_SECRET_ACCESS_KEY: "secret" },
       github,
     );
     expect(o).toBeInstanceOf(CloudRunnerOverflow);

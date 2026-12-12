@@ -22,7 +22,7 @@ import { CI_RUNNER_FILES } from "../src/ci-overflow/runner-files.generated.js";
 import { contentHash, crc32, storedZip, type ZipFile } from "../src/ci-overflow/zip.js";
 
 const RUNNER_DIR = fileURLToPath(new URL("../../../computer/offload/ci-runner/", import.meta.url));
-const ROLE = "arn:aws:iam::111122223333:role/oc-ci-image-build";
+const ROLE = "arn:aws:iam::123456789012:role/oc-ci-image-build";
 const BASE = `arn:aws:${WIRE.service}:us-east-1::managed-${WIRE.imageResource}:al2023`;
 
 const files: ZipFile[] = [
@@ -32,7 +32,7 @@ const files: ZipFile[] = [
 ];
 
 const config: CiImageBuilderConfig = {
-  accountId: "111122223333",
+  accountId: "123456789012",
   partition: "aws",
   regions: ["us-east-1", "us-west-2"],
   imagePrefix: "oc-ci-runner",
@@ -101,7 +101,7 @@ describe("the runner zip and its hash", () => {
 
 describe("builder config", () => {
   const env = {
-    CI_OVERFLOW_AWS_ACCOUNT_ID: "111122223333",
+    CI_OVERFLOW_AWS_ACCOUNT_ID: "123456789012",
     CI_OVERFLOW_REGIONS: "us-east-1, us-west-2",
     CI_IMAGE_BUILDER_AWS_ACCESS_KEY_ID: "AKID",
     CI_IMAGE_BUILDER_AWS_SECRET_ACCESS_KEY: "SECRET",
@@ -111,7 +111,7 @@ describe("builder config", () => {
 
   it("reads the builder's own credentials and the launcher's regions and prefix", () => {
     expect(ciImageBuilderConfig(env)).toEqual({
-      accountId: "111122223333",
+      accountId: "123456789012",
       partition: "aws",
       regions: ["us-east-1", "us-west-2"],
       imagePrefix: "oc-ci-runner",
@@ -172,7 +172,7 @@ function fakeAws(answers: Record<string, (body: string) => Response>) {
 
 const ok = (value: unknown) => () => new Response(JSON.stringify(value), { status: 200 });
 const one = { ...config, regions: ["us-east-1"] };
-const IDENT = imageArnFor("aws", "us-east-1", "111122223333", "oc-ci-runner-8g");
+const IDENT = imageArnFor("aws", "us-east-1", "123456789012", "oc-ci-runner-8g");
 const baseAnswers = {
   "PUT s3://oc-ci-images-us-east-1/ci-runner/HASH.zip": () => new Response("", { status: 200 }),
   [`GET ${WIRE.managedImages}`]: ok({ items: [{ imageArn: BASE }] }),
@@ -323,7 +323,7 @@ describe("reconcileCiImages", () => {
       { region: "us-west-2", tier: "8g", action: "started", version: "1" },
     ]);
     expect(store.rows.map((r) => r.region)).toEqual(["us-west-2"]);
-    expect(store.rows[0]!.imageArn).toBe(imageArnFor("aws", "us-west-2", "111122223333", "oc-ci-runner-8g"));
+    expect(store.rows[0]!.imageArn).toBe(imageArnFor("aws", "us-west-2", "123456789012", "oc-ci-runner-8g"));
   });
 });
 
@@ -355,7 +355,7 @@ describe("the version the launcher runs", () => {
       authToken: async () => "proxy-token",
     };
     const deps: CloudRunnerOverflowDeps = {
-      config: { accountId: "111122223333", regions: ["us-east-1"], imagePrefix: "oc-ci-runner" },
+      config: { accountId: "123456789012", regions: ["us-east-1"], imagePrefix: "oc-ci-runner" },
       cloud,
       admission: async () => ({ allowed: true, reason: null }),
       jitRunner: async () => ({ runnerId: 1, encodedJitConfig: "jit" }),
@@ -378,7 +378,7 @@ describe("the version the launcher runs", () => {
     expect(stored.asked).toEqual([`us-east-1 8g ${IDENT}`]);
     expect(stored.inputs[0]).toMatchObject({ imageIdentifier: IDENT, imageVersion: "2" });
 
-    const pinned = await launchWith({ config: { accountId: "111122223333", regions: ["us-east-1"], imagePrefix: "oc-ci-runner", imageVersion: "9" } });
+    const pinned = await launchWith({ config: { accountId: "123456789012", regions: ["us-east-1"], imagePrefix: "oc-ci-runner", imageVersion: "9" } });
     expect(pinned.asked).toEqual([]);
     expect(pinned.inputs[0]!.imageVersion).toBe("9");
 

@@ -21,7 +21,7 @@ import { ciUsageIdempotencyKey, postCiUsage, type CiOverflowUsage } from "../src
 import { hmacSha256Hex } from "../src/edge/runtime-usage.js";
 
 const JIT = "SECRET-JIT-CONFIG-abc123";
-const config = { accountId: "111122223333", regions: ["us-east-1", "us-east-2", "us-west-2"], imagePrefix: "oc-ci-runner" };
+const config = { accountId: "123456789012", regions: ["us-east-1", "us-east-2", "us-west-2"], imagePrefix: "oc-ci-runner" };
 const job: OverflowJob = {
   accountId: "org-1",
   org: "acme",
@@ -60,7 +60,7 @@ describe("cloud runner client (SigV4 REST)", () => {
     expect(r.headers.get("x-amz-date")).toMatch(/^\d{8}T\d{6}Z$/);
     const body = JSON.parse(await r.text());
     expect(body).toEqual({
-      imageIdentifier: imageArnFor("aws", "us-east-2", "111122223333", "oc-ci-runner-8g"),
+      imageIdentifier: imageArnFor("aws", "us-east-2", "123456789012", "oc-ci-runner-8g"),
       clientToken: "oc-ovf-9001-abc123-org-1",
       maximumDurationInSeconds: 360 * 60 + 300,
       idlePolicy: { maxIdleDurationSeconds: 360 * 60 + 300, suspendedDurationSeconds: 60, autoResumeEnabled: false },
@@ -107,9 +107,9 @@ describe("cloud runner client (SigV4 REST)", () => {
 
 describe("sizes, durations and config", () => {
   it("runs every size on the 8 GB / 4 vCPU baseline image", () => {
-    expect(imageArn(config, "us-east-1", "2x8")).toBe(imageArnFor("aws", "us-east-1", "111122223333", "oc-ci-runner-8g"));
-    expect(imageArn(config, "us-east-1", "4x16")).toBe(imageArnFor("aws", "us-east-1", "111122223333", "oc-ci-runner-8g"));
-    expect(imageArn(config, "us-east-1", "8x32")).toBe(imageArnFor("aws", "us-east-1", "111122223333", "oc-ci-runner-8g"));
+    expect(imageArn(config, "us-east-1", "2x8")).toBe(imageArnFor("aws", "us-east-1", "123456789012", "oc-ci-runner-8g"));
+    expect(imageArn(config, "us-east-1", "4x16")).toBe(imageArnFor("aws", "us-east-1", "123456789012", "oc-ci-runner-8g"));
+    expect(imageArn(config, "us-east-1", "8x32")).toBe(imageArnFor("aws", "us-east-1", "123456789012", "oc-ci-runner-8g"));
   });
 
   it("gives 2x8 (ubuntu-latest) 8 GB and 2 vCPU guaranteed, and every size its vCPU and memory at peak", () => {
@@ -136,9 +136,9 @@ describe("sizes, durations and config", () => {
 
   it("reads config from the environment, and none without credentials", () => {
     expect(ciOverflowConfig({})).toBeNull();
-    expect(ciOverflowConfig({ CI_OVERFLOW_AWS_ACCOUNT_ID: "111122223333", CI_OVERFLOW_AWS_ACCESS_KEY_ID: "A" })).toBeNull();
+    expect(ciOverflowConfig({ CI_OVERFLOW_AWS_ACCOUNT_ID: "123456789012", CI_OVERFLOW_AWS_ACCESS_KEY_ID: "A" })).toBeNull();
     const c = ciOverflowConfig({
-      CI_OVERFLOW_AWS_ACCOUNT_ID: "111122223333",
+      CI_OVERFLOW_AWS_ACCOUNT_ID: "123456789012",
       CI_OVERFLOW_AWS_ACCESS_KEY_ID: "A",
       CI_OVERFLOW_AWS_SECRET_ACCESS_KEY: "S",
       CI_OVERFLOW_REGIONS: "us-east-1, us-west-2,not a region",
