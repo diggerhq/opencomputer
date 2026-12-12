@@ -26,7 +26,8 @@
 # RUNNER_IMAGES_TAG that adds, drops or reorders a script fails at once.
 # Scripts that resolve a "latest" at build time can break after the release;
 # `patches` applies upstream's later fix to them (each fails the build once a
-# newer tag has it, so it is dropped then).
+# newer tag has it, so it is dropped then), and skips the one test of Azure's
+# disks (sd*, nvme*n*) where there are none (the VM's are virtio-blk).
 #
 # Settings: /etc/oc-ci-golden.env (build.sh writes it): RUNNER_IMAGES_TAG,
 # RUNNER_IMAGES_COMMIT, RUNNER_VERSION, RUNNER_SHA256 (may be empty).
@@ -115,20 +116,32 @@ LATE=(
   configure-snap.sh list-dpkg.sh cleanup.sh configure-system.sh post-build-validation.sh
 )
 
-# Fixes upstream made after the pinned release, to scripts that resolve a
-# "latest" at build time and broke since; each fails the build once its text is
-# gone (a newer RUNNER_IMAGES_TAG has the fix: drop it).
+# Changes to the template's files, each made only where its text is still
+# there (a newer RUNNER_IMAGES_TAG that changed it fails the build: look again):
+# - fixes upstream made after the pinned release, to scripts that resolve a
+#   "latest" at build time and broke since (dropped once a tag has the fix);
+# - tests of Azure's hardware our VMs do not have, skipped only where it is absent.
+# patch <file> <old> <new>: the one <old> in <file> made <new>.
+patch() {
+  local f=$1 old=$2 new=$3 text
+  grep -qF -- "$old" "$f" || { say "patch: $(basename "$f") changed; look at its patch again"; exit 1; }
+  text="$(cat "$f")"
+  printf '%s\n' "${text/"$old"/"$new"}" > "$f"
+  grep -qF -- "$new" "$f" || { say "patch: $(basename "$f") not patched"; exit 1; }
+}
 patches() {
   STEP=patches
   # #15451 (7f49f534cd, 2026-12-07): Kotlin 2.5.0 added a
   # kotlin-compiler-graalvm-native-image-*.zip, a second match.
-  local f="$INSTALLERS/install-kotlin.sh"
-  local old='"contains(\"kotlin-compiler\") and endswith(\".zip\")"'
-  local new='"test(\"/kotlin-compiler-[0-9][0-9.]*zip$\")"'
-  grep -qF -- "$old" "$f" || { say "patch: install-kotlin.sh changed; drop its patch"; exit 1; }
-  local text; text="$(cat "$f")"
-  printf '%s\n' "${text/"$old"/"$new"}" > "$f"
-  grep -qF -- "$new" "$f" || { say "patch: install-kotlin.sh not patched"; exit 1; }
+  patch "$INSTALLERS/install-kotlin.sh" \
+    '"contains(\"kotlin-compiler\") and endswith(\".zip\")"' \
+    '"test(\"/kotlin-compiler-[0-9][0-9.]*zip$\")"'
+  # The check of configure-environment.sh's udev rule on Azure's disks (sd*,
+  # nvme*n*) wants one; the VM's (build's and computers') are virtio-blk, vd*.
+  # The rule's own tests still run.
+  patch "$TPL/scripts/tests/System.Tests.ps1" \
+    'It "All SCSI and NVMe devices have read_ahead_kb set to 128" {' \
+    'It "All SCSI and NVMe devices have read_ahead_kb set to 128" -Skip:(-not (Get-ChildItem "/sys/block/sd*", "/sys/block/nvme*n*" -ErrorAction SilentlyContinue)) {'
 }
 
 if [[ $PHASE == 1 ]]; then
@@ -213,6 +226,10 @@ sync
 # provisioning (its runner user, from /etc/skel; /opt/post-generation run for it).
 STEP=runner-user
 say "user runner"
+# What its steps left running (a daemon one started, as user packer) goes first.
+ps -u "$BUILD_USER" -o pid=,args= || true
+pkill -KILL -u "$BUILD_USER" || true
+for _ in $(seq 30); do pgrep -u "$BUILD_USER" >/dev/null || break; sleep 1; done
 userdel -r "$BUILD_USER" 2>/dev/null || userdel "$BUILD_USER"
 rm -f "/etc/sudoers.d/90-cloud-init-users"
 groupadd -g 1001 runner
