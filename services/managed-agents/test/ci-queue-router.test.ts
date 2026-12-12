@@ -12,7 +12,7 @@ import { unavailableOverflow, type OverflowFinish, type OverflowJob, type Overfl
 import { ciQueueOverflow } from "../src/actors/ci-queue/overflow-wiring.js";
 import { CloudRunnerOverflow } from "../src/ci-overflow/launcher.js";
 import { type Eligibility, WAIT_MS } from "../src/actors/ci-queue/route.js";
-import { CHECK_AFTER_MS, CiRouter, LEASE_MS, RUN_TIMEOUT_MS, RUNNER_START_MS, TICK_MS, WARMUP_FREE_MS } from "../src/actors/ci-queue/router.js";
+import { CHECK_AFTER_MS, CiRouter, LEASE_MS, OVERFLOW_LAUNCHES, RETRY_MS, RUN_TIMEOUT_MS, RUNNER_START_MS, TICK_MS, WARMUP_FREE_MS } from "../src/actors/ci-queue/router.js";
 import { CiJobStore } from "../src/actors/ci-queue/store.js";
 import type { GitHubWorkflowJob } from "../src/edge/github.js";
 import { sqlStorage } from "./fixtures/computer-sql.js";
@@ -621,6 +621,48 @@ describe("CI router while the computer prepares its first golden", () => {
 });
 
 describe("CI router with overflow", () => {
+  it("launches a burst's cloud runners OVERFLOW_LAUNCHES at once, each reserving against the cap before the next starts", async () => {
+    const o = launcher();
+    const h = harness({ eligibility: { kind: "eligible", overflow: true }, overflow: o.overflow });
+    h.state.answer = full;
+    let inFlight = 0;
+    let most = 0;
+    const gates: Array<() => void> = [];
+    o.ctl.during = async () => {
+      most = Math.max(most, ++inFlight);
+      await new Promise<void>((resolve) => gates.push(resolve));
+      inFlight--;
+    };
+    for (let id = 1; id <= 20; id++) await h.event("queued", id);
+    const pumped = h.router.pump();
+    for (let opened = 0; opened < 20; opened++) {
+      await vi.waitFor(() => expect(gates.length).toBeGreaterThan(0));
+      gates.shift()!();
+    }
+    await pumped;
+    expect(most).toBe(OVERFLOW_LAUNCHES);
+    expect(o.launches).toHaveLength(20);
+    expect(h.live().filter((name) => name.startsWith("oc-o"))).toHaveLength(20);
+    // Every runner row is written before its launch: the sixth launch counts the five in flight.
+    expect(o.launches.map((l) => l.reservedUsd)).toEqual([...o.launches.map((l) => l.reservedUsd)].sort((a, b) => a! - b!));
+    expect(o.launches[OVERFLOW_LAUNCHES - 1]!.reservedUsd).toBeCloseTo((OVERFLOW_LAUNCHES - 1) * 30 * 0.0012);
+  });
+
+  it("stops a pass's launches at the first refusal (AWS throttling, a quota, the cap): the rest wait for the next pass", async () => {
+    const o = launcher();
+    const h = harness({ eligibility: { kind: "eligible", overflow: true }, overflow: o.overflow });
+    h.state.answer = full;
+    o.ctl.refuse = { outcome: "unavailable", reason: "no region took the overflow runner (us-east-1: ThrottlingException)", code: "overflow_unavailable" };
+    for (let id = 1; id <= 20; id++) await h.event("queued", id);
+    await h.router.pump();
+    expect(o.launches.length).toBeLessThanOrEqual(OVERFLOW_LAUNCHES);
+    for (let id = 1; id <= 20; id++) expect(h.store.get(id)).toMatchObject({ state: "queued", reason: "every slot is taken" });
+    o.ctl.refuse = null;
+    h.clock.now = T0 + RETRY_MS;
+    await h.router.tick();
+    expect(h.live().filter((name) => name.startsWith("oc-o"))).toHaveLength(20);
+  });
+
   it("launches a cloud runner for a job the computer cannot take, holding no units, and meters it under the job it ran", async () => {
     const o = launcher();
     const h = harness({ eligibility: { kind: "eligible", overflow: true }, overflow: o.overflow });
