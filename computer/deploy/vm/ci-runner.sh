@@ -14,8 +14,8 @@
 #                           oc-ci-want.path runs this, which enables or disables when it differs
 #   ci-runner.sh vmm        only what ci-golden/build.sh --disk-only needs, on any Ubuntu with
 #                           KVM (CI's golden build on a GitHub runner, ci-golden.yml): user oc-ci
-#                           (it owns the taps), the pinned VMM and firmware, oc-ci-vm; no
-#                           service, no sudoers, no ci.env (oc-ci-vm's defaults do)
+#                           (it owns the taps), the pinned VMM and firmware, oc-ci-vm and a
+#                           ci.env of defaults (when missing); no service, no sudoers
 #
 # CI is on when /etc/opencomputer/ci.enabled exists; the platform sets it for an
 # organization on Max that turned CI on, and removes it when either stops being
@@ -130,6 +130,18 @@ install_vmm() {
   pinned "$CH_URL/ch-remote-static" "$CH_REMOTE_SHA256" "$LIBEXEC/ch-remote" 0755
   pinned "$FW_URL" "$FW_SHA256" "$SHARE/CLOUDHV.fd" 0644
   install -m 0755 -o root -g root "$HERE/ci-vm.sh" "$LIBEXEC/oc-ci-vm"
+
+  # oc-ci-vm reads it (and must find it); its defaults are the settings' defaults.
+  [[ -f "$CI_ENV" ]] || cat > "$CI_ENV" <<'EOF'
+# oc-ci settings (work 168; src/ci/config.ts, README "CI runners"). Kept across updates.
+# OC_CI_ROOT is oc-ci-disk's (deploy/vm/ci-disk.sh): /ci on CI's own disk, else /data/ci.
+# Set it to any other path to keep it yours.
+# OC_CI_ROOT=/data/ci
+# OC_CI_SLOTS=4
+# OC_CI_GOLDEN=current
+# OC_CI_RESTORE_MODE=ondemand_no_background_fetch_pages
+EOF
+  chmod 0644 "$CI_ENV"
 }
 
 install_all() {
@@ -158,16 +170,6 @@ $USER_ ALL=(root) NOPASSWD: $LIBEXEC/oc-ci-vm"
     install -d -m 0750 -o "$USER_" -g "$USER_" "$CI_ROOT" "$CI_ROOT/golden" "$CI_ROOT/clones" "$CI_ROOT/logs"
   fi
 
-  [[ -f "$CI_ENV" ]] || cat > "$CI_ENV" <<'EOF'
-# oc-ci settings (work 168; src/ci/config.ts, README "CI runners"). Kept across updates.
-# OC_CI_ROOT is oc-ci-disk's (deploy/vm/ci-disk.sh): /ci on CI's own disk, else /data/ci.
-# Set it to any other path to keep it yours.
-# OC_CI_ROOT=/data/ci
-# OC_CI_SLOTS=4
-# OC_CI_GOLDEN=current
-# OC_CI_RESTORE_MODE=ondemand_no_background_fetch_pages
-EOF
-  chmod 0644 "$CI_ENV"
 
   local group; group="$(host_group)"
   CHANGED=0
