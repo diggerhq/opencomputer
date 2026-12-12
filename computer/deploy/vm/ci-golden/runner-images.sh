@@ -64,15 +64,20 @@ trap on_exit EXIT
 #   pwsh    execute_command "sudo sh -c '{{ .Vars }} pwsh -f {{ .Path }}'"
 #   user    the build user itself ("/bin/sh -c '{{ .Vars }} {{ .Path }}'", and inline
 #           steps without an execute_command)
+# Packer runs them over SSH with no terminal, so debconf falls back to
+# noninteractive even where the template sets no DEBIAN_FRONTEND
+# (configure-environment.sh's dpkg-reconfigure man-db); here the console is
+# a terminal and whiptail gives up on it. So every step gets no terminal:
+# DEBIAN_FRONTEND=noninteractive and no stdin.
 run() {
   local how=$1 cmd=$2; shift 2
   STEP="$(basename "${cmd%% *}")"
   say "$STEP"
   case $how in
-    root) sudo -u "$BUILD_USER" -H -- sudo env "$@" sh -c "$cmd" ;;
-    pwsh) sudo -u "$BUILD_USER" -H -- sudo env "$@" pwsh -f "$cmd" ;;
-    user) sudo -u "$BUILD_USER" -H -- env "$@" sh -c "$cmd" ;;
-  esac
+    root) sudo -u "$BUILD_USER" -H -- sudo env "$D" "$@" sh -c "$cmd" ;;
+    pwsh) sudo -u "$BUILD_USER" -H -- sudo env "$D" "$@" pwsh -f "$cmd" ;;
+    user) sudo -u "$BUILD_USER" -H -- env "$D" "$@" sh -c "$cmd" ;;
+  esac </dev/null
 }
 H="HELPER_SCRIPTS=$HELPERS"
 I="INSTALLER_SCRIPT_FOLDER=$INSTALLERS"
