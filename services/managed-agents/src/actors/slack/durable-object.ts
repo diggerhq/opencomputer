@@ -578,7 +578,7 @@ export class SlackDurableObject extends DurableObject<SlackEnv> implements Slack
     if (!r.ok) console.warn(JSON.stringify({ level: "warn", event: "slack.interrupt_refused", code: r.code }));
   }
 
-  /** A prompt's button: an `answer` naming the ask, or a `dismiss` for the value `dismiss`. */
+  /** A prompt's button: an `answer` naming the ask and the press (the runner reads `slack` as its button), or a `dismiss` for the value `dismiss`. */
   private async promptPressed(id: string, interaction: SlackInteraction, prompt: { sessionKey: string; promptId: string; value: string }, userId: string): Promise<void> {
     const sid = threads.sessionOf(this.sql, prompt.sessionKey);
     const where = this.whereOf(interaction, userId, prompt.sessionKey);
@@ -588,7 +588,7 @@ export class SlackDurableObject extends DurableObject<SlackEnv> implements Slack
     const entry =
       prompt.value === "dismiss"
         ? { id: await entryIdFor("ds", id), kind: "dismiss" as const, body: { askId: prompt.promptId } }
-        : { id: await entryIdFor("an", id), kind: "answer" as const, body: { askId: prompt.promptId, answer: { value: prompt.value } } };
+        : { id: await entryIdFor("an", id), kind: "answer" as const, body: { askId: prompt.promptId, slack: { userId, value: prompt.value } } };
     const r = await logOf(this.env, sid).accept(p, entry);
     if (r.ok) return;
     if (r.code === "forbidden") return this.ephemeral(where, notAskedText());
