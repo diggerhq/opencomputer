@@ -519,6 +519,7 @@ export default defineConfig({
             "test/billing-admission.test.ts",
             "test/ci-queue-route.test.ts",
             "test/ci-queue-router.test.ts",
+            "test/ci-queue-sim.test.ts",
             "test/ci-queue-job-view.test.ts",
             "test/ci-queue-github-runners.test.ts",
             "test/ci-webhook.test.ts",

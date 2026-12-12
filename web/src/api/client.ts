@@ -312,22 +312,27 @@ export const autumnTopup = (credits: number) =>
 
 // Where a checkout was opened from; the edge records it on
 // billing.checkout_opened.
-export type CheckoutFrom = 'paywall' | 'warning' | 'billing_page' | 'signup'
+export type CheckoutFrom =
+  | 'paywall'
+  | 'warning'
+  | 'billing_page'
+  | 'signup'
+  // Setup's pay step (169); Stripe returns to setup, not Billing.
+  | 'setup'
 
-// `promo` claims a deal (e.g. 'bfcm2026') with this checkout; the edge checks
-// the org may still claim it.
+// A Max checkout takes the first-month offer on its own when the org may
+// still claim it (the edge decides); no promo id rides along.
 export const autumnSubscribeUsagePlan = (
   plan: 'pro' | 'max',
   from: CheckoutFrom = 'billing_page',
-  promo?: string,
 ) =>
   apiFetch<{ url: string | null }>('/billing/autumn/plan', {
     method: 'POST',
-    body: JSON.stringify({ plan, from, ...(promo ? { promo } : {}) }),
+    body: JSON.stringify({ plan, from }),
   })
 
-// The current plan deal for this org. 404 when there is none (or the edge
-// predates it): callers show normal pricing.
+// The org's plan offer. 404 or an error (an edge that predates it): callers
+// show catalog prices.
 export const getBillingPromo = () =>
   apiFetch('/billing/promo', {}, S.BillingPromoSchema)
 

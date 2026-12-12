@@ -481,7 +481,17 @@ export interface CreditsStatus {
   workMinutes?: boolean;
   billingUrl: string;
   upgradeUrl: string;
-  plans: Array<{ id: "pro" | "max"; name?: string; priceUsd: number; creditsUsd: number }>;
+  /**
+   * Plans shown to this org. `firstMonthPriceUsd` (Max only, newer APIs): the
+   * first month's price when the org has never paid.
+   */
+  plans: Array<{
+    id: "pro" | "max";
+    name?: string;
+    priceUsd: number;
+    creditsUsd: number;
+    firstMonthPriceUsd?: number;
+  }>;
 }
 
 function errorMessage(body: unknown, status: number): string {

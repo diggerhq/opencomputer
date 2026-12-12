@@ -1,44 +1,57 @@
-// The CI queue's work (work 168 PR 4): what each `workflow_job` event does to the organization's
-// jobs, the pass that routes queued jobs (route.ts), the fail path, and the reaper. The Durable
-// Object (durable-object.ts) gives it its storage, the computer, GitHub and the clock.
+// The CI queue's work: an autoscaler with GitHub as the queue. What each `workflow_job` event does
+// to the organization's jobs and runners, the pass that adds and removes runners, the fail path, and
+// the reconcile tick. The Durable Object (durable-object.ts) gives it its storage, the computer,
+// GitHub and the clock.
 //
-// GitHub gives a queued job to any idle runner whose labels cover it, not to the runner minted
-// "for" it, so the queue counts runners against jobs and corrects itself on `in_progress`: the job
-// that started on a runner takes that runner (and its units) from the job it was minted for, which
-// takes the starter's runner in turn or goes back to waiting.
+// GitHub hands any idle runner to any queued job whose labels it covers. So no job is bound to a
+// runner until GitHub says which one it started on (`in_progress`): per pool (the organization and a
+// job's exact labels) the queue counts the runners it has starting or idle against the jobs waiting,
+// and adds runners (the computer first, then overflow, route.ts) for the jobs not covered, and removes
+// the idle ones no job waits for.
 //
-// An event only records what happened (and fails a job that can never run here); routing is the
-// alarm's (`tick`), so a webhook is answered in GitHub's 10 seconds whatever the computer is doing.
+// An event only records what happened (and fails a job that can never run here); the runners are
+// the alarm's (`tick`), so a webhook is answered in GitHub's 10 seconds whatever the computer is doing.
 //
 // Invariants:
 // - Idempotent: a delivery or a job seen before changes nothing; every transition checks the state.
-// - A failed job never runs a user step: it gets a reject runner (calvin `ci-assign` with `reject`,
-//   whose job-started hook exits 1) and a failing check run, or the check run alone where the
-//   computer cannot take a reject.
-// - A runner minted and not handed to the computer is deleted on GitHub at once.
-// - The computer is leased busy while any job holds units here (ComputerRpc.ciLease).
-// - An overflow job's cloud runner is ended and metered (OverflowLauncher.finish) when GitHub says the job
-//   completed, when the job ran elsewhere and no waiting job takes its runner, or when the reaper
-//   ends it; a finish that fails is retried on the next tick. Until then the job reserves its
-//   projected cost against the cap (overflowReserveUsd).
+// - A runner row exists before its runner does (`starting`), so an `in_progress` that comes while
+//   it is being placed finds it, and no runner of ours is ever unaccounted for.
+// - A runner minted and not placed is deleted on GitHub at once; a runner that took no job within
+//   RUNNER_START_MS is removed (its cloud runner ended), and its jobs counted again.
+// - oc-ci's key for a clone is its runner's name: unique, so `duplicate` never means "assigned".
+// - A failed job never runs a user step on a runner meant for it: it gets a reject runner (calvin
+//   `ci-assign` with `reject`, whose job-started hook exits 1) and a failing check run, or the check
+//   run alone where the computer cannot take a reject.
+// - The computer is leased busy while any runner holds units on it (ComputerRpc.ciLease).
+// - Every cloud runner is ended and metered once (OverflowLauncher.finish), under the job it ran or,
+//   when none is known, under minus its runner number; a finish that fails is retried on the next
+//   tick. Until then it reserves its projected cost against the cap (overflowReserveUsd).
+// - A job waits at most its deadline (WAIT_MS) while it has no runner, and RUNNER_START_MS more while
+//   runners placed for it fail to come up; then it fails with a reason.
 
 import type { CiAnswer, CiAsk, CiReadiness } from "../computer/contract.js";
 import type { CiJobEvent, CiJobOutcome } from "./contract.js";
 import type { CiGitHub } from "./github-runners.js";
 import { type OverflowLauncher, overflowReserveUsd } from "./overflow.js";
 import { type ComputerView, type Eligibility, type FailCode, SIZE_UNITS, WAIT_MS, dashboardCode, failMessage, rejectText, route } from "./route.js";
-import type { CiJob, CiJobStore } from "./store.js";
+import type { CiJob, CiJobStore, CiRunner, CiRunnerPatch, RunnerKind, RunnerState } from "./store.js";
 
-/** An assigned runner that no job started on within this is taken back. */
-export const ASSIGN_TIMEOUT_MS = 15 * 60_000;
+/** A runner placed that took no job within this is removed: it never came online (or no job is left for it). */
+export const RUNNER_START_MS = 5 * 60_000;
+/** A runner row left `starting` this long was lost mid-placement (the object restarted). */
+export const STARTING_LOST_MS = 15 * 60_000;
 /** GitHub's longest job on a self-hosted runner we allow (the default `timeout-minutes`, 360) and some. */
 export const RUN_TIMEOUT_MS = 6 * 60 * 60_000 + 15 * 60_000;
 /** A reject runner's job that GitHub never reports completed. */
 export const REJECT_TIMEOUT_MS = 30 * 60_000;
-/** How often waiting jobs are routed again, and the computer's busy lease. */
+/** How often the pass runs while jobs wait; the reconcile tick while anything is active; the computer's busy lease. */
 export const RETRY_MS = 15_000;
+export const TICK_MS = 60_000;
 export const LEASE_MS = 15 * 60_000;
-export const IDLE_TICK_MS = 5 * 60_000;
+/** Lost webhooks: GitHub is asked about a job queued this long, or running, at most every CHECK_MS, CHECKS_PER_TICK at a time. */
+export const CHECK_AFTER_MS = 2 * 60_000;
+export const CHECK_MS = 5 * 60_000;
+export const CHECKS_PER_TICK = 10;
 
 export interface CiComputer {
   ciPrepare(wake: boolean): Promise<CiReadiness>;
@@ -56,12 +69,16 @@ export interface CiRouterDeps {
   appUrl: string;
   now(): number;
   log(level: "info" | "warn" | "error", event: string, fields: Record<string, unknown>): void;
-  /** Test seam: a runner's name. */
-  runnerName?(jobId: number): string;
+  /** Test seam: a new runner's name (unique). */
+  runnerName?(location: "computer" | "overflow"): string;
 }
 
+/** What GitHub said of a job: a webhook, or its job API when the webhook never came. */
+type JobNews = Pick<CiJobEvent, "jobId" | "runnerId" | "runnerName" | "conclusion">;
+
+type Placed = "placed" | "full" | { reason: string; unsupportedSize?: true; attemptOnly?: true };
+
 const errText = (e: unknown) => (e instanceof Error ? e.message : String(e));
-const sameLabels = (a: string[], b: string[]) => JSON.stringify([...a].sort()) === JSON.stringify([...b].sort());
 
 export class CiRouter {
   private pumping: Promise<void> | undefined;
@@ -112,153 +129,148 @@ export class CiRouter {
     return { outcome: "taken", state: this.store.get(e.jobId)?.state };
   }
 
-  private async started(e: CiJobEvent, now: number): Promise<CiJobOutcome> {
-    const job = this.store.get(e.jobId);
+  /** Our runner the news names, by name or GitHub's id. */
+  private runnerOf(n: JobNews): CiRunner | null {
+    return (n.runnerName ? this.store.runnerNamed(n.runnerName) : null) ?? (n.runnerId ? this.store.runnerByGitHubId(n.runnerId) : null);
+  }
+
+  /** GitHub started the job on a runner: ours (it is busy with it, and the job runs there) or another. */
+  private async started(n: JobNews, now: number): Promise<CiJobOutcome> {
+    const runner = this.runnerOf(n);
+    if (runner && runner.state !== "gone") {
+      this.store.updateRunner(runner.id, { state: "busy", jobId: n.jobId, startedAt: now, githubId: n.runnerId ?? runner.githubId });
+    }
+    const job = this.store.get(n.jobId);
     if (!job) return { outcome: "ignored" };
-    const holder = e.runnerId !== undefined ? this.store.byRunner(e.runnerId) : null;
-    if (holder?.jobId === job.jobId) {
-      if (job.state === "assigned") this.store.update(job.jobId, { state: "running", startedAt: now, ranOn: "computer", runnerName: e.runnerName ?? job.runnerName });
+    if (!runner) {
+      // Not one of ours: it waits for nothing here any more.
+      if (job.state === "queued" || (job.state === "rejecting" && job.startedAt === null)) {
+        this.store.update(job.jobId, { state: "done", endedAt: now, reason: job.state === "queued" ? "ran on another runner" : job.reason });
+      }
       return { outcome: "taken", state: this.store.get(job.jobId)?.state };
     }
-    if (!holder) {
-      // A job oc-ci took again after a lost answer has no runner id yet: this is it.
-      if (job.state === "assigned" && job.runnerId === null && e.runnerId !== undefined) {
-        this.store.update(job.jobId, { state: "running", startedAt: now, ranOn: "computer", runnerId: e.runnerId, runnerName: e.runnerName ?? null });
-        return { outcome: "taken", state: "running" };
+    const where = { runnerId: n.runnerId ?? runner.githubId, runnerName: runner.name, startedAt: now };
+    if (runner.kind === "reject") {
+      if (job.state === "queued") {
+        // A reject runner covers any job with its labels: the job that takes it fails with the reason it carries.
+        const failed = runner.rejectFor !== null ? this.store.get(runner.rejectFor) : null;
+        this.store.update(job.jobId, {
+          ...where,
+          state: "rejecting",
+          endedAt: now,
+          reason: failed?.reason ?? "it took a reject runner",
+          failCode: failed?.failCode ?? "no_slot",
+          rejectText: failed?.rejectText ?? null,
+        });
+      } else if (job.state === "rejecting" || job.state === "failed") {
+        this.store.update(job.jobId, where);
       }
-      // Not one of ours: whatever this job was waiting for or held is free.
-      await this.release(job, now, "ran on another runner");
-      return { outcome: "taken", state: "done" };
+    } else if (job.state === "queued") {
+      this.store.update(job.jobId, { ...where, state: "running", ranOn: runner.location, assignedAt: runner.placedAt ?? runner.createdAt, reason: null });
+    } else if (job.state === "rejecting" || job.state === "failed") {
+      // A job OpenComputer failed that GitHub still gave a runner: it stays failed, with where it ran.
+      this.store.update(job.jobId, { ...where, ranOn: runner.location });
     }
-    // GitHub gave our runner to another job: the starter takes it (and, on overflow, its cloud runner);
-    // the job it was minted for takes the starter's.
-    const theirs = { runnerId: job.runnerId, runnerName: job.runnerName, units: job.units, size: job.size, state: job.state, reason: job.reason, overflowRef: job.overflowRef };
-    this.store.update(holder.jobId, { runnerId: null });
-    if (holder.state === "rejecting") {
-      this.store.update(job.jobId, { state: "rejecting", runnerId: holder.runnerId, runnerName: e.runnerName ?? holder.runnerName, reason: holder.reason, startedAt: now, overflowRef: null });
-    } else if (holder.state === "overflow") {
-      this.store.update(job.jobId, {
-        state: "overflow",
-        ranOn: "overflow",
-        runnerId: holder.runnerId,
-        runnerName: e.runnerName ?? holder.runnerName,
-        overflowRef: holder.overflowRef,
-        units: holder.units,
-        size: holder.size,
-        reason: null,
-        assignedAt: holder.assignedAt,
-        startedAt: now,
-      });
-    } else {
-      this.store.update(job.jobId, { state: "running", ranOn: "computer", runnerId: holder.runnerId, runnerName: e.runnerName ?? holder.runnerName, units: holder.units, size: holder.size, startedAt: now, overflowRef: null });
-    }
-    if (theirs.state === "assigned" || theirs.state === "overflow" || (theirs.state === "rejecting" && theirs.runnerId !== null)) {
-      this.store.update(holder.jobId, {
-        state: theirs.state,
-        runnerId: theirs.runnerId,
-        runnerName: theirs.runnerName,
-        units: theirs.units,
-        size: theirs.size,
-        reason: theirs.reason,
-        overflowRef: theirs.overflowRef,
-        ranOn: theirs.state === "overflow" ? "overflow" : null,
-      });
-    } else {
-      // The cloud runner it launched went with its runner: a launch of its own later is a new one.
-      const gaveAway = holder.state === "overflow" ? { overflowAttempt: holder.overflowAttempt + 1 } : {};
-      this.store.update(holder.jobId, { state: "queued", runnerName: null, assignedAt: null, startedAt: null, ranOn: null, overflowRef: null, units: SIZE_UNITS[holder.size], reason: null, ...gaveAway });
-    }
-    this.d.log("info", "ci.runner_swapped", { accountId: this.d.accountId, jobId: job.jobId, mintedFor: holder.jobId, runnerId: e.runnerId });
+    this.d.log("info", "ci.job_started", { accountId: this.d.accountId, jobId: job.jobId, runner: runner.name, location: runner.location, kind: runner.kind });
     return { outcome: "taken", state: this.store.get(job.jobId)?.state };
   }
 
-  private async completed(e: CiJobEvent, now: number): Promise<CiJobOutcome> {
-    const job = this.store.get(e.jobId);
+  private async completed(n: JobNews, now: number): Promise<CiJobOutcome> {
+    const job = this.store.get(n.jobId);
+    let runner = this.runnerOf(n);
+    if (!runner && job) {
+      const bound = this.store.runnerOfJob(job.jobId);
+      if (bound && bound.state === "busy") runner = bound;
+    }
+    // A JIT runner runs one job: the runner that ran it is done, and its slot or cloud runner with it.
+    if (runner && runner.state !== "gone" && (runner.jobId === null || runner.jobId === n.jobId)) {
+      if (runner.jobId === null) this.store.updateRunner(runner.id, { jobId: n.jobId });
+      await this.retire(runner, "its job completed", true);
+    }
     if (!job) return { outcome: "ignored" };
     if (job.state === "done") return { outcome: "duplicate", state: "done" };
-    if (e.conclusion !== undefined) this.store.update(job.jobId, { conclusion: e.conclusion });
-    const ranOurs = e.runnerId !== undefined && job.runnerId === e.runnerId;
-    if (ranOurs && job.org) {
-      // A JIT runner removes itself after its job; this is for the one that did not.
-      await this.d.github.deleteRunner({ org: job.org, installationId: job.installationId, runnerId: job.runnerId! }).catch((error) =>
-        this.d.log("warn", "ci.runner_delete_failed", { jobId: job.jobId, message: errText(error) }),
-      );
-      this.store.update(job.jobId, { state: "done", endedAt: now });
-      await this.endOverflow(job);
-    } else {
-      // Cancelled while waiting, or ran elsewhere: a runner it held but did not use goes to another job, or away.
-      await this.release(job, now, job.state === "failed" ? job.reason : "completed elsewhere");
-    }
+    this.store.update(job.jobId, {
+      state: "done",
+      endedAt: now,
+      ...(n.conclusion !== undefined ? { conclusion: n.conclusion } : {}),
+      ...(job.state === "queued" ? (runner ? { ranOn: runner.location, runnerName: runner.name } : { reason: "completed elsewhere" }) : {}),
+    });
     return { outcome: "taken", state: "done" };
   }
 
   /**
-   * The job is done; a runner it holds unused (on the computer, or on its cloud runner) is handed
-   * to a waiting job with its labels, or deleted, and a cloud runner no job takes is ended.
+   * Deletes the runner on GitHub (one GitHub already removed is fine). When GitHub will not (a job runs
+   * on it, or GitHub failed), the runner is kept busy, counted, from the states given, with `patch`, and
+   * the tick asks again: a runner still registered may still take a job, and its clone still holds units.
    */
-  private async release(job: CiJob, now: number, reason: string | null): Promise<void> {
-    const runnerId = job.runnerId;
-    const unused = runnerId !== null && (job.state === "assigned" || job.state === "rejecting" || job.state === "overflow");
-    this.store.update(job.jobId, { state: "done", endedAt: now, runnerId: null, ...(reason ? { reason } : {}) });
-    if (job.state === "assigned" || (job.state === "overflow" && runnerId !== null && job.overflowRef !== null)) {
-      const heir = this.store.inState("queued").find((q) => q.privateRepository && sameLabels(q.labels, job.labels));
-      if (heir && runnerId !== null) {
-        if (job.state === "assigned") {
-          this.store.update(heir.jobId, { state: "assigned", runnerId, runnerName: job.runnerName, units: job.units, size: job.size, assignedAt: now, reason: null });
-        } else {
-          // The cloud runner and its JIT runner go to the heir, which is metered for it; this job never ran there.
-          this.store.update(job.jobId, { overflowRef: null, ranOn: null, startedAt: null });
-          this.store.update(heir.jobId, {
-            state: "overflow",
-            ranOn: "overflow",
-            runnerId,
-            runnerName: job.runnerName,
-            overflowRef: job.overflowRef,
-            units: job.units,
-            size: job.size,
-            assignedAt: job.assignedAt ?? now,
-            startedAt: job.startedAt ?? now,
-            reason: null,
-          });
-        }
-        return;
-      }
-    }
-    if (unused) await this.dropRunner(job, runnerId);
-    await this.endOverflow(job);
-  }
-
-  /** Ends and meters the job's cloud runner; kept for the next tick when overflow could not. */
-  private async endOverflow(job: Pick<CiJob, "jobId" | "size" | "overflowRef">): Promise<void> {
-    const ref = job.overflowRef;
-    if (!ref) return;
+  private async unregister(r: CiRunner, from: RunnerState[], patch: CiRunnerPatch = {}): Promise<boolean> {
+    if (r.githubId === null) return true;
     try {
-      await this.d.overflow.finish?.({ accountId: this.d.accountId, jobId: job.jobId, size: job.size, ref });
-      // A swap may have moved the cloud runner to another job meanwhile; only this ref is cleared.
-      if (this.store.get(job.jobId)?.overflowRef === ref) this.store.update(job.jobId, { overflowRef: null });
-    } catch (error) {
-      this.d.log("warn", "ci.overflow_finish_failed", { accountId: this.d.accountId, jobId: job.jobId, message: errText(error) });
-    }
-  }
-
-  /** What the organization's overflow jobs not yet metered may cost: each at least RESERVE_MINUTES of its size. */
-  overflowReservedUsd(now: number): number {
-    const total = this.store.withOverflow().reduce((sum, j) => sum + overflowReserveUsd(j.size, (j.endedAt ?? now) - (j.startedAt ?? j.assignedAt ?? now)), 0);
-    return Math.round(total * 1e6) / 1e6;
-  }
-
-  private async dropRunner(job: Pick<CiJob, "org" | "installationId" | "jobId">, runnerId: number): Promise<boolean> {
-    if (!job.org) return false;
-    try {
-      await this.d.github.deleteRunner({ org: job.org, installationId: job.installationId, runnerId });
+      await this.d.github.deleteRunner({ org: r.org, installationId: r.installationId, runnerId: r.githubId });
       return true;
     } catch (error) {
-      this.d.log("warn", "ci.runner_delete_failed", { jobId: job.jobId, runnerId, message: errText(error) });
+      const now = this.d.now();
+      this.store.updateRunner(r.id, { state: "busy", checkedAt: now, ...patch }, from);
+      this.d.log("info", "ci.runner_kept", { accountId: this.d.accountId, runner: r.name, message: errText(error) });
       return false;
     }
   }
 
-  /** Route the waiting jobs; one pass at a time, and one more when asked during it. */
+  /**
+   * The runner is done: gone, its GitHub runner removed, its cloud runner ended. One that ran its job
+   * (`ranItsJob`) removed itself and cannot take another, so it is gone whatever GitHub answers; any
+   * other is gone only once GitHub deleted it.
+   */
+  private async retire(r: CiRunner, reason: string, ranItsJob = false): Promise<void> {
+    if (ranItsJob) {
+      if (!this.store.updateRunner(r.id, { state: "gone", endedAt: this.d.now(), reason }, ["starting", "pending", "busy"])) return;
+      if (r.githubId !== null) {
+        await this.d.github.deleteRunner({ org: r.org, installationId: r.installationId, runnerId: r.githubId }).catch((error) =>
+          this.d.log("warn", "ci.runner_delete_failed", { runner: r.name, message: errText(error) }),
+        );
+      }
+    } else {
+      if (!(await this.unregister(r, ["starting", "pending", "busy"]))) return;
+      if (!this.store.updateRunner(r.id, { state: "gone", endedAt: this.d.now(), reason }, ["starting", "pending", "busy"])) return;
+    }
+    await this.endOverflow(r.id);
+  }
+
+  /**
+   * Removes an idle runner: deleted on GitHub, then gone (its slot freed, its cloud runner ended).
+   * False when GitHub would not delete it: a job took it (its `in_progress` is on the way) or GitHub
+   * failed; it is busy then, and the tick asks again.
+   */
+  private async remove(r: CiRunner, reason: string): Promise<boolean> {
+    const now = this.d.now();
+    if (!(await this.unregister(r, ["pending", "busy"], r.state === "pending" ? { startedAt: now } : {}))) return false;
+    if (!this.store.updateRunner(r.id, { state: "gone", endedAt: now, reason }, ["pending", "busy"])) return false;
+    this.d.log("info", "ci.runner_removed", { accountId: this.d.accountId, runner: r.name, location: r.location, reason });
+    await this.endOverflow(r.id);
+    return true;
+  }
+
+  /** Ends and meters a gone runner's cloud runner; kept for the next tick when overflow could not. */
+  private async endOverflow(runnerId: number): Promise<void> {
+    const r = this.store.runner(runnerId);
+    if (!r?.overflowRef || r.state !== "gone") return;
+    const ref = r.overflowRef;
+    const jobId = r.jobId ?? -r.id;
+    try {
+      await this.d.overflow.finish?.({ accountId: this.d.accountId, jobId, size: r.size, ref });
+      this.store.updateRunner(r.id, { overflowRef: null });
+    } catch (error) {
+      this.d.log("warn", "ci.overflow_finish_failed", { accountId: this.d.accountId, runner: r.name, jobId, message: errText(error) });
+    }
+  }
+
+  /** What the organization's cloud runners not yet metered may cost: each at least RESERVE_MINUTES of its size. */
+  overflowReservedUsd(now: number): number {
+    const total = this.store.runnersWithOverflow().reduce((sum, r) => sum + overflowReserveUsd(r.size, (r.endedAt ?? now) - r.createdAt), 0);
+    return Math.round(total * 1e6) / 1e6;
+  }
+
+  /** Add and remove runners; one pass at a time, and one more when asked during it. */
   pump(): Promise<void> {
     if (this.pumping) {
       this.pumpAgain = true;
@@ -275,9 +287,63 @@ export class CiRouter {
     return this.pumping;
   }
 
+  /**
+   * Reject runners wanted: failed jobs with a reject message whose reject runner has not come, oldest
+   * first. None while jobs of the pool wait: GitHub could give the reject runner to one of them (which
+   * would fail), so the failed job waits with them, and may run on a runner placed for them.
+   */
+  private rejectDemand(now: number, waiting = this.store.inState("queued")): CiJob[] {
+    const busy = new Set(waiting.map((j) => j.pool));
+    return this.store.inState("rejecting").filter((j) => j.startedAt === null && !busy.has(j.pool) && now - (j.endedAt ?? j.queuedAt) < REJECT_TIMEOUT_MS);
+  }
+
   private async pass(): Promise<void> {
+    await this.trim();
+    const now = this.d.now();
     const waiting = this.store.inState("queued");
-    if (!waiting.length) return;
+    const live = this.store.runnersIn("starting", "pending");
+    // Per pool, the oldest jobs are covered by its runners; the rest want one. A job past its deadline and the
+    // runner start time is not covered: whatever runner is up for its pool, it has waited long enough.
+    const uncovered: CiJob[] = [];
+    const byPool = new Map<string, CiJob[]>();
+    for (const j of waiting) {
+      if (now >= j.deadline + RUNNER_START_MS) uncovered.push(j);
+      else byPool.set(j.pool, [...(byPool.get(j.pool) ?? []), j]);
+    }
+    for (const [pool, jobs] of byPool) {
+      const supply = live.filter((r) => r.kind === "job" && r.pool === pool).length;
+      uncovered.push(...jobs.slice(supply));
+    }
+    uncovered.sort((a, b) => a.queuedAt - b.queuedAt || a.jobId - b.jobId);
+    if (uncovered.length) await this.scaleUp(uncovered);
+    await this.placeRejects();
+  }
+
+  /** Idle runners no waiting job needs: overflow first (it costs), then the newest. */
+  private async trim(): Promise<void> {
+    const now = this.d.now();
+    const waiting = new Map<string, number>();
+    for (const j of this.store.inState("queued")) waiting.set(j.pool, (waiting.get(j.pool) ?? 0) + 1);
+    const rejects = new Map<string, number>();
+    for (const j of this.rejectDemand(now)) rejects.set(j.pool, (rejects.get(j.pool) ?? 0) + 1);
+    const live = this.store.runnersIn("starting", "pending");
+    const pools = new Set(live.map((r) => `${r.kind}\n${r.pool}`));
+    for (const key of pools) {
+      const [kind, pool] = key.split("\n") as [RunnerKind, string];
+      const mine = live.filter((r) => r.kind === kind && r.pool === pool);
+      let surplus = mine.length - ((kind === "job" ? waiting : rejects).get(pool) ?? 0);
+      const removable = mine
+        .filter((r) => r.state === "pending")
+        .sort((a, b) => Number(b.location === "overflow") - Number(a.location === "overflow") || b.createdAt - a.createdAt || b.id - a.id);
+      for (const r of removable) {
+        if (surplus <= 0) break;
+        surplus--;
+        await this.remove(r, "no job waits for it");
+      }
+    }
+  }
+
+  private async scaleUp(uncovered: CiJob[]): Promise<void> {
     let eligibility: Eligibility;
     let capUsd = 0;
     try {
@@ -288,159 +354,270 @@ export class CiRouter {
     }
     let computer: ComputerView = { state: "waking" };
     if (eligibility.kind === "eligible") computer = await this.d.computer.ciPrepare(true).catch((error): ComputerView => ({ state: "unavailable", reason: errText(error) }));
+    this.computerView = computer;
     let hostFull = false;
-    for (const job of waiting) {
-      const current = this.store.get(job.jobId);
-      if (current?.state !== "queued") continue;
+    // A size the computer's golden does not serve (`unsupported-size`): only that size's jobs look elsewhere.
+    const unsupported = new Map<string, string>();
+    for (const job of uncovered) {
+      if (this.store.get(job.jobId)?.state !== "queued") continue;
+      let attemptRefusal: string | undefined;
       let overflowRefused: string | undefined;
       let overflowCode: string | undefined;
       for (let step = 0; step < 3; step++) {
         const now = this.d.now();
-        const r = route({ eligibility, computer, units: job.units, usedUnits: this.store.usedUnits(), hostFull, overflowRefused, now, deadline: job.deadline });
+        const refusal = unsupported.get(job.size) ?? attemptRefusal;
+        const view: ComputerView = refusal !== undefined ? { state: "unavailable", reason: refusal } : computer;
+        const failCodeOf = () => (eligibility.kind === "eligible" ? (eligibility.overflow ? (overflowCode ?? "overflow_unavailable") : "overflow_off") : undefined);
+        // Runners placed for it past its deadline that never came up: no more.
+        if (now >= job.deadline + RUNNER_START_MS && eligibility.kind === "eligible") {
+          await this.fail(job, "no_slot", overflowRefused ?? "no runner came online for it", view, failCodeOf());
+          break;
+        }
+        const r = route({ eligibility, computer: view, units: job.units, usedUnits: this.store.usedUnits(), hostFull, overflowRefused, now, deadline: job.deadline });
         if (r.action === "wait") {
           if (job.reason !== r.why) this.store.update(job.jobId, { reason: r.why });
           break;
         }
         if (r.action === "fail") {
           // The dashboard's reason for a job that found no slot: overflow off, or why overflow did not take it.
-          const failCode = r.code === "no_slot" && eligibility.kind === "eligible" ? (eligibility.overflow ? (overflowCode ?? "overflow_unavailable") : "overflow_off") : undefined;
-          await this.fail(job, r.code, r.detail, computer, failCode);
+          await this.fail(job, r.code, r.detail, view, r.code === "no_slot" ? failCodeOf() : undefined);
           break;
         }
         if (r.action === "overflow") {
-          const launched = job.org
-            ? await this.d.overflow.launch({
-                accountId: this.d.accountId,
-                org: job.org,
-                installationId: job.installationId,
-                jobId: job.jobId,
-                size: job.size,
-                labels: job.labels,
-                capUsd,
-                reservedUsd: this.overflowReservedUsd(now),
-                ...(job.overflowAttempt ? { attempt: job.overflowAttempt } : {}),
-              })
-            : { outcome: "unavailable" as const, reason: "no organization" };
-          if (launched.outcome === "launched") {
-            this.store.update(job.jobId, {
-              state: "overflow",
-              ranOn: "overflow",
-              reason: null,
-              assignedAt: now,
-              startedAt: now,
-              overflowRef: launched.ref,
-              runnerId: launched.runnerId ?? null,
-              runnerName: launched.runnerName ?? null,
-            });
-            this.d.log("info", "ci.job_overflowed", { accountId: this.d.accountId, jobId: job.jobId });
-            break;
-          }
+          const launched = await this.launch(job, capUsd);
+          if (launched === "placed") break;
           overflowRefused = launched.reason;
           overflowCode = launched.code;
           continue;
         }
-        const placed = await this.assign(job, now);
-        if (placed === "assigned") break;
+        const placed = await this.placeOnComputer(job, "job");
+        if (placed === "placed") break;
         if (placed === "full") hostFull = true;
-        else computer = { state: "unavailable", reason: placed.reason };
+        else if (placed.unsupportedSize) unsupported.set(job.size, placed.reason);
+        else if (placed.attemptOnly) attemptRefusal = placed.reason;
+        else computer = this.computerView = { state: "unavailable", reason: placed.reason };
       }
     }
   }
 
-  /** Mint a runner for the job and hand it to the computer. */
-  private async assign(job: CiJob, now: number): Promise<"assigned" | "full" | { reason: string }> {
+  /** The computer as the last pass saw it, for reject runners. */
+  private computerView: ComputerView | undefined;
+
+  private newRunner(job: CiJob, kind: RunnerKind, location: "computer" | "overflow"): CiRunner {
+    const name = this.d.runnerName?.(location) ?? `${location === "computer" ? "opencomputer" : "oc-ovf"}-${crypto.randomUUID().replace(/-/g, "").slice(0, 12)}`;
+    return this.store.insertRunner({
+      name,
+      kind,
+      location,
+      slotKey: location === "computer" ? name : null,
+      org: job.org ?? "",
+      installationId: job.installationId,
+      pool: job.pool,
+      labels: job.labels,
+      size: job.size,
+      units: location === "computer" && kind === "job" ? SIZE_UNITS[job.size] : 0,
+      createdAt: this.d.now(),
+      ...(kind === "reject" ? { rejectFor: job.jobId } : {}),
+    });
+  }
+
+  /** Mint a runner with the job's labels and hand it to the computer (a reject runner with its message). */
+  private async placeOnComputer(job: CiJob, kind: RunnerKind): Promise<Placed> {
     // Public repositories fail on `queued` and never wait; this keeps it so should one ever be queued.
-    if (!job.privateRepository) return { reason: "a public repository never gets a runner" };
+    if (!job.privateRepository || !job.org) return { reason: "a public repository never gets a runner" };
+    const row = this.newRunner(job, kind, "computer");
+    const gone = (reason: string) => this.store.updateRunner(row.id, { state: "gone", endedAt: this.d.now(), reason });
     let runner: { runnerId: number; name: string; encodedJitConfig: string };
     try {
-      runner = await this.d.github.jitRunner({ org: job.org!, installationId: job.installationId, name: this.runnerName(job.jobId), labels: job.labels });
+      runner = await this.d.github.jitRunner({ org: job.org, installationId: job.installationId, name: row.name, labels: job.labels });
     } catch (error) {
+      gone("not minted");
       this.d.log("warn", "ci.jit_failed", { accountId: this.d.accountId, jobId: job.jobId, message: errText(error) });
       return { reason: `GitHub refused a runner (${errText(error)})` };
     }
-    const answer = await this.d.computer.ciAsk({ t: "ci-assign", jobId: String(job.jobId), size: job.size, jitConfig: runner.encodedJitConfig });
-    if (answer.ok || answer.code === "duplicate") {
-      // `duplicate`: oc-ci holds this job from an assign whose answer was lost; the new runner is not needed.
-      if (!answer.ok) await this.dropRunner(job, runner.runnerId);
-      this.store.update(job.jobId, { state: "assigned", runnerId: answer.ok ? runner.runnerId : null, runnerName: answer.ok ? runner.name : null, assignedAt: now, reason: null });
-      this.d.log("info", "ci.job_assigned", { accountId: this.d.accountId, jobId: job.jobId, size: job.size, index: answer.index, usedUnits: this.store.usedUnits() });
+    this.store.updateRunner(row.id, { githubId: runner.runnerId });
+    const answer = await this.d.computer
+      .ciAsk({ t: "ci-assign", jobId: row.slotKey!, size: job.size, jitConfig: runner.encodedJitConfig, ...(kind === "reject" ? { reject: job.rejectText ?? "" } : {}) })
+      .catch((error): CiAnswer => ({ ok: false, code: "unavailable", error: errText(error) }));
+    const minted = { ...row, githubId: runner.runnerId };
+    if (answer.ok) {
+      const now = this.d.now();
+      // Gone while it was placed (the tick took it for lost): its clone is up, so its GitHub runner goes, or it is kept and counted.
+      if (!this.store.updateRunner(row.id, { state: "pending", placedAt: now }, ["starting"]) && this.store.runner(row.id)?.state === "gone") await this.unregister(minted, ["gone"]);
+      this.d.log("info", "ci.runner_placed", { accountId: this.d.accountId, runner: row.name, kind, forJob: job.jobId, size: job.size, index: answer.index, usedUnits: this.store.usedUnits() });
       await this.lease();
-      return "assigned";
+      return "placed";
     }
-    await this.dropRunner(job, runner.runnerId);
-    this.d.log("info", "ci.assign_refused", { accountId: this.d.accountId, jobId: job.jobId, code: answer.code, error: answer.error });
-    return answer.code === "full" ? "full" : { reason: answer.error ?? `the computer answered ${answer.code ?? "no"}` };
+    // No clone: a GitHub runner that would not go is kept (holding no units) until the tick deletes it.
+    if (await this.unregister(minted, ["starting"], { units: 0 })) gone(`refused: ${answer.code ?? "no"}`);
+    this.d.log("info", "ci.assign_refused", { accountId: this.d.accountId, jobId: job.jobId, runner: row.name, code: answer.code, error: answer.error });
+    if (answer.code === "full" || answer.code === "no-memory") return "full";
+    const reason = answer.error ?? `the computer answered ${answer.code ?? "no"}`;
+    // `duplicate`: oc-ci has a live clone under this runner's name. Names are unique, so this is not ours to use: only this attempt failed.
+    if (answer.code === "duplicate") return { reason, attemptOnly: true };
+    return answer.code === "unsupported-size" ? { reason, unsupportedSize: true } : { reason };
   }
 
-  /** Fail the job: a failing check run, and a reject runner where the computer can take one. */
+  /** A cloud runner with the job's labels, when overflow admits it. */
+  private async launch(job: CiJob, capUsd: number): Promise<"placed" | { reason: string; code?: string }> {
+    if (!job.org) return { reason: "no organization" };
+    const now = this.d.now();
+    const reservedUsd = this.overflowReservedUsd(now);
+    const row = this.newRunner(job, "job", "overflow");
+    const launched = await this.d.overflow
+      .launch({ accountId: this.d.accountId, org: job.org, installationId: job.installationId, jobId: row.id, name: row.name, size: job.size, labels: job.labels, capUsd, reservedUsd })
+      .catch((error) => ({ outcome: "unavailable" as const, reason: errText(error), code: "overflow_unavailable" }));
+    if (launched.outcome !== "launched") {
+      this.store.updateRunner(row.id, { state: "gone", endedAt: this.d.now(), reason: `refused: ${launched.reason}` });
+      return { reason: launched.reason, ...(launched.code ? { code: launched.code } : {}) };
+    }
+    // Its ref is kept whatever happened meanwhile: a runner that already ran its job (or was removed) is ended now.
+    this.store.updateRunner(row.id, { overflowRef: launched.ref, ...(launched.runnerId !== undefined ? { githubId: launched.runnerId } : {}) });
+    if (!this.store.updateRunner(row.id, { state: "pending", placedAt: this.d.now() }, ["starting"])) await this.endOverflow(row.id);
+    this.d.log("info", "ci.runner_launched", { accountId: this.d.accountId, runner: row.name, forJob: job.jobId, size: job.size });
+    return "placed";
+  }
+
+  /** Reject runners for failed jobs that want one; a job the computer cannot take one for is left to its check run. */
+  private async placeRejects(): Promise<void> {
+    const now = this.d.now();
+    const demand = this.rejectDemand(now);
+    if (!demand.length) return;
+    const live = this.store.runnersIn("starting", "pending").filter((r) => r.kind === "reject");
+    const byPool = new Map<string, CiJob[]>();
+    for (const j of demand) byPool.set(j.pool, [...(byPool.get(j.pool) ?? []), j]);
+    for (const [pool, jobs] of byPool) {
+      const supply = live.filter((r) => r.pool === pool).length;
+      for (const job of jobs.slice(supply)) {
+        let view = this.computerView;
+        if (view?.state !== "ready") view = this.computerView = await this.d.computer.ciPrepare(false).catch((error): ComputerView => ({ state: "unavailable", reason: errText(error) }));
+        const placed = view.state === "ready" ? await this.placeOnComputer(job, "reject") : { reason: "the computer is not up" };
+        if (placed !== "placed") {
+          this.store.update(job.jobId, { state: "failed" });
+          this.d.log("warn", "ci.reject_refused", { accountId: this.d.accountId, jobId: job.jobId, reason: placed === "full" ? "full" : placed.reason });
+        }
+      }
+    }
+  }
+
+  /** Fail the job: a failing check run, and a reject runner (the next pass places it) where the computer can take one. */
   async fail(job: CiJob, code: FailCode, detail?: string, computer?: ComputerView, failCode?: string): Promise<void> {
     const now = this.d.now();
     const m = failMessage(code, this.d.appUrl, detail);
-    this.store.update(job.jobId, { state: "failed", reason: `${m.title}. ${m.text}`, failCode: failCode ?? dashboardCode(code), endedAt: now, runnerId: null });
-    this.d.log("info", "ci.job_failed", { accountId: this.d.accountId, jobId: job.jobId, code, ...(detail ? { detail } : {}) });
-    await this.d.github.failCheck({ installationId: job.installationId, repository: job.repository, headSha: job.headSha }, m);
     // A personal account or a public repository has no runner of ours to take it; nor does a computer that is not up,
     // or one whose oc-ci is off (not Max, CI off: the marker removed it). There the check run alone says why.
-    if (!job.org || !job.privateRepository || code === "not_max" || code === "ci_disabled") return;
-    const ready = computer?.state === "ready" ? computer : await this.d.computer.ciPrepare(false).catch(() => null);
-    if (ready?.state !== "ready") return;
-    let runner: { runnerId: number; name: string; encodedJitConfig: string };
-    try {
-      runner = await this.d.github.jitRunner({ org: job.org, installationId: job.installationId, name: this.runnerName(job.jobId), labels: job.labels });
-    } catch (error) {
-      this.d.log("warn", "ci.reject_jit_failed", { jobId: job.jobId, message: errText(error) });
-      return;
+    let reject = !!job.org && job.privateRepository && code !== "not_max" && code !== "ci_disabled";
+    if (reject) {
+      const ready = computer?.state === "ready" ? computer : await this.d.computer.ciPrepare(false).catch(() => null);
+      reject = ready?.state === "ready";
     }
-    const answer = await this.d.computer.ciAsk({ t: "ci-assign", jobId: String(job.jobId), size: job.size, jitConfig: runner.encodedJitConfig, reject: rejectText(m) });
-    if (answer.ok) {
-      this.store.update(job.jobId, { state: "rejecting", runnerId: runner.runnerId, runnerName: runner.name, assignedAt: now });
-      return;
-    }
-    await this.dropRunner(job, runner.runnerId);
-    this.d.log("warn", "ci.reject_refused", { jobId: job.jobId, code: answer.code, error: answer.error });
+    this.store.update(job.jobId, {
+      state: reject ? "rejecting" : "failed",
+      reason: `${m.title}. ${m.text}`,
+      failCode: failCode ?? dashboardCode(code),
+      rejectText: rejectText(m),
+      endedAt: now,
+    });
+    this.d.log("info", "ci.job_failed", { accountId: this.d.accountId, jobId: job.jobId, code, ...(detail ? { detail } : {}) });
+    await this.d.github.failCheck({ installationId: job.installationId, repository: job.repository, headSha: job.headSha }, m);
   }
 
   /**
-   * The alarm: take back runners no job started on, end jobs past every timeout, route the waiting
-   * ones, keep the computer's lease. Returns when to run again (null: nothing to watch).
+   * The alarm: remove runners that never took a job, end runs past every timeout, ask GitHub about
+   * jobs whose webhooks may be lost, add and remove runners, keep the computer's lease. Returns when
+   * to run again (null: nothing to watch).
    */
   async tick(): Promise<number | null> {
-    const now = this.d.now();
-    for (const job of this.store.inState("assigned")) {
-      if (job.assignedAt === null || now - job.assignedAt < ASSIGN_TIMEOUT_MS) continue;
-      // Deleting a busy runner fails: then a job did start on it, and its webhook was lost; keep it.
-      if (job.runnerId !== null && !(await this.dropRunner(job, job.runnerId))) continue;
-      this.store.update(job.jobId, { state: "queued", runnerId: null, runnerName: null, assignedAt: null, reason: "its runner never started" });
-      this.d.log("warn", "ci.assign_timed_out", { accountId: this.d.accountId, jobId: job.jobId });
+    let now = this.d.now();
+    for (const r of this.store.runnersIn("starting")) {
+      if (now - r.createdAt < STARTING_LOST_MS) continue;
+      // Lost mid-placement (the object restarted): whatever was placed is not tracked; its GitHub runner goes.
+      this.d.log("warn", "ci.runner_lost", { accountId: this.d.accountId, runner: r.name, location: r.location });
+      await this.retire(r, "lost while being placed");
+    }
+    for (const r of this.store.runnersIn("pending")) {
+      if (now - (r.placedAt ?? r.createdAt) < RUNNER_START_MS) continue;
+      if (await this.remove(r, "it never took a job")) this.d.log("warn", "ci.runner_start_timed_out", { accountId: this.d.accountId, runner: r.name, location: r.location });
+    }
+    for (const r of this.store.runnersIn("busy")) {
+      const job = r.jobId !== null ? this.store.get(r.jobId) : null;
+      if (now - (r.startedAt ?? r.createdAt) >= RUN_TIMEOUT_MS) {
+        await this.retire(r, "timed out");
+        if (job?.state === "running") this.store.update(job.jobId, { state: "done", endedAt: now, reason: "timed out" });
+        this.d.log("warn", "ci.run_timed_out", { accountId: this.d.accountId, runner: r.name, jobId: r.jobId });
+        continue;
+      }
+      // A job we do not follow (or one that ended with its runner unknown): GitHub deletes a runner only when no job runs on it.
+      const followed = job?.state === "running";
+      if (followed || now - (r.checkedAt ?? r.startedAt ?? r.createdAt) < CHECK_MS) continue;
+      this.store.updateRunner(r.id, { checkedAt: now });
+      await this.remove(r, "its job is over");
     }
     for (const job of this.store.inState("running")) {
-      if (now - (job.startedAt ?? job.assignedAt ?? job.queuedAt) < RUN_TIMEOUT_MS) continue;
-      if (job.runnerId !== null) await this.dropRunner(job, job.runnerId);
+      if (now - (job.startedAt ?? job.queuedAt) < RUN_TIMEOUT_MS) continue;
       this.store.update(job.jobId, { state: "done", endedAt: now, reason: "timed out" });
       this.d.log("warn", "ci.run_timed_out", { accountId: this.d.accountId, jobId: job.jobId });
     }
+    await this.check(now);
+    // Cloud runners gone and not yet metered (finishes that failed).
+    for (const r of this.store.runnersWithOverflow()) if (r.state === "gone") await this.endOverflow(r.id);
     for (const job of this.store.inState("rejecting")) {
-      if (now - (job.assignedAt ?? job.queuedAt) >= REJECT_TIMEOUT_MS) this.store.update(job.jobId, { state: "done", endedAt: now });
-    }
-    for (const job of this.store.inState("overflow")) {
-      if (now - (job.startedAt ?? job.assignedAt ?? job.queuedAt) < RUN_TIMEOUT_MS) continue;
-      if (job.runnerId !== null) await this.dropRunner(job, job.runnerId);
-      this.store.update(job.jobId, { state: "done", endedAt: now, reason: "timed out", runnerId: null });
-      this.d.log("warn", "ci.overflow_timed_out", { accountId: this.d.accountId, jobId: job.jobId });
-    }
-    // Ended overflow jobs whose cloud runner is not yet ended and metered (the reaper's, and finishes that failed).
-    for (const job of this.store.withOverflow()) {
-      if (job.state !== "overflow") await this.endOverflow(job);
+      if (now - (job.endedAt ?? job.queuedAt) >= REJECT_TIMEOUT_MS) this.store.update(job.jobId, { state: "done", endedAt: now });
     }
     await this.pump();
     await this.lease();
+    now = this.d.now();
     this.store.purge(now);
-    const waiting = this.store.inState("queued");
-    if (waiting.length) return Math.min(now + RETRY_MS, ...waiting.map((j) => j.deadline));
-    return this.store.inState("assigned", "running", "rejecting", "overflow").length || this.store.withOverflow().length ? now + IDLE_TICK_MS : null;
+    return this.nextTick(now);
   }
 
-  /** The computer is busy while units are held here; told once when they are all free. */
+  /** When the alarm should run next, as `tick` returns it. */
+  private nextTick(now: number): number | null {
+    const waiting = this.store.inState("queued");
+    if (waiting.length) return Math.min(now + RETRY_MS, ...waiting.map((j) => j.deadline).filter((d) => d > now));
+    const active =
+      this.store.runnersIn("starting", "pending", "busy").length > 0 ||
+      this.store.count("running", "rejecting") > 0 ||
+      this.store.runnersWithOverflow().length > 0 ||
+      this.store.setting("leased") === "1";
+    return active ? now + TICK_MS : null;
+  }
+
+  /** When an event wants the alarm: at once when jobs wait or runners are idle (there may be a surplus), else on the tick while anything is active. */
+  wakeAt(now: number): number | null {
+    if (this.store.count("queued") > 0 || this.store.runnersIn("starting", "pending").length > 0 || this.rejectDemand(now).length > 0) return now;
+    return this.nextTick(now) === null ? null : now + TICK_MS;
+  }
+
+  /** Lost webhooks: GitHub is asked how jobs waiting a while, and running ones, are doing. */
+  private async check(now: number): Promise<void> {
+    const job = this.d.github.job?.bind(this.d.github);
+    if (!job) return;
+    const due = [...this.store.inState("queued").filter((j) => now - j.queuedAt >= CHECK_AFTER_MS), ...this.store.inState("running")]
+      .filter((j) => j.checkedAt === null || now - j.checkedAt >= CHECK_MS)
+      .sort((a, b) => (a.checkedAt ?? 0) - (b.checkedAt ?? 0) || a.queuedAt - b.queuedAt)
+      .slice(0, CHECKS_PER_TICK);
+    for (const j of due) {
+      this.store.update(j.jobId, { checkedAt: now });
+      let seen;
+      try {
+        seen = await job({ installationId: j.installationId, repository: j.repository, jobId: j.jobId });
+      } catch (error) {
+        this.d.log("warn", "ci.job_check_failed", { accountId: this.d.accountId, jobId: j.jobId, message: errText(error) });
+        continue;
+      }
+      const news: JobNews = { jobId: j.jobId, ...(seen?.runnerId ? { runnerId: seen.runnerId } : {}), ...(seen?.runnerName ? { runnerName: seen.runnerName } : {}) };
+      if (seen === null || seen.status === "completed") {
+        this.d.log("warn", "ci.job_completed_unseen", { accountId: this.d.accountId, jobId: j.jobId, known: seen !== null });
+        await this.completed({ ...news, conclusion: seen?.conclusion ?? null }, this.d.now());
+      } else if (seen.status === "in_progress" && j.state === "queued") {
+        this.d.log("warn", "ci.job_started_unseen", { accountId: this.d.accountId, jobId: j.jobId });
+        await this.started(news, this.d.now());
+      }
+    }
+  }
+
+  /** The computer is busy while units are held on it; told once when they are all free. */
   private async lease(): Promise<void> {
     const busy = this.store.usedUnits() > 0;
     const was = this.store.setting("leased") === "1";
@@ -449,9 +626,5 @@ export class CiRouter {
       .ciLease(busy ? this.d.now() + LEASE_MS : 0)
       .then(() => this.store.put("leased", busy ? "1" : "0"))
       .catch((error) => this.d.log("warn", "ci.lease_failed", { accountId: this.d.accountId, message: errText(error) }));
-  }
-
-  private runnerName(jobId: number): string {
-    return this.d.runnerName?.(jobId) ?? `opencomputer-${String(jobId)}-${crypto.randomUUID().slice(0, 8)}`;
   }
 }

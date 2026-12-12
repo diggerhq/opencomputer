@@ -8,8 +8,8 @@
 // - `launch` never throws; a job it does not take is `refused` (billing said no: the reason the job
 //   fails with at its deadline, and its dashboard code `credits_empty`, `cap_reached`, ...) or
 //   `unavailable`.
-// - A launched job's slot is not on the computer: the queue holds no units for it.
-// - Until `finish` has metered it, every overflow job counts against the cap at its projected cost
+// - A launched runner's slot is not on the computer: the queue holds no units for it.
+// - Until `finish` has metered it, every overflow runner counts against the cap at its projected cost
 //   (at least RESERVE_MINUTES of its size), so a burst of launches cannot overshoot the cap.
 
 import type { CalvinCiSize } from "../../host-protocol/frames.js";
@@ -18,7 +18,14 @@ export interface OverflowJob {
   accountId: string;
   org: string;
   installationId: string;
+  /**
+   * The overflow runner's number, unique in the organization's queue (its runner row): the cloud
+   * runner's agent knows its job by it. Not a GitHub job id: GitHub gives the runner whichever
+   * queued job its labels cover.
+   */
   jobId: number;
+  /** The JIT runner's name, unique: a retried launch of the same runner is the same cloud runner. */
+  name: string;
   size: CalvinCiSize;
   labels: string[];
   /** The organization's cap on this month's overflow spend, in dollars. */
@@ -30,8 +37,6 @@ export interface OverflowJob {
   reservedUsd?: number;
   /** The job's timeout, when known (GitHub's default is 360; the webhook does not carry it). */
   timeoutMinutes?: number;
-  /** Launches of this job before (its earlier overflow runner went to another job): a new one, not the old one. */
-  attempt?: number;
 }
 
 export type OverflowLaunch =
@@ -43,6 +48,10 @@ export type OverflowLaunch =
 
 export interface OverflowFinish {
   accountId: string;
+  /**
+   * What it is metered under (once per organization and id): the GitHub job it ran, or, for a
+   * cloud runner no job is known to have run on, minus its runner number (OverflowJob.jobId).
+   */
   jobId: number;
   size: CalvinCiSize;
   ref: string;

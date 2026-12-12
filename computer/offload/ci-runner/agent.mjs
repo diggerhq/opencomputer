@@ -16,19 +16,30 @@
 // (`ci_runner_unconfined`, `confined: false`); OC_CI_REQUIRE_LIMITS=1 refuses the job instead (503).
 // The runner user has sudo, as on GitHub's images, so this bounds a job's use, not a hostile job.
 //
+// Jobs need working sudo, as on GitHub's images. Where this process has the no_new_privs flag
+// (/proc/self/status NoNewPrivs: 1), sudo cannot work for a non-root user: the flag survives exec
+// and cannot be cleared, so set-user-ID sudo refuses to run ("The "no new privileges" flag is
+// set"). Lambda MicroVMs set it on every process, PID 1 included, even with
+// additionalOsCapabilities ALL. There the runner runs as root instead (RUNNER_ALLOW_RUNASROOT=1),
+// where sudo works because it needs no set-user-ID (sudo checks the flag only when euid != 0).
+// That grants nothing new: user runner had passwordless sudo and the docker group, and the
+// MicroVM is single-job and ephemeral. Without the flag the runner drops to OC_CI_RUN_AS as before.
+//
 // The JIT config is a credential: it is never logged, echoed or written to disk. It reaches the
 // runner as its --jitconfig argument, as GitHub's own ephemeral runners take it.
 //
 // Settings (env): PORT=8080, OC_CI_RUNNER=/opt/runner/run.sh, OC_CI_RUN_AS=runner (empty: as is),
 // OC_CI_EXIT_AFTER_MS=5000 (how long the final state stays readable after the runner exits),
-// OC_CI_CGROUP=/sys/fs/cgroup/oc-ci (the job cgroup), OC_CI_REQUIRE_LIMITS (1: no job unconfined).
+// OC_CI_CGROUP=/sys/fs/cgroup/oc-ci (the job cgroup), OC_CI_REQUIRE_LIMITS (1: no job unconfined),
+// OC_CI_PROC_STATUS=/proc/self/status (where the no_new_privs flag is read; tests point it elsewhere).
 
 import { spawn } from 'node:child_process';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import http from 'node:http';
+import os from 'node:os';
 import path from 'node:path';
 
-export const AGENT_VERSION = '2';
+export const AGENT_VERSION = '3';
 const MAX_BODY = 32 * 1024;
 const CPU_PERIOD_US = 100_000;
 
@@ -80,9 +91,20 @@ export function confine(size, dir) {
   }
 }
 
+/** Whether the process whose status file this is has no_new_privs set; false when unreadable. */
+export function noNewPrivs(statusFile = '/proc/self/status') {
+  try {
+    return /^NoNewPrivs:\s*1\s*$/m.test(readFileSync(statusFile, 'utf8'));
+  } catch {
+    return false;
+  }
+}
+
 export function createAgent(env = process.env, exit = (code) => process.exit(code)) {
   const runner = env.OC_CI_RUNNER || '/opt/runner/run.sh';
-  const runAs = env.OC_CI_RUN_AS ?? 'runner';
+  // Under no_new_privs, a dropped user could never sudo: the runner stays root (see above).
+  const nnp = noNewPrivs(env.OC_CI_PROC_STATUS || '/proc/self/status');
+  const runAs = nnp ? '' : (env.OC_CI_RUN_AS ?? 'runner');
   const exitAfter = Number(env.OC_CI_EXIT_AFTER_MS ?? 5000);
   const cgroup = env.OC_CI_CGROUP || '/sys/fs/cgroup/oc-ci';
   const requireLimits = env.OC_CI_REQUIRE_LIMITS === '1';
@@ -93,9 +115,13 @@ export function createAgent(env = process.env, exit = (code) => process.exit(cod
     let [cmd, argv] = runAs ? ['runuser', ['-u', runAs, '--', runner, ...args]] : [runner, args];
     // Into the job cgroup's `runner` child before exec, so the runner and all it starts are confined.
     if (limits.confined) [cmd, argv] = ['/bin/sh', ['-c', 'echo $$ > "$0" && exec "$@"', path.join(cgroup, 'runner', 'cgroup.procs'), cmd, ...argv]];
-    const child = spawn(cmd, argv, { stdio: ['ignore', 'inherit', 'inherit'], env: { ...process.env, RUNNER_ALLOW_RUNASROOT: '' } });
+    // Not dropping: the runner runs as this process's user (root on an overflow runner), which
+    // actions/runner refuses without RUNNER_ALLOW_RUNASROOT, and HOME is that user's.
+    const runEnv = runAs ? { RUNNER_ALLOW_RUNASROOT: '' } : { RUNNER_ALLOW_RUNASROOT: '1', HOME: os.userInfo().homedir };
+    const child = spawn(cmd, argv, { stdio: ['ignore', 'inherit', 'inherit'], env: { ...process.env, ...runEnv } });
     Object.assign(state, { state: 'running', jobId, size, confined: limits.confined });
-    console.log(JSON.stringify({ event: 'ci_runner_started', jobId, size, confined: limits.confined, ...(limits.cpus ? { cpus: limits.cpus } : {}) }));
+    const user = runAs || os.userInfo().username;
+    console.log(JSON.stringify({ event: 'ci_runner_started', jobId, size, confined: limits.confined, user, noNewPrivs: nnp, ...(limits.cpus ? { cpus: limits.cpus } : {}) }));
     const done = (code) => {
       if (state.state === 'done') return;
       Object.assign(state, { state: 'done', exitCode: code });

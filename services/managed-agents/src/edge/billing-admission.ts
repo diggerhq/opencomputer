@@ -17,7 +17,8 @@ export interface ManagedAgentBillingAdmission {
    * Why the organization is halted: "credits_exhausted" (the credit rule),
    * "trial_days" | "trial_minutes" | "trial_tokens" (the trial ended),
    * "credits_empty" (a plan's minutes and credits are used), "payment" (past
-   * due beyond grace), "lapsed" (no plan). null when not halted. Absent from
+   * due beyond grace), "no_plan" (no paid plan and no trial, work 169; before
+   * it "lapsed"). null when not halted. Absent from
    * billing services that predate it.
    */
   haltReason?: string | null;

@@ -13,7 +13,7 @@
 // Invariants:
 // - The JIT config is a credential: it goes only into the agent's request body, never into a log,
 //   an error message or the ref.
-// - clientToken is the job: a retried launch of the same job is the same overflow runner.
+// - clientToken is the runner: a retried launch of the same runner is the same overflow runner.
 // - AWS bounds every overflow runner: maximumDurationInSeconds is the job's timeout plus grace, at most
 //   8 h. The idle policy never suspends a running job (idle counts only inbound traffic, and a job
 //   has none) but ends a suspended one quickly.
@@ -135,9 +135,9 @@ export function runInput(config: CiOverflowConfig, region: string, job: Overflow
   };
 }
 
-/** The job (and its attempt): a retried launch of the same job is the same overflow runner. */
+/** The runner: a retried launch of the same runner is the same overflow runner. Its name (unique) leads, so the cut is the account's. */
 export function clientToken(job: OverflowJob): string {
-  return `oc-ci-${job.accountId}-${job.jobId}${job.attempt ? `-${job.attempt}` : ""}`.slice(0, 64);
+  return `${job.name}-${job.accountId}`.slice(0, 64);
 }
 
 /**
@@ -236,7 +236,7 @@ export class CloudRunnerOverflow implements OverflowLauncher {
     let runner: JitRunner | undefined;
     try {
       // Minted while the overflow runner boots.
-      const runnerName = `oc-overflow-${job.jobId}${job.attempt ? `-${job.attempt}` : ""}`;
+      const runnerName = job.name;
       const [minted, ready] = await Promise.allSettled([
         this.d.jitRunner(job, runnerName),
         this.ready(region, vm),

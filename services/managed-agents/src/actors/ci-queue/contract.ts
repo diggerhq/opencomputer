@@ -64,15 +64,11 @@ export interface CiQueueStatus {
 }
 
 export type CiJobState =
-  /** Waiting for a slot, a waking computer, or the plan. */
+  /** Waiting on GitHub for a runner: ours (counted, not bound to it), a waking computer, or the plan. */
   | "queued"
-  /** A runner was sent to the computer; its slot units are held. */
-  | "assigned"
-  /** GitHub started it on one of our runners. */
+  /** GitHub started it on one of our runners (`ranOn`), or one we could not tell apart. */
   | "running"
-  /** Handed to overflow (PR 5). */
-  | "overflow"
-  /** Failed with a reason: a reject runner took it (`rejecting`), or only the check run says why (`failed`). */
+  /** Failed with a reason: a reject runner is on its way or took it (`rejecting`), or only the check run says why (`failed`). */
   | "rejecting"
   | "failed"
   /** GitHub says it completed (or it ran on a runner that is not ours). */

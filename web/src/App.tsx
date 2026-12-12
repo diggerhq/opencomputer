@@ -12,8 +12,8 @@ import ProtectedRoute from './components/ProtectedRoute'
 import AppShell from './components/app-shell'
 import OldSessionRedirect from './components/old-session-redirect'
 import PublicTemplateRoute from './components/PublicTemplateRoute'
+import PaywallGuard from './components/paywall-guard'
 import { templateDeployPathFromSearch } from './managed-agents/templates'
-import { promoIntentPath } from './lib/promo'
 import { WorkSkeleton } from './components/work-skeleton'
 
 // Route pages are code-split so the initial bundle stays small.
@@ -60,15 +60,11 @@ function NewProject() {
 }
 
 // `app.opencomputer.dev/?security=1` drops into the independent CVE Swarm
-// onboarding path; `?promo=bfcm2026` (with an optional `plan=`) opens that
-// plan's checkout on Billing with the deal. Both survive the login round-trip
-// via returnTo.
+// onboarding path, and survives the login round-trip via returnTo.
 function HomeRoute() {
   const [searchParams] = useSearchParams()
   if (searchParams.get('security') === '1')
     return <Navigate to="/security" replace />
-  const promoPath = SELFHOST ? null : promoIntentPath(searchParams)
-  if (promoPath) return <Navigate to={promoPath} replace />
   return <ManagedAgentsHome />
 }
 
@@ -92,113 +88,123 @@ export default function App() {
           <Route path="template" element={<ManagedTemplateNew />} />
         </Route>
         <Route element={<ProtectedRoute />}>
-          {/* Landing is chosen before any shell, so the old sidebar never
+          {/* No plan and no live trial: only setup's pay step, Billing and
+              Settings open (169). */}
+          <Route element={<PaywallGuard />}>
+            {/* Landing is chosen before any shell, so the old sidebar never
               paints while auth or setup status is still unknown. */}
-          <Route
-            index
-            element={
-              <Suspense fallback={<WorkSkeleton />}>
-                <HomeRoute />
-              </Suspense>
-            }
-          />
-          <Route
-            path="getting-started"
-            element={
-              <Suspense fallback={<WorkSkeleton />}>
-                <HomeRoute />
-              </Suspense>
-            }
-          />
-          {/* The retired computer page's links (bookmarks, old emails). */}
-          <Route path="computer" element={<RetiredComputerRedirect />} />
-          <Route path="computer/status" element={<RetiredComputerRedirect />} />
-          <Route element={<AppShell />}>
-            <Route path="security" element={<ManagedSecurityOnboarding />} />
-            {/* Projects keep the old shell for now: their pages lean on its
+            <Route
+              index
+              element={
+                <Suspense fallback={<WorkSkeleton />}>
+                  <HomeRoute />
+                </Suspense>
+              }
+            />
+            <Route
+              path="getting-started"
+              element={
+                <Suspense fallback={<WorkSkeleton />}>
+                  <HomeRoute />
+                </Suspense>
+              }
+            />
+            {/* The retired computer page's links (bookmarks, old emails). */}
+            <Route path="computer" element={<RetiredComputerRedirect />} />
+            <Route
+              path="computer/status"
+              element={<RetiredComputerRedirect />}
+            />
+            <Route element={<AppShell />}>
+              <Route path="security" element={<ManagedSecurityOnboarding />} />
+              {/* Projects keep the old shell for now: their pages lean on its
                 sidebar and environment switcher. */}
+              <Route
+                path="projects/:projectId"
+                element={<ManagedProjectDetail />}
+              />
+              <Route
+                path="projects/:projectId/playground/:projectAgentId"
+                element={<ManagedProjectDetail />}
+              />
+              <Route
+                path="projects/:projectId/sessions/:sessionId"
+                element={<ManagedSessionDetail />}
+              />
+              <Route
+                path="projects/:projectId/swarm"
+                element={<Navigate to="../swarms" replace />}
+              />
+              <Route
+                path="projects/:projectId/swarms"
+                element={<ManagedProjectSwarms />}
+              />
+              <Route
+                path="projects/:projectId/:tab"
+                element={<ManagedProjectDetail />}
+              />
+              <Route
+                path="managed-agents/:agentId"
+                element={<ManagedAgentDetail />}
+              />
+            </Route>
             <Route
-              path="projects/:projectId"
-              element={<ManagedProjectDetail />}
+              path="computer/work/*"
+              element={
+                <Suspense fallback={<WorkSkeleton />}>
+                  <WorkSurface />
+                </Suspense>
+              }
             />
+            {/* The old session pages' links (opc prints them). */}
             <Route
-              path="projects/:projectId/playground/:projectAgentId"
-              element={<ManagedProjectDetail />}
+              path="computer/sessions/*"
+              element={<OldSessionRedirect />}
             />
+            {/* Every other page opens in the same rail. */}
             <Route
-              path="projects/:projectId/sessions/:sessionId"
-              element={<ManagedSessionDetail />}
-            />
-            <Route
-              path="projects/:projectId/swarm"
-              element={<Navigate to="../swarms" replace />}
-            />
-            <Route
-              path="projects/:projectId/swarms"
-              element={<ManagedProjectSwarms />}
-            />
-            <Route
-              path="projects/:projectId/:tab"
-              element={<ManagedProjectDetail />}
-            />
-            <Route
-              path="managed-agents/:agentId"
-              element={<ManagedAgentDetail />}
-            />
-          </Route>
-          <Route
-            path="computer/work/*"
-            element={
-              <Suspense fallback={<WorkSkeleton />}>
-                <WorkSurface />
-              </Suspense>
-            }
-          />
-          {/* The old session pages' links (opc prints them). */}
-          <Route path="computer/sessions/*" element={<OldSessionRedirect />} />
-          {/* Every other page opens in the same rail. */}
-          <Route
-            element={
-              <Suspense fallback={<WorkSkeleton />}>
-                <RailLayout />
-              </Suspense>
-            }
-          >
-            <Route
-              path="computer/secrets"
-              element={<ManagedComputerSecrets />}
-            />
-            <Route path="automations" element={<ManagedAgentsHome list />} />
-            <Route
-              path="model-access/callback"
-              element={<ModelAccessCallback />}
-            />
-            <Route
-              path="managed-agents/connections"
-              element={<ManagedAgentConnections />}
-            />
-            <Route
-              path="managed-agents/new"
-              element={<Navigate to="/new" replace />}
-            />
-            <Route path="new" element={<NewProject />} />
-            <Route path="api-keys" element={<APIKeys />} />
-            <Route
-              path="billing"
-              element={SELFHOST ? <Navigate to="/" replace /> : <Billing />}
-            />
-            <Route
-              path="ci"
-              element={SELFHOST ? <Navigate to="/" replace /> : <CI />}
-            />
-            <Route path="settings" element={<Settings />} />
-          </Route>
-          {/* A swarm run is its own full-screen view: no app-shell sidebar, so
+              element={
+                <Suspense fallback={<WorkSkeleton />}>
+                  <RailLayout />
+                </Suspense>
+              }
+            >
+              <Route
+                path="computer/secrets"
+                element={<ManagedComputerSecrets />}
+              />
+              <Route path="automations" element={<ManagedAgentsHome list />} />
+              <Route
+                path="model-access/callback"
+                element={<ModelAccessCallback />}
+              />
+              <Route
+                path="managed-agents/connections"
+                element={<ManagedAgentConnections />}
+              />
+              <Route
+                path="managed-agents/new"
+                element={<Navigate to="/new" replace />}
+              />
+              <Route path="new" element={<NewProject />} />
+              <Route path="api-keys" element={<APIKeys />} />
+              <Route
+                path="billing"
+                element={SELFHOST ? <Navigate to="/" replace /> : <Billing />}
+              />
+              <Route
+                path="ci"
+                element={SELFHOST ? <Navigate to="/" replace /> : <CI />}
+              />
+              <Route path="settings" element={<Settings />} />
+            </Route>
+            {/* A swarm run is its own full-screen view: no app-shell sidebar, so
               the mission-control map and report get the whole width. */}
-          <Route
-            path="projects/:projectId/swarms/:runId"
-            element={<ManagedProjectSwarm />}
-          />
+            <Route
+              path="projects/:projectId/swarms/:runId"
+              element={<ManagedProjectSwarm />}
+            />
+          </Route>
         </Route>
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
