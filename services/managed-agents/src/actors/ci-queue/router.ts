@@ -289,14 +289,18 @@ export class CiRouter {
     let computer: ComputerView = { state: "waking" };
     if (eligibility.kind === "eligible") computer = await this.d.computer.ciPrepare(true).catch((error): ComputerView => ({ state: "unavailable", reason: errText(error) }));
     let hostFull = false;
+    // A size the computer's golden does not serve (`unsupported-size`): only that size's jobs look elsewhere.
+    const unsupported = new Map<string, string>();
     for (const job of waiting) {
       const current = this.store.get(job.jobId);
       if (current?.state !== "queued") continue;
+      let sizeRefusal = unsupported.get(job.size);
       let overflowRefused: string | undefined;
       let overflowCode: string | undefined;
       for (let step = 0; step < 3; step++) {
         const now = this.d.now();
-        const r = route({ eligibility, computer, units: job.units, usedUnits: this.store.usedUnits(), hostFull, overflowRefused, now, deadline: job.deadline });
+        const view: ComputerView = sizeRefusal !== undefined ? { state: "unavailable", reason: sizeRefusal } : computer;
+        const r = route({ eligibility, computer: view, units: job.units, usedUnits: this.store.usedUnits(), hostFull, overflowRefused, now, deadline: job.deadline });
         if (r.action === "wait") {
           if (job.reason !== r.why) this.store.update(job.jobId, { reason: r.why });
           break;
@@ -304,7 +308,7 @@ export class CiRouter {
         if (r.action === "fail") {
           // The dashboard's reason for a job that found no slot: overflow off, or why overflow did not take it.
           const failCode = r.code === "no_slot" && eligibility.kind === "eligible" ? (eligibility.overflow ? (overflowCode ?? "overflow_unavailable") : "overflow_off") : undefined;
-          await this.fail(job, r.code, r.detail, computer, failCode);
+          await this.fail(job, r.code, r.detail, view, failCode);
           break;
         }
         if (r.action === "overflow") {
@@ -342,13 +346,14 @@ export class CiRouter {
         const placed = await this.assign(job, now);
         if (placed === "assigned") break;
         if (placed === "full") hostFull = true;
+        else if (placed.unsupportedSize) unsupported.set(job.size, (sizeRefusal = placed.reason));
         else computer = { state: "unavailable", reason: placed.reason };
       }
     }
   }
 
   /** Mint a runner for the job and hand it to the computer. */
-  private async assign(job: CiJob, now: number): Promise<"assigned" | "full" | { reason: string }> {
+  private async assign(job: CiJob, now: number): Promise<"assigned" | "full" | { reason: string; unsupportedSize?: true }> {
     // Public repositories fail on `queued` and never wait; this keeps it so should one ever be queued.
     if (!job.privateRepository) return { reason: "a public repository never gets a runner" };
     let runner: { runnerId: number; name: string; encodedJitConfig: string };
@@ -369,7 +374,9 @@ export class CiRouter {
     }
     await this.dropRunner(job, runner.runnerId);
     this.d.log("info", "ci.assign_refused", { accountId: this.d.accountId, jobId: job.jobId, code: answer.code, error: answer.error });
-    return answer.code === "full" ? "full" : { reason: answer.error ?? `the computer answered ${answer.code ?? "no"}` };
+    if (answer.code === "full") return "full";
+    const reason = answer.error ?? `the computer answered ${answer.code ?? "no"}`;
+    return answer.code === "unsupported-size" ? { reason, unsupportedSize: true } : { reason };
   }
 
   /** Fail the job: a failing check run, and a reject runner where the computer can take one. */
