@@ -162,7 +162,7 @@ export function computerPollInterval(
   }
 }
 
-export const SETUP_STEPS = ['agent', 'github', 'start'] as const
+export const SETUP_STEPS = ['agent', 'github', 'pay', 'start'] as const
 export type SetupStep = (typeof SETUP_STEPS)[number]
 export type SetupItemState = 'done' | 'current' | 'upcoming'
 
@@ -187,21 +187,29 @@ export function setupItemState(
 /**
  * The setup step a person is on, or null once set up. The coding agent comes
  * first (work 081), then GitHub gives it the code (or is skipped for now),
- * and the first session finishes setup: started here on the web, which brings
- * the computer to life, or by a mention once Slack is in. Slack is not a step
- * since sessions start from the web (Mohamed, 2026-11-18); it stays on offer.
+ * then the plan (169: no trial, so nothing runs before Max), and the first
+ * session finishes setup: started here on the web, which brings the computer
+ * to life, or by a mention once Slack is in. Slack is not a step since
+ * sessions start from the web (Mohamed, 2026-11-18); it stays on offer.
  * Step 1 is done once the person has connected a subscription (Claude or,
  * since work 082, a ChatGPT plan for Codex) or chosen free credits; choosing a
  * card alone keeps the step open, on reload too. It only blocks before Slack,
  * and only when the backend reports it: existing organizations and an older backend never see
  * it, and nobody is sent back to it. Sessions not read yet (or unreadable)
  * never hold the page on setup.
+ *
+ * `needsPlan`: no Pro or Max plan and no live trial (billing-onramp's
+ * needsPlan). It is a hard wall: there is no way past `pay` but paying. An
+ * organization that already has a computer (its trial or plan ran out) goes
+ * straight to it rather than back through the earlier steps.
  */
 export function setupStep(
   status: ComputerStatus,
   sessions: ComputerSession[] | undefined,
   githubSkipped = false,
+  needsPlan = false,
 ): SetupStep | null {
+  if (needsPlan && status.computer) return 'pay'
   if (
     status.agent &&
     !status.slack.installed &&
@@ -211,6 +219,7 @@ export function setupStep(
     return 'agent'
   }
   if (!status.github.connected && !githubSkipped) return 'github'
+  if (needsPlan) return 'pay'
   // No computer yet (the first session creates it): nothing can have run,
   // and the sessions are not even asked for.
   if (!status.computer) return 'start'

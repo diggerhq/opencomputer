@@ -386,6 +386,15 @@ describe("Max first month", () => {
     expect((await dash("POST", "/billing/autumn/plan", { plan: "max", promo: "max_first_month" })).status).toBe(409);
   });
 
+  it("returns a checkout opened from setup's pay step to setup", async () => {
+    const res = await dash("POST", "/billing/autumn/plan", { plan: "max", from: "setup" });
+    expect(res.status).toBe(200);
+    expect(attachBodies[0]).toMatchObject({
+      success_url: "https://app.test/?usage-plan=max&promo=max_first_month",
+      discounts: [{ reward_id: "max_first_month" }],
+    });
+  });
+
   it("is only for orgs that never paid", async () => {
     // Paid once (stamped by an earlier projection), back on the trial now.
     db.prepare("UPDATE orgs SET paid_plan_at = 1 WHERE id = ?").run(ORG);

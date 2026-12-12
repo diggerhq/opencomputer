@@ -312,7 +312,13 @@ export const autumnTopup = (credits: number) =>
 
 // Where a checkout was opened from; the edge records it on
 // billing.checkout_opened.
-export type CheckoutFrom = 'paywall' | 'warning' | 'billing_page' | 'signup'
+export type CheckoutFrom =
+  | 'paywall'
+  | 'warning'
+  | 'billing_page'
+  | 'signup'
+  // Setup's pay step (169); Stripe returns to setup, not Billing.
+  | 'setup'
 
 // A Max checkout takes the first-month offer on its own when the org may
 // still claim it (the edge decides); no promo id rides along.

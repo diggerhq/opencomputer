@@ -1,4 +1,12 @@
-import { OFFER_CREDITS } from '@/lib/billing-onramp'
+import {
+  OFFER_CREDITS,
+  PLAN_NAMES,
+  PLAN_OFFERS,
+  formatMinutes,
+} from '@/lib/billing-onramp'
+import { useCreditState } from '@/hooks/useCreditState'
+import { useBillingActions } from '@/hooks/useBillingActions'
+import { useBillingPromo } from '@/hooks/useBillingPromo'
 import {
   useContext,
   useEffect,
@@ -201,8 +209,12 @@ function ComputerPageContent() {
     setGithubSkipped(true)
     trackGithubSkipped()
   }
+  // No plan and no live trial: setup stops at the plan, with no way past it
+  // but paying (169). Unknown billing never walls.
+  const { needsPlan, usagePlan } = useCreditState()
+  const paid = usagePlan === 'pro' || usagePlan === 'max'
   const step = status.data
-    ? setupStep(status.data, sessions.data, githubSkipped)
+    ? setupStep(status.data, sessions.data, githubSkipped, needsPlan)
     : null
   // Setup finished in this visit. Distinct from computer.setup.step_shown,
   // which records each step while it is on screen.
@@ -323,6 +335,8 @@ function ComputerPageContent() {
     <Setup
       status={status.data}
       step={step}
+      plan={paid ? usagePlan : null}
+      showPlan={paid || needsPlan}
       notice={slackProblemPanel}
       onSkipGithub={skipGithub}
       createError={createError}
@@ -832,6 +846,8 @@ function SlackInstallFailed({
 function Setup({
   status,
   step,
+  plan,
+  showPlan,
   notice,
   onSkipGithub,
   createError,
@@ -840,6 +856,13 @@ function Setup({
 }: {
   status: ComputerStatus
   step: SetupStep
+  /** The paid plan the organization is on, for the pay step's done row. */
+  plan: 'pro' | 'max' | null
+  /**
+   * Whether the plan is a step: when it must pay, and once it has. A live
+   * trial (or billing unknown) leaves it out.
+   */
+  showPlan: boolean
   notice: ReactNode
   onSkipGithub: () => void
   createError: Error | null
@@ -851,7 +874,9 @@ function Setup({
   const failed = failedToCreate || computer?.state === 'failed'
   // Without the backend's agent block (an older edge), setup is two steps.
   const { agent } = status
-  const steps = SETUP_STEPS.filter((id) => id !== 'agent' || agent)
+  const steps = SETUP_STEPS.filter(
+    (id) => (id !== 'agent' || agent) && (id !== 'pay' || showPlan),
+  )
   const position = steps.indexOf(step) + 1
   const number = (id: SetupStep) => steps.indexOf(id) + 1
   const boot = bootProgress(status)
@@ -988,6 +1013,20 @@ function Setup({
                 </Button>
               </div>
             </SetupItem>
+            {showPlan ? (
+              <SetupItem
+                number={number('pay')}
+                title="Subscribe to Max"
+                state={progress('pay')}
+                summary={
+                  plan
+                    ? `${PLAN_NAMES[plan]} · ${formatMinutes(PLAN_OFFERS[plan].minutes)} a month`
+                    : undefined
+                }
+              >
+                <PayStep />
+              </SetupItem>
+            ) : null}
             <SetupItem
               number={number('start')}
               title="Give it its first task"
@@ -1039,7 +1078,8 @@ function Setup({
           </ol>
           <div className="flex flex-col gap-6 self-start xl:[grid-area:context]">
             <SetupContext step={step} agentCard={agentCard} asks={asks} />
-            <GitHubStarBonus />
+            {/* One thing to do on the plan step: subscribe. */}
+            {step === 'pay' ? null : <GitHubStarBonus />}
           </div>
           {/* The scene only uses height nobody else needs: its area is a size
               container that adds nothing to the page (no row gap either), and
@@ -1115,6 +1155,81 @@ function FirstTaskComposer({ example }: { example: string }) {
         </p>
       ) : null}
     </div>
+  )
+}
+
+/**
+ * The plan, after the agent and GitHub (169): no trial, so nothing runs until
+ * the organization subscribes to Max, and there is no skipping it. One button
+ * to Stripe's checkout, which returns to setup (`/?usage-plan=max`); until
+ * billing shows the plan, the step says it is activating. The price waits for
+ * the offer, so "$20 the first month" never flips to "$200/mo" under the
+ * button.
+ */
+function PayStep() {
+  const [searchParams] = useSearchParams()
+  const returning = searchParams.get('usage-plan') === 'max'
+  const { usagePlan } = useCreditState()
+  const promo = useBillingPromo()
+  const actions = useBillingActions({ from: 'setup', usagePlan })
+  if (returning) {
+    return (
+      <p role="status" className="inline-flex items-center gap-2">
+        <Loader2 className="size-4 animate-spin" aria-hidden />
+        Payment received. Activating Max, this takes a few seconds.
+      </p>
+    )
+  }
+  if (!promo.settled) {
+    return (
+      <div role="status" aria-label="Loading" className="space-y-3">
+        <div className="bg-muted h-4 w-full max-w-sm animate-pulse rounded-md" />
+        <div className="bg-muted h-10 w-48 animate-pulse rounded-md" />
+      </div>
+    )
+  }
+  const pricing = promo.pricing('max')
+  return (
+    <>
+      <p>
+        Max runs your computer and its automations, with{' '}
+        {formatMinutes(PLAN_OFFERS.max.minutes)} of work a month. Your computer
+        starts once it is on.
+      </p>
+      <div className="bg-card rounded-lg border px-4 py-3">
+        <p className="flex items-baseline gap-2">
+          <span className="text-2xl font-semibold tracking-tight">
+            ${pricing.priceUsd}
+          </span>
+          <span className="text-muted-foreground">
+            {pricing.firstMonth
+              ? `the first month, then $${pricing.normalPriceUsd}/mo`
+              : 'a month'}
+          </span>
+        </p>
+        <p className="text-muted-foreground mt-0.5">
+          {formatMinutes(pricing.minutes)} of work a month · cancel anytime
+        </p>
+      </div>
+      <div className="flex flex-wrap items-center gap-x-5 gap-y-3">
+        <Button
+          size="lg"
+          disabled={actions.pending}
+          onClick={() => actions.subscribe.mutate('max')}
+        >
+          {actions.subscribe.isPending ? (
+            <Loader2 className="size-4 animate-spin" aria-hidden />
+          ) : null}
+          Subscribe to Max
+          {actions.subscribe.isPending ? null : (
+            <ArrowRight className="size-4" aria-hidden />
+          )}
+        </Button>
+        <span className="text-muted-foreground text-xs">
+          Checkout with Stripe. No charge until you confirm.
+        </span>
+      </div>
+    </>
   )
 }
 
@@ -1230,6 +1345,22 @@ function SetupContext({
                   : 'Your agent on its own machine, with your repos. Bring your Claude or ChatGPT plan to start.'}
           </p>
         </div>
+      ) : step === 'pay' ? (
+        <>
+          <ContextHeading>What Max includes</ContextHeading>
+          <div className="bg-panel rounded-xl border p-5 shadow-sm [&>ul]:mt-0">
+            <ContextPoints
+              points={[
+                [
+                  ComputerIcon,
+                  `${formatMinutes(PLAN_OFFERS.max.minutes)} of work a month`,
+                ],
+                [MessagesSquare, 'Tasks from the web, Slack and the CLI'],
+                [RotateCcw, 'Automations that run on their own schedule'],
+              ]}
+            />
+          </div>
+        </>
       ) : step === 'github' ? (
         <>
           <ContextHeading>What it does with your code</ContextHeading>

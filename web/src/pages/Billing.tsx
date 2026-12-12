@@ -273,7 +273,10 @@ function formatDate(value: string) {
 }
 
 function checkoutFromParam(value: string | null): CheckoutFrom {
-  return value === 'paywall' || value === 'warning' || value === 'signup'
+  return value === 'paywall' ||
+    value === 'warning' ||
+    value === 'signup' ||
+    value === 'setup'
     ? value
     : 'billing_page'
 }

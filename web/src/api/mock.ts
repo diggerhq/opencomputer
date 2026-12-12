@@ -61,7 +61,8 @@ const apiKeys = [
 ]
 
 // `?billing=` picks a billing state to review: trial (default), pro, max,
-// max_downgrade, halted_<halt_reason>, warning_<warning>.
+// max_downgrade, halted_<halt_reason>, warning_<warning>, unpaid (a new org
+// with no plan and no trial: setup's pay step and the paywall, 169).
 function autumnMock() {
   // Trial and period dates follow the real clock so "days left" reads right.
   const fromNow = (days: number) =>
@@ -117,6 +118,16 @@ function autumnMock() {
     periodEndsAt: fromNow(12),
   })
   if (!scenario || scenario === 'trial') return trial
+  if (scenario === 'unpaid')
+    return {
+      ...trial,
+      usagePlan: 'base',
+      creditsRemainingCents: 0,
+      creditBreakdown: { ...trial.creditBreakdown, planRemainingCents: 0 },
+      trialStartedAt: null,
+      trialEndsAt: null,
+      workMinutes: { granted: 0, remaining: 0, resetsAt: null },
+    }
   if (scenario === 'pro' || scenario === 'max') return paid(scenario)
   if (scenario === 'max_downgrade')
     return {
@@ -130,6 +141,10 @@ function autumnMock() {
     const base = haltReason.startsWith('trial') ? trial : paid('pro')
     return {
       ...base,
+      // The trial's days are up: no live trial, so setup's paywall too (169).
+      ...(haltReason === 'trial_days'
+        ? { trialStartedAt: fromNow(-3.1), trialEndsAt: fromNow(-0.1) }
+        : {}),
       isHalted: true,
       haltReason,
       workMinutes: { ...base.workMinutes, remaining: 0 },
