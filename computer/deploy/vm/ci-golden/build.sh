@@ -51,7 +51,7 @@
 set -euo pipefail
 
 usage() { echo "usage: build.sh <name> | --disk-only <outdir> | --from <disk.qcow2> <name>   (name: [a-z0-9._-])" >&2; exit 2; }
-MODE=all FROM= OUT=
+MODE=all FROM='' OUT=''
 case "${1:-}" in
   --disk-only) MODE=disk OUT="${2:-}" NAME=disk; [[ -n $OUT && $# == 2 ]] || usage ;;
   --from) MODE=from FROM="${2:-}" NAME="${3:-}"; [[ -n $FROM && $# == 3 ]] || usage ;;

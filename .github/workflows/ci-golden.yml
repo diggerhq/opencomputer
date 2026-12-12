@@ -161,6 +161,9 @@ jobs:
         run: |
           ls -l /dev/kvm
           nproc; free -g; df -h / /mnt
+          # The runner's package lists are older than its mirror: refreshed, or a 404.
+          sudo apt-get update -q
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends qemu-utils cloud-image-utils zstd jq
           sudo computer/deploy/vm/ci-runner.sh vmm
 
       - name: Build the disk
