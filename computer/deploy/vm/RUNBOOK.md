@@ -175,7 +175,11 @@ formats that disk only when it is blank (ext4, label `oc-ci`), mounts it at
 root only when oc-ci runs no clone, copying the goldens to `/ci` the first
 time; `/data/ci` keeps its own copy. A disk with any other filesystem is never
 touched (`journalctl -u oc-ci-disk` says why), and CI stays on `/data/ci`. An
-`OC_CI_ROOT` set to another path is left alone.
+`OC_CI_ROOT` set to another path is left alone. The disk is 512 GiB
+(`CI_DISK_GIB`); one made at 256 is grown in place when CI is next synced
+(the gateway's `enableCiDisk`; Premium SSD v2 grows online), and
+`oc-ci-disk` grows `/ci`'s ext4 online (`resize2fs`) once the disk is 1 GiB
+bigger than it. A smaller size is refused (409): disks never shrink.
 
 ```sh
 journalctl -u oc-ci-disk -n 20                                    # what it found, formatted, mounted, switched
@@ -205,7 +209,9 @@ systemctl list-units 'oc-ci-vm-*'; ip netns list
 ### CI's golden image
 
 Main's CI builds the golden's disk (`.github/workflows/ci-golden.yml`:
-`ci-golden/build.sh --disk-only` on a GitHub runner, 1-3 h): GitHub's own
+`ci-golden/build.sh --disk-only` on the `ubuntu-16-64-20` larger runner,
+16 vCPU / 64 GB with `/dev/kvm`; a fork's pull request builds on
+`ubuntu-latest` and never pushes; 1-3 h): GitHub's own
 ubuntu-24.04 runner image, from actions/runner-images at the release
 `build.sh` pins (`RUNNER_IMAGES_TAG`, `ci-golden/runner-images.sh` runs its
 Packer template's scripts in order and its tests), plus the Actions runner in
@@ -224,8 +230,8 @@ when it runs no job. Older `ghcr-*` goldens go once nothing serves them. The
 snapshot is never shipped: it holds vCPU state and is taken on the machine that
 restores it.
 
-Room on CI's disk: a pull needs the parts plus the disk (~80 GB, it refuses
-with less), and until the old golden goes there are two (~70 GB each with the
+Room on CI's disk: a pull needs the parts plus the disk plus 18 GiB, and at
+least `PULL_MIN_FREE_GIB` (140 GiB); it refuses with less. Until the old golden goes there are two (~70 GB each with the
 snapshot), beside the clones' overlays.
 
 No pin in the release (one from before this, or cut while main's disk build
@@ -244,6 +250,15 @@ A new disk is built when `deploy/vm/ci-golden/` changes: a new
 `RUNNER_IMAGES_TAG` and `RUNNER_IMAGES_COMMIT` (GitHub's weekly image release;
 `runner-images.sh` fails at once if the template's script list changed), a
 `RUNNER_VERSION` bump, the guest agent.
+
+The same disk is the overflow runner's base image (`ci-golden.yml`'s
+`container` job, on main and branches, never a pull request): its root
+filesystem, without the kernel, snaps, caches, logs and machine identity, as
+`ghcr.io/diggerhq/oc-ci-runner:<tag>` (all of it, GitHub's size: AWS Lambda's
+MicroVM image build takes it), linux/amd64, gzip layers of ~2 GiB cut by
+directory (`deploy/vm/ci-golden-container.sh`), public, with a provenance
+attestation. `offload/ci-runner/Dockerfile` builds `FROM` its pinned digest
+(`ARG BASE`); a new golden: re-pin it to main's `<tree>` digest.
 
 ### Restarts
 

@@ -306,9 +306,8 @@ jobs:
           echo "\`$pin\` (tree \`$TREE\`, $GITHUB_REF)" | tee -a "$GITHUB_STEP_SUMMARY"
 
   # The same disk as the CI overflow runner's base image (computer/offload/ci-runner/Dockerfile):
-  # ghcr.io/diggerhq/oc-ci-runner:<tag> (the whole root filesystem) and :<tag>-slim (the most used
-  # tools, for the cloud's image build, which has little room), from the disk this tag names in
-  # the registry (on main: the one main built, as a release pins it). ci-golden-container.sh
+  # ghcr.io/diggerhq/oc-ci-runner:<tag> (the whole root filesystem, GitHub's size: the cloud's
+  # MicroVM image build takes it), from the disk this tag names in the registry (on main: the one main built, as a release pins it). ci-golden-container.sh
   # cuts the layers (gzip, ~2 GiB each: the cloud's builder takes no zstd) and pushes them; each
   # digest is attested like the disk. Never for a pull request (it pushes nothing to read).
   container:
@@ -355,21 +354,19 @@ jobs:
           echo "$GITHUB_TOKEN" | oras login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
           echo "$GITHUB_TOKEN" | crane auth login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
 
-      - name: Are the images there already?
+      - name: Is the image there already?
         id: exists
         env:
           TAG: ${{ needs.tag.outputs.tag }}
         run: |
-          found=true
-          for ref in "$IMAGE:$TAG" "$IMAGE:$TAG-slim"; do
-            if err="$(crane digest "$ref" 2>&1 >/dev/null)"; then
-              echo "$ref exists"
-            elif grep -qiE 'not found|manifest unknown|name unknown|NAME_UNKNOWN|MANIFEST_UNKNOWN' <<<"$err"; then
-              echo "$ref is not in the registry"; found=false
-            else
-              echo "::error::could not tell whether $ref exists: $err"; exit 1
-            fi
-          done
+          found=true ref="$IMAGE:$TAG"
+          if err="$(crane digest "$ref" 2>&1 >/dev/null)"; then
+            echo "$ref exists"
+          elif grep -qiE 'not found|manifest unknown|name unknown|NAME_UNKNOWN|MANIFEST_UNKNOWN' <<<"$err"; then
+            echo "$ref is not in the registry"; found=false
+          else
+            echo "::error::could not tell whether $ref exists: $err"; exit 1
+          fi
           echo "found=$found" >> "$GITHUB_OUTPUT"
 
       - name: The disk
@@ -422,30 +419,22 @@ jobs:
           echo "w=$w" >> "$GITHUB_OUTPUT"
           sudo du -sh "$w/root"
 
-      - name: Images
+      - name: Image
         id: images
         if: steps.exists.outputs.found == 'false'
         env:
           TAG: ${{ needs.tag.outputs.tag }}
           W: ${{ steps.disk.outputs.w }}
         run: |
-          # Where slim's room goes, to tune it.
+          # Where the room goes.
           sudo du -xh --max-depth=3 "$W/root" 2>/dev/null | sort -rh | head -40
-          for v in full slim; do
-            t0=$SECONDS
-            sudo computer/deploy/vm/ci-golden-container.sh "$W/root" "$v" "$W/$v"
-            if [[ $v == full ]]; then ref="$IMAGE:$TAG"; else ref="$IMAGE:$TAG-slim"; fi
-            digest="$(computer/deploy/vm/ci-golden-container.sh push "$W/$v" "$ref")"
-            echo "$v=$digest" >> "$GITHUB_OUTPUT"
-            jq -c --arg ref "$ref@$digest" --arg s "$(( SECONDS - t0 ))" '. + {ref: $ref, seconds: ($s | tonumber)}' \
-              "$W/$v/layers.json" | tee -a "$GITHUB_STEP_SUMMARY"
-            bytes="$(jq -r .bytes "$W/$v/layers.json")"
-            # slim's target: the cloud's builder reportedly has ~7.2 GB free.
-            if [[ $v == slim ]] && (( bytes > 6000000000 )); then
-              echo "::warning::slim is $(( bytes / 1000000 )) MB, over its ~6 GB target"
-            fi
-            sudo rm -rf "$W/$v"
-          done
+          t0=$SECONDS ref="$IMAGE:$TAG"
+          sudo computer/deploy/vm/ci-golden-container.sh "$W/root" "$W/full"
+          digest="$(computer/deploy/vm/ci-golden-container.sh push "$W/full" "$ref")"
+          echo "full=$digest" >> "$GITHUB_OUTPUT"
+          jq -c --arg ref "$ref@$digest" --arg s "$(( SECONDS - t0 ))" '. + {ref: $ref, seconds: ($s | tonumber)}' \
+            "$W/full/layers.json" | tee -a "$GITHUB_STEP_SUMMARY"
+          sudo rm -rf "$W/full"
 
       - name: Unmount
         if: always() && steps.disk.outputs.w != ''
@@ -462,10 +451,3 @@ jobs:
         with:
           subject-name: ${{ env.IMAGE }}
           subject-digest: ${{ steps.images.outputs.full }}
-
-      - name: Attest the slim image
-        if: steps.images.outputs.slim != ''
-        uses: actions/attest-build-provenance@v4
-        with:
-          subject-name: ${{ env.IMAGE }}
-          subject-digest: ${{ steps.images.outputs.slim }}

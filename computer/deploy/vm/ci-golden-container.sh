@@ -3,85 +3,45 @@
 # overflow runner's base (computer/offload/ci-runner/Dockerfile, FROM it), so that a job that
 # overflows to the cloud finds GitHub's ubuntu-24.04 toolset as on a computer. Main's
 # ci-golden.yml runs it on the disk it built and pushes ghcr.io/diggerhq/oc-ci-runner:<tag>
-# (the whole disk) and :<tag>-slim (the most used tools; the cloud's image build has little
-# room, see below).
+# (the whole toolset, GitHub's size: AWS's MicroVM image build takes it).
 #
-#   ci-golden-container.sh <rootfs> full|slim <outdir>   the layers, out of a mounted root filesystem
-#   ci-golden-container.sh push <outdir> <ref>           an image of them at <ref>; prints its digest
+#   ci-golden-container.sh <rootfs> <outdir>     the layers, out of a mounted root filesystem
+#   ci-golden-container.sh push <outdir> <ref>   an image of them at <ref>; prints its digest
 #
 # Not in ci-golden/: a change here makes no new disk (the images' tags are the disk's; a tag
 # that exists is not built again, so a change for a disk already published needs a new disk).
 #
 # The layers: the tree in path order, cut where a layer reaches CHUNK_MIB (directories bigger
 # than that are split below them), each a gzip tar (the cloud's builder takes gzip only, not
-# zstd) with its parent directories at its head. Neither image has what only a VM needs (the
+# zstd) with its parent directories at its head. The image has nothing only a VM needs (the
 # kernel and its modules, firmware, /boot, snaps) nor a machine's state (logs, apt's lists,
 # /etc/hostname, /etc/resolv.conf). The image's environment is the disk's /etc/environment
 # ($HOME as runner's), as a job's is on a computer; it runs as root (the overflow runner's
 # entrypoint starts dockerd and drops to runner for the job).
 #
-# slim keeps Ubuntu, apt's tools (shellcheck, jq, build tools, clang's default), Docker with
-# buildx and compose, git, node, python, the default go and Java (temurin 17, maven), yq, gh,
-# the aws, az and gcloud CLIs and the Actions runner; it drops the tool cache but go, Android,
-# .NET, Haskell, Swift, Julia, Rust, PowerShell and its modules, the browsers and their drivers,
-# conda, Homebrew, vcpkg, other JDKs and LLVMs, the databases. Its size is printed (target:
-# under ~6 GB: the cloud's image build reportedly has ~7.2 GB free).
-#
-# Env: CHUNK_MIB [2048 for full, 1024 for slim]; CRANE [crane].
+# Env: CHUNK_MIB [2048]; CRANE [crane].
 set -euo pipefail
 
 log() { printf '==> %s\n' "$*" >&2; }
 die() { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
 
-# Both: what only a VM or one machine has. "x" drops x; "x/*" keeps x, empty.
+# What only a VM or one machine has. "x" drops x; "x/*" keeps x, empty.
 COMMON_EXCLUDES=(
   'proc/*' 'sys/*' 'dev/*' 'run/*' 'tmp/*' 'var/tmp/*' 'mnt/*' 'media/*' 'boot/*' lost+found swap.img
   usr/lib/modules usr/lib/firmware snap var/snap var/lib/snapd var/cache/snapd
   'var/log/*' 'var/cache/apt/*' 'var/lib/apt/lists/*' var/lib/cloud etc/hostname etc/resolv.conf
   etc/machine-id var/lib/dbus/machine-id 'var/lib/docker/*' 'var/lib/containerd/*'
 )
-SLIM_EXCLUDES=(
-  usr/local/lib/android usr/share/dotnet home/runner/.dotnet opt/ghc usr/local/.ghcup home/runner/.ghcup
-  usr/share/swift 'usr/local/julia*' usr/share/miniconda home/linuxbrew home/runner/.rustup home/runner/.cargo
-  usr/local/share/powershell opt/microsoft/powershell usr/local/share/chromium 'usr/local/share/chromedriver*'
-  usr/local/share/gecko_driver usr/local/share/edge_driver opt/google opt/microsoft usr/lib/firefox
-  usr/local/share/vcpkg usr/share/kotlinc usr/share/sbt 'usr/share/gradle*' usr/share/az_*
-  'usr/lib/postgresql' 'usr/lib/mysql' usr/local/lib/lein usr/share/java/selenium-server.jar
-  usr/local/share/selenium 'usr/lib/llvm-1[0-7]' 'opt/pipx/venvs/ansible*' home/runner/.nvm
-)
 
-# The slim excludes that depend on the disk: the tool cache but the default go, the JDKs but 17.
-slim_excludes() {
-  local root=$1 d v go
-  # Configure-Toolset.ps1 links the default's binaries: /usr/bin/go -> /opt/hostedtoolcache/go/<v>/x64/bin/go.
-  go="$(readlink "$root/usr/bin/go" 2>/dev/null || true)"
-  [[ $go == /* ]] && go="$root$go"
-  for d in "$root"/opt/hostedtoolcache/*; do
-    [[ -e $d ]] || continue
-    [[ ${d##*/} == go ]] || { printf '%s\n' "${d#"$root"/}"; continue; }
-    for v in "$d"/*; do
-      [[ -n $go && $go == "$v"/* ]] || printf '%s\n' "${v#"$root"/}"
-    done
-  done
-  for d in "$root"/usr/lib/jvm/*; do
-    [[ -e $d && ${d##*/} != temurin-17* && ${d##*/} != .temurin-17* ]] && printf '%s\n' "${d#"$root"/}"
-  done
-  printf '%s\n' "${SLIM_EXCLUDES[@]}"
-}
 
 layers() {
-  local root=$1 variant=$2 out=$3 chunk
+  local root=$1 out=$2 chunk=${CHUNK_MIB:-2048}
   [[ -d $root/etc && -d $root/usr ]] || die "$root is not a root filesystem"
-  case $variant in
-    full) chunk=${CHUNK_MIB:-2048} ;;
-    slim) chunk=${CHUNK_MIB:-1024} ;;
-    *) die "full or slim, not $variant" ;;
-  esac
   command -v pigz >/dev/null || die "needs pigz"
   rm -rf "$out"; mkdir -p "$out"
-  { printf '%s\n' "${COMMON_EXCLUDES[@]}"; [[ $variant == slim ]] && slim_excludes "$root"; } > "$out/excludes"
+  printf '%s\n' "${COMMON_EXCLUDES[@]}" > "$out/excludes"
 
-  log "$variant: the layers' lists ($chunk MiB each)"
+  log "the layers' lists ($chunk MiB each)"
   python3 -I - "$root" "$out" "$chunk" <<'PY'
 import fnmatch, os, stat, sys
 root, out, chunk = sys.argv[1], sys.argv[2], int(sys.argv[3]) << 20
@@ -185,8 +145,8 @@ for line in open(sys.argv[1]):
         v = v[1:-1]
     print(f"{m.group(1)}={v.replace('$HOME', '/home/runner')}")
 PY
-  printf '{"variant":"%s","layers":%d,"bytes":%d,"gzipBytes":%d}\n' "$variant" "$n" "$bytes" "$gz" > "$out/layers.json"
-  log "$variant: $n layers, $((bytes >> 20)) MiB, $((gz >> 20)) MiB gzip, in $((SECONDS - t0)) s"
+  printf '{"layers":%d,"bytes":%d,"gzipBytes":%d}\n' "$n" "$bytes" "$gz" > "$out/layers.json"
+  log "$n layers, $((bytes >> 20)) MiB, $((gz >> 20)) MiB gzip, in $((SECONDS - t0)) s"
 }
 
 push() {
@@ -209,5 +169,5 @@ push() {
 case "${1:-}" in
   push) (($# == 3)) || die "usage: ci-golden-container.sh push <outdir> <ref>"; push "$2" "$3" ;;
   -h|--help|"") sed -n '2,/^set -euo/p' "$0" | sed '$d; s/^# \{0,1\}//'; exit 0 ;;
-  *) (($# == 3)) || die "usage: ci-golden-container.sh <rootfs> full|slim <outdir>"; layers "$1" "$2" "$3" ;;
+  *) (($# == 2)) || die "usage: ci-golden-container.sh <rootfs> <outdir>"; layers "$1" "$2" ;;
 esac
