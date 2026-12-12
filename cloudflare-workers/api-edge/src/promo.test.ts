@@ -10,7 +10,13 @@ import {
   getPromoClaim,
   reservePromoClaim,
 } from "./promo_claims";
-import { syncAutumnToD1, type AutumnCustomer, type AutumnSyncEnv } from "./autumn_webhook";
+import {
+  USAGE_PLAN_CATALOG,
+  syncAutumnToD1,
+  usagePlanCustomize,
+  type AutumnCustomer,
+  type AutumnSyncEnv,
+} from "./autumn_webhook";
 import { d1Of, schemaDB, type DatabaseSync } from "./test_sqlite_d1";
 
 // Plan promotions (promo.ts / promo_claims.ts): Black Friday 2026 and the Max
@@ -29,6 +35,8 @@ let env: DashboardEnv;
 let customers: Record<string, AutumnCustomer>;
 let attachBodies: Array<Record<string, unknown>>;
 let attachStatus: number;
+let updateBodies: Array<Record<string, unknown>>;
+let updateResponse: () => Response;
 
 function addOrg(id: string, usagePlan = "base") {
   db.prepare(
@@ -55,6 +63,8 @@ beforeEach(() => {
   };
   attachBodies = [];
   attachStatus = 200;
+  updateBodies = [];
+  updateResponse = () => Response.json({ payment_url: null });
   vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
     const url = String(input);
     const customer = url.match(/\/customers\/([^/?]+)/);
@@ -66,6 +76,10 @@ beforeEach(() => {
       attachBodies.push(JSON.parse(String(init?.body)));
       if (attachStatus !== 200) return new Response("nope", { status: attachStatus });
       return Response.json({ payment_url: "https://checkout.stripe.test/s" });
+    }
+    if (url.endsWith("/billing.update")) {
+      updateBodies.push(JSON.parse(String(init?.body)));
+      return updateResponse();
     }
     return new Response("unexpected", { status: 500 });
   });
@@ -253,6 +267,17 @@ describe("promo checkout", () => {
   });
 });
 
+// The revert Autumn accepts (sandbox, 2026-12-12): billing.update of the plan
+// the customer is on, at the catalog terms, nothing prorated.
+function revertBody(org: string, plan: "pro" | "max") {
+  return {
+    customer_id: org,
+    plan_id: plan,
+    proration_behavior: "none",
+    customize: usagePlanCustomize(USAGE_PLAN_CATALOG[plan]),
+  };
+}
+
 describe("promo revert sweep", () => {
   const DAY = 86_400;
   async function activeClaim(org: string, plan: "pro" | "max", activatedMs: number) {
@@ -262,7 +287,21 @@ describe("promo revert sweep", () => {
     return (await getPromoClaim(env.OPENCOMPUTER_DB, BFCM_2026, org))!;
   }
 
-  it("schedules the catalog plan once the promo's last period is running", async () => {
+  it("reverts to the catalog terms BFCM restores", () => {
+    for (const plan of ["pro", "max"] as const) {
+      const terms = BFCM_2026.plans[plan]!;
+      expect(USAGE_PLAN_CATALOG[plan]).toEqual({ price: terms.normalPrice, workMinutes: terms.normalMinutes });
+    }
+    expect(usagePlanCustomize(USAGE_PLAN_CATALOG.max)).toEqual({
+      price: { amount: 200, interval: "month" },
+      items: [
+        { feature_id: "work_minutes", included: 25_000, reset: { interval: "month" } },
+        { feature_id: "byo_model_subscriptions" },
+      ],
+    });
+  });
+
+  it("reverts in the last days of the promo's last period", async () => {
     // Fill the early slots so this claim gets the 3-month term.
     for (let i = 0; i < 50; i++) await activeClaim(`org-early-${i}`, "pro", BEFORE_END);
     const claim = await activeClaim(ORG, "pro", BEFORE_END);
@@ -278,12 +317,29 @@ describe("promo revert sweep", () => {
     expect(early.reverted).toBe(0);
     expect(claimRow()).toMatchObject({ status: "active" });
 
-    // Last month: the current period ends when the promo does.
+    // Last month: the current period ends when the promo does. The revert
+    // changes the minutes at once, so it waits for the period's last days.
     customers[ORG].subscriptions![0].current_period_end = endsAt * 1000;
-    const due = await runPromoRevertSweep(env, (endsAt - 20 * DAY) * 1000);
+    const mid = await runPromoRevertSweep(env, (endsAt - 20 * DAY) * 1000);
+    expect(mid).toMatchObject({ checked: 1, reverted: 0 });
+    expect(updateBodies).toEqual([]);
+
+    const due = await runPromoRevertSweep(env, (endsAt - 2 * DAY) * 1000);
     expect(due).toMatchObject({ reverted: 1 });
-    expect(attachBodies).toEqual([{ customer_id: ORG, plan_id: "pro", plan_schedule: "end_of_cycle" }]);
+    expect(updateBodies).toEqual([revertBody(ORG, "pro")]);
+    expect(attachBodies).toEqual([]);
     expect(claimRow()).toMatchObject({ status: "reverted" });
+  });
+
+  it("reverts at once a claim already past its end", async () => {
+    const claim = await activeClaim(ORG, "max", BEFORE_END);
+    // The renewal after the claim's end already happened at the promo price.
+    customers[ORG] = {
+      id: ORG,
+      subscriptions: [{ plan_id: "max", add_on: false, status: "active", current_period_end: (claim.ends_at! + 28 * DAY) * 1000 }],
+    };
+    expect(await runPromoRevertSweep(env, (claim.ends_at! + 2 * DAY) * 1000)).toMatchObject({ reverted: 1 });
+    expect(updateBodies).toEqual([revertBody(ORG, "max")]);
   });
 
   it("ends a claim whose org left the promo plan or scheduled another", async () => {
@@ -309,15 +365,39 @@ describe("promo revert sweep", () => {
     let at = (claim.ends_at! - DAY) * 1000;
     await runPromoRevertSweep(env, at);
     expect(claimRow()).toMatchObject({ status: "active" });
-    expect(attachBodies).toHaveLength(0);
+    expect(updateBodies).toHaveLength(0);
 
     sub.canceled_at = null as unknown as number;
-    attachStatus = 500;
+    updateResponse = () => new Response("nope", { status: 500 });
     for (let i = 0; i < 5; i++) {
       at += 3_601_000;
       await runPromoRevertSweep(env, at);
     }
     expect(claimRow()).toMatchObject({ status: "revert_failed", revert_attempts: 5 });
+
+    // revert_failed keeps being retried, up to 10 attempts in all.
+    for (let i = 0; i < 6; i++) {
+      at += 3_601_000;
+      await runPromoRevertSweep(env, at);
+    }
+    expect(updateBodies).toHaveLength(10);
+    expect(claimRow()).toMatchObject({ status: "revert_failed", revert_attempts: 10 });
+  });
+
+  it("retries a claim the attach revert left in revert_failed", async () => {
+    // Before the fix: five billing.attach reverts, each refused with
+    // plan_already_attached, left the claim revert_failed.
+    const claim = await activeClaim(ORG, "max", BEFORE_END);
+    db.prepare("UPDATE promo_claims SET status = 'revert_failed', revert_attempts = 5 WHERE org_id = ?").run(ORG);
+    customers[ORG] = {
+      id: ORG,
+      subscriptions: [{ plan_id: "max", add_on: false, status: "active", current_period_end: claim.ends_at! * 1000 }],
+    };
+    const out = await runPromoRevertSweep(env, (claim.ends_at! - DAY) * 1000);
+    expect(out).toMatchObject({ checked: 1, reverted: 1, failed: 0 });
+    expect(attachBodies).toEqual([]);
+    expect(updateBodies).toEqual([revertBody(ORG, "max")]);
+    expect(claimRow()).toMatchObject({ status: "reverted" });
   });
 });
 
@@ -474,7 +554,7 @@ describe("Max first month", () => {
       customers[ORG] = { id: ORG, subscriptions: [maxPlan(bf.ends_at! * 1000)] };
       const out = await runPromoRevertSweep(env, (bf.ends_at! - 86_400) * 1000);
       expect(out).toMatchObject({ checked: 1, reverted: 1 });
-      expect(attachBodies).toEqual([{ customer_id: "org-bf", plan_id: "max", plan_schedule: "end_of_cycle" }]);
+      expect(updateBodies).toEqual([revertBody("org-bf", "max")]);
       expect(claimRow(ORG, "max_first_month")).toMatchObject({ status: "active" });
     });
   });
