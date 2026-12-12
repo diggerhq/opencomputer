@@ -549,6 +549,63 @@ describe("CI router with overflow (work 168 PR 5)", () => {
     expect(new CiJobStore(sql).get(1)?.startedAt).toBe(T0);
   });
 
+  it("oc-ci's `duplicate` (the slot minted for the job runs another job, which took it in a swap) is a refusal: the job goes to overflow, never assigned without a runner", async () => {
+    const o = launcher();
+    const h = harness({ eligibility: { kind: "eligible", overflow: true }, overflow: o.overflow });
+    await h.event("queued", 1);
+    await h.router.pump();
+    expect(h.store.get(1)).toMatchObject({ state: "assigned", runnerId: 100 });
+    // Job 2 starts on the runner minted for job 1: job 1 waits again, while oc-ci's clone for job 1 runs job 2.
+    await h.event("queued", 2);
+    await h.event("in_progress", 2, { runnerId: 100 });
+    expect(h.store.get(1)).toMatchObject({ state: "queued", runnerId: null });
+    h.state.answer = (req) => (req.t === "ci-assign" && req.jobId === "1" ? { ok: false, code: "duplicate", error: "job 1 is already running here" } : { ok: true, index: 2 });
+    await h.event("queued", 3);
+    await h.router.pump();
+    expect(h.github.deleteRunner).toHaveBeenCalledWith(expect.objectContaining({ runnerId: 101 }));
+    expect(h.store.get(1)).toMatchObject({ state: "overflow", runnerId: 501 });
+    // Only job 1 looks elsewhere: job 3 still gets the computer.
+    expect(h.store.get(3)).toMatchObject({ state: "assigned", runnerId: 102 });
+  });
+
+  it("without overflow, a job oc-ci answers `duplicate` for waits and is asked again on the next pass", async () => {
+    const h = harness();
+    await h.event("queued", 1);
+    let dup = true;
+    h.state.answer = (req) => (req.t === "ci-assign" && dup ? { ok: false, code: "duplicate", error: "job 1 is already running here" } : { ok: true, index: 0 });
+    await h.router.pump();
+    expect(h.store.get(1)).toMatchObject({ state: "queued", runnerId: null, reason: "job 1 is already running here" });
+    dup = false;
+    await h.router.pump();
+    expect(h.store.get(1)).toMatchObject({ state: "assigned", runnerId: 101 });
+  });
+
+  it("a swap never hands on a runner that does not exist: the holder of a starter assigned without one is routed again at once", async () => {
+    const o = launcher();
+    const h = harness({ eligibility: { kind: "eligible", overflow: true }, overflow: o.overflow });
+    h.state.answer = full;
+    await h.event("queued", 1);
+    await h.event("queued", 2);
+    await h.router.pump();
+    // Job 1 as a `duplicate` answer used to leave it: assigned, holding no runner.
+    h.store.update(1, { state: "assigned", runnerId: null, runnerName: null, ranOn: null, overflowRef: null });
+    await h.event("in_progress", 1, { runnerId: 502 });
+    expect(h.store.get(1)).toMatchObject({ state: "overflow", runnerId: 502 });
+    expect(h.store.get(2)).toMatchObject({ state: "queued", runnerId: null, assignedAt: null });
+    await h.router.pump();
+    expect(h.store.get(2)).toMatchObject({ state: "overflow", runnerId: 503 });
+  });
+
+  it("a job assigned without a runner (left by older code) is routed again on the next tick, not 15 minutes later", async () => {
+    const h = harness();
+    await h.event("queued", 1);
+    await h.router.pump();
+    h.store.update(1, { runnerId: null, runnerName: null });
+    h.clock.now = T0 + 15_000;
+    await h.router.tick();
+    expect(h.store.get(1)).toMatchObject({ state: "assigned", runnerId: 101, assignedAt: T0 + 15_000 });
+  });
+
   it("an overflow job that started on its cloud runner is not taken back", async () => {
     const o = launcher();
     const h = harness({ eligibility: { kind: "eligible", overflow: true }, overflow: o.overflow });
