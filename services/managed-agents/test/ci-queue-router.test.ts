@@ -193,6 +193,25 @@ describe("CI router", () => {
     expect(h.store.get(1)?.state).toBe("assigned");
   });
 
+  it("a size the golden does not serve sends only that size elsewhere: the 2x8 jobs behind it still get the computer", async () => {
+    const launch = vi.fn(async () => ({ outcome: "launched" as const, ref: "lvm-1" }));
+    const h = harness({ eligibility: { kind: "eligible", overflow: true }, overflow: { launch } });
+    h.state.answer = (req) =>
+      req.t === "ci-assign" && req.size !== "2x8" ? { ok: false, code: "unsupported-size", error: "golden serves 2x8" } : { ok: true, index: 1 };
+    await h.event("queued", 1, { size: "8x32", labels: ["opencomputer-8cpu"] });
+    await h.event("queued", 2);
+    await h.event("queued", 3, { size: "8x32", labels: ["opencomputer-8cpu"] });
+    await h.event("queued", 4);
+    await h.router.pump();
+    expect(h.store.get(1)?.state).toBe("overflow");
+    expect(h.store.get(2)?.state).toBe("assigned");
+    expect(h.store.get(3)?.state).toBe("overflow");
+    expect(h.store.get(4)?.state).toBe("assigned");
+    // The second 8x32 is not offered to the computer again in the pass.
+    expect(h.computer.ciAsk.mock.calls.filter((c) => c[0].t === "ci-assign" && c[0].size === "8x32")).toHaveLength(1);
+    expect(launch).toHaveBeenCalledTimes(2);
+  });
+
   it("overflow takes a job the computer cannot, and holds no units for it", async () => {
     const launch = vi.fn(async () => ({ outcome: "launched" as const, ref: "lvm-1" }));
     const h = harness({ eligibility: { kind: "eligible", overflow: true }, overflow: { launch } });
