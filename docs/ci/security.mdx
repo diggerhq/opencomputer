@@ -1,0 +1,13 @@
+---
+title: "Security"
+description: "How CI jobs are isolated from your agents and from each other, and why public repositories are refused"
+---
+
+- **One job, one VM.** Each job runs in its own virtual machine with a one-job runner, registered just in time and destroyed with the VM. No files, processes or credentials carry over to the next job.
+- **Away from your agents.** A job VM can reach the internet only. It can't reach the computer it runs on, your agents' sessions, other job VMs, the cloud's metadata service or private networks.
+- **Its own CPU and memory.** CI runs in its own share of the computer, so a heavy build doesn't starve your agents.
+- **Private repositories only.** A public repository's pull requests would run anyone's code on your computer, so OpenComputer refuses jobs from public repositories. Runners register in a runner group named `opencomputer` that doesn't allow public repositories; OpenComputer won't use a runner group that does.
+- **Pull requests from forks** of a private repository run only if your organization allows it in GitHub's Actions settings.
+- **Agents can't touch runners.** The GitHub App's runner permission is used only by the CI service; tokens given to agents leave it out.
+
+{/* Sources: opencomputer computer/deploy/vm/ci-vm.sh (internet and Azure DNS only; IMDS, 10.0.0.0/8, private ranges and host blocked); computer/deploy/vm/limits.sh (CI share); services/managed-agents/src/edge/github.ts and github-runners.ts (JIT runners, `opencomputer` group without public repositories, refusing public groups); services/managed-agents/src/actors/ci-queue/router.ts (public repositories refused); services/managed-agents/src/actors/computer/durable-object.ts (`mintToken` permission set) */}

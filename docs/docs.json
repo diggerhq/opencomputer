@@ -51,6 +51,16 @@
         ]
       },
       {
+        "group": "CI",
+        "pages": [
+          "ci/quickstart",
+          "ci/runners",
+          "ci/overflow",
+          "ci/failed-jobs",
+          "ci/security"
+        ]
+      },
+      {
         "group": "Self-hosting",
         "pages": [
           "self-hosting/overview",
