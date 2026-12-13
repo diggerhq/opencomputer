@@ -2,7 +2,8 @@
 // 169): an organization with no Pro or Max plan and no live trial can't use
 // the app until it subscribes. Billing and Settings stay open (pay, switch organization, manage
 // the account), and so does the model-access callback a setup step returns to.
-const ALWAYS_OPEN = ['/billing', '/settings', '/model-access/callback']
+// CI (work 168) is its own setup: GitHub and Max, no coding agent.
+const ALWAYS_OPEN = ['/billing', '/settings', '/model-access/callback', '/ci']
 // Home is the setup itself, for an organization with its computer.
 const SETUP_PATHS = ['/', '/getting-started']
 

@@ -1,15 +1,20 @@
-import { useEffect, useState } from 'react'
-import { Link } from 'react-router-dom'
+import { useEffect, useRef, useState } from 'react'
+import { Link, useSearchParams } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
+  ArrowRight,
+  Check,
   CircleAlert,
   ExternalLink,
   Gauge,
   GitPullRequest,
   Layers,
+  Loader2,
   type LucideIcon,
 } from 'lucide-react'
+import { getAutumnBilling } from '@/api/client'
 import { ApiError } from '@/api/errors'
+import { GithubMark } from '@/components/github-mark'
 import { PageHeader } from '@/components/page-header'
 import { Panel } from '@/components/panel'
 import {
@@ -27,6 +32,7 @@ import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Switch } from '@/components/ui/switch'
 import { useAuth } from '@/hooks/useAuth'
+import { useBillingActions } from '@/hooks/useBillingActions'
 import { useBillingPromo } from '@/hooks/useBillingPromo'
 import { useCreditState } from '@/hooks/useCreditState'
 import {
@@ -34,7 +40,6 @@ import {
   maxUpgradeLabel,
   trackUpsellClicked,
   trackUpsellShown,
-  upgradeHref,
   type UsagePlanId,
 } from '@/lib/billing-onramp'
 import {
@@ -64,6 +69,8 @@ import {
   type CiSettings,
   type CiStatus,
 } from '@/managed-agents/ci-api'
+import { addManagedGitHubConnection } from '@/managed-agents/api'
+import { launchAuthorizationWindow } from '@/managed-agents/authorization-window'
 import { relativeTime } from '@/managed-agents/computer-state'
 import { githubInstallationSettingsUrl } from '@/managed-agents/github-connection'
 import { getRepositoryInstallations, useOrg } from '@/managed-agents/work/api'
@@ -71,12 +78,30 @@ import { getRepositoryInstallations, useOrg } from '@/managed-agents/work/api'
 // CI runners on the computer (serverless-agents-ws work 168): the Max gate,
 // the two ticks and the overflow cap, the GitHub permission, the slots and
 // this month's overflow, recent jobs, and a prompt that switches a
-// repository's workflows in the person's own coding agent.
+// repository's workflows in the person's own coding agent. It is also CI's
+// own signup (`app.opencomputer.dev/?ci=1` lands here, past the setup
+// paywall): connect GitHub, subscribe to Max, and Stripe returns here with
+// `?usage-plan=max`, which turns CI on once. No coding agent is asked for.
 
 const CAPACITY = `${CI_GUARANTEED_SLOTS} jobs at once guaranteed, up to ${CI_BURST_SLOTS} when they fit. Overflow runs the rest at $${CI_OVERFLOW_USD_PER_MINUTE}/min per 2 vCPU.`
 
 export default function CI() {
   const { billing, usagePlan } = useCreditState()
+  const [searchParams, setSearchParams] = useSearchParams()
+  const returning = searchParams.get('usage-plan') === 'max'
+  // Back from Stripe: read the plan every 1.5s until Max shows.
+  useQuery({
+    queryKey: ['autumn-billing'],
+    queryFn: getAutumnBilling,
+    enabled: returning && usagePlan !== 'max',
+    refetchInterval: 1_500,
+  })
+  const turnedOn = () => {
+    const next = new URLSearchParams(searchParams)
+    next.delete('usage-plan')
+    next.delete('promo')
+    setSearchParams(next, { replace: true })
+  }
   return (
     <div className="mx-auto w-full max-w-3xl pb-16">
       <PageHeader
@@ -87,7 +112,12 @@ export default function CI() {
       {!billing ? (
         <Skeleton role="status" aria-label="Loading" className="h-64" />
       ) : usagePlan === 'max' ? (
-        <CiMax />
+        <CiMax turnOn={returning} onTurnedOn={turnedOn} />
+      ) : returning ? (
+        <p role="status" className="inline-flex items-center gap-2 text-sm">
+          <Loader2 className="size-4 animate-spin" aria-hidden />
+          Payment received. Activating Max, this takes a few seconds.
+        </p>
       ) : (
         <CiUpgrade usagePlan={usagePlan} />
       )}
@@ -99,6 +129,15 @@ export default function CI() {
 function CiUpgrade({ usagePlan }: { usagePlan: UsagePlanId | undefined }) {
   const plan = usagePlan
   const { firstMonth } = useBillingPromo()
+  const org = useOrg()
+  const actions = useBillingActions({ from: 'ci', usagePlan: plan })
+  const installations = useQuery({
+    queryKey: ciKeys.installations(org),
+    queryFn: getRepositoryInstallations,
+  })
+  // CI needs a GitHub organization; a personal account alone is not enough.
+  const orgs = installations.data?.filter((i) => !isPersonal(i))
+  const connected = (orgs?.length ?? 0) > 0
   useEffect(() => {
     trackUpsellShown({ surface: 'ci_page', plan: 'max', usagePlan: plan })
   }, [plan])
@@ -144,31 +183,120 @@ function CiUpgrade({ usagePlan }: { usagePlan: UsagePlanId | undefined }) {
           </Feature>
         </div>
       </div>
-      <div className="bg-muted/40 flex flex-col gap-4 border-t px-6 py-4 sm:flex-row sm:items-center sm:justify-between">
-        <p className="text-muted-foreground">
-          Connect GitHub, upgrade, then turn on CI here.
-        </p>
-        <div className="flex flex-wrap gap-2">
-          <Button variant="outline" asChild>
-            <Link to="/managed-agents/connections">Connect GitHub</Link>
-          </Button>
-          <Button asChild>
-            <Link
-              to={upgradeHref('max')}
-              onClick={() =>
+      <ol className="bg-muted/40 divide-y border-t">
+        <SignupStep
+          n={1}
+          done={connected}
+          title="Connect GitHub"
+          detail={
+            connected
+              ? (orgs ?? [])[0]?.accountLogin
+              : 'Install the OpenComputer app on a GitHub organization.'
+          }
+          action={
+            installations.isLoading ? null : (
+              <ConnectGitHubButton variant={connected ? 'outline' : 'default'}>
+                {connected ? 'Add another' : 'Connect GitHub'}
+              </ConnectGitHubButton>
+            )
+          }
+        />
+        <SignupStep
+          n={2}
+          title="Subscribe to Max"
+          detail="CI turns on when you come back. Checkout with Stripe."
+          action={
+            <Button
+              disabled={!connected || actions.pending}
+              onClick={() => {
                 trackUpsellClicked({
                   surface: 'ci_page',
                   plan: 'max',
                   usagePlan: plan,
                 })
-              }
+                actions.subscribe.mutate('max')
+              }}
             >
+              {actions.subscribe.isPending ? (
+                <Loader2 className="size-4 animate-spin" aria-hidden />
+              ) : null}
               {maxUpgradeLabel(firstMonth)}
-            </Link>
-          </Button>
+              {actions.subscribe.isPending ? null : (
+                <ArrowRight className="size-4" aria-hidden />
+              )}
+            </Button>
+          }
+        />
+      </ol>
+    </Panel>
+  )
+}
+
+function SignupStep({
+  n,
+  done = false,
+  title,
+  detail,
+  action,
+}: {
+  n: number
+  done?: boolean
+  title: string
+  detail?: React.ReactNode
+  action: React.ReactNode
+}) {
+  return (
+    <li className="flex flex-col gap-3 px-6 py-4 sm:flex-row sm:items-center sm:justify-between">
+      <div className="flex items-start gap-3">
+        <span
+          className={cn(
+            'mt-0.5 flex size-5 shrink-0 items-center justify-center rounded-full border text-xs',
+            done && 'border-emerald-600 bg-emerald-600 text-white',
+          )}
+        >
+          {done ? <Check className="size-3" aria-label="Done" /> : n}
+        </span>
+        <div>
+          <div className="font-medium">{title}</div>
+          {detail ? <p className="text-muted-foreground">{detail}</p> : null}
         </div>
       </div>
-    </Panel>
+      {action}
+    </li>
+  )
+}
+
+/** The managed GitHub App install in a popup, as setup's; the page re-reads the installations on focus. */
+function ConnectGitHubButton({
+  variant = 'default',
+  children,
+}: {
+  variant?: 'default' | 'outline'
+  children: React.ReactNode
+}) {
+  const [starting, setStarting] = useState(false)
+  return (
+    <Button
+      variant={variant}
+      disabled={starting}
+      onClick={() => {
+        setStarting(true)
+        void launchAuthorizationWindow(() =>
+          addManagedGitHubConnection('install'),
+        )
+          .catch((error: unknown) =>
+            notifyError("Couldn't start the GitHub installation.", error),
+          )
+          .finally(() => setStarting(false))
+      }}
+    >
+      {starting ? (
+        <Loader2 className="size-4 animate-spin" aria-hidden />
+      ) : (
+        <GithubMark className="size-4" />
+      )}
+      {children}
+    </Button>
   )
 }
 
@@ -190,7 +318,13 @@ function Feature({
   )
 }
 
-function CiMax() {
+function CiMax({
+  turnOn,
+  onTurnedOn,
+}: {
+  turnOn: boolean
+  onTurnedOn: () => void
+}) {
   const org = useOrg()
   const settings = useQuery({
     queryKey: ciKeys.settings(org),
@@ -221,6 +355,7 @@ function CiMax() {
       approveUrl: null,
     }),
   )
+  useTurnOnOnce(turnOn ? ci : undefined, onTurnedOn)
   return (
     <div className="space-y-10">
       <FailureBanner
@@ -248,6 +383,29 @@ function CiMax() {
       <SwitchSection />
     </div>
   )
+}
+
+/**
+ * Back from the CI signup's checkout: CI on, with the defaults' overflow and
+ * cap (both ticks), once. CI already on, or a refusal (not an admin), just
+ * clears the return.
+ */
+function useTurnOnOnce(ci: CiSettings | undefined, done: () => void) {
+  const org = useOrg()
+  const queryClient = useQueryClient()
+  const sent = useRef(false)
+  const save = useMutation({
+    mutationFn: putCiSettings,
+    onSuccess: (next) => queryClient.setQueryData(ciKeys.settings(org), next),
+    onError: (error) => notifyError("Couldn't turn CI on.", error),
+    onSettled: done,
+  })
+  useEffect(() => {
+    if (!ci || sent.current) return
+    sent.current = true
+    if (ci.enabled) done()
+    else save.mutate({ ...ci, enabled: true })
+  }, [ci, done, save])
 }
 
 const DAY_MS = 86_400_000
