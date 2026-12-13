@@ -60,11 +60,13 @@ function NewProject() {
 }
 
 // `app.opencomputer.dev/?security=1` drops into the independent CVE Swarm
-// onboarding path, and survives the login round-trip via returnTo.
+// onboarding path, and survives the login round-trip via returnTo; `?ci=1`
+// does the same for CI's (work 168): GitHub and Max, no coding agent.
 function HomeRoute() {
   const [searchParams] = useSearchParams()
   if (searchParams.get('security') === '1')
     return <Navigate to="/security" replace />
+  if (searchParams.get('ci') === '1') return <Navigate to="/ci" replace />
   return <ManagedAgentsHome />
 }
 

@@ -319,6 +319,8 @@ export type CheckoutFrom =
   | 'signup'
   // Setup's pay step (169); Stripe returns to setup, not Billing.
   | 'setup'
+  // The CI page's signup (work 168); Stripe returns to /ci.
+  | 'ci'
 
 // A Max checkout takes the first-month offer on its own when the org may
 // still claim it (the edge decides); no promo id rides along.

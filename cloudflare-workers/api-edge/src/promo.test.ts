@@ -475,6 +475,14 @@ describe("Max first month", () => {
     });
   });
 
+  it("returns a checkout opened from the CI page to /ci", async () => {
+    const res = await dash("POST", "/billing/autumn/plan", { plan: "max", from: "ci" });
+    expect(res.status).toBe(200);
+    expect(attachBodies[0]).toMatchObject({
+      success_url: "https://app.test/ci?usage-plan=max&promo=max_first_month",
+    });
+  });
+
   it("is only for orgs that never paid", async () => {
     // Paid once (stamped by an earlier projection), back on the trial now.
     db.prepare("UPDATE orgs SET paid_plan_at = 1 WHERE id = ?").run(ORG);

@@ -25,13 +25,14 @@ describe('paywallRedirect (169)', () => {
       expect(paywallRedirect(pathname, computer)).toBe('/')
   })
 
-  it('keeps setup, Billing, Settings and the model-access callback open', () => {
+  it('keeps setup, Billing, Settings, the model-access callback and CI open', () => {
     for (const pathname of [
       '/',
       '/getting-started',
       '/billing',
       '/settings',
       '/model-access/callback',
+      '/ci',
     ])
       expect(paywallRedirect(pathname, computer)).toBeNull()
     // Only those pages, not lookalikes.

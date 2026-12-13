@@ -14,6 +14,7 @@ vi.mock('posthog-js', () => ({ default: { capture } }))
 const client = vi.hoisted(() => ({
   getAutumnBilling: vi.fn(),
   getBillingPromo: vi.fn(),
+  autumnSubscribeUsagePlan: vi.fn(),
 }))
 vi.mock('@/api/client', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/api/client')>()),
@@ -154,7 +155,7 @@ async function flush() {
   })
 }
 
-async function render() {
+async function render(path = '/ci') {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   })
@@ -162,7 +163,7 @@ async function render() {
     root.render(
       <AuthContext.Provider value={auth}>
         <QueryClientProvider client={queryClient}>
-          <MemoryRouter initialEntries={['/ci']}>
+          <MemoryRouter initialEntries={[path]}>
             <Routes>
               <Route path="/ci" element={<CI />} />
             </Routes>
@@ -183,11 +184,16 @@ const link = (label: string) =>
 describe('CI page', () => {
   it('explains the feature and the upgrade off Max, without CI calls', async () => {
     client.getAutumnBilling.mockResolvedValue(billing('pro'))
+    client.autumnSubscribeUsagePlan.mockReturnValue(new Promise(() => {}))
     await render()
     expect(text()).toContain('Your CI, on your computer')
-    expect(link('Upgrade to Max ($200/mo)')?.getAttribute('href')).toBe(
-      '/billing?plan=max',
-    )
+    // GitHub is in (acme), so the second step's checkout opens, from CI.
+    expect(text()).toContain('acme')
+    const subscribe = button('Upgrade to Max ($200/mo)')
+    expect(subscribe?.disabled).toBe(false)
+    act(() => subscribe?.click())
+    await flush()
+    expect(client.autumnSubscribeUsagePlan).toHaveBeenCalledWith('max', 'ci')
     expect(ci.getCiSettings).not.toHaveBeenCalled()
     expect(ci.getCiStatus).not.toHaveBeenCalled()
     expect(capture).toHaveBeenCalledWith(
@@ -217,10 +223,45 @@ describe('CI page', () => {
     })
     await render()
     expect(
-      link('Upgrade to Max — $20 the first month, then $200/mo')?.getAttribute(
-        'href',
-      ),
-    ).toBe('/billing?plan=max')
+      button('Upgrade to Max — $20 the first month, then $200/mo'),
+    ).toBeDefined()
+  })
+
+  it('asks for a GitHub organization before Max', async () => {
+    client.getAutumnBilling.mockResolvedValue(billing('trial'))
+    work.getRepositoryInstallations.mockResolvedValue([
+      { ...repos[0], accountLogin: 'igor', accountType: 'User' },
+    ])
+    await render()
+    expect(button('Connect GitHub')).toBeDefined()
+    expect(button('Upgrade to Max ($200/mo)')?.disabled).toBe(true)
+  })
+
+  it('turns CI on once, back from the CI checkout', async () => {
+    ci.getCiSettings.mockResolvedValue({
+      enabled: false,
+      overflow: true,
+      overflowCapUsd: 50,
+    })
+    await render('/ci?usage-plan=max&promo=max_first_month')
+    expect(ci.putCiSettings).toHaveBeenCalledTimes(1)
+    expect(ci.putCiSettings.mock.calls[0][0]).toEqual({
+      enabled: true,
+      overflow: true,
+      overflowCapUsd: 50,
+    })
+    expect(
+      container
+        .querySelector<HTMLButtonElement>('#ci-enabled')
+        ?.getAttribute('aria-checked'),
+    ).toBe('true')
+  })
+
+  it('waits for Max to show, back from checkout', async () => {
+    client.getAutumnBilling.mockResolvedValue(billing('trial'))
+    await render('/ci?usage-plan=max')
+    expect(text()).toContain('Activating Max')
+    expect(ci.putCiSettings).not.toHaveBeenCalled()
   })
 
   it('saves the whole settings object when a tick changes', async () => {

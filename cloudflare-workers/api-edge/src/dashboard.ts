@@ -1134,8 +1134,9 @@ async function billingWarning(env: DashboardEnv, orgID: string): Promise<string 
 }
 
 // Where a checkout was opened from (086 funnel); anything else is the Billing page.
-// "setup" is setup's pay step (169), whose checkout returns to setup.
-const CHECKOUT_FROM = new Set(["paywall", "warning", "billing_page", "signup", "setup"]);
+// "setup" is setup's pay step (169), whose checkout returns to setup; "ci" is
+// the CI page's own signup (work 168), whose checkout returns to /ci.
+const CHECKOUT_FROM = new Set(["paywall", "warning", "billing_page", "signup", "setup", "ci"]);
 
 // GET /api/dashboard/billing/promo — the org's promotion (promo.ts): the one it
 // holds a running claim on, else the current offer (Max first month); whether
@@ -1195,8 +1196,9 @@ async function handleAutumnUsagePlan(req: Request, env: DashboardEnv, caller: { 
       promo = await autoPromoCheckout(env, caller.orgID, plan);
     }
     // Setup's pay step returns to setup, which waits there for the plan and
-    // then moves on to the first task; every other checkout to Billing.
-    const returnPath = body.from === "setup" ? "/" : "/billing";
+    // then moves on to the first task; the CI page's to /ci, which turns CI
+    // on; every other checkout to Billing.
+    const returnPath = body.from === "setup" ? "/" : body.from === "ci" ? "/ci" : "/billing";
     const co = await autumnUsagePlanPurchase(env, {
       customerId: caller.orgID,
       planId: plan,
