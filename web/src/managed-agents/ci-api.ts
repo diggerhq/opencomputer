@@ -25,11 +25,11 @@ export const ciSettingsSchema = z.object({
 })
 export type CiSettings = z.infer<typeof ciSettingsSchema>
 
-/** What an organization has before it ever saved CI settings (work 168: both ticks on after onboarding, $50 cap). */
+/** What an organization has before it ever saved CI settings (work 168: both ticks on after onboarding, $100 cap). */
 export const CI_DEFAULTS: CiSettings = {
   enabled: false,
   overflow: true,
-  overflowCapUsd: 50,
+  overflowCapUsd: 100,
 }
 
 const orgSettingsSchema = z.looseObject({

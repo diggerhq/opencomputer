@@ -88,8 +88,8 @@ describe("CI overflow metering math", () => {
     expect(ciMonth(Date.parse("2027-01-01T00:00:00Z"))).toBe("2027-01");
   });
 
-  it("the default $50 cap is about 42k 2-vCPU minutes", () => {
-    expect(Math.floor(50 / ciOverflowCharge("2x8", 60)!.costUsd)).toBe(41_666);
+  it("the default $100 cap is about 83k 2-vCPU minutes", () => {
+    expect(Math.floor(100 / ciOverflowCharge("2x8", 60)!.costUsd)).toBe(83_333);
   });
 });
 

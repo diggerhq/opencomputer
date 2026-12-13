@@ -1,7 +1,7 @@
 // The organization's CI runner settings (work 168): whether `runs-on: opencomputer` jobs run on its
 // Computer, whether a job that finds no free slot may overflow to a cloud runner, and the monthly
 // overflow cap in dollars. Held as JSON in `meta.ci` (org/schema.ts); NULL is the defaults (CI off; overflow
-// on with a $50 cap, so turning CI on alone gives the onboarding's both ticks). The dashboard sends the
+// on with a $100 cap, so turning CI on alone gives the onboarding's both ticks). The dashboard sends the
 // whole object on every change (web ci-api.ts putCiSettings): it replaces what is stored, never merges.
 // A change owes `Computer.changed`, so the Computer re-reads it and sets or removes its host's CI marker.
 
@@ -10,7 +10,7 @@ import { owed } from "../../durable/outbox.js";
 import type { Refusal, Reply } from "../../durable/rpc-reply.js";
 import type { OrgCiSettings } from "./contract.js";
 
-export const CI_DEFAULTS: OrgCiSettings = { enabled: false, overflow: true, overflowCapUsd: 50 };
+export const CI_DEFAULTS: OrgCiSettings = { enabled: false, overflow: true, overflowCapUsd: 100 };
 /** The highest overflow cap an admin may set, in dollars a month. */
 export const MAX_OVERFLOW_CAP_USD = 100_000;
 
