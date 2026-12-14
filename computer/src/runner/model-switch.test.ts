@@ -35,7 +35,7 @@ describe('tiers per harness', () => {
   it.each([
     ['claude', 'smart', 'claude-fable-5-2'],
     ['claude', 'fast', 'claude-sonnet-5-5'],
-    ['codex', 'smart', 'gpt-6.2-astra'],
+    ['codex', 'smart', 'gpt-6.3-astra'],
     ['codex', 'FAST', 'gpt-6-luna'],
   ] as const)('%s: %s is %s', async (id, tier, model) => {
     const { s, set } = host(id);

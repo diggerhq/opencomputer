@@ -20,7 +20,7 @@ export const TIERS: Record<HarnessName, Record<Tier, string>> = {
     default: process.env.MODEL || DEFAULT_MODEL,
   },
   codex: {
-    smart: 'gpt-6.2-astra',
+    smart: 'gpt-6.3-astra',
     fast: 'gpt-6-luna',
     default: 'gpt-6.2-sol',
   },
