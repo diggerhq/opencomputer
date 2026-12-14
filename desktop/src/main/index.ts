@@ -278,8 +278,17 @@ async function main(): Promise<void> {
     onState: (state) => {
       if (state === 'closed') router.closed()
       for (const win of windows()) send(win.webContents, { t: 'chan.state', state })
+      if (state === 'open') for (const [wc, frame] of router.opened()) relay(wc, frame)
     },
   })
+
+  /** A window's frame, to the socket or to where the router says. */
+  function relay(wc: WebContents, frame: Frame): void {
+    const { forward, reply, restart } = router.outgoing(wc, frame)
+    if (forward) socket.send(frame)
+    if (reply) send(wc, { t: 'chan.frame', frame: reply })
+    if (restart) send(wc, { t: 'chan.state', state: 'closed' })
+  }
   powerMonitor.on('resume', () => socket.kick())
 
   function forget(wc: WebContents): void {
@@ -397,9 +406,7 @@ async function main(): Promise<void> {
           pendingOpen = null
           if (target) send(wc, { t: 'open', target })
         }
-        const { forward, reply } = router.outgoing(wc, frame)
-        if (forward) socket.send(frame)
-        if (reply) send(wc, { t: 'chan.frame', frame: reply })
+        relay(wc, frame)
         return
       }
       case 'subs':
