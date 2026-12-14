@@ -36,17 +36,19 @@ describe('tiers per harness', () => {
     ['claude', 'smart', 'claude-fable-5-2'],
     ['claude', 'fast', 'claude-sonnet-5-5'],
     ['codex', 'smart', 'gpt-6.3-astra'],
-    ['codex', 'FAST', 'gpt-6-luna'],
+    ['codex', 'FAST', 'gpt-6.3-astra'],
   ] as const)('%s: %s is %s', async (id, tier, model) => {
     const { s, set } = host(id);
     await switchModel(s, tier);
     expect(set.model).toBe(model);
     expect(s.info.model).toBe(model);
-    expect(tierOf(model)).toBe(tier.toLowerCase());
+    // Codex's tiers all share one model for now, which shows as `default`.
+    expect(tierOf(model)).toBe(id === 'codex' ? 'default' : tier.toLowerCase());
   });
 
   it("codex: default is Codex's, a no-op on it", async () => {
     const { s, set, said } = host('codex');
+    s.model = 'gpt-6.3-astra';
     await switchModel(s, 'default');
     expect(set.model).toBeUndefined();
     expect(said[0]).toContain('(already)');
