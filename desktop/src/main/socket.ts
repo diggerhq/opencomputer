@@ -16,6 +16,9 @@ export type SocketDeps = {
   delay?: (attempt: number) => number
 }
 
+/** How long an open socket has to answer the ping of `kick`. */
+export const PROBE_MS = 10_000
+
 /** Section 38.3, step 6: a random delay within 1 to 5 s, doubling to 60 s. */
 export function reconnectDelay(attempt: number, random = Math.random()): number {
   return Math.min(60_000, (1000 + random * 4000) * 2 ** attempt)
@@ -28,6 +31,7 @@ export class LiveSocket {
   private attempt = 0
   private timer: ReturnType<typeof setTimeout> | null = null
   private renewTimer: ReturnType<typeof setTimeout> | null = null
+  private probeTimer: ReturnType<typeof setTimeout> | null = null
   private token: string | null = null
 
   constructor(private deps: SocketDeps) {}
@@ -49,15 +53,36 @@ export class LiveSocket {
     this.drop()
   }
 
-  /** Reconnect now (the machine woke, the network came back). */
+  /**
+   * The machine woke, or the network came back. A closed socket reconnects
+   * now. An open one may have died unheard while the machine slept, so it is
+   * pinged, and replaced unless a frame arrives in time.
+   */
   kick(): void {
-    if (!this.wanted || this.open || this.ws) return
+    if (!this.wanted) return
+    if (this.open) return this.probe()
+    if (this.ws) return
     if (this.timer) clearTimeout(this.timer)
     this.timer = null
     void this.connect()
   }
 
-  /** Frames sent while the socket is closed are dropped: on `open` a page starts from `hello` again. */
+  private probe(): void {
+    if (this.probeTimer) return
+    // A bare ping: answered at the edge, without waking Live.
+    this.ws?.send(JSON.stringify({ t: 'ping' }))
+    this.probeTimer = setTimeout(() => {
+      this.probeTimer = null
+      this.retry()
+    }, PROBE_MS)
+  }
+
+  private alive(): void {
+    if (this.probeTimer) clearTimeout(this.probeTimer)
+    this.probeTimer = null
+  }
+
+  /** Nothing is sent on a closed socket: the router holds what a window's connection sends until `open`. */
   send(frame: Frame): void {
     if (this.open) this.ws?.send(JSON.stringify(frame))
   }
@@ -65,6 +90,7 @@ export class LiveSocket {
   private drop(): void {
     if (this.renewTimer) clearTimeout(this.renewTimer)
     this.renewTimer = null
+    this.alive()
     const ws = this.ws
     this.ws = null
     if (ws) {
@@ -108,6 +134,7 @@ export class LiveSocket {
       this.scheduleRenew()
     }
     ws.onmessage = (e) => {
+      this.alive()
       if (typeof e.data !== 'string') return
       let frame: Frame
       try {
