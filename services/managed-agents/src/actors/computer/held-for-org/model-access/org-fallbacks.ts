@@ -12,13 +12,23 @@
 // `invalid_at` from a 401. Neither is ever cleared by time passing: a limit
 // simply lies in the past, and an invalid fallback stays out until an admin
 // removes it and adds a working one.
+//
+// An OpenAI subscription is a ChatGPT login, connected by a code (never
+// pasted): its value is both tokens and the account (org-model-key.ts
+// `chatgptValue`), resealed under the same row when the hosted overlay
+// refreshes it (`updateChatgpt`). A 401 on it asks for that refresh; only a
+// refused refresh makes it invalid (`invalidate`).
 
 import { seal, unseal } from "../../../../crypto/seal.js";
-import { modelKey, OPENAI_KEY_PROFILE, anthropicFallbackProfile } from "./model-key.js";
+import { chatgptFallbackKey, modelKey, OPENAI_KEY_PROFILE, anthropicFallbackProfile, type OrgCodexCredential } from "./model-key.js";
 import {
   MAX_ORG_FALLBACKS,
   ORG_KEY_PROVIDERS,
   ORG_MODEL_KEY_ERRORS,
+  type ChatgptFallbackTokens,
+  chatgptValue,
+  parseChatgptValue,
+  validChatgptTokens,
   type OrgFallbackKind,
   type OrgFallbackRow,
   type OrgFallbackView,
@@ -51,6 +61,12 @@ export interface OrgFallbacksDeps {
 
 /** What changed for the sessions: the serving fallback of `provider` may be another now. */
 export type FallbackChange = { provider: OrgKeyProvider; position: number; kind: OrgFallbackKind; health: "limited" | "invalid" };
+
+/** A proxy answer on a fallback: its health changed, or a ChatGPT login's access token was refused and wants a refresh. */
+export type FallbackObservation = { change: FallbackChange } | { refresh: string };
+
+/** A ChatGPT fallback as the hosted overlay's refresh sees it. */
+export type ChatgptFallback = { id: string; tokens: ChatgptFallbackTokens };
 
 type Row = {
   id: string;
@@ -155,7 +171,7 @@ export class OrgFallbacks {
     }
   }
 
-  private async insert(provider: OrgKeyProvider, kind: OrgFallbackKind, label: string, value: string, addedBy: string | null, setAt: string): Promise<OrgFallbackRow> {
+  private async insert(provider: OrgKeyProvider, kind: OrgFallbackKind, label: string, value: string, addedBy: string | null, setAt: string, shown = value): Promise<OrgFallbackRow> {
     const id = `fb_${crypto.randomUUID().replaceAll("-", "").slice(0, 16)}`;
     const sealed = await seal(value, this.deps.encryptionKey(), PURPOSE, this.context(provider, id));
     const position = (this.rows(provider).at(-1)?.position ?? 0) + 1;
@@ -166,7 +182,7 @@ export class OrgFallbacks {
       kind,
       label,
       sealed,
-      last4(value),
+      last4(shown),
       position,
       addedBy,
       setAt,
@@ -182,19 +198,28 @@ export class OrgFallbacks {
   }
 
   /** The value sessions of `provider` run on now (the first healthy fallback), with its kind; undefined when none is. */
-  async serving(provider: OrgKeyProvider): Promise<{ value: string; kind: OrgFallbackKind; position: number } | undefined> {
+  async serving(provider: OrgKeyProvider): Promise<{ id: string; value: string; kind: OrgFallbackKind; position: number } | undefined> {
     await this.migrate();
     const now = this.now();
     for (const row of this.rows(provider)) {
       if (serving([row], now) !== row) continue;
       try {
-        return { value: await this.open(row), kind: row.kind, position: row.position };
+        return { id: row.id, value: await this.open(row), kind: row.kind, position: row.position };
       } catch {
         // A row that cannot be opened (a rotated master key) is skipped, like a rejected one.
         console.error(JSON.stringify({ level: "error", event: "computer.org_fallback_undecryptable", provider }));
       }
     }
     return undefined;
+  }
+
+  /** What Codex sessions run on now (model-key.ts `orgCodexRoute`): an API key, or a ChatGPT login's access token. */
+  async servingCodex(): Promise<OrgCodexCredential | undefined> {
+    const served = await this.serving("openai");
+    if (!served) return undefined;
+    if (served.kind !== "subscription") return served.value;
+    const tokens = parseChatgptValue(served.value);
+    return tokens ? { id: served.id, token: tokens.accessToken, accountId: tokens.accountId } : undefined;
   }
 
   async view(): Promise<OrgFallbacksView> {
@@ -217,6 +242,64 @@ export class OrgFallbacks {
     if (!label) return { ok: false, ...ORG_MODEL_KEY_ERRORS.label };
     const row = await this.insert(provider, kind, label, parsed.value, addedBy ?? null, new Date(this.now()).toISOString());
     return { ok: true, fallback: this.viewOf(provider, row.id) };
+  }
+
+  /** A label for a fallback about to be added, checked as `add` checks it; a refusal when the list is full. */
+  async nextLabel(provider: OrgKeyProvider, kind: OrgFallbackKind, rawLabel: unknown): Promise<{ ok: true; label: string } | OrgFallbackRefusal> {
+    await this.migrate();
+    const count = this.rows(provider).length;
+    if (count >= MAX_ORG_FALLBACKS) return { ok: false, ...ORG_MODEL_KEY_ERRORS.full };
+    const label = rawLabel === undefined || rawLabel === "" ? defaultLabel(kind, count + 1) : parseLabel(rawLabel);
+    return label ? { ok: true, label } : { ok: false, ...ORG_MODEL_KEY_ERRORS.label };
+  }
+
+  // ---------------------------------------------------------------- ChatGPT logins (OpenAI subscriptions, by a connect code)
+
+  /** A ChatGPT login an admin connected with `model connect codex --code`, appended at the bottom; shown by its account id. */
+  async addChatgpt(rawLabel: unknown, tokens: ChatgptFallbackTokens, addedBy: string | undefined): Promise<{ ok: true; fallback: OrgFallbackView } | OrgFallbackRefusal> {
+    if (!validChatgptTokens(tokens)) return { ok: false, ...ORG_MODEL_KEY_ERRORS.chatgptLogin };
+    const label = await this.nextLabel("openai", "subscription", rawLabel);
+    if (!label.ok) return label;
+    const row = await this.insert("openai", "subscription", label.label, chatgptValue(tokens), addedBy ?? null, new Date(this.now()).toISOString(), tokens.accountId);
+    return { ok: true, fallback: this.viewOf("openai", row.id) };
+  }
+
+  /** Every ChatGPT login not yet invalid, for the overlay to keep refreshed. */
+  async chatgptLogins(): Promise<ChatgptFallback[]> {
+    await this.migrate();
+    const logins: ChatgptFallback[] = [];
+    for (const row of this.rows("openai")) {
+      if (row.kind !== "subscription" || row.invalidAt !== null) continue;
+      try {
+        const tokens = parseChatgptValue(await this.open(row));
+        if (tokens) logins.push({ id: row.id, tokens });
+      } catch {
+        console.error(JSON.stringify({ level: "error", event: "computer.org_fallback_undecryptable", provider: "openai" }));
+      }
+    }
+    return logins;
+  }
+
+  /** A refreshed ChatGPT login: its tokens are resealed under the same row. False when it is gone (removed meanwhile). */
+  async updateChatgpt(id: string, tokens: ChatgptFallbackTokens): Promise<boolean> {
+    const row = this.row(id);
+    if (!row || row.provider !== "openai" || row.kind !== "subscription" || !validChatgptTokens(tokens)) return false;
+    const sealed = await seal(chatgptValue(tokens), this.deps.encryptionKey(), PURPOSE, this.context("openai", id));
+    // Removed while sealing: nothing to update.
+    if (!this.row(id)) return false;
+    this.deps.sql.exec("UPDATE org_model_fallbacks SET sealed = ? WHERE id = ?", sealed, id);
+    this.opened.delete(row.sealed);
+    this.opened.set(sealed, chatgptValue(tokens));
+    return true;
+  }
+
+  /** A fallback whose login is dead (a refused refresh): invalid until an admin removes it. Undefined when it already was, or is gone. */
+  invalidate(id: string): FallbackChange | undefined {
+    const row = this.row(id);
+    if (!row || row.invalidAt !== null) return undefined;
+    this.deps.sql.exec("UPDATE org_model_fallbacks SET invalid_at = ? WHERE id = ?", this.now(), id);
+    console.log(JSON.stringify({ level: "info", event: "computer.org_fallback_health", provider: row.provider, position: row.position, kind: row.kind, health: "invalid" }));
+    return { provider: row.provider, position: row.position, kind: row.kind, health: "invalid" };
   }
 
   async rename(id: string, rawLabel: unknown): Promise<{ ok: true; fallback: OrgFallbackView } | OrgFallbackRefusal> {
@@ -294,6 +377,7 @@ export class OrgFallbacks {
 
   /** The route key (model-key.ts `modelKey`) a fallback goes to the host under. */
   private async routeKey(row: OrgFallbackRow): Promise<string | undefined> {
+    if (row.provider === "openai" && row.kind === "subscription") return chatgptFallbackKey(row.id);
     const known = this.routeKeys.get(row.sealed);
     if (known) return known;
     try {
@@ -309,17 +393,19 @@ export class OrgFallbacks {
 
   /**
    * The proxy's `model-observed` for a credential: when it is one of the fallbacks and the answer is a 429 or
-   * a 401, its health changes and the provider is returned, for the sessions to move to the next one.
+   * a 401, its health changes and the provider is returned, for the sessions to move to the next one. A 401 on
+   * a ChatGPT login changes nothing yet: its id is returned for a refresh.
    */
-  async observed(observed: { key: string; status?: number; headers?: Record<string, string> }): Promise<FallbackChange | undefined> {
+  async observed(observed: { key: string; status?: number; headers?: Record<string, string> }): Promise<FallbackObservation | undefined> {
     if (observed.status !== 429 && observed.status !== 401) return undefined;
     await this.migrate();
     const now = this.now();
     for (const provider of ORG_KEY_PROVIDERS) {
       for (const row of this.rows(provider)) {
         if ((await this.routeKey(row)) !== observed.key) continue;
-        const health = observedFallbackHealth(row.kind, observed, now);
+        const health = observedFallbackHealth(row.kind, observed, now, provider);
         if (!health) return undefined;
+        if (health.status === "refresh") return row.invalidAt === null ? { refresh: row.id } : undefined;
         if (health.status === "invalid") {
           if (row.invalidAt !== null) return undefined;
           this.deps.sql.exec("UPDATE org_model_fallbacks SET invalid_at = ? WHERE id = ?", now, row.id);
@@ -328,7 +414,7 @@ export class OrgFallbacks {
           this.deps.sql.exec("UPDATE org_model_fallbacks SET limited_until = ? WHERE id = ?", health.until, row.id);
         }
         console.log(JSON.stringify({ level: "info", event: "computer.org_fallback_health", provider, position: row.position, kind: row.kind, health: health.status }));
-        return { provider, position: row.position, kind: row.kind, health: health.status };
+        return { change: { provider, position: row.position, kind: row.kind, health: health.status } };
       }
     }
     return undefined;

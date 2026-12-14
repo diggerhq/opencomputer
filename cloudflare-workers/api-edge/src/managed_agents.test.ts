@@ -7066,10 +7066,10 @@ describe("organization computer (work 052)", () => {
     const { response, fetchMock } = await call(
       "GET",
       "/computer/model-fallbacks",
-      Response.json({ fallbacks: { anthropic: [{ ...fallback, sealed: "v1.private" }], openai: [] }, canManage: true }),
+      Response.json({ fallbacks: { anthropic: [{ ...fallback, sealed: "v1.private" }], openai: [] }, canManage: true, connect: true }),
     );
     expect(response.status).toBe(200);
-    await expect(response.json()).resolves.toEqual({ fallbacks: { anthropic: [fallback], openai: [] }, canManage: true });
+    await expect(response.json()).resolves.toEqual({ fallbacks: { anthropic: [fallback], openai: [] }, canManage: true, connect: true });
     expect(fetchMock.mock.calls[0]?.[0].toString()).toBe("https://managedagents.test/v1/computer/model-fallbacks");
   });
 
@@ -7094,7 +7094,13 @@ describe("organization computer (work 052)", () => {
     await expect(renamed.response.json()).resolves.toEqual({ fallback });
     const removed = await call("DELETE", `/computer/model-fallbacks/${fallback.id}`, new Response(null, { status: 204 }));
     expect(removed.response.status).toBe(204);
+    const code = await call("POST", "/computer/model-fallbacks/openai/connect-code", Response.json({ code: "oc_ABCDEFGHJKMNPQRS", expiresAt: "2026-12-09T10:10:00.000Z", extra: "x" }));
+    await expect(code.response.json()).resolves.toEqual({ code: "oc_ABCDEFGHJKMNPQRS", expiresAt: "2026-12-09T10:10:00.000Z" });
+    expect(code.fetchMock.mock.calls[0]?.[0].toString()).toBe("https://managedagents.test/v1/computer/model-fallbacks/openai/connect-code");
     for (const [method, path] of [
+      ["GET", "/computer/model-fallbacks/anthropic/connect-code"],
+      ["PUT", "/computer/model-fallbacks/anthropic/connect-code"],
+      ["POST", "/computer/model-fallbacks/fb_0123456789abcdef/connect-code"],
       ["POST", "/computer/model-fallbacks"],
       ["DELETE", "/computer/model-fallbacks/anthropic"],
       ["POST", "/computer/model-fallbacks/openrouter"],
