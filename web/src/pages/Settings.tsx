@@ -41,7 +41,7 @@ import {
 } from '@/components/ui/dropdown-menu'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
-import { Input } from '@/components/form'
+import { Input, Select } from '@/components/form'
 import { ConfirmDialog } from '@/components/confirm-dialog'
 import {
   Dialog,
@@ -266,7 +266,8 @@ function Members() {
   const [toRevoke, setToRevoke] = useState<OrgInvitation | null>(null)
 
   const inviteMutation = useMutation({
-    mutationFn: (email: string) => sendInvitation(email),
+    mutationFn: ({ email, role }: { email: string; role: InviteRole }) =>
+      sendInvitation(email, role),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['org-members'] })
       void queryClient.invalidateQueries({ queryKey: ['org-invitations'] })
@@ -295,6 +296,10 @@ function Members() {
   const isMe = (m: OrgMember) =>
     !!user &&
     (m.id === user.id || m.email.toLowerCase() === user.email.toLowerCase())
+  // No one grants more than they hold (the API enforces it): only owners and
+  // admins may invite an admin.
+  const myRole = (members.data ?? []).find(isMe)?.role
+  const canInviteAdmin = myRole === 'owner' || myRole === 'admin'
 
   return (
     <SettingsSection
@@ -315,7 +320,8 @@ function Members() {
       {showInvite ? (
         <InviteRow
           sending={inviteMutation.isPending}
-          onSend={(email) => inviteMutation.mutate(email)}
+          canInviteAdmin={canInviteAdmin}
+          onSend={(email, role) => inviteMutation.mutate({ email, role })}
           onCancel={() => setShowInvite(false)}
         />
       ) : null}
@@ -418,17 +424,30 @@ function Members() {
   )
 }
 
-/** The email to invite, focused as it opens; Escape or Cancel closes it. */
+type InviteRole = 'member' | 'admin'
+
+const INVITE_ROLES: { value: InviteRole; label: string }[] = [
+  { value: 'member', label: 'Member' },
+  { value: 'admin', label: 'Admin' },
+]
+
+/**
+ * The email to invite, focused as it opens; Escape or Cancel closes it. Owners
+ * and admins also pick the role, Member unless they choose Admin.
+ */
 function InviteRow({
   sending,
+  canInviteAdmin,
   onSend,
   onCancel,
 }: {
   sending: boolean
-  onSend: (email: string) => void
+  canInviteAdmin: boolean
+  onSend: (email: string, role: InviteRole) => void
   onCancel: () => void
 }) {
   const [email, setEmail] = useState('')
+  const [role, setRole] = useState<InviteRole>('member')
   const input = useRef<HTMLInputElement>(null)
   useEffect(() => input.current?.focus(), [])
   return (
@@ -456,8 +475,10 @@ function InviteRow({
         id="invite-form"
         onSubmit={(e) => {
           e.preventDefault()
-          if (email.trim()) onSend(email.trim())
+          if (email.trim())
+            onSend(email.trim(), canInviteAdmin ? role : 'member')
         }}
+        className="flex max-w-[26rem] gap-2"
       >
         <Input
           ref={input}
@@ -469,6 +490,16 @@ function InviteRow({
           placeholder="name@example.com"
           className="max-w-80"
         />
+        {canInviteAdmin ? (
+          <Select
+            id="invite-role"
+            aria-label="Role"
+            value={role}
+            onValueChange={(v) => setRole(v as InviteRole)}
+            options={INVITE_ROLES}
+            className="w-28 shrink-0"
+          />
+        ) : null}
       </form>
     </SettingsRow>
   )

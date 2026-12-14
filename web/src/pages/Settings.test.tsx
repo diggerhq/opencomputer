@@ -305,7 +305,59 @@ describe('settings', () => {
       email.form!.requestSubmit()
     })
     await flush()
-    expect(client.sendInvitation).toHaveBeenCalledWith('new@acme.dev')
+    expect(client.sendInvitation).toHaveBeenCalledWith('new@acme.dev', 'member')
+  })
+
+  it('lets an admin invite as Admin', async () => {
+    client.sendInvitation.mockResolvedValue({})
+    await render()
+    act(() => {
+      button('Invite')!.click()
+    })
+    const role = container.querySelector<HTMLButtonElement>('#invite-role')!
+    expect(role.textContent).toBe('Member')
+    act(() => {
+      role.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }),
+      )
+    })
+    await flush()
+    const admin = [...document.body.querySelectorAll('[role="option"]')].find(
+      (o) => o.textContent === 'Admin',
+    )!
+    act(() => {
+      admin.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }),
+      )
+    })
+    await flush()
+    expect(role.textContent).toBe('Admin')
+    const email = container.querySelector<HTMLInputElement>('#invite-email')!
+    type(email, 'new@acme.dev')
+    act(() => {
+      email.form!.requestSubmit()
+    })
+    await flush()
+    expect(client.sendInvitation).toHaveBeenCalledWith('new@acme.dev', 'admin')
+  })
+
+  it('offers no role to a member, who invites members only', async () => {
+    client.getOrgMembers.mockResolvedValue(
+      members.map((m) => (m.id === 'usr_1' ? { ...m, role: 'member' } : m)),
+    )
+    client.sendInvitation.mockResolvedValue({})
+    await render()
+    act(() => {
+      button('Invite')!.click()
+    })
+    expect(container.querySelector('#invite-role')).toBeNull()
+    const email = container.querySelector<HTMLInputElement>('#invite-email')!
+    type(email, 'new@acme.dev')
+    act(() => {
+      email.form!.requestSubmit()
+    })
+    await flush()
+    expect(client.sendInvitation).toHaveBeenCalledWith('new@acme.dev', 'member')
   })
 
   it('leaves out Members when the account cannot manage them', async () => {
