@@ -6,7 +6,7 @@
 // Invariants: never throws; a figure that cannot be read is left out.
 
 import os from 'node:os';
-import { statfsSync } from 'node:fs';
+import { readFileSync, statfsSync } from 'node:fs';
 
 export interface HostFigures {
   runners: number;
@@ -23,6 +23,7 @@ export interface HostFigures {
   containers_exited?: number;
   containers_created?: number;
   containers_other?: number;
+  volumes?: number;
   data_used_pct?: number;
   podman_bytes?: number;
   /** Seconds the model proxy's control socket has been down (work 097); 0 while up. A host's health fails past 30. */
@@ -70,8 +71,40 @@ export function hostSampler(dataDir: string) {
     } catch {
       // Partial sample.
     }
+    Object.assign(out, pressure(readProc));
     return out;
   };
+}
+
+const PRESSURE = [
+  ['io', 'io'],
+  ['memory', 'mem'],
+  ['cpu', 'cpu'],
+] as const;
+
+const readProc = (file: string) => readFileSync(`/proc/pressure/${file}`, 'utf8');
+
+/**
+ * Pressure stall information (work 163): the share of the last 10 s in which
+ * some (or all) tasks waited on I/O, memory or CPU, as `io_some_avg10`,
+ * `io_full_avg10`, ... A kernel without PSI gives none.
+ */
+export function pressure(read: (file: string) => string): Record<string, number> {
+  const out: Record<string, number> = {};
+  for (const [file, key] of PRESSURE) {
+    let text: string;
+    try {
+      text = read(file);
+    } catch {
+      continue;
+    }
+    for (const m of text.matchAll(/^(some|full) avg10=([\d.]+)/gm)) {
+      // The kernel reports `full` for cpu as all zeros at the system level: kept out.
+      if (key === 'cpu' && m[1] === 'full') continue;
+      out[`${key}_${m[1]}_avg10`] = Number(m[2]);
+    }
+  }
+  return out;
 }
 
 /**

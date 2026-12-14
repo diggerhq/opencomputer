@@ -31,6 +31,16 @@ stop collection. `npm test` enforces the import boundary (`scripts/imports.mjs`)
 | 429 | over the per-host rate (`Retry-After`) | keep it, back off, retry |
 | 503 | Tinybird failed or the collector is misconfigured | keep it, back off, retry |
 
+## Host logs (work 163)
+
+`POST /v1/logs`, same credential, NDJSON (or a JSON array) of flat objects, at
+most 5 000 records and 1 MiB, forwarded to `AXIOM_LOGS_DATASET`. Vector on the
+host sends it (`deploy/vm/logship.sh`); the Axiom token stays here, never on a
+computer. Host gauges are not here: they are `host.sample` on `/v1/events`.
+
+- `org_id` and `host_id` are overwritten from the credential; every string is capped at 8 KiB and secret-shaped text is replaced with `[redacted]` (`src/logs.ts`, the one place those rules live).
+- Status codes as for `/v1/events`; logs are rate-limited on their own key (`logs:<host_id>`). No `AXIOM_INGEST_TOKEN`: 202, discarded. A batch Axiom half-took and then failed is resent, so duplicates are possible.
+
 ## Credentials (S5 issues them)
 
 `v1.<base64url(JSON {org_id, host_id, exp})>.<base64url(Ed25519 signature)>`,
@@ -48,6 +58,9 @@ half, raw and base64url, is `CREDENTIAL_PUBLIC_KEY`).
 | `REPO_DIGEST_KEY` | secret | HMAC key for repository digests |
 | `CREDENTIAL_PUBLIC_KEY` | secret | the backend's Ed25519 public key; comma-separate two during rotation |
 | `CREDENTIAL_DENYLIST` | var | revoked `host_id`s and `org:<org_id>` entries, comma-separated |
+| `AXIOM_INGEST_TOKEN` | secret | Axiom ingest-only token for the dataset below. Unset: `/v1/logs` answers 202 and discards |
+| `AXIOM_URL` | var | `https://api.axiom.co` |
+| `AXIOM_LOGS_DATASET` | var | host logs, e.g. `oc-platform-logs-prod` |
 | `VERSION` | var | set by CI at deploy (`--var VERSION:<sha>`) |
 | `RATE_LIMITER` | binding | 120 requests / 60 s per `host_id` |
 

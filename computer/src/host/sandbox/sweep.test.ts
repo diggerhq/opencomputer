@@ -214,7 +214,7 @@ describe('sweep', () => {
     const t = rig({ inventory: { containers: [box(A), box(B, 'exited'), box(C, 'stopping')] }, records: [record(A), record(B), record(C)], answer: (a) => (a[1] === 'system' ? df : '') });
     expect(t.s.health()).toBeUndefined();
     await t.s.sweep();
-    expect(t.s.health()).toMatchObject({ containers_running: 1, containers_exited: 1, containers_created: 0, containers_other: 1, podman_bytes: 3201 });
+    expect(t.s.health()).toMatchObject({ containers_running: 1, containers_exited: 1, containers_created: 0, containers_other: 1, volumes: 0, podman_bytes: 3201 });
     expect(t.s.health()?.data_used_pct).toBeGreaterThanOrEqual(0);
   });
 });
