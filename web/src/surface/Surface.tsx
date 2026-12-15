@@ -32,7 +32,7 @@ import { Tip } from './ui/Tip'
 import { KeysSheet, Toasts } from './ui/Chrome'
 import { bindKeys } from './ui/keys'
 import { List } from './ui/List'
-import { MacApp } from './ui/MacApp'
+import { DesktopApp } from './ui/DesktopApp'
 import { Palette } from './ui/Palette'
 import { StartBox } from './ui/StartBox'
 import { ThreadPane } from './ui/ThreadPane'
@@ -218,7 +218,7 @@ function Shell({
                   <span className="text-faint ml-2">Offline</span>
                 )}
                 <span className="flex-1" />
-                {!desktop && <MacApp />}
+                {!desktop && <DesktopApp />}
                 <Tip label="Light or dark">
                   <Button
                     variant="ghost"
