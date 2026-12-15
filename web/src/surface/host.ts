@@ -37,6 +37,9 @@ export interface Host {
   }): void
   badge(count: number): void
   openExternal(url: string): void
+  // Ends the session, where the host owns it (desktop only; the web tab's
+  // account menu signs out there).
+  signOut?(): void
   // Where the person adds credits, where the host has such a page.
   billing?: string
   onOpen(

@@ -83,3 +83,14 @@ test.skipIf(!built)('a page that reconnects before the shell does still hears wh
   await track(2, 'Invoices export')
   await page.getByText('Invoices export').first().waitFor()
 })
+
+// Last: it ends the session. The surface's own button signs out, and the
+// window lands on the sign-in page and stays there, not on a blank app.
+test.skipIf(!built)('sign out from the surface goes to the sign-in page', async () => {
+  await page.getByRole('button', { name: 'Sign out' }).click()
+  await page.waitForURL('oc://app/__shell/signin.html')
+  await page.locator('#go').waitFor()
+  await new Promise((r) => setTimeout(r, 1_000))
+  expect(page.url()).toBe('oc://app/__shell/signin.html')
+  expect(await page.locator('#go').isVisible()).toBe(true)
+})
