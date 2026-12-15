@@ -207,7 +207,12 @@ async function main(): Promise<void> {
 
   /** A document that loads into a window starts with no subscriptions and is told the socket's state. */
   function attach(wc: WebContents): void {
-    wc.on('did-navigate', () => forget(wc))
+    wc.on('did-navigate', () => {
+      forget(wc)
+      // The app's document has no one to show while signed out (a reload
+      // that raced sign-out): the sign-in page instead of a blank window.
+      if (!auth.principal && onApp(wc)) void wc.loadURL(SIGN_IN).catch(() => {})
+    })
     wc.on('did-finish-load', () => {
       if (auth.principal && onApp(wc) && socket.state === 'open') send(wc, { t: 'chan.state', state: 'open' })
     })
@@ -472,7 +477,10 @@ async function main(): Promise<void> {
     saveWindowState()
     rmSync(backupRoot, { recursive: true, force: true })
     const win = showMain()
-    void win.loadURL(SIGN_IN).then(() => ses.clearStorageData())
+    void win
+      .loadURL(SIGN_IN)
+      .catch(() => {})
+      .then(() => ses.clearStorageData())
   })
 
   // ---- Updates (spec section 24.1) ----

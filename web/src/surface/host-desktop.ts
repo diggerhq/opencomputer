@@ -50,7 +50,9 @@ export function desktopHost(oc: Bridge): Host {
     } else if (m.t === 'open') open(m.target)
     else if (m.t === 'answer') answer(m)
     // Another person's rows must never show: start again as whoever it is now.
-    else if (m.t === 'principal' || m.t === 'signed-out') location.reload()
+    // Signed out, the shell takes the window to its sign-in page; a reload
+    // here would race that and come back as a blank app with no principal.
+    else if (m.t === 'principal') location.reload()
   })
 
   return {
@@ -85,6 +87,7 @@ export function desktopHost(oc: Bridge): Host {
     notify: (n) => oc.send({ t: 'notify', n }),
     badge: (count) => oc.send({ t: 'badge', count }),
     openExternal: (url) => oc.send({ t: 'open.external', url }),
+    signOut: () => oc.send({ t: 'signout' }),
     onOpen(cb) {
       open = cb
     },

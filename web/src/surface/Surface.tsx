@@ -245,6 +245,19 @@ function Shell({
                     {I.help}
                   </Button>
                 </Tip>
+                {surface.host.signOut && (
+                  <Tip label="Sign out">
+                    <Button
+                      variant="ghost"
+                      size="icon-sm"
+                      className="text-muted-foreground"
+                      aria-label="Sign out"
+                      onClick={() => surface.host.signOut?.()}
+                    >
+                      {I.signOut}
+                    </Button>
+                  </Tip>
+                )}
               </div>
             </aside>
             <main
