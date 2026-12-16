@@ -189,12 +189,6 @@ const seconds = (ms: number) => `${Math.max(1, Math.round(ms / 1000))}s`
 
 function EntryView({ entry }: { entry: Entry }) {
   if (entry.kind === 'step') return <StepLine step={entry} />
-  if (entry.kind === 'text')
-    return (
-      <div className="text-foreground/85 text-meta">
-        <Rich text={entry.text} />
-      </div>
-    )
   // Thinking the model hid has nothing to show but its length.
   return (
     <div className="text-faint text-meta">
@@ -207,10 +201,9 @@ function EntryView({ entry }: { entry: Entry }) {
   )
 }
 
-// What a running turn is doing: its latest step or thinking (a message it
-// left is already in view, or was).
+// What a running turn is doing: its latest step or thinking.
 const current = (item: Extract<Item, { kind: 'work' }>) =>
-  [...item.entries].reverse().find((en) => en.kind !== 'text')
+  item.entries[item.entries.length - 1]
 
 // What the line says: once settled, how long the turn worked; while running,
 // what it is doing now.

@@ -28,8 +28,8 @@ export type Item =
     }
   // `streaming`: still being written; its key is the one it keeps once whole.
   | { kind: 'agent'; key: string; text: string; at: string; streaming?: boolean }
-  // A turn's work: its steps, thinking and earlier messages, in order, drawn
-  // as one line before its latest message (see buildTranscript).
+  // A run of a turn's work between its messages: its steps and thinking, in
+  // order, drawn as one line (see buildTranscript).
   | { kind: 'work'; key: string; entries: Entry[]; settled: boolean; ms: number | null; at: string }
   | { kind: 'ask'; key: string; ask: Ask; at: string }
   // Subagents launched one after another, drawn as one group of rows (work
@@ -63,7 +63,7 @@ type Built = Item | Lone
 export type Step = { kind: 'step'; key: string; title: string; status: 'running' | 'done' | 'failed' }
 
 // `text` of thinking is empty when the model hid it.
-export type Entry = Step | { kind: 'thinking'; key: string; text: string; ms: number | null } | { kind: 'text'; key: string; text: string }
+export type Entry = Step | { kind: 'thinking'; key: string; text: string; ms: number | null }
 
 export type OpenBlock = { blockId: string; type: string; turnId: string; text: string }
 
@@ -72,14 +72,14 @@ const str = (v: unknown): string | null => (typeof v === 'string' ? v : null)
 const withoutSlackHeader = (text: string | null): string | null =>
   text && text.replace(/^\[Slack: from [^\n]*\]\n?/gm, '').trim()
 
-// One rule for what a turn shows (work 133): its latest message is the answer
-// and stays in view, in place, from its first streamed token; everything else
-// it does (steps, thinking, the messages before that one) is work, drawn as one
-// line before it. A turn is laid out this way from its start, so nothing it
-// does later moves what is drawn: a new message takes its predecessor's place,
-// which folds into the line, and the turn's end only settles the line.
-// Something else between (an ask, a subagent) closes the turn's segment, so
-// what the agent said before it stays beside it, and a new segment begins.
+// One rule for what a turn shows (work 133): every message the agent writes
+// stays in view, in place, from its first streamed token; what it does between
+// its messages (steps, thinking) is work, drawn as one line per run. A turn is
+// laid out in order as it goes, so nothing it does later moves what is drawn:
+// a message settles the line before it, and the next step begins a new one
+// after it. The turn's work line is reserved at its start; one that nothing
+// came to goes when the first message does. Something else between (an ask,
+// a subagent) also closes the run.
 //
 // `me`: the person looking. `open`: the text still streaming, drawn as the
 // message it will become, under the same key.
@@ -88,9 +88,8 @@ export function buildTranscript(events: readonly ApiEvent[], me?: string, open?:
   const steps = new Map<string, Step>()
   type Work = Extract<Item, { kind: 'work' }>
   type Agent = Extract<Item, { kind: 'agent' }>
-  // A run of a turn's own items: its work line and its latest message, with
-  // how much work came before that message, where it folds in.
-  type Segment = { work: Work | null; agent: Agent | null; said: number; began: string; end: string }
+  // A run of a turn's work between other items, and its line.
+  type Segment = { work: Work | null; began: string; end: string }
   const turns = new Map<string, { segments: Segment[]; began: string; settled: boolean }>()
   const asks = new Map<string, Extract<Item, { kind: 'ask' }>>()
   type Sub = Lone
@@ -122,52 +121,53 @@ export function buildTranscript(events: readonly ApiEvent[], me?: string, open?:
     const t = turnOf(id, at)
     const seg = t.segments[t.segments.length - 1]
     const tail = items[items.length - 1]
-    if (seg && tail && (tail === seg.agent || tail === seg.work)) return seg
-    const next: Segment = { work: null, agent: null, said: 0, began: at, end: at }
+    if (seg?.work && tail === seg.work) return seg
+    const next: Segment = { work: null, began: at, end: at }
     t.segments.push(next)
     return next
   }
-  const newWork = (key: string, at: string): Work => ({ kind: 'work', key, entries: [], settled: false, ms: null, at })
-  // The segment's work line, made before its message if it has none.
+  // The segment's work line, last, made when it has none.
   const workOf = (seg: Segment, key: string, at: string): Work => {
     if (seg.work) return seg.work
-    seg.work = newWork(key, at)
-    const i = seg.agent ? items.indexOf(seg.agent) : items.length
-    items.splice(i, 0, seg.work)
+    seg.work = { kind: 'work', key, entries: [], settled: false, ms: null, at }
+    items.push(seg.work)
     return seg.work
+  }
+  // A segment's line ends: settled with how long it worked until `at`, or gone if nothing came to it.
+  const close = (t: { began: string }, seg: Segment, first: boolean, at: string) => {
+    const w = seg.work
+    if (!w || w.settled) return
+    if (!w.entries.length) {
+      items.splice(items.indexOf(w), 1)
+      seg.work = null
+      return
+    }
+    w.settled = true
+    w.ms = Date.parse(seg.end === seg.began ? at : seg.end) - Date.parse(first ? t.began : seg.began)
   }
   const addEntry = (e: ApiEvent, key: string, entry: Entry) => {
     const seg = segment(e.turnId ?? '', e.createdAt)
     workOf(seg, key, e.createdAt).entries.push(entry)
     seg.end = e.createdAt
   }
-  // A message: the segment's latest, in its predecessor's place, which folds into the work line.
+  // A message: in view after the work before it, which it closes; the next step starts a new line.
   const say = (turnId: string, msg: Agent) => {
-    const seg = segment(turnId, msg.at)
-    const was = seg.agent
-    if (was) {
-      workOf(seg, `work-${was.key}`, was.at).entries.splice(seg.said, 0, { kind: 'text', key: was.key, text: was.text })
-      items[items.indexOf(was)] = msg
-    } else items.push(msg)
-    seg.agent = msg
-    seg.said = seg.work?.entries.length ?? 0
-    seg.end = msg.at
+    const t = turnOf(turnId, msg.at)
+    const i = t.segments.length - 1
+    const seg = t.segments[i]
+    if (seg?.work && items[items.length - 1] === seg.work) {
+      seg.end = msg.at
+      close(t, seg, i === 0, msg.at)
+    }
+    items.push(msg)
   }
   const settle = (turnId: string | null | undefined, at: string) => {
     const t = turns.get(turnId ?? '')
     if (!t || t.settled) return
     t.settled = true
     t.segments.forEach((seg, i) => {
-      const w = seg.work
-      if (!w) return
-      // A line reserved at the turn's start that nothing came to.
-      if (!w.entries.length) {
-        items.splice(items.indexOf(w), 1)
-        return
-      }
-      w.settled = true
-      for (const en of w.entries) if (en.kind === 'step' && en.status === 'running') en.status = 'done'
-      w.ms = Date.parse(seg.end === seg.began ? at : seg.end) - Date.parse(i === 0 ? t.began : seg.began)
+      for (const en of seg.work?.entries ?? []) if (en.kind === 'step' && en.status === 'running') en.status = 'done'
+      close(t, seg, i === 0, at)
     })
   }
   for (const e of events) {
