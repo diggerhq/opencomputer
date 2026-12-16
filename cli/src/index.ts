@@ -106,6 +106,11 @@ Usage:
   opencomputer model list
   opencomputer model disconnect codex
       "models" and "model-access" are aliases of "model"
+  opencomputer computer memory clone [--directory <path>]
+  opencomputer computer memory remote
+      the organization's memory: what its computer sessions learned, one
+      repository every session reads and pushes to. clone (into ./memory by default)
+      sets git up to fetch a fresh one-hour credential itself, so pull and push just work
   opencomputer computer model-fallbacks list
   opencomputer computer model-fallbacks add --provider anthropic|openai [--kind api_key|subscription] [--label <name>] [--value-stdin]
   opencomputer computer model-fallbacks move <id> --to <position>

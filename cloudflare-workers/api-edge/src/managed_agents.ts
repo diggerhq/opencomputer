@@ -2376,9 +2376,10 @@ function publicSuccessBody(
     }
     return { url: url.toString(), expiresAt: body.expiresAt };
   }
-  if (method === "POST" && AUTOMATIONS_REPOSITORY_CREDENTIAL_ROUTE.test(suffix)) {
+  if (method === "POST" && REPOSITORY_CREDENTIAL_ROUTE.test(suffix)) {
     // A one-hour push credential for the organization's automations
-    // repository (work 067): the remote carries no credential of its own.
+    // repository (work 067) or memory repository (work 170): the remote
+    // carries no credential of its own.
     const remote =
       typeof body.remoteUrl === "string" ? new URL(body.remoteUrl) : null;
     if (
@@ -2390,7 +2391,7 @@ function publicSuccessBody(
       typeof body.password !== "string" ||
       typeof body.expiresAt !== "string"
     ) {
-      throw new Error("Invalid automations repository credential");
+      throw new Error("Invalid repository credential");
     }
     return {
       remoteUrl: remote.toString(),
@@ -2402,8 +2403,8 @@ function publicSuccessBody(
   throw new Error("Unsupported managed agents response");
 }
 
-const AUTOMATIONS_REPOSITORY_CREDENTIAL_ROUTE =
-  /^\/automations\/repository\/credentials$/;
+const REPOSITORY_CREDENTIAL_ROUTE =
+  /^\/(automations|memory)\/repository\/credentials$/;
 
 function publicWorkspaceFile(value: unknown): Record<string, unknown> {
   const file = record(value) ?? {};
@@ -2515,7 +2516,7 @@ async function publicSuccessResponse(
     suffix.includes("/event-subscriptions") ||
     suffix.startsWith("/channels/slack/setups") ||
     isLinearRouteSuffix(suffix) ||
-    AUTOMATIONS_REPOSITORY_CREDENTIAL_ROUTE.test(suffix)
+    REPOSITORY_CREDENTIAL_ROUTE.test(suffix)
   ) {
     headers.set("cache-control", "no-store");
   }
@@ -2814,7 +2815,7 @@ function isAllowedManagedAgentsRoute(
   if (method === "GET" && /^\/projects\/[^/]+\/source-archive$/.test(suffix)) {
     return true;
   }
-  if (method === "POST" && AUTOMATIONS_REPOSITORY_CREDENTIAL_ROUTE.test(suffix)) {
+  if (method === "POST" && REPOSITORY_CREDENTIAL_ROUTE.test(suffix)) {
     return true;
   }
   if (

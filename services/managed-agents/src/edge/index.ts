@@ -309,6 +309,7 @@ import {
   routeTemplateTaskRequest,
 } from "./template-service.js";
 import { automationRepositoryCredential } from "./automation-repository.js";
+import { memoryRepositoryCredential } from "./memory-repository.js";
 import { egressIpsResponse, fixedIpsRegions, egressPolicyResponse, parseFixedIps } from "./egress-exits.js";
 import {
   receiveGitHubWebhook,
@@ -11575,6 +11576,42 @@ export default {
         return withCors(
           json(
             await automationRepositoryCredential(platform, {
+              accountId: identity.accountId,
+              userId: identity.userId,
+            }),
+          ),
+        );
+      }
+
+      // A one-hour git credential for the organization's memory repository
+      // (work 170), for `opencomputer computer memory` and Dreaming. It holds
+      // what every session learned, so a key scoped to one project gets none.
+      if (
+        url.pathname === "/v1/memory/repository/credentials" &&
+        request.method === "POST"
+      ) {
+        if (identity.projectId) {
+          return withCors(
+            problem(
+              403,
+              "forbidden",
+              "A project-scoped key cannot reach the memory repository",
+            ),
+          );
+        }
+        const platform = env as Env & PlatformEnv;
+        if (!platform.CODE_STORAGE_ORG || !platform.PIERRE_PRIVATE_KEY) {
+          return withCors(
+            problem(
+              503,
+              "memory_repository_unavailable",
+              "Memory repositories are not configured",
+            ),
+          );
+        }
+        return withCors(
+          json(
+            await memoryRepositoryCredential(platform, {
               accountId: identity.accountId,
               userId: identity.userId,
             }),
