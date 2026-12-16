@@ -60,8 +60,8 @@ export interface Host {
     write(what: 'queue' | 'drafts', v: Uint8Array): Promise<void>
   }
   // The address of a thread or track to paste elsewhere: the web tab's URL,
-  // which opens only for someone who could open it anyway. None in the Mac
-  // app, whose addresses are its own.
+  // which opens only for someone who could open it anyway. The desktop app
+  // gives the same URL, on the web app's origin.
   link?(loc: Location): string
   // Where the host keeps what is open: the URL on the web.
   location: {
