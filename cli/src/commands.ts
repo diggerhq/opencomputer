@@ -24,6 +24,7 @@ import {
   UPGRADE_PLAN,
 } from "./billing.js";
 import { codexLogin } from "./codex-oauth.js";
+import { cloneMemoryRepository, gitCredentialResponse } from "./computer-memory.js";
 import {
   codexAuthJson,
   type ComputerConnectProvider,
@@ -2234,6 +2235,52 @@ export async function runCommand(
   // The organization's model fallbacks (work 164): an ordered list per
   // provider, the first healthy one serving members without a subscription of
   // their own. Values are read hidden or from standard input, never printed.
+  if (command === "computer" && args[0] === "memory") {
+    args.shift();
+    const action = args.shift();
+    if (action === "git-credential") {
+      // Called by git as the clone's credential helper; its protocol is on
+      // stdin and stdout, so nothing else is printed.
+      const operation = args.shift();
+      const chunks: Buffer[] = [];
+      for await (const chunk of process.stdin) {
+        chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+      }
+      if (operation !== "get") return;
+      process.stdout.write(
+        gitCredentialResponse(
+          operation,
+          Buffer.concat(chunks).toString("utf8"),
+          await client.memoryRepositoryCredential(),
+        ),
+      );
+      return;
+    }
+    if (action === "clone") {
+      const directory = option(args, "--directory") ?? "memory";
+      if (args.length) throw new Error(`Unexpected argument: ${args[0]}`);
+      const credential = await client.memoryRepositoryCredential();
+      cloneMemoryRepository({ credential, directory, apiUrl: config.apiUrl });
+      if (globals.json) printJSON({ remoteUrl: credential.remoteUrl, directory });
+      else
+        process.stdout.write(
+          `Cloned the organization's memory into ${directory}.\n` +
+            `Start at ${directory}/MEMORY.md; commit and \`git push\` to share an edit with every session.\n`,
+        );
+      return;
+    }
+    if (action === "remote") {
+      if (args.length) throw new Error(`Unexpected argument: ${args[0]}`);
+      const { remoteUrl } = await client.memoryRepositoryCredential();
+      if (globals.json) printJSON({ remoteUrl });
+      else process.stdout.write(`${remoteUrl}\n`);
+      return;
+    }
+    throw new Error(
+      "Usage: opencomputer computer memory <clone [--directory <path>]|remote>",
+    );
+  }
+
   if (command === "computer" && args[0] === "model-fallbacks") {
     args.shift();
     const action = args.shift();

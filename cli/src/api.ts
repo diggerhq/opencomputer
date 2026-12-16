@@ -722,6 +722,14 @@ export class OpenComputerClient {
     );
   }
 
+  /** A one-hour credential for the organization's memory repository (work 170). */
+  memoryRepositoryCredential() {
+    return this.request<AutomationsRepositoryCredential>(
+      "/api/managed-agents/memory/repository/credentials",
+      { method: "POST" },
+    );
+  }
+
   githubStatus(projectId: string) {
     return this.request<ManagedGitHubStatus>(
       `/api/managed-agents/projects/${encodeURIComponent(projectId)}/github`,

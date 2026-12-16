@@ -64,6 +64,7 @@ describe("computer principal", () => {
     ["POST", "/deployments"],
     ["POST", "/sessions"],
     ["POST", "/automations/repository/credentials"],
+    ["POST", "/memory/repository/credentials"],
   ])("allows %s %s", (method, suffix) => {
     expect(isGrantRoute(method, suffix)).toBe(false);
   });
