@@ -31,6 +31,7 @@ import {
 import { type Definition, isLazy, loadDefinition, workspacesEnabled } from '../../workspaces/definition.js';
 import { findRepo, type ForkInfo } from '../../workspaces/fork.js';
 import { FORK_FILE } from '../../workspaces/idle.js';
+import { memorySection } from '../../workspaces/memory.js';
 import { repoIndex } from '../../workspaces/repo-index.js';
 import { rows, type ScriptRunner } from '../../workspaces/script-runner.js';
 import { CLONES, type Mounts, WORKSPACE } from './mounts.js';
@@ -58,7 +59,10 @@ export interface WorkspaceDeps {
 
 export type SandboxWorkspace = ReturnType<typeof sandboxWorkspaces>;
 
-/** AGENTS.md and the other root files of the definition, as text, with the repository index when some repository is not checked out. */
+/**
+ * AGENTS.md and the other root files of the definition, as text, with the memory section when the memory repository is
+ * checked out and the repository index when some repository is not.
+ */
 function rootFiles(def: Definition, checkedOut: string[]): TarFile[] {
   const files = new Map<string, string>();
   for (const [target, source] of Object.entries(def.rootFiles)) {
@@ -68,6 +72,8 @@ function rootFiles(def: Definition, checkedOut: string[]): TarFile[] {
       log.warn(`workspaces: root file ${target}: ${errText(e)}`);
     }
   }
+  const memory = memorySection(def.repos, new Set(checkedOut));
+  if (memory) files.set('AGENTS.md', `${files.get('AGENTS.md') ?? ''}\n${memory}`);
   const index = repoIndex(def.repos, new Set(checkedOut));
   if (index) files.set('AGENTS.md', `${files.get('AGENTS.md') ?? ''}\n${index}`);
   return [...files].map(([name, text]) => ({ name, text }));

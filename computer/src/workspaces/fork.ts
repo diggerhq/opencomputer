@@ -17,6 +17,7 @@ import { log } from '../log.js';
 import type { CheckoutResult, Person } from '../protocol.js';
 import { isKnowledge, isLazy, loadDefinition, type RepoDef, repoSlug } from './definition.js';
 import { knowledgeSection } from './knowledge.js';
+import { memorySection } from './memory.js';
 import { repoIndex } from './repo-index.js';
 import { appendFile, mkdir, touch, writeFile } from './as-runner.js';
 import {
@@ -76,6 +77,8 @@ export async function forkSession(person: Person, sessionKey: string): Promise<s
   const knowledge = def.repos.find(isKnowledge);
   const tracking = knowledgeSection(def.repos, here, knowledge && info.repos[knowledge.name]?.from.replace(/^origin\//, ''));
   if (tracking) await appendFile(path.join(fork, 'AGENTS.md'), `\n${tracking}`);
+  const memory = memorySection(def.repos, here);
+  if (memory) await appendFile(path.join(fork, 'AGENTS.md'), `\n${memory}`);
   const index = repoIndex(def.repos, here);
   if (index) await appendFile(path.join(fork, 'AGENTS.md'), `\n${index}`);
   await writeFile(path.join(fork, FORK_FILE), JSON.stringify(info, null, 2) + '\n');

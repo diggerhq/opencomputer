@@ -7,12 +7,26 @@
  * one person go in its people/ directory, visible to the whole organization.
  * It is created on the first credential asked for.
  */
-import { ensureAutomationRepository, memoryRepoId, repositoryGitCredential } from "../templates/code-storage.js";
+import { ensureAutomationRepository, memoryRepoId, repositoryGitCredential, type RepositorySeed } from "../templates/code-storage.js";
 import type { AutomationRepositoryCredential, AutomationRepositoryEnv } from "./automation-repository.js";
 import { codeStorageConfigurationFromEnv } from "./template-service.js";
 
 /** As long as the computer's OpenComputer key. */
 const CREDENTIAL_TTL_SECONDS = 60 * 60;
+
+/** The first MEMORY.md of a new memory repository: the format, no entries. */
+export const MEMORY_SEED: RepositorySeed = {
+  path: "MEMORY.md",
+  message: "Start memory",
+  contents: `# Memory
+
+What this organization's sessions learned that helps the next one. Agents read this file at the start of every session and keep it short: an index of one-line entries, with details in linked files. Facts about one person (preferences, role, projects) go in \`people/<name>.md\`; everyone in the organization can read them.
+
+Entry format: \`- <fact> [source: <session or person>; added: YYYY-MM-DD]\`, linking other files as \`[[path/to/file.md]]\`. Never write secrets.
+
+## Entries
+`,
+};
 
 /** The organization's memory repository, or null before anything asked for one. */
 export async function memoryRepository(
@@ -39,7 +53,7 @@ export async function memoryRepositoryCredential(
   let repoId = await memoryRepository(env, input.accountId);
   if (!repoId) {
     repoId = memoryRepoId(input.accountId);
-    await ensureAutomationRepository({ repoId, configuration });
+    await ensureAutomationRepository({ repoId, configuration, seed: MEMORY_SEED });
     await env.SERVERLESS_AGENTS_DB.prepare(
       `INSERT INTO memory_repositories (account_id, repo_id, created_by, created_at)
        VALUES (?, ?, ?, ?)
