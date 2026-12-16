@@ -1,7 +1,7 @@
 // GitHub tokens for sessions, relayed through the host (work 045), one-hour
 // OpenComputer keys for the opencomputer shim (work 067, kind 'opencomputer'),
 // and push credentials for the organization's automations repository (kind
-// 'automation-repo'): the git credential helper and the shims ask on the host's token socket, runners
+// 'automation-repo') and its memory repository ('memory-repo', work 170): the git credential helper and the shims ask on the host's token socket, runners
 // ask over their own sockets, and the host asks the gateway once per session
 // and repository set, caching the answer until 5 minutes before it expires.
 //
@@ -59,6 +59,9 @@ export function freshTokenDir(run: RunRoot) {
   chmodSync(dir, 0o2750);
   return dir;
 }
+
+/** Kinds a session may ask for besides GitHub tokens: org-wide credentials the gateway mints for the organization. */
+const ORG_KINDS = new Set<unknown>(['opencomputer', 'automation-repo', 'memory-repo'] satisfies TokenKind[]);
 
 /** `ask` sends to the gateway and returns false when it is not connected. */
 export function tokenRelay(ask: (m: Extract<HostToGateway, { t: 'token' }>) => boolean, tm: Telemetry): TokenRelay {
@@ -126,7 +129,7 @@ export function tokenRelay(ask: (m: Extract<HostToGateway, { t: 'token' }>) => b
       return handle;
     },
     serve: (socket, session) =>
-      listen(socket, (req) => request(session?.() || undefined, req.repos, req.kind === 'opencomputer' || req.kind === 'automation-repo' ? req.kind : 'github')),
+      listen(socket, (req) => request(session?.() || undefined, req.repos, ORG_KINDS.has(req.kind) ? req.kind : 'github')),
     serveHelper: (socket, allowed) =>
       listen(socket, async (req) => {
         if (req.kind !== undefined && req.kind !== 'github') throw new Error('this socket gives GitHub tokens only');

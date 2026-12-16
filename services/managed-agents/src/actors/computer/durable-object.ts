@@ -116,7 +116,12 @@ import {
 } from "./held-for-org/model-access/org-model-key.js";
 import { type OrgFallbackRefusal, OrgFallbacks } from "./held-for-org/model-access/org-fallbacks.js";
 import { mintOpenComputerKey } from "./held-for-org/keys/opencomputer-key.js";
-import { type AutomationRepositoryEnv, automationRepositoryCredential } from "../../edge/automation-repository.js";
+import {
+  type AutomationRepositoryCredential,
+  type AutomationRepositoryEnv,
+  automationRepositoryCredential,
+} from "../../edge/automation-repository.js";
+import { memoryRepositoryCredential } from "../../edge/memory-repository.js";
 import { daysUnpaid, idleParkMs, parkingDecision, unpaidStage, unpaidWarning, unpaidWarningGiven } from "./machine/parking.js";
 import { type ComputerPlan, type ResolvedPlan, type UsagePlan, resolvePlan, sizeTier } from "./machine/plan.js";
 import { POOL_OBJECT, isPoolId } from "../../ids/computer-names.js";
@@ -2052,13 +2057,16 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
     return this.lifecycle.delete({ deleteDisk: false });
   }
 
-  /** A one-hour push credential for this organization's automations repository (work 067). */
-  private async automationPushCredential(): Promise<CalvinGitHubToken> {
-    if (!this.env.SERVERLESS_AGENTS_DB) throw new Error("Automation repositories are not configured on this gateway");
-    const credential = await automationRepositoryCredential(
-      { ...this.env, SERVERLESS_AGENTS_DB: this.env.SERVERLESS_AGENTS_DB } as AutomationRepositoryEnv,
-      { accountId: this.accountId(), userId: "computer" },
-    );
+  /**
+   * A one-hour push credential for one of this organization's Code.Storage
+   * repositories: its automations (work 067) or its memory (work 170).
+   */
+  private async repositoryPushCredential(kind: "automation-repo" | "memory-repo"): Promise<CalvinGitHubToken> {
+    if (!this.env.SERVERLESS_AGENTS_DB) throw new Error("Organization repositories are not configured on this gateway");
+    const env = { ...this.env, SERVERLESS_AGENTS_DB: this.env.SERVERLESS_AGENTS_DB } as AutomationRepositoryEnv;
+    const input = { accountId: this.accountId(), userId: "computer" };
+    const credential: AutomationRepositoryCredential =
+      kind === "automation-repo" ? await automationRepositoryCredential(env, input) : await memoryRepositoryCredential(env, input);
     return { token: credential.password, expiresAt: credential.expiresAt, remoteUrl: credential.remoteUrl, username: credential.username };
   }
 
@@ -2459,8 +2467,8 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
           const result =
             event.kind === "opencomputer"
               ? await mintOpenComputerKey(this.env, this.accountId(), this.keySession(event.sessionKey))
-              : event.kind === "automation-repo"
-                ? await this.automationPushCredential()
+              : event.kind === "automation-repo" || event.kind === "memory-repo"
+                ? await this.repositoryPushCredential(event.kind)
                 : await this.mintToken(event.repos);
           this.send({ t: "token", id: event.id, result });
         } catch (error) {

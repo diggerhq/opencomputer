@@ -561,6 +561,7 @@ export default defineConfig({
             "test/computer-sessions-api.test.ts",
           "test/git-deploy.test.ts",
             "test/automation-repository.test.ts",
+            "test/computer-memory-repository.test.ts",
             "test/github-credential.test.ts",
             "test/slack-progress.test.ts",
             "test/slack-manifest.test.ts",

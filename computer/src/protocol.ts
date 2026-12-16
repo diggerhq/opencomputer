@@ -298,16 +298,17 @@ export interface GitHubToken {
   expiresAt: string;
   /** An OpenComputer key's API URL (kind 'opencomputer', work 067). */
   apiUrl?: string;
-  /** The automations repository's git remote, without credentials, and its basic-auth user (kind 'automation-repo'). */
+  /** The automations or memory repository's git remote, without credentials, and its basic-auth user (kind 'automation-repo', 'memory-repo'). */
   remoteUrl?: string;
   username?: string;
 }
 
 /**
  * What a token is for: GitHub (git, gh), the OpenComputer CLI (a one-hour org
- * key), or pushing to the organization's automations repository (work 067).
+ * key), or pushing to the organization's automations repository (work 067)
+ * or its memory repository (Agent Memory Repo, work 170).
  */
-export type TokenKind = 'github' | 'opencomputer' | 'automation-repo';
+export type TokenKind = 'github' | 'opencomputer' | 'automation-repo' | 'memory-repo';
 
 // ---------------------------------------------------------------- gateway ⇄ host
 
