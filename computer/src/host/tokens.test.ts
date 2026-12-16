@@ -187,8 +187,40 @@ describe('token relay', () => {
       expect(await ask({ repos: ['acme/widgets', 'acme/other'] })).toEqual({ error: 'not a repository of this workspace' });
       expect(await ask({})).toEqual({ error: 'not a repository of this workspace' });
       expect(await ask({ repos: 'acme/widgets' })).toEqual({ error: 'not a repository of this workspace' });
-      expect(await ask({ kind: 'opencomputer' })).toEqual({ error: 'this socket gives GitHub tokens only' });
-      expect(await ask({ kind: 'automation-repo', repos: ['acme/widgets'] })).toEqual({ error: 'this socket gives GitHub tokens only' });
+      expect(await ask({ kind: 'opencomputer' })).toEqual({ error: "this socket gives GitHub tokens and the organization memory's credential only" });
+      expect(await ask({ kind: 'automation-repo', repos: ['acme/widgets'] })).toEqual({ error: "this socket gives GitHub tokens and the organization memory's credential only" });
+      expect(await ask({ kind: 'memory-repo' })).toEqual({ error: "this socket gives GitHub tokens and the organization memory's credential only" });
+      expect(asked.length).toBe(1);
+    } finally {
+      server.close();
+    }
+  });
+
+  it("the helpers' socket gives the organization memory's credential while the definition has one, never a person's", async () => {
+    const asked: Extract<HostToGateway, { t: 'token' }>[] = [];
+    const tm = createTelemetry({ service: 'host', version: 'v', region: 'r', send: () => {} });
+    const relay = tokenRelay((m) => {
+      asked.push(m);
+      queueMicrotask(() => relay.answer({ id: m.id, result: { token: 'jwt', expiresAt: new Date(Date.now() + 3600_000).toISOString() } }));
+      return true;
+    }, tm);
+    const dir = mkdtempSync(path.join(tmpdir(), 'tokens-'));
+    const socket = path.join(dir, 'token.sock');
+    let memory = true;
+    const server = relay.serveHelper(socket, () => [], () => memory);
+    await new Promise((r) => server.once('listening', r));
+    const ask = (req: unknown) =>
+      new Promise<{ token?: string; error?: string }>((resolve, reject) => {
+        const c = net.connect(socket, () => c.write(JSON.stringify(req) + '\n'));
+        let got = '';
+        c.on('data', (d) => (got += d)).on('end', () => resolve(JSON.parse(got))).on('error', reject);
+      });
+    try {
+      expect(await ask({ kind: 'memory-repo' })).toMatchObject({ token: 'jwt' });
+      expect(asked).toEqual([expect.objectContaining({ kind: 'memory-repo', sessionKey: undefined })]);
+      expect(await ask({ kind: 'user-memory-repo' })).toMatchObject({ error: expect.any(String) });
+      memory = false;
+      expect(await ask({ kind: 'memory-repo' })).toMatchObject({ error: expect.any(String) });
       expect(asked.length).toBe(1);
     } finally {
       server.close();

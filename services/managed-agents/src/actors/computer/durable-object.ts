@@ -122,6 +122,7 @@ import {
   automationRepositoryCredential,
 } from "../../edge/automation-repository.js";
 import { memoryRepositoryCredential } from "../../edge/memory-repository.js";
+import { codeStorageConfigurationFromEnv } from "../../edge/template-service.js";
 import { daysUnpaid, idleParkMs, parkingDecision, unpaidStage, unpaidWarning, unpaidWarningGiven } from "./machine/parking.js";
 import { type ComputerPlan, type ResolvedPlan, type UsagePlan, resolvePlan, sizeTier } from "./machine/plan.js";
 import { POOL_OBJECT, isPoolId } from "../../ids/computer-names.js";
@@ -3246,7 +3247,7 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
           new Promise<null>((resolve) => setTimeout(() => resolve(null), DEFINITION_TIMEOUT_MS)),
         ]);
         if (fresh) {
-          const definition = workspaceDefinition("organization", fresh, this.knowledge());
+          const definition = workspaceDefinition("organization", fresh, this.knowledge(), await this.memoryRemote());
           const changed = JSON.stringify(definition) !== this.setting("definition");
           this.put("definition", JSON.stringify(definition));
           span.end({ outcome: "completed", data: { ...data(), repos: fresh.length, changed, timed_out: false } });
@@ -3265,6 +3266,27 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
   /** The organization's knowledge repository (`owner/name`), as Org last answered `forHost` (`readOrg`), or none. */
   private knowledge(): string | undefined {
     return this.setting("knowledge") || undefined;
+  }
+
+  /**
+   * The clone URL (no credentials) of the organization's memory repository
+   * (work 170), creating it on first ask; none when this gateway has no
+   * Code.Storage or it fails (the next definition tries again).
+   */
+  private async memoryRemote(): Promise<string | undefined> {
+    const cached = this.setting("memory_remote");
+    if (cached) return cached;
+    if (!this.env.SERVERLESS_AGENTS_DB) return undefined;
+    const env = { ...this.env, SERVERLESS_AGENTS_DB: this.env.SERVERLESS_AGENTS_DB } as AutomationRepositoryEnv;
+    if (!codeStorageConfigurationFromEnv(env)) return undefined;
+    try {
+      const { remoteUrl } = await memoryRepositoryCredential(env, { accountId: this.accountId(), userId: "computer" });
+      this.put("memory_remote", remoteUrl);
+      return remoteUrl;
+    } catch (error) {
+      console.warn(JSON.stringify({ level: "warn", event: "computer.memory_repository_failed", message: errorText(error) }));
+      return undefined;
+    }
   }
 
   /**

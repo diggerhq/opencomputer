@@ -43,8 +43,10 @@ export interface TokenRelay {
   /**
    * The helper containers' token socket: GitHub tokens only, for no session, and only for repositories among
    * `allowed()` (`owner/name` of each repository in the workspace definition). A request naming none is refused.
+   * Besides, while `memory()`, the organization memory's credential (`memory-repo`, work 170), which every session
+   * of the organization gets anyway; never a person's (`user-memory-repo`).
    */
-  serveHelper(socket: string, allowed: () => string[]): net.Server;
+  serveHelper(socket: string, allowed: () => string[], memory?: () => boolean): net.Server;
 }
 
 /**
@@ -130,9 +132,11 @@ export function tokenRelay(ask: (m: Extract<HostToGateway, { t: 'token' }>) => b
     },
     serve: (socket, session) =>
       listen(socket, (req) => request(session?.() || undefined, req.repos, ORG_KINDS.has(req.kind) ? req.kind : 'github')),
-    serveHelper: (socket, allowed) =>
+    serveHelper: (socket, allowed, memory = () => false) =>
       listen(socket, async (req) => {
-        if (req.kind !== undefined && req.kind !== 'github') throw new Error('this socket gives GitHub tokens only');
+        // The organization's memory (work 170) is org-wide, as the clones of its repositories: never a person's.
+        if (req.kind === 'memory-repo' && memory()) return request(undefined, undefined, 'memory-repo');
+        if (req.kind !== undefined && req.kind !== 'github') throw new Error('this socket gives GitHub tokens and the organization memory\'s credential only');
         const slug = (r: string) => r.replace(/\.git$/, '').toLowerCase();
         const granted = new Set(allowed().map(slug));
         const repos = Array.isArray(req.repos) ? req.repos.filter((r): r is string => typeof r === 'string') : [];

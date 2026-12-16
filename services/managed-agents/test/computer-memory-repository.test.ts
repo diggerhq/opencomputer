@@ -56,6 +56,10 @@ describe("memory repositories", () => {
     expect(org).toMatchObject({ remoteUrl: "https://acme.code.storage/memory-acct.git", username: "t" });
     await memoryRepositoryCredential(env(db), { accountId: "acct", userId: "computer" });
     expect(codeStorage.ensureAutomationRepository).toHaveBeenCalledTimes(1);
+    // Seeded, so hosts can branch session worktrees from main at once.
+    expect(codeStorage.ensureAutomationRepository).toHaveBeenCalledWith(
+      expect.objectContaining({ repoId: "memory-acct", seed: expect.objectContaining({ path: "MEMORY.md" }) }),
+    );
 
     expect(codeStorage.repositoryGitCredential).toHaveBeenLastCalledWith(
       expect.objectContaining({ repoId: "memory-acct", write: true, ttlSeconds: 3600 }),

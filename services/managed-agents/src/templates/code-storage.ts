@@ -216,14 +216,45 @@ function accountRepoSuffix(id: string): string {
   return normalized;
 }
 
-/** Creates an organization repository (automations, memory) on first use; empty until the first push. */
+/** A first commit for a repository that must not start empty (a memory repository's MEMORY.md). */
+export interface RepositorySeed {
+  path: string;
+  contents: string;
+  message: string;
+}
+
+/**
+ * Creates an organization repository (automations, memory) on first use;
+ * empty until the first push, or with `seed` holding that one file, so hosts
+ * can branch worktrees from `main` at once. A repository whose seeding failed
+ * is seeded on the next call.
+ */
 export async function ensureAutomationRepository(input: {
   repoId: string;
   configuration: CodeStorageConfiguration;
+  seed?: RepositorySeed;
 }): Promise<void> {
   const storage = client(input.configuration);
-  if (await storage.findOne({ id: input.repoId })) return;
-  await storage.createRepo({ id: input.repoId, defaultBranch: "main" });
+  let repository = await storage.findOne({ id: input.repoId });
+  if (repository && (!input.seed || (await hasCommits(repository)))) return;
+  repository ??= await storage.createRepo({ id: input.repoId, defaultBranch: "main" });
+  if (!input.seed) return;
+  await repository
+    .createCommit({
+      targetBranch: "main",
+      commitMessage: input.seed.message,
+      author: { name: "OpenComputer", email: "computer@opencomputer.dev" },
+    })
+    .addFileFromString(input.seed.path, input.seed.contents)
+    .send();
+}
+
+async function hasCommits(repository: Repo): Promise<boolean> {
+  try {
+    return (await repository.listCommits({ branch: "main", limit: 1 })).commits.length > 0;
+  } catch {
+    return false;
+  }
 }
 
 /**
