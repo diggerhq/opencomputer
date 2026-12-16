@@ -49,27 +49,20 @@ function env(db: D1Database, configured = true): AutomationRepositoryEnv {
 describe("memory repositories", () => {
   beforeEach(() => vi.clearAllMocks());
 
-  it("keeps one organization memory and one per person, each created on first ask", async () => {
+  it("keeps one memory per organization, created on first ask", async () => {
     const db = migratedDb();
-    await expect(memoryRepository(env(db), { accountId: "acct" })).resolves.toBeNull();
+    await expect(memoryRepository(env(db), "acct")).resolves.toBeNull();
     const org = await memoryRepositoryCredential(env(db), { accountId: "acct", userId: "computer" });
     expect(org).toMatchObject({ remoteUrl: "https://acme.code.storage/memory-acct.git", username: "t" });
     await memoryRepositoryCredential(env(db), { accountId: "acct", userId: "computer" });
     expect(codeStorage.ensureAutomationRepository).toHaveBeenCalledTimes(1);
 
-    const alice = await memoryRepositoryCredential(env(db), { accountId: "acct", owner: "U0ALICE", userId: "computer" });
-    expect(alice.remoteUrl).toBe("https://acme.code.storage/user-memory-acct--u0alice.git");
-    expect(codeStorage.ensureAutomationRepository).toHaveBeenCalledTimes(2);
     expect(codeStorage.repositoryGitCredential).toHaveBeenLastCalledWith(
-      expect.objectContaining({ repoId: "user-memory-acct--u0alice", write: true, ttlSeconds: 3600 }),
+      expect.objectContaining({ repoId: "memory-acct", write: true, ttlSeconds: 3600 }),
     );
 
-    await expect(memoryRepository(env(db), { accountId: "acct" })).resolves.toBe("memory-acct");
-    await expect(memoryRepository(env(db), { accountId: "acct", owner: "U0ALICE" })).resolves.toBe(
-      "user-memory-acct--u0alice",
-    );
-    await expect(memoryRepository(env(db), { accountId: "acct", owner: "U0BOB" })).resolves.toBeNull();
-    await expect(memoryRepository(env(db), { accountId: "other" })).resolves.toBeNull();
+    await expect(memoryRepository(env(db), "acct")).resolves.toBe("memory-acct");
+    await expect(memoryRepository(env(db), "other")).resolves.toBeNull();
   });
 
   it("refuses when Code.Storage is not configured, without creating a repository", async () => {

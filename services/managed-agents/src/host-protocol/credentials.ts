@@ -20,7 +20,7 @@ export interface CalvinGitHubToken {
   expiresAt: string;
   /** An OpenComputer key's API URL (`kind: "opencomputer"`). */
   apiUrl?: string;
-  /** The automations or memory repository's git remote and basic-auth user (`kind: "automation-repo"`, `"memory-repo"`, `"user-memory-repo"`). */
+  /** The automations or memory repository's git remote and basic-auth user (`kind: "automation-repo"`, `"memory-repo"`). */
   remoteUrl?: string;
   username?: string;
 }

@@ -128,15 +128,14 @@ describe('token relay', () => {
     }
   });
 
-  it('hands git the memory repositories: the organization\'s, and the session owner\'s on its runner\'s socket', async () => {
+  it('hands git the organization\'s memory repository', async () => {
     const asked: Extract<HostToGateway, { t: 'token' }>[] = [];
     const tm = createTelemetry({ service: 'host', version: 'v', region: 'r', send: () => {} });
     const relay = tokenRelay((m) => {
       asked.push(m);
       const expiresAt = new Date(Date.now() + 3600_000).toISOString();
-      const repo = m.kind === 'user-memory-repo' ? 'user-memory-acct--u1' : 'memory-acct';
       queueMicrotask(() =>
-        relay.answer({ id: m.id, result: { token: `jwt_${m.kind}`, expiresAt, username: 't', remoteUrl: `https://acme.code.storage/${repo}.git` } }),
+        relay.answer({ id: m.id, result: { token: `jwt_${m.kind}`, expiresAt, username: 't', remoteUrl: 'https://acme.code.storage/memory-acct.git' } }),
       );
       return true;
     }, tm);
@@ -156,14 +155,9 @@ describe('token relay', () => {
     };
     try {
       expect((await run(helper, ['memory-remote'], { env })).stdout).toBe('https://acme.code.storage/memory-acct.git\n');
-      expect((await run(helper, ['user-memory-remote'], { env })).stdout).toBe('https://acme.code.storage/user-memory-acct--u1.git\n');
       expect(await get('memory-acct.git')).toMatch(/^username=t\npassword=jwt_memory-repo\n/);
-      expect(await get('user-memory-acct--u1.git')).toMatch(/^username=t\npassword=jwt_user-memory-repo\n/);
-      // One ask per kind, each naming the session the host serves on this socket.
-      expect(asked.map((m) => [m.kind, m.sessionKey])).toEqual([
-        ['memory-repo', 'T1:C1:1.1'],
-        ['user-memory-repo', 'T1:C1:1.1'],
-      ]);
+      // One ask: the answer is cached.
+      expect(asked.map((m) => m.kind)).toEqual(['memory-repo']);
     } finally {
       serving.close();
     }

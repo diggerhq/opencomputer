@@ -298,7 +298,7 @@ export interface GitHubToken {
   expiresAt: string;
   /** An OpenComputer key's API URL (kind 'opencomputer', work 067). */
   apiUrl?: string;
-  /** The automations or memory repository's git remote, without credentials, and its basic-auth user (kind 'automation-repo', 'memory-repo', 'user-memory-repo'). */
+  /** The automations or memory repository's git remote, without credentials, and its basic-auth user (kind 'automation-repo', 'memory-repo'). */
   remoteUrl?: string;
   username?: string;
 }
@@ -306,10 +306,9 @@ export interface GitHubToken {
 /**
  * What a token is for: GitHub (git, gh), the OpenComputer CLI (a one-hour org
  * key), or pushing to the organization's automations repository (work 067)
- * or its memory repositories (Agent Memory Repo): the organization's, and the
- * session owner's ('user-memory-repo', which needs the session: a runner's own socket).
+ * or its memory repository (Agent Memory Repo, work 170).
  */
-export type TokenKind = 'github' | 'opencomputer' | 'automation-repo' | 'memory-repo' | 'user-memory-repo';
+export type TokenKind = 'github' | 'opencomputer' | 'automation-repo' | 'memory-repo';
 
 // ---------------------------------------------------------------- gateway ⇄ host
 
