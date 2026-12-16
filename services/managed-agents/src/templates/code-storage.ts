@@ -198,16 +198,29 @@ export async function forkTemplateForProject(input: {
 
 /** An organization's automations repository (work 067). */
 export function automationRepoId(accountId: string): string {
-  const normalized = accountId
+  return `automations-${accountRepoSuffix(accountId)}`;
+}
+
+/**
+ * A memory repository (Agent Memory Repo format): the organization's,
+ * `memory-<account>`, or with `owner` one person's, `user-memory-<account>--<owner>`.
+ */
+export function memoryRepoId(accountId: string, owner?: string): string {
+  if (!owner) return `memory-${accountRepoSuffix(accountId)}`;
+  return `user-memory-${accountRepoSuffix(accountId)}--${accountRepoSuffix(owner, "Owner")}`;
+}
+
+function accountRepoSuffix(id: string, what = "Account"): string {
+  const normalized = id
     .toLowerCase()
     .replace(/[^a-z0-9_-]+/g, "-")
     .replace(/^-+|-+$/g, "")
     .slice(0, 64);
-  if (!normalized) throw new Error("Account ID cannot name a repository");
-  return `automations-${normalized}`;
+  if (!normalized) throw new Error(`${what} ID cannot name a repository`);
+  return normalized;
 }
 
-/** Creates the automation repository on first use; an empty repository until the first push. */
+/** Creates an organization repository (automations, memory) on first use; empty until the first push. */
 export async function ensureAutomationRepository(input: {
   repoId: string;
   configuration: CodeStorageConfiguration;

@@ -128,6 +128,47 @@ describe('token relay', () => {
     }
   });
 
+  it('hands git the memory repositories: the organization\'s, and the session owner\'s on its runner\'s socket', async () => {
+    const asked: Extract<HostToGateway, { t: 'token' }>[] = [];
+    const tm = createTelemetry({ service: 'host', version: 'v', region: 'r', send: () => {} });
+    const relay = tokenRelay((m) => {
+      asked.push(m);
+      const expiresAt = new Date(Date.now() + 3600_000).toISOString();
+      const repo = m.kind === 'user-memory-repo' ? 'user-memory-acct--u1' : 'memory-acct';
+      queueMicrotask(() =>
+        relay.answer({ id: m.id, result: { token: `jwt_${m.kind}`, expiresAt, username: 't', remoteUrl: `https://acme.code.storage/${repo}.git` } }),
+      );
+      return true;
+    }, tm);
+    const root = mkdtempSync(path.join(tmpdir(), 'tokens-'));
+    freshTokenDir(root);
+    const serving = relay.serveRunner(root, 'r1', () => 'T1:C1:1.1');
+    const env = { ...process.env, SP_RUN: root, SP_TOKEN_SOCKET: tokenSocketFor(root, 'r1') };
+    await vi.waitFor(() => expect(existsSync(env.SP_TOKEN_SOCKET)).toBe(true));
+    const get = async (repoPath: string) => {
+      const p = execFile(helper, ['get'], { env });
+      p.stdin?.end(`protocol=https\nhost=acme.code.storage\npath=${repoPath}\n\n`);
+      return new Promise<string>((resolve) => {
+        let text = '';
+        p.stdout?.on('data', (d) => (text += d));
+        p.on('close', () => resolve(text));
+      });
+    };
+    try {
+      expect((await run(helper, ['memory-remote'], { env })).stdout).toBe('https://acme.code.storage/memory-acct.git\n');
+      expect((await run(helper, ['user-memory-remote'], { env })).stdout).toBe('https://acme.code.storage/user-memory-acct--u1.git\n');
+      expect(await get('memory-acct.git')).toMatch(/^username=t\npassword=jwt_memory-repo\n/);
+      expect(await get('user-memory-acct--u1.git')).toMatch(/^username=t\npassword=jwt_user-memory-repo\n/);
+      // One ask per kind, each naming the session the host serves on this socket.
+      expect(asked.map((m) => [m.kind, m.sessionKey])).toEqual([
+        ['memory-repo', 'T1:C1:1.1'],
+        ['user-memory-repo', 'T1:C1:1.1'],
+      ]);
+    } finally {
+      serving.close();
+    }
+  });
+
   it("the helpers' socket gives GitHub tokens for the definition's repositories and nothing else", async () => {
     const asked: Extract<HostToGateway, { t: 'token' }>[] = [];
     const tm = createTelemetry({ service: 'host', version: 'v', region: 'r', send: () => {} });

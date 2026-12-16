@@ -116,7 +116,12 @@ import {
 } from "./held-for-org/model-access/org-model-key.js";
 import { type OrgFallbackRefusal, OrgFallbacks } from "./held-for-org/model-access/org-fallbacks.js";
 import { mintOpenComputerKey } from "./held-for-org/keys/opencomputer-key.js";
-import { type AutomationRepositoryEnv, automationRepositoryCredential } from "../../edge/automation-repository.js";
+import {
+  type AutomationRepositoryCredential,
+  type AutomationRepositoryEnv,
+  automationRepositoryCredential,
+} from "../../edge/automation-repository.js";
+import { memoryRepositoryCredential } from "../../edge/memory-repository.js";
 import { daysUnpaid, idleParkMs, parkingDecision, unpaidStage, unpaidWarning, unpaidWarningGiven } from "./machine/parking.js";
 import { type ComputerPlan, type ResolvedPlan, type UsagePlan, resolvePlan, sizeTier } from "./machine/plan.js";
 import { POOL_OBJECT, isPoolId } from "../../ids/computer-names.js";
@@ -2052,13 +2057,27 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
     return this.lifecycle.delete({ deleteDisk: false });
   }
 
-  /** A one-hour push credential for this organization's automations repository (work 067). */
-  private async automationPushCredential(): Promise<CalvinGitHubToken> {
-    if (!this.env.SERVERLESS_AGENTS_DB) throw new Error("Automation repositories are not configured on this gateway");
-    const credential = await automationRepositoryCredential(
-      { ...this.env, SERVERLESS_AGENTS_DB: this.env.SERVERLESS_AGENTS_DB } as AutomationRepositoryEnv,
-      { accountId: this.accountId(), userId: "computer" },
-    );
+  /**
+   * A one-hour push credential for one of this organization's Code.Storage
+   * repositories: its automations (work 067), its memory, or the memory of the
+   * owner of the session the host names (by its runner's key, so a session
+   * gets only its own owner's).
+   */
+  private async repositoryPushCredential(
+    kind: "automation-repo" | "memory-repo" | "user-memory-repo",
+    sessionKey: unknown,
+  ): Promise<CalvinGitHubToken> {
+    if (!this.env.SERVERLESS_AGENTS_DB) throw new Error("Organization repositories are not configured on this gateway");
+    const env = { ...this.env, SERVERLESS_AGENTS_DB: this.env.SERVERLESS_AGENTS_DB } as AutomationRepositoryEnv;
+    const input = { accountId: this.accountId(), userId: "computer" };
+    let credential: AutomationRepositoryCredential;
+    if (kind === "automation-repo") credential = await automationRepositoryCredential(env, input);
+    else if (kind === "memory-repo") credential = await memoryRepositoryCredential(env, input);
+    else {
+      const owner = this.memoryOwner(sessionKey);
+      if (!owner) throw new Error("This session has no owner with a memory");
+      credential = await memoryRepositoryCredential(env, { ...input, owner });
+    }
     return { token: credential.password, expiresAt: credential.expiresAt, remoteUrl: credential.remoteUrl, username: credential.username };
   }
 
@@ -2459,8 +2478,8 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
           const result =
             event.kind === "opencomputer"
               ? await mintOpenComputerKey(this.env, this.accountId(), this.keySession(event.sessionKey))
-              : event.kind === "automation-repo"
-                ? await this.automationPushCredential()
+              : event.kind === "automation-repo" || event.kind === "memory-repo" || event.kind === "user-memory-repo"
+                ? await this.repositoryPushCredential(event.kind, event.sessionKey)
                 : await this.mintToken(event.repos);
           this.send({ t: "token", id: event.id, result });
         } catch (error) {
@@ -3141,6 +3160,16 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
   private keySession(key: unknown): string | undefined {
     if (typeof key !== "string") return undefined;
     return [...this.ctx.storage.sql.exec<{ id: string }>("SELECT session_id AS id FROM sessions WHERE runner_key = ? AND session_id IS NOT NULL", key)][0]?.id;
+  }
+
+  /** Whose memory a session (by its runner's key) loads besides the organization's: its owner's, as for user secrets. */
+  private memoryOwner(key: unknown): string | undefined {
+    if (typeof key !== "string") return undefined;
+    const row = [...this.ctx.storage.sql.exec<{ ownerId: string | null; ownerUserId: string | null }>(
+      "SELECT owner_id AS ownerId, owner_user_id AS ownerUserId FROM sessions WHERE runner_key = ?",
+      key,
+    )][0];
+    return row ? this.secretsOwner(row) : undefined;
   }
 
   private liveSessionKey(key: unknown): string | undefined {
