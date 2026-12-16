@@ -28,9 +28,9 @@ export function memorySection(repos: RepoDef[], checkedOut: Set<string>): string
     `- **Read \`${repo.name}/MEMORY.md\` before your first reply.** It is the index; follow its \`[[path]]\` links, or ` +
       `search ${dir}, when a task touches what an entry names.`,
     '- Add what a teammate\'s session would want to know next time: how a repository or service really works, ' +
-      'commands and queries that worked, decisions and why, customers, naming quirks, mistakes not to repeat. Not ' +
-      'facts about one person (their preferences, role or projects), and never secrets, tokens or personal data. ' +
-      'When unsure whether something belongs, ask.',
+      'commands and queries that worked, decisions and why, customers, naming quirks, mistakes not to repeat. When ' +
+      'someone says "remember …", add it. Facts about one person (their preferences, role, projects) go in ' +
+      '`people/<name>.md`. Everyone in the organization reads all of it: never secrets, tokens or anything private.',
     '- An entry is one line in `MEMORY.md`: `- <fact> [source: <$SP_SESSION_ID, or who said it>; added: YYYY-MM-DD]`. ' +
       'Longer notes go in their own file, linked from the entry as `[[path/to/file.md]]`. Fix or remove an entry you ' +
       'find wrong rather than adding a contradicting one.',

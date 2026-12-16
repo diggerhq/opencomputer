@@ -18,6 +18,7 @@ describe('memorySection', () => {
     expect(md).toContain('[source: <$SP_SESSION_ID');
     expect(md).toContain('`[[path/to/file.md]]`');
     expect(md).toContain('never secrets');
+    expect(md).toContain('`people/<name>.md`');
     expect(md).toContain('git push origin HEAD:main');
     expect(md).not.toContain('`api`');
   });
