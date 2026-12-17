@@ -3,22 +3,28 @@ import {
   useVirtualizer,
   type Range,
 } from '@tanstack/react-virtual'
-import { useCallback, useRef, type ReactNode } from 'react'
+import { useCallback, useMemo, useRef, type ReactNode } from 'react'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import { cn } from '@/lib/utils'
 import { useList, useS, useSurface } from '../hooks'
-import type { ListView, ThreadView, TrackView } from '../store/views'
+import {
+  navKey,
+  rowsOf,
+  selected,
+  type ListRow as Row,
+  type Nav,
+} from '../store/list-rows'
+import type { ThreadView, TrackView } from '../store/views'
 import { I } from './icons'
 import { ago, when } from './day-label'
 import { Mk } from './Mark'
-import { openFromTrack } from './thread-acts'
-import { detailsOf } from '../store/surface-state'
+import { narrow } from './thread-acts'
 
 // S1: the list. Tracks, then threads on their own, then Earlier, drawn as one
 // virtual list of rows so a long Earlier costs only what is on screen.
 
-// A row; `data-sel` marks the open one, which J and K move from.
+// A row; `data-sel` marks the open one, which J, K and the arrows move from.
 const ROW =
   'group/row relative flex h-7 w-full items-center gap-2 rounded-md px-2 text-left outline-none transition-colors hover:bg-row-hover focus-visible:bg-row-hover data-sel:bg-row-selected data-sel:text-strong max-[700px]:h-11'
 // A section's label: furniture, quieter than the rows it heads.
@@ -27,34 +33,20 @@ const FOLD =
   'text-muted-foreground hover:bg-row-hover hover:text-foreground flex w-full rounded-md py-1 pr-2 text-left text-meta outline-none focus-visible:bg-row-hover max-[700px]:min-h-11 max-[700px]:items-center'
 const WH = 'text-muted-foreground flex-none text-xs tabular-nums'
 
-// On a phone the list covers the pane. Opening what is already open does not
-// move, so the click itself has to put the pane in front.
-function reveal(
-  surface: ReturnType<typeof useSurface>,
-  already: boolean,
-  open: () => void,
-) {
-  if (already && window.matchMedia('(max-width: 700px)').matches) {
-    if (!surface.get().listHidden) surface.toggleList()
-    return
-  }
-  open()
-}
-
 function ThreadRow({ t, kid }: { t: ThreadView; kid?: boolean }) {
   const surface = useSurface()
-  const sel = useS((s) => s.loc.thread === t.id || detailsOf(s) === t.id)
+  const nav = useMemo<Nav>(
+    () => ({ kind: 'thread', id: t.id, ...(kid && { kid }) }),
+    [t.id, kid],
+  )
+  const sel = useS((s) => selected(s, nav))
   return (
     <button
       className={cn(ROW, kid && 'pl-7')}
-      data-nav={`thread:${t.id}`}
+      data-nav={navKey(nav)}
       data-sel={sel || undefined}
       data-mark={t.mark ?? ''}
-      onClick={() =>
-        reveal(surface, sel, () =>
-          kid ? openFromTrack(surface, t.id) : surface.openThread(t.id),
-        )
-      }
+      onClick={() => surface.select(nav, { narrow: narrow() })}
     >
       <Mk mark={t.mark} />
       <span
@@ -79,13 +71,17 @@ function ThreadRow({ t, kid }: { t: ThreadView; kid?: boolean }) {
 
 function OldRow({ t }: { t: ThreadView }) {
   const surface = useSurface()
-  const sel = useS((s) => s.loc.thread === t.id)
+  const nav = useMemo<Nav>(
+    () => ({ kind: 'thread', id: t.id, old: true }),
+    [t.id],
+  )
+  const sel = useS((s) => selected(s, nav))
   return (
     <button
       className={cn(ROW, 'text-muted-foreground pl-[25px]')}
-      data-nav={`thread:${t.id}`}
+      data-nav={navKey(nav)}
       data-sel={sel || undefined}
-      onClick={() => reveal(surface, sel, () => surface.openThread(t.id))}
+      onClick={() => surface.select(nav, { narrow: narrow() })}
     >
       <span className="min-w-0 flex-1 truncate">{t.title}</span>
       <span className={WH}>
@@ -96,54 +92,6 @@ function OldRow({ t }: { t: ThreadView }) {
   )
 }
 
-// The list as rows, in the order they are drawn.
-type Row =
-  | { kind: 'sec'; key: string; label: string }
-  | { kind: 'track'; key: string; k: TrackView }
-  | { kind: 'thread'; key: string; t: ThreadView; kid?: boolean }
-  | { kind: 'fold'; key: string; k: TrackView }
-  | { kind: 'old'; key: string; t: ThreadView }
-  | { kind: 'earlier'; key: string }
-  | { kind: 'oldTrack'; key: string; k: TrackView }
-  | { kind: 'more'; key: string; n: number }
-
-function rowsOf(
-  list: ListView,
-  openTracks: Record<string, boolean>,
-  trackEarlierOpen: Record<string, boolean>,
-  earlierOpen: boolean,
-  more: unknown,
-): Row[] {
-  const rows: Row[] = []
-  if (list.tracks.length)
-    rows.push({ kind: 'sec', key: 'sec:tracks', label: 'Tracks' })
-  for (const k of list.tracks) {
-    rows.push({ kind: 'track', key: `track:${k.id}`, k })
-    if (!openTracks[k.id]) continue
-    for (const t of k.threads)
-      rows.push({ kind: 'thread', key: `thread:${t.id}`, t, kid: true })
-    if (k.earlier > 0) rows.push({ kind: 'fold', key: `fold:${k.id}`, k })
-    if (trackEarlierOpen[k.id])
-      for (const t of k.earlierThreads)
-        rows.push({ kind: 'old', key: `old:${t.id}`, t })
-  }
-  if (list.threads.length)
-    rows.push({ kind: 'sec', key: 'sec:threads', label: 'Threads' })
-  for (const t of list.threads)
-    rows.push({ kind: 'thread', key: `thread:${t.id}`, t })
-  if (list.earlier > 0) rows.push({ kind: 'earlier', key: 'earlier' })
-  if (earlierOpen) {
-    for (const k of list.earlierTracks)
-      rows.push({ kind: 'oldTrack', key: `oldTrack:${k.id}`, k })
-    for (const t of list.earlierThreads)
-      rows.push({ kind: 'old', key: `old:${t.id}`, t })
-    const held = list.earlierThreads.length + list.earlierTracks.length
-    if (more !== null && list.earlier > held)
-      rows.push({ kind: 'more', key: 'more', n: list.earlier - held })
-  }
-  return rows
-}
-
 // What a row shows as `data-mark`: the "below" count looks for blocked ones.
 const blocked = (r: Row, openTracks: Record<string, boolean>) =>
   (r.kind === 'thread' && r.t.mark === 'blocked') ||
@@ -152,16 +100,17 @@ const blocked = (r: Row, openTracks: Record<string, boolean>) =>
 function TrackRow({ k }: { k: TrackView }) {
   const surface = useSurface()
   const open = useS((s) => !!s.openTracks[k.id])
-  const sel = useS((s) => !s.loc.thread && s.loc.track === k.id)
+  const nav = useMemo<Nav>(() => ({ kind: 'track', id: k.id }), [k.id])
+  const sel = useS((s) => selected(s, nav))
   return (
     <div
       className={cn(ROW, 'h-11 items-start pt-1.5')}
       role="button"
       tabIndex={0}
-      data-nav={`track:${k.id}`}
+      data-nav={navKey(nav)}
       data-sel={sel || undefined}
       data-mark={open ? '' : (k.mark ?? '')}
-      onClick={() => reveal(surface, sel, () => surface.openTrack(k.id))}
+      onClick={() => surface.select(nav, { narrow: narrow() })}
       onKeyDown={(e) => {
         if (e.key === 'Enter' && e.target === e.currentTarget)
           surface.openTrack(k.id)
@@ -217,8 +166,9 @@ export function List() {
   const ref = useRef<HTMLDivElement>(null)
   const rows = rowsOf(list, openTracks, trackEarlierOpen, earlierOpen, more)
 
-  // J and K move from the open row to its neighbours by what is drawn, so the
-  // open row and the rows either side of it are drawn even when out of sight.
+  // J and K move from the open row to its neighbours and bring them into
+  // view, so the open row and the rows either side of it are drawn even when
+  // out of sight.
   const sel = rows.findIndex(
     (r) =>
       r.key === selKey ||
@@ -302,8 +252,9 @@ export function List() {
             data-nav={`track:${r.k.id}`}
             data-sel={selTrack === r.k.id || undefined}
             onClick={() =>
-              reveal(surface, selTrack === r.k.id, () =>
-                surface.openTrack(r.k.id),
+              surface.select(
+                { kind: 'track', id: r.k.id, old: true },
+                { narrow: narrow() },
               )
             }
           >

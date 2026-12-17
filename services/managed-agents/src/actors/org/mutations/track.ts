@@ -6,6 +6,7 @@ import type { Origin } from "../../../api-objects/objects.js";
 import { isPerson } from "../audience.js";
 import { parse } from "../parse-json.js";
 import { readSession, readTrack, type TrackRec } from "../records.js";
+import { sessionIs } from "../session-is.js";
 import { summaryOf } from "../summary.js";
 import type { Tx } from "../tx.js";
 import { ownsSession, ownsTrack, holdsTrack, isOwnSession, seesTrack } from "../who-may.js";
@@ -64,7 +65,7 @@ const trackCreate: MutationFn = (tx, p, args, { person }) => {
       // J5: from the start box, in its first turn; the calling thread is removed.
       const own = p.session ? threadOf(tx, p, p.session) : refuse("not_found");
       if (isRefusal(own)) return own;
-      if (own.s.role !== "start" || own.place.track_id !== null || summaryOf(own.s).lastTurn !== null) return refuse("not_found");
+      if (sessionIs(tx.sql, own.s) !== "start" || own.place.track_id !== null || summaryOf(own.s).lastTurn !== null) return refuse("not_found");
       startBox = own;
     }
     owner = (w ?? startBox)!.s.owner;

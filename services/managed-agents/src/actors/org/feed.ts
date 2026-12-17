@@ -3,6 +3,7 @@
 
 import type { FeedFrame, FeedPush, MutateReply, MutateRequest, Occurrence, Row, SummaryPub } from "./contract.js";
 import type { Summary } from "../session-log/contract.js";
+import { LIVE_PROTOCOL } from "../live/contract.js";
 import { cursor } from "../../durable/cursor.js";
 import { platformPrincipal, type Principal } from "../../auth/principal.js";
 import type { Sql } from "../../durable/sql.js";
@@ -12,7 +13,7 @@ import { FEED_KINDS, FEED_TABLES, type FeedTable } from "./schema.js";
 import { isPerson } from "./audience.js";
 import { forClient, rowOf } from "./feed-rows.js";
 import { iso } from "./iso.js";
-import { DAY_MS, FEED_ROWS_MAX, IDEM_TTL_MS, PUSH_BYTES_MAX } from "./limits.js";
+import { CHUNK_ROWS, DAY_MS, FEED_ROWS_MAX, IDEM_TTL_MS, PUSH_BYTES_MAX } from "./limits.js";
 import { readPlace, readSession, readTrack } from "./records.js";
 import { summaryOf } from "./summary.js";
 import { changesAt, transact, type PublishOwed, type Tx } from "./tx.js";
@@ -105,7 +106,7 @@ export function feed(sql: Sql, now: number, p: Principal, q: { after?: string; k
             .filter((g) => kinds.includes(g.kind as FeedTable));
 
     const frame: FeedFrame = {
-      protocol: 1,
+      protocol: LIVE_PROTOCOL,
       org: meta.org ?? p.org,
       subject: p.subject,
       from: snapshot ? null : cursor.encode("f", [after]),
@@ -128,12 +129,33 @@ export function feed(sql: Sql, now: number, p: Principal, q: { after?: string; k
   });
 }
 
+// ------------------------------------------------------------------ a write of many rows
+
+/**
+ * The versions of a write of many rows in one transaction: call the answer once for each row stamped,
+ * and stamp the row with what it returns. Every `size` rows it takes a new `meta.version` (`Tx.advance`),
+ * since the feed never splits a version across pages and one version of every row would be one page
+ * of any size. Within a chunk `tx.version()` is the same version (a row's `gone` goes with it). The
+ * publish owed for more than one version is the head alone (`publishFrame`).
+ */
+export function chunked(tx: Tx, size: number = CHUNK_ROWS): () => number {
+  let rows = 0;
+  return () => {
+    if (rows === size) {
+      tx.advance();
+      rows = 0;
+    }
+    rows += 1;
+    return tx.version();
+  };
+}
+
 // ------------------------------------------------------------------ publishing (spec 40.4)
 
-/** What to send Live for an owed publish: the range's rows when it is still the head and fits, else the head alone. */
+/** What to send Live for an owed publish: the range's rows when it is one version, still the head, and fits; else the head alone. */
 export function publishFrame(sql: Sql, body: PublishOwed, whole: boolean): FeedPush | { head: string } {
   const head = metaOf(sql).version;
-  if (!whole || body.to !== head) return { head: cursor.encode("f", [head]) };
+  if (!whole || body.to !== head || body.to - body.from !== 1) return { head: cursor.encode("f", [head]) };
   const push: FeedPush = { from: cursor.encode("f", [body.from]), to: cursor.encode("f", [body.to]), ...changesAt(sql, body.to), version: body.to };
   return JSON.stringify(push).length > PUSH_BYTES_MAX ? { head: push.to } : push;
 }
@@ -169,9 +191,9 @@ export function occurrences(sql: Sql, p: Principal, q: { after?: string; limit?:
 
 type MutateError = Extract<MutateReply, { error: unknown }>["error"];
 
-function apply(tx: Tx, p: Principal, m: MutateRequest): { protocol: 1; value?: unknown } | { error: MutateError } {
+function apply(tx: Tx, p: Principal, m: MutateRequest): { protocol: typeof LIVE_PROTOCOL; value?: unknown } | { error: MutateError } {
   const out = runMutation(tx, p, m.name, m.args, { person: m.person, merge: m.merge, revert: m.revert });
-  if (out.ok) return { protocol: 1, ...(out.value !== undefined ? { value: out.value } : {}) };
+  if (out.ok) return { protocol: LIVE_PROTOCOL, ...(out.value !== undefined ? { value: out.value } : {}) };
   const { ok: _ok, ...error } = out;
   return { error: error as MutateError };
 }

@@ -37,9 +37,33 @@ export type Item =
   | { kind: 'subagents'; key: string; subs: SubRow[]; at: string }
   // A line that is not a message: a structural change, "Stopped", a failure.
   | { kind: 'line'; key: string; text: string; tone: 'muted' | 'error'; at: string; undo?: string; undone?: boolean }
-  // A track's threads, where they joined it, drawn as one group of rows. `ids`:
-  // their session ids, comma-joined, so an unchanged group compares equal.
-  | { kind: 'threads'; key: string; ids: string; at: string }
+  // Other sessions, where they joined this conversation, drawn as one group of
+  // rows by whoever shows the conversation. `ids`: their session ids,
+  // comma-joined, so an unchanged group compares equal.
+  | { kind: 'sessions'; key: string; ids: string; at: string }
+
+// Which structural lines a conversation draws (025 §8.12.3). On today's rows a
+// track stands where the area will: `area` is the track's id. Nothing gives
+// `work` yet; it reads as the session's own lines.
+export type LinesScope =
+  | { of: 'session'; session: string }
+  | { of: 'work'; session: string; work: string }
+  | { of: 'area'; session: string; area: string }
+
+// The names a line says, looked up by whoever shows the conversation. `me`:
+// the person looking, as an op's `by` names them.
+export interface Names {
+  area(id: string): string
+  work(id: string): string
+  session(id: string): string
+  me: string
+}
+
+// A session to draw in a conversation, and when it joined.
+export type Joined = { id: string; at: string }
+
+// A `sessions` item per session, each where it joined.
+export const sessionItems = (joined: readonly Joined[]): Item[] => joined.map((j) => ({ kind: 'sessions', key: `th:${j.id}`, ids: j.id, at: j.at }))
 
 // Where the person's own message is on its way to the agent (work 134). No
 // state: the agent has read it, and it is drawn where it did.
@@ -400,6 +424,23 @@ export function unsent(
   return out
 }
 
+export type UserItem = Extract<Item, { kind: 'user' }>
+
+// What waits by the composer: not read yet, or on its way to a working agent.
+const docked = (i: Item, working: boolean): i is UserItem =>
+  i.kind === 'user' && (i.state === 'waiting' || i.state === 'next' || (working && (i.state === 'sending' || i.state === 'queued')))
+
+// A conversation's items apart from what waits by the composer (work 134).
+export function dock(all: Item[], working: boolean): { items: Item[]; waiting: UserItem[] } {
+  const items: Item[] = []
+  const waiting: UserItem[] = []
+  for (const i of all) {
+    if (docked(i, working)) waiting.push(i)
+    else items.push(i)
+  }
+  return { items, waiting }
+}
+
 export function formatDuration(ms: number): string {
   const s = Math.max(1, Math.round(ms / 1000))
   if (s < 60) return `${s}s`
@@ -413,13 +454,14 @@ export function formatDuration(ms: number): string {
 // "Now in the track X · Undo" in a thread, "Renamed from X · Undo".
 export function opLines(
   ops: Iterable<OpRow>,
-  where: { sessionId: string } | { trackId: string },
-  names: { track(id: string): string; thread(id: string): string; me?: string },
+  lines: LinesScope,
+  names: Names,
 ): Item[] {
   const out: Item[] = []
-  const inThread = 'sessionId' in where
+  // Today's op rows name a session or a track: an area's lines are its track's.
+  const inThread = lines.of !== 'area'
   for (const op of ops) {
-    if (inThread ? op.sessionId !== where.sessionId : op.trackId !== where.trackId) continue
+    if (lines.of === 'area' ? op.trackId !== lines.area : op.sessionId !== lines.session) continue
     // A person's merge of a pull request, and its revert (work 118): GitHub's, so said whoever did it.
     if ((op.name === 'result.merge' || op.name === 'result.revert') && inThread) {
       const m = op.args as { number?: number; base?: string; method?: string | null; branchDeleted?: boolean }
@@ -443,10 +485,10 @@ export function opLines(
     const a = op.args as Record<string, string | null | undefined>
     const before = (op.inverse as { args?: Record<string, string> } | null)?.args
     let text: string | null = null
-    if (op.name === 'track.create' && inThread) text = op.undoneBy ? 'Was made a track' : `Now in the track **${names.track(String(a.tid))}**`
+    if (op.name === 'track.create' && inThread) text = op.undoneBy ? 'Was made a track' : `Now in the track **${names.area(String(a.tid))}**`
     else if (op.name === 'thread.place' && inThread)
-      text = a.trackId ? `Moved to the track **${names.track(a.trackId)}**` : 'Taken out of its track'
-    else if (op.name === 'thread.place' && a.sid) text = `**${names.thread(a.sid)}** joined`
+      text = a.trackId ? `Moved to the track **${names.area(a.trackId)}**` : 'Taken out of its track'
+    else if (op.name === 'thread.place' && a.sid) text = `**${names.session(a.sid)}** joined`
     else if (op.name === 'thread.rename' && before?.title && inThread) text = `Renamed from **${before.title}**`
     else if (op.name === 'track.rename' && before?.name && !inThread) text = `Renamed from **${before.name}**`
     if (!text) continue

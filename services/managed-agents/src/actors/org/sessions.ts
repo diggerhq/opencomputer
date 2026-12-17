@@ -11,7 +11,8 @@ import { byOf, mayWrite, type Principal } from "../../auth/principal.js";
 import type { Sql } from "../../durable/sql.js";
 import { runMutation } from "./mutations/run.js";
 import { fullName, storedRepository } from "./repository.js";
-import { FEED_TABLES, type FeedTable } from "./schema.js";
+import { FEED_KINDS, FEED_TIES, feedKey } from "./schema.js";
+import { isOfRole, notTrackAgentSql, sessionIs } from "./session-is.js";
 import { accessOf } from "./access.js";
 import { applyCiPatch, checkCiPatch, ciSettings } from "./ci-settings.js";
 import { accessRows, audienceOf } from "./audience.js";
@@ -22,7 +23,7 @@ import { readPlace, readSession, readTrack, type SessionRec } from "./records.js
 import { emptySummary } from "./summary.js";
 import { titleFrom } from "./title.js";
 import { transact, type Tx } from "./tx.js";
-import { holdsTrack, isMember, ownsSession, ownsTrack, seesSession, visible } from "./who-may.js";
+import { holdsTrack, isMember, ownsSession, ownsTrack, reachWhere, seesSession, visible } from "./who-may.js";
 
 export const refusal = (code: string, status: number, message?: string, more: Record<string, unknown> = {}): Refusal => ({ ...more, ok: false, code, status, ...(message ? { message } : {}) });
 const notFound = (): Refusal => refusal("session_not_found", 404, "No such session.");
@@ -30,7 +31,7 @@ const notFound = (): Refusal => refusal("session_not_found", 404, "No such sessi
 /** The API's `Session` of a stored row: the feed's row less what only the feed carries; with `p`, whether it may change `access`. */
 export function apiSession(sql: Sql, s: SessionRec, p?: Principal): SessionRow {
   const { kind: _kind, version: _version, audience: _audience, ...session } = sessionRow(sql, s);
-  return (p ? { ...session, canManageAccess: managesAccess(p, s) } : session) as unknown as SessionRow;
+  return (p ? { ...session, canManageAccess: managesAccess(sql, p, s) } : session) as unknown as SessionRow;
 }
 
 const apiPlace = (sql: Sql, sessionId: string): PlaceRow | null => {
@@ -62,8 +63,8 @@ const MODES: SessionAccess["mode"][] = ["owner", "org", "people"];
  * Whether `p` may change a session's access (`canManageAccess`): its owner only, owner first (spec 36.1). Not a
  * person it is shared with, not an admin; never a Slack or role session's.
  */
-export function managesAccess(p: Principal, s: SessionRec): boolean {
-  if (s.role !== null || parse<Origin>(s.origin, { type: "api", client: null, slack: null }).type === "slack") return false;
+export function managesAccess(sql: Sql, p: Principal, s: SessionRec): boolean {
+  if (sessionIs(sql, s) !== "thread" || parse<Origin>(s.origin, { type: "api", client: null, slack: null }).type === "slack") return false;
   return ownsSession(p, s);
 }
 
@@ -102,11 +103,11 @@ function setAccess(tx: Tx, s: SessionRec, wanted: SessionAccess): void {
   tx.sql.exec("UPDATE session SET writers = ? WHERE id = ?", JSON.stringify(rows.writers), s.id);
   tx.stamp("session", s.id);
   if (rows.audience !== s.audience) {
-    const moves: [FeedTable, string][] = [["session", "id"], ["place", "session_id"], ["result", "session_id"], ["op", "session_id"], ["proposal", "target"]];
-    for (const [table, column] of moves) {
-      const keys = FEED_TABLES[table] as readonly string[];
-      const key = keys[keys.length - 1]!;
-      const moved = tx.sql.exec<{ id: string }>(`UPDATE ${table} SET audience = ?, version = ? WHERE ${column} = ? AND audience = ? RETURNING ${key} AS id`, rows.audience, tx.version(), s.id, s.audience);
+    // Every table whose rows are tied to a session (`FEED_TIES`).
+    for (const table of FEED_KINDS) {
+      const column = FEED_TIES[table].session;
+      if (column === undefined) continue;
+      const moved = tx.sql.exec<{ id: string }>(`UPDATE ${table} SET audience = ?, version = ? WHERE ${column} = ? AND audience = ? RETURNING ${feedKey(table)} AS id`, rows.audience, tx.version(), s.id, s.audience);
       for (const row of moved) tx.gone(table, row.id, [s.audience]);
     }
     tx.sql.exec("UPDATE occurrence SET audience = ? WHERE session_id = ? AND audience = ?", rows.audience, s.id, s.audience);
@@ -204,13 +205,14 @@ export function createSession(
     }
 
     const role = body.role ?? null;
+    const is = isOfRole(role);
     // Who may use it (spec 36.2): an agent's thread its parent's; else as asked, else the organization's
     // default; a Slack or role session is its owner's, driven by `writers` (a Slack one's by the organization's Slack default).
     const writers = body.writers ?? (origin.type === "slack" && slackAccessDefault(sql) === "owner" ? [`user:${owner}`] : ("members" as const));
-    let rows = { audience: audienceOf(owner, origin, role), writers: writers as "members" | string[] };
-    if (body.access !== undefined && (!isMember(p) || origin.type === "slack" || role !== null)) return refusal("invalid_request", 400, "access is a member's, for a session not from Slack and without a role.", { field: "access" });
+    let rows = { audience: audienceOf(owner, origin, is), writers: writers as "members" | string[] };
+    if (body.access !== undefined && (!isMember(p) || origin.type === "slack" || is !== "thread")) return refusal("invalid_request", 400, "access is a member's, for a session not from Slack and without a role.", { field: "access" });
     if (parent) rows = { audience: parent.audience, writers: parse<"members" | string[]>(parent.writers, "members") };
-    else if (origin.type !== "slack" && role === null) {
+    else if (origin.type !== "slack" && is === "thread") {
       const wanted = body.access !== undefined ? parseAccess(sql, body.access) : { mode: settings(sql).apiAccessDefault, people: [] };
       if ("ok" in wanted) return wanted;
       rows = accessRows(owner, { mode: wanted.mode, people: wanted.people.filter((m) => m !== owner) });
@@ -301,8 +303,8 @@ export function patchSession(sql: Sql, now: number, p: Principal, id: string, pa
       if (!refused && patch.access !== undefined) {
         const slack = parse<Origin>(s.origin, { type: "api", client: null, slack: null }).type === "slack";
         if (slack) refused = refusal("forbidden", 403, "A Slack session's access is set in its thread (`!access`).", { reason: "access_in_slack" });
-        else if (s.role !== null) refused = refusal("forbidden", 403, "A track's or start session's access is its owner's.", { reason: "role_session" });
-        else if (!managesAccess(p, s)) refused = ownerOnly("Only the session's owner can change who has access. Ask them to share it.");
+        else if (sessionIs(sql, s) !== "thread") refused = refusal("forbidden", 403, "A track's or start session's access is its owner's.", { reason: "role_session" });
+        else if (!managesAccess(sql, p, s)) refused = ownerOnly("Only the session's owner can change who has access. Ask them to share it.");
         else {
           const wanted = parseAccess(sql, patch.access);
           if ("ok" in wanted) refused = wanted;
@@ -352,15 +354,13 @@ function slackThreadMatch(text: string): { sql: string; arg: string } {
 
 /** `GET /sessions` as today (filters, order, cursor), over Org's rows; plus `slackThread`. A track's agent is not listed. */
 export function listSessions(sql: Sql, p: Principal, q: ListQuery): Reply<SessionPage> {
-  const where = ["(role IS NULL OR role != 'track')"];
+  const where = [notTrackAgentSql()];
   const args: unknown[] = [];
   const owner = q.owner ?? (p.kind === "agent" || p.kind === "platform" ? "anyone" : "me");
-  if (p.kind === "agent") {
-    where.push("(id = ? OR id IN (SELECT session_id FROM place WHERE parent_session = ? OR track_id IN (SELECT id FROM track WHERE agent_session = ?)))");
-    args.push(p.session ?? "", p.session ?? "", p.session ?? "");
-  } else if (p.kind !== "platform") {
-    where.push("(audience = 'org' OR owner = ? OR EXISTS (SELECT 1 FROM json_each(session.writers) WHERE value = ?))");
-    args.push(p.subject, byOf(p));
+  const reached = reachWhere(p);
+  if (reached) {
+    where.push(reached.sql);
+    args.push(...reached.args);
   }
   if (owner === "me") {
     where.push("owner = ?");
