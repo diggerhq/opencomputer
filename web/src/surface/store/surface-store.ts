@@ -30,6 +30,7 @@ import { serverReads } from './server-reads'
 import { readRow, applyFrame, Draft, emptyRows, type Rows } from './rows'
 import { KEPT, NO_COUNTS, type Kept, type Layout, type State, type SurfaceOptions, type Theme, type Toast, type TrackTab, SIDE_WIDTH, TRACK_TABS, detailsOf } from './surface-state'
 import { listView, threadView, type Counts, type ListView } from './views'
+import { navOf, neighbour, rowsOf, selected, type Nav } from './list-rows'
 
 // The surface's one store (spec 26.2): what the server last said, the
 // person's unconfirmed writes replayed on top, and what is open on screen.
@@ -446,6 +447,29 @@ export function createSurface(o: SurfaceOptions) {
     },
     openStart() {
       go({ ...NOWHERE, start: true })
+    },
+    // Selecting a row of the list, by a click or a key. A thread under its
+    // track opens as the track's details (work 155). `narrow`: the window is
+    // a phone's, where the list covers the pane and details are a sheet: the
+    // open row puts the pane in front, and a thread opens on its own.
+    select(nav: Nav, o?: { narrow?: boolean }) {
+      const s = get()
+      if (o?.narrow && selected(s, nav)) {
+        if (!s.listHidden) actions.toggleList()
+        return
+      }
+      if (nav.kind === 'track') actions.openTrack(nav.id)
+      else if (nav.kid && !o?.narrow) actions.openDetails(nav.id)
+      else actions.openThread(nav.id)
+    },
+    // Selects the row `by` rows from the open one, in the order the list
+    // draws them, and says which it was.
+    move(by: number, o?: { narrow?: boolean }): Nav | null {
+      const s = get()
+      const rows = rowsOf(list(), s.openTracks, s.trackEarlierOpen, s.earlierOpen, s.earlierNext[''])
+      const next = neighbour(s, navOf(rows), by)
+      if (next) actions.select(next, o)
+      return next
     },
     // A thread a link named that could not be read: read it again.
     retryThread(sid: string) {
