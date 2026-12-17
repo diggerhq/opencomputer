@@ -29,6 +29,8 @@ const ManagedComputerSecrets = lazy(
 const RailLayout = lazy(() => import('./components/rail-layout'))
 // Tracks and threads: its own full-screen surface, with its own navigation inside.
 const WorkSurface = lazy(() => import('./surface/web'))
+// The view of areas and work (design 025), beside today's until it replaces it.
+const AreasSurface = lazy(() => import('./surface/areas-web'))
 const ManagedAgentDetail = lazy(() => import('./managed-agents/Detail'))
 const ManagedProjectDetail = lazy(() => import('./managed-agents/Project'))
 const ManagedSessionDetail = lazy(() => import('./managed-agents/Session'))
@@ -67,13 +69,18 @@ function HomeRoute() {
   if (searchParams.get('security') === '1')
     return <Navigate to="/security" replace />
   if (searchParams.get('ci') === '1') return <Navigate to="/ci" replace />
+  if (PREVIEW_AREAS) return <Navigate to="/computer/areas" replace />
   return <ManagedAgentsHome />
 }
+
+// The local preview (VITE_PREVIEW=1) opens on areas and work.
+const PREVIEW_AREAS = import.meta.env.VITE_PREVIEW === '1'
 
 // `/computer` and `/computer/status` are gone; their links land home with the
 // query intact, so an older Slack install redirect's `?slack=` still reads.
 function RetiredComputerRedirect() {
   const { search } = useLocation()
+  if (PREVIEW_AREAS) return <Navigate to={{ pathname: '/computer/areas', search }} replace />
   return <Navigate to={{ pathname: '/', search }} replace />
 }
 
@@ -155,6 +162,14 @@ export default function App() {
               element={
                 <Suspense fallback={<WorkSkeleton />}>
                   <WorkSurface />
+                </Suspense>
+              }
+            />
+            <Route
+              path="computer/areas/*"
+              element={
+                <Suspense fallback={<WorkSkeleton />}>
+                  <AreasSurface />
                 </Suspense>
               }
             />
