@@ -102,7 +102,9 @@ export function Sessions({ loc }: { loc: Loc }) {
       }
       if (e.key === 'Enter' && !t.closest('button,a,[role=menuitem]')) {
         const l = flat[at]
-        if (l) (e.preventDefault(), openRow(l.session))
+        if (!l) return
+        e.preventDefault()
+        openRow(l.session)
       }
     }
     window.addEventListener('keydown', onKey)
@@ -138,7 +140,7 @@ export function Sessions({ loc }: { loc: Loc }) {
             <Summary counts={counts} />
             <div className="min-h-0 flex-1 overflow-y-auto" data-slot="sessions-scroll">
               {wide ? (
-                <Table days={days} rows={rows} open={open} compact={!!open} cursor={cursor} sec={sec} now={now} onOpen={(l) => (setCursor(l.key), openRow(l.session))} />
+                <Table days={days} rows={rows} open={open} cursor={cursor} sec={sec} now={now} onOpen={(l) => (setCursor(l.key), openRow(l.session))} />
               ) : (
                 <List days={days} rows={rows} open={open} sec={sec} now={now} onOpen={(l) => (setCursor(l.key), openRow(l.session))} />
               )}
@@ -173,8 +175,8 @@ function Filters({
   loc: Loc
   order: string[]
   lines: SessionLine[]
-  setFilter(p: Partial<SessionsFilter>): void
-  clear(): void
+  setFilter: (p: Partial<SessionsFilter>) => void
+  clear: () => void
   className?: string
 }) {
   const rows = useA((s) => s.rows)
@@ -238,7 +240,7 @@ function Pick({
   value: string
   shown: string | null
   options: { id: string; label: string; n?: number; mark?: ReactNode }[]
-  onPick(v: string): void
+  onPick: (v: string) => void
 }) {
   return (
     <DropdownMenu modal={false}>
@@ -253,7 +255,7 @@ function Pick({
         >
           <span className={cn(shown && 'text-muted-foreground')}>{name}</span>
           {shown && <span className="min-w-0 truncate font-medium">{shown}</span>}
-          <span className="text-faint -mr-0.5 inline-flex rotate-90 scale-75">{I.chev}</span>
+          <span className="text-faint -mr-0.5 inline-flex">{I.chev}</span>
         </button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="start" className="max-h-[60vh] min-w-52 overflow-y-auto">
@@ -316,7 +318,7 @@ interface RowsProps {
   open: string | null
   sec: number
   now: number
-  onOpen(l: SessionLine): void
+  onOpen: (l: SessionLine) => void
 }
 
 // Whether a nested row is the last of its parent's: its branch ends.
@@ -331,37 +333,55 @@ const lastOfParent = (lines: SessionLine[], i: number) => {
 
 const TH = 'text-faint h-8 px-2 text-left text-[11px] font-medium tracking-wide uppercase whitespace-nowrap'
 
-function Table({ days, rows, open, compact, cursor, sec, now, onOpen }: RowsProps & { compact: boolean; cursor: string | null }) {
+// The columns the width has room for. With a session open beside it, the
+// table keeps what tells rows apart: the state, the session, how long it ran.
+interface Cols {
+  word: boolean
+  work: boolean
+  area: boolean
+  started: boolean
+  last: boolean
+}
+
+function useCols(open: boolean): Cols {
+  const big = useMedia('(min-width: 1200px)')
+  const mid = useMedia('(min-width: 960px)')
+  return open ? { word: big, work: false, area: false, started: false, last: big } : { word: true, work: big, area: true, started: mid, last: true }
+}
+
+function Table({ days, rows, open, cursor, sec, now, onOpen }: RowsProps & { cursor: string | null }) {
+  const c = useCols(!!open)
+  const span = 3 + +c.work + +c.area + +c.started + +c.last
   return (
     <table className="w-full table-fixed border-separate border-spacing-0" data-slot="sessions-table">
       <colgroup>
-        <col className="w-[150px]" />
-        <col className={compact ? 'w-[45%]' : 'w-[26%]'} />
-        {!compact && <col className="w-[15%]" />}
-        {!compact && <col className="w-[90px]" />}
-        {!compact && <col className="w-[92px]" />}
-        <col className="w-[78px]" />
-        <col />
+        <col className={c.word ? 'w-[150px]' : 'w-[44px]'} />
+        <col className={c.work ? 'w-[27%]' : c.last ? 'w-[36%]' : undefined} />
+        {c.work && <col className="w-[16%]" />}
+        {c.area && <col className="w-[92px]" />}
+        {c.started && <col className="w-[92px]" />}
+        <col className="w-[80px]" />
+        {c.last && <col />}
       </colgroup>
       <thead className="bg-background sticky top-0 z-10 [&_th]:border-b">
         <tr>
           <th scope="col" className={cn(TH, 'pl-4')}>
-            State
+            {c.word ? 'State' : <span className="sr-only">State</span>}
           </th>
           <th scope="col" className={TH}>
             Session
           </th>
-          {!compact && (
+          {c.work && (
             <th scope="col" className={TH}>
               Work
             </th>
           )}
-          {!compact && (
+          {c.area && (
             <th scope="col" className={TH}>
               Area
             </th>
           )}
-          {!compact && (
+          {c.started && (
             <th scope="col" className={TH}>
               Started
             </th>
@@ -369,15 +389,17 @@ function Table({ days, rows, open, compact, cursor, sec, now, onOpen }: RowsProp
           <th scope="col" className={cn(TH, 'pr-3 text-right')}>
             Ran
           </th>
-          <th scope="col" className={cn(TH, 'pr-4')}>
-            Last line
-          </th>
+          {c.last && (
+            <th scope="col" className={cn(TH, 'pr-4')}>
+              Last line
+            </th>
+          )}
         </tr>
       </thead>
       {days.map((d) => (
         <tbody key={d.days}>
           <tr>
-            <th scope="colgroup" colSpan={compact ? 4 : 7} className="bg-muted/70 text-muted-foreground sticky top-8 z-[5] h-7 border-b px-4 text-left text-[11px] font-semibold tracking-wide uppercase">
+            <th scope="colgroup" colSpan={span} className="bg-muted/70 text-muted-foreground sticky top-8 z-[5] h-7 border-b px-4 text-left text-[11px] font-semibold tracking-wide uppercase">
               {d.label}
               <span className={cn('text-faint ml-2 font-normal normal-case', MONO)}>{d.lines.filter((l) => l.match).length}</span>
             </th>
@@ -388,7 +410,7 @@ function Table({ days, rows, open, compact, cursor, sec, now, onOpen }: RowsProp
               l={l}
               last={lastOfParent(d.lines, i)}
               rows={rows}
-              compact={compact}
+              c={c}
               open={open === l.session && (!l.sub || open === l.key)}
               cursor={cursor === l.key}
               sec={sec}
@@ -408,7 +430,7 @@ function TableRow({
   l,
   last,
   rows,
-  compact,
+  c,
   open,
   cursor,
   sec,
@@ -418,12 +440,12 @@ function TableRow({
   l: SessionLine
   last: boolean
   rows: RowsProps['rows']
-  compact: boolean
+  c: Cols
   open: boolean
   cursor: boolean
   sec: number
   now: number
-  onOpen(l: SessionLine): void
+  onOpen: (l: SessionLine) => void
 }) {
   const work = l.work ? rows.work.get(l.work) : undefined
   const area = l.area ? rows.area.get(l.area) : undefined
@@ -442,8 +464,15 @@ function TableRow({
         !l.match && 'opacity-45',
       )}
     >
-      <td className={cn(TD, 'pl-4')}>
-        <SessionStateCell state={l.state} />
+      <td className={cn(TD, 'pl-4')} title={c.word ? undefined : STATE_WORD[l.state]}>
+        {c.word ? (
+          <SessionStateCell state={l.state} />
+        ) : (
+          <>
+            <SessionMark state={l.state} />
+            <span className="sr-only">{STATE_WORD[l.state]}</span>
+          </>
+        )}
       </td>
       <td className={TD}>
         <span className="flex min-w-0 items-center" style={{ paddingLeft: l.depth ? (l.depth - 1) * 14 : 0 }}>
@@ -459,17 +488,19 @@ function TableRow({
           {l.part !== 'work' && <PartTag part={l.part} />}
         </span>
       </td>
-      {!compact && (
+      {c.work && (
         <td className={cn(TD, 'text-muted-foreground truncate')} title={work ? workTitle(work) : undefined}>
           {work ? workTitle(work) : <span className="text-faint">·</span>}
         </td>
       )}
-      {!compact && <td className={cn(TD, 'text-muted-foreground truncate')}>{area?.name ?? <span className="text-faint">·</span>}</td>}
-      {!compact && <td className={cn(TD, 'text-muted-foreground', MONO)}>{startedText(l.started, now)}</td>}
+      {c.area && <td className={cn(TD, 'text-muted-foreground truncate')}>{area?.name ?? <span className="text-faint">·</span>}</td>}
+      {c.started && <td className={cn(TD, 'text-muted-foreground', MONO)}>{startedText(l.started, now)}</td>}
       <td className={cn(TD, 'pr-3 text-right', MONO, l.ended ? 'text-muted-foreground' : 'text-strong')}>{ranText(l, l.ended ? now : sec)}</td>
-      <td className={cn(TD, 'pr-4')}>
-        <LastLine l={l} />
-      </td>
+      {c.last && (
+        <td className={cn(TD, 'pr-4')}>
+          <LastLine l={l} />
+        </td>
+      )}
     </tr>
   )
 }
@@ -523,7 +554,6 @@ function List({ days, rows, open, sec, now, onOpen }: RowsProps) {
           <ul>
             {d.lines.map((l) => {
               const area = l.area ? rows.area.get(l.area) : undefined
-              const work = l.work ? rows.work.get(l.work) : undefined
               return (
                 <li key={l.key} data-row={l.key} className={cn('border-border/60 border-b', !l.match && 'opacity-45', open === l.key && 'bg-accent')}>
                   <button type="button" className="block w-full py-2 pr-3 text-left" style={{ paddingLeft: 12 + l.depth * 16 }} onClick={() => onOpen(l)}>
@@ -536,7 +566,7 @@ function List({ days, rows, open, sec, now, onOpen }: RowsProps) {
                     <span className="mt-0.5 flex items-center gap-1.5 pl-5.5">
                       <span className={cn('text-faint flex-none', MONO)}>{startedText(l.started, now)}</span>
                       <span className="text-faint flex-none">·</span>
-                      <span className="text-faint max-w-32 flex-none truncate">{work ? workTitle(work) : (area?.name ?? '')}</span>
+                      <span className="text-faint max-w-32 flex-none truncate">{area?.name ?? ''}</span>
                       <span className="text-faint flex-none">·</span>
                       <LastLine l={l} className="text-meta" />
                     </span>

@@ -122,7 +122,7 @@ export function sessionLines(rows: AreaRows, ix: Index, now: number, doing: Read
     sub: a.id,
     title: a.name,
     part: 'subagent',
-    work: s.workId,
+    work: s.workId ?? null,
     area,
     state: 'running',
     line: a.activity ?? `${a.toolCalls} steps so far`,
@@ -151,7 +151,7 @@ export function sessionLines(rows: AreaRows, ix: Index, now: number, doing: Read
       sub: null,
       title: sessionTitle(rows, s),
       part: s.part ?? (s.parentSession ? 'helper' : s.workId ? 'work' : 'area'),
-      work: s.workId,
+      work: s.workId ?? null,
       area,
       state,
       line: lineOf(s, state, doing[s.id]),
@@ -288,12 +288,14 @@ export function startedText(t: number, now: number): string {
   return `${d.getDate()} ${MONTH[d.getMonth()]}`
 }
 
-// How long it ran: "42s", "4m 08s", "2h 14m", "3d 4h".
+// How long it ran: "42s", "4m 08s", "24m", "2h 14m", "3d 4h".
 export function ranText(l: Pick<SessionLine, 'started' | 'ended'>, now: number): string {
   const s = Math.max(0, Math.floor(((l.ended ?? now) - l.started) / 1000))
   const two = (n: number) => String(n).padStart(2, '0')
   if (s < 60) return `${s}s`
-  if (s < 3600) return `${Math.floor(s / 60)}m ${two(s % 60)}s`
+  // Seconds count while they matter: under ten minutes.
+  if (s < 600) return `${Math.floor(s / 60)}m ${two(s % 60)}s`
+  if (s < 3600) return `${Math.floor(s / 60)}m`
   if (s < 86_400) return `${Math.floor(s / 3600)}h ${two(Math.floor((s % 3600) / 60))}m`
   return `${Math.floor(s / 86_400)}d ${Math.floor((s % 86_400) / 3600)}h`
 }

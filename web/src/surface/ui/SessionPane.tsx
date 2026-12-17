@@ -20,7 +20,7 @@ import { SessionView } from './SessionView'
 // belongs to, and its menu. The conversation reads through a surface store
 // of its own, over the source's `conversations()`, made once for the pane.
 
-export function SessionPane({ sid, area, onClose, back }: { sid: string; area: string | null; onClose(): void; back?: boolean }) {
+export function SessionPane({ sid, area, onClose, back }: { sid: string; area: string | null; onClose: () => void; back?: boolean }) {
   const areas = useAreas()
   const [surface, setSurface] = useState<Surface | null>(null)
   useEffect(() => {
@@ -53,7 +53,7 @@ export function SessionPane({ sid, area, onClose, back }: { sid: string; area: s
   )
 }
 
-function PaneHeader({ sid, area, onClose, back }: { sid: string; area: string | null; onClose(): void; back?: boolean }) {
+function PaneHeader({ sid, area, onClose, back }: { sid: string; area: string | null; onClose: () => void; back?: boolean }) {
   const areas = useAreas()
   const rows = useA((s) => s.rows)
   const now = useA((s) => s.now)
@@ -173,7 +173,7 @@ function PaneHeader({ sid, area, onClose, back }: { sid: string; area: string | 
   )
 }
 
-function CloseButton({ onClose, back }: { onClose(): void; back?: boolean }) {
+function CloseButton({ onClose, back }: { onClose: () => void; back?: boolean }) {
   if (back) return null
   return (
     <Tip label="Close · Esc">
@@ -184,7 +184,7 @@ function CloseButton({ onClose, back }: { onClose(): void; back?: boolean }) {
   )
 }
 
-function Rename({ title, onDone }: { title: string; onDone(t: string | null): void }) {
+function Rename({ title, onDone }: { title: string; onDone: (t: string | null) => void }) {
   const ref = useRef<HTMLInputElement>(null)
   useEffect(() => ref.current?.select(), [])
   return (

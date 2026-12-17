@@ -130,7 +130,7 @@ export function demoConversations(o: {
     const log = logs.get(sid)
     if (!log || !events.length) return
     const from = log.cursor
-    const out = events.map((e) => ({ ...e, id: `ev_${sid}_live_${++log.seq}`, seq: log.seq, sessionId: sid, createdAt: new Date().toISOString() }) as ApiEvent)
+    const out = events.map((e) => ({ ...e, id: `ev_${sid}_live_${++log.seq}`, seq: log.seq, sessionId: sid, createdAt: new Date().toISOString() }))
     log.cursor = `e1.0.${log.seq}`
     frame({ t: 'events', session: sid, from, to: log.cursor, events: out })
   }
@@ -232,16 +232,17 @@ export function demoConversations(o: {
 
   const answer = async (sid: string, askId: string, allow: boolean) => {
     const log = logs.get(sid)
+    // The ask is read before the act takes it off the session's row.
+    const ask = session(sid)?.asks.find((a) => a.id === askId)
     o.acts.answered(sid, askId, allow)
     if (!log) return
-    const s = session(sid)
-    const ask = s?.asks.find((a) => a.id === askId)
     if (ask) send(sid, [ev(log, 'ask.closed', { ask: { ...ask, status: allow ? 'answered' : 'declined', answer: { decision: allow ? 'allow' : 'deny' }, closedAt: new Date().toISOString() } })])
     if (!allow) {
       await stream(sid, 'Understood: I will not touch the replica. I will check the totals from the exported CSVs instead, which takes longer.')
       return
     }
-    const title = String(ask?.approval?.title ?? 'Run the command')
+    const named = ask?.approval?.title
+    const title = typeof named === 'string' ? named : 'Run the command'
     const data = { callId: `call_${askId}`, toolName: 'Bash', title, parentCallId: null }
     send(sid, [ev(log, 'tool.started', data)])
     await sleep(5200)
@@ -260,7 +261,8 @@ export function demoConversations(o: {
   const write = (path: string, init?: RequestInit): Response => {
     const body = typeof init?.body === 'string' ? (JSON.parse(init.body) as Record<string, unknown>) : {}
     const t = /^\/sessions\/([^/]+)\/turns$/.exec(path)
-    if (t) void turn(t[1], String(body.id ?? `tn_${Date.now()}`), String(body.input ?? ''))
+    const str = (v: unknown, or: string) => (typeof v === 'string' ? v : or)
+    if (t) void turn(t[1], str(body.id, `tn_${Date.now()}`), str(body.input, ''))
     const a = /^\/sessions\/([^/]+)\/asks\/([^/]+)\/answer$/.exec(path)
     if (a) void answer(a[1], a[2], body.decision !== 'deny')
     const i = /^\/sessions\/([^/]+)\/interrupt$/.exec(path)
