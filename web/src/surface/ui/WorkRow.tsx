@@ -36,7 +36,7 @@ export function workMenu(areas: ReturnType<typeof useAreas>, w: WorkView): MenuI
   return items
 }
 
-export function WorkRow({ w, selected, tab }: { w: WorkView; selected: boolean; tab?: boolean }) {
+export function WorkRow({ w, selected, tab, showArea }: { w: WorkView; selected: boolean; tab?: boolean; showArea?: boolean }) {
   const areas = useAreas()
   const now = useA((s) => s.now)
   const lastFocus = useA((s) => s.recent.find((r) => r.work === w.work.id && r.why === 'focus')?.at)
@@ -68,6 +68,7 @@ export function WorkRow({ w, selected, tab }: { w: WorkView; selected: boolean; 
             <span className="sr-only">{STATE_LABEL[w.state]}. </span>
             {line}
           </span>
+          {showArea && w.area && <span className="text-faint text-meta max-w-32 flex-none truncate max-[700px]:hidden">{w.area.name}</span>}
         </button>
         {finished ? (
           <Button size="sm" variant="outline" className="flex-none" onClick={() => areas.done(id)}>

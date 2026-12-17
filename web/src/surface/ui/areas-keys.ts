@@ -1,7 +1,9 @@
 import { tinykeys } from 'tinykeys'
 import { askButtons } from '../store/area-views'
 import type { Areas } from '../store/areas-store'
+import { ASK_KEY } from './AskRow'
 import { focusBox } from './Box'
+import { harnessKeys } from './HarnessAsk'
 
 // The keys of the view of areas and work (design 025 section 5.7). Two
 // states: an editor has the keyboard, or it does not; letters act only when
@@ -22,14 +24,27 @@ export function bindAreasKeys(areas: Areas): () => void {
     e.preventDefault()
     fn(e)
   }
-  // `1` to `4`: that button of the selected ask.
+  // `1` to `4`: that button of the selected ask. An approval of a session is
+  // decided at once; what is answered in a field (`provide`, a plan, a
+  // secret) is opened by its row, which listens for ASK_KEY.
   const button = (n: number) =>
     plain(() => {
       const s = areas.get()
       if (s.sel?.kind !== 'ask') return
-      const ask = s.rows.ask.get(s.sel.id)
-      const b = ask && askButtons(ask)[n]
-      if (ask && b) areas.answer(ask.id, { choice: b.id }, b.label)
+      const id = s.sel.id
+      const ask = s.rows.ask.get(id)
+      const opens = () => window.dispatchEvent(new CustomEvent(ASK_KEY, { detail: { ask: id, n } }))
+      if (ask) {
+        const b = askButtons(ask)[n]
+        if (b) areas.answer(ask.id, { choice: b.id }, b.label)
+        else if (!ask.options.length && n === 0) opens()
+        return
+      }
+      const item = s.needs.needs.find((x) => x.from === 'session' && x.ask.id === id)
+      if (item?.from !== 'session') return
+      const k = harnessKeys(item.ask)[n]
+      if (k && 'decision' in k) void areas.answerSession(item.session.id, id, { decision: k.decision })
+      else if (k) opens()
     })
   const stand = () => areas.get().loc.screen === 'area'
   return tinykeys(

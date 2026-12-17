@@ -1,4 +1,5 @@
 import type { AreaRow, Ask, AskRow, LastExchange, OpRow, PrefRow, ResultRow, Row, SeenRow, SessionRow, WorkRow } from '@opencomputer/sdk/computer'
+import { addNeeds } from './areas-fixture-needs'
 import { newSessionRow, newWorkRow } from './store/area-rows'
 
 // The rows the demo of areas and work shows (`areas-demo.ts`): one person at a
@@ -555,6 +556,9 @@ export function fixture(now: number): Row[] {
       { work: 'wk_coldstart', at: iso(day(1, 10, 5)), why: 'said' },
     ]),
   )
+
+  // More asks, for "Needs you".
+  addNeeds(rows, now)
 
   return rows
 }

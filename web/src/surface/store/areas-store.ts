@@ -1,5 +1,5 @@
 import { createStore, type StoreApi } from 'zustand/vanilla'
-import { makeId, workIdOf, type AskAnswer, type Row, type WorkRow } from '@opencomputer/sdk/computer'
+import { makeId, workIdOf, type Answer, type AskAnswer, type Row, type WorkRow } from '@opencomputer/sdk/computer'
 import {
   applyDelta,
   buildIndex,
@@ -285,6 +285,19 @@ export function createAreas(o: AreasOptions) {
     return areaOfLocation(s.loc) ?? s.lastArea ?? s.order[0] ?? null
   }
 
+  // The work of a harness ask, held on its session's row; null for an Org ask.
+  const harnessWork = (s: AreasState, askId: string): string | null => {
+    if (s.rows.ask.has(askId)) return null
+    const n = s.needs.needs.find((x) => x.from === 'session' && x.ask.id === askId)
+    return n?.from === 'session' ? (n.session.workId ?? null) : null
+  }
+  // On "Needs you", the row the selection steps to when the selected ask is answered.
+  const nextOnNeeds = (s: AreasState, askId: string): Sel | null => {
+    const order = viewOrder(s)
+    const at = order.findIndex((x) => x.kind === 'ask' && x.id === askId)
+    return at < 0 ? null : (order[at + 1] ?? order[at - 1] ?? null)
+  }
+
   // The order the selection moves through: the open screen's groups, top to
   // bottom, as the views hold them. Never the DOM.
   const viewOrder = (s: AreasState): Sel[] => {
@@ -465,7 +478,7 @@ export function createAreas(o: AreasOptions) {
       const s = get()
       if (!s.sel) return
       if (s.sel.kind === 'result') return actions.openResult(s.sel.id)
-      const work = s.sel.kind === 'work' ? s.sel.id : s.rows.ask.get(s.sel.id)?.workId
+      const work = s.sel.kind === 'work' ? s.sel.id : (s.rows.ask.get(s.sel.id)?.workId ?? harnessWork(s, s.sel.id))
       if (work) {
         const recent = touchRecent(s.recent, work, 'focus', new Date(clock()).toISOString())
         void source.mutate('pref.set', { key: 'recent', value: recent }).catch(() => {})
@@ -498,7 +511,9 @@ export function createAreas(o: AreasOptions) {
       const s = get()
       const area = openArea()
       const patch: Partial<AreasState> = { sel: next, said: announce(next) }
-      if (area) patch.target = targetOnSelect(s.target, next, s.rows, area, s.boxFiles > 0)
+      // A harness ask is answered by its buttons; the box points at its work.
+      const hw = next?.kind === 'ask' ? harnessWork(s, next.id) : null
+      if (area) patch.target = targetOnSelect(s.target, hw ? { kind: 'work', id: hw } : next, s.rows, area, s.boxFiles > 0)
       let loc = s.loc
       if (s.loc.screen === 'area') {
         const { work: _was, ...rest } = s.loc
@@ -669,10 +684,47 @@ export function createAreas(o: AreasOptions) {
       const area = openArea()
       if (s.target?.to === 'ask' && s.target.ask === askId && area) patch.target = stepBack(s.target, s.rows, area)
       const wasSel = s.sel?.kind === 'ask' && s.sel.id === askId
+      // On "Needs you" the selection steps to the next ask, so `1` answers the next.
+      const next = s.loc.screen === 'needs' ? nextOnNeeds(s, askId) : undefined
       set(patch)
-      if (wasSel) actions.select(ask.workId && s.loc.screen === 'area' && s.rows.work.get(ask.workId)?.areaId === area ? { kind: 'work', id: ask.workId } : null)
+      if (wasSel && next !== undefined) actions.select(next)
+      else if (wasSel) actions.select(ask.workId && s.loc.screen === 'area' && s.rows.work.get(ask.workId)?.areaId === area ? { kind: 'work', id: ask.workId } : null)
       mutate('ask.answer', { ask: askId, answer }, 'The answer was not taken', () => draw([ask]))
       if (ask.workId) void source.mutate('seen.set', { subject: ask.workId }).catch(() => {})
+    },
+
+    // Answer a harness ask of a session (an approval, a plan, a question);
+    // `answer` null dismisses it. Drawn closed at once, then sent.
+    answerSession(session: string, askId: string, answer: Answer | null): Promise<void> {
+      const s = get()
+      const row = s.rows.session.get(session)
+      const ask = row?.asks.find((a) => a.id === askId)
+      if (!row || !ask || ask.status !== 'open') return Promise.resolve()
+      const iso = new Date(clock()).toISOString()
+      const closed = { ...ask, status: answer ? ('answered' as const) : ('dismissed' as const), answer, closedAt: iso }
+      const wasSel = s.sel?.kind === 'ask' && s.sel.id === askId
+      const next = wasSel && s.loc.screen === 'needs' ? nextOnNeeds(s, askId) : null
+      draw([{ ...row, asks: row.asks.map((a) => (a.id === askId ? closed : a)) }])
+      set({ said: answer ? 'Answered.' : 'Dismissed.' })
+      if (wasSel) actions.select(next)
+      const p = source.answerSession ? source.answerSession({ session, ask: askId, answer }) : Promise.reject(new Error('not available here'))
+      act(p, 'The answer was not taken', () => draw([row]))
+      return p.catch(() => {})
+    },
+    // A secret a session asked for. Nothing is drawn ahead: the form says
+    // "Saving…" until the session's row returns with the ask closed.
+    setSecret(session: string, name: string, secret: { value: string; file: boolean }): Promise<void> {
+      if (!source.setSecret) return Promise.reject(new Error('not available here'))
+      return source.setSecret({ session, name, ...secret })
+    },
+    // A `provide` ask answered with a file: uploaded to the session that
+    // asked, then the answer carries it, with its name as the words shown.
+    async answerFile(askId: string, file: File): Promise<void> {
+      const ask = get().rows.ask.get(askId)
+      if (!ask || ask.state !== 'open') return
+      const attachment = source.attach ? await source.attach({ session: ask.sessionId, file }) : null
+      if (!attachment) throw new Error('Files cannot be sent from here')
+      actions.answer(askId, { attachment, text: file.name }, file.name)
     },
 
     // ---- work ----
@@ -702,6 +754,26 @@ export function createAreas(o: AreasOptions) {
         },
       })
       return true
+    },
+    // "Done, all" on "Needs you": every finished piece confirmed, one Undo for them all.
+    doneAll(workIds: string[]) {
+      const s = get()
+      const before = workIds.map((id) => s.works.get(id)).filter((v) => v?.state === 'finished').map((v) => v!.work)
+      if (!before.length) return
+      const iso = new Date(clock()).toISOString()
+      if (s.sel?.kind === 'work' && before.some((w) => w.id === s.sel?.id)) actions.select(null)
+      draw(before.map((w) => ({ ...w, endedAt: iso, endedAs: 'done' as const })))
+      for (const w of before) mutate('work.end', { work: w.id, as: 'done' }, `'${workTitle(w)}' could not be marked done`, () => draw([w]))
+      toast({
+        text: before.length === 1 ? `Done: ${workTitle(before[0])}` : `Done: ${before.length} pieces of work`,
+        action: {
+          label: 'Undo',
+          run: () => {
+            draw(before.map((w) => ({ ...w })))
+            for (const w of before) mutate('work.reopen', { work: w.id, undo: true }, 'That could not be undone')
+          },
+        },
+      })
     },
     reopen(workId: string) {
       const w = get().rows.work.get(workId)

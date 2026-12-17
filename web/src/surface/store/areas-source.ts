@@ -1,4 +1,4 @@
-import type { Row } from '@opencomputer/sdk/computer'
+import type { Answer, Row } from '@opencomputer/sdk/computer'
 import type { Delta } from './area-rows'
 
 // What the store of areas and work stands on: the rows, live, and the acts a
@@ -51,4 +51,13 @@ export interface AreasSource {
   say(a: SayArgs): Promise<void>
   start(a: StartArgs): Promise<void>
   mutate(name: string, args: Record<string, unknown>): Promise<void>
+  // A harness ask of a session (an approval, a plan, a question) answered;
+  // `answer` null dismisses it. The session's row returns with the ask closed.
+  answerSession?(a: { session: string; ask: string; answer: Answer | null }): Promise<void>
+  // A secret a session asked for, put in its sealed store; the value is never
+  // kept or logged here.
+  setSecret?(a: { session: string; name: string; value: string; file: boolean }): Promise<void>
+  // A file for a `provide` ask, uploaded to the session that asked; resolves
+  // to the attachment's id, which the answer carries.
+  attach?(a: { session: string; file: File }): Promise<string>
 }
