@@ -187,16 +187,11 @@ export interface AreaRow extends RowBase<"area"> {
   createdAt: Instant;
 }
 
-export type Phase = "working_out" | "doing";
-
 /**
  * What work waits for. `on.result`: the result reaches `state`, or changes at all when none is
  * named. `on.work`: it is finished or ended. `on.ask`: it is closed.
  */
 export type Wait = { line: string; at?: Instant; on?: { result: string; state?: string } | { work: string } | { ask: string } };
-
-/** Steps done of steps planned, as `work.report` takes them; a row carries `measureDone` and `measureOf`. */
-export type Measure = { done: number; of: number };
 
 /**
  * `wk_…`: `wk_` and the suffix of its session's id (`workIdOf`). It has no status: its state is
@@ -219,10 +214,6 @@ export interface WorkRow extends RowBase<"work"> {
   waitAt: Instant | null;
   /** Null when not waiting. */
   wait: Wait | null;
-  /** Both null when steps are not counted. */
-  measureDone: number | null;
-  measureOf: number | null;
-  phase: Phase | null;
   /** When the standing last changed (report, finish, reopen). */
   stateAt: Instant | null;
   finishedAt: Instant | null;
@@ -241,11 +232,8 @@ export interface WorkRow extends RowBase<"work"> {
   createdBy: By;
 }
 
-/** The kinds of ask an agent raises. The product's own is `attention`. (`AskKind` is a session's own ask's kind.) */
-export type OrgAskKind = "choose" | "approve" | "provide" | "look";
-
-/** What happens to an ask left alone. `choice`: an option's id. */
-export type IfLeft = { wait: true } | { at: Instant; choice: string };
+/** An agent raises `choose` and `provide`; `attention` is the product's own. (`AskKind` is a session's own ask's kind.) */
+export type OrgAskKind = "choose" | "provide" | "attention";
 
 /** A mutation an option carries, run when the option is chosen. Ids of rows it would create are left out. */
 export type Apply = { name: "work.end" | "work.move" | "area.create" | "notes.save" | "work.start"; args: Record<string, unknown> };
@@ -253,7 +241,7 @@ export type Apply = { name: "work.end" | "work.move" | "area.create" | "notes.sa
 /** The answer to an Org ask. (`Answer` is the answer to a session's own ask.) */
 export type AskAnswer = { choice?: string; text?: string; attachment?: string };
 
-export type AskOption = { id: string; label: string; detail?: string; undoable?: boolean; apply?: Apply };
+export type AskOption = { id: string; label: string; detail?: string; apply?: Apply };
 
 /** `ask_…`. Exactly one of `workId` and `areaId` is set: an ask about work, or one by an area's session. */
 export interface AskRow extends RowBase<"ask"> {
@@ -266,29 +254,21 @@ export interface AskRow extends RowBase<"ask"> {
   by: By;
   source: "agent" | "product";
   /** The table's `kind` column, as on a result. */
-  type: OrgAskKind | "attention";
+  type: OrgAskKind;
   /** Product asks only. */
   cause: "failed" | "machine_gone" | "quiet" | "stalled" | "turns_refused" | null;
   line: string;
   /** What it blocks. */
   why: string;
   /**
-   * choose: 2 to 4. approve: exactly two, ids `approve` and `decline`. attention: a subset of
-   * `retry` | `stop` | `leave` | `drop`. provide, look: empty.
+   * choose: 2 to 4. attention: a subset of `retry` | `stop` | `leave` | `drop`. provide: empty.
    */
   options: AskOption[];
   /** provide only. */
   accepts: "text" | "file" | null;
-  /** look only: a result id; null means the work itself. */
-  look: string | null;
-  /** An option's id; null for provide and look. */
+  /** An option's id; required for choose, null for provide. */
   recommend: string | null;
-  ifLeft: IfLeft;
-  /** Null when `ifLeft` is `{ wait: true }`. */
-  dueAt: Instant | null;
-  /** A suggestion: nothing waits on it. */
-  quiet: boolean;
-  state: "open" | "answered" | "defaulted" | "withdrawn" | "void";
+  state: "open" | "answered" | "withdrawn" | "void";
   answer: AskAnswer | null;
   answeredBy: By | null;
   voidReason: string | null;
@@ -358,12 +338,10 @@ export interface OpRow extends RowBase<"op"> {
   areaId?: string | null;
   /** The turn that caused it. */
   cause?: { session: string; turn: string } | null;
-  /** The ask whose answer or default applied it. */
+  /** The ask whose answer applied it. */
   causeAsk?: string | null;
   /** An agent's one line of reason. */
   why?: string | null;
-  /** Listed under "Decided without asking". */
-  unasked?: boolean;
 }
 
 export type Row =
