@@ -26,8 +26,8 @@ const LABEL = 'text-muted-foreground text-meta flex items-center gap-2 pb-1.5 fo
 function Section({ label, count, aside, children }: { label: string; count?: number; aside?: ReactNode; children: ReactNode }) {
   return (
     <section aria-label={label} className="border-b px-4 py-4 last:border-b-0">
-      <h2 className={LABEL}>
-        {label}
+      <h2 className={cn(LABEL, !label && 'sr-only')}>
+        {label || 'Where it stands'}
         {count !== undefined && <span className="text-faint font-normal tabular-nums">{count}</span>}
         {aside && <span className="ml-auto font-normal">{aside}</span>}
       </h2>
@@ -302,7 +302,7 @@ export function Standing({ w, sheet, onSheet }: { w: WorkView; sheet: boolean; o
                 </div>
               </div>
             )}
-            <Section label="Where it stands">
+            <Section label="">
               <dl className="-my-1">
                 {work.aim && <Field label="Aim">{work.aim}</Field>}
                 {work.stands && <Field label="Stands at">{work.stands}</Field>}

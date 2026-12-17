@@ -60,7 +60,7 @@ export function withFocus(rows: Row[], now: number): Row[] {
     agentTitle: title,
     ...s,
   })
-  const turn = (id: string, at: number) => ({ id, status: 'completed', endedAt: iso(at), text: null, error: null, reason: null, forced: null })
+  const turn = (id: string, at: number) => ({ id, status: 'completed' as const, endedAt: iso(at), text: null, error: null, reason: null, forced: null })
   out.push(
     // Closed before the person last looked: no row above the box.
     helper('cs_partners_h0', 'Shortlist the HN launch sign-ups', day(12, 10, 2), {
@@ -92,7 +92,7 @@ export function withFocus(rows: Row[], now: number): Row[] {
     ref,
     title,
     state,
-    stateAt: state ? iso(at) : null,
+    stateAt: state ? at : null,
     meta: null,
     pull: null,
     createdAt: iso(at),
@@ -565,13 +565,13 @@ For the last two hours it needs real traffic, so I asked you whether to turn the
       j.say(r.stands ? `Starting. ${r.aim ? `The aim: ${r.aim.charAt(0).toLowerCase()}${r.aim.slice(1)}.` : ''}` : 'Starting.')
     })
     if (r.stands)
-      j.turn(`tn_${r.id}_1`, Math.max(created + 3_600_000, Date.parse(r.stateAt) - 2 * 3_600_000), { text: 'Continue.', by: 'platform' }, () => {
+      j.turn(`tn_${r.id}_1`, Math.max(created + 3_600_000, Date.parse(r.stateAt ?? r.createdAt) - 2 * 3_600_000), { text: 'Continue.', by: 'platform' }, () => {
         j.tool('Work through the plan', 5200)
         j.say(`Where it stands: ${r.stands}.`)
       })
     const ex = s?.lastExchange
-    if (ex?.reply) j.turn(ex.turnId, Date.parse(r.stateAt) - 60_000, { text: ex.input, by: 'me' }, () => j.say(ex.reply!))
-    if (r.finishLine) j.note(`✓ Finished: ${r.finishLine}`, Date.parse(r.finishedAt ?? r.stateAt))
+    if (ex?.reply) j.turn(ex.turnId, Date.parse(r.stateAt ?? r.createdAt) - 60_000, { text: ex.input, by: 'me' }, () => j.say(ex.reply!))
+    if (r.finishLine) j.note(`✓ Finished: ${r.finishLine}`, Date.parse(r.finishedAt ?? r.stateAt ?? r.createdAt))
     logs[r.sessionId] = j.done()
   }
   // An area's own session: its last exchange.
