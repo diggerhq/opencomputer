@@ -5,15 +5,21 @@
 // dashboard), and grants one to this thread or to all their threads. The
 // grant is checked again on submit: nobody grants a connection they do not
 // own, so the button carries no authority and forwarding it gives nothing.
-// Grants for everyone are an admin's, from the dashboard or the CLI.
+// Only people who can drive the session may click it (work 112, as for a
+// secret): anyone else in the thread is refused, privately, on click and on
+// submit. Grants for everyone are an admin's, from the dashboard or the CLI.
 
 import { base64url } from "../../../encoding/base64url.js";
+import { LOOKUP_FAILED_TEXT } from "../../../slack-api/threads.js";
 import type { SlackResult } from "../../../slack-api/web-api.js";
 
 export const CONNECTION_VIEW = "computer_connection";
 // GitHub is not here: the computer uses the organization's GitHub App.
 export const CONNECTION_SERVICES = ["linear", "gmail", "calendar", "drive", "sheets"] as const;
 const PREFIX = "cn:";
+
+/** Ephemeral or modal error: the clicker cannot drive the session that asked. */
+export const driversOnlyText = (name: string) => `Only people who can drive this session can grant it ${name}. Ask its owner to share it with you first.`;
 
 export interface ConnectionRequest {
   service: string;
@@ -39,6 +45,8 @@ interface Session {
 export interface ConnectionDeps {
   slack: (method: string, body: Record<string, unknown>) => Promise<SlackResult>;
   session: (key: string) => Session | undefined;
+  /** Whether the Slack user can drive (instruct) the session: its owner or a driver. May throw when Slack cannot be asked. */
+  instructs: (sessionKey: string, slackUserId: string) => Promise<boolean>;
   /** The dashboard user a Slack user linked with `!link`. */
   linkOfSlack: (slackUserId: string) => string | undefined;
   grantable: (dashboardUserId: string, service: string) => Promise<GrantableConnection[]>;
@@ -83,11 +91,13 @@ export function serviceName(service: string): string {
 type Block = Record<string, unknown>;
 const text = (t: string) => ({ type: "mrkdwn", text: t });
 const plain = (t: string) => ({ type: "plain_text", text: t.slice(0, 75) });
+/** The agent's reason, as text: no mentions, links or channel pings of its own on the bot's card. */
+const escapeMrkdwn = (t: string) => t.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 
 export function requestBlocks(d: ButtonData, reason: string): Block[] {
   const name = serviceName(d.s);
   return [
-    { type: "section", text: text(`:link: *This session asks to use ${name}*\n${reason.slice(0, 500)}`) },
+    { type: "section", text: text(`:link: *This session asks to use ${name}*\n${escapeMrkdwn(reason.slice(0, 500))}`) },
     { type: "actions", elements: [{ type: "button", text: plain(`Grant ${name}`), action_id: connectionButtonId(d), value: d.s, style: "primary" }] },
     { type: "context", elements: [text("Opens a private form listing your own connections. Nothing is granted until you choose.")] },
   ];
@@ -155,7 +165,7 @@ export class ComputerConnections {
     const r = await this.deps.slack("chat.postMessage", {
       channel: session.channelId,
       thread_ts: session.threadTs,
-      text: `This session asks to use ${serviceName(req.service)}: ${reason}`,
+      text: `This session asks to use ${serviceName(req.service)}: ${escapeMrkdwn(reason.slice(0, 500))}`,
       blocks: requestBlocks({ k: session.key, s: req.service }, reason),
     });
     if (!r.ok) throw new Error(`Slack post failed: ${r.error ?? "unknown_error"}`);
@@ -167,6 +177,10 @@ export class ComputerConnections {
     if (!d) return;
     const session = this.deps.session(d.k);
     const name = serviceName(d.s);
+    if (session) {
+      const refusal = await this.driverRefusal(session.key, ctx.userId, name);
+      if (refusal) return this.ephemeral(ctx, session, refusal);
+    }
     const user = this.deps.linkOfSlack(ctx.userId);
     let view: Record<string, unknown>;
     if (!session) {
@@ -213,6 +227,8 @@ export class ComputerConnections {
     if (scope !== "session" && scope !== "user") return { errors: { scope: "Choose who it is for." } };
     const session = this.deps.session(meta.k);
     if (!session) return { errors: { conn: "This session has ended." } };
+    const refusal = await this.driverRefusal(session.key, userId, serviceName(meta.s));
+    if (refusal) return { errors: { conn: refusal } };
     const user = this.deps.linkOfSlack(userId);
     if (!user) return { errors: { conn: "Link your Slack user to OpenComputer first (`!link`)." } };
     // The owner check: grantable lists only this person's own connections.
@@ -238,5 +254,24 @@ export class ComputerConnections {
         }
       },
     };
+  }
+
+  /** Why the Slack user may not grant a connection to the session, or undefined when they can drive it. */
+  private async driverRefusal(sessionKey: string, userId: string, name: string): Promise<string | undefined> {
+    try {
+      return (await this.deps.instructs(sessionKey, userId)) ? undefined : driversOnlyText(name);
+    } catch {
+      return LOOKUP_FAILED_TEXT;
+    }
+  }
+
+  private async ephemeral(ctx: OpenContext, session: Session, text: string): Promise<void> {
+    const r = await this.deps.slack("chat.postEphemeral", {
+      channel: ctx.channelId ?? session.channelId,
+      user: ctx.userId,
+      thread_ts: ctx.threadTs ?? session.threadTs,
+      text,
+    });
+    if (!r.ok) console.error("connection_refusal_failed", { error: r.error });
   }
 }
