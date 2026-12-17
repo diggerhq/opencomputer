@@ -38,6 +38,8 @@ import { readSession } from "./records.js";
 import { sessionIs, trackItRuns } from "./session-is.js";
 import type { PublishOwed } from "./tx.js";
 import * as work from "./work.js";
+import { areasCarry } from "./areas-carry.js";
+import { AREAS_CARRY } from "./schema-step6.js";
 
 export type OrgEnv = ActorEnv & TelemetryEnv & AttachmentsEnv & {
   SERVERLESS_AGENTS_DB?: D1Database;
@@ -237,6 +239,11 @@ export class OrgDurableObject extends DurableObject<OrgEnv> implements OrgRpc {
       // Armed once by a migration step (schema.ts): the default access the organization's Computer held, carried over.
       accessCarry: async () => {
         sessions.carryAccessDefaults(sql, await this.out.computer(this.org).accessCarry());
+      },
+      // Armed by schema step 6 (schema-step6.ts): what the copy to areas and work left to ordinary transactions; re-arms itself until done.
+      [AREAS_CARRY]: () => {
+        areasCarry(sql, Date.now(), this.emit);
+        this.flush();
       },
       age: () => {
         work.age(sql, Date.now());

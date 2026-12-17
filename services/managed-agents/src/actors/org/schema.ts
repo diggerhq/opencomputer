@@ -9,6 +9,7 @@
 
 import type { Sql } from "../../durable/sql.js";
 import { alarms } from "../../durable/alarms.js";
+import { areasStep } from "./schema-step6.js";
 
 /** The tables whose rows are in the feed, each with its key columns. `id` in a feed row is the last of them. */
 export const FEED_TABLES = {
@@ -38,7 +39,8 @@ export const FEED_CODECS: Record<FeedTable, Readonly<Record<string, ColumnCodec>
   session: {},
   place: { done_at: "time", brought_back_at: "time", earlier_at: "time", keep: "bool" },
   track: { former_names: "json", stand_at: "time", keep: "bool", done_at: "time" },
-  result: { state_at: "time", meta: "json", pull: "json" },
+  // `created_at` is step 6's (025 section 8.2); a time like every other, so a result's row says when it was made.
+  result: { state_at: "time", meta: "json", pull: "json", created_at: "time" },
   proposal: { args: "json" },
   doc: { spans: "json" },
   read: {},
@@ -144,6 +146,9 @@ export const STEPS: ((sql: Sql) => void)[] = [
   addAgentFiles,
   // CI runners (work 168): `meta.ci`, the organization's CI settings as JSON (org/ci-settings.ts); NULL is off.
   addCiSettings,
+  // Areas and work (design 025, section 8.2; work 171, section 4.2): the new tables and columns, and the copy
+  // of tracks, threads and proposals into them (schema-step6.ts). It adds and copies; it drops and rewrites nothing.
+  (sql) => areasStep(sql),
 ];
 
 /** `meta.ci` (work 168); only when missing, so `normaliseFolded` may run it too. */

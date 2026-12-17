@@ -61,15 +61,15 @@ describe("storage steps collapsed before the first deploy", () => {
   // The folded step alone: the attachment table (work 126) is a step of its own, after the fold.
   it("Org: a fresh store has the schema and the carry-over alarms the eight steps gave it", () => same("collapse-org", ORG_STEPS, ORG.slice(0, 1)));
   it("Org: a store that counted the old steps (6 or 8) is normalised to five, completed, and runs a step added since", async () => {
-    // What the areas migration appends: a step that makes the `area` table.
-    const sixth: Step = (sql) => void sql.exec("CREATE TABLE area (id TEXT PRIMARY KEY)");
+    // The five steps there were when the rule was written; the sixth (areas and work, schema-step6.ts) makes the `area` table.
+    const five = ORG.slice(0, FOLDED_STEPS);
     const normalised: Record<string, boolean[]> = {};
     const folded = (name: string, old: Step[]) =>
       fresh(name, (sql) => {
         migrate(sql, old);
         // As Org opens a store: the rule, then the steps. The second run finds nothing to do.
         normalised[name] = [normaliseFolded(sql), normaliseFolded(sql)];
-        migrate(sql, ORG);
+        migrate(sql, five);
       });
     // The first six of the eight: through `api_access_default`, as a development stack held it.
     const stopped = await folded("collapse-org-stopped", ORG_STEPS.slice(0, 6));
@@ -78,14 +78,14 @@ describe("storage steps collapsed before the first deploy", () => {
     const now = await fresh("collapse-org-whole", (sql) => {
       // A store never migrated, then one that counts five: neither is folded.
       normalised.now = [normaliseFolded(sql)];
-      migrate(sql, ORG);
+      migrate(sql, five);
       normalised.now.push(normaliseFolded(sql));
     });
     expect(normalised).toEqual({ "collapse-org-stopped": [true, false], "collapse-org-eight": [true, false], now: [false, false] });
     expect(FOLDED_STEPS).toBe(5);
     expect(stopped.applied).toBe(FOLDED_STEPS);
     expect(whole.applied).toBe(FOLDED_STEPS);
-    expect(now.applied).toBe(ORG.length);
+    expect(now.applied).toBe(five.length);
     expect(Object.keys(now.shape.tables)).toContain("attachment");
     expect(stopped.shape).toEqual(now.shape);
     expect(whole.shape).toEqual(now.shape);
@@ -94,10 +94,11 @@ describe("storage steps collapsed before the first deploy", () => {
     for (const name of ["collapse-org-stopped", "collapse-org-eight", "collapse-org-whole"]) {
       const after = await fresh(name, (sql) => {
         expect(normaliseFolded(sql)).toBe(false);
-        migrate(sql, [...ORG, sixth]);
+        migrate(sql, ORG);
         expect(normaliseFolded(sql)).toBe(false);
       });
-      expect(after.applied).toBe(ORG.length + 1);
+      expect(after.applied).toBe(FOLDED_STEPS + 1);
+      expect(ORG.length).toBe(FOLDED_STEPS + 1);
       expect(Object.keys(after.shape.tables)).toContain("area");
     }
   });

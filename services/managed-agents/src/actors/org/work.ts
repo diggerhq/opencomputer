@@ -18,6 +18,7 @@ import { parse } from "./parse-json.js";
 import { readPlace, readSession, readTrack, type PlaceRec, type SessionRec, type TrackRec } from "./records.js";
 import { statusOf, summaryOf, working } from "./summary.js";
 import { chunked } from "./feed.js";
+import { linkAreas } from "./areas-link.js";
 import { transact } from "./tx.js";
 import { audiencesOf, seesSession, seesTrack } from "./who-may.js";
 
@@ -124,9 +125,11 @@ export function linkPerson(sql: Sql, now: number, from: string, to: string): voi
     const old = `member:${from}`;
     const next = `member:${to}`;
     const owned = sql.exec<{ id: string; writers: string | null }>("SELECT id, writers FROM session WHERE owner = ?", from);
-    if (owned.length === 0) return;
     // A person's rows may be many: a new version every CHUNK_ROWS of them (`chunked`).
     const version = chunked(tx);
+    // Their areas, the asks addressed to them and what they have seen (work 171, section 4.2, rule 14); an area needs no session.
+    linkAreas(sql, from, to, version);
+    if (owned.length === 0) return;
     for (const table of FEED_KINDS) {
       for (const row of sql.exec<{ rowid: number; id: string }>(`SELECT rowid, ${feedKey(table)} AS id FROM ${table} WHERE audience = ? ORDER BY rowid`, old)) {
         sql.exec(`UPDATE ${table} SET audience = ?, version = ? WHERE rowid = ?`, next, version(), row.rowid);
