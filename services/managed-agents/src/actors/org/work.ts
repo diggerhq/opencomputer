@@ -1,6 +1,7 @@
 // Org's arrows in from the machine and GitHub, the work reads, the digest, the Slack echo
 // and ageing (spec 36.1, 37.1, 40.6, 40.8, 40.9). Pure functions over `Sql`.
 
+import { searchAreas } from "./area-reads.js";
 import { readWork, workOfSession } from "./area-records.js";
 import { waitHappened } from "./mutations/area-effects.js";
 import type { DocRev, MachinePub, MutateReply, Overview, PullPub, ResultRow, ReviewRow, Row, SlackEcho } from "./contract.js";
@@ -262,6 +263,8 @@ export function search(sql: Sql, p: Principal, q: { q: string; limit?: number })
     const s = readSession(sql, r.session_id);
     if (s && seesSession(sql, p, s)) rows.push(forClient(feedRow("result", r)));
   }
+  // Areas and work (025, section 8.4): with what room is left.
+  if (!full()) rows.push(...searchAreas(sql, p, q.q, limit - rows.length));
   return { rows };
 }
 

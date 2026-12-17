@@ -8,6 +8,7 @@
 
 import type { Principal } from "../../../auth/principal.js";
 import { isId, mintId } from "../../../ids/session-ids.js";
+import { overviewWork } from "../area-reads.js";
 import { areaAudience, defaultArea, isAreaId, isWorkId, readArea, readAsk, readWork, type AreaRec, type WorkRec } from "../area-records.js";
 import { isPerson } from "../audience.js";
 import type { EdgeFacts } from "../contract.js";
@@ -151,7 +152,9 @@ const workStart: MutationFn = (tx, p, args, edge) => {
     tx.version(),
     session.audience,
   );
-  const said = saidOf(args.said) ?? undefined;
+  // The line the work is from: the turn named, or the person's turn that one handed on (the edge read it from the log).
+  const named = saidOf(args.said);
+  const said = (named ? (edge.said?.origin ?? named) : null) ?? undefined;
   tx.start(sessionId, { firstInput: brief, turnId: (args.turnId as string | undefined) ?? undefined, as: p.kind === "platform" ? undefined : p, attachments: (args.attachments as never[] | undefined) ?? undefined, ...(said ? { said } : {}) });
   tx.sendAccess(sessionId);
   if (area.session_id !== null) tx.sendAccess(area.session_id);
@@ -236,7 +239,8 @@ const workReport: MutationFn = (tx, p, args) => {
   // It has spoken: the product's "it has said nothing" is over.
   const cleared = withdrawAsks(tx, "work_id = ? AND source = 'product' AND cause = 'quiet'", [w.id], "rule:follow");
   occurWork(tx, w, "work.reported", by);
-  return applied({ work: workRow(tx, w.id), cleared });
+  // The standing as it now is, in the overview's shape: what the tool that reported echoes (`list_work`'s lines).
+  return applied({ work: overviewWork(tx.sql, tx.now, readWork(tx.sql, w.id)!), cleared });
 };
 
 // ------------------------------------------------------------------ finish, end, reopen

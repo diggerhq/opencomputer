@@ -231,7 +231,7 @@ describe('start_work, start_session, tell', () => {
     const t = rig(AREA, { startWork: (b) => ({ workId: b.workId, sessionId: CS2, title: 'Fix the export' }) });
     const r = await t.run('start_work', { brief: 'Fix the CSV export: totals are off by a cent.' });
     const body = t.calls[0].args[0] as { workId: string };
-    expect(body).toEqual({ areaId: AR, workId: expect.stringMatching(/^wk_[0-9a-hjkmnp-tv-z]{16}$/), brief: 'Fix the CSV export: totals are off by a cent.', said: { sid: CS, turnId: 'turn_1' } });
+    expect(body).toEqual({ areaId: AR, workId: expect.stringMatching(/^wk_[0-9a-hjkmnp-tv-z]{16}$/), brief: 'Fix the CSV export: totals are off by a cent.', said: { session: CS, turn: 'turn_1' } });
     expect(r.text).toBe(`Started ${body.workId} "Fix the export" (session ${CS2}). It reports to the person itself; you are told when it finishes or needs something.`);
     await t.run('start_work', { brief: 'Another', title: 'T', why: 'It keeps coming up' });
     expect(t.calls[1].args[0]).toMatchObject({ title: 'T', why: 'It keeps coming up' });
@@ -265,7 +265,7 @@ describe('start_work, start_session, tell', () => {
   it('a hand-on carries `said`; with no turn to name it is refused not_said here, and Org\'s own refusal is passed on', async () => {
     const t = rig(AREA);
     const r = await t.run('tell', { to: WK, text: 'This is yours.', handOn: true });
-    expect(t.calls[0].args[0]).toEqual({ id: 'toolu_1', to: WK, text: 'This is yours.', handOn: true, said: { sid: CS, turnId: 'turn_1' } });
+    expect(t.calls[0].args[0]).toEqual({ id: 'toolu_1', to: WK, text: 'This is yours.', handOn: true, said: { session: CS, turn: 'turn_1' } });
     expect(r.text).toContain("The person's line went with it");
     const none = rig(AREA, {}, { turn: null });
     expect(await none.run('tell', { to: WK, text: 'T', handOn: true })).toEqual({ text: 'not told: refused not_said: this turn has no line of a person to hand on', failed: true });

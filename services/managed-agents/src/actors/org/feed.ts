@@ -1,7 +1,7 @@
 // Org's feed, occurrence stream, mutation envelope and summary slot (spec 37.1, 37.3, 40.3, 40.4).
 // Pure functions over `Sql`.
 
-import type { FeedFrame, FeedPush, MutateReply, MutateRequest, Occurrence, Row, SummaryPub } from "./contract.js";
+import type { EdgeFacts, FeedFrame, FeedPush, MutateReply, MutateRequest, Occurrence, Row, SummaryPub } from "./contract.js";
 import type { Summary } from "../session-log/contract.js";
 import { LIVE_PROTOCOL } from "../live/contract.js";
 import { cursor } from "../../durable/cursor.js";
@@ -216,8 +216,8 @@ export function occurrences(sql: Sql, p: Principal, q: { after?: string; limit?:
 
 type MutateError = Extract<MutateReply, { error: unknown }>["error"];
 
-function apply(tx: Tx, p: Principal, m: MutateRequest): { protocol: typeof LIVE_PROTOCOL; value?: unknown } | { error: MutateError } {
-  const out = runMutation(tx, p, m.name, m.args, { person: m.person, merge: m.merge, revert: m.revert });
+function apply(tx: Tx, p: Principal, m: MutateRequest, facts: TurnFacts): { protocol: typeof LIVE_PROTOCOL; value?: unknown } | { error: MutateError } {
+  const out = runMutation(tx, p, m.name, m.args, { person: m.person, merge: m.merge, revert: m.revert, ...facts });
   if (out.ok) return { protocol: LIVE_PROTOCOL, ...(out.value !== undefined ? { value: out.value } : {}) };
   const { ok: _ok, ...error } = out;
   return { error: error as MutateError };
@@ -239,10 +239,13 @@ export function replayOf(sql: Sql, p: Principal, key: string, hash: string): Mut
 }
 
 /** `hash`: the request's (name and args). With an `Idempotency-Key`, a retry gets the first reply, `version` included. */
-export function mutate(sql: Sql, now: number, p: Principal, m: MutateRequest, hash: string): MutateReply {
+/** What the logs said of the turn a call was made in and of the turn its `said` names (the actor asks them before the transaction). */
+export type TurnFacts = Pick<EdgeFacts, "cause" | "said">;
+
+export function mutate(sql: Sql, now: number, p: Principal, m: MutateRequest, hash: string, facts: TurnFacts = {}): MutateReply {
   return transact(sql, now, (tx) => {
     const run = (): MutateReply => {
-      const reply = apply(tx, p, m);
+      const reply = apply(tx, p, m, facts);
       return "error" in reply ? reply : { ...reply, version: tx.changed ? tx.version() : metaOf(sql).version };
     };
     const key = m.idem !== undefined ? idemKey(p, m.idem) : null;

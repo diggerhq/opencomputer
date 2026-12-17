@@ -9,6 +9,8 @@ import type { PublicComputerState } from "../computer/contract.js";
 // The protocol number a feed frame and a mutation's reply carry is Live's: one constant (work 171, 3.1).
 import type { LIVE_PROTOCOL } from "../live/contract.js";
 import type { Summary } from "../session-log/contract.js";
+import type { AreasOverview, NotesRead, NotesRevision } from "./area-reads.js";
+import type { WorkState } from "./mutations/work-state.js";
 import type { Attachment, AttachmentFailure, AttachmentMeta, AttachmentSpec } from "./attachments.js";
 
 export type { Attachment, AttachmentExternal, AttachmentFailure, AttachmentMeta, AttachmentSpec } from "./attachments.js";
@@ -19,6 +21,7 @@ export { attachmentKey, attachmentsOf, type Attachments, type AttachmentsEnv } f
 
 /** The mutation table: the API's `/work` routes match it (org/mutations/table.ts, which the SDK copies). */
 export { EDGE_MUTATIONS, matchMutation } from "./mutations/table.js";
+export { isAreaId, isAskId, isWorkId } from "./area-records.js";
 
 /** The `session` feed row and the API's object (spec 35.1): today's `Session` and Org's fields. */
 export interface SessionRow extends Session {
@@ -194,6 +197,8 @@ export type MutateRequest = {
   args: unknown;
   idem?: string;
   trace?: string;
+  /** The turn the call was made in (`x-oc-turn`), as its caller says: Org asks the caller's log who wrote it (025, section 8.8). Not part of what a retry must repeat. */
+  turn?: string;
   /** A member's or key's name and email, from the edge's credential, never a body's: `Session.owner` of a session the mutation makes (`track.create`'s agent). */
   person?: { name: string | null; email: string | null };
   /** What GitHub did, as the edge saw it, never a body's: `result.merge` and `result.revert` record it (http/api/result-merge.ts). */
@@ -205,7 +210,7 @@ export type EdgeFacts = Pick<MutateRequest, "person" | "merge" | "revert"> & {
   /** The turn the call was made in (`x-oc-turn`), as the caller's log has it (025, section 8.8): every op it writes carries it. */
   cause?: { session: string; turn: string; person: boolean } | null;
   /** The turn `args.said` names, as that session's log has it: `person` when a person wrote it. */
-  said?: { session: string; turn: string; person: boolean } | null;
+  said?: { session: string; turn: string; person: boolean; origin?: { session: string; turn: string } } | null;
 };
 /** A merge GitHub made, of the commit `head`. `method` null: the pull request was found merged. */
 export type MergeFacts = { number: number; base: string; head: string; method: MergeMethod | null; sha: string | null; branchDeleted: boolean };
@@ -215,7 +220,27 @@ export type MutateReply =
   /** `version`: the feed version that holds the effect; a client's feed that reached it shows it. */
   | { protocol: typeof LIVE_PROTOCOL; version: number; value?: unknown }
   | { error: { code: "refused" | "not_found" | "taken" | "conflict" | "idempotency_conflict" | "invalid_request" | "forbidden"; message?: string; reason?: string; [field: string]: unknown } };
-export type Overview = { tracks: unknown[]; threads: unknown[] };
+/** `GET /work/overview`: the tracks and threads of before areas, and with them what areas and work read (`AreasOverview`, area-reads.ts) until the clients are cut over. */
+export type Overview = { tracks: unknown[]; threads: unknown[] } & Partial<AreasOverview>;
+export type OverviewQuery = { area?: string; state?: WorkState; limit?: number };
+/** `POST /work/tell` (025, section 8.8). `said`: the turn a hand-on carries. */
+export type TellRequest = { id: string; to: string; text: string; handOn?: boolean; blocking?: boolean; said?: { session: string; turn: string }; turn?: string; trace?: string };
+export type TellReply =
+  | { ok: true; id: string; to: { kind: "area" | "work" | "session"; id: string; name: string | null; sessionId: string }; delivery: "delivered" | "queued" | "digest" }
+  | { ok: false; code: "not_found" | "refused" | "invalid_request" | "forbidden"; reason?: string; message?: string };
+/** One of the reads of areas and work (025, section 8.4, "Reads"; area-reads.ts). */
+export type AreaRead =
+  | { read: "areas" }
+  | { read: "sessions"; area?: string; work?: string; before?: string; limit?: number }
+  | { read: "session"; sid: string }
+  | { read: "items"; area?: string; state?: "lapsed" | "ended"; before?: string; limit?: number }
+  | { read: "item"; workId: string }
+  | { read: "results"; area?: string; before?: string; limit?: number }
+  | { read: "ops"; session: string; turn: string }
+  | { read: "notes"; areaId: string }
+  | { read: "notesRevisions"; areaId: string };
+/** What a read answers: rows (a page's with `next`), an area's notes or their revisions. Null: what it names is not there for the caller. */
+export type AreaReadReply = { rows: Row[]; next?: string | null } | { notes: NotesRead } | { revisions: NotesRevision[] } | null;
 export type SlackEcho =
   | { kind: "refused"; threadKey: string; person: string; code: string }
   | { kind: "machine"; state: MachineState; threadKeys: string[] };
@@ -260,7 +285,11 @@ export interface OrgRpc {
   mergeStart(p: Principal, id: string, m: Pick<MutateRequest, "name" | "args" | "idem">): Promise<Reply<{ result: ResultRow; replay: MutateReply | null }>>;
   /** The merge (of `head`) or revert `p` is about to ask GitHub for, so the webhook of it is theirs and nobody else begins one; null: GitHub refused, it is off. */
   mergeIntent(p: Principal, id: string, intent: { head: string } | "revert" | null): Promise<Reply<object>>;
-  overview(p: Principal): Promise<Overview>;
+  /** Null: the area `q` names is not there for the caller. */
+  overview(p: Principal, q?: OverviewQuery): Promise<Overview | null>;
+  areaRead(p: Principal, q: AreaRead): Promise<AreaReadReply>;
+  /** A message from a session's agent to a session it reaches. Not a mutation: it writes no op. */
+  tell(p: Principal, m: TellRequest): Promise<TellReply>;
   /** tell_track: the agent session of the caller's track. */
   trackAgent(p: Principal): Promise<string | null>;
   /** A track's `doc` row (doc_read): its agent cannot read it from the feed. */

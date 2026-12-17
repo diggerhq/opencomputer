@@ -28,10 +28,10 @@ describe('the Org client', () => {
     await org.holdTo(AR, { heldTo: 'H' }, 'k8');
     await org.ask(ASK, { kind: 'provide', line: 'L', why: 'W', accepts: 'text' }, 'k9');
     await org.withdraw(ASK, { why: 'W' }, 'k10');
-    await org.startWork({ areaId: AR, workId: WK, brief: 'Do it', said: { sid: CS, turnId: 'turn_9' } }, 'k11');
+    await org.startWork({ areaId: AR, workId: WK, brief: 'Do it', said: { session: CS, turn: 'turn_9' } }, 'k11');
     await org.startSession({ sid: CS, parent: 'cs_0000000000000001', task: 'Look' }, 'k12');
     await org.stop(WK, {}, 'k13');
-    await org.tell({ id: 'k14', to: AR, text: 'T', handOn: true, said: { sid: CS, turnId: 'turn_9' } }, 'k14');
+    await org.tell({ id: 'k14', to: AR, text: 'T', handOn: true, said: { session: CS, turn: 'turn_9' } }, 'k14');
     await org.notes(AR);
     await org.saveNotes(AR, { baseRev: 2, text: 'N' }, 'k15');
     await org.addResult(RES, { sid: CS, kind: 'page', ref: 'https://x', title: 'X' }, 'k16');
@@ -48,10 +48,10 @@ describe('the Org client', () => {
       ['PUT', `/work/areas/${AR}/held-to`, { body: { heldTo: 'H' }, key: 'k8', turn }],
       ['PUT', `/work/asks/${ASK}`, { body: { kind: 'provide', line: 'L', why: 'W', accepts: 'text' }, key: 'k9', turn }],
       ['POST', `/work/asks/${ASK}/withdraw`, { body: { why: 'W' }, key: 'k10', turn }],
-      ['POST', '/work/items', { body: { areaId: AR, workId: WK, brief: 'Do it', said: { sid: CS, turnId: 'turn_9' } }, key: 'k11', turn }],
+      ['POST', '/work/items', { body: { areaId: AR, workId: WK, brief: 'Do it', said: { session: CS, turn: 'turn_9' } }, key: 'k11', turn }],
       ['POST', '/work/sessions', { body: { sid: CS, parent: 'cs_0000000000000001', task: 'Look' }, key: 'k12', turn }],
       ['POST', `/work/sessions/${WK}/stop`, { body: {}, key: 'k13', turn }],
-      ['POST', '/work/tell', { body: { id: 'k14', to: AR, text: 'T', handOn: true, said: { sid: CS, turnId: 'turn_9' } }, key: 'k14', turn }],
+      ['POST', '/work/tell', { body: { id: 'k14', to: AR, text: 'T', handOn: true, said: { session: CS, turn: 'turn_9' } }, key: 'k14', turn }],
       ['GET', `/work/areas/${AR}/notes`, { turn }],
       ['PUT', `/work/areas/${AR}/notes`, { body: { baseRev: 2, text: 'N' }, key: 'k15', turn }],
       ['PUT', `/work/results/${RES}`, { body: { sid: CS, kind: 'page', ref: 'https://x', title: 'X' }, key: 'k16', turn }],

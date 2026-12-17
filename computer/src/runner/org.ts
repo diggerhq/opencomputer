@@ -34,8 +34,8 @@ export type Span = { from: number; to: number; by: string };
 
 /** The turn a call is made in and the session making it: what a hand-on and `work.start` carry as `said` (8.8). */
 export interface Said {
-  sid: string;
-  turnId: string;
+  session: string;
+  turn: string;
 }
 
 // ---- the overview read: what list_work returns and the note is built from (8.9, 8.10)
