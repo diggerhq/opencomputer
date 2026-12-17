@@ -32,7 +32,7 @@ export function blockedReason(part: Part, name: string): string {
   if (name === 'AskUserQuestion') {
     return part === 'helper'
       ? 'AskUserQuestion is not available. A helper does not ask the person. Start your last line with BLOCKED: and say what you need, or tell your parent with blocking: true.'
-      : 'AskUserQuestion is not available. Ask the person with the ask tool (mcp__calvin__ask): it carries the reason, your recommendation and what happens if nobody answers.';
+      : 'AskUserQuestion is not available. Ask the person with the ask tool (mcp__calvin__ask): it carries what the question blocks and your recommendation, and does not hold your turn.';
   }
   if (name === 'Agent' || name === 'Task') return `${name} is not available to an area's session. Labour for an area goes to work (start_work) or to a helper (start_session), where the person can see and stop it.`;
   return `${name} is not available to an area's session: it routes and answers. Start work for this (start_work), or a helper when it is only digging (start_session).`;

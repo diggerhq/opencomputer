@@ -9,8 +9,8 @@
 // session becomes one line (`changed`), sent with the next input.
 //
 // Invariants: the note is never part of what the event log records as the
-// message; a failed read still yields a note, from the spec alone, that says
-// to call list_work; a session with no part has no note here.
+// message; a failed or slow read still yields a note, from the spec alone,
+// that says to call list_work; a session with no part has no note here.
 
 import type { PartSpec } from '../protocol.js';
 import type { Overview } from './org.js';
@@ -20,6 +20,8 @@ import { stamp, zoneOf } from './times.js';
 import { block, cut, quoted } from './wrap.js';
 
 const MAX_INSTRUCTIONS = 20_000;
+/** How long a message waits for the note's read of Org; past it the note is the spec's facts alone. */
+export const NOTE_READ_MS = 3_000;
 const SLACK_LINE = 'The person talks to you in a Slack thread and your replies post there; the four lines are what they see in the app.';
 
 const opening = (s: PartSpec, o: Overview | undefined): string => {
@@ -65,8 +67,10 @@ export function noteText(spec: PartSpec, o: Overview | undefined, c: { now: numb
 export function partNote(p: Parts): Promise<string> | undefined {
   const spec = p.spec();
   if (!spec) return undefined;
-  return readOverview(p)
-    .catch(() => undefined)
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<undefined>((done) => void (timer = setTimeout(() => done(undefined), NOTE_READ_MS)));
+  return Promise.race([readOverview(p).catch(() => undefined), late])
+    .finally(() => clearTimeout(timer))
     .then((o) => noteText(spec, o, { now: p.now(), zone: zoneOf(o?.zone ?? p.person.zone), slack: p.slack(), person: o?.person ?? p.person.name }));
 }
 

@@ -8,8 +8,10 @@
 // before, and is refused the new ones without a call (part.ts); a session
 // with a part is refused a tool of tracks with the name of the tool that
 // replaced it, and nothing is called; where both lists have a name, one tool
-// carries the wider schema and the part decides which body runs.
+// carries the wider schema and the part decides which body runs, a session
+// with no part being held to the schema of before.
 
+import { z } from 'zod';
 import type { PartSpec } from '../protocol.js';
 import type { Parts } from './part.js';
 import type { CalvinTool } from './tool.js';
@@ -54,7 +56,14 @@ export function switched(before: CalvinTool[], parts: CalvinTool[], p: Parts): C
         ...now,
         description: `${now.description}\nIn a session with no area or work: ${old.description}`,
         alwaysLoad: now.alwaysLoad || old.alwaysLoad,
-        handler: (args, call) => (specOf(p) ? now.handler(args, call) : old.handler(args, call)),
+        handler: (args, call) => {
+          if (specOf(p)) return now.handler(args, call);
+          // The wider schema let the input through; a session with no part is held to the schema it had.
+          const was = z.object(old.inputSchema).safeParse(args);
+          if (was.success) return old.handler(was.data, call);
+          const issues = was.error.issues.map((i) => `${i.path.join('.') || '(input)'}: ${i.message}`).join('; ');
+          return Promise.resolve(said(`Invalid arguments for tool ${old.name}: ${issues}`, true));
+        },
       };
     }
     const instead = INSTEAD[old.name];

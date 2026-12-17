@@ -100,7 +100,7 @@ export function threadTools(w: Work) {
     },
     async ({ thread, text: body }) => {
       const own = w.session().slackThread;
-      if (!own) return said('not posted: only a session started in Slack posts to a Slack thread', true);
+      if (!own) return said(w.session().part ? 'This session is not connected to Slack.' : 'not posted: only a session started in Slack posts to a Slack thread', true);
       if (body.length > MAX_POST_CHARS) return said(`text is ${body.length} characters; at most ${MAX_POST_CHARS}`, true);
       const to = slackLink(thread.trim());
       if (!to) return said('not posted: give the thread\'s Slack link', true);

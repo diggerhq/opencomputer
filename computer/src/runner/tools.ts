@@ -27,7 +27,7 @@ import { previewTools } from './preview.js';
 import { threadTools } from './threads.js';
 import type { CalvinTool } from './tool.js';
 import { trackTools } from './track-tools.js';
-import type { Work } from './work.js';
+import { said, type Work } from './work.js';
 import { workTools } from './work-tools.js';
 
 /** The tools of tracks and threads and the tools of areas and work, as one list (part-switch.ts). */
@@ -37,10 +37,25 @@ function workList(cwd: () => string, w: Work): CalvinTool[] {
   return switched(before, [...standingTools(p), ...askTools(p), ...routingTools(cwd, p), ...notesTools(p), ...seenTools(p)], p);
 }
 
+/** post_card as it was; a session with a part and no Slack surface is told so (design 025 section 8.10, refusals by part). */
+function cardTool(card: CardSender, w: Work | undefined): CalvinTool {
+  const t = postCardTool(card) as CalvinTool;
+  if (!w) return t;
+  const unconnected = () => {
+    try {
+      const s = w.session();
+      return !!s.part && !s.slackThread;
+    } catch {
+      return false; // no session yet: as before
+    }
+  };
+  return { ...t, handler: (args, call) => (unconnected() ? Promise.resolve(said('This session is not connected to Slack.', true)) : t.handler(args, call)) };
+}
+
 export function calvinTools(cwd: () => string, hooks: SessionHooks, send: FileSender, card: CardSender): CalvinTool[] {
   return [
     sendFileTool(send),
-    postCardTool(card),
+    cardTool(card, hooks.work),
     ...(hooks.work ? workList(cwd, hooks.work) : []),
     ...(hooks.work ? [deviceTool(hooks.work, hooks.secrets && ((layer, vars) => hooks.secrets!.layer(layer, vars)))] : []),
     ...(hooks.checkout ? [checkoutTool(hooks.checkout, () => linkRepoSkills(cwd()))] : []),

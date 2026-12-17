@@ -21,6 +21,7 @@ import { performance } from 'node:perf_hooks';
 import { Effect, Stream } from 'effect';
 import { log } from '../../../log.js';
 import { userContent } from '../../attachments.js';
+import { appended } from '../../part-rules.js';
 import { SYSTEM_APPEND } from '../../system-prompt.js';
 import {
   type Admission,
@@ -212,7 +213,8 @@ export class CodexHarness implements Harness {
       model: this.model,
       approvalPolicy: policyOf(this.mode),
       sandbox: 'danger-full-access',
-      developerInstructions: SYSTEM_APPEND,
+      // A session with a part: its surface's text, then the part rule (part-rules.ts); with none, as before.
+      developerInstructions: appended(spec.of) ?? SYSTEM_APPEND,
       modelProvider: PROVIDER,
       dynamicTools: this.served.specs(),
     };

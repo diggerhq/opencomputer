@@ -81,6 +81,7 @@ export class Session {
   private used = false;
   /** The role note (role-notes.ts) went into the current harness's context, and no compaction has summarised it since. */
   private noted = false;
+  private noting?: Promise<string>;
   private touched = false;
   private timeline = new Timeline(
     () => this.out,
@@ -195,9 +196,10 @@ export class Session {
     else if (this.busy) this.rotate();
     let h = this.ensureHarness();
     // A session with a part is told its facts (part-note.ts), read from Org now; with no part `note` is undefined and nothing waits.
-    const note = this.noted ? undefined : this.hooks.note?.();
+    // Messages sent while it is being read share the one read and go on in the order they came; the first carries the note.
+    const note = this.noted ? undefined : (this.noting ??= this.hooks.note?.());
     const front = note && (await note);
-    if (note) h = this.ensureHarness();
+    if (note) (this.noting = undefined), (h = this.ensureHarness());
     const body = this.notes.with(this.noted ? text : front ? `${front}\n\n${text}` : prefaced(this.hooks.work, text));
     (this.used = true), (this.noted = true);
     if (this.busy) this.pending = true;

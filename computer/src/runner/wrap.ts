@@ -18,7 +18,7 @@ export function cut(text: string, limit: number, mark = '[cut]'): string {
 }
 
 /** An attribute's value: one line, with nothing that could end the attribute or the tag. */
-const attr = (v: string) => v.replace(/["<>\r\n]+/g, ' ').trim().slice(0, 200);
+const attr = (v: string) => v.replace(/["<>\s]+/g, ' ').trim().slice(0, 200);
 
 /** `text` in a block of its kind; `attrs` say where it is from (`from`, `by`, `what`). */
 export function block(kind: BlockKind, text: string, attrs: Record<string, string | undefined> = {}, tag = randomBytes(4).toString('hex')): string {
