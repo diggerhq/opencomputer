@@ -1,4 +1,5 @@
 import type { Row } from '@opencomputer/sdk/computer'
+import type { Host } from '../host'
 import type { Delta } from './area-rows'
 
 // What the store of areas and work stands on: the rows, live, and the acts a
@@ -51,4 +52,8 @@ export interface AreasSource {
   say(a: SayArgs): Promise<void>
   start(a: StartArgs): Promise<void>
   mutate(name: string, args: Record<string, unknown>): Promise<void>
+  // What the conversation component (ui/SessionView.tsx) reads one session's
+  // transcript through, for the in-depth view: a `Host` of today's surface.
+  // Closed when the view closes. A source without it shows no transcript.
+  conversations?(): { host: Host; close(): void }
 }

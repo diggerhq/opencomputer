@@ -10,8 +10,16 @@ export type Location = (
   | { screen: 'focus'; work: string }
   | { screen: 'focus'; area: string }
   | { screen: 'needs'; ask?: string }
-  | { screen: 'sessions'; filter: { area?: string; work?: string }; session?: string }
+  | { screen: 'sessions'; filter: SessionsFilter; session?: string }
 ) & { result?: string }
+
+// The in-depth view's filters, as the address keeps them (`?area=&work=&is=&since=`).
+export interface SessionsFilter {
+  area?: string
+  work?: string
+  state?: string
+  since?: string
+}
 
 export const HOME: Location = { screen: 'home' }
 
@@ -26,11 +34,15 @@ export function parsePath(path: string, search = ''): { loc: Location; start: bo
   const result = q.get('r') ?? undefined
   const done = (loc: Location, start = false) => ({ loc: result ? { ...loc, result } : loc, start })
   const filter = () => {
-    const f: { area?: string; work?: string } = {}
+    const f: SessionsFilter = {}
     const area = q.get('area')
     const work = q.get('work')
+    const state = q.get('is')
+    const since = q.get('since')
     if (area) f.area = area
     if (work) f.work = work
+    if (state) f.state = state
+    if (since) f.since = since
     return f
   }
   if (p[0] === 'a' && p[1]) {
@@ -79,6 +91,8 @@ export function printLocation(loc: Location): string {
       path = loc.session ? `/sessions/${e(loc.session)}` : '/sessions'
       if (loc.filter.area) q.set('area', loc.filter.area)
       if (loc.filter.work) q.set('work', loc.filter.work)
+      if (loc.filter.state) q.set('is', loc.filter.state)
+      if (loc.filter.since) q.set('since', loc.filter.since)
       break
   }
   if (loc.result) q.set('r', loc.result)

@@ -1,5 +1,7 @@
 import { makeId, workIdOf, type AskRow, type OpRow, type ResultRow, type Row, type SeenRow, type SessionRow, type WorkRow } from '@opencomputer/sdk/computer'
 import { fixture, ME, NAME, ORG } from './areas-fixture'
+import { sessionsFixture } from './sessions-fixture'
+import { demoConversations, runLive, type ConversationHost } from './sessions-live'
 import { newSessionRow, newWorkRow } from './store/area-rows'
 import type { AreasSource, SayArgs, SourceEvents, StartArgs, Status } from './store/areas-source'
 import { clock } from './store/times'
@@ -44,7 +46,9 @@ export function demoAreas(o: { state?: DemoState; now?: () => number } = {}): Ar
   const key = (r: { kind: string; id: string }) => `${r.kind}:${r.id}`
   const seed = (): Row[] => {
     if (state === 'loading') return []
-    const all = fixture(now())
+    const base = fixture(now())
+    // The in-depth view's sessions, laid over the fixture's (a later row replaces an earlier one).
+    const all = [...base, ...sessionsFixture(now(), base)]
     if (state !== 'empty') return all
     // A person who has not started anything: the default area, and nothing in it.
     return all
@@ -54,6 +58,8 @@ export function demoAreas(o: { state?: DemoState; now?: () => number } = {}): Ar
   for (const r of seed()) held.set(key(r), r)
 
   let on: SourceEvents | null = null
+  // The transcripts open in the in-depth view (sessions-live.ts), told of every row written.
+  const convos = new Set<ConversationHost>()
   const timers = new Set<ReturnType<typeof setTimeout>>()
   const later = (wait: number, fn: () => void) => {
     const t = setTimeout(() => {
@@ -69,6 +75,7 @@ export function demoAreas(o: { state?: DemoState; now?: () => number } = {}): Ar
     const out = rows.map((r) => ({ ...r, version: (held.get(key(r))?.version ?? 0) + 1 }) as Row)
     for (const r of out) held.set(key(r), r)
     on?.delta({ put: out })
+    if (out.some((r) => r.kind === 'session' || r.kind === 'result')) for (const c of convos) c.rows([...held.values()])
   }
   const gone = (...rows: { kind: string; id: string }[]) => {
     for (const r of rows) held.delete(key(r))
@@ -405,7 +412,82 @@ export function demoAreas(o: { state?: DemoState; now?: () => number } = {}): Ar
       }
       case 'undo':
         return undo(id('op'))
+      // The in-depth view's menu (design 025 section 5.6).
+      case 'session.stop': {
+        const sid = id('session')
+        for (const c of convos) c.stop(sid)
+        return stopSession(sid)
+      }
+      case 'session.rename':
+        return patch('session', id('session'), { title: id('title'), titleBy: 'user' })
+      case 'session.delete': {
+        const s = get('session', id('session'))
+        if (!s || s.part !== 'helper') throw new Error('only a helper can be deleted')
+        on?.doing(s.id, null)
+        return gone({ kind: 'session', id: s.id })
+      }
     }
+  }
+
+  // ---- the in-depth view's sessions ----
+
+  const stopSession = (sid: string) => {
+    const s = get('session', sid)
+    if (!s || (s.status !== 'running' && s.status !== 'starting' && s.status !== 'waiting')) return
+    on?.doing(sid, null)
+    put({
+      ...s,
+      status: 'idle',
+      activeTurnId: null,
+      subagents: [],
+      asks: s.asks.filter((a) => a.status !== 'open'),
+      lastActiveAt: iso(),
+      lastTurn: { id: s.activeTurnId ?? makeId('tn'), status: 'cancelled', endedAt: iso(), text: null, error: null, reason: 'interrupted', forced: false },
+    })
+  }
+  // Sessions the transcript's box set running, which end when their turn does.
+  const played = new Set<string>()
+  const conversations = () => {
+    const c = demoConversations({
+      principal: { org: ORG, subject: ME },
+      name: NAME,
+      rows: () => [...held.values()],
+      acts: {
+        answered(sid, askId, allow) {
+          const s = get('session', sid)
+          if (!s) return
+          put({ ...s, asks: s.asks.filter((a) => a.id !== askId), status: 'running', lastActiveAt: iso() })
+          later(allow ? 6000 : 2500, () =>
+            exchangeDone(sid, allow ? 'The backfill ran against the replica: every November total matches Stripe to the cent.' : 'Understood: I will check the totals from the exported CSVs instead.'),
+          )
+        },
+        replied(sid, input, phase, reply) {
+          const s = get('session', sid)
+          if (!s) return
+          const turnId = s.lastExchange?.state === 'working' ? s.lastExchange.turnId : makeId('tn')
+          const lastExchange = { turnId, input: input.replace(/\s+/g, ' ').slice(0, 300), by: ME, reply: reply ?? null, state: phase }
+          if (phase === 'working' && s.status !== 'running') {
+            played.add(sid)
+            return put({ ...s, lastExchange, status: 'running', activeTurnId: turnId, lastActiveAt: iso() })
+          }
+          if (played.delete(sid)) return put({ ...s, lastExchange, status: 'idle', activeTurnId: null, lastText: reply ?? s.lastText, lastActiveAt: iso() })
+          put({ ...s, lastExchange, lastActiveAt: iso() })
+        },
+        stopped: (sid) => stopSession(sid),
+      },
+    })
+    convos.add(c)
+    return {
+      host: c,
+      close: () => {
+        convos.delete(c)
+        c.close()
+      },
+    }
+  }
+  const exchangeDone = (sid: string, text: string) => {
+    const s = get('session', sid)
+    if (s) put({ ...s, status: 'idle', activeTurnId: null, lastText: text, lastActiveAt: iso(), lastTurn: { id: makeId('tn'), status: 'completed', endedAt: iso(), text, error: null, reason: null, forced: null } })
   }
 
   let status: Status = 'connecting'
@@ -427,6 +509,14 @@ export function demoAreas(o: { state?: DemoState; now?: () => number } = {}): Ar
     cached: () => [...held.values()],
     open(events) {
       on = events
+      const stopLive = runLive({
+        alive: (sid) => {
+          const s = get('session', sid)
+          return s?.status === 'running' || s?.status === 'starting'
+        },
+        doing: (sid, what) => on?.doing(sid, what),
+        touch: (sid) => patch('session', sid, { lastActiveAt: iso() }),
+      })
       status = state === 'offline' || state === 'outdated' ? state : state === 'loading' ? 'connecting' : 'online'
       const first = setTimeout(() => {
         events.status(status)
@@ -434,6 +524,7 @@ export function demoAreas(o: { state?: DemoState; now?: () => number } = {}): Ar
       }, 0)
       return () => {
         on = null
+        stopLive()
         clearTimeout(first)
         for (const t of timers) clearTimeout(t)
         timers.clear()
@@ -442,5 +533,6 @@ export function demoAreas(o: { state?: DemoState; now?: () => number } = {}): Ar
     say,
     start,
     mutate,
+    conversations,
   }
 }
