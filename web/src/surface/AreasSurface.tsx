@@ -6,6 +6,7 @@ import { createAreas, type Areas } from './store/areas-store'
 import type { AreasSource } from './store/areas-source'
 import { urlLocationPort } from './store/location'
 import { AreaSettings } from './ui/AreaSettings'
+import { AreasPalette } from './ui/AreasPalette'
 import { AreasKeysSheet, AreasToasts, LiveRegions } from './ui/AreasChrome'
 import { bindAreasKeys } from './ui/areas-keys'
 import { Focus } from './ui/Focus'
@@ -64,6 +65,7 @@ function Shell() {
           {screen && <main className="relative flex min-w-0 flex-1">{screen}</main>}
         </div>
         <AreasKeysSheet />
+        <AreasPalette />
         <AreasToasts />
         <LiveRegions />
       </div>
