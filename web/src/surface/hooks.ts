@@ -3,7 +3,7 @@ import { useStore } from 'zustand'
 import type { State } from './store/surface-state'
 import type { Surface } from './store/surface-store'
 import { buildTranscript, opLines, sessionItems, unsent, type Item, type Joined, type LinesScope, type Names } from './store/transcript'
-import { findTrack, listView, threadView, type ListView, type ThreadView, type TrackView } from './store/views'
+import { findTrack, type ListView, type ThreadView, type TrackView } from './store/views'
 
 // How components read the store: selectors, never a fetch (spec 26.2).
 
@@ -19,10 +19,16 @@ export function useS<T>(select: (s: State) => T): T {
   return useStore(useSurface().store, select)
 }
 
-export const useList = (): ListView => useS((s) => listView(s.rows, s.me, s.loc.thread, s.counts))
+// The views are the store's own: its indexes and caches are not shared.
+export const useList = (): ListView => {
+  const { views } = useSurface()
+  return useS((s) => views.listView(s.rows, s.me, s.loc.thread, s.counts))
+}
 
-export const useThread = (sid: string | null): ThreadView | undefined =>
-  useS((s) => (sid ? threadView(s.rows, s.me, sid) : undefined))
+export const useThread = (sid: string | null): ThreadView | undefined => {
+  const { views } = useSurface()
+  return useS((s) => (sid ? views.threadView(s.rows, s.me, sid) : undefined))
+}
 
 export const useTrack = (tid: string | null): TrackView | undefined => findTrack(useList(), tid)
 
