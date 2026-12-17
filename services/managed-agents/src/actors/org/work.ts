@@ -9,7 +9,7 @@ import { crockfordId } from "../../ids/crockford.js";
 import type { Sql } from "../../durable/sql.js";
 import { begunBy, intend, pullFor, pullOf, recordMerge, setPull, settleReverts, type PullRec } from "./pulls.js";
 import { runMutation } from "./mutations/run.js";
-import { FEED_KINDS, FEED_TABLES } from "./schema.js";
+import { FEED_KINDS, FEED_TIES, feedKey } from "./schema.js";
 import { feedRow, forClient, sessionRow } from "./feed-rows.js";
 import { iso } from "./iso.js";
 import { DAY_MS, RETAIN_MS } from "./limits.js";
@@ -124,19 +124,20 @@ export function linkPerson(sql: Sql, now: number, from: string, to: string): voi
     const owned = sql.exec<{ id: string; writers: string | null }>("SELECT id, writers FROM session WHERE owner = ?", from);
     if (owned.length === 0) return;
     for (const table of FEED_KINDS) {
-      const keys = FEED_TABLES[table] as readonly string[];
-      const key = keys[keys.length - 1]!;
-      const moved = sql.exec<{ id: string }>(`UPDATE ${table} SET audience = ?, version = ? WHERE audience = ? RETURNING ${key} AS id`, next, tx.version(), old);
+      const moved = sql.exec<{ id: string }>(`UPDATE ${table} SET audience = ?, version = ? WHERE audience = ? RETURNING ${feedKey(table)} AS id`, next, tx.version(), old);
       for (const row of moved) tx.gone(table, String(row.id), [old]);
     }
     sql.exec("UPDATE occurrence SET audience = ? WHERE audience = ?", next, old);
-    // A track started from their thread is theirs too.
-    sql.exec("UPDATE track SET owner = ?, version = ? WHERE owner = ?", to, tx.version(), from);
+    // What they own is the member's (`FEED_TIES`): their sessions, and a track started from their thread.
+    for (const table of FEED_KINDS) {
+      const column = FEED_TIES[table].owner;
+      if (column !== undefined) sql.exec(`UPDATE ${table} SET ${column} = ?, version = ? WHERE ${column} = ?`, to, tx.version(), from);
+    }
     for (const s of owned) {
       // A list of writers names the owner too (`user:<owner>`): it follows them.
       const writers = parse<"members" | string[]>(s.writers, "members");
       const moved = writers === "members" ? writers : [...new Set(writers.map((by) => (by === `user:${from}` ? `user:${to}` : by)))];
-      sql.exec("UPDATE session SET owner = ?, writers = ?, version = ? WHERE id = ?", to, JSON.stringify(moved), tx.version(), s.id);
+      sql.exec("UPDATE session SET writers = ? WHERE id = ?", JSON.stringify(moved), s.id);
       tx.sendAccess(s.id);
     }
   });

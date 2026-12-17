@@ -47,6 +47,33 @@ export const FEED_CODECS: Record<FeedTable, Readonly<Record<string, ColumnCodec>
   op: { at: "time", args: "json", inverse: "json", fields: "json" },
 };
 
+/**
+ * What ties a feed table's rows to a session or to a person, by column; neither when absent.
+ * `session`: the column naming the session whose audience the row has, so the row moves with it when
+ * the session's access changes (`setAccess`). A `read` names a session and is its reader's: not tied.
+ * `owner`: the column naming the person who owns the row, re-keyed when a Slack person becomes a
+ * member (`linkPerson`, which also moves every row of their audience, whatever its table).
+ * A new feed table declares its ties here, or it does not follow those moves.
+ */
+export const FEED_TIES: Record<FeedTable, { readonly session?: string; readonly owner?: string }> = {
+  session: { session: "id", owner: "owner" },
+  place: { session: "session_id" },
+  track: { owner: "owner" },
+  result: { session: "session_id" },
+  proposal: { session: "target" },
+  doc: {},
+  read: {},
+  pref: {},
+  machine: {},
+  op: { session: "session_id" },
+};
+
+/** The column a feed row's `id` is: the last of the table's key columns. */
+export const feedKey = (table: FeedTable): string => {
+  const keys = FEED_TABLES[table] as readonly string[];
+  return keys[keys.length - 1]!;
+};
+
 const FEED = "version INTEGER NOT NULL, audience TEXT NOT NULL";
 
 /** The tables of the first step: the steps before the first deploy were folded into it, as nothing had stored them yet. */
