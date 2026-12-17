@@ -113,6 +113,8 @@ const { memoryStorage } = await import('@opencomputer/sdk/computer')
 
 function open(at: Location) {
   let loc = at
+  // How each change of location was put in the host's history.
+  const steps: ('push' | 'replace')[] = []
   const host = {
     platform: 'web',
     principal: { kind: 'member', subject: 'usr_me', org: 'o' },
@@ -124,7 +126,10 @@ function open(at: Location) {
     onOpen: () => {},
     location: {
       get: () => loc,
-      set: (l: Location) => void (loc = l),
+      set: (l: Location, o?: { replace?: boolean }) => {
+        loc = l
+        steps.push(o?.replace ? 'replace' : 'push')
+      },
       onChange: () => () => {},
     },
   } as unknown as Host
@@ -133,7 +138,7 @@ function open(at: Location) {
     storage: memoryStorage(),
     visible: () => true,
   })
-  return { s, loc: () => loc }
+  return { s, loc: () => loc, steps }
 }
 
 const settle = () => new Promise<void>((resolve) => setTimeout(resolve, 0))
@@ -152,6 +157,28 @@ describe('moving in the list', () => {
     ])
     expect(loc()).toEqual({ ...NOWHERE, track: TID })
     expect(detailsOf(s.get())).toBe(SID)
+    s.close()
+  })
+
+  // Work 171 §3.3, item 12 (025 §8.12.5): Back leaves a screen; it never
+  // walks through selections.
+  it('replaces the place in history when the selection moves, and pushes when a row is opened', async () => {
+    const { s, loc, steps } = open({ ...NOWHERE, thread: LOOSE })
+    await settle()
+    s.move(-1)
+    expect(loc()).toEqual({ ...NOWHERE, track: TID })
+    // The track's thread is its details: the place does not change.
+    s.move(1)
+    expect(steps).toEqual(['replace'])
+    // A click on a row, a link, the palette: a step Back returns from.
+    s.select({ kind: 'thread', id: LOOSE })
+    s.openTrack(TID)
+    s.openThread(LOOSE)
+    expect(steps.slice(1)).toEqual(['push', 'push', 'push'])
+    s.move(-1)
+    expect(loc()).toEqual({ ...NOWHERE, track: TID })
+    s.openStart()
+    expect(steps.slice(4)).toEqual(['replace', 'push'])
     s.close()
   })
 

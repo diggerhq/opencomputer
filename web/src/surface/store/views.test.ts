@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import type { MachineRow, PlaceRow, SessionRow } from '@opencomputer/sdk/computer'
 import { Draft, emptyRows, type Rows } from './rows'
-import { threadView } from './views'
+import { createViews } from './views'
+
+const { threadView } = createViews()
 
 // A brand-new organization's first message waits minutes for its machine to be made; the thread
 // must say so rather than show "working" with nothing under it.
@@ -67,5 +69,30 @@ describe('threadView: a thread waiting on its machine', () => {
     const after = threadView(d.done(), 'usr_me', SID)!
     expect(before.waiting).not.toBeNull()
     expect(after.waiting).toBeNull()
+  })
+})
+
+// Work 171 §3.3, item 9: the indexes and caches are one store's.
+describe('createViews', () => {
+  const counts = { earlier: 0, trackEarlier: {} }
+
+  it('answers from its own cache while the rows are the same', () => {
+    const rows = rowsOf(session({ owner: { kind: 'user', id: 'usr_me' } } as unknown as Partial<SessionRow>), place)
+    const a = createViews()
+    expect(a.threadView(rows, 'usr_me', SID)).toBe(a.threadView(rows, 'usr_me', SID))
+    expect(a.listView(rows, 'usr_me', null, counts)).toBe(a.listView(rows, 'usr_me', null, counts))
+  })
+
+  it('shares nothing with the views of another store', () => {
+    const rows = rowsOf(session({ owner: { kind: 'user', id: 'usr_me' } } as unknown as Partial<SessionRow>), place)
+    const a = createViews()
+    const b = createViews()
+    const mine = a.threadView(rows, 'usr_me', SID)
+    const list = a.listView(rows, 'usr_me', null, counts)
+    expect(b.threadView(rows, 'usr_me', SID)).not.toBe(mine)
+    expect(b.threadView(rows, 'usr_me', SID)).toEqual(mine)
+    expect(b.listView(rows, 'usr_other', null, counts)).not.toBe(list)
+    // The other store's read did not take this one's cached list.
+    expect(a.listView(rows, 'usr_me', null, counts)).toBe(list)
   })
 })

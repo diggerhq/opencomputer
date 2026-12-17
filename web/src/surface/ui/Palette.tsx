@@ -18,7 +18,7 @@ import { useList, useS, useSurface } from '../hooks'
 import type { Mark } from '../store/views'
 import { DraftChips } from './Attachments'
 import { useFileDrop } from './file-drop'
-import { oneLayer } from './one-layer'
+import { toChain } from './one-layer'
 import { Mk } from './Mark'
 
 const NONE: string[] = []
@@ -43,7 +43,7 @@ export function Palette() {
       <DialogContent
         showCloseButton={false}
         className="top-[22vh] translate-y-0 gap-0 overflow-hidden rounded-xl p-0 sm:max-w-165"
-        onEscapeKeyDown={oneLayer}
+        onEscapeKeyDown={toChain}
       >
         <DialogTitle className="sr-only">Start or go to</DialogTitle>
         <DialogDescription className="sr-only">
@@ -146,16 +146,17 @@ function Open() {
     if (h.kind === 'track') surface.openTrack(h.id)
     else surface.openThread(h.id)
   }
-  const start = (open: boolean) => {
+  // Starts and stays where the person is.
+  const start = () => {
     const input = text.trim()
     if ((!input && !held) || failed) {
       if (failed) surface.toast({ text: 'Remove the failed file to start', tone: 'error' })
       return
     }
     surface.setDraft('pal', '')
-    surface.start(input, { open })
+    surface.start(input, { open: false })
     close()
-    if (!open) surface.toast({ text: 'Started' })
+    surface.toast({ text: 'Started' })
   }
 
   return (
@@ -211,8 +212,10 @@ function Open() {
             attach(files)
           }}
           onSend={() => {
-            if (!meta.current && hits[sel]) go(hits[sel])
-            else start(meta.current)
+            // ⌘⏎ is send-now in a conversation and nothing else: nothing here.
+            if (meta.current) return
+            if (hits[sel]) go(hits[sel])
+            else start()
           }}
           className="min-h-21 border-0 bg-transparent px-4 pt-4 pb-2 text-lg shadow-none focus-visible:ring-0 md:text-lg dark:bg-transparent"
         />
@@ -248,9 +251,6 @@ function Open() {
         <span className="flex-1" />
         <span className="flex items-center gap-1 max-[700px]:hidden">
           <Kbd>↩</Kbd>start
-        </span>
-        <span className="flex items-center gap-1 max-[700px]:hidden">
-          <Kbd>⌘↩</Kbd>start and open
         </span>
       </div>
     </Command>

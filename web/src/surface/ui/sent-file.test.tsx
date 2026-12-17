@@ -11,6 +11,7 @@ import type { ResultRow } from '@opencomputer/sdk/computer'
 import { SurfaceContext } from '../hooks'
 import { emptyRows } from '../store/rows'
 import type { Surface } from '../store/surface-store'
+import { createViews } from '../store/views'
 import { fileFailureWhy, rawFileHref } from './sent-file'
 
 vi.mock('@pierre/diffs/react', () => ({
@@ -70,6 +71,7 @@ function draw(result: ResultRow, file: (id: string) => Promise<Blob>) {
   const surface = {
     store,
     host: { platform: 'web' as const },
+    views: createViews(),
     file,
     closeResult: vi.fn(),
     get: store.getState,

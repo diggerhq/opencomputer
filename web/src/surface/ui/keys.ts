@@ -140,11 +140,15 @@ export function bindKeys(root: HTMLElement, surface: Surface): () => void {
       // The side pane: the track page's, or a thread's (its Device tab).
       ']': plain(() => surface.toggleSide()),
       'Shift+?': plain(() => surface.setKeysSheet(true)),
+      // The one Escape chain (025 §5.7): one step, the first that applies. No
+      // component listens for Escape on its own.
       Escape: (e) => {
         const s = surface.get()
         if (s.keysSheet) return surface.setKeysSheet(false)
         if (s.palette) return surface.setPalette(false)
         if (typing(e)) return (e.target as HTMLElement).blur()
+        // A menu or a picker that took the key was the layer it closed.
+        if (e.defaultPrevented) return
         if (s.loc.result) return surface.closeResult()
       },
       // Each handler decides about fields itself: ⌘K and Escape work while typing.

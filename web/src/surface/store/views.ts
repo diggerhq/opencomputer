@@ -122,166 +122,175 @@ type Index = {
   proposals: Map<string, ProposalRow[]>
   byTrack: Map<string | null, PlaceRow[]>
 }
-const indexes = new WeakMap<object, Index>()
-
-function index(rows: Rows): Index {
-  let ix = indexes.get(rows)
-  if (ix) return ix
-  ix = { results: new Map(), proposals: new Map(), byTrack: new Map() }
-  const push = <K, V>(m: Map<K, V[]>, k: K, v: V) => {
-    const l = m.get(k)
-    if (l) l.push(v)
-    else m.set(k, [v])
-  }
-  for (const r of rows.result.values()) push(ix.results, r.sessionId, r)
-  for (const p of rows.proposal.values())
-    if (p.state === 'open') push(ix.proposals, p.target, p)
-  for (const p of rows.place.values()) push(ix.byTrack, p.trackId, p)
-  for (const l of ix.byTrack.values()) l.sort((a, b) => b.position - a.position || (a.id < b.id ? 1 : -1))
-  indexes.set(rows, ix)
-  return ix
-}
-
 const NONE: never[] = []
-const threadCache = new WeakMap<SessionRow, { key: unknown[]; view: ThreadView }>()
-
-export function threadView(rows: Rows, me: string, sid: string): ThreadView | undefined {
-  const session = rows.session.get(sid)
-  const place = rows.place.get(sid)
-  if (!session || !place) return undefined
-  const ix = index(rows)
-  const read = readRow((id) => rows.read.get(id), me, sid)
-  const results = ix.results.get(sid) ?? NONE
-  const proposals = ix.proposals.get(sid) ?? NONE
-  const key = [place, read, rows.result, rows.proposal, rows.machine]
-  const hit = threadCache.get(session)
-  if (hit && hit.key.every((k, i) => k === key[i])) return hit.view
-
-  const readSeq = read?.readSeq ?? 0
-  const subagents = session.subagents?.length ?? 0
-  const working = session.status === 'running' || session.status === 'starting' || subagents > 0
-  // Opening a thread clears the ring of a done proposal (R7); a suggestion's stays until answered (A5).
-  const ready =
-    (place.readySeq ?? -1) > readSeq || proposals.some((p) => p.type !== 'done' || (p.atSeq ?? -1) > readSeq)
-  const mark: Mark = session.blocked ? 'blocked' : working ? 'working' : ready ? 'ready' : null
-  const ask = session.asks.find((a) => a.status === 'open') ?? null
-  const waiting = machineLine(rows, session)
-  const view: ThreadView = {
-    id: sid,
-    title: session.title || 'New thread',
-    mark,
-    unread: session.lastAgentSeq > readSeq,
-    word: mark ? WORD[mark] : '',
-    line:
-      place.attention ??
-      (ask ? askLine(ask) : null) ??
-      (session.lastTurn?.status === 'failed' ? (session.lastTurn.error?.message ?? 'The turn failed') : null) ??
-      (ready ? place.readyWhat : null) ??
-      waiting ??
-      (subagents && session.status !== 'running' ? `${subagents} ${subagents === 1 ? 'subagent' : 'subagents'} running` : null) ??
-      firstLine(session.lastText),
-    waiting,
-    subagents,
-    trackId: place.trackId,
-    done: place.doneAt !== null,
-    outcome: place.outcome,
-    earlier: place.earlierAt !== null,
-    keep: place.keep,
-    position: place.position,
-    lastSeq: session.lastSeq,
-    results,
-    ask,
-    attention: place.attention,
-    proposals,
-    readyResult: ready ? place.readyResult : null,
-    session,
-    place,
-  }
-  threadCache.set(session, { key, view })
-  return view
-}
-
-function trackView(rows: Rows, me: string, track: TrackRow, open: string | null, trackEarlier: number): TrackView {
-  const ix = index(rows)
-  const threads: ThreadView[] = []
-  const earlierThreads: ThreadView[] = []
-  for (const p of ix.byTrack.get(track.id) ?? NONE) {
-    const t = threadView(rows, me, p.id)
-    if (!t) continue
-    // A thread that is open stays in the list whatever its age says (R24).
-    if (t.earlier && t.id !== open) earlierThreads.push(t)
-    else threads.push(t)
-  }
-  const agent = rows.session.get(track.agentSession)
-  const proposals = ix.proposals.get(track.id) ?? NONE
-  const own: Mark = agent?.blocked
-    ? 'blocked'
-    : proposals.length
-      ? 'ready'
-      : agent && (agent.status === 'running' || agent.status === 'starting') && !threads.length
-        ? 'working'
-        : null
-  const mark = strongest([own, ...threads.map((t) => t.mark)])
-  const lead = threads.find((t) => t.mark === mark) ?? threads[0]
-  return {
-    id: track.id,
-    name: track.name || 'New track',
-    stand: track.stand || lead?.line || null,
-    mark,
-    unread: threads.some((t) => t.unread),
-    threads,
-    earlierThreads,
-    earlier: earlierThreads.length + trackEarlier,
-    agentSession: track.agentSession,
-    agent,
-    done: track.doneAt !== null,
-    keep: track.keep,
-    proposals,
-    track,
-  }
-}
 
 export type Counts = { earlier: number; trackEarlier: Record<string, number> }
 
-let lastList: { rows: Rows; me: string; open: string | null; counts: Counts; view: ListView } | null = null
+export type Views = ReturnType<typeof createViews>
 
-export function listView(rows: Rows, me: string, open: string | null, counts: Counts): ListView {
-  if (lastList && lastList.rows === rows && lastList.me === me && lastList.open === open && lastList.counts === counts)
-    return lastList.view
-  const ix = index(rows)
-  const tracks: TrackView[] = []
-  const earlierTracks: TrackView[] = []
-  for (const t of rows.track.values()) {
-    if (t.owner !== me) continue
-    const v = trackView(rows, me, t, open, counts.trackEarlier[t.id] ?? 0)
-    if (v.done) earlierTracks.push(v)
-    else tracks.push(v)
+// The views of one store, with their indexes and caches (work 171 §3.3, item
+// 9): two stores in a page (a test's, a second person's) share none of them.
+export function createViews() {
+  const indexes = new WeakMap<object, Index>()
+
+  function index(rows: Rows): Index {
+    let ix = indexes.get(rows)
+    if (ix) return ix
+    ix = { results: new Map(), proposals: new Map(), byTrack: new Map() }
+    const push = <K, V>(m: Map<K, V[]>, k: K, v: V) => {
+      const l = m.get(k)
+      if (l) l.push(v)
+      else m.set(k, [v])
+    }
+    for (const r of rows.result.values()) push(ix.results, r.sessionId, r)
+    for (const p of rows.proposal.values())
+      if (p.state === 'open') push(ix.proposals, p.target, p)
+    for (const p of rows.place.values()) push(ix.byTrack, p.trackId, p)
+    for (const l of ix.byTrack.values()) l.sort((a, b) => b.position - a.position || (a.id < b.id ? 1 : -1))
+    indexes.set(rows, ix)
+    return ix
   }
-  tracks.sort((a, b) => b.track.position - a.track.position)
-  const threads: ThreadView[] = []
-  const earlierThreads: ThreadView[] = []
-  for (const p of ix.byTrack.get(null) ?? NONE) {
-    const t = threadView(rows, me, p.id)
-    if (!t || t.session.owner.id !== me || t.session.role === 'track') continue
-    if (t.earlier && t.id !== open) earlierThreads.push(t)
-    else threads.push(t)
+
+  const threadCache = new WeakMap<SessionRow, { key: unknown[]; view: ThreadView }>()
+
+  function threadView(rows: Rows, me: string, sid: string): ThreadView | undefined {
+    const session = rows.session.get(sid)
+    const place = rows.place.get(sid)
+    if (!session || !place) return undefined
+    const ix = index(rows)
+    const read = readRow((id) => rows.read.get(id), me, sid)
+    const results = ix.results.get(sid) ?? NONE
+    const proposals = ix.proposals.get(sid) ?? NONE
+    const key = [place, read, rows.result, rows.proposal, rows.machine]
+    const hit = threadCache.get(session)
+    if (hit && hit.key.every((k, i) => k === key[i])) return hit.view
+
+    const readSeq = read?.readSeq ?? 0
+    const subagents = session.subagents?.length ?? 0
+    const working = session.status === 'running' || session.status === 'starting' || subagents > 0
+    // Opening a thread clears the ring of a done proposal (R7); a suggestion's stays until answered (A5).
+    const ready =
+      (place.readySeq ?? -1) > readSeq || proposals.some((p) => p.type !== 'done' || (p.atSeq ?? -1) > readSeq)
+    const mark: Mark = session.blocked ? 'blocked' : working ? 'working' : ready ? 'ready' : null
+    const ask = session.asks.find((a) => a.status === 'open') ?? null
+    const waiting = machineLine(rows, session)
+    const view: ThreadView = {
+      id: sid,
+      title: session.title || 'New thread',
+      mark,
+      unread: session.lastAgentSeq > readSeq,
+      word: mark ? WORD[mark] : '',
+      line:
+        place.attention ??
+        (ask ? askLine(ask) : null) ??
+        (session.lastTurn?.status === 'failed' ? (session.lastTurn.error?.message ?? 'The turn failed') : null) ??
+        (ready ? place.readyWhat : null) ??
+        waiting ??
+        (subagents && session.status !== 'running' ? `${subagents} ${subagents === 1 ? 'subagent' : 'subagents'} running` : null) ??
+        firstLine(session.lastText),
+      waiting,
+      subagents,
+      trackId: place.trackId,
+      done: place.doneAt !== null,
+      outcome: place.outcome,
+      earlier: place.earlierAt !== null,
+      keep: place.keep,
+      position: place.position,
+      lastSeq: session.lastSeq,
+      results,
+      ask,
+      attention: place.attention,
+      proposals,
+      readyResult: ready ? place.readyResult : null,
+      session,
+      place,
+    }
+    threadCache.set(session, { key, view })
+    return view
   }
-  let blocked = 0
-  for (const t of threads) if (t.mark === 'blocked') blocked++
-  for (const k of tracks) {
-    for (const t of k.threads) if (t.mark === 'blocked') blocked++
-    if (k.agent?.blocked) blocked++
+
+  function trackView(rows: Rows, me: string, track: TrackRow, open: string | null, trackEarlier: number): TrackView {
+    const ix = index(rows)
+    const threads: ThreadView[] = []
+    const earlierThreads: ThreadView[] = []
+    for (const p of ix.byTrack.get(track.id) ?? NONE) {
+      const t = threadView(rows, me, p.id)
+      if (!t) continue
+      // A thread that is open stays in the list whatever its age says (R24).
+      if (t.earlier && t.id !== open) earlierThreads.push(t)
+      else threads.push(t)
+    }
+    const agent = rows.session.get(track.agentSession)
+    const proposals = ix.proposals.get(track.id) ?? NONE
+    const own: Mark = agent?.blocked
+      ? 'blocked'
+      : proposals.length
+        ? 'ready'
+        : agent && (agent.status === 'running' || agent.status === 'starting') && !threads.length
+          ? 'working'
+          : null
+    const mark = strongest([own, ...threads.map((t) => t.mark)])
+    const lead = threads.find((t) => t.mark === mark) ?? threads[0]
+    return {
+      id: track.id,
+      name: track.name || 'New track',
+      stand: track.stand || lead?.line || null,
+      mark,
+      unread: threads.some((t) => t.unread),
+      threads,
+      earlierThreads,
+      earlier: earlierThreads.length + trackEarlier,
+      agentSession: track.agentSession,
+      agent,
+      done: track.doneAt !== null,
+      keep: track.keep,
+      proposals,
+      track,
+    }
   }
-  const view: ListView = {
-    tracks,
-    threads,
-    earlierThreads,
-    earlierTracks,
-    earlier: counts.earlier + earlierThreads.length + earlierTracks.length,
-    blocked,
+
+  let lastList: { rows: Rows; me: string; open: string | null; counts: Counts; view: ListView } | null = null
+
+  function listView(rows: Rows, me: string, open: string | null, counts: Counts): ListView {
+    if (lastList && lastList.rows === rows && lastList.me === me && lastList.open === open && lastList.counts === counts)
+      return lastList.view
+    const ix = index(rows)
+    const tracks: TrackView[] = []
+    const earlierTracks: TrackView[] = []
+    for (const t of rows.track.values()) {
+      if (t.owner !== me) continue
+      const v = trackView(rows, me, t, open, counts.trackEarlier[t.id] ?? 0)
+      if (v.done) earlierTracks.push(v)
+      else tracks.push(v)
+    }
+    tracks.sort((a, b) => b.track.position - a.track.position)
+    const threads: ThreadView[] = []
+    const earlierThreads: ThreadView[] = []
+    for (const p of ix.byTrack.get(null) ?? NONE) {
+      const t = threadView(rows, me, p.id)
+      if (!t || t.session.owner.id !== me || t.session.role === 'track') continue
+      if (t.earlier && t.id !== open) earlierThreads.push(t)
+      else threads.push(t)
+    }
+    let blocked = 0
+    for (const t of threads) if (t.mark === 'blocked') blocked++
+    for (const k of tracks) {
+      for (const t of k.threads) if (t.mark === 'blocked') blocked++
+      if (k.agent?.blocked) blocked++
+    }
+    const view: ListView = {
+      tracks,
+      threads,
+      earlierThreads,
+      earlierTracks,
+      earlier: counts.earlier + earlierThreads.length + earlierTracks.length,
+      blocked,
+    }
+    lastList = { rows, me, open, counts, view }
+    return view
   }
-  lastList = { rows, me, open, counts, view }
-  return view
+
+  return { listView, threadView }
 }
 
 export function findTrack(list: ListView, id: string | null): TrackView | undefined {
