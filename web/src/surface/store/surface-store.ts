@@ -253,6 +253,9 @@ export function createSurface(o: SurfaceOptions) {
 
   // ---- where the person is ----
 
+  // Going somewhere is a step Back returns from. Moving the selection is not
+  // (025 §8.12.5): it takes the place of where the person was, so Back leaves
+  // the screen and never walks through selections.
   function go(loc: Location, opt?: { replace?: boolean }) {
     const s = get()
     const change: Partial<State> = { loc }
@@ -439,11 +442,12 @@ export function createSurface(o: SurfaceOptions) {
 
   const actions = {
     // -- going places (only ever on the person's click, R22) --
-    openThread(sid: string) {
-      go({ ...NOWHERE, thread: sid })
+    // `replace`: the selection moved, which is not a step (see go()).
+    openThread(sid: string, o?: { replace?: boolean }) {
+      go({ ...NOWHERE, thread: sid }, o)
     },
-    openTrack(tid: string) {
-      go({ ...NOWHERE, track: tid })
+    openTrack(tid: string, o?: { replace?: boolean }) {
+      go({ ...NOWHERE, track: tid }, o)
     },
     openStart() {
       go({ ...NOWHERE, start: true })
@@ -452,23 +456,25 @@ export function createSurface(o: SurfaceOptions) {
     // track opens as the track's details (work 155). `narrow`: the window is
     // a phone's, where the list covers the pane and details are a sheet: the
     // open row puts the pane in front, and a thread opens on its own.
-    select(nav: Nav, o?: { narrow?: boolean }) {
+    select(nav: Nav, o?: { narrow?: boolean; replace?: boolean }) {
       const s = get()
       if (o?.narrow && selected(s, nav)) {
         if (!s.listHidden) actions.toggleList()
         return
       }
-      if (nav.kind === 'track') actions.openTrack(nav.id)
-      else if (nav.kid && !o?.narrow) actions.openDetails(nav.id)
-      else actions.openThread(nav.id)
+      const step = o?.replace ? { replace: true } : undefined
+      if (nav.kind === 'track') actions.openTrack(nav.id, step)
+      else if (nav.kid && !o?.narrow) actions.openDetails(nav.id, step)
+      else actions.openThread(nav.id, step)
     },
     // Selects the row `by` rows from the open one, in the order the list
-    // draws them, and says which it was.
+    // draws them, and says which it was. The move takes the place of where
+    // the person was in the host's history: Back leaves the screen.
     move(by: number, o?: { narrow?: boolean }): Nav | null {
       const s = get()
       const rows = rowsOf(list(), s.openTracks, s.trackEarlierOpen, s.earlierOpen, s.earlierNext[''])
       const next = neighbour(s, navOf(rows), by)
-      if (next) actions.select(next, o)
+      if (next) actions.select(next, { ...o, replace: true })
       return next
     },
     // A thread a link named that could not be read: read it again.
@@ -518,16 +524,16 @@ export function createSurface(o: SurfaceOptions) {
     },
     // A thread's details in its track's side pane (work 155), the track's
     // conversation beside. A thread in no track opens on its own.
-    openDetails(sid: string) {
+    openDetails(sid: string, o?: { replace?: boolean }) {
       const tid = place(sid)?.trackId
-      if (!tid) return actions.openThread(sid)
+      if (!tid) return actions.openThread(sid, o)
       const s = get()
       set({
         trackTab: { ...s.trackTab, [tid]: 'thread' },
         trackThread: { ...s.trackThread, [tid]: sid },
         sideHidden: false,
       })
-      if (s.loc.thread || s.loc.track !== tid || s.loc.result) actions.openTrack(tid)
+      if (s.loc.thread || s.loc.track !== tid || s.loc.result) actions.openTrack(tid, o)
       else after()
     },
     closeDetails(tid: string) {
