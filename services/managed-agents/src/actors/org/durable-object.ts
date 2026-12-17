@@ -29,7 +29,8 @@ import { normaliseFolded, STEPS } from "./schema.js";
 import * as sessions from "./sessions.js";
 import { ciSettings } from "./ci-settings.js";
 import { accessOf } from "./access.js";
-import { sessionCreatedFact, shareFact } from "./session-analytics.js";
+import { sessionCreatedFact, shareFact, type ShareFact } from "./session-analytics.js";
+import { reportOf } from "./mutations/run.js";
 import { capturePostHog } from "../../telemetry/posthog.js";
 import * as attachments from "./attachments.js";
 import { attachmentKey, attachmentPrefix, attachmentsOf, type Attachments, type AttachmentsEnv } from "../../attachments/store.js";
@@ -292,8 +293,7 @@ export class OrgDurableObject extends DurableObject<OrgEnv> implements OrgRpc {
   }
 
   /** `session.shared` when access actually changed. */
-  private reportShare(p: Principal, sessionId: string, mode: string, peopleCount: number): void {
-    const fact = shareFact(p, sessionId, mode, peopleCount);
+  private reportShare(p: Principal, fact: ShareFact): void {
     const orgId = this.ctx.id.name ?? p.org;
     this.ctx.waitUntil(capturePostHog(this.env, { event: "session.shared", distinctId: fact.distinctId, orgId, person: fact.person, properties: fact.properties }));
   }
@@ -310,7 +310,7 @@ export class OrgDurableObject extends DurableObject<OrgEnv> implements OrgRpc {
     const out = sessions.patchSession(this.sql, Date.now(), p, id, patch);
     if (out.ok && beforeWriters !== undefined && readSession(this.sql, id)?.writers !== beforeWriters && patch.access) {
       const people = patch.access.mode === "people" ? (patch.access.people?.length ?? 0) : 0;
-      this.reportShare(p, id, patch.access.mode, people);
+      this.reportShare(p, shareFact(p, id, patch.access.mode, people));
     }
     this.flush();
     return out;
@@ -355,15 +355,9 @@ export class OrgDurableObject extends DurableObject<OrgEnv> implements OrgRpc {
     this.seen(p);
     const hash = await hashOf({ name: m.name, args: m.args });
     const out = feeds.mutate(this.sql, Date.now(), p, m, hash);
-    if (m.name === "thread.writers" && !("error" in out)) {
-      const args = m.args as { sid?: unknown; writers?: unknown };
-      const writers = args.writers;
-      const sid = typeof args.sid === "string" ? args.sid : "";
-      if (sid) {
-        const people = Array.isArray(writers) ? writers.filter((by) => typeof by === "string" && by.startsWith("user:")).length : 0;
-        this.reportShare(p, sid, writers === "members" ? "org" : "people", people);
-      }
-    }
+    // What the mutation reports to analytics, if it does (`reportOf`): as often as it is accepted, a retry's replay too.
+    const fact = "error" in out ? null : reportOf(p, m.name, m.args);
+    if (fact) this.reportShare(p, fact);
     this.flush();
     return out;
   }

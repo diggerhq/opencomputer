@@ -6,6 +6,7 @@ import { byOf, type Principal } from "../../../auth/principal.js";
 import { isPerson } from "../audience.js";
 import { parse } from "../parse-json.js";
 import { readPlace, readSession, readTrack, type PlaceRec, type SessionRec } from "../records.js";
+import { shareFact } from "../session-analytics.js";
 import { sessionIs } from "../session-is.js";
 import { summaryOf } from "../summary.js";
 import type { Tx } from "../tx.js";
@@ -14,7 +15,7 @@ import { byFor, isSid, isStr, isTid, optStr } from "./args.js";
 import { Changes } from "./changes.js";
 import { markDone } from "./done.js";
 import { removeSession } from "./remove-session.js";
-import { applied, refuse, type MutationFn, type MutationRefusal } from "./outcome.js";
+import { applied, refuse, type MutationFn, type MutationRefusal, type MutationReport } from "./outcome.js";
 import type { MutationName } from "./table.js";
 
 type Thread = { s: SessionRec; place: PlaceRec };
@@ -171,6 +172,14 @@ const threadWriters: MutationFn = (tx, p, args) => {
   return applied({ op });
 };
 
+/** `session.shared`: an accepted `thread.writers` widened or narrowed who may use the thread. */
+const threadWritersReport: MutationReport = (p, args) => {
+  const { sid, writers } = args;
+  if (typeof sid !== "string" || sid === "") return null;
+  const people = Array.isArray(writers) ? writers.filter((by) => typeof by === "string" && by.startsWith("user:")).length : 0;
+  return shareFact(p, sid, writers === "members" ? "org" : "people", people);
+};
+
 // ------------------------------------------------------------------ delete
 
 /** Remove a thread (spec 39, `thread.delete`), and dissolve its track if it has no thread left. */
@@ -233,3 +242,7 @@ export const THREAD_MUTATIONS = {
   "thread.writers": threadWriters,
   "thread.delete": threadDelete,
 } satisfies Partial<Record<MutationName, MutationFn>>;
+
+export const THREAD_REPORTS = {
+  "thread.writers": threadWritersReport,
+} satisfies Partial<Record<MutationName, MutationReport>>;
