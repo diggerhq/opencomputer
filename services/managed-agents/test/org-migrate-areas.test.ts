@@ -379,25 +379,28 @@ describe("step 6: the tables of areas and work, and the copy into them (work 171
         accepts: null,
         line: "This one is finished.",
         why: "Proposed before the migration.",
-        recommend: "approve",
+        recommend: "done",
         options: [
-          { id: "approve", label: "Approve", apply: { name: "work.end", args: { as: "done" } } },
-          { id: "decline", label: "Don't" },
+          { id: "done", label: "Mark done", apply: { name: "work.end", args: { as: "done" } } },
+          { id: "leave", label: "Not yet" },
         ],
       });
       // Rule 27.
-      expect(ask(sql, "ask_r27")).toMatchObject({ work_id: "wk_r27", kind: "choose", recommend: "approve", line: "This belongs with the rest." });
-      expect(ask(sql, "ask_r27").options[0]).toEqual({ id: "approve", label: "Approve", apply: { name: "work.move", args: { areaId: "ar_noagent" } } });
+      expect(ask(sql, "ask_r27")).toMatchObject({ work_id: "wk_r27", kind: "choose", recommend: "move", line: "This belongs with the rest." });
+      expect(ask(sql, "ask_r27").options).toEqual([{ id: "move", label: "Move", apply: { name: "work.move", args: { areaId: "ar_noagent" } } }, { id: "leave", label: "Not yet" }]);
       // Rule 28.
-      expect(ask(sql, "ask_r28")).toMatchObject({ work_id: "wk_r28", kind: "choose", by: "agent:cs_r28" });
-      expect(ask(sql, "ask_r28").options[0]).toEqual({ id: "approve", label: "Approve", apply: { name: "area.create", args: { name: "Spin-off", work: ["wk_r28"] } } });
+      expect(ask(sql, "ask_r28")).toMatchObject({ work_id: "wk_r28", kind: "choose", recommend: "wrap", by: "agent:cs_r28" });
+      expect(ask(sql, "ask_r28").options[0]).toEqual({ id: "wrap", label: "Make the area", apply: { name: "area.create", args: { name: "Spin-off", work: ["wk_r28"] } } });
       // Rule 29: on the area, raised through the area's session.
-      expect(ask(sql, "ask_r29")).toMatchObject({ ...common, work_id: null, area_id: "ar_open", session_id: "cs_agopen", for_member: A, by: "agent:cs_r05", kind: "choose", line: "Tighten the notes.", audience: `member:${A}` });
-      expect(ask(sql, "ask_r29").options[0]).toEqual({ id: "approve", label: "Approve", apply: { name: "notes.save", args: { baseRev: 2, text: "Third text", spans: [] } } });
-      // Rule 30: two options and nothing an answer applies; the person archives it.
-      expect(ask(sql, "ask_r30")).toMatchObject({ area_id: "ar_open", work_id: null, kind: "choose", options: [{ id: "approve", label: "Approve" }, { id: "decline", label: "Don't" }], recommend: "approve", line: "Proposed before the migration: archive this area. Everything here has shipped." });
+      expect(ask(sql, "ask_r29")).toMatchObject({ ...common, work_id: null, area_id: "ar_open", session_id: "cs_agopen", for_member: A, by: "agent:cs_r05", kind: "choose", accepts: null, recommend: "save", line: "Tighten the notes.", audience: `member:${A}` });
+      expect(ask(sql, "ask_r29").options).toEqual([{ id: "save", label: "Save", apply: { name: "notes.save", args: { baseRev: 2, text: "Third text", spans: [] } } }, { id: "leave", label: "Don't" }]);
+      // Rule 30: nothing an answer applies; the person archives it, and answers in words.
+      expect(ask(sql, "ask_r30")).toMatchObject({ ...common, area_id: "ar_open", work_id: null, kind: "provide", accepts: "text", options: [], recommend: null, line: "Proposed before the migration: archive this area. Everything here has shipped." });
       // Rule 31: on a helper there is nothing to apply.
-      expect(ask(sql, "ask_r31")).toMatchObject({ work_id: "wk_r05", session_id: "cs_r31", by: "agent:cs_r05", kind: "choose", options: [{ id: "approve", label: "Approve" }, { id: "decline", label: "Don't" }], recommend: "approve", line: "The helper is finished." });
+      expect(ask(sql, "ask_r31")).toMatchObject({ work_id: "wk_r05", session_id: "cs_r31", by: "agent:cs_r05", kind: "provide", accepts: "text", options: [], recommend: null, line: "The helper is finished." });
+      // A `choose` ask has two options and names the first; a `provide` ask has none.
+      expect(count(sql, "ask WHERE kind = 'choose' AND (json_array_length(options) <> 2 OR recommend IS NOT json_extract(options, '$[0].id') OR json_extract(options, '$[0].apply.name') IS NULL)")).toBe(0);
+      expect(count(sql, "ask WHERE kind = 'provide' AND (options <> '[]' OR accepts IS NOT 'text' OR recommend IS NOT NULL)")).toBe(0);
       // A target that is gone raises nothing, a settled proposal neither; the proposals themselves are left (section 4.7).
       expect(count(sql, "ask")).toBe(10);
       expect(count(sql, "ask WHERE (work_id IS NULL) = (area_id IS NULL)")).toBe(0);

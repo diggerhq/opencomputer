@@ -12,8 +12,9 @@
 // makes for that is used for its versions alone: it owes no publish and writes no `gone` row.
 //
 // Asks are as the rulings of 2026-12-17 left them: what was a thread's `attention` is a `provide`
-// ask (the agent needs something from the person, in words), and an open proposal is a `choose`
-// ask with two options, the first recommended and carrying what accepting the proposal did.
+// ask (the agent needs something from the person, in words); an open proposal whose acceptance an
+// answer can apply is a `choose` ask with two options, the first recommended and carrying the
+// `apply`; a proposal nothing can be applied for (rules 30, 31) is a `provide` ask answered in words.
 
 import type { Sql } from "../../durable/sql.js";
 import { crockfordId } from "../../ids/crockford.js";
@@ -372,20 +373,19 @@ export function copyToAreas(sql: Sql, now: number): Copied {
     sessionId: string;
     forMember: string;
     by: string;
-    /** `provide`: words are asked for. `choose`: the two options of a proposal, the first with `apply` when accepting it changes something. */
-    kind: "choose" | "provide";
     line: string;
     why: string;
-    apply?: { name: string; args: Record<string, unknown> };
+    /** A `choose` ask: its first option, which is recommended and carries `apply`; the second is `leave`. Absent: a `provide` ask, answered in words. */
+    yes?: { id: string; label: string; no: string; apply: { name: string; args: Record<string, unknown> } };
     audience: string;
   }
   const raise = (a: NewAsk): void => {
     if (has("SELECT 1 FROM ask WHERE id = ?", a.id)) return;
-    const choose = a.kind === "choose";
-    const options = choose
+    const choose = a.yes !== undefined;
+    const options = a.yes
       ? [
-          { id: "approve", label: "Approve", ...(a.apply ? { apply: a.apply } : {}) },
-          { id: "decline", label: "Don't" },
+          { id: a.yes.id, label: a.yes.label, apply: a.yes.apply },
+          { id: "leave", label: a.yes.no },
         ]
       : [];
     sql.exec(
@@ -397,12 +397,12 @@ export function copyToAreas(sql: Sql, now: number): Copied {
       a.sessionId,
       a.forMember,
       a.by,
-      a.kind,
+      choose ? "choose" : "provide",
       a.line.slice(0, LINE),
       a.why.slice(0, WHY),
       JSON.stringify(options),
       choose ? null : "text",
-      choose ? "approve" : null,
+      a.yes ? a.yes.id : null,
       now,
       stamp(),
       a.audience,
@@ -424,7 +424,6 @@ export function copyToAreas(sql: Sql, now: number): Copied {
       sessionId: s.id,
       forMember: ownerOf(work.area_id, s.owner),
       by: `agent:${s.id}`,
-      kind: "provide",
       line: what,
       why: "Raised before the migration.",
       audience: work.audience,
@@ -454,11 +453,12 @@ export function copyToAreas(sql: Sql, now: number): Copied {
       }
       const base = { id, areaId: onArea.id, sessionId, forMember: onArea.owner, by: byOf(sessionId), why: WHY_PROPOSED, audience: `member:${onArea.owner}` };
       const edit = p.target.startsWith("trk_") && p.kind === "edit" && Number.isInteger(args.baseRev) && typeof args.text === "string";
-      // Rule 29: an edit of the Doc; approving it saves the notes.
-      if (edit) raise({ ...base, kind: "choose", line: what, apply: { name: "notes.save", args: { baseRev: args.baseRev, text: args.text, spans: Array.isArray(args.spans) ? args.spans : [] } } });
-      // Rule 30: `area.archive` is not something an answer applies; the person archives it.
-      else if (p.target.startsWith("trk_") && p.kind === "done") raise({ ...base, kind: "choose", line: `Proposed before the migration: archive this area. ${line(p.what) ?? ""}`.trim() });
-      else raise({ ...base, kind: "choose", line: what });
+      // Rule 29: an edit of the Doc; saving it saves the notes.
+      if (edit)
+        raise({ ...base, line: what, yes: { id: "save", label: "Save", no: "Don't", apply: { name: "notes.save", args: { baseRev: args.baseRev, text: args.text, spans: Array.isArray(args.spans) ? args.spans : [] } } } });
+      // Rule 30: `area.archive` is not something an answer applies; the person archives it, and answers in words.
+      else if (p.target.startsWith("trk_") && p.kind === "done") raise({ ...base, line: `Proposed before the migration: archive this area. ${line(p.what) ?? ""}`.trim() });
+      else raise({ ...base, line: what });
       continue;
     }
 
@@ -471,15 +471,16 @@ export function copyToAreas(sql: Sql, now: number): Copied {
     }
     const base = { id, workId: work.id, sessionId: s.id, forMember: ownerOf(work.area_id, s.owner), by: byOf(s.id), why: WHY_PROPOSED, audience: work.audience, line: what };
     // Rule 31: a helper is not work, so nothing can be applied to it.
-    if (work.session_id !== s.id) raise({ ...base, kind: "choose" });
+    if (work.session_id !== s.id) raise(base);
     // Rule 26.
-    else if (p.kind === "done") raise({ ...base, kind: "choose", apply: { name: "work.end", args: { as: "done" } } });
+    else if (p.kind === "done") raise({ ...base, yes: { id: "done", label: "Mark done", no: "Not yet", apply: { name: "work.end", args: { as: "done" } } } });
     // Rule 27; a track that is gone leaves nothing to apply.
     else if (p.kind === "move" && typeof args.trackId === "string" && areas.has(areaIdOf(args.trackId)))
-      raise({ ...base, kind: "choose", apply: { name: "work.move", args: { areaId: areaIdOf(args.trackId) } } });
+      raise({ ...base, yes: { id: "move", label: "Move", no: "Not yet", apply: { name: "work.move", args: { areaId: areaIdOf(args.trackId) } } } });
     // Rule 28.
-    else if (p.kind === "wrap") raise({ ...base, kind: "choose", apply: { name: "area.create", args: { ...(line(args.name) === null ? {} : { name: line(args.name) }), work: [work.id] } } });
-    else raise({ ...base, kind: "choose" });
+    else if (p.kind === "wrap")
+      raise({ ...base, yes: { id: "wrap", label: "Make the area", no: "Not yet", apply: { name: "area.create", args: { ...(line(args.name) === null ? {} : { name: line(args.name) }), work: [work.id] } } } });
+    else raise(base);
   }
 
   // ------------------------------------------------------------------ result, op (rules 34, 36)
