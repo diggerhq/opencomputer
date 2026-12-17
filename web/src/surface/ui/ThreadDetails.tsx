@@ -13,7 +13,8 @@ import { useLineActs } from './line-acts'
 import { LiveStatus } from './LiveStatus'
 import { Mk } from './Mark'
 import { Tip } from './Tip'
-import { Proposal, Results } from './ThreadPane'
+import { Results } from './SessionView'
+import { Proposal } from './ThreadPane'
 import { replyTo } from './thread-acts'
 
 // A thread's details in its track's side pane (work 155): where it stands,
