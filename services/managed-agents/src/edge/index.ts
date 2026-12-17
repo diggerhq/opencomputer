@@ -4421,9 +4421,10 @@ async function computerSlackConnect(request: Request, env: Env): Promise<Respons
     await computer.connectionSlackConnected(accountId, body.connectionId);
     return page(name, "success", 200, SLACK_CONNECTED_MESSAGE);
   }
-  if (!body.authorizationUrl) return page(name, "error", 502);
-  // 303: the browser follows a POST's answer with a GET.
-  return new Response(null, { status: 303, headers: { location: body.authorizationUrl, "cache-control": "no-store", "referrer-policy": "no-referrer" } });
+  if (!body.authorizationUrl?.startsWith("https://")) return page(name, "error", 502);
+  // Not a 303: the form page's `form-action 'self'` also covers where its post redirects. A
+  // `Refresh` is a new navigation, which it does not.
+  return new Response(null, { headers: { refresh: `0;url=${body.authorizationUrl}`, "cache-control": "no-store", "referrer-policy": "no-referrer" } });
 }
 
 const GITHUB_CONNECT_STATE_TTL_SECONDS = 1800;
