@@ -205,6 +205,12 @@ export type HostToGatewayV4 =
    */
   | { t: 'subagent-progress'; sessionId: string; epoch: number; progress: SubagentProgress[] }
   /**
+   * The session is alive in a tool call that journals nothing (host/keep-alive.ts): sent after 25 s with no journal
+   * event while a call is open. The SessionLog moves `lastActiveAt` on it. Never journaled, never resent; a gateway
+   * that does not know the frame ignores it.
+   */
+  | { t: 'keep-alive'; sessionId: string; epoch: number }
+  /**
    * The deltas of a watched session's open blocks, merged per block for 40 ms (host/delta-link.ts). Never acknowledged,
    * never resent; dropped while the socket holds more than the journal's holding mark.
    */

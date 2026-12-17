@@ -25,6 +25,8 @@
 // - `subagent.progress` deltas (never journaled) go up as `subagent-progress`
 //   frames: the latest values of the session's running subagents, at most once
 //   per `progressMs` (1 s) per session, best effort (lost with the link).
+// - A session silent in an open tool call goes up as `keep-alive` frames
+//   (keep-alive.ts), so the gateway does not take a long call for a stall.
 // - Never relabels: a writer's events go up only under the epoch that writer
 //   attached at, and a writer behind the mirror's epoch is not followed (the
 //   host's `epoch` adoption, recovery-fix; review r1 P1-1).
@@ -38,6 +40,7 @@ import type { ApiError, GatewayToHost, HostToGateway, JournalDelta, JournalEvent
 import { log } from '../log.js';
 import { type DiskRead, Spool, SPOOL_BYTES } from './api-spool.js';
 import { deltaLink } from './delta-link.js';
+import { keepAlive } from './keep-alive.js';
 import { unavailable } from './unavailable.js';
 import type { MirrorMeter } from './mirror-meter.js';
 
@@ -84,6 +87,8 @@ export interface BridgeDeps {
   retryMs?: number;
   /** At most one `subagent-progress` frame per session this often. */
   progressMs?: number;
+  /** A session silent this long in an open tool call sends a `keep-alive` (keep-alive.ts). */
+  keepAliveMs?: number;
   /** Telemetry: one event per batch sent and per ack (mirror-meter.ts, work 084 instrumentation). */
   meter?: Pick<MirrorMeter, 'batch' | 'acked' | 'relinked' | 'forget'>;
 }
@@ -110,6 +115,14 @@ export function apiBridge(d: BridgeDeps) {
   /** Per session: the latest progress of each running subagent, whether it changed since the last frame, and when that went. */
   type Progress = { by: Map<string, SubagentProgress>; dirty: boolean; at: number; timer?: NodeJS.Timeout };
   const progress = new Map<string, Progress>();
+  /** A session silent in an open tool call says so (keep-alive.ts), under the epoch its events go up under. */
+  const alive = keepAlive({
+    everyMs: d.keepAliveMs,
+    send(sessionId) {
+      const epoch = spool.get(sessionId)?.epoch;
+      if (epoch !== undefined) d.send({ t: 'keep-alive', sessionId, epoch });
+    },
+  });
   /** The mirror's subscription per session; `gen` makes an older follow's late result moot. */
   const follows = new Map<string, { gen: number; sub?: PortSubscription; seen: number; following?: boolean }>();
   const waiters = new Map<string, { seq: number; done: () => void }[]>();
@@ -163,6 +176,7 @@ export function apiBridge(d: BridgeDeps) {
   function received(sessionId: string, e: JournalEvent) {
     if (!spool.push(sessionId, e)) return;
     deltas.event(sessionId, e);
+    alive.event(sessionId, e);
     const f = follows.get(sessionId);
     if (f && ++f.seen % 64 === 0) f.sub?.ack(e.seq);
     const ws = waiters.get(sessionId);
@@ -249,6 +263,7 @@ export function apiBridge(d: BridgeDeps) {
         onDetached: (reason) => {
           if (gen !== f.gen) return;
           f.sub = undefined;
+          alive.forget(sessionId);
           // `moved`: the runner exited or started; `too_far_behind`: never expected (the mirror reads at once). Either way, again.
           if (reason !== 'access_lost') setTimeout(() => gen === f.gen && void follow(sessionId), retryMs).unref?.();
         },
@@ -365,6 +380,7 @@ export function apiBridge(d: BridgeDeps) {
       follows.delete(sessionId);
       deltas.forget(sessionId);
       forgetProgress(sessionId);
+      alive.forget(sessionId);
       d.meter?.forget(sessionId);
     },
     get spooledBytes() {
@@ -375,6 +391,7 @@ export function apiBridge(d: BridgeDeps) {
     stop() {
       stopped = true;
       deltas.stop();
+      alive.stop();
       if (timer) clearTimeout(timer);
       for (const id of [...progress.keys()]) forgetProgress(id);
       for (const f of follows.values()) {
