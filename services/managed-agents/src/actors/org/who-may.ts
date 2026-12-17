@@ -2,7 +2,8 @@
 
 import { byOf, type Principal } from "../../auth/principal.js";
 import type { Sql } from "../../durable/sql.js";
-import { readPlace, readSession, readTrack, trackOfAgent, type PlaceRec, type SessionRec, type TrackRec } from "./records.js";
+import { readPlace, readSession, readTrack, type PlaceRec, type SessionRec, type TrackRec } from "./records.js";
+import { trackItRuns } from "./session-is.js";
 import { isPerson, sharedWith } from "./audience.js";
 import { parse } from "./parse-json.js";
 
@@ -66,10 +67,8 @@ export function agentTies(sql: Sql, s: Pick<SessionRec, "id" | "role">): Map<str
     const track = readTrack(sql, place.track_id);
     if (track && !ties.has(track.agent_session)) ties.set(track.agent_session, "track");
   }
-  if (s.role === "track") {
-    const track = trackOfAgent(sql, s.id);
-    if (track) for (const row of sql.exec<{ session_id: string }>("SELECT session_id FROM place WHERE track_id = ?", track.id)) if (!ties.has(row.session_id)) ties.set(row.session_id, "thread");
-  }
+  const runs = trackItRuns(sql, s);
+  if (runs) for (const row of sql.exec<{ session_id: string }>("SELECT session_id FROM place WHERE track_id = ?", runs.id)) if (!ties.has(row.session_id)) ties.set(row.session_id, "thread");
   return ties;
 }
 

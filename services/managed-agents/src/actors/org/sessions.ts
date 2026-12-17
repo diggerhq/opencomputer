@@ -12,6 +12,7 @@ import type { Sql } from "../../durable/sql.js";
 import { runMutation } from "./mutations/run.js";
 import { fullName, storedRepository } from "./repository.js";
 import { FEED_KINDS, FEED_TIES, feedKey } from "./schema.js";
+import { isOfRole, notTrackAgentSql, sessionIs } from "./session-is.js";
 import { accessOf } from "./access.js";
 import { applyCiPatch, checkCiPatch, ciSettings } from "./ci-settings.js";
 import { accessRows, audienceOf } from "./audience.js";
@@ -30,7 +31,7 @@ const notFound = (): Refusal => refusal("session_not_found", 404, "No such sessi
 /** The API's `Session` of a stored row: the feed's row less what only the feed carries; with `p`, whether it may change `access`. */
 export function apiSession(sql: Sql, s: SessionRec, p?: Principal): SessionRow {
   const { kind: _kind, version: _version, audience: _audience, ...session } = sessionRow(sql, s);
-  return (p ? { ...session, canManageAccess: managesAccess(p, s) } : session) as unknown as SessionRow;
+  return (p ? { ...session, canManageAccess: managesAccess(sql, p, s) } : session) as unknown as SessionRow;
 }
 
 const apiPlace = (sql: Sql, sessionId: string): PlaceRow | null => {
@@ -62,8 +63,8 @@ const MODES: SessionAccess["mode"][] = ["owner", "org", "people"];
  * Whether `p` may change a session's access (`canManageAccess`): its owner only, owner first (spec 36.1). Not a
  * person it is shared with, not an admin; never a Slack or role session's.
  */
-export function managesAccess(p: Principal, s: SessionRec): boolean {
-  if (s.role !== null || parse<Origin>(s.origin, { type: "api", client: null, slack: null }).type === "slack") return false;
+export function managesAccess(sql: Sql, p: Principal, s: SessionRec): boolean {
+  if (sessionIs(sql, s) !== "thread" || parse<Origin>(s.origin, { type: "api", client: null, slack: null }).type === "slack") return false;
   return ownsSession(p, s);
 }
 
@@ -204,13 +205,14 @@ export function createSession(
     }
 
     const role = body.role ?? null;
+    const is = isOfRole(role);
     // Who may use it (spec 36.2): an agent's thread its parent's; else as asked, else the organization's
     // default; a Slack or role session is its owner's, driven by `writers` (a Slack one's by the organization's Slack default).
     const writers = body.writers ?? (origin.type === "slack" && slackAccessDefault(sql) === "owner" ? [`user:${owner}`] : ("members" as const));
-    let rows = { audience: audienceOf(owner, origin, role), writers: writers as "members" | string[] };
-    if (body.access !== undefined && (!isMember(p) || origin.type === "slack" || role !== null)) return refusal("invalid_request", 400, "access is a member's, for a session not from Slack and without a role.", { field: "access" });
+    let rows = { audience: audienceOf(owner, origin, is), writers: writers as "members" | string[] };
+    if (body.access !== undefined && (!isMember(p) || origin.type === "slack" || is !== "thread")) return refusal("invalid_request", 400, "access is a member's, for a session not from Slack and without a role.", { field: "access" });
     if (parent) rows = { audience: parent.audience, writers: parse<"members" | string[]>(parent.writers, "members") };
-    else if (origin.type !== "slack" && role === null) {
+    else if (origin.type !== "slack" && is === "thread") {
       const wanted = body.access !== undefined ? parseAccess(sql, body.access) : { mode: settings(sql).apiAccessDefault, people: [] };
       if ("ok" in wanted) return wanted;
       rows = accessRows(owner, { mode: wanted.mode, people: wanted.people.filter((m) => m !== owner) });
@@ -301,8 +303,8 @@ export function patchSession(sql: Sql, now: number, p: Principal, id: string, pa
       if (!refused && patch.access !== undefined) {
         const slack = parse<Origin>(s.origin, { type: "api", client: null, slack: null }).type === "slack";
         if (slack) refused = refusal("forbidden", 403, "A Slack session's access is set in its thread (`!access`).", { reason: "access_in_slack" });
-        else if (s.role !== null) refused = refusal("forbidden", 403, "A track's or start session's access is its owner's.", { reason: "role_session" });
-        else if (!managesAccess(p, s)) refused = ownerOnly("Only the session's owner can change who has access. Ask them to share it.");
+        else if (sessionIs(sql, s) !== "thread") refused = refusal("forbidden", 403, "A track's or start session's access is its owner's.", { reason: "role_session" });
+        else if (!managesAccess(sql, p, s)) refused = ownerOnly("Only the session's owner can change who has access. Ask them to share it.");
         else {
           const wanted = parseAccess(sql, patch.access);
           if ("ok" in wanted) refused = wanted;
@@ -352,7 +354,7 @@ function slackThreadMatch(text: string): { sql: string; arg: string } {
 
 /** `GET /sessions` as today (filters, order, cursor), over Org's rows; plus `slackThread`. A track's agent is not listed. */
 export function listSessions(sql: Sql, p: Principal, q: ListQuery): Reply<SessionPage> {
-  const where = ["(role IS NULL OR role != 'track')"];
+  const where = [notTrackAgentSql()];
   const args: unknown[] = [];
   const owner = q.owner ?? (p.kind === "agent" || p.kind === "platform" ? "anyone" : "me");
   const reached = reachWhere(p);

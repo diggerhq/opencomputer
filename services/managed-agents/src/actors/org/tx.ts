@@ -28,6 +28,7 @@ import { FEED_TABLES, type FeedTable } from "./schema.js";
 import { NOTICE_RETRY_MS, WAKE_DEBOUNCE_MS } from "./limits.js";
 import { readPlace, readSession, readTrack, type PlaceRec, type Raw, type SessionRec } from "./records.js";
 import { audienceOf } from "./audience.js";
+import { isOfRole } from "./session-is.js";
 import { summaryOf } from "./summary.js";
 import { rowOf } from "./feed-rows.js";
 
@@ -206,7 +207,7 @@ export class Tx {
 
   /** Insert a session (spec 40.1, 40.7). The caller inserts its `place` (none for a track's agent) and owes `start`. */
   addSession(n: NewSession): SessionRec {
-    const audience = n.audience ?? audienceOf(n.owner, n.origin, n.role ?? null);
+    const audience = n.audience ?? audienceOf(n.owner, n.origin, isOfRole(n.role ?? null));
     const active = n.summary.lastActiveAt ? Date.parse(n.summary.lastActiveAt) : NaN;
     this.sql.exec(
       `INSERT INTO session (id, owner, owner_name, owner_email, origin, slack_thread_key, machine, role, created_at, created_by, title, title_by,

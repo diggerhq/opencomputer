@@ -6,6 +6,7 @@ import { byOf, type Principal } from "../../../auth/principal.js";
 import { isPerson } from "../audience.js";
 import { parse } from "../parse-json.js";
 import { readPlace, readSession, readTrack, type PlaceRec, type SessionRec } from "../records.js";
+import { sessionIs } from "../session-is.js";
 import { summaryOf } from "../summary.js";
 import type { Tx } from "../tx.js";
 import { agentArranges, isMember, isOwnSession, ownsSession, ownsTrack, holdsTrack, seesSession } from "../who-may.js";
@@ -35,7 +36,7 @@ function ready(tx: Tx, s: SessionRec, place: PlaceRec | null): boolean {
 export function threadOf(tx: Tx, p: Principal, sid: unknown): Thread | MutationRefusal {
   if (!isSid(sid)) return refuse("invalid_request", "sid");
   const s = readSession(tx.sql, sid);
-  if (!s || s.role === "track" || !seesSession(tx.sql, p, s)) return refuse("not_found");
+  if (!s || sessionIs(tx.sql, s) === "track" || !seesSession(tx.sql, p, s)) return refuse("not_found");
   const place = readPlace(tx.sql, sid);
   if (!place) return refuse("not_found");
   return { s, place };
@@ -62,7 +63,7 @@ const threadPlace: MutationFn = (tx, p, args) => {
 
   if (p.kind === "agent") {
     const startBox =
-      s.role === "start" &&
+      sessionIs(tx.sql, s) === "start" &&
       isOwnSession(p, s.id) &&
       place.track_id === null &&
       target !== null &&
@@ -196,7 +197,7 @@ const threadRename: MutationFn = (tx, p, args) => {
   const { sid, title } = args;
   if (typeof sid !== "string" || typeof title !== "string" || title.trim() === "" || title.length > 200) return refuse("invalid_request", "title");
   const session = readSession(tx.sql, sid);
-  if (!session || session.role === "track" || !seesSession(tx.sql, p, session)) return refuse("not_found");
+  if (!session || sessionIs(tx.sql, session) === "track" || !seesSession(tx.sql, p, session)) return refuse("not_found");
   if (p.kind === "agent") {
     if (!agentArranges(tx.sql, p, readPlace(tx.sql, sid))) return refuse("not_found");
     if (isPerson(session.title_by)) return refuse("refused", "user_set");

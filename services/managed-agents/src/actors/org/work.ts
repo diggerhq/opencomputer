@@ -10,6 +10,7 @@ import type { Sql } from "../../durable/sql.js";
 import { begunBy, intend, pullFor, pullOf, recordMerge, setPull, settleReverts, type PullRec } from "./pulls.js";
 import { runMutation } from "./mutations/run.js";
 import { FEED_KINDS, FEED_TIES, feedKey } from "./schema.js";
+import { notTrackAgentSql, sessionIs, trackItRuns } from "./session-is.js";
 import { feedRow, forClient, sessionRow } from "./feed-rows.js";
 import { iso } from "./iso.js";
 import { DAY_MS, RETAIN_MS } from "./limits.js";
@@ -227,7 +228,7 @@ export function search(sql: Sql, p: Principal, q: { q: string; limit?: number })
   const full = () => rows.length >= limit;
 
   const sessionText = "lower(COALESCE(s.title, '') || ' ' || s.former_titles || ' ' || COALESCE(json_extract(s.summary, '$.agentTitle'), '') || ' ' || COALESCE(json_extract(s.summary, '$.title'), ''))";
-  for (const s of sql.exec<SessionRec>(`SELECT s.* FROM session s WHERE s.role IS NOT 'track' AND ${all(sessionText)} ORDER BY COALESCE(s.last_active_at, s.created_at) DESC LIMIT 500`, ...likes)) {
+  for (const s of sql.exec<SessionRec>(`SELECT s.* FROM session s WHERE ${notTrackAgentSql("s")} AND ${all(sessionText)} ORDER BY COALESCE(s.last_active_at, s.created_at) DESC LIMIT 500`, ...likes)) {
     if (full()) break;
     if (!seesSession(sql, p, s)) continue;
     rows.push(forClient(sessionRow(sql, s)));
@@ -305,11 +306,11 @@ export function overview(sql: Sql, p: Principal): Overview {
   if (p.kind === "agent") {
     const own = p.session ? readSession(sql, p.session) : null;
     if (!own) return { tracks: [], threads: [] };
-    if (own.role === "start") {
+    if (sessionIs(sql, own) === "start") {
       trackRows = sql.exec<TrackRec>("SELECT * FROM track WHERE owner = ? ORDER BY position", own.owner);
       sessionRows = sql.exec<SessionRec>(`${live} AND s.owner = ? ORDER BY p.position DESC LIMIT 500`, own.owner);
     } else {
-      const track = own.role === "track" ? sql.exec<TrackRec>("SELECT * FROM track WHERE agent_session = ?", own.id)[0] : null;
+      const track = trackItRuns(sql, own);
       const trackId = track?.id ?? readPlace(sql, own.id)?.track_id ?? null;
       trackRows = trackId ? sql.exec<TrackRec>("SELECT * FROM track WHERE id = ?", trackId) : [];
       sessionRows = trackId

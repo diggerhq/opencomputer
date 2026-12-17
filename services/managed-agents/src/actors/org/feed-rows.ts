@@ -8,6 +8,7 @@ import type { PlaceRec, Raw, SessionRec } from "./records.js";
 import { iso, isoOrNull } from "./iso.js";
 import { parse } from "./parse-json.js";
 import { accessView } from "./audience.js";
+import { roleOf, sessionIs } from "./session-is.js";
 import { attentionRef, emptySummary, statusOf, summaryOf } from "./summary.js";
 
 const camel = (column: string): string => column.replace(/_([a-z])/g, (_, c: string) => c.toUpperCase());
@@ -75,7 +76,7 @@ export function sessionRow(sql: Sql, s: SessionRec): SessionRow & Row & { audien
     blocked: s.blocked === 1,
     inbox: summary.inbox ?? [],
     machine: s.machine,
-    role: s.role,
+    role: roleOf(sessionIs(sql, s)),
   };
 }
 

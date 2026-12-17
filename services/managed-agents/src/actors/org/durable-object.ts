@@ -33,7 +33,8 @@ import { sessionCreatedFact, shareFact } from "./session-analytics.js";
 import { capturePostHog } from "../../telemetry/posthog.js";
 import * as attachments from "./attachments.js";
 import { attachmentKey, attachmentPrefix, attachmentsOf, type Attachments, type AttachmentsEnv } from "../../attachments/store.js";
-import { readSession, trackOfAgent } from "./records.js";
+import { readSession } from "./records.js";
+import { sessionIs, trackItRuns } from "./session-is.js";
 import type { PublishOwed } from "./tx.js";
 import * as work from "./work.js";
 
@@ -142,12 +143,12 @@ export class OrgDurableObject extends DurableObject<OrgEnv> implements OrgRpc {
       case "Computer.start": {
         const s = readSession(sql, sessionId);
         if (!s) return;
-        const track = s.role === "track" ? trackOfAgent(sql, s.id) : null;
+        const track = trackItRuns(sql, s);
         const session = sessions.apiSession(sql, s);
         const spec: StartSpec = {
           session,
           settings: session.settings,
-          role: s.role === "start" ? { name: "start" } : track ? { name: "track", trackId: track.id } : null,
+          role: sessionIs(sql, s) === "start" ? { name: "start" } : track ? { name: "track", trackId: track.id } : null,
           ...(body.harness ? { harness: body.harness as string } : {}),
           ...(body.trace ? { trace: body.trace as string } : {}),
         };
