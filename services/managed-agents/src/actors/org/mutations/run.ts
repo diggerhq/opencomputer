@@ -13,6 +13,8 @@
 // - It answers `applied(value?)` or a refusal. `runMutation` undoes whatever a refused function
 //   wrote, so a mutation may call another through `runMutation` and pass its refusal on.
 // The envelope (the `Idempotency-Key`, the publish) is `Org.mutate`'s, not a mutation's.
+// - What an accepted mutation tells analytics is a `MutationReport` beside it (`THREAD_REPORTS`),
+//   read by name through `reportOf`: the envelope names no mutation.
 //
 // Files: thread.ts, track.ts (40.7), doc.ts (doc.save, read.set, pref.set), result.ts, proposal.ts,
 // undo.ts; table.ts the names, routes and argument shapes clients send by; outcome.ts the shapes.
@@ -23,8 +25,9 @@
 import type { Principal } from "../../../auth/principal.js";
 import type { EdgeFacts } from "../contract.js";
 import type { Tx } from "../tx.js";
-import { keeps, refuse, type MutationFn, type MutationOutcome } from "./outcome.js";
-import { THREAD_MUTATIONS } from "./thread.js";
+import type { ShareFact } from "../session-analytics.js";
+import { keeps, refuse, type MutationFn, type MutationOutcome, type MutationReport } from "./outcome.js";
+import { THREAD_MUTATIONS, THREAD_REPORTS } from "./thread.js";
 import { TRACK_MUTATIONS } from "./track.js";
 import { DOC_MUTATIONS } from "./doc.js";
 import { RESULT_MUTATIONS } from "./result.js";
@@ -43,6 +46,18 @@ export const MUTATIONS: Record<MutationName, MutationFn> = {
   ...PROPOSAL_MUTATIONS,
   ...UNDO_MUTATIONS,
 };
+
+/** What a mutation reports to analytics when it is accepted; most report nothing. */
+const REPORTS: Partial<Record<MutationName, MutationReport>> = {
+  ...THREAD_REPORTS,
+};
+
+/** What the accepted mutation `name`, sent `args` by `p`, tells analytics (`Org.mutate` sends it); null for nothing. */
+export function reportOf(p: Principal, name: string, args: unknown): ShareFact | null {
+  const report = Object.hasOwn(REPORTS, name) ? REPORTS[name as MutationName] : undefined;
+  if (!report) return null;
+  return report(p, typeof args === "object" && args !== null && !Array.isArray(args) ? (args as Record<string, unknown>) : {});
+}
 
 /** Run one mutation by name. A refusal leaves no write behind. */
 export function runMutation(tx: Tx, p: Principal, name: string, args: unknown, edge: EdgeFacts = {}): MutationOutcome {

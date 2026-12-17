@@ -26,6 +26,54 @@ export const FEED_TABLES = {
 export type FeedTable = keyof typeof FEED_TABLES;
 export const FEED_KINDS = Object.keys(FEED_TABLES) as FeedTable[];
 
+/** How a stored column is sent in a feed row: a time (ms) as an ISO string, 0 or 1 as a boolean, JSON text parsed. */
+export type ColumnCodec = "time" | "bool" | "json";
+
+/**
+ * Each feed table's columns that are not sent as stored, with their codec (`feedRow` reads it). A column
+ * not named is sent as it is. A new column that is a time, a boolean or JSON is declared here.
+ * `session` has none: its row is made by `sessionRow`, from its columns and the stored summary.
+ */
+export const FEED_CODECS: Record<FeedTable, Readonly<Record<string, ColumnCodec>>> = {
+  session: {},
+  place: { done_at: "time", brought_back_at: "time", earlier_at: "time", keep: "bool" },
+  track: { former_names: "json", stand_at: "time", keep: "bool", done_at: "time" },
+  result: { state_at: "time", meta: "json", pull: "json" },
+  proposal: { args: "json" },
+  doc: { spans: "json" },
+  read: {},
+  pref: { value: "json" },
+  machine: {},
+  op: { at: "time", args: "json", inverse: "json", fields: "json" },
+};
+
+/**
+ * What ties a feed table's rows to a session or to a person, by column; neither when absent.
+ * `session`: the column naming the session whose audience the row has, so the row moves with it when
+ * the session's access changes (`setAccess`). A `read` names a session and is its reader's: not tied.
+ * `owner`: the column naming the person who owns the row, re-keyed when a Slack person becomes a
+ * member (`linkPerson`, which also moves every row of their audience, whatever its table).
+ * A new feed table declares its ties here, or it does not follow those moves.
+ */
+export const FEED_TIES: Record<FeedTable, { readonly session?: string; readonly owner?: string }> = {
+  session: { session: "id", owner: "owner" },
+  place: { session: "session_id" },
+  track: { owner: "owner" },
+  result: { session: "session_id" },
+  proposal: { session: "target" },
+  doc: {},
+  read: {},
+  pref: {},
+  machine: {},
+  op: { session: "session_id" },
+};
+
+/** The column a feed row's `id` is: the last of the table's key columns. */
+export const feedKey = (table: FeedTable): string => {
+  const keys = FEED_TABLES[table] as readonly string[];
+  return keys[keys.length - 1]!;
+};
+
 const FEED = "version INTEGER NOT NULL, audience TEXT NOT NULL";
 
 /** The tables of the first step: the steps before the first deploy were folded into it, as nothing had stored them yet. */
@@ -98,7 +146,7 @@ export const STEPS: ((sql: Sql) => void)[] = [
   addCiSettings,
 ];
 
-/** `meta.ci` (work 168); only when missing, so `completeFolded` may run it too. */
+/** `meta.ci` (work 168); only when missing, so `normaliseFolded` may run it too. */
 function addCiSettings(sql: Sql): void {
   if (sql.exec<{ name: string }>("PRAGMA table_info(meta)").some((column) => column.name === "ci")) return;
   sql.exec("ALTER TABLE meta ADD COLUMN ci TEXT");
@@ -113,7 +161,7 @@ function addPull(sql: Sql): void {
   );
 }
 
-/** The attachment table (step 3); `IF NOT EXISTS` so `completeFolded` gives it to a store whose count skips the step. */
+/** The attachment table (step 3); `IF NOT EXISTS` so `normaliseFolded` gives it to a store whose count skipped the step. */
 function attachmentTable(sql: Sql): void {
   sql.exec(
     `CREATE TABLE IF NOT EXISTS attachment (id TEXT PRIMARY KEY, session_id TEXT NOT NULL, by TEXT NOT NULL,
@@ -125,7 +173,7 @@ function attachmentTable(sql: Sql): void {
   sql.exec("CREATE INDEX IF NOT EXISTS attachment_state ON attachment (state, state_at)");
 }
 
-/** The columns of an agent's files (step 4); each only when missing, so `completeFolded` may run it too. */
+/** The columns of an agent's files (step 4); each only when missing, so `normaliseFolded` may run it too. */
 function addAgentFiles(sql: Sql): void {
   const have = new Set(sql.exec<{ name: string }>("PRAGMA table_info(attachment)").map((column) => column.name));
   for (const column of ["author", "external", "event_id", "note", "slack_file_id", "slack_message_ts"]) {
@@ -135,22 +183,39 @@ function addAgentFiles(sql: Sql): void {
   sql.exec("CREATE INDEX IF NOT EXISTS attachment_slack_message ON attachment (slack_message_ts) WHERE slack_message_ts IS NOT NULL");
 }
 
+/** The number of steps a store that is not folded counts once `normaliseFolded` has run: the steps there were when the rule was written. Not `STEPS.length`. */
+export const FOLDED_STEPS = 5;
+
 /**
  * A store whose steps ran before they were folded into one (a development stack deployed between the
- * two): its count (6 or 8) says nothing is left to apply, so it is given what it lacks: the
- * `meta.slack_access_default` column and the carry-over the last folded steps held, when it stopped
- * before them, and the attachment table and its columns (steps 3 and 4, added after the fold). A no-op on every other store.
+ * two) counts more steps applied (6 or 8) than the five it has had, so `migrate` would skip a step
+ * added since. Called before `migrate`: such a store is given what the five steps hold and it may
+ * lack (the `meta.slack_access_default` column and the carry-over the last folded steps held, when it
+ * stopped before them; `result.pull`, the attachment table and its columns, `meta.ci`), and its
+ * count is set to five. A folded store is one that counts more than five and has no `area` table:
+ * the table a sixth step makes, so six is an honest count once that step exists. A no-op on every
+ * other store. True when it normalised one (the caller logs `org.folded_normalised`).
+ *
+ * A compatibility path: deleted when `org.folded_normalised` has not been logged in any environment for 30 days.
  */
-export function completeFolded(sql: Sql): void {
-  // Such a store counts more steps applied than there are now, so a step added since the fold is not run for it.
-  addPull(sql);
-  if (!sql.exec<{ name: string }>("PRAGMA table_info(meta)").some((column) => column.name === "slack_access_default")) {
-    sql.exec("ALTER TABLE meta ADD COLUMN slack_access_default TEXT");
-    alarms.set(sql, "accessCarry", 0);
-  }
-  const attachment = sql.exec<{ name: string }>("PRAGMA table_info(attachment)");
-  if (!attachment.length) attachmentTable(sql);
-  else if (!attachment.some((column) => column.name === "purge_at")) sql.exec("ALTER TABLE attachment ADD COLUMN purge_at INTEGER");
-  addAgentFiles(sql);
-  addCiSettings(sql);
+export function normaliseFolded(sql: Sql): boolean {
+  const has = (table: string): boolean => sql.exec("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?", table).length > 0;
+  // A store never migrated has no count.
+  if (!has("_migrations")) return false;
+  const applied = sql.exec<{ applied: number }>("SELECT applied FROM _migrations WHERE k = 1")[0]?.applied ?? 0;
+  if (applied <= FOLDED_STEPS || has("area")) return false;
+  sql.transaction(() => {
+    addPull(sql);
+    if (!sql.exec<{ name: string }>("PRAGMA table_info(meta)").some((column) => column.name === "slack_access_default")) {
+      sql.exec("ALTER TABLE meta ADD COLUMN slack_access_default TEXT");
+      alarms.set(sql, "accessCarry", 0);
+    }
+    const attachment = sql.exec<{ name: string }>("PRAGMA table_info(attachment)");
+    if (!attachment.length) attachmentTable(sql);
+    else if (!attachment.some((column) => column.name === "purge_at")) sql.exec("ALTER TABLE attachment ADD COLUMN purge_at INTEGER");
+    addAgentFiles(sql);
+    addCiSettings(sql);
+    sql.exec("UPDATE _migrations SET applied = ? WHERE k = 1", FOLDED_STEPS);
+  });
+  return true;
 }

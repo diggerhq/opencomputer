@@ -2,7 +2,7 @@ import { env, runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import { migrate } from "../src/durable/migrations.js";
 import { sqlOf, type Sql } from "../src/durable/sql.js";
-import { completeFolded, STEPS as ORG } from "../src/actors/org/schema.js";
+import { FOLDED_STEPS, normaliseFolded, STEPS as ORG } from "../src/actors/org/schema.js";
 import { STEPS as SLACK } from "../src/actors/slack/schema.js";
 import { MIGRATIONS as SESSION_LOG, SCHEMA as SESSION_LOG_SCHEMA } from "../src/actors/session-log/schema.js";
 import { ORG_STEPS, SESSION_LOG_MIGRATIONS, SLACK_STEPS } from "./fixtures/pre-collapse-steps.js";
@@ -60,30 +60,46 @@ async function same(name: string, before: Step[], after: Step[], first?: string)
 describe("storage steps collapsed before the first deploy", () => {
   // The folded step alone: the attachment table (work 126) is a step of its own, after the fold.
   it("Org: a fresh store has the schema and the carry-over alarms the eight steps gave it", () => same("collapse-org", ORG_STEPS, ORG.slice(0, 1)));
-  it("Org: a store that stopped before `slack_access_default` under the old steps is completed, with the attachment table", async () => {
+  it("Org: a store that counted the old steps (6 or 8) is normalised to five, completed, and runs a step added since", async () => {
+    // What the areas migration appends: a step that makes the `area` table.
+    const sixth: Step = (sql) => void sql.exec("CREATE TABLE area (id TEXT PRIMARY KEY)");
+    const normalised: Record<string, boolean[]> = {};
+    const folded = (name: string, old: Step[]) =>
+      fresh(name, (sql) => {
+        migrate(sql, old);
+        // As Org opens a store: the rule, then the steps. The second run finds nothing to do.
+        normalised[name] = [normaliseFolded(sql), normaliseFolded(sql)];
+        migrate(sql, ORG);
+      });
     // The first six of the eight: through `api_access_default`, as a development stack held it.
-    const stopped = await fresh("collapse-org-stopped", (sql) => {
-      migrate(sql, ORG_STEPS.slice(0, 6));
-      migrate(sql, ORG);
-      completeFolded(sql);
-      completeFolded(sql);
-    });
-    // All eight: a count past every step since, so the attachment step never runs by count.
-    const whole = await fresh("collapse-org-eight", (sql) => {
-      migrate(sql, ORG_STEPS);
-      migrate(sql, ORG);
-      completeFolded(sql);
-    });
+    const stopped = await folded("collapse-org-stopped", ORG_STEPS.slice(0, 6));
+    // All eight: a count past every step since, so no later step would run by count.
+    const whole = await folded("collapse-org-eight", ORG_STEPS);
     const now = await fresh("collapse-org-whole", (sql) => {
+      // A store never migrated, then one that counts five: neither is folded.
+      normalised.now = [normaliseFolded(sql)];
       migrate(sql, ORG);
-      completeFolded(sql);
+      normalised.now.push(normaliseFolded(sql));
     });
-    expect(stopped.applied).toBe(6);
-    expect(whole.applied).toBe(8);
+    expect(normalised).toEqual({ "collapse-org-stopped": [true, false], "collapse-org-eight": [true, false], now: [false, false] });
+    expect(FOLDED_STEPS).toBe(5);
+    expect(stopped.applied).toBe(FOLDED_STEPS);
+    expect(whole.applied).toBe(FOLDED_STEPS);
     expect(now.applied).toBe(ORG.length);
     expect(Object.keys(now.shape.tables)).toContain("attachment");
     expect(stopped.shape).toEqual(now.shape);
     expect(whole.shape).toEqual(now.shape);
+
+    // The next step runs on each, and six is then an honest count: the rule leaves it.
+    for (const name of ["collapse-org-stopped", "collapse-org-eight", "collapse-org-whole"]) {
+      const after = await fresh(name, (sql) => {
+        expect(normaliseFolded(sql)).toBe(false);
+        migrate(sql, [...ORG, sixth]);
+        expect(normaliseFolded(sql)).toBe(false);
+      });
+      expect(after.applied).toBe(ORG.length + 1);
+      expect(Object.keys(after.shape.tables)).toContain("area");
+    }
   });
   it("Slack: a fresh store has the schema the four steps gave it", () => same("collapse-slack", SLACK_STEPS, SLACK));
   it("SessionLog: on its production tables, the two steps and the one give the same schema", () =>
