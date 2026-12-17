@@ -12,7 +12,7 @@ import { AREA_HELPERS_MAX, HELPERS_MAX } from "../limits.js";
 import { parse } from "../parse-json.js";
 import { readSession, type SessionRec } from "../records.js";
 import { setAccess } from "../session-access.js";
-import { emptySummary } from "../summary.js";
+import { emptySummary, summaryOf } from "../summary.js";
 import { titleFrom } from "../title.js";
 import type { Tx } from "../tx.js";
 import { agentMay, isMember, ownsSession, reach, seesSession } from "../who-may.js";
@@ -124,7 +124,7 @@ const sessionStop: MutationFn = (tx, p, args) => {
     closeHelper(tx, s);
     if (s.parent_session) tx.sendAccess(s.parent_session);
   } else stopTurn(tx, s);
-  const name = s.title ?? (st.part === "area" ? st.area.name : null) ?? s.id;
+  const name = s.title ?? (st.part === "area" ? st.area.name : null) ?? summaryOf(s).agentTitle ?? summaryOf(s).title ?? s.id;
   const op = new Changes(tx, by).areaOp({ name: "session.stop", args: { sid: s.id, name }, sessionId: s.id, workId: st.work?.id ?? null, areaId: st.area?.id ?? null, why, audience: s.audience, inverse: null, person: isMember(p) });
   return applied({ name, sid: s.id, closed: st.part === "helper", op });
 };
