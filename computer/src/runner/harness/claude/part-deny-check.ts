@@ -6,14 +6,14 @@
 //   hook     the PreToolUse hook that reads the part late, no overlay;
 //   none     neither: the command must run, or the other legs prove nothing.
 //
-// Run: `npx tsx src/dev/part-deny-check.ts` with Claude Code's credentials in
+// Run: `npx tsx src/runner/harness/claude/part-deny-check.ts` with Claude Code's credentials in
 // the environment. Exits 1 when a leg does not behave as named.
 
 import { mkdtempSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { type Options, prewarm, type SDKUserMessage } from '@anthropic-ai/claude-agent-sdk';
-import { blockedTools, partToolHooks } from '../runner/harness/claude/part-tools-blocked.js';
+import { blockedTools, partToolHooks } from './part-tools-blocked.js';
 
 const MARK = `ran-${Math.random().toString(16).slice(2, 10)}`;
 const MODEL = process.env.CHECK_MODEL || 'claude-sonnet-5-5';

@@ -375,3 +375,34 @@ describe('Session: the role note (role-notes.ts)', () => {
     expect(pushed(spy).map((c) => c.includes(note))).toEqual([true, false, true]);
   });
 });
+
+describe('Session: a session with a part (design 025 sections 8.8, 8.9)', () => {
+  const pushed = (spy: { mock: { calls: unknown[][] } }) => spy.mock.calls.map(([m]) => JSON.stringify((m as { message: { content: unknown } }).message.content));
+  const withPart = (part: string) => {
+    const reads: number[] = [];
+    const hooks = { busy: () => {}, part: () => ({ part }), note: () => Promise.resolve(`[About this session. read ${reads.push(1)}]`) };
+    const info = { key: 'k', kind: 'thread' as const, channel: 'C1', threadTs: '1.0', userId: 'U1', cwd: mkdtempSync(path.join(tmpdir(), 'session-test-')), title: 't', mode: 'default' as const, sdkSessionId: 'sdk-1' };
+    return { sess: new Session(info, slack().client, () => {}, hooks as never), reads };
+  };
+
+  it('its note is read once and goes in front of the first message only; a compaction inside a turn brings a fresh one into that turn', async () => {
+    const spy = vi.spyOn(Inbox.prototype, 'push');
+    const { sess, reads } = withPart('work');
+    await Promise.all([sess.send('one', 'U1'), sess.send('two', 'U1')]); // the second came while the note was being read
+    expect(reads).toHaveLength(1);
+    expect(pushed(spy).map((c) => c.includes('About this session. read 1'))).toEqual([true, false]);
+    harness.q.feed({ type: 'system', subtype: 'status', status: 'compacting' }, { type: 'system', subtype: 'compact_boundary', compact_metadata: { trigger: 'auto', pre_tokens: 160_000, post_tokens: 9864, duration_ms: 1 } }, messageStart);
+    await settle();
+    expect(pushed(spy).at(-1)).toContain('About this session. read 2');
+    await sess.send('three', 'U1');
+    expect(pushed(spy).at(-1)).not.toContain('About this session');
+  });
+
+  it('its gate refuses what the part does not get, with what to do instead, and asks nobody', async () => {
+    const ask = { kind: 'permission', id: 't1', signal: new AbortController().signal } as never;
+    const area = withPart('area').sess;
+    for (const name of ['Bash', 'Edit', 'Write', 'Agent', 'AskUserQuestion']) expect(await area.gate(name, {}, ask), name).toMatchObject({ behavior: 'deny', message: expect.stringMatching(/\S/) });
+    const work = withPart('work').sess;
+    expect(await work.gate('AskUserQuestion', {}, ask)).toMatchObject({ behavior: 'deny', message: expect.stringContaining('ask') });
+  });
+});
