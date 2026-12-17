@@ -26,7 +26,7 @@ import {
   type Session,
   type WebContents,
 } from 'electron'
-import { APP_ORIGIN, IPC_PRINCIPAL, IPC_TO_MAIN, IPC_TO_PAGE, type Frame, type MainToPage, type Notice, type OpenTarget, type PageToMain } from '../shared/bridge'
+import { APP_ORIGIN, IPC_PRINCIPAL, IPC_TO_MAIN, IPC_TO_PAGE, IPC_WEB, type Frame, type MainToPage, type Notice, type OpenTarget, type PageToMain } from '../shared/bridge'
 import { Auth } from './auth'
 import { builtinVersion, chooseBundle, fetchBundle } from './bundle'
 import { edgeUrl, LIVE_PATH, START_HOTKEY, UI_BUNDLE_KEY, UPDATE_URL } from './config'
@@ -383,6 +383,10 @@ async function main(): Promise<void> {
 
   ipcMain.on(IPC_PRINCIPAL, (event) => {
     event.returnValue = trusted(event) && onApp(event.sender) ? auth.principal : null
+  })
+  // The edge serves the web app too: links the app copies point there.
+  ipcMain.on(IPC_WEB, (event) => {
+    event.returnValue = trusted(event) && onApp(event.sender) ? edge : null
   })
 
   const isString = (v: unknown, max: number): v is string => typeof v === 'string' && v.length <= max

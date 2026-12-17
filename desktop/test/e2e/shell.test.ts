@@ -58,6 +58,8 @@ test('sign-in through the browser loads the app with the principal', async () =>
   await page.waitForURL('oc://app/')
   expect(await page.locator('#org').textContent()).toBe('org_test')
   expect(await page.locator('#subject').textContent()).toBe(edge.principal.subject)
+  // Copied links point at the web app, on the edge.
+  expect(await page.evaluate(() => (window as any).oc.host.web)).toBe(edge.url)
   const opened = await app.evaluate(() => (globalThis as any).opened as string[])
   expect(opened[0]).toMatch(/\/auth\/app\/authorize\?response_type=code&redirect_uri=http%3A%2F%2F127\.0\.0\.1%3A\d+%2Fcallback&code_challenge=/)
   // The refresh token is on disk, sealed.
