@@ -4,8 +4,6 @@ import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
 import { useA, useAreas } from '../areas-hooks'
 import {
-  askOutcome,
-  decidedAt,
   decidedOf,
   needKey,
   opLine,
@@ -16,7 +14,7 @@ import {
 } from '../store/area-views'
 import type { Fold } from '../store/areas-store'
 import { long, ms, short } from '../store/times'
-import { AskCard, SuggestionCard } from './AskRow'
+import { AskCard } from './AskRow'
 import { Box, focusBox, useBoxFocus } from './Box'
 import { I } from './icons'
 import { MenuButton } from './MenuButton'
@@ -125,14 +123,13 @@ function Folds({ v }: { v: AreaView }) {
   const rows = useA((s) => s.rows)
   const me = useA((s) => s.me)
   const now = useA((s) => s.now)
-  const held = useA((s) => s.held)
   const open = (f: Fold) => !!folds[`${id}:${f}`]
   const mine = useMemo(() => [...works.values()].filter((w) => w.work.areaId === id), [works, id])
   const done = mine.filter((w) => w.state === 'ended').sort((a, b) => (ms(b.work.endedAt) ?? 0) - (ms(a.work.endedAt) ?? 0))
   const lapsed = mine.filter((w) => w.state !== 'ended' && w.lapsed)
   const decided = useMemo(
-    () => (folds[`${id}:decided`] ? decidedOf(rows, { me, now, held }, id).sort((a, b) => decidedAt(b) - decidedAt(a)) : []),
-    [folds, rows, me, now, held, id],
+    () => (folds[`${id}:decided`] ? decidedOf(rows, { me, now }, id) : []),
+    [folds, rows, me, now, id],
   )
   const { foot } = v
   const part = (f: Fold, n: number, words: string) =>
@@ -144,7 +141,7 @@ function Folds({ v }: { v: AreaView }) {
   const parts = [
     part('done', foot.done, 'done'),
     part('lapsed', foot.lapsed, 'lapsed'),
-    part('decided', foot.decided, 'decided without asking'),
+    part('decided', foot.decided, 'decided'),
     foot.sessions.total > 0 && (
       <button key="sessions" type="button" className={FOOT} onClick={() => areas.go({ screen: 'sessions', filter: { area: id } })}>
         {foot.sessions.running > 0 ? `${foot.sessions.running} sessions running · ` : 'sessions · '}
@@ -193,28 +190,21 @@ function Folds({ v }: { v: AreaView }) {
         </Group>
       )}
       {open('decided') && decided.length > 0 && (
-        <Group label="Decided without asking">
+        <Group label="Decided">
           <ul className={GROUP}>
-            {decided.map((d) => {
-              const key = d.kind === 'op' ? d.op.id : d.ask.id
-              const why = d.kind === 'op' ? d.op.why : `left alone: ${askOutcome(d.ask, null)}`
-              return (
-                <li key={key} className="flex min-h-10 items-center gap-2.5 py-1.5 pr-3 pl-4">
-                  <span className="text-foreground min-w-0 truncate">{d.kind === 'op' ? opLine(d.op, rows) : d.ask.line}</span>
-                  {why && <span className="text-muted-foreground min-w-0 flex-1 truncate">{why}</span>}
-                  <span className="text-faint text-meta ml-auto flex-none tabular-nums">{short(decidedAt(d), now)}</span>
-                  {d.kind === 'op' ? (
-                    <Button size="xs" variant="ghost" className="text-muted-foreground" onClick={() => areas.undo(d.op.id)}>
-                      Undo
-                    </Button>
-                  ) : (
-                    <Button size="xs" variant="ghost" className="text-muted-foreground" onClick={() => areas.reopenAsk(d.ask.id)}>
-                      Reopen
-                    </Button>
-                  )}
-                </li>
-              )
-            })}
+            {decided.map((op) => (
+              <li key={op.id} className="flex min-h-10 items-center gap-2.5 py-1.5 pr-3 pl-4">
+                <span className="text-foreground min-w-0 truncate">{opLine(op, rows)}</span>
+                {op.why && <span className="text-muted-foreground min-w-0 flex-1 truncate max-[700px]:hidden">{op.why}</span>}
+                <span className="text-faint text-meta ml-auto flex-none truncate pl-2">
+                  {op.workId ? `${workTitle(rows.work.get(op.workId))} · ` : ''}
+                  <span className="tabular-nums">{short(op.at, now)}</span>
+                </span>
+                <Button size="xs" variant="ghost" className="text-muted-foreground" onClick={() => areas.undo(op.id)}>
+                  Reopen
+                </Button>
+              </li>
+            ))}
           </ul>
         </Group>
       )}
@@ -339,10 +329,9 @@ export function Stand({ area, back }: { area: string; back?: boolean }) {
 
   const needs = split(v.needs, needKey)
   const work = split(v.work, (w) => w.work.id)
-  const suggested = split(v.suggested, (a) => a.id)
   const made = split(v.made, (r) => r.id)
   const f = v.foot
-  const empty = !v.needs.length && !v.work.length && !v.suggested.length && !v.made.length && !f.done && !f.lapsed && !f.decided && !v.session
+  const empty = !v.needs.length && !v.work.length && !v.made.length && !f.done && !f.lapsed && !f.decided && !v.session
 
   // The first minute: only the box and one line.
   if (empty)
@@ -364,7 +353,7 @@ export function Stand({ area, back }: { area: string; back?: boolean }) {
         since.finished && `${since.finished} finished`,
         since.made && `${since.made} made`,
         since.asked && `${since.asked} ${since.asked === 1 ? 'needs' : 'need'} you`,
-        since.decided && `${since.decided} decided without asking`,
+        since.decided && `${since.decided} decided`,
       ].filter(Boolean)
     : []
 
@@ -401,17 +390,6 @@ export function Stand({ area, back }: { area: string; back?: boolean }) {
                   selected={sel?.kind === 'work' && sel.id === w.work.id}
                   tab={!sel && !v.needs.length && i === 0}
                 />
-              ))}
-            </ul>
-          </Group>
-        )}
-
-        {v.suggested.length > 0 && (
-          <Group label="Suggested">
-            <NewLine ids={suggested.held} />
-            <ul className="flex flex-col gap-2" {...hover}>
-              {suggested.shown.map((a) => (
-                <SuggestionCard key={a.id} ask={a} selected={sel?.kind === 'ask' && sel.id === a.id} />
               ))}
             </ul>
           </Group>

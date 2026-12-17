@@ -105,9 +105,8 @@ export function fixture(now: number): Row[] {
     rows.push({
       ...newWorkRow({ id: `wk_${key}`, areaId, sessionId, title, by: ME, at: created, position: position++ }),
       version: 1,
-      phase: 'doing',
       ...w,
-    })
+    } as WorkRow)
     rows.push({
       ...newSessionRow({ id: sessionId, title, owner, at: created, workId: `wk_${key}`, model: 'claude-sonnet-4-5' }),
       version: 1,
@@ -126,11 +125,9 @@ export function fixture(now: number): Row[] {
     'Design-partner calls',
     {
       aim: 'Ten design partners on a call before January',
-      stands: 'Ramp, Linear and Vanta are in · four more have a slot this week',
+      stands: 'Three of ten are in: Ramp, Linear and Vanta · four more have a slot this week',
       next: 'Chase Retool and Replit for a slot; send Ramp the SSO estimate on Tuesday',
       hearNextAt: iso(by(95)),
-      measureDone: 3,
-      measureOf: 10,
       stateAt: iso(ago(72)),
       createdAt: iso(day(12, 10)),
     },
@@ -171,9 +168,7 @@ export function fixture(now: number): Row[] {
     'Lead list enrichment',
     {
       aim: 'Titles and company size on the 400 conference leads',
-      stands: '212 of 400 enriched before it stopped',
-      measureDone: 212,
-      measureOf: 400,
+      stands: '212 of 400 leads enriched before it stopped',
       stateAt: iso(ago(51)),
       createdAt: iso(day(2, 9, 30)),
     },
@@ -197,8 +192,6 @@ export function fixture(now: number): Row[] {
     aim: 'What they charge, what they promise, where we win',
     stands: 'Pricing compared; the cold-start benchmarks are half run',
     hearNextAt: iso(day(2, 16)),
-    measureDone: 2,
-    measureOf: 5,
     stateAt: iso(day(3, 11)),
     createdAt: iso(day(10, 10)),
   })
@@ -233,8 +226,6 @@ export function fixture(now: number): Row[] {
       aim: 'One line per metered resource, with the unit price',
       stands: 'Renderer rewritten; backfilling November to check the totals',
       hearNextAt: iso(by(60)),
-      measureDone: 4,
-      measureOf: 6,
       stateAt: iso(ago(18)),
       createdAt: iso(day(4, 10)),
     },
@@ -248,7 +239,6 @@ export function fixture(now: number): Row[] {
       aim: 'No invoice event lost when our endpoint is down',
       stands: 'Retries are idempotent; soak test at 2 of 4 hours',
       hearNextAt: iso(by(130)),
-      phase: 'doing',
       stateAt: iso(ago(40)),
       createdAt: iso(day(3, 15)),
     },
@@ -276,7 +266,6 @@ export function fixture(now: number): Row[] {
     {
       aim: 'Find the 180 ms we lose between restore and first exec',
       stands: 'Tracing three restore paths to see where the time goes',
-      phase: 'working_out',
       hearNextAt: iso(by(150)),
       stateAt: iso(ago(25)),
       createdAt: iso(day(1, 10)),
@@ -319,7 +308,11 @@ export function fixture(now: number): Row[] {
   })
 
   // ---- asks ----
-  const ask = (id: string, a: Partial<AskRow> & Pick<AskRow, 'sessionId' | 'line' | 'why' | 'type'>): AskRow => ({
+  // An Org ask is one of two kinds: `choose` (two to four options, one
+  // recommended) or `provide`; the product's own are `attention`.
+  type AskType = 'choose' | 'provide' | 'attention'
+  const ask = (id: string, a: Partial<AskRow> & Pick<AskRow, 'sessionId' | 'line' | 'why'> & { type: AskType }): AskRow =>
+    ({
     kind: 'ask',
     id,
     version: 1,
@@ -331,11 +324,7 @@ export function fixture(now: number): Row[] {
     cause: null,
     options: [],
     accepts: null,
-    look: null,
     recommend: null,
-    ifLeft: { wait: true },
-    dueAt: null,
-    quiet: false,
     state: 'open',
     answer: null,
     answeredBy: null,
@@ -343,10 +332,9 @@ export function fixture(now: number): Row[] {
     openedAt: iso(ago(30)),
     closedAt: null,
     ...a,
-  })
-  const due = by(35)
+    }) as AskRow
   rows.push(
-    // A choice with a timed default.
+    // A choice.
     ask('ask_pricing_metric', {
       workId: 'wk_pricing',
       sessionId: 'cs_pricing',
@@ -359,8 +347,6 @@ export function fixture(now: number): Row[] {
         { id: 'both', label: 'Both, side by side' },
       ],
       recommend: 'usage',
-      ifLeft: { at: iso(due), choice: 'usage' },
-      dueAt: iso(due),
       openedAt: iso(ago(34)),
     }),
     // The product's own ask: a session that stopped.
@@ -379,18 +365,18 @@ export function fixture(now: number): Row[] {
       ],
       openedAt: iso(ago(51)),
     }),
-    // An approval.
+    // An approval: a choice with two labelled options.
     ask('ask_webhooks_deploy', {
       workId: 'wk_webhooks',
       sessionId: 'cs_webhooks',
-      type: 'approve',
+      type: 'choose',
       line: 'Turn the new retry path on for 5% of orgs?',
       why: 'The soak test needs real traffic for its last two hours.',
       options: [
-        { id: 'approve', label: 'Approve', undoable: true },
-        { id: 'decline', label: 'Decline' },
+        { id: 'on', label: 'Turn it on for 5%', detail: 'It can be turned off again from the flag page' },
+        { id: 'hold', label: 'Keep it off' },
       ],
-      recommend: 'approve',
+      recommend: 'on',
       openedAt: iso(ago(22)),
     }),
     // Something to provide.
@@ -403,14 +389,13 @@ export function fixture(now: number): Row[] {
       why: 'The posting is otherwise ready to publish.',
       openedAt: iso(day(1, 15)),
     }),
-    // Suggestions: nothing waits on them.
+    // An area's own session asks, with an option that starts work.
     ask('ask_gtm_referral', {
       areaId: AREA.gtm,
       sessionId: 'cs_gtm',
       type: 'choose',
-      quiet: true,
-      line: 'Start a referral note for partners? Linear and Vanta both offered an introduction.',
-      why: 'Two of three partners offered one without being asked.',
+      line: 'Start a referral note for partners?',
+      why: 'Linear and Vanta both offered an introduction without being asked.',
       options: [
         { id: 'start', label: 'Start it', apply: { name: 'work.start', args: { title: 'Partner referrals' } } },
         { id: 'no', label: 'Not now' },
@@ -418,7 +403,7 @@ export function fixture(now: number): Row[] {
       recommend: 'start',
       openedAt: iso(ago(70)),
     }),
-    // Closed by its timed default: listed under "Decided without asking".
+    // Answered earlier this week.
     ask('ask_partners_update', {
       workId: 'wk_partners',
       sessionId: 'cs_partners',
@@ -430,10 +415,9 @@ export function fixture(now: number): Row[] {
         { id: 'tue', label: 'Tuesday 09:00' },
       ],
       recommend: 'mon',
-      ifLeft: { at: iso(day(3, 18)), choice: 'mon' },
-      dueAt: iso(day(3, 18)),
-      state: 'defaulted',
+      state: 'answered',
       answer: { choice: 'mon' },
+      answeredBy: ME,
       openedAt: iso(day(4, 16)),
       closedAt: iso(day(3, 18)),
     }),
@@ -486,7 +470,8 @@ export function fixture(now: number): Row[] {
   // ---- the record of changes ----
   // The names of the mutations of areas and work are not in this branch's
   // `MutationName` table yet (design 025 8.4), so each is cast here.
-  const op = (id: string, name: string, at: number, o: Partial<OpRow>): OpRow => ({
+  const op = (id: string, name: string, at: number, o: Partial<OpRow>): OpRow =>
+    ({
     kind: 'op',
     id,
     version: 1,
@@ -501,7 +486,7 @@ export function fixture(now: number): Row[] {
     atSeq: null,
     undoneBy: null,
     ...o,
-  })
+    }) as OpRow
   rows.push(
     // What the person's last line to GTM became.
     op('op_gtm_tell', 'session.tell', ago(72), {
@@ -511,29 +496,28 @@ export function fixture(now: number): Row[] {
       cause: { session: 'cs_gtm', turn: 'tn_gtm_1' },
       args: { title: 'Design-partner calls' },
     }),
-    // Decided without asking.
+    // Decided: what the work's session settled itself and recorded.
     op('op_pricing_footer', 'work.decided', day(1, 21, 15), {
       by: 'cs_pricing',
       workId: 'wk_pricing',
       areaId: AREA.gtm,
-      unasked: true,
       why: 'Three inbound links from the docs point at it.',
       args: { line: 'kept the old pricing table reachable at /pricing/classic' },
       inverse: { name: 'work.decided' },
     }),
-    op('op_outbound_rename', 'work.rename', day(2, 10), {
+    op('op_outbound_sender', 'work.decided', day(2, 10), {
       by: 'cs_outbound',
       workId: 'wk_outbound',
       areaId: AREA.gtm,
-      unasked: true,
-      args: { title: 'Outbound sequence v2' },
-      inverse: { name: 'work.rename', args: { title: 'Outbound emails' } },
+      why: 'Replies to a person ran twice those to a team address in the test.',
+      args: { line: 'sent the sequence from Maya, not from the team address' },
+      inverse: { name: 'work.decided' },
     }),
     op('op_webhooks_backoff', 'work.decided', day(1, 9, 50), {
       by: 'cs_webhooks',
       workId: 'wk_webhooks',
       areaId: AREA.billing,
-      unasked: true,
+      why: 'Stripe gives up on an event after three days; six-hour gaps would use most of them.',
       args: { line: 'capped retry backoff at one hour, not six' },
       inverse: { name: 'work.decided' },
     }),

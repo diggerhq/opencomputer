@@ -2,7 +2,6 @@ import {
   workState,
   type AreaRow,
   type Ask,
-  type AskAnswer,
   type AskRow,
   type OpRow,
   type ResultRow,
@@ -11,7 +10,7 @@ import {
   type WorkState,
 } from '@opencomputer/sdk/computer'
 import type { AreaRows, Index } from './area-rows'
-import { clock, ms, short } from './times'
+import { ms, short } from './times'
 
 // What the screens of areas and work read (design 025 section 8.12.4). Every
 // function here is pure: rows, the viewer and a time in, a view out. The state
@@ -19,17 +18,8 @@ import { clock, ms, short } from './times'
 
 export type Mark = 'yours' | 'working' | 'asleep' | 'finished' | null
 
-// An answer to an Org ask the client still holds (the ten-second undo).
-export interface Held {
-  answer: AskAnswer
-  // The button's words, or the typed line: what the folded row shows.
-  label: string
-  // When it is sent, in milliseconds.
-  until: number
-}
-
 export type NeedItem =
-  | { from: 'org'; ask: AskRow; held: Held | null }
+  | { from: 'org'; ask: AskRow }
   | { from: 'session'; session: SessionRow; ask: Ask }
 
 export interface WorkView {
@@ -42,7 +32,6 @@ export interface WorkView {
   // Null: the viewer cannot see the area.
   area: AreaRow | null
   needs: NeedItem[]
-  suggested: AskRow[]
   made: ResultRow[]
   lookAt: ResultRow | null
   sessions: { total: number; running: number }
@@ -58,7 +47,6 @@ export interface AreaView {
   session: SessionRow | null
   needs: NeedItem[]
   work: WorkView[]
-  suggested: AskRow[]
   made: ResultRow[]
   // The ids of `made` the person has not seen.
   unseen: ReadonlySet<string>
@@ -71,7 +59,8 @@ export interface AreaView {
   live: boolean
 }
 
-export type Decided = { kind: 'op'; op: OpRow } | { kind: 'default'; ask: AskRow }
+// An entry under "Decided": a `work.decided` op, not undone.
+export type Decided = OpRow
 
 export interface NeedsView {
   needs: NeedItem[]
@@ -86,12 +75,11 @@ export const WEEK_MS = 7 * 86_400_000
 export interface Viewer {
   me: string
   now: number
-  held: Readonly<Record<string, Held>>
 }
 
 const running = (s: SessionRow) => s.status === 'running' || s.status === 'starting' || s.subagents.length > 0
 
-const openForMe = (a: AskRow, me: string) => a.state === 'open' && !a.quiet && a.forMember === me
+const openForMe = (a: AskRow, me: string) => a.state === 'open' && a.forMember === me
 
 // The harness asks a session holds open: an approval, a plan, a secret.
 const sessionAsks = (s: SessionRow): NeedItem[] =>
@@ -130,17 +118,16 @@ export function workView(rows: AreaRows, ix: Index, v: Viewer, work: WorkRow): W
   const asks = ix.asksByWork.get(work.id) ?? []
   const needs: NeedItem[] = orderNeeds(
     [
-      ...asks.filter((a) => openForMe(a, v.me)).map((ask) => ({ from: 'org' as const, ask, held: v.held[ask.id] ?? null })),
+      ...asks.filter((a) => openForMe(a, v.me)).map((ask) => ({ from: 'org' as const, ask })),
       ...sessions.flatMap(sessionAsks),
     ],
     rows,
   )
-  const waitingOnMe = needs.filter((n) => n.from === 'session' || !n.held).length
   const hearNextAt = ms(work.hearNextAt)
   const state = workState({
     endedAt: ms(work.endedAt),
     finishedAt: ms(work.finishedAt),
-    asksForMe: waitingOnMe,
+    asksForMe: needs.length,
     running: sessions.some(running),
     waiting: work.wait !== null,
     hearNextAt,
@@ -150,9 +137,6 @@ export function workView(rows: AreaRows, ix: Index, v: Viewer, work: WorkRow): W
   const made = sessions
     .flatMap((s) => ix.resultsBySession.get(s.id) ?? [])
     .sort((a, b) => resultAt(b) - resultAt(a))
-  const suggested = asks
-    .filter((a) => a.state === 'open' && a.quiet && a.forMember === v.me)
-    .sort((a, b) => (a.openedAt < b.openedAt ? 1 : -1))
 
   // Changed since the person looked: later than the work's own `seen.at` and
   // than the area's `seen.prevAt`. With no visit to compare against, nothing is tinted.
@@ -169,10 +153,7 @@ export function workView(rows: AreaRows, ix: Index, v: Viewer, work: WorkRow): W
   // The right edge of 5.2.
   let right: string | null = null
   let late = false
-  if (state === 'yours') {
-    const due = needs.map((n) => (n.from === 'org' && !n.held ? ms(n.ask.dueAt) : null)).find((t) => t !== null)
-    right = due ? short(due, v.now) : null
-  } else if (state === 'working') {
+  if (state === 'working') {
     if (hearNextAt !== null && hearNextAt < v.now) {
       late = true
       right = `late · said ${short(hearNextAt, v.now)}`
@@ -196,7 +177,6 @@ export function workView(rows: AreaRows, ix: Index, v: Viewer, work: WorkRow): W
     session,
     area: rows.area.get(work.areaId) ?? null,
     needs,
-    suggested,
     made,
     lookAt: work.finishResult ? (rows.result.get(work.finishResult) ?? null) : null,
     sessions: { total: sessions.length, running: sessions.filter(running).length },
@@ -211,29 +191,19 @@ const lastChanged = (t: number, now: number) => {
   return /^\d\d:\d\d$/.test(s) ? `at ${s}` : s
 }
 
-// An entry under "Decided without asking": an agent's change no person's
-// line caused, or an ask closed by its timed default, of the last seven days.
+// The entries under "Decided": what an agent recorded with `work.decided`, in
+// the last seven days, newest first. One that was reopened (undone) is gone.
 export function decidedOf(rows: AreaRows, v: Viewer, area?: string): Decided[] {
-  const out: { at: number; d: Decided }[] = []
+  const out: OpRow[] = []
   for (const op of rows.op.values()) {
-    if (!op.unasked || op.undoneBy) continue
+    if (String(op.name) !== 'work.decided' || op.undoneBy) continue
     if (v.now - op.at > WEEK_MS) continue
     const inArea = op.areaId ?? (op.workId ? rows.work.get(op.workId)?.areaId : undefined)
     if (area && inArea !== area) continue
-    out.push({ at: op.at, d: { kind: 'op', op } })
+    out.push(op)
   }
-  for (const ask of rows.ask.values()) {
-    if (ask.state !== 'defaulted' || ask.forMember !== v.me) continue
-    const at = ms(ask.closedAt) ?? 0
-    if (v.now - at > WEEK_MS) continue
-    const inArea = ask.areaId ?? (ask.workId ? rows.work.get(ask.workId)?.areaId : undefined)
-    if (area && inArea !== area) continue
-    out.push({ at, d: { kind: 'default', ask } })
-  }
-  return out.sort((a, b) => b.at - a.at).map((x) => x.d)
+  return out.sort((a, b) => b.at - a.at)
 }
-
-export const decidedAt = (d: Decided): number => (d.kind === 'op' ? d.op.at : (ms(d.ask.closedAt) ?? 0))
 
 export function areaView(rows: AreaRows, ix: Index, v: Viewer, area: AreaRow, works?: ReadonlyMap<string, WorkView>): AreaView {
   const all = ix.workByArea.get(area.id) ?? []
@@ -244,16 +214,12 @@ export function areaView(rows: AreaRows, ix: Index, v: Viewer, area: AreaRow, wo
 
   const needs = orderNeeds(
     [
-      ...asks.filter((a) => openForMe(a, v.me)).map((ask) => ({ from: 'org' as const, ask, held: v.held[ask.id] ?? null })),
+      ...asks.filter((a) => openForMe(a, v.me)).map((ask) => ({ from: 'org' as const, ask })),
       ...open.flatMap((w) => w.needs.filter((n) => n.from === 'session')),
       ...(session ? sessionAsks(session) : []),
     ],
     rows,
   )
-  const suggested = asks
-    .filter((a) => a.state === 'open' && a.quiet && a.areaId === area.id && a.forMember === v.me)
-    .sort((a, b) => (a.openedAt < b.openedAt ? 1 : -1))
-
   // Every session of the area: its own, its work's, and their helpers.
   const sessions = [...rows.session.values()].filter((s) => ix.areaOfSession.get(s.id) === area.id)
   const results = sessions.flatMap((s) => ix.resultsBySession.get(s.id) ?? []).sort((a, b) => resultAt(b) - resultAt(a))
@@ -277,8 +243,8 @@ export function areaView(rows: AreaRows, ix: Index, v: Viewer, area: AreaRow, wo
       at: prevAt,
       finished: open.filter((w) => (ms(w.work.finishedAt) ?? 0) > prevAt).length,
       made: results.filter((r) => (ms(r.createdAt) ?? 0) > prevAt).length,
-      asked: needs.filter((n) => (n.from === 'session' || !n.held) && needAtOf(n) > prevAt).length,
-      decided: decided.filter((d) => decidedAt(d) > prevAt).length,
+      asked: needs.filter((n) => needAt(n) > prevAt).length,
+      decided: decided.filter((d) => d.at > prevAt).length,
     }
     if (s.finished + s.made + s.asked + s.decided > 0) since = s
   }
@@ -288,7 +254,6 @@ export function areaView(rows: AreaRows, ix: Index, v: Viewer, area: AreaRow, wo
     session,
     needs,
     work: open,
-    suggested,
     made,
     unseen,
     madeTotal: results.length,
@@ -300,19 +265,17 @@ export function areaView(rows: AreaRows, ix: Index, v: Viewer, area: AreaRow, wo
     },
     since,
     counts: {
-      needs: needs.filter((n) => n.from === 'session' || !n.held).length,
+      needs: needs.length,
       changed: open.filter((w) => w.changed).length,
     },
     live: sessions.some(running),
   }
 }
 
-const needAtOf = needAt
-
 // "Needs you", across areas (5.4).
 export function needsView(rows: AreaRows, _ix: Index, v: Viewer, works: ReadonlyMap<string, WorkView>): NeedsView {
   const items: NeedItem[] = []
-  for (const ask of rows.ask.values()) if (openForMe(ask, v.me)) items.push({ from: 'org', ask, held: v.held[ask.id] ?? null })
+  for (const ask of rows.ask.values()) if (openForMe(ask, v.me)) items.push({ from: 'org', ask })
   for (const s of rows.session.values()) items.push(...sessionAsks(s))
   const needs = orderNeeds(items, rows)
   const earlier = [...rows.ask.values()]
@@ -325,7 +288,7 @@ export function needsView(rows: AreaRows, _ix: Index, v: Viewer, works: Readonly
     .sort((a, b) => ((a.closedAt ?? '') < (b.closedAt ?? '') ? 1 : -1))
   return {
     needs,
-    count: needs.filter((n) => n.from === 'session' || !n.held).length,
+    count: needs.length,
     finished: [...works.values()]
       .filter((w) => w.state === 'finished' && !w.lapsed)
       .sort((a, b) => ((a.work.finishedAt ?? '') < (b.work.finishedAt ?? '') ? 1 : -1)),
@@ -343,21 +306,13 @@ export function workLine(w: WorkView): string {
   const { work, state } = w
   if (state === 'finished') return work.finishLine ?? 'Finished'
   if (state === 'yours') {
-    const n = w.needs.find((x) => x.from === 'session' || !x.held)
+    const n = w.needs[0]
     if (n?.from === 'org') return n.ask.line
     if (n?.from === 'session') return sessionAskLine(n.ask)
   }
   if (state === 'asleep') return `asleep · ${work.wait?.line ?? 'waiting'}`
   if (state === 'ended') return work.finishLine ?? work.stands ?? (work.endedAs === 'dropped' ? 'Dropped' : 'Done')
   return work.stands ?? work.aim ?? ''
-}
-
-// Progress, while working: "3 of 10", or "working it out".
-export function workProgress(w: WorkView): { done: number; of: number } | 'working_out' | null {
-  if (w.state !== 'working' && w.state !== 'quiet') return null
-  const { measureDone: done, measureOf: of, phase } = w.work
-  if (done !== null && of !== null && of > 0) return { done, of }
-  return phase === 'working_out' ? 'working_out' : null
 }
 
 // The text name of each mark, and of the two states without one.
@@ -411,25 +366,9 @@ export function askButtons(ask: AskRow): AskButton[] {
   return [...list.filter((b) => b.recommended), ...list.filter((b) => !b.recommended)]
 }
 
-// "left alone: …"
-export function leftAlone(ask: AskRow, now: number): string {
-  if (ask.source === 'product') return 'it stays as it is'
-  if ('wait' in ask.ifLeft) return 'it waits'
-  const choice = ask.ifLeft.choice
-  const label = askButtons(ask).find((b) => b.id === choice)?.label ?? choice
-  const at = ms(ask.dueAt ?? ask.ifLeft.at)
-  return at === null ? label : `${label} at ${daytime(at, now)}`
-}
-
-const daytime = (t: number, now: number) => {
-  const s = short(t, now)
-  return /^\d\d:\d\d$/.test(s) || s.startsWith('tomorrow') ? s : `${s} ${clock(t)}`
-}
-
-// What a closed or held ask folds to.
-export function askOutcome(ask: AskRow, held: Held | null): string {
-  if (held) return held.label
-  if (ask.state === 'answered' || ask.state === 'defaulted') {
+// What a closed ask folds to.
+export function askOutcome(ask: AskRow): string {
+  if (ask.state === 'answered') {
     const c = ask.answer?.choice
     return (c && askButtons(ask).find((b) => b.id === c)?.label) ?? ask.answer?.text ?? 'Answered'
   }
@@ -438,7 +377,7 @@ export function askOutcome(ask: AskRow, held: Held | null): string {
   return ''
 }
 
-// One line for an op under "Decided without asking", and for the placing line.
+// One line for an op: under "Decided", and in the placing line.
 export function opLine(op: OpRow, rows: AreaRows): string {
   const a = op.args as { title?: string; line?: string; areaId?: string; to?: string; name?: string }
   const title = `'${a.title ?? workTitle(op.workId ? rows.work.get(op.workId) : null)}'`

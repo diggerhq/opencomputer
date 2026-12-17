@@ -2,15 +2,15 @@ import { describe, expect, it } from 'vitest'
 import type { AskRow, Row } from '@opencomputer/sdk/computer'
 import { AREA, fixture, ME } from '../areas-fixture'
 import { applyDelta, buildIndex, emptyAreaRows } from './area-rows'
-import { areaView, askButtons, leftAlone, needsView, workLine, workProgress, workView, type Held, type WorkView } from './area-views'
+import { areaView, askButtons, askOutcome, needsView, workLine, workView, type WorkView } from './area-views'
 
 // A Wednesday at 14:20, local time: every time of the fixture is set against it.
 const NOW = new Date(2026, 11, 16, 14, 20).getTime()
 
-function views(extra: Row[] = [], held: Record<string, Held> = {}, now = NOW) {
+function views(extra: Row[] = [], now = NOW) {
   const rows = applyDelta(emptyAreaRows(), { put: [...fixture(NOW), ...extra] })
   const ix = buildIndex(rows, ME)
-  const v = { me: ME, now, held }
+  const v = { me: ME, now }
   const works = new Map<string, WorkView>()
   for (const w of rows.work.values()) works.set(w.id, workView(rows, ix, v, w))
   const area = (id: string) => areaView(rows, ix, v, rows.area.get(id)!, works)
@@ -65,14 +65,8 @@ describe('the state of a piece of work', () => {
     expect(works.get('wk_outbound')!.right).toBeNull()
   })
 
-  it('shows progress only while working', () => {
-    expect(workProgress(works.get('wk_partners')!)).toEqual({ done: 3, of: 10 })
-    expect(workProgress(works.get('wk_coldstart')!)).toBe('working_out')
-    expect(workProgress(works.get('wk_pricing')!)).toBeNull()
-  })
-
   it('marks working work late once its promised time has passed', () => {
-    const later = views([], {}, NOW + 2 * 3_600_000).works.get('wk_partners')!
+    const later = views([], NOW + 2 * 3_600_000).works.get('wk_partners')!
     expect(later.state).toBe('working')
     expect(later.late).toBe(true)
     expect(later.right).toBe('late · said 16:00')
@@ -83,20 +77,19 @@ describe('an area, where things stand', () => {
   it('holds the open work in order, without ended and lapsed work', () => {
     const gtm = views().area(AREA.gtm)
     expect(gtm.work.map((w) => w.work.id)).toEqual(['wk_partners', 'wk_pricing', 'wk_outbound', 'wk_enrich', 'wk_launchpost', 'wk_teardown', 'wk_webinar'])
-    expect(gtm.foot).toMatchObject({ done: 1, lapsed: 1, decided: 3 })
+    expect(gtm.foot).toMatchObject({ done: 1, lapsed: 1, decided: 2 })
     expect(gtm.live).toBe(true)
   })
 
-  it('lists the asks for the person once, and suggestions apart', () => {
+  it("lists the asks for the person once: its work's and its own session's", () => {
     const gtm = views().area(AREA.gtm)
-    expect(gtm.needs.map((n) => n.ask.id)).toEqual(['ask_enrich_failed', 'ask_pricing_metric'])
-    expect(gtm.suggested.map((a) => a.id)).toEqual(['ask_gtm_referral'])
-    expect(gtm.counts.needs).toBe(2)
+    expect(gtm.needs.map((n) => n.ask.id)).toEqual(['ask_gtm_referral', 'ask_enrich_failed', 'ask_pricing_metric'])
+    expect(gtm.counts.needs).toBe(3)
   })
 
   it('counts what happened since the visit before this one', () => {
     const gtm = views().area(AREA.gtm)
-    expect(gtm.since).toMatchObject({ finished: 1, made: 3, asked: 2, decided: 1 })
+    expect(gtm.since).toMatchObject({ finished: 1, made: 3, asked: 3, decided: 1 })
     expect(new Date(gtm.since!.at).getHours()).toBe(18)
   })
 
@@ -110,14 +103,14 @@ describe('an area, where things stand', () => {
     expect(changed).not.toContain('wk_webinar')
   })
 
-  it('keeps an answer in its hold listed, and no longer counts it', () => {
-    const held = { ask_pricing_metric: { answer: { choice: 'usage' }, label: 'Usage', until: NOW + 10_000 } }
-    const v = views([], held)
-    expect(v.area(AREA.gtm).counts.needs).toBe(1)
-    expect(v.area(AREA.gtm).needs).toHaveLength(2)
-    // The work is no longer the person's: it rests until the answer is sent.
+  it('no longer lists an ask once it is answered, and the work is no longer the person\'s', () => {
+    const base = views()
+    const ask = base.rows.ask.get('ask_pricing_metric') as AskRow
+    const v = views([{ ...ask, version: 2, state: 'answered', answer: { choice: 'usage' }, answeredBy: ME, closedAt: new Date(NOW).toISOString() }])
+    expect(v.area(AREA.gtm).counts.needs).toBe(2)
     expect(v.works.get('wk_pricing')!.state).not.toBe('yours')
-    expect(v.needs.count).toBe(views().needs.count - 1)
+    expect(v.needs.count).toBe(base.needs.count - 1)
+    expect(v.needs.earlier.map((a) => a.id)).toContain('ask_pricing_metric')
   })
 })
 
@@ -125,19 +118,25 @@ describe('"Needs you", across areas', () => {
   it('puts the asks that hold a running turn first, then the oldest', () => {
     const { needs } = views()
     expect(needs.needs[0].from).toBe('session')
-    expect(needs.needs.map((n) => n.ask.id)).toEqual(['hask_invoicepdf_1', 'ask_hiring_salary', 'ask_enrich_failed', 'ask_pricing_metric', 'ask_webhooks_deploy'])
-    expect(needs.count).toBe(5)
+    expect(needs.needs.map((n) => n.ask.id)).toEqual(['hask_invoicepdf_1', 'ask_hiring_salary', 'ask_gtm_referral', 'ask_enrich_failed', 'ask_pricing_metric', 'ask_webhooks_deploy'])
+    expect(needs.count).toBe(6)
   })
 
-  it('lists finished work not yet confirmed, and what was decided without asking', () => {
+  it('lists finished work not yet confirmed, and what was decided, newest first', () => {
     const { needs } = views()
     expect(needs.finished.map((w) => w.work.id)).toEqual(['wk_outbound', 'wk_hiring', 'wk_dunning'])
-    expect(needs.decided.map((d) => (d.kind === 'op' ? d.op.id : d.ask.id))).toEqual([
-      'op_pricing_footer',
-      'op_webhooks_backoff',
-      'op_outbound_rename',
-      'ask_partners_update',
-    ])
+    expect(needs.decided.map((op) => op.id)).toEqual(['op_pricing_footer', 'op_webhooks_backoff', 'op_outbound_sender'])
+  })
+
+  it('holds under "Decided" only `work.decided` entries, and none that was reopened', () => {
+    const base = views()
+    const footer = base.rows.op.get('op_pricing_footer')!
+    const tell = base.rows.op.get('op_gtm_tell')!
+    expect(base.needs.decided.every((op) => String(op.name) === 'work.decided')).toBe(true)
+    expect(base.needs.decided).not.toContain(tell)
+    const v = views([{ ...footer, version: 2, undoneBy: 'op_x' }])
+    expect(v.needs.decided.map((op) => op.id)).toEqual(['op_webhooks_backoff', 'op_outbound_sender'])
+    expect(v.area(AREA.gtm).foot.decided).toBe(1)
   })
 })
 
@@ -155,9 +154,9 @@ describe('the words of an ask', () => {
     expect(askButtons({ ...ask('ask_enrich_failed'), cause: 'quiet' }).map((b) => b.label)).toEqual(['Ask again', 'Leave', 'Drop'])
   })
 
-  it('says what happens when it is left alone', () => {
-    expect(leftAlone(ask('ask_pricing_metric'), NOW)).toBe('Usage at 15:00')
-    expect(leftAlone(ask('ask_webhooks_deploy'), NOW)).toBe('it waits')
-    expect(leftAlone(ask('ask_enrich_failed'), NOW)).toBe('it stays as it is')
+  it('folds a closed ask to its outcome', () => {
+    expect(askOutcome(ask('ask_partners_update'))).toBe('Monday 09:00')
+    expect(askOutcome({ ...ask('ask_pricing_metric'), state: 'void', voidReason: 'the work ended' })).toBe('the work ended')
+    expect(askOutcome(ask('ask_pricing_metric'))).toBe('')
   })
 })

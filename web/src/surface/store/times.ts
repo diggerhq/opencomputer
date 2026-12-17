@@ -51,11 +51,3 @@ export const elapsed = (from: number, now: number): string => {
   const s = Math.max(0, Math.floor((now - from) / 1000))
   return `${Math.floor(s / 60)}:${two(s % 60)}`
 }
-
-// What is left before a time, in its last hour: "in 38 min", "in under a minute".
-export function left(t: number, now: number): string | null {
-  const d = t - now
-  if (d <= 0 || d > 3_600_000) return null
-  const m = Math.floor(d / 60_000)
-  return m < 1 ? 'in under a minute' : `in ${m} min`
-}

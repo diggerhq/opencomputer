@@ -26,7 +26,7 @@ export function bindAreasKeys(areas: Areas): () => void {
   const button = (n: number) =>
     plain(() => {
       const s = areas.get()
-      if (s.sel?.kind !== 'ask' || s.held[s.sel.id]) return
+      if (s.sel?.kind !== 'ask') return
       const ask = s.rows.ask.get(s.sel.id)
       const b = ask && askButtons(ask)[n]
       if (ask && b) areas.answer(ask.id, { choice: b.id }, b.label)
@@ -60,9 +60,7 @@ export function bindAreasKeys(areas: Areas): () => void {
       '2': button(1),
       '3': button(2),
       '4': button(3),
-      z: plain(() => {
-        if (!areas.undoAnswer()) areas.undoLast()
-      }),
+      z: plain(() => void areas.undoLast()),
       '[': plain(() => areas.toggleRail()),
       'g n': plain(() => areas.go({ screen: 'needs' })),
       'g s': plain(() => {

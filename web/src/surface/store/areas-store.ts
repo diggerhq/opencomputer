@@ -19,7 +19,6 @@ import {
   workView,
   STATE_LABEL,
   type AreaView,
-  type Held,
   type NeedsView,
   type WorkView,
 } from './area-views'
@@ -43,16 +42,13 @@ import { areaOfLocation, sameLocation, type Location, type LocationPort } from '
 
 // The store of the view of areas and work (design 025 section 8.12.4): the
 // rows, the views made of them, and what only this device holds: where the
-// person is, what is selected, what the box points at, its draft, and the
-// answers still in their ten-second hold.
+// person is, what is selected, what the box points at and its draft.
 //
 // One rule runs through it: the selection, the target and the location change
 // only in the actions a person's input calls. What arrives from the source
 // (`apply`, the tick) rewrites rows and views and nothing else, so a screen
 // never moves under the person.
 
-// How long an answer to an Org ask is held before it is sent.
-export const ANSWER_HOLD_MS = 10_000
 // How long a work stays selected before it counts as seen.
 const SEEN_AFTER_MS = 1000
 const TOAST_MS = 8000
@@ -87,7 +83,6 @@ export interface AreasState {
   // "New work here": what the pickers hold.
   startWith: { model: string | null; mode: string | null }
 
-  held: Record<string, Held>
   // Lines said here the server has not confirmed, by session.
   sending: Record<string, Sending>
   // When this device saw a turn said and begin, by turn id: the strip's clock.
@@ -105,7 +100,7 @@ export interface AreasState {
   said: string
   alert: string
 
-  // ---- derived from the rows, `now` and `held` ----
+  // ---- derived from the rows and `now` ----
   // Areas in the person's order, archived ones left out.
   order: string[]
   areas: Record<string, AreaView>
@@ -166,9 +161,9 @@ export function createAreas(o: AreasOptions) {
     }
     return ix
   }
-  const derive = (rows: AreaRows, now: number, held: Record<string, Held>) => {
+  const derive = (rows: AreaRows, now: number) => {
     const index = indexOf(rows)
-    const v = { me, now, held }
+    const v = { me, now }
     const works = new Map<string, WorkView>()
     for (const w of rows.work.values()) works.set(w.id, workView(rows, index, v, w))
     const areas: Record<string, AreaView> = {}
@@ -209,7 +204,6 @@ export function createAreas(o: AreasOptions) {
     drafts: kept.drafts ?? {},
     boxFiles: 0,
     startWith: { model: null, mode: null },
-    held: {},
     sending: {},
     turnTimes: {},
     doing: {},
@@ -221,7 +215,7 @@ export function createAreas(o: AreasOptions) {
     toasts: [],
     said: '',
     alert: '',
-    ...derive(rows0, now0, {}),
+    ...derive(rows0, now0),
   }))
   const get = store.getState
 
@@ -232,8 +226,7 @@ export function createAreas(o: AreasOptions) {
     const next = { ...patch }
     const rows = next.rows ?? s.rows
     const now = next.now ?? s.now
-    const held = next.held ?? s.held
-    if (rows !== s.rows || now !== s.now || held !== s.held) Object.assign(next, derive(rows, now, held))
+    if (rows !== s.rows || now !== s.now) Object.assign(next, derive(rows, now))
     store.setState(next)
     if ('lastArea' in patch || 'target' in patch || 'drafts' in patch || 'rail' in patch || 'folds' in patch) keep()
   }
@@ -262,7 +255,6 @@ export function createAreas(o: AreasOptions) {
     clearTimeout(t)
     timers.delete(t)
   }
-  const holdTimers = new Map<string, ReturnType<typeof setTimeout>>()
   let seenTimer: ReturnType<typeof setTimeout> | undefined
   let closed = false
 
@@ -303,7 +295,6 @@ export function createAreas(o: AreasOptions) {
       return [
         ...v.needs.filter((n) => shown(n.ask.id)).map((n) => ({ kind: 'ask' as const, id: n.ask.id })),
         ...v.work.filter((w) => shown(w.work.id)).map((w) => ({ kind: 'work' as const, id: w.work.id })),
-        ...v.suggested.filter((a) => shown(a.id)).map((a) => ({ kind: 'ask' as const, id: a.id })),
         ...v.made.filter((r) => shown(r.id)).map((r) => ({ kind: 'result' as const, id: r.id })),
       ]
     }
@@ -369,18 +360,12 @@ export function createAreas(o: AreasOptions) {
     if (!get().rows.area.has(area)) return
     void source.mutate('seen.set', { subject: area }).catch(() => {})
   }
-  // A work that stays selected for a second is seen; a timed ask that is
-  // selected is seen at once, so its default never fires under a reader.
+  // A work that stays selected for a second is seen.
   const armSeen = () => {
     cancel(seenTimer)
     seenTimer = undefined
     const sel = get().sel
     if (!sel) return
-    if (sel.kind === 'ask') {
-      const ask = get().rows.ask.get(sel.id)
-      if (ask?.state === 'open' && ask.dueAt) void source.mutate('ask.seen', { ask: ask.id }).catch(() => {})
-      return
-    }
     if (sel.kind !== 'work') return
     const id = sel.id
     seenTimer = later(() => {
@@ -391,26 +376,6 @@ export function createAreas(o: AreasOptions) {
 
   const admitAll = () => {
     if (Object.keys(get().waiting).length) set({ waiting: {} })
-  }
-
-  // Send a held answer: the ask is drawn answered, then `ask.answer`.
-  const flush = (askId: string) => {
-    const s = get()
-    const h = s.held[askId]
-    if (!h) return
-    cancel(holdTimers.get(askId))
-    holdTimers.delete(askId)
-    const ask = s.rows.ask.get(askId)
-    const held = { ...s.held }
-    delete held[askId]
-    if (!ask) return set({ held })
-    const iso = new Date(clock()).toISOString()
-    set({
-      held,
-      rows: applyDelta(s.rows, { put: [{ ...ask, state: 'answered', answer: h.answer, answeredBy: me, closedAt: iso }] }),
-    })
-    mutate('ask.answer', { ask: askId, answer: h.answer }, 'The answer was not taken', () => draw([ask]))
-    if (ask.workId) void source.mutate('seen.set', { subject: ask.workId }).catch(() => {})
   }
 
   const say = (a: { to: 'area' | 'work'; area: string | null; work: string | null; session: string | null; text: string; ifBusy: 'steer' | 'queue' | 'interrupt'; turnId?: string }) => {
@@ -689,44 +654,25 @@ export function createAreas(o: AreasOptions) {
 
     // ---- asks ----
 
-    // Answer an Org ask. The answer is held here for ten seconds before it is sent.
+    // Answer an Org ask. The answer is sent at once: the ask is drawn answered, then `ask.answer`.
     answer(askId: string, answer: AskAnswer, label?: string) {
       const s = get()
       const ask = s.rows.ask.get(askId)
-      if (!ask || ask.state !== 'open' || s.held[askId]) return
+      if (!ask || ask.state !== 'open') return
       const words = label ?? askButtons(ask).find((b) => b.id === answer.choice)?.label ?? answer.text ?? 'Answered'
+      const iso = new Date(clock()).toISOString()
       const patch: Partial<AreasState> = {
-        held: { ...s.held, [askId]: { answer, label: words, until: clock() + ANSWER_HOLD_MS } },
-        said: `Answered: ${words}. Undo within ten seconds.`,
+        rows: applyDelta(s.rows, { put: [{ ...ask, state: 'answered', answer, answeredBy: me, closedAt: iso }] }),
+        said: `Answered: ${words}.`,
       }
-      // The box no longer answers an ask that has its answer.
+      // The box no longer answers an ask that has its answer, and the selection leaves it.
       const area = openArea()
       if (s.target?.to === 'ask' && s.target.ask === askId && area) patch.target = stepBack(s.target, s.rows, area)
+      const wasSel = s.sel?.kind === 'ask' && s.sel.id === askId
       set(patch)
-      holdTimers.set(askId, later(() => flush(askId), ANSWER_HOLD_MS))
-    },
-    // Undo on the folded answer, or `z`: the answer is discarded and the ask is open again.
-    undoAnswer(askId?: string): boolean {
-      const s = get()
-      const id = askId ?? Object.entries(s.held).sort((a, b) => b[1].until - a[1].until)[0]?.[0]
-      if (!id || !s.held[id]) return false
-      cancel(holdTimers.get(id))
-      holdTimers.delete(id)
-      const held = { ...s.held }
-      delete held[id]
-      set({ held, said: 'The answer was taken back.' })
-      return true
-    },
-    // The page is hidden or closing: held answers are sent at once, so none is lost.
-    flushHeld() {
-      for (const id of Object.keys(get().held)) flush(id)
-    },
-    // Reopen an ask its timed default closed.
-    reopenAsk(askId: string) {
-      const ask = get().rows.ask.get(askId)
-      if (!ask) return
-      draw([{ ...ask, state: 'open', answer: null, closedAt: null }])
-      mutate('ask.reopen', { ask: askId }, 'The ask could not be reopened', () => draw([ask]))
+      if (wasSel) actions.select(ask.workId && s.loc.screen === 'area' && s.rows.work.get(ask.workId)?.areaId === area ? { kind: 'work', id: ask.workId } : null)
+      mutate('ask.answer', { ask: askId, answer }, 'The answer was not taken', () => draw([ask]))
+      if (ask.workId) void source.mutate('seen.set', { subject: ask.workId }).catch(() => {})
     },
 
     // ---- work ----
@@ -791,9 +737,8 @@ export function createAreas(o: AreasOptions) {
     undo(opId: string) {
       mutate('undo', { op: opId }, 'That could not be undone')
     },
-    // `z`: discard an answer still in its hold, else take the newest toast's Undo.
+    // `z`: the newest toast's Undo.
     undoLast(): boolean {
-      if (actions.undoAnswer()) return true
       const t = [...get().toasts].reverse().find((x) => x.action)
       if (!t?.action) return false
       t.action.run()
@@ -963,7 +908,6 @@ export function createAreas(o: AreasOptions) {
       timers.clear()
       if (typeof document !== 'undefined') {
         document.removeEventListener('visibilitychange', onHide)
-        window.removeEventListener('pagehide', onHide)
       }
     },
   }
@@ -988,12 +932,10 @@ export function createAreas(o: AreasOptions) {
   })
 
   const onHide = () => {
-    if (typeof document !== 'undefined' && document.visibilityState === 'visible') return actions.tick()
-    actions.flushHeld()
+    if (typeof document !== 'undefined' && document.visibilityState === 'visible') actions.tick()
   }
   if (typeof document !== 'undefined') {
     document.addEventListener('visibilitychange', onHide)
-    window.addEventListener('pagehide', onHide)
   }
   const ticker = setInterval(() => actions.tick(), 10_000)
 

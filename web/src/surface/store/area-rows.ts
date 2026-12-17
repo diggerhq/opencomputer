@@ -194,7 +194,7 @@ export function newSessionRow(a: {
 
 // A piece of work as it is the moment it is started here.
 export function newWorkRow(a: { id: string; areaId: string; sessionId: string; title: string | null; by: string; at: number; position: number }): WorkRow {
-  return {
+  const row: Omit<WorkRow, 'measureDone' | 'measureOf' | 'phase'> = {
     kind: 'work',
     id: a.id,
     version: 0,
@@ -209,9 +209,6 @@ export function newWorkRow(a: { id: string; areaId: string; sessionId: string; t
     hearNextAt: null,
     waitAt: null,
     wait: null,
-    measureDone: null,
-    measureOf: null,
-    phase: 'working_out',
     stateAt: iso(a.at),
     finishedAt: null,
     finishLine: null,
@@ -224,4 +221,5 @@ export function newWorkRow(a: { id: string; areaId: string; sessionId: string; t
     createdAt: iso(a.at),
     createdBy: a.by,
   }
+  return row as WorkRow
 }

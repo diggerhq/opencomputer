@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Row, SessionRow } from '@opencomputer/sdk/computer'
 import { AREA, fixture, ME } from '../areas-fixture'
 import type { AreasSource, SayArgs, SourceEvents, StartArgs } from './areas-source'
-import { ANSWER_HOLD_MS, createAreas } from './areas-store'
+import { createAreas } from './areas-store'
 import { BOX_DRAFT } from './box'
 import { memoryLocation, type Location } from './location'
 
@@ -87,10 +87,10 @@ describe('arriving', () => {
 })
 
 describe('the selection', () => {
-  it('moves through the view in its order: asks, work, suggestions, what was made', () => {
+  it('moves through the view in its order: asks, work, what was made', () => {
     const { areas, s } = open()
     const order = areas.order()
-    expect(order.slice(0, 3)).toEqual([
+    expect(order.slice(1, 4)).toEqual([
       { kind: 'ask', id: 'ask_enrich_failed' },
       { kind: 'ask', id: 'ask_pricing_metric' },
       { kind: 'work', id: 'wk_partners' },
@@ -100,9 +100,10 @@ describe('the selection', () => {
     expect(s().sel).toEqual(order[0])
     areas.move(1)
     areas.move(1)
+    areas.move(1)
     expect(s().sel).toEqual({ kind: 'work', id: 'wk_partners' })
     areas.move(-1)
-    expect(s().sel).toEqual(order[1])
+    expect(s().sel).toEqual(order[2])
   })
 
   it('stops at the ends', () => {
@@ -141,13 +142,6 @@ describe('the selection', () => {
     expect(f.named('seen.set').map((m) => m.args.subject)).toEqual([AREA.gtm, 'wk_outbound'])
   })
 
-  it('tells the server a timed ask is being read', () => {
-    const { areas, f } = open()
-    areas.select({ kind: 'ask', id: 'ask_pricing_metric' })
-    expect(f.named('ask.seen')).toEqual([{ name: 'ask.seen', args: { ask: 'ask_pricing_metric' } }])
-    areas.select({ kind: 'ask', id: 'ask_enrich_failed' })
-    expect(f.named('ask.seen')).toHaveLength(1)
-  })
 })
 
 describe('what arrives never moves the person', () => {
@@ -331,44 +325,33 @@ describe('the box', () => {
 })
 
 describe('answering an ask', () => {
-  it('holds the answer for ten seconds, then sends it', () => {
+  it('sends the answer at once, and draws the ask answered', () => {
     const { areas, s, f } = open()
     areas.answer('ask_pricing_metric', { choice: 'usage' })
-    expect(s().held.ask_pricing_metric).toMatchObject({ label: 'Usage', until: NOW + ANSWER_HOLD_MS })
-    expect(s().areas[AREA.gtm].counts.needs).toBe(1)
-    expect(f.named('ask.answer')).toHaveLength(0)
-    vi.advanceTimersByTime(ANSWER_HOLD_MS)
     expect(f.named('ask.answer')).toEqual([{ name: 'ask.answer', args: { ask: 'ask_pricing_metric', answer: { choice: 'usage' } } }])
-    expect(s().held).toEqual({})
-    expect(s().rows.ask.get('ask_pricing_metric')?.state).toBe('answered')
-  })
-
-  it('takes the answer back within the hold, and nothing is sent', () => {
-    const { areas, s, f } = open()
-    areas.answer('ask_pricing_metric', { choice: 'seats' })
-    vi.advanceTimersByTime(4000)
-    expect(areas.undoLast()).toBe(true)
-    vi.advanceTimersByTime(ANSWER_HOLD_MS)
-    expect(f.named('ask.answer')).toHaveLength(0)
-    expect(s().rows.ask.get('ask_pricing_metric')?.state).toBe('open')
+    expect(s().rows.ask.get('ask_pricing_metric')).toMatchObject({ state: 'answered', answer: { choice: 'usage' }, answeredBy: ME })
     expect(s().areas[AREA.gtm].counts.needs).toBe(2)
+    expect(s().works.get('wk_pricing')?.state).not.toBe('yours')
+    // An ask that has its answer takes no second one.
+    areas.answer('ask_pricing_metric', { choice: 'seats' })
+    expect(f.named('ask.answer')).toHaveLength(1)
   })
 
-  it('sends held answers at once when the page is hidden', () => {
-    const { areas, f } = open()
+  it('moves the selection from an answered ask to its work', () => {
+    const { areas, s } = open()
+    areas.select({ kind: 'ask', id: 'ask_pricing_metric' })
     areas.answer('ask_pricing_metric', { choice: 'usage' })
-    areas.flushHeld()
-    expect(f.named('ask.answer')).toHaveLength(1)
-    vi.advanceTimersByTime(ANSWER_HOLD_MS)
-    expect(f.named('ask.answer')).toHaveLength(1)
+    expect(s().sel).toEqual({ kind: 'work', id: 'wk_pricing' })
+    expect(s().target).toEqual({ to: 'work', work: 'wk_pricing' })
   })
 
   it('answers the ask the box points at with what is typed, and steps the box back', () => {
-    const { areas, s } = open()
+    const { areas, s, f } = open()
     areas.select({ kind: 'ask', id: 'ask_pricing_metric' })
     areas.setDraft(BOX_DRAFT, 'usage, but show seats in the FAQ')
     areas.send()
-    expect(s().held.ask_pricing_metric).toMatchObject({ answer: { text: 'usage, but show seats in the FAQ' } })
+    expect(f.named('ask.answer')[0].args).toEqual({ ask: 'ask_pricing_metric', answer: { text: 'usage, but show seats in the FAQ' } })
+    expect(s().drafts[BOX_DRAFT]).toBeUndefined()
     expect(s().target).toEqual({ to: 'work', work: 'wk_pricing' })
   })
 
@@ -376,9 +359,21 @@ describe('answering an ask', () => {
     const { areas, s, f } = open()
     f.refuse('it was already answered')
     areas.answer('ask_pricing_metric', { choice: 'usage' })
-    await vi.advanceTimersByTimeAsync(ANSWER_HOLD_MS)
+    await vi.advanceTimersByTimeAsync(1)
     expect(s().rows.ask.get('ask_pricing_metric')?.state).toBe('open')
     expect(s().toasts.slice(-1)[0]?.text).toBe('The answer was not taken: it was already answered')
+  })
+})
+
+describe('decided', () => {
+  it('reopens a decided entry by undoing its op, drawing nothing ahead', () => {
+    const { areas, s, f } = open()
+    expect(s().areas[AREA.gtm].foot.decided).toBe(2)
+    areas.undo('op_pricing_footer')
+    expect(f.named('undo')).toEqual([{ name: 'undo', args: { op: 'op_pricing_footer' } }])
+    expect(s().areas[AREA.gtm].foot.decided).toBe(2)
+    f.push({ ...s().rows.op.get('op_pricing_footer')!, version: 2, undoneBy: 'op_undo' })
+    expect(s().areas[AREA.gtm].foot.decided).toBe(1)
   })
 })
 

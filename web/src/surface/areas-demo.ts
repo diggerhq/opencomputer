@@ -200,7 +200,7 @@ export function demoAreas(o: { state?: DemoState; now?: () => number } = {}): Ar
     later(9000, () => {
       const w = get('work', workId)
       if (!w || w.endedAt) return
-      put({ ...w, phase: 'doing', stands: 'Found where to start; first pass under way', measureDone: 1, measureOf: 4, stateAt: iso() })
+      put({ ...w, stands: 'Found where to start; first pass under way', next: 'Finish the first pass and say what it found', stateAt: iso() })
     })
   }
 
@@ -332,7 +332,12 @@ export function demoAreas(o: { state?: DemoState; now?: () => number } = {}): Ar
     if (name === 'work.start' && w) gone({ kind: 'work', id: w.id }, { kind: 'session', id: w.sessionId })
     else if (name === 'work.end' && w) put({ ...w, endedAt: null, endedAs: null })
     else if (name === 'work.move' && w) put({ ...w, areaId: String((o.inverse as { args?: { areaId?: string } })?.args?.areaId ?? w.areaId) })
-    else if (name === 'work.rename' && w) put({ ...w, title: String((o.inverse as { args?: { title?: string } })?.args?.title ?? w.title) })
+    else if (name === 'work.decided' && w) {
+      // Reopened: the decision goes back to the work's session as a question.
+      const line = String((o.args as { line?: string }).line ?? 'that decision')
+      put({ ...w, stands: `Looking again at what it decided: ${line}`, stateAt: iso() })
+      patch('session', w.sessionId, { status: 'running', activeTurnId: makeId('tn') })
+    } else if (name === 'work.rename' && w) put({ ...w, title: String((o.inverse as { args?: { title?: string } })?.args?.title ?? w.title) })
   }
 
   const mutate = async (name: string, args: Record<string, unknown>) => {
@@ -364,10 +369,6 @@ export function demoAreas(o: { state?: DemoState; now?: () => number } = {}): Ar
         if (!ask || ask.state !== 'open') throw new Error('it was already answered')
         return answer(ask, args.answer as { choice?: string; text?: string })
       }
-      case 'ask.reopen':
-        return patch('ask', id('ask'), { state: 'open', answer: null, answeredBy: null, closedAt: null, ifLeft: { wait: true }, dueAt: null })
-      case 'ask.seen':
-        return
       case 'area.create':
         return put({
           kind: 'area',
@@ -407,17 +408,6 @@ export function demoAreas(o: { state?: DemoState; now?: () => number } = {}): Ar
     }
   }
 
-  // An ask left alone until its time takes its default.
-  const defaults = () => {
-    for (const a of all('ask')) {
-      if (a.state !== 'open' || !a.dueAt || 'wait' in a.ifLeft || Date.parse(a.dueAt) > now()) continue
-      const choice = a.ifLeft.choice
-      put({ ...a, state: 'defaulted', answer: { choice }, closedAt: iso() })
-      const w = a.workId ? get('work', a.workId) : undefined
-      if (w) patch('work', w.id, { stands: `Went with ${a.options.find((x) => x.id === choice)?.label ?? choice}, as left`, stateAt: iso() })
-    }
-  }
-
   let status: Status = 'connecting'
   const sleep = (wait: number) => new Promise<void>((r) => later(wait, r))
 
@@ -442,11 +432,9 @@ export function demoAreas(o: { state?: DemoState; now?: () => number } = {}): Ar
         events.status(status)
         if (state !== 'loading') events.delta({ put: [...held.values()] })
       }, 0)
-      const tick = setInterval(defaults, 5000)
       return () => {
         on = null
         clearTimeout(first)
-        clearInterval(tick)
         for (const t of timers) clearTimeout(t)
         timers.clear()
       }
