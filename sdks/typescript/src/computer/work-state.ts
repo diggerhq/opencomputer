@@ -11,10 +11,7 @@ export type WorkState = "ended" | "finished" | "yours" | "working" | "asleep" | 
 export interface WorkFacts {
   endedAt: number | null;
   finishedAt: number | null;
-  /**
-   * Open asks on this work addressed to the reader, not counting quiet ones, plus open harness asks
-   * on its sessions that the reader may answer.
-   */
+  /** Open asks on this work addressed to the reader, plus open harness asks on its sessions that the reader may answer. */
   asksForMe: number;
   /** Any session of the work has a turn starting or running, or a subagent running. */
   running: boolean;

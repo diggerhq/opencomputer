@@ -38,9 +38,6 @@ const work: WorkRow = {
   hearNextAt: "2026-12-17T12:00:00.000Z",
   waitAt: "2026-12-24T12:00:00.000Z",
   wait: { line: "the merge is approved", on: { ask: "ask_0123456789abcdef" } },
-  measureDone: 2,
-  measureOf: 5,
-  phase: "doing",
   stateAt: "2026-12-17T10:00:00.000Z",
   finishedAt: null,
   finishLine: null,
@@ -69,15 +66,11 @@ const ask: AskRow = {
   line: "Merge the 4 flagged pairs?",
   why: "The export waits on it",
   options: [
-    { id: "merge", label: "Merge", undoable: true },
+    { id: "merge", label: "Merge" },
     { id: "drop", label: "Drop the work", detail: "Nothing is merged", apply: { name: "work.end", args: { workId: work.id, as: "dropped" } } },
   ],
   accepts: null,
-  look: null,
   recommend: "merge",
-  ifLeft: { at: "2026-12-18T12:00:00.000Z", choice: "merge" },
-  dueAt: "2026-12-18T12:00:00.000Z",
-  quiet: false,
   state: "open",
   answer: null,
   answeredBy: null,
@@ -106,7 +99,7 @@ describe("the rows of areas and work", () => {
     const at = (t: string | null) => (t === null ? null : Date.parse(t));
     const facts = { endedAt: at(work.endedAt), finishedAt: at(work.finishedAt), running: false, waiting: work.wait !== null, hearNextAt: at(work.hearNextAt) };
     const now = Date.parse("2026-12-17T13:00:00.000Z");
-    expect(workState({ ...facts, asksForMe: ask.state === "open" && !ask.quiet ? 1 : 0, now })).toBe("yours");
+    expect(workState({ ...facts, asksForMe: ask.state === "open" ? 1 : 0, now })).toBe("yours");
     expect(workState({ ...facts, asksForMe: 0, now })).toBe("asleep");
     expect(workState({ ...facts, asksForMe: 0, waiting: false, now })).toBe("quiet");
   });
@@ -120,16 +113,15 @@ describe("the rows of areas and work", () => {
       lastExchange: { turnId: "tn_0123456789ab", input: "dedupe the contacts", by: "user:usr_me", reply: "On it.", state: "replied" },
     };
     const result: Pick<ResultRow, "createdAt"> = { createdAt: "2026-12-17T10:30:00.000Z" };
-    const op: Pick<OpRow, "workId" | "areaId" | "cause" | "causeAsk" | "why" | "unasked"> = {
+    const op: Pick<OpRow, "workId" | "areaId" | "cause" | "causeAsk" | "why"> = {
       workId: work.id,
       areaId: area.id,
       cause: { session: work.sessionId, turn: "tn_0123456789ab" },
       causeAsk: null,
       why: "It was a duplicate of the export work",
-      unasked: true,
     };
     expect(session.part).toBe("work");
     expect(result.createdAt).not.toBeNull();
-    expect(op.unasked).toBe(true);
+    expect(op.why).toBe("It was a duplicate of the export work");
   });
 });
