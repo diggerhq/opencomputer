@@ -1,46 +1,43 @@
 import { createStore, type StoreApi } from 'zustand/vanilla'
 import {
-  ATTACHMENTS_PER_MESSAGE,
   makeId,
-  Refused,
   type Answer,
   type Failure,
   type FeedFrame,
   type MutationArgs,
   type MutationName,
   type Pending,
-  type PendingAttachment,
-  type ResultRow,
   type Row,
   type SettingsPatch,
 } from '@opencomputer/sdk/computer'
 import type { Location } from '../host'
 import { NOWHERE } from '../host'
 import { trackLinkCopied } from '@/lib/funnel-analytics'
-import { blockedIn } from './blocked'
 import { watchConversations } from './conversations'
 import { hotPathMeter, appTurnFact } from './hot-path'
 import { saveMerged } from './doc-save'
 import { OUT_OF_CREDITS, sayFailure, sayMergeFailure, whatFailed } from './failure-text'
-import { mergeable, pullNumber, revertOf, underWay } from './pulls'
 import { hurriedClient } from './hurried-client'
 import { overlay } from './overlay'
 import { pageWake } from './page-wake'
 import { serverReads } from './server-reads'
-import { readRow, applyFrame, Draft, emptyRows, type Rows } from './rows'
-import { KEPT, NO_COUNTS, type Kept, type Layout, type State, type SurfaceOptions, type Theme, type Toast, type TrackTab, SIDE_WIDTH, TRACK_TABS, detailsOf } from './surface-state'
+import { applyFrame, Draft, emptyRows, type Rows } from './rows'
+import { KEPT, NO_COUNTS, type Kept, type Layout, type State, type SurfaceOptions, type Theme, type Toast, SIDE_WIDTH, TRACK_TABS } from './surface-state'
+import { draftsAndAttachments } from './surface-drafts'
+import { whereabouts } from './surface-location'
+import { threadAndTrackMutations } from './surface-mutations'
+import { blockNotifier } from './surface-notify'
+import { resultsAndMerge } from './surface-results'
 import { createViews, type Counts, type ListView } from './views'
-import { navOf, neighbour, rowsOf, selected, type Nav } from './list-rows'
 
 // The surface's one store (spec 26.2): what the server last said, the
 // person's unconfirmed writes replayed on top, and what is open on screen.
-// Components read it through selectors and never await.
-
-function without<T>(r: Record<string, T>, key: string): Record<string, T> {
-  const next = { ...r }
-  delete next[key]
-  return next
-}
+// Components read it through selectors and never await. Its parts are split
+// along their seams (work 171 §3.3, item 9): where the person is and
+// `after()` (surface-location), drafts and attachments (surface-drafts),
+// notifying (surface-notify), results and merge (surface-results), and the
+// mutations of threads and tracks (surface-mutations). What they share (the
+// rows, the client's writes, the toasts) stays here.
 
 export type Surface = ReturnType<typeof createSurface>
 
@@ -174,7 +171,6 @@ export function createSurface(o: SurfaceOptions) {
 
   // ---- what follows a change: reading, notifying, staying somewhere real ----
 
-  let blockedBefore: Set<string> | null = null
   // This store's views: their indexes and caches live and die with it.
   const views = createViews()
   const list = (): ListView => {
@@ -183,107 +179,25 @@ export function createSurface(o: SurfaceOptions) {
   }
   const visible = o.visible ?? (() => typeof document === 'undefined' || document.visibilityState === 'visible')
 
-  function after() {
-    const s = get()
-    if (!s.ready) return
-    // Opening a thread reads it (R7): the bold and the ring clear. Its
-    // details in a track's side pane read it too.
-    const sid = s.loc.thread
-    const reading = sid ?? detailsOf(s)
-    if (reading && visible() && !s.loc.result) {
-      const row = s.rows.session.get(reading)
-      const read = readRow((id) => s.rows.read.get(id), me, reading)?.readSeq ?? 0
-      if (row && row.lastSeq > read && onServer(reading)) mutate('read.set', { sid: reading, seq: row.lastSeq })
-    }
-    // An agent wrapped the open thread in a new track (J3): its row stays in sight.
-    const around = sid ? s.rows.place.get(sid)?.trackId : null
-    if (around && s.openTracks[around] === undefined) set({ openTracks: { ...s.openTracks, [around]: true } })
-    if (sid && s.rows.session.has(sid)) shown.add(sid)
-    // The thread that was open is gone: a start-box thread that became a track
-    // lands on the track (J5), anything else on the start box. One a link named
-    // and the feed does not hold is read by itself; one the server does not
-    // have is shown as not found.
-    if (sid && s.synced && !s.rows.session.has(sid)) {
-      let track: string | null = null
-      for (const t of s.rows.track.values()) if (t.createdBy === `agent:${sid}`) track = t.id
-      if (track || shown.has(sid)) go({ ...NOWHERE, track, start: !track }, { replace: true })
-      else lookUp(sid)
-    } else if (!sid && s.loc.track && s.synced && !s.rows.track.has(s.loc.track)) {
-      go({ ...NOWHERE, start: true }, { replace: true })
-    }
-    // Only a new block is announced outside the app (R27).
-    const l = list()
-    const now = blockedIn(l)
-    if (blockedBefore && s.synced)
-      for (const [id, b] of now)
-        if (!blockedBefore.has(id))
-          host.notify({
-            threadId: id,
-            askId: b.askId,
-            title: b.title,
-            body: b.body,
-            choices: b.approval
-              ? [
-                  { id: 'allow', label: 'Allow' },
-                  { id: 'deny', label: 'Deny' },
-                ]
-              : undefined,
-          })
-    if (!blockedBefore || blockedBefore.size !== now.size) host.badge(now.size)
-    blockedBefore = new Set(now.keys())
-  }
-
-  // Threads that were on screen, and threads read by themselves (once each).
-  const shown = new Set<string>()
-  const looked = new Set<string>()
-  function lookUp(sid: string) {
-    if (looked.has(sid)) return
-    looked.add(sid)
-    client.read<{ rows: Row[] }>(`/work/threads/${encodeURIComponent(sid)}`).then(
-      (reply) => {
-        if (get().unopened[sid]) set({ unopened: without(get().unopened, sid) })
-        addUnder(reply.rows)
-      },
-      (e: unknown) => {
-        if (e instanceof Refused && e.code === 'session_not_found') return set({ missing: { ...get().missing, [sid]: true } })
-        // Offline or failing: said, and read again when it is next named.
-        looked.delete(sid)
-        if (!get().unopened[sid]) set({ unopened: { ...get().unopened, [sid]: true } })
-      },
-    )
-  }
-
   // ---- where the person is ----
 
-  // Going somewhere is a step Back returns from. Moving the selection is not
-  // (025 §8.12.5): it takes the place of where the person was, so Back leaves
-  // the screen and never walks through selections.
-  function go(loc: Location, opt?: { replace?: boolean }) {
-    const s = get()
-    const change: Partial<State> = { loc }
-    const track = loc.thread ? (s.rows.place.get(loc.thread)?.trackId ?? null) : loc.track
-    // A track opens in the list when something in it is selected (R12).
-    if (track && !s.openTracks[track]) change.openTracks = { ...s.openTracks, [track]: true }
-    set(change)
-    host.location.set(loc, opt)
-    after()
-  }
-  stops.push(
-    host.location.onChange((loc) => {
-      set({ loc })
-      after()
-    }),
-  )
-  host.onOpen((t) => {
-    if (t.new) go({ ...NOWHERE, start: true })
-    else if (t.threadId) {
-      // A track's agent has no row of its own: open its track.
-      const s = get()
-      for (const k of s.rows.track.values())
-        if (k.agentSession === t.threadId) return go({ ...NOWHERE, track: k.id })
-      go({ ...NOWHERE, thread: t.threadId })
-    } else if (t.trackId) go({ ...NOWHERE, track: t.trackId })
+  const where = whereabouts({
+    host,
+    client,
+    me,
+    store,
+    list,
+    mutate,
+    onServer,
+    addUnder,
+    notify: blockNotifier(host),
+    visible,
+    stops,
   })
+  const { go } = where
+  function after() {
+    where.after()
+  }
   host.onAnswer?.((a) => {
     client.answer(a.threadId, a.askId, { decision: a.choice === 'allow' ? 'allow' : 'deny' })
     sync()
@@ -309,6 +223,11 @@ export function createSurface(o: SurfaceOptions) {
     r.settled.catch(() => {})
     sync()
   }
+
+  // ---- drafts and attachments ----
+
+  const drafts = draftsAndAttachments({ client, store, toast })
+  const { draftKeyOf, setDraftAttachments, onAttachments, dropUnknown, attachmentsOf } = drafts
 
   const onFailure = (f: Failure) => {
     answered.delete(f.entry.key)
@@ -344,52 +263,6 @@ export function createSurface(o: SurfaceOptions) {
       tone: 'error',
       action: billing && OUT_OF_CREDITS.has(f.code) ? { label: 'Add credits', run: () => host.openExternal(billing) } : undefined,
     })
-  }
-  // The composer a session's messages are typed in: its track's, or its own.
-  const draftKeyOf = (sid: string) => {
-    for (const k of get().rows.track.values()) if (k.agentSession === sid) return `k:${k.id}`
-    return `t:${sid}`
-  }
-  const setDraftAttachments = (key: string, ids: string[]) => {
-    const draftAttachments = { ...get().draftAttachments }
-    if (ids.length) draftAttachments[key] = ids
-    else delete draftAttachments[key]
-    set({ draftAttachments })
-  }
-  // The session a composer's files are uploaded to (work 126, D8): the start
-  // box's is made at its first file, and is the one `start` then creates.
-  const sessionOf = (key: string): string | null => {
-    if (key === 'new') {
-      const id = get().startSession ?? makeId('cs')
-      if (id !== get().startSession) set({ startSession: id })
-      return id
-    }
-    if (key.startsWith('t:')) return key.slice(2)
-    return get().rows.track.get(key.slice(2))?.agentSession ?? null
-  }
-  // The bytes of the files attached in this page, for their thumbnails: in
-  // memory only, and dropped with the client's record.
-  const blobs = new Map<string, Blob>()
-  const onAttachments = (attachments: PendingAttachment[]) => {
-    for (const id of [...blobs.keys()]) if (!attachments.some((a) => a.id === id)) blobs.delete(id)
-    set({ attachments })
-  }
-  // What was kept names files by id: one the client does not hold (sent or
-  // removed in another tab, or dropped for its age) leaves no chip behind.
-  const dropUnknown = (attachments: PendingAttachment[]) => {
-    const held = new Set(attachments.map((a) => a.id))
-    const draftAttachments: Record<string, string[]> = {}
-    for (const [key, ids] of Object.entries(get().draftAttachments)) {
-      const known = ids.filter((id) => held.has(id))
-      if (known.length) draftAttachments[key] = known
-    }
-    set({ draftAttachments, ...(draftAttachments.new ? {} : { startSession: null }) })
-  }
-  // The ids a composer sends: the ones the client still holds, in order.
-  const attachmentsOf = (key: string): string[] | undefined => {
-    const held = new Set(get().attachments.map((a) => a.id))
-    const ids = (get().draftAttachments[key] ?? []).filter((id) => held.has(id))
-    return ids.length ? ids : undefined
   }
 
   // ---- conversations ----
@@ -436,131 +309,13 @@ export function createSurface(o: SurfaceOptions) {
     }),
   )
 
-  const place = (sid: string) => get().rows.place.get(sid)
-  const stopIfWorking = (sid: string) => {
-    const st = get().rows.session.get(sid)?.status
-    if (st === 'running' || st === 'starting') settle(client.interrupt(sid))
-  }
-
   const actions = {
-    // -- going places (only ever on the person's click, R22) --
-    // `replace`: the selection moved, which is not a step (see go()).
-    openThread(sid: string, o?: { replace?: boolean }) {
-      go({ ...NOWHERE, thread: sid }, o)
-    },
-    openTrack(tid: string, o?: { replace?: boolean }) {
-      go({ ...NOWHERE, track: tid }, o)
-    },
-    openStart() {
-      go({ ...NOWHERE, start: true })
-    },
-    // Selecting a row of the list, by a click or a key. A thread under its
-    // track opens as the track's details (work 155). `narrow`: the window is
-    // a phone's, where the list covers the pane and details are a sheet: the
-    // open row puts the pane in front, and a thread opens on its own.
-    select(nav: Nav, o?: { narrow?: boolean; replace?: boolean }) {
-      const s = get()
-      if (o?.narrow && selected(s, nav)) {
-        if (!s.listHidden) actions.toggleList()
-        return
-      }
-      const step = o?.replace ? { replace: true } : undefined
-      if (nav.kind === 'track') actions.openTrack(nav.id, step)
-      else if (nav.kid && !o?.narrow) actions.openDetails(nav.id, step)
-      else actions.openThread(nav.id, step)
-    },
-    // Selects the row `by` rows from the open one, in the order the list
-    // draws them, and says which it was. The move takes the place of where
-    // the person was in the host's history: Back leaves the screen.
-    move(by: number, o?: { narrow?: boolean }): Nav | null {
-      const s = get()
-      const rows = rowsOf(list(), s.openTracks, s.trackEarlierOpen, s.earlierOpen, s.earlierNext[''])
-      const next = neighbour(s, navOf(rows), by)
-      if (next) actions.select(next, { ...o, replace: true })
-      return next
-    },
-    // A thread a link named that could not be read: read it again.
-    retryThread(sid: string) {
-      set({ unopened: without(get().unopened, sid) })
-      lookUp(sid)
-    },
-    openResult(r: ResultRow) {
-      // A preview opens in the browser: the app's shell allows no frames (spec 24.2).
-      if (r.type === 'preview') return host.openExternal(r.ref)
-      // A file at an address opens there; one in the workspace opens in the review pane.
-      if ((r.type === 'file' || r.type === 'document') && /^https?:/.test(r.ref)) return host.openExternal(r.ref)
-      const s = get()
-      // A device opens as a tab in its track's side pane, the track's
-      // conversation beside; a thread in no track has its own side pane.
-      if (r.type === 'device') {
-        const tid = place(r.sessionId)?.trackId
-        if (tid) {
-          set({
-            trackTab: { ...s.trackTab, [tid]: 'device' },
-            trackDevice: { ...s.trackDevice, [tid]: r.sessionId },
-            sideHidden: false,
-          })
-          if (s.loc.thread || s.loc.track !== tid || s.loc.result) return actions.openTrack(tid)
-          return after()
-        }
-        set({ sideHidden: false })
-        if (s.loc.thread === r.sessionId) return after()
-        return actions.openThread(r.sessionId)
-      }
-      go({ ...NOWHERE, thread: s.loc.thread, track: s.loc.track, result: r.id })
-    },
-    closeResult() {
-      const s = get()
-      if (s.loc.result) go({ ...s.loc, result: null })
-    },
+    ...where.actions,
     setLayout(tid: string, layout: Layout) {
       set({ layout: { ...get().layout, [tid]: layout } })
     },
-    // Flips the track's side pane to a tab, opening the pane; from a thread,
-    // to the track, where the pane is.
-    setTrackTab(tid: string, tab: TrackTab) {
-      const s = get()
-      set({ trackTab: { ...s.trackTab, [tid]: tab }, sideHidden: false })
-      if (s.loc.thread) actions.openTrack(tid)
-      else after()
-    },
-    // A thread's details in its track's side pane (work 155), the track's
-    // conversation beside. A thread in no track opens on its own.
-    openDetails(sid: string, o?: { replace?: boolean }) {
-      const tid = place(sid)?.trackId
-      if (!tid) return actions.openThread(sid, o)
-      const s = get()
-      set({
-        trackTab: { ...s.trackTab, [tid]: 'thread' },
-        trackThread: { ...s.trackThread, [tid]: sid },
-        sideHidden: false,
-      })
-      if (s.loc.thread || s.loc.track !== tid || s.loc.result) actions.openTrack(tid, o)
-      else after()
-    },
-    closeDetails(tid: string) {
-      const s = get()
-      set({
-        trackThread: without(s.trackThread, tid),
-        ...(s.trackTab[tid] === 'thread' && { trackTab: { ...s.trackTab, [tid]: 'threads' as const } }),
-      })
-    },
-    closeDevice(tid: string) {
-      const s = get()
-      set({
-        trackDevice: without(s.trackDevice, tid),
-        ...(s.trackTab[tid] === 'device' && { trackTab: { ...s.trackTab, [tid]: 'threads' as const } }),
-      })
-    },
-    toggleSide() {
-      set({ sideHidden: !get().sideHidden })
-      after()
-    },
     setSideWidth(px: number) {
       set({ sideWidth: Math.round(px) })
-    },
-    toggleList() {
-      set({ listHidden: !get().listHidden })
     },
     toggleTrack(tid: string) {
       const s = get()
@@ -573,12 +328,8 @@ export function createSurface(o: SurfaceOptions) {
       const key = tid ?? ''
       if (get().earlierNext[key] === undefined) void actions.loadEarlier(tid)
     },
-    setDraft(key: string, text: string) {
-      const drafts = { ...get().drafts }
-      if (text) drafts[key] = text
-      else delete drafts[key]
-      set({ drafts })
-    },
+    // -- drafts and the files they carry --
+    ...drafts.actions,
     setTheme(theme: Theme) {
       set({ theme })
     },
@@ -638,36 +389,6 @@ export function createSurface(o: SurfaceOptions) {
       meter.sent(sid, r.turnId)
       settle(r)
     },
-    // Files for a composer's next message (work 126): uploaded at once by the
-    // client, ahead of the message. The limits are the server's: a file it
-    // refuses shows as a failed chip with its reason.
-    attach(draftKey: string, files: Iterable<Blob>) {
-      if (!get().canAttach) return
-      const sid = sessionOf(draftKey)
-      if (!sid) return
-      const ids = [...(get().draftAttachments[draftKey] ?? [])]
-      for (const file of files) {
-        if (ids.length >= ATTACHMENTS_PER_MESSAGE) {
-          toast({ text: `A message can carry at most ${ATTACHMENTS_PER_MESSAGE} files`, tone: 'error' })
-          break
-        }
-        try {
-          const { id } = client.attach(sid, file)
-          blobs.set(id, file)
-          ids.push(id)
-        } catch (e) {
-          const name = (file as File).name || 'A file'
-          toast({ text: `${name} was not attached: ${e instanceof Refused ? sayFailure(e) : 'something went wrong'}`, tone: 'error' })
-        }
-      }
-      setDraftAttachments(draftKey, ids)
-    },
-    removeAttachment(draftKey: string, id: string) {
-      setDraftAttachments(draftKey, (get().draftAttachments[draftKey] ?? []).filter((x) => x !== id))
-      void client.removeAttachment(id)
-    },
-    // The bytes of a file attached in this page; none after a reload.
-    attachmentBlob: (id: string): Blob | undefined => blobs.get(id),
     answer(sid: string, askId: string, answer: Answer) {
       settle(client.answer(sid, askId, answer))
     },
@@ -698,145 +419,14 @@ export function createSurface(o: SurfaceOptions) {
       )
     },
 
-    // -- threads --
-    // A9: lands on the track if it has one, else the start box.
-    done(sid: string, opt?: { stay?: boolean }) {
-      const p = place(sid)
-      if (!p || p.doneAt !== null) return
-      stopIfWorking(sid)
-      mutate('thread.done', { sid })
-      const s = get()
-      if (s.loc.thread === sid && !opt?.stay) go({ ...NOWHERE, track: p.trackId, start: !p.trackId })
-      toast({ text: 'Marked done', undo: () => actions.reopen(sid) })
-    },
-    reopen(sid: string) {
-      mutate('thread.reopen', { sid })
-    },
-    rename(sid: string, title: string) {
-      if (title.trim()) mutate('thread.rename', { sid, title: title.trim() })
-    },
-    // A7: the thread becomes the first thread of a new track.
-    trackIt(sid: string) {
-      const tid = makeId('trk')
-      mutate('track.create', { tid, agentSessionId: makeId('cs'), sid })
-      set({ openTracks: { ...get().openTracks, [tid]: true } })
-      toast({ text: 'Now in a track', undo: () => mutate('track.dissolve', { tid, threads: 'keep' }) })
-    },
-    // From the empty page or a track: a track with no thread yet.
-    startTrack() {
-      const tid = makeId('trk')
-      mutate('track.create', { tid, agentSessionId: makeId('cs'), name: 'New track' })
-      set({ openTracks: { ...get().openTracks, [tid]: true } })
-      go({ ...NOWHERE, track: tid })
-    },
-    place(sid: string, trackId: string | null) {
-      const from = place(sid)?.trackId ?? null
-      if (from === trackId) return
-      mutate('thread.place', { sid, trackId })
-      toast({ text: trackId ? 'Moved' : 'Taken out of the track', undo: from ? () => mutate('thread.place', { sid, trackId: from }) : undefined })
-    },
-    keep(sid: string, keep: boolean) {
-      mutate('thread.keep', { sid, keep })
-    },
-    deleteThread(sid: string) {
-      const s = get()
-      const p = place(sid)
-      stopIfWorking(sid)
-      if (s.loc.thread === sid) go({ ...NOWHERE, track: p?.trackId ?? null, start: !p?.trackId })
-      mutate('thread.delete', { sid })
-    },
-
-    // -- tracks --
-    renameTrack(tid: string, name: string) {
-      if (name.trim()) mutate('track.rename', { tid, name: name.trim() })
-    },
-    stopAll(tid: string) {
-      for (const p of get().rows.place.values()) if (p.trackId === tid) stopIfWorking(p.id)
-    },
-    // A11: lands on the start box.
-    trackDone(tid: string, proposalId?: string) {
-      actions.stopAll(tid)
-      if (proposalId) mutate('proposal.accept', { proposalId })
-      else mutate('track.done', { tid })
-      const s = get()
-      const open = s.loc.thread ? place(s.loc.thread)?.trackId : s.loc.track
-      if (open === tid) go({ ...NOWHERE, start: true })
-      toast({ text: 'Marked done', undo: () => mutate('track.reopen', { tid }) })
-    },
-    trackReopen(tid: string) {
-      mutate('track.reopen', { tid })
-    },
-    trackKeep(tid: string, keep: boolean) {
-      mutate('track.keep', { tid, keep })
-    },
-    // A13: lands on the thread that was open, on its own.
-    dissolve(tid: string) {
-      const s = get()
-      mutate('track.dissolve', { tid, threads: 'keep' })
-      if (!s.loc.thread && s.loc.track === tid) go({ ...NOWHERE, start: true })
-    },
-    deleteTrack(tid: string) {
-      const s = get()
-      const open = s.loc.thread ? place(s.loc.thread)?.trackId : s.loc.track
-      if (open === tid) go({ ...NOWHERE, start: true })
-      mutate('track.delete', { tid })
-    },
+    // -- threads, tracks and suggestions --
+    ...threadAndTrackMutations({ client, store, mutate, settle, toast, go }),
     // Merged three ways when the Doc moved meanwhile (spec 22.3).
     async saveDoc(tid: string, text: string, base: { rev: number; text: string }): Promise<{ conflicts: number }> {
       return saveMerged({ get, me, mutate, toast, send: (sid, input) => actions.send(sid, input) }, tid, text, base)
     },
-
-    // -- suggestions and undo --
-    accept(proposalId: string) {
-      const p = get().rows.proposal.get(proposalId)
-      // G8 accepted is A11.
-      if (p?.type === 'done' && get().rows.track.has(p.target)) return actions.trackDone(p.target, proposalId)
-      mutate('proposal.accept', { proposalId })
-      if (p?.type === 'done') toast({ text: 'Marked done', undo: () => mutate('thread.reopen', { sid: p.target }) })
-    },
-    dismissProposal(proposalId: string) {
-      mutate('proposal.dismiss', { proposalId })
-    },
-    // A merge is undone on GitHub: its revert.
-    undo(opId: string) {
-      const op = get().rows.op.get(opId)
-      if (op?.name === 'result.merge') return actions.revert((op.args as { resultId: string }).resultId)
-      mutate('undo', { opId })
-    },
-    // Work 118: one click merges the pull request as the person saw it. Nothing is asked first; Undo reverts it.
-    merge(resultId: string) {
-      const r = get().rows.result.get(resultId)
-      if (!r || !mergeable(r)) return
-      const unmerged = { ...get().unmerged }
-      delete unmerged[resultId]
-      set({ unmerged })
-      // `head`: what they saw; `at`: when they clicked, so one queued offline does not land much later.
-      const head = r.pull?.head
-      const sent = mutate('result.merge', { resultId, ...(head ? { head } : {}), at: Date.now() })
-      const n = pullNumber(r) ?? ''
-      sent.settled.then(
-        () => {
-          // Theirs offers Undo. One found already merged (on GitHub, or by someone else) is not theirs to undo.
-          const mine = get().rows.result.get(resultId)?.pull?.merge?.by === `user:${me}`
-          toast(mine ? { text: `Merged #${n}`, undo: () => actions.revert(resultId) } : { text: `#${n} was already merged` })
-        },
-        () => {},
-      )
-    },
-    revert(resultId: string) {
-      const r = get().rows.result.get(resultId)
-      if (!r || r.state !== 'merged' || underWay(r)) return
-      mutate('result.revert', { resultId }).settled.then(
-        () => {
-          const now = get().rows.result.get(resultId)
-          const revert = now ? revertOf(now) : null
-          if (!revert) return
-          if (revert.merged) toast({ text: `Reverted with #${revert.number}` })
-          else toast({ text: `Not reverted: #${revert.number} is open on GitHub${revert.why ? ` (${revert.why.replace(/\.$/, '')})` : ''}`, tone: 'error' })
-        },
-        () => {},
-      )
-    },
+    // -- results and undo --
+    ...resultsAndMerge({ me, store, mutate, toast }),
     // Z: the last thing that offered an Undo.
     undoLast() {
       const t = [...get().toasts].reverse().find((x) => x.undo)
