@@ -41,6 +41,58 @@ const key = (view: EditorView, k: string, mods: KeyboardEventInit = {}) =>
     view.contentDOM.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true, ...mods }))
   })
 
+describe('the keys of an empty composer', () => {
+  const keys = ['ArrowUp', 'ArrowDown', 'Tab', 'Backspace', 'Enter'] as const
+  function drawWith(value: string, onEmptyKey?: (k: string) => boolean, onSend = vi.fn()) {
+    act(() =>
+      root.render(<MarkdownInput draftKey="t:cs_1" placeholder="Reply" value={value} onChange={() => {}} onSend={onSend} onEmptyKey={onEmptyKey} />),
+    )
+    return EditorView.findFromDOM(el.querySelector<HTMLElement>('[data-draft="t:cs_1"]')!)!
+  }
+  const press = (view: EditorView, k: string) => {
+    const e = new KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true })
+    act(() => void view.contentDOM.dispatchEvent(e))
+    return e
+  }
+
+  it('are offered while there is no text, and taken when the answer is yes', () => {
+    const onEmptyKey = vi.fn<(k: string) => boolean>(() => true)
+    const onSend = vi.fn()
+    const view = drawWith('', onEmptyKey, onSend)
+    for (const k of keys) expect(press(view, k).defaultPrevented).toBe(true)
+    expect(onEmptyKey.mock.calls.map((c) => c[0])).toEqual([...keys])
+    expect(onSend).not.toHaveBeenCalled()
+  })
+
+  it('do what they always do when not taken: Enter still sends', () => {
+    const onSend = vi.fn()
+    const view = drawWith('', () => false, onSend)
+    expect(press(view, 'Tab').defaultPrevented).toBe(false)
+    press(view, 'Enter')
+    expect(onSend).toHaveBeenCalledWith({ meta: false })
+  })
+
+  it('are not offered once there is text', () => {
+    const onEmptyKey = vi.fn(() => true)
+    const onSend = vi.fn()
+    const view = drawWith('hello', onEmptyKey, onSend)
+    for (const k of keys) press(view, k)
+    expect(onEmptyKey).not.toHaveBeenCalled()
+    expect(onSend).toHaveBeenCalledTimes(1)
+    expect(view.state.doc.toString()).toBe('hell')
+  })
+
+  it('gives its focus to a ref', () => {
+    const ref: { current: { focus: () => void; blur: () => void } | null } = { current: null }
+    act(() => root.render(<MarkdownInput ref={ref} draftKey="t:cs_1" placeholder="Reply" value="" onChange={() => {}} onSend={() => {}} />))
+    const view = EditorView.findFromDOM(el.querySelector<HTMLElement>('[data-draft="t:cs_1"]')!)!
+    act(() => ref.current!.focus())
+    expect(view.hasFocus).toBe(true)
+    act(() => ref.current!.blur())
+    expect(view.hasFocus).toBe(false)
+  })
+})
+
 describe('the composer text', () => {
   it('sends on Enter, and says when ⌘ was held', () => {
     const onSend = vi.fn()

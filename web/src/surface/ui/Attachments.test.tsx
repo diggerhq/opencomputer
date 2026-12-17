@@ -104,6 +104,24 @@ describe('the composer', () => {
     expect(onSend).toHaveBeenCalledWith('', { meta: false })
   })
 
+  it('draws a header above its text, and offers Enter only when there is nothing to send', () => {
+    const onSend = vi.fn()
+    const onEmptyKey = vi.fn(() => true)
+    draw(<Composer draftKey="t:cs_1" placeholder="Reply" onSend={onSend} onEmptyKey={onEmptyKey} header={<div data-header>To the agent</div>} />)
+    const header = el.querySelector('[data-header]')!
+    const input = el.querySelector('[data-slot=composer-input]')!
+    expect(header.compareDocumentPosition(input) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    const enter = () => act(() => void el.querySelector('[data-draft="t:cs_1"]')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })))
+    enter()
+    expect(onEmptyKey).toHaveBeenCalledWith('Enter')
+    expect(onSend).not.toHaveBeenCalled()
+    // A draft of files alone still sends.
+    act(() => store.setState({ attachments: [pending({ state: 'ready', progress: 1 })], draftAttachments: { 't:cs_1': ['at_1'] } }))
+    enter()
+    expect(onEmptyKey).toHaveBeenCalledTimes(1)
+    expect(onSend).toHaveBeenCalledWith('', { meta: false })
+  })
+
   it('shows a ready chip with its size and no progress', () => {
     draw(<Composer draftKey="t:cs_1" placeholder="Reply" onSend={() => {}} />)
     act(() => store.setState({ attachments: [pending({ state: 'ready', progress: 1 })], draftAttachments: { 't:cs_1': ['at_1'] } }))
