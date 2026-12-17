@@ -1,6 +1,6 @@
 {
   "name": "@opencomputer/sdk",
-  "version": "3.3.1",
+  "version": "3.4.0",
   "description": "TypeScript client for the OpenComputer Serverless Agents management API (@opencomputer/sdk/agents)",
   "type": "module",
   "exports": {
@@ -23,7 +23,7 @@
     "lint": "tsc --noEmit",
     "prepublishOnly": "npm run build",
     "schema": "tsx scripts/review-schema.ts",
-    "mutations": "cp ../../services/managed-agents/src/actors/org/mutations/table.ts src/computer/mutation-table.ts"
+    "mutations": "cp ../../services/managed-agents/src/actors/org/mutations/table.ts src/computer/mutation-table.ts && cp ../../services/managed-agents/src/actors/org/mutations/work-state.ts src/computer/work-state.ts"
   },
   "keywords": [
     "opencomputer",

@@ -7,10 +7,13 @@ export * from "./feed-rows.js";
 export * from "./http-bodies.js";
 // Mutations (section 39; routes in section 37.3): the server's table, copied.
 export type { MutationArgs, MutationName } from "./mutation-table.js";
+// What is derived, not stored (design 025 section 8.3): the server's file, copied.
+export * from "./work-state.js";
 export * from "./socket-frames.js";
 export * from "./client-interface.js";
 export * from "./review.js";
 export { createClient } from "./client.js";
 export { memoryStorage } from "./memory-storage.js";
 export { ATTACHMENTS_PER_MESSAGE } from "./attachments.js";
-export { makeId } from "./ids.js";
+export { isAreaId, isWorkId, makeId, productAskId, sessionIdOfWork, workIdOf } from "./ids.js";
+export type { ProductAskCause } from "./ids.js";
