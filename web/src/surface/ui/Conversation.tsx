@@ -1,5 +1,6 @@
 import {
   memo,
+  useContext,
   useMemo,
   useEffect,
   useLayoutEffect,
@@ -30,6 +31,7 @@ import {
   type SubRow,
 } from '../store/transcript'
 import { AskBlock } from './AskBlock'
+import { SessionContext } from './attachment-rules'
 import { MessageAttachments, SessionScope } from './Attachments'
 import { I } from './icons'
 import { at, following, type Seen } from './follow'
@@ -516,10 +518,36 @@ function UserTurn({ item }: { item: Extract<Item, { kind: 'user' }> }) {
         )}
       </div>
       {pending && <div className="text-faint text-meta mt-1">{pending}</div>}
-      {item.state === 'failed' && (
-        <div className={cn(WARN, 'text-meta mt-1')}>
-          Not sent{item.reason ? ` · ${item.reason}` : ''}
-        </div>
+      {item.state === 'failed' && <NotSent item={item} />}
+    </div>
+  )
+}
+
+// A message the host refused stays until the person sends it again or lets
+// it go; it would otherwise sit at the thread's end for a day.
+function NotSent({ item }: { item: Extract<Item, { kind: 'user' }> }) {
+  const surface = useSurface()
+  const sid = useContext(SessionContext)
+  return (
+    <div className={cn(WARN, 'text-meta mt-1')}>
+      Not sent{item.reason ? ` · ${item.reason}` : ''}
+      {sid && (
+        <span className="ml-2 inline-flex gap-2 whitespace-nowrap">
+          {item.text && (
+            <button
+              className={LINK}
+              onClick={() => surface.retryUnsent(sid, item.key, item.text)}
+            >
+              Retry
+            </button>
+          )}
+          <button
+            className={LINK}
+            onClick={() => surface.dismissUnsent(sid, item.key)}
+          >
+            Dismiss
+          </button>
+        </span>
       )}
     </div>
   )

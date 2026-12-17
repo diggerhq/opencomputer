@@ -642,6 +642,15 @@ export function createSurface(o: SurfaceOptions) {
     dismissAsk(sid: string, askId: string) {
       settle(client.dismiss(sid, askId))
     },
+    // A message the host refused (spec 40.2 step 6): a dismiss naming its
+    // entry removes it from the inbox; Retry sends its text again first.
+    dismissUnsent(sid: string, entryId: string) {
+      settle(client.dismiss(sid, entryId))
+    },
+    retryUnsent(sid: string, entryId: string, input: string) {
+      actions.send(sid, input)
+      settle(client.dismiss(sid, entryId))
+    },
     // Also "Send now" for messages waiting on the running turn: it stops, and
     // the agent starts again from what is waiting (work 134).
     stop(sid: string) {

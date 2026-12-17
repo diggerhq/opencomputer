@@ -392,8 +392,11 @@ export function unsent(
         out.push({ kind: 'user', key: p.turnId, text: p.input, author: null, at: new Date(p.at).toISOString(), state: 'sending', ...files(p.attachments) })
     }
   }
+  // A refused message dismissed here leaves at once, before the summary says so.
+  const dismissed = new Set<string>()
+  for (const p of pending) if (p.kind === 'dismiss' && p.sessionId === sid) dismissed.add(p.askId)
   for (const i of inbox) {
-    if (i.kind !== 'turn' || seen.has(i.id) || mine.has(i.id) || !i.text) continue
+    if (i.kind !== 'turn' || seen.has(i.id) || mine.has(i.id) || dismissed.has(i.id) || !i.text) continue
     if (i.by.startsWith('agent:') || i.by === 'platform') continue
     out.push({ kind: 'user', key: i.id, text: i.text, author: null, at: i.at, state: i.error ? 'failed' : 'queued', reason: i.error ? sayFailure({ code: i.error, reason: i.message ?? '' }) : undefined })
   }
