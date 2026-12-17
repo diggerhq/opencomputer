@@ -126,6 +126,10 @@ class FakeLog {
     return turn ? { ok: true as const, turn, lastSeq: this.ack } : { ok: false as const, error: "turn_not_found" as const };
   }
   async progress() {}
+  keepAlives: Array<{ identity: unknown; epoch: number }> = [];
+  async keepAlive(identity: unknown, epoch: number) {
+    this.keepAlives.push({ identity, epoch });
+  }
   entries: InboxEntry[] = [];
   outcomes: Array<{ id: string; outcome: DeliveredOutcome }> = [];
   async inbox() {
@@ -318,6 +322,16 @@ describe("journal: single writer, no gaps, no duplicates", () => {
     const f = fixture();
     await f.api.journal("cs_0000000000000000", 1, [event(1, "cs_0000000000000000")]);
     expect(f.logs.size).toBe(0);
+  });
+
+  it("hands a host's keep-alive to the session's log with its epoch, and drops one for a session it does not know (design 025, 8.7)", async () => {
+    const f = fixture();
+    await created(f);
+    expect(await f.api.onHostFrame({ t: "keep-alive", sessionId: SID, epoch: 3 })).toBe(true);
+    expect(await f.api.onHostFrame({ t: "keep-alive", sessionId: "cs_0000000000000000", epoch: 1 })).toBe(true);
+    await Promise.all(f.pending());
+    expect(f.logOf(SID).keepAlives).toEqual([{ identity: { sessionId: SID, organizationId: ORG }, epoch: 3 }]);
+    expect(f.logs.has("cs_0000000000000000")).toBe(false);
   });
 });
 

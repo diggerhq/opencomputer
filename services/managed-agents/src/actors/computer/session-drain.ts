@@ -713,6 +713,17 @@ export class ComputerSessionsApi {
         }
         return true;
       }
+      case "keep-alive": {
+        // The log fences an older epoch and a session with no turn running itself.
+        if (this.hasRow(frame.sessionId)) {
+          this.deps.waitUntil(
+            this.log(frame.sessionId)
+              .keepAlive({ sessionId: frame.sessionId, organizationId: this.deps.organizationId() }, frame.epoch)
+              .catch(() => {}),
+          );
+        }
+        return true;
+      }
       default:
         return false;
     }
