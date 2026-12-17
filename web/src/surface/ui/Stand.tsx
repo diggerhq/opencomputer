@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { ResultRow } from '@opencomputer/sdk/computer'
 import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
@@ -7,14 +7,16 @@ import {
   decidedOf,
   needKey,
   opLine,
+  orderNeeds,
   workLine,
   workTitle,
   type AreaView,
+  type NeedItem,
   type WorkView,
 } from '../store/area-views'
 import type { Fold } from '../store/areas-store'
 import { long, ms, short } from '../store/times'
-import { AskCard } from './AskRow'
+import { AskCard, AskFolded } from './AskRow'
 import { Box } from './Box'
 import { focusBox, useBoxFocus } from './box-focus'
 import { I } from './icons'
@@ -145,8 +147,8 @@ function Folds({ v }: { v: AreaView }) {
     part('decided', foot.decided, 'decided'),
     foot.sessions.total > 0 && (
       <button key="sessions" type="button" className={FOOT} onClick={() => areas.go({ screen: 'sessions', filter: { area: id } })}>
-        {foot.sessions.running > 0 ? `${foot.sessions.running} sessions running · ` : 'sessions · '}
-        {foot.sessions.total} ›
+        {foot.sessions.total} {foot.sessions.total === 1 ? 'session' : 'sessions'}
+        {foot.sessions.running > 0 && ` · ${foot.sessions.running} running`} ›
       </button>
     ),
   ].filter(Boolean)
@@ -255,6 +257,34 @@ export function Notice() {
   return null
 }
 
+// Asks of this area answered since it was opened stay on the screen, folded to
+// what was decided (design 025 section 5.4), until another area is opened.
+function useClosedHere(area: string): NeedItem[] {
+  const rows = useA((s) => s.rows)
+  const now = useA((s) => s.now)
+  const [opened, setOpened] = useState(() => ({ area, at: now - 1000 }))
+  if (opened.area !== area) setOpened({ area, at: now - 1000 })
+  return useMemo(() => {
+    if (opened.area !== area) return []
+    const sessionArea = (sid: string): string | undefined => {
+      const s = rows.session.get(sid)
+      if (!s) return undefined
+      for (const a of rows.area.values()) if (a.sessionId === sid) return a.id
+      if (s.workId) return rows.work.get(s.workId)?.areaId
+      return s.parentSession ? sessionArea(s.parentSession) : undefined
+    }
+    const out: NeedItem[] = []
+    for (const a of rows.ask.values()) {
+      const where = a.areaId ?? (a.workId ? rows.work.get(a.workId)?.areaId : undefined)
+      if (where === area && a.state !== 'open' && (ms(a.closedAt) ?? 0) >= opened.at) out.push({ from: 'org', ask: a })
+    }
+    for (const s of rows.session.values())
+      for (const a of s.asks)
+        if (a.status !== 'open' && (ms(a.closedAt) ?? 0) >= opened.at && sessionArea(s.id) === area) out.push({ from: 'session', session: s, ask: a })
+    return out
+  }, [rows, area, opened])
+}
+
 export function Stand({ area, back }: { area: string; back?: boolean }) {
   const areas = useAreas()
   const v = useA((s) => s.areas[area])
@@ -265,6 +295,8 @@ export function Stand({ area, back }: { area: string; back?: boolean }) {
   const isNew = useA((s) => s.target?.to === 'new')
   const scroller = useRef<HTMLDivElement>(null)
   useBoxFocus(loaded ? area : null)
+  const closed = useClosedHere(area)
+  const rows = useA((s) => s.rows)
 
   // The selection moved by a key stays in sight.
   useEffect(() => {
@@ -329,6 +361,7 @@ export function Stand({ area, back }: { area: string; back?: boolean }) {
     )
 
   const needs = split(v.needs, needKey)
+  const asks = closed.length ? orderNeeds([...needs.shown, ...closed], rows) : needs.shown
   const work = split(v.work, (w) => w.work.id)
   const made = split(v.made, (r) => r.id)
   const f = v.foot
@@ -369,13 +402,17 @@ export function Stand({ area, back }: { area: string; back?: boolean }) {
           </p>
         )}
 
-        {v.needs.length > 0 && (
+        {(v.needs.length > 0 || closed.length > 0) && (
           <Group label="Needs you" count={v.counts.needs || undefined}>
             <NewLine ids={needs.held} />
             <ul className="flex flex-col gap-2" {...hover}>
-              {needs.shown.map((n, i) => (
-                <AskCard key={needKey(n)} item={n} selected={sel?.kind === 'ask' && sel.id === needKey(n)} tab={!sel && i === 0} />
-              ))}
+              {asks.map((n, i) =>
+                v.needs.includes(n) ? (
+                  <AskCard key={needKey(n)} item={n} selected={sel?.kind === 'ask' && sel.id === needKey(n)} tab={!sel && i === 0} />
+                ) : (
+                  <AskFolded key={needKey(n)} item={n} />
+                ),
+              )}
             </ul>
           </Group>
         )}

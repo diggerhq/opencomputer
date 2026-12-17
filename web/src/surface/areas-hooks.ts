@@ -18,9 +18,13 @@ export function useA<T>(select: (s: AreasState) => T): T {
   return useStore(useAreas().store, select)
 }
 
-// The area the screen is about: the location's, else the one last open.
+// The area the screen is about: the location's (focus on work and the
+// in-depth view filtered to work or an area name it too), else the one last open.
 export const openAreaOf = (s: AreasState): string | null => {
-  const id = areaOfLocation(s.loc) ?? s.lastArea ?? s.order[0] ?? null
+  const loc = s.loc
+  const work = loc.screen === 'focus' && 'work' in loc ? loc.work : loc.screen === 'sessions' ? loc.filter.work : undefined
+  const named = (work ? s.rows.work.get(work)?.areaId : undefined) ?? (loc.screen === 'sessions' ? loc.filter.area : undefined)
+  const id = areaOfLocation(loc) ?? named ?? s.lastArea ?? s.order[0] ?? null
   return id && s.rows.area.has(id) ? id : (s.order[0] ?? null)
 }
 export const useOpenArea = (): string | null => useA(openAreaOf)

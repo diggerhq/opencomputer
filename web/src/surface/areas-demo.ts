@@ -25,7 +25,7 @@ const KNOWN: [RegExp, string, string][] = [
   [/\bcrm\b/i, 'CRM cleanup', 'Newest email wins where two records disagree.'],
   [/\bchangelog\b/i, 'December changelog', 'I will draft it from the merged pull requests.'],
   [/\bonboarding\b/i, 'Onboarding email refresh', 'I will start from the three emails people open least.'],
-  [/\bsso\b/i, 'SSO estimate for Ramp', 'I will ask Platform for the two unknowns first.'],
+  [/\bsso\b.*\bramp\b|\bramp\b.*\bsso\b/i, 'SSO estimate for Ramp', 'I will ask Platform for the two unknowns first.'],
   [/\b(invoice|refund)s?\b/i, 'Refund policy note', 'I will write it against the current terms.'],
 ]
 

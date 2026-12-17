@@ -8,6 +8,7 @@ import { askButtons, decidedOf, opLine, sessionAskLine, type WorkView } from '..
 import { ms, short } from '../store/times'
 import { DevicePanel } from './DevicePanel'
 import { deviceOf } from './device-meta'
+import { ProvideFile } from './AskRow'
 import { I } from './icons'
 import { DRAG } from './pane-classes'
 import { ResultIcon } from './ResultIcon'
@@ -116,7 +117,11 @@ function PaneAsk({ ask }: { ask: AskRow }) {
           {ask.why && <p className="text-muted-foreground text-meta mt-0.5 text-pretty">{ask.why}</p>}
         </div>
       </div>
-      {ask.type === 'provide' ? (
+      {ask.type === 'provide' && ask.accepts === 'file' ? (
+        <div className="pl-[15px]">
+          <ProvideFile ask={ask} selected={false} onSelect={() => {}} />
+        </div>
+      ) : ask.type === 'provide' ? (
         <form
           className="mt-2.5 flex gap-1.5 pl-[15px]"
           onSubmit={(e) => {
@@ -126,7 +131,7 @@ function PaneAsk({ ask }: { ask: AskRow }) {
         >
           <input
             className="border-input bg-background focus-visible:ring-ring/50 h-8 min-w-0 flex-1 rounded-md border px-2.5 outline-none focus-visible:ring-2"
-            placeholder="Your answer"
+            placeholder="Type the answer"
             value={text}
             onChange={(e) => setText(e.target.value)}
             aria-label={ask.line}
