@@ -516,6 +516,19 @@ describe("Org.feed", () => {
     });
   });
 
+  it("puts the summary's lastExchange on the session's row, null until a person said a line (design 025, 8.5)", async () => {
+    await withActor("feed-exchange", async (org) => {
+      const a = member("usr_a", "feed-exchange");
+      const id = "cs_0000000000000025";
+      await org.createSession(a, { id, input: "One" });
+      const row = async () => frameOf(await org.feed(a, {})).rows.find((r) => r.kind === "session" && r.id === id)!;
+      expect(await row()).toMatchObject({ lastExchange: null });
+      const lastExchange = { turnId: "tn_0123456789ab", input: "One", by: "user:usr_a", reply: "On it.", state: "replied" as const };
+      await org.acceptSummary(pub(id, 2, { status: "running", lastSeq: 4, lastExchange }));
+      expect(await row()).toMatchObject({ version: 2, lastExchange });
+    });
+  });
+
   it("stops at 2,000 rows with `more`, and resets below the floor", async () => {
     await withActor("feed-more", async (org, _fakes, sql) => {
       const a = member("usr_a", "feed-more");
