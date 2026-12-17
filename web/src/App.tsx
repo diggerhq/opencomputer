@@ -69,13 +69,18 @@ function HomeRoute() {
   if (searchParams.get('security') === '1')
     return <Navigate to="/security" replace />
   if (searchParams.get('ci') === '1') return <Navigate to="/ci" replace />
+  if (PREVIEW_AREAS) return <Navigate to="/computer/areas" replace />
   return <ManagedAgentsHome />
 }
+
+// The local preview (VITE_PREVIEW=1) opens on areas and work.
+const PREVIEW_AREAS = import.meta.env.VITE_PREVIEW === '1'
 
 // `/computer` and `/computer/status` are gone; their links land home with the
 // query intact, so an older Slack install redirect's `?slack=` still reads.
 function RetiredComputerRedirect() {
   const { search } = useLocation()
+  if (PREVIEW_AREAS) return <Navigate to={{ pathname: '/computer/areas', search }} replace />
   return <Navigate to={{ pathname: '/', search }} replace />
 }
 

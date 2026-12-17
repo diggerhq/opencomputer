@@ -1,4 +1,4 @@
-import type { Row } from '@opencomputer/sdk/computer'
+import type { Answer, Row } from '@opencomputer/sdk/computer'
 import type { Host } from '../host'
 import type { Delta } from './area-rows'
 
@@ -55,4 +55,13 @@ export interface AreasSource {
   // The host one session's conversation is read through in focus
   // (`SessionView`, 025 §8.12.2). Absent: focus shows no conversation yet.
   sessions?(): Host
+  // A harness ask of a session (an approval, a plan, a question) answered;
+  // `answer` null dismisses it. The session's row returns with the ask closed.
+  answerSession?(a: { session: string; ask: string; answer: Answer | null }): Promise<void>
+  // A secret a session asked for, put in its sealed store; the value is never
+  // kept or logged here.
+  setSecret?(a: { session: string; name: string; value: string; file: boolean }): Promise<void>
+  // A file for a `provide` ask, uploaded to the session that asked; resolves
+  // to the attachment's id, which the answer carries.
+  attach?(a: { session: string; file: File }): Promise<string>
 }

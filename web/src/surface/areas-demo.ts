@@ -1,7 +1,8 @@
-import { makeId, workIdOf, type AskRow, type OpRow, type ResultRow, type Row, type SeenRow, type SessionRow, type WorkRow } from '@opencomputer/sdk/computer'
+import { makeId, workIdOf, type Answer, type AskRow, type OpRow, type ResultRow, type Row, type SeenRow, type SessionRow, type WorkRow } from '@opencomputer/sdk/computer'
 import { fixture, ME, NAME, ORG } from './areas-fixture'
 import { FOCUS_DOING, focusLogs, withFocus } from './focus-fixture'
 import { focusHost } from './focus-host'
+import { addNeeds } from './areas-fixture-needs'
 import { newSessionRow, newWorkRow } from './store/area-rows'
 import type { AreasSource, SayArgs, SourceEvents, StartArgs, Status } from './store/areas-source'
 import { clock } from './store/times'
@@ -47,6 +48,8 @@ export function demoAreas(o: { state?: DemoState; now?: () => number } = {}): Ar
   const seed = (): Row[] => {
     if (state === 'loading') return []
     const all = withFocus(fixture(now()), now())
+    // More asks for "Needs you": both kinds, a plan and a secret (areas-fixture-needs.ts).
+    addNeeds(all, now())
     if (state !== 'empty') return all
     // A person who has not started anything: the default area, and nothing in it.
     return all
@@ -418,6 +421,55 @@ export function demoAreas(o: { state?: DemoState; now?: () => number } = {}): Ar
     }
   }
 
+  // ---- harness asks: what a session asked through its harness ----
+
+  const closeHarness = (sid: string, askId: string, answer: Answer | { secret: string } | null) => {
+    const s = get('session', sid)
+    const ask = s?.asks.find((a) => a.id === askId)
+    if (!s || !ask) throw new Error('no such ask')
+    if (ask.status !== 'open') throw new Error('it was already answered')
+    const asks = s.asks.map((a) => (a.id === askId ? { ...a, status: answer ? ('answered' as const) : ('dismissed' as const), answer, closedAt: iso(), closedBy: { id: ME, name: NAME, via: 'web', client: null } } : a))
+    const goes = !!answer && !('decision' in answer && answer.decision === 'deny')
+    const next: SessionRow = { ...s, asks, status: goes ? 'running' : 'idle', activeTurnId: goes ? s.activeTurnId : null, lastActiveAt: iso() }
+    put(next)
+    const w = s.workId ? get('work', s.workId) : undefined
+    if (!w) return
+    const text = (v: unknown, or: string) => (typeof v === 'string' && v ? v : or)
+    const what = text(ask.approval?.title ?? ask.secret?.title, 'that').replace(/^(Review|Needs) the /, 'the ')
+    const plan = ask.approval?.toolName === 'ExitPlanMode'
+    const stands = !answer
+      ? `Holding: you dismissed ${what}`
+      : !goes
+        ? plan
+          ? 'Back to planning, with what you said in mind'
+          : `Holding: you did not allow it; looking for another way`
+        : plan
+          ? 'Plan approved; step 1 under way'
+          : ask.kind === 'secret'
+            ? 'Key saved; validating the EU VAT IDs'
+            : `Allowed: ${text(ask.approval?.title, 'running it')}`
+    put({ ...w, stands, hearNextAt: goes ? iso(hearAt(40)) : w.hearNextAt, stateAt: iso() })
+  }
+
+  const answerSession = async (a: { session: string; ask: string; answer: Answer | null }) => {
+    await sleep(200)
+    if (status !== 'online') throw new Error('offline')
+    closeHarness(a.session, a.ask, a.answer)
+  }
+  const setSecret = async (a: { session: string; name: string; value: string; file: boolean }) => {
+    await sleep(500)
+    if (status !== 'online') throw new Error('offline')
+    const ask = get('session', a.session)?.asks.find((x) => x.status === 'open' && x.kind === 'secret' && x.secret?.name === a.name)
+    // The value goes nowhere: the demo keeps only that it was given.
+    if (ask) closeHarness(a.session, ask.id, { secret: a.name })
+  }
+  const attach = async (a: { session: string; file: File }) => {
+    await sleep(700)
+    if (status !== 'online') throw new Error('offline')
+    if (!get('session', a.session)) throw new Error('no such session')
+    return makeId('at')
+  }
+
   let status: Status = 'connecting'
   const sleep = (wait: number) => new Promise<void>((r) => later(wait, r))
 
@@ -454,5 +506,8 @@ export function demoAreas(o: { state?: DemoState; now?: () => number } = {}): Ar
     start,
     mutate,
     sessions: () => focusHost({ principal: { org: ORG, subject: ME }, name: NAME, rows: () => [...held.values()], logs: () => focusLogs([...held.values()], now()) }),
+    answerSession,
+    setSecret,
+    attach,
   }
 }

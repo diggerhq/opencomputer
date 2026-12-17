@@ -32,7 +32,7 @@ import { WorkMark } from './WorkMark'
 const LABEL = 'text-muted-foreground text-meta flex items-center gap-2 px-1 pb-1.5 font-medium'
 const FOOT = 'hover:text-foreground rounded-sm outline-none focus-visible:text-foreground focus-visible:underline aria-expanded:text-foreground'
 
-function Group({ label, count, aside, children }: { label: string; count?: number; aside?: ReactNode; children: ReactNode }) {
+export function Group({ label, count, aside, children }: { label: string; count?: number; aside?: ReactNode; children: ReactNode }) {
   return (
     <section aria-label={label} className="mt-6 first:mt-0">
       <h2 className={LABEL}>
@@ -212,7 +212,7 @@ function Folds({ v }: { v: AreaView }) {
   )
 }
 
-function Skeleton() {
+export function Skeleton() {
   return (
     <div className="flex flex-col gap-6" aria-busy="true" aria-label="Loading">
       {[2, 4].map((n) => (
@@ -234,7 +234,7 @@ function Skeleton() {
 }
 
 // What the connection says, above the groups.
-function Notice() {
+export function Notice() {
   const status = useA((s) => s.status)
   if (status === 'offline')
     return (
