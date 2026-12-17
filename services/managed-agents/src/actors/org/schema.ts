@@ -39,7 +39,8 @@ export const FEED_CODECS: Record<FeedTable, Readonly<Record<string, ColumnCodec>
   session: {},
   place: { done_at: "time", brought_back_at: "time", earlier_at: "time", keep: "bool" },
   track: { former_names: "json", stand_at: "time", keep: "bool", done_at: "time" },
-  result: { state_at: "time", meta: "json", pull: "json" },
+  // `created_at` is step 6's (025 section 8.2); a time like every other, so a result's row says when it was made.
+  result: { state_at: "time", meta: "json", pull: "json", created_at: "time" },
   proposal: { args: "json" },
   doc: { spans: "json" },
   read: {},

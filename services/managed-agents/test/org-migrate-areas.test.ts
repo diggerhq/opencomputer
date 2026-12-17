@@ -4,9 +4,11 @@ import { migrate } from "../src/durable/migrations.js";
 import { alarms } from "../src/durable/alarms.js";
 import { sqlOf, type Sql } from "../src/durable/sql.js";
 import { areasCarry, carryCheck, CARRY_BATCH, failedAskId } from "../src/actors/org/areas-carry.js";
-import { areaIdOf, attentionAskId, CHUNK, proposalAskId, workIdOf } from "../src/actors/org/areas-copy.js";
+import { areaIdOf, attentionAskId, proposalAskId, workIdOf } from "../src/actors/org/areas-copy.js";
+import { CHUNK_ROWS, FEED_ROWS_MAX } from "../src/actors/org/limits.js";
 import { feed } from "../src/actors/org/feed.js";
 import { normaliseFolded, STEPS } from "../src/actors/org/schema.js";
+import { linkPerson } from "../src/actors/org/work.js";
 import { AREAS_CARRY, areasStep, hasAreas } from "../src/actors/org/schema-step6.js";
 import { A, B, HELPERS_24, HELPERS_33, S, seedAreas } from "./fixtures/areas-seed.js";
 import { FIVE_STEPS } from "./fixtures/pre-areas-steps.js";
@@ -76,11 +78,50 @@ describe("step 6: the tables of areas and work, and the copy into them (work 171
       step(sql);
       expect(hasAreas(sql)).toBe(true);
       expect(old(sql)).toEqual(before);
-      // Section 4.4: everything it made is in one version (fewer than CHUNK rows), and the floor is raised to it.
+      // Section 4.4: everything it made is in one version (fewer than CHUNK_ROWS rows), and the floor is raised to it.
       expect(one(sql, "SELECT version, floor, areas_at, areas_carried FROM meta WHERE k = 1")).toEqual({ version: version + 1, floor: version + 1, areas_at: NOW, areas_carried: 0 });
       for (const table of ["area", "work", "ask", "seen", "notes"]) expect(count(sql, `${table} WHERE version <> ?`, version + 1), table).toBe(0);
       // Section 4.3: the alarm that does the rest is armed.
       expect(one(sql, "SELECT purpose FROM _alarm WHERE purpose = ?", AREAS_CARRY)).toEqual({ purpose: AREAS_CARRY });
+    }));
+
+  it("the tables and columns are 025's as the rulings of 2026-12-17 left them", () =>
+    store("areas-shape", (sql) => {
+      migrate(sql, [...FIVE_STEPS]);
+      step(sql);
+      const columns = (table: string) => sql.exec<{ name: string }>(`PRAGMA table_info(${table})`).map((c) => c.name);
+      expect(columns("area")).toEqual(["id", "owner", "name", "name_by", "held_to", "held_by", "instructions", "session_id", "is_default", "archived_at", "created_at", "version", "audience"]);
+      expect(columns("work")).toEqual([
+        "id", "area_id", "placed_by", "session_id", "title", "title_by", "aim", "stands", "next", "hear_next_at", "wait_at", "wait", "state_at",
+        "finished_at", "finish_line", "finish_result", "ended_at", "ended_as", "keep", "lapsed_at", "position", "created_at", "created_by", "version", "audience",
+      ]);
+      expect(columns("ask")).toEqual([
+        "id", "work_id", "area_id", "session_id", "for_member", "by", "source", "kind", "cause", "cause_key", "line", "why", "options", "accepts", "recommend",
+        "state", "answer", "answered_by", "void_reason", "opened_at", "closed_at", "version", "audience",
+      ]);
+      expect(columns("seen")).toEqual(["member", "subject", "at", "prev_at", "version", "audience"]);
+      expect(columns("notes")).toEqual(["area_id", "rev", "text", "spans", "version", "audience"]);
+      expect(columns("notes_rev")).toEqual(["area_id", "rev", "by", "at", "text"]);
+      expect(columns("session").slice(-3)).toEqual(["work_id", "parent_session", "closed_at"]);
+      expect(columns("result").slice(-1)).toEqual(["created_at"]);
+      expect(columns("op").slice(-6)).toEqual(["work_id", "area_id", "cause_session", "cause_turn", "cause_ask", "why"]);
+      expect(columns("occurrence").slice(-3)).toEqual(["work_id", "area_id", "ask_id"]);
+      const indexes = sql.exec<{ name: string }>("SELECT name FROM sqlite_master WHERE type = 'index' AND name NOT LIKE 'sqlite_%'").map((i) => i.name);
+      for (const index of [
+        "area_default", "area_owner", "area_feed", "work_area", "work_hear", "work_wait", "work_feed", "ask_work", "ask_area", "ask_session", "ask_for", "ask_feed",
+        "seen_feed", "notes_feed", "session_work", "session_parent", "op_work", "op_cause", "op_cause_ask", "occurrence_work", "occurrence_session",
+      ])
+        expect(indexes, index).toContain(index);
+      expect(indexes).not.toContain("ask_due");
+      expect(indexes).not.toContain("op_unasked");
+      // An ask is about work or about an area, never both and never neither; its kinds and states are the ones left.
+      const insert = (id: string, work: string | null, areaId: string | null, kind: string, state: string) =>
+        sql.exec("INSERT INTO ask (id, work_id, area_id, session_id, for_member, by, source, kind, line, why, state, opened_at, version, audience) VALUES (?, ?, ?, 'cs_x', 'usr_a', 'platform', 'agent', ?, 'l', 'w', ?, 0, 0, 'org')", id, work, areaId, kind, state);
+      insert("ask_ok", "wk_x", null, "choose", "open");
+      expect(() => insert("ask_both", "wk_x", "ar_x", "choose", "open")).toThrow();
+      expect(() => insert("ask_neither", null, null, "choose", "open")).toThrow();
+      for (const kind of ["approve", "look"]) expect(() => insert(`ask_${kind}`, "wk_x", null, kind, "open"), kind).toThrow();
+      expect(() => insert("ask_defaulted", "wk_x", null, "provide", "defaulted")).toThrow();
     }));
 
   it("run on its own output it writes nothing", () =>
@@ -245,6 +286,37 @@ describe("step 6: the tables of areas and work, and the copy into them (work 171
       expect(count(sql, "area")).toBe(8);
     }));
 
+  it("rule 14: linking the Slack subject to a member re-keys its areas, asks and seen rows; one default area is left", () =>
+    store("areas-link", (sql) => {
+      seeded(sql);
+      step(sql);
+      const slackDefault = defaultOf(sql, S);
+      const mine = defaultOf(sql, A);
+      // An ask addressed to the Slack subject, and something both have seen.
+      sql.exec("UPDATE ask SET for_member = ?, audience = ? WHERE id = 'ask_r29'", S, `member:${S}`);
+      sql.exec("INSERT INTO seen (member, subject, at, version, audience) VALUES (?, 'wk_r05', ?, 1, ?)", S, NOW - 5, `member:${S}`);
+      const version = one(sql, "SELECT version FROM meta WHERE k = 1").version as number;
+      linkPerson(sql, NOW + 1_000, S, A);
+      for (const [table, column] of [["area", "owner"], ["ask", "for_member"], ["seen", "member"]] as const) expect(count(sql, `${table} WHERE ${column} = ?`, S), table).toBe(0);
+      for (const table of ["area", "work", "ask", "seen", "notes", "session"]) expect(count(sql, `${table} WHERE audience = ?`, `member:${S}`), table).toBe(0);
+      // The member's default stays; the Slack subject's is an ordinary area of the member's.
+      expect(defaultOf(sql, A)).toBe(mine);
+      expect(area(sql, slackDefault)).toMatchObject({ owner: A, is_default: 0, name: "General", audience: `member:${A}` });
+      expect(area(sql, "ar_slack")).toMatchObject({ owner: A, audience: `member:${A}` });
+      expect(work(sql, "cs_r14")).toMatchObject({ area_id: "ar_slack", audience: `member:${A}` });
+      expect(ask(sql, "ask_r29")).toMatchObject({ for_member: A, audience: `member:${A}` });
+      // What both had seen keeps the member's row; what only the Slack subject had seen is the member's now.
+      expect(one(sql, "SELECT at FROM seen WHERE member = ? AND subject = 'wk_r05'", A)).toEqual({ at: NOW });
+      expect(one(sql, "SELECT member, audience FROM seen WHERE subject = 'ar_slack'")).toEqual({ member: A, audience: `member:${A}` });
+      // Every row it moved has a version of its own transaction.
+      expect(count(sql, "area WHERE owner = ? AND version <= ?", A, version)).toBe(5);
+      expect(count(sql, "area WHERE version > ?", version)).toBe(2);
+      // Again: nothing.
+      const after = dump(sql, ["area", "work", "ask", "seen", "notes"]);
+      linkPerson(sql, NOW + 2_000, S, A);
+      expect(dump(sql, ["area", "work", "ask", "seen", "notes"])).toEqual(after);
+    }));
+
   it("rules 15, 17, 18, 22 to 25: done, Earlier, ready", () =>
     store("areas-states", (sql) => {
       seeded(sql);
@@ -273,7 +345,7 @@ describe("step 6: the tables of areas and work, and the copy into them (work 171
     store("areas-asks", (sql) => {
       seeded(sql);
       step(sql);
-      const common = { source: "agent", state: "open", cause: null, if_left: '{"wait":true}', due_at: null, quiet: 0, opened_at: NOW, closed_at: null, answer: null };
+      const common = { source: "agent", state: "open", cause: null, opened_at: NOW, closed_at: null, answer: null };
       // Rule 19: an open harness ask stays in the summary; no row is made for it.
       expect(count(sql, "ask WHERE session_id = 'cs_r19'")).toBe(0);
       // Rule 20.
@@ -284,7 +356,8 @@ describe("step 6: the tables of areas and work, and the copy into them (work 171
         session_id: "cs_r20",
         for_member: A,
         by: "agent:cs_r20",
-        kind: "look",
+        kind: "provide",
+        accepts: "text",
         line: "The flaky test is back.",
         why: "Raised before the migration.",
         options: [],
@@ -292,7 +365,7 @@ describe("step 6: the tables of areas and work, and the copy into them (work 171
         audience: "org",
       });
       // Rule 21: a helper's is on its work, and names the helper.
-      expect(ask(sql, "ask_r21_attention")).toMatchObject({ ...common, work_id: "wk_r05", session_id: "cs_r21", by: "agent:cs_r21", kind: "look", line: "Helper is stuck" });
+      expect(ask(sql, "ask_r21_attention")).toMatchObject({ ...common, work_id: "wk_r05", session_id: "cs_r21", by: "agent:cs_r21", kind: "provide", accepts: "text", line: "Helper is stuck" });
       // Rule 13: in another person's area the ask is for that person.
       expect(ask(sql, "ask_r13_attention")).toMatchObject({ work_id: "wk_r13", for_member: B, audience: "org" });
       // Rule 26.
@@ -302,7 +375,8 @@ describe("step 6: the tables of areas and work, and the copy into them (work 171
         work_id: "wk_r26",
         session_id: "cs_r26",
         by: "agent:cs_agopen",
-        kind: "approve",
+        kind: "choose",
+        accepts: null,
         line: "This one is finished.",
         why: "Proposed before the migration.",
         recommend: "approve",
@@ -312,18 +386,18 @@ describe("step 6: the tables of areas and work, and the copy into them (work 171
         ],
       });
       // Rule 27.
-      expect(ask(sql, "ask_r27")).toMatchObject({ work_id: "wk_r27", kind: "approve", line: "This belongs with the rest." });
+      expect(ask(sql, "ask_r27")).toMatchObject({ work_id: "wk_r27", kind: "choose", recommend: "approve", line: "This belongs with the rest." });
       expect(ask(sql, "ask_r27").options[0]).toEqual({ id: "approve", label: "Approve", apply: { name: "work.move", args: { areaId: "ar_noagent" } } });
       // Rule 28.
-      expect(ask(sql, "ask_r28")).toMatchObject({ work_id: "wk_r28", kind: "approve", by: "agent:cs_r28" });
+      expect(ask(sql, "ask_r28")).toMatchObject({ work_id: "wk_r28", kind: "choose", by: "agent:cs_r28" });
       expect(ask(sql, "ask_r28").options[0]).toEqual({ id: "approve", label: "Approve", apply: { name: "area.create", args: { name: "Spin-off", work: ["wk_r28"] } } });
       // Rule 29: on the area, raised through the area's session.
-      expect(ask(sql, "ask_r29")).toMatchObject({ ...common, work_id: null, area_id: "ar_open", session_id: "cs_agopen", for_member: A, by: "agent:cs_r05", kind: "approve", line: "Tighten the notes.", audience: `member:${A}` });
+      expect(ask(sql, "ask_r29")).toMatchObject({ ...common, work_id: null, area_id: "ar_open", session_id: "cs_agopen", for_member: A, by: "agent:cs_r05", kind: "choose", line: "Tighten the notes.", audience: `member:${A}` });
       expect(ask(sql, "ask_r29").options[0]).toEqual({ id: "approve", label: "Approve", apply: { name: "notes.save", args: { baseRev: 2, text: "Third text", spans: [] } } });
-      // Rule 30: nothing an answer applies; the person archives it.
-      expect(ask(sql, "ask_r30")).toMatchObject({ area_id: "ar_open", work_id: null, kind: "look", options: [], line: "Proposed before the migration: archive this area. Everything here has shipped." });
+      // Rule 30: two options and nothing an answer applies; the person archives it.
+      expect(ask(sql, "ask_r30")).toMatchObject({ area_id: "ar_open", work_id: null, kind: "choose", options: [{ id: "approve", label: "Approve" }, { id: "decline", label: "Don't" }], recommend: "approve", line: "Proposed before the migration: archive this area. Everything here has shipped." });
       // Rule 31: on a helper there is nothing to apply.
-      expect(ask(sql, "ask_r31")).toMatchObject({ work_id: "wk_r05", session_id: "cs_r31", by: "agent:cs_r05", kind: "look", options: [], line: "The helper is finished." });
+      expect(ask(sql, "ask_r31")).toMatchObject({ work_id: "wk_r05", session_id: "cs_r31", by: "agent:cs_r05", kind: "choose", options: [{ id: "approve", label: "Approve" }, { id: "decline", label: "Don't" }], recommend: "approve", line: "The helper is finished." });
       // A target that is gone raises nothing, a settled proposal neither; the proposals themselves are left (section 4.7).
       expect(count(sql, "ask")).toBe(10);
       expect(count(sql, "ask WHERE (work_id IS NULL) = (area_id IS NULL)")).toBe(0);
@@ -335,12 +409,12 @@ describe("step 6: the tables of areas and work, and the copy into them (work 171
       seeded(sql);
       step(sql);
       // Rule 36: `inverse` and `track_id` stay (asserted whole in the first test); the new columns say where.
-      expect(sql.exec("SELECT id, work_id, area_id, cause_session, cause_turn, cause_ask, why, unasked FROM op ORDER BY id")).toEqual([
-        { id: "op_agent", work_id: null, area_id: "ar_open", cause_session: null, cause_turn: null, cause_ask: null, why: null, unasked: 0 },
-        { id: "op_helper", work_id: "wk_r05", area_id: "ar_open", cause_session: null, cause_turn: null, cause_ask: null, why: null, unasked: 0 },
-        { id: "op_nowhere", work_id: null, area_id: null, cause_session: null, cause_turn: null, cause_ask: null, why: null, unasked: 0 },
-        { id: "op_thread", work_id: "wk_r05", area_id: "ar_open", cause_session: null, cause_turn: null, cause_ask: null, why: null, unasked: 0 },
-        { id: "op_track", work_id: null, area_id: "ar_open", cause_session: null, cause_turn: null, cause_ask: null, why: null, unasked: 0 },
+      expect(sql.exec("SELECT id, work_id, area_id, cause_session, cause_turn, cause_ask, why FROM op ORDER BY id")).toEqual([
+        { id: "op_agent", work_id: null, area_id: "ar_open", cause_session: null, cause_turn: null, cause_ask: null, why: null },
+        { id: "op_helper", work_id: "wk_r05", area_id: "ar_open", cause_session: null, cause_turn: null, cause_ask: null, why: null },
+        { id: "op_nowhere", work_id: null, area_id: null, cause_session: null, cause_turn: null, cause_ask: null, why: null },
+        { id: "op_thread", work_id: "wk_r05", area_id: "ar_open", cause_session: null, cause_turn: null, cause_ask: null, why: null },
+        { id: "op_track", work_id: null, area_id: "ar_open", cause_session: null, cause_turn: null, cause_ask: null, why: null },
       ]);
       // Rule 37: each area is seen by its owner, so nothing in it is new on the first open.
       for (const a of sql.exec<{ id: string; owner: string }>("SELECT id, owner FROM area")) {
@@ -387,7 +461,6 @@ describe("step 6: the tables of areas and work, and the copy into them (work 171
         cause_key: "cs_r32:1:18",
         line: '"Bill run" stopped: Out of credits.',
         recommend: "retry",
-        if_left: '{"wait":true}',
         state: "open",
         opened_at: NOW + 1_000,
         options: [
@@ -428,7 +501,7 @@ describe("step 6: the tables of areas and work, and the copy into them (work 171
       expect(carryCheck(sql)).toMatchObject({ ok: false, lost: ["cs_r20"], extra: ["cs_r18"] });
     }));
 
-  it("section 4.4: a large store is copied in versions of at most CHUNK rows, and an old cursor is answered reset", () =>
+  it("section 4.4: a large store is copied in versions of at most CHUNK_ROWS rows, and an old cursor is answered reset", () =>
     store("areas-large", (sql) => {
       migrate(sql, [...FIVE_STEPS]);
       const N = 1200;
@@ -459,7 +532,9 @@ describe("step 6: the tables of areas and work, and the copy into them (work 171
       );
       expect(perVersion.reduce((sum, v) => sum + v.n, 0)).toBe(N + 2);
       expect(perVersion.map((v) => v.version)).toEqual([2, 3, 4]);
-      for (const v of perVersion) expect(v.n).toBeLessThanOrEqual(CHUNK);
+      for (const v of perVersion) expect(v.n).toBeLessThanOrEqual(CHUNK_ROWS);
+      // A version is read whole, so a page of the snapshot holds at most a page's rows.
+      expect(CHUNK_ROWS).toBeLessThan(FEED_ROWS_MAX);
       expect(one(sql, "SELECT version, floor FROM meta WHERE k = 1")).toEqual({ version: 4, floor: 4 });
       // Every cursor from before is below the floor.
       expect(feed(sql, NOW, member(A), { after: cursorBefore })).toEqual({ reset: true, cursor: null });
@@ -497,7 +572,7 @@ describe("step 6 by the count of steps applied (work 171, section 4.2)", () => {
         .exec<Row>("SELECT id, area_id, placed_by, session_id, title, title_by, stands, finish_line, finish_result, ended_as, keep, position, created_by, audience, state_at, finished_at, ended_at, lapsed_at FROM work ORDER BY id")
         .map((w) => ({ ...w, area_id: named(w.area_id), state_at: set(w.state_at), finished_at: set(w.finished_at), ended_at: set(w.ended_at), lapsed_at: set(w.lapsed_at) })),
       asks: sql
-        .exec<Row>("SELECT id, work_id, area_id, session_id, for_member, by, source, kind, cause, cause_key, line, why, options, recommend, if_left, state, audience FROM ask ORDER BY id")
+        .exec<Row>("SELECT id, work_id, area_id, session_id, for_member, by, source, kind, cause, cause_key, line, why, options, accepts, recommend, state, audience FROM ask ORDER BY id")
         .map((k) => ({ ...k, area_id: named(k.area_id) })),
       seen: sql
         .exec<Row>("SELECT member, subject FROM seen")

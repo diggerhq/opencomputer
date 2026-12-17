@@ -65,8 +65,8 @@ export function areasCarry(sql: Sql, now: number, emit?: Emitter): boolean {
           ...(f.work_id === null ? [] : [{ id: "drop", label: "Drop" }]),
         ];
         sql.exec(
-          `INSERT INTO ask (id, work_id, area_id, session_id, for_member, by, source, kind, cause, cause_key, line, why, options, recommend, if_left, state, opened_at, version, audience)
-           VALUES (?, ?, ?, ?, ?, 'platform', 'product', 'attention', 'failed', ?, ?, 'Nothing more happens until you choose.', ?, 'retry', '{"wait":true}', 'open', ?, ?, ?)`,
+          `INSERT INTO ask (id, work_id, area_id, session_id, for_member, by, source, kind, cause, cause_key, line, why, options, recommend, state, opened_at, version, audience)
+           VALUES (?, ?, ?, ?, ?, 'platform', 'product', 'attention', 'failed', ?, ?, 'Nothing more happens until you choose.', ?, 'retry', 'open', ?, ?, ?)`,
           failedAskId(f.id),
           f.work_id,
           f.work_id === null ? f.area_id : null,

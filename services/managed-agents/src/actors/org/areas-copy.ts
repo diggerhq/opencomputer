@@ -6,20 +6,24 @@
 // run on its own output it writes nothing. It never throws on what a store holds: a step that throws
 // stops the store from opening.
 //
-// It runs inside the step's transaction and takes only `Sql`, so it stamps rows itself: `meta.version`
-// advances every `CHUNK` rows it creates (section 4.4), and the floor is raised to the last version,
-// so every cursor from before is answered `reset`. It owes no publish and writes no `gone` row.
+// It runs inside the step's transaction and takes only `Sql`. Each row it creates is stamped through
+// `chunked` (feed.ts), so `meta.version` advances every `CHUNK_ROWS` of them (section 4.4), and the
+// floor is raised to the last version, so every cursor from before is answered `reset`. The `Tx` it
+// makes for that is used for its versions alone: it owes no publish and writes no `gone` row.
+//
+// Asks are as the rulings of 2026-12-17 left them: what was a thread's `attention` is a `provide`
+// ask (the agent needs something from the person, in words), and an open proposal is a `choose`
+// ask with two options, the first recommended and carrying what accepting the proposal did.
 
 import type { Sql } from "../../durable/sql.js";
 import { crockfordId } from "../../ids/crockford.js";
+import { chunked } from "./feed.js";
+import { Tx } from "./tx.js";
 
-/** How many created rows share one feed version (work 171, section 4.4). */
-export const CHUNK = 500;
 /** A session without a place whose last activity is older than this is copied as lapsed work (rule 12). */
 export const STALE_MS = 7 * 24 * 60 * 60 * 1000;
 const LINE = 200;
 const WHY = 300;
-const WAIT = JSON.stringify({ wait: true });
 
 /** `ar_X` from `trk_X` (work 171, section 4.2, "Ids"). */
 export const areaIdOf = (trackId: string): string => `ar_${trackId.startsWith("trk_") ? trackId.slice(4) : trackId}`;
@@ -136,17 +140,11 @@ export function copyToAreas(sql: Sql, now: number): Copied {
   out.held = (sql.exec<{ n: number }>("SELECT (SELECT COUNT(*) FROM session) + (SELECT COUNT(*) FROM track) AS n")[0]?.n ?? 0) > 0;
   if (!out.held) return out;
 
-  // A version for each created row: a new one every CHUNK rows (section 4.4).
-  let version: number | null = null;
-  let inChunk = 0;
+  // A version for each created row: a new one every CHUNK_ROWS of them (section 4.4). None when nothing is created.
+  const version = chunked(new Tx(sql, now));
   const stamp = (): number => {
-    if (version === null || inChunk >= CHUNK) {
-      version = sql.exec<{ version: number }>("UPDATE meta SET version = version + 1 WHERE k = 1 RETURNING version")[0]!.version;
-      inChunk = 0;
-    }
-    inChunk += 1;
     out.rows += 1;
-    return version;
+    return version();
   };
   const has = (query: string, ...params: unknown[]): boolean => sql.exec(query, ...params).length > 0;
 
@@ -374,7 +372,8 @@ export function copyToAreas(sql: Sql, now: number): Copied {
     sessionId: string;
     forMember: string;
     by: string;
-    kind: "approve" | "look";
+    /** `provide`: words are asked for. `choose`: the two options of a proposal, the first with `apply` when accepting it changes something. */
+    kind: "choose" | "provide";
     line: string;
     why: string;
     apply?: { name: string; args: Record<string, unknown> };
@@ -382,15 +381,15 @@ export function copyToAreas(sql: Sql, now: number): Copied {
   }
   const raise = (a: NewAsk): void => {
     if (has("SELECT 1 FROM ask WHERE id = ?", a.id)) return;
-    const approve = a.kind === "approve";
-    const options = approve
+    const choose = a.kind === "choose";
+    const options = choose
       ? [
-          { id: "approve", label: "Approve", apply: a.apply },
+          { id: "approve", label: "Approve", ...(a.apply ? { apply: a.apply } : {}) },
           { id: "decline", label: "Don't" },
         ]
       : [];
     sql.exec(
-      `INSERT INTO ask (id, work_id, area_id, session_id, for_member, by, source, kind, line, why, options, recommend, if_left, state, opened_at, version, audience)
+      `INSERT INTO ask (id, work_id, area_id, session_id, for_member, by, source, kind, line, why, options, accepts, recommend, state, opened_at, version, audience)
        VALUES (?, ?, ?, ?, ?, ?, 'agent', ?, ?, ?, ?, ?, ?, 'open', ?, ?, ?)`,
       a.id,
       a.workId ?? null,
@@ -402,8 +401,8 @@ export function copyToAreas(sql: Sql, now: number): Copied {
       a.line.slice(0, LINE),
       a.why.slice(0, WHY),
       JSON.stringify(options),
-      approve ? "approve" : null,
-      WAIT,
+      choose ? null : "text",
+      choose ? "approve" : null,
       now,
       stamp(),
       a.audience,
@@ -425,7 +424,7 @@ export function copyToAreas(sql: Sql, now: number): Copied {
       sessionId: s.id,
       forMember: ownerOf(work.area_id, s.owner),
       by: `agent:${s.id}`,
-      kind: "look",
+      kind: "provide",
       line: what,
       why: "Raised before the migration.",
       audience: work.audience,
@@ -455,11 +454,11 @@ export function copyToAreas(sql: Sql, now: number): Copied {
       }
       const base = { id, areaId: onArea.id, sessionId, forMember: onArea.owner, by: byOf(sessionId), why: WHY_PROPOSED, audience: `member:${onArea.owner}` };
       const edit = p.target.startsWith("trk_") && p.kind === "edit" && Number.isInteger(args.baseRev) && typeof args.text === "string";
-      // Rule 29: an edit of the Doc is an approval that saves the notes.
-      if (edit) raise({ ...base, kind: "approve", line: what, apply: { name: "notes.save", args: { baseRev: args.baseRev, text: args.text, spans: Array.isArray(args.spans) ? args.spans : [] } } });
+      // Rule 29: an edit of the Doc; approving it saves the notes.
+      if (edit) raise({ ...base, kind: "choose", line: what, apply: { name: "notes.save", args: { baseRev: args.baseRev, text: args.text, spans: Array.isArray(args.spans) ? args.spans : [] } } });
       // Rule 30: `area.archive` is not something an answer applies; the person archives it.
-      else if (p.target.startsWith("trk_") && p.kind === "done") raise({ ...base, kind: "look", line: `Proposed before the migration: archive this area. ${line(p.what) ?? ""}`.trim() });
-      else raise({ ...base, kind: "look", line: what });
+      else if (p.target.startsWith("trk_") && p.kind === "done") raise({ ...base, kind: "choose", line: `Proposed before the migration: archive this area. ${line(p.what) ?? ""}`.trim() });
+      else raise({ ...base, kind: "choose", line: what });
       continue;
     }
 
@@ -472,15 +471,15 @@ export function copyToAreas(sql: Sql, now: number): Copied {
     }
     const base = { id, workId: work.id, sessionId: s.id, forMember: ownerOf(work.area_id, s.owner), by: byOf(s.id), why: WHY_PROPOSED, audience: work.audience, line: what };
     // Rule 31: a helper is not work, so nothing can be applied to it.
-    if (work.session_id !== s.id) raise({ ...base, kind: "look" });
+    if (work.session_id !== s.id) raise({ ...base, kind: "choose" });
     // Rule 26.
-    else if (p.kind === "done") raise({ ...base, kind: "approve", apply: { name: "work.end", args: { as: "done" } } });
+    else if (p.kind === "done") raise({ ...base, kind: "choose", apply: { name: "work.end", args: { as: "done" } } });
     // Rule 27; a track that is gone leaves nothing to apply.
     else if (p.kind === "move" && typeof args.trackId === "string" && areas.has(areaIdOf(args.trackId)))
-      raise({ ...base, kind: "approve", apply: { name: "work.move", args: { areaId: areaIdOf(args.trackId) } } });
+      raise({ ...base, kind: "choose", apply: { name: "work.move", args: { areaId: areaIdOf(args.trackId) } } });
     // Rule 28.
-    else if (p.kind === "wrap") raise({ ...base, kind: "approve", apply: { name: "area.create", args: { ...(line(args.name) === null ? {} : { name: line(args.name) }), work: [work.id] } } });
-    else raise({ ...base, kind: "look" });
+    else if (p.kind === "wrap") raise({ ...base, kind: "choose", apply: { name: "area.create", args: { ...(line(args.name) === null ? {} : { name: line(args.name) }), work: [work.id] } } });
+    else raise({ ...base, kind: "choose" });
   }
 
   // ------------------------------------------------------------------ result, op (rules 34, 36)

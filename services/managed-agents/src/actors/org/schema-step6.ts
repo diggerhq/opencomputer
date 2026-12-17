@@ -7,6 +7,10 @@
 // written to be run again: a table and an index only when missing, a column only when missing, the
 // copy keyed on id.
 //
+// 025's schema as the rulings of 2026-12-17 left it: an ask has no `if_left`, `due_at`, `quiet` or
+// `look` column and no `defaulted` state, and its kinds are `choose`, `provide` and the product's
+// `attention`; `work` has no `phase`, `measure_done` or `measure_of`; `op` has no `unasked`.
+//
 // Beyond 025's columns, on `meta`: `areas_at`, the instant the step ran (null on a store that held
 // nothing: nothing in it is from before); `areas_carried`, 1 once the `areasCarry` alarm has finished
 // (areas-carry.ts); `areas_carry_after`, how far that alarm has sent access.
@@ -40,8 +44,6 @@ const TABLES = [
      hear_next_at INTEGER,
      wait_at INTEGER,
      wait TEXT,
-     measure_done INTEGER, measure_of INTEGER,
-     phase TEXT CHECK (phase IN ('working_out', 'doing')),
      state_at INTEGER,
      finished_at INTEGER, finish_line TEXT,
      finish_result TEXT,
@@ -61,19 +63,15 @@ const TABLES = [
      for_member TEXT NOT NULL,
      by TEXT NOT NULL,
      source TEXT NOT NULL CHECK (source IN ('agent', 'product')),
-     kind TEXT NOT NULL CHECK (kind IN ('choose', 'approve', 'provide', 'look', 'attention')),
+     kind TEXT NOT NULL CHECK (kind IN ('choose', 'provide', 'attention')),
      cause TEXT CHECK (cause IN ('failed', 'machine_gone', 'quiet', 'stalled', 'turns_refused')),
      cause_key TEXT,
      line TEXT NOT NULL,
      why TEXT NOT NULL,
      options TEXT NOT NULL DEFAULT '[]',
      accepts TEXT CHECK (accepts IN ('text', 'file')),
-     look TEXT,
      recommend TEXT,
-     if_left TEXT NOT NULL,
-     due_at INTEGER,
-     quiet INTEGER NOT NULL DEFAULT 0,
-     state TEXT NOT NULL CHECK (state IN ('open', 'answered', 'defaulted', 'withdrawn', 'void')),
+     state TEXT NOT NULL CHECK (state IN ('open', 'answered', 'withdrawn', 'void')),
      answer TEXT, answered_by TEXT,
      void_reason TEXT,
      opened_at INTEGER NOT NULL, closed_at INTEGER, ${FEED},
@@ -83,7 +81,6 @@ const TABLES = [
   `CREATE INDEX IF NOT EXISTS ask_area ON ask (area_id) WHERE area_id IS NOT NULL`,
   `CREATE INDEX IF NOT EXISTS ask_session ON ask (session_id)`,
   `CREATE INDEX IF NOT EXISTS ask_for ON ask (for_member, state)`,
-  `CREATE INDEX IF NOT EXISTS ask_due ON ask (due_at) WHERE state = 'open' AND due_at IS NOT NULL`,
   `CREATE INDEX IF NOT EXISTS ask_feed ON ask (version, audience)`,
 
   `CREATE TABLE IF NOT EXISTS seen (member TEXT, subject TEXT,
@@ -113,7 +110,6 @@ const COLUMNS: Record<string, [name: string, type: string][]> = {
     ["cause_turn", "TEXT"],
     ["cause_ask", "TEXT"],
     ["why", "TEXT"],
-    ["unasked", "INTEGER NOT NULL DEFAULT 0"],
   ],
   occurrence: [
     ["work_id", "TEXT"],
@@ -134,7 +130,6 @@ const INDEXES = [
   `CREATE INDEX IF NOT EXISTS op_work ON op (work_id)`,
   `CREATE INDEX IF NOT EXISTS op_cause ON op (cause_session, cause_turn)`,
   `CREATE INDEX IF NOT EXISTS op_cause_ask ON op (cause_ask) WHERE cause_ask IS NOT NULL`,
-  `CREATE INDEX IF NOT EXISTS op_unasked ON op (at) WHERE unasked = 1 AND undone_by IS NULL`,
   `CREATE INDEX IF NOT EXISTS occurrence_work ON occurrence (work_id, n)`,
   `CREATE INDEX IF NOT EXISTS occurrence_session ON occurrence (session_id, n)`,
 ];
