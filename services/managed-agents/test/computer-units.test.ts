@@ -508,6 +508,16 @@ describe("GitHub for the computer", () => {
     expect(workspaceDefinition("organization", many).repos.some((r) => r.role)).toBe(false);
     expect(workspaceDefinition("organization", many, "o/elsewhere").repos.some((r) => r.role)).toBe(false);
   });
+
+  it("lists the organization's memory repository last, eager, out of a GitHub repository's way", () => {
+    const repo = (fullName: string) => ({ installationId: "x", fullName, defaultBranch: "main", archived: false });
+    const remote = "https://acme.code.storage/memory-acct.git";
+    const repos = workspaceDefinition("organization", [repo("o/api")], undefined, remote).repos;
+    expect(repos.at(-1)).toEqual({ name: "memory", remote, branch: "main", role: "memory" });
+    const clash = workspaceDefinition("organization", [repo("o/memory")], undefined, remote).repos;
+    expect(clash.map((r) => r.name)).toEqual(["memory", "opencomputer-memory"]);
+    expect(workspaceDefinition("organization", [repo("o/api")]).repos.some((r) => r.role === "memory")).toBe(false);
+  });
 });
 
 describe("idle park setting", () => {

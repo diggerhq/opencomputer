@@ -114,6 +114,7 @@ import type {
   ProjectServiceAttachment,
   ComputerGrantScope,
   ComputerServiceAttachment,
+  OwnComputerConnection,
   ProjectAccessToken,
   ProjectEnvironmentMode,
   ProjectEnvironmentName,
@@ -159,12 +160,14 @@ import type {
 } from "../protocol.js";
 import {
   exchangeGitHubUserCode,
+  getGitHubInstallation,
   GitHubMintError,
   listGitHubUserInstallations,
   waitForGitHubUserInstallation,
   gitHubAppJwt,
   importGitHubAppKey,
   mintGitHubInstallationToken,
+  permissionsWithin,
 } from "./github.js";
 import { labelsMatch, readLabels } from "./session-labels.js";
 import { startSandboxSessionRuntime } from "./sandbox-runtime-start.js";
@@ -172,6 +175,7 @@ import type { SessionDurableObject } from "./session-do.js";
 import { parseDeploymentRegion, regionPlacement } from "../deployment-region.js";
 import { parseDeploymentEgress } from "../deployment-egress.js";
 import { forgetEgressExit, recordEgressExit } from "./egress-exits.js";
+import { reconcileInstallationIndex } from "./github-installation-index.js";
 import {
   encodeSessionListCursor,
   type SessionListQuery,
@@ -1294,6 +1298,9 @@ function scheduleEnabledIn(
   return environment === "default" && enabled.includes("production");
 }
 
+/** How long an installation's granted permissions are trusted before GitHub is asked again. */
+const GRANTED_PERMISSIONS_TTL_MS = 10 * 60_000;
+
 export class AccountDurableObject extends DurableObject<Env> {
   /** Linear agent connections (work 037 S1): `LinearConnectionStore` plus their lifecycle. */
   protected readonly linearConnections = new LinearConnections({
@@ -1301,6 +1308,14 @@ export class AccountDurableObject extends DurableObject<Env> {
     encrypt: (value) => this.encryptSecret(value),
     decrypt: (ciphertext, iv) => this.decryptSecret(ciphertext, iv),
   });
+
+  /**
+   * What each installation grants the App, by GitHub installation id, for
+   * `permissionsUpTo` mints. Memory only: it changes when an admin approves
+   * new permissions, and a mint GitHub refuses for a permission no longer
+   * granted reads it again.
+   */
+  private readonly grantedPermissions = new Map<number, { permissions: Record<string, string>; readAt: number }>();
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
@@ -3274,6 +3289,8 @@ export class AccountDurableObject extends DurableObject<Env> {
         );
       }
     });
+    // Work 168: the installation index follows the rows (D1 github_installation_orgs); never fails the bind.
+    await this.reindexGitHubInstallations("bind");
     const row = this.ctx.storage.sql
       .exec<GitHubInstallationRow>(
         "SELECT * FROM github_installations WHERE github_installation_id = ?",
@@ -3281,6 +3298,38 @@ export class AccountDurableObject extends DurableObject<Env> {
       )
       .toArray()[0];
     return row ? gitHubInstallationFromRow(row) : null;
+  }
+
+  /**
+   * Work 168: make D1 `github_installation_orgs` hold exactly this account's installations that are
+   * not deleted (github-installation-index.ts). The operator's backfill calls it for every account;
+   * a bind and a mint that finds an installation gone call it through `reindexGitHubInstallations`.
+   */
+  async indexGitHubInstallations(accountId: string): Promise<{ written: number; removed: number }> {
+    const rows = this.ctx.storage.sql
+      .exec<{ id: string; github_installation_id: number }>(
+        "SELECT id, github_installation_id FROM github_installations WHERE state != 'deleted' AND github_installation_id IS NOT NULL ORDER BY created_at, id",
+      )
+      .toArray();
+    // One installation, one row: the first bound (duplicates are merged on bind, but rows from before may remain).
+    const seen = new Set<number>();
+    const unique = rows.filter((row) => !seen.has(row.github_installation_id) && seen.add(row.github_installation_id));
+    return reconcileInstallationIndex(
+      this.env.SERVERLESS_AGENTS_DB,
+      accountId,
+      unique.map((row) => ({ githubInstallationId: row.github_installation_id, installationId: row.id })),
+    );
+  }
+
+  /** `indexGitHubInstallations` for this object's own account; logged, never thrown. */
+  private async reindexGitHubInstallations(why: string): Promise<void> {
+    const accountId = this.ctx.id.name;
+    if (!accountId || !this.env.SERVERLESS_AGENTS_DB) return;
+    try {
+      await this.indexGitHubInstallations(accountId);
+    } catch (error) {
+      console.warn(JSON.stringify({ level: "warn", event: "github_installation_index_failed", accountId, why, message: error instanceof Error ? error.message : String(error) }));
+    }
   }
 
   listGitHubInstallations(): GitHubInstallation[] {
@@ -3375,8 +3424,14 @@ export class AccountDurableObject extends DurableObject<Env> {
   /** Mints a token for one of the account's installations, addressed by its connection id rather than a project attachment. */
   async mintGitHubInstallationToken(input: {
     installationId: string;
-    /** Omitted: every permission the installation grants (the computer's git and gh). */
+    /** Exactly these; GitHub refuses the mint when the installation lacks one. */
     permissions?: Record<string, GitHubAppPermission>;
+    /**
+     * Each of these the installation grants, at most at this level (the
+     * computer's git and gh: `AGENT_GITHUB_PERMISSIONS`). With neither,
+     * every permission the installation grants.
+     */
+    permissionsUpTo?: Record<string, GitHubAppPermission>;
     /** Narrow the token to these repositories (bare names in the installation's account). */
     repositories?: string[];
   }): Promise<GitHubTokenMint> {
@@ -3387,7 +3442,84 @@ export class AccountDurableObject extends DurableObject<Env> {
       )
       .toArray()[0];
     if (!installation) return { outcome: "not_connected" };
+    if (input.permissionsUpTo && !input.permissions) {
+      return this.mintWithinGrant(installation, input.permissionsUpTo, input.repositories);
+    }
     return this.mintForInstallation(installation, input.permissions, input.repositories);
+  }
+
+  /**
+   * A token with each permission of `ceiling` the installation grants. The
+   * grant is read from GitHub at most every `GRANTED_PERMISSIONS_TTL_MS`;
+   * when GitHub refuses the mint for a permission (the grant shrank since),
+   * it is read again and the mint tried once more.
+   */
+  private async mintWithinGrant(
+    installation: GitHubInstallationRow,
+    ceiling: Record<string, GitHubAppPermission>,
+    repositories?: string[],
+  ): Promise<GitHubTokenMint> {
+    const mint = async (permissions: Record<string, string>): Promise<GitHubTokenMint> => {
+      const within = permissionsWithin(ceiling, permissions);
+      // Never an empty set: GitHub could read it as no narrowing at all.
+      if (Object.keys(within).length === 0) {
+        return {
+          outcome: "failed",
+          code: "github_permission_missing",
+          message: "The installation grants none of the requested permissions",
+          retryable: false,
+        };
+      }
+      return this.mintForInstallation(installation, within, repositories);
+    };
+    let granted = await this.installationGrant(installation, false);
+    if (granted.outcome !== "granted") return granted;
+    const minted = await mint(granted.permissions);
+    if (!granted.cached || minted.outcome !== "failed" || minted.code !== "github_permission_missing") {
+      return minted;
+    }
+    granted = await this.installationGrant(installation, true);
+    if (granted.outcome !== "granted") return granted;
+    return mint(granted.permissions);
+  }
+
+  /**
+   * What an active installation grants the App (remembered for `GRANTED_PERMISSIONS_TTL_MS`), or
+   * null when it is not connected or GitHub did not say: the CI page's runner-permission state.
+   */
+  async gitHubInstallationPermissions(installationId: string): Promise<Record<string, string> | null> {
+    const installation = this.ctx.storage.sql
+      .exec<GitHubInstallationRow>("SELECT * FROM github_installations WHERE id = ? AND state = 'active'", installationId)
+      .toArray()[0];
+    if (!installation) return null;
+    const granted = await this.installationGrant(installation, false);
+    return granted.outcome === "granted" ? granted.permissions : null;
+  }
+
+  /** What the installation grants the App: remembered, or read from GitHub when `fresh` or stale. */
+  private async installationGrant(
+    installation: GitHubInstallationRow,
+    fresh: boolean,
+  ): Promise<{ outcome: "granted"; permissions: Record<string, string>; cached: boolean } | Exclude<GitHubTokenMint, { outcome: "minted" }>> {
+    const id = installation.github_installation_id;
+    const remembered = this.grantedPermissions.get(id);
+    if (!fresh && remembered && Date.now() - remembered.readAt < GRANTED_PERMISSIONS_TTL_MS) {
+      return { outcome: "granted", permissions: remembered.permissions, cached: true };
+    }
+    const config = this.gitHubAppConfig();
+    if (!config) return { outcome: "app_not_configured" };
+    try {
+      const summary = await getGitHubInstallation(
+        await gitHubAppJwt(config.appId, await importGitHubAppKey(config.privateKey)),
+        id,
+      );
+      const permissions = summary.permissions ?? {};
+      this.grantedPermissions.set(id, { permissions, readAt: Date.now() });
+      return { outcome: "granted", permissions, cached: false };
+    } catch (error) {
+      if (error instanceof GitHubMintError) return this.mintFailure(installation, error);
+      throw error;
+    }
   }
 
   getGitHubInstallation(installationId: string): GitHubInstallation | null {
@@ -3417,28 +3549,35 @@ export class AccountDurableObject extends DurableObject<Env> {
       });
       return { outcome: "minted", token: minted.token, expiresAt: minted.expiresAt };
     } catch (error) {
-      if (error instanceof GitHubMintError) {
-        if (error.code === "installation_not_found") {
-          this.ctx.storage.sql.exec(
-            `UPDATE github_installations
-                SET state = 'deleted', updated_at = ?
-              WHERE id = ?`,
-            new Date().toISOString(),
-            installation.id,
-          );
-        }
-        return {
-          outcome: "failed",
-          code: error.code,
-          message: error.message,
-          retryable: error.retryable,
-          ...(error.retryAfterSeconds !== undefined
-            ? { retryAfterSeconds: error.retryAfterSeconds }
-            : {}),
-        };
-      }
+      if (error instanceof GitHubMintError) return this.mintFailure(installation, error);
       throw error;
     }
+  }
+
+  /** A mint's failure as a value; an installation GitHub no longer knows is marked deleted. */
+  private mintFailure(
+    installation: GitHubInstallationRow,
+    error: GitHubMintError,
+  ): Extract<GitHubTokenMint, { outcome: "failed" }> {
+    if (error.code === "installation_not_found") {
+      this.ctx.storage.sql.exec(
+        `UPDATE github_installations
+            SET state = 'deleted', updated_at = ?
+          WHERE id = ?`,
+        new Date().toISOString(),
+        installation.id,
+      );
+      this.ctx.waitUntil(this.reindexGitHubInstallations("installation_not_found"));
+    }
+    return {
+      outcome: "failed",
+      code: error.code,
+      message: error.message,
+      retryable: error.retryable,
+      ...(error.retryAfterSeconds !== undefined
+        ? { retryAfterSeconds: error.retryAfterSeconds }
+        : {}),
+    };
   }
 
   // ── Linear (work 037 S4) ────────────────────────────────────────────────────
@@ -7038,6 +7177,56 @@ export class AccountDurableObject extends DurableObject<Env> {
       subject: input.subject,
       grantedBy: input.grantedBy,
     });
+  }
+
+  /** The owners' connections the computer can use, each with where it is granted (work 080, `!connections`). */
+  ownComputerConnections(ownerUserIds: string[]): OwnComputerConnection[] {
+    const attachments = this.listComputerServiceAttachments();
+    return ownerUserIds.flatMap((ownerUserId) =>
+      this.listConnections(ownerUserId).flatMap((connection) => {
+        const grants = attachments.filter((a) => a.connectionId === connection.id);
+        let service = grants[0]?.service;
+        try {
+          service = this.attachableService(connection.id, "the computer").service;
+        } catch {
+          // Granted before it stopped being grantable: still listed, so it can be revoked.
+        }
+        if (!service) return [];
+        return [{
+          connectionId: connection.id,
+          service,
+          label: connection.label,
+          ...(connection.displayName ? { displayName: connection.displayName } : {}),
+          ownerUserId,
+          grants: grants.map((a) => ({ scope: a.scope, subject: a.subject })),
+        }];
+      }),
+    );
+  }
+
+  /**
+   * A Slack user's own connections (`slack:<id>`) move to the dashboard user
+   * they `!link`ed, so the dashboard lists them. Grants name the connection,
+   * not its owner, so they keep resolving. How many moved.
+   */
+  moveSlackConnections(fromOwnerUserId: string, toOwnerUserId: string): number {
+    if (!fromOwnerUserId.startsWith("slack:") || !toOwnerUserId || toOwnerUserId.startsWith("slack:")) {
+      throw new Error("Only a Slack user's connections move, and only to a dashboard user");
+    }
+    return this.ctx.storage.sql
+      .exec<{ id: string }>("UPDATE connections SET owner_user_id = ? WHERE owner_user_id = ? RETURNING id", toOwnerUserId, fromOwnerUserId)
+      .toArray().length;
+  }
+
+  /** One grant, from Slack: only when one of the owners owns the connection. How many were revoked. */
+  revokeOwnComputerServiceConnection(input: {
+    connectionId: string;
+    ownerUserIds: string[];
+    scope: ComputerGrantScope;
+    subject: string;
+  }): number {
+    if (!input.ownerUserIds.some((owner) => this.getConnectionForUser(input.connectionId, owner))) return 0;
+    return this.revokeComputerServiceConnection({ connectionId: input.connectionId, scope: input.scope, subject: input.subject });
   }
 
   /** Revokes a connection's grants: all of them, or only those for one scope (and subject). */

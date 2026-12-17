@@ -17,6 +17,43 @@ export const GITHUB_PERMISSION_KEYS = new Set([
 
 export type GitHubPermissions = Record<string, GitHubAppPermission>;
 
+/**
+ * The most an agent's `git` and `gh` on a computer may do: what the
+ * OpenComputer App asks for today. It names every permission rather than
+ * taking all the installation grants, so a permission the App gains for
+ * itself (the organization's self-hosted runners for CI, work 168) never
+ * reaches an agent; neither does repository administration.
+ */
+export const AGENT_GITHUB_PERMISSIONS: Readonly<GitHubPermissions> = Object.freeze({
+  actions: "write",
+  checks: "write",
+  contents: "write",
+  issues: "write",
+  metadata: "read",
+  pull_requests: "write",
+  workflows: "write",
+});
+
+const PERMISSION_RANK: Record<string, number> = { read: 1, write: 2, admin: 3 };
+
+/**
+ * Each permission of `ceiling` the installation grants, at the lower of the
+ * two levels. GitHub refuses (422) a token that asks for a permission the
+ * installation has not granted, so a ceiling is narrowed to the grant first.
+ */
+export function permissionsWithin(
+  ceiling: Readonly<GitHubPermissions>,
+  granted: Readonly<Record<string, string>>,
+): GitHubPermissions {
+  const permissions: GitHubPermissions = {};
+  for (const [name, level] of Object.entries(ceiling)) {
+    const grant = PERMISSION_RANK[granted[name] ?? ""];
+    if (!grant) continue;
+    permissions[name] = grant < PERMISSION_RANK[level]! ? "read" : level;
+  }
+  return permissions;
+}
+
 export type GitHubMintErrorCode =
   | "github_unavailable"
   | "github_permission_missing"
@@ -31,16 +68,19 @@ export class GitHubMintError extends Error {
   readonly code: GitHubMintErrorCode;
   readonly retryable: boolean;
   readonly retryAfterSeconds?: number;
+  /** The HTTP status GitHub answered, where one was read (the CI router's runner-group fallback reads 403 and 422). */
+  readonly status?: number;
 
   constructor(
     code: GitHubMintErrorCode,
     message: string,
-    options: { retryable?: boolean; retryAfterSeconds?: number } = {},
+    options: { retryable?: boolean; retryAfterSeconds?: number; status?: number } = {},
   ) {
     super(message);
     this.code = code;
     this.retryable = options.retryable ?? false;
     this.retryAfterSeconds = options.retryAfterSeconds;
+    if (options.status !== undefined) this.status = options.status;
   }
 }
 
@@ -209,6 +249,8 @@ export interface GitHubInstallationSummary {
   repositorySelection: "all" | "selected";
   suspended: boolean;
   appId: number;
+  /** What the installation grants the App (`GET /app/installations/{id}` only). */
+  permissions?: Record<string, string>;
 }
 
 export async function exchangeGitHubUserCode(input: {
@@ -291,6 +333,7 @@ export async function getGitHubInstallation(
     account?: { id?: unknown; login?: unknown; type?: unknown };
     repository_selection?: unknown;
     suspended_at?: unknown;
+    permissions?: unknown;
   };
   if (
     typeof body.id !== "number" ||
@@ -313,7 +356,17 @@ export async function getGitHubInstallation(
     repositorySelection:
       body.repository_selection === "selected" ? "selected" : "all",
     suspended: typeof body.suspended_at === "string",
+    permissions: grantedPermissions(body.permissions),
   };
+}
+
+function grantedPermissions(value: unknown): Record<string, string> {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return {};
+  return Object.fromEntries(
+    Object.entries(value as Record<string, unknown>).filter(
+      (entry): entry is [string, string] => typeof entry[1] === "string",
+    ),
+  );
 }
 
 export async function getGitHubUserInstallation(
@@ -705,9 +758,10 @@ async function gitHubJson<T>(
     throw new GitHubMintError(
       "github_unavailable",
       `GitHub request failed with ${response.status}`,
-      { retryable: response.status >= 500 },
+      { retryable: response.status >= 500, status: response.status },
     );
   }
+  if (response.status === 204) return undefined as T;
   try {
     return (await response.json()) as T;
   } catch {
@@ -847,7 +901,7 @@ export async function createGitHubCheckRun(input: {
   headSha: string;
   name: string;
   status?: "queued" | "completed";
-  conclusion?: "skipped";
+  conclusion?: "skipped" | "failure";
   detailsUrl?: string;
   output: GitHubCheckRunOutput;
 }): Promise<number | null> {
@@ -943,6 +997,236 @@ export async function listGitHubPullRequestFiles(input: {
     if (body.length < GITHUB_PULL_FILES_PAGE_SIZE) break;
   }
   return files;
+}
+
+// ── Self-hosted runners for CI (work 168) ───────────────────────────────────
+
+/**
+ * The CI router's token: the organization's self-hosted runners and nothing
+ * else. These permissions are the App's, never an agent's: they stay out of
+ * `GITHUB_PERMISSION_KEYS` and `AGENT_GITHUB_PERMISSIONS`.
+ */
+export const RUNNER_GITHUB_PERMISSIONS: Readonly<GitHubPermissions> = Object.freeze({
+  organization_self_hosted_runners: "write",
+  metadata: "read",
+});
+
+/** A token for the runner calls below; GitHub answers 422 until an admin approves the runner permission. */
+export function mintGitHubRunnerToken(input: {
+  appJwt: string;
+  installationId: number;
+}): Promise<MintedInstallationToken> {
+  return mintGitHubInstallationToken({
+    appJwt: input.appJwt,
+    installationId: input.installationId,
+    permissions: { ...RUNNER_GITHUB_PERMISSIONS },
+  });
+}
+
+/** The runner group CI registers its runners in. */
+export const CI_RUNNER_GROUP = "opencomputer";
+const GITHUB_RUNNER_GROUP_PAGE_SIZE = 100;
+const GITHUB_RUNNER_GROUP_PAGE_LIMIT = 10;
+
+export interface GitHubRunnerGroup {
+  id: number;
+  name: string;
+  visibility: string;
+  allowsPublicRepositories: boolean;
+}
+
+function runnerGroup(value: unknown): GitHubRunnerGroup | null {
+  const group = value as {
+    id?: unknown;
+    name?: unknown;
+    visibility?: unknown;
+    allows_public_repositories?: unknown;
+  } | null;
+  if (typeof group?.id !== "number" || typeof group.name !== "string") return null;
+  return {
+    id: group.id,
+    name: group.name,
+    visibility: typeof group.visibility === "string" ? group.visibility : "",
+    allowsPublicRepositories: group.allows_public_repositories === true,
+  };
+}
+
+/** The organization's runner group `id` (GitHub's Default group is id 1). */
+export async function getGitHubRunnerGroup(input: {
+  token: string;
+  org: string;
+  id: number;
+}): Promise<GitHubRunnerGroup> {
+  const group = runnerGroup(
+    await gitHubJson<unknown>(
+      input.token,
+      `/orgs/${encodeURIComponent(input.org)}/actions/runner-groups/${String(input.id)}`,
+    ),
+  );
+  if (!group) {
+    throw new GitHubMintError(
+      "github_unavailable",
+      "GitHub returned an invalid runner group",
+    );
+  }
+  return group;
+}
+
+/** The organization's runner group named `name`, or null. */
+export async function findGitHubRunnerGroup(input: {
+  token: string;
+  org: string;
+  name?: string;
+}): Promise<GitHubRunnerGroup | null> {
+  const name = input.name ?? CI_RUNNER_GROUP;
+  for (let page = 1; page <= GITHUB_RUNNER_GROUP_PAGE_LIMIT; page++) {
+    const body = await gitHubJson<{ runner_groups?: unknown }>(
+      input.token,
+      `/orgs/${encodeURIComponent(input.org)}/actions/runner-groups?per_page=${String(GITHUB_RUNNER_GROUP_PAGE_SIZE)}&page=${String(page)}`,
+    );
+    if (!Array.isArray(body?.runner_groups)) {
+      throw new GitHubMintError(
+        "github_unavailable",
+        "GitHub returned an invalid runner group listing",
+      );
+    }
+    for (const value of body.runner_groups as unknown[]) {
+      const group = runnerGroup(value);
+      if (group?.name === name) return group;
+    }
+    if (body.runner_groups.length < GITHUB_RUNNER_GROUP_PAGE_SIZE) break;
+  }
+  return null;
+}
+
+/**
+ * The organization's CI runner group, created when missing: visible to all
+ * of the organization's private repositories, never to public ones (a public
+ * repository's pull requests would run strangers' code on the computer).
+ */
+export async function ensureGitHubRunnerGroup(input: {
+  token: string;
+  org: string;
+  name?: string;
+}): Promise<GitHubRunnerGroup> {
+  const name = input.name ?? CI_RUNNER_GROUP;
+  const found = await findGitHubRunnerGroup({ ...input, name });
+  if (found) return found;
+  const created = runnerGroup(
+    await gitHubJson<unknown>(
+      input.token,
+      `/orgs/${encodeURIComponent(input.org)}/actions/runner-groups`,
+      {
+        method: "POST",
+        body: { name, visibility: "all", allows_public_repositories: false },
+      },
+    ),
+  );
+  if (!created) {
+    throw new GitHubMintError(
+      "github_unavailable",
+      "GitHub returned an invalid runner group",
+    );
+  }
+  return created;
+}
+
+export interface GitHubJitRunner {
+  runnerId: number;
+  name: string;
+  /** Secret: the runner's whole registration, for `run.sh --jitconfig`. */
+  encodedJitConfig: string;
+}
+
+/** A just-in-time runner for one job: it registers, runs one job and is removed by GitHub. */
+export async function generateGitHubJitConfig(input: {
+  token: string;
+  org: string;
+  name: string;
+  runnerGroupId: number;
+  labels: string[];
+  workFolder?: string;
+}): Promise<GitHubJitRunner> {
+  const body = await gitHubJson<{
+    runner?: { id?: unknown; name?: unknown };
+    encoded_jit_config?: unknown;
+  }>(
+    input.token,
+    `/orgs/${encodeURIComponent(input.org)}/actions/runners/generate-jitconfig`,
+    {
+      method: "POST",
+      body: {
+        name: input.name,
+        runner_group_id: input.runnerGroupId,
+        labels: input.labels,
+        work_folder: input.workFolder ?? "_work",
+      },
+    },
+  );
+  if (
+    typeof body?.runner?.id !== "number" ||
+    typeof body.encoded_jit_config !== "string"
+  ) {
+    throw new GitHubMintError(
+      "github_unavailable",
+      "GitHub returned an invalid JIT runner configuration",
+    );
+  }
+  return {
+    runnerId: body.runner.id,
+    name: typeof body.runner.name === "string" ? body.runner.name : input.name,
+    encodedJitConfig: body.encoded_jit_config,
+  };
+}
+
+/** Removes a runner; false when GitHub no longer has it (a JIT runner removes itself after its job). */
+export async function deleteGitHubRunner(input: {
+  token: string;
+  org: string;
+  runnerId: number;
+}): Promise<boolean> {
+  try {
+    await gitHubJson<undefined>(
+      input.token,
+      `/orgs/${encodeURIComponent(input.org)}/actions/runners/${String(input.runnerId)}`,
+      { method: "DELETE" },
+    );
+    return true;
+  } catch (error) {
+    if (error instanceof GitHubMintError && error.code === "installation_not_found") return false;
+    throw error;
+  }
+}
+
+export interface GitHubWorkflowJob {
+  /** `queued`, `in_progress`, `completed`, `waiting`, `pending`, `requested`. */
+  status: string;
+  conclusion: string | null;
+  runnerId: number | null;
+  runnerName: string | null;
+}
+
+/** A workflow job's status (`actions: read`); null when GitHub no longer knows it. */
+export async function getGitHubWorkflowJob(input: {
+  token: string;
+  fullName: string;
+  jobId: number;
+}): Promise<GitHubWorkflowJob | null> {
+  try {
+    const body = await gitHubJson<{ status?: unknown; conclusion?: unknown; runner_id?: unknown; runner_name?: unknown }>(
+      input.token,
+      `/repos/${input.fullName}/actions/jobs/${String(input.jobId)}`,
+    );
+    return {
+      status: typeof body.status === "string" ? body.status : "queued",
+      conclusion: typeof body.conclusion === "string" ? body.conclusion : null,
+      runnerId: typeof body.runner_id === "number" && body.runner_id > 0 ? body.runner_id : null,
+      runnerName: typeof body.runner_name === "string" && body.runner_name ? body.runner_name : null,
+    };
+  } catch (error) {
+    if (error instanceof GitHubMintError && error.code === "installation_not_found") return null;
+    throw error;
+  }
 }
 
 /** Verifies GitHub's `X-Hub-Signature-256` over the raw webhook body. */

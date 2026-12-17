@@ -325,7 +325,7 @@ export const CATALOG = {
   // Shown on a surface: surface api|cli|slack|web. The edge sends api, cli and web; blue's computer gateway sends
   // slack (the catalog's `service` is not enforced). warning_shown: reason trial_minutes|trial_days|trial_tokens|
   // allowance_80|credits_low|payment_failed; in Slack once per reason per run of warnings, DMed to the installer or
-  // in the thread. paywall_shown: reason trial_minutes|trial_days|trial_tokens|credits_empty|payment|lapsed, or
+  // in the thread. paywall_shown: reason trial_minutes|trial_days|trial_tokens|credits_empty|payment|no_plan|lapsed, or
   // credits_exhausted for the credit rule; in Slack once per thread.
   'billing.warning_shown': edge('reason', 'surface'),
   'billing.paywall_shown': edge('reason', 'surface'),

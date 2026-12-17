@@ -15,7 +15,7 @@ import { platformPrincipal, type Access, type Principal } from "../../auth/princ
 import { sqlOf, type Sql } from "../../durable/sql.js";
 import { unavailable } from "../../durable/unavailable.js";
 import { type ComputerRpc, type StartSpec } from "../computer/contract.js";
-import { type Attachment, type AttachmentFailure, type AttachmentMeta, type AttachmentSpec, type CreateSession, type DocRev, type FeedFrame, type GrantingInstallation, type RepositoriesQuery, type Repository, type RepositoryChoice, type ListQuery, type MachinePub, type MutateReply, type MutateRequest, type Occurrence, type OrgRpc, type OrgSettings, type Overview, type PlaceRow, type PullPub, type ResultRow, type ReviewRow, type Row, type SessionPage, type SessionPatch, type SessionRow, type SlackAccessDefault, type SummaryPub } from "./contract.js";
+import { type Attachment, type AttachmentFailure, type AttachmentMeta, type AttachmentSpec, type CreateSession, type DocRev, type FeedFrame, type GrantingInstallation, type RepositoriesQuery, type Repository, type RepositoryChoice, type ListQuery, type MachinePub, type MutateReply, type MutateRequest, type Occurrence, type OrgRpc, type OrgCiSettings, type OrgSettings, type OrgSettingsPatch, type Overview, type PlaceRow, type PullPub, type ResultRow, type ReviewRow, type Row, type SessionPage, type SessionPatch, type SessionRow, type SlackAccessDefault, type SummaryPub } from "./contract.js";
 import { type LiveRpc } from "../live/contract.js";
 import { type Reply } from "../../durable/rpc-reply.js";
 import { type SessionLogRpc } from "../session-log/contract.js";
@@ -27,6 +27,7 @@ import * as repositories from "./repository.js";
 import type { Fetch, StoredRepository, TokenMinter } from "./repository.js";
 import { completeFolded, STEPS } from "./schema.js";
 import * as sessions from "./sessions.js";
+import { ciSettings } from "./ci-settings.js";
 import { accessOf } from "./access.js";
 import { sessionCreatedFact, shareFact } from "./session-analytics.js";
 import { capturePostHog } from "../../telemetry/posthog.js";
@@ -323,9 +324,16 @@ export class OrgDurableObject extends DurableObject<OrgEnv> implements OrgRpc {
     return sessions.settings(this.sql);
   }
 
-  async setSettings(p: Principal, patch: Partial<OrgSettings>): Promise<Reply<{ settings: OrgSettings }>> {
+  async setSettings(p: Principal, patch: OrgSettingsPatch): Promise<Reply<{ settings: OrgSettings }>> {
     this.seen(p);
-    return sessions.setSettings(this.sql, p, patch);
+    const out = sessions.setSettings(this.sql, p, patch);
+    // A change to `ci.enabled` owes `Computer.changed` (org/ci-settings.ts).
+    this.flush();
+    return out;
+  }
+
+  async ciSettings(): Promise<OrgCiSettings> {
+    return ciSettings(this.sql);
   }
 
   /** The Slack actor only: `!access default open|owner`. Admins only (`admin_required`). */
@@ -450,7 +458,7 @@ export class OrgDurableObject extends DurableObject<OrgEnv> implements OrgRpc {
     return owed.dead(this.sql);
   }
 
-  async forHost(machine: string): Promise<{ sessions: { sessionId: string; access: Access }[]; admins: string[]; knowledge: string | null }> {
+  async forHost(machine: string): Promise<{ sessions: { sessionId: string; access: Access }[]; admins: string[]; knowledge: string | null; ci: OrgCiSettings }> {
     return sessions.forHost(this.sql, machine);
   }
 

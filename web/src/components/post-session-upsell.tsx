@@ -12,7 +12,8 @@ import {
   UPGRADE_PLAN,
   billingOnrampV2Enabled,
   formatMinutes,
-  planPriceLabel,
+  maxPriceText,
+  maxUpgradeLabel,
   trackUpsellClicked,
   trackUpsellShown,
   upgradeHref,
@@ -57,8 +58,8 @@ function PostSessionUpsellImpl({
 }) {
   const { billing, usagePlan, isHalted, creditsRemainingCents } =
     useCreditState()
-  const price = useBillingPromo().pricing(UPGRADE_PLAN)
-  const deal = price.normalPriceUsd != null
+  const promo = useBillingPromo()
+  const price = promo.pricing(UPGRADE_PLAN)
   const minutes = billing?.workMinutes ?? null
   const spentMinutes = minutes
     ? Math.max(0, minutes.granted - minutes.remaining)
@@ -103,18 +104,8 @@ function PostSessionUpsellImpl({
             {formatMinutes(minutes.remaining)} left.
           </p>
           <p className="text-muted-foreground mt-0.5">
-            {deal ? (
-              <>
-                Black Friday: {PLAN_NAMES[UPGRADE_PLAN]} at ${price.priceUsd}
-                /mo (<s>${price.normalPriceUsd}</s>) gives you{' '}
-                {formatMinutes(price.minutes)} a month.
-              </>
-            ) : (
-              <>
-                {planPriceLabel(UPGRADE_PLAN)} gives you{' '}
-                {formatMinutes(price.minutes)} a month.
-              </>
-            )}
+            {PLAN_NAMES[UPGRADE_PLAN]} gives you {formatMinutes(price.minutes)}{' '}
+            a month: {maxPriceText(promo.firstMonth)}.
           </p>
         </div>
       </div>
@@ -130,9 +121,7 @@ function PostSessionUpsellImpl({
             })
           }
         >
-          {deal
-            ? `Upgrade to ${PLAN_NAMES[UPGRADE_PLAN]} ($${price.priceUsd}/mo)`
-            : `Upgrade to ${planPriceLabel(UPGRADE_PLAN)}`}
+          {maxUpgradeLabel(promo.firstMonth)}
         </Link>
       </Button>
     </Panel>

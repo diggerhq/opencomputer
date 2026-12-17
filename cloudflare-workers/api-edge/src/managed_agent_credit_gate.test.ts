@@ -171,7 +171,7 @@ describe("managed-agent credit admission", () => {
     },
   );
 
-  it.each(["credits_empty", "payment", "trial_days"])(
+  it.each(["credits_empty", "payment", "trial_days", "no_plan"])(
     "stops a paid org halted on the work-minute rule (%s)",
     async (reason) => {
       await expect(
@@ -193,6 +193,21 @@ describe("managed-agent credit admission", () => {
         "org_test",
       ),
     ).resolves.toMatchObject({ haltReason: "trial_minutes", warning: null, warningSince: null });
+  });
+
+  it("stops a new signup with no plan and no trial (169)", async () => {
+    const admission = await getManagedAgentBillingAdmission(
+      env(1, 1_793_500_000, "base", "free", "autumn", "no_plan"),
+      "org_test",
+    );
+    expect(admission).toMatchObject({
+      allowed: false,
+      isHalted: true,
+      reason: "insufficient_credits",
+      modelAccess: null,
+      haltReason: "no_plan",
+      trialEndsAt: null,
+    });
   });
 
   it("reports when a free org's trial ends, for its computer to stay on until then", async () => {
@@ -363,9 +378,9 @@ describe("managed-agent credit admission", () => {
       upgradeUrl: "https://mo-oc-dev.com/billing?plan=max",
     });
     expect(body.error.message).toContain("https://mo-oc-dev.com/billing?plan=max");
-    expect(body.error.message).toContain("upgrade to Pro ($200/mo)");
+    expect(body.error.message).toContain("upgrade to Max ($20 the first month, then $200/mo)");
     expect(body.error.message).toContain("do not retry");
-    expect(body.error.message).not.toMatch(/top.?up|\$20\b/i);
+    expect(body.error.message).not.toMatch(/top.?up|\$20\/mo|\bPro\b/i);
   });
 
   it("allows active organizations and fails open when D1 is unavailable", async () => {

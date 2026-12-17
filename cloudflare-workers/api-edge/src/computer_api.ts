@@ -43,6 +43,8 @@ const COMPUTER_API_ROUTES: ReadonlyArray<{
   { methods: new Set(["POST"]), pattern: route("/tickets") },
   // The organization's API settings: apiAccessDefault (docs/api/sessions.mdx).
   { methods: new Set(["GET", "PATCH"]), pattern: route("/settings") },
+  // The organization's CI runners: queue, overflow use, GitHub runner permission (work 168).
+  { methods: new Set(["GET"]), pattern: route("/ci") },
   { methods: new Set(["GET", "POST"]), pattern: route("/sessions") },
   { methods: new Set(["GET", "PATCH"]), pattern: route(`/sessions/${SEG}`) },
   {
@@ -91,6 +93,12 @@ const COMPUTER_API_ROUTES: ReadonlyArray<{
   {
     methods: new Set(["PUT", "DELETE"]),
     pattern: route(`/(?:sessions/${SEG}|me|organization)/secrets/${SEG}`),
+  },
+  // Connections granted to the computer (serverless-agents-ws work 080):
+  // people list, grant and revoke; computer keys only list (isGrantRoute).
+  {
+    methods: new Set(["GET", "POST", "DELETE"]),
+    pattern: route("/service-connections"),
   },
   // The Work API (work tracking tech design 3.10).
   { methods: new Set(["GET", "PUT"]), pattern: route("/work/repository") },

@@ -161,9 +161,12 @@ export const AutumnBillingSchema = z.object({
   modelUsage: AutumnModelUsageSchema.optional(),
 })
 
-// A limited-time plan deal (the Black Friday 2026 offer, `bfcm2026`): the same
-// body the public /api/public/promo/:id serves, plus whether this org may
-// still claim it and the claim it already holds.
+// The org's plan offer (GET /billing/promo, serverless-agents-ws 169): the
+// one it holds a running claim on (e.g. the ended Black Friday deal,
+// `bfcm2026`), else the current one, the permanent Max first month
+// (`max_first_month`, no end, Max only). The same body as the public
+// /api/public/promo/:id, plus whether this org may still claim it and the
+// claim it already holds.
 export const PromoPlanSchema = z.object({
   price: z.number(),
   minutes: z.number(),
@@ -174,10 +177,13 @@ export const PromoPlanSchema = z.object({
 export const BillingPromoSchema = z.object({
   id: z.string(),
   active: z.boolean(),
-  endsAt: z.string(),
+  endsAt: z.string().nullable(),
   earlyCap: z.number(),
   earlyLeft: z.number(),
-  plans: z.object({ pro: PromoPlanSchema, max: PromoPlanSchema }),
+  plans: z.object({
+    pro: PromoPlanSchema.optional(),
+    max: PromoPlanSchema.optional(),
+  }),
   eligible: z.boolean(),
   claim: z
     .object({

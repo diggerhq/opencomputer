@@ -702,6 +702,14 @@ bash "$SP_CURRENT/deploy/vm/self-update.sh" install
 AGENT_USER="$AGENT_USER" SP_CURRENT="$SP_CURRENT" bash "$SP_CURRENT/deploy/vm/modelproxy.sh" install \
   || warn "oc-modelproxy not updated: the installed one, if any, keeps serving; without one no session starts"
 
+# CI runners (work 168): Cloud Hypervisor, its firmware and the oc-ci service,
+# installed and checked on every computer, but started, and ci.slice carved out
+# of the sessions' limits (limits.sh), only where CI is on
+# (/etc/opencomputer/ci.enabled; deploy/vm/ci-runner.sh). A failure here is
+# CI's alone: sessions do not depend on any of it.
+AGENT_USER="$AGENT_USER" SP_CURRENT="$SP_CURRENT" bash "$SP_CURRENT/deploy/vm/ci-runner.sh" install \
+  || warn "CI runner support not installed or not updated (deploy/vm/ci-runner.sh); sessions are unaffected"
+
 # The host agent: a system service running as the agent user. KillMode is the
 # default (control-group) on purpose: runners are NOT in this unit's cgroup
 # (each is its own transient unit under the user manager), so stopping or

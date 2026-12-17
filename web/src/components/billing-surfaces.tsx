@@ -23,11 +23,11 @@ import {
   billingPillText,
   formatMinutes,
   haltNotice,
+  maxPriceText,
   trackPaywallShown,
   trackWarningShown,
   warningNotice,
 } from '@/lib/billing-onramp'
-import { promoHref } from '@/lib/promo'
 import { cn } from '@/lib/utils'
 
 // The app-shell billing surfaces of serverless-agents-ws 086 ("Surfaces"):
@@ -38,7 +38,7 @@ export const BillingPill = SELFHOST ? () => null : BillingPillImpl
 
 function BillingPillImpl({ className }: { className?: string }) {
   const { billing } = useCreditState()
-  const { applies: deal } = useBillingPromo()
+  const { firstMonth } = useBillingPromo()
   const text = billing ? billingPillText(billing) : null
   if (!billingOnrampV2Enabled || !text) return null
   // The trial pill is filled and asks to upgrade, so a trial org can't miss it;
@@ -59,7 +59,7 @@ function BillingPillImpl({ className }: { className?: string }) {
       {text}
       {trial && (
         <span className="bg-primary-foreground text-primary rounded-full px-2 py-0.5 font-sans font-semibold">
-          {deal ? 'Upgrade · 50% off' : 'Upgrade'}
+          {firstMonth ? 'Upgrade · $20 first month' : 'Upgrade'}
         </span>
       )}
     </Link>
@@ -80,10 +80,8 @@ function BillingWarningBannerImpl() {
   }, [warning])
   if (!billingOnrampV2Enabled || !warning || !billing) return null
   const notice = warningNotice(warning, billing)
-  // A trial running out while the deal runs is the best moment to offer it.
-  const pro = promo.pricing('pro')
-  const deal =
-    promo.applies && warning.startsWith('trial_') && pro.normalPriceUsd != null
+  // A trial running out is the moment to name the offer.
+  const offer = warning.startsWith('trial_')
   const urgent = warning === 'payment_failed'
   return (
     <div
@@ -98,19 +96,13 @@ function BillingWarningBannerImpl() {
       <CircleAlert className="size-4 shrink-0" />
       <span>
         {notice.text}{' '}
-        {deal
-          ? `Black Friday: Pro is $${pro.priceUsd}/mo with ${formatMinutes(pro.minutes)}. `
-          : null}
+        {offer ? `Max is ${maxPriceText(promo.firstMonth)}. ` : null}
         {onBilling ? null : (
           <Link
-            to={
-              deal
-                ? promoHref('pro', 'warning')
-                : billingActionHref(notice.action, 'warning')
-            }
+            to={billingActionHref(notice.action, 'warning')}
             className="font-semibold underline underline-offset-2"
           >
-            {deal ? 'Claim the deal' : BILLING_ACTION_LABELS[notice.action]}
+            {BILLING_ACTION_LABELS[notice.action]}
           </Link>
         )}
       </span>
@@ -175,10 +167,7 @@ export function HaltNoticeBody({
   description?: (text: string) => ReactNode
 }) {
   const promo = useBillingPromo()
-  const notice = haltNotice(reason, {
-    pro: promo.pricing('pro').priceUsd,
-    max: promo.pricing('max').priceUsd,
-  })
+  const notice = haltNotice(reason, promo.firstMonth)
   const actions = useBillingActions({ from, usagePlan })
   // Never offer the plan the org is already on (out of credits on Max).
   const plans = PAID_PLANS.filter(
@@ -193,29 +182,27 @@ export function HaltNoticeBody({
       {notice.actions.map((action) => {
         if (action === 'plans' && plans.length > 0) {
           return (
-            <div key={action} className="grid gap-2 sm:grid-cols-2">
+            <div key={action} className="grid gap-2">
               {plans.map((plan) => {
                 const price = promo.pricing(plan)
                 return (
                   <Button
                     key={plan}
                     className="h-auto flex-col items-start gap-0.5 py-2.5"
-                    variant={plan === 'pro' ? 'default' : 'outline'}
                     disabled={actions.pending}
                     onClick={() => actions.subscribe.mutate(plan)}
                   >
                     <span>
                       {PLAN_NAMES[plan]} ·{' '}
-                      {price.normalPriceUsd != null ? (
-                        <s className="font-normal opacity-70">
-                          ${price.normalPriceUsd}
-                        </s>
-                      ) : null}{' '}
-                      ${price.priceUsd}/mo
+                      {price.firstMonth
+                        ? `$${price.priceUsd} the first month`
+                        : `$${price.priceUsd}/mo`}
                     </span>
                     <span className="text-xs font-normal opacity-80">
+                      {price.firstMonth
+                        ? `Then $${price.normalPriceUsd}/mo · `
+                        : null}
                       {formatMinutes(price.minutes)} a month
-                      {price.normalPriceUsd != null ? ' · Black Friday' : ''}
                     </span>
                   </Button>
                 )

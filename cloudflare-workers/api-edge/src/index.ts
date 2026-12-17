@@ -34,6 +34,7 @@ import {
   createAutumnCustomer,
 } from "./autumn_webhook";
 import { runAutumnMeter } from "./autumn_meter";
+import { ciUsageInternal } from "./ci_usage";
 import { runBillingClock } from "./billing_clock";
 import { PUBLIC_PROMO_PREFIX, handlePublicPromo, runPromoRevertSweep } from "./promo";
 import { handleDesktopRelease, isDesktopReleasePath, type DesktopReleasesEnv } from "./desktop_releases";
@@ -67,6 +68,7 @@ import {
   handleManagedSlackCallback,
   handleManagedLinearCallback,
   handleComputerSlackCallback,
+  handleComputerSlackConnect,
   handleComputerSlackWebhook,
   handleComputerAgentConnect,
   handleManagedAgentChannelConnection,
@@ -494,7 +496,7 @@ async function authenticateKey(apiKey: string, env: Env, ctx?: ExecutionContext,
 
 // The 402 for a halted Autumn org, so its message fits the org: a work-minute
 // halt names its reason and links Billing; on the credit rule, free gets the
-// paywall, legacy $20 Pro the upgrade to Pro, $200 Pro no upsell. Counted as
+// paywall, Pro the upgrade to Max, Max no upsell. Counted as
 // billing.paywall_shown. Only read on the (rare) halted path, after the
 // self-heal re-projected the row; any failure falls back to the paywall.
 async function haltedOrgResponse(
@@ -828,9 +830,17 @@ async function provisionWorkOSIdentity(
     // home_cell is a legacy NOT NULL column from the sandbox era. A new org has
     // no cell, so it gets '' (no cell); max_concurrent_sandboxes keeps its
     // column default.
+    //
+    // No trial (serverless-agents-ws 169): a new Autumn customer has no plan
+    // (the catalog's trial no longer auto-enables), so the org starts halted
+    // with halt_reason 'no_plan' and no trial_started_at, and nothing runs
+    // until it subscribes to Max. Written here rather than left to the first
+    // projection, since the session gate reads only D1 and an unprojected org
+    // would otherwise run for free.
+    const noPlan = provider === "autumn";
     await env.OPENCOMPUTER_DB.prepare(
-      `INSERT INTO orgs (id, name, slug, plan, home_cell, is_personal, owner_user_id, billing_provider, trial_started_at, created_at, updated_at)
-       VALUES (?1, ?2, ?3, 'free', '', 1, ?4, ?6, ?7, ?5, ?5)`,
+      `INSERT INTO orgs (id, name, slug, plan, home_cell, is_personal, owner_user_id, billing_provider, usage_plan, is_halted, halted_at, halt_reason, created_at, updated_at)
+       VALUES (?1, ?2, ?3, 'free', '', 1, ?4, ?6, 'base', ?7, ?8, ?9, ?5, ?5)`,
     )
       .bind(
         orgID,
@@ -839,8 +849,9 @@ async function provisionWorkOSIdentity(
         userID,
         nowSec,
         provider,
-        // A new Autumn customer starts on the trial plan (autoEnable).
-        provider === "autumn" ? nowSec : null,
+        noPlan ? 1 : 0,
+        noPlan ? nowSec : null,
+        noPlan ? "no_plan" : null,
       )
       .run();
     await env.OPENCOMPUTER_DB.prepare(
@@ -849,6 +860,8 @@ async function provisionWorkOSIdentity(
       .bind(orgID, userID, nowSec)
       .run();
     if (provider === "autumn") {
+      // The funnel's signup event; its name predates 169, when signup started
+      // a trial. Kept so the #signups alert and the funnels keep counting.
       await emitBillingEvent(env, "billing.trial_started", {
         orgId: orgID,
         userId: userID,
@@ -2150,8 +2163,8 @@ export default {
     const url = new URL(req.url);
     const path = url.pathname;
     if (isSelfhost(env)) {
-      // managed-agents reports runtime usage for billing; accepted and dropped, so it doesn't retry.
-      if (path === "/internal/agent-runtime-usage") return new Response(null, { status: 204 });
+      // managed-agents reports runtime and CI overflow usage for billing; accepted and dropped, so it doesn't retry.
+      if (path === "/internal/agent-runtime-usage" || path === "/internal/ci-usage") return new Response(null, { status: 204 });
       if (selfhostBillingPath(path)) return json({ error: "not found" }, 404);
       if (path.startsWith("/auth/") || path.startsWith("/api/")) env = await withSelfhostSignIn(env);
     }
@@ -2188,6 +2201,11 @@ export default {
     if (path === "/internal/agent-runtime-usage") {
       if (req.method !== "POST") return json({ error: "method not allowed" }, 405);
       return agentRuntimeUsageInternal(req, env);
+    }
+    // CI overflow jobs (work 168), signed like agent runtime usage.
+    if (path === "/internal/ci-usage") {
+      if (req.method !== "POST") return json({ error: "method not allowed" }, 405);
+      return ciUsageInternal(req, env);
     }
 
     // Migrate tool: flip D1 billing_provider for one org (EVENT_SECRET HMAC).
@@ -2467,6 +2485,15 @@ export default {
     // dashboard-minted code in the body is the only credential, so it stays
     // above the API-key check. Every method lands here (non-POST is a 405)
     // so the path never falls through to the API-key mount.
+    // A Connect link from a Slack thread's Grant button (work 080, Slack-native): GET is its
+    // page, which changes nothing; the page posts the one-time link (from the URL fragment),
+    // the only credential, and the backend answers with a redirect to the service's OAuth.
+    if (
+      path === "/api/managed-agents/computer/connect" &&
+      (req.method === "GET" || req.method === "POST")
+    ) {
+      return handleComputerSlackConnect(req, env);
+    }
     if (path === "/api/managed-agents/computer/agent/connect") {
       return handleComputerAgentConnect(req, env);
     }
@@ -2605,8 +2632,9 @@ export default {
     ctx.waitUntil(
       runBillingClock(env, Date.now()).catch((err) => console.error("billing-clock: run failed", err)),
     );
-    // Promotions whose months are up go back to the catalog plan at the end of
-    // that billing cycle (promo.ts).
+    // Promotions whose months are up go back to the catalog price and minutes
+    // in the last days of that billing cycle, billed from the next renewal
+    // (promo.ts).
     ctx.waitUntil(
       runPromoRevertSweep(env, Date.now()).catch((err) => console.error("promo-revert: run failed", err)),
     );

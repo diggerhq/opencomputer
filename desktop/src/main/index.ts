@@ -207,7 +207,12 @@ async function main(): Promise<void> {
 
   /** A document that loads into a window starts with no subscriptions and is told the socket's state. */
   function attach(wc: WebContents): void {
-    wc.on('did-navigate', () => forget(wc))
+    wc.on('did-navigate', () => {
+      forget(wc)
+      // The app's document has no one to show while signed out (a reload
+      // that raced sign-out): the sign-in page instead of a blank window.
+      if (!auth.principal && onApp(wc)) void wc.loadURL(SIGN_IN).catch(() => {})
+    })
     wc.on('did-finish-load', () => {
       if (auth.principal && onApp(wc) && socket.state === 'open') send(wc, { t: 'chan.state', state: 'open' })
     })
@@ -278,8 +283,17 @@ async function main(): Promise<void> {
     onState: (state) => {
       if (state === 'closed') router.closed()
       for (const win of windows()) send(win.webContents, { t: 'chan.state', state })
+      if (state === 'open') for (const [wc, frame] of router.opened()) relay(wc, frame)
     },
   })
+
+  /** A window's frame, to the socket or to where the router says. */
+  function relay(wc: WebContents, frame: Frame): void {
+    const { forward, reply, restart } = router.outgoing(wc, frame)
+    if (forward) socket.send(frame)
+    if (reply) send(wc, { t: 'chan.frame', frame: reply })
+    if (restart) send(wc, { t: 'chan.state', state: 'closed' })
+  }
   powerMonitor.on('resume', () => socket.kick())
 
   function forget(wc: WebContents): void {
@@ -397,9 +411,7 @@ async function main(): Promise<void> {
           pendingOpen = null
           if (target) send(wc, { t: 'open', target })
         }
-        const { forward, reply } = router.outgoing(wc, frame)
-        if (forward) socket.send(frame)
-        if (reply) send(wc, { t: 'chan.frame', frame: reply })
+        relay(wc, frame)
         return
       }
       case 'subs':
@@ -465,7 +477,10 @@ async function main(): Promise<void> {
     saveWindowState()
     rmSync(backupRoot, { recursive: true, force: true })
     const win = showMain()
-    void win.loadURL(SIGN_IN).then(() => ses.clearStorageData())
+    void win
+      .loadURL(SIGN_IN)
+      .catch(() => {})
+      .then(() => ses.clearStorageData())
   })
 
   // ---- Updates (spec section 24.1) ----

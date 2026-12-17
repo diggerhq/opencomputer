@@ -32,6 +32,7 @@ import { Tip } from './ui/Tip'
 import { KeysSheet, Toasts } from './ui/Chrome'
 import { bindKeys } from './ui/keys'
 import { List } from './ui/List'
+import { DesktopApp } from './ui/DesktopApp'
 import { Palette } from './ui/Palette'
 import { StartBox } from './ui/StartBox'
 import { ThreadPane } from './ui/ThreadPane'
@@ -217,6 +218,7 @@ function Shell({
                   <span className="text-faint ml-2">Offline</span>
                 )}
                 <span className="flex-1" />
+                {!desktop && <DesktopApp />}
                 <Tip label="Light or dark">
                   <Button
                     variant="ghost"
@@ -245,6 +247,19 @@ function Shell({
                     {I.help}
                   </Button>
                 </Tip>
+                {surface.host.signOut && (
+                  <Tip label="Sign out">
+                    <Button
+                      variant="ghost"
+                      size="icon-sm"
+                      className="text-muted-foreground"
+                      aria-label="Sign out"
+                      onClick={() => surface.host.signOut?.()}
+                    >
+                      {I.signOut}
+                    </Button>
+                  </Tip>
+                )}
               </div>
             </aside>
             <main

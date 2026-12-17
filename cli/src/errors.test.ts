@@ -55,7 +55,7 @@ test("out-of-credits responses tell the agent to stop and surface the upgrade li
   const bare = structuredError(new APIError("Payment required.", 402));
   assert.equal(bare.code, "insufficient_credits");
   assert.match(bare.hint, /opencomputer upgrade/);
-  assert.match(bare.hint, /Pro \(\$200\/mo\)/);
+  assert.match(bare.hint, /upgrade to Max/);
   assert.doesNotMatch(bare.hint + halted.hint, /\$20\/mo|top.?up/i);
 
   // A $200 Pro org is pointed at billing (credits renew), not at an upgrade.
@@ -77,7 +77,7 @@ test("a work-minute 402 says why and links Billing", () => {
     ),
   );
   assert.equal(trial.code, "insufficient_credits");
-  assert.match(trial.hint, /^Your 3-day trial has ended\. Pick a plan to keep going at https:\/\/app\.opencomputer\.dev\/billing,/);
+  assert.match(trial.hint, /^Your 3-day trial has ended\. Subscribe to Max \(\$20 the first month, then \$200\/mo\) to keep going at https:\/\/app\.opencomputer\.dev\/billing,/);
   assert.match(trial.hint, /Do not retry/);
   assert.deepEqual(trial.details, {
     status: 402,
@@ -95,5 +95,5 @@ test("a work-minute 402 says why and links Billing", () => {
   const exhausted = structuredError(
     new APIError("Out.", 402, "insufficient_credits", "https://app.opencomputer.dev/billing?plan=max", "credits_exhausted"),
   );
-  assert.match(exhausted.hint, /upgrade to Pro/);
+  assert.match(exhausted.hint, /upgrade to Max/);
 });

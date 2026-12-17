@@ -198,23 +198,63 @@ export async function forkTemplateForProject(input: {
 
 /** An organization's automations repository (work 067). */
 export function automationRepoId(accountId: string): string {
-  const normalized = accountId
+  return `automations-${accountRepoSuffix(accountId)}`;
+}
+
+/** An organization's memory repository (Agent Memory Repo format, work 170). */
+export function memoryRepoId(accountId: string): string {
+  return `memory-${accountRepoSuffix(accountId)}`;
+}
+
+function accountRepoSuffix(id: string): string {
+  const normalized = id
     .toLowerCase()
     .replace(/[^a-z0-9_-]+/g, "-")
     .replace(/^-+|-+$/g, "")
     .slice(0, 64);
   if (!normalized) throw new Error("Account ID cannot name a repository");
-  return `automations-${normalized}`;
+  return normalized;
 }
 
-/** Creates the automation repository on first use; an empty repository until the first push. */
+/** A first commit for a repository that must not start empty (a memory repository's MEMORY.md). */
+export interface RepositorySeed {
+  path: string;
+  contents: string;
+  message: string;
+}
+
+/**
+ * Creates an organization repository (automations, memory) on first use;
+ * empty until the first push, or with `seed` holding that one file, so hosts
+ * can branch worktrees from `main` at once. A repository whose seeding failed
+ * is seeded on the next call.
+ */
 export async function ensureAutomationRepository(input: {
   repoId: string;
   configuration: CodeStorageConfiguration;
+  seed?: RepositorySeed;
 }): Promise<void> {
   const storage = client(input.configuration);
-  if (await storage.findOne({ id: input.repoId })) return;
-  await storage.createRepo({ id: input.repoId, defaultBranch: "main" });
+  let repository = await storage.findOne({ id: input.repoId });
+  if (repository && (!input.seed || (await hasCommits(repository)))) return;
+  repository ??= await storage.createRepo({ id: input.repoId, defaultBranch: "main" });
+  if (!input.seed) return;
+  await repository
+    .createCommit({
+      targetBranch: "main",
+      commitMessage: input.seed.message,
+      author: { name: "OpenComputer", email: "computer@opencomputer.dev" },
+    })
+    .addFileFromString(input.seed.path, input.seed.contents)
+    .send();
+}
+
+async function hasCommits(repository: Repo): Promise<boolean> {
+  try {
+    return (await repository.listCommits({ branch: "main", limit: 1 })).commits.length > 0;
+  } catch {
+    return false;
+  }
 }
 
 /**

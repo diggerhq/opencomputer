@@ -111,8 +111,13 @@ describe("managed-agents credit gate after the projectOrg refactor", () => {
       const url = String(input instanceof Request ? input.url : input);
       fetches.push(url);
       if (url === `${AUTUMN_URL}/customers/${orgID}`) {
-        // A credit-based plan: no work_minutes balance, so the credits rule decides.
-        return Response.json({ id: orgID, subscriptions: [], balances: { credits: { remaining: credits } } });
+        // A credit-based plan: no work_minutes balance, so the credits rule
+        // decides. (With no plan at all it would halt as no_plan, 169.)
+        return Response.json({
+          id: orgID,
+          subscriptions: [{ plan_id: "base", add_on: false, status: "active" }],
+          balances: { credits: { remaining: credits } },
+        });
       }
       return new Response("unexpected", { status: 500 });
     });

@@ -19,10 +19,11 @@ export const TIERS: Record<HarnessName, Record<Tier, string>> = {
     fast: 'claude-sonnet-5-5',
     default: process.env.MODEL || DEFAULT_MODEL,
   },
+  // All three are Astra 6.3 for now; `default` comes first so `tierOf` names it.
   codex: {
-    smart: 'gpt-6.2-astra',
-    fast: 'gpt-6-luna',
-    default: 'gpt-6.2-sol',
+    default: 'gpt-6.3-astra',
+    smart: 'gpt-6.3-astra',
+    fast: 'gpt-6.3-astra',
   },
 };
 

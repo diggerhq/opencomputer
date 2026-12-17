@@ -207,10 +207,11 @@ export async function listGranted(account: TokenMinter, fetch: Fetch, query: Rep
           const more = typeof body.total_count === "number" ? page * PER_PAGE < body.total_count : list.length >= PER_PAGE;
           const nextPage = more && page < GRANTED_PAGES_MAX ? page + 1 : null;
           const repositories = list.map(grantedOf).filter((r): r is GrantedRepository => r !== null).sort(byPushed);
-          return { ...base, repositories, truncated: more && nextPage === null, nextPage, problem: null, problemMessage: null };
+          const totalCount = typeof body.total_count === "number" ? body.total_count : null;
+          return { ...base, repositories, totalCount, truncated: more && nextPage === null, nextPage, problem: null, problemMessage: null };
         } catch (error) {
           if (!(error instanceof Gone)) throw error;
-          return { ...base, repositories: [], truncated: false, nextPage: null, problem: error.problem, problemMessage: error.message };
+          return { ...base, repositories: [], totalCount: null, truncated: false, nextPage: null, problem: error.problem, problemMessage: error.message };
         }
       }),
     );

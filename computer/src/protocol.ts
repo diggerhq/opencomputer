@@ -18,10 +18,12 @@ import type { Tier } from './tiers.js';
 import type { Linked } from './links.js';
 import type { Batch } from './telemetry/emitter.js';
 import type { GatewayToHostV4, HostToGatewayV4, HostToRunnerV4, JournalReport, RunnerApi, WireConfig } from './protocol-api.js';
+import type { GatewayToHostCi, HostToGatewayCi } from './protocol-ci.js';
 import type { GatewayToHostModel, HostToGatewayModel, ModelProfile, ModelRoute, ModelRoutes, RunnerModel, RunnerRefused } from './protocol-model.js';
 import type { WorkspaceDefinition } from './protocol-workspace.js';
 
 export * from './protocol-api.js';
+export * from './protocol-ci.js';
 export * from './protocol-model.js';
 export * from './protocol-workspace.js';
 
@@ -46,7 +48,16 @@ export * from './protocol-workspace.js';
 // Still 6 (design 022 3.1): it may carry `surfaceId` and `surfaces` (ApiSurface[]) too, for the same reason.
 // Optional and additive, so a 6 without it reads unchanged and no field changed meaning; a bump
 // would force the gateway and every host to update in lockstep for a field either side may omit.
-export const PROTOCOL_VERSION = 6;
+// Work 080: `connection-request` up and `connection-asked` down are new frames with no bump, as the
+// gateway already speaks them (managed-agents host-protocol/frames.ts); no field changed meaning.
+// 7 (work 168 PR 4, CI runners): `ci-assign`, `ci-status`, `ci-drain`, `ci-marker` in and `ci-result`
+// out (protocol-ci.ts). Nothing at 6 changed, so the two numbers are spoken together: the gateway
+// welcomes a host with the lower of its own and the host's, and sends the CI frames only to a host at
+// 7; a host takes any welcome from PROTOCOL_MIN to its own (host/release.ts), so neither side has to
+// update first.
+export const PROTOCOL_VERSION = 7;
+/** The oldest protocol this release still speaks: the gateway's welcome may say any number from here to PROTOCOL_VERSION. */
+export const PROTOCOL_MIN = 6;
 
 /** Which agent runs a session's turns (work 082). Absent: claude. */
 export type HarnessName = 'claude' | 'codex';
@@ -283,22 +294,30 @@ export interface SecretRequest {
   file?: boolean;
 }
 
+/** request_connection (work 080): ask the person in the thread to grant the computer a connection. */
+export interface ConnectionRequest {
+  service: string;
+  /** One line: what it is for, shown with the button. */
+  reason: string;
+}
+
 export interface GitHubToken {
   token: string;
   /** ISO time. */
   expiresAt: string;
   /** An OpenComputer key's API URL (kind 'opencomputer', work 067). */
   apiUrl?: string;
-  /** The automations repository's git remote, without credentials, and its basic-auth user (kind 'automation-repo'). */
+  /** The automations or memory repository's git remote, without credentials, and its basic-auth user (kind 'automation-repo', 'memory-repo'). */
   remoteUrl?: string;
   username?: string;
 }
 
 /**
  * What a token is for: GitHub (git, gh), the OpenComputer CLI (a one-hour org
- * key), or pushing to the organization's automations repository (work 067).
+ * key), or pushing to the organization's automations repository (work 067)
+ * or its memory repository (Agent Memory Repo, work 170).
  */
-export type TokenKind = 'github' | 'opencomputer' | 'automation-repo';
+export type TokenKind = 'github' | 'opencomputer' | 'automation-repo' | 'memory-repo';
 
 // ---------------------------------------------------------------- gateway ⇄ host
 
@@ -317,13 +336,16 @@ export type HostToGateway =
   | { t: 'token'; id: string; sessionKey?: string; repos?: string[]; kind?: TokenKind }
   /** Session `from` asks its person for a secret; answered by `secret-asked`. */
   | { t: 'secret-request'; id: string; from: string; req: SecretRequest }
+  /** Session `from` asks its person to grant it a connection (work 080); answered by `connection-asked`. */
+  | { t: 'connection-request'; id: string; from: string; req: ConnectionRequest }
   /** Session `from` registers a port's public URL, or releases a name (work 074); both answered by `previewed`. */
   | { t: 'preview'; id: string; from: string; req: PreviewRequest }
   | { t: 'unpreview'; id: string; from: string; req: { name: string } }
   /** The model provider refused session `sessionKey`'s turn for credits (a 402): the gateway tells the thread how to get more. */
   | { t: 'out-of-credits'; sessionKey: string }
   | HostToGatewayModel
-  | HostToGatewayV4;
+  | HostToGatewayV4
+  | HostToGatewayCi;
 
 export type GatewayToHost =
   /**
@@ -365,8 +387,11 @@ export type GatewayToHost =
   /** Answers `preview` and `unpreview`; `error` is a sentence for the model. */
   | { t: 'previewed'; id: string; result?: PreviewResult; error?: string }
   | { t: 'secret-asked'; id: string; error?: string }
+  /** Work 080: answers `connection-request` once the button is posted. */
+  | { t: 'connection-asked'; id: string; error?: string }
   | GatewayToHostModel
-  | GatewayToHostV4;
+  | GatewayToHostV4
+  | GatewayToHostCi;
 
 // ---------------------------------------------------------------- host ⇄ runner
 
@@ -408,6 +433,7 @@ export type HostToRunner =
   /** The session's secrets, all of them: sent before a delivery and whenever they change. */
   | { t: 'secrets'; secrets: SessionSecret[] }
   | { t: 'secret-asked'; id: string; error?: string }
+  | { t: 'connection-asked'; id: string; error?: string }
   | { t: 'checked-out'; id: string; result?: CheckoutResult[]; error?: string }
   /**
    * A spare becomes this session's runner (work 069): its fork is complete.
@@ -442,6 +468,7 @@ export type RunnerToHost =
   | { t: 'preview'; id: string; req: PreviewRequest }
   | { t: 'unpreview'; id: string; req: { name: string } }
   | { t: 'secret-request'; id: string; req: SecretRequest }
+  | { t: 'connection-request'; id: string; req: ConnectionRequest }
   /** Check repositories (names or owner/name) out into this session's fork; answered by `checked-out`. */
   | { t: 'checkout'; id: string; repos: string[] }
   /** Telemetry the runner buffered (work 054); the host re-validates and ships it. */

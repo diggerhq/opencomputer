@@ -353,6 +353,36 @@ function publicConnectCode(body: Record<string, unknown>) {
   return { code: body.code, expiresAt: body.expiresAt };
 }
 
+const CONNECTION_SERVICES = new Set(["linear", "gmail", "calendar", "drive", "sheets"]);
+const GRANT_SCOPES = new Set(["session", "user"]);
+
+/** A Connect link from a Slack thread (work 080): what the Connect page shows. */
+function publicConnectionLink(body: Record<string, unknown>) {
+  const service = body.service;
+  if (typeof service !== "string" || !CONNECTION_SERVICES.has(service)) {
+    throw new Error("Invalid computer connection link response");
+  }
+  const connections = Array.isArray(body.connections)
+    ? body.connections.flatMap((value) => {
+        const c = record(value);
+        if (typeof c?.id !== "string" || typeof c.label !== "string") return [];
+        return [{ id: c.id, label: c.label, displayName: optionalString(c.displayName) }];
+      })
+    : [];
+  return {
+    service,
+    name: optionalString(body.name) ?? service,
+    requestedBy: optionalString(body.requestedBy),
+    threadUrl: httpsURL(body.threadUrl),
+    scopes: Array.isArray(body.scopes) ? body.scopes.filter((s) => typeof s === "string" && GRANT_SCOPES.has(s)) : ["session"],
+    connections,
+  };
+}
+
+function publicConnectionGrant(body: Record<string, unknown>) {
+  return { granted: body.granted === true };
+}
+
 /**
  * The contract's routes. `shape` rebuilds the success body from the
  * backend's; `null` means the route answers with no content (unlinking
@@ -400,6 +430,17 @@ const COMPUTER_ROUTES: ReadonlyArray<ComputerRoute> = [
   },
   { method: "PUT", suffix: "/computer/agent/codex", shape: publicAgentOnly },
   { method: "DELETE", suffix: "/computer/agent/codex", shape: null },
+  // Work 080: the Connect page a Slack thread's Grant button opens.
+  {
+    method: "POST",
+    suffix: "/computer/connection-link",
+    shape: publicConnectionLink,
+  },
+  {
+    method: "POST",
+    suffix: "/computer/connection-link/grant",
+    shape: publicConnectionGrant,
+  },
 ];
 
 function computerRoute(method: string, suffix: string) {
@@ -414,7 +455,11 @@ function computerRoute(method: string, suffix: string) {
  * it reads as one plain line (no control, format or other invisible
  * characters, no markup), else the fixed copy above stands in.
  */
-const BACKEND_WORDED_CODES = new Set(["computer_harness_unavailable"]);
+const BACKEND_WORDED_CODES = new Set([
+  "computer_harness_unavailable",
+  // Why a Connect link cannot be used: expired, someone else's, the session ended.
+  "computer_connection_link",
+]);
 const PERSON_READABLE = /^[^\p{C}<>]{1,200}$/u;
 
 export const computerFamily: RouteFamily = {

@@ -108,7 +108,8 @@ describe("computer routes", () => {
     const welcomed = nextMessage(socket, "welcome");
     socket.send(JSON.stringify({ t: "hello", protocol: 6, hostId: ACCOUNT, version: "test", sessions: [] }));
     const welcome = await welcomed;
-    expect(welcome).toMatchObject({ protocol: CALVIN_PROTOCOL_VERSION, people: [], credentials: { slackBotToken: "" } });
+    // A host at protocol 6 is welcomed at 6 (the agreed protocol: min of the two; work 168).
+    expect(welcome).toMatchObject({ protocol: 6, people: [], credentials: { slackBotToken: "" } });
     // No managed key bound for the organization yet: the shared key, on Anthropic.
     expect(welcome.credentials.anthropicBaseUrl).toBeUndefined();
     // Telemetry is off (work 054: no TELEMETRY_SIGNING_KEY): no host credential.
@@ -475,6 +476,24 @@ describe("computer routes", () => {
     ]);
   });
 
+
+  it("serves the Slack-native Connect page with no state change, and takes the link only by form post (work 080)", async () => {
+    const page = await SELF.fetch(`${ORIGIN}/v1/computer/connect`);
+    expect(page.status).toBe(200);
+    expect(page.headers.get("cache-control")).toBe("no-store");
+    const csp = page.headers.get("content-security-policy") ?? "";
+    expect(csp).toMatch(/script-src 'nonce-[0-9a-f]{64}'/);
+    expect(csp).toContain("form-action 'self'");
+    expect(await page.text()).toContain("location.hash");
+
+    const post = (body: string) =>
+      SELF.fetch(`${ORIGIN}/v1/computer/connect`, { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body });
+    // Malformed, unknown and pool links are refused before any computer is asked.
+    expect((await post("org=local&link=short")).status).toBe(404);
+    expect((await post(`org=local&link=${"a".repeat(43)}`)).status).toBe(404);
+    expect((await post(`org=pool_x&link=${"a".repeat(43)}`)).status).toBe(404);
+    expect((await post("x".repeat(4096))).status).toBe(404);
+  });
 });
 
 /** Another organization with `teamId` linked, approved by `installer`. */

@@ -1,0 +1,88 @@
+name: CI golden base bump
+
+# The CI golden's base follows GitHub's own runner image (work 168): weekly,
+# the newest actions/runner-images release ubuntu24/* (not a draft, not a
+# prerelease) against the pin in computer/deploy/vm/ci-golden/base/base.env.
+# When it is newer: base.env moved to it (the tag and its commit, resolved
+# here: the release's tags are lightweight), on branch
+# ci-golden/runner-images-<version>, a draft pull request, and ci-golden.yml
+# started on that branch, so the new base (~1 h) is built and tested before
+# anyone looks: the pull request shows the run. Nothing when the pin is
+# newest, or the branch exists already (an open bump, or one closed unmerged:
+# delete the branch to have it again).
+#
+# A push with GITHUB_TOKEN starts no workflow, a workflow_dispatch does; hence
+# the gh workflow run. The branch's base is :branch-base-<tree>, for test
+# computers only: main builds its own base when the pull request merges (only
+# a base main built goes into a pin). A newer release can need a patch dropped
+# (runner-images.sh's patches fail once their fix is in), a script list changed
+# (the template's order is checked), or a test fixed: the run says which.
+#
+# Needs the repository's (or org's) Actions setting "Allow GitHub Actions to
+# create and approve pull requests".
+
+on:
+  schedule:
+    - cron: '17 6 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+  actions: write
+
+concurrency:
+  group: ci-golden-bump
+  cancel-in-progress: false
+
+jobs:
+  bump:
+    if: github.repository == 'diggerhq/opencomputer'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+      ENV_FILE: computer/deploy/vm/ci-golden/base/base.env
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+
+      - name: Bump
+        run: |
+          set -euo pipefail
+          pinned="$(sed -n 's/^RUNNER_IMAGES_TAG=//p' "$ENV_FILE")"
+          [[ $pinned =~ ^ubuntu24/[0-9]{8}\.[0-9]+$ ]] || { echo "::error::$ENV_FILE has no ubuntu24 RUNNER_IMAGES_TAG"; exit 1; }
+          # The newest by version (date, then build), not by publish time.
+          latest="$(gh api --paginate repos/actions/runner-images/releases \
+            -q '.[] | select(.draft == false and .prerelease == false) | .tag_name | select(test("^ubuntu24/[0-9]{8}\\.[0-9]+$"))' \
+            | sort -t/ -k2,2V | tail -1)"
+          [[ -n $latest ]] || { echo "::error::no ubuntu24 release found"; exit 1; }
+          echo "pinned $pinned, latest $latest" | tee -a "$GITHUB_STEP_SUMMARY"
+          if [[ "$(printf '%s\n%s\n' "$pinned" "$latest" | sort -t/ -k2,2V | tail -1)" == "$pinned" ]]; then
+            echo "the pin is the newest" | tee -a "$GITHUB_STEP_SUMMARY"; exit 0
+          fi
+          commit="$(git ls-remote https://github.com/actions/runner-images.git "refs/tags/$latest^{}" "refs/tags/$latest" \
+            | sort -k2,2r | awk 'NR==1 {print $1}')"  # the peeled ^{} line first, when the tag is annotated
+          [[ $commit =~ ^[0-9a-f]{40}$ ]] || { echo "::error::no commit for $latest"; exit 1; }
+          branch="ci-golden/runner-images-${latest#ubuntu24/}"
+          if git ls-remote --exit-code --heads origin "$branch" >/dev/null; then
+            echo "$branch exists already" | tee -a "$GITHUB_STEP_SUMMARY"; exit 0
+          fi
+          sed -i -e "s|^RUNNER_IMAGES_TAG=.*|RUNNER_IMAGES_TAG=$latest|" -e "s|^RUNNER_IMAGES_COMMIT=.*|RUNNER_IMAGES_COMMIT=$commit|" "$ENV_FILE"
+          git diff --stat
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git switch -c "$branch"
+          git commit -qam "ci-golden base: runner-images $latest"
+          git push -q origin "$branch"
+          gh pr create --draft --head "$branch" --base "${{ github.event.repository.default_branch }}" \
+            --title "ci-golden base: runner-images $latest" \
+            --body "$(printf '%s\n' \
+              "Moves the CI golden's base (\`$ENV_FILE\`) from \`$pinned\` to [\`$latest\`](https://github.com/actions/runner-images/releases/tag/$latest) (commit \`$commit\`)." \
+              '' \
+              "ci-golden.yml builds and tests the new base on this branch (about an hour; see its run). If it fails, a patch, the script list or a test needs a change on this branch. When it merges, main builds its own base and the layer on it; computers pull the new base once." \
+              '' \
+              'Opened by ci-golden-bump.yml.')"
+          gh workflow run ci-golden.yml --ref "$branch"
+          echo "opened the pull request for $branch and started ci-golden.yml on it" | tee -a "$GITHUB_STEP_SUMMARY"

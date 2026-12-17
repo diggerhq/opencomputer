@@ -15,6 +15,7 @@ import {
 import { StatusBadge } from '@/components/status-badge'
 import { Button } from '@/components/ui/button'
 import { useAuth } from '@/hooks/useAuth'
+import { useBillingPromo } from '@/hooks/useBillingPromo'
 import { notifyError, notifySuccess } from '@/lib/errors'
 import {
   projectEnvironments,
@@ -22,7 +23,7 @@ import {
 } from './project-context'
 import {
   UPGRADE_PLAN,
-  planPriceLabel,
+  maxUpgradeLabel,
   trackUpsellClicked,
   trackUpsellShown,
   upgradeHref,
@@ -81,6 +82,7 @@ export function ManagedProjectBYOK({
       ? autumnBilling.data?.usagePlan
       : billing.data?.plan
   const planEligible = hasBYOKPlanAccess(usagePlan)
+  const { firstMonth } = useBillingPromo()
   const showGate = !billing.isLoading && !billing.isError && !planEligible
   useEffect(() => {
     if (showGate) trackUpsellShown({ surface: 'byok_gate', plan: UPGRADE_PLAN })
@@ -193,8 +195,8 @@ export function ManagedProjectBYOK({
       <Panel>
         <EmptyState
           icon={LockKeyhole}
-          title="BYOK is available on Pro"
-          description={`Bring your own provider keys and route this project's models through them. Available on ${planPriceLabel('pro')} and ${planPriceLabel('max')}.`}
+          title="BYOK is available on Max"
+          description="Bring your own provider keys and route this project's models through them. Available on Max."
           action={
             <Button asChild>
               <Link
@@ -206,7 +208,7 @@ export function ManagedProjectBYOK({
                   })
                 }
               >
-                Upgrade to {planPriceLabel(UPGRADE_PLAN)}
+                {maxUpgradeLabel(firstMonth)}
               </Link>
             </Button>
           }

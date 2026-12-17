@@ -50,6 +50,7 @@ export function modelConnectionLabel(connection: {
   return connection.label || connection.id
 }
 
+// Paid plans: Max, the one on sale, and Pro, kept by its existing subscribers.
 export function hasBYOKPlanAccess(plan: string | undefined) {
   return plan === 'pro' || plan === 'max'
 }

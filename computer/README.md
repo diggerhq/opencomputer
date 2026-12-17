@@ -311,7 +311,7 @@ requests (`services/managed-agents/src/actors/slack/`). Design: work 112.
 
 ### Commands and code channels
 
-`!help` `!stop`/`!esc` `!! <text>` `!mode <m>` `!model <tier|id>` `!status` `!diff` `!restart` `!secret` `!var` `!access` `!done`.
+`!help` `!stop`/`!esc` `!stop agents` `!! <text>` `!mode <m>` `!model <tier|id>` `!status` `!diff` `!restart` `!secret` `!var` `!access` `!done`.
 Start any message with `+smart` or `+fast` (or `+default`) to switch the
 thread's model and send the rest, e.g. `@Computer +smart redesign the router`
 or `@Computer +fast ch bump the deps`. People pick a tier, not a model: the tiers
@@ -545,6 +545,28 @@ environment, which any session can change.
 | `SP_OFFLOAD_MAX_MINUTES` | `60` (at most `480`) | a job's longest run; the MicroVM's maximum duration is this plus 2 minutes |
 | `SP_OFFLOAD_SOURCE_MAX_MB` / `SP_OFFLOAD_ARTIFACT_MAX_MB` | `2048` / `2048` | upload and download caps |
 | `SP_OFFLOAD_CONTROL` | `/run/opencomputer-offload/control.sock` | the control socket (0660, group `sp-host`, or `SP_OFFLOAD_GROUP`) |
+
+**CI runners** (work 168; `src/ci/main.ts`, run by `oc-ci.service` as `oc-ci` in `ci.slice` on a computer with `/etc/opencomputer/ci.enabled`; installed by `deploy/vm/ci-runner.sh`; read from `/etc/opencomputer/ci.env`. The root helper `deploy/vm/ci-vm.sh` reads `OC_CI_ROOT` and `OC_CI_SHM` from the same file, never from the service)
+
+| Variable | Default | |
+|---|---|---|
+| `OC_CI_ROOT` | `/data/ci` | set by `oc-ci-disk` (`deploy/vm/ci-disk.sh`): `/ci` on CI's own disk when attached, else `/data/ci`; golden images (`golden/<name>/`, `golden/current`), clone overlays (`clones/<k>/`), job logs (`logs/<jobId>.log`) |
+| `OC_CI_SHM` | `/dev/shm/oc-ci` | where the golden's snapshot is staged in RAM; clones restore from it |
+| `OC_CI_SLOTS` | `4` (1 to 32) | guaranteed slot units; one is 2 vCPU / 8 GiB, and `2x8` / `4x16` / `8x32` jobs take 1 / 2 / 4. A job within them always starts |
+| `OC_CI_BURST_SLOTS` | `8` (at least `OC_CI_SLOTS`) | all slot units, guaranteed and burst. A job beyond the guaranteed ones starts only while `ci.slice` has the free memory below (`memory.max` less `memory.current` less reclaimable page cache), else it is refused `no-memory` |
+| `OC_CI_BURST_MIN_FREE_MIB` | `10240` | the free memory a burst job needs at admission |
+| `OC_CI_BURST_START_RESERVE_MIB` | `2048` | added to that for every clone still restoring or prepping (its memory has not arrived yet) |
+| `OC_CI_SLICE_CGROUP` | `/sys/fs/cgroup/ci.slice` | the cgroup read for that |
+| `OC_CI_GOLDEN` | `current` | the golden image's name under `golden/` (`[a-z0-9._-]`). `current` is the release's pinned golden (`deploy/ci-golden.pin`, pulled and snapshotted by `deploy/vm/ci-golden-pull.sh`; see the runbook), or one built by hand |
+| `OC_CI_GOLDEN_PULL` | on | `off`: `ci-golden-pull.sh` never replaces `golden/current` (keep a golden built by hand) |
+| `OC_CI_RESTORE_MODE` | `ondemand_no_background_fetch_pages` | Cloud Hypervisor's `memory_restore_mode`: `ondemand_no_background_fetch_pages` (pages copied as the guest touches them), `ondemand` (also copies every other page in the background: each clone soon costs its whole memory), `copy`, `copyonwrite` |
+| `OC_CI_RESTORE_TIMEOUT_SEC` / `OC_CI_PREP_TIMEOUT_SEC` | `60` / `60` | restore until the guest agent answers; the guest's fresh identity |
+| `OC_CI_JOB_TIMEOUT_MIN` | `360` (at most 4320) | a job's longest run, then its VM is destroyed |
+| `OC_CI_KEEP_LOGS` | `50` | job logs kept in `logs/` |
+| `OC_CI_GUEST_PORT` | `1024` | the guest agent's vsock port (`deploy/vm/ci-golden/oc-ci-guest.py`) |
+| `OC_CI_CONTROL` | `/run/oc-ci/control.sock` | the control socket (0660, the host's group: `sp-host`, or the agent's before that migration) |
+| `OC_CI_GROUP` | `sp-host` | that group (the unit sets it) |
+| `OC_CI_HELPER` / `OC_CI_SUDO` / `OC_CI_CH_REMOTE` / `OC_CI_QEMU_IMG` | `/usr/local/libexec/oc-ci/oc-ci-vm` / `/usr/bin/sudo` / `/usr/local/libexec/oc-ci/ch-remote` / `/usr/bin/qemu-img` | the commands it runs |
 
 **Wire relay** (work 084; `dist/wire.js`, `src/wire/main.ts`, run by `slack-presence-wire.service` as `sp-wire`; see [`deploy/vm/RUNBOOK.md`](deploy/vm/RUNBOOK.md))
 
