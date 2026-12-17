@@ -25,6 +25,8 @@ export interface CloudCall {
   body?: unknown;
   /** The Idempotency-Key of a write. */
   key?: string;
+  /** The turn the call is made in (design 025 section 8.8): sent as `x-oc-turn`, which Org records as the cause of any op. */
+  turn?: string;
   /** Milliseconds before the call is abandoned; default 30 s (a device start waits for Limrun). */
   timeout?: number;
 }
@@ -87,6 +89,7 @@ export function cloudApi(o: { key: () => Promise<CloudKey>; fetch?: typeof fetch
         authorization: `Bearer ${k.token}`,
         ...(c.body !== undefined ? { 'content-type': 'application/json' } : {}),
         ...(c.key ? { 'idempotency-key': c.key } : {}),
+        ...(c.turn ? { 'x-oc-turn': c.turn } : {}),
       },
       ...(c.body !== undefined ? { body: JSON.stringify(c.body) } : {}),
       signal: AbortSignal.timeout(c.timeout ?? 30_000),

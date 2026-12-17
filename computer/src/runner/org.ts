@@ -4,7 +4,9 @@
 // SDK's (sdks/typescript/src/computer/feed-rows.ts), restated here with the
 // fields a tool reads, because this package does not import the SDK.
 //
-// Invariants: a write carries the tool call's id as its Idempotency-Key; a
+// Invariants: a write carries the tool call's id as its Idempotency-Key, and
+// every call the turn it is made in (`x-oc-turn`, 8.8), which Org records as
+// the cause of any op; a
 // reply's fields are all optional to a tool, which says what it sent when Org
 // says less; a refusal is a `CloudError`, thrown as cloud.ts throws it.
 
@@ -22,12 +24,10 @@ export interface Wait {
   on?: WaitOn;
 }
 export type Apply = { name: 'work.end' | 'work.move' | 'area.create' | 'notes.save' | 'work.start'; args: Record<string, unknown> };
-export type IfLeft = { wait: true } | { at: Instant; choice: string };
 export interface AskOption {
   id: string;
   label: string;
   detail?: string;
-  undoable?: boolean;
   apply?: Apply;
 }
 export type Span = { from: number; to: number; by: string };
@@ -43,9 +43,6 @@ export interface Said {
 export interface OverviewAsk {
   id: string;
   line: string;
-  ifLeft?: IfLeft;
-  dueAt?: Instant | null;
-  quiet?: boolean;
 }
 export interface OverviewHelper {
   id: string;
@@ -57,6 +54,8 @@ export interface OverviewHelper {
 export interface OverviewWork {
   id: string;
   title?: string | null;
+  /** The work's own session. */
+  sessionId?: string | null;
   state?: WorkState;
   aim?: string | null;
   stands?: string | null;
@@ -81,7 +80,7 @@ export interface Overview {
   zone?: string;
   /** The person's name, as a `said_` block names them. */
   person?: string;
-  /** Asks open for the person across their work, quiet ones not counted. */
+  /** Asks open for the person across their work. */
   asksOpen?: number;
   /** The caller's area, or the one `area` named. */
   area?: OverviewArea;
@@ -106,19 +105,15 @@ export interface ReportBody {
   hearNextAt: Instant | null;
   wait: Wait | null;
   aim?: string;
-  phase?: 'working_out' | 'doing';
-  measure?: { done: number; of: number };
 }
 export interface AskBody {
-  kind: 'choose' | 'approve' | 'provide' | 'look';
+  /** `choose`: 2 to 4 options and a recommendation. `provide`: the agent needs something from the person. */
+  kind: 'choose' | 'provide';
   line: string;
   why: string;
   options?: AskOption[];
   accepts?: 'text' | 'file';
-  look?: string;
   recommend?: string;
-  ifLeft: IfLeft;
-  quiet?: boolean;
 }
 export interface Notes {
   rev: number;
@@ -146,11 +141,11 @@ export interface Org {
   /** `work.decided`. */
   decided(workId: string, body: { line: string; why: string }, key: string): Promise<void>;
   /** `work.move`. */
-  move(workId: string, body: { areaId: string; why: string }, key: string): Promise<void>;
+  move(workId: string, body: { areaId: string; why?: string }, key: string): Promise<void>;
   /** `work.rename`, `session.rename`, `area.rename`, by the id's prefix. */
-  rename(target: string, name: string, why: string | undefined, key: string): Promise<void>;
+  rename(target: string, name: string, key: string): Promise<void>;
   /** `area.hold`. */
-  holdTo(areaId: string, body: { heldTo: string; why?: string }, key: string): Promise<void>;
+  holdTo(areaId: string, body: { heldTo: string }, key: string): Promise<void>;
   /** `ask.open`. Answers how many asks are open for the person, and their name. */
   ask(askId: string, body: AskBody, key: string): Promise<{ open?: number; person?: string }>;
   /** `ask.withdraw`. */
@@ -159,14 +154,14 @@ export interface Org {
   startWork(body: { areaId: string; workId: string; brief: string; title?: string; why?: string; said?: Said }, key: string): Promise<{ workId?: string; sessionId?: string; title?: string }>;
   /** `session.start`. */
   startSession(body: { sid: string; parent: string; task: string; briefPath?: string }, key: string): Promise<{ sid?: string }>;
-  /** `session.stop`. Answers the stopped session's name. */
-  stop(sid: string, body: { why: string }, key: string): Promise<{ name?: string }>;
+  /** `session.stop`. `target` is a session, or a piece of work for its session. Answers the stopped session's name. */
+  stop(target: string, body: { why?: string }, key: string): Promise<{ name?: string }>;
   /** `POST /work/tell`. Answers who it resolved to and how it went, when Org says. */
   tell(body: TellBody, key: string): Promise<{ to?: { kind?: string; name?: string; id?: string }; delivery?: 'delivered' | 'queued' | 'digest' }>;
   /** `GET /work/areas/{areaId}/notes`. */
   notes(areaId: string): Promise<Notes>;
-  /** `notes.save`. */
-  saveNotes(areaId: string, body: { baseRev: number; text: string; spans: Span[]; why?: string }, key: string): Promise<{ rev?: number }>;
+  /** `notes.save`. No `spans`: which lines a person wrote is Org's to say, never an agent's. */
+  saveNotes(areaId: string, body: { baseRev: number; text: string }, key: string): Promise<{ rev?: number }>;
   /** `result.add`. */
   addResult(id: string, body: { sid: string; kind: ResultKind; ref: string; title: string }, key: string): Promise<{ resultId?: string }>;
 }
@@ -174,29 +169,29 @@ export interface Org {
 const clean = <T extends object>(o: T): T => Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined)) as T;
 
 /** Org over the public API. A mutation's reply is `{ protocol, version, value? }`; `value` is what a method answers. */
-export function orgClient(api: CloudApi): Org {
-  const write = async (method: 'POST' | 'PUT', path: string, body: object, key: string) => (await api.call(method, path, { body: clean(body), key }))?.value ?? {};
+export function orgClient(api: CloudApi, turn: () => string | undefined = () => undefined): Org {
+  const write = async (method: 'POST' | 'PUT', path: string, body: object, key: string) => (await api.call(method, path, { body: clean(body), key, turn: turn() }))?.value ?? {};
   return {
-    overview: async (q = {}) => (await api.call('GET', '/work/overview', { query: { area: q.area, state: q.state, limit: q.limit } })) ?? {},
+    overview: async (q = {}) => (await api.call('GET', '/work/overview', { query: { area: q.area, state: q.state, limit: q.limit }, turn: turn() })) ?? {},
     report: (workId, body, key) => write('PUT', `/work/items/${workId}/standing`, body, key),
     finish: async (workId, body, key) => void (await write('POST', `/work/items/${workId}/finish`, body, key)),
     decided: async (workId, body, key) => void (await write('POST', `/work/items/${workId}/decisions`, body, key)),
     move: async (workId, body, key) => void (await write('PUT', `/work/items/${workId}/area`, body, key)),
-    rename: async (target, name, why, key) => {
-      if (target.startsWith('ar_')) await write('PUT', `/work/areas/${target}/name`, { name, why }, key);
-      else if (target.startsWith('wk_')) await write('PUT', `/work/items/${target}/title`, { title: name, why }, key);
-      else await write('PUT', `/work/sessions/${target}/title`, { title: name, why }, key);
+    rename: async (target, name, key) => {
+      if (target.startsWith('ar_')) await write('PUT', `/work/areas/${target}/name`, { name }, key);
+      else if (target.startsWith('wk_')) await write('PUT', `/work/items/${target}/title`, { title: name }, key);
+      else await write('PUT', `/work/sessions/${target}/title`, { title: name }, key);
     },
     holdTo: async (areaId, body, key) => void (await write('PUT', `/work/areas/${areaId}/held-to`, body, key)),
     ask: (askId, body, key) => write('PUT', `/work/asks/${askId}`, body, key),
     withdraw: async (askId, body, key) => void (await write('POST', `/work/asks/${askId}/withdraw`, body, key)),
     startWork: (body, key) => write('POST', '/work/items', body, key),
     startSession: (body, key) => write('POST', '/work/sessions', body, key),
-    stop: (sid, body, key) => write('POST', `/work/sessions/${sid}/stop`, body, key),
+    stop: (target, body, key) => write('POST', `/work/sessions/${target}/stop`, body, key),
     // Not a mutation (8.8): the reply is `{ accepted, id }`, with `to` and `delivery` beside them when Org says how it went.
-    tell: async (body, key) => (await api.call('POST', '/work/tell', { body: clean(body), key })) ?? {},
+    tell: async (body, key) => (await api.call('POST', '/work/tell', { body: clean(body), key, turn: turn() })) ?? {},
     notes: async (areaId) => {
-      const r = await api.call('GET', `/work/areas/${areaId}/notes`);
+      const r = await api.call('GET', `/work/areas/${areaId}/notes`, { turn: turn() });
       const row = r?.notes ?? r;
       return { rev: Number(row?.rev ?? 0), text: String(row?.text ?? ''), spans: Array.isArray(row?.spans) ? row.spans : [] };
     },

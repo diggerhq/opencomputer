@@ -65,6 +65,8 @@ import type {
 } from '../protocol.js';
 import { log } from '../log.js';
 import { askKey, cloudApi } from './cloud.js';
+import { partsOf } from './part.js';
+import { partNote, refreshed } from './part-note.js';
 import type { Work } from './work.js';
 import { endDevices } from './device.js';
 import { fileResult } from './work-tools.js';
@@ -227,10 +229,12 @@ const work: Work = {
   api: cloudApi({ key: () => askKey(env.SP_TOKEN_SOCKET!) }),
   session: () => {
     if (!ss?.sessionId) throw new Error('this session has no id on the API yet');
-    return { id: ss.sessionId, role: ss.role, ...(isSlackSpec(ss) && ss.teamId && ss.threadTs && { slackThread: `${ss.teamId}:${ss.channel}:${ss.threadTs}` }) };
+    return { id: ss.sessionId, role: ss.role, part: ss.part, ...(isSlackSpec(ss) && ss.teamId && ss.threadTs && { slackThread: `${ss.teamId}:${ss.channel}:${ss.threadTs}` }) };
   },
+  turn: () => (ss?.part ? api?.api.tap.cur?.id : undefined), // sent to Org with every call of a session with a part (design 025 section 8.8)
 };
 const hooks: SessionHooks = {
+  part: () => ss?.part, note: () => (ss?.part && ss.sessionId ? partNote(partsOf(work)) : undefined),
   busy: (busy) => {
     out({ t: 'report', report: report() });
     if (!busy) flushTelemetry(); // the turn row leaves before an idle exit can
@@ -508,6 +512,7 @@ async function onHost(m: HostToRunner) {
       return void (ss && ((ss.owner = m.owner), secrets.base(sessionVars(ss))));
     case 'api': // a cold start's API token: never in RUNNER_SPEC, which is in the unit's argv and environment
       return void ((spec.api = m.api), ss && link(ss));
+    case 'part': return refreshed(ss, m, (line) => s?.notes.add(line), partsOf(work).person.name); // a fact of its part changed: told with its next input
     case 'credentials':
       return applyCredentials(m.credentials);
     case 'previewed':

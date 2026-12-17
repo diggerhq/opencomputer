@@ -9,7 +9,8 @@
 
 import { randomUUID } from 'node:crypto';
 import { CloudError, type CloudApi } from './cloud.js';
-import type { RoleSpec } from '../protocol.js';
+import type { PartSpec, RoleSpec } from '../protocol.js';
+import type { Org } from './org.js';
 import { CROCKFORD } from '../session-ids.js';
 import type { ToolCall, ToolResult } from './tool.js';
 
@@ -17,6 +18,8 @@ export interface WorkSession {
   /** The session's public id (`cs_`). */
   id: string;
   role?: RoleSpec | null;
+  /** Its part in areas and work (design 025 section 8.9), as Org last told it; absent or null: none, and the session runs as before parts. */
+  part?: PartSpec | null;
   /** The Slack thread it was started in, as `team:channel:ts`; absent for a session with no Slack surface. */
   slackThread?: string;
 }
@@ -24,13 +27,17 @@ export interface WorkSession {
 export interface Work {
   api: CloudApi;
   session(): WorkSession;
+  /** The turn a tool call is made in, as the session's journal names it; sent with every call to Org (8.8). */
+  turn?(): string | undefined;
+  /** Org as the tools of areas and work call it; absent: `orgClient` over `api` (part.ts). A test gives a fake. */
+  org?: Org;
 }
 
 export const SID = /^cs_[0-9a-hjkmnp-tv-z]{16}$/;
 export const TID = /^trk_[0-9a-hjkmnp-tv-z]{16}$/;
 
 /** A cloud id: the prefix and 16 Crockford base32 characters. */
-export function workId(prefix: 'trk' | 'cs' | 'res' | 'prp'): string {
+export function workId(prefix: 'trk' | 'cs' | 'res' | 'prp' | 'wk' | 'ask'): string {
   const bytes = crypto.getRandomValues(new Uint8Array(16));
   return `${prefix}_${Array.from(bytes, (b) => CROCKFORD[b % 32]).join('')}`;
 }
