@@ -3,8 +3,9 @@ import { ME } from './areas-fixture'
 
 // What each demo session said and did, as the events a real session's log
 // holds (the shapes `store/transcript.ts` reads), for the transcript beside
-// the in-depth view's table. Five sessions have a full log written by hand:
-// steps folded into work, sub-agents, a harness approval, a steer, a failure.
+// the in-depth view's table. Four sessions have a full log written by hand:
+// steps folded into work, sub-agents, a harness approval, a failure (the
+// partner calls and the webhook retries are focus's, in focus-fixture.ts).
 // Every other session gets a short log made from its row: what it was asked,
 // a few steps, and its last reply. Times are set against `now`.
 
@@ -137,7 +138,7 @@ export class Log {
   }
 }
 
-// ---- the five written by hand ----
+// ---- the four written by hand ----
 
 function coldstart(now: number): Log {
   const day1 = new Date(now)
@@ -171,43 +172,6 @@ function coldstart(now: number): Log {
       null,
       8,
     )
-  return l
-}
-
-function webhooks(now: number): Log {
-  const d = (days: number, h: number, m = 0) => {
-    const x = new Date(now)
-    x.setDate(x.getDate() - days)
-    x.setHours(h, m, 0, 0)
-    return x.getTime()
-  }
-  const l = new Log('cs_webhooks', d(3, 15, 12))
-  l.handed('No Stripe invoice event should be lost when our endpoint is down. Make the retries safe.')
-    .think('Two failure modes: events Stripe gives up on, and events applied twice when a retry races the original. Read the handler first.', 4)
-    .tools(['Read `billing/webhooks/handler.ts`', 'Read `billing/webhooks/retry.ts`', 'Grep `event.id` in `billing/`', 'Query `\\d stripe_events`'], 4)
-    .say(
-      'Found the gap. The handler writes to the ledger before it records the event id, so a retry that lands mid-write applies the event twice. And the retry queue backs off to six hours, which uses most of the three days Stripe keeps an event.\n\nPlan:\n1. Record the event id first, in the same transaction, with a unique key.\n2. Back off 1 min, 5 min, 30 min, then hourly.\n3. Soak it for four hours against replayed traffic.',
-    )
-    .end()
-  l.at(d(1, 9, 10))
-    .user('go ahead. keep the hourly retries going for the whole 3 days')
-    .tools(['Edit `billing/webhooks/handler.ts`', 'Edit `billing/webhooks/retry.ts`', 'Create `db/migrations/0193_stripe_event_unique.sql`', 'Run `npm test -- billing/webhooks`'], 5)
-    .tool('Run `npm run db:migrate -- --dry-run`', 3)
-    .tool('Start helper: Check the ledger for double-applied events', 2, { name: 'Helper' })
-    .say('Retries are idempotent now: the event id is written first under a unique key, and a duplicate is a no-op. Tests pass. A helper is checking the ledger for events already applied twice.')
-    .tool('Open pull request #419: Idempotent webhook retries', 3, { name: 'GitHub' })
-    .end()
-  l.at(now - 2 * 60 * MIN - 5 * MIN)
-    .user('start the soak test on staging')
-    .think('Four hours of replayed traffic, with the endpoint taken down for 10 minutes every hour to force retries.', 3)
-    .tools(['Run `./scripts/deploy.sh staging billing`', 'Start helper: Replay last week\'s Stripe events', 'Run `./scripts/chaos.sh --target billing-webhooks --down 10m --every 1h`'], 5)
-    .say('Soak test is running on staging: last week\'s events replayed, and the endpoint goes down for 10 minutes every hour.')
-    .wait(50 * 60)
-    .tools(['Query `select count(*) from stripe_events where processed_at is null`', 'Query `select event_id, count(*) from ledger group by 1 having count(*) > 1`'], 3)
-    .say('First hour: 9,120 events, the outage at 0:50 retried cleanly. Nothing lost, nothing applied twice.')
-    .wait(58 * 60)
-    .tools(['Query `select count(*) from stripe_events where processed_at is null`', 'Read `soak/2026-12-17.log` (last 400 lines)'], 3)
-    .say('Soak test at 2 of 4 hours: 18,240 events, none lost, none applied twice.')
   return l
 }
 
@@ -251,38 +215,6 @@ function invoicepdf(now: number): Log {
       question: null,
       secret: null,
     })
-  return l
-}
-
-function partners(now: number): Log {
-  const d = (days: number, h: number, m = 0) => {
-    const x = new Date(now)
-    x.setDate(x.getDate() - days)
-    x.setHours(h, m, 0, 0)
-    return x.getTime()
-  }
-  const l = new Log('cs_partners', d(12, 10))
-  l.handed('Get ten design partners on a call before January. Start with the twenty accounts on the shortlist.')
-    .tools(['Read `partners/shortlist.csv`', 'Search the CRM for the 20 shortlisted accounts', 'Draft 20 invites from the partner template'], 4)
-    .say('Twenty invites drafted, each naming the one thing that account asked us for. Sent from Maya, as the outbound test showed people answer a person.')
-    .end()
-  l.at(d(3, 9, 15))
-    .handed('Ramp said yes on the call; they want SSO before a pilot.')
-    .tools(['Update `partners/tracker.csv`', 'Read the Ramp call notes'], 3)
-    .say('Three of ten are in: Ramp, Linear and Vanta. Ramp is waiting on an SSO estimate from Platform, due Tuesday.')
-    .end()
-  l.at(now - 75 * MIN)
-    .user('use the new deck for the Retool call', { via: 'slack', name: 'Maya Okafor' })
-    .say('Will do. The Retool invite now carries the December deck.')
-    .tool('Attach `decks/2026-12-partner-program.pdf` to the Retool invite', 2)
-    .end()
-  l.at(now - 22 * MIN)
-    .handed('Keep chasing: Retool and Replit still need a slot this week.')
-    .think('Retool has a thread already; Replit has no named contact. A helper can find the right person at Replit while I book Retool.', 2)
-    .tool('Start helper: Find the right contact at Replit', 2, { name: 'Helper' })
-    .tools(['Search the CRM for "Retool"', 'Read the thread with Retool (6 emails)'], 5)
-    .say('Retool\'s platform lead, Dana, answered in November and asked to talk after their freeze, which ended Monday. Proposing Thursday 15:00 or Friday 10:00.')
-    .agent('sa_partners_vanta', 'Summarise what Vanta asked for on the call', ['Read `calls/vanta-2026-12-15.txt`'], null, 10)
   return l
 }
 
@@ -341,9 +273,7 @@ function bisect(now: number): Log {
 const HAND: Record<string, (now: number) => Log> = {
   cs_coldstart: coldstart,
   cs_coldstart_h2: bisect,
-  cs_webhooks: webhooks,
   cs_invoicepdf: invoicepdf,
-  cs_partners: partners,
   cs_enrich: enrich,
 }
 

@@ -52,9 +52,6 @@ export interface AreasSource {
   say(a: SayArgs): Promise<void>
   start(a: StartArgs): Promise<void>
   mutate(name: string, args: Record<string, unknown>): Promise<void>
-  // The host one session's conversation is read through in focus
-  // (`SessionView`, 025 §8.12.2). Absent: focus shows no conversation yet.
-  sessions?(): Host
   // A harness ask of a session (an approval, a plan, a question) answered;
   // `answer` null dismisses it. The session's row returns with the ask closed.
   answerSession?(a: { session: string; ask: string; answer: Answer | null }): Promise<void>
@@ -64,8 +61,9 @@ export interface AreasSource {
   // A file for a `provide` ask, uploaded to the session that asked; resolves
   // to the attachment's id, which the answer carries.
   attach?(a: { session: string; file: File }): Promise<string>
-  // What the conversation component (ui/SessionView.tsx) reads one session's
-  // transcript through, for the in-depth view: a `Host` of today's surface.
-  // Closed when the view closes. A source without it shows no transcript.
+  // What the conversation component (ui/SessionView.tsx) reads a session's
+  // transcript through, in focus (025 §8.12.2) and in the in-depth view: a
+  // `Host` of today's surface. Closed when the view closes. A source without
+  // it shows no conversation.
   conversations?(): { host: Host; close(): void }
 }

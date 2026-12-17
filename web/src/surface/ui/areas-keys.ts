@@ -2,7 +2,7 @@ import { tinykeys } from 'tinykeys'
 import { askButtons } from '../store/area-views'
 import type { Areas } from '../store/areas-store'
 import { ASK_KEY } from './AskRow'
-import { focusBox } from './Box'
+import { focusBox } from './box-focus'
 import { harnessKeys } from './harness-keys'
 
 // The keys of the view of areas and work (design 025 section 5.7). Two
@@ -50,6 +50,19 @@ export function bindAreasKeys(areas: Areas): () => void {
   return tinykeys(
     window,
     {
+      // Sequences first: tinykeys fires the first binding that matches, so
+      // `n` listed before `g n` would take its second key.
+      'g n': plain(() => areas.go({ screen: 'needs' })),
+      'g s': plain(() => {
+        const s = areas.get()
+        const askWork = (id: string) => {
+          const item = s.needs.needs.find((x) => x.from === 'session' && x.ask.id === id)
+          return s.rows.ask.get(id)?.workId ?? (item?.from === 'session' ? (item.session.workId ?? undefined) : undefined)
+        }
+        const work = s.sel?.kind === 'work' ? s.sel.id : s.sel?.kind === 'ask' ? askWork(s.sel.id) : undefined
+        const area = s.loc.screen === 'area' ? s.loc.area : undefined
+        areas.go({ screen: 'sessions', filter: work ? { work } : area ? { area } : {} })
+      }),
       j: plain(() => areas.move(1)),
       k: plain(() => areas.move(-1)),
       ArrowDown: plain(() => areas.move(1)),
@@ -77,13 +90,6 @@ export function bindAreasKeys(areas: Areas): () => void {
       '4': button(3),
       z: plain(() => void areas.undoLast()),
       '[': plain(() => areas.toggleRail()),
-      'g n': plain(() => areas.go({ screen: 'needs' })),
-      'g s': plain(() => {
-        const s = areas.get()
-        const work = s.sel?.kind === 'work' ? s.sel.id : s.sel?.kind === 'ask' ? s.rows.ask.get(s.sel.id)?.workId : undefined
-        const area = s.loc.screen === 'area' ? s.loc.area : undefined
-        areas.go({ screen: 'sessions', filter: work ? { work } : area ? { area } : {} })
-      }),
       'Shift+?': plain(() => areas.setKeysSheet(true)),
       Escape: (e) => {
         if (areas.get().keysSheet) return areas.setKeysSheet(false)

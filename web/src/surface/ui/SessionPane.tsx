@@ -68,7 +68,7 @@ function PaneHeader({ sid, area, onClose, back }: { sid: string; area: string | 
         <CloseButton onClose={onClose} back={back} />
       </header>
     )
-  const state = stateOf(s, now)
+  const state = stateOf(s, now, [...rows.ask.values()].some((a) => a.state === 'open' && a.sessionId === sid))
   const live = s.status === 'running' || s.status === 'starting'
   const work = s.workId ? rows.work.get(s.workId) : undefined
   const part = s.part === 'helper' ? 'helper' : s.part === 'area' ? 'area' : s.part === 'work' ? 'work' : null

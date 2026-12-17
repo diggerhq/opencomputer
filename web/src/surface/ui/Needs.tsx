@@ -1,7 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { AskRow } from '@opencomputer/sdk/computer'
 import { Button } from '@/components/ui/button'
-import { Kbd } from '@/components/ui/kbd'
 import { cn } from '@/lib/utils'
 import { useA, useAreas, useMedia } from '../areas-hooks'
 import { askOutcome, needKey, opLine, orderNeeds, workTitle, type NeedItem } from '../store/area-views'
@@ -11,6 +10,7 @@ import { AskCard, AskFolded } from './AskRow'
 import { Box } from './Box'
 import { HarnessAsk } from './HarnessAsk'
 import { I } from './icons'
+import { KeyHints } from './KeyHints'
 import { COMPOSER, HD, MEASURE } from './pane-classes'
 import { Group, Notice, Skeleton } from './Stand'
 import { GROUP, WorkRow } from './WorkRow'
@@ -86,18 +86,13 @@ export function Needs({ loc }: { loc: Extract<Location, { screen: 'needs' }> }) 
       {v.count > 0 && <span className="text-faint tabular-nums">{v.count}</span>}
       <span className="flex-1" />
       {v.count > 0 && (
-        <span className="text-faint text-meta flex items-center gap-3 max-[700px]:hidden">
-          <span className="flex items-center gap-1">
-            <Kbd>↑</Kbd>
-            <Kbd>↓</Kbd> move
-          </span>
-          <span className="flex items-center gap-1">
-            <Kbd>1</Kbd>–<Kbd>4</Kbd> answer
-          </span>
-          <span className="flex items-center gap-1">
-            <Kbd>O</Kbd> its work
-          </span>
-        </span>
+        <KeyHints
+          hints={[
+            [['J', 'K'], 'move'],
+            [['1', '–', '4'], 'answer'],
+            [['O'], 'its work'],
+          ]}
+        />
       )}
     </header>
   )

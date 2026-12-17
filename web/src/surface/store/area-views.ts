@@ -327,8 +327,9 @@ export const STATE_LABEL: Record<WorkState, string> = {
 }
 
 export function sessionAskLine(ask: Ask): string {
-  if (ask.kind === 'approval') return String(ask.approval?.title ?? ask.approval?.toolName ?? 'Asks to run a command')
-  if (ask.kind === 'secret') return String(ask.secret?.title ?? 'Asks for a secret')
+  const text = (...vs: unknown[]) => vs.find((x): x is string => typeof x === 'string')
+  if (ask.kind === 'approval') return text(ask.approval?.title, ask.approval?.toolName) ?? 'Asks to run a command'
+  if (ask.kind === 'secret') return text(ask.secret?.title) ?? 'Asks for a secret'
   const q = (ask.question?.questions as { text?: string; header?: string }[] | undefined)?.[0]
   return q?.text ?? q?.header ?? 'Asks a question'
 }

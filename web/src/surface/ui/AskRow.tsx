@@ -46,19 +46,40 @@ export function AskCard({
 }
 
 const CARD = 'bg-card group/ask relative scroll-my-3 rounded-lg border transition-colors data-sel:border-[color-mix(in_oklab,var(--foreground)_28%,transparent)]'
-const HEAD = 'flex w-full items-baseline gap-2.5 rounded-t-lg px-4 pt-3 pb-1 text-left outline-none focus-visible:bg-row-hover'
-const WHERE = 'text-faint text-meta ml-auto max-w-[40%] flex-none truncate pl-3'
+const HEAD = 'flex min-w-0 flex-1 items-baseline gap-2.5 rounded-tl-lg pt-3 pr-2 pb-1 pl-4 text-left outline-none focus-visible:bg-row-hover'
+const WHERE = 'text-faint text-meta max-w-[40%] flex-none truncate pt-3 pr-4 pl-1'
+const WHERE_LINK = 'rounded-sm underline-offset-2 outline-none hover:text-foreground hover:underline'
 
 // "GTM · Pricing page rewrite", or "GTM's own" for an area's own ask.
 function whereText(area: string | undefined, work: string | null, showArea?: boolean) {
   return [showArea ? area : null, work ?? (!showArea ? `${area ?? 'This area'}'s own` : null)].filter(Boolean).join(' · ')
 }
 
-function Where({ ask, showArea }: { ask: AskRowT; showArea?: boolean }) {
+// Beside the ask's line, outside its button: the work's name opens the work
+// in focus, an area's own ask the area's conversation (5.4, "every row also
+// opens its work in focus"). The keyboard does the same with Enter or `o`.
+function Where({ area, work, title, showArea }: { area: { id: string; name: string } | undefined; work: string | null; title: string | null; showArea?: boolean }) {
+  const areas = useAreas()
+  const text = whereText(area?.name, title, showArea)
+  if (!text) return null
+  const to = work ? { screen: 'focus' as const, work } : area ? { screen: 'focus' as const, area: area.id } : null
+  return (
+    <span className={WHERE}>
+      {to ? (
+        <button type="button" tabIndex={-1} className={WHERE_LINK} title={work ? 'Focus on this work' : 'Focus on this area'} onClick={() => areas.go(to)}>
+          {text}
+        </button>
+      ) : (
+        text
+      )}
+    </span>
+  )
+}
+
+function OrgWhere({ ask, showArea }: { ask: AskRowT; showArea?: boolean }) {
   const work = useA((s) => (ask.workId ? s.rows.work.get(ask.workId) : undefined))
   const area = useA((s) => s.rows.area.get(ask.areaId ?? work?.areaId ?? ''))
-  const text = whereText(area?.name, work ? workTitle(work) : null, showArea)
-  return text ? <span className={WHERE}>{text}</span> : null
+  return <Where area={area} work={work?.id ?? null} title={work ? workTitle(work) : null} showArea={showArea} />
 }
 
 // The row listens for `1` while it is selected.
@@ -97,11 +118,13 @@ function OrgAsk({
   const compare = selected && buttons.some((b) => b.detail)
   return (
     <li className={CARD} data-sel={selected ? '' : undefined} data-ask={ask.id}>
-      <button type="button" className={HEAD} aria-expanded={selected} tabIndex={selected || tab ? 0 : -1} onClick={onSelect}>
-        <WorkMark mark="yours" className="translate-y-px self-center" />
-        <span className="text-strong min-w-0 font-medium">{ask.line}</span>
-        <Where ask={ask} showArea={showArea} />
-      </button>
+      <div className="flex items-baseline">
+        <button type="button" className={HEAD} aria-expanded={selected} tabIndex={selected || tab ? 0 : -1} onClick={onSelect}>
+          <WorkMark mark="yours" className="translate-y-px self-center" />
+          <span className="text-strong min-w-0 font-medium">{ask.line}</span>
+        </button>
+        <OrgWhere ask={ask} showArea={showArea} />
+      </div>
       <div className="pr-4 pb-3 pl-[2.375rem]">
         {ask.why && <p className="text-muted-foreground">{ask.why}</p>}
         {compare && (
@@ -179,7 +202,7 @@ function ProvideText({ ask, selected, onSelect }: { ask: AskRowT; selected: bool
 }
 
 // A `provide` ask that takes a file: a drop zone, the file chosen, and Send.
-function ProvideFile({ ask, selected, onSelect }: { ask: AskRowT; selected: boolean; onSelect: () => void }) {
+export function ProvideFile({ ask, selected, onSelect }: { ask: AskRowT; selected: boolean; onSelect: () => void }) {
   const areas = useAreas()
   const id = useId()
   const input = useRef<HTMLInputElement>(null)
@@ -310,11 +333,13 @@ function SessionAsk({
         : 'Its turn waits on this.'
   return (
     <li className={CARD} data-sel={selected ? '' : undefined} data-ask={ask.id}>
-      <button type="button" className={HEAD} aria-expanded={selected} tabIndex={selected || tab ? 0 : -1} onClick={onSelect}>
-        <WorkMark mark="yours" className="translate-y-px self-center" />
-        <span className="text-strong min-w-0 font-medium">{harnessLine(ask)}</span>
-        <span className={WHERE}>{whereText(area?.name, work ? workTitle(work) : item.session.title, showArea)}</span>
-      </button>
+      <div className="flex items-baseline">
+        <button type="button" className={HEAD} aria-expanded={selected} tabIndex={selected || tab ? 0 : -1} onClick={onSelect}>
+          <WorkMark mark="yours" className="translate-y-px self-center" />
+          <span className="text-strong min-w-0 font-medium">{harnessLine(ask)}</span>
+        </button>
+        <Where area={area} work={work?.id ?? null} title={work ? workTitle(work) : item.session.title} showArea={showArea} />
+      </div>
       <div className="pr-4 pb-3 pl-[2.375rem]">
         {!shown && <p className="text-muted-foreground">{why}</p>}
         {shown && (

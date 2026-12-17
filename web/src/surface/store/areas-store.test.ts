@@ -26,11 +26,11 @@ function fake(rows: Row[] = fixture(NOW)) {
       on.status('online')
       return () => (events = null)
     },
-    say: async (a) => void said.push(a),
-    start: async (a) => void started.push(a),
-    async mutate(name, args) {
+    say: (a) => (said.push(a), Promise.resolve()),
+    start: (a) => (started.push(a), Promise.resolve()),
+    mutate(name, args) {
       mutations.push({ name, args })
-      if (refuse) throw new Error(refuse)
+      return refuse ? Promise.reject(new Error(refuse)) : Promise.resolve()
     },
   }
   return {
@@ -238,7 +238,8 @@ describe('the box', () => {
 
   it('marks a line that could not be delivered, and retries it', async () => {
     const f = fake()
-    f.source.say = vi.fn().mockRejectedValueOnce(new Error('down')).mockResolvedValue(undefined)
+    const say = vi.fn().mockRejectedValueOnce(new Error('down')).mockResolvedValue(undefined)
+    f.source.say = say
     const { areas, s } = open(undefined, f)
     areas.setDraft(BOX_DRAFT, 'hello')
     areas.send()
@@ -246,7 +247,7 @@ describe('the box', () => {
     expect(s().sending.cs_gtm.failed).toBe(true)
     areas.retry('cs_gtm')
     expect(s().sending.cs_gtm).toMatchObject({ text: 'hello', failed: false })
-    expect(f.source.say).toHaveBeenCalledTimes(2)
+    expect(say).toHaveBeenCalledTimes(2)
   })
 
   it('keeps a line said offline and sends it when the connection is back', () => {

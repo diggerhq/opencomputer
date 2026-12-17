@@ -46,17 +46,16 @@ export const LIVE: Record<string, readonly string[]> = {
     'Run `stripe events resend --since 7d --type customer.subscription.*`',
   ],
   cs_partners: [
-    'Search the CRM for "Retool"',
-    'Read the thread with Retool (6 emails)',
-    'Draft an invite to Retool\'s platform lead',
-    'Check Maya\'s calendar for Thursday and Friday',
-    'Update `partners/tracker.csv`',
+    'Draft the follow-up to Ramp with the SSO estimate',
+    'Read the Ramp call notes',
+    'Check Maya’s calendar for a check-in on 9 January',
+    'Update `partners/tracker.csv`: Ramp, follow-up drafted',
   ],
   cs_partners_h1: [
-    'Search the web for "Replit platform engineering lead"',
+    'Searching LinkedIn for Replit’s platform leads',
     'Read replit.com/careers/infrastructure',
-    'Search LinkedIn for Replit infrastructure managers',
     'Cross-check two names against the CRM',
+    'Read the Replit engineering blog: “How we run 1M sandboxes”',
   ],
 }
 
@@ -113,6 +112,7 @@ export function sessionsFixture(now: number, base: readonly Row[]): Row[] {
     error: null,
     stoppedBy: null,
   })
+  const live = () => ({ status: 'running' as const, lastActiveAt: iso(ago(0.4)) })
   const running = (sid: string) => ({ status: 'running' as const, activeTurnId: `tn_${sid.slice(3)}_live`, lastActiveAt: iso(ago(0.4)) })
 
   const rows: SessionRow[] = []
@@ -140,15 +140,13 @@ export function sessionsFixture(now: number, base: readonly Row[]): Row[] {
       lastText: 'The page-fault storm is in the first 40 ms after resume: 31,000 faults on a 512 MB guest.',
       subagents: [sub('sa_coldstart_faults', 'cs_coldstart', 'Profile page faults during restore', ago(9), 'Run `perf stat -e page-faults ./restore-bench`', 7)],
     }),
+    // Running in focus's logs (focus-fixture.ts): each keeps the turn its log leaves open.
     ...patch('cs_webhooks', {
-      ...running('cs_webhooks'),
-      lastText: 'Soak test at 2 of 4 hours: 18,240 events, none lost, none applied twice.',
+      ...live(),
+      lastText: 'Soak test at 2 of 4 hours: 5,012 events, none lost, none applied twice.',
     }),
-    ...patch('cs_partners', {
-      ...running('cs_partners'),
-      subagents: [sub('sa_partners_vanta', 'cs_partners', 'Summarise what Vanta asked for on the call', ago(4), 'Read `calls/vanta-2026-12-15.txt`', 3)],
-    }),
-    ...patch('cs_partners_h1', running('cs_partners_h1')),
+    ...patch('cs_partners', live()),
+    ...patch('cs_partners_h1', live()),
     // Failed: the enrichment API refused its key part way through.
     ...patch('cs_enrich', {
       status: 'idle',
@@ -244,8 +242,8 @@ export function sessionsFixture(now: number, base: readonly Row[]): Row[] {
     // Billing.
     session({
       id: 'cs_webhooks_h1',
-      title: "Replay last week's Stripe events",
-      at: ago(47),
+      title: 'Replay last week’s Stripe events',
+      at: ago(37),
       work: 'wk_webhooks',
       parent: 'cs_webhooks',
       last: ago(0),
@@ -254,10 +252,10 @@ export function sessionsFixture(now: number, base: readonly Row[]): Row[] {
     session({
       id: 'cs_webhooks_h2',
       title: 'Check the ledger for double-applied events',
-      at: day(1, 9, 12),
+      at: day(1, 9, 53),
       work: 'wk_webhooks',
       parent: 'cs_webhooks',
-      last: day(1, 9, 44),
+      last: day(1, 10, 21),
       text: 'Found 3 events applied twice in October, all from the outage on the 14th. None since the fix.',
     }),
     session({
@@ -288,15 +286,6 @@ export function sessionsFixture(now: number, base: readonly Row[]): Row[] {
     }),
 
     // GTM.
-    session({
-      id: 'cs_partners_h2',
-      title: 'Draft the Linear follow-up',
-      at: ago(140),
-      work: 'wk_partners',
-      parent: 'cs_partners',
-      last: ago(118),
-      text: 'Draft is in the tracker: the three things they asked for, and a slot on 8 January.',
-    }),
     session({
       id: 'cs_gtm_h1',
       title: 'Summarise the Ramp call',

@@ -106,7 +106,7 @@ export function fixture(now: number): Row[] {
       ...newWorkRow({ id: `wk_${key}`, areaId, sessionId, title, by: ME, at: created, position: position++ }),
       version: 1,
       ...w,
-    } as WorkRow)
+    })
     rows.push({
       ...newSessionRow({ id: sessionId, title, owner, at: created, workId: `wk_${key}`, model: 'claude-sonnet-4-5' }),
       version: 1,
@@ -332,7 +332,7 @@ export function fixture(now: number): Row[] {
     openedAt: iso(ago(30)),
     closedAt: null,
     ...a,
-    }) as AskRow
+    })
   rows.push(
     // A choice.
     ask('ask_pricing_metric', {
@@ -486,7 +486,7 @@ export function fixture(now: number): Row[] {
     atSeq: null,
     undoneBy: null,
     ...o,
-    }) as OpRow
+    })
   rows.push(
     // What the person's last line to GTM became.
     op('op_gtm_tell', 'session.tell', ago(72), {

@@ -1,7 +1,6 @@
 import { makeId, workIdOf, type Answer, type AskRow, type OpRow, type ResultRow, type Row, type SeenRow, type SessionRow, type WorkRow } from '@opencomputer/sdk/computer'
 import { fixture, ME, NAME, ORG } from './areas-fixture'
-import { FOCUS_DOING, focusLogs, withFocus } from './focus-fixture'
-import { focusHost } from './focus-host'
+import { withFocus } from './focus-fixture'
 import { addNeeds } from './areas-fixture-needs'
 import { sessionsFixture } from './sessions-fixture'
 import { demoConversations, runLive, type ConversationHost } from './sessions-live'
@@ -25,7 +24,7 @@ const KNOWN: [RegExp, string, string][] = [
   [/\bcrm\b/i, 'CRM cleanup', 'Newest email wins where two records disagree.'],
   [/\bchangelog\b/i, 'December changelog', 'I will draft it from the merged pull requests.'],
   [/\bonboarding\b/i, 'Onboarding email refresh', 'I will start from the three emails people open least.'],
-  [/\bsso\b/i, 'SSO estimate for Ramp', 'I will ask Platform for the two unknowns first.'],
+  [/\bsso\b.*\bramp\b|\bramp\b.*\bsso\b/i, 'SSO estimate for Ramp', 'I will ask Platform for the two unknowns first.'],
   [/\b(invoice|refund)s?\b/i, 'Refund policy note', 'I will write it against the current terms.'],
 ]
 
@@ -77,7 +76,7 @@ export function demoAreas(o: { state?: DemoState; now?: () => number } = {}): Ar
   const get = <K extends Row['kind']>(kind: K, id: string) => held.get(`${kind}:${id}`) as Extract<Row, { kind: K }> | undefined
   // Write rows: each takes the next version, as the feed's would.
   const put = (...rows: Row[]) => {
-    const out = rows.map((r) => ({ ...r, version: (held.get(key(r))?.version ?? 0) + 1 }) as Row)
+    const out = rows.map((r) => ({ ...r, version: (held.get(key(r))?.version ?? 0) + 1 }))
     for (const r of out) held.set(key(r), r)
     on?.delta({ put: out })
     if (out.some((r) => r.kind === 'session' || r.kind === 'result')) for (const c of convos) c.rows([...held.values()])
@@ -88,7 +87,7 @@ export function demoAreas(o: { state?: DemoState; now?: () => number } = {}): Ar
   }
   const patch = <K extends Row['kind']>(kind: K, id: string, p: Partial<Extract<Row, { kind: K }>>) => {
     const row = get(kind, id)
-    if (row) put({ ...row, ...p } as Row)
+    if (row) put({ ...row, ...p })
   }
   const all = <K extends Row['kind']>(kind: K) => [...held.values()].filter((r): r is Extract<Row, { kind: K }> => r.kind === kind)
 
@@ -322,7 +321,8 @@ export function demoAreas(o: { state?: DemoState; now?: () => number } = {}): Ar
     }
     if (choice?.apply?.name === 'work.start' && ask.areaId) {
       const session = makeId('cs')
-      const title = String(choice.apply.args.title ?? ask.line)
+      const t = choice.apply.args.title
+      const title = typeof t === 'string' ? t : ask.line
       const made = startWorkRows(ask.areaId, session, title, ask.line, true)
       put(op('work.start', { by: ask.sessionId, workId: made.id, areaId: ask.areaId, causeAsk: ask.id, args: { title }, inverse: { name: 'work.end', args: { work: made.id } } }))
       return progress(made.id)
@@ -355,7 +355,10 @@ export function demoAreas(o: { state?: DemoState; now?: () => number } = {}): Ar
   const mutate = async (name: string, args: Record<string, unknown>) => {
     await sleep(120)
     if (status !== 'online') throw new Error('offline')
-    const id = (k: string) => String(args[k] ?? '')
+    const id = (k: string) => {
+      const v = args[k]
+      return typeof v === 'string' || typeof v === 'number' ? String(v) : ''
+    }
     switch (name) {
       case 'seen.set': {
         const subject = id('subject')
@@ -588,7 +591,6 @@ export function demoAreas(o: { state?: DemoState; now?: () => number } = {}): Ar
       const first = setTimeout(() => {
         events.status(status)
         if (state !== 'loading') events.delta({ put: [...held.values()] })
-        if (state === null) for (const [sid, what] of Object.entries(FOCUS_DOING)) events.doing(sid, what)
       }, 0)
       return () => {
         on = null
@@ -601,7 +603,6 @@ export function demoAreas(o: { state?: DemoState; now?: () => number } = {}): Ar
     say,
     start,
     mutate,
-    sessions: () => focusHost({ principal: { org: ORG, subject: ME }, name: NAME, rows: () => [...held.values()], logs: () => focusLogs([...held.values()], now()) }),
     answerSession,
     setSecret,
     attach,

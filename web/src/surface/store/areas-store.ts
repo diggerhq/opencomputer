@@ -75,6 +75,8 @@ export interface AreasState {
 
   loc: Location
   lastArea: string | null
+  // Focus, when the in-depth view was opened from it: Esc goes back up to it.
+  up: Location | null
   sel: Sel | null
   target: Target | null
   drafts: Record<string, string>
@@ -199,6 +201,7 @@ export function createAreas(o: AreasOptions) {
     now: now0,
     loc: first.loc,
     lastArea: kept.lastArea ?? null,
+    up: null,
     sel: null,
     target: kept.target ?? null,
     drafts: kept.drafts ?? {},
@@ -347,6 +350,8 @@ export function createAreas(o: AreasOptions) {
   const enter = (loc: Location, replace: boolean) => {
     const s = get()
     const patch: Partial<AreasState> = { loc }
+    if (loc.screen === 'sessions') patch.up = s.loc.screen === 'focus' ? s.loc : s.loc.screen === 'sessions' ? s.up : null
+    else if (s.up) patch.up = null
     if (loc.screen === 'area') {
       const sel: Sel | null = loc.work ? { kind: 'work', id: loc.work } : null
       const stays = s.loc.screen === 'area' && s.loc.area === loc.area
@@ -499,6 +504,7 @@ export function createAreas(o: AreasOptions) {
     // with the work that was in focus still selected and the box still on it.
     leave() {
       const s = get()
+      if (s.loc.screen === 'sessions' && s.up) return actions.go(s.up)
       const work = s.loc.screen === 'focus' && 'work' in s.loc ? s.rows.work.get(s.loc.work) : undefined
       const area = work?.areaId ?? areaOfLocation(s.loc) ?? (s.lastArea && s.rows.area.has(s.lastArea) ? s.lastArea : s.order[0])
       if (!area) return actions.go({ screen: 'home' })

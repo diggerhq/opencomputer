@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type KeyboardEvent } from 'react'
+import { useMemo, useState, type KeyboardEvent } from 'react'
 import { Button } from '@/components/ui/button'
 import {
   DropdownMenu,
@@ -28,6 +28,7 @@ import {
   type Target,
 } from '../store/box'
 import { ms, short } from '../store/times'
+import { focusBox } from './box-focus'
 import { I } from './icons'
 import { MarkdownInput } from './MarkdownInput'
 import { oneLayer } from './one-layer'
@@ -41,12 +42,9 @@ import { WorkMark } from './WorkMark'
 // input: the person's words, the state line, the reply, and the placing line
 // with "not this?". The rules are in store/box.ts; this file draws them.
 
-// Put the cursor in the box (`r`, an ask's "Type the answer").
-export const focusBox = () => document.querySelector<HTMLElement>(`[data-draft="${BOX_DRAFT}"]`)?.focus()
-
 const LINK = 'text-muted-foreground hover:text-foreground rounded-sm underline decoration-[color-mix(in_oklab,currentColor_35%,transparent)] underline-offset-3 outline-none focus-visible:text-foreground'
 
-export function Box({ autoFocus }: { autoFocus?: boolean }) {
+export function Box({ focus }: { focus?: boolean }) {
   const areas = useAreas()
   const openArea = useOpenArea()
   const rows = useA((s) => s.rows)
@@ -57,6 +55,7 @@ export function Box({ autoFocus }: { autoFocus?: boolean }) {
   const now = useA((s) => s.now)
   const outdated = useA((s) => s.status === 'outdated')
   const target = openArea ? validTarget(held, rows, openArea) : null
+  const targetKey = JSON.stringify(target)
 
   // "Empty and clicked": what the person was last close to.
   const [listOpen, setListOpen] = useState(false)
@@ -65,7 +64,7 @@ export function Box({ autoFocus }: { autoFocus?: boolean }) {
     () => (listOpen ? suggestionsOf(recent, rows, now, draft, target) : []),
     // The target is compared by what it names.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [listOpen, recent, rows, now, draft, JSON.stringify(target)],
+    [listOpen, recent, rows, now, draft, targetKey],
   )
   const showing = listOpen && suggestions.length > 0
   const at = Math.min(hi, Math.max(0, suggestions.length - 1))
@@ -124,7 +123,7 @@ export function Box({ autoFocus }: { autoFocus?: boolean }) {
       className="relative"
       onKeyDownCapture={onKey}
       onBlur={(e) => {
-        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setListOpen(false)
+        if (!e.currentTarget.contains(e.relatedTarget)) setListOpen(false)
       }}
     >
       <Strip target={target} />
@@ -175,7 +174,7 @@ export function Box({ autoFocus }: { autoFocus?: boolean }) {
           <MarkdownInput
             draftKey={BOX_DRAFT}
             placeholder={placeholder}
-            focus={autoFocus}
+            focus={focus}
             value={draft}
             onChange={(t) => {
               areas.setDraft(BOX_DRAFT, t)
@@ -290,10 +289,7 @@ function Strip({ target }: { target: Target }) {
   const work = target.to === 'work' ? rows.work.get(target.work) : target.to === 'ask' ? rows.work.get(rows.ask.get(target.ask)?.workId ?? '') : undefined
   const areaId = targetArea(target, rows) ?? openArea
   const area = areaId ? rows.area.get(areaId) : undefined
-  const ops = useMemo(
-    () => (sid && turnId ? [...rows.op.values()].filter((o) => o.cause?.session === sid && o.cause.turn === turnId) : []),
-    [rows.op, sid, turnId],
-  )
+  const ops = sid && turnId ? [...rows.op.values()].filter((o) => o.cause?.session === sid && o.cause.turn === turnId) : []
 
   if (target.to === 'new' || !sid || !turnId) return null
   const times = turnTimes[turnId]
@@ -438,14 +434,4 @@ function Strip({ target }: { target: Target }) {
       )}
     </div>
   )
-}
-
-// The cursor is in the box on arriving at the default screen with a mouse or
-// a trackpad (5.7), and again on each area opened.
-export function useBoxFocus(key: string | null) {
-  useEffect(() => {
-    if (!key || !window.matchMedia('(pointer: fine)').matches) return
-    const t = requestAnimationFrame(() => focusBox())
-    return () => cancelAnimationFrame(t)
-  }, [key])
 }

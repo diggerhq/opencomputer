@@ -18,7 +18,7 @@ import { Rich } from './Rich'
 import { SessionView } from './SessionView'
 import { AreaStanding, Standing } from './Standing'
 import { Tip } from './Tip'
-import { workMenu } from './WorkRow'
+import { workMenu } from './work-menu'
 import { WorkMark } from './WorkMark'
 
 const Review = lazy(() => import('./Review'))
@@ -37,12 +37,15 @@ type FocusLoc = Extract<Location, { screen: 'focus' }>
 function useSessions(areas: Areas): Surface | null {
   const [surface, setSurface] = useState<Surface | null>(null)
   useEffect(() => {
-    const host = areas.source.sessions?.()
-    if (!host) return
-    const made = createSurface({ host, storage: memoryStorage() })
+    const c = areas.source.conversations?.()
+    if (!c) return
+    const made = createSurface({ host: c.host, storage: memoryStorage() })
     // eslint-disable-next-line react-hooks/set-state-in-effect
     setSurface(made)
-    return () => made.close()
+    return () => {
+      made.close()
+      c.close()
+    }
   }, [areas])
   return surface
 }
@@ -279,6 +282,22 @@ function StartHead({ work }: { work: string }) {
 
 // ---- a piece of work in focus ----
 
+// A conversation's shape, pulsing, while the areas load.
+function Loading() {
+  return (
+    <div className="flex flex-col gap-6" aria-busy="true" aria-label="Loading">
+      <div className="bg-foreground/7 h-14 w-[62%] animate-pulse rounded-lg" />
+      {[[70, 54, 38], [64, 46]].map((ws, i) => (
+        <div key={i} className="flex flex-col gap-2.5">
+          {ws.map((w) => (
+            <span key={w} className="bg-foreground/10 h-2.5 animate-pulse rounded-full" style={{ width: `${w}%` }} />
+          ))}
+        </div>
+      ))}
+    </div>
+  )
+}
+
 function Missing({ title, words }: { title: string; words: string }) {
   const loaded = useA((s) => s.loaded)
   return (
@@ -287,7 +306,7 @@ function Missing({ title, words }: { title: string; words: string }) {
         <Back label="Back" />
         <h1 className="text-strong truncate font-semibold">{loaded ? title : ''}</h1>
       </header>
-      <div className={cn('pt-10', MEASURE)}>{loaded && <p className="text-muted-foreground">{words}</p>}</div>
+      <div className={cn('pt-10', MEASURE)}>{loaded ? <p className="text-muted-foreground">{words}</p> : <Loading />}</div>
     </div>
   )
 }
