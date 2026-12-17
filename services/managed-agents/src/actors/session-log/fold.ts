@@ -22,6 +22,7 @@
 import type { ApiEvent, Ask, SessionStatus, Steering, Subagent, SubagentStatus, Turn, TurnError, TurnStatus } from "../../api-objects/objects.js";
 import { actorOf, bool, int, normalizeAsk, normalizeSubagent, obj, personOf, str } from "./event-data.js";
 import type { FoldState, FoldStore, TurnRecord } from "./fold-state.js";
+import { exchangeAdopted, exchangeFailed, exchangeReceived, exchangeStarted, exchangeSteerRead, exchangeText } from "./last-exchange.js";
 import { SYSTEM_ACTOR } from "./system-actor.js";
 import { addUsage, newTurn, publicTurn, turnSummary } from "./turns.js";
 import { truncateUtf8 } from "./utf8.js";
@@ -92,9 +93,11 @@ export function applyEvent(state: FoldState, store: FoldStore, sessionId: string
         const steering: Steering = { input, author, createdAt: event.createdAt };
         store.putTurn({ ...existing, turn: { ...existing.turn, steering: [...existing.turn.steering, steering] } });
         state.pending = [...state.pending, { turnId, input, ifBusy, author, createdAt: event.createdAt, seq: event.seq }];
+        exchangeReceived(state, event, input, existing.turn);
         return;
       }
       if (existing) return;
+      exchangeReceived(state, event, input);
       store.putTurn({ turn: newTurn(sessionId, turnId, event.createdAt, input, ifBusy, author), seq: event.seq, usage: null });
       return;
     }
@@ -104,6 +107,7 @@ export function applyEvent(state: FoldState, store: FoldStore, sessionId: string
       const messageSeq = typeof data.messageSeq === "number" ? data.messageSeq : null;
       const named = messageSeq === null ? -1 : state.pending.findIndex((p) => p.turnId === turnId && p.seq === messageSeq);
       const i = named >= 0 ? named : state.pending.findIndex((p) => p.turnId === turnId);
+      exchangeSteerRead(state, state.pending[i]);
       if (i >= 0) state.pending = state.pending.filter((_, j) => j !== i);
       return;
     }
@@ -135,6 +139,7 @@ export function applyEvent(state: FoldState, store: FoldStore, sessionId: string
       if (event.type === "turn.started") {
         record = { ...record, turn: { ...record.turn, status: "running", startedAt: event.createdAt } };
         state.activeTurnId = turnId;
+        exchangeStarted(state, turnId);
       }
       store.putTurn(record);
       return;
@@ -157,8 +162,10 @@ export function applyEvent(state: FoldState, store: FoldStore, sessionId: string
         turn.status = "completed";
         turn.text = str(data.text);
         if (turn.text !== null) state.lastText = turn.text.slice(0, LAST_TEXT_CHARS);
+        exchangeText(state, turnId, turn.text);
       } else if (event.type === "turn.failed") {
         turn.status = "failed";
+        exchangeFailed(state, turnId);
         const e = obj(data.error);
         turn.error = { ...e, code: str(e.code) ?? "agent_failed", message: str(e.message) ?? "" } as TurnError;
       } else {
@@ -178,6 +185,7 @@ export function applyEvent(state: FoldState, store: FoldStore, sessionId: string
       if (data.parentCallId == null) {
         const text = str(data.text);
         if (text !== null) state.lastText = text.slice(0, LAST_TEXT_CHARS);
+        exchangeText(state, turnId, text);
       }
       return;
     }
@@ -271,6 +279,7 @@ function adoptOrphan(state: FoldState, store: FoldStore, sessionId: string, turn
     return { turn: newTurn(sessionId, turnId, event.createdAt, null, "queue", null), seq: event.seq, usage: null };
   }
   state.orphans = state.orphans.slice(1);
+  exchangeAdopted(state, orphan, turnId);
   const from = store.turn(orphan.turnId);
   if (from) {
     const i = from.turn.steering.findIndex((s) => s.createdAt === orphan.createdAt && s.input === orphan.input);

@@ -1,5 +1,6 @@
 // What the fold keeps: its scalar state, and the records it reads and writes through a FoldStore.
 
+import type { LastExchange } from "./last-exchange.js";
 import type { Actor, Ask, SessionContext, SessionSettings, SessionStatus, Subagent, Turn, TurnSummary, TurnUsage } from "../../api-objects/objects.js";
 
 /** A turn as stored: the public Turn, the seq that created it (ordering, cursors) and its usage so far. */
@@ -59,6 +60,10 @@ export interface FoldState {
   lastActiveAt: string | null;
   /** seq of the newest top-level `message.completed`, `ask.opened`, `turn.completed` or `turn.failed` (absent in state folded before it). */
   lastAgentSeq?: number;
+  /** The last line a person said and its reply (design 025 section 8.5), as the journal tells it (absent in state folded before it). */
+  lastExchange?: LastExchange | null;
+  /** The seq of the steered `message.received` that began `lastExchange`, until its turn read it (`turn.steered`): text before that is no reply to it. */
+  exchangeSteerSeq?: number | null;
   /** Steered messages of running turns. */
   pending: PendingMessage[];
   /** Messages of the turn that just ended unread: the next turn under an unknown id takes the oldest. */

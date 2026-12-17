@@ -1,6 +1,6 @@
 // Reading the fields of an event's data: typed field readers, and the Subagent and Ask an event carries.
 
-import type { Actor, Ask, Subagent, SubagentStatus, TurnError } from "../../api-objects/objects.js";
+import type { Actor, ApiEvent, Ask, Subagent, SubagentStatus, TurnError } from "../../api-objects/objects.js";
 import { SYSTEM_ACTOR } from "./system-actor.js";
 
 export type Data = Record<string, unknown>;
@@ -13,6 +13,13 @@ export const actorOf = (value: unknown): Actor | null => {
   const a = obj(value);
   return typeof a.id === "string" ? (a as unknown as Actor) : null;
 };
+
+/** The `by` of an event's actor (spec 34.1), or null without one. */
+export function byOfActor(actor: ApiEvent["actor"] | undefined): string | null {
+  if (!actor) return null;
+  if (actor.id === "platform" || actor.id === "system" || (actor.via as string) === "platform" || actor.via === "system") return "platform";
+  return actor.id.startsWith("cs_") ? `agent:${actor.id}` : `user:${actor.id}`;
+}
 
 /** A person's Actor (never the system's); a bare member id from an older writer becomes a minimal one. */
 export const personOf = (value: unknown): Actor | null => {
