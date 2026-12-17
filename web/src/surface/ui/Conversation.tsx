@@ -2,6 +2,7 @@ import {
   memo,
   useMemo,
   useEffect,
+  useContext,
   useLayoutEffect,
   useRef,
   useState,
@@ -21,6 +22,7 @@ import {
   type MarkdownLink,
 } from '@/managed-agents/markdown-link'
 import { useConversation, useSurface } from '../hooks'
+import { SessionContext } from './attachment-rules'
 import { GROUP, ThreadGroup } from './ThreadRows'
 import {
   formatDuration,
@@ -516,10 +518,45 @@ function UserTurn({ item }: { item: Extract<Item, { kind: 'user' }> }) {
         )}
       </div>
       {pending && <div className="text-faint text-meta mt-1">{pending}</div>}
-      {item.state === 'failed' && (
-        <div className={cn(WARN, 'text-meta mt-1')}>
-          Not sent{item.reason ? ` · ${item.reason}` : ''}
-        </div>
+      {item.state === 'failed' && <NotSent item={item} />}
+    </div>
+  )
+}
+
+// A refused message waits in the session's inbox until the person sends it
+// again or lets it go; left alone it would sit at the end for a day.
+function NotSent({ item }: { item: Extract<Item, { kind: 'user' }> }) {
+  const surface = useSurface()
+  const sid = useContext(SessionContext)
+  return (
+    <div className="text-meta mt-1 flex items-start gap-2">
+      <span className={cn(WARN, 'min-w-0 flex-1')}>
+        Not sent{item.reason ? ` · ${item.reason}` : ''}
+      </span>
+      {sid && (
+        <span className="-my-0.5 flex flex-none gap-1">
+          {item.text && (
+            <Button
+              size="xs"
+              variant="secondary"
+              className="text-meta h-6"
+              onClick={() => {
+                surface.send(sid, item.text)
+                surface.dismissUnsent(sid, item.key)
+              }}
+            >
+              Send again
+            </Button>
+          )}
+          <Button
+            size="xs"
+            variant="ghost"
+            className="text-meta h-6"
+            onClick={() => surface.dismissUnsent(sid, item.key)}
+          >
+            Dismiss
+          </Button>
+        </span>
       )}
     </div>
   )
