@@ -164,6 +164,7 @@ import {
 } from "./linear-webhook-route.js";
 import {
   renderConnectionCallback,
+  renderSlackConnectPage,
   type ConnectionCallbackOptions,
 } from "./connection-callback.js";
 import {
@@ -4385,13 +4386,7 @@ const SLACK_LINK_GONE = "This link has expired or was used. Click Grant in the t
 
 function computerSlackConnectPage(): Response {
   const nonce = oauthNonce();
-  const body = `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Connect to OpenComputer</title>
-<style>body{font:16px system-ui,sans-serif;max-width:28rem;margin:4rem auto;padding:0 1rem;color:#111}button{font:inherit;padding:.6rem 1.2rem;border:0;border-radius:6px;background:#111;color:#fff;cursor:pointer}p{color:#555}</style></head>
-<body><main><h1>Connect a service</h1><p>Continue to sign in to the service. The connection is yours, tied to your Slack account, and granted to the thread that asked.</p>
-<form method="post" id="f"><input type="hidden" name="org"><input type="hidden" name="link"><button type="submit" id="b" disabled>Continue</button></form>
-<p id="m" hidden>${SLACK_LINK_GONE}</p></main>
-<script nonce="${nonce}">(function(){var h=new URLSearchParams(location.hash.slice(1)),f=document.getElementById("f");var o=h.get("org"),l=h.get("link");if(!o||!l){f.hidden=true;document.getElementById("m").hidden=false;return}f.org.value=o;f.link.value=l;history.replaceState(null,"",location.pathname);document.getElementById("b").disabled=false;f.addEventListener("submit",function(){document.getElementById("b").disabled=true})})();</script></body></html>`;
-  const response = html(body);
+  const response = html(renderSlackConnectPage(nonce, SLACK_LINK_GONE));
   response.headers.set(
     "content-security-policy",
     `default-src 'none'; style-src 'unsafe-inline'; script-src 'nonce-${nonce}'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'`,
