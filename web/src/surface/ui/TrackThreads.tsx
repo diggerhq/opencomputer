@@ -3,7 +3,7 @@ import { cn } from '@/lib/utils'
 import { useS, useSurface } from '../hooks'
 import type { ThreadView, TrackView } from '../store/views'
 import { MEASURE } from './pane-classes'
-import { GROUP } from './pane-classes'
+import { RowGroup } from './Row'
 import { ThreadRow } from './ThreadRows'
 
 // Its threads by what they need: the person first, then what is ready, then
@@ -40,11 +40,11 @@ export function TrackThreads({ track }: { track: TrackView }) {
               {name}
               <span className="text-faint tabular-nums">{ts.length}</span>
             </h3>
-            <div className={GROUP}>
+            <RowGroup>
               {ts.map((t) => (
                 <ThreadRow key={t.id} thread={t} time />
               ))}
-            </div>
+            </RowGroup>
           </section>
         )
       })}
@@ -68,11 +68,11 @@ export function TrackThreads({ track }: { track: TrackView }) {
             <span className="tabular-nums">{ndone}</span>
           </button>
           {doneOpen && done.length > 0 && (
-            <div className={GROUP}>
+            <RowGroup>
               {done.map((t) => (
                 <ThreadRow key={t.id} thread={t} time />
               ))}
-            </div>
+            </RowGroup>
           )}
         </section>
       )}
