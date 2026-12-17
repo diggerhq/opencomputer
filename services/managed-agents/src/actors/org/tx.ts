@@ -19,7 +19,7 @@
 import type { Origin } from "../../api-objects/objects.js";
 import type { AttachmentMeta, Row } from "./contract.js";
 import type { Summary } from "../session-log/contract.js";
-import { byOf, type Principal } from "../../auth/principal.js";
+import { byOf, platformPrincipal, type Principal } from "../../auth/principal.js";
 import { crockfordId } from "../../ids/crockford.js";
 import { firstTurnId } from "../../ids/session-ids.js";
 import type { Sql } from "../../durable/sql.js";
@@ -31,6 +31,8 @@ import { audienceOf } from "./audience.js";
 import { isOfRole } from "./session-is.js";
 import { summaryOf } from "./summary.js";
 import { rowOf } from "./feed-rows.js";
+import { AREA_WAKE_KINDS, areaWakes, armFollow } from "./area-wake.js";
+import { ensureAreaSession } from "./mutations/areas.js";
 
 /** The occurrence kinds that wake a track's agent or a parent session, and those the Slack echo posts (spec 40.6). */
 const WAKE_KINDS = new Set(["turn.completed", "turn.failed", "ask.opened", "result.changed", "thread.done", "thread.placed", "track.quiet"]);
@@ -198,7 +200,7 @@ export class Tx {
       o.areaId ?? null,
       o.askId ?? null,
     );
-    if (WAKE_KINDS.has(o.kind)) this.woke.push(n);
+    if (WAKE_KINDS.has(o.kind) || AREA_WAKE_KINDS.has(o.kind)) this.woke.push(n);
     if (ECHO_KINDS.has(o.kind)) owed.add(this.sql, { group: `slack:${o.sessionId ?? "machine"}`, call: "Slack.notify", body: { n }, schedule: NOTICE_RETRY_MS });
     return true;
   }
@@ -372,9 +374,11 @@ export class Tx {
    * WAKE_DEBOUNCE_MS of its first go as one turn, its digest built from the rows when it is sent.
    */
   end(): void {
-    if (this.v !== null) owed.add(this.sql, { group: "live", key: "live:feed", call: "Live.publish", body: { from: (this.first ?? this.v) - 1, to: this.v } satisfies PublishOwed });
     for (const n of this.woke) {
-      for (const target of wakeTargets(this.sql, n)) {
+      // Areas and work (025, section 8.6): an area woken before it has a session gets one.
+      const area = areaWakes(this.sql, n);
+      const made = area.areas.map((a) => ensureAreaSession(this, a, { p: platformPrincipal(this.sql.exec<{ org: string | null }>("SELECT org FROM meta WHERE k = 1")[0]?.org ?? ""), by: "platform" }));
+      for (const target of new Set([...wakeTargets(this.sql, n), ...area.sessions, ...made])) {
         owed.debounce(
           this.sql,
           { group: `wake:${target}`, call: "SessionLog.wake", body: { sessionId: target, id: crockfordId("tn", 12), fromN: n, toN: n }, at: this.now + WAKE_DEBOUNCE_MS, schedule: NOTICE_RETRY_MS },
@@ -382,6 +386,9 @@ export class Tx {
         );
       }
     }
+    if (this.v !== null) owed.add(this.sql, { group: "live", key: "live:feed", call: "Live.publish", body: { from: (this.first ?? this.v) - 1, to: this.v } satisfies PublishOwed });
+    // Following (025, section 8.7): the alarm is recomputed from the rows after every transaction.
+    armFollow(this.sql, this.now);
   }
 }
 
@@ -392,8 +399,8 @@ const ROLLBACK = Symbol("rollback");
  * occurrence: its agent). Never the session it is of, and never an agent by its own act.
  */
 function wakeTargets(sql: Sql, n: number): string[] {
-  const o = sql.exec<{ session_id: string | null; track_id: string | null; by: string | null }>("SELECT session_id, track_id, by FROM occurrence WHERE n = ?", n)[0];
-  if (!o) return [];
+  const o = sql.exec<{ kind: string; session_id: string | null; track_id: string | null; by: string | null }>("SELECT kind, session_id, track_id, by FROM occurrence WHERE n = ?", n)[0];
+  if (!o || !WAKE_KINDS.has(o.kind)) return [];
   const place = o.session_id ? readPlace(sql, o.session_id) : null;
   const trackId = place?.track_id ?? o.track_id;
   const targets = [trackId ? (readTrack(sql, trackId)?.agent_session ?? null) : null, place?.parent_session ?? null];

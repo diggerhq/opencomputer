@@ -12,6 +12,7 @@ import { runMutation } from "./mutations/run.js";
 import { FEED_KINDS, FEED_TABLES, type FeedTable } from "./schema.js";
 import { isPerson } from "./audience.js";
 import { forClient, rowOf } from "./feed-rows.js";
+import { afterSummary } from "./follow.js";
 import { iso } from "./iso.js";
 import { CHUNK_ROWS, DAY_MS, FEED_ROWS_MAX, IDEM_TTL_MS, PUSH_BYTES_MAX, RECENT_MS } from "./limits.js";
 import { readPlace, readSession, readTrack } from "./records.js";
@@ -287,15 +288,23 @@ export function acceptSummary(sql: Sql, now: number, pub: SummaryPub): { accepte
     const track = place?.track_id ?? null;
     let any = false;
     let reply = false;
+    // What was written just now, for the product's asks (025, section 8.7): each kind and the key of its last occurrence.
+    const kinds = new Map<string, string>();
+    const refused: { key: string; by: string; what: string }[] = [];
     for (const o of pub.occurrences) {
-      const written = tx.occur({ key: `${s.id}:${o.epoch}:${o.seq}`, kind: o.kind, sessionId: s.id, trackId: track, by: o.by, audience: s.audience, at: o.at });
+      const key = `${s.id}:${o.epoch}:${o.seq}`;
+      const written = tx.occur({ key, kind: o.kind, sessionId: s.id, trackId: track, by: o.by, audience: s.audience, at: o.at });
+      if (written) kinds.set(o.kind, key);
       any ||= written;
       reply ||= written && o.kind === "message.received" && isPerson(o.by);
     }
     // A refused entry not seen before (spec 39): `turn.refused`, idempotent by its key.
     for (const entry of next.inbox ?? []) {
-      if (entry.error !== null) tx.occur({ key: `${s.id}:inbox:${entry.id}`, kind: "turn.refused", sessionId: s.id, trackId: track, by: "platform", audience: s.audience });
+      if (entry.error === null) continue;
+      const key = `${s.id}:inbox:${entry.id}`;
+      if (tx.occur({ key, kind: "turn.refused", sessionId: s.id, trackId: track, by: "platform", audience: s.audience })) refused.push({ key, by: entry.by, what: entry.message ?? entry.error });
     }
+    afterSummary(tx, s, kinds, refused, any);
     if (place) {
       if (reply) {
         // rule:reply

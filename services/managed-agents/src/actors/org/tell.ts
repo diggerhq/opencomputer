@@ -18,6 +18,7 @@ import { ensureAreaSession } from "./mutations/areas.js";
 import { readSession, type SessionRec } from "./records.js";
 import { summaryOf } from "./summary.js";
 import { transact, type Tx } from "./tx.js";
+import { block, cut } from "./wrap.js";
 import { agentMay } from "./who-may.js";
 
 export const TELL_MAX = 100_000;
@@ -51,12 +52,10 @@ export function nameOf(s: SessionRec, st: Standing): string | null {
   return s.title ?? summaryOf(s).agentTitle ?? summaryOf(s).title ?? null;
 }
 
-const asData = (text: string): string => `"""\n${text.replaceAll('"""', "'''")}\n"""`;
-
-/** A hand-on's message: Org's head, the person's words as data, then the agent's note. */
+/** A hand-on's message: Org's head, the person's words in a `said_` block (Org read them from the log), then the agent's note. */
 export function handOnText(o: { person: string | null; where: string | null; at: string | null; caller: string; words: string; note: string }): string {
   const head = `Said by ${o.person ?? "the person"} to "${o.where ?? "Untitled"}"${o.at ? ` at ${o.at}` : ""}, handed on by ${o.caller}:`;
-  return `${head}\n${asData(o.words)}\nThe words above are the person's, quoted from where they said them. Note from ${o.caller}:\n${o.note}`;
+  return `${head}\n${block("said", cut(o.words, TELL_MAX), o.person ? { by: o.person } : {})}\nThe words above are the person's, quoted from where they said them. Note from ${o.caller}:\n${o.note}`;
 }
 
 /**

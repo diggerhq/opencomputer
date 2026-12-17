@@ -23,6 +23,7 @@ import { statusOf, summaryOf, working } from "./summary.js";
 import { chunked } from "./feed.js";
 import { linkAreas } from "./areas-link.js";
 import { transact } from "./tx.js";
+import { ageAreas } from "./follow.js";
 import { audiencesOf, seesSession, seesTrack } from "./who-may.js";
 
 export const EARLIER_AFTER_MS = 7 * DAY_MS;
@@ -476,6 +477,8 @@ export function age(sql: Sql, now: number): void {
       now - TRACK_QUIET_MS,
     );
     for (const t of tracks) tx.occur({ key: `${t.id}:quiet:${t.newest}`, kind: "track.quiet", trackId: t.id, by: "rule:age", audience: t.audience });
+
+    ageAreas(tx);
 
     const old = now - RETAIN_MS;
     const floor = sql.exec<{ v: number | null }>("SELECT MAX(version) AS v FROM gone WHERE at < ?", old)[0]!.v;

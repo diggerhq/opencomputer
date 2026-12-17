@@ -298,7 +298,7 @@ describe("tell (8.8)", () => {
       expect(sent.body.ifBusy).toBe("queue");
       const lines = sent.body.input.split("\n");
       expect(lines[0]).toBe(`Said by the person to "Hiring" at ${iso(T0)}, handed on by "Hiring" (${hiring.sessionId}):`);
-      expect(sent.body.input).toContain('"""\nPay the March invoice today.\n"""');
+      expect(sent.body.input).toMatch(/<(said_[0-9a-f]{8})>\nPay the March invoice today\.\n<\/\1>/);
       expect(lines[lines.length - 1]).toBe("This is about an invoice, so it is yours.");
 
       // Handed on again: the cause stays the line where the person said it.

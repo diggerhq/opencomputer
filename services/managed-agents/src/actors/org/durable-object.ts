@@ -38,6 +38,9 @@ import { readSession } from "./records.js";
 import { sessionIs, trackItRuns } from "./session-is.js";
 import type { PublishOwed } from "./tx.js";
 import * as work from "./work.js";
+import { areaDigest } from "./area-digest.js";
+import { FOLLOW } from "./area-wake.js";
+import { follow } from "./follow.js";
 import * as reads from "./area-reads.js";
 import { saidOf } from "./mutations/work-items.js";
 import { tell, type SaidFacts } from "./tell.js";
@@ -205,7 +208,7 @@ export class OrgDurableObject extends DurableObject<OrgEnv> implements OrgRpc {
       }
       case "SessionLog.wake": {
         // A turn for a track's agent or a parent session: what changed since the wake was owed (spec 40.6).
-        const input = work.digest(sql, sessionId, body.fromN as number, body.toN as number);
+        const input = areaDigest(sql, Date.now(), sessionId, body.fromN as number, body.toN as number) ?? work.digest(sql, sessionId, body.fromN as number, body.toN as number);
         return this.send("SessionLog.accept", { sessionId, id: body.id, kind: "turn", body: { input, ifBusy: "queue" } });
       }
       case "Slack.notify": {
@@ -257,6 +260,11 @@ export class OrgDurableObject extends DurableObject<OrgEnv> implements OrgRpc {
       // Armed by schema step 6 (schema-step6.ts): what the copy to areas and work left to ordinary transactions; re-arms itself until done.
       [AREAS_CARRY]: () => {
         areasCarry(sql, Date.now(), this.emit);
+        this.flush();
+      },
+      // Armed by every transaction for the next check that falls due (area-wake.ts); a backlog re-arms it.
+      [FOLLOW]: () => {
+        follow(sql, Date.now());
         this.flush();
       },
       age: () => {
