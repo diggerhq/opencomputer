@@ -10,7 +10,8 @@ import { Mk } from './Mark'
 import { MergeButton } from './MergeButton'
 import { ResultIcon } from './ResultIcon'
 import { resultTitle } from './result-text'
-import { GROUP } from './pane-classes'
+import { Row, RowGroup } from './Row'
+import { own } from './row-own'
 import { openFromTrack } from './thread-acts'
 
 // A track's threads as rows (work: track layout, round 2): one border around
@@ -28,11 +29,11 @@ export function ThreadGroup({ ids }: { ids: string[] }) {
   )
   if (!here) return null
   return (
-    <div className={GROUP} data-threads>
+    <RowGroup data-threads>
       {here.split(',').map((id) => (
         <LiveRow key={id} id={id} />
       ))}
-    </div>
+    </RowGroup>
   )
 }
 
@@ -95,18 +96,6 @@ function chip(r: Result): string {
 const CHIP =
   'hover:bg-accent hover:text-foreground -my-0.5 inline-flex max-w-40 items-center gap-1.5 rounded-sm px-1.5 py-0.5 whitespace-nowrap'
 
-// What a click inside a row does instead of opening the thread.
-const own = (f: () => void) => ({
-  onClick: (e: React.MouseEvent) => {
-    e.stopPropagation()
-    f()
-  },
-  onKeyDown: (e: React.KeyboardEvent) => {
-    e.stopPropagation()
-    if (e.key === 'Enter') f()
-  },
-})
-
 export function ThreadRow({
   thread: t,
   time,
@@ -126,85 +115,75 @@ export function ThreadRow({
     : ((ask && askLine(ask)) ?? t.line ?? t.waiting ?? 'Just started')
   const open = () => openFromTrack(surface, t.id)
   return (
-    // Buttons cannot sit inside a button, so a row is a div that behaves as one.
-    <div
-      className={cn(
-        'animate-in fade-in-0 cursor-default transition-colors outline-none',
-        sel ? 'bg-row-selected' : 'hover:bg-accent focus-visible:bg-accent',
-      )}
-      role="button"
-      tabIndex={0}
+    <Row
+      selected={sel}
+      onOpen={open}
       data-thread-row={t.id}
-      onClick={open}
-      onKeyDown={(e) => {
-        if (e.key === 'Enter' || e.key === ' ') {
-          e.preventDefault()
-          open()
-        }
-      }}
-    >
-      <div className="flex h-9 items-center gap-2 px-3">
-        <span className="text-faint flex w-4 flex-none justify-center">
-          {t.done ? I.check : <Mk mark={t.mark} />}
-        </span>
-        <span
-          className={cn(
-            'max-w-[55%] flex-none truncate',
-            t.done && 'text-muted-foreground',
-            t.unread ? 'font-semibold' : 'font-medium',
-          )}
-        >
-          {t.title}
-        </span>
-        <span className="text-muted-foreground text-meta min-w-0 flex-1 truncate">
-          {line}
-        </span>
-        {shown && (
-          <span
-            className={cn(CHIP, 'text-muted-foreground text-xs')}
-            role="button"
-            tabIndex={-1}
-            title={resultTitle(shown)}
-            {...own(() => surface.openResult(shown))}
-          >
-            <ResultIcon result={shown} ring={t.readyResult === shown.id} />
-            <span className="truncate">{chip(shown)}</span>
-          </span>
-        )}
-        {shown && <MergeButton result={shown} className="flex-none" />}
-        {more > 0 && (
-          <span
-            className={cn(CHIP, 'text-faint text-xs')}
-            role="button"
-            tabIndex={-1}
-            {...own(() => surface.setTrackTab(t.trackId!, 'results'))}
-          >
-            {shown
-              ? `+${more}`
-              : `${more} ${more === 1 ? 'result' : 'results'}`}
-          </span>
-        )}
-        {time && (
-          <span className="text-muted-foreground w-8 flex-none text-right text-xs tabular-nums">
-            {ago(t.session.lastActiveAt)}
-          </span>
-        )}
-      </div>
-      {opts.length > 0 && (
-        <div className="-mt-0.5 flex flex-wrap items-center gap-2 pr-3 pb-2.5 pl-9">
-          {opts.map((o) => (
-            <Button
-              key={o.label}
-              size="xs"
-              variant={o.primary ? 'default' : 'outline'}
-              className="h-auto min-h-6 max-w-full py-0.5 text-left whitespace-normal max-[700px]:min-h-11"
-              {...own(() => surface.answer(t.id, ask!.id, o.answer))}
+      mark={t.done ? I.check : <Mk mark={t.mark} />}
+      edge={
+        <>
+          {shown && (
+            <span
+              className={cn(CHIP, 'text-muted-foreground text-xs')}
+              role="button"
+              tabIndex={-1}
+              title={resultTitle(shown)}
+              {...own(() => surface.openResult(shown))}
             >
-              {o.label}
-            </Button>
-          ))}
-        </div>
-      )}
-    </div>
+              <ResultIcon result={shown} ring={t.readyResult === shown.id} />
+              <span className="truncate">{chip(shown)}</span>
+            </span>
+          )}
+          {shown && <MergeButton result={shown} className="flex-none" />}
+          {more > 0 && (
+            <span
+              className={cn(CHIP, 'text-faint text-xs')}
+              role="button"
+              tabIndex={-1}
+              {...own(() => surface.setTrackTab(t.trackId!, 'results'))}
+            >
+              {shown
+                ? `+${more}`
+                : `${more} ${more === 1 ? 'result' : 'results'}`}
+            </span>
+          )}
+          {time && (
+            <span className="text-muted-foreground w-8 flex-none text-right text-xs tabular-nums">
+              {ago(t.session.lastActiveAt)}
+            </span>
+          )}
+        </>
+      }
+      below={
+        opts.length > 0 && (
+          <div className="-mt-0.5 flex flex-wrap items-center gap-2 pr-3 pb-2.5 pl-9">
+            {opts.map((o) => (
+              <Button
+                key={o.label}
+                size="xs"
+                variant={o.primary ? 'default' : 'outline'}
+                className="h-auto min-h-6 max-w-full py-0.5 text-left whitespace-normal max-[700px]:min-h-11"
+                {...own(() => surface.answer(t.id, ask!.id, o.answer))}
+              >
+                {o.label}
+              </Button>
+            ))}
+          </div>
+        )
+      }
+    >
+      <span
+        className={cn(
+          'max-w-[55%] flex-none truncate',
+          t.done && 'text-muted-foreground',
+          t.unread ? 'font-semibold' : 'font-medium',
+        )}
+      >
+        {t.title}
+      </span>
+      <span className="text-muted-foreground text-meta min-w-0 flex-1 truncate">
+        {line}
+      </span>
+    </Row>
   )
 }
