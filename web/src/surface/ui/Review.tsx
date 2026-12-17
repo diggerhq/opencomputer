@@ -1,4 +1,6 @@
 import {
+  createContext,
+  useContext,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -925,7 +927,12 @@ function Full({ parts, resultId }: { parts: Part[]; resultId: string }) {
   )
 }
 
-// ---- the header: one way back, also Escape (R19) ----
+// ---- the header: one way back. Escape is the surface's one chain (keys.ts) ----
+
+// How the review is placed (025 §8.12.8): over the main column, or as a pane
+// beside a conversation or the column.
+export type ReviewVariant = 'pane' | 'overlay'
+const Variant = createContext<ReviewVariant>('overlay')
 
 function Head({
   back,
@@ -935,20 +942,10 @@ function Head({
   children?: ReactNode
 }) {
   const surface = useSurface()
-  useEffect(() => {
-    const key = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape' || e.defaultPrevented) return
-      // One layer at a time: a sheet over the review closes first.
-      const s = surface.store.getState()
-      if (s.palette || s.keysSheet) return
-      e.preventDefault()
-      surface.closeResult()
-    }
-    window.addEventListener('keydown', key)
-    return () => window.removeEventListener('keydown', key)
-  }, [surface])
+  // Only the overlay reaches the window's left edge, where the list's button sits.
+  const overlay = useContext(Variant) === 'overlay'
   return (
-    <div className={cn(HD, LEFT, 'max-[700px]:gap-1')}>
+    <div className={cn(HD, overlay && LEFT, 'max-[700px]:gap-1')}>
       <Button
         variant="ghost"
         size="sm"
@@ -1232,23 +1229,38 @@ function FileMiss({
   )
 }
 
-export default function Review({ resultId }: { resultId: string }) {
+export default function Review({
+  resultId,
+  variant = 'overlay',
+}: {
+  resultId: string
+  variant?: ReviewVariant
+}) {
   const result = useS((s) => s.rows.result.get(resultId))
   return (
     <div
       id="review"
-      className="bg-background animate-in fade-in-0 slide-in-from-bottom-1 absolute inset-0 z-[5] flex flex-col duration-200"
-      data-pane="review"
-    >
-      {!result ? (
-        <Head back={undefined} />
-      ) : result.type === 'preview' ? (
-        <Site result={result} />
-      ) : result.type === 'file' || result.type === 'document' ? (
-        <SentFile result={result} key={result.id} />
-      ) : (
-        <Changes result={result} key={result.id} />
+      className={cn(
+        'bg-background flex flex-col',
+        variant === 'overlay'
+          ? 'animate-in fade-in-0 slide-in-from-bottom-1 absolute inset-0 z-[5] duration-200'
+          : // Beside what it belongs to: the row it sits in shares out the width.
+            'h-full min-w-0 flex-1 border-l',
       )}
+      data-pane="review"
+      data-variant={variant}
+    >
+      <Variant.Provider value={variant}>
+        {!result ? (
+          <Head back={undefined} />
+        ) : result.type === 'preview' ? (
+          <Site result={result} />
+        ) : result.type === 'file' || result.type === 'document' ? (
+          <SentFile result={result} key={result.id} />
+        ) : (
+          <Changes result={result} key={result.id} />
+        )}
+      </Variant.Provider>
     </div>
   )
 }
