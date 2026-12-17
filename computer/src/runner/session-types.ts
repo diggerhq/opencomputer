@@ -1,7 +1,7 @@
 // The shape of a Session (session.ts): what it persists about its
 // conversation, and the observers a hosting process gives it.
 
-import type { CheckoutResult, EffortLevel, PermissionMode, SecretRequest, Speed } from '../protocol.js';
+import type { CheckoutResult, EffortLevel, PartSpec, PermissionMode, SecretRequest, Speed } from '../protocol.js';
 import type { SessionTap } from './api/tap.js';
 import type { HarnessEvent } from './harness/types.js';
 import type { PreviewHooks } from './preview.js';
@@ -49,5 +49,9 @@ export interface SessionHooks {
   restart?(): void;
   event?(e: HarnessEvent): void; // every harness record, as the runner watches for refusals (out of credits, a denied model)
   turns?: TurnEvents; // telemetry (work 054): reports turns as facts, never steers them
+  /** The session's part as Org last told it (design 025 section 8.9); absent or null: a session with no part, which runs as before. */
+  part?(): PartSpec | null | undefined;
+  /** The note in front of the first message a harness is sent (part-note.ts); undefined, and never a promise, for a session with no part. */
+  note?(): Promise<string> | undefined;
   api?: SessionTap; // the session's API journal (work 084, api/tap.ts): hears turns, never steers them
 }

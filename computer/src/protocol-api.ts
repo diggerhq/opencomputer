@@ -17,7 +17,7 @@
 //   operation, so one idempotency key covers both.
 // - Ids: sessions `cs_…` (src/session-ids.ts); members are `usr_…` (Person.userId).
 
-import type { HostCredentials, ModelRoute, Person, RoleSpec, SessionSecret, SessionSpec } from './protocol.js';
+import type { HostCredentials, ModelRoute, PartSpec, Person, RoleSpec, SessionSecret, SessionSpec } from './protocol.js';
 
 /** Who acted, as every event and write carries it (API `Actor`). */
 export interface ApiActor {
@@ -134,7 +134,7 @@ export type GatewayToHostV4 =
    * Claim a spare and fork for `session` with no input (a session created over the API); answered by
    * `started`. `epoch` and `lastSeq` seed the writer's journal (seq continues at max(local, lastSeq) + 1).
    */
-  | { t: 'start'; id: string; session: SessionSpec; role?: RoleSpec | null; epoch: number; lastSeq: number;
+  | { t: 'start'; id: string; session: SessionSpec; role?: RoleSpec | null; part?: PartSpec | null; epoch: number; lastSeq: number;
       credentials?: HostCredentials; secrets?: SessionSecret[];
       model?: ModelRoute }
   /**

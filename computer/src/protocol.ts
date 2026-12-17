@@ -131,10 +131,35 @@ export interface SessionSpec {
   harness?: HarnessName;
   /** Work 118: what the session is in the work it belongs to (the `start` frame's); absent or null: a thread like any other. */
   role?: RoleSpec | null;
+  /** Design 025 section 8.9: the session's part, from Org (the `start` frame's); absent or null: a session Org has told no part, which runs as before. */
+  part?: PartSpec | null;
 }
 
 /** A session's role (work 118): a track's own session, or the one a person's start box opened. */
 export type RoleSpec = { name: 'track'; trackId: string } | { name: 'start' };
+
+export type Part = 'area' | 'work' | 'helper';
+
+/**
+ * A session's part in the areas and work model (design 025 section 8.9): one type for Org, the
+ * host protocol and the runner. The part is fixed for the session's life; the facts around it
+ * change, and a `part` frame brings the new ones.
+ */
+export interface PartSpec {
+  part: Part;
+  areaId: string;
+  areaName: string | null;
+  /** Work; a helper under work. */
+  workId?: string;
+  /** The work's title. */
+  title?: string;
+  /** Helper: the session that started it. */
+  parent?: string;
+  /** Area. */
+  heldTo?: string | null;
+  /** The area's instructions, written by the person. */
+  instructions?: string;
+}
 
 /**
  * Telemetry trace context (work 054): minted by the gateway per message and
@@ -370,6 +395,8 @@ export type GatewayToHost =
   | { t: 'credentials'; credentials: HostCredentials; models?: ModelRoutes }
   /** A session's secrets changed: the host passes them to its runner, if one is running. */
   | { t: 'secrets'; sessionKey: string; secrets: SessionSecret[] }
+  /** Design 025 section 8.9: a field of a running session's part changed. The host passes it to the session's runner, if one is running; it starts no turn. */
+  | { t: 'part'; sessionId: string; part: PartSpec }
   /** A push to a repository: fetch it in every workspace that has it (D4). */
   | { t: 'pushed'; repo: string; ref: string }
   | { t: 'token'; id: string; result?: GitHubToken; error?: string }
@@ -428,6 +455,8 @@ export type HostToRunner =
   | { t: 'claim'; id: string; session: SessionSpec & { forkPath: string }; api?: RunnerApi }
   /** The session's owner changed (their name or email became known): commits from now on carry it. */
   | { t: 'owner'; owner: Person }
+  /** Design 025 section 8.9: the session's part as it now is. The runner stores it and tells the model what changed with its next input; it starts no turn. */
+  | { t: 'part'; sessionId: string; part: PartSpec }
   /** Work 103: the previews a thread's container had before it stopped; once per start of the container, after `secrets` and before the first `deliver`. */
   | { t: 'preview-ports'; ports: { port: number; name: string }[] } | HostToRunnerV4;
 

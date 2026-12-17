@@ -355,6 +355,12 @@ async function onGateway(m: GatewayToHost) {
       if (r) send(r.sock, { t: 'secrets', secrets: m.secrets } satisfies HostToRunner);
       return;
     }
+    case 'part': {
+      // A session without a runner needs none: its next start carries the current part (design 025 section 8.9).
+      // Runners are kept by session key, so every one is told and the session's own takes it (runner/main.ts).
+      for (const r of runners.values()) send(r.sock, { t: 'part', sessionId: m.sessionId, part: m.part } satisfies HostToRunner);
+      return;
+    }
     case 'pushed':
       // Only a push to the branch forks start from fetches (not sessions' own sp/* branches).
       if (!workspacesEnabled()) return;

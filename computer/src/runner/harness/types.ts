@@ -23,6 +23,7 @@ import type { SessionHooks } from '../session.js';
 import type { SessionStatus } from '../thread.js';
 import type { EffortLevel, HarnessName, PermissionMode, Speed } from '../../protocol.js';
 import type { Naming } from './title.js';
+import type { PartOf } from '../part-rules.js';
 
 export type HarnessId = HarnessName;
 
@@ -274,6 +275,8 @@ export interface StartSpec {
   /** May this call run: the person's answer, or the mode's. */
   gate: Gate;
   tools: CalvinTools;
+  /** The session's part and starting surface (design 025 section 8.9); absent: a session with no part. */
+  of?: PartOf | null;
 }
 
 /** Compacting between turns, where a harness can (Claude's fork compaction). */

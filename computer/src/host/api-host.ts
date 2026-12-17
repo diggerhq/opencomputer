@@ -398,7 +398,7 @@ export function apiHost(d: ApiHostDeps) {
 
   async function start(m: Extract<GatewayToHost, { t: 'start' }>) {
     const sessionId = m.session.sessionId ?? m.session.key;
-    const spec = { ...m.session, role: m.role ?? null };
+    const spec = { ...m.session, role: m.role ?? null, ...(m.part ? { part: m.part } : {}) };
     seed(spec, spec.sessionId, m.epoch, m.lastSeq);
     const started = d.start(spec, { credentials: m.credentials, secrets: m.secrets, model: m.model });
     if (isSessionId(sessionId)) {

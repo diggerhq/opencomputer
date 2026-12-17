@@ -14,8 +14,10 @@ import { type CanUseTool, type EffortLevel, type HookCallbackMatcher, type HookE
   prewarm, query } from '@anthropic-ai/claude-agent-sdk';
 import type { Inbox } from './inbox.js';
 import { DEFAULT_EFFORT } from '../../../tiers.js';
+import { appended, type PartOf } from '../../part-rules.js';
 import { SYSTEM_APPEND } from '../../system-prompt.js';
 import { READ_THREAD_TOOL } from '../../threads.js';
+import { blockedTools } from './part-tools-blocked.js';
 import { workspacePrompt } from './workspace-prompt.js';
 
 export interface HarnessSpec {
@@ -36,6 +38,11 @@ export interface HarnessSpec {
   forkTo?: string;
   /** While true, every permission is denied without asking (a fork nobody watches). */
   deny?: () => boolean;
+  /**
+   * The session's part and starting surface (design 025 section 8.9): which part rule and surface text the
+   * appended prompt carries, and which of the harness's tools it does not get. Absent or no part: as before parts.
+   */
+  of?: PartOf | null;
 }
 
 const DENIED = { behavior: 'deny', message: 'Not now: this conversation is being compacted.' } as const;
@@ -43,7 +50,7 @@ const DENIED = { behavior: 'deny', message: 'Not now: this conversation is being
 /** What a spare is started with: everything but the session. */
 export type SpareSpec = Pick<HarnessSpec, 'canUseTool' | 'calvin' | 'hooks'>;
 /** What a claim sets: the session's folder, mode, model, effort and speed. */
-export type ClaimSpec = Pick<HarnessSpec, 'cwd' | 'mode' | 'model' | 'effort' | 'fast'>;
+export type ClaimSpec = Pick<HarnessSpec, 'cwd' | 'mode' | 'model' | 'effort' | 'fast' | 'of'>;
 
 const SYSTEM_PROMPT = { type: 'preset', preset: 'claude_code', append: SYSTEM_APPEND, snapshot: true } as const;
 
@@ -91,16 +98,17 @@ export function startHarness(inbox: Inbox, h: HarnessSpec): Query {
   const base = shared({ ...h, canUseTool }, h.fast);
   // The fork's AGENTS.md in the system prompt, where its cache is shared across sessions (workspace-prompt.ts).
   const ws = workspacePrompt(h.cwd);
+  // With a part the appended text is always set: the surface's, the part rule, then the workspace's (part-rules.ts).
+  const append = appended(h.of, ws?.append);
+  const blocked = blockedTools(h.of?.part);
   return query({
     prompt: inbox,
     options: {
       ...base,
-      ...(ws
-        ? {
-            systemPrompt: { ...SYSTEM_PROMPT, append: SYSTEM_APPEND + ws.append },
-            settings: { ...(base.settings as object), claudeMdExcludes: ws.exclude },
-          }
-        : {}),
+      ...(append ? { systemPrompt: { ...SYSTEM_PROMPT, append } } : {}),
+      ...(ws ? { settings: { ...(base.settings as object), claudeMdExcludes: ws.exclude } } : {}),
+      // The harness tools a part does not get (part-tools-blocked.ts); the PreToolUse hook denies the same names.
+      ...(blocked.length ? { disallowedTools: blocked } : {}),
       cwd: h.cwd,
       resume: h.sdkSessionId,
       ...(h.forkTo ? { forkSession: true, sessionId: h.forkTo } : {}),
@@ -121,15 +129,23 @@ export function prewarmHarness(h: SpareSpec): Promise<SpareProcess> {
 /** The spare becomes the session's harness; `spare.claimed` says whether it took (refused: start one cold). */
 export function claimHarness(spare: SpareProcess, inbox: Inbox, c: ClaimSpec): Query {
   const ws = workspacePrompt(c.cwd);
+  const append = appended(c.of, ws?.append);
+  const blocked = blockedTools(c.of?.part);
   return spare.claim({
     prompt: inbox,
     options: {
       cwd: c.cwd,
       permissionMode: c.mode,
       model: c.model,
-      settings: { effortLevel: c.effort, fastMode: c.fast, ...(ws ? { claudeMdExcludes: ws.exclude } : {}) },
+      settings: {
+        effortLevel: c.effort,
+        fastMode: c.fast,
+        ...(ws ? { claudeMdExcludes: ws.exclude } : {}),
+        // A claim cannot set `disallowedTools` (fixed at prewarm), so the part's blocked tools are deny rules in the overlay.
+        ...(blocked.length ? { permissions: { deny: blocked } } : {}),
+      },
       // Replaces the prewarm's `append` (measured, SDK 0.3.295), so it carries Calvin's own text too.
-      ...(ws ? { appendSystemPrompt: SYSTEM_APPEND + ws.append } : {}),
+      ...(append ? { appendSystemPrompt: append } : {}),
     },
   });
 }

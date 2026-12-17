@@ -350,6 +350,7 @@ const parked = ss
   ? undefined
   : claudeSpare({
       gate: (name, input, ask) => s!.gate(name, input, ask),
+      part: () => ss?.part?.part,
       tools: { cwd: () => ss!.forkPath, hooks, sendFile: (...a) => s!.sendFile(...a), postCard: (...a) => s!.postCard(...a) },
     });
 const spare = parked && new Spare(parked.prewarm, { changed: sendSpare, died: (why) => (log.warn('spare harness:', why), quit()) });
@@ -365,7 +366,7 @@ async function claim(b: Bound, a?: RunnerApi) {
   if (!p || s) throw new Error(s ? 'already claimed' : 'no spare is parked');
   ensureSkills(b.forkPath); // project skills must be on disk before the claim scans them
   const session = bind(b);
-  const run = parked!.claim(p, { cwd: b.forkPath, mode: session.info.mode, model: session.model, effort: effortOf(session.info), speed: speedOf(session.info) });
+  const run = parked!.claim(p, { cwd: b.forkPath, mode: session.info.mode, model: session.model, effort: effortOf(session.info), speed: speedOf(session.info), of: session.spec().of });
   // `option_not_applied`: the model was refused, the session runs regardless; anything else did not take.
   const c = await p.claimed.catch((e) => {
     if (String(e?.message).startsWith('option_not_applied')) return e.claim as { parkedMs?: number } | undefined;

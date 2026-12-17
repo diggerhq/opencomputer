@@ -22,7 +22,8 @@
 // with it, and Session filters streamed text through `stream()` ahead of the
 // secrets filter, since the client only sees streamed text a chunk at a time.
 
-import { CANARY, SYSTEM_APPEND } from './system-prompt.js';
+import { PART_TEXTS } from './part-rules.js';
+import { APP_APPEND, CANARY, SYSTEM_APPEND } from './system-prompt.js';
 
 export const WITHHELD = '[withheld: internal instructions]';
 const SHINGLE = 8;
@@ -145,7 +146,7 @@ export class PromptGuard {
   ) {}
 
   private shingles() {
-    return (this.set ??= shingles([SYSTEM_APPEND]));
+    return (this.set ??= shingles([SYSTEM_APPEND, APP_APPEND, ...PART_TEXTS]));
   }
 
   /** `s` with any copy of Calvin's instructions withheld (every Slack call's strings). */

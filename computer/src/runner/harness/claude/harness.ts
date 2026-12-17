@@ -37,6 +37,8 @@ import {
 } from '../types.js';
 import { claudeGate } from './gate.js';
 import { compactionHooks } from './hooks.js';
+import { partToolHooks } from './part-tools-blocked.js';
+import type { Part } from '../../../protocol.js';
 import { Inbox } from './inbox.js';
 import { type ClaimSpec, claimHarness, type HarnessSpec, prewarmHarness, startHarness } from './process.js';
 import { ShadowCompaction, type ShadowHost } from './shadow.js';
@@ -143,7 +145,8 @@ function processSpec(spec: StartSpec, t: Translator): HarnessSpec {
     fast: spec.speed !== 'standard',
     canUseTool: claudeGate(spec.gate),
     calvin: calvinServer(spec.tools),
-    hooks: compactionHooks((chars) => t.summarized(chars)),
+    hooks: { ...compactionHooks((chars) => t.summarized(chars), () => spec.of?.part), ...partToolHooks(() => spec.of?.part) },
+    of: spec.of,
   };
 }
 
@@ -194,14 +197,15 @@ export const claude: HarnessKind = {
  * start with, every per-session part reaching the session late-bound through
  * `late`, then claimed as that session's harness.
  */
-export function claudeSpare(late: { gate: Gate; tools: CalvinTools }) {
+export function claudeSpare(late: { gate: Gate; tools: CalvinTools; part?: () => Part | null | undefined }) {
+  const part = () => late.part?.();
   const t = new Translator();
   return {
     prewarm: () =>
       prewarmHarness({
         canUseTool: claudeGate(late.gate),
         calvin: calvinServer(late.tools),
-        hooks: compactionHooks((chars) => t.summarized(chars)),
+        hooks: { ...compactionHooks((chars) => t.summarized(chars), part), ...partToolHooks(part) },
       }),
     /** The parked process as the session's harness; `p.claimed` says whether it took. */
     claim(p: SpareProcess, c: Omit<ClaimSpec, 'effort' | 'fast'> & { effort: Effort; speed: Speed }): Running {

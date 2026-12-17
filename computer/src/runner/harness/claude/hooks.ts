@@ -5,6 +5,7 @@
 
 import type { HookCallbackMatcher, HookEvent } from '@anthropic-ai/claude-agent-sdk';
 import { subagentWorkspaceHook } from './workspace-prompt.js';
+import type { Part } from '../../../protocol.js';
 
 /**
  * Calvin's keep-list, sent as the compaction's custom instructions through a
@@ -22,11 +23,29 @@ export const KEEP_LIST = [
   'Drop tool output that can be read again.',
 ].join('\n');
 
-/** The harness's hooks: the compaction's keep-list in, the summary's length out; a subagent's workspace instructions (workspace-prompt.ts). */
-export function compactionHooks(onSummary: (chars: number) => void): Partial<Record<HookEvent, HookCallbackMatcher[]>> {
+/**
+ * The keep-list of a session with a part (design 025 section 8.11): its opening line names no
+ * surface, the items above stay, and five are added. One list for every part.
+ */
+export const PART_KEEP_LIST = [
+  'A person directs this work through a platform; the summary is all later turns will have. Keep, in their own words where short:',
+  ...KEEP_LIST.split('\n').slice(1, -1),
+  "- what this session is (an area's, a work's, or a helper) and every id in its note (ar_…, wk_…, cs_…);",
+  '- the standing as last reported, word for word: aim, where it stands, next, when the person hears next, what is awaited;',
+  '- every open ask by id with its line, and every decision recorded with decided;',
+  '- the sessions you started, by id, and what each was for;',
+  "- for an area: where each of the person's recent lines went.",
+  'Drop tool output that can be read again.',
+].join('\n');
+
+/**
+ * The harness's hooks: the compaction's keep-list in, the summary's length out; a subagent's workspace instructions
+ * (workspace-prompt.ts). `part` is read at each compaction, so a spare's hooks serve the session that claims it.
+ */
+export function compactionHooks(onSummary: (chars: number) => void, part?: () => Part | null | undefined): Partial<Record<HookEvent, HookCallbackMatcher[]>> {
   return {
     SubagentStart: [subagentWorkspaceHook()],
-    PreCompact: [{ hooks: [async () => ({ systemMessage: KEEP_LIST })] }],
+    PreCompact: [{ hooks: [async () => ({ systemMessage: part?.() ? PART_KEEP_LIST : KEEP_LIST })] }],
     PostCompact: [
       {
         hooks: [

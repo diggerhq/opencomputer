@@ -1,7 +1,7 @@
 import type { HookInput, SDKMessage } from '@anthropic-ai/claude-agent-sdk';
 import { describe, expect, it } from 'vitest';
 import { Compaction, type CompactionFact } from './compaction.js';
-import { KEEP_LIST, compactionHooks } from './harness/claude/hooks.js';
+import { KEEP_LIST, PART_KEEP_LIST, compactionHooks } from './harness/claude/hooks.js';
 import { Translator } from './harness/claude/translate.js';
 import type { Task } from './segment.js';
 
@@ -138,5 +138,21 @@ describe('compactionHooks', () => {
     expect(out).toEqual({ systemMessage: KEEP_LIST });
     for (const kept of ['task as the person asked', 'decision', 'file paths', 'pull request', 'open questions', 'preferences'])
       expect(KEEP_LIST).toContain(kept);
+  });
+
+  it('a session with a part gets the keep-list that names no surface, with the five added items; the part is read at each compaction', async () => {
+    let part: 'area' | 'work' | null = null;
+    const pre = compactionHooks(() => {}, () => part).PreCompact![0].hooks[0];
+    const run = () => pre({ hook_event_name: 'PreCompact', trigger: 'auto', custom_instructions: null } as HookInput, undefined, { signal: new AbortController().signal });
+    expect(await run()).toEqual({ systemMessage: KEEP_LIST });
+    part = 'work';
+    expect(await run()).toEqual({ systemMessage: PART_KEEP_LIST });
+    const lines = PART_KEEP_LIST.split('\n');
+    expect(lines[0]).toBe('A person directs this work through a platform; the summary is all later turns will have. Keep, in their own words where short:');
+    expect(PART_KEEP_LIST).not.toContain('Slack');
+    for (const kept of KEEP_LIST.split('\n').slice(1)) expect(lines).toContain(kept);
+    for (const added of ['every id in its note (ar_…, wk_…, cs_…)', 'the standing as last reported, word for word', 'every open ask by id with its line', 'the sessions you started, by id', "where each of the person's recent lines went"])
+      expect(PART_KEEP_LIST).toContain(added);
+    expect(lines.at(-1)).toBe('Drop tool output that can be read again.');
   });
 });

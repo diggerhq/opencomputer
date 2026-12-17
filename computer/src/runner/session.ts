@@ -35,6 +35,7 @@ import { ReminderFilter } from './stream.js';
 import { SILENT } from './system-prompt.js';
 import { close, type Compactor, type Gate, type Harness, type HarnessEvent, type HarnessKind, type Running, type StartSpec, type TaskRecord } from './harness/types.js';
 import { claude } from './harness/claude/harness.js';
+import { blocked } from './harness/claude/part-tools-blocked.js';
 import type { SessionStatus, ThreadInfo } from './thread.js';
 import { isSurface, SlackSurface, type Surface } from './api/surface.js';
 import type { SentFrom } from './api/tap.js';
@@ -91,7 +92,7 @@ export class Session {
   private thinking = new ThinkingCards(this.timeline, () => this.hooks.turns?.thinkingShown());
   readonly compaction = new Compaction(
     this.timeline,
-    (f) => ((this.noted = false), this.hooks.turns?.compacted(f)),
+    (f) => ((this.noted = false), this.renote(), this.hooks.turns?.compacted(f)),
     () => this.busy,
   );
   readonly shadow: Compactor;
@@ -192,8 +193,12 @@ export class Session {
     if (stopping) this.hooks.api?.sent(text, userId, false, from);
     if (stopping) await (this.hooks.turns?.interrupting('interrupted'), this.stopTurn());
     else if (this.busy) this.rotate();
-    const h = this.ensureHarness();
-    const body = this.notes.with(this.noted ? text : prefaced(this.hooks.work, text));
+    let h = this.ensureHarness();
+    // A session with a part is told its facts (part-note.ts), read from Org now; with no part `note` is undefined and nothing waits.
+    const note = this.noted ? undefined : this.hooks.note?.();
+    const front = note && (await note);
+    if (note) h = this.ensureHarness();
+    const body = this.notes.with(this.noted ? text : front ? `${front}\n\n${text}` : prefaced(this.hooks.work, text));
     (this.used = true), (this.noted = true);
     if (this.busy) this.pending = true;
     if (!stopping) this.hooks.api?.sent(text, userId, this.busy && !urgent, from);
@@ -282,7 +287,13 @@ export class Session {
   /** What a harness for this session starts with, now. */
   spec(): StartSpec {
     const { cwd, sdkSessionId, mode } = this.info;
-    return { cwd, resume: sdkSessionId, mode, model: this.model, effort: effortOf(this.info), speed: speedOf(this.info), gate: this.gate, tools: { cwd: () => cwd, hooks: this.hooks, sendFile: this.sendFile, postCard: this.postCard } };
+    const part = this.hooks.part?.()?.part;
+    return { cwd, resume: sdkSessionId, mode, model: this.model, effort: effortOf(this.info), speed: speedOf(this.info), gate: this.gate, tools: { cwd: () => cwd, hooks: this.hooks, sendFile: this.sendFile, postCard: this.postCard }, ...(part ? { of: { part, slack: this.thread.slack } } : {}) };
+  }
+
+  /** The harness compacted inside a turn: a fresh note goes into it at its next tool boundary (design 025 section 8.9); between turns the next message carries it. */
+  private renote() {
+    if (this.busy) void this.hooks.note?.()?.then((n) => this.busy && !this.noted && ((this.noted = true), this.notes.add(n)));
   }
 
   /** A claimed spare's harness (work 069, harness/claude/spare.ts): already up, as a prewarmed one is. */
@@ -299,8 +310,11 @@ export class Session {
     void this.pump(run);
   }
 
-  readonly gate: Gate = async (name, input, ask) =>
-    (this.shadow.cancel(), ask.kind === 'question') ? questionPrompt(this, input as any, ask.id, ask.signal) : permissionPrompt(this, name, input, ask);
+  readonly gate: Gate = async (name, input, ask) => {
+    const no = blocked(this.hooks.part?.()?.part, name); // what a part does not get, for a harness that was not told at its start
+    if (no) return { behavior: 'deny', message: no };
+    return (this.shadow.cancel(), ask.kind === 'question') ? questionPrompt(this, input as any, ask.id, ask.signal) : permissionPrompt(this, name, input, ask);
+  };
 
   private async pump(run: Running) {
     const record = (e: HarnessEvent) => {
