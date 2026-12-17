@@ -57,9 +57,11 @@ export function Needs({ loc }: { loc: Extract<Location, { screen: 'needs' }> }) 
   useEffect(() => {
     if (arrived.current || !loaded) return
     arrived.current = true
+    // Selected again even when the address already held it, so the box points at it.
     const named = loc.ask && v.needs.find((n) => needKey(n) === loc.ask)
-    const first = named || v.needs[0]
-    if (first && !(sel?.kind === 'ask' && v.needs.some((n) => needKey(n) === sel.id))) areas.select({ kind: 'ask', id: needKey(first) })
+    const held = sel?.kind === 'ask' && v.needs.find((n) => needKey(n) === sel.id)
+    const first = named || held || v.needs[0]
+    if (first) areas.select({ kind: 'ask', id: needKey(first) })
   }, [loaded, loc.ask, v.needs, sel, areas])
 
   // The selection moved by a key stays in sight.

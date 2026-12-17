@@ -128,7 +128,7 @@ function OrgAsk({
                 onClick={() => areas.answer(ask.id, { choice: b.id }, b.label)}
               >
                 {b.label}
-                {selected && i < 4 && <Kbd className={cn('ml-1', b.recommended && 'bg-transparent text-inherit opacity-70')}>{i + 1}</Kbd>}
+                {selected && i < 4 && <Kbd className={cn('ml-1', b.recommended && 'bg-primary-foreground/15 text-inherit shadow-none')}>{i + 1}</Kbd>}
               </Button>
             ))}
           </div>
@@ -172,7 +172,7 @@ function ProvideText({ ask, selected, onSelect }: { ask: AskRowT; selected: bool
       />
       <Button size="sm" disabled={!text.trim()} onClick={send}>
         Send
-        {selected && !text && <Kbd className="ml-1 bg-transparent text-inherit opacity-70">1</Kbd>}
+        {selected && !text && <Kbd className="ml-1 bg-primary-foreground/15 text-inherit shadow-none">1</Kbd>}
       </Button>
     </div>
   )
@@ -236,7 +236,7 @@ function ProvideFile({ ask, selected, onSelect }: { ask: AskRowT; selected: bool
       <div className="mt-2 flex items-center gap-2">
         <Button size="sm" disabled={!file || state === 'sending'} onClick={() => void send()}>
           {state === 'sending' ? 'Sending…' : 'Send'}
-          {selected && state !== 'sending' && <Kbd className="ml-1 bg-transparent text-inherit opacity-70">1</Kbd>}
+          {selected && state !== 'sending' && <Kbd className="ml-1 bg-primary-foreground/15 text-inherit shadow-none">1</Kbd>}
         </Button>
         {file && state !== 'sending' && (
           <Button size="sm" variant="ghost" className="text-muted-foreground" onClick={() => setFile(null)}>
@@ -335,7 +335,7 @@ function SessionAsk({
           <div className="mt-2.5 flex flex-wrap items-center gap-2">
             <Button size="sm" variant={shown || besideOpen ? 'outline' : 'default'} aria-expanded={shown || besideOpen} onClick={toggle}>
               {shown || besideOpen ? 'Close' : 'Open'}
-              {selected && <Kbd className={cn('ml-1', !(shown || besideOpen) && 'bg-transparent text-inherit opacity-70')}>1</Kbd>}
+              {selected && <Kbd className={cn('ml-1', !(shown || besideOpen) && 'bg-primary-foreground/15 text-inherit shadow-none')}>1</Kbd>}
             </Button>
             {besideOpen && <span className="text-faint text-meta">The plan is open beside the list</span>}
           </div>
