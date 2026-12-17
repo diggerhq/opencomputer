@@ -6,7 +6,8 @@ import type { Principal } from "../src/auth/principal.js";
 import { FEED_CODECS, FEED_KINDS, FEED_TIES, STEPS, feedKey, type ColumnCodec, type FeedTable } from "../src/actors/org/schema.js";
 import { feedRow } from "../src/actors/org/feed-rows.js";
 import type { Raw } from "../src/actors/org/records.js";
-import { chunked, feed, publishFrame } from "../src/actors/org/feed.js";
+import { LIVE_PROTOCOL } from "../src/actors/live/contract.js";
+import { chunked, feed, mutate, publishFrame } from "../src/actors/org/feed.js";
 import { CHUNK_ROWS } from "../src/actors/org/limits.js";
 import { patchSession } from "../src/actors/org/sessions.js";
 import { emptySummary } from "../src/actors/org/summary.js";
@@ -232,6 +233,17 @@ describe("a write of many rows", () => {
       expect(frame.more).toBe(false);
       expect(frame.rows.filter((r) => r.kind === "pref")).toHaveLength(prefs);
       expect(sql.exec("SELECT owner FROM session UNION ALL SELECT owner FROM track")).toEqual([{ owner: "usr_a" }, { owner: "usr_a" }]);
+    });
+  });
+});
+
+describe("the protocol number", () => {
+  it("is Live's, in a feed frame and in a mutation's reply", async () => {
+    await withOrg((sql) => {
+      expect(LIVE_PROTOCOL).toBe(1);
+      seedAll(sql, "cs_0000000000000001", "usr_a", "org");
+      expect(feed(sql, Date.now(), A, {})).toMatchObject({ protocol: LIVE_PROTOCOL });
+      expect(mutate(sql, Date.now(), A, { name: "thread.keep", args: { sid: "cs_0000000000000001", keep: true } }, "h")).toMatchObject({ protocol: LIVE_PROTOCOL, version: head(sql) });
     });
   });
 });

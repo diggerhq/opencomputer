@@ -6,6 +6,8 @@ import type { Access, Principal } from "../../auth/principal.js";
 import type { Dead } from "../../durable/outbox.js";
 import type { Reply } from "../../durable/rpc-reply.js";
 import type { PublicComputerState } from "../computer/contract.js";
+// The protocol number a feed frame and a mutation's reply carry is Live's: one constant (work 171, 3.1).
+import type { LIVE_PROTOCOL } from "../live/contract.js";
 import type { Summary } from "../session-log/contract.js";
 import type { Attachment, AttachmentFailure, AttachmentMeta, AttachmentSpec } from "./attachments.js";
 
@@ -156,7 +158,7 @@ export interface SessionPage {
 // ------------------------------------------------------------------ Org (36.1)
 
 export type FeedFrame = {
-  protocol: 1;
+  protocol: typeof LIVE_PROTOCOL;
   org: string;
   subject: string;
   /** Cursors; `from` is null for a snapshot. */
@@ -198,7 +200,7 @@ export type MergeFacts = { number: number; base: string; head: string; method: M
 export type RevertFacts = { number: number; url: string; title: string; merged: boolean; why: string | null };
 export type MutateReply =
   /** `version`: the feed version that holds the effect; a client's feed that reached it shows it. */
-  | { protocol: 1; version: number; value?: unknown }
+  | { protocol: typeof LIVE_PROTOCOL; version: number; value?: unknown }
   | { error: { code: "refused" | "not_found" | "taken" | "conflict" | "idempotency_conflict" | "invalid_request" | "forbidden"; message?: string; reason?: string; [field: string]: unknown } };
 export type Overview = { tracks: unknown[]; threads: unknown[] };
 export type SlackEcho =

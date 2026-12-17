@@ -3,6 +3,7 @@
 
 import type { FeedFrame, FeedPush, MutateReply, MutateRequest, Occurrence, Row, SummaryPub } from "./contract.js";
 import type { Summary } from "../session-log/contract.js";
+import { LIVE_PROTOCOL } from "../live/contract.js";
 import { cursor } from "../../durable/cursor.js";
 import { platformPrincipal, type Principal } from "../../auth/principal.js";
 import type { Sql } from "../../durable/sql.js";
@@ -105,7 +106,7 @@ export function feed(sql: Sql, now: number, p: Principal, q: { after?: string; k
             .filter((g) => kinds.includes(g.kind as FeedTable));
 
     const frame: FeedFrame = {
-      protocol: 1,
+      protocol: LIVE_PROTOCOL,
       org: meta.org ?? p.org,
       subject: p.subject,
       from: snapshot ? null : cursor.encode("f", [after]),
@@ -190,9 +191,9 @@ export function occurrences(sql: Sql, p: Principal, q: { after?: string; limit?:
 
 type MutateError = Extract<MutateReply, { error: unknown }>["error"];
 
-function apply(tx: Tx, p: Principal, m: MutateRequest): { protocol: 1; value?: unknown } | { error: MutateError } {
+function apply(tx: Tx, p: Principal, m: MutateRequest): { protocol: typeof LIVE_PROTOCOL; value?: unknown } | { error: MutateError } {
   const out = runMutation(tx, p, m.name, m.args, { person: m.person, merge: m.merge, revert: m.revert });
-  if (out.ok) return { protocol: 1, ...(out.value !== undefined ? { value: out.value } : {}) };
+  if (out.ok) return { protocol: LIVE_PROTOCOL, ...(out.value !== undefined ? { value: out.value } : {}) };
   const { ok: _ok, ...error } = out;
   return { error: error as MutateError };
 }
