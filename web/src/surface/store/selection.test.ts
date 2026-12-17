@@ -7,7 +7,6 @@ import { describe, expect, it, vi } from 'vitest'
 import type {
   FeedFrame,
   PlaceRow,
-  ResultRow,
   Row,
   SessionRow,
 } from '@opencomputer/sdk/computer'
