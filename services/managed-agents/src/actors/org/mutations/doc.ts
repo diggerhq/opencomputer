@@ -21,7 +21,7 @@ export type Span = { from: number; to: number; by: string };
 
 const lines = (text: string): string[] => (text === "" ? [] : text.split("\n"));
 
-function validSpans(v: unknown, count: number): v is Span[] {
+export function validSpans(v: unknown, count: number): v is Span[] {
   return (
     Array.isArray(v) &&
     v.length <= 1000 &&

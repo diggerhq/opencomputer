@@ -37,9 +37,20 @@ const columnsOf = (sql: Sql, table: string): string[] => sql.exec<{ name: string
 
 describe("the feed tables' column codecs", () => {
   // The name sets `feedRow` read before the codecs: a time or a boolean by its name in any table, JSON by table.
-  const TIMES = ["done_at", "brought_back_at", "earlier_at", "stand_at", "state_at", "at", "created_at"];
-  const BOOLS = ["keep", "blocked"];
-  const JSONS: Partial<Record<FeedTable, string[]>> = { track: ["former_names"], result: ["meta", "pull"], proposal: ["args"], doc: ["spans"], pref: ["value"], op: ["args", "inverse", "fields"] };
+  // With the tables of areas and work (025 section 8.5): their times and booleans by name too, their JSON by table.
+  const TIMES = ["done_at", "brought_back_at", "earlier_at", "stand_at", "state_at", "at", "created_at", "archived_at", "hear_next_at", "wait_at", "finished_at", "ended_at", "lapsed_at", "opened_at", "closed_at", "prev_at"];
+  const BOOLS = ["keep", "blocked", "is_default"];
+  const JSONS: Partial<Record<FeedTable, string[]>> = {
+    track: ["former_names"],
+    result: ["meta", "pull"],
+    proposal: ["args"],
+    doc: ["spans"],
+    pref: ["value"],
+    op: ["args", "inverse", "fields"],
+    work: ["wait"],
+    ask: ["options", "answer"],
+    notes: ["spans"],
+  };
 
   it("declare, for every table, the columns the name sets coded, and only columns it has", async () => {
     await withOrg((sql) => {
@@ -105,10 +116,10 @@ describe("the feed tables' ties", () => {
   it("name columns the tables have: the moves `setAccess` listed, and the owners `linkPerson` re-keyed", async () => {
     await withOrg((sql) => {
       const tied = (which: "session" | "owner") => Object.fromEntries(FEED_KINDS.filter((t) => FEED_TIES[t][which] !== undefined).map((t) => [t, FEED_TIES[t][which]]));
-      expect(tied("session")).toEqual({ session: "id", place: "session_id", result: "session_id", op: "session_id", proposal: "target" });
-      expect(tied("owner")).toEqual({ session: "owner", track: "owner" });
+      expect(tied("session")).toEqual({ session: "id", place: "session_id", result: "session_id", op: "session_id", proposal: "target", work: "session_id", ask: "session_id" });
+      expect(tied("owner")).toEqual({ session: "owner", track: "owner", area: "owner" });
       for (const table of FEED_KINDS) for (const column of Object.values(FEED_TIES[table])) expect(columnsOf(sql, table), `${table}.${column}`).toContain(column);
-      expect(FEED_KINDS.map(feedKey)).toEqual(["id", "session_id", "id", "id", "id", "track_id", "session_id", "key", "id", "id"]);
+      expect(FEED_KINDS.map(feedKey)).toEqual(["id", "session_id", "id", "id", "id", "track_id", "session_id", "key", "id", "id", "id", "id", "id", "subject", "area_id"]);
     });
   });
 
@@ -119,7 +130,7 @@ describe("the feed tables' ties", () => {
       seedAll(sql, "cs_0000000000000002", "usr_a", "org");
       expect(patchSession(sql, Date.now(), A, id, { access: { mode: "owner" } })).toMatchObject({ ok: true });
       const mine = "member:usr_a";
-      expect(audiences(sql)).toEqual({ session: [mine, "org"], place: [mine, "org"], track: ["org", "org"], result: [mine, "org"], proposal: [mine, "org"], doc: ["org", "org"], read: [mine, mine], pref: [], machine: [], op: [mine, "org"] });
+      expect(audiences(sql)).toEqual({ session: [mine, "org"], place: [mine, "org"], track: ["org", "org"], result: [mine, "org"], proposal: [mine, "org"], doc: ["org", "org"], read: [mine, mine], pref: [], machine: [], op: [mine, "org"], area: [], work: [], ask: [], seen: [], notes: [] });
       expect(gone(sql)).toEqual([
         { kind: "op", id: `op_${id}`, audience: "org" },
         { kind: "place", id, audience: "org" },
@@ -137,6 +148,30 @@ describe("the feed tables' ties", () => {
     });
   });
 
+  it("move a work and its asks with their session's access, and leave an area's rows its owner's", async () => {
+    await withOrg((sql) => {
+      const id = "cs_0000000000000001";
+      const mine = "member:usr_a";
+      seedAll(sql, id, "usr_a", "org");
+      transact(sql, Date.now(), (tx) => {
+        const v = tx.version();
+        sql.exec("INSERT INTO area (id, owner, name, is_default, created_at, version, audience) VALUES ('ar_1', 'usr_a', 'General', 1, 1, ?, ?)", v, mine);
+        sql.exec("INSERT INTO work (id, area_id, session_id, position, created_at, created_by, version, audience) VALUES ('wk_0000000000000001', 'ar_1', ?, 1, 1, 'user:usr_a', ?, 'org')", id, v);
+        sql.exec("INSERT INTO ask (id, work_id, session_id, for_member, by, source, kind, line, why, state, opened_at, version, audience) VALUES ('ask_1', 'wk_0000000000000001', ?, 'usr_a', 'agent:x', 'agent', 'provide', 'l', 'w', 'open', 1, ?, 'org')", id, v);
+        sql.exec("INSERT INTO seen (member, subject, at, version, audience) VALUES ('usr_a', 'wk_0000000000000001', 1, ?, ?)", v, mine);
+        sql.exec("INSERT INTO notes (area_id, rev, text, spans, version, audience) VALUES ('ar_1', 1, '', '[]', ?, ?)", v, mine);
+      });
+      expect(patchSession(sql, Date.now(), A, id, { access: { mode: "owner" } })).toMatchObject({ ok: true });
+      expect(audiences(sql)).toMatchObject({ area: [mine], work: [mine], ask: [mine], seen: [mine], notes: [mine] });
+      expect(gone(sql).filter((g) => ["area", "work", "ask", "seen", "notes"].includes(g.kind))).toEqual([
+        { kind: "ask", id: "ask_1", audience: "org" },
+        { kind: "work", id: "wk_0000000000000001", audience: "org" },
+      ]);
+      const version = sql.exec<{ version: number }>("SELECT version FROM meta")[0]!.version;
+      for (const table of ["work", "ask"]) expect(sql.exec(`SELECT version FROM ${table}`), table).toEqual([{ version }]);
+    });
+  });
+
   it("move every row of a Slack person's audience to the member, and re-key what they own", async () => {
     await withOrg((sql) => {
       const from = "slack:T1:U1";
@@ -145,7 +180,7 @@ describe("the feed tables' ties", () => {
       seedAll(sql, "cs_0000000000000002", "usr_b", "org");
       linkPerson(sql, Date.now(), from, "usr_a");
       const mine = "member:usr_a";
-      expect(audiences(sql)).toEqual({ session: [mine, "org"], place: [mine, "org"], track: [mine, "org"], result: [mine, "org"], proposal: [mine, "org"], doc: [mine, "org"], read: [mine, "member:usr_b"], pref: [], machine: [], op: [mine, "org"] });
+      expect(audiences(sql)).toEqual({ session: [mine, "org"], place: [mine, "org"], track: [mine, "org"], result: [mine, "org"], proposal: [mine, "org"], doc: [mine, "org"], read: [mine, "member:usr_b"], pref: [], machine: [], op: [mine, "org"], area: [], work: [], ask: [], seen: [], notes: [] });
       expect(gone(sql).filter((g) => g.audience !== `member:${from}`)).toEqual([]);
       expect(gone(sql).map((g) => `${g.kind} ${g.id}`)).toEqual([`doc trk_${id}`, `op op_${id}`, `place ${id}`, `proposal prp_${id}`, `read ${id}`, `result res_${id}`, `session ${id}`, `track trk_${id}`]);
       expect(sql.exec("SELECT owner, writers FROM session ORDER BY id")).toEqual([
@@ -155,7 +190,10 @@ describe("the feed tables' ties", () => {
       expect(sql.exec("SELECT owner FROM track ORDER BY id")).toEqual([{ owner: "usr_a" }, { owner: "usr_b" }]);
       expect(sql.exec("SELECT audience FROM occurrence ORDER BY session_id")).toEqual([{ audience: mine }, { audience: "org" }]);
       const version = sql.exec<{ version: number }>("SELECT version FROM meta")[0]!.version;
-      for (const table of FEED_KINDS.filter((t) => t !== "pref" && t !== "machine")) expect(sql.exec(`SELECT version FROM ${table} WHERE audience = ?`, mine), table).toEqual([{ version }]);
+      // Every table `seedAll` writes a row of (it writes none of areas and work: `linkAreas` has its own tests).
+      const seeded = FEED_KINDS.filter((t) => !["pref", "machine", "area", "work", "ask", "seen", "notes"].includes(t));
+      expect(seeded).toEqual(["session", "place", "track", "result", "proposal", "doc", "read", "op"]);
+      for (const table of seeded) expect(sql.exec(`SELECT version FROM ${table} WHERE audience = ?`, mine), table).toEqual([{ version }]);
       expect(sql.exec<{ body: string }>("SELECT body FROM _owed WHERE call = 'Live.publish'").map((r) => JSON.parse(r.body))).toEqual([{ from: version - 1, to: version }]);
     });
   });

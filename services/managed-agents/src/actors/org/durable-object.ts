@@ -15,10 +15,10 @@ import { platformPrincipal, type Access, type Principal } from "../../auth/princ
 import { sqlOf, type Sql } from "../../durable/sql.js";
 import { unavailable } from "../../durable/unavailable.js";
 import { type ComputerRpc, type StartSpec } from "../computer/contract.js";
-import { type Attachment, type AttachmentFailure, type AttachmentMeta, type AttachmentSpec, type CreateSession, type DocRev, type FeedFrame, type GrantingInstallation, type RepositoriesQuery, type Repository, type RepositoryChoice, type ListQuery, type MachinePub, type MutateReply, type MutateRequest, type Occurrence, type OrgRpc, type OrgCiSettings, type OrgSettings, type OrgSettingsPatch, type Overview, type PlaceRow, type PullPub, type ResultRow, type ReviewRow, type Row, type SessionPage, type SessionPatch, type SessionRow, type SlackAccessDefault, type SummaryPub } from "./contract.js";
+import { type Attachment, type AttachmentFailure, type AttachmentMeta, type AttachmentSpec, type CreateSession, type DocRev, type FeedFrame, type GrantingInstallation, type RepositoriesQuery, type Repository, type RepositoryChoice, type ListQuery, type MachinePub, type MutateReply, type MutateRequest, type AreaRead, type AreaReadReply, type OverviewQuery, type TellReply, type TellRequest, type Occurrence, type OrgRpc, type OrgCiSettings, type OrgSettings, type OrgSettingsPatch, type Overview, type PlaceRow, type PullPub, type ResultRow, type ReviewRow, type Row, type SessionPage, type SessionPatch, type SessionRow, type SlackAccessDefault, type SummaryPub } from "./contract.js";
 import { type LiveRpc } from "../live/contract.js";
 import { type Reply } from "../../durable/rpc-reply.js";
-import { type SessionLogRpc } from "../session-log/contract.js";
+import { type SessionLogRpc, type TurnAuthor } from "../session-log/contract.js";
 import { type SlackRpc } from "../slack/contract.js";
 import { computerSessionId } from "../../host-protocol/session-key.js";
 import { memberId } from "../../ids/session-ids.js";
@@ -38,6 +38,14 @@ import { readSession } from "./records.js";
 import { sessionIs, trackItRuns } from "./session-is.js";
 import type { PublishOwed } from "./tx.js";
 import * as work from "./work.js";
+import { areaDigest } from "./area-digest.js";
+import { FOLLOW } from "./area-wake.js";
+import { follow } from "./follow.js";
+import * as reads from "./area-reads.js";
+import { saidOf } from "./mutations/work-items.js";
+import { tell, type SaidFacts } from "./tell.js";
+import { crockfordId } from "../../ids/crockford.js";
+import { base64url } from "../../encoding/base64url.js";
 import { areasCarry } from "./areas-carry.js";
 import { AREAS_CARRY } from "./schema-step6.js";
 
@@ -76,7 +84,16 @@ export interface OrgOut {
   /** The attachments' object store, or null where none is configured: a delete is then nothing to do. */
   attachments(): Attachments | null;
   fetch: Fetch;
+  /**
+   * A turn as its session's log has it (025, section 8.8, "The cause of a change"): who wrote it and the
+   * person's line it carries; with `words`, its input and when it was accepted (a hand-on's). Null for a
+   * turn the log does not have. Optional: without it the logs are asked.
+   */
+  turnOf?(sessionId: string, turnId: string, words: boolean): Promise<TurnRead | null>;
 }
+
+export type TurnRead = TurnAuthor & { input: string | null; at: string | null };
+const TURN_ID = /^tn_[0-9a-z]{4,40}$/;
 
 const AGE_EVERY_MS = 60 * 60 * 1_000;
 
@@ -191,7 +208,7 @@ export class OrgDurableObject extends DurableObject<OrgEnv> implements OrgRpc {
       }
       case "SessionLog.wake": {
         // A turn for a track's agent or a parent session: what changed since the wake was owed (spec 40.6).
-        const input = work.digest(sql, sessionId, body.fromN as number, body.toN as number);
+        const input = areaDigest(sql, Date.now(), sessionId, body.fromN as number, body.toN as number) ?? work.digest(sql, sessionId, body.fromN as number, body.toN as number);
         return this.send("SessionLog.accept", { sessionId, id: body.id, kind: "turn", body: { input, ifBusy: "queue" } });
       }
       case "Slack.notify": {
@@ -243,6 +260,11 @@ export class OrgDurableObject extends DurableObject<OrgEnv> implements OrgRpc {
       // Armed by schema step 6 (schema-step6.ts): what the copy to areas and work left to ordinary transactions; re-arms itself until done.
       [AREAS_CARRY]: () => {
         areasCarry(sql, Date.now(), this.emit);
+        this.flush();
+      },
+      // Armed by every transaction for the next check that falls due (area-wake.ts); a backlog re-arms it.
+      [FOLLOW]: () => {
+        follow(sql, Date.now());
         this.flush();
       },
       age: () => {
@@ -361,10 +383,96 @@ export class OrgDurableObject extends DurableObject<OrgEnv> implements OrgRpc {
   async mutate(p: Principal, m: MutateRequest): Promise<MutateReply> {
     this.seen(p);
     const hash = await hashOf({ name: m.name, args: m.args });
-    const out = feeds.mutate(this.sql, Date.now(), p, m, hash);
+    const out = feeds.mutate(this.sql, Date.now(), p, m, hash, await this.turnFacts(p, m));
     // What the mutation reports to analytics, if it does (`reportOf`): as often as it is accepted, a retry's replay too.
     const fact = "error" in out ? null : reportOf(p, m.name, m.args);
     if (fact) this.reportShare(p, fact);
+    this.flush();
+    return out;
+  }
+
+  /** A turn as its log has it; null when it has none, cannot be asked, or the id is not a turn's. */
+  private async turnOf(sessionId: string, turnId: string, words: boolean): Promise<TurnRead | null> {
+    if (!TURN_ID.test(turnId) || !readSession(this.sql, sessionId)) return null;
+    try {
+      if (this.out.turnOf) return await this.out.turnOf(sessionId, turnId, words);
+      const log = logOf(this.env, sessionId);
+      const author = await log.turnAuthor(turnId);
+      if (!author) return null;
+      if (!words) return { ...author, input: null, at: null };
+      const read = await log.turn(turnId, {}, platformPrincipal(this.org));
+      return { ...author, input: read.ok ? read.turn.input : null, at: read.ok ? read.turn.createdAt : null };
+    } catch (error) {
+      // A cause that cannot be read is no cause: the op is written without one, never with the caller's word for it.
+      this.emit("org.turn_unread", { sessionId, error: error instanceof Error ? error.message : String(error) });
+      return null;
+    }
+  }
+
+  /**
+   * What the logs say of the turn a call was made in and of the turn its `said` names (025, section
+   * 8.8): the cause is the person's line the turn carries, else the turn itself. Asked before the transaction.
+   */
+  private async turnFacts(p: Principal, m: Pick<MutateRequest, "turn" | "args">): Promise<feeds.TurnFacts> {
+    const facts: feeds.TurnFacts = {};
+    if (p.kind !== "agent" || !p.session) return facts;
+    if (m.turn !== undefined) {
+      const author = await this.turnOf(p.session, m.turn, false);
+      facts.cause = !author ? null : author.said ? { ...author.said, person: true } : { session: p.session, turn: m.turn, person: author.kind === "person" };
+    }
+    const named = saidOf((m.args as { said?: unknown } | null)?.said);
+    if (named) {
+      const author = await this.turnOf(named.session, named.turn, false);
+      facts.said = author ? { ...named, person: author.kind === "person" || author.said !== null, ...(author.kind !== "person" && author.said ? { origin: author.said } : {}) } : null;
+    }
+    return facts;
+  }
+
+  async areaRead(p: Principal, q: AreaRead): Promise<AreaReadReply> {
+    this.seen(p);
+    const sql = this.sql;
+    switch (q.read) {
+      case "areas":
+        return reads.areas(sql, p);
+      case "sessions":
+        return reads.sessions(sql, p, q);
+      case "session":
+        return reads.session(sql, p, q.sid);
+      case "items":
+        return reads.items(sql, Date.now(), p, q);
+      case "item":
+        return reads.item(sql, p, q.workId);
+      case "results":
+        return reads.results(sql, p, q);
+      case "ops":
+        return reads.ops(sql, Date.now(), p, q);
+      case "notes": {
+        const notes = reads.notes(sql, p, q.areaId);
+        return notes ? { notes } : null;
+      }
+      case "notesRevisions": {
+        const revisions = reads.notesRevisions(sql, p, q.areaId);
+        return revisions ? { revisions } : null;
+      }
+    }
+  }
+
+  async tell(p: Principal, m: TellRequest): Promise<TellReply> {
+    this.seen(p);
+    if (p.kind !== "agent" || !p.session) return { ok: false, code: "forbidden", reason: "agents_only" };
+    // The turn a hand-on names, and the person's words: from the log of the session they were said to.
+    let said: SaidFacts | null = null;
+    const named = m.handOn === true ? saidOf(m.said) : null;
+    if (named) {
+      const turn = await this.turnOf(named.session, named.turn, true);
+      if (turn?.kind === "person") said = { ...named, person: true, by: turn.by, input: turn.input, at: turn.at };
+      else if (turn?.said) {
+        const origin = await this.turnOf(turn.said.session, turn.said.turn, true);
+        if (origin?.kind === "person") said = { ...named, person: true, origin: turn.said, by: origin.by, input: origin.input, at: origin.at };
+      }
+    }
+    const turnId = crockfordId("tn", 12, base64url.decode(await hashOf(["tell", this.org, p.session, m.id]))!);
+    const out = tell(this.sql, Date.now(), p, { ...m, ...(named ? { said: named } : {}) }, turnId, said);
     this.flush();
     return out;
   }
@@ -402,9 +510,11 @@ export class OrgDurableObject extends DurableObject<OrgEnv> implements OrgRpc {
     return out;
   }
 
-  async overview(p: Principal): Promise<Overview> {
+  async overview(p: Principal, q: OverviewQuery = {}): Promise<Overview | null> {
     this.seen(p);
-    return work.overview(this.sql, p);
+    // Areas and work, and with them the tracks and threads of before until the clients are cut over.
+    const areas = reads.overview(this.sql, Date.now(), p, q);
+    return areas ? { ...work.overview(this.sql, p), ...areas } : null;
   }
 
   async trackAgent(p: Principal): Promise<string | null> {

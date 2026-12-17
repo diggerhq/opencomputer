@@ -8,6 +8,7 @@ import type { PlaceRec, Raw, SessionRec } from "./records.js";
 import { iso, isoOrNull } from "./iso.js";
 import { parse } from "./parse-json.js";
 import { accessView } from "./audience.js";
+import { standingOf } from "./area-records.js";
 import { roleOf, sessionIs } from "./session-is.js";
 import { attentionRef, emptySummary, statusOf, summaryOf } from "./summary.js";
 
@@ -31,6 +32,11 @@ export function feedRow(table: Exclude<FeedTable, "session">, raw: Raw): Row & {
     else if (codec === "json") out[name] = parse<unknown>(value as string | null, null);
     else out[name] = value;
   }
+  if (table === "op") {
+    // The turn that caused it, as one value (design 025, section 8.5).
+    const { causeSession, causeTurn, ...rest } = out as Row & { audience: string; causeSession?: string | null; causeTurn?: string | null };
+    return { ...rest, cause: typeof causeSession === "string" && typeof causeTurn === "string" ? { session: causeSession, turn: causeTurn } : null } as Row & { audience: string };
+  }
   return out;
 }
 
@@ -40,6 +46,12 @@ export const placeRow = (rec: PlaceRec): PlaceRow & { audience: string } => feed
 export function sessionRow(sql: Sql, s: SessionRec): SessionRow & Row & { audience: string } {
   const summary = summaryOf(s);
   const place = sql.exec<{ done_at: number | null }>("SELECT done_at FROM place WHERE session_id = ?", s.id)[0];
+  // Its part among areas and work (design 025, section 8.5), and with it whether it is put away: a
+  // work's session when its work has ended, a helper when it is closed, an area's when its area is
+  // archived. A session with no part (a thread of before) is put away when its place is done.
+  const st = standingOf(sql, s);
+  const archived =
+    st.part === "none" ? place !== undefined && place.done_at !== null : st.part === "work" ? st.work.ended_at !== null : st.part === "helper" ? s.closed_at !== null : st.area.archived_at !== null;
   const owner: Person = { id: s.owner, name: s.owner_name ?? "", email: s.owner_email };
   const created = iso(s.created_at);
   return {
@@ -49,7 +61,7 @@ export function sessionRow(sql: Sql, s: SessionRec): SessionRow & Row & { audien
     id: s.id,
     title: s.title ?? summary.agentTitle ?? summary.title ?? "Untitled",
     status: statusOf(summary),
-    archived: place !== undefined && place.done_at !== null,
+    archived,
     aside: s.aside !== null && s.aside === attentionRef(summary.asks),
     owner,
     origin: parse<Origin>(s.origin, { type: "api", client: null, slack: null }),
@@ -78,6 +90,10 @@ export function sessionRow(sql: Sql, s: SessionRec): SessionRow & Row & { audien
     lastExchange: summary.lastExchange ?? null,
     machine: s.machine,
     role: roleOf(sessionIs(sql, s)),
+    workId: st.part === "work" ? st.work.id : s.work_id,
+    parentSession: s.parent_session,
+    closedAt: isoOrNull(s.closed_at),
+    ...(st.part === "none" ? {} : { part: st.part }),
   };
 }
 

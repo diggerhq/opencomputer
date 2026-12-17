@@ -24,6 +24,11 @@ export interface SessionRec {
   summary: string;
   create_hash: string | null;
   last_active_at: number | null;
+  /** The work it is a session of: a work's own session and its helpers (025, section 8.2). */
+  work_id: string | null;
+  /** The session that started it: a helper's. */
+  parent_session: string | null;
+  closed_at: number | null;
   version: number;
   audience: string;
 }

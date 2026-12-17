@@ -30,7 +30,7 @@ export interface MutationArgs {
   "read.set": { sid: string; seq: number };
   "pref.set": { key: string; value: unknown };
   "doc.save": { tid: string; baseRev: number; text: string; spans: { from: number; to: number; by: string }[] };
-  "result.add": { resultId: string; sid: string; kind: "pr" | "changes" | "preview" | "file" | "document" | "device"; ref: string; title: string; meta?: Record<string, unknown> };
+  "result.add": { resultId: string; sid: string; kind: "pr" | "changes" | "preview" | "file" | "document" | "device" | "page" | "table"; ref: string; title: string; meta?: Record<string, unknown> };
   /** `parts` as review.v1.json has them. */
   "review.save": { resultId: string; head: string; parts: unknown[] };
   /** Merge the result's pull request on GitHub. `head`: the commit the caller saw; another head is `refused` `changed`. */
@@ -41,6 +41,63 @@ export interface MutationArgs {
   "proposal.accept": { proposalId: string };
   "proposal.dismiss": { proposalId: string };
   undo: { opId: string; resolution?: "force" };
+
+  // Areas, work and asks (design 025, section 8.4). Times are ISO 8601 strings.
+  "area.create": { areaId?: string; name: string; heldTo?: string; instructions?: string; work?: string[] };
+  "area.rename": { areaId: string; name: string };
+  "area.hold": { areaId: string; heldTo: string };
+  /** Makes the area's session when it has none (`sid`: the id the caller made for it); answers its id either way. */
+  "area.open": { areaId: string; sid?: string };
+  "area.instruct": { areaId: string; instructions: string };
+  "area.archive": { areaId: string };
+  "area.restore": { areaId: string };
+  "work.start": { areaId: string; workId?: string; title?: string; brief: string; said?: Said; why?: string; model?: string; mode?: string; turnId?: string; attachments?: unknown[] };
+  "work.report": { workId: string; stands: string; next: string; hearNextAt: string | null; wait: Wait | null; aim?: string };
+  "work.finish": { workId: string; line: string; result?: string };
+  "work.end": { workId: string; as: "done" | "dropped"; line?: string };
+  /** `undo`: take back an end only, so finished work is finished again. */
+  "work.reopen": { workId: string; undo?: boolean };
+  "work.move": { workId: string; areaId: string; why?: string };
+  "work.rename": { workId: string; title: string };
+  "work.keep": { workId: string; keep: boolean };
+  "work.decided": { workId: string; line: string; why: string };
+  "work.reorder": { workId: string; before: string | null };
+  "ask.open": { askId: string; kind: "choose" | "provide"; line: string; why: string; options?: AskOption[]; accepts?: "text" | "file"; recommend?: string; workId?: string; areaId?: string };
+  "ask.answer": { askId: string; answer: { choice?: string; text?: string; attachment?: string } };
+  "ask.withdraw": { askId: string; why?: string };
+  "session.start": { sid?: string; parent: string; task: string; briefPath?: string; title?: string; model?: string };
+  "session.stop": { sid: string; why?: string };
+  "session.rename": { sid: string; title: string };
+  "session.writers": { sid: string; writers: "members" | string[] };
+  /** Who reads and writes it: its owner alone, or every member. */
+  "session.access": { sid: string; mode: "owner" | "org" };
+  "session.delete": { sid: string };
+  "notes.save": { areaId: string; baseRev: number; text: string; spans?: { from: number; to: number; by: string }[] };
+  /** `subject`: an area's or a work's id. `all`: nothing of it is new any more. */
+  "seen.set": { subject: string; all?: boolean };
+}
+
+/** The turn a person said something in: what an agent hands on (025, section 8.8). */
+export interface Said {
+  session: string;
+  turn: string;
+}
+
+/** What work waits for: a time, a result's state, other work ending, or an ask closing. */
+export interface Wait {
+  line: string;
+  at?: string;
+  on?: { result: string; state?: string } | { work: string } | { ask: string };
+}
+
+/** The mutations an ask's option may carry; the answer runs it as the answerer. */
+export type ApplyName = "work.end" | "work.move" | "area.create" | "notes.save" | "work.start";
+export const APPLY_NAMES: readonly ApplyName[] = ["work.end", "work.move", "area.create", "notes.save", "work.start"];
+
+export interface AskOption {
+  id: string;
+  label: string;
+  apply?: { name: ApplyName; args: Record<string, unknown> };
 }
 
 export type MutationName = keyof MutationArgs;
@@ -75,7 +132,59 @@ export const MUTATION_ROUTES: Record<MutationName, readonly [method: string, pat
   "proposal.accept": ["POST", "/work/proposals/{proposalId}/accept"],
   "proposal.dismiss": ["POST", "/work/proposals/{proposalId}/dismiss"],
   undo: ["POST", "/work/ops/{opId}/undo"],
+  "area.create": ["POST", "/work/areas"],
+  "area.rename": ["PUT", "/work/areas/{areaId}/name"],
+  "area.hold": ["PUT", "/work/areas/{areaId}/held-to"],
+  "area.open": ["PUT", "/work/areas/{areaId}/session"],
+  "area.instruct": ["PUT", "/work/areas/{areaId}/instructions"],
+  "area.archive": ["PUT", "/work/areas/{areaId}/archive"],
+  "area.restore": ["DELETE", "/work/areas/{areaId}/archive"],
+  "work.start": ["POST", "/work/items"],
+  "work.report": ["PUT", "/work/items/{workId}/standing"],
+  "work.finish": ["POST", "/work/items/{workId}/finish"],
+  "work.end": ["POST", "/work/items/{workId}/end"],
+  "work.reopen": ["POST", "/work/items/{workId}/reopen"],
+  "work.move": ["PUT", "/work/items/{workId}/area"],
+  "work.rename": ["PUT", "/work/items/{workId}/title"],
+  "work.keep": ["PUT", "/work/items/{workId}/keep"],
+  "work.decided": ["POST", "/work/items/{workId}/decisions"],
+  "work.reorder": ["PUT", "/work/items/{workId}/position"],
+  "ask.open": ["PUT", "/work/asks/{askId}"],
+  "ask.answer": ["POST", "/work/asks/{askId}/answer"],
+  "ask.withdraw": ["POST", "/work/asks/{askId}/withdraw"],
+  "session.start": ["POST", "/work/sessions"],
+  "session.stop": ["POST", "/work/sessions/{sid}/stop"],
+  "session.rename": ["PUT", "/work/sessions/{sid}/title"],
+  "session.writers": ["PUT", "/work/sessions/{sid}/writers"],
+  "session.access": ["PUT", "/work/sessions/{sid}/access"],
+  "session.delete": ["DELETE", "/work/sessions/{sid}"],
+  "notes.save": ["PUT", "/work/areas/{areaId}/notes"],
+  "seen.set": ["PUT", "/work/seen/{subject}"],
 };
+
+/**
+ * Other names a caller may give an argument: the web's store says `work`, `ask`, `op`, `session`
+ * and `area`, and names a new area's id `id`. The name on the right is the one the table has.
+ */
+const ARG_ALIASES: Readonly<Record<string, string>> = { work: "workId", ask: "askId", op: "opId", session: "sid", area: "areaId" };
+
+/** `args` under the table's names (`ARG_ALIASES`). An argument already given under its own name wins. */
+export function canonicalArgs(name: string, args: Record<string, unknown>): Record<string, unknown> {
+  const template = (MUTATION_ROUTES as Record<string, readonly [string, string] | undefined>)[name]?.[1] ?? "";
+  const out = { ...args };
+  for (const [alias, key] of Object.entries(ARG_ALIASES)) {
+    // Only where the mutation has the argument in its path.
+    if (!(alias in out) || key in out || typeof out[alias] !== "string") continue;
+    if (!template.includes(`{${key}}`)) continue;
+    out[key] = out[alias];
+    delete out[alias];
+  }
+  if (name === "area.create" && typeof out.id === "string" && !("areaId" in out)) {
+    out.areaId = out.id;
+    delete out.id;
+  }
+  return out;
+}
 
 /**
  * Mutations whose first part is GitHub's, done by the API before Org records it (`result.merge`,
@@ -86,7 +195,7 @@ export const EDGE_MUTATIONS: ReadonlySet<MutationName> = new Set<MutationName>([
 /** A mutation as a request: its method, its path with the path's arguments, and the rest as the body. */
 export function mutationRequest(name: MutationName, args: Record<string, unknown>): { method: string; path: string; body: Record<string, unknown> } {
   const [method, template] = MUTATION_ROUTES[name];
-  const body = { ...args };
+  const body = canonicalArgs(name, args);
   const path = template.replace(/\{(\w+)\}/g, (_, key: string) => {
     const v = body[key];
     delete body[key];

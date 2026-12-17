@@ -1,6 +1,9 @@
 // Org's arrows in from the machine and GitHub, the work reads, the digest, the Slack echo
 // and ageing (spec 36.1, 37.1, 40.6, 40.8, 40.9). Pure functions over `Sql`.
 
+import { searchAreas } from "./area-reads.js";
+import { readWork, workOfSession } from "./area-records.js";
+import { waitHappened } from "./mutations/area-effects.js";
 import type { DocRev, MachinePub, MutateReply, Overview, PullPub, ResultRow, ReviewRow, Row, SlackEcho } from "./contract.js";
 import type { Reply } from "../../durable/rpc-reply.js";
 import { cursor } from "../../durable/cursor.js";
@@ -20,6 +23,7 @@ import { statusOf, summaryOf, working } from "./summary.js";
 import { chunked } from "./feed.js";
 import { linkAreas } from "./areas-link.js";
 import { transact } from "./tx.js";
+import { ageAreas } from "./follow.js";
 import { audiencesOf, seesSession, seesTrack } from "./who-may.js";
 
 export const EARLIER_AFTER_MS = 7 * DAY_MS;
@@ -86,6 +90,8 @@ export function acceptPull(sql: Sql, now: number, pub: PullPub): void {
       if (same && by === null) continue;
       sql.exec("UPDATE result SET state = ?, state_at = ?, title = ? WHERE id = ?", pub.state, pub.at, pub.title, r.id);
       setPull(tx, r.id, { ...pull, head, draft, checks });
+      // Work that waits on this result's state (025, section 8.7).
+      if (r.state !== pub.state) waitHappened(tx, { result: r.id, state: pub.state });
       if (by !== null) recordMerge(tx, { ...r, state: pub.state, pull: JSON.stringify({ ...pull, head, draft, checks }) }, by, { method: null, base: pub.base ?? null, sha: pub.sha ?? null, branchDeleted: false });
       const place = readPlace(sql, r.session_id);
       tx.occur({ key: `${r.id}:${pub.state}`, kind: "result.changed", sessionId: r.session_id, trackId: place?.track_id ?? null, by: "platform", audience: r.audience });
@@ -96,6 +102,16 @@ export function acceptPull(sql: Sql, now: number, pub: PullPub): void {
     if (pub.state !== "merged") return;
     for (const sid of sessions) {
       const s = readSession(sql, sid);
+      // 025's `rule:pr-merged`: the work is done when no pull request among its results is left unmerged.
+      const w = s ? (workOfSession(sql, s.id) ?? (s.work_id ? readWork(sql, s.work_id) : null)) : null;
+      if (w && w.ended_at === null) {
+        const left = sql.exec<{ c: number }>(
+          "SELECT COUNT(*) AS c FROM result r JOIN session x ON x.id = r.session_id WHERE (x.id = ? OR x.work_id = ?) AND r.kind = 'pr' AND COALESCE(r.state, 'open') NOT IN ('merged', 'closed')",
+          w.session_id,
+          w.id,
+        )[0]!.c;
+        if (left === 0) runMutation(tx, platformPrincipal(orgOf(sql)), "work.end", { workId: w.id, as: "done", by: "rule:pr-merged" });
+      }
       const place = readPlace(sql, sid);
       if (!s || !place || place.done_at !== null) continue;
       const status = statusOf(summaryOf(s));
@@ -248,6 +264,8 @@ export function search(sql: Sql, p: Principal, q: { q: string; limit?: number })
     const s = readSession(sql, r.session_id);
     if (s && seesSession(sql, p, s)) rows.push(forClient(feedRow("result", r)));
   }
+  // Areas and work (025, section 8.4): with what room is left.
+  if (!full()) rows.push(...searchAreas(sql, p, q.q, limit - rows.length));
   return { rows };
 }
 
@@ -459,6 +477,8 @@ export function age(sql: Sql, now: number): void {
       now - TRACK_QUIET_MS,
     );
     for (const t of tracks) tx.occur({ key: `${t.id}:quiet:${t.newest}`, kind: "track.quiet", trackId: t.id, by: "rule:age", audience: t.audience });
+
+    ageAreas(tx);
 
     const old = now - RETAIN_MS;
     const floor = sql.exec<{ v: number | null }>("SELECT MAX(version) AS v FROM gone WHERE at < ?", old)[0]!.v;

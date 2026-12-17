@@ -22,8 +22,8 @@ const kindOf = (id: string) => (AID.test(id) ? 'area' : WID.test(id) ? 'work' : 
 
 export function routingTools(cwd: () => string, p: Parts): CalvinTool[] {
   const said = () => {
-    const turnId = p.turn();
-    return turnId ? { sid: p.sid(), turnId } : undefined;
+    const turn = p.turn();
+    return turn ? { session: p.sid(), turn } : undefined;
   };
   const tools = [
     tool(

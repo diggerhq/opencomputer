@@ -10,6 +10,9 @@ import { timedDo } from "./request-facts.js";
 import { repositoriesQuery, repositoryChoice } from "./repository-request.js";
 import { PATH_ID, type Route } from "./route-table.js";
 
+const TURN_ID = /^tn_[0-9a-z]{4,40}$/;
+const WORK_STATES = ["ended", "finished", "yours", "working", "asleep", "quiet", "resting"] as const;
+type WorkState = (typeof WORK_STATES)[number];
 const reset = (out: Reply, message: string) => out.error(409, "reset", message, { cursor: null });
 
 /** A mutation's reply (spec 37.3): 200 with `protocol`, or its error with the status of spec 34.2. */
@@ -34,10 +37,15 @@ export async function orgRoute(
   out: Reply,
 ): Promise<Response> {
   const timed = <T>(call: Promise<T>) => timedDo(out.facts, call);
+  // The turn the caller is in (025, section 8.8): Org asks the log who wrote it, so only its shape is checked here.
+  const sent = request.headers.get("x-oc-turn");
+  const turn = sent !== null && TURN_ID.test(sent) ? sent : undefined;
   const protocol = query.get("protocol");
   if (protocol !== null && !(Number(protocol) >= LIVE_PROTOCOL)) return reset(out, `This server speaks protocol ${LIVE_PROTOCOL}.`);
   // Path ids of the wrong shape name nothing.
   for (const [name, value] of Object.entries(route.args ?? {})) {
+    // `session.stop` takes a piece of work for its session (025, section 8.10, `stop`).
+    if (name === "sid" && route.name === "session.stop" && PATH_ID.workId!(value)) continue;
     if (PATH_ID[name] && !PATH_ID[name]!(value)) {
       return name === "sid" ? out.error(404, "session_not_found", "No such session.") : out.error(404, "not_found", `No such ${name}.`);
     }
@@ -81,8 +89,78 @@ export async function orgRoute(
         ...(idem ? { idem } : {}),
         ...(trace ? { trace } : {}),
         ...(person ? { person } : {}),
+        ...(turn ? { turn } : {}),
       }));
       return mutateReplyOf(out, r);
+    }
+    case "work.tell.session": {
+      // One session's words to another (025, section 8.8): agents only, always 202, delivery is owed.
+      if (p.kind !== "agent") return out.error(403, "forbidden", "Only a session's agent tells another session.", { reason: "agents_only" });
+      const parsed = await bodyOf(request);
+      if ("error" in parsed) return out.error(...parsed.error);
+      const body = asObject(parsed.value);
+      if (!body) return out.error(400, "invalid_request", "The body must be a JSON object.", { field: "" });
+      const id = typeof body.id === "string" && body.id !== "" ? body.id : idem;
+      if (typeof id !== "string" || id.length > 200) return out.error(400, "invalid_request", "id is the message's id, 1 to 200 characters.", { field: "id" });
+      if (typeof body.to !== "string" || !(PATH_ID.areaId!(body.to) || PATH_ID.workId!(body.to) || PATH_ID.sid!(body.to))) return out.error(400, "invalid_request", "to is an area, a piece of work or a session.", { field: "to" });
+      if (typeof body.text !== "string" || body.text.trim() === "" || body.text.length > 100_000) return out.error(400, "invalid_request", "text is 1 to 100000 characters.", { field: "text" });
+      for (const flag of ["handOn", "blocking"]) if (body[flag] !== undefined && typeof body[flag] !== "boolean") return out.error(400, "invalid_request", `${flag} is true or false.`, { field: flag });
+      const r = await timed(org().tell(p, {
+        id,
+        to: body.to,
+        text: body.text,
+        ...(body.handOn === true ? { handOn: true, said: body.said as never } : {}),
+        ...(body.blocking === true ? { blocking: true } : {}),
+        ...(turn ? { turn } : {}),
+        ...(trace ? { trace } : {}),
+      }));
+      if (!r.ok) return out.error(statusOf(r.code), r.code, r.message ?? `Refused: ${r.reason ?? r.code}.`, r.reason ? { reason: r.reason } : {});
+      return out.send(202, { accepted: true, id: r.id, to: r.to, delivery: r.delivery });
+    }
+    case "work.areas":
+    case "work.session":
+    case "work.item":
+    case "work.notes":
+    case "work.notes.revisions": {
+      const a = route.args ?? {};
+      const r = await timed(org().areaRead(p,
+        route.op === "work.areas" ? { read: "areas" }
+        : route.op === "work.session" ? { read: "session", sid: a.sid! }
+        : route.op === "work.item" ? { read: "item", workId: a.workId! }
+        : route.op === "work.notes" ? { read: "notes", areaId: a.areaId! }
+        : { read: "notesRevisions", areaId: a.areaId! }));
+      if (!r) return route.op === "work.session" ? out.error(404, "session_not_found", "No such session.") : out.error(404, "not_found", route.op === "work.item" ? "No such work." : "No such area.");
+      return out.send(200, { protocol: LIVE_PROTOCOL, ...r });
+    }
+    case "work.sessions":
+    case "work.items":
+    case "work.results": {
+      const limit = intParam(query, "limit", 1, 200);
+      if (limit === null) return out.error(400, "invalid_request", "limit is 1 to 200.", { field: "limit" });
+      const before = query.get("before") ?? undefined;
+      if (before !== undefined && !cursor.read("p", before)) return reset(out, "before is not a page cursor.");
+      const area = query.get("area") ?? undefined;
+      if (area !== undefined && !PATH_ID.areaId!(area)) return out.error(400, "invalid_request", "area is an area id.", { field: "area" });
+      const work = query.get("work") ?? undefined;
+      if (work !== undefined && (route.op !== "work.sessions" || !PATH_ID.workId!(work))) return out.error(400, "invalid_request", "work is a work id.", { field: "work" });
+      const state = query.get("state") ?? undefined;
+      if (state !== undefined && (route.op !== "work.items" || (state !== "lapsed" && state !== "ended"))) return out.error(400, "invalid_request", "state is lapsed or ended.", { field: "state" });
+      const page = { ...(area ? { area } : {}), ...(before ? { before } : {}), ...(limit !== undefined ? { limit } : {}) };
+      const r = await timed(org().areaRead(p,
+        route.op === "work.sessions" ? { read: "sessions", ...page, ...(work ? { work } : {}) }
+        : route.op === "work.items" ? { read: "items", ...page, ...(state ? { state: state as "lapsed" | "ended" } : {}) }
+        : { read: "results", ...page }));
+      if (!r || !("rows" in r)) return out.error(404, "not_found", work !== undefined ? "No such work." : "No such area.");
+      return out.send(200, { protocol: LIVE_PROTOCOL, rows: r.rows, next: r.next ?? null });
+    }
+    case "work.ops": {
+      // The ops a turn caused: what the placing line under a person's words is drawn from (8.8).
+      const session = query.get("session") ?? "";
+      const of = query.get("turn") ?? "";
+      if (!PATH_ID.sid!(session)) return out.error(400, "invalid_request", "session is a session id.", { field: "session" });
+      if (!TURN_ID.test(of)) return out.error(400, "invalid_request", "turn is a turn id.", { field: "turn" });
+      const r = await timed(org().areaRead(p, { read: "ops", session, turn: of }));
+      return out.send(200, { protocol: LIVE_PROTOCOL, rows: r && "rows" in r ? r.rows : [] });
     }
     case "work.threads": {
       const limit = intParam(query, "limit", 1, 200);
@@ -106,8 +184,16 @@ export async function orgRoute(
       const r = await timed(org().thread(p, route.args!.sid!));
       return r ? out.send(200, { protocol: LIVE_PROTOCOL, rows: r.rows }) : out.error(404, "session_not_found", "No such session.");
     }
-    case "work.overview":
-      return out.send(200, { protocol: LIVE_PROTOCOL, ...(await timed(org().overview(p))) });
+    case "work.overview": {
+      const limit = intParam(query, "limit", 1, 200);
+      if (limit === null) return out.error(400, "invalid_request", "limit is 1 to 200.", { field: "limit" });
+      const area = query.get("area") ?? undefined;
+      if (area !== undefined && !PATH_ID.areaId!(area)) return out.error(400, "invalid_request", "area is an area id.", { field: "area" });
+      const state = query.get("state") ?? undefined;
+      if (state !== undefined && !WORK_STATES.includes(state as WorkState)) return out.error(400, "invalid_request", `state is one of ${WORK_STATES.join(", ")}.`, { field: "state" });
+      const r = await timed(org().overview(p, { ...(area ? { area } : {}), ...(state ? { state: state as WorkState } : {}), ...(limit !== undefined ? { limit } : {}) }));
+      return r ? out.send(200, { protocol: LIVE_PROTOCOL, ...r }) : out.error(404, "not_found", "No such area.");
+    }
     case "work.doc": {
       const doc = await timed(org().doc(p, route.sub!));
       return doc ? out.send(200, { protocol: LIVE_PROTOCOL, doc }) : out.error(404, "not_found", "No such track.");

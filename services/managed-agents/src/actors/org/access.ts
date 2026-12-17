@@ -5,7 +5,7 @@ import type { Sql } from "../../durable/sql.js";
 import { readSession } from "./records.js";
 import { sharedWith } from "./audience.js";
 import { parse } from "./parse-json.js";
-import { agentTies } from "./who-may.js";
+import { agentTies, tieReads, tieWrites } from "./who-may.js";
 
 /**
  * A session's access as its SessionLog and its machine hold it, from the rows as they are now.
@@ -17,9 +17,9 @@ export function accessOf(sql: Sql, sessionId: string): Access | null {
   const s = readSession(sql, sessionId);
   if (!s) return null;
   const ties = agentTies(sql, s);
-  const agents = [...ties.keys()].map((id) => `agent:${id}`);
+  const agents = [...ties].filter(([, tie]) => tieWrites(tie)).map(([id]) => `agent:${id}`);
   // A thread writes to its track's agent and does not read its log.
-  const readers = [...[...ties].filter(([, tie]) => tie !== "thread").map(([id]) => `agent:${id}`), ...sharedWith(s)];
+  const readers = [...[...ties].filter(([, tie]) => tieReads(tie)).map(([id]) => `agent:${id}`), ...sharedWith(s)];
   const writers = parse<"members" | string[]>(s.writers, "members");
   const version = sql.exec<{ version: number }>("SELECT version FROM meta WHERE k = 1")[0]!.version;
   return {

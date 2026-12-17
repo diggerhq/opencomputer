@@ -19,7 +19,7 @@
 import type { Origin } from "../../api-objects/objects.js";
 import type { AttachmentMeta, Row } from "./contract.js";
 import type { Summary } from "../session-log/contract.js";
-import { byOf, type Principal } from "../../auth/principal.js";
+import { byOf, platformPrincipal, type Principal } from "../../auth/principal.js";
 import { crockfordId } from "../../ids/crockford.js";
 import { firstTurnId } from "../../ids/session-ids.js";
 import type { Sql } from "../../durable/sql.js";
@@ -31,6 +31,8 @@ import { audienceOf } from "./audience.js";
 import { isOfRole } from "./session-is.js";
 import { summaryOf } from "./summary.js";
 import { rowOf } from "./feed-rows.js";
+import { AREA_WAKE_KINDS, areaWakes, armFollow } from "./area-wake.js";
+import { ensureAreaSession } from "./mutations/areas.js";
 
 /** The occurrence kinds that wake a track's agent or a parent session, and those the Slack echo posts (spec 40.6). */
 const WAKE_KINDS = new Set(["turn.completed", "turn.failed", "ask.opened", "result.changed", "thread.done", "thread.placed", "track.quiet"]);
@@ -45,6 +47,10 @@ export interface OccurInput {
   by: string | null;
   audience: string;
   at?: number;
+  /** What it is of, in areas and work (025, section 8.6). */
+  workId?: string | null;
+  areaId?: string | null;
+  askId?: string | null;
 }
 
 export interface OpInput {
@@ -58,6 +64,18 @@ export interface OpInput {
   sessionId?: string | null;
   trackId?: string | null;
   audience: string;
+  /** The work and the area it is of (025, section 8.2). */
+  workId?: string | null;
+  areaId?: string | null;
+  /** The agent's reason, when it gave one. */
+  why?: string | null;
+}
+
+/** The turn a mutation was made in, as the session's log has it: `person` when a person wrote it or it hands on what a person said. */
+export interface Cause {
+  session: string;
+  turn: string;
+  person: boolean;
 }
 
 export interface NewSession {
@@ -81,6 +99,9 @@ export interface NewSession {
   aside?: string | null;
   /** Default: `audienceOf(owner, origin, role)`. */
   audience?: string;
+  /** The work it is a session of, and the session that started it (a helper's). */
+  workId?: string | null;
+  parentSession?: string | null;
 }
 
 export interface NewPlace {
@@ -101,6 +122,10 @@ export class Tx {
   /** The first version this transaction allocated: `v`, unless it advanced. */
   private first: number | null = null;
   private woke: number[] = [];
+  /** The turn this transaction's mutation was made in (025, section 8.8): every op it writes carries it. */
+  cause: Cause | null = null;
+  /** The ask whose answer is being applied: the op of what it applies carries it. */
+  causeAsk: string | null = null;
 
   constructor(
     readonly sql: Sql,
@@ -162,7 +187,7 @@ export class Tx {
     if (this.sql.exec("SELECT 1 FROM occurrence WHERE key = ?", o.key).length > 0) return false;
     const n = this.sql.exec<{ occ: number }>("UPDATE meta SET occ = occ + 1 WHERE k = 1 RETURNING occ")[0]!.occ;
     this.sql.exec(
-      "INSERT INTO occurrence (n, key, kind, session_id, track_id, by, at, audience) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+      "INSERT INTO occurrence (n, key, kind, session_id, track_id, by, at, audience, work_id, area_id, ask_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
       n,
       o.key,
       o.kind,
@@ -171,8 +196,11 @@ export class Tx {
       o.by,
       o.at ?? this.now,
       o.audience,
+      o.workId ?? null,
+      o.areaId ?? null,
+      o.askId ?? null,
     );
-    if (WAKE_KINDS.has(o.kind)) this.woke.push(n);
+    if (WAKE_KINDS.has(o.kind) || AREA_WAKE_KINDS.has(o.kind)) this.woke.push(n);
     if (ECHO_KINDS.has(o.kind)) owed.add(this.sql, { group: `slack:${o.sessionId ?? "machine"}`, call: "Slack.notify", body: { n }, schedule: NOTICE_RETRY_MS });
     return true;
   }
@@ -188,7 +216,8 @@ export class Tx {
     const id = crockfordId("op");
     const session = o.sessionId ? readSession(this.sql, o.sessionId) : null;
     this.sql.exec(
-      "INSERT INTO op (id, at, by, name, args, inverse, fields, session_id, track_id, at_seq, version, audience) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+      `INSERT INTO op (id, at, by, name, args, inverse, fields, session_id, track_id, at_seq, version, audience, work_id, area_id, cause_session, cause_turn, cause_ask, why)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       id,
       this.now,
       o.by,
@@ -201,6 +230,12 @@ export class Tx {
       session ? summaryOf(session).lastSeq : null,
       this.version(),
       o.audience,
+      o.workId ?? null,
+      o.areaId ?? null,
+      this.cause?.session ?? null,
+      this.cause?.turn ?? null,
+      this.causeAsk,
+      o.why ?? null,
     );
     return id;
   }
@@ -211,8 +246,8 @@ export class Tx {
     const active = n.summary.lastActiveAt ? Date.parse(n.summary.lastActiveAt) : NaN;
     this.sql.exec(
       `INSERT INTO session (id, owner, owner_name, owner_email, origin, slack_thread_key, machine, role, created_at, created_by, title, title_by,
-         writers, aside, metadata, blocked, revision, summary, create_hash, last_active_at, version, audience)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?)`,
+         writers, aside, metadata, blocked, revision, summary, create_hash, last_active_at, version, audience, work_id, parent_session)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?)`,
       n.id,
       n.owner,
       n.ownerName ?? null,
@@ -234,6 +269,8 @@ export class Tx {
       Number.isFinite(active) ? active : (n.createdAt ?? this.now),
       this.version(),
       audience,
+      n.workId ?? null,
+      n.parentSession ?? null,
     );
     return readSession(this.sql, n.id)!;
   }
@@ -282,10 +319,10 @@ export class Tx {
    * `Computer.start` for a session, its spec built from the rows when sent. `firstInput`: a turn accepted
    * before it (spec 40.7 step 3), as `turnId` (else the session's first turn id) from `as` (else the platform).
    */
-  start(sessionId: string, extra: { harness?: string; trace?: string; firstInput?: string; turnId?: string; as?: Principal; attachments?: AttachmentMeta[] } = {}): void {
+  start(sessionId: string, extra: { harness?: string; trace?: string; firstInput?: string; turnId?: string; as?: Principal; attachments?: AttachmentMeta[]; said?: { session: string; turn: string } } = {}): void {
     if (extra.firstInput !== undefined) {
       // The same body the edge's own `accept` of this turn sends (http/api/session-routes.ts), so a duplicate's hash matches.
-      const turn = { input: extra.firstInput, ifBusy: "queue", ...(extra.attachments?.length ? { attachments: extra.attachments } : {}) };
+      const turn = { input: extra.firstInput, ifBusy: "queue", ...(extra.attachments?.length ? { attachments: extra.attachments } : {}), ...(extra.said ? { said: extra.said } : {}) };
       this.accept(sessionId, { id: extra.turnId ?? firstTurnId(sessionId), kind: "turn", body: turn, trace: extra.trace }, extra.as);
     }
     this.owe({ group: sessionId, key: `start:${sessionId}`, call: "Computer.start", body: { sessionId, harness: extra.harness, trace: extra.trace } });
@@ -337,9 +374,11 @@ export class Tx {
    * WAKE_DEBOUNCE_MS of its first go as one turn, its digest built from the rows when it is sent.
    */
   end(): void {
-    if (this.v !== null) owed.add(this.sql, { group: "live", key: "live:feed", call: "Live.publish", body: { from: (this.first ?? this.v) - 1, to: this.v } satisfies PublishOwed });
     for (const n of this.woke) {
-      for (const target of wakeTargets(this.sql, n)) {
+      // Areas and work (025, section 8.6): an area woken before it has a session gets one.
+      const area = areaWakes(this.sql, n);
+      const made = area.areas.map((a) => ensureAreaSession(this, a, { p: platformPrincipal(this.sql.exec<{ org: string | null }>("SELECT org FROM meta WHERE k = 1")[0]?.org ?? ""), by: "platform" }));
+      for (const target of new Set([...wakeTargets(this.sql, n), ...area.sessions, ...made])) {
         owed.debounce(
           this.sql,
           { group: `wake:${target}`, call: "SessionLog.wake", body: { sessionId: target, id: crockfordId("tn", 12), fromN: n, toN: n }, at: this.now + WAKE_DEBOUNCE_MS, schedule: NOTICE_RETRY_MS },
@@ -347,6 +386,9 @@ export class Tx {
         );
       }
     }
+    if (this.v !== null) owed.add(this.sql, { group: "live", key: "live:feed", call: "Live.publish", body: { from: (this.first ?? this.v) - 1, to: this.v } satisfies PublishOwed });
+    // Following (025, section 8.7): the alarm is recomputed from the rows after every transaction.
+    armFollow(this.sql, this.now);
   }
 }
 
@@ -357,8 +399,8 @@ const ROLLBACK = Symbol("rollback");
  * occurrence: its agent). Never the session it is of, and never an agent by its own act.
  */
 function wakeTargets(sql: Sql, n: number): string[] {
-  const o = sql.exec<{ session_id: string | null; track_id: string | null; by: string | null }>("SELECT session_id, track_id, by FROM occurrence WHERE n = ?", n)[0];
-  if (!o) return [];
+  const o = sql.exec<{ kind: string; session_id: string | null; track_id: string | null; by: string | null }>("SELECT kind, session_id, track_id, by FROM occurrence WHERE n = ?", n)[0];
+  if (!o || !WAKE_KINDS.has(o.kind)) return [];
   const place = o.session_id ? readPlace(sql, o.session_id) : null;
   const trackId = place?.track_id ?? o.track_id;
   const targets = [trackId ? (readTrack(sql, trackId)?.agent_session ?? null) : null, place?.parent_session ?? null];
