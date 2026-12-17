@@ -2,37 +2,31 @@
 
 import type { Access } from "../../auth/principal.js";
 import type { Sql } from "../../durable/sql.js";
-import { readPlace, readSession, readTrack, trackOfAgent } from "./records.js";
+import { readSession } from "./records.js";
 import { sharedWith } from "./audience.js";
 import { parse } from "./parse-json.js";
+import { agentTies } from "./who-may.js";
 
 /**
  * A session's access as its SessionLog and its machine hold it, from the rows as they are now.
- * `agents`: the track's agent and the session that started it may write and read; a track's agent
- * may be written to by its threads. `readers` also holds the people it is shared with.
+ * `agents`: the agents tied to it (`agentTies`, the rows `reach` reads). The session that started it and
+ * its track's agent may write and read; a track's agent may be written to by its threads. `readers` also
+ * holds the people it is shared with.
  */
 export function accessOf(sql: Sql, sessionId: string): Access | null {
   const s = readSession(sql, sessionId);
   if (!s) return null;
-  const agents = new Set<string>();
-  const place = readPlace(sql, sessionId);
-  if (place?.parent_session) agents.add(`agent:${place.parent_session}`);
-  if (place?.track_id) {
-    const track = readTrack(sql, place.track_id);
-    if (track) agents.add(`agent:${track.agent_session}`);
-  }
-  const readers = [...agents, ...sharedWith(s)];
-  if (s.role === "track") {
-    const track = trackOfAgent(sql, sessionId);
-    if (track) for (const row of sql.exec<{ session_id: string }>("SELECT session_id FROM place WHERE track_id = ?", track.id)) agents.add(`agent:${row.session_id}`);
-  }
+  const ties = agentTies(sql, s);
+  const agents = [...ties.keys()].map((id) => `agent:${id}`);
+  // A thread writes to its track's agent and does not read its log.
+  const readers = [...[...ties].filter(([, tie]) => tie !== "thread").map(([id]) => `agent:${id}`), ...sharedWith(s)];
   const writers = parse<"members" | string[]>(s.writers, "members");
   const version = sql.exec<{ version: number }>("SELECT version FROM meta WHERE k = 1")[0]!.version;
   return {
     owner: s.owner,
     audience: s.audience,
     writers: writers === "members" ? "members" : [...new Set([...writers, ...agents])],
-    agents: [...agents],
+    agents,
     readers,
     machine: s.machine,
     revision: version,

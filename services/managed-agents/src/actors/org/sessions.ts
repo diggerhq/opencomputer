@@ -22,7 +22,7 @@ import { readPlace, readSession, readTrack, type SessionRec } from "./records.js
 import { emptySummary } from "./summary.js";
 import { titleFrom } from "./title.js";
 import { transact, type Tx } from "./tx.js";
-import { holdsTrack, isMember, ownsSession, ownsTrack, seesSession, visible } from "./who-may.js";
+import { holdsTrack, isMember, ownsSession, ownsTrack, reachWhere, seesSession, visible } from "./who-may.js";
 
 export const refusal = (code: string, status: number, message?: string, more: Record<string, unknown> = {}): Refusal => ({ ...more, ok: false, code, status, ...(message ? { message } : {}) });
 const notFound = (): Refusal => refusal("session_not_found", 404, "No such session.");
@@ -355,12 +355,10 @@ export function listSessions(sql: Sql, p: Principal, q: ListQuery): Reply<Sessio
   const where = ["(role IS NULL OR role != 'track')"];
   const args: unknown[] = [];
   const owner = q.owner ?? (p.kind === "agent" || p.kind === "platform" ? "anyone" : "me");
-  if (p.kind === "agent") {
-    where.push("(id = ? OR id IN (SELECT session_id FROM place WHERE parent_session = ? OR track_id IN (SELECT id FROM track WHERE agent_session = ?)))");
-    args.push(p.session ?? "", p.session ?? "", p.session ?? "");
-  } else if (p.kind !== "platform") {
-    where.push("(audience = 'org' OR owner = ? OR EXISTS (SELECT 1 FROM json_each(session.writers) WHERE value = ?))");
-    args.push(p.subject, byOf(p));
+  const reached = reachWhere(p);
+  if (reached) {
+    where.push(reached.sql);
+    args.push(...reached.args);
   }
   if (owner === "me") {
     where.push("owner = ?");

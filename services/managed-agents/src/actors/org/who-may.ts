@@ -2,8 +2,9 @@
 
 import { byOf, type Principal } from "../../auth/principal.js";
 import type { Sql } from "../../durable/sql.js";
-import { readPlace, readTrack, trackOfAgent, type PlaceRec, type SessionRec, type TrackRec } from "./records.js";
+import { readPlace, readSession, readTrack, trackOfAgent, type PlaceRec, type SessionRec, type TrackRec } from "./records.js";
 import { isPerson, sharedWith } from "./audience.js";
+import { parse } from "./parse-json.js";
 
 /**
  * Whether `p` reads Work proper: tracks, their places, the Doc, results, proposals, ops (spec 34.3).
@@ -47,29 +48,73 @@ export function agentArranges(sql: Sql, p: Principal, place: PlaceRec | null): b
   return isPerson(place.placed_by) || place.parent_session === p.session;
 }
 
+/** What a principal may do to a session: nothing, see it, or write to it (send it a turn). */
+export type Reach = "nothing" | "see" | "write";
+
 /**
- * Whether `p` may see a session at all; a mutation answers `not_found` when not (spec 39). The one
- * rule for reading a session: `getSession`, `patchSession`, the mutations, Org's work reads; the
- * member filter of `listSessions` is its SQL, and SessionLog's `mayRead` its copy over `Access`. A
- * member, or a member's key (`sessions:read` is the route's), by audience or as a person it is shared with; an agent its own session, one it started, its track's threads, and its
- * track's agent.
+ * How another session's agent stands to a session, from the rows: the session that started it (`parent`),
+ * its track's agent (`track`), or, for a track's agent, a thread of its track (`thread`).
  */
-export function seesSession(sql: Sql, p: Principal, s: SessionRec): boolean {
-  if (p.kind !== "agent") return visible(p, s.audience) || (isMember(p) && sharedWith(s).includes(byOf(p)));
-  if (p.session === s.id) return true;
+export type AgentTie = "parent" | "track" | "thread";
+
+/** The agents tied to a session, by session id: the one reading of the rows `reach` and `accessOf` share. An agent with two ties has the first of the order above. */
+export function agentTies(sql: Sql, s: Pick<SessionRec, "id" | "role">): Map<string, AgentTie> {
+  const ties = new Map<string, AgentTie>();
   const place = readPlace(sql, s.id);
-  if (place?.parent_session === p.session) return true;
+  if (place?.parent_session) ties.set(place.parent_session, "parent");
   if (place?.track_id) {
     const track = readTrack(sql, place.track_id);
-    if (track && track.agent_session === p.session) return true;
+    if (track && !ties.has(track.agent_session)) ties.set(track.agent_session, "track");
   }
-  if (s.role === "track" && p.session) {
-    const own = readPlace(sql, p.session);
+  if (s.role === "track") {
     const track = trackOfAgent(sql, s.id);
-    if (own?.track_id && track && own.track_id === track.id) return true;
+    if (track) for (const row of sql.exec<{ session_id: string }>("SELECT session_id FROM place WHERE track_id = ?", track.id)) if (!ties.has(row.session_id)) ties.set(row.session_id, "thread");
   }
-  return false;
+  return ties;
 }
+
+/**
+ * What `p` may do to a session (by id or stored row): the one rule every access check reads. `seesSession`
+ * is its "not nothing"; `accessOf` lists the same ties for SessionLog and the machine; `reachWhere` is its SQL
+ * for the list.
+ *
+ * The platform writes. A member, or a member's key (`sessions:read` is the route's), sees by audience or as a
+ * person it is shared with, and writes when `writers` is every member or names them. An agent sees its own
+ * session and writes to those it is tied to (`agentTies`): one it started, its track's threads, its track's agent.
+ */
+export function reach(sql: Sql, p: Principal, session: string | SessionRec): Reach {
+  const s = typeof session === "string" ? readSession(sql, session) : session;
+  if (!s) return "nothing";
+  if (p.kind === "platform") return "write";
+  if (p.kind === "agent") {
+    if (p.session === s.id) return "see";
+    return p.session !== undefined && agentTies(sql, s).has(p.session) ? "write" : "nothing";
+  }
+  const by = byOf(p);
+  if (!visible(p, s.audience) && !sharedWith(s).includes(by)) return "nothing";
+  const writers = parse<"members" | string[]>(s.writers, "members");
+  return writers === "members" || writers.includes(by) ? "write" : "see";
+}
+
+/**
+ * `reach` is not nothing, as a WHERE over `session` for the list (`listSessions`); null for the platform, which
+ * reaches all. Two differences from `reach`, neither seen in the list: a track's agent, which a thread of its
+ * track reaches, is never listed; and a person's rows are matched by `org` and owner, which is their audiences as the edge gives them.
+ */
+export function reachWhere(p: Principal): { sql: string; args: unknown[] } | null {
+  if (p.kind === "platform") return null;
+  if (p.kind === "agent") {
+    const own = p.session ?? "";
+    return { sql: "(id = ? OR id IN (SELECT session_id FROM place WHERE parent_session = ? OR track_id IN (SELECT id FROM track WHERE agent_session = ?)))", args: [own, own, own] };
+  }
+  return { sql: "(audience = 'org' OR owner = ? OR EXISTS (SELECT 1 FROM json_each(session.writers) WHERE value = ?))", args: [p.subject, byOf(p)] };
+}
+
+/**
+ * Whether `p` may see a session at all; a mutation answers `not_found` when not (spec 39). `reach`'s answer,
+ * for `getSession`, `patchSession`, the mutations and Org's work reads; SessionLog's `mayRead` is its copy over `Access`.
+ */
+export const seesSession = (sql: Sql, p: Principal, s: SessionRec): boolean => reach(sql, p, s) !== "nothing";
 
 /** Whether `p` may see a track: Work proper, so a key needs `work:read` (`readsWork`). */
 export function seesTrack(sql: Sql, p: Principal, t: TrackRec): boolean {
