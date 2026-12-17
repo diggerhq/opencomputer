@@ -29,6 +29,8 @@ export interface AreaRows {
 
 export type AreaKind = keyof AreaRows
 const KINDS: readonly AreaKind[] = ['area', 'work', 'ask', 'seen', 'notes', 'session', 'result', 'op', 'pref']
+// The feed kinds a live source asks for.
+export const AREA_KINDS = KINDS
 
 export const emptyAreaRows = (): AreaRows => ({
   area: new Map(),

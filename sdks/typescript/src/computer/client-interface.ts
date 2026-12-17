@@ -153,8 +153,11 @@ export interface Client {
   deltas(sessionId: string): Stream<Delta>;
   mutate<N extends MutationName>(name: N, args: MutationArgs[N]): { settled: Promise<void> };
   createSession(body: CreateSessionBody): { id: string; turnId: string; settled: Promise<void> };
-  /** `attachments`: ids from `attach`; the turn waits until every one is `ready` (work 126, D2). */
-  send(sessionId: string, input: string, o?: { ifBusy?: IfBusy; attachments?: string[] }): { turnId: string; settled: Promise<void> };
+  /**
+   * `attachments`: ids from `attach`; the turn waits until every one is `ready` (work 126, D2).
+   * `turnId`: a `tn_` id the caller made, so the same line sent again is the same turn.
+   */
+  send(sessionId: string, input: string, o?: { ifBusy?: IfBusy; attachments?: string[]; turnId?: string }): { turnId: string; settled: Promise<void> };
   /**
    * Uploads `file` to the session at once, ahead of its message (work 126). The id can name the
    * session before `createSession` has sent it (D8). The bytes are held in memory until the message

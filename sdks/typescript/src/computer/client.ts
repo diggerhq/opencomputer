@@ -210,7 +210,7 @@ export function createClient(o: ClientOptions): Client {
     },
     send(sessionId, input, opts) {
       tooMany(opts?.attachments);
-      const turnId = makeId("tn", ctx.random);
+      const turnId = opts?.turnId ?? makeId("tn", ctx.random);
       const p = { kind: "turn" as const, sessionId, turnId, input, ifBusy: opts?.ifBusy, attachments: opts?.attachments?.length ? opts.attachments : undefined };
       const { settled } = queue.add(p, turnId);
       return { turnId, settled };

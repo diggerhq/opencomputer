@@ -7,6 +7,7 @@ export * from "./feed-rows.js";
 export * from "./http-bodies.js";
 // Mutations (section 39; routes in section 37.3): the server's table, copied.
 export type { MutationArgs, MutationName } from "./mutation-table.js";
+export { MUTATION_ROUTES } from "./mutation-table.js";
 // What is derived, not stored (design 025 section 8.3): the server's file, copied.
 export * from "./work-state.js";
 export * from "./socket-frames.js";
