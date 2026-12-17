@@ -311,7 +311,7 @@ requests (`services/managed-agents/src/actors/slack/`). Design: work 112.
 
 ### Commands and code channels
 
-`!help` `!stop`/`!esc` `!! <text>` `!mode <m>` `!model <tier|id>` `!status` `!diff` `!restart` `!secret` `!var` `!access` `!done`.
+`!help` `!stop`/`!esc` `!stop agents` `!! <text>` `!mode <m>` `!model <tier|id>` `!status` `!diff` `!restart` `!secret` `!var` `!access` `!done`.
 Start any message with `+smart` or `+fast` (or `+default`) to switch the
 thread's model and send the rest, e.g. `@Computer +smart redesign the router`
 or `@Computer +fast ch bump the deps`. People pick a tier, not a model: the tiers

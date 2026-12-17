@@ -458,6 +458,12 @@ export class Session {
     panel.onEvent(e);
   }
 
+  /** `!stop agents`: every running subagent, as their Stop buttons would; how many. */
+  async stopAgents() {
+    const n = await Promise.all(this.panels.map((p) => p.stopAll()));
+    return n.reduce((a, b) => a + b, 0);
+  }
+
   /** Stop one subagent (the panel's Stop button and `subagents.stop` alike); its `stopped` record ends it. */
   async stopTask(id: string) {
     if (this.run) await Effect.runPromise(this.run.harness.stopTask(id));

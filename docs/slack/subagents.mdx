@@ -33,7 +33,8 @@ The panel shows the latest 45 subagents. It keeps updating after its turn ends w
   <img src="/images/slack/subagent-result.png" alt="The Result modal: the subagent's name as title, its status and type, its result and a Close button" />
 </Frame>
 
-- The buttons work in one-machine mode only. In a team install a click does nothing: use `!stop` to stop the turn, and ask the agent in the thread for a subagent's result.
+- The buttons work in one-machine mode only. In a team install a click does nothing: use `!stop agents` to stop every subagent, and ask the agent in the thread for a subagent's result.
+- `!stop`, the stop button, an interrupting message and a declined prompt stop the turn only: background subagents keep running. When a subagent is stopped, the agent is told.
 - After the process restarts, the buttons on earlier panels do nothing.
 
 ## Idle exit and the API
