@@ -1,5 +1,7 @@
 import { makeId, workIdOf, type AskRow, type OpRow, type ResultRow, type Row, type SeenRow, type SessionRow, type WorkRow } from '@opencomputer/sdk/computer'
 import { fixture, ME, NAME, ORG } from './areas-fixture'
+import { FOCUS_DOING, focusLogs, withFocus } from './focus-fixture'
+import { focusHost } from './focus-host'
 import { newSessionRow, newWorkRow } from './store/area-rows'
 import type { AreasSource, SayArgs, SourceEvents, StartArgs, Status } from './store/areas-source'
 import { clock } from './store/times'
@@ -44,7 +46,7 @@ export function demoAreas(o: { state?: DemoState; now?: () => number } = {}): Ar
   const key = (r: { kind: string; id: string }) => `${r.kind}:${r.id}`
   const seed = (): Row[] => {
     if (state === 'loading') return []
-    const all = fixture(now())
+    const all = withFocus(fixture(now()), now())
     if (state !== 'empty') return all
     // A person who has not started anything: the default area, and nothing in it.
     return all
@@ -431,6 +433,7 @@ export function demoAreas(o: { state?: DemoState; now?: () => number } = {}): Ar
       const first = setTimeout(() => {
         events.status(status)
         if (state !== 'loading') events.delta({ put: [...held.values()] })
+        if (state === null) for (const [sid, what] of Object.entries(FOCUS_DOING)) events.doing(sid, what)
       }, 0)
       return () => {
         on = null
@@ -442,5 +445,6 @@ export function demoAreas(o: { state?: DemoState; now?: () => number } = {}): Ar
     say,
     start,
     mutate,
+    sessions: () => focusHost({ principal: { org: ORG, subject: ME }, name: NAME, rows: () => [...held.values()], logs: () => focusLogs([...held.values()], now()) }),
   }
 }

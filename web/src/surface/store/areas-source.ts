@@ -1,4 +1,5 @@
 import type { Row } from '@opencomputer/sdk/computer'
+import type { Host } from '../host'
 import type { Delta } from './area-rows'
 
 // What the store of areas and work stands on: the rows, live, and the acts a
@@ -51,4 +52,7 @@ export interface AreasSource {
   say(a: SayArgs): Promise<void>
   start(a: StartArgs): Promise<void>
   mutate(name: string, args: Record<string, unknown>): Promise<void>
+  // The host one session's conversation is read through in focus
+  // (`SessionView`, 025 §8.12.2). Absent: focus shows no conversation yet.
+  sessions?(): Host
 }
