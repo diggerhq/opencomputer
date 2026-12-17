@@ -39,7 +39,11 @@ const dissolveIfEmpty = (d: Draft, tid: string | null) => {
   d.delete('doc', tid)
 }
 
-const TABLE: { [N in MutationName]: Apply<N> } = {
+// The mutations of areas and work (design 025 section 8.4) are drawn ahead by
+// their own store (areas-store.ts), not here.
+type Drawn = Exclude<MutationName, `area.${string}` | `work.${string}` | `ask.${string}` | `session.${string}` | 'notes.save' | 'seen.set'>
+
+const TABLE: { [N in Drawn]: Apply<N> } = {
   'thread.rename': (d, a, c) =>
     d.patch('session', a.sid, { title: a.title, titleBy: c.me }),
   'thread.place': (d, a, c) => {
@@ -244,7 +248,7 @@ export function overlay(rows: Rows, pending: Pending[], me: string): Rows {
   for (const p of pending) {
     const c = { me, at: p.at }
     if (p.kind === 'mutation') {
-      const apply = TABLE[p.name] as Apply<MutationName> | undefined
+      const apply = (TABLE as Partial<Record<MutationName, unknown>>)[p.name] as Apply<MutationName> | undefined
       apply?.(d, p.args as never, c)
     } else if (p.kind === 'session') {
       if (!d.get('session', p.sessionId)) {
