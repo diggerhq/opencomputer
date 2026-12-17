@@ -82,8 +82,8 @@ describe('apiBridge keep-alive', () => {
     seq = 0;
     onEvent!(ev('turn.started'));
     onEvent!(ev('tool.started', { callId: 'c1' }));
-    await new Promise((r) => setTimeout(r, 70));
-    expect(frames().length).toBeGreaterThanOrEqual(2);
+    // Polled, not a fixed wait: under a loaded suite the timers run late.
+    await vi.waitFor(() => expect(frames().length).toBeGreaterThanOrEqual(2), { timeout: 5000, interval: 10 });
     expect(frames()[0]).toEqual({ t: 'keep-alive', sessionId: S, epoch: 2 });
     onEvent!(ev('tool.completed', { callId: 'c1' }));
     const after = frames().length;
