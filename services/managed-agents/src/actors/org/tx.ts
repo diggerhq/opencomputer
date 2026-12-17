@@ -45,6 +45,10 @@ export interface OccurInput {
   by: string | null;
   audience: string;
   at?: number;
+  /** What it is of, in areas and work (025, section 8.6). */
+  workId?: string | null;
+  areaId?: string | null;
+  askId?: string | null;
 }
 
 export interface OpInput {
@@ -58,6 +62,18 @@ export interface OpInput {
   sessionId?: string | null;
   trackId?: string | null;
   audience: string;
+  /** The work and the area it is of (025, section 8.2). */
+  workId?: string | null;
+  areaId?: string | null;
+  /** The agent's reason, when it gave one. */
+  why?: string | null;
+}
+
+/** The turn a mutation was made in, as the session's log has it: `person` when a person wrote it or it hands on what a person said. */
+export interface Cause {
+  session: string;
+  turn: string;
+  person: boolean;
 }
 
 export interface NewSession {
@@ -81,6 +97,9 @@ export interface NewSession {
   aside?: string | null;
   /** Default: `audienceOf(owner, origin, role)`. */
   audience?: string;
+  /** The work it is a session of, and the session that started it (a helper's). */
+  workId?: string | null;
+  parentSession?: string | null;
 }
 
 export interface NewPlace {
@@ -101,6 +120,10 @@ export class Tx {
   /** The first version this transaction allocated: `v`, unless it advanced. */
   private first: number | null = null;
   private woke: number[] = [];
+  /** The turn this transaction's mutation was made in (025, section 8.8): every op it writes carries it. */
+  cause: Cause | null = null;
+  /** The ask whose answer is being applied: the op of what it applies carries it. */
+  causeAsk: string | null = null;
 
   constructor(
     readonly sql: Sql,
@@ -162,7 +185,7 @@ export class Tx {
     if (this.sql.exec("SELECT 1 FROM occurrence WHERE key = ?", o.key).length > 0) return false;
     const n = this.sql.exec<{ occ: number }>("UPDATE meta SET occ = occ + 1 WHERE k = 1 RETURNING occ")[0]!.occ;
     this.sql.exec(
-      "INSERT INTO occurrence (n, key, kind, session_id, track_id, by, at, audience) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+      "INSERT INTO occurrence (n, key, kind, session_id, track_id, by, at, audience, work_id, area_id, ask_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
       n,
       o.key,
       o.kind,
@@ -171,6 +194,9 @@ export class Tx {
       o.by,
       o.at ?? this.now,
       o.audience,
+      o.workId ?? null,
+      o.areaId ?? null,
+      o.askId ?? null,
     );
     if (WAKE_KINDS.has(o.kind)) this.woke.push(n);
     if (ECHO_KINDS.has(o.kind)) owed.add(this.sql, { group: `slack:${o.sessionId ?? "machine"}`, call: "Slack.notify", body: { n }, schedule: NOTICE_RETRY_MS });
@@ -188,7 +214,8 @@ export class Tx {
     const id = crockfordId("op");
     const session = o.sessionId ? readSession(this.sql, o.sessionId) : null;
     this.sql.exec(
-      "INSERT INTO op (id, at, by, name, args, inverse, fields, session_id, track_id, at_seq, version, audience) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+      `INSERT INTO op (id, at, by, name, args, inverse, fields, session_id, track_id, at_seq, version, audience, work_id, area_id, cause_session, cause_turn, cause_ask, why)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       id,
       this.now,
       o.by,
@@ -201,6 +228,12 @@ export class Tx {
       session ? summaryOf(session).lastSeq : null,
       this.version(),
       o.audience,
+      o.workId ?? null,
+      o.areaId ?? null,
+      this.cause?.session ?? null,
+      this.cause?.turn ?? null,
+      this.causeAsk,
+      o.why ?? null,
     );
     return id;
   }
@@ -211,8 +244,8 @@ export class Tx {
     const active = n.summary.lastActiveAt ? Date.parse(n.summary.lastActiveAt) : NaN;
     this.sql.exec(
       `INSERT INTO session (id, owner, owner_name, owner_email, origin, slack_thread_key, machine, role, created_at, created_by, title, title_by,
-         writers, aside, metadata, blocked, revision, summary, create_hash, last_active_at, version, audience)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?)`,
+         writers, aside, metadata, blocked, revision, summary, create_hash, last_active_at, version, audience, work_id, parent_session)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?)`,
       n.id,
       n.owner,
       n.ownerName ?? null,
@@ -234,6 +267,8 @@ export class Tx {
       Number.isFinite(active) ? active : (n.createdAt ?? this.now),
       this.version(),
       audience,
+      n.workId ?? null,
+      n.parentSession ?? null,
     );
     return readSession(this.sql, n.id)!;
   }
@@ -282,10 +317,10 @@ export class Tx {
    * `Computer.start` for a session, its spec built from the rows when sent. `firstInput`: a turn accepted
    * before it (spec 40.7 step 3), as `turnId` (else the session's first turn id) from `as` (else the platform).
    */
-  start(sessionId: string, extra: { harness?: string; trace?: string; firstInput?: string; turnId?: string; as?: Principal; attachments?: AttachmentMeta[] } = {}): void {
+  start(sessionId: string, extra: { harness?: string; trace?: string; firstInput?: string; turnId?: string; as?: Principal; attachments?: AttachmentMeta[]; said?: { session: string; turn: string } } = {}): void {
     if (extra.firstInput !== undefined) {
       // The same body the edge's own `accept` of this turn sends (http/api/session-routes.ts), so a duplicate's hash matches.
-      const turn = { input: extra.firstInput, ifBusy: "queue", ...(extra.attachments?.length ? { attachments: extra.attachments } : {}) };
+      const turn = { input: extra.firstInput, ifBusy: "queue", ...(extra.attachments?.length ? { attachments: extra.attachments } : {}), ...(extra.said ? { said: extra.said } : {}) };
       this.accept(sessionId, { id: extra.turnId ?? firstTurnId(sessionId), kind: "turn", body: turn, trace: extra.trace }, extra.as);
     }
     this.owe({ group: sessionId, key: `start:${sessionId}`, call: "Computer.start", body: { sessionId, harness: extra.harness, trace: extra.trace } });

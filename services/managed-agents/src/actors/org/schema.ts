@@ -23,9 +23,17 @@ export const FEED_TABLES = {
   pref: ["member", "key"],
   machine: ["id"],
   op: ["id"],
+  // Areas and work (design 025, section 8.5). Their tables are step 6's (schema-step6.ts).
+  area: ["id"],
+  work: ["id"],
+  ask: ["id"],
+  seen: ["member", "subject"],
+  notes: ["area_id"],
 } as const satisfies Record<string, readonly string[]>;
 export type FeedTable = keyof typeof FEED_TABLES;
 export const FEED_KINDS = Object.keys(FEED_TABLES) as FeedTable[];
+/** The feed tables the first step makes, with their feed indexes; those added since are made, and indexed, by their own step. */
+const FIRST_FEED_KINDS: readonly FeedTable[] = ["session", "place", "track", "result", "proposal", "doc", "read", "pref", "machine", "op"];
 
 /** How a stored column is sent in a feed row: a time (ms) as an ISO string, 0 or 1 as a boolean, JSON text parsed. */
 export type ColumnCodec = "time" | "bool" | "json";
@@ -47,6 +55,11 @@ export const FEED_CODECS: Record<FeedTable, Readonly<Record<string, ColumnCodec>
   pref: { value: "json" },
   machine: {},
   op: { at: "time", args: "json", inverse: "json", fields: "json" },
+  area: { is_default: "bool", archived_at: "time", created_at: "time" },
+  work: { hear_next_at: "time", wait_at: "time", wait: "json", state_at: "time", finished_at: "time", ended_at: "time", keep: "bool", lapsed_at: "time", created_at: "time" },
+  ask: { options: "json", answer: "json", opened_at: "time", closed_at: "time" },
+  seen: { at: "time", prev_at: "time" },
+  notes: { spans: "json" },
 };
 
 /**
@@ -68,6 +81,12 @@ export const FEED_TIES: Record<FeedTable, { readonly session?: string; readonly 
   pref: {},
   machine: {},
   op: { session: "session_id" },
+  // An area's rows are its owner's (`linkAreas` re-keys them); a work and an ask about work have their session's audience.
+  area: { owner: "owner" },
+  work: { session: "session_id" },
+  ask: { session: "session_id" },
+  seen: {},
+  notes: {},
 };
 
 /** The column a feed row's `id` is: the last of the table's key columns. */
@@ -124,7 +143,7 @@ const TABLES = [
   `CREATE INDEX gone_version ON gone (version, audience)`,
   `CREATE TABLE occurrence (n INTEGER PRIMARY KEY, key TEXT NOT NULL UNIQUE, kind TEXT NOT NULL, session_id TEXT, track_id TEXT,
      by TEXT, at INTEGER NOT NULL, audience TEXT NOT NULL)`,
-  ...FEED_KINDS.map((table) => `CREATE INDEX ${table}_feed ON ${table} (version, audience)`),
+  ...FIRST_FEED_KINDS.map((table) => `CREATE INDEX ${table}_feed ON ${table} (version, audience)`),
 ];
 
 export const STEPS: ((sql: Sql) => void)[] = [

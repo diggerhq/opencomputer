@@ -2,6 +2,8 @@
 // `result.merge` and `result.revert` (work 118): a person who may write to the result's thread. The
 // edge does GitHub's part first (http/api/result-merge.ts) and these record what it did (../pulls.ts).
 
+import { readWork, workOfSession } from "../area-records.js";
+import { Changes } from "./changes.js";
 import { Validator, type Schema } from "@cfworker/json-schema";
 // The review summary's schema: defined in the SDK (sdks/typescript/src/computer/review.ts), copied here by its `npm run schema`.
 import reviewSchema from "../review.v1.json" with { type: "json" };
@@ -39,13 +41,14 @@ const resultAdd: MutationFn = (tx, p, args) => {
   } else {
     if (tx.sql.exec("SELECT 1 FROM result WHERE id = ?", resultId).length > 0) return refuse("taken");
     tx.sql.exec(
-      "INSERT INTO result (id, session_id, kind, ref, title, meta, version, audience) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+      "INSERT INTO result (id, session_id, kind, ref, title, meta, created_at, version, audience) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
       resultId,
       sid,
       kind,
       ref,
       title ?? null,
       metaText,
+      tx.now,
       tx.version(),
       s.audience,
     );
@@ -58,6 +61,12 @@ const resultAdd: MutationFn = (tx, p, args) => {
     }
   }
   tx.occurFor("result.changed", s, byFor(p, args));
+  // A result of work is a line of that work (025, section 8.4): an op with no inverse, once per result.
+  const w = found ? null : (workOfSession(tx.sql, sid) ?? (s.work_id ? readWork(tx.sql, s.work_id) : null));
+  if (w) {
+    const op = new Changes(tx, byFor(p, args)).areaOp({ name: "result.add", args: { resultId: id, kind, ref, title: title ?? null }, sessionId: sid, workId: w.id, areaId: w.area_id, audience: w.audience, inverse: null, person: false });
+    return applied({ resultId: id, op });
+  }
   return applied({ resultId: id });
 };
 

@@ -4,6 +4,7 @@
 // either order or only one: both write through `recordMerge`, so the first makes the line and the
 // second adds what it knows.
 
+import { waitHappened } from "./mutations/area-effects.js";
 import { byOf, mayWrite, type Principal } from "../../auth/principal.js";
 import { crockfordId } from "../../ids/crockford.js";
 import type { Sql } from "../../durable/sql.js";
@@ -94,7 +95,10 @@ export function recordMerge(tx: Tx, r: PullRec, by: string, m: Merged): NonNulla
     tx.sql.exec("UPDATE op SET args = ? WHERE id = ?", JSON.stringify(args), op);
     tx.stamp("op", op);
   }
-  if (r.state !== "merged") tx.sql.exec("UPDATE result SET state = 'merged', state_at = ? WHERE id = ?", tx.now, r.id);
+  if (r.state !== "merged") {
+    tx.sql.exec("UPDATE result SET state = 'merged', state_at = ? WHERE id = ?", tx.now, r.id);
+    waitHappened(tx, { result: r.id, state: "merged" });
+  }
   const merge = { by: had?.by ?? by, at: had?.at ?? tx.now, ...fact, sha: m.sha ?? had?.sha ?? null, op };
   setPull(tx, r.id, { ...pull, merge });
   // The key `acceptPull` writes for the webhook of the same merge: one occurrence between them.

@@ -17,7 +17,9 @@
 //   read by name through `reportOf`: the envelope names no mutation.
 //
 // Files: thread.ts, track.ts (40.7), doc.ts (doc.save, read.set, pref.set), result.ts, proposal.ts,
-// undo.ts; table.ts the names, routes and argument shapes clients send by; outcome.ts the shapes.
+// undo.ts; and of areas and work (design 025, section 8.4): areas.ts, work-items.ts, asks.ts,
+// sessions-area.ts, notes.ts (notes.save, seen.set), with area-effects.ts what they share and
+// registry.ts how one runs another by name; table.ts the names, routes and argument shapes clients send by; outcome.ts the shapes.
 // Shared by them: args.ts (argument checks, `byFor`), changes.ts (`Changes`, which writes field
 // changes with their effects and makes every op's `fields` and `inverse`; undo.ts replays them),
 // done.ts, places.ts, anchor.ts, remove-session.ts, track-agent.ts.
@@ -33,19 +35,15 @@ import { DOC_MUTATIONS } from "./doc.js";
 import { RESULT_MUTATIONS } from "./result.js";
 import { PROPOSAL_MUTATIONS } from "./proposal.js";
 import { UNDO_MUTATIONS } from "./undo.js";
+import { AREA_MUTATIONS } from "./areas.js";
+import { WORK_MUTATIONS } from "./work-items.js";
+import { ASK_MUTATIONS } from "./asks.js";
+import { SESSION_MUTATIONS } from "./sessions-area.js";
+import { NOTES_MUTATIONS } from "./notes.js";
+import { register } from "./registry.js";
 import { canonicalArgs, type MutationName } from "./table.js";
 
 export { applied, refuse, refuseKeeping, type MutationFn, type MutationOutcome, type MutationRefusal } from "./outcome.js";
-
-/** The names of 025 section 8.4 not built yet: each refuses. */
-const AREA_NAMES = [
-  "area.create", "area.rename", "area.hold", "area.open", "area.instruct", "area.archive", "area.restore",
-  "work.start", "work.report", "work.finish", "work.end", "work.reopen", "work.move", "work.rename", "work.keep", "work.decided", "work.reorder",
-  "ask.open", "ask.answer", "ask.withdraw",
-  "session.start", "session.stop", "session.rename", "session.writers", "session.access", "session.delete",
-  "notes.save", "seen.set",
-] as const;
-const NOT_BUILT = Object.fromEntries(AREA_NAMES.map((name) => [name, (() => refuse("refused", "not_built")) as MutationFn])) as Record<(typeof AREA_NAMES)[number], MutationFn>;
 
 /** One per name in the table (table.ts). */
 export const MUTATIONS: Record<MutationName, MutationFn> = {
@@ -55,7 +53,11 @@ export const MUTATIONS: Record<MutationName, MutationFn> = {
   ...RESULT_MUTATIONS,
   ...PROPOSAL_MUTATIONS,
   ...UNDO_MUTATIONS,
-  ...NOT_BUILT,
+  ...AREA_MUTATIONS,
+  ...WORK_MUTATIONS,
+  ...ASK_MUTATIONS,
+  ...SESSION_MUTATIONS,
+  ...NOTES_MUTATIONS,
 };
 
 /** What a mutation reports to analytics when it is accepted; most report nothing. */
@@ -75,7 +77,15 @@ export function runMutation(tx: Tx, p: Principal, name: string, args: unknown, e
   const fn = Object.hasOwn(MUTATIONS, name) ? MUTATIONS[name as MutationName] : undefined;
   if (!fn) return refuse("invalid_request", "unknown_mutation");
   const input = canonicalArgs(name, typeof args === "object" && args !== null && !Array.isArray(args) ? (args as Record<string, unknown>) : {});
-  const out = tx.attempt(() => fn(tx, p, input, edge));
+  // The turn the call was made in (025, section 8.8), for the ops it writes; a mutation run by another keeps the first's.
+  const was = tx.cause;
+  if (edge.cause !== undefined && tx.cause === null) tx.cause = edge.cause;
+  let out: MutationOutcome;
+  try {
+    out = tx.attempt(() => fn(tx, p, input, edge));
+  } finally {
+    tx.cause = was;
+  }
   const keep = out.ok ? undefined : keeps.get(out);
   if (keep) {
     keeps.delete(out as never);
@@ -86,3 +96,5 @@ export function runMutation(tx: Tx, p: Principal, name: string, args: unknown, e
   }
   return out;
 }
+
+register(runMutation, MUTATIONS);

@@ -195,7 +195,12 @@ export type MutateRequest = {
   revert?: RevertFacts;
 };
 /** What the edge knows and a body cannot claim: a mutation's fourth argument. */
-export type EdgeFacts = Pick<MutateRequest, "person" | "merge" | "revert">;
+export type EdgeFacts = Pick<MutateRequest, "person" | "merge" | "revert"> & {
+  /** The turn the call was made in (`x-oc-turn`), as the caller's log has it (025, section 8.8): every op it writes carries it. */
+  cause?: { session: string; turn: string; person: boolean } | null;
+  /** The turn `args.said` names, as that session's log has it: `person` when a person wrote it. */
+  said?: { session: string; turn: string; person: boolean } | null;
+};
 /** A merge GitHub made, of the commit `head`. `method` null: the pull request was found merged. */
 export type MergeFacts = { number: number; base: string; head: string; method: MergeMethod | null; sha: string | null; branchDeleted: boolean };
 /** A merge's revert: its pull request, and whether GitHub merged it (`why` not, in its words). */

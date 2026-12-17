@@ -19,12 +19,16 @@ import { placesOf } from "./places.js";
 import { removeSession } from "./remove-session.js";
 import { addTrackAgent, firstMachine } from "./track-agent.js";
 
-export type Table = "place" | "track" | "session";
-const KEY: Record<Table, string> = { place: "session_id", track: "id", session: "id" };
+export type Table = "place" | "track" | "session" | "area" | "work" | "ask";
+export const KEY: Record<Table, string> = { place: "session_id", track: "id", session: "id", area: "id", work: "id", ask: "id" };
 const COLUMNS: Record<Table, Set<string>> = {
   place: new Set(["track_id", "position", "placed_by", "done_at", "outcome", "done_by", "keep", "brought_back_at", "earlier_at"]),
   track: new Set(["name", "name_by", "former_names", "keep", "done_at", "outcome"]),
-  session: new Set(["title", "title_by", "writers"]),
+  session: new Set(["title", "title_by", "writers", "closed_at"]),
+  // Areas and work (design 025, section 8.4).
+  area: new Set(["name", "name_by", "held_to", "held_by", "instructions", "archived_at"]),
+  work: new Set(["area_id", "placed_by", "title", "title_by", "next", "hear_next_at", "wait_at", "wait", "finished_at", "finish_line", "finish_result", "ended_at", "ended_as", "keep", "lapsed_at"]),
+  ask: new Set(["state", "closed_at"]),
 };
 
 export type Values = Record<string, unknown>;
@@ -33,8 +37,23 @@ export type TrackSnapshot = {
   doc: { rev: number; text: string; spans: string } | null;
   agent: { origin: string; machine: string; ownerName: string | null; ownerEmail: string | null } | null;
 };
-export type OpFields = { rows: Record<string, Values>; tracks?: Record<string, "present" | "absent"> };
-export type OpInverse = { rows: Record<string, Values>; restore?: TrackSnapshot[]; dissolve?: string[] };
+/** `v: 2`: an op of areas and work, whose undo answers `conflict` when the rows have moved on (025, section 8.4). `person`: a person caused it. */
+export type OpFields = { rows: Record<string, Values>; tracks?: Record<string, "present" | "absent">; v?: 2; person?: boolean };
+/**
+ * Beyond the rows: `archive`, areas the op made, which undo archives; `drop`, work the op started,
+ * which undo ends as dropped; `question`, a recorded decision, whose undo changes no row and owes its
+ * session a turn; `notes`, the notes as they were before a save.
+ */
+export type OpInverse = {
+  rows: Record<string, Values>;
+  restore?: TrackSnapshot[];
+  dissolve?: string[];
+  archive?: string[];
+  drop?: string[];
+  question?: { workId: string; line: string };
+  notes?: { areaId: string; text: string; spans: string };
+};
+export type AreaOp = { name: string; args: unknown; sessionId?: string | null; workId?: string | null; areaId?: string | null; audience: string; why?: string | null; inverse?: Partial<OpInverse> | null; person?: boolean };
 
 export class Changes {
   readonly after: Record<string, Values> = {};
@@ -79,7 +98,31 @@ export class Changes {
       if (s && working(summaryOf(s))) tx.interrupt(key);
     }
     if (table === "session" && "writers" in values) tx.sendAccess(key);
+    // Work in another area: its sessions' agents, and both areas' sessions, reach other sessions than before.
+    if (table === "work" && "area_id" in values && row.area_id !== values.area_id) {
+      for (const s of tx.sql.exec<{ id: string }>("SELECT id FROM session WHERE id = ? OR work_id = ?", row.session_id, key)) tx.sendAccess(s.id);
+      for (const r of tx.sql.exec<{ session_id: string }>("SELECT session_id FROM area WHERE id IN (?, ?) AND session_id IS NOT NULL", row.area_id, values.area_id)) tx.sendAccess(r.session_id);
+    }
     return true;
+  }
+
+  /**
+   * The `op` row of a change to areas and work. `inverse: null` for an op that is not undone
+   * (`refused no_inverse`); else the rows as they were, with what `inverse` adds.
+   */
+  areaOp(o: AreaOp): string {
+    return this.tx.op({
+      by: this.by,
+      name: o.name,
+      args: o.args,
+      fields: { rows: this.after, v: 2, ...(o.person === undefined ? {} : { person: o.person }) } satisfies OpFields,
+      inverse: o.inverse === null ? null : ({ rows: this.before, ...(o.inverse ?? {}) } satisfies OpInverse),
+      sessionId: o.sessionId ?? null,
+      workId: o.workId ?? null,
+      areaId: o.areaId ?? null,
+      why: o.why ?? null,
+      audience: o.audience,
+    });
   }
 
   /** A track this mutation made: undo dissolves it. */
