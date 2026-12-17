@@ -156,17 +156,17 @@ describe('merge', () => {
 })
 
 describe('the line in the conversation', () => {
-  const names = { track: () => 'T', thread: () => 'A thread', me: 'user:usr_me' }
+  const names = { area: () => 'T', work: () => 'A thread', session: () => 'A thread', me: 'user:usr_me' }
   const op = (over: Partial<OpRow>): OpRow =>
     ({ kind: 'op', id: 'op_1', version: 1, name: 'result.merge', by: 'user:usr_me', sessionId: 'cs_1', trackId: null, at: 0, undoneBy: null, inverse: null, args: { resultId: 'res_1', number: 7, base: 'main', method: 'squash', branchDeleted: true }, ...over }) as OpRow
 
   it('says who merged, where and how, with Undo until it is reverted', () => {
-    expect(opLines([op({})], { sessionId: 'cs_1' }, names)).toMatchObject([{ kind: 'line', text: 'You merged #7 into **main** · squashed · branch deleted', undo: 'op_1' }])
-    expect(opLines([op({ by: 'user:usr_b', args: { number: 7, base: 'main', method: 'merge', branchDeleted: false } })], { sessionId: 'cs_1' }, names)[0]).toMatchObject({ text: 'A teammate merged #7 into **main**' })
-    const lines = opLines([op({ undoneBy: 'op_2' }), op({ id: 'op_2', name: 'result.revert', args: { resultId: 'res_1', number: 8 } })], { sessionId: 'cs_1' }, names)
+    expect(opLines([op({})], { of: 'session', session: 'cs_1' }, names)).toMatchObject([{ kind: 'line', text: 'You merged #7 into **main** · squashed · branch deleted', undo: 'op_1' }])
+    expect(opLines([op({ by: 'user:usr_b', args: { number: 7, base: 'main', method: 'merge', branchDeleted: false } })], { of: 'session', session: 'cs_1' }, names)[0]).toMatchObject({ text: 'A teammate merged #7 into **main**' })
+    const lines = opLines([op({ undoneBy: 'op_2' }), op({ id: 'op_2', name: 'result.revert', args: { resultId: 'res_1', number: 8 } })], { of: 'session', session: 'cs_1' }, names)
     expect(lines).toMatchObject([{ undone: true }, { text: 'You reverted it with #8' }])
     expect(lines[0]).not.toHaveProperty('undo', 'op_1')
-    expect(opLines([op({})], { sessionId: 'cs_2' }, names)).toEqual([])
+    expect(opLines([op({})], { of: 'session', session: 'cs_2' }, names)).toEqual([])
   })
 
   it('the pull request says a merge under way, and its revert', () => {

@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef } from 'react'
+import { useEffect, useImperativeHandle, useLayoutEffect, useRef, type Ref } from 'react'
 import { defaultKeymap, history, historyKeymap, insertNewline } from '@codemirror/commands'
 import { HighlightStyle, Language, defineLanguageFacet, syntaxHighlighting, syntaxTree } from '@codemirror/language'
 import {
@@ -275,16 +275,27 @@ const theme = EditorView.theme({
   '.cm-md-fence-bottom': { borderBottomLeftRadius: '6px', borderBottomRightRadius: '6px' },
 })
 
+// The keys a composer offers while its text is empty.
+export type EmptyKey = 'ArrowUp' | 'ArrowDown' | 'Tab' | 'Backspace' | 'Enter'
+
+// What a composer's ref gives.
+export interface InputHandle {
+  focus: () => void
+  blur: () => void
+}
+
 export function MarkdownInput({
   value,
   onChange,
   onSend,
   onFiles,
+  onEmptyKey,
   placeholder,
   draftKey,
   rows = 1,
   focus,
   className,
+  ref,
 }: {
   value: string
   onChange: (text: string) => void
@@ -292,27 +303,42 @@ export function MarkdownInput({
   onSend: (e: { meta: boolean }) => void
   // Files pasted or dropped on the text: the composer attaches them.
   onFiles?: (files: File[]) => void
+  // A key pressed while there is no text; true when it was taken, else the
+  // key does what it always does.
+  onEmptyKey?: (key: EmptyKey) => boolean
   placeholder: string
   draftKey: string
   rows?: number
   // Take the focus when it opens, and on each new draft.
   focus?: boolean
   className?: string
+  ref?: Ref<InputHandle>
 }) {
   const host = useRef<HTMLDivElement>(null)
   const view = useRef<EditorView | null>(null)
   // The latest props, for handlers made once with the editor.
   const said = useRef(new Compartment())
-  const live = useRef({ onChange, onSend, onFiles })
+  const live = useRef({ onChange, onSend, onFiles, onEmptyKey })
   useLayoutEffect(() => {
-    live.current = { onChange, onSend, onFiles }
+    live.current = { onChange, onSend, onFiles, onEmptyKey }
   })
+  useImperativeHandle(
+    ref,
+    () => ({
+      focus: () => view.current?.focus(),
+      blur: () => view.current?.contentDOM.blur(),
+    }),
+    [],
+  )
 
   useEffect(() => {
     const send = (meta: boolean) => () => {
       live.current.onSend({ meta })
       return true
     }
+    // Offered to whoever holds the box while it is empty; a key not taken
+    // falls through to what it does anyway.
+    const empty = (key: EmptyKey) => (v: EditorView) => v.state.doc.length === 0 && (live.current.onEmptyKey?.(key) ?? false)
     const extensions: Extension[] = [
       history(),
       // Enter is bound ahead of the defaults so it sends; CodeMirror never runs
@@ -321,7 +347,11 @@ export function MarkdownInput({
         { key: 'Mod-b', run: wrap('**') },
         { key: 'Mod-i', run: wrap('_') },
         { key: 'Mod-e', run: wrap('`') },
-        { key: 'Enter', run: (v) => (inCodeBlock(v.state) ? insertNewline(v) : send(false)()) },
+        { key: 'ArrowUp', run: empty('ArrowUp') },
+        { key: 'ArrowDown', run: empty('ArrowDown') },
+        { key: 'Tab', run: empty('Tab') },
+        { key: 'Backspace', run: empty('Backspace') },
+        { key: 'Enter', run: (v) => empty('Enter')(v) || (inCodeBlock(v.state) ? insertNewline(v) : send(false)()) },
         // Either ⌘ or Ctrl, on any platform, as the textarea took it.
         { key: 'Meta-Enter', run: send(true) },
         { key: 'Ctrl-Enter', run: send(true) },
