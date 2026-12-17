@@ -9,7 +9,6 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
-import { Kbd } from '@/components/ui/kbd'
 import { cn } from '@/lib/utils'
 import { useA, useAreas, useMedia, useSecond } from '../areas-hooks'
 import { buildIndex, type AreaRows } from '../store/area-rows'
@@ -31,6 +30,7 @@ import {
   type SessionLine,
 } from '../store/session-lines'
 import { I } from './icons'
+import { KeyHints } from './KeyHints'
 import { HD } from './pane-classes'
 import { SessionMark, SessionStateCell } from './SessionMark'
 import { SessionPane } from './SessionPane'
@@ -54,6 +54,7 @@ export function Sessions({ loc }: { loc: Loc }) {
   const doing = useA((s) => s.doing)
   const order = useA((s) => s.order)
   const wide = useMedia(WIDE)
+  const loaded = useA((s) => s.loaded)
 
   const all = useMemo(() => sessionLines(rows, buildIndex(rows, areas.me), now, doing), [rows, areas.me, now, doing])
   const f = filterOf(loc.filter)
@@ -121,10 +122,14 @@ export function Sessions({ loc }: { loc: Loc }) {
         <h1 className="text-strong flex-none font-semibold">Sessions</h1>
         <Filters loc={loc} order={order} lines={all} setFilter={setFilter} clear={() => go({}, open)} className="max-[700px]:hidden" />
         <span className="flex-1" />
-        <span className="text-faint text-meta flex items-center gap-1.5 pr-2 max-[960px]:hidden">
-          <Kbd>j</Kbd>
-          <Kbd>k</Kbd> move <Kbd>↵</Kbd> open <Kbd>Esc</Kbd> {open ? 'close' : 'back'}
-        </span>
+        <KeyHints
+          className="pr-2 max-[960px]:hidden"
+          hints={[
+            [['J', 'K'], 'move'],
+            [['↵'], 'open'],
+            [['Esc'], open ? 'close' : 'back'],
+          ]}
+        />
       </header>
       {!wide && !paneOnly && (
         <div className="flex h-11 flex-none items-center overflow-x-auto border-b px-3">
@@ -137,14 +142,22 @@ export function Sessions({ loc }: { loc: Loc }) {
             aria-label="Sessions"
             className={cn('flex min-h-0 min-w-0 flex-col', open ? 'w-[min(50%,780px)] flex-none border-r max-[1100px]:w-[46%]' : 'flex-1')}
           >
-            <Summary counts={counts} />
+            {loaded && all.length > 0 && <Summary counts={counts} />}
             <div className="min-h-0 flex-1 overflow-y-auto" data-slot="sessions-scroll">
-              {wide ? (
+              {!loaded ? (
+                <Loading />
+              ) : wide ? (
                 <Table days={days} rows={rows} open={open} cursor={cursor} sec={sec} now={now} onOpen={(l) => (setCursor(l.key), openRow(l.session))} />
               ) : (
                 <List days={days} rows={rows} open={open} sec={sec} now={now} onOpen={(l) => (setCursor(l.key), openRow(l.session))} />
               )}
-              {shown.length === 0 && (
+              {loaded && all.length === 0 && (
+                <div className="px-6 py-16 text-center">
+                  <div className="text-strong font-medium">No sessions yet</div>
+                  <div className="text-muted-foreground text-meta mt-1">Every session an area runs for its work shows here.</div>
+                </div>
+              )}
+              {loaded && all.length > 0 && shown.length === 0 && (
                 <div className="text-muted-foreground px-6 py-16 text-center">
                   No session matches these filters.{' '}
                   <button type="button" className="text-foreground underline underline-offset-2" onClick={() => go({}, open)}>
@@ -153,7 +166,7 @@ export function Sessions({ loc }: { loc: Loc }) {
                 </div>
               )}
             </div>
-            <Total counts={counts} all={all.length} />
+            {loaded && all.length > 0 && <Total counts={counts} all={all.length} />}
           </section>
         )}
         {open && <SessionPane sid={open} area={openLine?.area ?? null} back={!wide} onClose={() => openRow(null)} />}
@@ -276,6 +289,22 @@ function Pick({
 }
 
 // ---- the counts above the table, the total at its foot ----
+
+// Rows of the table's height, pulsing, while the sessions load.
+function Loading() {
+  return (
+    <div aria-busy="true" aria-label="Loading">
+      {Array.from({ length: 8 }, (_, i) => (
+        <div key={i} className="flex h-10 items-center gap-4 border-b px-4">
+          <span className="bg-foreground/10 size-3 flex-none animate-pulse rounded-full" />
+          <span className="bg-foreground/10 h-2.5 animate-pulse rounded-full" style={{ width: `${16 + ((i * 7) % 14)}%` }} />
+          <span className="bg-foreground/5 h-2.5 animate-pulse rounded-full" style={{ width: `${12 + ((i * 5) % 10)}%` }} />
+          <span className="bg-foreground/5 h-2.5 animate-pulse rounded-full" style={{ width: `${22 + ((i * 11) % 18)}%` }} />
+        </div>
+      ))}
+    </div>
+  )
+}
 
 function Summary({ counts }: { counts: SessionCounts }) {
   const parts = summaryOf(counts).split(' · ')

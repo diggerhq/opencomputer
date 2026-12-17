@@ -327,7 +327,7 @@ export function Standing({ w, sheet, onSheet }: { w: WorkView; sheet: boolean; o
               </dl>
             </Section>
             {asks.length > 0 && (
-              <Section label="Asks you" count={asks.length}>
+              <Section label="Needs you" count={asks.length}>
                 <div className="flex flex-col gap-2">
                   {asks.map((n) =>
                     n.from === 'org' ? (

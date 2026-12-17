@@ -282,6 +282,22 @@ function StartHead({ work }: { work: string }) {
 
 // ---- a piece of work in focus ----
 
+// A conversation's shape, pulsing, while the areas load.
+function Loading() {
+  return (
+    <div className="flex flex-col gap-6" aria-busy="true" aria-label="Loading">
+      <div className="bg-foreground/7 h-14 w-[62%] animate-pulse rounded-lg" />
+      {[[70, 54, 38], [64, 46]].map((ws, i) => (
+        <div key={i} className="flex flex-col gap-2.5">
+          {ws.map((w) => (
+            <span key={w} className="bg-foreground/10 h-2.5 animate-pulse rounded-full" style={{ width: `${w}%` }} />
+          ))}
+        </div>
+      ))}
+    </div>
+  )
+}
+
 function Missing({ title, words }: { title: string; words: string }) {
   const loaded = useA((s) => s.loaded)
   return (
@@ -290,7 +306,7 @@ function Missing({ title, words }: { title: string; words: string }) {
         <Back label="Back" />
         <h1 className="text-strong truncate font-semibold">{loaded ? title : ''}</h1>
       </header>
-      <div className={cn('pt-10', MEASURE)}>{loaded && <p className="text-muted-foreground">{words}</p>}</div>
+      <div className={cn('pt-10', MEASURE)}>{loaded ? <p className="text-muted-foreground">{words}</p> : <Loading />}</div>
     </div>
   )
 }
