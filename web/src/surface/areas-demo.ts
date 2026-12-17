@@ -1,5 +1,6 @@
 import { makeId, workIdOf, type Answer, type AskRow, type OpRow, type ResultRow, type Row, type SeenRow, type SessionRow, type WorkRow } from '@opencomputer/sdk/computer'
 import { fixture, ME, NAME, ORG } from './areas-fixture'
+import { addNeeds } from './areas-fixture-needs'
 import { newSessionRow, newWorkRow } from './store/area-rows'
 import type { AreasSource, SayArgs, SourceEvents, StartArgs, Status } from './store/areas-source'
 import { clock } from './store/times'
@@ -45,6 +46,8 @@ export function demoAreas(o: { state?: DemoState; now?: () => number } = {}): Ar
   const seed = (): Row[] => {
     if (state === 'loading') return []
     const all = fixture(now())
+    // More asks for "Needs you": both kinds, a plan and a secret (areas-fixture-needs.ts).
+    addNeeds(all, now())
     if (state !== 'empty') return all
     // A person who has not started anything: the default area, and nothing in it.
     return all
@@ -417,10 +420,12 @@ export function demoAreas(o: { state?: DemoState; now?: () => number } = {}): Ar
     if (ask.status !== 'open') throw new Error('it was already answered')
     const asks = s.asks.map((a) => (a.id === askId ? { ...a, status: answer ? ('answered' as const) : ('dismissed' as const), answer, closedAt: iso(), closedBy: { id: ME, name: NAME, via: 'web', client: null } } : a))
     const goes = !!answer && !('decision' in answer && answer.decision === 'deny')
-    put({ ...s, asks, status: goes ? 'running' : 'idle', activeTurnId: goes ? s.activeTurnId : null, lastActiveAt: iso() } as SessionRow)
+    const next: SessionRow = { ...s, asks, status: goes ? 'running' : 'idle', activeTurnId: goes ? s.activeTurnId : null, lastActiveAt: iso() }
+    put(next)
     const w = s.workId ? get('work', s.workId) : undefined
     if (!w) return
-    const what = String(ask.approval?.title ?? ask.secret?.title ?? 'that').replace(/^(Review|Needs) the /, 'the ')
+    const text = (v: unknown, or: string) => (typeof v === 'string' && v ? v : or)
+    const what = text(ask.approval?.title ?? ask.secret?.title, 'that').replace(/^(Review|Needs) the /, 'the ')
     const plan = ask.approval?.toolName === 'ExitPlanMode'
     const stands = !answer
       ? `Holding: you dismissed ${what}`
@@ -432,7 +437,7 @@ export function demoAreas(o: { state?: DemoState; now?: () => number } = {}): Ar
           ? 'Plan approved; step 1 under way'
           : ask.kind === 'secret'
             ? 'Key saved; validating the EU VAT IDs'
-            : `Allowed: ${String(ask.approval?.title ?? 'running it')}`
+            : `Allowed: ${text(ask.approval?.title, 'running it')}`
     put({ ...w, stands, hearNextAt: goes ? iso(hearAt(40)) : w.hearNextAt, stateAt: iso() })
   }
 

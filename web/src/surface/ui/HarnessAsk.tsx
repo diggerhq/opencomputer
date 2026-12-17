@@ -10,24 +10,6 @@ import { AskBlock } from './AskBlock'
 // on every screen. `AskBlock` reads its acts from today's surface; here they
 // are the areas store's, and nothing else of today's surface is reachable.
 
-export const isPlan = (ask: Ask) => ask.approval?.toolName === 'ExitPlanMode'
-
-// What `1` to `4` take on a harness ask, in `AskBlock`'s order. A plan, a
-// secret and a question are opened first; their keys are "open".
-export type HarnessKey = { decision: 'allow' | 'deny' | 'always'; label: string } | { open: true; label: string }
-
-export function harnessKeys(ask: Ask): HarnessKey[] {
-  if (ask.kind === 'approval' && !isPlan(ask)) {
-    const always = typeof ask.approval?.alwaysAllows === 'string' && ask.approval.alwaysAllows
-    return [
-      { decision: 'allow', label: 'Allow' },
-      ...(always ? [{ decision: 'always' as const, label: 'Always allow for this session' }] : []),
-      { decision: 'deny', label: "Don't allow" },
-    ]
-  }
-  return [{ open: true, label: 'Open' }]
-}
-
 export function HarnessAsk({ ask }: { ask: Ask }) {
   const areas = useAreas()
   const surface = useMemo(

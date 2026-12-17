@@ -3,7 +3,7 @@ import { askButtons } from '../store/area-views'
 import type { Areas } from '../store/areas-store'
 import { ASK_KEY } from './AskRow'
 import { focusBox } from './Box'
-import { harnessKeys } from './HarnessAsk'
+import { harnessKeys } from './harness-keys'
 
 // The keys of the view of areas and work (design 025 section 5.7). Two
 // states: an editor has the keyboard, or it does not; letters act only when

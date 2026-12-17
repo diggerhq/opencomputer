@@ -38,7 +38,7 @@ export function Needs({ loc }: { loc: Extract<Location, { screen: 'needs' }> }) 
   const scroller = useRef<HTMLDivElement>(null)
   // Asks closed after this moment stay on the screen, folded.
   const [since] = useState(() => now - 1000)
-  const [plan, setPlan] = useState<string | null>(null)
+  const [chosen, setPlan] = useState<string | null>(null)
 
   // The open asks, and the ones answered here, in one order.
   const list = useMemo(() => {
@@ -69,10 +69,8 @@ export function Needs({ loc }: { loc: Extract<Location, { screen: 'needs' }> }) 
   }, [sel])
 
   // The plan open beside the list closes when it is answered.
-  const planItem = plan ? v.needs.find((n) => needKey(n) === plan) : undefined
-  useEffect(() => {
-    if (plan && !planItem) setPlan(null)
-  }, [plan, planItem])
+  const planItem = chosen ? v.needs.find((n) => needKey(n) === chosen) : undefined
+  const plan = planItem ? chosen : null
   const beside = roomy ? { open: plan, set: setPlan } : undefined
 
   const header = (
@@ -124,9 +122,9 @@ export function Needs({ loc }: { loc: Extract<Location, { screen: 'needs' }> }) 
               const area = rows.area.get(op.areaId ?? work?.areaId ?? '')
               return (
                 <li key={op.id} className="flex min-h-10 items-center gap-2.5 py-1.5 pr-3 pl-4">
-                  <span className="text-foreground min-w-0 flex-none truncate max-[700px]:flex-1">{opLine(op, rows)}</span>
+                  <span className="text-foreground min-w-0 max-w-[45%] shrink-0 truncate max-[700px]:max-w-none max-[700px]:flex-1">{opLine(op, rows)}</span>
                   {op.why && <span className="text-muted-foreground min-w-0 flex-1 truncate max-[700px]:hidden">{op.why}</span>}
-                  <span className="text-faint text-meta ml-auto max-w-[35%] flex-none truncate pl-2 max-[700px]:hidden">
+                  <span className="text-faint text-meta ml-auto max-w-[30%] min-w-0 shrink truncate pl-2 max-[700px]:hidden">
                     {[area?.name, work ? workTitle(work) : null].filter(Boolean).join(' · ')}
                   </span>
                   <span className="text-faint text-meta w-12 flex-none text-right tabular-nums">{short(op.at, now)}</span>
@@ -230,7 +228,7 @@ export function Needs({ loc }: { loc: Extract<Location, { screen: 'needs' }> }) 
 }
 
 // The plan of a selected plan ask, beside the list, with its buttons.
-function PlanBeside({ item, onClose }: { item: Extract<NeedItem, { from: 'session' }>; onClose(): void }) {
+function PlanBeside({ item, onClose }: { item: Extract<NeedItem, { from: 'session' }>; onClose: () => void }) {
   const work = useA((s) => (item.session.workId ? s.rows.work.get(item.session.workId) : undefined))
   const area = useA((s) => (work ? s.rows.area.get(work.areaId) : undefined))
   return (

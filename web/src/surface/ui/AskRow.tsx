@@ -6,7 +6,8 @@ import { Textarea } from '@/components/ui/textarea'
 import { cn } from '@/lib/utils'
 import { useA, useAreas } from '../areas-hooks'
 import { askButtons, askOutcome, needKey, opLine, sessionAskLine, workTitle, type NeedItem } from '../store/area-views'
-import { HarnessAsk, harnessKeys, isPlan } from './HarnessAsk'
+import { harnessKeys, isPlan } from './harness-keys'
+import { HarnessAsk } from './HarnessAsk'
 import { I } from './icons'
 import { WorkMark } from './WorkMark'
 
@@ -34,7 +35,7 @@ export function AskCard({
   // "Needs you" lists across areas: name the area beside the work.
   showArea?: boolean
   // Where a plan opens when there is room beside the list ("Needs you", wide).
-  beside?: { open: string | null; set(ask: string | null): void }
+  beside?: { open: string | null; set: (ask: string | null) => void }
 }) {
   const areas = useAreas()
   const id = needKey(item)
@@ -88,7 +89,7 @@ function OrgAsk({
   selected: boolean
   tab?: boolean
   showArea?: boolean
-  onSelect(): void
+  onSelect: () => void
 }) {
   const areas = useAreas()
   const buttons = askButtons(ask)
@@ -142,7 +143,7 @@ function OrgAsk({
 }
 
 // A `provide` ask that takes words: a field and Send. Enter sends; Shift+Enter is a new line.
-function ProvideText({ ask, selected, onSelect }: { ask: AskRowT; selected: boolean; onSelect(): void }) {
+function ProvideText({ ask, selected, onSelect }: { ask: AskRowT; selected: boolean; onSelect: () => void }) {
   const areas = useAreas()
   const [text, setText] = useState('')
   const field = useRef<HTMLTextAreaElement>(null)
@@ -178,7 +179,7 @@ function ProvideText({ ask, selected, onSelect }: { ask: AskRowT; selected: bool
 }
 
 // A `provide` ask that takes a file: a drop zone, the file chosen, and Send.
-function ProvideFile({ ask, selected, onSelect }: { ask: AskRowT; selected: boolean; onSelect(): void }) {
+function ProvideFile({ ask, selected, onSelect }: { ask: AskRowT; selected: boolean; onSelect: () => void }) {
   const areas = useAreas()
   const id = useId()
   const input = useRef<HTMLInputElement>(null)
@@ -254,15 +255,17 @@ function ProvideFile({ ask, selected, onSelect }: { ask: AskRowT; selected: bool
 
 const size = (n: number) => (n < 1024 ? `${n} B` : n < 1024 * 1024 ? `${Math.round(n / 1024)} KB` : `${(n / 1024 / 1024).toFixed(1)} MB`)
 
+const text = (v: unknown): string => (typeof v === 'string' ? v : '')
+
 // The line of a harness ask on its row; the detail is `AskBlock`'s.
 function harnessLine(ask: Ask): string {
   if (ask.kind === 'approval' && !isPlan(ask)) {
-    const tool = String(ask.approval?.toolName ?? '')
+    const tool = text(ask.approval?.toolName)
     if (tool === 'Bash') return 'Asks to run a command'
     if (/^(Edit|MultiEdit|Write|NotebookEdit)$/.test(tool)) return 'Asks to change a file'
     return 'Asks for your OK'
   }
-  if (isPlan(ask)) return String(ask.approval?.title ?? 'Asks you to review its plan')
+  if (isPlan(ask)) return text(ask.approval?.title) || 'Asks you to review its plan'
   return sessionAskLine(ask)
 }
 
@@ -281,8 +284,8 @@ function SessionAsk({
   selected: boolean
   tab?: boolean
   showArea?: boolean
-  beside?: { open: string | null; set(ask: string | null): void }
-  onSelect(): void
+  beside?: { open: string | null; set: (ask: string | null) => void }
+  onSelect: () => void
 }) {
   const work = useA((s) => (item.session.workId ? s.rows.work.get(item.session.workId) : undefined))
   const area = useA((s) => (work ? s.rows.area.get(work.areaId) : undefined))

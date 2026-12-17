@@ -4,8 +4,9 @@ import { ME } from './areas-fixture'
 // More of the morning for "Needs you" (design 025 section 5.4): asks of both
 // kinds across the areas, one of each harness kind (an approval is in the
 // fixture already; a plan and a secret are here), and asks that closed this
-// week for "Earlier". Added to the fixture's rows by `addNeeds`, which edits
-// the sessions and work it names in place.
+// week for "Earlier". `addNeeds` adds them to the demo's rows (areas-demo.ts)
+// and edits the sessions and work it names in place; the tests' fixture
+// stays as it is.
 
 const MIN = 60_000
 
@@ -40,7 +41,7 @@ export function addNeeds(rows: Row[], now: number): void {
       openedAt: iso(ago(30)),
       closedAt: null,
       ...a,
-    }) as AskRow
+    })
 
   rows.push(
     // Something to provide, as a file.

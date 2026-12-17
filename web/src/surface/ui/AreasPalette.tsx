@@ -31,7 +31,7 @@ export function AreasPalette() {
   )
 }
 
-function Items({ close }: { close(): void }) {
+function Items({ close }: { close: () => void }) {
   const areas = useAreas()
   const order = useA((s) => s.order)
   const rows = useA((s) => s.rows)
