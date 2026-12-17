@@ -64,4 +64,8 @@ export interface AreasSource {
   // A file for a `provide` ask, uploaded to the session that asked; resolves
   // to the attachment's id, which the answer carries.
   attach?(a: { session: string; file: File }): Promise<string>
+  // What the conversation component (ui/SessionView.tsx) reads one session's
+  // transcript through, for the in-depth view: a `Host` of today's surface.
+  // Closed when the view closes. A source without it shows no transcript.
+  conversations?(): { host: Host; close(): void }
 }
