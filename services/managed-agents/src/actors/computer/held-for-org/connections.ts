@@ -12,8 +12,8 @@
 // Slack-native (Mohamed, 2026-12-17): a person needs no OpenComputer account.
 // With nothing to grant, the modal's Connect link runs the service's OAuth
 // straight away; the connection is owned by their Slack user (`slackOwner`)
-// and granted when the provider confirms it. Their connections are those
-// their Slack user owns plus, once `!link`ed, their dashboard user's.
+// and granted when the provider confirms it. Once they `!link`, the
+// connections their Slack user owns move to their dashboard user (`adopt`).
 
 import { base64url } from "../../../encoding/base64url.js";
 import { noReplyGitEmail } from "../../../host-protocol/person.js";
@@ -77,6 +77,8 @@ export interface ConnectionDeps {
   owned: (ownerUserIds: string[]) => Promise<OwnComputerConnection[]>;
   /** Revokes one grant of a connection one of the owners owns; how many were revoked. */
   revoke: (input: { connectionId: string; ownerUserIds: string[]; scope: ComputerGrantScope; subject: string }) => Promise<number>;
+  /** Moves every connection one owner has to another (a Slack user's to their dashboard user); how many moved. */
+  move: (fromOwnerUserId: string, toOwnerUserId: string) => Promise<number>;
 }
 
 /** What the Connect page shows for a link (work 080, step 3). */
@@ -378,6 +380,7 @@ export class ComputerConnections {
    */
   async slackConnected(connectionId: string): Promise<{ after: () => Promise<void> } | undefined> {
     const followups: Array<() => Promise<void>> = [];
+    const granted = new Set<string>();
     for (const link of this.deps.links.takeByConnection(connectionId)) {
       const session = this.deps.session(link.sessionKey);
       if (!session) continue;
@@ -393,8 +396,11 @@ export class ComputerConnections {
         grantedBy: link.slackUserId,
       });
       console.log("computer_connection_granted", { service: link.service, scope, by: link.slackUserId, session: session.key, via: "slack" });
+      granted.add(link.slackUserId);
       followups.push(() => this.finish(session, link, link.service, link.slackUserId, scope, connection.label));
     }
+    // Granted as the Slack user's; a linked one's moves to their dashboard user now.
+    for (const slackUserId of granted) await this.adopt(slackUserId);
     if (followups.length === 0) return undefined;
     return { after: async () => void (await Promise.all(followups.map((f) => f()))) };
   }
@@ -424,6 +430,7 @@ export class ComputerConnections {
   }
 
   private async listBlocks(userId: string): Promise<Block[]> {
+    await this.adopt(userId);
     const owned = await this.deps.owned(this.owners(userId));
     if (!owned.length) {
       return [{ type: "section", text: text("You have no connections the computer can use. When a thread asks for one, click Grant on its request to connect it.") }];
@@ -463,12 +470,31 @@ export class ComputerConnections {
     return url ? `<${url}|A thread>` : session ? "A thread" : "A thread that has ended";
   }
 
+  /**
+   * Once a Slack user is `!link`ed, their Slack-owned connections move to their
+   * dashboard user, grants and all, so the dashboard lists them too. Unlinking
+   * leaves them there. Run at link time and again before each read, so a link
+   * made before this existed, or a connect that finished after it, catches up.
+   * Never throws: a failure is logged and the next read tries again.
+   */
+  async adopt(slackUserId: string): Promise<number> {
+    const member = this.deps.linkOfSlack(slackUserId);
+    if (!member) return 0;
+    try {
+      return await this.deps.move(slackOwner(slackUserId), member);
+    } catch (error) {
+      console.error("computer_connections_adopt_failed", { error: error instanceof Error ? error.message : String(error) });
+      return 0;
+    }
+  }
+
   /** The Slack user's identities that own connections: their Slack user and, once `!link`ed, their dashboard user. */
   private owners(slackUserId: string): string[] {
     return [slackOwner(slackUserId), this.deps.linkOfSlack(slackUserId)].filter((o): o is string => Boolean(o));
   }
 
   private async own(slackUserId: string, service: string): Promise<OwnConnection[]> {
+    await this.adopt(slackUserId);
     const lists = await Promise.all(this.owners(slackUserId).map(async (ownerUserId) => (await this.deps.grantable(ownerUserId, service)).map((c) => ({ ...c, ownerUserId }))));
     return lists.flat();
   }

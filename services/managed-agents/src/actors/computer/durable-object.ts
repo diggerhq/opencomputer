@@ -211,6 +211,7 @@ interface AccountStub {
   }): Promise<void>;
   ownComputerConnections(ownerUserIds: string[]): Promise<OwnComputerConnection[]>;
   revokeOwnComputerServiceConnection(input: { connectionId: string; ownerUserIds: string[]; scope: ComputerGrantScope; subject: string }): Promise<number>;
+  moveSlackConnections(fromOwnerUserId: string, toOwnerUserId: string): Promise<number>;
 }
 
 export interface ComputerSession {
@@ -587,6 +588,7 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
       threadUrl: (session) => slackThreadUrl(this.setting("slackTeamId") ?? "", session.channelId, session.threadTs) ?? undefined,
       owned: (ownerUserIds) => this.account().ownComputerConnections(ownerUserIds),
       revoke: (input) => this.account().revokeOwnComputerServiceConnection(input),
+      move: (from, to) => this.account().moveSlackConnections(from, to),
     });
     this.billing = new ComputerRuntimeBilling({
       sql,
@@ -958,7 +960,10 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
         this.put("slackLinked", slack.teamId);
         // Model access keys people by their WorkOS user; the Slack actor names the installer's member id.
         const dashboardUser = installer?.member ? this.userOf(installer.member) : null;
-        if (installer && dashboardUser) await this.access.agents.rekey(dashboardUser, installer.slackUser);
+        if (installer && dashboardUser) {
+          await this.access.agents.rekey(dashboardUser, installer.slackUser);
+          await this.connections.adopt(installer.slackUser);
+        }
         if (installer) this.put("slackLinkedInstaller", installer.slackUser);
         else this.remove("slackLinkedInstaller");
       }
@@ -1048,6 +1053,8 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
       const command = parseLinkCommand(text);
       if (command && slack) await slack.link.command(command, here);
       const member = this.access.agents.linkOfSlack(userId);
+      // Work 080: once linked, their Slack-owned connections move to their dashboard user.
+      if (member) await this.connections.adopt(userId);
       return { reply: "", ...(member ? { member } : {}) };
     } else if (c.name === "claude") {
       const command = parseClaudeCommand(text);

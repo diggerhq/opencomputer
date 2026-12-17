@@ -106,6 +106,26 @@ describe("computer service attachments", () => {
     await a.revokeComputerServiceConnection({ connectionId: "slack-mine" });
   });
 
+  it("moves a Slack user's connections to the dashboard user they linked, and their grants keep resolving", async () => {
+    await linear("moved-gina", "slack:U_GINA", "work");
+    await linear("kept-hal", "slack:U_HAL");
+    const a = account();
+    await a.grantOwnComputerServiceConnection({ connectionId: "moved-gina", ownerUserId: "slack:U_GINA", scope: "user", subject: "U_GINA", grantedBy: "U_GINA" });
+    expect(await a.moveSlackConnections("slack:U_GINA", "gina")).toBe(1);
+    expect((await a.listConnections("gina")).map((c: { id: string }) => c.id)).toEqual(["moved-gina"]);
+    expect(await a.listConnections("slack:U_GINA")).toEqual([]);
+    const grant = (await a.listComputerServiceAttachments("linear")).find((g: ComputerServiceAttachment) => g.connectionId === "moved-gina");
+    expect([grant?.scope, grant?.subject, grant?.connection.ownerUserId]).toEqual(["user", "U_GINA", "gina"]);
+    expect((await a.ownComputerConnections(["slack:U_GINA", "gina"])).map((c: { connectionId: string }) => c.connectionId)).toEqual(["moved-gina"]);
+    // Another Slack user's stay; a dashboard user's never move, nor to a Slack user.
+    expect((await a.listConnections("slack:U_HAL")).map((c: { id: string }) => c.id)).toEqual(["kept-hal"]);
+    await inAccount((instance) => {
+      expect(() => instance.moveSlackConnections("gina", "hal")).toThrow(/Slack user's/);
+      expect(() => instance.moveSlackConnections("slack:U_HAL", "slack:U_GINA")).toThrow(/Slack user's/);
+    });
+    await a.revokeComputerServiceConnection({ connectionId: "moved-gina" });
+  });
+
   it("from Slack lists the owners' connections with their grants, and revokes only for an owner", async () => {
     await linear("own-erin", "erin", "work");
     await linear("own-frank", "frank");

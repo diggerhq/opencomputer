@@ -16,7 +16,7 @@ import { sqlStorage } from "./fixtures/computer-sql.js";
 import { LOOKUP_FAILED_TEXT } from "../src/slack-api/threads.js";
 
 const SESSION = { key: "T1:C1:100.1", ownerId: "U_OWNER", channelId: "C1", threadTs: "100.1" };
-const OWNED: Record<string, Array<{ id: string; label: string; displayName?: string }>> = {
+const OWNED_AT_START: Record<string, Array<{ id: string; label: string; displayName?: string }>> = {
   dash_owner: [{ id: "conn_owner", label: "work", displayName: "Owner Co" }],
   dash_other: [],
   dash_driver: [{ id: "conn_driver", label: "driver's" }],
@@ -24,12 +24,14 @@ const OWNED: Record<string, Array<{ id: string; label: string; displayName?: str
   // Made from Slack with no OpenComputer account (slackOwner).
   "slack:U_OWNER": [{ id: "conn_owner_slack", label: "linear" }],
 };
+let OWNED: typeof OWNED_AT_START;
 // Who can drive SESSION: its owner and the people it was shared with (U_STRANGER is only in the thread).
 let drivers: Set<string> | "lookup-fails";
 
 let calls: Array<{ method: string; body: Record<string, unknown> }>;
 let grants: Array<{ connectionId: string; ownerUserId: string; scope: GrantScope; subject: string; grantedBy: string }>;
 let woken: Array<{ userId: string; text: string }>;
+let moved: Array<{ from: string; to: string }>;
 let c: ComputerConnections;
 let now: number;
 
@@ -37,6 +39,8 @@ beforeEach(() => {
   calls = [];
   grants = [];
   woken = [];
+  moved = [];
+  OWNED = structuredClone(OWNED_AT_START);
   now = 1_000_000;
   drivers = new Set(["U_OWNER", "U_OTHER", "U_UNLINKED", "U_DRIVER"]);
   c = new ComputerConnections({
@@ -76,6 +80,13 @@ beforeEach(() => {
       grants = grants.filter((g) => !(g.connectionId === connectionId && g.scope === scope && g.subject === subject));
       return before - grants.length;
     },
+    move: async (from, to) => {
+      const moving = OWNED[from] ?? [];
+      delete OWNED[from];
+      OWNED[to] = [...(OWNED[to] ?? []), ...moving];
+      moved.push({ from, to });
+      return moving.length;
+    },
   });
 });
 
@@ -111,8 +122,20 @@ describe("granting a connection from Slack (work 080)", () => {
     expect(view.callback_id).toBe(CONNECTION_VIEW);
     expect(JSON.parse(view.private_metadata)).toEqual(meta);
     const options = (block: string) => view.blocks.find((b: any) => b.block_id === block).element.options.map((o: any) => o.value);
-    expect(options("conn")).toEqual(["conn_owner_slack", "conn_owner"]);
+    // Linked: the connection U_OWNER made from Slack has moved to their dashboard user.
+    expect(options("conn")).toEqual(["conn_owner", "conn_owner_slack"]);
+    expect(moved).toEqual([{ from: "slack:U_OWNER", to: "dash_owner" }]);
     expect(options("scope")).toEqual(["session", "user"]);
+  });
+
+  it("moves a linked Slack user's connections to their dashboard user, and leaves an unlinked one's", async () => {
+    OWNED["slack:U_UNLINKED"] = [{ id: "conn_u", label: "linear" }];
+    expect(await c.adopt("U_UNLINKED")).toBe(0);
+    expect(await c.adopt("U_OWNER")).toBe(1);
+    expect(OWNED["dash_owner"]?.map((x) => x.id)).toEqual(["conn_owner", "conn_owner_slack"]);
+    expect(OWNED["slack:U_OWNER"]).toBeUndefined();
+    expect(OWNED["slack:U_UNLINKED"]).toEqual([{ id: "conn_u", label: "linear" }]);
+    expect(moved).toEqual([{ from: "slack:U_OWNER", to: "dash_owner" }]);
   });
 
   it("gives a clicker with nothing to grant, or no `!link`, a Connect link instead", async () => {
