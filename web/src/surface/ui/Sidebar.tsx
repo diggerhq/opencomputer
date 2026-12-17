@@ -186,6 +186,8 @@ export function Sidebar({ rail, full }: { rail: boolean; full?: boolean }) {
               <span className="size-3 flex-none" />
               <input
                 name="area"
+                // New area lands in its name field, as the start box does.
+                // eslint-disable-next-line jsx-a11y/no-autofocus
                 autoFocus
                 maxLength={80}
                 placeholder="Name the area"

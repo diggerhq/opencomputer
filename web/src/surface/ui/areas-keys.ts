@@ -2,7 +2,7 @@ import { tinykeys } from 'tinykeys'
 import { askButtons } from '../store/area-views'
 import type { Areas } from '../store/areas-store'
 import { ASK_KEY } from './AskRow'
-import { focusBox } from './Box'
+import { focusBox } from './box-focus'
 import { harnessKeys } from './harness-keys'
 
 // The keys of the view of areas and work (design 025 section 5.7). Two

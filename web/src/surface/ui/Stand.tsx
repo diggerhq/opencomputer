@@ -15,7 +15,8 @@ import {
 import type { Fold } from '../store/areas-store'
 import { long, ms, short } from '../store/times'
 import { AskCard } from './AskRow'
-import { Box, focusBox, useBoxFocus } from './Box'
+import { Box } from './Box'
+import { focusBox, useBoxFocus } from './box-focus'
 import { I } from './icons'
 import { MenuButton } from './MenuButton'
 import { COMPOSER, HD, MEASURE } from './pane-classes'
@@ -341,7 +342,7 @@ export function Stand({ area, back }: { area: string; back?: boolean }) {
         <div className={cn('flex min-h-0 flex-1 flex-col justify-center pb-[12vh]', MEASURE)}>
           <Notice />
           <h2 className="text-strong mb-4 text-center text-xl font-semibold tracking-tight">What are you working on?</h2>
-          <Box autoFocus />
+          <Box focus />
           <p className="text-muted-foreground mt-3 text-center">It will be kept, worked on, and brought back when it needs you.</p>
         </div>
       </div>

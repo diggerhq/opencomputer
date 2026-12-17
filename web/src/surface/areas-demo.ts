@@ -77,7 +77,7 @@ export function demoAreas(o: { state?: DemoState; now?: () => number } = {}): Ar
   const get = <K extends Row['kind']>(kind: K, id: string) => held.get(`${kind}:${id}`) as Extract<Row, { kind: K }> | undefined
   // Write rows: each takes the next version, as the feed's would.
   const put = (...rows: Row[]) => {
-    const out = rows.map((r) => ({ ...r, version: (held.get(key(r))?.version ?? 0) + 1 }) as Row)
+    const out = rows.map((r) => ({ ...r, version: (held.get(key(r))?.version ?? 0) + 1 }))
     for (const r of out) held.set(key(r), r)
     on?.delta({ put: out })
     if (out.some((r) => r.kind === 'session' || r.kind === 'result')) for (const c of convos) c.rows([...held.values()])
@@ -88,7 +88,7 @@ export function demoAreas(o: { state?: DemoState; now?: () => number } = {}): Ar
   }
   const patch = <K extends Row['kind']>(kind: K, id: string, p: Partial<Extract<Row, { kind: K }>>) => {
     const row = get(kind, id)
-    if (row) put({ ...row, ...p } as Row)
+    if (row) put({ ...row, ...p })
   }
   const all = <K extends Row['kind']>(kind: K) => [...held.values()].filter((r): r is Extract<Row, { kind: K }> => r.kind === kind)
 
@@ -322,7 +322,8 @@ export function demoAreas(o: { state?: DemoState; now?: () => number } = {}): Ar
     }
     if (choice?.apply?.name === 'work.start' && ask.areaId) {
       const session = makeId('cs')
-      const title = String(choice.apply.args.title ?? ask.line)
+      const t = choice.apply.args.title
+      const title = typeof t === 'string' ? t : ask.line
       const made = startWorkRows(ask.areaId, session, title, ask.line, true)
       put(op('work.start', { by: ask.sessionId, workId: made.id, areaId: ask.areaId, causeAsk: ask.id, args: { title }, inverse: { name: 'work.end', args: { work: made.id } } }))
       return progress(made.id)
@@ -355,7 +356,10 @@ export function demoAreas(o: { state?: DemoState; now?: () => number } = {}): Ar
   const mutate = async (name: string, args: Record<string, unknown>) => {
     await sleep(120)
     if (status !== 'online') throw new Error('offline')
-    const id = (k: string) => String(args[k] ?? '')
+    const id = (k: string) => {
+      const v = args[k]
+      return typeof v === 'string' || typeof v === 'number' ? String(v) : ''
+    }
     switch (name) {
       case 'seen.set': {
         const subject = id('subject')

@@ -35,6 +35,7 @@ export function useSecond(on: boolean): number {
     return () => clearInterval(t)
   }, [on])
   // Off, the time is read when asked: nothing redraws for it.
+  // eslint-disable-next-line react-hooks/purity -- read on each draw on purpose
   return on ? now : Date.now()
 }
 

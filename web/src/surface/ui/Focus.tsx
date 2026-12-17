@@ -18,7 +18,7 @@ import { Rich } from './Rich'
 import { SessionView } from './SessionView'
 import { AreaStanding, Standing } from './Standing'
 import { Tip } from './Tip'
-import { workMenu } from './WorkRow'
+import { workMenu } from './work-menu'
 import { WorkMark } from './WorkMark'
 
 const Review = lazy(() => import('./Review'))

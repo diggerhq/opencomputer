@@ -221,5 +221,5 @@ export function newWorkRow(a: { id: string; areaId: string; sessionId: string; t
     createdAt: iso(a.at),
     createdBy: a.by,
   }
-  return row as WorkRow
+  return row
 }

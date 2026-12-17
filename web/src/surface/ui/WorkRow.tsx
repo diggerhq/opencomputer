@@ -4,9 +4,10 @@ import { cn } from '@/lib/utils'
 import { useA, useAreas } from '../areas-hooks'
 import { STATE_LABEL, workLine, workTitle, type WorkView } from '../store/area-views'
 import { clock, daysAgo, ms } from '../store/times'
-import { MenuButton, type MenuItem } from './MenuButton'
+import { MenuButton } from './MenuButton'
 import { resultTitle } from './result-text'
 import { WorkMark } from './WorkMark'
+import { workMenu } from './work-menu'
 
 // A piece of work as one line (design 025 section 5.2): a mark, the title, a
 // line, and the right edge. Selected, it opens by one line: what is next,
@@ -17,24 +18,6 @@ export const GROUP = 'divide-y overflow-hidden rounded-lg border bg-card'
 
 // "Changed since you looked": a tint, with a dot and a hidden word.
 const TINT = 'bg-[color-mix(in_oklab,var(--live,#1264A3)_7%,transparent)]'
-
-export function workMenu(areas: ReturnType<typeof useAreas>, w: WorkView): MenuItem[] {
-  const id = w.work.id
-  const ended = w.state === 'ended'
-  const items: MenuItem[] = [{ label: 'Focus', onSelect: () => areas.go({ screen: 'focus', work: id }) }]
-  if (w.state === 'finished') items.push({ label: 'Done', onSelect: () => areas.done(id) })
-  if (ended || w.lapsed) items.push({ label: 'Reopen', onSelect: () => areas.reopen(id) })
-  if (!ended && !w.work.keep) items.push({ label: 'Keep', onSelect: () => areas.keep(id) })
-  items.push(
-    { label: 'Sessions', onSelect: () => areas.go({ screen: 'sessions', filter: { work: id } }) },
-    {
-      label: 'Copy link',
-      onSelect: () => void navigator.clipboard?.writeText(`${location.origin}${location.pathname.replace(/\/a\/.*$/, '')}/w/${id}`),
-    },
-  )
-  if (!ended) items.push('sep', { label: 'Drop', danger: true, onSelect: () => areas.drop(id) })
-  return items
-}
 
 export function WorkRow({ w, selected, tab, showArea }: { w: WorkView; selected: boolean; tab?: boolean; showArea?: boolean }) {
   const areas = useAreas()
