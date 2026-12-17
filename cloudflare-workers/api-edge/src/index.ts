@@ -68,6 +68,7 @@ import {
   handleManagedSlackCallback,
   handleManagedLinearCallback,
   handleComputerSlackCallback,
+  handleComputerSlackConnect,
   handleComputerSlackWebhook,
   handleComputerAgentConnect,
   handleManagedAgentChannelConnection,
@@ -2484,6 +2485,15 @@ export default {
     // dashboard-minted code in the body is the only credential, so it stays
     // above the API-key check. Every method lands here (non-POST is a 405)
     // so the path never falls through to the API-key mount.
+    // A Connect link from a Slack thread's Grant button (work 080, Slack-native): GET is its
+    // page, which changes nothing; the page posts the one-time link (from the URL fragment),
+    // the only credential, and the backend answers with a redirect to the service's OAuth.
+    if (
+      path === "/api/managed-agents/computer/connect" &&
+      (req.method === "GET" || req.method === "POST")
+    ) {
+      return handleComputerSlackConnect(req, env);
+    }
     if (path === "/api/managed-agents/computer/agent/connect") {
       return handleComputerAgentConnect(req, env);
     }

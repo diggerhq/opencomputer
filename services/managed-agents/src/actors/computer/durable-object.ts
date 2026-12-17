@@ -75,7 +75,7 @@ import { turnIdFor } from "../../ids/slack-ids.js";
 import { liveOf, logOf, orgOf, slackOf } from "../addresses.js";
 import { DurableObject } from "cloudflare:workers";
 
-import type { GitHubInstallation, GitHubTokenMint } from "../../protocol.js";
+import type { ComputerGrantScope, GitHubInstallation, GitHubTokenMint, OwnComputerConnection } from "../../protocol.js";
 import { AGENT_GITHUB_PERMISSIONS, listGitHubInstallationRepositories } from "../../edge/github.js";
 import { type BillingWarning, type DeliveryAdmission, admitDelivery, refusal } from "./admission.js";
 import { ComputerRuntimeBilling } from "./machine/billing.js";
@@ -146,7 +146,17 @@ import { type SubmittedView, parseSecretCommand } from "./held-for-org/secrets/s
 import { parseVariableCommand } from "./held-for-org/secrets/variables.js";
 import { type SecretsApiOp, SecretsStore } from "./held-for-org/secrets/secrets-store.js";
 import { ACCESS_DEFAULT_SETTING, driversCommandText } from "./copied/access.js";
-import { CONNECTION_VIEW, ComputerConnections, type ConnectionRequest, type GrantableConnection } from "./held-for-org/connections.js";
+import { ConnectionLinks } from "./held-for-org/connection-links.js";
+import {
+  CONNECTION_VIEW,
+  REVOKE_PREFIX,
+  ComputerConnections,
+  type ConnectionRequest,
+  type GrantableConnection,
+  type GrantScope,
+  type LinkView,
+  type SlackConnect,
+} from "./held-for-org/connections.js";
 import {
   AGENT_ERRORS,
   type AgentChoice,
@@ -199,6 +209,8 @@ interface AccountStub {
     subject: string;
     grantedBy: string;
   }): Promise<void>;
+  ownComputerConnections(ownerUserIds: string[]): Promise<OwnComputerConnection[]>;
+  revokeOwnComputerServiceConnection(input: { connectionId: string; ownerUserIds: string[]; scope: ComputerGrantScope; subject: string }): Promise<number>;
 }
 
 export interface ComputerSession {
@@ -567,6 +579,14 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
       grant: (input) => this.account().grantOwnComputerServiceConnection(input),
       wake: (session, userId, text, ts) => this.wakeSession(session, userId, text, ts),
       origin: () => publicOrigin(this.env),
+      links: new ConnectionLinks(sql),
+      connectUrl: (token) =>
+        `${publicOrigin(this.env)}/api/managed-agents/computer/connect#org=${encodeURIComponent(this.accountId())}&link=${encodeURIComponent(token)}`,
+      slackEmail: (slackUserId) =>
+        [...sql.exec<{ git_email: string }>("SELECT git_email FROM people WHERE slack_user_id = ?", slackUserId)][0]?.git_email,
+      threadUrl: (session) => slackThreadUrl(this.setting("slackTeamId") ?? "", session.channelId, session.threadTs) ?? undefined,
+      owned: (ownerUserIds) => this.account().ownComputerConnections(ownerUserIds),
+      revoke: (input) => this.account().revokeOwnComputerServiceConnection(input),
     });
     this.billing = new ComputerRuntimeBilling({
       sql,
@@ -1010,6 +1030,10 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
     const ctx = { ...here, ...(row?.ownerId ? { session: { key: row.key, ownerId: row.ownerId } } : {}) };
     if (c.name === "grant") {
       if (c.triggerId) await this.connections.open(c.args, c.triggerId, here);
+      return { reply: "" };
+    }
+    if (c.name === "connections") {
+      await this.connections.list(here);
       return { reply: "" };
     }
     const text = `!${c.name} ${c.args}`.trim();
@@ -1554,6 +1578,60 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
    * installed and they have no Slack half; then a connect code is refused,
    * as their PUTs are (they link first, or connect from Slack).
    */
+  /** Work 080: the dashboard's Connect page opened a link minted in Slack. */
+  async connectionLinkView(
+    accountId: string,
+    userId: string,
+    email: string | undefined,
+    token: string,
+  ): Promise<{ ok: true; view: LinkView } | { ok: false; status: number; error: string }> {
+    this.bind(accountId);
+    const r = await this.connections.linkView(token, userId, email);
+    return r.ok ? { ok: true, view: r.value } : r;
+  }
+
+  /** Work 080, Slack-native: a Connect link opened with no sign-in; what to connect, as whom. */
+  async connectionSlackStart(
+    accountId: string,
+    token: string,
+  ): Promise<{ ok: true; connect: SlackConnect } | { ok: false; status: number; error: string }> {
+    // The organization comes from the link's URL: never bind an object to it, only answer when it is this one's.
+    if (this.setting("accountId") !== accountId) return { ok: false, status: 404, error: "This link has expired or was used. Click Grant in the thread again for a new one." };
+    const r = await this.connections.slackConnectStart(token);
+    return r.ok ? { ok: true, connect: r.value } : r;
+  }
+
+  /** Work 080, Slack-native: the connection the link's OAuth will confirm. */
+  async connectionSlackPending(accountId: string, token: string, connectionId: string): Promise<void> {
+    if (this.setting("accountId") !== accountId) return;
+    await this.connections.slackConnectPending(token, connectionId);
+  }
+
+  /** Work 080, Slack-native: the provider confirmed a connection; grant it when a Connect link started it. */
+  async connectionSlackConnected(accountId: string, connectionId: string): Promise<boolean> {
+    if (this.setting("accountId") !== accountId) return false;
+    const r = await this.connections.slackConnected(connectionId);
+    if (!r) return false;
+    this.ctx.waitUntil(r.after().catch((error) => console.error("computer.connection_followup_failed", errorText(error))));
+    return true;
+  }
+
+  /** Work 080: the Connect page grants; the thread hears of it and the session that asked continues. */
+  async connectionLinkGrant(
+    accountId: string,
+    userId: string,
+    email: string | undefined,
+    token: string,
+    connectionId: string,
+    scope: GrantScope,
+  ): Promise<{ ok: true } | { ok: false; status: number; error: string }> {
+    this.bind(accountId);
+    const r = await this.connections.linkGrant(token, userId, email, connectionId, scope);
+    if (!r.ok) return r;
+    this.ctx.waitUntil(r.value.after().catch((error) => console.error("computer.connection_followup_failed", errorText(error))));
+    return { ok: true };
+  }
+
   async agentConnectCode(
     accountId: string,
     userId: string,
@@ -2328,6 +2406,13 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
         ...(container?.thread_ts ? { threadTs: container.thread_ts } : {}),
         ...(container?.message_ts ? { messageTs: container.message_ts } : {}),
       });
+      return {};
+    }
+    // `!connections`' Revoke: the list, redrawn, replaces the message.
+    if (actionId.startsWith(REVOKE_PREFIX)) {
+      const { text, blocks } = await this.connections.revoke(interaction.actions?.[0]?.value ?? "", userId);
+      const responseUrl = interaction.response_url;
+      if (responseUrl) await fetch(responseUrl, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ replace_original: true, text, blocks }) });
       return {};
     }
     if (actionId.startsWith("cn:") && interaction.trigger_id) {

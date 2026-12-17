@@ -330,6 +330,8 @@ import { OrgDurableObject } from "../actors/org/durable-object.js";
 import { SlackDurableObject } from "../actors/slack/durable-object.js";
 import { CiQueueDurableObject } from "../actors/ci-queue/durable-object.js";
 import type { ComputerEdgeEnv } from "../actors/computer/config.js";
+import { computerOf, reservedName } from "../http/computer-objects.js";
+import { isPoolId } from "../ids/computer-names.js";
 import {
   type Latency,
   latencyTelemetry,
@@ -4311,13 +4313,19 @@ async function composioConnectionCallback(
   // Record the outcome while we are being told about it. Verified with the
   // provider rather than taken from the query string, so this is safe on an
   // unauthenticated route; the worst a forged call achieves is a re-check.
+  let slackOwned = false;
   if (accountId && connectionId && url.searchParams.get("status") === "success") {
     try {
       const stored = await env.ACCOUNTS.getByName(accountId).getConnection(
         connectionId,
       );
       if (stored) {
-        await reconcileToolConnection(env, accountId, stored, request.url);
+        const reconciled = await reconcileToolConnection(env, accountId, stored, request.url);
+        // Work 080, Slack-native: a connection a Slack user started from a Connect link is granted now.
+        if (reconciled.status === "connected" && reconciled.ownerUserId.startsWith("slack:")) {
+          slackOwned = true;
+          await computerOf(env as Env & ComputerEdgeEnv, accountId).connectionSlackConnected(accountId, connectionId);
+        }
       }
     } catch (error) {
       // The page still renders: the person authorized successfully, and the
@@ -4353,10 +4361,69 @@ async function composioConnectionCallback(
       provider,
       status:
         url.searchParams.get("status") === "success" ? "success" : "error",
-      ...(appUrl ? { dashboardUrl: new URL("/", appUrl).toString() } : {}),
+      ...(slackOwned
+        ? { message: SLACK_CONNECTED_MESSAGE }
+        : appUrl
+          ? { dashboardUrl: new URL("/", appUrl).toString() }
+          : {}),
     }),
     url.searchParams.get("status") === "success" ? 200 : 400,
   );
+}
+
+/**
+ * Work 080, Slack-native: a Connect link from a Slack thread's Grant button, opened with no
+ * OpenComputer sign-in. The link (one-time, the clicker's alone) is the only credential: the
+ * connection it starts is owned by that Slack user, and the provider's callback grants it.
+ *
+ * The link's token is in the URL fragment, which no server, proxy or log sees. Opening the page
+ * (`GET`, which link scanners and unfurlers do too) changes nothing; its button posts the token,
+ * and that first post spends the link.
+ */
+const SLACK_CONNECTED_MESSAGE = "Connected and granted. Go back to Slack: the thread continues on its own.";
+const SLACK_LINK_GONE = "This link has expired or was used. Click Grant in the thread again for a new one.";
+
+function computerSlackConnectPage(): Response {
+  const nonce = oauthNonce();
+  const body = `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Connect to OpenComputer</title>
+<style>body{font:16px system-ui,sans-serif;max-width:28rem;margin:4rem auto;padding:0 1rem;color:#111}button{font:inherit;padding:.6rem 1.2rem;border:0;border-radius:6px;background:#111;color:#fff;cursor:pointer}p{color:#555}</style></head>
+<body><main><h1>Connect a service</h1><p>Continue to sign in to the service. The connection is yours, tied to your Slack account, and granted to the thread that asked.</p>
+<form method="post" id="f"><input type="hidden" name="org"><input type="hidden" name="link"><button type="submit" id="b" disabled>Continue</button></form>
+<p id="m" hidden>${SLACK_LINK_GONE}</p></main>
+<script nonce="${nonce}">(function(){var h=new URLSearchParams(location.hash.slice(1)),f=document.getElementById("f");var o=h.get("org"),l=h.get("link");if(!o||!l){f.hidden=true;document.getElementById("m").hidden=false;return}f.org.value=o;f.link.value=l;history.replaceState(null,"",location.pathname);document.getElementById("b").disabled=false;f.addEventListener("submit",function(){document.getElementById("b").disabled=true})})();</script></body></html>`;
+  const response = html(body);
+  response.headers.set(
+    "content-security-policy",
+    `default-src 'none'; style-src 'unsafe-inline'; script-src 'nonce-${nonce}'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'`,
+  );
+  return response;
+}
+
+async function computerSlackConnect(request: Request, env: Env): Promise<Response> {
+  const page = (provider: string, status: "success" | "error", code: number, message?: string) =>
+    html(renderConnectionCallback({ provider, status, ...(message ? { message } : {}) }), code);
+  const raw = await request.text().catch(() => "");
+  const form = new URLSearchParams(raw.length <= 2048 ? raw : "");
+  const accountId = form.get("org") ?? "";
+  const token = form.get("link") ?? "";
+  if (!accountId || !/^[A-Za-z0-9_-]{43}$/.test(token) || reservedName(accountId) || isPoolId(accountId)) {
+    return page("the service", "error", 404, SLACK_LINK_GONE);
+  }
+  const computer = computerOf(env as Env & ComputerEdgeEnv, accountId);
+  const start = await computer.connectionSlackStart(accountId, token);
+  if (!start.ok) return page("the service", "error", start.status, start.error);
+  const { service, name, ownerUserId } = start.connect;
+  const linked = await linkManagedConnectionAs(env, { kind: "user", accountId, userId: ownerUserId }, service, service, false, request.url);
+  if (!linked.ok) return page(name, "error", linked.status);
+  const body = (await linked.json()) as { connectionId: string; status: string; authorizationUrl?: string };
+  await computer.connectionSlackPending(accountId, token, body.connectionId);
+  if (body.status === "connected") {
+    await computer.connectionSlackConnected(accountId, body.connectionId);
+    return page(name, "success", 200, SLACK_CONNECTED_MESSAGE);
+  }
+  if (!body.authorizationUrl) return page(name, "error", 502);
+  // 303: the browser follows a POST's answer with a GET.
+  return new Response(null, { status: 303, headers: { location: body.authorizationUrl, "cache-control": "no-store", "referrer-policy": "no-referrer" } });
 }
 
 const GITHUB_CONNECT_STATE_TTL_SECONDS = 1800;
@@ -8176,6 +8243,18 @@ async function linkManagedConnection(
   const service = typeof body?.service === "string" ? body.service : "";
   const reconnect = body?.reconnect === true;
   const label = connectionLabel(body?.label);
+  return linkManagedConnectionAs(env, identity, service, label, reconnect, request.url);
+}
+
+/** Starts (or restarts) a managed connection for the identity's user: the dashboard's, or a Slack user's (work 080). */
+async function linkManagedConnectionAs(
+  env: Env,
+  identity: RequestIdentity,
+  service: string,
+  label: string | null,
+  reconnect: boolean,
+  requestUrl: string,
+): Promise<Response> {
   if (!label) {
     return problem(
       400,
@@ -8187,7 +8266,7 @@ async function linkManagedConnection(
   const configuration = composioConfigForService(
     env as Env & PlatformEnv,
     service,
-    request.url,
+    requestUrl,
   );
   if (!configuration) {
     return problem(
@@ -10976,6 +11055,13 @@ export default {
         request.method === "GET"
       ) {
         return await composioConnectionCallback(request, env);
+      }
+
+      if (url.pathname === "/v1/computer/connect" && request.method === "GET") {
+        return computerSlackConnectPage();
+      }
+      if (url.pathname === "/v1/computer/connect" && request.method === "POST") {
+        return await computerSlackConnect(request, env);
       }
 
       const connectionProxyMatch = url.pathname.match(

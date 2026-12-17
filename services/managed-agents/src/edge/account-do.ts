@@ -114,6 +114,7 @@ import type {
   ProjectServiceAttachment,
   ComputerGrantScope,
   ComputerServiceAttachment,
+  OwnComputerConnection,
   ProjectAccessToken,
   ProjectEnvironmentMode,
   ProjectEnvironmentName,
@@ -7176,6 +7177,42 @@ export class AccountDurableObject extends DurableObject<Env> {
       subject: input.subject,
       grantedBy: input.grantedBy,
     });
+  }
+
+  /** The owners' connections the computer can use, each with where it is granted (work 080, `!connections`). */
+  ownComputerConnections(ownerUserIds: string[]): OwnComputerConnection[] {
+    const attachments = this.listComputerServiceAttachments();
+    return ownerUserIds.flatMap((ownerUserId) =>
+      this.listConnections(ownerUserId).flatMap((connection) => {
+        const grants = attachments.filter((a) => a.connectionId === connection.id);
+        let service = grants[0]?.service;
+        try {
+          service = this.attachableService(connection.id, "the computer").service;
+        } catch {
+          // Granted before it stopped being grantable: still listed, so it can be revoked.
+        }
+        if (!service) return [];
+        return [{
+          connectionId: connection.id,
+          service,
+          label: connection.label,
+          ...(connection.displayName ? { displayName: connection.displayName } : {}),
+          ownerUserId,
+          grants: grants.map((a) => ({ scope: a.scope, subject: a.subject })),
+        }];
+      }),
+    );
+  }
+
+  /** One grant, from Slack: only when one of the owners owns the connection. How many were revoked. */
+  revokeOwnComputerServiceConnection(input: {
+    connectionId: string;
+    ownerUserIds: string[];
+    scope: ComputerGrantScope;
+    subject: string;
+  }): number {
+    if (!input.ownerUserIds.some((owner) => this.getConnectionForUser(input.connectionId, owner))) return 0;
+    return this.revokeComputerServiceConnection({ connectionId: input.connectionId, scope: input.scope, subject: input.subject });
   }
 
   /** Revokes a connection's grants: all of them, or only those for one scope (and subject). */

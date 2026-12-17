@@ -63,7 +63,7 @@ export interface ComputerRpc {
    */
   command(
     p: Principal,
-    c: { name: "secret" | "var" | "claude" | "codex" | "grant" | "link"; args: string; sessionId?: string; channelId?: string; threadTs?: string; triggerId?: string },
+    c: { name: "secret" | "var" | "claude" | "codex" | "grant" | "link" | "connections"; args: string; sessionId?: string; channelId?: string; threadTs?: string; triggerId?: string },
   ): Promise<{ reply: string; member?: string }>;
   /** Once: spec 43.1. */
   slackCarry(): Promise<SlackCarry>;
