@@ -1,0 +1,95 @@
+---
+title: "Connections"
+description: "A session reaches Linear, Gmail, Google Calendar, Drive and Sheets only through connections people grant it; the session never sees a token"
+---
+
+A connection holds the credentials for one account on a service. A session calls the service through a connection someone granted it, so the token never reaches the session, the model or Slack.
+
+| Service | Name in commands |
+| --- | --- |
+| Linear | `linear` |
+| Gmail | `gmail` |
+| Google Calendar | `calendar` |
+| Google Drive | `drive` |
+| Google Sheets | `sheets` |
+
+GitHub is not on the list: the computer reaches GitHub through the organization's GitHub App. See [Branches and pull requests](/slack/branches-and-pull-requests).
+
+## Grant a connection from a thread
+
+<Steps>
+  <Step title="The session asks">
+    When a call answers `connection_not_found`, or you ask the session to connect a service ("connect my Gmail"), it calls the [`request_connection`](/reference/agent-tools#request_connection) tool. The gateway posts **This session asks to use Gmail**, the session's reason, and a **Grant Gmail** button in the thread. The session ends its turn and waits.
+  </Step>
+  <Step title="Click Grant">
+    Only people who can [drive the session](/slack/shared-threads#who-can-steer) can grant it a connection. Anyone else gets `Only people who can drive this session can grant it Gmail. Ask its owner to share it with you first.`, visible only to them. The button carries no authority of its own: the form lists only the clicker's own connections, and the grant is checked again on submit.
+  </Step>
+  <Step title="Choose a connection and who it is for">
+    The private form lists your connections for the service. Under **For**, choose **This thread** (only this session) or **All my threads** (every session you start, until you revoke it). In someone else's thread, **All my threads** covers your sessions, not that one.
+  </Step>
+  <Step title="The session continues">
+    The gateway posts `@you granted Gmail (label) to ...` in the thread and wakes the session with a message that the connection is granted.
+  </Step>
+</Steps>
+
+Granting the same service, label and audience again replaces the connection behind that grant.
+
+## Connect a service from Slack
+
+When you have no connection for the service yet, **Grant** opens a **Connect** form instead, with two links that only you see:
+
+| Link | What happens |
+| --- | --- |
+| **Connect Gmail** | Runs the service's OAuth with no OpenComputer sign-in. The connection is owned by your Slack account. Once the provider confirms it, the gateway grants it: to all your threads when the session is yours, otherwise to this thread. |
+| **Use an OpenComputer connection** | Opens the dashboard's Connect page, where you sign in and grant one of your dashboard connections. **All my threads** is offered only when the dashboard user is the Slack user who clicked (linked with `!link`, or the same email). |
+
+The link works once, for 30 minutes. An expired or used link answers `This link has expired or was used. Click Grant in the thread again for a new one.`
+
+After you `!link` your Slack account to a dashboard user, the connections your Slack account owns move to that dashboard user, so the dashboard lists them. Their grants keep working. Unlinking does not move them back.
+
+## See and revoke your grants
+
+Send `!connections` (or `!connection`). The gateway answers with a message only you see: each of your connections, and where it is granted.
+
+| Where | Shown as |
+| --- | --- |
+| One thread | A link to the thread, or `A thread that has ended` |
+| Your sessions | `All your threads` |
+| Everyone on the computer | `Everyone on the computer` |
+
+Each grant has a **Revoke** button. Revoke removes only that grant; the connection's other grants stay. The gateway checks again that the person who clicked owns the connection.
+
+With no grantable connections, the answer is `You have no connections the computer can use. When a thread asks for one, click Grant on its request to connect it.`
+
+## Grant to everyone on the computer
+
+A grant for everyone covers every session on the organization's computer. Only an organization admin can make one, and only with a connection they own. Slack offers no such option; use the `opencomputer` CLI 0.7.24 or later, or the API.
+
+| Command | Does |
+| --- | --- |
+| `opencomputer connection grant <alias\|connection-id> [--service <name>]` | Grants the connection to everyone on the computer. GitHub connections are refused. |
+| `opencomputer connection grants` | Lists every grant on the computer, including thread and personal grants made in Slack. `--json` prints them as JSON. |
+| `opencomputer connection revoke <alias\|connection-id> [--service <name>] [--everyone \| --session <key> \| --user <slack-user-id>]` | Revokes one grant. With no flag, the connection's only grant; with several, the command lists the choices. |
+
+The connection's owner or an organization admin can revoke a grant.
+
+These commands call `/v1/computer/service-connections`: `GET` lists grants, `POST` with `connectionId` grants to everyone, and `DELETE` with `connectionId`, `scope` (`session`, `user` or `everyone`) and `subject` (the session key or Slack user ID; none for `everyone`) revokes one grant. The computer's own key cannot grant or revoke: the route answers `403` `The computer's connections are managed by people, from the dashboard or Slack`.
+
+## In the session
+
+The session calls a service through a granted connection with the `opencomputer` CLI:
+
+```bash
+opencomputer connection fetch linear /graphql --data '{"query":"{ viewer { name } }"}'
+```
+
+| Option | Effect |
+| --- | --- |
+| `--method <m>` | HTTP method. Default `GET`, or `POST` with `--data` |
+| `--data <body>` | Request body. Sets `Content-Type: application/json` unless a `--header` sets it |
+| `--header 'Name: value'` | Adds a header. Repeatable |
+| `--alias <name>` | Uses the connection with this label |
+
+The path is relative to the provider's API: it must start with `/`, not `//`, and contain no `\`. A response larger than 4,000,000 bytes fails. `opencomputer connection grants` shows the session what is granted.
+
+{/* Sources: services/managed-agents/src/actors/computer/held-for-org/connections.ts (CONNECTION_SERVICES, serviceName, requestBlocks, grantModal, open, submit, linkView, linkGrant, slackConnected, list, listBlocks, where, revoke, driversOnlyText); services/managed-agents/src/actors/computer/held-for-org/connection-links.ts; services/managed-agents/src/actors/slack/access.ts (connections, connection); services/managed-agents/src/edge/computer-service-connections.ts; services/managed-agents/src/edge/account-do.ts (grantOwnComputerServiceConnection, moveSlackConnections); services/managed-agents/src/connections/composio.ts (relative path, 4000000 bytes); computer/src/runner/request-connection.ts; computer/definitions/computer/AGENTS.md (Connections); cli/src/commands.ts and cli/src/index.ts (connection grant, revoke, grants, fetch) */}
