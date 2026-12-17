@@ -98,7 +98,7 @@ export const STEPS: ((sql: Sql) => void)[] = [
   addCiSettings,
 ];
 
-/** `meta.ci` (work 168); only when missing, so `completeFolded` may run it too. */
+/** `meta.ci` (work 168); only when missing, so `normaliseFolded` may run it too. */
 function addCiSettings(sql: Sql): void {
   if (sql.exec<{ name: string }>("PRAGMA table_info(meta)").some((column) => column.name === "ci")) return;
   sql.exec("ALTER TABLE meta ADD COLUMN ci TEXT");
@@ -113,7 +113,7 @@ function addPull(sql: Sql): void {
   );
 }
 
-/** The attachment table (step 3); `IF NOT EXISTS` so `completeFolded` gives it to a store whose count skips the step. */
+/** The attachment table (step 3); `IF NOT EXISTS` so `normaliseFolded` gives it to a store whose count skipped the step. */
 function attachmentTable(sql: Sql): void {
   sql.exec(
     `CREATE TABLE IF NOT EXISTS attachment (id TEXT PRIMARY KEY, session_id TEXT NOT NULL, by TEXT NOT NULL,
@@ -125,7 +125,7 @@ function attachmentTable(sql: Sql): void {
   sql.exec("CREATE INDEX IF NOT EXISTS attachment_state ON attachment (state, state_at)");
 }
 
-/** The columns of an agent's files (step 4); each only when missing, so `completeFolded` may run it too. */
+/** The columns of an agent's files (step 4); each only when missing, so `normaliseFolded` may run it too. */
 function addAgentFiles(sql: Sql): void {
   const have = new Set(sql.exec<{ name: string }>("PRAGMA table_info(attachment)").map((column) => column.name));
   for (const column of ["author", "external", "event_id", "note", "slack_file_id", "slack_message_ts"]) {
@@ -135,22 +135,39 @@ function addAgentFiles(sql: Sql): void {
   sql.exec("CREATE INDEX IF NOT EXISTS attachment_slack_message ON attachment (slack_message_ts) WHERE slack_message_ts IS NOT NULL");
 }
 
+/** The number of steps a store that is not folded counts once `normaliseFolded` has run: the steps there were when the rule was written. Not `STEPS.length`. */
+export const FOLDED_STEPS = 5;
+
 /**
  * A store whose steps ran before they were folded into one (a development stack deployed between the
- * two): its count (6 or 8) says nothing is left to apply, so it is given what it lacks: the
- * `meta.slack_access_default` column and the carry-over the last folded steps held, when it stopped
- * before them, and the attachment table and its columns (steps 3 and 4, added after the fold). A no-op on every other store.
+ * two) counts more steps applied (6 or 8) than the five it has had, so `migrate` would skip a step
+ * added since. Called before `migrate`: such a store is given what the five steps hold and it may
+ * lack (the `meta.slack_access_default` column and the carry-over the last folded steps held, when it
+ * stopped before them; `result.pull`, the attachment table and its columns, `meta.ci`), and its
+ * count is set to five. A folded store is one that counts more than five and has no `area` table:
+ * the table a sixth step makes, so six is an honest count once that step exists. A no-op on every
+ * other store. True when it normalised one (the caller logs `org.folded_normalised`).
+ *
+ * A compatibility path: deleted when `org.folded_normalised` has not been logged in any environment for 30 days.
  */
-export function completeFolded(sql: Sql): void {
-  // Such a store counts more steps applied than there are now, so a step added since the fold is not run for it.
-  addPull(sql);
-  if (!sql.exec<{ name: string }>("PRAGMA table_info(meta)").some((column) => column.name === "slack_access_default")) {
-    sql.exec("ALTER TABLE meta ADD COLUMN slack_access_default TEXT");
-    alarms.set(sql, "accessCarry", 0);
-  }
-  const attachment = sql.exec<{ name: string }>("PRAGMA table_info(attachment)");
-  if (!attachment.length) attachmentTable(sql);
-  else if (!attachment.some((column) => column.name === "purge_at")) sql.exec("ALTER TABLE attachment ADD COLUMN purge_at INTEGER");
-  addAgentFiles(sql);
-  addCiSettings(sql);
+export function normaliseFolded(sql: Sql): boolean {
+  const has = (table: string): boolean => sql.exec("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?", table).length > 0;
+  // A store never migrated has no count.
+  if (!has("_migrations")) return false;
+  const applied = sql.exec<{ applied: number }>("SELECT applied FROM _migrations WHERE k = 1")[0]?.applied ?? 0;
+  if (applied <= FOLDED_STEPS || has("area")) return false;
+  sql.transaction(() => {
+    addPull(sql);
+    if (!sql.exec<{ name: string }>("PRAGMA table_info(meta)").some((column) => column.name === "slack_access_default")) {
+      sql.exec("ALTER TABLE meta ADD COLUMN slack_access_default TEXT");
+      alarms.set(sql, "accessCarry", 0);
+    }
+    const attachment = sql.exec<{ name: string }>("PRAGMA table_info(attachment)");
+    if (!attachment.length) attachmentTable(sql);
+    else if (!attachment.some((column) => column.name === "purge_at")) sql.exec("ALTER TABLE attachment ADD COLUMN purge_at INTEGER");
+    addAgentFiles(sql);
+    addCiSettings(sql);
+    sql.exec("UPDATE _migrations SET applied = ? WHERE k = 1", FOLDED_STEPS);
+  });
+  return true;
 }

@@ -25,7 +25,7 @@ import { memberId } from "../../ids/session-ids.js";
 import * as feeds from "./feed.js";
 import * as repositories from "./repository.js";
 import type { Fetch, StoredRepository, TokenMinter } from "./repository.js";
-import { completeFolded, STEPS } from "./schema.js";
+import { normaliseFolded, STEPS } from "./schema.js";
 import * as sessions from "./sessions.js";
 import { ciSettings } from "./ci-settings.js";
 import { accessOf } from "./access.js";
@@ -119,8 +119,9 @@ export class OrgDurableObject extends DurableObject<OrgEnv> implements OrgRpc {
   protected get sql(): Sql {
     if (!this.store) {
       this.store = sqlOf(this.ctx.storage);
+      // Before `migrate`, so a store that counted folded steps runs the steps added since (schema.ts).
+      if (normaliseFolded(this.store)) this.emit("org.folded_normalised");
       migrate(this.store, STEPS);
-      completeFolded(this.store);
     }
     return this.store;
   }
