@@ -6,12 +6,14 @@ import type { Principal } from "../src/auth/principal.js";
 import { FEED_CODECS, FEED_KINDS, FEED_TIES, STEPS, feedKey, type ColumnCodec, type FeedTable } from "../src/actors/org/schema.js";
 import { feedRow } from "../src/actors/org/feed-rows.js";
 import type { Raw } from "../src/actors/org/records.js";
+import { chunked, feed, publishFrame } from "../src/actors/org/feed.js";
+import { CHUNK_ROWS } from "../src/actors/org/limits.js";
 import { patchSession } from "../src/actors/org/sessions.js";
 import { emptySummary } from "../src/actors/org/summary.js";
 import { transact } from "../src/actors/org/tx.js";
 import { linkPerson } from "../src/actors/org/work.js";
 
-/** What is declared beside `FEED_TABLES` (work 171, 3.1): each table's column codecs, and what ties its rows to a session or an owner. */
+/** What is declared beside `FEED_TABLES` (work 171, 3.1): each table's column codecs, and what ties its rows to a session or an owner; and the versions of a write of many rows. */
 
 const ORGS = (env as unknown as { ORGS: DurableObjectNamespace }).ORGS;
 let seq = 0;
@@ -154,6 +156,82 @@ describe("the feed tables' ties", () => {
       const version = sql.exec<{ version: number }>("SELECT version FROM meta")[0]!.version;
       for (const table of FEED_KINDS.filter((t) => t !== "pref" && t !== "machine")) expect(sql.exec(`SELECT version FROM ${table} WHERE audience = ?`, mine), table).toEqual([{ version }]);
       expect(sql.exec<{ body: string }>("SELECT body FROM _owed WHERE call = 'Live.publish'").map((r) => JSON.parse(r.body))).toEqual([{ from: version - 1, to: version }]);
+    });
+  });
+});
+
+const head = (sql: Sql): number => sql.exec<{ version: number }>("SELECT version FROM meta")[0]!.version;
+const publishOwed = (sql: Sql) => sql.exec<{ body: string }>("SELECT body FROM _owed WHERE call = 'Live.publish'").map((r) => JSON.parse(r.body) as { from: number; to: number });
+
+describe("a write of many rows", () => {
+  it("takes a new version every chunk, and owes one publish of the head", async () => {
+    await withOrg((sql) => {
+      const before = head(sql);
+      const versions = transact(sql, Date.now(), (tx) => {
+        const version = chunked(tx, 2);
+        const out: number[] = [];
+        for (let i = 0; i < 5; i += 1) out.push(version(), tx.version());
+        return out;
+      });
+      // Each row's version, and `tx.version()` beside it (a `gone` row's): the same.
+      expect(versions).toEqual([1, 1, 1, 1, 2, 2, 2, 2, 3, 3].map((n) => before + n));
+      expect(head(sql)).toBe(before + 3);
+      expect(publishOwed(sql)).toEqual([{ from: before, to: before + 3 }]);
+      // More than one version is not sent as one: the head alone, and the client reads.
+      expect(publishFrame(sql, publishOwed(sql)[0]!, true)).toEqual({ head: expect.any(String) });
+    });
+  });
+
+  it("is one version when it is no more than a chunk, as any write is", async () => {
+    await withOrg((sql) => {
+      const before = head(sql);
+      transact(sql, Date.now(), (tx) => {
+        const version = chunked(tx);
+        for (let i = 0; i < CHUNK_ROWS; i += 1) version();
+      });
+      expect(head(sql)).toBe(before + 1);
+      expect(publishOwed(sql)).toEqual([{ from: before, to: before + 1 }]);
+      expect(publishFrame(sql, publishOwed(sql)[0]!, true)).toMatchObject({ version: before + 1, rows: [], gone: [] });
+      // Nothing stamped: no version.
+      transact(sql, Date.now(), (tx) => void chunked(tx));
+      expect(head(sql)).toBe(before + 1);
+    });
+  });
+
+  it("linkPerson moves a person's many rows in versions of a chunk at most, which the feed reads whole", async () => {
+    await withOrg((sql) => {
+      const from = "slack:T1:U1";
+      const id = "cs_0000000000000001";
+      seedAll(sql, id, from, `member:${from}`);
+      const prefs = 2 * CHUNK_ROWS + 100;
+      transact(sql, Date.now(), (tx) => {
+        for (let i = 0; i < prefs; i += 1) sql.exec("INSERT INTO pref (member, key, value, version, audience) VALUES (?, ?, '1', ?, ?)", from, `k${String(i).padStart(5, "0")}`, tx.version(), `member:${from}`);
+      });
+      sql.exec("DELETE FROM _owed");
+      const before = head(sql);
+      const cursorBefore = (feed(sql, Date.now(), A, {}) as { to: string }).to;
+
+      linkPerson(sql, Date.now(), from, "usr_a");
+
+      // 8 rows of the session and its track and the prefs change audience, then the session and the track change owner.
+      const stamps = 8 + prefs + 2;
+      const versions = Math.ceil(stamps / CHUNK_ROWS);
+      expect(head(sql)).toBe(before + versions);
+      const counts = new Map<number, number>();
+      for (const table of FEED_KINDS) for (const row of sql.exec<{ version: number; c: number }>(`SELECT version, COUNT(*) AS c FROM ${table} WHERE audience = 'member:usr_a' GROUP BY version`)) counts.set(row.version, (counts.get(row.version) ?? 0) + row.c);
+      expect([...counts.keys()].sort((x, y) => x - y)).toEqual(Array.from({ length: versions }, (_, i) => before + 1 + i));
+      for (const [version, count] of counts) expect(count, `version ${version}`).toBeLessThanOrEqual(CHUNK_ROWS);
+      expect([...counts.values()].reduce((sum, c) => sum + c, 0)).toBe(8 + prefs);
+      // A moved row's `gone` for the old audience has the version the row was moved at.
+      expect(sql.exec("SELECT COUNT(*) AS c FROM gone g JOIN pref p ON p.key = g.id WHERE g.kind = 'pref' AND g.version = p.version")).toEqual([{ c: prefs }]);
+      expect(sql.exec("SELECT COUNT(*) AS c FROM gone WHERE audience = ?", `member:${from}`)).toEqual([{ c: 8 + prefs }]);
+      expect(publishOwed(sql)).toEqual([{ from: before, to: before + versions }]);
+
+      // The member reads them all from where they were.
+      const frame = feed(sql, Date.now(), A, { after: cursorBefore }) as { rows: { kind: string }[]; more: boolean };
+      expect(frame.more).toBe(false);
+      expect(frame.rows.filter((r) => r.kind === "pref")).toHaveLength(prefs);
+      expect(sql.exec("SELECT owner FROM session UNION ALL SELECT owner FROM track")).toEqual([{ owner: "usr_a" }, { owner: "usr_a" }]);
     });
   });
 });

@@ -16,6 +16,7 @@ import { DAY_MS, RETAIN_MS } from "./limits.js";
 import { parse } from "./parse-json.js";
 import { readPlace, readSession, readTrack, type PlaceRec, type SessionRec, type TrackRec } from "./records.js";
 import { statusOf, summaryOf, working } from "./summary.js";
+import { chunked } from "./feed.js";
 import { transact } from "./tx.js";
 import { audiencesOf, seesSession, seesTrack } from "./who-may.js";
 
@@ -123,15 +124,22 @@ export function linkPerson(sql: Sql, now: number, from: string, to: string): voi
     const next = `member:${to}`;
     const owned = sql.exec<{ id: string; writers: string | null }>("SELECT id, writers FROM session WHERE owner = ?", from);
     if (owned.length === 0) return;
+    // A person's rows may be many: a new version every CHUNK_ROWS of them (`chunked`).
+    const version = chunked(tx);
     for (const table of FEED_KINDS) {
-      const moved = sql.exec<{ id: string }>(`UPDATE ${table} SET audience = ?, version = ? WHERE audience = ? RETURNING ${feedKey(table)} AS id`, next, tx.version(), old);
-      for (const row of moved) tx.gone(table, String(row.id), [old]);
+      for (const row of sql.exec<{ rowid: number; id: string }>(`SELECT rowid, ${feedKey(table)} AS id FROM ${table} WHERE audience = ? ORDER BY rowid`, old)) {
+        sql.exec(`UPDATE ${table} SET audience = ?, version = ? WHERE rowid = ?`, next, version(), row.rowid);
+        tx.gone(table, String(row.id), [old]);
+      }
     }
     sql.exec("UPDATE occurrence SET audience = ? WHERE audience = ?", next, old);
     // What they own is the member's (`FEED_TIES`): their sessions, and a track started from their thread.
     for (const table of FEED_KINDS) {
       const column = FEED_TIES[table].owner;
-      if (column !== undefined) sql.exec(`UPDATE ${table} SET ${column} = ?, version = ? WHERE ${column} = ?`, to, tx.version(), from);
+      if (column === undefined) continue;
+      for (const row of sql.exec<{ rowid: number }>(`SELECT rowid FROM ${table} WHERE ${column} = ? ORDER BY rowid`, from)) {
+        sql.exec(`UPDATE ${table} SET ${column} = ?, version = ? WHERE rowid = ?`, to, version(), row.rowid);
+      }
     }
     for (const s of owned) {
       // A list of writers names the owner too (`user:<owner>`): it follows them.
