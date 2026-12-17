@@ -560,6 +560,8 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
     this.connections = new ComputerConnections({
       slack: (method, body) => this.slack(method, body),
       session: (key) => this.runnerSession(key),
+      // Strict: a grant needs a known driver, so a session Org has no record of is its owner's alone.
+      instructs: (key, userId) => this.instructs(key, userId, true),
       linkOfSlack: (slackUserId) => this.access.agents.linkOfSlack(slackUserId),
       grantable: (userId, service) => this.account().grantableComputerConnections(userId, service),
       grant: (input) => this.account().grantOwnComputerServiceConnection(input),
@@ -3080,12 +3082,14 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
    * Whether this Slack user may write to the session behind a runner key: Org's
    * access record decides (spec 35.2), read as their principal (the Slack actor's).
    * A session Org has no record of is as before for one without an owner: allowed.
+   * `strict` (granting a connection): such a session is its owner's alone.
    */
-  private async instructs(key: string, userId: string): Promise<boolean> {
+  private async instructs(key: string, userId: string, strict = false): Promise<boolean> {
+    if (strict && this.session(key)?.ownerId === userId) return true;
     const sessionId = this.sessionIdOf(key);
-    if (!sessionId) return true;
+    if (!sessionId) return !strict;
     const access = await this.actors.org().access(sessionId);
-    if (!access) return true;
+    if (!access) return !strict;
     const p = await this.actors.slack().principal(userId);
     if (access.writers === "members") return !!p && (p.kind === "member" || p.kind === "key");
     return !!p && access.writers.includes(byOf(p));
