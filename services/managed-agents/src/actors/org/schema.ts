@@ -26,6 +26,27 @@ export const FEED_TABLES = {
 export type FeedTable = keyof typeof FEED_TABLES;
 export const FEED_KINDS = Object.keys(FEED_TABLES) as FeedTable[];
 
+/** How a stored column is sent in a feed row: a time (ms) as an ISO string, 0 or 1 as a boolean, JSON text parsed. */
+export type ColumnCodec = "time" | "bool" | "json";
+
+/**
+ * Each feed table's columns that are not sent as stored, with their codec (`feedRow` reads it). A column
+ * not named is sent as it is. A new column that is a time, a boolean or JSON is declared here.
+ * `session` has none: its row is made by `sessionRow`, from its columns and the stored summary.
+ */
+export const FEED_CODECS: Record<FeedTable, Readonly<Record<string, ColumnCodec>>> = {
+  session: {},
+  place: { done_at: "time", brought_back_at: "time", earlier_at: "time", keep: "bool" },
+  track: { former_names: "json", stand_at: "time", keep: "bool", done_at: "time" },
+  result: { state_at: "time", meta: "json", pull: "json" },
+  proposal: { args: "json" },
+  doc: { spans: "json" },
+  read: {},
+  pref: { value: "json" },
+  machine: {},
+  op: { at: "time", args: "json", inverse: "json", fields: "json" },
+};
+
 const FEED = "version INTEGER NOT NULL, audience TEXT NOT NULL";
 
 /** The tables of the first step: the steps before the first deploy were folded into it, as nothing had stored them yet. */
