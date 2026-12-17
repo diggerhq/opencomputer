@@ -15,7 +15,8 @@ import { byFor, isSid, isStr, optStr } from "./args.js";
 import { applied, refuse, type MutationFn } from "./outcome.js";
 import type { MutationName } from "./table.js";
 
-const KINDS = new Set(["pr", "changes", "preview", "file", "document", "device"]);
+// `page` and `table`: what an agent makes besides files (work 171, section 6.2).
+const KINDS = new Set(["pr", "changes", "preview", "file", "document", "device", "page", "table"]);
 const ownAgent = (p: Principal, sid: string): boolean => p.kind === "platform" || isOwnSession(p, sid);
 
 const resultAdd: MutationFn = (tx, p, args) => {

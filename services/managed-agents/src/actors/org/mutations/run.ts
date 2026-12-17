@@ -33,9 +33,19 @@ import { DOC_MUTATIONS } from "./doc.js";
 import { RESULT_MUTATIONS } from "./result.js";
 import { PROPOSAL_MUTATIONS } from "./proposal.js";
 import { UNDO_MUTATIONS } from "./undo.js";
-import type { MutationName } from "./table.js";
+import { canonicalArgs, type MutationName } from "./table.js";
 
 export { applied, refuse, refuseKeeping, type MutationFn, type MutationOutcome, type MutationRefusal } from "./outcome.js";
+
+/** The names of 025 section 8.4 not built yet: each refuses. */
+const AREA_NAMES = [
+  "area.create", "area.rename", "area.hold", "area.open", "area.instruct", "area.archive", "area.restore",
+  "work.start", "work.report", "work.finish", "work.end", "work.reopen", "work.move", "work.rename", "work.keep", "work.decided", "work.reorder",
+  "ask.open", "ask.answer", "ask.withdraw",
+  "session.start", "session.stop", "session.rename", "session.writers", "session.access", "session.delete",
+  "notes.save", "seen.set",
+] as const;
+const NOT_BUILT = Object.fromEntries(AREA_NAMES.map((name) => [name, (() => refuse("refused", "not_built")) as MutationFn])) as Record<(typeof AREA_NAMES)[number], MutationFn>;
 
 /** One per name in the table (table.ts). */
 export const MUTATIONS: Record<MutationName, MutationFn> = {
@@ -45,6 +55,7 @@ export const MUTATIONS: Record<MutationName, MutationFn> = {
   ...RESULT_MUTATIONS,
   ...PROPOSAL_MUTATIONS,
   ...UNDO_MUTATIONS,
+  ...NOT_BUILT,
 };
 
 /** What a mutation reports to analytics when it is accepted; most report nothing. */
@@ -63,7 +74,7 @@ export function reportOf(p: Principal, name: string, args: unknown): ShareFact |
 export function runMutation(tx: Tx, p: Principal, name: string, args: unknown, edge: EdgeFacts = {}): MutationOutcome {
   const fn = Object.hasOwn(MUTATIONS, name) ? MUTATIONS[name as MutationName] : undefined;
   if (!fn) return refuse("invalid_request", "unknown_mutation");
-  const input = typeof args === "object" && args !== null && !Array.isArray(args) ? (args as Record<string, unknown>) : {};
+  const input = canonicalArgs(name, typeof args === "object" && args !== null && !Array.isArray(args) ? (args as Record<string, unknown>) : {});
   const out = tx.attempt(() => fn(tx, p, input, edge));
   const keep = out.ok ? undefined : keeps.get(out);
   if (keep) {
