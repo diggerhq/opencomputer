@@ -7500,7 +7500,7 @@ describe("organization computer (work 052)", () => {
         }),
       )
       .mockResolvedValueOnce(
-        new Response(null, { status: 303, headers: { location } }),
+        new Response(null, { headers: { refresh: `0;url=${location}` } }),
       );
     vi.stubGlobal("fetch", fetchMock);
     const env = { MANAGED_AGENTS_API_URL: "https://managedagents.test" };
@@ -7520,8 +7520,8 @@ describe("organization computer (work 052)", () => {
       }),
       env,
     );
-    expect(posted.status).toBe(303);
-    expect(posted.headers.get("location")).toBe(location);
+    expect(posted.status).toBe(200);
+    expect(posted.headers.get("refresh")).toBe(`0;url=${location}`);
     expect(fetchMock.mock.calls[1]?.[1]).toMatchObject({
       method: "POST",
       body: "org=org_1&link=tok",

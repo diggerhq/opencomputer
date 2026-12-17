@@ -3168,6 +3168,8 @@ async function forwardProviderCallback(
       "referrer-policy",
       "x-content-type-options",
       "x-frame-options",
+      // The Slack Connect post forwards to the service's sign-in with Refresh, not a redirect.
+      "refresh",
     ]) {
       const value = upstream.headers.get(name);
       if (value) headers.set(name, value);
@@ -3240,8 +3242,8 @@ export async function handleComputerSlackCallback(
 
 /**
  * A Connect link from a Slack thread's Grant button (work 080, Slack-native), opened with no
- * OpenComputer sign-in. The backend checks the one-time link and redirects to the service's
- * OAuth; the redirect passes through as is.
+ * OpenComputer sign-in. The backend checks the one-time link and forwards to the service's
+ * OAuth with a Refresh header, which passes through as is.
  */
 export async function handleComputerSlackConnect(
   request: Request,
