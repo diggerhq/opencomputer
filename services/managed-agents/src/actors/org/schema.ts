@@ -9,6 +9,7 @@
 
 import type { Sql } from "../../durable/sql.js";
 import { alarms } from "../../durable/alarms.js";
+import { areasStep, hasAreas } from "./schema-step6.js";
 
 /** The tables whose rows are in the feed, each with its key columns. `id` in a feed row is the last of them. */
 export const FEED_TABLES = {
@@ -96,6 +97,9 @@ export const STEPS: ((sql: Sql) => void)[] = [
   addAgentFiles,
   // CI runners (work 168): `meta.ci`, the organization's CI settings as JSON (org/ci-settings.ts); NULL is off.
   addCiSettings,
+  // Areas and work (design 025, section 8.2; work 171, section 4.2): the new tables and columns, and the copy
+  // of tracks, threads and proposals into them (schema-step6.ts). It adds and copies; it drops and rewrites nothing.
+  (sql) => areasStep(sql),
 ];
 
 /** `meta.ci` (work 168); only when missing, so `completeFolded` may run it too. */
@@ -153,4 +157,6 @@ export function completeFolded(sql: Sql): void {
   else if (!attachment.some((column) => column.name === "purge_at")) sql.exec("ALTER TABLE attachment ADD COLUMN purge_at INTEGER");
   addAgentFiles(sql);
   addCiSettings(sql);
+  // Step 6, which its count also skips. (`normaliseFolded` of work 171, section 4.1 replaces this line: it resets the count so `migrate` runs the step.)
+  if (!hasAreas(sql)) sql.transaction(() => areasStep(sql));
 }
