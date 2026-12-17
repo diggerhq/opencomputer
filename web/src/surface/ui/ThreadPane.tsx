@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { ProposalRow, ResultRow } from '@opencomputer/sdk/computer'
 import { Button } from '@/components/ui/button'
 import { Kbd } from '@/components/ui/kbd'
@@ -14,6 +14,7 @@ import {
   useTrack,
 } from '../hooks'
 import type { Layout } from '../store/surface-state'
+import type { LinesScope } from '../store/transcript'
 import type { ThreadView } from '../store/views'
 import { I } from './icons'
 import { ACTS, BLOCK, COMPOSER, HD, IN } from './pane-classes'
@@ -30,6 +31,7 @@ import { MenuButton, type MenuItem } from './MenuButton'
 import { BackToList } from './BackToList'
 import { ConnectCard } from './ConnectCard'
 import { Conversation } from './Conversation'
+import { useLineActs } from './line-acts'
 import { LiveStatus } from './LiveStatus'
 import { Delivered } from './Delivered'
 import { replyTo } from './thread-acts'
@@ -297,6 +299,11 @@ export function ThreadPane({ sid }: { sid: string }) {
   const liveTurn = useConversation(sid).items.some(
     (i) => i.kind === 'work' && !i.settled,
   )
+  const lines = useMemo<LinesScope>(
+    () => ({ of: 'session', session: sid }),
+    [sid],
+  )
+  const acts = useLineActs(sid)
   const finished =
     !!thread &&
     status !== 'running' &&
@@ -543,11 +550,14 @@ export function ThreadPane({ sid }: { sid: string }) {
         <Results key={sid} results={thread.results} ring={thread.readyResult} />
       )}
       <Delivered results={thread.results} />
-      <Conversation sid={sid}>
-        {thread.proposals.map((p) => (
+      <Conversation
+        sid={sid}
+        lines={lines}
+        {...acts}
+        foot={thread.proposals.map((p) => (
           <Proposal key={p.id} p={p} thread={thread} />
         ))}
-      </Conversation>
+      />
       <ConnectCard />
       <LiveStatus sid={sid} />
       <Composer

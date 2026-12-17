@@ -3,7 +3,8 @@ import { cn } from '@/lib/utils'
 import { useS, useSurface } from '../hooks'
 import type { ThreadView, TrackView } from '../store/views'
 import { MEASURE } from './pane-classes'
-import { GROUP, ThreadRow } from './ThreadRows'
+import { GROUP } from './pane-classes'
+import { ThreadRow } from './ThreadRows'
 
 // Its threads by what they need: the person first, then what is ready, then
 // what is still going. Done is folded away.

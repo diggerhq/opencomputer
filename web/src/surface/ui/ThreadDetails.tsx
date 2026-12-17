@@ -1,12 +1,15 @@
+import { useMemo } from 'react'
 import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
 import { useConversation, useSurface, useThread } from '../hooks'
+import type { LinesScope } from '../store/transcript'
 import { ago } from './day-label'
 import { I } from './icons'
 import { COMPOSER } from './pane-classes'
 import { Composer } from './Composer'
 import { Conversation } from './Conversation'
 import { Delivered } from './Delivered'
+import { useLineActs } from './line-acts'
 import { LiveStatus } from './LiveStatus'
 import { Mk } from './Mark'
 import { Tip } from './Tip'
@@ -27,6 +30,11 @@ export function ThreadDetails({ sid }: { sid: string }) {
   const liveTurn = useConversation(sid).items.some(
     (i) => i.kind === 'work' && !i.settled,
   )
+  const lines = useMemo<LinesScope>(
+    () => ({ of: 'session', session: sid }),
+    [sid],
+  )
+  const acts = useLineActs(sid)
   if (!thread) return <div className="flex-1" />
   const status = thread.session.status
   const working = status === 'running' || status === 'starting' || liveTurn
@@ -86,11 +94,16 @@ export function ThreadDetails({ sid }: { sid: string }) {
         <Results key={sid} results={thread.results} ring={thread.readyResult} />
       )}
       <Delivered results={thread.results} />
-      <Conversation sid={sid} page={TURNS} anchor="end">
-        {thread.proposals.map((p) => (
+      <Conversation
+        sid={sid}
+        lines={lines}
+        {...acts}
+        foot={thread.proposals.map((p) => (
           <Proposal key={p.id} p={p} thread={thread} />
         ))}
-      </Conversation>
+        page={TURNS}
+        anchor="end"
+      />
       <LiveStatus sid={sid} />
       <Composer
         draftKey={`t:${sid}`}

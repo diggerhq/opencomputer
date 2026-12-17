@@ -28,3 +28,10 @@ export const COMPOSER =
 // A block in a conversation: a proposal or an ask, with its buttons.
 export const BLOCK = 'bg-card max-w-140 rounded-lg border px-4 py-3'
 export const ACTS = 'mt-3 flex flex-wrap items-center gap-2'
+// A group of rows, in the conversation or under a heading: one border around
+// the group, a hairline between rows.
+export const GROUP =
+  'max-w-180 divide-y overflow-hidden rounded-lg border bg-card'
+// A link inside a muted line: Undo, and what it asks.
+export const LINK =
+  'text-foreground hover:decoration-muted-foreground underline underline-offset-2'
