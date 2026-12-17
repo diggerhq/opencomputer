@@ -1,5 +1,7 @@
 import {
+  createContext,
   memo,
+  useContext,
   useMemo,
   useEffect,
   useLayoutEffect,
@@ -20,28 +22,70 @@ import {
   MarkdownLinkContext,
   type MarkdownLink,
 } from '@/managed-agents/markdown-link'
-import { useConversation, useSurface } from '../hooks'
-import { GROUP, ThreadGroup } from './ThreadRows'
+import { useConversation } from '../hooks'
 import {
+  dock,
   formatDuration,
   type Entry,
   type Item,
+  type Joined,
+  type LinesScope,
+  type Names,
   type Step,
   type SubRow,
 } from '../store/transcript'
 import { AskBlock } from './AskBlock'
 import { MessageAttachments, SessionScope } from './Attachments'
+import { Dock } from './Dock'
 import { I } from './icons'
 import { at, following, type Seen } from './follow'
 import { Mk } from './Mark'
-import { MEASURE } from './pane-classes'
+import { GROUP, LINK, MEASURE } from './pane-classes'
 import { PullLink } from './PullLink'
 import { Rich } from './Rich'
-import { Tip } from './Tip'
+import { SLOW_SEND_MS, useLate, useNow } from './use-time'
 
-// The conversation of a thread or of a track's agent: messages, a turn's
-// steps (open while it runs, one line once it has ended), structural lines
-// with their Undo, and asks as blocks.
+// The conversation of one session: messages, a turn's steps (open while it
+// runs, one line once it has ended), structural lines with their Undo, and
+// asks as blocks. It reads the session's log and nothing of what the session
+// belongs to: which lines to draw, the names they say, the rows of other
+// sessions and what Undo does are given to it (025 §8.12.3).
+
+export interface ConversationProps {
+  sid: string
+  // Which structural lines to draw, and the names they say. Both keep their
+  // identity between renders (see useConversation).
+  lines: LinesScope
+  names: Names
+  // Draws a 'sessions' item: the rows of the sessions that joined at `at`.
+  sessions: (ids: string[], at: string) => ReactNode
+  // Drawn above the first message.
+  head?: ReactNode
+  onUndo: (opId: string) => void
+  // What stands in place of a line's Undo while the caller asks about it.
+  undoing?: (opId: string) => ReactNode
+  // Today's rows only. `joined`: the sessions to draw and when each joined,
+  // which only place rows say until a session row names what started it.
+  // `foot`: the blocks under the last message (a proposal); goes with them.
+  joined?: readonly Joined[]
+  foot?: ReactNode
+  id?: string
+  // Short feeds sit on the composer. Long ones scroll upward from there.
+  anchor?: 'end'
+  // How many items show before "Show earlier": a thread's details show only
+  // its last few (work 155).
+  page?: number
+}
+
+// What an item draws with that the conversation was given.
+type Given = Pick<ConversationProps, 'sessions' | 'onUndo' | 'undoing'>
+const GivenContext = createContext<Given | null>(null)
+
+function useGiven(): Given {
+  const given = useContext(GivenContext)
+  if (!given) throw new Error('no conversation')
+  return given
+}
 
 const PAGE = 200
 // Where the reader was in each conversation, for when they return (R44), with
@@ -52,8 +96,6 @@ const places = new Map<
 >()
 
 const WARN = 'text-status-pending'
-const LINK =
-  'text-foreground hover:decoration-muted-foreground underline underline-offset-2'
 
 const dayOf = (iso: string) => new Date(iso).toDateString()
 
@@ -75,21 +117,8 @@ function dayLabel(iso: string): string {
 // ---- a structural line and its Undo (A18) ----
 
 function Line({ item }: { item: Extract<Item, { kind: 'line' }> }) {
-  const surface = useSurface()
-  // What the track started since, while the person is asked about it (T8u).
-  const [started, setStarted] = useState<string[] | null>(null)
-  const undo = (id: string) => {
-    const s = surface.get()
-    const op = s.rows.op.get(id)
-    const others =
-      op?.name === 'track.create' && op.trackId
-        ? [...s.rows.place.values()]
-            .filter((p) => p.trackId === op.trackId && p.id !== op.sessionId)
-            .map((p) => p.id)
-        : []
-    if (others.length) setStarted(others)
-    else surface.undo(id)
-  }
+  const { onUndo, undoing } = useGiven()
+  const asking = item.undo ? undoing?.(item.undo) : null
   return (
     <div
       className={cn(
@@ -99,37 +128,15 @@ function Line({ item }: { item: Extract<Item, { kind: 'line' }> }) {
     >
       <span className="min-w-0">
         <Rich text={item.text} />
-        {item.undo && !started && (
+        {item.undo && !asking && (
           <>
             {' · '}
-            <button className={LINK} onClick={() => undo(item.undo!)}>
+            <button className={LINK} onClick={() => onUndo(item.undo!)}>
               Undo
             </button>
           </>
         )}
-        {item.undo && started && (
-          <>
-            {` · It started ${started.length} more: `}
-            <button className={LINK} onClick={() => surface.undo(item.undo!)}>
-              keep{' '}
-              {started.length === 1 ? 'it on its own' : 'them on their own'}
-            </button>
-            {' · '}
-            <button
-              className={LINK}
-              onClick={() => {
-                for (const sid of started) surface.deleteThread(sid)
-                surface.undo(item.undo!)
-              }}
-            >
-              stop and remove {started.length === 1 ? 'it' : 'them'}
-            </button>
-            {' · '}
-            <button className={LINK} onClick={() => setStarted(null)}>
-              cancel
-            </button>
-          </>
-        )}
+        {asking}
         {item.undone && (
           <>
             {' · '}
@@ -139,6 +146,11 @@ function Line({ item }: { item: Extract<Item, { kind: 'line' }> }) {
       </span>
     </div>
   )
+}
+
+// Other sessions' rows, drawn by whoever shows the conversation.
+function Sessions({ item }: { item: Extract<Item, { kind: 'sessions' }> }) {
+  return useGiven().sessions(item.ids.split(','), item.at)
 }
 
 // ---- a turn's work: one line, open to see its steps, thinking and messages ----
@@ -475,23 +487,6 @@ function Reply({ text, streaming }: { text: string; streaming: boolean }) {
   )
 }
 
-// A message is drawn as sent at once (B2): "Sending…" only once sending is
-// slow, so the usual echo, a moment later, changes nothing drawn.
-const SLOW_SEND_MS = 1500
-
-function useLate(on: boolean, ms: number): boolean {
-  const [late, setLate] = useState(false)
-  useEffect(() => {
-    if (!on) return
-    const t = setTimeout(() => setLate(true), ms)
-    return () => {
-      clearTimeout(t)
-      setLate(false)
-    }
-  }, [on, ms])
-  return on && late
-}
-
 // On the measure like the agent's text, so the reading edge stays put; a
 // quiet fill says whose turn it is.
 function UserTurn({ item }: { item: Extract<Item, { kind: 'user' }> }) {
@@ -525,143 +520,6 @@ function UserTurn({ item }: { item: Extract<Item, { kind: 'user' }> }) {
   )
 }
 
-// ---- what the agent has not read yet (work 134) ----
-
-type UserItem = Extract<Item, { kind: 'user' }>
-
-// A waiting message offers to stop the agent once the wait is long enough to
-// notice: a step that has run this long may run for minutes.
-const LONG_WAIT_MS = 8_000
-
-function useNow(on: boolean, ms = 1000): number {
-  const [now, setNow] = useState(() => Date.now())
-  useEffect(() => {
-    if (!on) return
-    const t = setInterval(() => setNow(Date.now()), ms)
-    return () => clearInterval(t)
-  }, [on, ms])
-  return now
-}
-
-// What waits by the composer: not read yet, or on its way to a working agent.
-const docked = (i: Item, working: boolean): i is UserItem =>
-  i.kind === 'user' &&
-  (i.state === 'waiting' ||
-    i.state === 'next' ||
-    (working && (i.state === 'sending' || i.state === 'queued')))
-
-function dock(
-  all: Item[],
-  working: boolean,
-): { items: Item[]; waiting: UserItem[] } {
-  const items: Item[] = []
-  const waiting: UserItem[] = []
-  for (const i of all) {
-    if (docked(i, working)) waiting.push(i)
-    else items.push(i)
-  }
-  return { items, waiting }
-}
-
-// Above the composer, in the order sent: each message the agent will read,
-// with what it waits on and a way to send it now.
-function Dock({ sid, items }: { sid: string; items: UserItem[] }) {
-  const surface = useSurface()
-  const now = useNow(items.some((i) => i.behind))
-  // One "Send now" for the stack: it stops the turn, and every waiting message goes in.
-  const last = items[items.length - 1]
-  return (
-    <div
-      className={cn('flex flex-none flex-col gap-1.5 pt-2', MEASURE)}
-      data-dock
-    >
-      {items.map((item) => (
-        <Waiting
-          key={item.key}
-          item={item}
-          now={now}
-          action={item === last && item.state !== 'sending'}
-          onSendNow={() => surface.stop(sid)}
-        />
-      ))}
-    </div>
-  )
-}
-
-function Waiting({
-  item,
-  now,
-  action,
-  onSendNow,
-}: {
-  item: UserItem
-  now: number
-  action: boolean
-  onSendNow: () => void
-}) {
-  const slow = useLate(item.state === 'sending', SLOW_SEND_MS)
-  // From when it began waiting: the later of the step's start and its own.
-  const waited = item.behind
-    ? now - Math.max(Date.parse(item.behind.since), Date.parse(item.at))
-    : 0
-  const long = waited >= LONG_WAIT_MS
-  const status =
-    item.state === 'sending'
-      ? slow
-        ? 'Sending…'
-        : 'Sent'
-      : item.state === 'queued'
-        ? 'Queued · the computer is starting'
-        : item.state === 'next'
-          ? 'Read when this turn ends'
-          : item.behind
-            ? null
-            : 'Read at the next step'
-  return (
-    <div
-      className="border-border/80 max-w-180 rounded-lg border border-dashed px-3.5 py-2.5"
-      data-waiting={item.state}
-    >
-      {(item.author || item.via) && (
-        <div className="text-muted-foreground text-meta">
-          {[item.author, item.via].filter(Boolean).join(' · ')}
-        </div>
-      )}
-      <div className="text-foreground/80 line-clamp-3">
-        <Rich text={item.text} size="reading" />
-      </div>
-      <div className="text-faint text-meta mt-1.5 flex min-h-6 items-center gap-2">
-        <Mk mark="working" small />
-        <span className="min-w-0 flex-1 truncate">
-          {status ?? (
-            <>
-              Waits for <Rich text={item.behind!.title} />
-              {long && (
-                <span className="tabular-nums">
-                  {' '}
-                  · {formatDuration(waited)}
-                </span>
-              )}
-            </>
-          )}
-        </span>
-        {action && (
-          <Tip label="Stop the current step so the agent reads this now (⌘↵ or Ctrl+↵ when sending)">
-            <Button
-              size="xs"
-              variant={long ? 'secondary' : 'ghost'}
-              className="text-meta h-6 flex-none"
-              onClick={onSendNow}
-            >
-              Send now
-            </Button>
-          </Tip>
-        )}
-      </div>
-    </div>
-  )
-}
-
 // The transcript is rebuilt whenever an event arrives, so an unchanged item
 // is a new object with the same fields: compare those.
 const sameItem = (a: { item: Item }, b: { item: Item }) => {
@@ -687,8 +545,8 @@ const ItemView = memo(function ItemView({ item }: { item: Item }) {
       return <SubagentGroup subs={item.subs} />
     case 'line':
       return <Line item={item} />
-    case 'threads':
-      return <ThreadGroup ids={item.ids} />
+    case 'sessions':
+      return <Sessions item={item} />
   }
 }, sameItem)
 
@@ -710,39 +568,40 @@ const pullLink: MarkdownLink = (href, plain) => (
   <PullLink href={href} plain={plain} />
 )
 
-export function Conversation(props: {
-  sid: string
-  trackId?: string
-  children?: ReactNode
-  id?: string
-  // Short feeds sit on the composer. Long ones scroll upward from there.
-  anchor?: 'end'
-  // How many items show before "Show earlier": a thread's details show only
-  // its last few (work 155).
-  page?: number
-}) {
+export function Conversation(props: ConversationProps) {
+  const { sessions, onUndo, undoing } = props
+  const given = useMemo(
+    () => ({ sessions, onUndo, undoing }),
+    [sessions, onUndo, undoing],
+  )
   // One list per conversation: its measured sizes are its own.
   return (
     <SessionScope sid={props.sid}>
       <MarkdownLinkContext.Provider value={pullLink}>
-        <Transcript key={props.sid} {...props} />
+        <GivenContext.Provider value={given}>
+          <Transcript key={props.sid} {...props} />
+        </GivenContext.Provider>
       </MarkdownLinkContext.Provider>
     </SessionScope>
   )
 }
 
-function Transcript(props: {
-  sid: string
-  trackId?: string
-  children?: ReactNode
-  id?: string
-  anchor?: 'end'
-  page?: number
-}) {
-  const { sid, trackId, children, id, anchor, page = PAGE } = props
+function Transcript(props: ConversationProps) {
+  const {
+    sid,
+    lines,
+    names,
+    joined,
+    head,
+    foot,
+    id,
+    anchor,
+    page = PAGE,
+  } = props
   // A short view of a conversation keeps its own place.
   const key = page === PAGE ? sid : `${sid}:${page}`
-  const convo = useConversation(sid, trackId)
+  const outside = useMemo(() => ({ names, joined }), [names, joined])
+  const convo = useConversation(sid, lines, outside)
   // What the agent has not read yet waits by the composer, and joins the
   // conversation where the agent reads it (work 134).
   const { items, waiting } = useMemo(
@@ -880,6 +739,7 @@ function Transcript(props: {
           onScroll={onScroll}
         >
           {anchor === 'end' && <div className="min-h-0 flex-1" aria-hidden />}
+          {items.length <= n && head}
           {items.length > n && (
             <Button
               variant="outline"
@@ -922,7 +782,7 @@ function Transcript(props: {
               })}
             </div>
           )}
-          {children}
+          {foot}
         </div>
         {!atEnd && (
           <Button

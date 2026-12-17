@@ -9,13 +9,15 @@ import { crockfordId } from "../../ids/crockford.js";
 import type { Sql } from "../../durable/sql.js";
 import { begunBy, intend, pullFor, pullOf, recordMerge, setPull, settleReverts, type PullRec } from "./pulls.js";
 import { runMutation } from "./mutations/run.js";
-import { FEED_KINDS, FEED_TABLES } from "./schema.js";
+import { FEED_KINDS, FEED_TIES, feedKey } from "./schema.js";
+import { notTrackAgentSql, sessionIs, trackItRuns } from "./session-is.js";
 import { feedRow, forClient, sessionRow } from "./feed-rows.js";
 import { iso } from "./iso.js";
 import { DAY_MS, RETAIN_MS } from "./limits.js";
 import { parse } from "./parse-json.js";
 import { readPlace, readSession, readTrack, type PlaceRec, type SessionRec, type TrackRec } from "./records.js";
 import { statusOf, summaryOf, working } from "./summary.js";
+import { chunked } from "./feed.js";
 import { transact } from "./tx.js";
 import { audiencesOf, seesSession, seesTrack } from "./who-may.js";
 
@@ -123,20 +125,28 @@ export function linkPerson(sql: Sql, now: number, from: string, to: string): voi
     const next = `member:${to}`;
     const owned = sql.exec<{ id: string; writers: string | null }>("SELECT id, writers FROM session WHERE owner = ?", from);
     if (owned.length === 0) return;
+    // A person's rows may be many: a new version every CHUNK_ROWS of them (`chunked`).
+    const version = chunked(tx);
     for (const table of FEED_KINDS) {
-      const keys = FEED_TABLES[table] as readonly string[];
-      const key = keys[keys.length - 1]!;
-      const moved = sql.exec<{ id: string }>(`UPDATE ${table} SET audience = ?, version = ? WHERE audience = ? RETURNING ${key} AS id`, next, tx.version(), old);
-      for (const row of moved) tx.gone(table, String(row.id), [old]);
+      for (const row of sql.exec<{ rowid: number; id: string }>(`SELECT rowid, ${feedKey(table)} AS id FROM ${table} WHERE audience = ? ORDER BY rowid`, old)) {
+        sql.exec(`UPDATE ${table} SET audience = ?, version = ? WHERE rowid = ?`, next, version(), row.rowid);
+        tx.gone(table, String(row.id), [old]);
+      }
     }
     sql.exec("UPDATE occurrence SET audience = ? WHERE audience = ?", next, old);
-    // A track started from their thread is theirs too.
-    sql.exec("UPDATE track SET owner = ?, version = ? WHERE owner = ?", to, tx.version(), from);
+    // What they own is the member's (`FEED_TIES`): their sessions, and a track started from their thread.
+    for (const table of FEED_KINDS) {
+      const column = FEED_TIES[table].owner;
+      if (column === undefined) continue;
+      for (const row of sql.exec<{ rowid: number }>(`SELECT rowid FROM ${table} WHERE ${column} = ? ORDER BY rowid`, from)) {
+        sql.exec(`UPDATE ${table} SET ${column} = ?, version = ? WHERE rowid = ?`, to, version(), row.rowid);
+      }
+    }
     for (const s of owned) {
       // A list of writers names the owner too (`user:<owner>`): it follows them.
       const writers = parse<"members" | string[]>(s.writers, "members");
       const moved = writers === "members" ? writers : [...new Set(writers.map((by) => (by === `user:${from}` ? `user:${to}` : by)))];
-      sql.exec("UPDATE session SET owner = ?, writers = ?, version = ? WHERE id = ?", to, JSON.stringify(moved), tx.version(), s.id);
+      sql.exec("UPDATE session SET writers = ? WHERE id = ?", JSON.stringify(moved), s.id);
       tx.sendAccess(s.id);
     }
   });
@@ -218,7 +228,7 @@ export function search(sql: Sql, p: Principal, q: { q: string; limit?: number })
   const full = () => rows.length >= limit;
 
   const sessionText = "lower(COALESCE(s.title, '') || ' ' || s.former_titles || ' ' || COALESCE(json_extract(s.summary, '$.agentTitle'), '') || ' ' || COALESCE(json_extract(s.summary, '$.title'), ''))";
-  for (const s of sql.exec<SessionRec>(`SELECT s.* FROM session s WHERE s.role IS NOT 'track' AND ${all(sessionText)} ORDER BY COALESCE(s.last_active_at, s.created_at) DESC LIMIT 500`, ...likes)) {
+  for (const s of sql.exec<SessionRec>(`SELECT s.* FROM session s WHERE ${notTrackAgentSql("s")} AND ${all(sessionText)} ORDER BY COALESCE(s.last_active_at, s.created_at) DESC LIMIT 500`, ...likes)) {
     if (full()) break;
     if (!seesSession(sql, p, s)) continue;
     rows.push(forClient(sessionRow(sql, s)));
@@ -296,11 +306,11 @@ export function overview(sql: Sql, p: Principal): Overview {
   if (p.kind === "agent") {
     const own = p.session ? readSession(sql, p.session) : null;
     if (!own) return { tracks: [], threads: [] };
-    if (own.role === "start") {
+    if (sessionIs(sql, own) === "start") {
       trackRows = sql.exec<TrackRec>("SELECT * FROM track WHERE owner = ? ORDER BY position", own.owner);
       sessionRows = sql.exec<SessionRec>(`${live} AND s.owner = ? ORDER BY p.position DESC LIMIT 500`, own.owner);
     } else {
-      const track = own.role === "track" ? sql.exec<TrackRec>("SELECT * FROM track WHERE agent_session = ?", own.id)[0] : null;
+      const track = trackItRuns(sql, own);
       const trackId = track?.id ?? readPlace(sql, own.id)?.track_id ?? null;
       trackRows = trackId ? sql.exec<TrackRec>("SELECT * FROM track WHERE id = ?", trackId) : [];
       sessionRows = trackId

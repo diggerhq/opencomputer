@@ -6,9 +6,12 @@ import type { ThreadView } from '../store/views'
 // A thread in a track opens its details in the track's side pane (work 155).
 // On a phone, where the pane is a sheet, it opens on its own.
 export function openFromTrack(surface: Surface, sid: string) {
-  if (window.matchMedia('(max-width: 700px)').matches) surface.openThread(sid)
+  if (narrow()) surface.openThread(sid)
   else surface.openDetails(sid)
 }
+
+// A phone's window: the list covers the pane, and side panes are sheets.
+export const narrow = () => window.matchMedia('(max-width: 700px)').matches
 
 // A typed reply to a single open question is its answer (T3); one with
 // files is a message, since an answer carries none.

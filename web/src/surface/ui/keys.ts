@@ -1,7 +1,9 @@
 import { EditorView } from '@codemirror/view'
 import { tinykeys } from 'tinykeys'
 import { mergeable } from '../store/pulls'
+import { navKey } from '../store/list-rows'
 import type { Surface } from '../store/surface-store'
+import { narrow } from './thread-acts'
 
 // Spec section 12: one key per frequent action. Letters act only while the
 // person is not typing; Escape always closes one layer.
@@ -32,26 +34,29 @@ export function bindKeys(root: HTMLElement, surface: Surface): () => void {
     const sid = surface.get().loc.thread
     return sid ? surface.thread(sid) : undefined
   }
+  // The store moves the selection, by the list's order; the row is brought
+  // into view here, where it is drawn.
   const move = (by: number) => {
-    const rows = [
-      ...root.querySelectorAll<HTMLElement>(
-        '[data-slot=surface-list] [data-nav]',
-      ),
-    ]
-    if (!rows.length) return
-    const at = rows.findIndex((r) => r.hasAttribute('data-sel'))
-    const next =
-      rows[
-        Math.max(
-          0,
-          Math.min(
-            rows.length - 1,
-            at < 0 ? (by > 0 ? 0 : rows.length - 1) : at + by,
-          ),
-        )
-      ]
-    next.click()
-    next.scrollIntoView({ block: 'nearest' })
+    const next = surface.move(by, { narrow: narrow() })
+    if (!next) return
+    root
+      .querySelector<HTMLElement>(
+        `[data-slot=surface-list] [data-nav="${navKey(next)}"]`,
+      )
+      ?.scrollIntoView({ block: 'nearest' })
+  }
+  // An arrow moves in the list unless what has the focus used it: a menu, a
+  // set of tabs or choices, a dialog.
+  const arrow = (by: number) => (e: KeyboardEvent) => {
+    const t = e.target as HTMLElement | null
+    if (
+      e.defaultPrevented ||
+      t?.closest?.(
+        'select, [role=menu], [role=listbox], [role=radiogroup], [role=tablist], [role=group], [role=dialog]',
+      )
+    )
+      return
+    plain(() => move(by))(e)
   }
   const review = () => {
     const t = openThread()
@@ -67,6 +72,8 @@ export function bindKeys(root: HTMLElement, surface: Surface): () => void {
     {
       j: plain(() => move(1)),
       k: plain(() => move(-1)),
+      ArrowDown: arrow(1),
+      ArrowUp: arrow(-1),
       n: plain(() => surface.openStart()),
       'Shift+N': plain(() => surface.startTrack()),
       '$mod+k': (e) => {

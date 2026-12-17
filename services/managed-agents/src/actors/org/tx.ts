@@ -28,6 +28,7 @@ import { FEED_TABLES, type FeedTable } from "./schema.js";
 import { NOTICE_RETRY_MS, WAKE_DEBOUNCE_MS } from "./limits.js";
 import { readPlace, readSession, readTrack, type PlaceRec, type Raw, type SessionRec } from "./records.js";
 import { audienceOf } from "./audience.js";
+import { isOfRole } from "./session-is.js";
 import { summaryOf } from "./summary.js";
 import { rowOf } from "./feed-rows.js";
 
@@ -92,11 +93,13 @@ export interface NewPlace {
   audience: string;
 }
 
-/** The body of the owed `Live.publish`: the range of feed versions. */
+/** The body of the owed `Live.publish`: the range of feed versions, `from` exclusive. More than one version only after `Tx.advance`. */
 export type PublishOwed = { from: number; to: number };
 
 export class Tx {
   private v: number | null = null;
+  /** The first version this transaction allocated: `v`, unless it advanced. */
+  private first: number | null = null;
   private woke: number[] = [];
 
   constructor(
@@ -104,10 +107,24 @@ export class Tx {
     readonly now: number,
   ) {}
 
-  /** The one new `meta.version` of this transaction, allocated on first use. */
+  /** The one new `meta.version` of this transaction, allocated on first use. (A write of many rows has more than one: `advance`.) */
   version(): number {
-    if (this.v === null) this.v = this.sql.exec<{ version: number }>("UPDATE meta SET version = version + 1 WHERE k = 1 RETURNING version")[0]!.version;
+    if (this.v === null) this.first = this.v = this.allocate();
     return this.v;
+  }
+
+  /**
+   * Take another `meta.version`: what is stamped from here on has it. Only for a write of many rows,
+   * through `chunked` (org/feed.ts), which keeps a version small enough to read whole.
+   */
+  advance(): number {
+    if (this.v === null) return this.version();
+    this.v = this.allocate();
+    return this.v;
+  }
+
+  private allocate(): number {
+    return this.sql.exec<{ version: number }>("UPDATE meta SET version = version + 1 WHERE k = 1 RETURNING version")[0]!.version;
   }
 
   /** Whether this transaction changed the feed. */
@@ -190,7 +207,7 @@ export class Tx {
 
   /** Insert a session (spec 40.1, 40.7). The caller inserts its `place` (none for a track's agent) and owes `start`. */
   addSession(n: NewSession): SessionRec {
-    const audience = n.audience ?? audienceOf(n.owner, n.origin, n.role ?? null);
+    const audience = n.audience ?? audienceOf(n.owner, n.origin, isOfRole(n.role ?? null));
     const active = n.summary.lastActiveAt ? Date.parse(n.summary.lastActiveAt) : NaN;
     this.sql.exec(
       `INSERT INTO session (id, owner, owner_name, owner_email, origin, slack_thread_key, machine, role, created_at, created_by, title, title_by,
@@ -299,7 +316,7 @@ export class Tx {
    * refused mutation changes no row (spec 37.3 step 4), whatever it wrote before it refused.
    */
   attempt<T extends { ok: boolean }>(fn: () => T): T {
-    const before = { v: this.v, woke: this.woke.length };
+    const before = { v: this.v, first: this.first, woke: this.woke.length };
     let out: T | undefined;
     try {
       this.sql.transaction(() => {
@@ -308,6 +325,7 @@ export class Tx {
       });
     } catch (error) {
       this.v = before.v;
+      this.first = before.first;
       this.woke.length = before.woke;
       if (error !== ROLLBACK) throw error;
     }
@@ -319,7 +337,7 @@ export class Tx {
    * WAKE_DEBOUNCE_MS of its first go as one turn, its digest built from the rows when it is sent.
    */
   end(): void {
-    if (this.v !== null) owed.add(this.sql, { group: "live", key: "live:feed", call: "Live.publish", body: { from: this.v - 1, to: this.v } satisfies PublishOwed });
+    if (this.v !== null) owed.add(this.sql, { group: "live", key: "live:feed", call: "Live.publish", body: { from: (this.first ?? this.v) - 1, to: this.v } satisfies PublishOwed });
     for (const n of this.woke) {
       for (const target of wakeTargets(this.sql, n)) {
         owed.debounce(

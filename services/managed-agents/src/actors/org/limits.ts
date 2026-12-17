@@ -1,6 +1,8 @@
 // Org's limits and timings (spec 44).
 
 export const FEED_ROWS_MAX = 2_000;
+/** The rows one version holds of a write of many rows (`chunked`, org/feed.ts): a version is read whole, so well under a page. */
+export const CHUNK_ROWS = 500;
 export const PUSH_BYTES_MAX = 256 * 1024;
 export const DAY_MS = 24 * 60 * 60 * 1_000;
 export const RETAIN_MS = 30 * DAY_MS;

@@ -2,9 +2,7 @@ import { createContext, useContext, useEffect, useMemo } from 'react'
 import { useStore } from 'zustand'
 import type { State } from './store/surface-state'
 import type { Surface } from './store/surface-store'
-import type { OpRow } from '@opencomputer/sdk/computer'
-import type { Rows } from './store/rows'
-import { buildTranscript, opLines, unsent, type Item } from './store/transcript'
+import { buildTranscript, opLines, sessionItems, unsent, type Item, type Joined, type LinesScope, type Names } from './store/transcript'
 import { findTrack, listView, threadView, type ListView, type ThreadView, type TrackView } from './store/views'
 
 // How components read the store: selectors, never a fetch (spec 26.2).
@@ -42,9 +40,35 @@ export interface Conversation {
 
 const NO_EVENTS: never[] = []
 
-// A session's conversation, watched while something shows it. `trackId` adds
-// the track's structural lines to its agent's conversation.
-export function useConversation(sid: string | null, trackId?: string): Conversation {
+// What a conversation is given from outside to draw its structural lines: the
+// names they say, and, on today's rows, the sessions that joined it.
+export interface Outside {
+  names: Names
+  joined?: readonly Joined[]
+}
+
+// The names today's rows give: a track stands where the area will, and a
+// thread where the work will. Read when a line is built, not watched.
+export function useNames(): Names {
+  const surface = useSurface()
+  return useMemo(
+    () => ({
+      area: (id) => surface.get().rows.track.get(id)?.name ?? 'a track',
+      work: (id) => surface.get().rows.session.get(id)?.title ?? 'A thread',
+      session: (id) => surface.get().rows.session.get(id)?.title ?? 'A thread',
+      get me() {
+        return `user:${surface.me}`
+      },
+    }),
+    [surface],
+  )
+}
+
+// A session's conversation, watched while something shows it: the session's
+// log, and nothing of what the session belongs to. `lines` with `outside` adds
+// the structural lines in that scope; both must keep their identity between
+// renders, since the transcript is rebuilt when either changes.
+export function useConversation(sid: string | null, lines?: LinesScope, outside?: Outside): Conversation {
   const surface = useSurface()
   useEffect(() => (sid ? surface.watch(sid) : undefined), [surface, sid])
   const convo = useS((s) => (sid ? s.convos[sid] : undefined))
@@ -52,23 +76,17 @@ export function useConversation(sid: string | null, trackId?: string): Conversat
   const pending = useS((s) => s.pending)
   const attachments = useS((s) => s.attachments)
   const ops = useS((s) => s.rows.op)
-  // A track's threads are drawn where they joined it.
-  const places = useS((s) => (trackId ? s.rows.place : null))
   const events = convo?.events ?? NO_EVENTS
   const open = convo?.open ?? null
+  const names = outside?.names
+  const joined = outside?.joined
   const items = useMemo(() => {
     if (!sid) return []
-    const rows = surface.get().rows
-    const lines = opLines(ops.values(), trackId ? { trackId } : { sessionId: sid }, {
-      track: (id) => rows.track.get(id)?.name ?? 'a track',
-      thread: (id) => rows.session.get(id)?.title ?? 'A thread',
-      me: `user:${surface.me}`,
-    })
     const base = buildTranscript(events, surface.me, open)
-    const extra = trackId ? [...lines, ...joined(rows, ops.values(), trackId)] : lines
+    const extra = lines && names ? [...opLines(ops.values(), lines, names), ...sessionItems(joined ?? NO_EVENTS)] : NO_EVENTS
     const merged = extra.length ? group([...base, ...extra].sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0))) : base
     return [...merged, ...unsent(events, pending, session?.inbox ?? NO_EVENTS, sid, attachments)]
-  }, [surface, sid, trackId, events, open, pending, attachments, session?.inbox, ops, places])
+  }, [surface, sid, lines, names, joined, events, open, pending, attachments, session?.inbox, ops])
   return {
     items,
     loaded: convo?.loaded ?? false,
@@ -76,33 +94,12 @@ export function useConversation(sid: string | null, trackId?: string): Conversat
   }
 }
 
-// Each of a track's threads, at the moment it joined: its latest move into the
-// track, else its start.
-function joined(rows: Rows, ops: Iterable<OpRow>, tid: string): Item[] {
-  const moved = new Map<string, number>()
-  for (const op of ops) {
-    const a = op.args as { sid?: string; trackId?: string | null }
-    if (op.name === 'thread.place' && a.sid && a.trackId === tid && !op.undoneBy)
-      moved.set(a.sid, Math.max(moved.get(a.sid) ?? 0, op.at))
-  }
-  const out: Item[] = []
-  for (const p of rows.place.values()) {
-    if (p.trackId !== tid) continue
-    const s = rows.session.get(p.sessionId)
-    if (!s || s.role) continue
-    const m = moved.get(p.sessionId)
-    const at = m ? new Date(m).toISOString() : s.createdAt
-    if (at) out.push({ kind: 'threads', key: `th:${p.sessionId}`, ids: p.sessionId, at })
-  }
-  return out
-}
-
-// Threads that joined one after another share one group.
+// Sessions that joined one after another share one group.
 function group(items: Item[]): Item[] {
   const out: Item[] = []
   for (const i of items) {
     const last = out[out.length - 1]
-    if (i.kind === 'threads' && last?.kind === 'threads')
+    if (i.kind === 'sessions' && last?.kind === 'sessions')
       out[out.length - 1] = { ...last, ids: `${last.ids},${i.ids}` }
     else out.push(i)
   }

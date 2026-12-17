@@ -10,6 +10,7 @@ import { Mk } from './Mark'
 import { MergeButton } from './MergeButton'
 import { ResultIcon } from './ResultIcon'
 import { resultTitle } from './result-text'
+import { GROUP } from './pane-classes'
 import { openFromTrack } from './thread-acts'
 
 // A track's threads as rows (work: track layout, round 2): one border around
@@ -17,16 +18,11 @@ import { openFromTrack } from './thread-acts'
 // waits on the person grows, by a line of its choices. The same rows are the
 // minicards in the track's conversation and the Threads tab.
 
-// A group of rows, in the conversation or under a heading.
-export const GROUP =
-  'max-w-180 divide-y overflow-hidden rounded-lg border bg-card'
-
 // The rows of a conversation's thread group, read live by id.
-export function ThreadGroup({ ids }: { ids: string }) {
+export function ThreadGroup({ ids }: { ids: string[] }) {
   // Those the feed still holds, as a string, so the selector stays stable.
   const here = useS((s) =>
     ids
-      .split(',')
       .filter((id) => s.rows.session.has(id) && s.rows.place.has(id))
       .join(','),
   )

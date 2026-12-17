@@ -1,11 +1,11 @@
-import { useRef, type ReactNode } from 'react'
+import { useRef, type ReactNode, type Ref } from 'react'
 import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
 import { useS, useSurface } from '../hooks'
 import { DraftChips } from './Attachments'
 import { useFileDrop } from './file-drop'
 import { I } from './icons'
-import { MarkdownInput } from './MarkdownInput'
+import { MarkdownInput, type EmptyKey, type InputHandle } from './MarkdownInput'
 import { Tip } from './Tip'
 
 // ---- the composer: the dashboard's chat box, whose draft is kept (R44) ----
@@ -18,6 +18,10 @@ import { Tip } from './Tip'
 
 const NONE: string[] = []
 
+export type { EmptyKey }
+// A composer's ref: the focus of its text.
+export type ComposerHandle = InputHandle
+
 export function Composer({
   draftKey,
   placeholder,
@@ -26,6 +30,9 @@ export function Composer({
   rows = 1,
   className,
   tools,
+  header,
+  onEmptyKey,
+  ref,
 }: {
   draftKey: string
   placeholder: string
@@ -35,6 +42,13 @@ export function Composer({
   className?: string
   // Beside the send button, under the text: the settings pickers.
   tools?: ReactNode
+  // Above the text, inside the box.
+  header?: ReactNode
+  // A key pressed while the text is empty: true when it was taken, else the
+  // key does what it always does. Enter is offered only when there is
+  // nothing to send, so a draft of files alone still sends.
+  onEmptyKey?: (key: EmptyKey) => boolean
+  ref?: Ref<ComposerHandle>
 }) {
   const surface = useSurface()
   const text = useS((s) => s.drafts[draftKey] ?? '')
@@ -84,7 +98,9 @@ export function Composer({
       data-dragging={drop.over || undefined}
       {...drop.handlers}
     >
+      {header}
       <MarkdownInput
+        ref={ref}
         draftKey={draftKey}
         placeholder={placeholder}
         rows={rows}
@@ -98,6 +114,7 @@ export function Composer({
           send()
         }}
         onFiles={canAttach ? attach : undefined}
+        onEmptyKey={onEmptyKey && ((key) => !(key === 'Enter' && ready) && onEmptyKey(key))}
       />
       <DraftChips draftKey={draftKey} ids={ids} />
       <div className="flex items-center gap-1">
