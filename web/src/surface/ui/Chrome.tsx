@@ -9,7 +9,7 @@ import {
 } from '@/components/ui/dialog'
 import { Kbd, KbdGroup } from '@/components/ui/kbd'
 import { useS, useSurface } from '../hooks'
-import { oneLayer } from './one-layer'
+import { toChain } from './one-layer'
 
 // What the surface says, through sonner: the store decides when a toast comes
 // and goes; what can be undone carries Undo (Z), an error may carry a way on.
@@ -65,7 +65,7 @@ export function Toasts() {
 
 // Spec section 12.
 const KEYS: [string, string[]][] = [
-  ['Move in the list', ['J', 'K']],
+  ['Move in the list', ['J', 'K', '↑', '↓']],
   ['New', ['N']],
   ['New track', ['⇧N']],
   ['Start from anywhere', ['⌘K']],
@@ -88,7 +88,7 @@ export function KeysSheet() {
   const on = useS((s) => s.keysSheet)
   return (
     <Dialog open={on} onOpenChange={(open) => surface.setKeysSheet(open)}>
-      <DialogContent className="sm:max-w-130" onEscapeKeyDown={oneLayer}>
+      <DialogContent className="sm:max-w-130" onEscapeKeyDown={toChain}>
         <DialogHeader>
           <DialogTitle>Shortcuts</DialogTitle>
           <DialogDescription className="sr-only">

@@ -14,6 +14,7 @@ import { TooltipProvider } from '@/components/ui/tooltip'
 import { SurfaceContext } from '../hooks'
 import type { State } from '../store/surface-state'
 import type { Surface } from '../store/surface-store'
+import { createViews } from '../store/views'
 import {
   dock,
   opLines,
@@ -174,6 +175,7 @@ function open(rows: Record<string, Map<string, unknown>>, over = {}) {
     get: () => store.getState(),
     watch: vi.fn(() => () => {}),
     host: { platform: 'desktop' },
+    views: createViews(),
     capabilities: () => new Promise(() => {}),
     setDraft: vi.fn(),
     stop: vi.fn(),
