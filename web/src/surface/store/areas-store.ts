@@ -492,6 +492,15 @@ export function createAreas(o: AreasOptions) {
       actions.go(work ? { screen: 'area', area, work: work.id } : { screen: 'area', area })
     },
 
+    // The in-depth view's acts on one session (`session.stop`, `.rename`,
+    // `.delete`), and what it says in a toast.
+    sessionAct(name: string, args: Record<string, unknown>, refused: string) {
+      mutate(name, args, refused)
+    },
+    notify(text: string) {
+      toast({ text })
+    },
+
     // ---- the selection ----
 
     select(next: Sel | null) {
@@ -829,6 +838,8 @@ export function createAreas(o: AreasOptions) {
       if (s.loc.result) return (actions.openResult(null), true)
       if (s.target?.to === 'new') return (actions.leaveNew(), true)
       if (s.sel) return (actions.select(null), true)
+      // The in-depth view closes its open session before it is left.
+      if (s.loc.screen === 'sessions' && s.loc.session) return (actions.go({ screen: 'sessions', filter: s.loc.filter }), true)
       if (s.loc.screen === 'focus' || s.loc.screen === 'needs' || s.loc.screen === 'sessions' || s.loc.screen === 'settings')
         return (actions.leave(), true)
       return false

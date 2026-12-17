@@ -420,6 +420,11 @@ export function demoAreas(o: { state?: DemoState; now?: () => number } = {}): Ar
       }
       case 'session.rename':
         return patch('session', id('session'), { title: id('title'), titleBy: 'user' })
+      case 'session.access': {
+        const mode = id('mode')
+        if (mode !== 'owner' && mode !== 'org') throw new Error('unknown access')
+        return patch('session', id('session'), { access: { mode, people: [] } })
+      }
       case 'session.delete': {
         const s = get('session', id('session'))
         if (!s || s.part !== 'helper') throw new Error('only a helper can be deleted')
