@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   handleAgentWebhookInvocation,
   handleComputerSlackCallback,
+  handleComputerSlackConnect,
   handleComputerSlackWebhook,
   handleManagedAgentChannelConnection,
   handleManagedGitHubCallback,
@@ -6921,6 +6922,49 @@ describe("organization computer (work 052)", () => {
     expect(init.method).toBe("POST");
   });
 
+  it("returns only a Connect link's contract (work 080)", async () => {
+    const { response, fetchMock } = await call(
+      "POST",
+      "/computer/connection-link",
+      Response.json({
+        service: "linear",
+        name: "Linear",
+        requestedBy: "U1",
+        threadUrl: "https://acme.slack.com/archives/C1/p1001",
+        scopes: ["session", "everyone"],
+        connections: [{ id: "c1", label: "work", ownerUserId: "user_private" }],
+        sessionKey: "T1:C1:100.1",
+      }),
+    );
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toEqual({
+      service: "linear",
+      name: "Linear",
+      requestedBy: "U1",
+      threadUrl: "https://acme.slack.com/archives/C1/p1001",
+      scopes: ["session"],
+      connections: [{ id: "c1", label: "work", displayName: null }],
+    });
+    const [target, init] = fetchMock.mock.calls[0] as [URL, RequestInit];
+    expect(target.toString()).toBe(
+      "https://managedagents.test/v1/computer/connection-link",
+    );
+    expect(init.method).toBe("POST");
+  });
+
+  it("passes on why a Connect link cannot be used", async () => {
+    const { response } = await call(
+      "POST",
+      "/computer/connection-link/grant",
+      Response.json(
+        { error: { code: "computer_connection_link", message: "This link has expired or was used. Click Grant in the thread again for a new one." } },
+        { status: 404 },
+      ),
+    );
+    expect(response.status).toBe(404);
+    expect(JSON.stringify(await response.json())).toContain("This link has expired or was used.");
+  });
+
   it("refuses a connect-code response without a code", async () => {
     const error = vi.spyOn(console, "error").mockImplementation(() => {});
     const { response } = await call(
@@ -7444,6 +7488,55 @@ describe("organization computer (work 052)", () => {
     expect(fetchMock.mock.calls[0]?.[0].toString()).toBe(
       "https://managedagents.test/v1/computer/slack/callback?code=c&state=s",
     );
+  });
+
+  it("forwards the Slack-native Connect page, and its form post, to the backend", async () => {
+    const location = "https://accounts.google.com/o/oauth2/auth?x=1";
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(
+        new Response("<html></html>", {
+          headers: { "content-type": "text/html; charset=utf-8" },
+        }),
+      )
+      .mockResolvedValueOnce(
+        new Response(null, { status: 303, headers: { location } }),
+      );
+    vi.stubGlobal("fetch", fetchMock);
+    const env = { MANAGED_AGENTS_API_URL: "https://managedagents.test" };
+    const url = "https://app.opencomputer.dev/api/managed-agents/computer/connect";
+
+    const page = await handleComputerSlackConnect(new Request(url), env);
+    expect(page.status).toBe(200);
+    expect(fetchMock.mock.calls[0]?.[0].toString()).toBe(
+      "https://managedagents.test/v1/computer/connect",
+    );
+
+    const posted = await handleComputerSlackConnect(
+      new Request(url, {
+        method: "POST",
+        headers: { "content-type": "application/x-www-form-urlencoded" },
+        body: "org=org_1&link=tok",
+      }),
+      env,
+    );
+    expect(posted.status).toBe(303);
+    expect(posted.headers.get("location")).toBe(location);
+    expect(fetchMock.mock.calls[1]?.[1]).toMatchObject({
+      method: "POST",
+      body: "org=org_1&link=tok",
+    });
+
+    const big = await handleComputerSlackConnect(
+      new Request(url, { method: "POST", body: "x".repeat(4096) }),
+      env,
+    );
+    expect(big.status).toBe(413);
+    const put = await handleComputerSlackConnect(
+      new Request(url, { method: "PUT", body: "" }),
+      env,
+    );
+    expect(put.status).toBe(405);
   });
 
   it.each([

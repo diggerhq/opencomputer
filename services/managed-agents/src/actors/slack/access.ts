@@ -32,7 +32,7 @@ export function commandArgs(text: string): string {
 }
 
 /** The commands that are calls (spec 40.11 step 3); every other `!word` is a turn the runner reads. */
-export type SlackCommand = "secret" | "var" | "claude" | "codex" | "link" | "access" | "stop";
+export type SlackCommand = "secret" | "var" | "claude" | "codex" | "link" | "access" | "stop" | "connections";
 const COMMANDS: Record<string, SlackCommand> = {
   secret: "secret",
   secrets: "secret",
@@ -46,6 +46,8 @@ const COMMANDS: Record<string, SlackCommand> = {
   access: "access",
   stop: "stop",
   esc: "stop",
+  connections: "connections",
+  connection: "connections",
 };
 
 export function slackCommand(word: string | undefined): SlackCommand | undefined {

@@ -445,7 +445,9 @@ export class SlackDurableObject extends DurableObject<SlackEnv> implements Slack
       }
       return this.ephemeral(job, r.reply);
     }
-    const r = await computer.command(p, { name: c, args, ...(sid ? { sessionId: sid } : {}) });
+    // `!connections` answers where it was typed, with or without a session.
+    const where = c === "connections" ? { channelId: job.channelId, ...(job.threadTs !== job.messageTs ? { threadTs: job.threadTs } : {}) } : {};
+    const r = await computer.command(p, { name: c, args, ...(sid ? { sessionId: sid } : {}), ...where });
     if (r.reply) await this.ephemeral(job, r.reply);
   }
 

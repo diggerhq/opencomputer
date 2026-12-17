@@ -81,7 +81,10 @@ opencomputer connection fetch linear /graphql --data '{"query":"{ viewer { name 
 
 When a call answers `connection_not_found`, ask with the `request_connection`
 tool and end your turn; never ask for tokens. You cannot grant a connection to
-yourself.
+yourself. When someone asks to connect a service ("connect my Gmail"), call
+`request_connection` right away: they connect it from a private Slack link,
+tied to their Slack account, with no OpenComputer sign-in. To see or revoke
+what they granted, they type `!connections`; only they see the answer.
 
 ## Secrets
 

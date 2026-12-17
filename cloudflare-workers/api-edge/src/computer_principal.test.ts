@@ -49,6 +49,8 @@ describe("computer principal", () => {
     ["POST", "/projects/p1/github/connect"],
     ["POST", "/projects/p1/github/attach"],
     ["DELETE", "/projects/p1/github"],
+    ["POST", "/computer/connection-link"],
+    ["POST", "/computer/connection-link/grant"],
   ])("refuses %s %s", (method, suffix) => {
     expect(isGrantRoute(method, suffix)).toBe(true);
   });

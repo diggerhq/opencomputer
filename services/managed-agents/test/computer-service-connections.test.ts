@@ -106,6 +106,23 @@ describe("computer service attachments", () => {
     await a.revokeComputerServiceConnection({ connectionId: "slack-mine" });
   });
 
+  it("from Slack lists the owners' connections with their grants, and revokes only for an owner", async () => {
+    await linear("own-erin", "erin", "work");
+    await linear("own-frank", "frank");
+    const a = account();
+    await a.grantOwnComputerServiceConnection({ connectionId: "own-erin", ownerUserId: "erin", scope: "session", subject: "T1:C1:1.1", grantedBy: "U_ERIN" });
+    await a.grantOwnComputerServiceConnection({ connectionId: "own-frank", ownerUserId: "frank", scope: "user", subject: "U_FRANK", grantedBy: "U_FRANK" });
+    expect(await a.ownComputerConnections(["erin"])).toEqual([
+      { connectionId: "own-erin", service: "linear", label: "work", ownerUserId: "erin", grants: [{ scope: "session", subject: "T1:C1:1.1" }] },
+    ]);
+    // Someone else's grant: nothing revoked, whatever the button says.
+    expect(await a.revokeOwnComputerServiceConnection({ connectionId: "own-frank", ownerUserIds: ["erin"], scope: "user", subject: "U_FRANK" })).toBe(0);
+    expect(await a.revokeOwnComputerServiceConnection({ connectionId: "own-erin", ownerUserIds: ["slack:U_ERIN", "erin"], scope: "session", subject: "T1:C1:1.1" })).toBe(1);
+    expect((await a.ownComputerConnections(["erin"]))[0]?.grants).toEqual([]);
+    expect((await a.listComputerServiceAttachments("linear")).some((g: ComputerServiceAttachment) => g.connectionId === "own-frank")).toBe(true);
+    await a.revokeComputerServiceConnection({ connectionId: "own-frank" });
+  });
+
   it("lets only an admin grant their own connection to everyone, and its owner or an admin revoke", async () => {
     await linear("route-alice", "alice");
     await linear("route-bob", "bob", "bob");

@@ -2742,7 +2742,8 @@ export function isGrantRoute(method: string, suffix: string): boolean {
     suffix === "/github/connect" ||
     /^\/projects\/[^/]+\/github(?:\/(?:connect|attach))?$/.test(suffix) ||
     /^\/computer\/model-key\//.test(suffix) ||
-    /^\/computer\/model-fallbacks\//.test(suffix)
+    /^\/computer\/model-fallbacks\//.test(suffix) ||
+    /^\/computer\/connection-link(?:\/|$)/.test(suffix)
   );
 }
 
@@ -3125,9 +3126,16 @@ async function forwardProviderCallback(
   env: ManagedAgentsEnv,
   upstreamPath: string,
   provider: string,
+  /** A small form post is forwarded too (the Slack-native Connect page's button). */
+  allowFormPost = false,
 ): Promise<Response> {
-  if (request.method !== "GET") {
+  const post = allowFormPost && request.method === "POST";
+  if (request.method !== "GET" && !post) {
     return new Response("Method not allowed", { status: 405 });
+  }
+  const form = post ? await request.text() : undefined;
+  if (form !== undefined && form.length > 2048) {
+    return new Response("Request too large", { status: 413 });
   }
   const requestURL = new URL(request.url);
   const base = (
@@ -3140,7 +3148,17 @@ async function forwardProviderCallback(
     });
   }
   try {
-    const upstream = await fetch(target, { redirect: "manual" });
+    const upstream = await fetch(
+      target,
+      form === undefined
+        ? { redirect: "manual" }
+        : {
+            method: "POST",
+            headers: { "content-type": "application/x-www-form-urlencoded" },
+            body: form,
+            redirect: "manual",
+          },
+    );
     const headers = new Headers();
     for (const name of [
       "content-type",
@@ -3216,6 +3234,24 @@ export async function handleComputerSlackCallback(
     env,
     "/v1/computer/slack/callback",
     "Slack",
+  );
+}
+
+/**
+ * A Connect link from a Slack thread's Grant button (work 080, Slack-native), opened with no
+ * OpenComputer sign-in. The backend checks the one-time link and redirects to the service's
+ * OAuth; the redirect passes through as is.
+ */
+export async function handleComputerSlackConnect(
+  request: Request,
+  env: ManagedAgentsEnv,
+): Promise<Response> {
+  return forwardProviderCallback(
+    request,
+    env,
+    "/v1/computer/connect",
+    "The connection",
+    true,
   );
 }
 
