@@ -368,6 +368,22 @@ export function demoAreas(o: { state?: DemoState; now?: () => number } = {}): Ar
         return patch('ask', id('ask'), { state: 'open', answer: null, answeredBy: null, closedAt: null, ifLeft: { wait: true }, dueAt: null })
       case 'ask.seen':
         return
+      case 'area.create':
+        return put({
+          kind: 'area',
+          id: id('id'),
+          version: 0,
+          owner: ME,
+          name: id('name'),
+          heldTo: null,
+          instructions: '',
+          nameBy: ME,
+          heldBy: null,
+          sessionId: null,
+          isDefault: false,
+          archivedAt: null,
+          createdAt: iso(),
+        })
       case 'work.end': {
         const w = get('work', id('work'))
         if (w && !w.endedAt) endWork(w, args.as === 'dropped' ? 'dropped' : 'done', ME)

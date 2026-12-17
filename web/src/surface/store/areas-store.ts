@@ -807,6 +807,49 @@ export function createAreas(o: AreasOptions) {
         void source.mutate('seen.set', { subject, all: true }).catch(() => {})
     },
 
+    // ---- areas ----
+
+    // "+ New area": the area is drawn at once and opened.
+    newArea(name: string) {
+      const title = name.trim().slice(0, 80)
+      if (!title) return
+      const id = `ar_${makeId('op').slice(3)}`
+      const iso = new Date(clock()).toISOString()
+      draw([
+        {
+          kind: 'area',
+          id,
+          version: 0,
+          owner: me,
+          name: title,
+          heldTo: null,
+          instructions: '',
+          nameBy: me,
+          heldBy: null,
+          sessionId: null,
+          isDefault: false,
+          archivedAt: null,
+          createdAt: iso,
+        },
+      ])
+      mutate('area.create', { id, name: title }, `'${title}' could not be made`, () =>
+        set({ rows: applyDelta(get().rows, { gone: [{ kind: 'area', id }] }) }),
+      )
+      actions.go({ screen: 'area', area: id })
+    },
+    // "Move up" and "Move down": the order is the person's own (`pref.set`).
+    moveArea(area: string, by: 1 | -1) {
+      const order = [...get().order]
+      const at = order.indexOf(area)
+      const to = at + by
+      if (at < 0 || to < 0 || to >= order.length) return
+      order.splice(at, 1)
+      order.splice(to, 0, area)
+      const was = get().rows.pref.get(`${me}:areaOrder`)
+      draw([{ kind: 'pref', id: `${me}:areaOrder`, version: was?.version ?? 0, member: me, key: 'areaOrder', value: order }])
+      mutate('pref.set', { key: 'areaOrder', value: order }, 'The order could not be saved', () => was && draw([was]))
+    },
+
     // ---- chrome ----
 
     toggleRail() {

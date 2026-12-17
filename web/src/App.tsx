@@ -29,6 +29,8 @@ const ManagedComputerSecrets = lazy(
 const RailLayout = lazy(() => import('./components/rail-layout'))
 // Tracks and threads: its own full-screen surface, with its own navigation inside.
 const WorkSurface = lazy(() => import('./surface/web'))
+// The view of areas and work (design 025), beside today's until it replaces it.
+const AreasSurface = lazy(() => import('./surface/areas-web'))
 const ManagedAgentDetail = lazy(() => import('./managed-agents/Detail'))
 const ManagedProjectDetail = lazy(() => import('./managed-agents/Project'))
 const ManagedSessionDetail = lazy(() => import('./managed-agents/Session'))
@@ -155,6 +157,14 @@ export default function App() {
               element={
                 <Suspense fallback={<WorkSkeleton />}>
                   <WorkSurface />
+                </Suspense>
+              }
+            />
+            <Route
+              path="computer/areas/*"
+              element={
+                <Suspense fallback={<WorkSkeleton />}>
+                  <AreasSurface />
                 </Suspense>
               }
             />
