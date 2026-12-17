@@ -301,11 +301,11 @@ function Total({ counts, all }: { counts: SessionCounts; all: number }) {
   return (
     <div className={cn('text-muted-foreground bg-muted/40 flex h-8 flex-none items-center gap-2 border-t px-4 whitespace-nowrap', MONO)} data-slot="sessions-total">
       <span className="text-strong">{shown}</span>
-      <span>
+      <span className="min-w-0 truncate">
         {shown === 1 ? 'row' : 'rows'}: {counts.sessions} {counts.sessions === 1 ? 'session' : 'sessions'} · {counts.helpers} {counts.helpers === 1 ? 'helper' : 'helpers'} · {counts.subagents}{' '}
         {counts.subagents === 1 ? 'sub-agent' : 'sub-agents'}
       </span>
-      {shown < all && <span className="text-faint ml-auto">of {all}</span>}
+      {shown < all && <span className="text-faint ml-auto flex-none pl-3">of {all}</span>}
     </div>
   )
 }

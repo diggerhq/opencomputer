@@ -313,8 +313,34 @@ function enrich(now: number): Log {
   return l
 }
 
+// The stuck helper: a bisect whose sixth build has gone quiet.
+function bisect(now: number): Log {
+  const l = new Log('cs_coldstart_h2', now - 64 * MIN)
+  l.handed('Restore got 40 ms slower at p95 somewhere between `v0.31.0` and `main`. Bisect it with `./restore-bench --iters 50` and report the first bad commit.')
+    .think('About 300 commits in range, so nine steps. Each step: build, then 50 restores. Call a commit bad if p95 is over 360 ms.', 3)
+    .tools(['Run `git bisect start main v0.31.0`', 'Run `cargo build --release -p vmm`'], 3)
+    .tool('Run `./restore-bench --iters 50 --json | jq .p95`', 95)
+    .say('Step 1 of 9, `a91d3c4`: p95 352 ms, good.')
+  const steps: [string, string, boolean][] = [
+    ['e07b5a1', '388', false],
+    ['c3f9020', '349', true],
+    ['7d2e8b6', '391', false],
+    ['5b0c1af', '355', true],
+  ]
+  steps.forEach(([sha, p95, good], i) => {
+    l.tool(`Run \`git bisect ${i === 0 ? 'good' : steps[i - 1][2] ? 'good' : 'bad'}\``, 1)
+      .tool('Run `cargo build --release -p vmm`', 150)
+      .tool('Run `./restore-bench --iters 50 --json | jq .p95`', 95)
+      .say(`Step ${i + 2} of 9, \`${sha}\`: p95 ${p95} ms, ${good ? 'good' : 'bad'}.`)
+  })
+  l.tool('Run `git bisect good`', 1)
+    .tool('Run `cargo build --release -p vmm && ./restore-bench --iters 50 --json`', 0, { end: 'running' })
+  return l
+}
+
 const HAND: Record<string, (now: number) => Log> = {
   cs_coldstart: coldstart,
+  cs_coldstart_h2: bisect,
   cs_webhooks: webhooks,
   cs_invoicepdf: invoicepdf,
   cs_partners: partners,
