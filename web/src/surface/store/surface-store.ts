@@ -29,7 +29,7 @@ import { pageWake } from './page-wake'
 import { serverReads } from './server-reads'
 import { readRow, applyFrame, Draft, emptyRows, type Rows } from './rows'
 import { KEPT, NO_COUNTS, type Kept, type Layout, type State, type SurfaceOptions, type Theme, type Toast, type TrackTab, SIDE_WIDTH, TRACK_TABS, detailsOf } from './surface-state'
-import { listView, threadView, type Counts, type ListView } from './views'
+import { createViews, type Counts, type ListView } from './views'
 import { navOf, neighbour, rowsOf, selected, type Nav } from './list-rows'
 
 // The surface's one store (spec 26.2): what the server last said, the
@@ -175,9 +175,11 @@ export function createSurface(o: SurfaceOptions) {
   // ---- what follows a change: reading, notifying, staying somewhere real ----
 
   let blockedBefore: Set<string> | null = null
+  // This store's views: their indexes and caches live and die with it.
+  const views = createViews()
   const list = (): ListView => {
     const s = get()
-    return listView(s.rows, me, s.loc.thread, s.counts)
+    return views.listView(s.rows, me, s.loc.thread, s.counts)
   }
   const visible = o.visible ?? (() => typeof document === 'undefined' || document.visibilityState === 'visible')
 
@@ -857,8 +859,9 @@ export function createSurface(o: SurfaceOptions) {
     me,
     store,
     get,
+    views,
     list,
-    thread: (sid: string) => threadView(get().rows, me, sid),
+    thread: (sid: string) => views.threadView(get().rows, me, sid),
     watch,
     ...actions,
     close() {

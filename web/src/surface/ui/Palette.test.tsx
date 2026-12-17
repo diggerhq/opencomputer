@@ -11,6 +11,7 @@ import { NOWHERE } from '../host'
 import { SurfaceContext } from '../hooks'
 import { emptyRows } from '../store/rows'
 import type { Surface } from '../store/surface-store'
+import { createViews } from '../store/views'
 import { KeysSheet } from './Chrome'
 import { bindKeys } from './keys'
 import { Palette } from './Palette'
@@ -50,6 +51,7 @@ function draw(over: { keysSheet?: boolean; result?: string; draft?: string }) {
   const surface = {
     store,
     host: { platform: 'web' as const },
+    views: createViews(),
     get: store.getState,
     setPalette: vi.fn((palette: boolean) => store.setState({ palette })),
     setKeysSheet: vi.fn((keysSheet: boolean) => store.setState({ keysSheet })),
