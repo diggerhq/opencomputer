@@ -143,7 +143,54 @@ export function withFocus(rows: Row[], now: number): Row[] {
         brief: BRIEF.webhooks,
       },
     }),
+    // Decided: what the partner calls settled themselves.
+    start('op_partners_deck', ago(46), {
+      name: 'work.decided' as OpRow['name'],
+      by: 'cs_partners',
+      workId: 'wk_partners',
+      areaId: AREA.gtm,
+      why: 'You asked for the new deck on the Retool call; the October one still shows the old pricing.',
+      args: { line: 'sent every open invite the December deck, not the October one' },
+      inverse: { name: 'work.decided' },
+    }),
+    start('op_partners_slots', day(2, 16, 20), {
+      name: 'work.decided' as OpRow['name'],
+      by: 'cs_partners',
+      workId: 'wk_partners',
+      areaId: AREA.gtm,
+      why: 'Your calendar has no calls before 10:00 or after 17:00 Lisbon time.',
+      args: { line: 'offered call slots between 10:00 and 17:00 Lisbon time only' },
+      inverse: { name: 'work.decided' },
+    }),
   )
+  // What the partner calls ask: the helper that is stopped needs a person at Vercel.
+  out.push({
+    kind: 'ask',
+    id: 'ask_partners_vercel',
+    version: 1,
+    workId: 'wk_partners',
+    areaId: null,
+    sessionId: 'cs_partners',
+    forMember: ME,
+    by: 'cs_partners',
+    source: 'agent',
+    type: 'choose',
+    cause: null,
+    line: 'Vercel’s DevRel inbox is away until 6 January. Write to Lee Robinson directly?',
+    why: 'Without a named person, Vercel misses the January deadline.',
+    options: [
+      { id: 'lee', label: 'Write to Lee', detail: 'Four lines, from your address, with the booking link' },
+      { id: 'wait', label: 'Wait for 6 January' },
+    ],
+    accepts: null,
+    recommend: 'lee',
+    state: 'open',
+    answer: null,
+    answeredBy: null,
+    voidReason: null,
+    openedAt: iso(ago(25)),
+    closedAt: null,
+  } as Row)
   return out
 }
 

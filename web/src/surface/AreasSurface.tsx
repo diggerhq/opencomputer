@@ -60,7 +60,7 @@ function Shell() {
         data-screen={loc.screen}
       >
         <div className="flex h-full">
-          {wide ? <Sidebar rail={railKept || !roomy} /> : loc.screen === 'home' && <Sidebar rail={false} full />}
+          {wide ? <Sidebar rail={railKept || !roomy || loc.screen === 'focus'} /> : loc.screen === 'home' && <Sidebar rail={false} full />}
           {screen && <main className="relative flex min-w-0 flex-1">{screen}</main>}
         </div>
         <AreasKeysSheet />

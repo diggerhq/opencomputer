@@ -45,6 +45,8 @@ export interface SessionViewProps {
   head?: ReactNode
   // Today's rows only: the blocks under the last message (a proposal).
   foot?: ReactNode
+  // Pinned between the conversation and the box, not scrolled with it (025 §5.5's helpers).
+  dock?: ReactNode
 }
 
 // The thread's results, two rows of them; the rest behind "+N more".
@@ -150,6 +152,7 @@ export function SessionView({
   lines,
   head,
   foot,
+  dock,
 }: SessionViewProps) {
   const surface = useSurface()
   const thread = useThread(sid)
@@ -227,6 +230,7 @@ export function SessionView({
       <Delivered results={thread.results} />
       <Conversation sid={sid} lines={lines} {...acts} head={head} foot={foot} />
       <ConnectCard />
+      {dock}
       <LiveStatus sid={sid} />
       <Composer
         draftKey={`t:${sid}`}

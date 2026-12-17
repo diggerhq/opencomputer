@@ -405,6 +405,14 @@ export function demoAreas(o: { state?: DemoState; now?: () => number } = {}): Ar
         if (!w) return
         return put({ ...w, areaId: id('areaId') }, op('work.move', { workId: w.id, areaId: id('areaId'), args: { title: w.title, areaId: id('areaId') }, inverse: { name: 'work.move', args: { work: w.id, areaId: w.areaId } } }))
       }
+      case 'work.rename': {
+        const w = get('work', id('work'))
+        if (!w) return
+        return put(
+          { ...w, title: id('title'), titleBy: ME },
+          op('work.rename', { workId: w.id, args: { title: id('title') }, inverse: { name: 'work.rename', args: { work: w.id, title: w.title } } }),
+        )
+      }
       case 'undo':
         return undo(id('op'))
     }

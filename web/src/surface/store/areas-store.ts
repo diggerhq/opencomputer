@@ -703,6 +703,14 @@ export function createAreas(o: AreasOptions) {
       })
       return true
     },
+    // Rename a piece of work (double-click its title in focus): drawn at once, then `work.rename`.
+    rename(workId: string, title: string) {
+      const w = get().rows.work.get(workId)
+      const t = title.trim().slice(0, 120)
+      if (!w || !t || t === w.title) return
+      draw([{ ...w, title: t, titleBy: me }])
+      mutate('work.rename', { work: workId, title: t }, 'The work could not be renamed', () => draw([w]))
+    },
     reopen(workId: string) {
       const w = get().rows.work.get(workId)
       if (!w) return
