@@ -31,6 +31,11 @@ export interface SessionRow extends Session {
   lastExchange?: Summary["lastExchange"];
   machine: string;
   role: "track" | "start" | null;
+  /** Among areas and work (design 025, section 8.5): the work it is in, the session that started it, when a helper was closed, and its part. `part` is absent on a session that has none. */
+  workId?: string | null;
+  parentSession?: string | null;
+  closedAt?: string | null;
+  part?: "area" | "work" | "helper";
 }
 
 /** A feed row: `{ kind, id, version, …the table's fields in camelCase }`. `audience` only between actors. */
@@ -172,7 +177,8 @@ export type FeedFrame = {
   gone: { kind: string; id: string }[];
   /** The feed version `to` names: a mutation's reply names the one that holds its effect. */
   version: number;
-  counts?: { earlier: number; trackEarlier: Record<string, number> };
+  /** What a snapshot left out: threads in Earlier, and the lapsed and ended work of each area (design 025, section 8.5). */
+  counts?: { earlier: number; trackEarlier: Record<string, number>; lapsed?: Record<string, number>; ended?: Record<string, number> };
 };
 /** What Org publishes to Live on `feed` (spec 40.4): rows and gone entries with their audience. */
 export type FeedPush = {

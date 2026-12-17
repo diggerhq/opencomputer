@@ -13,7 +13,7 @@ import { FEED_KINDS, FEED_TABLES, type FeedTable } from "./schema.js";
 import { isPerson } from "./audience.js";
 import { forClient, rowOf } from "./feed-rows.js";
 import { iso } from "./iso.js";
-import { CHUNK_ROWS, DAY_MS, FEED_ROWS_MAX, IDEM_TTL_MS, PUSH_BYTES_MAX } from "./limits.js";
+import { CHUNK_ROWS, DAY_MS, FEED_ROWS_MAX, IDEM_TTL_MS, PUSH_BYTES_MAX, RECENT_MS } from "./limits.js";
 import { readPlace, readSession, readTrack } from "./records.js";
 import { summaryOf } from "./summary.js";
 import { changesAt, transact, type PublishOwed, type Tx } from "./tx.js";
@@ -29,20 +29,33 @@ const CORE_KINDS: FeedTable[] = ["session", "machine"];
 
 export type FeedRead = FeedFrame | { reset: true; cursor: null };
 
-/** The WHERE of the rows a snapshot leaves out for a table: those of a thread in Earlier, and old ops. */
+/**
+ * The WHERE of the rows a snapshot holds, for a table (design 025, section 8.5, "What a snapshot
+ * holds"): not those of a thread in Earlier, not lapsed work or work ended more than seven days ago
+ * and what hangs from it, not old ops. A table not named here is sent whole.
+ */
 function snapshotWhere(table: FeedTable, now: number): { sql: string; args: unknown[] } {
   const earlier = "(SELECT session_id FROM place WHERE earlier_at IS NOT NULL)";
+  const week = now - RECENT_MS;
+  // Work the snapshot leaves out, and the sessions that are in it.
+  const out = "(SELECT id FROM work WHERE lapsed_at IS NOT NULL OR (ended_at IS NOT NULL AND ended_at <= ?))";
+  const outSessions = `(SELECT id FROM session WHERE work_id IN ${out} UNION SELECT session_id FROM work WHERE lapsed_at IS NOT NULL OR (ended_at IS NOT NULL AND ended_at <= ?))`;
   switch (table) {
     case "session":
-      return { sql: `id NOT IN ${earlier}`, args: [] };
+      // A helper closed more than a day ago is left out too.
+      return { sql: `id NOT IN ${earlier} AND id NOT IN ${outSessions} AND NOT (parent_session IS NOT NULL AND closed_at IS NOT NULL AND closed_at <= ?)`, args: [week, week, now - DAY_MS] };
     case "place":
       return { sql: "earlier_at IS NULL", args: [] };
+    case "work":
+      return { sql: "lapsed_at IS NULL AND (ended_at IS NULL OR ended_at > ?)", args: [week] };
+    case "ask":
+      return { sql: `(state = 'open' OR closed_at > ?) AND (work_id IS NULL OR work_id NOT IN ${out})`, args: [week, week] };
     case "result":
-      return { sql: `session_id NOT IN ${earlier}`, args: [] };
+      return { sql: `session_id NOT IN ${earlier} AND session_id NOT IN ${outSessions}`, args: [week, week] };
     case "proposal":
       return { sql: `target NOT IN ${earlier}`, args: [] };
     case "op":
-      return { sql: `(session_id IS NULL OR session_id NOT IN ${earlier}) AND at > ?`, args: [now - DAY_MS] };
+      return { sql: `(session_id IS NULL OR session_id NOT IN ${earlier}) AND (at > ? OR (name = 'work.decided' AND undone_by IS NULL AND at > ?))`, args: [now - DAY_MS, week] };
     default:
       return { sql: "1", args: [] };
   }
@@ -64,7 +77,7 @@ export function feed(sql: Sql, now: number, p: Principal, q: { after?: string; k
     const marks = audiences.map(() => "?").join(",");
     const scoped = (table: FeedTable) => {
       const extra = snapshot ? snapshotWhere(table, now) : { sql: "1", args: [] };
-      return { where: `version > ? AND audience IN (${marks}) AND ${extra.sql}`, args: [after, ...audiences, ...extra.args] };
+      return { where: `version > ? AND audience IN (${marks}) AND (${extra.sql})`, args: [after, ...audiences, ...extra.args] };
     };
 
     // The version to stop at: the one holding the 2,000th row, whole (a version is never split).
@@ -122,8 +135,20 @@ export function feed(sql: Sql, now: number, p: Principal, q: { after?: string; k
       const earlier = sql.exec<{ track_id: string | null; c: number }>(`SELECT track_id, COUNT(*) AS c FROM place WHERE earlier_at IS NOT NULL AND audience IN (${marks}) GROUP BY track_id`, ...audiences);
       const trackEarlier: Record<string, number> = {};
       for (const row of earlier) if (row.track_id !== null) trackEarlier[row.track_id] = row.c;
-      frame.counts = { earlier: earlier.reduce((sum, row) => sum + row.c, 0), trackEarlier };
-    } else if (snapshot) frame.counts = { earlier: 0, trackEarlier: {} };
+      // The work the snapshot left out of each area: read in pages by `GET /work/items`.
+      const lapsed: Record<string, number> = {};
+      const ended: Record<string, number> = {};
+      const left = kinds.includes("work")
+        ? sql.exec<{ area_id: string; lapsed: number; c: number }>(
+            `SELECT area_id, lapsed_at IS NOT NULL AS lapsed, COUNT(*) AS c FROM work
+             WHERE (lapsed_at IS NOT NULL OR (ended_at IS NOT NULL AND ended_at <= ?)) AND audience IN (${marks}) GROUP BY area_id, lapsed_at IS NOT NULL`,
+            now - RECENT_MS,
+            ...audiences,
+          )
+        : [];
+      for (const row of left) (row.lapsed === 1 ? lapsed : ended)[row.area_id] = row.c;
+      frame.counts = { earlier: earlier.reduce((sum, row) => sum + row.c, 0), trackEarlier, lapsed, ended };
+    } else if (snapshot) frame.counts = { earlier: 0, trackEarlier: {}, lapsed: {}, ended: {} };
 
     return frame;
   });
