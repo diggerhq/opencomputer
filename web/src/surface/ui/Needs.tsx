@@ -3,7 +3,7 @@ import type { Location } from '../store/location'
 import { Placeholder } from './Placeholder'
 
 // "Needs you" (design 025 section 5.4): every ask across the person's areas,
-// then finished work to confirm, what was decided without asking, and what
+// then finished work to confirm, what was decided, and what
 // was answered earlier. Not built yet: this is its place and its location.
 // The rows are ready for it: `s.needs` (NeedsView) holds the lists in order,
 // and AskRow.tsx draws an ask (`showArea` names the area beside the work).
