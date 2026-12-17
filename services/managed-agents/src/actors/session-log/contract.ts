@@ -4,6 +4,7 @@
 // HTTP API and Live read it. Implemented in durable-object.ts. Types only; nothing here runs.
 
 import type { Access, Principal } from "../../auth/principal.js";
+import type { LastExchange } from "./last-exchange.js";
 import type { ApiEvent, Ask, LogSummary, Subagent, SubagentProgress, Turn, TurnStatus } from "../../api-objects/objects.js";
 
 export interface SessionLogIdentity {
@@ -190,6 +191,12 @@ export interface SessionLogRpc {
    * other than the log's or a subagent that is not running.
    */
   progress(identity: SessionLogIdentity, epoch: number, progress: SubagentProgress[]): Promise<void>;
+  /**
+   * The host's keep-alive in a turn that journals nothing (a long tool call; design 025 section 8.7):
+   * `lastActiveAt` moves to now and is published at most SLOT_REFRESH_MS late. Never journaled; ignored
+   * for an epoch other than the log's or with no turn running.
+   */
+  keepAlive(identity: SessionLogIdentity, epoch: number): Promise<void>;
   /** The entries that are `waiting`, in order. */
   inbox(): Promise<Inbox>;
   delivered(id: string, outcome: DeliveredOutcome): Promise<void>;
@@ -201,6 +208,11 @@ export interface SessionLogRpc {
   // ---------------------------------------------------------------- Org
   /** Kept only if `access.revision` is newer. */
   setAccess(access: Access): Promise<void>;
+  /**
+   * Who wrote a turn (design 025 section 8.8, where it is `SessionLog.turn(turnId)`): Org asks before it
+   * writes an op's cause, and before it takes a hand-on's `said`. Null for a turn this log does not have.
+   */
+  turnAuthor(turnId: string): Promise<TurnAuthor | null>;
   destroy(): Promise<void>;
 
   // ---------------------------------------------------------------- readers (the HTTP API, Live)
@@ -224,8 +236,28 @@ export interface SessionLogRpc {
   watch(p: Principal, until: number): Promise<{ head: string; machine: string } | null>;
 }
 
-/** What SessionLog hands Org (spec 35.2): today's summary and four fields. */
+/** A person's line, by the session and the turn it was said in (design 025 section 8.8). */
+export interface Said {
+  session: string;
+  turn: string;
+}
+
+/** The author of a turn, as the log holds it. */
+export interface TurnAuthor {
+  /** `user:<id>`, `agent:<session id>` or `platform` (spec 34.1). */
+  by: string;
+  kind: "person" | "agent" | "platform";
+  /** The person's line the turn carries (a hand-on, a `work.start`), when its message has one. */
+  said: Said | null;
+}
+
+/** What SessionLog hands Org (spec 35.2): today's summary and five fields. */
 export interface Summary extends LogSummary {
+  /**
+   * The last line a person said to the session and its reply (design 025 section 8.5). Null until a
+   * person said one; absent in a summary stored before it. Never a turn by an agent or the platform.
+   */
+  lastExchange?: LastExchange | null;
   /** Counts changes to this summary; never reused, also across epochs. */
   revision: number;
   /** seq of the newest message.completed, ask.opened, turn.completed or turn.failed. */

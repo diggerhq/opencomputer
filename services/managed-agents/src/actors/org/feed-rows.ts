@@ -75,6 +75,7 @@ export function sessionRow(sql: Sql, s: SessionRec): SessionRow & Row & { audien
     lastAgentSeq: summary.lastAgentSeq ?? 0,
     blocked: s.blocked === 1,
     inbox: summary.inbox ?? [],
+    lastExchange: summary.lastExchange ?? null,
     machine: s.machine,
     role: roleOf(sessionIs(sql, s)),
   };

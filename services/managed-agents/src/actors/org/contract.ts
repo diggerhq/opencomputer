@@ -27,6 +27,8 @@ export interface SessionRow extends Session {
   lastAgentSeq: number;
   blocked: boolean;
   inbox: Summary["inbox"];
+  /** The last line a person said to it and its reply, from the log's summary (design 025 section 8.5); null until a person said one. */
+  lastExchange?: Summary["lastExchange"];
   machine: string;
   role: "track" | "start" | null;
 }

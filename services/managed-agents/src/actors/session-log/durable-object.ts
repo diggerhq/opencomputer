@@ -35,7 +35,7 @@ import { hashOf } from "../../encoding/canonical-json.js";
 import { migrate } from "../../durable/migrations.js";
 import { owed, OWED_PURPOSE } from "../../durable/outbox.js";
 import { sqlOf, type Sql } from "../../durable/sql.js";
-import { type AcceptResult, type DeliveredOutcome, type EntryError, type EntryOutcome, type EventPush, type EventsReset, type Inbox, type InboxEntry, type InboxKind, type Summary } from "./contract.js";
+import { type AcceptResult, type DeliveredOutcome, type EntryError, type EntryOutcome, type EventPush, type EventsReset, type Inbox, type InboxEntry, type InboxKind, type Said, type Summary, type TurnAuthor } from "./contract.js";
 import { type ComputerRpc } from "../computer/contract.js";
 import { type LiveRpc } from "../live/contract.js";
 import { type OrgRpc, type SummaryPub } from "../org/contract.js";
@@ -44,7 +44,9 @@ import { decodeCursor, encodeCursor } from "../../api-objects/list-cursor.js";
 import { crockfordId } from "../../ids/crockford.js";
 import type { ApiEvent, Ask, Subagent, SubagentProgress, Turn } from "../../api-objects/objects.js";
 import { initialFoldState, type AskRecord, type FoldState, type FoldStore, type OpenToolCall, type SubagentRecord, type TurnRecord } from "./fold-state.js";
+import { byOfActor } from "./event-data.js";
 import { applyEvent } from "./fold.js";
+import { waitingExchange, type LastExchange } from "./last-exchange.js";
 import { foldEvents, type MemoryFoldStore } from "./memory-fold.js";
 import { summarize } from "./summary.js";
 import { SYSTEM_ACTOR } from "./system-actor.js";
@@ -132,11 +134,12 @@ export const SLOT_REFRESH_MS = 30_000;
 const OCCURRENCES = new Set(["message.received", "ask.opened", "ask.closed", "turn.completed", "turn.failed", "turn.cancelled"]);
 const SWEEP_PURPOSE = "sweep";
 
-/** The `by` of an event's actor (spec 34.1), or null without one. */
-function byOfActor(actor: ApiEvent["actor"]): string | null {
-  if (!actor) return null;
-  if (actor.id === "platform" || actor.id === "system" || (actor.via as string) === "platform" || actor.via === "system") return "platform";
-  return actor.id.startsWith("cs_") ? `agent:${actor.id}` : `user:${actor.id}`;
+/** `said` in a turn's body or its `message.received` data: the `(session, turn)` of a person's line, or null. */
+function saidIn(value: unknown): Said | null {
+  const said = value && typeof value === "object" ? (value as { said?: unknown }).said : null;
+  if (!said || typeof said !== "object") return null;
+  const { session, turn } = said as { session?: unknown; turn?: unknown };
+  return typeof session === "string" && typeof turn === "string" ? { session, turn } : null;
 }
 
 /** Event `data` whose JSON is longer than this many bytes goes to R2. */
@@ -697,7 +700,47 @@ export class SessionLogDurableObject extends DurableObject<SessionLogEnv> implem
         const message = typeof refusal?.message === "string" && refusal.message ? refusal.message.slice(0, INBOX_TEXT_CHARS) : null;
         return { id: row.id, kind: row.kind, by: row.by, at: new Date(row.at).toISOString(), text: typeof input === "string" ? input.slice(0, INBOX_TEXT_CHARS) : null, error: refusal?.code ?? null, message };
       });
-    return { ...this.meta.summary, revision: this.meta.revision, agentTitle: this.meta.summary.title, inbox };
+    return { ...this.meta.summary, lastExchange: this.lastExchange(), revision: this.meta.revision, agentTitle: this.meta.summary.title, inbox };
+  }
+
+  /**
+   * `lastExchange` (design 025 section 8.5): the fold's, or the exchange of the newest turn a person
+   * sent that the journal does not have yet. The inbox has that turn from `accept`, before any host:
+   * waiting, it reads `received` or `starting`; refused by the host, `failed`. Kept out of the fold's
+   * state, which `store` and a refold write from events alone.
+   */
+  private lastExchange(): LastExchange | null {
+    const folded = this.meta.summary.lastExchange ?? null;
+    const row = this.sql.exec<InboxRow>(`SELECT * FROM inbox WHERE kind = 'turn' AND "by" LIKE 'user:%' ORDER BY n DESC LIMIT 1`).toArray()[0];
+    if (!row || row.state === "delivered" || folded?.turnId === row.id) return folded;
+    // A waiting entry whose turn the journal already has (the host's frames precede its `delivered`) is the fold's.
+    if (row.state === "waiting" && this.sql.exec("SELECT 1 FROM turns WHERE id = ?", row.id).toArray().length > 0) return folded;
+    const input = (JSON.parse(row.body) as { input?: unknown } | null)?.input;
+    return waitingExchange({ id: row.id, by: row.by, input: typeof input === "string" ? input : "", refused: row.state === "refused" }, this.meta.summary.status);
+  }
+
+  /**
+   * Who wrote a turn (design 025 section 8.8, there `SessionLog.turn(turnId)`; that name is the public
+   * read above): the answer Org takes the cause of an agent's call from, never from the caller. For
+   * Org only: no principal, as `inbox`. Null for a turn this log does not have.
+   */
+  async turnAuthor(turnId: string): Promise<TurnAuthor | null> {
+    const waiting = this.sql.exec<InboxRow>("SELECT * FROM inbox WHERE id = ? AND kind = 'turn'", turnId).toArray()[0];
+    const turn = this.readTurn(turnId);
+    if (!turn && waiting?.state !== "waiting") return null;
+    // The journal's author when it has the turn (a turn the harness began has none: the platform's); else who the inbox accepted it from.
+    const by = turn ? (turn.author ? (byOfActor(turn.author) ?? "platform") : "platform") : waiting!.by;
+    return { by, kind: by === "platform" ? "platform" : by.startsWith("agent:") ? "agent" : "person", said: this.saidOf(turnId, waiting) };
+  }
+
+  /** The person's line a turn carries (a hand-on, a `work.start`): from its inbox entry while that is kept, else from its `message.received`. */
+  private saidOf(turnId: string, entry: InboxRow | undefined): Said | null {
+    const fromEntry = entry ? saidIn(JSON.parse(entry.body)) : null;
+    if (fromEntry) return fromEntry;
+    const row = this.sql
+      .exec<{ data: string | null }>("SELECT data FROM events WHERE turn_id = ? AND type = 'message.received' ORDER BY seq LIMIT 1", turnId)
+      .toArray()[0];
+    return row?.data ? saidIn(JSON.parse(row.data)) : null;
   }
 
   /**
@@ -767,6 +810,32 @@ export class SessionLogDurableObject extends DurableObject<SessionLogEnv> implem
       if (!running.has(p.subagentId)) continue;
       this.progressById.set(p.subagentId, { activity: p.activity, toolCalls: p.toolCalls, tokens: p.tokens });
     }
+  }
+
+  /**
+   * The host is alive in a turn that journals nothing (a long tool call; design 025 section 8.7): the
+   * summary's `lastActiveAt` moves to now, and goes to Org when the slot is older than SLOT_REFRESH_MS,
+   * as an append during a running turn does. So Org's stall check never reads a working turn as quiet.
+   * Ignored for another epoch or with no turn running. Not journaled: a refold has the events' times only.
+   */
+  async keepAlive(identity: SessionLogIdentity, epoch: number): Promise<void> {
+    await this.exclusive(async () => {
+      const m = this.meta;
+      if (m.organizationId !== identity.organizationId || m.sessionId !== identity.sessionId || epoch !== m.logEpoch) return;
+      if (m.summary.activeTurnId === null) return;
+      const now = Date.now();
+      const at = new Date(now).toISOString();
+      if (m.state.lastActiveAt !== null && m.state.lastActiveAt >= at) return;
+      const next: Meta = { ...m, state: { ...m.state, lastActiveAt: at }, summary: { ...m.summary, lastActiveAt: at } };
+      this.db.transaction(() => {
+        if (now - m.slotAt > SLOT_REFRESH_MS) this.bump(next, now);
+        else {
+          this.saveMeta(next);
+          this.meta = next;
+        }
+      });
+      this.kick();
+    });
   }
 
   private recoveryEvents(input: RecoverInput): ApiEvent[] {
@@ -935,7 +1004,7 @@ export class SessionLogDurableObject extends DurableObject<SessionLogEnv> implem
       // Spec 40.3 step 1. Any other append's lastSeq, lastText and lastActiveAt go with the next revision.
       const was = m.summary;
       // Settings too: a model switched alone changes nothing else, and Org's row would keep the old one.
-      const changed = newEpoch || was.status !== summary.status || was.activeTurnId !== summary.activeTurnId || was.title !== summary.title || JSON.stringify(was.settings) !== JSON.stringify(summary.settings) || JSON.stringify(was.asks) !== JSON.stringify(summary.asks);
+      const changed = newEpoch || was.status !== summary.status || was.activeTurnId !== summary.activeTurnId || was.title !== summary.title || JSON.stringify(was.settings) !== JSON.stringify(summary.settings) || JSON.stringify(was.asks) !== JSON.stringify(summary.asks) || JSON.stringify(was.lastExchange ?? null) !== JSON.stringify(summary.lastExchange ?? null);
       const running = summary.activeTurnId !== null && now - slotAt > SLOT_REFRESH_MS;
       if (occurred || changed || running) this.bump(next, now);
       else {

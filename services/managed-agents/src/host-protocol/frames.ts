@@ -214,6 +214,12 @@ export type CalvinHostToGatewayV4 =
    */
   | { t: "subagent-progress"; sessionId: string; epoch: number; progress: Array<{ subagentId: string; activity: string | null; toolCalls: number; tokens: number }> }
   /**
+   * The session is alive in a tool call that journals nothing (design 025 section 8.7): the host sends it
+   * after 25 s with no journal event while a call is open. Never journaled; the SessionLog moves
+   * `lastActiveAt` on it. A host that never sends it leaves `lastActiveAt` at the last event's time.
+   */
+  | { t: "keep-alive"; sessionId: string; epoch: number }
+  /**
    * A send the host's writer queued for a session the host has no spec of (none came since it booted):
    * answered with `start`, as for a session created without a message. Ignored for an unknown session.
    */

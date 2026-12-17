@@ -2529,6 +2529,7 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
       // Work 084: the session API's frames (session-drain.ts).
       case "journal":
       case "subagent-progress":
+      case "keep-alive":
       case "api-result":
       case "started":
       case "wake":
