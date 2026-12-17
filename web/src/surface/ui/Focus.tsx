@@ -37,12 +37,15 @@ type FocusLoc = Extract<Location, { screen: 'focus' }>
 function useSessions(areas: Areas): Surface | null {
   const [surface, setSurface] = useState<Surface | null>(null)
   useEffect(() => {
-    const host = areas.source.sessions?.()
-    if (!host) return
-    const made = createSurface({ host, storage: memoryStorage() })
+    const c = areas.source.conversations?.()
+    if (!c) return
+    const made = createSurface({ host: c.host, storage: memoryStorage() })
     // eslint-disable-next-line react-hooks/set-state-in-effect
     setSurface(made)
-    return () => made.close()
+    return () => {
+      made.close()
+      c.close()
+    }
   }, [areas])
   return surface
 }

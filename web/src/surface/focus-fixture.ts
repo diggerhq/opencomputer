@@ -445,6 +445,16 @@ Four more teams have slots this week. To keep them moving I started three helper
 
   // The helpers' own logs, for the in-depth view.
   {
+    const j = journal('cs_partners_h0')
+    j.turn('tn_partners_h0', day(12, 10, 2), { text: 'Shortlist the teams that signed up after the HN launch post against the design-partner brief.', by: 'platform' }, () => {
+      j.tool('Read `signups-hn-launch.csv`', 1200, { tool: 'Read' })
+      j.tool('Query first-week sandbox usage by org', 2800)
+      j.tool('Look up team sizes on LinkedIn', 9000, { tool: 'WebFetch' })
+      j.say('18 teams fit: platform or infra teams of 20 to 400 people who ran more than 50 sandboxes in their first week.')
+    })
+    logs.cs_partners_h0 = j.done()
+  }
+  {
     const j = journal('cs_partners_h1')
     j.turn('tn_partners_h1', ago(68), { text: 'Find a named person at Replit who owns their agent infrastructure. Their sign-up came from infra@replit.com.', by: 'platform' }, () => {
       j.tool('Search LinkedIn: Replit, platform and infrastructure', 9000)
@@ -530,6 +540,7 @@ I will not touch \`invoice.finalized\`, as the brief says.`)
     j.note('Decided: capped retry backoff at one hour, not six · Stripe gives up on an event after three days; six-hour gaps would use most of them', day(1, 9, 50))
     j.turn('tn_webhooks_4', day(1, 9, 52), { text: 'Continue.', by: 'platform' }, () => {
       j.tool('Run `pnpm test billing`', 24000)
+      j.tool('Start helper: Check the ledger for double-applied events', 1200, { tool: 'Helper' })
       j.tool('Open pull request #419: Idempotent webhook retries', 2400)
       j.say('Pull request #419 is open: idempotent handlers, our own retries, and the dead-letter path, with 31 new tests. Next is a soak test on staging before I ask to turn it on.')
     })
@@ -546,6 +557,7 @@ For the last two hours it needs real traffic, so I asked you whether to turn the
     })
     j.turn('tn_webhooks_6', ago(38), { text: 'Keep watching the soak test.', by: 'platform' }, () => {
       j.tool('Read soak metrics at 2h 30m', 900, { tool: 'Read' })
+      j.tool('Start helper: Replay last week’s Stripe events', 1200, { tool: 'Helper' })
       j.tool('Watch the soak dashboard until the 4-hour mark', 0, { running: true })
     }, { open: true })
     logs.cs_webhooks = j.done()
@@ -572,6 +584,12 @@ For the last two hours it needs real traffic, so I asked you whether to turn the
     const ex = s?.lastExchange
     if (ex?.reply) j.turn(ex.turnId, Date.parse(r.stateAt ?? r.createdAt) - 60_000, { text: ex.input, by: 'me' }, () => j.say(ex.reply!))
     if (r.finishLine) j.note(`✓ Finished: ${r.finishLine}`, Date.parse(r.finishedAt ?? r.stateAt ?? r.createdAt))
+    // A session running now: a turn still open, on the step its row last said.
+    if (s && (s.status === 'running' || s.status === 'starting'))
+      j.turn(s.activeTurnId ?? `tn_${r.id}_live`, Math.max(created + 60_000, Date.parse(r.stateAt ?? r.createdAt), Date.parse(s.lastActiveAt) - 5 * 60_000), { text: 'Continue.', by: 'platform' }, () => {
+        j.think(1200)
+        j.tool(s.lastText ?? 'Work through the plan', 0, { running: true })
+      }, { open: true })
     logs[r.sessionId] = j.done()
   }
   // An area's own session: its last exchange.
@@ -588,12 +606,9 @@ For the last two hours it needs real traffic, so I asked you whether to turn the
   return logs
 }
 
-// What each helper is doing now, in the product's words, while its turn runs.
-export const FOCUS_DOING: Record<string, string> = {
-  cs_partners_h1: 'Searching LinkedIn for Replit’s platform leads',
-  cs_partners: 'Drafting the follow-up to Ramp',
-  cs_webhooks: 'Watching the soak dashboard',
-}
+// The sessions whose log is written by hand above; the conversation host
+// (sessions-live.ts) serves these before any other log of the same session.
+export const FOCUS_WRITTEN = ['cs_partners', 'cs_partners_h0', 'cs_partners_h1', 'cs_partners_h2', 'cs_partners_h3', 'cs_webhooks']
 
 // The documents the demo's results are, as a session would have written them.
 export const FOCUS_FILES: Record<string, string> = {

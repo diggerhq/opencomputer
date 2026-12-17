@@ -78,22 +78,33 @@ export interface SessionLine {
 
 const live = (s: SessionRow) => s.status === 'running' || s.status === 'starting'
 
-export function stateOf(s: SessionRow, now: number): SessionState {
+// `asked`: the session has an ask of the organization open (Needs you). It
+// waits on the answer only once its turn is over, so it reads as asking then.
+export function stateOf(s: SessionRow, now: number, asked = false): SessionState {
   if (s.closedAt) return 'stopped'
   if (s.asks.some((a) => a.status === 'open') || s.status === 'waiting') return 'asking'
   const running = live(s) || s.subagents.some((a) => a.status === 'running')
   if (running) return now - (ms(s.lastActiveAt) ?? now) > STUCK_MS ? 'stuck' : 'running'
   if (s.lastTurn?.status === 'failed') return 'failed'
   if (s.lastTurn?.status === 'cancelled') return 'stopped'
-  return 'idle'
+  return asked ? 'asking' : 'idle'
+}
+
+// The line of each session's oldest open ask of the organization.
+export function orgAsks(rows: AreaRows): Map<string, string> {
+  const out = new Map<string, string>()
+  const open = [...rows.ask.values()].filter((a) => a.state === 'open' && a.sessionId).sort((a, b) => (a.openedAt < b.openedAt ? -1 : 1))
+  for (const a of open) if (!out.has(a.sessionId)) out.set(a.sessionId, a.line)
+  return out
 }
 
 const firstLine = (t: string | null | undefined) => (t ?? '').split('\n').find((l) => l.trim())?.trim() ?? ''
 
-function lineOf(s: SessionRow, state: SessionState, doing: string | undefined): string {
+function lineOf(s: SessionRow, state: SessionState, doing: string | undefined, asked?: string): string {
   if (state === 'asking') {
     const ask = s.asks.find((a) => a.status === 'open')
     if (ask) return sessionAskLine(ask)
+    if (asked) return asked
   }
   if (state === 'failed') return s.lastTurn?.error?.message ?? 'The turn failed'
   if ((state === 'running' || state === 'stuck') && doing) return doing
@@ -115,6 +126,7 @@ export function sessionLines(rows: AreaRows, ix: Index, now: number, doing: Read
   const all = [...rows.session.values()]
   const byParent = ix.sessionsByParent
   const out: SessionLine[] = []
+  const asked = orgAsks(rows)
 
   const subLine = (s: SessionRow, a: Subagent, depth: number, parent: string, root: string, area: string | null): SessionLine => ({
     key: `${s.id}~${a.id}`,
@@ -140,7 +152,7 @@ export function sessionLines(rows: AreaRows, ix: Index, now: number, doing: Read
   const walk = (s: SessionRow, depth: number, parent: string | null, root: string, seen: Set<string>) => {
     if (seen.has(s.id)) return
     seen.add(s.id)
-    const state = stateOf(s, now)
+    const state = stateOf(s, now, asked.has(s.id))
     const area = ix.areaOfSession.get(s.id) ?? null
     const running = state === 'running' || state === 'stuck' || state === 'asking'
     const last = state === 'running' ? now : (ms(s.lastActiveAt) ?? now)
@@ -154,7 +166,7 @@ export function sessionLines(rows: AreaRows, ix: Index, now: number, doing: Read
       work: s.workId ?? null,
       area,
       state,
-      line: lineOf(s, state, doing[s.id]),
+      line: lineOf(s, state, doing[s.id], asked.get(s.id)),
       started: ms(s.createdAt) ?? now,
       last,
       ended: running ? null : (ms(s.closedAt) ?? ms(s.lastTurn?.endedAt) ?? ms(s.lastActiveAt)),

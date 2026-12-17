@@ -1,7 +1,6 @@
 import { makeId, workIdOf, type Answer, type AskRow, type OpRow, type ResultRow, type Row, type SeenRow, type SessionRow, type WorkRow } from '@opencomputer/sdk/computer'
 import { fixture, ME, NAME, ORG } from './areas-fixture'
-import { FOCUS_DOING, focusLogs, withFocus } from './focus-fixture'
-import { focusHost } from './focus-host'
+import { withFocus } from './focus-fixture'
 import { addNeeds } from './areas-fixture-needs'
 import { sessionsFixture } from './sessions-fixture'
 import { demoConversations, runLive, type ConversationHost } from './sessions-live'
@@ -592,7 +591,6 @@ export function demoAreas(o: { state?: DemoState; now?: () => number } = {}): Ar
       const first = setTimeout(() => {
         events.status(status)
         if (state !== 'loading') events.delta({ put: [...held.values()] })
-        if (state === null) for (const [sid, what] of Object.entries(FOCUS_DOING)) events.doing(sid, what)
       }, 0)
       return () => {
         on = null
@@ -605,7 +603,6 @@ export function demoAreas(o: { state?: DemoState; now?: () => number } = {}): Ar
     say,
     start,
     mutate,
-    sessions: () => focusHost({ principal: { org: ORG, subject: ME }, name: NAME, rows: () => [...held.values()], logs: () => focusLogs([...held.values()], now()) }),
     answerSession,
     setSecret,
     attach,

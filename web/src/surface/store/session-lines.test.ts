@@ -24,9 +24,7 @@ describe('the in-depth view of sessions', () => {
     expect(sessions).toHaveLength(rows.session.size)
     expect(new Set(sessions.map((l) => l.key)).size).toBe(rows.session.size)
     expect(rows.session.size).toBeGreaterThanOrEqual(38)
-    expect(list.filter((l) => l.part === 'subagent').map((l) => l.key)).toEqual(
-      expect.arrayContaining(['cs_coldstart~sa_coldstart_faults', 'cs_partners~sa_partners_vanta']),
-    )
+    expect(list.filter((l) => l.part === 'subagent').map((l) => l.key)).toEqual(expect.arrayContaining(['cs_coldstart~sa_coldstart_faults']))
   })
 
   it('nests helpers and sub-agents under their session, right after it', () => {
@@ -48,6 +46,9 @@ describe('the in-depth view of sessions', () => {
     expect(of('cs_invoicepdf').line).toBe('Run the November backfill against the billing replica')
     expect(of('cs_enrich_h1').state).toBe('stopped')
     expect(of('cs_dunning').state).toBe('idle')
+    // Idle, with an ask of the organization open: it waits on the answer.
+    expect(of('cs_pricing').state).toBe('asking')
+    expect(of('cs_pricing').line).toMatch(/pricing page/i)
     expect(of('cs_gtm').title).toBe('GTM, the area itself')
     expect(of('cs_gtm_h1').area).toBe(AREA.gtm)
   })
@@ -88,7 +89,7 @@ describe('the in-depth view of sessions', () => {
   it('counts the states as one line, and says how long each ran', () => {
     const { list } = lines()
     const c = countLines(list)
-    expect(summaryOf(c)).toMatch(/^\d+ running · 1 stuck · 1 needs an answer · 1 failed · \d+ idle · 2 stopped$/)
+    expect(summaryOf(c)).toMatch(/^\d+ running · 1 stuck · \d+ need an answer · 1 failed · \d+ idle · 2 stopped$/)
     expect(ranText({ started: NOW - 42_000, ended: NOW }, NOW)).toBe('42s')
     expect(ranText({ started: NOW - 248_000, ended: null }, NOW)).toBe('4m 08s')
     expect(ranText({ started: NOW - 8_040_000, ended: NOW }, NOW)).toBe('2h 14m')

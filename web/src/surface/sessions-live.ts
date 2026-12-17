@@ -1,15 +1,19 @@
 import type { ApiEvent, Channel, Row, ServerFrame, SessionRow } from '@opencomputer/sdk/computer'
 import type { Host, Location as HostLocation } from './host'
 import { NOWHERE } from './host'
+import recording from './demo-data.json'
+import { FOCUS_FILES, FOCUS_WRITTEN, focusLogs } from './focus-fixture'
 import { LIVE } from './sessions-fixture'
-import { transcriptOf } from './sessions-transcripts'
+import { transcriptOf, WRITTEN } from './sessions-transcripts'
 
 // The demo's sessions, live (`npm run dev:preview`): the running ones move
 // through their steps (sessions-fixture.ts, LIVE) on one clock, so the in-depth
 // view's last line and the transcript beside it say the same thing; and the
 // `Host` the transcript reads, which answers the reads and writes of the
 // conversation component (ui/SessionView.tsx) from the demo's rows and the
-// logs of sessions-transcripts.ts. Nothing here reaches a server.
+// logs of focus-fixture.ts and sessions-transcripts.ts. Focus and the
+// in-depth view both read through it, so a session says the same in each.
+// Nothing here reaches a server.
 
 export const STEP_MS = 6500
 const T0 = Date.now()
@@ -57,6 +61,33 @@ export function runLive(o: { alive(sid: string): boolean; doing(sid: string, wha
 
 const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
+
+// What a session says back to a line sent to it, by a word in the line.
+export function answerTo(input: string): string {
+  if (/\b(vercel|devrel)\b/i.test(input))
+    return 'Thanks. I wrote to Lee Robinson directly with the four-line note and the booking link, and marked Vercel as “contacted, named person” in the tracker. I will say here when he answers.'
+  if (/\bramp\b/i.test(input)) return 'Sent to Ramp: SSO in two weeks, a pilot workspace ready the day it ships, and a 30-minute check-in on the 9th.'
+  if (/\b(soak|flag|5%|percent)\b/i.test(input)) return 'Understood. I will keep watching the soak test and post the numbers here at the four-hour mark.'
+  if (/\?\s*$/.test(input.trim())) return 'Good question. From what I have so far: the tracker has the latest on every team, and nothing is waiting on you apart from the asks on the right.'
+  return 'Got it. I folded that into the plan and will say here when it is done.'
+}
+
+// A session's log as the host serves it: its events, when it ends, and the turn still running.
+interface Written {
+  events: ApiEvent[]
+  t: number
+  running: string | null
+}
+
+// The turn a log leaves open, if any.
+function openTurn(events: readonly ApiEvent[]): string | null {
+  let turn: string | null = null
+  for (const e of events) {
+    if (e.type === 'turn.started') turn = e.turnId
+    else if (e.turnId === turn && (e.type === 'turn.completed' || e.type === 'turn.failed' || e.type === 'turn.cancelled')) turn = null
+  }
+  return turn
+}
 
 // What the conversation host tells the demo it was asked to do.
 export interface ConversationActs {
@@ -120,6 +151,18 @@ export function demoConversations(o: {
   let version = 1
   let frame: (f: ServerFrame) => void = () => {}
   const logs = new Map<string, Log>()
+  // The logs focus-fixture.ts writes, made once, on the first read.
+  let focus: Record<string, ApiEvent[]> | null = null
+  // A session's log: the ones written by hand first (focus's, then the
+  // in-depth view's), then focus's drawn from a piece of work's rows, then one
+  // made from the session's row.
+  const written = (s: SessionRow, now: number): Written => {
+    focus ??= focusLogs(o.rows(), now)
+    const fromFocus = (events: ApiEvent[]): Written => ({ events, t: Date.parse(events[events.length - 1]?.createdAt ?? '') || now, running: openTurn(events) })
+    if (FOCUS_WRITTEN.includes(s.id) && focus[s.id]) return fromFocus(focus[s.id])
+    if (WRITTEN.includes(s.id) || !focus[s.id]?.length) return transcriptOf(s, now)
+    return fromFocus(focus[s.id])
+  }
   const session = (sid: string) => o.rows().find((r): r is SessionRow => r.kind === 'session' && r.id === sid)
   const running = (sid: string) => {
     const s = session(sid)
@@ -184,9 +227,13 @@ export function demoConversations(o: {
   const events = (sid: string): Response => {
     const s = session(sid)
     if (!s) return json(404, { error: { code: 'session_not_found', message: 'No such session.' } })
-    const log = transcriptOf(s, Date.now())
-    const live = running(sid) && LIVE[sid] ? tail(sid, log.t, log.events.length, log.running) : { events: [], step: null }
-    const all = [...log.events, ...live.events]
+    const log = written(s, Date.now())
+    const goes = running(sid) && !!LIVE[sid] && !!log.running
+    // The live steps take over from a step the log leaves running.
+    const last = log.events[log.events.length - 1]
+    const kept = goes && last?.type === 'tool.started' ? log.events.slice(0, -1) : log.events
+    const live = goes ? tail(sid, log.t, kept.length, log.running) : { events: [], step: null }
+    const all = [...kept, ...live.events]
     logs.set(sid, { seq: all.length, cursor: `e1.0.${all.length}`, turn: log.running, step: live.step, watched: true, replying: false })
     return json(200, { events: all, cursor: `e1.0.${all.length}`, lastSeq: all.length, hasMore: false, syncedAt: new Date().toISOString(), earlierTurns: [] })
   }
@@ -196,7 +243,7 @@ export function demoConversations(o: {
     const log = logs.get(sid)
     if (!log) return
     const me = { id: subject, name: null, via: 'app', client: null }
-    const reply = 'Got it. I will work that in, and say so in my next update.'
+    const reply = answerTo(input)
     if (log.turn) {
       send(sid, [{ type: 'message.received', turnId: log.turn, actor: me, data: { input, ifBusy: 'steer', delivery: 'steered', messageId: id } }])
       const seq = log.seq
@@ -288,6 +335,9 @@ export function demoConversations(o: {
       if (after !== null && log) return json(200, { events: [], cursor: log.cursor, hasMore: false })
       return events(m[1])
     }
+    const file = /^\/work\/results\/([^/]+)\/file$/.exec(url.pathname)
+    if (file && FOCUS_FILES[file[1]] !== undefined) return new Response(FOCUS_FILES[file[1]], { status: 200, headers: { 'content-type': 'text/markdown' } })
+    if (url.pathname === '/capabilities') return json(200, recording.replies['/capabilities'])
     return json(404, { error: { code: 'not_found', message: 'Not in the demo.' } })
   }
 
