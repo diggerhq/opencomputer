@@ -7204,6 +7204,20 @@ export class AccountDurableObject extends DurableObject<Env> {
     );
   }
 
+  /**
+   * A Slack user's own connections (`slack:<id>`) move to the dashboard user
+   * they `!link`ed, so the dashboard lists them. Grants name the connection,
+   * not its owner, so they keep resolving. How many moved.
+   */
+  moveSlackConnections(fromOwnerUserId: string, toOwnerUserId: string): number {
+    if (!fromOwnerUserId.startsWith("slack:") || !toOwnerUserId || toOwnerUserId.startsWith("slack:")) {
+      throw new Error("Only a Slack user's connections move, and only to a dashboard user");
+    }
+    return this.ctx.storage.sql
+      .exec<{ id: string }>("UPDATE connections SET owner_user_id = ? WHERE owner_user_id = ? RETURNING id", toOwnerUserId, fromOwnerUserId)
+      .toArray().length;
+  }
+
   /** One grant, from Slack: only when one of the owners owns the connection. How many were revoked. */
   revokeOwnComputerServiceConnection(input: {
     connectionId: string;
