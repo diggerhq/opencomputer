@@ -1,5 +1,6 @@
 import type { ApiEvent, Channel, PlaceRow, ReadRow, Row, ServerFrame } from '@opencomputer/sdk/computer'
 import recording from './demo-data.json'
+import { FOCUS_FILES } from './focus-fixture'
 import { NOWHERE, type Host, type Location } from './host'
 
 // The host a session in focus is read through in the demo of areas and work
@@ -78,6 +79,8 @@ export function focusHost(o: { principal: { org: string; subject: string }; name
       }
       return json(200, { events: logOf(sid), cursor: cursor(sid), hasMore: false, earlierTurns: [] })
     }
+    const file = /^\/work\/results\/([^/]+)\/file$/.exec(url.pathname)
+    if (file && FOCUS_FILES[file[1]] !== undefined) return new Response(FOCUS_FILES[file[1]], { status: 200, headers: { 'content-type': 'text/markdown' } })
     if (url.pathname === '/capabilities') return json(200, recording.replies['/capabilities'])
     return json(404, { error: { code: 'not_found', message: 'Not in the demo.' } })
   }
@@ -91,7 +94,7 @@ export function focusHost(o: { principal: { org: string; subject: string }; name
     let n = 0
     const send = (...events: Omit<ApiEvent, 'id' | 'seq' | 'createdAt' | 'sessionId'>[]) => {
       const from = cursor(sid)
-      const out = events.map((e) => ({ ...e, id: `ev_focus_${turnId}_${++n}`, seq: log.length + 1, createdAt: new Date().toISOString(), sessionId: sid }) as ApiEvent)
+      const out = events.map((e) => ({ ...e, id: `ev_focus_${turnId}_${++n}`, seq: log.length + 1, createdAt: new Date().toISOString(), sessionId: sid }))
       // Each takes the next seq as it is added.
       for (const e of out) {
         e.seq = log.length + 1

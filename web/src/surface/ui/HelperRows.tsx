@@ -17,7 +17,7 @@ const STOP = /^\s*(BLOCKED|FAILED)\b[:.\s-]*/
 
 const open = (s: SessionRow) => s.status === 'running' || s.status === 'starting' || s.status === 'waiting'
 
-export interface Helper {
+interface Helper {
   session: SessionRow
   mark: Mark
   stop: 'BLOCKED' | 'FAILED' | null
@@ -26,7 +26,7 @@ export interface Helper {
 }
 
 // The helpers a work's rows hold, as the rows show them: open ones first, then newest.
-export function helpersOf(sessions: Iterable<SessionRow>, workSession: string, seenAt: number | null, doing: Record<string, string>): Helper[] {
+function helpersOf(sessions: Iterable<SessionRow>, workSession: string, seenAt: number | null, doing: Record<string, string>): Helper[] {
   const out: Helper[] = []
   for (const s of sessions) {
     if (s.parentSession !== workSession || s.part !== 'helper') continue

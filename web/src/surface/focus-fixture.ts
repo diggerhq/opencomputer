@@ -190,7 +190,7 @@ export function withFocus(rows: Row[], now: number): Row[] {
     voidReason: null,
     openedAt: iso(ago(25)),
     closedAt: null,
-  } as Row)
+  })
   return out
 }
 
@@ -593,4 +593,48 @@ export const FOCUS_DOING: Record<string, string> = {
   cs_partners_h1: 'Searching LinkedIn for Replit’s platform leads',
   cs_partners: 'Drafting the follow-up to Ramp',
   cs_webhooks: 'Watching the soak dashboard',
+}
+
+// The documents the demo's results are, as a session would have written them.
+export const FOCUS_FILES: Record<string, string> = {
+  res_partners_retool: `# Retool call brief
+
+**Who:** Priya Shah (platform lead) and Marco Bell (staff engineer)
+**When:** Thursday, 30 minutes
+
+## Why they fit
+
+- 40 internal agents in production, each on a hand-rolled VM image
+- They rebuild images weekly and lose a day each time
+- They asked about checkpoints in our Discord twice last month
+
+## What to learn
+
+1. How they hand a long task between people today
+2. Whether a session they can open from Slack would replace their runbook bot
+3. What would stop them putting it in front of the support team
+
+## What to offer
+
+- A pilot workspace the day the call ends
+- Weekly 20-minute check-ins for the first month
+- Their logo on the design-partner page, only if they want it
+`,
+  res_partners_agenda: `# Design-partner call agenda
+
+30 minutes. One of us talks, one of us writes.
+
+| Minutes | What | Who |
+| --- | --- | --- |
+| 0–5 | Their work today, in their words | They |
+| 5–15 | Walk one real task through a session | We drive, they steer |
+| 15–25 | Where it broke, where it saved time | They |
+| 25–30 | The pilot: what, who, when we next talk | We |
+
+## After the call
+
+- Notes into \`partners/notes/\` the same day
+- The tracker row moved to *call held*
+- One line in GTM: what we learned and the next step
+`,
 }

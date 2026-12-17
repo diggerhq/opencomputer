@@ -1,5 +1,5 @@
 import { lazy, Suspense, useContext, useEffect, useRef, useState } from 'react'
-import { memoryStorage, type OpRow } from '@opencomputer/sdk/computer'
+import { memoryStorage } from '@opencomputer/sdk/computer'
 import { Button } from '@/components/ui/button'
 import { Kbd } from '@/components/ui/kbd'
 import { cn } from '@/lib/utils'
@@ -236,7 +236,7 @@ function StartHead({ work }: { work: string }) {
   const op = useA((s) => {
     for (const o of s.rows.op.values()) if (String(o.name) === 'work.start' && o.workId === work && !o.undoneBy) return o
     return null
-  }) as OpRow | null
+  })
   const area = useA((s) => (op?.areaId ? s.rows.area.get(op.areaId) : undefined))
   const now = useA((s) => s.now)
   const me = useA((s) => s.me)
