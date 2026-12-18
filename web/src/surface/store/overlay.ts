@@ -266,6 +266,8 @@ export function overlay(rows: Rows, pending: Pending[], me: string): Rows {
         const asks = s.asks.filter((a) => a.id !== p.askId)
         d.patch('session', s.id, {
           asks,
+          // A dismiss also takes out a refused message of that id.
+          ...(p.kind === 'dismiss' ? { inbox: s.inbox.filter((i) => i.id !== p.askId) } : {}),
           blocked: asks.some((a) => a.status === 'open') || !!d.get('place', s.id)?.attention,
           status: p.kind === 'answer' ? 'running' : s.status,
         })
