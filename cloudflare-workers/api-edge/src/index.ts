@@ -111,7 +111,7 @@ import {
 import { appDeviceLive, appTokenPrincipal, handleAppAuth, verifyAppToken } from "./app_auth";
 import { createdKeyForSync, revokeComputerKey, revokeLiveCredential, syncComputerKey } from "./computer_keys";
 import { mintSessionJWT, SESSION_TTL_SEC, verifySessionJWT } from "./jwt";
-import { FIRST_TOUCH_COOKIE, readCookie, recordSignupAttribution, withFirstTouchCookie } from "./signup_attribution";
+import { FIRST_TOUCH_COOKIE, metaMatchFromRequest, readCookie, recordSignupAttribution, withFirstTouchCookie } from "./signup_attribution";
 import {
   ensureSelfhostOrg,
   isSelfhost,
@@ -1023,6 +1023,7 @@ async function completeAuthCallback(
       planIntent,
       cookie: readCookie(req.headers.get("cookie"), FIRST_TOUCH_COOKIE),
       workEmail: isWorkEmail(profile.email),
+      meta: metaMatchFromRequest(req),
     });
   }
 

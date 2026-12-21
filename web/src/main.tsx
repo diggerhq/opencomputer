@@ -15,6 +15,7 @@ import {
   DefaultErrorFallback,
 } from './components/error-boundary'
 import { reloadForStaleChunk } from './lib/chunk-reload'
+import { initMetaPixel } from './lib/meta-pixel'
 import { ME_QUERY_KEY } from './hooks/useAuth'
 import { ApiError } from './api/errors'
 import './index.css'
@@ -52,6 +53,8 @@ if (PH_TOKEN) {
     person_profiles: 'identified_only',
   })
 }
+
+initMetaPixel()
 
 // After a deploy, an open tab still references the previous build's hashed route
 // chunks; navigating to a not-yet-loaded route fails the dynamic import and Vite

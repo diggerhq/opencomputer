@@ -1,5 +1,6 @@
 import posthog from 'posthog-js'
 import { USAGE_PLAN_NAMES } from '@/lib/plan-label'
+import { metaInitiateCheckout, metaPurchase } from '@/lib/meta-pixel'
 
 // Payment on-ramp experiment (header pill, warning banner, post-session
 // upsell). Set the build-time value to "0" to fall back to the halt-only
@@ -404,6 +405,7 @@ export function trackCheckoutStarted(props: {
   plan?: PaidPlanId
   usagePlan?: UsagePlanId
 }): void {
+  metaInitiateCheckout(props.plan ?? 'unknown')
   posthog.capture('checkout_started', {
     ...props,
     surface: attributedSurface(),
@@ -415,6 +417,7 @@ export function trackPlanActivated(props: {
   usagePlan?: UsagePlanId
 }): void {
   posthog.capture('plan_activated', { ...props, surface: attributedSurface() })
+  if (props.plan) metaPurchase(props.plan)
   try {
     sessionStorage.removeItem(SURFACE_KEY)
   } catch {

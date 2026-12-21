@@ -1,5 +1,5 @@
 import { SELFHOST } from '@/lib/selfhost'
-import { lazy, Suspense } from 'react'
+import { lazy, Suspense, useEffect } from 'react'
 import {
   Routes,
   Route,
@@ -15,6 +15,7 @@ import PublicTemplateRoute from './components/PublicTemplateRoute'
 import PaywallGuard from './components/paywall-guard'
 import { templateDeployPathFromSearch } from './managed-agents/templates'
 import { WorkSkeleton } from './components/work-skeleton'
+import { metaPageView } from './lib/meta-pixel'
 
 // Route pages are code-split so the initial bundle stays small.
 const APIKeys = lazy(() => import('./pages/APIKeys'))
@@ -80,9 +81,16 @@ function RetiredComputerRedirect() {
   return <Navigate to={{ pathname: '/', search }} replace />
 }
 
+function MetaPageViews() {
+  const { pathname } = useLocation()
+  useEffect(() => metaPageView(pathname), [pathname])
+  return null
+}
+
 export default function App() {
   return (
     <AuthProvider>
+      <MetaPageViews />
       <Routes>
         {/* Deferred-action executor — outside ProtectedRoute so the anonymous
             branch can fire analytics + capture returnTo before login. */}
