@@ -9,12 +9,14 @@
 //
 // Data policy (work 054): ids and scalars only, never emails or amounts tied
 // to a card. The same call also feeds our own Slack (slack_alerts.ts, work
-// 090), which looks the owner's email up for that message only.
+// 090), which looks the owner's email up for that message only, and Meta's
+// Conversions API for the purchases among them (meta_capi.ts).
 
 import { edgeTelemetryEnabled, tbTime, uuidv7, type EdgeTelemetryEnv } from "./computer_telemetry";
+import { metaForBillingEvent, type MetaCapiEnv } from "./meta_capi";
 import { slackAlertForBillingEvent, type SlackAlertsEnv } from "./slack_alerts";
 
-export interface BillingEventsEnv extends EdgeTelemetryEnv, SlackAlertsEnv {
+export interface BillingEventsEnv extends EdgeTelemetryEnv, SlackAlertsEnv, MetaCapiEnv {
   POSTHOG_PROJECT_TOKEN?: string;
   POSTHOG_HOST?: string;
 }
@@ -146,6 +148,7 @@ export async function emitBillingEvent(
       );
     }
     sends.push(slackAlertForBillingEvent(env, name, event.orgId, event.data));
+    sends.push(metaForBillingEvent(env, name, event));
   } catch {
     // Telemetry never fails the billing path.
   }
