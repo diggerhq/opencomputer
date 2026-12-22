@@ -1,6 +1,7 @@
 // Meta Pixel on the app, the same Pixel opencomputer.dev loads, so a Meta ad
-// campaign sees what happens after the landing page: InitiateCheckout when
-// checkout opens and Purchase when a paid plan activates. Signups and the
+// campaign sees what happens after the landing page: AgentConnected when
+// setup connects a coding agent, InitiateCheckout when checkout opens and
+// Purchase when a paid plan activates. Signups and the
 // server-side copy of each Purchase go through the edge's Conversions API
 // (cloudflare-workers/api-edge/src/meta_capi.ts); a Purchase carries the same
 // event id there and here, so Meta counts it once.
@@ -66,6 +67,17 @@ export function metaPageView(path: string): void {
   if (!window.fbq || path === lastPath) return
   lastPath = path
   window.fbq('track', 'PageView')
+}
+
+/** A custom event; the edge sends the same id with the signup's click ids. */
+export function metaAgentConnected(): void {
+  if (!window.fbq || !orgId) return
+  window.fbq(
+    'trackCustom',
+    'AgentConnected',
+    {},
+    { eventID: `agent_connected:${orgId}` },
+  )
 }
 
 export function metaInitiateCheckout(plan: string): void {

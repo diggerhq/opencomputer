@@ -6,6 +6,10 @@
 //                         with the callback request's IP and user agent
 //   Purchase              billing.plan_changed onto a paid plan, and
 //                         billing.credits_purchased (emitBillingEvent)
+//   AgentConnected        a coding agent connected in setup, reported by the
+//                         dashboard (onboarding_handoff.ts); a custom event,
+//                         one per org, matched on the signup's click ids so a
+//                         setup finished on a laptop credits the phone's ad
 //
 // The web app's Pixel (web/src/lib/meta-pixel.ts) fires the same Purchase with
 // the same event id, so Meta counts each once. Off unless META_CAPI_TOKEN is
@@ -44,7 +48,7 @@ export interface MetaUserData {
 }
 
 export interface MetaEvent {
-  name: "CompleteRegistration" | "Purchase";
+  name: "CompleteRegistration" | "Purchase" | "AgentConnected";
   id: string;
   timeSec: number;
   sourceUrl: string;
@@ -188,5 +192,22 @@ export async function metaForBillingEvent(
     sourceUrl: `${APP_URL}/billing`,
     user: await ownerMatch(env.OPENCOMPUTER_DB, event.orgId, event.userId),
     value: purchase.value,
+  });
+}
+
+/** The AgentConnected event id the web app's Pixel uses too: one per org. */
+export function agentConnectedEventId(orgId: string): string {
+  return `agent_connected:${orgId}`;
+}
+
+/** Setup's agent connected: an AgentConnected for the org, matched on its owner's signup. */
+export async function metaForAgentConnected(env: MetaDBEnv, orgId: string, userId: string): Promise<void> {
+  if (!env.META_CAPI_TOKEN?.trim()) return;
+  await sendMetaEvent(env, {
+    name: "AgentConnected",
+    id: agentConnectedEventId(orgId),
+    timeSec: Math.floor(Date.now() / 1000),
+    sourceUrl: `${APP_URL}/`,
+    user: await ownerMatch(env.OPENCOMPUTER_DB, orgId, userId),
   });
 }

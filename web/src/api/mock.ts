@@ -939,6 +939,8 @@ const POST_ROUTES: [RegExp, () => unknown][] = [
     () => (githubStar = { ...githubStar, eligible: false, claimed: true }),
   ],
   [/^\/managed-agents\/computer$/, previewComputer],
+  // Setup on a phone: the desktop link always sends.
+  [/^\/onboarding\/desktop-link$/, () => ({ sent: true })],
   // A started session (the CI page's workflow switch, the first task).
   [
     /^\/managed-agents\/computer\/sessions$/,
