@@ -45,8 +45,10 @@ import { insufficientManagedAgentCredits } from "./managed_agent_credit_gate";
 import { sendSlackAlert, teammateInvitedAlert } from "./slack_alerts";
 import { isSelfhost, type SelfhostEnv } from "./selfhost";
 import { handleGitHubStarClaim, handleGitHubStarStart, handleGitHubStarState } from "./github_star";
+import { handleAgentConnected, handleDesktopLink } from "./onboarding_handoff";
+import type { LoopsEnv } from "./loops";
 
-export interface DashboardEnv extends BillingEventsEnv, SelfhostEnv {
+export interface DashboardEnv extends BillingEventsEnv, SelfhostEnv, LoopsEnv {
   /** Computer rollout (work 052): see computerEnabledFor in computer.ts. */
   COMPUTER_ENABLED_FOR_ALL?: string;
   COMPUTER_ENABLED_ORGS?: string;
@@ -745,6 +747,9 @@ export async function handleDashboard(
   if (sub === "/github-star" && method === "GET") return handleGitHubStarState(env, caller.orgID);
   if (sub === "/github-star/start" && method === "POST") return handleGitHubStarStart(env, caller.orgID);
   if (sub === "/github-star/claim" && method === "POST") return handleGitHubStarClaim(env, caller.orgID);
+  // Setup on a phone: a link to finish on a computer, and the agent connecting (onboarding_handoff.ts).
+  if (sub === "/onboarding/desktop-link" && method === "POST") return handleDesktopLink(env, caller);
+  if (sub === "/onboarding/agent-connected" && method === "POST") return handleAgentConnected(env, caller);
 
   // ── api keys ───────────────────────────────────────────────────────────
   if (sub === "/api-keys" && method === "GET") return handleListAPIKeys(req, env, caller);

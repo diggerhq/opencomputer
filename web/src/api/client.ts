@@ -273,6 +273,18 @@ export const startGitHubStar = () =>
 export const claimGitHubStar = () =>
   apiFetch('/github-star/claim', { method: 'POST' }, GitHubStarSchema)
 
+// Setup on a phone (api-edge onboarding_handoff.ts): email a link to finish
+// on a computer, and report the agent connecting for Meta.
+export const sendDesktopLink = () =>
+  apiFetch(
+    '/onboarding/desktop-link',
+    { method: 'POST' },
+    z.object({ sent: z.boolean() }),
+  )
+
+export const reportAgentConnected = () =>
+  apiFetchResponse('/onboarding/agent-connected', { method: 'POST' })
+
 // Billing API
 export const getBilling = () => apiFetch('/billing', {}, S.BillingStateSchema)
 

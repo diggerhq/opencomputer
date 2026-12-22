@@ -41,6 +41,14 @@ vi.mock('./api', () => ({
   ),
   linkManagedAgentConnection: vi.fn(),
 }))
+const handoffApi = vi.hoisted(() => ({
+  sendDesktopLink: vi.fn(() => Promise.resolve({ sent: true })),
+  reportAgentConnected: vi.fn(() => Promise.resolve(new Response(null))),
+}))
+vi.mock('@/api/client', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/api/client')>()),
+  ...handoffApi,
+}))
 const capture = vi.hoisted(() => vi.fn())
 vi.mock('posthog-js', () => ({ default: { capture } }))
 const notify = vi.hoisted(() => ({
@@ -270,6 +278,32 @@ describe('choosing the coding agent', () => {
       )
     })
   }
+
+  it('offers a phone an email to finish on a computer', async () => {
+    vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue(
+      'Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) Mobile/15E148',
+    )
+    handoffApi.sendDesktopLink.mockClear()
+    await show({ ...empty, agent: fresh }, 'Finish on your computer')
+    expect(command()).toBeUndefined()
+    expect(text()).not.toContain('Bring your own subscription.')
+    expect(capture).toHaveBeenCalledWith('computer.setup.desktop_link', {
+      action: 'shown',
+    })
+    act(() => button('Email me the link')!.click())
+    await settle(() => text().includes('Sent.'), 'sent')
+    expect(handoffApi.sendDesktopLink).toHaveBeenCalledTimes(1)
+    expect(capture).toHaveBeenCalledWith('computer.setup.desktop_link', {
+      action: 'sent',
+    })
+    // A wrong guess is one tap from the usual step.
+    act(() => button("I'm on a computer")!.click())
+    await settle(
+      () => text().includes('Bring your own subscription.'),
+      'usual step',
+    )
+    vi.restoreAllMocks()
+  })
 
   it('comes first, with a paste form that never keeps the token', async () => {
     await show({ ...empty, agent: fresh }, 'Choose your coding agent')
