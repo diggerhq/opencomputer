@@ -1,5 +1,5 @@
-import { describe, expect, it } from 'vitest';
-import { forwarded, linkedBlock, linkedFiles, MAX_LINKED_FILES, slackLinked, withLinked } from './links.js';
+import { describe, expect, it, vi } from 'vitest';
+import { completeFiles, forwarded, linkedBlock, linkedFiles, MAX_LINKED_FILES, slackLinked, withLinked } from './links.js';
 
 describe('linkedBlock', () => {
   it('frames held context with its own sentence, oldest first (work 112)', () => {
@@ -68,5 +68,27 @@ describe('slackLinked', () => {
     const held = { url: '', ok: true as const, where: '', context: true, messages: [{ name: 'Bob', ts: '1', text: 'fyi' }] };
     const link = { url: 'u', ok: false as const, reason: 'r' };
     expect(slackLinked({ context: [held], linked: [link] })).toEqual([held, link]);
+  });
+});
+
+describe('completeFiles', () => {
+  const full = { id: 'F1', name: 'IMG_2135.jpg', mimetype: 'image/jpeg', size: 10, url_private: 'https://files.slack.com/F1' };
+
+  it('completes a file Slack gave only in part, keeping its name', async () => {
+    const files: any[] = [{ id: 'F1', name: 'IMG_2135.jpg', file_access: 'check_file_info' }];
+    const info = vi.fn(async () => ({ file: { ...full, name: 'other' } }));
+    await completeFiles({ files: { info } } as any, files);
+    expect(info).toHaveBeenCalledWith({ file: 'F1' });
+    expect(files[0]).toMatchObject({ ...full, name: 'IMG_2135.jpg' });
+  });
+
+  it('leaves complete files alone, and a file it cannot read as it was', async () => {
+    const files: any[] = [{ ...full }, { id: 'F2', name: 'b.png' }];
+    const info = vi.fn(async () => {
+      throw new Error('file_not_found');
+    });
+    await completeFiles({ files: { info } } as any, files);
+    expect(info).toHaveBeenCalledTimes(1);
+    expect(files).toEqual([full, { id: 'F2', name: 'b.png' }]);
   });
 });
