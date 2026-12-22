@@ -116,7 +116,7 @@ function Onboarding() {
       <header className="flex h-14 shrink-0 items-center px-3">
         <AccountMenu side="bottom" />
       </header>
-      <div className="mx-auto flex w-full max-w-3xl flex-1 flex-col px-4 py-6">
+      <div className="mx-auto flex w-full max-w-3xl flex-1 flex-col px-4 py-6 xl:max-w-6xl">
         <ComputerPage />
       </div>
     </div>
