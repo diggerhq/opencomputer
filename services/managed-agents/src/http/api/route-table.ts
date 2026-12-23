@@ -27,7 +27,7 @@ function workRoute(method: string, s: string[]): Route | null {
       if (is("GET", 1)) return { op: "work.threads" };
       if (is("GET", 2)) return { op: "work.thread", args: { sid: b! } };
       // The page as a person sees it (design 026 4.3).
-      if (is("GET", 3) && c === "page") return { op: "work.page", sub: b! };
+      if (is("GET", 3) && c === "page") return { op: "work.page", args: { sid: b! } };
       // The Doc of the top-level thread above it (design 026 6.3).
       if (is("GET", 3) && c === "doc") return { op: "work.doc", sub: b! };
       if (method === "GET" && c === "doc" && d === "revisions" && (n === 4 || n === 5)) return { op: "work.doc.revisions", sub: b!, ...(n === 5 ? { args: { rev: s[4]! } } : {}) };
