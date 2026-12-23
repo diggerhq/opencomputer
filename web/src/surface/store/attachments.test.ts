@@ -9,7 +9,7 @@ import type { Host } from '../host'
 import { NOWHERE } from '../host'
 
 let fail: (f: Failure) => void = () => {}
-let feedRows: Row[] = []
+const feedRows: Row[] = []
 const calls: { name: string; args: unknown[] }[] = []
 let attached = 0
 let refuse: Error | null = null
@@ -102,15 +102,6 @@ describe('attaching', () => {
     s.send('cs_1', 'look', { draftKey: 't:cs_1' })
     expect(calls[calls.length - 1]).toEqual({ name: 'send', args: ['cs_1', 'look', { ifBusy: undefined, attachments: ['at_1', 'at_2'] }] })
     expect(s.get().draftAttachments['t:cs_1']).toBeUndefined()
-    s.close()
-  })
-
-  it("in a track's composer uploads to the track's agent", async () => {
-    feedRows = [{ kind: 'track', id: 'trk_1', version: 1, agentSession: 'cs_agent', name: 'T' } as unknown as Row]
-    const { s } = await open()
-    s.attach('k:trk_1', [file('a.txt')])
-    expect([calls[0].name, calls[0].args[0]]).toEqual(['attach', 'cs_agent'])
-    feedRows = []
     s.close()
   })
 

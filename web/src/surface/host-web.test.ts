@@ -3,7 +3,7 @@
 // person to log in again, once, whatever request found it.
 
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { urlLink, webHost } from './host-web'
+import { urlLink, urlLocation, webHost } from './host-web'
 import { NOWHERE } from './host'
 
 afterEach(() => vi.unstubAllGlobals())
@@ -43,9 +43,17 @@ describe('webHost', () => {
 })
 
 describe('urlLink', () => {
-  it("is this origin's address of a thread or track, without the tab's other parameters", () => {
+  it("is this origin's address of a thread, at a place in it, without the tab's other parameters", () => {
     const link = urlLink('/computer/work')
     expect(link({ ...NOWHERE, thread: 'cs_1' })).toBe(`${location.origin}/computer/work/t/cs_1`)
-    expect(link({ ...NOWHERE, track: 'trk_1', result: 'res_1' })).toBe(`${location.origin}/computer/work/k/trk_1?r=res_1`)
+    expect(link({ ...NOWHERE, thread: 'cs_1', at: 12, call: 'call_1' })).toBe(`${location.origin}/computer/work/t/cs_1?at=12&call=call_1`)
+    expect(link({ ...NOWHERE, thread: 'cs_1', result: 'res_1' })).toBe(`${location.origin}/computer/work/t/cs_1?r=res_1`)
+  })
+
+  it('reads a place in a thread from the address', () => {
+    history.replaceState(null, '', '/computer/work/t/cs_1?at=7&call=call_9')
+    expect(urlLocation('/computer/work').get()).toEqual({ ...NOWHERE, thread: 'cs_1', at: 7, call: 'call_9' })
+    history.replaceState(null, '', '/computer/work/k/trk_1')
+    expect(urlLocation('/computer/work').get()).toEqual({ ...NOWHERE, track: 'trk_1' })
   })
 })
