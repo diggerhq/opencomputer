@@ -23,8 +23,9 @@ ratchet (`scripts/max-lines.mjs`) enforces the first one mechanically.
    template). A file over 400 lines is a signal to split by concept, over 600
    fails `check`. Never raise the limit; shrink the file.
 2. **Unit tests sit next to the code** as `<file>.test.ts`, and test the pure
-   parts (rendering state, parsing, routing against fakes). Every bug fix adds
-   a unit test where one can express it, otherwise extends a dev check.
+   parts (rendering state, parsing, routing against fakes). Not every file
+   needs one. A bug fix adds or extends a test when the bug could come back
+   unnoticed (see "Tests" in the root `AGENTS.md`), otherwise it needs none.
 3. **`src/protocol.ts` is the only thing two processes share at runtime.**
    Changing it means: keep old `t` values readable, bump `PROTOCOL_VERSION`
    when a field's meaning changes, and keep the backend's gateway side

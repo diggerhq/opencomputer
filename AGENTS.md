@@ -222,6 +222,33 @@ just a refactor.
   Internal context belongs in `.agents/design/*`, `.agents/work/*`,
   commit messages, and code comments.
 
+## Tests
+
+A test earns its place by catching a regression someone would otherwise ship.
+It costs every later change that has to read, run and update it. Write
+fewer tests, and better ones.
+
+**Write one** when a change touches something whose breakage is expensive or
+silent: billing and usage metering, auth and permissions, isolation, wire and
+protocol compatibility, persistence and data loss. Also write one when a bug
+was subtle enough to come back unnoticed. Test through the real components at
+the seam, with fakes only for external services.
+
+**Don't write one** for copy, labels, markup or layout; analytics event names
+asserted from UI tests; constants and one-line helpers; what a mock was called
+with when the real effect can be checked; or a case already covered at
+another layer. An obvious fix (typo, wrong field, missing `await`) needs no
+new test.
+
+**Prefer extending to adding.** Add a case to the nearest existing test before
+creating a file, and one case per behaviour, not one per finding.
+
+**Delete** a test when the code it guards is gone or is scheduled to go (a
+one-time migration), when it duplicates a test at another layer, when it
+breaks on copy or refactors without catching a bug, or when it flakes and
+nobody fixes it within a week. Deleting a test is a normal change; say in the
+PR what still covers the behaviour, if anything.
+
 ## CLI boundary
 
 The `opencomputer` CLI lives in `cli/`. Managed-agent commands delegate to
