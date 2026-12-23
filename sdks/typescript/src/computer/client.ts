@@ -1,8 +1,8 @@
 // `createClient` (section 42.1): the socket of section 38.3, the three streams, the write queue.
 //
 // Storage keys: `meta` (the client id), `queue/<ms>-<key>`, `att/<id>` (a pending attachment),
-// `feed/cursor`, `feed/row/<kind>/<id>`, and with `keepEvents` `ev/<session>/cursor`,
-// `ev/<session>/prev` and `ev/<session>/e/<seq>`. The bytes of a pending attachment are in memory only.
+// `feed/cursor`, `feed/row/<kind>/<id>`, and with `keepEvents` `ev/<session>` (the end
+// of its window) and `ev/recent` (the sessions kept). The bytes of a pending attachment are in memory only.
 //
 // Nothing starts before `ready`: a stream subscribed earlier starts then, and a write made earlier
 // throws (the queue comes from storage).

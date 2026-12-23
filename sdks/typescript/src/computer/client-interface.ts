@@ -122,7 +122,7 @@ export interface ClientOptions {
    * of tracks and places. A server that does not know of it ignores both.
    */
   things?: boolean;
-  /** Keep a session's events in `storage` (section 26.3's "Remember this device"). Default: memory only. */
+  /** Keep the end of the last sessions read in `storage` (section 26.3), under `ev/`. Default: memory only. */
   keepEvents?: boolean;
   /** Runs `fn` as the one sender across tabs; a Web Lock in a browser. Default: runs it at once. */
   lock?(name: string, fn: () => Promise<void>): Promise<void>;

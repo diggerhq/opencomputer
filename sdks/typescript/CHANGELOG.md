@@ -24,8 +24,10 @@
   (a second argument does not compile), and `hasEarlier` is required on
   `EventsUpdate`. A subscriber that joins a window already held gets it with
   `reset: { seq: null }`.
-- With `keepEvents`, the window's older edge is kept in `ev/<session>/prev`;
-  events kept by an earlier version without it are read again.
+- With `keepEvents`, a session's window is kept as one value in `ev/<session>`:
+  its last 500 events, for the 50 sessions last written (`ev/recent`). It is
+  removed when the server refuses the session. Events kept by an earlier
+  version are not read.
 
 ## 3.5.0
 

@@ -1,4 +1,5 @@
 import type { Principal, Storage } from '@opencomputer/sdk/computer'
+import { DATABASES, mayKeep } from './kept'
 
 // The client's storage over IndexedDB: one object store of JSON values, in a
 // database named by principal (spec 26.3). Reopens once when Safari drops the
@@ -7,7 +8,7 @@ import type { Principal, Storage } from '@opencomputer/sdk/computer'
 // read without `things`, which this tree must not resume.
 
 export function idbStorage(p: Principal): Storage & { drop(): Promise<void> } {
-  const name = `oc-things:${p.org}:${p.subject}`
+  const name = `${DATABASES}${p.org}:${p.subject}`
   let db: Promise<IDBDatabase> | null = null
   const open = () =>
     (db ??= new Promise<IDBDatabase>((resolve, reject) => {
@@ -37,7 +38,7 @@ export function idbStorage(p: Principal): Storage & { drop(): Promise<void> } {
   }
   return {
     get: (key) => run('readonly', (s) => s.get(key)),
-    put: (key, value) => run('readwrite', (s) => void s.put(value, key)),
+    put: (key, value) => run('readwrite', (s) => void (mayKeep(key) && s.put(value, key))),
     delete: (key) => run('readwrite', (s) => void s.delete(key)),
     async list(prefix) {
       const range = IDBKeyRange.bound(prefix, prefix + '￿')
@@ -61,8 +62,8 @@ export function idbStorage(p: Principal): Storage & { drop(): Promise<void> } {
     batch: (ops) =>
       run('readwrite', (s) => {
         for (const op of ops) {
-          if ('put' in op) s.put(op.value, op.put)
-          else s.delete(op.delete)
+          if ('delete' in op) s.delete(op.delete)
+          else if (mayKeep(op.put)) s.put(op.value, op.put)
         }
       }),
     async drop() {

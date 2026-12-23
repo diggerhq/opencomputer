@@ -1,11 +1,13 @@
 // A session's events (sections 18.3, 37.1, 38.3): a window on the log's end, held by `seq` in
-// memory for the life of the client, and in storage with `keepEvents`. The window has no gaps: a
+// memory for the life of the client, and with `keepEvents` its end in storage too, as one value
+// written whole: two tabs that keep the same session replace each other's copy and never mix them,
+// so what is read back has no gaps either. The window has no gaps: a
 // cursor at its newer edge, a place at its older one. One rule reads it: an empty window is read
-// back from past the log's end, a held one with `after`. On the socket the rules are the feed's: apply a pushed
-// frame whose `from` is the cursor held, ignore one whose `to` is, read over HTTP otherwise;
+// back from past the log's end, a held one with `after`. On the socket the rules are the feed's:
+// apply a pushed frame whose `from` is the cursor held, ignore one whose `to` is, read over HTTP otherwise;
 // `reset` drops the events above its `seq` and reads on from its cursor.
 
-import { transient, type Ctx, type Op } from "./ctx.js";
+import { transient, type Ctx } from "./ctx.js";
 import { emitter, type Emitter } from "./signal.js";
 import type { EventsUpdate, Stream } from "./client-interface.js";
 import type { EventPage } from "./http-bodies.js";
@@ -18,6 +20,20 @@ const FIRST = 200;
 const END = Number.MAX_SAFE_INTEGER;
 /** The most a read asks for: a top-up, or a page of earlier events. */
 const PAGE = 500;
+/** The events kept in storage: the window's last. More than this behind, it is read again anyway. */
+const KEPT = 500;
+/** Storage is written at most this often: what a write misses is read again by the top-up. */
+const SAVE_MS = 1000;
+/** The sessions kept in storage, the last written first: its room is shared with the write queue. */
+const SESSIONS = 50;
+const RECENT = "ev/recent";
+
+/** What `ev/<session>` holds: a window. */
+interface Kept {
+  events: ApiEvent[];
+  cursor: string | null;
+  before: string | null;
+}
 
 interface Log {
   id: string;
@@ -33,6 +49,8 @@ interface Log {
   /** A prefetch is reading, though nobody may be subscribed. */
   ahead: boolean;
   earlier: Promise<EventsUpdate | null> | null;
+  /** A write to storage is due. */
+  saving: boolean;
   /** Storage's copy has been read. */
   loaded: Promise<void>;
 }
@@ -45,7 +63,6 @@ export interface Events {
   onSocket(f: ServerFrame): void;
 }
 
-const pad = (seq: number) => String(seq).padStart(12, "0");
 const more = (log: Log) => !!log.prev?.before;
 const bySeq = (a: ApiEvent, b: ApiEvent) => a.seq - b.seq;
 
@@ -58,29 +75,49 @@ export function createEvents(ctx: Ctx, onEvents: (sessionId: string, events: Api
   function logOf(id: string): Log {
     let log = logs.get(id);
     if (!log) {
-      log = { id, events: new Map(), cursor: null, prev: null, subs: emitter(), reading: null, again: false, ahead: false, earlier: null, loaded: Promise.resolve() };
+      log = { id, events: new Map(), cursor: null, prev: null, subs: emitter(), reading: null, again: false, ahead: false, earlier: null, saving: false, loaded: Promise.resolve() };
       if (keep) log.loaded = load(log);
       logs.set(id, log);
     }
     return log;
   }
 
+  const key = (log: Log) => `ev/${log.id}`;
+
   async function load(log: Log): Promise<void> {
     await ctx.written();
-    const [cursor, prev, held] = await Promise.all([
-      ctx.o.storage.get(`ev/${log.id}/cursor`),
-      ctx.o.storage.get(`ev/${log.id}/prev`),
-      ctx.o.storage.list(`ev/${log.id}/e/`),
+    const kept = (await ctx.o.storage.get(key(log)).catch(() => undefined)) as Kept | undefined;
+    if (!kept) return;
+    log.cursor = kept.cursor;
+    log.prev = { before: kept.before };
+    for (const e of kept.events) log.events.set(e.seq, e);
+  }
+
+  function save(log: Log): void {
+    if (!keep || log.saving) return;
+    log.saving = true;
+    ctx.timer(() => (saves = saves.then(() => write(log))), SAVE_MS);
+  }
+
+  /** One at a time, so that no write misses another's place in `ev/recent`. */
+  let saves = Promise.resolve();
+  async function write(log: Log): Promise<void> {
+    await ctx.written();
+    const recent = ((await ctx.o.storage.get(RECENT).catch(() => undefined)) as string[] | undefined) ?? [];
+    log.saving = false;
+    if (!log.prev || ctx.closed) return;
+    const ids = [log.id, ...recent.filter((id) => id !== log.id)];
+    const all = sorted(log);
+    const events = all.slice(-KEPT);
+    const before = events.length < all.length ? String(events[0].seq) : log.prev.before;
+    ctx.write([
+      { put: key(log), value: { events, cursor: log.cursor, before } satisfies Kept },
+      { put: RECENT, value: ids.slice(0, SESSIONS) },
+      ...ids.slice(SESSIONS).map((id) => ({ delete: `ev/${id}` })),
     ]);
-    log.cursor = (cursor as string | null | undefined) ?? null;
-    // Events kept without their older edge cannot be read back from: the window starts empty.
-    if (!prev) return ctx.write(held.map(([key]): Op => ({ delete: key })));
-    log.prev = prev as Log["prev"];
-    for (const [, e] of held) log.events.set((e as ApiEvent).seq, e as ApiEvent);
   }
 
   const sorted = (log: Log) => [...log.events.values()].sort(bySeq);
-  const puts = (log: Log, events: ApiEvent[]) => events.map((e): Op => ({ put: `ev/${log.id}/e/${pad(e.seq)}`, value: e }));
   /** Read while someone is subscribed, or once for a prefetch. */
   const live = (log: Log) => (log.subs.size() > 0 || log.ahead) && !ctx.closed;
 
@@ -90,7 +127,7 @@ export function createEvents(ctx: Ctx, onEvents: (sessionId: string, events: Api
     for (const e of events) log.events.set(e.seq, e);
     log.cursor = page.cursor;
     log.prev = { before: page.earlier ?? null };
-    if (keep) ctx.write([...puts(log, events), { put: `ev/${log.id}/cursor`, value: log.cursor }, { put: `ev/${log.id}/prev`, value: log.prev }]);
+    save(log);
     const after = onEvents(log.id, events);
     log.subs.emit({ events, reset: { seq: null }, hasEarlier: more(log) });
     after();
@@ -100,7 +137,7 @@ export function createEvents(ctx: Ctx, onEvents: (sessionId: string, events: Api
     const fresh = events.filter((e) => !log.events.has(e.seq)).sort(bySeq);
     for (const e of fresh) log.events.set(e.seq, e);
     log.cursor = cursor;
-    if (keep) ctx.write([...puts(log, fresh), { put: `ev/${log.id}/cursor`, value: cursor }]);
+    save(log);
     const after = onEvents(log.id, fresh);
     if (fresh.length) log.subs.emit({ events: fresh, hasEarlier: more(log) });
     after();
@@ -108,19 +145,15 @@ export function createEvents(ctx: Ctx, onEvents: (sessionId: string, events: Api
 
   /** Drops the events above `last` (all of them when null). With none left the window is empty, and says nothing until it is read again. */
   function drop(log: Log, last: number | null, cursor: string | null): void {
-    const ops: Op[] = [{ put: `ev/${log.id}/cursor`, value: cursor }];
     for (const s of [...log.events.keys()]) {
-      if (last !== null && s <= last) continue;
-      log.events.delete(s);
-      ops.push({ delete: `ev/${log.id}/e/${pad(s)}` });
+      if (last === null || s > last) log.events.delete(s);
     }
     log.cursor = cursor;
     const held = log.prev !== null && log.events.size > 0;
-    if (!held) {
-      log.prev = null;
-      ops.push({ delete: `ev/${log.id}/prev` });
-    }
-    if (keep) ctx.write(ops);
+    if (!held) log.prev = null;
+    // Now, not when the window is next saved: storage must not bring back what was dropped.
+    if (keep) ctx.write([{ delete: key(log) }]);
+    if (held) save(log);
     if (held) log.subs.emit({ events: [], reset: { seq: last }, hasEarlier: more(log) });
   }
 
@@ -154,6 +187,11 @@ export function createEvents(ctx: Ctx, onEvents: (sessionId: string, events: Api
       if (reply.status === 409 && reply.body?.error?.code === "reset") {
         reset(log, reply.body.error.cursor ?? null, reply.body.error.seq);
         continue;
+      }
+      if (held && [403, 404, 410].includes(reply.status)) {
+        // No longer this person's to read: what was kept of it goes, from the reader too.
+        drop(log, null, null);
+        log.subs.emit({ events: [], reset: { seq: null }, hasEarlier: false });
       }
       if (reply.status !== 200) return;
       if (!held) fill(log, reply.body as EventPage);
@@ -196,7 +234,6 @@ export function createEvents(ctx: Ctx, onEvents: (sessionId: string, events: Api
       const fresh = page.events.filter((e) => !log.events.has(e.seq)).sort(bySeq);
       for (const e of fresh) log.events.set(e.seq, e);
       log.prev = { before: page.earlier ?? null };
-      if (keep) ctx.write([...puts(log, fresh), { put: `ev/${log.id}/prev`, value: log.prev }]);
       const update = { events: fresh, hasEarlier: more(log) };
       log.subs.emit(update);
       return update;

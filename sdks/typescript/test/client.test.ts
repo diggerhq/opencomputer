@@ -504,9 +504,9 @@ describe("a session", () => {
     await sleep(5);
     w.client.close();
     // Held past what the log kept, as across a log that lost its tail: answered `reset` to its end.
-    const held = (await w.storage.get(`ev/${sid}/cursor`)) as string;
-    const [, epoch] = held.split(".");
-    await w.storage.put(`ev/${sid}/cursor`, `e1.${epoch}.999`);
+    const held = (await w.storage.get(`ev/${sid}`)) as { cursor: string };
+    const [, epoch] = held.cursor.split(".");
+    await w.storage.put(`ev/${sid}`, { ...held, cursor: `e1.${epoch}.999` });
     const again = connect(w, w.storage, { keepEvents: true });
     const after = watchEvents(again, sid);
     await until(() => after.updates.some((u) => u.reset));
