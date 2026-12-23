@@ -204,8 +204,9 @@ export default function Inspect({ host, base }: { host: Host; base: string }) {
   }, [])
 
   return (
-    <div className="surface inspect dark bg-background text-foreground fixed inset-0 flex h-dvh overflow-hidden font-mono text-[12.5px] leading-5 antialiased">
-      <aside className="bg-terminal flex w-[460px] flex-none flex-col border-r max-[900px]:w-[340px]">
+    <div className="surface inspect dark bg-background text-foreground fixed inset-0 flex h-dvh overflow-hidden font-mono text-[12.5px] leading-5 antialiased max-[700px]:flex-col">
+      {/* On a phone the list is a strip above the thread. */}
+      <aside className="bg-terminal flex w-[460px] flex-none flex-col border-r max-[900px]:w-[340px] max-[700px]:max-h-[30dvh] max-[700px]:w-full max-[700px]:border-r-0 max-[700px]:border-b">
         <div className="flex h-10 flex-none items-center gap-3 border-b px-3">
           <button
             type="button"
@@ -324,7 +325,7 @@ export default function Inspect({ host, base }: { host: Host; base: string }) {
           )}
         </div>
       </aside>
-      <main className="flex min-w-0 flex-1 flex-col">
+      <main className="flex min-h-0 min-w-0 flex-1 flex-col">
         {client && open ? (
           <Thread
             key={open}
