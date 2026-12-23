@@ -725,6 +725,69 @@ describe("the checks of the migration (work 174 5.2)", () => {
     expect(restored.session.filter((r) => r.was_track !== null)).toHaveLength(5);
   });
 
+  it("a copy that throws is rolled back whole: the store is as the build before left it, and every call fails with the copy's error", async () => {
+    await withActor("throws", async (org, sql) => {
+      fixture(sql, Date.now());
+      // A row no shipped build writes: a place whose `placed_by` is not text. The copy reads it as text (rule 6) and throws.
+      sql.exec("UPDATE place SET placed_by = x'00' WHERE session_id = ?", OUTSIDE);
+      const tables = sql.exec<{ name: string }>("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE '_cf_%' AND name NOT LIKE 'sqlite_%' ORDER BY name").map((r) => r.name);
+      // Everything of the build before: its rows, and each table's columns.
+      const dump = () => Object.fromEntries(tables.map((table) => [table, { columns: sql.exec(`PRAGMA table_info(${table})`), rows: all(sql, table, "1, 2") }]));
+      const before = dump();
+
+      // The step, as `migrate` runs it: the steps before it stay (needs and notes, which only add), the copy's does not.
+      expect(() => migrate(sql, STEPS)).toThrow(/startsWith/);
+      expect(sql.exec("SELECT applied FROM _migrations")).toEqual([{ applied: STEPS.indexOf(addThings) }]);
+      const after = dump();
+      for (const table of tables.filter((t) => !["_migrations", "op", "result"].includes(t))) expect(after[table], table).toEqual(before[table]);
+      // What the step before the copy did stays: `op.cause`, and a result's `created_at` where the fixture wrote none.
+      expect(after.op!.rows).toEqual(before.op!.rows.map((r) => ({ ...r, cause: null })));
+      expect(after.result!.rows.map((r) => ({ ...r, created_at: null }))).toEqual(before.result!.rows.map((r) => ({ ...r, created_at: null })));
+      expect(sql.exec("SELECT name FROM pragma_table_info('session') WHERE name IN ('parent_session', 'was_track')")).toEqual([]);
+      expect(sql.exec("SELECT name FROM pragma_table_info('meta') WHERE name = 'things'")).toEqual([]);
+
+      // The Org: every call fails with the copy's error, the second as the first (none runs on the store half migrated).
+      await expect(org.feed(A, {})).rejects.toThrow(/startsWith/);
+      await expect(org.feed(A, {})).rejects.toThrow(/startsWith/);
+      await expect(org.mutate(A, { name: "thread.done", args: { sid: IN_TRACK } })).rejects.toThrow(/startsWith/);
+      expect(dump()).toEqual(after);
+
+      // The steps of the build before still open it (a revert), and with the row put right this build migrates it.
+      migrate(sql, BEFORE);
+      expect(dump()).toEqual(after);
+      sql.exec("UPDATE place SET placed_by = ? WHERE session_id = ?", `agent:${IN_TRACK}`, OUTSIDE);
+      await org.feed(A, {});
+      expect(sql.exec("SELECT applied FROM _migrations")).toEqual([{ applied: STEPS.length }]);
+      expect(sql.exec<{ things: number | null }>("SELECT things FROM meta")[0]!.things).toBeGreaterThan(VERSION);
+    });
+  });
+
+  it("records when the copy ran, and the steps of the build before open the store after it, changing nothing", async () => {
+    await withActor("way-back", async (org, sql) => {
+      const from = Date.now();
+      fixture(sql, from);
+      const kept = () => ({ place: all(sql, "place", "session_id"), track: all(sql, "track", "id") });
+      const before = kept();
+      await org.feed(A, {});
+      // The time to restore this store to a point before (the object's point-in-time recovery).
+      const at = sql.exec<{ things_at: number }>("SELECT things_at FROM meta")[0]!.things_at;
+      expect(at).toBeGreaterThanOrEqual(from);
+      expect(at).toBeLessThanOrEqual(Date.now());
+      expect(kept()).toEqual(before);
+
+      // What a revert runs: it counts fewer steps than the store, runs none, and leaves the count.
+      const tables = sql.exec<{ name: string }>("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE '_cf_%' AND name NOT LIKE 'sqlite_%' ORDER BY name").map((r) => r.name);
+      const dump = () => Object.fromEntries(tables.map((table) => [table, all(sql, table, "1, 2")]));
+      const migrated = dump();
+      migrate(sql, BEFORE);
+      expect(sql.exec("SELECT applied FROM _migrations")).toEqual([{ applied: STEPS.length }]);
+      expect(dump()).toEqual(migrated);
+      // And this build again: the copy does not run a second time.
+      completeFolded(sql);
+      expect(dump()).toEqual(migrated);
+    });
+  });
+
   it("a store that already has needs (the stage before) keeps them, and gets no second need for the same thread", async () => {
     await withActor("staged", async (org, sql) => {
       const at = Date.now();

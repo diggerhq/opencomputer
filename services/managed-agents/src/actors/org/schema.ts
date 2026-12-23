@@ -247,7 +247,7 @@ export function turnless(summary: string): boolean {
  * Design 026's threads with parents. The columns a `place` row held go onto `session` (`parent_session`,
  * `position`, `placed_by`, `done_at`, `done_by`, `outcome`, `keep`, `brought_back_at`, `earlier_at`), with
  * `thing_since` and `was_track`; a Doc gets `session_id`, the thread it belongs to. Then, once (`meta.things`
- * is the feed version the copy ended at; NULL until it ran), every track becomes the thread of its agent and
+ * is the feed version the copy ended at, `meta.things_at` when it ran; NULL until it ran), every track becomes the thread of its agent and
  * every place is copied (work 174 5.1, rules 1 to 23, in `copyTracks`). It adds and copies: `place`, `track`
  * and `doc.track_id` stay as they are (`place.track_id` is still read, for the clients that read tracks:
  * legacy-projection.ts). Each part only when missing, so `completeFolded` may run it too.
@@ -277,7 +277,8 @@ export function addThings(sql: Sql): void {
     was_track: "TEXT",
   });
   add("doc", { session_id: "TEXT" });
-  add("meta", { things: "INTEGER" });
+  // `things_at`: when the copy ran here, the time to restore this store to a point before (point-in-time recovery).
+  add("meta", { things: "INTEGER", things_at: "INTEGER" });
   sql.exec("CREATE INDEX IF NOT EXISTS session_parent ON session (parent_session) WHERE parent_session IS NOT NULL");
   sql.exec("CREATE INDEX IF NOT EXISTS session_was_track ON session (was_track) WHERE was_track IS NOT NULL");
   sql.exec("CREATE INDEX IF NOT EXISTS doc_session ON doc (session_id)");
@@ -577,6 +578,6 @@ function copyTracks(sql: Sql, now: number): void {
     sql.exec("UPDATE doc SET session_id = ?, version = ? WHERE track_id = ?", threadOf.get(d.track_id) ?? d.track_id, next(), d.track_id);
   }
 
-  sql.exec("UPDATE meta SET version = ?, floor = ?, things = ? WHERE k = 1", version, version, version);
+  sql.exec("UPDATE meta SET version = ?, floor = ?, things = ?, things_at = ? WHERE k = 1", version, version, version, now);
   if (skipped.size > 0) alarms.set(sql, START_PURGE, 0);
 }

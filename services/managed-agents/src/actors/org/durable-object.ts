@@ -10,7 +10,7 @@ import { emitter } from "../../telemetry/log-emitter.js";
 import type { TelemetryEnv } from "../../telemetry/gateway.js";
 import { hashOf } from "../../encoding/canonical-json.js";
 import { migrate } from "../../durable/migrations.js";
-import { owed, type Dead } from "../../durable/outbox.js";
+import { errorText, owed, type Dead } from "../../durable/outbox.js";
 import { platformPrincipal, type Access, type Principal } from "../../auth/principal.js";
 import { sqlOf, type Sql } from "../../durable/sql.js";
 import { unavailable } from "../../durable/unavailable.js";
@@ -124,9 +124,18 @@ export class OrgDurableObject extends DurableObject<OrgEnv> implements OrgRpc {
   /** The object's SQL, migrated on first use. */
   protected get sql(): Sql {
     if (!this.store) {
-      this.store = sqlOf(this.ctx.storage);
-      migrate(this.store, STEPS);
-      completeFolded(this.store);
+      const store = sqlOf(this.ctx.storage);
+      try {
+        migrate(store, STEPS);
+        // In one transaction, as a step is: what it completes (the copy to threads, for a store that counts more steps than there are) is whole or not there.
+        store.transaction(() => completeFolded(store));
+      } catch (error) {
+        // A step that throws is rolled back, and the steps before it stay. The store is kept only once it is whole, so
+        // every call fails with the step's own error until a build that can migrate it, and none runs on a store half migrated.
+        this.emit("org.migrate_failed", { steps: STEPS.length, error: errorText(error) }, "error");
+        throw error;
+      }
+      this.store = store;
     }
     return this.store;
   }

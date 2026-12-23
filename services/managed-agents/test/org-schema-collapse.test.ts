@@ -32,7 +32,12 @@ function shape(sql: Sql) {
     // An index's text is not changed by later `ALTER TABLE`s, so it is compared as written (spaces aside).
     indexes: objects.filter((o) => o.type === "index").map((o) => [o.name, o.tbl_name, o.sql?.replace(/\s+/g, " ") ?? null]),
     others: objects.filter((o) => o.type !== "table" && o.type !== "index").map((o) => [o.type, o.name]),
-    rows: Object.fromEntries(tables.filter((t) => t !== "_migrations").map((t) => [t, sql.exec(`SELECT * FROM ${JSON.stringify(t)}`)])),
+    // `meta.things_at` is the clock when the copy to threads ran: whether it is set is compared, not the instant.
+    rows: Object.fromEntries(
+      tables
+        .filter((t) => t !== "_migrations")
+        .map((t) => [t, sql.exec(`SELECT * FROM ${JSON.stringify(t)}`).map((row) => ("things_at" in row ? { ...row, things_at: row.things_at === null ? null : "set" } : row))]),
+    ),
   };
 }
 
