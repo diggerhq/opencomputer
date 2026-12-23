@@ -167,8 +167,13 @@ function optionsOf(v: unknown): NeedOption[] | null {
  * `thread.attention` (design 026 5.2): opens a need, or with `what: null` withdraws every open need
  * of the thread (what a runner from before needs means by it). The same question asked again while
  * it is open is that need, not a second one.
+ *
+ * A runner from before needs sets one line of attention and sets it again to change it: its call has
+ * no anchor headers and no options. Such a call from a thread that has an open need raised the same
+ * way (the newest of them) changes that need's words, so a thread it runs holds one such need, never
+ * the cap's five.
  */
-const threadAttention: MutationFn = (tx, p, args) => {
+const threadAttention: MutationFn = (tx, p, args, edge) => {
   const what = args.what;
   if (what !== null && !isStr(what, 500)) return refuse("invalid_request", "what");
   const options = args.options === undefined || args.options === null ? [] : optionsOf(args.options);
@@ -187,6 +192,13 @@ const threadAttention: MutationFn = (tx, p, args) => {
   const open = openNeeds(tx.sql, t.s.id);
   const same = open.find((n) => n.what === what);
   if (same) return applied({ needId: same.id });
+  const plain = (n: { options: string | null; at_call: string | null; turn_id: string | null }) => n.options === null && n.at_call === null && n.turn_id === null;
+  const before = edge.anchor === undefined && options.length === 0 ? open.filter(plain).at(-1) : undefined;
+  if (before) {
+    tx.sql.exec("UPDATE need SET what = ?, holds = ?, version = ? WHERE id = ?", what, (args.holds as string | null | undefined) || null, tx.version(), before.id);
+    tx.occurFor("thread.attention", t.s, by);
+    return applied({ needId: before.id });
+  }
   if (open.length >= NEEDS_OPEN_MAX) return refuse("refused", "too_many_needs", { open: open.map((n) => ({ id: n.id, what: n.what })) });
   const needId = addNeed(tx, { sessionId: t.s.id, what, options: options.length > 0 ? options : null, recommend: recommend as number | null, holds: (args.holds as string | null | undefined) || null, audience: t.s.audience });
   tx.occurFor("thread.attention", t.s, by);

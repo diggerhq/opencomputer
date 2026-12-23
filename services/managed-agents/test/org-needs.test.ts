@@ -128,22 +128,42 @@ describe("thread.attention opens a need", () => {
     await withOrg((sql) => {
       seedThread(sql, T);
       const ids: string[] = [];
-      for (let i = 0; i < NEEDS_OPEN_MAX; i++) ids.push(value<{ needId: string }>(send(sql, agent(T), "thread.attention", { sid: T, what: `q${i}` })).needId);
+      for (let i = 0; i < NEEDS_OPEN_MAX; i++) ids.push(value<{ needId: string }>(send(sql, agent(T), "thread.attention", { sid: T, what: `q${i}` }, { anchor: { call: "call_1" } })).needId);
       expect(new Set(ids).size).toBe(NEEDS_OPEN_MAX);
-      expect(value<{ needId: string }>(send(sql, agent(T), "thread.attention", { sid: T, what: "q2" })).needId).toBe(ids[2]);
-      expect(refusal(send(sql, agent(T), "thread.attention", { sid: T, what: "one more" }))).toMatchObject({ code: "refused", reason: "too_many_needs" });
+      expect(value<{ needId: string }>(send(sql, agent(T), "thread.attention", { sid: T, what: "q2" }, { anchor: { call: "call_1" } })).needId).toBe(ids[2]);
+      expect(refusal(send(sql, agent(T), "thread.attention", { sid: T, what: "one more" }, { anchor: { call: "call_1" } }))).toMatchObject({ code: "refused", reason: "too_many_needs" });
       expect(needs(sql)).toHaveLength(NEEDS_OPEN_MAX);
       // Closing one makes room.
       value(send(sql, agent(T), "need.withdraw", { needId: ids[0] }));
-      value(send(sql, agent(T), "thread.attention", { sid: T, what: "one more" }));
+      value(send(sql, agent(T), "thread.attention", { sid: T, what: "one more" }, { anchor: { call: "call_1" } }));
+    });
+  });
+
+  it("a runner from before needs, which sends no anchor and no options, changes its one need's words instead of adding needs", async () => {
+    await withOrg((sql) => {
+      seedThread(sql, T);
+      // A need the new runner raised stays as it is.
+      const asked = value<{ needId: string }>(send(sql, agent(T), "thread.attention", { sid: T, what: "Which database?", options: [{ label: "Postgres" }] }, { anchor: { call: "call_1" } })).needId;
+      const first = value<{ needId: string }>(send(sql, agent(T), "thread.attention", { sid: T, what: "Waiting on review" })).needId;
+      for (let i = 0; i < NEEDS_OPEN_MAX + 2; i++) expect(value<{ needId: string }>(send(sql, agent(T), "thread.attention", { sid: T, what: `Waiting on review, try ${i}` })).needId).toBe(first);
+      expect(needs(sql).map((n) => [n.id, n.what, n.state])).toEqual([
+        [asked, "Which database?", "open"],
+        [first, `Waiting on review, try ${NEEDS_OPEN_MAX + 1}`, "open"],
+      ]);
+      // The feed carries the new words.
+      const frame = feed(sql, Date.now(), A, {}) as { rows: { kind: string; id: string; what?: string }[] };
+      expect(frame.rows.find((row) => row.id === first)).toMatchObject({ kind: "need", what: `Waiting on review, try ${NEEDS_OPEN_MAX + 1}` });
+      // Its `what: null` still clears it.
+      value(send(sql, agent(T), "thread.attention", { sid: T, what: null }));
+      expect(needs(sql).map((n) => n.state)).toEqual(["withdrawn", "withdrawn"]);
     });
   });
 
   it("what: null withdraws every open need", async () => {
     await withOrg((sql) => {
       seedThread(sql, T);
-      value(send(sql, agent(T), "thread.attention", { sid: T, what: "a" }));
-      value(send(sql, agent(T), "thread.attention", { sid: T, what: "b" }));
+      value(send(sql, agent(T), "thread.attention", { sid: T, what: "a" }, { anchor: { call: "call_1" } }));
+      value(send(sql, agent(T), "thread.attention", { sid: T, what: "b" }, { anchor: { call: "call_1" } }));
       value(send(sql, agent(T), "thread.attention", { sid: T, what: null }));
       expect(needs(sql).map((r) => r.state)).toEqual(["withdrawn", "withdrawn"]);
       expect(session(sql).blocked).toBe(0);
@@ -206,12 +226,12 @@ describe("need.answer and need.withdraw", () => {
       expect(needs(sql)[0]!.state).toBe("open");
       // An organisation thread whose writers are its members: another member may.
       seedThread(sql, sid(2), "usr_a");
-      const other = value<{ needId: string }>(send(sql, agent(sid(2)), "thread.attention", { sid: sid(2), what: "y" })).needId;
+      const other = value<{ needId: string }>(send(sql, agent(sid(2)), "thread.attention", { sid: sid(2), what: "y" }, { anchor: { call: "call_1" } })).needId;
       value(send(sql, B, "need.answer", { needId: other, text: "x" }));
       expect(needs(sql, sid(2))[0]).toMatchObject({ state: "answered", answered_by: "user:usr_b" });
       // Writers narrowed to its owner: not any more.
       sql.exec("UPDATE session SET writers = ? WHERE id = ?", JSON.stringify(["user:usr_a"]), sid(2));
-      const third = value<{ needId: string }>(send(sql, agent(sid(2)), "thread.attention", { sid: sid(2), what: "z" })).needId;
+      const third = value<{ needId: string }>(send(sql, agent(sid(2)), "thread.attention", { sid: sid(2), what: "z" }, { anchor: { call: "call_1" } })).needId;
       expect(refusal(send(sql, B, "need.answer", { needId: third, text: "x" }))).toMatchObject({ code: "not_found" });
     });
   });
@@ -249,8 +269,8 @@ describe("rule:reply and blocked", () => {
   it("a person's message answers every open need, and the agent is told which", async () => {
     await withOrg((sql) => {
       seedThread(sql, T);
-      const a = value<{ needId: string }>(send(sql, agent(T), "thread.attention", { sid: T, what: "First?" })).needId;
-      const b = value<{ needId: string }>(send(sql, agent(T), "thread.attention", { sid: T, what: "Second?" })).needId;
+      const a = value<{ needId: string }>(send(sql, agent(T), "thread.attention", { sid: T, what: "First?" }, { anchor: { call: "call_1" } })).needId;
+      const b = value<{ needId: string }>(send(sql, agent(T), "thread.attention", { sid: T, what: "Second?" }, { anchor: { call: "call_1" } })).needId;
       acceptSummary(sql, Date.now(), { sessionId: T, revision: 1, summary: summary({ status: "running", lastSeq: 5, revision: 1 }), occurrences: [{ epoch: 1, seq: 5, kind: "message.received", by: "user:usr_b", at: Date.now() + 1000 }] });
       const rows = needs(sql);
       expect(rows.map((r) => r.state)).toEqual(["answered", "answered"]);
