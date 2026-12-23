@@ -31,8 +31,16 @@ export interface TurnError {
   [field: string]: unknown;
 }
 
+/**
+ * What caused a turn (design 026 5.7): a `person`, a tell from a thread (`agent:cs_…`), the platform's digest of a
+ * child thread (`report:cs_…`), or a rule of the platform (`platform:<rule>`).
+ */
+export type TurnCause = "person" | `agent:${string}` | `report:${string}` | `platform:${string}`;
+
 export interface TurnSummary {
   id: string;
+  /** Absent on a turn from before causes were stored. Also in the data of `turn.started`. */
+  cause?: TurnCause;
   status: "completed" | "failed" | "cancelled";
   endedAt: string;
   text: string | null;

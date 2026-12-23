@@ -116,6 +116,12 @@ export interface ClientOptions {
    * Default: the global `fetch`, which reports no progress.
    */
   uploadTo?(url: string, req: UploadRequest): Promise<Response>;
+  /**
+   * This client reads threads with parents (design 026): it says `things: true` in its `hello` and
+   * `things=1` on its reads of `/feed`, `/work/threads` and `/work/search`. Default: false, the rows
+   * of tracks and places. A server that does not know of it ignores both.
+   */
+  things?: boolean;
   /** Keep a session's events in `storage` (section 26.3's "Remember this device"). Default: memory only. */
   keepEvents?: boolean;
   /** Runs `fn` as the one sender across tabs; a Web Lock in a browser. Default: runs it at once. */
@@ -151,7 +157,8 @@ export interface Client {
   feed(kinds: string[]): Stream<FeedFrame>;
   events(sessionId: string, o?: { tailTurns?: number }): Stream<EventsUpdate>;
   deltas(sessionId: string): Stream<Delta>;
-  mutate<N extends MutationName>(name: N, args: MutationArgs[N]): { settled: Promise<void> };
+  /** `op`: the id of the operation the server wrote for it (what `undo` takes back, a Done's cascade and all), or null when it wrote none; resolves with `settled`. */
+  mutate<N extends MutationName>(name: N, args: MutationArgs[N]): { settled: Promise<void>; op: Promise<string | null> };
   createSession(body: CreateSessionBody): { id: string; turnId: string; settled: Promise<void> };
   /** `attachments`: ids from `attach`; the turn waits until every one is `ready` (work 126, D2). */
   send(sessionId: string, input: string, o?: { ifBusy?: IfBusy; attachments?: string[] }): { turnId: string; settled: Promise<void> };

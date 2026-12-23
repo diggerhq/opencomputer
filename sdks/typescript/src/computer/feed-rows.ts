@@ -85,6 +85,11 @@ export interface ResultRow extends RowBase<"result"> {
   meta: Record<string, unknown> | null;
   /** A `pr` result: what the platform knows of the pull request. Null until GitHub has said anything. */
   pull: PullRecord | null;
+  /** The `add_result` call that made it (design 026 5.1); absent on a row from before results were anchored. */
+  atSeq?: number | null;
+  atCall?: string | null;
+  turnId?: string | null;
+  createdAt?: string;
 }
 
 export type MergeMethod = "squash" | "merge" | "rebase";
@@ -115,7 +120,10 @@ export interface ProposalRow extends RowBase<"proposal"> {
   what: string | null;
   args: Record<string, unknown> | null;
   state: "open" | "accepted" | "dismissed" | "void";
+  /** The call that raised it, once the runner sends anchors; before that, the thread's last sequence number. */
   atSeq: number | null;
+  atCall?: string | null;
+  turnId?: string | null;
 }
 
 /** `id` is the track's id. */
@@ -155,7 +163,10 @@ export interface OpRow extends RowBase<"op"> {
   fields: unknown;
   sessionId: string | null;
   trackId: string | null;
+  /** The call that made the change, once the runner sends anchors. */
   atSeq: number | null;
+  atCall?: string | null;
+  turnId?: string | null;
   undoneBy: string | null;
 }
 
