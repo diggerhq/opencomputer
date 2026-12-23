@@ -631,6 +631,9 @@ describe("proposals", () => {
       ok(run(sql, agent(sid(3)), "proposal.create", { proposalId: pid(3), kind: "move", target: sid(3), what: "Stands alone", args: { parent: null } }));
       ok(run(sql, A, "proposal.accept", { proposalId: pid(3) }));
       expect(parentOf(sql, sid(3))).toBeNull();
+      // One check of the id, the routes' own: an id the accept route would refuse is never stored.
+      for (const bad of ["prp_abc1", "prp_ABCDEFGHJKMNPQRS", "prp_000000000000000000", "prp_000000000000000u"])
+        expect(run(sql, agent(sid(3)), "proposal.create", { proposalId: bad, kind: "done", target: sid(3), what: "x" })).toMatchObject({ ok: false, code: "invalid_request", reason: "proposalId" });
       expect(run(sql, agent(sid(3)), "proposal.create", { proposalId: pid(4), kind: "move", target: sid(3), what: "x", args: {} })).toMatchObject({ ok: false, code: "invalid_request" });
     });
   });

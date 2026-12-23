@@ -5,6 +5,7 @@
 // person's span is unchanged when its lines still appear, in order and together, in the new text;
 // the server then moves the span to where they are. An agent's own lines are not marked.
 
+import { isId } from "../../../ids/session-ids.js";
 import type { Principal } from "../../../auth/principal.js";
 import { crockfordId } from "../../../ids/crockford.js";
 import { isPerson } from "../audience.js";
@@ -116,7 +117,7 @@ const docSave: MutationFn = (tx, p, args) => {
   if (p.kind === "agent") {
     const moved = relocate(doc.text, parse<Span[]>(doc.spans, []), text);
     if (!moved.kept) {
-      const proposalId = typeof args.proposalId === "string" && /^prp_[0-9A-Za-z]{4,40}$/.test(args.proposalId) ? args.proposalId : crockfordId("prp");
+      const proposalId = isId("prp", args.proposalId) ? args.proposalId : crockfordId("prp");
       return refuseKeeping("refused", "proposed", { proposalId }, (k) =>
         openProposal(k, { id: proposalId, kind: "edit", target: top.id, by, what: "A change to lines you wrote in the Doc", args: { baseRev: doc.rev, text, spans: moved.spans } }),
       );

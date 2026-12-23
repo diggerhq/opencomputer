@@ -17,6 +17,7 @@ import type { Tx } from "../tx.js";
 import { placeRefusal } from "../placement.js";
 import { reach } from "../who-may.js";
 import type { Principal } from "../../../auth/principal.js";
+import { isId } from "../../../ids/session-ids.js";
 import { byFor, isSid, isStr, isTid } from "./args.js";
 import { targetThread } from "./anchor.js";
 import { openProposal, ownsTarget } from "./doc.js";
@@ -25,7 +26,8 @@ import { applied, refuse, refuseKeeping, type MutationFn, type MutationRefusal }
 import type { MutationName } from "./table.js";
 
 type ProposalRec = { id: string; kind: string; target: string; by: string; what: string | null; args: string | null; state: string; audience: string };
-const isPid = (v: unknown): v is string => typeof v === "string" && /^prp_[0-9A-Za-z]{4,40}$/.test(v);
+/** The one check of a proposal's id: the one the routes that accept and dismiss it make (http/api/route-table.ts). */
+const isPid = (v: unknown): v is string => isId("prp", v);
 
 const proposalCreate: MutationFn = (tx, p, args) => {
   const { proposalId, kind, target, what } = args;
