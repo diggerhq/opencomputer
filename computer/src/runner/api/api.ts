@@ -316,9 +316,10 @@ export class SessionApi implements Writer {
   }
 
   /** A message from outside Slack, into a Slack session's thread (never throws: `say` logs Slack's refusals). The owner's
-   * own words post under their Slack name and photo when the app may (`chat:write.customize`); anyone else's, quoted. */
+   * own words post under their Slack name and photo when the app may (`chat:write.customize`); anyone else's, quoted.
+   * Only a person's: an agent's or the platform's message (a `<platform-notice>`) is for the agent, not the thread. */
   private async echo(text: string, actor: Actor) {
-    if (actor.via === 'slack' || !this.session.thread.slack) return;
+    if (actor.via === 'slack' || !this.session.thread.slack || senderOf(actor)) return;
     const { owner } = this.o;
     if (owner.slackUserId && actor.id === owner.userId && (await this.session.thread.sayAs(owner.slackUserId, echoPlain(text)))) return;
     // A message over the wire carries only the member id: the owner's own name is known here; anyone else's is not.
