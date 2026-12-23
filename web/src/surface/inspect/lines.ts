@@ -25,6 +25,23 @@ export type Line = {
   meta?: string
   callId?: string
   at: string
+  // The secrets the runner redacted in it, by name (`[secret:NAME]`).
+  secrets?: string[]
+}
+
+// The runner's cap on a tool's input, output and failure message (64 KiB of
+// UTF-16 units, computer/src/runner/api/tap.ts TOOL_JSON_MAX). `tool.failed`
+// carries no flag: a message exactly this long was cut there.
+export const TOOL_JSON_MAX = 64 * 1024
+
+// What the runner writes for a secret's value (runner/session-secrets.ts).
+const SECRET = /\[secret:([A-Za-z_][A-Za-z0-9_]*)\]/g
+const secretsIn = (...texts: (string | undefined)[]): string[] | undefined => {
+  const names = new Set<string>()
+  for (const t of texts)
+    if (t && t.includes('[secret:'))
+      for (const m of t.matchAll(SECRET)) names.add(m[1])
+  return names.size ? [...names] : undefined
 }
 
 type Data = Record<string, unknown>
@@ -120,7 +137,11 @@ function one(e: ApiEvent, gone: boolean): Omit<Line, 'key' | 'seq' | 'at'>[] {
           kind: 'think',
           text: '✻ thinking',
           body: show(d.text),
-          meta: ms(d.durationMs) ?? undefined,
+          meta:
+            join(
+              ms(d.durationMs),
+              d.redacted === true && 'redacted by the model: not readable',
+            ) || undefined,
         },
       ]
     case 'message.completed':
@@ -155,16 +176,26 @@ function one(e: ApiEvent, gone: boolean): Omit<Line, 'key' | 'seq' | 'at'>[] {
           callId,
         },
       ]
-    case 'tool.failed':
+    case 'tool.failed': {
+      // The failure's text is `message`; older rows may carry `error` or `output`.
+      const body = show(d.message ?? d.error ?? d.output)
       return [
         {
           kind: 'err',
           text: `⎿ ${str(d.toolName) ?? 'tool'} failed`,
-          body: show(d.error ?? d.output),
-          meta: join(callId, ms(d.durationMs)),
+          body,
+          meta: join(
+            callId,
+            ms(d.durationMs),
+            str(d.settledBy) && `settled by ${str(d.settledBy)}`,
+            typeof d.message === 'string' &&
+              d.message.length >= TOOL_JSON_MAX &&
+              'message clipped by the server at 64 KiB',
+          ),
           callId,
         },
       ]
+    }
     case 'usage.recorded':
       return [
         {
@@ -239,16 +270,46 @@ function one(e: ApiEvent, gone: boolean): Omit<Line, 'key' | 'seq' | 'at'>[] {
   }
 }
 
+// An event's lines, made once: a long log is drawn again on every event that lands.
+const made = new WeakMap<ApiEvent, { gone: boolean; lines: Line[] }>()
+
+function linesOfOne(e: ApiEvent, gone: boolean): Line[] {
+  const had = made.get(e)
+  if (had && had.gone === gone) return had.lines
+  const lines = one(e, gone).map((l, i) => ({
+    ...l,
+    key: `${e.seq}.${i}`,
+    seq: e.seq,
+    at: e.createdAt,
+    secrets: secretsIn(l.text, l.body),
+  }))
+  made.set(e, { gone, lines })
+  return lines
+}
+
 /** `events` in seq order; `gaps`, the seqs whose bodies are missing. */
 export function linesOf(
   events: readonly ApiEvent[],
   gaps: ReadonlySet<number>,
 ): Line[] {
   const out: Line[] = []
-  for (const e of events)
-    one(e, gaps.has(e.seq)).forEach((l, i) =>
-      out.push({ ...l, key: `${e.seq}.${i}`, seq: e.seq, at: e.createdAt }),
-    )
+  for (const e of events) out.push(...linesOfOne(e, gaps.has(e.seq)))
+  return out
+}
+
+/** `text` split around the runner's `[secret:NAME]` marks, to draw them apart. */
+export function splitSecrets(
+  text: string,
+): { text: string; secret: boolean }[] {
+  if (!text.includes('[secret:')) return [{ text, secret: false }]
+  const out: { text: string; secret: boolean }[] = []
+  let at = 0
+  for (const m of text.matchAll(SECRET)) {
+    if (m.index > at) out.push({ text: text.slice(at, m.index), secret: false })
+    out.push({ text: m[0], secret: true })
+    at = m.index + m[0].length
+  }
+  if (at < text.length) out.push({ text: text.slice(at), secret: false })
   return out
 }
 
