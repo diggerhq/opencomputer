@@ -3,7 +3,7 @@ import {
   useVirtualizer,
   type Range,
 } from '@tanstack/react-virtual'
-import { useCallback, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import { cn } from '@/lib/utils'
@@ -27,6 +27,21 @@ const SEC = 'text-faint px-2.5 pt-4 pb-1 text-xs font-medium'
 const FOLD =
   'text-muted-foreground hover:bg-row-hover hover:text-foreground flex w-full items-center gap-1 rounded-md px-2.5 text-left text-meta outline-none focus-visible:bg-row-hover max-[700px]:min-h-11'
 const WH = 'text-faint flex-none text-xs tabular-nums'
+
+// The pointer or the focus resting on a thread's row reads its conversation
+// ahead, so opening it draws at once (work 139, 7.4).
+const REST = 100
+function useRest(sid: string) {
+  const surface = useSurface()
+  const timer = useRef<ReturnType<typeof setTimeout>>(undefined)
+  useEffect(() => () => clearTimeout(timer.current), [])
+  const on = () => {
+    clearTimeout(timer.current)
+    timer.current = setTimeout(() => void surface.ahead(sid), REST)
+  }
+  const off = () => clearTimeout(timer.current)
+  return { onPointerEnter: on, onPointerLeave: off, onFocus: on, onBlur: off }
+}
 
 // A thread dragged in the list, by id: dropped on a row it goes under it, on Loose out to the top.
 const DRAG_TYPE = 'application/x-oc-thread'
@@ -79,6 +94,7 @@ const dragProps = (sid: string) => ({
 function TopRow({ t, open, kids, dim }: { t: ThreadView; open: boolean; kids: boolean; dim?: boolean }) {
   const surface = useSurface()
   const sel = useS((s) => s.loc.thread === t.id)
+  const rest = useRest(t.id)
   const drop = useDrop(t.id, (sid) => surface.place(sid, t.id))
   const line = t.thing ? t.under || t.line : t.line
   return (
@@ -94,6 +110,7 @@ function TopRow({ t, open, kids, dim }: { t: ThreadView; open: boolean; kids: bo
       onKeyDown={(e) => {
         if (e.key === 'Enter' && e.target === e.currentTarget) surface.openThread(t.id)
       }}
+      {...rest}
       {...dragProps(t.id)}
       {...drop.props}
     >
@@ -141,6 +158,7 @@ function TopRow({ t, open, kids, dim }: { t: ThreadView; open: boolean; kids: bo
 function KidRow({ t }: { t: ThreadView }) {
   const surface = useSurface()
   const sel = useS((s) => s.loc.thread === t.id)
+  const rest = useRest(t.id)
   const drop = useDrop(t.id, (sid) => surface.place(sid, t.id))
   return (
     <button
@@ -151,6 +169,7 @@ function KidRow({ t }: { t: ThreadView }) {
       data-mark={t.mark ?? ''}
       data-drop={drop.over || undefined}
       onClick={() => reveal(surface, sel, () => surface.openThread(t.id))}
+      {...rest}
       {...dragProps(t.id)}
       {...drop.props}
     >
@@ -167,6 +186,7 @@ function KidRow({ t }: { t: ThreadView }) {
 function OldRow({ t, pad = 29 }: { t: ThreadView; pad?: number }) {
   const surface = useSurface()
   const sel = useS((s) => s.loc.thread === t.id)
+  const rest = useRest(t.id)
   const s = t.session
   return (
     <button
@@ -175,6 +195,7 @@ function OldRow({ t, pad = 29 }: { t: ThreadView; pad?: number }) {
       data-nav={`thread:${t.id}`}
       data-sel={sel || undefined}
       onClick={() => reveal(surface, sel, () => surface.openThread(t.id))}
+      {...rest}
       {...dragProps(t.id)}
     >
       {t.mark === 'finished' && <Mk mark="finished" small />}

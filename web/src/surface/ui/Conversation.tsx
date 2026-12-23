@@ -4,6 +4,7 @@ import {
   useEffect,
   useContext,
   useLayoutEffect,
+  useReducer,
   useRef,
   useState,
   type ReactNode,
@@ -45,7 +46,6 @@ import { Tip } from './Tip'
 // steps (open while it runs, one line once it has ended), structural lines
 // with their Undo, and asks as blocks.
 
-const PAGE = 200
 // Where the reader was in each conversation, for when they return (R44), with
 // the sizes its items were measured at so the place is found again exactly.
 const places = new Map<
@@ -733,9 +733,6 @@ export function Conversation(props: {
   id?: string
   // Short feeds sit on the composer. Long ones scroll upward from there.
   anchor?: 'end'
-  // How many items show before "Show earlier": a thread's details show only
-  // its last few (work 155).
-  page?: number
 }) {
   // One list per conversation: its measured sizes are its own.
   return (
@@ -752,11 +749,9 @@ function Transcript(props: {
   children?: ReactNode
   id?: string
   anchor?: 'end'
-  page?: number
 }) {
-  const { sid, children, id, anchor, page = PAGE } = props
-  // A short view of a conversation keeps its own place.
-  const key = page === PAGE ? sid : `${sid}:${page}`
+  const { sid, children, id, anchor } = props
+  const surface = useSurface()
   const convo = useConversation(sid)
   // What the agent has not read yet waits by the composer, and joins the
   // conversation where the agent reads it (work 134).
@@ -771,18 +766,23 @@ function Transcript(props: {
     pinned.current = next
     setAtEnd((prev) => (prev === next ? prev : next))
   }
-  // Distance from the end to hold when earlier items are revealed above.
-  const hold = useRef<number | null>(null)
+  // The first row drawn: a new one means earlier items arrived above (work 139).
+  const firstKey = useRef<string | undefined>(undefined)
+  // The content's height at the last render.
+  const height = useRef(0)
   const lastKey = useRef<string | undefined>(undefined)
   // Where the pane was when last looked at, by the reader or by itself.
   const seen = useRef<Seen>({ top: 0, bottom: 0, view: 0 })
 
-  const [n, setN] = useState(page)
-  const shown = items.length > n ? items.slice(items.length - n) : items
+  // A window of a longer conversation sits on the composer from its first
+  // drawing, and stays there, so earlier items arriving do not move it.
+  const [windowed, setWindowed] = useState(false)
+  if (convo.loaded && convo.hasEarlier && !windowed) setWindowed(true)
+  const fromEnd = anchor === 'end' || windowed
 
   const rows: Row[] = []
   let day = ''
-  shown.forEach((item, i) => {
+  items.forEach((item, i) => {
     const d = dayOf(item.at)
     if (i > 0 && d !== day) rows.push({ key: `day-${item.key}`, day: item.at })
     day = d
@@ -805,15 +805,22 @@ function Transcript(props: {
       return (r.item && ESTIMATE[r.item.kind]) || 72
     },
     getItemKey: (i) => rows[i].key,
-    // The list starts below the pane's padding and "Show earlier", which is
-    // not counted: the rows drawn either side of the view cover it.
+    // The list starts below the pane's padding and the "Earlier messages"
+    // line, which are not counted: the rows drawn either side of the view cover them.
     overscan: 6,
-    initialMeasurementsCache: places.get(key)?.sizes,
+    initialMeasurementsCache: places.get(sid)?.sizes,
   })
   const remember = (el: HTMLDivElement, end: boolean) =>
-    places.set(key, { top: el.scrollTop, end, sizes: v.measurementsCache })
+    places.set(sid, { top: el.scrollTop, end, sizes: v.measurementsCache })
+  const [, redraw] = useReducer((n: number) => n + 1, 0)
+  // The list is told where it is now, not by the scroll event: it takes that
+  // for a reader's scroll, and corrects the rows' heights a frame late.
   const toEnd = (el: HTMLDivElement) => {
     el.scrollTop = el.scrollHeight
+    if (v.scrollOffset !== el.scrollTop) {
+      v.scrollOffset = el.scrollTop
+      redraw()
+    }
     seen.current = at(el)
     remember(el, true)
   }
@@ -830,7 +837,7 @@ function Transcript(props: {
   useLayoutEffect(() => {
     const el = ref.current
     if (!el) return
-    const was = places.get(key)
+    const was = places.get(sid)
     pin(was ? was.end : true)
     if (was && !was.end) {
       el.scrollTop = was.top
@@ -839,12 +846,27 @@ function Transcript(props: {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
+  // The events before the window are read before the reader reaches them:
+  // within two viewports of its top, once they have left the end. A reader at
+  // the end asks for nothing, so a long turn that folds to a few rows is not
+  // read through just by being open; content shorter than the pane cannot be
+  // scrolled, so it is read until it fills.
+  const earlier = (el: HTMLDivElement) => {
+    if (!convo.loaded || !convo.hasEarlier || el.scrollTop >= 2 * el.clientHeight) return
+    if (pinned.current && el.scrollHeight > el.clientHeight) return
+    void surface.earlier(sid)
+  }
+
   // After every change: follow the end only if the reader is at it. Safari
-  // has no scroll anchoring, so content revealed above is compensated here;
-  // items measured above the view are compensated by the virtualizer.
+  // has no scroll anchoring, so earlier items arriving above are compensated
+  // here, by what they added to the height: the pane's own position is read
+  // now, since a scroll the pane has not been told of yet must not be undone.
+  // Items measured above the view are compensated by the virtualizer.
   useLayoutEffect(() => {
     const el = ref.current
     if (!el) return
+    const grew = el.scrollHeight - height.current
+    height.current = el.scrollHeight
     look(el)
     const last = items[items.length - 1]
     // The person's own new message takes them to it.
@@ -856,11 +878,16 @@ function Transcript(props: {
     )
       pin(true)
     lastKey.current = last?.key
-    if (hold.current !== null) {
-      el.scrollTop = el.scrollHeight - hold.current
+    const first = rows[0]?.key
+    const above = firstKey.current !== undefined && first !== firstKey.current
+    firstKey.current = first
+    if (pinned.current) toEnd(el)
+    else if (above) {
+      el.scrollTop += grew
       seen.current = at(el)
-      hold.current = null
-    } else if (pinned.current) toEnd(el)
+      remember(el, false)
+    }
+    earlier(el)
   })
 
   // The pane changing size (a growing composer, a layout change) keeps the end in view.
@@ -881,11 +908,16 @@ function Transcript(props: {
   const handled = useRef(0)
   const [flash, setFlash] = useState<string | null>(null)
   useEffect(() => {
-    if (!arrive || handled.current === arrive.n || !events) return
+    if (!arrive || handled.current === arrive.n || !events || !convo.loaded) return
+    // A place before the window is read back to first: each page runs this again.
+    const from = events[0]?.seq
+    const before =
+      arrive.at !== null
+        ? from !== undefined && arrive.at < from
+        : !!arrive.call && !anchorKey(items, events, null, arrive.call)
+    if (before && convo.hasEarlier) return void surface.earlier(sid)
     const k = anchorKey(items, events, arrive.at, arrive.call)
     if (!k) return
-    const idx = items.findIndex((i) => i.key === k)
-    if (idx < items.length - n) return setN(items.length - idx + 1)
     const row = rows.findIndex((r) => r.key === k)
     if (row < 0) return
     handled.current = arrive.n
@@ -895,13 +927,14 @@ function Transcript(props: {
     const t = setTimeout(() => setFlash(null), 1600)
     return () => clearTimeout(t)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [arrive, events, items, n])
+  }, [arrive, events, items, convo.loaded, convo.hasEarlier])
 
   const onScroll = () => {
     const el = ref.current
     if (!el) return
     look(el)
     remember(el, pinned.current)
+    earlier(el)
   }
 
   return (
@@ -913,23 +946,29 @@ function Transcript(props: {
             MEASURE,
           )}
           id={id}
+          data-conversation
           ref={ref}
           onScroll={onScroll}
         >
-          {anchor === 'end' && <div className="min-h-0 flex-1" aria-hidden />}
-          {items.length > n && (
-            <Button
-              variant="outline"
-              size="sm"
-              className="flex-none self-center"
-              onClick={() => {
-                const el = ref.current
-                if (el) hold.current = el.scrollHeight - el.scrollTop
-                setN(n + PAGE)
-              }}
+          {fromEnd && <div className="min-h-0 flex-1" aria-hidden />}
+          {/* Seen only by a reader who reaches the top before a page lands. */}
+          {convo.loaded && convo.hasEarlier && (
+            <div
+              className="text-faint text-meta flex-none self-center"
+              data-earlier
             >
-              Show earlier
-            </Button>
+              Earlier messages
+            </div>
+          )}
+          {/* A conversation not read yet is empty, then drawn whole at its end.
+              The mark shows only if that takes long: by its delay, not a timer. */}
+          {!convo.loaded && convo.known && rows.length === 0 && (
+            <div
+              className="animate-in fade-in-0 fill-mode-both flex flex-none justify-center py-3 delay-[400ms] duration-300"
+              data-reading
+            >
+              <Mk mark="working" />
+            </div>
           )}
           {rows.length > 0 && (
             <div

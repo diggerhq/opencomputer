@@ -122,7 +122,7 @@ export interface ClientOptions {
    * of tracks and places. A server that does not know of it ignores both.
    */
   things?: boolean;
-  /** Keep a session's events in `storage` (section 26.3's "Remember this device"). Default: memory only. */
+  /** Keep the end of the last sessions read in `storage` (section 26.3), under `ev/`. Default: memory only. */
   keepEvents?: boolean;
   /** Runs `fn` as the one sender across tabs; a Web Lock in a browser. Default: runs it at once. */
   lock?(name: string, fn: () => Promise<void>): Promise<void>;
@@ -139,6 +139,8 @@ export interface EventsUpdate {
   events: ApiEvent[];
   /** Drop the events held above `seq` (all of them when null) before applying `events`. */
   reset?: { seq: number | null };
+  /** Events exist before the first one held: `earlier()` reads them. */
+  hasEarlier: boolean;
 }
 
 export interface Client {
@@ -155,7 +157,23 @@ export interface Client {
    * `from: null`; any later frame with `from: null` (a snapshot after `reset`) replaces every row.
    */
   feed(kinds: string[]): Stream<FeedFrame>;
-  events(sessionId: string, o?: { tailTurns?: number }): Stream<EventsUpdate>;
+  /**
+   * A window on the end of the session's log: its last events, with no gaps. The first value is the
+   * whole window, as one update with `reset: { seq: null }`; later ones are the changes to it.
+   */
+  events(sessionId: string): Stream<EventsUpdate>;
+  /**
+   * Extends the window back by one page. `events()` tells what it read, and so does the promise: the
+   * update, or null when nothing was read. Calls made while one runs share it.
+   */
+  earlier(sessionId: string): Promise<EventsUpdate | null>;
+  /**
+   * Reads the window as `events()` does, without following it, so a later `events()` has it at once.
+   * Resolves with the window, as the update a first subscriber would get, or null when it could not be read.
+   */
+  prefetch(sessionId: string): Promise<EventsUpdate | null>;
+  /** The window as it is held here, in memory or `storage`, or null. Asks the server nothing. */
+  held(sessionId: string): Promise<EventsUpdate | null>;
   deltas(sessionId: string): Stream<Delta>;
   /** `op`: the id of the operation the server wrote for it (what `undo` takes back, a Done's cascade and all), or null when it wrote none; resolves with `settled`. */
   mutate<N extends MutationName>(name: N, args: MutationArgs[N]): { settled: Promise<void>; op: Promise<string | null> };
