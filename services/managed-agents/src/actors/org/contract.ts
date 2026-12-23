@@ -170,11 +170,11 @@ export interface ListQuery {
   limit?: number;
   cursor?: string;
   slackThread?: string;
-  /** The threads a session started (`place.parent_session`). */
+  /** The threads directly under a session (`session.parent_session`). */
   parent?: string;
 }
-/** A listed session, with where it is placed (Inspect's parent path, work 026, 4.4). */
-export type ListedSession = SessionRow & { parentSession: string | null; trackId: string | null };
+/** A listed session: the feed's row, which carries its parent and Done (design 026 7.4). */
+export type ListedSession = SessionRow;
 export interface SessionPage {
   sessions: ListedSession[];
   nextCursor: string | null;

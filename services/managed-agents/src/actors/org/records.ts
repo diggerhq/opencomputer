@@ -43,49 +43,9 @@ export interface SessionRec {
   was_track: string | null;
 }
 
-export interface PlaceRec {
-  session_id: string;
-  track_id: string | null;
-  position: number;
-  placed_by: string;
-  parent_session: string | null;
-  done_at: number | null;
-  outcome: string | null;
-  done_by: string | null;
-  keep: number;
-  brought_back_at: number | null;
-  earlier_at: number | null;
-  ready_seq: number | null;
-  ready_what: string | null;
-  ready_result: string | null;
-  attention: string | null;
-  version: number;
-  audience: string;
-}
-
-export interface TrackRec {
-  id: string;
-  owner: string;
-  name: string | null;
-  name_by: string | null;
-  former_names: string;
-  stand: string | null;
-  stand_at: number | null;
-  agent_session: string;
-  position: number;
-  keep: number;
-  done_at: number | null;
-  outcome: string | null;
-  created_by: string;
-  version: number;
-  audience: string;
-}
-
 export type Raw = Record<string, unknown> & { version: number; audience: string };
 
 export const readSession = (sql: Sql, id: string): SessionRec | null => sql.exec<SessionRec>("SELECT * FROM session WHERE id = ?", id)[0] ?? null;
-export const readPlace = (sql: Sql, sessionId: string): PlaceRec | null => sql.exec<PlaceRec>("SELECT * FROM place WHERE session_id = ?", sessionId)[0] ?? null;
-export const readTrack = (sql: Sql, id: string): TrackRec | null => sql.exec<TrackRec>("SELECT * FROM track WHERE id = ?", id)[0] ?? null;
 /** The thread a track became (work 174 5.1 rule 1): what an older client's `trackId` names. */
 export const threadOfTrack = (sql: Sql, trackId: string): SessionRec | null => sql.exec<SessionRec>("SELECT * FROM session WHERE was_track = ?", trackId)[0] ?? null;
 /** The threads directly under one. */

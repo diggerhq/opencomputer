@@ -257,7 +257,9 @@ export function createSession(
     // The first turn, owed with the session and from its creator: one turn whoever retries (spec 40.1).
     tx.start(id, { harness: body.harness, trace: body.trace, firstInput: body.input, turnId: body.turnId, as: p, attachments: body.attachments });
     tx.sendAccess(id);
-    tx.owe({ group: id, call: "usage.created", body: { sessionId: id, createdAt: now } });
+    // Its own group: a usage report that keeps failing must not hold the session's later owed calls (an
+    // answer's turn, an interrupt), which run in order within the session's group.
+    tx.owe({ group: `usage:${id}`, call: "usage.created", body: { sessionId: id, createdAt: now } });
     // The thread it is under may now be told by this one (design 026 5.6).
     if (parent) tx.sendAccess(parent.id);
     if (starter?.slack_thread_key) tx.owe({ group: id, call: "Slack.announce", body: { sessionId: id, parent: starter.id, brief: (body.input ?? "").slice(0, 280) } });
@@ -411,7 +413,7 @@ export function listSessions(sql: Sql, p: Principal, q: ListQuery): Reply<Sessio
   }
   if (q.parent) {
     if (!isSessionId(q.parent)) return invalid("parent", "parent is a session id.");
-    where.push("id IN (SELECT session_id FROM place WHERE parent_session = ?)");
+    where.push("parent_session = ?");
     args.push(q.parent);
   }
   if (q.slackThread) {
@@ -438,11 +440,8 @@ export function listSessions(sql: Sql, p: Principal, q: ListQuery): Reply<Sessio
   const page = rows.slice(0, limit);
   const last = page[page.length - 1];
   const nextCursor = rows.length > limit && last ? cursor.encode("p", [order, order === "active" ? (last.last_active_at ?? last.created_at) : last.created_at, last.id, filter]) : null;
-  const placed = (id: string) => sql.exec<{ parent_session: string | null; track_id: string | null }>("SELECT parent_session, track_id FROM place WHERE session_id = ?", id)[0];
-  const sessions = page.map((s) => {
-    const place = placed(s.id);
-    return { ...apiSession(sql, s, p), parentSession: place?.parent_session ?? null, trackId: place?.track_id ?? null };
-  });
+  // Each row carries its parent and Done (design 026 7.4), which is all Inspect's list needs of its place.
+  const sessions = page.map((s) => apiSession(sql, s, p));
   return { ok: true, sessions, nextCursor };
 }
 
