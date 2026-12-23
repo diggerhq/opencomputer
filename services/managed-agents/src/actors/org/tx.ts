@@ -26,13 +26,16 @@ import type { Sql } from "../../durable/sql.js";
 import { owed, type Owed } from "../../durable/outbox.js";
 import { FEED_TABLES, type FeedTable } from "./schema.js";
 import { NOTICE_RETRY_MS, WAKE_DEBOUNCE_MS } from "./limits.js";
-import { readPlace, readSession, readTrack, type PlaceRec, type Raw, type SessionRec } from "./records.js";
+import { readSession, type Raw, type SessionRec } from "./records.js";
 import { audienceOf } from "./audience.js";
 import { summaryOf } from "./summary.js";
 import { rowOf } from "./feed-rows.js";
 
-/** The occurrence kinds that wake a track's agent or a parent session, and those the Slack echo posts (spec 40.6). */
-const WAKE_KINDS = new Set(["turn.completed", "turn.failed", "ask.opened", "result.changed", "thread.done", "thread.placed", "track.quiet"]);
+/**
+ * The occurrence kinds that wake a thread's parent (design 026 5.5): the child went idle after a turn, or
+ * stopped on a question, and no person caused that turn. And those the Slack echo posts (spec 40.6).
+ */
+const WAKE_KINDS = new Set(["turn.completed", "turn.failed", "ask.opened"]);
 const ECHO_KINDS = new Set(["turn.refused", "machine.changed"]);
 // ------------------------------------------------------------------ the transaction
 
@@ -44,6 +47,8 @@ export interface OccurInput {
   by: string | null;
   audience: string;
   at?: number;
+  /** Of a turn's end: why that turn ran (design 026 5.7). A turn a person caused wakes nobody. */
+  cause?: string | null;
 }
 
 export interface OpInput {
@@ -69,7 +74,6 @@ export interface NewSession {
   origin: Origin;
   slackThreadKey?: string | null;
   machine: string;
-  role?: "track" | "start" | null;
   createdBy: string;
   title?: string | null;
   titleBy?: string | null;
@@ -80,18 +84,14 @@ export interface NewSession {
   createdAt?: number;
   revision?: number;
   aside?: string | null;
-  /** Default: `audienceOf(owner, origin, role)`. */
+  /** Default: `audienceOf(owner, origin)`. */
   audience?: string;
-}
-
-export interface NewPlace {
-  sessionId: string;
-  trackId?: string | null;
-  placedBy: string;
+  /** The thread it is under (design 026 5.4); none for a top-level thread. */
   parentSession?: string | null;
+  /** Who placed it where it is. Default: `createdBy`. */
+  placedBy?: string | null;
   position?: number;
   doneAt?: number | null;
-  audience: string;
 }
 
 /** The body of the owed `Live.publish`: the range of feed versions. */
@@ -119,12 +119,11 @@ export class Tx {
     return this.v !== null;
   }
 
-  /** Set a row's `version` to this transaction's. A `place` takes its `session` row with it (`archived` is derived from it). */
+  /** Set a row's `version` to this transaction's. */
   stamp(table: FeedTable, ...key: string[]): void {
     const columns = FEED_TABLES[table] as readonly string[];
     if (key.length !== columns.length) throw new Error(`stamp ${table}: ${columns.length} key value(s)`);
     this.sql.exec(`UPDATE ${table} SET version = ? WHERE ${columns.map((c) => `${c} = ?`).join(" AND ")}`, this.version(), ...key);
-    if (table === "place") this.sql.exec("UPDATE session SET version = ? WHERE id = ?", this.version(), key[0]);
   }
 
   /** A row left the feed for these audiences (spec 35.1, "Removing a row"). */
@@ -159,15 +158,14 @@ export class Tx {
       o.at ?? this.now,
       o.audience,
     );
-    if (WAKE_KINDS.has(o.kind)) this.woke.push(n);
+    if (WAKE_KINDS.has(o.kind) && o.cause !== "person") this.woke.push(n);
     if (ECHO_KINDS.has(o.kind)) owed.add(this.sql, { group: `slack:${o.sessionId ?? "machine"}`, call: "Slack.notify", body: { n }, schedule: NOTICE_RETRY_MS });
     return true;
   }
 
   /** An occurrence Org itself causes, of a session: keyed by this transaction's version, so one per kind, session and transaction. */
-  occurFor(kind: string, s: Pick<SessionRec, "id" | "audience">, by: string | null, trackId?: string | null): boolean {
-    const track = trackId === undefined ? (readPlace(this.sql, s.id)?.track_id ?? null) : trackId;
-    return this.occur({ key: `${s.id}:org:${this.version()}:${kind}`, kind, sessionId: s.id, trackId: track, by, audience: s.audience });
+  occurFor(kind: string, s: Pick<SessionRec, "id" | "audience">, by: string | null): boolean {
+    return this.occur({ key: `${s.id}:org:${this.version()}:${kind}`, kind, sessionId: s.id, by, audience: s.audience });
   }
 
   /**
@@ -195,7 +193,8 @@ export class Tx {
       o.inverse === null || o.inverse === undefined ? null : JSON.stringify(o.inverse),
       JSON.stringify(o.fields),
       o.sessionId ?? null,
-      o.trackId ?? null,
+      // `op.track_id` is no longer written (design 026 6.3).
+      null,
       anchor?.seq ?? null,
       anchor?.call ?? null,
       anchor?.turn ?? null,
@@ -206,14 +205,15 @@ export class Tx {
     return id;
   }
 
-  /** Insert a session (spec 40.1, 40.7). The caller inserts its `place` (none for a track's agent) and owes `start`. */
+  /** Insert a session (spec 40.1, 40.7), placed where it is said to be. The caller owes `start`. */
   addSession(n: NewSession): SessionRec {
-    const audience = n.audience ?? audienceOf(n.owner, n.origin, n.role ?? null);
+    const audience = n.audience ?? audienceOf(n.owner, n.origin);
     const active = n.summary.lastActiveAt ? Date.parse(n.summary.lastActiveAt) : NaN;
     this.sql.exec(
       `INSERT INTO session (id, owner, owner_name, owner_email, origin, slack_thread_key, machine, role, created_at, created_by, title, title_by,
-         writers, aside, metadata, blocked, revision, summary, create_hash, last_active_at, version, audience)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?)`,
+         writers, aside, metadata, blocked, revision, summary, create_hash, last_active_at, version, audience,
+         parent_session, position, placed_by, done_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       n.id,
       n.owner,
       n.ownerName ?? null,
@@ -221,7 +221,6 @@ export class Tx {
       JSON.stringify(n.origin),
       n.slackThreadKey ?? null,
       n.machine,
-      n.role ?? null,
       n.createdAt ?? this.now,
       n.createdBy,
       n.title ?? null,
@@ -235,23 +234,26 @@ export class Tx {
       Number.isFinite(active) ? active : (n.createdAt ?? this.now),
       this.version(),
       audience,
+      n.parentSession ?? null,
+      n.position ?? n.createdAt ?? this.now,
+      n.placedBy === undefined ? n.createdBy : n.placedBy,
+      n.doneAt ?? null,
     );
+    if (n.parentSession) this.thing(n.parentSession);
     return readSession(this.sql, n.id)!;
   }
 
-  addPlace(n: NewPlace): PlaceRec {
-    this.sql.exec(
-      "INSERT INTO place (session_id, track_id, position, placed_by, parent_session, done_at, version, audience) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-      n.sessionId,
-      n.trackId ?? null,
-      n.position ?? this.now,
-      n.placedBy,
-      n.parentSession ?? null,
-      n.doneAt ?? null,
-      this.version(),
-      n.audience,
-    );
-    return readPlace(this.sql, n.sessionId)!;
+  /**
+   * A thread got a thread or a result under it, or came to top level (design 026 5.9): the top-level thread
+   * above it is a thing from now on. `thing_since` is set once and never cleared.
+   */
+  thing(sessionId: string): void {
+    let at = readSession(this.sql, sessionId);
+    for (let hops = 0; at && at.parent_session !== null && hops < 64; hops++) at = readSession(this.sql, at.parent_session);
+    if (!at || at.thing_since !== null) return;
+    const has =
+      this.sql.exec("SELECT 1 FROM session WHERE parent_session = ? LIMIT 1", at.id).length > 0 || this.sql.exec("SELECT 1 FROM result WHERE session_id = ? LIMIT 1", at.id).length > 0;
+    if (has) this.sql.exec("UPDATE session SET thing_since = ?, version = ? WHERE id = ?", this.now, this.version(), at.id);
   }
 
   /**
@@ -295,9 +297,16 @@ export class Tx {
     this.owe({ group: sessionId, key: `start:${sessionId}`, call: "Computer.start", body: { sessionId, harness: extra.harness, trace: extra.trace } });
   }
 
-  /** An entry to a session's inbox, from `as` (else the platform): `SessionLog.accept`, owed. */
-  accept(sessionId: string, entry: { id: string; kind: string; body: unknown; trace?: string }, as?: Principal): void {
-    this.owe({ group: sessionId, call: "SessionLog.accept", body: { sessionId, id: entry.id, kind: entry.kind, body: entry.body, ...(entry.trace ? { trace: entry.trace } : {}), ...(as ? { principal: as } : {}) } });
+  /**
+   * An entry to a session's inbox, from `as` (else the platform): `SessionLog.accept`, owed. `cause`: why a
+   * turn the platform sends runs (design 026 5.7); one sent as a person or an agent says so by its principal.
+   */
+  accept(sessionId: string, entry: { id: string; kind: string; body: unknown; trace?: string; cause?: string }, as?: Principal): void {
+    this.owe({
+      group: sessionId,
+      call: "SessionLog.accept",
+      body: { sessionId, id: entry.id, kind: entry.kind, body: entry.body, ...(entry.trace ? { trace: entry.trace } : {}), ...(entry.cause ? { cause: entry.cause } : {}), ...(as ? { principal: as } : {}) },
+    });
   }
 
   /** An `interrupt` entry to a session's inbox, as the platform (spec 39, `thread.done`). */
@@ -363,16 +372,15 @@ function refusedNewest(summary: Summary): boolean {
 }
 
 /**
- * The sessions occurrence `n` wakes: its thread's track's agent and its parent (a track's own
- * occurrence: its agent). Never the session it is of, and never an agent by its own act.
+ * The session occurrence `n` wakes (design 026 5.5): the parent of the thread it is of. Never by the
+ * parent's own act, and never a Done parent: a report to it is not delivered (5.4).
  */
 function wakeTargets(sql: Sql, n: number): string[] {
-  const o = sql.exec<{ session_id: string | null; track_id: string | null; by: string | null }>("SELECT session_id, track_id, by FROM occurrence WHERE n = ?", n)[0];
-  if (!o) return [];
-  const place = o.session_id ? readPlace(sql, o.session_id) : null;
-  const trackId = place?.track_id ?? o.track_id;
-  const targets = [trackId ? (readTrack(sql, trackId)?.agent_session ?? null) : null, place?.parent_session ?? null];
-  return [...new Set(targets.filter((t): t is string => t !== null && t !== o.session_id && o.by !== `agent:${t}`))];
+  const o = sql.exec<{ session_id: string | null; by: string | null }>("SELECT session_id, by FROM occurrence WHERE n = ?", n)[0];
+  const child = o?.session_id ? readSession(sql, o.session_id) : null;
+  const parent = child?.parent_session ? readSession(sql, child.parent_session) : null;
+  if (!o || !parent || parent.id === child!.id || parent.done_at !== null || o.by === `agent:${parent.id}`) return [];
+  return [parent.id];
 }
 
 /** One Org transaction: `fn` over a `Tx`, then the owed publish and wakes, all or nothing. */

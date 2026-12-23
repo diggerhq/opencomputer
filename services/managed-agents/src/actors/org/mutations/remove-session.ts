@@ -6,9 +6,9 @@ import type { SessionRec } from "../records.js";
 import type { Tx } from "../tx.js";
 
 /**
- * Remove a session and every row that names it (spec 39, `thread.delete`): its place, results and
+ * Remove a session and every row that names it (spec 39, `thread.delete`): its results and
  * their reviews, proposals on it, read marks, ops; stop its runner and destroy its log, as owed
- * calls. Does not dissolve its track; the caller does (through `Changes`).
+ * calls.
  */
 export function removeSession(tx: Tx, s: SessionRec): void {
   for (const r of tx.sql.exec<{ id: string }>("SELECT id FROM result WHERE session_id = ?", s.id)) {
@@ -20,7 +20,11 @@ export function removeSession(tx: Tx, s: SessionRec): void {
   for (const r of tx.sql.exec<{ id: string }>("SELECT id FROM need WHERE session_id = ?", s.id)) tx.remove("need", r.id);
   for (const r of tx.sql.exec<{ id: string }>("SELECT id FROM note WHERE session_id = ?", s.id)) tx.remove("note", r.id);
   for (const r of tx.sql.exec<{ member: string }>("SELECT member FROM read WHERE session_id = ?", s.id)) tx.remove("read", r.member, s.id);
-  tx.remove("place", s.id);
+  // The Doc it owns as a top-level thread, and its revisions.
+  for (const r of tx.sql.exec<{ track_id: string }>("SELECT track_id FROM doc WHERE session_id = ?", s.id)) {
+    tx.sql.exec("DELETE FROM doc_rev WHERE track_id = ?", r.track_id);
+    tx.remove("doc", s.id);
+  }
   tx.remove("session", s.id);
   owed.drop(tx.sql, { key: `access:log:${s.id}` });
   owed.drop(tx.sql, { key: `access:host:${s.id}` });

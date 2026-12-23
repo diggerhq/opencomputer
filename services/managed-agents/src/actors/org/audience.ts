@@ -6,8 +6,8 @@ import { parse } from "./parse-json.js";
 
 /** `by` is a person's: `user:<usr_…>` or `user:slack:<team>:<user>` (spec 34.1). */
 export const isPerson = (by: string | null | undefined): boolean => typeof by === "string" && by.startsWith("user:");
-/** The audience of a session's rows (spec 35.1): `member:<owner>` from Slack and for a role session, else `org`. */
-export const audienceOf = (owner: string, origin: Origin, role: string | null): string => (origin.type === "slack" || role !== null ? `member:${owner}` : "org");
+/** The audience of a session's rows (spec 35.1): `member:<owner>` from Slack, else `org`. */
+export const audienceOf = (owner: string, origin: Origin): string => (origin.type === "slack" ? `member:${owner}` : "org");
 
 /** The people a session is shared with beyond its audience: the persons in its `writers` list, the owner aside (spec 36.2). */
 export function sharedWith(s: Pick<SessionRec, "owner" | "writers">): string[] {

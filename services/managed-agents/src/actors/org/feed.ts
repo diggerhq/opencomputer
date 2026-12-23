@@ -15,7 +15,7 @@ import { closeNeeds, replyNotice } from "./needs.js";
 import { forClient, rowOf } from "./feed-rows.js";
 import { iso } from "./iso.js";
 import { DAY_MS, FEED_ROWS_MAX, IDEM_TTL_MS, PUSH_BYTES_MAX } from "./limits.js";
-import { readPlace, readSession, readTrack } from "./records.js";
+import { chainOf, readSession } from "./records.js";
 import { summaryOf } from "./summary.js";
 import { changesAt, transact, type PublishOwed, type Tx } from "./tx.js";
 import { audiencesOf, readsWork } from "./who-may.js";
@@ -32,11 +32,9 @@ export type FeedRead = FeedFrame | { reset: true; cursor: null };
 
 /** The WHERE of the rows a snapshot leaves out for a table: those of a thread in Earlier, and old ops. */
 function snapshotWhere(table: FeedTable, now: number): { sql: string; args: unknown[] } {
-  const earlier = "(SELECT session_id FROM place WHERE earlier_at IS NOT NULL)";
+  const earlier = "(SELECT id FROM session WHERE earlier_at IS NOT NULL)";
   switch (table) {
     case "session":
-      return { sql: `id NOT IN ${earlier}`, args: [] };
-    case "place":
       return { sql: "earlier_at IS NULL", args: [] };
     case "result":
     case "need":
@@ -120,12 +118,10 @@ export function feed(sql: Sql, now: number, p: Principal, q: { after?: string; k
       version: to,
     };
 
-    // Earlier's counts are of places, Work proper.
+    // Earlier's count is of threads, Work proper. `trackEarlier` is of tracks, which are gone: always empty.
     if (snapshot && audiences.length > 0 && work) {
-      const earlier = sql.exec<{ track_id: string | null; c: number }>(`SELECT track_id, COUNT(*) AS c FROM place WHERE earlier_at IS NOT NULL AND audience IN (${marks}) GROUP BY track_id`, ...audiences);
-      const trackEarlier: Record<string, number> = {};
-      for (const row of earlier) if (row.track_id !== null) trackEarlier[row.track_id] = row.c;
-      frame.counts = { earlier: earlier.reduce((sum, row) => sum + row.c, 0), trackEarlier };
+      const earlier = sql.exec<{ c: number }>(`SELECT COUNT(*) AS c FROM session WHERE earlier_at IS NOT NULL AND audience IN (${marks})`, ...audiences)[0]!.c;
+      frame.counts = { earlier, trackEarlier: {} };
     } else if (snapshot) frame.counts = { earlier: 0, trackEarlier: {} };
 
     return frame;
@@ -159,11 +155,11 @@ export function occurrences(sql: Sql, p: Principal, q: { after?: string; limit?:
   else {
     const audiences = audiencesOf(p);
     if (audiences.length === 0) return { entries: [], to: cursor.encode("o", [after]) };
-    // A key without `work:read` reads its sessions' occurrences, not a track's own (`track.quiet`).
+    // A key without `work:read` reads its sessions' occurrences only.
     const work = readsWork(p) ? "" : " AND (session_id IS NOT NULL OR audience = 'org')";
     rows = sql.exec<OccRec>(`SELECT * FROM occurrence WHERE n > ? AND audience IN (${audiences.map(() => "?").join(",")})${work} ORDER BY n LIMIT ?`, after, ...audiences, limit);
   }
-  const entries = rows.map((r): Occurrence => ({ n: String(r.n), key: r.key, kind: r.kind, sessionId: r.session_id, trackId: r.track_id, by: r.by, at: iso(r.at) }));
+  const entries = rows.map((r): Occurrence => ({ n: String(r.n), key: r.key, kind: r.kind, sessionId: r.session_id, trackId: null, by: r.by, at: iso(r.at) }));
   // A short page reached the head: the next read starts there, past entries of other audiences.
   const to = rows.length === limit ? rows[rows.length - 1]!.n : metaOf(sql).occ;
   return { entries, to: cursor.encode("o", [Math.max(to, after)]) };
@@ -217,13 +213,9 @@ export function mutate(sql: Sql, now: number, p: Principal, m: MutateRequest, ha
 
 // ------------------------------------------------------------------ the summary slot (spec 40.3, 39)
 
-/** Reopen a done thread, and its track if done, because a person replied (spec 39, `rule:reply`). */
+/** Reopen a done thread, and the done threads above it, because a person replied (design 026 5.4, `rule:reply`). */
 function reopen(tx: Tx, sessionId: string): void {
-  const place = readPlace(tx.sql, sessionId);
-  if (!place) return;
-  const platform = platformPrincipal(metaOf(tx.sql).org ?? "");
-  runMutation(tx, platform, "thread.reopen", { sid: sessionId, by: "rule:reply" });
-  if (place.track_id !== null && readTrack(tx.sql, place.track_id)?.done_at != null) runMutation(tx, platform, "track.reopen", { tid: place.track_id, by: "rule:reply" });
+  runMutation(tx, platformPrincipal(metaOf(tx.sql).org ?? ""), "thread.reopen", { sid: sessionId, by: "rule:reply" });
 }
 
 export function acceptSummary(sql: Sql, now: number, pub: SummaryPub): { accepted: boolean; revision: number } {
@@ -239,13 +231,11 @@ export function acceptSummary(sql: Sql, now: number, pub: SummaryPub): { accepte
     sql.exec("UPDATE session SET summary = ?, revision = ?, last_active_at = ? WHERE id = ?", JSON.stringify(next), pub.revision, Number.isFinite(active) ? active : (s.last_active_at ?? s.created_at), s.id);
     tx.stamp("session", s.id);
 
-    const place = readPlace(sql, s.id);
-    const track = place?.track_id ?? null;
     let any = false;
     let reply = false;
     let person: string | null = null;
     for (const o of pub.occurrences) {
-      const written = tx.occur({ key: `${s.id}:${o.epoch}:${o.seq}`, kind: o.kind, sessionId: s.id, trackId: track, by: o.by, audience: s.audience, at: o.at });
+      const written = tx.occur({ key: `${s.id}:${o.epoch}:${o.seq}`, kind: o.kind, sessionId: s.id, by: o.by, audience: s.audience, at: o.at, cause: o.cause ?? null });
       any ||= written;
       const said = written && o.kind === "message.received" && isPerson(o.by);
       reply ||= said;
@@ -253,27 +243,24 @@ export function acceptSummary(sql: Sql, now: number, pub: SummaryPub): { accepte
     }
     // A refused entry not seen before (spec 39): `turn.refused`, idempotent by its key.
     for (const entry of next.inbox ?? []) {
-      if (entry.error !== null) tx.occur({ key: `${s.id}:inbox:${entry.id}`, kind: "turn.refused", sessionId: s.id, trackId: track, by: "platform", audience: s.audience });
+      if (entry.error !== null) tx.occur({ key: `${s.id}:inbox:${entry.id}`, kind: "turn.refused", sessionId: s.id, by: "platform", audience: s.audience });
     }
-    if (place) {
-      if (reply) {
-        // rule:reply
-        // rule:reply (design 026 5.2): a person's message answers every open need of the thread, and the
-        // agent is told which, inside the turn that message started, so that it raises again what was not answered.
-        const closed = closeNeeds(tx, s.id, "answered", person ?? "rule:reply", { via: "reply" });
-        if (closed.length > 0) {
-          tx.accept(s.id, { id: crockfordId("tn", 12), kind: "turn", body: { input: replyNotice(closed), ifBusy: "steer" } });
-        }
-        if (place.attention !== null && closed.length === 0) {
-          sql.exec("UPDATE place SET attention = NULL WHERE session_id = ?", s.id);
-          tx.stamp("place", s.id);
-        }
-        if (place.done_at !== null) reopen(tx, s.id);
+    if (reply) {
+      // rule:reply (design 026 5.2): a person's message answers every open need of the thread, and the
+      // agent is told which, inside the turn that message started, so that it raises again what was not answered.
+      const closed = closeNeeds(tx, s.id, "answered", person ?? "rule:reply", { via: "reply" });
+      if (closed.length > 0) {
+        tx.accept(s.id, { id: crockfordId("tn", 12), kind: "turn", body: { input: replyNotice(closed), ifBusy: "steer" }, cause: "platform:reply" });
       }
-      // rule:activity
-      if (any && readPlace(sql, s.id)!.earlier_at !== null) {
-        sql.exec("UPDATE place SET earlier_at = NULL WHERE session_id = ?", s.id);
-        tx.stamp("place", s.id);
+      // A person's message to a Done thread reopens it and the threads above it (5.4).
+      if (chainOf(sql, s).some((t) => t.done_at !== null)) reopen(tx, s.id);
+    }
+    // rule:activity: what happens in a thread brings it, and the open threads above it, back from Earlier (5.9).
+    if (any) {
+      for (const t of chainOf(sql, readSession(sql, s.id)!)) {
+        if (t.earlier_at === null || (t.id !== s.id && t.done_at !== null)) continue;
+        sql.exec("UPDATE session SET earlier_at = NULL WHERE id = ?", t.id);
+        tx.stamp("session", t.id);
       }
     }
     tx.reblock(s.id);

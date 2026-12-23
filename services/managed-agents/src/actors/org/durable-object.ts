@@ -15,7 +15,7 @@ import { platformPrincipal, type Access, type Principal } from "../../auth/princ
 import { sqlOf, type Sql } from "../../durable/sql.js";
 import { unavailable } from "../../durable/unavailable.js";
 import { type ComputerRpc, type StartSpec } from "../computer/contract.js";
-import { type Attachment, type AttachmentFailure, type AttachmentMeta, type AttachmentSpec, type CreateSession, type DocRev, type FeedFrame, type GrantingInstallation, type RepositoriesQuery, type Repository, type RepositoryChoice, type ListQuery, type MachinePub, type MutateReply, type MutateRequest, type Occurrence, type OrgRpc, type OrgCiSettings, type OrgSettings, type OrgSettingsPatch, type Overview, type PlaceRow, type PullPub, type ResultRow, type ReviewRow, type Row, type SessionPage, type SessionPatch, type SessionRow, type SlackAccessDefault, type SummaryPub } from "./contract.js";
+import { type Attachment, type AttachmentFailure, type AttachmentMeta, type AttachmentSpec, type CreateSession, type DocRev, type FeedFrame, type GrantingInstallation, type RepositoriesQuery, type Repository, type RepositoryChoice, type ListQuery, type MachinePub, type MutateReply, type MutateRequest, type Occurrence, type OrgRpc, type OrgCiSettings, type OrgSettings, type OrgSettingsPatch, type Overview, type PullPub, type ResultRow, type ReviewRow, type Row, type SessionPage, type SessionPatch, type SessionRow, type SlackAccessDefault, type SummaryPub } from "./contract.js";
 import { type LiveRpc } from "../live/contract.js";
 import { type Reply } from "../../durable/rpc-reply.js";
 import { type SessionLogRpc } from "../session-log/contract.js";
@@ -25,7 +25,7 @@ import { memberId } from "../../ids/session-ids.js";
 import * as feeds from "./feed.js";
 import * as repositories from "./repository.js";
 import type { Fetch, StoredRepository, TokenMinter } from "./repository.js";
-import { completeFolded, STEPS } from "./schema.js";
+import { completeFolded, START_PURGE, STEPS, turnless } from "./schema.js";
 import * as sessions from "./sessions.js";
 import { ciSettings } from "./ci-settings.js";
 import { accessOf } from "./access.js";
@@ -33,8 +33,9 @@ import { sessionCreatedFact, shareFact } from "./session-analytics.js";
 import { capturePostHog } from "../../telemetry/posthog.js";
 import * as attachments from "./attachments.js";
 import { attachmentKey, attachmentPrefix, attachmentsOf, type Attachments, type AttachmentsEnv } from "../../attachments/store.js";
-import { readSession, trackOfAgent } from "./records.js";
-import type { PublishOwed } from "./tx.js";
+import { readSession, type SessionRec } from "./records.js";
+import { transact, type PublishOwed } from "./tx.js";
+import { deleteThread } from "./mutations/thread.js";
 import * as work from "./work.js";
 
 export type OrgEnv = ActorEnv & TelemetryEnv & AttachmentsEnv & {
@@ -141,12 +142,12 @@ export class OrgDurableObject extends DurableObject<OrgEnv> implements OrgRpc {
       case "Computer.start": {
         const s = readSession(sql, sessionId);
         if (!s) return;
-        const track = s.role === "track" ? trackOfAgent(sql, s.id) : null;
         const session = sessions.apiSession(sql, s);
         const spec: StartSpec = {
           session,
           settings: session.settings,
-          role: s.role === "start" ? { name: "start" } : track ? { name: "track", trackId: track.id } : null,
+          // No session has a role any more (design 026): the start page and a track's agent are gone.
+          role: null,
           ...(body.harness ? { harness: body.harness as string } : {}),
           ...(body.trace ? { trace: body.trace as string } : {}),
         };
@@ -171,7 +172,7 @@ export class OrgDurableObject extends DurableObject<OrgEnv> implements OrgRpc {
         if (!readSession(sql, sessionId)) return;
         // From whom the transaction owed it (a session's creator, a patch's caller), else the platform.
         const as = (body.principal as Principal | undefined) ?? platformPrincipal(this.org);
-        const result = await this.out.log(sessionId).accept(as, { id: body.id as string, kind: body.kind as never, body: body.body, ...(body.trace ? { trace: body.trace as string } : {}) });
+        const result = await this.out.log(sessionId).accept(as, { id: body.id as string, kind: body.kind as never, body: body.body, ...(body.trace ? { trace: body.trace as string } : {}), ...(body.cause ? { cause: body.cause as string } : {}) });
         // Not there or not allowed: nothing a retry changes. Full: later.
         if (!result.ok && result.code !== "not_found" && result.code !== "forbidden" && result.code !== "idempotency_conflict") throw new Error(result.code);
         return;
@@ -185,9 +186,14 @@ export class OrgDurableObject extends DurableObject<OrgEnv> implements OrgRpc {
         return;
       }
       case "SessionLog.wake": {
-        // A turn for a track's agent or a parent session: what changed since the wake was owed (spec 40.6).
-        const input = work.digest(sql, sessionId, body.fromN as number, body.toN as number);
-        return this.send("SessionLog.accept", { sessionId, id: body.id, kind: "turn", body: { input, ifBusy: "queue" } });
+        // A turn for a parent: what the threads under it reported since the wake was owed (design 026 5.5).
+        // Queued behind a turn under way, never steered into it. A parent Done by now is not woken (5.4).
+        const parent = readSession(sql, sessionId);
+        if (!parent || parent.done_at !== null) return;
+        const { text, from } = work.digest(sql, sessionId, body.fromN as number, body.toN as number);
+        if (from.length === 0) return;
+        const cause = from.length === 1 ? `report:${from[0]}` : "platform:report";
+        return this.send("SessionLog.accept", { sessionId, id: body.id, kind: "turn", body: { input: text, ifBusy: "queue" }, cause });
       }
       case "Slack.notify": {
         const echo = work.echo(sql, body.n as number);
@@ -235,6 +241,21 @@ export class OrgDurableObject extends DurableObject<OrgEnv> implements OrgRpc {
       accessCarry: async () => {
         sessions.carryAccessDefaults(sql, await this.out.computer(this.org).accessCarry());
       },
+      // Armed by the step that made tracks threads (schema.ts): the start sessions that never ran a turn go,
+      // by the ordinary delete. One that got a turn since is an ordinary thread.
+      [START_PURGE]: () => {
+        const now = Date.now();
+        transact(sql, now, (tx) => {
+          for (const s of sql.exec<SessionRec>("SELECT * FROM session WHERE role = 'start'")) {
+            if (turnless(s.summary)) deleteThread(tx, s);
+            else {
+              sql.exec("UPDATE session SET role = NULL WHERE id = ?", s.id);
+              tx.stamp("session", s.id);
+            }
+          }
+        });
+        this.flush();
+      },
       age: () => {
         work.age(sql, Date.now());
         alarms.set(sql, "age", Date.now() + AGE_EVERY_MS);
@@ -255,7 +276,7 @@ export class OrgDurableObject extends DurableObject<OrgEnv> implements OrgRpc {
 
   // ------------------------------------------------------------------ the directory
 
-  async createSession(p: Principal, body: CreateSession): Promise<Reply<{ session: SessionRow; place: PlaceRow | null; duplicate: boolean }>> {
+  async createSession(p: Principal, body: CreateSession): Promise<Reply<{ session: SessionRow; place: null; duplicate: boolean }>> {
     this.seen(p);
     body = { ...body, ...(body.access !== undefined ? { access: await memberIds(body.access) } : {}) };
     const { person: _person, trace: _trace, analyticsUserId, ...hashed } = body;
@@ -409,14 +430,14 @@ export class OrgDurableObject extends DurableObject<OrgEnv> implements OrgRpc {
     return work.trackAgent(this.sql, p);
   }
 
-  async doc(p: Principal, trackId: string): Promise<Row | null> {
+  async doc(p: Principal, id: string): Promise<Row | null> {
     this.seen(p);
-    return work.doc(this.sql, p, trackId);
+    return work.doc(this.sql, p, id);
   }
 
-  async docRevisions(p: Principal, trackId: string, rev?: number): Promise<DocRev[]> {
+  async docRevisions(p: Principal, id: string, rev?: number): Promise<DocRev[]> {
     this.seen(p);
-    return work.docRevisions(this.sql, p, trackId, rev);
+    return work.docRevisions(this.sql, p, id, rev);
   }
 
   async review(p: Principal, resultId: string): Promise<ReviewRow | null> {

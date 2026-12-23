@@ -56,7 +56,7 @@ export async function orgRoute(
       return name === "sid" ? out.error(404, "session_not_found", "No such session.") : out.error(404, "not_found", `No such ${name}.`);
     }
   }
-  if (route.sub !== undefined && route.op !== "work.review" && !PATH_ID.tid!(route.sub)) return out.error(404, "not_found", "No such track.");
+  if (route.sub !== undefined && route.op !== "work.review" && !PATH_ID.tid!(route.sub)) return out.error(404, "not_found", "No such thread.");
   if (route.op === "work.review" && !PATH_ID.resultId!(route.sub!)) return out.error(404, "not_found", "No such result.");
 
   switch (route.op) {
@@ -125,7 +125,7 @@ export async function orgRoute(
       return out.send(200, { protocol: LIVE_PROTOCOL, ...(await timed(org().overview(p))) });
     case "work.doc": {
       const doc = await timed(org().doc(p, route.sub!));
-      return doc ? out.send(200, { protocol: LIVE_PROTOCOL, doc }) : out.error(404, "not_found", "No such track.");
+      return doc ? out.send(200, { protocol: LIVE_PROTOCOL, doc }) : out.error(404, "not_found", "No such thread.");
     }
     case "work.doc.revisions": {
       const rev = route.args?.rev;

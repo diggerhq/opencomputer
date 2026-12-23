@@ -1,10 +1,10 @@
 // Stored records as the feed's rows (spec 35.1).
 
 import type { Origin, Person } from "../../api-objects/objects.js";
-import type { PlaceRow, Row, SessionRow } from "./contract.js";
+import type { Row, SessionRow } from "./contract.js";
 import type { Sql } from "../../durable/sql.js";
 import { FEED_TABLES, type FeedTable } from "./schema.js";
-import type { PlaceRec, Raw, SessionRec } from "./records.js";
+import type { Raw, SessionRec } from "./records.js";
 import { iso, isoOrNull } from "./iso.js";
 import { parse } from "./parse-json.js";
 import { accessView } from "./audience.js";
@@ -13,7 +13,6 @@ import { attentionRef, emptySummary, statusOf, summaryOf } from "./summary.js";
 const TIMES = new Set(["done_at", "brought_back_at", "earlier_at", "stand_at", "state_at", "at", "created_at", "answered_at"]);
 const BOOLS = new Set(["keep", "blocked"]);
 const JSONS: Partial<Record<FeedTable, string[]>> = {
-  track: ["former_names"],
   result: ["meta", "pull"],
   proposal: ["args"],
   doc: ["spans"],
@@ -43,12 +42,9 @@ export function feedRow(table: Exclude<FeedTable, "session">, raw: Raw): Row & {
   return out;
 }
 
-export const placeRow = (rec: PlaceRec): PlaceRow & { audience: string } => feedRow("place", rec as unknown as Raw) as PlaceRow & { audience: string };
-
 /** The `session` feed row and the API's object (spec 35.1, "A feed row"): Org's columns and the stored summary. */
-export function sessionRow(sql: Sql, s: SessionRec): SessionRow & Row & { audience: string } {
+export function sessionRow(_sql: Sql, s: SessionRec): SessionRow & Row & { audience: string } {
   const summary = summaryOf(s);
-  const place = sql.exec<{ done_at: number | null }>("SELECT done_at FROM place WHERE session_id = ?", s.id)[0];
   const owner: Person = { id: s.owner, name: s.owner_name ?? "", email: s.owner_email };
   const created = iso(s.created_at);
   return {
@@ -58,7 +54,7 @@ export function sessionRow(sql: Sql, s: SessionRec): SessionRow & Row & { audien
     id: s.id,
     title: s.title ?? summary.agentTitle ?? summary.title ?? "Untitled",
     status: statusOf(summary),
-    archived: place !== undefined && place.done_at !== null,
+    archived: s.done_at !== null,
     aside: s.aside !== null && s.aside === attentionRef(summary.asks),
     owner,
     origin: parse<Origin>(s.origin, { type: "api", client: null, slack: null }),
@@ -85,7 +81,19 @@ export function sessionRow(sql: Sql, s: SessionRec): SessionRow & Row & { audien
     blocked: s.blocked === 1,
     inbox: summary.inbox ?? [],
     machine: s.machine,
-    role: s.role,
+    // `role` is no longer written (design 026 6.1): the field stays, null, for the clients from before.
+    role: null,
+    parentSession: s.parent_session,
+    position: s.position,
+    placedBy: s.placed_by,
+    doneAt: isoOrNull(s.done_at),
+    doneBy: s.done_by,
+    outcome: s.outcome,
+    keep: s.keep === 1,
+    broughtBackAt: isoOrNull(s.brought_back_at),
+    earlierAt: isoOrNull(s.earlier_at),
+    thingSince: isoOrNull(s.thing_since),
+    wasTrack: s.was_track,
   };
 }
 

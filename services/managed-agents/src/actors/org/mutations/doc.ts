@@ -9,10 +9,10 @@ import type { Principal } from "../../../auth/principal.js";
 import { crockfordId } from "../../../ids/crockford.js";
 import { isPerson } from "../audience.js";
 import { parse } from "../parse-json.js";
-import { readSession, readTrack } from "../records.js";
+import { readSession, topOf, type SessionRec } from "../records.js";
 import type { Tx } from "../tx.js";
-import { holdsTrack, isMember, ownsTrack, seesSession, seesTrack } from "../who-may.js";
-import { anchorOf } from "./anchor.js";
+import { isMember, ownsSession, reach, seesSession } from "../who-may.js";
+import { anchorOf, targetThread } from "./anchor.js";
 import { byFor, isBy, isSid, isStr, isTid } from "./args.js";
 import { applied, refuse, refuseKeeping, type MutationFn } from "./outcome.js";
 import type { MutationName } from "./table.js";
@@ -62,7 +62,7 @@ export function relocate(oldText: string, oldSpans: Span[], text: string): { spa
 export function openProposal(tx: Tx, o: { id: string; kind: string; target: string; by: string; what: string; args: unknown }): void {
   const anchor = anchorOf(tx, o.target)!;
   // The proposing call's place in the log (design 026 5.1), when the proposal is on the thread that made it.
-  const call = anchor.sessionId !== null && tx.anchor?.session === anchor.sessionId ? tx.anchorFor(anchor.sessionId) : null;
+  const call = tx.anchor?.session === anchor.sessionId ? tx.anchorFor(anchor.sessionId) : null;
   for (const r of tx.sql.exec<{ id: string }>("SELECT id FROM proposal WHERE target = ? AND kind = ? AND state = 'open'", o.target, o.kind)) {
     tx.sql.exec("UPDATE proposal SET state = 'void' WHERE id = ?", r.id);
     tx.stamp("proposal", r.id);
@@ -81,21 +81,34 @@ export function openProposal(tx: Tx, o: { id: string; kind: string; target: stri
     tx.version(),
     anchor.audience,
   );
-  tx.occur({ key: `${o.target}:org:${tx.version()}:proposal.created`, kind: "proposal.created", sessionId: anchor.sessionId, trackId: anchor.trackId, by: o.by, audience: anchor.audience });
+  tx.occur({ key: `${o.target}:org:${tx.version()}:proposal.created`, kind: "proposal.created", sessionId: anchor.sessionId, by: o.by, audience: anchor.audience });
 }
 
 // ------------------------------------------------------------------ doc.save
 
+type DocRec = { track_id: string; session_id: string; rev: number; text: string; spans: string };
+
+/** The Doc of a top-level thread: its row, or what it is before its first save. `key` is what its revisions are stored under. */
+export function docOf(sql: Tx["sql"], top: Pick<SessionRec, "id">): { key: string; rev: number; text: string; spans: string; stored: boolean } {
+  const d = sql.exec<DocRec>("SELECT track_id, session_id, rev, text, spans FROM doc WHERE session_id = ?", top.id)[0];
+  return d ? { key: d.track_id, rev: d.rev, text: d.text, spans: d.spans, stored: true } : { key: top.id, rev: 0, text: "", spans: "[]", stored: false };
+}
+
+/**
+ * `doc.save { sid | tid, baseRev, text, spans }` (design 026 6.3): the Doc belongs to the top-level
+ * thread above `sid`, and is made by its first save. An older client's `tid` names the thread that
+ * track became. The owner, or an agent of a thread in it, may save.
+ */
 const docSave: MutationFn = (tx, p, args) => {
-  const { tid, baseRev, text } = args;
-  if (!isTid(tid)) return refuse("invalid_request", "tid");
+  const { baseRev, text } = args;
+  if (!isSid(args.sid) && !isTid(args.tid)) return refuse("invalid_request", "sid");
   if (!Number.isInteger(baseRev)) return refuse("invalid_request", "baseRev");
   if (typeof text !== "string" || text.length > 200_000) return refuse("invalid_request", "text");
-  const t = readTrack(tx.sql, tid);
-  if (!t || !seesTrack(tx.sql, p, t)) return refuse("not_found");
-  if (!(p.kind === "platform" || ownsTrack(p, t) || holdsTrack(p, t))) return refuse("not_found");
-  const doc = tx.sql.exec<{ rev: number; text: string; spans: string }>("SELECT rev, text, spans FROM doc WHERE track_id = ?", tid)[0];
-  if (!doc) return refuse("not_found");
+  const named = targetThread(tx, isSid(args.sid) ? args.sid : (args.tid as string));
+  if (!named || !seesSession(tx.sql, p, named)) return refuse("not_found");
+  const top = topOf(tx.sql, named);
+  if (!(p.kind === "platform" || ownsSession(p, top) || reach(tx.sql, p, named) === "act")) return refuse("not_found");
+  const doc = docOf(tx.sql, top);
   if (baseRev !== doc.rev) return refuse("conflict", "conflict", { rev: doc.rev, text: doc.text });
   const by = byFor(p, args);
 
@@ -105,7 +118,7 @@ const docSave: MutationFn = (tx, p, args) => {
     if (!moved.kept) {
       const proposalId = typeof args.proposalId === "string" && /^prp_[0-9A-Za-z]{4,40}$/.test(args.proposalId) ? args.proposalId : crockfordId("prp");
       return refuseKeeping("refused", "proposed", { proposalId }, (k) =>
-        openProposal(k, { id: proposalId, kind: "edit", target: tid, by, what: "A change to lines you wrote in the Doc", args: { baseRev: doc.rev, text, spans: moved.spans } }),
+        openProposal(k, { id: proposalId, kind: "edit", target: top.id, by, what: "A change to lines you wrote in the Doc", args: { baseRev: doc.rev, text, spans: moved.spans } }),
       );
     }
     spans = moved.spans;
@@ -115,9 +128,10 @@ const docSave: MutationFn = (tx, p, args) => {
   }
 
   const rev = doc.rev + 1;
-  tx.sql.exec("UPDATE doc SET rev = ?, text = ?, spans = ? WHERE track_id = ?", rev, text, JSON.stringify(spans), tid);
-  tx.stamp("doc", tid);
-  tx.sql.exec("INSERT OR REPLACE INTO doc_rev (track_id, rev, by, at, text) VALUES (?, ?, ?, ?, ?)", tid, rev, by, tx.now, text);
+  if (doc.stored) tx.sql.exec("UPDATE doc SET rev = ?, text = ?, spans = ? WHERE session_id = ?", rev, text, JSON.stringify(spans), top.id);
+  else tx.sql.exec("INSERT INTO doc (track_id, session_id, rev, text, spans, version, audience) VALUES (?, ?, ?, ?, ?, ?, ?)", top.id, top.id, rev, text, JSON.stringify(spans), tx.version(), top.audience);
+  tx.stamp("doc", top.id);
+  tx.sql.exec("INSERT OR REPLACE INTO doc_rev (track_id, rev, by, at, text) VALUES (?, ?, ?, ?, ?)", doc.key, rev, by, tx.now, text);
   return applied({ rev });
 };
 

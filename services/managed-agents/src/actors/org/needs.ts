@@ -2,8 +2,7 @@
 //
 // A need is `open` until it is answered (a choice, or any message of a person in the thread),
 // withdrawn (by the thread's own agent) or void (its thread went Done). Every change here ends in
-// `settle`, which recomputes `session.blocked` and keeps `place.attention` equal to the newest open
-// need's text for the clients that still read it.
+// `settle`, which recomputes `session.blocked`.
 
 import { crockfordId } from "../../ids/crockford.js";
 import type { Sql } from "../../durable/sql.js";
@@ -36,11 +35,8 @@ export const readNeed = (sql: Sql, id: string): NeedRec | null => sql.exec<NeedR
 export const openNeeds = (sql: Sql, sessionId: string): NeedRec[] =>
   sql.exec<NeedRec>("SELECT * FROM need WHERE session_id = ? AND state = 'open' ORDER BY created_at, id", sessionId);
 
-/** After a thread's needs changed: `blocked`, and `place.attention` for the clients from before needs. */
+/** After a thread's needs changed: `blocked`. */
 export function settle(tx: Tx, sessionId: string): void {
-  const newest = tx.sql.exec<{ what: string }>("SELECT what FROM need WHERE session_id = ? AND state = 'open' ORDER BY created_at DESC, id DESC LIMIT 1", sessionId)[0]?.what ?? null;
-  const changed = tx.sql.exec("UPDATE place SET attention = ?1 WHERE session_id = ?2 AND attention IS NOT ?1 RETURNING session_id", newest, sessionId).length > 0;
-  if (changed) tx.stamp("place", sessionId);
   tx.reblock(sessionId);
 }
 

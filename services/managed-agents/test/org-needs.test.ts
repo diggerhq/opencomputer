@@ -47,8 +47,7 @@ const T = sid(1);
 
 function seedThread(sql: Sql, id: string, owner = "usr_a", summary: Partial<Summary> = {}, audience?: string): void {
   transact(sql, Date.now(), (tx) => {
-    const s = tx.addSession({ id, owner, origin: { type: "api", client: null, slack: null }, machine: "org_t", createdBy: `user:${owner}`, summary: { ...emptySummary({}, "First words"), ...summary }, ...(audience ? { audience } : {}) });
-    tx.addPlace({ sessionId: id, placedBy: `user:${owner}`, audience: s.audience });
+    tx.addSession({ id, owner, origin: { type: "api", client: null, slack: null }, machine: "org_t", createdBy: `user:${owner}`, summary: { ...emptySummary({}, "First words"), ...summary }, ...(audience ? { audience } : {}) });
   });
 }
 
@@ -65,7 +64,6 @@ const refusal = (r: MutateReply) => (r as { error: { code: string; reason?: stri
 const needs = (sql: Sql, s = T) => sql.exec<Record<string, unknown>>("SELECT * FROM need WHERE session_id = ? ORDER BY created_at, id", s);
 const notes = (sql: Sql, s = T) => sql.exec<Record<string, unknown>>("SELECT * FROM note WHERE session_id = ? ORDER BY created_at, id", s);
 const session = (sql: Sql, s = T) => sql.exec<Record<string, unknown>>("SELECT * FROM session WHERE id = ?", s)[0]!;
-const place = (sql: Sql, s = T) => sql.exec<Record<string, unknown>>("SELECT * FROM place WHERE session_id = ?", s)[0]!;
 const turnsOwed = (sql: Sql) =>
   sql
     .exec<{ call: string; body: string }>("SELECT call, body FROM _owed ORDER BY n")
@@ -90,8 +88,6 @@ describe("thread.attention opens a need", () => {
       ]);
       expect(JSON.parse(needs(sql)[0]!.options as string)).toEqual([{ label: "Postgres", then: "I migrate tonight" }, { label: "Keep SQLite" }]);
       expect(session(sql).blocked).toBe(1);
-      // Today's clients still read the mark.
-      expect(place(sql).attention).toBe("Which database?");
       // The feed carries it.
       const frame = feed(sql, Date.now(), A, {}) as { rows: { kind: string; id: string; [k: string]: unknown }[] };
       expect(frame.rows.find((row) => row.kind === "need")).toMatchObject({ id: needId, sessionId: T, state: "open", atSeq: 37, atCall: "call_9", turnId: "tn_1", options: [{ label: "Postgres", then: "I migrate tonight" }, { label: "Keep SQLite" }], answer: null });
@@ -151,7 +147,6 @@ describe("thread.attention opens a need", () => {
       value(send(sql, agent(T), "thread.attention", { sid: T, what: null }));
       expect(needs(sql).map((r) => r.state)).toEqual(["withdrawn", "withdrawn"]);
       expect(session(sql).blocked).toBe(0);
-      expect(place(sql).attention).toBeNull();
     });
   });
 
@@ -178,7 +173,6 @@ describe("need.answer and need.withdraw", () => {
       expect(row.answered_at).not.toBeNull();
       expect(JSON.parse(row.answer as string)).toEqual({ option: 1, text: "for now", via: "choice" });
       expect(session(sql).blocked).toBe(0);
-      expect(place(sql).attention).toBeNull();
       const turns = turnsOwed(sql).filter((t) => t.kind === "turn");
       expect(turns).toHaveLength(1);
       expect(turns[0]).toMatchObject({ sessionId: T, body: { ifBusy: "queue" }, principal: { kind: "member", subject: "usr_a" } });
@@ -251,7 +245,6 @@ describe("rule:reply and blocked", () => {
       expect(rows.map((r) => JSON.parse(r.answer as string))).toEqual([{ via: "reply" }, { via: "reply" }]);
       expect(rows.map((r) => r.answered_by)).toEqual(["user:usr_b", "user:usr_b"]);
       expect(session(sql).blocked).toBe(0);
-      expect(place(sql).attention).toBeNull();
       const told = turnsOwed(sql).filter((t) => t.kind === "turn");
       expect(told).toHaveLength(1);
       expect(told[0]!.principal).toBeUndefined();
@@ -298,13 +291,12 @@ describe("rule:reply and blocked", () => {
 });
 
 describe("thread.ready writes a note; results and proposals keep their anchor", () => {
-  it("writes the note with its anchor and keeps the ready mark for today's clients", async () => {
+  it("writes the note with its anchor", async () => {
     await withOrg((sql) => {
       seedThread(sql, T, "usr_a", { lastSeq: 12 });
       const { noteId } = value<{ noteId: string }>(send(sql, agent(T), "thread.ready", { sid: T, what: "The report is ready" }, { anchor: { turn: "tn_2", call: "call_3", seq: 11 } }));
       expect(noteId).toMatch(/^nt_/);
       expect(notes(sql)).toEqual([expect.objectContaining({ id: noteId, what: "The report is ready", result_id: null, at_seq: 11, at_call: "call_3", turn_id: "tn_2" })]);
-      expect(place(sql)).toMatchObject({ ready_seq: 11, ready_what: "The report is ready" });
       const frame = feed(sql, Date.now(), A, {}) as { rows: { kind: string; id: string; [k: string]: unknown }[] };
       expect(frame.rows.find((row) => row.kind === "note")).toMatchObject({ id: noteId, sessionId: T, what: "The report is ready", atSeq: 11, atCall: "call_3", turnId: "tn_2" });
     });

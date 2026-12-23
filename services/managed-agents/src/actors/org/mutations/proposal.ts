@@ -1,15 +1,17 @@
-// `proposal.create`, `proposal.accept`, `proposal.dismiss` (spec 39, 19.2).
+// `proposal.create`, `proposal.accept`, `proposal.dismiss` (spec 39, 19.2; design 026 5.4, 5.5).
 //
-// `args` by kind: `done` `{ outcome? }` on a thread or a track; `move` `{ trackId }` on a thread;
-// `wrap` `{ name? }` on a thread; `edit` `{ baseRev, text, spans }` on a track (written by `doc.save`).
+// `args` by kind, all on a thread: `done` `{ outcome? }`; `move` `{ parent }` (the thread to go
+// under, or null); `edit` `{ baseRev, text, spans }` on the top-level thread whose Doc it is
+// (written by `doc.save`). `wrap` made a track, and is refused. A `trk_` target, or a `move`'s
+// `trackId`, from an older client names the thread that track became.
 
 import { parse } from "../parse-json.js";
-import { readPlace, readTrack } from "../records.js";
+import { threadOfTrack } from "../records.js";
 import type { Tx } from "../tx.js";
-import { holdsTrack, isOwnSession } from "../who-may.js";
+import { reach } from "../who-may.js";
 import type { Principal } from "../../../auth/principal.js";
-import { crockfordId } from "../../../ids/crockford.js";
-import { byFor, isStr, isTid } from "./args.js";
+import { byFor, isSid, isStr, isTid } from "./args.js";
+import { targetThread } from "./anchor.js";
 import { openProposal, ownsTarget } from "./doc.js";
 import { runMutation } from "./run.js";
 import { applied, refuse, refuseKeeping, type MutationFn, type MutationRefusal } from "./outcome.js";
@@ -18,34 +20,28 @@ import type { MutationName } from "./table.js";
 type ProposalRec = { id: string; kind: string; target: string; by: string; what: string | null; args: string | null; state: string; audience: string };
 const isPid = (v: unknown): v is string => typeof v === "string" && /^prp_[0-9A-Za-z]{4,40}$/.test(v);
 
-/** 19.2's agent clause: its own session, its track, or that track's threads. */
-function agentReaches(tx: Tx, p: Principal, target: string): boolean {
-  if (p.kind === "platform") return true;
-  if (p.kind !== "agent") return false;
-  if (target.startsWith("trk_")) return holdsTrack(p, readTrack(tx.sql, target));
-  if (isOwnSession(p, target)) return true;
-  const place = readPlace(tx.sql, target);
-  return place?.track_id != null && holdsTrack(p, readTrack(tx.sql, place.track_id));
-}
-
 const proposalCreate: MutationFn = (tx, p, args) => {
   const { proposalId, kind, target, what } = args;
-  const a = (args.args ?? {}) as Record<string, unknown>;
+  let a = (args.args ?? {}) as Record<string, unknown>;
   if (!isPid(proposalId)) return refuse("invalid_request", "proposalId");
   if (!isStr(what, 500)) return refuse("invalid_request", "what");
   if (typeof target !== "string" || !/^(cs|trk)_[0-9A-Za-z]{4,40}$/.test(target)) return refuse("invalid_request", "target");
   if (typeof a !== "object" || a === null || Array.isArray(a)) return refuse("invalid_request", "args");
-  const onTrack = target.startsWith("trk_");
+  if (kind === "wrap") return refuse("refused", "Tracks are gone. To gather threads, move them under a thread: propose a `move` with `args: { parent }`.");
+  if (kind === "move" && a.parent === undefined && isTid(a.trackId)) {
+    const became = threadOfTrack(tx.sql, a.trackId);
+    if (!became) return refuse("not_found");
+    a = { parent: became.id };
+  }
   const shape =
     (kind === "done" && (a.outcome === undefined || isStr(a.outcome, 200))) ||
-    (kind === "move" && !onTrack && isTid(a.trackId)) ||
-    (kind === "wrap" && !onTrack && (a.name === undefined || isStr(a.name, 200))) ||
-    (kind === "edit" && onTrack && Number.isInteger(a.baseRev) && typeof a.text === "string");
+    (kind === "move" && (a.parent === null || isSid(a.parent))) ||
+    (kind === "edit" && Number.isInteger(a.baseRev) && typeof a.text === "string");
   if (!shape) return refuse("invalid_request", "kind");
-  if (!agentReaches(tx, p, target)) return refuse("not_found");
-  if (onTrack ? !readTrack(tx.sql, target) : !readPlace(tx.sql, target)) return refuse("not_found");
+  const s = targetThread(tx, target);
+  if (!s || !(p.kind === "platform" || reach(tx.sql, p, s) === "act")) return refuse("not_found");
   if (tx.sql.exec("SELECT 1 FROM proposal WHERE id = ?", proposalId).length > 0) return refuse("taken");
-  openProposal(tx, { id: proposalId, kind: kind as string, target, by: byFor(p, args), what, args: a });
+  openProposal(tx, { id: proposalId, kind: kind as string, target: s.id, by: byFor(p, args), what, args: a });
   return applied();
 };
 
@@ -68,17 +64,14 @@ const proposalAccept: MutationFn = (tx, p, args) => {
   const r = openOf(tx, p, args.proposalId);
   if (isRefusal(r)) return r;
   const a = parse<Record<string, unknown>>(r.args, {});
-  const onTrack = r.target.startsWith("trk_");
+  if (r.kind === "wrap") return refuseKeeping("refused", "Tracks are gone; this proposal is void.", {}, (k) => settle(k, r.id, "void"));
+  const sid = targetThread(tx, r.target)?.id ?? r.target;
   const [name, margs]: [string, Record<string, unknown>] =
     r.kind === "done"
-      ? onTrack
-        ? ["track.done", { tid: r.target, outcome: a.outcome }]
-        : ["thread.done", { sid: r.target, outcome: a.outcome }]
+      ? ["thread.done", { sid, outcome: a.outcome }]
       : r.kind === "move"
-        ? ["thread.place", { sid: r.target, trackId: a.trackId }]
-        : r.kind === "wrap"
-          ? ["track.create", { tid: crockfordId("trk"), agentSessionId: crockfordId("cs"), name: a.name, sid: r.target }]
-          : ["doc.save", { tid: r.target, baseRev: a.baseRev, text: a.text, spans: a.spans ?? [] }];
+        ? ["thread.place", "parent" in a ? { sid, parent: a.parent } : { sid, trackId: a.trackId }]
+        : ["doc.save", { sid, baseRev: a.baseRev, text: a.text, spans: a.spans ?? [] }];
   const out = runMutation(tx, p, name, margs);
   if (!out.ok) {
     if (r.kind === "edit" && out.code === "conflict") {
