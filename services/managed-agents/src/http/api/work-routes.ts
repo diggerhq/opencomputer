@@ -108,12 +108,15 @@ export async function orgRoute(
       if (limit === null) return out.error(400, "invalid_request", "limit is 1 to 200.", { field: "limit" });
       const earlier = query.get("earlier");
       if (earlier !== null && earlier !== "1" && earlier !== "true" && earlier !== "0" && earlier !== "false") return out.error(400, "invalid_request", "earlier is true or false.", { field: "earlier" });
+      const done = query.get("done");
+      if (done !== null && done !== "1" && done !== "0") return out.error(400, "invalid_request", "done is 1 or 0.", { field: "done" });
       const track = query.get("track") ?? undefined;
       if (track !== undefined && !PATH_ID.tid!(track)) return out.error(400, "invalid_request", "track is a track id.", { field: "track" });
       const before = query.get("before") ?? undefined;
       if (before !== undefined && !cursor.read("p", before)) return reset(out, "before is not a page cursor.");
       const r = await timed(org().threads(p, {
         ...(earlier === "1" || earlier === "true" ? { earlier: true } : {}),
+        ...(done !== null ? { done: done === "1" } : {}),
         ...(track ? { trackId: track } : {}),
         ...(before ? { before } : {}),
         ...(limit !== undefined ? { limit } : {}),

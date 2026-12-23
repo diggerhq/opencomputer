@@ -16,6 +16,10 @@
   say so the rows from before them (`track` and `place`), so a client built
   on 3.3 keeps working after the server's copy.
 
+- `@opencomputer/sdk/computer`: `FeedFrame.counts.doneEarlier`, how many of the
+  top-level threads out of the snapshot are Done, and `done=1|0` on
+  `GET /work/threads`, so a list counts and reads Earlier and Done apart.
+
 ## 3.3.0
 
 - `@opencomputer/sdk/computer`: files attached to a message.

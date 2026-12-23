@@ -80,6 +80,7 @@ export function createSurface(o: SurfaceOptions) {
     palette: false,
     keysSheet: false,
     earlierNext: undefined,
+    doneNext: undefined,
     missing: {},
     unopened: {},
     arrive: here.thread && (here.at !== null || here.call) ? { sid: here.thread, at: here.at, call: here.call, n: 1 } : null,
@@ -139,9 +140,12 @@ export function createSurface(o: SurfaceOptions) {
   // are then held as rows too, so the count shown leaves those out.
   let served = NO_COUNTS
   const counted = (base: Rows): Counts => {
-    const c: Counts = { earlier: served.earlier }
-    for (const t of under.session.values())
-      if (t.earlierAt && !t.parentSession && !base.session.has(t.id)) c.earlier = Math.max(0, c.earlier - 1)
+    const c: Counts = { ...served }
+    for (const t of under.session.values()) {
+      if (!t.earlierAt || t.parentSession || base.session.has(t.id)) continue
+      const fold = t.doneAt ? 'done' : 'earlier'
+      c[fold] = Math.max(0, c[fold] - 1)
+    }
     return c
   }
   const addUnder = (rows: Row[]) => {
@@ -164,7 +168,9 @@ export function createSurface(o: SurfaceOptions) {
     if (frame.counts) {
       let under = 0
       for (const n of Object.values(frame.counts.parentEarlier ?? {})) under += n
-      served = { earlier: Math.max(0, frame.counts.earlier - under) }
+      // A Done thread is counted under Done, as the list shows it there.
+      const done = frame.counts.doneEarlier ?? 0
+      served = { earlier: Math.max(0, frame.counts.earlier - under - done), done }
     }
     set({
       base,
@@ -181,7 +187,7 @@ export function createSurface(o: SurfaceOptions) {
   let blockedBefore: Set<string> | null = null
   const list = (): ListView => {
     const s = get()
-    return listView(s.rows, me, s.counts.earlier)
+    return listView(s.rows, me, s.counts)
   }
   const visible = o.visible ?? (() => typeof document === 'undefined' || document.visibilityState === 'visible')
 
@@ -561,6 +567,7 @@ export function createSurface(o: SurfaceOptions) {
     },
     toggleDone() {
       set({ doneOpen: !get().doneOpen })
+      if (get().doneNext === undefined) void actions.loadDone()
     },
     toggleEarlier() {
       set({ earlierOpen: !get().earlierOpen })

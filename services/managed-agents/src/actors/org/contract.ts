@@ -197,7 +197,8 @@ export type FeedFrame = {
   /** The feed version `to` names: a mutation's reply names the one that holds its effect. */
   version: number;
   /** `parentEarlier`: the Earlier threads under each parent, which the snapshot leaves out. `trackEarlier` is always empty: tracks are gone. */
-  counts?: { earlier: number; trackEarlier: Record<string, number>; parentEarlier?: Record<string, number> };
+  /** `earlier`: every thread out of the snapshot (`earlier_at` set). `parentEarlier`: those of them under each parent. `doneEarlier`: the top-level ones that are Done. */
+  counts?: { earlier: number; trackEarlier: Record<string, number>; parentEarlier?: Record<string, number>; doneEarlier?: number };
 };
 /** What Org publishes to Live on `feed` (spec 40.4): rows and gone entries with their audience. */
 export type FeedPush = {
@@ -274,7 +275,7 @@ export interface OrgRpc {
   // the feed and the work part
   feed(p: Principal, q: { after?: string; kinds?: string[]; legacy?: boolean }): Promise<FeedFrame | { reset: true; cursor: null }>;
   mutate(p: Principal, m: MutateRequest): Promise<MutateReply>;
-  threads(p: Principal, q: { earlier?: boolean; trackId?: string; before?: string; limit?: number; legacy?: boolean }): Promise<{ rows: Row[]; next: string | null }>;
+  threads(p: Principal, q: { earlier?: boolean; done?: boolean; trackId?: string; before?: string; limit?: number; legacy?: boolean }): Promise<{ rows: Row[]; next: string | null }>;
   /** One thread's `session`, `place` and `result` rows, as `threads` holds them; null when `p` may not see it. */
   thread(p: Principal, sessionId: string, legacy?: boolean): Promise<{ rows: Row[] } | null>;
   search(p: Principal, q: { q: string; limit?: number; legacy?: boolean }): Promise<{ rows: Row[] }>;

@@ -150,11 +150,12 @@ const rawResults = (sql: Sql, sessionIds: string[]): Raw[] =>
 /** The rows of a read as its reader takes them: to one that did not announce `things`, tracks and places (legacy-projection.ts). */
 const shaped = (sql: Sql, rows: (Row & { audience: string })[], legacy: boolean | undefined): Row[] => (legacy ? project(sql, rows, new Set(LEGACY_KINDS)).rows : rows).map(forClient);
 
-/** `session` and `result` rows of threads, newest first, a page at a time. `trackId`, from an older client: the threads under the thread that track became. */
-export function threads(sql: Sql, p: Principal, q: { earlier?: boolean; trackId?: string; before?: string; limit?: number; legacy?: boolean }): { rows: Row[]; next: string | null } {
+/** `session` and `result` rows of threads, newest first, a page at a time. `done`: only the Done ones, or only the others. `trackId`, from an older client: the threads under the thread that track became. */
+export function threads(sql: Sql, p: Principal, q: { earlier?: boolean; done?: boolean; trackId?: string; before?: string; limit?: number; legacy?: boolean }): { rows: Row[]; next: string | null } {
   const limit = Math.min(Math.max(Math.floor(q.limit ?? 50), 1), 200);
   const where: string[] = [q.earlier ? "s.earlier_at IS NOT NULL" : "s.earlier_at IS NULL"];
   const args: unknown[] = [];
+  if (q.done !== undefined) where.push(q.done ? "s.done_at IS NOT NULL" : "s.done_at IS NULL");
   if (q.trackId !== undefined) {
     const became = threadOfTrack(sql, q.trackId);
     if (!became) return { rows: [], next: null };

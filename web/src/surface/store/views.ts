@@ -68,6 +68,8 @@ export interface ListView {
   done: ThreadView[]
   // Threads under Earlier the server holds and this page has not read yet.
   earlierMore: number
+  // The same, of Done.
+  doneMore: number
   // How many rows Needs you has on home: the badge and the tab's dot.
   needsYou: number
 }
@@ -258,12 +260,12 @@ export function threadView(rows: Rows, me: string, sid: string): ThreadView | un
 const views = (rows: Rows, me: string, list: readonly SessionRow[]) =>
   list.map((t) => threadView(rows, me, t.id)).filter((v): v is ThreadView => !!v)
 
-const lists = new WeakMap<Rows, { me: string; earlier: number; view: ListView }>()
+const lists = new WeakMap<Rows, { me: string; more: { earlier: number; done: number }; view: ListView }>()
 
 // The list (design 026 4.1): Things, Loose, then Earlier and Done, each in `position` order.
-export function listView(rows: Rows, me: string, earlierMore: number): ListView {
+export function listView(rows: Rows, me: string, more: { earlier: number; done: number }): ListView {
   const hit = lists.get(rows)
-  if (hit && hit.me === me && hit.earlier === earlierMore) return hit.view
+  if (hit && hit.me === me && hit.more.earlier === more.earlier && hit.more.done === more.done) return hit.view
   const ix = ixOf(rows)
   const l = derive.listOf(ix, me)
   const view: ListView = {
@@ -271,10 +273,11 @@ export function listView(rows: Rows, me: string, earlierMore: number): ListView 
     loose: views(rows, me, l.loose),
     earlier: views(rows, me, l.earlier),
     done: views(rows, me, l.done),
-    earlierMore,
+    earlierMore: more.earlier,
+    doneMore: more.done,
     needsYou: homeView(rows, me).needsYou.length,
   }
-  lists.set(rows, { me, earlier: earlierMore, view })
+  lists.set(rows, { me, more, view })
   return view
 }
 

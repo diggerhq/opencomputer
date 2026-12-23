@@ -389,7 +389,7 @@ export class OrgDurableObject extends DurableObject<OrgEnv> implements OrgRpc {
     return out;
   }
 
-  async threads(p: Principal, q: { earlier?: boolean; trackId?: string; before?: string; limit?: number; legacy?: boolean }): Promise<{ rows: Row[]; next: string | null }> {
+  async threads(p: Principal, q: { earlier?: boolean; done?: boolean; trackId?: string; before?: string; limit?: number; legacy?: boolean }): Promise<{ rows: Row[]; next: string | null }> {
     this.seen(p);
     return work.threads(this.sql, p, q);
   }

@@ -439,7 +439,14 @@ describe("tracks become threads with parents (work 174 5.1)", () => {
       expect([...new Set(snapshot.rows.map((r) => r.kind))].sort()).toEqual(["doc", "machine", "need", "note", "op", "pref", "proposal", "read", "result", "session"]);
       // The start session nothing was sent to is not a thread; the alarm removes it by the ordinary delete.
       expect(snapshot.rows.filter((r) => r.kind === "session" && (r as { role?: unknown }).role !== null).map((r) => [r.id, (r as { role?: unknown }).role])).toEqual([[START_EMPTY, "start"]]);
-      expect(snapshot.counts).toEqual({ earlier: 4, trackEarlier: {}, parentEarlier: { [AG2]: 1, [AG3]: 1 } });
+      // Of the two top-level ones out of the snapshot, how many are Done: the list counts those under Done, the rest under Earlier.
+      const out = sql.exec<{ id: string; done: number }>("SELECT id, done_at IS NOT NULL AS done FROM session WHERE earlier_at IS NOT NULL AND parent_session IS NULL");
+      const doneOut = out.filter((r) => r.done === 1).map((r) => r.id).sort();
+      expect(snapshot.counts).toEqual({ earlier: 4, trackEarlier: {}, parentEarlier: { [AG2]: 1, [AG3]: 1 }, doneEarlier: doneOut.length });
+      const page = async (done: boolean) => (await org.threads(A, { earlier: true, done })).rows.filter((r) => r.kind === "session" && (r as { parentSession?: unknown }).parentSession === null).map((r) => r.id).sort();
+      expect(await page(true)).toEqual(doneOut);
+      expect(await page(false)).toEqual(out.filter((r) => r.done === 0).map((r) => r.id).sort());
+      expect(doneOut.length).toBeGreaterThan(0);
       await org.alarm();
       expect(thread(sql, START_EMPTY)).toBeUndefined();
       expect(sql.exec("SELECT id FROM session WHERE role IS NOT NULL")).toEqual([]);

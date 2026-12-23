@@ -8,7 +8,8 @@ import type { OpenBlock } from './transcript'
 // person's unconfirmed writes replayed on top, and what is open on screen.
 
 // What the server counts and the feed does not carry: the threads under Earlier.
-export type Counts = { earlier: number }
+// `earlier`: aged, not Done. `done`: Done. Top-level threads, not yet read by query.
+export type Counts = { earlier: number; done: number }
 // The side pane's width when nothing was dragged, and its bounds.
 export const SIDE_WIDTH = 300
 export const SIDE_MIN = 240
@@ -84,6 +85,8 @@ export interface State extends Kept {
   keysSheet: boolean
   // Earlier's next page: unset before the first read, null when there is no more.
   earlierNext: string | null | undefined
+  // The same, of the Done threads out of the snapshot.
+  doneNext: string | null | undefined
   // Threads a link named that the server does not have (spec 26.2): shown as not found.
   missing: Record<string, true>
   // Threads a link named whose read failed otherwise (forbidden, server error):
@@ -118,7 +121,7 @@ export const KEPT: (keyof Kept)[] = [
   'previewsHidden',
 ]
 
-export const NO_COUNTS: Counts = { earlier: 0 }
+export const NO_COUNTS: Counts = { earlier: 0, done: 0 }
 export const EMPTY_CONVO: Convo = { events: [], loaded: false, open: null }
 
 export interface SurfaceOptions {

@@ -20,7 +20,7 @@ export function useS<T>(select: (s: State) => T): T {
   return useStore(useSurface().store, select)
 }
 
-export const useList = (): ListView => useS((s) => listView(s.rows, s.me, s.counts.earlier))
+export const useList = (): ListView => useS((s) => listView(s.rows, s.me, s.counts))
 
 export const useHome = (): derive.HomeView => useS((s) => homeView(s.rows, s.me))
 

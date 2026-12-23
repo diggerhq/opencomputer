@@ -140,8 +140,13 @@ export function feed(sql: Sql, now: number, p: Principal, q: { after?: string; k
       )) {
         parentEarlier[r.parent] = r.c;
       }
-      frame.counts = { earlier, trackEarlier: {}, parentEarlier };
-    } else if (snapshot) frame.counts = { earlier: 0, trackEarlier: {}, parentEarlier: {} };
+      // Of the top-level ones, those that are Done: the list shows them under Done, not Earlier.
+      const doneEarlier = sql.exec<{ c: number }>(
+        `SELECT COUNT(*) AS c FROM session WHERE earlier_at IS NOT NULL AND done_at IS NOT NULL AND parent_session IS NULL AND audience IN (${marks})`,
+        ...audiences,
+      )[0]!.c;
+      frame.counts = { earlier, trackEarlier: {}, parentEarlier, doneEarlier };
+    } else if (snapshot) frame.counts = { earlier: 0, trackEarlier: {}, parentEarlier: {}, doneEarlier: 0 };
 
     return frame;
   });

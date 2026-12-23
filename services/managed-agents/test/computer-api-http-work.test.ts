@@ -149,6 +149,11 @@ describe("the work reads (spec 37.1)", () => {
     expect(org.threads).toHaveBeenCalledWith(expect.anything(), { earlier: true, trackId: TID, limit: 10 });
     await call("GET", "/work/threads?earlier=true");
     expect(org.threads).toHaveBeenLastCalledWith(expect.anything(), { earlier: true, legacy: true });
+    await call("GET", "/work/threads?earlier=1&done=1&things=1");
+    expect(org.threads).toHaveBeenLastCalledWith(expect.anything(), { earlier: true, done: true });
+    await call("GET", "/work/threads?earlier=1&done=0&things=1");
+    expect(org.threads).toHaveBeenLastCalledWith(expect.anything(), { earlier: true, done: false });
+    expect((await call("GET", "/work/threads?done=yes")).status).toBe(400);
     await call("GET", "/work/search?q=x");
     expect(org.search).toHaveBeenLastCalledWith(expect.anything(), { q: "x", legacy: true });
     expect((await call("GET", "/work/overview")).body).toEqual({ protocol: 1, tracks: [], threads: [] });

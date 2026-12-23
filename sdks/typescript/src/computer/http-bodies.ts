@@ -15,8 +15,8 @@ export interface FeedFrame {
   gone: { kind: string; id: string }[];
   /** The feed version `to` names: a mutation is confirmed once the feed reaches the `version` of its reply. */
   version: number;
-  /** `earlier`: every thread under Earlier. `parentEarlier`: those of them under each parent. `trackEarlier` is always empty: tracks are gone. */
-  counts?: { earlier: number; trackEarlier: Record<string, number>; parentEarlier?: Record<string, number> };
+  /** `earlier`: every thread out of the snapshot (aged, or Done and not kept). `parentEarlier`: those of them under each parent. `doneEarlier`: the top-level ones that are Done. `trackEarlier` is always empty: tracks are gone. */
+  counts?: { earlier: number; trackEarlier: Record<string, number>; parentEarlier?: Record<string, number>; doneEarlier?: number };
 }
 
 export type ErrorCode = "refused" | "not_found" | "taken" | "conflict" | "idempotency_conflict" | "principal_mismatch" | "reset" | (string & {});
@@ -104,7 +104,7 @@ export interface SessionsPage {
   nextCursor: string | null;
 }
 
-/** `GET /work/threads?earlier&track&before&limit`. */
+/** `GET /work/threads?earlier&done&track&before&limit`. `done=1`: only Done threads; `done=0`: only the others. */
 export interface ThreadsPage {
   rows: (SessionRow | PlaceRow | ResultRow)[];
   next: string | null;

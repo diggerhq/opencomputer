@@ -209,7 +209,7 @@ type Row =
   | { kind: 'finished'; key: string; parent: string; n: number; depth: number; open: boolean }
   | { kind: 'old'; key: string; t: ThreadView; pad?: number }
   | { kind: 'fold'; key: string; what: 'earlier' | 'done'; n: number; open: boolean }
-  | { kind: 'more'; key: string; n: number }
+  | { kind: 'more'; key: string; n: number; what: 'earlier' | 'done' }
   | { kind: 'gap'; key: string }
 
 type Shown = {
@@ -221,6 +221,7 @@ type Shown = {
   earlierOpen: boolean
   doneOpen: boolean
   more: unknown
+  doneNext: unknown
 }
 
 function rowsOf(list: ListView, s: Shown): Row[] {
@@ -250,18 +251,22 @@ function rowsOf(list: ListView, s: Shown): Row[] {
   for (const t of list.things) top(t)
   if (list.loose.length) rows.push({ kind: 'loose', key: 'sec:loose' })
   for (const t of list.loose) top(t, true)
-  if (list.earlier.length + list.earlierMore + list.done.length) rows.push({ kind: 'gap', key: 'gap' })
+  if (list.earlier.length + list.earlierMore + list.done.length + list.doneMore) rows.push({ kind: 'gap', key: 'gap' })
   const earlier = list.earlier.length + list.earlierMore
   if (earlier > 0) {
     rows.push({ kind: 'fold', key: 'fold:earlier', what: 'earlier', n: earlier, open: s.earlierOpen })
     if (s.earlierOpen) {
       for (const t of list.earlier) rows.push({ kind: 'old', key: `t:${t.id}`, t })
-      if (s.more !== null && list.earlierMore > 0) rows.push({ kind: 'more', key: 'more', n: list.earlierMore })
+      if (s.more !== null && list.earlierMore > 0) rows.push({ kind: 'more', key: 'more', n: list.earlierMore, what: 'earlier' })
     }
   }
-  if (list.done.length) {
-    rows.push({ kind: 'fold', key: 'fold:done', what: 'done', n: list.done.length, open: s.doneOpen })
-    if (s.doneOpen) for (const t of list.done) rows.push({ kind: 'old', key: `t:${t.id}`, t })
+  const done = list.done.length + list.doneMore
+  if (done > 0) {
+    rows.push({ kind: 'fold', key: 'fold:done', what: 'done', n: done, open: s.doneOpen })
+    if (s.doneOpen) {
+      for (const t of list.done) rows.push({ kind: 'old', key: `t:${t.id}`, t })
+      if (s.doneNext !== null && list.doneMore > 0) rows.push({ kind: 'more', key: 'more:done', n: list.doneMore, what: 'done' })
+    }
   }
   return rows
 }
@@ -284,6 +289,7 @@ export function List() {
     earlierOpen: useS((s) => s.earlierOpen),
     doneOpen: useS((s) => s.doneOpen),
     more: useS((s) => s.earlierNext),
+    doneNext: useS((s) => s.doneNext),
   }
   const synced = useS((s) => s.synced)
   const ref = useRef<HTMLDivElement>(null)
@@ -362,7 +368,7 @@ export function List() {
         )
       case 'more':
         return (
-          <button className={cn(FOLD, 'h-7 pl-[29px]')} onClick={() => void surface.loadEarlier()}>
+          <button className={cn(FOLD, 'h-7 pl-[29px]')} onClick={() => void (r.what === 'earlier' ? surface.loadEarlier() : surface.loadDone())}>
             {r.n} more
           </button>
         )
