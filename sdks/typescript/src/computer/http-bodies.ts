@@ -15,7 +15,8 @@ export interface FeedFrame {
   gone: { kind: string; id: string }[];
   /** The feed version `to` names: a mutation is confirmed once the feed reaches the `version` of its reply. */
   version: number;
-  counts?: { earlier: number; trackEarlier: Record<string, number> };
+  /** `earlier`: every thread under Earlier. `parentEarlier`: those of them under each parent. `trackEarlier` is always empty: tracks are gone. */
+  counts?: { earlier: number; trackEarlier: Record<string, number>; parentEarlier?: Record<string, number> };
 }
 
 export type ErrorCode = "refused" | "not_found" | "taken" | "conflict" | "idempotency_conflict" | "principal_mismatch" | "reset" | (string & {});
@@ -97,9 +98,9 @@ export interface ComputerReply {
   };
 }
 
-/** `GET /sessions?archived=all&parent&q&status&order&cursor&limit`: each session with where it is placed. */
+/** `GET /sessions?archived=all&parent&q&status&order&cursor&limit`: each session as the feed has it, parent and Done included. */
 export interface SessionsPage {
-  sessions: (Omit<SessionRow, "kind" | "version"> & { parentSession: string | null; trackId: string | null })[];
+  sessions: Omit<SessionRow, "kind" | "version">[];
   nextCursor: string | null;
 }
 
@@ -126,6 +127,8 @@ export interface CreateSessionBody {
   input?: string;
   /** The first turn's `tn_` id. */
   turnId?: string;
+  /** The thread it starts under (design 026 5.5); null or absent, at the top level. */
+  parent?: string | null;
   trackId?: string | null;
   role?: "start";
   model?: string;

@@ -151,7 +151,8 @@ export interface Client {
   feed(kinds: string[]): Stream<FeedFrame>;
   events(sessionId: string, o?: { tailTurns?: number }): Stream<EventsUpdate>;
   deltas(sessionId: string): Stream<Delta>;
-  mutate<N extends MutationName>(name: N, args: MutationArgs[N]): { settled: Promise<void> };
+  /** `op`: the id of the operation the server wrote for it (what `undo` takes back, a Done's cascade and all), or null when it wrote none; resolves with `settled`. */
+  mutate<N extends MutationName>(name: N, args: MutationArgs[N]): { settled: Promise<void>; op: Promise<string | null> };
   createSession(body: CreateSessionBody): { id: string; turnId: string; settled: Promise<void> };
   /** `attachments`: ids from `attach`; the turn waits until every one is `ready` (work 126, D2). */
   send(sessionId: string, input: string, o?: { ifBusy?: IfBusy; attachments?: string[] }): { turnId: string; settled: Promise<void> };
