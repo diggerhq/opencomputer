@@ -103,7 +103,8 @@ export const LIVE_CHECK_MAX = 500;
 // ---------------------------------------------------------------- the socket (section 38)
 
 export type ClientFrame =
-  | { t: "hello"; protocol: number }
+  /** `things`: the client reads threads with parents; one that does not say so is sent tracks and places (`FeedPush.legacy`), once Org sends them. */
+  | { t: "hello"; protocol: number; things?: boolean }
   | { t: "sub"; stream: string; after?: string; kinds?: string[] }
   | { t: "unsub"; stream: string }
   | { t: "block"; session: string; blockId: string }
@@ -158,6 +159,8 @@ export interface LiveAttachment {
   /** `hello` arrived. */
   h: boolean;
   k?: string[];
+  /** Its `hello` announced `things`. */
+  t?: 1;
   f: boolean;
   w: Record<string, 1 | 2 | 3>;
   /** When the edge last confirmed the credential, in seconds: kept here because Live's memory does not outlive hibernation. */
