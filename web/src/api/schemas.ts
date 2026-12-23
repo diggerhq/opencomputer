@@ -278,6 +278,8 @@ export const InspectSessionSchema = z.looseObject({
   // On the list's rows; not on a single session's read.
   parentSession: z.string().nullable().optional(),
   trackId: z.string().nullable().optional(),
+  // When it was marked Done; absent before the server carries it.
+  doneAt: z.string().nullable().optional(),
 })
 
 export const InspectSessionReplySchema = z.object({

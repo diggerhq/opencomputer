@@ -20,7 +20,15 @@ import type {
 import { cn } from '@/lib/utils'
 import '@/index.css'
 import type { Host } from '../host'
-import { linesOf, openCalls, show, toolsUsed, type Line } from './lines'
+import { useVirtualizer } from '@tanstack/react-virtual'
+import {
+  linesOf,
+  openCalls,
+  show,
+  splitSecrets,
+  toolsUsed,
+  type Line,
+} from './lines'
 import { computerOf, eventsOf, listSessions, sessionOf, usageOf } from './reads'
 import {
   leaveInspect,
@@ -39,11 +47,19 @@ import { useLog, type Log } from './use-log'
 // mono and dense. Steer and interrupt are allowed here; answering, Done,
 // moving and deleting are the app's.
 
-type State = 'running' | 'needs you' | 'failed' | 'idle' | 'asleep' | 'archived'
+type State =
+  | 'running'
+  | 'needs you'
+  | 'failed'
+  | 'done'
+  | 'idle'
+  | 'asleep'
+  | 'archived'
 const STATES: State[] = [
   'running',
   'needs you',
   'failed',
+  'done',
   'idle',
   'asleep',
   'archived',
@@ -54,6 +70,8 @@ function stateOf(s: InspectSession): State {
     return 'needs you'
   if (s.status === 'running' || s.status === 'starting') return 'running'
   if (s.lastTurn?.status === 'failed') return 'failed'
+  // Marked Done in the app; rows before the migration carry no `doneAt`.
+  if (s.doneAt) return 'done'
   if (s.archived) return 'archived'
   if (s.status === 'suspended') return 'asleep'
   return 'idle'
@@ -64,14 +82,16 @@ const MARK: Record<State, string> = {
   running: '○',
   'needs you': '●',
   failed: '✕',
-  idle: '✓',
-  asleep: '✓',
-  archived: '✓',
+  done: '✓',
+  idle: '·',
+  asleep: '·',
+  archived: '·',
 }
 const TONE: Record<State, string> = {
   running: 'text-live',
   'needs you': 'text-status-pending',
   failed: 'text-status-error',
+  done: 'text-muted-foreground',
   idle: 'text-faint',
   asleep: 'text-faint',
   archived: 'text-faint',
@@ -82,8 +102,8 @@ function ago(iso: string, now: number): string {
   if (s < 60) return 'now'
   if (s < 3600) return `${Math.floor(s / 60)}m`
   if (s < 86400) return `${Math.floor(s / 3600)}h`
-  if (s < 86400 * 30) return `${Math.floor(s / 86400)}d`
-  return new Date(iso).toISOString().slice(0, 10)
+  if (s < 86400 * 365) return `${Math.floor(s / 86400)}d`
+  return `${Math.floor(s / (86400 * 365))}y`
 }
 
 const typing = (t: EventTarget | null) =>
@@ -247,7 +267,9 @@ export default function Inspect({ host, base }: { host: Host; base: string }) {
         >
           {shown.map((s) => {
             const st = stateOf(s)
-            const root = rootOf(s, byId)
+            const parent = s.parentSession
+              ? (byId.get(s.parentSession)?.title ?? s.parentSession)
+              : null
             return (
               <a
                 key={s.id}
@@ -270,7 +292,16 @@ export default function Inspect({ host, base }: { host: Host; base: string }) {
                 <span className={cn('truncate', TONE[st])}>
                   {MARK[st]} {st}
                 </span>
-                <span className="min-w-0 truncate">
+                <span
+                  className="min-w-0 truncate"
+                  title={parent ? `started by ${parent}` : undefined}
+                >
+                  {parent && (
+                    <span className="text-faint">
+                      {parent.length > 24 ? `${parent.slice(0, 23)}…` : parent}{' '}
+                      ›{' '}
+                    </span>
+                  )}
                   <span
                     className={cn(
                       s.id === open ? 'text-strong' : 'text-foreground',
@@ -278,7 +309,6 @@ export default function Inspect({ host, base }: { host: Host; base: string }) {
                   >
                     {s.title || s.id}
                   </span>
-                  {root && <i className="text-faint"> in {root.title}</i>}
                 </span>
                 <span className="text-faint text-right">
                   {ago(s.lastActiveAt, now)}
@@ -317,22 +347,8 @@ export default function Inspect({ host, base }: { host: Host; base: string }) {
   )
 }
 
-// The thread at the top of `s`'s parents, when it has one.
-function rootOf(
-  s: InspectSession,
-  byId: Map<string, InspectSession>,
-): InspectSession | null {
-  let at = s
-  for (let i = 0; i < 20 && at.parentSession; i++) {
-    const up = byId.get(at.parentSession)
-    if (!up) break
-    at = up
-  }
-  return at === s ? null : at
-}
-
-// The threads above `s`, the top first; one the list does not hold (a
-// track's agent) by its id, and the walk stops there.
+// The threads above `s`, the top first; one the list does not hold by its
+// id, and the walk stops there.
 function pathOf(
   s: InspectSession | null,
   byId: Map<string, InspectSession>,
@@ -502,6 +518,47 @@ const KIND: Record<Line['kind'], string> = {
   gap: 'text-status-error',
 }
 
+// A body longer than this is drawn folded until asked for: its head only.
+const FOLD_LINES = 40
+const FOLD_CHARS = 4000
+// A row's height before it is measured: a line, and its body as drawn.
+const LINE_PX = 20
+
+function folded(body: string): { head: string; lines: number } | null {
+  if (body.length <= FOLD_CHARS) {
+    let n = 0
+    for (let i = body.indexOf('\n'); i >= 0; i = body.indexOf('\n', i + 1))
+      if (++n > FOLD_LINES) break
+    if (n <= FOLD_LINES) return null
+  }
+  let cut = 0
+  for (let i = 0; i < FOLD_LINES && cut >= 0; i++)
+    cut = body.indexOf('\n', cut + (i ? 1 : 0))
+  const head = body.slice(0, Math.min(cut < 0 ? body.length : cut, FOLD_CHARS))
+  let lines = 1
+  for (let i = body.indexOf('\n'); i >= 0; i = body.indexOf('\n', i + 1))
+    lines++
+  return { head, lines }
+}
+
+function estimate(l: Line, open: boolean): number {
+  if (!l.body) return LINE_PX + 2
+  // Wrapped lines are not counted: the measure corrects it.
+  const cap = open ? Infinity : FOLD_LINES + 1
+  let n = 1
+  for (
+    let i = l.body.indexOf('\n');
+    i >= 0 && n < cap;
+    i = l.body.indexOf('\n', i + 1)
+  )
+    n++
+  const folds = !open && (n >= cap || l.body.length > FOLD_CHARS)
+  return LINE_PX * (1 + (folds ? FOLD_LINES + 1 : n)) + 2
+}
+
+const kb = (n: number) =>
+  n < 1024 ? `${n} B` : `${(n / 1024).toFixed(n < 10240 ? 1 : 0)} KB`
+
 function Transcript({
   client,
   base,
@@ -524,8 +581,11 @@ function Transcript({
     [log.events, log.gaps],
   )
   const box = useRef<HTMLDivElement>(null)
+  const sizer = useRef<HTMLDivElement>(null)
+  // The reader is at the bottom: new lines keep it there. Scrolling up lets go.
   const atBottom = useRef(true)
-  const heightBefore = useRef<number | null>(null)
+  // Bodies opened in full, by line key: kept while their rows scroll out.
+  const [opened, setOpened] = useState<ReadonlySet<string>>(new Set())
 
   // Where a deep link points: its seq, or the first event of its call.
   const [target, setTarget] = useState<number | null>(route.seq)
@@ -543,131 +603,235 @@ function Transcript({
   }, [route.call, route.seq, findCall])
   const shownTarget = route.seq ?? target
 
+  // Rows: the head (earlier events, or the start), every line, the tail.
+  const count = lines.length + 2
+  const v = useVirtualizer({
+    count,
+    getScrollElement: () => box.current,
+    estimateSize: (i) =>
+      i === 0 || i === count - 1
+        ? 28
+        : estimate(lines[i - 1], opened.has(lines[i - 1].key)),
+    getItemKey: (i) =>
+      i === 0 ? 'head' : i === count - 1 ? 'tail' : lines[i - 1].key,
+    overscan: 12,
+    paddingStart: 8,
+    paddingEnd: 8,
+  })
+
   // Read back until the target is held.
   const first = log.events[0]?.seq ?? null
-  const { earlier, loading, loadEarlier } = log
+  const { earlier, loading, loadTo } = log
   useEffect(() => {
     if (shownTarget === null || first === null || loading) return
-    if (first > shownTarget && earlier) {
-      if (box.current) heightBefore.current = box.current.scrollHeight
-      void loadEarlier()
-    }
-  }, [shownTarget, first, earlier, loading, loadEarlier])
+    if (first > shownTarget && earlier) void loadTo(shownTarget)
+  }, [shownTarget, first, earlier, loading, loadTo])
 
-  // Follow the tail while at the bottom; keep the place when older lines land on top.
-  const scrolledTo = useRef<number | null>(null)
-  useLayoutEffect(() => {
+  // The line at the top of the view and how far above it the view starts:
+  // where to put the view back when older lines land above it.
+  const anchor = useRef<{ key: string; offset: number } | null>(null)
+  const keep = () => {
     const el = box.current
     if (!el) return
-    if (heightBefore.current !== null) {
-      el.scrollTop += el.scrollHeight - heightBefore.current
-      heightBefore.current = null
-    }
+    const top = v
+      .getVirtualItems()
+      .find((it) => it.end > el.scrollTop && it.index > 0)
+    anchor.current = top
+      ? { key: String(top.key), offset: top.start - el.scrollTop }
+      : null
+  }
+
+  const scrolledTo = useRef<number | null>(null)
+  const prepended = useRef(log.prepended)
+  useLayoutEffect(() => {
+    // A deep link: its line, centred, once it is held.
     if (shownTarget !== null && scrolledTo.current !== shownTarget) {
-      const line = el.querySelector(`[data-seq="${shownTarget}"]`)
-      if (line) {
-        line.scrollIntoView({ block: 'center' })
-        scrolledTo.current = shownTarget
+      const at = lines.findIndex((l) => l.seq >= shownTarget)
+      const held = first !== null && (first <= shownTarget || !earlier)
+      if (at >= 0 && held) {
         atBottom.current = false
+        scrolledTo.current = shownTarget
+        // Centred, unless that would hide its head: a tall row starts the view.
+        const size = v.measurementsCache[at + 1]?.size ?? 0
+        const tall = size > (box.current?.clientHeight ?? 0) / 2
+        v.scrollToIndex(at + 1, { align: tall ? 'start' : 'center' })
+        prepended.current = log.prepended
         return
       }
     }
-    if (atBottom.current) el.scrollTop = el.scrollHeight
-  }, [lines, log.streaming, shownTarget])
+    // Older lines above: the same line stays where it was.
+    if (prepended.current !== log.prepended) {
+      prepended.current = log.prepended
+      const a = anchor.current
+      if (a && !atBottom.current) {
+        const at = lines.findIndex((l) => l.key === a.key)
+        const m = at >= 0 ? v.measurementsCache[at + 1] : undefined
+        if (m) v.scrollToOffset(m.start - a.offset)
+        return
+      }
+    }
+    if (atBottom.current) v.scrollToIndex(count - 1, { align: 'end' })
+  }, [lines, log.prepended, shownTarget, first, earlier, count, v])
+
+  // Rows measured taller (streaming text, a body opened, wrapped lines) keep
+  // the reader at the bottom when they were there.
+  useEffect(() => {
+    const el = box.current
+    const s = sizer.current
+    if (!el || !s) return
+    const ro = new ResizeObserver(() => {
+      if (atBottom.current) el.scrollTop = el.scrollHeight
+    })
+    ro.observe(s)
+    return () => ro.disconnect()
+  }, [])
 
   const older = () => {
     if (!log.earlier || log.loading) return
-    if (box.current) heightBefore.current = box.current.scrollHeight
+    keep()
     void log.loadEarlier()
   }
 
   const running = !!row && (row.status === 'running' || !!row.activeTurnId)
+  const head = (
+    <div className="px-3 pb-1">
+      {log.earlier ? (
+        <button
+          type="button"
+          className="text-faint hover:text-strong"
+          onClick={older}
+        >
+          {log.loading ? 'reading earlier events…' : '↑ earlier events'}
+        </button>
+      ) : (
+        log.events.length > 0 && (
+          <span className="text-faint">※ the start of the log</span>
+        )
+      )}
+      {log.error && (
+        <div className="text-status-error">
+          could not read earlier events: {log.error}
+        </div>
+      )}
+    </div>
+  )
+  const tail = (
+    <>
+      {log.streaming.map((b) => (
+        <div
+          key={b.blockId}
+          className={cn(
+            'px-3 pl-[calc(7ch+0.75rem)] whitespace-pre-wrap',
+            b.type.startsWith('reasoning')
+              ? 'text-muted-foreground italic'
+              : 'text-foreground',
+          )}
+        >
+          <span className="caret-end">
+            {b.type.startsWith('reasoning') ? '✻ ' : '● '}
+            {b.text}
+          </span>
+        </div>
+      ))}
+      <div className="text-faint px-3 pt-1 pl-[calc(7ch+0.75rem)]">
+        {running ? (
+          <span className="text-live">○ working… (interrupt below)</span>
+        ) : row ? (
+          `■ ${row.status}${row.archived ? ', archived' : ''}`
+        ) : (
+          ''
+        )}
+      </div>
+    </>
+  )
+
   return (
     <>
       <div
         ref={box}
-        className="min-h-0 flex-1 overflow-y-auto py-2"
+        data-slot="inspect-transcript"
+        className="min-h-0 flex-1 overflow-y-auto [overflow-anchor:none]"
         onScroll={(e) => {
           const el = e.currentTarget
           atBottom.current =
             el.scrollHeight - el.scrollTop - el.clientHeight < 24
+          keep()
           if (el.scrollTop < 40) older()
         }}
       >
-        <div className="px-3 pb-1">
-          {log.earlier ? (
-            <button
-              type="button"
-              className="text-faint hover:text-strong"
-              onClick={older}
-            >
-              {log.loading ? 'reading earlier events…' : '↑ earlier events'}
-            </button>
-          ) : (
-            log.events.length > 0 && (
-              <span className="text-faint">※ the start of the log</span>
+        <div
+          ref={sizer}
+          className="relative w-full"
+          style={{ height: v.getTotalSize() }}
+        >
+          {v.getVirtualItems().map((it) => {
+            const l =
+              it.index === 0 || it.index === count - 1
+                ? null
+                : lines[it.index - 1]
+            return (
+              <div
+                key={it.key}
+                data-index={it.index}
+                ref={v.measureElement}
+                className="absolute top-0 left-0 w-full"
+                style={{ transform: `translateY(${it.start}px)` }}
+              >
+                {it.index === 0 ? (
+                  head
+                ) : !l ? (
+                  tail
+                ) : (
+                  <TermLine
+                    line={l}
+                    on={
+                      l.seq === shownTarget ||
+                      (!!route.call && l.callId === route.call)
+                    }
+                    open={opened.has(l.key)}
+                    toggle={() =>
+                      setOpened((o) => {
+                        const n = new Set(o)
+                        if (!n.delete(l.key)) n.add(l.key)
+                        return n
+                      })
+                    }
+                    link={() =>
+                      writeRoute(
+                        base,
+                        {
+                          thread: sid,
+                          tab: 'transcript',
+                          seq: l.seq,
+                          call: null,
+                        },
+                        location.search,
+                      )
+                    }
+                    pick={() =>
+                      go({
+                        thread: sid,
+                        tab: 'transcript',
+                        seq: l.seq,
+                        call: null,
+                      })
+                    }
+                    pickCall={
+                      l.callId
+                        ? () =>
+                            go({
+                              thread: sid,
+                              tab: 'transcript',
+                              seq: null,
+                              call: l.callId!,
+                            })
+                        : undefined
+                    }
+                  />
+                )}
+              </div>
             )
-          )}
-          {log.error && (
-            <div className="text-status-error">
-              could not read earlier events: {log.error}
-            </div>
-          )}
-        </div>
-        {lines.map((l) => (
-          <TermLine
-            key={l.key}
-            line={l}
-            on={
-              l.seq === shownTarget || (!!route.call && l.callId === route.call)
-            }
-            link={() =>
-              writeRoute(
-                base,
-                { thread: sid, tab: 'transcript', seq: l.seq, call: null },
-                location.search,
-              )
-            }
-            pick={() =>
-              go({ thread: sid, tab: 'transcript', seq: l.seq, call: null })
-            }
-            pickCall={
-              l.callId
-                ? () =>
-                    go({
-                      thread: sid,
-                      tab: 'transcript',
-                      seq: null,
-                      call: l.callId!,
-                    })
-                : undefined
-            }
-          />
-        ))}
-        {log.streaming.map((b) => (
-          <div
-            key={b.blockId}
-            className={cn(
-              'px-3 pl-[calc(7ch+0.75rem)] whitespace-pre-wrap',
-              b.type.startsWith('reasoning')
-                ? 'text-muted-foreground italic'
-                : 'text-foreground',
-            )}
-          >
-            <span className="caret-end">
-              {b.type.startsWith('reasoning') ? '✻ ' : '● '}
-              {b.text}
-            </span>
-          </div>
-        ))}
-        <div className="text-faint px-3 pt-1 pl-[calc(7ch+0.75rem)]">
-          {running ? (
-            <span className="text-live">○ working… (interrupt below)</span>
-          ) : row ? (
-            `■ ${row.status}${row.archived ? ', archived' : ''}`
-          ) : (
-            ''
-          )}
+          })}
         </div>
       </div>
       <Prompt client={client} sid={sid} running={running} row={row} />
@@ -675,15 +839,68 @@ function Transcript({
   )
 }
 
+// Text with the runner's `[secret:NAME]` marks drawn apart.
+function Redacted({ text }: { text: string }) {
+  return splitSecrets(text).map((p, i) =>
+    p.secret ? (
+      <mark
+        key={i}
+        className="text-status-pending rounded-sm bg-[color-mix(in_oklab,var(--status-pending)_15%,transparent)] px-0.5"
+        title="redacted by the runner: a secret's value was here"
+      >
+        {p.text}
+      </mark>
+    ) : (
+      p.text
+    ),
+  )
+}
+
+function Body({
+  body,
+  open,
+  toggle,
+}: {
+  body: string
+  open: boolean
+  toggle: () => void
+}) {
+  // Counting a 64K body's lines is work: once per body.
+  const fold = useMemo(() => folded(body), [body])
+  const cls =
+    'text-muted-foreground pl-[2ch] font-mono whitespace-pre-wrap not-italic'
+  if (!fold) return <pre className={cls}>{<Redacted text={body} />}</pre>
+  return (
+    <>
+      <pre className={cls}>
+        {open ? <Redacted text={body} /> : <Redacted text={fold.head} />}
+      </pre>
+      <button
+        type="button"
+        className="text-faint hover:text-strong pl-[2ch] not-italic"
+        onClick={toggle}
+      >
+        {open
+          ? `▴ fold back to the first ${FOLD_LINES} lines`
+          : `▾ all of it: ${fmt(fold.lines)} ${fold.lines === 1 ? 'line' : 'lines'}, ${kb(body.length)}`}
+      </button>
+    </>
+  )
+}
+
 function TermLine({
   line: l,
   on,
+  open,
+  toggle,
   link,
   pick,
   pickCall,
 }: {
   line: Line
   on: boolean
+  open: boolean
+  toggle: () => void
   link: () => string
   pick: () => void
   pickCall?: () => void
@@ -706,19 +923,19 @@ function TermLine({
         {l.seq}
       </button>
       <div className="min-w-0 flex-1">
-        <div className="break-words whitespace-pre-wrap">
-          {l.text}
-          {l.meta && (
+        <div className="[overflow-wrap:anywhere] whitespace-pre-wrap">
+          <Redacted text={l.text} />
+          {(l.meta || l.secrets) && (
             <span className="text-faint not-italic">
               {'   '}
-              {l.meta}
+              {[l.meta, l.secrets && `redacted: ${l.secrets.join(', ')}`]
+                .filter(Boolean)
+                .join(' · ')}
             </span>
           )}
         </div>
         {l.body !== undefined && l.body !== '' && (
-          <pre className="text-muted-foreground pl-[2ch] font-mono break-words whitespace-pre-wrap not-italic">
-            {l.body}
-          </pre>
+          <Body body={l.body} open={open} toggle={toggle} />
         )}
       </div>
       <span className="bg-background absolute top-0 right-3 hidden gap-3 px-1 not-italic group-hover:flex">
@@ -828,9 +1045,7 @@ function Kv({ k, children }: { k: string; children: ReactNode }) {
   return (
     <div className="flex gap-[1ch] px-3">
       <i className="text-faint w-[14ch] flex-none not-italic">{k}</i>
-      <div className="min-w-0 flex-1 break-words whitespace-pre-wrap">
-        {children}
-      </div>
+      <div className="min-w-0 flex-1 whitespace-pre-wrap">{children}</div>
     </div>
   )
 }

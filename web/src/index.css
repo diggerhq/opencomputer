@@ -506,6 +506,10 @@ html:has(.surface) :where(p, li, h1, h2, h3) {
 html:has(.surface) pre {
   overflow-wrap: normal;
 }
+/* Inspect draws raw output: a line with no break point still wraps. */
+html:has(.surface) .inspect pre {
+  overflow-wrap: anywhere;
+}
 html:has(.surface) .font-medium,
 html:has(.surface) .font-semibold,
 html:has(.surface) .font-bold {

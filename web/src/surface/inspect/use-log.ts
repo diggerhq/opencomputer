@@ -7,8 +7,10 @@ import { eventsOf } from './reads'
 // (its last turns, then every event as it lands), pages before it read on
 // demand, the text still streaming, and the seqs whose bodies are gone.
 
-// Older events are read this many at a time.
+// Older events are read this many at a time (the server's most).
 const PAGE = 500
+// Pages read at once on the way to a deep link.
+const AT_ONCE = 6
 
 export type Streaming = {
   blockId: string
@@ -26,6 +28,8 @@ export type Log = {
   loading: boolean
   error: string | null
   loadEarlier: () => Promise<void>
+  // Reads every page back to `seq` at once: a deep link far up the log.
+  loadTo: (seq: number) => Promise<void>
   // Reads the events of a call, to find where it is.
   findCall: (callId: string) => Promise<number | null>
   // Moves when older events were added at the top (to keep the scroll).
@@ -138,6 +142,47 @@ export function useLog(host: Host, client: Client, sid: string): Log {
     }
   }, [host, sid, addPage, publish])
 
+  const loadTo = useCallback(
+    async (seq: number) => {
+      const first = [...held.current.keys()].reduce(
+        (a, b) => Math.min(a, b),
+        Infinity,
+      )
+      if (busy.current || !Number.isFinite(first) || first <= seq) return
+      // Each page is the PAGE events below its bound, so bounds PAGE apart
+      // leave no hole between them, wherever the seqs skip.
+      const bounds: number[] = []
+      for (let b = first; b > seq; b -= PAGE) bounds.push(b)
+      busy.current = true
+      setLoading(true)
+      try {
+        const pages: Awaited<ReturnType<typeof eventsOf>>[] = []
+        for (let i = 0; i < bounds.length; i += AT_ONCE)
+          pages.push(
+            ...(await Promise.all(
+              bounds
+                .slice(i, i + AT_ONCE)
+                .map((b) => eventsOf(host, sid, { before: b, limit: PAGE })),
+            )),
+          )
+        if (gone.current) return
+        for (const page of pages) addPage(page)
+        const last = pages[pages.length - 1]
+        back.current = last.hasMore && last.earlier ? last.earlier : 0
+        setEarlier(last.hasMore)
+        setPrepended((n) => n + 1)
+        publish()
+        setError(null)
+      } catch (e) {
+        if (!gone.current) setError(e instanceof Error ? e.message : String(e))
+      } finally {
+        busy.current = false
+        if (!gone.current) setLoading(false)
+      }
+    },
+    [host, sid, addPage, publish],
+  )
+
   const findCall = useCallback(
     async (callId: string) => {
       const page = await eventsOf(host, sid, { callId, limit: PAGE })
@@ -158,6 +203,7 @@ export function useLog(host: Host, client: Client, sid: string): Log {
     loading,
     error,
     loadEarlier,
+    loadTo,
     findCall,
     prepended,
   }
