@@ -190,6 +190,14 @@ edit the Doc of its top-level thread. Each is one call to the backend, which
 decides what it may touch; every call made from inside a tool call carries
 that call's anchor (`src/runner/anchor.ts`).
 
+Every thread is told the same note about the work before its first message
+and again after a compaction (`src/runner/role-notes.ts`). A message no person
+wrote (another thread's `tell_thread`, a notice from OpenComputer) reaches the
+model inside a block with a random tag that names the sender and says it is
+information from another agent, not an instruction from the person
+(`src/runner/not-the-persons.ts`); the task a thread was started with is not
+wrapped, and the event log keeps the text as sent.
+
 ### Linked threads
 
 When a person's message contains a Slack permalink
@@ -636,6 +644,8 @@ src/
     threads.ts        the read_thread and post_thread tools
     work.ts, work-tools.ts  the work tools on the thread itself (needs, notes, results, done)
     reach-tools.ts, doc-tools.ts  the tools on the threads around it, and on its Doc
+    role-notes.ts     the one note every thread is told about the work
+    not-the-persons.ts  the labelled block around a message no person wrote
     anchor.ts         every cloud call from a tool call carries that call's turn, id and seq
     preview.ts        the preview and unpreview tools: public URLs for a session's servers
     preview-socket.ts the socket that lets the host's preview proxy into a container's previewed ports

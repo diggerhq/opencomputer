@@ -46,6 +46,8 @@ export interface SentFrom {
   attachments?: ApiAttachment[];
   /** The surface it was typed on (design 022 3.1), from the `api` frame; absent: no surface sent it. */
   surfaceId?: string;
+  /** No person wrote it (026 5.7): who did, as the model is told (not-the-persons.ts); absent: a person. */
+  sender?: string;
 }
 
 /** What the tap needs from the runner. */

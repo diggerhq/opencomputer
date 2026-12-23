@@ -48,6 +48,7 @@ import type { Session } from '../session.js';
 import type { Attachment } from '../attachments.js';
 import type { AskAnswer } from './asks.js';
 import { mayAnswer, prompts } from '../prompts.js';
+import { senderOf } from '../not-the-persons.js';
 import { type IfBusy, messageOrigin, type SentFrom, Tap } from './tap.js';
 import type { ApiWrite } from './write-events.js';
 import { WRITES } from '../../api/schema-methods.js';
@@ -337,7 +338,9 @@ export class SessionApi implements Writer {
 
   /** A message as Session.send passes it to the tap. */
   private sentFrom(w: Waiting): SentFrom {
-    return { actor: w.actor, turnId: w.turnId, attachments: w.attachments, surfaceId: w.surfaceId };
+    // Not the person's (026 5.7): an agent's or the platform's message, but for the task a thread was started with.
+    const sender = this.log.fold.turns().some((t) => t.id !== w.turnId) ? senderOf(w.actor) : undefined;
+    return { actor: w.actor, turnId: w.turnId, attachments: w.attachments, surfaceId: w.surfaceId, ...(sender ? { sender } : {}) };
   }
 
   /** A turn ended: the next queued one starts. */
