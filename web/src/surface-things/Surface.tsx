@@ -302,7 +302,8 @@ export function Surface({
   // Made in an effect: a closed surface is never reused (StrictMode mounts twice).
   const [surface, setSurface] = useState<SurfaceApi | null>(null)
   useEffect(() => {
-    const key = `oc-surface:${host.principal.org}:${host.principal.subject}`
+    // Its own, as its database is (store/idb.ts): what the other tree keeps has another shape.
+    const key = `oc-things:${host.principal.org}:${host.principal.subject}`
     const made = createSurface({
       host,
       storage: idbStorage(host.principal),
