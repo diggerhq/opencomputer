@@ -278,12 +278,57 @@ interface OldTrack {
   id: string;
   name: string | null;
   name_by: string | null;
+  owner: string;
   agent_session: string;
   position: number;
   keep: number;
   done_at: number | null;
   outcome: string | null;
   created_by: string;
+  audience: string;
+}
+
+/**
+ * A track whose agent's session is gone still groups its threads: it becomes a plain top-level thread
+ * with the gone session's id, the track's name, and no machine (nothing runs it, and no host is told of
+ * it), so the threads that were in it stay together. Not for a track with no thread left in it.
+ */
+function standIn(sql: Sql, now: number): void {
+  for (const t of sql.exec<OldTrack>("SELECT * FROM track WHERE agent_session NOT IN (SELECT id FROM session)")) {
+    const inIt = sql.exec<{ created_at: number; summary: string }>(
+      "SELECT session.created_at, session.summary FROM place JOIN session ON session.id = place.session_id WHERE place.track_id = ? ORDER BY session.created_at",
+      t.id,
+    );
+    if (inIt.length === 0) continue;
+    let settings: unknown = null;
+    try {
+      settings = (JSON.parse(inIt[0]!.summary) as { settings?: unknown }).settings ?? null;
+    } catch {
+      settings = null;
+    }
+    const summary = {
+      lastSeq: 0, logEpoch: 1, epochStartSeq: 0, status: "idle", title: null,
+      settings: settings ?? { model: null, effort: null, mode: null, speed: null },
+      activeTurnId: null, queued: [], asks: [], subagents: [], lastTurn: null, lastText: null,
+      context: { usedTokens: null, windowTokens: null }, lastActiveAt: null, syncedAt: null, revision: 0, lastAgentSeq: 0, agentTitle: null, inbox: [],
+    };
+    const created = Math.min(now, inIt[0]!.created_at);
+    sql.exec("DELETE FROM gone WHERE kind = 'session' AND id = ?", t.agent_session);
+    sql.exec(
+      `INSERT INTO session (id, owner, origin, machine, role, created_at, created_by, title, title_by, summary, last_active_at, version, audience)
+       VALUES (?, ?, ?, '', NULL, ?, ?, ?, ?, ?, ?, 0, ?)`,
+      t.agent_session,
+      t.owner,
+      JSON.stringify({ type: "app", client: null, slack: null }),
+      created,
+      t.created_by,
+      t.name,
+      t.name !== null ? t.name_by : null,
+      JSON.stringify(summary),
+      created,
+      t.audience,
+    );
+  }
 }
 
 /**
@@ -292,6 +337,7 @@ interface OldTrack {
  * client takes a new snapshot: no `place` or `track` row is sent after it.
  */
 function copyTracks(sql: Sql, now: number): void {
+  standIn(sql, now);
   const sessions = sql.exec<{ id: string; owner: string; role: string | null; created_at: number; last_active_at: number | null; summary: string; audience: string }>(
     "SELECT id, owner, role, created_at, last_active_at, summary, audience FROM session",
   );
@@ -300,7 +346,7 @@ function copyTracks(sql: Sql, now: number): void {
   const tracks = sql.exec<OldTrack>("SELECT * FROM track");
   // Rule 9: a start session that never ran a turn is not copied; the alarm removes it.
   const skipped = new Set(sessions.filter((s) => s.role === "start" && turnless(s.summary)).map((s) => s.id));
-  /** Rule 1: the thread a track became, its agent's session. A track whose agent's session is gone became none. */
+  /** Rule 1: the thread a track became, its agent's session (a stand-in for one that is gone, `standIn`). An empty track whose agent's session is gone became none. */
   const threadOf = new Map<string, string>();
   for (const t of tracks) if (byId.has(t.agent_session) && !skipped.has(t.agent_session)) threadOf.set(t.id, t.agent_session);
   const agentOf = new Map([...threadOf].map(([track, session]) => [session, track]));

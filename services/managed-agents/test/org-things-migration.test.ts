@@ -251,7 +251,7 @@ function fixture(sql: Sql, at: number): void {
 /** What each thread needs its person for, read from the store of the build before: `thread reason`. */
 function neededBefore(sql: Sql): { set: string[]; settled: string[] } {
   const live = new Set(sql.exec<{ id: string; role: string | null; summary: string }>("SELECT id, role, summary FROM session").map((r) => r.id));
-  const became = new Map(sql.exec<{ id: string; agent_session: string }>("SELECT id, agent_session FROM track").filter((r) => live.has(r.agent_session)).map((r) => [r.id, r.agent_session]));
+  const became = new Map(sql.exec<{ id: string; agent_session: string }>("SELECT id, agent_session FROM track").filter((r) => live.has(r.agent_session) || sql.exec("SELECT 1 FROM place WHERE track_id = ? AND session_id IN (SELECT id FROM session) LIMIT 1", r.id).length > 0).map((r) => [r.id, r.agent_session]));
   const set: string[] = [];
   const settled: string[] = [];
   for (const p of sql.exec<{ session_id: string; attention: string | null; ready_seq: number | null; ready_what: string | null; owner: string }>(
@@ -345,9 +345,10 @@ describe("tracks become threads with parents (work 174 5.1)", () => {
       expect(thread(sql, AG3)).toMatchObject({ was_track: t(3), done_at: null, outcome: null, earlier_at: null });
       expect(thread(sql, OPEN_IN_3)).toMatchObject({ parent_session: AG3, done_at: null });
       expect(thread(sql, DONE_IN_3)).toMatchObject({ parent_session: AG3, done_at: at - 5 * DAY, outcome: "done" });
-      // A track whose agent is gone became no thread: its threads are as they were among themselves.
-      expect(sql.exec("SELECT COUNT(*) AS n FROM session WHERE was_track = ?", t(4))).toEqual([{ n: 0 }]);
-      expect(thread(sql, ORPHAN)).toMatchObject({ parent_session: null, thing_since: created(ORPHAN) });
+      // A track whose agent's session is gone: a plain thread stands in for it, with no machine, and its threads stay under it.
+      expect(thread(sql, GONE)).toMatchObject({ parent_session: null, was_track: t(4), title: "Track 4", role: null, owner: "usr_a", audience: "org", done_at: null, thing_since: created(ORPHAN), blocked: 0 });
+      expect(sql.exec("SELECT machine, summary FROM session WHERE id = ?", GONE).map((r) => ({ machine: r.machine, status: (JSON.parse(r.summary as string) as { status: string }).status }))).toEqual([{ machine: "", status: "idle" }]);
+      expect(thread(sql, ORPHAN)).toMatchObject({ parent_session: GONE, thing_since: null });
       expect(thread(sql, ORPHAN_CHILD)).toMatchObject({ parent_session: ORPHAN, placed_by: `agent:${ORPHAN}` });
       // 4, 5: in a track; under the track's thread, or under its own parent.
       expect(thread(sql, IN_TRACK)).toMatchObject({ parent_session: AG1, placed_by: "user:usr_a", thing_since: null });
@@ -395,8 +396,8 @@ describe("tracks become threads with parents (work 174 5.1)", () => {
       expect(proposals[prp(4)]).toEqual({ target: OUTSIDE, args: { trackId: null }, state: "open" });
       expect(proposals[prp(5)]).toMatchObject({ target: FRESH, state: "void" });
       expect(proposals[prp(6)]).toEqual({ target: AG1, args: { baseRev: 2, text: "Goal, edited", spans: [] }, state: "open" });
-      expect(proposals[prp(7)]).toMatchObject({ target: t(4), state: "void" });
-      expect(proposals[prp(8)]).toMatchObject({ target: ORPHAN, state: "void" });
+      expect(proposals[prp(7)]).toMatchObject({ target: GONE, state: "open" });
+      expect(proposals[prp(8)]).toMatchObject({ target: ORPHAN, state: "open" });
       expect(proposals[prp(9)]).toMatchObject({ target: OPEN_IN_3, state: "dismissed" });
       // 19: the Doc and its revisions are the thread's, read by the thread or by the track it was.
       for (const id of [AG1, t(1), CHILD]) expect(doc(sql, A, id)).toMatchObject({ id: AG1, sessionId: AG1, rev: 2, text: "Goal\nShip it", spans: [{ from: 0, to: 1, by: "user:usr_a" }] });
@@ -442,6 +443,15 @@ describe("tracks become threads with parents (work 174 5.1)", () => {
     });
   });
 
+  it("an empty track whose agent's session is gone becomes no thread", async () => {
+    await withActor("empty", async (org, sql) => {
+      fixture(sql, Date.now());
+      ins(sql, "track", { id: t(77), owner: "usr_a", name: "Nothing in it", name_by: "user:usr_a", agent_session: s(77), position: 7, keep: 0, created_by: "user:usr_a", version: 12, audience: "org" });
+      await org.feed(A, {});
+      expect(sql.exec("SELECT id FROM session WHERE was_track = ? OR id = ?", t(77), s(77))).toEqual([]);
+    });
+  });
+
   it("stamps 500 rows to a version", async () => {
     await withActor("stamp", async (org, sql) => {
       fixture(sql, Date.now());
@@ -472,11 +482,11 @@ describe("the checks of the migration (work 174 5.2)", () => {
       const before = neededBefore(sql);
       // The fixture has every reason: attention, an unseen ready mark, each kind of proposal, a harness ask.
       for (const reason of [" asks: ", " ready at ", " proposes done ", " proposes move ", " proposes edit ", " ask "]) expect(before.set.some((r) => r.includes(reason)), reason).toBe(true);
-      expect(before.set).toHaveLength(10);
+      expect(before.set).toHaveLength(12);
       await org.feed(A, {});
       expect(neededAfter(sql)).toEqual(before.set);
-      // What it settles instead of carrying: the wrap (rule 17), and what was on or into a track that became no thread.
-      expect(before.settled).toEqual([prp(5), prp(7), prp(8)]);
+      // What it settles instead of carrying: the wrap (rule 17). What was on or into the track whose agent is gone is carried to its stand-in.
+      expect(before.settled).toEqual([prp(5)]);
       expect(sql.exec("SELECT id FROM proposal WHERE state = 'void' ORDER BY id").map((r) => r.id)).toEqual(before.settled);
       // The same again once the start sessions that never ran are removed.
       await org.alarm();
@@ -491,14 +501,15 @@ describe("the checks of the migration (work 174 5.2)", () => {
       expect(before).toEqual({ sessions: 25, turnlessStarts: 1, tracks: 4, tracksWithoutAgent: 1, attention: 2, unseenReady: 2 });
       await org.feed(A, {});
       const n = (query: string) => sql.exec<{ n: number }>(query)[0]!.n;
-      expect(n("SELECT COUNT(*) AS n FROM session WHERE was_track IS NOT NULL")).toBe(before.tracks);
-      expect(n("SELECT COUNT(DISTINCT was_track) AS n FROM session")).toBe(before.tracks);
+      // Every track is a thread: the one whose agent is gone by a stand-in, one row more.
+      expect(n("SELECT COUNT(*) AS n FROM session WHERE was_track IS NOT NULL")).toBe(before.tracks + before.tracksWithoutAgent);
+      expect(n("SELECT COUNT(DISTINCT was_track) AS n FROM session")).toBe(before.tracks + before.tracksWithoutAgent);
       expect(n("SELECT COUNT(*) AS n FROM need")).toBe(before.attention);
       expect(n("SELECT COUNT(*) AS n FROM note")).toBe(before.unseenReady);
       // Until the alarm, the turnless start sessions are rows that are no threads.
-      expect(n("SELECT COUNT(*) AS n FROM session WHERE role IS NULL")).toBe(before.sessions - before.turnlessStarts);
+      expect(n("SELECT COUNT(*) AS n FROM session WHERE role IS NULL")).toBe(before.sessions + before.tracksWithoutAgent - before.turnlessStarts);
       await org.alarm();
-      expect(n("SELECT COUNT(*) AS n FROM session")).toBe(before.sessions - before.turnlessStarts);
+      expect(n("SELECT COUNT(*) AS n FROM session")).toBe(before.sessions + before.tracksWithoutAgent - before.turnlessStarts);
       // Every thread's parent is a thread, and none is its own ancestor.
       expect(sql.exec("SELECT id FROM session WHERE parent_session IS NOT NULL AND parent_session NOT IN (SELECT id FROM session)")).toEqual([]);
       const parent = new Map(sql.exec<{ id: string; parent_session: string | null }>("SELECT id, parent_session FROM session").map((r) => [r.id, r.parent_session]));
@@ -512,7 +523,7 @@ describe("the checks of the migration (work 174 5.2)", () => {
     });
   });
 
-  it("after the step, Done on what was a track closes what is under it, and the reply's op undoes all of it", async () => {
+  it("after the step, Done on what was a track closes what its owner reaches under it, and the reply's op undoes all of it", async () => {
     await withActor("done", async (org, sql) => {
       fixture(sql, Date.now());
       await org.feed(A, {});
@@ -521,9 +532,11 @@ describe("the checks of the migration (work 174 5.2)", () => {
       const done = await org.mutate(A, { name: "track.done", args: { tid: t(1), outcome: "shipped" } });
       if ("error" in done) throw new Error(JSON.stringify(done));
       expect(done.opId).toMatch(/^op_/);
-      // Every open thread under it, usr_b's too (design 026 5.4 excepts none).
+      // Every open thread under it that usr_a reaches: usr_b's private thread stays open.
       const closed = before.filter((id) => !open().includes(id));
-      expect(closed).toEqual([AG1, IN_TRACK, CHILD, THEIRS, DEEP_4, DEEP_5, OUTSIDE].sort());
+      expect(closed).toEqual([AG1, IN_TRACK, CHILD, DEEP_4, DEEP_5, OUTSIDE].sort());
+      expect(open()).toContain(THEIRS);
+      expect(sql.exec("SELECT state FROM need WHERE session_id = ?", THEIRS)).toEqual([{ state: "open" }]);
       expect(await org.mutate(A, { name: "undo", args: { opId: done.opId } })).toMatchObject({ protocol: 1 });
       expect(open()).toEqual(before);
     });
@@ -574,7 +587,7 @@ describe("the checks of the migration (work 174 5.2)", () => {
     });
     expect(restored).toEqual(byCount);
     expect(restored.need).toHaveLength(2);
-    expect(restored.session.filter((r) => r.was_track !== null)).toHaveLength(4);
+    expect(restored.session.filter((r) => r.was_track !== null)).toHaveLength(5);
   });
 
   it("a store that already has needs (the stage before) keeps them, and gets no second need for the same thread", async () => {
