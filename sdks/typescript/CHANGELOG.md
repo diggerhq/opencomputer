@@ -14,6 +14,8 @@
 - New `prefetch(sessionId)`: reads the window without following it, so a
   later `events()` has it at once. It resolves with the window, or null when
   it could not be read.
+- New `held(sessionId)`: the window as memory or storage has it, or null,
+  without a request.
 - A reader more than 500 events behind, or reset below everything it holds,
   is given the log's end again in one update instead of reading its way
   there.

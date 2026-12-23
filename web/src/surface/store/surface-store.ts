@@ -440,7 +440,7 @@ export function createSurface(o: SurfaceOptions) {
     document.addEventListener('visibilitychange', changed)
     stops.push(() => document.removeEventListener('visibilitychange', changed))
   }
-  const { watching, begin, watch, earlier, ahead } = watchConversations({ client, store, onServer, meter })
+  const { watching, begin, watch, earlier, ahead, recall } = watchConversations({ client, store, onServer, meter })
 
   // ---- a newer build ----
 
@@ -477,7 +477,13 @@ export function createSurface(o: SurfaceOptions) {
 
   // ---- start ----
 
-  void client.ready.then(() => {
+  let closed = false
+  void client.ready.then(async () => {
+    // The open thread is taken from the device before the first frame, so a reload draws the list
+    // and the conversation at once, not one after the other (work 178).
+    const here = get().loc.thread
+    if (here) await recall(here)
+    if (closed) return
     stops.push(client.feed(['session', 'need', 'note', 'result', 'proposal', 'doc', 'read', 'pref', 'machine', 'op']).subscribe(onFrame))
     stops.push(client.pending().subscribe((pending) => recompose({ pending })))
     stops.push(client.attachments().subscribe(onAttachments))
@@ -913,6 +919,7 @@ export function createSurface(o: SurfaceOptions) {
     ahead,
     ...actions,
     close() {
+      closed = true
       for (const stop of stops) stop()
       for (const w of watching.values()) w.stop()
       client.close()

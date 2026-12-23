@@ -686,6 +686,45 @@ describe("a session's window", () => {
     expect(held.held).toEqual(await eventsOf(w.me, sid));
     expect(eventReads(w, sid).filter((q) => q.startsWith(END))).toHaveLength(1);
   });
+
+  it("with keepEvents, keeps the last 500 events of the 50 sessions last written, and reads on from them", async () => {
+    const storage = memoryStorage();
+    const others = Array.from({ length: 50 }, (_, i) => `cs_other${i}`);
+    await storage.put("ev/recent", others);
+    for (const id of others) await storage.put(`ev/${id}`, { events: [], cursor: null, before: null });
+    const w = await setup({ storage, client: { keepEvents: true } });
+    const sid = await thread(w);
+    await work(w, sid, 400);
+    const events = watchEvents(w.client, sid);
+    await until(() => events.updates.length > 0);
+    await w.client.earlier(sid);
+    expect(events.held.length).toBeGreaterThan(500);
+    // What is kept is written when the window changes at its newer edge.
+    w.host.tool(sid, "one more");
+    await until(async () => events.held[events.held.length - 1].seq === (await lastSeqOf(w.me, sid)));
+    await until(async () => ((await storage.get(`ev/${sid}`)) as { events: ApiEvent[] } | undefined)?.events.at(-1)?.seq === events.held.at(-1)?.seq);
+    expect((await storage.list("ev/cs_")).length).toBe(50);
+    expect(await storage.get("ev/cs_other49")).toBeUndefined();
+    w.client.close();
+    const again = connect(w, storage, { keepEvents: true });
+    expect((await again.held(sid))?.events).toHaveLength(500);
+    const held = watchEvents(again, sid);
+    await until(() => held.updates.length > 0);
+    while (held.hasEarlier()) await again.earlier(sid);
+    expect(held.held).toEqual(await eventsOf(w.me, sid));
+  });
+
+  it("with keepEvents, removes a session the server refuses, from storage and from its reader", async () => {
+    const w = await setup({ client: { keepEvents: true } });
+    const gone = "cs_0000000000000009";
+    const event = { id: "ev_1", seq: 1, type: "turn.started", at: "2026-01-01T00:00:00.000Z", data: {} } as unknown as ApiEvent;
+    await w.storage.put(`ev/${gone}`, { events: [event], cursor: "e1.x.1", before: null });
+    const events = watchEvents(w.client, gone);
+    await until(() => events.updates.length > 1);
+    expect(events.updates[0].events).toHaveLength(1);
+    expect(events.held).toEqual([]);
+    await until(async () => (await w.storage.get(`ev/${gone}`)) === undefined);
+  });
 });
 
 describe("the client", () => {

@@ -59,6 +59,7 @@ export interface Events {
   stream(sessionId: string): Stream<EventsUpdate>;
   earlier(sessionId: string): Promise<EventsUpdate | null>;
   prefetch(sessionId: string): Promise<EventsUpdate | null>;
+  held(sessionId: string): Promise<EventsUpdate | null>;
   connected(): void;
   onSocket(f: ServerFrame): void;
 }
@@ -118,6 +119,7 @@ export function createEvents(ctx: Ctx, onEvents: (sessionId: string, events: Api
   }
 
   const sorted = (log: Log) => [...log.events.values()].sort(bySeq);
+  const whole = (log: Log): EventsUpdate | null => (log.prev ? { events: sorted(log), reset: { seq: null }, hasEarlier: more(log) } : null);
   /** Read while someone is subscribed, or once for a prefetch. */
   const live = (log: Log) => (log.subs.size() > 0 || log.ahead) && !ctx.closed;
 
@@ -275,7 +277,12 @@ export function createEvents(ctx: Ctx, onEvents: (sessionId: string, events: Api
       await log.loaded;
       log.ahead = true;
       await catchUp(log).finally(() => (log.ahead = false));
-      return log.prev ? { events: sorted(log), reset: { seq: null }, hasEarlier: more(log) } : null;
+      return whole(log);
+    },
+    async held(sessionId) {
+      const log = logOf(sessionId);
+      await log.loaded;
+      return whole(log);
     },
     connected() {
       for (const log of logs.values()) if (log.subs.size()) start(log);

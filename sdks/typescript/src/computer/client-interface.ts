@@ -172,6 +172,8 @@ export interface Client {
    * Resolves with the window, as the update a first subscriber would get, or null when it could not be read.
    */
   prefetch(sessionId: string): Promise<EventsUpdate | null>;
+  /** The window as it is held here, in memory or `storage`, or null. Asks the server nothing. */
+  held(sessionId: string): Promise<EventsUpdate | null>;
   deltas(sessionId: string): Stream<Delta>;
   /** `op`: the id of the operation the server wrote for it (what `undo` takes back, a Done's cascade and all), or null when it wrote none; resolves with `settled`. */
   mutate<N extends MutationName>(name: N, args: MutationArgs[N]): { settled: Promise<void>; op: Promise<string | null> };

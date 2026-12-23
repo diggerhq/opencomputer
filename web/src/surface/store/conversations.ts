@@ -169,5 +169,11 @@ export function watchConversations({
     await fill(sid)
   }
 
-  return { watching, begin, watch, ahead, earlier: (sid: string) => client.earlier(sid) }
+  // What the device holds of a conversation, into the store: no request is waited for.
+  const recall = async (sid: string): Promise<void> => {
+    const u = await client.held(sid)
+    if (u && !get().convos[sid]) onEvents(sid, u)
+  }
+
+  return { watching, begin, watch, ahead, recall, earlier: (sid: string) => client.earlier(sid) }
 }

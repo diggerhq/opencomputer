@@ -200,6 +200,7 @@ export function createClient(o: ClientOptions): Client {
     events: (sessionId) => whenReady(() => events.stream(sessionId)),
     earlier: (sessionId) => ready.then(() => events.earlier(sessionId)),
     prefetch: (sessionId) => ready.then(() => events.prefetch(sessionId)),
+    held: (sessionId) => ready.then(() => events.held(sessionId)),
     deltas: (sessionId) => whenReady(() => deltas(sessionId)),
     mutate: (name, args) => queue.add({ kind: "mutation", name, args: args as Record<string, unknown> }),
     createSession(body) {
