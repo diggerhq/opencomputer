@@ -252,11 +252,14 @@ export function createSurface(o: SurfaceOptions) {
   // ---- where the person is ----
 
   // Arriving at a place in a thread (a row of home, a link with `?at=`): the page scrolls there and
-  // marks it, once per arrival.
+  // marks it, once per arrival. Leaving for a place without one forgets it, so that the thread opened
+  // again from the list is at its end.
   const arriving = (loc: Location): Partial<State> =>
     loc.thread && (loc.at !== null || loc.call)
       ? { arrive: { sid: loc.thread, at: loc.at, call: loc.call, n: (get().arrive?.n ?? 0) + 1 } }
-      : {}
+      : get().arrive
+        ? { arrive: null }
+        : {}
   function go(loc: Location, opt?: { replace?: boolean }) {
     const s = get()
     const change: Partial<State> = { loc, ...arriving(loc) }

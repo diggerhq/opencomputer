@@ -444,6 +444,8 @@ describe('journeys', () => {
     s.openThread(row.threadId, { at: row.atSeq, call: row.atCall })
     expect(s.get().arrive).toMatchObject({ sid, at: row.atSeq, call: row.atCall })
     s.openHome()
+    // Opened again from the list, it is at its end: the arrival was once.
+    expect(s.get().arrive).toBeNull()
 
     s.answerNeed(need.id, { option: 1 })
     // At once.
