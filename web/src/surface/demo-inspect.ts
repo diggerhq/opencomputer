@@ -98,16 +98,113 @@ const eventsIn = (replies: Replies, sid: string): Ev[] =>
       ?.events ?? []
   ).map(withIO)
 
+// A made-up thread of about 20,000 events, to try a long log on: 770 turns
+// of a message, thinking, ten tool calls and a reply. One output is 64 KiB,
+// some calls fail, one with a message cut at 64 KiB, and some text carries
+// the runner's redaction marks.
+export const LONG = 'cs_demo_long_20000'
+const LONG_TURNS = 770
+let long: Ev[] | null = null
+function longEvents(): Ev[] {
+  if (long) return long
+  const out: Ev[] = []
+  const t0 = Date.parse('2026-11-01T09:00:00Z')
+  let seq = 0
+  const add = (type: string, turnId: string | null, data: Ev['data']) => {
+    seq++
+    out.push({
+      id: `ev_long_${seq}`,
+      seq,
+      type,
+      turnId,
+      data,
+      createdAt: new Date(t0 + seq * 1000).toISOString(),
+      sessionId: LONG,
+      actor:
+        type === 'message.received'
+          ? { id: 'usr_demo', name: 'Demo', via: 'app', client: 'web' }
+          : null,
+    })
+  }
+  const big = Array.from(
+    { length: 1300 },
+    (_, i) =>
+      `${String(i + 1).padStart(5)}  build/chunk-${i}.js  ${(i * 7919) % 100000} bytes`,
+  )
+    .join('\n')
+    .slice(0, 64 * 1024)
+  for (let t = 1; t <= LONG_TURNS; t++) {
+    const tn = `tn_long_${t}`
+    add('message.received', null, {
+      input: `Step ${t}: check the next package and report.`,
+      ifBusy: 'queue',
+    })
+    add('turn.started', tn, {
+      model: 'claude-opus-5-5',
+      effort: null,
+      mode: 'bypassPermissions',
+      trigger: 'message',
+    })
+    add('reasoning.completed', tn, {
+      text: `Looking at package ${t}. ${t % 9 === 0 ? 'The token [secret:NPM_TOKEN] is in the env; do not print it.' : ''}`,
+      redacted: t % 50 === 0,
+      durationMs: 400 + (t % 7) * 100,
+    })
+    for (let c = 1; c <= 10; c++) {
+      const callId = `c_long_${t}_${c}`
+      add('tool.started', tn, {
+        callId,
+        toolName: 'Bash',
+        title: `Run \`ls packages/p${t}/${c}\``,
+        input: { command: `ls packages/p${t}/${c}` },
+        inputTruncated: false,
+      })
+      if (c === 10 && t % 25 === 0)
+        add('tool.failed', tn, {
+          callId,
+          toolName: 'Bash',
+          title: '',
+          message:
+            t === 500
+              ? 'E'.repeat(64 * 1024)
+              : `exit 1: npm ERR! 401 Unauthorized, token [secret:NPM_TOKEN]`,
+          settledBy: null,
+        })
+      else
+        add('tool.completed', tn, {
+          callId,
+          toolName: 'Bash',
+          title: '',
+          output:
+            t === 400 && c === 1
+              ? big
+              : `p${t}/${c}/index.ts\np${t}/${c}/README.md`,
+          outputTruncated: t === 400 && c === 1,
+          durationMs: 120 + c * 10,
+        })
+    }
+    add('message.completed', tn, { text: `Package ${t} is fine.` })
+    add('usage.recorded', tn, {
+      model: 'claude-opus-5-5',
+      inputTokens: 1200,
+      outputTokens: 300,
+      reasoningTokens: 80,
+      cachedTokens: 900,
+      cacheWriteTokens: 0,
+    })
+    add('turn.completed', tn, { text: null, durationMs: 9000, silent: false })
+  }
+  return (long = out)
+}
+
 function sessions(replies: Replies): Record<string, unknown>[] {
   const rows = (replies['/feed'] as { rows: Row[] }).rows
-  const agents = new Set(
-    rows.filter((r) => r.kind === 'track').map((r) => r.agentSession),
-  )
   const places = new Map(
     rows.filter((r) => r.kind === 'place').map((r) => [r.id, r]),
   )
-  return rows
-    .filter((r) => r.kind === 'session' && !agents.has(r.id))
+  // Every thread, the tracks' agents too: they are threads like the rest.
+  const listed = rows
+    .filter((r) => r.kind === 'session')
     .map((r) => {
       const s: Record<string, unknown> = { ...r }
       delete s.kind
@@ -116,9 +213,27 @@ function sessions(replies: Replies): Record<string, unknown>[] {
       s.trackId = places.get(r.id)?.trackId ?? null
       return s
     })
-    .sort((a, b) =>
-      String(b.lastActiveAt).localeCompare(String(a.lastActiveAt)),
-    )
+  const first = listed[0]
+  if (first) {
+    const evs = longEvents()
+    listed.push({
+      ...first,
+      id: LONG,
+      title: 'Check every package (a long log)',
+      status: 'idle',
+      activeTurnId: null,
+      asks: [],
+      lastSeq: evs.length,
+      createdAt: evs[0].createdAt,
+      lastActiveAt: evs[evs.length - 1].createdAt,
+      parentSession: first.id,
+      trackId: null,
+      doneAt: evs[evs.length - 1].createdAt,
+    })
+  }
+  return listed.sort((a, b) =>
+    String(b.lastActiveAt).localeCompare(String(a.lastActiveAt)),
+  )
 }
 
 function usage(events: Ev[]) {
@@ -205,7 +320,10 @@ export function inspectReply(
       ? { status: 200, body: { session: row } }
       : { status: 404, body: { error: { code: 'not_found' } } }
   if (m[2] === '/usage')
-    return { status: 200, body: usage(eventsIn(replies, sid)) }
+    return {
+      status: 200,
+      body: usage(sid === LONG ? longEvents() : eventsIn(replies, sid)),
+    }
   if (m[2] === '/computer')
     return {
       status: 200,
@@ -233,9 +351,28 @@ export function inspectReply(
         },
       },
     }
-  // Events: the live tail's reads stay host-demo's; Inspect's filtered reads are answered here.
+  // Events: the live tail's reads stay host-demo's, but for the long thread's;
+  // Inspect's filtered reads are answered here.
+  if (sid === LONG && (q.has('after') || q.has('tailTurns'))) {
+    const all = longEvents()
+    const last = all[all.length - 1].seq
+    const turns = Number(q.get('tailTurns') ?? 0)
+    const from = q.has('after')
+      ? last + 1
+      : all.findIndex((e) => e.turnId === `tn_long_${LONG_TURNS - turns + 1}`) -
+        1
+    return {
+      status: 200,
+      body: {
+        events: all.slice(Math.max(0, from)),
+        cursor: `long.${last}`,
+        hasMore: false,
+        lastSeq: last,
+      },
+    }
+  }
   if (q.has('after')) return undefined
-  let events = eventsIn(replies, sid)
+  let events = sid === LONG ? longEvents() : eventsIn(replies, sid)
   const callId = q.get('callId')
   const types = q.get('types')?.split(',').filter(Boolean)
   const before = q.get('before')
