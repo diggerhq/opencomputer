@@ -4657,7 +4657,8 @@
                 {
                   "type": "null"
                 }
-              ]
+              ],
+              "description": "Deprecated: always null"
             },
             "durationMs": {
               "anyOf": [
@@ -4783,6 +4784,10 @@
             },
             "message": {
               "type": "string"
+            },
+            "messageTruncated": {
+              "type": "boolean",
+              "description": "The message was cut at 64 KiB, as tool.completed's outputTruncated; absent from a runner before it"
             },
             "settledBy": {
               "anyOf": [
