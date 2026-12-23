@@ -61,19 +61,23 @@ export function relocate(oldText: string, oldSpans: Span[], text: string): { spa
 /** An open proposal of a kind on a target, voiding older open ones of that kind (spec 39, `proposal.create`). */
 export function openProposal(tx: Tx, o: { id: string; kind: string; target: string; by: string; what: string; args: unknown }): void {
   const anchor = anchorOf(tx, o.target)!;
+  // The proposing call's place in the log (design 026 5.1), when the proposal is on the thread that made it.
+  const call = anchor.sessionId !== null && tx.anchor?.session === anchor.sessionId ? tx.anchorFor(anchor.sessionId) : null;
   for (const r of tx.sql.exec<{ id: string }>("SELECT id FROM proposal WHERE target = ? AND kind = ? AND state = 'open'", o.target, o.kind)) {
     tx.sql.exec("UPDATE proposal SET state = 'void' WHERE id = ?", r.id);
     tx.stamp("proposal", r.id);
   }
   tx.sql.exec(
-    "INSERT INTO proposal (id, kind, target, by, what, args, state, at_seq, version, audience) VALUES (?, ?, ?, ?, ?, ?, 'open', ?, ?, ?)",
+    "INSERT INTO proposal (id, kind, target, by, what, args, state, at_seq, at_call, turn_id, version, audience) VALUES (?, ?, ?, ?, ?, ?, 'open', ?, ?, ?, ?, ?)",
     o.id,
     o.kind,
     o.target,
     o.by,
     o.what,
     o.args === undefined ? null : JSON.stringify(o.args),
-    anchor.atSeq,
+    call?.seq ?? anchor.atSeq,
+    call?.call ?? null,
+    call?.turn ?? null,
     tx.version(),
     anchor.audience,
   );

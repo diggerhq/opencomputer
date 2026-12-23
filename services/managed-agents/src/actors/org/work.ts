@@ -50,11 +50,13 @@ export function acceptMachine(sql: Sql, now: number, pub: MachinePub): { accepte
       const s = readSession(sql, v.sessionId);
       if (!s) continue;
       sql.exec(
-        "INSERT INTO result (id, session_id, kind, ref, title, state, state_at, version, audience) VALUES (?, ?, 'preview', ?, ?, 'open', ?, ?, ?) ON CONFLICT(session_id, kind, ref) DO NOTHING",
+        "INSERT INTO result (id, session_id, kind, ref, title, state, state_at, at_seq, created_at, version, audience) VALUES (?, ?, 'preview', ?, ?, 'open', ?, ?, ?, ?, ?) ON CONFLICT(session_id, kind, ref) DO NOTHING",
         crockfordId("res"),
         v.sessionId,
         v.url,
         v.name,
+        now,
+        summaryOf(s).lastSeq,
         now,
         tx.version(),
         s.audience,

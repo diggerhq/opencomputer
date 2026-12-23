@@ -65,6 +65,8 @@ interface Entry extends Stored {
   inInbox: boolean;
   /** turn: the version of the session's row when the request was sent. */
   sentVersion: number | undefined;
+  /** mutation: the operation its 2xx reply named, if it wrote one. */
+  opId?: string;
 }
 
 type Body = Pending extends infer P ? (P extends Pending ? Omit<P, "key" | "at"> : never) : never;
@@ -73,7 +75,8 @@ export interface Queue {
   pending: WritableSignal<Pending[]>;
   failures: Emitter<Failure>;
   load(stored: Stored[]): void;
-  add(p: Body, idem?: string): { settled: Promise<void> };
+  /** `op`: for a mutation, the id of the operation the server wrote (what `undo` takes), or null; resolves with `settled`. */
+  add(p: Body, idem?: string): { settled: Promise<void>; op: Promise<string | null> };
   /** Before a feed frame is emitted; what it answers runs after. */
   onFeed(frame: FeedFrame): () => void;
   onEvents(sessionId: string, events: ApiEvent[]): () => void;
@@ -140,7 +143,7 @@ export function createQueue(ctx: Ctx, feed: FeedView, attachments: Attachments):
   const pending = signal<Pending[]>([]);
   const failures = emitter<Failure>();
   const entries: Entry[] = [];
-  const waiters = new Map<string, { resolve(): void; reject(e: Refused): void }>();
+  const waiters = new Map<string, { resolve(op?: string): void; reject(e: Refused): void }>();
   const running = new Set<string>();
   let loaded = false;
   /** The last key's time: keys are unique and in order within this client. */
@@ -175,7 +178,7 @@ export function createQueue(ctx: Ctx, feed: FeedView, attachments: Attachments):
         if (error) {
           failures.emit({ entry: e.p, code: error.code, reason: error.reason, detail: error.detail });
           w?.reject(error);
-        } else w?.resolve();
+        } else w?.resolve(e.opId);
       }
       pump();
     };
@@ -271,6 +274,7 @@ export function createQueue(ctx: Ctx, feed: FeedView, attachments: Attachments):
     if (ids.length) attachments.forget(ids);
     if (p.kind === "mutation") {
       e.version = Number(reply.body?.version ?? 0);
+      if (typeof reply.body?.opId === "string") e.opId = reply.body.opId;
       if (!feed.active() || feed.version() >= e.version) return done(e);
       if (!nudging) {
         nudging = true;
@@ -309,11 +313,14 @@ export function createQueue(ctx: Ctx, feed: FeedView, attachments: Attachments):
       const stored: Stored = { p, trace: makeId("tr", ctx.random), idem: id };
       entries.push({ ...stored, answered: false, version: 0, inInbox: false, sentVersion: undefined });
       ctx.write([{ put: `queue/${key}`, value: stored }]);
-      const settled = new Promise<void>((resolve, reject) => waiters.set(key, { resolve, reject }));
+      const answered = new Promise<string | undefined>((resolve, reject) => waiters.set(key, { resolve, reject }));
+      const settled = answered.then(() => {});
+      const op = answered.then((id) => id ?? null);
       settled.catch(() => {}); // `failures` tells of it too; a caller need not listen here
+      op.catch(() => {});
       pending.set(entries.map((e) => e.p));
       pump();
-      return { settled };
+      return { settled, op };
     },
     onFeed(frame) {
       const out = new Map<Entry, Refused | null>();

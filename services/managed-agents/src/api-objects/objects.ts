@@ -78,6 +78,8 @@ export interface Turn {
   input: string | null;
   /** null when no one sent it (`trigger: "subagent"`, or a turn the writer started on its own). */
   author: Actor | null;
+  /** Why it ran (design 026 5.7): `person`, `agent:<session>`, `report:<session>`, `platform:<what>`; absent when not known. */
+  cause?: string;
   steering: Steering[];
   createdAt: string;
   startedAt: string | null;

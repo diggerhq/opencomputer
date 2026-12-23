@@ -259,6 +259,9 @@ describe("the allowlist of tracks and threads", () => {
           "x-oc-principal": `${ORG}/${SUBJECT}`,
           "x-oc-client": "cl_0123456789abcdef",
           "x-oc-n": "7",
+          "x-oc-turn": "tn_1",
+          "x-oc-call": "toolu_1",
+          "x-oc-seq": "42",
           "idempotency-key": "idem-7",
         },
         body: JSON.stringify({ title: "x" }),
@@ -272,6 +275,8 @@ describe("the allowlist of tracks and threads", () => {
     const headers = new Headers(init.headers);
     expect(headers.get("x-oc-trace")).toBe("tr_0123456789abcdef");
     expect(headers.get("x-oc-principal")).toBe(`${ORG}/${SUBJECT}`);
+    // Where a runner's tool call is in its log (design 026 5.1) reaches Org.
+    expect([headers.get("x-oc-turn"), headers.get("x-oc-call"), headers.get("x-oc-seq")]).toEqual(["tn_1", "toolu_1", "42"]);
     expect(headers.get("x-oc-client")).toBeNull();
     expect(headers.get("x-oc-n")).toBeNull();
     expect(headers.get("idempotency-key")).toBe("idem-7");

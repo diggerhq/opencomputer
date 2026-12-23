@@ -30,16 +30,79 @@ export interface MutateOk {
   /** The feed version that holds the effect. */
   version: number;
   value?: unknown;
+  /** The operation it wrote, if it wrote one: what `undo` takes back. */
+  opId?: string;
 }
 
-/** `GET /sessions/{id}/events?after=<cursor>&tailTurns&limit`. */
+/**
+ * `GET /sessions/{id}/events?after=<cursor>&tailTurns&limit`, and Inspect's `callId` (the events of one tool
+ * call), `before` (an events cursor or a seq: the page before it, in seq order) and `raw`.
+ */
 export interface EventPage {
   events: ApiEvent[];
   lastSeq: number;
+  /** More after the page; with `before`, more before it. */
   hasMore: boolean;
   /** The cursor after the last event returned. */
   cursor: string;
   earlierTurns?: unknown[] | null;
+  /** With `before`: the `before` of the page before this one; null at the log's start. */
+  earlier?: string | null;
+  /** Events whose data could not be read (its stored blob is gone): in `events` with `data: null`. */
+  gaps?: EventGap[];
+  /** Echoed when `raw` was asked: the read folds nothing either way. */
+  raw?: true;
+}
+
+export interface EventGap {
+  seq: number;
+  reason: "blob_missing" | (string & {});
+}
+
+export interface UsageTokens {
+  inputTokens: number;
+  outputTokens: number;
+  reasoningTokens: number;
+  cachedTokens: number;
+  cacheWriteTokens: number;
+}
+
+/** `GET /sessions/{id}/usage`: tokens per turn and in total, summed on read; never money. */
+export interface UsageReply {
+  usage: {
+    total: UsageTokens & { turns: number };
+    /** The newest turns (at most 200), in seq order. */
+    turns: (UsageTokens & { turnId: string; status: string; startedAt: string | null; endedAt: string | null; model: string | null })[];
+    /** There are older turns than `turns` (they are counted in `total`). */
+    more: boolean;
+  };
+  lastSeq: number;
+}
+
+/** `GET /sessions/{id}/computer`: the machine the session runs on and its runner there; it never wakes the machine. */
+export interface ComputerReply {
+  computer: {
+    /** null when the organization has no computer. `shared`: the organization's one machine, not this thread's alone. */
+    machine: {
+      state: "provisioning" | "ready" | "parked" | "waking" | "failed" | "deleting" | (string & {});
+      connected: boolean;
+      vcpus: number;
+      memoryGiB: number;
+      diskGiB: number;
+      lastError: string | null;
+      createdAt: string;
+      updatedAt: string;
+      shared: true;
+    } | null;
+    /** null when the machine holds no runner row for the session. */
+    thread: { runner: string | null; activeTurnId: string | null; model: string | null; effort: string | null; mode: string | null; workspace: string } | null;
+  };
+}
+
+/** `GET /sessions?archived=all&q&status&order&cursor&limit`: each session as the feed has it. */
+export interface SessionsPage {
+  sessions: Omit<SessionRow, "kind" | "version">[];
+  nextCursor: string | null;
 }
 
 /** `GET /work/threads?earlier&track&before&limit`. */

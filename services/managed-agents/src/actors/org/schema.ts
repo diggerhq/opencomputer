@@ -96,7 +96,33 @@ export const STEPS: ((sql: Sql) => void)[] = [
   addAgentFiles,
   // CI runners (work 168): `meta.ci`, the organization's CI settings as JSON (org/ci-settings.ts); NULL is off.
   addCiSettings,
+  // Where a row was raised (design 026 5.1; work 174 4.2, the additive server): the call and the turn beside `at_seq`.
+  addAnchors,
 ];
+
+const columnsOf = (sql: Sql, table: string): Set<string> => new Set(sql.exec<{ name: string }>(`PRAGMA table_info(${table})`).map((column) => column.name));
+
+/**
+ * Where a row was raised (design 026 5.1): `at_call` and `turn_id` beside `at_seq` on `result`, `proposal` and
+ * `op`, and a result's `created_at` (its session's for a row from before, never 0). Each only when missing, so
+ * `completeFolded` may run it too, and so may the step that adds needs and notes after it.
+ */
+export function addAnchors(sql: Sql): void {
+  const add = (table: string, columns: Record<string, string>) => {
+    const have = columnsOf(sql, table);
+    for (const [column, type] of Object.entries(columns)) if (!have.has(column)) sql.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${type}`);
+    return have;
+  };
+  add("result", { at_seq: "INTEGER", at_call: "TEXT", turn_id: "TEXT", created_at: "INTEGER" });
+  // Whenever a result has none, not only when the column is new: a build from before this one, running again
+  // after a rollback, writes results without it. One read of `result` on a wake that finds nothing to do.
+  if (sql.exec("SELECT 1 FROM result WHERE created_at IS NULL LIMIT 1").length) {
+    sql.exec("UPDATE result SET created_at = (SELECT created_at FROM session WHERE session.id = result.session_id) WHERE created_at IS NULL");
+    sql.exec("UPDATE result SET created_at = COALESCE(state_at, CAST(strftime('%s', 'now') AS INTEGER) * 1000) WHERE created_at IS NULL");
+  }
+  add("proposal", { at_call: "TEXT", turn_id: "TEXT" });
+  add("op", { at_call: "TEXT", turn_id: "TEXT" });
+}
 
 /** `meta.ci` (work 168); only when missing, so `completeFolded` may run it too. */
 function addCiSettings(sql: Sql): void {
@@ -153,4 +179,5 @@ export function completeFolded(sql: Sql): void {
   else if (!attachment.some((column) => column.name === "purge_at")) sql.exec("ALTER TABLE attachment ADD COLUMN purge_at INTEGER");
   addAgentFiles(sql);
   addCiSettings(sql);
+  addAnchors(sql);
 }

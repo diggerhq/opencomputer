@@ -176,6 +176,11 @@ export type FeedPush = {
   to: string;
   rows: (Row & { audience: string })[];
   gone: { kind: string; id: string; audience: string }[];
+  /**
+   * The same range for a socket that did not announce `things` in its `hello` (design 026 7.4): tracks and
+   * places. Org does not fill it yet, so Live sends every socket `rows` and `gone`.
+   */
+  legacy?: { rows: (Row & { audience: string })[]; gone: { kind: string; id: string; audience: string }[] };
   version: number;
 };
 export type Occurrence = { n: string; key: string; kind: string; sessionId: string | null; trackId: string | null; by: string | null; at: string };
@@ -189,16 +194,19 @@ export type MutateRequest = {
   /** What GitHub did, as the edge saw it, never a body's: `result.merge` and `result.revert` record it (http/api/result-merge.ts). */
   merge?: MergeFacts;
   revert?: RevertFacts;
+  /** Where the agent's tool call is in its log (design 026 5.1): the runner's `x-oc-turn`, `x-oc-call`, `x-oc-seq` headers, never a body's. Not part of the request's hash. */
+  anchor?: AnchorFacts;
 };
+export type AnchorFacts = { turn?: string; call?: string; seq?: number };
 /** What the edge knows and a body cannot claim: a mutation's fourth argument. */
-export type EdgeFacts = Pick<MutateRequest, "person" | "merge" | "revert">;
+export type EdgeFacts = Pick<MutateRequest, "person" | "merge" | "revert" | "anchor">;
 /** A merge GitHub made, of the commit `head`. `method` null: the pull request was found merged. */
 export type MergeFacts = { number: number; base: string; head: string; method: MergeMethod | null; sha: string | null; branchDeleted: boolean };
 /** A merge's revert: its pull request, and whether GitHub merged it (`why` not, in its words). */
 export type RevertFacts = { number: number; url: string; title: string; merged: boolean; why: string | null };
 export type MutateReply =
   /** `version`: the feed version that holds the effect; a client's feed that reached it shows it. */
-  | { protocol: 1; version: number; value?: unknown }
+  | { protocol: 1; version: number; value?: unknown; opId?: string }
   | { error: { code: "refused" | "not_found" | "taken" | "conflict" | "idempotency_conflict" | "invalid_request" | "forbidden"; message?: string; reason?: string; [field: string]: unknown } };
 export type Overview = { tracks: unknown[]; threads: unknown[] };
 export type SlackEcho =
@@ -208,7 +216,8 @@ export type SummaryPub = {
   sessionId: string;
   revision: number;
   summary: Summary;
-  occurrences: { epoch: number; seq: number; kind: string; by: string | null; at: number }[];
+  /** `cause`: of a turn's end or a question, why that turn ran (design 026 5.7). Carried by the log; Org does not act on it yet. */
+  occurrences: { epoch: number; seq: number; kind: string; by: string | null; at: number; cause?: string | null }[];
 };
 export type MachinePub = {
   machine: string;
@@ -220,7 +229,26 @@ export type MachinePub = {
 /** `checks`: a completed check suite's conclusion for `head`; null on a pull request event. `base`, `sha` (the merge commit): of a merged one. */
 export type PullPub = { url: string; state: "open" | "merged" | "closed"; checks: string | null; title: string; at: number; head?: string | null; draft?: boolean | null; base?: string | null; sha?: string | null };
 
+/** Org's whole store as an operator reads it: the statements that made it and every row of every table, of Org's own tables and `_migrations`. */
+export interface OrgExport {
+  schema: string[];
+  tables: Record<string, Record<string, unknown>[]>;
+}
+
+/** The store is more than one export carries; `table` is where the reading stopped. Nothing is returned in part. */
+export interface OrgExportTooLarge {
+  error: "too_large";
+  limit: number;
+  table: string;
+}
+
 export interface OrgRpc {
+  /**
+   * The store as it stands, for rehearsing the things migration on a copy (work 174). Operator only
+   * (GET /internal/org/export); reads and nothing else, so it neither migrates nor creates an Org.
+   * To be removed with the old UI.
+   */
+  exportStore(limit?: number): Promise<OrgExport | OrgExportTooLarge>;
   // the directory
   createSession(p: Principal, body: CreateSession): Promise<Reply<{ session: SessionRow; place: PlaceRow | null; duplicate: boolean }>>;
   getSession(p: Principal, id: string): Promise<Reply<{ session: SessionRow }>>;
