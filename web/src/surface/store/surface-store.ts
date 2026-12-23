@@ -31,7 +31,7 @@ import { overlay } from './overlay'
 import { pageWake } from './page-wake'
 import { serverReads } from './server-reads'
 import { readRow, applyFrame, Draft, emptyRows, type Rows } from './rows'
-import { KEPT, NO_COUNTS, type Counts, type Kept, type State, type SurfaceOptions, type Theme, type Toast, SIDE_WIDTH } from './surface-state'
+import { KEPT, NO_COUNTS, type Counts, type Filed, type Kept, type State, type SurfaceOptions, type Theme, type Toast, SIDE_WIDTH } from './surface-state'
 import { homeView, ixOf, listView, threadView, underView, type ListView, type ThreadView } from './views'
 
 // The surface's one store (spec 26.2): what the server last said, the
@@ -80,6 +80,7 @@ export function createSurface(o: SurfaceOptions) {
     unmerged: {},
     palette: false,
     sentFrom: {},
+    filed: {},
     keysSheet: false,
     earlierNext: undefined,
     doneNext: undefined,
@@ -643,6 +644,50 @@ export function createSurface(o: SurfaceOptions) {
         text: to.kind === 'new' ? 'Started a new thread' : `Sent to ${titleOf(id)}`,
         action: { label: 'Open', run: () => actions.openThread(id) },
       })
+    },
+    // Elsewhere (work 181): the person says only that it is not for this thread; a place is found.
+    // PROTOTYPE: words in common stand in for the model that will read this conversation and the open threads.
+    elsewhere(from: string, input: string) {
+      const key = `${Date.now()}`
+      const put = (f: Partial<Filed>) => {
+        const mine = get().filed[from] ?? []
+        const was = mine.find((x) => x.key === key) ?? { key, text: input, id: null, started: false, why: '' }
+        set({ filed: { ...get().filed, [from]: [...mine.filter((x) => x.key !== key), { ...was, ...f }] } })
+      }
+      put({})
+      setTimeout(() => {
+        const words = (t: string) => new Set(t.toLowerCase().match(/[a-z0-9]{4,}/g) ?? [])
+        const said = words(input)
+        const hit = actions
+          .places(from)
+          .map((t) => ({ t, n: [...words(t.title)].filter((w) => said.has(w)) }))
+          .sort((a, b) => b.n.length - a.n.length)[0]
+        if (hit?.n.length) {
+          actions.send(hit.t.id, input)
+          set({ sentFrom: { ...get().sentFrom, [`${hit.t.id}:${input}`]: from } })
+          return put({ id: hit.t.id, why: 'It is already on this' })
+        }
+        const s = get().rows.session.get(from)?.settings
+        const here = get().rows.session.get(from)
+        const related = [...words(`${here?.title ?? ''} ${here?.lastText ?? ''}`)].some((w) => said.has(w))
+        const id = actions.start(input, { open: false, parent: related ? from : null, settings: { model: s?.model ?? undefined, effort: s?.effort ?? undefined } })
+        set({ sentFrom: { ...get().sentFrom, [`${id}:${input}`]: from } })
+        put({ id, started: true, why: related ? 'It follows from this conversation' : 'Nothing open covers it' })
+      }, 1400)
+    },
+    // Not that: the person says where after all.
+    refile(from: string, f: Filed, to: To | null) {
+      set({ filed: { ...get().filed, [from]: (get().filed[from] ?? []).filter((x) => x.key !== f.key) } })
+      if (f.started && f.id && to?.kind === 'new') {
+        actions.place(f.id, to.under ? from : null)
+        return set({ filed: { ...get().filed, [from]: [...(get().filed[from] ?? []), { ...f, why: 'Where you put it' }] } })
+      }
+      if (f.started && f.id) actions.deleteThread(f.id)
+      if (to) actions.sendTo(from, to, f.text)
+      else actions.send(from, f.text)
+    },
+    dropFiled(from: string, key: string) {
+      set({ filed: { ...get().filed, [from]: (get().filed[from] ?? []).filter((x) => x.key !== key) } })
     },
     // The open threads a message can go to, by last activity, each with the ones under it.
     places(but: string): ThreadView[] {

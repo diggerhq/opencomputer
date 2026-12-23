@@ -59,6 +59,15 @@ export interface Kept {
   previewsHidden: boolean
 }
 
+// One message sent elsewhere: where it went and why (`id` null while a place is being found).
+export interface Filed {
+  key: string
+  text: string
+  id: string | null
+  started: boolean
+  why: string
+}
+
 export interface State extends Kept {
   me: string
   // Storage has been read: what was seen before is on screen (R43).
@@ -81,6 +90,8 @@ export interface State extends Kept {
   toasts: Toast[]
   // PROTOTYPE: the thread a message was sent from, by `<receiving thread>:<text>`. To be stored on the message.
   sentFrom: Record<string, string>
+  // PROTOTYPE: what was sent elsewhere, by the thread it was said in. To be the `route` op.
+  filed: Record<string, Filed[]>
   // Why a result's pull request was not merged, and at which head: read with `refusalOf`, which drops it once the pull request moves (work 118).
   unmerged: Record<string, Refusal>
   palette: boolean

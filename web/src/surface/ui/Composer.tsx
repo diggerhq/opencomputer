@@ -26,7 +26,7 @@ export function Composer({
   rows = 1,
   className,
   tools,
-  to,
+  onElsewhere,
 }: {
   draftKey: string
   placeholder: string
@@ -36,8 +36,8 @@ export function Composer({
   className?: string
   // Beside the send button, under the text: the settings pickers.
   tools?: ReactNode
-  // Next to the send button: where it goes.
-  to?: ReactNode
+  // The other way to send: not to this thread, to wherever it belongs.
+  onElsewhere?: (text: string) => void
 }) {
   const surface = useSurface()
   const text = useS((s) => s.drafts[draftKey] ?? '')
@@ -126,7 +126,22 @@ export function Composer({
           </>
         )}
         <div className="min-w-0 flex-1">{tools}</div>
-        {to}
+        {onElsewhere && (
+          <Tip label="Not for this thread: it goes where it belongs">
+            <Button
+              variant="ghost"
+              size="sm"
+              className="text-muted-foreground h-7 px-2 text-xs font-normal"
+              disabled={!ready}
+              onClick={() => {
+                surface.setDraft(draftKey, '')
+                onElsewhere(text.trim())
+              }}
+            >
+              Elsewhere
+            </Button>
+          </Tip>
+        )}
         {button}
       </div>
     </div>

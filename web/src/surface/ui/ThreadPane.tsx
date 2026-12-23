@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { THREAD_DEPTH_MAX, derive, type NeedRow, type ProposalRow, type ResultRow } from '@opencomputer/sdk/computer'
+import { derive, type NeedRow, type ProposalRow, type ResultRow } from '@opencomputer/sdk/computer'
 import { Button } from '@/components/ui/button'
 import { Kbd } from '@/components/ui/kbd'
 import { SlackMark } from '@/components/slack-mark'
@@ -17,7 +17,7 @@ import { Rich } from './Rich'
 import { Mk } from './Mark'
 import { Tip } from './Tip'
 import { Composer } from './Composer'
-import { ToPicker, type To } from './ToPicker'
+import { Receipts } from './Receipts'
 import { MenuButton, type MenuItem } from './MenuButton'
 import { BackToList } from './BackToList'
 import { ConnectCard } from './ConnectCard'
@@ -306,8 +306,6 @@ export function ThreadPane({ sid }: { sid: string }) {
   const thread = useThread(sid)
   // Whose name is being edited, so moving to another thread ends the edit.
   const [renaming, setRenaming] = useState<string | null>(null)
-  // Where the box sends, when not to this thread.
-  const [to, setTo] = useState<{ sid: string; to: To } | null>(null)
   const [confirm, dialog] = useConfirm()
   // On a phone the side pane is a sheet over the conversation, open on demand.
   const [sheet, setSheet] = useState(false)
@@ -389,7 +387,6 @@ export function ThreadPane({ sid }: { sid: string }) {
   const working = status === 'running' || status === 'starting' || liveTurn
 
   const reply = replyTo(surface, thread)
-  const elsewhere = to?.sid === sid ? to.to : null
   const side = sideInfo
 
   const menu = (): MenuItem[] => {
@@ -556,12 +553,11 @@ export function ThreadPane({ sid }: { sid: string }) {
       </Conversation>
       <ConnectCard />
       <LiveStatus sid={sid} />
+      <Receipts thread={thread} />
       <Composer
         draftKey={`t:${sid}`}
         placeholder={
-          elsewhere
-            ? elsewhere.kind === 'new' ? 'What should the new thread do?' : `Tell ${elsewhere.title}…`
-            : thread.needs.length
+          thread.needs.length
             ? thread.needs.length > 1
               ? 'Answer, in your own words: it goes to every question above'
               : 'Answer in your own words…'
@@ -569,25 +565,15 @@ export function ThreadPane({ sid }: { sid: string }) {
               ? 'Reply · the agent reads it at its next step'
               : 'Reply in this thread…'
         }
-        onSend={(text, e) => {
-          if (!elsewhere) return reply(text, e)
-          surface.sendTo(sid, elsewhere, text)
-          // The next message is this thread's again.
-          setTo(null)
+        onSend={reply}
+        onElsewhere={(text) => {
+          surface.elsewhere(sid, text)
+          document.querySelector<HTMLElement>(`[data-draft="t:${sid}"]`)?.focus()
         }}
         className={COMPOSER}
-        to={
-          <ToPicker
-            thread={thread}
-            value={elsewhere}
-            onChange={(t) => setTo(t && { sid, to: t })}
-            onPicked={() => document.querySelector<HTMLElement>(`[data-draft="t:${sid}"]`)?.focus()}
-            canNest={thread.depth < THREAD_DEPTH_MAX}
-          />
-        }
         // A thread from Slack keeps the settings Slack gave it.
         tools={
-          !slack && !elsewhere && (
+          !slack && (
             <SettingsPickers
               value={{
                 model: settings.model ?? undefined,

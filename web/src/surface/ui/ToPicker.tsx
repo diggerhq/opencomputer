@@ -20,6 +20,7 @@ export function ToPicker({
   onChange,
   onPicked,
   canNest,
+  correcting,
 }: {
   thread: ThreadView
   // Null: this thread.
@@ -28,6 +29,8 @@ export function ToPicker({
   onPicked: () => void
   // A thread may go under this one (the depth allows it).
   canNest: boolean
+  // Set on a receipt: the button reads Not that, and nothing is ticked.
+  correcting?: boolean
 }) {
   const surface = useSurface()
   const [open, setOpen] = useState(false)
@@ -42,13 +45,19 @@ export function ToPicker({
         <Button
           variant="ghost"
           size="sm"
-          aria-label={`To: ${label}`}
+          aria-label={correcting ? 'Not that' : `To: ${label}`}
           onKeyDown={keep}
           className={cn('h-7 max-w-56 min-w-0 gap-1 px-2 text-xs font-normal', value ? 'bg-accent text-foreground' : 'text-muted-foreground')}
         >
-          <span className="text-muted-foreground">To</span>
-          <span className={cn('truncate', value && 'font-medium')}>{label}</span>
-          {I.chev}
+          {correcting ? (
+            'Not that'
+          ) : (
+            <>
+              <span className="text-muted-foreground">To</span>
+              <span className={cn('truncate', value && 'font-medium')}>{label}</span>
+              {I.chev}
+            </>
+          )}
         </Button>
       </PopoverTrigger>
       <PopoverContent
@@ -70,7 +79,7 @@ export function ToPicker({
             <CommandList>
               <CommandEmpty>No open thread by that name</CommandEmpty>
               <CommandGroup>
-                <CommandItem value="this" keywords={['This thread']} onSelect={() => pick(null)} data-checked={!value}>
+                <CommandItem value="this" keywords={['This thread']} onSelect={() => pick(null)} data-checked={!value && !correcting}>
                   This thread
                 </CommandItem>
               </CommandGroup>
