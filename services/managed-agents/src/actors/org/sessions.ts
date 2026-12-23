@@ -4,7 +4,7 @@
 import type { Origin, SessionAccess } from "../../api-objects/objects.js";
 import { isId, isSessionId, mintId } from "../../ids/session-ids.js";
 import type { Access } from "../../auth/principal.js";
-import type { CreateSession, ListQuery, OrgCiSettings, OrgSettings, OrgSettingsPatch, PlaceRow, SessionPage, SessionPatch, SessionRow, SlackAccessDefault } from "./contract.js";
+import type { CreateSession, ListQuery, OrgCiSettings, OrgSettings, OrgSettingsPatch, SessionPage, SessionPatch, SessionRow, SlackAccessDefault } from "./contract.js";
 import type { Reply, Refusal } from "../../durable/rpc-reply.js";
 import { cursor } from "../../durable/cursor.js";
 import { byOf, mayWrite, type Principal } from "../../auth/principal.js";
@@ -15,14 +15,15 @@ import { FEED_TABLES, type FeedTable } from "./schema.js";
 import { accessOf } from "./access.js";
 import { applyCiPatch, checkCiPatch, ciSettings } from "./ci-settings.js";
 import { accessRows, audienceOf } from "./audience.js";
-import { forClient, placeRow, sessionRow } from "./feed-rows.js";
+import { sessionRow } from "./feed-rows.js";
 import { AGENT_THREADS_MAX } from "./limits.js";
 import { parse } from "./parse-json.js";
-import { readPlace, readSession, readTrack, type SessionRec } from "./records.js";
+import { placeRefusal } from "./placement.js";
+import { readSession, threadOfTrack, type SessionRec } from "./records.js";
 import { emptySummary } from "./summary.js";
 import { titleFrom } from "./title.js";
 import { transact, type Tx } from "./tx.js";
-import { holdsTrack, isMember, ownsSession, ownsTrack, seesSession, visible } from "./who-may.js";
+import { isMember, ownsSession, reach, seesSession, visible } from "./who-may.js";
 
 export const refusal = (code: string, status: number, message?: string, more: Record<string, unknown> = {}): Refusal => ({ ...more, ok: false, code, status, ...(message ? { message } : {}) });
 const notFound = (): Refusal => refusal("session_not_found", 404, "No such session.");
@@ -32,11 +33,6 @@ export function apiSession(sql: Sql, s: SessionRec, p?: Principal): SessionRow {
   const { kind: _kind, version: _version, audience: _audience, ...session } = sessionRow(sql, s);
   return (p ? { ...session, canManageAccess: managesAccess(p, s) } : session) as unknown as SessionRow;
 }
-
-const apiPlace = (sql: Sql, sessionId: string): PlaceRow | null => {
-  const place = readPlace(sql, sessionId);
-  return place ? forClient(placeRow(place)) : null;
-};
 
 /** Keep `meta.org` and `meta.admins` as last seen (spec 36.1). */
 export function seen(sql: Sql, p: Principal): void {
@@ -60,10 +56,10 @@ const MODES: SessionAccess["mode"][] = ["owner", "org", "people"];
 
 /**
  * Whether `p` may change a session's access (`canManageAccess`): its owner only, owner first (spec 36.1). Not a
- * person it is shared with, not an admin; never a Slack or role session's.
+ * person it is shared with, not an admin; never a Slack session's.
  */
 export function managesAccess(p: Principal, s: SessionRec): boolean {
-  if (s.role !== null || parse<Origin>(s.origin, { type: "api", client: null, slack: null }).type === "slack") return false;
+  if (parse<Origin>(s.origin, { type: "api", client: null, slack: null }).type === "slack") return false;
   return ownsSession(p, s);
 }
 
@@ -102,7 +98,7 @@ function setAccess(tx: Tx, s: SessionRec, wanted: SessionAccess): void {
   tx.sql.exec("UPDATE session SET writers = ? WHERE id = ?", JSON.stringify(rows.writers), s.id);
   tx.stamp("session", s.id);
   if (rows.audience !== s.audience) {
-    const moves: [FeedTable, string][] = [["session", "id"], ["place", "session_id"], ["result", "session_id"], ["op", "session_id"], ["proposal", "target"]];
+    const moves: [FeedTable, string][] = [["session", "id"], ["result", "session_id"], ["op", "session_id"], ["proposal", "target"], ["need", "session_id"], ["note", "session_id"]];
     for (const [table, column] of moves) {
       const keys = FEED_TABLES[table] as readonly string[];
       const key = keys[keys.length - 1]!;
@@ -168,9 +164,10 @@ export function createSession(
   body: CreateSession,
   hash: string,
   machine: string,
-): Reply<{ session: SessionRow; place: PlaceRow | null; duplicate: boolean }> {
+): Reply<{ session: SessionRow; place: null; duplicate: boolean }> {
   if (body.id !== undefined && !isSessionId(body.id)) return refusal("invalid_request", 400, "id must be cs_ and 16 lowercase Crockford base32 characters.", { field: "id" });
   if (body.turnId !== undefined && !(isId("tn", body.turnId) && body.input !== undefined)) return refusal("invalid_request", 400, "turnId is tn_ and 12 lowercase Crockford base32 characters, sent only with input.", { field: "turnId" });
+  if (body.parent !== undefined && body.parent !== null && !isSessionId(body.parent)) return refusal("invalid_request", 400, "parent is a session id, or null for the top level.", { field: "parent" });
   if (p.kind === "platform") return refusal("forbidden", 403);
   const id = body.id ?? mintId("cs");
   return transact(sql, now, (tx) => {
@@ -178,45 +175,67 @@ export function createSession(
     let owner = p.subject;
     let person = body.person ?? { name: null, email: null };
     let origin: Origin = body.origin ?? { type: p.via, client: null, slack: null };
+    // The agent that starts it, and the thread it goes under (design 026 5.5).
+    let starter: SessionRec | null = null;
     let parent: SessionRec | null = null;
+    const noParent = () => refusal("not_found", 404, "No such thread to start it under.");
+    // An older client names the track whose thread it goes under.
+    const named = body.parent !== undefined ? body.parent : body.trackId !== undefined ? (threadOfTrack(sql, body.trackId)?.id ?? "") : undefined;
     if (p.kind === "agent") {
-      parent = readSession(sql, body.parent ?? p.session ?? "");
-      if (!parent) return notFound();
-      owner = parent.owner;
-      person = { name: parent.owner_name, email: parent.owner_email };
-      const from = parse<Origin>(parent.origin, { type: "api", client: null, slack: null });
+      starter = readSession(sql, p.session ?? "");
+      if (!starter) return notFound();
+      owner = starter.owner;
+      person = { name: starter.owner_name, email: starter.owner_email };
+      const from = parse<Origin>(starter.origin, { type: "api", client: null, slack: null });
       origin = { type: from.type, client: from.client, slack: null };
+      if (named === undefined || named === starter.id) parent = starter;
+      else if (named !== null) {
+        // Under a thread it acts on, or another top-level thread of the same owner.
+        const t = readSession(sql, named);
+        if (!t || !(reach(sql, p, t) === "act" || (t.parent_session === null && t.owner === owner))) return noParent();
+        parent = t;
+      }
+    } else if (typeof named === "string") {
+      const t = readSession(sql, named);
+      if (!t || !ownsSession(p, t)) return noParent();
+      parent = t;
     }
 
     const existing = readSession(sql, id);
     if (existing) {
       // The same owner and body: the first call's answer. Anything else: taken, seen or not (spec 19.2).
-      if (existing.owner === owner && existing.create_hash === hash) return { ok: true, session: apiSession(sql, existing, p), place: apiPlace(sql, id), duplicate: true };
+      if (existing.owner === owner && existing.create_hash === hash) return { ok: true, session: apiSession(sql, existing, p), place: null, duplicate: true };
       return refusal("taken", 409, "A session with this id exists.");
     }
 
-    if (body.role !== undefined && (body.role !== "start" || !isMember(p))) return refusal("invalid_request", 400, "role is start, from a member.", { field: "role" });
-    const track = body.trackId !== undefined ? readTrack(sql, body.trackId) : null;
-    if (body.trackId !== undefined && !(track && (ownsTrack(p, track) || holdsTrack(p, track)))) return refusal("not_found", 404, "No such track.");
-    if (parent) {
-      const started = sql.exec<{ c: number }>("SELECT COUNT(*) AS c FROM place WHERE parent_session = ? AND done_at IS NULL", parent.id)[0]!.c;
-      if (started >= AGENT_THREADS_MAX) return refusal("refused", 409, "This agent has too many open threads.", { reason: "too_many_threads" });
+    if (parent && placeRefusal(sql, null, parent.id)) {
+      return refusal("refused", 409, "Threads go at most three deep. Start it under a thread higher up, or at the top level.", { reason: "too_deep" });
+    }
+    if (starter) {
+      // The open, unfinished threads this agent started, wherever they live. A person's start is never refused by count.
+      const started = sql.exec<{ c: number }>(
+        `SELECT COUNT(*) AS c FROM session WHERE created_by = ? AND done_at IS NULL
+           AND NOT EXISTS (SELECT 1 FROM proposal WHERE target = session.id AND kind = 'done' AND state = 'open' AND by = 'agent:' || session.id)`,
+        by,
+      )[0]!.c;
+      if (started >= AGENT_THREADS_MAX) return refusal("refused", 409, "This agent has too many open threads. Wait for some to finish, or ask the person to mark some Done.", { reason: "too_many_threads" });
     }
 
-    const role = body.role ?? null;
-    // Who may use it (spec 36.2): an agent's thread its parent's; else as asked, else the organization's
-    // default; a Slack or role session is its owner's, driven by `writers` (a Slack one's by the organization's Slack default).
+    // Who may use it (spec 36.2): a thread under another is its parent's, and one an agent starts at the
+    // top level that agent's; else as asked, else the organization's default; a Slack session is its
+    // owner's, driven by `writers` (by the organization's Slack default).
     const writers = body.writers ?? (origin.type === "slack" && slackAccessDefault(sql) === "owner" ? [`user:${owner}`] : ("members" as const));
-    let rows = { audience: audienceOf(owner, origin, role), writers: writers as "members" | string[] };
-    if (body.access !== undefined && (!isMember(p) || origin.type === "slack" || role !== null)) return refusal("invalid_request", 400, "access is a member's, for a session not from Slack and without a role.", { field: "access" });
-    if (parent) rows = { audience: parent.audience, writers: parse<"members" | string[]>(parent.writers, "members") };
-    else if (origin.type !== "slack" && role === null) {
+    let rows = { audience: audienceOf(owner, origin), writers: writers as "members" | string[] };
+    const from = parent ?? starter;
+    if (body.access !== undefined && (!isMember(p) || origin.type === "slack" || from)) return refusal("invalid_request", 400, "access is a member's, for a top-level session not from Slack.", { field: "access" });
+    if (from) rows = { audience: from.audience, writers: parse<"members" | string[]>(from.writers, "members") };
+    else if (origin.type !== "slack") {
       const wanted = body.access !== undefined ? parseAccess(sql, body.access) : { mode: settings(sql).apiAccessDefault, people: [] };
       if ("ok" in wanted) return wanted;
       rows = accessRows(owner, { mode: wanted.mode, people: wanted.people.filter((m) => m !== owner) });
     }
     const summary = emptySummary({ model: body.model, effort: body.effort, mode: body.mode, speed: body.speed }, body.title === undefined && body.input ? titleFrom(body.input) : null);
-    const session = tx.addSession({
+    tx.addSession({
       id,
       owner,
       ownerName: person.name,
@@ -224,7 +243,6 @@ export function createSession(
       origin,
       slackThreadKey: body.slackThread ?? null,
       machine,
-      role,
       createdBy: by,
       title: body.title || null,
       titleBy: body.title ? by : null,
@@ -233,17 +251,17 @@ export function createSession(
       summary,
       createHash: hash,
       audience: rows.audience,
+      parentSession: parent?.id ?? null,
     });
-    tx.addPlace({ sessionId: id, trackId: track?.id ?? null, placedBy: by, parentSession: parent?.id ?? null, audience: session.audience });
 
     // The first turn, owed with the session and from its creator: one turn whoever retries (spec 40.1).
     tx.start(id, { harness: body.harness, trace: body.trace, firstInput: body.input, turnId: body.turnId, as: p, attachments: body.attachments });
     tx.sendAccess(id);
     tx.owe({ group: id, call: "usage.created", body: { sessionId: id, createdAt: now } });
-    // The track's agent may now be told by this thread (spec 40.7 step 4).
-    if (track) tx.sendAccess(track.agent_session);
-    if (parent?.slack_thread_key) tx.owe({ group: id, call: "Slack.announce", body: { sessionId: id, parent: parent.id, brief: (body.input ?? "").slice(0, 280) } });
-    return { ok: true, session: apiSession(sql, readSession(sql, id)!, p), place: apiPlace(sql, id), duplicate: false };
+    // The thread it is under may now be told by this one (design 026 5.6).
+    if (parent) tx.sendAccess(parent.id);
+    if (starter?.slack_thread_key) tx.owe({ group: id, call: "Slack.announce", body: { sessionId: id, parent: starter.id, brief: (body.input ?? "").slice(0, 280) } });
+    return { ok: true, session: apiSession(sql, readSession(sql, id)!, p), place: null, duplicate: false };
   });
 }
 
@@ -279,7 +297,7 @@ export function patchSession(sql: Sql, now: number, p: Principal, id: string, pa
     // A person it is shared with uses it but changes nothing of it: its title, archive, metadata and settings are its owner's.
     const fields = patch.title !== undefined || patch.archived !== undefined || patch.metadata !== undefined || patch.settings !== undefined;
     if (fields && isMember(p) && !ownsSession(p, s)) return ownerOnly("Only the session's owner can rename, archive or change its settings.");
-    const done = readPlace(sql, id)?.done_at ?? null;
+    const done = s.done_at;
     let refused: Refusal | null = null;
     // All or nothing: one refused part undoes the parts before it.
     tx.attempt(() => {
@@ -301,7 +319,6 @@ export function patchSession(sql: Sql, now: number, p: Principal, id: string, pa
       if (!refused && patch.access !== undefined) {
         const slack = parse<Origin>(s.origin, { type: "api", client: null, slack: null }).type === "slack";
         if (slack) refused = refusal("forbidden", 403, "A Slack session's access is set in its thread (`!access`).", { reason: "access_in_slack" });
-        else if (s.role !== null) refused = refusal("forbidden", 403, "A track's or start session's access is its owner's.", { reason: "role_session" });
         else if (!managesAccess(p, s)) refused = ownerOnly("Only the session's owner can change who has access. Ask them to share it.");
         else {
           const wanted = parseAccess(sql, patch.access);
@@ -350,14 +367,14 @@ function slackThreadMatch(text: string): { sql: string; arg: string } {
   return { sql: "slack_thread_key = ?", arg: text };
 }
 
-/** `GET /sessions` as today (filters, order, cursor), over Org's rows; plus `slackThread`. A track's agent is not listed. */
+/** `GET /sessions` as today (filters, order, cursor), over Org's rows; plus `slackThread`. An agent lists itself and the threads under it. */
 export function listSessions(sql: Sql, p: Principal, q: ListQuery): Reply<SessionPage> {
-  const where = ["(role IS NULL OR role != 'track')"];
+  const where = ["1"];
   const args: unknown[] = [];
   const owner = q.owner ?? (p.kind === "agent" || p.kind === "platform" ? "anyone" : "me");
   if (p.kind === "agent") {
-    where.push("(id = ? OR id IN (SELECT session_id FROM place WHERE parent_session = ? OR track_id IN (SELECT id FROM track WHERE agent_session = ?)))");
-    args.push(p.session ?? "", p.session ?? "", p.session ?? "");
+    where.push("id IN (WITH RECURSIVE under(id) AS (SELECT ? UNION SELECT c.id FROM session c JOIN under ON c.parent_session = under.id) SELECT id FROM under)");
+    args.push(p.session ?? "");
   } else if (p.kind !== "platform") {
     where.push("(audience = 'org' OR owner = ? OR EXISTS (SELECT 1 FROM json_each(session.writers) WHERE value = ?))");
     args.push(p.subject, byOf(p));
@@ -382,7 +399,7 @@ export function listSessions(sql: Sql, p: Principal, q: ListQuery): Reply<Sessio
     args.push(...origins);
   }
   const archived = q.archived ?? false;
-  if (archived !== "all") where.push(`(SELECT done_at FROM place WHERE session_id = session.id) IS ${archived ? "NOT NULL" : "NULL"}`);
+  if (archived !== "all") where.push(`done_at IS ${archived ? "NOT NULL" : "NULL"}`);
   const metadata = Object.entries(q.metadata ?? {});
   for (const [k, value] of metadata) {
     where.push("json_extract(metadata, ?) = ?");

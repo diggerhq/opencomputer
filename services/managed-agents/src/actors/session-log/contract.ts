@@ -196,7 +196,8 @@ export interface SessionLogRpc {
 
   // ---------------------------------------------------------------- every writer (Org, the Slack actor, the HTTP API)
   /** `wait`: the drain is awaited (bounded) and `outcome` is the entry's after it; the API's writes. */
-  accept(p: Principal, entry: { id: string; kind: InboxKind; body: unknown; trace?: string }, opts?: { wait?: boolean }): Promise<AcceptResult>;
+  /** `cause`: why the turn runs (design 026 5.7), kept only from the platform; a person's is `person`, an agent's `agent:<its session>`. */
+  accept(p: Principal, entry: { id: string; kind: InboxKind; body: unknown; trace?: string; cause?: string }, opts?: { wait?: boolean }): Promise<AcceptResult>;
 
   // ---------------------------------------------------------------- Org
   /** Kept only if `access.revision` is newer. */

@@ -96,7 +96,6 @@ export async function actorRoute(request: Request, env: ResultDiffEnv & Attachme
       ...(person ? { person } : {}),
       ...(trace ? { trace } : {}),
       ...(attachments ? { attachments } : {}),
-      ...(p.kind === "agent" && p.session ? { parent: p.session } : {}),
       ...(analyticsUserId ? { analyticsUserId } : {}),
     }));
     if (!made.ok) return refusalOf(out, made);
