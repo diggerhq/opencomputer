@@ -205,6 +205,8 @@ export type FeedPush = {
   to: string;
   rows: (Row & { audience: string })[];
   gone: { kind: string; id: string; audience: string }[];
+  /** The same range for a socket that did not announce `things` (legacy-projection.ts): tracks and places. */
+  legacy?: { rows: (Row & { audience: string })[]; gone: { kind: string; id: string; audience: string }[] };
   version: number;
 };
 export type Occurrence = { n: string; key: string; kind: string; sessionId: string | null; trackId: string | null; by: string | null; at: string };
@@ -267,12 +269,12 @@ export interface OrgRpc {
   setSlackAccessDefault(p: Principal, value: SlackAccessDefault): Promise<Reply<{ value: SlackAccessDefault }>>;
 
   // the feed and the work part
-  feed(p: Principal, q: { after?: string; kinds?: string[] }): Promise<FeedFrame | { reset: true; cursor: null }>;
+  feed(p: Principal, q: { after?: string; kinds?: string[]; legacy?: boolean }): Promise<FeedFrame | { reset: true; cursor: null }>;
   mutate(p: Principal, m: MutateRequest): Promise<MutateReply>;
-  threads(p: Principal, q: { earlier?: boolean; trackId?: string; before?: string; limit?: number }): Promise<{ rows: Row[]; next: string | null }>;
+  threads(p: Principal, q: { earlier?: boolean; trackId?: string; before?: string; limit?: number; legacy?: boolean }): Promise<{ rows: Row[]; next: string | null }>;
   /** One thread's `session`, `place` and `result` rows, as `threads` holds them; null when `p` may not see it. */
-  thread(p: Principal, sessionId: string): Promise<{ rows: Row[] } | null>;
-  search(p: Principal, q: { q: string; limit?: number }): Promise<{ rows: Row[] }>;
+  thread(p: Principal, sessionId: string, legacy?: boolean): Promise<{ rows: Row[] } | null>;
+  search(p: Principal, q: { q: string; limit?: number; legacy?: boolean }): Promise<{ rows: Row[] }>;
   result(p: Principal, id: string): Promise<ResultRow | null>;
   /** Before the edge merges or reverts a result's pull request: whether `p` may, and the row. `replay`: the reply this request already got (its `Idempotency-Key`), to send again. */
   mergeStart(p: Principal, id: string, m: Pick<MutateRequest, "name" | "args" | "idem">): Promise<Reply<{ result: ResultRow; replay: MutateReply | null }>>;

@@ -13,6 +13,7 @@ import { isPerson } from "./audience.js";
 import { crockfordId } from "../../ids/crockford.js";
 import { closeNeeds, replyNotice } from "./needs.js";
 import { forClient, rowOf } from "./feed-rows.js";
+import { LEGACY_KINDS, LEGACY_SESSION_WHERE, legacyCounts, legacyTables, project, projectGone } from "./legacy-projection.js";
 import { iso } from "./iso.js";
 import { DAY_MS, FEED_ROWS_MAX, IDEM_TTL_MS, PUSH_BYTES_MAX } from "./limits.js";
 import { chainOf, readSession } from "./records.js";
@@ -31,11 +32,11 @@ const CORE_KINDS: FeedTable[] = ["session", "machine"];
 export type FeedRead = FeedFrame | { reset: true; cursor: null };
 
 /** The WHERE of the rows a snapshot leaves out for a table: those of a thread in Earlier, and old ops. */
-function snapshotWhere(table: FeedTable, now: number): { sql: string; args: unknown[] } {
+function snapshotWhere(table: FeedTable, now: number, legacy: boolean): { sql: string; args: unknown[] } {
   const earlier = "(SELECT id FROM session WHERE earlier_at IS NOT NULL)";
   switch (table) {
     case "session":
-      return { sql: "earlier_at IS NULL", args: [] };
+      return { sql: legacy ? LEGACY_SESSION_WHERE : "earlier_at IS NULL", args: [] };
     case "result":
     case "need":
     case "note":
@@ -49,7 +50,11 @@ function snapshotWhere(table: FeedTable, now: number): { sql: string; args: unkn
   }
 }
 
-export function feed(sql: Sql, now: number, p: Principal, q: { after?: string; kinds?: string[] }): FeedRead {
+/**
+ * `legacy`: the reader did not announce `things`, so it reads tracks and places (legacy-projection.ts);
+ * its `kinds` are then the kinds of that shape.
+ */
+export function feed(sql: Sql, now: number, p: Principal, q: { after?: string; kinds?: string[]; legacy?: boolean }): FeedRead {
   return sql.transaction(() => {
     const meta = metaOf(sql);
     let after = 0;
@@ -61,10 +66,13 @@ export function feed(sql: Sql, now: number, p: Principal, q: { after?: string; k
     }
     const audiences = audiencesOf(p);
     const work = readsWork(p);
-    const kinds = FEED_KINDS.filter((k) => (q.kinds === undefined || q.kinds.includes(k)) && (work || CORE_KINDS.includes(k)));
+    const legacy = q.legacy === true;
+    // What an older client asked for, of its own kinds; the tables read are those its rows are made of.
+    const asked = new Set<string>(LEGACY_KINDS.filter((k) => (q.kinds === undefined || q.kinds.includes(k)) && (work || (CORE_KINDS as string[]).includes(k))));
+    const kinds = legacy ? FEED_KINDS.filter((k) => legacyTables(asked).includes(k)) : FEED_KINDS.filter((k) => (q.kinds === undefined || q.kinds.includes(k)) && (work || CORE_KINDS.includes(k)));
     const marks = audiences.map(() => "?").join(",");
     const scoped = (table: FeedTable) => {
-      const extra = snapshot ? snapshotWhere(table, now) : { sql: "1", args: [] };
+      const extra = snapshot ? snapshotWhere(table, now, legacy) : { sql: "1", args: [] };
       return { where: `version > ? AND audience IN (${marks}) AND ${extra.sql}`, args: [after, ...audiences, ...extra.args] };
     };
 
@@ -89,22 +97,25 @@ export function feed(sql: Sql, now: number, p: Principal, q: { after?: string; k
       }
     }
 
-    const rows: Row[] = [];
+    const read: (Row & { audience: string })[] = [];
     if (audiences.length > 0) {
       for (const table of kinds) {
         const s = scoped(table);
         const keys = (FEED_TABLES[table] as readonly string[]).join(", ");
         for (const raw of sql.exec<Record<string, unknown> & { version: number; audience: string }>(`SELECT * FROM ${table} WHERE ${s.where} AND version <= ? ORDER BY version, ${keys}`, ...s.args, to)) {
-          rows.push(forClient(rowOf(sql, table, raw)));
+          read.push(rowOf(sql, table, raw));
         }
       }
     }
-    const gone =
+    const left =
       snapshot || audiences.length === 0
         ? []
-        : sql
-            .exec<{ kind: string; id: string }>(`SELECT kind, id FROM gone WHERE version > ? AND version <= ? AND audience IN (${marks}) ORDER BY version`, after, to, ...audiences)
-            .filter((g) => kinds.includes(g.kind as FeedTable));
+        : sql.exec<{ kind: string; id: string }>(`SELECT kind, id FROM gone WHERE version > ? AND version <= ? AND audience IN (${marks}) ORDER BY version`, after, to, ...audiences);
+    const projected = legacy ? project(sql, read, asked) : null;
+    const rows: Row[] = (projected?.rows ?? read).map(forClient);
+    const gone = projected
+      ? [...projectGone(left, asked), ...(snapshot ? [] : projected.gone.map(({ kind, id }) => ({ kind, id })))]
+      : left.filter((g) => kinds.includes(g.kind as FeedTable));
 
     const frame: FeedFrame = {
       protocol: 1,
@@ -119,7 +130,8 @@ export function feed(sql: Sql, now: number, p: Principal, q: { after?: string; k
     };
 
     // Earlier's count is of threads, Work proper. `trackEarlier` is of tracks, which are gone: always empty.
-    if (snapshot && audiences.length > 0 && work) {
+    if (snapshot && audiences.length > 0 && work && legacy) frame.counts = legacyCounts(sql, audiences);
+    else if (snapshot && audiences.length > 0 && work) {
       const earlier = sql.exec<{ c: number }>(`SELECT COUNT(*) AS c FROM session WHERE earlier_at IS NOT NULL AND audience IN (${marks})`, ...audiences)[0]!.c;
       const parentEarlier: Record<string, number> = {};
       for (const r of sql.exec<{ parent: string; c: number }>(
@@ -141,7 +153,17 @@ export function feed(sql: Sql, now: number, p: Principal, q: { after?: string; k
 export function publishFrame(sql: Sql, body: PublishOwed, whole: boolean): FeedPush | { head: string } {
   const head = metaOf(sql).version;
   if (!whole || body.to !== head) return { head: cursor.encode("f", [head]) };
-  const push: FeedPush = { from: cursor.encode("f", [body.from]), to: cursor.encode("f", [body.to]), ...changesAt(sql, body.to), version: body.to };
+  const changes = changesAt(sql, body.to);
+  // The same range as a client from before threads had parents reads it; Live sends each socket its own.
+  const old = project(sql, changes.rows, new Set(LEGACY_KINDS));
+  const push: FeedPush = {
+    from: cursor.encode("f", [body.from]),
+    to: cursor.encode("f", [body.to]),
+    rows: changes.rows,
+    gone: changes.gone.filter((g) => g.kind !== "track"),
+    legacy: { rows: old.rows, gone: [...projectGone(changes.gone, new Set(LEGACY_KINDS)), ...old.gone] },
+    version: body.to,
+  };
   return JSON.stringify(push).length > PUSH_BYTES_MAX ? { head: push.to } : push;
 }
 

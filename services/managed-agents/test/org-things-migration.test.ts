@@ -404,7 +404,8 @@ describe("tracks become threads with parents (work 174 5.1)", () => {
       expect(proposals[prp(8)]).toMatchObject({ target: ORPHAN, state: "open" });
       expect(proposals[prp(9)]).toMatchObject({ target: OPEN_IN_3, state: "dismissed" });
       // 19: the Doc and its revisions are the thread's, read by the thread or by the track it was.
-      for (const id of [AG1, t(1), CHILD]) expect(doc(sql, A, id)).toMatchObject({ id: AG1, sessionId: AG1, rev: 2, text: "Goal\nShip it", spans: [{ from: 0, to: 1, by: "user:usr_a" }] });
+      // Asked for by the track's id (an older client), the row is keyed by it.
+      for (const id of [AG1, t(1), CHILD]) expect(doc(sql, A, id)).toMatchObject({ id: id === t(1) ? t(1) : AG1, sessionId: AG1, rev: 2, text: "Goal\nShip it", spans: [{ from: 0, to: 1, by: "user:usr_a" }] });
       expect(doc(sql, agent(DEEP_5), DEEP_5)).toMatchObject({ id: AG1, rev: 2 });
       expect(docRevisions(sql, A, AG1).map((r) => [r.rev, r.by, r.text])).toEqual([
         [2, `agent:${AG1}`, "Goal\nShip it"],

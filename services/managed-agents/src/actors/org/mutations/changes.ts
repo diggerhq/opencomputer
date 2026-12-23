@@ -6,6 +6,7 @@
 // value }` for `session`, `need` and `proposal` rows; in `fields` the values the op gave, in
 // `inverse` the values before it. So the Undo of a Done restores exactly what that Done closed.
 
+import { trackLeft } from "../legacy-projection.js";
 import { descendantsOf, readSession } from "../records.js";
 import { summaryOf, working } from "../summary.js";
 import type { Tx } from "../tx.js";
@@ -13,7 +14,7 @@ import type { Tx } from "../tx.js";
 export type Table = "session" | "need" | "proposal";
 export const TABLES: ReadonlySet<string> = new Set(["session", "need", "proposal"]);
 const COLUMNS: Record<Table, Set<string>> = {
-  session: new Set(["parent_session", "position", "placed_by", "done_at", "outcome", "done_by", "keep", "brought_back_at", "earlier_at", "title", "title_by", "writers"]),
+  session: new Set(["parent_session", "position", "placed_by", "done_at", "outcome", "done_by", "keep", "brought_back_at", "earlier_at", "title", "title_by", "writers", "was_track"]),
   need: new Set(["state", "answer", "answered_by", "answered_at"]),
   proposal: new Set(["state"]),
 };
@@ -25,6 +26,9 @@ export type OpInverse = { rows: Record<string, Values> };
 export class Changes {
   readonly after: Record<string, Values> = {};
   readonly before: Record<string, Values> = {};
+
+  /** Threads whose `was_track` this cleared: `op` names anew those that still have threads under them. */
+  private readonly untracked = new Set<string>();
 
   constructor(
     readonly tx: Tx,
@@ -49,7 +53,11 @@ export class Changes {
     if (table === "session" && "parent_session" in values && (row.parent_session ?? null) !== (values.parent_session ?? null)) {
       // Who reaches it, and everything under it, follows from where it is.
       tx.sendAccess(key);
-      for (const under of descendantsOf(tx.sql, key)) tx.sendAccess(under.id);
+      // Each is stamped: to an older client, the track a thread is in is the top-level thread above it (legacy-projection.ts).
+      for (const under of descendantsOf(tx.sql, key)) {
+        tx.sendAccess(under.id);
+        tx.stamp("session", under.id);
+      }
       for (const parent of [row.parent_session, values.parent_session]) if (typeof parent === "string") tx.sendAccess(parent);
       tx.thing(key);
     }
@@ -58,12 +66,21 @@ export class Changes {
       if (s && working(summaryOf(s))) tx.interrupt(key);
     }
     if (table === "session" && "writers" in values) tx.sendAccess(key);
+    // `was_track` is written only for older clients (mutations/track.ts): a track that is no more leaves their feed.
+    if (table === "session" && "was_track" in values && typeof row.was_track === "string" && row.was_track !== values.was_track) {
+      trackLeft(tx.sql, () => tx.version(), tx.now, row.was_track, String(row.audience));
+      this.untracked.add(key);
+    }
     if (table === "need" && "state" in values && typeof row.session_id === "string") tx.reblock(row.session_id);
     return true;
   }
 
   /** The `op` row of what was written (spec 19.3). Its id. */
   op(o: { name: string; args: unknown; sessionId?: string | null; audience: string; cause?: string | null }): string {
+    // Once every row is where it goes: a thread that is a track no more and still has threads under it
+    // is one to an older client all the same, by an id of its own (legacy-projection.ts).
+    for (const id of this.untracked) this.tx.thing(id);
+    this.untracked.clear();
     return this.tx.op({
       by: this.by,
       name: o.name,

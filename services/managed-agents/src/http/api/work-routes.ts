@@ -48,6 +48,9 @@ export async function orgRoute(
   out: Reply,
 ): Promise<Response> {
   const timed = <T>(call: Promise<T>) => timedDo(out.facts, call);
+  // A client that speaks threads with parents says so (`things=1`); one that does not reads tracks and
+  // places, projected (actors/org/legacy-projection.ts). The protocol number is the same for both.
+  const legacy = query.get("things") !== "1";
   const protocol = query.get("protocol");
   if (protocol !== null && !(Number(protocol) >= LIVE_PROTOCOL)) return reset(out, `This server speaks protocol ${LIVE_PROTOCOL}.`);
   // Path ids of the wrong shape name nothing.
@@ -71,6 +74,7 @@ export async function orgRoute(
       const frame = await timed(org().feed(p, {
         ...(after !== undefined ? { after } : {}),
         ...(kinds?.length ? { kinds } : {}),
+        ...(legacy ? { legacy } : {}),
       }));
       if ("reset" in frame) return reset(out, "The feed has moved past this cursor; read a snapshot.");
       return out.send(200, frame);
@@ -113,12 +117,13 @@ export async function orgRoute(
         ...(track ? { trackId: track } : {}),
         ...(before ? { before } : {}),
         ...(limit !== undefined ? { limit } : {}),
+        ...(legacy ? { legacy } : {}),
       }));
       return out.send(200, { protocol: LIVE_PROTOCOL, rows: r.rows, next: r.next });
     }
     case "work.thread": {
       // One thread, by id, whatever its age (a deep link to one no page has loaded): the rows a page holds for it.
-      const r = await timed(org().thread(p, route.args!.sid!));
+      const r = await timed(org().thread(p, route.args!.sid!, legacy));
       return r ? out.send(200, { protocol: LIVE_PROTOCOL, rows: r.rows }) : out.error(404, "session_not_found", "No such session.");
     }
     case "work.overview":
@@ -145,7 +150,7 @@ export async function orgRoute(
       if (!q.trim() || q.length > 200) return out.error(400, "invalid_request", "q is 1 to 200 characters.", { field: "q" });
       const limit = intParam(query, "limit", 1, 50);
       if (limit === null) return out.error(400, "invalid_request", "limit is 1 to 50.", { field: "limit" });
-      const r = await timed(org().search(p, { q, ...(limit !== undefined ? { limit } : {}) }));
+      const r = await timed(org().search(p, { q, ...(limit !== undefined ? { limit } : {}), ...(legacy ? { legacy } : {}) }));
       return out.send(200, { protocol: LIVE_PROTOCOL, rows: r.rows });
     }
     case "work.repository.get":

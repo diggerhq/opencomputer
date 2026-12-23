@@ -2,6 +2,7 @@
 
 import { owed } from "../../../durable/outbox.js";
 import { removeForSession } from "../attachments.js";
+import { trackLeft } from "../legacy-projection.js";
 import type { SessionRec } from "../records.js";
 import type { Tx } from "../tx.js";
 
@@ -26,6 +27,7 @@ export function removeSession(tx: Tx, s: SessionRec): void {
     tx.remove("doc", s.id);
   }
   tx.remove("session", s.id);
+  if (s.was_track !== null) trackLeft(tx.sql, () => tx.version(), tx.now, s.was_track, s.audience);
   owed.drop(tx.sql, { key: `access:log:${s.id}` });
   owed.drop(tx.sql, { key: `access:host:${s.id}` });
   owed.drop(tx.sql, { key: `start:${s.id}` });

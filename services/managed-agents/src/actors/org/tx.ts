@@ -30,6 +30,7 @@ import { readSession, type Raw, type SessionRec } from "./records.js";
 import { audienceOf } from "./audience.js";
 import { summaryOf } from "./summary.js";
 import { rowOf } from "./feed-rows.js";
+import { nameTrack } from "./legacy-projection.js";
 
 /**
  * The occurrence kinds that wake a thread's parent (design 026 5.5): the child went idle after a turn, or
@@ -254,7 +255,10 @@ export class Tx {
   thing(sessionId: string): void {
     let at = readSession(this.sql, sessionId);
     for (let hops = 0; at && at.parent_session !== null && hops < 64; hops++) at = readSession(this.sql, at.parent_session);
-    if (!at || at.thing_since !== null) return;
+    if (!at) return;
+    // To a client from before threads had parents, a thread with a thread under it is a track (legacy-projection.ts).
+    nameTrack(this.sql, () => this.version(), at);
+    if (at.thing_since !== null) return;
     const has =
       this.sql.exec("SELECT 1 FROM session WHERE parent_session = ? LIMIT 1", at.id).length > 0 || this.sql.exec("SELECT 1 FROM result WHERE session_id = ? LIMIT 1", at.id).length > 0;
     if (has) this.sql.exec("UPDATE session SET thing_since = ?, version = ? WHERE id = ?", this.now, this.version(), at.id);
@@ -403,6 +407,7 @@ export function changesAt(sql: Sql, version: number): { rows: (Row & { audience:
   for (const table of Object.keys(FEED_TABLES) as FeedTable[]) {
     for (const raw of sql.exec<Raw>(`SELECT * FROM ${table} WHERE version = ?`, version)) rows.push(rowOf(sql, table, raw));
   }
+  // With the `track` entries an older client reads (legacy-projection.ts): `publishFrame` sorts them.
   const gone = sql.exec<{ kind: string; id: string; audience: string }>("SELECT kind, id, audience FROM gone WHERE version = ?", version);
   return { rows, gone };
 }

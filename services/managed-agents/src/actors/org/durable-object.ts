@@ -367,7 +367,7 @@ export class OrgDurableObject extends DurableObject<OrgEnv> implements OrgRpc {
 
   // ------------------------------------------------------------------ the feed and the work part
 
-  async feed(p: Principal, q: { after?: string; kinds?: string[] }): Promise<FeedFrame | { reset: true; cursor: null }> {
+  async feed(p: Principal, q: { after?: string; kinds?: string[]; legacy?: boolean }): Promise<FeedFrame | { reset: true; cursor: null }> {
     this.seen(p);
     return feeds.feed(this.sql, Date.now(), p, q);
   }
@@ -389,17 +389,17 @@ export class OrgDurableObject extends DurableObject<OrgEnv> implements OrgRpc {
     return out;
   }
 
-  async threads(p: Principal, q: { earlier?: boolean; trackId?: string; before?: string; limit?: number }): Promise<{ rows: Row[]; next: string | null }> {
+  async threads(p: Principal, q: { earlier?: boolean; trackId?: string; before?: string; limit?: number; legacy?: boolean }): Promise<{ rows: Row[]; next: string | null }> {
     this.seen(p);
     return work.threads(this.sql, p, q);
   }
 
-  async thread(p: Principal, sessionId: string): Promise<{ rows: Row[] } | null> {
+  async thread(p: Principal, sessionId: string, legacy?: boolean): Promise<{ rows: Row[] } | null> {
     this.seen(p);
-    return work.thread(this.sql, p, sessionId);
+    return work.thread(this.sql, p, sessionId, legacy);
   }
 
-  async search(p: Principal, q: { q: string; limit?: number }): Promise<{ rows: Row[] }> {
+  async search(p: Principal, q: { q: string; limit?: number; legacy?: boolean }): Promise<{ rows: Row[] }> {
     this.seen(p);
     return work.search(this.sql, p, q);
   }

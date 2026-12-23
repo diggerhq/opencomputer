@@ -17,6 +17,7 @@ import { parse } from "./parse-json.js";
 import { descendantsOf, readSession, threadOfTrack, topOf, type SessionRec } from "./records.js";
 import { docOf } from "./mutations/doc.js";
 import { openNeeds } from "./needs.js";
+import { LEGACY_KINDS, project } from "./legacy-projection.js";
 import { statusOf, summaryOf, working } from "./summary.js";
 import { transact } from "./tx.js";
 import { audiencesOf, readsWork, seesSession } from "./who-may.js";
@@ -146,8 +147,11 @@ export function linkPerson(sql: Sql, now: number, from: string, to: string): voi
 const rawResults = (sql: Sql, sessionIds: string[]): Raw[] =>
   sessionIds.length === 0 ? [] : sql.exec<Raw>(`SELECT * FROM result WHERE session_id IN (${marks(sessionIds)}) ORDER BY id`, ...sessionIds);
 
+/** The rows of a read as its reader takes them: to one that did not announce `things`, tracks and places (legacy-projection.ts). */
+const shaped = (sql: Sql, rows: (Row & { audience: string })[], legacy: boolean | undefined): Row[] => (legacy ? project(sql, rows, new Set(LEGACY_KINDS)).rows : rows).map(forClient);
+
 /** `session` and `result` rows of threads, newest first, a page at a time. `trackId`, from an older client: the threads under the thread that track became. */
-export function threads(sql: Sql, p: Principal, q: { earlier?: boolean; trackId?: string; before?: string; limit?: number }): { rows: Row[]; next: string | null } {
+export function threads(sql: Sql, p: Principal, q: { earlier?: boolean; trackId?: string; before?: string; limit?: number; legacy?: boolean }): { rows: Row[]; next: string | null } {
   const limit = Math.min(Math.max(Math.floor(q.limit ?? 50), 1), 200);
   const where: string[] = [q.earlier ? "s.earlier_at IS NOT NULL" : "s.earlier_at IS NULL"];
   const args: unknown[] = [];
@@ -186,45 +190,45 @@ export function threads(sql: Sql, p: Principal, q: { earlier?: boolean; trackId?
     more = page.length > limit;
     found.push(...page.slice(0, limit));
   }
-  const rows: Row[] = [];
-  for (const s of found) rows.push(forClient(sessionRow(sql, s)));
-  for (const raw of rawResults(sql, found.map((s) => s.id))) rows.push(forClient(feedRow("result", raw)));
+  const rows: (Row & { audience: string })[] = [];
+  for (const s of found) rows.push(sessionRow(sql, s));
+  for (const raw of rawResults(sql, found.map((s) => s.id))) rows.push(feedRow("result", raw));
   const last = found[found.length - 1];
-  return { rows, next: more && last ? cursor.encode("p", [last.last_active_at ?? last.created_at, last.id]) : null };
+  return { rows: shaped(sql, rows, q.legacy), next: more && last ? cursor.encode("p", [last.last_active_at ?? last.created_at, last.id]) : null };
 }
 
 /** One thread's rows, as a `threads` page holds them; null when `p` may not see it. */
-export function thread(sql: Sql, p: Principal, sessionId: string): { rows: Row[] } | null {
+export function thread(sql: Sql, p: Principal, sessionId: string, legacy?: boolean): { rows: Row[] } | null {
   const s = readSession(sql, sessionId);
   if (!s || !seesSession(sql, p, s)) return null;
-  const rows: Row[] = [forClient(sessionRow(sql, s))];
-  for (const raw of rawResults(sql, [sessionId])) rows.push(forClient(feedRow("result", raw)));
-  return { rows };
+  const rows: (Row & { audience: string })[] = [sessionRow(sql, s)];
+  for (const raw of rawResults(sql, [sessionId])) rows.push(feedRow("result", raw));
+  return { rows: shaped(sql, rows, legacy) };
 }
 
 const like = (word: string): string => `%${word.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
 
 /** Rows whose title, former titles or result title contain every word of `q`. */
-export function search(sql: Sql, p: Principal, q: { q: string; limit?: number }): { rows: Row[] } {
+export function search(sql: Sql, p: Principal, q: { q: string; limit?: number; legacy?: boolean }): { rows: Row[] } {
   const limit = Math.min(Math.max(Math.floor(q.limit ?? 50), 1), 50);
   const words = q.q.toLowerCase().split(/\s+/).filter(Boolean).slice(0, 10);
   if (words.length === 0) return { rows: [] };
   const all = (text: string) => words.map(() => `${text} LIKE ? ESCAPE '\\'`).join(" AND ");
   const likes = words.map(like);
-  const rows: Row[] = [];
+  const rows: (Row & { audience: string })[] = [];
   const full = () => rows.length >= limit;
 
   const sessionText = "lower(COALESCE(s.title, '') || ' ' || s.former_titles || ' ' || COALESCE(json_extract(s.summary, '$.agentTitle'), '') || ' ' || COALESCE(json_extract(s.summary, '$.title'), ''))";
   for (const s of sql.exec<SessionRec>(`SELECT s.* FROM session s WHERE ${all(sessionText)} ORDER BY COALESCE(s.last_active_at, s.created_at) DESC LIMIT 500`, ...likes)) {
     if (full()) break;
-    if (seesSession(sql, p, s)) rows.push(forClient(sessionRow(sql, s)));
+    if (seesSession(sql, p, s)) rows.push(sessionRow(sql, s));
   }
   for (const r of sql.exec<Raw & { session_id: string }>(`SELECT * FROM result WHERE ${all("lower(COALESCE(title, ''))")} ORDER BY state_at DESC LIMIT 500`, ...likes)) {
     if (full()) break;
     const s = readSession(sql, r.session_id);
-    if (s && seesSession(sql, p, s)) rows.push(forClient(feedRow("result", r)));
+    if (s && seesSession(sql, p, s)) rows.push(feedRow("result", r));
   }
-  return { rows };
+  return { rows: shaped(sql, rows, q.legacy) };
 }
 
 /** A result, if `p` may see its session (the diff route's lookup). */
@@ -254,7 +258,9 @@ export function doc(sql: Sql, p: Principal, id: string): Row | null {
   const top = docThread(sql, p, id);
   if (!top) return null;
   const raw = sql.exec<Raw>("SELECT * FROM doc WHERE session_id = ?", top.id)[0];
-  return raw ? forClient(feedRow("doc", raw)) : { kind: "doc", id: top.id, version: 0, trackId: top.id, sessionId: top.id, rev: 0, text: "", spans: [] };
+  const row: Row = raw ? forClient(feedRow("doc", raw)) : { kind: "doc", id: top.id, version: 0, trackId: top.id, sessionId: top.id, rev: 0, text: "", spans: [] };
+  // Asked for by a track's id (an older client): the row is keyed by it, as that client keeps it (legacy-projection.ts).
+  return id.startsWith("trk_") && top.was_track === id ? { ...row, id, trackId: id } : row;
 }
 
 export function docRevisions(sql: Sql, p: Principal, id: string, rev?: number): DocRev[] {

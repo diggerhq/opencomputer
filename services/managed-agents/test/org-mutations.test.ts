@@ -48,7 +48,6 @@ const A = member("usr_a");
 const B = member("usr_b");
 const sid = (n: number) => `cs_${String(n).padStart(16, "0")}`;
 const tid = (n: number) => `trk_${String(n).padStart(16, "0")}`;
-const agentSid = (n: number) => `cs_A${String(n).padStart(15, "0")}`;
 
 function seedThread(sql: Sql, id: string, owner = "usr_a", o: { parent?: string; summary?: Partial<Summary> } = {}): void {
   transact(sql, Date.now(), (tx) => {
@@ -368,26 +367,7 @@ describe("Done, reopen and delete over what is under a thread (design 026 5.4)",
 });
 
 describe("the track mutations, for clients from before threads had parents (work 174 5.1)", () => {
-  it("making, describing and dissolving a track are refused, saying what to do instead", async () => {
-    await withOrg((sql) => {
-      seedTrack(sql);
-      const before = tree(sql);
-      for (const [name, args, say] of [
-        ["track.create", { tid: tid(2), agentSessionId: agentSid(2), name: "Login" }, "thread.place { sid, parent }"],
-        ["track.set_stand", { tid: tid(1), stand: "Waiting on review" }, "doc.save { sid }"],
-        ["track.dissolve", { tid: tid(1), threads: "keep" }, "parent: null"],
-      ] as [string, Record<string, unknown>, string][]) {
-        for (const p of [A, agent(sid(1))]) {
-          const out = run(sql, p, name, args);
-          expect(out, name).toMatchObject({ ok: false, code: "refused" });
-          expect((out as { reason: string }).reason).toContain("Tracks are gone");
-          expect((out as { reason: string }).reason).toContain(say);
-        }
-      }
-      expect(tree(sql)).toEqual(before);
-      expect(sql.exec("SELECT COUNT(*) AS n FROM track")).toEqual([{ n: 0 }]);
-    });
-  });
+  // `track.create`, `track.set_stand` and `track.dissolve`: test/org-legacy-projection.test.ts.
 
   const owned: { name: string; args: Record<string, unknown>; check: (sql: Sql) => void; agentMay?: boolean }[] = [
     { name: "track.rename", args: { name: "Harbor" }, agentMay: true, check: (sql) => expect(row(sql, sid(1))).toMatchObject({ title: "Harbor", title_by: "user:usr_a", former_titles: '["Dock"]' }) },
