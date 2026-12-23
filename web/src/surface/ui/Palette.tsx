@@ -225,7 +225,7 @@ function Open() {
         <span>
           {unsearched && q.length >= 2
             ? 'Search could not reach the server: only what the list holds is shown.'
-            : 'Starts a thread. It becomes a track if the work turns out bigger.'}
+            : 'Starts a thread. Threads can go under it if the work turns out bigger.'}
         </span>
         <span className="flex-1" />
         <span className="flex items-center gap-1 max-[700px]:hidden">

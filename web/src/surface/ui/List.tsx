@@ -178,9 +178,12 @@ function OldRow({ t, pad = 29 }: { t: ThreadView; pad?: number }) {
       {...dragProps(t.id)}
     >
       {t.mark === 'finished' && <Mk mark="finished" small />}
-      <span className="min-w-0 flex-1 truncate">{t.title}</span>
+      {/* A done thread's outcome is free text; it is the title's tip, so the title keeps its room. */}
+      <span className="min-w-0 flex-1 truncate" title={t.done && t.outcome !== 'done' ? (t.outcome ?? undefined) : undefined}>
+        {t.title}
+      </span>
       <span className={WH}>
-        {t.done ? `${t.outcome && t.outcome !== 'done' ? `${t.outcome} · ` : ''}${when(s.doneAt)}` : when(s.earlierAt ?? s.lastActiveAt)}
+        {when(t.done ? s.doneAt : (s.earlierAt ?? s.lastActiveAt))}
       </span>
     </button>
   )
