@@ -128,8 +128,8 @@ function Box() {
       autoFocus
       onSend={(text) => {
         if (!target) return void surface.start(text, { open: true, settings })
-        // The files of the start box were uploaded for a new thread: they stay in the box.
-        surface.send(target.id, text)
+        // The files of the start box were uploaded for a new thread: the send takes them to this one.
+        surface.send(target.id, text, { draftKey: 'new' })
         surface.toast({ text: `Sent to ${target.title || 'the thread'}` })
       }}
       tools={

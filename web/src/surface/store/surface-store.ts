@@ -625,8 +625,35 @@ export function createSurface(o: SurfaceOptions) {
     send(sid: string, input: string, opt?: { now?: boolean; draftKey?: string }) {
       const st = get().rows.session.get(sid)?.status
       const busy = st === 'running' || st === 'starting'
-      const attachments = opt?.draftKey ? attachmentsOf(opt.draftKey) : undefined
-      if (opt?.draftKey) setDraftAttachments(opt.draftKey, [])
+      let attachments = opt?.draftKey ? attachmentsOf(opt.draftKey) : undefined
+      // A composer whose files were uploaded for another session (home's box, sent to a thing: its
+      // files went up for a new thread, D8): they go up again for this one, from the bytes this page
+      // holds. One it no longer holds (after a reload) stays in the box.
+      const kept: string[] = []
+      if (attachments && opt?.draftKey && sessionOf(opt.draftKey) !== sid) {
+        const again: string[] = []
+        for (const id of attachments) {
+          const blob = blobs.get(id)
+          if (!blob) {
+            kept.push(id)
+            continue
+          }
+          try {
+            const next = client.attach(sid, blob)
+            blobs.set(next.id, blob)
+            again.push(next.id)
+            void client.removeAttachment(id)
+          } catch (e) {
+            kept.push(id)
+            const name = (blob as File).name || 'A file'
+            toast({ text: `${name} was not sent: ${e instanceof Refused ? sayFailure(e) : 'something went wrong'}`, tone: 'error' })
+          }
+        }
+        if (kept.length && !again.length && !input) return
+        attachments = again.length ? again : undefined
+        if (opt.draftKey === 'new' && !kept.length) set({ startSession: null })
+      }
+      if (opt?.draftKey) setDraftAttachments(opt.draftKey, kept)
       const r = client.send(sid, input, { ifBusy: busy ? (opt?.now ? 'interrupt' : 'steer') : undefined, attachments })
       meter.sent(sid, r.turnId)
       settle(r)

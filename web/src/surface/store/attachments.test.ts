@@ -125,6 +125,26 @@ describe('attaching', () => {
     s.close()
   })
 
+  it("from the start box to an existing thread: the files go up again for that thread, and the send carries them", async () => {
+    const { s, hold } = await open()
+    const a = file('a.txt')
+    s.attach('new', [a])
+    const started = s.get().startSession
+    hold()
+    s.send('cs_1', 'look at this', { draftKey: 'new' })
+    expect(calls.slice(1).map((c) => [c.name, c.args[0]])).toEqual([
+      ['attach', 'cs_1'],
+      ['removeAttachment', 'at_1'],
+      ['send', 'cs_1'],
+    ])
+    expect(started).not.toBe('cs_1')
+    expect(calls[1].args[1]).toBe(a)
+    expect(calls[calls.length - 1].args).toEqual(['cs_1', 'look at this', { ifBusy: undefined, attachments: ['at_2'] }])
+    expect(s.get().draftAttachments.new).toBeUndefined()
+    expect(s.get().startSession).toBeNull()
+    s.close()
+  })
+
   it('sends only the ids the client still holds, and none when none are held', async () => {
     const { s } = await open()
     s.attach('t:cs_1', [file('a.txt')])
