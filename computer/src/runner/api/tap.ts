@@ -144,7 +144,7 @@ export class Tap implements SessionTap {
     private h: TapHost,
   ) {
     this.status = log.fold.status;
-    this.anchors = new Anchors(() => ({ turn: this.cur?.id, seq: this.log.lastSeq }));
+    this.anchors = new Anchors(() => this.cur?.id);
     this.settingsNow = { ...log.fold.session().settings };
     this.asks = new Asks({
       sessionId: log.sessionId,

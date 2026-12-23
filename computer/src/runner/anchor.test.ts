@@ -41,28 +41,28 @@ afterEach(() => vi.useRealTimers());
 
 describe('Anchors', () => {
   it('answers a call the tap has seen at once, with its turn and seq', async () => {
-    const a = new Anchors(() => ({ turn: 'tn_now', seq: 99 }));
+    const a = new Anchors(() => 'tn_now');
     a.started('toolu_1', 'tn_1', 7);
     expect(await a.of('toolu_1')).toEqual({ call: 'toolu_1', turn: 'tn_1', seq: 7 });
   });
 
   it('waits for a lagging tap: the start recorded while the handler waits is the anchor', async () => {
-    const a = new Anchors(() => ({ turn: 'tn_now', seq: 99 }));
+    const a = new Anchors(() => 'tn_now');
     const asked = a.of('toolu_2');
     setTimeout(() => a.started('toolu_2', 'tn_1', 12), 5);
     expect(await asked).toEqual({ call: 'toolu_2', turn: 'tn_1', seq: 12 });
   });
 
-  it('past the bound, names the call with the last known turn and seq', async () => {
+  it('past the bound, names the call and the running turn, with no seq for Org to trust', async () => {
     vi.useFakeTimers();
-    const a = new Anchors(() => ({ turn: 'tn_now', seq: 41 }));
+    const a = new Anchors(() => 'tn_now');
     const asked = a.of('toolu_3');
     await vi.advanceTimersByTimeAsync(ANCHOR_WAIT_MS);
-    expect(await asked).toEqual({ call: 'toolu_3', turn: 'tn_now', seq: 41 });
+    expect(await asked).toEqual({ call: 'toolu_3', turn: 'tn_now' });
   });
 
-  it('forgets a call once it settles; an empty journal gives no seq', async () => {
-    const a = new Anchors(() => ({ seq: 0 }));
+  it('forgets a call once it settles; with no turn running, the call alone', async () => {
+    const a = new Anchors(() => undefined);
     a.started('toolu_4', 'tn_1', 3);
     a.settled('toolu_4');
     expect(await a.of('toolu_4', 0)).toEqual({ call: 'toolu_4' });
@@ -71,7 +71,7 @@ describe('Anchors', () => {
 
 describe('anchoredApi', () => {
   it('anchors every request made inside a tool call, and none outside one', async () => {
-    const a = new Anchors(() => ({ seq: 1 }));
+    const a = new Anchors(() => undefined);
     a.started('toolu_1', 'tn_1', 5);
     const { calls, work } = rig(() => a);
     await work.api.call('GET', '/outside');

@@ -10,7 +10,8 @@
 // harnesses write the start first, but the stream is drained a few ticks
 // later than a request is served, so a handler may ask before the tap has the
 // entry. It then waits for it, at most ANCHOR_WAIT_MS, and past that sends the
-// call's id with the last seq the journal has.
+// call's id and the running turn without a seq (work 174 6, risk 2): Org then
+// takes the thread's last known seq, and `at_call` still finds the call.
 //
 // Invariants: an entry lives from the call's start until it settles; asking
 // never throws and never waits longer than the bound; a handler's calls are
@@ -38,8 +39,8 @@ export class Anchors {
   private calls = new Map<string, { turn: string; seq: number }>();
   private waiting = new Map<string, Set<() => void>>();
 
-  /** `last`: the turn running now and the journal's last seq, for a call the tap has not seen. */
-  constructor(private last: () => { turn?: string; seq: number }) {}
+  /** `turn`: the turn running now, for a call the tap has not seen. */
+  constructor(private turn: () => string | undefined) {}
 
   started(call: string, turn: string, seq: number) {
     if (seq > 0) this.calls.set(call, { turn, seq });
@@ -51,12 +52,12 @@ export class Anchors {
     this.calls.delete(call);
   }
 
-  /** The anchor of `call`, as soon as the tap has its start, or after `waitMs` with the last known seq. */
+  /** The anchor of `call`, as soon as the tap has its start, or after `waitMs` with the running turn and no seq. */
   async of(call: string, waitMs = ANCHOR_WAIT_MS): Promise<Anchor> {
     const seen = this.calls.get(call) ?? (waitMs > 0 ? await this.wait(call, waitMs) : undefined);
     if (seen) return { call, ...seen };
-    const { turn, seq } = this.last();
-    return { call, ...(turn ? { turn } : {}), ...(seq > 0 ? { seq } : {}) };
+    const turn = this.turn();
+    return { call, ...(turn ? { turn } : {}) };
   }
 
   private wait(call: string, ms: number) {
