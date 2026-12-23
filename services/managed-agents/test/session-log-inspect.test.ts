@@ -85,6 +85,31 @@ describe("the events read for Inspect", () => {
     expect(page.events.map((e) => e.data)).toEqual([{ n: 1 }, null, { n: 3 }]);
     expect(page.gaps).toEqual([{ seq: 2, reason: "blob_missing" }]);
     expect(page.raw).toBe(true);
+    // Backward and by call are Inspect's too; a read that asks for none of them fails as it does on main.
+    const back = await log.stub.events({ before: 4 }, member());
+    if (!back.ok) throw new Error("refused");
+    expect(back.gaps).toEqual([{ seq: 2, reason: "blob_missing" }]);
+    for (const query of [{}, { after: cursor.encode("e", [1, 0]), limit: 5 }, { types: ["x.*"] }]) {
+      const thrown = await log.inside((instance) => instance.events(query, member()).then(() => null, (e: unknown) => String(e)));
+      expect(thrown).toMatch(/blob missing/);
+    }
+  });
+
+  it("refuses a backward cursor from before the log was rewritten, and one from an epoch to come", async () => {
+    const log = await openLog();
+    await log.stub.append(log.identity, 1, twoTurns(log));
+    const old = await log.stub.events({ before: 1_000, limit: 5 }, member());
+    if (!old.ok) throw new Error("refused");
+    expect(old.earlier).toBe(cursor.encode("e", [1, 10]));
+    // Epoch 2 replaces the tail from seq 8.
+    expect(await log.stub.append(log.identity, 2, [log.ev(8, "x.y", null, { n: 8 }), log.ev(9, "x.y", null, { n: 9 })])).toMatchObject({ ok: true });
+    expect(await log.stub.events({ before: old.earlier! }, member())).toEqual({ ok: false, error: "reset", cursor: null });
+    // Below the rewrite the events are the ones it paged.
+    const below = await log.stub.events({ before: cursor.encode("e", [1, 8]), limit: 3 }, member());
+    if (!below.ok) throw new Error("refused");
+    expect(below.events.map((e) => e.seq)).toEqual([5, 6, 7]);
+    expect(below.earlier).toBe(cursor.encode("e", [2, 5]));
+    expect(await log.stub.events({ before: cursor.encode("e", [3, 4]) }, member())).toEqual({ ok: false, error: "invalid_cursor" });
   });
 });
 
