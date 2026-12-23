@@ -98,7 +98,7 @@ function watchEvents(client: Client, sid: string) {
 
 /** What a snapshot of the feed holds for `me` now, by kind. */
 async function rowsOf(me: Caller, kinds: string[] = KINDS): Promise<Map<string, Row[]>> {
-  const res = await me.fetch(`/feed?kinds=${kinds.join(",")}`);
+  const res = await me.fetch(`/feed?kinds=${kinds.join(",")}&things=1`);
   const frame = (await res.json()) as FeedFrame;
   expect(frame.more).toBe(false);
   const by = new Map<string, Row[]>(kinds.map((k) => [k, []]));

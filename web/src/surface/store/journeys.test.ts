@@ -318,7 +318,7 @@ describe('journeys', () => {
     await turn(sid, 'The cache is cold.')
     await wait(() => settled(sid))
     const title = async () => {
-      const frame = (await (await me.fetch('/feed?kinds=session')).json()) as {
+      const frame = (await (await me.fetch('/feed?kinds=session&things=1')).json()) as {
         rows: { id: string; title: string }[]
       }
       return frame.rows.find((r) => r.id === sid)?.title

@@ -7,7 +7,8 @@ import type { ApiEvent } from "./session-objects.js";
 export type StreamName = string;
 
 export type ClientFrame =
-  | { t: "hello"; protocol: 1 }
+  /** `things`: this client reads threads with parents; a server sends one that does not say so tracks and places. */
+  | { t: "hello"; protocol: 1; things?: true }
   | { t: "sub"; stream: StreamName; after?: string; kinds?: string[] }
   | { t: "unsub"; stream: StreamName }
   | { t: "block"; session: string; blockId: string }

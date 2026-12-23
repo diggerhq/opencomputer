@@ -81,7 +81,7 @@ export function createClient(o: ClientOptions): Client {
       const ms = Math.min(60_000, (1000 + ctx.random() * 4000) * 2 ** attempt++);
       cancelReconnect = ctx.timer(connect, ms);
     });
-    ch.send({ t: "hello", protocol: 1 });
+    ch.send({ t: "hello", protocol: 1, things: true });
     feed.connected();
     events.connected();
     for (const [id, w] of watches) if (w.subs.size()) ch.send({ t: "sub", stream: `deltas:${id}` });
