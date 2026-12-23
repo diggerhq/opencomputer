@@ -19,6 +19,7 @@ import { z } from 'zod';
 import { CloudError } from './cloud.js';
 import { underOf } from './threads.js';
 import { keyOf, refusal, said, type Work } from './work.js';
+import { NAME_RULE } from './harness/title.js';
 
 export const START_THREAD_TOOL = 'mcp__calvin__start_thread';
 
@@ -57,23 +58,27 @@ export function startThreadTool(cwd: () => string, w: Work) {
     'Start a new thread that works on a task in parallel, as the same person, in its own fresh workspace fork. ' +
       'For anything beyond a one-line task, put what the thread needs (goal, constraints, sources, done criteria, where to report) in a ' +
       'Markdown brief in the knowledge repository work doc that owns the topic, commit and push it to the default branch, and pass its path: ' +
-      'the new thread gets the task and a link to the brief, and claims and reports there. It starts under this thread, and you are told when it stops; ' +
+      'the new thread gets the task and a link to the brief, and claims and reports there. Give it a short `name`, which is what the person sees in their list. It starts under this thread, and you are told when it stops; ' +
       '`under: "top"` starts it at the top level, `under: <cs_…>` under another top-level thread of the person\'s, for work that belongs there. ' +
       'Returns the new thread\'s id, which read_thread reads.',
     {
       task: z.string().min(3).max(150).describe('One line, imperative: what the new thread should do'),
+      name: z.string().min(1).max(40).describe(`The thread's name in the person's list. ${NAME_RULE} Leave out what its parent's name already says.`),
       brief: z.string().optional().describe('Workspace-relative path of the brief, with an optional anchor, e.g. docs/work/047-x.md#item-2'),
       under: z.string().optional().describe('Where it starts: omit for under this thread, "top" for the top level, or a top-level thread (cs_…)'),
     },
-    async ({ task, brief, under }, call) => {
+    async ({ task, name, brief, under }, call) => {
       if (/\n/.test(task.trim())) return said('task must be one line; the brief holds the rest', true);
       let briefUrl: string | undefined;
       try {
         if (brief?.trim()) briefUrl = (await checkBrief(cwd(), brief.trim())) ?? brief.trim();
         const own = w.session().id;
         const parent = under?.trim() ? await underOf(w, under) : own;
-        const input = briefUrl ? `Task: ${task.trim()}\nBrief: ${brief!.trim()} (${briefUrl})\nRead the brief first; claim and report there.` : task.trim();
-        const start = (withParent: boolean) => w.api.call('POST', '/sessions', { body: { input, ...(withParent ? { parent } : {}) }, key: keyOf(call, withParent ? '' : 'unparented') });
+        // The task opens the input with no label: without a name, a server names the thread from its first line.
+        const input = briefUrl ? `${task.trim()}\nBrief: ${brief!.trim()} (${briefUrl})\nRead the brief first; claim and report there.` : task.trim();
+        const title = name?.trim() || undefined;
+        const start = (withParent: boolean) =>
+          w.api.call('POST', '/sessions', { body: { input, ...(title ? { title } : {}), ...(withParent ? { parent } : {}) }, key: keyOf(call, withParent ? '' : 'unparented') });
         const r = await start(true).catch((e) => {
           if (parent === own && noParent(e)) return start(false);
           if (noParent(e)) throw new Error('this server starts threads only under the caller yet; start it without `under`');

@@ -24,22 +24,23 @@ const before026 = (body: Body) => {
 describe('start_thread', () => {
   it('starts under the caller by default, at the top with "top", or under a top-level thread', async () => {
     const t = rig();
-    expect(text(await t.tool.handler({ task: 'Fix the cookie' }, { id: 'toolu_1' }))).toBe('Started cs_0000000000000009.');
-    expect(text(await t.tool.handler({ task: 'Fix the cookie', under: 'top' }, { id: 'toolu_2' }))).toBe('Started cs_0000000000000009 at the top level.');
-    expect(text(await t.tool.handler({ task: 'Fix the cookie', under: TOP }, { id: 'toolu_3' }))).toBe(`Started cs_0000000000000009 under ${TOP}.`);
+    expect(text(await t.tool.handler({ task: 'Fix the cookie', name: 'Cookie fix' }, { id: 'toolu_1' }))).toBe('Started cs_0000000000000009.');
+    expect(text(await t.tool.handler({ task: 'Fix the cookie', name: 'Cookie fix', under: 'top' }, { id: 'toolu_2' }))).toBe('Started cs_0000000000000009 at the top level.');
+    expect(text(await t.tool.handler({ task: 'Fix the cookie', name: 'Cookie fix', under: TOP }, { id: 'toolu_3' }))).toBe(`Started cs_0000000000000009 under ${TOP}.`);
     expect(t.calls.map((c) => c.o.body.parent)).toEqual([ME, null, TOP]);
+    expect(t.calls.map((c) => [c.o.body.title, c.o.body.input])).toEqual(Array(3).fill(['Cookie fix', 'Fix the cookie']));
   });
 
   it('has no count of its own: Org caps the threads an agent starts', async () => {
     const t = rig();
-    for (let i = 0; i < 12; i++) expect((await t.tool.handler({ task: `Task ${i}` }, { id: `toolu_${i}` })).isError).toBeUndefined();
+    for (let i = 0; i < 12; i++) expect((await t.tool.handler({ task: `Task ${i}`, name: `Job ${i}` }, { id: `toolu_${i}` })).isError).toBeUndefined();
   });
 
   it('on a server that takes no `parent`, starts under the caller as it did, and says `under` is not taken yet', async () => {
     const t = rig(before026);
-    expect(text(await t.tool.handler({ task: 'Fix the cookie' }, { id: 'toolu_1' }))).toBe('Started cs_0000000000000009.');
+    expect(text(await t.tool.handler({ task: 'Fix the cookie', name: 'Cookie fix' }, { id: 'toolu_1' }))).toBe('Started cs_0000000000000009.');
     expect(t.calls.map((c) => [c.o.body.parent, c.o.key])).toEqual([[ME, 'toolu_1'], [undefined, 'toolu_1:unparented']]);
-    const r = await t.tool.handler({ task: 'Fix the cookie', under: 'top' }, { id: 'toolu_2' });
+    const r = await t.tool.handler({ task: 'Fix the cookie', name: 'Cookie fix', under: 'top' }, { id: 'toolu_2' });
     expect(r).toMatchObject({ isError: true, content: [{ text: expect.stringContaining('only under the caller') }] });
   });
 });

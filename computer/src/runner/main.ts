@@ -270,7 +270,7 @@ async function retitle() {
   const sid = s?.info.sdkSessionId;
   if (titling || titled || !sid || !s || !(s.thread.slack || api) || api?.api.renamed) return;
   titling = true;
-  const named = ss?.harness === 'codex' ? codex?.name?.() : nameSession(sid, s.info.cwd);
+  const named = ss?.harness === 'codex' ? codex?.name?.(s.info.title) : nameSession(sid, s.info.cwd, s.info.title);
   const r = await Promise.resolve(named).finally(() => (titling = false));
   titled = !!r?.done;
   if (!r?.title || r.title === s.info.title || api?.api.renamed) return;
