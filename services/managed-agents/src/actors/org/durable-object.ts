@@ -15,7 +15,7 @@ import { platformPrincipal, type Access, type Principal } from "../../auth/princ
 import { sqlOf, type Sql } from "../../durable/sql.js";
 import { unavailable } from "../../durable/unavailable.js";
 import { type ComputerRpc, type StartSpec } from "../computer/contract.js";
-import { type Attachment, type AttachmentFailure, type AttachmentMeta, type AttachmentSpec, type CreateSession, type DocRev, type FeedFrame, type GrantingInstallation, type RepositoriesQuery, type Repository, type RepositoryChoice, type ListQuery, type MachinePub, type MutateReply, type MutateRequest, type Occurrence, type OrgRpc, type OrgCiSettings, type OrgSettings, type OrgSettingsPatch, type Overview, type PlaceRow, type PullPub, type ResultRow, type ReviewRow, type Row, type SessionPage, type SessionPatch, type SessionRow, type SlackAccessDefault, type SummaryPub } from "./contract.js";
+import { type Attachment, type AttachmentFailure, type AttachmentMeta, type AttachmentSpec, type CreateSession, type DocRev, type FeedFrame, type GrantingInstallation, type RepositoriesQuery, type Repository, type RepositoryChoice, type ListQuery, type MachinePub, type MutateReply, type MutateRequest, type Occurrence, type OrgExport, type OrgRpc, type OrgCiSettings, type OrgSettings, type OrgSettingsPatch, type Overview, type PlaceRow, type PullPub, type ResultRow, type ReviewRow, type Row, type SessionPage, type SessionPatch, type SessionRow, type SlackAccessDefault, type SummaryPub } from "./contract.js";
 import { type LiveRpc } from "../live/contract.js";
 import { type Reply } from "../../durable/rpc-reply.js";
 import { type SessionLogRpc } from "../session-log/contract.js";
@@ -312,6 +312,23 @@ export class OrgDurableObject extends DurableObject<OrgEnv> implements OrgRpc {
     }
     this.flush();
     return out;
+  }
+
+  /**
+   * Reads the raw storage, not `this.sql`: that would migrate, and an export writes nothing. An Org
+   * nobody has used answers with no tables.
+   */
+  async exportStore(): Promise<OrgExport> {
+    const raw = sqlOf(this.ctx.storage);
+    const own = "name NOT LIKE 'sqlite_%' AND name NOT LIKE '\\_cf\\_%' ESCAPE '\\' AND tbl_name NOT LIKE '\\_cf\\_%' ESCAPE '\\'";
+    const made = raw.exec<{ type: string; name: string; sql: string }>(
+      `SELECT type, name, sql FROM sqlite_master WHERE sql IS NOT NULL AND ${own} ORDER BY rowid`,
+    );
+    const tables: OrgExport["tables"] = {};
+    for (const { type, name } of made) {
+      if (type === "table") tables[name] = raw.exec<Record<string, unknown>>(`SELECT * FROM "${name.replaceAll('"', '""')}"`);
+    }
+    return { schema: made.map((m) => m.sql), tables };
   }
 
   async listSessions(p: Principal, q: ListQuery): Promise<Reply<SessionPage>> {

@@ -229,7 +229,19 @@ export type MachinePub = {
 /** `checks`: a completed check suite's conclusion for `head`; null on a pull request event. `base`, `sha` (the merge commit): of a merged one. */
 export type PullPub = { url: string; state: "open" | "merged" | "closed"; checks: string | null; title: string; at: number; head?: string | null; draft?: boolean | null; base?: string | null; sha?: string | null };
 
+/** Org's whole store as an operator reads it: the statements that made it, and every row of every table. */
+export interface OrgExport {
+  schema: string[];
+  tables: Record<string, Record<string, unknown>[]>;
+}
+
 export interface OrgRpc {
+  /**
+   * The store as it stands, for rehearsing the things migration on a copy (work 174). Operator only
+   * (GET /internal/org/export); reads and nothing else, so it neither migrates nor creates an Org.
+   * To be removed with the old UI.
+   */
+  exportStore(): Promise<OrgExport>;
   // the directory
   createSession(p: Principal, body: CreateSession): Promise<Reply<{ session: SessionRow; place: PlaceRow | null; duplicate: boolean }>>;
   getSession(p: Principal, id: string): Promise<Reply<{ session: SessionRow }>>;
