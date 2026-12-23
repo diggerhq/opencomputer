@@ -6,7 +6,7 @@ import { cn } from '@/lib/utils'
 import { useS, useSurface, useUnder } from '../hooks'
 import { SIDE_WIDTH } from '../store/surface-state'
 import { askLine, failureLine, type ThreadView } from '../store/views'
-import type { SideOf } from './side-of'
+import { foldMade, type SideOf } from './side-of'
 import { DeviceLabel, DevicePanel } from './DevicePanel'
 import { DocView } from './DocView'
 import { I } from './icons'
@@ -147,6 +147,8 @@ function Sections({ thread, side }: { thread: ThreadView; side: SideOf }) {
   const surface = useSurface()
   const under = useUnder(thread.id)
   const [doneOpen, setDoneOpen] = useState(false)
+  const [filesOpen, setFilesOpen] = useState(false)
+  const { kept, folded } = foldMade(side.made)
   return (
     <div className="flex-1 overflow-y-auto px-1.5 pb-4">
       {side.needs.length > 0 && (
@@ -199,22 +201,21 @@ function Sections({ thread, side }: { thread: ThreadView; side: SideOf }) {
               <span className="min-w-0 flex-1 truncate">Doc</span>
             </button>
           )}
-          {side.made.map(({ result: r, from }) => (
-            <span key={r.id} className="flex min-w-0 items-center gap-1">
-              <button type="button" className={cn(ROW, 'flex-1')} onClick={() => surface.openResult(r)}>
-                <ResultIcon result={r} />
-                <span className="min-w-0 flex-1">
-                  <span className="block truncate">{resultTitle(r)}</span>
-                  {(from || resultDetail(r)) && (
-                    <span className="text-muted-foreground block truncate text-xs">
-                      {[from, resultDetail(r)].filter(Boolean).join(' · ')}
-                    </span>
-                  )}
-                </span>
-              </button>
-              <MergeButton result={r} />
-            </span>
+          {kept.map((m) => (
+            <Made key={m.result.id} {...m} />
           ))}
+          {folded.length > 0 && (
+            <button
+              type="button"
+              className={cn(ROW, 'text-muted-foreground text-xs')}
+              aria-expanded={filesOpen}
+              onClick={() => setFilesOpen(!filesOpen)}
+            >
+              <span className={cn('transition-transform [&_svg]:size-3', filesOpen && 'rotate-90')}>{I.chevR}</span>
+              {folded.length} files
+            </button>
+          )}
+          {filesOpen && folded.map((m) => <Made key={m.result.id} {...m} />)}
         </Section>
       )}
     </div>
@@ -275,5 +276,28 @@ function Need({ r, here }: { r: derive.NeedsYouRow; here: string }) {
         )}
       </span>
     </button>
+  )
+}
+
+// One thing made: opens it, with Merge beside a pull request that can merge. One that is over
+// (merged, closed) is dimmed, so what is still open reads first.
+function Made({ result: r, from }: SideOf['made'][number]) {
+  const surface = useSurface()
+  const over = r.type === 'pr' && (r.state === 'merged' || r.state === 'closed')
+  return (
+    <span className="flex min-w-0 items-center gap-1">
+      <button type="button" className={cn(ROW, 'flex-1')} onClick={() => surface.openResult(r)}>
+        <ResultIcon result={r} />
+        <span className="min-w-0 flex-1">
+          <span className={cn('block truncate', over && 'text-muted-foreground')}>{resultTitle(r)}</span>
+          {(from || resultDetail(r)) && (
+            <span className="text-muted-foreground block truncate text-xs">
+              {[from, resultDetail(r)].filter(Boolean).join(' · ')}
+            </span>
+          )}
+        </span>
+      </button>
+      <MergeButton result={r} />
+    </span>
   )
 }

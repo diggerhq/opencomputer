@@ -552,32 +552,40 @@ export function ThreadPane({ sid }: { sid: string }) {
       </Conversation>
       <ConnectCard />
       <LiveStatus sid={sid} />
-      <Composer
-        draftKey={`t:${sid}`}
-        placeholder={
-          thread.needs.length
-            ? thread.needs.length > 1
-              ? 'Answer, in your own words: it goes to every question above'
-              : 'Answer in your own words…'
-            : working
-              ? 'Reply · the agent reads it at its next step'
-              : 'Reply in this thread…'
-        }
-        onSend={reply}
-        className={COMPOSER}
-        // A thread from Slack keeps the settings Slack gave it.
-        tools={
-          !slack && (
-            <SettingsPickers
-              value={{
-                model: settings.model ?? undefined,
-                effort: settings.effort ?? undefined,
-              }}
-              onChange={(p) => surface.setSettings(sid, p)}
-            />
-          )
-        }
-      />
+      {thread.standIn ? (
+        // Nothing runs it: a message here would have no one to read it.
+        <p className={cn(COMPOSER, 'text-muted-foreground text-meta')} data-slot="stand-in">
+          This groups the threads of a track whose agent no longer exists. Nothing answers here; open a thread under it, or
+          start a new one.
+        </p>
+      ) : (
+        <Composer
+          draftKey={`t:${sid}`}
+          placeholder={
+            thread.needs.length
+              ? thread.needs.length > 1
+                ? 'Answer, in your own words: it goes to every question above'
+                : 'Answer in your own words…'
+              : working
+                ? 'Reply · the agent reads it at its next step'
+                : 'Reply in this thread…'
+          }
+          onSend={reply}
+          className={COMPOSER}
+          // A thread from Slack keeps the settings Slack gave it.
+          tools={
+            !slack && (
+              <SettingsPickers
+                value={{
+                  model: settings.model ?? undefined,
+                  effort: settings.effort ?? undefined,
+                }}
+                onChange={(p) => surface.setSettings(sid, p)}
+              />
+            )
+          }
+        />
+      )}
     </div>
   )
   if (!side) return pane

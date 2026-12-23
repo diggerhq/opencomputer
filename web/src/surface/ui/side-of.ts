@@ -32,3 +32,13 @@ export function sideOf(rows: Rows, thread: ThreadView, device: ResultRow | null)
   if (!others && !made.length && !doc && !under && !device) return null
   return { needs: others ? needs : [], made, doc, under, device }
 }
+
+// More files than this fold into one "12 files" row: screenshots along the way must not bury a pull request.
+const FILES_SHOWN = 3
+
+/** Made, as the column lists it: everything that is not a file first, then the files, folded when they are many. */
+export function foldMade(made: SideOf['made']): { kept: SideOf['made']; folded: SideOf['made'] } {
+  const files = made.filter((m) => m.result.type === 'file')
+  const rest = made.filter((m) => m.result.type !== 'file')
+  return files.length > FILES_SHOWN ? { kept: rest, folded: files } : { kept: [...rest, ...files], folded: [] }
+}
