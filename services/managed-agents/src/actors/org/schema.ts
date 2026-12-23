@@ -106,7 +106,15 @@ export const STEPS: ((sql: Sql) => void)[] = [
   addNeeds,
   // Threads with parents (design 026 5.4, 6; work 174 5.1): a place's columns on `session`, and every track as the thread of its agent.
   addThings,
+  // The usage row of a created session was owed in the session's own group, ahead of its first turn; a
+  // store where that call fails held every later delivery to the session behind it. It has its own group now.
+  regroupUsage,
 ];
+
+/** Owed `usage.created` calls written before they had a group of their own leave their session's group. */
+export function regroupUsage(sql: Sql): void {
+  sql.exec("UPDATE _owed SET grp = 'usage:' || grp WHERE call = 'usage.created' AND grp NOT LIKE 'usage:%'");
+}
 
 const columnsOf = (sql: Sql, table: string): Set<string> => new Set(sql.exec<{ name: string }>(`PRAGMA table_info(${table})`).map((column) => column.name));
 

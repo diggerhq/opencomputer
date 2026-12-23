@@ -579,6 +579,29 @@ describe("the checks of the migration (work 174 5.2)", () => {
     });
   });
 
+  it("a usage row still owed from the build before does not hold back what its session is sent", async () => {
+    await withActor("usage", async (org, sql, calls) => {
+      fixture(sql, Date.now());
+      // As the build before owed them: the usage row in the session's own group, ahead of a turn for it.
+      const owe = (call: string, body: unknown) => ins(sql, "_owed", { grp: FRESH, call, body: JSON.stringify(body), at: 0 });
+      owe("usage.created", { sessionId: FRESH, createdAt: 1 });
+      owe("SessionLog.accept", { sessionId: FRESH, id: "msg_1", kind: "turn", body: { input: "hello" } });
+      const out = org.out;
+      org.out = {
+        ...out,
+        created: async () => {
+          throw new Error("no such table: session_creations");
+        },
+        log: (sessionId) => ({ ...out.log(sessionId), accept: async (_p, entry) => (calls.push(["SessionLog.accept", entry.id]), { ok: true, id: entry.id, duplicate: false, outcome: { state: "waiting" } }) }),
+      } as OrgOut;
+      await org.feed(A, {});
+      await org.drain();
+      expect(calls).toContainEqual(["SessionLog.accept", "msg_1"]);
+      // The usage row is still owed, by itself, to be tried again.
+      expect(sql.exec("SELECT grp, call, tries FROM _owed WHERE grp LIKE '%' || ?", FRESH)).toEqual([{ grp: `usage:${FRESH}`, call: "usage.created", tries: 1 }]);
+    });
+  });
+
   it("is idempotent: the step run again, by itself or by completeFolded, changes nothing", async () => {
     await withActor("twice", async (org, sql) => {
       const at = Date.now();
