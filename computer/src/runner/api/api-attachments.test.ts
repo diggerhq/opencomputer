@@ -73,7 +73,8 @@ describe('SessionApi with attachments', () => {
     expect(w.fetched).toEqual([atts]);
     expect(w.sends()).toHaveLength(1);
     const received = w.of('message.received');
-    expect(received.map((e) => (e.data as { attachments: unknown }).attachments)).toEqual([atts]);
+    // As refs: no file of the frame came from another surface, and no surface is named yet (design 022 7.1).
+    expect(received.map((e) => e.data)).toMatchObject([{ attachments: [{ ...atts[0], external: null }], surfaceId: null }]);
     for (const e of w.events()) assertEvent(e);
 
     // Queued and steered sends carry theirs too; one with none records an empty list.

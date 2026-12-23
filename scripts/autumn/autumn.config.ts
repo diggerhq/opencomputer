@@ -1,4 +1,4 @@
-import { feature, item, plan } from "atmn";
+import { feature, item, plan, reward } from "atmn";
 
 // This is the complete shared OpenComputer catalog. Keep existing production
 // IDs and prices stable: atmn push reconciles the whole target environment, so
@@ -84,6 +84,18 @@ export const workMinutes = feature({
   consumable: true,
 });
 
+// CI overflow (serverless-agents-ws work 168): GitHub Actions jobs run on cloud
+// overflow runners when the org's computer has no free CI slot. One unit is one
+// minute per 2 vCPU of the job's size (2x8 = 1, 4x16 = 2, 8x32 = 4 a minute),
+// whole minutes per job; api-edge /internal/ci-usage tracks it against prepaid
+// credits.
+export const ciOverflowMinutes = feature({
+  id: "ci_overflow_minutes",
+  name: "CI overflow minutes (per 2 vCPU)",
+  type: "metered",
+  consumable: true,
+});
+
 // Entitlement gate for connecting an external Claude/Codex subscription
 // (work 011). Boolean feature: present on a plan = allowed, absent = denied.
 // Not metered and not part of the credit system; subscription-routed model
@@ -121,6 +133,11 @@ export const credits = feature({
       meteredFeatureId: workMinutes.id,
       // $0.01 per minute once the plan's included minutes are used.
       creditCost: 0.01,
+    },
+    {
+      meteredFeatureId: ciOverflowMinutes.id,
+      // $0.0012 per minute per 2 vCPU (4x16 tracks 2 a minute, 8x32 tracks 4).
+      creditCost: 0.0012,
     },
   ],
 });
@@ -217,14 +234,32 @@ export const max = plan({
   ],
 });
 
-// Work-minute trial (serverless-agents-ws 086). Autumn attaches it to every
+// Work 169: Max is $20 the first month, then $200. A one-off $180 coupon on
+// the first invoice; Stripe renews at the catalog price with nothing to revert.
+export const maxFirstMonth = reward({
+  id: "max_first_month",
+  name: "Max first month $20",
+  type: "fixed_discount",
+  value: 180,
+  duration: { type: "one_off" },
+  planIds: ["max"],
+});
+
+// Work-minute trial (serverless-agents-ws 086). Autumn attached it to every
 // new customer, in place of base; the edge records the start and enforces
 // the day-3 end. Credits come from top_up in $10 / $50 / $200 packs.
+//
+// No trial for new customers (serverless-agents-ws 169): autoEnable is off, so
+// a new customer, and a paid plan that ends, has no plan, and the edge halts
+// it as no_plan until it subscribes to Max. The plan stays declared (as pro
+// does) so a push archives nothing that existing customers hold, and orgs
+// mid-trial finish theirs. Push with the edge deploy that writes the no_plan
+// halt at signup; rollback is that deploy reverted and autoEnable pushed back.
 
 export const trial = plan({
   id: "trial",
   name: "Trial",
-  autoEnable: true,
+  autoEnable: false,
   description: "3 days, 600 work minutes and $10 of model credits.",
   group: "usage_plan",
   items: [

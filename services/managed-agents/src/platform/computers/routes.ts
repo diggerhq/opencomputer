@@ -19,6 +19,7 @@ import {
   computerPlacement,
   computerResources,
   computerTags,
+  ciDiskBody,
   dataDiskBody,
   missingPlatformConfig,
   nicBody,
@@ -28,9 +29,10 @@ import {
   validResourcePrefix,
   validSize,
   vmBody,
+  vmDataDisks,
 } from "./resources.js";
 
-const KINDS = new Set<CloudResourceKind>(["vm", "nic", "dataDisk", "osDisk"]);
+const KINDS = new Set<CloudResourceKind>(["vm", "nic", "dataDisk", "osDisk", "ciDisk"]);
 
 function reply(body: CloudReply, status = 200): Response {
   return Response.json(body, { status });
@@ -48,6 +50,10 @@ function summary(resource: ArmResource | null): CloudResource | null {
       : {}),
     ...(resource.properties?.diskSizeGB !== undefined ? { diskSizeGB: resource.properties.diskSizeGB } : {}),
     ...(resource.zones?.[0] ? { zone: resource.zones[0] } : {}),
+    // A VM's: which LUNs it has (work 168: is the CI disk attached).
+    ...(resource.properties?.storageProfile?.dataDisks
+      ? { dataDiskLuns: resource.properties.storageProfile.dataDisks.flatMap((d) => (typeof d.lun === "number" ? [d.lun] : [])) }
+      : {}),
     // `ProvisioningState/failed/ZonalAllocationFailed`: the last part is ARM's error code.
     ...(failure ? { failure: failure.message ?? failure.code ?? null, failureCode: failure.code?.split("/")[2] ?? null } : {}),
   };
@@ -94,6 +100,19 @@ export async function handleComputerArmRequest(
         const resource = await arm.put(ids.dataDisk, RESOURCE_API.dataDisk, dataDiskBody(placement, operation));
         return reply({ ok: true, resource: summary(resource) });
       }
+      case "putCiDisk": {
+        if (!validDiskGiB(operation.diskGiB)) return invalid("invalid disk size");
+        if (!["1", "2", "3"].includes(operation.zone)) return invalid("invalid zone");
+        const resource = await arm.put(ids.ciDisk, RESOURCE_API.ciDisk, ciDiskBody(placement, operation));
+        return reply({ ok: true, resource: summary(resource) });
+      }
+      case "attachCiDisk": {
+        // Hot-attach (work 168): a PATCH replaces the whole array, so it names the data disk too.
+        const resource = await arm.patch(ids.vm, RESOURCE_API.vm, {
+          properties: { storageProfile: { dataDisks: vmDataDisks(ids, { ciDisk: true }) } },
+        });
+        return reply({ ok: true, resource: summary(resource) });
+      }
       case "putNic": {
         const resource = await arm.put(ids.nic, RESOURCE_API.nic, nicBody(placement, operation));
         return reply({ ok: true, resource: summary(resource) });
@@ -102,6 +121,7 @@ export async function handleComputerArmRequest(
         if (!validSize(operation.size)) return invalid("invalid size");
         if (!["1", "2", "3"].includes(operation.zone)) return invalid("invalid zone");
         if (operation.mode !== "create" && operation.mode !== "attach") return invalid("invalid mode");
+        if (operation.ciDisk !== undefined && typeof operation.ciDisk !== "boolean") return invalid("invalid ciDisk");
         const resource = await arm.put(ids.vm, RESOURCE_API.vm, vmBody(placement, { ...operation, prefix }));
         return reply({ ok: true, resource: summary(resource) });
       }
@@ -131,7 +151,7 @@ export async function handleComputerArmRequest(
         // The one place a resource's owner changes: only from the pool to
         // an organization. Every resource is checked before any is changed.
         if (isPoolId(operation.organizationId)) return invalid("a pool computer cannot be claimed by the pool");
-        const kinds = ["vm", "nic", "dataDisk", "osDisk"] as const;
+        const kinds = ["vm", "nic", "dataDisk", "osDisk", "ciDisk"] as const;
         const found: Array<{ kind: (typeof kinds)[number]; resource: ArmResource }> = [];
         for (const kind of kinds) {
           const resource = await arm.get(ids[kind], RESOURCE_API[kind]);

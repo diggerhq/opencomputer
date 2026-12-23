@@ -68,9 +68,21 @@ export const MANAGED_MODEL_PROFILE = "openrouter";
 export const SHARED_KEY_PROFILE = "anthropic-key";
 /** The proxy's profile for a Claude subscription's OAuth token (computer/modelproxy/profiles/default.json). */
 export const CLAUDE_OAUTH_PROFILE = "claude-oauth";
+/** The profile that spends an OpenAI API key for Codex: only ever the organization's own (org-model-key.ts). */
+export const OPENAI_KEY_PROFILE = "openai-key";
 
 /** What a thread hears when its computer has no managed credential at all; the host says the same of a session with no route. */
 export const NO_MODEL_CREDENTIAL = "No model credential is configured for this computer.";
+
+/**
+ * Why a free organization (trial, or no plan) gets no managed models
+ * (2026-12-01): the managed path is for Pro and Max; a trial runs on the
+ * member's own Claude or ChatGPT plan. Its sessions on a subscription are not
+ * affected; this is only the managed route.
+ */
+export function freePlanRefusal(origin: string): string {
+  return `This organization has no Claude or ChatGPT plan connected, and OpenComputer's models need a paid plan. Connect your Claude or ChatGPT plan, or pick a plan at ${origin}/billing.`;
+}
 
 /**
  * A credential's `key` when its author has no better name (design C2): the
@@ -101,15 +113,47 @@ export function organizationKeyProfile(key: string): string {
   return MANAGED_MODEL_PROFILE;
 }
 
-/** Protocol 5's `modelCredentials`: the managed route of a host that lists `profiles`, and whether it is the shared key's. */
+/**
+ * Protocol 5's `modelCredentials`: the managed route of a host that lists `profiles`, and whether it is the shared key's.
+ * `orgApiKey`, the serving Anthropic fallback an admin connected (org-model-key.ts), an API key or a Claude
+ * subscription's token, comes first, on any plan: the organization pays Anthropic for it, so the free plan's
+ * refusal of the platform's models does not apply.
+ */
 export async function managedModelRoute(
   organizationKey: string | null,
   env: SharedModelEnv,
   profiles: readonly ModelProfile[] | undefined,
+  freePlan?: { origin: string },
+  orgApiKey?: string | null,
 ): Promise<{ route: ModelRoute; fallback: boolean }> {
+  if (orgApiKey) return { route: await profileRoute(profiles, anthropicFallbackProfile(orgApiKey), { token: orgApiKey }), fallback: false };
+  if (freePlan) return { route: { mode: "refuse", reason: freePlanRefusal(freePlan.origin) }, fallback: false };
   if (organizationKey) return { route: await profileRoute(profiles, organizationKeyProfile(organizationKey), { token: organizationKey }), fallback: false };
   if (env.COMPUTER_ANTHROPIC_API_KEY) return { route: await profileRoute(profiles, SHARED_KEY_PROFILE, { token: env.COMPUTER_ANTHROPIC_API_KEY }), fallback: true };
   return { route: { mode: "refuse", reason: NO_MODEL_CREDENTIAL }, fallback: true };
+}
+
+/** The proxy profile that spends an Anthropic fallback (org-model-key.ts): a subscription's token goes as OAuth, a key as an API key. */
+export function anthropicFallbackProfile(value: string): string {
+  return value.startsWith("sk-ant-oat") ? CLAUDE_OAUTH_PROFILE : SHARED_KEY_PROFILE;
+}
+
+/**
+ * A Claude session's route on the organization's serving Anthropic fallback (org-model-key.ts) and nothing
+ * else; undefined without one. `managedModelRoute` puts it first too, but falls back to the platform's models.
+ */
+export async function orgClaudeRoute(profiles: readonly ModelProfile[] | undefined, anthropicKey: string | null): Promise<ModelRoute | undefined> {
+  if (!anthropicKey) return undefined;
+  return profileRoute(profiles, anthropicFallbackProfile(anthropicKey), { token: anthropicKey });
+}
+
+/**
+ * A Codex session's route on the organization's serving OpenAI fallback (org-model-key.ts); undefined without
+ * one, or when the host's hello does not list the `openai-key` profile (a host that lists none predates Codex).
+ */
+export async function orgCodexRoute(profiles: readonly ModelProfile[] | undefined, openaiKey: string | null): Promise<ModelRoute | undefined> {
+  if (!openaiKey || !profiles?.some((p) => p.name === OPENAI_KEY_PROFILE)) return undefined;
+  return profileRoute(profiles, OPENAI_KEY_PROFILE, { token: openaiKey });
 }
 
 export interface ProvisionEnv {

@@ -4,15 +4,19 @@
 // and check what arrived.
 //
 //   PUT    /sessions/{sid}/attachments/{id}            the row from `{name, mimetype, bytes}`, and where to upload
-//   POST   /sessions/{sid}/attachments/{id}/complete   the object is there and of the declared size: `ready`
+//   POST   /sessions/{sid}/attachments/{id}/complete   the object is there and of the declared size: `ready` (`attached` when tied to an event)
+//   POST   /sessions/{sid}/attachments/{id}/fail       the session's own agent could not store it: `failed` (design 022, 5.1)
 //   GET    /sessions/{sid}/attachments                 the session's rows
 //   GET    /sessions/{sid}/attachments/{id}            one row
 //   GET    /sessions/{sid}/attachments/{id}/url        a signed URL of the bytes; inline only for raster images
-//   DELETE /sessions/{sid}/attachments/{id}            the row `deleted`, the object's delete owed
+//   DELETE /sessions/{sid}/attachments/{id}            the row `deleted`, the object's delete owed; a row tied to an event retracted
+//
+// The session's own agent's create also names the event (design 022, 7.2): `eventId`, `turnId`, `author`,
+// `external` and `slack`, passed on when present; Org checks them and who may give them.
 
 import type { ActorEnv } from "../../actors/addresses.js";
 import { callerOrigin } from "./attachment-objects.js";
-import { ATTACHMENT_BYTES_MAX, attachmentKey, attachmentsOf, type Attachment, type Attachments, type AttachmentsEnv as StoreEnv, type OrgRpc } from "../../actors/org/contract.js";
+import { AGENT_FIELDS, ATTACHMENT_BYTES_MAX, attachmentKey, attachmentsOf, completeRefused, notCreator, urlRefused, type Attachment, type Attachments, type AttachmentsEnv as StoreEnv, type AttachmentSpec, type OrgRpc } from "../../actors/org/contract.js";
 import type { Principal } from "../../auth/principal.js";
 import { isId } from "../../ids/session-ids.js";
 import { asObject, bodyOf } from "./request-body.js";
@@ -69,6 +73,8 @@ export async function attachmentRoute(request: Request, env: AttachmentsEnv, p: 
       return put(request, env, p, sessionId, id, org, out);
     case "attachments.complete":
       return complete(request, env, p, sessionId, id, org, out);
+    case "attachments.fail":
+      return fail(request, p, sessionId, id, org, out);
     case "attachments.get": {
       const r = await timedDo(out.facts, org().attachmentRead(p, sessionId, id));
       return r.ok ? out.send(200, { attachment: r.attachment }) : refusalOf(out, r);
@@ -104,7 +110,11 @@ async function put(request: Request, env: AttachmentsEnv, p: Principal, sessionI
   const store = storeOf(env, request);
   if (!store) return noStore(out);
 
-  const made = await timedDo(out.facts, org().attachmentCreate(p, sessionId, id, { name, mimetype, bytes }));
+  const spec: AttachmentSpec = { name, mimetype, bytes };
+  for (const field of AGENT_FIELDS) {
+    if (body[field] !== undefined) (spec as unknown as Record<string, unknown>)[field] = body[field];
+  }
+  const made = await timedDo(out.facts, org().attachmentCreate(p, sessionId, id, spec));
   if (!made.ok) return refusalOf(out, made);
   if (!made.created) out.facts.replayed = true;
   if (made.attachment.state !== "uploading") return out.send(200, { attachment: made.attachment });
@@ -115,7 +125,9 @@ async function put(request: Request, env: AttachmentsEnv, p: Principal, sessionI
 /**
  * `POST …/{id}/complete`: the uploader says the file is sent. The store is asked: an object of the
  * declared size makes the row `ready`; one of another size is deleted. The upload URL is signed
- * for the declared length, so the second is a store that does not hold to it.
+ * for the declared length, so the second is a store that does not hold to it. A refusal touches the
+ * object only when the row is deleted: one who cannot see the row, or a row tied to an event that
+ * is not theirs (design 022, 5.1), leaves it as it is.
  */
 async function complete(request: Request, env: AttachmentsEnv, p: Principal, sessionId: string, id: string, org: () => OrgRpc, out: Reply): Promise<Response> {
   const store = storeOf(env, request);
@@ -126,6 +138,13 @@ async function complete(request: Request, env: AttachmentsEnv, p: Principal, ses
     if (r.code === "attachment_deleted") await store?.delete(key).catch(() => undefined);
     return refusalOf(out, r);
   }
+  if (completeRefused(p, r.attachment)) return refusalOf(out, notCreator());
+  // A row tied to an event reads as deleted rather than refused.
+  if (r.attachment.state === "deleted") {
+    await store?.delete(key).catch(() => undefined);
+    return out.error(410, "attachment_deleted", "The attachment was deleted.");
+  }
+  if (r.attachment.state === "failed") return out.error(409, "attachment_failed", "The attachment could not be stored.", { attachmentId: id });
   if (r.attachment.state !== "uploading") return out.send(200, { attachment: r.attachment });
   if (!store) return noStore(out);
   let object;
@@ -139,7 +158,7 @@ async function complete(request: Request, env: AttachmentsEnv, p: Principal, ses
     await store.delete(key).catch(() => undefined);
     return out.error(400, "content_mismatch", "The uploaded file is not the declared size.", { field: "bytes", bytes: object.bytes });
   }
-  const ready = await timedDo(out.facts, org().attachmentReady(id, object.etag));
+  const ready = await timedDo(out.facts, org().attachmentReady(p, id, object.etag));
   if (!ready.ok) {
     if (ready.code === "attachment_deleted") await store.delete(key).catch(() => undefined);
     return refusalOf(out, ready);
@@ -148,13 +167,41 @@ async function complete(request: Request, env: AttachmentsEnv, p: Principal, ses
 }
 
 /**
- * `GET …/{id}/url`: the row (Org judges who may read), then a signed URL that serves the object
+ * `POST …/{id}/fail { reason, name, mimetype, bytes, eventId, turnId }`: the session's own agent could not
+ * store the file (design 022, 5.1); Org checks who and the row, and cuts `reason` to the note's length.
+ */
+async function fail(request: Request, p: Principal, sessionId: string, id: string, org: () => OrgRpc, out: Reply): Promise<Response> {
+  const parsed = await bodyOf(request);
+  if ("error" in parsed) return out.error(...parsed.error);
+  const body = asObject(parsed.value);
+  if (!body) return out.error(400, "invalid_request", "The body must be a JSON object.", { field: "" });
+  const reason = body.reason;
+  if (typeof reason !== "string" || !reason.trim()) return out.error(400, "invalid_request", "reason says why the file could not be stored.", { field: "reason" });
+  const name = body.name;
+  if (!isName(name)) return out.error(400, "invalid_request", "name is the file's name: 1 to 255 characters, no path separators.", { field: "name" });
+  const mimetype = mediaTypeOf(body.mimetype);
+  if (!mimetype) return out.error(400, "invalid_request", "mimetype is the attachment's media type.", { field: "mimetype" });
+  const bytes = body.bytes;
+  // Allowed over a limit (5.1): the size of a file too large for the store is still said.
+  if (typeof bytes !== "number" || !Number.isSafeInteger(bytes) || bytes < 0) return out.error(400, "invalid_request", "bytes is the attachment's size in bytes.", { field: "bytes" });
+  if (typeof body.eventId !== "string") return out.error(400, "invalid_request", "eventId is the event that shares the file.", { field: "eventId" });
+  const turnId = body.turnId ?? null;
+  if (turnId !== null && typeof turnId !== "string") return out.error(400, "invalid_request", "turnId is the turn's id, or null.", { field: "turnId" });
+  const r = await timedDo(out.facts, org().attachmentFail(p, sessionId, id, { reason, name, mimetype, bytes, eventId: body.eventId, turnId }));
+  return r.ok ? out.send(200, { attachment: r.attachment }) : refusalOf(out, r);
+}
+
+/**
+ * `GET …/{id}/url`: the row (Org judges who may read; a copy from Slack is not another agent's, design 022, 5.3), then a signed URL that serves the object
  * with the row's `content-type`, `inline` for raster images only, `attachment` when asked.
  */
 async function url(request: Request, env: AttachmentsEnv, p: Principal, sessionId: string, id: string, org: () => OrgRpc, out: Reply): Promise<Response> {
   const r = await timedDo(out.facts, org().attachmentRead(p, sessionId, id));
   if (!r.ok) return refusalOf(out, r);
   const a = r.attachment;
+  if (urlRefused(p, a)) return out.error(403, "forbidden", "A file copied from Slack is for the session's people and its own agent.", { reason: "external" });
+  if (a.state === "deleted") return out.error(410, "attachment_deleted", "The attachment was deleted.");
+  if (a.state === "failed") return out.error(409, "attachment_failed", "The attachment could not be stored.", { attachmentId: id });
   if (a.state === "uploading") return out.error(409, "attachment_not_ready", "The attachment is still uploading.", { attachmentId: id });
   const store = storeOf(env, request);
   if (!store) return noStore(out);

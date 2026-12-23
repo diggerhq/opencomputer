@@ -1,7 +1,7 @@
 // @vitest-environment node
 // Reading ahead (work 139, 7.4): when the feed arrives, the conversations of
-// the threads with a mark are read, newest first, at most ten, one after
-// another. The SDK client is stubbed: the store's side only.
+// the threads with a mark are read, newest first, then the latest of the rest,
+// at most ten, one after another. The SDK client is stubbed: the store's side only.
 
 import { describe, expect, it, vi } from 'vitest'
 import type { EventsUpdate, FeedFrame, Row } from '@opencomputer/sdk/computer'
@@ -23,9 +23,8 @@ for (let i = 0; i < 14; i++) {
     lastText: null,
     lastTurn: null,
     lastAgentSeq: 0,
-    asks: [],
-    // Threads 12 and 13 have no mark.
-    blocked: i < 12,
+    // Threads 4 to 11 have a mark: an open ask.
+    asks: i >= 4 && i < 12 ? [{ id: `ask${i}`, status: 'open' }] : [],
     inbox: [],
     createdAt: '2026-11-01T00:00:00.000Z',
     lastActiveAt: `2026-11-${String(i + 1).padStart(2, '0')}T00:00:00.000Z`,
@@ -87,7 +86,7 @@ const { createSurface } = await import('./surface-store')
 const { memoryStorage } = await import('@opencomputer/sdk/computer')
 
 describe('reading ahead', () => {
-  it('reads the marked threads when the feed arrives: newest first, ten, one at a time', async () => {
+  it('reads the marked threads when the feed arrives, then the latest: ten, one at a time', async () => {
     const host = {
       platform: 'web',
       principal: { kind: 'member', subject: ME, org: 'o' },
@@ -102,7 +101,7 @@ describe('reading ahead', () => {
     const s = createSurface({ host, storage: memoryStorage(), visible: () => true, wake: () => () => {} })
     await vi.waitFor(() => expect(asked).toHaveLength(10))
     await new Promise((r) => setTimeout(r, 30))
-    expect(asked).toEqual([11, 10, 9, 8, 7, 6, 5, 4, 3, 2].map(sid))
+    expect(asked).toEqual([11, 10, 9, 8, 7, 6, 5, 4, 13, 12].map(sid))
     expect(most).toBe(1)
     // The pages read to fill a conversation nobody follows reach the store,
     // and the next conversation waits for them.
@@ -110,12 +109,12 @@ describe('reading ahead', () => {
     expect(s.get().convos[sid(11)]).toMatchObject({ loaded: true, hasEarlier: true })
     expect(s.get().convos[sid(11)].events.map((e) => e.seq)).toEqual([97, 98, 99, 100])
     // What was read is held, drawn the moment the thread opens.
-    await vi.waitFor(() => expect(s.get().convos[sid(2)]?.loaded).toBe(true))
+    await vi.waitFor(() => expect(s.get().convos[sid(12)]?.loaded).toBe(true))
     // A thread already held is not read again.
     await s.ahead(sid(11))
-    await s.ahead(sid(13))
+    await s.ahead(sid(3))
     expect(asked).toHaveLength(11)
-    expect(asked[10]).toBe(sid(13))
+    expect(asked[10]).toBe(sid(3))
     s.close()
   })
 })

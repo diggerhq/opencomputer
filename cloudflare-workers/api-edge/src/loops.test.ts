@@ -4,7 +4,8 @@ import { isExcludedEmail, notifyTrialEvent, sendLoopsEvent, trialReason } from "
 
 const owner = { email: "ada@example.com", userId: "user_1" };
 
-function mockFetch(status = 200) {
+function mockFetch(status: number | number[] = 200, body: string | null = null) {
+  const statuses = Array.isArray(status) ? [...status] : [status];
   const calls: Array<{ url: string; method: string; headers: Record<string, string>; body: Record<string, unknown> }> = [];
   vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
     calls.push({
@@ -13,7 +14,7 @@ function mockFetch(status = 200) {
       headers: init?.headers as Record<string, string>,
       body: JSON.parse(String(init?.body)),
     });
-    return new Response(null, { status });
+    return new Response(body, { status: statuses.length > 1 ? statuses.shift()! : statuses[0] });
   });
   return calls;
 }
@@ -66,6 +67,7 @@ describe("Loops client", () => {
         headers: {
           authorization: "Bearer loops-key",
           "content-type": "application/json",
+          "user-agent": "opencomputer-api-edge",
           "idempotency-key": "org_1:signed_up",
         },
         body: {
@@ -98,6 +100,37 @@ describe("Loops client", () => {
     expect(await sendLoopsEvent({ LOOPS_API_KEY: "k" }, owner, "trial_low", { idempotencyKey: "o:trial_low" })).toBe(
       false,
     );
+  });
+
+  it("retries a 403 once", async () => {
+    vi.useFakeTimers();
+    try {
+      const calls = mockFetch([403, 200]);
+      const sent = sendLoopsEvent({ LOOPS_API_KEY: "k" }, owner, "signed_up", { idempotencyKey: "o:signed_up" });
+      await vi.runAllTimersAsync();
+      expect(await sent).toBe(true);
+      expect(calls).toHaveLength(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("logs why Loops refused, without the email", async () => {
+    vi.useFakeTimers();
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      mockFetch(403, "error code: 1010");
+      const sent = sendLoopsEvent({ LOOPS_API_KEY: "k" }, owner, "signed_up", { idempotencyKey: "o:signed_up" });
+      await vi.runAllTimersAsync();
+      expect(await sent).toBe(false);
+      expect(log).toHaveBeenCalledWith("loops: /events/send failed: 403 error code: 1010");
+
+      mockFetch(400, JSON.stringify({ success: false, message: "Invalid email ada@example.com" }));
+      await sendLoopsEvent({ LOOPS_API_KEY: "k" }, owner, "signed_up", { idempotencyKey: "o:signed_up" });
+      expect(log).toHaveBeenLastCalledWith("loops: /events/send failed: 400 Invalid email <email>");
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 

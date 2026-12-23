@@ -38,6 +38,16 @@ export default defineConfig({
         test: { name: "live", include: ["test/live.test.ts"] },
       },
       {
+        // The self-hosted gateway's Worker (selfhost/gateway): its routes outside the Computer path.
+        plugins: [
+          cloudflareTest({
+            wrangler: { configPath: "./wrangler.selfhost.jsonc" },
+            miniflare: { bindings: { BLUE_API_KEY: "selfhost-test-key" } },
+          }),
+        ],
+        test: { name: "selfhost", include: ["test/selfhost-entry.test.ts"] },
+      },
+      {
         // Tracks and threads: the Slack actor alone, with fakes of Org, SessionLog, Computer and Slack's Web API.
         plugins: [
           cloudflareTest({
@@ -324,6 +334,41 @@ export default defineConfig({
         },
       },
       {
+        // The organization's Anthropic API key: admin-only writes signed by the edge,
+        // the host's route, and telemetry on a Tinybird host of its own.
+        plugins: [
+          cloudflareTest({
+            wrangler: {
+              configPath: "./wrangler.jsonc",
+            },
+            miniflare: {
+              bindings: {
+                COMPUTER_HOST_TOKEN_KEY: "test-computer-host-token-key",
+                COMPUTER_HOST_GATEWAY_URL: "wss://managedagents.test",
+                COMPUTER_PUBLIC_ORIGIN: "https://app.example",
+                SLACK_COMPUTER_CLIENT_ID: "111.222",
+                SLACK_COMPUTER_CLIENT_SECRET: "computer-client-secret",
+                SLACK_COMPUTER_SIGNING_SECRET: "computer-signing-secret",
+                SLACK_COMPUTER_SCOPES: "app_mentions:read,chat:write",
+                COMPUTER_ANTHROPIC_API_KEY: "sk-ant-test",
+                TINYBIRD_API_URL: "https://orgkey.tinybird.test",
+                TINYBIRD_APPEND_TOKEN: "p.test-append",
+                OC_MANAGED_AGENTS_SECRET: "test-managed-agent-secret-at-least-32-bytes",
+              },
+              serviceBindings: {
+                RUNTIMES: fakeComputerPlatform,
+              },
+              outboundService: fakeComputerOutbound,
+            },
+          }),
+        ],
+        test: {
+          name: "computer-org-model-key",
+          include: ["test/computer-org-model-key-do.test.ts", "test/computer-org-fallbacks-do.test.ts"],
+          testTimeout: 30_000,
+        },
+      },
+      {
         // Work 052, warm pool: the same Worker with COMPUTER_POOL_SIZE set,
         // so the pool object refills, pool computers connect and
         // organizations claim them.
@@ -462,6 +507,7 @@ export default defineConfig({
             "test/computer-grants.test.ts",
             "test/computer-model-access.test.ts",
             "test/computer-model-profiles.test.ts",
+            "test/computer-org-model-key.test.ts",
             "test/computer-disk-growth.test.ts",
             "test/deployment-region.test.ts",
             "test/session-runtime-selection.test.ts",
@@ -471,6 +517,16 @@ export default defineConfig({
             "test/project-scope.test.ts",
             "test/ask-input.test.ts",
             "test/billing-admission.test.ts",
+            "test/ci-queue-route.test.ts",
+            "test/ci-queue-router.test.ts",
+            "test/ci-queue-sim.test.ts",
+            "test/ci-queue-job-view.test.ts",
+            "test/ci-queue-github-runners.test.ts",
+            "test/ci-webhook.test.ts",
+            "test/computer-ci-link.test.ts",
+            "test/ci-overflow.test.ts",
+            "test/ci-overflow-images.test.ts",
+            "test/ci-status.test.ts",
             "test/managed-model-fallback.test.ts",
             "test/workspace-export.test.ts",
             "test/code-tools.test.ts",
@@ -505,6 +561,7 @@ export default defineConfig({
             "test/computer-sessions-api.test.ts",
           "test/git-deploy.test.ts",
             "test/automation-repository.test.ts",
+            "test/computer-memory-repository.test.ts",
             "test/github-credential.test.ts",
             "test/slack-progress.test.ts",
             "test/slack-manifest.test.ts",
@@ -543,9 +600,12 @@ export default defineConfig({
             "test/computer-calvin-contract.test.ts",
             "test/computer-telemetry.test.ts",
             "test/computer-api-telemetry.test.ts",
+            "test/app-telemetry.test.ts",
             "test/opencomputer-key.test.ts",
             "test/telemetry-emitter.test.ts",
             "test/telemetry-validate.test.ts",
+            "test/posthog.test.ts",
+            "test/session-analytics.test.ts",
             "test/serverless-latency.test.ts",
           ],
         },

@@ -5,6 +5,7 @@ import type { ComputerRpc } from "./computer/contract.js";
 import type { LiveRpc, LiveUpgrade } from "./live/contract.js";
 import type { OrgRpc } from "./org/contract.js";
 import type { SlackRpc } from "./slack/contract.js";
+import type { CiQueueRpc } from "./ci-queue/contract.js";
 
 export interface ActorEnv {
   /** Bound in every deployment that runs the actors (wrangler.jsonc, wrangler.production.jsonc). */
@@ -18,6 +19,8 @@ export interface ActorEnv {
    * deployed (wrangler.production.jsonc); `liveOf` is the one place its absence is an error.
    */
   LIVE?: DurableObjectNamespace;
+  /** Work 168: one CiQueueDurableObject per organization. Absent where CI runners are not deployed. */
+  CI_QUEUE?: DurableObjectNamespace;
 }
 
 const stub = <T>(namespace: DurableObjectNamespace, name: string): T => namespace.getByName(name) as unknown as T;
@@ -27,6 +30,8 @@ export const logOf = (env: ActorEnv, sessionId: string) => stub<SessionLogRpc>(e
 /** A machine's Computer. The organization's first machine is named by the organization's id (spec 34.1). */
 export const computerOf = (env: ActorEnv, machine: string) => stub<ComputerRpc>(env.COMPUTERS, machine);
 export const slackOf = (env: ActorEnv, org: string) => stub<SlackRpc>(env.SLACK, org);
+/** The organization's CI queue; null where CI_QUEUE is not bound. */
+export const ciQueueOf = (env: ActorEnv, org: string) => (env.CI_QUEUE ? stub<CiQueueRpc>(env.CI_QUEUE, org) : null);
 /** The organization's Live, in the `opencomputer-live` script: its methods, and the socket upgrade (`LiveUpgrade`). */
 export const liveOf = (env: ActorEnv, org: string) => {
   if (!env.LIVE) throw new Error("LIVE is not bound: this deployment has no opencomputer-live Worker");

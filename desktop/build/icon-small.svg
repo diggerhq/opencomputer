@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+  <!-- The 16 and 32 px master of icon.svg: no shadow (it blurs to mud at that
+       size), a darker edge so the paper tile holds on white, and an O with
+       a smaller counter so its hairlines stay at least a pixel wide. -->
+  <rect x="100" y="100" width="824" height="824" rx="185" fill="#FAF8F5" />
+  <rect x="116" y="116" width="792" height="792" rx="169" fill="none" stroke="#161513" stroke-opacity="0.45" stroke-width="32" />
+  <path transform="translate(140.8 140.8) scale(23.2)" fill="#161513" fill-rule="evenodd" d="M16 5.7c-5.3 0-9.4 4.6-9.4 10.3S10.7 26.3 16 26.3s9.4-4.6 9.4-10.3S21.3 5.7 16 5.7Zm0 2.5c-2.3 0-3.9 3.5-3.9 7.8s1.6 7.8 3.9 7.8 3.9-3.5 3.9-7.8S18.3 8.2 16 8.2Z" />
+</svg>

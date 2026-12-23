@@ -145,8 +145,8 @@ export interface SessionsApiDeps {
   /** The connected host, once welcomed; undefined when none is. */
   host: () => object | undefined;
   send: (frame: CalvinGatewayToHost) => boolean;
-  /** Resolves the owner's subscription and runner before starting or delivering a turn. */
-  routeSession?: (session: CalvinSessionSpec, member?: string) => Promise<RoutedApiSession>;
+  /** Resolves the owner's subscription and runner before starting or delivering a turn; `slackUser`: who posted it, for a Slack turn. */
+  routeSession?: (session: CalvinSessionSpec, member?: string, slackUser?: string) => Promise<RoutedApiSession>;
   closeHost: (code: number, reason: string) => void;
   /** Starts or wakes the computer (no Slack notice). */
   wake: () => Promise<void>;
@@ -156,6 +156,8 @@ export interface SessionsApiDeps {
    * sent (cached); a refusal owes the session's paywall. Throws when billing is unavailable.
    */
   admitted: (row: ApiRow) => Promise<boolean>;
+  /** Why the organization's turns are refused before any machine wakes (a trial with no plan connected); undefined: they are not. */
+  planRefusal?: () => Promise<string | undefined>;
   /** The calls owed here that are not drains (the Computer's own, on the same outbox). */
   sendOwed: (call: string, body: unknown) => Promise<void>;
   slackPerson: (slackUserId: string) => CalvinPerson;
@@ -178,7 +180,7 @@ export interface SessionsApiDeps {
   /** `start`: the session's harness, the spec's or its owner's (model access's `harnessFor`). */
   chooseHarness?: (row: Pick<ApiRow, "key" | "ownerId" | "ownerUserId">, harness?: CalvinHarness) => void;
   /** The Slack user a member linked, for a Slack thread started by one. */
-  slackOfMember?: (member: string) => string | undefined;
+  slackOfMember?: (member: string) => string | undefined | Promise<string | undefined>;
   /** Runs `fn` in one storage transaction. Absent: as is. */
   transaction?: <T>(fn: () => T) => T;
   /** Work 084 instrumentation: rollups and rare events (telemetry/api.ts). Absent: nothing is measured. */
@@ -372,7 +374,7 @@ export class ComputerSessionsApi {
     const slack = s.origin.slack;
     const key = slack?.teamId && slack.threadTs ? sessionKey(slack.teamId, slack.channelId, slack.threadTs) : s.id;
     const member = isMemberId(s.owner.id) ? s.owner.id : null;
-    const slackUser = s.owner.id.startsWith("slack:") ? s.owner.id.slice(s.owner.id.lastIndexOf(":") + 1) : member && slack ? (this.deps.slackOfMember?.(member) ?? null) : null;
+    const slackUser = s.owner.id.startsWith("slack:") ? s.owner.id.slice(s.owner.id.lastIndexOf(":") + 1) : member && slack ? ((await this.deps.slackOfMember?.(member)) ?? null) : null;
     const now = this.now();
     const role = spec.role ? JSON.stringify(spec.role) : null;
     const metadata = Object.keys(s.metadata ?? {}).length ? JSON.stringify(s.metadata) : null;
@@ -484,9 +486,12 @@ export class ComputerSessionsApi {
   private async admit(sessionId: string, inbox: Inbox): Promise<Inbox> {
     const spending = inbox.entries.filter((entry) => SPENDS.has(entry.kind));
     const row = this.row(sessionId);
-    if (spending.length === 0 || !row || (await this.deps.admitted(row))) return inbox;
+    if (spending.length === 0 || !row) return inbox;
+    const refusal = await this.deps.planRefusal?.();
+    if (!refusal && (await this.deps.admitted(row))) return inbox;
     const log = this.log(sessionId);
-    for (const entry of spending) await log.delivered(entry.id, { ok: false, code: "insufficient_credits", message: "Your organization is out of credits." });
+    const outcome = refusal ? { ok: false as const, code: "model_refused", message: refusal } : { ok: false as const, code: "insufficient_credits", message: "Your organization is out of credits." };
+    for (const entry of spending) await log.delivered(entry.id, outcome);
     return { ...inbox, entries: inbox.entries.filter((entry) => !SPENDS.has(entry.kind)) };
   }
 
@@ -530,7 +535,7 @@ export class ComputerSessionsApi {
     let model: RoutedApiSession["model"];
     if (SPENDS.has(entry.kind)) {
       if (this.deps.routeSession) {
-        const routed = await this.deps.routeSession(session, entry.actor.subject);
+        const routed = await this.deps.routeSession(session, entry.actor.subject, slackPoster(entry));
         if (routed.refused) return { ok: false, code: "model_refused", message: routed.error?.message ?? "The model is not available." };
         if (routed.error?.code === "computer_unavailable") return "lost";
         if (routed.error) {
@@ -689,7 +694,10 @@ export class ComputerSessionsApi {
         // Never acknowledged, never stored; dropped for a session with no runner row here (spec 36.3).
         if (Array.isArray(frame.deltas) && this.hasRow(frame.sessionId)) {
           const live = this.deps.live();
-          const push = { epoch: frame.epoch, deltas: frame.deltas } as unknown as DeltaPush;
+          // Each stamped delta notes when it got here (design 022, 8.2).
+          const c = Date.now();
+          const deltas = frame.deltas.map((d) => (d && typeof d.at === "number" ? { ...d, hops: { ...d.hops, c } } : d));
+          const push = { epoch: frame.epoch, deltas } as unknown as DeltaPush;
           this.deps.waitUntil(live.publish(`deltas:${frame.sessionId}`, push).then(() => undefined, () => undefined));
         }
         return true;
@@ -1067,6 +1075,13 @@ function parseMetadata(raw: string | null): Record<string, string> {
 }
 
 /** An inbox entry as a dispatch's dimensions (the dispatch alerts): its id, and its trace when it has one. */
+/** The Slack user who posted a turn the Slack actor accepted; never read from a body any other caller wrote. */
+function slackPoster(entry: InboxEntry): string | undefined {
+  if (entry.actor.via !== "slack" || !entry.body || typeof entry.body !== "object") return undefined;
+  const slack = (entry.body as { slack?: { userId?: unknown } }).slack;
+  return typeof slack?.userId === "string" && slack.userId ? slack.userId : undefined;
+}
+
 function dispatchOf(entry: InboxEntry): { dispatch_id: string; trace_id?: string } {
   return { dispatch_id: entry.id, ...(entry.trace ? { trace_id: entry.trace } : {}) };
 }

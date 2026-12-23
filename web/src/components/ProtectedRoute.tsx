@@ -1,6 +1,6 @@
 import { useEffect } from 'react'
 import { Outlet } from 'react-router-dom'
-import { Loader2 } from 'lucide-react'
+import { WorkSkeleton } from '@/components/work-skeleton'
 import { useAuth } from '@/hooks/useAuth'
 
 export default function ProtectedRoute() {
@@ -23,16 +23,7 @@ export default function ProtectedRoute() {
     }
   }, [loading, user])
 
-  if (loading || !user) {
-    return (
-      <div className="bg-background flex min-h-screen flex-col items-center justify-center gap-3">
-        <Loader2 className="text-muted-foreground size-5 animate-spin" />
-        <span className="text-muted-foreground font-mono text-xs tracking-wide">
-          Loading&hellip;
-        </span>
-      </div>
-    )
-  }
+  if (loading || !user) return <WorkSkeleton />
 
   return <Outlet />
 }

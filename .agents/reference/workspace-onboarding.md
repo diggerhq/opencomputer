@@ -5,17 +5,18 @@ landing experience. `/api/dashboard/me` reads the current organization's value
 on every request; the UI refreshes it on a full page reload. It is not stored in
 the WorkOS user, session token, or browser storage.
 
-- `NULL`: existing behavior (empty workspaces go to Computer when enabled,
-  otherwise project onboarding; workspaces with active or archived automation
-  projects see the project list).
-- `computer`: `/` and `/getting-started` go to `/computer`, including workspaces
-  with projects. Computer setup shows the remaining steps from its actual state.
+- `NULL` or `computer`: sign-in, `/`, `/getting-started`, and `/computer` land
+  on `/computer/work` once the workspace has a computer session or an automation
+  project. A workspace with neither sees computer setup. The value does not
+  reopen setup for a workspace that has already been used, and it is not read
+  from the browser.
 - `automations`: `/` and `/getting-started` go to `/automations`, including empty
   workspaces.
 
-Explicit `/automations`, `/computer`, project links, and `/new` retain their
-behavior. The Computer availability gate still applies; the override grants no
-permissions and does not create a VM, delete projects, or reset connections.
+`/automations`, `/computer/status`, project links, and `/new` still open those
+pages. `/computer` itself is a landing route, not the status page. The Computer
+availability gate still applies; the override grants no permissions and does not
+create a VM, delete projects, or reset connections.
 No customer-facing preference endpoint can update it. This is a narrow exception
 to the general rule against feature flags, approved by Igor on 2026-10-27.
 

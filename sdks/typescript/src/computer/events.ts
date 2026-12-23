@@ -1,19 +1,21 @@
 // A session's events (sections 18.3, 37.1, 38.3): a window on the log's end, held by `seq` in
 // memory for the life of the client, and in storage with `keepEvents`. The window has no gaps: a
 // cursor at its newer edge, a place at its older one. One rule reads it: an empty window is read
-// with `last`, a held one with `after`. On the socket the rules are the feed's: apply a pushed
+// back from past the log's end, a held one with `after`. On the socket the rules are the feed's: apply a pushed
 // frame whose `from` is the cursor held, ignore one whose `to` is, read over HTTP otherwise;
 // `reset` drops the events above its `seq` and reads on from its cursor.
 
 import { transient, type Ctx, type Op } from "./ctx.js";
 import { emitter, type Emitter } from "./signal.js";
 import type { EventsUpdate, Stream } from "./client-interface.js";
-import type { EventPage, EventPageBefore } from "./http-bodies.js";
+import type { EventPage } from "./http-bodies.js";
 import type { ApiEvent } from "./session-objects.js";
 import type { ServerFrame } from "./socket-frames.js";
 
 /** The events an empty window is opened with. */
 const FIRST = 200;
+/** Past every seq: `before` it is the log's end. */
+const END = Number.MAX_SAFE_INTEGER;
 /** The most a read asks for: a top-up, or a page of earlier events. */
 const PAGE = 500;
 
@@ -21,8 +23,8 @@ interface Log {
   id: string;
   events: Map<number, ApiEvent>;
   cursor: string | null;
-  /** The place before the first event held, and whether events exist before it. Null: the window is empty. */
-  prev: { cursor: string; more: boolean } | null;
+  /** The `before` of the page before the window, null when nothing is before it. Null whole: the window is empty. */
+  prev: { before: string | null } | null;
   subs: Emitter<EventsUpdate>;
   reading: Promise<void> | null;
   again: boolean;
@@ -44,6 +46,7 @@ export interface Events {
 }
 
 const pad = (seq: number) => String(seq).padStart(12, "0");
+const more = (log: Log) => !!log.prev?.before;
 const bySeq = (a: ApiEvent, b: ApiEvent) => a.seq - b.seq;
 
 /** `onEvents` runs before new events are emitted; what it answers runs after. */
@@ -82,14 +85,14 @@ export function createEvents(ctx: Ctx, onEvents: (sessionId: string, events: Api
   const live = (log: Log) => (log.subs.size() > 0 || log.ahead) && !ctx.closed;
 
   /** The read of an empty window landed: the whole window, in one update that replaces what a reader holds. */
-  function fill(log: Log, page: EventPageBefore): void {
+  function fill(log: Log, page: EventPage): void {
     const events = [...page.events].sort(bySeq);
     for (const e of events) log.events.set(e.seq, e);
     log.cursor = page.cursor;
-    log.prev = { cursor: page.prevCursor, more: page.hasMoreBefore };
+    log.prev = { before: page.earlier ?? null };
     if (keep) ctx.write([...puts(log, events), { put: `ev/${log.id}/cursor`, value: log.cursor }, { put: `ev/${log.id}/prev`, value: log.prev }]);
     const after = onEvents(log.id, events);
-    log.subs.emit({ events, reset: { seq: null }, hasEarlier: log.prev.more });
+    log.subs.emit({ events, reset: { seq: null }, hasEarlier: more(log) });
     after();
   }
 
@@ -99,7 +102,7 @@ export function createEvents(ctx: Ctx, onEvents: (sessionId: string, events: Api
     log.cursor = cursor;
     if (keep) ctx.write([...puts(log, fresh), { put: `ev/${log.id}/cursor`, value: cursor }]);
     const after = onEvents(log.id, fresh);
-    if (fresh.length) log.subs.emit({ events: fresh, hasEarlier: !!log.prev?.more });
+    if (fresh.length) log.subs.emit({ events: fresh, hasEarlier: more(log) });
     after();
   }
 
@@ -118,7 +121,7 @@ export function createEvents(ctx: Ctx, onEvents: (sessionId: string, events: Api
       ops.push({ delete: `ev/${log.id}/prev` });
     }
     if (keep) ctx.write(ops);
-    if (held) log.subs.emit({ events: [], reset: { seq: last }, hasEarlier: log.prev!.more });
+    if (held) log.subs.emit({ events: [], reset: { seq: last }, hasEarlier: more(log) });
   }
 
   const reset = (log: Log, cursor: string | null, seq: number | undefined) => drop(log, cursor === null || seq === undefined ? null : seq, cursor);
@@ -138,7 +141,7 @@ export function createEvents(ctx: Ctx, onEvents: (sessionId: string, events: Api
       log.head = undefined;
       const sent = log.cursor;
       const held = log.prev !== null;
-      const q = held ? `after=${encodeURIComponent(sent ?? "")}&limit=${PAGE}` : `last=${FIRST}`;
+      const q = held ? `after=${encodeURIComponent(sent ?? "")}&limit=${PAGE}` : `before=${END}&limit=${FIRST}`;
       const reply = await ctx.request(`/sessions/${log.id}/events?${q}`).catch(() => null);
       if (!live(log)) return;
       if (!reply || transient(reply.status)) {
@@ -153,7 +156,7 @@ export function createEvents(ctx: Ctx, onEvents: (sessionId: string, events: Api
         continue;
       }
       if (reply.status !== 200) return;
-      if (!held) fill(log, reply.body as EventPageBefore);
+      if (!held) fill(log, reply.body as EventPage);
       else {
         const page = reply.body as EventPage;
         // More than a page behind (18.3): the window is read again from the end.
@@ -172,8 +175,8 @@ export function createEvents(ctx: Ctx, onEvents: (sessionId: string, events: Api
   async function back(log: Log): Promise<EventsUpdate | null> {
     while (!ctx.closed) {
       const prev = log.prev;
-      if (!prev?.more) return null;
-      const reply = await ctx.request(`/sessions/${log.id}/events?before=${encodeURIComponent(prev.cursor)}&last=${PAGE}`).catch(() => null);
+      if (!prev?.before) return null;
+      const reply = await ctx.request(`/sessions/${log.id}/events?before=${encodeURIComponent(prev.before)}&limit=${PAGE}`).catch(() => null);
       if (ctx.closed) return null;
       if (!reply || transient(reply.status)) {
         if (!log.subs.size()) return null;
@@ -189,12 +192,12 @@ export function createEvents(ctx: Ctx, onEvents: (sessionId: string, events: Api
         return null;
       }
       if (reply.status !== 200) return null;
-      const page = reply.body as EventPageBefore;
+      const page = reply.body as EventPage;
       const fresh = page.events.filter((e) => !log.events.has(e.seq)).sort(bySeq);
       for (const e of fresh) log.events.set(e.seq, e);
-      log.prev = { cursor: page.prevCursor, more: page.hasMoreBefore };
+      log.prev = { before: page.earlier ?? null };
       if (keep) ctx.write([...puts(log, fresh), { put: `ev/${log.id}/prev`, value: log.prev }]);
-      const update = { events: fresh, hasEarlier: log.prev.more };
+      const update = { events: fresh, hasEarlier: more(log) };
       log.subs.emit(update);
       return update;
     }
@@ -214,7 +217,7 @@ export function createEvents(ctx: Ctx, onEvents: (sessionId: string, events: Api
           let on = true;
           void log.loaded.then(() => {
             if (!on) return;
-            if (log.prev) cb({ events: sorted(log), reset: { seq: null }, hasEarlier: log.prev.more });
+            if (log.prev) cb({ events: sorted(log), reset: { seq: null }, hasEarlier: more(log) });
             if (!log.subs.add(cb)) return;
             start(log);
           });
@@ -235,7 +238,7 @@ export function createEvents(ctx: Ctx, onEvents: (sessionId: string, events: Api
       await log.loaded;
       log.ahead = true;
       await catchUp(log).finally(() => (log.ahead = false));
-      return log.prev ? { events: sorted(log), reset: { seq: null }, hasEarlier: log.prev.more } : null;
+      return log.prev ? { events: sorted(log), reset: { seq: null }, hasEarlier: more(log) } : null;
     },
     connected() {
       for (const log of logs.values()) if (log.subs.size()) start(log);

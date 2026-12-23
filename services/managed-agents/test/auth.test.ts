@@ -207,12 +207,24 @@ describe("connection callback", () => {
     expect(failure).not.toContain("<Provider>");
   });
 
+  it("renders a pending approval state", () => {
+    const pending = renderConnectionCallback({
+      provider: "GitHub",
+      status: "pending",
+      dashboardUrl: "https://app.example/",
+    });
+    expect(pending).toContain("GitHub approval requested");
+    expect(pending).toContain("Approval pending");
+    expect(pending).toContain("Open dashboard");
+    expect(pending).not.toContain("connection failed");
+  });
+
   it("offers one call to action and drops unsafe links", () => {
     const nextStep = {
       title: "Hand it your first task",
       description: "Mention it in Slack.",
-      label: "Open your computer",
-      href: "https://app.example/computer",
+      label: "Open the dashboard",
+      href: "https://app.example/",
     };
     const success = renderConnectionCallback({
       provider: "GitHub",
@@ -220,7 +232,7 @@ describe("connection callback", () => {
       dashboardUrl: "https://app.example/",
       nextStep,
     });
-    expect(success).toContain('class="button primary" href="https://app.example/computer"');
+    expect(success).toContain('class="button primary" href="https://app.example/"');
     expect(success).not.toContain("Open dashboard");
 
     const failure = renderConnectionCallback({

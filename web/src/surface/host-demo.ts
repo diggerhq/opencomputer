@@ -1,9 +1,11 @@
 import type { ApiEvent, AttachmentRef, Channel, ServerFrame, UploadRequest } from '@opencomputer/sdk/computer'
 import type { Host } from './host'
 import { browserParts, urlLink, urlLocation } from './host-web'
+import { openInspect } from './inspect/route'
 import recording from './demo-data.json'
 import { demoLog, readLog, type DemoShape } from './demo-log'
 import { playTurn, type DemoTurn } from './demo-turn'
+import { inspectReply, withToolIO } from './demo-inspect'
 
 // The surface over recorded data, to look at without a backend: `?fake` in
 // development and previews. demo-data.json is what the real server answered
@@ -13,7 +15,7 @@ import { playTurn, type DemoTurn } from './demo-turn'
 // A message sent to a thread is the one exception: the thread plays a scripted
 // turn (demo-turn.ts) over the socket, so sending and streaming can be watched.
 // `?fake=empty` is the same organization with nothing in it. `?fake=long` and
-// `?fake=tools` make its first thread a long one (demo-log.ts), read in pages
+// `?fake=tools` make one thread (LONG) a long one (demo-log.ts), read in pages
 // the way the server answers them, each after a network's delay.
 //
 // Attachments (work 126) are the one thing the fake plays: a message of the
@@ -120,6 +122,10 @@ function reply(path: string, empty: boolean): Response {
         : { ...feed, from: after, to: after, rows: [], gone: [] },
     )
   }
+  // Inspect's reads (demo-inspect.ts).
+  if (empty && url.pathname === '/sessions') return json(200, { sessions: [], nextCursor: null })
+  const inspected = empty ? undefined : inspectReply(url, replies)
+  if (inspected) return json(inspected.status, withFiles(inspected.body))
   if (after !== null)
     return json(200, { events: [], cursor: after, hasMore: false })
   const recorded =
@@ -128,9 +134,11 @@ function reply(path: string, empty: boolean): Response {
       : replies[url.pathname]
   return recorded === undefined
     ? json(404, { error: { code: 'not_found', message: 'Not recorded.' } })
-    : json(200, withFiles(recorded))
+    : json(200, withToolIO(withFiles(recorded)))
 }
 
+// "Why is the build slow?", by id: the recording's order may change.
+const LONG = 'cs_0pmnvt9w0pba00an'
 // The long thread, when there is one: its session and its whole log.
 let long: { sid: string; events: ApiEvent[] } | null = null
 // What a read of the long thread waits, in ms: a round trip.
@@ -252,11 +260,9 @@ export function demoHost(o: {
   long?: DemoShape
   platform?: Host['platform']
 }): Host {
-  const first = (replies['/feed'] as { rows: { kind: string; id: string }[] }).rows.find((r) => r.kind === 'session')
-  long =
-    o.long && first
-      ? { sid: first.id, events: demoLog(first.id, o.long, recording.principal.subject) }
-      : null
+  long = o.long
+    ? { sid: LONG, events: demoLog(LONG, o.long, recording.principal.subject) }
+    : null
   return {
     platform: o.platform ?? 'web',
     principal: recording.principal,
@@ -270,7 +276,7 @@ export function demoHost(o: {
     },
     connect: channel,
     location: urlLocation(o.base),
-    ...(o.platform === 'desktop' ? {} : { link: urlLink(o.base) }),
+    ...(o.platform === 'desktop' ? {} : { link: urlLink(o.base), inspect: (thread: string | null, at?: { seq?: number | null; call?: string | null }) => openInspect(o.base, thread, at) }),
     ...browserParts(),
   }
 }

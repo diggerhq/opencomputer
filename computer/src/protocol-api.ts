@@ -60,13 +60,28 @@ export interface JournalDelta {
   sessionId: string;
   turnId: string | null;
   data: unknown;
+  /**
+   * When the runner made it (epoch ms; design 022, 8.2): the oldest text it carries, after merging. Absent on a
+   * catch-up or a block's text so far, which are not new text.
+   */
+  at?: number;
 }
 
 /**
  * A delta on the host link: `offset` is the length (UTF-16 code units, a JavaScript string's `length`) of the block's
  * text before this delta; `whole`: `data.text` is the block so far and replaces the reader's copy.
  */
-export type HostDelta = JournalDelta & { offset: number; whole?: true };
+export type HostDelta = JournalDelta & { offset: number; whole?: true; hops?: DeltaHops };
+
+/**
+ * When each hop passed a delta on (epoch ms, each its own clock; design 022, 8.2): the host sent it (`h`), the
+ * Computer received it (`c`), Live sent it (`l`). Only on deltas carrying `at`.
+ */
+export interface DeltaHops {
+  h?: number;
+  c?: number;
+  l?: number;
+}
 
 /** Who may attach to a session (pushed by the gateway, forwarded to the relay). */
 export interface SessionAccess {
@@ -96,6 +111,18 @@ export interface ApiAttachment {
   bytes: number;
 }
 
+/**
+ * A surface connected to the session (design 022 3.1): Org's row, as the `api` frame carries the set. `kind` is open:
+ * a reader ignores kinds it does not know. `link.client` is the API key's id, for kind `api`.
+ */
+export interface ApiSurface {
+  /** `sf_…`, derived from the session, the kind and its key. */
+  id: string;
+  kind: string;
+  link: { slack: { team: string; channel: string; ts: string } | null; client: string | null };
+  since: string;
+}
+
 /** API session status (API `Session.status`). */
 export type ApiSessionStatus = 'starting' | 'running' | 'waiting' | 'idle' | 'suspended';
 
@@ -123,7 +150,11 @@ export type GatewayToHostV4 =
       session?: SessionSpec; epoch?: number; lastSeq?: number;
       credentials?: HostCredentials; secrets?: SessionSecret[]; model?: ModelRoute;
       /** Work 126: the attachments of a `turns.send` (the inbox body's metadata, Org's); absent or empty: none. Copied onto `message.received`. */
-      attachments?: ApiAttachment[] }
+      attachments?: ApiAttachment[];
+      /** Design 022 3.1: the surface the message was typed on, as the SessionLog stamped it; copied onto `message.received`. Absent, null or empty: none. */
+      surfaceId?: string | null;
+      /** Design 022 3.1: the session's connected surfaces, as Org last pushed them. Absent: not sent (an older Computer). */
+      surfaces?: ApiSurface[] }
   /** Someone watches the session until `until` (ms since the epoch): its deltas go up as `delta` frames until then. A lease, re-sent on renewal. */
   | { t: 'watch'; sessionId: string; until: number }
   /** A watcher lost its place in block `blockId`: answered by one `delta` holding the block so far (`offset: 0`, `whole`). */
@@ -250,7 +281,9 @@ export type ApiClientFrame =
   | { t: 'call'; id: string; method: string; params: unknown; actor: ApiActor; member: string;
       idempotencyKey?: string; requestId?: string;
       /** Work 126: the `api` frame's `attachments`, for a `turns.send`. */
-      attachments?: ApiAttachment[] }
+      attachments?: ApiAttachment[];
+      /** Design 022 3.1: the `api` frame's `surfaceId` (absent, null or empty: none) and `surfaces`. */
+      surfaceId?: string | null; surfaces?: ApiSurface[] }
   /**
    * Replay then live: events with seq > `after` (or the last `tailTurns` turns), then every new one. `result` is
    * api/writer.ts `Attached`; events follow it. `deltas: false` drops deltas.

@@ -106,12 +106,12 @@ export class TurnEvents {
     }
   }
 
-  /** The current delivery went into the inbox: a steer joins the running turn, anything else waits for one. */
-  pushed(steer: boolean) {
+  /** The current delivery went into the inbox: a steer joins the running turn, anything else waits for one. `by`: who wrote it (026 5.7). */
+  pushed(steer: boolean, by: 'person' | 'agent' = 'person') {
     const trace = this.current;
     this.current = undefined;
     const joins = steer && this.turn ? this.turn : undefined;
-    this.t.emit('prompt.pushed', { ...traceFields(trace), ...(joins ? { turn_id: joins.id } : {}), data: { steer: !!joins } });
+    this.t.emit('prompt.pushed', { ...traceFields(trace), ...(joins ? { turn_id: joins.id } : {}), data: { steer: !!joins, by } });
     if (joins) return void this.steers.push(trace);
     this.queue.push(trace);
     if (!this.turn) this.begin();
@@ -248,13 +248,14 @@ export class TurnEvents {
    * With exactly one tool call running, the file names it: the call that
    * rendered and posted. The `visuals` pipe ends an episode here (work 063).
    */
-  filePosted(p: { kind: string; bytes: number; source: string }) {
+  filePosted(p: { kind: string; bytes: number; source: string; ms?: number }) {
     const turn = this.turn ?? this.closing[0];
     if (!turn) return;
     const [call, second] = this.open;
     this.t.emit('file.posted', {
       ...this.fields(turn),
       ...(call && !second ? { tool_call_id: call } : {}),
+      ...(p.ms !== undefined ? { duration_ms: p.ms } : {}),
       data: { kind: p.kind, bytes: p.bytes, source: p.source },
     });
   }
@@ -280,6 +281,7 @@ export class TurnEvents {
         rate_limited: !!c.rateLimited,
         ...(c.placeholder ? { placeholder: true } : {}),
         ...(c.queuedMs !== undefined ? { queued_ms: c.queuedMs } : {}),
+        ...(c.textQueuedMs !== undefined ? { text_queued_ms: c.textQueuedMs } : {}),
         ...(c.retryAfterS ? { retry_after_s: c.retryAfterS } : {}),
       },
     });

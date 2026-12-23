@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+  <!-- The app icon: the opencomputer.dev favicon, a stressed serif O, on the
+       macOS Big Sur grid, an 824 px body with rx 185 on a 1024 canvas, lit
+       from above with a soft drop shadow. The O is OpenComputerMark's path
+       (web/src/components/rail-layout.tsx) on its 32-unit grid, scaled to
+       about 58% of the body so it sits like a Dock icon rather than a tab
+       favicon. Regenerate the bitmaps with `node scripts/icon.mjs`;
+       icon-small.svg is the 16 and 32 px master. -->
+  <defs>
+    <linearGradient id="paper" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#FFFEFC" />
+      <stop offset="1" stop-color="#F2EEE7" />
+    </linearGradient>
+    <filter id="shadow" x="-20%" y="-20%" width="140%" height="140%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="3" result="near" />
+      <feOffset in="near" dy="2" result="nearOffset" />
+      <feComponentTransfer in="nearOffset" result="nearShadow">
+        <feFuncA type="linear" slope="0.18" />
+      </feComponentTransfer>
+      <feGaussianBlur in="SourceAlpha" stdDeviation="14" result="far" />
+      <feOffset in="far" dy="12" result="farOffset" />
+      <feComponentTransfer in="farOffset" result="farShadow">
+        <feFuncA type="linear" slope="0.28" />
+      </feComponentTransfer>
+      <feMerge>
+        <feMergeNode in="farShadow" />
+        <feMergeNode in="nearShadow" />
+        <feMergeNode in="SourceGraphic" />
+      </feMerge>
+    </filter>
+  </defs>
+  <rect x="100" y="100" width="824" height="824" rx="185" fill="url(#paper)" filter="url(#shadow)" />
+  <rect x="101.5" y="101.5" width="821" height="821" rx="183.5" fill="none" stroke="#161513" stroke-opacity="0.08" stroke-width="3" />
+  <path transform="translate(140.8 140.8) scale(23.2)" fill="#161513" fill-rule="evenodd" d="M16 5.7c-5.3 0-9.4 4.6-9.4 10.3S10.7 26.3 16 26.3s9.4-4.6 9.4-10.3S21.3 5.7 16 5.7Zm0 1c-2.6 0-4.2 4.1-4.2 9.3s1.6 9.3 4.2 9.3 4.2-4.1 4.2-9.3S18.6 6.7 16 6.7Z" />
+</svg>

@@ -8,13 +8,14 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { _electron as electron, type ElectronApplication, type Page } from 'playwright-core'
 import { afterAll, beforeAll, expect, test } from 'vitest'
-import { startStack, type Stack } from '../../../services/managed-agents/test/fixtures/stack'
+import { startStack, type Caller, type Stack } from '../../../services/managed-agents/test/fixtures/stack'
 import { EDGE_MEMBER, startFakeEdge, type FakeEdge } from '../fake-edge'
 
 const root = join(__dirname, '../..')
 const built = existsSync(join(root, 'ui/index.html'))
 
 let stack: Stack
+let me: Caller
 let edge: FakeEdge
 let app: ElectronApplication
 let page: Page
@@ -24,13 +25,8 @@ const errors: string[] = []
 beforeAll(async () => {
   if (!built) return
   stack = await startStack()
-  const me = await stack.member(EDGE_MEMBER.org, EDGE_MEMBER.name)
-  const made = await me.fetch('/work/tracks', {
-    method: 'POST',
-    headers: { 'idempotency-key': 'idem_surfacetrack0001' },
-    body: JSON.stringify({ tid: 'trk_0000000000000001', agentSessionId: 'cs_0000000000000001', name: 'Billing page' }),
-  })
-  if (made.status >= 300) throw new Error(`track.create: ${made.status} ${await made.text()}`)
+  me = await stack.member(EDGE_MEMBER.org, EDGE_MEMBER.name)
+  await track(1, 'Billing page')
   edge = await startFakeEdge({ surface: me })
   userData = mkdtempSync(join(tmpdir(), 'oc-desktop-'))
   app = await electron.launch({
@@ -49,6 +45,15 @@ beforeAll(async () => {
   await page.evaluate(() => document.getElementById('go')!.click())
   await page.waitForURL('oc://app/')
 })
+async function track(n: number, name: string): Promise<void> {
+  const made = await me.fetch('/work/tracks', {
+    method: 'POST',
+    headers: { 'idempotency-key': `idem_surfacetrack000${n}` },
+    body: JSON.stringify({ tid: `trk_000000000000000${n}`, agentSessionId: `cs_000000000000000${n}`, name }),
+  })
+  if (made.status >= 300) throw new Error(`track.create: ${made.status} ${await made.text()}`)
+}
+
 afterAll(async () => {
   await app?.close()
   await edge?.close()
@@ -64,4 +69,28 @@ test.skipIf(!built)('the surface loads in the shell and shows the rows the edge 
   // For a person to look at; some CI displays cannot capture.
   await page.screenshot({ path: join(root, 'test-results/surface.png') }).catch(() => {})
   expect(errors).toEqual([])
+})
+
+// The page reconnects on its own clock, within 5 s of the socket closing
+// (section 38.3, step 6). Here the socket stays down for longer than that, so
+// the page says hello while the shell has no socket to send it on.
+test.skipIf(!built)('a page that reconnects before the shell does still hears what happens next', { timeout: 90_000 }, async () => {
+  edge.down = true
+  for (const ws of edge.sockets.splice(0)) ws.close()
+  await new Promise((r) => setTimeout(r, 6_000))
+  edge.down = false
+  await expect.poll(() => edge.sockets.length, { timeout: 60_000 }).toBe(1)
+  await track(2, 'Invoices export')
+  await page.getByText('Invoices export').first().waitFor()
+})
+
+// Last: it ends the session. The surface's own button signs out, and the
+// window lands on the sign-in page and stays there, not on a blank app.
+test.skipIf(!built)('sign out from the surface goes to the sign-in page', async () => {
+  await page.getByRole('button', { name: 'Sign out' }).click()
+  await page.waitForURL('oc://app/__shell/signin.html')
+  await page.locator('#go').waitFor()
+  await new Promise((r) => setTimeout(r, 1_000))
+  expect(page.url()).toBe('oc://app/__shell/signin.html')
+  expect(await page.locator('#go').isVisible()).toBe(true)
 })

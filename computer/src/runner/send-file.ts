@@ -33,6 +33,8 @@ export interface Posted {
   kind: 'image' | 'video' | 'pdf' | 'text' | 'other';
   bytes: number;
   source: 'tool' | 'script';
+  /** From the call to the upload confirmed, ms: Slack's "item shown" (design 022, 8.2). */
+  ms?: number;
 }
 
 const KINDS: [Posted['kind'], RegExp][] = [
@@ -77,9 +79,12 @@ export function fileSender(
   upload: (f: FileUpload) => Promise<void>,
   leaks: (data: Buffer) => string | undefined = () => undefined,
   posted: (p: Posted) => void = () => {},
+  /** Slack says the file was posted to the thread. An app session says it is a result, not a picture above the text. */
+  said: (filename: string) => string = (filename) => `Posted ${filename} to the thread.`,
 ) {
   let sent = 0;
   return async ({ path: file, comment, title, alt_text }: SendArgs, base = cwd, source: Posted['source'] = 'tool'): Promise<{ ok: boolean; text: string }> => {
+    const called = performance.now();
     const fail = (text: string) => ({ ok: false, text });
     if (sent >= MAX_FILES) return fail(`this session already sent ${MAX_FILES} files; ask the person before sending more`);
     sent++; // counted before the upload, so concurrent posts cannot pass the limit together
@@ -88,8 +93,8 @@ export function fileSender(
       const leaked = leaks(await readFile(abs));
       if (leaked) return (sent--, fail(`the file contains the value of the secret $${leaked}; not posted`));
       await upload({ path: abs, filename: path.basename(abs), title, comment, altText: alt_text });
-      posted({ kind: kindOf(abs), bytes: size, source });
-      return { ok: true, text: `Posted ${path.basename(abs)} to the thread.` };
+      posted({ kind: kindOf(abs), bytes: size, source, ms: Math.round(performance.now() - called) });
+      return { ok: true, text: said(path.basename(abs)) };
     } catch (e: any) {
       sent--;
       const code = e?.data?.error ?? e?.message ?? String(e);
@@ -99,14 +104,21 @@ export function fileSender(
   };
 }
 
+/** What `send_file` tells the model on a session with no Slack thread: the file is a result, not a picture in the message. */
+export const appFilePosted = (name: string) =>
+  `Added ${name} as a result on this thread. The person opens it from the thread's results; it is not inserted into your message. Do not say you posted it above. It has no URL: asked for a link, say it is in the thread's results, and never write one (an app.opencomputer.dev/workspace/... address does not exist).`;
+
 export type FileSender = ReturnType<typeof fileSender>;
 
 /** The tool over `send`. */
 export function sendFileTool(send: FileSender) {
   return tool(
     'send_file',
-    'Post a file into this Slack thread so the person sees it: an image (PNG, JPEG, GIF, WebP render inline), a PDF, a log, ' +
-      'any file. Use it to show screenshots, rendered charts or diagrams, or generated artifacts. ' +
+    'Give the person a file: an image (PNG, JPEG, GIF, WebP render inline), a PDF, a log, any file. In a Slack thread it is ' +
+      'posted into the thread; in the app it becomes a result on the thread the person opens and downloads. Use it to show ' +
+      'screenshots, rendered charts or diagrams, or generated artifacts, and whenever the person asks for a file or a download link. ' +
+      'It is the only way to hand over a file: never upload a file or its contents to an outside host (tmpfiles.org, transfer.sh, ' +
+      '0x0.st, file.io, a pastebin, a gist, an image host) to make a link, since that publishes the person\'s files. ' +
       'The file must be inside the workspace or the temp directory; save it there first. ' +
       'From a script that renders, `calvin-send-file <path> [comment]` posts the same way without a step of yours in between.',
     {

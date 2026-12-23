@@ -45,10 +45,14 @@ export function updateOnClose(code: number, run: string, write?: (file: string) 
   return true;
 }
 
-/** On `welcome`: a gateway that says another protocol than this release's is not spoken to; ask for the self-update. True when it is another. */
-export function updateOnWelcome(protocol: number, own: number, run: string, write?: (file: string) => void): boolean {
-  if (protocol === own) return false;
-  requestUpdate(run, `the gateway speaks protocol ${protocol}, this release ${own}`, write);
+/**
+ * On `welcome`: a gateway whose protocol this release does not speak (below `min`, or above `own`) is not
+ * spoken to; ask for the self-update. True when it is one. From `min` to `own` the two are compatible
+ * (protocol.ts: 7 only adds the CI frames, which the gateway sends to a host at 7).
+ */
+export function updateOnWelcome(protocol: number, own: number, run: string, write?: (file: string) => void, min = own): boolean {
+  if (protocol >= min && protocol <= own) return false;
+  requestUpdate(run, `the gateway speaks protocol ${protocol}, this release ${min === own ? own : `${min} to ${own}`}`, write);
   return true;
 }
 

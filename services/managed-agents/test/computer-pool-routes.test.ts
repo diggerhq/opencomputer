@@ -126,7 +126,7 @@ describe("warm pool", () => {
     const [a, installed] = await Promise.all([computers().getByName("org_a").ensureComputer("org_a"), slackInstall("org_b")]);
     expect(a).toEqual({ status: 202 });
     expect(installed.status).toBe(302);
-    expect(installed.headers.get("location")).toBe("https://app.example/computer?slack=connected");
+    expect(installed.headers.get("location")).toBe("https://app.example/?slack=connected");
     const frames = await assigns;
     expect(frames.map((frame) => frame.organizationId).sort()).toEqual(["org_a", "org_b"]);
     for (const frame of frames) {

@@ -1,0 +1,75 @@
+#!/bin/sh
+# ws-syncall.sh fetch|forward <clones> <seconds>
+#
+# ws-sync.sh for many clones of one person in one run (syncAll in
+# src/workspaces/housekeep.ts). On a `podman` host every run is a helper
+# container, and every container the host creates or removes waits on Podman's
+# one storage lock, sessions' starts included: one run per person and pass,
+# not one per repository and step.
+#
+# stdin: one line per clone, `<repo><TAB><base>`; an empty base is origin/HEAD.
+# Each repository's git is bounded by <seconds>, so one that hangs does not
+# cost the others their turn.
+#
+#   fetch    find the base, fetch --prune (after ws_keep), and say whether the
+#            checkout needs a fast-forward:
+#            `<repo> ok <base> <fetched|failed|timeout> <fetch ms> <current|behind|kept> <origin/base, short> <why>`
+#            `behind`: the checkout is on <base> and not at origin/<base>; the
+#            host fast-forwards it with `forward`, under its worktree lock.
+#            `kept`: it is on another branch. <why> says so, and holds a
+#            failed fetch's message. Reads only, apart from the fetch.
+#            `<repo> failed <message>` when the base is not known.
+#            Either mode: `<repo> failed no clone at <repo>` for one that is not there.
+#   forward  ws-sync.sh --only=forward for each: its line.
+set -eu
+bin=$(cd "$(dirname "$0")" && pwd)
+. "$bin/ws-lib.sh"
+usage() { echo "usage: ws-syncall.sh fetch|forward <clones> <seconds> < <repo>TAB<base> lines" >&2; exit 2; }
+[ $# -eq 3 ] || usage
+mode=$1 clones=$2 secs=$3
+case $mode in fetch | forward) ;; *) usage ;; esac
+ms() { date +%s%3N; }
+
+while IFS="$ws_tab" read -r repo b || [ -n "${repo:-}" ]; do
+  [ -n "$repo" ] || continue
+  clone=$clones/$repo
+  rc=0
+  # ws_keep makes .git/worktrees: never in what is not a clone.
+  [ -d "$clone/.git" ] && [ ! -L "$clone/.git" ] || { ws_failed "$repo" "no clone at $repo"; continue; }
+  if [ "$mode" = forward ]; then
+    ws_in "$clones" timeout --kill-after=5 "$secs" sh "$bin/ws-sync.sh" --only=forward "$clones" "$repo" "$b" || rc=$?
+    case $rc in
+      0) ;;
+      124 | 137) ws_failed "$repo" 'fast-forward: timed out' ;;
+      *) ws_failed "$repo" "fast-forward: $(ws_why "exit $rc")" ;;
+    esac
+    continue
+  fi
+
+  if [ -z "$b" ]; then
+    ws_base "$clone" || { ws_failed "$repo" "$(ws_why 'no default branch')"; continue; }
+    b=$ws_b
+  fi
+  ws_keep "$clone"
+  fetch=fetched why=
+  t0=$(ms)
+  ws_in "$clone" timeout --kill-after=5 "$secs" git fetch --quiet --prune origin >/dev/null || rc=$?
+  took=$(($(ms) - t0))
+  case $rc in
+    0) ;;
+    124 | 137) fetch=timeout why='fetch: timed out' ;;
+    *) fetch=failed why="fetch: $(ws_why 'Command failed: git fetch --quiet --prune origin')" ;;
+  esac
+  state=current
+  cur=$(ws_q "$clone" git symbolic-ref --quiet --short HEAD) || cur=
+  head=$(ws_q "$clone" git rev-parse --verify --quiet HEAD) || head=
+  remote=$(ws_q "$clone" git rev-parse --verify --quiet "origin/$b") || remote=
+  if [ "$cur" != "$b" ]; then
+    state=kept
+    why=${why:+$why; }"checkout is on ${cur:-a detached HEAD}, not $b; not fast-forwarded"
+  elif [ "$head" != "$remote" ]; then
+    state=behind
+  fi
+  short=$(ws_q "$clone" git rev-parse --short "origin/$b") || short=
+  ws_ok "$repo" "$b" "$fetch" "$took" "$state" "$short" "$why"
+done

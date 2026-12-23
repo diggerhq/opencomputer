@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { meteredClient, placeholderWrites, queuedSince, type SurfaceCall } from './surface-meter.js';
+import { meteredClient, placeholderWrites, queuedSince, textQueuedSince, type SurfaceCall } from './surface-meter.js';
 
 const failing = (error: string) => ({ reactions: { remove: async () => Promise.reject({ data: { error } }) } });
 
@@ -38,5 +38,21 @@ describe('meteredClient', () => {
     expect(seen[0].queuedMs).toBeGreaterThanOrEqual(250);
     expect(seen[0].queuedMs).toBeLessThan(1000);
     expect(seen[1].queuedMs).toBeUndefined();
+  });
+
+  it("reports how long the model text in a write waited, apart from the rest of its content (design 022, 8.2)", async () => {
+    const seen: SurfaceCall[] = [];
+    const c = meteredClient({ chat: { appendStream: async (_a: object) => ({ ok: true }) } }, (x) => seen.push(x));
+    const both = { channel: 'C1' };
+    queuedSince.set(both, performance.now() - 500);
+    textQueuedSince.set(both, performance.now() - 200);
+    const cardOnly = { channel: 'C1' };
+    queuedSince.set(cardOnly, performance.now() - 100);
+    await c.chat.appendStream(both);
+    await c.chat.appendStream(cardOnly);
+    expect(seen[0].queuedMs).toBeGreaterThanOrEqual(500);
+    expect(seen[0].textQueuedMs).toBeGreaterThanOrEqual(200);
+    expect(seen[0].textQueuedMs).toBeLessThan(500);
+    expect(seen[1].textQueuedMs).toBeUndefined();
   });
 });

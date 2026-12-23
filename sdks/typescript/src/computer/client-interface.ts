@@ -116,10 +116,18 @@ export interface ClientOptions {
    * Default: the global `fetch`, which reports no progress.
    */
   uploadTo?(url: string, req: UploadRequest): Promise<Response>;
+  /**
+   * This client reads threads with parents (design 026): it says `things: true` in its `hello` and
+   * `things=1` on its reads of `/feed`, `/work/threads` and `/work/search`. Default: false, the rows
+   * of tracks and places. A server that does not know of it ignores both.
+   */
+  things?: boolean;
   /** Keep a session's events in `storage` (section 26.3's "Remember this device"). Default: memory only. */
   keepEvents?: boolean;
   /** Runs `fn` as the one sender across tabs; a Web Lock in a browser. Default: runs it at once. */
   lock?(name: string, fn: () => Promise<void>): Promise<void>;
+  /** Whether the page is shown: Live's clock is measured only then (design 022, 8.2). Default: always. */
+  visible?: Signal<boolean>;
   /** For tests. */
   now?(): number;
   random?(): number;
@@ -139,6 +147,11 @@ export interface Client {
   /** A `cl_` id, made once and kept in storage. */
   clientId: string;
   status: Signal<"connecting" | "online" | "offline">;
+  /**
+   * Live's clock against this one, from pings on the open socket (design 022, 8.2; clock.ts): `offset`
+   * is Live's time minus this clock's, `rtt` the round trip, ms. Null until a round has a sample.
+   */
+  clock(): { offset: number; rtt: number } | null;
   /**
    * The cursor and the rows are kept in storage. The first value is the rows held, as a frame with
    * `from: null`; any later frame with `from: null` (a snapshot after `reset`) replaces every row.
@@ -160,7 +173,8 @@ export interface Client {
    */
   prefetch(sessionId: string): Promise<EventsUpdate | null>;
   deltas(sessionId: string): Stream<Delta>;
-  mutate<N extends MutationName>(name: N, args: MutationArgs[N]): { settled: Promise<void> };
+  /** `op`: the id of the operation the server wrote for it (what `undo` takes back, a Done's cascade and all), or null when it wrote none; resolves with `settled`. */
+  mutate<N extends MutationName>(name: N, args: MutationArgs[N]): { settled: Promise<void>; op: Promise<string | null> };
   createSession(body: CreateSessionBody): { id: string; turnId: string; settled: Promise<void> };
   /** `attachments`: ids from `attach`; the turn waits until every one is `ready` (work 126, D2). */
   send(sessionId: string, input: string, o?: { ifBusy?: IfBusy; attachments?: string[] }): { turnId: string; settled: Promise<void> };

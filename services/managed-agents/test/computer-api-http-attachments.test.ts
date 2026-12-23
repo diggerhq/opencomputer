@@ -212,7 +212,7 @@ describe("POST /sessions/{sid}/attachments/{id}/complete", () => {
   const uploading = attachment({ state: "uploading", etag: null });
   const org = () => ({
     attachmentRead: vi.fn(async () => ({ ok: true, attachment: uploading })),
-    attachmentReady: vi.fn(async (_id: string, etag: string) => ({ ok: true, attachment: attachment({ etag }) })),
+    attachmentReady: vi.fn(async (_p: unknown, _id: string, etag: string) => ({ ok: true, attachment: attachment({ etag }) })),
   });
 
   it("asks the store for the object and marks the row ready with its etag: 200", async () => {
@@ -222,7 +222,7 @@ describe("POST /sessions/{sid}/attachments/{id}/complete", () => {
     expect(r.status).toBe(200);
     expect(r.body).toEqual({ attachment: attachment({ etag: '"e5"' }) });
     expect(s.calls).toEqual([["HEAD", OBJECT]]);
-    expect(o.attachmentReady).toHaveBeenCalledWith(AT, '"e5"');
+    expect(o.attachmentReady).toHaveBeenCalledWith(expect.objectContaining({ subject: expect.any(String) }), AT, '"e5"');
   });
 
   it("is the same answer again for a row already stored, the store not asked", async () => {
@@ -269,8 +269,11 @@ describe("POST /sessions/{sid}/attachments/{id}/complete", () => {
     const failed = await setup({ org: o }).call("POST", `/sessions/${SID}/attachments/${AT}/complete`);
     expect([failed.status, failed.body.error.code]).toEqual([503, "unavailable"]);
     expect(o.attachmentReady).not.toHaveBeenCalled();
+    // One who cannot see the row leaves its object as it is.
+    const s = store({ [OBJECT]: { bytes: 5, etag: '"e5"' } });
     const refused = setup({ org: { attachmentRead: vi.fn(async () => refusal("attachment_not_found", 404)) } });
     expect((await refused.call("POST", `/sessions/${SID}/attachments/${AT}/complete`)).status).toBe(404);
+    expect(s.calls).toEqual([]);
     expect((await refused.call("POST", `/sessions/${SID}/attachments/${AT}/complete`, { identity: key(["sessions:read"]) })).status).toBe(403);
   });
 });
@@ -447,5 +450,129 @@ describe("a turn's attachments (sections 4, 6): named in Org before the accept, 
     const r = await call("POST", "/sessions", { body: { id: OTHER, turnId: "tn_000000000009", input: "x", attachments: [AT] } });
     expect(r.status).toBe(409);
     expect(o.attachmentReserve).toHaveBeenCalledWith(memberP, OTHER, "tn_000000000009", null, [AT]);
+  });
+});
+
+// ------------------------------------------------------------------ an agent's files (design 022, 5.1, 5.3, 7.2)
+
+describe("an agent's files through the routes (design 022)", () => {
+  const EV = "ev_0123456789abcdef";
+  const external = { surfaceId: "sf_0123456789abcdef", url: "https://acme.slack.com/files/U1/F1/photo.jpg" };
+  /** The parent's agent: it sees SID, and is not its own agent. */
+  const parent = { ...agent, ocPrincipal: { ...agent.ocPrincipal, subject: OTHER, session: OTHER } } as RequestIdentity;
+
+  it("PUT passes the agent's fields on to Org, and a person's body as 126 has it", async () => {
+    const o = { attachmentCreate: vi.fn(async () => ({ ok: true, created: true, attachment: attachment({ state: "uploading", etag: null }) })) };
+    store();
+    const { call } = setup({ org: o });
+    const fields = { eventId: EV, turnId: "tn_000000000001", author: "user:usr_p", external, slack: { fileId: "F1", messageTs: "1.2" } };
+    expect((await call("PUT", `/sessions/${SID}/attachments/${AT}`, { body: upload(fields), identity: agent })).status).toBe(201);
+    expect(o.attachmentCreate).toHaveBeenLastCalledWith(expect.objectContaining({ kind: "agent" }), SID, AT, { name: "notes.txt", mimetype: "text/plain", bytes: 5, ...fields });
+    await call("PUT", `/sessions/${SID}/attachments/${AT}`, { body: upload({ turnId: null, eventId: EV }), identity: agent });
+    expect(o.attachmentCreate).toHaveBeenLastCalledWith(expect.anything(), SID, AT, { name: "notes.txt", mimetype: "text/plain", bytes: 5, eventId: EV, turnId: null });
+  });
+
+  it("PUT on a failed row uploads it again: a new URL", async () => {
+    const o = { attachmentCreate: vi.fn(async () => ({ ok: true, created: false, attachment: attachment({ state: "uploading", etag: null, attachedTo: { turnId: null, messageId: null, eventId: EV } }) })) };
+    store();
+    const r = await setup({ org: o }).call("PUT", `/sessions/${SID}/attachments/${AT}`, { body: upload({ eventId: EV }), identity: agent });
+    expect([r.status, r.body.attachment.state, typeof r.body.upload.url]).toEqual([200, "uploading", "string"]);
+  });
+
+  it("POST …/fail: the body checked, then Org's answer; Org cuts the reason", async () => {
+    const failed = attachment({ state: "failed", note: "too big", etag: null });
+    const o = { attachmentFail: vi.fn(async () => ({ ok: true, attachment: failed })) };
+    const { call } = setup({ org: o });
+    const body = { reason: "r".repeat(250), name: "demo.mp4", mimetype: "video/mp4", bytes: ATTACHMENT_BYTES_MAX + 1, eventId: EV, turnId: null };
+    const r = await call("POST", `/sessions/${SID}/attachments/${AT}/fail`, { body, identity: agent });
+    expect([r.status, r.body]).toEqual([200, { attachment: failed }]);
+    expect(o.attachmentFail).toHaveBeenCalledWith(expect.objectContaining({ kind: "agent", session: SID }), SID, AT, body);
+    for (const [field, over] of [
+      ["reason", { reason: "" }],
+      ["name", { name: "a/b" }],
+      ["mimetype", { mimetype: "video" }],
+      ["bytes", { bytes: -1 }],
+      ["eventId", { eventId: undefined }],
+      ["turnId", { turnId: 7 }],
+    ] as const) {
+      const bad = await call("POST", `/sessions/${SID}/attachments/${AT}/fail`, { body: { ...body, ...over }, identity: agent });
+      expect([bad.status, bad.body.error.field]).toEqual([400, field]);
+    }
+    expect(o.attachmentFail).toHaveBeenCalledTimes(1);
+    o.attachmentFail.mockResolvedValue(refusal("invalid_state", 409, { state: "attached" }) as never);
+    expect((await call("POST", `/sessions/${SID}/attachments/${AT}/fail`, { body, identity: agent })).status).toBe(409);
+    // A key without sessions:write.
+    expect((await call("POST", `/sessions/${SID}/attachments/${AT}/fail`, { body, identity: key(["sessions:read"]) })).status).toBe(403);
+  });
+
+  it("another session's agent gets no URL for a row with external; the session's own agent and its people do", async () => {
+    store();
+    const org = { attachmentRead: vi.fn(async () => ({ ok: true, attachment: attachment({ state: "attached", external, author: "user:usr_p" }) })) };
+    const { call } = setup({ org });
+    const r = await call("GET", `/sessions/${SID}/attachments/${AT}/url`, { identity: parent });
+    expect([r.status, r.body.error.code, r.body.error.reason]).toEqual([403, "forbidden", "external"]);
+    // It still reads the row.
+    expect((await call("GET", `/sessions/${SID}/attachments/${AT}`, { identity: parent })).status).toBe(200);
+    expect((await call("GET", `/sessions/${SID}/attachments/${AT}/url`, { identity: agent })).status).toBe(200);
+    expect((await call("GET", `/sessions/${SID}/attachments/${AT}/url`)).status).toBe(200);
+    // A row without external: as today.
+    const plain = setup({ org: { attachmentRead: vi.fn(async () => ({ ok: true, attachment: attachment({ state: "attached", external: null }) })) } });
+    expect((await plain.call("GET", `/sessions/${SID}/attachments/${AT}/url`, { identity: parent })).status).toBe(200);
+  });
+
+  it("a deleted row tied to an event reads, and its URL is 410; a failed one's is 409", async () => {
+    store();
+    const removed = setup({ org: { attachmentRead: vi.fn(async () => ({ ok: true, attachment: attachment({ state: "deleted", attachedTo: { turnId: null, messageId: null, eventId: EV } }) })) } });
+    expect((await removed.call("GET", `/sessions/${SID}/attachments/${AT}`)).status).toBe(200);
+    const gone = await removed.call("GET", `/sessions/${SID}/attachments/${AT}/url`);
+    expect([gone.status, gone.body.error.code]).toEqual([410, "attachment_deleted"]);
+    const failed = setup({ org: { attachmentRead: vi.fn(async () => ({ ok: true, attachment: attachment({ state: "failed", note: "x" }) })) } });
+    const f = await failed.call("GET", `/sessions/${SID}/attachments/${AT}/url`);
+    expect([f.status, f.body.error.code]).toEqual([409, "attachment_failed"]);
+  });
+
+  it("complete of a retracted row tied to an event deletes what arrived: 410", async () => {
+    const s = store({ [OBJECT]: { bytes: 5, etag: '"e"' } });
+    const o = { attachmentRead: vi.fn(async () => ({ ok: true, attachment: attachment({ state: "deleted", by: `agent:${SID}`, attachedTo: { turnId: null, messageId: null, eventId: EV } }) })), attachmentReady: vi.fn() };
+    const r = await setup({ org: o }).call("POST", `/sessions/${SID}/attachments/${AT}/complete`, { identity: agent });
+    expect([r.status, r.body.error.code]).toEqual([410, "attachment_deleted"]);
+    expect(s.calls).toEqual([["DELETE", OBJECT]]);
+    expect(o.attachmentReady).not.toHaveBeenCalled();
+  });
+
+  it("complete of a row tied to an event by another than its creator is refused, and leaves the object as it is", async () => {
+    const s = store({ [OBJECT]: { bytes: 5, etag: '"e"' } });
+    const theirs = attachment({ state: "uploading", etag: null, by: `agent:${SID}`, attachedTo: { turnId: null, messageId: null, eventId: EV } });
+    const o = { attachmentRead: vi.fn(async () => ({ ok: true, attachment: theirs })), attachmentReady: vi.fn() };
+    const { call } = setup({ org: o });
+    for (const identity of [parent, member]) {
+      const r = await call("POST", `/sessions/${SID}/attachments/${AT}/complete`, { identity });
+      expect([r.status, r.body.error.code, r.body.error.reason]).toEqual([403, "forbidden", "not_creator"]);
+    }
+    // Retracted, the same: the refusal comes first.
+    o.attachmentRead.mockResolvedValue({ ok: true, attachment: { ...theirs, state: "deleted" } });
+    expect((await call("POST", `/sessions/${SID}/attachments/${AT}/complete`, { identity: parent })).status).toBe(403);
+    expect(s.calls).toEqual([]);
+    expect(o.attachmentReady).not.toHaveBeenCalled();
+  });
+
+  it("complete of a failed row is 409 attachment_failed, the store not asked", async () => {
+    const s = store({ [OBJECT]: { bytes: 5, etag: '"e"' } });
+    const o = { attachmentRead: vi.fn(async () => ({ ok: true, attachment: attachment({ state: "failed", note: "x", etag: null, by: `agent:${SID}`, attachedTo: { turnId: null, messageId: null, eventId: EV } }) })), attachmentReady: vi.fn() };
+    const r = await setup({ org: o }).call("POST", `/sessions/${SID}/attachments/${AT}/complete`, { identity: agent });
+    expect([r.status, r.body.error.code, r.body.error.attachmentId]).toEqual([409, "attachment_failed", AT]);
+    expect(s.calls).toEqual([]);
+    expect(o.attachmentReady).not.toHaveBeenCalled();
+  });
+
+  it("DELETE retracts a row tied to an event through Org as the caller: 204, and Org's refusal as it is", async () => {
+    const o = { attachmentDelete: vi.fn(async () => ({ ok: true })) };
+    const { call } = setup({ org: o });
+    const r = await call("DELETE", `/sessions/${SID}/attachments/${AT}`);
+    expect(r.status).toBe(204);
+    expect(o.attachmentDelete).toHaveBeenCalledWith(memberP, SID, AT);
+    o.attachmentDelete.mockResolvedValue(refusal("forbidden", 403, { reason: "not_a_writer" }) as never);
+    const refused = await call("DELETE", `/sessions/${SID}/attachments/${AT}`, { identity: agent });
+    expect([refused.status, refused.body.error.code]).toEqual([403, "forbidden"]);
   });
 });

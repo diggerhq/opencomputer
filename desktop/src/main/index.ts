@@ -1,18 +1,21 @@
-// The main process of the Mac app (spec section 24). It owns what a page must
+// The main process of the desktop app (spec section 24). It owns what a page must
 // not: the token, the socket, the windows, the notifications. Everything a
 // page can ask of it arrives as one of the bridge's messages (section 42.3).
 import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import { hostname } from 'node:os'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
 import {
   app,
+  autoUpdater as nativeUpdater,
   BrowserWindow,
+  dialog,
   globalShortcut,
   ipcMain,
   Menu,
   net,
+  nativeImage,
   Notification,
   powerMonitor,
   protocol,
@@ -26,12 +29,13 @@ import {
 import { APP_ORIGIN, IPC_PRINCIPAL, IPC_TO_MAIN, IPC_TO_PAGE, type Frame, type MainToPage, type Notice, type OpenTarget, type PageToMain } from '../shared/bridge'
 import { Auth } from './auth'
 import { builtinVersion, chooseBundle, fetchBundle } from './bundle'
-import { edgeUrl, LIVE_PATH, START_HOTKEY, UI_BUNDLE_KEY } from './config'
+import { edgeUrl, LIVE_PATH, START_HOTKEY, UI_BUNDLE_KEY, UPDATE_URL } from './config'
 import { locationTarget, parseDeepLink } from './deeplink'
 import { Router } from './router'
 import { createHandler } from './scheme'
 import { LiveSocket } from './socket'
-import { startUpdates } from './updates'
+import { autoUpdater } from 'electron-updater'
+import { channelOf, CHECK_EVERY_MS, menuLabel, Updates } from './updates'
 
 const APP = `${APP_ORIGIN}/`
 const SIGN_IN = `${APP}__shell/signin.html`
@@ -61,12 +65,24 @@ async function main(): Promise<void> {
     const target = argv.map(parseDeepLink).find(Boolean)
     deliverOpen(target ?? {})
   })
-  app.setAsDefaultProtocolClient('opencomputer')
+  // On Windows and Linux a link that starts the app is in its own arguments.
+  pendingOpen = process.argv.map(parseDeepLink).find((t) => t !== null) ?? null
+  // An unpackaged run is `electron <dir>`: Windows must be told the directory too.
+  if (process.defaultApp && process.argv[1]) app.setAsDefaultProtocolClient('opencomputer', process.execPath, [resolve(process.argv[1])])
+  else app.setAsDefaultProtocolClient('opencomputer')
+  // Windows shows a notification only for an app with this id (the installer's shortcut carries it).
+  if (process.platform === 'win32') app.setAppUserModelId('dev.opencomputer.desktop')
 
   await app.whenReady()
 
   // A development run on a Linux machine without a key store (CI under xvfb).
-  if (!app.isPackaged && process.platform === 'linux' && process.env.OC_PLAIN_KEY_STORE) safeStorage.setUsePlainTextEncryption(true)
+  const plainKeyStore = !app.isPackaged && process.platform === 'linux' && !!process.env.OC_PLAIN_KEY_STORE
+  if (plainKeyStore) safeStorage.setUsePlainTextEncryption(true)
+  // On Linux without a keyring (no Secret Service, no KWallet) Electron falls
+  // back to a key written in its own source: that is no key store.
+  const keyStore = () =>
+    safeStorage.isEncryptionAvailable() &&
+    (process.platform !== 'linux' || plainKeyStore || !['basic_text', 'unknown'].includes(safeStorage.getSelectedStorageBackend()))
 
   const edge = edgeUrl(app.isPackaged)
   const userData = app.getPath('userData')
@@ -86,7 +102,7 @@ async function main(): Promise<void> {
     },
     // Without a key store the refresh token is not written at all: the
     // person signs in again at next launch.
-    seal: (plain) => (safeStorage.isEncryptionAvailable() ? safeStorage.encryptString(plain) : Buffer.alloc(0)),
+    seal: (plain) => (keyStore() ? safeStorage.encryptString(plain) : Buffer.alloc(0)),
     unseal: (sealed) => safeStorage.decryptString(sealed),
   })
 
@@ -171,6 +187,9 @@ async function main(): Promise<void> {
 
   let quitting = false
   app.on('before-quit', () => (quitting = true))
+  // Restarting into an update closes the windows before 'before-quit': without
+  // this the Mac's close handler hides the window, and the app never quits.
+  nativeUpdater.on('before-quit-for-update', () => (quitting = true))
 
   let mainWindow: BrowserWindow | null = null
   // The page has said hello on its channel: its listeners are in place, so
@@ -188,7 +207,12 @@ async function main(): Promise<void> {
 
   /** A document that loads into a window starts with no subscriptions and is told the socket's state. */
   function attach(wc: WebContents): void {
-    wc.on('did-navigate', () => forget(wc))
+    wc.on('did-navigate', () => {
+      forget(wc)
+      // The app's document has no one to show while signed out (a reload
+      // that raced sign-out): the sign-in page instead of a blank window.
+      if (!auth.principal && onApp(wc)) void wc.loadURL(SIGN_IN).catch(() => {})
+    })
     wc.on('did-finish-load', () => {
       if (auth.principal && onApp(wc) && socket.state === 'open') send(wc, { t: 'chan.state', state: 'open' })
     })
@@ -203,6 +227,8 @@ async function main(): Promise<void> {
       ...windowState.bounds,
       show: false,
       title: 'OpenComputer',
+      // Windows and Linux: the menu bar shows while Alt is held.
+      autoHideMenuBar: true,
       webPreferences,
     })
     mainWindow = win
@@ -257,8 +283,17 @@ async function main(): Promise<void> {
     onState: (state) => {
       if (state === 'closed') router.closed()
       for (const win of windows()) send(win.webContents, { t: 'chan.state', state })
+      if (state === 'open') for (const [wc, frame] of router.opened()) relay(wc, frame)
     },
   })
+
+  /** A window's frame, to the socket or to where the router says. */
+  function relay(wc: WebContents, frame: Frame): void {
+    const { forward, reply, restart } = router.outgoing(wc, frame)
+    if (forward) socket.send(frame)
+    if (reply) send(wc, { t: 'chan.frame', frame: reply })
+    if (restart) send(wc, { t: 'chan.state', state: 'closed' })
+  }
   powerMonitor.on('resume', () => socket.kick())
 
   function forget(wc: WebContents): void {
@@ -290,6 +325,20 @@ async function main(): Promise<void> {
     })
     notification.on('close', () => shown.delete(notification))
     notification.show()
+  }
+
+  // ---- The badge ----
+
+  // macOS and Linux (Unity's launcher API) count on the app's icon; Windows
+  // has no count, so the taskbar button gets a dot.
+  let dot: Electron.NativeImage | null = null
+  function badge(count: number): void {
+    if (process.platform !== 'win32') {
+      app.setBadgeCount(count)
+      return
+    }
+    dot ??= redDot(16)
+    for (const win of windows()) win.setOverlayIcon(count ? dot : null, count ? `${count} unread` : '')
   }
 
   // ---- Backups of the write queue and drafts (section 26.3) ----
@@ -362,9 +411,7 @@ async function main(): Promise<void> {
           pendingOpen = null
           if (target) send(wc, { t: 'open', target })
         }
-        const { forward, reply } = router.outgoing(wc, frame)
-        if (forward) socket.send(frame)
-        if (reply) send(wc, { t: 'chan.frame', frame: reply })
+        relay(wc, frame)
         return
       }
       case 'subs':
@@ -389,7 +436,7 @@ async function main(): Promise<void> {
         }
         return
       case 'badge':
-        if (Number.isInteger(msg.count) && msg.count >= 0) app.setBadgeCount(Math.min(msg.count, 9999))
+        if (Number.isInteger(msg.count) && msg.count >= 0) badge(Math.min(msg.count, 9999))
         return
       case 'notify': {
         const n = msg.n
@@ -425,46 +472,103 @@ async function main(): Promise<void> {
     socket.stop()
     globalShortcut.unregister(START_HOTKEY)
     for (const win of windows()) send(win.webContents, { t: 'signed-out' })
-    app.setBadgeCount(0)
+    badge(0)
     windowState = { bounds: windowState.bounds }
     saveWindowState()
     rmSync(backupRoot, { recursive: true, force: true })
     const win = showMain()
-    void win.loadURL(SIGN_IN).then(() => ses.clearStorageData())
+    void win
+      .loadURL(SIGN_IN)
+      .catch(() => {})
+      .then(() => ses.clearStorageData())
   })
+
+  // ---- Updates (spec section 24.1) ----
+
+  const version = app.getVersion()
+  app.setAboutPanelOptions({ applicationName: app.name, applicationVersion: version, version: '', copyright: 'Copyright © OpenComputer', website: 'https://opencomputer.dev' })
+  const updates = new Updates(
+    autoUpdater,
+    version,
+    {
+      changed: () => setMenu(),
+      notifyReady: (v) => {
+        if (!Notification.isSupported()) return
+        const n = new Notification({ title: 'Restart to update', body: `OpenComputer ${v} is ready. It installs when you restart or quit.` })
+        n.on('click', () => updates.restart())
+        n.show()
+      },
+      tell: (m) => void tellUpdate(m),
+    },
+    !app.isPackaged
+      ? 'A development build does not update itself.'
+      : process.platform === 'linux' && !process.env.APPIMAGE
+        ? 'This install updates with your package manager, or from opencomputer.dev.'
+        : undefined,
+  )
+  async function tellUpdate(m: { title: string; detail: string; restart?: boolean }): Promise<void> {
+    const options = { type: 'info' as const, message: m.title, detail: m.detail, buttons: m.restart ? ['Restart', 'Later'] : ['OK'], defaultId: 0, cancelId: m.restart ? 1 : 0 }
+    const win = BrowserWindow.getFocusedWindow() ?? mainWindow
+    const { response } = await (win && !win.isDestroyed() ? dialog.showMessageBox(win, options) : dialog.showMessageBox(options))
+    if (m.restart && response === 0) updates.restart()
+  }
+  function about(): void {
+    if (process.platform === 'darwin') return app.showAboutPanel()
+    void dialog.showMessageBox({ type: 'info', message: app.name, detail: `Version ${version}\nCopyright © OpenComputer`, buttons: ['OK'] })
+  }
 
   // ---- The menu ----
 
-  Menu.setApplicationMenu(
-    Menu.buildFromTemplate([
-      ...(process.platform === 'darwin'
-        ? [
-            {
-              label: app.name,
-              submenu: [
-                { role: 'about' as const },
-                { type: 'separator' as const },
-                { label: 'Sign Out', click: () => void auth.signOut() },
-                { type: 'separator' as const },
-                { role: 'hide' as const },
-                { role: 'hideOthers' as const },
-                { role: 'unhide' as const },
-                { type: 'separator' as const },
-                { role: 'quit' as const },
-              ],
-            },
-          ]
-        : []),
-      { label: 'File', submenu: [{ label: 'New Thread', accelerator: 'CommandOrControl+N', click: () => deliverOpen({ new: true }) }, { role: 'close' as const }] },
-      { role: 'editMenu' as const },
-      { label: 'View', submenu: [{ role: 'resetZoom' as const }, { role: 'zoomIn' as const }, { role: 'zoomOut' as const }, { type: 'separator' as const }, { role: 'togglefullscreen' as const }, ...(app.isPackaged ? [] : [{ role: 'reload' as const }, { role: 'toggleDevTools' as const }])] },
-      { role: 'windowMenu' as const },
-    ]),
-  )
+  function setMenu(): void {
+    const u = menuLabel(updates.state)
+    const updateItem = { label: u.label, enabled: u.enabled, click: () => (updates.state.kind === 'ready' ? updates.restart() : updates.check(true)) }
+    Menu.setApplicationMenu(
+      Menu.buildFromTemplate([
+        ...(process.platform === 'darwin'
+          ? [
+              {
+                label: app.name,
+                submenu: [
+                  { label: `About ${app.name}`, click: about },
+                  updateItem,
+                  { type: 'separator' as const },
+                  { label: 'Sign Out', click: () => void auth.signOut() },
+                  { type: 'separator' as const },
+                  { role: 'hide' as const },
+                  { role: 'hideOthers' as const },
+                  { role: 'unhide' as const },
+                  { type: 'separator' as const },
+                  { role: 'quit' as const },
+                ],
+              },
+            ]
+          : []),
+        {
+          label: 'File',
+          submenu: [
+            { label: 'New Thread', accelerator: 'CommandOrControl+N', click: () => deliverOpen({ new: true }) },
+            { role: 'close' as const },
+            // On a Mac these are in the app's menu.
+            ...(process.platform === 'darwin'
+              ? []
+              : [{ type: 'separator' as const }, { label: 'Sign Out', click: () => void auth.signOut() }, { type: 'separator' as const }, { role: 'quit' as const }]),
+          ],
+        },
+        { role: 'editMenu' as const },
+        { label: 'View', submenu: [{ role: 'resetZoom' as const }, { role: 'zoomIn' as const }, { role: 'zoomOut' as const }, { type: 'separator' as const }, { role: 'togglefullscreen' as const }, ...(app.isPackaged ? [] : [{ role: 'reload' as const }, { role: 'toggleDevTools' as const }])] },
+        { role: 'windowMenu' as const },
+        // On a Mac these are in the app's menu.
+        ...(process.platform === 'darwin' ? [] : [{ label: 'Help', submenu: [updateItem, { type: 'separator' as const }, { label: `About ${app.name}`, click: about }] }]),
+      ]),
+    )
+  }
+  setMenu()
 
   // ---- Start ----
 
   app.on('activate', () => showMain())
+  // On Windows and Linux there is no dock to reopen a hidden window from, so
+  // closing it quits (and its notifications stop with it).
   app.on('window-all-closed', () => {
     if (process.platform !== 'darwin') app.quit()
   })
@@ -472,5 +576,29 @@ async function main(): Promise<void> {
 
   createMainWindow()
   if (auth.principal) signedIn()
-  startUpdates()
+  if (updates.state.kind !== 'unsupported') {
+    autoUpdater.setFeedURL({ provider: 'generic', url: UPDATE_URL, channel: channelOf(version), useMultipleRangeRequest: false })
+    autoUpdater.autoDownload = true
+    autoUpdater.autoInstallOnAppQuit = true
+    updates.check()
+    setInterval(() => updates.check(), CHECK_EVERY_MS)
+  }
+}
+
+/** A filled red circle, `size` pixels across: the Windows taskbar's unread dot. */
+function redDot(size: number): Electron.NativeImage {
+  const px = Buffer.alloc(size * size * 4)
+  const r = size / 2
+  for (let y = 0; y < size; y++)
+    for (let x = 0; x < size; x++) {
+      // Coverage of the pixel's centre, softened over one pixel at the edge.
+      const a = Math.max(0, Math.min(1, r - Math.hypot(x + 0.5 - r, y + 0.5 - r)))
+      const i = (y * size + x) * 4
+      // BGRA, premultiplied.
+      px[i] = Math.round(0x30 * a)
+      px[i + 1] = Math.round(0x3b * a)
+      px[i + 2] = Math.round(0xe5 * a)
+      px[i + 3] = Math.round(255 * a)
+    }
+  return nativeImage.createFromBitmap(px, { width: size, height: size })
 }

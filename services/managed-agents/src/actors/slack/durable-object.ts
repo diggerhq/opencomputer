@@ -274,7 +274,7 @@ export class SlackDurableObject extends DurableObject<SlackEnv> implements Slack
     const key = sessionKey(job.teamId, job.channelId, job.threadTs);
     const turn =
       !slackCommand(commandWord(commandText(job.text))) &&
-      (job.mentioned || job.channelType === "im" || threads.sessionOf(this.sql, key) !== undefined || owed.pending(this.sql, processGroup(threadKey)));
+      (job.mentioned || job.channelType === "im" || threads.sessionOf(this.sql, key) !== undefined || this.turnOwed(threadKey));
     if (!turn) {
       oweProcess(this.sql, threadKey, plain);
       return null;
@@ -283,6 +283,12 @@ export class SlackDurableObject extends DurableObject<SlackEnv> implements Slack
     this.sql.exec("INSERT INTO acks (thread_key, user_id, ts) VALUES (?, ?, ?) ON CONFLICT(thread_key) DO UPDATE SET user_id = excluded.user_id, ts = excluded.ts", key, job.userId, job.messageTs);
     oweProcess(this.sql, threadKey, marked);
     return marked;
+  }
+
+  /** A message owed in this thread that will run as a turn (about to start its session); an unaddressed one queued before it is not. */
+  private turnOwed(threadKey: string): boolean {
+    const rows = this.sql.exec<{ body: string | null }>("SELECT body FROM _owed WHERE grp = ? AND call = 'process'", processGroup(threadKey));
+    return rows.some((r) => r.body !== null && (JSON.parse(r.body) as { acked?: boolean }).acked === true);
   }
 
 
@@ -439,7 +445,9 @@ export class SlackDurableObject extends DurableObject<SlackEnv> implements Slack
       }
       return this.ephemeral(job, r.reply);
     }
-    const r = await computer.command(p, { name: c, args, ...(sid ? { sessionId: sid } : {}) });
+    // `!connections` answers where it was typed, with or without a session.
+    const where = c === "connections" ? { channelId: job.channelId, ...(job.threadTs !== job.messageTs ? { threadTs: job.threadTs } : {}) } : {};
+    const r = await computer.command(p, { name: c, args, ...(sid ? { sessionId: sid } : {}), ...where });
     if (r.reply) await this.ephemeral(job, r.reply);
   }
 
@@ -572,7 +580,7 @@ export class SlackDurableObject extends DurableObject<SlackEnv> implements Slack
     if (!r.ok) console.warn(JSON.stringify({ level: "warn", event: "slack.interrupt_refused", code: r.code }));
   }
 
-  /** A prompt's button: an `answer` naming the ask, or a `dismiss` for the value `dismiss`. */
+  /** A prompt's button: an `answer` naming the ask and the press (the runner reads `slack` as its button), or a `dismiss` for the value `dismiss`. */
   private async promptPressed(id: string, interaction: SlackInteraction, prompt: { sessionKey: string; promptId: string; value: string }, userId: string): Promise<void> {
     const sid = threads.sessionOf(this.sql, prompt.sessionKey);
     const where = this.whereOf(interaction, userId, prompt.sessionKey);
@@ -582,7 +590,7 @@ export class SlackDurableObject extends DurableObject<SlackEnv> implements Slack
     const entry =
       prompt.value === "dismiss"
         ? { id: await entryIdFor("ds", id), kind: "dismiss" as const, body: { askId: prompt.promptId } }
-        : { id: await entryIdFor("an", id), kind: "answer" as const, body: { askId: prompt.promptId, answer: { value: prompt.value } } };
+        : { id: await entryIdFor("an", id), kind: "answer" as const, body: { askId: prompt.promptId, slack: { userId, value: prompt.value } } };
     const r = await logOf(this.env, sid).accept(p, entry);
     if (r.ok) return;
     if (r.code === "forbidden") return this.ephemeral(where, notAskedText());
@@ -670,6 +678,11 @@ export class SlackDurableObject extends DurableObject<SlackEnv> implements Slack
   async userName(slackUser: string): Promise<string> {
     await this.ready();
     return this.threadAccess().name(slackUser);
+  }
+
+  async slackUserOf(member: string): Promise<string | undefined> {
+    await this.ready();
+    return links.slackOf(this.sql, member);
   }
 
   /** The person's principal, or null when Slack does not report them as a member of the workspace. Throws when Slack could not be asked. */
@@ -830,7 +843,8 @@ export class SlackDurableObject extends DurableObject<SlackEnv> implements Slack
   private oweAckOff(key: string, ts: string | undefined): void {
     const where = parseSessionKey(key);
     if (!where) return;
-    owePost(this.sql, key, "agents.sessions.setStatus", { channel_id: where.channelId, thread_ts: where.threadTs, status: "" });
+    // Slack takes no empty status (`invalid_status`): a thread with a session goes back to idle, one without is closed.
+    owePost(this.sql, key, "agents.sessions.setStatus", { channel_id: where.channelId, thread_ts: where.threadTs, status: threads.sessionOf(this.sql, key) ? "active" : "closed" });
     if (!ts) return;
     owePost(this.sql, key, "reactions.remove", { channel: where.channelId, timestamp: ts, name: "eyes" });
     this.sql.exec("DELETE FROM acks WHERE thread_key = ? AND ts = ?", key, ts);

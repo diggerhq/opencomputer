@@ -1,0 +1,130 @@
+// CI runners (work 168 PR 4), the Computer's side: the CI queue's requests to
+// oc-ci on the host as `ci-*` frames, each awaited until its `ci-result`, and
+// the protocol the host and this gateway agreed on in the welcome.
+//
+// Invariants:
+// - A `ci-*` frame goes only to a welcomed host whose agreed protocol is
+//   CALVIN_CI_PROTOCOL or more; to any other the answer is `unavailable` at
+//   once, nothing sent.
+// - Every ask settles: with the host's `ci-result`, `unavailable` when the
+//   socket closes, or `timeout` after CI_ASK_TIMEOUT_MS. Nothing throws.
+// - A JIT config is passed through, never logged or kept here.
+// - The agreed protocol is min(host's hello, CALVIN_PROTOCOL_VERSION), kept on
+//   the socket's attachment; an attachment from before protocol 7 reads as
+//   CALVIN_PROTOCOL_MIN (the only number that gateway spoke).
+
+import {
+  CALVIN_CI_PROTOCOL,
+  CALVIN_PROTOCOL_MIN,
+  CALVIN_PROTOCOL_VERSION,
+  type CalvinGatewayToHost,
+  type CalvinGatewayToHostCi,
+  type CalvinHostToGatewayCi,
+} from "../../host-protocol/frames.js";
+import type { HostAttachment } from "./telemetry/computer.js";
+import type { CiAnswer, CiAsk } from "./contract.js";
+
+/** How long an ask waits for the host's answer. An assign restores a clone first; oc-ci answers once it is placed. */
+export const CI_ASK_TIMEOUT_MS = 60_000;
+
+/** The protocol a host saying `hello.protocol` is welcomed with. */
+export function agreedProtocol(hostSaid: number): number {
+  return Math.min(hostSaid, CALVIN_PROTOCOL_VERSION);
+}
+
+/** The protocol agreed with the host on `ws` (CALVIN_PROTOCOL_MIN for an attachment from before 7). */
+export function socketProtocol(ws: WebSocket): number {
+  try {
+    const a = ws.deserializeAttachment() as HostAttachment | null;
+    return typeof a?.protocol === "number" ? a.protocol : CALVIN_PROTOCOL_MIN;
+  } catch {
+    return CALVIN_PROTOCOL_MIN;
+  }
+}
+
+function welcomed(ws: WebSocket): boolean {
+  try {
+    return (ws.deserializeAttachment() as HostAttachment | null)?.welcomed !== false;
+  } catch {
+    return true;
+  }
+}
+
+export interface CiLinkDeps {
+  /** The host's open socket, if any. */
+  socket(): WebSocket | undefined;
+  /** Test seam. */
+  timeoutMs?: number;
+  newId?: () => string;
+}
+
+type Pending = { resolve: (a: CiAnswer) => void; timer: ReturnType<typeof setTimeout> };
+
+export class ComputerCiLink {
+  private readonly pending = new Map<string, Pending>();
+
+  constructor(private readonly d: CiLinkDeps) {}
+
+  /** The welcomed host's agreed protocol; undefined when none is connected and welcomed. */
+  hostProtocol(): number | undefined {
+    const ws = this.d.socket();
+    if (!ws || !welcomed(ws)) return undefined;
+    return socketProtocol(ws);
+  }
+
+  /** Whether a host that takes the `ci-*` frames is connected. */
+  speaksCi(): boolean {
+    return (this.hostProtocol() ?? 0) >= CALVIN_CI_PROTOCOL;
+  }
+
+  /** Send `ci-marker`; false when no host at protocol 7 is connected. */
+  marker(enabled: boolean): boolean {
+    if (!this.speaksCi()) return false;
+    return this.sendFrame({ t: "ci-marker", enabled });
+  }
+
+  /** One request to oc-ci on the host, settled with its answer. */
+  ask(req: CiAsk): Promise<CiAnswer> {
+    if (!this.speaksCi()) return Promise.resolve({ ok: false, code: "unavailable", error: "no host that takes CI jobs is connected" });
+    const id = (this.d.newId ?? (() => crypto.randomUUID()))();
+    return new Promise<CiAnswer>((resolve) => {
+      const timer = setTimeout(() => {
+        this.pending.delete(id);
+        resolve({ ok: false, code: "timeout", error: "the host did not answer in time" });
+      }, this.d.timeoutMs ?? CI_ASK_TIMEOUT_MS);
+      this.pending.set(id, { resolve, timer });
+      const frame = { ...req, id } as CalvinGatewayToHostCi;
+      if (!this.sendFrame(frame)) this.settle(id, { ok: false, code: "unavailable", error: "the host is not connected" });
+    });
+  }
+
+  /** The host's `ci-result`. One for an id no longer waited on is dropped. */
+  answered(event: CalvinHostToGatewayCi): void {
+    const { t: _t, id, ...answer } = event;
+    this.settle(id, answer);
+  }
+
+  /** The host's socket closed: everything waiting on it is `unavailable`. */
+  closed(): void {
+    for (const id of [...this.pending.keys()]) this.settle(id, { ok: false, code: "unavailable", error: "the host disconnected" });
+  }
+
+  private settle(id: string, answer: CiAnswer): void {
+    const p = this.pending.get(id);
+    if (!p) return;
+    this.pending.delete(id);
+    clearTimeout(p.timer);
+    p.resolve(answer);
+  }
+
+  private sendFrame(frame: CalvinGatewayToHost): boolean {
+    const ws = this.d.socket();
+    if (!ws) return false;
+    try {
+      ws.send(JSON.stringify(frame));
+      return true;
+    } catch {
+      return false;
+    }
+  }
+}

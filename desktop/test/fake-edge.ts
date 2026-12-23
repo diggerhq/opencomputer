@@ -15,6 +15,8 @@ export type FakeEdge = {
   seen: string[]
   apiHeaders: Record<string, string | string[] | undefined>[]
   sockets: WebSocket[]
+  /** While set, the socket cannot be reached: an upgrade is cut off. */
+  down: boolean
   frames: Record<string, unknown>[]
   /** Access tokens are valid until this is bumped. */
   revokeAccess(): void
@@ -44,6 +46,7 @@ export async function startFakeEdge(o: { surface?: Caller } = {}): Promise<FakeE
     seen: [],
     apiHeaders: [],
     sockets: [],
+    down: false,
     frames: [],
     accessLifeSeconds: 900,
     token: tokenOf,
@@ -125,6 +128,7 @@ export async function startFakeEdge(o: { surface?: Caller } = {}): Promise<FakeE
   server.on('upgrade', (req, socket, head) => {
     const url = new URL(req.url ?? '/', edge.url)
     edge.seen.push(`UPGRADE ${url.pathname}${url.search}`)
+    if (edge.down) return socket.destroy()
     const offered = (req.headers['sec-websocket-protocol'] ?? '').split(',').map((s) => s.trim())
     const token = offered.find((p) => p.startsWith('oc.bearer.'))?.slice('oc.bearer.'.length)
     wss.handleUpgrade(req, socket, head, (ws) => {

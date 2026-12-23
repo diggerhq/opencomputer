@@ -4,6 +4,7 @@ import type { State } from './surface-state'
 
 // The surface's reads that are not streams: Earlier's pages, search, a
 // result's review, diff and file, and what a session may be started with.
+// And one write that is not a queued mutation: stopping a device.
 export function serverReads({
   client,
   fetch,
@@ -23,23 +24,24 @@ export function serverReads({
   const set = store.setState
   // One read of the capabilities at a time, whoever asks.
   let capabilities: Promise<Capabilities> | null = null
+  async function loadFold(next: 'earlierNext' | 'doneNext', done: '0' | '1', failed: string) {
+    const before = get()[next]
+    if (before === null) return
+    const q = new URLSearchParams({ earlier: '1', done, limit: '50' })
+    if (before) q.set('before', before)
+    try {
+      const page = await client.read<ThreadsPage>(`/work/threads?${q}`)
+      set({ [next]: page.next } as Pick<State, typeof next>)
+      addUnder(page.rows)
+    } catch {
+      // Offline: the fold shows what is held. Online, a failed read says so.
+      if (get().status === 'online') toast({ text: failed, tone: 'error' })
+    }
+  }
   return {
-    async loadEarlier(tid?: string) {
-      const key = tid ?? ''
-      const before = get().earlierNext[key]
-      if (before === null) return
-      const q = new URLSearchParams({ earlier: '1', limit: '50' })
-      if (tid) q.set('track', tid)
-      if (before) q.set('before', before)
-      try {
-        const page = await client.read<ThreadsPage>(`/work/threads?${q}`)
-        set({ earlierNext: { ...get().earlierNext, [key]: page.next } })
-        addUnder(page.rows)
-      } catch {
-        // Offline: Earlier shows what is held. Online, a failed read says so.
-        if (get().status === 'online') toast({ text: 'Could not load earlier threads', tone: 'error' })
-      }
-    },
+    // Each fold reads its own pages, so what a fold counts is what opens under it.
+    loadEarlier: () => loadFold('earlierNext', '0', 'Could not load earlier threads'),
+    loadDone: () => loadFold('doneNext', '1', 'Could not load done threads'),
     async search(q: string) {
       const reply = await client.read<SearchReply>(`/work/search?q=${encodeURIComponent(q)}&limit=20`)
       addUnder(reply.rows)
@@ -69,8 +71,38 @@ export function serverReads({
     // A file the agent sent (send_file in a session with no Slack thread), as it is in the workspace.
     async file(resultId: string) {
       const reply = await fetch(`/work/results/${resultId}/file`)
-      if (!reply.ok) throw new Error(`file: ${reply.status}`)
+      if (!reply.ok) {
+        let detail = ''
+        try {
+          const body = (await reply.json()) as {
+            error?: { message?: string }
+            message?: string
+          }
+          detail = body.error?.message ?? body.message ?? ''
+        } catch {
+          // A non-JSON failure still carries its status.
+        }
+        const error = new Error(detail || `file: ${reply.status}`) as Error & {
+          status: number
+        }
+        error.status = reply.status
+        throw error
+      }
       return reply.blob()
+    },
+    // The Device tab's Stop: the edge deletes the device and marks its result
+    // ended, which the feed brings back. Not queued: a stop sent later is no use.
+    async stopDevice(resultId: string) {
+      const reply = await fetch(`/work/results/${resultId}/stop`, { method: 'POST' }).catch(() => null)
+      if (reply?.ok) return true
+      let detail = ''
+      try {
+        detail = ((await reply?.json()) as { error?: { message?: string } } | undefined)?.error?.message ?? ''
+      } catch {
+        // A non-JSON failure: the toast says only that it failed.
+      }
+      toast({ text: `Could not stop the device${detail ? `: ${detail.replace(/\.$/, '')}` : ''}`, tone: 'error' })
+      return false
     },
   }
 }

@@ -9,7 +9,7 @@ describe("makeId", () => {
   });
 
   it("is the prefix and lowercase Crockford base32: 12 for a turn, 16 otherwise", () => {
-    for (const prefix of ["cs", "trk", "res", "prp", "op", "cl", "tr", "ib"] as const) {
+    for (const prefix of ["cs", "trk", "res", "prp", "op", "nd", "nt", "cl", "tr", "ib"] as const) {
       const id = makeId(prefix);
       expect(id.startsWith(`${prefix}_`)).toBe(true);
       expect(id.slice(prefix.length + 1)).toMatch(CROCKFORD);

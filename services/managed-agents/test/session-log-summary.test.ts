@@ -82,9 +82,9 @@ describe("the summary slot", () => {
     const { summary } = log.fakes.summaries.at(-1)!;
     expect(summary.revision).toBe(6);
     expect(summary.inbox).toEqual([
-      { id: "tn_a", kind: "turn", by: `user:${OWNER_ID}`, at: expect.any(String), text: "a".repeat(280), error: "queue_full" },
-      { id: "in_c", kind: "interrupt", by: `user:${OWNER_ID}`, at: expect.any(String), text: null, error: null },
-      { id: "tn_d", kind: "turn", by: `user:${OWNER_ID}`, at: expect.any(String), text: "fourth", error: null },
+      { id: "tn_a", kind: "turn", by: `user:${OWNER_ID}`, at: expect.any(String), text: "a".repeat(280), error: "queue_full", message: "The queue is full." },
+      { id: "in_c", kind: "interrupt", by: `user:${OWNER_ID}`, at: expect.any(String), text: null, error: null, message: null },
+      { id: "tn_d", kind: "turn", by: `user:${OWNER_ID}`, at: expect.any(String), text: "fourth", error: null, message: null },
     ]);
     // A dismiss naming the refused entry takes it out of the summary.
     await log.stub.accept(member(), { id: "ds_1", kind: "dismiss", body: { entryId: "tn_a" } });
@@ -110,8 +110,8 @@ describe("the summary slot", () => {
     expect(log.fakes.summaries.length).toBe(1);
     expect(log.fakes.summaries[0]).toMatchObject({ revision: 2, summary: { lastSeq: 5, status: "running", activeTurnId: null } });
     expect(log.fakes.summaries[0]!.occurrences).toEqual([
-      { epoch: 1, seq: 3, kind: "message.received", by: `user:${OWNER_ID}`, at: expect.any(Number) },
-      { epoch: 1, seq: 5, kind: "turn.completed", by: null, at: expect.any(Number) },
+      { epoch: 1, seq: 3, kind: "message.received", by: `user:${OWNER_ID}`, at: expect.any(Number), cause: null },
+      { epoch: 1, seq: 5, kind: "turn.completed", by: null, at: expect.any(Number), cause: null },
     ]);
     expect(await owes(log)).toBe(0);
     expect(await pending(log)).toEqual([]);

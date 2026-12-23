@@ -4,7 +4,7 @@
 // the start box. The SDK client is stubbed: the store's side only.
 
 import { describe, expect, it, vi } from 'vitest'
-import type { FeedFrame, PlaceRow, Row, SessionRow } from '@opencomputer/sdk/computer'
+import type { FeedFrame, Row, SessionRow } from '@opencomputer/sdk/computer'
 import type { Host, Location } from '../host'
 import { NOWHERE } from '../host'
 
@@ -41,8 +41,7 @@ const { createSurface } = await import('./surface-store')
 const { Refused, memoryStorage } = await import('@opencomputer/sdk/computer')
 
 const SID = 'cs_0000000000000001'
-const session = { kind: 'session', id: SID, version: 1, title: 'From before', status: 'idle', lastSeq: 0, lastText: null, lastTurn: null, lastAgentSeq: 0, asks: [], blocked: false, inbox: [], machine: '', owner: { kind: 'member', id: 'usr_me', name: 'Me' }, origin: {}, settings: { model: null, effort: null, mode: 'default', speed: null }, role: null } as unknown as SessionRow
-const place = { kind: 'place', id: SID, version: 1, sessionId: SID, trackId: null, position: 1, doneAt: 1, earlierAt: 1, keep: false, attention: null, readySeq: null } as unknown as PlaceRow
+const session = { kind: 'session', id: SID, version: 1, title: 'From before', status: 'idle', lastSeq: 0, lastText: null, lastTurn: null, lastAgentSeq: 0, asks: [], blocked: false, inbox: [], machine: '', owner: { kind: 'member', id: 'usr_me', name: 'Me' }, origin: {}, settings: { model: null, effort: null, mode: 'default', speed: null }, role: null, parentSession: null, position: 1, doneAt: '2026-01-01T00:00:00.000Z', earlierAt: '2026-01-01T00:00:00.000Z', keep: false } as unknown as SessionRow
 
 function open(at: Location) {
   let loc = at
@@ -66,7 +65,7 @@ const settle = () => new Promise<void>((resolve) => setTimeout(resolve, 0))
 describe('a link to a thread the feed does not hold', () => {
   it('reads that thread by id and opens it', async () => {
     reads.length = 0
-    answer = () => Promise.resolve({ rows: [session, place] as Row[] })
+    answer = () => Promise.resolve({ rows: [session] as Row[] })
     const { s, loc } = open({ ...NOWHERE, thread: SID })
     await settle()
     await settle()
@@ -98,7 +97,7 @@ describe('a link to a thread the feed does not hold', () => {
     expect(s.get().unopened[SID]).toBe(true)
     expect(s.get().missing[SID]).toBeUndefined()
     expect(loc()).toEqual({ ...NOWHERE, thread: SID })
-    answer = () => Promise.resolve({ rows: [session, place] as Row[] })
+    answer = () => Promise.resolve({ rows: [session] as Row[] })
     s.retryThread(SID)
     await settle()
     await settle()

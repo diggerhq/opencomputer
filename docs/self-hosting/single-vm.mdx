@@ -112,7 +112,7 @@ The page has these sections:
 3. **Sign-in and people** (optional). The WorkOS app for the dashboard. See [Dashboard](#dashboard).
 4. **Slack app** (optional). See [Slack](#slack).
 5. **OIDC** (optional). Stored only.
-6. **GitHub App** (optional). Stored only.
+6. **GitHub App** (optional). Stored only: the dashboard's GitHub card shows that GitHub isn't set up.
 
 Once the Claude credential is set and the host is connected or acknowledged, set up sign-in and Slack below if you want them, then select **Finish setup** at the bottom of `/setup`. Saving the required steps alone never closes setup. After you finish, every `/setup` URL returns 404. To change something later, set `SP_SETUP_OPEN=1` in `.env` and restart the gateway. When you're done, clear it and restart again.
 
@@ -120,7 +120,7 @@ Once the Claude credential is set and the host is connected or acknowledged, set
 
 The dashboard is at `PUBLIC_URL`, which must be an HTTPS origin.
 
-1. In the [WorkOS dashboard](https://dashboard.workos.com), under **Redirects**, add `<PUBLIC_URL>/auth/callback`. `/setup` shows the exact value.
+1. In the [WorkOS dashboard](https://dashboard.workos.com), under **Redirects**, add `<PUBLIC_URL>/auth/callback`. `/setup` shows the exact value. Also add `<PUBLIC_URL>/auth/login?prompt=login` as a **Sign-out redirect**: someone who signs in with an address that isn't invited can then choose **Use a different account**.
 2. In the **Sign-in and people** section of `/setup`, paste the WorkOS client ID and API key, add the owner's email, then select **Save**.
 3. Open `PUBLIC_URL` and sign in with the owner's email.
 4. To add people, go to **Settings**, then **Members**, and select **Invite**. WorkOS emails the invitation, and the person signs in with that address. Nobody else can sign in.

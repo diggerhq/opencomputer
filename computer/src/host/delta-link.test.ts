@@ -52,6 +52,23 @@ describe('deltaLink', () => {
     expect(t.texts().at(-1)).toEqual([' there', 5, false]);
   });
 
+  it('keeps the oldest `at` of the deltas it merges and stamps when it sent them; a block so far carries none (design 022, 8.2)', () => {
+    const t = setup();
+    t.link.watch(S, 2000);
+    t.link.delta(S, { ...msg('b1', 'he'), at: 500 });
+    t.link.delta(S, { ...msg('b1', 'llo'), at: 520 });
+    t.s.now = 1040;
+    vi.advanceTimersByTime(40);
+    t.link.delta(S, { ...msg('b1', '!'), at: 990 });
+    t.link.delta(S, msg('b1', '?'));
+    t.s.now = 1080;
+    vi.advanceTimersByTime(40);
+    expect(t.sent.map((f) => f.deltas.map((d) => [d.at, d.hops]))).toEqual([[[500, { h: 1040 }]], [[990, { h: 1080 }]]]);
+    t.link.block(S, 'b1');
+    expect(t.sent.at(-1)!.deltas[0]).not.toHaveProperty('at');
+    expect(t.sent.at(-1)!.deltas[0]).not.toHaveProperty('hops');
+  });
+
   it('counts what it does not send: a watch that begins mid-block and a drop under backpressure leave a gap `block` fills', () => {
     const t = setup();
     t.link.delta(S, msg('b1', 'abc')); // unwatched

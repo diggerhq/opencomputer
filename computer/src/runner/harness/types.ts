@@ -83,6 +83,8 @@ export interface Live {
   kind: 'text' | 'thinking';
   id: string;
   delta: string;
+  /** When the runner heard it (epoch ms), stamped once where it enters the session (design 022, 8.2). */
+  at?: number;
 }
 
 export type BlockKind = 'text' | 'thinking' | 'tool' | 'other';

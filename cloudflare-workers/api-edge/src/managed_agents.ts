@@ -1,6 +1,6 @@
 import { getAutumnCustomer } from "./autumn_webhook";
 import { FREE_CREDITS_PAYWALL } from "./billing_onramp";
-import { computerFamily } from "./computer";
+import { computerFamily, computerModelFallbacksFamily, computerModelKeyFamily } from "./computer";
 import { computerApiFamily } from "./computer_api";
 import { signJWT } from "./jwt";
 import type { Principal } from "./principal";
@@ -107,7 +107,7 @@ function byokPlanRequired(): Response {
     {
       error: {
         code: "model_access_plan_required",
-        message: "Upgrade to Pro ($200/mo) to connect or enable a BYOK account.",
+        message: "Upgrade to Max ($20 the first month, then $200/mo) to connect or enable a BYOK account.",
       },
     },
     { status: 403 },
@@ -2376,9 +2376,10 @@ function publicSuccessBody(
     }
     return { url: url.toString(), expiresAt: body.expiresAt };
   }
-  if (method === "POST" && AUTOMATIONS_REPOSITORY_CREDENTIAL_ROUTE.test(suffix)) {
+  if (method === "POST" && REPOSITORY_CREDENTIAL_ROUTE.test(suffix)) {
     // A one-hour push credential for the organization's automations
-    // repository (work 067): the remote carries no credential of its own.
+    // repository (work 067) or memory repository (work 170): the remote
+    // carries no credential of its own.
     const remote =
       typeof body.remoteUrl === "string" ? new URL(body.remoteUrl) : null;
     if (
@@ -2390,7 +2391,7 @@ function publicSuccessBody(
       typeof body.password !== "string" ||
       typeof body.expiresAt !== "string"
     ) {
-      throw new Error("Invalid automations repository credential");
+      throw new Error("Invalid repository credential");
     }
     return {
       remoteUrl: remote.toString(),
@@ -2402,8 +2403,8 @@ function publicSuccessBody(
   throw new Error("Unsupported managed agents response");
 }
 
-const AUTOMATIONS_REPOSITORY_CREDENTIAL_ROUTE =
-  /^\/automations\/repository\/credentials$/;
+const REPOSITORY_CREDENTIAL_ROUTE =
+  /^\/(automations|memory)\/repository\/credentials$/;
 
 function publicWorkspaceFile(value: unknown): Record<string, unknown> {
   const file = record(value) ?? {};
@@ -2515,7 +2516,7 @@ async function publicSuccessResponse(
     suffix.includes("/event-subscriptions") ||
     suffix.startsWith("/channels/slack/setups") ||
     isLinearRouteSuffix(suffix) ||
-    AUTOMATIONS_REPOSITORY_CREDENTIAL_ROUTE.test(suffix)
+    REPOSITORY_CREDENTIAL_ROUTE.test(suffix)
   ) {
     headers.set("cache-control", "no-store");
   }
@@ -2734,12 +2735,16 @@ export function isGrantRoute(method: string, suffix: string): boolean {
   }
   return (
     /^\/projects\/[^/]+\/service-connections$/.test(suffix) ||
+    suffix === "/computer/service-connections" ||
     /^\/(?:projects\/[^/]+\/)?model-access(?:\/|$)/.test(suffix) ||
     isLinearRouteSuffix(suffix) ||
     /^\/channels(?:\/|$)/.test(suffix) ||
     suffix === "/channel-connections/claim" ||
     suffix === "/github/connect" ||
-    /^\/projects\/[^/]+\/github(?:\/(?:connect|attach))?$/.test(suffix)
+    /^\/projects\/[^/]+\/github(?:\/(?:connect|attach))?$/.test(suffix) ||
+    /^\/computer\/model-key\//.test(suffix) ||
+    /^\/computer\/model-fallbacks\//.test(suffix) ||
+    /^\/computer\/connection-link(?:\/|$)/.test(suffix)
   );
 }
 
@@ -2747,7 +2752,11 @@ export function isGrantRoute(method: string, suffix: string): boolean {
 // Only the organization's computer so far: its dashboard surface (work 052)
 // on the dashboard mount and its session API (work 084) on the API mount; the
 // other surfaces keep their branches below until each is ported.
+// The organization's model API keys and fallbacks come first: they sit under /computer but,
+// unlike the rest of it, an admin's API key reaches them (the CLI).
 const ROUTE_FAMILIES: ReadonlyArray<RouteFamily> = [
+  computerModelKeyFamily,
+  computerModelFallbacksFamily,
   computerFamily,
   computerApiFamily,
 ];
@@ -2808,7 +2817,7 @@ function isAllowedManagedAgentsRoute(
   if (method === "GET" && /^\/projects\/[^/]+\/source-archive$/.test(suffix)) {
     return true;
   }
-  if (method === "POST" && AUTOMATIONS_REPOSITORY_CREDENTIAL_ROUTE.test(suffix)) {
+  if (method === "POST" && REPOSITORY_CREDENTIAL_ROUTE.test(suffix)) {
     return true;
   }
   if (
@@ -3118,9 +3127,16 @@ async function forwardProviderCallback(
   env: ManagedAgentsEnv,
   upstreamPath: string,
   provider: string,
+  /** A small form post is forwarded too (the Slack-native Connect page's button). */
+  allowFormPost = false,
 ): Promise<Response> {
-  if (request.method !== "GET") {
+  const post = allowFormPost && request.method === "POST";
+  if (request.method !== "GET" && !post) {
     return new Response("Method not allowed", { status: 405 });
+  }
+  const form = post ? await request.text() : undefined;
+  if (form !== undefined && form.length > 2048) {
+    return new Response("Request too large", { status: 413 });
   }
   const requestURL = new URL(request.url);
   const base = (
@@ -3133,7 +3149,17 @@ async function forwardProviderCallback(
     });
   }
   try {
-    const upstream = await fetch(target, { redirect: "manual" });
+    const upstream = await fetch(
+      target,
+      form === undefined
+        ? { redirect: "manual" }
+        : {
+            method: "POST",
+            headers: { "content-type": "application/x-www-form-urlencoded" },
+            body: form,
+            redirect: "manual",
+          },
+    );
     const headers = new Headers();
     for (const name of [
       "content-type",
@@ -3142,6 +3168,8 @@ async function forwardProviderCallback(
       "referrer-policy",
       "x-content-type-options",
       "x-frame-options",
+      // The Slack Connect post forwards to the service's sign-in with Refresh, not a redirect.
+      "refresh",
     ]) {
       const value = upstream.headers.get(name);
       if (value) headers.set(name, value);
@@ -3197,8 +3225,8 @@ export async function handleManagedLinearCallback(
 /**
  * Slack's OAuth redirect for the organization-level OpenComputer Slack app
  * (work 052). The backend binds the workspace to the organization named by
- * its single-use state and redirects to `/computer?slack=connected` or
- * `/computer?slack=error&reason=<code>`; the redirect passes through as is.
+ * its single-use state and redirects to `/?slack=connected` or
+ * `/?slack=error&reason=<code>`; the redirect passes through as is.
  */
 export async function handleComputerSlackCallback(
   request: Request,
@@ -3209,6 +3237,24 @@ export async function handleComputerSlackCallback(
     env,
     "/v1/computer/slack/callback",
     "Slack",
+  );
+}
+
+/**
+ * A Connect link from a Slack thread's Grant button (work 080, Slack-native), opened with no
+ * OpenComputer sign-in. The backend checks the one-time link and forwards to the service's
+ * OAuth with a Refresh header, which passes through as is.
+ */
+export async function handleComputerSlackConnect(
+  request: Request,
+  env: ManagedAgentsEnv,
+): Promise<Response> {
+  return forwardProviderCallback(
+    request,
+    env,
+    "/v1/computer/connect",
+    "The connection",
+    true,
   );
 }
 

@@ -17,7 +17,7 @@ and the migration risks we expect to bite.
 | Regional CP hostname | `dev.opensandbox.ai` (unchanged, DNS-only proxy off) |
 | Edge Worker hostname | `app.dev.opensandbox.ai` (after DNS) — interim: `opensandbox-edge-dev.brian-124.workers.dev` |
 | Events ingest hostname | `events.dev.opensandbox.ai` (after DNS) — interim: `opensandbox-events-ingest-dev.brian-124.workers.dev` |
-| CF Account ID | `1241f114453e32d292197e3fb36210b2` |
+| CF Account ID | the dev account; set `CLOUDFLARE_ACCOUNT_ID` (kept out of this repository) |
 | CF Zone | `opensandbox.ai` (legacy; not prod-related, fair game for dev work) |
 | CF Nameservers | `fred.ns.cloudflare.com`, `lovisa.ns.cloudflare.com` |
 | Workers Plan | Paid (DOs require it) |

@@ -157,6 +157,20 @@ describe("the Computer actor of tracks and threads", () => {
     expect(frames.some((frame) => frame.t === "welcome")).toBe(false);
   });
 
+  it("owns a linked member's Slack thread by the Slack user the Slack actor links them to", async () => {
+    const { stub } = await computer("tt-owner");
+    const member = "usr_01hzy3v8k2m4n6p8q0r2s4t6v8";
+    await inside(stub, (instance) => {
+      const slack = instance.actors.slack();
+      instance.actors.slack = () => ({ ...slack, slackUserOf: async (m: string) => (m === member ? "U7" : undefined) });
+    });
+    const start = slackSpec("tt-owner", SESSION(1)) as any;
+    start.session.owner = { id: member, name: "Ada", email: null };
+    await stub.start(start);
+    const owner = await inside(stub, (_i, state) => [...state.storage.sql.exec<{ owner_id: string | null }>("SELECT owner_id FROM sessions WHERE session_id = ?", SESSION(1))][0]?.owner_id);
+    expect(owner).toBe("U7");
+  });
+
   it("starts a session with nothing waiting by a start frame carrying its role", async () => {
     const { stub } = await computer("tt-start");
     const { frames } = await host("tt-start");
@@ -320,6 +334,15 @@ describe("the Computer actor of tracks and threads", () => {
     await until(() => fakes.published, (all) => all.length > 0, "delta published");
     await sleep(50);
     expect(fakes.published).toEqual([{ stream: `deltas:${SESSION(1)}`, frame: { epoch: 3, deltas } }]);
+    // A stamped delta notes when it got here; an unstamped one and a malformed one pass as they came (design 022, 8.2).
+    const got = Date.now();
+    const stamped = [{ type: "text", turnId: "turn_1", data: "he", offset: 0, at: 1000, hops: { h: 1010 } }, null];
+    socket.send(JSON.stringify({ t: "delta", sessionId: SESSION(1), epoch: 3, deltas: stamped }));
+    await until(() => fakes.published, (all) => all.length > 1, "stamped delta published");
+    const [hopped, bad] = (fakes.published[1]!.frame as { deltas: [{ at: number; hops: { h: number; c: number } }, null] }).deltas;
+    expect(hopped).toMatchObject({ at: 1000, hops: { h: 1010 } });
+    expect(hopped.hops.c).toBeGreaterThanOrEqual(got);
+    expect(bad).toBeNull();
     const lease = Date.now() + 60_000;
     await stub.watch(SESSION(1), lease);
     await stub.watch(SESSION(1), Date.now() - 1);

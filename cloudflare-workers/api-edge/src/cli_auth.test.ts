@@ -661,16 +661,17 @@ describe("CLI device authorization edge contract", () => {
     expect(userInsert?.sql).toMatch(/VALUES\s*\(\?1, \?2, \?3, \?4, \?5, 0, 0\)/);
     // No home cell: the legacy NOT NULL home_cell column gets '' (097 step 7.2).
     expect(orgInsert?.sql).toMatch(/VALUES\s*\(\?1, \?2, \?3, 'free', '', 1,/);
-    // Legacy billing (no Autumn customer) has no trial.
-    expect(orgInsert?.sql).toContain("trial_started_at");
-    expect(orgInsert?.args[6]).toBeNull();
+    // Legacy billing (no Autumn customer): no trial and no no_plan halt.
+    expect(orgInsert?.sql).not.toContain("trial_started_at");
+    expect(orgInsert?.args[5]).toBe("legacy");
+    expect(orgInsert?.args.slice(6)).toEqual([0, null, null]);
     expect(membershipInsert?.args[0]).toBe(body.org.id);
     expect(membershipInsert?.args[1]).toBe(body.user.id);
     expect(keyInsert?.args[1]).toBe(body.org.id);
     expect(keyInsert?.args[2]).toBe(body.user.id);
   });
 
-  it("starts the trial for an org created with an Autumn customer", async () => {
+  it("creates an Autumn org halted with no plan and no trial (169)", async () => {
     const db = new FakeDB([], null);
     const fetchMock = vi.fn(async (_url: RequestInfo | URL, _init?: RequestInit) => Response.json({
       user: { id: "new-workos-user", email: "new@example.com", first_name: "New" },
@@ -686,8 +687,12 @@ describe("CLI device authorization edge contract", () => {
     expect(fetchMock.mock.calls.some(([url]) => String(url).endsWith("/customers"))).toBe(true);
     const orgInsert = db.executed.find((entry) => entry.sql.includes("INSERT INTO orgs"));
     expect(orgInsert?.args[5]).toBe("autumn");
-    expect(orgInsert?.args[6]).toBe(orgInsert?.args[4]);
-    expect(typeof orgInsert?.args[6]).toBe("number");
+    // is_halted, halted_at, halt_reason: walled until it subscribes to Max.
+    expect(orgInsert?.args.slice(6)).toEqual([1, orgInsert?.args[4], "no_plan"]);
+    expect(typeof orgInsert?.args[4]).toBe("number");
+    expect(orgInsert?.sql).toContain("usage_plan, is_halted, halted_at, halt_reason");
+    expect(orgInsert?.sql).toContain("'base', ?7, ?8, ?9");
+    expect(orgInsert?.sql).not.toContain("trial_started_at");
   });
 
   it("signs up a first-login user without picking or reading a cell", async () => {

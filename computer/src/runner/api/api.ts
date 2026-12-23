@@ -35,8 +35,9 @@
 
 import { log } from '../../log.js';
 import { mintId } from '../../session-ids.js';
-import { NOT_ASKED, type ApiActor, type ApiAttachment, type ApiError, type Person, type SlackFile } from '../../protocol.js';
+import { NOT_ASKED, type ApiActor, type ApiAttachment, type ApiError, type ApiSurface, type Person, type SlackFile } from '../../protocol.js';
 import type { Linked } from '../../links.js';
+import type { EventDataOf } from '../../api/schema-events.js';
 import type { Actor } from '../../api/schema-objects.js';
 import type { SessionLog } from '../../api/session-log.js';
 import { dispatch, type WriteHandlers } from '../../api/read-methods.js';
@@ -47,7 +48,8 @@ import type { Session } from '../session.js';
 import type { Attachment } from '../attachments.js';
 import type { AskAnswer } from './asks.js';
 import { mayAnswer, prompts } from '../prompts.js';
-import { type IfBusy, type SentFrom, Tap } from './tap.js';
+import { senderOf } from '../not-the-persons.js';
+import { type IfBusy, messageOrigin, type SentFrom, Tap } from './tap.js';
 import type { ApiWrite } from './write-events.js';
 import { WRITES } from '../../api/schema-methods.js';
 
@@ -59,7 +61,12 @@ interface Waiting {
   text: string;
   actor: Actor;
   attachments: ApiAttachment[];
+  /** The surface it was typed on (design 022 3.1); absent: none named. */
+  surfaceId?: string;
 }
+
+/** What a message carries beside its text, from the `api` frame: its files and its surface. */
+type MessageOrigin = Pick<SentFrom, 'attachments' | 'surfaceId'>;
 
 /** `turns.send`'s `slack`: the Slack message the input is, as the Slack actor read it. `context`: the messages held for the thread since its last turn (none, or one `context` entry). */
 export interface SlackTurn {
@@ -87,6 +94,12 @@ export interface SessionApiOptions {
    */
   attachments?(atts: ApiAttachment[]): Promise<Attachment[]>;
   now?: () => number;
+  /**
+   * Why this runner may run no turn now (model-access.ts's `refusal()`: the host refused its route, or none fits
+   * its harness). A message then fails its turn with the reason instead of starting the harness, as a Slack
+   * message is answered with it. Absent or undefined: turns run.
+   */
+  refusal?(): string | undefined;
   /** Each write call, once it returns (api.write telemetry: write-events.ts). Never awaited. */
   onWrite?(w: ApiWrite): void;
 }
@@ -100,7 +113,8 @@ export const personName = (p: Person): string => p.name ?? p.gitName.replace(/ v
 
 /** Longest echo of a message into Slack; the rest is cut. */
 export const ECHO_MAX = 3_000;
-const VIA: Record<string, string> = { dashboard: 'the web', opc: 'the CLI', api: 'the API' };
+// The service says `app` from work 150 piece 6 on; `dashboard` is what it said before (design 022 X14).
+const VIA: Record<string, string> = { app: 'the web', dashboard: 'the web', opc: 'the CLI', api: 'the API' };
 
 /** A message from outside Slack as posted under its sender's own name: the words, cut, mentions inert. */
 export function echoPlain(text: string): string {
@@ -117,6 +131,8 @@ export function echoText(text: string, actor: Actor): string {
 export class SessionApi implements Writer {
   readonly tap: Tap;
   readonly call: Writer['call'];
+  /** The session's connected surfaces as the platform last sent them on an `api` frame (design 022 3.1); undefined until one carried them. */
+  surfaces?: ApiSurface[];
   private queue: Waiting[] = [];
   /** Every turn this runner queued or started from the queue. */
   private taken = new Set<string>();
@@ -142,6 +158,7 @@ export class SessionApi implements Writer {
     const call = dispatch(log, this.handlers());
     const onWrite = o.onWrite;
     this.call = async (method, params, ctx) => {
+      if (ctx.surfaces) this.surfaces = ctx.surfaces;
       if (!WRITES.has(method as never)) return call(method, params, ctx);
       const t0 = performance.now();
       const out = await call(method, params, ctx);
@@ -223,7 +240,7 @@ export class SessionApi implements Writer {
       // A turn without an author was started by the harness (a subagent ended), not by a message to resend.
       if (t.status !== 'queued' || this.taken.has(t.id) || !t.author) continue;
       this.taken.add(t.id);
-      this.queue.push({ turnId: t.id, text: t.input ?? '', actor: t.author, attachments: this.attachmentsOf(t.id) });
+      this.queue.push({ turnId: t.id, text: t.input ?? '', actor: t.author, ...this.receivedOf(t.id) });
     }
     this.idle();
   }
@@ -245,27 +262,34 @@ export class SessionApi implements Writer {
     return this.o.attachments(atts);
   }
 
-  /** The attachments a queued turn's `message.received` recorded: its first event, by the journal's turn index (a resume, after the runner that queued it). */
-  private attachmentsOf(turnId: string): ApiAttachment[] {
+  /**
+   * The files and the surface a queued turn's `message.received` recorded: its first event, by the journal's turn
+   * index (a resume, after the runner that queued it). So the turn is started as it was sent (piece 11 reads its surface).
+   */
+  private receivedOf(turnId: string): { attachments: ApiAttachment[]; surfaceId?: string } {
     const first = this.log.journal.turns().find((t) => t.turnId === turnId)?.seq;
     const e = first === undefined ? undefined : this.log.journal.read(first - 1, 1)[0];
-    const atts = e?.type === 'message.received' && e.turnId === turnId ? (e.data as { attachments?: ApiAttachment[] }).attachments : undefined;
-    return Array.isArray(atts) ? atts : [];
+    const data = e?.type === 'message.received' && e.turnId === turnId ? (e.data as Partial<EventDataOf<'message.received'>>) : undefined;
+    const atts = data?.attachments;
+    // Only the session's own uploads are fetched. A person's Slack file (`external`, its size perhaps unknown) is not
+    // one; none is recorded until work 150 piece 8, which decides how a queued turn gets it.
+    const attachments = Array.isArray(atts) ? atts.flatMap(({ external, bytes, ...a }) => (external || bytes === null ? [] : [{ ...a, bytes }])) : [];
+    return { attachments, ...(data?.surfaceId ? { surfaceId: data.surfaceId } : {}) };
   }
 
   /** A message into the session, as `turns.send` has it; `turnId`: the turn it starts, when the caller named one (the cloud's inbox). */
-  async send(text: string, actor: Actor, ifBusy: IfBusy, turnId: string = mintId('tn'), attachments: ApiAttachment[] = []): Promise<CallOutcome> {
+  async send(text: string, actor: Actor, ifBusy: IfBusy, turnId: string = mintId('tn'), origin: MessageOrigin = {}): Promise<CallOutcome> {
     await this.echo(text, actor);
-    if (!this.busy && !this.queue.length) return this.start({ turnId, text, actor, attachments }, { ifBusy });
+    const w: Waiting = { turnId, text, actor, attachments: origin.attachments ?? [], surfaceId: origin.surfaceId };
+    if (!this.busy && !this.queue.length) return this.start(w, { ifBusy });
     const cur = this.tap.cur;
-    if (ifBusy === 'interrupt') return this.interruptWith(text, actor, turnId, attachments);
+    if (ifBusy === 'interrupt') return this.interruptWith(w);
     if (ifBusy === 'steer' && cur) {
-      await this.run(() => this.session.send(text, undefined, this.files(attachments), undefined, { actor, ifBusy, turnId, attachments }));
+      await this.run(() => this.session.send(text, undefined, this.files(w.attachments), undefined, { ...this.sentFrom(w), ifBusy }));
       return this.sent(cur.id, 'steered');
     }
     if (this.queue.length >= QUEUE_MAX) return fail('queue_full', `at most ${QUEUE_MAX} turns may wait`, 409, { retryable: true, retryAfterMs: 5000 });
-    const w = { turnId, text, actor, attachments };
-    this.log.append('message.received', { input: text, ifBusy, delivery: 'queued', interruptedTurnIds: [], declinedAskIds: [], attachments }, { turnId: w.turnId, actor });
+    this.log.append('message.received', { input: text, ifBusy, delivery: 'queued', interruptedTurnIds: [], declinedAskIds: [], ...messageOrigin(w) }, { turnId: w.turnId, actor });
     this.log.append('turn.queued', { position: this.queue.length + 1, trigger: 'message', subagentId: null }, { turnId: w.turnId, actor });
     this.queue.push(w);
     this.taken.add(w.turnId);
@@ -273,9 +297,9 @@ export class SessionApi implements Writer {
   }
 
   /** A Slack message: the runner's Slack handling takes it; the turn it started, if it started one (a command, a steer and an answer to a prompt start none). */
-  private async slackTurn(text: string, m: SlackTurn, actor: Actor, turnId: string): Promise<CallOutcome> {
+  private async slackTurn(text: string, m: SlackTurn, actor: Actor, turnId: string, surfaceId: string | undefined): Promise<CallOutcome> {
     const cur = this.tap.cur?.id;
-    await this.run(() => this.o.slack!(text, m, { actor, turnId }));
+    await this.run(() => this.o.slack!(text, m, { actor, turnId, surfaceId }));
     const t = this.log.fold.turn(turnId);
     return { result: { turn: t ?? (cur && this.log.fold.turn(cur)) ?? null, delivery: t ? 'started' : cur ? 'steered' : 'none', duplicate: false, seq: this.log.lastSeq } };
   }
@@ -303,8 +327,20 @@ export class SessionApi implements Writer {
   }
 
   private async start(w: Waiting, from: Omit<SentFrom, 'actor' | 'turnId'>): Promise<CallOutcome> {
-    await this.run(() => this.session.send(w.text, undefined, this.files(w.attachments), undefined, { actor: w.actor, turnId: w.turnId, attachments: w.attachments, ...from }));
+    const refused = this.o.refusal?.();
+    if (refused) {
+      this.tap.refused(w.text, { ...this.sentFrom(w), ...from }, refused);
+      return this.sent(w.turnId, from.recorded ? 'queued' : 'started');
+    }
+    await this.run(() => this.session.send(w.text, undefined, this.files(w.attachments), undefined, { ...this.sentFrom(w), ...from }));
     return this.sent(w.turnId, from.recorded ? 'queued' : 'started');
+  }
+
+  /** A message as Session.send passes it to the tap. */
+  private sentFrom(w: Waiting): SentFrom {
+    // Not the person's (026 5.7): an agent's or the platform's message, but for the task a thread was started with.
+    const sender = this.log.fold.turns().some((t) => t.id !== w.turnId) ? senderOf(w.actor) : undefined;
+    return { actor: w.actor, turnId: w.turnId, attachments: w.attachments, surfaceId: w.surfaceId, ...(sender ? { sender } : {}) };
   }
 
   /** A turn ended: the next queued one starts. */
@@ -319,11 +355,12 @@ export class SessionApi implements Writer {
    * harness stop and the send follow in the background, in order with the
    * API's other sends (Slack's `!!` path, as a person typing it).
    */
-  private interruptWith(text: string, actor: Actor, turnId: string, attachments: ApiAttachment[]): CallOutcome {
+  private interruptWith(w: Waiting): CallOutcome {
+    const { text, actor, turnId, attachments } = w;
     this.cancelQueued(actor);
     const cur = this.tap.cur;
     if (cur) this.cancelling(cur.id, 'interrupted', actor);
-    const from: SentFrom = { actor, turnId, ifBusy: 'interrupt', interrupts: cur?.id, attachments };
+    const from: SentFrom = { ...this.sentFrom(w), ifBusy: 'interrupt', interrupts: cur?.id };
     this.tap.sent(text, undefined, false, from);
     const asks = this.tap.asks.openIds().length > 0;
     void this.run(async () => {
@@ -367,10 +404,10 @@ export class SessionApi implements Writer {
         // A message is its text or its files (work 126); the schema allows empty text, so the files are checked here.
         if (!p.input && !ctx.attachments?.length && !slack?.files?.length) return fail('invalid_request', 'a message needs text or an attachment', 400, { field: 'input' });
         return slack
-          ? this.slackTurn(p.input, slack, actorOf(ctx.actor), p.turnId ?? mintId('tn'))
-          : this.send(p.input, actorOf(ctx.actor), p.ifBusy ?? 'queue', p.turnId, ctx.attachments ?? []);
+          ? this.slackTurn(p.input, slack, actorOf(ctx.actor), p.turnId ?? mintId('tn'), ctx.surfaceId)
+          : this.send(p.input, actorOf(ctx.actor), p.ifBusy ?? 'queue', p.turnId, ctx);
       },
-      'sessions.compact': (p, ctx) => this.send(`/compact${p.instructions ? ` ${p.instructions}` : ''}`, actorOf(ctx.actor), 'queue'),
+      'sessions.compact': (p, ctx) => this.send(`/compact${p.instructions ? ` ${p.instructions}` : ''}`, actorOf(ctx.actor), 'queue', undefined, { surfaceId: ctx.surfaceId }),
       'sessions.interrupt': (p, ctx) => {
         const actor = actorOf(ctx.actor);
         const cur = this.tap.cur;

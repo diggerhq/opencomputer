@@ -5,6 +5,8 @@ import { expect, test, type Page } from '@playwright/test'
 // 2,000 tool events.
 
 const SID = 'cs_0pmnvt9w0pba00an'
+// The read that opens a thread: the 200 events before a seq past every log's end.
+const OPENING = `?before=${Number.MAX_SAFE_INTEGER}&limit=200`
 const ROW = '[data-conversation] [data-index]'
 
 interface Frame {
@@ -85,12 +87,14 @@ async function open(page: Page, fake: 'long' | 'tools') {
   await page.waitForSelector(ROW)
   await drawing(page)
   await page.waitForTimeout(1000)
+  // The long log, not the recording's short one: over that every test here would pass.
+  await expect(page.locator(ROW).last()).toContainText(fake === 'long' ? '(1000)' : '(21)')
 }
 
 test('a long thread opens by link in one read, drawn once, at its end', async ({ page }) => {
   await open(page, 'long')
   const drawn = drawnOf(await frames(page))
-  expect(await reads(page)).toEqual(['?last=200'])
+  expect(await reads(page)).toEqual([OPENING])
   // One drawing: from the first frame with content, the view is full, at
   // the end, and what it shows stays where it is.
   expect(new Set(drawn.map((f) => f.last)).size).toBe(1)
@@ -173,7 +177,7 @@ test('scrolling up reads earlier pages without moving what is read', async ({ pa
     landed++
   }
   expect(landed).toBe(3)
-  expect((await reads(page)).pop()).toMatch(/before=.*last=500|last=500.*before=/)
+  expect((await reads(page)).pop()).toMatch(/^\?before=e1.*&limit=500$/)
 })
 
 test('a thread the pointer rested on opens drawn, with nothing read on the way', async ({ page }) => {
@@ -182,7 +186,7 @@ test('a thread the pointer rested on opens drawn, with nothing read on the way',
   await page.goto('/computer/work?fake=long')
   const row = page.locator(`[data-nav="thread:${SID}"]`).first()
   await row.hover()
-  await expect.poll(() => reads(page)).toContain('?last=200')
+  await expect.poll(() => reads(page)).toContain(OPENING)
   await page.waitForTimeout(300)
   const before = await reads(page)
   await frames(page)
@@ -197,6 +201,6 @@ test('a thread the pointer rested on opens drawn, with nothing read on the way',
     expect(f.reading).toBe(false)
     expect(f.bottom).toBeLessThanOrEqual(1)
   }
-  const windows = (all: string[]) => all.filter((q) => q.includes('last='))
+  const windows = (all: string[]) => all.filter((q) => q.includes('before='))
   expect(windows(await reads(page))).toEqual(windows(before))
 })

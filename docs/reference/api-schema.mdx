@@ -34,7 +34,7 @@ Every write (a method with `idempotencyKey`) is HTTP only, with the key in the `
 | `subagents.list` | `GET /sessions/{id}/subagents` | `sessionId`, `status?` (`running`, `all`), `limit?` (1 to 100), `cursor?` | `subagents`, `nextCursor \| null` |
 | `subagents.get` | `GET /sessions/{id}/subagents/{subagentId}` | `sessionId`, `subagentId` | `subagent` |
 | `subagents.stop` | `POST /sessions/{id}/subagents/{subagentId}/stop` | `sessionId`, `subagentId`, `idempotencyKey?` | `subagent`, `seq` |
-| `events.list` | `GET /sessions/{id}/events` | `sessionId`, `after?` (over HTTP an opaque cursor, and a bare `seq` is `409 reset`; over the WebSocket a `seq`), `limit?` (1 to 500, default 100), `tailTurns?` (1 to 50, not with `after`), `turnId?`, `types?`; over HTTP only, `last?` (1 to 500, not with `after`, `limit` or `tailTurns`) and `before?` (an opaque cursor, with `last`) | `events`, `cursor` (HTTP only), `earlierTurns \| null`, `lastSeq`, `hasMore`; with `last`: `events`, `cursor`, `prevCursor`, `hasMoreBefore`, `lastSeq` |
+| `events.list` | `GET /sessions/{id}/events` | `sessionId`, `after?` (over HTTP an opaque cursor, and a bare `seq` is `409 reset`; over the WebSocket a `seq`), `limit?` (1 to 500, default 100), `tailTurns?` (1 to 50, not with `after`), `turnId?`, `types?` | `events`, `cursor` (HTTP only), `earlierTurns \| null`, `lastSeq`, `hasMore` |
 | `terminals.open` | WebSocket only | `sessionId`, `cols?`, `rows?` (1 to 1,000 each), `command?` (up to 10,000 characters), `tty?`, `term?` (up to 64 characters) | `terminal.id`, `terminal.channel`, `terminal.stderrChannel \| null` |
 | `terminals.resize` | WebSocket only | `terminalId`, `cols`, `rows` | empty |
 | `terminals.eof` | WebSocket only | `terminalId` | empty |
@@ -94,7 +94,7 @@ Envelope:
 | `session.status_changed` | `from \| null`, `to` |
 | `session.updated` | `changes`: a map of field name to `{from, to}` |
 | `session.compacted` | `beforeTokens`, `afterTokens`, `auto` |
-| `message.received` | `input`, `ifBusy`, `delivery`, `interruptedTurnIds[]`, `declinedAskIds[]` |
+| `message.received` | `input`, `ifBusy`, `delivery`, `interruptedTurnIds[]`, `declinedAskIds[]`, `attachments[]` (each `id`, `name`, `mimetype`, `bytes \| null`, `external \| null`), `surfaceId \| null` |
 | `turn.queued` | `position`, `trigger`, `subagentId` |
 | `turn.steered` | `messageSeq` |
 | `turn.started` | `model`, `effort`, `mode`, `trigger`, `subagentId` |
@@ -109,6 +109,8 @@ Envelope:
 | `tool.failed` | `subagentId`, `toolName`, `callId`, `parentCallId`, `title`, `message`, `settledBy` |
 | `subagent.started` | `subagent` |
 | `subagent.ended` | `subagent` |
+| `attachment.shared` | `subagentId`, `attachment` (as on `message.received`), `caption`, `title`, `alt`, `callId` |
+| `card.posted` | `card` (`id`, `catalog`, `spec`, `fallback`, `callId`, `subagentId`) |
 | `ask.opened` | `ask` |
 | `ask.closed` | `ask` |
 | `usage.recorded` | `model`, `inputTokens`, `outputTokens`, `reasoningTokens`, `cachedTokens`, `cacheWriteTokens`, `costUsd`, `firstTokenMs`, `durationMs`, `usedTokens`, `windowTokens` |

@@ -84,12 +84,12 @@ export function writeParams(route: Route, body: Record<string, unknown>): Params
   }
 }
 
-/** `POST /sessions`'s body. `parent`, `writers`, `slackThread`, `origin` and `harness` are the actors' own, never a request's. */
+/** `POST /sessions`'s body. `writers`, `slackThread`, `origin` and `harness` are the actors' own, never a request's. */
 export function createInput(body: unknown): { value: CreateSession; attachments?: string[] } | { error: [number, string, string, Record<string, unknown>] } {
   const input = asObject(body);
   const bad = (field: string, message: string) => ({ error: [400, "invalid_request", message, { field }] as [number, string, string, Record<string, unknown>] });
   if (!input) return bad("", "The body must be a JSON object.");
-  const fields = new Set(["id", "input", "turnId", "title", "model", "effort", "mode", "speed", "metadata", "trackId", "role", "access", "attachments"]);
+  const fields = new Set(["id", "input", "turnId", "title", "model", "effort", "mode", "speed", "metadata", "trackId", "parent", "role", "access", "attachments"]);
   for (const field of Object.keys(input)) if (!fields.has(field)) return bad(field, `Unknown field ${field}.`);
   // The first turn's attachments (work 126): ids the route reserves before the create; with them `input` may be empty.
   const attachments = checkAttachments(input.attachments);
@@ -127,6 +127,11 @@ export function createInput(body: unknown): { value: CreateSession; attachments?
     if (!isId("trk", input.trackId)) return bad("trackId", "trackId must be trk_ and 16 lowercase Crockford base32 characters.");
     value.trackId = input.trackId;
   }
+  // The thread it goes under (design 026 5.5); null: the top level. Org checks who may.
+  if (input.parent !== undefined) {
+    if (input.parent !== null && !isSessionId(input.parent)) return bad("parent", "parent is a session id, or null for the top level.");
+    value.parent = input.parent;
+  }
   if (input.role !== undefined) {
     if (input.role !== "start") return bad("role", "role is start.");
     value.role = "start";
@@ -146,7 +151,7 @@ export function createInput(body: unknown): { value: CreateSession; attachments?
 export function listQuery(query: URLSearchParams): ListQuery | { error: string; field: string } {
   const q: ListQuery = {};
   const csv = (name: string) => query.get(name)?.split(",").filter(Boolean);
-  for (const name of ["owner", "q", "cursor", "slackThread"] as const) {
+  for (const name of ["owner", "q", "cursor", "slackThread", "parent"] as const) {
     const v = query.get(name);
     if (v !== null) q[name] = v;
   }
@@ -156,8 +161,8 @@ export function listQuery(query: URLSearchParams): ListQuery | { error: string; 
   if (origin?.length) q.origin = origin;
   const archived = query.get("archived");
   if (archived !== null) {
-    if (archived !== "true" && archived !== "false") return { error: "archived is true or false.", field: "archived" };
-    q.archived = archived === "true";
+    if (archived !== "true" && archived !== "false" && archived !== "all") return { error: "archived is true, false or all.", field: "archived" };
+    q.archived = archived === "all" ? "all" : archived === "true";
   }
   const order = query.get("order");
   if (order !== null) {

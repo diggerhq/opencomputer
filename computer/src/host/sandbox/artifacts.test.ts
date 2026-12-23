@@ -158,19 +158,33 @@ describe('artifacts of a sandboxed thread (work 103, without host git)', () => {
     await idle.a.pruneIdle('pat');
     await idle.a.pruneIdle('pat');
     expect(idle.helped.length).toBe(1);
-    expect(idle.log.length).toBe(1);
+    expect(idle.log).toEqual(['podman unshare rm -rf -- /people/pat/sessions/C1-1-1/alpha/node_modules', 'podman rm --force sp-runner-00aa11bb22cc33dd']);
     idle.records.write({ ...idle.record, usedAt: ago(30 * HOUR).toISOString() });
     await idle.a.pruneIdle('pat');
     expect(idle.helped.length).toBe(2);
   });
 
-  it('a helper that fails removes nothing and does not stop the others', async () => {
+  it('a helper that fails removes no directory; the idle thread\'s container still goes', async () => {
     const t = rig();
     const a = sandboxArtifacts({
       as: { settled: async () => {}, run: async () => '', podman: async (args) => (t.log.push(args.join(' ')), '') }, records: t.records, locks: t.locks, mounts: mounts({ as: { settled: async () => {}, run: async () => '', podman: async () => '' }, root: '/opt/r1', dataDir: t.data }),
       helper: () => ({ clones: '/clones', workspace: () => '/workspace', run: async () => Promise.reject(new Error('ws-inspect.sh: timed out')) }), running: () => false, claim: () => () => {},
     });
     await a.pruneIdle('pat');
-    expect(t.log).toEqual([]);
+    expect(t.log).toEqual(['rm --force sp-runner-00aa11bb22cc33dd']);
+  });
+
+  it('the container of an idle thread goes, its home and workspace kept; not under a /files script, nor once a start wrote the record', async () => {
+    const t = rig();
+    expect(await t.a.dropContainer(t.record)).toBe(true);
+    expect(t.log).toEqual(['podman rm --force sp-runner-00aa11bb22cc33dd']);
+    const reading = rig();
+    const use = await reading.uses.enter(reading.record.id);
+    expect(await reading.a.dropContainer(reading.record)).toBe(false);
+    use.leave();
+    const started = rig();
+    started.records.write({ ...started.record, usedAt: new Date().toISOString() });
+    expect(await started.a.dropContainer(started.record)).toBe(false);
+    expect([reading.log, started.log]).toEqual([[], []]);
   });
 });

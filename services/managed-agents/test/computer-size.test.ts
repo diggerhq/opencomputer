@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import type { ComputerDurableObject } from "../src/actors/computer/durable-object.js";
 import { HOST_DIAL_MS } from "../src/actors/computer/durable-object.js";
 import { hostToken } from "../src/actors/computer/host-link/host-token.js";
+import { connectAPlan } from "./plan-connected.js";
 
 /**
  * The computer follows its usage plan's size (work 052, 2026-10-13):
@@ -239,7 +240,12 @@ describe("computer size follows the usage plan", () => {
     await settle(stub, "parked");
     expect((await row(stub))?.size).toBe(BIG);
 
-    // Woken (POST /v1/computer's path): the VM comes back on the default size.
+    // A trial with no Claude or ChatGPT plan connected stays parked (2026-12-01).
+    expect(await stub.ensureComputer(ORG)).toMatchObject({ status: 402 });
+    expect((await row(stub))?.state).toBe("parked");
+    await inside(stub, (_instance, state) => connectAPlan(state.storage.sql));
+
+    // Woken (POST /v1/computer's path), a plan connected: the VM comes back on the default size.
     expect(await stub.ensureComputer(ORG)).toEqual({ status: 202 });
     expect((await row(stub))?.state).toBe("waking");
     await settle(stub, "ready");

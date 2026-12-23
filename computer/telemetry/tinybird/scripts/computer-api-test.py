@@ -181,6 +181,24 @@ ev("api.sample", 1400, dict(host_protocol=4, open_journals=3, runner_writers=2, 
 ev("api.sample", 1460, dict(host_protocol=4, open_journals=5, runner_writers=4, host_writers=1, journal_bytes=12000, held_frames=2))
 ev("host.sample", 1410, dict(busy_runners=2, load1=0.5))
 
+# Work 150 piece 1: the hot path, in an org of its own, the day after the window the other checks read. Two app turns from the browser, two Slack turns from the runner.
+hp = dict(org_id="o150")
+ev("app.turn", 79200, dict(first_sign_ms=200, first_text_ms=400, deltas=3, lag_n=3, lag_le_100=2, lag_le_300=1, stalls=0, stall_max_ms=0, hop_runner_ms=20, hop_paint_ms=16, clock_rtt_ms=40),
+   service="gateway", surface="app", turn_id="tn_a1", **hp)
+ev("app.turn", 79201, dict(first_sign_ms=300, deltas=2, lag_n=2, lag_le_150=1, lag_le_1500=1, stalls=1, stall_max_ms=1200, hop_runner_ms=30, hop_host_ms=-5, lag_neg=1, deltas_hidden=4), service="gateway", surface="app", turn_id="tn_a2", **hp)
+# A hidden tab's report of tn_a2, before the shown tab's: it timed nothing, so the shown tab's wins (022 8.2, the most measured).
+ev("app.turn", 79199, dict(deltas=0, lag_n=0, deltas_hidden=2), service="gateway", surface="app", turn_id="tn_a2", **hp)
+# The same turn reported again (a retry, another tab): never counted twice. And a turn painted without a clock: no lag, no stalls.
+ev("app.turn", 79203, dict(first_sign_ms=9000, deltas=3, lag_n=3, lag_le_10000=3, stalls=5, stall_max_ms=9000, hop_host_ms=-9), service="gateway", surface="app", turn_id="tn_a1", **hp)
+ev("app.turn", 79204, dict(deltas=4, lag_n=0, hop_paint_ms=8, hop_host_ms=10), service="gateway", surface="app", turn_id="tn_a3", **hp)
+ev("ack.done", 79202, dict(call_ms=100), service="gateway", surface="slack", duration_ms=800, **hp)
+ev("surface.call", 79300, dict(method="chat.appendStream", status="ok", rate_limited=False, queued_ms=60, text_queued_ms=100), service="runner", turn_id="tn_s1", duration_ms=50, **hp)
+ev("surface.call", 79301, dict(method="chat.appendStream", status="ok", rate_limited=False, text_queued_ms=1100), service="runner", turn_id="tn_s1", duration_ms=100, **hp)
+ev("surface.call", 79302, dict(method="chat.appendStream", status="error", rate_limited=True, text_queued_ms=10), service="runner", turn_id="tn_s1", duration_ms=5, **hp)
+ev("surface.call", 79310, dict(method="chat.appendStream", status="ok", rate_limited=False, text_queued_ms=20), service="runner", turn_id="tn_s2", duration_ms=30, **hp)
+ev("surface.call", 79311, dict(method="chat.appendStream", status="ok", rate_limited=False, queued_ms=500), service="runner", turn_id="tn_s2", duration_ms=100, **hp)
+ev("file.posted", 79312, dict(kind="image", bytes=1000, source="path"), service="runner", turn_id="tn_s1", duration_ms=900, **hp)
+
 with tempfile.NamedTemporaryFile("w", suffix=".ndjson", delete=False) as out:
     out.write("\n".join(json.dumps(f) for f in base + v4 + events))
 s = load(out.name)
@@ -323,6 +341,18 @@ check("Q9: the wire refused it too", one(ky, what="refused after revoke (wire)")
 
 cl = rows("computer_load")
 check("Q10: peak gauges per host and bucket", (lambda r: (r.get("open_journals"), r.get("journal_bytes"), r.get("held_frames"), r.get("busy_runners")))(one(cl, host_id="h1", time="2026-10-14 03:20:00")) == (5, 12000, 2, 2), cl)
+
+hpr = rows("hot_path", org_id="o150", since="2026-10-15 00:00:00", until="2026-10-16 00:00:00")
+hpv = lambda surface, metric, *keys: tuple(one(hpr, surface=surface, metric=metric).get(k) for k in keys)  # noqa: E731
+check("150: first sign, app's paint and Slack's 👀", (hpv("app", "first_sign_ms", "n", "max"), hpv("slack", "first_sign_ms", "n", "max")) == ((2, 300), (1, 800)), hpr)
+check("150: first text, the app's sent turn and each Slack turn's first text write", (hpv("app", "first_text_ms", "n", "max"), hpv("slack", "first_text_ms", "n", "max")) == ((1, 400), (2, 150)), hpr)
+check("150: Slack's text lag exact, failed writes and task cards left out", hpv("slack", "text_lag_ms", "n", "p50", "max") == (3, 150, 1200), hpr)
+check("150: text lag from the same buckets on both", (hpv("app", "text_lag_bucketed_ms", "n", "p50", "p95", "max"), hpv("slack", "text_lag_bucketed_ms", "n", "p50", "max")) == ((5, 150, 1500, 1500), (3, 150, 1500)), hpr)
+check("150: stalls per turn with text, and each stall's wait", (hpv("app", "stalls_per_turn", "n", "mean"), hpv("slack", "stalls_per_turn", "n", "mean"), hpv("app", "stall_ms", "max"), hpv("slack", "stall_ms", "n", "max")) == ((2, 0.5), (2, 0.5), (1200,), (1, 1200)), hpr)
+check("150: item shown, Slack only", (hpv("slack", "item_shown_ms", "max"), hpv("app", "item_shown_ms", "n")) == ((900,), (None,)), hpr)
+check("150: Slack's write lag, every appendStream", hpv("slack", "write_lag_ms", "n", "max") == (2, 600), hpr)
+check("150: the app's hops", (hpv("app", "hop_runner_ms", "n", "max"), hpv("app", "hop_paint_ms", "max"), hpv("app", "clock_rtt_ms", "max")) == ((2, 30), (16,), (40,)), hpr)
+check("150: how far to trust the app's clocks", (hpv("app", "hop_host_negative", "n", "mean"), hpv("app", "lag_neg", "n", "max"), hpv("app", "deltas_hidden", "n", "mean")) == ((2, 0.5), (2, 1), (3, 1.333)), hpr)
 
 # --- Grafana: every panel and rule runs ------------------------------------------------
 

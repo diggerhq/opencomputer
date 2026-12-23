@@ -1,8 +1,9 @@
-import { useRef, useState, type DragEvent, type ReactNode } from 'react'
+import { useRef, type ReactNode } from 'react'
 import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
 import { useS, useSurface } from '../hooks'
 import { DraftChips } from './Attachments'
+import { useFileDrop } from './file-drop'
 import { I } from './icons'
 import { MarkdownInput } from './MarkdownInput'
 import { Tip } from './Tip'
@@ -44,8 +45,6 @@ export function Composer({
   const canAttach = useS((s) => s.canAttach !== false)
   const fileInput = useRef<HTMLInputElement>(null)
   const meta = useRef(false)
-  // A drag over the box, counted in and out through its children.
-  const [over, setOver] = useState(0)
   const ready = (!!text.trim() || held > 0) && !failed
   const send = () => {
     if (!ready) return
@@ -56,7 +55,7 @@ export function Composer({
   const attach = (files: FileList | File[] | null | undefined) => {
     if (canAttach && files?.length) surface.attach(draftKey, [...files])
   }
-  const hasFiles = (e: DragEvent) => [...e.dataTransfer.types].includes('Files')
+  const drop = useFileDrop(canAttach, attach)
   const button = (
     // Filled once there is something to send: text, or a file that uploaded.
     <Button
@@ -79,30 +78,11 @@ export function Composer({
       className={cn(
         // Always a column: the paperclip's row is under the text.
         'bg-card focus-within:border-input flex flex-none flex-col gap-1 rounded-xl border p-1.5 shadow-raised transition-[border-color,box-shadow] duration-150',
-        over > 0 && 'border-ring ring-ring/30 ring-3',
+        drop.over && 'border-ring ring-ring/30 ring-3',
         className,
       )}
-      data-dragging={over > 0 || undefined}
-      onDragEnter={(e) => {
-        if (!hasFiles(e)) return
-        e.preventDefault()
-        if (canAttach) setOver((n) => n + 1)
-      }}
-      onDragOver={(e) => {
-        if (!hasFiles(e)) return
-        e.preventDefault()
-        // Still ours when files cannot be attached: the browser would open the file.
-        e.dataTransfer.dropEffect = canAttach ? 'copy' : 'none'
-      }}
-      onDragLeave={(e) => {
-        if (hasFiles(e)) setOver((n) => Math.max(0, n - 1))
-      }}
-      onDrop={(e) => {
-        if (!hasFiles(e)) return
-        e.preventDefault()
-        setOver(0)
-        attach(e.dataTransfer.files)
-      }}
+      data-dragging={drop.over || undefined}
+      {...drop.handlers}
     >
       <MarkdownInput
         draftKey={draftKey}

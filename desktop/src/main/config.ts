@@ -18,5 +18,9 @@ export const LIVE_PATH = `${COMPUTER_API_PREFIX}/live`
 export const UI_BUNDLE_KEY: string = __OC_UI_KEY__
 export const UPDATE_URL: string = __OC_UPDATE_URL__
 
-/** S11's system-wide hotkey. */
-export const START_HOTKEY = 'Alt+Space'
+/**
+ * S11's system-wide hotkey: Option-Space on a Mac. Windows keeps Alt+Space
+ * for a window's system menu, and GNOME and KDE take it too, so elsewhere it
+ * is Ctrl+Alt+Space.
+ */
+export const START_HOTKEY = process.platform === 'darwin' ? 'Alt+Space' : 'Control+Alt+Space'

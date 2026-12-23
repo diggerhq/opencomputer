@@ -26,11 +26,12 @@ import { lstatSync, readFileSync } from 'node:fs';
 import { log } from '../../log.js';
 import type { CheckoutResult, Person } from '../../protocol.js';
 import {
-  cloneRepo, errText, fetchedAt, forkFetchFresh, freshness, isClone, prepareInBackground, safeKey, serial, workspacePrepared,
+  cloneRepo, errText, fetchedAt, forkFetchFresh, freshness, holding, isClone, prepareInBackground, safeKey, serial, workspacePrepared,
 } from '../../workspaces/clones.js';
 import { type Definition, isLazy, loadDefinition, workspacesEnabled } from '../../workspaces/definition.js';
 import { findRepo, type ForkInfo } from '../../workspaces/fork.js';
 import { FORK_FILE } from '../../workspaces/idle.js';
+import { memorySection } from '../../workspaces/memory.js';
 import { repoIndex } from '../../workspaces/repo-index.js';
 import { rows, type ScriptRunner } from '../../workspaces/script-runner.js';
 import { CLONES, type Mounts, WORKSPACE } from './mounts.js';
@@ -58,11 +59,10 @@ export interface WorkspaceDeps {
 
 export type SandboxWorkspace = ReturnType<typeof sandboxWorkspaces>;
 
-/** `fn` with every one of these clones' worktree locks held, taken in one order whoever asks. */
-const holding = <T>(clones: string[], fn: () => Promise<T>): Promise<T> =>
-  [...new Set(clones)].sort().reduceRight<() => Promise<T>>((inner, c) => () => serial(c, inner), fn)();
-
-/** AGENTS.md and the other root files of the definition, as text, with the repository index when some repository is not checked out. */
+/**
+ * AGENTS.md and the other root files of the definition, as text, with the memory section when the memory repository is
+ * checked out and the repository index when some repository is not.
+ */
 function rootFiles(def: Definition, checkedOut: string[]): TarFile[] {
   const files = new Map<string, string>();
   for (const [target, source] of Object.entries(def.rootFiles)) {
@@ -72,6 +72,8 @@ function rootFiles(def: Definition, checkedOut: string[]): TarFile[] {
       log.warn(`workspaces: root file ${target}: ${errText(e)}`);
     }
   }
+  const memory = memorySection(def.repos, new Set(checkedOut));
+  if (memory) files.set('AGENTS.md', `${files.get('AGENTS.md') ?? ''}\n${memory}`);
   const index = repoIndex(def.repos, new Set(checkedOut));
   if (index) files.set('AGENTS.md', `${files.get('AGENTS.md') ?? ''}\n${index}`);
   return [...files].map(([name, text]) => ({ name, text }));

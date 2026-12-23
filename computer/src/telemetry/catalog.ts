@@ -193,7 +193,7 @@ export const CATALOG = {
   // ---------------------------------------------------------------- runner
   // Facts only (runner/turn-events.ts); every interval is SQL in telemetry/tinybird `turns`.
   'delivery.received': runner(),
-  'prompt.pushed': runner('steer'),
+  'prompt.pushed': runner('steer', 'by'),
   // host_protocol 4: this runner writes the session's journal (work 084); api_clients: non-mirror API subscribers then (Q1).
   'turn.started': runner('turn_seq', 'host_protocol', 'api', 'api_clients'),
   'names.resolved': runner('count', 'timed_out'),
@@ -223,7 +223,7 @@ export const CATALOG = {
   'prompt.withheld': runner('words', 'where'),
   // `queued_ms`: how long the oldest content in the write waited before the call (work 082, `client.lag` = queued_ms + duration_ms);
   // absent on a write that carries no new content (a timer tick, a footer). `placeholder`: only the opening card (work 068).
-  'surface.call': runner('method', 'status', 'rate_limited', 'retry_after_s', 'placeholder', 'queued_ms'),
+  'surface.call': runner('method', 'status', 'rate_limited', 'retry_after_s', 'placeholder', 'queued_ms', 'text_queued_ms'),
   // The runner's event-loop delay over one window while a turn is open or closing (work 082, `loop.lag`): `max_ms` and `mean_ms` of
   // node's delay histogram, `window_ms` its length. Windows, not ticks: a fact per tick would outweigh the turn it measures.
   'loop.lag': runner('max_ms', 'mean_ms', 'window_ms'),

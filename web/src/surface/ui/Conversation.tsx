@@ -3,6 +3,7 @@ import {
   useMemo,
   useEffect,
   useLayoutEffect,
+  useReducer,
   useRef,
   useState,
   type ReactNode,
@@ -20,9 +21,9 @@ import {
   MarkdownLinkContext,
   type MarkdownLink,
 } from '@/managed-agents/markdown-link'
-import { useConversation, useSurface } from '../hooks'
-import { GROUP, ThreadGroup } from './ThreadRows'
+import { useConversation, useS, useSurface } from '../hooks'
 import {
+  anchorKey,
   formatDuration,
   type Entry,
   type Item,
@@ -40,7 +41,8 @@ import { Rich } from './Rich'
 import { Tip } from './Tip'
 
 // The conversation of a thread or of a track's agent: messages, a turn's
-// steps (one line once it has ended), structural lines with their Undo, and asks as blocks.
+// steps (open while it runs, one line once it has ended), structural lines
+// with their Undo, and asks as blocks.
 
 // Where the reader was in each conversation, for when they return (R44), with
 // the sizes its items were measured at so the place is found again exactly.
@@ -50,6 +52,7 @@ const places = new Map<
 >()
 
 const WARN = 'text-status-pending'
+const GROUP = 'max-w-180 divide-y overflow-hidden rounded-lg border bg-card'
 const LINK =
   'text-foreground hover:decoration-muted-foreground underline underline-offset-2'
 
@@ -74,20 +77,6 @@ function dayLabel(iso: string): string {
 
 function Line({ item }: { item: Extract<Item, { kind: 'line' }> }) {
   const surface = useSurface()
-  // What the track started since, while the person is asked about it (T8u).
-  const [started, setStarted] = useState<string[] | null>(null)
-  const undo = (id: string) => {
-    const s = surface.get()
-    const op = s.rows.op.get(id)
-    const others =
-      op?.name === 'track.create' && op.trackId
-        ? [...s.rows.place.values()]
-            .filter((p) => p.trackId === op.trackId && p.id !== op.sessionId)
-            .map((p) => p.id)
-        : []
-    if (others.length) setStarted(others)
-    else surface.undo(id)
-  }
   return (
     <div
       className={cn(
@@ -97,34 +86,11 @@ function Line({ item }: { item: Extract<Item, { kind: 'line' }> }) {
     >
       <span className="min-w-0">
         <Rich text={item.text} />
-        {item.undo && !started && (
+        {item.undo && (
           <>
             {' · '}
-            <button className={LINK} onClick={() => undo(item.undo!)}>
-              Undo
-            </button>
-          </>
-        )}
-        {item.undo && started && (
-          <>
-            {` · It started ${started.length} more: `}
             <button className={LINK} onClick={() => surface.undo(item.undo!)}>
-              keep{' '}
-              {started.length === 1 ? 'it on its own' : 'them on their own'}
-            </button>
-            {' · '}
-            <button
-              className={LINK}
-              onClick={() => {
-                for (const sid of started) surface.deleteThread(sid)
-                surface.undo(item.undo!)
-              }}
-            >
-              stop and remove {started.length === 1 ? 'it' : 'them'}
-            </button>
-            {' · '}
-            <button className={LINK} onClick={() => setStarted(null)}>
-              cancel
+              Undo
             </button>
           </>
         )}
@@ -157,16 +123,22 @@ function StepLine({ step }: { step: Step }) {
     <div
       className={cn(
         'text-muted-foreground text-meta flex items-start gap-2',
-        step.status === 'failed' && WARN,
+        step.status === 'failed' && 'text-status-error',
       )}
     >
-      <span className={cn(SLOT, '[&>svg]:text-faint h-lh')}>
+      <span
+        className={cn(
+          SLOT,
+          '[&>svg]:text-faint h-lh',
+          step.status === 'failed' && '[&>svg]:text-status-error',
+        )}
+      >
         {step.status === 'running' ? (
           <Mk mark="working" small />
         ) : step.status === 'done' ? (
           I.check
         ) : (
-          '×'
+          I.x
         )}
       </span>
       <span className="min-w-0">
@@ -181,12 +153,6 @@ const seconds = (ms: number) => `${Math.max(1, Math.round(ms / 1000))}s`
 
 function EntryView({ entry }: { entry: Entry }) {
   if (entry.kind === 'step') return <StepLine step={entry} />
-  if (entry.kind === 'text')
-    return (
-      <div className="text-foreground/85 text-meta">
-        <Rich text={entry.text} />
-      </div>
-    )
   // Thinking the model hid has nothing to show but its length.
   return (
     <div className="text-faint text-meta">
@@ -199,10 +165,9 @@ function EntryView({ entry }: { entry: Entry }) {
   )
 }
 
-// What a running turn is doing: its latest step or thinking (a message it
-// left is already in view, or was).
+// What a running turn is doing: its latest step or thinking.
 const current = (item: Extract<Item, { kind: 'work' }>) =>
-  [...item.entries].reverse().find((en) => en.kind !== 'text')
+  item.entries[item.entries.length - 1]
 
 // What the line says: once settled, how long the turn worked; while running,
 // what it is doing now.
@@ -233,7 +198,68 @@ function workLabel(item: Extract<Item, { kind: 'work' }>): ReactNode {
   )
 }
 
+// m:ss, growing to h:mm:ss. Tabular figures keep the header from shifting.
+function liveClock(ms: number): string {
+  const s = Math.max(0, Math.floor(ms / 1000))
+  const m = Math.floor(s / 60)
+  const h = Math.floor(m / 60)
+  const pad = (n: number) => String(n % 60).padStart(2, '0')
+  if (h > 0) return `${h}:${pad(m)}:${pad(s)}`
+  return `${m}:${pad(s)}`
+}
+
+// While a turn is running its steps stay in view: a closed line reads as an
+// idle page. Settling collapses them, once, to the summary.
+function LiveWork({ item }: { item: Extract<Item, { kind: 'work' }> }) {
+  const now = useNow(true)
+  const elapsed = Math.max(0, now - Date.parse(item.at))
+  const failed = item.entries.filter(
+    (en) => en.kind === 'step' && en.status === 'failed',
+  ).length
+  const nowEntry = current(item)
+  const spoken =
+    nowEntry?.kind === 'step'
+      ? nowEntry.title
+      : nowEntry?.kind === 'thinking'
+        ? 'Thinking'
+        : item.entries.length
+          ? 'Working'
+          : 'Starting'
+  return (
+    <div className="max-w-180" data-live="running">
+      <div className="text-meta flex h-6 items-center gap-2">
+        <span className={SLOT}>
+          <Mk mark="working" small />
+        </span>
+        <span className="font-medium text-[var(--live)]">Running</span>
+        {failed > 0 && (
+          <span className="text-status-error flex-none">{failed} failed</span>
+        )}
+        <span className="text-muted-foreground ml-auto w-12 flex-none text-right tabular-nums">
+          {liveClock(Number.isNaN(elapsed) ? 0 : elapsed)}
+        </span>
+      </div>
+      <div className="mt-1.5 flex flex-col gap-1.5 pl-5">
+        {item.entries.length === 0 ? (
+          <div className="text-muted-foreground text-meta">Starting</div>
+        ) : (
+          item.entries.map((en) => <EntryView key={en.key} entry={en} />)
+        )}
+      </div>
+      <span className="sr-only" role="status">
+        Running. {spoken}
+        {failed > 0 ? `. ${failed} failed` : ''}
+      </span>
+    </div>
+  )
+}
+
 function Work({ item }: { item: Extract<Item, { kind: 'work' }> }) {
+  if (!item.settled) return <LiveWork item={item} />
+  return <SettledWork item={item} />
+}
+
+function SettledWork({ item }: { item: Extract<Item, { kind: 'work' }> }) {
   const failed = item.entries.filter(
     (en) => en.kind === 'step' && en.status === 'failed',
   ).length
@@ -291,7 +317,7 @@ function SubagentGroup({ subs }: { subs: SubRow[] }) {
   )
 }
 
-// The track's thread row (ThreadRows): mark, name, a line. No time while it
+// A subagent's row: mark, name, a line. No time while it
 // runs, since the turn's live line ticks; how long it took once it has ended.
 // Opened in place: what kind it is and what it spent, its steps and answer.
 function SubagentRow({ row: r }: { row: SubRow }) {
@@ -320,7 +346,7 @@ function SubagentRow({ row: r }: { row: SubRow }) {
           ) : sub.status === 'completed' ? (
             I.check
           ) : (
-            '×'
+            I.x
           )}
         </span>
         <span
@@ -625,8 +651,6 @@ const ItemView = memo(function ItemView({ item }: { item: Item }) {
       return <SubagentGroup subs={item.subs} />
     case 'line':
       return <Line item={item} />
-    case 'threads':
-      return <ThreadGroup ids={item.ids} />
   }
 }, sameItem)
 
@@ -650,9 +674,10 @@ const pullLink: MarkdownLink = (href, plain) => (
 
 export function Conversation(props: {
   sid: string
-  trackId?: string
   children?: ReactNode
   id?: string
+  // Short feeds sit on the composer. Long ones scroll upward from there.
+  anchor?: 'end'
 }) {
   // One list per conversation: its measured sizes are its own.
   return (
@@ -666,13 +691,13 @@ export function Conversation(props: {
 
 function Transcript(props: {
   sid: string
-  trackId?: string
   children?: ReactNode
   id?: string
+  anchor?: 'end'
 }) {
-  const { sid, trackId, children, id } = props
+  const { sid, children, id, anchor } = props
   const surface = useSurface()
-  const convo = useConversation(sid, trackId)
+  const convo = useConversation(sid)
   // What the agent has not read yet waits by the composer, and joins the
   // conversation where the agent reads it (work 134).
   const { items, waiting } = useMemo(
@@ -681,6 +706,11 @@ function Transcript(props: {
   )
   const ref = useRef<HTMLDivElement>(null)
   const pinned = useRef(true)
+  const [atEnd, setAtEnd] = useState(true)
+  const pin = (next: boolean) => {
+    pinned.current = next
+    setAtEnd((prev) => (prev === next ? prev : next))
+  }
   // The first row drawn: a new one means earlier items arrived above (work 139).
   const firstKey = useRef<string | undefined>(undefined)
   // The content's height at the last render.
@@ -688,6 +718,12 @@ function Transcript(props: {
   const lastKey = useRef<string | undefined>(undefined)
   // Where the pane was when last looked at, by the reader or by itself.
   const seen = useRef<Seen>({ top: 0, bottom: 0, view: 0 })
+
+  // A window of a longer conversation sits on the composer from its first
+  // drawing, and stays there, so earlier items arriving do not move it.
+  const [windowed, setWindowed] = useState(false)
+  if (convo.loaded && convo.hasEarlier && !windowed) setWindowed(true)
+  const fromEnd = anchor === 'end' || windowed
 
   const rows: Row[] = []
   let day = ''
@@ -706,7 +742,12 @@ function Transcript(props: {
     // the end does not overshoot and come back once it is measured.
     estimateSize: (i) => {
       const r = rows[i]
-      return r.day ? 36 : (r.item && ESTIMATE[r.item.kind]) || 72
+      if (r.day) return 36
+      // A running turn is as tall as its steps, so following the end does not
+      // jump when the row is measured.
+      if (r.item?.kind === 'work' && !r.item.settled)
+        return 32 + Math.max(1, r.item.entries.length) * 26
+      return (r.item && ESTIMATE[r.item.kind]) || 72
     },
     getItemKey: (i) => rows[i].key,
     // The list starts below the pane's padding and the "Earlier messages"
@@ -716,8 +757,15 @@ function Transcript(props: {
   })
   const remember = (el: HTMLDivElement, end: boolean) =>
     places.set(sid, { top: el.scrollTop, end, sizes: v.measurementsCache })
+  const [, redraw] = useReducer((n: number) => n + 1, 0)
+  // The list is told where it is now, not by the scroll event: it takes that
+  // for a reader's scroll, and corrects the rows' heights a frame late.
   const toEnd = (el: HTMLDivElement) => {
     el.scrollTop = el.scrollHeight
+    if (v.scrollOffset !== el.scrollTop) {
+      v.scrollOffset = el.scrollTop
+      redraw()
+    }
     seen.current = at(el)
     remember(el, true)
   }
@@ -726,7 +774,7 @@ function Transcript(props: {
   // before the pane's own scroll handler runs.
   const look = (el: HTMLDivElement) => {
     const now = at(el)
-    pinned.current = following(pinned.current, seen.current, now)
+    pin(following(pinned.current, seen.current, now))
     seen.current = now
   }
 
@@ -735,7 +783,7 @@ function Transcript(props: {
     const el = ref.current
     if (!el) return
     const was = places.get(sid)
-    pinned.current = was ? was.end : true
+    pin(was ? was.end : true)
     if (was && !was.end) {
       el.scrollTop = was.top
       seen.current = at(el)
@@ -773,7 +821,7 @@ function Transcript(props: {
       last.kind === 'user' &&
       last.state === 'sending'
     )
-      pinned.current = true
+      pin(true)
     lastKey.current = last?.key
     const first = rows[0]?.key
     const above = firstKey.current !== undefined && first !== firstKey.current
@@ -799,6 +847,33 @@ function Transcript(props: {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
+  // Arriving from home at a place in it (a need's call, an ask): scrolled to the middle and marked, once.
+  const arrive = useS((s) => (s.arrive?.sid === sid ? s.arrive : null))
+  const events = useS((s) => s.convos[sid]?.events)
+  const handled = useRef(0)
+  const [flash, setFlash] = useState<string | null>(null)
+  useEffect(() => {
+    if (!arrive || handled.current === arrive.n || !events || !convo.loaded) return
+    // A place before the window is read back to first: each page runs this again.
+    const from = events[0]?.seq
+    const before =
+      arrive.at !== null
+        ? from !== undefined && arrive.at < from
+        : !!arrive.call && !anchorKey(items, events, null, arrive.call)
+    if (before && convo.hasEarlier) return void surface.earlier(sid)
+    const k = anchorKey(items, events, arrive.at, arrive.call)
+    if (!k) return
+    const row = rows.findIndex((r) => r.key === k)
+    if (row < 0) return
+    handled.current = arrive.n
+    pin(false)
+    v.scrollToIndex(row, { align: 'center' })
+    setFlash(k)
+    const t = setTimeout(() => setFlash(null), 1600)
+    return () => clearTimeout(t)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [arrive, events, items, convo.loaded, convo.hasEarlier])
+
   const onScroll = () => {
     const el = ref.current
     if (!el) return
@@ -808,67 +883,93 @@ function Transcript(props: {
   }
 
   return (
-    <>
-      <div
-        className={cn(
-          "flex flex-1 [scrollbar-width:thin] flex-col gap-4 overflow-y-auto pt-4 pb-2 [overflow-anchor:none] before:flex-1 before:content-['']",
-          MEASURE,
-        )}
-        id={id}
-        data-conversation
-        ref={ref}
-        onScroll={onScroll}
-      >
-        {/* Seen only by a reader who reaches the top before a page lands. */}
-        {convo.loaded && convo.hasEarlier && (
-          <div
-            className="text-faint text-meta flex-none self-center"
-            data-earlier
+    <div className="flex min-h-0 flex-1 flex-col">
+      <div className="relative flex min-h-0 flex-1 flex-col">
+        <div
+          className={cn(
+            'flex min-h-0 w-full min-w-0 flex-1 [scrollbar-width:thin] flex-col gap-4 overflow-x-hidden overflow-y-auto pt-6 pb-8 [overflow-anchor:none]',
+            MEASURE,
+          )}
+          id={id}
+          data-conversation
+          ref={ref}
+          onScroll={onScroll}
+        >
+          {fromEnd && <div className="min-h-0 flex-1" aria-hidden />}
+          {/* Seen only by a reader who reaches the top before a page lands. */}
+          {convo.loaded && convo.hasEarlier && (
+            <div
+              className="text-faint text-meta flex-none self-center"
+              data-earlier
+            >
+              Earlier messages
+            </div>
+          )}
+          {/* A conversation not read yet is empty, then drawn whole at its end.
+              The mark shows only if that takes long: by its delay, not a timer. */}
+          {!convo.loaded && convo.known && rows.length === 0 && (
+            <div
+              className="animate-in fade-in-0 fill-mode-both flex flex-none justify-center py-3 delay-[400ms] duration-300"
+              data-reading
+            >
+              <Mk mark="working" />
+            </div>
+          )}
+          {rows.length > 0 && (
+            <div
+              className="relative flex-none"
+              style={{ height: v.getTotalSize() }}
+            >
+              {v.getVirtualItems().map((it) => {
+                const row = rows[it.index]
+                return (
+                  <div
+                    key={it.key}
+                    ref={v.measureElement}
+                    data-index={it.index}
+                    className={cn(
+                      'absolute top-0 left-0 flex w-full flex-col',
+                      it.index > 0 && 'pt-4',
+                    )}
+                    data-arrived={flash === row.key || undefined}
+                    style={{ transform: `translateY(${it.start}px)` }}
+                  >
+                    {row.item ? (
+                      <div
+                        className={cn(
+                          flash === row.key &&
+                            'animate-arrive -mx-2 rounded-md px-2',
+                        )}
+                      >
+                        <ItemView item={row.item} />
+                      </div>
+                    ) : (
+                      <DayLine at={row.day!} />
+                    )}
+                  </div>
+                )
+              })}
+            </div>
+          )}
+          {children}
+        </div>
+        {!atEnd && (
+          <Button
+            size="sm"
+            variant="outline"
+            className="bg-popover shadow-overlay absolute bottom-3 left-1/2 z-[2] -translate-x-1/2 rounded-full"
+            onClick={() => {
+              const el = ref.current
+              if (!el) return
+              pin(true)
+              toEnd(el)
+            }}
           >
-            Earlier messages
-          </div>
+            Jump to latest
+          </Button>
         )}
-        {/* A conversation not read yet is empty, then drawn whole at its end.
-            The mark shows only if that takes long: by its delay, not a timer. */}
-        {!convo.loaded && convo.known && rows.length === 0 && (
-          <div
-            className="animate-in fade-in-0 fill-mode-both flex flex-none justify-center py-3 delay-[400ms] duration-300"
-            data-reading
-          >
-            <Mk mark="working" />
-          </div>
-        )}
-        {rows.length > 0 && (
-          <div
-            className="relative flex-none"
-            style={{ height: v.getTotalSize() }}
-          >
-            {v.getVirtualItems().map((it) => {
-              const row = rows[it.index]
-              return (
-                <div
-                  key={it.key}
-                  ref={v.measureElement}
-                  data-index={it.index}
-                  className={cn(
-                    'absolute top-0 left-0 flex w-full flex-col',
-                    it.index > 0 && 'pt-4',
-                  )}
-                  style={{ transform: `translateY(${it.start}px)` }}
-                >
-                  {row.item ? (
-                    <ItemView item={row.item} />
-                  ) : (
-                    <DayLine at={row.day!} />
-                  )}
-                </div>
-              )
-            })}
-          </div>
-        )}
-        {children}
       </div>
       {waiting.length > 0 && <Dock sid={sid} items={waiting} />}
-    </>
+    </div>
   )
 }

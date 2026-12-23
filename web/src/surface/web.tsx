@@ -1,12 +1,27 @@
 import { useQuery } from '@tanstack/react-query'
-import { Loader2 } from 'lucide-react'
-import { OrgSwitcher } from '@/components/app-shell'
+import { lazy, Suspense, useSyncExternalStore } from 'react'
 import { BillingWarningBanner, HaltModal } from '@/components/billing-surfaces'
+import { WorkSkeleton } from '@/components/work-skeleton'
 import { Button } from '@/components/ui/button'
 import { useAuth } from '@/hooks/useAuth'
 import { AccountMenu } from './AccountMenu'
 import type { Host } from './host'
 import { Surface } from './Surface'
+import { isInspect, ROUTE_EVENT } from './inspect/route'
+
+// Inspect (work 026, 4.4): every thread, raw, its own page and its own chunk.
+const Inspect = lazy(() => import('./inspect/Inspect'))
+
+// Whether the address is Inspect's: the browser's moves and the page's own.
+function subscribeRoute(cb: () => void) {
+  addEventListener('popstate', cb)
+  addEventListener(ROUTE_EVENT, cb)
+  return () => {
+    removeEventListener('popstate', cb)
+    removeEventListener(ROUTE_EVENT, cb)
+  }
+}
+const inInspect = () => isInspect(BASE, location.pathname)
 
 // The web tab (spec 25): a lazy route of the dashboard, inside its auth gate,
 // that owns the whole page. In development and previews, `?fake` shows it
@@ -36,7 +51,9 @@ async function makeHost(fake: string | null, email?: string): Promise<Host> {
   }
   // The principal as the server names it (`usr_…`, not the dashboard's user
   // id): every feed frame carries it, and the client drops frames that differ.
-  const feed = await fetch(`${API}/feed?kinds=pref`, { credentials: 'include' })
+  const feed = await fetch(`${API}/feed?kinds=pref&things=1`, {
+    credentials: 'include',
+  })
   if (feed.status === 401) return login()
   if (!feed.ok) throw new Error(`feed ${feed.status}`)
   const { org, subject } = (await feed.json()) as {
@@ -54,22 +71,10 @@ async function makeHost(fake: string | null, email?: string): Promise<Host> {
   })
 }
 
-// The org the surface is in, and the dashboard's switcher where there are more.
-function Org() {
-  const { user } = useAuth()
-  const orgs = user?.orgs ?? []
-  if (orgs.length > 1) return <OrgSwitcher />
-  const active = orgs.find((o) => o.isActive) ?? orgs[0]
-  return active ? (
-    <span className="text-muted-foreground text-meta truncate">
-      {active.name}
-    </span>
-  ) : null
-}
-
 export default function WebSurface() {
   const { user } = useAuth()
   const fake = new URLSearchParams(location.search).get('fake')
+  const inspect = useSyncExternalStore(subscribeRoute, inInspect)
   // One host per org: switching org clears the query cache (useAuth), so the
   // surface is made again for the new principal. Never refetched otherwise.
   const {
@@ -87,11 +92,16 @@ export default function WebSurface() {
     refetchOnWindowFocus: false,
     refetchOnReconnect: false,
   })
+  if (host && inspect)
+    return (
+      <Suspense fallback={<WorkSkeleton />}>
+        <Inspect host={host} base={BASE} />
+      </Suspense>
+    )
   if (host)
     return (
       <Surface
         host={host}
-        account={<Org />}
         me={<AccountMenu />}
         banner={
           <>
@@ -101,23 +111,18 @@ export default function WebSurface() {
         }
       />
     )
+  if (!isError) return <WorkSkeleton />
   return (
-    <div className="bg-background text-muted-foreground fixed inset-0 flex flex-col items-center justify-center gap-3 text-sm">
-      {isError ? (
-        <>
-          <p>Could not reach your computer.</p>
-          <Button
-            size="sm"
-            variant="outline"
-            disabled={isFetching}
-            onClick={() => void refetch()}
-          >
-            Try again
-          </Button>
-        </>
-      ) : (
-        <Loader2 className="size-5 animate-spin" aria-label="Loading" />
-      )}
+    <div className="surface bg-background text-foreground fixed inset-0 flex flex-col items-center justify-center gap-3 text-sm">
+      <p>Could not reach your computer.</p>
+      <Button
+        size="sm"
+        variant="outline"
+        disabled={isFetching}
+        onClick={() => void refetch()}
+      >
+        Try again
+      </Button>
     </div>
   )
 }

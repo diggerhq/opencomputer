@@ -158,7 +158,7 @@ const event = (seq: number, sessionId = SID): ApiEvent => ({
   data: {},
 });
 
-function fixture(options: { protocol?: number | null; status?: "ready" | "asleep" | "not_set_up"; admitted?: boolean | "throws"; ticketKey?: boolean; wireUrl?: string; events?: Record<string, any>[]; telemetry?: ApiTelemetry; routeSession?: SessionsApiDeps["routeSession"]; secretsFor?: SessionsApiDeps["secretsFor"] } = {}) {
+function fixture(options: { protocol?: number | null; status?: "ready" | "asleep" | "not_set_up"; admitted?: boolean | "throws"; ticketKey?: boolean; wireUrl?: string; events?: Record<string, any>[]; telemetry?: ApiTelemetry; routeSession?: SessionsApiDeps["routeSession"]; planRefusal?: string; secretsFor?: SessionsApiDeps["secretsFor"] } = {}) {
   const sql = sqlStorage();
   sql.exec(`
     CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -218,6 +218,7 @@ function fixture(options: { protocol?: number | null; status?: "ready" | "asleep
       state.wakes++;
     },
     computerStatus: () => options.status ?? "ready",
+    planRefusal: async () => options.planRefusal,
     admitted: async (row) => {
       state.admissions.push(row.sessionId);
       if (options.admitted === "throws") throw new Error("billing down");
@@ -369,6 +370,21 @@ describe("writes: every one through the inbox and the drain (spec 36.2, 36.3)", 
     expect(frames[1]).not.toHaveProperty("attachments");
   });
 
+  it("a Slack turn routes its model as the Slack user who posted it; a body from any other caller names nobody", async () => {
+    const routed: Array<[string | undefined, string | undefined]> = [];
+    const f = fixture({ routeSession: async (session, member, slackUser) => (routed.push([member, slackUser]), { session }) });
+    await created(f);
+    f.answers.set("turns.send", () => ({ result: { turn: {}, delivery: "started", duplicate: false, seq: 1 } }));
+    const fromSlack = { ...entry("tn_4m8q2x7c1v9b", "turn", { input: "hi", slack: { userId: "U2" } }), actor: { subject: "usr_linked", kind: "member" as const, via: "slack" as const, admin: false } };
+    f.logOf(SID).entries = [fromSlack, entry("tn_4m8q2x7c1v9c", "turn", { input: "hi", slack: { userId: "U1" } })];
+    await f.api.drain(SID);
+    // The deliveries' routes (a `start` before them routes as the owner).
+    expect(routed.slice(-2)).toEqual([
+      ["usr_linked", "U2"],
+      [OWNER, undefined],
+    ]);
+  });
+
   it("a session's runner resumes its conversation: the reported sdkSessionId rides on the frame's session", async () => {
     const f = fixture();
     await created(f);
@@ -416,6 +432,16 @@ describe("writes: every one through the inbox and the drain (spec 36.2, 36.3)", 
     expect(f.logOf(SID).outcomes).toEqual([{ id: "ie_0000000000000001", outcome: { ok: false, code: "insufficient_credits", message: "Your organization is out of credits." } }]);
     expect(f.state.wakes).toBe(0);
     expect(f.api.owes()).toBe(true); // the runner's `start` still waits for a host; it wakes nothing
+  });
+
+  it("a trial with no plan connected is refused before its computer is woken, whatever its credits", async () => {
+    const f = fixture({ planRefusal: "Connect your Claude or ChatGPT plan.", protocol: null, status: "asleep" });
+    await created(f);
+    f.logOf(SID).entries = [entry("ie_0000000000000001", "turn", { input: "hi" })];
+    await f.api.drain(SID);
+    await Promise.all(f.pending());
+    expect(f.logOf(SID).outcomes).toEqual([{ id: "ie_0000000000000001", outcome: { ok: false, code: "model_refused", message: "Connect your Claude or ChatGPT plan." } }]);
+    expect(f.state.wakes).toBe(0);
   });
 
   it("refused turns leave the entries that spend nothing, and those still wake the machine", async () => {

@@ -2,10 +2,12 @@ import type { Principal, Storage } from '@opencomputer/sdk/computer'
 
 // The client's storage over IndexedDB: one object store of JSON values, in a
 // database named by principal (spec 26.3). Reopens once when Safari drops the
-// connection.
+// connection. Not the database of the tree beside this one (`../surface`,
+// `oc-surface:`): that one holds the rows of tracks, and a cursor into a feed
+// read without `things`, which this tree must not resume.
 
 export function idbStorage(p: Principal): Storage & { drop(): Promise<void> } {
-  const name = `oc-surface:${p.org}:${p.subject}`
+  const name = `oc-things:${p.org}:${p.subject}`
   let db: Promise<IDBDatabase> | null = null
   const open = () =>
     (db ??= new Promise<IDBDatabase>((resolve, reject) => {

@@ -18,17 +18,18 @@ import { attachmentsOf } from "../../attachments/store.js";
 import type { ComputerEdgeEnv } from "../../actors/computer/config.js";
 import { isSessionId } from "../../ids/session-ids.js";
 import { TICKET_MAX_SESSIONS } from "../../wire/ticket.js";
-import type { ApiOp, ApiReply, ApiRequest } from "../../actors/computer/contract.js";
+import type { ApiOp, ApiReply, ApiRequest, SessionComputerOp } from "../../actors/computer/contract.js";
 import type { SecretsApiOp } from "../../actors/computer/held-for-org/secrets/secrets-store.js";
 import { Reply } from "./reply.js";
 import { bodyOf } from "./request-body.js";
 import { requestFact, timedDo, timedStub } from "./request-facts.js";
 import { ACTOR_OPS, matchApiRoute, scopeOf } from "./route-table.js";
+import { appTurnData, emitAppTurn } from "./app-telemetry.js";
 import { actorRoute } from "./session-routes.js";
 
 /** What api-http needs of the Computer DO stub. */
 export interface ComputerApiStub {
-  computerApi(accountId: string, caller: ApiRequest, op: ApiOp | SecretsApiOp): Promise<ApiReply>;
+  computerApi(accountId: string, caller: ApiRequest, op: ApiOp | SecretsApiOp | SessionComputerOp): Promise<ApiReply>;
 }
 
 const REQUEST_ID = /^req_[0-9A-Za-z_-]{4,60}$/;
@@ -99,7 +100,8 @@ async function routeApi(
   if (ACTOR_OPS.has(route.op)) {
     // `Session.owner`'s name and email: the credential's, for a person or their key.
     const person = p.kind === "member" || p.kind === "key" ? { name: identity.userName ?? null, email: identity.userEmail ?? null } : undefined;
-    return actorRoute(request, env, p, person, route, idem, out, waitUntil);
+    const analyticsUserId = p.kind === "member" || p.kind === "key" ? identity.userId : undefined;
+    return actorRoute(request, env, p, person, route, idem, out, waitUntil, analyticsUserId);
   }
   // The Computer's own routes (secrets, tickets), as the same principal.
   const ua = request.headers.get("user-agent");
@@ -112,10 +114,16 @@ async function routeApi(
     requestId: out.requestId,
     userAgent: ua,
   };
-  const call = (op: ApiOp | SecretsApiOp) => computer.computerApi(accountId, caller, op).then((reply) => out.of(reply));
+  const call = (op: ApiOp | SecretsApiOp | SessionComputerOp) => computer.computerApi(accountId, caller, op).then((reply) => out.of(reply));
 
   if (route.op === "secrets") return out.error(409, "feature_unavailable", "Only organization secrets can be set over this API for now.", { feature: "secrets" });
   if (route.op === "secrets.list") return call({ op: "secrets.list" });
+  if (route.op === "computer.get") {
+    // Inspect's computer read: Org judges who may see the session (else 404); the Computer answers without waking.
+    const sessionId = route.sessionId!;
+    if (!isSessionId(sessionId) || !(await timedDo(out.facts, orgOf(env, p.org).getSession(p, sessionId))).ok) return out.error(404, "session_not_found", "No such session.");
+    return call({ op: "session.computer", sessionId });
+  }
   if (route.op.startsWith("secrets.session.")) {
     // A session's own layer: Org judges who may see the session (else 404); the Computer holds its runner.
     const sessionId = route.sessionId!;
@@ -146,6 +154,15 @@ async function routeApi(
     const parsed = await bodyOf(request);
     if ("error" in parsed) return out.error(...parsed.error);
     body = parsed.value;
+  }
+  if (route.op === "telemetry") {
+    const fact = appTurnData(body);
+    if ("error" in fact) return out.error(400, "invalid_request", fact.error);
+    // Only a session the caller may see: Org judges, as for every per-session route.
+    if (!(await timedDo(out.facts, orgOf(env, p.org).getSession(p, String(fact.data.session_id)))).ok) return out.error(404, "session_not_found", "No such session.");
+    const sent = emitAppTurn(env, p, fact.data);
+    if (waitUntil) waitUntil(sent);
+    return out.send(202, { accepted: true });
   }
   if (route.op === "ticket") {
     // Owner first (spec 36.1): a ticket names only sessions the caller may use; the relay checks again on attach.

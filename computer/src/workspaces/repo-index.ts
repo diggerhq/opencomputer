@@ -7,7 +7,7 @@
 // unchanged); at most LIMIT rows, most recently pushed first, the rest named
 // on one line; descriptions are one line (definition.ts bounds them).
 
-import { type RepoDef, repoSlug } from './definition.js';
+import { isMemory, type RepoDef, repoSlug } from './definition.js';
 
 const LIMIT = 50;
 
@@ -15,7 +15,8 @@ export const INDEX_HEADING = '## Repositories in this workspace';
 
 /** Markdown for the index, or undefined when every published repository is checked out. */
 export function repoIndex(repos: RepoDef[], checkedOut: Set<string>, limit = LIMIT): string | undefined {
-  const listed = repos.filter((r) => !r.unpublished);
+  // The memory repository has its own section (memory.ts).
+  const listed = repos.filter((r) => !r.unpublished && !isMemory(r));
   if (listed.every((r) => checkedOut.has(r.name))) return undefined;
   const sorted = [...listed].sort((a, b) => {
     const here = Number(checkedOut.has(b.name)) - Number(checkedOut.has(a.name));

@@ -9,9 +9,12 @@
 // At a browser signup the callback reads the cookie defensively (a bad or
 // missing cookie never blocks login), stores one `signup_attribution` row with
 // its channel, and sends PostHog a `signed_up` event with the same non-PII
-// properties. Keep the encoding in step with the site's copy.
+// properties. A web signup also goes to Meta as CompleteRegistration
+// (meta_capi.ts), with the Meta click and browser ids it keeps for a later
+// Purchase. Keep the encoding in step with the site's copy.
 
 import type { BillingEventsEnv } from "./billing_events";
+import { fbcFromClick, sendMetaEvent } from "./meta_capi";
 
 export const FIRST_TOUCH_COOKIE = "oc_ft";
 export const FIRST_TOUCH_MAX_AGE_SEC = 90 * 24 * 60 * 60;
@@ -213,6 +216,27 @@ export interface SignupAttributionInput {
   planIntent: string | null;
   /** The raw `oc_ft` cookie value; null when the signup carried none. */
   cookie: string | null;
+  /** True when the address's domain is not a mailbox provider. The address itself is not stored or sent. */
+  workEmail?: boolean;
+  /** Meta's `_fbc` and `_fbp` cookies, the browser's user agent and IP (sent to Meta, the IP never stored). */
+  meta?: { fbc: string | null; fbp: string | null; userAgent: string | null; ip: string | null };
+}
+
+const META_ID = /^fb\.\d\.\d+\.[A-Za-z0-9_.-]{1,500}$/;
+
+/** The Meta match keys a signup request carries: the Pixel's cookies, user agent and IP. */
+export function metaMatchFromRequest(req: Request): NonNullable<SignupAttributionInput["meta"]> {
+  const cookies = req.headers.get("cookie");
+  const id = (name: string) => {
+    const v = readCookie(cookies, name);
+    return v && META_ID.test(v) ? v : null;
+  };
+  return {
+    fbc: id("_fbc"),
+    fbp: id("_fbp"),
+    userAgent: clean(req.headers.get("user-agent"), 400) ?? null,
+    ip: clean(req.headers.get("cf-connecting-ip"), 64) ?? null,
+  };
 }
 
 export interface SignupAttributionEnv extends BillingEventsEnv {
@@ -244,19 +268,23 @@ export function signupAttributionRow(input: SignupAttributionInput, nowSec: numb
     auth_method: clean(typeof input.authMethod === "string" ? input.authMethod : null, 40) ?? null,
     plan_intent: input.planIntent,
     created_at: nowSec,
+    fbc: input.meta?.fbc ?? fbcFromClick(ft?.fbclid, ft?.ts),
+    fbp: input.meta?.fbp ?? null,
+    user_agent: input.meta?.userAgent ?? null,
   };
 }
 
 export type SignupAttributionRow = ReturnType<typeof signupAttributionRow>;
 
-/** The PostHog `signed_up` capture: the row minus click ids, which become booleans. */
-export function signupPostHogEvent(token: string, row: SignupAttributionRow, orgId: string): Record<string, unknown> {
+/** The PostHog `signed_up` capture: the row minus click ids, which become booleans; Meta's ids and the user agent stay out. */
+export function signupPostHogEvent(token: string, row: SignupAttributionRow, orgId: string, workEmail = false): Record<string, unknown> {
   const properties: Record<string, unknown> = {
     channel: row.channel,
     client: row.client,
     has_gclid: row.gclid !== null,
     has_fbclid: row.fbclid !== null,
     has_li_fat_id: row.li_fat_id !== null,
+    work_email: workEmail,
     org_id: orgId,
     $groups: { organization: orgId },
   };
@@ -288,14 +316,15 @@ export async function recordSignupAttribution(env: SignupAttributionEnv, input: 
       `INSERT INTO signup_attribution (
          user_id, utm_source, utm_medium, utm_campaign, utm_term, utm_content,
          gclid, fbclid, li_fat_id, ref, referrer, landing_path, first_seen_at,
-         channel, client, auth_method, plan_intent, created_at)
-       VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)
+         channel, client, auth_method, plan_intent, created_at, fbc, fbp, user_agent)
+       VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21)
        ON CONFLICT(user_id) DO NOTHING`,
     )
       .bind(
         row.user_id, row.utm_source, row.utm_medium, row.utm_campaign, row.utm_term, row.utm_content,
         row.gclid, row.fbclid, row.li_fat_id, row.ref, row.referrer, row.landing_path, row.first_seen_at,
         row.channel, row.client, row.auth_method, row.plan_intent, row.created_at,
+        row.fbc, row.fbp, row.user_agent,
       )
       .run();
     if (!result.meta?.changes) return;
@@ -303,13 +332,22 @@ export async function recordSignupAttribution(env: SignupAttributionEnv, input: 
     console.error(`signup attribution: insert failed for ${input.userId}`, err instanceof Error ? err.message : "");
     return;
   }
+  if (input.client === "web") {
+    await sendMetaEvent(env, {
+      name: "CompleteRegistration",
+      id: `signup:${row.user_id}`,
+      timeSec: row.created_at,
+      sourceUrl: "https://app.opencomputer.dev/",
+      user: { externalId: row.user_id, fbc: row.fbc, fbp: row.fbp, userAgent: row.user_agent, ip: input.meta?.ip },
+    });
+  }
   const token = env.POSTHOG_PROJECT_TOKEN?.trim();
   if (!token) return;
   try {
     const res = await fetch(`${(env.POSTHOG_HOST?.trim() || DEFAULT_POSTHOG_HOST).replace(/\/+$/, "")}/i/v0/e/`, {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify(signupPostHogEvent(token, row, input.orgId)),
+      body: JSON.stringify(signupPostHogEvent(token, row, input.orgId, input.workEmail === true)),
       signal: AbortSignal.timeout(POSTHOG_TIMEOUT_MS),
     });
     await res.body?.cancel().catch(() => {});

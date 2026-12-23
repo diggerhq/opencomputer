@@ -26,6 +26,17 @@ const projectsApi = vi.hoisted(() => ({
 vi.mock('./api', () => projectsApi)
 const capture = vi.hoisted(() => vi.fn())
 vi.mock('posthog-js', () => ({ default: { capture } }))
+// Billing (the setup paywall, 169). Unset, it fails like a legacy org's 404:
+// no plan to ask for, so no pay step.
+const billingApi = vi.hoisted(() => ({
+  getAutumnBilling: vi.fn(),
+  getBillingPromo: vi.fn(),
+  autumnSubscribeUsagePlan: vi.fn(),
+}))
+vi.mock('@/api/client', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/api/client')>()),
+  ...billingApi,
+}))
 
 const { default: ComputerPage } = await import('./Computer')
 const { AuthContext } = await import('@/hooks/useAuth')
@@ -143,10 +154,13 @@ describe('Computer page', () => {
     for (const fn of [
       ...Object.values(computerApi),
       ...Object.values(projectsApi),
+      ...Object.values(billingApi),
       capture,
     ]) {
       fn.mockReset()
     }
+    billingApi.getAutumnBilling.mockRejectedValue(new Error('404'))
+    billingApi.getBillingPromo.mockRejectedValue(new Error('404'))
     computerApi.getComputerSessions.mockResolvedValue([])
     localStorage.clear()
   })
@@ -174,6 +188,7 @@ describe('Computer page', () => {
                 <Route path="getting-started" element={<ProjectsHome />} />
                 <Route path="automations" element={<ProjectsHome list />} />
                 <Route path="computer" element={<ComputerPage />} />
+                <Route path="computer/work/*" element={<div />} />
                 <Route path="computer/work/new" element={<div />} />
                 <Route path="computer/work/t/:id" element={<div />} />
               </Routes>
@@ -199,27 +214,23 @@ describe('Computer page', () => {
   }
 
   it.each(['/', '/getting-started'])(
-    'sends existing workspaces into Computer setup from %s',
+    'sends a workspace that already has projects to work from %s',
     async (url) => {
       projectsApi.getManagedProjects.mockResolvedValue([existingProject])
       computerApi.getComputer.mockResolvedValue(empty)
       render(url, 'computer')
-      await settle(() => location() === '/computer', 'Computer override')
-      await settle(
-        () => container.textContent?.includes('Set up your computer') === true,
-        'setup',
-      )
+      await settle(() => location() === '/computer/work', 'work')
+      expect(container.textContent).not.toContain('Set up your computer')
       expect(computerApi.createComputer).not.toHaveBeenCalled()
-      expect(projectsApi.getManagedProjects).not.toHaveBeenCalled()
     },
   )
 
-  it('can reach Computer setup even when the project service fails', async () => {
+  it('lands on work when the project service fails instead of flashing setup', async () => {
     projectsApi.getManagedProjects.mockRejectedValue(new Error('unavailable'))
     computerApi.getComputer.mockResolvedValue(empty)
     render('/', 'computer')
-    await settle(() => location() === '/computer', 'Computer override')
-    expect(projectsApi.getManagedProjects).not.toHaveBeenCalled()
+    await settle(() => location() === '/computer/work', 'work')
+    expect(container.textContent).not.toContain('Set up your computer')
   })
 
   it('preserves explicit automation access with the Computer override', async () => {
@@ -246,14 +257,22 @@ describe('Computer page', () => {
     expect(location()).toBe('/automations')
   })
 
-  it('preserves default routing for existing workspaces when the override is cleared', async () => {
+  it('opens work for an existing workspace when the override is cleared', async () => {
     projectsApi.getManagedProjects.mockResolvedValue([existingProject])
+    computerApi.getComputer.mockResolvedValue(empty)
     render('/', null)
-    await settle(
-      () => container.textContent?.includes('Support') === true,
-      'project list',
-    )
-    expect(location()).toBe('/')
+    await settle(() => location() === '/computer/work', 'work')
+    expect(container.textContent).not.toContain('Support')
+    expect(container.textContent).not.toContain('Set up your computer')
+  })
+
+  it('opens a finished computer on work', async () => {
+    projectsApi.getManagedProjects.mockResolvedValue([existingProject])
+    computerApi.getComputer.mockResolvedValue(onboarded)
+    computerApi.getComputerSessions.mockResolvedValue([doneSession])
+    render('/')
+    await settle(() => location() === '/computer/work', 'work landing')
+    expect(projectsApi.getManagedProjects).not.toHaveBeenCalled()
   })
 
   it('does not bypass the Computer availability gate', async () => {
@@ -329,6 +348,7 @@ describe('Computer page', () => {
     expect(current.textContent).toContain('Give it its first task')
     expect(container.textContent).toContain('Skipped for now')
     expect(localStorage.getItem('computer.setup.githubSkipped')).toBe('1')
+    expect(capture).toHaveBeenCalledWith('computer.setup.github_skipped')
     // Still nothing created: the first session does that.
     expect(computerApi.createComputer).not.toHaveBeenCalled()
 
@@ -620,12 +640,32 @@ describe('Computer page', () => {
     await settle(() => location() === '/computer', 'clean URL')
   })
 
-  it('sends an organization without projects to its computer', async () => {
+  it('shows setup for a workspace with no projects and no sessions', async () => {
     projectsApi.getManagedProjects.mockResolvedValue([])
     computerApi.getComputer.mockResolvedValue(provisioning)
 
     render('/')
-    await settle(() => location() === '/computer', 'redirect to /computer')
+    await settle(
+      () => container.textContent?.includes('Set up your computer') === true,
+      'setup',
+    )
+    expect(location()).toBe('/')
+    expect(container.textContent).not.toContain('PREVIEW')
+  })
+
+  it('skips setup on a new device when a session already exists', async () => {
+    projectsApi.getManagedProjects.mockResolvedValue([])
+    computerApi.getComputer.mockResolvedValue({
+      ...empty,
+      computer: provisioning.computer,
+    })
+    computerApi.getComputerSessions.mockResolvedValue([doneSession])
+    localStorage.removeItem('computer.setup.githubSkipped')
+
+    render('/')
+    await settle(() => location() === '/computer/work', 'work')
+    expect(container.textContent).not.toContain('Set up your computer')
+    expect(projectsApi.getManagedProjects).not.toHaveBeenCalled()
   })
 
   it('lists the work, live first, once onboarded', async () => {
@@ -896,5 +936,222 @@ describe('Computer page', () => {
     expect(
       container.querySelector('section[aria-label="Connect Slack"]'),
     ).toBeNull()
+  })
+
+  describe('the setup paywall (169)', () => {
+    const fromNow = (days: number) =>
+      new Date(Date.now() + days * 86_400_000).toISOString()
+    const billing = (over: Record<string, unknown> = {}) => ({
+      creditsRemainingCents: 0,
+      creditBreakdown: {
+        available: true,
+        planRemainingCents: 0,
+        topupRemainingCents: 0,
+        otherRemainingCents: 0,
+        planResetsAt: null,
+      },
+      concurrencyPlan: 'base',
+      usagePlan: 'base',
+      isHalted: false,
+      haltReason: null,
+      trialStartedAt: null,
+      trialEndsAt: null,
+      hasToppedUp: false,
+      hasPaidSubscription: false,
+      autoTopup: null,
+      ...over,
+    })
+    const firstMonth = {
+      id: 'max_first_month',
+      active: true,
+      endsAt: null,
+      earlyCap: 0,
+      earlyLeft: 0,
+      plans: {
+        max: {
+          price: 20,
+          minutes: 25_000,
+          normalPrice: 200,
+          normalMinutes: 25_000,
+        },
+      },
+      eligible: true,
+      claim: null,
+    }
+    const button = (text: string) =>
+      [...container.querySelectorAll('button')].find((b) =>
+        b.textContent?.includes(text),
+      )
+
+    beforeEach(() => {
+      billingApi.getBillingPromo.mockResolvedValue(firstMonth)
+    })
+
+    it('stops a new unpaid org at the plan, after GitHub, with no way past it', async () => {
+      // As signup leaves it: halted with no plan (169).
+      billingApi.getAutumnBilling.mockResolvedValue(
+        billing({ isHalted: true, haltReason: 'no_plan' }),
+      )
+      billingApi.autumnSubscribeUsagePlan.mockReturnValue(new Promise(() => {}))
+      projectsApi.getManagedProjects.mockResolvedValue([])
+      computerApi.getComputer.mockResolvedValue(empty)
+      localStorage.setItem('computer.setup.githubSkipped', '1')
+
+      render('/')
+      await settle(
+        () => container.textContent?.includes('the first month') === true,
+        'pay step',
+      )
+      expect(location()).toBe('/')
+      expect(container.textContent).toContain('Step 2 of 3')
+      expect(container.textContent).toContain('Subscribe to Max')
+      expect(container.textContent).toContain(
+        '$20the first month, then $200/mo',
+      )
+      expect(container.textContent).toContain('25,000 min of work a month')
+      // No skipping it, and no first session before it.
+      expect(button('Skip')).toBeUndefined()
+      expect(container.textContent).not.toContain('Start your first session')
+      expect(capture).toHaveBeenCalledWith('computer.setup.step_shown', {
+        step: 'pay',
+      })
+
+      act(() => button('Subscribe to Max')!.click())
+      await settle(
+        () => billingApi.autumnSubscribeUsagePlan.mock.calls.length === 1,
+        'checkout',
+      )
+      expect(billingApi.autumnSubscribeUsagePlan).toHaveBeenCalledWith(
+        'max',
+        'setup',
+      )
+    })
+
+    it('quotes $200/mo to an org that has had its first month', async () => {
+      billingApi.getAutumnBilling.mockResolvedValue(billing())
+      billingApi.getBillingPromo.mockResolvedValue({
+        ...firstMonth,
+        eligible: false,
+      })
+      projectsApi.getManagedProjects.mockResolvedValue([])
+      computerApi.getComputer.mockResolvedValue(empty)
+      localStorage.setItem('computer.setup.githubSkipped', '1')
+
+      render('/')
+      await settle(
+        () => container.textContent?.includes('Subscribe to Max') === true,
+        'pay step',
+      )
+      await settle(
+        () => container.textContent?.includes('$200a month') === true,
+        'price',
+      )
+      expect(container.textContent).not.toContain('the first month')
+    })
+
+    it('keeps GitHub first', async () => {
+      billingApi.getAutumnBilling.mockResolvedValue(billing())
+      projectsApi.getManagedProjects.mockResolvedValue([])
+      computerApi.getComputer.mockResolvedValue(empty)
+
+      render('/')
+      await settle(
+        () => container.textContent?.includes('Skip for now') === true,
+        'github step',
+      )
+      expect(container.textContent).toContain('Step 1 of 3')
+    })
+
+    it('leaves the plan out of setup while a trial runs', async () => {
+      billingApi.getAutumnBilling.mockResolvedValue(
+        billing({
+          usagePlan: 'trial',
+          trialStartedAt: fromNow(-1),
+          trialEndsAt: fromNow(2),
+        }),
+      )
+      projectsApi.getManagedProjects.mockResolvedValue([])
+      computerApi.getComputer.mockResolvedValue(empty)
+      localStorage.setItem('computer.setup.githubSkipped', '1')
+
+      render('/')
+      await settle(
+        () =>
+          container.textContent?.includes('Start your first session') === true,
+        'start step',
+      )
+      expect(container.textContent).toContain('Step 2 of 2')
+      expect(container.textContent).not.toContain('Subscribe to Max')
+    })
+
+    it('sends an org whose trial ended back to the plan, even with work', async () => {
+      billingApi.getAutumnBilling.mockResolvedValue(
+        billing({
+          usagePlan: 'trial',
+          isHalted: true,
+          haltReason: 'trial_days',
+          trialStartedAt: fromNow(-4),
+          trialEndsAt: fromNow(-1),
+        }),
+      )
+      computerApi.getComputer.mockResolvedValue(onboarded)
+      computerApi.getComputerSessions.mockResolvedValue([doneSession])
+
+      render('/', 'automations')
+      await settle(
+        () => container.textContent?.includes('Subscribe to Max') === true,
+        'pay step',
+      )
+      expect(location()).toBe('/')
+      expect(container.textContent).toContain('Step 2 of 3')
+    })
+
+    it('waits on billing before choosing where to land', async () => {
+      billingApi.getAutumnBilling.mockReturnValue(new Promise(() => {}))
+      computerApi.getComputer.mockResolvedValue(onboarded)
+      computerApi.getComputerSessions.mockResolvedValue([doneSession])
+
+      render('/')
+      for (let i = 0; i < 5; i += 1) {
+        await act(async () => {
+          await new Promise((resolve) => setTimeout(resolve, 0))
+        })
+      }
+      expect(location()).toBe('/')
+      expect(container.textContent).not.toContain('Set up your computer')
+    })
+
+    it("moves on from Stripe's return once the plan is in", async () => {
+      billingApi.getAutumnBilling.mockResolvedValue(billing())
+      projectsApi.getManagedProjects.mockResolvedValue([])
+      computerApi.getComputer.mockResolvedValue(empty)
+      localStorage.setItem('computer.setup.githubSkipped', '1')
+
+      render('/?usage-plan=max&promo=max_first_month')
+      await settle(
+        () => container.textContent?.includes('Activating Max') === true,
+        'activating',
+      )
+      expect(location()).toBe('/?usage-plan=max&promo=max_first_month')
+
+      billingApi.getAutumnBilling.mockResolvedValue(
+        billing({ usagePlan: 'max', hasPaidSubscription: true }),
+      )
+      await act(async () => {
+        await client.invalidateQueries({ queryKey: ['autumn-billing'] })
+      })
+      await settle(
+        () =>
+          container.textContent?.includes('Start your first session') === true,
+        'start step',
+      )
+      expect(location()).toBe('/')
+      expect(container.textContent).toContain('Step 3 of 3')
+      expect(container.textContent).toContain('Max · 25,000 min a month')
+      expect(capture).toHaveBeenCalledWith(
+        'plan_activated',
+        expect.objectContaining({ plan: 'max' }),
+      )
+    })
   })
 })

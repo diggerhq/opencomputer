@@ -108,7 +108,8 @@ describe("computer routes", () => {
     const welcomed = nextMessage(socket, "welcome");
     socket.send(JSON.stringify({ t: "hello", protocol: 6, hostId: ACCOUNT, version: "test", sessions: [] }));
     const welcome = await welcomed;
-    expect(welcome).toMatchObject({ protocol: CALVIN_PROTOCOL_VERSION, people: [], credentials: { slackBotToken: "" } });
+    // A host at protocol 6 is welcomed at 6 (the agreed protocol: min of the two; work 168).
+    expect(welcome).toMatchObject({ protocol: 6, people: [], credentials: { slackBotToken: "" } });
     // No managed key bound for the organization yet: the shared key, on Anthropic.
     expect(welcome.credentials.anthropicBaseUrl).toBeUndefined();
     // Telemetry is off (work 054: no TELEMETRY_SIGNING_KEY): no host credential.
@@ -136,18 +137,18 @@ describe("computer routes", () => {
     const state = authorize.searchParams.get("state")!;
 
     const forged = await SELF.fetch(`${ORIGIN}/v1/computer/slack/callback?code=x&state=${encodeURIComponent(`${state.split(".")[0]}.${"x".repeat(43)}`)}`, { redirect: "manual" });
-    expect(forged.headers.get("location")).toBe("https://app.example/computer?slack=error&reason=invalid_state");
+    expect(forged.headers.get("location")).toBe("https://app.example/?slack=error&reason=invalid_state");
     const cancelled = await SELF.fetch(`${ORIGIN}/v1/computer/slack/callback?error=access_denied&state=${state}`, { redirect: "manual" });
-    expect(cancelled.headers.get("location")).toBe("https://app.example/computer?slack=error&reason=access_denied");
+    expect(cancelled.headers.get("location")).toBe("https://app.example/?slack=error&reason=access_denied");
 
     const credentialsFrame = nextMessage(socket, "credentials");
     const callback = await SELF.fetch(`${ORIGIN}/v1/computer/slack/callback?code=good&state=${encodeURIComponent(state)}`, { redirect: "manual" });
     expect(callback.status).toBe(302);
-    expect(callback.headers.get("location")).toBe("https://app.example/computer?slack=connected");
+    expect(callback.headers.get("location")).toBe("https://app.example/?slack=connected");
     expect((await credentialsFrame).credentials).toMatchObject({ slackBotToken: SLACK_BOT_TOKEN, slackBotUserId: "UBOT", teamId: "T0ACME" });
     // The nonce is spent.
     const replay = await SELF.fetch(`${ORIGIN}/v1/computer/slack/callback?code=good&state=${encodeURIComponent(state)}`, { redirect: "manual" });
-    expect(replay.headers.get("location")).toBe("https://app.example/computer?slack=error&reason=invalid_state");
+    expect(replay.headers.get("location")).toBe("https://app.example/?slack=error&reason=invalid_state");
 
     const linked = await api("/v1/computer");
     expect(linked.body.slack).toEqual({ installed: true, teamId: "T0ACME", teamName: "Acme", botUserId: "UBOT" });
@@ -181,7 +182,7 @@ describe("computer routes", () => {
     // the computer provisioning, and the alarm builds it.
     const callback = await slackInstall(ORG, "join:T0INSTALL:U0INSTALLER");
     expect(callback.status).toBe(302);
-    expect(callback.headers.get("location")).toBe("https://app.example/computer?slack=connected");
+    expect(callback.headers.get("location")).toBe("https://app.example/?slack=connected");
     const after = await org().overview(ORG);
     expect(after.slack).toEqual({ installed: true, teamId: "T0INSTALL", teamName: "Acme", botUserId: "UBOT" });
     // Slack.forHost names the installer and the team (the day-6 unpaid DM goes to the installer).
@@ -203,7 +204,7 @@ describe("computer routes", () => {
       await runDurableObjectAlarm(org());
     }
     expect((await row())?.state).toBe("parked");
-    expect((await slackInstall(ORG, "join:T0INSTALL:U0INSTALLER")).headers.get("location")).toBe("https://app.example/computer?slack=connected");
+    expect((await slackInstall(ORG, "join:T0INSTALL:U0INSTALLER")).headers.get("location")).toBe("https://app.example/?slack=connected");
     expect((await row())?.state).toBe("parked");
   });
 
@@ -458,7 +459,11 @@ describe("computer routes", () => {
       await instance.slackChanged(null, false);
       await instance.slackChanged(slack({ slackUser: "U0INSTALLER", member: null }), false);
       // A linked person's member id finds their Slack user the same way.
-      calls.push(["command", (await instance.command({ org: ORG, subject: member }, { name: "secret" })).reply !== "This command works from Slack."]);
+      const fromSlack = (subject: string, credential: string) => ({ org: ORG, subject, credential: { id: credential, expiresAt: null } });
+      calls.push(["command", (await instance.command(fromSlack(member, member), { name: "secret" })).reply !== "This command works from Slack."]);
+      // From Slack the credential names the Slack user, so model access need not know the link.
+      calls.push(["unlinked", (await instance.command(fromSlack("usr_01j9z8y7x6w5v4t3s2r1q0p9n9", "slack:T0REKEY:U0OTHER"), { name: "secret" })).reply !== "This command works from Slack."]);
+      calls.push(["off Slack", (await instance.command(fromSlack("usr_01j9z8y7x6w5v4t3s2r1q0p9n9", "wos:session"), { name: "secret" })).reply]);
       return calls;
     });
     expect(calls).toEqual([
@@ -466,9 +471,29 @@ describe("computer routes", () => {
       ["unrekey", "U0INSTALLER"],
       ["unrekey", "U0INSTALLER"],
       ["command", true],
+      ["unlinked", true],
+      ["off Slack", "This command works from Slack."],
     ]);
   });
 
+
+  it("serves the Slack-native Connect page with no state change, and takes the link only by form post (work 080)", async () => {
+    const page = await SELF.fetch(`${ORIGIN}/v1/computer/connect`);
+    expect(page.status).toBe(200);
+    expect(page.headers.get("cache-control")).toBe("no-store");
+    const csp = page.headers.get("content-security-policy") ?? "";
+    expect(csp).toMatch(/script-src 'nonce-[0-9a-f]{64}'/);
+    expect(csp).toContain("form-action 'self'");
+    expect(await page.text()).toContain("location.hash");
+
+    const post = (body: string) =>
+      SELF.fetch(`${ORIGIN}/v1/computer/connect`, { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body });
+    // Malformed, unknown and pool links are refused before any computer is asked.
+    expect((await post("org=local&link=short")).status).toBe(404);
+    expect((await post(`org=local&link=${"a".repeat(43)}`)).status).toBe(404);
+    expect((await post(`org=pool_x&link=${"a".repeat(43)}`)).status).toBe(404);
+    expect((await post("x".repeat(4096))).status).toBe(404);
+  });
 });
 
 /** Another organization with `teamId` linked, approved by `installer`. */

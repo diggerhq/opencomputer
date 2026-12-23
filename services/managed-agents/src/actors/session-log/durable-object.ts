@@ -35,7 +35,7 @@ import { hashOf } from "../../encoding/canonical-json.js";
 import { migrate } from "../../durable/migrations.js";
 import { owed, OWED_PURPOSE } from "../../durable/outbox.js";
 import { sqlOf, type Sql } from "../../durable/sql.js";
-import { type AcceptResult, type DeliveredOutcome, type EntryError, type EntryOutcome, type EventPush, type EventsReset, type Inbox, type InboxEntry, type InboxKind, type Summary } from "./contract.js";
+import { type AcceptResult, type DeliveredOutcome, type EntryError, type EntryOutcome, type EventGap, type EventPush, type EventsReset, type TurnTokens, type UsageResult, type UsageTokens, USAGE_MAX_TURNS, type Inbox, type InboxEntry, type InboxKind, type Summary } from "./contract.js";
 import { type ComputerRpc } from "../computer/contract.js";
 import { type LiveRpc } from "../live/contract.js";
 import { type OrgRpc, type SummaryPub } from "../org/contract.js";
@@ -58,8 +58,6 @@ import {
   type AsksQuery,
   EPOCH_TAIL_MAX,
   type EpochTail,
-  type EventsBeforePage,
-  type EventsBeforeQuery,
   type EventsPage,
   type EventsQuery,
   type LogReadRefusal,
@@ -135,6 +133,18 @@ const OCCURRENCES = new Set(["message.received", "ask.opened", "ask.closed", "tu
 const SWEEP_PURPOSE = "sweep";
 
 /** The `by` of an event's actor (spec 34.1), or null without one. */
+/** Why turn `id` ran: the cause its inbox entry was accepted with; null when no entry asked for it. */
+function causeOfTurn(sql: SqlStorage, id: string): string | null {
+  return sql.exec<{ cause: string | null }>("SELECT cause FROM inbox WHERE id = ?", id).toArray()[0]?.cause ?? null;
+}
+
+/** The cause an entry is stored with (design 026 5.7): the platform says its own; anyone else's is who they are. */
+function causeOf(p: Principal, said: string | undefined): string {
+  if (p.kind === "platform") return said ?? "platform:system";
+  if (p.kind === "agent") return `agent:${p.session ?? p.subject}`;
+  return "person";
+}
+
 function byOfActor(actor: ApiEvent["actor"]): string | null {
   if (!actor) return null;
   if (actor.id === "platform" || actor.id === "system" || (actor.via as string) === "platform" || actor.via === "system") return "platform";
@@ -216,8 +226,15 @@ interface EventRow {
   actor: string | null;
   data: string | null;
   blob: string | null;
+  call_id: string | null;
   [key: string]: SqlStorageValue;
 }
+
+/** The tool call an event belongs to: its `data.callId`. */
+const callIdOf = (data: unknown): string | null => {
+  const id = data && typeof data === "object" ? (data as { callId?: unknown }).callId : undefined;
+  return typeof id === "string" && id ? id : null;
+};
 
 type TurnRow = { seq: number; data: string; usage: string | null; [key: string]: SqlStorageValue };
 type AskRow = { seq: number; data: string; [key: string]: SqlStorageValue };
@@ -236,22 +253,6 @@ function byteLength(text: string): number {
 
 const clamp = (value: number | undefined, fallback: number, min: number, max: number) =>
   value === undefined || !Number.isFinite(value) ? fallback : Math.min(max, Math.max(min, Math.floor(value)));
-
-/** An events read's turn and type conditions, as SQL to follow the `seq` one, with their values. */
-function eventsFilter(query: Pick<EventsQuery, "turnId" | "types">): { where: string; params: SqlStorageValue[] } {
-  const where: string[] = [];
-  const params: SqlStorageValue[] = [];
-  if (query.turnId) where.push("turn_id = ?"), params.push(query.turnId);
-  if (query.types?.length) {
-    const exact = query.types.filter((t) => !t.endsWith("*"));
-    const prefixes = query.types.filter((t) => t.endsWith("*")).map((t) => t.slice(0, -1));
-    const any: string[] = [];
-    if (exact.length) any.push(`type IN (${exact.map(() => "?").join(", ")})`), params.push(...exact);
-    for (const p of prefixes) any.push("substr(type, 1, ?) = ?"), params.push(p.length, p);
-    where.push(`(${any.join(" OR ")})`);
-  }
-  return { where: where.map((w) => `AND ${w}`).join(" "), params };
-}
 
 const turnOfRow = (row: TurnRow): TurnRecord => ({
   // Rows written before `trigger` existed get its defaults.
@@ -300,6 +301,11 @@ class SqlFoldStore implements FoldStore {
     return this.turns.get(id) ?? undefined;
   }
   putTurn(record: TurnRecord) {
+    // Why it runs (design 026 5.7): the cause of the entry that asked for it, set once.
+    if (record.turn.cause === undefined) {
+      const cause = causeOfTurn(this.sql, record.turn.id);
+      if (cause !== null) record = { ...record, turn: { ...record.turn, cause } };
+    }
     this.turns.set(record.turn.id, record);
     this.dirtyTurns.add(record.turn.id);
   }
@@ -578,7 +584,7 @@ export class SessionLogDurableObject extends DurableObject<SessionLogEnv> implem
    * `wait`: the caller answers with the entry's outcome (the API's writes, spec 40.2): the drain is
    * awaited, ACCEPT_WAIT_MS at most, and the outcome is the entry's as it then is.
    */
-  async accept(p: Principal, entry: { id: string; kind: InboxKind; body: unknown; trace?: string }, opts: { wait?: boolean } = {}): Promise<AcceptResult> {
+  async accept(p: Principal, entry: { id: string; kind: InboxKind; body: unknown; trace?: string; cause?: string }, opts: { wait?: boolean } = {}): Promise<AcceptResult> {
     const access = await this.accessFor(p);
     if (!access) return { ok: false, code: "not_found" };
     const sessionId = this.sessionId()!;
@@ -598,7 +604,7 @@ export class SessionLogDurableObject extends DurableObject<SessionLogEnv> implem
       }
       const insert = (state: "waiting" | "delivered") =>
         this.sql.exec(
-          `INSERT INTO inbox (id, kind, body, hash, "by", actor, trace, at, state, done_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          `INSERT INTO inbox (id, kind, body, hash, "by", actor, trace, at, state, done_at, cause) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           entry.id,
           entry.kind,
           JSON.stringify(body),
@@ -609,6 +615,7 @@ export class SessionLogDurableObject extends DurableObject<SessionLogEnv> implem
           now,
           state,
           state === "waiting" ? null : now,
+          causeOf(p, entry.cause),
         );
       if (entry.kind === "dismiss") {
         // A dismiss naming a refused entry removes it, and is itself done: nothing goes to the host.
@@ -711,8 +718,9 @@ export class SessionLogDurableObject extends DurableObject<SessionLogEnv> implem
       .toArray()
       .map((row) => {
         const input = row.kind === "turn" ? (JSON.parse(row.body) as { input?: unknown } | null)?.input : null;
-        const error = row.error === null ? null : (JSON.parse(row.error) as { code: string }).code;
-        return { id: row.id, kind: row.kind, by: row.by, at: new Date(row.at).toISOString(), text: typeof input === "string" ? input.slice(0, INBOX_TEXT_CHARS) : null, error };
+        const refusal = row.error === null ? null : (JSON.parse(row.error) as { code: string; message?: unknown });
+        const message = typeof refusal?.message === "string" && refusal.message ? refusal.message.slice(0, INBOX_TEXT_CHARS) : null;
+        return { id: row.id, kind: row.kind, by: row.by, at: new Date(row.at).toISOString(), text: typeof input === "string" ? input.slice(0, INBOX_TEXT_CHARS) : null, error: refusal?.code ?? null, message };
       });
     return { ...this.meta.summary, revision: this.meta.revision, agentTitle: this.meta.summary.title, inbox };
   }
@@ -727,7 +735,7 @@ export class SessionLogDurableObject extends DurableObject<SessionLogEnv> implem
     const org = this.meta.organizationId;
     if (!sessionId || !org) throw new Error("summary: the log does not know its organization");
     const occurrences = this.sql
-      .exec<{ epoch: number; seq: number; kind: string; by: string | null; at: number }>(`SELECT epoch, seq, kind, "by", at FROM occ_pending ORDER BY epoch, seq`)
+      .exec<{ epoch: number; seq: number; kind: string; by: string | null; at: number; cause: string | null }>(`SELECT epoch, seq, kind, "by", at, cause FROM occ_pending ORDER BY epoch, seq`)
       .toArray();
     const pub: SummaryPub = { sessionId, revision: this.meta.revision, summary: this.orgSummary(), occurrences };
     const answer = await this.peers.org(org).acceptSummary(pub);
@@ -773,7 +781,7 @@ export class SessionLogDurableObject extends DurableObject<SessionLogEnv> implem
     const rows = this.sql
       .exec<EventRow>("SELECT * FROM events WHERE seq >= ? AND seq <= ? ORDER BY seq LIMIT ?", m.epochStartSeq, m.ack, EPOCH_TAIL_MAX)
       .toArray();
-    return { epoch: m.logEpoch, startSeq: m.epochStartSeq, lastSeq: m.ack, tail: await this.inflate(rows) };
+    return { epoch: m.logEpoch, startSeq: m.epochStartSeq, lastSeq: m.ack, tail: (await this.inflate(rows)).events };
   }
 
   async progress(identity: SessionLogIdentity, epoch: number, progress: SubagentProgress[]): Promise<void> {
@@ -903,7 +911,7 @@ export class SessionLogDurableObject extends DurableObject<SessionLogEnv> implem
       for (const r of rows) {
         const e = r.event;
         this.sql.exec(
-          "INSERT OR REPLACE INTO events (seq, id, epoch, turn_id, type, created_at, actor, data, blob) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+          "INSERT OR REPLACE INTO events (seq, id, epoch, turn_id, type, created_at, actor, data, blob, call_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
           e.seq,
           e.id,
           epoch,
@@ -913,6 +921,7 @@ export class SessionLogDurableObject extends DurableObject<SessionLogEnv> implem
           r.actor,
           r.data,
           r.blob,
+          callIdOf(e.data),
         );
       }
       const store = new SqlFoldStore(this.sql);
@@ -941,12 +950,14 @@ export class SessionLogDurableObject extends DurableObject<SessionLogEnv> implem
         if (!OCCURRENCES.has(r.event.type)) continue;
         occurred = true;
         this.sql.exec(
-          `INSERT OR REPLACE INTO occ_pending (epoch, seq, kind, "by", at) VALUES (?, ?, ?, ?, ?)`,
+          `INSERT OR REPLACE INTO occ_pending (epoch, seq, kind, "by", at, cause) VALUES (?, ?, ?, ?, ?, ?)`,
           epoch,
           r.event.seq,
           r.event.type,
           byOfActor(r.event.actor),
           Date.parse(r.event.createdAt) || now,
+          // From the turn, which took it when it began: the entry may be swept by the time the turn ends.
+          r.event.turnId ? (store.turn(r.event.turnId)?.turn.cause ?? causeOfTurn(this.sql, r.event.turnId)) : null,
         );
       }
       // Spec 40.3 step 1. Any other append's lastSeq, lastText and lastActiveAt go with the next revision.
@@ -1101,7 +1112,7 @@ export class SessionLogDurableObject extends DurableObject<SessionLogEnv> implem
         .exec<EventRow>("SELECT * FROM events WHERE seq > ? AND seq <= ? ORDER BY seq LIMIT ?", after, upTo, REFOLD_PAGE)
         .toArray();
       if (rows.length === 0) break;
-      const events = await this.inflate(rows);
+      const { events } = await this.inflate(rows);
       folded = foldEvents(sessionId, events, {}, { state: folded.state, store: folded.store });
       after = rows.at(-1)!.seq;
     }
@@ -1165,8 +1176,32 @@ export class SessionLogDurableObject extends DurableObject<SessionLogEnv> implem
       after = 0;
       given = cursor.encode("e", [this.meta.logEpoch, 0]);
     }
+    /** Backward: below this seq. */
+    let below: number | null = null;
+    if (query.before !== undefined && query.after === undefined) {
+      let seq: number | undefined;
+      if (typeof query.before === "number") seq = query.before;
+      else {
+        const parts = cursor.read("e", query.before) as [number, number] | null;
+        if (parts) {
+          const [epoch, at] = parts;
+          const m = this.meta;
+          if (!Number.isInteger(epoch) || epoch > m.logEpoch) return { ok: false, error: "invalid_cursor" };
+          if (epoch < m.logEpoch) {
+            // An older epoch's cursor: good only below the first seq a later epoch wrote, where the events
+            // are the ones it paged; above that the log was rewritten, and the reader starts again.
+            const rewritten = this.sql.exec<{ seq: number | null }>("SELECT MIN(seq) AS seq FROM events WHERE epoch > ?", epoch).toArray()[0]?.seq;
+            const first = Math.min(rewritten ?? m.epochStartSeq, m.epochStartSeq);
+            if (at > first) return { ok: false, error: "reset", cursor: null };
+          }
+          seq = at;
+        }
+      }
+      if (seq === undefined || !Number.isInteger(seq) || seq < 0) return { ok: false, error: "invalid_cursor" };
+      below = Math.min(seq, this.meta.ack + 1);
+    }
     const limit = clamp(query.limit, EVENTS_DEFAULT_LIMIT, 1, EVENTS_MAX_LIMIT);
-    const tailTurns = query.tailTurns && after === 0 ? clamp(query.tailTurns, 1, 1, MAX_TAIL_TURNS) : 0;
+    const tailTurns = query.tailTurns && after === 0 && below === null ? clamp(query.tailTurns, 1, 1, MAX_TAIL_TURNS) : 0;
 
     let from = after + 1;
     let earlierTurns: Turn[] | undefined;
@@ -1184,53 +1219,74 @@ export class SessionLogDurableObject extends DurableObject<SessionLogEnv> implem
       from = start ?? 1;
     }
 
-    const { where, params } = eventsFilter(query);
-    let rows = this.sql.exec<EventRow>(`SELECT * FROM events WHERE seq >= ? ${where} ORDER BY seq LIMIT ?`, from, ...params, limit + 1).toArray();
+    const where: string[] = below === null ? ["seq >= ?"] : ["seq < ?"];
+    const params: SqlStorageValue[] = [below === null ? from : below];
+    if (query.turnId) where.push("turn_id = ?"), params.push(query.turnId);
+    if (query.callId) where.push("call_id = ?"), params.push(query.callId);
+    if (query.types?.length) {
+      const exact = query.types.filter((t) => !t.endsWith("*"));
+      const prefixes = query.types.filter((t) => t.endsWith("*")).map((t) => t.slice(0, -1));
+      const any: string[] = [];
+      if (exact.length) any.push(`type IN (${exact.map(() => "?").join(", ")})`), params.push(...exact);
+      for (const p of prefixes) any.push("substr(type, 1, ?) = ?"), params.push(p.length, p);
+      where.push(`(${any.join(" OR ")})`);
+    }
+    const statement = `SELECT * FROM events WHERE ${where.join(" AND ")} ORDER BY seq ${below === null ? "" : "DESC "}LIMIT ?`;
+    params.push(limit + 1);
+
+    let rows = this.sql.exec<EventRow>(statement, ...params).toArray();
     const hasMore = rows.length > limit;
     if (hasMore) rows = rows.slice(0, limit);
-    // The page's place in the log is read with its rows: an append during `inflate` is not in it.
-    const { logEpoch, ack, syncedAt } = this.meta;
+    if (below !== null) rows.reverse();
+    // Only Inspect's reads (raw, backward, one call) take a missing blob as a gap; every other read fails as it always has.
+    const { events, gaps } = await this.inflate(rows, query.raw === true || query.before !== undefined || query.callId !== undefined);
     const page: EventsPage = {
       ok: true,
-      events: await this.inflate(rows),
-      lastSeq: ack,
+      events,
+      lastSeq: this.meta.ack,
       hasMore,
-      syncedAt,
-      cursor: rows.length ? cursor.encode("e", [logEpoch, rows.at(-1)!.seq]) : given,
+      syncedAt: this.meta.syncedAt,
+      cursor: rows.length ? cursor.encode("e", [this.meta.logEpoch, rows.at(-1)!.seq]) : given,
     };
     if (earlierTurns) page.earlierTurns = earlierTurns;
+    if (gaps.length) page.gaps = gaps;
+    if (below !== null) page.earlier = hasMore && rows.length ? cursor.encode("e", [this.meta.logEpoch, rows[0]!.seq]) : null;
+    if (query.raw) page.raw = true;
     return page;
   }
 
-  /** The events read backward (spec 37.1): the `last` events that end at `before`, or at the log's end. */
-  async eventsBefore(query: EventsBeforeQuery, p: Principal): Promise<EventsBeforePage> {
-    const refused = await this.admit(query.minSeq, p);
+  async usage(minSeq: number | undefined, p: Principal): Promise<UsageResult> {
+    const refused = await this.admit(minSeq, p);
     if (refused) return refused;
-    const { logEpoch, ack, syncedAt } = this.meta;
-    let end = ack;
-    if (query.before !== undefined) {
-      // A place is the same one whichever way it is read from, so a `before` is refused as an `after` is.
-      const read = this.afterCursor(query.before);
-      if (read === null) return { ok: false, error: "reset", cursor: null };
-      if (typeof read !== "number") return read;
-      end = read;
-    }
-    const last = clamp(query.last, 1, 1, EVENTS_MAX_LIMIT);
-    const { where, params } = eventsFilter(query);
-    let rows = this.sql.exec<EventRow>(`SELECT * FROM events WHERE seq <= ? ${where} ORDER BY seq DESC LIMIT ?`, end, ...params, last + 1).toArray();
-    const hasMoreBefore = rows.length > last;
-    if (hasMoreBefore) rows = rows.slice(0, last);
-    rows.reverse();
-    const at = (seq: number) => cursor.encode("e", [logEpoch, seq]);
-    return {
-      ok: true,
-      events: await this.inflate(rows),
-      cursor: at(end),
-      prevCursor: at(rows.length ? rows[0]!.seq - 1 : end),
-      hasMoreBefore,
-      lastSeq: ack,
-      syncedAt,
-    };
+    const sum = (k: string) => `COALESCE(SUM(json_extract(usage, '$.${k}')), 0) AS ${k}`;
+    const keys = ["inputTokens", "outputTokens", "reasoningTokens", "cachedTokens", "cacheWriteTokens"] as const;
+    const total = this.sql
+      .exec<{ turns: number } & UsageTokens & Record<string, SqlStorageValue>>(`SELECT COUNT(*) AS turns, ${keys.map(sum).join(", ")} FROM turns WHERE status != 'queued'`)
+      .toArray()[0]!;
+    const rows = this.sql
+      .exec<TurnRow & { model: string | null }>(
+        `SELECT t.seq, t.data, t.usage, (SELECT json_extract(e.data, '$.model') FROM events e WHERE e.turn_id = t.id AND e.type = 'turn.started' ORDER BY e.seq LIMIT 1) AS model
+         FROM turns t WHERE t.status != 'queued' ORDER BY t.seq DESC LIMIT ?`,
+        USAGE_MAX_TURNS + 1,
+      )
+      .toArray();
+    const more = rows.length > USAGE_MAX_TURNS;
+    const turns = rows
+      .slice(0, USAGE_MAX_TURNS)
+      .reverse()
+      .map((r): TurnTokens => {
+        const turn = JSON.parse(r.data) as Turn;
+        const used = (r.usage ? JSON.parse(r.usage) : {}) as Partial<UsageTokens>;
+        return {
+          turnId: turn.id,
+          status: turn.status,
+          startedAt: turn.startedAt,
+          endedAt: turn.endedAt,
+          model: typeof r.model === "string" ? r.model : null,
+          ...Object.fromEntries(keys.map((k) => [k, used[k] ?? 0])),
+        } as TurnTokens;
+      });
+    return { ok: true, usage: { total: { ...total }, turns, more }, lastSeq: this.meta.ack };
   }
 
   async turns(query: TurnsQuery, p: Principal): Promise<TurnsPage> {
@@ -1344,7 +1400,7 @@ export class SessionLogDurableObject extends DurableObject<SessionLogEnv> implem
     let subagent = this.withProgress(subagentOfRow(row).subagent);
     if (row.result_seq !== null) {
       const event = this.sql.exec<EventRow>("SELECT * FROM events WHERE seq = ?", row.result_seq).toArray()[0];
-      const result = event ? (await this.inflate([event]))[0]?.data : undefined;
+      const result = event ? (await this.inflate([event])).events[0]?.data : undefined;
       const full = (result as { subagent?: { result?: unknown } } | undefined)?.subagent?.result;
       if (typeof full === "string") subagent = { ...subagent, result: full, resultTruncated: false };
     }
@@ -1421,18 +1477,27 @@ export class SessionLogDurableObject extends DurableObject<SessionLogEnv> implem
       .map((r) => JSON.parse(r.data) as Ask);
   }
 
-  /** Rows to events, the page's R2 blobs fetched in parallel. */
-  private async inflate(rows: EventRow[]): Promise<ApiEvent[]> {
+  /**
+   * Rows to events, the page's R2 blobs fetched in parallel. A blob gone throws, except for a read that marks gaps
+   * (the events read): there the event has `data: null` and is listed in `gaps`.
+   */
+  private async inflate(rows: EventRow[], markGaps = false): Promise<{ events: ApiEvent[]; gaps: EventGap[] }> {
     const sessionId = this.meta.sessionId ?? "";
+    const gaps: EventGap[] = [];
     const blobs = await Promise.all(
       rows.map(async (row) => {
         if (row.blob === null) return null;
         const text = await this.blobs?.get(row.blob);
-        if (text === null || text === undefined) throw new Error(`session log blob missing: ${row.blob}`);
+        if (text === null || text === undefined) {
+          if (!markGaps) throw new Error(`session log blob missing: ${row.blob}`);
+          gaps.push({ seq: row.seq, reason: "blob_missing" });
+          return "null";
+        }
         return text;
       }),
     );
-    return rows.map((row, i) => ({
+    gaps.sort((a, b) => a.seq - b.seq);
+    const events = rows.map((row, i) => ({
       id: row.id,
       seq: row.seq,
       createdAt: row.created_at,
@@ -1442,6 +1507,7 @@ export class SessionLogDurableObject extends DurableObject<SessionLogEnv> implem
       actor: row.actor === null ? null : JSON.parse(row.actor),
       data: JSON.parse(blobs[i] ?? row.data ?? "null"),
     }));
+    return { events, gaps };
   }
 
   /**

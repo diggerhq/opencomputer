@@ -28,7 +28,7 @@ Two separate Postgres instances hold complementary state:
   secret stores, hibernations. Connection details and tunnel
   pattern: see `~/.claude` memory `reference_prod_debugging.md`,
   or the `OPENSANDBOX_DB_*` block in `~/Digger/gstack/opencomputer/.env`.
-- **sessions-api DB** (Xata-hosted, public reach with credentials):
+- **sessions-api DB** (hosted Postgres, public reach with credentials):
   agents, instances, sessions, agent_events, agent_operations.
   Connection string: `DATABASE_URL` in
   `~/Digger/gstack/sessions-api/.env`. No bastion needed.

@@ -2,7 +2,9 @@ import { describe, expect, it } from "vitest";
 
 import { ArmError, AzureClient, armError, armRequest, tokenRequest } from "../src/platform/computers/arm.js";
 import {
+  CI_DISK_LUN,
   type ComputerPlacement,
+  ciDiskBody,
   cloudInit,
   computerName,
   computerPlacement,
@@ -65,6 +67,32 @@ describe("computer resources in Azure", () => {
     const nic = nicBody(PLACEMENT, { organizationId: ORG }) as Body;
     expect(JSON.stringify(nic)).not.toMatch(/publicIPAddress/);
     expect(nic.properties.ipConfigurations[0].properties.subnet.id).toBe(PLACEMENT.subnetId);
+  });
+
+  it("builds the CI disk (work 168): Premium SSD v2 in the VM's zone, tagged, with modest IOPS for its size", () => {
+    expect(computerResources(PLACEMENT, { organizationId: ORG }).ciDisk).toMatch(/disks\/oc-org-01hxyz-ci$/);
+    const disk = ciDiskBody(PLACEMENT, { organizationId: ORG, diskGiB: 256, zone: "2" }) as Body;
+    expect(disk.sku).toEqual({ name: "PremiumV2_LRS" });
+    expect(disk.zones).toEqual(["2"]);
+    expect(disk.tags).toMatchObject({ role: "calvin-host", organization: ORG });
+    expect(disk.properties).toMatchObject({ diskSizeGB: 256, diskIOPSReadWrite: 6_000, diskMBpsReadWrite: 250, creationData: { createOption: "Empty" } });
+    const iops = (diskGiB: number) => (ciDiskBody(PLACEMENT, { organizationId: ORG, diskGiB, zone: "1" }) as Body).properties.diskIOPSReadWrite;
+    expect(iops(4)).toBe(3_000);
+    expect(iops(10)).toBe(5_000);
+    expect(iops(1024)).toBe(6_000);
+  });
+
+  it("attaches the CI disk at LUN 1 only when asked, never deleting it with the VM", () => {
+    const spec = { organizationId: ORG, prefix: computerName(ORG), size: "Standard_D2as_v7", zone: "1", mode: "attach" as const, sshPublicKey: "k" };
+    expect((vmBody(PLACEMENT, spec) as Body).properties.storageProfile.dataDisks).toHaveLength(1);
+    const disks = (vmBody(PLACEMENT, { ...spec, ciDisk: true }) as Body).properties.storageProfile.dataDisks;
+    expect(disks.map((d: Body) => d.lun)).toEqual([0, CI_DISK_LUN]);
+    expect(disks[1]).toMatchObject({
+      createOption: "Attach",
+      caching: "None",
+      deleteOption: "Detach",
+      managedDisk: { id: computerResources(PLACEMENT, "oc-org-01hxyz").ciDisk },
+    });
   });
 
   it("keeps a small data disk's IOPS within what its size allows", () => {
@@ -220,6 +248,38 @@ describe("platform computer route", () => {
     expect(azure.requests.at(-1)!.body!.properties.storageProfile.osDisk.createOption).toBe("Attach");
     expect((await call(ENV, { op: "delete", organizationId: ORG, kind: "vm" }, azure.fetcher)).body).toEqual({ ok: true, deleted: true });
     expect(azure.tokens()).toBeGreaterThanOrEqual(1);
+  });
+
+  it("builds and hot-attaches the CI disk, and reports which LUNs a VM has", async () => {
+    const azure = fakeAzure();
+    const put = await call(ENV, { op: "putCiDisk", organizationId: ORG, diskGiB: 256, zone: "3" }, azure.fetcher);
+    expect(put.body).toEqual({ ok: true, resource: { provisioningState: "Creating", organization: ORG, diskSizeGB: 256, zone: "3" } });
+    expect(azure.requests.at(-1)).toMatchObject({ method: "PUT", path: "/subscriptions/sub/resourceGroups/rg/providers/Microsoft.Compute/disks/oc-org-01hxyz-ci" });
+    expect((await call(ENV, { op: "get", organizationId: ORG, kind: "ciDisk" }, azure.fetcher)).body.resource.zone).toBe("3");
+
+    await call(ENV, { op: "putVm", organizationId: ORG, size: "Standard_D2as_v7", zone: "3", mode: "attach", sshPublicKey: "k" }, azure.fetcher);
+    expect((await call(ENV, { op: "get", organizationId: ORG, kind: "vm" }, azure.fetcher)).body.resource.dataDiskLuns).toEqual([0]);
+    const attached = await call(ENV, { op: "attachCiDisk", organizationId: ORG }, azure.fetcher);
+    expect(attached.status).toBe(200);
+    // A PATCH of the whole data disk list: the data disk stays at LUN 0.
+    const patch = azure.requests.at(-1)!;
+    expect(patch).toMatchObject({ method: "PATCH", path: "/subscriptions/sub/resourceGroups/rg/providers/Microsoft.Compute/virtualMachines/oc-org-01hxyz" });
+    expect(Object.keys(patch.body!)).toEqual(["properties"]);
+    expect(patch.body!.properties.storageProfile.dataDisks.map((d: Body) => [d.lun, d.managedDisk.id.split("/").at(-1)])).toEqual([
+      [0, "oc-org-01hxyz-data"],
+      [1, "oc-org-01hxyz-ci"],
+    ]);
+    expect(attached.body.resource.dataDiskLuns).toEqual([0, 1]);
+
+    await call(ENV, { op: "putVm", organizationId: ORG, size: "Standard_D2as_v7", zone: "3", mode: "attach", sshPublicKey: "k", ciDisk: true }, azure.fetcher);
+    expect(azure.requests.at(-1)!.body!.properties.storageProfile.dataDisks).toHaveLength(2);
+    for (const bad of [
+      { op: "putCiDisk", organizationId: ORG, diskGiB: 0, zone: "1" },
+      { op: "putCiDisk", organizationId: ORG, diskGiB: 256, zone: "9" },
+      { op: "putVm", organizationId: ORG, size: "Standard_D2as_v7", zone: "1", mode: "attach", sshPublicKey: "k", ciDisk: "yes" },
+    ]) {
+      expect((await call(ENV, bad, azure.fetcher)).status, JSON.stringify(bad)).toBe(400);
+    }
   });
 
   it("summarises a failed VM with ARM's error code and its zone, so the lifecycle can tell capacity from the rest", async () => {

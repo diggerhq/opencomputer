@@ -25,9 +25,10 @@ import {
   autumnCancelPlan,
 } from "./autumn_webhook";
 import { planSchedule, summarizeWorkMinutePlan, trialEndsAt } from "./billing_summary";
-import { dashboardPromo, promoCheckout, type PromoCheckout } from "./promo";
-import { BFCM_2026 } from "./promo_claims";
-import { emitBillingEvent, type BillingEventsEnv } from "./billing_events";
+import { autoPromoCheckout, dashboardPromo, orgPromoOffer, promoCheckout, type PromoCheckout } from "./promo";
+import { captureOrgEvent, emitBillingEvent, type BillingEventsEnv } from "./billing_events";
+import { cleanToken, orgCampaign } from "./funnel_attribution";
+import { isWorkEmail } from "./slack_connect";
 import { KEY_SCOPES, createAPIKeyWithHash } from "./api_keys";
 import { createdKeyForSync, revokeComputerKey, syncComputerKey } from "./computer_keys";
 import { evictAuth } from "./auth_cache";
@@ -44,8 +45,10 @@ import { insufficientManagedAgentCredits } from "./managed_agent_credit_gate";
 import { sendSlackAlert, teammateInvitedAlert } from "./slack_alerts";
 import { isSelfhost, type SelfhostEnv } from "./selfhost";
 import { handleGitHubStarClaim, handleGitHubStarStart, handleGitHubStarState } from "./github_star";
+import { handleAgentConnected, handleDesktopLink } from "./onboarding_handoff";
+import type { LoopsEnv } from "./loops";
 
-export interface DashboardEnv extends BillingEventsEnv, SelfhostEnv {
+export interface DashboardEnv extends BillingEventsEnv, SelfhostEnv, LoopsEnv {
   /** Computer rollout (work 052): see computerEnabledFor in computer.ts. */
   COMPUTER_ENABLED_FOR_ALL?: string;
   COMPUTER_ENABLED_ORGS?: string;
@@ -210,12 +213,18 @@ async function handleMe(req: Request, env: DashboardEnv, caller: Caller): Promis
     id: r.id, name: r.name, isPersonal: !!r.is_personal, isActive: r.id === caller.orgID,
   }));
 
+  const membership = await env.OPENCOMPUTER_DB.prepare(
+    `SELECT created_at FROM org_memberships WHERE org_id = ?1 AND user_id = ?2`,
+  ).bind(caller.orgID, caller.userID).first<{ created_at: number }>();
+  const memberSince = epochToISO(membership?.created_at);
+
   return json({
     id: user.id,
     email: user.email,
     name: user.name,
     orgId: caller.orgID,
     orgs,
+    ...(memberSince ? { memberSince } : {}),
     durableSessionsEnabled: !!user.durable_sessions_enabled,
     infrastructureEnabled: !!user.infrastructure_enabled,
     computerEnabled: computerEnabledFor(env, caller.orgID),
@@ -434,6 +443,7 @@ async function handleSendInvitation(req: Request, env: DashboardEnv, caller: Mem
      VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'pending', ?7, ?8)`,
   ).bind(id, caller.orgID, email, role, caller.userID, workosInviteID, now + 7 * 86400, now).run();
   await sendSlackAlert(env, teammateInvitedAlert(caller.orgID, email));
+  await captureOrgEvent(env, "member.invited", caller.userID, caller.orgID, { role, work_email: isWorkEmail(email) });
   return json({ id, email, role, status: "pending", workos_invitation_id: workosInviteID, expires_at: now + 7 * 86400 }, 201);
 }
 
@@ -737,6 +747,9 @@ export async function handleDashboard(
   if (sub === "/github-star" && method === "GET") return handleGitHubStarState(env, caller.orgID);
   if (sub === "/github-star/start" && method === "POST") return handleGitHubStarStart(env, caller.orgID);
   if (sub === "/github-star/claim" && method === "POST") return handleGitHubStarClaim(env, caller.orgID);
+  // Setup on a phone: a link to finish on a computer, and the agent connecting (onboarding_handoff.ts).
+  if (sub === "/onboarding/desktop-link" && method === "POST") return handleDesktopLink(env, caller);
+  if (sub === "/onboarding/agent-connected" && method === "POST") return handleAgentConnected(env, caller);
 
   // ── api keys ───────────────────────────────────────────────────────────
   if (sub === "/api-keys" && method === "GET") return handleListAPIKeys(req, env, caller);
@@ -1126,13 +1139,17 @@ async function billingWarning(env: DashboardEnv, orgID: string): Promise<string 
 }
 
 // Where a checkout was opened from (086 funnel); anything else is the Billing page.
-const CHECKOUT_FROM = new Set(["paywall", "warning", "billing_page", "signup"]);
+// "setup" is setup's pay step (169), whose checkout returns to setup; "ci" is
+// the CI page's own signup (work 168), whose checkout returns to /ci.
+const CHECKOUT_FROM = new Set(["paywall", "warning", "billing_page", "signup", "setup", "ci"]);
 
-// GET /api/dashboard/billing/promo — the current promotion (promo.ts), whether
+// GET /api/dashboard/billing/promo — the org's promotion (promo.ts): the one it
+// holds a running claim on, else the current offer (Max first month); whether
 // this org may claim it, and its claim once active.
 async function handleBillingPromo(env: DashboardEnv, caller: { orgID: string }): Promise<Response> {
   try {
-    return json(await dashboardPromo(env.OPENCOMPUTER_DB, caller.orgID, BFCM_2026));
+    const offer = await orgPromoOffer(env.OPENCOMPUTER_DB, caller.orgID);
+    return json(await dashboardPromo(env.OPENCOMPUTER_DB, caller.orgID, offer));
   } catch (e) {
     console.error("billing/promo:", e);
     return json({ error: "promo unavailable" }, 503);
@@ -1140,13 +1157,15 @@ async function handleBillingPromo(env: DashboardEnv, caller: { orgID: string }):
 }
 
 // POST /api/dashboard/billing/autumn/plan { plan, from?, promo? } — subscribe to
-// or switch between the recurring Pro and Max shared-credit plans. Usage remains
-// the automatic fallback when a paid subscription is cancelled in Stripe. With
-// `promo`, an eligible org reserves its claim and attaches at the promo's price
-// and minutes (promo.ts).
+// or switch between the recurring Max and Pro work-minute plans. Max is the
+// plan on sale; Pro only for orgs on Pro now (serverless-agents-ws 169). Usage
+// remains the automatic fallback when a paid subscription is cancelled in
+// Stripe. With `promo`, an eligible org reserves its claim and attaches at the
+// promo's price and minutes, or is refused; without one, a plan=max checkout
+// takes the Max first-month coupon when the org is eligible (promo.ts).
 async function handleAutumnUsagePlan(req: Request, env: DashboardEnv, caller: { orgID: string; userID?: string }): Promise<Response> {
   if (!env.AUTUMN_SECRET_KEY) return json({ error: "autumn billing not configured" }, 503);
-  let body: { plan?: string; from?: string; promo?: string | null };
+  let body: { plan?: string; from?: string; promo?: string | null; campaign?: string | null };
   try {
     body = await req.json();
   } catch {
@@ -1159,24 +1178,40 @@ async function handleAutumnUsagePlan(req: Request, env: DashboardEnv, caller: { 
   if (body.promo != null && typeof body.promo !== "string") {
     return json({ error: "promo must be a string" }, 400);
   }
+  if (body.campaign != null && typeof body.campaign !== "string") {
+    return json({ error: "campaign must be a string" }, 400);
+  }
   const origin = new URL(req.url).origin;
   try {
+    const current = await env.OPENCOMPUTER_DB.prepare("SELECT usage_plan FROM orgs WHERE id = ?1")
+      .bind(caller.orgID)
+      .first<{ usage_plan: string | null }>();
+    // Pro is no longer sold: only an org on Pro today may check it out (169
+    // decision 3). An org on Max is refused too, even one that came from Pro:
+    // nothing records which plan a Max subscription replaced.
+    if (plan === "pro" && current?.usage_plan !== "pro") {
+      return json({ error: "Pro is no longer offered. Subscribe to Max instead." }, 409);
+    }
     let promo: Extract<PromoCheckout, { ok: true }> | null = null;
     if (body.promo) {
       const admitted = await promoCheckout(env, caller.orgID, body.promo, plan);
       if (!admitted.ok) return json({ error: admitted.error }, admitted.status);
       promo = admitted;
+    } else {
+      promo = await autoPromoCheckout(env, caller.orgID, plan);
     }
-    const current = await env.OPENCOMPUTER_DB.prepare("SELECT usage_plan FROM orgs WHERE id = ?1")
-      .bind(caller.orgID)
-      .first<{ usage_plan: string | null }>();
+    // Setup's pay step returns to setup, which waits there for the plan and
+    // then moves on to the first task; the CI page's to /ci, which turns CI
+    // on; every other checkout to Billing.
+    const returnPath = body.from === "setup" ? "/" : body.from === "ci" ? "/ci" : "/billing";
     const co = await autumnUsagePlanPurchase(env, {
       customerId: caller.orgID,
       planId: plan,
-      successUrl: `${origin}/billing?usage-plan=${plan}${promo ? `&promo=${promo.offer.id}` : ""}`,
+      successUrl: `${origin}${returnPath}?usage-plan=${plan}${promo ? `&promo=${promo.offer.id}` : ""}`,
       planSchedule: planSchedule(current?.usage_plan === "max" ? "max" : "base", plan),
-      ...(promo ? { customize: promo.customize, customer: promo.customer } : {}),
+      ...(promo ? { ...promo.attach, customer: promo.customer } : {}),
     });
+    const campaign = cleanToken(body.campaign) ?? (await orgCampaign(env.OPENCOMPUTER_DB, caller.orgID, caller.userID));
     await emitBillingEvent(env, "billing.checkout_opened", {
       orgId: caller.orgID,
       userId: caller.userID,
@@ -1184,6 +1219,7 @@ async function handleAutumnUsagePlan(req: Request, env: DashboardEnv, caller: { 
         plan,
         from: CHECKOUT_FROM.has(body.from ?? "") ? body.from! : "billing_page",
         ...(promo ? { promo: promo.offer.id } : {}),
+        ...(campaign ? { campaign } : {}),
       },
     });
     return json({ url: co.url });

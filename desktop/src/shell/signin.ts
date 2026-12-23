@@ -9,15 +9,20 @@ const error = document.getElementById('error')!
 go.addEventListener('click', () => {
   go.disabled = true
   error.textContent = ''
-  line.textContent = 'Finish signing in in your browser.'
+  line.textContent = 'Finish in your browser, then come back here.'
   oc.send({ t: 'signin' })
   // The browser tab may be closed without an answer: let the person start again.
   setTimeout(() => (go.disabled = false), 5000)
 })
 
+// Return signs in from anywhere on the page, without a focus ring on first paint.
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter' && document.activeElement !== go && !go.disabled) go.click()
+})
+
 oc.on((msg) => {
   if (msg.t !== 'signin.error') return
   go.disabled = false
-  line.textContent = 'Sign in with your browser to continue.'
+  line.textContent = 'Opens your browser.'
   error.textContent = msg.message
 })

@@ -2,12 +2,15 @@ import { createContext } from 'react'
 
 // What the attachment chips (Attachments.tsx) share with the rest of the surface.
 
-// An image this big or smaller is drawn as a thumbnail; a larger one is a chip to download.
+// An image this big or smaller is drawn as a thumbnail; a larger one, or one
+// whose size is not known (a Slack file, design 022 7.1), is a chip to download.
 export const THUMBNAIL_MAX_BYTES = 5 * 1024 * 1024
 
-export const isImage = (a: { mimetype: string; bytes: number }) => a.mimetype.startsWith('image/') && a.bytes <= THUMBNAIL_MAX_BYTES
+export const isImage = (a: { mimetype: string; bytes: number | null }) =>
+  a.mimetype.startsWith('image/') && a.bytes !== null && a.bytes <= THUMBNAIL_MAX_BYTES
 
-export function formatBytes(n: number): string {
+export function formatBytes(n: number | null): string {
+  if (n === null) return ''
   if (n < 1024) return `${n} B`
   if (n < 1024 * 1024) return `${Math.round(n / 1024)} KB`
   const mb = n / 1024 / 1024

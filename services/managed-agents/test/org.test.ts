@@ -37,8 +37,7 @@ export const member = (subject: string, org = "org_t"): Principal => ({
 /** A thread owned by `owner`, with its place. */
 export function seedThread(sql: Sql, id: string, owner: string): void {
   transact(sql, Date.now(), (tx) => {
-    const s = tx.addSession({ id, owner, origin: { type: "api", client: null, slack: null }, machine: "org_t", createdBy: `user:${owner}`, summary: emptySummary({}, "First words") });
-    tx.addPlace({ sessionId: id, placedBy: `user:${owner}`, audience: s.audience });
+    tx.addSession({ id, owner, origin: { type: "api", client: null, slack: null }, machine: "org_t", createdBy: `user:${owner}`, summary: emptySummary({}, "First words") });
   });
 }
 
@@ -46,7 +45,7 @@ describe("Org's transaction", () => {
   it("stamps one version, writes the op row and owes the publish", async () => {
     await withOrg("tx-rename", (sql) => {
       seedThread(sql, "cs_0000000000000001", "usr_a");
-      expect(changesAt(sql, 1).rows.map((r) => r.kind).sort()).toEqual(["place", "session"]);
+      expect(changesAt(sql, 1).rows.map((r) => r.kind).sort()).toEqual(["session"]);
       expect(owed.has(sql, "live:feed")).toBe(true);
 
       const out = transact(sql, Date.now(), (tx) => runMutation(tx, member("usr_a"), "thread.rename", { sid: "cs_0000000000000001", title: "Fix the login redirect" }));
@@ -144,7 +143,7 @@ describe("Org.createSession", () => {
       const a = member("usr_a", "create");
       const body = { id: "cs_0000000000000010", input: "Fix the login redirect", person: { name: "Ann", email: "ann@example.com" } };
       const first = await org.createSession(a, body);
-      expect(first).toMatchObject({ ok: true, duplicate: false, session: { id: body.id, title: "Fix the login redirect", status: "idle", archived: false, machine: "create" }, place: { trackId: null } });
+      expect(first).toMatchObject({ ok: true, duplicate: false, session: { id: body.id, title: "Fix the login redirect", status: "idle", archived: false, machine: "create", parentSession: null, placedBy: "user:usr_a" }, place: null });
       await org.drain();
       const names = fakes.calls.map((c) => c[0]);
       expect(names).toEqual(expect.arrayContaining(["Computer.start", "Computer.setAccess", "SessionLog.setAccess", "usage.created", "Live.publish"]));
@@ -152,7 +151,7 @@ describe("Org.createSession", () => {
       expect(start).toMatchObject({ session: { id: body.id }, role: null });
       const push = fakes.calls.find((c) => c[0] === "Live.publish")![2] as FeedPush;
       // The organization's default access is `owner`: the owner's audience, written by the owner.
-      expect(push.rows.map((r) => `${r.kind}:${r.audience}`).sort()).toEqual(["place:member:usr_a", "session:member:usr_a"]);
+      expect(push.rows.map((r) => `${r.kind}:${r.audience}`).sort()).toEqual(["session:member:usr_a"]);
       expect(fakes.calls.find((c) => c[0] === "usage.created")).toEqual(["usage.created", body.id, expect.any(Number)]);
 
       expect(await org.createSession(a, body)).toMatchObject({ ok: true, duplicate: true, session: { id: body.id } });
@@ -230,7 +229,7 @@ describe("Org: session access (spec 36.2)", () => {
         expect((await org.access("cs_0000000000000040"))?.writers).toBe("members");
         await org.alarm();
         expect(sql.exec("SELECT purpose FROM _alarm WHERE purpose = 'accessCarry'")).toEqual([]);
-        expect(await org.settings(a)).toEqual({ apiAccessDefault: "org" });
+        expect(await org.settings(a)).toEqual({ apiAccessDefault: "org", ci: { enabled: false, overflow: true, overflowCapUsd: 50 } });
         await org.createSession(a, { id: "cs_0000000000000041", origin: slackOrigin });
         expect((await org.access("cs_0000000000000041"))?.writers).toEqual(["user:usr_a"]);
         // An explicit list is kept; an API session is unaffected.
@@ -240,20 +239,20 @@ describe("Org: session access (spec 36.2)", () => {
         fakes.accessCarry = { accessDefault: "open", apiAccessDefault: "owner" };
         sql.exec("INSERT INTO _alarm (purpose, at) VALUES ('accessCarry', 0)");
         await org.alarm();
-        expect(await org.settings(a)).toEqual({ apiAccessDefault: "org" });
+        expect(await org.settings(a)).toEqual({ apiAccessDefault: "org", ci: { enabled: false, overflow: true, overflowCapUsd: 50 } });
         expect(sql.exec("SELECT slack_access_default AS v FROM meta")).toEqual([{ v: "owner" }]);
       },
       fakes,
     );
   });
 
-  it("moves a person's Slack sessions, their writers and tracks to the member they are linked to", async () => {
+  it("moves a person's Slack sessions, their writers and the threads under them to the member they are linked to", async () => {
     await withActor("link-person", async (org, _f, sql) => {
       const name = "link-person";
       const raw = "user_01KAW3QZ8N9Y5C7D2E4F6G8H0J";
       const slack = slackMember(raw, name);
       await org.createSession(slack, { id: "cs_0000000000000045", origin: slackOrigin, writers: [`user:${raw}`, "user:usr_b"] });
-      await org.mutate(slack, { name: "track.create", args: { tid: "trk_0045", agentSessionId: "cs_0000000000000046", name: "Linked", sid: "cs_0000000000000045" } });
+      await org.createSession(slack, { id: "cs_0000000000000046", origin: slackOrigin, parent: "cs_0000000000000045" });
       const me = member("usr_01kaw3qz8n9y5c7d2e4f6g8h0j", name);
       expect((await org.threads(me, {})).rows.filter((r) => r.kind === "session")).toEqual([]);
 
@@ -261,8 +260,8 @@ describe("Org: session access (spec 36.2)", () => {
       expect(sql.exec("SELECT owner, writers, audience FROM session WHERE id = 'cs_0000000000000045'")).toEqual([
         { owner: me.subject, writers: JSON.stringify([`user:${me.subject}`, "user:usr_b"]), audience: `member:${me.subject}` },
       ]);
-      expect(sql.exec("SELECT owner, audience FROM track WHERE id = 'trk_0045'")).toEqual([{ owner: me.subject, audience: `member:${me.subject}` }]);
-      expect((await org.threads(me, { trackId: "trk_0045" })).rows.filter((r) => r.kind === "session").map((r) => r.id)).toEqual(["cs_0000000000000045"]);
+      expect(sql.exec("SELECT owner, audience, parent_session FROM session WHERE id = 'cs_0000000000000046'")).toEqual([{ owner: me.subject, audience: `member:${me.subject}`, parent_session: "cs_0000000000000045" }]);
+      expect((await org.threads(me, {})).rows.filter((r) => r.kind === "session").map((r) => r.id).sort()).toEqual(["cs_0000000000000045", "cs_0000000000000046"]);
     });
   });
 
@@ -283,21 +282,50 @@ describe("Org: session access (spec 36.2)", () => {
     });
   });
 
+  it("holds the CI settings (work 168): admin only, checked, and a change to enabled owes Computer.changed", async () => {
+    await withActor("ci-settings", async (org, fakes) => {
+      const a = member("usr_a", "ci-settings");
+      const admin = { ...member("usr_boss", "ci-settings"), admin: true };
+      expect(await org.ciSettings()).toEqual({ enabled: false, overflow: true, overflowCapUsd: 50 });
+      const whole = { enabled: true, overflow: false, overflowCapUsd: 120 };
+      expect(await org.setSettings(a, { ci: whole })).toMatchObject({ ok: false, code: "admin_required" });
+      expect(await org.setSettings(admin, { ci: { ...whole, enabled: "yes" as never } })).toMatchObject({ ok: false, field: "ci.enabled" });
+      expect(await org.setSettings(admin, { ci: { ...whole, overflowCapUsd: -1 } })).toMatchObject({ ok: false, field: "ci.overflowCapUsd" });
+      expect(await org.setSettings(admin, { ci: { ...whole, runners: 3 } as never })).toMatchObject({ ok: false, field: "ci.runners" });
+      // The whole object, never half of one: a missing field is refused, not merged.
+      expect(await org.setSettings(admin, { ci: { enabled: true } as never })).toMatchObject({ ok: false, field: "ci.overflow" });
+      expect(await org.setSettings(admin, { ci: {} as never })).toMatchObject({ ok: false, field: "ci.enabled" });
+      await org.drain();
+      expect(fakes.calls.filter((c) => c[0] === "Computer.changed")).toEqual([]);
+      expect(await org.setSettings(admin, { ci: whole })).toEqual({
+        ok: true,
+        settings: { apiAccessDefault: "owner", ci: { enabled: true, overflow: false, overflowCapUsd: 120 } },
+      });
+      expect(await org.ciSettings()).toEqual({ enabled: true, overflow: false, overflowCapUsd: 120 });
+      expect((await org.forHost("ci-settings")).ci).toEqual({ enabled: true, overflow: false, overflowCapUsd: 120 });
+      await org.drain();
+      expect(fakes.calls.filter((c) => c[0] === "Computer.changed")).toHaveLength(1);
+      // Only overflow changed: the Computer's marker does not move.
+      expect(await org.setSettings(admin, { ci: { ...whole, overflow: true } })).toMatchObject({ ok: true, settings: { ci: { enabled: true, overflow: true } } });
+      await org.drain();
+      expect(fakes.calls.filter((c) => c[0] === "Computer.changed")).toHaveLength(1);
+    });
+  });
+
   it("defaults from the organization's setting, which only an admin changes", async () => {
     await withActor("access-default", async (org) => {
       const a = member("usr_a", "access-default");
       const admin = { ...member("usr_boss", "access-default"), admin: true };
-      expect(await org.settings(a)).toEqual({ apiAccessDefault: "owner" });
+      expect(await org.settings(a)).toEqual({ apiAccessDefault: "owner", ci: { enabled: false, overflow: true, overflowCapUsd: 50 } });
       expect(await org.setSettings(a, { apiAccessDefault: "org" })).toMatchObject({ ok: false, code: "admin_required", status: 403 });
       expect(await org.setSettings(admin, { apiAccessDefault: "everyone" as never })).toMatchObject({ ok: false, code: "invalid_request", field: "apiAccessDefault" });
-      expect(await org.setSettings(admin, { apiAccessDefault: "org" })).toEqual({ ok: true, settings: { apiAccessDefault: "org" } });
+      expect(await org.setSettings(admin, { apiAccessDefault: "org" })).toEqual({ ok: true, settings: { apiAccessDefault: "org", ci: { enabled: false, overflow: true, overflowCapUsd: 50 } } });
       expect(await org.createSession(a, { id: SID })).toMatchObject({ ok: true, session: { access: { mode: "org", people: [] } } });
       expect(await org.getSession(member("usr_b", "access-default"), SID)).toMatchObject({ ok: true, session: { canManageAccess: false } });
       // A Slack session is its owner's whatever the default, and takes no `access`.
       const slack = { type: "slack" as const, client: null, slack: null };
       expect(await org.createSession(a, { id: "cs_0000000000000031", origin: slack })).toMatchObject({ ok: true, session: { access: { mode: "owner" }, canManageAccess: false } });
       expect(await org.createSession(a, { id: "cs_0000000000000032", origin: slack, access: { mode: "org" } })).toMatchObject({ ok: false, code: "invalid_request", field: "access" });
-      expect(await org.createSession(a, { id: "cs_0000000000000033", role: "start", access: { mode: "org" } })).toMatchObject({ ok: false, code: "invalid_request", field: "access" });
     });
   });
 
@@ -346,7 +374,7 @@ describe("Org: session access (spec 36.2)", () => {
       const admin = { ...member("usr_boss", "access-move"), admin: true };
       await org.createSession(a, { id: SID, access: { mode: "org" } });
       const before = frameOf(await org.feed(b, {}));
-      expect(kindsOf(before).map((k) => k.split(":")[0])).toEqual(["place", "session"]);
+      expect(kindsOf(before).map((k) => k.split(":")[0])).toEqual(["session"]);
       // Someone who uses it but does not manage it.
       expect(await org.patchSession(b, SID, { access: { mode: "owner" } })).toMatchObject({ ok: false, code: "forbidden", status: 403, reason: "owner_only" });
       // In an org-wide session an admin is a member: uses it, changes nothing of it.
@@ -358,8 +386,8 @@ describe("Org: session access (spec 36.2)", () => {
       expect(await org.patchSession(a, SID, { access: { mode: "owner" } })).toMatchObject({ ok: true, session: { access: { mode: "owner" } } });
       const after = frameOf(await org.feed(b, { after: before.to }));
       expect(after.rows).toEqual([]);
-      expect(after.gone.map((g) => g.kind).sort()).toEqual(["place", "session"]);
-      expect(kindsOf(frameOf(await org.feed(a, { after: before.to }))).map((k) => k.split(":")[0])).toEqual(["place", "session"]);
+      expect(after.gone.map((g) => g.kind).sort()).toEqual(["session"]);
+      expect(kindsOf(frameOf(await org.feed(a, { after: before.to }))).map((k) => k.split(":")[0])).toEqual(["session"]);
 
       // Owner-only now: the admin cannot see, share or add themselves to it; they ask the owner.
       expect(await org.getSession(admin, SID)).toMatchObject({ ok: false, code: "session_not_found" });
@@ -370,7 +398,7 @@ describe("Org: session access (spec 36.2)", () => {
       expect(((await org.listSessions(admin, { owner: "anyone" })) as { sessions: unknown[] }).sessions).toEqual([]);
       expect(await org.getSession(a, SID)).toMatchObject({ ok: true, session: { access: { mode: "owner" } } });
       expect(await org.patchSession(a, SID, { access: { mode: "org" } })).toMatchObject({ ok: true, session: { access: { mode: "org" } } });
-      expect(kindsOf(frameOf(await org.feed(b, { after: before.to }))).map((k) => k.split(":")[0])).toEqual(["place", "session"]);
+      expect(kindsOf(frameOf(await org.feed(b, { after: before.to }))).map((k) => k.split(":")[0])).toEqual(["session"]);
     });
   });
 
@@ -402,6 +430,12 @@ describe("Org: session access (spec 36.2)", () => {
       expect(await org.createSession(agent, { id: child, input: "Look into it" })).toMatchObject({ ok: true, session: { access: { mode: "people", people: ["usr_b"] } } });
       expect(await org.getSession(b, child)).toMatchObject({ ok: true });
       expect(await org.createSession(agent, { id: other, access: { mode: "org" } })).toMatchObject({ ok: false, code: "invalid_request", field: "access" });
+      // Inspect's list (work 026, 4.4): the threads a session started, each with its parent.
+      const started = await org.listSessions(a, { owner: "anyone", parent: SID, archived: "all" });
+      expect(started).toMatchObject({ ok: true, sessions: [{ id: child, parentSession: SID }] });
+      const all = await org.listSessions(a, { owner: "anyone", archived: "all" });
+      expect(all.ok && all.sessions.map((s) => [s.id, s.parentSession])).toEqual(expect.arrayContaining([[child, SID], [SID, null]]));
+      expect(await org.listSessions(a, { parent: "nope" })).toMatchObject({ ok: false, field: "parent" });
     });
   });
 
@@ -427,28 +461,23 @@ describe("Org: session access (spec 36.2)", () => {
       expect(theirs.ok && theirs.sessions).toEqual([]);
       expect(frameOf(await org.feed(keyB, {})).rows).toEqual([]);
 
-      // A track of usr_a (`member:usr_a`): Work proper, so not to a key without work:read.
+      // A Doc of usr_a's thread: Work proper, so not to a key without work:read.
       const thread = "cs_0000000000000038";
       await org.createSession(a, { id: thread, input: "Plan" });
-      expect(await org.mutate(a, { name: "track.create", args: { tid: "trk_0009", agentSessionId: "cs_0000000000000039", name: "Launch", sid: thread } })).toMatchObject({ protocol: 1 });
+      expect(await org.mutate(a, { name: "doc.save", args: { sid: thread, baseRev: 0, text: "Launch", spans: [] } })).toMatchObject({ protocol: 1 });
       const kinds = new Set(frameOf(await org.feed(keyA, {})).rows.map((r) => r.kind));
       expect([...kinds].sort()).toEqual(["session"]);
-      expect(await org.doc(keyA, "trk_0009")).toBeNull();
-      expect(await org.docRevisions(keyA, "trk_0009")).toEqual([]);
-      expect(await org.doc(a, "trk_0009")).not.toBeNull();
-      // Occurrences: its sessions', not a track's own.
+      expect(await org.doc(keyA, thread)).toBeNull();
+      expect(await org.docRevisions(keyA, thread)).toEqual([]);
+      expect(await org.doc(a, thread)).toMatchObject({ rev: 1, text: "Launch", sessionId: thread });
       transact(sql, Date.now(), (tx) => {
         tx.occur({ key: "turn", kind: "turn.completed", sessionId: SID, by: "platform", audience: "member:usr_a" });
-        tx.occur({ key: "quiet", kind: "track.quiet", trackId: "trk_0009", by: "rule:age", audience: "member:usr_a" });
       });
       const occ = await org.occurrences(keyA, {});
       expect("entries" in occ && occ.entries.map((e) => e.kind)).toContain("turn.completed");
-      expect("entries" in occ && occ.entries.map((e) => e.kind)).not.toContain("track.quiet");
-      const memberOcc = await org.occurrences(a, {});
-      expect("entries" in memberOcc && memberOcc.entries.map((e) => e.kind)).toContain("track.quiet");
       // With work:read the key reads Work as its member does.
       const worker = key("usr_a", ["sessions:read", "work:read"]);
-      expect(await org.doc(worker, "trk_0009")).not.toBeNull();
+      expect(await org.doc(worker, thread)).not.toBeNull();
       expect(new Set(frameOf(await org.feed(worker, {})).rows.map((r) => r.kind))).toEqual(new Set(frameOf(await org.feed(a, {})).rows.map((r) => r.kind)));
     });
   });
@@ -464,9 +493,9 @@ describe("Org.feed", () => {
 
       const snap = frameOf(await org.feed(a, {}));
       expect(snap).toMatchObject({ protocol: 1, org: "feed", subject: "usr_a", from: null, to: "f1.2", more: false, gone: [], counts: { earlier: 0, trackEarlier: {} } });
-      expect(kindsOf(snap)).toEqual(["place:cs_0000000000000020:1", "place:cs_0000000000000021:2", "session:cs_0000000000000020:1", "session:cs_0000000000000021:2"]);
+      expect(kindsOf(snap)).toEqual(["session:cs_0000000000000020:1", "session:cs_0000000000000021:2"]);
       expect(snap.rows[0]).not.toHaveProperty("audience");
-      expect(kindsOf(frameOf(await org.feed(b, {})))).toEqual(["place:cs_0000000000000020:1", "session:cs_0000000000000020:1"]);
+      expect(kindsOf(frameOf(await org.feed(b, {})))).toEqual(["session:cs_0000000000000020:1"]);
       expect(frameOf(await org.feed(a, { after: snap.to }))).toMatchObject({ from: "f1.2", to: "f1.2", rows: [], more: false });
 
       // The summary slot: a newer revision is taken, the same or an older one is not.
@@ -490,16 +519,16 @@ describe("Org.feed", () => {
     await withActor("feed-more", async (org, _fakes, sql) => {
       const a = member("usr_a", "feed-more");
       await org.feed(a, {});
-      for (let i = 0; i < 1_001; i += 1) seedThread(sql, `cs_1${String(i).padStart(15, "0")}`, "usr_a");
+      for (let i = 0; i < 2_001; i += 1) seedThread(sql, `cs_1${String(i).padStart(15, "0")}`, "usr_a");
       const first = frameOf(await org.feed(a, {}));
-      expect(first).toMatchObject({ to: "f1.1000", more: true });
+      expect(first).toMatchObject({ to: "f1.2000", more: true });
       expect(first.rows).toHaveLength(2_000);
       const rest = frameOf(await org.feed(a, { after: first.to }));
-      expect(rest).toMatchObject({ from: "f1.1000", to: "f1.1001", more: false });
-      expect(rest.rows).toHaveLength(2);
+      expect(rest).toMatchObject({ from: "f1.2000", to: "f1.2001", more: false });
+      expect(rest.rows).toHaveLength(1);
       sql.exec("UPDATE meta SET floor = 500");
       expect(await org.feed(a, { after: "f1.499" })).toEqual({ reset: true, cursor: null });
-      expect(frameOf(await org.feed(a, { after: "f1.1001" })).rows).toEqual([]);
+      expect(frameOf(await org.feed(a, { after: "f1.2001" })).rows).toEqual([]);
     });
   });
 });
@@ -515,7 +544,7 @@ describe("Org.mutate", () => {
       const renamed = await org.mutate(a, { name: "thread.rename", args: { sid: "cs_0000000000000030", title: "Tab A" }, idem: "ib_a" });
       expect(renamed).toMatchObject({ protocol: 1, version: 3 });
       expect(await org.mutate(a, { name: "thread.keep", args: { sid: "cs_0000000000000030", keep: true }, idem: "ib_b" })).toMatchObject({ protocol: 1, version: 4 });
-      const place = frameOf(await org.feed(a, {})).rows.find((r) => r.kind === "place" && r.id === "cs_0000000000000030");
+      const place = frameOf(await org.feed(a, {})).rows.find((r) => r.kind === "session" && r.id === "cs_0000000000000030");
       expect(place).toMatchObject({ keep: true });
       expect(frameOf(await org.feed(a, { after: "f1.3" }))).toMatchObject({ to: "f1.4", version: 4 });
 
@@ -628,55 +657,74 @@ describe("Org's knowledge repository", () => {
 
 import { age } from "../src/actors/org/work.js";
 
-describe("Org: a track, its agent, a pull request and the work reads", () => {
-  it("starts the track's agent with its role, applies the rules and answers the reads", async () => {
+describe("Org: a thread under another, a pull request and the work reads", () => {
+  it("starts a thread under the caller with no role, applies the rules and answers the reads", async () => {
     await withActor("work", async (org, fakes, sql) => {
       const a = member("usr_a", "work");
+      const above = "cs_0000000000000051";
       const thread = "cs_0000000000000050";
-      const agentSession = "cs_0000000000000051";
-      const agent: Principal = { ...a, subject: thread, kind: "agent", via: "agent", audiences: [], session: thread };
+      const agentOf = (id: string): Principal => ({ ...a, subject: id, kind: "agent", via: "agent", audiences: [], session: id });
+      const agent = agentOf(thread);
       const url = "https://github.com/o/r/pull/1";
-      await org.createSession(a, { id: thread, input: "Fix the login redirect", access: { mode: "org" } });
-      expect(await org.mutate(a, { name: "track.create", args: { tid: "trk_0001", agentSessionId: agentSession, name: "Login", sid: thread } })).toMatchObject({ protocol: 1 });
+      await org.createSession(a, { id: above, input: "Login", access: { mode: "org" } });
+      // An agent's start goes under itself, with its access.
+      expect(await org.createSession(agentOf(above), { id: thread, input: "Fix the login redirect" })).toMatchObject({ ok: true, session: { parentSession: above, placedBy: `agent:${above}`, access: { mode: "org" } }, place: null });
       await org.drain();
       const starts = fakes.calls.filter((c) => c[0] === "Computer.start").map((c) => c[1] as { session: { id: string }; role: unknown });
-      expect(starts.find((s) => s.session.id === agentSession)).toMatchObject({ role: { name: "track", trackId: "trk_0001" } });
-      expect(await org.access(thread)).toMatchObject({ agents: [`agent:${agentSession}`], readers: [`agent:${agentSession}`] });
-      expect(await org.trackAgent(agent)).toBe(agentSession);
+      expect(starts.find((s) => s.session.id === thread)).toMatchObject({ role: null });
+      // The thread above reads and writes it; it may write to the thread above (tell), not read it.
+      expect(await org.access(thread)).toMatchObject({ agents: [`agent:${above}`], readers: expect.arrayContaining([`agent:${above}`]) });
+      const up = (await org.access(above))!;
+      expect(up.agents).toEqual([`agent:${thread}`]);
+      expect(up.readers).not.toContain(`agent:${thread}`);
+      expect(await org.trackAgent(agent)).toBe(above);
+      expect(await org.trackAgent(agentOf(above))).toBeNull();
 
       expect(await org.mutate(agent, { name: "result.add", args: { resultId: "res_0001", sid: thread, kind: "pr", ref: url, title: "Login PR" }, idem: "r1" })).toMatchObject({ protocol: 1 });
-      await org.acceptSummary(pub(thread, 1, { status: "idle", lastSeq: 4, lastText: "Opened the pull request." }));
+      // Its turn ended, and no person caused it: the thread above is owed a wake.
+      await org.acceptSummary(pub(thread, 1, { status: "idle", lastSeq: 4, lastText: "Opened the pull request." }, [{ epoch: 1, seq: 4, kind: "turn.completed", by: null, at: Date.now(), cause: `agent:${above}` }]));
 
       // rule:pr-merged, then rule:reply.
       await org.acceptPull({ url, state: "merged", checks: null, title: "Login PR", at: Date.now() });
-      expect(sql.exec("SELECT done_by, outcome, done_at IS NOT NULL AS done FROM place WHERE session_id = ?", thread)).toEqual([{ done_by: "rule:pr-merged", outcome: "done", done: 1 }]);
+      expect(sql.exec("SELECT done_by, outcome, done_at IS NOT NULL AS done FROM session WHERE id = ?", thread)).toEqual([{ done_by: "rule:pr-merged", outcome: "done", done: 1 }]);
       expect(sql.exec("SELECT state FROM result WHERE id = 'res_0001'")).toEqual([{ state: "merged" }]);
       await org.acceptSummary(pub(thread, 2, { status: "running", lastSeq: 5 }, [{ epoch: 1, seq: 5, kind: "message.received", by: "user:usr_a", at: Date.now() }]));
-      expect(sql.exec("SELECT done_at FROM place WHERE session_id = ?", thread)).toEqual([{ done_at: null }]);
+      expect(sql.exec("SELECT done_at FROM session WHERE id = ?", thread)).toEqual([{ done_at: null }]);
 
-      // The result's change and the reply wake the track's agent, as one turn when it is due.
-      expect(sql.exec("SELECT grp, call FROM _owed WHERE call = 'SessionLog.wake'")).toEqual([{ grp: `wake:${agentSession}`, call: "SessionLog.wake" }]);
+      // One wake, as one turn when it is due, saying whose turn ended and that a person wrote since.
+      expect(sql.exec("SELECT grp, call FROM _owed WHERE call = 'SessionLog.wake'")).toEqual([{ grp: `wake:${above}`, call: "SessionLog.wake" }]);
       sql.exec("UPDATE _owed SET at = 0 WHERE call = 'SessionLog.wake'");
       await org.drain();
-      const wakes = fakes.calls.filter((c) => c[0] === "SessionLog.accept" && (c[1] as { kind: string; body: { input?: string } }).body.input?.startsWith(`Thread ${thread}`));
+      const wakes = fakes.calls.filter((c) => c[0] === "SessionLog.accept" && (c[1] as { kind: string; body: { input?: string } }).body.input?.startsWith(`Thread ${thread}`)).map((c) => c[1] as { cause?: string; body: { input: string; ifBusy: string } });
       expect(wakes).toHaveLength(1);
+      expect(wakes[0]).toMatchObject({ cause: `report:${thread}`, body: { ifBusy: "queue" } });
+      expect(wakes[0]!.body.input).toContain("Result pr https://github.com/o/r/pull/1");
+      expect(wakes[0]!.body.input).toContain("A person wrote to it once");
 
       const page = await org.threads(a, {});
-      expect((await org.thread(a, thread))!.rows.map((r) => r.kind).sort()).toEqual(["place", "result", "session"]);
+      expect((await org.thread(a, thread))!.rows.map((r) => r.kind).sort()).toEqual(["result", "session"]);
       expect(await org.thread({ ...a, audiences: [] }, thread)).toBeNull();
       expect(await org.thread(a, "cs_0000000000000099")).toBeNull();
-      expect([...new Set(page.rows.map((r) => r.kind))].sort()).toEqual(["place", "result", "session"]);
+      expect([...new Set(page.rows.map((r) => r.kind))].sort()).toEqual(["result", "session"]);
       expect(page.next).toBeNull();
-      expect((await org.search(a, { q: "LOGIN" })).rows.map((r) => r.kind).sort()).toEqual(["place", "result", "session", "track"]);
-      expect(await org.overview(a)).toMatchObject({ tracks: [{ id: "trk_0001", name: "Login" }], threads: [{ id: thread, trackId: "trk_0001", results: [{ id: "res_0001", state: "merged" }] }] });
-      expect(await org.overview(agent)).toMatchObject({ tracks: [{ id: "trk_0001" }], threads: [{ id: thread }] });
+      expect((await org.search(a, { q: "LOGIN" })).rows.map((r) => r.kind).sort()).toEqual(["result", "session", "session"]);
+      const mine = await org.overview(a);
+      expect(mine.tracks).toEqual([]);
+      expect((mine.threads as { id: string }[]).find((t) => t.id === thread)).toMatchObject({ parent: above, state: "working", needs: [], results: [{ id: "res_0001", state: "merged" }] });
+      expect((mine.threads as { id: string }[]).find((t) => t.id === above)).toMatchObject({ parent: null });
+      // An agent: the thread above it, itself and what is under it.
+      expect(((await org.overview(agent)).threads as { id: string }[]).map((t) => t.id)).toEqual([above, thread]);
+      expect(((await org.overview(agentOf(above))).threads as { id: string }[]).map((t) => t.id)).toEqual([above, thread]);
       expect(await org.result(member("usr_b", "work"), "res_0001")).toMatchObject({ kind: "result", type: "pr", ref: url });
-      expect(await org.docRevisions(a, "trk_0001")).toEqual(expect.any(Array));
+      // The Doc is the top-level thread's, whichever thread names it.
+      expect(await org.doc(agent, thread)).toMatchObject({ kind: "doc", id: above, rev: 0, text: "" });
+      expect(await org.docRevisions(a, thread)).toEqual([]);
 
       // The machine: a preview opens and closes; an older revision is not taken.
       const machine = { machine: "work", state: "ready" as const };
       expect(await org.acceptMachine({ ...machine, revision: 1, previews: [{ sessionId: thread, name: "web", url: "https://web.example" }] })).toEqual({ accepted: true });
       expect(sql.exec("SELECT kind, ref, title FROM result WHERE kind = 'preview'")).toEqual([{ kind: "preview", ref: "https://web.example", title: "web" }]);
+      expect(sql.exec("SELECT created_at, at_seq FROM result WHERE kind = 'preview'")).toEqual([{ created_at: expect.any(Number), at_seq: expect.any(Number) }]);
       expect(await org.acceptMachine({ ...machine, revision: 2, previews: [] })).toEqual({ accepted: true });
       expect(sql.exec("SELECT 1 FROM result WHERE kind = 'preview'")).toEqual([]);
       expect(await org.acceptMachine({ ...machine, revision: 2, previews: [] })).toEqual({ accepted: false });
@@ -687,13 +735,16 @@ describe("Org: a track, its agent, a pull request and the work reads", () => {
       expect(sql.exec("SELECT 1 FROM _owed WHERE call = 'Slack.notify'")).toEqual([]);
       expect(fakes.calls.filter((c) => c[0] === "Slack.notify")).toEqual([]);
 
-      // Ageing: quiet and read for 7 days goes to Earlier; not while working.
-      age(sql, Date.now() + 8 * 24 * 60 * 60 * 1_000);
-      expect(sql.exec("SELECT earlier_at FROM place WHERE session_id = ?", thread)).toEqual([{ earlier_at: null }]);
+      // Ageing: quiet and read for 7 days goes to Earlier; not while working, and not a thread with an open one under it.
+      const later = Date.now() + 8 * 24 * 60 * 60 * 1_000;
+      const earlier = (id: string) => sql.exec<{ earlier: number }>("SELECT earlier_at IS NOT NULL AS earlier FROM session WHERE id = ?", id)[0]!.earlier;
+      age(sql, later);
+      expect([earlier(thread), earlier(above)]).toEqual([0, 0]);
       await org.acceptSummary(pub(thread, 3, { status: "idle", lastSeq: 6, lastActiveAt: new Date().toISOString() }));
-      age(sql, Date.now() + 8 * 24 * 60 * 60 * 1_000);
-      expect(sql.exec("SELECT earlier_at IS NOT NULL AS earlier FROM place WHERE session_id = ?", thread)).toEqual([{ earlier: 1 }]);
-      expect((await org.threads(a, { earlier: true })).rows.filter((r) => r.kind === "session")).toHaveLength(1);
+      age(sql, later);
+      // The thread under it first, then the one above, which nothing holds any more.
+      expect([earlier(thread), earlier(above)]).toEqual([1, 1]);
+      expect((await org.threads(a, { earlier: true })).rows.filter((r) => r.kind === "session")).toHaveLength(2);
 
       await org.linkPerson("slack:T1:U1", "usr_a");
     });
@@ -716,7 +767,7 @@ describe("Org: a merge made with the button (work 118)", () => {
     return { a, thread, agent, url, id, merged, facts };
   };
   const lines = (sql: Sql) => sql.exec<{ id: string; name: string; by: string; undone_by: string | null }>("SELECT id, name, by, undone_by FROM op WHERE name IN ('result.merge', 'result.revert') ORDER BY version");
-  const doneBy = (sql: Sql, thread: string) => sql.exec<{ done_by: string | null }>("SELECT done_by FROM place WHERE session_id = ?", thread)[0]!.done_by;
+  const doneBy = (sql: Sql, thread: string) => sql.exec<{ done_by: string | null }>("SELECT done_by FROM session WHERE id = ?", thread)[0]!.done_by;
 
   it("records the merge as its person's line, leaves the thread open, and takes a revert; an agent and someone outside the thread do not", async () => {
     await withActor("merge", async (org, _fakes, sql) => {
@@ -835,31 +886,37 @@ describe("Org: a merge made with the button (work 118)", () => {
 });
 
 describe("Org: wakes and the Slack echo (spec 40.6)", () => {
-  it("gathers a track agent's wakes into one turn, not woken by its own act, retried while its inbox is full", async () => {
+  it("gathers a parent's wakes into one turn, not woken by a person's turn or its own act, retried while its inbox is full", async () => {
     await withActor("wake", async (org, fakes, sql) => {
       const a = member("usr_a", "wake");
       const thread = "cs_0000000000000060";
       const agentSession = "cs_0000000000000061";
-      await org.createSession(a, { id: thread, input: "Fix the login redirect" });
-      await org.mutate(a, { name: "track.create", args: { tid: "trk_0002", agentSessionId: agentSession, name: "Login", sid: thread } });
+      await org.createSession(a, { id: agentSession, input: "Login" });
+      await org.createSession(a, { id: thread, input: "Fix the login redirect", parent: agentSession });
       await org.drain();
       const wakeRows = () => sql.exec<{ body: string; at: number; tries: number }>("SELECT body, at, tries FROM _owed WHERE call = 'SessionLog.wake'").map((r) => ({ ...JSON.parse(r.body), at: r.at, tries: r.tries }));
-      const occ = (seq: number, kind: string, by: string) => [{ epoch: 1, seq, kind, by, at: Date.now() }];
-      const turns = () => fakes.calls.filter((c) => c[0] === "SessionLog.accept" && (c[1] as { kind: string }).kind === "turn").map((c) => c[1] as { id: string; body: { input: string; ifBusy: string } });
+      const occ = (seq: number, kind: string, cause: string | null, by: string | null = null) => [{ epoch: 1, seq, kind, by, at: Date.now(), cause }];
+      const turns = () => fakes.calls.filter((c) => c[0] === "SessionLog.accept" && (c[1] as { kind: string }).kind === "turn").map((c) => c[1] as { id: string; cause?: string; body: { input: string; ifBusy: string } });
       expect(wakeRows()).toEqual([]);
       fakes.calls.length = 0;
 
-      await org.acceptSummary(pub(thread, 1, { status: "idle", lastSeq: 1, lastText: "Opened it." }, occ(1, "turn.completed", `agent:${thread}`)));
+      // A turn a person caused wakes nobody: the person is already there.
+      await org.acceptSummary(pub(thread, 1, { status: "idle", lastSeq: 1, lastText: "Opened it." }, occ(1, "turn.completed", "person")));
+      expect(wakeRows()).toEqual([]);
+      await org.acceptSummary(pub(thread, 2, { status: "idle", lastSeq: 2, lastText: "Opened it." }, occ(2, "turn.completed", `agent:${agentSession}`)));
       const [first] = wakeRows();
       expect(first).toMatchObject({ sessionId: agentSession, fromN: expect.any(Number), tries: 0 });
       expect(first!.id).toMatch(/^tn_[0-9a-z]{12}$/);
       expect(first!.at).toBeGreaterThan(Date.now() + 15_000);
-      await org.acceptSummary(pub(thread, 2, { status: "idle", lastSeq: 2 }, occ(2, "ask.opened", `agent:${thread}`)));
-      // The track's agent's own act wakes nobody.
-      await org.acceptSummary(pub(thread, 3, { status: "idle", lastSeq: 3 }, occ(3, "turn.completed", `agent:${agentSession}`)));
+      // A message is not a turn's end, and the parent's own act wakes nobody.
+      await org.acceptSummary(pub(thread, 3, { status: "idle", lastSeq: 3 }, occ(3, "message.received", null, `agent:${agentSession}`)));
+      await org.acceptSummary(pub(thread, 4, { status: "idle", lastSeq: 4 }, occ(4, "ask.opened", "platform:reply")));
       const [merged, ...more] = wakeRows();
       expect(more).toEqual([]);
-      expect(merged).toMatchObject({ id: first!.id, fromN: first!.fromN, toN: first!.fromN + 1, at: first!.at });
+      expect(merged).toMatchObject({ id: first!.id, fromN: first!.fromN, toN: first!.fromN + 2, at: first!.at });
+      // The parent's own turns wake nobody: it is at the top level.
+      await org.acceptSummary(pub(agentSession, 1, { status: "idle", lastSeq: 1 }, occ(1, "turn.completed", `report:${thread}`)));
+      expect(wakeRows()).toHaveLength(1);
 
       // Debounced: nothing goes before it is due.
       await org.drain();
@@ -881,12 +938,18 @@ describe("Org: wakes and the Slack echo (spec 40.6)", () => {
       expect(wakeRows()).toMatchObject([{ id: first!.id, tries: 1 }]);
       sql.exec("UPDATE _owed SET at = 0 WHERE call = 'SessionLog.wake'");
       await org.drain();
-      expect(turns()).toMatchObject([{ id: first!.id, body: { ifBusy: "queue", input: expect.stringContaining(`Thread ${thread} "Fix the login redirect"`) } }]);
+      expect(turns()).toMatchObject([{ id: first!.id, cause: `report:${thread}`, body: { ifBusy: "queue", input: expect.stringContaining(`Thread ${thread} "Fix the login redirect" stopped, without saying it finished.`) } }]);
       expect(wakeRows()).toEqual([]);
 
-      // What comes after it is a new wake.
-      await org.acceptSummary(pub(thread, 4, { status: "idle", lastSeq: 4 }, occ(4, "turn.completed", `agent:${thread}`)));
-      expect(wakeRows()).toMatchObject([{ fromN: first!.fromN + 3, toN: first!.fromN + 3 }]);
+      // What comes after it is a new wake; a Done parent is not woken.
+      await org.acceptSummary(pub(thread, 5, { status: "idle", lastSeq: 5 }, occ(5, "turn.failed", null)));
+      expect(wakeRows()).toMatchObject([{ fromN: first!.fromN + 4, toN: first!.fromN + 4 }]);
+      sql.exec("DELETE FROM _owed WHERE call = 'SessionLog.wake'");
+      await org.mutate(a, { name: "thread.done", args: { sid: agentSession } });
+      await org.mutate(a, { name: "thread.reopen", args: { sid: thread } });
+      sql.exec("UPDATE session SET done_at = 1 WHERE id = ?", agentSession);
+      await org.acceptSummary(pub(thread, 6, { status: "idle", lastSeq: 6 }, occ(6, "turn.completed", null)));
+      expect(wakeRows()).toEqual([]);
     });
   });
 

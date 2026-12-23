@@ -2,7 +2,7 @@ import type { ApiEvent } from '@opencomputer/sdk/computer'
 
 // A long thread for the demo host (`?fake=long`, `?fake=tools`), and the
 // events read over it as SessionLog answers it (spec 37.1): forward from a
-// cursor or from the last turns, and backward from the end or from a cursor.
+// cursor, and backward from a cursor or a seq.
 // It is what opening and paging a long thread are looked at and tested with,
 // so its pages are the server's: the same bounds, cursors and flags.
 
@@ -85,31 +85,26 @@ const int = (text: string | null, fallback: number, max: number) =>
 /** The body of `GET /sessions/{id}/events` over `events`, which run from seq 1 with no gaps. */
 export function readLog(events: ApiEvent[], q: URLSearchParams): unknown {
   const lastSeq = events.length
-  if (q.has('last')) {
-    const before = q.get('before')
-    const end = before === null ? lastSeq : Math.min(seqOf(before), lastSeq)
-    const start = Math.max(0, end - int(q.get('last'), 1, 500))
+  const before = q.get('before')
+  if (before !== null) {
+    const below = /^\d+$/.test(before) ? Number(before) : seqOf(before)
+    const end = Math.min(below - 1, lastSeq)
+    const start = Math.max(0, end - int(q.get('limit'), 100, 500))
     return {
       events: events.slice(start, end),
       cursor: cur(end),
-      prevCursor: cur(start),
-      hasMoreBefore: start > 0,
+      hasMore: start > 0,
+      earlier: start > 0 ? cur(start + 1) : null,
       lastSeq,
     }
   }
   const after = q.get('after')
-  let from = after === null ? 0 : seqOf(after)
-  if (after === null && q.has('tailTurns')) {
-    const turns = events.filter((e) => e.type === 'turn.started')
-    const first = turns[Math.max(0, turns.length - int(q.get('tailTurns'), 1, 50))]?.turnId
-    from = Math.max(0, events.findIndex((e) => e.turnId === first))
-  }
+  const from = after === null ? 0 : seqOf(after)
   const page = events.slice(from, from + int(q.get('limit'), 100, 500))
   return {
     events: page,
     cursor: cur(from + page.length),
     hasMore: from + page.length < lastSeq,
     lastSeq,
-    ...(q.has('tailTurns') ? { earlierTurns: [] } : {}),
   }
 }

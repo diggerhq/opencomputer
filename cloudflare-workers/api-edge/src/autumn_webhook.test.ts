@@ -3,6 +3,7 @@ import {
   autumnPurchase,
   autumnWebhook,
   autumnSetAutoTopup,
+  autumnRevertUsagePlan,
   autumnUsagePlanPurchase,
   billingWarning,
   billingWebhookEvents,
@@ -262,6 +263,28 @@ describe("Autumn shared-credit plan purchases", () => {
     expect(body.carry_over_balances).toBeUndefined();
   });
 
+  it("attaches a coupon as discounts, without customize", async () => {
+    const fetchMock = vi.spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(Response.json({ payment_url: "https://checkout.stripe.test/s" }));
+
+    await autumnUsagePlanPurchase(env, {
+      customerId: "org_1",
+      planId: "max",
+      successUrl: "https://example.test/billing?usage-plan=max",
+      rewardId: "max_first_month",
+      customer: { id: "org_1", subscriptions: [{ plan_id: "trial", add_on: false, status: "active" }], purchases: [] },
+    });
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(String(fetchMock.mock.lastCall?.[1]?.body))).toEqual({
+      customer_id: "org_1",
+      plan_id: "max",
+      success_url: "https://example.test/billing?usage-plan=max",
+      plan_schedule: "immediate",
+      discounts: [{ reward_id: "max_first_month" }],
+    });
+  });
+
   it("does not roll paid monthly grants into another paid plan", async () => {
     const fetchMock = vi.spyOn(globalThis, "fetch")
       .mockResolvedValueOnce(Response.json({
@@ -289,6 +312,46 @@ describe("Autumn shared-credit plan purchases", () => {
         }),
       }),
     );
+  });
+});
+
+describe("autumnRevertUsagePlan", () => {
+  afterEach(() => vi.restoreAllMocks());
+  const env = { AUTUMN_SECRET_KEY: "am_sk_test", AUTUMN_BASE_URL: "https://autumn.test/v1" };
+
+  // billing.attach of the plan the customer is on fails with
+  // plan_already_attached (sandbox, 2026-12-12); billing.update with the
+  // catalog customize, nothing prorated, is the revert Autumn accepts.
+  it("updates the plan to its catalog price and minutes, unprorated", async () => {
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(Response.json({ payment_url: null }));
+    await autumnRevertUsagePlan(env, { customerId: "org_1", planId: "max" });
+    expect(fetchMock).toHaveBeenCalledWith(
+      "https://autumn.test/v1/billing.update",
+      expect.objectContaining({
+        method: "POST",
+        headers: expect.objectContaining({ Authorization: "Bearer am_sk_test", "x-api-version": "2.3.0" }),
+      }),
+    );
+    expect(JSON.parse(String(fetchMock.mock.lastCall?.[1]?.body))).toEqual({
+      customer_id: "org_1",
+      plan_id: "max",
+      proration_behavior: "none",
+      customize: {
+        price: { amount: 200, interval: "month" },
+        items: [
+          { feature_id: "work_minutes", included: 25_000, reset: { interval: "month" } },
+          { feature_id: "byo_model_subscriptions" },
+        ],
+      },
+    });
+  });
+
+  it("restates Pro's catalog terms and throws on a refusal", async () => {
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(new Response("nope", { status: 400 }));
+    await expect(autumnRevertUsagePlan(env, { customerId: "org_1", planId: "pro" })).rejects.toThrow(/billing.update \(revert\) 400/);
+    const body = JSON.parse(String(fetchMock.mock.lastCall?.[1]?.body));
+    expect(body.customize.price).toEqual({ amount: 20, interval: "month" });
+    expect(body.customize.items[0]).toMatchObject({ included: 2_000 });
   });
 });
 
@@ -356,6 +419,7 @@ describe("billing funnel events from Autumn", () => {
                   org.is_halted = args[0];
                   org.halted_at = args[1];
                   org.usage_plan = args[2];
+                  org.halt_reason = args[5];
                   org.billing_warning = args[6];
                 }
                 return { meta: { changes: 1 } };
@@ -368,14 +432,17 @@ describe("billing funnel events from Autumn", () => {
     return db as typeof db & D1Database;
   }
 
-  function mockAutumn(subscriptions: Array<{ plan_id: string }>, credits = 10) {
+  function mockAutumn(subscriptions: Array<{ plan_id: string }>, credits = 10, minutes?: number) {
     const posted: Array<Record<string, unknown>> = [];
     vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
       if (String(input).startsWith("https://autumn.test/v1/customers/")) {
         return Response.json({
           id: "org_1",
           subscriptions: subscriptions.map((s) => ({ ...s, add_on: false, status: "active" })),
-          balances: { credits: { remaining: credits } },
+          balances: {
+            credits: { remaining: credits },
+            ...(minutes === undefined ? {} : { work_minutes: { remaining: minutes } }),
+          },
         });
       }
       posted.push(JSON.parse(String(init?.body)));
@@ -417,7 +484,7 @@ describe("billing funnel events from Autumn", () => {
   });
 
   it("keeps halted_at while the org stays halted, and clears it when the halt lifts", async () => {
-    mockAutumn([], 0);
+    mockAutumn([{ plan_id: "base" }], 0);
     const db = fakeDb("base");
     const syncEnv = { ...env, OPENCOMPUTER_DB: db };
 
@@ -429,10 +496,31 @@ describe("billing funnel events from Autumn", () => {
     expect(db.org.halted_at).toBe(1_700_000_000);
 
     vi.restoreAllMocks();
-    mockAutumn([], 10);
+    mockAutumn([{ plan_id: "base" }], 10);
     await syncAutumnToD1(syncEnv, "org_1");
     expect(db.org.is_halted).toBe(0);
     expect(db.org.halted_at).toBeNull();
+  });
+
+  it("lifts a signup's no_plan halt once Max is paid, and halts a plan that ended (169)", async () => {
+    // Signup writes the no_plan halt; Autumn shows the customer with no plan.
+    mockAutumn([], 0);
+    const db = fakeDb("base");
+    Object.assign(db.org, { is_halted: 1, halted_at: 1_700_000_000, halt_reason: "no_plan" });
+    const syncEnv = { ...env, OPENCOMPUTER_DB: db };
+    expect((await syncAutumnToD1(syncEnv, "org_1"))?.haltReason).toBe("no_plan");
+    expect(db.org).toMatchObject({ is_halted: 1, halted_at: 1_700_000_000, halt_reason: "no_plan" });
+
+    vi.restoreAllMocks();
+    mockAutumn([{ plan_id: "max" }], 0, 25_000);
+    await syncAutumnToD1(syncEnv, "org_1");
+    expect(db.org).toMatchObject({ is_halted: 0, halted_at: null, halt_reason: null, usage_plan: "max" });
+
+    // Cancelled: nothing replaces Max when it ends, so the org is back on the wall.
+    vi.restoreAllMocks();
+    mockAutumn([], 0, 0);
+    await syncAutumnToD1(syncEnv, "org_1");
+    expect(db.org).toMatchObject({ is_halted: 1, halt_reason: "no_plan", usage_plan: "base" });
   });
 
   async function svixPost(webhookEnv: AutumnEnv, svixID: string, payload: unknown) {
@@ -536,8 +624,25 @@ describe("halt rules", () => {
     expect(haltReason(customer(["pro"], { minutes: 500 }), pastDue(3), now)).toBe("payment");
   });
 
-  it("calls a work-minute org with no plan lapsed, and gives no second trial", () => {
-    expect(haltReason(customer([], { minutes: 0, credits: 0 }), fresh, now)).toBe("lapsed");
+  it("halts an org with no plan as no_plan, and gives no second trial (169)", () => {
+    // A plan that ended: nothing replaces it once the trial no longer auto-enables.
+    expect(haltReason(customer([], { minutes: 0, credits: 0 }), fresh, now)).toBe("no_plan");
+    expect(haltReason(customer([], { minutes: 0, credits: 0 }), { ...fresh, trialStartedAt: null }, now)).toBe("no_plan");
+    // A signup since 169: no subscription and no balances at all. Not the
+    // credit rule's credits_exhausted, which would keep a paid org's fallback.
+    expect(haltReason({ id: "org_1" }, { trialStartedAt: null, paymentPastDueAt: null }, now)).toBe("no_plan");
+    expect(haltReason({ id: "org_1", subscriptions: [], balances: {} }, fresh, now)).toBe("no_plan");
+    // Add-ons and one-off packs are no plan to run on.
+    expect(haltReason(customer(["concurrency_pro", "top_up"], { credits: 50 }), fresh, now)).toBe("no_plan");
+    // A subscription that isn't active doesn't count.
+    expect(
+      haltReason(
+        { id: "org_1", subscriptions: [{ plan_id: "max", add_on: false, status: "expired" }] },
+        { trialStartedAt: null, paymentPastDueAt: null },
+        now,
+      ),
+    ).toBe("no_plan");
+    // An org cancelled before 169 got the trial back; its old start ends it.
     expect(
       haltReason(customer(["trial"], { minutes: 600, credits: 10 }), { ...fresh, trialStartedAt: now - 40 * day }, now),
     ).toBe("trial_days");
@@ -563,6 +668,11 @@ describe("warnings before the stop", () => {
       : {}),
   });
   const fresh = { trialStartedAt: now - day, paymentPastDueAt: null };
+
+  it("does not warn an org with no plan, which is halted instead (169)", () => {
+    expect(billingWarning({ id: "org_1" }, { trialStartedAt: null, paymentPastDueAt: null }, now)).toBeNull();
+    expect(billingWarning(customer([], { minutes: 0, credits: 0 }), fresh, now)).toBeNull();
+  });
 
   it("does not warn a new signup until Autumn has a trial plan", () => {
     expect(billingWarning(customer(["base"], { credits: 10 }), fresh, now)).toBeNull();

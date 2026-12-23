@@ -107,6 +107,20 @@ describe('SessionApi', () => {
     sub.close();
   });
 
+  it('stamps each live delta with when the session took it in, once, for the app and Slack alike (design 022, 8.2)', async () => {
+    const w = await world();
+    const got: { type: string; at?: number }[] = [];
+    const sub = w.log.subscribe({ deltas: true, onEvent: () => {}, onDelta: (d) => void got.push(d), onDetached: () => {} });
+    if ('error' in sub) throw new Error(sub.error.message);
+    await w.call('turns.send', { input: 'first' });
+    const before = Date.now();
+    await w.t.feed(w.T.first(), ...w.T.text('0', 'one'), w.T.done());
+    const texts = got.filter((d) => d.type === 'message.delta');
+    expect(texts.length).toBeGreaterThan(0);
+    for (const d of texts) expect(d.at).toBeGreaterThanOrEqual(before), expect(d.at).toBeLessThanOrEqual(Date.now());
+    sub.close();
+  });
+
   it('a message from outside Slack is quoted into the thread under its sender, before the turn; one from Slack is not', async () => {
     const w = await world();
     const posts = () =>
@@ -136,14 +150,14 @@ describe('SessionApi', () => {
     expect(plain).toMatchObject({ text: expect.stringContaining('from the web:\n> ship &lt;it&gt;') });
   });
 
-  it('a message over the wire carries only the member id: quoted under the owner\'s name, or "Someone", never the id', async () => {
+  it('a message over the wire carries only the member id: quoted under the owner\'s name, or "Someone", never the id; `app` and the older `dashboard` both read "the web"', async () => {
     const w = await world();
     const posts = () =>
       w.rec.filter((r) => (r as { slack?: string }).slack === 'chat.postMessage').map((r) => (r as { args: { text: string } }).args.text);
-    const wire = (id: string) => ({ actor: { id, name: null, via: 'dashboard' as const, client: null }, member: id });
-    result(await w.call('turns.send', { input: 'one' }, wire(OWNER.userId)));
+    const wire = (id: string, via: string) => ({ actor: { id, name: null, via, client: null }, member: id });
+    result(await w.call('turns.send', { input: 'one' }, wire(OWNER.userId, 'dashboard')));
     await w.t.feed(w.T.first(), w.T.done());
-    result(await w.call('turns.send', { input: 'two' }, wire('usr_bob')));
+    result(await w.call('turns.send', { input: 'two' }, wire('usr_bob', 'app')));
     expect(posts()).toEqual(['*Ann* from the web:\n> one', '*Someone* from the web:\n> two']);
   });
 
@@ -164,7 +178,7 @@ describe('SessionApi', () => {
   it('an inbox entry the journal already holds (the host recorded it, its idempotency record is gone) is answered, not run twice', async () => {
     const turnId = 'tn_0000000000r1';
     const w = await world((log) => {
-      log.append('message.received', { input: 'deploy it', ifBusy: 'queue', delivery: 'queued', interruptedTurnIds: [], declinedAskIds: [], attachments: [] }, { turnId, actor: ANN });
+      log.append('message.received', { input: 'deploy it', ifBusy: 'queue', delivery: 'queued', interruptedTurnIds: [], declinedAskIds: [], attachments: [], surfaceId: null }, { turnId, actor: ANN });
       log.append('turn.queued', { position: 1 }, { turnId, actor: ANN });
     });
     await w.t.settle();
@@ -319,11 +333,12 @@ describe('SessionApi', () => {
     expect(askIds).toHaveLength(2);
     expect(result(await w.call('turns.send', { input: 'later', ifBusy: 'queue' })).delivery).toBe('queued');
     expect(w.of('ask.closed')).toHaveLength(0);
-    const s = result(await w.call('turns.send', { input: 'use pnpm', ifBusy: 'steer' }, BOB));
+    const s = result(await w.call('turns.send', { input: 'use pnpm', ifBusy: 'steer' }, { ...BOB, surfaceId: 'sf_bbbbbbbbbbbbbbbb' }));
     expect(s.delivery).toBe('steered');
     expect(s.turn.id).toBe(a.turn.id);
     const got = w.of('message.received').at(-1)!;
-    expect(got.data).toMatchObject({ delivery: 'steered', declinedAskIds: askIds });
+    // The answer to the asks is recorded from the surface it was typed on (design 022 3.1).
+    expect(got.data).toMatchObject({ delivery: 'steered', declinedAskIds: askIds, surfaceId: 'sf_bbbbbbbbbbbbbbbb' });
     const closed = w.of('ask.closed').map((e) => (e.data as { ask: Record<string, unknown> }).ask);
     expect(closed.map((k) => k.status)).toEqual(['declined', 'declined']);
     for (const k of closed) expect(k).toMatchObject({ answer: { message: 'use pnpm', messageSeq: got.seq }, closedBy: { id: 'usr_bob' } });
@@ -512,7 +527,7 @@ describe('SessionApi', () => {
 
   it('a runner that attaches runs the turns the journal holds queued, in order, once each', async () => {
     const [run, b, c] = ['tn_0000000000a1', 'tn_0000000000b2', 'tn_0000000000c3'];
-    const received = (input: string) => ({ input, ifBusy: 'queue', delivery: 'queued', interruptedTurnIds: [], declinedAskIds: [], attachments: [] });
+    const received = (input: string) => ({ input, ifBusy: 'queue', delivery: 'queued', interruptedTurnIds: [], declinedAskIds: [], attachments: [], surfaceId: null });
     const w = await world((log) => {
       // The runner that died: one turn running (the host's recovery failed it), two queued behind it.
       log.append('message.received', { ...received('first'), delivery: 'started' }, { turnId: run, actor: ANN });

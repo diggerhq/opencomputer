@@ -182,6 +182,7 @@ describe("the allowlist of tracks and threads", () => {
     ["POST", "/feed/mismatch"],
     ["GET", "/occurrences"],
     ["GET", "/live"],
+    ["POST", "/telemetry"],
     ["GET", "/work/threads"],
     ["GET", "/work/overview"],
     ["GET", "/work/tracks/trk_0123456789abcdef/doc"],
@@ -189,6 +190,7 @@ describe("the allowlist of tracks and threads", () => {
     ["GET", "/work/tracks/trk_0123456789abcdef/doc/revisions/3"],
     ["GET", "/work/results/res_0123456789abcdef/review"],
     ["GET", "/work/results/res_0123456789abcdef/diff"],
+    ["GET", "/work/results/res_0123456789abcdef/file"],
     ["GET", "/work/search"],
     ["POST", "/work/tell-track"],
     ["POST", "/slack/threads/T1:C1:1792176058.240229/messages"],
@@ -213,9 +215,13 @@ describe("the allowlist of tracks and threads", () => {
     ["PUT", "/work/prefs/layout"],
     ["PUT", "/work/tracks/trk_1/doc"],
     ["PUT", "/work/results/res_1"],
+    ["POST", "/work/devices"],
+    ["DELETE", "/work/devices/ios_1"],
+    ["DELETE", "/work/devices"],
     ["PUT", "/work/results/res_1/review"],
     ["POST", "/work/results/res_1/merge"],
     ["POST", "/work/results/res_1/revert"],
+    ["POST", "/work/results/res_1/stop"],
     ["POST", "/work/proposals"],
     ["POST", "/work/proposals/prp_1/accept"],
     ["POST", "/work/proposals/prp_1/dismiss"],
@@ -230,6 +236,8 @@ describe("the allowlist of tracks and threads", () => {
     ["PUT", "/work/threads/cs_1/rename"],
     ["GET", "/feed/mismatch"],
     ["POST", "/work/ops/op_1/redo"],
+    ["GET", "/work/devices"],
+    ["POST", "/work/results/res_1/restart"],
     ["GET", "/work/tracks/trk_1/doc/revisions/1/2"],
     ["GET", "/work/tracks/trk_1/doc/other"],
   ])("refuses %s %s", (method, path) => {
@@ -251,6 +259,9 @@ describe("the allowlist of tracks and threads", () => {
           "x-oc-principal": `${ORG}/${SUBJECT}`,
           "x-oc-client": "cl_0123456789abcdef",
           "x-oc-n": "7",
+          "x-oc-turn": "tn_1",
+          "x-oc-call": "toolu_1",
+          "x-oc-seq": "42",
           "idempotency-key": "idem-7",
         },
         body: JSON.stringify({ title: "x" }),
@@ -264,9 +275,23 @@ describe("the allowlist of tracks and threads", () => {
     const headers = new Headers(init.headers);
     expect(headers.get("x-oc-trace")).toBe("tr_0123456789abcdef");
     expect(headers.get("x-oc-principal")).toBe(`${ORG}/${SUBJECT}`);
+    // Where a runner's tool call is in its log (design 026 5.1) reaches Org.
+    expect([headers.get("x-oc-turn"), headers.get("x-oc-call"), headers.get("x-oc-seq")]).toEqual(["tn_1", "toolu_1", "42"]);
     expect(headers.get("x-oc-client")).toBeNull();
     expect(headers.get("x-oc-n")).toBeNull();
     expect(headers.get("idempotency-key")).toBe("idem-7");
+  });
+
+  it("forwards a dashboard read of a sent file instead of answering 404", async () => {
+    const { env } = seeded();
+    const fetchMock = vi.fn().mockResolvedValue(new Response("<h1>Bean There</h1>", { status: 200, headers: { "content-type": "text/plain; charset=utf-8" } }));
+    vi.stubGlobal("fetch", fetchMock);
+    const id = "res_0123456789abcdef";
+    const res = await worker.fetch(api(`/work/results/${id}/file`, { headers: { cookie: await sessionCookie() } }), env, ctx());
+    expect(res.status).toBe(200);
+    expect(await res.text()).toContain("Bean There");
+    const [url] = fetchMock.mock.calls[0] as [string | URL];
+    expect(String(url)).toBe(`${BLUE}/v1/computer/work/results/${id}/file`);
   });
 
   it("answers an unknown route 404 without calling managed agents", async () => {
@@ -533,7 +558,7 @@ describe("the Mac app's sign-in: PKCE, refresh, devices", () => {
       subject: SUBJECT,
       kind: "member",
       via: "app",
-      scopes: ["sessions:read", "sessions:write", "asks:answer", "work:read", "work:write"],
+      scopes: ["sessions:read", "sessions:write", "asks:answer", "secrets:write", "work:read", "work:write"],
       credential: { id: tokens.device_id, expiresAt: (access.exp as number) * 1000 },
     });
     // ...and on /live, but never as a cookie.

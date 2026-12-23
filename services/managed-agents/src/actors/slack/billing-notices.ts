@@ -46,6 +46,9 @@ export function outOfCreditsMessage(origin: string, onPro = false, haltReason: s
       return say("You've used this month's work minutes and your credits, so I can't take this on.", "Buy credits or upgrade", ", then mention me again.");
     case "payment":
       return say("Your last payment didn't go through, so I can't take this on.", "Update your payment method", ", then mention me again.");
+    case "no_plan":
+      // No trial since work 169: the workspace subscribes to Max before anything runs.
+      return say("This workspace has no plan yet, so I can't take this on.", "Subscribe to Max", again);
     case "lapsed":
       return say("Your plan has ended, so I can't take this on.", "Pick a plan", again);
   }

@@ -25,7 +25,7 @@ async function served(extra: WriteHandlers = {}) {
     call: dispatch(log, {
       'turns.send': (p, ctx) => {
         const turnId = mintId('tn');
-        log.append('message.received', { input: p.input, ifBusy: 'queue', delivery: 'queued', interruptedTurnIds: [], declinedAskIds: [], attachments: [] }, { turnId, actor: ctx.actor });
+        log.append('message.received', { input: p.input, ifBusy: 'queue', delivery: 'queued', interruptedTurnIds: [], declinedAskIds: [], attachments: [], surfaceId: null }, { turnId, actor: ctx.actor });
         const e = log.append('turn.queued', { position: 1, trigger: 'message', subagentId: null }, { turnId, actor: ctx.actor });
         return { result: { turn: log.fold.turn(turnId), delivery: 'queued', duplicate: false, seq: e.seq } };
       },
@@ -88,6 +88,20 @@ describe('serveApi / dialApi', () => {
     expect((await c.call('turns.send', { sessionId: sid, input: 'x' }, { ...ANN_CTX, attachments })).result).toEqual({ ok: true });
     expect((await c.call('turns.send', { sessionId: sid, input: 'x' }, ANN_CTX)).result).toEqual({ ok: true });
     expect(seen).toEqual([attachments, undefined]);
+  });
+
+  it("a call's surface and the session's set (design 022 3.1) cross the socket in the frame, outside params", async () => {
+    const seen: unknown[] = [];
+    const { sid, sock } = await served({ 'turns.send': (p, ctx) => (seen.push([Object.keys(p as object).sort(), ctx.surfaceId, ctx.surfaces]), { result: { ok: true } }) });
+    const c = await dialApi(sock, TOKEN);
+    cleanups.push(() => c.close());
+    const surfaces = [{ id: 'sf_aaaaaaaaaaaaaaaa', kind: 'app', link: { slack: null, client: null }, since: '2026-11-30T00:00:00Z' }];
+    expect((await c.call('turns.send', { sessionId: sid, input: 'x' }, { ...ANN_CTX, surfaceId: 'sf_aaaaaaaaaaaaaaaa', surfaces })).result).toEqual({ ok: true });
+    expect((await c.call('turns.send', { sessionId: sid, input: 'x' }, ANN_CTX)).result).toEqual({ ok: true });
+    expect(seen).toEqual([
+      [['input', 'sessionId'], 'sf_aaaaaaaaaaaaaaaa', surfaces],
+      [['input', 'sessionId'], undefined, undefined],
+    ]);
   });
 
   it('closes a connection with a wrong token or another first frame', async () => {

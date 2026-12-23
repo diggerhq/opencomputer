@@ -4,7 +4,7 @@
 import { describe, expect, it } from "vitest";
 
 import { safeFile, workspaceFile } from "../src/actors/computer/workspace-file.js";
-import { isWorkspacePath } from "../src/http/api/result-file.js";
+import { isWorkspacePath, workspaceRef } from "../src/http/api/result-file.js";
 import { WIRE_HEADERS } from "../src/wire/auth.js";
 
 const TARGET = { platformKey: "p".repeat(32), tunnelId: "tun1", tunnelDomain: "w.example.dev" };
@@ -55,5 +55,20 @@ describe("isWorkspacePath", () => {
   it("takes a relative path inside the workspace only", () => {
     expect(isWorkspacePath("repo/out.png")).toBe(true);
     for (const bad of ["/tmp/out.png", "../x.png", "a/../../x", "a//b", "", "./a"]) expect(isWorkspacePath(bad)).toBe(false);
+  });
+});
+
+describe("workspaceRef", () => {
+  it("reads a file the agent recorded by its sandbox path", () => {
+    expect(workspaceRef("/workspace/bean-there/index.html")).toBe("bean-there/index.html");
+    expect(workspaceRef("/workspace/./.sent/ab/shot.png")).toBe(".sent/ab/shot.png");
+    expect(workspaceRef("./bean-there/index.html")).toBe("bean-there/index.html");
+    expect(workspaceRef("bean-there/index.html")).toBe("bean-there/index.html");
+  });
+
+  it("refuses a path outside the workspace", () => {
+    for (const bad of ["/tmp/out.png", "/workspace/../etc/passwd", "/etc/passwd", "../x.png", "", "/workspace"]) {
+      expect(workspaceRef(bad), bad).toBeNull();
+    }
   });
 });

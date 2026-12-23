@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   handleAgentWebhookInvocation,
   handleComputerSlackCallback,
+  handleComputerSlackConnect,
   handleComputerSlackWebhook,
   handleManagedAgentChannelConnection,
   handleManagedGitHubCallback,
@@ -395,6 +396,45 @@ describe("managed agents proxy", () => {
       username: "t",
       password: "jwt",
       expiresAt: "2026-10-16T02:00:00.000Z",
+    });
+  });
+
+  it("passes a memory repository credential through uncached", async () => {
+    const fetchSpy = vi.fn(async (target: RequestInfo | URL, init?: RequestInit) => {
+      expect(String(target)).toBe(
+        "https://managedagents.test/v1/memory/repository/credentials",
+      );
+      expect(init?.method).toBe("POST");
+      return Response.json({
+        remoteUrl: "https://acme.code.storage/memory-org_test.git",
+        username: "t",
+        password: "jwt",
+        expiresAt: "2026-12-16T02:00:00.000Z",
+        internal: "dropped",
+      });
+    });
+    vi.stubGlobal("fetch", fetchSpy);
+
+    const response = await proxyManagedAgents(
+      new Request(
+        "https://mo-oc-dev.com/api/managed-agents/memory/repository/credentials",
+        { method: "POST" },
+      ),
+      {
+        OC_MANAGED_AGENTS_SECRET: "test-secret",
+        MANAGED_AGENTS_API_URL: "https://managedagents.test",
+      },
+      { orgID: "org_test", userID: "user_test", role: "member" },
+      "/api/managed-agents",
+    );
+
+    expect(response.status).toBe(200);
+    expect(response.headers.get("cache-control")).toBe("no-store");
+    expect(await response.json()).toEqual({
+      remoteUrl: "https://acme.code.storage/memory-org_test.git",
+      username: "t",
+      password: "jwt",
+      expiresAt: "2026-12-16T02:00:00.000Z",
     });
   });
 
@@ -6882,6 +6922,49 @@ describe("organization computer (work 052)", () => {
     expect(init.method).toBe("POST");
   });
 
+  it("returns only a Connect link's contract (work 080)", async () => {
+    const { response, fetchMock } = await call(
+      "POST",
+      "/computer/connection-link",
+      Response.json({
+        service: "linear",
+        name: "Linear",
+        requestedBy: "U1",
+        threadUrl: "https://acme.slack.com/archives/C1/p1001",
+        scopes: ["session", "everyone"],
+        connections: [{ id: "c1", label: "work", ownerUserId: "user_private" }],
+        sessionKey: "T1:C1:100.1",
+      }),
+    );
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toEqual({
+      service: "linear",
+      name: "Linear",
+      requestedBy: "U1",
+      threadUrl: "https://acme.slack.com/archives/C1/p1001",
+      scopes: ["session"],
+      connections: [{ id: "c1", label: "work", displayName: null }],
+    });
+    const [target, init] = fetchMock.mock.calls[0] as [URL, RequestInit];
+    expect(target.toString()).toBe(
+      "https://managedagents.test/v1/computer/connection-link",
+    );
+    expect(init.method).toBe("POST");
+  });
+
+  it("passes on why a Connect link cannot be used", async () => {
+    const { response } = await call(
+      "POST",
+      "/computer/connection-link/grant",
+      Response.json(
+        { error: { code: "computer_connection_link", message: "This link has expired or was used. Click Grant in the thread again for a new one." } },
+        { status: 404 },
+      ),
+    );
+    expect(response.status).toBe(404);
+    expect(JSON.stringify(await response.json())).toContain("This link has expired or was used.");
+  });
+
   it("refuses a connect-code response without a code", async () => {
     const error = vi.spyOn(console, "error").mockImplementation(() => {});
     const { response } = await call(
@@ -6918,6 +7001,224 @@ describe("organization computer (work 052)", () => {
     expect(fetchMock.mock.calls[0]?.[0].toString()).toBe(
       "https://managedagents.test/v1/computer/agent/codex",
     );
+  });
+
+  it("returns only the organization keys' contract: set, last four and when, per provider", async () => {
+    const { response, fetchMock } = await call(
+      "GET",
+      "/computer/model-key",
+      Response.json({
+        keys: {
+          anthropic: {
+            set: true,
+            last4: "9Q7Z",
+            setAt: "2026-12-06T10:00:00.000Z",
+            sealed: "v1.private",
+          },
+          openai: { set: false, sealed: "v1.private" },
+          other: { set: true },
+        },
+      }),
+    );
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toEqual({
+      keys: {
+        anthropic: { set: true, last4: "9Q7Z", setAt: "2026-12-06T10:00:00.000Z" },
+        openai: { set: false },
+      },
+    });
+    expect(fetchMock.mock.calls[0]?.[0].toString()).toBe(
+      "https://managedagents.test/v1/computer/model-key",
+    );
+  });
+
+  it("refuses an organization key response that shows more than four characters", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    const { response } = await call(
+      "GET",
+      "/computer/model-key",
+      Response.json({
+        keys: {
+          anthropic: { set: false },
+          openai: {
+            set: true,
+            last4: "sk-proj-x",
+            setAt: "2026-12-06T10:00:00.000Z",
+          },
+        },
+      }),
+    );
+    error.mockRestore();
+    expect(response.status).toBe(502);
+  });
+
+  it.each(["anthropic", "openai"])("sets and removes the %s key under its provider", async (provider) => {
+    const set = await call(
+      "PUT",
+      `/computer/model-key/${provider}`,
+      Response.json({
+        key: { set: true, last4: "4H2K", setAt: "2026-12-06T10:00:00.000Z" },
+      }),
+    );
+    expect(set.response.status).toBe(200);
+    await expect(set.response.json()).resolves.toEqual({
+      key: { set: true, last4: "4H2K", setAt: "2026-12-06T10:00:00.000Z" },
+    });
+    expect(set.fetchMock.mock.calls[0]?.[0].toString()).toBe(
+      `https://managedagents.test/v1/computer/model-key/${provider}`,
+    );
+    const { response } = await call(
+      "DELETE",
+      `/computer/model-key/${provider}`,
+      new Response(null, { status: 204 }),
+    );
+    expect(response.status).toBe(204);
+  });
+
+  it("has no bare write and no other provider", async () => {
+    for (const [method, path] of [
+      ["PUT", "/computer/model-key"],
+      ["DELETE", "/computer/model-key"],
+      ["PUT", "/computer/model-key/openrouter"],
+    ]) {
+      const { response, fetchMock } = await call(method, path, new Response(null, { status: 204 }));
+      expect(response.status).toBe(404);
+      expect(fetchMock).not.toHaveBeenCalled();
+    }
+  });
+
+  it("words a refused OpenAI key as OpenAI's, and an Anthropic one as Anthropic's", async () => {
+    const refusal = () =>
+      Response.json(
+        { error: { code: "computer_org_key_format", message: "backend copy" } },
+        { status: 422 },
+      );
+    const openai = await call("PUT", "/computer/model-key/openai", refusal());
+    expect(openai.response.status).toBe(422);
+    expect(JSON.stringify(await openai.response.json())).toContain("That's not an OpenAI API key");
+    const anthropic = await call("PUT", "/computer/model-key/anthropic", refusal());
+    expect(JSON.stringify(await anthropic.response.json())).toContain("That's not an Anthropic API key");
+  });
+
+  it("lets an API key (the CLI) reach the model keys, and nothing else of the computer", async () => {
+    const api = "/api/managed-agents";
+    const keys = await call(
+      "GET",
+      "/computer/model-key",
+      Response.json({ keys: { anthropic: { set: false }, openai: { set: false } } }),
+      api,
+    );
+    expect(keys.response.status).toBe(200);
+    const write = await call(
+      "PUT",
+      "/computer/model-key/openai",
+      Response.json({ key: { set: true, last4: "4H2K", setAt: "2026-12-06T10:00:00.000Z" } }),
+      api,
+    );
+    expect(write.response.status).toBe(200);
+    const status = await call("GET", "/computer", Response.json(computerStatus), api);
+    expect(status.response.status).toBe(404);
+    expect(status.fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("never lets the computer's own key write a model key", async () => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+    const response = await proxyManagedAgents(
+      new Request("https://app.opencomputer.dev/api/managed-agents/computer/model-key/openai", { method: "PUT" }),
+      env,
+      { ...caller, principal: "computer" },
+      "/api/managed-agents",
+    );
+    expect(response.status).toBe(403);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  const fallback = {
+    id: "fb_0123456789abcdef",
+    kind: "subscription",
+    label: "Team Max",
+    last4: "BBBB",
+    addedBy: "Ada",
+    setAt: "2026-12-09T10:00:00.000Z",
+    health: "limited",
+    limitedUntil: "2026-12-09T11:00:00.000Z",
+  };
+
+  it("returns only the fallbacks' contract: no value, no sealed field", async () => {
+    const { response, fetchMock } = await call(
+      "GET",
+      "/computer/model-fallbacks",
+      Response.json({ fallbacks: { anthropic: [{ ...fallback, sealed: "v1.private" }], openai: [] }, canManage: true }),
+    );
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toEqual({ fallbacks: { anthropic: [fallback], openai: [] }, canManage: true });
+    expect(fetchMock.mock.calls[0]?.[0].toString()).toBe("https://managedagents.test/v1/computer/model-fallbacks");
+  });
+
+  it("refuses a fallback response that shows more than four characters", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    const { response } = await call(
+      "GET",
+      "/computer/model-fallbacks",
+      Response.json({ fallbacks: { anthropic: [{ ...fallback, last4: "sk-ant-oat" }], openai: [] } }),
+    );
+    error.mockRestore();
+    expect(response.status).toBe(502);
+  });
+
+  it("adds, reorders, renames and removes fallbacks, and has no other route", async () => {
+    const added = await call("POST", "/computer/model-fallbacks/anthropic", Response.json({ fallback }, { status: 201 }));
+    expect(added.response.status).toBe(201);
+    await expect(added.response.json()).resolves.toEqual({ fallback });
+    const ordered = await call("PUT", "/computer/model-fallbacks/openai/order", Response.json({ fallbacks: [] }));
+    await expect(ordered.response.json()).resolves.toEqual({ fallbacks: [] });
+    const renamed = await call("PATCH", `/computer/model-fallbacks/${fallback.id}`, Response.json({ fallback }));
+    await expect(renamed.response.json()).resolves.toEqual({ fallback });
+    const removed = await call("DELETE", `/computer/model-fallbacks/${fallback.id}`, new Response(null, { status: 204 }));
+    expect(removed.response.status).toBe(204);
+    for (const [method, path] of [
+      ["POST", "/computer/model-fallbacks"],
+      ["DELETE", "/computer/model-fallbacks/anthropic"],
+      ["POST", "/computer/model-fallbacks/openrouter"],
+      ["PATCH", "/computer/model-fallbacks/anthropic/order"],
+      ["DELETE", "/computer/model-fallbacks/fb_nothex"],
+    ]) {
+      const { response, fetchMock } = await call(method!, path!, new Response(null, { status: 204 }));
+      expect(response.status).toBe(404);
+      expect(fetchMock).not.toHaveBeenCalled();
+    }
+  });
+
+  it("passes a fallback refusal's own words through", async () => {
+    const message = "That's not a Claude subscription token. Run `claude setup-token` and paste the sk-ant-oat token it prints.";
+    const refused = await call(
+      "POST",
+      "/computer/model-fallbacks/anthropic",
+      Response.json({ error: { code: "computer_org_key_format", message } }, { status: 422 }),
+    );
+    expect(refused.response.status).toBe(422);
+    expect(JSON.stringify(await refused.response.json())).toContain("claude setup-token");
+  });
+
+  it("lets an API key (the CLI) reach the fallbacks, but never the computer's own key a write", async () => {
+    const list = await call(
+      "GET",
+      "/computer/model-fallbacks",
+      Response.json({ fallbacks: { anthropic: [], openai: [] } }),
+      "/api/managed-agents",
+    );
+    expect(list.response.status).toBe(200);
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+    const response = await proxyManagedAgents(
+      new Request("https://app.opencomputer.dev/api/managed-agents/computer/model-fallbacks/anthropic", { method: "POST" }),
+      env,
+      { ...caller, principal: "computer" },
+      "/api/managed-agents",
+    );
+    expect(response.status).toBe(403);
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 
   it("forwards a connect with its body and returns the contract", async () => {
@@ -7187,6 +7488,55 @@ describe("organization computer (work 052)", () => {
     expect(fetchMock.mock.calls[0]?.[0].toString()).toBe(
       "https://managedagents.test/v1/computer/slack/callback?code=c&state=s",
     );
+  });
+
+  it("forwards the Slack-native Connect page, and its form post, to the backend", async () => {
+    const location = "https://accounts.google.com/o/oauth2/auth?x=1";
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(
+        new Response("<html></html>", {
+          headers: { "content-type": "text/html; charset=utf-8" },
+        }),
+      )
+      .mockResolvedValueOnce(
+        new Response(null, { headers: { refresh: `0;url=${location}` } }),
+      );
+    vi.stubGlobal("fetch", fetchMock);
+    const env = { MANAGED_AGENTS_API_URL: "https://managedagents.test" };
+    const url = "https://app.opencomputer.dev/api/managed-agents/computer/connect";
+
+    const page = await handleComputerSlackConnect(new Request(url), env);
+    expect(page.status).toBe(200);
+    expect(fetchMock.mock.calls[0]?.[0].toString()).toBe(
+      "https://managedagents.test/v1/computer/connect",
+    );
+
+    const posted = await handleComputerSlackConnect(
+      new Request(url, {
+        method: "POST",
+        headers: { "content-type": "application/x-www-form-urlencoded" },
+        body: "org=org_1&link=tok",
+      }),
+      env,
+    );
+    expect(posted.status).toBe(200);
+    expect(posted.headers.get("refresh")).toBe(`0;url=${location}`);
+    expect(fetchMock.mock.calls[1]?.[1]).toMatchObject({
+      method: "POST",
+      body: "org=org_1&link=tok",
+    });
+
+    const big = await handleComputerSlackConnect(
+      new Request(url, { method: "POST", body: "x".repeat(4096) }),
+      env,
+    );
+    expect(big.status).toBe(413);
+    const put = await handleComputerSlackConnect(
+      new Request(url, { method: "PUT", body: "" }),
+      env,
+    );
+    expect(put.status).toBe(405);
   });
 
   it.each([

@@ -18,6 +18,8 @@
 // content. Adding an event or a key here is the whole schema change: the
 // Tinybird column is the JSON `data` string.
 
+import { APP_TURN_HOPS, APP_TURN_NUMBERS } from './app-turn.js';
+
 // `edge`, `session` and `workerd`: serverless agent sessions (work 073), bluecode only.
 /** calvin api/cli-telemetry.ts CLI_COMMON: keys the host adds to every `cli.*` event. */
 const CLI_COMMON = ['client_version', 'os', 'arch'] as const;
@@ -110,6 +112,15 @@ export const CATALOG = {
   // `!link <code>` refused; `reason` malformed|unknown|expired|wrong_purpose|not_member; `failures` with this one
   // and `kept` the code survives (absent when there was no live code).
   'subscription.link_refused': gateway('reason', 'failures', 'kept'),
+  // Which credential a session's turn runs on (org-model-key.ts `routeCredential`): `credential`
+  // personal_sub|org_api_key|org_subscription|platform_fallback|none; `reason` model access's (subscription,
+  // no_subscription, …); `fallback_position` which of the organization's fallbacks served, from 1 (work 164).
+  // Never a key, a token or a fingerprint.
+  'model.route_resolved': gateway('credential', 'reason', 'fallback_position'),
+  // One of the organization's fallbacks changed health from what the proxy saw (work 164; org-fallbacks.ts
+  // `observed`): `provider` anthropic|openai, `position` from 1, `kind` api_key|subscription, `health`
+  // limited|invalid. Never a key or a fingerprint.
+  'model.org_fallback_health': gateway('provider', 'position', 'kind', 'health'),
   // ---------------------------------------------------------------- host
   'deliver.received': host(),
   'workspace.ensured': host('cloned', 'repos'),
@@ -193,7 +204,7 @@ export const CATALOG = {
   'model.block_started': runner('index', 'kind', 'hidden'),
   'model.block_stopped': runner('index'),
   'tool.completed': runner('is_error'),
-  'surface.call': runner('method', 'status', 'rate_limited', 'retry_after_s'),
+  'surface.call': runner('method', 'status', 'rate_limited', 'retry_after_s', 'placeholder', 'queued_ms', 'text_queued_ms'),
   // Usage as the harness reports it; `cost_total_usd` is its running total for the process.
   'turn.ended': runner('input_tokens', 'output_tokens', 'cache_read_tokens', 'cache_creation_tokens', 'api_ms', 'cost_total_usd'),
   // Session finished the end-of-turn work (final flush, footer, status) and went idle.
@@ -280,6 +291,9 @@ export const CATALOG = {
   // events workspace secrets tickets work other), op (the API op), duration_ms = the request's time in blue; do_ms/log_ms:
   // awaiting the Computer DO / the SessionLog; events/empty: events.list's page;
   // oldest_age_ms/newest_age_ms: now − createdAt of its first/last event (delivery freshness).
+  // The app's hot path, one per turn a page painted (design 022, 8.2; http/api/app-telemetry.ts; the keys are
+  // telemetry/app-turn.ts's); surface `app`. Lag counted per bucket (`lag_le_<ms>`), each hop's median for the turn.
+  'app.turn': gateway(...APP_TURN_NUMBERS, ...APP_TURN_HOPS),
   'httpapi.request': gateway(
     'route', 'op', 'method', 'status', 'do_ms', 'log_ms', 'events', 'empty', 'oldest_age_ms', 'newest_age_ms', 'replayed',
   ),
@@ -311,10 +325,17 @@ export const CATALOG = {
   // Shown on a surface: surface api|cli|slack|web. The edge sends api, cli and web; blue's computer gateway sends
   // slack (the catalog's `service` is not enforced). warning_shown: reason trial_minutes|trial_days|trial_tokens|
   // allowance_80|credits_low|payment_failed; in Slack once per reason per run of warnings, DMed to the installer or
-  // in the thread. paywall_shown: reason trial_minutes|trial_days|trial_tokens|credits_empty|payment|lapsed, or
+  // in the thread. paywall_shown: reason trial_minutes|trial_days|trial_tokens|credits_empty|payment|no_plan|lapsed, or
   // credits_exhausted for the credit rule; in Slack once per thread.
   'billing.warning_shown': edge('reason', 'surface'),
   'billing.paywall_shown': edge('reason', 'surface'),
+  // Devices (work 002 in native-apps-ws; src/http/api/devices.ts), edge only: a session's cloud simulator or
+  // emulator started on OpenComputer's Limrun account, and stopped (Limrun's own timeouts end the rest).
+  // org_id and conversation_id (the session) are the envelope's; platform ios|android|macos; instance_id the device's;
+  // build_id its build sandbox's; reused: this session's running device was returned; attached: to the sandbox;
+  // by: who stopped it, agent | person | thread.done | thread.delete.
+  'device.started': edge('platform', 'instance_id', 'build_id', 'reused', 'attached'),
+  'device.stopped': edge('platform', 'instance_id', 'build_id', 'by'),
   // From the computer's object: a paid computer's VM deleted (parked, disks kept) after `days_unpaid` days halted.
   'billing.vm_terminated': gateway('days_unpaid'),
   // ---------------------------------------------------------------- collector

@@ -39,7 +39,7 @@ interface World {
 
 function connect(w: Pick<World, "me" | "net">, storage: Storage, more: Partial<ClientOptions> = {}): Client {
   const { org, subject } = w.me.principal;
-  const client = createClient({ principal: { org, subject }, fetch: w.net.fetch, connect: w.net.connect, storage, setTimeout: fast, ...more });
+  const client = createClient({ principal: { org, subject }, fetch: w.net.fetch, connect: w.net.connect, storage, setTimeout: fast, things: true, ...more });
   open.push(client);
   return client;
 }
@@ -99,7 +99,7 @@ function watchEvents(client: Client, sid: string) {
 
 /** What a snapshot of the feed holds for `me` now, by kind. */
 async function rowsOf(me: Caller, kinds: string[] = KINDS): Promise<Map<string, Row[]>> {
-  const res = await me.fetch(`/feed?kinds=${kinds.join(",")}`);
+  const res = await me.fetch(`/feed?kinds=${kinds.join(",")}&things=1`);
   const frame = (await res.json()) as FeedFrame;
   expect(frame.more).toBe(false);
   const by = new Map<string, Row[]>(kinds.map((k) => [k, []]));
@@ -128,7 +128,7 @@ async function eventsOf(me: Caller, sid: string): Promise<ApiEvent[]> {
 
 /** The last seq of the session's log; -1 when the read failed (the local stack answers 500 once in a burst of appends). */
 async function lastSeqOf(me: Caller, sid: string): Promise<number> {
-  const res = await me.fetch(`/sessions/${sid}/events?last=1`);
+  const res = await me.fetch(`/sessions/${sid}/events?limit=1`);
   return res.status === 200 ? ((await res.json()) as { lastSeq: number }).lastSeq : -1;
 }
 
@@ -173,10 +173,12 @@ describe("the feed", () => {
     await converged(w.me, feed);
     const before = feed.frames.length;
     await attention(w, sid, "Needs a decision");
-    await until(() => feed.frames.some((f, i) => i >= before && f.rows.some((r) => r.kind === "place" && r.id === sid)));
+    await until(() => feed.frames.some((f, i) => i >= before && f.rows.some((r) => r.kind === "need" && (r as unknown as { sessionId: string }).sessionId === sid)));
     const live = feed.frames[before];
     expect(live.from).toBe(feed.frames[before - 1].to);
-    expect(feed.rows.get(`place/${sid}`)).toEqual(await rowOf(w.me, "place", sid));
+    const need = feed.of("need")[0];
+    expect(need).toMatchObject({ sessionId: sid, what: "Needs a decision", state: "open" });
+    expect(need).toEqual(await rowOf(w.me, "need", need.id));
   });
 
   it("keeps the rows in storage and replays them to a second client", async () => {
@@ -236,6 +238,8 @@ describe("the feed", () => {
     const events = watchEvents(w.client, sid);
     for (let i = 0; i < 12; i++) {
       w.client.mutate("thread.rename", { sid, title: `Title ${i}` });
+      // One open question at a time: a thread's open needs are capped (design 026 5.2).
+      await attention(w, sid, null);
       await attention(w, sid, `Attention ${i}`);
       w.host.tool(sid, `step ${i}`);
     }
@@ -356,16 +360,16 @@ describe("mutations", () => {
   it("holds a write that names a row an earlier queued write creates", async () => {
     const w = await setup();
     const feed = watchFeed(w.client);
-    const tid = makeId("trk");
-    const track = w.client.mutate("track.create", { tid, agentSessionId: makeId("cs"), name: "Billing" });
-    const s = w.client.createSession({ input: "Start on the invoices", trackId: tid });
-    await Promise.all([track.settled, s.settled]);
-    // The session was sent once the track was answered (its row may reach the feed before its reply does).
-    const order = w.net.requests.filter((r) => r.method === "POST" && (r.path === "/work/tracks" || r.path === "/sessions"));
-    expect(order.map((r) => r.path)).toEqual(["/work/tracks", "/sessions"]);
-    expect(order[0].status).toBe(200);
+    const parent = w.client.createSession({ input: "Billing" });
+    const s = w.client.createSession({ input: "Start on the invoices", parent: parent.id });
+    await Promise.all([parent.settled, s.settled]);
+    // The thread under it was sent once its parent was answered: sooner, the server knows no such parent.
+    const order = w.net.requests.filter((r) => r.method === "POST" && r.path === "/sessions" && r.status < 300);
+    expect(order).toHaveLength(2);
+    expect(w.net.requests.filter((r) => r.method === "POST" && r.path === "/sessions" && r.status >= 400)).toEqual([]);
     await converged(w.me, feed);
-    expect(feed.rows.get(`place/${s.id}`)).toMatchObject({ trackId: tid });
+    expect(feed.rows.get(`session/${s.id}`)).toMatchObject({ parentSession: parent.id });
+    expect(feed.rows.get(`session/${parent.id}`)).toMatchObject({ parentSession: null });
   });
 });
 
@@ -377,6 +381,8 @@ async function work(w: World, sid: string, tools: number): Promise<void> {
   await until(async () => (await lastSeqOf(w.me, sid)) >= from + tools * 2);
 }
 
+/** The read of an empty window. */
+const END = `before=${Number.MAX_SAFE_INTEGER}&`;
 const eventReads = (w: World, sid: string) => w.net.requests.filter((r) => r.path.startsWith(`/sessions/${sid}/events`)).map((r) => r.path.split("?")[1] ?? "");
 
 describe("a session", () => {
@@ -485,7 +491,7 @@ describe("a session", () => {
     expect(events.updates.slice(1).some((u) => u.reset)).toBe(false);
     // The read after the reconnect asked for what follows the cursor, not for the log again.
     const reads = eventReads(w, sid);
-    expect(reads.filter((q) => q.startsWith("last=")).length).toBe(1);
+    expect(reads.filter((q) => q.startsWith(END)).length).toBe(1);
     expect(reads.some((q) => q.startsWith("after="))).toBe(true);
   });
 
@@ -539,7 +545,7 @@ describe("a session's window", () => {
     expect(events.updates).toHaveLength(1);
     expect(events.updates[0]).toMatchObject({ reset: { seq: null }, hasEarlier: true });
     expect(events.seqs()).toEqual(truth.slice(-200).map((e) => e.seq));
-    expect(eventReads(w, sid)).toEqual(["last=200"]);
+    expect(eventReads(w, sid)).toEqual([`${END}limit=200`]);
   });
 
   it("a short log is the whole window, with nothing earlier", async () => {
@@ -550,7 +556,7 @@ describe("a session's window", () => {
     expect(events.updates[0]).toMatchObject({ reset: { seq: null }, hasEarlier: false });
     expect(events.held).toEqual(await eventsOf(w.me, sid));
     await w.client.earlier(sid);
-    expect(eventReads(w, sid).some((q) => q.startsWith("before="))).toBe(false);
+    expect(eventReads(w, sid).some((q) => (q.startsWith("before=") && !q.startsWith(END)))).toBe(false);
   });
 
   it("earlier() extends the window back a page at a time, and calls made together share one read", async () => {
@@ -561,14 +567,14 @@ describe("a session's window", () => {
     const events = watchEvents(w.client, sid);
     await until(() => events.updates.length > 0);
     await Promise.all([w.client.earlier(sid), w.client.earlier(sid)]);
-    expect(eventReads(w, sid).filter((q) => q.startsWith("before="))).toHaveLength(1);
+    expect(eventReads(w, sid).filter((q) => (q.startsWith("before=") && !q.startsWith(END)))).toHaveLength(1);
     expect(events.seqs()).toEqual(truth.slice(-700).map((e) => e.seq));
     expect(events.hasEarlier()).toBe(true);
     await w.client.earlier(sid);
     expect(events.held).toEqual(truth);
     expect(events.hasEarlier()).toBe(false);
     await w.client.earlier(sid);
-    expect(eventReads(w, sid).filter((q) => q.startsWith("before="))).toHaveLength(2);
+    expect(eventReads(w, sid).filter((q) => (q.startsWith("before=") && !q.startsWith(END)))).toHaveLength(2);
     expect(events.broken).toEqual([]);
   });
 
@@ -609,7 +615,7 @@ describe("a session's window", () => {
     await work(w, sid, 150);
     const truth = await eventsOf(w.me, sid);
     const window = await w.client.prefetch(sid);
-    expect(eventReads(w, sid)).toEqual(["last=200"]);
+    expect(eventReads(w, sid)).toEqual([`${END}limit=200`]);
     expect(window?.events.map((e) => e.seq)).toEqual(truth.slice(-200).map((e) => e.seq));
     expect(window?.hasEarlier).toBe(true);
     const events = watchEvents(w.client, sid);
@@ -617,7 +623,7 @@ describe("a session's window", () => {
     expect(events.updates).toHaveLength(1);
     expect(events.seqs()).toEqual(truth.slice(-200).map((e) => e.seq));
     await sleep(50);
-    expect(eventReads(w, sid).filter((q) => q.startsWith("last="))).toHaveLength(1);
+    expect(eventReads(w, sid).filter((q) => q.startsWith(END))).toHaveLength(1);
     // Followed from here on.
     w.host.tool(sid, "after");
     await until(async () => events.held[events.held.length - 1].seq === (await lastSeqOf(w.me, sid)));
@@ -633,7 +639,7 @@ describe("a session's window", () => {
     await ahead;
     await until(() => events.updates.length > 0);
     await sleep(50);
-    expect(eventReads(w, sid).filter((q) => q.startsWith("last="))).toHaveLength(1);
+    expect(eventReads(w, sid).filter((q) => q.startsWith(END))).toHaveLength(1);
     expect(events.updates.filter((u) => u.reset)).toHaveLength(1);
     expect(events.seqs()).toEqual((await eventsOf(w.me, sid)).slice(-200).map((e) => e.seq));
   });
@@ -678,7 +684,7 @@ describe("a session's window", () => {
     expect(held.updates[0].events).toHaveLength(200);
     await again.earlier(sid);
     expect(held.held).toEqual(await eventsOf(w.me, sid));
-    expect(eventReads(w, sid).filter((q) => q.startsWith("last="))).toHaveLength(1);
+    expect(eventReads(w, sid).filter((q) => q.startsWith(END))).toHaveLength(1);
   });
 });
 

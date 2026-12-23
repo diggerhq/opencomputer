@@ -26,7 +26,12 @@ const bridge: OcBridge = {
     }
     return () => listeners.delete(cb)
   },
-  host: { platform: 'desktop', principal: ipcRenderer.sendSync(IPC_PRINCIPAL) ?? null },
+  host: {
+    platform: 'desktop',
+    principal: ipcRenderer.sendSync(IPC_PRINCIPAL) ?? null,
+    // START_HOTKEY in src/main/config.ts, as the start box names it.
+    hotkey: process.platform === 'darwin' ? '⌥Space' : 'Ctrl+Alt+Space',
+  },
 }
 
 contextBridge.exposeInMainWorld('oc', bridge)

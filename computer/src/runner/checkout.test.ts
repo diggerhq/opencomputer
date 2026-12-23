@@ -12,4 +12,11 @@ describe('checkoutText', () => {
       'nope: not checked out: no repository nope',
     ]);
   });
+
+  it("names only the skills of the repositories it checked out", () => {
+    const ok = { name: 'api', dir: 'api', branch: 'sp/C1-2', from: 'origin/main', base: '0123456789abcdef' };
+    expect(checkoutText([ok], ['api--release', 'apix--other', 'web--deploy', 'api--test'])).toBe(
+      'api: checked out in ./api on sp/C1-2, from origin/main (01234567); its skills are now available: api--release, api--test',
+    );
+  });
 });

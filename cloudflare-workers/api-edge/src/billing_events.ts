@@ -9,12 +9,14 @@
 //
 // Data policy (work 054): ids and scalars only, never emails or amounts tied
 // to a card. The same call also feeds our own Slack (slack_alerts.ts, work
-// 090), which looks the owner's email up for that message only.
+// 090), which looks the owner's email up for that message only, and Meta's
+// Conversions API for the purchases among them (meta_capi.ts).
 
 import { edgeTelemetryEnabled, tbTime, uuidv7, type EdgeTelemetryEnv } from "./computer_telemetry";
+import { metaForBillingEvent, type MetaCapiEnv } from "./meta_capi";
 import { slackAlertForBillingEvent, type SlackAlertsEnv } from "./slack_alerts";
 
-export interface BillingEventsEnv extends EdgeTelemetryEnv, SlackAlertsEnv {
+export interface BillingEventsEnv extends EdgeTelemetryEnv, SlackAlertsEnv, MetaCapiEnv {
   POSTHOG_PROJECT_TOKEN?: string;
   POSTHOG_HOST?: string;
 }
@@ -87,6 +89,37 @@ export function billingPostHogEvent(
   };
 }
 
+/** A product event on the organization group. Same capture shape as billing, ids only. */
+export async function captureOrgEvent(
+  env: BillingEventsEnv,
+  name: string,
+  distinctId: string,
+  orgId: string,
+  data: BillingEvent["data"] = {},
+): Promise<void> {
+  const token = env.POSTHOG_PROJECT_TOKEN?.trim();
+  if (!token || !distinctId || !orgId) return;
+  try {
+    await post(
+      `${(env.POSTHOG_HOST?.trim() || DEFAULT_POSTHOG_HOST).replace(/\/+$/, "")}/i/v0/e/`,
+      { "content-type": "application/json" },
+      JSON.stringify({
+        api_key: token,
+        event: name,
+        distinct_id: distinctId,
+        timestamp: new Date().toISOString(),
+        properties: {
+          ...withoutNulls(data),
+          org_id: orgId,
+          $groups: { organization: orgId },
+        },
+      }),
+    );
+  } catch {
+    // Telemetry never fails the path that asked.
+  }
+}
+
 export async function emitBillingEvent(
   env: BillingEventsEnv,
   name: BillingEventName,
@@ -115,6 +148,7 @@ export async function emitBillingEvent(
       );
     }
     sends.push(slackAlertForBillingEvent(env, name, event.orgId, event.data));
+    sends.push(metaForBillingEvent(env, name, event));
   } catch {
     // Telemetry never fails the billing path.
   }

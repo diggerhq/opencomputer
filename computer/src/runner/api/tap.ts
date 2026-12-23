@@ -17,6 +17,7 @@
 
 import path from 'node:path';
 import { log as logger, log } from '../../log.js';
+import type { EventDataOf } from '../../api/schema-events.js';
 import type { Actor, TurnError } from '../../api/schema-objects.js';
 import type { SessionLog } from '../../api/session-log.js';
 import type { ApiAttachment } from '../../protocol.js';
@@ -24,6 +25,7 @@ import { mintId } from '../../session-ids.js';
 import { toolTitle } from '../format.js';
 import type { HarnessEvent } from '../harness/types.js';
 import { SILENT } from '../system-prompt.js';
+import { Anchors } from '../anchor.js';
 import { Asks } from './asks.js';
 import { PreparingCalls } from './preparing.js';
 import { Subagents } from './subagents.js';
@@ -42,6 +44,10 @@ export interface SentFrom {
   interrupts?: string;
   /** The message's attachments (work 126), as its `message.received` records them; absent: none. */
   attachments?: ApiAttachment[];
+  /** The surface it was typed on (design 022 3.1), from the `api` frame; absent: no surface sent it. */
+  surfaceId?: string;
+  /** No person wrote it (026 5.7): who did, as the model is told (not-the-persons.ts); absent: a person. */
+  sender?: string;
 }
 
 /** What the tap needs from the runner. */
@@ -95,9 +101,20 @@ const clip = (v: unknown): { value: unknown; truncated: boolean } => {
 };
 const count = (n: number | undefined) => Math.max(0, Math.round(n ?? 0));
 
+/**
+ * Where a message came from, as its `message.received` records them (design 022 7.1): its files and the surface it was
+ * typed on, as the `api` frame carried it. No file of it is a Slack one until work 150 piece 8.
+ */
+export const messageOrigin = (from?: Pick<SentFrom, 'attachments' | 'surfaceId'>): Pick<EventDataOf<'message.received'>, 'attachments' | 'surfaceId'> => ({
+  attachments: (from?.attachments ?? []).map((a) => ({ ...a, external: null })),
+  surfaceId: from?.surfaceId ?? null,
+});
+
 export class Tap implements SessionTap {
   readonly asks: Asks;
   readonly subagents: Subagents;
+  /** The calls in flight with the seq of their `tool.started`, for the anchor of what a tool raises (anchor.ts). */
+  readonly anchors: Anchors;
   /** The turn running now, as the journal knows it. */
   cur?: OpenTurn;
   /** The turn the next `began` opens: a message sent while none ran, or one that interrupts the running one. */
@@ -129,6 +146,7 @@ export class Tap implements SessionTap {
     private h: TapHost,
   ) {
     this.status = log.fold.status;
+    this.anchors = new Anchors(() => this.cur?.id);
     this.settingsNow = { ...log.fold.session().settings };
     this.asks = new Asks({
       sessionId: log.sessionId,
@@ -211,7 +229,7 @@ export class Tap implements SessionTap {
     if (steer && this.cur) {
       if (from?.recorded) return;
       const named = from?.turnId ? { messageId: from.turnId } : {};
-      const seq = this.append('message.received', { input: text, ifBusy: 'steer', delivery: 'steered', interruptedTurnIds: [], declinedAskIds: [], ...named, attachments: from?.attachments ?? [] }, this.cur.id, actor);
+      const seq = this.append('message.received', { input: text, ifBusy: 'steer', delivery: 'steered', interruptedTurnIds: [], declinedAskIds: [], ...named, ...messageOrigin(from) }, this.cur.id, actor);
       this.steers.push({ actor, seq });
       return;
     }
@@ -221,7 +239,7 @@ export class Tap implements SessionTap {
     if (this.cur) this.cancelling ??= 'interrupted';
     if (!from?.recorded) {
       const ifBusy = from?.ifBusy ?? (interrupted.length ? 'interrupt' : 'steer');
-      this.append('message.received', { input: text, ifBusy, delivery: 'started', interruptedTurnIds: interrupted, declinedAskIds: [], attachments: from?.attachments ?? [] }, id, actor);
+      this.append('message.received', { input: text, ifBusy, delivery: 'started', interruptedTurnIds: interrupted, declinedAskIds: [], ...messageOrigin(from) }, id, actor);
     }
     this.next = id;
   }
@@ -229,7 +247,7 @@ export class Tap implements SessionTap {
   replied(text: string, slackUser: string | undefined, declined: string[], from?: SentFrom): number {
     const actor = from?.actor ?? this.h.actorOf(slackUser);
     const named = from?.turnId ? { messageId: from.turnId } : {};
-    const data = { input: text, ifBusy: from?.ifBusy ?? 'steer', delivery: 'steered', interruptedTurnIds: [], declinedAskIds: declined, ...named, attachments: from?.attachments ?? [] };
+    const data = { input: text, ifBusy: from?.ifBusy ?? 'steer', delivery: 'steered', interruptedTurnIds: [], declinedAskIds: declined, ...named, ...messageOrigin(from) };
     const seq = this.append('message.received', data, this.turnId(), actor);
     this.steers.push({ actor, seq });
     return seq;
@@ -261,6 +279,20 @@ export class Tap implements SessionTap {
     this.closeTurn();
   }
 
+  /**
+   * A message the runner may not run (no model route: model-access.ts's refusal): its turn starts and fails at once
+   * with the reason, `model_unavailable`, and the harness never sees it.
+   */
+  refused(text: string, from: SentFrom, reason: string) {
+    if (this.cur) return;
+    this.sent(text, undefined, false, from);
+    this.began();
+    const t = this.cur!;
+    this.settle(t.id, 'turn.failed');
+    this.append('turn.failed', { error: { code: 'model_unavailable', message: reason } }, t.id);
+    this.closeTurn();
+  }
+
   /** The api gave up waiting for the harness to stop (10 s): the turn ends now, `forced`. */
   forceCancel(): boolean {
     const t = this.cur;
@@ -283,8 +315,8 @@ export class Tap implements SessionTap {
   private settle(turnId: string, ending: string) {
     for (const c of [...this.calls.values()]) {
       if (c.turnId !== turnId || (c.subagentId && this.subagents.get(c.subagentId)?.background)) continue;
-      this.calls.delete(c.callId);
-      this.append('tool.failed', { ...this.callData(c), message: 'the turn ended before the call did', settledBy: ending }, turnId);
+      this.forget(c);
+      this.append('tool.failed', { ...this.callData(c), message: 'the turn ended before the call did', messageTruncated: false, settledBy: ending }, turnId);
     }
   }
 
@@ -343,7 +375,7 @@ export class Tap implements SessionTap {
         }
         return;
       case 'live':
-        return this.log.delta({ type: e.kind === 'text' ? 'message.delta' : 'reasoning.delta', turnId, data: { blockId: this.blockIdOf(e.kind, e.id), parentCallId: null, text: e.delta } });
+        return this.log.delta({ type: e.kind === 'text' ? 'message.delta' : 'reasoning.delta', turnId, data: { blockId: this.blockIdOf(e.kind, e.id), parentCallId: null, text: e.delta }, ...(e.at !== undefined ? { at: e.at } : {}) });
       case 'tool_input':
         return this.preparing.input(e.id, e.delta);
       case 'text': {
@@ -377,15 +409,15 @@ export class Tap implements SessionTap {
         const c: Call = { toolName: e.name, callId: e.id, parentCallId: e.parent ?? null, subagentId, title: toolTitle(e.name, e.input, this.h.cwd()), started: this.now(), turnId: owner };
         this.calls.set(e.id, c);
         const input = clip(e.input);
-        this.append('tool.started', { ...this.callData(c), input: input.value, inputTruncated: input.truncated }, owner);
+        this.anchors.started(c.callId, owner, this.append('tool.started', { ...this.callData(c), input: input.value, inputTruncated: input.truncated }, owner));
         return;
       }
       case 'tool_result': {
         const c = this.calls.get(e.id);
         if (!c) return;
         if (e.ok) return this.completed(c, e.output);
-        this.calls.delete(c.callId);
-        this.append('tool.failed', { ...this.callData(c), message: e.output.slice(0, TOOL_JSON_MAX), settledBy: null }, c.turnId);
+        this.forget(c);
+        this.append('tool.failed', { ...this.callData(c), message: e.output.slice(0, TOOL_JSON_MAX), messageTruncated: e.output.length > TOOL_JSON_MAX, settledBy: null }, c.turnId);
         return;
       }
       case 'task':
@@ -433,8 +465,13 @@ export class Tap implements SessionTap {
     }
   }
 
-  private completed(c: Call, output: string | null) {
+  private forget(c: Call) {
     this.calls.delete(c.callId);
+    this.anchors.settled(c.callId);
+  }
+
+  private completed(c: Call, output: string | null) {
+    this.forget(c);
     const out = clip(output);
     this.append('tool.completed', { ...this.callData(c), output: out.value, outputTruncated: out.truncated, fileChanges: null, durationMs: count(this.now() - c.started) }, c.turnId);
   }

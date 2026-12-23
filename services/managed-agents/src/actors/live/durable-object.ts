@@ -109,7 +109,7 @@ export class LiveDurableObject extends DurableObject<LiveEnv> implements LiveRpc
       const attachment = socket.deserializeAttachment() as LiveAttachment | null;
       if (attachment) this.index(socket, attachment);
     }
-    // A bare ping never wakes a hibernating Live.
+    // A bare ping never wakes a hibernating Live; its pong carries no clock (a `clock` ping's does).
     ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair('{"t":"ping"}', '{"t":"pong"}'));
   }
 
@@ -178,6 +178,7 @@ export class LiveDurableObject extends DurableObject<LiveEnv> implements LiveRpc
           data: delta.data,
           offset: delta.offset,
           ...(delta.whole ? { whole: true } : {}),
+          ...(typeof delta.at === "number" ? { at: delta.at, hops: { ...delta.hops, l: Date.now() } } : {}),
         }));
       }
       return { head: "" };
@@ -197,6 +198,8 @@ export class LiveDurableObject extends DurableObject<LiveEnv> implements LiveRpc
       const a = this.sockets.get(socket);
       if (!a) continue;
       const sees = (row: { kind: string; audience: string }): boolean => a.p.aud.includes(row.audience) && (!a.k || a.k.includes(row.kind));
+      // A socket that did not announce `things` is sent the range as tracks and places (org/legacy-projection.ts).
+      const of = a.t ? push : (push.legacy ?? push);
       // Every range goes to every subscriber, with no rows when none is theirs, so a filtered
       // reader can still tell a gap from nothing (section 18.4).
       const frame: ServerFrame = {
@@ -204,8 +207,8 @@ export class LiveDurableObject extends DurableObject<LiveEnv> implements LiveRpc
         from: push.from,
         to: push.to,
         // A row's audience is Live's to filter by, not the client's to read (spec 35.1).
-        rows: push.rows.filter(sees).map(({ audience: _audience, ...row }) => row),
-        gone: push.gone.filter(sees).map(({ kind, id }) => ({ kind, id })),
+        rows: of.rows.filter(sees).map(({ audience: _audience, ...row }) => row),
+        gone: of.gone.filter(sees).map(({ kind, id }) => ({ kind, id })),
         version: push.version,
       };
       const text = JSON.stringify(frame);
@@ -226,10 +229,10 @@ export class LiveDurableObject extends DurableObject<LiveEnv> implements LiveRpc
     }
     const a = this.attachment(socket);
     if (!a || !frame || typeof frame !== "object") return this.close(socket, CLOSE_PROTOCOL, "Not a frame.");
-    if (frame.t === "ping") return this.send(socket, { t: "pong" });
+    if (frame.t === "ping") return this.send(socket, { t: "pong", now: Date.now(), ...(Number.isSafeInteger(frame.clock) ? { clock: frame.clock } : {}) });
     if (frame.t === "hello") {
       if (frame.protocol !== LIVE_PROTOCOL) return this.close(socket, CLOSE_PROTOCOL, `This is protocol ${LIVE_PROTOCOL}.`);
-      this.save(socket, { ...a, h: true });
+      this.save(socket, { ...a, h: true, ...(frame.things === true ? { t: 1 as const } : {}) });
       return this.send(socket, {
         t: "ready",
         connectionId: a.c,
