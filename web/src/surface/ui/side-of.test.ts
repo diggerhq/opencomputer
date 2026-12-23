@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { NeedRow, ResultRow, SessionRow } from '@opencomputer/sdk/computer'
 import { Draft, emptyRows, type Rows } from '../store/rows'
 import { threadView } from '../store/views'
-import { sideOf } from './side-of'
+import { foldMade, sideOf } from './side-of'
 import { deviceOf } from './device-meta'
 
 // A thread page's side column: drawn only when it has something, a device alone shows as before,
@@ -77,5 +77,15 @@ describe('the side column', () => {
     const s = side(rowsOf(session('a'), need('n1', 'a'), result('r', 'a', 'preview')), 'a')!
     expect(s.needs).toEqual([])
     expect(s.made).toHaveLength(1)
+  })
+
+  it('folds many files behind the rest of what was made, and lists a few in place', () => {
+    const many = side(rowsOf(session('a'), result('f1', 'a', 'file'), result('pr', 'a', 'pr'), result('f2', 'a', 'file'), result('f3', 'a', 'file'), result('f4', 'a', 'file')), 'a')!
+    const f = foldMade(many.made)
+    expect(f.kept.map((m) => m.result.id)).toEqual(['pr'])
+    expect(f.folded.map((m) => m.result.id)).toEqual(['f1', 'f2', 'f3', 'f4'])
+    const few = foldMade(side(rowsOf(session('a'), result('f1', 'a', 'file'), result('pr', 'a', 'pr')), 'a')!.made)
+    expect(few.kept.map((m) => m.result.id)).toEqual(['pr', 'f1'])
+    expect(few.folded).toEqual([])
   })
 })
