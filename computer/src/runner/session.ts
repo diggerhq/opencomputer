@@ -26,7 +26,7 @@ import type { Attachment } from './attachments.js';
 import { labelled, type Mentioned } from './names.js';
 import { log } from '../log.js';
 import type { PermissionMode } from '../protocol.js';
-import { fromOther } from './not-the-persons.js';
+import { fromOther, senderOf } from './not-the-persons.js';
 import { prefaced } from './role-notes.js';
 import { appFilePosted, fileSender, type FileSender } from './send-file.js';
 import { cardSender } from './post-card.js';
@@ -202,7 +202,7 @@ export class Session {
     if (!stopping) this.hooks.api?.sent(text, userId, this.busy && !urgent, from);
     // Mid-turn messages land at the next tool boundary, like Claude Code's queue.
     Effect.runSync(h.send({ text: body, attachments: atts }, this.busy && !urgent ? 'steer' : 'queue'));
-    this.hooks.turns?.pushed(this.busy && !urgent), this.busy && !urgent && this.heldSteer.arm();
+    this.hooks.turns?.pushed(this.busy && !urgent, senderOf(from?.actor) ? 'agent' : 'person'), this.busy && !urgent && this.heldSteer.arm();
     if (!this.busy) this.addressed = mentioned === undefined || mentioned === true;
     // An addressed turn's message opens now, before the model answers (work 068); a steer's output follows its turn's.
     if (!this.busy && this.addressed) this.timeline.open();

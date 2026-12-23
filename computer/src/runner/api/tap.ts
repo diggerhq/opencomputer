@@ -316,7 +316,7 @@ export class Tap implements SessionTap {
     for (const c of [...this.calls.values()]) {
       if (c.turnId !== turnId || (c.subagentId && this.subagents.get(c.subagentId)?.background)) continue;
       this.forget(c);
-      this.append('tool.failed', { ...this.callData(c), message: 'the turn ended before the call did', settledBy: ending }, turnId);
+      this.append('tool.failed', { ...this.callData(c), message: 'the turn ended before the call did', messageTruncated: false, settledBy: ending }, turnId);
     }
   }
 
@@ -417,7 +417,7 @@ export class Tap implements SessionTap {
         if (!c) return;
         if (e.ok) return this.completed(c, e.output);
         this.forget(c);
-        this.append('tool.failed', { ...this.callData(c), message: e.output.slice(0, TOOL_JSON_MAX), settledBy: null }, c.turnId);
+        this.append('tool.failed', { ...this.callData(c), message: e.output.slice(0, TOOL_JSON_MAX), messageTruncated: e.output.length > TOOL_JSON_MAX, settledBy: null }, c.turnId);
         return;
       }
       case 'task':
