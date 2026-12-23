@@ -5,35 +5,50 @@ import { NOWHERE } from './host'
 // The browser's host (spec 25): the dashboard's cookie, one socket per tab,
 // the URL as the location.
 
-// /<base>, /<base>/new, /<base>/t/<thread>, /<base>/k/<track>; ?r=<result> over any of them.
+// /<base> (home), /<base>/new, /<base>/t/<thread>?at=<seq>&call=<id>, and old /<base>/k/<track> links; ?r=<result> over any of them.
 const pathOf = (l: Location) =>
   l.thread ? `/t/${encodeURIComponent(l.thread)}` : l.track ? `/k/${encodeURIComponent(l.track)}` : l.start ? '/new' : ''
 
 /** The full address of a thread or track, without this tab's other parameters. */
 export function urlLink(base: string): NonNullable<Host['link']> {
-  return (l) => `${location.origin}${base}${pathOf(l)}${l.result ? `?r=${encodeURIComponent(l.result)}` : ''}`
+  return (l) => {
+    const q = params(new URLSearchParams(), l).toString()
+    return `${location.origin}${base}${pathOf(l)}${q ? `?${q}` : ''}`
+  }
+}
+
+const params = (q: URLSearchParams, l: Location) => {
+  for (const [k, v] of [
+    ['r', l.result],
+    ['at', l.at === null ? null : String(l.at)],
+    ['call', l.call],
+  ] as const)
+    if (v) q.set(k, v)
+    else q.delete(k)
+  return q
 }
 
 export function urlLocation(base: string): Host['location'] {
   const read = (): Location => {
     const rest = location.pathname.startsWith(base) ? location.pathname.slice(base.length) : ''
     const [, kind, id] = rest.split('/')
-    const result = new URLSearchParams(location.search).get('r')
+    const q = new URLSearchParams(location.search)
+    const thread = kind === 't' && id ? decodeURIComponent(id) : null
+    const at = thread ? Number.parseInt(q.get('at') ?? '', 10) : Number.NaN
     return {
       ...NOWHERE,
-      thread: kind === 't' && id ? decodeURIComponent(id) : null,
+      thread,
       track: kind === 'k' && id ? decodeURIComponent(id) : null,
+      at: Number.isFinite(at) ? at : null,
+      call: thread ? q.get('call') : null,
       start: kind === 'new',
-      result,
+      result: q.get('r'),
     }
   }
   const write = (l: Location) => {
     const path = pathOf(l)
     // Other parameters (the fake's switches) stay.
-    const q = new URLSearchParams(location.search)
-    if (l.result) q.set('r', l.result)
-    else q.delete('r')
-    const qs = q.toString()
+    const qs = params(new URLSearchParams(location.search), l).toString()
     return `${base}${path}${qs ? `?${qs}` : ''}`
   }
   return {

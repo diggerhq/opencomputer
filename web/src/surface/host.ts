@@ -5,10 +5,14 @@ import type { Channel, Principal, UploadRequest } from '@opencomputer/sdk/comput
 
 export type Location = {
   thread: string | null
+  // An old `/k/<trk>` link (design 026 5.10): resolved to the thread the track became, by its `wasTrack`.
   track: string | null
+  // Where in the thread to land (`?at=<seq>`, and `?call=<id>` when known): scrolled to and marked.
+  at: number | null
+  call: string | null
   // The result open over the main area (S9, S10).
   result: string | null
-  // The start box (S5).
+  // Home with its box focused (`/new`).
   start: boolean
 }
 
@@ -74,6 +78,8 @@ export interface Host {
 export const NOWHERE: Location = {
   thread: null,
   track: null,
+  at: null,
+  call: null,
   result: null,
   start: false,
 }

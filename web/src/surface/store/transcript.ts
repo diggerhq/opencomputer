@@ -37,9 +37,6 @@ export type Item =
   | { kind: 'subagents'; key: string; subs: SubRow[]; at: string }
   // A line that is not a message: a structural change, "Stopped", a failure.
   | { kind: 'line'; key: string; text: string; tone: 'muted' | 'error'; at: string; undo?: string; undone?: boolean }
-  // A track's threads, where they joined it, drawn as one group of rows. `ids`:
-  // their session ids, comma-joined, so an unchanged group compares equal.
-  | { kind: 'threads'; key: string; ids: string; at: string }
 
 // Where the person's own message is on its way to the agent (work 134). No
 // state: the agent has read it, and it is drawn where it did.
@@ -126,7 +123,7 @@ export function buildTranscript(events: readonly ApiEvent[], me?: string, open?:
         // Journals before the computer stopped using the git author name carry " via Computer".
         const name = e.actor?.name?.replace(/ via Computer$/, '')
         if (!text && !attachments) break
-        // What a track's agent passes to a thread is a marked line, not the person speaking (G4).
+        // What another agent passes to a thread is a marked line, not the person speaking (G4).
         if (e.actor?.via === 'agent') {
           if (text) items.push({ kind: 'line', key: messageKey(e), text, tone: 'muted', at: e.createdAt })
         } else {
@@ -217,6 +214,7 @@ export function buildTranscript(events: readonly ApiEvent[], me?: string, open?:
       case 'session.compacted':
         items.push({ kind: 'line', key: e.id, text: 'Context compacted', tone: 'muted', at: e.createdAt })
         break
+      // Written by a track's agent before tracks went (design 026): old journals still hold them.
       case 'track.note': {
         const text = str(d.text)
         if (text) items.push({ kind: 'line', key: e.id, text, tone: 'muted', at: e.createdAt })
@@ -410,18 +408,17 @@ export function formatDuration(ms: number): string {
 }
 
 // One line per structural change an agent made, with its Undo (A18, R15):
-// "Now in the track X · Undo" in a thread, "Renamed from X · Undo".
+// "Moved under X · Undo", "Renamed from X · Undo".
 export function opLines(
   ops: Iterable<OpRow>,
-  where: { sessionId: string } | { trackId: string },
-  names: { track(id: string): string; thread(id: string): string; me?: string },
+  where: { sessionId: string },
+  names: { thread(id: string): string; me?: string },
 ): Item[] {
   const out: Item[] = []
-  const inThread = 'sessionId' in where
   for (const op of ops) {
-    if (inThread ? op.sessionId !== where.sessionId : op.trackId !== where.trackId) continue
+    if (op.sessionId !== where.sessionId) continue
     // A person's merge of a pull request, and its revert (work 118): GitHub's, so said whoever did it.
-    if ((op.name === 'result.merge' || op.name === 'result.revert') && inThread) {
+    if (op.name === 'result.merge' || op.name === 'result.revert') {
       const m = op.args as { number?: number; base?: string; method?: string | null; branchDeleted?: boolean }
       const who = op.by === names.me ? 'You' : op.by.startsWith('agent:') ? 'The agent' : 'A teammate'
       const how = m.method === 'squash' ? ' · squashed' : m.method === 'rebase' ? ' · rebased' : ''
@@ -443,12 +440,8 @@ export function opLines(
     const a = op.args as Record<string, string | null | undefined>
     const before = (op.inverse as { args?: Record<string, string> } | null)?.args
     let text: string | null = null
-    if (op.name === 'track.create' && inThread) text = op.undoneBy ? 'Was made a track' : `Now in the track **${names.track(String(a.tid))}**`
-    else if (op.name === 'thread.place' && inThread)
-      text = a.trackId ? `Moved to the track **${names.track(a.trackId)}**` : 'Taken out of its track'
-    else if (op.name === 'thread.place' && a.sid) text = `**${names.thread(a.sid)}** joined`
-    else if (op.name === 'thread.rename' && before?.title && inThread) text = `Renamed from **${before.title}**`
-    else if (op.name === 'track.rename' && before?.name && !inThread) text = `Renamed from **${before.name}**`
+    if (op.name === 'thread.place' && 'parent' in a) text = a.parent ? `Moved under **${names.thread(a.parent)}**` : 'Moved out to the top'
+    else if (op.name === 'thread.rename' && before?.title) text = `Renamed from **${before.title}**`
     if (!text) continue
     out.push({
       kind: 'line',
