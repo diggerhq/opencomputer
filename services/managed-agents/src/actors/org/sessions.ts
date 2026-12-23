@@ -392,6 +392,11 @@ export function listSessions(sql: Sql, p: Principal, q: ListQuery): Reply<Sessio
     where.push("COALESCE(title, json_extract(summary, '$.agentTitle'), json_extract(summary, '$.title'), 'Untitled') LIKE ? ESCAPE '\\'");
     args.push(`%${q.q.replace(/[\\%_]/g, (c) => `\\${c}`)}%`);
   }
+  if (q.parent) {
+    if (!isSessionId(q.parent)) return invalid("parent", "parent is a session id.");
+    where.push("id IN (SELECT session_id FROM place WHERE parent_session = ?)");
+    args.push(q.parent);
+  }
   if (q.slackThread) {
     const match = slackThreadMatch(q.slackThread);
     where.push(match.sql);
@@ -403,7 +408,7 @@ export function listSessions(sql: Sql, p: Principal, q: ListQuery): Reply<Sessio
   const limit = q.limit ?? 20;
   if (!Number.isInteger(limit) || limit < 1 || limit > 100) return invalid("limit", "limit is 1 to 100.");
   // The cursor binds the filters it was made under: another set is invalid_cursor.
-  const filter = fnv1a(JSON.stringify([owner, [...statuses].sort(), [...origins].sort(), archived, [...metadata].sort(), q.q ?? "", q.slackThread ?? ""]));
+  const filter = fnv1a(JSON.stringify([owner, [...statuses].sort(), [...origins].sort(), archived, [...metadata].sort(), q.q ?? "", q.slackThread ?? "", ...(q.parent ? [q.parent] : [])]));
   if (q.cursor) {
     const c = cursor.read("p", q.cursor);
     if (!c || c[0] !== order || c[3] !== filter || typeof c[1] !== "number" || !isSessionId(c[2])) {
@@ -416,7 +421,12 @@ export function listSessions(sql: Sql, p: Principal, q: ListQuery): Reply<Sessio
   const page = rows.slice(0, limit);
   const last = page[page.length - 1];
   const nextCursor = rows.length > limit && last ? cursor.encode("p", [order, order === "active" ? (last.last_active_at ?? last.created_at) : last.created_at, last.id, filter]) : null;
-  return { ok: true, sessions: page.map((s) => apiSession(sql, s, p)), nextCursor };
+  const placed = (id: string) => sql.exec<{ parent_session: string | null; track_id: string | null }>("SELECT parent_session, track_id FROM place WHERE session_id = ?", id)[0];
+  const sessions = page.map((s) => {
+    const place = placed(s.id);
+    return { ...apiSession(sql, s, p), parentSession: place?.parent_session ?? null, trackId: place?.track_id ?? null };
+  });
+  return { ok: true, sessions, nextCursor };
 }
 
 // ------------------------------------------------------------------ access

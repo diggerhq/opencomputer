@@ -432,6 +432,12 @@ describe("Org: session access (spec 36.2)", () => {
       expect(await org.createSession(agent, { id: child, input: "Look into it" })).toMatchObject({ ok: true, session: { access: { mode: "people", people: ["usr_b"] } } });
       expect(await org.getSession(b, child)).toMatchObject({ ok: true });
       expect(await org.createSession(agent, { id: other, access: { mode: "org" } })).toMatchObject({ ok: false, code: "invalid_request", field: "access" });
+      // Inspect's list (work 026, 4.4): the threads a session started, each with its parent.
+      const started = await org.listSessions(a, { owner: "anyone", parent: SID, archived: "all" });
+      expect(started).toMatchObject({ ok: true, sessions: [{ id: child, parentSession: SID, trackId: null }] });
+      const all = await org.listSessions(a, { owner: "anyone", archived: "all" });
+      expect(all.ok && all.sessions.map((s) => [s.id, s.parentSession])).toEqual(expect.arrayContaining([[child, SID], [SID, null]]));
+      expect(await org.listSessions(a, { parent: "nope" })).toMatchObject({ ok: false, field: "parent" });
     });
   });
 

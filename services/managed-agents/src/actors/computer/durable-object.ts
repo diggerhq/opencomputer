@@ -131,7 +131,7 @@ import { ComputerPreviews } from "./previews.js";
 import { workspaceFile } from "./workspace-file.js";
 import { ComputerKeys, type SyncedKey } from "./held-for-org/keys/keys.js";
 import { type ApiRow, ComputerSessionsApi } from "./session-drain.js";
-import type { ApiOp, ApiReply, ApiRequest } from "./contract.js";
+import type { ApiOp, ApiReply, ApiRequest, SessionComputerOp } from "./contract.js";
 import type { PreviewComputerState } from "../../previews/worker.js";
 import type { CalvinGitHubToken } from "../../host-protocol/credentials.js";
 import { CALVIN_PROTOCOL_MIN, UPGRADE_REQUIRED, type CalvinGatewayToHost, type CalvinHostToGateway } from "../../host-protocol/frames.js";
@@ -2004,8 +2004,22 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
   // ------------------------------------------------------------------ session API (work 084)
 
   /** One session API operation (http/api/dispatch.ts resolved the caller); never throws for a refusal. */
-  async computerApi(accountId: string, caller: ApiRequest, op: ApiOp | SecretsApiOp): Promise<ApiReply> {
+  async computerApi(accountId: string, caller: ApiRequest, op: ApiOp | SecretsApiOp | SessionComputerOp): Promise<ApiReply> {
     this.bind(accountId);
+    if (op.op === "session.computer") {
+      // The edge checked the session's access with Org. Read only: nothing here wakes the machine.
+      const row = this.api.row(op.sessionId);
+      const machine = this.lifecycle.view();
+      return {
+        status: 200,
+        body: {
+          computer: {
+            machine: machine ? { ...machine, shared: true } : null,
+            thread: row ? { runner: row.status, activeTurnId: row.activeTurnId, model: row.model, effort: row.effort, mode: row.mode, workspace: "/workspace" } : null,
+          },
+        },
+      };
+    }
     if (op.op === "secrets.session.put" || op.op === "secrets.session.list" || op.op === "secrets.session.delete") {
       // The edge checked the session's access with Org; this is its runner's row.
       const row = this.api.row(op.sessionId);

@@ -490,6 +490,49 @@ describe("the writes through the inbox (spec 37.2, 40.2)", () => {
   });
 });
 
+describe("Inspect's reads (work 026, 6.4 and 7.3)", () => {
+  const p = expect.objectContaining({ subject: MEMBER });
+
+  it("events: callId, before (a cursor or a seq) and raw pass to the log; before with after or tailTurns is refused", async () => {
+    const log = { events: vi.fn(async () => ({ ok: true, events: [], lastSeq: 9, cursor: "e1.2.0", earlier: null, gaps: [{ seq: 3, reason: "blob_missing" }] })) };
+    const { call } = setup({ log });
+    const r = await call("GET", `/sessions/${SID}/events?callId=toolu_01&before=40&raw=true&limit=50`);
+    expect(r).toEqual({ status: 200, body: { events: [], lastSeq: 9, cursor: "e1.2.0", earlier: null, gaps: [{ seq: 3, reason: "blob_missing" }] } });
+    expect(log.events).toHaveBeenCalledWith({ callId: "toolu_01", before: 40, raw: true, limit: 50 }, p);
+    await call("GET", `/sessions/${SID}/events?before=e1.2.4`);
+    expect(log.events).toHaveBeenLastCalledWith({ before: "e1.2.4" }, p);
+    for (const bad of ["before=x", "before=5&after=e1.2.4", "before=5&tailTurns=2", "raw=yes"]) {
+      expect((await call("GET", `/sessions/${SID}/events?${bad}`)).status).toBe(400);
+    }
+    expect(log.events).toHaveBeenCalledTimes(2);
+  });
+
+  it("usage: the log's tokens as the principal", async () => {
+    const usage = { total: { turns: 0, inputTokens: 0, outputTokens: 0, reasoningTokens: 0, cachedTokens: 0, cacheWriteTokens: 0 }, turns: [], more: false };
+    const log = { usage: vi.fn(async () => ({ ok: true, usage, lastSeq: 2 })) };
+    const { call } = setup({ log });
+    expect(await call("GET", `/sessions/${SID}/usage`)).toEqual({ status: 200, body: { usage, lastSeq: 2 } });
+    expect(log.usage).toHaveBeenCalledWith(undefined, p);
+  });
+
+  it("computer: Org judges the session first, then the Computer answers its read", async () => {
+    const org = { getSession: vi.fn(async (_p: Principal, id: string) => (id === SID ? { ok: true, session: row() } : { ok: false, code: "session_not_found" })) };
+    const { call, stub } = setup({ org });
+    (stub.computerApi as ReturnType<typeof vi.fn>).mockResolvedValue({ status: 200, body: { computer: { machine: null, thread: null } } });
+    expect(await call("GET", `/sessions/${SID}/computer`)).toEqual({ status: 200, body: { computer: { machine: null, thread: null } } });
+    expect(stub.computerApi).toHaveBeenCalledWith(ORG, expect.anything(), { op: "session.computer", sessionId: SID });
+    expect((await call("GET", `/sessions/${OTHER}/computer`)).status).toBe(404);
+    expect(stub.computerApi).toHaveBeenCalledTimes(1);
+  });
+
+  it("GET /sessions passes parent and archived=all", async () => {
+    const org = { listSessions: vi.fn(async () => ({ ok: true, sessions: [], nextCursor: null })) };
+    const { call } = setup({ org });
+    await call("GET", `/sessions?archived=all&parent=${SID}&order=active`);
+    expect(org.listSessions).toHaveBeenCalledWith(p, { archived: "all", parent: SID, order: "active" });
+  });
+});
+
 describe("the session reads (spec 37.1)", () => {
   const event = (seq: number) => ({ id: `ev_${seq}`, seq, createdAt: new Date().toISOString() });
 

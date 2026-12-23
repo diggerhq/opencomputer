@@ -146,7 +146,7 @@ export function createInput(body: unknown): { value: CreateSession; attachments?
 export function listQuery(query: URLSearchParams): ListQuery | { error: string; field: string } {
   const q: ListQuery = {};
   const csv = (name: string) => query.get(name)?.split(",").filter(Boolean);
-  for (const name of ["owner", "q", "cursor", "slackThread"] as const) {
+  for (const name of ["owner", "q", "cursor", "slackThread", "parent"] as const) {
     const v = query.get(name);
     if (v !== null) q[name] = v;
   }
@@ -156,8 +156,8 @@ export function listQuery(query: URLSearchParams): ListQuery | { error: string; 
   if (origin?.length) q.origin = origin;
   const archived = query.get("archived");
   if (archived !== null) {
-    if (archived !== "true" && archived !== "false") return { error: "archived is true or false.", field: "archived" };
-    q.archived = archived === "true";
+    if (archived !== "true" && archived !== "false" && archived !== "all") return { error: "archived is true, false or all.", field: "archived" };
+    q.archived = archived === "all" ? "all" : archived === "true";
   }
   const order = query.get("order");
   if (order !== null) {
