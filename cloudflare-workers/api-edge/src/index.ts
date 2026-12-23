@@ -111,6 +111,7 @@ import {
 import { appDeviceLive, appTokenPrincipal, handleAppAuth, verifyAppToken } from "./app_auth";
 import { createdKeyForSync, revokeComputerKey, revokeLiveCredential, syncComputerKey } from "./computer_keys";
 import { mintSessionJWT, SESSION_TTL_SEC, verifySessionJWT } from "./jwt";
+import { fetchAsset, withWhoCookie } from "./page_assets";
 import { FIRST_TOUCH_COOKIE, metaMatchFromRequest, readCookie, recordSignupAttribution, withFirstTouchCookie } from "./signup_attribution";
 import {
   ensureSelfhostOrg,
@@ -2595,7 +2596,10 @@ export default {
     // "single-page-application" serves index.html for client-side routes.
     // Visitors who land on the app first get the site's first-touch cookie
     // here (work 087).
-    if (env.ASSETS) return withFirstTouchCookie(req, await env.ASSETS.fetch(req));
+    if (env.ASSETS) {
+      const res = withFirstTouchCookie(req, await fetchAsset(req, env.ASSETS));
+      return withWhoCookie(req, res, env.SESSION_JWT_SECRET);
+    }
     return new Response("not found", { status: 404 });
   },
 
