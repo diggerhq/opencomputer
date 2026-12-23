@@ -1,11 +1,11 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import type { ProposalRow, ResultRow } from '@opencomputer/sdk/computer'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { derive, type NeedRow, type ProposalRow, type ResultRow } from '@opencomputer/sdk/computer'
 import { Button } from '@/components/ui/button'
 import { Kbd } from '@/components/ui/kbd'
 import { SlackMark } from '@/components/slack-mark'
 import { cn } from '@/lib/utils'
 import { useConversation, useS, useSurface, useThread } from '../hooks'
-import type { ThreadView } from '../store/views'
+import { ixOf, type ThreadView } from '../store/views'
 import { I } from './icons'
 import { ACTS, BLOCK, COMPOSER, HD, IN } from './pane-classes'
 import { mergeable, pullNumber, refusalOf } from '../store/pulls'
@@ -23,9 +23,11 @@ import { ConnectCard } from './ConnectCard'
 import { Conversation } from './Conversation'
 import { LiveStatus } from './LiveStatus'
 import { Delivered } from './Delivered'
-import { replyTo } from './thread-acts'
+import { deleteAsk, doneAsk, replyTo } from './thread-acts'
+import { InspectLink } from './InspectLink'
 import { SettingsPickers } from './SettingsPickers'
 import { deviceOf } from './device-meta'
+import { sideOf } from './side-of'
 import { ThreadSide } from './ThreadSide'
 import {
   trackFirstCompletedSessionOnce,
@@ -165,6 +167,43 @@ export function Proposal({
   )
 }
 
+// A need the agent raised (design 026 5.2), where the conversation ends: its question, its options
+// (the recommended one first in weight), and what waits on it. A typed reply answers it too.
+export function NeedBlock({ need }: { need: NeedRow }) {
+  const surface = useSurface()
+  const options = need.options ?? []
+  return (
+    <div className={cn(BLOCK, 'border-status-pending/40')} data-need={need.id}>
+      <div className="flex items-start gap-2">
+        <Mk mark="needs" small className="mt-1.5" />
+        <div className="min-w-0 flex-1">
+          <Rich text={need.what} />
+          {need.holds && (
+            <p className="text-muted-foreground text-meta mt-1">
+              Until it is answered, {need.holds} waits.
+            </p>
+          )}
+        </div>
+      </div>
+      {options.length > 0 && (
+        <div className={ACTS}>
+          {options.map((o, i) => (
+            <Button
+              key={i}
+              size="sm"
+              variant={need.recommend === i ? 'default' : 'outline'}
+              title={o.then ?? undefined}
+              onClick={() => surface.answerNeed(need.id, { option: i })}
+            >
+              {o.label}
+            </Button>
+          ))}
+        </div>
+      )}
+    </div>
+  )
+}
+
 // The thread's results, two rows of them; the rest behind "+N more".
 export function Results({
   results,
@@ -270,6 +309,17 @@ export function ThreadPane({ sid }: { sid: string }) {
   // On a phone the side pane is a sheet over the conversation, open on demand.
   const [sheet, setSheet] = useState(false)
   const missing = useS((s) => s.missing[sid] === true)
+  const sideHidden = useS((s) => s.sideHidden)
+  const rows = useS((s) => s.rows)
+  const sideInfo = useMemo(
+    () => (thread ? sideOf(rows, thread, deviceOf(thread.results) ?? null) : null),
+    [rows, thread],
+  )
+  // Where it sits: the threads above it, the top one first.
+  const path = useMemo(
+    () => derive.ancestorsOf(ixOf(rows), sid).reverse().map((a) => ({ id: a.id, title: rows.session.get(a.id)?.title || 'New thread' })),
+    [rows, sid],
+  )
   const unopened = useS((s) => s.unopened[sid] === true)
   const me = useS((s) => s.me)
   const ownerId = thread?.session.owner.id
@@ -334,8 +384,7 @@ export function ThreadPane({ sid }: { sid: string }) {
   const working = status === 'running' || status === 'starting' || liveTurn
 
   const reply = replyTo(surface, thread)
-  const device = deviceOf(thread.results)
-  const side = !!device
+  const side = sideInfo
 
   const menu = (): MenuItem[] => {
     const items: MenuItem[] = [
@@ -359,13 +408,9 @@ export function ThreadPane({ sid }: { sid: string }) {
       items.push({
         label: 'Mark done',
         onSelect: () => {
-          if (thread.mark !== 'needs') return surface.done(sid)
-          confirm({
-            title: `"${thread.title}" is waiting on you`,
-            description: 'Mark it done anyway?',
-            confirmLabel: 'Mark done',
-            onConfirm: () => surface.done(sid),
-          })
+          const ask = doneAsk(surface, thread)
+          if (ask) confirm(ask)
+          else surface.done(sid)
         },
       })
     if (thread.done || thread.earlier)
@@ -383,14 +428,7 @@ export function ThreadPane({ sid }: { sid: string }) {
     items.push('sep', {
       label: 'Delete',
       danger: true,
-      onSelect: () =>
-        confirm({
-          title: `Delete "${thread.title}"?`,
-          description: 'This cannot be undone.',
-          confirmLabel: 'Delete',
-          destructive: true,
-          onConfirm: () => surface.deleteThread(sid),
-        }),
+      onSelect: () => confirm(deleteAsk(surface, thread)),
     })
     return items
   }
@@ -407,6 +445,23 @@ export function ThreadPane({ sid }: { sid: string }) {
         )}
       >
         <BackToList />
+        {path.length > 0 && (
+          // Part of: the threads above it, each a way back up.
+          <nav aria-label="Part of" className="text-muted-foreground text-meta flex min-w-0 flex-none items-center gap-0.5 max-[700px]:hidden">
+            {path.map((a) => (
+              <span key={a.id} className="flex min-w-0 items-center gap-0.5">
+                <button
+                  type="button"
+                  className="hover:text-foreground focus-visible:focus-ring max-w-40 truncate rounded-sm outline-none"
+                  onClick={() => surface.openThread(a.id)}
+                >
+                  {a.title}
+                </button>
+                <span aria-hidden className="text-faint">›</span>
+              </span>
+            ))}
+          </nav>
+        )}
         <Name
           thread={thread}
           editing={renaming === sid}
@@ -457,31 +512,33 @@ export function ThreadPane({ sid }: { sid: string }) {
             {I.stop}Stop
           </Button>
         )}
-        {device && (
-          <Tip label="Device">
+        {side && (
+          <Tip label={side.device && !side.under && !side.doc ? 'Device' : 'Side column'}>
             <Button
               variant="ghost"
               size="icon-sm"
-              className={cn(
-                'text-muted-foreground',
-                side && 'min-[701px]:hidden',
-              )}
-              aria-label="Device"
-              onClick={() =>
-                side ? setSheet(true) : surface.openResult(device)
-              }
+              className="text-muted-foreground min-[701px]:hidden"
+              aria-label="Side column"
+              onClick={() => setSheet(true)}
             >
-              {I.device}
+              {side.device && !side.under && !side.doc ? I.device : I.pane}
             </Button>
           </Tip>
         )}
+        <InspectLink sid={sid} />
         <MenuButton items={menu} />
       </div>
       {thread.results.length > 0 && (
-        <Results key={sid} results={thread.results} ring={thread.finish ? (thread.results[thread.results.length - 1]?.id ?? null) : null} />
+        // With the side column open, what it made is listed there.
+        <div className={cn(side && !sideHidden && 'min-[701px]:hidden')}>
+          <Results key={sid} results={thread.results} ring={thread.finish ? (thread.results[thread.results.length - 1]?.id ?? null) : null} />
+        </div>
       )}
       <Delivered results={thread.results} />
       <Conversation sid={sid}>
+        {thread.needs.map((n) => (
+          <NeedBlock key={n.id} need={n} />
+        ))}
         {thread.proposals.map((p) => (
           <Proposal key={p.id} p={p} thread={thread} />
         ))}
@@ -491,9 +548,13 @@ export function ThreadPane({ sid }: { sid: string }) {
       <Composer
         draftKey={`t:${sid}`}
         placeholder={
-          working
-            ? 'Reply · the agent reads it at its next step'
-            : 'Reply in this thread…'
+          thread.needs.length
+            ? thread.needs.length > 1
+              ? 'Answer, in your own words: it goes to every question above'
+              : 'Answer in your own words…'
+            : working
+              ? 'Reply · the agent reads it at its next step'
+              : 'Reply in this thread…'
         }
         onSend={reply}
         className={COMPOSER}
@@ -516,12 +577,7 @@ export function ThreadPane({ sid }: { sid: string }) {
   return (
     <div className="flex h-full min-w-0" data-pane-row="thread">
       {pane}
-      <ThreadSide
-        device={device}
-        results={thread.results}
-        sheet={sheet}
-        onSheet={setSheet}
-      />
+      <ThreadSide thread={thread} side={side} sheet={sheet} onSheet={setSheet} />
     </div>
   )
 }

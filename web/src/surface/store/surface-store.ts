@@ -86,6 +86,7 @@ export function createSurface(o: SurfaceOptions) {
     scope: null,
     stale: false,
     device: null,
+    doc: null,
     listHidden: false,
     sideHidden: false,
     sideWidth: SIDE_WIDTH,
@@ -256,6 +257,7 @@ export function createSurface(o: SurfaceOptions) {
     const change: Partial<State> = { loc, ...arriving(loc) }
     // A device shown in the side column belongs to the page it was opened on.
     if (s.device && s.device.page !== loc.thread) change.device = null
+    if (s.doc && s.doc !== loc.thread) change.doc = null
     set(change)
     host.location.set(loc, opt)
     after()
@@ -464,11 +466,11 @@ export function createSurface(o: SurfaceOptions) {
         const ix = ixOf(s.rows)
         const here = page && (page === r.sessionId || derive.ancestorsOf(ix, r.sessionId).some((a) => a.id === page))
         if (here && !s.loc.result) {
-          set({ device: { page, sid: r.sessionId }, sideHidden: false })
+          set({ device: { page, sid: r.sessionId }, doc: null, sideHidden: false })
           return after()
         }
         go({ ...NOWHERE, thread: r.sessionId })
-        return set({ device: { page: r.sessionId, sid: r.sessionId }, sideHidden: false })
+        return set({ device: { page: r.sessionId, sid: r.sessionId }, doc: null, sideHidden: false })
       }
       go({ ...NOWHERE, thread: s.loc.thread, result: r.id })
     },
@@ -478,6 +480,14 @@ export function createSurface(o: SurfaceOptions) {
     },
     closeDevice() {
       set({ device: null })
+    },
+    // The thing's Doc, in the side column of the page it is opened from.
+    openDoc() {
+      const page = get().loc.thread
+      if (page) set({ doc: page, device: null, sideHidden: false })
+    },
+    closeDoc() {
+      set({ doc: null })
     },
     toggleSide() {
       set({ sideHidden: !get().sideHidden })
