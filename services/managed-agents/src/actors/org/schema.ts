@@ -22,11 +22,15 @@ export const FEED_TABLES = {
   pref: ["member", "key"],
   machine: ["id"],
   op: ["id"],
+  need: ["id"],
+  note: ["id"],
 } as const satisfies Record<string, readonly string[]>;
 export type FeedTable = keyof typeof FEED_TABLES;
 export const FEED_KINDS = Object.keys(FEED_TABLES) as FeedTable[];
 
 const FEED = "version INTEGER NOT NULL, audience TEXT NOT NULL";
+/** The feed tables of the first step; a later step makes its own table's feed index. */
+const FIRST_FEED = ["session", "place", "track", "result", "proposal", "doc", "read", "pref", "machine", "op"];
 
 /** The tables of the first step: the steps before the first deploy were folded into it, as nothing had stored them yet. */
 const TABLES = [
@@ -74,7 +78,7 @@ const TABLES = [
   `CREATE INDEX gone_version ON gone (version, audience)`,
   `CREATE TABLE occurrence (n INTEGER PRIMARY KEY, key TEXT NOT NULL UNIQUE, kind TEXT NOT NULL, session_id TEXT, track_id TEXT,
      by TEXT, at INTEGER NOT NULL, audience TEXT NOT NULL)`,
-  ...FEED_KINDS.map((table) => `CREATE INDEX ${table}_feed ON ${table} (version, audience)`),
+  ...FIRST_FEED.map((table) => `CREATE INDEX ${table}_feed ON ${table} (version, audience)`),
 ];
 
 export const STEPS: ((sql: Sql) => void)[] = [
@@ -96,7 +100,44 @@ export const STEPS: ((sql: Sql) => void)[] = [
   addAgentFiles,
   // CI runners (work 168): `meta.ci`, the organization's CI settings as JSON (org/ci-settings.ts); NULL is off.
   addCiSettings,
+  // Needs, notes and anchors (design 026 sections 5.1 to 5.3, 6; work 174 stage 1).
+  addNeeds,
 ];
+
+const columnsOf = (sql: Sql, table: string): Set<string> => new Set(sql.exec<{ name: string }>(`PRAGMA table_info(${table})`).map((column) => column.name));
+
+/**
+ * `need` and `note` (design 026 5.2, 5.3), both in the feed, and where a row was raised (5.1): `at_call` and
+ * `turn_id` beside `at_seq` on `result`, `proposal` and `op`, a result's `created_at` (its session's for a row from
+ * before, never 0), and an op's `cause`. Each only when missing, so `completeFolded` may run it too.
+ */
+export function addNeeds(sql: Sql): void {
+  sql.exec(
+    `CREATE TABLE IF NOT EXISTS need (id TEXT PRIMARY KEY, session_id TEXT NOT NULL, what TEXT NOT NULL, options TEXT, recommend INTEGER,
+       holds TEXT, state TEXT NOT NULL, answer TEXT, answered_by TEXT, answered_at INTEGER,
+       at_seq INTEGER NOT NULL, at_call TEXT, turn_id TEXT, created_at INTEGER NOT NULL, ${FEED})`,
+  );
+  sql.exec("CREATE INDEX IF NOT EXISTS need_session ON need (session_id, state)");
+  sql.exec("CREATE INDEX IF NOT EXISTS need_feed ON need (version, audience)");
+  sql.exec(
+    `CREATE TABLE IF NOT EXISTS note (id TEXT PRIMARY KEY, session_id TEXT NOT NULL, what TEXT NOT NULL, result_id TEXT,
+       at_seq INTEGER NOT NULL, at_call TEXT, turn_id TEXT, created_at INTEGER NOT NULL, ${FEED})`,
+  );
+  sql.exec("CREATE INDEX IF NOT EXISTS note_session ON note (session_id)");
+  sql.exec("CREATE INDEX IF NOT EXISTS note_feed ON note (version, audience)");
+  const add = (table: string, columns: Record<string, string>) => {
+    const have = columnsOf(sql, table);
+    for (const [column, type] of Object.entries(columns)) if (!have.has(column)) sql.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${type}`);
+    return have;
+  };
+  const result = add("result", { at_seq: "INTEGER", at_call: "TEXT", turn_id: "TEXT", created_at: "INTEGER" });
+  if (!result.has("created_at")) {
+    sql.exec("UPDATE result SET created_at = (SELECT created_at FROM session WHERE session.id = result.session_id) WHERE created_at IS NULL");
+    sql.exec("UPDATE result SET created_at = COALESCE(state_at, CAST(strftime('%s', 'now') AS INTEGER) * 1000) WHERE created_at IS NULL");
+  }
+  add("proposal", { at_call: "TEXT", turn_id: "TEXT" });
+  add("op", { at_call: "TEXT", turn_id: "TEXT", cause: "TEXT" });
+}
 
 /** `meta.ci` (work 168); only when missing, so `completeFolded` may run it too. */
 function addCiSettings(sql: Sql): void {
@@ -153,4 +194,5 @@ export function completeFolded(sql: Sql): void {
   else if (!attachment.some((column) => column.name === "purge_at")) sql.exec("ALTER TABLE attachment ADD COLUMN purge_at INTEGER");
   addAgentFiles(sql);
   addCiSettings(sql);
+  addNeeds(sql);
 }

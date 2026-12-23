@@ -10,7 +10,7 @@ import { parse } from "./parse-json.js";
 import { accessView } from "./audience.js";
 import { attentionRef, emptySummary, statusOf, summaryOf } from "./summary.js";
 
-const TIMES = new Set(["done_at", "brought_back_at", "earlier_at", "stand_at", "state_at", "at", "created_at"]);
+const TIMES = new Set(["done_at", "brought_back_at", "earlier_at", "stand_at", "state_at", "at", "created_at", "answered_at"]);
 const BOOLS = new Set(["keep", "blocked"]);
 const JSONS: Partial<Record<FeedTable, string[]>> = {
   track: ["former_names"],
@@ -19,6 +19,7 @@ const JSONS: Partial<Record<FeedTable, string[]>> = {
   doc: ["spans"],
   pref: ["value"],
   op: ["args", "inverse", "fields"],
+  need: ["options", "answer"],
 };
 const camel = (column: string): string => column.replace(/_([a-z])/g, (_, c: string) => c.toUpperCase());
 
