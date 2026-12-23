@@ -67,9 +67,9 @@ export interface Host {
   // which opens only for someone who could open it anyway. None in the Mac
   // app, whose addresses are its own.
   link?(loc: Location): string
-  // Opens Inspect (work 026, 4.4), on a thread when one is given: the web
-  // tab's own page. None in the Mac app.
-  inspect?(threadId: string | null): void
+  // Opens Inspect (work 026, 4.4), on a thread when one is given, at the call
+  // or the event named: the web tab's own page. None in the Mac app.
+  inspect?(threadId: string | null, at?: { seq?: number | null; call?: string | null }): void
   // The shell's own build (web only): whether the server now serves a newer one, and loading it.
   build?: {
     newer(): Promise<boolean>

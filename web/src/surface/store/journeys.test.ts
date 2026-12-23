@@ -348,25 +348,115 @@ describe('journeys', () => {
     await turn(sid, 'The cache is cold.')
     await wait(() => settled(sid))
 
-    const other = s.start('Another', { open: false })
-    s.place(sid, other)
+    // Under a thread the server does not have: what the surface's own check cannot see.
+    s.client.mutate('thread.place', { sid, parent: 'cs_0000000000000000' }).settled.catch(() => {})
     // Shown as asked, until the server says no.
-    expect(loose(sid)).toBeUndefined()
-    expect(s.thread(sid)!.parent).toBe(other)
+    expect(s.thread(sid)!.session.parentSession).toBe('cs_0000000000000000')
 
     await wait(() => failures.length)
     expect(failures[0].entry).toMatchObject({ kind: 'mutation', name: 'thread.place' })
     expect(s.get().pending).toEqual([])
     expect(loose(sid)).toBeDefined()
-    expect(s.thread(sid)!.parent).toBeNull()
+    expect(s.thread(sid)!.session.parentSession).toBeNull()
     const said = s.get().toasts.filter((t) => t.tone === 'error')
     expect(said).toHaveLength(1)
     expect(said[0].text).toMatch(/^Could not move it: /)
   })
 
-  it.todo('J5 the move is kept by the server: thread.place with parent is the Org lane’s (this stack answers only trackId)')
-  it.todo('J6 Done on a thing closes the threads under it: the cascade is the Org lane’s; the page’s side is in things.test')
-  it.todo('J7 a need with options answered from home: need.answer is the Org lane’s; the store’s side is in things.test')
+  it('J5 the move is kept by the server, and Undo moves it back', async () => {
+    const { s, wait, loose, settled, turn } = await open()
+    const a = s.start('Build the billing page', { open: false })
+    const b = s.start('Wire the billing API', { open: false })
+    await turn(a, 'On it.')
+    await turn(b, 'On it.')
+    await wait(() => settled(a) && settled(b))
+
+    s.place(b, a)
+    await wait(() => !s.get().pending.length)
+    // What the server holds, with nothing of ours on top.
+    expect(s.get().base.session.get(b)!.parentSession).toBe(a)
+    expect(s.get().base.session.get(a)!.thingSince).toBeTruthy()
+    expect(s.list().things.map((t) => t.id)).toEqual([a])
+    expect(s.under(a).open.map((t) => t.id)).toEqual([b])
+
+    expect(s.undoLast()).toBe(true)
+    await wait(() => !s.get().pending.length)
+    expect(s.get().base.session.get(b)!.parentSession).toBeNull()
+    expect(loose(b)).toBeDefined()
+    // Once a thing, a thing: it stays under Things with nothing under it.
+    expect(s.under(a).open).toEqual([])
+  })
+
+  it('J6 an agent starts a thread under its own; Done on the thing closes both, and one Undo opens both', async () => {
+    const { s, wait, settled, agent, turn, computer } = await open()
+    const top = s.start('Ship the billing page', { open: false })
+    let child = ''
+    await turn(top, 'Started a thread for the API.', async () => {
+      const r = await agent<{ session: { id: string } }>(top, 'POST', '/sessions', { input: 'Wire the billing API' })
+      child = r.session.id
+    })
+    await wait(() => settled(top) && s.thread(child))
+    expect(s.thread(child)!.parent).toBe(top)
+    expect(s.thread(top)!.thing).toBe(true)
+    // The child asks; its need is on home under the thing.
+    const t = await computer.turn(child)
+    expect(t.input).toBe('Wire the billing API')
+    await agent(child, 'PUT', `/work/threads/${child}/attention`, { what: 'Which currency?' })
+    await wait(() => s.home().needsYou.some((r) => r.threadId === child && r.topId === top))
+
+    s.done(top)
+    expect(s.get().toasts.slice(-1)[0]).toMatchObject({ text: 'Marked done, with 1 under it' })
+    await wait(() => !s.get().pending.length)
+    expect(s.get().base.session.get(top)!.doneAt).toBeTruthy()
+    expect(s.get().base.session.get(child)!.doneAt).toBeTruthy()
+    // What it asked went with it.
+    expect(s.home().needsYou).toEqual([])
+    const sent = s.client.pending().get().length
+
+    expect(s.undoLast()).toBe(true)
+    await wait(() => s.get().base.session.get(top)?.doneAt === null && !s.get().pending.length)
+    expect(sent).toBe(0)
+    expect(s.get().base.session.get(child)!.doneAt).toBeNull()
+    // One operation taken back, the need with it.
+    const undone = [...s.get().base.op.values()].filter((o) => o.undoneBy)
+    expect(undone.map((o) => o.name)).toEqual(['thread.done'])
+    await wait(() => s.home().needsYou.some((r) => r.threadId === child))
+  })
+
+  it('J7 a need with options is answered from home, and opening it lands on the call that raised it', async () => {
+    const { s, wait, agent, computer } = await open()
+    const sid = s.start('Migrate the database', { open: false })
+    const t = await computer.turn(sid)
+    expect(t.input).toBe('Migrate the database')
+    await agent(sid, 'PUT', `/work/threads/${sid}/attention`, {
+      what: 'Drop the old column?',
+      options: [{ label: 'Drop it', then: 'The column goes' }, { label: 'Keep it' }],
+      recommend: 1,
+      holds: 'the migration',
+    })
+    await wait(() => s.home().needsYou.length === 1)
+    const row = s.home().needsYou[0]
+    expect(row).toMatchObject({ kind: 'need', threadId: sid, what: 'Drop the old column?', holds: 'the migration' })
+    expect(s.thread(sid)!.mark).toBe('needs')
+    const need = s.get().rows.need.get(row.id)!
+    expect(need.options?.map((o) => o.label)).toEqual(['Drop it', 'Keep it'])
+
+    s.openThread(row.threadId, { at: row.atSeq, call: row.atCall })
+    expect(s.get().arrive).toMatchObject({ sid, at: row.atSeq, call: row.atCall })
+    s.openHome()
+
+    s.answerNeed(need.id, { option: 1 })
+    // At once.
+    expect(s.home().needsYou).toEqual([])
+    await wait(() => !s.get().pending.length)
+    expect(s.get().base.need.get(need.id)).toMatchObject({ state: 'answered', answer: { option: 1 } })
+    // The agent is told: the answer is its next message.
+    computer.say(sid, 'Asked.')
+    computer.end(sid)
+    const next = await computer.turn(sid)
+    expect(next.input).toMatch(/Keep it/)
+  })
+
   it.todo('a thread read and aged goes under Earlier: a server clock rule (Org tests), not the surface’s')
   it.todo('merging the pull request makes the thread done: the merge arrives from GitHub, which the stack does not run')
 })

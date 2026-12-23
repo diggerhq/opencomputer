@@ -1143,7 +1143,6 @@ function Setup({
               'the person'
             )}
           </Kv>
-          <Kv k="track">{row.trackId ?? 'none'}</Kv>
         </>
       )}
       <Kv k="its threads">

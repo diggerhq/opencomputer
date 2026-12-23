@@ -246,7 +246,7 @@ export function demoHost(o: {
     },
     connect: channel,
     location: urlLocation(o.base),
-    ...(o.platform === 'desktop' ? {} : { link: urlLink(o.base), inspect: (thread: string | null) => openInspect(o.base, thread) }),
+    ...(o.platform === 'desktop' ? {} : { link: urlLink(o.base), inspect: (thread: string | null, at?: { seq?: number | null; call?: string | null }) => openInspect(o.base, thread, at) }),
     ...browserParts(),
   }
 }

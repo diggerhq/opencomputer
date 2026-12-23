@@ -322,6 +322,8 @@ export function ThreadPane({ sid }: { sid: string }) {
   )
   const unopened = useS((s) => s.unopened[sid] === true)
   const me = useS((s) => s.me)
+  // Where the person arrived in this thread (a need's call, a note's line): Inspect opens there.
+  const arrived = useS((s) => (s.arrive?.sid === sid ? s.arrive : null))
   const ownerId = thread?.session.owner.id
   const status = thread?.session.status
   // The open turn can be running before the feed's session row says so.
@@ -425,6 +427,11 @@ export function ThreadPane({ sid }: { sid: string }) {
         label: 'Copy link',
         onSelect: () => surface.copyLink({ thread: sid }),
       })
+    if (surface.host.inspect)
+      items.push({
+        label: 'Open in Inspect',
+        onSelect: () => surface.host.inspect?.(sid, { call: arrived?.call, seq: arrived?.at }),
+      })
     items.push('sep', {
       label: 'Delete',
       danger: true,
@@ -525,7 +532,7 @@ export function ThreadPane({ sid }: { sid: string }) {
             </Button>
           </Tip>
         )}
-        <InspectLink sid={sid} />
+        <InspectLink sid={sid} call={arrived?.call} seq={arrived?.at} />
         <MenuButton items={menu} />
       </div>
       {thread.results.length > 0 && (

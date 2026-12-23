@@ -199,18 +199,12 @@ function longEvents(): Ev[] {
 
 function sessions(replies: Replies): Record<string, unknown>[] {
   const rows = (replies['/feed'] as { rows: Row[] }).rows
-  const places = new Map(
-    rows.filter((r) => r.kind === 'place').map((r) => [r.id, r]),
-  )
-  // Every thread, the tracks' agents too: they are threads like the rest.
   const listed = rows
     .filter((r) => r.kind === 'session')
     .map((r) => {
       const s: Record<string, unknown> = { ...r }
       delete s.kind
       delete s.version
-      s.parentSession = places.get(r.id)?.parentSession ?? null
-      s.trackId = places.get(r.id)?.trackId ?? null
       return s
     })
   const first = listed[0]
@@ -227,7 +221,6 @@ function sessions(replies: Replies): Record<string, unknown>[] {
       createdAt: evs[0].createdAt,
       lastActiveAt: evs[evs.length - 1].createdAt,
       parentSession: first.id,
-      trackId: null,
       doneAt: evs[evs.length - 1].createdAt,
     })
   }

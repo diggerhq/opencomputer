@@ -14,6 +14,7 @@ import { BackToList } from './BackToList'
 import { Composer } from './Composer'
 import { ago } from './day-label'
 import { I } from './icons'
+import { InspectLink } from './InspectLink'
 import { Mk } from './Mark'
 import { oneLayer } from './one-layer'
 import { SettingsPickers } from './SettingsPickers'
@@ -408,6 +409,7 @@ function NeedRowView(props: { need: NeedRow; text: string; meta: string; onOpen:
               Answer
             </Button>
           </div>
+          <InspectLink label sid={need.sessionId} call={need.atCall} seq={need.atSeq} />
         </>
       }
     />

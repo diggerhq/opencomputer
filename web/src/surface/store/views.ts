@@ -7,7 +7,6 @@ import {
   type ResultRow,
   type SessionRow,
 } from '@opencomputer/sdk/computer'
-import { placedOn } from './placed'
 import type { Rows } from './rows'
 
 // What the screen reads, derived from the rows by `derive` (design 026 3.2), the one derivation the
@@ -127,8 +126,7 @@ export function ixOf(rows: Rows): Ix {
   let ix = indexes.get(rows)
   if (ix) return ix
   ix = derive.index<SessionRow>({
-    // A track's own agent (a server from before 026) is no thread of the list.
-    threads: [...rows.session.values()].filter((s) => s.role !== 'track').map((s) => placedOn(s, rows.place.get(s.id))),
+    threads: rows.session.values(),
     needs: rows.need.values(),
     notes: rows.note.values(),
     proposals: rows.proposal.values(),

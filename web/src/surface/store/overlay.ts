@@ -5,7 +5,6 @@ import {
   type Pending,
   type SessionRow,
 } from '@opencomputer/sdk/computer'
-import { placedOn } from './placed'
 import { Draft, readRow, type Rows } from './rows'
 
 // What each of the person's unconfirmed writes does to the rows, applied
@@ -24,7 +23,7 @@ const iso = (c: Ctx) => new Date(c.at).toISOString()
 
 // What derive reads, from the draft as it stands.
 const ixOfDraft = (d: Draft) =>
-  derive.index<SessionRow>({ threads: [...d.all('session')].map((s) => placedOn(s, d.get('place', s.id))), needs: d.all('need'), proposals: d.all('proposal') })
+  derive.index<SessionRow>({ threads: d.all('session'), needs: d.all('need'), proposals: d.all('proposal') })
 
 // Done closes the thread and every open thread under it, and voids what they asked (design 026 5.4).
 const closeThread = (d: Draft, sid: string, outcome: string | undefined, c: Ctx) => {
@@ -179,8 +178,7 @@ const newSession = (p: Extract<Pending, { kind: 'session' }>, me: string): Sessi
     inbox: [],
     machine: '',
     role: null,
-    // Where it goes is its own `thread.place`, queued behind it.
-    parentSession: null,
+    parentSession: p.body.parent ?? null,
     position: p.at,
     placedBy: me,
     doneAt: null,
@@ -212,6 +210,9 @@ export function overlay(rows: Rows, pending: Pending[], me: string): Rows {
       if (s.status !== 'running' && s.status !== 'starting') d.patch('session', s.id, { status: 'running' })
       if (s.earlierAt) d.patch('session', s.id, { earlierAt: null })
       for (const t of derive.reopenedBy(ixOfDraft(d), s.id)) reopen(d, t.id, c)
+      // It says "not yet" to the thread's own finish.
+      for (const f of [...d.all('proposal')])
+        if (f.target === s.id && f.type === 'done' && f.state === 'open' && f.by === `agent:${s.id}`) d.patch('proposal', f.id, { state: 'dismissed' })
       for (const n of [...d.all('need')])
         if (n.sessionId === s.id && n.state === 'open')
           d.patch('need', n.id, { state: 'answered', answer: { text: p.input, via: 'reply' }, answeredBy: me, answeredAt: new Date(p.at).toISOString() })

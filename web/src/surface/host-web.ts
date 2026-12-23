@@ -218,7 +218,7 @@ export function webHost(o: {
     connect: () => socketChannel(ws, ['oc.live.v1']),
     location: urlLocation(o.base),
     link: urlLink(o.base),
-    inspect: (thread) => openInspect(o.base, thread),
+    inspect: (thread, at) => openInspect(o.base, thread, at),
     build: webBuild(),
     ...browserParts(),
   }

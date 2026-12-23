@@ -135,8 +135,8 @@ export function createSurface(o: SurfaceOptions) {
     set({ ...change, rows: compose(s.base, s.pending) })
     after()
   }
-  // The server counts every thread under Earlier; the ones read by query are
-  // then held as rows too, so the count shown leaves those out.
+  // The server counts the threads under Earlier; the top-level ones read by query
+  // are then held as rows too, so the count shown leaves those out.
   let served = NO_COUNTS
   const counted = (base: Rows): Counts => {
     const c: Counts = { earlier: served.earlier }
@@ -160,7 +160,12 @@ export function createSurface(o: SurfaceOptions) {
     // The pending copies this frame confirms have already left `pending()`
     // (the SDK drops them in the same step), so one set shows neither twice.
     const base = applyFrame(s.base, frame)
-    if (frame.counts) served = { earlier: frame.counts.earlier }
+    // The list's Earlier is of top-level threads: the ones under a parent are counted apart.
+    if (frame.counts) {
+      let under = 0
+      for (const n of Object.values(frame.counts.parentEarlier ?? {})) under += n
+      served = { earlier: Math.max(0, frame.counts.earlier - under) }
+    }
     set({
       base,
       pending: client.pending().get(),
@@ -295,6 +300,15 @@ export function createSurface(o: SurfaceOptions) {
     sync()
     return r
   }
+  // Takes back all a write did (a Done's cascade too): one `undo` of the operation the server
+  // wrote for it, once its reply has named it. A write that was refused wrote nothing to take back.
+  const undoOf = (sent: { op: Promise<string | null> }) =>
+    void sent.op.then(
+      (opId) => {
+        if (opId) mutate('undo', { opId })
+      },
+      () => {},
+    )
   const settle = (r: { settled: Promise<void> }) => {
     r.settled.catch(() => {})
     sync()
@@ -434,7 +448,7 @@ export function createSurface(o: SurfaceOptions) {
   // ---- start ----
 
   void client.ready.then(() => {
-    stops.push(client.feed(['session', 'place', 'need', 'note', 'result', 'proposal', 'doc', 'read', 'pref', 'machine', 'op']).subscribe(onFrame))
+    stops.push(client.feed(['session', 'need', 'note', 'result', 'proposal', 'doc', 'read', 'pref', 'machine', 'op']).subscribe(onFrame))
     stops.push(client.pending().subscribe((pending) => recompose({ pending })))
     stops.push(client.attachments().subscribe(onAttachments))
     stops.push(client.failures.subscribe(onFailure))
@@ -592,17 +606,15 @@ export function createSurface(o: SurfaceOptions) {
     // -- talking --
     // A1, A22: the agent decides what this becomes; `open` lands on it. The
     // start box's files were uploaded to `startSession` (D8): that is the id.
-    // `parent`: the thread it starts under. A new session takes no parent (the
-    // server's rule), so it is placed after its create, which the queue sends first.
+    // `parent`: the thread it starts under, named on its create.
     start(input: string, opt: { open: boolean; parent?: string | null; settings?: SettingsPatch }) {
       const attachments = attachmentsOf('new')
       const id = attachments ? (get().startSession ?? undefined) : undefined
-      const r = client.createSession({ id, input, role: 'start', ...opt.settings, attachments })
+      const r = client.createSession({ id, input, ...(opt.parent ? { parent: opt.parent } : {}), ...opt.settings, attachments })
       meter.sent(r.id, r.turnId)
       setDraftAttachments('new', [])
       set({ startSession: null })
       settle(r)
-      if (opt.parent) mutate('thread.place', { sid: r.id, parent: opt.parent })
       if (opt.open) go({ ...NOWHERE, thread: r.id })
       return r.id
     },
@@ -688,13 +700,11 @@ export function createSurface(o: SurfaceOptions) {
       if (!t || derive.isDone(t)) return
       const closed = [t, ...derive.closedByDone(ix, sid).threads]
       for (const c of closed) stopIfWorking(c.id)
-      mutate('thread.done', { sid })
+      const sent = mutate('thread.done', { sid })
       if (!opt?.stay) leave(sid, new Set(closed.map((c) => c.id)))
       toast({
         text: closed.length > 1 ? `Marked done, with ${closed.length - 1} under it` : 'Marked done',
-        undo: () => {
-          for (const c of closed) mutate('thread.reopen', { sid: c.id })
-        },
+        undo: () => undoOf(sent),
       })
     },
     reopen(sid: string) {
@@ -766,13 +776,8 @@ export function createSurface(o: SurfaceOptions) {
       const ix = ixOf(get().rows)
       const closed = [p.target, ...derive.closedByDone(ix, p.target).threads.map((t) => t.id)]
       for (const id of closed) stopIfWorking(id)
-      mutate('proposal.accept', { proposalId })
-      toast({
-        text: 'Marked done',
-        undo: () => {
-          for (const id of closed) mutate('thread.reopen', { sid: id })
-        },
-      })
+      const sent = mutate('proposal.accept', { proposalId })
+      toast({ text: 'Marked done', undo: () => undoOf(sent) })
     },
     dismissProposal(proposalId: string) {
       mutate('proposal.dismiss', { proposalId })
