@@ -4,7 +4,7 @@
 import { crockfordId } from "../../../ids/crockford.js";
 import { byOf } from "../../../auth/principal.js";
 import { parse } from "../parse-json.js";
-import { closeNeed, readNeed, settle, type NeedAnswer, type NeedRec } from "../needs.js";
+import { closeNeed, closeNeeds, readNeed, replyNotice, settle, type NeedAnswer, type NeedRec } from "../needs.js";
 import { readSession, type SessionRec } from "../records.js";
 import type { Tx } from "../tx.js";
 import { isOwnSession, seesSession, writesSession } from "../who-may.js";
@@ -24,17 +24,18 @@ function needOf(tx: Tx, p: Principal, needId: unknown): { need: NeedRec; s: Sess
   return { need, s };
 }
 
-/** The answer as the thread reads it: the person's message, the same whether pressed on home or typed here. */
-function answerText(need: NeedRec, option: NeedOption | null, text: string | null): string {
-  const said = option && text ? `${option.label}\n\n${text}` : (option?.label ?? text ?? "");
-  return `Answering "${need.what}":\n${said}`;
+/** The answer as the thread reads it: only what the person said, the same whether pressed on home or typed here. Which need it answers is the platform's notice (`replyNotice`), never their words. */
+function answerText(option: NeedOption | null, text: string | null): string {
+  return option && text ? `${option.label}\n\n${text}` : (option?.label ?? text ?? "");
 }
 
 /**
  * `need.answer { needId, option?, text? }`: records the answer and sends it to the thread as a turn
  * authored by the person who gave it, queued as a message typed in the thread's box is. `via` is
- * `choice` when a choice was pressed (with or without words) and `reply` when only words were typed. No op: an
- * answer is a sent message and has no Undo.
+ * `choice` when a choice was pressed (with or without words) and `reply` when only words were typed. The turn's
+ * input is the person's words alone; a platform notice steered after it tells the agent which need they answer,
+ * and, as any message of theirs does (`rule:reply`), closes the thread's other open needs and names them. No op:
+ * an answer is a sent message and has no Undo.
  */
 const needAnswer: MutationFn = (tx, p, args) => {
   const { option, text } = args;
@@ -51,10 +52,16 @@ const needAnswer: MutationFn = (tx, p, args) => {
   const index = typeof option === "number" ? option : null;
   if (index !== null && (index < 0 || index >= options.length)) return refuse("invalid_request", "option");
   const answer: NeedAnswer = { ...(index !== null ? { option: index } : {}), ...(words !== null ? { text: words } : {}), via: index !== null ? "choice" : "reply" };
-  closeNeed(tx, need, "answered", byOf(p), answer);
+  const by = byOf(p);
+  closeNeed(tx, need, "answered", by, answer);
+  // rule:reply here rather than when the message reaches the log, so that one notice says all of it.
+  const closed = closeNeeds(tx, s.id, "answered", by, { via: "reply" });
   settle(tx, s.id);
+  const choice = index !== null ? options[index]! : null;
   const turnId = crockfordId("tn", 12);
-  tx.accept(s.id, { id: turnId, kind: "turn", body: { input: answerText(need, index !== null ? options[index]! : null, words), ifBusy: "queue" } }, p.kind === "platform" ? undefined : p);
+  tx.accept(s.id, { id: turnId, kind: "turn", body: { input: answerText(choice, words), ifBusy: "queue" } }, p.kind === "platform" ? undefined : p);
+  // After the person's turn, so that it steers into it when the thread was idle; when it was busy, the notice is whole without the message.
+  tx.accept(s.id, { id: crockfordId("tn", 12), kind: "turn", body: { input: replyNotice(closed, { need, choice: choice?.label ?? null }), ifBusy: "steer" }, cause: "platform:reply" });
   return applied({ turnId });
 };
 
