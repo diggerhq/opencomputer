@@ -66,6 +66,7 @@ import type {
 } from '../protocol.js';
 import { log } from '../log.js';
 import { askKey, cloudApi } from './cloud.js';
+import { anchoredApi } from './anchor.js';
 import type { Work } from './work.js';
 import { endDevices } from './device.js';
 import { fileResult } from './work-tools.js';
@@ -223,9 +224,10 @@ const previews = servedPreviews(env.SP_PREVIEW_SOCKET, {
   preview: (req) => askGateway<PreviewToolResult>((id) => ({ t: 'preview', id, req })),
   unpreview: (name) => askGateway<unknown>((id) => ({ t: 'unpreview', id, req: { name } })).then(() => {}),
 });
-// The public API as this session's agent (section 41): the key is the token socket's, bound to the session.
+// The public API as this session's agent (section 41): the key is the token socket's, bound to the session. What a
+// tool call sends carries that call's anchor (design 026 5.1), from the tap of the session's API writer.
 const work: Work = {
-  api: cloudApi({ key: () => askKey(env.SP_TOKEN_SOCKET!) }),
+  api: anchoredApi(cloudApi({ key: () => askKey(env.SP_TOKEN_SOCKET!) }), () => api?.api.tap.anchors),
   session: () => {
     if (!ss?.sessionId) throw new Error('this session has no id on the API yet');
     return { id: ss.sessionId, role: ss.role, ...(isSlackSpec(ss) && ss.teamId && ss.threadTs && { slackThread: `${ss.teamId}:${ss.channel}:${ss.threadTs}` }) };

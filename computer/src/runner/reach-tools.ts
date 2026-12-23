@@ -1,0 +1,140 @@
+// The tools a thread has on the threads around it (design 026 5.5, 5.6, 8.1):
+// see the work (list_work), move or rename itself or a thread under it
+// (place_thread, rename), steer or stop a thread under it and tell its parent
+// (tell_thread, stop_thread). Each is one call to the public API (work.ts,
+// cloud.ts); Org's one reach check decides what a call may touch, and a
+// refusal comes back as the tool's failed result.
+//
+// Invariants: what Org refuses is told, never worked around; a move a person's
+// choice stands in the way of becomes a proposal to them, never a retry; a
+// message to the caller's parent is queued behind its work, never steers it.
+
+import { z } from 'zod';
+import { mintId } from '../session-ids.js';
+import { CloudError } from './cloud.js';
+import { sessionOf, underOf } from './threads.js';
+import { tool, type CalvinTool } from './tool.js';
+import { answer, keyOf, mutate, type Work } from './work.js';
+
+/** Rows per page of list_work. */
+export const LIST_PAGE = 80;
+
+/** A thread as `GET /work/overview` lists it: today's fields, and those 026 7.3 adds (`parent`, `state`, `needs`). */
+interface Listed {
+  id: string;
+  title?: string;
+  parent?: string | null;
+  parentSession?: string | null;
+  state?: string;
+  mark?: string;
+  needs?: Array<{ id?: string; what?: string }>;
+  attention?: string | null;
+  results?: unknown[];
+}
+
+const parentOfRow = (t: Listed) => t.parent ?? t.parentSession ?? null;
+
+/** One compact line of list_work: id, state, title, parent, open needs, results. */
+export function listRow(t: Listed, me: string): string {
+  const parts = [t.id, `[${t.state ?? t.mark ?? 'idle'}]`, JSON.stringify(t.title ?? 'Untitled')];
+  if (t.id === me) parts.push('(this thread)');
+  const parent = parentOfRow(t);
+  if (parent) parts.push(`under ${parent}${parent === me ? ' (you)' : ''}`);
+  const needs = Array.isArray(t.needs) ? t.needs.map((n) => `${n.id ?? ''} ${JSON.stringify(n.what ?? '')}`.trim()) : t.attention ? [JSON.stringify(t.attention)] : [];
+  if (needs.length) parts.push(`needs: ${needs.join('; ')}`);
+  if (Array.isArray(t.results) && t.results.length) parts.push(`${t.results.length} result${t.results.length === 1 ? '' : 's'}`);
+  return parts.join('  ');
+}
+
+async function overview(w: Work): Promise<Listed[]> {
+  const r = await w.api.call('GET', '/work/overview');
+  return (Array.isArray(r?.threads) ? r.threads : []).filter((t: Listed) => typeof t?.id === 'string');
+}
+
+/** The thread the caller is under, as the overview says; null at top level. */
+export async function parentOf(w: Work): Promise<string | null> {
+  const me = w.session().id;
+  const own = (await overview(w)).find((t) => t.id === me);
+  return own ? parentOfRow(own) : null;
+}
+
+/** A refusal of a move that the person may still make: their own choice, or a thread out of the caller's reach. */
+const proposable = (e: unknown, other: boolean) =>
+  e instanceof CloudError && (e.code === 'refused' ? e.reason === 'user_set' || e.reason === 'marked' : other && ['not_found', 'forbidden'].includes(e.code));
+
+export function reachTools(w: Work): CalvinTool[] {
+  const own = () => w.session().id;
+  const thisOr = (thread?: string) => (thread?.trim() ? sessionOf(w, thread) : Promise.resolve(own()));
+  const tools = [
+    tool(
+      'list_work',
+      `The threads you can see, one line each: id, state, title, the thread it is under, open needs (nd_… and what) and results. ${LIST_PAGE} a page. Read it before placing, telling or starting something.`,
+      { page: z.number().int().min(1).optional().describe('The page, from 1') },
+      ({ page = 1 }) =>
+        answer('could not list the work', async () => {
+          const me = own();
+          const rows = await overview(w);
+          const pages = Math.max(1, Math.ceil(rows.length / LIST_PAGE));
+          if (page > pages) return `No page ${page}: ${rows.length} threads, ${pages} page${pages === 1 ? '' : 's'}.`;
+          const from = (page - 1) * LIST_PAGE;
+          const shown = rows.slice(from, from + LIST_PAGE);
+          const head = rows.length ? `Threads ${from + 1}-${from + shown.length} of ${rows.length}${page < pages ? `; page ${page + 1} has more` : ''}.` : 'No threads.';
+          return [head, ...shown.map((t) => listRow(t, me))].join('\n');
+        }),
+    ),
+    tool(
+      'place_thread',
+      'Move this thread, or a thread under it, under another thread (`under`: its id), or to the top level (`under: "top"`). ' +
+        'Where a person placed it, or it is not yours to move, this proposes the move to the person instead.',
+      {
+        thread: z.string().optional().describe('The thread to move: a session id (cs_…) or its link; omit for this thread'),
+        under: z.string().describe('The thread it goes under (cs_…), or "top"'),
+      },
+      ({ thread, under }, call) =>
+        answer('not placed', async () => {
+          const sid = await thisOr(thread);
+          const parent = await underOf(w, under);
+          const where = parent ? `under ${parent}` : 'to the top level';
+          try {
+            await mutate(w, 'thread.place', { sid, parent }, { key: keyOf(call) });
+            return `Moved ${sid} ${where}.`;
+          } catch (e) {
+            if (!proposable(e, sid !== own())) throw e;
+            await mutate(w, 'proposal.create', { proposalId: mintId('prp'), kind: 'move', target: sid, what: `Move this thread ${where}`, args: { parent } }, { key: keyOf(call, 'propose') });
+            return `Proposed to the person: move ${sid} ${where}. It moves when they accept.`;
+          }
+        }),
+    ),
+    tool(
+      'rename',
+      'Rename this thread, or a thread under it: a few words that say what the work is, as a verb and its object ("Migrate billing to Stripe"). A title a person set stays: the refusal says so.',
+      { thread: z.string().optional().describe('The thread: a session id (cs_…) or its link; omit for this thread'), title: z.string().min(1).max(200) },
+      ({ thread, title }, call) =>
+        answer('not renamed', async () => {
+          const sid = await thisOr(thread);
+          await mutate(w, 'thread.rename', { sid, title }, { key: keyOf(call) });
+          return `Renamed ${sid}.`;
+        }),
+    ),
+    tool(
+      'tell_thread',
+      'Send a message to a thread under you, as a turn there: it steers the thread if it is working. Or to the thread you are under, your parent: what it would know, a finding, a blocker; it reads it when it is free.',
+      { thread: z.string().describe('The thread: a session id (cs_…) or its link'), message: z.string().min(1).max(100_000) },
+      ({ thread, message }, call) =>
+        answer('not told', async () => {
+          const sid = await sessionOf(w, thread);
+          const up = sid === (await parentOf(w));
+          await w.api.call('POST', `/sessions/${sid}/turns`, { body: { input: message, ifBusy: up ? 'queue' : 'steer' }, key: keyOf(call) });
+          return up ? `Told ${sid}, the thread you are under.` : `Told ${sid}.`;
+        }),
+    ),
+    tool('stop_thread', 'Stop what a thread under you is doing now. It keeps its work and can be told to go on.', { thread: z.string().describe('The thread: a session id (cs_…) or its link') }, ({ thread }, call) =>
+      answer('not stopped', async () => {
+        const sid = await sessionOf(w, thread);
+        await w.api.call('POST', `/sessions/${sid}/interrupt`, { body: {}, key: keyOf(call) });
+        return `Stopped ${sid}.`;
+      }),
+    ),
+  ];
+  return tools as CalvinTool[];
+}

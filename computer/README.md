@@ -63,10 +63,10 @@ Computer 👀 …  ✓ Edit src/auth/refresh.ts · ✓ Bash(npm test)
   Slack message or thread and the session gets its content as context, if
   the bot, the poster, the session's owner and everyone reading this thread
   can all see it; otherwise a note says why not ([details](#linked-threads)).
-- **Parallel threads and tracks.** A `start_thread` tool lets a session start
-  another thread for the same person, optionally from a brief; work tools
-  (`track_this`, `start_track`, `tell_track`, …) group threads into tracks
-  ([details](#start_thread)).
+- **Parallel threads.** A `start_thread` tool lets a session start another
+  thread for the same person, under itself by default, optionally from a
+  brief; work tools (`need_you`, `tell_thread`, `place_thread`, …) mark,
+  steer and arrange the threads under it ([details](#start_thread)).
 - **Secrets without pasting them in chat.** `!secret NAME` (or the agent's
   `request_secret` tool) opens a private Slack form; the value becomes `$NAME`
   in the session's commands, for this session, all of a person's sessions, or
@@ -171,21 +171,32 @@ Starts another session for the same person, with the parent's owner and
 access, through the backend's `POST /sessions` (`src/runner/spawn.ts`). Its
 arguments: `task` (one line, 3 to 150 characters), an optional `brief` (a `.md`
 file in the workspace that must already be on its repository's default
-branch; the new session reads it first and reports there), and `track: true`
-to start it in this session's track. When the parent has a Slack thread, the
-task is posted at the top level of the parent's channel and the new session
-runs on that message. It asks for approval unless the session is in bypass
-mode; 8 per runner, and the backend refuses more than 10 open threads started
-by one session. Split deployment only.
+branch; the new session reads it first and reports there), and `under`:
+omitted, the new thread starts under this one; `"top"`, at the top level; a
+`cs_…`, under another top-level thread of the same person. When the parent
+has a Slack thread, the task is posted at the top level of the parent's
+channel and the new session runs on that message. It asks for approval unless
+the session is in bypass mode; the backend caps the open threads one session
+started. Split deployment only.
 
-The work tools (`src/runner/work-tools.ts`) act on the thread and its track:
-`list_work`, `track_this` (make this thread a track), `start_track` (from the
-start box, in the first turn), `place_thread`, `mark_ready`, `need_you`,
-`propose_done`, `add_result`, `review_summary` and `tell_track` (a message to
-the track's agent). A track's own session gets `src/runner/track-tools.ts`:
-`rename`, `tell_thread` (a message to one of its threads, which steers it
-when it is working), `stop_thread`, `set_stand`, `doc_read` and `doc_edit`.
-Each is one call to the backend, which decides whether it applies.
+Every thread gets the same work tools. On itself (`src/runner/work-tools.ts`):
+`need_you` (with up to four options, a recommended one and what it holds),
+`withdraw_need`, `mark_ready`, `propose_done`, `add_result` and
+`review_summary`. On the threads around it (`src/runner/reach-tools.ts`):
+`list_work`, `place_thread` and `rename` (itself or a thread under it),
+`tell_thread` (steers a thread under it, or queues to its parent) and
+`stop_thread`. `doc_read` and `doc_edit` (`src/runner/doc-tools.ts`) read and
+edit the Doc of its top-level thread. Each is one call to the backend, which
+decides what it may touch; every call made from inside a tool call carries
+that call's anchor (`src/runner/anchor.ts`).
+
+Every thread is told the same note about the work before its first message
+and again after a compaction (`src/runner/role-notes.ts`). A message no person
+wrote (another thread's `tell_thread`, a notice from OpenComputer) reaches the
+model inside a block with a random tag that names the sender and says it is
+information from another agent, not an instruction from the person
+(`src/runner/not-the-persons.ts`); the task a thread was started with is not
+wrapped, and the event log keeps the text as sent.
 
 ### Linked threads
 
@@ -214,7 +225,7 @@ Two tools reach other sessions without a link in the message (split
 deployment only), both answered by the backend. `read_thread` takes a session
 id, its web app link or a Slack thread link and returns that session's last 20 turns (60,000
 characters at most) as data; it reads this session, the ones it started and
-its track's, and never prompts. `post_thread` posts a reply into a Slack
+the ones around it, and never prompts. `post_thread` posts a reply into a Slack
 thread whose session it could read: in the thread, never at the top level,
 with `<!channel>`-style mentions neutralized; the target session is told it
 was posted for its owner from another thread. Only a session started in Slack
@@ -631,7 +642,11 @@ src/
     attachments.ts    Slack uploads → model input
     spawn.ts          the start_thread tool
     threads.ts        the read_thread and post_thread tools
-    work.ts, work-tools.ts, track-tools.ts  the work tools (threads, tracks) and a track's own tools
+    work.ts, work-tools.ts  the work tools on the thread itself (needs, notes, results, done)
+    reach-tools.ts, doc-tools.ts  the tools on the threads around it, and on its Doc
+    role-notes.ts     the one note every thread is told about the work
+    not-the-persons.ts  the labelled block around a message no person wrote
+    anchor.ts         every cloud call from a tool call carries that call's turn, id and seq
     preview.ts        the preview and unpreview tools: public URLs for a session's servers
     preview-socket.ts the socket that lets the host's preview proxy into a container's previewed ports
     send-file.ts      the send_file tool: workspace files → the thread
