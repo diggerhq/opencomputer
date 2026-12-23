@@ -99,6 +99,15 @@ describe("the mutation routes (spec 37.3)", () => {
     expect((org.mutate.mock.calls.at(-1) as unknown[])[1]).not.toHaveProperty("anchor");
     await put({});
     expect((org.mutate.mock.calls.at(-1) as unknown[])[1]).not.toHaveProperty("anchor");
+    // An empty seq is no seq, not seq 0; a real 0 is one.
+    for (const empty of ["", "  ", "1.5", "0x10", "1e3"]) {
+      await put({ "x-oc-seq": empty });
+      expect((org.mutate.mock.calls.at(-1) as unknown[])[1]).not.toHaveProperty("anchor");
+    }
+    await put({ "x-oc-seq": "", "x-oc-call": "toolu_3" });
+    expect(org.mutate).toHaveBeenLastCalledWith(expect.anything(), expect.objectContaining({ anchor: { call: "toolu_3" } }));
+    await put({ "x-oc-seq": "0" });
+    expect(org.mutate).toHaveBeenLastCalledWith(expect.anything(), expect.objectContaining({ anchor: { seq: 0 } }));
   });
 
   it("names every route's mutation and passes its Idempotency-Key", async () => {
