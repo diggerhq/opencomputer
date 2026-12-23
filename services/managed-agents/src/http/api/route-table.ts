@@ -62,6 +62,7 @@ export const PATH_ID: Record<string, (value: string) => boolean> = {
   resultId: (v) => isId("res", v),
   proposalId: (v) => isId("prp", v),
   opId: (v) => isId("op", v),
+  needId: (v) => isId("nd", v),
   key: (v) => /^[A-Za-z0-9_.:-]{1,64}$/.test(v),
   rev: (v) => /^(0|[1-9]\d{0,8})$/.test(v),
 };

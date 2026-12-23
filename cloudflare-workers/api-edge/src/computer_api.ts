@@ -165,6 +165,10 @@ const COMPUTER_API_ROUTES: ReadonlyArray<{
     scope: "work:write",
   },
   { methods: new Set(["POST"]), pattern: route(`/work/ops/${SEG}/undo`), scope: "work:write" },
+  // Design 026, 7.2: a thread's own document, a need's answer, and a line to the organisation.
+  { methods: new Set(["PUT"]), pattern: route(`/work/threads/${SEG}/doc`), scope: "work:write" },
+  { methods: new Set(["POST"]), pattern: route(`/work/needs/${SEG}/(?:answer|withdraw)`), scope: "work:write" },
+  { methods: new Set(["POST"]), pattern: route("/work/say"), scope: "work:write" },
 ];
 
 /** The socket of tracks and threads (spec 38), relative to the mount. */
