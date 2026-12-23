@@ -72,12 +72,21 @@ const entered = (s: unknown): s is Entered =>
   s !== null &&
   typeof (s as Entered).inspectFrom === 'string'
 
-/** Opens Inspect from the app, on `thread` when one is open. */
-export function openInspect(base: string, thread: string | null): void {
+/** Opens Inspect from the app, on `thread` when one is open, at a line of it when one is named. */
+export function openInspect(
+  base: string,
+  thread: string | null,
+  at?: { seq?: number | null; call?: string | null },
+): void {
   const from = location.pathname + location.search
   const url = writeRoute(
     base,
-    { thread, tab: 'transcript', seq: null, call: null },
+    {
+      thread,
+      tab: 'transcript',
+      seq: at?.call ? null : (at?.seq ?? null),
+      call: at?.call ?? null,
+    },
     location.search,
   )
   history.pushState({ inspectFrom: from } satisfies Entered, '', url)

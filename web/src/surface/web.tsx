@@ -47,7 +47,9 @@ async function makeHost(fake: string | null, email?: string): Promise<Host> {
   }
   // The principal as the server names it (`usr_…`, not the dashboard's user
   // id): every feed frame carries it, and the client drops frames that differ.
-  const feed = await fetch(`${API}/feed?kinds=pref`, { credentials: 'include' })
+  const feed = await fetch(`${API}/feed?kinds=pref&things=1`, {
+    credentials: 'include',
+  })
   if (feed.status === 401) return login()
   if (!feed.ok) throw new Error(`feed ${feed.status}`)
   const { org, subject } = (await feed.json()) as {

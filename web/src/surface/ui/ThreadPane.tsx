@@ -1,20 +1,11 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import type { ProposalRow, ResultRow } from '@opencomputer/sdk/computer'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { derive, type NeedRow, type ProposalRow, type ResultRow } from '@opencomputer/sdk/computer'
 import { Button } from '@/components/ui/button'
 import { Kbd } from '@/components/ui/kbd'
 import { SlackMark } from '@/components/slack-mark'
-import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import { cn } from '@/lib/utils'
-import {
-  useConversation,
-  useList,
-  useS,
-  useSurface,
-  useThread,
-  useTrack,
-} from '../hooks'
-import type { Layout } from '../store/surface-state'
-import type { ThreadView } from '../store/views'
+import { useConversation, useS, useSurface, useThread } from '../hooks'
+import { ixOf, type ThreadView } from '../store/views'
 import { I } from './icons'
 import { ACTS, BLOCK, COMPOSER, HD, IN } from './pane-classes'
 import { mergeable, pullNumber, refusalOf } from '../store/pulls'
@@ -32,9 +23,11 @@ import { ConnectCard } from './ConnectCard'
 import { Conversation } from './Conversation'
 import { LiveStatus } from './LiveStatus'
 import { Delivered } from './Delivered'
-import { replyTo } from './thread-acts'
+import { deleteAsk, doneAsk, replyTo } from './thread-acts'
+import { InspectLink } from './InspectLink'
 import { SettingsPickers } from './SettingsPickers'
 import { deviceOf } from './device-meta'
+import { sideOf } from './side-of'
 import { ThreadSide } from './ThreadSide'
 import {
   trackFirstCompletedSessionOnce,
@@ -42,12 +35,6 @@ import {
 } from '@/lib/funnel-analytics'
 
 // S3: the thread pane.
-
-const LAYOUTS: { v: Layout; tip: string }[] = [
-  { v: 'L1', tip: 'Thread wide  1' },
-  { v: 'L2', tip: 'Track wide  2' },
-  { v: 'L3', tip: 'Thread only  3' },
-]
 
 function Name({
   thread,
@@ -180,6 +167,43 @@ export function Proposal({
   )
 }
 
+// A need the agent raised (design 026 5.2), where the conversation ends: its question, its options
+// (the recommended one first in weight), and what waits on it. A typed reply answers it too.
+export function NeedBlock({ need }: { need: NeedRow }) {
+  const surface = useSurface()
+  const options = need.options ?? []
+  return (
+    <div className={cn(BLOCK, 'border-status-pending/40')} data-need={need.id}>
+      <div className="flex items-start gap-2">
+        <Mk mark="needs" small className="mt-1.5" />
+        <div className="min-w-0 flex-1">
+          <Rich text={need.what} />
+          {need.holds && (
+            <p className="text-muted-foreground text-meta mt-1">
+              Until it is answered, {need.holds} waits.
+            </p>
+          )}
+        </div>
+      </div>
+      {options.length > 0 && (
+        <div className={ACTS}>
+          {options.map((o, i) => (
+            <Button
+              key={i}
+              size="sm"
+              variant={need.recommend === i ? 'default' : 'outline'}
+              title={o.then ?? undefined}
+              onClick={() => surface.answerNeed(need.id, { option: i })}
+            >
+              {o.label}
+            </Button>
+          ))}
+        </div>
+      )}
+    </div>
+  )
+}
+
 // The thread's results, two rows of them; the rest behind "+N more".
 export function Results({
   results,
@@ -279,18 +303,27 @@ export function Results({
 export function ThreadPane({ sid }: { sid: string }) {
   const surface = useSurface()
   const thread = useThread(sid)
-  const track = useTrack(thread?.trackId ?? null)
-  const tracks = useList().tracks
-  const trackId = thread?.trackId ?? null
-  const layout = useS((s) => (trackId ? (s.layout[trackId] ?? 'L1') : null))
   // Whose name is being edited, so moving to another thread ends the edit.
   const [renaming, setRenaming] = useState<string | null>(null)
   const [confirm, dialog] = useConfirm()
   // On a phone the side pane is a sheet over the conversation, open on demand.
   const [sheet, setSheet] = useState(false)
   const missing = useS((s) => s.missing[sid] === true)
+  const sideHidden = useS((s) => s.sideHidden)
+  const rows = useS((s) => s.rows)
+  const sideInfo = useMemo(
+    () => (thread ? sideOf(rows, thread, deviceOf(thread.results) ?? null) : null),
+    [rows, thread],
+  )
+  // Where it sits: the threads above it, the top one first.
+  const path = useMemo(
+    () => derive.ancestorsOf(ixOf(rows), sid).reverse().map((a) => ({ id: a.id, title: rows.session.get(a.id)?.title || 'New thread' })),
+    [rows, sid],
+  )
   const unopened = useS((s) => s.unopened[sid] === true)
   const me = useS((s) => s.me)
+  // Where the person arrived in this thread (a need's call, a note's line): Inspect opens there.
+  const arrived = useS((s) => (s.arrive?.sid === sid ? s.arrive : null))
   const ownerId = thread?.session.owner.id
   const status = thread?.session.status
   // The open turn can be running before the feed's session row says so.
@@ -353,45 +386,33 @@ export function ThreadPane({ sid }: { sid: string }) {
   const working = status === 'running' || status === 'starting' || liveTurn
 
   const reply = replyTo(surface, thread)
-  const device = deviceOf(thread.results)
-  // In a track the device is a tab of the track's side pane (TrackSide), so
-  // the page stays two panes; a thread on its own has its own side pane.
-  const side = device && !trackId
+  const side = sideInfo
 
   const menu = (): MenuItem[] => {
-    const others = tracks.filter((k) => k.id !== trackId)
     const items: MenuItem[] = [
       { label: 'Rename', onSelect: () => setRenaming(sid) },
     ]
-    if (!trackId && !thread.done)
+    const targets = surface.targets(sid)
+    if (targets.length)
       items.push({
-        label: 'Start a track',
-        onSelect: () => surface.trackIt(sid),
-      })
-    if (others.length)
-      items.push({
-        label: 'Move to a track',
-        items: others.map((k) => ({
-          label: k.name,
-          onSelect: () => surface.place(sid, k.id),
+        label: 'Move under',
+        items: targets.map((t) => ({
+          label: t.title,
+          onSelect: () => surface.place(sid, t.id),
         })),
       })
-    if (trackId)
+    if (thread.parent)
       items.push({
-        label: 'Take out of track',
+        label: 'Move out',
         onSelect: () => surface.place(sid, null),
       })
     if (!thread.done)
       items.push({
         label: 'Mark done',
         onSelect: () => {
-          if (thread.mark !== 'blocked') return surface.done(sid)
-          confirm({
-            title: `"${thread.title}" is waiting on you`,
-            description: 'Mark it done anyway?',
-            confirmLabel: 'Mark done',
-            onConfirm: () => surface.done(sid),
-          })
+          const ask = doneAsk(surface, thread)
+          if (ask) confirm(ask)
+          else surface.done(sid)
         },
       })
     if (thread.done || thread.earlier)
@@ -409,19 +430,12 @@ export function ThreadPane({ sid }: { sid: string }) {
     if (surface.host.inspect)
       items.push({
         label: 'Open in Inspect',
-        onSelect: () => surface.host.inspect?.(sid),
+        onSelect: () => surface.host.inspect?.(sid, { call: arrived?.call, seq: arrived?.at }),
       })
     items.push('sep', {
       label: 'Delete',
       danger: true,
-      onSelect: () =>
-        confirm({
-          title: `Delete "${thread.title}"?`,
-          description: 'This cannot be undone.',
-          confirmLabel: 'Delete',
-          destructive: true,
-          onConfirm: () => surface.deleteThread(sid),
-        }),
+      onSelect: () => confirm(deleteAsk(surface, thread)),
     })
     return items
   }
@@ -438,6 +452,23 @@ export function ThreadPane({ sid }: { sid: string }) {
         )}
       >
         <BackToList />
+        {path.length > 0 && (
+          // Part of: the threads above it, each a way back up.
+          <nav aria-label="Part of" className="text-muted-foreground text-meta flex min-w-0 flex-none items-center gap-0.5 max-[700px]:hidden">
+            {path.map((a) => (
+              <span key={a.id} className="flex min-w-0 items-center gap-0.5">
+                <button
+                  type="button"
+                  className="hover:text-foreground focus-visible:focus-ring max-w-40 truncate rounded-sm outline-none"
+                  onClick={() => surface.openThread(a.id)}
+                >
+                  {a.title}
+                </button>
+                <span aria-hidden className="text-faint">›</span>
+              </span>
+            ))}
+          </nav>
+        )}
         <Name
           thread={thread}
           editing={renaming === sid}
@@ -456,16 +487,13 @@ export function ThreadPane({ sid }: { sid: string }) {
               <Mk mark="working" small />
               Running
             </span>
-          ) : track && layout === 'L3' ? (
-            `in ${track.name}`
           ) : (
             ''
           )}
           {owner &&
             (thread.done ||
             thread.waiting ||
-            working ||
-            (track && layout === 'L3')
+            working
               ? ` · ${owner}`
               : owner)}
         </span>
@@ -491,64 +519,33 @@ export function ThreadPane({ sid }: { sid: string }) {
             {I.stop}Stop
           </Button>
         )}
-        {!trackId && !thread.done && (
-          <Tip label="Puts this thread in a new track: a goal, a shared doc, and room for more threads.  T">
-            <Button
-              variant="outline"
-              size="sm"
-              className="min-h-11 max-[700px]:hidden"
-              onClick={() => surface.trackIt(sid)}
-            >
-              {I.track}Start a track
-            </Button>
-          </Tip>
-        )}
-        {trackId && (
-          <ToggleGroup
-            type="single"
-            size="sm"
-            className="max-[960px]:hidden"
-            value={layout ?? 'L1'}
-            onValueChange={(v) => v && surface.setLayout(trackId, v as Layout)}
-          >
-            {LAYOUTS.map((l) => (
-              <Tip key={l.v} label={l.tip}>
-                <ToggleGroupItem
-                  value={l.v}
-                  aria-label={l.tip}
-                  className="text-muted-foreground data-[state=on]:text-foreground px-2"
-                >
-                  {I[l.v]}
-                </ToggleGroupItem>
-              </Tip>
-            ))}
-          </ToggleGroup>
-        )}
-        {device && (
-          <Tip label="Device">
+        {side && (
+          <Tip label={side.device && !side.under && !side.doc ? 'Device' : 'Side column'}>
             <Button
               variant="ghost"
               size="icon-sm"
-              className={cn(
-                'text-muted-foreground',
-                side && 'min-[701px]:hidden',
-              )}
-              aria-label="Device"
-              onClick={() =>
-                side ? setSheet(true) : surface.openResult(device)
-              }
+              className="text-muted-foreground min-[701px]:hidden"
+              aria-label="Side column"
+              onClick={() => setSheet(true)}
             >
-              {I.device}
+              {side.device && !side.under && !side.doc ? I.device : I.pane}
             </Button>
           </Tip>
         )}
+        <InspectLink sid={sid} call={arrived?.call} seq={arrived?.at} />
         <MenuButton items={menu} />
       </div>
       {thread.results.length > 0 && (
-        <Results key={sid} results={thread.results} ring={thread.readyResult} />
+        // With the side column open, what it made is listed there.
+        <div className={cn(side && !sideHidden && 'min-[701px]:hidden')}>
+          <Results key={sid} results={thread.results} ring={thread.finish ? (thread.results[thread.results.length - 1]?.id ?? null) : null} />
+        </div>
       )}
       <Delivered results={thread.results} />
       <Conversation sid={sid}>
+        {thread.needs.map((n) => (
+          <NeedBlock key={n.id} need={n} />
+        ))}
         {thread.proposals.map((p) => (
           <Proposal key={p.id} p={p} thread={thread} />
         ))}
@@ -558,9 +555,13 @@ export function ThreadPane({ sid }: { sid: string }) {
       <Composer
         draftKey={`t:${sid}`}
         placeholder={
-          working
-            ? 'Reply · the agent reads it at its next step'
-            : 'Reply in this thread…'
+          thread.needs.length
+            ? thread.needs.length > 1
+              ? 'Answer, in your own words: it goes to every question above'
+              : 'Answer in your own words…'
+            : working
+              ? 'Reply · the agent reads it at its next step'
+              : 'Reply in this thread…'
         }
         onSend={reply}
         className={COMPOSER}
@@ -583,12 +584,7 @@ export function ThreadPane({ sid }: { sid: string }) {
   return (
     <div className="flex h-full min-w-0" data-pane-row="thread">
       {pane}
-      <ThreadSide
-        device={device}
-        results={thread.results}
-        sheet={sheet}
-        onSheet={setSheet}
-      />
+      <ThreadSide thread={thread} side={side} sheet={sheet} onSheet={setSheet} />
     </div>
   )
 }

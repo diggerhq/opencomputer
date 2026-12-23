@@ -12,6 +12,8 @@ export function hurriedClient(host: Host, storage: Storage): { client: Client; h
     fetch: (path, init) => host.api.fetch(path, init),
     connect: () => host.connect(),
     storage,
+    // This tree reads threads with parents; the tree beside it (`../surface`) does not say so and is sent tracks.
+    things: true,
     uploadTo: host.api.uploadTo ? (url, req) => host.api.uploadTo!(url, req) : undefined,
     visible: typeof document === 'undefined' ? undefined : pageVisible(),
     lock:

@@ -29,14 +29,7 @@ import {
   toolsUsed,
   type Line,
 } from './lines'
-import {
-  childrenOf,
-  computerOf,
-  eventsOf,
-  listSessions,
-  sessionOf,
-  usageOf,
-} from './reads'
+import { computerOf, eventsOf, listSessions, sessionOf, usageOf } from './reads'
 import {
   leaveInspect,
   moveInspect,
@@ -129,6 +122,7 @@ export default function Inspect({ host, base }: { host: Host; base: string }) {
       fetch: (path, init) => host.api.fetch(path, init),
       connect: () => host.connect(),
       storage: memoryStorage(),
+      things: true,
     })
     // The client is an external system made here and closed in the cleanup.
     // eslint-disable-next-line react-hooks/set-state-in-effect
@@ -1111,8 +1105,7 @@ function Setup({
   )
   const kids = useRead(
     useCallback(
-      // Wrapped: a null inside is "not recorded", not "still reading".
-      (s) => childrenOf(host, sid, s).then((threads) => ({ threads })),
+      (s) => listSessions(host, { parent: sid, signal: s }),
       [host, sid],
     ),
   )
@@ -1143,34 +1136,29 @@ function Setup({
             {row.owner.name || row.owner.id}
             {row.owner.email ? ` <${row.owner.email}>` : ''}
           </Kv>
-          {/* Absent where the server does not say: not the same as none. */}
-          {row.parentSession !== undefined && (
-            <Kv k="reports to">
-              {row.parentSession ? (
-                <Link onClick={() => open(row.parentSession!)}>
-                  {row.parentSession}
-                </Link>
-              ) : (
-                'the person'
-              )}
-            </Kv>
-          )}
+          <Kv k="reports to">
+            {row.parentSession ? (
+              <Link onClick={() => open(row.parentSession!)}>
+                {row.parentSession}
+              </Link>
+            ) : (
+              'the person'
+            )}
+          </Kv>
         </>
       )}
-      {kids.value?.threads !== null && (
-        <Kv k="its threads">
-          {kids.value
-            ? kids.value.threads.length
-              ? kids.value.threads.map((k, i) => (
-                  <span key={k.id}>
-                    {i > 0 && ', '}
-                    <Link onClick={() => open(k.id)}>{k.title || k.id}</Link>
-                  </span>
-                ))
-              : 'none'
-            : (kids.error ?? '…')}
-        </Kv>
-      )}
+      <Kv k="its threads">
+        {kids.value
+          ? kids.value.sessions.length
+            ? kids.value.sessions.map((k, i) => (
+                <span key={k.id}>
+                  {i > 0 && ', '}
+                  <Link onClick={() => open(k.id)}>{k.title || k.id}</Link>
+                </span>
+              ))
+            : 'none'
+          : (kids.error ?? '…')}
+      </Kv>
       {row && (
         <>
           <Kv k="model">{row.settings.model ?? 'the default'}</Kv>

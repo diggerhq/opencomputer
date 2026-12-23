@@ -220,7 +220,8 @@ function sessions(replies: Replies): Record<string, unknown>[] {
       lastSeq: evs.length,
       createdAt: evs[0].createdAt,
       lastActiveAt: evs[evs.length - 1].createdAt,
-      archived: true,
+      parentSession: first.id,
+      doneAt: evs[evs.length - 1].createdAt,
     })
   }
   return listed.sort((a, b) =>
@@ -291,12 +292,18 @@ export function inspectReply(
 ): { status: number; body: unknown } | undefined {
   const p = url.pathname
   const q = url.searchParams
-  // As the server before parents are recorded: `parent=` is ignored.
-  if (p === '/sessions')
+  if (p === '/sessions') {
+    const parent = q.get('parent')
     return {
       status: 200,
-      body: { sessions: sessions(replies), nextCursor: null },
+      body: {
+        sessions: sessions(replies).filter(
+          (s) => !parent || s.parentSession === parent,
+        ),
+        nextCursor: null,
+      },
     }
+  }
   const m = /^\/sessions\/([^/]+)(\/usage|\/computer|\/events)?$/.exec(p)
   if (!m) return undefined
   const sid = m[1]

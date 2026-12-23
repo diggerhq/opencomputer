@@ -76,3 +76,31 @@ describe('stopping a device', () => {
     ])
   })
 })
+
+describe('the folds of the list', () => {
+  it('Earlier reads the aged threads and Done the done ones, each from its own cursor', async () => {
+    const paths: string[] = []
+    const state: Record<string, unknown> = { status: 'online', earlierNext: undefined, doneNext: 'p_9' }
+    const held: unknown[] = []
+    const r = serverReads({
+      client: {
+        read: (path: string) => {
+          paths.push(path)
+          return Promise.resolve({ rows: [{ kind: 'session', id: path }], next: path.includes('done=1') ? null : 'p_2' })
+        },
+      } as never,
+      fetch: () => Promise.reject(new Error('unused')),
+      store: { getState: () => state, setState: (c: object) => Object.assign(state, c) } as never,
+      addUnder: (rows) => held.push(...rows),
+      toast: () => {},
+    })
+    await r.loadEarlier()
+    await r.loadDone()
+    expect(paths).toEqual(['/work/threads?earlier=1&done=0&limit=50', '/work/threads?earlier=1&done=1&limit=50&before=p_9'])
+    expect(state).toMatchObject({ earlierNext: 'p_2', doneNext: null })
+    expect(held).toHaveLength(2)
+    // Nothing more under Done: no read.
+    await r.loadDone()
+    expect(paths).toHaveLength(2)
+  })
+})

@@ -15,7 +15,6 @@ import PublicTemplateRoute from './components/PublicTemplateRoute'
 import PaywallGuard from './components/paywall-guard'
 import { templateDeployPathFromSearch } from './managed-agents/templates'
 import { WorkSkeleton } from './components/work-skeleton'
-import WorkUi from './components/work-ui'
 import { metaPageView } from './lib/meta-pixel'
 
 // Route pages are code-split so the initial bundle stays small.
@@ -33,10 +32,7 @@ const ManagedComputerConnect = lazy(
 )
 const RailLayout = lazy(() => import('./components/rail-layout'))
 // The work app: its own full-screen surface, with its own navigation inside.
-// TEMPORARY GATE (work 174, 4.2; owner Igor; removed by its pull request C):
-// two trees on the one migrated store, src/surface (tracks; everyone by
-// default) and src/surface-things (for a person whose pref `work.ui` is
-// "things"). WorkUi picks one and lazy-loads only that. See src/work-ui.ts.
+const Work = lazy(() => import('./surface/web'))
 const ManagedAgentDetail = lazy(() => import('./managed-agents/Detail'))
 const ManagedProjectDetail = lazy(() => import('./managed-agents/Project'))
 const ManagedSessionDetail = lazy(() => import('./managed-agents/Session'))
@@ -169,7 +165,7 @@ export default function App() {
               path="computer/work/*"
               element={
                 <Suspense fallback={<WorkSkeleton />}>
-                  <WorkUi />
+                  <Work />
                 </Suspense>
               }
             />
