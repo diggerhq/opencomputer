@@ -1,12 +1,13 @@
-import { useRef, useState, type ReactNode } from 'react'
+import { useState, type ReactNode } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { derive, type NeedRow, type SettingsPatch } from '@opencomputer/sdk/computer'
 import { Button } from '@/components/ui/button'
+import { Select } from '@/components/form'
 import { cn } from '@/lib/utils'
 import { computerQueryKey, getComputer } from '@/managed-agents/computer-api'
 import { exampleAsks } from '@/managed-agents/computer-state'
 import { trackSuggestionUsed } from '@/managed-agents/computer-analytics'
-import { useHome, useS, useSurface } from '../hooks'
+import { useHome, useList, useS, useSurface } from '../hooks'
 import { askLine, failureLine, ixOf } from '../store/views'
 import { choices } from './ask-choices'
 import { BackToList } from './BackToList'
@@ -15,7 +16,7 @@ import { ago } from './day-label'
 import { I } from './icons'
 import { InspectLink } from './InspectLink'
 import { Mk } from './Mark'
-import { PlacePicker } from './PlacePicker'
+import { oneLayer } from './one-layer'
 import { SettingsPickers } from './SettingsPickers'
 
 // Home (design 026 4.2): the box, then what waits for the person as small rows. A row opens the
@@ -106,38 +107,55 @@ function Section(props: { title: string; count?: number; children: ReactNode }) 
   )
 }
 
-// The box: a new thread, on its own or in the thread picked.
+// The box: a new thread, or a message to one of the things (the scope). Sent to a thing, the person
+// stays on home, as the reply lands in its conversation.
 function Box() {
   const surface = useSurface()
-  const place = useS((s) => s.scope)
+  const scope = useS((s) => s.scope)
+  const things = useList().things
   const [settings, setSettings] = useState<SettingsPatch>({})
-  const box = useRef<HTMLDivElement>(null)
+  const target = things.find((t) => t.id === scope) ?? null
   return (
-    <div ref={box}>
-      <Composer
-        draftKey="new"
-        placeholder="A question, a fix, or something bigger"
-        rows={2}
-        className="w-full"
-        // The start box is its composer: New lands in it.
-        // eslint-disable-next-line jsx-a11y/no-autofocus
-        autoFocus
-        onSend={(text) => {
-          surface.setScope(null)
-          surface.start(text, { open: true, parent: place, settings })
-        }}
-        tools={
-          <div className="flex min-w-0 flex-wrap items-center gap-1">
-            <PlacePicker
-              value={place}
-              onChange={surface.setScope}
-              onPicked={() => box.current?.querySelector<HTMLElement>('[data-draft]')?.focus()}
+    <Composer
+      draftKey="new"
+      placeholder={
+        target ? `Tell ${target.title || 'it'}…` : 'A question, a fix, or something bigger'
+      }
+      rows={2}
+      className="w-full"
+      // The start box is its composer: New lands in it.
+      // eslint-disable-next-line jsx-a11y/no-autofocus
+      autoFocus
+      onSend={(text) => {
+        if (!target) return void surface.start(text, { open: true, settings })
+        // The files of the start box were uploaded for a new thread: the send takes them to this one.
+        surface.send(target.id, text, { draftKey: 'new' })
+        surface.toast({ text: `Sent to ${target.title || 'the thread'}` })
+      }}
+      tools={
+        <div className="flex min-w-0 flex-wrap items-center gap-1">
+          {things.length > 0 && (
+            <Select
+              value={target?.id ?? 'new'}
+              onValueChange={(v) => surface.setScope(v === 'new' ? null : v)}
+              options={[
+                { value: 'new', label: 'New thread' },
+                { separator: true },
+                ...things.map((t) => ({ value: t.id, label: t.title || 'Untitled' })),
+              ]}
+              className="text-muted-foreground hover:bg-hover hover:text-foreground h-7 w-auto max-w-48 border-transparent px-2 text-xs whitespace-nowrap"
+              onEscapeKeyDown={oneLayer}
             />
-            <SettingsPickers value={settings} onChange={(p) => setSettings({ ...settings, ...p })} />
-          </div>
-        }
-      />
-    </div>
+          )}
+          {!target && (
+            <SettingsPickers
+              value={settings}
+              onChange={(p) => setSettings({ ...settings, ...p })}
+            />
+          )}
+        </div>
+      }
+    />
   )
 }
 

@@ -16,6 +16,7 @@ import {
   THREAD_DEPTH_MAX,
   derive,
 } from '@opencomputer/sdk/computer'
+import type { To } from '../ui/ToPicker'
 import type { Location } from '../host'
 import { NOWHERE } from '../host'
 import { trackLinkCopied } from '@/lib/funnel-analytics'
@@ -78,7 +79,7 @@ export function createSurface(o: SurfaceOptions) {
     toasts: [],
     unmerged: {},
     palette: false,
-    palettePlace: null,
+    sentFrom: {},
     keysSheet: false,
     earlierNext: undefined,
     doneNext: undefined,
@@ -285,7 +286,7 @@ export function createSurface(o: SurfaceOptions) {
     }),
   )
   host.onOpen((t) => {
-    if (t.new) set({ palette: true, palettePlace: null })
+    if (t.new) go({ ...NOWHERE, start: true })
     else if (t.threadId) go({ ...NOWHERE, thread: t.threadId })
     else if (t.trackId) go({ ...NOWHERE, track: t.trackId })
   })
@@ -593,29 +594,8 @@ export function createSurface(o: SurfaceOptions) {
     setPreviewsHidden(previewsHidden: boolean) {
       set({ previewsHidden })
     },
-    // `place`: the thread its new thread goes under. Opened without one, it starts at the top.
-    setPalette(palette: boolean, place: string | null = null) {
-      set({ palette, palettePlace: palette ? place : null })
-    },
-    setPalettePlace(palettePlace: string | null) {
-      set({ palettePlace })
-    },
-    // The open threads a new one can go under: the open one first, then by last activity, each
-    // followed by the threads under it.
-    places(): ThreadView[] {
-      const rows = get().rows
-      const ix = ixOf(rows)
-      const l = list()
-      const here = get().loc.thread
-      const out: ThreadView[] = []
-      const walk = (t: ThreadView) => {
-        if (!derive.placeRefusal(ix, '', t.id, THREAD_DEPTH_MAX)) out.push(t)
-        for (const k of underView(rows, me, t.id).open) walk(k)
-      }
-      for (const t of [...l.things, ...l.loose].sort((a, b) => b.session.lastActiveAt.localeCompare(a.session.lastActiveAt))) walk(t)
-      const i = out.findIndex((t) => t.id === here)
-      if (i > 0) out.unshift(...out.splice(i, 1))
-      return out
+    setPalette(palette: boolean) {
+      set({ palette })
     },
     setKeysSheet(keysSheet: boolean) {
       set({ keysSheet })
@@ -649,6 +629,32 @@ export function createSurface(o: SurfaceOptions) {
       settle(r)
       if (opt.open) go({ ...NOWHERE, thread: r.id })
       return r.id
+    },
+    // From the box of a conversation to somewhere else (work 181): a new thread, under this one or on
+    // its own, or another thread. The person stays where they are.
+    sendTo(from: string, to: To, input: string) {
+      const s = get().rows.session.get(from)?.settings
+      const settings = { model: s?.model ?? undefined, effort: s?.effort ?? undefined }
+      let id: string
+      if (to.kind === 'new') id = actions.start(input, { open: false, parent: to.under ? from : null, settings })
+      else actions.send((id = to.id), input)
+      set({ sentFrom: { ...get().sentFrom, [`${id}:${input}`]: from } })
+      toast({
+        text: to.kind === 'new' ? 'Started a new thread' : `Sent to ${titleOf(id)}`,
+        action: { label: 'Open', run: () => actions.openThread(id) },
+      })
+    },
+    // The open threads a message can go to, by last activity, each with the ones under it.
+    places(but: string): ThreadView[] {
+      const rows = get().rows
+      const l = list()
+      const out: ThreadView[] = []
+      const walk = (t: ThreadView) => {
+        if (t.id !== but) out.push(t)
+        for (const k of underView(rows, me, t.id).open) walk(k)
+      }
+      for (const t of [...l.things, ...l.loose].sort((a, b) => b.session.lastActiveAt.localeCompare(a.session.lastActiveAt))) walk(t)
+      return out
     },
     // A2, A3: a reply to a working agent steers it, read at its next step;
     // `now` stops what it is doing so it reads this at once (work 134).

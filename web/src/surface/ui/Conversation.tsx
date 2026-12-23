@@ -471,6 +471,7 @@ function UserTurn({ item }: { item: Extract<Item, { kind: 'user' }> }) {
           {[item.author, item.via].filter(Boolean).join(' · ')}
         </div>
       )}
+      <SentFrom text={item.text} />
       <div className={cn(pending && 'opacity-60')}>
         {item.text && <Rich text={item.text} size="reading" />}
         {item.attachments && (
@@ -484,6 +485,19 @@ function UserTurn({ item }: { item: Extract<Item, { kind: 'user' }> }) {
       {pending && <div className="text-faint text-meta mt-1">{pending}</div>}
       {item.state === 'failed' && <NotSent item={item} />}
     </div>
+  )
+}
+
+// PROTOTYPE: a message sent from another thread's box says which, and opens it.
+function SentFrom({ text }: { text: string }) {
+  const surface = useSurface()
+  const from = useS((s) => s.sentFrom[`${s.loc.thread}:${text}`])
+  const title = useS((s) => (from ? s.rows.session.get(from)?.title : null))
+  if (!from) return null
+  return (
+    <button type="button" className="text-muted-foreground hover:text-foreground text-meta mb-0.5 block" onClick={() => surface.openThread(from)}>
+      From <span className="underline underline-offset-2">{title || 'another thread'}</span>
+    </button>
   )
 }
 
@@ -628,6 +642,7 @@ function Waiting({
           {[item.author, item.via].filter(Boolean).join(' · ')}
         </div>
       )}
+      <SentFrom text={item.text} />
       <div className="text-foreground/80 line-clamp-3">
         <Rich text={item.text} size="reading" />
       </div>

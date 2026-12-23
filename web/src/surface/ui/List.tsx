@@ -114,19 +114,6 @@ function TopRow({ t, open, kids, dim }: { t: ThreadView; open: boolean; kids: bo
           </span>
         )}
       </span>
-      <Button
-        variant="ghost"
-        size="icon-xs"
-        className="text-faint -mr-1 opacity-0 group-hover/row:opacity-100 focus-visible:opacity-100 max-[700px]:opacity-100"
-        aria-label={`New thread in ${t.title}`}
-        title="New thread in this"
-        onClick={(e) => {
-          e.stopPropagation()
-          surface.setPalette(true, t.id)
-        }}
-      >
-        {I.plus}
-      </Button>
       {kids && (
         <Button
           variant="ghost"

@@ -26,6 +26,7 @@ export function Composer({
   rows = 1,
   className,
   tools,
+  to,
 }: {
   draftKey: string
   placeholder: string
@@ -35,6 +36,8 @@ export function Composer({
   className?: string
   // Beside the send button, under the text: the settings pickers.
   tools?: ReactNode
+  // Next to the send button: where it goes.
+  to?: ReactNode
 }) {
   const surface = useSurface()
   const text = useS((s) => s.drafts[draftKey] ?? '')
@@ -123,6 +126,7 @@ export function Composer({
           </>
         )}
         <div className="min-w-0 flex-1">{tools}</div>
+        {to}
         {button}
       </div>
     </div>
