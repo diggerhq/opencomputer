@@ -31,6 +31,8 @@ Every field is optional ([API schema](/reference/api-schema#operations)). `id` i
 
 `GET /sessions` lists only the sessions you may use. That holds for admins too: being an admin shows you no one else's session. A session's own short-lived key lists only that session, and cannot create sessions (`403 forbidden`, `reason: "computer_principal"`).
 
+`archived` is `false` (the default), `true` or `all`.
+
 ## Read
 
 `sessions.get` (`GET /sessions/{id}`) returns the `Session`, including the active turn id, queued turns, open asks, running subagents and `lastSeq`. `minSeq` reads your own write: [Session journal](/api/overview#session-journal).

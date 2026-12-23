@@ -142,6 +142,12 @@ export type ApiOp =
   | { op: "me" }
   | { op: "ticket"; body: unknown };
 
+/** Inspect's computer read (work 026, 7.3): the machine's state and size and the thread's runner, never waking it. */
+export interface SessionComputerOp {
+  op: "session.computer";
+  sessionId: string;
+}
+
 export interface ApiErrorReply {
   code: string;
   message: string;
