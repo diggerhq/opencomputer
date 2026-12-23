@@ -11,8 +11,8 @@ const pathOf = (l: Location) =>
   l.thread ? `/t/${encodeURIComponent(l.thread)}` : l.track ? `/k/${encodeURIComponent(l.track)}` : l.start ? '/new' : ''
 
 /** The full address of a thread or track, without this tab's other parameters. */
-export function urlLink(base: string): NonNullable<Host['link']> {
-  return (l) => `${location.origin}${base}${pathOf(l)}${l.result ? `?r=${encodeURIComponent(l.result)}` : ''}`
+export function urlLink(base: string, origin?: string): NonNullable<Host['link']> {
+  return (l) => `${origin ?? location.origin}${base}${pathOf(l)}${l.result ? `?r=${encodeURIComponent(l.result)}` : ''}`
 }
 
 export function urlLocation(base: string): Host['location'] {

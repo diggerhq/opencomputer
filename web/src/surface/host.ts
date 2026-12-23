@@ -60,8 +60,8 @@ export interface Host {
     write(what: 'queue' | 'drafts', v: Uint8Array): Promise<void>
   }
   // The address of a thread or track to paste elsewhere: the web tab's URL,
-  // which opens only for someone who could open it anyway. None in the Mac
-  // app, whose addresses are its own.
+  // which opens only for someone who could open it anyway. The desktop app
+  // gives the same URL, on the web app's origin.
   link?(loc: Location): string
   // Opens Inspect (work 026, 4.4), on a thread when one is given: the web
   // tab's own page. None in the Mac app.

@@ -52,6 +52,8 @@ serves that in place of the placeholder. What the bundle can rely on:
   `{ new: true }`.
 - Scripts and styles must be files (the content security policy allows no
   inline script, no foreign origin and no frames).
+- `window.oc.host.web` is the web app's origin (the edge): a copied link to
+  a thread or track is the web tab's address there.
 - API calls are `/api/<route>` paths (`/api/feed`, `/api/sessions/…`); the
   main process sends them to the edge's public routes with the token.
 - A channel is the main process's socket: on `open`, send `hello` and the
