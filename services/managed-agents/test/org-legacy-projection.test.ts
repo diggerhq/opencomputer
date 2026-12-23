@@ -4,7 +4,7 @@ import { migrate } from "../src/durable/migrations.js";
 import { sqlOf, type Sql } from "../src/durable/sql.js";
 import { type Principal } from "../src/auth/principal.js";
 import type { FeedFrame, FeedPush } from "../src/actors/org/contract.js";
-import { feed, publishFrame } from "../src/actors/org/feed.js";
+import { feed, mutate, publishFrame } from "../src/actors/org/feed.js";
 import { runMutation, type MutationOutcome } from "../src/actors/org/mutations/run.js";
 import { addNeed, addNote } from "../src/actors/org/needs.js";
 import { STEPS } from "../src/actors/org/schema.js";
@@ -182,12 +182,15 @@ describe("the feed of a client that does not announce `things`", () => {
       f = delta();
       expect(of(f.rows, "place")[sid(3)]).toMatchObject({ trackId: tid(1), parentSession: sid(1) });
 
-      // A track moved under another thread is a track no more: its threads are in the track above.
+      // A track moved under another thread is a track no more. It is in the track above; the thread
+      // under it is not directly in that track, so it lists loose, as a thread started by a thread
+      // of a track listed before, with its parent named.
       ok(run(sql, A, "thread.place", { sid: sid(4), parent: sid(1) }));
       f = delta();
       const made = `trk_${sid(4).slice(3)}`;
       expect(f.gone).toContainEqual({ kind: "track", id: made });
-      expect(of(f.rows, "place")[sid(5)]).toMatchObject({ trackId: tid(1) });
+      expect(of(f.rows, "place")[sid(4)]).toMatchObject({ trackId: tid(1), parentSession: sid(1) });
+      expect(of(f.rows, "place")[sid(5)]).toMatchObject({ trackId: null, parentSession: sid(4) });
       expect(of(f.rows, "session")[sid(4)]).toMatchObject({ role: null });
       expect(push(sql).legacy!.gone).toContainEqual({ kind: "track", id: made, audience: "org" });
       expect(push(sql).gone.some((g) => g.kind === "track")).toBe(false);
@@ -210,6 +213,99 @@ describe("the feed of a client that does not announce `things`", () => {
       expect(proposals["prp_0000000000000001"]).toMatchObject({ target: tid(1) });
       expect(proposals["prp_0000000000000002"]).toMatchObject({ target: sid(3), args: { trackId: tid(1), parent: sid(1) } });
       expect(Object.values(of(frame.rows, "op"))).toMatchObject([{ name: "thread.rename", sessionId: sid(1), trackId: tid(1) }]);
+    });
+  });
+
+  it("a track lists the threads directly under its thread, and those the copy found in it; a deeper one is loose", async () => {
+    await withOrg((sql) => {
+      seed(sql);
+      // 6 under 2: in track 1 before the copy (its `place` of then says so). 7 under 2: started after, by a thread of the track.
+      seedThread(sql, sid(6), sid(2));
+      seedThread(sql, sid(7), sid(2));
+      sql.exec("INSERT INTO place (session_id, track_id, position, placed_by, parent_session, version, audience) VALUES (?, ?, 1, 'user:usr_a', ?, 1, 'org')", sid(6), tid(1), sid(2));
+      const places = () => of(old(sql).rows, "place");
+      expect([sid(2), sid(6), sid(7)].map((id) => places()[id]!.trackId)).toEqual([tid(1), tid(1), null]);
+      expect(places()[sid(7)]).toMatchObject({ parentSession: sid(2), doneAt: null });
+
+      // The track's page and its Done count are the same threads.
+      for (const id of [sid(2), sid(6), sid(7)]) ok(run(sql, A, "thread.done", { sid: id }));
+      sql.exec("UPDATE session SET earlier_at = done_at WHERE done_at IS NOT NULL");
+      const under = threads(sql, A, { earlier: true, trackId: tid(1), legacy: true }).rows as R[];
+      expect(Object.keys(of(under, "place")).sort()).toEqual([sid(2), sid(6)]);
+      expect(old(sql).counts).toEqual({ earlier: 3, trackEarlier: { [tid(1)]: 2 } });
+      const loose = threads(sql, A, { earlier: true, legacy: true }).rows as R[];
+      expect(of(loose, "place")[sid(7)]).toMatchObject({ trackId: null });
+
+      // Out of the track's thread, the `place` of before says nothing: moved to another track's thread, it is that track's.
+      ok(run(sql, A, "thread.place", { sid: sid(6), trackId: null }));
+      const place6 = () => (thread(sql, A, sid(6), true)!.rows as R[])[1];
+      expect(place6()).toMatchObject({ trackId: null, parentSession: null });
+      ok(run(sql, A, "thread.place", { sid: sid(6), parent: sid(5) }));
+      expect(place6()).toMatchObject({ trackId: null, parentSession: sid(5) });
+      ok(run(sql, A, "thread.place", { sid: sid(6), parent: sid(4) }));
+      expect(place6()).toMatchObject({ trackId: `trk_${sid(4).slice(3)}`, parentSession: sid(4) });
+    });
+  });
+
+  it("a move proposed by a runner of before, by the track's id, is taken, shown and accepted", async () => {
+    await withOrg((sql) => {
+      seed(sql);
+      // What the runner of the build before sends: `args.trackId`, no `parent`.
+      ok(run(sql, agent(sid(3)), "proposal.create", { proposalId: "prp_0000000000000003", kind: "move", what: "It belongs with Dock", target: sid(3), args: { trackId: tid(1) } }));
+      expect(of(old(sql).rows, "proposal")["prp_0000000000000003"]).toMatchObject({ type: "move", target: sid(3), state: "open", args: { trackId: tid(1) } });
+      // A track that is not there, as before.
+      expect(run(sql, agent(sid(3)), "proposal.create", { proposalId: "prp_0000000000000004", kind: "move", what: "x", target: sid(3), args: { trackId: tid(9) } })).toMatchObject({ ok: false });
+      const at = old(sql).to;
+      ok(run(sql, A, "proposal.accept", { proposalId: "prp_0000000000000003" }));
+      expect(row(sql, sid(3))).toMatchObject({ parent_session: sid(1) });
+      const f = old(sql, { after: at });
+      expect(of(f.rows, "place")[sid(3)]).toMatchObject({ trackId: tid(1) });
+      // Its op reads as the move into a track it was before: the old transcript's "joined" line.
+      const ops = Object.values(of(f.rows, "op")) as R[];
+      expect(ops.filter((o) => o.name === "thread.place")).toMatchObject([{ sessionId: sid(3), trackId: tid(1), args: { sid: sid(3), trackId: tid(1) } }]);
+    });
+  });
+
+  it("the Undo of a client from before: its own inverse mutations, and `undo` by the op's id", async () => {
+    await withOrg((sql) => {
+      seed(sql);
+      // A move, then the toast's Undo: the same mutation with the track it came from.
+      const moved = ok(run(sql, A, "thread.place", { sid: sid(2), trackId: null }));
+      let ops = of(old(sql).rows, "op");
+      // Taken out: the op names no track to go to, and is still the op of the track it left.
+      expect(ops[moved.value!.op!]).toMatchObject({ name: "thread.place", trackId: tid(1), args: { sid: sid(2), trackId: null } });
+      ok(run(sql, A, "thread.place", { sid: sid(2), trackId: tid(1) }));
+      expect(of(old(sql).rows, "place")[sid(2)]).toMatchObject({ trackId: tid(1) });
+
+      // Done and its Undo (`thread.reopen`); a track's (`track.reopen`); a dissolve's (`track.create` is not it: `undo`).
+      ok(run(sql, A, "thread.done", { sid: sid(2) }));
+      ok(run(sql, A, "thread.reopen", { sid: sid(2) }));
+      expect(of(old(sql).rows, "place")[sid(2)]).toMatchObject({ doneAt: null });
+      ok(run(sql, A, "track.done", { tid: tid(1) }));
+      ok(run(sql, A, "track.reopen", { tid: tid(1) }));
+      expect(of(old(sql).rows, "track")[tid(1)]).toMatchObject({ doneAt: null });
+
+      // The transcript line's Undo of an agent's move: `undo { opId }`.
+      seedThread(sql, sid(6), sid(1));
+      const by = ok(run(sql, agent(sid(6)), "thread.place", { sid: sid(6), trackId: null }));
+      ops = of(old(sql).rows, "op");
+      expect(ops[by.value!.op!]).toMatchObject({ by: `agent:${sid(6)}`, sessionId: sid(6), trackId: tid(1), args: { trackId: null } });
+      expect(of(old(sql).rows, "place")[sid(6)]).toMatchObject({ trackId: null });
+      ok(run(sql, A, "undo", { opId: by.value!.op! }));
+      expect(of(old(sql).rows, "place")[sid(6)]).toMatchObject({ trackId: tid(1), parentSession: sid(1) });
+
+      // The reply to a mutation now carries `opId`; a client from before reads `ok` and `version` only.
+      const reply = mutate(sql, Date.now(), A, { id: "mut_0000000000000001", name: "thread.done", args: { sid: sid(3) } } as never, "h");
+      expect(reply).toMatchObject({ protocol: 1, opId: expect.any(String), version: expect.any(Number) });
+      expect("error" in reply).toBe(false);
+    });
+  });
+
+  it("a track made from a thread: the op is that thread's, as before", async () => {
+    await withOrg((sql) => {
+      seedThread(sql, sid(3));
+      const out = ok(run(sql, agent(sid(3)), "track.create", { tid: tid(2), agentSessionId: sid(7), sid: sid(3) }));
+      expect(of(old(sql).rows, "op")[out.value!.op!]).toMatchObject({ name: "track.create", sessionId: sid(3), trackId: tid(2), args: { tid: tid(2), sid: sid(3) } });
     });
   });
 
@@ -280,15 +376,23 @@ describe("the track mutations of a client from before (work 174 section 4)", () 
     });
   });
 
-  it("track.set_stand is accepted and dropped", async () => {
+  it("track.set_stand writes the stand a client from before shows; a client of now is sent none", async () => {
     await withOrg((sql) => {
       seed(sql);
-      const before = sql.exec("SELECT * FROM session ORDER BY id");
-      for (const p of [A, agent(sid(1))]) expect(run(sql, p, "track.set_stand", { tid: tid(1), stand: "Waiting on review" })).toMatchObject({ ok: true });
+      const at = old(sql).to;
+      expect(run(sql, A, "track.set_stand", { tid: tid(1), stand: "Draft" })).toMatchObject({ ok: true });
+      expect(run(sql, agent(sid(1)), "track.set_stand", { tid: tid(1), stand: "Waiting on review" })).toMatchObject({ ok: true });
       expect(run(sql, B, "track.set_stand", { tid: tid(1), stand: "x" })).toMatchObject({ ok: false, code: "not_found" });
       expect(run(sql, A, "track.set_stand", { tid: tid(9), stand: "x" })).toMatchObject({ ok: false, code: "not_found" });
-      expect(sql.exec("SELECT * FROM session ORDER BY id")).toEqual(before);
-      expect(of(old(sql).rows, "track")[tid(1)]).toMatchObject({ stand: null, standAt: null });
+      expect(row(sql, sid(1))).toMatchObject({ stand: "Waiting on review", stand_at: expect.any(Number) });
+      // It reaches an open tab as a delta of the track.
+      const f = old(sql, { after: at });
+      expect(of(f.rows, "track")[tid(1)]).toMatchObject({ stand: "Waiting on review", standAt: expect.any(String) });
+      expect(push(sql).legacy!.rows.filter((r) => r.kind === "track")).toMatchObject([{ id: tid(1), stand: "Waiting on review" }]);
+      // Design 026 retires the stand: no row of the shape of now carries it.
+      const now = feed(sql, Date.now(), A, {}) as FeedFrame & { rows: R[] };
+      expect(JSON.stringify(now.rows)).not.toContain("Waiting on review");
+      expect(JSON.stringify(push(sql).rows)).not.toContain("Waiting on review");
     });
   });
 

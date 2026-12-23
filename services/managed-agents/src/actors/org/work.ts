@@ -17,7 +17,7 @@ import { parse } from "./parse-json.js";
 import { descendantsOf, readSession, threadOfTrack, topOf, type SessionRec } from "./records.js";
 import { docOf } from "./mutations/doc.js";
 import { openNeeds } from "./needs.js";
-import { LEGACY_KINDS, project } from "./legacy-projection.js";
+import { IN_TRACK_WHERE, LEGACY_KINDS, project } from "./legacy-projection.js";
 import { statusOf, summaryOf, working } from "./summary.js";
 import { transact } from "./tx.js";
 import { audiencesOf, readsWork, seesSession } from "./who-may.js";
@@ -150,7 +150,7 @@ const rawResults = (sql: Sql, sessionIds: string[]): Raw[] =>
 /** The rows of a read as its reader takes them: to one that did not announce `things`, tracks and places (legacy-projection.ts). */
 const shaped = (sql: Sql, rows: (Row & { audience: string })[], legacy: boolean | undefined): Row[] => (legacy ? project(sql, rows, new Set(LEGACY_KINDS)).rows : rows).map(forClient);
 
-/** `session` and `result` rows of threads, newest first, a page at a time. `done`: only the Done ones, or only the others. `trackId`, from an older client: the threads under the thread that track became. */
+/** `session` and `result` rows of threads, newest first, a page at a time. `done`: only the Done ones, or only the others. `trackId`, from an older client: the threads it lists in that track (legacy-projection.ts). */
 export function threads(sql: Sql, p: Principal, q: { earlier?: boolean; done?: boolean; trackId?: string; before?: string; limit?: number; legacy?: boolean }): { rows: Row[]; next: string | null } {
   const limit = Math.min(Math.max(Math.floor(q.limit ?? 50), 1), 200);
   const where: string[] = [q.earlier ? "s.earlier_at IS NOT NULL" : "s.earlier_at IS NULL"];
@@ -159,8 +159,8 @@ export function threads(sql: Sql, p: Principal, q: { earlier?: boolean; done?: b
   if (q.trackId !== undefined) {
     const became = threadOfTrack(sql, q.trackId);
     if (!became) return { rows: [], next: null };
-    where.push("s.id IN (WITH RECURSIVE under(id) AS (SELECT id FROM session WHERE parent_session = ? UNION SELECT c.id FROM session c JOIN under ON c.parent_session = under.id) SELECT id FROM under)");
-    args.push(became.id);
+    where.push(IN_TRACK_WHERE);
+    args.push(became.id, q.trackId, became.id);
   }
   if (q.before !== undefined) {
     const parts = cursor.read("p", q.before);

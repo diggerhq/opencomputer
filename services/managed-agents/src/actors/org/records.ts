@@ -41,6 +41,9 @@ export interface SessionRec {
   thing_since: number | null;
   /** The id of the track this thread was before design 026: what an older client's `trackId` resolves through. */
   was_track: string | null;
+  /** Where the work stands, as the track this thread was said it, and when. Read only by a client from before threads had parents (legacy-projection.ts). */
+  stand: string | null;
+  stand_at: number | null;
 }
 
 export type Raw = Record<string, unknown> & { version: number; audience: string };

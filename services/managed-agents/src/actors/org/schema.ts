@@ -13,7 +13,7 @@ import { alarms } from "../../durable/alarms.js";
 /**
  * The tables whose rows are in the feed, each with its key columns. `id` in a feed row is the last of them.
  * `place` and `track` left it with design 026: a thread's place is its `session` row's own columns, and a
- * track is the thread it became (`was_track`). Their tables stay in the store, unread, for the build before.
+ * track is the thread it became (`was_track`). Their tables stay in the store as the build before left them; only `place.track_id` is still read (legacy-projection.ts).
  */
 export const FEED_TABLES = {
   session: ["id"],
@@ -234,7 +234,8 @@ export function turnless(summary: string): boolean {
  * `thing_since` and `was_track`; a Doc gets `session_id`, the thread it belongs to. Then, once (`meta.things`
  * is the feed version the copy ended at; NULL until it ran), every track becomes the thread of its agent and
  * every place is copied (work 174 5.1, rules 1 to 23, in `copyTracks`). It adds and copies: `place`, `track`
- * and `doc.track_id` stay as they are. Each part only when missing, so `completeFolded` may run it too.
+ * and `doc.track_id` stay as they are (`place.track_id` is still read, for the clients that read tracks:
+ * legacy-projection.ts). Each part only when missing, so `completeFolded` may run it too.
  */
 export function addThings(sql: Sql): void {
   // A store that counted fewer steps than it had run comes here before `completeFolded`: the tables the copy writes to must be there.
@@ -243,7 +244,11 @@ export function addThings(sql: Sql): void {
     const have = columnsOf(sql, table);
     for (const [column, type] of Object.entries(columns)) if (!have.has(column)) sql.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${type}`);
   };
+  // `stand`, `stand_at`: a track's stand, for the clients that still read tracks (legacy-projection.ts).
+  const hadStand = columnsOf(sql, "session").has("stand");
   add("session", {
+    stand: "TEXT",
+    stand_at: "INTEGER",
     parent_session: "TEXT",
     position: "INTEGER NOT NULL DEFAULT 0",
     placed_by: "TEXT",
@@ -261,7 +266,16 @@ export function addThings(sql: Sql): void {
   sql.exec("CREATE INDEX IF NOT EXISTS session_parent ON session (parent_session) WHERE parent_session IS NOT NULL");
   sql.exec("CREATE INDEX IF NOT EXISTS session_was_track ON session (was_track) WHERE was_track IS NOT NULL");
   sql.exec("CREATE INDEX IF NOT EXISTS doc_session ON doc (session_id)");
-  if (sql.exec<{ things: number | null }>("SELECT things FROM meta WHERE k = 1")[0]!.things !== null) return;
+  if (sql.exec<{ things: number | null }>("SELECT things FROM meta WHERE k = 1")[0]!.things !== null) {
+    // A store copied before the stand had a column (a development stack): its tracks' stands, once.
+    if (!hadStand) {
+      sql.exec(
+        `UPDATE session SET stand = (SELECT stand FROM track WHERE track.id = session.was_track), stand_at = (SELECT stand_at FROM track WHERE track.id = session.was_track)
+           WHERE was_track IN (SELECT id FROM track WHERE stand IS NOT NULL)`,
+      );
+    }
+    return;
+  }
   copyTracks(sql, Date.now());
 }
 
@@ -294,6 +308,8 @@ interface OldTrack {
   outcome: string | null;
   created_by: string;
   audience: string;
+  stand: string | null;
+  stand_at: number | null;
 }
 
 /**
@@ -440,7 +456,7 @@ function copyTracks(sql: Sql, now: number): void {
     const done = t.done_at !== null && !open ? t.done_at : null;
     sql.exec(
       `UPDATE session SET parent_session = NULL, position = ?, placed_by = ?, keep = ?, done_at = ?, outcome = ?, earlier_at = ?, thing_since = ?, was_track = ?,
-         title = COALESCE(?, title), title_by = COALESCE(?, title_by), role = NULL WHERE id = ?`,
+         stand = ?, stand_at = ?, title = COALESCE(?, title), title_by = COALESCE(?, title_by), role = NULL WHERE id = ?`,
       t.position,
       t.created_by,
       t.keep,
@@ -449,6 +465,9 @@ function copyTracks(sql: Sql, now: number): void {
       done !== null && !t.keep ? done : null,
       since(id, true, byId.get(id)!.created_at),
       t.id,
+      // Rule 20: the stand stays the track's, for the clients that still read tracks.
+      t.stand,
+      t.stand !== null ? t.stand_at : null,
       t.name,
       t.name !== null ? t.name_by : null,
       id,

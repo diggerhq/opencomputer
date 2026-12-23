@@ -4,13 +4,18 @@
 // (a client that announces `things`: `?things=1` on a read, `things: true` in its `hello`). Its uses
 // are the `legacy` branches of feed.ts and work.ts, `FeedPush.legacy` and Live's choice between the
 // two, the two hooks below (`nameTrack` in tx.ts, `trackLeft` in mutations/changes.ts and
-// mutations/remove-session.ts) and `track.create`, `track.set_stand` and `track.dissolve` in
-// mutations/track.ts.
+// mutations/remove-session.ts), `track.create`, `track.set_stand` and `track.dissolve` in
+// mutations/track.ts, and `session.stand` and `stand_at` with the step that carries them (schema.ts).
 //
 // A client that does not announce `things` reads the store as tracks and places:
-// - every thread has a `place` row, made of its session's columns. `trackId` is the track of the
-//   top-level thread above it (null for a top-level thread); `attention` is the newest open need's
-//   text; `readySeq`, `readyWhat` and `readyResult` are the newest note's.
+// - every thread has a `place` row, made of its session's columns. `trackId` is the track it is in
+//   (`trackOfThread`): the track of the thread it is directly under, as a track listed the threads
+//   placed in it and nothing they started. A thread deeper than that is in no track, so such a client
+//   lists it loose, with its `parentSession`, as it listed a thread started by a thread of a track;
+//   but for one the copy found in that track (a thread of a track started under another thread of
+//   it, work 174 5.1 rule 5), which stays in it while it is anywhere under that track's thread.
+//   `attention` is the newest open need's text; `readySeq`, `readyWhat` and `readyResult` are the
+//   newest note's.
 // - a top-level thread with `was_track` is a `track` row whose agent is that thread, and its
 //   `session` row says `role: "track"`. A track from before the copy keeps its id. A top-level thread
 //   that gets a thread under it after the copy takes a track id made of its own (`nameTrack`), stored
@@ -18,7 +23,8 @@
 // - a track's `doc`, its proposals and its ops are keyed by the track's id; a `move` proposal names
 //   the track in `args.trackId`.
 // - `need` and `note` rows are not sent: such a client has no such kinds.
-// - `stand` is always null: nothing stores a stand any more (`track.set_stand` is accepted and dropped).
+// - `stand` and `standAt` are the thread's `stand` and `stand_at`, which only such a client reads:
+//   the copy carried each track's, and `track.set_stand` writes them. No row of the new shape has them.
 // - a Done track stays in the snapshot, as it was before; the count of Earlier leaves it out.
 
 import type { Row } from "./contract.js";
@@ -70,13 +76,30 @@ export function trackLeft(sql: Sql, version: () => number, now: number, trackId:
   sql.exec("INSERT OR REPLACE INTO gone (kind, id, audience, version, at) VALUES ('track', ?, ?, ?, ?)", trackId, audience, version(), now);
 }
 
+/**
+ * The track an older client lists a thread in, or null for one it lists loose: the track of the thread it
+ * is directly under; deeper, the track the copy found it in (the `place` row of before, which nothing
+ * writes any more), while it is still under that track's thread.
+ */
+export function trackOfThread(sql: Sql, s: SessionRec): string | null {
+  if (s.parent_session === null) return null;
+  const parent = readSession(sql, s.parent_session);
+  if (!parent) return null;
+  if (isTrack(parent)) return parent.was_track;
+  const was = sql.exec<{ track_id: string | null }>("SELECT track_id FROM place WHERE session_id = ?", s.id)[0]?.track_id ?? null;
+  return was !== null && topOf(sql, parent).was_track === was ? was : null;
+}
+
+/** The SQL of `trackOfThread`'s threads for one track: `s` is the session; its arguments are the track's thread, the track's id and the track's thread again. */
+export const IN_TRACK_WHERE = `(s.parent_session = ? OR (s.id IN (SELECT session_id FROM place WHERE track_id = ?) AND s.id IN (
+  WITH RECURSIVE under(id) AS (SELECT id FROM session WHERE parent_session = ? UNION SELECT c.id FROM session c JOIN under ON c.parent_session = under.id) SELECT id FROM under)))`;
+
 const nameOf = (s: SessionRec): string | null => {
   const summary = summaryOf(s);
   return s.title ?? summary.agentTitle ?? summary.title ?? null;
 };
 
 function placeRow(sql: Sql, s: SessionRec, version: number): Out {
-  const top = topOf(sql, s);
   const need = sql.exec<{ what: string }>("SELECT what FROM need WHERE session_id = ? AND state = 'open' ORDER BY created_at DESC, rowid DESC LIMIT 1", s.id)[0];
   const note = sql.exec<{ what: string; result_id: string | null; at_seq: number }>("SELECT what, result_id, at_seq FROM note WHERE session_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 1", s.id)[0];
   return {
@@ -85,7 +108,7 @@ function placeRow(sql: Sql, s: SessionRec, version: number): Out {
     version,
     audience: s.audience,
     sessionId: s.id,
-    trackId: top.id !== s.id ? top.was_track : null,
+    trackId: trackOfThread(sql, s),
     position: s.position,
     placedBy: s.placed_by ?? s.created_by,
     parentSession: s.parent_session,
@@ -112,8 +135,8 @@ function trackRow(s: SessionRec, version: number): Out {
     name: nameOf(s),
     nameBy: s.title !== null ? s.title_by : null,
     formerNames: parse<string[]>(s.former_titles, []),
-    stand: null,
-    standAt: null,
+    stand: s.stand ?? null,
+    standAt: isoOrNull(s.stand_at ?? null),
     agentSession: s.id,
     position: s.position,
     keep: s.keep === 1,
@@ -183,9 +206,21 @@ export function project(sql: Sql, rows: readonly Out[], asked: ReadonlySet<strin
         });
         break;
       }
-      case "op":
-        if (asked.has("op")) out.push({ ...row, trackId: trackOf(sql, row.sessionId) });
+      case "op": {
+        if (!asked.has("op")) break;
+        const args = row.args as Record<string, unknown> | null;
+        if (row.name === "thread.place" && args) {
+          // Before, a move named the track it went to (null: out of its track) and was the op of that
+          // track, or of the one it left: an older client's "joined" and "taken out" lines read both.
+          const before = (row.inverse as { rows?: Record<string, { parent_session?: unknown }> } | null)?.rows?.[`session:${String(args.sid)}`]?.parent_session;
+          const to = trackOf(sql, args.parent);
+          out.push({ ...row, args: { ...args, trackId: to }, trackId: to ?? trackOf(sql, before) });
+        } else if (row.name === "track.create" && args && typeof args.sid === "string") {
+          // Before, the op of a track made from a thread was that thread's.
+          out.push({ ...row, sessionId: args.sid, trackId: trackOf(sql, row.sessionId) });
+        } else out.push({ ...row, trackId: trackOf(sql, row.sessionId) });
         break;
+      }
       default:
         if (asked.has(row.kind)) out.push(row);
     }
@@ -208,16 +243,11 @@ export function projectGone<G extends { kind: string; id: string }>(gone: readon
 export function legacyCounts(sql: Sql, audiences: readonly string[]): { earlier: number; trackEarlier: Record<string, number> } {
   const trackEarlier: Record<string, number> = {};
   let earlier = 0;
-  const tops = new Map<string, string | null>();
   for (const s of sql.exec<SessionRec>(`SELECT * FROM session WHERE earlier_at IS NOT NULL AND audience IN (${audiences.map(() => "?").join(",")})`, ...audiences)) {
     if (isTrack(s)) continue;
     earlier += 1;
     if (s.parent_session === null) continue;
-    let track = tops.get(s.parent_session);
-    if (track === undefined) {
-      track = topOf(sql, s).was_track;
-      tops.set(s.parent_session, track);
-    }
+    const track = trackOfThread(sql, s);
     if (track !== null) trackEarlier[track] = (trackEarlier[track] ?? 0) + 1;
   }
   return { earlier, trackEarlier };

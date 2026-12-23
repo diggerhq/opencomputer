@@ -2,7 +2,7 @@
 // section 4). A track is the thread it became (`session.was_track`): `track.rename`, `done`,
 // `reopen`, `keep` and `delete` act on that thread. `track.create` makes a top-level thread and
 // answers as a track; `track.dissolve` puts the threads under it at the top level; `track.set_stand`
-// is accepted and dropped. They go with legacy-projection.ts, on the date it names.
+// writes the thread's `stand`, which only such a client reads. They go with legacy-projection.ts, on the date it names.
 
 import type { Origin } from "../../../api-objects/objects.js";
 import { isPerson } from "../audience.js";
@@ -106,14 +106,17 @@ function trackThread(tx: Parameters<MutationFn>[0], p: Parameters<MutationFn>[1]
 }
 
 /**
- * `track.set_stand { tid, stand }`: accepted and dropped. Nothing stores a stand any more (where the
- * work stands is written in the thread's Doc), and an older client or runner that sets one must not fail.
+ * `track.set_stand { tid, stand }`: the stand of the thread the track became, as it was the track's. Only a
+ * client from before threads had parents reads it (its `track` row, legacy-projection.ts): design 026 retires
+ * the stand, so no row of the new shape carries it.
  */
 const trackSetStand: MutationFn = (tx, p, args) => {
   if (args.stand !== null && !isStr(args.stand, 2000)) return refuse("invalid_request", "stand");
   const s = trackThread(tx, p, args.tid);
   if ("ok" in s) return s;
   if (!(p.kind === "platform" || ownsSession(p, s) || isOwnSession(p, s.id))) return refuse("not_found");
+  tx.sql.exec("UPDATE session SET stand = ?, stand_at = ? WHERE id = ?", args.stand, tx.now, s.id);
+  tx.stamp("session", s.id);
   return applied();
 };
 
