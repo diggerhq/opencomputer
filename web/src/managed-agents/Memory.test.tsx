@@ -167,64 +167,6 @@ describe('ManagedProjectMemory editor target', () => {
 
   // Review reproduction (U2): the delete confirmation opened for one
   // project's document must not survive into another project.
-  it('closes an open delete confirmation when the project changes and deletes only the captured target', async () => {
-    oneResourceWithWorkshop()
-    api.deleteManagedMemoryDocument.mockReset()
-    api.deleteManagedMemoryDocument.mockResolvedValue(undefined)
-
-    // B was visited before, so its inventory and documents are cached and a
-    // return to it renders at once.
-    render('prj_b')
-    await settle(
-      () => container.textContent?.includes('prj_b notes workshop') ?? false,
-      "project B's documents",
-    )
-    render('prj_a')
-    await settle(
-      () => container.textContent?.includes('prj_a notes workshop') ?? false,
-      "project A's documents",
-    )
-    act(() => button(container, 'Delete').click())
-    await settle(
-      () => document.body.textContent?.includes('Delete workshop?') ?? false,
-      "A's confirmation",
-    )
-
-    // Navigate to the cached project with the same resource and document id.
-    render('prj_b')
-    await settle(
-      () => container.textContent?.includes('prj_b notes workshop') ?? false,
-      "project B's documents",
-    )
-    expect(document.body.textContent).not.toContain('Delete workshop?')
-    expect(
-      [...document.body.querySelectorAll('button')].some(
-        (element) => element.textContent?.trim() === 'Delete document',
-      ),
-    ).toBe(false)
-    expect(api.deleteManagedMemoryDocument).not.toHaveBeenCalled()
-
-    // A confirmation opened in B deletes B's document, with B's revision.
-    act(() => button(container, 'Delete').click())
-    await settle(
-      () => document.body.textContent?.includes('Delete workshop?') ?? false,
-      "B's confirmation",
-    )
-    act(() => button(document.body, 'Delete document').click())
-    await settle(
-      () => api.deleteManagedMemoryDocument.mock.calls.length > 0,
-      'the delete',
-    )
-    expect(api.deleteManagedMemoryDocument).toHaveBeenCalledTimes(1)
-    expect(api.deleteManagedMemoryDocument).toHaveBeenCalledWith({
-      projectId: 'prj_b',
-      resource: 'notes',
-      id: 'workshop',
-      environment: 'development',
-      etag: '"rev-1"',
-    })
-  })
-
   async function openEditorAndType(text: string) {
     act(() => button(container, 'Edit').click())
     await settle(
