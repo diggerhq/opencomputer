@@ -224,30 +224,24 @@ just a refactor.
 
 ## Tests
 
-A test earns its place by catching a regression someone would otherwise ship.
-It costs every later change that has to read, run and update it. Write
-fewer tests, and better ones.
+The default is no test. Adding one is a design decision, weighed like adding
+a dependency or a service: every later change has to read it, run it and keep
+it passing, so it has to be worth that.
 
-**Write one** when a change touches something whose breakage is expensive or
-silent: billing and usage metering, auth and permissions, isolation, wire and
-protocol compatibility, persistence and data loss. Also write one when a bug
-was subtle enough to come back unnoticed. Test through the real components at
-the seam, with fakes only for external services.
+Only two kinds of code get tests:
 
-**Don't write one** for copy, labels, markup or layout; analytics event names
-asserted from UI tests; constants and one-line helpers; what a mock was called
-with when the real effect can be checked; or a case already covered at
-another layer. An obvious fix (typo, wrong field, missing `await`) needs no
-new test.
+- **Library-like code with a contract** that other code relies on: parsers,
+  serializers, wire and protocol formats, state machines, the isolation
+  boundary.
+- **Significant business logic**, where a mistake costs money, access or
+  data: billing and metering, auth and permissions, persistence.
 
-**Prefer extending to adding.** Add a case to the nearest existing test before
-creating a file, and one case per behaviour, not one per finding.
+Everything else ships without tests: UI, copy, handlers, routing, glue,
+wiring, configuration, scripts. A bug fix is not a reason for a test on its
+own; it gets one only if the code it fixes is one of those two kinds.
 
-**Delete** a test when the code it guards is gone or is scheduled to go (a
-one-time migration), when it duplicates a test at another layer, when it
-breaks on copy or refactors without catching a bug, or when it flakes and
-nobody fixes it within a week. Deleting a test is a normal change; say in the
-PR what still covers the behaviour, if anything.
+A pull request that adds a test file says why that code needs one. Deleting
+a test outside those two kinds needs no reason.
 
 ## CLI boundary
 
