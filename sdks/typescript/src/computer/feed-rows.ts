@@ -97,6 +97,20 @@ export interface NoteRow extends RowBase<"note">, Anchor {
   createdAt: string;
 }
 
+/**
+ * How one thing sits on a thread's page, where that is not the default (design 026 4.3): no row, visible.
+ * The page's, not the thing's: another page may show it differently. `id` is `<sessionId>:<thing>`.
+ */
+export interface ArrangementRow extends RowBase<"arrangement"> {
+  /** The thread whose page it is. */
+  sessionId: string;
+  /** The thing's id: a result's. */
+  thing: string;
+  visible: boolean;
+  /** Who last set it; null once that is undone. */
+  setBy: By | null;
+}
+
 /** `id` is the session's id. Times are epoch milliseconds. */
 export interface PlaceRow extends RowBase<"place"> {
   sessionId: string;
@@ -236,8 +250,8 @@ export interface OpRow extends RowBase<"op"> {
   undoneBy: string | null;
 }
 
-export type Row = SessionRow | PlaceRow | TrackRow | NeedRow | NoteRow | ResultRow | ProposalRow | DocRow | ReadRow | PrefRow | MachineRow | OpRow;
+export type Row = SessionRow | PlaceRow | TrackRow | NeedRow | NoteRow | ArrangementRow | ResultRow | ProposalRow | DocRow | ReadRow | PrefRow | MachineRow | OpRow;
 export type RowKind = Row["kind"];
 export type RowOf<K extends RowKind> = Extract<Row, { kind: K }>;
 
-export const ROW_KINDS = ["session", "place", "track", "need", "note", "result", "proposal", "doc", "read", "pref", "machine", "op"] as const satisfies readonly RowKind[];
+export const ROW_KINDS = ["session", "place", "track", "need", "note", "arrangement", "result", "proposal", "doc", "read", "pref", "machine", "op"] as const satisfies readonly RowKind[];

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import type { NeedRow, ResultRow, SessionRow } from '@opencomputer/sdk/computer'
+import type { ArrangementRow, NeedRow, ResultRow, SessionRow } from '@opencomputer/sdk/computer'
 import { Draft, emptyRows, type Rows } from '../store/rows'
 import { threadView } from '../store/views'
 import { foldMade, sideOf } from './side-of'
@@ -37,7 +37,7 @@ const result = (id: string, sessionId: string, type: string): ResultRow =>
 const need = (id: string, sessionId: string): NeedRow =>
   ({ kind: 'need', id, version: 1, sessionId, what: 'Which one?', options: null, recommend: null, holds: null, state: 'open', answer: null, createdAt: 1, atSeq: 1, atCall: null }) as unknown as NeedRow
 
-function rowsOf(...rows: (SessionRow | ResultRow | NeedRow)[]): Rows {
+function rowsOf(...rows: (SessionRow | ResultRow | NeedRow | ArrangementRow)[]): Rows {
   const d = new Draft(emptyRows())
   for (const r of rows) d.set(r)
   return d.done()
@@ -71,6 +71,14 @@ describe('the side column', () => {
     expect(s.needs.map((n) => n.id)).toEqual(['n1'])
     expect(s.made.map((m) => [m.result.id, m.from])).toEqual([['pr', 'kid']])
     expect(s.doc).toBe(true)
+  })
+
+  it('says what this page does not show, and shows it on the page of the thread that made it', () => {
+    const rows = rowsOf(session('top'), session('kid', { parentSession: 'top' }), result('pr', 'kid', 'pr'), {
+      kind: 'arrangement', id: 'top:pr', version: 1, sessionId: 'top', thing: 'pr', visible: false, setBy: 'agent:top',
+    })
+    expect(side(rows, 'top')!.made.map((m) => m.visible)).toEqual([false])
+    expect(side(rows, 'kid')!.made.map((m) => m.visible)).toEqual([true])
   })
 
   it('leaves a thread its own needs in the conversation', () => {

@@ -116,6 +116,7 @@ const COMPUTER_API_ROUTES: ReadonlyArray<{
   { methods: new Set(["POST"]), pattern: route("/telemetry"), scope: "sessions:read" },
   { methods: new Set(["GET"]), pattern: route("/work/threads"), scope: "work:read" },
   { methods: new Set(["GET"]), pattern: route("/work/overview"), scope: "work:read" },
+  { methods: new Set(["GET"]), pattern: route(`/work/threads/${SEG}/page`), scope: "work:read" },
   {
     methods: new Set(["GET"]),
     pattern: route(`/work/tracks/${SEG}/doc(?:/revisions(?:/${SEG})?)?`),
@@ -138,7 +139,7 @@ const COMPUTER_API_ROUTES: ReadonlyArray<{
   // 37.3: the mutations, each its own request, all `work:write`.
   {
     methods: new Set(["PUT"]),
-    pattern: route(`/work/threads/${SEG}/(?:title|track|keep|ready|attention|writers)`),
+    pattern: route(`/work/threads/${SEG}/(?:title|track|keep|ready|attention|writers|page)`),
     scope: "work:write",
   },
   { methods: new Set(["PUT", "DELETE"]), pattern: route(`/work/threads/${SEG}/done`), scope: "work:write" },

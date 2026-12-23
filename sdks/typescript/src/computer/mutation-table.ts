@@ -28,6 +28,16 @@ export const THREAD_DEPTH_MAX = 3;
 /** The reasons of `refused` that the parent rules add (026 5.2, 5.4, 5.5). */
 export type ThingRefusal = "cycle" | "too_deep" | "too_many_needs" | "choose_threads";
 
+/** A page takes at most this many changes in one `page.set`. */
+export const PAGE_ITEMS_MAX = 200;
+
+/** How one thing sits on a page (026 4.3); what is left out stays as it is. */
+export interface PageItem {
+  /** The thing's id: a result's (`res_…`). */
+  id: string;
+  visible?: boolean;
+}
+
 /** The arguments of each mutation, path ids included. */
 export interface MutationArgs {
   "thread.rename": { sid: string; title: string };
@@ -51,6 +61,12 @@ export interface MutationArgs {
   "thread.writers": { sid: string; writers: "members" | string[] };
   /** `threads`: what becomes of the threads under it, owed when it has any (`refused` `choose_threads`); kept ones become top-level. */
   "thread.delete": { sid: string; threads?: "keep" | "delete" };
+  /**
+   * Arrange a thread's page: the things on it are not changed, nor is any other page. All of `items` or none. By
+   * the thread's own agent, or a person who may write to it. `refused`: `always_visible` (a need, a thread),
+   * `user_set` (an agent, where a person set it); both with the `items` it was refused for.
+   */
+  "page.set": { sid: string; items: PageItem[] };
   "track.create": { tid: string; agentSessionId: string; name?: string; sid?: string; firstInput?: string };
   "track.rename": { tid: string; name: string };
   "track.set_stand": { tid: string; stand: string };
@@ -107,6 +123,7 @@ export const MUTATION_ROUTES: Record<MutationName, readonly [method: string, pat
   "thread.attention": ["PUT", "/work/threads/{sid}/attention"],
   "thread.writers": ["PUT", "/work/threads/{sid}/writers"],
   "thread.delete": ["DELETE", "/work/threads/{sid}"],
+  "page.set": ["PUT", "/work/threads/{sid}/page"],
   "track.create": ["POST", "/work/tracks"],
   "track.rename": ["PUT", "/work/tracks/{tid}/name"],
   "track.set_stand": ["PUT", "/work/tracks/{tid}/stand"],

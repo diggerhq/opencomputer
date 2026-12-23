@@ -26,6 +26,7 @@ export const FEED_TABLES = {
   op: ["id"],
   need: ["id"],
   note: ["id"],
+  arrangement: ["id"],
 } as const satisfies Record<string, readonly string[]>;
 export type FeedTable = keyof typeof FEED_TABLES;
 export const FEED_KINDS = Object.keys(FEED_TABLES) as FeedTable[];
@@ -111,6 +112,8 @@ export const STEPS: ((sql: Sql) => void)[] = [
   // The usage row of a created session was owed in the session's own group, ahead of its first turn; a
   // store where that call fails held every later delivery to the session behind it. It has its own group now.
   regroupUsage,
+  // How a thread's page differs from its default (design 026 4.3, 6.2; work 176).
+  addArrangement,
 ];
 
 /** Owed `usage.created` calls written before they had a group of their own leave their session's group. */
@@ -141,6 +144,20 @@ export function addNeeds(sql: Sql): void {
   sql.exec("CREATE INDEX IF NOT EXISTS note_session ON note (session_id)");
   sql.exec("CREATE INDEX IF NOT EXISTS note_feed ON note (version, audience)");
   if (!columnsOf(sql, "op").has("cause")) sql.exec("ALTER TABLE op ADD COLUMN cause TEXT");
+}
+
+/**
+ * The arrangement (design 026 4.3): one row per thing whose place on a page is not the default, keyed
+ * `<page's thread>:<thing>`. `set_by` is who last set it. `IF NOT EXISTS`, so `completeFolded` may run it too.
+ */
+export function addArrangement(sql: Sql): void {
+  sql.exec(
+    `CREATE TABLE IF NOT EXISTS arrangement (id TEXT PRIMARY KEY, session_id TEXT NOT NULL, thing TEXT NOT NULL,
+       visible INTEGER NOT NULL DEFAULT 1, set_by TEXT, ${FEED})`,
+  );
+  sql.exec("CREATE INDEX IF NOT EXISTS arrangement_session ON arrangement (session_id)");
+  sql.exec("CREATE INDEX IF NOT EXISTS arrangement_thing ON arrangement (thing)");
+  sql.exec("CREATE INDEX IF NOT EXISTS arrangement_feed ON arrangement (version, audience)");
 }
 
 /**
@@ -223,6 +240,7 @@ export function completeFolded(sql: Sql): void {
   addAnchors(sql);
   addNeeds(sql);
   addThings(sql);
+  addArrangement(sql);
 }
 
 /** After this long without activity a thread with no place is put in Earlier by the migration (work 174 5.1 rule 10). */

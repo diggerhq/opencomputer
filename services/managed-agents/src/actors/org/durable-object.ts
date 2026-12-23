@@ -15,7 +15,7 @@ import { platformPrincipal, type Access, type Principal } from "../../auth/princ
 import { sqlOf, type Sql } from "../../durable/sql.js";
 import { unavailable } from "../../durable/unavailable.js";
 import { type ComputerRpc, type StartSpec } from "../computer/contract.js";
-import { type Attachment, type AttachmentFailure, type AttachmentMeta, type AttachmentSpec, type CreateSession, type DocRev, type FeedFrame, type GrantingInstallation, type RepositoriesQuery, type Repository, type RepositoryChoice, type ListQuery, type MachinePub, type MutateReply, type MutateRequest, type Occurrence, type OrgExport, type OrgExportTooLarge, type OrgRpc, type OrgCiSettings, type OrgSettings, type OrgSettingsPatch, type Overview, type PullPub, type ResultRow, type ReviewRow, type Row, type SessionPage, type SessionPatch, type SessionRow, type SlackAccessDefault, type SummaryPub } from "./contract.js";
+import { type Attachment, type AttachmentFailure, type AttachmentMeta, type AttachmentSpec, type CreateSession, type DocRev, type FeedFrame, type GrantingInstallation, type RepositoriesQuery, type Repository, type RepositoryChoice, type ListQuery, type MachinePub, type MutateReply, type MutateRequest, type Occurrence, type OrgExport, type OrgExportTooLarge, type OrgRpc, type OrgCiSettings, type OrgSettings, type OrgSettingsPatch, type Overview, type Page, type PullPub, type ResultRow, type ReviewRow, type Row, type SessionPage, type SessionPatch, type SessionRow, type SlackAccessDefault, type SummaryPub } from "./contract.js";
 import { type LiveRpc } from "../live/contract.js";
 import { type Reply } from "../../durable/rpc-reply.js";
 import { type SessionLogRpc } from "../session-log/contract.js";
@@ -36,6 +36,7 @@ import { attachmentKey, attachmentPrefix, attachmentsOf, type Attachments, type 
 import { readSession, type SessionRec } from "./records.js";
 import { transact, type PublishOwed } from "./tx.js";
 import { deleteThread } from "./mutations/thread.js";
+import { pageOf } from "./page.js";
 import * as work from "./work.js";
 
 export type OrgEnv = ActorEnv & TelemetryEnv & AttachmentsEnv & {
@@ -467,6 +468,11 @@ export class OrgDurableObject extends DurableObject<OrgEnv> implements OrgRpc {
   async overview(p: Principal): Promise<Overview> {
     this.seen(p);
     return work.overview(this.sql, p);
+  }
+
+  async page(p: Principal, sessionId: string): Promise<Page | null> {
+    this.seen(p);
+    return pageOf(this.sql, p, sessionId);
   }
 
   async trackAgent(p: Principal): Promise<string | null> {

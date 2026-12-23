@@ -76,7 +76,16 @@ const TABLE: { [N in MutationName]: Apply<N> } = {
     for (const r of [...d.all('result')]) if (set.has(r.sessionId)) d.delete('result', r.id)
     for (const n of [...d.all('need')]) if (set.has(n.sessionId)) d.delete('need', n.id)
     for (const n of [...d.all('note')]) if (set.has(n.sessionId)) d.delete('note', n.id)
+    for (const p of [...d.all('arrangement')]) if (set.has(p.sessionId)) d.delete('arrangement', p.id)
     for (const p of [...d.all('proposal')]) if (set.has(p.target)) d.delete('proposal', p.id)
+  },
+  'page.set': (d, a, c) => {
+    for (const { id: thing, visible } of a.items) {
+      if (visible === undefined) continue
+      const id = `${a.sid}:${thing}`
+      const version = d.get('arrangement', id)?.version ?? 0
+      d.set({ kind: 'arrangement', id, version, sessionId: a.sid, thing, visible, setBy: c.me })
+    }
   },
   // Tracks are gone (design 026): nothing here sends these.
   'track.create': nothing,

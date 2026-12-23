@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- `@opencomputer/sdk/computer`: a thread's page can be arranged (design 026
+  4.3). Mutation `page.set` (`PUT /work/threads/{sid}/page`) sets what is
+  `visible` on it, and the new row `arrangement` (`ArrangementRow`) says how a
+  page differs from the default. The things themselves do not change.
+
 ## 3.5.0
 
 - `@opencomputer/sdk/computer`: threads with parents (design 026). A `session`
