@@ -87,6 +87,20 @@ describe("the mutation routes (spec 37.3)", () => {
     expect(org.mutate).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ name: "thread.rename", args: { title: "x", sid: SID }, idem: "ib_1" }));
   });
 
+  it("passes where the runner's call is in its log (x-oc-turn, x-oc-call, x-oc-seq), and nothing malformed", async () => {
+    const org = { mutate: vi.fn(async () => ({ protocol: 1, version: 7, opId: "op_1" })) };
+    const call = setup(org);
+    const put = (headers: Record<string, string>) => call("PUT", `/work/threads/${SID}/title`, { body: { title: "x" }, headers });
+    expect((await put({ "x-oc-turn": "tn_1", "x-oc-call": "toolu_1", "x-oc-seq": "42" })).body).toMatchObject({ version: 7, opId: "op_1" });
+    expect(org.mutate).toHaveBeenLastCalledWith(expect.anything(), expect.objectContaining({ anchor: { turn: "tn_1", call: "toolu_1", seq: 42 } }));
+    await put({ "x-oc-call": "toolu_2", "x-oc-seq": "-1" });
+    expect(org.mutate).toHaveBeenLastCalledWith(expect.anything(), expect.objectContaining({ anchor: { call: "toolu_2" } }));
+    await put({ "x-oc-seq": "many", "x-oc-call": "c".repeat(129) });
+    expect((org.mutate.mock.calls.at(-1) as unknown[])[1]).not.toHaveProperty("anchor");
+    await put({});
+    expect((org.mutate.mock.calls.at(-1) as unknown[])[1]).not.toHaveProperty("anchor");
+  });
+
   it("names every route's mutation and passes its Idempotency-Key", async () => {
     const org = { mutate: vi.fn(async () => ({ protocol: 1, version: 1, op: null })) };
     const call = setup(org);

@@ -98,6 +98,10 @@ export type PublishOwed = { from: number; to: number };
 export class Tx {
   private v: number | null = null;
   private woke: number[] = [];
+  /** Where the acting agent's tool call is in its own log (design 026 5.1), when the edge said: `apply` sets it. */
+  anchor: { session: string; turn?: string; call?: string; seq?: number } | null = null;
+  /** The id of the last operation this transaction wrote: what a mutation's reply names, for Undo. */
+  lastOp: string | null = null;
 
   constructor(
     readonly sql: Sql,
@@ -166,12 +170,23 @@ export class Tx {
     return this.occur({ key: `${s.id}:org:${this.version()}:${kind}`, kind, sessionId: s.id, trackId: track, by, audience: s.audience });
   }
 
+  /**
+   * The anchor of a row written now on a session (design 026 5.1): the acting agent's call when it
+   * acts on its own session, else the last sequence number Org knows of. `seq` is always set.
+   */
+  anchorFor(sessionId: string): { seq: number; call: string | null; turn: string | null } {
+    const s = readSession(this.sql, sessionId);
+    const last = s ? summaryOf(s).lastSeq : 0;
+    const a = this.anchor?.session === sessionId ? this.anchor : null;
+    return { seq: a?.seq ?? last, call: a?.call ?? null, turn: a?.turn ?? null };
+  }
+
   /** The operation's row (spec 19.3): in the feed, with the session's `lastSeq` when it was applied. Its id. */
   op(o: OpInput): string {
     const id = crockfordId("op");
-    const session = o.sessionId ? readSession(this.sql, o.sessionId) : null;
+    const anchor = o.sessionId && readSession(this.sql, o.sessionId) ? this.anchorFor(o.sessionId) : null;
     this.sql.exec(
-      "INSERT INTO op (id, at, by, name, args, inverse, fields, session_id, track_id, at_seq, version, audience) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+      "INSERT INTO op (id, at, by, name, args, inverse, fields, session_id, track_id, at_seq, at_call, turn_id, version, audience) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
       id,
       this.now,
       o.by,
@@ -181,10 +196,13 @@ export class Tx {
       JSON.stringify(o.fields),
       o.sessionId ?? null,
       o.trackId ?? null,
-      session ? summaryOf(session).lastSeq : null,
+      anchor?.seq ?? null,
+      anchor?.call ?? null,
+      anchor?.turn ?? null,
       this.version(),
       o.audience,
     );
+    this.lastOp = id;
     return id;
   }
 

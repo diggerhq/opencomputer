@@ -64,6 +64,9 @@ const COMPUTER_API_ROUTES: ReadonlyArray<{
     pattern: route(`/sessions/${SEG}/turns/${SEG}/cancel`),
   },
   { methods: new Set(["GET"]), pattern: route(`/sessions/${SEG}/events`) },
+  // Inspect's reads (work 026, 7.3): tokens per turn; the machine's state, never waking it.
+  { methods: new Set(["GET"]), pattern: route(`/sessions/${SEG}/usage`) },
+  { methods: new Set(["GET"]), pattern: route(`/sessions/${SEG}/computer`) },
   { methods: new Set(["GET"]), pattern: route(`/sessions/${SEG}/asks`) },
   { methods: new Set(["GET"]), pattern: route(`/sessions/${SEG}/asks/${SEG}`) },
   {
@@ -279,6 +282,10 @@ const API_REQUEST_HEADERS = [
   // built for.
   "x-oc-trace",
   "x-oc-principal",
+  // Where a runner's tool call is in its log (design 026 5.1). Org believes them only of an agent, about its own session.
+  "x-oc-turn",
+  "x-oc-call",
+  "x-oc-seq",
 ];
 
 /** Response headers passed back from blue. */

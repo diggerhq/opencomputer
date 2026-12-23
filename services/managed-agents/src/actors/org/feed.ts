@@ -170,7 +170,9 @@ export function occurrences(sql: Sql, p: Principal, q: { after?: string; limit?:
 type MutateError = Extract<MutateReply, { error: unknown }>["error"];
 
 function apply(tx: Tx, p: Principal, m: MutateRequest): { protocol: 1; value?: unknown } | { error: MutateError } {
-  const out = runMutation(tx, p, m.name, m.args, { person: m.person, merge: m.merge, revert: m.revert });
+  // Where an agent's call is in its own log: every row the call writes on its session is anchored there.
+  if (p.kind === "agent" && p.session && m.anchor) tx.anchor = { session: p.session, ...m.anchor };
+  const out = runMutation(tx, p, m.name, m.args, { person: m.person, merge: m.merge, revert: m.revert, anchor: m.anchor });
   if (out.ok) return { protocol: 1, ...(out.value !== undefined ? { value: out.value } : {}) };
   const { ok: _ok, ...error } = out;
   return { error: error as MutateError };
@@ -196,7 +198,9 @@ export function mutate(sql: Sql, now: number, p: Principal, m: MutateRequest, ha
   return transact(sql, now, (tx) => {
     const run = (): MutateReply => {
       const reply = apply(tx, p, m);
-      return "error" in reply ? reply : { ...reply, version: tx.changed ? tx.version() : metaOf(sql).version };
+      if ("error" in reply) return reply;
+      // `opId`: the operation it wrote, if it wrote one, so one `undo` takes back all of it.
+      return { ...reply, version: tx.changed ? tx.version() : metaOf(sql).version, ...(tx.lastOp === null ? {} : { opId: tx.lastOp }) };
     };
     const key = m.idem !== undefined ? idemKey(p, m.idem) : null;
     if (key === null) return run();
