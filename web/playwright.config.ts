@@ -1,5 +1,7 @@
 import { defineConfig, devices } from '@playwright/test'
 
+const APP_BUILD = 'node_modules/.cache/e2e-app'
+
 // Browser tests of the surface over its demo host (`?fake`): what a reader
 // sees frame by frame, which the unit tests cannot (work 139).
 export default defineConfig({
@@ -15,10 +17,17 @@ export default defineConfig({
     { name: 'chromium', use: { ...devices['Desktop Chrome'], viewport: { width: 1280, height: 900 } } },
     { name: 'webkit', use: { ...devices['Desktop Safari'], viewport: { width: 1280, height: 900 } } },
   ],
-  webServer: {
-    // The build, as it ships: a dev server's first loads are slow enough to time a test out.
-    command: 'npx vite build && npx vite preview --port 5198 --strictPort',
-    url: 'http://localhost:5198',
-    env: { VITE_PREVIEW: '1' },
-  },
+  // The builds, as they ship: a dev server's first loads are slow enough to time a test out.
+  webServer: [
+    {
+      command: 'npx vite build && npx vite preview --port 5198 --strictPort',
+      url: 'http://localhost:5198',
+      env: { VITE_PREVIEW: '1' },
+    },
+    // Without the demo host, for warm-open.e2e.ts.
+    {
+      command: `npx vite build --outDir ${APP_BUILD} && npx vite preview --outDir ${APP_BUILD} --port 5199 --strictPort`,
+      url: 'http://localhost:5199',
+    },
+  ],
 })
