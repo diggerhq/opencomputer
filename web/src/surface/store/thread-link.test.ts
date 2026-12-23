@@ -31,7 +31,7 @@ vi.mock('@opencomputer/sdk/computer', async (actual) => {
       read: (path: string) => (reads.push(path), answer(path)),
       mutate: () => ({ settled: Promise.resolve() }),
       events: () => ({ subscribe: () => () => {} }),
-      held: async () => null,
+      held: () => Promise.resolve(null),
       deltas: () => ({ subscribe: () => () => {} }),
       close: () => {},
     }),

@@ -42,6 +42,8 @@ interface Log {
   /** The `before` of the page before the window, null when nothing is before it. Null whole: the window is empty. */
   prev: { before: string | null } | null;
   subs: Emitter<EventsUpdate>;
+  /** A reader may show events, though the window was emptied since: it is told when they are refused. */
+  shown: boolean;
   reading: Promise<void> | null;
   again: boolean;
   /** The log's end as the socket last told it while a read was under way; undefined when it has not. */
@@ -76,7 +78,7 @@ export function createEvents(ctx: Ctx, onEvents: (sessionId: string, events: Api
   function logOf(id: string): Log {
     let log = logs.get(id);
     if (!log) {
-      log = { id, events: new Map(), cursor: null, prev: null, subs: emitter(), reading: null, again: false, ahead: false, earlier: null, saving: false, loaded: Promise.resolve() };
+      log = { id, events: new Map(), cursor: null, prev: null, subs: emitter(), shown: false, reading: null, again: false, ahead: false, earlier: null, saving: false, loaded: Promise.resolve() };
       if (keep) log.loaded = load(log);
       logs.set(id, log);
     }
@@ -131,6 +133,7 @@ export function createEvents(ctx: Ctx, onEvents: (sessionId: string, events: Api
     log.prev = { before: page.earlier ?? null };
     save(log);
     const after = onEvents(log.id, events);
+    log.shown = true;
     log.subs.emit({ events, reset: { seq: null }, hasEarlier: more(log) });
     after();
   }
@@ -190,9 +193,10 @@ export function createEvents(ctx: Ctx, onEvents: (sessionId: string, events: Api
         reset(log, reply.body.error.cursor ?? null, reply.body.error.seq);
         continue;
       }
-      if (held && [403, 404, 410].includes(reply.status)) {
+      if ((held || log.shown) && [403, 404, 410].includes(reply.status)) {
         // No longer this person's to read: what was kept of it goes, from the reader too.
         drop(log, null, null);
+        log.shown = false;
         log.subs.emit({ events: [], reset: { seq: null }, hasEarlier: false });
       }
       if (reply.status !== 200) return;
@@ -256,7 +260,10 @@ export function createEvents(ctx: Ctx, onEvents: (sessionId: string, events: Api
           let on = true;
           void log.loaded.then(() => {
             if (!on) return;
-            if (log.prev) cb({ events: sorted(log), reset: { seq: null }, hasEarlier: more(log) });
+            if (log.prev) {
+              log.shown = true;
+              cb({ events: sorted(log), reset: { seq: null }, hasEarlier: more(log) });
+            }
             if (!log.subs.add(cb)) return;
             start(log);
           });

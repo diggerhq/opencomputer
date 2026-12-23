@@ -700,7 +700,9 @@ describe("a session's window", () => {
     await w.client.earlier(sid);
     expect(events.held.length).toBeGreaterThan(500);
     // What is kept is written when the window changes at its newer edge.
+    const last = events.held[events.held.length - 1].seq;
     w.host.tool(sid, "one more");
+    await until(async () => (await lastSeqOf(w.me, sid)) >= last + 2);
     await until(async () => events.held[events.held.length - 1].seq === (await lastSeqOf(w.me, sid)));
     await until(async () => ((await storage.get(`ev/${sid}`)) as { events: ApiEvent[] } | undefined)?.events.at(-1)?.seq === events.held.at(-1)?.seq);
     expect((await storage.list("ev/cs_")).length).toBe(50);
