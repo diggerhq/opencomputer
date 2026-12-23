@@ -1,5 +1,6 @@
 // @vitest-environment node
-// The product's journeys (design 026, section 6) at the level of the store: an action is called and the derived views are read. The server is
+// The product's journeys (tracks-and-threads spec, section 11) at the level of
+// the store: an action is called and the derived views are read. The server is
 // the managed-agents Worker run locally (services/managed-agents/test/fixtures/
 // stack.ts); the test is the computer and the agent, making the calls the
 // runner's work tools make (computer/src/runner/work-tools.ts).
@@ -22,7 +23,7 @@ import type { Host, Location } from '../host'
 import { NOWHERE } from '../host'
 import { createSurface } from './surface-store'
 import { buildTranscript } from './transcript'
-import type { Mark, ThreadView } from './views'
+import type { Mark, ThreadView, TrackView } from './views'
 
 vi.setConfig({ testTimeout: 30_000 })
 
@@ -85,9 +86,10 @@ async function open() {
   await until(() => s.get().ready && s.get().synced)
 
   const wait = (what: () => unknown) => until(what)
-  // A top-level thread in the open list.
   const loose = (sid: string): ThreadView | undefined =>
-    [...s.list().loose, ...s.list().things].find((t) => t.id === sid)
+    s.list().threads.find((t) => t.id === sid)
+  const track = (tid: string): TrackView | undefined =>
+    s.list().tracks.find((t) => t.id === tid)
   // Nobody is waiting on anybody, and nothing of ours is unconfirmed.
   const settled = (sid: string) => {
     const t = s.thread(sid)
@@ -142,6 +144,47 @@ async function open() {
     computer.end(sid)
   }
 
+  // J5's opening, for the journeys that happen in a track. On main the start
+  // box's agent made the track; the Org of work 174 takes a track with no
+  // thread in it only from the person (the app's "Start a track"), so the
+  // person makes it here, and its agent starts two threads, all quiet.
+  const startTrack = async () => {
+    const tid = makeId('trk')
+    const lead = makeId('cs')
+    const made = await me.fetch('/work/tracks', {
+      method: 'POST',
+      body: JSON.stringify({
+        tid,
+        agentSessionId: lead,
+        firstInput: 'Build the billing page',
+        name: 'Billing page',
+      }),
+      headers: { 'idempotency-key': `idem_${makeId('op').slice(3)}` },
+    })
+    if (made.status >= 300)
+      throw new Error(`POST /work/tracks: ${made.status} ${await made.text()}`)
+    const threads: string[] = []
+    await turn(lead, 'Two threads are on it.', async () => {
+      for (const input of ['Draft the billing page', 'Wire the billing API']) {
+        const r = await agent<{ session: { id: string } }>(
+          lead,
+          'POST',
+          '/sessions',
+          { input, trackId: tid },
+        )
+        threads.push(r.session.id)
+      }
+    })
+    for (const t of threads) await turn(t, 'On it.')
+    await wait(
+      () =>
+        track(tid)?.threads.length === 2 &&
+        track(tid)!.threads.every((t) => settled(t.id)) &&
+        track(tid)!.agent?.status === 'idle',
+    )
+    return { tid, lead, threads: track(tid)!.threads.map((t) => t.id) }
+  }
+
   return {
     org,
     me,
@@ -152,11 +195,13 @@ async function open() {
     failures,
     wait,
     loose,
+    track,
     settled,
     marks,
     transcript,
     agent,
     turn,
+    startTrack,
   }
 }
 
@@ -166,26 +211,38 @@ const text = (
 ) => items.flatMap((i) => (i.kind === kind ? [i.text] : []))
 
 describe('journeys', () => {
-  it('J1 first use: a row under Loose at once, the agent names it, the transcript has both sides', async () => {
+  it('J1 first use: a row under Threads at once, the agent names it, the transcript has both sides', async () => {
     const { s, wait, loose, settled, transcript, computer, turn } = await open()
-    expect(s.list()).toMatchObject({ things: [], loose: [], earlier: [], done: [] })
+    expect(s.list()).toMatchObject({ tracks: [], threads: [], earlier: 0 })
 
-    const sid = s.start('What does the handler do? Keep it short', { open: true })
+    const sid = s.start('What does the handler do? Keep it short', {
+      open: true,
+    })
     // Before the server has heard of it.
-    expect(s.list().loose.map((t) => t.id)).toEqual([sid])
+    expect(s.list().threads.map((t) => t.id)).toEqual([sid])
     expect(loose(sid)!.title).toBe('What does the handler do? Keep it short')
     expect(s.get().loc.thread).toBe(sid)
     const stop = s.watch(sid)
 
     await turn(sid, 'It parses the request and calls the store.')
-    computer.name(sid, 'What does the handler do? Keep it short', 'What the handler does')
-    await wait(() => settled(sid) && loose(sid)?.title === 'What the handler does')
-    expect(s.list().loose.map((t) => t.id)).toEqual([sid])
-    expect(s.list().things).toEqual([])
+    computer.name(
+      sid,
+      'What does the handler do? Keep it short',
+      'What the handler does',
+    )
+    await wait(
+      () => settled(sid) && loose(sid)?.title === 'What the handler does',
+    )
+    expect(s.list().threads.map((t) => t.id)).toEqual([sid])
+    expect(s.list().tracks).toEqual([])
 
     await wait(() => text(transcript(sid), 'agent').length)
-    expect(text(transcript(sid), 'user')).toEqual(['What does the handler do? Keep it short'])
-    expect(text(transcript(sid), 'agent')).toEqual(['It parses the request and calls the store.'])
+    expect(text(transcript(sid), 'user')).toEqual([
+      'What does the handler do? Keep it short',
+    ])
+    expect(text(transcript(sid), 'agent')).toEqual([
+      'It parses the request and calls the store.',
+    ])
     stop()
   })
 
@@ -195,18 +252,96 @@ describe('journeys', () => {
     expect(s.get().loc.thread).toBeNull()
     await turn(sid, 'The cache is cold on every run.')
     await wait(() => settled(sid))
-    // Answered, not proposed as done: no mark, bold, nothing on home.
-    expect(loose(sid)).toMatchObject({ mark: null, unread: true, proposals: [] })
-    expect(s.home().needsYou).toEqual([])
+    // Answered, not proposed as done (R8): no mark, bold.
+    expect(loose(sid)).toMatchObject({
+      mark: null,
+      unread: true,
+      proposals: [],
+    })
 
     s.openThread(sid)
     await wait(() => loose(sid)?.unread === false && !s.get().pending.length)
   })
 
-  it('J3 a thread asks: a dot on its row, a row on home, announced once; answering clears it', async () => {
-    const { s, wait, settled, marks, notes, computer } = await open()
-    const sid = s.start('Restart the service, you have my permission to try', { open: false })
-    expect(s.list().needsYou).toBe(0)
+  it('J3/J4 the agent makes a track around a thread; Undo puts the thread back', async () => {
+    const { s, wait, loose, settled, track, agent, turn } = await open()
+    const sid = s.start('Speed up the handler', { open: true })
+    await turn(sid, 'Done a first pass.')
+    await wait(() => settled(sid))
+
+    s.send(sid, 'This is several pieces now: make it a track')
+    const tid = makeId('trk')
+    await turn(sid, 'This thread is now in a track.', () =>
+      agent(sid, 'POST', '/work/tracks', {
+        tid,
+        agentSessionId: makeId('cs'),
+        sid,
+        name: 'Handler speed',
+      }),
+    )
+    await wait(() => track(tid)?.threads.length && settled(sid))
+    expect(s.list().threads).toEqual([])
+    expect(track(tid)!.threads.map((t) => t.id)).toEqual([sid])
+    // The person stays in the thread (R22).
+    expect(s.get().loc.thread).toBe(sid)
+
+    const op = [...s.get().rows.op.values()].find(
+      (o) => o.name === 'track.create' && o.trackId === tid,
+    )
+    expect(op).toBeDefined()
+    s.undo(op!.id)
+    await wait(() => !track(tid) && !s.get().pending.length)
+    await wait(() => loose(sid))
+    expect(s.thread(sid)!.trackId).toBeNull()
+    expect(s.get().loc.thread).toBe(sid)
+  })
+
+  it('J5 a track the person starts: it appears with the threads its agent starts', async () => {
+    const { s, wait, track, startTrack } = await open()
+    const { tid, threads } = await startTrack()
+    const k = track(tid)!
+    expect(s.list().threads).toEqual([])
+    expect(k.name).toBe('Billing page')
+    expect(k.threads.map((t) => t.id).sort()).toEqual([...threads].sort())
+    await wait(() => s.get().rows.session.size === 3)
+  })
+
+  it("S4 the Doc: a save over a Doc the agent changed meanwhile merges both, and marks the person's lines", async () => {
+    const { s, wait, agent, startTrack } = await open()
+    const { tid, lead } = await startTrack()
+    const doc = (rev: number, text: string) =>
+      agent(lead, 'PUT', `/work/tracks/${tid}/doc`, { baseRev: rev, text })
+    await doc(0, '## Goal\nA billing page\n\n## Plan\nOne page')
+    await wait(() => s.get().rows.doc.get(tid)?.text)
+    const before = s.get().rows.doc.get(tid)!
+    const base = { rev: before.rev, text: before.text }
+    // The person edits the first line while the agent appends a change of course.
+    const lines = before.text.split('\n')
+    lines[0] = '## Goal, as I see it'
+    const mine = lines.join('\n')
+    await doc(before.rev, `${before.text}\n\n## Changed course\nUse Stripe`)
+    await wait(() => s.get().rows.doc.get(tid)!.rev > base.rev)
+    const { conflicts } = await s.saveDoc(tid, mine, base)
+    expect(conflicts).toBe(0)
+    await wait(() => !s.get().pending.length)
+    const after = s.get().rows.doc.get(tid)!
+    expect(after.text.split('\n')[0]).toBe('## Goal, as I see it')
+    expect(after.text).toContain('## Changed course')
+    expect(after.spans).toEqual([
+      { from: 0, to: 1, by: `user:${s.host.principal.subject}` },
+    ])
+  })
+
+  it('J7/J8 a blocked thread: a dot on its row and on its track, announced once; answering clears it', async () => {
+    const { s, wait, track, settled, marks, notes, computer, startTrack } =
+      await open()
+    const { tid, threads } = await startTrack()
+    const [sid, other] = threads
+    expect(track(tid)!.mark).toBeNull()
+    expect(s.list().blocked).toBe(0)
+    expect(notes).toEqual([])
+
+    s.send(sid, 'Restart the service, you have my permission to try')
     await computer.turn(sid)
     const askId = computer.ask(sid, {
       kind: 'approval',
@@ -217,15 +352,21 @@ describe('journeys', () => {
         input: { command: 'systemctl restart api' },
       },
     })
-    await wait(() => s.thread(sid)?.mark === 'needs')
-    expect(s.thread(sid)!.ask).toMatchObject({ id: askId, kind: 'approval' })
-    expect(s.list().needsYou).toBe(1)
-    // Home's row opens the conversation at the ask.
-    expect(s.home().needsYou).toMatchObject([{ kind: 'ask', id: askId, threadId: sid, atCall: askId }])
-    // Nobody was taken anywhere.
+    await wait(() => s.thread(sid)?.mark === 'blocked')
+    const ask = s.thread(sid)!.ask!
+    expect(ask).toMatchObject({ id: askId, kind: 'approval' })
+    expect(s.thread(sid)!.word).toBe('blocked on you')
+    expect(track(tid)!.mark).toBe('blocked')
+    expect(s.thread(other)!.mark).toBeNull()
+    expect(s.list().blocked).toBe(1)
+    // Nothing moved, and nobody was taken anywhere.
+    expect(track(tid)!.threads.map((t) => t.id)).toEqual(threads)
     expect(s.get().loc.thread).toBeNull()
     expect(notes.map((n) => n.threadId)).toEqual([sid])
-    expect(notes[0]).toMatchObject({ askId, choices: [{ id: 'allow' }, { id: 'deny' }] })
+    expect(notes[0]).toMatchObject({
+      askId,
+      choices: [{ id: 'allow' }, { id: 'deny' }],
+    })
 
     const seen = marks(sid)
     s.answer(sid, askId, { decision: 'allow' })
@@ -237,12 +378,13 @@ describe('journeys', () => {
     computer.end(sid)
     await wait(() => settled(sid))
     expect(s.thread(sid)!.mark).toBeNull()
-    expect(s.list().needsYou).toBe(0)
-    expect([...seen]).not.toContain('needs')
+    expect(track(tid)!.mark).toBeNull()
+    expect(s.list().blocked).toBe(0)
+    expect([...seen]).not.toContain('blocked')
     expect(notes).toHaveLength(1)
   })
 
-  it('J4 a finished thread: a ring and a suggestion on home; Done, Undo, and a reply returns it to working', async () => {
+  it('J9 a thread with a pull request: ring, cleared by reading; Done, Undo, and a reply returns it to working', async () => {
     const { s, wait, loose, settled, marks, agent, turn } = await open()
     const sid = s.start('Open a PR for the slow query', { open: false })
     const pr = makeId('res')
@@ -253,6 +395,10 @@ describe('journeys', () => {
         ref: 'https://github.com/acme/app/pull/7',
         title: 'Index the slow query',
       })
+      await agent(sid, 'PUT', `/work/threads/${sid}/ready`, {
+        what: 'The PR is ready to review',
+        resultId: pr,
+      })
       await agent(sid, 'POST', '/work/proposals', {
         proposalId: makeId('prp'),
         kind: 'done',
@@ -260,30 +406,41 @@ describe('journeys', () => {
         what: 'Opened the PR',
       })
     })
-    await wait(() => settled(sid) && loose(sid)?.mark === 'finished')
+    await wait(
+      () =>
+        settled(sid) &&
+        loose(sid)?.mark === 'ready' &&
+        loose(sid)!.proposals.length,
+    )
     const t = loose(sid)!
+    expect(t.word).toBe('ready for you')
     expect(t.unread).toBe(true)
     expect(t.results.map((r) => r.type)).toEqual(['pr'])
-    expect(t.finish?.type).toBe('done')
-    expect(s.home().suggested.length + s.home().needsYou.length).toBeGreaterThan(0)
+    expect(t.readyResult).toBe(pr)
+    expect(t.proposals.map((p) => p.type)).toEqual(['done'])
 
+    // A look is not acceptance (R7): the ring and the bold go, nothing else.
     s.openThread(sid)
-    await wait(() => loose(sid)?.unread === false && !s.get().pending.length)
-    // A look is not acceptance: it is still finished, not done.
-    expect(loose(sid)).toMatchObject({ done: false, mark: 'finished' })
+    await wait(() => loose(sid)?.mark === null && !s.get().pending.length)
+    expect(loose(sid)).toMatchObject({
+      unread: false,
+      done: false,
+      readyResult: null,
+    })
+    expect(loose(sid)!.proposals).toHaveLength(1)
 
     s.done(sid)
-    // At once: out of the open list, and the person is home.
-    expect(loose(sid)).toBeUndefined()
-    expect(s.get().loc.thread).toBeNull()
+    // At once: out of the open list, and the person is on the start box.
+    expect(s.list().threads).toEqual([])
+    expect(s.get().loc).toMatchObject({ thread: null, start: true })
     expect(s.get().toasts.slice(-1)[0]).toMatchObject({ text: 'Marked done' })
-    await wait(() => !s.get().pending.length)
-    expect(s.list().done.map((x) => x.id)).toEqual([sid])
+    await wait(() => !s.get().pending.length && s.list().earlier === 1)
+    expect(s.list().threads).toEqual([])
 
     expect(s.undoLast()).toBe(true)
     await wait(() => loose(sid) && !s.get().pending.length)
-    expect(loose(sid)).toMatchObject({ done: false })
-    expect(s.list().done).toEqual([])
+    expect(loose(sid)).toMatchObject({ done: false, mark: null })
+    expect(s.list().earlier).toBe(0)
 
     const seen = marks(sid)
     s.send(sid, 'also handle the empty case')
@@ -293,23 +450,72 @@ describe('journeys', () => {
     expect(loose(sid)!.done).toBe(false)
   })
 
-  it('J5 moving a thread under another shows at once, and out again', async () => {
-    const { s, wait, loose, settled, turn } = await open()
-    const a = s.start('Build the billing page', { open: false })
-    const b = s.start('Wire the billing API', { open: false })
-    await turn(a, 'On it.')
-    await turn(b, 'On it.')
-    await wait(() => settled(a) && settled(b))
+  it('J11 the track’s agent suggests done: a ring on the track; Done closes it', async () => {
+    const { s, wait, track, agent, startTrack } = await open()
+    const { tid, lead, threads } = await startTrack()
+    expect(track(tid)!.mark).toBeNull()
 
-    // Under its own child is refused here, not sent.
-    s.place(b, a)
-    expect(s.thread(b)!.parent).toBe(a)
-    expect(loose(b)).toBeUndefined()
-    expect(s.thread(a)!.thing).toBe(true)
-    expect(s.under(a).open.map((t) => t.id)).toEqual([b])
-    expect(s.targets(a).map((t) => t.id)).not.toContain(b)
-    s.place(a, b)
-    expect(s.get().toasts.slice(-1)[0]).toMatchObject({ text: 'A thread cannot go under one of its own', tone: 'error' })
+    for (const sid of threads) s.done(sid)
+    await wait(
+      () => !s.get().pending.length && track(tid)!.threads.length === 0,
+    )
+    await agent(lead, 'POST', '/work/proposals', {
+      proposalId: makeId('prp'),
+      kind: 'done',
+      target: tid,
+      what: 'The billing page is live',
+    })
+    await wait(() => track(tid)?.proposals.length)
+    const k = track(tid)!
+    expect(k.proposals.map((p) => p.type)).toEqual(['done'])
+    expect(k.mark).toBe('ready')
+
+    s.accept(k.proposals[0].id)
+    await wait(() => !track(tid) && !s.get().pending.length)
+    expect(s.list().tracks).toEqual([])
+    expect(s.list().earlierTracks.map((x) => x.id)).toEqual([tid])
+    expect(s.list().earlierTracks[0]).toMatchObject({ done: true, mark: null })
+  })
+
+  it('J11 Keep open: the ring clears and the track stays', async () => {
+    const { s, wait, track, agent, startTrack } = await open()
+    const { tid, lead } = await startTrack()
+    await agent(lead, 'POST', '/work/proposals', {
+      proposalId: makeId('prp'),
+      kind: 'done',
+      target: tid,
+      what: 'The billing page is live',
+    })
+    await wait(() => track(tid)?.mark === 'ready')
+    const p = track(tid)!.proposals[0]
+
+    // What the Keep open button does.
+    s.trackKeep(tid, true)
+    s.dismissProposal(p.id)
+    expect(track(tid)).toMatchObject({ mark: null, keep: true })
+    await wait(() => !s.get().pending.length)
+    await wait(() => track(tid)!.proposals.length === 0)
+    expect(track(tid)).toMatchObject({ mark: null, keep: true, done: false })
+    expect(s.list().earlierTracks).toEqual([])
+  })
+
+  it('J13 a done track reopens on a message in one of its threads', async () => {
+    const { s, wait, track, turn, startTrack } = await open()
+    const { tid, threads } = await startTrack()
+    s.openTrack(tid)
+    s.trackDone(tid)
+    // At once, and the person lands on the start box (A11).
+    expect(s.list().tracks).toEqual([])
+    expect(s.get().loc).toMatchObject({ track: null, start: true })
+    await wait(() => !s.get().pending.length && s.list().earlierTracks.length)
+    expect(s.list().earlierTracks[0]).toMatchObject({ id: tid, done: true })
+
+    s.send(threads[0], 'One more thing: the totals are off')
+    await turn(threads[0], 'Fixed the totals.')
+    await wait(() => track(tid))
+    expect(track(tid)!.done).toBe(false)
+    expect(s.list().earlierTracks).toEqual([])
+    await wait(() => track(tid)!.threads.some((t) => t.id === threads[0]))
   })
 
   it('offline: an action shows at once and is confirmed after the connection returns', async () => {
@@ -318,7 +524,7 @@ describe('journeys', () => {
     await turn(sid, 'The cache is cold.')
     await wait(() => settled(sid))
     const title = async () => {
-      const frame = (await (await me.fetch('/feed?kinds=session&things=1')).json()) as {
+      const frame = (await (await me.fetch('/feed?kinds=session')).json()) as {
         rows: { id: string; title: string }[]
       }
       return frame.rows.find((r) => r.id === sid)?.title
@@ -336,7 +542,10 @@ describe('journeys', () => {
 
     net.offline(false)
     // The client tries again 1 to 5 seconds after the connection drops.
-    await until(() => s.get().status === 'online' && !s.get().pending.length, 20_000)
+    await until(
+      () => s.get().status === 'online' && !s.get().pending.length,
+      20_000,
+    )
     expect(await title()).toBe('Slow builds')
     expect(loose(sid)!.title).toBe('Slow builds')
     expect(s.get().toasts.filter((t) => t.tone === 'error')).toEqual([])
@@ -348,117 +557,35 @@ describe('journeys', () => {
     await turn(sid, 'The cache is cold.')
     await wait(() => settled(sid))
 
-    // Under a thread the server does not have: what the surface's own check cannot see.
-    s.client.mutate('thread.place', { sid, parent: 'cs_0000000000000000' }).settled.catch(() => {})
+    const missing = makeId('trk')
+    s.place(sid, missing)
     // Shown as asked, until the server says no.
-    expect(s.thread(sid)!.session.parentSession).toBe('cs_0000000000000000')
+    expect(loose(sid)).toBeUndefined()
+    expect(s.thread(sid)!.trackId).toBe(missing)
 
     await wait(() => failures.length)
-    expect(failures[0].entry).toMatchObject({ kind: 'mutation', name: 'thread.place' })
+    expect(failures[0].entry).toMatchObject({
+      kind: 'mutation',
+      name: 'thread.place',
+    })
     expect(s.get().pending).toEqual([])
     expect(loose(sid)).toBeDefined()
-    expect(s.thread(sid)!.session.parentSession).toBeNull()
+    expect(s.thread(sid)!.trackId).toBeNull()
     const said = s.get().toasts.filter((t) => t.tone === 'error')
     expect(said).toHaveLength(1)
     expect(said[0].text).toMatch(/^Could not move it: /)
   })
 
-  it('J5 the move is kept by the server, and Undo moves it back', async () => {
-    const { s, wait, loose, settled, turn } = await open()
-    const a = s.start('Build the billing page', { open: false })
-    const b = s.start('Wire the billing API', { open: false })
-    await turn(a, 'On it.')
-    await turn(b, 'On it.')
-    await wait(() => settled(a) && settled(b))
-
-    s.place(b, a)
-    await wait(() => !s.get().pending.length)
-    // What the server holds, with nothing of ours on top.
-    expect(s.get().base.session.get(b)!.parentSession).toBe(a)
-    expect(s.get().base.session.get(a)!.thingSince).toBeTruthy()
-    expect(s.list().things.map((t) => t.id)).toEqual([a])
-    expect(s.under(a).open.map((t) => t.id)).toEqual([b])
-
-    expect(s.undoLast()).toBe(true)
-    await wait(() => !s.get().pending.length)
-    expect(s.get().base.session.get(b)!.parentSession).toBeNull()
-    expect(loose(b)).toBeDefined()
-    // Once a thing, a thing: it stays under Things with nothing under it.
-    expect(s.under(a).open).toEqual([])
-  })
-
-  it('J6 an agent starts a thread under its own; Done on the thing closes both, and one Undo opens both', async () => {
-    const { s, wait, settled, agent, turn, computer } = await open()
-    const top = s.start('Ship the billing page', { open: false })
-    let child = ''
-    await turn(top, 'Started a thread for the API.', async () => {
-      const r = await agent<{ session: { id: string } }>(top, 'POST', '/sessions', { input: 'Wire the billing API' })
-      child = r.session.id
-    })
-    await wait(() => settled(top) && s.thread(child))
-    expect(s.thread(child)!.parent).toBe(top)
-    expect(s.thread(top)!.thing).toBe(true)
-    // The child asks; its need is on home under the thing.
-    const t = await computer.turn(child)
-    expect(t.input).toBe('Wire the billing API')
-    await agent(child, 'PUT', `/work/threads/${child}/attention`, { what: 'Which currency?' })
-    await wait(() => s.home().needsYou.some((r) => r.threadId === child && r.topId === top))
-
-    s.done(top)
-    expect(s.get().toasts.slice(-1)[0]).toMatchObject({ text: 'Marked done, with 1 under it' })
-    await wait(() => !s.get().pending.length)
-    expect(s.get().base.session.get(top)!.doneAt).toBeTruthy()
-    expect(s.get().base.session.get(child)!.doneAt).toBeTruthy()
-    // What it asked went with it.
-    expect(s.home().needsYou).toEqual([])
-    const sent = s.client.pending().get().length
-
-    expect(s.undoLast()).toBe(true)
-    await wait(() => s.get().base.session.get(top)?.doneAt === null && !s.get().pending.length)
-    expect(sent).toBe(0)
-    expect(s.get().base.session.get(child)!.doneAt).toBeNull()
-    // One operation taken back, the need with it.
-    const undone = [...s.get().base.op.values()].filter((o) => o.undoneBy)
-    expect(undone.map((o) => o.name)).toEqual(['thread.done'])
-    await wait(() => s.home().needsYou.some((r) => r.threadId === child))
-  })
-
-  it('J7 a need with options is answered from home, and opening it lands on the call that raised it', async () => {
-    const { s, wait, agent, computer } = await open()
-    const sid = s.start('Migrate the database', { open: false })
-    const t = await computer.turn(sid)
-    expect(t.input).toBe('Migrate the database')
-    await agent(sid, 'PUT', `/work/threads/${sid}/attention`, {
-      what: 'Drop the old column?',
-      options: [{ label: 'Drop it', then: 'The column goes' }, { label: 'Keep it' }],
-      recommend: 1,
-      holds: 'the migration',
-    })
-    await wait(() => s.home().needsYou.length === 1)
-    const row = s.home().needsYou[0]
-    expect(row).toMatchObject({ kind: 'need', threadId: sid, what: 'Drop the old column?', holds: 'the migration' })
-    expect(s.thread(sid)!.mark).toBe('needs')
-    const need = s.get().rows.need.get(row.id)!
-    expect(need.options?.map((o) => o.label)).toEqual(['Drop it', 'Keep it'])
-
-    s.openThread(row.threadId, { at: row.atSeq, call: row.atCall })
-    expect(s.get().arrive).toMatchObject({ sid, at: row.atSeq, call: row.atCall })
-    s.openHome()
-    // Opened again from the list, it is at its end: the arrival was once.
-    expect(s.get().arrive).toBeNull()
-
-    s.answerNeed(need.id, { option: 1 })
-    // At once.
-    expect(s.home().needsYou).toEqual([])
-    await wait(() => !s.get().pending.length)
-    expect(s.get().base.need.get(need.id)).toMatchObject({ state: 'answered', answer: { option: 1 } })
-    // The agent is told: the answer is its next message.
-    computer.say(sid, 'Asked.')
-    computer.end(sid)
-    const next = await computer.turn(sid)
-    expect(next.input).toMatch(/Keep it/)
-  })
-
-  it.todo('a thread read and aged goes under Earlier: a server clock rule (Org tests), not the surface’s')
-  it.todo('merging the pull request makes the thread done: the merge arrives from GitHub, which the stack does not run')
+  it.todo(
+    'J2 a read thread goes under Earlier once aged: a server clock rule (Org tests), not the surface’s',
+  )
+  it.todo(
+    'J9 merging the pull request makes the thread done: the merge arrives from GitHub, which the stack does not run',
+  )
+  it.todo(
+    'J6 a one-line question to the start box becomes a thread: covered by J1, there is no second action',
+  )
+  it.todo(
+    'J8 clicking the notification opens the thread at the block: Host.onOpen is the host’s to call; at the block is the UI’s',
+  )
 })

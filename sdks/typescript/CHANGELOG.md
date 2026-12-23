@@ -10,11 +10,12 @@
   never waking the machine) and `SessionsPage` (`GET /sessions` with
   `archived=all` and `parent`; each session's `parentSession` and `trackId`).
 
-- `@opencomputer/sdk/computer`: the client says it reads threads with parents:
-  `things: true` in its `hello`, and `things=1` on its reads of `/feed`,
-  `/work/threads` and `/work/search`. A server sends a client that does not
-  say so the rows from before them (`track` and `place`), so a client built
-  on 3.3 keeps working after the server's copy.
+- `@opencomputer/sdk/computer`: `ClientOptions.things`, off by default. A
+  client that sets it says it reads threads with parents: `things: true` in
+  its `hello`, and `things=1` on its reads of `/feed`, `/work/threads` and
+  `/work/search`. A server sends a client that does not say so the rows from
+  before them (`track` and `place`), so a client built on 3.3 keeps working
+  after the server's copy.
 
 - `@opencomputer/sdk/computer`: `FeedFrame.counts.doneEarlier`, how many of the
   top-level threads out of the snapshot are Done, and `done=1|0` on

@@ -90,7 +90,7 @@ export function createCtx(o: ClientOptions): Ctx {
     },
     written: () => chain,
     async request(path, init) {
-      const res = await o.fetch(announced(path, init), init);
+      const res = await o.fetch(o.things ? announced(path, init) : path, init);
       let body: unknown = null;
       try {
         body = await res.json();
@@ -105,9 +105,9 @@ export function createCtx(o: ClientOptions): Ctx {
 }
 
 /**
- * A read of the feed or of threads says this client reads threads with parents (`things=1`). A server
- * sends a client that does not say so the rows from before them (tracks and places), so one built
- * before this keeps working.
+ * With `ClientOptions.things`: a read of the feed or of threads says this client reads threads with
+ * parents (`things=1`). A server sends a client that does not say so the rows from before them
+ * (tracks and places).
  */
 export function announced(path: string, init?: RequestInit): string {
   if (init?.method !== undefined && init.method !== "GET") return path;

@@ -73,6 +73,15 @@ describe('a refused message', () => {
     s.close()
   })
 
+  it("goes back in its track's box when it was to the track's agent", async () => {
+    feedRows = [{ kind: 'track', id: 'trk_1', version: 1, agentSession: 'cs_agent', name: 'T' } as unknown as Row]
+    const { s } = await open()
+    fail(refused(turn('cs_agent', 'next step'), 'conflict'))
+    expect(s.get().drafts['k:trk_1']).toBe('next step')
+    feedRows = []
+    s.close()
+  })
+
   it('goes back in the start box when it started a thread', async () => {
     feedRows = []
     const { s } = await open()

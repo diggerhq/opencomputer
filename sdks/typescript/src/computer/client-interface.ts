@@ -116,6 +116,12 @@ export interface ClientOptions {
    * Default: the global `fetch`, which reports no progress.
    */
   uploadTo?(url: string, req: UploadRequest): Promise<Response>;
+  /**
+   * This client reads threads with parents (design 026): it says `things: true` in its `hello` and
+   * `things=1` on its reads of `/feed`, `/work/threads` and `/work/search`. Default: false, the rows
+   * of tracks and places. A server that does not know of it ignores both.
+   */
+  things?: boolean;
   /** Keep a session's events in `storage` (section 26.3's "Remember this device"). Default: memory only. */
   keepEvents?: boolean;
   /** Runs `fn` as the one sender across tabs; a Web Lock in a browser. Default: runs it at once. */

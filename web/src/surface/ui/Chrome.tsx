@@ -66,18 +66,19 @@ export function Toasts() {
 // Spec section 12.
 const KEYS: [string, string[]][] = [
   ['Move in the list', ['J', 'K']],
-  ['Home', ['H']],
-  ['New thread', ['N']],
+  ['New', ['N']],
+  ['New track', ['⇧N']],
   ['Start from anywhere', ['⌘K']],
   ['Reply', ['R']],
   ['Done', ['E']],
   ['Merge the pull request, when a thread suggests done', ['M']],
   ['Undo', ['Z']],
+  ['Put the thread in a track', ['T']],
   ['Review changes', ['Space']],
   ['Summary or full diff, in a review', ['F']],
-  ['Inspect: every thread, raw', ['I']],
+  ['Layout', ['1', '2', '3']],
   ['Hide or show the list', ['[']],
-  ['Hide or show the side column, on a thread', [']']],
+  ['Hide or show the side pane, on a track', [']']],
   ['Close one layer', ['Esc']],
   ['This sheet', ['?']],
 ]

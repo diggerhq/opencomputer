@@ -39,7 +39,7 @@ interface World {
 
 function connect(w: Pick<World, "me" | "net">, storage: Storage, more: Partial<ClientOptions> = {}): Client {
   const { org, subject } = w.me.principal;
-  const client = createClient({ principal: { org, subject }, fetch: w.net.fetch, connect: w.net.connect, storage, setTimeout: fast, ...more });
+  const client = createClient({ principal: { org, subject }, fetch: w.net.fetch, connect: w.net.connect, storage, setTimeout: fast, things: true, ...more });
   open.push(client);
   return client;
 }

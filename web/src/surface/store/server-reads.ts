@@ -24,24 +24,23 @@ export function serverReads({
   const set = store.setState
   // One read of the capabilities at a time, whoever asks.
   let capabilities: Promise<Capabilities> | null = null
-  async function loadFold(next: 'earlierNext' | 'doneNext', done: '0' | '1', failed: string) {
-    const before = get()[next]
-    if (before === null) return
-    const q = new URLSearchParams({ earlier: '1', done, limit: '50' })
-    if (before) q.set('before', before)
-    try {
-      const page = await client.read<ThreadsPage>(`/work/threads?${q}`)
-      set({ [next]: page.next } as Pick<State, typeof next>)
-      addUnder(page.rows)
-    } catch {
-      // Offline: the fold shows what is held. Online, a failed read says so.
-      if (get().status === 'online') toast({ text: failed, tone: 'error' })
-    }
-  }
   return {
-    // Each fold reads its own pages, so what a fold counts is what opens under it.
-    loadEarlier: () => loadFold('earlierNext', '0', 'Could not load earlier threads'),
-    loadDone: () => loadFold('doneNext', '1', 'Could not load done threads'),
+    async loadEarlier(tid?: string) {
+      const key = tid ?? ''
+      const before = get().earlierNext[key]
+      if (before === null) return
+      const q = new URLSearchParams({ earlier: '1', limit: '50' })
+      if (tid) q.set('track', tid)
+      if (before) q.set('before', before)
+      try {
+        const page = await client.read<ThreadsPage>(`/work/threads?${q}`)
+        set({ earlierNext: { ...get().earlierNext, [key]: page.next } })
+        addUnder(page.rows)
+      } catch {
+        // Offline: Earlier shows what is held. Online, a failed read says so.
+        if (get().status === 'online') toast({ text: 'Could not load earlier threads', tone: 'error' })
+      }
+    },
     async search(q: string) {
       const reply = await client.read<SearchReply>(`/work/search?q=${encodeURIComponent(q)}&limit=20`)
       addUnder(reply.rows)

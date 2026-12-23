@@ -196,8 +196,11 @@ describe('Review summary', () => {
     computer.say(sid, 'Done, and up as PR #1.')
     computer.end(sid)
     const pr = () =>
-      s.thread(sid)?.results.find((r) => r.type === 'pr')
-    await settle(() => !!pr(), 'the PR')
+      s
+        .list()
+        .threads.find((t) => t.id === sid)
+        ?.results.find((r) => r.type === 'pr')
+    await settle(() => !!pr() && s.thread(sid)?.mark === 'ready', 'the PR')
 
     const client = new QueryClient({
       defaultOptions: { queries: { retry: false } },

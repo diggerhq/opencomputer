@@ -4,8 +4,7 @@ import type { State, Toast } from './surface-state'
 
 // `base` is the Doc the person started editing from. When the Doc moved
 // meanwhile, the save is merged three ways and sent again (spec 22.3);
-// overlapping lines keep the person's, and the thread's agent is told.
-// `sid`: the thread whose Doc it is (design 026 6.3).
+// overlapping lines keep the person's, and the track's agent is told.
 export async function saveMerged(
   { get, me, mutate, toast, send }: {
     get: () => State
@@ -14,7 +13,7 @@ export async function saveMerged(
     toast: (t: Omit<Toast, 'id'>) => void
     send: (sid: string, input: string) => void
   },
-  sid: string,
+  tid: string,
   text: string,
   base: { rev: number; text: string },
 ): Promise<{ conflicts: number }> {
@@ -28,13 +27,13 @@ export async function saveMerged(
     conflicts += m.conflicts
     from = { rev: theirs.rev, text: theirs.text }
   }
-  const now = get().rows.doc.get(sid)
+  const now = get().rows.doc.get(tid)
   if (now) onto(now)
   for (let tries = 0; ; tries++) {
-    const row = get().rows.doc.get(sid)
+    const row = get().rows.doc.get(tid)
     const spans = docSpans(row, from.text, ours, `user:${me}`)
     try {
-      await mutate('doc.save', { sid, baseRev: from.rev, text: ours, spans }).settled
+      await mutate('doc.save', { tid, baseRev: from.rev, text: ours, spans }).settled
       break
     } catch (e) {
       const d = e instanceof Refused && e.code === 'conflict' ? (e.detail as { rev?: number; text?: string } | undefined) : undefined
@@ -46,9 +45,10 @@ export async function saveMerged(
     }
   }
   if (conflicts) {
-    if (get().rows.session.has(sid))
+    const agent = get().rows.track.get(tid)?.agentSession
+    if (agent)
       send(
-          sid,
+          agent,
           `I edited the Doc while you were changing it. Where we both changed the same lines (${conflicts === 1 ? 'one place' : `${conflicts} places`}), I kept mine.`,
       )
     toast({ text: 'Saved. Where you and the agent changed the same lines, yours were kept' })

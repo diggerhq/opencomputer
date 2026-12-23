@@ -22,7 +22,7 @@ export function ResultIcon({
 }) {
   return ring ? (
     <span className="inline-flex size-3.5 flex-none items-center justify-center">
-      <Mk mark="finished" />
+      <Mk mark="ready" />
     </span>
   ) : (
     <span className="text-muted-foreground inline-flex flex-none">

@@ -20,9 +20,9 @@ import {
   MarkdownLinkContext,
   type MarkdownLink,
 } from '@/managed-agents/markdown-link'
-import { useConversation, useS, useSurface } from '../hooks'
+import { useConversation, useSurface } from '../hooks'
+import { GROUP, ThreadGroup } from './ThreadRows'
 import {
-  anchorKey,
   formatDuration,
   type Entry,
   type Item,
@@ -52,7 +52,6 @@ const places = new Map<
 >()
 
 const WARN = 'text-status-pending'
-const GROUP = 'max-w-180 divide-y overflow-hidden rounded-lg border bg-card'
 const LINK =
   'text-foreground hover:decoration-muted-foreground underline underline-offset-2'
 
@@ -77,6 +76,20 @@ function dayLabel(iso: string): string {
 
 function Line({ item }: { item: Extract<Item, { kind: 'line' }> }) {
   const surface = useSurface()
+  // What the track started since, while the person is asked about it (T8u).
+  const [started, setStarted] = useState<string[] | null>(null)
+  const undo = (id: string) => {
+    const s = surface.get()
+    const op = s.rows.op.get(id)
+    const others =
+      op?.name === 'track.create' && op.trackId
+        ? [...s.rows.place.values()]
+            .filter((p) => p.trackId === op.trackId && p.id !== op.sessionId)
+            .map((p) => p.id)
+        : []
+    if (others.length) setStarted(others)
+    else surface.undo(id)
+  }
   return (
     <div
       className={cn(
@@ -86,11 +99,34 @@ function Line({ item }: { item: Extract<Item, { kind: 'line' }> }) {
     >
       <span className="min-w-0">
         <Rich text={item.text} />
-        {item.undo && (
+        {item.undo && !started && (
           <>
             {' · '}
-            <button className={LINK} onClick={() => surface.undo(item.undo!)}>
+            <button className={LINK} onClick={() => undo(item.undo!)}>
               Undo
+            </button>
+          </>
+        )}
+        {item.undo && started && (
+          <>
+            {` · It started ${started.length} more: `}
+            <button className={LINK} onClick={() => surface.undo(item.undo!)}>
+              keep{' '}
+              {started.length === 1 ? 'it on its own' : 'them on their own'}
+            </button>
+            {' · '}
+            <button
+              className={LINK}
+              onClick={() => {
+                for (const sid of started) surface.deleteThread(sid)
+                surface.undo(item.undo!)
+              }}
+            >
+              stop and remove {started.length === 1 ? 'it' : 'them'}
+            </button>
+            {' · '}
+            <button className={LINK} onClick={() => setStarted(null)}>
+              cancel
             </button>
           </>
         )}
@@ -317,7 +353,7 @@ function SubagentGroup({ subs }: { subs: SubRow[] }) {
   )
 }
 
-// A subagent's row: mark, name, a line. No time while it
+// The track's thread row (ThreadRows): mark, name, a line. No time while it
 // runs, since the turn's live line ticks; how long it took once it has ended.
 // Opened in place: what kind it is and what it spent, its steps and answer.
 function SubagentRow({ row: r }: { row: SubRow }) {
@@ -651,6 +687,8 @@ const ItemView = memo(function ItemView({ item }: { item: Item }) {
       return <SubagentGroup subs={item.subs} />
     case 'line':
       return <Line item={item} />
+    case 'threads':
+      return <ThreadGroup ids={item.ids} />
   }
 }, sameItem)
 
@@ -674,6 +712,7 @@ const pullLink: MarkdownLink = (href, plain) => (
 
 export function Conversation(props: {
   sid: string
+  trackId?: string
   children?: ReactNode
   id?: string
   // Short feeds sit on the composer. Long ones scroll upward from there.
@@ -694,15 +733,16 @@ export function Conversation(props: {
 
 function Transcript(props: {
   sid: string
+  trackId?: string
   children?: ReactNode
   id?: string
   anchor?: 'end'
   page?: number
 }) {
-  const { sid, children, id, anchor, page = PAGE } = props
+  const { sid, trackId, children, id, anchor, page = PAGE } = props
   // A short view of a conversation keeps its own place.
   const key = page === PAGE ? sid : `${sid}:${page}`
-  const convo = useConversation(sid)
+  const convo = useConversation(sid, trackId)
   // What the agent has not read yet waits by the composer, and joins the
   // conversation where the agent reads it (work 134).
   const { items, waiting } = useMemo(
@@ -820,28 +860,6 @@ function Transcript(props: {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
-  // Arriving from home at a place in it (a need's call, an ask): scrolled to the middle and marked, once.
-  const arrive = useS((s) => (s.arrive?.sid === sid ? s.arrive : null))
-  const events = useS((s) => s.convos[sid]?.events)
-  const handled = useRef(0)
-  const [flash, setFlash] = useState<string | null>(null)
-  useEffect(() => {
-    if (!arrive || handled.current === arrive.n || !events) return
-    const k = anchorKey(items, events, arrive.at, arrive.call)
-    if (!k) return
-    const idx = items.findIndex((i) => i.key === k)
-    if (idx < items.length - n) return setN(items.length - idx + 1)
-    const row = rows.findIndex((r) => r.key === k)
-    if (row < 0) return
-    handled.current = arrive.n
-    pin(false)
-    v.scrollToIndex(row, { align: 'center' })
-    setFlash(k)
-    const t = setTimeout(() => setFlash(null), 1600)
-    return () => clearTimeout(t)
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [arrive, events, items, n])
-
   const onScroll = () => {
     const el = ref.current
     if (!el) return
@@ -892,18 +910,10 @@ function Transcript(props: {
                       'absolute top-0 left-0 flex w-full flex-col',
                       it.index > 0 && 'pt-4',
                     )}
-                    data-arrived={flash === row.key || undefined}
                     style={{ transform: `translateY(${it.start}px)` }}
                   >
                     {row.item ? (
-                      <div
-                        className={cn(
-                          flash === row.key &&
-                            'animate-arrive -mx-2 rounded-md px-2',
-                        )}
-                      >
-                        <ItemView item={row.item} />
-                      </div>
+                      <ItemView item={row.item} />
                     ) : (
                       <DayLine at={row.day!} />
                     )}

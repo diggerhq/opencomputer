@@ -111,12 +111,7 @@ export function desktopHost(oc: Bridge): Host {
       set(l) {
         loc = l
         const path = l.thread ? `/t/${l.thread}` : l.track ? `/k/${l.track}` : l.start ? '/new' : '/'
-        const q = new URLSearchParams()
-        if (l.result) q.set('r', l.result)
-        if (l.thread && l.at !== null) q.set('at', String(l.at))
-        if (l.thread && l.call) q.set('call', l.call)
-        const qs = q.toString()
-        oc.send({ t: 'location', path: qs ? `${path}?${qs}` : path })
+        oc.send({ t: 'location', path: l.result ? `${path}?r=${l.result}` : path })
       },
       onChange(cb) {
         moved.add(cb)

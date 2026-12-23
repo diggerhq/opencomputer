@@ -122,6 +122,7 @@ export default function Inspect({ host, base }: { host: Host; base: string }) {
       fetch: (path, init) => host.api.fetch(path, init),
       connect: () => host.connect(),
       storage: memoryStorage(),
+      things: true,
     })
     // The client is an external system made here and closed in the cleanup.
     // eslint-disable-next-line react-hooks/set-state-in-effect

@@ -1,79 +1,30 @@
-import { derive } from '@opencomputer/sdk/computer'
 import type { Surface } from '../store/surface-store'
-import { ixOf, type ThreadView } from '../store/views'
-import type { Ask } from './use-confirm'
+import type { ThreadView } from '../store/views'
 
 // What a thread's rows and panes do on the person's click or reply.
 
-// A typed reply answers every open need of the thread (design 026 5.2); else, to a single open
-// question, it is its answer (T3). One with files is a message, since an answer carries none.
+// A thread in a track opens its details in the track's side pane (work 155).
+// On a phone, where the pane is a sheet, it opens on its own.
+export function openFromTrack(surface: Surface, sid: string) {
+  if (window.matchMedia('(max-width: 700px)').matches) surface.openThread(sid)
+  else surface.openDetails(sid)
+}
+
+// A typed reply to a single open question is its answer (T3); one with
+// files is a message, since an answer carries none.
 export function replyTo(surface: Surface, thread: ThreadView) {
   const sid = thread.id
   return (text: string, e: { meta: boolean }) => {
-    const files = surface.get().draftAttachments[`t:${sid}`]?.length
-    if (thread.needs.length && !files) {
-      for (const n of thread.needs) surface.answerNeed(n.id, { text })
-      return
-    }
     const ask = thread.ask
     const qs =
       ask?.kind === 'question'
         ? ((ask.question?.questions ?? []) as { id?: string }[])
         : []
+    const files = surface.get().draftAttachments[`t:${sid}`]?.length
     if (ask && qs.length === 1 && !files)
       surface.answer(sid, ask.id, {
         answers: [{ questionId: qs[0].id ?? '0', choices: [], text }],
       })
     else surface.send(sid, text, { now: e.meta, draftKey: `t:${sid}` })
-  }
-}
-
-const listed = (titles: string[]) =>
-  titles.length <= 3
-    ? titles.join(', ')
-    : `${titles.slice(0, 3).join(', ')} and ${titles.length - 3} more`
-
-// Done, said first when it closes more than this thread (design 026 5.4) or it waits on the person.
-// Returns the question to ask, or null when it can be done at once.
-export function doneAsk(surface: Surface, thread: ThreadView): Ask | null {
-  const rows = surface.get().rows
-  const under = derive.closedByDone(ixOf(rows), thread.id).threads
-  const done = () => surface.done(thread.id)
-  if (under.length)
-    return {
-      title: `Mark "${thread.title}" done, with ${under.length} under it?`,
-      description: `${listed(under.map((t) => rows.session.get(t.id)?.title || 'New thread'))} ${under.length === 1 ? 'is' : 'are'} closed with it. Anything still working stops. Undo opens them again.`,
-      confirmLabel: 'Mark all done',
-      onConfirm: done,
-    }
-  if (thread.mark === 'needs')
-    return {
-      title: `"${thread.title}" is waiting on you`,
-      description: 'Mark it done anyway?',
-      confirmLabel: 'Mark done',
-      onConfirm: done,
-    }
-  return null
-}
-
-// Delete: with threads under it, the person chooses whether they go too or move to the top.
-export function deleteAsk(surface: Surface, thread: ThreadView): Ask {
-  const kids = derive.descendantsOf(ixOf(surface.get().rows), thread.id).length
-  if (!kids)
-    return {
-      title: `Delete "${thread.title}"?`,
-      description: 'This cannot be undone.',
-      confirmLabel: 'Delete',
-      destructive: true,
-      onConfirm: () => surface.deleteThread(thread.id),
-    }
-  const n = kids === 1 ? 'the thread under it' : `the ${kids} threads under it`
-  return {
-    title: `Delete "${thread.title}"?`,
-    description: `This cannot be undone. Delete only this, and ${n} ${kids === 1 ? 'moves' : 'move'} to the top of the list; or delete ${kids === 1 ? 'it' : 'them'} too.`,
-    confirmLabel: kids === 1 ? 'Delete both' : 'Delete all',
-    destructive: true,
-    onConfirm: () => surface.deleteThread(thread.id, 'delete'),
-    alt: { label: 'Delete only this', onConfirm: () => surface.deleteThread(thread.id, 'keep') },
   }
 }

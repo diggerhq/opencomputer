@@ -626,7 +626,7 @@ function Summary({
                 {p.eye.length > 0 && (
                   <>
                     {' '}
-                    <Mk mark="needs" small className="ml-1 align-[1px]" />
+                    <Mk mark="blocked" small className="ml-1 align-[1px]" />
                   </>
                 )}
                 <span className="mt-1.5 flex h-[3px] w-full gap-0.5">
@@ -674,7 +674,7 @@ function Summary({
                   title={e.path ? 'Open in the full diff' : undefined}
                   onClick={() => (e.path ? toFull(e.path) : go(i))}
                 >
-                  <Mk mark="needs" small className="-translate-y-px" />
+                  <Mk mark="blocked" small className="-translate-y-px" />
                   <span className="min-w-0 flex-1">
                     <Rich text={e.text} />
                     {e.path && (
