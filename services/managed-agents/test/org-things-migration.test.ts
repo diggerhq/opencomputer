@@ -9,6 +9,7 @@ import { addThings, completeFolded, STEPS } from "../src/actors/org/schema.js";
 import { isId } from "../src/ids/session-ids.js";
 import { emptySummary } from "../src/actors/org/summary.js";
 import { doc, docRevisions } from "../src/actors/org/work.js";
+import { rehearse, report } from "./things-rehearsal.js";
 
 /**
  * The step that makes tracks threads with parents (work 174 5.1), and its checks (5.2), on a store
@@ -411,8 +412,8 @@ describe("tracks become threads with parents (work 174 5.1)", () => {
         [2, `agent:${AG1}`, "Goal\nShip it"],
         [1, "user:usr_a", "Goal"],
       ]);
-      // 20: the stand is not carried; 21: a place's fields are, unchanged.
-      expect(Object.keys(thread(sql, AG1)!)).not.toContain("stand");
+      // 20: the stand is the thread's, for the clients that still read tracks; 21: a place's fields are carried, unchanged.
+      expect(sql.exec("SELECT id, stand, stand_at FROM session WHERE stand IS NOT NULL OR stand_at IS NOT NULL")).toEqual([{ id: AG1, stand: "Two threads running", stand_at: at - DAY }]);
       expect(thread(sql, BY_AGENT)).toMatchObject({ parent_session: AG1, placed_by: `agent:${AG1}`, position: 77, done_at: at - 6 * DAY, done_by: "user:usr_a", outcome: "merged", keep: 1, brought_back_at: at - 8 * DAY, earlier_at: null });
       // 22: what the step does not touch; a result is dated by its session.
       expect(all(sql, "read", "member, session_id")).toEqual(old.read);
@@ -434,8 +435,25 @@ describe("tracks become threads with parents (work 174 5.1)", () => {
       expect(meta.floor).toBe(meta.things);
       expect(sql.exec("SELECT COUNT(*) AS n FROM session WHERE version <= ?", VERSION)).toEqual([{ n: 0 }]);
       expect(await org.feed(A, { after: cursor.encode("f", [VERSION]) })).toEqual({ reset: true, cursor: null });
+      // A tab of the build before, open across the step: its cursor is reset, and what it reads then is
+      // tracks and places, each thread in the track it was in and the stand where it was.
+      expect(await org.feed(A, { after: cursor.encode("f", [VERSION]), legacy: true })).toEqual({ reset: true, cursor: null });
+      const before = await org.feed(A, { legacy: true });
+      if ("reset" in before) throw new Error("reset");
+      const sent = (kind: string) => Object.fromEntries(before.rows.filter((r) => r.kind === kind).map((r) => [r.id, r as Record<string, unknown>]));
+      expect(sent("track")[t(1)]).toMatchObject({ agentSession: AG1, name: "Dock", stand: "Two threads running", standAt: new Date(at - DAY).toISOString(), keep: true });
+      expect(sent("track")[t(3)]).toMatchObject({ stand: null, standAt: null });
+      const was = new Map((old.place as { session_id: string; track_id: string | null }[]).map((p) => [p.session_id, p.track_id]));
+      const listed = Object.values(sent("place")).filter((p) => was.has(p.id as string));
+      expect(listed.length).toBeGreaterThan(10);
+      for (const p of listed) expect(p.trackId, p.id as string).toBe(was.get(p.id as string));
+      // Under a thread of the track, as the build before listed them: in it when placed in it, loose when not.
+      expect([CHILD, DEEP_4, DEEP_5, OUTSIDE].map((id) => sent("place")[id]!.trackId)).toEqual([t(1), t(1), t(1), null]);
+      expect(sent("place")[OUTSIDE]).toMatchObject({ parentSession: IN_TRACK });
+      // A client of now is sent no stand.
       const snapshot = await org.feed(A, {});
       if ("reset" in snapshot) throw new Error("reset");
+      expect(JSON.stringify(snapshot.rows)).not.toContain("Two threads running");
       expect([...new Set(snapshot.rows.map((r) => r.kind))].sort()).toEqual(["doc", "machine", "need", "note", "op", "pref", "proposal", "read", "result", "session"]);
       // The start session nothing was sent to is not a thread; the alarm removes it by the ordinary delete.
       expect(snapshot.rows.filter((r) => r.kind === "session" && (r as { role?: unknown }).role !== null).map((r) => [r.id, (r as { role?: unknown }).role])).toEqual([[START_EMPTY, "start"]]);
@@ -503,6 +521,26 @@ describe("the checks of the migration (work 174 5.2)", () => {
       // The same again once the start sessions that never ran are removed.
       await org.alarm();
       expect(neededAfter(sql)).toEqual(before.set);
+    });
+  });
+
+  it("the rehearsal (scripts/rehearse-things.ts) passes every check on the fixture, and fails on a store that lost something", async () => {
+    await withActor("rehearsal", async (_org, sql) => {
+      fixture(sql, Date.now());
+      const checks = rehearse(sql);
+      expect(checks.filter((c) => !c.pass), report(checks)).toEqual([]);
+      expect(checks.length).toBeGreaterThanOrEqual(12);
+      expect(() => rehearse(sql)).toThrow("already copied");
+    });
+    await withActor("rehearsal-lost", async (_org, sql) => {
+      fixture(sql, Date.now());
+      // A store on which the step loses a proposal it should carry: the check says which.
+      sql.exec("CREATE TRIGGER lose AFTER UPDATE OF target ON proposal BEGIN UPDATE proposal SET state = 'void' WHERE id = NEW.id; END");
+      const checks = rehearse(sql);
+      const failed = checks.filter((c) => !c.pass);
+      expect(failed.map((c) => c.name)).toEqual(["nothing needing the person is lost: (thread, reason) before = after"]);
+      expect(failed[0]!.differs.every((d) => d.startsWith("lost: ") && d.includes(" proposes "))).toBe(true);
+      expect(report(checks)).toContain("1 of ");
     });
   });
 
@@ -643,6 +681,22 @@ describe("the checks of the migration (work 174 5.2)", () => {
       addThings(sql);
       expect(written(sql, at)).toEqual(logical);
       expect(sql.exec<{ things: number }>("SELECT things FROM meta")[0]!.things).toBeGreaterThan(first.meta![0]!.things as number);
+    });
+  });
+
+  it("a store copied before the stand had a column (a development stack) is given its tracks' stands, once", async () => {
+    await withActor("stand-late", async (org, sql) => {
+      const at = Date.now();
+      fixture(sql, at);
+      await org.feed(A, {});
+      sql.exec("ALTER TABLE session DROP COLUMN stand");
+      sql.exec("ALTER TABLE session DROP COLUMN stand_at");
+      completeFolded(sql);
+      expect(sql.exec("SELECT id, stand, stand_at FROM session WHERE stand IS NOT NULL OR stand_at IS NOT NULL")).toEqual([{ id: AG1, stand: "Two threads running", stand_at: at - DAY }]);
+      // A stand written since is not written over by the track's of before.
+      await org.mutate(A, { name: "track.set_stand", args: { tid: t(1), stand: "Merged" } });
+      completeFolded(sql);
+      expect(sql.exec("SELECT stand FROM session WHERE id = ?", AG1)).toEqual([{ stand: "Merged" }]);
     });
   });
 
