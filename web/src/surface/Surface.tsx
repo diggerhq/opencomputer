@@ -122,6 +122,15 @@ function Shell({
     : loc.track
       ? 'k'
       : 'new'
+  // Leaving the start box lands at full width: grown over 200ms, the new
+  // thread's header and composer sit narrow and left-aligned until the pane
+  // fills. Only moves between the two panes animate.
+  const [lastMode, setLastMode] = useState(mode)
+  const [instant, setInstant] = useState(false)
+  if (mode !== lastMode) {
+    setLastMode(mode)
+    setInstant(lastMode === 'new')
+  }
   const me = surface.host.name ?? ''
   const desktop = surface.host.platform === 'desktop'
 
@@ -267,13 +276,23 @@ function Shell({
               data-mode={mode}
             >
               <section
-                className={cn(PANE, 'bg-sidebar/50', TRACK[mode])}
+                className={cn(
+                  PANE,
+                  'bg-sidebar/50',
+                  TRACK[mode],
+                  instant && 'transition-none',
+                )}
                 id="track"
               >
                 {ready && trackId && <TrackPane key={trackId} tid={trackId} />}
               </section>
               <section
-                className={cn(PANE, '@container', THREAD[mode])}
+                className={cn(
+                  PANE,
+                  '@container',
+                  THREAD[mode],
+                  instant && 'transition-none',
+                )}
                 id="thread"
               >
                 {ready && loc.thread && (
