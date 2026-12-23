@@ -8,7 +8,8 @@
 // answers a failed result.
 
 import { randomUUID } from 'node:crypto';
-import { CloudError, type CloudApi } from './cloud.js';
+import { CloudError, type CloudApi, type CloudCall } from './cloud.js';
+import { type MutationArgs, type MutationName, mutationRequest } from './mutation-table.js';
 import type { RoleSpec } from '../protocol.js';
 import { CROCKFORD } from '../session-ids.js';
 import type { ToolCall, ToolResult } from './tool.js';
@@ -33,6 +34,15 @@ export const TID = /^trk_[0-9a-hjkmnp-tv-z]{16}$/;
 export function workId(prefix: 'trk' | 'cs' | 'res' | 'prp'): string {
   const bytes = crypto.getRandomValues(new Uint8Array(16));
   return `${prefix}_${Array.from(bytes, (b) => CROCKFORD[b % 32]).join('')}`;
+}
+
+/**
+ * One mutation of the work API (spec 39), sent by the table's route for its name: the runner's copy of Org's table
+ * (mutation-table.ts), so no path is written by hand. Resolves with the reply's JSON.
+ */
+export function mutate<N extends MutationName>(w: Work, name: N, args: MutationArgs[N], o: Omit<CloudCall, 'body'> = {}) {
+  const { method, path, body } = mutationRequest(name, args);
+  return w.api.call(method as 'POST' | 'PUT' | 'DELETE', path, { ...o, body });
 }
 
 export const said = (text: string, isError = false): ToolResult => ({ content: [{ type: 'text', text }], ...(isError ? { isError } : {}) });

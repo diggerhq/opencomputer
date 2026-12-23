@@ -16,7 +16,8 @@ import { CloudError } from './cloud.js';
 import { trackOf } from './spawn.js';
 import { sessionOf } from './threads.js';
 import { tool, type CalvinTool } from './tool.js';
-import { answer, keyOf, notFor, said, TID, type Work, workId } from './work.js';
+import type { MutationArgs } from './mutation-table.js';
+import { answer, keyOf, mutate, notFor, said, TID, type Work, workId } from './work.js';
 
 const MAX_LIST_CHARS = 60_000;
 
@@ -44,7 +45,7 @@ export function workTools(w: Work): CalvinTool[] {
         if (no) return Promise.resolve(said(no, true));
         return answer('not made a track', async () => {
           const tid = workId('trk');
-          await w.api.call('POST', '/work/tracks', { body: { tid, agentSessionId: workId('cs'), sid: own(), ...(name ? { name } : {}) }, key: keyOf(call) });
+          await mutate(w, 'track.create', { tid, agentSessionId: workId('cs'), sid: own(), ...(name ? { name } : {}) }, { key: keyOf(call) });
           return `This thread is now in the new track ${tid}.`;
         });
       },
@@ -58,7 +59,7 @@ export function workTools(w: Work): CalvinTool[] {
         if (no) return Promise.resolve(said(no, true));
         return answer('no track started', async () => {
           const tid = workId('trk');
-          await w.api.call('POST', '/work/tracks', { body: { tid, agentSessionId: workId('cs'), firstInput: message, ...(name ? { name } : {}) }, key: keyOf(call) });
+          await mutate(w, 'track.create', { tid, agentSessionId: workId('cs'), firstInput: message, ...(name ? { name } : {}) }, { key: keyOf(call) });
           return `Started the track ${tid}; this thread is removed. End your turn.`;
         });
       },
@@ -77,12 +78,12 @@ export function workTools(w: Work): CalvinTool[] {
           const trackId = track ?? (await trackOf(w));
           if (!trackId) throw new Error('name the track (trk_…); list_work shows them');
           try {
-            await w.api.call('PUT', `/work/threads/${sid}/track`, { body: { trackId }, key: keyOf(call) });
+            await mutate(w, 'thread.place', { sid, trackId }, { key: keyOf(call) });
             return `Placed ${sid} in ${trackId}.`;
           } catch (e) {
             if (sid === own() || !notMine(e)) throw e;
             const what = `Move this thread into the track`;
-            await w.api.call('POST', '/work/proposals', { body: { proposalId: workId('prp'), kind: 'move', target: sid, what, args: { trackId } }, key: keyOf(call, 'propose') });
+            await mutate(w, 'proposal.create', { proposalId: workId('prp'), kind: 'move', target: sid, what, args: { trackId } }, { key: keyOf(call, 'propose') });
             return `Proposed to the person: move ${sid} into ${trackId}. It moves when they accept.`;
           }
         }),
@@ -93,7 +94,7 @@ export function workTools(w: Work): CalvinTool[] {
       { what: z.string().min(1).max(500).describe('One line: what is ready'), result: z.string().optional().describe('The result\'s id (res_…)') },
       ({ what, result }, call) =>
         answer('not marked ready', async () => {
-          await w.api.call('PUT', `/work/threads/${own()}/ready`, { body: { what, ...(result ? { resultId: result } : {}) }, key: keyOf(call) });
+          await mutate(w, 'thread.ready', { sid: own(), what, ...(result ? { resultId: result } : {}) }, { key: keyOf(call) });
           return 'Marked ready.';
         }),
     ),
@@ -103,7 +104,7 @@ export function workTools(w: Work): CalvinTool[] {
       { what: z.string().min(1).max(500).describe('One line: what you need from the person') },
       ({ what }, call) =>
         answer('not marked', async () => {
-          await w.api.call('PUT', `/work/threads/${own()}/attention`, { body: { what }, key: keyOf(call) });
+          await mutate(w, 'thread.attention', { sid: own(), what }, { key: keyOf(call) });
           return 'Marked as needing the person.';
         }),
     ),
@@ -115,7 +116,7 @@ export function workTools(w: Work): CalvinTool[] {
         answer('not proposed', async () => {
           const on = target === 'track' ? await trackOf(w) : own();
           if (!on) throw new Error('this session is in no track');
-          await w.api.call('POST', '/work/proposals', { body: { proposalId: workId('prp'), kind: 'done', target: on, what }, key: keyOf(call) });
+          await mutate(w, 'proposal.create', { proposalId: workId('prp'), kind: 'done', target: on, what }, { key: keyOf(call) });
           return `Proposed done for the ${target ?? 'thread'}; the person decides.`;
         }),
     ),
@@ -127,7 +128,7 @@ export function workTools(w: Work): CalvinTool[] {
       ({ kind, ref, title }, call) =>
         answer('result not added', async () => {
           const id = workId('res');
-          const r = await w.api.call('PUT', `/work/results/${id}`, { body: { sid: own(), kind, ref, title }, key: keyOf(call) });
+          const r = await mutate(w, 'result.add', { resultId: id, sid: own(), kind, ref, title }, { key: keyOf(call) });
           return `Added the result ${r?.value?.resultId ?? id}.`;
         }),
     ),
@@ -142,7 +143,7 @@ export function workTools(w: Work): CalvinTool[] {
       { result: z.string().describe('The result\'s id (res_…) of the pull request'), ...reviewSummary.shape },
       ({ result, ...summary }, call) =>
         answer('summary not saved', async () => {
-          await w.api.call('PUT', `/work/results/${result}/review`, { body: summary, key: keyOf(call) });
+          await mutate(w, 'review.save', { resultId: result, ...summary } as MutationArgs['review.save'], { key: keyOf(call) });
           return 'Saved the review summary.';
         }),
     ),
@@ -172,7 +173,7 @@ export function workTools(w: Work): CalvinTool[] {
 export async function fileResult(w: Work, cwd: string, f: { path: string; title?: string; filename: string }): Promise<void> {
   const ref = f.path.startsWith(`${cwd}/`) ? f.path.slice(cwd.length + 1) : await keep(cwd, f.path, f.filename);
   const kind = /\.(md|mdx|txt|pdf|docx?|html?)$/i.test(f.filename) ? 'document' : 'file';
-  await w.api.call('PUT', `/work/results/${workId('res')}`, { body: { sid: w.session().id, kind, ref, title: f.title ?? f.filename }, key: `file:${kind}:${ref}` });
+  await mutate(w, 'result.add', { resultId: workId('res'), sid: w.session().id, kind, ref, title: f.title ?? f.filename }, { key: `file:${kind}:${ref}` });
 }
 
 /** A copy of `file` in the workspace's `.sent/`; its path there, relative to `cwd`. */

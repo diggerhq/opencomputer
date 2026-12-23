@@ -11,7 +11,7 @@ import { z } from 'zod';
 import { CloudError } from './cloud.js';
 import { sessionOf } from './threads.js';
 import { tool, type CalvinTool } from './tool.js';
-import { answer, keyOf, notFor, said, SID, TID, type Work } from './work.js';
+import { answer, keyOf, mutate, notFor, said, SID, TID, type Work } from './work.js';
 
 interface Doc {
   rev: number;
@@ -50,8 +50,8 @@ export function trackTools(w: Work): CalvinTool[] {
         asTrack('rename', 'not renamed', async (tid) => {
           // The track's id is in no message the agent is sent, so naming the track takes none.
           target = target?.trim() || tid;
-          if (TID.test(target)) await w.api.call('PUT', `/work/tracks/${target}/name`, { body: { name }, key: keyOf(call) });
-          else if (SID.test(target)) await w.api.call('PUT', `/work/threads/${target}/title`, { body: { title: name }, key: keyOf(call) });
+          if (TID.test(target)) await mutate(w, 'track.rename', { tid: target, name }, { key: keyOf(call) });
+          else if (SID.test(target)) await mutate(w, 'thread.rename', { sid: target, title: name }, { key: keyOf(call) });
           else throw new Error('target is a session id (cs_…) or a track id (trk_…)');
           return `Renamed ${target}.`;
         }),
@@ -76,7 +76,7 @@ export function trackTools(w: Work): CalvinTool[] {
     ),
     tool('set_stand', 'Say where the track stands, in a line or two, as the person reads it at the top of the track: what is done, what is next, what waits on them.', { stand: z.string().min(1).max(2000) }, ({ stand }, call) =>
       asTrack('set_stand', 'stand not set', async (tid) => {
-        await w.api.call('PUT', `/work/tracks/${tid}/stand`, { body: { stand }, key: keyOf(call) });
+        await mutate(w, 'track.set_stand', { tid, stand }, { key: keyOf(call) });
         return 'Set.';
       }),
     ),
@@ -98,7 +98,7 @@ export function trackTools(w: Work): CalvinTool[] {
           if (count !== 1) throw new Error(count ? `\`old\` occurs ${count} times; give more of the text around it` : '`old` is not in the Doc as last read; doc_read it again');
           const text = old === '' ? `${d.text}${d.text && !d.text.endsWith('\n') ? '\n' : ''}${next}` : d.text.replace(old, () => next);
           try {
-            const r = await w.api.call('PUT', `/work/tracks/${tid}/doc`, { body: { baseRev: d.rev, text }, key: keyOf(call) });
+            const r = await mutate(w, 'doc.save', { tid, baseRev: d.rev, text }, { key: keyOf(call) });
             doc = { ...d, rev: Number(r?.value?.rev ?? d.rev + 1), text };
             return `Saved revision ${doc.rev}.`;
           } catch (e) {

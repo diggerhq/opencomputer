@@ -30,7 +30,7 @@
 import { z } from 'zod';
 import { log } from '../log.js';
 import { tool, type CalvinTool } from './tool.js';
-import { answer, keyOf, refusal, said, type Work, workId } from './work.js';
+import { answer, keyOf, mutate, refusal, said, type Work, workId } from './work.js';
 
 /** Limrun deletes a device nobody has used for this long (set by the edge). */
 export const INACTIVITY = '5m';
@@ -129,10 +129,7 @@ export function deviceTool(w: Work, pin?: Pin): CalvinTool {
   // The devices this session started, by instance id: what update and stop publish again.
   const mine = new Map<string, DeviceMeta>();
   const publish = (id: string, m: DeviceMeta, key: string) =>
-    w.api.call('PUT', `/work/results/${workId('res')}`, {
-      body: { sid: w.session().id, kind: 'device', ref: id, title: [NAMES[m.platform], m.app?.name].filter(Boolean).join(' · '), meta: m },
-      key,
-    });
+    mutate(w, 'result.add', { resultId: workId('res'), sid: w.session().id, kind: 'device', ref: id, title: [NAMES[m.platform], m.app?.name].filter(Boolean).join(' · '), meta: { ...m } }, { key });
   const pick = (id?: string) => {
     if (id) return mine.has(id) ? id : undefined;
     return [...mine].reverse().find(([, m]) => m.state === 'ready')?.[0];

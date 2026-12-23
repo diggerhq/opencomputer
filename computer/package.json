@@ -11,7 +11,8 @@
     "test": "vitest run",
     "test:offload": "node --test offload/builder/agent.test.mjs",
     "test:ci-runner": "node --test offload/ci-runner/agent.test.mjs",
-    "perf-check": "tsx src/dev/perf-check.ts"
+    "perf-check": "tsx src/dev/perf-check.ts",
+    "mutations": "cp ../services/managed-agents/src/actors/org/mutations/table.ts src/runner/mutation-table.ts"
   },
   "license": "Apache-2.0",
   "dependencies": {
