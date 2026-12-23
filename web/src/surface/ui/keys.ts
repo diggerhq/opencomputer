@@ -58,28 +58,20 @@ export function bindKeys(root: HTMLElement, surface: Surface): () => void {
     const r = t?.results.find((x) => x.type === 'pr' || x.type === 'changes')
     if (r) surface.openResult(r)
   }
-  const layout = (l: 'L1' | 'L2' | 'L3') => {
-    const t = openThread()
-    if (t?.trackId) surface.setLayout(t.trackId, l)
-  }
   return tinykeys(
     window,
     {
       j: plain(() => move(1)),
       k: plain(() => move(-1)),
       n: plain(() => surface.openStart()),
-      'Shift+N': plain(() => surface.startTrack()),
+      h: plain(() => surface.openHome()),
       '$mod+k': (e) => {
         e.preventDefault()
         surface.setPalette(!surface.get().palette)
       },
       r: plain(() => {
         const s = surface.get()
-        const key = s.loc.thread
-          ? `t:${s.loc.thread}`
-          : s.loc.track
-            ? `k:${s.loc.track}`
-            : 'new'
+        const key = s.loc.thread ? `t:${s.loc.thread}` : 'new'
         root.querySelector<HTMLElement>(`[data-draft="${key}"]`)?.focus()
       }),
       e: plain(() => {
@@ -113,10 +105,6 @@ export function bindKeys(root: HTMLElement, surface: Surface): () => void {
         const pulls = t.results.filter(mergeable)
         if (pulls.length === 1) surface.merge(pulls[0].id)
       }),
-      t: plain(() => {
-        const t = openThread()
-        if (t && !t.trackId && !t.done) surface.trackIt(t.id)
-      }),
       Space: plain(() => {
         if (surface.get().loc.result) surface.closeResult()
         else review()
@@ -126,11 +114,8 @@ export function bindKeys(root: HTMLElement, surface: Surface): () => void {
         if (s.loc.result)
           surface.setReviewMode(s.reviewMode === 'full' ? 'summary' : 'full')
       }),
-      '1': plain(() => layout('L1')),
-      '2': plain(() => layout('L2')),
-      '3': plain(() => layout('L3')),
       '[': plain(() => surface.toggleList()),
-      // The side pane: the track page's, or a thread's (its Device tab).
+      // The thread page's side column.
       ']': plain(() => surface.toggleSide()),
       'Shift+?': plain(() => surface.setKeysSheet(true)),
       Escape: (e) => {

@@ -4,14 +4,13 @@ import type { SettingsPatch } from '@opencomputer/sdk/computer'
 import { computerQueryKey, getComputer } from '@/managed-agents/computer-api'
 import { exampleAsks } from '@/managed-agents/computer-state'
 import { trackSuggestionUsed } from '@/managed-agents/computer-analytics'
-import { Button } from '@/components/ui/button'
 import { useSurface } from '../hooks'
 import { BackToList } from './BackToList'
 import { Composer } from './Composer'
 import { SettingsPickers } from './SettingsPickers'
 
 // S5: one composer, no choice of kind. Nothing exists until the first message is sent.
-export function StartBox() {
+export function Home() {
   const surface = useSurface()
   const [settings, setSettings] = useState<SettingsPatch>({})
   // The dashboard's computer status says whether GitHub is connected. The
@@ -57,14 +56,6 @@ export function StartBox() {
         No need to say what kind of thing it is.
         {surface.host.hotkey && ` From any other app: ${surface.host.hotkey}.`}
       </p>
-      <Button
-        type="button"
-        variant="ghost"
-        className="mt-2 min-h-11"
-        onClick={() => surface.startTrack()}
-      >
-        Start a track
-      </Button>
       <div className="mt-4 flex w-full max-w-150 flex-col gap-2">
         {asks.map((ask) => (
           <button

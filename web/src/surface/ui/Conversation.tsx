@@ -21,7 +21,6 @@ import {
   type MarkdownLink,
 } from '@/managed-agents/markdown-link'
 import { useConversation, useSurface } from '../hooks'
-import { GROUP, ThreadGroup } from './ThreadRows'
 import {
   formatDuration,
   type Entry,
@@ -52,6 +51,7 @@ const places = new Map<
 >()
 
 const WARN = 'text-status-pending'
+const GROUP = 'max-w-180 divide-y overflow-hidden rounded-lg border bg-card'
 const LINK =
   'text-foreground hover:decoration-muted-foreground underline underline-offset-2'
 
@@ -76,20 +76,6 @@ function dayLabel(iso: string): string {
 
 function Line({ item }: { item: Extract<Item, { kind: 'line' }> }) {
   const surface = useSurface()
-  // What the track started since, while the person is asked about it (T8u).
-  const [started, setStarted] = useState<string[] | null>(null)
-  const undo = (id: string) => {
-    const s = surface.get()
-    const op = s.rows.op.get(id)
-    const others =
-      op?.name === 'track.create' && op.trackId
-        ? [...s.rows.place.values()]
-            .filter((p) => p.trackId === op.trackId && p.id !== op.sessionId)
-            .map((p) => p.id)
-        : []
-    if (others.length) setStarted(others)
-    else surface.undo(id)
-  }
   return (
     <div
       className={cn(
@@ -99,34 +85,11 @@ function Line({ item }: { item: Extract<Item, { kind: 'line' }> }) {
     >
       <span className="min-w-0">
         <Rich text={item.text} />
-        {item.undo && !started && (
+        {item.undo && (
           <>
             {' · '}
-            <button className={LINK} onClick={() => undo(item.undo!)}>
-              Undo
-            </button>
-          </>
-        )}
-        {item.undo && started && (
-          <>
-            {` · It started ${started.length} more: `}
             <button className={LINK} onClick={() => surface.undo(item.undo!)}>
-              keep{' '}
-              {started.length === 1 ? 'it on its own' : 'them on their own'}
-            </button>
-            {' · '}
-            <button
-              className={LINK}
-              onClick={() => {
-                for (const sid of started) surface.deleteThread(sid)
-                surface.undo(item.undo!)
-              }}
-            >
-              stop and remove {started.length === 1 ? 'it' : 'them'}
-            </button>
-            {' · '}
-            <button className={LINK} onClick={() => setStarted(null)}>
-              cancel
+              Undo
             </button>
           </>
         )}
@@ -353,7 +316,7 @@ function SubagentGroup({ subs }: { subs: SubRow[] }) {
   )
 }
 
-// The track's thread row (ThreadRows): mark, name, a line. No time while it
+// A subagent's row: mark, name, a line. No time while it
 // runs, since the turn's live line ticks; how long it took once it has ended.
 // Opened in place: what kind it is and what it spent, its steps and answer.
 function SubagentRow({ row: r }: { row: SubRow }) {
@@ -687,8 +650,6 @@ const ItemView = memo(function ItemView({ item }: { item: Item }) {
       return <SubagentGroup subs={item.subs} />
     case 'line':
       return <Line item={item} />
-    case 'threads':
-      return <ThreadGroup ids={item.ids} />
   }
 }, sameItem)
 
@@ -712,7 +673,6 @@ const pullLink: MarkdownLink = (href, plain) => (
 
 export function Conversation(props: {
   sid: string
-  trackId?: string
   children?: ReactNode
   id?: string
   // Short feeds sit on the composer. Long ones scroll upward from there.
@@ -733,16 +693,15 @@ export function Conversation(props: {
 
 function Transcript(props: {
   sid: string
-  trackId?: string
   children?: ReactNode
   id?: string
   anchor?: 'end'
   page?: number
 }) {
-  const { sid, trackId, children, id, anchor, page = PAGE } = props
+  const { sid, children, id, anchor, page = PAGE } = props
   // A short view of a conversation keeps its own place.
   const key = page === PAGE ? sid : `${sid}:${page}`
-  const convo = useConversation(sid, trackId)
+  const convo = useConversation(sid)
   // What the agent has not read yet waits by the composer, and joins the
   // conversation where the agent reads it (work 134).
   const { items, waiting } = useMemo(

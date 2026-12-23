@@ -3,13 +3,6 @@ import type { ThreadView } from '../store/views'
 
 // What a thread's rows and panes do on the person's click or reply.
 
-// A thread in a track opens its details in the track's side pane (work 155).
-// On a phone, where the pane is a sheet, it opens on its own.
-export function openFromTrack(surface: Surface, sid: string) {
-  if (window.matchMedia('(max-width: 700px)').matches) surface.openThread(sid)
-  else surface.openDetails(sid)
-}
-
 // A typed reply to a single open question is its answer (T3); one with
 // files is a message, since an answer carries none.
 export function replyTo(surface: Surface, thread: ThreadView) {

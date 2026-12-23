@@ -3,17 +3,8 @@ import type { ProposalRow, ResultRow } from '@opencomputer/sdk/computer'
 import { Button } from '@/components/ui/button'
 import { Kbd } from '@/components/ui/kbd'
 import { SlackMark } from '@/components/slack-mark'
-import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import { cn } from '@/lib/utils'
-import {
-  useConversation,
-  useList,
-  useS,
-  useSurface,
-  useThread,
-  useTrack,
-} from '../hooks'
-import type { Layout } from '../store/surface-state'
+import { useConversation, useS, useSurface, useThread } from '../hooks'
 import type { ThreadView } from '../store/views'
 import { I } from './icons'
 import { ACTS, BLOCK, COMPOSER, HD, IN } from './pane-classes'
@@ -42,12 +33,6 @@ import {
 } from '@/lib/funnel-analytics'
 
 // S3: the thread pane.
-
-const LAYOUTS: { v: Layout; tip: string }[] = [
-  { v: 'L1', tip: 'Thread wide  1' },
-  { v: 'L2', tip: 'Track wide  2' },
-  { v: 'L3', tip: 'Thread only  3' },
-]
 
 function Name({
   thread,
@@ -279,10 +264,6 @@ export function Results({
 export function ThreadPane({ sid }: { sid: string }) {
   const surface = useSurface()
   const thread = useThread(sid)
-  const track = useTrack(thread?.trackId ?? null)
-  const tracks = useList().tracks
-  const trackId = thread?.trackId ?? null
-  const layout = useS((s) => (trackId ? (s.layout[trackId] ?? 'L1') : null))
   // Whose name is being edited, so moving to another thread ends the edit.
   const [renaming, setRenaming] = useState<string | null>(null)
   const [confirm, dialog] = useConfirm()
@@ -354,38 +335,31 @@ export function ThreadPane({ sid }: { sid: string }) {
 
   const reply = replyTo(surface, thread)
   const device = deviceOf(thread.results)
-  // In a track the device is a tab of the track's side pane (TrackSide), so
-  // the page stays two panes; a thread on its own has its own side pane.
-  const side = device && !trackId
+  const side = !!device
 
   const menu = (): MenuItem[] => {
-    const others = tracks.filter((k) => k.id !== trackId)
     const items: MenuItem[] = [
       { label: 'Rename', onSelect: () => setRenaming(sid) },
     ]
-    if (!trackId && !thread.done)
+    const targets = surface.targets(sid)
+    if (targets.length)
       items.push({
-        label: 'Start a track',
-        onSelect: () => surface.trackIt(sid),
-      })
-    if (others.length)
-      items.push({
-        label: 'Move to a track',
-        items: others.map((k) => ({
-          label: k.name,
-          onSelect: () => surface.place(sid, k.id),
+        label: 'Move under',
+        items: targets.map((t) => ({
+          label: t.title,
+          onSelect: () => surface.place(sid, t.id),
         })),
       })
-    if (trackId)
+    if (thread.parent)
       items.push({
-        label: 'Take out of track',
+        label: 'Move out',
         onSelect: () => surface.place(sid, null),
       })
     if (!thread.done)
       items.push({
         label: 'Mark done',
         onSelect: () => {
-          if (thread.mark !== 'blocked') return surface.done(sid)
+          if (thread.mark !== 'needs') return surface.done(sid)
           confirm({
             title: `"${thread.title}" is waiting on you`,
             description: 'Mark it done anyway?',
@@ -451,16 +425,13 @@ export function ThreadPane({ sid }: { sid: string }) {
               <Mk mark="working" small />
               Running
             </span>
-          ) : track && layout === 'L3' ? (
-            `in ${track.name}`
           ) : (
             ''
           )}
           {owner &&
             (thread.done ||
             thread.waiting ||
-            working ||
-            (track && layout === 'L3')
+            working
               ? ` · ${owner}`
               : owner)}
         </span>
@@ -486,39 +457,6 @@ export function ThreadPane({ sid }: { sid: string }) {
             {I.stop}Stop
           </Button>
         )}
-        {!trackId && !thread.done && (
-          <Tip label="Puts this thread in a new track: a goal, a shared doc, and room for more threads.  T">
-            <Button
-              variant="outline"
-              size="sm"
-              className="min-h-11 max-[700px]:hidden"
-              onClick={() => surface.trackIt(sid)}
-            >
-              {I.track}Start a track
-            </Button>
-          </Tip>
-        )}
-        {trackId && (
-          <ToggleGroup
-            type="single"
-            size="sm"
-            className="max-[960px]:hidden"
-            value={layout ?? 'L1'}
-            onValueChange={(v) => v && surface.setLayout(trackId, v as Layout)}
-          >
-            {LAYOUTS.map((l) => (
-              <Tip key={l.v} label={l.tip}>
-                <ToggleGroupItem
-                  value={l.v}
-                  aria-label={l.tip}
-                  className="text-muted-foreground data-[state=on]:text-foreground px-2"
-                >
-                  {I[l.v]}
-                </ToggleGroupItem>
-              </Tip>
-            ))}
-          </ToggleGroup>
-        )}
         {device && (
           <Tip label="Device">
             <Button
@@ -540,7 +478,7 @@ export function ThreadPane({ sid }: { sid: string }) {
         <MenuButton items={menu} />
       </div>
       {thread.results.length > 0 && (
-        <Results key={sid} results={thread.results} ring={thread.readyResult} />
+        <Results key={sid} results={thread.results} ring={thread.finish ? (thread.results[thread.results.length - 1]?.id ?? null) : null} />
       )}
       <Delivered results={thread.results} />
       <Conversation sid={sid}>
