@@ -44,12 +44,13 @@ const TABLE: { [N in MutationName]: Apply<N> } = {
     d.patch('session', a.sid, { title: a.title, titleBy: c.me }),
   'thread.place': (d, a, c) => {
     const from = d.get('place', a.sid)?.trackId ?? null
+    const trackId = a.trackId ?? null
     d.patch('place', a.sid, {
-      trackId: a.trackId,
+      trackId,
       placedBy: c.me,
       position: c.at,
     })
-    if (from !== a.trackId) dissolveIfEmpty(d, from)
+    if (from !== trackId) dissolveIfEmpty(d, from)
   },
   'thread.done': (d, a, c) => {
     closeThread(d, a.sid, a.outcome, c)
@@ -142,8 +143,10 @@ const TABLE: { [N in MutationName]: Apply<N> } = {
   },
   'pref.set': (d, a, c) =>
     d.set({ kind: 'pref', id: `${c.me}:${a.key}`, version: 0, member: c.me, key: a.key, value: a.value }),
-  'doc.save': (d, a) =>
-    d.patch('doc', a.tid, { rev: a.baseRev + 1, text: a.text, spans: a.spans }),
+  'doc.save': (d, a) => {
+    const id = a.tid ?? a.sid
+    if (id) d.patch('doc', id, { rev: a.baseRev + 1, text: a.text, ...(a.spans ? { spans: a.spans } : {}) })
+  },
   'result.add': () => {},
   'review.save': () => {},
   // GitHub merges it; until the feed says so, the chip says it is on its way.
@@ -176,6 +179,10 @@ const TABLE: { [N in MutationName]: Apply<N> } = {
   // The inverse is the server's to work out; the op is shown as undone and
   // the rows follow when the feed confirms.
   undo: (d, a, c) => d.patch('op', a.opId, { undoneBy: c.me }),
+  // Needs and what is said on home (design 026): the rows follow when the feed confirms.
+  'need.answer': () => {},
+  'need.withdraw': () => {},
+  say: () => {},
 }
 
 const newSession = (p: Extract<Pending, { kind: 'session' }>, me: string): [SessionRow, PlaceRow] => {
