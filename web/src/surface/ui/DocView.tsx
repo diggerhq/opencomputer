@@ -4,7 +4,7 @@ import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
 import { AgentMarkdown } from '@/managed-agents/AgentMarkdown'
 import { useS, useSurface } from '../hooks'
-import type { TrackView } from '../store/views'
+import type { ThreadView } from '../store/views'
 import { I } from './icons'
 import { ACTS, BLOCK, MEASURE } from './pane-classes'
 import { ProposalButtons } from './ProposalButtons'
@@ -14,16 +14,16 @@ const DocEditor = lazy(() =>
   import('./DocEditor').then((m) => ({ default: m.DocEditor })),
 )
 
-// The track's Doc (S4): its goal in writing, editable, merged with the agent's
-// writes on save.
+// A thing's Doc (S4, design 026 6.3): its goal in writing, kept on the top-level
+// thread, editable, merged with the agent's writes on save.
 
 const NOTES = cn('flex-1 overflow-auto pb-6 leading-relaxed', MEASURE)
 
-export function TrackDoc({ track }: { track: TrackView }) {
+export function DocView({ thread }: { thread: ThreadView }) {
   const surface = useSurface()
-  const tid = track.id
-  const key = `d:${tid}`
-  const doc = useS((s) => s.rows.doc.get(tid))
+  const sid = thread.id
+  const key = `d:${sid}`
+  const doc = useS((s) => s.rows.doc.get(sid))
   const draft = useS((s) => s.drafts[key])
   // Unsaved text found here means the editor was left open.
   const [editing, setEditing] = useState(draft !== undefined)
@@ -32,7 +32,7 @@ export function TrackDoc({ track }: { track: TrackView }) {
     rev: doc?.rev ?? 0,
     text: doc?.text ?? '',
   })
-  const edits = track.proposals.filter((p) => p.type === 'edit')
+  const edits = thread.proposals.filter((p) => p.type === 'edit')
 
   const proposals = edits.map((p) => (
     <div key={p.id} className={cn(BLOCK, 'my-1 mb-4')}>
@@ -52,7 +52,7 @@ export function TrackDoc({ track }: { track: TrackView }) {
     return (
       <div className={NOTES}>
         <p className="text-muted-foreground text-meta pt-4">
-          The doc is this track&apos;s goal, in writing. It shows up here once
+          The Doc is this thing&apos;s goal, in writing. It shows up here once
           it&apos;s written.
         </p>
         {proposals}
@@ -74,7 +74,7 @@ export function TrackDoc({ track }: { track: TrackView }) {
     if (text === base.text) return close()
     // Shown at once; the editor comes back only if the save fails.
     setEditing(false)
-    surface.saveDoc(tid, text, base).then(
+    surface.saveDoc(sid, text, base).then(
       () => {
         if (surface.get().drafts[key] === text) surface.setDraft(key, '')
       },
@@ -85,7 +85,7 @@ export function TrackDoc({ track }: { track: TrackView }) {
     )
   }
   const file = `${
-    track.name
+    thread.title
       .toLowerCase()
       .replace(/[^a-z0-9]+/g, '-')
       .replace(/^-|-$/g, '') || 'doc'

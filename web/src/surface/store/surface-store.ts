@@ -13,6 +13,8 @@ import {
   type ResultRow,
   type Row,
   type SettingsPatch,
+  THREAD_DEPTH_MAX,
+  derive,
 } from '@opencomputer/sdk/computer'
 import type { Location } from '../host'
 import { NOWHERE } from '../host'
@@ -28,8 +30,8 @@ import { overlay } from './overlay'
 import { pageWake } from './page-wake'
 import { serverReads } from './server-reads'
 import { readRow, applyFrame, Draft, emptyRows, type Rows } from './rows'
-import { KEPT, NO_COUNTS, type Kept, type Layout, type State, type SurfaceOptions, type Theme, type Toast, type TrackTab, SIDE_WIDTH, TRACK_TABS, detailsOf } from './surface-state'
-import { listView, threadView, type Counts, type ListView } from './views'
+import { KEPT, NO_COUNTS, type Counts, type Kept, type State, type SurfaceOptions, type Theme, type Toast, SIDE_WIDTH } from './surface-state'
+import { homeView, ixOf, listView, threadView, underView, type ListView, type ThreadView } from './views'
 
 // The surface's one store (spec 26.2): what the server last said, the
 // person's unconfirmed writes replayed on top, and what is open on screen.
@@ -50,15 +52,14 @@ export function createSurface(o: SurfaceOptions) {
 
   let kept: Partial<Kept> = {}
   try {
-    kept = JSON.parse(o.kept?.get() ?? '{}') as Partial<Kept>
+    const all = JSON.parse(o.kept?.get() ?? '{}') as Record<string, unknown>
+    // Only what is kept now: what a release with tracks kept (layouts, track tabs) is dropped.
+    kept = Object.fromEntries(KEPT.filter((k) => k in all).map((k) => [k, all[k]]))
+    // A place kept before threads had anchors has none.
+    if (kept.loc) kept.loc = { ...NOWHERE, ...kept.loc, at: null, call: null }
   } catch {
     // A cache that does not parse is dropped.
   }
-  // Tabs kept before the two-pane page (`activity`) are dropped: the side pane opens on its default.
-  if (kept.trackTab)
-    kept.trackTab = Object.fromEntries(
-      Object.entries(kept.trackTab).filter(([, t]) => (TRACK_TABS as readonly string[]).includes(t)),
-    )
   const here = host.location.get()
   const somewhere = here.thread || here.track || here.start
 
@@ -78,19 +79,21 @@ export function createSurface(o: SurfaceOptions) {
     unmerged: {},
     palette: false,
     keysSheet: false,
-    earlierNext: {},
+    earlierNext: undefined,
     missing: {},
     unopened: {},
-    layout: {},
-    trackTab: {},
-    trackThread: {},
-    trackDevice: {},
+    arrive: here.thread && (here.at !== null || here.call) ? { sid: here.thread, at: here.at, call: here.call, n: 1 } : null,
+    scope: null,
+    stale: false,
+    device: null,
+    doc: null,
     listHidden: false,
     sideHidden: false,
     sideWidth: SIDE_WIDTH,
-    openTracks: {},
+    openThings: {},
+    finishedOpen: {},
     earlierOpen: false,
-    trackEarlierOpen: {},
+    doneOpen: false,
     drafts: {},
     draftAttachments: {},
     startSession: null,
@@ -110,7 +113,7 @@ export function createSurface(o: SurfaceOptions) {
   const answered = new Map<string, Extract<Pending, { kind: 'answer' | 'dismiss' }>>()
   const compose = (base: Rows, pending: Pending[]): Rows => {
     const d = new Draft(base)
-    for (const kind of ['session', 'place', 'track', 'result'] as const)
+    for (const kind of ['session', 'result', 'need', 'note', 'proposal'] as const)
       for (const row of under[kind].values()) {
         const have = d.get(kind, row.id)
         if (!have || have.version < row.version) d.set(row)
@@ -136,12 +139,9 @@ export function createSurface(o: SurfaceOptions) {
   // then held as rows too, so the count shown leaves those out.
   let served = NO_COUNTS
   const counted = (base: Rows): Counts => {
-    const c: Counts = { earlier: served.earlier, trackEarlier: { ...served.trackEarlier } }
-    for (const p of under.place.values()) {
-      if (p.earlierAt === null || base.place.has(p.id)) continue
-      if (p.trackId) c.trackEarlier[p.trackId] = Math.max(0, (c.trackEarlier[p.trackId] ?? 0) - 1)
-      else c.earlier = Math.max(0, c.earlier - 1)
-    }
+    const c: Counts = { earlier: served.earlier }
+    for (const t of under.session.values())
+      if (t.earlierAt && !t.parentSession && !base.session.has(t.id)) c.earlier = Math.max(0, c.earlier - 1)
     return c
   }
   const addUnder = (rows: Row[]) => {
@@ -160,7 +160,7 @@ export function createSurface(o: SurfaceOptions) {
     // The pending copies this frame confirms have already left `pending()`
     // (the SDK drops them in the same step), so one set shows neither twice.
     const base = applyFrame(s.base, frame)
-    if (frame.counts) served = frame.counts
+    if (frame.counts) served = { earlier: frame.counts.earlier }
     set({
       base,
       pending: client.pending().get(),
@@ -176,46 +176,40 @@ export function createSurface(o: SurfaceOptions) {
   let blockedBefore: Set<string> | null = null
   const list = (): ListView => {
     const s = get()
-    return listView(s.rows, me, s.loc.thread, s.counts)
+    return listView(s.rows, me, s.counts.earlier)
   }
   const visible = o.visible ?? (() => typeof document === 'undefined' || document.visibilityState === 'visible')
 
   function after() {
     const s = get()
     if (!s.ready) return
-    // Opening a thread reads it (R7): the bold and the ring clear. Its
-    // details in a track's side pane read it too.
+    // Opening a thread reads it (R7): the bold and the ring clear.
     const sid = s.loc.thread
-    const reading = sid ?? detailsOf(s)
-    if (reading && visible() && !s.loc.result) {
-      const row = s.rows.session.get(reading)
-      const read = readRow((id) => s.rows.read.get(id), me, reading)?.readSeq ?? 0
-      if (row && row.lastSeq > read && onServer(reading)) mutate('read.set', { sid: reading, seq: row.lastSeq })
+    if (sid && visible() && !s.loc.result) {
+      const row = s.rows.session.get(sid)
+      const read = readRow((id) => s.rows.read.get(id), me, sid)?.readSeq ?? 0
+      if (row && row.lastSeq > read && onServer(sid)) mutate('read.set', { sid, seq: row.lastSeq })
     }
-    // An agent wrapped the open thread in a new track (J3): its row stays in sight.
-    const around = sid ? s.rows.place.get(sid)?.trackId : null
-    if (around && s.openTracks[around] === undefined) set({ openTracks: { ...s.openTracks, [around]: true } })
     if (sid && s.rows.session.has(sid)) shown.add(sid)
-    // The thread that was open is gone: a start-box thread that became a track
-    // lands on the track (J5), anything else on the start box. One a link named
-    // and the feed does not hold is read by itself; one the server does not
-    // have is shown as not found.
+    // The thread that was open is gone (deleted, here or elsewhere): home. One a link named and the
+    // feed does not hold is read by itself; one the server does not have is shown as not found.
     if (sid && s.synced && !s.rows.session.has(sid)) {
-      let track: string | null = null
-      for (const t of s.rows.track.values()) if (t.createdBy === `agent:${sid}`) track = t.id
-      if (track || shown.has(sid)) go({ ...NOWHERE, track, start: !track }, { replace: true })
+      if (shown.has(sid)) go(NOWHERE, { replace: true })
       else lookUp(sid)
-    } else if (!sid && s.loc.track && s.synced && !s.rows.track.has(s.loc.track)) {
-      go({ ...NOWHERE, start: true }, { replace: true })
+    } else if (!sid && s.loc.track && s.ready) {
+      // An old `/k/<trk>` link (design 026 5.10): the thread the track became, by its `wasTrack`.
+      let was: string | null = null
+      for (const t of s.rows.session.values()) if (t.wasTrack === s.loc.track) was = t.id
+      if (was) go({ ...NOWHERE, thread: was }, { replace: true })
+      else if (s.synced) go(NOWHERE, { replace: true })
     }
-    // Only a new block is announced outside the app (R27).
-    const l = list()
-    const now = blockedIn(l)
+    // Only a new row of Needs you is announced outside the app (R27); the badge counts them all.
+    const now = blockedIn(s.rows, me)
     if (blockedBefore && s.synced)
-      for (const [id, b] of now)
-        if (!blockedBefore.has(id))
+      for (const [key, b] of now)
+        if (!blockedBefore.has(key))
           host.notify({
-            threadId: id,
+            threadId: b.threadId,
             askId: b.askId,
             title: b.title,
             body: b.body,
@@ -252,31 +246,33 @@ export function createSurface(o: SurfaceOptions) {
 
   // ---- where the person is ----
 
+  // Arriving at a place in a thread (a row of home, a link with `?at=`): the page scrolls there and
+  // marks it, once per arrival.
+  const arriving = (loc: Location): Partial<State> =>
+    loc.thread && (loc.at !== null || loc.call)
+      ? { arrive: { sid: loc.thread, at: loc.at, call: loc.call, n: (get().arrive?.n ?? 0) + 1 } }
+      : {}
   function go(loc: Location, opt?: { replace?: boolean }) {
     const s = get()
-    const change: Partial<State> = { loc }
-    const track = loc.thread ? (s.rows.place.get(loc.thread)?.trackId ?? null) : loc.track
-    // A track opens in the list when something in it is selected (R12).
-    if (track && !s.openTracks[track]) change.openTracks = { ...s.openTracks, [track]: true }
+    const change: Partial<State> = { loc, ...arriving(loc) }
+    // A device shown in the side column belongs to the page it was opened on.
+    if (s.device && s.device.page !== loc.thread) change.device = null
+    if (s.doc && s.doc !== loc.thread) change.doc = null
     set(change)
     host.location.set(loc, opt)
     after()
+    reloadIfStale()
   }
   stops.push(
     host.location.onChange((loc) => {
-      set({ loc })
+      set({ loc, ...arriving(loc) })
       after()
     }),
   )
   host.onOpen((t) => {
     if (t.new) go({ ...NOWHERE, start: true })
-    else if (t.threadId) {
-      // A track's agent has no row of its own: open its track.
-      const s = get()
-      for (const k of s.rows.track.values())
-        if (k.agentSession === t.threadId) return go({ ...NOWHERE, track: k.id })
-      go({ ...NOWHERE, thread: t.threadId })
-    } else if (t.trackId) go({ ...NOWHERE, track: t.trackId })
+    else if (t.threadId) go({ ...NOWHERE, thread: t.threadId })
+    else if (t.trackId) go({ ...NOWHERE, track: t.trackId })
   })
   host.onAnswer?.((a) => {
     client.answer(a.threadId, a.askId, { decision: a.choice === 'allow' ? 'allow' : 'deny' })
@@ -339,11 +335,8 @@ export function createSurface(o: SurfaceOptions) {
       action: billing && OUT_OF_CREDITS.has(f.code) ? { label: 'Add credits', run: () => host.openExternal(billing) } : undefined,
     })
   }
-  // The composer a session's messages are typed in: its track's, or its own.
-  const draftKeyOf = (sid: string) => {
-    for (const k of get().rows.track.values()) if (k.agentSession === sid) return `k:${k.id}`
-    return `t:${sid}`
-  }
+  // The composer a session's messages are typed in.
+  const draftKeyOf = (sid: string) => `t:${sid}`
   const setDraftAttachments = (key: string, ids: string[]) => {
     const draftAttachments = { ...get().draftAttachments }
     if (ids.length) draftAttachments[key] = ids
@@ -358,8 +351,7 @@ export function createSurface(o: SurfaceOptions) {
       if (id !== get().startSession) set({ startSession: id })
       return id
     }
-    if (key.startsWith('t:')) return key.slice(2)
-    return get().rows.track.get(key.slice(2))?.agentSession ?? null
+    return key.startsWith('t:') ? key.slice(2) : null
   }
   // The bytes of the files attached in this page, for their thumbnails: in
   // memory only, and dropped with the client's record.
@@ -406,14 +398,48 @@ export function createSurface(o: SurfaceOptions) {
   }
   const { watching, begin, watch } = watchConversations({ client, store, onServer, meter })
 
+  // ---- a newer build ----
+
+  // The server serves a newer shell than this page's: it reloads at the next quiet moment, when the
+  // page is hidden or the person moves to another page, with nothing unsent (kept writes survive a
+  // reload, but a file being uploaded does not).
+  function reloadIfStale() {
+    if (get().stale && get().attachments.every((a) => a.state === 'ready' || a.state === 'failed')) host.build?.reload()
+  }
+  function watchBuild(): () => void {
+    const b = host.build
+    if (!b || typeof document === 'undefined') return () => {}
+    const check = () => {
+      if (get().stale) return
+      b.newer().then(
+        (newer) => {
+          if (newer) {
+            set({ stale: true })
+            if (document.visibilityState === 'hidden') reloadIfStale()
+          }
+        },
+        () => {},
+      )
+    }
+    const shown = () => (document.visibilityState === 'visible' ? check() : reloadIfStale())
+    document.addEventListener('visibilitychange', shown)
+    const every = setInterval(check, 15 * 60_000)
+    check()
+    return () => {
+      document.removeEventListener('visibilitychange', shown)
+      clearInterval(every)
+    }
+  }
+
   // ---- start ----
 
   void client.ready.then(() => {
-    stops.push(client.feed(['session', 'place', 'track', 'result', 'proposal', 'doc', 'read', 'pref', 'machine', 'op']).subscribe(onFrame))
+    stops.push(client.feed(['session', 'place', 'need', 'note', 'result', 'proposal', 'doc', 'read', 'pref', 'machine', 'op']).subscribe(onFrame))
     stops.push(client.pending().subscribe((pending) => recompose({ pending })))
     stops.push(client.attachments().subscribe(onAttachments))
     stops.push(client.failures.subscribe(onFailure))
     stops.push((o.wake ?? pageWake)(hurry))
+    stops.push(watchBuild())
     stops.push(
       client.status.subscribe((status) => {
         set({ status })
@@ -430,19 +456,29 @@ export function createSurface(o: SurfaceOptions) {
     }),
   )
 
-  const place = (sid: string) => get().rows.place.get(sid)
   const stopIfWorking = (sid: string) => {
     const st = get().rows.session.get(sid)?.status
     if (st === 'running' || st === 'starting') settle(client.interrupt(sid))
   }
+  // Where the page lands when the open thread goes away (done, deleted): the thread above it, else home.
+  const leave = (sid: string, gone: Set<string>) => {
+    const open = get().loc.thread
+    if (!open || !gone.has(open)) return
+    const ix = ixOf(get().rows)
+    const up = derive.ancestorsOf(ix, sid).find((a) => !gone.has(a.id))
+    go(up ? { ...NOWHERE, thread: up.id } : NOWHERE)
+  }
+  const titleOf = (sid: string) => get().rows.session.get(sid)?.title || 'the thread'
 
   const actions = {
     // -- going places (only ever on the person's click, R22) --
-    openThread(sid: string) {
-      go({ ...NOWHERE, thread: sid })
+    // `at`: the place in it to land on (a need's anchor), scrolled to and marked.
+    openThread(sid: string, at?: { at: number | null; call: string | null }) {
+      go({ ...NOWHERE, thread: sid, at: at?.at ?? null, call: at?.call ?? null })
     },
-    openTrack(tid: string) {
-      go({ ...NOWHERE, track: tid })
+    // Home, its box focused when `start`.
+    openHome(start = false) {
+      go({ ...NOWHERE, start })
     },
     openStart() {
       go({ ...NOWHERE, start: true })
@@ -458,67 +494,35 @@ export function createSurface(o: SurfaceOptions) {
       // A file at an address opens there; one in the workspace opens in the review pane.
       if ((r.type === 'file' || r.type === 'document') && /^https?:/.test(r.ref)) return host.openExternal(r.ref)
       const s = get()
-      // A device opens as a tab in its track's side pane, the track's
-      // conversation beside; a thread in no track has its own side pane.
+      // A device opens in the side column of the page it is opened from, when it is that thread's or
+      // one under it; else on its own thread's page.
       if (r.type === 'device') {
-        const tid = place(r.sessionId)?.trackId
-        if (tid) {
-          set({
-            trackTab: { ...s.trackTab, [tid]: 'device' },
-            trackDevice: { ...s.trackDevice, [tid]: r.sessionId },
-            sideHidden: false,
-          })
-          if (s.loc.thread || s.loc.track !== tid || s.loc.result) return actions.openTrack(tid)
+        const page = s.loc.thread
+        const ix = ixOf(s.rows)
+        const here = page && (page === r.sessionId || derive.ancestorsOf(ix, r.sessionId).some((a) => a.id === page))
+        if (here && !s.loc.result) {
+          set({ device: { page, sid: r.sessionId }, doc: null, sideHidden: false })
           return after()
         }
-        set({ sideHidden: false })
-        if (s.loc.thread === r.sessionId) return after()
-        return actions.openThread(r.sessionId)
+        go({ ...NOWHERE, thread: r.sessionId })
+        return set({ device: { page: r.sessionId, sid: r.sessionId }, doc: null, sideHidden: false })
       }
-      go({ ...NOWHERE, thread: s.loc.thread, track: s.loc.track, result: r.id })
+      go({ ...NOWHERE, thread: s.loc.thread, result: r.id })
     },
     closeResult() {
       const s = get()
-      if (s.loc.result) go({ ...s.loc, result: null })
+      if (s.loc.result) go({ ...s.loc, at: null, call: null, result: null })
     },
-    setLayout(tid: string, layout: Layout) {
-      set({ layout: { ...get().layout, [tid]: layout } })
+    closeDevice() {
+      set({ device: null })
     },
-    // Flips the track's side pane to a tab, opening the pane; from a thread,
-    // to the track, where the pane is.
-    setTrackTab(tid: string, tab: TrackTab) {
-      const s = get()
-      set({ trackTab: { ...s.trackTab, [tid]: tab }, sideHidden: false })
-      if (s.loc.thread) actions.openTrack(tid)
-      else after()
+    // The thing's Doc, in the side column of the page it is opened from.
+    openDoc() {
+      const page = get().loc.thread
+      if (page) set({ doc: page, device: null, sideHidden: false })
     },
-    // A thread's details in its track's side pane (work 155), the track's
-    // conversation beside. A thread in no track opens on its own.
-    openDetails(sid: string) {
-      const tid = place(sid)?.trackId
-      if (!tid) return actions.openThread(sid)
-      const s = get()
-      set({
-        trackTab: { ...s.trackTab, [tid]: 'thread' },
-        trackThread: { ...s.trackThread, [tid]: sid },
-        sideHidden: false,
-      })
-      if (s.loc.thread || s.loc.track !== tid || s.loc.result) actions.openTrack(tid)
-      else after()
-    },
-    closeDetails(tid: string) {
-      const s = get()
-      set({
-        trackThread: without(s.trackThread, tid),
-        ...(s.trackTab[tid] === 'thread' && { trackTab: { ...s.trackTab, [tid]: 'threads' as const } }),
-      })
-    },
-    closeDevice(tid: string) {
-      const s = get()
-      set({
-        trackDevice: without(s.trackDevice, tid),
-        ...(s.trackTab[tid] === 'device' && { trackTab: { ...s.trackTab, [tid]: 'threads' as const } }),
-      })
+    closeDoc() {
+      set({ doc: null })
     },
     toggleSide() {
       set({ sideHidden: !get().sideHidden })
@@ -530,16 +534,24 @@ export function createSurface(o: SurfaceOptions) {
     toggleList() {
       set({ listHidden: !get().listHidden })
     },
-    toggleTrack(tid: string) {
-      const s = get()
-      set({ openTracks: { ...s.openTracks, [tid]: !s.openTracks[tid] } })
+    // A thing's threads in the list. `open`: what it shows now (unset is open while the open thread is in it).
+    toggleThing(sid: string, open: boolean) {
+      set({ openThings: { ...get().openThings, [sid]: !open } })
     },
-    toggleEarlier(tid?: string) {
+    toggleFinished(sid: string) {
       const s = get()
-      if (tid) set({ trackEarlierOpen: { ...s.trackEarlierOpen, [tid]: !s.trackEarlierOpen[tid] } })
-      else set({ earlierOpen: !s.earlierOpen })
-      const key = tid ?? ''
-      if (get().earlierNext[key] === undefined) void actions.loadEarlier(tid)
+      set({ finishedOpen: { ...s.finishedOpen, [sid]: !s.finishedOpen[sid] } })
+    },
+    toggleDone() {
+      set({ doneOpen: !get().doneOpen })
+    },
+    toggleEarlier() {
+      set({ earlierOpen: !get().earlierOpen })
+      if (get().earlierNext === undefined) void actions.loadEarlier()
+    },
+    // Home's box sends to this thing, or starts a new thread (null).
+    setScope(scope: string | null) {
+      set({ scope })
     },
     setDraft(key: string, text: string) {
       const drafts = { ...get().drafts }
@@ -564,16 +576,14 @@ export function createSurface(o: SurfaceOptions) {
     },
     toast,
     dismissToast,
-    // The address of a thread or track, for a person or an agent. It grants nothing.
+    // The address of a thread, for a person or an agent. It grants nothing.
     canLink: !!host.link,
-    copyLink(loc: Partial<Pick<Location, 'thread' | 'track'>>) {
-      if (!host.link) return
-      const target = loc.thread ? 'thread' : 'track'
-      const id = loc.thread ?? loc.track ?? undefined
+    copyLink(loc: Partial<Pick<Location, 'thread' | 'at' | 'call'>>) {
+      if (!host.link || !loc.thread) return
       navigator.clipboard.writeText(host.link({ ...NOWHERE, ...loc })).then(
         () => {
           toast({ text: 'Link copied' })
-          trackLinkCopied(target, id)
+          trackLinkCopied('thread', loc.thread ?? undefined)
         },
         () => toast({ text: 'Could not copy the link', tone: 'error' }),
       )
@@ -582,7 +592,9 @@ export function createSurface(o: SurfaceOptions) {
     // -- talking --
     // A1, A22: the agent decides what this becomes; `open` lands on it. The
     // start box's files were uploaded to `startSession` (D8): that is the id.
-    start(input: string, opt: { open: boolean; settings?: SettingsPatch }) {
+    // `parent`: the thread it starts under. A new session takes no parent (the
+    // server's rule), so it is placed after its create, which the queue sends first.
+    start(input: string, opt: { open: boolean; parent?: string | null; settings?: SettingsPatch }) {
       const attachments = attachmentsOf('new')
       const id = attachments ? (get().startSession ?? undefined) : undefined
       const r = client.createSession({ id, input, role: 'start', ...opt.settings, attachments })
@@ -590,6 +602,7 @@ export function createSurface(o: SurfaceOptions) {
       setDraftAttachments('new', [])
       set({ startSession: null })
       settle(r)
+      if (opt.parent) mutate('thread.place', { sid: r.id, parent: opt.parent })
       if (opt.open) go({ ...NOWHERE, thread: r.id })
       return r.id
     },
@@ -667,15 +680,22 @@ export function createSurface(o: SurfaceOptions) {
     },
 
     // -- threads --
-    // A9: lands on the track if it has one, else the start box.
+    // Marks it Done, and with it every open thread under it (026 5.4: the page says so first).
+    // `stay`: the page stays where it is. Undo opens them all again.
     done(sid: string, opt?: { stay?: boolean }) {
-      const p = place(sid)
-      if (!p || p.doneAt !== null) return
-      stopIfWorking(sid)
+      const ix = ixOf(get().rows)
+      const t = ix.threads.get(sid)
+      if (!t || derive.isDone(t)) return
+      const closed = [t, ...derive.closedByDone(ix, sid).threads]
+      for (const c of closed) stopIfWorking(c.id)
       mutate('thread.done', { sid })
-      const s = get()
-      if (s.loc.thread === sid && !opt?.stay) go({ ...NOWHERE, track: p.trackId, start: !p.trackId })
-      toast({ text: 'Marked done', undo: () => actions.reopen(sid) })
+      if (!opt?.stay) leave(sid, new Set(closed.map((c) => c.id)))
+      toast({
+        text: closed.length > 1 ? `Marked done, with ${closed.length - 1} under it` : 'Marked done',
+        undo: () => {
+          for (const c of closed) mutate('thread.reopen', { sid: c.id })
+        },
+      })
     },
     reopen(sid: string) {
       mutate('thread.reopen', { sid })
@@ -683,84 +703,76 @@ export function createSurface(o: SurfaceOptions) {
     rename(sid: string, title: string) {
       if (title.trim()) mutate('thread.rename', { sid, title: title.trim() })
     },
-    // A7: the thread becomes the first thread of a new track.
-    trackIt(sid: string) {
-      const tid = makeId('trk')
-      mutate('track.create', { tid, agentSessionId: makeId('cs'), sid })
-      set({ openTracks: { ...get().openTracks, [tid]: true } })
-      toast({ text: 'Now in a track', undo: () => mutate('track.dissolve', { tid, threads: 'keep' }) })
+    // Under another thread, or out to the top (null). What would loop or go too deep is said, not sent.
+    place(sid: string, parent: string | null) {
+      const ix = ixOf(get().rows)
+      const t = ix.threads.get(sid)
+      if (!t) return
+      const from = derive.ancestorsOf(ix, sid)[0]?.id ?? null
+      if (from === parent) return
+      const refused = derive.placeRefusal(ix, sid, parent, THREAD_DEPTH_MAX)
+      if (refused)
+        return toast({
+          text: refused === 'cycle' ? 'A thread cannot go under one of its own' : `Threads go at most ${THREAD_DEPTH_MAX} deep`,
+          tone: 'error',
+        })
+      mutate('thread.place', { sid, parent })
+      toast({
+        text: parent ? `Moved under ${titleOf(parent)}` : 'Moved out',
+        undo: () => mutate('thread.place', { sid, parent: from }),
+      })
     },
-    // From the empty page or a track: a track with no thread yet.
-    startTrack() {
-      const tid = makeId('trk')
-      mutate('track.create', { tid, agentSessionId: makeId('cs'), name: 'New track' })
-      set({ openTracks: { ...get().openTracks, [tid]: true } })
-      go({ ...NOWHERE, track: tid })
-    },
-    place(sid: string, trackId: string | null) {
-      const from = place(sid)?.trackId ?? null
-      if (from === trackId) return
-      mutate('thread.place', { sid, trackId })
-      toast({ text: trackId ? 'Moved' : 'Taken out of the track', undo: from ? () => mutate('thread.place', { sid, trackId: from }) : undefined })
+    // The open threads it could go under (Move under…): the list's things and loose ones and the open
+    // threads under them, less where it is and what would loop or go too deep.
+    targets(sid: string): ThreadView[] {
+      const rows = get().rows
+      const ix = ixOf(rows)
+      const from = derive.ancestorsOf(ix, sid)[0]?.id ?? null
+      const l = list()
+      const out: ThreadView[] = []
+      const walk = (t: ThreadView) => {
+        if (t.id !== sid && t.id !== from && !derive.placeRefusal(ix, sid, t.id, THREAD_DEPTH_MAX)) out.push(t)
+        if (t.id !== sid) for (const k of underView(rows, me, t.id).open) walk(k)
+      }
+      for (const t of [...l.things, ...l.loose]) walk(t)
+      return out
     },
     keep(sid: string, keep: boolean) {
       mutate('thread.keep', { sid, keep })
     },
-    deleteThread(sid: string) {
-      const s = get()
-      const p = place(sid)
-      stopIfWorking(sid)
-      if (s.loc.thread === sid) go({ ...NOWHERE, track: p?.trackId ?? null, start: !p?.trackId })
-      mutate('thread.delete', { sid })
+    // `threads`: what becomes of the threads under it, owed when it has any: kept ones go to the top.
+    deleteThread(sid: string, threads?: 'keep' | 'delete') {
+      const ix = ixOf(get().rows)
+      const gone = new Set([sid, ...(threads === 'delete' ? derive.descendantsOf(ix, sid).map((d) => d.id) : [])])
+      for (const id of gone) stopIfWorking(id)
+      leave(sid, gone)
+      const kids = derive.childrenOf(ix, sid).length
+      mutate('thread.delete', kids ? { sid, threads: threads ?? 'keep' } : { sid })
     },
-
-    // -- tracks --
-    renameTrack(tid: string, name: string) {
-      if (name.trim()) mutate('track.rename', { tid, name: name.trim() })
+    // A need answered by one of its options (an index into them) or by words (026 5.2).
+    answerNeed(needId: string, answer: { option: number } | { text: string }) {
+      mutate('need.answer', { needId, ...answer })
     },
-    stopAll(tid: string) {
-      for (const p of get().rows.place.values()) if (p.trackId === tid) stopIfWorking(p.id)
-    },
-    // A11: lands on the start box.
-    trackDone(tid: string, proposalId?: string) {
-      actions.stopAll(tid)
-      if (proposalId) mutate('proposal.accept', { proposalId })
-      else mutate('track.done', { tid })
-      const s = get()
-      const open = s.loc.thread ? place(s.loc.thread)?.trackId : s.loc.track
-      if (open === tid) go({ ...NOWHERE, start: true })
-      toast({ text: 'Marked done', undo: () => mutate('track.reopen', { tid }) })
-    },
-    trackReopen(tid: string) {
-      mutate('track.reopen', { tid })
-    },
-    trackKeep(tid: string, keep: boolean) {
-      mutate('track.keep', { tid, keep })
-    },
-    // A13: lands on the thread that was open, on its own.
-    dissolve(tid: string) {
-      const s = get()
-      mutate('track.dissolve', { tid, threads: 'keep' })
-      if (!s.loc.thread && s.loc.track === tid) go({ ...NOWHERE, start: true })
-    },
-    deleteTrack(tid: string) {
-      const s = get()
-      const open = s.loc.thread ? place(s.loc.thread)?.trackId : s.loc.track
-      if (open === tid) go({ ...NOWHERE, start: true })
-      mutate('track.delete', { tid })
-    },
-    // Merged three ways when the Doc moved meanwhile (spec 22.3).
-    async saveDoc(tid: string, text: string, base: { rev: number; text: string }): Promise<{ conflicts: number }> {
-      return saveMerged({ get, me, mutate, toast, send: (sid, input) => actions.send(sid, input) }, tid, text, base)
+    // Merged three ways when the Doc moved meanwhile (spec 22.3). `sid`: the thread whose Doc it is.
+    async saveDoc(sid: string, text: string, base: { rev: number; text: string }): Promise<{ conflicts: number }> {
+      return saveMerged({ get, me, mutate, toast, send: (to, input) => actions.send(to, input) }, sid, text, base)
     },
 
     // -- suggestions and undo --
     accept(proposalId: string) {
       const p = get().rows.proposal.get(proposalId)
-      // G8 accepted is A11.
-      if (p?.type === 'done' && get().rows.track.has(p.target)) return actions.trackDone(p.target, proposalId)
+      if (p?.type !== 'done' && p?.type !== 'wrap') return void mutate('proposal.accept', { proposalId })
+      // Accepting a finish is Done, cascade and all.
+      const ix = ixOf(get().rows)
+      const closed = [p.target, ...derive.closedByDone(ix, p.target).threads.map((t) => t.id)]
+      for (const id of closed) stopIfWorking(id)
       mutate('proposal.accept', { proposalId })
-      if (p?.type === 'done') toast({ text: 'Marked done', undo: () => mutate('thread.reopen', { sid: p.target }) })
+      toast({
+        text: 'Marked done',
+        undo: () => {
+          for (const id of closed) mutate('thread.reopen', { sid: id })
+        },
+      })
     },
     dismissProposal(proposalId: string) {
       mutate('proposal.dismiss', { proposalId })
@@ -829,6 +841,8 @@ export function createSurface(o: SurfaceOptions) {
     get,
     list,
     thread: (sid: string) => threadView(get().rows, me, sid),
+    under: (sid: string) => underView(get().rows, me, sid),
+    home: () => homeView(get().rows, me),
     watch,
     ...actions,
     close() {

@@ -25,16 +25,14 @@ export function serverReads({
   // One read of the capabilities at a time, whoever asks.
   let capabilities: Promise<Capabilities> | null = null
   return {
-    async loadEarlier(tid?: string) {
-      const key = tid ?? ''
-      const before = get().earlierNext[key]
+    async loadEarlier() {
+      const before = get().earlierNext
       if (before === null) return
       const q = new URLSearchParams({ earlier: '1', limit: '50' })
-      if (tid) q.set('track', tid)
       if (before) q.set('before', before)
       try {
         const page = await client.read<ThreadsPage>(`/work/threads?${q}`)
-        set({ earlierNext: { ...get().earlierNext, [key]: page.next } })
+        set({ earlierNext: page.next })
         addUnder(page.rows)
       } catch {
         // Offline: Earlier shows what is held. Online, a failed read says so.

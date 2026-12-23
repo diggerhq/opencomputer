@@ -3,37 +3,37 @@ import {
   useVirtualizer,
   type Range,
 } from '@tanstack/react-virtual'
-import { useCallback, useRef, type ReactNode } from 'react'
+import { useCallback, useRef, useState, type ReactNode } from 'react'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import { cn } from '@/lib/utils'
 import { useList, useS, useSurface } from '../hooks'
-import type { ListView, ThreadView, TrackView } from '../store/views'
+import type { Surface } from '../store/surface-store'
+import { threadView, underView, type ListView, type ThreadView } from '../store/views'
+import type { Rows } from '../store/rows'
 import { I } from './icons'
 import { ago, when } from './day-label'
 import { Mk } from './Mark'
-import { openFromTrack } from './thread-acts'
-import { detailsOf } from '../store/surface-state'
 
-// S1: the list. Tracks, then threads on their own, then Earlier, drawn as one
-// virtual list of rows so a long Earlier costs only what is on screen.
+// S1, design 026 4.1: the list. Things, then Loose, then the Earlier and Done
+// folds, each in `position` order, drawn as one virtual list so a long Earlier
+// costs only what is on screen. A thing opens to show the threads under it.
 
 // A row; `data-sel` marks the open one, which J and K move from.
 const ROW =
-  'group/row relative flex h-7 w-full items-center gap-2 rounded-md px-2 text-left outline-none transition-colors hover:bg-row-hover focus-visible:bg-row-hover data-sel:bg-row-selected data-sel:text-strong max-[700px]:h-11'
+  'group/row relative flex w-full items-center gap-2.5 rounded-md px-2.5 text-left outline-none transition-colors hover:bg-row-hover focus-visible:bg-row-hover data-sel:bg-row-selected data-[drop]:bg-row-selected data-[drop]:ring-1 data-[drop]:ring-ring/40'
 // A section's label: furniture, quieter than the rows it heads.
-const SEC = 'text-muted-foreground px-2 pt-5 pb-1 text-meta font-medium'
+const SEC = 'text-faint px-2.5 pt-4 pb-1 text-xs font-medium'
 const FOLD =
-  'text-muted-foreground hover:bg-row-hover hover:text-foreground flex w-full rounded-md py-1 pr-2 text-left text-meta outline-none focus-visible:bg-row-hover max-[700px]:min-h-11 max-[700px]:items-center'
-const WH = 'text-muted-foreground flex-none text-xs tabular-nums'
+  'text-muted-foreground hover:bg-row-hover hover:text-foreground flex w-full items-center gap-1 rounded-md px-2.5 text-left text-meta outline-none focus-visible:bg-row-hover max-[700px]:min-h-11'
+const WH = 'text-faint flex-none text-xs tabular-nums'
+
+// A thread dragged in the list, by id: dropped on a row it goes under it, on Loose out to the top.
+const DRAG_TYPE = 'application/x-oc-thread'
 
 // On a phone the list covers the pane. Opening what is already open does not
 // move, so the click itself has to put the pane in front.
-function reveal(
-  surface: ReturnType<typeof useSurface>,
-  already: boolean,
-  open: () => void,
-) {
+function reveal(surface: Surface, already: boolean, open: () => void) {
   if (already && window.matchMedia('(max-width: 700px)').matches) {
     if (!surface.get().listHidden) surface.toggleList()
     return
@@ -41,197 +41,262 @@ function reveal(
   open()
 }
 
-function ThreadRow({ t, kid }: { t: ThreadView; kid?: boolean }) {
+// Where a dragged thread may land, and what dropping it does.
+function useDrop(target: string | null, onDrop: (sid: string) => void) {
+  const [over, setOver] = useState(false)
+  return {
+    over,
+    props: {
+      onDragOver: (e: React.DragEvent) => {
+        if (!e.dataTransfer.types.includes(DRAG_TYPE)) return
+        e.preventDefault()
+        e.dataTransfer.dropEffect = 'move'
+        if (!over) setOver(true)
+      },
+      onDragLeave: () => setOver(false),
+      onDrop: (e: React.DragEvent) => {
+        setOver(false)
+        const sid = e.dataTransfer.getData(DRAG_TYPE)
+        if (sid && sid !== target) {
+          e.preventDefault()
+          onDrop(sid)
+        }
+      },
+    },
+  }
+}
+
+const dragProps = (sid: string) => ({
+  draggable: true,
+  onDragStart: (e: React.DragEvent) => {
+    e.dataTransfer.setData(DRAG_TYPE, sid)
+    e.dataTransfer.effectAllowed = 'move'
+  },
+})
+
+// A top-level thread: its mark, its name, and one line of where it is. A thing
+// with threads under it has a chevron that shows them.
+function TopRow({ t, open, kids, dim }: { t: ThreadView; open: boolean; kids: boolean; dim?: boolean }) {
   const surface = useSurface()
-  const sel = useS((s) => s.loc.thread === t.id || detailsOf(s) === t.id)
+  const sel = useS((s) => s.loc.thread === t.id)
+  const drop = useDrop(t.id, (sid) => surface.place(sid, t.id))
+  const line = t.thing ? t.under || t.line : t.line
   return (
-    <button
-      className={cn(ROW, kid && 'pl-7')}
+    <div
+      className={cn(ROW, 'min-h-11 py-1.5')}
+      role="button"
+      tabIndex={0}
       data-nav={`thread:${t.id}`}
       data-sel={sel || undefined}
       data-mark={t.mark ?? ''}
-      onClick={() =>
-        reveal(surface, sel, () =>
-          kid ? openFromTrack(surface, t.id) : surface.openThread(t.id),
-        )
-      }
+      data-drop={drop.over || undefined}
+      onClick={() => reveal(surface, sel, () => surface.openThread(t.id))}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter' && e.target === e.currentTarget) surface.openThread(t.id)
+      }}
+      {...dragProps(t.id)}
+      {...drop.props}
     >
       <Mk mark={t.mark} />
-      <span
-        className={cn('min-w-0 flex-1 truncate', t.unread && 'font-semibold')}
-      >
+      <span className="min-w-0 flex-1">
+        <span
+          className={cn(
+            'block truncate',
+            dim ? 'text-muted-foreground' : 'text-strong font-medium',
+            t.unread && 'text-strong font-semibold',
+          )}
+        >
+          {t.title}
+        </span>
+        {line && (
+          <span className="text-muted-foreground block truncate text-xs leading-[17px]">
+            {line}
+          </span>
+        )}
+      </span>
+      {kids && (
+        <Button
+          variant="ghost"
+          size="icon-xs"
+          className={cn(
+            'text-faint -mr-1 transition-[opacity,transform]',
+            open ? 'opacity-0 group-hover/row:opacity-100 focus-visible:opacity-100' : '-rotate-90',
+          )}
+          aria-label={open ? 'Hide its threads' : 'Show its threads'}
+          aria-expanded={open}
+          title={open ? 'Hide its threads' : 'Show its threads'}
+          onClick={(e) => {
+            e.stopPropagation()
+            surface.toggleThing(t.id, open)
+          }}
+        >
+          {I.chev}
+        </Button>
+      )}
+    </div>
+  )
+}
+
+// A thread under a thing, one line, indented by how deep it is.
+function KidRow({ t }: { t: ThreadView }) {
+  const surface = useSurface()
+  const sel = useS((s) => s.loc.thread === t.id)
+  const drop = useDrop(t.id, (sid) => surface.place(sid, t.id))
+  return (
+    <button
+      className={cn(ROW, 'h-7 max-[700px]:h-11')}
+      style={{ paddingLeft: 10 + (t.depth - 1) * 19 }}
+      data-nav={`thread:${t.id}`}
+      data-sel={sel || undefined}
+      data-mark={t.mark ?? ''}
+      data-drop={drop.over || undefined}
+      onClick={() => reveal(surface, sel, () => surface.openThread(t.id))}
+      {...dragProps(t.id)}
+      {...drop.props}
+    >
+      <Mk mark={t.mark} small />
+      <span className={cn('min-w-0 flex-1 truncate', t.unread && 'text-strong font-semibold')}>
         {t.title}
       </span>
-      {t.subagents > 0 && (
-        <span
-          className={cn(WH, 'group-hover/row:hidden')}
-          title={`${t.subagents} ${t.subagents === 1 ? 'subagent' : 'subagents'} running`}
-        >
-          {t.subagents} {t.subagents === 1 ? 'agent' : 'agents'}
-        </span>
-      )}
-      <span className={cn(WH, 'hidden group-hover/row:inline')}>
-        {ago(t.session.lastActiveAt)}
+      <span className={cn(WH, 'hidden group-hover/row:inline')}>{ago(t.session.lastActiveAt)}</span>
+    </button>
+  )
+}
+
+// A thread in a fold (Earlier, Done, finished): its name and when.
+function OldRow({ t, pad = 29 }: { t: ThreadView; pad?: number }) {
+  const surface = useSurface()
+  const sel = useS((s) => s.loc.thread === t.id)
+  const s = t.session
+  return (
+    <button
+      className={cn(ROW, 'text-muted-foreground h-7 max-[700px]:h-11')}
+      style={{ paddingLeft: pad }}
+      data-nav={`thread:${t.id}`}
+      data-sel={sel || undefined}
+      onClick={() => reveal(surface, sel, () => surface.openThread(t.id))}
+      {...dragProps(t.id)}
+    >
+      {t.mark === 'finished' && <Mk mark="finished" small />}
+      {/* A done thread's outcome is free text; it is the title's tip, so the title keeps its room. */}
+      <span className="min-w-0 flex-1 truncate" title={t.done && t.outcome !== 'done' ? (t.outcome ?? undefined) : undefined}>
+        {t.title}
+      </span>
+      <span className={WH}>
+        {when(t.done ? s.doneAt : (s.earlierAt ?? s.lastActiveAt))}
       </span>
     </button>
   )
 }
 
-function OldRow({ t }: { t: ThreadView }) {
+function LooseLabel() {
   const surface = useSurface()
-  const sel = useS((s) => s.loc.thread === t.id)
+  // Dropped here, a thread goes out to the top.
+  const drop = useDrop(null, (sid) => surface.place(sid, null))
   return (
-    <button
-      className={cn(ROW, 'text-muted-foreground pl-[25px]')}
-      data-nav={`thread:${t.id}`}
-      data-sel={sel || undefined}
-      onClick={() => reveal(surface, sel, () => surface.openThread(t.id))}
-    >
-      <span className="min-w-0 flex-1 truncate">{t.title}</span>
-      <span className={WH}>
-        {t.done ? `${t.outcome ?? 'done'} · ` : ''}
-        {when(t.place.doneAt ?? t.place.earlierAt)}
-      </span>
-    </button>
+    <div className={cn(SEC, 'rounded-md', drop.over && 'bg-row-selected')} {...drop.props}>
+      Loose
+    </div>
   )
 }
 
 // The list as rows, in the order they are drawn.
 type Row =
   | { kind: 'sec'; key: string; label: string }
-  | { kind: 'track'; key: string; k: TrackView }
-  | { kind: 'thread'; key: string; t: ThreadView; kid?: boolean }
-  | { kind: 'fold'; key: string; k: TrackView }
-  | { kind: 'old'; key: string; t: ThreadView }
-  | { kind: 'earlier'; key: string }
-  | { kind: 'oldTrack'; key: string; k: TrackView }
+  | { kind: 'loose'; key: string }
+  | { kind: 'top'; key: string; t: ThreadView; open: boolean; kids: boolean; dim?: boolean }
+  | { kind: 'kid'; key: string; t: ThreadView }
+  | { kind: 'finished'; key: string; parent: string; n: number; depth: number; open: boolean }
+  | { kind: 'old'; key: string; t: ThreadView; pad?: number }
+  | { kind: 'fold'; key: string; what: 'earlier' | 'done'; n: number; open: boolean }
   | { kind: 'more'; key: string; n: number }
+  | { kind: 'gap'; key: string }
 
-function rowsOf(
-  list: ListView,
-  openTracks: Record<string, boolean>,
-  trackEarlierOpen: Record<string, boolean>,
-  earlierOpen: boolean,
-  more: unknown,
-): Row[] {
+type Shown = {
+  rows: Rows
+  me: string
+  open: string | null
+  openThings: Record<string, boolean>
+  finishedOpen: Record<string, boolean>
+  earlierOpen: boolean
+  doneOpen: boolean
+  more: unknown
+}
+
+function rowsOf(list: ListView, s: Shown): Row[] {
   const rows: Row[] = []
-  if (list.tracks.length)
-    rows.push({ kind: 'sec', key: 'sec:tracks', label: 'Tracks' })
-  for (const k of list.tracks) {
-    rows.push({ kind: 'track', key: `track:${k.id}`, k })
-    if (!openTracks[k.id]) continue
-    for (const t of k.threads)
-      rows.push({ kind: 'thread', key: `thread:${t.id}`, t, kid: true })
-    if (k.earlier > 0) rows.push({ kind: 'fold', key: `fold:${k.id}`, k })
-    if (trackEarlierOpen[k.id])
-      for (const t of k.earlierThreads)
-        rows.push({ kind: 'old', key: `old:${t.id}`, t })
+  // The threads under one, open ones first, then its finished ones folded.
+  const under = (sid: string, depth: number) => {
+    const u = underView(s.rows, s.me, sid)
+    for (const k of u.open) {
+      rows.push({ kind: 'kid', key: `t:${k.id}`, t: k })
+      under(k.id, depth + 1)
+    }
+    if (u.finished.length) {
+      const open = !!s.finishedOpen[sid] || u.finished.some((f) => f.id === s.open)
+      rows.push({ kind: 'finished', key: `f:${sid}`, parent: sid, n: u.finished.length, depth, open })
+      if (open) for (const f of u.finished) rows.push({ kind: 'old', key: `t:${f.id}`, t: f, pad: 10 + depth * 19 + 19 })
+    }
   }
-  if (list.threads.length)
-    rows.push({ kind: 'sec', key: 'sec:threads', label: 'Threads' })
-  for (const t of list.threads)
-    rows.push({ kind: 'thread', key: `thread:${t.id}`, t })
-  if (list.earlier > 0) rows.push({ kind: 'earlier', key: 'earlier' })
-  if (earlierOpen) {
-    for (const k of list.earlierTracks)
-      rows.push({ kind: 'oldTrack', key: `oldTrack:${k.id}`, k })
-    for (const t of list.earlierThreads)
-      rows.push({ kind: 'old', key: `old:${t.id}`, t })
-    const held = list.earlierThreads.length + list.earlierTracks.length
-    if (more !== null && list.earlier > held)
-      rows.push({ kind: 'more', key: 'more', n: list.earlier - held })
+  const top = (t: ThreadView, dim?: boolean) => {
+    const u = underView(s.rows, s.me, t.id)
+    const kids = u.open.length + u.finished.length > 0
+    const inside = !!s.open && s.open !== t.id && threadView(s.rows, s.me, s.open)?.topId === t.id
+    const open = kids && (s.openThings[t.id] ?? inside)
+    rows.push({ kind: 'top', key: `t:${t.id}`, t, open, kids, dim })
+    if (open) under(t.id, 1)
+  }
+  if (list.things.length) rows.push({ kind: 'sec', key: 'sec:things', label: 'Things' })
+  for (const t of list.things) top(t)
+  if (list.loose.length) rows.push({ kind: 'loose', key: 'sec:loose' })
+  for (const t of list.loose) top(t, true)
+  if (list.earlier.length + list.earlierMore + list.done.length) rows.push({ kind: 'gap', key: 'gap' })
+  const earlier = list.earlier.length + list.earlierMore
+  if (earlier > 0) {
+    rows.push({ kind: 'fold', key: 'fold:earlier', what: 'earlier', n: earlier, open: s.earlierOpen })
+    if (s.earlierOpen) {
+      for (const t of list.earlier) rows.push({ kind: 'old', key: `t:${t.id}`, t })
+      if (s.more !== null && list.earlierMore > 0) rows.push({ kind: 'more', key: 'more', n: list.earlierMore })
+    }
+  }
+  if (list.done.length) {
+    rows.push({ kind: 'fold', key: 'fold:done', what: 'done', n: list.done.length, open: s.doneOpen })
+    if (s.doneOpen) for (const t of list.done) rows.push({ kind: 'old', key: `t:${t.id}`, t })
   }
   return rows
 }
 
-// What a row shows as `data-mark`: the "below" count looks for blocked ones.
-const blocked = (r: Row, openTracks: Record<string, boolean>) =>
-  (r.kind === 'thread' && r.t.mark === 'blocked') ||
-  (r.kind === 'track' && !openTracks[r.k.id] && r.k.mark === 'blocked')
+// What the "below" count looks for: a row that needs the person.
+const needs = (r: Row) => (r.kind === 'top' || r.kind === 'kid') && (r.t.mark === 'needs' || r.t.mark === 'failed')
 
-function TrackRow({ k }: { k: TrackView }) {
-  const surface = useSurface()
-  const open = useS((s) => !!s.openTracks[k.id])
-  const sel = useS((s) => !s.loc.thread && s.loc.track === k.id)
-  return (
-    <div
-      className={cn(ROW, 'h-11 items-start pt-1.5')}
-      role="button"
-      tabIndex={0}
-      data-nav={`track:${k.id}`}
-      data-sel={sel || undefined}
-      data-mark={open ? '' : (k.mark ?? '')}
-      onClick={() => reveal(surface, sel, () => surface.openTrack(k.id))}
-      onKeyDown={(e) => {
-        if (e.key === 'Enter' && e.target === e.currentTarget)
-          surface.openTrack(k.id)
-      }}
-    >
-      <Mk mark={k.mark} className="mt-[5px]" />
-      <span className="min-w-0 flex-1">
-        <span className={cn('block truncate', k.unread && 'font-semibold')}>
-          {k.name}
-        </span>
-        <span className="text-muted-foreground -mt-px block truncate text-xs">
-          {k.stand || 'A goal, a doc, and its threads'}
-        </span>
-      </span>
-      <Button
-        variant="ghost"
-        size="icon-xs"
-        className={cn(
-          'text-faint transition-[opacity,transform]',
-          open
-            ? 'opacity-0 group-hover/row:opacity-100 focus-visible:opacity-100'
-            : '-rotate-90',
-        )}
-        aria-label={open ? 'Collapse' : 'Expand'}
-        title={open ? 'Collapse' : 'Expand'}
-        onClick={(e) => {
-          e.stopPropagation()
-          surface.toggleTrack(k.id)
-        }}
-      >
-        {I.chev}
-      </Button>
-    </div>
-  )
-}
+const SIZE: Partial<Record<Row['kind'], number>> = { sec: 36, loose: 36, top: 44, gap: 10 }
 
 export function List() {
   const surface = useSurface()
   const list = useList()
-  const openTracks = useS((s) => s.openTracks)
-  const trackEarlierOpen = useS((s) => s.trackEarlierOpen)
-  const earlierOpen = useS((s) => s.earlierOpen)
-  const more = useS((s) => s.earlierNext[''])
-  const selTrack = useS((s) => (s.loc.thread ? null : s.loc.track))
-  const selKey = useS((s) =>
-    s.loc.thread
-      ? `thread:${s.loc.thread}`
-      : s.loc.track
-        ? `track:${s.loc.track}`
-        : null,
-  )
+  const rowsNow = useS((s) => s.rows)
+  const shown: Shown = {
+    rows: rowsNow,
+    me: surface.me,
+    open: useS((s) => s.loc.thread),
+    openThings: useS((s) => s.openThings),
+    finishedOpen: useS((s) => s.finishedOpen),
+    earlierOpen: useS((s) => s.earlierOpen),
+    doneOpen: useS((s) => s.doneOpen),
+    more: useS((s) => s.earlierNext),
+  }
   const synced = useS((s) => s.synced)
   const ref = useRef<HTMLDivElement>(null)
-  const rows = rowsOf(list, openTracks, trackEarlierOpen, earlierOpen, more)
+  const rows = rowsOf(list, shown)
 
   // J and K move from the open row to its neighbours by what is drawn, so the
   // open row and the rows either side of it are drawn even when out of sight.
-  const sel = rows.findIndex(
-    (r) =>
-      r.key === selKey ||
-      (r.kind === 'old' && `thread:${r.t.id}` === selKey) ||
-      (r.kind === 'oldTrack' && `track:${r.k.id}` === selKey),
-  )
+  const sel = rows.findIndex((r) => r.key === `t:${shown.open}`)
   const rangeExtractor = useCallback(
     (range: Range) => {
       const at = defaultRangeExtractor(range)
       if (sel < 0) return at
-      const keep = [sel - 1, sel, sel + 1].filter(
-        (i) => i >= 0 && i < range.count,
-      )
+      const keep = [sel - 1, sel, sel + 1].filter((i) => i >= 0 && i < range.count)
       return [...new Set([...at, ...keep])].sort((a, b) => a - b)
     },
     [sel],
@@ -240,86 +305,64 @@ export function List() {
   const v = useVirtualizer({
     count: rows.length,
     getScrollElement: () => ref.current,
-    estimateSize: (i) =>
-      ({ sec: 40, track: 44, earlier: 38, fold: 26, more: 26 })[
-        rows[i].kind as 'sec'
-      ] ?? 28,
+    estimateSize: (i) => SIZE[rows[i].kind] ?? 28,
     getItemKey: (i) => rows[i].key,
     rangeExtractor,
-    paddingStart: 4,
+    paddingStart: 0,
     paddingEnd: 12,
     overscan: 10,
   })
 
-  // R9: nothing moves to the top; a blocked row out of sight is counted
-  // instead, from the rows' measured places rather than what is drawn.
+  // R9: nothing moves to the top; a row that needs the person out of sight is
+  // counted instead, from the rows' measured places rather than what is drawn.
   const bottom = (v.scrollOffset ?? 0) + (v.scrollRect?.height ?? 0) - 8
   const measured = v.measurementsCache
   const below: number[] = []
   if (v.scrollRect?.height)
     rows.forEach((r, i) => {
-      if (blocked(r, openTracks) && (measured[i]?.start ?? 0) >= bottom)
-        below.push(i)
+      if (needs(r) && (measured[i]?.start ?? 0) >= bottom) below.push(i)
     })
 
   const draw = (r: Row): ReactNode => {
     switch (r.kind) {
       case 'sec':
         return <div className={SEC}>{r.label}</div>
-      case 'track':
-        return <TrackRow k={r.k} />
-      case 'thread':
-        return <ThreadRow t={r.t} kid={r.kid} />
+      case 'loose':
+        return <LooseLabel />
+      case 'gap':
+        return <div className="h-2.5" />
+      case 'top':
+        return <TopRow t={r.t} open={r.open} kids={r.kids} dim={r.dim} />
+      case 'kid':
+        return <KidRow t={r.t} />
+      case 'old':
+        return <OldRow t={r.t} pad={r.pad} />
+      case 'finished':
+        return (
+          <button
+            className={cn(FOLD, 'h-7')}
+            style={{ paddingLeft: 10 + r.depth * 19 }}
+            aria-expanded={r.open}
+            onClick={() => surface.toggleFinished(r.parent)}
+          >
+            <span className={cn('flex transition-transform', !r.open && '-rotate-90')}>{I.chev}</span>
+            {r.n} finished
+          </button>
+        )
       case 'fold':
         return (
           <button
-            className={cn(FOLD, 'pl-[45px]')}
-            aria-expanded={!!trackEarlierOpen[r.k.id]}
-            onClick={() => surface.toggleEarlier(r.k.id)}
+            className={cn(FOLD, 'h-8')}
+            aria-expanded={r.open}
+            onClick={() => (r.what === 'earlier' ? surface.toggleEarlier() : surface.toggleDone())}
           >
-            {r.k.earlier} earlier
-          </button>
-        )
-      case 'old':
-        return <OldRow t={r.t} />
-      case 'earlier':
-        return (
-          <button
-            className={cn(
-              FOLD,
-              'text-muted-foreground mt-2.5 h-7 items-center gap-2 pl-2 text-sm tabular-nums',
-            )}
-            aria-expanded={earlierOpen}
-            onClick={() => surface.toggleEarlier()}
-          >
-            {I.clock}Earlier · {list.earlier}
-          </button>
-        )
-      case 'oldTrack':
-        return (
-          <button
-            className={cn(ROW, 'text-muted-foreground pl-[25px]')}
-            data-nav={`track:${r.k.id}`}
-            data-sel={selTrack === r.k.id || undefined}
-            onClick={() =>
-              reveal(surface, selTrack === r.k.id, () =>
-                surface.openTrack(r.k.id),
-              )
-            }
-          >
-            <span className="min-w-0 flex-1 truncate">{r.k.name}</span>
-            <span className={WH}>
-              {r.k.done ? 'done · ' : ''}
-              {when(r.k.track.doneAt ?? r.k.track.standAt)}
-            </span>
+            <span className={cn('flex transition-transform', !r.open && '-rotate-90')}>{I.chev}</span>
+            {r.what === 'earlier' ? 'Earlier' : 'Done'} · {r.n}
           </button>
         )
       case 'more':
         return (
-          <button
-            className={cn(FOLD, 'pl-[25px]')}
-            onClick={() => void surface.loadEarlier()}
-          >
+          <button className={cn(FOLD, 'h-7 pl-[29px]')} onClick={() => void surface.loadEarlier()}>
             {r.n} more
           </button>
         )
@@ -330,9 +373,7 @@ export function List() {
     return (
       <div className="flex-1 px-4 pt-3" data-slot="surface-list">
         {synced ? (
-          <p className="text-muted-foreground text-meta">
-            Threads you start show up here.
-          </p>
+          <p className="text-muted-foreground text-meta">Threads you start show up here.</p>
         ) : (
           // Held rows are drawn at once; this is only a first visit.
           <div className="space-y-2 pt-1" aria-label="Loading">
@@ -346,11 +387,7 @@ export function List() {
 
   return (
     <>
-      <div
-        className="flex-1 [scrollbar-width:thin] overflow-y-auto px-2"
-        data-slot="surface-list"
-        ref={ref}
-      >
+      <div className="flex-1 [scrollbar-width:thin] overflow-y-auto px-2" data-slot="surface-list" ref={ref}>
         <div className="relative" style={{ height: v.getTotalSize() }}>
           {v.getVirtualItems().map((it) => (
             <div
@@ -370,11 +407,9 @@ export function List() {
           variant="outline"
           size="xs"
           className="bg-popover shadow-overlay absolute bottom-13 left-1/2 z-[4] -translate-x-1/2 rounded-full px-2.5"
-          onClick={() =>
-            v.scrollToIndex(below[0], { align: 'center', behavior: 'smooth' })
-          }
+          onClick={() => v.scrollToIndex(below[0], { align: 'center', behavior: 'smooth' })}
         >
-          <Mk mark="blocked" />
+          <Mk mark="needs" />
           {below.length} below
         </Button>
       )}
