@@ -37,6 +37,7 @@ export function WorkSkeleton() {
                 className="flex items-start gap-2 px-2 py-1.5"
               >
                 <span
+                  data-placeholder
                   className="bg-foreground/20 mt-1 size-[7px] shrink-0 rounded-full"
                   aria-hidden
                 />
@@ -72,6 +73,7 @@ export function WorkSkeleton() {
           </div>
           <div className="mx-[max(1rem,calc(50%-22.5rem))] flex h-11 shrink-0 items-center gap-2 px-1">
             <span
+              data-placeholder
               className="bg-foreground/25 size-[7px] shrink-0 rounded-full"
               aria-hidden
             />
@@ -89,7 +91,11 @@ export function WorkSkeleton() {
 
 function Circle() {
   return (
-    <span className="bg-pressed size-11 shrink-0 rounded-full" aria-hidden />
+    <span
+      data-placeholder
+      className="bg-pressed size-11 shrink-0 rounded-full"
+      aria-hidden
+    />
   )
 }
 
@@ -122,6 +128,7 @@ function Bar({
 function UserBlock({ width, lines }: { width: string; lines: string[] }) {
   return (
     <div
+      data-placeholder
       className="bg-foreground/6 max-w-full rounded-lg px-3.5 py-2.5"
       style={{ width }}
     >
@@ -142,6 +149,7 @@ function AgentBlock({ lines, tool }: { lines: string[]; tool: string }) {
       ))}
       <div className="mt-0.5 flex items-center gap-2">
         <span
+          data-placeholder
           className="bg-foreground/20 size-[7px] shrink-0 rounded-full"
           aria-hidden
         />
