@@ -133,6 +133,18 @@ const OCCURRENCES = new Set(["message.received", "ask.opened", "ask.closed", "tu
 const SWEEP_PURPOSE = "sweep";
 
 /** The `by` of an event's actor (spec 34.1), or null without one. */
+/** Why turn `id` ran: the cause its inbox entry was accepted with; null when no entry asked for it. */
+function causeOfTurn(sql: SqlStorage, id: string): string | null {
+  return sql.exec<{ cause: string | null }>("SELECT cause FROM inbox WHERE id = ?", id).toArray()[0]?.cause ?? null;
+}
+
+/** The cause an entry is stored with (design 026 5.7): the platform says its own; anyone else's is who they are. */
+function causeOf(p: Principal, said: string | undefined): string {
+  if (p.kind === "platform") return said ?? "platform:system";
+  if (p.kind === "agent") return `agent:${p.session ?? p.subject}`;
+  return "person";
+}
+
 function byOfActor(actor: ApiEvent["actor"]): string | null {
   if (!actor) return null;
   if (actor.id === "platform" || actor.id === "system" || (actor.via as string) === "platform" || actor.via === "system") return "platform";
@@ -282,6 +294,11 @@ class SqlFoldStore implements FoldStore {
     return this.turns.get(id) ?? undefined;
   }
   putTurn(record: TurnRecord) {
+    // Why it runs (design 026 5.7): the cause of the entry that asked for it, set once.
+    if (record.turn.cause === undefined) {
+      const cause = causeOfTurn(this.sql, record.turn.id);
+      if (cause !== null) record = { ...record, turn: { ...record.turn, cause } };
+    }
     this.turns.set(record.turn.id, record);
     this.dirtyTurns.add(record.turn.id);
   }
@@ -560,7 +577,7 @@ export class SessionLogDurableObject extends DurableObject<SessionLogEnv> implem
    * `wait`: the caller answers with the entry's outcome (the API's writes, spec 40.2): the drain is
    * awaited, ACCEPT_WAIT_MS at most, and the outcome is the entry's as it then is.
    */
-  async accept(p: Principal, entry: { id: string; kind: InboxKind; body: unknown; trace?: string }, opts: { wait?: boolean } = {}): Promise<AcceptResult> {
+  async accept(p: Principal, entry: { id: string; kind: InboxKind; body: unknown; trace?: string; cause?: string }, opts: { wait?: boolean } = {}): Promise<AcceptResult> {
     const access = await this.accessFor(p);
     if (!access) return { ok: false, code: "not_found" };
     const sessionId = this.sessionId()!;
@@ -580,7 +597,7 @@ export class SessionLogDurableObject extends DurableObject<SessionLogEnv> implem
       }
       const insert = (state: "waiting" | "delivered") =>
         this.sql.exec(
-          `INSERT INTO inbox (id, kind, body, hash, "by", actor, trace, at, state, done_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          `INSERT INTO inbox (id, kind, body, hash, "by", actor, trace, at, state, done_at, cause) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           entry.id,
           entry.kind,
           JSON.stringify(body),
@@ -591,6 +608,7 @@ export class SessionLogDurableObject extends DurableObject<SessionLogEnv> implem
           now,
           state,
           state === "waiting" ? null : now,
+          causeOf(p, entry.cause),
         );
       if (entry.kind === "dismiss") {
         // A dismiss naming a refused entry removes it, and is itself done: nothing goes to the host.
@@ -710,7 +728,7 @@ export class SessionLogDurableObject extends DurableObject<SessionLogEnv> implem
     const org = this.meta.organizationId;
     if (!sessionId || !org) throw new Error("summary: the log does not know its organization");
     const occurrences = this.sql
-      .exec<{ epoch: number; seq: number; kind: string; by: string | null; at: number }>(`SELECT epoch, seq, kind, "by", at FROM occ_pending ORDER BY epoch, seq`)
+      .exec<{ epoch: number; seq: number; kind: string; by: string | null; at: number; cause: string | null }>(`SELECT epoch, seq, kind, "by", at, cause FROM occ_pending ORDER BY epoch, seq`)
       .toArray();
     const pub: SummaryPub = { sessionId, revision: this.meta.revision, summary: this.orgSummary(), occurrences };
     const answer = await this.peers.org(org).acceptSummary(pub);
@@ -924,12 +942,14 @@ export class SessionLogDurableObject extends DurableObject<SessionLogEnv> implem
         if (!OCCURRENCES.has(r.event.type)) continue;
         occurred = true;
         this.sql.exec(
-          `INSERT OR REPLACE INTO occ_pending (epoch, seq, kind, "by", at) VALUES (?, ?, ?, ?, ?)`,
+          `INSERT OR REPLACE INTO occ_pending (epoch, seq, kind, "by", at, cause) VALUES (?, ?, ?, ?, ?, ?)`,
           epoch,
           r.event.seq,
           r.event.type,
           byOfActor(r.event.actor),
           Date.parse(r.event.createdAt) || now,
+          // From the turn, which took it when it began: the entry may be swept by the time the turn ends.
+          r.event.turnId ? (store.turn(r.event.turnId)?.turn.cause ?? causeOfTurn(this.sql, r.event.turnId)) : null,
         );
       }
       // Spec 40.3 step 1. Any other append's lastSeq, lastText and lastActiveAt go with the next revision.

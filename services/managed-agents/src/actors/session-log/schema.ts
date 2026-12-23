@@ -80,4 +80,9 @@ export const MIGRATIONS: ((sql: Sql) => void)[] = [
     sql.exec(`CREATE TABLE occ_pending (epoch INTEGER, seq INTEGER, kind TEXT NOT NULL, "by" TEXT, at INTEGER NOT NULL, PRIMARY KEY (epoch, seq))`);
     for (const column of ["revision", "watched_until", "slot_at", "agent_turns"]) sql.exec(`ALTER TABLE meta ADD COLUMN ${column} INTEGER`);
   },
+  // Why a turn ran (design 026 5.7): on the entry that asked for it, and on the occurrence of its end.
+  (sql) => {
+    sql.exec("ALTER TABLE inbox ADD COLUMN cause TEXT");
+    sql.exec("ALTER TABLE occ_pending ADD COLUMN cause TEXT");
+  },
 ];
