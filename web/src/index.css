@@ -84,6 +84,7 @@
   --color-muted-foreground: var(--muted-foreground);
   --color-strong: var(--strong);
   --color-faint: var(--faint);
+  --color-live: var(--live);
   --color-accent: var(--accent);
   --color-accent-foreground: var(--accent-foreground);
   --color-destructive: var(--destructive);
@@ -484,6 +485,15 @@ html:not(.dark):has(.surface) {
 html.dark:has(.surface) {
   --live: #8ec6ef;
   --ring: #8ec6ef;
+}
+/* Inspect (work 026, 4.5): always the warm dark, mono and dense, whatever
+   the app's theme; the live blue a step softer on its near-black. */
+.inspect {
+  --live: #7eb6e6;
+  --ring: #7eb6e6;
+  color-scheme: dark;
+  caret-color: var(--live);
+  font-family: var(--font-mono);
 }
 @media (min-width: 701px) {
   [data-phone-only] {
