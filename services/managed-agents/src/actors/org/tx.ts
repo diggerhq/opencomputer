@@ -56,6 +56,8 @@ export interface OpInput {
   fields: Record<string, unknown>;
   sessionId?: string | null;
   trackId?: string | null;
+  /** Why the turn this operation sent ran (design 026 6): `person`, `agent:<id>`, `report:<id>`, `platform:<rule>`. */
+  cause?: string | null;
   audience: string;
 }
 
@@ -98,6 +100,8 @@ export type PublishOwed = { from: number; to: number };
 export class Tx {
   private v: number | null = null;
   private woke: number[] = [];
+  /** Where the acting agent's tool call is in its own log (design 026 5.1), when the edge said: `apply` sets it. */
+  anchor: { session: string; turn?: string; call?: string; seq?: number } | null = null;
 
   constructor(
     readonly sql: Sql,
@@ -166,12 +170,23 @@ export class Tx {
     return this.occur({ key: `${s.id}:org:${this.version()}:${kind}`, kind, sessionId: s.id, trackId: track, by, audience: s.audience });
   }
 
+  /**
+   * The anchor of a row written now on a session (design 026 5.1): the acting agent's call when it
+   * acts on its own session, else the last sequence number Org knows of. `seq` is always set.
+   */
+  anchorFor(sessionId: string): { seq: number; call: string | null; turn: string | null } {
+    const s = readSession(this.sql, sessionId);
+    const last = s ? summaryOf(s).lastSeq : 0;
+    const a = this.anchor?.session === sessionId ? this.anchor : null;
+    return { seq: a?.seq ?? last, call: a?.call ?? null, turn: a?.turn ?? null };
+  }
+
   /** The operation's row (spec 19.3): in the feed, with the session's `lastSeq` when it was applied. Its id. */
   op(o: OpInput): string {
     const id = crockfordId("op");
-    const session = o.sessionId ? readSession(this.sql, o.sessionId) : null;
+    const anchor = o.sessionId && readSession(this.sql, o.sessionId) ? this.anchorFor(o.sessionId) : null;
     this.sql.exec(
-      "INSERT INTO op (id, at, by, name, args, inverse, fields, session_id, track_id, at_seq, version, audience) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+      "INSERT INTO op (id, at, by, name, args, inverse, fields, session_id, track_id, at_seq, at_call, turn_id, cause, version, audience) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
       id,
       this.now,
       o.by,
@@ -181,7 +196,10 @@ export class Tx {
       JSON.stringify(o.fields),
       o.sessionId ?? null,
       o.trackId ?? null,
-      session ? summaryOf(session).lastSeq : null,
+      anchor?.seq ?? null,
+      anchor?.call ?? null,
+      anchor?.turn ?? null,
+      o.cause ?? null,
       this.version(),
       o.audience,
     );
@@ -236,13 +254,16 @@ export class Tx {
     return readPlace(this.sql, n.sessionId)!;
   }
 
-  /** Recompute a session's `blocked` (spec 35.1): an open ask, a failed last turn, or `place.attention`. Stamps when it changed. */
+  /**
+   * Recompute a session's `blocked` (design 026 guarantee 2, the rule of `blocked` in work/derive.ts):
+   * an open need, an open ask, a failed last turn, or a refused newest input. Stamps when it changed.
+   */
   reblock(sessionId: string): boolean {
     const s = readSession(this.sql, sessionId);
     if (!s) return false;
     const summary = summaryOf(s);
-    const attention = readPlace(this.sql, sessionId)?.attention ?? null;
-    const blocked = summary.asks.some((a) => a.status === "open") || summary.lastTurn?.status === "failed" || attention !== null ? 1 : 0;
+    const needs = this.sql.exec("SELECT 1 FROM need WHERE session_id = ? AND state = 'open' LIMIT 1", sessionId).length > 0;
+    const blocked = needs || summary.asks.some((a) => a.status === "open") || summary.lastTurn?.status === "failed" || refusedNewest(summary) ? 1 : 0;
     if (blocked === s.blocked) return false;
     this.sql.exec("UPDATE session SET blocked = ?, version = ? WHERE id = ?", blocked, this.version(), sessionId);
     return true;
@@ -333,6 +354,13 @@ export class Tx {
 }
 
 const ROLLBACK = Symbol("rollback");
+
+/** Whether the newest turn entry of the inbox was refused: `refusedInput` of work/derive.ts, over a summary. */
+function refusedNewest(summary: Summary): boolean {
+  let newest: Summary["inbox"][number] | null = null;
+  for (const e of summary.inbox ?? []) if (e.kind === "turn" && (newest === null || e.at >= newest.at)) newest = e;
+  return newest !== null && newest.error !== null;
+}
 
 /**
  * The sessions occurrence `n` wakes: its thread's track's agent and its parent (a track's own

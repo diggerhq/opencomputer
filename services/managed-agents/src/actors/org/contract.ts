@@ -189,9 +189,12 @@ export type MutateRequest = {
   /** What GitHub did, as the edge saw it, never a body's: `result.merge` and `result.revert` record it (http/api/result-merge.ts). */
   merge?: MergeFacts;
   revert?: RevertFacts;
+  /** Where the agent's tool call is in its log (design 026 5.1): the runner's `x-oc-turn`, `x-oc-call`, `x-oc-seq` headers, never a body's. Not part of the request's hash. */
+  anchor?: AnchorFacts;
 };
+export type AnchorFacts = { turn?: string; call?: string; seq?: number };
 /** What the edge knows and a body cannot claim: a mutation's fourth argument. */
-export type EdgeFacts = Pick<MutateRequest, "person" | "merge" | "revert">;
+export type EdgeFacts = Pick<MutateRequest, "person" | "merge" | "revert" | "anchor">;
 /** A merge GitHub made, of the commit `head`. `method` null: the pull request was found merged. */
 export type MergeFacts = { number: number; base: string; head: string; method: MergeMethod | null; sha: string | null; branchDeleted: boolean };
 /** A merge's revert: its pull request, and whether GitHub merged it (`why` not, in its words). */
