@@ -77,6 +77,7 @@ const KEYS: [string, string[]][] = [
   ['Review changes', ['Space']],
   ['Summary or full diff, in a review', ['F']],
   ['Layout', ['1', '2', '3']],
+  ['Inspect: every thread, raw', ['I']],
   ['Hide or show the list', ['[']],
   ['Hide or show the side pane, on a track', [']']],
   ['Close one layer', ['Esc']],

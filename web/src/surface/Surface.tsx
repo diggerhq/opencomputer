@@ -219,6 +219,25 @@ function Shell({
                 )}
                 <span className="flex-1" />
                 {!desktop && <DesktopApp />}
+                {surface.host.inspect && (
+                  <Tip
+                    label={
+                      <>
+                        Inspect <Kbd>I</Kbd>
+                      </>
+                    }
+                  >
+                    <Button
+                      variant="ghost"
+                      size="icon-sm"
+                      className="text-muted-foreground"
+                      aria-label="Inspect"
+                      onClick={() => surface.host.inspect?.(loc.thread)}
+                    >
+                      {I.inspect}
+                    </Button>
+                  </Tip>
+                )}
                 <Tip label="Light or dark">
                   <Button
                     variant="ghost"
