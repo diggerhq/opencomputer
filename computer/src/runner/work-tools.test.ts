@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { invoke, jsonSchema } from './tool.js';
+import type { CloudCall } from './cloud.js';
 import type { Work } from './work.js';
 import { fileResult, workTools } from './work-tools.js';
 
@@ -92,5 +93,58 @@ describe('fileResult', () => {
     expect(readFileSync(path.join(cwd, '.sent', '.gitignore'), 'utf8')).toBe('*\n');
     expect(readFileSync(path.join(cwd, ref), 'utf8')).toBe('png bytes');
     expect(calls[1]!.o.key).toBe(calls[0]!.o.key);
+  });
+});
+
+describe('the marks a thread makes on itself', () => {
+  function marks(answer: (method: string, path: string) => unknown = () => ({ protocol: 1 })) {
+    const calls: Array<{ method: string; path: string; o?: CloudCall }> = [];
+    const w: Work = { api: { call: async (method, path, o) => (calls.push({ method, path, o }), answer(method, path)) }, session: () => ({ id: 'cs_0000000000000001' }) };
+    return { tools: Object.fromEntries(workTools(w).map((t) => [t.name, t])), calls };
+  }
+
+  it('need_you, mark_ready, propose_done and add_result are always loaded; withdraw_need is deferred', () => {
+    const { tools } = marks();
+    expect(['need_you', 'mark_ready', 'propose_done', 'add_result'].map((n) => tools[n]!.alwaysLoad)).toEqual([true, true, true, true]);
+    expect(tools.withdraw_need!.alwaysLoad).toBeUndefined();
+  });
+
+  it('need_you sends its choices, the recommended one by index, and what it holds; it answers the need id', async () => {
+    const t = marks(() => ({ value: { needId: 'nd_0000000000000001' } }));
+    const r = await invoke(
+      t.tools.need_you!,
+      // biome-ignore lint/suspicious/noThenProperty: a need option's `then` is the mutation table's field
+      { what: 'Which domain?', options: [{ label: 'example.com' }, { label: 'example.org', then: 'I move the cookie' }], recommend: 'example.org', holds: 'The deploy' },
+      { id: 'toolu_1' },
+    );
+    expect(r.content[0].text).toMatch(/^Raised the need nd_0000000000000001/);
+    expect(t.calls).toEqual([
+      {
+        method: 'PUT',
+        path: '/work/threads/cs_0000000000000001/attention',
+        // biome-ignore lint/suspicious/noThenProperty: a need option's `then` is the mutation table's field
+        o: { body: { what: 'Which domain?', options: [{ label: 'example.com' }, { label: 'example.org', then: 'I move the cookie' }], recommend: 1, holds: 'The deploy' }, key: 'toolu_1' },
+      },
+    ]);
+  });
+
+  it('need_you refuses more than four options and a recommendation that is not one, before any call; a bare need is the shape before 026', async () => {
+    const t = marks();
+    const five = Array.from({ length: 5 }, (_, i) => ({ label: `o${i}` }));
+    expect((await invoke(t.tools.need_you!, { what: 'Pick', options: five })).isError).toBe(true);
+    expect((await invoke(t.tools.need_you!, { what: 'Pick', options: [{ label: 'a' }], recommend: 'b' })).isError).toBe(true);
+    expect(t.calls).toEqual([]);
+    expect((await invoke(t.tools.need_you!, { what: 'Approve the plan?' })).content[0].text).toBe('Marked as needing the person.');
+    expect(t.calls[0]!.o?.body).toEqual({ what: 'Approve the plan?' });
+  });
+
+  it('withdraw_need and propose_done act on the caller', async () => {
+    const t = marks();
+    await invoke(t.tools.withdraw_need!, { need: 'nd_0000000000000001', why: 'Found it in the README' }, { id: 'toolu_2' });
+    await invoke(t.tools.propose_done!, {}, { id: 'toolu_3' });
+    expect(t.calls).toMatchObject([
+      { method: 'POST', path: '/work/needs/nd_0000000000000001/withdraw', o: { body: { why: 'Found it in the README' }, key: 'toolu_2' } },
+      { method: 'POST', path: '/work/proposals', o: { body: { kind: 'done', target: 'cs_0000000000000001', what: 'Finished' }, key: 'toolu_3' } },
+    ]);
   });
 });

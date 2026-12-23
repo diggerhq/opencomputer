@@ -142,8 +142,13 @@ const TABLE: { [N in MutationName]: Apply<N> } = {
   },
   'pref.set': (d, a, c) =>
     d.set({ kind: 'pref', id: `${c.me}:${a.key}`, version: 0, member: c.me, key: a.key, value: a.value }),
-  'doc.save': (d, a) =>
-    d.patch('doc', a.tid, { rev: a.baseRev + 1, text: a.text, spans: a.spans }),
+  'doc.save': (d, a) => {
+    if (a.tid) d.patch('doc', a.tid, { rev: a.baseRev + 1, text: a.text, spans: a.spans })
+  },
+  // In the SDK's table for the tree beside this one (src/surface-things); never sent from here.
+  'need.answer': () => {},
+  'need.withdraw': () => {},
+  say: () => {},
   'result.add': () => {},
   'review.save': () => {},
   // GitHub merges it; until the feed says so, the chip says it is on its way.

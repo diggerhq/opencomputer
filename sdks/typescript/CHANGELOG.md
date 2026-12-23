@@ -1,5 +1,40 @@
 # Changelog
 
+## 3.5.0
+
+- `@opencomputer/sdk/computer`: threads with parents (design 026). A `session`
+  row carries what its `place` row held (`parentSession`, `position`,
+  `placedBy`, `doneAt`, `doneBy`, `outcome`, `keep`, `broughtBackAt`,
+  `earlierAt`) with `thingSince` and `wasTrack`; new rows `need` (`NeedRow`)
+  and `note` (`NoteRow`), each with where it was raised (`Anchor`). A server
+  sends them to a client that sets `ClientOptions.things`; one that does not is
+  sent the rows from before (`track` and `place`), so a client built on 3.3 or
+  3.4 keeps working after the server's copy.
+
+- `@opencomputer/sdk/computer`: `derive`, what is computed from rows and never
+  stored: which threads are things, what needs the person, a thread's state,
+  the sections of home and the order of the list (`derive.index(rows)`, then
+  `derive.homeOf`, `derive.listOf`, `derive.stateOf`, ...).
+
+- `@opencomputer/sdk/computer`: mutations `need.answer`, `need.withdraw` and
+  `say`. `thread.place` takes `parent`, `thread.attention` takes `options`,
+  `recommend` and `holds`, `thread.delete` takes `threads`, and `doc.save`
+  takes `sid` (`PUT /work/threads/{sid}/doc`); the shapes from before
+  (`trackId`, `tid`) are still taken. `MutationValues` types the value of a
+  reply. Also exported: `MUTATION_TABLE`, `MUTATION_ROUTES`,
+  `MUTATION_ROUTES_ALSO`, `EDGE_MUTATIONS`, `matchMutation`,
+  `mutationRequest`, `NEED_OPTIONS_MAX`, `NEEDS_OPEN_MAX`, `THREAD_DEPTH_MAX`,
+  `ThingRefusal`. `makeId` takes `nd` and `nt`.
+
+- `@opencomputer/sdk/computer`: `CreateSessionBody.parent`, the thread a new
+  one starts under; `parent` on `GET /sessions`; `OpRow.cause` and the op name
+  `route`; a Doc row's `sessionId`.
+
+- `@opencomputer/sdk/computer`: `FeedFrame.counts.parentEarlier` and
+  `doneEarlier` (how many of the top-level threads out of the snapshot are
+  Done), and `done=1|0` on `GET /work/threads`, so a list counts and reads
+  Earlier and Done apart.
+
 ## 3.4.0
 
 - `@opencomputer/sdk/computer`: the bodies of Inspect's reads (design 026).

@@ -11,11 +11,13 @@ on:
   pull_request:
     paths:
       - computer/**
+      - services/managed-agents/src/actors/org/mutations/table.ts
       - .github/workflows/computer.yml
   push:
     branches: [main]
     paths:
       - computer/**
+      - services/managed-agents/src/actors/org/mutations/table.ts
       - .github/workflows/computer.yml
 
 permissions:

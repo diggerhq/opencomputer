@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { APP_NOTE } from '../role-notes.js';
+import { noteText } from '../role-notes.js';
+
+const APP_NOTE = noteText(false);
 import { cleanTitle, conversation } from './title.js';
 
 describe('cleanTitle', () => {

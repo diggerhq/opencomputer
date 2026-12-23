@@ -26,6 +26,9 @@ function workRoute(method: string, s: string[]): Route | null {
     case "threads":
       if (is("GET", 1)) return { op: "work.threads" };
       if (is("GET", 2)) return { op: "work.thread", args: { sid: b! } };
+      // The Doc of the top-level thread above it (design 026 6.3).
+      if (is("GET", 3) && c === "doc") return { op: "work.doc", sub: b! };
+      if (method === "GET" && c === "doc" && d === "revisions" && (n === 4 || n === 5)) return { op: "work.doc.revisions", sub: b!, ...(n === 5 ? { args: { rev: s[4]! } } : {}) };
       return null;
     case "tracks":
       if (is("GET", 3) && c === "doc") return { op: "work.doc", sub: b! };
@@ -62,6 +65,7 @@ export const PATH_ID: Record<string, (value: string) => boolean> = {
   resultId: (v) => isId("res", v),
   proposalId: (v) => isId("prp", v),
   opId: (v) => isId("op", v),
+  needId: (v) => isId("nd", v),
   key: (v) => /^[A-Za-z0-9_.:-]{1,64}$/.test(v),
   rev: (v) => /^(0|[1-9]\d{0,8})$/.test(v),
 };

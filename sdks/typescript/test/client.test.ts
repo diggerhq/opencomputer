@@ -39,7 +39,7 @@ interface World {
 
 function connect(w: Pick<World, "me" | "net">, storage: Storage, more: Partial<ClientOptions> = {}): Client {
   const { org, subject } = w.me.principal;
-  const client = createClient({ principal: { org, subject }, fetch: w.net.fetch, connect: w.net.connect, storage, setTimeout: fast, ...more });
+  const client = createClient({ principal: { org, subject }, fetch: w.net.fetch, connect: w.net.connect, storage, setTimeout: fast, things: true, ...more });
   open.push(client);
   return client;
 }
@@ -98,7 +98,7 @@ function watchEvents(client: Client, sid: string) {
 
 /** What a snapshot of the feed holds for `me` now, by kind. */
 async function rowsOf(me: Caller, kinds: string[] = KINDS): Promise<Map<string, Row[]>> {
-  const res = await me.fetch(`/feed?kinds=${kinds.join(",")}`);
+  const res = await me.fetch(`/feed?kinds=${kinds.join(",")}&things=1`);
   const frame = (await res.json()) as FeedFrame;
   expect(frame.more).toBe(false);
   const by = new Map<string, Row[]>(kinds.map((k) => [k, []]));
@@ -166,10 +166,12 @@ describe("the feed", () => {
     await converged(w.me, feed);
     const before = feed.frames.length;
     await attention(w, sid, "Needs a decision");
-    await until(() => feed.frames.some((f, i) => i >= before && f.rows.some((r) => r.kind === "place" && r.id === sid)));
+    await until(() => feed.frames.some((f, i) => i >= before && f.rows.some((r) => r.kind === "need" && (r as unknown as { sessionId: string }).sessionId === sid)));
     const live = feed.frames[before];
     expect(live.from).toBe(feed.frames[before - 1].to);
-    expect(feed.rows.get(`place/${sid}`)).toEqual(await rowOf(w.me, "place", sid));
+    const need = feed.of("need")[0];
+    expect(need).toMatchObject({ sessionId: sid, what: "Needs a decision", state: "open" });
+    expect(need).toEqual(await rowOf(w.me, "need", need.id));
   });
 
   it("keeps the rows in storage and replays them to a second client", async () => {
@@ -229,6 +231,8 @@ describe("the feed", () => {
     const events = watchEvents(w.client, sid);
     for (let i = 0; i < 12; i++) {
       w.client.mutate("thread.rename", { sid, title: `Title ${i}` });
+      // One open question at a time: a thread's open needs are capped (design 026 5.2).
+      await attention(w, sid, null);
       await attention(w, sid, `Attention ${i}`);
       w.host.tool(sid, `step ${i}`);
     }
@@ -349,16 +353,16 @@ describe("mutations", () => {
   it("holds a write that names a row an earlier queued write creates", async () => {
     const w = await setup();
     const feed = watchFeed(w.client);
-    const tid = makeId("trk");
-    const track = w.client.mutate("track.create", { tid, agentSessionId: makeId("cs"), name: "Billing" });
-    const s = w.client.createSession({ input: "Start on the invoices", trackId: tid });
-    await Promise.all([track.settled, s.settled]);
-    // The session was sent once the track was answered (its row may reach the feed before its reply does).
-    const order = w.net.requests.filter((r) => r.method === "POST" && (r.path === "/work/tracks" || r.path === "/sessions"));
-    expect(order.map((r) => r.path)).toEqual(["/work/tracks", "/sessions"]);
-    expect(order[0].status).toBe(200);
+    const parent = w.client.createSession({ input: "Billing" });
+    const s = w.client.createSession({ input: "Start on the invoices", parent: parent.id });
+    await Promise.all([parent.settled, s.settled]);
+    // The thread under it was sent once its parent was answered: sooner, the server knows no such parent.
+    const order = w.net.requests.filter((r) => r.method === "POST" && r.path === "/sessions" && r.status < 300);
+    expect(order).toHaveLength(2);
+    expect(w.net.requests.filter((r) => r.method === "POST" && r.path === "/sessions" && r.status >= 400)).toEqual([]);
     await converged(w.me, feed);
-    expect(feed.rows.get(`place/${s.id}`)).toMatchObject({ trackId: tid });
+    expect(feed.rows.get(`session/${s.id}`)).toMatchObject({ parentSession: parent.id });
+    expect(feed.rows.get(`session/${parent.id}`)).toMatchObject({ parentSession: null });
   });
 });
 

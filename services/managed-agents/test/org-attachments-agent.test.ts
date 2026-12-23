@@ -63,7 +63,7 @@ async function seeded(org: OrgDurableObject, sql: Sql): Promise<Principal> {
     TRK,
     TRACK_AGENT,
   );
-  sql.exec("UPDATE place SET parent_session = ?, track_id = ? WHERE session_id = ?", PARENT, TRK, SID);
+  sql.exec("UPDATE session SET parent_session = ? WHERE id = ?", PARENT, SID);
   return a;
 }
 

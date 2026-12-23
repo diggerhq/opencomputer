@@ -44,8 +44,7 @@ const T = sid(1);
 
 function seedThread(sql: Sql, id: string, lastSeq = 0): void {
   transact(sql, Date.now(), (tx) => {
-    const s = tx.addSession({ id, owner: "usr_a", origin: { type: "api", client: null, slack: null }, machine: "org_t", createdBy: "user:usr_a", summary: { ...emptySummary({}, "First words"), lastSeq } });
-    tx.addPlace({ sessionId: id, placedBy: "user:usr_a", parentSession: null, audience: s.audience });
+    tx.addSession({ id, owner: "usr_a", origin: { type: "api", client: null, slack: null }, machine: "org_t", createdBy: "user:usr_a", summary: { ...emptySummary({}, "First words"), lastSeq } });
   });
 }
 
@@ -138,7 +137,14 @@ describe("the storage steps", () => {
 
   it("addAnchors gives a result from before its session's time, and may run again", async () => {
     await withOrg((sql) => {
-      seedThread(sql, T, 12);
+      // The store of the build before anchors has none of the columns a thread's place went to: the session is written as that build wrote it.
+      sql.exec(
+        "INSERT INTO session (id, owner, origin, machine, created_at, created_by, summary, version, audience) VALUES (?, 'usr_a', ?, 'org_t', ?, 'user:usr_a', ?, 1, 'org')",
+        T,
+        JSON.stringify({ type: "api", client: null, slack: null }),
+        Date.now(),
+        JSON.stringify({ ...emptySummary({}, "First words"), lastSeq: 12 }),
+      );
       const created = one(sql, "SELECT created_at FROM session").created_at;
       sql.exec("INSERT INTO result (id, session_id, kind, ref, title, version, audience) VALUES ('res_0000000000000001', ?, 'link', 'https://example.com', 'A link', 1, 'org')", T);
       addAnchors(sql);

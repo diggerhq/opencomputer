@@ -50,6 +50,9 @@ export async function orgRoute(
   out: Reply,
 ): Promise<Response> {
   const timed = <T>(call: Promise<T>) => timedDo(out.facts, call);
+  // A client that speaks threads with parents says so (`things=1`); one that does not reads tracks and
+  // places, projected (actors/org/legacy-projection.ts). The protocol number is the same for both.
+  const legacy = query.get("things") !== "1";
   const protocol = query.get("protocol");
   if (protocol !== null && !(Number(protocol) >= LIVE_PROTOCOL)) return reset(out, `This server speaks protocol ${LIVE_PROTOCOL}.`);
   // Path ids of the wrong shape name nothing.
@@ -58,7 +61,7 @@ export async function orgRoute(
       return name === "sid" ? out.error(404, "session_not_found", "No such session.") : out.error(404, "not_found", `No such ${name}.`);
     }
   }
-  if (route.sub !== undefined && route.op !== "work.review" && !PATH_ID.tid!(route.sub)) return out.error(404, "not_found", "No such track.");
+  if (route.sub !== undefined && route.op !== "work.review" && !PATH_ID.tid!(route.sub)) return out.error(404, "not_found", "No such thread.");
   if (route.op === "work.review" && !PATH_ID.resultId!(route.sub!)) return out.error(404, "not_found", "No such result.");
 
   switch (route.op) {
@@ -73,6 +76,7 @@ export async function orgRoute(
       const frame = await timed(org().feed(p, {
         ...(after !== undefined ? { after } : {}),
         ...(kinds?.length ? { kinds } : {}),
+        ...(legacy ? { legacy } : {}),
       }));
       if ("reset" in frame) return reset(out, "The feed has moved past this cursor; read a snapshot.");
       return out.send(200, frame);
@@ -106,28 +110,32 @@ export async function orgRoute(
       if (limit === null) return out.error(400, "invalid_request", "limit is 1 to 200.", { field: "limit" });
       const earlier = query.get("earlier");
       if (earlier !== null && earlier !== "1" && earlier !== "true" && earlier !== "0" && earlier !== "false") return out.error(400, "invalid_request", "earlier is true or false.", { field: "earlier" });
+      const done = query.get("done");
+      if (done !== null && done !== "1" && done !== "0") return out.error(400, "invalid_request", "done is 1 or 0.", { field: "done" });
       const track = query.get("track") ?? undefined;
       if (track !== undefined && !PATH_ID.tid!(track)) return out.error(400, "invalid_request", "track is a track id.", { field: "track" });
       const before = query.get("before") ?? undefined;
       if (before !== undefined && !cursor.read("p", before)) return reset(out, "before is not a page cursor.");
       const r = await timed(org().threads(p, {
         ...(earlier === "1" || earlier === "true" ? { earlier: true } : {}),
+        ...(done !== null ? { done: done === "1" } : {}),
         ...(track ? { trackId: track } : {}),
         ...(before ? { before } : {}),
         ...(limit !== undefined ? { limit } : {}),
+        ...(legacy ? { legacy } : {}),
       }));
       return out.send(200, { protocol: LIVE_PROTOCOL, rows: r.rows, next: r.next });
     }
     case "work.thread": {
       // One thread, by id, whatever its age (a deep link to one no page has loaded): the rows a page holds for it.
-      const r = await timed(org().thread(p, route.args!.sid!));
+      const r = await timed(org().thread(p, route.args!.sid!, legacy));
       return r ? out.send(200, { protocol: LIVE_PROTOCOL, rows: r.rows }) : out.error(404, "session_not_found", "No such session.");
     }
     case "work.overview":
       return out.send(200, { protocol: LIVE_PROTOCOL, ...(await timed(org().overview(p))) });
     case "work.doc": {
       const doc = await timed(org().doc(p, route.sub!));
-      return doc ? out.send(200, { protocol: LIVE_PROTOCOL, doc }) : out.error(404, "not_found", "No such track.");
+      return doc ? out.send(200, { protocol: LIVE_PROTOCOL, doc }) : out.error(404, "not_found", "No such thread.");
     }
     case "work.doc.revisions": {
       const rev = route.args?.rev;
@@ -147,7 +155,7 @@ export async function orgRoute(
       if (!q.trim() || q.length > 200) return out.error(400, "invalid_request", "q is 1 to 200 characters.", { field: "q" });
       const limit = intParam(query, "limit", 1, 50);
       if (limit === null) return out.error(400, "invalid_request", "limit is 1 to 50.", { field: "limit" });
-      const r = await timed(org().search(p, { q, ...(limit !== undefined ? { limit } : {}) }));
+      const r = await timed(org().search(p, { q, ...(limit !== undefined ? { limit } : {}), ...(legacy ? { legacy } : {}) }));
       return out.send(200, { protocol: LIVE_PROTOCOL, rows: r.rows });
     }
     case "work.repository.get":

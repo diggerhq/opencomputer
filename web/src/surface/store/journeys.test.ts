@@ -144,20 +144,25 @@ async function open() {
     computer.end(sid)
   }
 
-  // J5's opening, for the journeys that happen in a track: the start box's
-  // agent starts a track; its agent starts two threads, all quiet.
+  // J5's opening, for the journeys that happen in a track. On main the start
+  // box's agent made the track; the Org of work 174 takes a track with no
+  // thread in it only from the person (the app's "Start a track"), so the
+  // person makes it here, and its agent starts two threads, all quiet.
   const startTrack = async () => {
-    const sid = s.start('Build the billing page, track it', { open: true })
     const tid = makeId('trk')
     const lead = makeId('cs')
-    await turn(sid, 'Started a track.', (input) =>
-      agent(sid, 'POST', '/work/tracks', {
+    const made = await me.fetch('/work/tracks', {
+      method: 'POST',
+      body: JSON.stringify({
         tid,
         agentSessionId: lead,
-        firstInput: input,
+        firstInput: 'Build the billing page',
         name: 'Billing page',
       }),
-    )
+      headers: { 'idempotency-key': `idem_${makeId('op').slice(3)}` },
+    })
+    if (made.status >= 300)
+      throw new Error(`POST /work/tracks: ${made.status} ${await made.text()}`)
     const threads: string[] = []
     await turn(lead, 'Two threads are on it.', async () => {
       for (const input of ['Draft the billing page', 'Wire the billing API']) {
@@ -291,7 +296,7 @@ describe('journeys', () => {
     expect(s.get().loc.thread).toBe(sid)
   })
 
-  it('J5 starting with "track it": a track appears with its threads, and the start thread goes', async () => {
+  it('J5 a track the person starts: it appears with the threads its agent starts', async () => {
     const { s, wait, track, startTrack } = await open()
     const { tid, threads } = await startTrack()
     const k = track(tid)!

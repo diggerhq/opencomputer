@@ -1,24 +1,56 @@
-// The mutation table (spec 37.3, 39): every mutation's name, its route and its arguments, once.
-// Org's `MUTATIONS` (run.ts) is keyed by it and the API's routes (http/api/dispatch.ts) match it;
-// the TypeScript SDK sends by it. The SDK ships on its own, so it holds a copy of this file
-// (sdks/typescript/src/computer/mutation-table.ts, written by `npm run mutations` there, and held
-// to this one by a test there). So this file imports nothing.
+// The mutation table (spec 37.3, 39; design 026 section 7): every mutation's name, its route and its
+// arguments, once. Org's `MUTATIONS` (run.ts) is keyed by it and the API's routes
+// (http/api/dispatch.ts) match it; the TypeScript SDK and the runner send by it. Each of those ships
+// on its own, so each holds a copy of this file, written by its `npm run mutations` and held to this
+// one by a test there (sdks/typescript/src/computer/mutation-table.ts,
+// computer/src/runner/mutation-table.ts). So this file imports nothing.
 //
 // A route's `{name}` segments are arguments taken from the path; the rest of the arguments are the
 // body. `args` reach a mutation unchecked: these types are what a client sends, not a guarantee.
+//
+// Names are kept across the change from tracks to parents (026 7.1), so a client released before it
+// keeps working: a changed mutation takes the old argument shape beside the new one until removal
+// (work 174, stage 5). The `track.*` mutations and `wrap` go at removal.
+
+/** A choice on a need (026 5.2): its label, and optionally what choosing it leads to. */
+export interface NeedOption {
+  label: string;
+  then?: string;
+}
+
+/** A need has at most this many options (026 5.2); none means a free reply is wanted. */
+export const NEED_OPTIONS_MAX = 4;
+/** A thread has at most this many open needs (`refused` `too_many_needs`, 026 5.2). */
+export const NEEDS_OPEN_MAX = 5;
+/** The depth of a thread under a top-level one, which is depth 1 (`refused` `too_deep`, 026 5.5). */
+export const THREAD_DEPTH_MAX = 3;
+
+/** The reasons of `refused` that the parent rules add (026 5.2, 5.4, 5.5). */
+export type ThingRefusal = "cycle" | "too_deep" | "too_many_needs" | "choose_threads";
 
 /** The arguments of each mutation, path ids included. */
 export interface MutationArgs {
   "thread.rename": { sid: string; title: string };
-  "thread.place": { sid: string; trackId: string | null };
+  /**
+   * `parent`: the thread it goes under, or null for top level (`refused` `cycle`, `too_deep`). One of the two is sent.
+   * @deprecated `trackId`: the shape before parents; resolved through `was_track` until removal.
+   */
+  "thread.place": { sid: string; parent?: string | null; trackId?: string | null };
+  /** Also marks Done every open thread under it and voids what they had open (026 5.4). */
   "thread.done": { sid: string; outcome?: string };
   "thread.reopen": { sid: string };
   "thread.keep": { sid: string; keep: boolean };
+  /** Writes a note; the reply's value has its `noteId` (`MutationValues`). */
   "thread.ready": { sid: string; what: string; resultId?: string };
-  "thread.attention": { sid: string; what: string | null };
+  /**
+   * Opens a need; the reply's value has its `needId`. `recommend` is an index into `options`; `holds` is what does not
+   * proceed until it is answered. `what: null` withdraws every open need on the thread.
+   */
+  "thread.attention": { sid: string; what: string | null; options?: NeedOption[]; recommend?: number; holds?: string };
   /** `By` values: `user:usr_…`, `agent:cs_…`. */
   "thread.writers": { sid: string; writers: "members" | string[] };
-  "thread.delete": { sid: string };
+  /** `threads`: what becomes of the threads under it, owed when it has any (`refused` `choose_threads`); kept ones become top-level. */
+  "thread.delete": { sid: string; threads?: "keep" | "delete" };
   "track.create": { tid: string; agentSessionId: string; name?: string; sid?: string; firstInput?: string };
   "track.rename": { tid: string; name: string };
   "track.set_stand": { tid: string; stand: string };
@@ -29,7 +61,12 @@ export interface MutationArgs {
   "track.delete": { tid: string };
   "read.set": { sid: string; seq: number };
   "pref.set": { key: string; value: unknown };
-  "doc.save": { tid: string; baseRev: number; text: string; spans: { from: number; to: number; by: string }[] };
+  /**
+   * `sid`: the thread whose Doc it is, the top-level thread's (`PUT /work/threads/{sid}/doc`). One of `sid` and `tid` is sent.
+   * `spans` omitted: the caller wrote no lines of its own (an agent's save).
+   * @deprecated `tid`: the shape before parents; resolved through `was_track` until removal.
+   */
+  "doc.save": { sid?: string; tid?: string; baseRev: number; text: string; spans?: { from: number; to: number; by: string }[] };
   "result.add": { resultId: string; sid: string; kind: "pr" | "changes" | "preview" | "file" | "document" | "device"; ref: string; title: string; meta?: Record<string, unknown> };
   /** `parts` as review.v1.json has them. */
   "review.save": { resultId: string; head: string; parts: unknown[] };
@@ -41,6 +78,20 @@ export interface MutationArgs {
   "proposal.accept": { proposalId: string };
   "proposal.dismiss": { proposalId: string };
   undo: { opId: string; resolution?: "force" };
+  /** Answer a need with one of its options (its index), with words, or both. By anyone who may write to the thread. */
+  "need.answer": { needId: string; option?: number; text?: string };
+  /** Withdraw a need that no longer matters. By the thread's own agent. */
+  "need.withdraw": { needId: string; why?: string };
+  /** What a person said on home with the box's scope Everything (026 5.8): delivered to a thread the router picks, or a new one. */
+  say: { text: string };
+}
+
+/** The `value` of an applied mutation's reply, for those that answer with one a caller reads. */
+export interface MutationValues {
+  "thread.attention": { needId: string };
+  "thread.ready": { noteId: string };
+  /** Where it went (`sid`, `turnId`), whether that thread is new (`started`), and the `route` op that says why. */
+  say: { opId: string; sid: string; turnId: string; started: boolean };
 }
 
 export type MutationName = keyof MutationArgs;
@@ -75,7 +126,24 @@ export const MUTATION_ROUTES: Record<MutationName, readonly [method: string, pat
   "proposal.accept": ["POST", "/work/proposals/{proposalId}/accept"],
   "proposal.dismiss": ["POST", "/work/proposals/{proposalId}/dismiss"],
   undo: ["POST", "/work/ops/{opId}/undo"],
+  "need.answer": ["POST", "/work/needs/{needId}/answer"],
+  "need.withdraw": ["POST", "/work/needs/{needId}/withdraw"],
+  say: ["POST", "/work/say"],
 };
+
+/**
+ * A second route of a mutation whose path changes with its key: the one sent by when the arguments name its path's
+ * arguments and not the first route's. At removal it becomes the mutation's only route.
+ */
+export const MUTATION_ROUTES_ALSO: Partial<Record<MutationName, readonly [method: string, path: string]>> = {
+  "doc.save": ["PUT", "/work/threads/{sid}/doc"],
+};
+
+/** Every mutation as one row: its name, its method and its path (and its second route, when it has one). `MutationArgs[name]` types its arguments. */
+export const MUTATION_TABLE: readonly { name: MutationName; method: string; path: string }[] = [
+  ...(Object.entries(MUTATION_ROUTES) as [MutationName, readonly [string, string]][]),
+  ...(Object.entries(MUTATION_ROUTES_ALSO) as [MutationName, readonly [string, string]][]),
+].map(([name, [method, path]]) => ({ name, method, path }));
 
 /**
  * Mutations whose first part is GitHub's, done by the API before Org records it (`result.merge`,
@@ -85,7 +153,9 @@ export const EDGE_MUTATIONS: ReadonlySet<MutationName> = new Set<MutationName>([
 
 /** A mutation as a request: its method, its path with the path's arguments, and the rest as the body. */
 export function mutationRequest(name: MutationName, args: Record<string, unknown>): { method: string; path: string; body: Record<string, unknown> } {
-  const [method, template] = MUTATION_ROUTES[name];
+  const named = (template: string) => [...template.matchAll(/\{(\w+)\}/g)].every((m) => args[m[1]!] !== undefined);
+  const also = MUTATION_ROUTES_ALSO[name];
+  const [method, template] = also && !named(MUTATION_ROUTES[name][1]) && named(also[1]) ? also : MUTATION_ROUTES[name];
   const body = { ...args };
   const path = template.replace(/\{(\w+)\}/g, (_, key: string) => {
     const v = body[key];
@@ -98,7 +168,7 @@ export function mutationRequest(name: MutationName, args: Record<string, unknown
 /** The mutation a request names, and the arguments in its path; null when it names none. */
 export function matchMutation(method: string, path: string): { name: MutationName; args: Record<string, string> } | null {
   const segments = path.split("/").filter(Boolean);
-  for (const [name, [m, template]] of Object.entries(MUTATION_ROUTES) as [MutationName, readonly [string, string]][]) {
+  for (const { name, method: m, path: template } of MUTATION_TABLE) {
     const parts = template.split("/").filter(Boolean);
     if (m !== method || parts.length !== segments.length) continue;
     const args: Record<string, string> = {};

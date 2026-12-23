@@ -15,7 +15,8 @@ export interface FeedFrame {
   gone: { kind: string; id: string }[];
   /** The feed version `to` names: a mutation is confirmed once the feed reaches the `version` of its reply. */
   version: number;
-  counts?: { earlier: number; trackEarlier: Record<string, number> };
+  /** `earlier`: every thread out of the snapshot (aged, or Done and not kept). `parentEarlier`: those of them under each parent. `doneEarlier`: the top-level ones that are Done. `trackEarlier` is always empty: tracks are gone. */
+  counts?: { earlier: number; trackEarlier: Record<string, number>; parentEarlier?: Record<string, number>; doneEarlier?: number };
 }
 
 export type ErrorCode = "refused" | "not_found" | "taken" | "conflict" | "idempotency_conflict" | "principal_mismatch" | "reset" | (string & {});
@@ -99,13 +100,13 @@ export interface ComputerReply {
   };
 }
 
-/** `GET /sessions?archived=all&q&status&order&cursor&limit`: each session as the feed has it. */
+/** `GET /sessions?archived=all&parent&q&status&order&cursor&limit`: each session as the feed has it, parent and Done included. */
 export interface SessionsPage {
   sessions: Omit<SessionRow, "kind" | "version">[];
   nextCursor: string | null;
 }
 
-/** `GET /work/threads?earlier&track&before&limit`. */
+/** `GET /work/threads?earlier&done&track&before&limit`. `done=1`: only Done threads; `done=0`: only the others. */
 export interface ThreadsPage {
   rows: (SessionRow | PlaceRow | ResultRow)[];
   next: string | null;
@@ -128,6 +129,8 @@ export interface CreateSessionBody {
   input?: string;
   /** The first turn's `tn_` id. */
   turnId?: string;
+  /** The thread it starts under (design 026 5.5); null or absent, at the top level. */
+  parent?: string | null;
   trackId?: string | null;
   role?: "start";
   model?: string;

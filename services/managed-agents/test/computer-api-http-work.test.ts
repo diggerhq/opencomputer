@@ -45,9 +45,12 @@ describe("the feed (spec 37.1)", () => {
   it("passes the query to Org and answers its frame", async () => {
     const org = { feed: vi.fn(async () => frame) };
     const call = setup(org);
-    const r = await call("GET", "/feed?after=f1.2&kinds=session,thread");
+    const r = await call("GET", "/feed?after=f1.2&kinds=session,thread&things=1");
     expect(r).toEqual({ status: 200, body: frame });
     expect(org.feed).toHaveBeenCalledWith(expect.objectContaining({ subject: expect.any(String), kind: "member" }), { after: "f1.2", kinds: ["session", "thread"] });
+    // A client that does not announce `things` reads tracks and places (actors/org/legacy-projection.ts).
+    await call("GET", "/feed?after=f1.2");
+    expect(org.feed).toHaveBeenLastCalledWith(expect.anything(), { after: "f1.2", legacy: true });
   });
 
   it("a reset, a foreign cursor or an old protocol is 409 reset with cursor null", async () => {
@@ -62,7 +65,7 @@ describe("the feed (spec 37.1)", () => {
   it("without work:read: core kinds only", async () => {
     const org = { feed: vi.fn(async () => frame) };
     const call = setup(org);
-    expect((await call("GET", "/feed", { identity: key(["sessions:read"]) })).status).toBe(200);
+    expect((await call("GET", "/feed?things=1", { identity: key(["sessions:read"]) })).status).toBe(200);
     expect(org.feed).toHaveBeenLastCalledWith(expect.anything(), { kinds: ["session", "machine"] });
     expect((await call("GET", "/feed?kinds=thread", { identity: key(["sessions:read"]) })).status).toBe(403);
     expect((await call("GET", "/feed", { identity: key(["work:read"]) })).status).toBe(403);
@@ -165,8 +168,17 @@ describe("the work reads (spec 37.1)", () => {
       search: vi.fn(async () => ({ rows: [] })),
     };
     const call = setup(org);
-    expect(await call("GET", `/work/threads?earlier=true&track=${TID}&limit=10`)).toEqual({ status: 200, body: { protocol: 1, rows: [{ id: SID }], next: null } });
+    expect(await call("GET", `/work/threads?earlier=true&track=${TID}&limit=10&things=1`)).toEqual({ status: 200, body: { protocol: 1, rows: [{ id: SID }], next: null } });
     expect(org.threads).toHaveBeenCalledWith(expect.anything(), { earlier: true, trackId: TID, limit: 10 });
+    await call("GET", "/work/threads?earlier=true");
+    expect(org.threads).toHaveBeenLastCalledWith(expect.anything(), { earlier: true, legacy: true });
+    await call("GET", "/work/threads?earlier=1&done=1&things=1");
+    expect(org.threads).toHaveBeenLastCalledWith(expect.anything(), { earlier: true, done: true });
+    await call("GET", "/work/threads?earlier=1&done=0&things=1");
+    expect(org.threads).toHaveBeenLastCalledWith(expect.anything(), { earlier: true, done: false });
+    expect((await call("GET", "/work/threads?done=yes")).status).toBe(400);
+    await call("GET", "/work/search?q=x");
+    expect(org.search).toHaveBeenLastCalledWith(expect.anything(), { q: "x", legacy: true });
     expect((await call("GET", "/work/overview")).body).toEqual({ protocol: 1, tracks: [], threads: [] });
     expect(await call("GET", `/work/tracks/${TID}/doc`, { identity: agent })).toEqual({ status: 200, body: { protocol: 1, doc: { kind: "doc", id: TID, rev: 0, text: "", spans: [] } } });
     expect((await call("GET", "/work/tracks/trk_0123456789abcdee/doc")).status).toBe(404);
@@ -183,8 +195,10 @@ describe("the work reads (spec 37.1)", () => {
   it("one thread by id: its rows, or session_not_found", async () => {
     const org = { thread: vi.fn(async (_p: unknown, sid: string) => (sid === SID ? { rows: [{ kind: "session", id: SID }] } : null)) };
     const call = setup(org);
-    expect(await call("GET", `/work/threads/${SID}`)).toEqual({ status: 200, body: { protocol: 1, rows: [{ kind: "session", id: SID }] } });
-    expect(org.thread).toHaveBeenCalledWith(expect.objectContaining({ kind: "member" }), SID);
+    expect(await call("GET", `/work/threads/${SID}?things=1`)).toEqual({ status: 200, body: { protocol: 1, rows: [{ kind: "session", id: SID }] } });
+    expect(org.thread).toHaveBeenCalledWith(expect.objectContaining({ kind: "member" }), SID, false);
+    await call("GET", `/work/threads/${SID}`);
+    expect(org.thread).toHaveBeenLastCalledWith(expect.anything(), SID, true);
     const missing = await call("GET", "/work/threads/cs_0123456789abcdee");
     expect(missing.status).toBe(404);
     expect(missing.body.error.code).toBe("session_not_found");

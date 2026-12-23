@@ -103,7 +103,7 @@ export const LIVE_CHECK_MAX = 500;
 // ---------------------------------------------------------------- the socket (section 38)
 
 export type ClientFrame =
-  /** `things`: the client reads threads with parents; one that does not say so is sent tracks and places (`FeedPush.legacy`), once Org sends them. */
+  /** `things`: the client reads threads with parents; one that does not say so is sent tracks and places (org/legacy-projection.ts). */
   | { t: "hello"; protocol: number; things?: boolean }
   | { t: "sub"; stream: string; after?: string; kinds?: string[] }
   | { t: "unsub"; stream: string }

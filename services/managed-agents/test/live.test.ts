@@ -481,7 +481,7 @@ describe("Live: revoke", () => {
   });
 });
 
-describe("Live: a client from before threads had parents (`FeedPush.legacy`)", () => {
+describe("Live: a client from before threads had parents (org/legacy-projection.ts)", () => {
   it("a socket that did not announce `things` is sent the range as tracks and places; one that did, as it is", async () => {
     const live = liveOf("org_legacy");
     const old = await connect("org_legacy", member("org_legacy"));

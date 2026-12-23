@@ -10,23 +10,29 @@
 import type { Sql } from "../../durable/sql.js";
 import { alarms } from "../../durable/alarms.js";
 
-/** The tables whose rows are in the feed, each with its key columns. `id` in a feed row is the last of them. */
+/**
+ * The tables whose rows are in the feed, each with its key columns. `id` in a feed row is the last of them.
+ * `place` and `track` left it with design 026: a thread's place is its `session` row's own columns, and a
+ * track is the thread it became (`was_track`). Their tables stay in the store as the build before left them; only `place.track_id` is still read (legacy-projection.ts).
+ */
 export const FEED_TABLES = {
   session: ["id"],
-  place: ["session_id"],
-  track: ["id"],
   result: ["id"],
   proposal: ["id"],
-  doc: ["track_id"],
+  doc: ["session_id"],
   read: ["member", "session_id"],
   pref: ["member", "key"],
   machine: ["id"],
   op: ["id"],
+  need: ["id"],
+  note: ["id"],
 } as const satisfies Record<string, readonly string[]>;
 export type FeedTable = keyof typeof FEED_TABLES;
 export const FEED_KINDS = Object.keys(FEED_TABLES) as FeedTable[];
 
 const FEED = "version INTEGER NOT NULL, audience TEXT NOT NULL";
+/** The feed tables of the first step; a later step makes its own table's feed index. */
+const FIRST_FEED = ["session", "place", "track", "result", "proposal", "doc", "read", "pref", "machine", "op"];
 
 /** The tables of the first step: the steps before the first deploy were folded into it, as nothing had stored them yet. */
 const TABLES = [
@@ -74,7 +80,7 @@ const TABLES = [
   `CREATE INDEX gone_version ON gone (version, audience)`,
   `CREATE TABLE occurrence (n INTEGER PRIMARY KEY, key TEXT NOT NULL UNIQUE, kind TEXT NOT NULL, session_id TEXT, track_id TEXT,
      by TEXT, at INTEGER NOT NULL, audience TEXT NOT NULL)`,
-  ...FEED_KINDS.map((table) => `CREATE INDEX ${table}_feed ON ${table} (version, audience)`),
+  ...FIRST_FEED.map((table) => `CREATE INDEX ${table}_feed ON ${table} (version, audience)`),
 ];
 
 export const STEPS: ((sql: Sql) => void)[] = [
@@ -98,9 +104,44 @@ export const STEPS: ((sql: Sql) => void)[] = [
   addCiSettings,
   // Where a row was raised (design 026 5.1; work 174 4.2, the additive server): the call and the turn beside `at_seq`.
   addAnchors,
+  // Needs and notes (design 026 sections 5.2, 5.3, 6; work 174 stage 1), and an op's `cause`.
+  addNeeds,
+  // Threads with parents (design 026 5.4, 6; work 174 5.1): a place's columns on `session`, and every track as the thread of its agent.
+  addThings,
+  // The usage row of a created session was owed in the session's own group, ahead of its first turn; a
+  // store where that call fails held every later delivery to the session behind it. It has its own group now.
+  regroupUsage,
 ];
 
+/** Owed `usage.created` calls written before they had a group of their own leave their session's group. */
+export function regroupUsage(sql: Sql): void {
+  sql.exec("UPDATE _owed SET grp = 'usage:' || grp WHERE call = 'usage.created' AND grp NOT LIKE 'usage:%'");
+}
+
 const columnsOf = (sql: Sql, table: string): Set<string> => new Set(sql.exec<{ name: string }>(`PRAGMA table_info(${table})`).map((column) => column.name));
+
+/**
+ * `need` and `note` (design 026 5.2, 5.3), both in the feed, and an op's `cause`. Each only when missing, so
+ * `completeFolded` may run it too. It runs `addAnchors` first: a store that ran this step before the anchors
+ * had a step of their own (a development stack) counts one step fewer than it ran, and is never given that step.
+ */
+export function addNeeds(sql: Sql): void {
+  addAnchors(sql);
+  sql.exec(
+    `CREATE TABLE IF NOT EXISTS need (id TEXT PRIMARY KEY, session_id TEXT NOT NULL, what TEXT NOT NULL, options TEXT, recommend INTEGER,
+       holds TEXT, state TEXT NOT NULL, answer TEXT, answered_by TEXT, answered_at INTEGER,
+       at_seq INTEGER NOT NULL, at_call TEXT, turn_id TEXT, created_at INTEGER NOT NULL, ${FEED})`,
+  );
+  sql.exec("CREATE INDEX IF NOT EXISTS need_session ON need (session_id, state)");
+  sql.exec("CREATE INDEX IF NOT EXISTS need_feed ON need (version, audience)");
+  sql.exec(
+    `CREATE TABLE IF NOT EXISTS note (id TEXT PRIMARY KEY, session_id TEXT NOT NULL, what TEXT NOT NULL, result_id TEXT,
+       at_seq INTEGER NOT NULL, at_call TEXT, turn_id TEXT, created_at INTEGER NOT NULL, ${FEED})`,
+  );
+  sql.exec("CREATE INDEX IF NOT EXISTS note_session ON note (session_id)");
+  sql.exec("CREATE INDEX IF NOT EXISTS note_feed ON note (version, audience)");
+  if (!columnsOf(sql, "op").has("cause")) sql.exec("ALTER TABLE op ADD COLUMN cause TEXT");
+}
 
 /**
  * Where a row was raised (design 026 5.1): `at_call` and `turn_id` beside `at_seq` on `result`, `proposal` and
@@ -180,4 +221,363 @@ export function completeFolded(sql: Sql): void {
   addAgentFiles(sql);
   addCiSettings(sql);
   addAnchors(sql);
+  addNeeds(sql);
+  addThings(sql);
+}
+
+/** After this long without activity a thread with no place is put in Earlier by the migration (work 174 5.1 rule 10). */
+const MIGRATE_EARLIER_MS = 7 * 24 * 3_600_000;
+/** How many rows the migration stamps with one feed version (work 174 5.1). */
+const STAMP_BATCH = 500;
+/** The alarm that removes the start sessions that never ran a turn (work 174 5.1 rule 9). */
+export const START_PURGE = "startPurge";
+
+/** A start session nothing was ever sent to: no turn ran, runs or waits. */
+export function turnless(summary: string): boolean {
+  let v: { lastSeq?: number; lastTurn?: unknown; activeTurnId?: unknown; queued?: unknown[]; inbox?: unknown[]; lastText?: unknown } = {};
+  try {
+    v = JSON.parse(summary) as typeof v;
+  } catch {
+    return false;
+  }
+  return (v.lastTurn ?? null) === null && (v.activeTurnId ?? null) === null && (v.lastText ?? null) === null && !(v.queued?.length) && !(v.inbox?.length);
+}
+
+/**
+ * Design 026's threads with parents. The columns a `place` row held go onto `session` (`parent_session`,
+ * `position`, `placed_by`, `done_at`, `done_by`, `outcome`, `keep`, `brought_back_at`, `earlier_at`), with
+ * `thing_since` and `was_track`; a Doc gets `session_id`, the thread it belongs to. Then, once (`meta.things`
+ * is the feed version the copy ended at, `meta.things_at` when it ran; NULL until it ran), every track becomes the thread of its agent and
+ * every place is copied (work 174 5.1, rules 1 to 23, in `copyTracks`). It adds and copies: `place`, `track`
+ * and `doc.track_id` stay as they are (`place.track_id` is still read, for the clients that read tracks:
+ * legacy-projection.ts). Each part only when missing, so `completeFolded` may run it too.
+ */
+export function addThings(sql: Sql): void {
+  // A store that counted fewer steps than it had run comes here before `completeFolded`: the tables the copy writes to must be there.
+  addNeeds(sql);
+  const add = (table: string, columns: Record<string, string>) => {
+    const have = columnsOf(sql, table);
+    for (const [column, type] of Object.entries(columns)) if (!have.has(column)) sql.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${type}`);
+  };
+  // `stand`, `stand_at`: a track's stand, for the clients that still read tracks (legacy-projection.ts).
+  const hadStand = columnsOf(sql, "session").has("stand");
+  add("session", {
+    stand: "TEXT",
+    stand_at: "INTEGER",
+    parent_session: "TEXT",
+    position: "INTEGER NOT NULL DEFAULT 0",
+    placed_by: "TEXT",
+    done_at: "INTEGER",
+    done_by: "TEXT",
+    outcome: "TEXT",
+    keep: "INTEGER NOT NULL DEFAULT 0",
+    brought_back_at: "INTEGER",
+    earlier_at: "INTEGER",
+    thing_since: "INTEGER",
+    was_track: "TEXT",
+  });
+  add("doc", { session_id: "TEXT" });
+  // `things_at`: when the copy ran here, the time to restore this store to a point before (point-in-time recovery).
+  add("meta", { things: "INTEGER", things_at: "INTEGER" });
+  sql.exec("CREATE INDEX IF NOT EXISTS session_parent ON session (parent_session) WHERE parent_session IS NOT NULL");
+  sql.exec("CREATE INDEX IF NOT EXISTS session_was_track ON session (was_track) WHERE was_track IS NOT NULL");
+  sql.exec("CREATE INDEX IF NOT EXISTS doc_session ON doc (session_id)");
+  if (sql.exec<{ things: number | null }>("SELECT things FROM meta WHERE k = 1")[0]!.things !== null) {
+    // A store copied before the stand had a column (a development stack): its tracks' stands, once.
+    if (!hadStand) {
+      sql.exec(
+        `UPDATE session SET stand = (SELECT stand FROM track WHERE track.id = session.was_track), stand_at = (SELECT stand_at FROM track WHERE track.id = session.was_track)
+           WHERE was_track IN (SELECT id FROM track WHERE stand IS NOT NULL)`,
+      );
+    }
+    return;
+  }
+  copyTracks(sql, Date.now());
+}
+
+interface OldPlace {
+  session_id: string;
+  track_id: string | null;
+  position: number;
+  placed_by: string;
+  parent_session: string | null;
+  done_at: number | null;
+  outcome: string | null;
+  done_by: string | null;
+  keep: number;
+  brought_back_at: number | null;
+  earlier_at: number | null;
+  ready_seq: number | null;
+  ready_what: string | null;
+  ready_result: string | null;
+  attention: string | null;
+}
+interface OldTrack {
+  id: string;
+  name: string | null;
+  name_by: string | null;
+  owner: string;
+  agent_session: string;
+  position: number;
+  keep: number;
+  done_at: number | null;
+  outcome: string | null;
+  created_by: string;
+  audience: string;
+  stand: string | null;
+  stand_at: number | null;
+}
+
+/**
+ * A track whose agent's session is gone still groups its threads: it becomes a plain top-level thread
+ * with the gone session's id, the track's name, and no machine (nothing runs it, and no host is told of
+ * it), so the threads that were in it stay together. Not for a track with no thread left in it.
+ */
+function standIn(sql: Sql, now: number): void {
+  for (const t of sql.exec<OldTrack>("SELECT * FROM track WHERE agent_session NOT IN (SELECT id FROM session)")) {
+    const inIt = sql.exec<{ created_at: number; summary: string }>(
+      "SELECT session.created_at, session.summary FROM place JOIN session ON session.id = place.session_id WHERE place.track_id = ? ORDER BY session.created_at",
+      t.id,
+    );
+    if (inIt.length === 0) continue;
+    let settings: unknown = null;
+    try {
+      settings = (JSON.parse(inIt[0]!.summary) as { settings?: unknown }).settings ?? null;
+    } catch {
+      settings = null;
+    }
+    const summary = {
+      lastSeq: 0, logEpoch: 1, epochStartSeq: 0, status: "idle", title: null,
+      settings: settings ?? { model: null, effort: null, mode: null, speed: null },
+      activeTurnId: null, queued: [], asks: [], subagents: [], lastTurn: null, lastText: null,
+      context: { usedTokens: null, windowTokens: null }, lastActiveAt: null, syncedAt: null, revision: 0, lastAgentSeq: 0, agentTitle: null, inbox: [],
+    };
+    const created = Math.min(now, inIt[0]!.created_at);
+    sql.exec("DELETE FROM gone WHERE kind = 'session' AND id = ?", t.agent_session);
+    sql.exec(
+      `INSERT INTO session (id, owner, origin, machine, role, created_at, created_by, title, title_by, summary, last_active_at, version, audience)
+       VALUES (?, ?, ?, '', NULL, ?, ?, ?, ?, ?, ?, 0, ?)`,
+      t.agent_session,
+      t.owner,
+      JSON.stringify({ type: "app", client: null, slack: null }),
+      created,
+      t.created_by,
+      t.name,
+      t.name !== null ? t.name_by : null,
+      JSON.stringify(summary),
+      created,
+      t.audience,
+    );
+  }
+}
+
+/**
+ * The one copy from tracks and places to threads with parents (work 174 5.1; the rule numbers are its).
+ * Every changed feed row is stamped, 500 to a version, and the feed floor is raised to the last, so every
+ * client takes a new snapshot: no `place` or `track` row is sent after it.
+ */
+function copyTracks(sql: Sql, now: number): void {
+  standIn(sql, now);
+  const sessions = sql.exec<{ id: string; owner: string; role: string | null; created_at: number; last_active_at: number | null; summary: string; audience: string }>(
+    "SELECT id, owner, role, created_at, last_active_at, summary, audience FROM session",
+  );
+  const byId = new Map(sessions.map((s) => [s.id, s]));
+  const places = new Map(sql.exec<OldPlace>("SELECT * FROM place").map((p) => [p.session_id, p]));
+  const tracks = sql.exec<OldTrack>("SELECT * FROM track");
+  // Rule 9: a start session that never ran a turn is not copied; the alarm removes it.
+  const skipped = new Set(sessions.filter((s) => s.role === "start" && turnless(s.summary)).map((s) => s.id));
+  /** Rule 1: the thread a track became, its agent's session (a stand-in for one that is gone, `standIn`). An empty track whose agent's session is gone became none. */
+  const threadOf = new Map<string, string>();
+  for (const t of tracks) if (byId.has(t.agent_session) && !skipped.has(t.agent_session)) threadOf.set(t.id, t.agent_session);
+  const agentOf = new Map([...threadOf].map(([track, session]) => [session, track]));
+  const trackOf = (id: string): string | null => {
+    const track = places.get(id)?.track_id ?? null;
+    return track !== null && threadOf.has(track) ? track : null;
+  };
+
+  // Rules 4 to 11: every thread's parent.
+  const parent = new Map<string, string | null>();
+  for (const s of sessions) {
+    if (skipped.has(s.id) || agentOf.has(s.id)) continue;
+    const place = places.get(s.id);
+    const old = place?.parent_session ?? null;
+    // Rules 7 and 9: a parent that is gone, or is a start session being removed, is no parent.
+    const kept = old !== null && old !== s.id && byId.has(old) && !skipped.has(old) ? old : null;
+    const track = trackOf(s.id);
+    if (track !== null) {
+      // Rules 5, 6, 11: it keeps a parent of its own track; otherwise it is under its track's thread (rule 4).
+      parent.set(s.id, kept !== null && trackOf(kept) === track ? kept : threadOf.get(track)!);
+    } else {
+      // Rule 6: a person took it out of its parent's track, so it is not under a thread of that track.
+      const moved = kept !== null && place !== undefined && place.placed_by.startsWith("user:") && (trackOf(kept) !== null || agentOf.has(kept));
+      parent.set(s.id, moved ? null : kept);
+    }
+  }
+  // A chain that returns to itself (never written by a shipped build) is cut at the thread found on it.
+  for (const id of parent.keys()) {
+    const seen = new Set<string>([id]);
+    for (let at = parent.get(id) ?? null; at !== null; at = parent.get(at) ?? null) {
+      if (seen.has(at)) {
+        parent.set(id, null);
+        break;
+      }
+      seen.add(at);
+    }
+  }
+
+  const children = new Set([...parent.values()].filter((p): p is string => p !== null));
+  const withResult = new Set(sql.exec<{ session_id: string }>("SELECT DISTINCT session_id FROM result").map((r) => r.session_id));
+  const since = (id: string, top: boolean, at: number): number | null => (top && (children.has(id) || withResult.has(id)) ? at : null);
+
+  for (const s of sessions) {
+    if (skipped.has(s.id) || agentOf.has(s.id)) continue;
+    const place = places.get(s.id);
+    const up = parent.get(s.id) ?? null;
+    if (place) {
+      // Rule 21: the place's own columns, unchanged. Rule 8: a start session that ran a turn is an ordinary thread.
+      sql.exec(
+        `UPDATE session SET parent_session = ?, position = ?, placed_by = ?, done_at = ?, done_by = ?, outcome = ?, keep = ?, brought_back_at = ?, earlier_at = ?,
+           thing_since = ?, role = NULL WHERE id = ?`,
+        up,
+        place.position,
+        place.placed_by,
+        place.done_at,
+        place.done_by,
+        place.outcome,
+        place.keep,
+        place.brought_back_at,
+        place.earlier_at,
+        since(s.id, up === null, s.created_at),
+        s.id,
+      );
+    } else {
+      // Rule 10: a session with no place is a top-level thread, in Earlier when it has been quiet for seven days.
+      const quiet = (s.last_active_at ?? s.created_at) < now - MIGRATE_EARLIER_MS;
+      sql.exec(
+        "UPDATE session SET parent_session = ?, position = ?, placed_by = NULL, earlier_at = ?, thing_since = ?, role = NULL WHERE id = ?",
+        up,
+        s.created_at,
+        quiet ? now : null,
+        since(s.id, up === null, s.created_at),
+        s.id,
+      );
+    }
+  }
+
+  // Rules 1 to 3: a track is the thread of its agent. Done only when no thread of it is open.
+  for (const t of tracks) {
+    const id = threadOf.get(t.id);
+    if (id === undefined) continue;
+    const open = sql.exec("SELECT 1 FROM place JOIN session ON session.id = place.session_id WHERE place.track_id = ? AND place.done_at IS NULL LIMIT 1", t.id).length > 0;
+    const done = t.done_at !== null && !open ? t.done_at : null;
+    sql.exec(
+      `UPDATE session SET parent_session = NULL, position = ?, placed_by = ?, keep = ?, done_at = ?, outcome = ?, earlier_at = ?, thing_since = ?, was_track = ?,
+         stand = ?, stand_at = ?, title = COALESCE(?, title), title_by = COALESCE(?, title_by), role = NULL WHERE id = ?`,
+      t.position,
+      t.created_by,
+      t.keep,
+      done,
+      done !== null ? t.outcome : null,
+      done !== null && !t.keep ? done : null,
+      since(id, true, byId.get(id)!.created_at),
+      t.id,
+      // Rule 20: the stand stays the track's, for the clients that still read tracks.
+      t.stand,
+      t.stand !== null ? t.stand_at : null,
+      t.name,
+      t.name !== null ? t.name_by : null,
+      id,
+    );
+  }
+
+  // The feed: every row the copy changes takes a new version, 500 to a version.
+  let version = sql.exec<{ version: number }>("SELECT version FROM meta WHERE k = 1")[0]!.version;
+  let room = 0;
+  const next = (): number => {
+    if (room === 0) {
+      version += 1;
+      room = STAMP_BATCH;
+    }
+    room -= 1;
+    return version;
+  };
+  for (const s of sessions) sql.exec("UPDATE session SET version = ? WHERE id = ?", next(), s.id);
+
+  let made = 0;
+  // Ids the routes accept (`isId`): 16 lowercase Crockford characters, here the instant and a count, so a step run twice mints the same.
+  const b32 = (n: number, length: number): string => Array.from({ length }, (_, i) => "0123456789abcdefghjkmnpqrstvwxyz"[Math.floor(n / 32 ** (length - 1 - i)) % 32]).join("");
+  const id = (prefix: string): string => `${prefix}_m${b32(now, 9)}${b32(made++, 6)}`;
+  for (const place of places.values()) {
+    const s = byId.get(place.session_id);
+    if (!s || skipped.has(s.id)) continue;
+    // Rule 12: an attention mark is an open need with no options, at the agent's last word.
+    if (place.attention !== null && sql.exec("SELECT 1 FROM need WHERE session_id = ? AND state = 'open' LIMIT 1", s.id).length === 0) {
+      let seq = 0;
+      try {
+        const summary = JSON.parse(s.summary) as { lastAgentSeq?: number; lastSeq?: number };
+        seq = summary.lastAgentSeq ?? summary.lastSeq ?? 0;
+      } catch {
+        seq = 0;
+      }
+      sql.exec(
+        "INSERT INTO need (id, session_id, what, state, at_seq, created_at, version, audience) VALUES (?, ?, ?, 'open', ?, ?, ?, ?)",
+        id("nd"),
+        s.id,
+        place.attention,
+        seq,
+        now,
+        next(),
+        s.audience,
+      );
+      sql.exec("UPDATE session SET blocked = 1 WHERE id = ?", s.id);
+    }
+    // Rule 13: a ready mark its owner has not read is a note where it was raised. What was seen is not carried.
+    if (place.ready_seq !== null) {
+      const read = sql.exec<{ read_seq: number }>("SELECT read_seq FROM read WHERE member = ? AND session_id = ?", s.owner, s.id)[0]?.read_seq ?? 0;
+      if (place.ready_seq > read && sql.exec("SELECT 1 FROM note WHERE session_id = ? AND at_seq = ? LIMIT 1", s.id, place.ready_seq).length === 0) {
+        sql.exec(
+          "INSERT INTO note (id, session_id, what, result_id, at_seq, created_at, version, audience) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+          id("nt"),
+          s.id,
+          place.ready_what ?? "",
+          place.ready_result,
+          place.ready_seq,
+          now,
+          next(),
+          s.audience,
+        );
+      }
+    }
+  }
+
+  // Rules 15 to 18: the open proposals that name a track. A move into a track is marked `carried`: it was
+  // offered when a track took any thread, so accepting it is not refused by the depth cap (mutations/proposal.ts).
+  for (const p of sql.exec<{ id: string; kind: string; target: string; args: string | null }>("SELECT id, kind, target, args FROM proposal WHERE state = 'open'")) {
+    if (p.kind === "wrap") {
+      sql.exec("UPDATE proposal SET state = 'void', version = ? WHERE id = ?", next(), p.id);
+    } else if (p.kind === "move") {
+      let args: Record<string, unknown> = {};
+      try {
+        args = (JSON.parse(p.args ?? "{}") as Record<string, unknown> | null) ?? {};
+      } catch {
+        args = {};
+      }
+      const to = typeof args.trackId === "string" ? threadOf.get(args.trackId) : undefined;
+      if (typeof args.trackId !== "string") continue;
+      if (to === undefined) sql.exec("UPDATE proposal SET state = 'void', version = ? WHERE id = ?", next(), p.id);
+      else sql.exec("UPDATE proposal SET args = ?, version = ? WHERE id = ?", JSON.stringify({ ...args, parent: to, carried: true }), next(), p.id);
+    } else if (p.target.startsWith("trk_")) {
+      const to = threadOf.get(p.target);
+      if (to === undefined) sql.exec("UPDATE proposal SET state = 'void', version = ? WHERE id = ?", next(), p.id);
+      else sql.exec("UPDATE proposal SET target = ?, version = ? WHERE id = ?", to, next(), p.id);
+    }
+  }
+
+  // Rule 19: a track's Doc is its thread's. `track_id` stays the row's stored key (and its revisions'): nothing is renamed.
+  for (const d of sql.exec<{ track_id: string }>("SELECT track_id FROM doc WHERE session_id IS NULL")) {
+    sql.exec("UPDATE doc SET session_id = ?, version = ? WHERE track_id = ?", threadOf.get(d.track_id) ?? d.track_id, next(), d.track_id);
+  }
+
+  sql.exec("UPDATE meta SET version = ?, floor = ?, things = ?, things_at = ? WHERE k = 1", version, version, version, now);
+  if (skipped.size > 0) alarms.set(sql, START_PURGE, 0);
 }

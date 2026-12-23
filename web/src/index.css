@@ -159,6 +159,17 @@
       opacity: 0.3;
     }
   }
+  /* Arriving at a place in a thread from home (surface Conversation.tsx): it is marked, then fades. */
+  --animate-arrive: arrive 1.6s ease-out;
+  @keyframes arrive {
+    0%,
+    30% {
+      background-color: var(--status-pending-bg);
+    }
+    100% {
+      background-color: transparent;
+    }
+  }
   @keyframes oc-shimmer {
     0% {
       background-position: 120% 0;
@@ -485,6 +496,15 @@ html:not(.dark):has(.surface) {
 html.dark:has(.surface) {
   --live: #8ec6ef;
   --ring: #8ec6ef;
+}
+/* Inspect (work 026, 4.5): always the warm dark, mono and dense, whatever
+   the app's theme; the live blue a step softer on its near-black. */
+.inspect {
+  --live: #7eb6e6;
+  --ring: #7eb6e6;
+  color-scheme: dark;
+  caret-color: var(--live);
+  font-family: var(--font-mono);
 }
 @media (min-width: 701px) {
   [data-phone-only] {

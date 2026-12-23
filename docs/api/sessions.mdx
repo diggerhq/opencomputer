@@ -31,7 +31,7 @@ Every field is optional ([API schema](/reference/api-schema#operations)). `id` i
 
 `GET /sessions` lists only the sessions you may use. That holds for admins too: being an admin shows you no one else's session. A session's own short-lived key lists only that session, and cannot create sessions (`403 forbidden`, `reason: "computer_principal"`).
 
-`archived` is `false` (the default), `true` or `all`.
+`archived` is `false` (the default), `true` or `all`; `parent` lists only the sessions a session started. Each listed session carries `parentSession` and `trackId`, where it is placed.
 
 ## Read
 

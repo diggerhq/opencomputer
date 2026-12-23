@@ -32,7 +32,12 @@ function shape(sql: Sql) {
     // An index's text is not changed by later `ALTER TABLE`s, so it is compared as written (spaces aside).
     indexes: objects.filter((o) => o.type === "index").map((o) => [o.name, o.tbl_name, o.sql?.replace(/\s+/g, " ") ?? null]),
     others: objects.filter((o) => o.type !== "table" && o.type !== "index").map((o) => [o.type, o.name]),
-    rows: Object.fromEntries(tables.filter((t) => t !== "_migrations").map((t) => [t, sql.exec(`SELECT * FROM ${JSON.stringify(t)}`)])),
+    // `meta.things_at` is the clock when the copy to threads ran: whether it is set is compared, not the instant.
+    rows: Object.fromEntries(
+      tables
+        .filter((t) => t !== "_migrations")
+        .map((t) => [t, sql.exec(`SELECT * FROM ${JSON.stringify(t)}`).map((row) => ("things_at" in row ? { ...row, things_at: row.things_at === null ? null : "set" } : row))]),
+    ),
   };
 }
 
@@ -80,7 +85,8 @@ describe("storage steps collapsed before the first deploy", () => {
     });
     // Six, then the steps past the sixth, by count.
     expect(stopped.applied).toBe(ORG.length);
-    expect(whole.applied).toBe(8);
+    // Eight, and by count every step past the eighth.
+    expect(whole.applied).toBe(Math.max(8, ORG.length));
     expect(now.applied).toBe(ORG.length);
     expect(Object.keys(now.shape.tables)).toContain("attachment");
     // The steps past the sixth ran by count before the ones `completeFolded` adds: the same columns, in another order.
@@ -89,6 +95,7 @@ describe("storage steps collapsed before the first deploy", () => {
     expect(whole.shape).toEqual(now.shape);
   });
   it("Slack: a fresh store has the schema the four steps gave it", () => same("collapse-slack", SLACK_STEPS, SLACK));
+  // The folded step alone: `events.call_id` (work 026, 6.4) is a step of its own, after the fold.
   it("SessionLog: on its production tables, the two steps and the one give the same schema", () =>
     same("collapse-session-log", SESSION_LOG_MIGRATIONS, SESSION_LOG.slice(0, 1), SESSION_LOG_SCHEMA));
 });

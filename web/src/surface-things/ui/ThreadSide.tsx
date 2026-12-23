@@ -1,0 +1,279 @@
+import { useMemo, useRef, useState, type ReactNode } from 'react'
+import type { derive } from '@opencomputer/sdk/computer'
+import { Button } from '@/components/ui/button'
+import { Kbd } from '@/components/ui/kbd'
+import { cn } from '@/lib/utils'
+import { useS, useSurface, useUnder } from '../hooks'
+import { SIDE_WIDTH } from '../store/surface-state'
+import { askLine, failureLine, type ThreadView } from '../store/views'
+import type { SideOf } from './side-of'
+import { DeviceLabel, DevicePanel } from './DevicePanel'
+import { DocView } from './DocView'
+import { I } from './icons'
+import { Mk } from './Mark'
+import { MergeButton } from './MergeButton'
+import { DRAG } from './pane-classes'
+import { resultDetail, resultTitle } from './result-text'
+import { ResultIcon } from './ResultIcon'
+import { sideDrag } from './side-drag'
+import { Tip } from './Tip'
+
+// A thread page's side column (design 026 4.3): what waits on the person here and under it, the
+// threads under it with their state, and what it made, with its thing's Doc. A device or the Doc,
+// opened, shows in its place. On a phone it is a sheet over the conversation, open on demand.
+
+const HEAD = 'text-muted-foreground px-2 pt-3 pb-1 text-xs font-medium'
+const ROW =
+  'hover:bg-row-hover focus-visible:bg-row-hover flex min-h-8 w-full min-w-0 items-center gap-2 rounded-md px-2 py-1 text-left text-sm outline-none'
+
+export function ThreadSide({
+  thread,
+  side,
+  sheet,
+  onSheet,
+}: {
+  thread: ThreadView
+  side: SideOf
+  sheet: boolean
+  onSheet: (open: boolean) => void
+}) {
+  const surface = useSurface()
+  const hidden = useS((s) => s.sideHidden)
+  const width = useS((s) => s.sideWidth)
+  const shown = useS((s) => (s.device?.page === thread.id ? s.device.sid : null))
+  const docOpen = useS((s) => s.doc === thread.id)
+  const all = useS((s) => s.rows.result)
+  const deviceOf = useMemo(() => (shown ? [...all.values()].filter((r) => r.sessionId === shown) : null), [all, shown])
+  const pane = useRef<HTMLElement>(null)
+  const openDevice = shown ? deviceOf?.filter((r) => r.type === 'device').pop() : undefined
+  // A thread whose only side is its device shows the device, as before there were sections.
+  const alone = !side.needs.length && !side.under && !side.doc && side.made.every((m) => m.result.type === 'device')
+  const device = openDevice ?? (alone ? side.device : null)
+  const view: 'device' | 'doc' | 'sections' = device ? 'device' : docOpen ? 'doc' : 'sections'
+  const back = view !== 'sections' && !alone
+  const close = () => (view === 'doc' ? surface.closeDoc() : surface.closeDevice())
+
+  return (
+    <>
+      {hidden && (
+        <div className="bg-sidebar/50 flex w-11 flex-none flex-col items-center gap-1 border-l pt-2.5 max-[700px]:hidden">
+          <Tip
+            label={
+              <>
+                Show side column<Kbd>]</Kbd>
+              </>
+            }
+            side="left"
+          >
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              className="text-muted-foreground"
+              aria-label="Show side column"
+              onClick={() => surface.toggleSide()}
+            >
+              {view === 'device' ? I.device : I.pane}
+            </Button>
+          </Tip>
+        </div>
+      )}
+      <aside
+        ref={pane}
+        style={{ width }}
+        className={cn(
+          'bg-background relative flex max-w-[min(60%,calc(100%-22rem))] min-w-0 flex-none flex-col border-l',
+          'max-[700px]:absolute max-[700px]:inset-0 max-[700px]:z-10 max-[700px]:w-full! max-[700px]:max-w-full max-[700px]:border-l-0',
+          hidden && 'min-[701px]:hidden',
+          !sheet && 'max-[700px]:hidden',
+        )}
+        aria-label="Side column"
+        data-side={view}
+      >
+        <div
+          className="hover:bg-ring/40 active:bg-ring/60 absolute inset-y-0 -left-0.75 z-10 w-1.5 cursor-col-resize transition-colors max-[700px]:hidden"
+          role="separator"
+          aria-orientation="vertical"
+          aria-label="Resize the side column"
+          title="Drag to resize; double-click to reset"
+          onPointerDown={(e) => sideDrag(pane, (w) => surface.setSideWidth(w))(e)}
+          onDoubleClick={() => surface.setSideWidth(SIDE_WIDTH)}
+        />
+        <div className={cn('flex h-12 flex-none items-center gap-0.5 border-b pr-2 pl-2.5 select-none', DRAG)}>
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            className={cn('text-muted-foreground', !back && 'min-[701px]:hidden')}
+            aria-label={back ? 'Back' : 'Back to the conversation'}
+            onClick={() => (back ? close() : onSheet(false))}
+          >
+            {I.back}
+          </Button>
+          <span className="flex min-w-0 flex-1 items-center gap-1.5 truncate px-1 font-medium">
+            {view === 'device' ? <DeviceLabel /> : view === 'doc' ? 'Doc' : thread.thing ? 'In this thing' : 'In this thread'}
+          </span>
+          <Tip
+            label={
+              <>
+                Hide side column<Kbd>]</Kbd>
+              </>
+            }
+          >
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              className="text-muted-foreground max-[700px]:hidden"
+              aria-label="Hide side column"
+              onClick={() => surface.toggleSide()}
+            >
+              {I.pane}
+            </Button>
+          </Tip>
+        </div>
+        {view === 'device' && device ? (
+          <DevicePanel device={device} results={deviceOf ?? thread.results} />
+        ) : view === 'doc' ? (
+          <div className="flex min-h-0 flex-1 flex-col px-4">
+            <DocView thread={thread} />
+          </div>
+        ) : (
+          <Sections thread={thread} side={side} />
+        )}
+      </aside>
+    </>
+  )
+}
+
+function Sections({ thread, side }: { thread: ThreadView; side: SideOf }) {
+  const surface = useSurface()
+  const under = useUnder(thread.id)
+  const [doneOpen, setDoneOpen] = useState(false)
+  return (
+    <div className="flex-1 overflow-y-auto px-1.5 pb-4">
+      {side.needs.length > 0 && (
+        <Section title="Needs you" count={side.needs.length}>
+          {side.needs.map((r) => (
+            <Need key={`${r.kind}:${r.id}`} r={r} here={thread.id} />
+          ))}
+        </Section>
+      )}
+      {side.under && (
+        <Section title="Threads">
+          {under.open.map((t) => (
+            <Child key={t.id} t={t} />
+          ))}
+          {under.finished.map((t) => (
+            <Child
+              key={t.id}
+              t={t}
+              end={
+                // A thread under this one says it is finished: confirmed here, which is its Done.
+                <Button
+                  size="xs"
+                  variant="outline"
+                  onClick={() => (t.finish ? surface.accept(t.finish.id) : surface.done(t.id, { stay: true }))}
+                >
+                  Done
+                </Button>
+              }
+            />
+          ))}
+          {under.done.length > 0 && (
+            <button
+              type="button"
+              className={cn(ROW, 'text-muted-foreground text-xs')}
+              aria-expanded={doneOpen}
+              onClick={() => setDoneOpen(!doneOpen)}
+            >
+              <span className={cn('transition-transform [&_svg]:size-3', doneOpen && 'rotate-90')}>{I.chevR}</span>
+              {under.done.length} done
+            </button>
+          )}
+          {doneOpen && under.done.map((t) => <Child key={t.id} t={t} />)}
+        </Section>
+      )}
+      {(side.made.length > 0 || side.doc) && (
+        <Section title="Made">
+          {side.doc && (
+            <button type="button" className={ROW} onClick={() => surface.openDoc()}>
+              <span className="text-muted-foreground flex-none">{I.doc}</span>
+              <span className="min-w-0 flex-1 truncate">Doc</span>
+            </button>
+          )}
+          {side.made.map(({ result: r, from }) => (
+            <span key={r.id} className="flex min-w-0 items-center gap-1">
+              <button type="button" className={cn(ROW, 'flex-1')} onClick={() => surface.openResult(r)}>
+                <ResultIcon result={r} />
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate">{resultTitle(r)}</span>
+                  {(from || resultDetail(r)) && (
+                    <span className="text-muted-foreground block truncate text-xs">
+                      {[from, resultDetail(r)].filter(Boolean).join(' · ')}
+                    </span>
+                  )}
+                </span>
+              </button>
+              <MergeButton result={r} />
+            </span>
+          ))}
+        </Section>
+      )}
+    </div>
+  )
+}
+
+function Section(props: { title: string; count?: number; children: ReactNode }) {
+  return (
+    <section className="flex flex-col">
+      <h3 className={HEAD}>
+        {props.title}
+        {props.count ? <span className="text-muted-foreground/60 ml-1.5 tabular-nums">{props.count}</span> : null}
+      </h3>
+      {props.children}
+    </section>
+  )
+}
+
+function Child({ t, end }: { t: ThreadView; end?: ReactNode }) {
+  const surface = useSurface()
+  return (
+    <span className="flex min-w-0 items-center gap-1">
+      <button type="button" className={cn(ROW, 'flex-1')} onClick={() => surface.openThread(t.id)} data-mark={t.mark ?? ''}>
+        <span className="flex w-2.5 flex-none justify-center">
+          <Mk mark={t.mark} small />
+        </span>
+        <span className="min-w-0 flex-1">
+          <span className={cn('block truncate', t.unread && 'font-semibold', t.done && 'text-muted-foreground')}>{t.title}</span>
+          {(t.under || t.line) && (
+            <span className="text-muted-foreground block truncate text-xs">{t.under || t.line}</span>
+          )}
+        </span>
+      </button>
+      {end}
+    </span>
+  )
+}
+
+function Need({ r, here }: { r: derive.NeedsYouRow; here: string }) {
+  const surface = useSurface()
+  const s = useS((st) => st.rows.session.get(r.threadId))
+  const ask = r.kind === 'ask' ? s?.asks.find((a) => a.id === r.id) : undefined
+  const text =
+    r.what ?? (ask ? askLine(ask) : r.kind === 'failure' ? (s && failureLine(s)) || 'It stopped with an error' : 'Needs you')
+  return (
+    <button
+      type="button"
+      className={ROW}
+      onClick={() => surface.openThread(r.threadId, { at: r.atSeq, call: r.atCall })}
+    >
+      <span className="flex w-2.5 flex-none justify-center">
+        <Mk mark={r.kind === 'failure' ? 'failed' : 'needs'} small />
+      </span>
+      <span className="min-w-0 flex-1">
+        <span className="block truncate">{text}</span>
+        {r.threadId !== here && (
+          <span className="text-muted-foreground block truncate text-xs">{s?.title || 'New thread'}</span>
+        )}
+      </span>
+    </button>
+  )
+}

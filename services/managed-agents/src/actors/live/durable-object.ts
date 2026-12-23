@@ -198,7 +198,7 @@ export class LiveDurableObject extends DurableObject<LiveEnv> implements LiveRpc
       const a = this.sockets.get(socket);
       if (!a) continue;
       const sees = (row: { kind: string; audience: string }): boolean => a.p.aud.includes(row.audience) && (!a.k || a.k.includes(row.kind));
-      // A socket that did not announce `things` is sent the range as tracks and places (`FeedPush.legacy`).
+      // A socket that did not announce `things` is sent the range as tracks and places (org/legacy-projection.ts).
       const of = a.t ? push : (push.legacy ?? push);
       // Every range goes to every subscriber, with no rows when none is theirs, so a filtered
       // reader can still tell a gap from nothing (section 18.4).

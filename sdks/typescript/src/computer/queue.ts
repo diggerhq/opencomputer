@@ -106,7 +106,7 @@ function creates(p: Pending): string[] {
 }
 
 function names(p: Pending): string[] {
-  if (p.kind === "session") return p.body.trackId ? [p.body.trackId] : [];
+  if (p.kind === "session") return [p.body.trackId, p.body.parent].filter((v): v is string => typeof v === "string");
   if (p.kind !== "mutation") return [p.sessionId];
   const made = creates(p);
   return Object.values(p.args).filter((v): v is string => typeof v === "string" && !made.includes(v));

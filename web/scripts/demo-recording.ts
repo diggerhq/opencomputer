@@ -1,5 +1,5 @@
 // Records what the surface reads from the real server for a small organization
-// into src/surface/demo-data.json, which `?fake` shows (src/surface/host-demo.ts).
+// into src/surface-things/demo-data.json, which `?fake` shows (src/surface-things/host-demo.ts).
 // The server is the managed-agents Worker run locally; this script is the person,
 // the computer and its agents.
 //
@@ -160,7 +160,7 @@ try {
   // Everyone settled: nothing left running but the blocked thread. The start
   // box's thread is gone into the track (J5).
   const feed = async () =>
-    (await (await me.fetch(`/feed?kinds=${KINDS.join(',')}`)).json()) as {
+    (await (await me.fetch(`/feed?kinds=${KINDS.join(',')}&things=1`)).json()) as {
       rows: { kind: string; id: string; status?: string; role?: string }[]
     }
   for (let i = 0; ; i++) {
@@ -187,13 +187,13 @@ try {
       throw new Error(`GET ${path}: ${r.status} ${await r.text()}`)
     replies[path.split('?')[0]] = await r.json()
   }
-  await record(`/feed?kinds=${KINDS.join(',')}`)
+  await record(`/feed?kinds=${KINDS.join(',')}&things=1`)
   for (const sid of [quick, lead, layout, wiring])
     await record(`/sessions/${sid}/events?tailTurns=20`)
   await record('/capabilities')
   await record('/work/threads?done=1&limit=50')
 
-  const out = new URL('../src/surface/demo-data.json', import.meta.url)
+  const out = new URL('../src/surface-things/demo-data.json', import.meta.url)
   writeFileSync(
     out,
     `${JSON.stringify({ principal: { org, subject: me.principal.subject }, replies }, null, 1)}\n`,
