@@ -1,7 +1,7 @@
 // `undo { opId, resolution? }` (spec 19.3, 39; design 026 5.4).
 //
 // It applies the op's inverse if every field in the op's `fields` still has the value the op gave
-// it; otherwise it is `refused` `changed` with `would` (what a reversal would now do), and
+// it, or already the value the inverse gives it; otherwise it is `refused` `changed` with `would` (what a reversal would now do), and
 // `resolution: 'force'` does it anyway. The reversal is itself an op, named `undo`. An op from
 // before threads had parents (work 174 5.1 rule 23) has no inverse over today's rows: `no_inverse`.
 
@@ -50,7 +50,11 @@ function drift(tx: Tx, plan: Plan): Values[] {
     const row = tx.sql.exec<Values>(`SELECT * FROM ${table} WHERE id = ?`, key)[0];
     for (const [column, value] of Object.entries(values)) {
       const now = row ? (row[column] ?? null) : undefined;
-      if (!same(now, value)) out.push({ row: rk, column, now: now === undefined ? "gone" : now, op: value, back: plan.inverse.rows[rk]?.[column] ?? null });
+      const back = plan.inverse.rows[rk]?.[column] ?? null;
+      // Already where the reversal would put it (a rule took a Done thread out of Earlier when its
+      // interrupted turn ended): nothing of anyone's is lost by going back.
+      if (now !== undefined && same(now, back)) continue;
+      if (!same(now, value)) out.push({ row: rk, column, now: now === undefined ? "gone" : now, op: value, back });
     }
   }
   return out;

@@ -79,9 +79,9 @@ export function closeNeed(tx: Tx, need: NeedRec, state: "answered" | "withdrawn"
   return done.length > 0;
 }
 
-/** Close every open need of a thread; the ones it closed. */
-export function closeNeeds(tx: Tx, sessionId: string, state: "answered" | "withdrawn" | "void", by: string, answer: NeedAnswer | null = null): NeedRec[] {
-  const open = openNeeds(tx.sql, sessionId);
+/** Close every open need of a thread, or with `raisedBy` only those raised by that time; the ones it closed. */
+export function closeNeeds(tx: Tx, sessionId: string, state: "answered" | "withdrawn" | "void", by: string, answer: NeedAnswer | null = null, raisedBy?: number): NeedRec[] {
+  const open = openNeeds(tx.sql, sessionId).filter((n) => raisedBy === undefined || n.created_at <= raisedBy);
   for (const need of open) closeNeed(tx, need, state, by, answer);
   if (open.length > 0) settle(tx, sessionId);
   return open;

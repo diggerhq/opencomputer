@@ -234,12 +234,24 @@ describe("need.answer and need.withdraw", () => {
 describe("rule:reply and blocked", () => {
   const summary = (over: Partial<Summary>): Summary => ({ ...emptySummary({}, "First words"), ...over }) as Summary;
 
+  it("a message does not answer a need raised after it was written", async () => {
+    await withOrg((sql) => {
+      seedThread(sql, T);
+      const wrote = Date.now() - 60_000;
+      send(sql, agent(T), "thread.attention", { sid: T, what: "Asked on reading it?" });
+      // The log's word of the message reaches Org after the need the agent raised on reading it.
+      acceptSummary(sql, Date.now(), { sessionId: T, revision: 1, summary: summary({ status: "running", lastSeq: 5, revision: 1 }), occurrences: [{ epoch: 1, seq: 5, kind: "message.received", by: "user:usr_b", at: wrote }] });
+      expect(needs(sql).map((r) => r.state)).toEqual(["open"]);
+      expect(session(sql).blocked).toBe(1);
+    });
+  });
+
   it("a person's message answers every open need, and the agent is told which", async () => {
     await withOrg((sql) => {
       seedThread(sql, T);
       const a = value<{ needId: string }>(send(sql, agent(T), "thread.attention", { sid: T, what: "First?" })).needId;
       const b = value<{ needId: string }>(send(sql, agent(T), "thread.attention", { sid: T, what: "Second?" })).needId;
-      acceptSummary(sql, Date.now(), { sessionId: T, revision: 1, summary: summary({ status: "running", lastSeq: 5, revision: 1 }), occurrences: [{ epoch: 1, seq: 5, kind: "message.received", by: "user:usr_b", at: Date.now() }] });
+      acceptSummary(sql, Date.now(), { sessionId: T, revision: 1, summary: summary({ status: "running", lastSeq: 5, revision: 1 }), occurrences: [{ epoch: 1, seq: 5, kind: "message.received", by: "user:usr_b", at: Date.now() + 1000 }] });
       const rows = needs(sql);
       expect(rows.map((r) => r.state)).toEqual(["answered", "answered"]);
       expect(rows.map((r) => JSON.parse(r.answer as string))).toEqual([{ via: "reply" }, { via: "reply" }]);

@@ -243,12 +243,16 @@ export function acceptSummary(sql: Sql, now: number, pub: SummaryPub): { accepte
     let any = false;
     let reply = false;
     let person: string | null = null;
+    let saidAt = 0;
     for (const o of pub.occurrences) {
       const written = tx.occur({ key: `${s.id}:${o.epoch}:${o.seq}`, kind: o.kind, sessionId: s.id, by: o.by, audience: s.audience, at: o.at, cause: o.cause ?? null });
       any ||= written;
       const said = written && o.kind === "message.received" && isPerson(o.by);
       reply ||= said;
-      if (said) person = o.by;
+      if (said) {
+        person = o.by;
+        saidAt = Math.max(saidAt, o.at);
+      }
     }
     // A refused entry not seen before (spec 39): `turn.refused`, idempotent by its key.
     for (const entry of next.inbox ?? []) {
@@ -257,7 +261,15 @@ export function acceptSummary(sql: Sql, now: number, pub: SummaryPub): { accepte
     if (reply) {
       // rule:reply (design 026 5.2): a person's message answers every open need of the thread, and the
       // agent is told which, inside the turn that message started, so that it raises again what was not answered.
-      const closed = closeNeeds(tx, s.id, "answered", person ?? "rule:reply", { via: "reply" });
+      // Only what was asked by the time the message was written: the log's word of a message can reach here
+      // after a need the agent raised on reading it, and that need is not answered by what it answers.
+      const closed = closeNeeds(tx, s.id, "answered", person ?? "rule:reply", { via: "reply" }, saidAt);
+      // The same message says "not yet" to the thread's own finish: it is working again, and shows so
+      // (026 is silent; before it, working showed over ready).
+      for (const f of sql.exec<{ id: string }>("SELECT id FROM proposal WHERE target = ? AND kind = 'done' AND state = 'open' AND by = ?", s.id, `agent:${s.id}`)) {
+        sql.exec("UPDATE proposal SET state = 'dismissed' WHERE id = ?", f.id);
+        tx.stamp("proposal", f.id);
+      }
       if (closed.length > 0) {
         tx.accept(s.id, { id: crockfordId("tn", 12), kind: "turn", body: { input: replyNotice(closed), ifBusy: "steer" }, cause: "platform:reply" });
       }
