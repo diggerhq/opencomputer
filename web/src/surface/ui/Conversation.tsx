@@ -212,6 +212,8 @@ function liveClock(ms: number): string {
 
 // While a turn is running its steps stay in view: a closed line reads as an
 // idle page. Settling collapses them, once, to the summary.
+const LIVE_TAIL = 3
+
 function LiveWork({ item }: { item: Extract<Item, { kind: 'work' }> }) {
   const now = useNow(true)
   const elapsed = Math.max(0, now - Date.parse(item.at))
@@ -219,6 +221,9 @@ function LiveWork({ item }: { item: Extract<Item, { kind: 'work' }> }) {
     (en) => en.kind === 'step' && en.status === 'failed',
   ).length
   const nowEntry = current(item)
+  // Only the latest few stay in view, so a long turn holds its height.
+  const [all, setAll] = useState(false)
+  const hidden = all ? 0 : Math.max(0, item.entries.length - LIVE_TAIL)
   const spoken =
     nowEntry?.kind === 'step'
       ? nowEntry.title
@@ -245,7 +250,20 @@ function LiveWork({ item }: { item: Extract<Item, { kind: 'work' }> }) {
         {item.entries.length === 0 ? (
           <div className="text-muted-foreground text-meta">Starting</div>
         ) : (
-          item.entries.map((en) => <EntryView key={en.key} entry={en} />)
+          <>
+            {hidden > 0 && (
+              <button
+                type="button"
+                className={cn(FOLD, 'self-start')}
+                onClick={() => setAll(true)}
+              >
+                {hidden} earlier
+              </button>
+            )}
+            {item.entries.slice(hidden).map((en) => (
+              <EntryView key={en.key} entry={en} />
+            ))}
+          </>
         )}
       </div>
       <span className="sr-only" role="status">
