@@ -6,6 +6,7 @@ import { sqlOf, type Sql } from "../src/durable/sql.js";
 import { type Principal } from "../src/auth/principal.js";
 import type { OrgDurableObject, OrgOut } from "../src/actors/org/durable-object.js";
 import { addThings, completeFolded, STEPS } from "../src/actors/org/schema.js";
+import { isId } from "../src/ids/session-ids.js";
 import { emptySummary } from "../src/actors/org/summary.js";
 import { doc, docRevisions } from "../src/actors/org/work.js";
 
@@ -376,6 +377,9 @@ describe("tracks become threads with parents (work 174 5.1)", () => {
       expect(thread(sql, THEIRS)).toMatchObject({ parent_session: AG1, owner: "usr_b", audience: "member:usr_b", placed_by: "user:usr_b" });
       expect(sql.exec("SELECT id FROM session WHERE audience != CASE owner WHEN 'usr_a' THEN 'org' ELSE 'member:' || owner END")).toEqual([]);
       // 12: attention is an open need, at the agent's last word.
+      // Their ids are ids the routes take, or a migrated need could not be answered.
+      for (const r of sql.exec<{ id: string }>("SELECT id FROM need")) expect(isId("nd", r.id), r.id).toBe(true);
+      for (const r of sql.exec<{ id: string }>("SELECT id FROM note")) expect(isId("nt", r.id), r.id).toBe(true);
       expect(sql.exec("SELECT session_id, what, options, recommend, holds, state, at_seq, at_call, turn_id, audience FROM need ORDER BY session_id")).toEqual([
         { session_id: IN_TRACK, what: "Which branch?", options: null, recommend: null, holds: null, state: "open", at_seq: 9, at_call: null, turn_id: null, audience: "org" },
         { session_id: THEIRS, what: "Can I merge?", options: null, recommend: null, holds: null, state: "open", at_seq: 9, at_call: null, turn_id: null, audience: "member:usr_b" },

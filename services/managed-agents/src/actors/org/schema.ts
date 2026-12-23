@@ -461,7 +461,9 @@ function copyTracks(sql: Sql, now: number): void {
   for (const s of sessions) sql.exec("UPDATE session SET version = ? WHERE id = ?", next(), s.id);
 
   let made = 0;
-  const id = (prefix: string): string => `${prefix}_mig${now.toString(36)}${(made++).toString(36).padStart(5, "0")}`;
+  // Ids the routes accept (`isId`): 16 lowercase Crockford characters, here the instant and a count, so a step run twice mints the same.
+  const b32 = (n: number, length: number): string => Array.from({ length }, (_, i) => "0123456789abcdefghjkmnpqrstvwxyz"[Math.floor(n / 32 ** (length - 1 - i)) % 32]).join("");
+  const id = (prefix: string): string => `${prefix}_m${b32(now, 9)}${b32(made++, 6)}`;
   for (const place of places.values()) {
     const s = byId.get(place.session_id);
     if (!s || skipped.has(s.id)) continue;
