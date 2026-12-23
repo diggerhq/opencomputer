@@ -231,6 +231,10 @@ export function deleteThread(tx: Tx, s: SessionRec): void {
 /**
  * `thread.delete { sid, threads? }` (design 026 5.4): a thread with threads under it needs the choice
  * (`refused` `choose_threads`): `keep` leaves them, at the top level; `delete` removes them too.
+ *
+ * The reach rule of the Done cascade holds here: a thread the one deleting cannot see (another
+ * member's private thread under a shared one) is never deleted and never named in the refusal. When
+ * the thread above it goes, it becomes a top-level thread of its owner, with what is under it.
  */
 const threadDelete: MutationFn = (tx, p, args) => {
   const { threads } = args;
@@ -239,13 +243,18 @@ const threadDelete: MutationFn = (tx, p, args) => {
   if (isRefusal(t)) return t;
   if (!ownerOnly(p, t.s)) return refuse("not_found");
   const under = childrenOf(tx.sql, t.s.id);
-  if (under.length > 0 && !threads) return refuse("refused", "choose_threads", { threads: under.map((c) => c.id) });
+  const seen = under.filter((c) => seesSession(tx.sql, p, c));
+  if (seen.length > 0 && !threads) return refuse("refused", "choose_threads", { threads: seen.map((c) => c.id) });
   const by = byFor(p, args);
+  const ch = new Changes(tx, by);
+  const top = (c: SessionRec) => ch.set("session", c.id, { parent_session: null, placed_by: by, position: tx.now });
   if (threads === "delete") {
-    for (const d of descendantsOf(tx.sql, t.s.id).reverse()) deleteThread(tx, d);
+    const all = descendantsOf(tx.sql, t.s.id);
+    const going = new Set([t.s.id, ...all.filter((d) => seesSession(tx.sql, p, d)).map((d) => d.id)]);
+    for (const d of all) if (!going.has(d.id) && d.parent_session !== null && going.has(d.parent_session)) top(d);
+    for (const d of all.reverse()) if (going.has(d.id)) deleteThread(tx, d);
   } else {
-    const ch = new Changes(tx, by);
-    for (const c of under) ch.set("session", c.id, { parent_session: null, placed_by: by, position: tx.now });
+    for (const c of under) top(c);
   }
   deleteThread(tx, t.s);
   return applied();

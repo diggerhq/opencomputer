@@ -554,6 +554,27 @@ describe("the checks of the migration (work 174 5.2)", () => {
     });
   });
 
+  it("after the step, deleting what was a track with its threads leaves a thread its owner cannot reach, at the top level of that thread's owner", async () => {
+    await withActor("delete", async (org, sql) => {
+      fixture(sql, Date.now());
+      await org.feed(A, {});
+      const under = sql.exec<{ id: string }>("SELECT id FROM session WHERE parent_session = ? ORDER BY id", AG1).map((r) => r.id);
+      expect(under).toContain(THEIRS);
+      // The choice names what usr_a sees, never usr_b's private thread.
+      const choice = (await org.mutate(A, { name: "thread.delete", args: { sid: AG1 } })) as { error: { code: string; reason: string; threads: string[] } };
+      expect(choice).toMatchObject({ error: { code: "refused", reason: "choose_threads" } });
+      expect([...choice.error.threads].sort()).toEqual(under.filter((id) => id !== THEIRS));
+      expect(await org.mutate(A, { name: "thread.delete", args: { sid: AG1, threads: "delete" } })).toMatchObject({ protocol: 1 });
+      const left = (ids: string[]) => sql.exec<{ id: string }>(`SELECT id FROM session WHERE id IN (${ids.map(() => "?").join(",")})`, ...ids).map((r) => r.id);
+      expect(left([AG1, IN_TRACK, BY_AGENT, CHILD, DEEP_4, DEEP_5, OUTSIDE, THEIRS])).toEqual([THEIRS]);
+      // It is whole: its owner's, private, its question still open, and now at the top level.
+      expect(thread(sql, THEIRS)).toMatchObject({ parent_session: null, owner: "usr_b", audience: "member:usr_b", done_at: null });
+      expect(sql.exec("SELECT state FROM need WHERE session_id = ?", THEIRS)).toEqual([{ state: "open" }]);
+      const theirs = (await org.feed(member("usr_b"), {})) as { rows: { kind: string; id: string; parentSession?: string | null }[] };
+      expect(theirs.rows.find((r) => r.kind === "session" && r.id === THEIRS)).toMatchObject({ parentSession: null });
+    });
+  });
+
   it("a move the step carried is accepted whatever the depth; one proposed after it is refused when it would be too deep", async () => {
     await withActor("carried-move", async (org, sql) => {
       fixture(sql, Date.now());
