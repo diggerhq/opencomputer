@@ -93,8 +93,10 @@ const TABLE: { [N in MutationName]: Apply<N> } = {
     if (have && have.readSeq >= a.seq) return
     d.set({ kind: 'read', id: have?.id ?? a.sid, version: have?.version ?? 0, member: c.me, sessionId: a.sid, readSeq: a.seq })
   },
-  'pref.set': (d, a, c) =>
-    d.set({ kind: 'pref', id: `${c.me}:${a.key}`, version: 0, member: c.me, key: a.key, value: a.value }),
+  'pref.set': (d, a, c) => {
+    const have = readRow((id) => d.get('pref', id), c.me, a.key)
+    d.set({ kind: 'pref', id: have?.id ?? a.key, version: have?.version ?? 0, member: c.me, key: a.key, value: a.value })
+  },
   'doc.save': (d, a) => {
     const id = a.sid ?? a.tid
     if (!id) return

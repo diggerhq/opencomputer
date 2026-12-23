@@ -168,6 +168,22 @@ export function xhrUpload(url: string, req: UploadRequest, o?: { credentials?: b
   })
 }
 
+// The page's entry script against the one the server serves now: a deploy names a new one.
+const ENTRY = /<script[^>]*type="module"[^>]*src="([^"]+)"/
+export function webBuild(): NonNullable<Host['build']> {
+  return {
+    async newer() {
+      const mine = document.querySelector('script[type="module"][src]')?.getAttribute('src')
+      if (!mine || import.meta.env.DEV) return false
+      const reply = await fetch(location.pathname, { cache: 'no-store', credentials: 'same-origin' })
+      if (!reply.ok) return false
+      const theirs = ENTRY.exec(await reply.text())?.[1]
+      return !!theirs && theirs !== mine
+    },
+    reload: () => location.reload(),
+  }
+}
+
 export function webHost(o: {
   principal: Principal
   name?: string
@@ -198,6 +214,7 @@ export function webHost(o: {
     connect: () => socketChannel(ws, ['oc.live.v1']),
     location: urlLocation(o.base),
     link: urlLink(o.base),
+    build: webBuild(),
     ...browserParts(),
   }
 }

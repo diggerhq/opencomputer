@@ -67,6 +67,11 @@ export interface Host {
   // which opens only for someone who could open it anyway. None in the Mac
   // app, whose addresses are its own.
   link?(loc: Location): string
+  // The shell's own build (web only): whether the server now serves a newer one, and loading it.
+  build?: {
+    newer(): Promise<boolean>
+    reload(): void
+  }
   // Where the host keeps what is open: the URL on the web.
   location: {
     get(): Location

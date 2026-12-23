@@ -198,14 +198,14 @@ export interface DocRow extends RowBase<"doc"> {
   spans: { from: number; to: number; by: By }[];
 }
 
-/** `id` is `<member>:<sessionId>`. */
+/** `id` is the `sessionId` (the feed sends only the member's own); older fakes use `<member>:<sessionId>`. */
 export interface ReadRow extends RowBase<"read"> {
   member: string;
   sessionId: string;
   readSeq: number;
 }
 
-/** `id` is `<member>:<key>`. */
+/** `id` is the `key` (the feed sends only the member's own); older fakes use `<member>:<key>`. */
 export interface PrefRow extends RowBase<"pref"> {
   member: string;
   key: string;

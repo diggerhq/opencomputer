@@ -261,6 +261,7 @@ export function createSurface(o: SurfaceOptions) {
     set(change)
     host.location.set(loc, opt)
     after()
+    reloadIfStale()
   }
   stops.push(
     host.location.onChange((loc) => {
@@ -397,6 +398,39 @@ export function createSurface(o: SurfaceOptions) {
   }
   const { watching, begin, watch } = watchConversations({ client, store, onServer, meter })
 
+  // ---- a newer build ----
+
+  // The server serves a newer shell than this page's: it reloads at the next quiet moment, when the
+  // page is hidden or the person moves to another page, with nothing unsent (kept writes survive a
+  // reload, but a file being uploaded does not).
+  function reloadIfStale() {
+    if (get().stale && get().attachments.every((a) => a.state === 'ready' || a.state === 'failed')) host.build?.reload()
+  }
+  function watchBuild(): () => void {
+    const b = host.build
+    if (!b || typeof document === 'undefined') return () => {}
+    const check = () => {
+      if (get().stale) return
+      b.newer().then(
+        (newer) => {
+          if (newer) {
+            set({ stale: true })
+            if (document.visibilityState === 'hidden') reloadIfStale()
+          }
+        },
+        () => {},
+      )
+    }
+    const shown = () => (document.visibilityState === 'visible' ? check() : reloadIfStale())
+    document.addEventListener('visibilitychange', shown)
+    const every = setInterval(check, 15 * 60_000)
+    check()
+    return () => {
+      document.removeEventListener('visibilitychange', shown)
+      clearInterval(every)
+    }
+  }
+
   // ---- start ----
 
   void client.ready.then(() => {
@@ -405,6 +439,7 @@ export function createSurface(o: SurfaceOptions) {
     stops.push(client.attachments().subscribe(onAttachments))
     stops.push(client.failures.subscribe(onFailure))
     stops.push((o.wake ?? pageWake)(hurry))
+    stops.push(watchBuild())
     stops.push(
       client.status.subscribe((status) => {
         set({ status })
