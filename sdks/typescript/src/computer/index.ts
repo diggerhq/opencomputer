@@ -8,6 +8,8 @@ export * from "./http-bodies.js";
 // Mutations (section 39; routes in section 37.3): the server's table, copied.
 export type { MutationArgs, MutationName, MutationValues, NeedOption, ThingRefusal } from "./mutation-table.js";
 export { EDGE_MUTATIONS, MUTATION_ROUTES, MUTATION_ROUTES_ALSO, MUTATION_TABLE, NEED_OPTIONS_MAX, NEEDS_OPEN_MAX, THREAD_DEPTH_MAX, matchMutation, mutationRequest } from "./mutation-table.js";
+// What is derived from rows (design 026 3.2): `derive.index(rows)`, then `derive.homeOf`, `derive.listOf`, `derive.stateOf`, …
+export * as derive from "./derive.js";
 export * from "./socket-frames.js";
 export * from "./client-interface.js";
 export * from "./review.js";
