@@ -225,7 +225,10 @@ export type MutateRequest = {
 };
 export type AnchorFacts = { turn?: string; call?: string; seq?: number };
 /** What the edge knows and a body cannot claim: a mutation's fourth argument. */
-export type EdgeFacts = Pick<MutateRequest, "person" | "merge" | "revert" | "anchor">;
+export type EdgeFacts = Pick<MutateRequest, "person" | "merge" | "revert" | "anchor"> & {
+  /** Set by `proposal.accept` alone, for a `move` the copy from tracks carried: the depth cap does not refuse it. */
+  carried?: true;
+};
 /** A merge GitHub made, of the commit `head`. `method` null: the pull request was found merged. */
 export type MergeFacts = { number: number; base: string; head: string; method: MergeMethod | null; sha: string | null; branchDeleted: boolean };
 /** A merge's revert: its pull request, and whether GitHub merged it (`why` not, in its words). */

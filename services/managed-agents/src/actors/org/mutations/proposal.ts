@@ -4,10 +4,17 @@
 // under, or null); `edit` `{ baseRev, text, spans }` on the top-level thread whose Doc it is
 // (written by `doc.save`). `wrap` made a track, and is refused. A `trk_` target, or a `move`'s
 // `trackId`, from an older client names the thread that track became.
+//
+// A proposal that could not be accepted is not offered: a `move` that `thread.place` would refuse
+// as a cycle or as too deep is refused when proposed. A `move` the copy from tracks carried
+// (`args.carried`, which only schema.ts writes) was offered under the rules before, where a track
+// took any thread: accepting it places the thread whatever the depth, as the copy kept every chain
+// that was deeper than the cap.
 
 import { parse } from "../parse-json.js";
 import { threadOfTrack } from "../records.js";
 import type { Tx } from "../tx.js";
+import { placeRefusal } from "../placement.js";
 import { reach } from "../who-may.js";
 import type { Principal } from "../../../auth/principal.js";
 import { byFor, isSid, isStr, isTid } from "./args.js";
@@ -23,6 +30,7 @@ const isPid = (v: unknown): v is string => typeof v === "string" && /^prp_[0-9A-
 const proposalCreate: MutationFn = (tx, p, args) => {
   const { proposalId, kind, target, what } = args;
   let a = (args.args ?? {}) as Record<string, unknown>;
+  if (typeof a === "object" && a !== null && "carried" in a) return refuse("invalid_request", "args");
   if (!isPid(proposalId)) return refuse("invalid_request", "proposalId");
   if (!isStr(what, 500)) return refuse("invalid_request", "what");
   if (typeof target !== "string" || !/^(cs|trk)_[0-9A-Za-z]{4,40}$/.test(target)) return refuse("invalid_request", "target");
@@ -41,6 +49,10 @@ const proposalCreate: MutationFn = (tx, p, args) => {
   const s = targetThread(tx, target);
   if (!s || !(p.kind === "platform" || reach(tx.sql, p, s) === "act")) return refuse("not_found");
   if (tx.sql.exec("SELECT 1 FROM proposal WHERE id = ?", proposalId).length > 0) return refuse("taken");
+  if (kind === "move" && typeof a.parent === "string") {
+    const no = placeRefusal(tx.sql, s.id, a.parent);
+    if (no) return refuse("refused", no);
+  }
   openProposal(tx, { id: proposalId, kind: kind as string, target: s.id, by: byFor(p, args), what, args: a });
   return applied();
 };
@@ -60,7 +72,7 @@ const settle = (tx: Tx, id: string, state: string) => {
   tx.stamp("proposal", id);
 };
 
-const proposalAccept: MutationFn = (tx, p, args) => {
+const proposalAccept: MutationFn = (tx, p, args, edge) => {
   const r = openOf(tx, p, args.proposalId);
   if (isRefusal(r)) return r;
   const a = parse<Record<string, unknown>>(r.args, {});
@@ -72,7 +84,7 @@ const proposalAccept: MutationFn = (tx, p, args) => {
       : r.kind === "move"
         ? ["thread.place", "parent" in a ? { sid, parent: a.parent } : { sid, trackId: a.trackId }]
         : ["doc.save", { sid, baseRev: a.baseRev, text: a.text, spans: a.spans ?? [] }];
-  const out = runMutation(tx, p, name, margs);
+  const out = runMutation(tx, p, name, margs, r.kind === "move" && a.carried === true ? { ...edge, carried: true } : edge);
   if (!out.ok) {
     if (r.kind === "edit" && out.code === "conflict") {
       const { ok: _ok, code, reason, ...more } = out;

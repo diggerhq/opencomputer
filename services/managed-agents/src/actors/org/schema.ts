@@ -507,7 +507,8 @@ function copyTracks(sql: Sql, now: number): void {
     }
   }
 
-  // Rules 15 to 18: the open proposals that name a track.
+  // Rules 15 to 18: the open proposals that name a track. A move into a track is marked `carried`: it was
+  // offered when a track took any thread, so accepting it is not refused by the depth cap (mutations/proposal.ts).
   for (const p of sql.exec<{ id: string; kind: string; target: string; args: string | null }>("SELECT id, kind, target, args FROM proposal WHERE state = 'open'")) {
     if (p.kind === "wrap") {
       sql.exec("UPDATE proposal SET state = 'void', version = ? WHERE id = ?", next(), p.id);
@@ -521,7 +522,7 @@ function copyTracks(sql: Sql, now: number): void {
       const to = typeof args.trackId === "string" ? threadOf.get(args.trackId) : undefined;
       if (typeof args.trackId !== "string") continue;
       if (to === undefined) sql.exec("UPDATE proposal SET state = 'void', version = ? WHERE id = ?", next(), p.id);
-      else sql.exec("UPDATE proposal SET args = ?, version = ? WHERE id = ?", JSON.stringify({ ...args, parent: to }), next(), p.id);
+      else sql.exec("UPDATE proposal SET args = ?, version = ? WHERE id = ?", JSON.stringify({ ...args, parent: to, carried: true }), next(), p.id);
     } else if (p.target.startsWith("trk_")) {
       const to = threadOf.get(p.target);
       if (to === undefined) sql.exec("UPDATE proposal SET state = 'void', version = ? WHERE id = ?", next(), p.id);

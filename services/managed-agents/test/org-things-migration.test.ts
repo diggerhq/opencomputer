@@ -396,7 +396,7 @@ describe("tracks become threads with parents (work 174 5.1)", () => {
       const proposals = Object.fromEntries(sql.exec<{ id: string; target: string; args: string; state: string }>("SELECT id, target, args, state FROM proposal").map((p) => [p.id, { target: p.target, args: JSON.parse(p.args) as unknown, state: p.state }]));
       expect(proposals[prp(1)]).toEqual({ target: CHILD, args: {}, state: "open" });
       expect(proposals[prp(2)]).toEqual({ target: AG1, args: { outcome: "shipped" }, state: "open" });
-      expect(proposals[prp(3)]).toEqual({ target: LOST_PARENT, args: { trackId: t(1), parent: AG1 }, state: "open" });
+      expect(proposals[prp(3)]).toEqual({ target: LOST_PARENT, args: { trackId: t(1), parent: AG1, carried: true }, state: "open" });
       expect(proposals[prp(4)]).toEqual({ target: OUTSIDE, args: { trackId: null }, state: "open" });
       expect(proposals[prp(5)]).toMatchObject({ target: FRESH, state: "void" });
       expect(proposals[prp(6)]).toEqual({ target: AG1, args: { baseRev: 2, text: "Goal, edited", spans: [] }, state: "open" });
@@ -544,6 +544,31 @@ describe("the checks of the migration (work 174 5.2)", () => {
       expect(sql.exec("SELECT state FROM need WHERE session_id = ?", THEIRS)).toEqual([{ state: "open" }]);
       expect(await org.mutate(A, { name: "undo", args: { opId: done.opId } })).toMatchObject({ protocol: 1 });
       expect(open()).toEqual(before);
+    });
+  });
+
+  it("a move the step carried is accepted whatever the depth; one proposed after it is refused when it would be too deep", async () => {
+    await withActor("carried-move", async (org, sql) => {
+      fixture(sql, Date.now());
+      // Offered before the step: START_RAN, with START_CHILD under it, into track 1.
+      ins(sql, "proposal", { id: prp(20), kind: "move", target: START_RAN, by: `agent:${START_RAN}`, what: "Belongs in Dock", args: JSON.stringify({ trackId: t(1) }), state: "open", at_seq: 5, version: 13, audience: "org" });
+      await org.feed(A, {});
+      // A third level under it: under what was track 1 the chain is four deep, one past the cap.
+      expect(await org.mutate(A, { name: "thread.place", args: { sid: FRESH, parent: START_CHILD } })).toMatchObject({ protocol: 1 });
+      expect(await org.mutate(A, { name: "thread.place", args: { sid: START_RAN, parent: AG1 } })).toMatchObject({ error: { code: "refused", reason: "too_deep" } });
+      // The same move, proposed now, is not offered.
+      expect(await org.mutate(agent(START_RAN), { name: "proposal.create", args: { proposalId: prp(21), kind: "move", target: START_RAN, what: "Again", args: { parent: AG1 } } })).toMatchObject({ error: { code: "refused", reason: "too_deep" } });
+      expect(await org.mutate(agent(START_RAN), { name: "proposal.create", args: { proposalId: prp(21), kind: "move", target: START_RAN, what: "Again", args: { parent: AG1, carried: true } } })).toMatchObject({ error: { code: "invalid_request" } });
+      // The carried one is accepted, and its chain goes with it.
+      const accepted = await org.mutate(A, { name: "proposal.accept", args: { proposalId: prp(20) } });
+      expect(accepted).toMatchObject({ protocol: 1 });
+      const parent = (id: string) => sql.exec<{ parent_session: string | null }>("SELECT parent_session FROM session WHERE id = ?", id)[0]!.parent_session;
+      expect([parent(START_RAN), parent(START_CHILD), parent(FRESH)]).toEqual([AG1, START_RAN, START_CHILD]);
+      expect(sql.exec("SELECT state FROM proposal WHERE id = ?", prp(20))).toEqual([{ state: "accepted" }]);
+      // Undo puts it back.
+      if ("error" in accepted) throw new Error("accept");
+      expect(await org.mutate(A, { name: "undo", args: { opId: accepted.opId } })).toMatchObject({ protocol: 1 });
+      expect(parent(START_RAN)).toBeNull();
     });
   });
 

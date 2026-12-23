@@ -40,7 +40,7 @@ const ownAgent = (p: Principal, s: SessionRec): boolean => p.kind === "platform"
  * `thread.place { sid, parent }` (design 026 5.5): the thread goes under `parent`, or to the top
  * level. An older client's `{ sid, trackId }` names the thread that track became.
  */
-const threadPlace: MutationFn = (tx, p, args) => {
+const threadPlace: MutationFn = (tx, p, args, edge) => {
   let parent: SessionRec | null = null;
   if ("parent" in args && args.parent !== undefined) {
     if (args.parent !== null && !isSid(args.parent)) return refuse("invalid_request", "parent");
@@ -64,7 +64,8 @@ const threadPlace: MutationFn = (tx, p, args) => {
     if (!ownsSession(p, s) || (parent && !ownsSession(p, parent))) return refuse("not_found");
   }
   const no = placeRefusal(tx.sql, s.id, parent?.id ?? null);
-  if (no) return refuse("refused", no);
+  // A move the copy from tracks carried was offered before there was a cap (proposal.ts).
+  if (no && !(no === "too_deep" && edge.carried)) return refuse("refused", no);
 
   const by = byFor(p, args);
   const ch = new Changes(tx, by);
