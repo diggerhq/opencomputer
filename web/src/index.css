@@ -158,6 +158,17 @@
       opacity: 0.3;
     }
   }
+  /* Arriving at a place in a thread from home (surface Conversation.tsx): it is marked, then fades. */
+  --animate-arrive: arrive 1.6s ease-out;
+  @keyframes arrive {
+    0%,
+    30% {
+      background-color: var(--status-pending-bg);
+    }
+    100% {
+      background-color: transparent;
+    }
+  }
   @keyframes oc-shimmer {
     0% {
       background-position: 120% 0;

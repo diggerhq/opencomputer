@@ -504,7 +504,7 @@ export function createSurface(o: SurfaceOptions) {
       set({ earlierOpen: !get().earlierOpen })
       if (get().earlierNext === undefined) void actions.loadEarlier()
     },
-    // Home's box starts a thread under this one (a thing), or a new one (null).
+    // Home's box sends to this thing, or starts a new thread (null).
     setScope(scope: string | null) {
       set({ scope })
     },

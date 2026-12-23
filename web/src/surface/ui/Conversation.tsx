@@ -20,8 +20,9 @@ import {
   MarkdownLinkContext,
   type MarkdownLink,
 } from '@/managed-agents/markdown-link'
-import { useConversation, useSurface } from '../hooks'
+import { useConversation, useS, useSurface } from '../hooks'
 import {
+  anchorKey,
   formatDuration,
   type Entry,
   type Item,
@@ -819,6 +820,28 @@ function Transcript(props: {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
+  // Arriving from home at a place in it (a need's call, an ask): scrolled to the middle and marked, once.
+  const arrive = useS((s) => (s.arrive?.sid === sid ? s.arrive : null))
+  const events = useS((s) => s.convos[sid]?.events)
+  const handled = useRef(0)
+  const [flash, setFlash] = useState<string | null>(null)
+  useEffect(() => {
+    if (!arrive || handled.current === arrive.n || !events) return
+    const k = anchorKey(items, events, arrive.at, arrive.call)
+    if (!k) return
+    const idx = items.findIndex((i) => i.key === k)
+    if (idx < items.length - n) return setN(items.length - idx + 1)
+    const row = rows.findIndex((r) => r.key === k)
+    if (row < 0) return
+    handled.current = arrive.n
+    pin(false)
+    v.scrollToIndex(row, { align: 'center' })
+    setFlash(k)
+    const t = setTimeout(() => setFlash(null), 1600)
+    return () => clearTimeout(t)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [arrive, events, items, n])
+
   const onScroll = () => {
     const el = ref.current
     if (!el) return
@@ -869,10 +892,18 @@ function Transcript(props: {
                       'absolute top-0 left-0 flex w-full flex-col',
                       it.index > 0 && 'pt-4',
                     )}
+                    data-arrived={flash === row.key || undefined}
                     style={{ transform: `translateY(${it.start}px)` }}
                   >
                     {row.item ? (
-                      <ItemView item={row.item} />
+                      <div
+                        className={cn(
+                          flash === row.key &&
+                            'animate-arrive -mx-2 rounded-md px-2',
+                        )}
+                      >
+                        <ItemView item={row.item} />
+                      </div>
                     ) : (
                       <DayLine at={row.day!} />
                     )}

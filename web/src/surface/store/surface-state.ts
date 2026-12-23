@@ -91,7 +91,7 @@ export interface State extends Kept {
   unopened: Record<string, true>
   // The last arrival at a place in a thread: the page scrolls there and marks it, once per `n`.
   arrive: { sid: string; at: number | null; call: string | null; n: number } | null
-  // Home's box is set to start a thread under this one, not a new one.
+  // Home's box sends to this thing, not to a new thread.
   scope: string | null
   // The device shown in a thread page's side column, in place of its sections: the page's id and the device's session.
   device: { page: string; sid: string } | null

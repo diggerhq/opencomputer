@@ -455,3 +455,33 @@ export function opLines(
   }
   return out
 }
+
+// The item a place in a thread falls in (design 026 5.1): the one holding the call `call` (an ask, or a
+// step of a turn's work), else the one drawn where event `at` happened. Null while its events are not here.
+export function anchorKey(items: readonly Item[], events: readonly ApiEvent[], at: number | null, call: string | null): string | null {
+  const holding = (id: string) => {
+    for (const i of items) {
+      if (i.key === `ask-${id}`) return i.key
+      if (i.kind === 'work' && i.entries.some((e) => e.key === `step-${id}`)) return i.key
+      if (i.kind === 'subagents' && i.subs.some((s) => s.sub.callId === id)) return i.key
+    }
+    return null
+  }
+  if (call) {
+    const k = holding(call)
+    if (k) return k
+  }
+  const e =
+    at !== null
+      ? (events.find((x) => x.seq === at) ?? events.find((x) => x.seq > at))
+      : call
+        ? events.find((x) => str((x.data as Record<string, unknown> | undefined)?.callId) === call)
+        : undefined
+  if (!e) return null
+  const c = str((e.data as Record<string, unknown> | undefined)?.callId)
+  const k = c ? holding(c) : null
+  if (k) return k
+  let best: string | null = null
+  for (const i of items) if (i.at <= e.createdAt) best = i.key
+  return best ?? items[0]?.key ?? null
+}
