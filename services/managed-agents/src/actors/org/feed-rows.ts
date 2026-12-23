@@ -81,8 +81,9 @@ export function sessionRow(_sql: Sql, s: SessionRec): SessionRow & Row & { audie
     blocked: s.blocked === 1,
     inbox: summary.inbox ?? [],
     machine: s.machine,
-    // `role` is no longer written (design 026 6.1): the field stays, null, for the clients from before.
-    role: null,
+    // `role` is no longer written (design 026 6.1): null, but for a start session nothing was sent to,
+    // which is no thread and which the alarm of the step removes (work 174 5.1, rule 9).
+    role: s.role === "start" ? "start" : null,
     parentSession: s.parent_session,
     position: s.position,
     placedBy: s.placed_by,

@@ -114,6 +114,9 @@ export class Tx {
     return this.v;
   }
 
+  /** The id of the last operation this transaction wrote: what a mutation's reply names, for Undo. */
+  lastOp: string | null = null;
+
   /** Whether this transaction changed the feed. */
   get changed(): boolean {
     return this.v !== null;
@@ -202,6 +205,7 @@ export class Tx {
       this.version(),
       o.audience,
     );
+    this.lastOp = id;
     return id;
   }
 

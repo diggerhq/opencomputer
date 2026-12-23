@@ -121,8 +121,15 @@ export function feed(sql: Sql, now: number, p: Principal, q: { after?: string; k
     // Earlier's count is of threads, Work proper. `trackEarlier` is of tracks, which are gone: always empty.
     if (snapshot && audiences.length > 0 && work) {
       const earlier = sql.exec<{ c: number }>(`SELECT COUNT(*) AS c FROM session WHERE earlier_at IS NOT NULL AND audience IN (${marks})`, ...audiences)[0]!.c;
-      frame.counts = { earlier, trackEarlier: {} };
-    } else if (snapshot) frame.counts = { earlier: 0, trackEarlier: {} };
+      const parentEarlier: Record<string, number> = {};
+      for (const r of sql.exec<{ parent: string; c: number }>(
+        `SELECT parent_session AS parent, COUNT(*) AS c FROM session WHERE earlier_at IS NOT NULL AND parent_session IS NOT NULL AND audience IN (${marks}) GROUP BY parent_session`,
+        ...audiences,
+      )) {
+        parentEarlier[r.parent] = r.c;
+      }
+      frame.counts = { earlier, trackEarlier: {}, parentEarlier };
+    } else if (snapshot) frame.counts = { earlier: 0, trackEarlier: {}, parentEarlier: {} };
 
     return frame;
   });
@@ -198,7 +205,9 @@ export function mutate(sql: Sql, now: number, p: Principal, m: MutateRequest, ha
   return transact(sql, now, (tx) => {
     const run = (): MutateReply => {
       const reply = apply(tx, p, m);
-      return "error" in reply ? reply : { ...reply, version: tx.changed ? tx.version() : metaOf(sql).version };
+      if ("error" in reply) return reply;
+      // `opId`: the operation it wrote, if it wrote one, so one `undo` takes back all of it (a Done's cascade too).
+      return { ...reply, version: tx.changed ? tx.version() : metaOf(sql).version, ...(tx.lastOp === null ? {} : { opId: tx.lastOp }) };
     };
     const key = m.idem !== undefined ? idemKey(p, m.idem) : null;
     if (key === null) return run();

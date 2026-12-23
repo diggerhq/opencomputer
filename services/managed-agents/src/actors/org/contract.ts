@@ -26,8 +26,8 @@ export interface SessionRow extends Session {
   blocked: boolean;
   inbox: Summary["inbox"];
   machine: string;
-  /** No longer written (design 026 6.1): always null, for the clients from before. */
-  role: null;
+  /** No longer written (design 026 6.1): null, but `start` on a start session nothing was sent to, until it is removed. */
+  role: "start" | null;
   /** The thread it is under; null for a top-level thread (design 026 5.4). */
   parentSession: string | null;
   position: number;
@@ -192,7 +192,8 @@ export type FeedFrame = {
   gone: { kind: string; id: string }[];
   /** The feed version `to` names: a mutation's reply names the one that holds its effect. */
   version: number;
-  counts?: { earlier: number; trackEarlier: Record<string, number> };
+  /** `parentEarlier`: the Earlier threads under each parent, which the snapshot leaves out. `trackEarlier` is always empty: tracks are gone. */
+  counts?: { earlier: number; trackEarlier: Record<string, number>; parentEarlier?: Record<string, number> };
 };
 /** What Org publishes to Live on `feed` (spec 40.4): rows and gone entries with their audience. */
 export type FeedPush = {
@@ -225,7 +226,7 @@ export type MergeFacts = { number: number; base: string; head: string; method: M
 export type RevertFacts = { number: number; url: string; title: string; merged: boolean; why: string | null };
 export type MutateReply =
   /** `version`: the feed version that holds the effect; a client's feed that reached it shows it. */
-  | { protocol: 1; version: number; value?: unknown }
+  | { protocol: 1; version: number; value?: unknown; opId?: string }
   | { error: { code: "refused" | "not_found" | "taken" | "conflict" | "idempotency_conflict" | "invalid_request" | "forbidden"; message?: string; reason?: string; [field: string]: unknown } };
 export type Overview = { tracks: unknown[]; threads: unknown[] };
 export type SlackEcho =
