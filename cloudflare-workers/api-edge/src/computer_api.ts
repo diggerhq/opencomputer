@@ -64,6 +64,9 @@ const COMPUTER_API_ROUTES: ReadonlyArray<{
     pattern: route(`/sessions/${SEG}/turns/${SEG}/cancel`),
   },
   { methods: new Set(["GET"]), pattern: route(`/sessions/${SEG}/events`) },
+  // Inspect's reads (work 026, 7.3): tokens per turn; the machine's state, never waking it.
+  { methods: new Set(["GET"]), pattern: route(`/sessions/${SEG}/usage`) },
+  { methods: new Set(["GET"]), pattern: route(`/sessions/${SEG}/computer`) },
   { methods: new Set(["GET"]), pattern: route(`/sessions/${SEG}/asks`) },
   { methods: new Set(["GET"]), pattern: route(`/sessions/${SEG}/asks/${SEG}`) },
   {

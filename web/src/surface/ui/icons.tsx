@@ -22,6 +22,7 @@ import {
   Smartphone,
   SquarePen,
   Square,
+  SquareTerminal,
   SunMoon,
   X,
 } from 'lucide-react'
@@ -47,6 +48,7 @@ export const I = {
   pane: <PanelRight className="size-4" />,
   compose: <SquarePen className="size-4" />,
   theme: <SunMoon className="size-4" />,
+  inspect: <SquareTerminal className="size-4" />,
   help: <CircleHelp className="size-4" />,
   signOut: <LogOut className="size-4" />,
   attach: <Paperclip className="size-4" />,

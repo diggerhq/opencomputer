@@ -89,6 +89,7 @@ describe("storage steps collapsed before the first deploy", () => {
     expect(whole.shape).toEqual(now.shape);
   });
   it("Slack: a fresh store has the schema the four steps gave it", () => same("collapse-slack", SLACK_STEPS, SLACK));
+  // The folded step alone: `events.call_id` (work 026, 6.4) is a step of its own, after the fold.
   it("SessionLog: on its production tables, the two steps and the one give the same schema", () =>
     same("collapse-session-log", SESSION_LOG_MIGRATIONS, SESSION_LOG.slice(0, 1), SESSION_LOG_SCHEMA));
 });

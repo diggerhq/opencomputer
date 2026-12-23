@@ -129,6 +129,8 @@ export function bindKeys(root: HTMLElement, surface: Surface): () => void {
       '1': plain(() => layout('L1')),
       '2': plain(() => layout('L2')),
       '3': plain(() => layout('L3')),
+      // Inspect (work 026, 4.4): every thread, raw, on the open one.
+      i: plain(() => surface.host.inspect?.(surface.get().loc.thread)),
       '[': plain(() => surface.toggleList()),
       // The side pane: the track page's, or a thread's (its Device tab).
       ']': plain(() => surface.toggleSide()),

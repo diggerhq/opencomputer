@@ -1,8 +1,10 @@
 import type { AttachmentRef, Channel, ServerFrame, UploadRequest } from '@opencomputer/sdk/computer'
 import type { Host } from './host'
 import { browserParts, urlLink, urlLocation } from './host-web'
+import { openInspect } from './inspect/route'
 import recording from './demo-data.json'
 import { playTurn, type DemoTurn } from './demo-turn'
+import { inspectReply, withToolIO } from './demo-inspect'
 
 // The surface over recorded data, to look at without a backend: `?fake` in
 // development and previews. demo-data.json is what the real server answered
@@ -117,6 +119,10 @@ function reply(path: string, empty: boolean): Response {
         : { ...feed, from: after, to: after, rows: [], gone: [] },
     )
   }
+  // Inspect's reads (demo-inspect.ts).
+  if (empty && url.pathname === '/sessions') return json(200, { sessions: [], nextCursor: null })
+  const inspected = empty ? undefined : inspectReply(url, replies)
+  if (inspected) return json(inspected.status, inspected.body)
   if (after !== null)
     return json(200, { events: [], cursor: after, hasMore: false })
   const recorded =
@@ -125,7 +131,7 @@ function reply(path: string, empty: boolean): Response {
       : replies[url.pathname]
   return recorded === undefined
     ? json(404, { error: { code: 'not_found', message: 'Not recorded.' } })
-    : json(200, withFiles(recorded))
+    : json(200, withToolIO(withFiles(recorded)))
 }
 
 // The frame callback of the open socket, for the scripted turn.
@@ -240,7 +246,7 @@ export function demoHost(o: {
     },
     connect: channel,
     location: urlLocation(o.base),
-    ...(o.platform === 'desktop' ? {} : { link: urlLink(o.base) }),
+    ...(o.platform === 'desktop' ? {} : { link: urlLink(o.base), inspect: (thread: string | null) => openInspect(o.base, thread) }),
     ...browserParts(),
   }
 }

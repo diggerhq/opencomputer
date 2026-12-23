@@ -85,4 +85,11 @@ export const MIGRATIONS: ((sql: Sql) => void)[] = [
     sql.exec("ALTER TABLE inbox ADD COLUMN cause TEXT");
     sql.exec("ALTER TABLE occ_pending ADD COLUMN cause TEXT");
   },
+  // The call an event belongs to (`data.callId`), for the events read's `callId` (work 026, 6.4). Rows spilled to R2
+  // before this step have none.
+  (sql) => {
+    sql.exec("ALTER TABLE events ADD COLUMN call_id TEXT");
+    sql.exec("UPDATE events SET call_id = json_extract(data, '$.callId') WHERE data IS NOT NULL AND json_valid(data) AND json_type(data, '$.callId') = 'text'");
+    sql.exec("CREATE INDEX events_call ON events (call_id, seq) WHERE call_id IS NOT NULL");
+  },
 ];

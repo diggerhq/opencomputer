@@ -121,6 +121,9 @@ export function matchApiRoute(method: string, suffix: string): Route | null {
     if (is("POST", 5) && p[4] === "cancel") return { op: "turns.cancel", sessionId, sub: p[3] };
   }
   if (is("GET", 3) && r === "events") return { op: "events.list", sessionId };
+  // Inspect (work 026, 7.3): tokens per turn, SessionLog's; the machine's state, the Computer's, never waking it.
+  if (is("GET", 3) && r === "usage") return { op: "usage.get", sessionId };
+  if (is("GET", 3) && r === "computer") return { op: "computer.get", sessionId };
   if (r === "asks") {
     if (is("GET", 3)) return { op: "asks.list", sessionId };
     if (is("GET", 4)) return { op: "asks.get", sessionId, sub: p[3] };
@@ -167,7 +170,7 @@ export const ACTOR_OPS = new Set([
   "list", "create", "get", "patch", "aside.set", "aside.clear",
   "turns.send", "asks.answer", "asks.dismiss", "sessions.interrupt",
   "sessions.compact", "sessions.suspend", "sessions.resume", "turns.cancel", "subagents.stop",
-  "events.list", "turns.list", "turns.get", "asks.list", "asks.get", "subagents.list", "subagents.get",
+  "events.list", "usage.get", "turns.list", "turns.get", "asks.list", "asks.get", "subagents.list", "subagents.get",
   "feed", "occurrences", "mutate",
   "work.threads", "work.thread", "work.overview", "work.doc", "work.doc.revisions", "work.review", "work.search", "work.repository.get", "work.repository.put", "work.repositories",
   "live", "work.tell", "work.device.start", "work.device.stop", "work.device.stop_all", "work.device.halt", "work.diff", "work.merge", "work.revert", "work.file", "slack.post", "settings.get", "settings.patch", "ci.get",

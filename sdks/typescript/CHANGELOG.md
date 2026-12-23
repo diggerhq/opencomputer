@@ -1,5 +1,15 @@
 # Changelog
 
+## 3.4.0
+
+- `@opencomputer/sdk/computer`: the bodies of Inspect's reads (work 026).
+  `EventPage` gains `earlier`, `gaps` (`EventGap`: an event whose stored data
+  is gone, sent with `data: null`) and `raw`, for `GET /sessions/{id}/events`
+  with `callId`, `before` and `raw`. New `UsageReply` (`GET /sessions/{id}/usage`,
+  tokens per turn and in total), `ComputerReply` (`GET /sessions/{id}/computer`,
+  never waking the machine) and `SessionsPage` (`GET /sessions` with
+  `archived=all` and `parent`; each session's `parentSession` and `trackId`).
+
 ## 3.3.0
 
 - `@opencomputer/sdk/computer`: files attached to a message.
