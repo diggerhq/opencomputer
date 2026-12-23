@@ -15,6 +15,7 @@ import { CloudError } from './cloud.js';
 import { sessionOf, underOf } from './threads.js';
 import { tool, type CalvinTool } from './tool.js';
 import { answer, keyOf, mutate, type Work } from './work.js';
+import { NAME_RULE } from './harness/title.js';
 
 /** Rows per page of list_work. */
 export const LIST_PAGE = 80;
@@ -107,7 +108,7 @@ export function reachTools(w: Work): CalvinTool[] {
     ),
     tool(
       'rename',
-      'Rename this thread, or a thread under it: a few words that say what the work is, as a verb and its object ("Migrate billing to Stripe"). A title a person set stays: the refusal says so.',
+      `Rename this thread, or a thread under it. ${NAME_RULE} A title a person set stays: the refusal says so.`,
       { thread: z.string().optional().describe('The thread: a session id (cs_…) or its link; omit for this thread'), title: z.string().min(1).max(200) },
       ({ thread, title }, call) =>
         answer('not renamed', async () => {

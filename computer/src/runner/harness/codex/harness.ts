@@ -289,7 +289,7 @@ export class CodexHarness implements Harness {
   }
 
   /** The session's title after a turn (title.ts). */
-  async name(): Promise<Naming | undefined> {
+  async name(current?: string): Promise<Naming | undefined> {
     const srv = this.srv;
     if (!srv || !this.thread) return undefined;
     return nameThread(
@@ -300,6 +300,7 @@ export class CodexHarness implements Harness {
         cwd: this.cwd,
       },
       this.thread,
+      current,
     );
   }
 
