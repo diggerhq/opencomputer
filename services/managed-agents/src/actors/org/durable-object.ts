@@ -15,7 +15,7 @@ import { platformPrincipal, type Access, type Principal } from "../../auth/princ
 import { sqlOf, type Sql } from "../../durable/sql.js";
 import { unavailable } from "../../durable/unavailable.js";
 import { type ComputerRpc, type StartSpec } from "../computer/contract.js";
-import { type Attachment, type AttachmentFailure, type AttachmentMeta, type AttachmentSpec, type CreateSession, type DocRev, type FeedFrame, type GrantingInstallation, type RepositoriesQuery, type Repository, type RepositoryChoice, type ListQuery, type MachinePub, type MutateReply, type MutateRequest, type Occurrence, type OrgRpc, type OrgCiSettings, type OrgSettings, type OrgSettingsPatch, type Overview, type PullPub, type ResultRow, type ReviewRow, type Row, type SessionPage, type SessionPatch, type SessionRow, type SlackAccessDefault, type SummaryPub } from "./contract.js";
+import { type Attachment, type AttachmentFailure, type AttachmentMeta, type AttachmentSpec, type CreateSession, type DocRev, type FeedFrame, type GrantingInstallation, type RepositoriesQuery, type Repository, type RepositoryChoice, type ListQuery, type MachinePub, type MutateReply, type MutateRequest, type Occurrence, type OrgExport, type OrgExportTooLarge, type OrgRpc, type OrgCiSettings, type OrgSettings, type OrgSettingsPatch, type Overview, type PullPub, type ResultRow, type ReviewRow, type Row, type SessionPage, type SessionPatch, type SessionRow, type SlackAccessDefault, type SummaryPub } from "./contract.js";
 import { type LiveRpc } from "../live/contract.js";
 import { type Reply } from "../../durable/rpc-reply.js";
 import { type SessionLogRpc } from "../session-log/contract.js";
@@ -76,6 +76,11 @@ export interface OrgOut {
 }
 
 const AGE_EVERY_MS = 60 * 60 * 1_000;
+
+/** An export's ceiling, in characters of JSON: under what one call between objects carries, and a fraction of this object's memory. */
+const EXPORT_MAX_CHARS = 24 * 1024 * 1024;
+/** What an export takes: Org's own tables and `_migrations`; never SQLite's, the platform's, or the kit's other `_` tables. */
+const exported = (name: string) => name === "_migrations" || !(name.startsWith("_") || name.startsWith("sqlite_"));
 
 export class OrgDurableObject extends DurableObject<OrgEnv> implements OrgRpc {
   private store: Sql | null = null;
@@ -335,6 +340,34 @@ export class OrgDurableObject extends DurableObject<OrgEnv> implements OrgRpc {
     }
     this.flush();
     return out;
+  }
+
+  /**
+   * Reads the raw storage, not `this.sql`: that would migrate, and an export writes nothing. An Org
+   * nobody has used answers with no tables. Of the kit's own `_` tables only `_migrations` goes: the
+   * rehearsal's `migrate` reads its count, and makes the others itself; owed calls, dead calls and
+   * idempotency results stay here. Rows are counted as they are read, and past `limit` characters of
+   * JSON the export stops with `too_large` rather than hold a store this object cannot answer with.
+   */
+  async exportStore(limit = EXPORT_MAX_CHARS): Promise<OrgExport | OrgExportTooLarge> {
+    const raw = this.ctx.storage.sql;
+    const made = raw
+      .exec<{ type: string; name: string; tbl_name: string; sql: string }>("SELECT type, name, tbl_name, sql FROM sqlite_master WHERE sql IS NOT NULL ORDER BY rowid")
+      .toArray()
+      .filter((m) => exported(m.tbl_name) && exported(m.name));
+    const tables: OrgExport["tables"] = {};
+    let chars = made.reduce((n, m) => n + m.sql.length, 0);
+    for (const { type, name } of made) {
+      if (type !== "table") continue;
+      const rows: Record<string, unknown>[] = [];
+      for (const row of raw.exec<Record<string, SqlStorageValue>>(`SELECT * FROM "${name.replaceAll('"', '""')}"`)) {
+        chars += JSON.stringify(row).length;
+        if (chars > limit) return { error: "too_large", limit, table: name };
+        rows.push(row);
+      }
+      tables[name] = rows;
+    }
+    return { schema: made.map((m) => m.sql), tables };
   }
 
   async listSessions(p: Principal, q: ListQuery): Promise<Reply<SessionPage>> {

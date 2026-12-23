@@ -63,7 +63,7 @@ export function relocate(oldText: string, oldSpans: Span[], text: string): { spa
 export function openProposal(tx: Tx, o: { id: string; kind: string; target: string; by: string; what: string; args: unknown }): void {
   const anchor = anchorOf(tx, o.target)!;
   // The proposing call's place in the log (design 026 5.1), when the proposal is on the thread that made it.
-  const call = tx.anchor?.session === anchor.sessionId ? tx.anchorFor(anchor.sessionId) : null;
+  const call = anchor.sessionId !== null && tx.anchor?.session === anchor.sessionId ? tx.anchorFor(anchor.sessionId) : null;
   for (const r of tx.sql.exec<{ id: string }>("SELECT id FROM proposal WHERE target = ? AND kind = ? AND state = 'open'", o.target, o.kind)) {
     tx.sql.exec("UPDATE proposal SET state = 'void' WHERE id = ?", r.id);
     tx.stamp("proposal", r.id);

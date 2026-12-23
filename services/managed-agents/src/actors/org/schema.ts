@@ -102,7 +102,9 @@ export const STEPS: ((sql: Sql) => void)[] = [
   addAgentFiles,
   // CI runners (work 168): `meta.ci`, the organization's CI settings as JSON (org/ci-settings.ts); NULL is off.
   addCiSettings,
-  // Needs, notes and anchors (design 026 sections 5.1 to 5.3, 6; work 174 stage 1).
+  // Where a row was raised (design 026 5.1; work 174 4.2, the additive server): the call and the turn beside `at_seq`.
+  addAnchors,
+  // Needs and notes (design 026 sections 5.2, 5.3, 6; work 174 stage 1), and an op's `cause`.
   addNeeds,
   // Threads with parents (design 026 5.4, 6; work 174 5.1): a place's columns on `session`, and every track as the thread of its agent.
   addThings,
@@ -119,11 +121,12 @@ export function regroupUsage(sql: Sql): void {
 const columnsOf = (sql: Sql, table: string): Set<string> => new Set(sql.exec<{ name: string }>(`PRAGMA table_info(${table})`).map((column) => column.name));
 
 /**
- * `need` and `note` (design 026 5.2, 5.3), both in the feed, and where a row was raised (5.1): `at_call` and
- * `turn_id` beside `at_seq` on `result`, `proposal` and `op`, a result's `created_at` (its session's for a row from
- * before, never 0), and an op's `cause`. Each only when missing, so `completeFolded` may run it too.
+ * `need` and `note` (design 026 5.2, 5.3), both in the feed, and an op's `cause`. Each only when missing, so
+ * `completeFolded` may run it too. It runs `addAnchors` first: a store that ran this step before the anchors
+ * had a step of their own (a development stack) counts one step fewer than it ran, and is never given that step.
  */
 export function addNeeds(sql: Sql): void {
+  addAnchors(sql);
   sql.exec(
     `CREATE TABLE IF NOT EXISTS need (id TEXT PRIMARY KEY, session_id TEXT NOT NULL, what TEXT NOT NULL, options TEXT, recommend INTEGER,
        holds TEXT, state TEXT NOT NULL, answer TEXT, answered_by TEXT, answered_at INTEGER,
@@ -137,18 +140,29 @@ export function addNeeds(sql: Sql): void {
   );
   sql.exec("CREATE INDEX IF NOT EXISTS note_session ON note (session_id)");
   sql.exec("CREATE INDEX IF NOT EXISTS note_feed ON note (version, audience)");
+  if (!columnsOf(sql, "op").has("cause")) sql.exec("ALTER TABLE op ADD COLUMN cause TEXT");
+}
+
+/**
+ * Where a row was raised (design 026 5.1): `at_call` and `turn_id` beside `at_seq` on `result`, `proposal` and
+ * `op`, and a result's `created_at` (its session's for a row from before, never 0). Each only when missing, so
+ * `completeFolded` may run it too, and so may the step that adds needs and notes after it.
+ */
+export function addAnchors(sql: Sql): void {
   const add = (table: string, columns: Record<string, string>) => {
     const have = columnsOf(sql, table);
     for (const [column, type] of Object.entries(columns)) if (!have.has(column)) sql.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${type}`);
     return have;
   };
-  const result = add("result", { at_seq: "INTEGER", at_call: "TEXT", turn_id: "TEXT", created_at: "INTEGER" });
-  if (!result.has("created_at")) {
+  add("result", { at_seq: "INTEGER", at_call: "TEXT", turn_id: "TEXT", created_at: "INTEGER" });
+  // Whenever a result has none, not only when the column is new: a build from before this one, running again
+  // after a rollback, writes results without it. One read of `result` on a wake that finds nothing to do.
+  if (sql.exec("SELECT 1 FROM result WHERE created_at IS NULL LIMIT 1").length) {
     sql.exec("UPDATE result SET created_at = (SELECT created_at FROM session WHERE session.id = result.session_id) WHERE created_at IS NULL");
     sql.exec("UPDATE result SET created_at = COALESCE(state_at, CAST(strftime('%s', 'now') AS INTEGER) * 1000) WHERE created_at IS NULL");
   }
   add("proposal", { at_call: "TEXT", turn_id: "TEXT" });
-  add("op", { at_call: "TEXT", turn_id: "TEXT", cause: "TEXT" });
+  add("op", { at_call: "TEXT", turn_id: "TEXT" });
 }
 
 /** `meta.ci` (work 168); only when missing, so `completeFolded` may run it too. */
@@ -206,6 +220,7 @@ export function completeFolded(sql: Sql): void {
   else if (!attachment.some((column) => column.name === "purge_at")) sql.exec("ALTER TABLE attachment ADD COLUMN purge_at INTEGER");
   addAgentFiles(sql);
   addCiSettings(sql);
+  addAnchors(sql);
   addNeeds(sql);
   addThings(sql);
 }

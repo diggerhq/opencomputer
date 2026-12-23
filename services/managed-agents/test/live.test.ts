@@ -530,4 +530,23 @@ describe("Live: a client from before threads had parents (org/legacy-projection.
     ]);
     expect(frame.gone).toEqual([{ kind: "note", id: "nt_1" }]);
   });
+
+  it("a range with no such copy (Org does not send one yet) goes to both as it is", async () => {
+    const live = liveOf("org_legacy_none");
+    const old = await connect("org_legacy_none", member("org_legacy_none"));
+    const response = await upgrade("org_legacy_none", member("org_legacy_none"));
+    const now = new Client(response.webSocket!);
+    now.send({ t: "hello", protocol: 1, things: true });
+    await now.next("ready");
+    old.send({ t: "sub", stream: "feed" });
+    now.send({ t: "sub", stream: "feed" });
+    await old.next("subd");
+    await now.next("subd");
+    await live.publish("feed", { from: "f1.1", to: "f1.2", rows: [{ kind: "place", id: "cs_1", version: 2, audience: "org" }], gone: [{ kind: "track", id: "trk_2", audience: "org" }], version: 2 });
+    for (const client of [old, now]) {
+      const frame = await client.next("feed");
+      expect(frame.rows).toEqual([{ kind: "place", id: "cs_1", version: 2 }]);
+      expect(frame.gone).toEqual([{ kind: "track", id: "trk_2" }]);
+    }
+  });
 });

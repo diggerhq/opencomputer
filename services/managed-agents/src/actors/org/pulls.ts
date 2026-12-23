@@ -116,12 +116,14 @@ export function recordRevert(tx: Tx, r: PullRec, by: string, v: Reverted): { op:
   const own = tx.sql.exec<{ id: string; state: string | null }>("SELECT id, state FROM result WHERE session_id = ? AND kind = 'pr' AND ref = ?", r.session_id, v.url)[0];
   if (!own) {
     tx.sql.exec(
-      "INSERT INTO result (id, session_id, kind, ref, title, state, state_at, version, audience) VALUES (?, ?, 'pr', ?, ?, ?, ?, ?, ?)",
+      "INSERT INTO result (id, session_id, kind, ref, title, state, state_at, at_seq, created_at, version, audience) VALUES (?, ?, 'pr', ?, ?, ?, ?, ?, ?, ?, ?)",
       crockfordId("res"),
       r.session_id,
       v.url,
       v.title,
       state,
+      tx.now,
+      tx.anchorFor(r.session_id).seq,
       tx.now,
       tx.version(),
       r.audience,

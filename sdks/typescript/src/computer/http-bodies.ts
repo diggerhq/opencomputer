@@ -31,6 +31,8 @@ export interface MutateOk {
   /** The feed version that holds the effect. */
   version: number;
   value?: unknown;
+  /** The operation it wrote, if it wrote one: what `undo` takes back. */
+  opId?: string;
 }
 
 /**

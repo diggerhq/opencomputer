@@ -286,6 +286,10 @@ const API_REQUEST_HEADERS = [
   // built for.
   "x-oc-trace",
   "x-oc-principal",
+  // Where a runner's tool call is in its log (design 026 5.1). Org believes them only of an agent, about its own session.
+  "x-oc-turn",
+  "x-oc-call",
+  "x-oc-seq",
 ];
 
 /** Response headers passed back from blue. */

@@ -724,6 +724,7 @@ describe("Org: a thread under another, a pull request and the work reads", () =>
       const machine = { machine: "work", state: "ready" as const };
       expect(await org.acceptMachine({ ...machine, revision: 1, previews: [{ sessionId: thread, name: "web", url: "https://web.example" }] })).toEqual({ accepted: true });
       expect(sql.exec("SELECT kind, ref, title FROM result WHERE kind = 'preview'")).toEqual([{ kind: "preview", ref: "https://web.example", title: "web" }]);
+      expect(sql.exec("SELECT created_at, at_seq FROM result WHERE kind = 'preview'")).toEqual([{ created_at: expect.any(Number), at_seq: expect.any(Number) }]);
       expect(await org.acceptMachine({ ...machine, revision: 2, previews: [] })).toEqual({ accepted: true });
       expect(sql.exec("SELECT 1 FROM result WHERE kind = 'preview'")).toEqual([]);
       expect(await org.acceptMachine({ ...machine, revision: 2, previews: [] })).toEqual({ accepted: false });

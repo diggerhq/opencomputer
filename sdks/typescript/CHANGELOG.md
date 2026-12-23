@@ -2,24 +2,23 @@
 
 ## 3.4.0
 
-- `@opencomputer/sdk/computer`: the bodies of Inspect's reads (work 026).
+- `@opencomputer/sdk/computer`: the bodies of Inspect's reads (design 026).
   `EventPage` gains `earlier`, `gaps` (`EventGap`: an event whose stored data
   is gone, sent with `data: null`) and `raw`, for `GET /sessions/{id}/events`
   with `callId`, `before` and `raw`. New `UsageReply` (`GET /sessions/{id}/usage`,
   tokens per turn and in total), `ComputerReply` (`GET /sessions/{id}/computer`,
-  never waking the machine) and `SessionsPage` (`GET /sessions` with
-  `archived=all` and `parent`; each session's `parentSession` and `trackId`).
+  never waking the machine) and `SessionsPage` (`GET /sessions`, now also with
+  `archived=all`). `TurnSummary.cause` (`TurnCause`): what caused a turn.
+
+- `@opencomputer/sdk/computer`: `mutate()` also returns `op`, the id of the
+  operation the server wrote for it (`MutateOk.opId`), or null: what `undo`
+  takes back. Result, proposal and op rows carry the call that made them
+  (`atCall`, `turnId` beside `atSeq`; a result's `createdAt`).
 
 - `@opencomputer/sdk/computer`: `ClientOptions.things`, off by default. A
   client that sets it says it reads threads with parents: `things: true` in
   its `hello`, and `things=1` on its reads of `/feed`, `/work/threads` and
-  `/work/search`. A server sends a client that does not say so the rows from
-  before them (`track` and `place`), so a client built on 3.3 keeps working
-  after the server's copy.
-
-- `@opencomputer/sdk/computer`: `FeedFrame.counts.doneEarlier`, how many of the
-  top-level threads out of the snapshot are Done, and `done=1|0` on
-  `GET /work/threads`, so a list counts and reads Earlier and Done apart.
+  `/work/search`. Today's server ignores both.
 
 ## 3.3.0
 

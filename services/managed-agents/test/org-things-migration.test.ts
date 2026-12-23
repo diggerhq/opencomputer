@@ -5,7 +5,7 @@ import { migrate } from "../src/durable/migrations.js";
 import { sqlOf, type Sql } from "../src/durable/sql.js";
 import { type Principal } from "../src/auth/principal.js";
 import type { OrgDurableObject, OrgOut } from "../src/actors/org/durable-object.js";
-import { addThings, completeFolded, STEPS } from "../src/actors/org/schema.js";
+import { addAnchors, addNeeds, addThings, completeFolded, STEPS } from "../src/actors/org/schema.js";
 import { isId } from "../src/ids/session-ids.js";
 import { emptySummary } from "../src/actors/org/summary.js";
 import { doc, docRevisions } from "../src/actors/org/work.js";
@@ -17,8 +17,8 @@ import { rehearse, report } from "./things-rehearsal.js";
  */
 
 const ORGS = (env as unknown as { ORGS: DurableObjectNamespace }).ORGS;
-/** The steps of the build before: up to CI settings, without needs and without parents. */
-const BEFORE = STEPS.slice(0, 5);
+/** The steps of the build before (main, with the additive server): through the anchors, without needs and without parents. */
+const BEFORE = STEPS.slice(0, STEPS.indexOf(addAnchors) + 1);
 
 type Calls = unknown[][];
 
@@ -421,7 +421,7 @@ describe("tracks become threads with parents (work 174 5.1)", () => {
       expect(all(sql, "machine", "id")).toEqual(old.machine);
       expect(sql.exec("SELECT id, session_id, kind, ref, title, created_at FROM result")).toEqual([{ id: "res_0000000000000001", session_id: CHILD, kind: "pr", ref: "https://github.com/o/r/pull/1", title: "Fix login", created_at: created(CHILD) }]);
       // 23: ops are untouched, and one from before has no inverse.
-      expect(sql.exec("SELECT id, at, by, name, args, inverse, fields, session_id, track_id, undone_by, version, audience FROM op")).toEqual(old.op.map(({ at_seq: _s, ...r }) => r));
+      expect(sql.exec("SELECT id, at, by, name, args, inverse, fields, session_id, track_id, undone_by, version, audience FROM op")).toEqual(old.op.map(({ at_seq: _s, at_call: _c, turn_id: _t, ...r }) => r));
       expect(await org.mutate(A, { name: "undo", args: { opId: "op_0000000000000001" } })).toMatchObject({ error: { code: "refused", reason: "no_inverse" } });
       // It adds and copies: what the build before reads of tracks and places is as it was.
       expect(all(sql, "place", "session_id")).toEqual(old.place);
@@ -730,7 +730,7 @@ describe("the checks of the migration (work 174 5.2)", () => {
       const at = Date.now();
       fixture(sql, at);
       // The build with needs and without parents ran here: it wrote a need beside the old mark.
-      migrate(sql, STEPS.slice(0, 6));
+      migrate(sql, STEPS.slice(0, STEPS.indexOf(addNeeds) + 1));
       ins(sql, "need", { id: "nd_0000000000000001", session_id: IN_TRACK, what: "Which branch?", state: "open", at_seq: 9, at_call: "call_1", created_at: at - 1_000, version: VERSION, audience: "org" });
       ins(sql, "note", { id: "nt_0000000000000001", session_id: CHILD, what: "Pull request: Fix login", result_id: "res_0000000000000001", at_seq: 7, created_at: at - 1_000, version: VERSION, audience: "org" });
       await org.feed(A, {});

@@ -147,7 +147,7 @@ export interface ResultRow extends RowBase<"result"> {
   meta: Record<string, unknown> | null;
   /** A `pr` result: what the platform knows of the pull request. Null until GitHub has said anything. */
   pull: PullRecord | null;
-  /** The `add_result` call that made it (`Anchor`); absent on a row from before results were anchored. */
+  /** The `add_result` call that made it (design 026 5.1); absent on a row from before results were anchored. */
   atSeq?: number | null;
   atCall?: string | null;
   turnId?: string | null;

@@ -494,7 +494,7 @@ describe("the writes through the inbox (spec 37.2, 40.2)", () => {
   });
 });
 
-describe("Inspect's reads (work 026, 6.4 and 7.3)", () => {
+describe("Inspect's reads (design 026, 6.4 and 7.3)", () => {
   const p = expect.objectContaining({ subject: MEMBER });
 
   it("events: callId, before (a cursor or a seq) and raw pass to the log; before with after or tailTurns is refused", async () => {
@@ -534,6 +534,7 @@ describe("Inspect's reads (work 026, 6.4 and 7.3)", () => {
     const { call } = setup({ org });
     await call("GET", `/sessions?archived=all&parent=${SID}&order=active`);
     expect(org.listSessions).toHaveBeenCalledWith(p, { archived: "all", parent: SID, order: "active" });
+    expect((await call("GET", "/sessions?archived=some")).status).toBe(400);
   });
 });
 

@@ -1,6 +1,7 @@
 import type { Channel, ClientFrame, Principal, ServerFrame, UploadRequest } from '@opencomputer/sdk/computer'
 import type { Host, Location } from './host'
 import { NOWHERE } from './host'
+import { isInspect, openInspect } from './inspect/route'
 
 // The browser's host (spec 25): the dashboard's cookie, one socket per tab,
 // the URL as the location.
@@ -45,7 +46,10 @@ export function urlLocation(base: string): Host['location'] {
       else history.pushState(null, '', url)
     },
     onChange(cb) {
-      const on = () => cb(read())
+      // Inspect's addresses are not the surface's: it is not mounted there.
+      const on = () => {
+        if (!isInspect(base, location.pathname)) cb(read())
+      }
       addEventListener('popstate', on)
       return () => removeEventListener('popstate', on)
     },
@@ -183,6 +187,7 @@ export function webHost(o: {
     connect: () => socketChannel(ws, ['oc.live.v1']),
     location: urlLocation(o.base),
     link: urlLink(o.base),
+    inspect: (thread) => openInspect(o.base, thread),
     ...browserParts(),
   }
 }

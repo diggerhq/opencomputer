@@ -514,6 +514,15 @@ html.dark:has(.surface) {
 html:has(.surface) :where(p, li, h1, h2, h3) {
   overflow-wrap: anywhere;
 }
+/* Inspect (work 026, 4.5): always the warm dark, mono and dense, whatever
+   the app's theme; the live blue a step softer on its near-black. */
+.inspect {
+  --live: #7eb6e6;
+  --ring: #7eb6e6;
+  color-scheme: dark;
+  caret-color: var(--live);
+  font-family: var(--font-mono);
+}
 html:has(.surface) pre {
   overflow-wrap: normal;
 }

@@ -80,7 +80,8 @@ describe("storage steps collapsed before the first deploy", () => {
     });
     // Six, then the steps past the sixth, by count.
     expect(stopped.applied).toBe(ORG.length);
-    expect(whole.applied).toBe(8);
+    // Eight, and by count every step past the eighth.
+    expect(whole.applied).toBe(Math.max(8, ORG.length));
     expect(now.applied).toBe(ORG.length);
     expect(Object.keys(now.shape.tables)).toContain("attachment");
     // The steps past the sixth ran by count before the ones `completeFolded` adds: the same columns, in another order.

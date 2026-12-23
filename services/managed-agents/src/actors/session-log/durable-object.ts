@@ -1179,7 +1179,24 @@ export class SessionLogDurableObject extends DurableObject<SessionLogEnv> implem
     /** Backward: below this seq. */
     let below: number | null = null;
     if (query.before !== undefined && query.after === undefined) {
-      const seq = typeof query.before === "number" ? query.before : (cursor.read("e", query.before)?.[1] as number | undefined);
+      let seq: number | undefined;
+      if (typeof query.before === "number") seq = query.before;
+      else {
+        const parts = cursor.read("e", query.before) as [number, number] | null;
+        if (parts) {
+          const [epoch, at] = parts;
+          const m = this.meta;
+          if (!Number.isInteger(epoch) || epoch > m.logEpoch) return { ok: false, error: "invalid_cursor" };
+          if (epoch < m.logEpoch) {
+            // An older epoch's cursor: good only below the first seq a later epoch wrote, where the events
+            // are the ones it paged; above that the log was rewritten, and the reader starts again.
+            const rewritten = this.sql.exec<{ seq: number | null }>("SELECT MIN(seq) AS seq FROM events WHERE epoch > ?", epoch).toArray()[0]?.seq;
+            const first = Math.min(rewritten ?? m.epochStartSeq, m.epochStartSeq);
+            if (at > first) return { ok: false, error: "reset", cursor: null };
+          }
+          seq = at;
+        }
+      }
       if (seq === undefined || !Number.isInteger(seq) || seq < 0) return { ok: false, error: "invalid_cursor" };
       below = Math.min(seq, this.meta.ack + 1);
     }
@@ -1221,7 +1238,8 @@ export class SessionLogDurableObject extends DurableObject<SessionLogEnv> implem
     const hasMore = rows.length > limit;
     if (hasMore) rows = rows.slice(0, limit);
     if (below !== null) rows.reverse();
-    const { events, gaps } = await this.inflate(rows, true);
+    // Only Inspect's reads (raw, backward, one call) take a missing blob as a gap; every other read fails as it always has.
+    const { events, gaps } = await this.inflate(rows, query.raw === true || query.before !== undefined || query.callId !== undefined);
     const page: EventsPage = {
       ok: true,
       events,
