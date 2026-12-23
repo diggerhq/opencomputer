@@ -17,6 +17,8 @@ export function removeSession(tx: Tx, s: SessionRec): void {
   }
   for (const r of tx.sql.exec<{ id: string }>("SELECT id FROM proposal WHERE target = ?", s.id)) tx.remove("proposal", r.id);
   for (const r of tx.sql.exec<{ id: string }>("SELECT id FROM op WHERE session_id = ?", s.id)) tx.remove("op", r.id);
+  for (const r of tx.sql.exec<{ id: string }>("SELECT id FROM need WHERE session_id = ?", s.id)) tx.remove("need", r.id);
+  for (const r of tx.sql.exec<{ id: string }>("SELECT id FROM note WHERE session_id = ?", s.id)) tx.remove("note", r.id);
   for (const r of tx.sql.exec<{ member: string }>("SELECT member FROM read WHERE session_id = ?", s.id)) tx.remove("read", r.member, s.id);
   tx.remove("place", s.id);
   tx.remove("session", s.id);

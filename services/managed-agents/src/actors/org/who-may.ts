@@ -4,6 +4,7 @@ import { byOf, type Principal } from "../../auth/principal.js";
 import type { Sql } from "../../durable/sql.js";
 import { readPlace, readTrack, trackOfAgent, type PlaceRec, type SessionRec, type TrackRec } from "./records.js";
 import { isPerson, sharedWith } from "./audience.js";
+import { parse } from "./parse-json.js";
 
 /**
  * Whether `p` reads Work proper: tracks, their places, the Doc, results, proposals, ops (spec 34.3).
@@ -76,4 +77,16 @@ export function seesTrack(sql: Sql, p: Principal, t: TrackRec): boolean {
   if (p.kind !== "agent") return readsWork(p) && visible(p, t.audience);
   if (t.agent_session === p.session) return true;
   return p.session !== undefined && readPlace(sql, p.session)?.track_id === t.id;
+}
+
+/**
+ * Whether a person may write to a thread (spec 36.2, as its SessionLog decides it): its owner, or one
+ * who sees it and is among its writers. The platform may; an agent is not asked here.
+ */
+export function writesSession(sql: Sql, p: Principal, s: SessionRec): boolean {
+  if (p.kind === "platform") return true;
+  if (!isMember(p) || !seesSession(sql, p, s)) return false;
+  if (s.owner === p.subject) return true;
+  const writers = parse<"members" | string[]>(s.writers, "members");
+  return writers === "members" || writers.includes(`user:${p.subject}`);
 }

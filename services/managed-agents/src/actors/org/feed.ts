@@ -10,6 +10,8 @@ import { idem } from "../../durable/idempotency.js";
 import { runMutation } from "./mutations/run.js";
 import { FEED_KINDS, FEED_TABLES, type FeedTable } from "./schema.js";
 import { isPerson } from "./audience.js";
+import { crockfordId } from "../../ids/crockford.js";
+import { closeNeeds, replyNotice } from "./needs.js";
 import { forClient, rowOf } from "./feed-rows.js";
 import { iso } from "./iso.js";
 import { DAY_MS, FEED_ROWS_MAX, IDEM_TTL_MS, PUSH_BYTES_MAX } from "./limits.js";
@@ -37,6 +39,8 @@ function snapshotWhere(table: FeedTable, now: number): { sql: string; args: unkn
     case "place":
       return { sql: "earlier_at IS NULL", args: [] };
     case "result":
+    case "need":
+    case "note":
       return { sql: `session_id NOT IN ${earlier}`, args: [] };
     case "proposal":
       return { sql: `target NOT IN ${earlier}`, args: [] };
@@ -170,7 +174,9 @@ export function occurrences(sql: Sql, p: Principal, q: { after?: string; limit?:
 type MutateError = Extract<MutateReply, { error: unknown }>["error"];
 
 function apply(tx: Tx, p: Principal, m: MutateRequest): { protocol: 1; value?: unknown } | { error: MutateError } {
-  const out = runMutation(tx, p, m.name, m.args, { person: m.person, merge: m.merge, revert: m.revert });
+  // Where an agent's call is in its own log: every row the call writes on its session is anchored there.
+  if (p.kind === "agent" && p.session && m.anchor) tx.anchor = { session: p.session, ...m.anchor };
+  const out = runMutation(tx, p, m.name, m.args, { person: m.person, merge: m.merge, revert: m.revert, anchor: m.anchor });
   if (out.ok) return { protocol: 1, ...(out.value !== undefined ? { value: out.value } : {}) };
   const { ok: _ok, ...error } = out;
   return { error: error as MutateError };
@@ -237,10 +243,13 @@ export function acceptSummary(sql: Sql, now: number, pub: SummaryPub): { accepte
     const track = place?.track_id ?? null;
     let any = false;
     let reply = false;
+    let person: string | null = null;
     for (const o of pub.occurrences) {
       const written = tx.occur({ key: `${s.id}:${o.epoch}:${o.seq}`, kind: o.kind, sessionId: s.id, trackId: track, by: o.by, audience: s.audience, at: o.at });
       any ||= written;
-      reply ||= written && o.kind === "message.received" && isPerson(o.by);
+      const said = written && o.kind === "message.received" && isPerson(o.by);
+      reply ||= said;
+      if (said) person = o.by;
     }
     // A refused entry not seen before (spec 39): `turn.refused`, idempotent by its key.
     for (const entry of next.inbox ?? []) {
@@ -249,7 +258,13 @@ export function acceptSummary(sql: Sql, now: number, pub: SummaryPub): { accepte
     if (place) {
       if (reply) {
         // rule:reply
-        if (place.attention !== null) {
+        // rule:reply (design 026 5.2): a person's message answers every open need of the thread, and the
+        // agent is told which, inside the turn that message started, so that it raises again what was not answered.
+        const closed = closeNeeds(tx, s.id, "answered", person ?? "rule:reply", { via: "reply" });
+        if (closed.length > 0) {
+          tx.accept(s.id, { id: crockfordId("tn", 12), kind: "turn", body: { input: replyNotice(closed), ifBusy: "steer" } });
+        }
+        if (place.attention !== null && closed.length === 0) {
           sql.exec("UPDATE place SET attention = NULL WHERE session_id = ?", s.id);
           tx.stamp("place", s.id);
         }

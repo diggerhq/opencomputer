@@ -14,7 +14,8 @@ import { Changes } from "./changes.js";
 import { markDone } from "./done.js";
 import { removeSession } from "./remove-session.js";
 import { applied, refuse, type MutationFn, type MutationRefusal } from "./outcome.js";
-import type { MutationName } from "./table.js";
+import { NEED_OPTIONS_MAX, NEEDS_OPEN_MAX, type MutationName, type NeedOption } from "./table.js";
+import { addNeed, addNote, closeNeeds, openNeeds } from "../needs.js";
 
 type Thread = { s: SessionRec; place: PlaceRec };
 
@@ -136,23 +137,55 @@ const threadReady: MutationFn = (tx, p, args) => {
   if (!ownAgent(p, t.s)) return refuse("not_found");
   const resultId = (args.resultId as string | null | undefined) ?? null;
   if (resultId !== null && tx.sql.exec("SELECT 1 FROM result WHERE id = ? AND session_id = ?", resultId, t.s.id).length === 0) return refuse("not_found", "result");
-  tx.sql.exec("UPDATE place SET ready_seq = ?, ready_what = ?, ready_result = ? WHERE session_id = ?", summaryOf(t.s).lastSeq, args.what, resultId, t.s.id);
+  const noteId = addNote(tx, { sessionId: t.s.id, what: args.what, resultId, audience: t.s.audience });
+  // The ready mark, for the clients from before notes.
+  tx.sql.exec("UPDATE place SET ready_seq = ?, ready_what = ?, ready_result = ? WHERE session_id = ?", tx.anchorFor(t.s.id).seq, args.what, resultId, t.s.id);
   tx.stamp("place", t.s.id);
   tx.occurFor("thread.ready", t.s, byFor(p, args), t.place.track_id);
-  return applied();
+  return applied({ noteId });
 };
 
+/** A need's options as stored: at most NEED_OPTIONS_MAX, each a label and optionally what it leads to. Null when malformed. */
+function optionsOf(v: unknown): NeedOption[] | null {
+  if (!Array.isArray(v) || v.length > NEED_OPTIONS_MAX) return null;
+  const out: NeedOption[] = [];
+  for (const o of v) {
+    if (typeof o !== "object" || o === null) return null;
+    const { label, then } = o as { label?: unknown; then?: unknown };
+    if (!isStr(label, 200) || !optStr(then, 500)) return null;
+    out.push({ label, ...(typeof then === "string" && then !== "" ? { then } : {}) });
+  }
+  return out;
+}
+
+/**
+ * `thread.attention` (design 026 5.2): opens a need, or with `what: null` withdraws every open need
+ * of the thread (what a runner from before needs means by it). The same question asked again while
+ * it is open is that need, not a second one.
+ */
 const threadAttention: MutationFn = (tx, p, args) => {
   const what = args.what;
   if (what !== null && !isStr(what, 500)) return refuse("invalid_request", "what");
+  const options = args.options === undefined || args.options === null ? [] : optionsOf(args.options);
+  if (options === null) return refuse("invalid_request", "options");
+  const recommend = args.recommend ?? null;
+  if (recommend !== null && !(Number.isInteger(recommend) && (recommend as number) >= 0 && (recommend as number) < options.length)) return refuse("invalid_request", "recommend");
+  if (!optStr(args.holds, 500)) return refuse("invalid_request", "holds");
   const t = threadOf(tx, p, args.sid);
   if (isRefusal(t)) return t;
   if (!ownAgent(p, t.s)) return refuse("not_found");
-  tx.sql.exec("UPDATE place SET attention = ? WHERE session_id = ?", what, t.s.id);
-  tx.stamp("place", t.s.id);
-  tx.reblock(t.s.id);
-  if (what !== null) tx.occurFor("thread.attention", t.s, byFor(p, args), t.place.track_id);
-  return applied();
+  const by = byFor(p, args);
+  if (what === null) {
+    closeNeeds(tx, t.s.id, "withdrawn", by);
+    return applied();
+  }
+  const open = openNeeds(tx.sql, t.s.id);
+  const same = open.find((n) => n.what === what);
+  if (same) return applied({ needId: same.id });
+  if (open.length >= NEEDS_OPEN_MAX) return refuse("refused", "too_many_needs", { open: open.map((n) => ({ id: n.id, what: n.what })) });
+  const needId = addNeed(tx, { sessionId: t.s.id, what, options: options.length > 0 ? options : null, recommend: recommend as number | null, holds: (args.holds as string | null | undefined) || null, audience: t.s.audience });
+  tx.occurFor("thread.attention", t.s, by, t.place.track_id);
+  return applied({ needId });
 };
 
 // ------------------------------------------------------------------ writers
