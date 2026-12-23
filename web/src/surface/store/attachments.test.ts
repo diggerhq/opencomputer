@@ -9,7 +9,7 @@ import type { Host } from '../host'
 import { NOWHERE } from '../host'
 
 let fail: (f: Failure) => void = () => {}
-let feedRows: Row[] = []
+const feedRows: Row[] = []
 const calls: { name: string; args: unknown[] }[] = []
 let attached = 0
 let refuse: Error | null = null
@@ -105,15 +105,6 @@ describe('attaching', () => {
     s.close()
   })
 
-  it("in a track's composer uploads to the track's agent", async () => {
-    feedRows = [{ kind: 'track', id: 'trk_1', version: 1, agentSession: 'cs_agent', name: 'T' } as unknown as Row]
-    const { s } = await open()
-    s.attach('k:trk_1', [file('a.txt')])
-    expect([calls[0].name, calls[0].args[0]]).toEqual(['attach', 'cs_agent'])
-    feedRows = []
-    s.close()
-  })
-
   it('in the start box makes the session id at the first file, and start creates that session (D8)', async () => {
     const { s, hold } = await open()
     expect(s.get().startSession).toBeNull()
@@ -131,6 +122,26 @@ describe('attaching', () => {
     expect(s.get().draftAttachments.new).toBeUndefined()
     // The next start, without files, gets its own id from the client.
     expect(s.start('again', { open: false })).toBe('cs_made')
+    s.close()
+  })
+
+  it("from the start box to an existing thread: the files go up again for that thread, and the send carries them", async () => {
+    const { s, hold } = await open()
+    const a = file('a.txt')
+    s.attach('new', [a])
+    const started = s.get().startSession
+    hold()
+    s.send('cs_1', 'look at this', { draftKey: 'new' })
+    expect(calls.slice(1).map((c) => [c.name, c.args[0]])).toEqual([
+      ['attach', 'cs_1'],
+      ['removeAttachment', 'at_1'],
+      ['send', 'cs_1'],
+    ])
+    expect(started).not.toBe('cs_1')
+    expect(calls[1].args[1]).toBe(a)
+    expect(calls[calls.length - 1].args).toEqual(['cs_1', 'look at this', { ifBusy: undefined, attachments: ['at_2'] }])
+    expect(s.get().draftAttachments.new).toBeUndefined()
+    expect(s.get().startSession).toBeNull()
     s.close()
   })
 

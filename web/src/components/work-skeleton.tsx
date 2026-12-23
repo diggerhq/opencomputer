@@ -1,5 +1,5 @@
 // First paint of the app, and the work surface while its host is still
-// coming up. The bars sit where the real list, track header, messages, live
+// coming up. The bars sit where the real list, thread header, messages, live
 // line, and composer sit, so the page can replace them without a jump.
 
 const ROWS = [
@@ -28,8 +28,8 @@ export function WorkSkeleton() {
       <div className="flex min-h-0 flex-1 max-[700px]:flex-col">
         <aside className="bg-sidebar flex w-68 flex-none flex-col border-r max-[700px]:w-full max-[700px]:shrink-0 max-[700px]:border-r-0 max-[700px]:border-b">
           <div className="h-12 shrink-0" />
-          <Action label="New" hint="N" />
-          <Action label="Start a track" />
+          <Action label="Home" />
+          <Action label="New thread" hint="N" />
           <div className="flex flex-col gap-1 px-2 pt-2 pb-2">
             {ROWS.map((row) => (
               <div

@@ -120,8 +120,7 @@ function reply(path: string, empty: boolean): Response {
     )
   }
   // Inspect's reads (demo-inspect.ts).
-  if (empty && url.pathname === '/sessions')
-    return json(200, { sessions: [], nextCursor: null })
+  if (empty && url.pathname === '/sessions') return json(200, { sessions: [], nextCursor: null })
   const inspected = empty ? undefined : inspectReply(url, replies)
   if (inspected) return json(inspected.status, inspected.body)
   if (after !== null)
@@ -247,12 +246,7 @@ export function demoHost(o: {
     },
     connect: channel,
     location: urlLocation(o.base),
-    ...(o.platform === 'desktop'
-      ? {}
-      : {
-          link: urlLink(o.base),
-          inspect: (thread: string | null) => openInspect(o.base, thread),
-        }),
+    ...(o.platform === 'desktop' ? {} : { link: urlLink(o.base), inspect: (thread: string | null, at?: { seq?: number | null; call?: string | null }) => openInspect(o.base, thread, at) }),
     ...browserParts(),
   }
 }

@@ -39,55 +39,33 @@ async function read<T>(
 // At most this many sessions in the list: ten pages.
 const LIST_PAGES = 10
 
-const listPage = (
-  host: Host,
-  o: { parent?: string; cursor?: string | null; signal?: AbortSignal },
-) => {
-  const q = new URLSearchParams({
-    archived: 'all',
-    owner: 'anyone',
-    order: 'active',
-    limit: '100',
-  })
-  if (o.parent) q.set('parent', o.parent)
-  if (o.cursor) q.set('cursor', o.cursor)
-  return read(
-    host,
-    `/sessions?${q.toString()}`,
-    InspectSessionsPageSchema,
-    o.signal,
-  )
-}
-
 /** Every thread the person can read, archived ones too, the latest first. */
 export async function listSessions(
   host: Host,
-  o: { signal?: AbortSignal } = {},
+  o: { parent?: string; signal?: AbortSignal } = {},
 ): Promise<{ sessions: InspectSession[]; more: boolean }> {
   const sessions: InspectSession[] = []
   let cursor: string | null = null
   for (let page = 0; page < LIST_PAGES; page++) {
-    const r = await listPage(host, { cursor, signal: o.signal })
+    const q = new URLSearchParams({
+      archived: 'all',
+      owner: 'anyone',
+      order: 'active',
+      limit: '100',
+    })
+    if (o.parent) q.set('parent', o.parent)
+    if (cursor) q.set('cursor', cursor)
+    const r = await read(
+      host,
+      `/sessions?${q.toString()}`,
+      InspectSessionsPageSchema,
+      o.signal,
+    )
     sessions.push(...r.sessions)
     cursor = r.nextCursor
     if (!cursor) return { sessions, more: false }
   }
   return { sessions, more: true }
-}
-
-/**
- * The threads under `parent`, or null where the server does not record
- * parents yet: it ignores the filter it does not know and answers with every
- * thread, whose rows then carry no `parentSession`.
- */
-export async function childrenOf(
-  host: Host,
-  parent: string,
-  signal?: AbortSignal,
-): Promise<InspectSession[] | null> {
-  const { sessions } = await listPage(host, { parent, signal })
-  if (sessions.some((s) => s.parentSession === undefined)) return null
-  return sessions.filter((s) => s.parentSession === parent)
 }
 
 export const sessionOf = (host: Host, sid: string, signal?: AbortSignal) =>

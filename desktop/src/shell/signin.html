@@ -23,8 +23,8 @@
             One task per thread, all running at once, none of them on your laptop.
           </li>
           <li>
-            <strong>Organized into tracks.</strong>
-            Related threads stay together, so a bigger change reads as one piece of work.
+            <strong>Threads under threads.</strong>
+            A thread can start others under it, so a bigger change reads as one piece of work.
           </li>
           <li>
             <strong>Slack or the app.</strong>
@@ -38,14 +38,14 @@
         <p id="error" role="alert"></p>
       </section>
 
-      <!-- A glimpse of the surface, drawn in code: a track and its threads,
+      <!-- A glimpse of the surface, drawn in code: a thread and the threads under it,
            with the surface's own marks (Mark.tsx). Decorative only. -->
       <section class="glimpse" aria-hidden="true">
         <div class="window">
           <div class="bar"><i></i><i></i><i></i></div>
-          <div class="track">
-            <div class="track-head">
-              <span class="track-name">Checkout v2</span>
+          <div class="thing">
+            <div class="thing-head">
+              <span class="thing-name">Checkout v2</span>
               <span class="meta">4 threads</span>
             </div>
             <ol class="threads">

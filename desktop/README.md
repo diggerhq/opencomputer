@@ -1,6 +1,6 @@
 # OpenComputer desktop
 
-The desktop app for macOS, Windows and Linux: an Electron shell around the tracks-and-threads surface. The
+The desktop app for macOS, Windows and Linux: an Electron shell around the work surface (`web/src/surface`). The
 design is section 24 of the tracks-and-threads spec (in the knowledge
 repository, `product/tracks-and-threads/spec.md`); the bridge is section 42.3.
 
@@ -45,7 +45,8 @@ token.
 serves that in place of the placeholder. What the bundle can rely on:
 
 - It is one document at `oc://app/`. What is open is not in the URL: the
-  surface mirrors it with `location` (`/t/<thread>`, `/k/<track>`, `/new`),
+  surface mirrors it with `location` (`/t/<thread>`, `/new`; a `/k/<track>` from
+  an older build opens the thread that track became),
   and the shell answers with an `open` message after the page's first
   `hello`: a waiting deep link or notification, or else the mirrored place.
 - The hotkey (Option-Space on a Mac, Ctrl+Alt+Space elsewhere) and File > New Thread send `open` with

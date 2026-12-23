@@ -1,5 +1,5 @@
 // Records what the surface reads from the real server for a small organization
-// into src/surface-things/demo-data.json, which `?fake` shows (src/surface-things/host-demo.ts).
+// into src/surface/demo-data.json, which `?fake` shows (src/surface/host-demo.ts).
 // The server is the managed-agents Worker run locally; this script is the person,
 // the computer and its agents.
 //
@@ -193,7 +193,7 @@ try {
   await record('/capabilities')
   await record('/work/threads?done=1&limit=50')
 
-  const out = new URL('../src/surface-things/demo-data.json', import.meta.url)
+  const out = new URL('../src/surface/demo-data.json', import.meta.url)
   writeFileSync(
     out,
     `${JSON.stringify({ principal: { org, subject: me.principal.subject }, replies }, null, 1)}\n`,
