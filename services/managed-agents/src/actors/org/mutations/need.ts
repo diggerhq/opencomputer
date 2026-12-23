@@ -32,7 +32,8 @@ function answerText(need: NeedRec, option: NeedOption | null, text: string | nul
 
 /**
  * `need.answer { needId, option?, text? }`: records the answer and sends it to the thread as a turn
- * authored by the person who gave it, queued as a message typed in the thread's box is. No op: an
+ * authored by the person who gave it, queued as a message typed in the thread's box is. `via` is
+ * `choice` when a choice was pressed (with or without words) and `reply` when only words were typed. No op: an
  * answer is a sent message and has no Undo.
  */
 const needAnswer: MutationFn = (tx, p, args) => {
@@ -49,7 +50,7 @@ const needAnswer: MutationFn = (tx, p, args) => {
   const options = parse<NeedOption[]>(need.options, []);
   const index = typeof option === "number" ? option : null;
   if (index !== null && (index < 0 || index >= options.length)) return refuse("invalid_request", "option");
-  const answer: NeedAnswer = { ...(index !== null ? { option: index } : {}), ...(words !== null ? { text: words } : {}), via: "choice" };
+  const answer: NeedAnswer = { ...(index !== null ? { option: index } : {}), ...(words !== null ? { text: words } : {}), via: index !== null ? "choice" : "reply" };
   closeNeed(tx, need, "answered", byOf(p), answer);
   settle(tx, s.id);
   const turnId = crockfordId("tn", 12);

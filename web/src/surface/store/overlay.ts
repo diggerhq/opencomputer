@@ -134,7 +134,7 @@ const TABLE: { [N in MutationName]: Apply<N> } = {
   'need.answer': (d, a, c) =>
     d.patch('need', a.needId, {
       state: 'answered',
-      answer: { ...(a.option !== undefined ? { option: a.option } : {}), ...(a.text ? { text: a.text } : {}), via: 'choice' },
+      answer: { ...(a.option !== undefined ? { option: a.option } : {}), ...(a.text ? { text: a.text } : {}), via: a.option != null ? 'choice' : 'reply' },
       answeredBy: c.me,
       answeredAt: iso(c),
     }),

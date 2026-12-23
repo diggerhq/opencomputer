@@ -189,7 +189,7 @@ describe("need.answer and need.withdraw", () => {
       expect(refusal(send(sql, A, "need.answer", { needId }))).toMatchObject({ code: "invalid_request" });
       expect(refusal(send(sql, A, "need.answer", { needId, option: 0 }))).toMatchObject({ code: "invalid_request" });
       value(send(sql, A, "need.answer", { needId, text: "Postgres" }));
-      expect(JSON.parse(needs(sql)[0]!.answer as string)).toEqual({ text: "Postgres", via: "choice" });
+      expect(JSON.parse(needs(sql)[0]!.answer as string)).toEqual({ text: "Postgres", via: "reply" });
       // Answered once: a second answer is refused and sends nothing.
       expect(refusal(send(sql, A, "need.answer", { needId, text: "No, SQLite" }))).toMatchObject({ code: "refused", reason: "not_open" });
       expect(turnsOwed(sql).filter((t) => t.kind === "turn")).toHaveLength(1);
