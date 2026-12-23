@@ -25,6 +25,8 @@ const EFFORTS = ["low", "medium", "high", "xhigh", "max"];
 /** calvin's DEFAULT_MODEL first; the models its harnesses run. */
 export const MODELS: readonly CapabilityModel[] = [
   { id: "claude-opus-5-5", name: "Claude Opus 5.5", efforts: EFFORTS, contextWindow: 1_000_000, default: true },
+  { id: "claude-opus-5-6", name: "Claude Opus 5.6", efforts: EFFORTS, contextWindow: 1_000_000, default: false },
+  { id: "claude-sonnet-5-6", name: "Claude Sonnet 5.6", efforts: EFFORTS, contextWindow: 1_000_000, default: false },
   { id: "claude-sonnet-5-5", name: "Claude Sonnet 5.5", efforts: EFFORTS, contextWindow: 1_000_000, default: false },
   { id: "claude-haiku-5-5", name: "Claude Haiku 5.5", efforts: ["low", "medium", "high"], contextWindow: 200_000, default: false },
   { id: "claude-fable-5-2", name: "Claude Fable 5.2", efforts: EFFORTS, contextWindow: 1_000_000, default: false },
