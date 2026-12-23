@@ -27,6 +27,9 @@ function ask(account: string, init: { secret?: string | null; method?: string } 
   });
 }
 
+/** Org's own tables and the migration count; none of the kit's other `_` tables. */
+const own = (name: string) => name === "_migrations" || !(name.startsWith("_") || name.startsWith("sqlite_"));
+
 describe("operator org export", () => {
   it("refuses without the operator secret, and anything but a GET", async () => {
     expect((await ask("org_export", { secret: null })).status).toBe(401);
@@ -59,8 +62,9 @@ describe("operator org export", () => {
       inside(name, (_i, state) => {
         const raw = state.storage.sql;
         const made = raw
-          .exec("SELECT type, name, sql FROM sqlite_master WHERE sql IS NOT NULL AND name NOT LIKE '\\_cf\\_%' ESCAPE '\\' AND name NOT LIKE 'sqlite_%' ORDER BY rowid")
-          .toArray() as { type: string; name: string; sql: string }[];
+          .exec("SELECT type, name, tbl_name, sql FROM sqlite_master WHERE sql IS NOT NULL ORDER BY rowid")
+          .toArray()
+          .filter((m) => own(m.name as string) && own(m.tbl_name as string)) as { type: string; name: string; sql: string }[];
         const tables: Record<string, unknown[]> = {};
         for (const m of made) if (m.type === "table") tables[m.name] = raw.exec(`SELECT * FROM "${m.name}"`).toArray();
         return { schema: made.map((m) => m.sql), tables, size: raw.databaseSize };
@@ -72,6 +76,9 @@ describe("operator org export", () => {
       sql.exec("UPDATE meta SET org = ?", name);
       // The migration's own alarms would fire between the two reads; the export arms none.
       sql.exec("DELETE FROM _alarm");
+      // The kit's tables hold what must not leave: an owed call's body, an idempotency result.
+      sql.exec("INSERT INTO _owed (grp, key, call, body, at) VALUES ('g', 'k', 'usage.created', '{\"secret\":\"owed-body\"}', 0)");
+      sql.exec("INSERT INTO _idem (key, hash, result, expires) VALUES ('idem-key', 'h', '{\"secret\":\"idem-result\"}', 9999999999999)");
       await state.storage.deleteAlarm();
     });
     const before = await read();
@@ -86,12 +93,60 @@ describe("operator org export", () => {
     expect(dump.tables).toEqual(before.tables);
     expect(dump.schema.some((sql) => /^CREATE TABLE "?session"?/i.test(sql))).toBe(true);
     expect(Object.keys(dump.tables)).toEqual(expect.arrayContaining(["session", "meta", "op", "result", "proposal"]));
-    expect(Object.keys(dump.tables).some((n) => n.startsWith("sqlite_") || n.startsWith("_cf_"))).toBe(false);
+    expect(Object.keys(dump.tables).filter((n) => n.startsWith("_") || n.startsWith("sqlite_"))).toEqual(["_migrations"]);
+    expect(dump.tables._migrations).toEqual([{ k: 1, applied: STEPS.length }]);
+    expect(dump.schema.some((sql) => /_owed|_idem|_dead|_alarm|_cf_/.test(sql))).toBe(false);
+    const text = JSON.stringify(dump);
+    expect(text).not.toContain("owed-body");
+    expect(text).not.toContain("idem-result");
     expect(dump.tables.meta).toHaveLength(1);
     expect((dump.tables.meta![0] as { org: string }).org).toBe(name);
 
     expect(await read()).toEqual(before);
     expect(await inside(name, (_i, state) => state.storage.getAlarm())).toBeNull();
+  });
+
+  it("loads into an empty store, which then migrates no further", async () => {
+    const name = `org_export_load_${Date.now()}`;
+    await inside(name, async (_i, state) => {
+      const sql = sqlOf(state.storage);
+      migrate(sql, STEPS);
+      completeFolded(sql);
+      sql.exec("DELETE FROM _alarm");
+      await state.storage.deleteAlarm();
+    });
+    const dump = (await (await ask(name)).json()) as OrgExport;
+    // What scripts/rehearse-things.ts does with a dump, on a fresh object's storage.
+    const ran = await inside(`${name}_copy`, async (_i, state) => {
+      const sql = sqlOf(state.storage);
+      for (const statement of dump.schema) sql.exec(statement);
+      for (const [table, rows] of Object.entries(dump.tables)) {
+        for (const row of rows) {
+          const keys = Object.keys(row);
+          sql.exec(`INSERT INTO "${table}" (${keys.map((k) => `"${k}"`).join(", ")}) VALUES (${keys.map(() => "?").join(", ")})`, ...keys.map((k) => row[k]));
+        }
+      }
+      let steps = 0;
+      migrate(sql, STEPS.map((step) => (s) => ((steps += 1), step(s))));
+      completeFolded(sql);
+      await state.storage.deleteAlarm();
+      return steps;
+    });
+    expect(ran).toBe(0);
+  });
+
+  it("fails whole, and says so, on a store past its ceiling", async () => {
+    const name = `org_export_large_${Date.now()}`;
+    await inside(name, async (_i, state) => {
+      const sql = sqlOf(state.storage);
+      migrate(sql, STEPS);
+      completeFolded(sql);
+      sql.exec("DELETE FROM _alarm");
+      await state.storage.deleteAlarm();
+    });
+    const small = await inside(name, (instance) => instance.exportStore(200));
+    expect(small).toEqual({ error: "too_large", limit: 200, table: expect.any(String) });
+    expect(await inside(name, (instance) => instance.exportStore())).toHaveProperty("tables");
   });
 
   it("neither creates nor migrates an Org nobody has used", async () => {
