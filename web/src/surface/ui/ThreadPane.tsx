@@ -406,6 +406,11 @@ export function ThreadPane({ sid }: { sid: string }) {
         label: 'Copy link',
         onSelect: () => surface.copyLink({ thread: sid }),
       })
+    if (surface.host.inspect)
+      items.push({
+        label: 'Open in Inspect',
+        onSelect: () => surface.host.inspect?.(sid),
+      })
     items.push('sep', {
       label: 'Delete',
       danger: true,

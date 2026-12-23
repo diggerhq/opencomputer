@@ -1,4 +1,5 @@
 import { useQuery } from '@tanstack/react-query'
+import { lazy, Suspense, useSyncExternalStore } from 'react'
 import { BillingWarningBanner, HaltModal } from '@/components/billing-surfaces'
 import { WorkSkeleton } from '@/components/work-skeleton'
 import { Button } from '@/components/ui/button'
@@ -6,6 +7,21 @@ import { useAuth } from '@/hooks/useAuth'
 import { AccountMenu } from './AccountMenu'
 import type { Host } from './host'
 import { Surface } from './Surface'
+import { isInspect, ROUTE_EVENT } from './inspect/route'
+
+// Inspect (work 026, 4.4): every thread, raw, its own page and its own chunk.
+const Inspect = lazy(() => import('./inspect/Inspect'))
+
+// Whether the address is Inspect's: the browser's moves and the page's own.
+function subscribeRoute(cb: () => void) {
+  addEventListener('popstate', cb)
+  addEventListener(ROUTE_EVENT, cb)
+  return () => {
+    removeEventListener('popstate', cb)
+    removeEventListener(ROUTE_EVENT, cb)
+  }
+}
+const inInspect = () => isInspect(BASE, location.pathname)
 
 // The web tab (spec 25): a lazy route of the dashboard, inside its auth gate,
 // that owns the whole page. In development and previews, `?fake` shows it
@@ -52,6 +68,7 @@ async function makeHost(fake: string | null, email?: string): Promise<Host> {
 export default function WebSurface() {
   const { user } = useAuth()
   const fake = new URLSearchParams(location.search).get('fake')
+  const inspect = useSyncExternalStore(subscribeRoute, inInspect)
   // One host per org: switching org clears the query cache (useAuth), so the
   // surface is made again for the new principal. Never refetched otherwise.
   const {
@@ -69,6 +86,12 @@ export default function WebSurface() {
     refetchOnWindowFocus: false,
     refetchOnReconnect: false,
   })
+  if (host && inspect)
+    return (
+      <Suspense fallback={<WorkSkeleton />}>
+        <Inspect host={host} base={BASE} />
+      </Suspense>
+    )
   if (host)
     return (
       <Surface
