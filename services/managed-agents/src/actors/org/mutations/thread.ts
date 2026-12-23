@@ -93,6 +93,9 @@ const threadDone: MutationFn = (tx, p, args) => {
   tx.occurFor("thread.done", t.s, by);
   for (const under of descendantsOf(tx.sql, t.s.id)) {
     if (under.done_at !== null) continue;
+    // Not a thread the one doing this cannot reach (another member's private thread under a shared
+    // one): it stays open, and Undo restores exactly what was closed.
+    if (!seesSession(tx.sql, p, under)) continue;
     // What it said of itself when it finished, if it did.
     markDone(ch, under, finishOf(ch, under));
     tx.occurFor("thread.done", under, by);
