@@ -571,8 +571,26 @@ html:has(.surface) * {
   background-size: 220% 100%;
   animation: oc-shimmer 1.6s ease-in-out infinite;
 }
-@media (prefers-reduced-motion: reduce) {
+/* An open that is quick shows no bars at all: they come in only once there is
+   something to wait for (work 178). */
+[data-slot='work-skeleton'] {
   .oc-shimmer {
+    animation:
+      oc-late 160ms ease-out 240ms backwards,
+      oc-shimmer 1.6s ease-in-out infinite;
+  }
+  [data-placeholder] {
+    animation: oc-late 160ms ease-out 240ms backwards;
+  }
+}
+@keyframes oc-late {
+  from {
+    opacity: 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .oc-shimmer,
+  [data-slot='work-skeleton'] .oc-shimmer {
     animation: none;
   }
 }

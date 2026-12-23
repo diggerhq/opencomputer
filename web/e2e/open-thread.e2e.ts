@@ -119,11 +119,18 @@ test('a thread ending in a very long turn opens at its end and stays there', asy
   }
 })
 
+// What is new may be asked for; the window is not read again.
+async function toppedUp(page: Page, windows: string[]) {
+  const all = await reads(page)
+  expect(all.filter((q) => !q.startsWith('?after='))).toEqual(windows)
+}
+
 test('a thread seen before opens from memory, with no loading state', async ({ page }) => {
   await open(page, 'long')
   await page.getByRole('button', { name: 'New' }).first().click()
   await expect(page.locator(ROW)).toHaveCount(0)
-  const before = (await reads(page)).length
+  // Longer than a pane left keeps its streams, so that opening it again always tops it up.
+  await page.waitForTimeout(1200)
   await frames(page)
   await page.locator(`[data-nav="thread:${SID}"]`).first().click()
   await page.waitForSelector(ROW)
@@ -132,7 +139,7 @@ test('a thread seen before opens from memory, with no loading state', async ({ p
   const seen = await frames(page)
   expect(seen.some((f) => f.reading)).toBe(false)
   for (const f of drawnOf(seen)) expect(f.bottom).toBeLessThanOrEqual(1)
-  expect((await reads(page)).length).toBe(before)
+  await toppedUp(page, [OPENING])
 })
 
 test('scrolling up reads earlier pages without moving what is read', async ({ page }) => {
@@ -203,4 +210,65 @@ test('a thread the pointer rested on opens drawn, with nothing read on the way',
   }
   const windows = (all: string[]) => all.filter((q) => q.includes('before='))
   expect(windows(await reads(page))).toEqual(windows(before))
+})
+
+// The conversations kept on the device (work 178), by session.
+const kept = (page: Page) =>
+  page.evaluate(async () => {
+    const found: string[] = []
+    for (const { name } of await indexedDB.databases()) {
+      if (!name?.startsWith('oc-things:')) continue
+      const db = await new Promise<IDBDatabase>((resolve, reject) => {
+        const req = indexedDB.open(name)
+        req.onsuccess = () => resolve(req.result)
+        req.onerror = () => reject(req.error!)
+      })
+      const keys = await new Promise<IDBValidKey[]>((resolve, reject) => {
+        const req = db.transaction('kv').objectStore('kv').getAllKeys()
+        req.onsuccess = () => resolve(req.result)
+        req.onerror = () => reject(req.error!)
+      })
+      db.close()
+      found.push(...keys.map(String).filter((k) => k.startsWith('ev/')))
+    }
+    return found
+  })
+
+test('a reload draws the open thread from the device, with no loading state', async ({ page }) => {
+  await open(page, 'long')
+  await expect.poll(() => kept(page)).toContain(`ev/${SID}`)
+  await page.reload()
+  await page.waitForSelector(ROW)
+  await drawing(page)
+  await page.waitForTimeout(500)
+  const all = await frames(page)
+  const drawn = drawnOf(all)
+  // Nothing had to be read for the first drawing, and no later one moved it.
+  await toppedUp(page, [])
+  expect(all.some((f) => f.reading)).toBe(false)
+  expect(new Set(drawn.map((f) => f.last)).size).toBe(1)
+  for (const f of drawn) {
+    expect(f.filled).toBe(true)
+    expect(f.bottom).toBeLessThanOrEqual(1)
+    expect(Math.abs(f.lastTop - drawn[0].lastTop)).toBeLessThanOrEqual(1)
+  }
+  // From the first frame the pane is there, it shows the thread.
+  for (const f of all.filter((f) => f.height > 0)) expect(f.rows).toBeGreaterThan(0)
+})
+
+test('signing out removes the conversations kept on the device, in every tab', async ({ page, context }) => {
+  await open(page, 'long')
+  const other = await context.newPage()
+  await open(other, 'long')
+  await expect.poll(() => kept(other)).toContain(`ev/${SID}`)
+  await page.getByRole('button', { name: 'Open account menu' }).first().click()
+  await page.getByRole('menuitem', { name: /sign out|log out/i }).click()
+  await page.waitForURL('**/auth/login')
+  expect(await kept(other)).toEqual([])
+  // The tab left open reads a thread and does not keep it.
+  await other.getByRole('button', { name: 'New' }).first().click()
+  await other.waitForTimeout(1200)
+  await other.locator(`[data-nav="thread:${SID}"]`).first().click()
+  await other.waitForTimeout(2000)
+  expect(await kept(other)).toEqual([])
 })

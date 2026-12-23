@@ -3,6 +3,7 @@ import { z } from 'zod'
 import * as S from './schemas'
 import { ApiError } from './errors'
 import { forgetConversations } from '../surface/store/kept'
+import { forgetSession } from '../lib/held-session'
 
 export { ApiError } from './errors'
 
@@ -154,6 +155,7 @@ export async function apiFetch<T>(
 // Sign-out redirect (so we're not instantly re-logged-in). Navigate there.
 // Fall back to /auth/login only when there was no WorkOS session to end.
 export async function logout(): Promise<void> {
+  forgetSession()
   const forgotten = forgetConversations()
   let dest = '/auth/login'
   try {
