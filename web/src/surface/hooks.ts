@@ -3,7 +3,7 @@ import { useStore } from 'zustand'
 import type { derive } from '@opencomputer/sdk/computer'
 import type { State } from './store/surface-state'
 import type { Surface } from './store/surface-store'
-import { buildTranscript, opLines, unsent, type Item } from './store/transcript'
+import { answeredWords, buildTranscript, opLines, unsent, type Item } from './store/transcript'
 import { homeView, listView, threadView, underView, type ListView, type ThreadView, type UnderView } from './store/views'
 
 // How components read the store: selectors, never a fetch (spec 26.2).
@@ -54,6 +54,7 @@ export function useConversation(sid: string | null): Conversation {
   const pending = useS((s) => s.pending)
   const attachments = useS((s) => s.attachments)
   const ops = useS((s) => s.rows.op)
+  const needs = useS((s) => s.rows.need)
   const loaded = convo?.loaded ?? false
   const hasEarlier = convo?.hasEarlier ?? false
   const events = (loaded && convo?.events) || NO_EVENTS
@@ -68,11 +69,11 @@ export function useConversation(sid: string | null): Conversation {
       thread: (id) => rows.session.get(id)?.title ?? 'A thread',
       me: `user:${surface.me}`,
     })
-    const base = buildTranscript(events, surface.me, open)
+    const base = buildTranscript(events, surface.me, open, answeredWords([...needs.values()].filter((n) => n.sessionId === sid)))
     const held = lines.filter((i) => loaded && (!from || i.at >= from))
     const merged = held.length ? [...base, ...held].sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0)) : base
     return [...merged, ...unsent(events, pending, session?.inbox ?? NO_EVENTS, sid, attachments)]
-  }, [surface, sid, events, loaded, hasEarlier, open, pending, attachments, session?.inbox, ops])
+  }, [surface, sid, events, loaded, hasEarlier, open, pending, attachments, session?.inbox, ops, needs])
   return {
     items,
     loaded,

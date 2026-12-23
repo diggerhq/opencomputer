@@ -222,6 +222,27 @@ just a refactor.
   Internal context belongs in `.agents/design/*`, `.agents/work/*`,
   commit messages, and code comments.
 
+## Tests
+
+The default is no test. Adding one is a design decision, weighed like adding
+a dependency or a service: every later change has to read it, run it and keep
+it passing, so it has to be worth that.
+
+Only two kinds of code get tests:
+
+- **Library-like code with a contract** that other code relies on: parsers,
+  serializers, wire and protocol formats, state machines, the isolation
+  boundary.
+- **Significant business logic**, where a mistake costs money, access or
+  data: billing and metering, auth and permissions, persistence.
+
+Everything else ships without tests: UI, copy, handlers, routing, glue,
+wiring, configuration, scripts. A bug fix is not a reason for a test on its
+own; it gets one only if the code it fixes is one of those two kinds.
+
+A pull request that adds a test file says why that code needs one. Deleting
+a test outside those two kinds needs no reason.
+
 ## CLI boundary
 
 The `opencomputer` CLI lives in `cli/`. Managed-agent commands delegate to

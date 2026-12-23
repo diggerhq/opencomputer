@@ -68,7 +68,7 @@ const turnsOwed = (sql: Sql) =>
   sql
     .exec<{ call: string; body: string }>("SELECT call, body FROM _owed ORDER BY n")
     .filter((r) => r.call === "SessionLog.accept")
-    .map((r) => JSON.parse(r.body) as { sessionId: string; kind: string; body: { input?: string; ifBusy?: string }; principal?: Principal });
+    .map((r) => JSON.parse(r.body) as { sessionId: string; kind: string; body: { input?: string; ifBusy?: string }; principal?: Principal; cause?: string });
 
 describe("thread.attention opens a need", () => {
   it("stores the question, its options and the anchor the runner sent", async () => {
@@ -194,11 +194,14 @@ describe("need.answer and need.withdraw", () => {
       expect(JSON.parse(row.answer as string)).toEqual({ option: 1, text: "for now", via: "choice" });
       expect(session(sql).blocked).toBe(0);
       const turns = turnsOwed(sql).filter((t) => t.kind === "turn");
-      expect(turns).toHaveLength(1);
-      expect(turns[0]).toMatchObject({ sessionId: T, body: { ifBusy: "queue" }, principal: { kind: "member", subject: "usr_a" } });
-      expect(turns[0]!.body.input).toContain("SQLite");
-      expect(turns[0]!.body.input).toContain("for now");
-      expect(turns[0]!.body.input).toContain("Which database?");
+      // The person's turn holds only their words (work 179); the platform's notice after it says which need they answer.
+      expect(turns).toHaveLength(2);
+      expect(turns[0]).toMatchObject({ sessionId: T, body: { ifBusy: "queue", input: "SQLite\n\nfor now" }, principal: { kind: "member", subject: "usr_a" } });
+      expect(turns[1]).toMatchObject({ sessionId: T, body: { ifBusy: "steer" }, cause: "platform:reply" });
+      expect(turns[1]!.principal).toBeUndefined();
+      expect(turns[1]!.body.input).toContain(needId);
+      expect(turns[1]!.body.input).toContain("Which database?");
+      expect(turns[1]!.body.input).toContain('pressed the choice "SQLite"');
     });
   });
 
@@ -212,7 +215,10 @@ describe("need.answer and need.withdraw", () => {
       expect(JSON.parse(needs(sql)[0]!.answer as string)).toEqual({ text: "Postgres", via: "reply" });
       // Answered once: a second answer is refused and sends nothing.
       expect(refusal(send(sql, A, "need.answer", { needId, text: "No, SQLite" }))).toMatchObject({ code: "refused", reason: "not_open" });
-      expect(turnsOwed(sql).filter((t) => t.kind === "turn")).toHaveLength(1);
+      // The person's words and the platform's notice of the one answer; nothing for the refused one.
+      const turns = turnsOwed(sql).filter((t) => t.kind === "turn");
+      expect(turns.map((t) => t.body.input === "Postgres")).toEqual([true, false]);
+      expect(turns[1]!.body.input).toContain("They replied in words.");
     });
   });
 
