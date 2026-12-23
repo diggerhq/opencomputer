@@ -25,6 +25,7 @@ import { mintId } from '../../session-ids.js';
 import { toolTitle } from '../format.js';
 import type { HarnessEvent } from '../harness/types.js';
 import { SILENT } from '../system-prompt.js';
+import { Anchors } from '../anchor.js';
 import { Asks } from './asks.js';
 import { PreparingCalls } from './preparing.js';
 import { Subagents } from './subagents.js';
@@ -110,6 +111,8 @@ export const messageOrigin = (from?: Pick<SentFrom, 'attachments' | 'surfaceId'>
 export class Tap implements SessionTap {
   readonly asks: Asks;
   readonly subagents: Subagents;
+  /** The calls in flight with the seq of their `tool.started`, for the anchor of what a tool raises (anchor.ts). */
+  readonly anchors: Anchors;
   /** The turn running now, as the journal knows it. */
   cur?: OpenTurn;
   /** The turn the next `began` opens: a message sent while none ran, or one that interrupts the running one. */
@@ -141,6 +144,7 @@ export class Tap implements SessionTap {
     private h: TapHost,
   ) {
     this.status = log.fold.status;
+    this.anchors = new Anchors(() => ({ turn: this.cur?.id, seq: this.log.lastSeq }));
     this.settingsNow = { ...log.fold.session().settings };
     this.asks = new Asks({
       sessionId: log.sessionId,
@@ -309,7 +313,7 @@ export class Tap implements SessionTap {
   private settle(turnId: string, ending: string) {
     for (const c of [...this.calls.values()]) {
       if (c.turnId !== turnId || (c.subagentId && this.subagents.get(c.subagentId)?.background)) continue;
-      this.calls.delete(c.callId);
+      this.forget(c);
       this.append('tool.failed', { ...this.callData(c), message: 'the turn ended before the call did', settledBy: ending }, turnId);
     }
   }
@@ -403,14 +407,14 @@ export class Tap implements SessionTap {
         const c: Call = { toolName: e.name, callId: e.id, parentCallId: e.parent ?? null, subagentId, title: toolTitle(e.name, e.input, this.h.cwd()), started: this.now(), turnId: owner };
         this.calls.set(e.id, c);
         const input = clip(e.input);
-        this.append('tool.started', { ...this.callData(c), input: input.value, inputTruncated: input.truncated }, owner);
+        this.anchors.started(c.callId, owner, this.append('tool.started', { ...this.callData(c), input: input.value, inputTruncated: input.truncated }, owner));
         return;
       }
       case 'tool_result': {
         const c = this.calls.get(e.id);
         if (!c) return;
         if (e.ok) return this.completed(c, e.output);
-        this.calls.delete(c.callId);
+        this.forget(c);
         this.append('tool.failed', { ...this.callData(c), message: e.output.slice(0, TOOL_JSON_MAX), settledBy: null }, c.turnId);
         return;
       }
@@ -459,8 +463,13 @@ export class Tap implements SessionTap {
     }
   }
 
-  private completed(c: Call, output: string | null) {
+  private forget(c: Call) {
     this.calls.delete(c.callId);
+    this.anchors.settled(c.callId);
+  }
+
+  private completed(c: Call, output: string | null) {
+    this.forget(c);
     const out = clip(output);
     this.append('tool.completed', { ...this.callData(c), output: out.value, outputTruncated: out.truncated, fileChanges: null, durationMs: count(this.now() - c.started) }, c.turnId);
   }
