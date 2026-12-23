@@ -7,6 +7,7 @@ import type { MutateReply, MutateRequest } from "../src/actors/org/contract.js";
 import { STEPS, addAnchors, completeFolded } from "../src/actors/org/schema.js";
 import { emptySummary } from "../src/actors/org/summary.js";
 import { transact } from "../src/actors/org/tx.js";
+import { recordRevert } from "../src/actors/org/pulls.js";
 import { feed, mutate } from "../src/actors/org/feed.js";
 
 /** Anchors (design 026 5.1) and a mutation's `opId`, on a real Durable Object's storage. */
@@ -119,6 +120,19 @@ describe("a mutation's reply names the operation it wrote", () => {
   });
 });
 
+describe("results the platform adds", () => {
+  it("the revert of a merge has its time and the last seq Org knows of", async () => {
+    await withOrg((sql) => {
+      seedThread(sql, T, 12);
+      ok(send(sql, agent(T), "result.add", { resultId: "res_0000000000000001", sid: T, kind: "pr", ref: "https://github.com/o/r/pull/1", title: "Fix" }));
+      const r = one(sql, "SELECT id, session_id, kind, ref, state, pull, audience FROM result") as never;
+      const at = Date.now() + 5_000;
+      transact(sql, at, (tx) => void recordRevert(tx, r, "user:usr_a", { number: 2, url: "https://github.com/o/r/pull/2", title: "Revert Fix", merged: false, why: null }));
+      expect(one(sql, "SELECT created_at, at_seq, at_call, turn_id FROM result WHERE ref LIKE '%/pull/2'")).toEqual({ created_at: at, at_seq: 12, at_call: null, turn_id: null });
+    });
+  });
+});
+
 describe("the storage steps", () => {
   const columns = (sql: Sql, table: string) => sql.exec<{ name: string }>(`PRAGMA table_info(${table})`).map((c) => c.name);
 
@@ -131,6 +145,13 @@ describe("the storage steps", () => {
       expect(one(sql, "SELECT created_at, at_seq, at_call FROM result")).toEqual({ created_at: created, at_seq: null, at_call: null });
       completeFolded(sql);
       addAnchors(sql);
+      // A build from before this one, back after a rollback, writes a result without its time: the next wake gives it one.
+      sql.exec("INSERT INTO result (id, session_id, kind, ref, title, version, audience) VALUES ('res_0000000000000002', ?, 'preview', 'https://web.example', 'web', 2, 'org')", T);
+      completeFolded(sql);
+      expect(sql.exec("SELECT id, created_at FROM result ORDER BY id")).toEqual([
+        { id: "res_0000000000000001", created_at: created },
+        { id: "res_0000000000000002", created_at: created },
+      ]);
       for (const table of ["result", "proposal", "op"]) expect(columns(sql, table).filter((c) => c === "at_call" || c === "turn_id")).toEqual(["at_call", "turn_id"]);
     }, STEPS.slice(0, STEPS.indexOf(addAnchors)));
   });

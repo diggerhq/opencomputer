@@ -113,8 +113,10 @@ export function addAnchors(sql: Sql): void {
     for (const [column, type] of Object.entries(columns)) if (!have.has(column)) sql.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${type}`);
     return have;
   };
-  const result = add("result", { at_seq: "INTEGER", at_call: "TEXT", turn_id: "TEXT", created_at: "INTEGER" });
-  if (!result.has("created_at")) {
+  add("result", { at_seq: "INTEGER", at_call: "TEXT", turn_id: "TEXT", created_at: "INTEGER" });
+  // Whenever a result has none, not only when the column is new: a build from before this one, running again
+  // after a rollback, writes results without it. One read of `result` on a wake that finds nothing to do.
+  if (sql.exec("SELECT 1 FROM result WHERE created_at IS NULL LIMIT 1").length) {
     sql.exec("UPDATE result SET created_at = (SELECT created_at FROM session WHERE session.id = result.session_id) WHERE created_at IS NULL");
     sql.exec("UPDATE result SET created_at = COALESCE(state_at, CAST(strftime('%s', 'now') AS INTEGER) * 1000) WHERE created_at IS NULL");
   }
