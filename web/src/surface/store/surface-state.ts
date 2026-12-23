@@ -82,6 +82,8 @@ export interface State extends Kept {
   // Why a result's pull request was not merged, and at which head: read with `refusalOf`, which drops it once the pull request moves (work 118).
   unmerged: Record<string, Refusal>
   palette: boolean
+  // Where the palette's new thread goes: under this thread, or null for the top.
+  palettePlace: string | null
   keysSheet: boolean
   // Earlier's next page: unset before the first read, null when there is no more.
   earlierNext: string | null | undefined

@@ -78,6 +78,7 @@ export function createSurface(o: SurfaceOptions) {
     toasts: [],
     unmerged: {},
     palette: false,
+    palettePlace: null,
     keysSheet: false,
     earlierNext: undefined,
     doneNext: undefined,
@@ -284,7 +285,7 @@ export function createSurface(o: SurfaceOptions) {
     }),
   )
   host.onOpen((t) => {
-    if (t.new) go({ ...NOWHERE, start: true })
+    if (t.new) set({ palette: true, palettePlace: null })
     else if (t.threadId) go({ ...NOWHERE, thread: t.threadId })
     else if (t.trackId) go({ ...NOWHERE, track: t.trackId })
   })
@@ -592,8 +593,29 @@ export function createSurface(o: SurfaceOptions) {
     setPreviewsHidden(previewsHidden: boolean) {
       set({ previewsHidden })
     },
-    setPalette(palette: boolean) {
-      set({ palette })
+    // `place`: the thread its new thread goes under. Opened without one, it starts at the top.
+    setPalette(palette: boolean, place: string | null = null) {
+      set({ palette, palettePlace: palette ? place : null })
+    },
+    setPalettePlace(palettePlace: string | null) {
+      set({ palettePlace })
+    },
+    // The open threads a new one can go under: the open one first, then by last activity, each
+    // followed by the threads under it.
+    places(): ThreadView[] {
+      const rows = get().rows
+      const ix = ixOf(rows)
+      const l = list()
+      const here = get().loc.thread
+      const out: ThreadView[] = []
+      const walk = (t: ThreadView) => {
+        if (!derive.placeRefusal(ix, '', t.id, THREAD_DEPTH_MAX)) out.push(t)
+        for (const k of underView(rows, me, t.id).open) walk(k)
+      }
+      for (const t of [...l.things, ...l.loose].sort((a, b) => b.session.lastActiveAt.localeCompare(a.session.lastActiveAt))) walk(t)
+      const i = out.findIndex((t) => t.id === here)
+      if (i > 0) out.unshift(...out.splice(i, 1))
+      return out
     },
     setKeysSheet(keysSheet: boolean) {
       set({ keysSheet })

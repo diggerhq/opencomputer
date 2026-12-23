@@ -1,5 +1,5 @@
 import { useMemo, useRef, useState, type ReactNode } from 'react'
-import type { derive } from '@opencomputer/sdk/computer'
+import { THREAD_DEPTH_MAX, type derive } from '@opencomputer/sdk/computer'
 import { Button } from '@/components/ui/button'
 import { Kbd } from '@/components/ui/kbd'
 import { cn } from '@/lib/utils'
@@ -157,7 +157,22 @@ function Sections({ thread, side }: { thread: ThreadView; side: SideOf }) {
         </Section>
       )}
       {side.under && (
-        <Section title="Threads">
+        <Section
+          title="Threads"
+          end={
+            thread.depth < THREAD_DEPTH_MAX && (
+              <Button
+                variant="ghost"
+                size="icon-xs"
+                aria-label="New thread in this"
+                title="New thread in this"
+                onClick={() => surface.setPalette(true, thread.id)}
+              >
+                {I.plus}
+              </Button>
+            )
+          }
+        >
           {under.open.map((t) => (
             <Child key={t.id} t={t} />
           ))}
@@ -221,13 +236,16 @@ function Sections({ thread, side }: { thread: ThreadView; side: SideOf }) {
   )
 }
 
-function Section(props: { title: string; count?: number; children: ReactNode }) {
+function Section(props: { title: string; count?: number; end?: ReactNode; children: ReactNode }) {
   return (
     <section className="flex flex-col">
-      <h3 className={HEAD}>
-        {props.title}
-        {props.count ? <span className="text-muted-foreground/60 ml-1.5 tabular-nums">{props.count}</span> : null}
-      </h3>
+      <div className="flex items-center justify-between">
+        <h3 className={HEAD}>
+          {props.title}
+          {props.count ? <span className="text-muted-foreground/60 ml-1.5 tabular-nums">{props.count}</span> : null}
+        </h3>
+        {props.end}
+      </div>
       {props.children}
     </section>
   )

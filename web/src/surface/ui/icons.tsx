@@ -20,6 +20,7 @@ import {
   LogOut,
   Maximize2,
   Paperclip,
+  Plus,
   PanelLeft,
   PanelRight,
   Smartphone,
@@ -34,6 +35,7 @@ import {
 
 const ic = 'size-3.5'
 export const I = {
+  plus: <Plus className={ic} />,
   pr: <GitPullRequest className={ic} />,
   files: <FileDiff className={ic} />,
   globe: <Globe className={ic} />,

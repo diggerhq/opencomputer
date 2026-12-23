@@ -20,6 +20,7 @@ import { DraftChips } from './Attachments'
 import { useFileDrop } from './file-drop'
 import { oneLayer } from './one-layer'
 import { Mk } from './Mark'
+import { PlacePicker } from './PlacePicker'
 
 const NONE: string[] = []
 
@@ -58,6 +59,7 @@ function Open() {
   const surface = useSurface()
   const list = useList()
   const text = useS((s) => s.drafts.pal ?? '')
+  const place = useS((s) => s.palettePlace)
   const q = text.trim().toLowerCase()
   const [sel, setSel] = useState(-1)
   const [found, setFound] = useState<Hit[]>([])
@@ -135,9 +137,14 @@ function Open() {
       return
     }
     surface.setDraft('pal', '')
-    surface.start(input, { open })
+    const id = surface.start(input, { open, parent: place })
+    const under = place && surface.get().rows.session.get(place)?.title
     close()
-    if (!open) surface.toast({ text: 'Started' })
+    if (!open)
+      surface.toast({
+        text: under ? `Started in ${under}` : 'Started',
+        action: { label: 'Open', run: () => surface.openThread(id) },
+      })
   }
 
   return (
@@ -222,16 +229,21 @@ function Open() {
         </CommandList>
       )}
       <div className="text-muted-foreground flex items-center gap-4 border-t px-4 py-2 text-xs">
-        <span>
-          {unsearched && q.length >= 2
-            ? 'Search could not reach the server: only what the list holds is shown.'
-            : 'Starts a thread. Threads can go under it if the work turns out bigger.'}
+        <span className="-ml-2 min-w-0">
+          <PlacePicker
+            value={place}
+            onChange={surface.setPalettePlace}
+            onPicked={() => box.current?.querySelector('textarea')?.focus()}
+          />
         </span>
+        {unsearched && q.length >= 2 && (
+          <span data-search-off="" className="min-w-0 truncate">Search is offline: only the list is shown</span>
+        )}
         <span className="flex-1" />
         <span className="flex items-center gap-1 max-[700px]:hidden">
           <Kbd>↩</Kbd>start
         </span>
-        <span className="flex items-center gap-1 max-[700px]:hidden">
+        <span className="flex items-center gap-1 whitespace-nowrap max-[700px]:hidden">
           <Kbd>⌘↩</Kbd>start and open
         </span>
       </div>
