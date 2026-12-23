@@ -289,7 +289,7 @@ if (started) {
   const need = sql.exec("SELECT id, session_id, state FROM need ORDER BY id");
   const marks = sql.exec("SELECT session_id FROM place WHERE attention IS NOT NULL ORDER BY session_id").map((r) => r.session_id);
   say(null, `needs the build before does not read (${need.length}); its own attention marks are still on place (${marks.length})`, [...need.map((r) => `need ${r.id} on ${r.session_id}: ${r.state}`), ...marks.map((id) => `place.attention on ${id}`)]);
-  say(null, `sessions that were a track's agent and have no role now: the build before reads `role` to keep them out of the session list, to start them as a track's agent, and to let their track's threads tell them (${roles.length})`, [...roles, ...roleNote]);
+  say(null, `sessions that were a track's agent and have no role now: the build before reads its role to keep them out of the session list, to start them as a track's agent, and to let their track's threads tell them (${roles.length})`, [...roles, ...roleNote]);
   say(null, `threads this build marked Done that the build before shows open (${doneHere.length})`, doneHere);
   const owed = sql.exec("SELECT grp, call FROM _owed WHERE call = 'usage.created'");
   say(null, `usage rows owed, regrouped by this build; the build before sends them from any group (${owed.length})`, owed.map((r) => `${r.grp}`));
