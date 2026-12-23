@@ -1,24 +1,26 @@
 import { describe, expect, it } from 'vitest';
-import { trackTools } from './track-tools.js';
-import type { Work } from './work.js';
+import { CloudError } from './cloud.js';
+import { docTools } from './doc-tools.js';
+import type { Work, WorkSession } from './work.js';
 
+const SID = 'cs_0000000000000001';
 const TID = 'trk_0000000000000001';
 
-function rig(answers: (method: string, path: string, o: any) => unknown) {
+function rig(answers: (method: string, path: string, o: any) => unknown, session: WorkSession = { id: SID }) {
   const calls: Array<{ method: string; path: string; o: any }> = [];
   const w: Work = {
     api: { call: async (method, path, o) => (calls.push({ method, path, o }), answers(method, path, o)) },
-    session: () => ({ id: 'cs_0000000000000001', role: { name: 'track', trackId: TID } as never }),
+    session: () => session,
   };
-  const tools = Object.fromEntries(trackTools(w).map((t) => [t.name, t]));
+  const tools = Object.fromEntries(docTools(w).map((t) => [t.name, t]));
   return { tools, calls };
 }
 
 describe('the Doc tools', () => {
-  it("read a new track's Doc, empty at revision 0, from the track's own route, and edit it at once", async () => {
+  it("read the Doc by the caller's own thread, empty at revision 0, and edit it at once by the thread", async () => {
     const t = rig((method, path) => {
-      if (method === 'GET' && path === `/work/tracks/${TID}/doc`) return { protocol: 1, doc: { kind: 'doc', id: TID, rev: 0, text: '', spans: [] } };
-      if (method === 'PUT' && path === `/work/tracks/${TID}/doc`) return { protocol: 1, value: { rev: 1 } };
+      if (method === 'GET' && path === `/work/threads/${SID}/doc`) return { protocol: 1, doc: { kind: 'doc', id: SID, rev: 0, text: '', spans: [] } };
+      if (method === 'PUT' && path === `/work/threads/${SID}/doc`) return { protocol: 1, value: { rev: 1 } };
       throw new Error(`unexpected ${method} ${path}`);
     });
     const read = await t.tools.doc_read!.handler({});
@@ -26,27 +28,33 @@ describe('the Doc tools', () => {
     expect(read.content[0].text).toBe('Revision 0.\n---\n');
     const edit = await t.tools.doc_edit!.handler({ old: '', new: '# Plan' }, { id: 'toolu_1' } as never);
     expect(edit.content[0].text).toBe('Saved revision 1.');
-    expect(t.calls[1]).toMatchObject({ method: 'PUT', o: { body: { baseRev: 0, text: '# Plan' }, key: expect.any(String) } });
+    expect(t.calls[1]).toMatchObject({ method: 'PUT', path: `/work/threads/${SID}/doc`, o: { body: { baseRev: 0, text: '# Plan' }, key: 'toolu_1' } });
   });
 
-  it('set_stand is the track route', async () => {
-    const t = rig(() => ({ protocol: 1 }));
-    const r = await t.tools.set_stand!.handler({ stand: 'Waiting on you.' }, { id: 'toolu_2' } as never);
-    expect(r.content[0].text).toBe('Set.');
-    expect(t.calls).toMatchObject([{ method: 'PUT', path: `/work/tracks/${TID}/stand`, o: { body: { stand: 'Waiting on you.' } } }]);
+  it("on a server that keys Docs by track, a track's own session reads and saves through its track", async () => {
+    const t = rig(
+      (method, path) => {
+        if (path === `/work/threads/${SID}/doc`) throw new CloudError(404, 'not_found', 'No such route.');
+        if (method === 'GET' && path === `/work/tracks/${TID}/doc`) return { doc: { rev: 2, text: 'Goal', spans: [] } };
+        if (method === 'PUT' && path === `/work/tracks/${TID}/doc`) return { value: { rev: 3 } };
+        throw new Error(`unexpected ${method} ${path}`);
+      },
+      { id: SID, role: { name: 'track', trackId: TID } as never },
+    );
+    expect((await t.tools.doc_edit!.handler({ old: 'Goal', new: 'Goal: ship' }, { id: 'toolu_2' } as never)).content[0].text).toBe('Saved revision 3.');
+    expect(t.calls.at(-1)).toMatchObject({ method: 'PUT', path: `/work/tracks/${TID}/doc`, o: { body: { baseRev: 2, text: 'Goal: ship' } } });
   });
-});
 
-describe('rename', () => {
-  it("names this track without its id, which no message gives the agent; a thread by its id", async () => {
-    const t = rig(() => ({ protocol: 1 }));
-    expect((await t.tools.rename!.handler({ name: 'Login redirect' }, { id: 'toolu_3' } as never)).content[0].text).toBe(`Renamed ${TID}.`);
-    await t.tools.rename!.handler({ target: TID, name: 'Login' }, { id: 'toolu_4' } as never);
-    await t.tools.rename!.handler({ target: 'cs_0000000000000002', name: 'Fix the cookie' }, { id: 'toolu_5' } as never);
-    expect(t.calls).toMatchObject([
-      { method: 'PUT', path: `/work/tracks/${TID}/name`, o: { body: { name: 'Login redirect' } } },
-      { method: 'PUT', path: `/work/tracks/${TID}/name`, o: { body: { name: 'Login' } } },
-      { method: 'PUT', path: '/work/threads/cs_0000000000000002/title', o: { body: { title: 'Fix the cookie' } } },
-    ]);
+  it('tells a change to a person\'s lines as proposed, and reads again after a conflict', async () => {
+    let saves = 0;
+    const t = rig((method) => {
+      if (method === 'GET') return { doc: { rev: 4, text: 'a\nb', spans: [{ from: 0, to: 1, by: 'usr_ann' }] } };
+      saves++;
+      throw saves === 1 ? new CloudError(409, 'refused', 'proposed', 'proposed') : new CloudError(409, 'conflict', 'changed');
+    });
+    expect((await t.tools.doc_read!.handler({})).content[0].text).toContain('lines 0-1 by usr_ann');
+    expect((await t.tools.doc_edit!.handler({ old: 'a', new: 'A' })).content[0].text).toMatch(/proposed to them/);
+    const r = await t.tools.doc_edit!.handler({ old: 'b', new: 'B' });
+    expect(r).toMatchObject({ isError: true, content: [{ text: expect.stringContaining('doc_read it again') }] });
   });
 });

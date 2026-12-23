@@ -1,11 +1,10 @@
 // Calvin's tools for a session: send_file and post_card always; the tools that
 // reach the cloud (section 41: start_thread, read_thread, post_thread and the
-// work tools, device), checkout_repo, request_secret, request_connection, preview and unpreview when the
+// work, reach and Doc tools, device), checkout_repo, request_secret, request_connection, preview and unpreview when the
 // process that hosts the session wires the hook that serves them (the runner
 // does). `cwd` is read when a tool runs: a spare's tools (work 069) exist
-// before its session has a folder. For the same reason the list is one for
-// every session: a tool that is not for the session's role says so when it is
-// called, and Org enforces the split whatever a runner offers. Every handler
+// before its session has a folder. The list is the same for every thread
+// (design 026 8.1): Org's reach check decides what a call may touch. Every handler
 // runs as its call (anchor.ts inCall), whichever harness serves it, so what it
 // sends to the cloud is anchored to that call.
 
@@ -22,7 +21,8 @@ import { startThreadTool } from './spawn.js';
 import { previewTools } from './preview.js';
 import { threadTools } from './threads.js';
 import type { CalvinTool } from './tool.js';
-import { trackTools } from './track-tools.js';
+import { docTools } from './doc-tools.js';
+import { reachTools } from './reach-tools.js';
 import { workTools } from './work-tools.js';
 
 export function calvinTools(cwd: () => string, hooks: SessionHooks, send: FileSender, card: CardSender): CalvinTool[] {
@@ -33,7 +33,7 @@ function listed(cwd: () => string, hooks: SessionHooks, send: FileSender, card: 
   return [
     sendFileTool(send),
     postCardTool(card),
-    ...(hooks.work ? [startThreadTool(cwd, hooks.work), ...threadTools(hooks.work), ...workTools(hooks.work), ...trackTools(hooks.work)] : []),
+    ...(hooks.work ? [startThreadTool(cwd, hooks.work), ...threadTools(hooks.work), ...workTools(hooks.work), ...reachTools(hooks.work), ...docTools(hooks.work)] : []),
     ...(hooks.work ? [deviceTool(hooks.work, hooks.secrets && ((layer, vars) => hooks.secrets!.layer(layer, vars)))] : []),
     ...(hooks.checkout ? [checkoutTool(hooks.checkout, () => linkRepoSkills(cwd()))] : []),
     ...(hooks.requestSecret ? [requestSecretTool(hooks.requestSecret, () => hooks.secrets?.names ?? [])] : []),
