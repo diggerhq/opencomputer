@@ -32,7 +32,9 @@ defaults:
 jobs:
   check:
     name: Check
-    runs-on: ubuntu-latest
+    # The larger runner (16 vCPUs): this job is on the merge-to-live path.
+    # A fork's pull request gets a standard one.
+    runs-on: ${{ github.event.pull_request.head.repo.fork && 'ubuntu-24.04' || 'ubuntu-16-64-20' }}
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
@@ -83,7 +85,9 @@ jobs:
 
   modelproxy:
     name: Model proxy
-    runs-on: ubuntu-latest
+    # The larger runner (16 vCPUs): this job is on the merge-to-live path.
+    # A fork's pull request gets a standard one.
+    runs-on: ${{ github.event.pull_request.head.repo.fork && 'ubuntu-24.04' || 'ubuntu-16-64-20' }}
     timeout-minutes: 10
     defaults:
       run:
@@ -95,7 +99,14 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: computer/modelproxy/go.mod
-          cache: false # standard library only: nothing to cache
+          cache: false # standard library only: no modules; the build cache is below
+      # The build cache: go vet, -race and the build otherwise compile the
+      # standard library cold every run.
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/go-build
+          key: modelproxy-gobuild-${{ runner.os }}-${{ hashFiles('computer/modelproxy/go.mod', 'computer/modelproxy/**/*.go') }}
+          restore-keys: modelproxy-gobuild-${{ runner.os }}-
       - run: test -z "$(gofmt -l .)" || { gofmt -l .; exit 1; }
       - run: go vet ./...
       - run: go test -race -count=1 ./...
