@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
@@ -125,6 +125,42 @@ describe('calvin-send-file', () => {
       expect(await send({ path: 'ok.txt', comment: 'token hunter2' })).toEqual({ ok: false, text: 'the file contains the value of the secret $TOKEN; not posted' });
       expect(record).not.toHaveBeenCalled();
       expect(existsSync(path.join(dir, '.sent'))).toBe(false);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('is an error, and keeps nothing, when no surface can show the file', async () => {
+    const dir = mkdtempSync(path.join(os.tmpdir(), 'sf-none-'));
+    try {
+      writeFileSync(path.join(dir, 'chart.png'), 'png!');
+      // The log refuses the record and there is no Slack thread.
+      const send = fileSender({ cwd: dir, log: () => ({ sessionId: 'cs_x', record: () => undefined, find: () => undefined, recent: () => [], started: () => true }) });
+      expect(await send({ path: 'chart.png' })).toEqual({ ok: false, text: "could not send chart.png: the session's log did not record it, and there is no Slack thread" });
+      expect(readdirSync(path.join(dir, '.sent')).filter((n) => n !== '.gitignore')).toEqual([]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('records the size of the copy, and builds Slack’s upload from the record', async () => {
+    const dir = mkdtempSync(path.join(os.tmpdir(), 'sf-size-'));
+    try {
+      writeFileSync(path.join(dir, 'log.txt'), 'abc');
+      const recorded: Shared[] = [];
+      const files: FileLog = {
+        sessionId: 'cs_x',
+        record: (d) => (recorded.push({ eventId: 'ev_1', turnId: 'tu_1', data: { ...d, caption: '[redacted]', subagentId: null } }), recorded.at(-1)),
+        find: () => undefined,
+        recent: () => [],
+        started: () => true,
+      };
+      const uploads: FileUpload[] = [];
+      const send = fileSender({ cwd: dir, slack: async (f) => void uploads.push(f), log: () => files });
+      expect((await send({ path: 'log.txt', comment: 'secret-ish' })).ok).toBe(true);
+      expect(recorded[0].data.attachment.bytes).toBe(3);
+      expect(uploads[0].bytes).toBe(3);
+      expect(uploads[0].shared?.caption).toBe('[redacted]');
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

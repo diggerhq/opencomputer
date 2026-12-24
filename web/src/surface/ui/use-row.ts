@@ -1,33 +1,50 @@
 import { useEffect, useState } from 'react'
 import type { Attachment } from '@opencomputer/sdk/computer'
 import { useSurface } from '../hooks'
-import { fileView, REFETCH_MS, settled } from './file-state'
+import { nextRead } from './file-state'
 
-// A file's row in the store, read again every REFETCH_MS until it settles (piece 7 pushes it instead):
+// A file's row in the store, read until it settles (piece 7 pushes it instead):
 // a file the agent sent (FileItem) and a person's Slack file (SlackFileChip).
 
-// The store's row, read until it settles (`undefined` until the first read),
-// and when it was last read: a placeholder turns "not available" on a read.
+// The store's row, read until it settles (`undefined` until the first read
+// lands), and when it was last read. A failed read keeps the last row and is
+// tried again. A settled row is kept for the page's life, so a file scrolled
+// back into the virtualised list draws at once, with no read.
 type Read = { row: Attachment | null | undefined; now: number }
+const settledRows = new Map<string, Attachment>()
 export function useRow(sid: string, id: string, at: string): Read {
   const surface = useSurface()
-  const [read, setRead] = useState<Read>(() => ({ row: undefined, now: Date.now() }))
+  const key = `${sid}/${id}`
+  const [read, setRead] = useState<Read>(() => ({ row: settledRows.get(key), now: Date.now() }))
   useEffect(() => {
-    if (!sid) return
+    if (!sid || settledRows.has(key)) return
     let gone = false
     let timer: ReturnType<typeof setTimeout> | undefined
+    let row: Attachment | null | undefined
+    let misses = 0
     const again = async () => {
-      const next = await surface.attachment(sid, id).catch(() => undefined)
+      const next = await surface.attachment(sid, id).then(
+        (r) => r,
+        () => undefined,
+      )
       if (gone) return
       const now = Date.now()
-      setRead((r) => ({ row: next === undefined ? r.row : next, now }))
-      if (!settled(fileView(next, at, now))) timer = setTimeout(() => void again(), REFETCH_MS)
+      if (next === undefined) misses++
+      else {
+        misses = 0
+        row = next
+      }
+      setRead({ row, now })
+      const wait = nextRead(row, at, now, misses)
+      if (wait === undefined) {
+        if (row) settledRows.set(key, row)
+      } else timer = setTimeout(() => void again(), wait)
     }
     void again()
     return () => {
       gone = true
       clearTimeout(timer)
     }
-  }, [surface, sid, id, at])
+  }, [surface, sid, id, at, key])
   return read
 }

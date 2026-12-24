@@ -9,8 +9,10 @@
 //   answer waits for the primary at most 5 s. An upload not settled by then is
 //   "uploading", and a later failure is told to the agent in one line with its
 //   next input;
-// - the copy is dropped once every upload has settled: the store's row is then
-//   readable or failed, so nothing will read it again.
+// - the copy is dropped once every upload has settled and the store's row is
+//   readable or failed, so nothing will read it again; a row left unsettled
+//   (`keepCopy`) keeps it for the next start's re-drive;
+// - with no surface at all the answer is a failure: nobody would see the file.
 
 import { fmtBytes } from './format.js';
 import { dropCopy } from './sent-copy.js';
@@ -31,11 +33,11 @@ export interface SurfaceUpload {
 
 const SLACK_HINTS: Record<string, string> = { missing_scope: 'the Slack app needs the files:write scope; reinstall it' };
 
-/** Slack's clause from its upload, or the link posted in place of a file Slack does not take. */
-export async function slackClause(bytes: number, upload: () => Promise<void>, link: () => Promise<void>): Promise<string> {
+/** Slack's clause from its upload, or the note posted in place of a file Slack does not take (`link`: whether it links to the app). */
+export async function slackClause(bytes: number, upload: () => Promise<void>, link: () => Promise<boolean>): Promise<string> {
   if (bytes > SLACK_MAX_BYTES) {
-    await link();
-    return `too large for Slack (${fmtBytes(bytes)}); a link to the app was posted instead`;
+    const linked = await link();
+    return `too large for Slack (${fmtBytes(bytes)}); ${linked ? 'a link to the app was posted instead' : 'a note saying so was posted, with no link to the app'}`;
   }
   try {
     await upload();
@@ -59,7 +61,7 @@ interface Settled {
 }
 
 export interface Delivery {
-  /** The answer's clauses, in the order of `surfaces`; `ok` when any surface shows the file or is still uploading. */
+  /** The answer's clauses, in the order of `surfaces`; `ok` when any surface shows the file or is still uploading (none: not ok). */
   answer: { ok: boolean; clauses: string[] };
   /** Every upload settled; with each one's outcome. */
   done: Promise<Settled[]>;
@@ -69,7 +71,13 @@ export interface Delivery {
  * Runs `surfaces` (the primary first) for a file of `bytes` from `copy`. `late` hears an upload that fails after the
  * answer. Resolves with the answer at the time 022 gives; `done` when everything settled and the copy is dropped.
  */
-export async function deliver(surfaces: SurfaceUpload[], bytes: number, copy: string, late: (clause: string) => void, o: { waitMs?: number } = {}): Promise<Delivery> {
+export async function deliver(
+  surfaces: SurfaceUpload[],
+  bytes: number,
+  copy: string,
+  late: (clause: string) => void,
+  o: { waitMs?: number; /** Asked once all settled: the copy is still needed (the store's row is not settled). */ keepCopy?: () => boolean } = {},
+): Promise<Delivery> {
   const t0 = performance.now();
   const settled: (Settled | undefined)[] = surfaces.map(() => undefined);
   let answered = false;
@@ -97,7 +105,7 @@ export async function deliver(surfaces: SurfaceUpload[], bytes: number, copy: st
   }
   answered = true;
   const clauses = surfaces.map((s, i) => `${s.name}: ${settled[i]?.clause ?? 'uploading'}`);
-  const ok = !surfaces.length || settled.some((s) => !s || s.ok);
-  const done = Promise.all(runs).finally(() => dropCopy(copy));
+  const ok = settled.some((s) => !s || s.ok);
+  const done = Promise.all(runs).finally(() => (o.keepCopy?.() ? undefined : dropCopy(copy)));
   return { answer: { ok, clauses }, done };
 }

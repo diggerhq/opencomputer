@@ -97,7 +97,9 @@ export class SlackThread implements Names {
    * the file as a stream (design 022 5.1: up to 1 GiB), never whole in memory.
    */
   async upload(f: FileUpload, before?: Promise<unknown>) {
-    const shared = { attachment: { name: f.filename, bytes: f.bytes }, caption: f.comment ?? null, title: f.title ?? null, alt: f.altText ?? null };
+    // From the record as stored (022 8.1); a file with no record (the log refused it) from the call's own arguments.
+    const rec = f.shared;
+    const shared = rec ? { ...rec, attachment: { ...rec.attachment, bytes: rec.attachment.bytes ?? f.bytes } } : { attachment: { name: f.filename, bytes: f.bytes }, caption: f.comment ?? null, title: f.title ?? null, alt: f.altText ?? null };
     const [ask] = fileCalls(shared, { channel: this.info.channel, threadTs: this.target.threadTs }, '');
     const { upload_url, file_id } = await this.client.files.getUploadURLExternal(ask.args as any);
     if (!upload_url || !file_id) throw new Error('no upload url');

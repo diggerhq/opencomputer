@@ -60,3 +60,47 @@ describe('redriveSent', () => {
     expect(calls.some((c) => c.startsWith('PUT'))).toBe(false);
   });
 });
+
+describe("redriveSent, when a row cannot settle or a copy is not this session's", () => {
+  const files: FileLog = { sessionId: 'cs_x', record: () => undefined, find: () => undefined, recent: () => [], started: () => true };
+  const copyOf = async (id: string, sessionId?: string) => {
+    writeFileSync(path.join(cwd, 'f.png'), 'png!');
+    const c = await checkAndCopy(path.join(cwd, 'f.png'), cwd, id, '');
+    if (!('copy' in c)) throw new Error('no copy');
+    await writeMeta(c.copy, { attachmentId: id, eventId: 'ev_A', turnId: 'tu_1', name: 'f.png', mimetype: 'image/png', bytes: 4, sessionId });
+    return c.copy;
+  };
+
+  it('keeps the copy when the fail call does not land, and tells the agent nothing yet', async () => {
+    const copy = await copyOf('at_4123456789abcdef', 'cs_x');
+    const late = vi.fn();
+    const api: CloudApi = {
+      call: async (method) => {
+        if (method === 'GET') return { attachments: [] };
+        if (method === 'PUT') return { attachment: { state: 'failed', note: 'x' } };
+        return {};
+      },
+    };
+    // A row the store failed already is settled: the copy goes and the agent hears.
+    await redriveSent(cwd, files, api, () => {}, late);
+    expect(existsSync(copy)).toBe(false);
+    expect(late).toHaveBeenCalledWith(expect.stringContaining('f.png, sent before the runner restarted, could not be stored'));
+    const kept = await copyOf('at_5123456789abcdef', 'cs_x');
+    const meta = JSON.parse(readFileSync(path.join(path.dirname(kept), 'meta.json'), 'utf8'));
+    writeFileSync(path.join(path.dirname(kept), 'meta.json'), JSON.stringify({ ...meta, redriven: true }));
+    const late2 = vi.fn();
+    const down: CloudApi = { call: async (method) => (method === 'GET' ? { attachments: [] } : Promise.reject(new Error('down'))) };
+    await redriveSent(cwd, files, down, () => {}, late2);
+    expect(existsSync(kept)).toBe(true);
+    expect(late2).not.toHaveBeenCalled();
+  }, 15_000);
+
+  it("leaves another session's copy alone", async () => {
+    const copy = await copyOf('at_6123456789abcdef', 'cs_parent');
+    const calls: string[] = [];
+    const api: CloudApi = { call: async (method, route) => (calls.push(`${method} ${route}`), method === 'GET' ? { attachments: [] } : {}) };
+    await redriveSent(cwd, files, api);
+    expect(calls.some((c) => c.includes('at_6123456789abcdef'))).toBe(false);
+    expect(existsSync(copy)).toBe(true);
+  });
+});
