@@ -26,12 +26,13 @@ import { lstatSync, readFileSync } from 'node:fs';
 import { log } from '../../log.js';
 import type { CheckoutResult, Person } from '../../protocol.js';
 import {
-  cloneRepo, errText, fetchedAt, forkFetchFresh, freshness, holding, isClone, prepareInBackground, safeKey, serial, workspacePrepared,
+  cloneRepo, errText, fetchedAt, forkFetchFresh, forkFetchTimeout, freshness, holding, isClone, prepareInBackground, safeKey, serial, workspacePrepared,
 } from '../../workspaces/clones.js';
 import { type Definition, isLazy, loadDefinition, workspacesEnabled } from '../../workspaces/definition.js';
 import { findRepo, type ForkInfo } from '../../workspaces/fork.js';
 import { FORK_FILE } from '../../workspaces/idle.js';
 import { memorySection } from '../../workspaces/memory.js';
+import { refreshedAt, refreshing } from '../../workspaces/refresh.js';
 import { repoIndex } from '../../workspaces/repo-index.js';
 import { rows, type ScriptRunner } from '../../workspaces/script-runner.js';
 import { CLONES, type Mounts, WORKSPACE } from './mounts.js';
@@ -46,6 +47,21 @@ const MKDIR_TIMEOUT_MS = 10_000;
 export const NO_DEFINITION = 'this host has no workspace definition; there is nothing to check out';
 
 type Repos = NonNullable<SandboxRecord['repos']>;
+
+/** How the worktrees were made current, as fork.done's data: what a refresh while its person typed (workspaces/refresh.ts) saved this start. */
+export interface AddTimes {
+  add_ms: number;
+  /** Whether ws-add.sh fetched, and how many clones made it: neither fresh nor just tried. */
+  fetched: boolean;
+  stale: number;
+  /** Clones on cached refs because fetching them failed. */
+  fetch_failed: number;
+  /** The wait for a refresh still running (0: none was, or nothing was stale), and whether it was given up on. */
+  refresh_wait_ms: number;
+  refresh_late: boolean;
+  /** The time since the person's last refresh started; absent when this host made none. */
+  refresh_age_ms?: number;
+}
 
 export interface WorkspaceDeps {
   as: AsRunner;
@@ -123,15 +139,39 @@ export function sandboxWorkspaces(d: WorkspaceDeps) {
   const binds = (r: SandboxRecord, names: string[], journalDir?: string): Bind[] => m.bindsFor(r, names, journalDir);
   const mount = (id: string, pid: number, person: string, b: Bind[]) => m.applyMounts(id, pid, person, b);
 
-  /** One run of ws-add.sh in the thread's container for all of `names`: what was added, and why the rest was not. */
-  async function add(r: SandboxRecord, id: string, names: string[], def: Definition): Promise<{ added: Repos; failed: Map<string, string> }> {
+  /** Wait for the refresh the person's typing started, no longer than a fetch of our own may take. False: given up on. */
+  async function refreshed(run: Promise<void>): Promise<boolean> {
+    let timer: NodeJS.Timeout | undefined;
+    const late = new Promise<false>((resolve) => (timer = setTimeout(() => resolve(false), forkFetchTimeout())));
+    return Promise.race([run.then(() => true), late]).finally(() => clearTimeout(timer));
+  }
+
+  /**
+   * One run of ws-add.sh in the thread's container for all of `names`: what was added, and why the rest was not.
+   * `t` is filled on the way, so a run that fails says what it knew.
+   */
+  async function add(r: SandboxRecord, id: string, names: string[], def: Definition, t: Partial<AddTimes> = {}): Promise<{ added: Repos; failed: Map<string, string> }> {
     const added: Repos = {};
     const failed = new Map<string, string>();
     if (!names.length) return { added, failed };
     const clones = new Map(names.map((name) => [name, m.clone(r.person, name)] as const));
+    const stale = () => [...clones.values()].filter((c) => !freshness.fresh(c, forkFetchFresh()) && !freshness.failed(c, forkFetchFresh()));
+    const at = refreshedAt(m.clones(r.person));
+    if (at !== undefined) t.refresh_age_ms = Date.now() - at;
+    const run = refreshing(m.clones(r.person));
+    let late = false;
+    if (run && stale().length) {
+      const t0 = Date.now();
+      late = !(await refreshed(run));
+      t.refresh_wait_ms = Date.now() - t0;
+    }
+    t.refresh_late = late;
     await holding([...clones.values()], async () => {
-      // One flag for the run: fetched unless every clone's refs are fresh (fetch-schedule.ts).
-      const fetch = [...clones.values()].some((c) => !freshness.fresh(c, forkFetchFresh()));
+      // One flag for the run: fetched unless every clone's refs are fresh (fetch-schedule.ts). A refresh that took
+      // longer than our own fetch may take is still at it: fetching beside it would only fight over the refs' locks.
+      t.stale = stale().length;
+      const fetch = t.stale > 0 && !late;
+      t.fetched = fetch;
       const started = Date.now();
       // The branch forks start from, when the definition names it; the script finds origin/HEAD otherwise.
       const args = names.map((name) => {
@@ -145,7 +185,11 @@ export function sandboxWorkspaces(d: WorkspaceDeps) {
           failed.set(name, status === 'failed' ? f[0] || 'failed' : `no result for ${name}`);
           continue;
         }
-        const [branch, base, head, fetchError] = f;
+        const [branch, base, head, why] = f;
+        const c = clones.get(name)!;
+        const fetchError =
+          why || (fetch || freshness.fresh(c, forkFetchFresh()) ? '' : (freshness.failed(c, forkFetchFresh()) ?? (late ? 'timed out waiting for a fetch' : '')));
+        if (fetchError) t.fetch_failed = (t.fetch_failed ?? 0) + 1;
         added[name] = { branch, from: `origin/${base}`, base: head, ...(fetchError && { fetchError }) };
         if (fetch && !fetchError) {
           fetchedAt.set(clones.get(name)!, new Date().toISOString());
@@ -168,9 +212,9 @@ export function sandboxWorkspaces(d: WorkspaceDeps) {
   /**
    * Make the workspace of a thread whose record has no `repos` yet, in its running container: a worktree of each of
    * `names` (those `repos` gave this start, mounted already), then `.fork.json` and the root files. Resolves with the
-   * record, now with `repos`, and the time the worktrees took. Rejects when the root files could not be written.
+   * record, now with `repos`, the time the worktrees took and how they were made current. Rejects when the root files could not be written.
    */
-  async function prepare(id: string, names: string[]): Promise<{ record: SandboxRecord; addMs: number }> {
+  async function prepare(id: string, names: string[]): Promise<{ record: SandboxRecord; addMs: number; times: AddTimes }> {
     return serial(`sandbox:${id}`, async () => {
       const r = need(id);
       const def = loadDefinition();
@@ -178,15 +222,17 @@ export function sandboxWorkspaces(d: WorkspaceDeps) {
       // Nothing here waits on a clone (work 056): eager repositories still missing are cloned in the background.
       if (!workspacePrepared(person) || def.repos.some((x) => !x.unpublished && !isLazy(x) && !cloned(r.person, x.name))) prepareInBackground(person);
       const t0 = Date.now();
-      const { added, failed } = await add(r, id, names, def).catch((e) => ({ added: {} as Repos, failed: new Map(names.map((name) => [name, errText(e)])) }));
+      const t: Partial<AddTimes> = {};
+      const { added, failed } = await add(r, id, names, def, t).catch((e) => ({ added: {} as Repos, failed: new Map(names.map((name) => [name, errText(e)])) }));
       const addMs = Date.now() - t0;
       for (const [name, why] of failed) log.warn(`workspaces: ${name} left out of ${r.key}: ${why}`);
       await unpack(id, r, [forkFile(r, added, addMs), ...rootFiles(def, Object.keys(added))]);
       const record = { ...need(id), repos: added };
       d.records.write(record);
       log.info(`workspaces: ${Object.keys(added).length} repos in the container of ${r.key} (${r.person}) in ${addMs} ms`);
+      const times: AddTimes = { fetched: false, stale: 0, fetch_failed: 0, refresh_wait_ms: 0, refresh_late: false, ...t, add_ms: addMs };
       for (const [name, x] of Object.entries(added)) if (x.fetchError) log.warn(`workspaces: ${name} from cached ${x.from} (${x.base.slice(0, 8)}); fetch failed: ${x.fetchError}`);
-      return { record, addMs };
+      return { record, addMs, times };
     });
   }
 

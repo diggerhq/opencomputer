@@ -288,6 +288,8 @@ export class ComputerSessionsApi {
     switch (op.op) {
       case "me":
         return this.me(caller);
+      case "prepare":
+        return this.prepare(caller);
       case "ticket":
         return this.ticket(caller, op.body);
     }
@@ -308,6 +310,17 @@ export class ComputerSessionsApi {
         capabilities: capabilities(attachmentsOf(this.deps.env) !== null),
       },
     };
+  }
+
+  /** Never wakes the machine, and always 202: the page asked in passing and does nothing with the answer. */
+  private prepare(caller: ApiRequest): ApiReply {
+    const { kind, subject } = caller.principal;
+    const status = this.deps.computerStatus();
+    const ask = () => (this.deps.host() && this.deps.send({ t: "prepare", person: personForMember(subject).dir }) ? "sent" : "no_host");
+    // A thread's owner is a member; an agent or a project key has no clones of its own.
+    const result = kind === "agent" || !subject.startsWith("usr_") ? "not_member" : status === "ready" ? ask() : status;
+    this.deps.telemetry?.prepareAsked(subject, result);
+    return { status: 202, body: { result } };
   }
 
   private async ticket(caller: ApiRequest, body: unknown): Promise<ApiReply> {

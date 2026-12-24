@@ -9,6 +9,7 @@
 //   sessionlog.recovery  per 4010 gap close, stale-epoch resend, recover-alarm decision,
 //                        recovery, epoch send and tail-read retry (Q6)
 //   computer.unavailable per outage: the first 503 computer_unavailable → the host's hello (Q4)
+//   prepare.asked        per POST /prepare: whether the host was asked (work 184)
 //   ticket.minted        per ticket request: minted or why not, and the time (Q5)
 //   keys.synced, keys.revoked  per key write to KV and per revoke (Q9)
 //
@@ -178,6 +179,11 @@ export class ApiTelemetry {
       ...(fields.result === "minted" ? {} : { error_type: "unknown", error_code: errorCode(fields.result) }),
       data: { result: fields.result, ...(fields.sessions !== undefined ? { sessions: fields.sessions } : {}), ...(fields.keyWritten !== undefined ? { key_written: fields.keyWritten } : {}) },
     });
+  }
+
+  /** One `POST /prepare` (work 184): what became of it. */
+  prepareAsked(subject: string, result: "sent" | "no_host" | "asleep" | "not_set_up" | "not_member"): void {
+    this.one("prepare.asked", { surface: "app", ...(subject.startsWith("usr_") ? { person_id: subject } : {}), data: { result } });
   }
 
   /** One key written to KV (Q9). `trigger`: sync (the dashboard) | observe (a request) | ensure (a ticket) | rewrite (a new tunnel). */

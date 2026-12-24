@@ -6,7 +6,7 @@ import { matchApiRoute } from "../src/http/api/route-table.js";
 import { writeParams } from "../src/http/api/session-input.js";
 import { ComputerKeys } from "../src/actors/computer/held-for-org/keys/keys.js";
 import type { CalvinGatewayToHost } from "../src/host-protocol/frames.js";
-import type { CalvinPerson } from "../src/host-protocol/person.js";
+import { type CalvinPerson, personForMember } from "../src/host-protocol/person.js";
 import type { AppendResult, EpochTail, RecoverInput, RecoverResult } from "../src/actors/session-log/contract.js";
 import type { ApiRequest } from "../src/actors/computer/contract.js";
 import {
@@ -750,6 +750,24 @@ describe("telemetry hooks (work 084 instrumentation): one event per unit of work
     expect(r.events[0]!.data).toHaveProperty("do_pre_ms");
     expect(r.events[1]!.data).toMatchObject({ kind: "gap_4010", epoch: 1 });
     expect(r.events[2]).toMatchObject({ outcome: "failed", error_code: "gap" });
+  });
+
+  it("prepare asks a running machine for the caller's clones, never wakes one, and says what became of it", async () => {
+    const r = recorded();
+    const ask = async (f: ReturnType<typeof fixture>, by = caller()) => {
+      const reply = await f.api.handle(by, { op: "prepare" });
+      expect(reply.status).toBe(202);
+      expect(f.state.wakes).toBe(0);
+      return { result: (reply.body as { result: string }).result, frames: f.frames("prepare") };
+    };
+    const c = caller();
+    const agent: ApiRequest = { ...c, principal: { ...c.principal, kind: "agent", via: "agent", audiences: [], session: SID } };
+    expect(await ask(fixture({ telemetry: r.telemetry }))).toEqual({ result: "sent", frames: [{ t: "prepare", person: personForMember(OWNER).dir }] });
+    expect(await ask(fixture({ telemetry: r.telemetry, status: "asleep" }))).toEqual({ result: "asleep", frames: [] });
+    expect(await ask(fixture({ telemetry: r.telemetry, protocol: null }))).toEqual({ result: "no_host", frames: [] });
+    expect(await ask(fixture({ telemetry: r.telemetry }), agent)).toEqual({ result: "not_member", frames: [] });
+    await tick();
+    expect(r.events.filter((e) => e.event_name === "prepare.asked").map((e) => e.data)).toEqual(["sent", "asleep", "no_host", "not_member"].map((result) => ({ result })));
   });
 
   it("a ticket is one ticket.minted", async () => {

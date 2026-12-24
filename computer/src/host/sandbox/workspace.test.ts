@@ -11,7 +11,8 @@ const data = mkdtempSync(path.join(os.tmpdir(), 'sp-wsp-'));
 process.env.SP_DATA = data;
 const definition = path.join(data, 'def', 'acme.json');
 process.env.SP_DEFINITION = definition;
-const { useScripts } = await import('../../workspaces/clones.js');
+const { freshness, useScripts } = await import('../../workspaces/clones.js');
+const { refreshClones } = await import('../../workspaces/refresh.js');
 const { mounts } = await import('./mounts.js');
 const { sandboxRecords } = await import('./records.js');
 const { NO_DEFINITION, sandboxWorkspaces } = await import('./workspace.js');
@@ -114,6 +115,38 @@ describe('a sandboxed thread\'s workspace (work 103, "Sequences")', () => {
     const next = rig();
     await next.w.prepare(ID, ['alpha', 'beta']);
     expect(next.log[0]).toBe('ws-add.sh 0 alpha beta=trunk');
+  });
+
+  it('prepare: waits for the refresh its person\'s typing started and does not fetch again; a clone it could not fetch uses its cached refs and says why', async () => {
+    const stale = () => {
+      for (const n of ['alpha', 'beta']) freshness.pushedNow(path.join(ws, n));
+      return new Promise((r) => setTimeout(r, 2)); // only a fetch that started after the push counts
+    };
+    const pat = { slackUserId: '', dir: 'pat', gitName: '', gitEmail: '' };
+    let release!: (out: string) => void;
+    useScripts(() => ({ clones: ws, workspace: () => '', run: () => new Promise<string>((r) => (release = r)) }));
+
+    await stale();
+    const typed = refreshClones(pat);
+    const t = rig();
+    const started = t.w.prepare(ID, ['alpha', 'beta']);
+    await new Promise((r) => setTimeout(r, 20));
+    expect(t.log).toEqual([]);
+    release('alpha\tok\tmain\tfetched\t9\t\nbeta\tok\ttrunk\tfailed\t9\tno access\n');
+    const { record, times } = await started;
+    await typed;
+    expect(t.log[0]).toBe('ws-add.sh 0 alpha beta=trunk');
+    expect(record.repos?.alpha.fetchError).toBeUndefined();
+    expect(record.repos?.beta.fetchError).toBe('no access');
+    expect(times).toMatchObject({ fetched: false, stale: 0, fetch_failed: 1, refresh_late: false });
+    expect(times.refresh_wait_ms).toBeGreaterThan(0);
+    expect(times.refresh_age_ms).toBeGreaterThanOrEqual(times.refresh_wait_ms);
+
+    // Without a refresh, a start fetches for itself as before.
+    await stale();
+    const cold = rig();
+    expect((await cold.w.prepare(ID, ['alpha', 'beta'])).times).toMatchObject({ fetched: true, stale: 2, refresh_wait_ms: 0 });
+    expect(cold.log[0]).toBe('ws-add.sh 1 alpha beta=trunk');
   });
 
   it('prepare: a repository that could not be added is left out; a run that failed whole leaves all out, and the thread still starts', async () => {

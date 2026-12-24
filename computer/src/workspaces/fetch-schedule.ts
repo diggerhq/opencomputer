@@ -17,11 +17,25 @@
 export class Freshness {
   private fetched = new Map<string, number>();
   private pushed = new Map<string, number>();
+  private failures = new Map<string, { at: number; why: string }>();
   constructor(private now: () => number = Date.now) {}
 
   /** A fetch of `clone` that started at `startedAt` succeeded. */
   fetchedFrom(clone: string, startedAt: number) {
     if (startedAt > (this.fetched.get(clone) ?? Number.NEGATIVE_INFINITY)) this.fetched.set(clone, startedAt);
+  }
+
+  /** A refresh of `clone` that started at `startedAt` failed (refresh.ts). */
+  failedFrom(clone: string, startedAt: number, why: string) {
+    this.failures.set(clone, { at: startedAt, why });
+  }
+
+  /** Why the clone's last refresh failed, when that was within the window and nothing was fetched or pushed since: not worth trying again. */
+  failed(clone: string, windowMs: number): string | undefined {
+    const f = this.failures.get(clone);
+    if (!f || this.now() - f.at >= windowMs) return undefined;
+    if (Math.max(this.fetched.get(clone) ?? 0, this.pushed.get(clone) ?? 0) >= f.at) return undefined;
+    return f.why;
   }
 
   /** A push notification for the branch `clone` forks from arrived now. */

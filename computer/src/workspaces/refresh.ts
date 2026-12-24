@@ -1,0 +1,99 @@
+// Fetching a person's clones while they type a new thread's first message
+// (work 184): the app says so with the first keystrokes, and by the time the
+// message is sent the thread's worktrees come from refs fetched a moment ago,
+// with no fetch on the start's path.
+//
+// Invariants:
+// - Nothing depends on it: a refresh that never came, failed or is late leaves
+//   a start to fetch for itself, as before.
+// - One refresh per person at a time, at most REFRESHES people at once, one
+//   script run each (a `podman` host makes a helper container per run), with
+//   its clones fetched in parallel.
+// - It only fetches. Checkouts, forks and worktrees are not touched, and git's
+//   own ref locks keep it safe beside housekeeping's fetches.
+// - A start that finds a refresh running waits for it (`refreshing`) rather
+//   than fetching the same refs beside it, for no longer than a start's own
+//   fetch may take.
+// - A clone that a refresh just failed to fetch is not tried again by a start
+//   within the freshness window: the start uses the cached ref and says why.
+//   Else one repository nobody can fetch would make every start fetch them all.
+
+import path from 'node:path';
+import { log } from '../log.js';
+import type { Person } from '../protocol.js';
+import {
+  errText, fetchedAt, fetchErrorType, forkFetchFresh, freshness, isClone, knownBranch, observe, observed, prepareInBackground, type RefreshTimes, rememberBranch,
+  scriptsIn, workspaceDir, workspacePrepared,
+} from './clones.js';
+import { isLazy, loadDefinition } from './definition.js';
+import { limit } from './fetch-schedule.js';
+import { rows } from './script-runner.js';
+
+const REFRESHES = 4;
+/** Each clone's fetch; a start waits for less (forkFetchTimeout). */
+const FETCH_SECONDS = 20;
+const turn = limit(REFRESHES);
+const running = new Map<string, Promise<void>>();
+const startedAt = new Map<string, number>();
+
+/** The refresh running for this clones directory, if any; never rejects. */
+export const refreshing = (clonesDir: string): Promise<void> | undefined => running.get(clonesDir);
+/** When the last refresh of this clones directory that fetched anything started, epoch ms. */
+export const refreshedAt = (clonesDir: string): number | undefined => startedAt.get(clonesDir);
+
+/** Fetch the person's clones whose refs would not stay fresh for long; resolves when done, never rejects. */
+export async function refreshClones(person: Person): Promise<void> {
+  const ws = workspaceDir(person);
+  const none = { ms: 0, repos: 0, fresh: 0, fetched: 0, failed: 0, slowestMs: 0, queuedMs: 0, missing: 0 };
+  const report = (t: RefreshTimes) => observe(() => observed().clonesRefreshed?.(t));
+  const busy = running.get(ws);
+  if (busy) {
+    report({ ...none, result: 'joined' });
+    return busy;
+  }
+  const defs = loadDefinition().repos.filter((r) => !r.unpublished);
+  const clones = defs.map((repo) => ({ repo, clone: path.join(ws, repo.name) })).filter((c) => isClone(c.clone));
+  const missing = defs.filter((r) => !isLazy(r) && !clones.some((c) => c.repo === r)).length;
+  if (missing || !workspacePrepared(person)) prepareInBackground(person);
+  // Half the window: the app asks again while the person keeps typing, and refs about to go stale are fetched then.
+  const stale = clones.filter((c) => !freshness.fresh(c.clone, forkFetchFresh() / 2));
+  const base = { ...none, repos: clones.length, fresh: clones.length - stale.length, missing };
+  if (!stale.length) return report({ ...base, result: clones.length ? 'fresh' : 'empty' });
+
+  const asked = Date.now();
+  const run = turn(async () => {
+    const started = Date.now();
+    startedAt.set(ws, started);
+    const t = { ...base, queuedMs: started - asked };
+    try {
+      const s = scriptsIn(ws);
+      const stdin = stale.map((c) => `${c.repo.name}\t${knownBranch(c.clone, c.repo) ?? ''}\n`).join('');
+      const out = rows(await s.run('ws-syncall.sh', ['refresh', s.clones, String(FETCH_SECONDS)], { stdin, timeoutMs: (FETCH_SECONDS + 20) * 1000 }));
+      for (const { repo, clone } of stale) {
+        const [status, ...f] = out.get(repo.name) ?? [];
+        const [branch, fetch, took, why] = status === 'ok' ? f : ['', 'failed', '0', f[0] || 'no result'];
+        const ms = Number(took) || 0;
+        rememberBranch(clone, branch);
+        if (fetch === 'fetched') {
+          t.fetched++;
+          fetchedAt.set(clone, new Date().toISOString());
+          freshness.fetchedFrom(clone, started);
+        } else {
+          t.failed++;
+          freshness.failedFrom(clone, started, why || 'fetch failed');
+          log.warn(`workspaces: refreshing ${repo.name} for ${person.dir}: ${why}`);
+        }
+        t.slowestMs = Math.max(t.slowestMs, ms);
+        observe(() => observed().repoFetched?.({ repo: repo.name, ms, fastForwarded: false, trigger: 'typing',
+          fetchError: fetch === 'timeout' ? 'timeout' : fetch === 'failed' ? 'git_fetch' : undefined }));
+      }
+      report({ ...t, result: 'ran', ms: Date.now() - asked });
+    } catch (e) {
+      // The run itself failed: no clone is marked, so a start fetches for itself.
+      log.warn(`workspaces: refreshing the clones of ${person.dir} (${fetchErrorType(e)}): ${errText(e)}`);
+      report({ ...t, result: 'failed', failed: stale.length, ms: Date.now() - asked });
+    }
+  }).finally(() => running.delete(ws));
+  running.set(ws, run);
+  return run;
+}

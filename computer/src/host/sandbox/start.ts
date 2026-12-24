@@ -204,7 +204,7 @@ export function sandboxStarts(d: SandboxStartDeps) {
               const p = await d.workspace.prepare(id, names);
               record = p.record;
               data['container.add_ms'] = p.addMs;
-              done.end({ outcome: 'completed', data: { repos: Object.keys(p.record.repos ?? {}).length } });
+              done.end({ outcome: 'completed', data: { repos: Object.keys(p.record.repos ?? {}).length, ...p.times } });
             } catch (e) {
               done.end({ outcome: 'failed', error_type: 'git_worktree', data: { fork_error_type: 'git_worktree' } });
               throw e;

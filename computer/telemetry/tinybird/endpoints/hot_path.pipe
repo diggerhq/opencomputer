@@ -1,5 +1,5 @@
 DESCRIPTION >
-    Work 150 piece 1, design 022 8.2: the hot path's five measures for the app (`surface = app`) and for Slack (`surface = slack`) over `[since, until)`, side by side, one row per surface and metric with n, p50, p95, max and mean. The bar is the app beating Slack on text lag and matching it on the rest. Metrics: `first_sign_ms` (send → the turn shown accepted: the app's paint of `message.received`, Slack's 👀, `ack.done`), `first_text_ms` (the model's first text delta → shown: the app's paint, Slack's first text write done), `text_lag_ms` (each text delta → shown; Slack's exact, the app's read from buckets), `text_lag_bucketed_ms` (both surfaces read from the same LAG_EDGES buckets, the fair comparison; p50/p95 are bucket upper edges, 10001 above the last), `item_shown_ms` (`send_file` → the file shown: Slack's upload confirmed; the app draws no files before piece 4), `stalls_per_turn` (painted text that waited over 1 s while there was text to show; n is turns with timed text, the app's only those with a clock, mean the stalls per turn), `stall_ms` (each stall's wait, Slack's from its writes, the app's the worst per turn), `write_lag_ms` (Slack only: every `chat.appendStream` queued → done, text and task cards together, the baseline from before `text_queued_ms`) the app's hops `hop_runner_ms`, `hop_host_ms`, `hop_computer_ms`, `hop_live_ms`, `hop_paint_ms` and `clock_rtt_ms` (per turn medians), and how far to trust the app's clocks: `hop_host_negative` (mean is the share of turns whose host hop came out negative, the runner's clock ahead of Cloudflare's), `lag_neg` (per turn with timed text, deltas whose lag came out negative, left out of the buckets) and `deltas_hidden` (per turn, deltas that arrived on a hidden page, counted and not timed). The app's facts are one per turn (`hp_app`, the most measured if a turn is reported twice). `POST /telemetry` takes facts for any session the caller may see, checks a turn id only by its form and has no rate limit, so a member could send made-up numbers, under made-up turn ids, for sessions they can see. The app's facts come from the browser (`app.turn`, web/src/surface/store/hot-path.ts), Slack's from the runner (`surface.call` with `text_queued_ms`, `file.posted`) and the gateway (`ack.done`). Synthetic traffic is excluded unless `include_synthetic`.
+    Work 150 piece 1, design 022 8.2: the hot path's five measures for the app (`surface = app`) and for Slack (`surface = slack`) over `[since, until)`, side by side, one row per surface and metric with n, p50, p95, max and mean. The bar is the app beating Slack on text lag and matching it on the rest. Metrics: `first_sign_ms` (send → the turn shown accepted: the app's paint of `message.received`, Slack's 👀, `ack.done`), `first_text_ms` (the model's first text delta → shown: the app's paint, Slack's first text write done), `text_lag_ms` (each text delta → shown; Slack's exact, the app's read from buckets), `text_lag_bucketed_ms` (both surfaces read from the same LAG_EDGES buckets, the fair comparison; p50/p95 are bucket upper edges, 10001 above the last), `item_shown_ms` (`send_file` → the file shown: Slack's upload confirmed; the app draws no files before piece 4), `stalls_per_turn` (painted text that waited over 1 s while there was text to show; n is turns with timed text, the app's only those with a clock, mean the stalls per turn), `stall_ms` (each stall's wait, Slack's from its writes, the app's the worst per turn), `write_lag_ms` (Slack only: every `chat.appendStream` queued → done, text and task cards together, the baseline from before `text_queued_ms`) the app's hops `hop_runner_ms`, `hop_host_ms`, `hop_computer_ms`, `hop_live_ms`, `hop_paint_ms` and `clock_rtt_ms` (per turn medians), and how far to trust the app's clocks: `hop_host_negative` (mean is the share of turns whose host hop came out negative, the runner's clock ahead of Cloudflare's), `lag_neg` (per turn with timed text, deltas whose lag came out negative, left out of the buckets) and `deltas_hidden` (per turn, deltas that arrived on a hidden page, counted and not timed). The app's facts are one per turn (`hp_app`, the most measured if a turn is reported twice). `POST /telemetry` takes facts for any session the caller may see, checks a turn id only by its form and has no rate limit, so a member could send made-up numbers, under made-up turn ids, for sessions they can see. The app's facts come from the browser (`app.turn`, web/src/surface/store/hot-path.ts), Slack's from the runner (`surface.call` with `text_queued_ms`, `file.posted`) and the gateway (`ack.done`). Work 184 adds what the person waits for, all on the page's own clock: `answer_ms` and `done_ms` (send → the reply's first text painted, → the turn over) for a message to a thread that exists, `answer_new_ms` and `done_new_ms` for one that starts a thread; what came before the send, `typing_ms` (first character → send), `prepare_lead_ms` (the last `POST /prepare` → send) and `prepare_ms` (its round trip); and opening a thread (`app.open`, one per open): `open_held_ms` (click → painted, the page had the conversation), `open_fetched_ms` (it had to be read), `open_page_load_ms` (the page's navigation → painted) and `open_left` (mean is the share of opens the person left before they were painted, which the three times leave out). Synthetic traffic is excluded unless `include_synthetic`.
 
 TOKEN "calvin_read" READ
 
@@ -9,7 +9,7 @@ SQL >
     SELECT event_name, occurred_at, turn_id, duration_ms, data
     FROM calvin_events
     WHERE
-        event_name IN ('app.turn', 'ack.done', 'surface.call', 'file.posted')
+        event_name IN ('app.turn', 'app.open', 'ack.done', 'surface.call', 'file.posted')
         AND occurred_at >= {{ DateTime(since, required=True) }}
         AND occurred_at < {{ DateTime(until, required=True) }}
         {% if defined(org_id) %} AND org_id = {{ String(org_id) }} {% end %}
@@ -58,9 +58,23 @@ SQL >
             ('hop_computer_ms', JSONExtract(data, 'hop_computer_ms', 'Nullable(Int64)')),
             ('hop_live_ms', JSONExtract(data, 'hop_live_ms', 'Nullable(Int64)')),
             ('hop_paint_ms', JSONExtract(data, 'hop_paint_ms', 'Nullable(Int64)')),
-            ('clock_rtt_ms', JSONExtract(data, 'clock_rtt_ms', 'Nullable(Int64)'))
+            ('clock_rtt_ms', JSONExtract(data, 'clock_rtt_ms', 'Nullable(Int64)')),
+            (if(JSONExtractInt(data, 'new_thread') = 1, 'answer_new_ms', 'answer_ms'), JSONExtract(data, 'answer_ms', 'Nullable(Int64)')),
+            (if(JSONExtractInt(data, 'new_thread') = 1, 'done_new_ms', 'done_ms'), JSONExtract(data, 'done_ms', 'Nullable(Int64)')),
+            ('typing_ms', JSONExtract(data, 'typing_ms', 'Nullable(Int64)')),
+            ('prepare_lead_ms', JSONExtract(data, 'prepare_lead_ms', 'Nullable(Int64)')),
+            ('prepare_ms', JSONExtract(data, 'prepare_ms', 'Nullable(Int64)'))
         ] AS m
     WHERE m.2 IS NOT NULL
+    UNION ALL
+    SELECT
+        'app',
+        multiIf(JSONExtractInt(data, 'page_load') = 1, 'open_page_load_ms', JSONExtractInt(data, 'held') = 1, 'open_held_ms', 'open_fetched_ms'),
+        JSONExtract(data, 'shown_ms', 'Nullable(Int64)')
+    FROM hp_events
+    WHERE event_name = 'app.open' AND JSONExtractInt(data, 'left') = 0 AND JSONHas(data, 'shown_ms')
+    UNION ALL
+    SELECT 'app', 'open_left', toNullable(JSONExtractInt(data, 'left')) FROM hp_events WHERE event_name = 'app.open'
     UNION ALL
     SELECT 'slack', 'first_sign_ms', toNullable(toInt64(duration_ms)) FROM hp_events WHERE event_name = 'ack.done' AND duration_ms IS NOT NULL
     UNION ALL

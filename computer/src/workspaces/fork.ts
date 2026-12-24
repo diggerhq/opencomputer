@@ -25,6 +25,7 @@ import {
   freshness, isClone, observe, observed, prepareInBackground, safeKey, scriptsFor, serial, workspaceDir, workspacePrepared,
 } from './clones.js';
 import { FORK_FILE } from './idle.js';
+import { refreshing } from './refresh.js';
 import { row } from './script-runner.js';
 
 export interface ForkInfo {
@@ -117,8 +118,11 @@ async function forkFetch(clone: string, b: string): Promise<{ skipped: boolean; 
   if (freshness.fresh(clone, forkFetchFresh())) return { skipped: true };
   const timeout = forkFetchTimeout();
   const run = fetchLane(clone, async () => {
-    // A fetch that finished while this one waited (housekeeping's, another fork's) may be enough.
+    await refreshing(path.dirname(clone));
+    // A fetch that finished while this one waited (housekeeping's, another fork's, the one its person's typing started) may be enough.
     if (freshness.fresh(clone, forkFetchFresh())) return { skipped: true };
+    const failed = freshness.failed(clone, forkFetchFresh());
+    if (failed) return { skipped: false, error: failed, kind: 'git_fetch' };
     const started = Date.now();
     const { s, repo } = scriptsFor(clone);
     row(await s.run('ws-fetch.sh', [s.clones, repo, b], { timeoutMs: timeout }), repo);

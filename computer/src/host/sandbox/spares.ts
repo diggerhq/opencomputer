@@ -282,7 +282,7 @@ export function sandboxSpares(d: SpareDeps) {
     const done = tm.start('fork.done', f);
     try {
       const p = await d.workspace.prepare(id, names);
-      done.end({ outcome: 'completed', data: { repos: Object.keys(p.record.repos ?? {}).length } });
+      done.end({ outcome: 'completed', data: { repos: Object.keys(p.record.repos ?? {}).length, ...p.times } });
       return { record: p.record, run, session, api, readyMs, mountMs, addMs: p.addMs };
     } catch (e) {
       done.end({ outcome: 'failed', error_type: 'git_worktree', data: { fork_error_type: 'git_worktree' } });

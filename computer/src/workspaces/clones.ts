@@ -90,9 +90,26 @@ export const fetchErrorType = (e: unknown) => ((e as { killed?: boolean })?.kill
 export interface WorkspaceObserver {
   repoForked?(t: { repo: string; ms: number; fetchMs: number; worktreeMs: number; lockWaitMs: number; fetchSkipped: boolean; fetchError?: string }): void;
   repoFetched?(t: { repo: string; ms: number; fastForwarded: boolean; trigger: FetchTrigger; fetchError?: string }): void;
+  clonesRefreshed?(t: RefreshTimes): void;
 }
-/** Why housekeeping fetched a clone: its periodic pass, or a push to the branch it forks from. */
-export type FetchTrigger = 'periodic' | 'pushed';
+/** One request to refresh a person's clones (refresh.ts); `ms` is 0 when it did nothing. */
+export interface RefreshTimes {
+  /** ran; fresh: nothing was old enough to fetch; joined: one was running already; empty: the person has no clones yet. */
+  result: 'ran' | 'fresh' | 'joined' | 'empty' | 'failed';
+  ms: number;
+  /** The person's clones, and of them those left alone, fetched and failed. */
+  repos: number;
+  fresh: number;
+  fetched: number;
+  failed: number;
+  /** The slowest repository's fetch; the rest of `ms` is the wait for a turn and starting the script. */
+  slowestMs: number;
+  queuedMs: number;
+  /** Eager clones the person did not have, now being made in the background. */
+  missing: number;
+}
+/** Why a clone was fetched ahead of a fork: housekeeping's periodic pass, a push to the branch it forks from, or its person typing (refresh.ts). */
+export type FetchTrigger = 'periodic' | 'pushed' | 'typing';
 let observer: WorkspaceObserver = {};
 export const observeWorkspaces = (o: WorkspaceObserver) => void (observer = o);
 /** The observer now (fork.ts and housekeep.ts report through it). */

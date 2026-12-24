@@ -143,7 +143,7 @@ export function startHostTelemetry(o: HostTelemetryOptions): HostTelemetry {
   };
 }
 
-/** Workspace timings as `fork.repo` and `housekeeping.fetch`; `context` gives the fields of the delivery a fork is for. */
+/** Workspace timings as `fork.repo`, `housekeeping.fetch` and `workspace.refreshed`; `context` gives the fields of the delivery a fork is for. */
 export function workspaceTelemetry(tm: Telemetry, context: () => Dimensions | undefined): WorkspaceObserver {
   return {
     repoForked: (x) =>
@@ -153,6 +153,10 @@ export function workspaceTelemetry(tm: Telemetry, context: () => Dimensions | un
       tm.emit('housekeeping.fetch', { duration_ms: x.ms, outcome: x.fetchError ? 'failed' : 'completed',
         error_type: x.fetchError === 'timeout' ? 'timeout' : x.fetchError ? 'git_fetch' : undefined,
         data: { repo: x.repo, fast_forwarded: x.fastForwarded, trigger: x.trigger } }),
+    clonesRefreshed: (x) =>
+      tm.emit('workspace.refreshed', { duration_ms: x.ms, outcome: x.result === 'failed' ? 'failed' : 'completed',
+        error_type: x.result === 'failed' ? 'git_fetch' : undefined,
+        data: { result: x.result, repos: x.repos, fresh: x.fresh, fetched: x.fetched, failed: x.failed, slowest_ms: x.slowestMs, queued_ms: x.queuedMs, missing: x.missing } }),
   };
 }
 

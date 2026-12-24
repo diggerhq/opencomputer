@@ -41,6 +41,24 @@ describe('Freshness', () => {
     now = 64_000;
     expect(f.fresh('a', 60_000)).toBe(true);
   });
+
+  it('a failed refresh is remembered for the window, until a fetch or a push after it', () => {
+    let now = 1000;
+    const f = new Freshness(() => now);
+    f.failedFrom('a', 1000, 'no access');
+    expect(f.failed('a', 60_000)).toBe('no access');
+    expect(f.failed('b', 60_000)).toBeUndefined();
+    now = 61_000;
+    expect(f.failed('a', 60_000)).toBeUndefined();
+    f.failedFrom('a', 61_000, 'no access');
+    now = 62_000;
+    f.pushedNow('a');
+    expect(f.failed('a', 60_000)).toBeUndefined();
+    f.failedFrom('a', 62_500, 'no access');
+    f.fetchedFrom('a', 63_000);
+    now = 64_000;
+    expect(f.failed('a', 60_000)).toBeUndefined();
+  });
 });
 
 const tick = () => new Promise((r) => setTimeout(r, 1));

@@ -57,6 +57,11 @@ export type CalvinGatewayToHost =
   | { t: "secrets"; sessionKey: string; secrets: SessionSecret[] }
   /** Work 080: a connection was granted to a session from the app; its runner closes the matching connection ask. */
   | { t: "connection-granted"; sessionKey: string; service: string }
+  /**
+   * Work 184: someone is typing a new thread's first message; the host fetches the clones of `person` (a person's
+   * `dir`) so the thread's start need not. A hint: a host that does not know it ignores it, and nothing answers.
+   */
+  | { t: "prepare"; person: string }
   /** Work 077: a live session's model route changed. The host ignores sessions it does not run. */
   | { t: "model"; sessionKey: string; model: ModelRoute }
   /**

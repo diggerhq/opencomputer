@@ -1,5 +1,5 @@
 // `POST /telemetry`: the app's own measurements (design 022, 8.2; work 150, piece 1), one `app.turn` per
-// turn from web/src/surface/store/hot-path.ts. Checked against a closed table, as opc's are
+// turn and one `app.open` per thread opened (work 184), from web/src/surface/store/hot-path.ts. Checked against a closed table, as opc's are
 // (computer/src/api/cli-telemetry.ts): an unknown name or key, or a value of the wrong kind, refuses the
 // whole fact. The organization and person are the credential's, never the body's; surface `app`.
 
@@ -7,42 +7,52 @@ import type { Principal } from "../../auth/principal.js";
 import type { DataOf } from "../../telemetry/catalog.js";
 import { gatewayTelemetry, type TelemetryEnv } from "../../telemetry/gateway.js";
 import { isSessionId } from "../../ids/session-ids.js";
-import { APP_TURN_HOPS, APP_TURN_NUMBERS } from "../../telemetry/app-turn.js";
+import { APP_OPEN_NUMBERS, APP_TURN_HOPS, APP_TURN_NUMBERS } from "../../telemetry/app-turn.js";
 
 const DAY_MS = 86_400_000;
 const TURN_ID = /^tn_[0-9A-Za-z]{4,60}$/;
-const NUMBERS = new Set<string>(APP_TURN_NUMBERS);
-const HOPS = new Set<string>(APP_TURN_HOPS);
+const FACTS = {
+  "app.turn": { numbers: new Set<string>(APP_TURN_NUMBERS), signed: new Set<string>(APP_TURN_HOPS), turn: true },
+  "app.open": { numbers: new Set<string>(APP_OPEN_NUMBERS), signed: new Set<string>(), turn: false },
+};
+export type AppFact = { name: keyof typeof FACTS; data: Record<string, string | number> };
 
-/** The fact's data when it is one `app.turn` as the table says; else why not. */
-export function appTurnData(body: unknown): { data: Record<string, string | number> } | { error: string } {
+/** The fact when it is one of FACTS as its table says; else why not. */
+export function appFact(body: unknown): AppFact | { error: string } {
   if (!body || typeof body !== "object" || Array.isArray(body)) return { error: "The body is a JSON object." };
   const { name, data } = body as { name?: unknown; data?: unknown };
-  if (name !== "app.turn") return { error: "name is app.turn." };
+  if (name !== "app.turn" && name !== "app.open") return { error: "name is app.turn or app.open." };
   if (!data || typeof data !== "object" || Array.isArray(data)) return { error: "data is an object." };
+  const table = FACTS[name];
   const out: Record<string, string | number> = {};
   for (const [k, v] of Object.entries(data)) {
     if (k === "session_id") {
       if (typeof v !== "string" || !isSessionId(v)) return { error: "session_id is a session's id." };
-    } else if (k === "turn_id") {
+    } else if (k === "turn_id" && table.turn) {
       if (typeof v !== "string" || !TURN_ID.test(v)) return { error: "turn_id is a turn's id." };
-    } else if (NUMBERS.has(k)) {
+    } else if (table.numbers.has(k)) {
       if (typeof v !== "number" || !Number.isFinite(v) || v < 0 || v > DAY_MS) return { error: `${k} is a number from 0 to ${DAY_MS}.` };
-    } else if (HOPS.has(k)) {
+    } else if (table.signed.has(k)) {
       if (typeof v !== "number" || !Number.isFinite(v) || Math.abs(v) > DAY_MS) return { error: `${k} is a number within ${DAY_MS} of 0.` };
-    } else return { error: `${k} is not a key of app.turn.` };
+    } else return { error: `${k} is not a key of ${name}.` };
     out[k] = typeof v === "number" ? Math.round(v) : v;
   }
-  if (typeof out.session_id !== "string" || typeof out.turn_id !== "string") return { error: "session_id and turn_id are required." };
-  return { data: out };
+  if (typeof out.session_id !== "string") return { error: "session_id is required." };
+  if (table.turn && typeof out.turn_id !== "string") return { error: "turn_id is required." };
+  return { name, data: out };
 }
 
 /** Emit the fact; the promise is the send, for `waitUntil`. Never rejects. */
-export function emitAppTurn(env: TelemetryEnv, p: Pick<Principal, "org" | "subject">, data: Record<string, string | number>): Promise<void> {
-  const { session_id, turn_id, ...rest } = data;
+export function emitAppFact(env: TelemetryEnv, p: Pick<Principal, "org" | "subject">, fact: AppFact): Promise<void> {
+  const { session_id, turn_id, ...rest } = fact.data;
   const t = gatewayTelemetry(env, {
-    base: { org_id: p.org, surface: "app", turn_id: String(turn_id), conversation_id: String(session_id), ...(p.subject.startsWith("usr_") ? { person_id: p.subject } : {}) },
+    base: {
+      org_id: p.org, surface: "app", conversation_id: String(session_id),
+      ...(turn_id !== undefined ? { turn_id: String(turn_id) } : {}),
+      ...(p.subject.startsWith("usr_") ? { person_id: p.subject } : {}),
+    },
   });
-  t.emit("app.turn", { data: rest as DataOf<"app.turn"> });
+  if (fact.name === "app.turn") t.emit("app.turn", { data: rest as DataOf<"app.turn"> });
+  else t.emit("app.open", { data: rest as DataOf<"app.open"> });
   return t.done();
 }

@@ -385,6 +385,11 @@ export type GatewayToHost =
   | { t: 'connection-granted'; sessionKey: string; service: string }
   /** A push to a repository: fetch it in every workspace that has it (D4). */
   | { t: 'pushed'; repo: string; ref: string }
+  /**
+   * Someone is typing a new thread's first message (work 184): fetch their clones now. `person` is the directory the
+   * thread will run under (`owner.dir`). A hint, answered by nothing; hosts from before it ignore it.
+   */
+  | { t: 'prepare'; person: string }
   | { t: 'token'; id: string; result?: GitHubToken; error?: string }
   /** Answers `preview` and `unpreview`; `error` is a sentence for the model. */
   | { t: 'previewed'; id: string; result?: PreviewResult; error?: string }
