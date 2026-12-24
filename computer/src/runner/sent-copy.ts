@@ -33,9 +33,10 @@ export const sentDir = (cwd: string) => path.join(cwd, '.sent');
 
 /**
  * Checks `abs` (and `extra`, the comment, title and alt text) for a secret and copies it to `.sent/<id>/<name>`.
- * Resolves with the copy's path, or with the secret's name when one is found (and then nothing is kept).
+ * Resolves with the copy's path and size (counted as it was copied: a file still being written is recorded as copied),
+ * or with the secret's name when one is found (and then nothing is kept).
  */
-export async function checkAndCopy(abs: string, cwd: string, id: string, extra: string, leaks?: Leaks): Promise<{ copy: string } | { leaked: string }> {
+export async function checkAndCopy(abs: string, cwd: string, id: string, extra: string, leaks?: Leaks): Promise<{ copy: string; bytes: number } | { leaked: string }> {
   const inExtra = extra && leaks?.foundIn(Buffer.from(extra));
   if (inExtra) return { leaked: inExtra };
   const root = sentDir(cwd);
@@ -46,8 +47,10 @@ export async function checkAndCopy(abs: string, cwd: string, id: string, extra: 
   const keep = Math.max(0, (leaks?.longest() ?? 0) - 1);
   let tail = Buffer.alloc(0);
   let leaked: string | undefined;
+  let bytes = 0;
   const check = new Transform({
     transform(chunk: Buffer, _enc, done) {
+      bytes += chunk.length;
       if (leaks) {
         const window = tail.length ? Buffer.concat([tail, chunk]) : chunk;
         leaked = leaks.foundIn(window);
@@ -66,7 +69,7 @@ export async function checkAndCopy(abs: string, cwd: string, id: string, extra: 
   }
   const copy = path.join(dir, path.basename(abs));
   await rename(tmp, copy);
-  return { copy };
+  return { copy, bytes };
 }
 
 /** What a copy was shared as, kept beside it for the re-drive on start. */
@@ -77,6 +80,10 @@ export interface SentMeta {
   name: string;
   mimetype: string;
   bytes: number;
+  /** The session that shared it: a copy on a disk another session starts on (a fork) is not its to upload. Absent before piece 4's review. */
+  sessionId?: string;
+  /** Set when a start re-drove it: the next start fails the row instead (sent-redrive.ts). */
+  redriven?: boolean;
 }
 
 export const writeMeta = (copy: string, m: SentMeta) => writeFile(path.join(path.dirname(copy), 'meta.json'), JSON.stringify(m));

@@ -14,7 +14,7 @@ describe('checkAndCopy', () => {
   it('copies the file under .sent/<id>/, ignored by git', async () => {
     writeFileSync(path.join(cwd, 'a.txt'), 'hello');
     const r = await checkAndCopy(path.join(cwd, 'a.txt'), cwd, ID, '', leaks);
-    expect(r).toEqual({ copy: path.join(cwd, '.sent', ID, 'a.txt') });
+    expect(r).toEqual({ copy: path.join(cwd, '.sent', ID, 'a.txt'), bytes: 5 });
     expect(readFileSync(path.join(cwd, '.sent', ID, 'a.txt'), 'utf8')).toBe('hello');
     expect(readFileSync(path.join(cwd, '.sent', '.gitignore'), 'utf8')).toBe('*\n');
   });

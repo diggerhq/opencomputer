@@ -1,3 +1,6 @@
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { deliver, SIDE_BY_SIDE_BYTES, slackClause } from './send-file-deliver.js';
 
@@ -50,13 +53,34 @@ describe('deliver', () => {
 describe('slackClause', () => {
   it('posts a link to the app for a file Slack does not take', async () => {
     const upload = vi.fn();
-    const link = vi.fn(async () => {});
+    const link = vi.fn(async () => true);
     expect(await slackClause(1_050_000_000, upload, link)).toBe('too large for Slack (1001 MB); a link to the app was posted instead');
     expect(upload).not.toHaveBeenCalled();
   });
 
+  it('does not claim a link it could not make', async () => {
+    expect(await slackClause(1_050_000_000, vi.fn(), async () => false)).toBe('too large for Slack (1001 MB); a note saying so was posted, with no link to the app');
+  });
+
   it('names a missing scope', async () => {
     const e = Object.assign(new Error('x'), { data: { error: 'missing_scope' } });
-    await expect(slackClause(1, async () => Promise.reject(e), async () => {})).rejects.toThrow('not posted (missing_scope; the Slack app needs the files:write scope; reinstall it)');
+    await expect(slackClause(1, async () => Promise.reject(e), async () => false)).rejects.toThrow('not posted (missing_scope; the Slack app needs the files:write scope; reinstall it)');
+  });
+});
+
+describe('deliver, with no surface or a row left unsettled', () => {
+  it('is a failure with no surface at all', async () => {
+    expect((await deliver([], 10, '/nowhere/x', () => {})).answer.ok).toBe(false);
+  });
+
+  it('keeps the copy when the store row is not settled', async () => {
+    const dir = mkdtempSync(path.join(os.tmpdir(), 'keep-'));
+    const copy = path.join(dir, 'at_x', 'f.png');
+    mkdirSync(path.dirname(copy));
+    writeFileSync(copy, 'png!');
+    const d = await deliver([{ name: 'App', run: async () => Promise.reject(new Error('not stored (down)')) }], 4, copy, () => {}, { keepCopy: () => true });
+    await d.done;
+    expect(existsSync(copy)).toBe(true);
+    rmSync(dir, { recursive: true, force: true });
   });
 });

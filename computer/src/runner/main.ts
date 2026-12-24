@@ -354,7 +354,7 @@ async function link(b: Bound, a: RunnerApi | undefined = spec.api) {
   // does not: Limrun's inactivity timeout ends an unused device, and the edge stops them when the thread is done.
   api = await attachApi(a, s, { owner: b.owner, spec: b, redact: (t) => guard.redact(secrets.redact(t)), suspend: () => ((exiting = true), void endDevices(work).finally(quit)), slack: slackMessage, attachments: apiAttachments, refusal: () => sub.refusal(), telemetry });
   // Files shared before a stop whose store upload did not finish (design 022 5.1), off the turn.
-  void redriveSent(s.info.cwd, api.api.tap.files, work.api, (d) => hooks.uploading?.(d)).catch((e) => log.warn('send_file: re-drive failed:', e?.message ?? e));
+  void redriveSent(s.info.cwd, api.api.tap.files, work.api, (d) => hooks.uploading?.(d), (l) => s?.notes.add(l)).catch((e) => log.warn('send_file: re-drive failed:', e?.message ?? e));
   // A resume on a machine without them: the API attachments the conversation named come back at their paths, off the turn.
   if (b.sessionId) void restoreAttachments(b.sessionId, { api: work.api }, attachmentsOf(b)).catch((e) => log.warn('attachments: not restored:', e?.message ?? e));
 }

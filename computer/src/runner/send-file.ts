@@ -20,11 +20,11 @@ import path from 'node:path';
 import { z } from 'zod';
 import { log } from '../log.js';
 import { mintId } from '../session-ids.js';
-import type { FileLog } from './api/files.js';
+import type { FileLog, SharedData } from './api/files.js';
 import { attachmentsRoot } from './attachment-dir.js';
 import type { CloudApi } from './cloud.js';
 import { deliver, slackClause, storeClause, type SurfaceUpload } from './send-file-deliver.js';
-import { checkAndCopy, type Leaks, type SentMeta, writeMeta } from './sent-copy.js';
+import { checkAndCopy, dropCopy, type Leaks, type SentMeta, writeMeta } from './sent-copy.js';
 import { uploadToStore } from './store-upload.js';
 import { tool } from './tool.js';
 
@@ -41,6 +41,8 @@ export interface FileUpload {
   comment?: string;
   altText?: string;
   bytes: number;
+  /** The `attachment.shared` data as the log stored it (after its redaction): Slack's calls are built from it (022 8.1). */
+  shared?: SharedData;
 }
 
 /** What a posted file was, for telemetry (work 063): never its name or content. */
@@ -98,8 +100,8 @@ export interface SendDeps {
   cwd: string;
   /** Slack's upload, below the message before it; absent: no Slack thread. */
   slack?: (f: FileUpload) => Promise<void>;
-  /** A link to the app posted in Slack, for a file Slack does not take. */
-  slackLink?: (f: FileUpload) => Promise<void>;
+  /** A note posted in Slack for a file Slack does not take; resolves whether it links to the app. */
+  slackLink?: (f: FileUpload) => Promise<boolean>;
   log?: () => FileLog | undefined;
   /** The public API with the session's key: the store's calls. */
   api?: () => CloudApi | undefined;
@@ -130,14 +132,15 @@ export function fileSender(d: SendDeps) {
     if (sent >= MAX_FILES) return fail(`this session already sent ${MAX_FILES} files; ask the person before sending more`);
     sent++; // counted before the upload, so concurrent posts cannot pass the limit together
     try {
-      const { abs, size } = await checkSendable(d.cwd, path.resolve(base, file.trim()));
+      const { abs } = await checkSendable(d.cwd, path.resolve(base, file.trim()));
       const name = path.basename(abs);
       const files = d.log?.();
-      // A retried call shares nothing new (022 5.1: idempotent from the log).
+      // A retried call shares nothing new (022 5.1: idempotent from the log); the re-drive finishes its store upload.
       if (callId && files?.find(callId)) return (sent--, { ok: true, text: `Sent ${name}; this call shared it already.` });
       const id = mintId('at');
       const c = await checkAndCopy(abs, d.cwd, id, [comment, title, alt_text].filter(Boolean).join('\n'), d.leaks?.());
       if ('leaked' in c) return (sent--, fail(`the file contains the value of the secret $${c.leaked}; not posted`));
+      const size = c.bytes; // as copied: the size recorded and uploaded is the copy's
       const steps: Record<string, number> = { copy: Math.round(performance.now() - called) };
       const mimetype = mimeOf(name);
       // Work 150's measure: is tool.started always in the log before the handler runs?
@@ -149,30 +152,42 @@ export function fileSender(d: SendDeps) {
         alt: alt_text ?? null,
         callId,
       });
-      const meta: SentMeta | undefined = shared && { attachmentId: id, eventId: shared.eventId, turnId: shared.turnId, name, mimetype, bytes: size };
+      const meta: SentMeta | undefined = shared && { attachmentId: id, eventId: shared.eventId, turnId: shared.turnId, name, mimetype, bytes: size, sessionId: files?.sessionId };
       if (meta) await writeMeta(c.copy, meta);
-      const f: FileUpload = { path: c.copy, filename: name, title, comment, altText: alt_text, bytes: size };
+      const f: FileUpload = { path: c.copy, filename: name, title, comment, altText: alt_text, bytes: size, shared: shared?.data };
       const surfaces: SurfaceUpload[] = [];
       const slack = d.slack;
-      if (slack) surfaces.push({ name: 'Slack', run: () => slackClause(size, () => slack(f), () => d.slackLink?.(f) ?? Promise.resolve()) });
+      if (slack) surfaces.push({ name: 'Slack', run: () => slackClause(size, () => slack(f), () => d.slackLink?.(f) ?? Promise.resolve(false)) });
       const api = d.api?.();
+      // The store's row is settled (stored, or failed with a reason); not when `fail` itself did not land.
+      let rowSettled = true;
       if (meta && api && files) {
+        rowSettled = false;
         surfaces.push({
           name: 'App',
           run: async () => {
             const o = await uploadToStore(api, files.sessionId, meta, c.copy);
+            rowSettled = o.ok || o.rowFailed;
             if (o.ok) Object.assign(steps, { store_create: o.ms.create, store_bytes: o.ms.bytes, store_complete: o.ms.complete });
             return storeClause(o);
           },
         });
       }
+      if (!surfaces.length) {
+        sent--;
+        await dropCopy(c.copy);
+        return fail(`could not send ${name}: ${shared ? 'the app cannot reach the store' : "the session's log did not record it"}, and there is no Slack thread`);
+      }
       d.uploading?.(1);
-      const { answer, done } = await deliver(surfaces, size, c.copy, (clause) => d.late?.(`send_file: ${name} was not shown everywhere after all. ${clause}.`));
+      const { answer, done } = await deliver(surfaces, size, c.copy, (clause) => d.late?.(`send_file: ${name} was not shown everywhere after all. ${clause}.`), {
+        keepCopy: () => !rowSettled,
+      });
       void done
         .then((all) => {
           for (const [i, s] of surfaces.entries()) steps[s.name.toLowerCase()] = all[i].ms;
           if (!all.some((s) => s.ok)) return;
-          d.posted?.({ kind: kindOf(abs), bytes: size, source, ms: all[0] ? steps.copy + all[0].ms : steps.copy, steps });
+          // "Item shown" is the primary's time, only when the primary showed it.
+          d.posted?.({ kind: kindOf(abs), bytes: size, source, ...(all[0]?.ok ? { ms: steps.copy + all[0].ms } : {}), steps });
         })
         .catch(() => {})
         .finally(() => d.uploading?.(-1));

@@ -142,7 +142,7 @@ export class Session {
     this.sendFile = fileSender({
       cwd: info.cwd,
       slack: this.thread.slack ? (f) => this.below((b) => this.thread.upload(f, b)) : undefined,
-      slackLink: (f) => this.linkInSlack(f),
+      slackLink: this.thread.slack ? (f) => this.linkInSlack(f) : undefined,
       log: () => this.hooks.api?.files,
       api: () => this.hooks.work?.api,
       leaks: () => this.hooks.secrets,
@@ -153,10 +153,11 @@ export class Session {
   }
 
   /** In Slack, a link to the app for a file Slack does not take (design 022 5.1). */
-  private async linkInSlack(f: FileUpload) {
+  private async linkInSlack(f: FileUpload): Promise<boolean> {
     const origin = await this.hooks.work?.api.origin?.();
     const at = origin && this.hooks.api ? ` Open it in the app: ${origin}/computer/work/t/${this.hooks.api.files.sessionId}` : '';
     await this.below(async (b) => void (await b, await this.thread.post(`${f.filename} is too large for Slack (${fmtBytes(f.bytes)}).${at}`, [])));
+    return !!at;
   }
 
   /** The Slack client; the runner replaces it when the bot token rotates. */
