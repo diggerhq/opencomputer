@@ -214,6 +214,7 @@ const report = (status: SessionReport['status'] = s!.isBusy ? 'busy' : 'idle'): 
   sdkSessionId: s!.info.sdkSessionId,
   forkPath: s!.info.cwd,
   runnerVersion: spec.version,
+  ...(process.env.SP_RUNNER_WIRE && { runnerWire: process.env.SP_RUNNER_WIRE }), // set by the host that started it (host/release.ts)
   model: s!.info.model,
   effort: s!.info.effort,
   speed: s!.info.speed,
