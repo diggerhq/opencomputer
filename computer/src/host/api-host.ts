@@ -49,6 +49,7 @@ import { type HostWriterOptions, HostSessionWriter, scanJournals } from './sessi
 import { isSessionId } from '../session-ids.js';
 import { type RunRoot, runnersDir as runnersDirOf } from '../ipc.js';
 import { log } from '../log.js';
+import { startRetrying } from './start-retry.js';
 import { apiBridge, localPort, type WriterPort } from './api-bridge.js';
 import { mirrorAcks } from './mirror-acks.js';
 import { type Dial, remotePort } from './remote-port.js';
@@ -400,7 +401,7 @@ export function apiHost(d: ApiHostDeps) {
     const sessionId = m.session.sessionId ?? m.session.key;
     const spec = { ...m.session, role: m.role ?? null };
     seed(spec, spec.sessionId, m.epoch, m.lastSeq);
-    const started = d.start(spec, { credentials: m.credentials, secrets: m.secrets, model: m.model });
+    const started = startRetrying(() => d.start(spec, { credentials: m.credentials, secrets: m.secrets, model: m.model }), sessionId);
     if (isSessionId(sessionId)) {
       const done = started.catch(() => {});
       forking.set(sessionId, done);
@@ -424,7 +425,7 @@ export function apiHost(d: ApiHostDeps) {
     const spec = needs ? specs.get(m.sessionId) : undefined;
     const refuse = (why: string) => void d.send({ t: 'api-result', id: m.id, error: apiError('unavailable', `The agent could not be started: ${why}`, 503, { retryable: true }) });
     const step = (calls.get(m.sessionId) ?? Promise.resolve())
-      .then(() => spec && d.start(spec, { credentials: m.credentials, secrets: m.secrets, model: m.model }))
+      .then(() => spec && startRetrying(() => d.start(spec, { credentials: m.credentials, secrets: m.secrets, model: m.model }), m.sessionId))
       .then(
         () => (needs && !live.has(m.sessionId) && !pending.has(m.sessionId) ? refuse(spec ? 'no runner came' : 'the session is not known here') : void bridge.api(m)),
         (e) => refuse(String(e?.message ?? e)),
