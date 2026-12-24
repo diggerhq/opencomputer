@@ -195,12 +195,10 @@ export class OrgDurableObject extends DurableObject<OrgEnv> implements OrgRpc {
       }
       case "SessionLog.destroy":
         return this.out.log(sessionId).destroy();
-      case "Slack.announce": {
-        if (!readSession(sql, sessionId)) return;
-        const { threadKey } = await this.out.slack().announce({ sessionId, parent: body.parent as string, brief: body.brief as string });
-        sessions.setSlackThread(sql, sessionId, threadKey);
+      case "Slack.announce":
+        // No longer owed: a thread an agent starts lives in the app, not in a new top-level Slack post.
+        // Calls owed before that change are dropped here rather than posted.
         return;
-      }
       case "SessionLog.wake": {
         // A turn for a parent: what the threads under it reported since the wake was owed (design 026 5.5).
         // Queued behind a turn under way, never steered into it. A parent Done by now is not woken (5.4).

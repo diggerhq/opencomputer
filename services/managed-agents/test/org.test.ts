@@ -965,16 +965,16 @@ describe("Org: wakes and the Slack echo (spec 40.6)", () => {
       expect(fakes.calls.filter((c) => c[0] === "Slack.notify")).toEqual([["Slack.notify", { kind: "machine", state: "ready", threadKeys: ["T1:C1:1.2"] }]]);
     });
   });
-});
 
-import { announcedBrief } from "../src/actors/org/sessions.js";
-
-describe("a child's Slack announcement", () => {
-  it("keeps the brief's link whole and leaves out the line meant for the child", () => {
-    const url = `https://github.com/acme/kb/blob/main/work/${"x".repeat(200)}.md`;
-    const input = `Make every thread disposable\nBrief: work/x.md (${url})\nRead the brief first; claim and report there.`;
-    expect(announcedBrief(input)).toBe(`Make every thread disposable\nBrief: work/x.md (${url})`);
-    expect(announcedBrief(input, 100)).toBe("Make every thread disposable");
-    expect(announcedBrief("y".repeat(2000))).toHaveLength(1000);
+  it("posts nothing to Slack for a thread an agent starts from a Slack thread", async () => {
+    await withActor("noannounce", async (org, fakes, sql) => {
+      const a = member("usr_a", "noannounce");
+      const above = "cs_0000000000000080";
+      await org.createSession(a, { id: above, input: "Clean the disk" });
+      sql.exec("UPDATE session SET slack_thread_key = 'T1:C1:1.2' WHERE id = ?", above);
+      expect(await org.createSession({ ...a, subject: above, kind: "agent", via: "agent", audiences: [], session: above } as Principal, { id: "cs_0000000000000081", input: "Make threads disposable" })).toMatchObject({ ok: true });
+      await org.drain();
+      expect(fakes.calls.filter((c) => c[0] === "Slack.announce")).toEqual([]);
+    });
   });
 });
