@@ -103,4 +103,17 @@ describe("redriveSent, when a row cannot settle or a copy is not this session's"
     expect(calls.some((c) => c.includes('at_6123456789abcdef'))).toBe(false);
     expect(existsSync(copy)).toBe(true);
   });
+
+  it('a re-driven copy whose row is stored after all is dropped without failing it or telling the agent', async () => {
+    const copy = await copyOf('at_7123456789abcdef', 'cs_x');
+    const meta = JSON.parse(readFileSync(path.join(path.dirname(copy), 'meta.json'), 'utf8'));
+    writeFileSync(path.join(path.dirname(copy), 'meta.json'), JSON.stringify({ ...meta, redriven: true }));
+    const calls: string[] = [];
+    const late = vi.fn();
+    const api: CloudApi = { call: async (method, route) => (calls.push(`${method} ${route}`), method === 'GET' ? { attachments: [{ id: 'at_7123456789abcdef', state: 'attached' }] } : {}) };
+    await redriveSent(cwd, files, api, () => {}, late);
+    expect(calls.some((c) => c.includes('at_7123456789abcdef'))).toBe(false);
+    expect(late).not.toHaveBeenCalled();
+    expect(existsSync(copy)).toBe(false);
+  });
 });

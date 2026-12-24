@@ -176,6 +176,8 @@ export function fileSender(d: SendDeps) {
       if (!surfaces.length) {
         sent--;
         await dropCopy(c.copy);
+        // The recorded event stays with no row; the app says "not available" after ten minutes.
+        if (shared) log.warn(`send_file: ${id} recorded but not uploaded: no store and no Slack`);
         return fail(`could not send ${name}: ${shared ? 'the app cannot reach the store' : "the session's log did not record it"}, and there is no Slack thread`);
       }
       d.uploading?.(1);

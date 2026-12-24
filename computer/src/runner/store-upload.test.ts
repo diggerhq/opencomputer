@@ -104,4 +104,16 @@ describe('failRow', () => {
     const { api } = fakeApi(() => ({}), () => new CloudError(409, 'conflict', 'ready'));
     expect(await failRow(api, 'cs_x', meta, 'x', sleep)).toBe(true);
   });
+
+  it('a fail refused for good (403, 404) leaves nothing to try, so the copy can go', async () => {
+    const { api, calls } = fakeApi(() => ({}), () => new CloudError(404, 'not_found', 'no route'));
+    expect(await failRow(api, 'cs_x', meta, 'x', sleep)).toBe(true);
+    expect(calls).toHaveLength(1);
+  });
+
+  it('a fail that keeps failing for a reason that can pass is tried three times, and keeps the copy', async () => {
+    const { api, calls } = fakeApi(() => ({}), () => new CloudError(429, 'queue_full', 'busy'));
+    expect(await failRow(api, 'cs_x', meta, 'x', sleep)).toBe(false);
+    expect(calls).toHaveLength(3);
+  });
 });
