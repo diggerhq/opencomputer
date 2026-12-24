@@ -9,6 +9,7 @@ import { iso, isoOrNull } from "./iso.js";
 import { parse } from "./parse-json.js";
 import { accessView } from "./audience.js";
 import { attentionRef, emptySummary, statusOf, summaryOf } from "./summary.js";
+import { surfacesOf } from "./surfaces.js";
 
 const TIMES = new Set(["done_at", "brought_back_at", "earlier_at", "stand_at", "state_at", "at", "created_at", "answered_at"]);
 const BOOLS = new Set(["keep", "blocked"]);
@@ -42,8 +43,14 @@ export function feedRow(table: Exclude<FeedTable, "session">, raw: Raw): Row & {
   return out;
 }
 
+/** A session's origin; `dashboard`, stored before the rename, read as `app` (design 022 X14). */
+function originOf(s: SessionRec): Origin {
+  const origin = parse<Origin>(s.origin, { type: "api", client: null, slack: null });
+  return origin.type === "dashboard" ? { ...origin, type: "app" } : origin;
+}
+
 /** The `session` feed row and the API's object (spec 35.1, "A feed row"): Org's columns and the stored summary. */
-export function sessionRow(_sql: Sql, s: SessionRec): SessionRow & Row & { audience: string } {
+export function sessionRow(sql: Sql, s: SessionRec): SessionRow & Row & { audience: string } {
   const summary = summaryOf(s);
   const owner: Person = { id: s.owner, name: s.owner_name ?? "", email: s.owner_email };
   const created = iso(s.created_at);
@@ -57,7 +64,7 @@ export function sessionRow(_sql: Sql, s: SessionRec): SessionRow & Row & { audie
     archived: s.done_at !== null,
     aside: s.aside !== null && s.aside === attentionRef(summary.asks),
     owner,
-    origin: parse<Origin>(s.origin, { type: "api", client: null, slack: null }),
+    origin: originOf(s),
     settings: summary.settings ?? emptySummary({}, null).settings!,
     metadata: parse<Record<string, string>>(s.metadata, {}),
     activeTurnId: summary.activeTurnId,
@@ -75,6 +82,7 @@ export function sessionRow(_sql: Sql, s: SessionRec): SessionRow & Row & { audie
     syncedAt: summary.syncedAt,
     urls: { dashboard: null },
     access: accessView(s),
+    surfaces: surfacesOf(sql, s.id),
     titleBy: s.title_by,
     agentTitle: summary.agentTitle ?? null,
     lastAgentSeq: summary.lastAgentSeq ?? 0,

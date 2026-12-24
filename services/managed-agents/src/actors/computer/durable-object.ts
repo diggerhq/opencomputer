@@ -65,6 +65,7 @@ import { isSessionId, memberId, workOsUserOf } from "../../ids/session-ids.js";
 import type { AccessCarry, CiAnswer, CiAsk, CiReadiness, ComputerRpc, SlackCarry, SlackModalReply, StartSpec } from "./contract.js";
 import { ComputerCiLink, agreedProtocol, socketProtocol } from "./ci-link.js";
 import type { OrgCiSettings } from "../org/contract.js";
+import type { SessionSurface } from "../../api-objects/objects.js";
 import type { BillingNotice, SlackRpc } from "../slack/contract.js";
 import { type Access, type Principal, byOf } from "../../auth/principal.js";
 import { type Dead, OWED_PURPOSE, owed } from "../../durable/outbox.js";
@@ -72,6 +73,7 @@ import { alarms } from "../../durable/alarms.js";
 import { migrate } from "../../durable/migrations.js";
 import { type Sql, sqlOf } from "../../durable/sql.js";
 import { turnIdFor } from "../../ids/slack-ids.js";
+import { surfaceIdFor } from "../../ids/surface-ids.js";
 import { liveOf, logOf, orgOf, slackOf } from "../addresses.js";
 import { DurableObject } from "cloudflare:workers";
 
@@ -919,6 +921,10 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
     this.api.setAccess(sessionId, access, admins);
   }
 
+  async setSurfaces(sessionId: string, surfaces: SessionSurface[]): Promise<void> {
+    this.api.setSurfaces(sessionId, surfaces);
+  }
+
   /**
    * Under the name `computer-slack-team:<team>`: the organization a Slack workspace was claimed for before the
    * Slack actor held the claims. Read by the Slack routes for an organization not imported yet; written by nothing.
@@ -932,20 +938,28 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
     const named = this.ctx.id.name;
     if (!this.setting("accountId") && named && !named.startsWith("computer-")) this.bind(named);
     if (!this.setting("accountId")) return;
-    await (source === "org" ? this.readOrg() : this.readSlack(true));
+    await (source === "org" ? this.readOrg(true) : this.readSlack(true));
   }
 
-  /** Org's part of what the host holds: each session's access, the admins, the knowledge repository. Never throws. */
-  private async readOrg(): Promise<void> {
+  /**
+   * Org's part of what the host holds: each session's access and surfaces, the admins, the knowledge repository.
+   * Never throws, but for Org's own `changed` (`owed`), which a failed read leaves owed, so Org tries it again.
+   */
+  private async readOrg(owed = false): Promise<void> {
     try {
       const got = await this.actors.org().forHost(this.accountId());
       const before = this.setting("knowledge") ?? "";
       this.put("knowledge", got.knowledge ?? "");
-      for (const session of got.sessions) this.api.setAccess(session.sessionId, session.access, got.admins);
+      for (const session of got.sessions) {
+        this.api.setAccess(session.sessionId, session.access, got.admins);
+        // Absent from an Org deployed before surfaces.
+        if (session.surfaces) this.api.setSurfaces(session.sessionId, session.surfaces);
+      }
       if ((got.knowledge ?? "") !== before) await this.refreshDefinition();
       if (got.ci) await this.syncCiMarker(got.ci);
     } catch (error) {
       console.warn(JSON.stringify({ level: "warn", event: "computer.org_read_failed", message: errorText(error) }));
+      if (owed) throw error;
     }
   }
 
@@ -3353,6 +3367,7 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
       id: await turnIdFor(session.key, `${ts}\0wake`),
       kind: "turn",
       body: { input: text, slack: { userId, ts, files: [], mentioned: true, context: [], linked: [] } },
+      surfaceId: await surfaceIdFor(sessionId, "slack", session.key),
     });
   }
 

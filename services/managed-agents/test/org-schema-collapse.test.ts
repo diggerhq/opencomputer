@@ -10,7 +10,7 @@ import { ORG_STEPS, SESSION_LOG_MIGRATIONS, SLACK_STEPS } from "./fixtures/pre-c
 /**
  * Org's, Slack's and SessionLog's storage steps were collapsed into one initial step each before
  * their first deploy. A fresh store ends with the same tables, columns, indexes and seeded rows
- * either way; only `_migrations.applied` differs (the number of steps). Steps added to Org since
+ * either way; only `_migrations.applied` differs (the number of steps). Steps added to Org and SessionLog since
  * (`ORG` past its first) are not part of the fold.
  */
 
@@ -65,7 +65,7 @@ async function same(name: string, before: Step[], after: Step[], first?: string)
 describe("storage steps collapsed before the first deploy", () => {
   // The folded step alone: the attachment table (work 126) is a step of its own, after the fold.
   it("Org: a fresh store has the schema and the carry-over alarms the eight steps gave it", () => same("collapse-org", ORG_STEPS, ORG.slice(0, 1)));
-  it("Org: a store that stopped before `slack_access_default` under the old steps is completed, with the attachment table", async () => {
+  it("Org: a store that stopped before `slack_access_default` under the old steps is completed, with the attachment and surface tables", async () => {
     // The first six of the eight: through `api_access_default`, as a development stack held it.
     const stopped = await fresh("collapse-org-stopped", (sql) => {
       migrate(sql, ORG_STEPS.slice(0, 6));
@@ -88,9 +88,14 @@ describe("storage steps collapsed before the first deploy", () => {
     // Eight, and by count every step past the eighth.
     expect(whole.applied).toBe(Math.max(8, ORG.length));
     expect(now.applied).toBe(ORG.length);
-    expect(Object.keys(now.shape.tables)).toContain("attachment");
-    // The steps past the sixth ran by count before the ones `completeFolded` adds: the same columns, in another order.
-    const unordered = (shape: typeof now.shape) => ({ ...shape, tables: Object.fromEntries(Object.entries(shape.tables).map(([t, columns]) => [t, [...columns].sort((a, b) => String(a[0]).localeCompare(String(b[0])))])) });
+    expect(Object.keys(now.shape.tables)).toEqual(expect.arrayContaining(["attachment", "surface"]));
+    // The steps past the sixth ran by count before the ones `completeFolded` adds: the same columns and alarms, in another order.
+    const byFirst = <T,>(xs: T[], key: (x: T) => string) => [...xs].sort((a, b) => key(a).localeCompare(key(b)));
+    const unordered = (shape: typeof now.shape) => ({
+      ...shape,
+      tables: Object.fromEntries(Object.entries(shape.tables).map(([t, columns]) => [t, byFirst(columns, (c) => String(c[0]))])),
+      rows: { ...shape.rows, _alarm: byFirst(shape.rows._alarm ?? [], (r) => String((r as { purpose?: unknown }).purpose)) },
+    });
     expect(unordered(stopped.shape)).toEqual(unordered(now.shape));
     expect(whole.shape).toEqual(now.shape);
   });
