@@ -5,6 +5,7 @@ import { Kbd } from '@/components/ui/kbd'
 import { SlackMark } from '@/components/slack-mark'
 import { cn } from '@/lib/utils'
 import { useConversation, useS, useSurface, useThread } from '../hooks'
+import { actorOn } from '../store/routes'
 import { ixOf, type ThreadView } from '../store/views'
 import { I } from './icons'
 import { ACTS, BLOCK, COMPOSER, HD, IN } from './pane-classes'
@@ -321,6 +322,7 @@ export function ThreadPane({ sid }: { sid: string }) {
     () => derive.ancestorsOf(ixOf(rows), sid).reverse().map((a) => ({ id: a.id, title: rows.session.get(a.id)?.title || 'New thread' })),
     [rows, sid],
   )
+  const actor = useS((s) => actorOn(s.rows, s.me))
   const unopened = useS((s) => s.unopened[sid] === true)
   const me = useS((s) => s.me)
   // Where the person arrived in this thread (a need's call, a note's line): Inspect opens there.
@@ -553,7 +555,7 @@ export function ThreadPane({ sid }: { sid: string }) {
       </Conversation>
       <ConnectCard />
       <LiveStatus sid={sid} />
-      <Receipts thread={thread} />
+      <Receipts sid={sid} />
       <Composer
         draftKey={`t:${sid}`}
         placeholder={
@@ -566,10 +568,14 @@ export function ThreadPane({ sid }: { sid: string }) {
               : 'Reply in this thread…'
         }
         onSend={reply}
-        onElsewhere={(text) => {
-          surface.elsewhere(sid, text)
-          document.querySelector<HTMLElement>(`[data-draft="t:${sid}"]`)?.focus()
-        }}
+        onElsewhere={
+          actor
+            ? (text) => {
+                surface.elsewhere(sid, text)
+                document.querySelector<HTMLElement>(`[data-draft="t:${sid}"]`)?.focus()
+              }
+            : undefined
+        }
         className={COMPOSER}
         // A thread from Slack keeps the settings Slack gave it.
         tools={

@@ -7,6 +7,7 @@ import { cn } from '@/lib/utils'
 import { computerQueryKey, getComputer } from '@/managed-agents/computer-api'
 import { exampleAsks } from '@/managed-agents/computer-state'
 import { trackSuggestionUsed } from '@/managed-agents/computer-analytics'
+import { Receipts } from './Receipts'
 import { useHome, useList, useS, useSurface } from '../hooks'
 import { askLine, failureLine, ixOf } from '../store/views'
 import { choices } from './ask-choices'
@@ -43,6 +44,7 @@ export function Home() {
           </h2>
         )}
         <Box />
+        <Receipts sid={null} className="w-full" />
         {empty ? (
           <Examples />
         ) : (

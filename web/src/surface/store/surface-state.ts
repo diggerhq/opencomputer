@@ -60,15 +60,8 @@ export interface Kept {
   reviewMode: 'summary' | 'full'
   // The thread's strip of image and page previews is folded away.
   previewsHidden: boolean
-}
-
-// One message sent elsewhere: where it went and why (`id` null while a place is being found).
-export interface Filed {
-  key: string
-  text: string
-  id: string | null
-  started: boolean
-  why: string
+  // Receipts of messages sent elsewhere that the person dismissed, by op id.
+  routesSeen: string[]
 }
 
 export interface State extends Kept {
@@ -91,10 +84,6 @@ export interface State extends Kept {
   counts: Counts
   convos: Record<string, Convo>
   toasts: Toast[]
-  // PROTOTYPE: the thread a message was sent from, by `<receiving thread>:<text>`. To be stored on the message.
-  sentFrom: Record<string, string>
-  // PROTOTYPE: what was sent elsewhere, by the thread it was said in. To be the `route` op.
-  filed: Record<string, Filed[]>
   // Why a result's pull request was not merged, and at which head: read with `refusalOf`, which drops it once the pull request moves (work 118).
   unmerged: Record<string, Refusal>
   palette: boolean
@@ -135,6 +124,7 @@ export const KEPT: (keyof Kept)[] = [
   'theme',
   'reviewMode',
   'previewsHidden',
+  'routesSeen',
 ]
 
 export const NO_COUNTS: Counts = { earlier: 0, done: 0 }

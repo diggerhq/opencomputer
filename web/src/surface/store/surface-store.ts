@@ -17,6 +17,7 @@ import {
   derive,
 } from '@opencomputer/sdk/computer'
 import type { To } from '../ui/ToPicker'
+import type { RouteView } from './routes'
 import type { Location } from '../host'
 import { NOWHERE } from '../host'
 import { trackLinkCopied } from '@/lib/funnel-analytics'
@@ -33,7 +34,7 @@ import { overlay } from './overlay'
 import { pageWake } from './page-wake'
 import { serverReads } from './server-reads'
 import { readRow, applyFrame, Draft, emptyRows, type Rows } from './rows'
-import { KEPT, NO_COUNTS, type Counts, type Filed, type Kept, type State, type SurfaceOptions, type Theme, type Toast, SIDE_WIDTH } from './surface-state'
+import { KEPT, NO_COUNTS, type Counts, type Kept, type State, type SurfaceOptions, type Theme, type Toast, SIDE_WIDTH } from './surface-state'
 import { homeView, ixOf, listView, threadView, underView, type ListView, type ThreadView } from './views'
 
 // The surface's one store (spec 26.2): what the server last said, the
@@ -81,8 +82,7 @@ export function createSurface(o: SurfaceOptions) {
     toasts: [],
     unmerged: {},
     palette: false,
-    sentFrom: {},
-    filed: {},
+    routesSeen: [],
     keysSheet: false,
     earlierNext: undefined,
     doneNext: undefined,
@@ -364,6 +364,11 @@ export function createSurface(o: SurfaceOptions) {
       const id = (e.args as { resultId: string }).resultId
       if (e.name === 'result.merge') set({ unmerged: { ...get().unmerged, [id]: { why, head: get().base.result.get(id)?.pull?.head ?? null } } })
       return toast({ text: `${what}: ${why}`, tone: 'error' })
+    }
+    if (e.kind === 'mutation' && e.name === 'say') {
+      const { text, from } = e.args as MutationArgs['say']
+      const key = from ? draftKeyOf(from.sid) : 'new'
+      if (!get().drafts[key]) actions.setDraft(key, text)
     }
     // What the person typed is not lost: it goes back in its box, unless
     // something new was typed there meanwhile.
@@ -696,66 +701,30 @@ export function createSurface(o: SurfaceOptions) {
       if (opt.open) go({ ...NOWHERE, thread: r.id }, { started: true })
       return r.id
     },
-    // From the box of a conversation to somewhere else (work 181): a new thread, under this one or on
-    // its own, or another thread. The person stays where they are.
-    sendTo(from: string, to: To, input: string) {
-      const s = get().rows.session.get(from)?.settings
-      const settings = { model: s?.model ?? undefined, effort: s?.effort ?? undefined }
-      let id: string
-      if (to.kind === 'new') id = actions.start(input, { open: false, parent: to.under ? from : null, settings })
-      else actions.send((id = to.id), input)
-      set({ sentFrom: { ...get().sentFrom, [`${id}:${input}`]: from } })
-      toast({
-        text: to.kind === 'new' ? 'Started a new thread' : `Sent to ${titleOf(id)}`,
-        action: { label: 'Open', run: () => actions.openThread(id) },
-      })
+    // Elsewhere (work 182): the person says only that it is not for this thread, and their actor finds
+    // where it goes. They stay where they are; the receipt is the `route` op (store/routes.ts).
+    elsewhere(from: string, text: string) {
+      const seq = get().convos[from]?.events.slice(-1)[0]?.seq ?? get().rows.session.get(from)?.lastSeq
+      mutate('say', { text, from: { sid: from, ...(seq ? { seq } : {}) } })
     },
-    // Elsewhere (work 181): the person says only that it is not for this thread; a place is found.
-    // PROTOTYPE: words in common stand in for the model that will read this conversation and the open threads.
-    elsewhere(from: string, input: string) {
-      const key = `${Date.now()}`
-      const put = (f: Partial<Filed>) => {
-        const mine = get().filed[from] ?? []
-        const was = mine.find((x) => x.key === key) ?? { key, text: input, id: null, started: false, why: '' }
-        set({ filed: { ...get().filed, [from]: [...mine.filter((x) => x.key !== key), { ...was, ...f }] } })
-      }
-      put({})
-      setTimeout(() => {
-        const words = (t: string) => new Set(t.toLowerCase().match(/[a-z0-9]{4,}/g) ?? [])
-        const said = words(input)
-        const hit = actions
-          .places(from)
-          .map((t) => ({ t, n: [...words(t.title)].filter((w) => said.has(w)) }))
-          .sort((a, b) => b.n.length - a.n.length)[0]
-        if (hit?.n.length) {
-          actions.send(hit.t.id, input)
-          set({ sentFrom: { ...get().sentFrom, [`${hit.t.id}:${input}`]: from } })
-          return put({ id: hit.t.id, why: 'It is already on this' })
-        }
-        const s = get().rows.session.get(from)?.settings
-        const here = get().rows.session.get(from)
-        const related = [...words(`${here?.title ?? ''} ${here?.lastText ?? ''}`)].some((w) => said.has(w))
-        const id = actions.start(input, { open: false, parent: related ? from : null, settings: { model: s?.model ?? undefined, effort: s?.effort ?? undefined } })
-        set({ sentFrom: { ...get().sentFrom, [`${id}:${input}`]: from } })
-        put({ id, started: true, why: related ? 'It follows from this conversation' : 'Nothing open covers it' })
-      }, 1400)
+    // The chosen thread is at work: the person says go.
+    confirmRoute(opId: string) {
+      mutate('route.confirm', { opId })
     },
-    // Not that: the person says where after all.
-    refile(from: string, f: Filed, to: To | null) {
-      set({ filed: { ...get().filed, [from]: (get().filed[from] ?? []).filter((x) => x.key !== f.key) } })
-      if (f.started && f.id && to?.kind === 'new') {
-        actions.place(f.id, to.under ? from : null)
-        return set({ filed: { ...get().filed, [from]: [...(get().filed[from] ?? []), { ...f, why: 'Where you put it' }] } })
-      }
-      if (f.started && f.id) actions.deleteThread(f.id)
-      if (to) actions.sendTo(from, to, f.text)
-      else actions.send(from, f.text)
+    // Not that: the person says where after all. Null: the thread it was written in.
+    correctRoute(r: RouteView, to: To | null) {
+      const where = !to ? (r.from ? { to: r.from } : {}) : to.kind === 'thread' ? { to: to.id } : to.under && r.from ? { under: r.from } : {}
+      mutate('route.correct', { opId: r.id, ...where })
     },
-    dropFiled(from: string, key: string) {
-      set({ filed: { ...get().filed, [from]: (get().filed[from] ?? []).filter((x) => x.key !== key) } })
+    dropRoute(opId: string) {
+      set({ routesSeen: [...get().routesSeen.slice(-49), opId] })
+    },
+    // The person's actor hears what they send, and Elsewhere is offered. Off until they turn it on.
+    setActor(on: boolean) {
+      mutate('pref.set', { key: 'actor', value: on })
     },
     // The open threads a message can go to, by last activity, each with the ones under it.
-    places(but: string): ThreadView[] {
+    places(but: string | null): ThreadView[] {
       const rows = get().rows
       const l = list()
       const out: ThreadView[] = []

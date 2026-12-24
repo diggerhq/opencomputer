@@ -40,7 +40,7 @@ export type Item =
   // 148), where the first was launched. Its key is the first one's.
   | { kind: 'subagents'; key: string; subs: SubRow[]; at: string }
   // A line that is not a message: a structural change, "Stopped", a failure.
-  | { kind: 'line'; key: string; text: string; tone: 'muted' | 'error'; at: string; undo?: string; undone?: boolean; fix?: Fix }
+  | { kind: 'line'; key: string; text: string; tone: 'muted' | 'error'; at: string; undo?: string; undone?: boolean; fix?: Fix; open?: string }
 
 // The way out a failure line offers (work 164): `credits`, out of credits (add
 // credits, or connect the organization's own key); `keys`, the model refused
@@ -472,6 +472,23 @@ export function opLines(
 ): Item[] {
   const out: Item[] = []
   for (const op of ops) {
+    // Two threads the person's actor says concern each other (work 182): said in both.
+    if (op.name === 'link') {
+      const { to, why } = op.args as { to: string; why: string }
+      const other = op.sessionId === where.sessionId ? to : to === where.sessionId ? op.sessionId : null
+      if (other)
+        out.push({
+          kind: 'line',
+          key: op.id,
+          text: `Related to **${names.thread(other)}** · ${why}`,
+          tone: 'muted',
+          at: new Date(op.at).toISOString(),
+          undo: op.undoneBy ? undefined : op.id,
+          undone: !!op.undoneBy,
+          open: other,
+        })
+      continue
+    }
     if (op.sessionId !== where.sessionId) continue
     // A person's merge of a pull request, and its revert (work 118): GitHub's, so said whoever did it.
     if (op.name === 'result.merge' || op.name === 'result.revert') {

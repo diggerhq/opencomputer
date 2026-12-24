@@ -139,8 +139,23 @@ const TABLE: { [N in MutationName]: Apply<N> } = {
       answeredAt: iso(c),
     }),
   'need.withdraw': (d, a) => d.patch('need', a.needId, { state: 'withdrawn' }),
-  // Routing is out of this release.
-  say: nothing,
+  // Until the server's own op arrives: the receipt, looking for a place.
+  say: (d, a, c) =>
+    d.set({
+      kind: 'op', id: `say:${c.at}`, version: 0, at: c.at, by: `user:${c.me}`, name: 'route', inverse: null, fields: {}, sessionId: a.from?.sid ?? null, trackId: null, atSeq: null, undoneBy: null,
+      args: { text: a.text, from: a.from ?? null, state: 'asking', to: null, started: false, turnId: null, why: null },
+    }),
+  'route.confirm': (d, a) => {
+    const op = d.get('op', a.opId)
+    if (op) d.patch('op', op.id, { args: { ...op.args, state: 'sent' } })
+  },
+  'route.correct': (d, a) => {
+    const op = d.get('op', a.opId)
+    if (op) d.patch('op', op.id, { args: { ...op.args, state: a.to ? 'sent' : 'asking', to: a.to ?? null, started: false, why: null } })
+  },
+  // The actor's, never the person's.
+  'route.answer': nothing,
+  'link.add': nothing,
 }
 
 const newSession = (p: Extract<Pending, { kind: 'session' }>, me: string): SessionRow => {
