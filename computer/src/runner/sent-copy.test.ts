@@ -6,7 +6,7 @@ import { checkAndCopy, listCopies, writeMeta } from './sent-copy.js';
 
 const cwd = mkdtempSync(path.join(os.tmpdir(), 'sent-'));
 afterAll(() => rmSync(cwd, { recursive: true, force: true }));
-const SECRET = 'sk-0123456789abcdef';
+const SECRET = ['leaked', 'marker', 'value'].join('-');
 const leaks = { foundIn: (b: Buffer) => (b.includes(SECRET) ? 'KEY' : undefined), longest: () => SECRET.length };
 const ID = 'at_0123456789abcdef';
 
