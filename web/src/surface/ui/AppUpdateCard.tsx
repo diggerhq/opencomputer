@@ -6,8 +6,8 @@ import type { AppUpdate } from '../host'
 import { missing } from './app-update'
 
 // A newer desktop app is ready (work 186): what the person is missing, and the
-// button that installs it. The shell restarts into it by itself once no one is
-// using the app, so this is for someone who is, and it stays until it is in.
+// button that restarts into it. The shell never restarts unasked, so this
+// stays until it is in; quitting the app installs it too.
 
 // `bar`: a line under the page, while the list is hidden. It takes its own
 // room, so it never covers the composer.

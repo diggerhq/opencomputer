@@ -190,12 +190,7 @@ async function main(): Promise<void> {
 
   // ---- Windows ----
 
-  type WindowState = {
-    bounds?: Electron.Rectangle
-    path?: string
-    /** The last restart the app made by itself: into which version, when, and how its window was. */
-    restarted?: { into: string; at: number; window: 'front' | 'behind' | 'minimized' | 'hidden'; shown?: boolean }
-  }
+  type WindowState = { bounds?: Electron.Rectangle; path?: string }
   let windowState: WindowState = {}
   try {
     windowState = JSON.parse(readFileSync(stateFile, 'utf8')) as WindowState
@@ -253,8 +248,7 @@ async function main(): Promise<void> {
     })
   }
 
-  /** `as`: how the window comes back after a restart no one asked for, which must not take the focus. */
-  function createMainWindow(as: NonNullable<WindowState['restarted']>['window'] = 'front'): BrowserWindow {
+  function createMainWindow(): BrowserWindow {
     const win = new BrowserWindow({
       width: 1280,
       height: 820,
@@ -270,12 +264,7 @@ async function main(): Promise<void> {
     mainWindow = win
     const wc = win.webContents
     attach(wc)
-    win.once('ready-to-show', () => {
-      if (win.isVisible() || win.isMinimized()) return // shown meanwhile, by a link or the dock
-      if (as === 'front') win.show()
-      else if (as === 'behind') win.showInactive()
-      else if (as === 'minimized') win.minimize()
-    })
+    win.once('ready-to-show', () => win.show())
     win.on('close', (event) => {
       windowState.bounds = win.getNormalBounds()
       saveWindowState()
@@ -531,7 +520,7 @@ async function main(): Promise<void> {
     globalShortcut.unregister(START_HOTKEY)
     for (const win of windows()) send(win.webContents, { t: 'signed-out' })
     badge(0)
-    windowState = { bounds: windowState.bounds, restarted: windowState.restarted }
+    windowState = { bounds: windowState.bounds }
     saveWindowState()
     rmSync(backupRoot, { recursive: true, force: true })
     const win = showMain()
@@ -563,20 +552,6 @@ async function main(): Promise<void> {
         setMenu()
         tellPage()
       },
-      unattended: () =>
-        awayFor() >= UI_TIMES.away &&
-        !ui.busy &&
-        !auth.inSignIn &&
-        // Without a key store the credential is not kept: a restart would sign the person out.
-        (auth.principal === null || keyStore()),
-      mayRestart: (into) => {
-        if (windowState.restarted?.into === into) return false
-        const win = mainWindow
-        const gone = !win || win.isDestroyed()
-        windowState.restarted = { into, at: Date.now(), window: !gone && win.isMinimized() ? 'minimized' : gone || !win.isVisible() ? 'hidden' : win.isFocused() ? 'front' : 'behind' }
-        saveWindowState()
-        return true
-      },
       tell: (m) => void tellUpdate(m),
     },
     testUpdater
@@ -586,7 +561,7 @@ async function main(): Promise<void> {
       : process.platform === 'linux' && !process.env.APPIMAGE
         ? 'This install updates with your package manager, or from opencomputer.dev.'
         : undefined,
-    testUpdater ? { tick: 250, check: 1000, settle: 500 } : UPDATE_TIMES,
+    testUpdater ? { tick: 250, check: 1000 } : UPDATE_TIMES,
   )
 
   // What the page shows of it. The count comes from the list of releases,
@@ -678,13 +653,7 @@ async function main(): Promise<void> {
   })
   app.on('will-quit', () => globalShortcut.unregisterAll())
 
-  // Back from a restart it made by itself: as the window was, unless a link opened the app.
-  const back = windowState.restarted
-  createMainWindow(back && Date.now() - back.at < 10 * 60_000 && !pendingOpen && !back.shown ? back.window : 'front')
-  if (back && !back.shown) {
-    back.shown = true
-    saveWindowState()
-  }
+  createMainWindow()
   if (auth.principal) signedIn()
   ui.start()
   if (updates.state.kind !== 'unsupported') {

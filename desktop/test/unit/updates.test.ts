@@ -17,11 +17,9 @@ class FakeUpdater extends EventEmitter {
 function setup(unsupported?: string) {
   const updater = new FakeUpdater()
   const told: { title: string; restart?: boolean }[] = []
-  const tried = new Set<string>()
-  const at = { unattended: false }
   const states: UpdateState['kind'][] = []
-  const hooks: UpdateHooks = { changed: (s) => states.push(s.kind), unattended: () => at.unattended, mayRestart: (v) => !tried.has(v) && !!tried.add(v), tell: (m) => told.push({ title: m.title, restart: m.restart }) }
-  return { updater, told, at, states, updates: new Updates(updater, '0.2.0', hooks, unsupported) }
+  const hooks: UpdateHooks = { changed: (s) => states.push(s.kind), tell: (m) => told.push({ title: m.title, restart: m.restart }) }
+  return { updater, told, states, updates: new Updates(updater, '0.2.0', hooks, unsupported) }
 }
 
 describe('the update channel follows the version', () => {
@@ -109,13 +107,6 @@ describe('updates', () => {
 describe('with nobody doing anything', () => {
   beforeEach(() => void vi.useFakeTimers())
   afterEach(() => void vi.useRealTimers())
-  const ready = (version = '0.3.0') => {
-    const s = setup()
-    s.updates.start()
-    s.updater.emit('update-downloaded', { version })
-    return s
-  }
-
   test('it looks again every hour, and after a sleep at once', () => {
     const { updater, updates } = setup()
     updates.start()
@@ -130,34 +121,24 @@ describe('with nobody doing anything', () => {
     expect(updater.checks).toBe(3)
   })
 
-  test('it restarts once the app is left, not while it is used nor as soon as it is downloaded', () => {
-    const { updater, at } = ready()
-    vi.advanceTimersByTime(60 * 60_000)
+  test('a downloaded update waits for the person, however long, and is not looked for again', () => {
+    const { updater, updates } = setup()
+    updates.start()
+    updater.emit('update-downloaded', { version: '0.3.0' })
+    vi.advanceTimersByTime(48 * 60 * 60_000)
     expect(updater.installs).toEqual([])
-    at.unattended = true
-    vi.advanceTimersByTime(UPDATE_TIMES.tick)
-    expect(updater.installs).toEqual([[true, true]])
-
-    const early = ready()
-    early.at.unattended = true
-    vi.advanceTimersByTime(UPDATE_TIMES.settle - 1)
-    expect(early.updater.installs).toEqual([])
+    expect(updater.checks).toBe(1)
   })
 
-  test('an install that fails is not tried again by itself, but by hand, and the next version is', () => {
-    const { updater, updates, at } = ready()
-    at.unattended = true
-    vi.advanceTimersByTime(2 * UPDATE_TIMES.settle)
+  test('an install that fails can be tried again', () => {
+    const { updater, updates } = setup()
+    updates.start()
+    updater.emit('update-downloaded', { version: '0.3.0' })
+    updates.restart()
     updater.emit('error', new Error('no space'))
     updater.emit('update-downloaded', { version: '0.3.0' })
-    vi.advanceTimersByTime(60 * 60_000)
-    expect(updater.installs).toHaveLength(1)
     updates.restart()
     expect(updater.installs).toHaveLength(2)
-    updater.emit('error', new Error('no space'))
-    updater.emit('update-downloaded', { version: '0.4.0' })
-    vi.advanceTimersByTime(2 * UPDATE_TIMES.settle)
-    expect(updater.installs).toHaveLength(3)
   })
 })
 
