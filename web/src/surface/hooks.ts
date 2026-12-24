@@ -71,8 +71,16 @@ export function useConversation(sid: string | null): Conversation {
     })
     const base = buildTranscript(events, surface.me, open, answeredWords([...needs.values()].filter((n) => n.sessionId === sid)))
     const held = lines.filter((i) => loaded && (!from || i.at >= from))
-    const merged = held.length ? [...base, ...held].sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0)) : base
-    return [...merged, ...unsent(events, pending, session?.inbox ?? NO_EVENTS, sid, attachments)]
+    // A refused message is history, placed by when it was sent: pinned at the end, the agent's later
+    // replies would be drawn above it. Only what still waits stays at the end.
+    const outbox = unsent(events, pending, session?.inbox ?? NO_EVENTS, sid, attachments)
+    // Before the events load, there is nothing to place it among: at the end, as before.
+    const isRefused = (i: Item) => loaded && (i.kind !== 'user' || i.state === 'failed')
+    const waiting = outbox.filter((i) => !isRefused(i))
+    // One older than the window waits, like a line, for the events it belongs between.
+    const placed = [...held, ...outbox.filter((i) => isRefused(i) && (!from || i.at >= from))]
+    const merged = placed.length ? [...base, ...placed].sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0)) : base
+    return [...merged, ...waiting]
   }, [surface, sid, events, loaded, hasEarlier, open, pending, attachments, session?.inbox, ops, needs])
   return {
     items,

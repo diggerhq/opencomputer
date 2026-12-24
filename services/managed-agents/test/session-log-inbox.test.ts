@@ -221,8 +221,8 @@ describe("inbox", () => {
     const log = await openLog();
     await log.stub.accept(member(), turn("tn_a"));
     await log.stub.accept(member(), turn("tn_b"));
-    await log.stub.delivered("tn_a", { ok: false, code: "queue_full", message: "The queue is full." });
     await log.stub.delivered("tn_b", { ok: true });
+    await log.stub.delivered("tn_a", { ok: false, code: "queue_full", message: "The queue is full." });
     const states = () => log.inside((_, state) => state.storage.sql.exec<{ id: string; state: string }>("SELECT id, state FROM inbox ORDER BY n").toArray());
     expect(await states()).toEqual([{ id: "tn_a", state: "refused" }, { id: "tn_b", state: "delivered" }]);
     // The dismiss is done at once: nothing of it goes to the host.
@@ -236,6 +236,20 @@ describe("inbox", () => {
       await instance.alarm();
     });
     expect(await states()).toEqual([]);
+  });
+
+  it("drops a person's refused turns when a later turn of theirs is taken on, and no one else's", async () => {
+    const log = await openLog();
+    await log.stub.accept(member(), turn("tn_a"));
+    await log.stub.accept(member(MATE_ID), turn("tn_m"));
+    await log.stub.delivered("tn_a", { ok: false, code: "unavailable", message: "The agent could not be started." });
+    await log.stub.delivered("tn_m", { ok: false, code: "unavailable", message: "The agent could not be started." });
+    await log.stub.accept(member(), turn("tn_b"));
+    await log.stub.delivered("tn_b", { ok: false, code: "unavailable", message: "The agent could not be started." });
+    await log.stub.accept(member(), turn("tn_c"));
+    await log.stub.delivered("tn_c", { ok: true });
+    const states = () => log.inside((_, state) => state.storage.sql.exec<{ id: string; state: string }>("SELECT id, state FROM inbox ORDER BY n").toArray());
+    expect(await states()).toEqual([{ id: "tn_m", state: "refused" }, { id: "tn_c", state: "delivered" }]);
   });
 });
 
