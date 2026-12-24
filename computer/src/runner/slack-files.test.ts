@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
@@ -123,7 +123,7 @@ describe('copyPersonFiles', () => {
   it('under slackFiles: link (a 403) makes no row and fails none', async () => {
     const cwd = mkdtempSync(path.join(HOME, 'link-'));
     stubFetch();
-    const { api, calls } = fakeApi(() => new CloudError(403, 'forbidden', 'This organization keeps people’s Slack files in Slack.'));
+    const { api, calls } = fakeApi(() => new CloudError(403, 'forbidden', 'This organization keeps people’s Slack files in Slack.', 'slack_files_link'));
     await copyPersonFiles(taken(cwd), deps(cwd, api, []));
     expect(calls.map((c) => c.method)).toEqual(['PUT']);
     expect(readdirSync(sentDir(cwd)).filter((n) => n.startsWith('at_'))).toEqual([]);
@@ -134,15 +134,25 @@ describe('copyPersonFiles', () => {
     stubFetch();
     const { api } = fakeApi(() => new CloudError(503, 'unavailable', 'down'), true);
     await copyPersonFiles(taken(cwd), deps(cwd, api, [], () => Promise.resolve()));
-    expect(readdirSync(sentDir(cwd)).filter((n) => n.startsWith('at_'))).toHaveLength(1);
+    const [kept] = readdirSync(sentDir(cwd)).filter((n) => n.startsWith('at_'));
+    // Its session named, so a fork of this workspace does not re-drive it into its own session (sent-redrive.ts).
+    expect(JSON.parse(readFileSync(path.join(sentDir(cwd), kept!, 'meta.json'), 'utf8')).sessionId).toBe('cs_x');
   });
 
-  it('a download that fails fails the row, so the app stops waiting', async () => {
+  it('a 403 that is not the organization keeping files in Slack fails the row', async () => {
+    const cwd = mkdtempSync(path.join(HOME, 'forbidden-'));
+    stubFetch();
+    const { api, calls } = fakeApi(() => new CloudError(403, 'forbidden', 'no scope'));
+    await copyPersonFiles(taken(cwd), deps(cwd, api, [], () => Promise.resolve()));
+    expect(calls.map((c) => c.method)).toEqual(['PUT', 'POST']);
+    expect(calls[1]!.route).toMatch(/\/fail$/);
+  });
+
+  it('a download that fails makes no row: the chip stays the link', async () => {
     const cwd = mkdtempSync(path.join(HOME, 'fail-'));
     vi.stubGlobal('fetch', vi.fn(async () => new Response('no', { status: 404 })));
     const { api, calls } = fakeApi(() => ({}));
     await copyPersonFiles(taken(cwd), deps(cwd, api, []));
-    expect(calls.map((c) => [c.method, c.route.split('/').at(-1)])).toEqual([['POST', 'fail']]);
-    expect(calls[0]!.body.reason).toMatch(/^not copied from Slack: /);
+    expect(calls).toEqual([]);
   });
 });

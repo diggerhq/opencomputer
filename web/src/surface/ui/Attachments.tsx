@@ -225,9 +225,18 @@ export function MessageFile({ a, sending }: { a: ItemAttachment; sending: boolea
 export function SlackFileChip({ a, at }: { a: ItemAttachment & { external: { url: string } }; at: string }) {
   const surface = useSurface()
   const sid = useContext(SessionContext)
-  const { row, now } = useRow(sid, a.id, at)
+  const { row, now } = useRow(sid, a.id, at, true)
   if (fileView(row, at, now).state === 'shown') return isImage(a) ? <MessageImage a={a} sending={false} /> : <MessageFile a={a} sending={false} />
   const url = a.external.url
+  // Only Slack's https pages are opened; the schema takes any string.
+  if (!/^https:\/\//.test(url))
+    return (
+      <span className={CHIP} data-slot="slack-file" title={a.name}>
+        <span className="text-muted-foreground flex-none">{I.file}</span>
+        <span className="min-w-0 flex-1 truncate">{a.name}</span>
+        <span className="text-muted-foreground flex-none">Slack</span>
+      </span>
+    )
   return (
     <a
       href={url}

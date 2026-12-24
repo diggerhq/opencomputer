@@ -212,7 +212,7 @@ export class Tap implements SessionTap {
   /** A message's `message.received`, appended; its Slack files wait for the agent to take `turnId`. Its seq (0 when refused). */
   private received(data: EventDataOf<'message.received'>, turnId: string, actor: Actor, from?: SentFrom): number {
     const e = this.appended('message.received', data, turnId, actor);
-    if (e) this.personFiles.received(e.id, turnId, from?.personFiles);
+    if (e) this.personFiles.received(e.id, turnId, from?.personFiles, data.delivery === 'steered');
     return e?.seq ?? 0;
   }
 
@@ -291,6 +291,7 @@ export class Tap implements SessionTap {
     this.next = this.woke = undefined;
     this.syncSettings();
     this.cur = { id, started: this.now(), texts: [], firstTokenMs: null };
+    this.personFiles.steeredInto(id); // the steers the last turn did not take: the harness starts this one with them
     const { model, effort, mode } = this.h.settings(); // speed is the session's only (session.updated), not a turn's
     this.append('turn.started', { model, effort, mode, trigger: by ? 'subagent' : 'message', subagentId: by ?? null }, id);
     this.setStatus(this.asks.openIds().length ? 'waiting' : 'running');
@@ -394,6 +395,7 @@ export class Tap implements SessionTap {
         if (e.phase === 'first_token' && t && t.firstTokenMs === null) t.firstTokenMs = count(this.now() - t.started);
         // Claude Code says nothing when it takes a steer in (/tmp/build084/claude-steer-signal-noreplay.ndjson): its next request carries it.
         if (e.phase === 'start' && t) for (const s of this.steers.splice(0)) this.append('turn.steered', { messageSeq: s.seq }, t.id, s.actor);
+        if (e.phase === 'start' && t) this.personFiles.steeredInto(t.id);
         return;
       case 'block':
         if (e.kind === 'tool' && e.phase === 'start' && e.name) this.preparing.start(e.id, e.name);

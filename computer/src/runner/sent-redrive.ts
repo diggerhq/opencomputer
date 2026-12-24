@@ -40,7 +40,8 @@ export async function redriveSent(cwd: string, files: FileLog, api: CloudApi, up
   const held = new Set(copies.map((c) => c.meta.attachmentId));
   const notStored = (m: SentMeta, reason: string) => {
     log.warn(`send_file: ${m.attachmentId} not stored on re-drive: ${reason}`);
-    late(`send_file: ${m.name}, sent before the runner restarted, could not be stored for the app (${reason}).`);
+    // A person's Slack file (slack-files.ts) is not one the agent sent: nothing to tell it.
+    if (!m.external) late(`send_file: ${m.name}, sent before the runner restarted, could not be stored for the app (${reason}).`);
   };
   const runs: Promise<unknown>[] = copies.map(async ({ copy, meta: m }) => {
     uploading(1);

@@ -14,11 +14,13 @@
 //   the replies above a mention) gets an entry and is never copied, so nobody
 //   reads through the session what a channel they are not in holds;
 // - "takes the turn" is the agent's first reply text or tool call after the
-//   message arrived (api/person-files.ts `TakenFiles`); a turn that ends before either (silent,
+//   message arrived, or, for a steered message, after the harness took it in
+//   (api/person-files.ts `TakenFiles`); a turn that ends before either (silent,
 //   cancelled, failed) copies nothing, and its chips stay links, also when a
 //   later message points at them;
-// - a copy that cannot be made fails its row, so the app stops waiting; one
-//   the organization refuses (`slackFiles: 'link'`, a 403) makes no row at all;
+// - a file that cannot be downloaded makes no row, nor one the organization
+//   refuses (`slackFiles: 'link'`, a 403 `slack_files_link`): the chip stays
+//   the link; a failed upload fails its row, as piece 4's do;
 // - the leak check does not run: it guards what the agent publishes, and this
 //   is what a person posted.
 
@@ -34,7 +36,7 @@ import type { PersonFile, Waiting } from './api/person-files.js';
 import type { SentFrom } from './api/tap.js';
 import { mimeOf } from './send-file.js';
 import { dropCopy, sentDir, writeMeta, type SentMeta } from './sent-copy.js';
-import { failRow, uploadToStore } from './store-upload.js';
+import { uploadToStore } from './store-upload.js';
 
 /** What a Slack turn carries of its files (api.ts `SlackTurn`). */
 interface SlackFiles {
@@ -108,7 +110,8 @@ export interface CopyDeps {
 export async function copyPersonFiles(files: Waiting[], d: CopyDeps): Promise<void> {
   const api = d.api();
   const sessionId = d.sessionId();
-  if (!api || !sessionId || !files.length) return;
+  if (!files.length) return;
+  if (!api || !sessionId) return void log.warn(`slack files: ${files.length} not copied: no session API here`);
   await Promise.all(files.map((w) => copyOne(w, api, sessionId, d)));
 }
 
@@ -121,8 +124,9 @@ async function copyOne({ file, eventId, turnId }: Waiting, api: CloudApi, sessio
   const base = { attachmentId: ref.id, eventId, turnId, name: ref.name, mimetype: ref.mimetype };
   try {
     const local = await downloaded(copy.file, d);
-    if ('error' in local) return void (await failRow(api, sessionId, { ...base, bytes: ref.bytes ?? 0 }, `not copied from Slack: ${local.error}`));
-    const meta: SentMeta = { ...base, bytes: local.bytes, author: copy.author, external: ref.external, slack: { fileId: copy.file.id, messageTs: copy.messageTs } };
+    // No row: the chip stays the link to Slack, as under `slackFiles: link`, which the runner cannot tell from here.
+    if ('error' in local) return void log.info(`slack files: ${ref.id} not copied from Slack: ${local.error}`);
+    const meta: SentMeta = { ...base, sessionId, bytes: local.bytes, author: copy.author, external: ref.external, slack: { fileId: copy.file.id, messageTs: copy.messageTs } };
     at = await stage(local.path, d.cwd(), meta);
     const o = await uploadToStore(api, sessionId, meta, at, { sleep: d.sleep });
     settled = o.ok || o.rowFailed;

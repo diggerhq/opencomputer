@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import type { Attachment } from '@opencomputer/sdk/computer'
 import { useSurface } from '../hooks'
-import { nextRead } from './file-state'
+import { fileView, nextRead } from './file-state'
 
 // A file's row in the store, read until it settles (piece 7 pushes it instead):
 // a file the agent sent (FileItem) and a person's Slack file (SlackFileChip).
@@ -12,7 +12,9 @@ import { nextRead } from './file-state'
 // back into the virtualised list draws at once, with no read.
 type Read = { row: Attachment | null | undefined; now: number }
 const settledRows = new Map<string, Attachment>()
-export function useRow(sid: string, id: string, at: string): Read {
+// `external`: a person's Slack file, for which no row is the usual end (a turn let pass, a linked file, `slackFiles:
+// link`): once its message is old, a missing row is not read again.
+export function useRow(sid: string, id: string, at: string, external = false): Read {
   const surface = useSurface()
   const key = `${sid}/${id}`
   const [read, setRead] = useState<Read>(() => ({ row: settledRows.get(key), now: Date.now() }))
@@ -35,7 +37,7 @@ export function useRow(sid: string, id: string, at: string): Read {
         row = next
       }
       setRead({ row, now })
-      const wait = nextRead(row, at, now, misses)
+      const wait = external && row === null && fileView(row, at, now).state === 'gone' ? undefined : nextRead(row, at, now, misses)
       if (wait === undefined) {
         if (row) settledRows.set(key, row)
       } else timer = setTimeout(() => void again(), wait)

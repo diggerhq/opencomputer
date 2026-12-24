@@ -143,7 +143,7 @@ export async function uploadToStore(api: CloudApi, sessionId: string, m: SentMet
         return { ok: false, reason, quota: quotaOf(e), rowFailed: await failRow(api, sessionId, m, reason, sleep) };
       }
       // A person's Slack file the organization keeps in Slack (`slackFiles: 'link'`): no row, the app keeps the link.
-      if (m.external && e instanceof CloudError && e.status === 403) return { ok: false, reason, rowFailed: true };
+      if (m.external && e instanceof CloudError && e.status === 403 && e.reason === 'slack_files_link') return { ok: false, reason, rowFailed: true };
       if (final(e)) break;
       if (i < STORE_TRIES - 1) await sleep(BACKOFF_MS[i] ?? 4_000);
     }

@@ -29,27 +29,36 @@ export interface Waiting {
 /**
  * The rule of 022 5.3 step 4, over the tap's events: files wait with the turn their message belongs to, are handed to
  * `copy` at the agent's first reply text or tool call in that turn, and are dropped when the turn ends before either.
+ * A steered message's files wait for the harness to take the message in (`steeredInto`: the running turn's next
+ * request, or the next turn, which the harness starts with the steers the last one did not take), and only then for
+ * that turn's output: a tool call already under way when the steer landed is not the agent taking it.
  */
 export class TakenFiles {
-  private waiting: Waiting[] = [];
+  /** Each with the turn whose output takes it; `null`: a steer not taken in yet. */
+  private waiting: { w: Waiting; in: string | null }[] = [];
 
   constructor(private copy: (files: Waiting[]) => void) {}
 
-  /** A `message.received` with these files, on `turnId`. */
-  received(eventId: string, turnId: string, files: PersonFile[] | undefined): void {
-    for (const file of files ?? []) if (file.copy) this.waiting.push({ file, eventId, turnId });
+  /** A `message.received` with these files, on `turnId`; `steered`: delivered to a running turn, not taken in yet. */
+  received(eventId: string, turnId: string, files: PersonFile[] | undefined, steered = false): void {
+    for (const file of files ?? []) if (file.copy) this.waiting.push({ w: { file, eventId, turnId }, in: steered ? null : turnId });
+  }
+
+  /** The harness took the waiting steers into `turnId`: their files now wait for its output. */
+  steeredInto(turnId: string): void {
+    for (const x of this.waiting) if (x.in === null) x.in = turnId;
   }
 
   /** The agent replied or called a tool in `turnId`: its files are copied. */
   taken(turnId: string): void {
-    if (!this.waiting.some((w) => w.turnId === turnId)) return;
-    const now = this.waiting.filter((w) => w.turnId === turnId);
-    this.waiting = this.waiting.filter((w) => w.turnId !== turnId);
+    if (!this.waiting.some((x) => x.in === turnId)) return;
+    const now = this.waiting.filter((x) => x.in === turnId).map((x) => x.w);
+    this.waiting = this.waiting.filter((x) => x.in !== turnId);
     this.copy(now);
   }
 
-  /** `turnId` ended: what it did not take stays a link. */
+  /** `turnId` ended: what it took in and did not take stays a link; steers not taken in yet go to the next turn. */
   ended(turnId: string): void {
-    this.waiting = this.waiting.filter((w) => w.turnId !== turnId);
+    this.waiting = this.waiting.filter((x) => x.in !== turnId);
   }
 }

@@ -69,16 +69,31 @@ describe("a person's Slack file", () => {
     expect(surface.attachment).toHaveBeenCalledTimes(3)
   })
 
-  it('stays a link when no row ever comes (a turn the agent let pass), and an old one is read again only slowly (a re-drive may land)', async () => {
+  it('stays a link when no row ever comes (a turn the agent let pass), and an old one is read once', async () => {
     rows = []
     draw(new Date(Date.now() - PLACEHOLDER_MS - 1000).toISOString(), 'cs_8')
     await tick(0)
     await tick(REFETCH_MS * 3)
     expect(el.querySelector('[data-slot="slack-file"]')!.getAttribute('href')).toBe(URL_)
+    await tick(SLOW_REFETCH_MS * 3)
     expect(surface.attachment).toHaveBeenCalledTimes(1)
-    await tick(SLOW_REFETCH_MS)
-    expect(surface.attachment).toHaveBeenCalledTimes(2)
-    expect(el.querySelector('[data-slot="slack-file"]')).not.toBeNull()
+  })
+
+  it('opens only an https page: another scheme is a name, not a link', async () => {
+    rows = []
+    const odd = { ...photo, id: 'at_odd', external: { ...photo.external, url: 'javascript:alert(1)' } }
+    act(() =>
+      root.render(
+        <SurfaceContext.Provider value={surface as unknown as Surface}>
+          <SessionScope sid="cs_10">
+            <MessageAttachments attachments={[odd]} sending={false} at="2026-12-24T10:00:00Z" />
+          </SessionScope>
+        </SurfaceContext.Provider>,
+      ),
+    )
+    await tick(0)
+    expect(el.querySelector('a')).toBeNull()
+    expect(el.querySelector('[data-slot="slack-file"]')!.textContent).toContain('photo.png')
   })
 
   it('stays a link when its copy failed', async () => {
