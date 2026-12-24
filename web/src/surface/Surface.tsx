@@ -26,6 +26,7 @@ import { Tip } from './ui/Tip'
 import { KeysSheet, Toasts } from './ui/Chrome'
 import { bindKeys } from './ui/keys'
 import { List } from './ui/List'
+import { AppUpdateCard } from './ui/AppUpdateCard'
 import { DesktopApp } from './ui/DesktopApp'
 import { Palette } from './ui/Palette'
 import { Home } from './ui/Home'
@@ -180,6 +181,7 @@ function Shell({
                 {I.compose}New thread<Kbd className="ml-auto">N</Kbd>
               </Button>
               {ready ? <List /> : <div className="flex-1" />}
+              {!listHidden && <AppUpdateCard />}
               <div className="text-muted-foreground text-meta flex items-center gap-1 border-t px-2 py-2 max-[700px]:hidden">
                 {meSlot ?? (
                   <>
@@ -278,6 +280,7 @@ function Shell({
               )}
             </main>
           </div>
+          {listHidden && <AppUpdateCard bar />}
         </div>
         <Palette />
         <KeysSheet />

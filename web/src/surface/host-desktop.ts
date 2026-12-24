@@ -1,5 +1,5 @@
 import type { Channel, ClientFrame, Principal, ServerFrame } from '@opencomputer/sdk/computer'
-import type { Host, Location } from './host'
+import type { AppUpdate, Host, Location } from './host'
 import { NOWHERE } from './host'
 import { xhrUpload } from './host-web'
 
@@ -16,6 +16,7 @@ type FromMain =
   | { t: 'answer'; threadId: string; askId: string; choice: string }
   | { t: 'principal'; principal: Principal }
   | { t: 'signed-out' }
+  | { t: 'update'; update: AppUpdate | null }
 
 export interface Bridge {
   send(msg: Record<string, unknown>): void
@@ -38,6 +39,8 @@ export function desktopHost(oc: Bridge): Host {
   const reads = new Map<string, (d: Uint8Array | null) => void>()
   const moved = new Set<(l: Location) => void>()
   let loc: Location = NOWHERE
+  let update: AppUpdate | null = null
+  const updates = new Set<(u: AppUpdate | null) => void>()
 
   oc.on((m) => {
     if (m.t === 'chan.frame') frame(m.frame)
@@ -49,6 +52,10 @@ export function desktopHost(oc: Bridge): Host {
       reads.delete(m.id)
     } else if (m.t === 'open') open(m.target)
     else if (m.t === 'answer') answer(m)
+    else if (m.t === 'update') {
+      update = m.update
+      for (const cb of updates) cb(update)
+    }
     // Another person's rows must never show: start again as whoever it is now.
     // Signed out, the shell takes the window to its sign-in page; a reload
     // here would race that and come back as a blank app with no principal.
@@ -89,6 +96,14 @@ export function desktopHost(oc: Bridge): Host {
     ready: () => oc.send({ t: 'ready' }),
     busy: (busy) => oc.send({ t: 'busy', busy }),
     openExternal: (url) => oc.send({ t: 'open.external', url }),
+    appUpdate: {
+      on(cb) {
+        updates.add(cb)
+        cb(update)
+        return () => updates.delete(cb)
+      },
+      install: () => oc.send({ t: 'update.install' }),
+    },
     signOut: () => oc.send({ t: 'signout' }),
     onOpen(cb) {
       open = cb

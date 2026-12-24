@@ -7,9 +7,11 @@
 // signed with a Developer ID. On Windows the NSIS install updates itself; on
 // Linux only an AppImage does: a .deb is the package manager's to update.
 //
-// The app checks at launch and every few hours, downloads in the background,
-// and says once, quietly, when a restart would install it; quitting installs
-// it too. "Check for Updates…" says what happened, whatever it was.
+// Nobody has to do anything for it (work 186): the app checks at launch and
+// every hour, downloads in the background, and restarts into the new version
+// by itself once no one is using it. Until then the page shows that it is
+// ready, with a button; quitting installs it too. "Check for Updates…" says
+// what happened, whatever it was.
 //
 // This file imports nothing of Electron's, so the tests drive it with a fake updater.
 
@@ -27,17 +29,29 @@ export interface Updater {
   on(event: 'update-available' | 'update-downloaded', cb: (info: { version: string }) => void): unknown
   on(event: 'error', cb: (err: Error) => void): unknown
   checkForUpdates(): Promise<unknown>
-  quitAndInstall(): void
+  quitAndInstall(isSilent: boolean, isForceRunAfter: boolean): void
 }
 
-/** What the person is told: a notification when nobody asked, a message box after "Check for Updates…". */
 export interface UpdateHooks {
   changed(state: UpdateState): void
-  notifyReady(version: string): void
+  /** Whether a restart now would go unnoticed and lose nothing. */
+  unattended(): boolean
+  /**
+   * Before a restart nobody asked for. False: it was tried for this version
+   * already and the app came back as it was, so it is left to the person.
+   */
+  mayRestart(version: string): boolean
+  /** Answers "Check for Updates…". */
   tell(m: { title: string; detail: string; restart?: boolean }): void
 }
 
-export const CHECK_EVERY_MS = 4 * 60 * 60_000
+export type UpdateTimes = { tick: number; check: number; settle: number }
+export const UPDATE_TIMES: UpdateTimes = {
+  tick: 30_000,
+  check: 60 * 60_000,
+  /** From downloaded to the first restart by itself: on a Mac the system still takes the file over. */
+  settle: 60_000,
+}
 
 /** The feed's channel for a version: its prerelease tag (`beta` in `0.2.0-beta.1`), else `latest`. */
 export function channelOf(version: string): string {
@@ -59,17 +73,22 @@ export function menuLabel(state: UpdateState): { label: string; enabled: boolean
   }
 }
 
+const LATER = 'Restart now to update. Otherwise it installs when you’re away, or the next time you quit.'
+
 export class Updates {
   state: UpdateState
   /** Set by "Check for Updates…" until the check's outcome is told. */
   private asked = false
-  private notified: string | null = null
+  private checkedAt = 0
+  private readyAt = 0
+  private restarting = false
 
   constructor(
     private readonly updater: Updater | null,
     private readonly current: string,
     private readonly hooks: UpdateHooks,
     unsupported?: string,
+    private readonly t: UpdateTimes = UPDATE_TIMES,
   ) {
     this.state = unsupported || !updater ? { kind: 'unsupported', reason: unsupported ?? 'This build does not update itself.' } : { kind: 'idle' }
     if (!updater || unsupported) return
@@ -80,19 +99,16 @@ export class Updates {
     })
     updater.on('update-available', (info) => {
       this.set({ kind: 'downloading', version: info.version })
-      this.answer({ title: `Downloading OpenComputer ${info.version}`, detail: 'It downloads in the background. You’ll be told when it’s ready to install.' })
+      this.answer({ title: `Downloading OpenComputer ${info.version}`, detail: 'It downloads in the background, and installs when you’re away or restart.' })
     })
     updater.on('update-downloaded', (info) => {
+      this.readyAt = Date.now()
       this.set({ kind: 'ready', version: info.version })
-      if (this.asked) {
-        this.answer({ title: `OpenComputer ${info.version} is ready`, detail: 'Restart now to update, or it installs the next time you quit.', restart: true })
-      } else if (this.notified !== info.version) {
-        this.notified = info.version
-        this.hooks.notifyReady(info.version)
-      }
+      this.answer({ title: `OpenComputer ${info.version} is ready`, detail: LATER, restart: true })
     })
     updater.on('error', (err) => {
       // A failed background check stays quiet, and the app runs as it is.
+      this.restarting = false
       this.set({ kind: 'error', message: err.message })
       this.answer({ title: 'Couldn’t check for updates', detail: firstLine(err.message) })
     })
@@ -105,11 +121,11 @@ export class Updates {
       return
     }
     if (this.state.kind === 'ready') {
-      if (manual) this.hooks.tell({ title: `OpenComputer ${this.state.version} is ready`, detail: 'Restart now to update, or it installs the next time you quit.', restart: true })
+      if (manual) this.hooks.tell({ title: `OpenComputer ${this.state.version} is ready`, detail: LATER, restart: true })
       return
     }
     if (this.state.kind === 'downloading') {
-      if (manual) this.hooks.tell({ title: `Downloading OpenComputer ${this.state.version}`, detail: 'It downloads in the background. You’ll be told when it’s ready to install.' })
+      if (manual) this.hooks.tell({ title: `Downloading OpenComputer ${this.state.version}`, detail: 'It downloads in the background, and installs when you’re away or restart.' })
       return
     }
     if (this.state.kind === 'checking') {
@@ -118,14 +134,32 @@ export class Updates {
       return
     }
     this.asked = manual
+    this.checkedAt = Date.now()
     void this.updater!.checkForUpdates().catch(() => {
       // The 'error' event carries it.
     })
   }
 
+  start(): void {
+    if (this.state.kind === 'unsupported') return
+    this.check()
+    setInterval(() => this.tick(), this.t.tick)
+  }
+
+  /** By the clock, not a long timer, so a computer that slept checks when it wakes. */
+  tick(): void {
+    const now = Date.now()
+    if (this.state.kind === 'ready') {
+      if (!this.restarting && now - this.readyAt >= this.t.settle && this.hooks.unattended() && this.hooks.mayRestart(this.state.version)) this.restart()
+    } else if (now - this.checkedAt >= this.t.check) this.check()
+  }
+
   /** Restarts into the downloaded update, if there is one. */
   restart(): void {
-    if (this.state.kind === 'ready') this.updater!.quitAndInstall()
+    if (this.state.kind !== 'ready' || this.restarting) return
+    this.restarting = true
+    // Without the installer's window on Windows, and running again after.
+    this.updater!.quitAndInstall(true, true)
   }
 
   private set(state: UpdateState): void {

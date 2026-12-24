@@ -56,7 +56,7 @@ test('Reload takes a newer one', async () => {
   await reload()
   await expect.poll(shows).toBe('5')
   await expect.poll(() => state().current).toBe('v5')
-  expect(await page.evaluate(() => (window as any).oc.host.api)).toBe(1)
+  expect(await page.evaluate(() => (window as any).oc.host.api)).toBe(2)
 })
 
 test('a hidden window takes it by itself', async () => {

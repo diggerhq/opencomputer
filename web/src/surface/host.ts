@@ -16,6 +16,16 @@ export type Location = {
   start: boolean
 }
 
+// A newer desktop app than the one running: a restart installs it, or, for an
+// install that cannot update itself, there is one to download. `behind` is
+// how many releases were missed, `since` when the first of them came out.
+export type AppUpdate = {
+  version: string
+  by: 'restart' | 'download'
+  behind: number | null
+  since: string | null
+}
+
 export interface Host {
   platform: 'web' | 'desktop'
   principal: Principal
@@ -50,6 +60,13 @@ export interface Host {
   // Ends the session, where the host owns it (desktop only; the web tab's
   // account menu signs out there).
   signOut?(): void
+  // The app's own update (desktop only, shell API 2; an older shell never
+  // calls back): `on` tells the listener what is there now and each change,
+  // `install` restarts into it.
+  appUpdate?: {
+    on(cb: (u: AppUpdate | null) => void): () => void
+    install(): void
+  }
   // Where the person adds credits, where the host has such a page.
   billing?: string
   onOpen(

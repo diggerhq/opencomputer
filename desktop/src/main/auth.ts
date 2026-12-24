@@ -75,6 +75,11 @@ export class Auth {
     return this.stored?.principal ?? null
   }
 
+  /** A sign-in waits for the browser, which answers this process: a restart would lose it. */
+  get inSignIn(): boolean {
+    return this.signingIn !== null
+  }
+
   /** Called with the principal at sign-in and with null when signed out or refused. */
   onChange(cb: (p: Principal | null) => void): void {
     this.listeners.add(cb)
