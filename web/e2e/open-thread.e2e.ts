@@ -80,7 +80,7 @@ const ticking = (page: Page) =>
 const drawing = (page: Page) =>
   page.waitForFunction(() => window.frames139.filter((f) => f.rows > 0).length >= 3)
 
-async function open(page: Page, fake: 'long' | 'tools') {
+async function open(page: Page, fake: 'long' | 'tools' | 'running') {
   await record(page)
   await ticking(page)
   await page.goto(`/computer/work/t/${SID}?fake=${fake}`)
@@ -88,7 +88,7 @@ async function open(page: Page, fake: 'long' | 'tools') {
   await drawing(page)
   await page.waitForTimeout(1000)
   // The long log, not the recording's short one: over that every test here would pass.
-  await expect(page.locator(ROW).last()).toContainText(fake === 'long' ? '(1000)' : '(21)')
+  await expect(page.locator(ROW).last()).toContainText({ long: '(1000)', tools: '(21)', running: 'Running' }[fake])
 }
 
 test('a long thread opens by link in one read, drawn once, at its end', async ({ page }) => {
@@ -117,6 +117,15 @@ test('a thread ending in a very long turn opens at its end and stays there', asy
     expect(f.bottom).toBeLessThanOrEqual(1)
     expect(Math.abs(f.lastTop - drawn[0].lastTop)).toBeLessThanOrEqual(1)
   }
+})
+
+// A running turn shows its last few steps: rows measured smaller than their
+// estimate as the end is reached must not read as the reader scrolling up.
+test('a thread with a long running turn opens at its end and keeps following it', async ({ page }) => {
+  await open(page, 'running')
+  const drawn = drawnOf(await frames(page))
+  for (const f of drawn) expect(f.bottom).toBeLessThanOrEqual(1)
+  await expect(page.getByRole('button', { name: 'Jump to latest' })).toHaveCount(0)
 })
 
 // What is new may be asked for; the window is not read again.

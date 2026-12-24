@@ -814,10 +814,13 @@ function Transcript(props: {
     estimateSize: (i) => {
       const r = rows[i]
       if (r.day) return 36
-      // A running turn is as tall as its steps, so following the end does not
-      // jump when the row is measured.
-      if (r.item?.kind === 'work' && !r.item.settled)
-        return 32 + Math.max(1, r.item.entries.length) * 26
+      // A running turn is as tall as the steps it shows: its last LIVE_TAIL,
+      // under a line for the rest. Counting every step made a long turn
+      // thousands of pixels too tall until it was measured.
+      if (r.item?.kind === 'work' && !r.item.settled) {
+        const n = r.item.entries.length
+        return 32 + Math.max(1, Math.min(n, LIVE_TAIL)) * 26 + (n > LIVE_TAIL ? 26 : 0)
+      }
       return (r.item && ESTIMATE[r.item.kind]) || 72
     },
     getItemKey: (i) => rows[i].key,
@@ -826,6 +829,18 @@ function Transcript(props: {
     overscan: 6,
     initialMeasurementsCache: places.get(sid)?.sizes,
   })
+  // A row measured above the view moves the pane by what it gained or lost,
+  // so what is read stays put; at the end that move would read as the reader
+  // scrolling up and stop the following, and the end is held there anyway.
+  // Otherwise the virtualizer's own rule: a row's first measure if it starts
+  // above the view, a later one if it ends above it.
+  v.shouldAdjustScrollPositionOnItemSizeChange = (item, _delta, inst) => {
+    if (pinned.current) return false
+    const offset = inst.scrollOffset ?? 0
+    return inst.itemSizeCache.has(item.key)
+      ? item.end <= offset && inst.scrollDirection !== 'backward'
+      : item.start < offset
+  }
   const remember = (el: HTMLDivElement, end: boolean) =>
     places.set(sid, { top: el.scrollTop, end, sizes: v.measurementsCache })
   const [, redraw] = useReducer((n: number) => n + 1, 0)
