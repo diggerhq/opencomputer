@@ -536,6 +536,7 @@ function UserTurn({ item }: { item: Extract<Item, { kind: 'user' }> }) {
           <MessageAttachments
             attachments={item.attachments}
             sending={item.state === 'sending'}
+            at={item.at}
             className={cn(item.text && 'mt-2')}
           />
         )}

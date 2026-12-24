@@ -115,7 +115,14 @@ export const STEPS: ((sql: Sql) => void)[] = [
   // Surfaces (design 022 3.1): a row per surface connected to a session. Those of the sessions there already are
   // made by the `surfaceCarry` alarm, as their ids are hashes (surfaces.ts `carry`).
   surfaces,
+  // People's Slack files (design 022, 5.3): `meta.slack_files`, the organization's `slackFiles` setting; NULL is `copy`.
+  addSlackFiles,
 ];
+
+/** `meta.slack_files` (the last step); only when missing, so `completeFolded` may run it too. */
+function addSlackFiles(sql: Sql): void {
+  if (!columnsOf(sql, "meta").has("slack_files")) sql.exec("ALTER TABLE meta ADD COLUMN slack_files TEXT");
+}
 
 function surfaces(sql: Sql): void {
   surfaceTable(sql);
@@ -234,6 +241,7 @@ export function completeFolded(sql: Sql): void {
   addNeeds(sql);
   addThings(sql);
   if (!sql.exec("PRAGMA table_info(surface)").length) surfaces(sql);
+  addSlackFiles(sql);
 }
 
 /** After this long without activity a thread with no place is put in Earlier by the migration (work 174 5.1 rule 10). */

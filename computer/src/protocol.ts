@@ -83,6 +83,8 @@ export interface SlackFile {
   size?: number;
   url_private?: string;
   url_private_download?: string;
+  /** The file's page in Slack (design 022 5.3): what the app links a person's file to until its copy can be read. */
+  permalink?: string;
 }
 
 /** A row of the gateway's people table: who may use the instance. */

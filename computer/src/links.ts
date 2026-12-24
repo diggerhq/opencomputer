@@ -29,6 +29,10 @@ export interface LinkedMessage {
   text: string;
   /** The names of its files. Those the session also gets are in the link's `attached`. */
   files?: string[];
+  /** A held message's files as Slack gave them (`context` only, the Slack actor's; design 022 5.3): copied when the agent takes the turn (slack-files.ts). */
+  slackFiles?: SlackFile[];
+  /** A held message's poster as `by`: its copied files' author. */
+  by?: string;
   /** The message the link points at, when it is a reply in a thread. */
   linked?: boolean;
   /** Replies left out just before this one (a trailing entry with only this set ends the list). */
@@ -403,6 +407,7 @@ function attachable(messages: { from: string; files?: any[] }[]): LinkedFile[] {
       size: f.size,
       url_private: f.url_private,
       url_private_download: f.url_private_download,
+      ...(typeof f.permalink === 'string' ? { permalink: f.permalink } : {}),
       from,
     }));
 }

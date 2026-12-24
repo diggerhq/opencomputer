@@ -11,7 +11,10 @@
 //   whole file) and is idempotent by the id: the store's PUT answers the same
 //   row, with a new URL while it is `uploading`;
 // - the session's key goes only to the API (cloud.ts); the signed URL is
-//   fetched with the headers the store gave and no credential.
+//   fetched with the headers the store gave and no credential;
+// - a person's Slack file (`external`, slack-files.ts) is created with its
+//   author, `external` and Slack ids; a 403 for one (the organization's
+//   `slackFiles: 'link'`) makes no row, failed or not.
 
 import { createReadStream } from 'node:fs';
 import { stat } from 'node:fs/promises';
@@ -37,7 +40,8 @@ const final = (e: unknown) => e instanceof CloudError && e.status >= 400 && e.st
 async function once(api: CloudApi, sessionId: string, m: SentMeta, copy: string, put: typeof fetch): Promise<StoreOutcome & { ok: true }> {
   const route = `/sessions/${enc(sessionId)}/attachments/${enc(m.attachmentId)}`;
   let t = performance.now();
-  const made = await api.call('PUT', route, { body: { name: m.name, mimetype: m.mimetype, bytes: m.bytes, eventId: m.eventId, turnId: m.turnId } });
+  const person = m.external ? { author: m.author ?? null, external: m.external, ...(m.slack ? { slack: m.slack } : {}) } : {};
+  const made = await api.call('PUT', route, { body: { name: m.name, mimetype: m.mimetype, bytes: m.bytes, eventId: m.eventId, turnId: m.turnId, ...person } });
   const create = since(t);
   if (made?.attachment?.state !== 'uploading') return { ok: true, ms: { create, bytes: 0, complete: 0 } }; // stored already
   const up = made.upload as { url: string; method: string; headers?: Record<string, string> };
@@ -88,6 +92,8 @@ export async function uploadToStore(api: CloudApi, sessionId: string, m: SentMet
         await failRow(api, sessionId, m, reason);
         return { ok: false, reason, quota: /organi[sz]ation/i.test(e.message) ? "this organization's 20 GiB is used" : "this session's 5 GiB is used" };
       }
+      // A person's Slack file the organization keeps in Slack (`slackFiles: 'link'`): no row, the app keeps the link.
+      if (m.external && e instanceof CloudError && e.status === 403) return { ok: false, reason };
       if (final(e)) break;
       if (i < STORE_TRIES - 1) await sleep(BACKOFF_MS[i] ?? 4_000);
     }

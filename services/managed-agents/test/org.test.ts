@@ -229,7 +229,7 @@ describe("Org: session access (spec 36.2)", () => {
         expect((await org.access("cs_0000000000000040"))?.writers).toBe("members");
         await org.alarm();
         expect(sql.exec("SELECT purpose FROM _alarm WHERE purpose = 'accessCarry'")).toEqual([]);
-        expect(await org.settings(a)).toEqual({ apiAccessDefault: "org", ci: { enabled: false, overflow: true, overflowCapUsd: 50 } });
+        expect(await org.settings(a)).toEqual({ apiAccessDefault: "org", ci: { enabled: false, overflow: true, overflowCapUsd: 50 }, slackFiles: "copy" });
         await org.createSession(a, { id: "cs_0000000000000041", origin: slackOrigin });
         expect((await org.access("cs_0000000000000041"))?.writers).toEqual(["user:usr_a"]);
         // An explicit list is kept; an API session is unaffected.
@@ -239,7 +239,7 @@ describe("Org: session access (spec 36.2)", () => {
         fakes.accessCarry = { accessDefault: "open", apiAccessDefault: "owner" };
         sql.exec("INSERT INTO _alarm (purpose, at) VALUES ('accessCarry', 0)");
         await org.alarm();
-        expect(await org.settings(a)).toEqual({ apiAccessDefault: "org", ci: { enabled: false, overflow: true, overflowCapUsd: 50 } });
+        expect(await org.settings(a)).toEqual({ apiAccessDefault: "org", ci: { enabled: false, overflow: true, overflowCapUsd: 50 }, slackFiles: "copy" });
         expect(sql.exec("SELECT slack_access_default AS v FROM meta")).toEqual([{ v: "owner" }]);
       },
       fakes,
@@ -299,7 +299,7 @@ describe("Org: session access (spec 36.2)", () => {
       expect(fakes.calls.filter((c) => c[0] === "Computer.changed")).toEqual([]);
       expect(await org.setSettings(admin, { ci: whole })).toEqual({
         ok: true,
-        settings: { apiAccessDefault: "owner", ci: { enabled: true, overflow: false, overflowCapUsd: 120 } },
+        settings: { apiAccessDefault: "owner", ci: { enabled: true, overflow: false, overflowCapUsd: 120 }, slackFiles: "copy" },
       });
       expect(await org.ciSettings()).toEqual({ enabled: true, overflow: false, overflowCapUsd: 120 });
       expect((await org.forHost("ci-settings")).ci).toEqual({ enabled: true, overflow: false, overflowCapUsd: 120 });
@@ -316,10 +316,10 @@ describe("Org: session access (spec 36.2)", () => {
     await withActor("access-default", async (org) => {
       const a = member("usr_a", "access-default");
       const admin = { ...member("usr_boss", "access-default"), admin: true };
-      expect(await org.settings(a)).toEqual({ apiAccessDefault: "owner", ci: { enabled: false, overflow: true, overflowCapUsd: 50 } });
+      expect(await org.settings(a)).toEqual({ apiAccessDefault: "owner", ci: { enabled: false, overflow: true, overflowCapUsd: 50 }, slackFiles: "copy" });
       expect(await org.setSettings(a, { apiAccessDefault: "org" })).toMatchObject({ ok: false, code: "admin_required", status: 403 });
       expect(await org.setSettings(admin, { apiAccessDefault: "everyone" as never })).toMatchObject({ ok: false, code: "invalid_request", field: "apiAccessDefault" });
-      expect(await org.setSettings(admin, { apiAccessDefault: "org" })).toEqual({ ok: true, settings: { apiAccessDefault: "org", ci: { enabled: false, overflow: true, overflowCapUsd: 50 } } });
+      expect(await org.setSettings(admin, { apiAccessDefault: "org" })).toEqual({ ok: true, settings: { apiAccessDefault: "org", ci: { enabled: false, overflow: true, overflowCapUsd: 50 }, slackFiles: "copy" } });
       expect(await org.createSession(a, { id: SID })).toMatchObject({ ok: true, session: { access: { mode: "org", people: [] } } });
       expect(await org.getSession(member("usr_b", "access-default"), SID)).toMatchObject({ ok: true, session: { canManageAccess: false } });
       // A Slack session is its owner's whatever the default, and takes no `access`.

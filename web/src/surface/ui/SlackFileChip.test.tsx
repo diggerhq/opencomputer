@@ -1,0 +1,86 @@
+// @vitest-environment happy-dom
+// A person's Slack file on a message (design 022 5.3): a link to it in Slack
+// until the store's row is readable, read by refetch, then the file itself; a
+// file whose turn the agent let pass never gets a row and stays a link.
+
+import { act } from 'react'
+import { createRoot, type Root } from 'react-dom/client'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { Attachment } from '@opencomputer/sdk/computer'
+import { SurfaceContext } from '../hooks'
+import type { Surface } from '../store/surface-store'
+import { MessageAttachments, SessionScope } from './Attachments'
+import { PLACEHOLDER_MS, REFETCH_MS } from './file-state'
+
+const URL_ = 'https://acme.slack.com/files/U1/F1/photo.png'
+const photo = { id: 'at_photo', name: 'photo.png', mimetype: 'image/png', bytes: 2048, external: { surfaceId: 'sf_0000000000000001', url: URL_ } }
+
+let root: Root
+let el: HTMLDivElement
+let rows: (Attachment | null)[]
+const surface = {
+  attachment: vi.fn(() => Promise.resolve(rows.shift() ?? null)),
+  attachmentBlob: vi.fn(() => undefined),
+  openExternal: vi.fn(),
+  client: { attachmentUrl: vi.fn((sid: string, id: string) => Promise.resolve(`https://store.test/${sid}/${id}`)) },
+  host: { platform: 'web' },
+}
+
+beforeEach(() => {
+  vi.useFakeTimers({ now: new Date('2026-12-24T10:00:01Z') })
+  el = document.createElement('div')
+  document.body.append(el)
+  root = createRoot(el)
+  surface.attachment.mockClear()
+})
+afterEach(() => {
+  act(() => root.unmount())
+  el.remove()
+  vi.useRealTimers()
+})
+
+const tick = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms))
+const draw = (at: string) =>
+  act(() =>
+    root.render(
+      <SurfaceContext.Provider value={surface as unknown as Surface}>
+        <SessionScope sid="cs_7">
+          <MessageAttachments attachments={[photo]} sending={false} at={at} />
+        </SessionScope>
+      </SurfaceContext.Provider>,
+    ),
+  )
+
+describe("a person's Slack file", () => {
+  it('links to Slack while the row is missing or uploading, then shows the image once attached', async () => {
+    rows = [null, { state: 'uploading' } as Attachment, { state: 'attached' } as Attachment]
+    draw('2026-12-24T10:00:00Z')
+    await tick(0)
+    const link = () => el.querySelector<HTMLAnchorElement>('[data-slot="slack-file"]')
+    expect(link()!.getAttribute('href')).toBe(URL_)
+    expect(link()!.textContent).toContain('photo.png')
+    await tick(REFETCH_MS)
+    expect(link()).not.toBeNull()
+    await tick(REFETCH_MS)
+    expect(link()).toBeNull()
+    expect(el.querySelector('img')!.getAttribute('src')).toBe('https://store.test/cs_7/at_photo')
+    await tick(REFETCH_MS * 3)
+    expect(surface.attachment).toHaveBeenCalledTimes(3)
+  })
+
+  it('stays a link when no row ever comes (a turn the agent let pass), and an old one is read once', async () => {
+    rows = []
+    draw(new Date(Date.now() - PLACEHOLDER_MS - 1000).toISOString())
+    await tick(0)
+    await tick(REFETCH_MS * 3)
+    expect(el.querySelector('[data-slot="slack-file"]')!.getAttribute('href')).toBe(URL_)
+    expect(surface.attachment).toHaveBeenCalledTimes(1)
+  })
+
+  it('stays a link when its copy failed', async () => {
+    rows = [{ state: 'failed', note: 'not copied from Slack: 404' } as Attachment]
+    draw('2026-12-24T10:00:00Z')
+    await tick(0)
+    expect(el.querySelector('[data-slot="slack-file"]')).not.toBeNull()
+  })
+})

@@ -1,10 +1,10 @@
-import { useContext, useEffect, useState } from 'react'
-import type { Attachment, AttachmentShared } from '@opencomputer/sdk/computer'
+import { useContext } from 'react'
+import type { AttachmentShared } from '@opencomputer/sdk/computer'
 import { cn } from '@/lib/utils'
-import { useSurface } from '../hooks'
 import { MessageFile, MessageImage } from './Attachments'
 import { formatBytes, isImage, SessionContext } from './attachment-rules'
-import { fileView, REFETCH_MS, settled } from './file-state'
+import { fileView } from './file-state'
+import { useRow } from './use-row'
 import { I } from './icons'
 import { Rich } from './Rich'
 
@@ -13,32 +13,6 @@ import { Rich } from './Rich'
 // before its bytes are stored, so it starts as a placeholder; the store's row
 // is read again every REFETCH_MS until it is attached or failed (piece 7 pushes
 // it instead), and a placeholder older than ten minutes says "not available".
-
-// The store's row, read until it settles (`undefined` until the first read),
-// and when it was last read: a placeholder turns "not available" on a read.
-type Read = { row: Attachment | null | undefined; now: number }
-function useRow(sid: string, id: string, at: string): Read {
-  const surface = useSurface()
-  const [read, setRead] = useState<Read>(() => ({ row: undefined, now: Date.now() }))
-  useEffect(() => {
-    if (!sid) return
-    let gone = false
-    let timer: ReturnType<typeof setTimeout> | undefined
-    const again = async () => {
-      const next = await surface.attachment(sid, id).catch(() => undefined)
-      if (gone) return
-      const now = Date.now()
-      setRead((r) => ({ row: next === undefined ? r.row : next, now }))
-      if (!settled(fileView(next, at, now))) timer = setTimeout(() => void again(), REFETCH_MS)
-    }
-    void again()
-    return () => {
-      gone = true
-      clearTimeout(timer)
-    }
-  }, [surface, sid, id, at])
-  return read
-}
 
 const BOX = 'relative flex h-36 w-48 items-center justify-center overflow-hidden rounded-lg border px-2 text-xs'
 

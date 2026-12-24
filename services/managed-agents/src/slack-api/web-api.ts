@@ -131,7 +131,7 @@ export function slackEscape(text: string): string {
   return text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 }
 
-/** Only metadata the runner needs to fetch a file with the bot token; never its contents. */
+/** Only metadata the runner needs to fetch a file with the bot token, and the page people open it on; never its contents. */
 function fileMetadata(files: CalvinSlackFile[] | undefined): CalvinSlackFile[] | undefined {
   if (!files?.length) return undefined;
   return files.flatMap((file) =>
@@ -146,6 +146,7 @@ function fileMetadata(files: CalvinSlackFile[] | undefined): CalvinSlackFile[] |
             ...(typeof file.size === "number" ? { size: file.size } : {}),
             ...(file.url_private ? { url_private: file.url_private } : {}),
             ...(file.url_private_download ? { url_private_download: file.url_private_download } : {}),
+            ...(typeof file.permalink === "string" && file.permalink.startsWith("https://") ? { permalink: file.permalink } : {}),
           },
         ]
       : [],

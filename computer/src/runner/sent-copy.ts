@@ -77,6 +77,13 @@ export interface SentMeta {
   name: string;
   mimetype: string;
   bytes: number;
+  /**
+   * A person's Slack file (slack-files.ts, design 022 5.3): who posted it, where it came from, and Slack's ids for a
+   * deletion there. The store's create carries them; absent for a file the agent sent.
+   */
+  author?: string | null;
+  external?: { surfaceId: string; url: string };
+  slack?: { fileId: string; messageTs: string };
 }
 
 export const writeMeta = (copy: string, m: SentMeta) => writeFile(path.join(path.dirname(copy), 'meta.json'), JSON.stringify(m));

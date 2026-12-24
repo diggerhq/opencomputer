@@ -13,6 +13,7 @@ import { runMutation } from "./mutations/run.js";
 import { fullName, storedRepository } from "./repository.js";
 import { FEED_TABLES, type FeedTable } from "./schema.js";
 import { accessOf } from "./access.js";
+import { slackFilesSetting } from "./attachments.js";
 import { applyCiPatch, checkCiPatch, ciSettings } from "./ci-settings.js";
 import { accessRows, audienceOf } from "./audience.js";
 import { sessionRow } from "./feed-rows.js";
@@ -117,7 +118,7 @@ const DEFAULTS: Pick<OrgSettings, "apiAccessDefault"> = { apiAccessDefault: "own
 /** The organization's settings for the session API; any member reads them. */
 export function settings(sql: Sql): OrgSettings {
   const row = sql.exec<{ api_access_default: string | null }>("SELECT api_access_default FROM meta WHERE k = 1")[0]!;
-  return { apiAccessDefault: row.api_access_default === "org" ? "org" : DEFAULTS.apiAccessDefault, ci: ciSettings(sql) };
+  return { apiAccessDefault: row.api_access_default === "org" ? "org" : DEFAULTS.apiAccessDefault, slackFiles: slackFilesSetting(sql), ci: ciSettings(sql) };
 }
 
 export function slackAccessDefault(sql: Sql): SlackAccessDefault {
@@ -142,9 +143,12 @@ export function setSettings(sql: Sql, p: Principal, patch: OrgSettingsPatch): Re
   if (!(isMember(p) && p.admin)) return refusal("admin_required", 403, "Only an organization admin can change these settings.");
   const fields = patch && typeof patch === "object" && !Array.isArray(patch) ? Object.keys(patch) : null;
   if (!fields?.length) return refusal("invalid_request", 400, "The body names nothing to change.", { field: "" });
-  for (const field of fields) if (field !== "apiAccessDefault" && field !== "ci") return refusal("invalid_request", 400, `Unknown field ${field}.`, { field });
+  for (const field of fields) if (field !== "apiAccessDefault" && field !== "slackFiles" && field !== "ci") return refusal("invalid_request", 400, `Unknown field ${field}.`, { field });
   if (patch.apiAccessDefault !== undefined && patch.apiAccessDefault !== "owner" && patch.apiAccessDefault !== "org") {
     return refusal("invalid_request", 400, "apiAccessDefault is owner or org.", { field: "apiAccessDefault" });
+  }
+  if (patch.slackFiles !== undefined && patch.slackFiles !== "copy" && patch.slackFiles !== "link") {
+    return refusal("invalid_request", 400, "slackFiles is copy or link.", { field: "slackFiles" });
   }
   let ci: OrgCiSettings | null = null;
   if (patch.ci !== undefined) {
@@ -153,6 +157,7 @@ export function setSettings(sql: Sql, p: Principal, patch: OrgSettingsPatch): Re
     ci = checked.patch;
   }
   if (patch.apiAccessDefault !== undefined) sql.exec("UPDATE meta SET api_access_default = ? WHERE k = 1", patch.apiAccessDefault);
+  if (patch.slackFiles !== undefined) sql.exec("UPDATE meta SET slack_files = ? WHERE k = 1", patch.slackFiles);
   if (ci) applyCiPatch(sql, ci);
   return { ok: true, settings: settings(sql) };
 }
