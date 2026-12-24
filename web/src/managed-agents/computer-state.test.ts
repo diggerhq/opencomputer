@@ -5,33 +5,12 @@ import {
   computerSlackInstallSchema,
   type Computer,
   type ComputerAgent,
-  type ComputerSession,
   type ComputerStatus,
 } from './computer-api'
 import {
-  FAST_POLL_MS,
-  LIVE_SESSION_POLL_MS,
-  SESSION_POLL_MS,
-  SLOW_POLL_MS,
-  agentSummary,
-  computerPollInterval,
-  computerPresentation,
-  firstTaskLead,
-  linkedSlackUserLine,
-  exampleAsks,
   SETUP_STEPS,
   setupItemState,
   setupStep,
-  slackLinks,
-  relativeTime,
-  sessionPollInterval,
-  alreadyLinkedCopy,
-  firstSession,
-  firstTaskCopy,
-  bootProgress,
-  elapsedClock,
-  slackReturnFromSearch,
-  splitSessions,
 } from './computer-state'
 
 const computer: Computer = {
@@ -54,8 +33,6 @@ function status(overrides: Partial<ComputerStatus> = {}): ComputerStatus {
     ...overrides,
   }
 }
-
-const FORBIDDEN = /azure|aws|gcp|cloud|region|instance|vm\b|host/i
 
 describe('computer contract schemas', () => {
   it('parses the GET /computer body, with and without a computer', () => {
@@ -194,19 +171,3 @@ describe('the setup paywall (169)', () => {
   })
 })
 
-function session(
-  key: string,
-  status: ComputerSession['status'],
-  updatedAt: string,
-): ComputerSession {
-  return {
-    key,
-    title: key,
-    channelId: 'C1',
-    threadTs: '1.2',
-    ownerSlackUserId: null,
-    status,
-    updatedAt,
-    slackUrl: null,
-  }
-}

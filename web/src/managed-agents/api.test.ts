@@ -1,20 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { ApiError } from '@/api/client'
 import {
-  attachManagedProjectServiceConnection,
-  authorizeManagedLinearConnection,
   collectManagedAgentEventPages,
-  createManagedLinearConnection,
-  disconnectManagedLinearConnection,
-  displayManagedAgentName,
-  detachManagedProjectServiceConnection,
-  listManagedProjectServiceConnections,
-  listManagedLinearConnections,
   setManagedLinearCredentials,
   fetchManagedAgentWorkspaceObject,
-  latestManagedAgentModelRoute,
-  managedAgentModelRoute,
-  managedAgentRenderDebug,
 } from './api'
 
 afterEach(() => vi.restoreAllMocks())
