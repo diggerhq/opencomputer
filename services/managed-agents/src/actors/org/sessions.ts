@@ -262,9 +262,24 @@ export function createSession(
     tx.owe({ group: `usage:${id}`, call: "usage.created", body: { sessionId: id, createdAt: now } });
     // The thread it is under may now be told by this one (design 026 5.6).
     if (parent) tx.sendAccess(parent.id);
-    if (starter?.slack_thread_key) tx.owe({ group: id, call: "Slack.announce", body: { sessionId: id, parent: starter.id, brief: (body.input ?? "").slice(0, 280) } });
+    if (starter?.slack_thread_key) tx.owe({ group: id, call: "Slack.announce", body: { sessionId: id, parent: starter.id, brief: announcedBrief(body.input ?? "") } });
     return { ok: true, session: apiSession(sql, readSession(sql, id)!, p), place: null, duplicate: false };
   });
+}
+
+/**
+ * What a child's Slack announcement says: its input in whole lines, so the brief's link is never cut
+ * mid-URL, without the line that tells the child to read the brief. Only the first line is cut, when
+ * it alone is too long.
+ */
+export function announcedBrief(input: string, max = 1000): string {
+  const lines = input.split("\n").filter((l) => !l.startsWith("Read the brief first"));
+  let out = lines[0]!.slice(0, max);
+  for (const l of lines.slice(1)) {
+    if (out.length + 1 + l.length > max) break;
+    out += `\n${l}`;
+  }
+  return out;
 }
 
 /** `Slack.announce` answered: the child's thread key (spec 40.1). */

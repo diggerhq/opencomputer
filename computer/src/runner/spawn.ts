@@ -13,12 +13,13 @@
 import path from 'node:path';
 import { existsSync } from 'node:fs';
 import { execFile } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { promisify } from 'node:util';
 import { tool } from './tool.js';
 import { z } from 'zod';
 import { CloudError } from './cloud.js';
 import { underOf } from './threads.js';
-import { keyOf, refusal, said, type Work } from './work.js';
+import { refusal, said, type Work } from './work.js';
 import { NAME_RULE } from './harness/title.js';
 
 export const START_THREAD_TOOL = 'mcp__calvin__start_thread';
@@ -49,6 +50,10 @@ export async function checkBrief(cwd: string, brief: string): Promise<string | u
   return gh && `https://github.com/${gh}/blob/${head.replace(/^origin\//, '')}/${rel}${anchor ? `#${anchor}` : ''}`;
 }
 
+/** The Idempotency-Key of a start: the same caller, place, input and name are the same thread. */
+export const startKey = (own: string, parent: string | null, input: string, title: string | undefined): string =>
+  `start_thread:${createHash('sha256').update(JSON.stringify([own, parent, input, title ?? null])).digest('hex').slice(0, 32)}`;
+
 /** A server that does not yet take `parent` on `POST /sessions` (before 026): it refuses the field by name. */
 const noParent = (e: unknown) => e instanceof CloudError && e.code === 'invalid_request' && e.body?.error?.field === 'parent';
 
@@ -67,7 +72,7 @@ export function startThreadTool(cwd: () => string, w: Work) {
       brief: z.string().optional().describe('Workspace-relative path of the brief, with an optional anchor, e.g. docs/work/047-x.md#item-2'),
       under: z.string().optional().describe('Where it starts: omit for under this thread, "top" for the top level, or a top-level thread (cs_…)'),
     },
-    async ({ task, name, brief, under }, call) => {
+    async ({ task, name, brief, under }) => {
       if (/\n/.test(task.trim())) return said('task must be one line; the brief holds the rest', true);
       let briefUrl: string | undefined;
       try {
@@ -77,14 +82,18 @@ export function startThreadTool(cwd: () => string, w: Work) {
         // The task opens the input with no label: without a name, a server names the thread from its first line.
         const input = briefUrl ? `${task.trim()}\nBrief: ${brief!.trim()} (${briefUrl})\nRead the brief first; claim and report there.` : task.trim();
         const title = name?.trim() || undefined;
+        // Keyed on what is started, not on the tool call: an agent that calls again with the same thread (a
+        // retry, a doubled call) gets the one it started, not a second thread and a second Slack announcement.
+        const key = startKey(own, parent, input, title);
         const start = (withParent: boolean) =>
-          w.api.call('POST', '/sessions', { body: { input, ...(title ? { title } : {}), ...(withParent ? { parent } : {}) }, key: keyOf(call, withParent ? '' : 'unparented') });
+          w.api.call('POST', '/sessions', { body: { input, ...(title ? { title } : {}), ...(withParent ? { parent } : {}) }, key: withParent ? key : `${key}:unparented` });
         const r = await start(true).catch((e) => {
           if (parent === own && noParent(e)) return start(false);
           if (noParent(e)) throw new Error('this server starts threads only under the caller yet; start it without `under`');
           throw e;
         });
         const where = parent === own ? '' : parent ? ` under ${parent}` : ' at the top level';
+        if (r?.duplicate) return said(`Already started ${r?.session?.id ?? 'this thread'}${where}; no new thread.`);
         return said(`Started ${r?.session?.id ?? 'the thread'}${where}.${briefUrl ? ' It reads the brief and reports there.' : ''}`);
       } catch (e) {
         return said(`could not start the thread: ${refusal(e)}`, true);

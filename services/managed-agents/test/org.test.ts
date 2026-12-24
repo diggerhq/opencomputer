@@ -966,3 +966,15 @@ describe("Org: wakes and the Slack echo (spec 40.6)", () => {
     });
   });
 });
+
+import { announcedBrief } from "../src/actors/org/sessions.js";
+
+describe("a child's Slack announcement", () => {
+  it("keeps the brief's link whole and leaves out the line meant for the child", () => {
+    const url = `https://github.com/acme/kb/blob/main/work/${"x".repeat(200)}.md`;
+    const input = `Make every thread disposable\nBrief: work/x.md (${url})\nRead the brief first; claim and report there.`;
+    expect(announcedBrief(input)).toBe(`Make every thread disposable\nBrief: work/x.md (${url})`);
+    expect(announcedBrief(input, 100)).toBe("Make every thread disposable");
+    expect(announcedBrief("y".repeat(2000))).toHaveLength(1000);
+  });
+});
