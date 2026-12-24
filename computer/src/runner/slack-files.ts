@@ -31,6 +31,7 @@ import { mintId } from '../session-ids.js';
 import { fetchAttachments, safeName } from './attachments.js';
 import type { CloudApi } from './cloud.js';
 import type { PersonFile, Waiting } from './api/person-files.js';
+import type { SentFrom } from './api/tap.js';
 import { mimeOf } from './send-file.js';
 import { dropCopy, sentDir, writeMeta, type SentMeta } from './sent-copy.js';
 import { failRow, uploadToStore } from './store-upload.js';
@@ -81,6 +82,12 @@ export function personFiles(m: SlackFiles, surfaceId: string | undefined, author
   // Files of another conversation (a link, a forward, the replies above a mention): an entry, never a copy.
   for (const l of m.linked ?? []) if (l.ok) for (const f of l.attached ?? []) add(f);
   return out;
+}
+
+/** `from` with the turn's file entries, when it has any (design 022 5.3). */
+export function withPersonFiles<F extends Pick<SentFrom, 'surfaceId' | 'actor' | 'personFiles'>>(m: SlackFiles, from: F): F {
+  const people = personFiles(m, from.surfaceId, authorOf(from.actor?.id));
+  return people.length ? { ...from, personFiles: people } : from;
 }
 
 export interface CopyDeps {

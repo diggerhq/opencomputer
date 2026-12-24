@@ -68,8 +68,7 @@ import { log } from '../log.js';
 import { askKey, cloudApi } from './cloud.js';
 import { anchoredApi } from './anchor.js';
 import { redriveSent } from './sent-redrive.js';
-import type { Waiting } from './api/person-files.js';
-import { authorOf, copyPersonFiles as copySlackFiles, personFiles } from './slack-files.js';
+import { copyPersonFiles as copySlackFiles, withPersonFiles } from './slack-files.js';
 import type { Work } from './work.js';
 import { endDevices } from './device.js';
 import { createTelemetry } from '../telemetry/emitter.js';
@@ -354,7 +353,7 @@ async function link(b: Bound, a: RunnerApi | undefined = spec.api) {
   if (!a?.token || !s || api) return;
   // A suspend ends the session, so its devices stop first (device.ts endDevices). An idle exit or a restart
   // does not: Limrun's inactivity timeout ends an unused device, and the edge stops them when the thread is done.
-  api = await attachApi(a, s, { owner: b.owner, spec: b, redact: (t) => guard.redact(secrets.redact(t)), suspend: () => ((exiting = true), void endDevices(work).finally(quit)), slack: slackMessage, copyPersonFiles, attachments: apiAttachments, refusal: () => sub.refusal(), telemetry });
+  api = await attachApi(a, s, { owner: b.owner, spec: b, redact: (t) => guard.redact(secrets.redact(t)), suspend: () => ((exiting = true), void endDevices(work).finally(quit)), slack: slackMessage, copyPersonFiles: (t) => void copySlackFiles(t, { cwd: () => s!.info.cwd, sessionId: () => ss?.sessionId, api: () => work.api, slackToken: () => botToken, dir: () => attachmentsOf(ss!), uploading: (d) => hooks.uploading?.(d) }), attachments: apiAttachments, refusal: () => sub.refusal(), telemetry });
   // Files shared before a stop whose store upload did not finish (design 022 5.1), off the turn.
   void redriveSent(s.info.cwd, api.api.tap.files, work.api, (d) => hooks.uploading?.(d), (l) => s?.notes.add(l)).catch((e) => log.warn('send_file: re-drive failed:', e?.message ?? e));
   // A resume on a machine without them: the API attachments the conversation named come back at their paths, off the turn.
@@ -438,17 +437,6 @@ const slackMessage = (text: string, m: SlackTurn, from: SentFrom) => ordered.run
 const attachmentsOf = (b: Bound) => attachmentsDir(b.key, env.HOME || os.homedir());
 const lateNotes = { late: (note: string) => s?.notes.add(note) };
 
-// People's Slack files the agent took the turn of (design 022 5.3): into the store, off the turn, counted as uploads in the idle report.
-const copyPersonFiles = (taken: Waiting[]) =>
-  void copySlackFiles(taken, {
-    cwd: () => s!.info.cwd,
-    sessionId: () => ss?.sessionId,
-    api: () => work.api,
-    slackToken: () => botToken,
-    dir: () => attachmentsOf(ss!),
-    uploading: (d) => hooks.uploading?.(d),
-  });
-
 // An API message's attachments (work 126): fetched through the session's own attachment route with its key (`work.api`),
 // into the same directory and under the same rules as a Slack message's files.
 function apiAttachments(atts: ApiAttachment[]) {
@@ -479,9 +467,7 @@ async function handle(text: string, m: SlackTurn, from: SentFrom) {
   const files = [...(m.files ?? []), ...linkedFiles(linked)];
   const fetching = fetchAttachments(files, { slack: botToken }, attachmentsOf(ss), lateNotes);
   const atts = files.length ? turns.timed('attachments', fetching, { count: files.length }) : fetching;
-  // Each file an entry on the message's `message.received`, copied into the store if the agent takes the turn (design 022 5.3).
-  const people = personFiles(m, from.surfaceId, authorOf(from.actor.id));
-  await s.send(withLinked(text, linked), m.userId, atts, m.mentioned && m.mentionedInline ? 'inline' : m.mentioned, { ...from, ...(people.length ? { personFiles: people } : {}) }, owner ? 'owner' : 'driver');
+  await s.send(withLinked(text, linked), m.userId, atts, m.mentioned && m.mentionedInline ? 'inline' : m.mentioned, withPersonFiles(m, from), owner ? 'owner' : 'driver');
   // The Slack actor set the status to `processing` on receipt. A reply that only
   // answered an open prompt starts no turn, and nothing would clear it.
   if (!s.isBusy) void s.setStatus('active');
