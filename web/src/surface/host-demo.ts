@@ -14,8 +14,8 @@ import { inspectReply, withToolIO } from './demo-inspect'
 // write is never answered, so what it shows stays as the surface drew it.
 // A message sent to a thread is the one exception: the thread plays a scripted
 // turn (demo-turn.ts) over the socket, so sending and streaming can be watched.
-// `?fake=empty` is the same organization with nothing in it. `?fake=long` and
-// `?fake=tools` make one thread (LONG) a long one (demo-log.ts), read in pages
+// `?fake=empty` is the same organization with nothing in it. `?fake=long`,
+// `?fake=tools` and `?fake=running` make one thread (LONG) a long one (demo-log.ts), read in pages
 // the way the server answers them, each after a network's delay.
 //
 // Attachments (work 126) are the one thing the fake plays: a message of the

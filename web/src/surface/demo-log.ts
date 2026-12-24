@@ -1,12 +1,13 @@
 import type { ApiEvent } from '@opencomputer/sdk/computer'
 
-// A long thread for the demo host (`?fake=long`, `?fake=tools`), and the
+// A long thread for the demo host (`?fake=long`, `?fake=tools`,
+// `?fake=running`), and the
 // events read over it as SessionLog answers it (spec 37.1): forward from a
 // cursor, and backward from a cursor or a seq.
 // It is what opening and paging a long thread are looked at and tested with,
 // so its pages are the server's: the same bounds, cursors and flags.
 
-export type DemoShape = 'long' | 'tools'
+export type DemoShape = 'long' | 'tools' | 'running'
 
 const cur = (seq: number) => `e1.0.${seq}`
 const seqOf = (cursor: string) => Number(cursor.slice(cursor.lastIndexOf('.') + 1))
@@ -30,6 +31,7 @@ const STEPS = ['Read `ci.yml`', 'Search for `actions/cache`', 'Run `npm ci`', 'R
 /**
  * `long`: a thousand short turns, two thousand messages. `tools`: twenty of
  * those, then one turn of a thousand tool calls, which folds to a few rows.
+ * `running`: thirty turns, then one still running, its last run of steps open.
  */
 export function demoLog(sid: string, shape: DemoShape, me: string): ApiEvent[] {
   const events: ApiEvent[] = []
@@ -70,6 +72,27 @@ export function demoLog(sid: string, shape: DemoShape, me: string): ApiEvent[] {
     add(id, 'message.completed', { text: `${ANSWERS[i % ANSWERS.length]} (${i + 1})` })
     add(id, 'turn.completed', {})
     add(null, 'session.status_changed', { from: 'running', to: 'idle' })
+  }
+  if (shape === 'running') {
+    // Thirty turns, then one still running: runs of steps and thinking
+    // between short messages, the last run still open.
+    for (let i = 0; i < 30; i++) turn(i, i % 5 === 4 ? 2 : 0)
+    const id = 'tn_long_30'
+    add(id, 'message.received', { input: 'Set it up end to end.', ifBusy: 'queue', delivery: 'queued', interruptedTurnIds: [], declinedAskIds: [] }, { id: me, name: null, via: 'app', client: null })
+    add(null, 'session.status_changed', { from: 'idle', to: 'running' })
+    add(id, 'turn.started', { turn: { trigger: 'message' } })
+    for (let r = 0; r < 80; r++) {
+      for (let n = 0; n < 1; n++) {
+        add(id, 'reasoning.completed', { text: 'Weighing it.', durationMs: 1000 + n * 500 })
+        tool(id, n)
+      }
+      add(id, 'message.completed', { text: `${ANSWERS[r % ANSWERS.length]} [step ${r + 1}]` })
+    }
+    for (let n = 0; n < 60; n++) {
+      if (n % 3 === 0) add(id, 'reasoning.completed', { text: 'Weighing it.', durationMs: 1500 })
+      tool(id, n)
+    }
+    return events
   }
   if (shape === 'long') for (let i = 0; i < 1000; i++) turn(i, i % 5 === 4 ? 2 : 0)
   else {
