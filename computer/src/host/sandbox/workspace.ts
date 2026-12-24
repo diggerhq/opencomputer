@@ -55,6 +55,8 @@ export interface WorkspaceDeps {
   scripts(id: string): ScriptRunner;
   /** `containers.pid`: the running container's first process. */
   pid(id: string): Promise<number>;
+  /** `snapshots.restore` (work 183): the last snapshot of the thread laid back into the worktrees just added. Never rejects. */
+  restore?(id: string, r: SandboxRecord, names: string[]): Promise<Map<string, string>>;
 }
 
 export type SandboxWorkspace = ReturnType<typeof sandboxWorkspaces>;
@@ -181,6 +183,8 @@ export function sandboxWorkspaces(d: WorkspaceDeps) {
       const { added, failed } = await add(r, id, names, def).catch((e) => ({ added: {} as Repos, failed: new Map(names.map((name) => [name, errText(e)])) }));
       const addMs = Date.now() - t0;
       for (const [name, why] of failed) log.warn(`workspaces: ${name} left out of ${r.key}: ${why}`);
+      // A thread whose workspace was pruned (work 183): its worktrees as they were after its last turn.
+      if (d.restore && Object.keys(added).length) await d.restore(id, r, Object.keys(added));
       await unpack(id, r, [forkFile(r, added, addMs), ...rootFiles(def, Object.keys(added))]);
       const record = { ...need(id), repos: added };
       d.records.write(record);
