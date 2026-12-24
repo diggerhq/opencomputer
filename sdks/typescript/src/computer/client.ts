@@ -18,6 +18,7 @@ import { emitter, signal, type Emitter } from "./signal.js";
 import { Refused, type Channel, type Client, type ClientOptions, type Stream } from "./client-interface.js";
 import type { Row } from "./feed-rows.js";
 import type { UploadReply } from "./http-bodies.js";
+import type { ConnectionOptions } from "./session-objects.js";
 import type { Delta, ServerFrame } from "./socket-frames.js";
 
 interface Watch {
@@ -231,6 +232,19 @@ export function createClient(o: ClientOptions): Client {
         method: "PUT",
         headers: { "content-type": "application/json" },
         body: JSON.stringify(secret),
+      });
+      if (reply.status >= 300) throw refusal(reply);
+    },
+    async connectionOptions(sessionId, service) {
+      const reply = await ctx.request(`/sessions/${encodeURIComponent(sessionId)}/connections/${encodeURIComponent(service)}`);
+      if (reply.status >= 300) throw refusal(reply);
+      return reply.body as ConnectionOptions;
+    },
+    async grantConnection(sessionId, service, grant) {
+      const reply = await ctx.request(`/sessions/${encodeURIComponent(sessionId)}/connections/${encodeURIComponent(service)}`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(grant),
       });
       if (reply.status >= 300) throw refusal(reply);
     },

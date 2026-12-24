@@ -2,7 +2,7 @@
 
 import type { MutationArgs, MutationName } from "./mutation-table.js";
 import type { CreateSessionBody, FeedFrame, SettingsPatch, UploadReply } from "./http-bodies.js";
-import type { Answer, ApiEvent, IfBusy } from "./session-objects.js";
+import type { Answer, ApiEvent, ConnectionOptions, IfBusy } from "./session-objects.js";
 import type { ClientFrame, Delta, ServerFrame } from "./socket-frames.js";
 
 /**
@@ -209,6 +209,13 @@ export interface Client {
    * and never queued, so the value is never stored; throws `Refused` on an error reply.
    */
   setSecret(sessionId: string, name: string, secret: { value: string; file: boolean }): Promise<void>;
+  /** The caller's connections for `service` they may grant this session (`GET /sessions/{id}/connections/{service}`). */
+  connectionOptions(sessionId: string, service: string): Promise<ConnectionOptions>;
+  /**
+   * Grants one of the caller's connections to this session, or (its owner only) to all their threads
+   * (`POST /sessions/{id}/connections/{service}`); throws `Refused` on an error reply.
+   */
+  grantConnection(sessionId: string, service: string, grant: { connectionId: string; scope: "session" | "user" }): Promise<void>;
   /**
    * Writes a tar archive to `workspace/{name}` (`PUT /sessions/{id}/workspace/archive`), the way
    * `opc push` does; the session's next turn begins with a note that it arrived. Sent at once and
