@@ -196,6 +196,7 @@ export function webHost(o: {
   // The login expired while the page is open: off to log in again.
   signedOut: () => void
   billing?: string
+  connections?: string
 }): Host {
   const ws = `${location.protocol === 'https:' ? 'wss:' : 'ws:'}//${location.host}${o.api}/live`
   let out = false
@@ -204,6 +205,7 @@ export function webHost(o: {
     principal: o.principal,
     name: o.name,
     billing: o.billing,
+    connections: o.connections,
     api: {
       async fetch(path, init) {
         const reply = await fetch(`${o.api}${path}`, { ...init, credentials: 'include' })

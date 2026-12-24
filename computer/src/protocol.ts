@@ -83,6 +83,8 @@ export interface SlackFile {
   size?: number;
   url_private?: string;
   url_private_download?: string;
+  /** The file's page in Slack (design 022 5.3): what the app links a person's file to until its copy can be read. */
+  permalink?: string;
 }
 
 /** A row of the gateway's people table: who may use the instance. */
@@ -178,6 +180,8 @@ export interface SessionReport {
   sdkSessionId?: string;
   forkPath?: string;
   runnerVersion?: string;
+  /** The hash of the host-runner frames of the runner's release (host/release.ts `runnerWire`); absent: unknown. */
+  runnerWire?: string;
   model?: string;
   effort?: EffortLevel;
   speed?: Speed;
@@ -186,6 +190,7 @@ export interface SessionReport {
   /** Work 082: the harness the runner runs; absent = claude (so a Claude runner's report is unchanged). */
   harness?: HarnessName;
   subagents?: number; // work 084: running subagents (absent = 0); the host never idle-exits a runner with any
+  uploads?: number; // design 022 5.1: a shared file's uploads running (absent = 0); the same
 }
 
 export interface WorkspaceStatus {
@@ -381,8 +386,15 @@ export type GatewayToHost =
   | { t: 'credentials'; credentials: HostCredentials; models?: ModelRoutes }
   /** A session's secrets changed: the host passes them to its runner, if one is running. */
   | { t: 'secrets'; sessionKey: string; secrets: SessionSecret[] }
+  /** A connection was granted to a session (work 080, from the app): its runner closes the matching connection ask. */
+  | { t: 'connection-granted'; sessionKey: string; service: string }
   /** A push to a repository: fetch it in every workspace that has it (D4). */
   | { t: 'pushed'; repo: string; ref: string }
+  /**
+   * Someone is typing a new thread's first message (work 184): fetch their clones now. `person` is the directory the
+   * thread will run under (`owner.dir`). A hint, answered by nothing; hosts from before it ignore it.
+   */
+  | { t: 'refresh-clones'; person: string }
   | { t: 'token'; id: string; result?: GitHubToken; error?: string }
   /** Answers `preview` and `unpreview`; `error` is a sentence for the model. */
   | { t: 'previewed'; id: string; result?: PreviewResult; error?: string }
@@ -434,6 +446,8 @@ export type HostToRunner =
   | { t: 'secrets'; secrets: SessionSecret[] }
   | { t: 'secret-asked'; id: string; error?: string }
   | { t: 'connection-asked'; id: string; error?: string }
+  /** A connection to `service` was granted to this session: its open connection ask closes with the next message. */
+  | { t: 'connection-granted'; service: string }
   | { t: 'checked-out'; id: string; result?: CheckoutResult[]; error?: string }
   /**
    * A spare becomes this session's runner (work 069): its fork is complete.

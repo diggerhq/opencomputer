@@ -72,6 +72,6 @@ export { mayAttach, mayOpenTerminal } from '../api/session-access.js';
 /** The actor the relay stamps on a member's calls (API `Actor`): `via` from the client label. */
 export function actorFor(claims: WireClaims): { id: string; name: null; via: string; client: string | null } {
   const client = claims.client || null;
-  const via = client?.startsWith('opc/') ? 'opc' : client?.startsWith('dashboard') ? 'dashboard' : 'api';
+  const via = client?.startsWith('opc/') ? 'opc' : client?.startsWith('dashboard') ? 'app' : 'api';
   return { id: claims.member, name: null, via, client };
 }

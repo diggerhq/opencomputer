@@ -131,7 +131,7 @@ export function decodeConnectionButtonId(actionId: string): ButtonData | null {
   }
 }
 
-const isService = (s: unknown): s is string => typeof s === "string" && (CONNECTION_SERVICES as readonly string[]).includes(s);
+export const isService = (s: unknown): s is string => typeof s === "string" && (CONNECTION_SERVICES as readonly string[]).includes(s);
 
 export function serviceName(service: string): string {
   return { linear: "Linear", gmail: "Gmail", calendar: "Google Calendar", drive: "Google Drive", sheets: "Google Sheets" }[service] ?? service;

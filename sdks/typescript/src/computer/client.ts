@@ -1,8 +1,8 @@
 // `createClient` (section 42.1): the socket of section 38.3, the three streams, the write queue.
 //
 // Storage keys: `meta` (the client id), `queue/<ms>-<key>`, `att/<id>` (a pending attachment),
-// `feed/cursor`, `feed/row/<kind>/<id>`, and with `keepEvents` `ev/<session>/cursor` and
-// `ev/<session>/e/<seq>`. The bytes of a pending attachment are in memory only.
+// `feed/cursor`, `feed/row/<kind>/<id>`, and with `keepEvents` `ev/<session>` (the end
+// of its window) and `ev/recent` (the sessions kept). The bytes of a pending attachment are in memory only.
 //
 // Nothing starts before `ready`: a stream subscribed earlier starts then, and a write made earlier
 // throws (the queue comes from storage).
@@ -18,6 +18,7 @@ import { emitter, signal, type Emitter } from "./signal.js";
 import { Refused, type Channel, type Client, type ClientOptions, type Stream } from "./client-interface.js";
 import type { Row } from "./feed-rows.js";
 import type { UploadReply } from "./http-bodies.js";
+import type { ConnectionOptions } from "./session-objects.js";
 import type { Delta, ServerFrame } from "./socket-frames.js";
 
 interface Watch {
@@ -197,7 +198,10 @@ export function createClient(o: ClientOptions): Client {
     clock: clock.get,
     ready,
     feed: (kinds) => whenReady(() => feed.stream(kinds)),
-    events: (sessionId, opts) => whenReady(() => events.stream(sessionId, opts)),
+    events: (sessionId) => whenReady(() => events.stream(sessionId)),
+    earlier: (sessionId) => ready.then(() => events.earlier(sessionId)),
+    prefetch: (sessionId) => ready.then(() => events.prefetch(sessionId)),
+    held: (sessionId) => ready.then(() => events.held(sessionId)),
     deltas: (sessionId) => whenReady(() => deltas(sessionId)),
     mutate: (name, args) => queue.add({ kind: "mutation", name, args: args as Record<string, unknown> }),
     createSession(body) {
@@ -228,6 +232,19 @@ export function createClient(o: ClientOptions): Client {
         method: "PUT",
         headers: { "content-type": "application/json" },
         body: JSON.stringify(secret),
+      });
+      if (reply.status >= 300) throw refusal(reply);
+    },
+    async connectionOptions(sessionId, service) {
+      const reply = await ctx.request(`/sessions/${encodeURIComponent(sessionId)}/connections/${encodeURIComponent(service)}`);
+      if (reply.status >= 300) throw refusal(reply);
+      return reply.body as ConnectionOptions;
+    },
+    async grantConnection(sessionId, service, grant) {
+      const reply = await ctx.request(`/sessions/${encodeURIComponent(sessionId)}/connections/${encodeURIComponent(service)}`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(grant),
       });
       if (reply.status >= 300) throw refusal(reply);
     },

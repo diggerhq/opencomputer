@@ -57,6 +57,9 @@ function Shell({
   const listHidden = useS((s) => s.listHidden)
   const status = useS((s) => s.status)
   const needsYou = useList().needsYou
+  useEffect(() => {
+    if (ready) surface.host.ready?.()
+  }, [ready, surface])
   // The dashboard's theme (`.dark` on <html>), so the two toggles agree.
   const { dark, setDark } = useTheme()
 

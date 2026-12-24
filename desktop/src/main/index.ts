@@ -26,15 +26,15 @@ import {
   type Session,
   type WebContents,
 } from 'electron'
-import { APP_ORIGIN, IPC_PRINCIPAL, IPC_TO_MAIN, IPC_TO_PAGE, type Frame, type MainToPage, type Notice, type OpenTarget, type PageToMain } from '../shared/bridge'
+import { APP_ORIGIN, IPC_PRINCIPAL, IPC_TO_MAIN, IPC_WEB, IPC_TO_PAGE, SHELL_API, type Frame, type MainToPage, type Notice, type OpenTarget, type PageToMain } from '../shared/bridge'
 import { Auth } from './auth'
-import { builtinVersion, chooseBundle, fetchBundle } from './bundle'
-import { edgeUrl, LIVE_PATH, START_HOTKEY, UI_BUNDLE_KEY, UPDATE_URL } from './config'
+import { edgeUrl, LIVE_PATH, START_HOTKEY, uiBundleKey, UPDATE_URL } from './config'
 import { locationTarget, parseDeepLink } from './deeplink'
 import { Router } from './router'
 import { createHandler } from './scheme'
 import { LiveSocket } from './socket'
 import { autoUpdater } from 'electron-updater'
+import { UI_TIMES, UiUpdates } from './ui-updates'
 import { channelOf, CHECK_EVERY_MS, menuLabel, Updates } from './updates'
 
 const APP = `${APP_ORIGIN}/`
@@ -114,19 +114,36 @@ async function main(): Promise<void> {
   const builtin = (app.isPackaged || process.env.OC_UI !== 'placeholder') && existsSync(join(packagedUi, 'index.html')) ? packagedUi : placeholder
   const uiRoot = join(userData, 'ui')
   mkdirSync(uiRoot, { recursive: true })
-  const bundle = chooseBundle(uiRoot, builtin, builtinVersion(builtin), UI_BUNDLE_KEY)
-  setTimeout(() => {
-    fetchBundle({ root: uiRoot, base: `${edge}/desktop/ui`, keyPem: UI_BUNDLE_KEY, newerThan: bundle.version, fetch: (i, init) => net.fetch(i as string, init) }).catch(() => {
-      // Used at next launch if it arrives; the copy in hand keeps serving.
-    })
-  }, 10_000)
+  let leftAt = Date.now()
+  const ui = new UiUpdates({
+    root: uiRoot,
+    builtin,
+    base: `${edge}/desktop/ui`,
+    keyPem: uiBundleKey(app.isPackaged),
+    shell: SHELL_API,
+    fetch: (input, init) => net.fetch(input as string, init),
+    reload: () => {
+      if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.reload()
+      setAbout()
+    },
+    awayFor: () => {
+      const win = mainWindow
+      if (!win || win.isDestroyed() || !win.isVisible() || win.isMinimized()) return Infinity
+      return win.isFocused() ? 0 : Date.now() - leftAt
+    },
+    shellTooOld: () => {
+      if (updates.state.kind !== 'unsupported') updates.check()
+    },
+    // A test cannot wait half a minute for each step.
+    times: !app.isPackaged && process.env.OC_UI_FAST ? { ...UI_TIMES, first: 500, tick: 250, look: 500, trial: 3000 } : UI_TIMES,
+  })
 
   const ses: Session = session.fromPartition(PARTITION)
   ses.protocol.handle(
     'oc',
     createHandler({
       edge,
-      uiDir: () => bundle.dir,
+      uiDir: () => ui.dir,
       shellDir: join(app.getAppPath(), 'dist', 'shell'),
       signedIn: () => auth.principal !== null,
       token: () => auth.token(),
@@ -247,9 +264,16 @@ async function main(): Promise<void> {
     })
     win.on('closed', () => {
       forget(wc)
+      ui.unloaded()
       mainWindow = null
     })
-    wc.on('did-navigate', () => (listening = false))
+    wc.on('did-navigate', () => {
+      listening = false
+      if (auth.principal && onApp(wc)) ui.loaded()
+      else ui.unloaded()
+    })
+    win.on('focus', () => ui.focused())
+    win.on('blur', () => (leftAt = Date.now()))
     void win.loadURL(homeUrl())
     return win
   }
@@ -384,6 +408,10 @@ async function main(): Promise<void> {
   ipcMain.on(IPC_PRINCIPAL, (event) => {
     event.returnValue = trusted(event) && onApp(event.sender) ? auth.principal : null
   })
+  // The web app's origin, for the pages the surface opens in the browser (billing, connections).
+  ipcMain.on(IPC_WEB, (event) => {
+    event.returnValue = trusted(event) && onApp(event.sender) ? edge : null
+  })
 
   const isString = (v: unknown, max: number): v is string => typeof v === 'string' && v.length <= max
   const isBackup = (v: unknown): v is 'queue' | 'drafts' => v === 'queue' || v === 'drafts'
@@ -438,6 +466,12 @@ async function main(): Promise<void> {
       case 'badge':
         if (Number.isInteger(msg.count) && msg.count >= 0) badge(Math.min(msg.count, 9999))
         return
+      case 'ready':
+        if (wc === mainWindow?.webContents) ui.ready()
+        return
+      case 'busy':
+        if (wc === mainWindow?.webContents) ui.setBusy(msg.busy === true)
+        return
       case 'notify': {
         const n = msg.n
         if (!n || !isString(n.threadId, 64) || !isString(n.title, 256) || !isString(n.body, 1024)) return
@@ -486,7 +520,12 @@ async function main(): Promise<void> {
   // ---- Updates (spec section 24.1) ----
 
   const version = app.getVersion()
-  app.setAboutPanelOptions({ applicationName: app.name, applicationVersion: version, version: '', copyright: 'Copyright © OpenComputer', website: 'https://opencomputer.dev' })
+  // The UI's version is its commit's time (work 186).
+  const uiDate = () => (ui.version ? `UI of ${new Date(ui.version * 1000).toISOString().slice(0, 16).replace('T', ' ')} UTC` : '')
+  function setAbout(): void {
+    app.setAboutPanelOptions({ applicationName: app.name, applicationVersion: version, version: uiDate(), copyright: 'Copyright © OpenComputer', website: 'https://opencomputer.dev' })
+  }
+  setAbout()
   const updates = new Updates(
     autoUpdater,
     version,
@@ -514,7 +553,7 @@ async function main(): Promise<void> {
   }
   function about(): void {
     if (process.platform === 'darwin') return app.showAboutPanel()
-    void dialog.showMessageBox({ type: 'info', message: app.name, detail: `Version ${version}\nCopyright © OpenComputer`, buttons: ['OK'] })
+    void dialog.showMessageBox({ type: 'info', message: app.name, detail: `Version ${version}\n${uiDate() ? `${uiDate()}\n` : ''}Copyright © OpenComputer`, buttons: ['OK'] })
   }
 
   // ---- The menu ----
@@ -555,7 +594,7 @@ async function main(): Promise<void> {
           ],
         },
         { role: 'editMenu' as const },
-        { label: 'View', submenu: [{ role: 'resetZoom' as const }, { role: 'zoomIn' as const }, { role: 'zoomOut' as const }, { type: 'separator' as const }, { role: 'togglefullscreen' as const }, ...(app.isPackaged ? [] : [{ role: 'reload' as const }, { role: 'toggleDevTools' as const }])] },
+        { label: 'View', submenu: [{ label: 'Reload', accelerator: 'CommandOrControl+R', click: () => void ui.reloadNow() }, { type: 'separator' as const }, { role: 'resetZoom' as const }, { role: 'zoomIn' as const }, { role: 'zoomOut' as const }, { type: 'separator' as const }, { role: 'togglefullscreen' as const }, ...(app.isPackaged ? [] : [{ role: 'toggleDevTools' as const }])] },
         { role: 'windowMenu' as const },
         // On a Mac these are in the app's menu.
         ...(process.platform === 'darwin' ? [] : [{ label: 'Help', submenu: [updateItem, { type: 'separator' as const }, { label: `About ${app.name}`, click: about }] }]),
@@ -576,6 +615,7 @@ async function main(): Promise<void> {
 
   createMainWindow()
   if (auth.principal) signedIn()
+  ui.start()
   if (updates.state.kind !== 'unsupported') {
     autoUpdater.setFeedURL({ provider: 'generic', url: UPDATE_URL, channel: channelOf(version), useMultipleRangeRequest: false })
     autoUpdater.autoDownload = true

@@ -6,13 +6,15 @@ import { matchApiRoute } from "../src/http/api/route-table.js";
 import { writeParams } from "../src/http/api/session-input.js";
 import { ComputerKeys } from "../src/actors/computer/held-for-org/keys/keys.js";
 import type { CalvinGatewayToHost } from "../src/host-protocol/frames.js";
-import type { CalvinPerson } from "../src/host-protocol/person.js";
+import { type CalvinPerson, personForMember } from "../src/host-protocol/person.js";
 import type { AppendResult, EpochTail, RecoverInput, RecoverResult } from "../src/actors/session-log/contract.js";
 import type { ApiRequest } from "../src/actors/computer/contract.js";
 import {
   ComputerSessionsApi,
+  type Ahead,
   GAP_CLOSE_INTERVAL_MS,
   RECOVER_AFTER_MS,
+  PREPARE_WAITS_MS,
 } from "../src/actors/computer/session-drain.js";
 import { ApiTelemetry } from "../src/actors/computer/telemetry/api.js";
 import { createTelemetry } from "../src/telemetry/emitter.js";
@@ -145,6 +147,7 @@ const entry = (id: string, kind: InboxKind, body: unknown = {}): InboxEntry => (
   actor: { subject: OWNER, kind: "key", via: "opc", admin: false },
   trace: null,
   at: 0,
+  surfaceId: null,
 });
 
 const event = (seq: number, sessionId = SID): ApiEvent => ({
@@ -158,7 +161,7 @@ const event = (seq: number, sessionId = SID): ApiEvent => ({
   data: {},
 });
 
-function fixture(options: { protocol?: number | null; status?: "ready" | "asleep" | "not_set_up"; admitted?: boolean | "throws"; ticketKey?: boolean; wireUrl?: string; events?: Record<string, any>[]; telemetry?: ApiTelemetry; routeSession?: SessionsApiDeps["routeSession"]; planRefusal?: string; secretsFor?: SessionsApiDeps["secretsFor"] } = {}) {
+function fixture(options: { protocol?: number | null; status?: "ready" | "asleep" | "not_set_up"; admitted?: boolean | "throws"; ticketKey?: boolean; wireUrl?: string; events?: Record<string, any>[]; telemetry?: ApiTelemetry; ahead?: Ahead; routeSession?: SessionsApiDeps["routeSession"]; planRefusal?: string; secretsFor?: SessionsApiDeps["secretsFor"] } = {}) {
   const sql = sqlStorage();
   sql.exec(`
     CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -180,7 +183,7 @@ function fixture(options: { protocol?: number | null; status?: "ready" | "asleep
   const recovers: number[] = [];
   const pendingWork: Promise<unknown>[] = [];
   let clock = 1_800_000_000_000;
-  const state = { protocol: options.protocol === undefined ? 6 : options.protocol, wakes: 0, admissions: [] as string[], otherOwed: [] as Array<[string, unknown]>, links: new Map<string, string>() };
+  const state = { protocol: options.protocol === undefined ? 6 : options.protocol, wakes: 0, aheads: 0, admissions: [] as string[], otherOwed: [] as Array<[string, unknown]>, links: new Map<string, string>() };
   const settings = new Map<string, string>();
   const env = {
     SESSION_LOG: { getByName: (id: string) => logOf(id) },
@@ -222,7 +225,11 @@ function fixture(options: { protocol?: number | null; status?: "ready" | "asleep
     admitted: async (row) => {
       state.admissions.push(row.sessionId);
       if (options.admitted === "throws") throw new Error("billing down");
-      return options.admitted ?? true;
+      return options.admitted === false ? { refused: "Your organization is out of credits." } : true;
+    },
+    wakeAhead: async () => {
+      state.aheads++;
+      return options.ahead ?? "up";
     },
     sendOwed: async (call, body) => void state.otherOwed.push([call, body]),
     slackPerson: (slackUserId): CalvinPerson => ({ slackUserId, name: "Owner", gitName: "Owner via Computer", gitEmail: "owner@example.com" }) as CalvinPerson,
@@ -368,6 +375,46 @@ describe("writes: every one through the inbox and the drain (spec 36.2, 36.3)", 
       [{ input: "no file", ifBusy: "queue", sessionId: SID, turnId: "tn_4m8q2x7c1v9c" }, undefined],
     ]);
     expect(frames[1]).not.toHaveProperty("attachments");
+  });
+
+  it("a message's surface and the session's set ride on the frame (design 022 3.1); a frame names neither before Org gave them", async () => {
+    const f = fixture();
+    await created(f);
+    f.answers.set("turns.send", () => ({ result: { turn: {}, delivery: "started", duplicate: false, seq: 1 } }));
+    f.logOf(SID).entries = [entry("tn_4m8q2x7c1v9b", "turn", { input: "before", ifBusy: "queue" })];
+    await f.api.drain(SID);
+    expect(f.frames("api")[0]).not.toHaveProperty("surfaceId");
+    expect(f.frames("api")[0]).not.toHaveProperty("surfaces");
+    const surfaces = [{ id: "sf_aaaaaaaaaaaaaaaa", kind: "app", link: { slack: null, client: null }, since: "2026-11-30T00:00:00.000Z" }];
+    f.api.setSurfaces(SID, surfaces);
+    f.logOf(SID).entries = [{ ...entry("tn_4m8q2x7c1v9c", "turn", { input: "after", ifBusy: "queue" }), surfaceId: "sf_aaaaaaaaaaaaaaaa" }];
+    await f.api.drain(SID);
+    expect(f.frames("api")[1]).toMatchObject({ surfaceId: "sf_aaaaaaaaaaaaaaaa", surfaces, actor: { via: "opc" } });
+    // Beside `params`, not in them: an older runner reads the frame's fields it knows and refuses an unknown param.
+    expect(f.frames("api")[1]!.params).toEqual({ input: "after", ifBusy: "queue", sessionId: SID, turnId: "tn_4m8q2x7c1v9c" });
+  });
+
+  it("a set shorter than the one kept is a late read and is ignored: a surface is never removed (X20)", async () => {
+    const f = fixture();
+    await created(f);
+    f.answers.set("turns.send", () => ({ result: { turn: {}, delivery: "started", duplicate: false, seq: 1 } }));
+    const app = { id: "sf_aaaaaaaaaaaaaaaa", kind: "app", link: { slack: null, client: null }, since: "2026-11-30T00:00:00.000Z" };
+    const opc = { id: "sf_bbbbbbbbbbbbbbbb", kind: "opc", link: { slack: null, client: null }, since: "2026-11-30T00:01:00.000Z" };
+    f.api.setSurfaces(SID, [app, opc]);
+    f.api.setSurfaces(SID, [app]);
+    f.logOf(SID).entries = [entry("tn_4m8q2x7c1v9b", "turn", { input: "hi", ifBusy: "queue" })];
+    await f.api.drain(SID);
+    expect(f.frames("api")[0]!.surfaces).toEqual([app, opc]);
+  });
+
+  it("an entry a person wrote from the app before the rename goes as `app` (X14)", async () => {
+    const f = fixture();
+    await created(f);
+    f.answers.set("turns.send", () => ({ result: { turn: {}, delivery: "started", duplicate: false, seq: 1 } }));
+    const old = entry("tn_4m8q2x7c1v9b", "turn", { input: "hi", ifBusy: "queue" });
+    f.logOf(SID).entries = [{ ...old, actor: { ...old.actor, via: "dashboard" } }];
+    await f.api.drain(SID);
+    expect(f.frames("api")[0]!.actor.via).toBe("app");
   });
 
   it("a Slack turn routes its model as the Slack user who posted it; a body from any other caller names nobody", async () => {
@@ -750,6 +797,39 @@ describe("telemetry hooks (work 084 instrumentation): one event per unit of work
     expect(r.events[0]!.data).toHaveProperty("do_pre_ms");
     expect(r.events[1]!.data).toMatchObject({ kind: "gap_4010", epoch: 1 });
     expect(r.events[2]).toMatchObject({ outcome: "failed", error_code: "gap" });
+  });
+
+  it("prepare asks a running machine for the caller's clones, and says what became of it on prepare.asked", async () => {
+    const r = recorded();
+    const ask = async (options: Parameters<typeof fixture>[0], by = caller()) => {
+      const f = fixture({ telemetry: r.telemetry, ...options });
+      const reply = await f.api.handle(by, { op: "prepare" });
+      expect(reply.status).toBe(202);
+      await tick();
+      return { ...(reply.body as object), result: r.events.filter((e) => e.event_name === "prepare.asked").at(-1)!.data.result, aheads: f.state.aheads, frames: f.frames("refresh-clones") };
+    };
+    const c = caller();
+    const agent: ApiRequest = { ...c, principal: { ...c.principal, kind: "agent", via: "agent", audiences: [], session: SID } };
+    expect(await ask({})).toEqual({ computer: "up", result: "asked", aheads: 1, frames: [{ t: "refresh-clones", person: personForMember(OWNER).dir }] });
+    expect(await ask({ protocol: null })).toEqual({ computer: "up", result: "starting", aheads: 1, frames: [] });
+    for (const ahead of ["waking", "asleep", "not_set_up"] as const) expect(await ask({ protocol: null, ahead })).toEqual({ computer: ahead, result: ahead, aheads: 1, frames: [] });
+    expect(await ask({}, agent)).toEqual({ computer: null, result: "not_member", aheads: 0, frames: [] });
+  });
+
+  it("who typed while the machine woke is told to its host at hello, once, and not when that is long ago", async () => {
+    const f = fixture({ protocol: null, ahead: "waking" });
+    await f.api.handle(caller(), { op: "prepare" });
+    await f.api.handle(caller(), { op: "prepare" });
+    f.state.protocol = 6;
+    f.api.onHello();
+    f.api.onHello();
+    expect(f.frames("refresh-clones")).toEqual([{ t: "refresh-clones", person: personForMember(OWNER).dir }]);
+    f.state.protocol = null;
+    await f.api.handle(caller(), { op: "prepare" });
+    f.advance(PREPARE_WAITS_MS);
+    f.state.protocol = 6;
+    f.api.onHello();
+    expect(f.frames("refresh-clones")).toHaveLength(1);
   });
 
   it("a ticket is one ticket.minted", async () => {

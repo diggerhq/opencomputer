@@ -29,7 +29,7 @@ async function withActor<T>(name: string, fn: (org: OrgDurableObject, sql: Sql, 
     const calls: Calls = [];
     const rec = (call: string) => async (...args: unknown[]) => void calls.push([call, ...args]);
     org.out = {
-      computer: () => ({ start: rec("Computer.start"), stop: rec("Computer.stop"), setAccess: rec("Computer.setAccess"), changed: rec("Computer.changed"), accessCarry: async () => ({ accessDefault: null, apiAccessDefault: null }) }),
+      computer: () => ({ start: rec("Computer.start"), stop: rec("Computer.stop"), setAccess: rec("Computer.setAccess"), setSurfaces: rec("Computer.setSurfaces"), changed: rec("Computer.changed"), accessCarry: async () => ({ accessDefault: null, apiAccessDefault: null }) }),
       log: () => ({ setAccess: rec("SessionLog.setAccess"), destroy: rec("SessionLog.destroy"), accept: async (_p, entry) => ({ ok: true, id: entry.id, duplicate: false, outcome: { state: "waiting" } }) }),
       slack: () => ({ announce: async () => ({ threadKey: "T1:C1:1.2" }), notify: rec("Slack.notify") }),
       live: () => ({ publish: async () => ({ head: "" }) }),

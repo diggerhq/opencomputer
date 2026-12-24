@@ -1,9 +1,9 @@
-import type { ApiEvent, Ask, AttachmentRef, InboxEntry, NeedRow, OpRow, Pending, PendingAttachment, Subagent } from '@opencomputer/sdk/computer'
-import { sayFailure } from './failure-text'
+import type { ApiEvent, Ask, AttachmentRef, AttachmentShared, InboxEntry, NeedRow, OpRow, Pending, PendingAttachment, Subagent } from '@opencomputer/sdk/computer'
+import { OUT_OF_CREDITS, sayFailure } from './failure-text'
 
 // Folds a session's events into what a conversation shows: people's messages,
 // the agent's replies, its steps as single lines, its asks, and the subagents
-// it launched with their own steps. Types it does
+// it launched with their own steps, and the files it sent. Types it does
 // not know are skipped, as the API asks of every client.
 
 // Where a message was written, when it was not here.
@@ -23,6 +23,7 @@ export type Item =
       at: string
       state?: Delivery
       reason?: string
+      fix?: Fix
       behind?: Behind
       attachments?: ItemAttachment[]
     }
@@ -32,11 +33,19 @@ export type Item =
   // order, drawn as one line (see buildTranscript).
   | { kind: 'work'; key: string; entries: Entry[]; settled: boolean; ms: number | null; at: string }
   | { kind: 'ask'; key: string; ask: Ask; at: string }
+  // A file the agent sent (design 022 5.1), drawn where it was sent; one from a
+  // subagent names its run. Whether its bytes can be read is the store's row.
+  | { kind: 'file'; key: string; file: AttachmentShared; run: string | null; at: string }
   // Subagents launched one after another, drawn as one group of rows (work
   // 148), where the first was launched. Its key is the first one's.
   | { kind: 'subagents'; key: string; subs: SubRow[]; at: string }
   // A line that is not a message: a structural change, "Stopped", a failure.
-  | { kind: 'line'; key: string; text: string; tone: 'muted' | 'error'; at: string; undo?: string; undone?: boolean }
+  | { kind: 'line'; key: string; text: string; tone: 'muted' | 'error'; at: string; undo?: string; undone?: boolean; fix?: Fix }
+
+// The way out a failure line offers (work 164): `credits`, out of credits (add
+// credits, or connect the organization's own key); `keys`, the model refused
+// the key the turn ran on (see the connected keys).
+export type Fix = 'credits' | 'keys'
 
 // Where the person's own message is on its way to the agent (work 134). No
 // state: the agent has read it, and it is drawn where it did.
@@ -93,6 +102,11 @@ const withoutSlackHeader = (text: string | null): string | null =>
 // stays in view, in place, from its first streamed token; what it does between
 // its messages (steps, thinking) is work, one line per run (see lines). A turn
 // is laid out in order as it goes, so nothing it does later moves what is drawn.
+//
+// An item is created, keyed and placed by its first event; later events only
+// update it (work 139). So the events may be the log's end, starting anywhere:
+// what is built from them is the end of what the whole log builds, and the
+// events before them, arriving later, add items above and move none.
 //
 // `me`: the person looking. `open`: the text still streaming, drawn as the
 // message it will become, under the same key.
@@ -176,13 +190,15 @@ export function buildTranscript(events: readonly ApiEvent[], me?: string, open?:
       case 'tool.failed': {
         // A subagent's steps are its own; other nested calls are not shown.
         const sub = subs.get(str(d.subagentId) ?? '')
-        if (!sub && d.parentCallId) break
+        if (!sub && (d.parentCallId || d.subagentId)) break
         const callId = str(d.callId) ?? e.id
         const status = e.type === 'tool.started' ? 'running' : e.type === 'tool.completed' ? 'done' : 'failed'
         if (!sub && status === 'running') running.set(callId, { title: str(d.title) ?? str(d.toolName) ?? 'Tool', since: e.createdAt, turnId: e.turnId ?? '' })
         else running.delete(callId)
         let step = steps.get(callId)
         if (step) step.status = status
+        // A call that began before these events belongs to an item above them.
+        else if (status !== 'running') break
         else {
           step = { kind: 'step', key: `step-${callId}`, title: str(d.title) ?? str(d.toolName) ?? 'Tool', status }
           steps.set(callId, step)
@@ -206,7 +222,7 @@ export function buildTranscript(events: readonly ApiEvent[], me?: string, open?:
             seen.activity = null
             for (const s of seen.steps) if (s.status === 'running') s.status = 'done'
           }
-        } else {
+        } else if (e.type === 'subagent.started') {
           const item: Sub = { kind: 'subagent', key: `sa-${a.id}`, sub: a, steps: [], activity: a.activity ?? null, before: [], at: e.createdAt }
           subs.set(a.id, item)
           items.push(item)
@@ -219,11 +235,18 @@ export function buildTranscript(events: readonly ApiEvent[], me?: string, open?:
         if (!ask) break
         const seen = asks.get(ask.id)
         if (seen) seen.ask = ask
-        else {
+        else if (e.type === 'ask.opened') {
           const item = { kind: 'ask' as const, key: `ask-${ask.id}`, ask, at: e.createdAt }
           asks.set(ask.id, item)
           items.push(item)
         }
+        break
+      }
+      case 'attachment.shared': {
+        const file = d as unknown as AttachmentShared
+        if (!file.attachment?.id) break
+        const run = file.subagentId ? (subs.get(file.subagentId)?.sub.name ?? 'a subagent') : null
+        items.push({ kind: 'file', key: `fl-${file.attachment.id}`, file, run, at: e.createdAt })
         break
       }
       case 'reasoning.completed': {
@@ -243,7 +266,11 @@ export function buildTranscript(events: readonly ApiEvent[], me?: string, open?:
       case 'turn.failed': {
         settle(e.turnId, e.createdAt)
         const err = d.error as { message?: unknown } | undefined
-        items.push({ kind: 'line', key: e.id, text: str(err?.message) ?? 'The turn failed.', tone: 'error', at: e.createdAt })
+        const message = str(err?.message)
+        // The harness's own word for a key the provider refused (work 164).
+        if (message && /authentication_failed|invalid api key|invalid x-api-key/i.test(message))
+          items.push({ kind: 'line', key: e.id, text: 'The model provider refused the key this turn ran on.', tone: 'error', at: e.createdAt, fix: 'keys' })
+        else items.push({ kind: 'line', key: e.id, text: message ?? 'The turn failed.', tone: 'error', at: e.createdAt })
         // Steers its turn did not take start the next one.
         read((u) => !u.queued && u.turnId === e.turnId, e.createdAt)
         break
@@ -411,9 +438,18 @@ export function unsent(
     }
   }
   for (const i of inbox) {
-    if (i.kind !== 'turn' || seen.has(i.id) || mine.has(i.id) || !i.text) continue
+    if (i.kind !== 'turn' || mine.has(i.id) || !i.text) continue
     if (i.by.startsWith('agent:') || i.by === 'platform') continue
-    out.push({ kind: 'user', key: i.id, text: i.text, author: null, at: i.at, state: i.error ? 'failed' : 'queued', reason: i.error ? sayFailure({ code: i.error, reason: i.message ?? '' }) : undefined })
+    const reason = i.error ? sayFailure({ code: i.error, reason: i.message ?? '' }) : undefined
+    const fix: Fix | undefined = i.error && OUT_OF_CREDITS.has(i.error) ? 'credits' : undefined
+    // Already drawn as received (a Slack message is, before admission): say
+    // under it that the agent never took it on, or nothing would (work 164).
+    if (seen.has(i.id)) {
+      if (i.error)
+        out.push({ kind: 'line', key: `${i.id}:refused`, text: `Not taken on · ${reason}`, tone: 'error', at: i.at, fix })
+      continue
+    }
+    out.push({ kind: 'user', key: i.id, text: i.text, author: null, at: i.at, state: i.error ? 'failed' : 'queued', reason, fix })
   }
   return out
 }

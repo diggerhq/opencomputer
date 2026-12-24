@@ -34,7 +34,11 @@ const FAKE_ALLOWED = import.meta.env.DEV || import.meta.env.VITE_PREVIEW === '1'
 async function makeHost(fake: string | null, user: AuthUser): Promise<Host> {
   if (FAKE_ALLOWED && (fake !== null || import.meta.env.VITE_PREVIEW === '1')) {
     const { demoHost } = await import('./host-demo')
-    return demoHost({ base: BASE, empty: fake === 'empty' })
+    return demoHost({
+      base: BASE,
+      empty: fake === 'empty',
+      long: fake === 'long' || fake === 'tools' ? fake : undefined,
+    })
   }
   const [principal, { webHost }] = await Promise.all([
     principalOf(user),
@@ -47,6 +51,7 @@ async function makeHost(fake: string | null, user: AuthUser): Promise<Host> {
     base: BASE,
     signedOut: () => void login(),
     billing: '/billing',
+    connections: '/managed-agents/connections',
   })
 }
 

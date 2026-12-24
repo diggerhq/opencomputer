@@ -1,7 +1,7 @@
 // Computer's contract (spec 36.3): the RPC methods the other actors call on a machine's Computer, and
 // their values. Implemented in durable-object.ts. Types only; nothing here runs.
 
-import type { SessionSettings } from "../../api-objects/objects.js";
+import type { SessionSettings, SessionSurface } from "../../api-objects/objects.js";
 import type { Access, Principal } from "../../auth/principal.js";
 import type { RoleSpec, SessionRow } from "../org/contract.js";
 import type { AssertedApiKey } from "../../edge/auth.js";
@@ -38,6 +38,8 @@ export interface ComputerRpc {
   setAccess(sessionId: string, access: Access, admins: string[]): Promise<void>;
   /** Once: the organization's default access as this Computer held it (settings `accessDefault`, `apiAccessDefault`); null where it held none. */
   accessCarry(): Promise<AccessCarry>;
+  /** A session's surfaces (design 022 3.1): kept, and sent with its next `api` frame. */
+  setSurfaces(sessionId: string, surfaces: SessionSurface[]): Promise<void>;
   /** Org: the knowledge repository; Slack: people or credentials. */
   changed(source: "org" | "slack"): Promise<void>;
 
@@ -138,8 +140,15 @@ export interface ApiRequest {
   userAgent?: string | null;
 }
 
+/** A thread's connection ask, answered in the app (work 080): its owner's connections, and a grant. */
+export type ConnectionsApiOp =
+  | { op: "connections.session.get"; sessionId: string; service: string }
+  | { op: "connections.session.grant"; sessionId: string; service: string; body: unknown };
+
 export type ApiOp =
   | { op: "me" }
+  /** Work 184: the person is typing a new thread's first message; the machine fetches their clones, woken for it when parked. */
+  | { op: "prepare" }
   | { op: "ticket"; body: unknown };
 
 /** Inspect's computer read (work 026, 7.3): the machine's state and size and the thread's runner, never waking it. */

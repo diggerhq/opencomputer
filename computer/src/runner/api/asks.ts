@@ -38,7 +38,11 @@ export type Resolution =
   | { how: 'dismissed'; message?: string; actor: Actor };
 
 /** What a prompt registers: the ask's body, and how to act on an answer that came from elsewhere. */
-export type AskSpec = (Pick<Ask, 'approval'> & { kind: 'approval' }) | (Pick<Ask, 'question'> & { kind: 'question' }) | (Pick<Ask, 'secret'> & { kind: 'secret' });
+export type AskSpec =
+  | (Pick<Ask, 'approval'> & { kind: 'approval' })
+  | (Pick<Ask, 'question'> & { kind: 'question' })
+  | (Pick<Ask, 'secret'> & { kind: 'secret' })
+  | { kind: 'connection'; connection: NonNullable<Ask['connection']> };
 
 /** A prompt's hold on its ask. */
 export interface AskHandle {
@@ -72,6 +76,7 @@ const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
 export class Asks {
   private all = new Map<string, Entry>();
   private availableSecrets: readonly string[] = [];
+  private grantedServices = new Set<string>();
 
   constructor(private j: AskJournal) {}
 
@@ -94,6 +99,7 @@ export class Asks {
       approval: spec.kind === 'approval' ? spec.approval : null,
       question: spec.kind === 'question' ? spec.question : null,
       secret: spec.kind === 'secret' ? spec.secret : null,
+      ...(spec.kind === 'connection' ? { connection: spec.connection } : {}),
     };
     const e: Entry = { ask, seq: 0, resolve };
     this.all.set(ask.id, e);
@@ -128,11 +134,17 @@ export class Asks {
     this.availableSecrets = names;
   }
 
-  /** Close requests when the next message actually reaches the agent; journal no values. */
+  /** A connection to `service` was granted to this session (the gateway's `connection-granted`). */
+  connectionGranted(service: string) {
+    this.grantedServices.add(service);
+  }
+
+  /** Close secret and connection asks when the next message actually reaches the agent; journal no values. */
   closeReadySecrets(actor: Actor) {
     for (const id of this.openIds()) {
       const ask = this.get(id)!;
       if (ask.kind === 'secret' && ask.secret && this.availableSecrets.includes(ask.secret.name)) this.settle(id, 'answered', null, actor);
+      if (ask.kind === 'connection' && ask.connection && this.grantedServices.has(ask.connection.service)) this.settle(id, 'answered', null, actor);
     }
   }
 
@@ -141,6 +153,7 @@ export class Asks {
     const e = this.all.get(id);
     if (!e) return { error: apiError('ask_not_found', `no ask ${id} in this session`, 404) };
     if (e.ask.kind === 'secret') return { error: apiError('answer_with_secret', 'set the secret instead of answering a secret ask', 400) };
+    if (e.ask.kind === 'connection') return { error: apiError('answer_with_connection', 'grant a connection instead of answering a connection ask', 400) };
     if (e.ask.status !== 'open') {
       if (e.ask.status === 'answered' && e.ask.closedBy?.id === actor.id && same(e.ask.answer, answer)) return { ask: e.ask, seq: e.seq };
       return { error: apiError('ask_closed', `the ask is ${e.ask.status}`, 409, { ask: e.ask }) };

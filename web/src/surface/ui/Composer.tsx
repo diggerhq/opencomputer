@@ -30,6 +30,7 @@ export function Composer({
 }: {
   draftKey: string
   placeholder: string
+  // Clears the draft too, as the surface's `start` and `send` do.
   onSend: (text: string, e: { meta: boolean }) => void
   autoFocus?: boolean
   rows?: number
@@ -51,7 +52,6 @@ export function Composer({
   const ready = (!!text.trim() || held > 0) && !failed
   const send = () => {
     if (!ready) return
-    surface.setDraft(draftKey, '')
     onSend(text.trim(), { meta: meta.current })
     meta.current = false
   }

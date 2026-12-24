@@ -9,7 +9,7 @@ import { type CallOutcome, RECORD_METHOD, type SubscribeOptions } from '../api/w
 import type { ApiActor, GatewayToHost, HostToGateway, JournalEvent, SessionSpec } from '../protocol.js';
 import { apiHost, type ApiHostDeps, type StartOptions, type WireHooks, type WireLinkLike } from './api-host.js';
 import { mintId } from '../session-ids.js';
-import { subagentsRunning } from './runner-api.js';
+import { workRunning } from './runner-api.js';
 
 const S = 'cs_0000000000000001';
 const actor: ApiActor = { id: 'usr_1', name: 'Ada', via: 'api', client: null };
@@ -420,12 +420,13 @@ describe('journals from before the directory per session (work 103 C8)', () => {
   });
 });
 
-describe('subagentsRunning', () => {
-  it('keeps a runner awake while its report counts running subagents; an older runner reports none', () => {
+describe('workRunning', () => {
+  it('keeps a runner awake while its report counts running subagents or uploads; an older runner reports none', () => {
     const r = { key: S, status: 'idle' } as const;
-    expect(subagentsRunning(undefined)).toBe(false);
-    expect(subagentsRunning(r)).toBe(false);
-    expect(subagentsRunning({ ...r, subagents: 0 } as typeof r)).toBe(false);
-    expect(subagentsRunning({ ...r, subagents: 2 } as typeof r)).toBe(true);
+    expect(workRunning(undefined)).toBe(false);
+    expect(workRunning(r)).toBe(false);
+    expect(workRunning({ ...r, subagents: 0 } as typeof r)).toBe(false);
+    expect(workRunning({ ...r, subagents: 2 } as typeof r)).toBe(true);
+    expect(workRunning({ ...r, uploads: 1 } as typeof r)).toBe(true);
   });
 });

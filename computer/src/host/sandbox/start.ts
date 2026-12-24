@@ -56,6 +56,7 @@ import { log } from '../../log.js';
 import type { Telemetry } from '../../telemetry/emitter.js';
 import type { Dimensions } from '../../telemetry/envelope.js';
 import { coldStart } from '../cold-start.js';
+import { forkData } from '../telemetry.js';
 import { awaitRunner, dialSocket } from '../runner-sockets.js';
 import type { Containers, Inventory } from './containers.js';
 import { WORKSPACE } from './mounts.js';
@@ -203,8 +204,8 @@ export function sandboxStarts(d: SandboxStartDeps) {
             try {
               const p = await d.workspace.prepare(id, names);
               record = p.record;
-              data['container.add_ms'] = p.addMs;
-              done.end({ outcome: 'completed', data: { repos: Object.keys(p.record.repos ?? {}).length } });
+              data['container.add_ms'] = p.times.addMs;
+              done.end({ outcome: 'completed', data: forkData(p) });
             } catch (e) {
               done.end({ outcome: 'failed', error_type: 'git_worktree', data: { fork_error_type: 'git_worktree' } });
               throw e;
