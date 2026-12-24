@@ -76,8 +76,9 @@ describe("the summary slot", () => {
     await log.stub.accept(member(), { id: "tn_b", kind: "turn", body: { input: "second" } });
     await log.stub.accept(member(), { id: "in_c", kind: "interrupt", body: {} });
     await log.stub.accept(member(), { id: "tn_d", kind: "turn", body: { input: "fourth" } });
-    await log.stub.delivered("tn_a", { ok: false, code: "queue_full", message: "The queue is full." });
+    // tn_b taken on first: taken on after, it would clear the refused tn_a before it.
     await log.stub.delivered("tn_b", { ok: true });
+    await log.stub.delivered("tn_a", { ok: false, code: "queue_full", message: "The queue is full." });
     await log.flush();
     const { summary } = log.fakes.summaries.at(-1)!;
     expect(summary.revision).toBe(6);
