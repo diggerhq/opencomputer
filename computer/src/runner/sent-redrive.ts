@@ -56,7 +56,8 @@ export async function redriveSent(cwd: string, files: FileLog, api: CloudApi, up
         return;
       }
       await writeMeta(copy, { ...m, redriven: true });
-      const o = await uploadToStore(api, files.sessionId, m, copy);
+      // A row the list holds was made by the pass cut short; an unread list may hold it too: `fail` it if the upload fails.
+      const o = await uploadToStore(api, files.sessionId, m, copy, { created: rows ? rows.has(m.attachmentId) : true });
       settled = o.ok || o.rowFailed;
       if (!o.ok && o.rowFailed) notStored(m, o.reason);
     } finally {

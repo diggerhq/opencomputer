@@ -125,10 +125,13 @@ export async function failRow(api: CloudApi, sessionId: string, m: SentMeta, rea
 /** Which limit a quota refusal names, from its body (`error.limit`), as the answer says it. */
 const quotaOf = (e: CloudError) => (e.body?.error?.limit === 'organization' ? "this organization's 20 GiB is used" : "this session's 5 GiB is used");
 
-/** The file into the store, up to three tries; a failure fails the row. Never throws. */
-export async function uploadToStore(api: CloudApi, sessionId: string, m: SentMeta, copy: string, o: { fetch?: typeof fetch; sleep?: Sleep } = {}): Promise<StoreOutcome> {
+/**
+ * The file into the store, up to three tries; a failure fails the row. `created`: the row is known to exist already (a
+ * re-drive), so a person's file whose create fails again is still failed. Never throws.
+ */
+export async function uploadToStore(api: CloudApi, sessionId: string, m: SentMeta, copy: string, o: { fetch?: typeof fetch; sleep?: Sleep; created?: boolean } = {}): Promise<StoreOutcome> {
   const sleep = o.sleep ?? nap;
-  const at: { bytesDone: boolean; created?: boolean } = { bytesDone: false };
+  const at: { bytesDone: boolean; created?: boolean } = { bytesDone: false, created: o.created };
   // A person's Slack file whose row was never made stays without one (the chip stays the link, as under `slackFiles:
   // link`, which a create that never got an answer cannot tell from `copy`): `fail` would make a row with no `external`.
   const fail = (reason: string) => (m.external && !at.created ? Promise.resolve(true) : failRow(api, sessionId, m, reason, sleep));

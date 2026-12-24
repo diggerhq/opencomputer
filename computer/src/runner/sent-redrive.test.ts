@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterAll, describe, expect, it, vi } from 'vitest';
 import type { FileLog, Shared } from './api/files.js';
-import type { CloudApi } from './cloud.js';
+import { CloudError, type CloudApi } from './cloud.js';
 import { checkAndCopy, writeMeta } from './sent-copy.js';
 import { redriveSent } from './sent-redrive.js';
 
@@ -124,5 +124,20 @@ describe("redriveSent, when a row cannot settle or a copy is not this session's"
     await redriveSent(cwd, files, api, () => {}, late);
     expect(existsSync(copy)).toBe(false);
     expect(late).not.toHaveBeenCalled();
+  });
+
+  it("a person's Slack file whose row the list holds is failed when its create fails again", async () => {
+    await copyOf('at_9123456789abcdef', 'cs_x', { author: 'user:usr_ann', external: { surfaceId: 'sf_cccccccccccccccc', url: 'https://acme.slack.com/files/U1/F1/f.png' } });
+    const calls: string[] = [];
+    const api: CloudApi = {
+      call: async (method, route) => {
+        calls.push(`${method} ${route}`);
+        if (method === 'GET') return { attachments: [{ id: 'at_9123456789abcdef', state: 'uploading' }] };
+        if (method === 'PUT') throw new CloudError(403, 'forbidden', 'no scope');
+        return {};
+      },
+    };
+    await redriveSent(cwd, files, api);
+    expect(calls).toContain('POST /sessions/cs_x/attachments/at_9123456789abcdef/fail');
   });
 });
