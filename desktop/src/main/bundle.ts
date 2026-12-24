@@ -14,10 +14,11 @@ export type Manifest = { version: number; shell: number; files: Record<string, s
 
 const sha256 = (b: Buffer) => createHash('sha256').update(b).digest('hex')
 
+/** `sig` is manifest.sig as the deploy writes it: the signature in base64 (opencomputer-deploy's sign-desktop-ui.sh). */
 export function parseManifest(bytes: Buffer, sig: Buffer, keyPem: string): Manifest | null {
   if (!keyPem) return null
   try {
-    if (!verify(null, bytes, createPublicKey(keyPem), sig)) return null
+    if (!verify(null, bytes, createPublicKey(keyPem), Buffer.from(sig.toString('latin1'), 'base64'))) return null
     const m = JSON.parse(bytes.toString('utf8')) as Manifest
     if (!Number.isSafeInteger(m.version) || m.version < 0 || !Number.isSafeInteger(m.shell) || typeof m.files !== 'object' || !m.files['index.html']) return null
     for (const [path, hash] of Object.entries(m.files)) {

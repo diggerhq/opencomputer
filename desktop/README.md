@@ -118,7 +118,7 @@ are meant to ship.
 - **The UI**: follows `main` by itself, with no app release (work 186). Every
   api-edge deploy publishes the surface's build at `<edge>/desktop/ui/`: a
   manifest (version, shell API needed, a SHA-256 per file), its Ed25519
-  signature, and the files by hash. The app looks at launch, every 15 minutes and
+  signature in base64, and the files by hash. The app looks at launch, every 15 minutes and
   on focus, fetches the files it lacks, and changes to the new one at the
   next launch, on View > Reload, or once the window is hidden, minimised or
   has been in the background for 5 minutes (never during an upload).
