@@ -61,7 +61,7 @@ export type CalvinGatewayToHost =
    * Work 184: someone is typing a new thread's first message; the host fetches the clones of `person` (a person's
    * `dir`) so the thread's start need not. A hint: a host that does not know it ignores it, and nothing answers.
    */
-  | { t: "prepare"; person: string }
+  | { t: "refresh-clones"; person: string }
   /** Work 077: a live session's model route changed. The host ignores sessions it does not run. */
   | { t: "model"; sessionKey: string; model: ModelRoute }
   /**

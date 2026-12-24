@@ -9,10 +9,12 @@ import type { Ask } from './use-confirm'
 // question, it is its answer (T3). One with files is a message, since an answer carries none.
 export function replyTo(surface: Surface, thread: ThreadView) {
   const sid = thread.id
+  const draftKey = `t:${sid}`
   return (text: string, e: { meta: boolean }) => {
-    const files = surface.get().draftAttachments[`t:${sid}`]?.length
+    const files = surface.get().draftAttachments[draftKey]?.length
     if (thread.needs.length && !files) {
       for (const n of thread.needs) surface.answerNeed(n.id, { text })
+      surface.setDraft(draftKey, '')
       return
     }
     const ask = thread.ask
@@ -20,11 +22,12 @@ export function replyTo(surface: Surface, thread: ThreadView) {
       ask?.kind === 'question'
         ? ((ask.question?.questions ?? []) as { id?: string }[])
         : []
-    if (ask && qs.length === 1 && !files)
+    if (ask && qs.length === 1 && !files) {
       surface.answer(sid, ask.id, {
         answers: [{ questionId: qs[0].id ?? '0', choices: [], text }],
       })
-    else surface.send(sid, text, { now: e.meta, draftKey: `t:${sid}` })
+      surface.setDraft(draftKey, '')
+    } else surface.send(sid, text, { now: e.meta, draftKey })
   }
 }
 

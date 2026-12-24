@@ -1,5 +1,5 @@
 import type { ApiEvent, Delta } from '@opencomputer/sdk/computer'
-import type { BeforeSend } from './prepare'
+import type { Prepared } from './prepare'
 
 // The hot-path meter in the browser (design 022, 8.2; work 150, piece 1):
 // per turn, how soon the person saw what the agent made. Slack's side is
@@ -13,8 +13,9 @@ import type { BeforeSend } from './prepare'
 // - Answer: the person clicks send → the reply's first text painted, and done:
 //   → its turn over. What they waited, all on this page's clock; only for a
 //   turn sent from this page, and an answer only when it came to a visible one.
-// - Before the send (prepare.ts): how long the message was typed, and how long
-//   ahead of it the thread's workspace was asked for.
+// - Before the send (prepare.ts): how long the message was typed, how long
+//   ahead of it the thread's workspace was asked for, and whether that woke the
+//   computer.
 // - Text lag: each text delta made → painted, counted in LAG_EDGES's buckets,
 //   the same buckets Slack's writes are read in (hot_path.pipe). A lag that
 //   comes out negative (a clock off) is counted in `lagNeg`, never a bucket.
@@ -63,7 +64,7 @@ export interface AppTurn {
   answerMs?: number
   doneMs?: number
   // Only of a turn sent from this page.
-  sent?: BeforeSend & { newThread: boolean }
+  sent?: Prepared & { newThread: boolean; typingMs?: number }
   // Text deltas painted, those that arrived while the page was hidden, and those timed (a clock was known).
   deltas: number
   deltasHidden: number
@@ -368,6 +369,7 @@ export function appTurnFact(t: AppTurn): {
     if (t.sent.typingMs !== undefined) data.typing_ms = t.sent.typingMs
     if (t.sent.prepareLeadMs !== undefined) data.prepare_lead_ms = t.sent.prepareLeadMs
     if (t.sent.prepareMs !== undefined) data.prepare_ms = t.sent.prepareMs
+    if (t.sent.prepareWoke !== undefined) data.prepare_woke = Number(t.sent.prepareWoke)
   }
   if (t.clockRttMs !== undefined) data.clock_rtt_ms = t.clockRttMs
   for (const [k, n] of Object.entries(t.lag)) data[`lag_${k}`] = n

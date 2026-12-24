@@ -125,10 +125,10 @@ export const CATALOG = {
   'deliver.received': host(),
   'workspace.ensured': host('cloned', 'repos'),
   'fork.repo': host('repo', 'fetch_ms', 'worktree_ms', 'lock_wait_ms', 'fetch_error_type'),
-  // Work 184, the wait for refs on the start's path. `add_ms`: the worktrees made (the fetch included); `fetched`: whether the
-  // start fetched, `stale` clones needing it and `fetch_failed` of them; `refresh_wait_ms`: waited for a refresh asked by
+  // Work 184, the wait for refs on the start's path. `add_ms`: the worktrees made (the fetch included); `stale`: clones
+  // that needed a fetch, none when 0; `fetch_failed`: clones on cached refs as fetching them failed; `refresh_wait_ms`: waited for a refresh asked by
   // typing, `refresh_late` it did not finish in time; `refresh_age_ms`: since the person's last refresh started.
-  'fork.done': host('repos', 'fork_error_type', 'add_ms', 'fetched', 'stale', 'fetch_failed', 'refresh_wait_ms', 'refresh_late', 'refresh_age_ms'),
+  'fork.done': host('repos', 'fork_error_type', 'add_ms', 'stale', 'fetch_failed', 'refresh_wait_ms', 'refresh_late', 'refresh_age_ms'),
   // The person's clones fetched while they typed (work 184; workspaces/refresh.ts). `result` ran|fresh|joined|empty|failed.
   // `slowest_ms`: the slowest repository's fetch; `queued_ms`: waited for other people's; `missing`: clones not made yet.
   'workspace.refreshed': host('result', 'repos', 'fresh', 'fetched', 'failed', 'slowest_ms', 'queued_ms', 'missing'),
@@ -299,12 +299,12 @@ export const CATALOG = {
   // awaiting the Computer DO / the SessionLog; events/empty: events.list's page;
   // oldest_age_ms/newest_age_ms: now − createdAt of its first/last event (delivery freshness).
   // The app's hot path, one per turn a page painted (design 022, 8.2; http/api/app-telemetry.ts; the keys are
-  // telemetry/app-turn.ts's); surface `app`. Lag counted per bucket (`lag_le_<ms>`), each hop's median for the turn.
-  'app.turn': gateway(...APP_TURN_NUMBERS, ...APP_TURN_HOPS),
+  // telemetry/app-turn.ts's, and `dropped_keys` how many others the page sent); surface `app`. Lag counted per bucket (`lag_le_<ms>`), each hop's median for the turn.
+  'app.turn': gateway(...APP_TURN_NUMBERS, ...APP_TURN_HOPS, 'dropped_keys'),
   // One per thread opened in the app (work 184): the click, or the page's load, → its conversation painted.
-  'app.open': gateway(...APP_OPEN_NUMBERS),
-  // One per POST /prepare (work 184), sent while a person types a new thread's first message. `result` sent | waking |
-  // no_host | refused | not_set_up | not_member: whether the machine was asked to fetch their clones, or woken to (telemetry/api.ts).
+  'app.open': gateway(...APP_OPEN_NUMBERS, 'dropped_keys'),
+  // One per POST /prepare (work 184), sent while a person types a new thread's first message. `result` asked | waking |
+  // starting | asleep | not_set_up | not_member: whether the machine was asked to fetch their clones, or woken to (telemetry/api.ts).
   'prepare.asked': gateway('result'),
   'httpapi.request': gateway(
     'route', 'op', 'method', 'status', 'do_ms', 'log_ms', 'events', 'empty', 'oldest_age_ms', 'newest_age_ms', 'replayed',

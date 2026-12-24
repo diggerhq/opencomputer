@@ -52,7 +52,7 @@ async function open() {
   const host = {
     platform: 'web',
     principal: { kind: 'member', subject: 'usr_me', org: 'o' },
-    api: { fetch: (path: string, init?: RequestInit) => (posts.push({ path, body: init?.body as string | undefined }), Promise.resolve(new Response('{}', { status: 202 }))) },
+    api: { fetch: (path: string, init?: RequestInit) => (posts.push({ path, body: init?.body as string | undefined }), Promise.resolve(new Response(JSON.stringify({ computer: 'waking' }), { status: 202 }))) },
     connect: () => ({}),
     notify: () => {},
     badge: () => {},
@@ -79,15 +79,15 @@ it('a started thread’s turn reports it was new and prepared, and the thread is
   const t = await open()
   t.s.setDraft('new', 'fix the login')
   await settle()
-  t.s.setDraft('new', '')
-  t.s.start('fix the login', { open: true })
+  t.s.start('fix the login', { open: true, draftKey: 'new' })
+  expect(t.s.get().drafts.new).toBeUndefined()
   await settle()
   t.s.watch('cs_made')
   onEvents({ events: [{ type: 'turn.completed', turnId: 'tn_y', seq: 1, data: {} }], hasEarlier: false })
   await new Promise((r) => setTimeout(r, 150))
   const facts = t.posts.filter((p) => p.path === '/telemetry').map((p) => JSON.parse(p.body!) as { data: Record<string, number> })
   expect(facts).toHaveLength(1)
-  expect(facts[0]).toMatchObject({ name: 'app.turn', data: { session_id: 'cs_made', turn_id: 'tn_y', new_thread: 1 } })
+  expect(facts[0]).toMatchObject({ name: 'app.turn', data: { session_id: 'cs_made', turn_id: 'tn_y', new_thread: 1, prepare_woke: 1 } })
   for (const k of ['typing_ms', 'prepare_lead_ms', 'prepare_ms', 'done_ms']) expect(facts[0].data[k]).toBeGreaterThanOrEqual(0)
   expect(JSON.stringify(facts)).not.toContain('login')
   t.s.close()

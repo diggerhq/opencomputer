@@ -346,7 +346,7 @@ describe('hotPathMeter', () => {
       firstTextMs: 1,
       answerMs: 1,
       doneMs: 1,
-      sent: { newThread: true, typingMs: 1, prepareLeadMs: 1, prepareMs: 1 },
+      sent: { newThread: true, typingMs: 1, prepareLeadMs: 1, prepareMs: 1, prepareWoke: true },
       deltas: 1,
       deltasHidden: 1,
       lagN: 1,

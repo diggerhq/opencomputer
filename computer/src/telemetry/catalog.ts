@@ -76,10 +76,10 @@ export const CATALOG = {
   'workspace.ensured': host('cloned', 'repos'),
   // `fetch_skipped`: the clone's refs were fresh (workspaces/fetch-schedule.ts), no fetch on the fork's path.
   'fork.repo': host('repo', 'fetch_ms', 'worktree_ms', 'lock_wait_ms', 'fetch_error_type', 'fetch_skipped'),
-  // Work 184, the wait for refs on the start's path. `add_ms`: the worktrees made (the fetch included); `fetched`: whether the
-  // start fetched, `stale` clones needing it and `fetch_failed` of them; `refresh_wait_ms`: waited for a refresh asked by
+  // Work 184, the wait for refs on the start's path. `add_ms`: the worktrees made (the fetch included); `stale`: clones
+  // that needed a fetch, none when 0; `fetch_failed`: clones on cached refs as fetching them failed; `refresh_wait_ms`: waited for a refresh asked by
   // typing, `refresh_late` it did not finish in time; `refresh_age_ms`: since the person's last refresh started.
-  'fork.done': host('repos', 'fork_error_type', 'add_ms', 'fetched', 'stale', 'fetch_failed', 'refresh_wait_ms', 'refresh_late', 'refresh_age_ms'),
+  'fork.done': host('repos', 'fork_error_type', 'add_ms', 'stale', 'fetch_failed', 'refresh_wait_ms', 'refresh_late', 'refresh_age_ms'),
   // The person's clones fetched while they typed (work 184; workspaces/refresh.ts). `result` ran|fresh|joined|empty|failed.
   // `slowest_ms`: the slowest repository's fetch; `queued_ms`: waited for other people's; `missing`: clones not made yet.
   'workspace.refreshed': host('result', 'repos', 'fresh', 'fetched', 'failed', 'slowest_ms', 'queued_ms', 'missing'),

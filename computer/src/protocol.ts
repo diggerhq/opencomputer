@@ -389,7 +389,7 @@ export type GatewayToHost =
    * Someone is typing a new thread's first message (work 184): fetch their clones now. `person` is the directory the
    * thread will run under (`owner.dir`). A hint, answered by nothing; hosts from before it ignore it.
    */
-  | { t: 'prepare'; person: string }
+  | { t: 'refresh-clones'; person: string }
   | { t: 'token'; id: string; result?: GitHubToken; error?: string }
   /** Answers `preview` and `unpreview`; `error` is a sentence for the model. */
   | { t: 'previewed'; id: string; result?: PreviewResult; error?: string }

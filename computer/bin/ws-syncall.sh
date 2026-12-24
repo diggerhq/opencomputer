@@ -34,7 +34,11 @@ usage() { echo "usage: ws-syncall.sh fetch|forward|refresh <clones> <seconds> < 
 [ $# -eq 3 ] || usage
 mode=$1 clones=$2 secs=$3
 case $mode in fetch | forward | refresh) ;; *) usage ;; esac
-ms() { date +%s%3N; }
+# Milliseconds of a clock that only goes forward: the wall clock may be stepped during a fetch.
+ms() {
+  read -r up _ </proc/uptime
+  echo "${up%.*}${up#*.}0"
+}
 
 # refresh_one <repo> <base>: its line.
 refresh_one() {

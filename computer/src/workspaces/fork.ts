@@ -21,11 +21,11 @@ import { memorySection } from './memory.js';
 import { repoIndex } from './repo-index.js';
 import { appendFile, mkdir, touch, writeFile } from './as-runner.js';
 import {
-  cloneRepo, copyRootFiles, defaultBranch, errText, fetchedAt, fetchErrorType, fetchLane, fetchTimeout, forkDir, forkFetchFresh, forkFetchTimeout,
+  cloneRepo, copyRootFiles, defaultBranch, errText, fetchErrorType, fetchLane, fetchSucceeded, fetchTimeout, forkDir, forkFetchFresh, forkFetchTimeout,
   freshness, isClone, observe, observed, prepareInBackground, safeKey, scriptsFor, serial, workspaceDir, workspacePrepared,
 } from './clones.js';
 import { FORK_FILE } from './idle.js';
-import { refreshing } from './refresh.js';
+import { refsForStart } from './refresh.js';
 import { row } from './script-runner.js';
 
 export interface ForkInfo {
@@ -118,16 +118,15 @@ async function forkFetch(clone: string, b: string): Promise<{ skipped: boolean; 
   if (freshness.fresh(clone, forkFetchFresh())) return { skipped: true };
   const timeout = forkFetchTimeout();
   const run = fetchLane(clone, async () => {
-    await refreshing(path.dirname(clone));
     // A fetch that finished while this one waited (housekeeping's, another fork's, the one its person's typing started) may be enough.
-    if (freshness.fresh(clone, forkFetchFresh())) return { skipped: true };
-    const failed = freshness.failed(clone, forkFetchFresh());
-    if (failed) return { skipped: false, error: failed, kind: 'git_fetch' };
+    const { stale, cached } = await refsForStart(path.dirname(clone), [clone]);
+    const error = cached.get(clone);
+    if (error) return { skipped: false, error, kind: 'git_fetch' };
+    if (!stale.length) return { skipped: true };
     const started = Date.now();
     const { s, repo } = scriptsFor(clone);
     row(await s.run('ws-fetch.sh', [s.clones, repo, b], { timeoutMs: timeout }), repo);
-    fetchedAt.set(clone, new Date().toISOString());
-    freshness.fetchedFrom(clone, started);
+    fetchSucceeded(clone, started);
     return { skipped: false };
   });
   let timer: NodeJS.Timeout | undefined;
@@ -153,7 +152,7 @@ async function forkFetch(clone: string, b: string): Promise<{ skipped: boolean; 
 export async function checkoutRepos(forkPath: string, wanted: string[]): Promise<CheckoutResult[]> {
   const info = forkInfo(forkPath);
   if (!info) throw new Error(`not a session fork: ${forkPath}`);
-  const person = { dir: info.owner } as Person;
+  const person = { dir: info.owner };
   if (forkDir(person, info.key) !== path.resolve(forkPath)) throw new Error(`fork ${forkPath} is not where its record says`);
   const def = loadDefinition();
   const ws = workspaceDir(person);

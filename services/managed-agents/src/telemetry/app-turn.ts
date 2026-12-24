@@ -11,11 +11,13 @@ export const APP_TURN_LAG_EDGES = [25, 50, 100, 150, 200, 300, 500, 750, 1000, 1
  *
  * A turn sent from the page also says (work 184), each from the send: `answer_ms` → the reply's first text painted;
  * `done_ms` → the turn over; and before it, `typing_ms`: the message's first character → the send; `prepare_lead_ms`:
- * the last `POST /prepare` → the send, and `prepare_ms` that request's round trip. `new_thread` 1: it started the thread.
+ * the last `POST /prepare` → the send, and `prepare_ms` that request's round trip; `prepare_woke` 1: the typing
+ * woke the computer. `new_thread` 1: it started the thread. Its `turn_id` is the public one (`tn_`): `turn.started` holds
+ * both, as `public_turn_id`.
  */
 export const APP_TURN_NUMBERS = [
   "first_sign_ms", "first_text_ms", "deltas", "deltas_hidden", "lag_n", "stalls", "stall_max_ms", "clock_rtt_ms", "lag_neg",
-  "new_thread", "typing_ms", "prepare_lead_ms", "prepare_ms", "answer_ms", "done_ms",
+  "new_thread", "typing_ms", "prepare_lead_ms", "prepare_ms", "prepare_woke", "answer_ms", "done_ms",
   "lag_le_25", "lag_le_50", "lag_le_100", "lag_le_150", "lag_le_200", "lag_le_300", "lag_le_500", "lag_le_750",
   "lag_le_1000", "lag_le_1500", "lag_le_2000", "lag_le_3000", "lag_le_5000", "lag_le_10000", "lag_gt_10000",
 ] as const;

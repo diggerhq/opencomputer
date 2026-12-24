@@ -46,18 +46,18 @@ describe('Freshness', () => {
     let now = 1000;
     const f = new Freshness(() => now);
     f.failedFrom('a', 1000, 'no access');
-    expect(f.failed('a', 60_000)).toBe('no access');
-    expect(f.failed('b', 60_000)).toBeUndefined();
+    expect(f.state('a', 60_000)).toEqual({ failed: 'no access' });
+    expect(f.state('b', 60_000)).not.toHaveProperty('failed');
     now = 61_000;
-    expect(f.failed('a', 60_000)).toBeUndefined();
+    expect(f.state('a', 60_000)).not.toHaveProperty('failed');
     f.failedFrom('a', 61_000, 'no access');
     now = 62_000;
     f.pushedNow('a');
-    expect(f.failed('a', 60_000)).toBeUndefined();
+    expect(f.state('a', 60_000)).not.toHaveProperty('failed');
     f.failedFrom('a', 62_500, 'no access');
     f.fetchedFrom('a', 63_000);
     now = 64_000;
-    expect(f.failed('a', 60_000)).toBeUndefined();
+    expect(f.state('a', 60_000)).not.toHaveProperty('failed');
   });
 });
 

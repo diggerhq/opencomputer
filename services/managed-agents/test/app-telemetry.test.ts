@@ -56,13 +56,16 @@ describe("POST /telemetry", () => {
     expect(JSON.parse(turn.data)).toEqual({ first_sign_ms: 216, deltas: 2, lag_n: 2, lag_le_150: 2, stalls: 0, stall_max_ms: 0, hop_live_ms: -3 });
   });
 
-  it("refuses a fact off the table: another name, an unknown key, a wrong kind, a negative time", () => {
+  it("refuses a fact off the table: another name, a wrong kind, a negative time", () => {
     expect(appFact({ ...fact, name: "cli.turn" })).toHaveProperty("error");
-    expect(appFact({ ...fact, data: { ...fact.data, text: "hello" } })).toHaveProperty("error");
     expect(appFact({ ...fact, data: { ...fact.data, deltas: "2" } })).toHaveProperty("error");
     expect(appFact({ ...fact, data: { ...fact.data, first_text_ms: -1 } })).toHaveProperty("error");
     expect(appFact({ ...fact, data: { ...fact.data, session_id: "cs/../x" } })).toHaveProperty("error");
     expect(appFact({ name: "app.turn", data: { deltas: 1 } })).toHaveProperty("error");
+  });
+
+  it("drops a key it does not know, counted, and keeps the rest", () => {
+    expect(appFact({ ...fact, data: { ...fact.data, text: "hello", newer_ms: 3 } })).toEqual({ name: "app.turn", data: { ...fact.data, dropped_keys: 2 } });
   });
 
   it("answers 400 to a refused fact, and 403 to a key without sessions:read", async () => {
@@ -83,7 +86,7 @@ describe("POST /telemetry", () => {
   });
 
   it("takes what the person waited and what came before the send", () => {
-    const data = { ...fact.data, new_thread: 1, typing_ms: 8200, prepare_lead_ms: 8100, prepare_ms: 90, answer_ms: 3100, done_ms: 9000 };
+    const data = { ...fact.data, new_thread: 1, typing_ms: 8200, prepare_lead_ms: 8100, prepare_ms: 90, prepare_woke: 1, answer_ms: 3100, done_ms: 9000 };
     expect(appFact({ ...fact, data })).toEqual({ name: "app.turn", data });
   });
 
@@ -98,14 +101,13 @@ describe("POST /telemetry", () => {
     expect(open.turn_id ?? "").toBe("");
     expect(JSON.parse(open.data)).toEqual({ shown_ms: 140, held: 1, page_load: 0, left: 0 });
     // Only its own keys: not a turn's, and nothing a person wrote.
-    expect(appFact({ name: "app.open", data: { ...data, turn_id: "tn_000000000001" } })).toHaveProperty("error");
-    expect(appFact({ name: "app.open", data: { ...data, title: 1 } })).toHaveProperty("error");
+    expect(appFact({ name: "app.open", data: { ...data, turn_id: "tn_000000000001", title: "x" } })).toEqual({ name: "app.open", data: { ...data, dropped_keys: 2 } });
     expect(appFact({ name: "app.open", data: { shown_ms: 1 } })).toHaveProperty("error");
   });
 
   it("keeps the catalog's keys equal to the table's", () => {
-    expect(CATALOG["app.open"].data).toEqual([...APP_OPEN_NUMBERS]);
-    expect(CATALOG["app.turn"].data).toEqual([...APP_TURN_NUMBERS, ...APP_TURN_HOPS]);
+    expect(CATALOG["app.open"].data).toEqual([...APP_OPEN_NUMBERS, "dropped_keys"]);
+    expect(CATALOG["app.turn"].data).toEqual([...APP_TURN_NUMBERS, ...APP_TURN_HOPS, "dropped_keys"]);
   });
 
   it("keeps the buckets equal to the edges, here and in the hot_path pipe", () => {
@@ -123,7 +125,7 @@ describe("POST /prepare", () => {
     expect(matchApiRoute("POST", "/prepare")).toEqual({ op: "prepare" });
     expect(matchApiRoute("GET", "/prepare")).toBeNull();
     expect(scopeOf("prepare")).toBe("sessions:write");
-    const computerApi = vi.fn(async () => ({ status: 202, body: { result: "sent" } }));
+    const computerApi = vi.fn(async () => ({ status: 202, body: { computer: "up" } }));
     const ask = (identity = member) =>
       routeComputerApi(new Request("https://blue.test/v1/computer/prepare", { method: "POST" }), ON as never, identity, "org_1", { computerApi } as unknown as ComputerApiStub, "/prepare");
     expect((await ask()).status).toBe(202);

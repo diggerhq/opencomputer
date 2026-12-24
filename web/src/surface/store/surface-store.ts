@@ -25,7 +25,7 @@ import { hotPathMeter, appTurnFact } from './hot-path'
 import { saveMerged } from './doc-save'
 import { OUT_OF_CREDITS, sayFailure, sayMergeFailure, whatFailed } from './failure-text'
 import { appOpenFact, navigationStart, openMeter } from './open-meter'
-import { preparing } from './prepare'
+import { preparer, typingMeter, type ComputerAhead } from './prepare'
 import { mergeable, pullNumber, revertOf, underWay } from './pulls'
 import { hurriedClient } from './hurried-client'
 import { overlay } from './overlay'
@@ -448,7 +448,20 @@ export function createSurface(o: SurfaceOptions) {
   opens.at(get().loc.thread, { from: navigationStart() })
   stops.push(store.subscribe(opens.changed))
   // A new thread's workspace, readied while its first message is typed (work 184).
-  const prepare = preparing({ now: () => Date.now(), ask: () => host.api.fetch('/prepare', { method: 'POST' }) })
+  const prepare = preparer({
+    now: paints.now,
+    ask: async () => {
+      const r = await host.api.fetch('/prepare', { method: 'POST' })
+      return r.ok ? ((await r.json()) as { computer: ComputerAhead | null }).computer : null
+    },
+  })
+  const typing = typingMeter({ now: paints.now })
+  // A composer's message went: its text is cleared, and how long it was typed returned.
+  const takeDraft = (key: string) => {
+    const typingMs = typing.sent(key)
+    actions.setDraft(key, '')
+    return typingMs
+  }
   if (typeof document !== 'undefined') {
     const changed = () => (meter.visibilityChanged(), opens.visibilityChanged())
     document.addEventListener('visibilitychange', changed)
@@ -623,7 +636,7 @@ export function createSurface(o: SurfaceOptions) {
       set({ scope })
     },
     setDraft(key: string, text: string) {
-      prepare.typed(key, get().drafts[key] ?? '', text)
+      typing.changed(key, get().drafts[key] ?? '', text)
       if (text && startsThread(key)) prepare.ask()
       const drafts = { ...get().drafts }
       if (text) drafts[key] = text
@@ -663,12 +676,13 @@ export function createSurface(o: SurfaceOptions) {
     // -- talking --
     // A1, A22: the agent decides what this becomes; `open` lands on it. The
     // start box's files were uploaded to `startSession` (D8): that is the id.
-    // `parent`: the thread it starts under, named on its create.
-    start(input: string, opt: { open: boolean; parent?: string | null; settings?: SettingsPatch }) {
+    // `draftKey`: the composer it was typed in, cleared here. `parent`: the thread it starts under,
+    // named on its create.
+    start(input: string, opt: { open: boolean; draftKey?: string; parent?: string | null; settings?: SettingsPatch }) {
       const attachments = attachmentsOf('new')
       const id = attachments ? (get().startSession ?? undefined) : undefined
       const r = client.createSession({ id, input, ...(opt.parent ? { parent: opt.parent } : {}), ...opt.settings, attachments })
-      meter.sent(r.id, r.turnId, { newThread: true, ...prepare.before(['new', 'pal'], true) })
+      meter.sent(r.id, r.turnId, { newThread: true, typingMs: opt.draftKey ? takeDraft(opt.draftKey) : undefined, ...prepare.started() })
       setDraftAttachments('new', [])
       set({ startSession: null })
       settle(r)
@@ -677,8 +691,8 @@ export function createSurface(o: SurfaceOptions) {
     },
     // A2, A3: a reply to a working agent steers it, read at its next step;
     // `now` stops what it is doing so it reads this at once (work 134).
-    // `draftKey`: the composer whose files go with it (work 126); the
-    // message waits for their uploads.
+    // `draftKey`: the composer it was typed in, cleared here, whose files go
+    // with it (work 126); the message waits for their uploads.
     send(sid: string, input: string, opt?: { now?: boolean; draftKey?: string }) {
       const st = get().rows.session.get(sid)?.status
       const busy = st === 'running' || st === 'starting'
@@ -712,7 +726,7 @@ export function createSurface(o: SurfaceOptions) {
       }
       if (opt?.draftKey) setDraftAttachments(opt.draftKey, kept)
       const r = client.send(sid, input, { ifBusy: busy ? (opt?.now ? 'interrupt' : 'steer') : undefined, attachments })
-      meter.sent(sid, r.turnId, { newThread: false, ...(opt?.draftKey ? prepare.before([opt.draftKey], false) : {}) })
+      meter.sent(sid, r.turnId, { newThread: false, typingMs: opt?.draftKey ? takeDraft(opt.draftKey) : undefined })
       settle(r)
     },
     // Files for a composer's next message (work 126): uploaded at once by the

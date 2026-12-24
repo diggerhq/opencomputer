@@ -158,8 +158,8 @@ export interface SessionsApiDeps {
    * sent (cached); a refusal owes the session's paywall. Throws when billing is unavailable.
    */
   admitted: (row: ApiRow) => Promise<boolean>;
-  /** Whether a send now would be let wake the machine: a plan connected and billing's admission (cached), with nobody told. Throws when billing is unavailable. */
-  mayWake: () => Promise<boolean>;
+  /** Wakes a parked machine for work that is about to come, and keeps a running one from parking (durable-object.ts `wakeAhead`). */
+  wakeAhead: () => Promise<Ahead>;
   /** Why the organization's turns are refused before any machine wakes (a trial with no plan connected); undefined: they are not. */
   planRefusal?: () => Promise<string | undefined>;
   /** The calls owed here that are not drains (the Computer's own, on the same outbox). */
@@ -192,6 +192,9 @@ export interface SessionsApiDeps {
   /** Tests: the catalog events' Tinybird POST goes here instead of `fetch`. */
   telemetryFetch?: typeof fetch;
 }
+
+/** The machine ahead of work: up or on its way, woken now, kept asleep by billing or a missing plan, or not there to wake. `POST /prepare` answers it. */
+export type Ahead = "up" | "waking" | "asleep" | "not_set_up";
 
 /** `timedOut`: no answer within the frame's timeout (not a host that closed). */
 type HostOutcome = { result?: unknown; error?: CalvinApiError; timedOut?: true };
@@ -321,26 +324,23 @@ export class ComputerSessionsApi {
   /**
    * Someone types a new thread's first message (work 184): a running host fetches their clones now; a parked machine
    * is woken as the send would wake it, behind the same credit gate, and its host is told at `hello`. A computer that
-   * was never set up is left to the send. Always 202: the page asked in passing and does nothing with the answer.
+   * was never set up is left to the send. Always 202, with the machine as it was found (null: the caller is no person).
    */
   private async prepare(caller: ApiRequest): Promise<ApiReply> {
     const { kind, subject } = caller.principal;
     // A thread's owner is a member; an agent or a project key has no clones of its own.
-    const result = kind === "agent" || !subject.startsWith("usr_") ? "not_member" : await this.prepareFor(personForMember(subject).dir);
+    const computer = kind === "agent" || !subject.startsWith("usr_") ? null : await this.deps.wakeAhead();
+    const result = computer ? this.askForClones(personForMember(subject).dir, computer) : "not_member";
     this.deps.telemetry?.prepareAsked(subject, result);
-    return { status: 202, body: { result } };
+    return { status: 202, body: { computer } };
   }
 
-  private async prepareFor(person: string): Promise<Prepared> {
-    if (this.deps.host() && this.deps.send({ t: "prepare", person })) return "sent";
-    const status = this.deps.computerStatus();
-    if (status === "not_set_up") return "not_set_up";
-    // Billing unavailable wakes nothing, as for a turn.
-    if (status === "asleep" && !(await this.deps.mayWake().catch(() => false))) return "refused";
+  /** Have the host refresh `person`'s clones, now or at its hello. */
+  private askForClones(person: string, computer: Ahead): Prepared {
+    if (this.deps.host() && this.deps.send({ t: "refresh-clones", person })) return "asked";
+    if (computer === "asleep" || computer === "not_set_up") return computer;
     this.preparing.set(person, this.now() + PREPARE_WAITS_MS);
-    if (status !== "asleep") return "no_host";
-    this.wakeHost();
-    return "waking";
+    return computer === "waking" ? "waking" : "starting";
   }
 
   private async ticket(caller: ApiRequest, body: unknown): Promise<ApiReply> {
@@ -653,7 +653,7 @@ export class ComputerSessionsApi {
 
   /** At `hello`: who typed meanwhile, before the drains so a start finds its refresh running; the drains that waited for the host; the watch leases still live. */
   private helloOwed(): void {
-    for (const [person, until] of this.preparing) if (until > this.now()) this.deps.send({ t: "prepare", person });
+    for (const [person, until] of this.preparing) if (until > this.now()) this.deps.send({ t: "refresh-clones", person });
     this.preparing.clear();
     owed.due(this.deps.store);
     this.deps.waitUntil(this.runOwed().catch((error: unknown) => console.warn(JSON.stringify({ level: "warn", event: "computer.drain_failed", message: String(error) }))));

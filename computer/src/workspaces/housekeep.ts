@@ -30,7 +30,7 @@ import { HOST_DATA, type Person, type WorkspaceStatus } from '../protocol.js';
 import { isLazy, loadDefinition, type RepoDef, repoSlug, workspacesEnabled } from './definition.js';
 import { mkdir } from './as-runner.js';
 import {
-  cloneRepo, copyRootFiles, defaultBranch, errText, type FetchTrigger, fetchedAt, fetchErrorType, fetchInterval, fetchLane, fetchTimeout, freshness,
+  cloneRepo, copyRootFiles, defaultBranch, errText, type FetchTrigger, fetchedAt, fetchErrorOf, fetchErrorType, fetchInterval, fetchLane, fetchSucceeded, fetchTimeout, freshness,
   HOUSEKEEPING_FETCHES, holding, isClone, knownBranch, observe, observed, personRoot, rememberBranch, scriptsFor, scriptsIn, serial, workspaceDir,
 } from './clones.js';
 import { limit } from './fetch-schedule.js';
@@ -79,7 +79,7 @@ async function syncRepo(person: Person, repo: RepoDef, trigger: FetchTrigger): P
         const started = Date.now();
         const { s, repo: name } = scriptsFor(clone);
         await s.run('ws-sync.sh', ['--only=fetch', s.clones, name], { timeoutMs: fetchTimeout() }).then((out) => row(out, name)).then(
-          () => (fetchedAt.set(clone, new Date().toISOString()), freshness.fetchedFrom(clone, started)),
+          () => fetchSucceeded(clone, started),
           (e) => (problems.push(`fetch: ${errText(e)}`), (fetchError = fetchErrorType(e))),
         );
         ms = Date.now() - started;
@@ -151,9 +151,9 @@ async function syncAll(person: Person, defs: RepoDef[]): Promise<RepoStatus[]> {
     }
     const [base, fetch, ms, state, head, why] = f;
     rememberBranch(r.clone, base);
-    if (fetch === 'fetched') fetchedAt.set(r.clone, new Date().toISOString()), freshness.fetchedFrom(r.clone, started);
+    if (fetch === 'fetched') fetchSucceeded(r.clone, started);
     if (why) r.problems.push(why);
-    const fetchError = fetch === 'timeout' ? 'timeout' : fetch === 'failed' ? 'git_fetch' : undefined;
+    const fetchError = fetchErrorOf(fetch);
     if (state === 'behind') {
       behind.push({ ...r, base, ms: Number(ms) || 0, fetchError, head });
       continue;

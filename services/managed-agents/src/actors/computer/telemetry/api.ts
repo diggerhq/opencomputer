@@ -70,10 +70,10 @@ export interface ApiTelemetryOptions {
 }
 
 /**
- * What became of a `POST /prepare`: the host was asked; a parked machine is woken for it; `no_host`: on its way up
- * already, asked at its hello; `refused`: parked, and billing or a missing plan keeps it so; never set up; no person's.
+ * What became of a `POST /prepare`: the host was asked; a parked machine is woken for it; `starting`: on its way up
+ * already, asked at its hello; `asleep`: parked, and billing or a missing plan keeps it so; never set up; no person's.
  */
-export type Prepared = "sent" | "waking" | "no_host" | "refused" | "not_set_up" | "not_member";
+export type Prepared = "asked" | "waking" | "starting" | "asleep" | "not_set_up" | "not_member";
 
 export class ApiTelemetry {
   private readonly now: () => number;
