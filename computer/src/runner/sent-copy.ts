@@ -17,7 +17,7 @@
 // the id for the store's calls (logged in work 150).
 
 import { createReadStream, createWriteStream } from 'node:fs';
-import { mkdir, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import { Transform } from 'node:stream';
@@ -28,6 +28,9 @@ export interface Leaks {
   foundIn(data: Buffer): string | undefined;
   longest(): number;
 }
+
+/** A copy without its `meta.json` this long is one cut short, not one a send is still writing. */
+const STALE_MS = 5 * 60_000;
 
 export const sentDir = (cwd: string) => path.join(cwd, '.sent');
 
@@ -95,8 +98,12 @@ export async function listCopies(cwd: string): Promise<{ copy: string; meta: Sen
   for (const id of await readdir(root).catch(() => [] as string[])) {
     if (!isId('at', id)) continue; // `.gitignore`, and the hash-named copies earlier Work results point at
     const meta = await readFile(path.join(root, id, 'meta.json'), 'utf8').then((t) => JSON.parse(t) as SentMeta).catch(() => undefined);
-    if (meta?.attachmentId === id) out.push({ copy: path.join(root, id, meta.name), meta });
-    else await rm(path.join(root, id), { recursive: true, force: true }).catch(() => {}); // a copy cut short, or no copy at all
+    if (meta?.attachmentId === id) {
+      out.push({ copy: path.join(root, id, meta.name), meta });
+      continue;
+    }
+    const at = (await stat(path.join(root, id)).catch(() => undefined))?.mtimeMs ?? 0;
+    if (Date.now() - at >= STALE_MS) await rm(path.join(root, id), { recursive: true, force: true }).catch(() => {}); // a copy cut short, or no copy at all
   }
   return out;
 }

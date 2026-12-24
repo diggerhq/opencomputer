@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync, writeFileSync, existsSync, mkdirSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync, existsSync, mkdirSync, utimesSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
@@ -36,10 +36,26 @@ describe('listCopies', () => {
   it('lists copies with their meta, drops ones cut short, and leaves the hash-named copies of earlier results alone', async () => {
     const meta = { attachmentId: ID, eventId: 'ev_1', turnId: 'tu_1', name: 'a.txt', mimetype: 'text/plain', bytes: 5 };
     await writeMeta(path.join(cwd, '.sent', ID, 'a.txt'), meta);
-    mkdirSync(path.join(cwd, '.sent', 'at_3123456789abcdef'), { recursive: true }); // no meta: cut short
+    mkdirSync(path.join(cwd, '.sent', 'at_3123456789abcdef'), { recursive: true }); // no meta, and stale: cut short
+    const old = new Date(Date.now() - 10 * 60_000);
+    utimesSync(path.join(cwd, '.sent', 'at_3123456789abcdef'), old, old);
     mkdirSync(path.join(cwd, '.sent', '3f2a9c'), { recursive: true });
     expect(await listCopies(cwd)).toEqual([{ copy: path.join(cwd, '.sent', ID, 'a.txt'), meta }]);
     expect(existsSync(path.join(cwd, '.sent', 'at_3123456789abcdef'))).toBe(false);
     expect(existsSync(path.join(cwd, '.sent', '3f2a9c'))).toBe(true);
+  });
+});
+
+describe('listCopies, beside a send still copying', () => {
+  it('leaves a fresh directory without meta.json, and removes a stale one', async () => {
+    const fresh = path.join(cwd, '.sent', 'at_8123456789abcdef');
+    const stale = path.join(cwd, '.sent', 'at_9123456789abcdef');
+    mkdirSync(fresh, { recursive: true });
+    mkdirSync(stale, { recursive: true });
+    const old = new Date(Date.now() - 10 * 60_000);
+    utimesSync(stale, old, old);
+    await listCopies(cwd);
+    expect(existsSync(fresh)).toBe(true);
+    expect(existsSync(stale)).toBe(false);
   });
 });

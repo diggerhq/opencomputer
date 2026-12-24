@@ -19,6 +19,7 @@
 import { createReadStream } from 'node:fs';
 import { stat } from 'node:fs/promises';
 import { Readable } from 'node:stream';
+import { log } from '../log.js';
 import { CloudError, type CloudApi } from './cloud.js';
 import type { SentMeta } from './sent-copy.js';
 
@@ -36,7 +37,7 @@ export type StoreOutcome =
       reason: string;
       /** The store refused the row at a limit: the answer says which. */
       quota?: string;
-      /** Whether the row is failed (or settled otherwise): false when `fail` did not land, and the copy is still needed. */
+      /** Nothing left to try (failRow): false when `fail` did not land for a reason a later try could change, and the copy is still needed. */
       rowFailed: boolean;
     };
 
@@ -93,7 +94,9 @@ const why = (e: any): string => String(e?.message ?? e).slice(0, REASON_MAX);
 
 /**
  * The row failed with `reason` (the call is allowed over a limit), up to three tries with a backoff. Resolves whether
- * the row is now settled: failed, or already ready, attached or deleted (409); false when no try landed.
+ * there is nothing left to try: the row is failed or already settled (409), or `fail` was refused for good (403, 404:
+ * a service without the route, a key without the scope), when keeping the copy would only grow `.sent/`. False only
+ * when every try failed in a way a later try could change (network, 5xx, 429).
  */
 export async function failRow(api: CloudApi, sessionId: string, m: SentMeta, reason: string, sleep: Sleep = nap): Promise<boolean> {
   const body = { reason: reason.slice(0, REASON_MAX), name: m.name, mimetype: m.mimetype, bytes: m.bytes, eventId: m.eventId, turnId: m.turnId };
@@ -104,7 +107,11 @@ export async function failRow(api: CloudApi, sessionId: string, m: SentMeta, rea
       return true;
     } catch (e) {
       if (e instanceof CloudError && e.status === 409) return true;
-      if (final(e) || i >= FAIL_BACKOFF_MS.length) return false;
+      if (final(e)) {
+        log.warn(`send_file: ${m.attachmentId}: the store refused to fail the row (${why(e)}); the copy is dropped`);
+        return true;
+      }
+      if (i >= FAIL_BACKOFF_MS.length) return false;
       await sleep(FAIL_BACKOFF_MS[i]);
     }
   }

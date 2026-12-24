@@ -47,6 +47,8 @@ export async function redriveSent(cwd: string, files: FileLog, api: CloudApi, up
     let settled = false;
     try {
       if (m.redriven) {
+        // Stored after all (the last pass's upload landed after it was cut short): nothing to tell.
+        if (['ready', 'attached'].includes(rows?.get(m.attachmentId) ?? '')) return void (settled = true);
         const reason = 'the upload was cut short twice';
         settled = await failRow(api, files.sessionId, m, reason);
         if (settled) notStored(m, reason);
