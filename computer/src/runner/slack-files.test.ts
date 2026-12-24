@@ -59,7 +59,7 @@ const HOME = mkdtempSync(path.join(os.tmpdir(), 'slack-files-'));
 afterAll(() => rmSync(HOME, { recursive: true, force: true }));
 afterEach(() => vi.unstubAllGlobals());
 
-function fakeApi(put: () => unknown) {
+function fakeApi(put: () => unknown, down = false) {
   const calls: { method: string; route: string; body?: any }[] = [];
   const api: CloudApi = {
     call: async (method, route, o) => {
@@ -69,6 +69,7 @@ function fakeApi(put: () => unknown) {
         if (r instanceof Error) throw r;
         return r;
       }
+      if (down) throw new CloudError(503, 'unavailable', 'down');
       return {};
     },
   };
@@ -80,7 +81,8 @@ describe('copyPersonFiles', () => {
     const [f] = personFiles({ ts: '10.1', files: [file('F1')] }, SF, 'user:usr_ann');
     return [{ file: f!, eventId: 'ev_1', turnId: 'tn_1' }];
   };
-  const deps = (cwd: string, api: CloudApi, counts: number[]) => ({
+  const deps = (cwd: string, api: CloudApi, counts: number[], sleep?: (ms: number) => Promise<void>) => ({
+    sleep,
     cwd: () => cwd,
     sessionId: () => 'cs_x',
     api: () => api,
@@ -124,6 +126,15 @@ describe('copyPersonFiles', () => {
     const { api, calls } = fakeApi(() => new CloudError(403, 'forbidden', 'This organization keeps people’s Slack files in Slack.'));
     await copyPersonFiles(taken(cwd), deps(cwd, api, []));
     expect(calls.map((c) => c.method)).toEqual(['PUT']);
+    expect(readdirSync(sentDir(cwd)).filter((n) => n.startsWith('at_'))).toEqual([]);
+  });
+
+  it('a copy whose row is left uploading (its fail not landed) stays in .sent/ for the re-drive', async () => {
+    const cwd = mkdtempSync(path.join(HOME, 'keep-'));
+    stubFetch();
+    const { api } = fakeApi(() => new CloudError(503, 'unavailable', 'down'), true);
+    await copyPersonFiles(taken(cwd), deps(cwd, api, [], () => Promise.resolve()));
+    expect(readdirSync(sentDir(cwd)).filter((n) => n.startsWith('at_'))).toHaveLength(1);
   });
 
   it('a download that fails fails the row, so the app stops waiting', async () => {

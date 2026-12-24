@@ -100,6 +100,8 @@ export interface CopyDeps {
   dir: () => string;
   /** Uploads running, for the idle report. */
   uploading?: (delta: 1 | -1) => void;
+  /** The store retries' wait; tests pass one that does not. */
+  sleep?: (ms: number) => Promise<void>;
 }
 
 /** Copies taken files into the store, off the turn; resolves when every one has settled. Never throws. */
@@ -115,19 +117,21 @@ async function copyOne({ file, eventId, turnId }: Waiting, api: CloudApi, sessio
   if (!copy) return;
   d.uploading?.(1);
   let at: string | undefined;
+  let settled = false;
   const base = { attachmentId: ref.id, eventId, turnId, name: ref.name, mimetype: ref.mimetype };
   try {
     const local = await downloaded(copy.file, d);
     if ('error' in local) return void (await failRow(api, sessionId, { ...base, bytes: ref.bytes ?? 0 }, `not copied from Slack: ${local.error}`));
     const meta: SentMeta = { ...base, bytes: local.bytes, author: copy.author, external: ref.external, slack: { fileId: copy.file.id, messageTs: copy.messageTs } };
     at = await stage(local.path, d.cwd(), meta);
-    const o = await uploadToStore(api, sessionId, meta, at);
+    const o = await uploadToStore(api, sessionId, meta, at, { sleep: d.sleep });
+    settled = o.ok || o.rowFailed;
     if (!o.ok) log.info(`slack files: ${ref.id} not copied: ${o.reason}`);
   } catch (e: any) {
     log.warn(`slack files: ${ref.id} not copied:`, e?.message ?? e);
   } finally {
-    // Settled either way: the copy is not needed again (a run cut short leaves it for the re-drive).
-    if (at) await dropCopy(at);
+    // A row stored or failed needs the copy no more; one left uploading keeps it for piece 4's re-drive (sent-redrive.ts).
+    if (at && settled) await dropCopy(at);
     d.uploading?.(-1);
   }
 }
