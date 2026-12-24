@@ -61,6 +61,8 @@ async function setUp(org: string, team: string): Promise<{ stub: Stub; socket: W
   const stub = computers().getByName(org);
   await linkSlack(stub, org, { teamId: team, teamName: "Fallbacks", botUserId: `UBOT${team}`, botToken: `xoxb-${team}`, installerUserId: "U0OWNER" });
   await inside(stub, (instance) => {
+    // The provider's check (verify-fallback.ts) has no verdict unless a test gives one.
+    instance.verifyFallback = async () => "unknown";
     instance.env = {
       ...instance.env,
       OPENCOMPUTER_BILLING: {
@@ -184,6 +186,57 @@ describe("the organization's model fallbacks", () => {
     const refused = nextMessage(socket, "credentials");
     await observe({ key: await modelKey("anthropic-key", { token: KEY2 }), status: 401 });
     expect((await refused).models.claude).toMatchObject({ mode: "refuse" });
+    socket.close();
+  }, 30_000);
+
+  it("refuses a key the provider rejects, and keeps a key in on a 401 its own check does not confirm", async () => {
+    const org = "org_fallbacks_verify";
+    const { stub, socket } = await setUp(org, "T0FBVRFY");
+    const call = as(org);
+    const answer = (verdict: string) => inside(stub, (instance) => (instance.verifyFallback = async () => verdict));
+
+    await answer("rejected");
+    const refused = await call("admin", "POST", "/anthropic", { kind: "api_key", key: KEY });
+    expect(refused.status).toBe(422);
+    expect((await refused.json<any>()).error.code).toBe("computer_org_fallback_rejected");
+    expect((await (await call("member", "GET")).json<any>()).fallbacks.anthropic).toEqual([]);
+
+    await answer("ok");
+    expect((await call("admin", "POST", "/anthropic", { kind: "api_key", key: KEY })).status).toBe(201);
+    const health = async () => (await (await call("member", "GET")).json<any>()).fallbacks.anthropic.map((f: { health: string }) => f.health);
+    const observe = (frame: object) => inside(stub, (instance) => instance.fallbackObserved(frame));
+    const keyOf = await modelKey("anthropic-key", { token: KEY });
+
+    // The provider still takes the key: the 401 was not its, and it keeps serving.
+    await observe({ key: keyOf, status: 401, body: '{"type":"error","error":{"type":"authentication_error","message":"x"}}' });
+    expect(await health()).toEqual(["serving"]);
+
+    // Now the provider rejects it too: invalid (once the minute since it passed is over).
+    await answer("rejected");
+    await inside(stub, (instance) => instance.fallbacks.passed.clear());
+    await observe({ key: keyOf, status: 401 });
+    expect(await health()).toEqual(["invalid"]);
+    socket.close();
+  }, 30_000);
+
+  it("runs an organization out of credits on its healthy fallback, and refuses it without one", async () => {
+    const org = "org_fallbacks_halted";
+    const { stub, socket } = await setUp(org, "T0FBHALT");
+    const call = as(org);
+    const admit = () =>
+      inside(stub, async (instance) => {
+        instance.admission = async () => ({ deliver: false, onPro: true, haltReason: null });
+        return instance.admitSpend({ sessionId: "cs_halted", originType: "api" });
+      });
+
+    expect(await admit()).toEqual({ refused: "You've used this month's Pro credits." });
+    expect((await call("admin", "POST", "/anthropic", { kind: "api_key", key: KEY })).status).toBe(201);
+    expect(await admit()).toBe(true);
+
+    // Its only fallback goes invalid: refused again.
+    await inside(stub, (instance) => (instance.verifyFallback = async () => "rejected"));
+    await inside(stub, async (instance) => instance.fallbackObserved({ key: await modelKey("anthropic-key", { token: KEY }), status: 401 }));
+    expect(await admit()).toEqual({ refused: "You've used this month's Pro credits." });
     socket.close();
   }, 30_000);
 

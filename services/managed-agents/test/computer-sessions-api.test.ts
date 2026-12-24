@@ -224,7 +224,7 @@ function fixture(options: { protocol?: number | null; status?: "ready" | "asleep
     admitted: async (row) => {
       state.admissions.push(row.sessionId);
       if (options.admitted === "throws") throw new Error("billing down");
-      return options.admitted ?? true;
+      return options.admitted === false ? { refused: "Your organization is out of credits." } : true;
     },
     wakeAhead: async () => {
       state.aheads++;

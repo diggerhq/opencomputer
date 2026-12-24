@@ -1,5 +1,5 @@
 import type { ApiEvent, Ask, AttachmentRef, InboxEntry, NeedRow, OpRow, Pending, PendingAttachment, Subagent } from '@opencomputer/sdk/computer'
-import { sayFailure } from './failure-text'
+import { OUT_OF_CREDITS, sayFailure } from './failure-text'
 
 // Folds a session's events into what a conversation shows: people's messages,
 // the agent's replies, its steps as single lines, its asks, and the subagents
@@ -23,6 +23,7 @@ export type Item =
       at: string
       state?: Delivery
       reason?: string
+      fix?: Fix
       behind?: Behind
       attachments?: ItemAttachment[]
     }
@@ -36,7 +37,12 @@ export type Item =
   // 148), where the first was launched. Its key is the first one's.
   | { kind: 'subagents'; key: string; subs: SubRow[]; at: string }
   // A line that is not a message: a structural change, "Stopped", a failure.
-  | { kind: 'line'; key: string; text: string; tone: 'muted' | 'error'; at: string; undo?: string; undone?: boolean }
+  | { kind: 'line'; key: string; text: string; tone: 'muted' | 'error'; at: string; undo?: string; undone?: boolean; fix?: Fix }
+
+// The way out a failure line offers (work 164): `credits`, out of credits (add
+// credits, or connect the organization's own key); `keys`, the model refused
+// the key the turn ran on (see the connected keys).
+export type Fix = 'credits' | 'keys'
 
 // Where the person's own message is on its way to the agent (work 134). No
 // state: the agent has read it, and it is drawn where it did.
@@ -250,7 +256,11 @@ export function buildTranscript(events: readonly ApiEvent[], me?: string, open?:
       case 'turn.failed': {
         settle(e.turnId, e.createdAt)
         const err = d.error as { message?: unknown } | undefined
-        items.push({ kind: 'line', key: e.id, text: str(err?.message) ?? 'The turn failed.', tone: 'error', at: e.createdAt })
+        const message = str(err?.message)
+        // The harness's own word for a key the provider refused (work 164).
+        if (message && /authentication_failed|invalid api key|invalid x-api-key/i.test(message))
+          items.push({ kind: 'line', key: e.id, text: 'The model provider refused the key this turn ran on.', tone: 'error', at: e.createdAt, fix: 'keys' })
+        else items.push({ kind: 'line', key: e.id, text: message ?? 'The turn failed.', tone: 'error', at: e.createdAt })
         // Steers its turn did not take start the next one.
         read((u) => !u.queued && u.turnId === e.turnId, e.createdAt)
         break
@@ -418,9 +428,18 @@ export function unsent(
     }
   }
   for (const i of inbox) {
-    if (i.kind !== 'turn' || seen.has(i.id) || mine.has(i.id) || !i.text) continue
+    if (i.kind !== 'turn' || mine.has(i.id) || !i.text) continue
     if (i.by.startsWith('agent:') || i.by === 'platform') continue
-    out.push({ kind: 'user', key: i.id, text: i.text, author: null, at: i.at, state: i.error ? 'failed' : 'queued', reason: i.error ? sayFailure({ code: i.error, reason: i.message ?? '' }) : undefined })
+    const reason = i.error ? sayFailure({ code: i.error, reason: i.message ?? '' }) : undefined
+    const fix: Fix | undefined = i.error && OUT_OF_CREDITS.has(i.error) ? 'credits' : undefined
+    // Already drawn as received (a Slack message is, before admission): say
+    // under it that the agent never took it on, or nothing would (work 164).
+    if (seen.has(i.id)) {
+      if (i.error)
+        out.push({ kind: 'line', key: `${i.id}:refused`, text: `Not taken on · ${reason}`, tone: 'error', at: i.at, fix })
+      continue
+    }
+    out.push({ kind: 'user', key: i.id, text: i.text, author: null, at: i.at, state: i.error ? 'failed' : 'queued', reason, fix })
   }
   return out
 }
