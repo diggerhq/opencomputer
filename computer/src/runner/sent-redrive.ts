@@ -50,8 +50,9 @@ export async function redriveSent(cwd: string, files: FileLog, api: CloudApi, up
         // Stored after all (the last pass's upload landed after it was cut short): nothing to tell.
         if (['ready', 'attached'].includes(rows?.get(m.attachmentId) ?? '')) return void (settled = true);
         const reason = 'the upload was cut short twice';
-        settled = await failRow(api, files.sessionId, m, reason);
-        if (settled) notStored(m, reason);
+        const f = await failRow(api, files.sessionId, m, reason);
+        settled = !!f;
+        if (f === 'failed') notStored(m, reason);
         return;
       }
       await writeMeta(copy, { ...m, redriven: true });
@@ -71,7 +72,7 @@ export async function redriveSent(cwd: string, files: FileLog, api: CloudApi, up
     const a = s.data.attachment;
     const m: SentMeta = { attachmentId: a.id, eventId: s.eventId, turnId: s.turnId, name: a.name, mimetype: a.mimetype, bytes: a.bytes ?? 0 };
     const reason = 'the copy of the file to upload is gone';
-    runs.push(failRow(api, files.sessionId, m, reason).then((ok) => ok && notStored(m, reason)));
+    runs.push(failRow(api, files.sessionId, m, reason).then((f) => f === 'failed' && notStored(m, reason)));
   }
   await Promise.all(runs);
 }

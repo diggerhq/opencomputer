@@ -16,7 +16,8 @@ import { Rich } from './Rich'
 
 // The store's row, read until it settles (`undefined` until the first read
 // lands), and when it was last read. A failed read keeps the last row and is
-// tried again. A settled row is kept for the page's life, so a file scrolled
+// tried again. A settled row (shown or deleted, never failed: the store reopens
+// a failed row when the runner uploads it again) is kept for the page's life, so a file scrolled
 // back into the virtualised list draws at once, with no read.
 type Read = { row: Attachment | null | undefined; now: number }
 const settledRows = new Map<string, Attachment>()

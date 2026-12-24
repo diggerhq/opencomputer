@@ -85,6 +85,15 @@ describe('FileItem', () => {
     expect(el.textContent).toContain("Not stored · this session's 5 GiB is used")
   })
 
+  it('reads a failed row again, slowly, and shows the file once a re-drive attaches it', async () => {
+    rows = [{ state: 'failed', note: 'the upload stopped' } as Attachment, { state: 'attached' } as Attachment]
+    draw('2026-12-24T10:00:00Z')
+    await tick(0)
+    expect(el.querySelector('[data-slot="file-item"]')!.getAttribute('data-state')).toBe('failed')
+    await tick(SLOW_REFETCH_MS)
+    expect(el.querySelector('[data-slot="file-item"]')!.getAttribute('data-state')).toBe('shown')
+  })
+
   it('is "not available" when it is still not stored ten minutes after it was sent', async () => {
     rows = []
     draw('2026-12-24T09:50:05Z')

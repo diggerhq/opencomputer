@@ -92,13 +92,16 @@ export interface SentMeta {
 export const writeMeta = (copy: string, m: SentMeta) => writeFile(path.join(path.dirname(copy), 'meta.json'), JSON.stringify(m));
 
 /** Every copy still under `.sent/` with what it was shared as. */
+const plainName = (n: unknown): n is string => typeof n === 'string' && n !== '' && n !== '.' && n !== '..' && n === path.basename(n) && !n.includes('\\');
+
 export async function listCopies(cwd: string): Promise<{ copy: string; meta: SentMeta }[]> {
   const root = sentDir(cwd);
   const out: { copy: string; meta: SentMeta }[] = [];
   for (const id of await readdir(root).catch(() => [] as string[])) {
     if (!isId('at', id)) continue; // `.gitignore`, and the hash-named copies earlier Work results point at
     const meta = await readFile(path.join(root, id, 'meta.json'), 'utf8').then((t) => JSON.parse(t) as SentMeta).catch(() => undefined);
-    if (meta?.attachmentId === id) {
+    // `name` is read from disk: only a plain file name, so the copy, and the directory dropCopy removes, stay in `.sent/<id>/`.
+    if (meta?.attachmentId === id && plainName(meta.name)) {
       out.push({ copy: path.join(root, id, meta.name), meta });
       continue;
     }
