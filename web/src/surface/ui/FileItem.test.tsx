@@ -107,7 +107,7 @@ describe('FileItem', () => {
     draw('2026-12-24T09:00:00Z')
     await tick(0)
     expect(el.querySelector('[data-slot="file-item"]')!.getAttribute('data-state')).toBe('placeholder')
-    await act(async () => land({ state: 'attached' } as Attachment))
+    await act(async () => { land({ state: 'attached' } as Attachment); await Promise.resolve() })
     expect(el.querySelector('[data-slot="file-item"]')!.getAttribute('data-state')).toBe('shown')
   })
 
