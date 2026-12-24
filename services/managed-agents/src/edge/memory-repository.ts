@@ -65,12 +65,27 @@ export async function memoryRepositoryCredential(
   return repositoryGitCredential({ repoId, configuration, write: true, ttlSeconds: CREDENTIAL_TTL_SECONDS });
 }
 
+/** The mirror recorded for `fullName` (owner/name), or null before anything asked for it. */
+export async function threadMirror(
+  env: Pick<AutomationRepositoryEnv, "SERVERLESS_AGENTS_DB">,
+  accountId: string,
+  fullName: string,
+): Promise<string | null> {
+  const row = await env.SERVERLESS_AGENTS_DB.prepare("SELECT repo_id FROM thread_mirrors WHERE account_id = ? AND full_name = ?")
+    .bind(accountId, mirrorKey(fullName))
+    .first<{ repo_id: string }>();
+  return row?.repo_id ?? null;
+}
+
+const mirrorKey = (fullName: string) => fullName.toLowerCase().replace(/\.git$/, "");
+
 /**
  * A one-hour read-write git credential for the organization's private mirror
- * of `fullName` (work 183), creating it on first ask: where the computer
- * pushes each thread's snapshot after every turn, under `refs/threads/…`. Only
- * the host's helper containers get it, never a session, since the mirror holds
- * every thread's unfinished work in that repository.
+ * of `fullName` (work 183), creating and recording it on first ask: where the
+ * computer pushes each thread's snapshot after every turn, under
+ * `refs/threads/…`. Only the host's helper containers get it, never a session,
+ * since the mirror holds every thread's unfinished work in that repository.
+ * A mirror's name is looked up once recorded, never derived again.
  */
 export async function threadMirrorCredential(
   env: AutomationRepositoryEnv,
@@ -78,7 +93,19 @@ export async function threadMirrorCredential(
 ): Promise<AutomationRepositoryCredential> {
   const configuration = codeStorageConfigurationFromEnv(env);
   if (!configuration) throw new Error("Thread mirrors are not configured on this gateway");
-  const repoId = await threadMirrorRepoId(input.accountId, input.fullName);
-  await ensureAutomationRepository({ repoId, configuration });
+  let repoId = await threadMirror(env, input.accountId, input.fullName);
+  if (!repoId) {
+    repoId = await threadMirrorRepoId(input.accountId, input.fullName);
+    await ensureAutomationRepository({ repoId, configuration });
+    await env.SERVERLESS_AGENTS_DB.prepare(
+      `INSERT INTO thread_mirrors (account_id, full_name, repo_id, created_at)
+       VALUES (?, ?, ?, ?)
+       ON CONFLICT(account_id, full_name) DO NOTHING`,
+    )
+      .bind(input.accountId, mirrorKey(input.fullName), repoId, new Date().toISOString())
+      .run();
+    // Two first asks at once: the one recorded first names it.
+    repoId = (await threadMirror(env, input.accountId, input.fullName)) ?? repoId;
+  }
   return repositoryGitCredential({ repoId, configuration, write: true, ttlSeconds: CREDENTIAL_TTL_SECONDS });
 }
