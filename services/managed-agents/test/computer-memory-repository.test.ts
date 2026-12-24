@@ -19,7 +19,8 @@ vi.mock("../src/templates/code-storage.js", async (actual) => ({
 }));
 
 import type { AutomationRepositoryEnv } from "../src/edge/automation-repository.js";
-import { memoryRepository, memoryRepositoryCredential } from "../src/edge/memory-repository.js";
+import { memoryRepository, memoryRepositoryCredential, threadMirrorCredential } from "../src/edge/memory-repository.js";
+import { threadMirrorRepoId } from "../src/templates/code-storage.js";
 
 const MIGRATIONS = join(dirname(fileURLToPath(import.meta.url)), "../migrations");
 
@@ -74,6 +75,33 @@ describe("memory repositories", () => {
     await expect(memoryRepositoryCredential(env(db, false), { accountId: "acct", userId: "computer" })).rejects.toThrow(
       /not configured/,
     );
+    expect(codeStorage.ensureAutomationRepository).not.toHaveBeenCalled();
+  });
+});
+
+describe("thread mirrors (work 183)", () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  it("names one mirror per organization and repository, readable and unique", async () => {
+    const id = await threadMirrorRepoId("acct_1", "Acme/Widgets.git");
+    expect(id).toMatch(/^threads-acct_1-acme-widgets-[0-9a-f]{12}$/);
+    await expect(threadMirrorRepoId("acct_1", "acme/widgets")).resolves.toBe(id);
+    await expect(threadMirrorRepoId("acct_2", "acme/widgets")).resolves.not.toBe(id);
+    expect(await threadMirrorRepoId("acct_1", "acme/a.b")).not.toBe(await threadMirrorRepoId("acct_1", "acme/a-b"));
+    await expect(threadMirrorRepoId("acct_1", "widgets")).rejects.toThrow("Not an owner/name repository");
+    await expect(threadMirrorRepoId("acct_1", "acme/x y")).rejects.toThrow("Not an owner/name repository");
+  });
+
+  it("creates the mirror unseeded and hands out a one-hour push credential for it", async () => {
+    const credential = await threadMirrorCredential(env(migratedDb()), { accountId: "acct", fullName: "acme/widgets" });
+    const repoId = await threadMirrorRepoId("acct", "acme/widgets");
+    expect(credential).toMatchObject({ remoteUrl: `https://acme.code.storage/${repoId}.git`, username: "t" });
+    expect(codeStorage.ensureAutomationRepository).toHaveBeenCalledWith({ repoId, configuration: expect.anything() });
+    expect(codeStorage.repositoryGitCredential).toHaveBeenLastCalledWith(expect.objectContaining({ repoId, write: true, ttlSeconds: 3600 }));
+  });
+
+  it("refuses when Code.Storage is not configured", async () => {
+    await expect(threadMirrorCredential(env(migratedDb(), false), { accountId: "acct", fullName: "acme/widgets" })).rejects.toThrow(/not configured/);
     expect(codeStorage.ensureAutomationRepository).not.toHaveBeenCalled();
   });
 });

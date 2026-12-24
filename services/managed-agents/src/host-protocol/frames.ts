@@ -103,14 +103,15 @@ export type CalvinHostToGateway =
    * `kind` "opencomputer" asks for a one-hour OpenComputer key, "automation-repo"
    * for a one-hour push credential to the organization's automations
    * repository (work 067), "memory-repo" for one to its memory repository
-   * (work 170); GitHub otherwise.
+   * (work 170), "thread-mirror" for one to the organization's private mirror
+   * of the one repository `repos` names (work 183); GitHub otherwise.
    */
   | {
       t: "token";
       id: string;
       sessionKey?: string;
       repos?: string[];
-      kind?: "github" | "opencomputer" | "automation-repo" | "memory-repo";
+      kind?: "github" | "opencomputer" | "automation-repo" | "memory-repo" | "thread-mirror";
     }
   /** Work 074: register a port's public URL (`preview` tool), or release a name (`unpreview`). */
   | { t: "preview"; id: string; from: string; req: CalvinPreviewRequest }

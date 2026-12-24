@@ -317,7 +317,7 @@ export interface GitHubToken {
  * key), or pushing to the organization's automations repository (work 067)
  * or its memory repository (Agent Memory Repo, work 170).
  */
-export type TokenKind = 'github' | 'opencomputer' | 'automation-repo' | 'memory-repo';
+export type TokenKind = 'github' | 'opencomputer' | 'automation-repo' | 'memory-repo' | 'thread-mirror';
 
 // ---------------------------------------------------------------- gateway ⇄ host
 

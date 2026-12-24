@@ -43,6 +43,7 @@ import { legacyMigration } from '../legacy-migration/migrate.js'; // ONE-TIME sy
 import { dialSocket } from '../runner-sockets.js';
 import { runnerUser } from '../runner-user.js';
 import { sandboxArtifacts } from './artifacts.js';
+import { sandboxSnapshots } from './snapshots.js';
 import { containers } from './containers.js';
 import { mounts } from './mounts.js';
 import { asRunner } from './podman.js';
@@ -130,6 +131,7 @@ export function sandboxHost(d: SandboxHostDeps) {
   const scripts = sandboxScripts({ as, sudo: user.sudo, tm: d.tm, root: d.root, dataDir: d.data, helperRun, image, execIn: all.execIn, enter: uses.enter, running: all.unitActive });
   const workspace = sandboxWorkspaces({ as, records, mounts: mnt, scripts: scripts.sessionScripts, pid: all.pid });
   const artifacts = sandboxArtifacts({ as, records, locks, mounts: mnt, helper: scripts.helperScripts, running: d.running, claim: uses.claim });
+  const snapshots = sandboxSnapshots({ records, mounts: mnt, helper: scripts.helperScripts, dir: path.join(d.data, 'state', 'snapshots') });
   // A clones directory is `<people>/<person>/ws`: the helper is that person's.
   useScripts((clonesDir) => scripts.helperScripts(path.basename(path.dirname(clonesDir))));
   const dial = (socket: string) => dialSocket(socket, { uid: user.uid });
@@ -176,6 +178,8 @@ export function sandboxHost(d: SandboxHostDeps) {
     previews: { ports, run: runRoot, uid: user.uid },
     /** `checkout_repo` of a sandboxed session, by its runner id. */
     checkout: workspace.checkout,
+    /** Work 183: a sandboxed thread's turn ended (its runner reported busy, then not); its worktrees go to the thread mirror. */
+    turnEnded: (id: string) => void snapshots.turnEnded(id),
     /** A delivery to a sandboxed session: its record is used now. */
     touch: workspace.touch,
     /** The definition in effect changed: every running container reads the new one. `ids`: the runners connected. */

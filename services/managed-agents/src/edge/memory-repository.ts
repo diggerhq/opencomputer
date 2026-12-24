@@ -7,7 +7,7 @@
  * one person go in its people/ directory, visible to the whole organization.
  * It is created on the first credential asked for.
  */
-import { ensureAutomationRepository, memoryRepoId, repositoryGitCredential, type RepositorySeed } from "../templates/code-storage.js";
+import { ensureAutomationRepository, memoryRepoId, threadMirrorRepoId, repositoryGitCredential, type RepositorySeed } from "../templates/code-storage.js";
 import type { AutomationRepositoryCredential, AutomationRepositoryEnv } from "./automation-repository.js";
 import { codeStorageConfigurationFromEnv } from "./template-service.js";
 
@@ -62,5 +62,23 @@ export async function memoryRepositoryCredential(
       .bind(input.accountId, repoId, input.userId, new Date().toISOString())
       .run();
   }
+  return repositoryGitCredential({ repoId, configuration, write: true, ttlSeconds: CREDENTIAL_TTL_SECONDS });
+}
+
+/**
+ * A one-hour read-write git credential for the organization's private mirror
+ * of `fullName` (work 183), creating it on first ask: where the computer
+ * pushes each thread's snapshot after every turn, under `refs/threads/…`. Only
+ * the host's helper containers get it, never a session, since the mirror holds
+ * every thread's unfinished work in that repository.
+ */
+export async function threadMirrorCredential(
+  env: AutomationRepositoryEnv,
+  input: { accountId: string; fullName: string },
+): Promise<AutomationRepositoryCredential> {
+  const configuration = codeStorageConfigurationFromEnv(env);
+  if (!configuration) throw new Error("Thread mirrors are not configured on this gateway");
+  const repoId = await threadMirrorRepoId(input.accountId, input.fullName);
+  await ensureAutomationRepository({ repoId, configuration });
   return repositoryGitCredential({ repoId, configuration, write: true, ttlSeconds: CREDENTIAL_TTL_SECONDS });
 }

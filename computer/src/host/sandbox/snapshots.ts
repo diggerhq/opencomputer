@@ -1,0 +1,147 @@
+// After every turn of a sandboxed thread, its worktrees to the organization's
+// private mirror on Code.Storage (work 183): one commit per repository at
+// `refs/threads/<thread>`, HEAD as its parent and the worktree as its tree,
+// gitignored files left on the VM (bin/ws-snapshot.sh). The branch is never
+// pushed: that stays the person's call. What it gives the prune that comes
+// next (work 183, PR 4) is `state/snapshots/<id>.json`: when the last one
+// ran and what each repository's ended as, which a thread is never deleted
+// without.
+//
+// Invariants:
+// - The host runs no git and reads no file a session wrote: the script runs in
+//   a helper with the workspace and the thread's registries read-only, and a
+//   network (it pushes). Only the helpers' token socket gives the mirror's
+//   credential; a session's never does (tokens.ts).
+// - One snapshot per thread at a time. A turn that ends while one runs gets
+//   one more after it, so the last snapshot is never older than the last turn.
+// - A failed snapshot is logged and recorded as failed, never thrown: a turn
+//   does not wait for it, and the next turn's tries again.
+
+import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
+import { log } from '../../log.js';
+import { safeKey } from '../../workspaces/clones.js';
+import { rows, type ScriptRunner } from '../../workspaces/script-runner.js';
+import { CLONES, type Mounts, WORKSPACE } from './mounts.js';
+import type { Bind } from './podman-args.js';
+import type { Records, SandboxRecord } from './records.js';
+
+/** As HELPER_SECONDS: the first push of a repository sends its history. */
+const SNAPSHOT_TIMEOUT_MS = 600_000;
+
+/** A repository's snapshot: `none` when it has no GitHub origin or no commit. */
+export type RepoSnapshot =
+  | { ok: true; snapshot: string | 'none'; head: string; branch: string | null; leftOut: number }
+  | { ok: false; error: string };
+
+export interface SnapshotState {
+  /** The thread, as its record names it. */
+  key: string;
+  person: string;
+  /** ISO 8601: when the turn this snapshot followed was reported over; the run started then or later. */
+  turnAt: string;
+  /** ISO 8601: when the run ended. */
+  at: string;
+  /** By repository name; every repository of the record. */
+  repos: Record<string, RepoSnapshot>;
+}
+
+export interface SnapshotsDeps {
+  records: Records;
+  mounts: Mounts;
+  /** `sandboxScripts.helperScripts`. */
+  helper(person: string, binds: Bind[]): ScriptRunner;
+  /** `$SP_DATA/state/snapshots`. */
+  dir: string;
+}
+
+export type SandboxSnapshots = ReturnType<typeof sandboxSnapshots>;
+
+/** Read the script's lines, by the worktree's position, into each repository's snapshot. */
+export function parseSnapshot(out: string, names: string[]): Record<string, RepoSnapshot> {
+  const by = rows(out);
+  return Object.fromEntries(
+    names.map((name, i) => {
+      const [status, ...f] = by.get(String(i + 1)) ?? ['failed', 'no result'];
+      if (status !== 'ok') return [name, { ok: false, error: f[0] || 'failed' }];
+      const [snapshot = 'none', head = '-', branch = '-', left = '0'] = f;
+      return [name, { ok: true, snapshot, head, branch: branch === '-' ? null : branch, leftOut: Number(left) || 0 }];
+    }),
+  );
+}
+
+export function sandboxSnapshots(d: SnapshotsDeps) {
+  mkdirSync(d.dir, { recursive: true, mode: 0o700 });
+  const file = (id: string) => path.join(d.dir, `${id}.json`);
+  /** Threads with a snapshot running, and whether a turn ended since it started. */
+  const running = new Map<string, { again: string | undefined }>();
+
+  function read(id: string): SnapshotState | undefined {
+    try {
+      return JSON.parse(readFileSync(file(id), 'utf8')) as SnapshotState;
+    } catch {
+      return undefined;
+    }
+  }
+
+  function write(id: string, s: SnapshotState) {
+    writeFileSync(`${file(id)}.tmp`, JSON.stringify(s) + '\n', { mode: 0o600 });
+    renameSync(`${file(id)}.tmp`, file(id));
+  }
+
+  /** One run for the record as it is now. Never rejects. */
+  async function run(r: SandboxRecord, turnAt: string): Promise<SnapshotState> {
+    const names = Object.keys(r.repos ?? {});
+    let repos: Record<string, RepoSnapshot>;
+    if (!names.length) repos = {};
+    else {
+      const binds: Bind[] = [
+        { src: d.mounts.workspace(r), dst: WORKSPACE, ro: true },
+        ...names.map((name) => ({ src: d.mounts.registry(r, name), dst: `${CLONES}/${name}/.git/worktrees`, ro: true })),
+      ];
+      try {
+        const out = await d.helper(r.person, binds).run('ws-snapshot.sh', [WORKSPACE, safeKey(r.key), ...names], { timeoutMs: SNAPSHOT_TIMEOUT_MS });
+        repos = parseSnapshot(out, names);
+      } catch (e) {
+        const error = String((e as Error)?.message ?? e);
+        repos = Object.fromEntries(names.map((n) => [n, { ok: false as const, error }]));
+      }
+    }
+    const s: SnapshotState = { key: r.key, person: r.person, turnAt, at: new Date().toISOString(), repos };
+    write(r.id, s);
+    const failed = Object.entries(repos).filter(([, x]) => !x.ok);
+    if (failed.length) log.warn(`snapshot of thread ${r.key} (${r.person}): ${failed.map(([n, x]) => `${n}: ${(x as { error: string }).error}`).join('; ')}`);
+    return s;
+  }
+
+  return {
+    /** The last snapshot of this sandbox, or undefined when none ran. */
+    last: read,
+    /**
+     * A turn of the thread with this sandbox id ended: snapshot it now, or once the one running is written. Resolves
+     * when the runs this call started are written (at once when one was running); never rejects.
+     */
+    turnEnded(id: string): Promise<void> {
+      const turnAt = new Date().toISOString();
+      const busy = running.get(id);
+      if (busy) return void (busy.again = turnAt), Promise.resolve();
+      const state = { again: undefined as string | undefined };
+      running.set(id, state);
+      return (async () => {
+        try {
+          for (let at: string | undefined = turnAt; at; ) {
+            state.again = undefined;
+            const r = d.records.get(id);
+            if (!r) return;
+            await run(r, at);
+            at = state.again;
+          }
+        } catch (e) {
+          log.warn(`snapshot of sandbox ${id}: ${(e as Error)?.message ?? e}`);
+        } finally {
+          running.delete(id);
+        }
+      })();
+    },
+  };
+}
