@@ -28,7 +28,8 @@ import { log } from '../log.js';
 import type { PermissionMode } from '../protocol.js';
 import { fromOther, senderOf } from './not-the-persons.js';
 import { prefaced } from './role-notes.js';
-import { appFilePosted, fileSender, type FileSender } from './send-file.js';
+import { fileSender, type FileSender, type FileUpload } from './send-file.js';
+import { fmtBytes } from './format.js';
 import { cardSender } from './post-card.js';
 import { TIERS, takeTier } from '../tiers.js';
 import { FIRST_THINKING_CARD_MS, OPENING_THINKING_CARD_MS, THINKING_CARD_MS, ThinkingCards } from './thinking.js';
@@ -138,13 +139,24 @@ export class Session {
     this.shadow = kind.compactor?.(this) ?? NO_COMPACTOR;
     this.thread = isSurface(client) ? client : new SlackSurface(client, info as ThreadInfo);
     this.fresh = !info.sdkSessionId;
-    this.sendFile = fileSender(
-      info.cwd,
-      (f) => this.below((b) => this.thread.upload(f, b)),
-      (b) => this.hooks.secrets?.foundIn(b),
-      (p) => this.hooks.turns?.filePosted(p),
-      this.thread.slack ? undefined : appFilePosted,
-    );
+    this.sendFile = fileSender({
+      cwd: info.cwd,
+      slack: this.thread.slack ? (f) => this.below((b) => this.thread.upload(f, b)) : undefined,
+      slackLink: (f) => this.linkInSlack(f),
+      log: () => this.hooks.api?.files,
+      api: () => this.hooks.work?.api,
+      leaks: () => this.hooks.secrets,
+      posted: (p) => this.hooks.turns?.filePosted(p),
+      late: (l) => this.notes.add(l),
+      uploading: (d) => this.hooks.uploading?.(d),
+    });
+  }
+
+  /** In Slack, a link to the app for a file Slack does not take (design 022 5.1). */
+  private async linkInSlack(f: FileUpload) {
+    const origin = await this.hooks.work?.api.origin?.();
+    const at = origin && this.hooks.api ? ` Open it in the app: ${origin}/computer/work/t/${this.hooks.api.files.sessionId}` : '';
+    await this.below(async (b) => void (await b, await this.thread.post(`${f.filename} is too large for Slack (${fmtBytes(f.bytes)}).${at}`, [])));
   }
 
   /** The Slack client; the runner replaces it when the bot token rotates. */

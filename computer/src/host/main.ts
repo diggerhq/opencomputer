@@ -290,7 +290,7 @@ function ensureRunner(spec: SessionSpec, f: Fields, first?: HostCredentials): Pr
 
 setInterval(() => {
   for (const r of runners.values()) {
-    if (api.subagentsRunning(r.report)) r.lastDelivery = Date.now(); // idle counts from the last subagent's end
+    if (api.workRunning(r.report)) r.lastDelivery = Date.now(); // idle counts from the last subagent's end
     if (!r.exiting && r.report?.status !== 'busy' && Date.now() - r.lastDelivery > IDLE_MS && !api.terminalsOpen(api.sessionOf(r.id))) {
       log.info('idle, asking runner to exit', r.key);
       r.exiting = true;

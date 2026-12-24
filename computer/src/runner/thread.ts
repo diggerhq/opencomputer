@@ -4,13 +4,15 @@
 // are logged once per method and error code, and a fake client covers all of
 // it. The client is replaceable: the runner swaps it when the bot token rotates.
 
-import { readFile } from 'node:fs/promises';
+import { createReadStream } from 'node:fs';
+import { Readable } from 'node:stream';
 import path from 'node:path';
 import type { WebClient } from '@slack/web-api';
 import type { KnownBlock } from '@slack/types';
 import { log } from '../log.js';
 import type { Target } from './segment.js';
 import type { FileUpload } from './send-file.js';
+import { fileCalls } from './file-calls.js';
 import { describeChannel, type Names } from './names.js';
 import { gitBranch } from '../workspace.js';
 import { fmtTokens } from './format.js';
@@ -91,24 +93,18 @@ export class SlackThread implements Names {
    * send_file: upload into the conversation. Throws, so the tool can report why
    * to the model. The bytes go up while `before` (the previous message closing)
    * settles; the file is shared into the thread only after it, so it lands below.
-   * uploadV2's three steps, unrolled for that overlap.
+   * uploadV2's three steps, unrolled for that overlap. The bytes are read from
+   * the file as a stream (design 022 5.1: up to 1 GiB), never whole in memory.
    */
   async upload(f: FileUpload, before?: Promise<unknown>) {
-    const data = await readFile(f.path);
-    const { upload_url, file_id } = await this.client.files.getUploadURLExternal({
-      filename: f.filename,
-      length: data.length,
-      ...(f.altText ? { alt_text: f.altText } : {}),
-    });
+    const shared = { attachment: { name: f.filename, bytes: f.bytes }, caption: f.comment ?? null, title: f.title ?? null, alt: f.altText ?? null };
+    const [ask] = fileCalls(shared, { channel: this.info.channel, threadTs: this.target.threadTs }, '');
+    const { upload_url, file_id } = await this.client.files.getUploadURLExternal(ask.args as any);
     if (!upload_url || !file_id) throw new Error('no upload url');
-    await this.postBytes(upload_url, data);
+    await this.postBytes(upload_url, f.path, f.bytes);
     await before;
-    await this.client.files.completeUploadExternal({
-      files: [{ id: file_id, title: f.title ?? f.filename }],
-      channel_id: this.info.channel,
-      ...this.thread,
-      ...(f.comment ? { initial_comment: f.comment } : {}),
-    } as any);
+    const [, share] = fileCalls(shared, { channel: this.info.channel, threadTs: this.target.threadTs }, file_id);
+    await this.client.files.completeUploadExternal(share.args as any);
   }
 
   /**
@@ -116,11 +112,12 @@ export class SlackThread implements Names {
    * uploadV2 ran this through the SDK's retrying client; here: a time bound
    * that scales with the size, and one retry on a network error or a 5xx.
    */
-  private async postBytes(url: string, data: Buffer) {
-    const ms = 30_000 + Math.ceil(data.length / 100); // ~100 KB/s floor: 10 MB gets 130 s; AbortSignal.timeout takes integers only
+  private async postBytes(url: string, file: string, bytes: number) {
+    const ms = 30_000 + Math.ceil(bytes / 100); // ~100 KB/s floor: 10 MB gets 130 s; AbortSignal.timeout takes integers only
     for (let attempt = 0; ; attempt++) {
       try {
-        const r = await fetch(url, { method: 'POST', body: new Uint8Array(data), signal: AbortSignal.timeout(ms) });
+        const body = Readable.toWeb(createReadStream(file)) as ReadableStream;
+        const r = await fetch(url, { method: 'POST', headers: { 'content-length': String(bytes) }, body, duplex: 'half', signal: AbortSignal.timeout(ms) } as RequestInit);
         if (r.ok) return;
         if (r.status < 500 || attempt) throw new Error(`upload failed: HTTP ${r.status}`);
       } catch (e) {

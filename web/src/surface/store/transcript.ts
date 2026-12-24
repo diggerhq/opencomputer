@@ -1,9 +1,9 @@
-import type { ApiEvent, Ask, AttachmentRef, InboxEntry, NeedRow, OpRow, Pending, PendingAttachment, Subagent } from '@opencomputer/sdk/computer'
+import type { ApiEvent, Ask, AttachmentRef, AttachmentShared, InboxEntry, NeedRow, OpRow, Pending, PendingAttachment, Subagent } from '@opencomputer/sdk/computer'
 import { OUT_OF_CREDITS, sayFailure } from './failure-text'
 
 // Folds a session's events into what a conversation shows: people's messages,
 // the agent's replies, its steps as single lines, its asks, and the subagents
-// it launched with their own steps. Types it does
+// it launched with their own steps, and the files it sent. Types it does
 // not know are skipped, as the API asks of every client.
 
 // Where a message was written, when it was not here.
@@ -33,6 +33,9 @@ export type Item =
   // order, drawn as one line (see buildTranscript).
   | { kind: 'work'; key: string; entries: Entry[]; settled: boolean; ms: number | null; at: string }
   | { kind: 'ask'; key: string; ask: Ask; at: string }
+  // A file the agent sent (design 022 5.1), drawn where it was sent; one from a
+  // subagent names its run. Whether its bytes can be read is the store's row.
+  | { kind: 'file'; key: string; file: AttachmentShared; run: string | null; at: string }
   // Subagents launched one after another, drawn as one group of rows (work
   // 148), where the first was launched. Its key is the first one's.
   | { kind: 'subagents'; key: string; subs: SubRow[]; at: string }
@@ -237,6 +240,13 @@ export function buildTranscript(events: readonly ApiEvent[], me?: string, open?:
           asks.set(ask.id, item)
           items.push(item)
         }
+        break
+      }
+      case 'attachment.shared': {
+        const file = d as unknown as AttachmentShared
+        if (!file.attachment?.id) break
+        const run = file.subagentId ? (subs.get(file.subagentId)?.sub.name ?? 'a subagent') : null
+        items.push({ kind: 'file', key: `fl-${file.attachment.id}`, file, run, at: e.createdAt })
         break
       }
       case 'reasoning.completed': {

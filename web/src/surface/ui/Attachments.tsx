@@ -104,7 +104,8 @@ export function DraftChips({ draftKey, ids }: { draftKey: string; ids: string[] 
 // One box for the placeholder and the picture, so a row does not move when it loads.
 const IMAGE_BOX = 'relative block h-36 w-48 overflow-hidden rounded-lg border'
 
-function MessageImage({ a, sending }: { a: ItemAttachment; sending: boolean }) {
+// `alt`: the agent's description of an image it sent (design 022 5.1); else its name.
+export function MessageImage({ a, sending, alt }: { a: ItemAttachment; sending: boolean; alt?: string | null }) {
   const surface = useSurface()
   const sid = useContext(SessionContext)
   const [open, setOpen] = useState(false)
@@ -143,13 +144,13 @@ function MessageImage({ a, sending }: { a: ItemAttachment; sending: boolean }) {
         aria-label={`Open ${a.name}`}
         onClick={() => setOpen(true)}
       >
-        <img src={url} alt={a.name} loading="lazy" decoding="async" className="size-full object-cover" />
+        <img src={url} alt={alt ?? a.name} loading="lazy" decoding="async" className="size-full object-cover" />
         {sending && a.upload !== 'ready' && <Progress a={a} />}
       </button>
       <Dialog open={open} onOpenChange={setOpen}>
         <DialogContent className="flex max-h-[90vh] max-w-[90vw] items-center justify-center bg-transparent p-0 shadow-none sm:max-w-[90vw]" showCloseButton={false}>
           <DialogTitle className="sr-only">{a.name}</DialogTitle>
-          <img src={url} alt={a.name} className="max-h-[90vh] max-w-[90vw] rounded-lg object-contain" />
+          <img src={url} alt={alt ?? a.name} className="max-h-[90vh] max-w-[90vw] rounded-lg object-contain" />
         </DialogContent>
       </Dialog>
     </>
@@ -171,7 +172,7 @@ function Progress({ a }: { a: ItemAttachment }) {
   )
 }
 
-function MessageFile({ a, sending }: { a: ItemAttachment; sending: boolean }) {
+export function MessageFile({ a, sending }: { a: ItemAttachment; sending: boolean }) {
   const surface = useSurface()
   const sid = useContext(SessionContext)
   const [busy, setBusy] = useState(false)
