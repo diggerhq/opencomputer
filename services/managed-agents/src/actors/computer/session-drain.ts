@@ -157,7 +157,7 @@ export interface SessionsApiDeps {
    * Billing's admission for a session's spending entries, asked before the machine is woken or a frame
    * sent (cached); a refusal owes the session's paywall. Throws when billing is unavailable.
    */
-  admitted: (row: ApiRow) => Promise<boolean>;
+  admitted: (row: ApiRow) => Promise<true | { refused: string }>;
   /** Wakes a parked machine for work that is about to come, and keeps a running one from parking (durable-object.ts `wakeAhead`). */
   wakeAhead: () => Promise<Ahead>;
   /** Why the organization's turns are refused before any machine wakes (a trial with no plan connected); undefined: they are not. */
@@ -521,9 +521,12 @@ export class ComputerSessionsApi {
     const row = this.row(sessionId);
     if (spending.length === 0 || !row) return inbox;
     const refusal = await this.deps.planRefusal?.();
-    if (!refusal && (await this.deps.admitted(row))) return inbox;
+    const admitted = refusal ? undefined : await this.deps.admitted(row);
+    if (admitted === true) return inbox;
     const log = this.log(sessionId);
-    const outcome = refusal ? { ok: false as const, code: "model_refused", message: refusal } : { ok: false as const, code: "insufficient_credits", message: "Your organization is out of credits." };
+    const outcome = refusal
+      ? { ok: false as const, code: "model_refused", message: refusal }
+      : { ok: false as const, code: "insufficient_credits", message: admitted?.refused ?? "Your organization is out of credits." };
     for (const entry of spending) await log.delivered(entry.id, outcome);
     return { ...inbox, entries: inbox.entries.filter((entry) => !SPENDS.has(entry.kind)) };
   }

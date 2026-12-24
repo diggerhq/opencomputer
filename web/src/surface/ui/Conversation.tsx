@@ -28,6 +28,7 @@ import {
   anchorKey,
   formatDuration,
   type Entry,
+  type Fix,
   type Item,
   type Step,
   type SubRow,
@@ -104,7 +105,31 @@ function Line({ item }: { item: Extract<Item, { kind: 'line' }> }) {
           </>
         )}
       </span>
+      {item.fix && <Fixes fix={item.fix} />}
     </div>
+  )
+}
+
+// The ways out of a failure, where the host has the pages: add credits, or
+// connect the organization's own key or subscription (work 164).
+function Fixes({ fix }: { fix: Fix }) {
+  const surface = useSurface()
+  const connections = surface.host.connections
+  const billing = fix === 'credits' ? surface.host.billing : undefined
+  if (!billing && !connections) return null
+  return (
+    <span className="-my-0.5 flex flex-none gap-1">
+      {billing && (
+        <Button size="xs" variant="secondary" className="text-meta h-6" onClick={() => surface.openExternal(billing)}>
+          Add credits
+        </Button>
+      )}
+      {connections && (
+        <Button size="xs" variant="ghost" className="text-meta h-6" onClick={() => surface.openExternal(connections)}>
+          {fix === 'credits' ? 'Use your own key' : 'Check connected keys'}
+        </Button>
+      )}
+    </span>
   )
 }
 
@@ -529,6 +554,7 @@ function NotSent({ item }: { item: Extract<Item, { kind: 'user' }> }) {
       <span className={cn(WARN, 'min-w-0 flex-1')}>
         Not sent{item.reason ? ` · ${item.reason}` : ''}
       </span>
+      {item.fix && <Fixes fix={item.fix} />}
       {sid && (
         <span className="-my-0.5 flex flex-none gap-1">
           {item.text && (

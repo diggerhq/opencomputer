@@ -11,10 +11,14 @@
 // Health is stored as it is learned (`observed`): `limited_until` from a 429,
 // `invalid_at` from a 401. Neither is ever cleared by time passing: a limit
 // simply lies in the past, and an invalid fallback stays out until an admin
-// removes it and adds a working one.
+// removes it and adds a working one. Because invalid is for good, a 401 on an
+// API key is confirmed first (verify-fallback.ts): the key is marked invalid
+// only when the provider rejects it on a request of our own too. An API key
+// the provider rejects is refused when it is added.
 
 import { seal, unseal } from "../../../../crypto/seal.js";
 import { modelKey, OPENAI_KEY_PROFILE, anthropicFallbackProfile } from "./model-key.js";
+import { type FallbackVerdict, upstreamErrorType } from "./verify-fallback.js";
 import {
   MAX_ORG_FALLBACKS,
   ORG_KEY_PROVIDERS,
@@ -46,8 +50,13 @@ export interface OrgFallbacksDeps {
   legacy: (provider: OrgKeyProvider) => Promise<{ value: string; setAt: string } | undefined>;
   /** Removes that key's settings once it is a row. */
   dropLegacy: (provider: OrgKeyProvider) => void;
+  /** Asks the provider whether a credential works (verify-fallback.ts). Absent: nothing is checked. */
+  verify?: (provider: OrgKeyProvider, kind: OrgFallbackKind, value: string) => Promise<FallbackVerdict>;
   now?: () => number;
 }
+
+/** A 401 on a fallback that its own check just passed is not confirmed again within this long: one check per burst. */
+const RECHECK_MS = 60_000;
 
 /** What changed for the sessions: the serving fallback of `provider` may be another now. */
 export type FallbackChange = { provider: OrgKeyProvider; position: number; kind: OrgFallbackKind; health: "limited" | "invalid" };
@@ -71,6 +80,8 @@ export class OrgFallbacks {
   /** Unsealed values by ciphertext, and route keys by ciphertext: a fallback's value never changes under its row. */
   private readonly opened = new Map<string, string>();
   private readonly routeKeys = new Map<string, string>();
+  /** When each fallback (by id) last passed its check after a 401. */
+  private readonly passed = new Map<string, number>();
 
   constructor(private readonly deps: OrgFallbacksDeps) {
     deps.sql.exec(`
@@ -215,8 +226,17 @@ export class OrgFallbacks {
     if (count >= MAX_ORG_FALLBACKS) return { ok: false, ...ORG_MODEL_KEY_ERRORS.full };
     const label = rawLabel === undefined || rawLabel === "" ? defaultLabel(kind, count + 1) : parseLabel(rawLabel);
     if (!label) return { ok: false, ...ORG_MODEL_KEY_ERRORS.label };
+    const rejected = await this.rejectedOnAdd(provider, kind, parsed.value);
+    if (rejected) return rejected;
     const row = await this.insert(provider, kind, label, parsed.value, addedBy ?? null, new Date(this.now()).toISOString());
     return { ok: true, fallback: this.viewOf(provider, row.id) };
+  }
+
+  /** The refusal of a credential the provider rejects; undefined when it works or the check has no verdict. */
+  private async rejectedOnAdd(provider: OrgKeyProvider, kind: OrgFallbackKind, value: string): Promise<OrgFallbackRefusal | undefined> {
+    if ((await this.deps.verify?.(provider, kind, value)) !== "rejected") return undefined;
+    console.log(JSON.stringify({ level: "info", event: "computer.org_fallback_rejected_on_add", accountId: this.deps.accountId(), provider, kind }));
+    return { ok: false, ...(provider === "openai" ? ORG_MODEL_KEY_ERRORS.openaiRejected : ORG_MODEL_KEY_ERRORS.rejected) };
   }
 
   async rename(id: string, rawLabel: unknown): Promise<{ ok: true; fallback: OrgFallbackView } | OrgFallbackRefusal> {
@@ -262,6 +282,8 @@ export class OrgFallbacks {
     const kind = typeof value === "string" ? kindOfKey(value) : "api_key";
     const parsed = parseFallback(provider, kind, value);
     if (!parsed.ok) return { ok: false, ...parsed.refusal };
+    const rejected = await this.rejectedOnAdd(provider, kind, parsed.value);
+    if (rejected) return rejected;
     const rows = this.rows(provider);
     const replaced = rows.find((row) => row.kind === kind);
     if (replaced) this.deps.sql.exec("DELETE FROM org_model_fallbacks WHERE id = ?", replaced.id);
@@ -311,7 +333,7 @@ export class OrgFallbacks {
    * The proxy's `model-observed` for a credential: when it is one of the fallbacks and the answer is a 429 or
    * a 401, its health changes and the provider is returned, for the sessions to move to the next one.
    */
-  async observed(observed: { key: string; status?: number; headers?: Record<string, string> }): Promise<FallbackChange | undefined> {
+  async observed(observed: { key: string; status?: number; headers?: Record<string, string>; body?: string }): Promise<FallbackChange | undefined> {
     if (observed.status !== 429 && observed.status !== 401) return undefined;
     await this.migrate();
     const now = this.now();
@@ -322,6 +344,14 @@ export class OrgFallbacks {
         if (!health) return undefined;
         if (health.status === "invalid") {
           if (row.invalidAt !== null) return undefined;
+          const upstream = upstreamErrorType(observed.body);
+          if (!(await this.confirmRejected(row, now))) {
+            console.log(JSON.stringify({ level: "warn", event: "computer.org_fallback_401_unconfirmed", accountId: this.deps.accountId(), provider, position: row.position, kind: row.kind, upstream }));
+            return undefined;
+          }
+          // The row may have gone or changed while the check ran.
+          if (this.row(row.id)?.invalidAt !== null) return undefined;
+          console.log(JSON.stringify({ level: "info", event: "computer.org_fallback_rejected", accountId: this.deps.accountId(), provider, position: row.position, kind: row.kind, upstream }));
           this.deps.sql.exec("UPDATE org_model_fallbacks SET invalid_at = ? WHERE id = ?", now, row.id);
         } else {
           if (row.limitedUntil !== null && row.limitedUntil >= health.until) return undefined;
@@ -332,6 +362,27 @@ export class OrgFallbacks {
       }
     }
     return undefined;
+  }
+
+  /**
+   * Whether a 401 on `row` is the credential's: a subscription's always is (it is not checked); an API key's
+   * is when the provider rejects it on a check of our own, or the check has no verdict. A key that passed
+   * within RECHECK_MS is not checked again: the 401 is not its.
+   */
+  private async confirmRejected(row: OrgFallbackRow, now: number): Promise<boolean> {
+    if (!this.deps.verify || row.kind === "subscription") return true;
+    const passedAt = this.passed.get(row.id);
+    if (passedAt !== undefined && now - passedAt < RECHECK_MS) return false;
+    let value: string;
+    try {
+      value = await this.open(row);
+    } catch {
+      return true;
+    }
+    const verdict = await this.deps.verify(row.provider, row.kind, value);
+    if (verdict !== "ok") return true;
+    this.passed.set(row.id, now);
+    return false;
   }
 
   /** When the earliest rate-limited fallback recovers, for the object's alarm; null when none is limited. */

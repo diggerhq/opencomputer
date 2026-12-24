@@ -90,6 +90,16 @@ export const ORG_MODEL_KEY_ERRORS = {
     code: "computer_org_fallback_kind",
     message: "Only a Claude subscription can be an organization fallback; Codex takes an OpenAI API key.",
   },
+  rejected: {
+    status: 422,
+    code: "computer_org_fallback_rejected",
+    message: "Anthropic rejected that key. Check that it was copied whole and is still active in the Anthropic Console.",
+  },
+  openaiRejected: {
+    status: 422,
+    code: "computer_org_fallback_rejected",
+    message: "OpenAI rejected that key. Check that it was copied whole and is still active on the OpenAI platform.",
+  },
   label: {
     status: 422,
     code: "computer_org_fallback_label",

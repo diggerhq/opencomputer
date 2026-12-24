@@ -51,6 +51,7 @@ async function makeHost(fake: string | null, user: AuthUser): Promise<Host> {
     base: BASE,
     signedOut: () => void login(),
     billing: '/billing',
+    connections: '/managed-agents/connections',
   })
 }
 

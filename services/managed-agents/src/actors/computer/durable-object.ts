@@ -77,7 +77,7 @@ import { DurableObject } from "cloudflare:workers";
 
 import type { ComputerGrantScope, GitHubInstallation, GitHubTokenMint, OwnComputerConnection } from "../../protocol.js";
 import { AGENT_GITHUB_PERMISSIONS, listGitHubInstallationRepositories } from "../../edge/github.js";
-import { type BillingWarning, type DeliveryAdmission, admitDelivery, refusal } from "./admission.js";
+import { type BillingWarning, type DeliveryAdmission, admitDelivery, outOfCreditsReason, refusal } from "./admission.js";
 import { ComputerRuntimeBilling } from "./machine/billing.js";
 import { PlatformComputerCloud } from "./machine/cloud.js";
 import {
@@ -116,6 +116,7 @@ import {
   routeCredential,
 } from "./held-for-org/model-access/org-model-key.js";
 import { type OrgFallbackRefusal, OrgFallbacks } from "./held-for-org/model-access/org-fallbacks.js";
+import { verifyFallback } from "./held-for-org/model-access/verify-fallback.js";
 import { mintOpenComputerKey } from "./held-for-org/keys/opencomputer-key.js";
 import {
   type AutomationRepositoryCredential,
@@ -536,6 +537,7 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
         const names = ORG_KEY_SETTINGS[provider];
         this.remove(names.sealed, names.last4, names.setAt);
       },
+      verify: (provider, kind, value) => this.verifyFallback(provider, kind, value),
     });
     this.access = createModelAccess({
       sql,
@@ -2125,7 +2127,7 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
    * Slack thread is owed the paywall. Admitted: a paywall told before is forgotten, and a standing
    * warning is owed once per reason. Throws when billing is unavailable.
    */
-  private async admitSpend(row: Pick<ApiRow, "sessionId" | "originType">): Promise<boolean> {
+  private async admitSpend(row: Pick<ApiRow, "sessionId" | "originType">): Promise<true | { refused: string }> {
     const admission = await this.admission();
     if (admission.deliver) {
       if (this.setting("billingPaywalled")) {
@@ -2137,7 +2139,7 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
     }
     console.log(JSON.stringify({ level: "info", event: "computer.delivery_refused_credits", accountId: this.accountId() }));
     if (row.originType === "slack") this.owePaywall(row.sessionId, { onPro: admission.onPro === true, haltReason: admission.haltReason ?? null });
-    return false;
+    return { refused: outOfCreditsReason(admission.onPro === true, admission.haltReason ?? null) };
   }
 
   /** The paywall, owed to the session's Slack thread; `billingPaywalled` until a turn is admitted again. */
@@ -3037,8 +3039,11 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
     return { ok: true };
   }
 
+  /** Asks the provider whether a fallback credential works (verify-fallback.ts); a field so tests answer for it. */
+  private verifyFallback: typeof verifyFallback = (provider, kind, value) => verifyFallback(provider, kind, value);
+
   /** The proxy saw a fallback rate-limited or rejected: sessions move to the next one, and come back when it recovers. */
-  private async fallbackObserved(observed: { key: string; status?: number; headers?: Record<string, string> }): Promise<void> {
+  private async fallbackObserved(observed: { key: string; status?: number; headers?: Record<string, string>; body?: string }): Promise<void> {
     if (!this.setting("accountId")) return;
     const change = await this.fallbacks.observed(observed);
     if (!change) return;
