@@ -15,6 +15,7 @@ import { FEED_TABLES, type FeedTable } from "./schema.js";
 import { accessOf } from "./access.js";
 import { slackFilesSetting } from "./attachments.js";
 import { applyCiPatch, checkCiPatch, ciSettings } from "./ci-settings.js";
+import { recheckSources } from "./actor.js";
 import { accessRows, audienceOf } from "./audience.js";
 import { sessionRow } from "./feed-rows.js";
 import { AGENT_THREADS_MAX } from "./limits.js";
@@ -105,11 +106,14 @@ function setAccess(tx: Tx, s: SessionRec, wanted: SessionAccess): void {
     for (const [table, column] of moves) {
       const keys = FEED_TABLES[table] as readonly string[];
       const key = keys[keys.length - 1]!;
-      const moved = tx.sql.exec<{ id: string }>(`UPDATE ${table} SET audience = ?, version = ? WHERE ${column} = ? AND audience = ? RETURNING ${key} AS id`, rows.audience, tx.version(), s.id, s.audience);
+      // What the person sent elsewhere, and their actor's links, name other threads: they stay theirs alone.
+      const own = table === "op" ? " AND name NOT IN ('route', 'link')" : "";
+      const moved = tx.sql.exec<{ id: string }>(`UPDATE ${table} SET audience = ?, version = ? WHERE ${column} = ? AND audience = ?${own} RETURNING ${key} AS id`, rows.audience, tx.version(), s.id, s.audience);
       for (const row of moved) tx.gone(table, row.id, [s.audience]);
     }
     tx.sql.exec("UPDATE occurrence SET audience = ? WHERE session_id = ? AND audience = ?", rows.audience, s.id, s.audience);
   }
+  recheckSources(tx, s.id);
   tx.sendAccess(s.id);
 }
 
@@ -201,12 +205,12 @@ export function createSession(
       else if (named !== null) {
         // Under a thread it acts on, or another top-level thread of the same owner.
         const t = readSession(sql, named);
-        if (!t || !(reach(sql, p, t) === "act" || (t.parent_session === null && t.owner === owner))) return noParent();
+        if (!t || t.role === "actor" || !(reach(sql, p, t) === "act" || (t.parent_session === null && t.owner === owner))) return noParent();
         parent = t;
       }
     } else if (typeof named === "string") {
       const t = readSession(sql, named);
-      if (!t || !ownsSession(p, t)) return noParent();
+      if (!t || t.role === "actor" || !ownsSession(p, t)) return noParent();
       parent = t;
     }
 

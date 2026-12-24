@@ -127,12 +127,12 @@ export function Composer({
         )}
         <div className="min-w-0 flex-1">{tools}</div>
         {onElsewhere && (
-          <Tip label="Not for this thread: it goes where it belongs">
+          <Tip label={ids.length ? 'Files cannot go elsewhere yet' : 'Not for this thread: it goes where it belongs'}>
             <Button
               variant="ghost"
               size="sm"
               className="text-muted-foreground h-7 px-2 text-xs font-normal"
-              disabled={!ready}
+              disabled={!ready || ids.length > 0}
               onClick={() => {
                 surface.setDraft(draftKey, '')
                 onElsewhere(text.trim())

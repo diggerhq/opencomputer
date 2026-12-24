@@ -3,12 +3,12 @@
 // `link.add`, the actor's note that two threads concern each other. How it runs: org/actor.ts.
 
 import { byOf } from "../../../auth/principal.js";
-import { actorOn, actorOwner, ask, deliver, hear, holdForConfirm, readRoute, takeBack, targetOf, type Person, type Route } from "../actor.js";
+import { actorOn, actorOwner, ask, deliver, hear, holdForConfirm, readRoute, takeBack, targetOf, wider, withdraw, type Person, type Route } from "../actor.js";
 import { placeRefusal } from "../placement.js";
 import { readSession } from "../records.js";
 import { summaryOf, working } from "../summary.js";
 import type { Tx } from "../tx.js";
-import { isMember, seesSession } from "../who-may.js";
+import { isMember, seesSession, writesSession } from "../who-may.js";
 import type { EdgeFacts } from "../contract.js";
 import { isSid, isStr, optStr } from "./args.js";
 import { Changes } from "./changes.js";
@@ -64,12 +64,13 @@ const routeAnswer: MutationFn = (tx, p, args) => {
   const why = (args.why as string | undefined) || null;
   if ("to" in where) {
     if (where.to.id === r.args.from?.sid) return refuse("refused", "same_thread");
-    if (working(summaryOf(where.to))) {
+    if (working(summaryOf(where.to)) || wider(tx.sql, r, where.to)) {
       holdForConfirm(tx, r, where.to, why);
       return applied({ state: r.args.state });
     }
   }
-  deliver(tx, r, where, why);
+  // Under a thread more people read: started on its own instead, and the person may move it.
+  deliver(tx, r, "under" in where && where.under && wider(tx.sql, r, where.under) ? { under: null } : where, why);
   return applied({ state: r.args.state, sid: r.args.to });
 };
 
@@ -87,7 +88,9 @@ const routeConfirm: MutationFn = (tx, p, args) => {
 const routeCorrect: MutationFn = (tx, p, args, edge) => {
   const r = routeOf(tx, isMember(p) ? p.subject : null, args.opId);
   if ("ok" in r) return r;
-  const where = whereOf(tx, r.owner, args);
+  // Back to the thread it was written in, which may be another person's that they write to.
+  const source = args.to && args.to === r.args.from?.sid ? readSession(tx.sql, r.args.from.sid) : null;
+  const where = source && source.role === null && writesSession(tx.sql, p, source) ? { to: source } : whereOf(tx, r.owner, args);
   if ("ok" in where) return where;
   const { to: was, started, state } = r.args;
   const old = was ? readSession(tx.sql, was) : null;
@@ -104,6 +107,9 @@ const routeCorrect: MutationFn = (tx, p, args, edge) => {
   } else {
     if (state === "sent" && started && old && old.done_at === null) {
       // Done, not deleted: what it did stays, and Undo brings it back.
+      // Stopped whether or not Org knows yet that the turn began: the same work is about to start elsewhere.
+      withdraw(tx, r, old);
+      tx.interrupt(old.id);
       const ch = new Changes(tx, by);
       markDone(ch, old, "sent elsewhere");
       ch.op({ name: "thread.done", args: { sid: old.id, outcome: "sent elsewhere" }, sessionId: old.id, audience: old.audience });

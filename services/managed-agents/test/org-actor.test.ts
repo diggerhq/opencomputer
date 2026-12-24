@@ -8,7 +8,9 @@ import type { MutateReply, MutateRequest, SummaryPub } from "../src/actors/org/c
 import { STEPS } from "../src/actors/org/schema.js";
 import { emptySummary } from "../src/actors/org/summary.js";
 import { transact } from "../src/actors/org/tx.js";
-import { listSessions } from "../src/actors/org/sessions.js";
+import { removeSession } from "../src/actors/org/mutations/remove-session.js";
+import { readSession } from "../src/actors/org/records.js";
+import { listSessions, patchSession } from "../src/actors/org/sessions.js";
 import { acceptSummary, feed, mutate } from "../src/actors/org/feed.js";
 import { heardOf, heardText, routesDue, type RouteArgs } from "../src/actors/org/actor.js";
 
@@ -75,6 +77,13 @@ const busy = { activeTurnId: "tn_9", status: "running" } as unknown as Partial<S
 const say = (sql: Sql, args: Record<string, unknown> = {}): string => value<{ opId: string }>(send(sql, A, "say", { text: "Also fix the login page", from: { sid: T, seq: 12 }, ...args })).opId;
 const answer = (sql: Sql, opId: string, args: Record<string, unknown>) => send(sql, agent(actorId(sql)), "route.answer", { opId, ...args });
 const U = sid(2);
+const share = (sql: Sql, id: string) => expect(patchSession(sql, Date.now(), A, id, { access: { mode: "org", people: [] } })).not.toHaveProperty("error");
+/** The thread's log says the person's first message was read at `at`. */
+let rev = 100;
+const hears = (sql: Sql, id: string, at: number) => {
+  rev += 1;
+  acceptSummary(sql, at, { sessionId: id, revision: rev, summary: { ...emptySummary({}, "First words"), revision: rev } as Summary, occurrences: [{ epoch: 1, seq: rev, kind: "message.received", by: "user:usr_a", at }] });
+};
 
 describe("say", () => {
   it("is refused to a person whose actor is off", async () => {
@@ -196,7 +205,9 @@ describe("route.answer", () => {
       on(sql);
       seedThread(sql, T, "usr_a", { agentTitle: "Private" }, "member:usr_a");
       seedThread(sql, U, "usr_a", {}, "org");
-      value(answer(sql, say(sql), { to: U }));
+      const id = say(sql);
+      value(answer(sql, id, { to: U }));
+      value(send(sql, A, "route.confirm", { opId: id }));
       expect(turnsOwed(sql).filter((t) => t.sessionId === U)).toHaveLength(1);
       expect(sql.exec("SELECT 1 FROM sent_from")).toEqual([]);
     });
@@ -243,6 +254,120 @@ describe("route.correct", () => {
       value(send(sql, A, "route.correct", { opId: id, to: U }));
       expect(session(sql, to!).done_at).not.toBeNull();
       expect(route(sql, id)).toMatchObject({ to: U, started: false });
+    });
+  });
+});
+
+describe("who reads what", () => {
+  const audience = (sql: Sql, id: string) => sql.exec<{ audience: string }>("SELECT audience FROM op WHERE id = ?", id)[0]!.audience;
+
+  it("keeps what was sent elsewhere the person's when its thread is shared", async () => {
+    await withOrg((sql) => {
+      on(sql);
+      seedThread(sql, T, "usr_a", {}, "member:usr_a");
+      const id = say(sql);
+      share(sql, T);
+      expect(session(sql, T).audience).toBe("org");
+      expect(audience(sql, id)).toBe("member:usr_a");
+      expect(JSON.stringify(feed(sql, Date.now(), B, {}))).not.toContain("Also fix the login page");
+    });
+  });
+
+  it("asks before private words reach a thread others read", async () => {
+    await withOrg((sql) => {
+      on(sql);
+      seedThread(sql, T, "usr_a", {}, "member:usr_a");
+      seedThread(sql, U, "usr_a", {}, "org");
+      const id = say(sql);
+      value(answer(sql, id, { to: U }));
+      expect(route(sql, id)).toMatchObject({ state: "confirm", to: U, shared: true });
+      expect(turnsOwed(sql).filter((t) => t.sessionId === U)).toEqual([]);
+      // And under one: started on its own, for the person alone.
+      const other = say(sql);
+      value(answer(sql, other, { under: U }));
+      expect(session(sql, route(sql, other).to!)).toMatchObject({ parent_session: null, audience: "member:usr_a" });
+    });
+  });
+
+  it("stops the receiving agent reading the source once more people read that agent", async () => {
+    await withOrg((sql) => {
+      on(sql);
+      seedThread(sql, T, "usr_a", {}, "member:usr_a");
+      seedThread(sql, U, "usr_a", {}, "member:usr_a");
+      value(answer(sql, say(sql), { to: U }));
+      expect(sql.exec("SELECT 1 FROM sent_from")).toHaveLength(1);
+      share(sql, U);
+      expect(sql.exec("SELECT 1 FROM sent_from")).toEqual([]);
+    });
+  });
+
+  it("lets nobody put a thread under an actor", async () => {
+    await withOrg((sql) => {
+      on(sql);
+      seedThread(sql, T);
+      say(sql);
+      expect(refusal(send(sql, A, "thread.place", { sid: T, parent: actorId(sql) })).code).toBe("not_found");
+      expect(session(sql, T).parent_session).toBeNull();
+    });
+  });
+});
+
+describe("nothing said is lost", () => {
+  it("keeps what is not delivered when its thread is deleted", async () => {
+    await withOrg((sql) => {
+      on(sql);
+      seedThread(sql, T);
+      const id = say(sql);
+      transact(sql, Date.now(), (tx) => removeSession(tx, readSession(sql, T)!));
+      expect(route(sql, id)).toMatchObject({ state: "asking", from: null });
+      transact(sql, Date.now() + 60_000, (tx) => routesDue(tx));
+      expect(route(sql, id)).toMatchObject({ state: "sent", started: true });
+    });
+  });
+
+  it("sends what waits for a yes in every snapshot, however old", async () => {
+    await withOrg((sql) => {
+      on(sql);
+      seedThread(sql, T);
+      seedThread(sql, U, "usr_a", busy);
+      const id = say(sql);
+      value(answer(sql, id, { to: U }));
+      sql.exec("UPDATE op SET at = 1 WHERE id = ?", id);
+      expect(JSON.stringify(feed(sql, Date.now(), A, {}))).toContain(id);
+    });
+  });
+});
+
+describe("a correction", () => {
+  it("stops the thread it started, which its late word does not reopen", async () => {
+    await withOrg((sql) => {
+      on(sql);
+      seedThread(sql, T);
+      seedThread(sql, U);
+      const id = say(sql);
+      value(answer(sql, id, {}));
+      const { to, turnId } = route(sql, id);
+      const at = Date.now();
+      value(send(sql, A, "route.correct", { opId: id, to: U }));
+      expect(turnsOwed(sql)).toContainEqual(expect.objectContaining({ sessionId: to, kind: "cancel", body: { turnId } }));
+      expect(turnsOwed(sql)).toContainEqual(expect.objectContaining({ sessionId: to, kind: "interrupt" }));
+      expect(sql.exec("SELECT session_id FROM sent_from")).toEqual([{ session_id: U }]);
+      hears(sql, to!, at);
+      expect(session(sql, to!).done_at).not.toBeNull();
+      hears(sql, to!, Date.now() + 60_000);
+      expect(session(sql, to!).done_at).toBeNull();
+    });
+  });
+
+  it("brings it back to the thread it was written in, another person's they write to", async () => {
+    await withOrg((sql) => {
+      on(sql);
+      seedThread(sql, T, "usr_b", {}, "org");
+      sql.exec("UPDATE session SET writers = ? WHERE id = ?", JSON.stringify("members"), T);
+      const id = say(sql);
+      value(answer(sql, id, {}));
+      value(send(sql, A, "route.correct", { opId: id, to: T }));
+      expect(route(sql, id)).toMatchObject({ state: "sent", to: T, started: false });
     });
   });
 });

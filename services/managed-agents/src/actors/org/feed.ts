@@ -45,7 +45,8 @@ function snapshotWhere(table: FeedTable, now: number, legacy: boolean): { sql: s
     case "proposal":
       return { sql: `target NOT IN ${earlier}`, args: [] };
     case "op":
-      return { sql: `(session_id IS NULL OR session_id NOT IN ${earlier}) AND at > ?`, args: [now - DAY_MS] };
+      // A message sent elsewhere that is not delivered yet is always there: its receipt is the only way to it.
+      return { sql: `(((session_id IS NULL OR session_id NOT IN ${earlier}) AND at > ?) OR (name = 'route' AND json_extract(args, '$.state') <> 'sent'))`, args: [now - DAY_MS] };
     default:
       return { sql: "1", args: [] };
   }
@@ -304,7 +305,8 @@ export function acceptSummary(sql: Sql, now: number, pub: SummaryPub): { accepte
         tx.accept(s.id, { id: crockfordId("tn", 12), kind: "turn", body: { input: replyNotice(closed), ifBusy: "steer" }, cause: "platform:reply" });
       }
       // A person's message to a Done thread reopens it and the threads above it (5.4).
-      if (chainOf(sql, s).some((t) => t.done_at !== null)) reopen(tx, s.id);
+      // One written before it was marked done does not: it is what was sent elsewhere and corrected since.
+      if (chainOf(sql, s).some((t) => t.done_at !== null && saidAt > t.done_at)) reopen(tx, s.id);
     }
     // rule:activity: what happens in a thread brings it, and the open threads above it, back from Earlier (5.9).
     if (any) {

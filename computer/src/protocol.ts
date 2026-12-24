@@ -55,7 +55,9 @@ export * from './protocol-workspace.js';
 // welcomes a host with the lower of its own and the host's, and sends the CI frames only to a host at
 // 7; a host takes any welcome from PROTOCOL_MIN to its own (host/release.ts), so neither side has to
 // update first.
-export const PROTOCOL_VERSION = 7;
+// 8 (work 182): a session's role may be `actor`, a person's actor, which this host runs with its own tools
+// only. No frame changed; the gateway starts one only on a host at 8, as an older one would give it a shell.
+export const PROTOCOL_VERSION = 8;
 /** The oldest protocol this release still speaks: the gateway's welcome may say any number from here to PROTOCOL_VERSION. */
 export const PROTOCOL_MIN = 6;
 

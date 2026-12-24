@@ -29,6 +29,7 @@ function Receipt({ r, sid }: { r: RouteView; sid: string | null }) {
   const to = useThread(r.to)
   const from = useThread(r.from)
   const title = to?.title || r.text
+  const own = useS((s) => !!r.from && s.rows.session.get(r.from)?.owner.id === s.me)
   const asks = r.state === 'confirm'
   return (
     <div className="bg-muted/50 text-meta flex flex-wrap items-start gap-x-2 gap-y-1 rounded-lg px-3 py-2">
@@ -46,7 +47,7 @@ function Receipt({ r, sid }: { r: RouteView; sid: string | null }) {
             {asks ? (
               <div className="text-muted-foreground">
                 {r.from !== sid && <span className="block truncate">“{r.text}”</span>}
-                It is working on something; this will reach it there
+                {r.shared ? 'Others can read that thread' : 'It is working on something; this will reach it there'}
               </div>
             ) : (
               r.why && <div className="text-muted-foreground">{r.why}</div>
@@ -70,7 +71,7 @@ function Receipt({ r, sid }: { r: RouteView; sid: string | null }) {
             from={r.from}
             onPick={(where) => surface.correctRoute(r, where)}
             onPicked={() => sid && document.querySelector<HTMLElement>(`[data-draft="t:${sid}"]`)?.focus()}
-            canNest={!!from && from.depth < THREAD_DEPTH_MAX}
+            canNest={!!from && !!own && from.depth < THREAD_DEPTH_MAX}
           />
           {!asks && (
             <Button variant="ghost" size="icon-sm" className="text-muted-foreground size-7" aria-label="Dismiss" onClick={() => surface.dropRoute(r.id)}>

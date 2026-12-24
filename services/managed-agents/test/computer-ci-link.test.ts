@@ -3,7 +3,7 @@
 
 import { describe, expect, it, vi } from "vitest";
 
-import { ComputerCiLink, agreedProtocol, socketProtocol } from "../src/actors/computer/ci-link.js";
+import { actorRefusal, ComputerCiLink, agreedProtocol, socketProtocol } from "../src/actors/computer/ci-link.js";
 
 function socket(attachment: Record<string, unknown> | null) {
   const sent: Record<string, unknown>[] = [];
@@ -14,11 +14,19 @@ function socket(attachment: Record<string, unknown> | null) {
 }
 
 describe("ComputerCiLink", () => {
-  it("agrees on min(host, 7); an attachment from before 7 reads as 6", () => {
+  it("agrees on min(host, ours); an attachment from before 7 reads as 6", () => {
     expect(agreedProtocol(6)).toBe(6);
-    expect(agreedProtocol(9)).toBe(7);
+    expect(agreedProtocol(9)).toBe(8);
     expect(socketProtocol(socket({ welcomed: true }).ws)).toBe(6);
     expect(socketProtocol(socket({ welcomed: true, protocol: 7 }).ws)).toBe(7);
+  });
+
+  it("gives a person's actor only to a host at 8, which knows the role", () => {
+    const actor = { role: { name: "actor" as const } };
+    expect(actorRefusal(actor, 7)).toMatchObject({ code: "computer_outdated" });
+    expect(actorRefusal(actor, 8)).toBeUndefined();
+    expect(actorRefusal(actor, undefined)).toBeUndefined();
+    expect(actorRefusal({ role: null }, 6)).toBeUndefined();
   });
 
   it("sends nothing to a host below 7, or one not welcomed", async () => {
