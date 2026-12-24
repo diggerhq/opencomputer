@@ -20,7 +20,9 @@ a placeholder page that exercises every message of the bridge.
 | `src/main/auth.ts` | Sign-in (authorization code with PKCE, loopback redirect) and the token |
 | `src/main/scheme.ts` | `oc://app/`: the UI's files, and `/api/*` proxied to the edge with the token |
 | `src/main/socket.ts`, `router.ts` | The one socket and its fan-out to windows |
-| `src/main/bundle.ts` | Which UI bundle to serve: built-in, or a fetched one whose signature verifies |
+| `src/main/bundle.ts` | UI bundles on disk: which one to serve (built-in, or a fetched one whose signature verifies), and fetching the edge's |
+| `src/main/ui-updates.ts` | When to look for a newer UI, when to change to it, and when to go back |
+| `scripts/ui-bundle.mjs` | Lays out the surface's build as a UI bundle, for the app and for the edge |
 | `src/placeholder/` | The stand-in page |
 | `test/fake-edge.ts` | The edge's sign-in routes, one API route and the socket, for tests |
 | `build/icon.svg`, `icon-small.svg` | The app icon's masters; `node scripts/icon.mjs` renders `icon.png`, `.icns` and `.ico`, which electron-builder picks up |
@@ -113,11 +115,33 @@ are meant to ship.
   Mac, Help elsewhere) answers every outcome in a message box. The Mac zip,
   the NSIS install and the AppImage update; a .deb and an unpackaged run do
   not, and say so.
-- **The UI bundle**: fetched from `<edge>/desktop/ui/` in the background and
-  used at next launch, only if `manifest.sig` verifies against the key
-  compiled into the app and every file matches the manifest
-  (`scripts/sign-ui.mjs` makes both). With no key compiled in
-  (`ui-bundle-key.pub`), a fetched bundle is never used.
+- **The UI**: follows `main` by itself, with no app release (work 186). Every
+  api-edge deploy publishes the surface's build at `<edge>/desktop/ui/`: a
+  manifest (version, shell API needed, a SHA-256 per file), its Ed25519
+  signature, and the files by hash. The app looks at launch, every 15 minutes and
+  on focus, fetches the files it lacks, and changes to the new one at the
+  next launch, on View > Reload, or once the window is hidden, minimised or
+  has been in the background for 5 minutes (never during an upload).
+  - It uses a bundle only if the signature verifies against the key compiled
+    in (`ui-bundle-key.pub`) and every file matches. With no key it never
+    fetches one. The private half is in the deploy's secrets, not here.
+  - A page says `ready` once it has drawn. One that breaks before that is
+    dropped for the one before, and not tried again.
+  - Going back is a revert on `main`: apps only take a newer version, so
+    rolling the Worker back does not change them.
+
+### Changing the bridge
+
+Installed shells are older than the UI they show, for as long as people keep
+them. So the UI must work on every shell its number admits:
+
+- Only add to the bridge: never change or remove a message a shipped shell or
+  page uses.
+- When the shell gains something, raise `SHELL_API` in `src/shared/bridge.ts`.
+  In the surface, feature-detect with `oc.host.api` and keep a fallback.
+- If the surface cannot work without it, raise `needs` in
+  `web/desktop-shell.json`. Older shells then keep their last UI until the app
+  updates, so this is the last resort.
 
 ## Releases
 

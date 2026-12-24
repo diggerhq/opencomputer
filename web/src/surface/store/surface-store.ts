@@ -400,9 +400,13 @@ export function createSurface(o: SurfaceOptions) {
   // The bytes of the files attached in this page, for their thumbnails: in
   // memory only, and dropped with the client's record.
   const blobs = new Map<string, Blob>()
+  let uploading = false
   const onAttachments = (attachments: PendingAttachment[]) => {
     for (const id of [...blobs.keys()]) if (!attachments.some((a) => a.id === id)) blobs.delete(id)
     set({ attachments })
+    const now = attachments.some((a) => a.state === 'queued' || a.state === 'uploading')
+    if (now !== uploading) host.busy?.(now)
+    uploading = now
   }
   // What was kept names files by id: one the client does not hold (sent or
   // removed in another tab, or dropped for its age) leaves no chip behind.

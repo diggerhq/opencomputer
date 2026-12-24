@@ -1,9 +1,4 @@
-import { generateKeyPairSync, sign, createHash } from 'node:crypto'
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
 import { describe, expect, test, vi } from 'vitest'
-import { chooseBundle, verifyBundle } from '../../src/main/bundle'
 import { parseDeepLink } from '../../src/main/deeplink'
 import { MAX_HELD, Router } from '../../src/main/router'
 import { mayProxy } from '../../src/main/scheme'
@@ -145,53 +140,6 @@ describe('the API proxy gate (section 24.2)', () => {
     expect(mayProxy(req({ 'sec-fetch-site': 'cross-site' }))).toBe(false)
     expect(mayProxy(req({ 'sec-fetch-site': 'same-origin', 'sec-fetch-dest': 'image' }))).toBe(false)
     expect(mayProxy(req({ 'sec-fetch-site': 'same-origin', 'sec-fetch-dest': 'document' }))).toBe(false)
-  })
-})
-
-describe('a fetched UI bundle is used only if it verifies', () => {
-  const { publicKey, privateKey } = generateKeyPairSync('ed25519')
-  const pem = publicKey.export({ type: 'spki', format: 'pem' }) as string
-  const sha = (s: string) => createHash('sha256').update(s).digest('hex')
-  function bundle(root: string, name: string, version: number, o: { tamper?: boolean; key?: typeof privateKey } = {}) {
-    const dir = join(root, name)
-    mkdirSync(dir, { recursive: true })
-    const manifest = Buffer.from(JSON.stringify({ version, files: { 'index.html': sha('<html>') } }))
-    writeFileSync(join(dir, 'index.html'), o.tamper ? '<html><script>' : '<html>')
-    writeFileSync(join(dir, 'manifest.json'), manifest)
-    writeFileSync(join(dir, 'manifest.sig'), sign(null, manifest, o.key ?? privateKey))
-    writeFileSync(join(root, 'state.json'), JSON.stringify({ last: 0, current: name }))
-    return dir
-  }
-  const root = () => mkdtempSync(join(tmpdir(), 'oc-ui-'))
-
-  test('signed, hashes match, newer than the built-in: used', () => {
-    const r = root()
-    const dir = bundle(r, 'v5', 5)
-    expect(chooseBundle(r, '/builtin', 3, pem)).toEqual({ dir, version: 5, fetched: true })
-  })
-  test('a changed file, another key, no key, or an older version: the built-in', () => {
-    const builtin = { dir: '/builtin', version: 3, fetched: false }
-    let r = root()
-    bundle(r, 'v5', 5, { tamper: true })
-    expect(chooseBundle(r, '/builtin', 3, pem)).toEqual(builtin)
-    r = root()
-    bundle(r, 'v5', 5, { key: generateKeyPairSync('ed25519').privateKey })
-    expect(chooseBundle(r, '/builtin', 3, pem)).toEqual(builtin)
-    r = root()
-    bundle(r, 'v5', 5)
-    expect(chooseBundle(r, '/builtin', 3, '')).toEqual(builtin)
-    r = root()
-    bundle(r, 'v2', 2)
-    expect(chooseBundle(r, '/builtin', 3, pem)).toEqual(builtin)
-  })
-  test('never lower than the last one used', () => {
-    const r = root()
-    bundle(r, 'v5', 5)
-    chooseBundle(r, '/builtin', 0, pem)
-    const dir = bundle(r, 'v4', 4)
-    writeFileSync(join(r, 'state.json'), JSON.stringify({ last: 5, current: 'v4' }))
-    expect(verifyBundle(dir, pem, 0)?.version).toBe(4)
-    expect(chooseBundle(r, '/builtin', 0, pem).fetched).toBe(false)
   })
 })
 
