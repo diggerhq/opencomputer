@@ -7,6 +7,7 @@ import { useSurface } from '../hooks'
 import { ACTS, BLOCK } from './pane-classes'
 import { Rich } from './Rich'
 import { ApprovalDetail } from './ApprovalDetail'
+import { ConnectionForm } from './ConnectionForm'
 import { SecretForm } from './SecretForm'
 
 // An ask in the conversation: its buttons while it waits on the person, what
@@ -48,6 +49,7 @@ function answered(ask: Ask): string {
     return ask.status === 'interrupted'
       ? 'Stopped before it was answered'
       : 'Dismissed'
+  if (ask.kind === 'connection') return 'Granted'
   const a = (ask.answer ?? {}) as {
     decision?: string
     answers?: { choices?: string[]; text?: string | null }[]
@@ -80,6 +82,8 @@ export function AskBlock({ ask }: { ask: Ask }) {
         <Approval ask={ask} />
       ) : ask.kind === 'question' ? (
         <Questions ask={ask} />
+      ) : ask.kind === 'connection' ? (
+        <ConnectionForm ask={ask} />
       ) : (
         <SecretForm ask={ask} />
       )}
