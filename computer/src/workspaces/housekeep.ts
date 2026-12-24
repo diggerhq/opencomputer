@@ -38,6 +38,7 @@ import { syncKnowledgeHooks } from './knowledge-hooks.js';
 import { pruneIdleArtifacts } from './idle.js';
 import { pruneForks } from './prune.js';
 import { row, rows } from './script-runner.js';
+import { starts } from './start-gate.js';
 
 type RepoStatus = WorkspaceStatus['repos'][number];
 
@@ -238,7 +239,7 @@ export async function unnamedPeople(named: Person[], root = path.join(HOST_DATA,
 /** The fork keeper alone, for a directory the gateway names no person for. */
 function keepOnly(person: Person) {
   if (running.has(person.dir)) return running.get(person.dir);
-  const run = keepForks(person, activeForks())
+  const run = starts.quiet().then(() => keepForks(person, activeForks()))
     .then(() => undefined)
     .catch((e) => log.warn(`workspaces: keeping the forks of ${person.dir}: ${errText(e)}`))
     .finally(() => running.delete(person.dir));
@@ -249,7 +250,7 @@ function keepOnly(person: Person) {
 function cycle(person: Person) {
   const busy = running.get(person.dir);
   if (busy) return busy;
-  const run = housekeep(person, activeForks())
+  const run = starts.quiet().then(() => housekeep(person, activeForks()))
     .then((s) => reporter?.(s))
     .catch((e) => log.warn(`workspaces: housekeeping ${person.dir}: ${errText(e)}`))
     .finally(() => running.delete(person.dir));
