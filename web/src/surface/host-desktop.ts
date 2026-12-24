@@ -21,7 +21,7 @@ type FromMain =
 export interface Bridge {
   send(msg: Record<string, unknown>): void
   on(cb: (msg: FromMain) => void): void
-  host: { platform: 'desktop'; api?: number; principal: Principal; name?: string; hotkey?: string }
+  host: { platform: 'desktop'; api?: number; principal: Principal; name?: string; hotkey?: string; web?: string }
 }
 
 declare global {
@@ -67,6 +67,9 @@ export function desktopHost(oc: Bridge): Host {
     principal: oc.host.principal,
     name: oc.host.name,
     hotkey: oc.host.hotkey,
+    // Older shells don't say where the web app is; those get no billing or connections link.
+    billing: oc.host.web ? `${oc.host.web}/billing` : undefined,
+    connections: oc.host.web ? `${oc.host.web}/managed-agents/connections` : undefined,
     // The shell answers `/api` only to its own page, which says so (spec 24.2).
     api: {
       fetch(path, init) {

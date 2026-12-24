@@ -64,6 +64,13 @@ describe("POST /telemetry", () => {
     expect(appFact({ name: "app.turn", data: { deltas: 1 } })).toHaveProperty("error");
   });
 
+  it("bounds a count by 100,000 and a time by a day, so one made-up fact cannot set the window's percentiles", () => {
+    expect(appFact({ ...fact, data: { ...fact.data, lag_le_25: 100_000, first_text_ms: 86_400_000 } })).not.toHaveProperty("error");
+    expect(appFact({ ...fact, data: { ...fact.data, lag_le_25: 100_001 } })).toHaveProperty("error");
+    expect(appFact({ ...fact, data: { ...fact.data, deltas: 86_400_000 } })).toHaveProperty("error");
+    expect(appFact({ ...fact, data: { ...fact.data, first_text_ms: 86_400_001 } })).toHaveProperty("error");
+  });
+
   it("drops a key it does not know, counted, and keeps the rest", () => {
     expect(appFact({ ...fact, data: { ...fact.data, text: "hello", newer_ms: 3 } })).toEqual({ name: "app.turn", data: { ...fact.data, dropped_keys: 2 } });
   });

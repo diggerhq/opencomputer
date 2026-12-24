@@ -70,6 +70,12 @@ export const SHARED_KEY_PROFILE = "anthropic-key";
 export const CLAUDE_OAUTH_PROFILE = "claude-oauth";
 /** The profile that spends an OpenAI API key for Codex: only ever the organization's own (org-model-key.ts). */
 export const OPENAI_KEY_PROFILE = "openai-key";
+/**
+ * The profile that spends a ChatGPT login for Codex (vars `token`, `accountId`). Only hosted computers list it
+ * (opencomputer-deploy's modelproxy profiles); members' seats use it there, and so does an organization's
+ * ChatGPT fallback.
+ */
+export const CHATGPT_PROFILE = "chatgpt";
 
 /** What a thread hears when its computer has no managed credential at all; the host says the same of a session with no route. */
 export const NO_MODEL_CREDENTIAL = "No model credential is configured for this computer.";
@@ -148,12 +154,29 @@ export async function orgClaudeRoute(profiles: readonly ModelProfile[] | undefin
 }
 
 /**
- * A Codex session's route on the organization's serving OpenAI fallback (org-model-key.ts); undefined without
- * one, or when the host's hello does not list the `openai-key` profile (a host that lists none predates Codex).
+ * The route key of an organization's ChatGPT fallback: its access token changes with every refresh, so the key
+ * names the fallback instead, and health reports keep finding it.
  */
-export async function orgCodexRoute(profiles: readonly ModelProfile[] | undefined, openaiKey: string | null): Promise<ModelRoute | undefined> {
-  if (!openaiKey || !profiles?.some((p) => p.name === OPENAI_KEY_PROFILE)) return undefined;
-  return profileRoute(profiles, OPENAI_KEY_PROFILE, { token: openaiKey });
+export function chatgptFallbackKey(id: string): Promise<string> {
+  return modelKey(CHATGPT_PROFILE, { fallback: id });
+}
+
+/** The serving OpenAI fallback as `orgCodexRoute` takes it: an API key, or a ChatGPT login's access token and account. */
+export type OrgCodexCredential = string | { id: string; token: string; accountId: string };
+
+/**
+ * A Codex session's route on the organization's serving OpenAI fallback (org-model-key.ts); undefined without
+ * one, or when the host's hello does not list its profile: `openai-key` for an API key (a host that lists none
+ * predates Codex), `chatgpt` for a ChatGPT login (hosted computers only).
+ */
+export async function orgCodexRoute(profiles: readonly ModelProfile[] | undefined, credential: OrgCodexCredential | null | undefined): Promise<ModelRoute | undefined> {
+  if (!credential) return undefined;
+  if (typeof credential !== "string") {
+    if (!profiles?.some((p) => p.name === CHATGPT_PROFILE)) return undefined;
+    return { mode: "profile", profile: CHATGPT_PROFILE, vars: { token: credential.token, accountId: credential.accountId }, key: await chatgptFallbackKey(credential.id) };
+  }
+  if (!profiles?.some((p) => p.name === OPENAI_KEY_PROFILE)) return undefined;
+  return profileRoute(profiles, OPENAI_KEY_PROFILE, { token: credential });
 }
 
 export interface ProvisionEnv {

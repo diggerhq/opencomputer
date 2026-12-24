@@ -73,12 +73,14 @@ export interface OcBridge {
   send(msg: PageToMain): void
   /** Messages that arrived before the first listener are delivered to it. Returns an unsubscribe. */
   on(cb: (msg: MainToPage) => void): () => void
-  host: { platform: 'desktop'; api: number; principal: Principal | null; hotkey: string }
+  // `web`: the web app's origin (the edge), where pages such as billing and connections are opened in the browser.
+  host: { platform: 'desktop'; api: number; principal: Principal | null; hotkey: string; web?: string }
 }
 
 export const IPC_TO_MAIN = 'oc:to-main'
 export const IPC_TO_PAGE = 'oc:to-page'
 export const IPC_PRINCIPAL = 'oc:principal'
+export const IPC_WEB = 'oc:web'
 
 /** The origin every app page lives on. */
 export const APP_ORIGIN = 'oc://app'

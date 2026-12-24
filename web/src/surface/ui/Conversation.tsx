@@ -28,12 +28,14 @@ import {
   anchorKey,
   formatDuration,
   type Entry,
+  type Fix,
   type Item,
   type Step,
   type SubRow,
 } from '../store/transcript'
 import { AskBlock } from './AskBlock'
 import { MessageAttachments, SessionScope } from './Attachments'
+import { FileItem } from './FileItem'
 import { I } from './icons'
 import { at, following, type Seen } from './follow'
 import { Mk } from './Mark'
@@ -104,7 +106,31 @@ function Line({ item }: { item: Extract<Item, { kind: 'line' }> }) {
           </>
         )}
       </span>
+      {item.fix && <Fixes fix={item.fix} />}
     </div>
+  )
+}
+
+// The ways out of a failure, where the host has the pages: add credits, or
+// connect the organization's own key or subscription (work 164).
+function Fixes({ fix }: { fix: Fix }) {
+  const surface = useSurface()
+  const connections = surface.host.connections
+  const billing = fix === 'credits' ? surface.host.billing : undefined
+  if (!billing && !connections) return null
+  return (
+    <span className="-my-0.5 flex flex-none gap-1">
+      {billing && (
+        <Button size="xs" variant="secondary" className="text-meta h-6" onClick={() => surface.openExternal(billing)}>
+          Add credits
+        </Button>
+      )}
+      {connections && (
+        <Button size="xs" variant="ghost" className="text-meta h-6" onClick={() => surface.openExternal(connections)}>
+          {fix === 'credits' ? 'Use your own key' : 'Check connected keys'}
+        </Button>
+      )}
+    </span>
   )
 }
 
@@ -437,6 +463,7 @@ const ESTIMATE: Partial<Record<Item['kind'], number>> = {
   user: 60,
   agent: 40,
   work: 28,
+  file: 160,
 }
 
 // A reply, with a caret at the end of its last line while it streams: inside
@@ -509,6 +536,7 @@ function UserTurn({ item }: { item: Extract<Item, { kind: 'user' }> }) {
           <MessageAttachments
             attachments={item.attachments}
             sending={item.state === 'sending'}
+            at={item.at}
             className={cn(item.text && 'mt-2')}
           />
         )}
@@ -529,6 +557,7 @@ function NotSent({ item }: { item: Extract<Item, { kind: 'user' }> }) {
       <span className={cn(WARN, 'min-w-0 flex-1')}>
         Not sent{item.reason ? ` · ${item.reason}` : ''}
       </span>
+      {item.fix && <Fixes fix={item.fix} />}
       {sid && (
         <span className="-my-0.5 flex flex-none gap-1">
           {item.text && (
@@ -718,6 +747,8 @@ const ItemView = memo(function ItemView({ item }: { item: Item }) {
       return <Work item={item} />
     case 'ask':
       return <AskBlock ask={item.ask} />
+    case 'file':
+      return <FileItem file={item.file} run={item.run} at={item.at} />
     case 'subagents':
       return <SubagentGroup subs={item.subs} />
     case 'line':

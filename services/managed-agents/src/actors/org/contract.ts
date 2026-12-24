@@ -1,7 +1,8 @@
 // Org's contract (tracks and threads, spec 35 and 36.1): its RPC methods and the values they pass,
 // the session rows and feed rows the edge and other actors hold, and the limits both sides check.
 
-import type { Origin, Session, SessionAccess } from "../../api-objects/objects.js";
+import type { Origin, Session, SessionAccess, SessionSurface } from "../../api-objects/objects.js";
+import type { SurfaceSpec } from "../../ids/surface-ids.js";
 import type { Access, Principal } from "../../auth/principal.js";
 import type { Dead } from "../../durable/outbox.js";
 import type { Reply } from "../../durable/rpc-reply.js";
@@ -143,6 +144,8 @@ export interface SettingsEntry {
 export type SlackAccessDefault = "open" | "owner";
 export interface OrgSettings {
   apiAccessDefault: "owner" | "org";
+  /** People's Slack files (design 022, 5.3): copied into the store when the agent takes their turn (`copy`), or never (`link`). */
+  slackFiles: "copy" | "link";
   /** CI runners (work 168, org/ci-settings.ts). */
   ci: OrgCiSettings;
 }
@@ -155,7 +158,7 @@ export interface OrgCiSettings {
   overflowCapUsd: number;
 }
 /** `PATCH /settings`: any field, and any field of `ci`. */
-export type OrgSettingsPatch = { apiAccessDefault?: OrgSettings["apiAccessDefault"]; ci?: OrgCiSettings };
+export type OrgSettingsPatch = { apiAccessDefault?: OrgSettings["apiAccessDefault"]; slackFiles?: OrgSettings["slackFiles"]; ci?: OrgCiSettings };
 /** `GET /sessions`'s query, as today, plus `slackThread`. */
 export interface ListQuery {
   owner?: string;
@@ -321,7 +324,9 @@ export interface OrgRpc {
   /** SessionLog only, when it holds none. */
   access(sessionId: string): Promise<Access | null>;
   /** Computer only. */
-  forHost(machine: string): Promise<{ sessions: { sessionId: string; access: Access }[]; admins: string[]; knowledge: string | null; ci: OrgCiSettings }>;
+  forHost(machine: string): Promise<{ sessions: { sessionId: string; access: Access; surfaces: SessionSurface[] }[]; admins: string[]; knowledge: string | null; ci: OrgCiSettings }>;
+  /** SessionLog only: a surface a message was first written from (an API key's, `opc`'s), connected to the session (design 022 3.1). */
+  addSurface(sessionId: string, surface: SurfaceSpec): Promise<void>;
   /** The CI queue (work 168) only: the organization's CI settings. */
   ciSettings(): Promise<OrgCiSettings>;
   /** Computer only: whether a member (`usr_…`) is an admin, as Org last saw them (a session secret's owner rule in Slack). */

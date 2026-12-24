@@ -69,6 +69,9 @@ export interface Host {
   }
   // Where the person adds credits, where the host has such a page.
   billing?: string
+  // Where the organization connects its own model keys and subscriptions (its
+  // fallbacks, work 164), where the host has such a page.
+  connections?: string
   onOpen(
     cb: (target: {
       threadId?: string

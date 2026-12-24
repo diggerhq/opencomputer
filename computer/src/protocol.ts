@@ -83,6 +83,8 @@ export interface SlackFile {
   size?: number;
   url_private?: string;
   url_private_download?: string;
+  /** The file's page in Slack (design 022 5.3): what the app links a person's file to until its copy can be read. */
+  permalink?: string;
 }
 
 /** A row of the gateway's people table: who may use the instance. */
@@ -178,6 +180,8 @@ export interface SessionReport {
   sdkSessionId?: string;
   forkPath?: string;
   runnerVersion?: string;
+  /** The hash of the host-runner frames of the runner's release (host/release.ts `runnerWire`); absent: unknown. */
+  runnerWire?: string;
   model?: string;
   effort?: EffortLevel;
   speed?: Speed;
@@ -186,6 +190,7 @@ export interface SessionReport {
   /** Work 082: the harness the runner runs; absent = claude (so a Claude runner's report is unchanged). */
   harness?: HarnessName;
   subagents?: number; // work 084: running subagents (absent = 0); the host never idle-exits a runner with any
+  uploads?: number; // design 022 5.1: a shared file's uploads running (absent = 0); the same
 }
 
 export interface WorkspaceStatus {

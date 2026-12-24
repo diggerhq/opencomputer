@@ -18,7 +18,7 @@
 //   - Slack sessions are unchanged for users: they get a `cs_` id lazily on delivery, their
 //     title/mode/model stay the Slack path's.
 
-import type { Access } from "../../auth/principal.js";
+import { apiVia, type Access } from "../../auth/principal.js";
 import type { DeliveredOutcome, Inbox, InboxEntry, InboxKind } from "../session-log/contract.js";
 import type { DeltaPush, LiveRpc } from "../live/contract.js";
 import type { ApiOp, ApiReply, ApiRequest, StartSpec } from "./contract.js";
@@ -28,13 +28,13 @@ import { logOf } from "../addresses.js";
 import { emitter } from "../../telemetry/log-emitter.js";
 import type { Sql } from "../../durable/sql.js";
 import { owed } from "../../durable/outbox.js";
-import type { Ask, LogSummary } from "../../api-objects/objects.js";
+import type { Ask, LogSummary, SessionSurface } from "../../api-objects/objects.js";
 import { DEFAULT_MODE, MODELS, capabilities } from "../../api-objects/capabilities.js";
 import { attachmentsOf } from "../../attachments/store.js";
 import type { ComputerEdgeEnv } from "./config.js";
 import type { ComputerKeys } from "./held-for-org/keys/keys.js";
 import type { CalvinApiError, CalvinJournalReport } from "../../host-protocol/api-shapes.js";
-import type { CalvinApiAttachment, CalvinGatewayToHost, CalvinHostToGatewayV4 } from "../../host-protocol/frames.js";
+import type { CalvinApiAttachment, CalvinApiSurface, CalvinGatewayToHost, CalvinHostToGatewayV4 } from "../../host-protocol/frames.js";
 import { type CalvinPerson, personForMember } from "../../host-protocol/person.js";
 import type { SessionSecret } from "../../host-protocol/secrets.js";
 import { sessionKey } from "../../host-protocol/session-key.js";
@@ -110,13 +110,15 @@ export interface ApiRow {
   role: string | null;
   /** The agent's conversation id, as the runner last reported it: a runner started without it begins a new, empty conversation. */
   sdkSessionId: string | null;
+  /** The session's surfaces (`SessionSurface[]` as JSON), as Org last gave them; null before it has. */
+  surfaces: string | null;
 }
 
 const ROW_SELECT = `SELECT runner_key AS key, session_id AS sessionId, team_id AS teamId, channel_id AS channelId,
   thread_ts AS threadTs, owner_id AS ownerId, owner_user_id AS ownerUserId, owner_name AS ownerName,
   owner_email AS ownerEmail, title, mode, model, effort, speed, status, origin_type AS originType,
   origin_client AS originClient, metadata, created_at AS createdAt, updated_at AS updatedAt,
-  active_turn_id AS activeTurnId, role, sdk_session_id AS sdkSessionId FROM sessions`;
+  active_turn_id AS activeTurnId, role, sdk_session_id AS sdkSessionId, surfaces FROM sessions`;
 
 /**
  * Columns work 084 adds to `sessions` (lifecycle.ts's pattern: added when missing). Objects from before
@@ -136,6 +138,8 @@ const COLUMNS: Array<[string, string]> = [
   ["subagents", "INTEGER NOT NULL DEFAULT 0"],
   ["active_turn_id", "TEXT"],
   ["role", "TEXT"],
+  // The session's surfaces (design 022 3.1), as JSON: from `start`, Org's `setSurfaces` and `forHost`; sent on each `api` frame.
+  ["surfaces", "TEXT"],
 ];
 
 export interface SessionsApiDeps {
@@ -157,7 +161,7 @@ export interface SessionsApiDeps {
    * Billing's admission for a session's spending entries, asked before the machine is woken or a frame
    * sent (cached); a refusal owes the session's paywall. Throws when billing is unavailable.
    */
-  admitted: (row: ApiRow) => Promise<boolean>;
+  admitted: (row: ApiRow) => Promise<true | { refused: string }>;
   /** Wakes a parked machine for work that is about to come, and keeps a running one from parking (durable-object.ts `wakeAhead`). */
   wakeAhead: () => Promise<Ahead>;
   /** Why the organization's turns are refused before any machine wakes (a trial with no plan connected); undefined: they are not. */
@@ -429,6 +433,7 @@ export class ComputerSessionsApi {
         ...set, now, now, s.id, s.origin.type, s.origin.client, member, s.owner.name || null, s.owner.email,
       );
     }
+    if (s.surfaces) this.setSurfaces(s.id, s.surfaces);
     const row = this.row(s.id)!;
     this.deps.chooseHarness?.(row, spec.harness === "claude" || spec.harness === "codex" ? spec.harness : undefined);
     this.owe(s.id, { start: true });
@@ -521,9 +526,12 @@ export class ComputerSessionsApi {
     const row = this.row(sessionId);
     if (spending.length === 0 || !row) return inbox;
     const refusal = await this.deps.planRefusal?.();
-    if (!refusal && (await this.deps.admitted(row))) return inbox;
+    const admitted = refusal ? undefined : await this.deps.admitted(row);
+    if (admitted === true) return inbox;
     const log = this.log(sessionId);
-    const outcome = refusal ? { ok: false as const, code: "model_refused", message: refusal } : { ok: false as const, code: "insufficient_credits", message: "Your organization is out of credits." };
+    const outcome = refusal
+      ? { ok: false as const, code: "model_refused", message: refusal }
+      : { ok: false as const, code: "insufficient_credits", message: admitted?.refused ?? "Your organization is out of credits." };
     for (const entry of spending) await log.delivered(entry.id, outcome);
     return { ...inbox, entries: inbox.entries.filter((entry) => !SPENDS.has(entry.kind)) };
   }
@@ -584,6 +592,7 @@ export class ComputerSessionsApi {
     // `attachments` and takes an unknown field in `params` as `invalid_request`.
     const { attachments, ...body } = entry.body && typeof entry.body === "object" ? (entry.body as Record<string, unknown>) : {};
     const method = DRAIN_METHODS[entry.kind];
+    const surfaces = row.surfaces ? (JSON.parse(row.surfaces) as CalvinApiSurface[]) : undefined;
     const dims = { ...dispatchOf(entry), session_key: row.key, method };
     let sentAt: number | undefined;
     const sent = () => {
@@ -598,7 +607,7 @@ export class ComputerSessionsApi {
       // One turn id end to end (spec 40.2): the entry's id is the turn's in the log. An id the host would not take is left to it.
       params: { ...body, sessionId: row.sessionId, ...(entry.kind === "turn" && isId("tn", entry.id) ? { turnId: entry.id } : {}) },
       ...(Array.isArray(attachments) && attachments.length ? { attachments: attachments as CalvinApiAttachment[] } : {}),
-      actor: { id: entry.actor.subject, name: null, via: entry.actor.via, client: null },
+      actor: { id: entry.actor.subject, name: null, via: apiVia(entry.actor.via), client: null },
       member: entry.actor.subject,
       idempotencyKey: entry.id,
       ...(entry.trace ? { requestId: entry.trace } : {}),
@@ -607,6 +616,9 @@ export class ComputerSessionsApi {
       lastSeq: inbox.lastSeq,
       ...(secrets ? { secrets } : {}),
       ...(model ? { model } : {}),
+      // Design 022 3.1: the surface the message came from (none: not on the frame, which the runner reads as null), and the set.
+      ...(entry.surfaceId ? { surfaceId: entry.surfaceId } : {}),
+      ...(surfaces ? { surfaces } : {}),
     }, sent);
     if (sentAt !== undefined) {
       const duration_ms = Date.now() - sentAt;
@@ -686,6 +698,16 @@ export class ComputerSessionsApi {
     const people = access.writers === "members" ? [] : access.writers.filter((by) => by.startsWith("user:") && by !== `user:${access.owner}`).map((by) => by.slice(5));
     const members = access.audience === "org" ? null : people;
     this.deps.send({ t: "access", access: { sessionId, owner: access.owner, members, ...(admins.length ? { admins } : {}) } });
+  }
+
+  /**
+   * Org's set of a session's surfaces (design 022 3.1): kept on its row, sent with its next `api` frame; no frame of its own.
+   * A row is never removed (X20), so a set shorter than the one kept is a late read (`forHost` after a push) and is ignored.
+   */
+  setSurfaces(sessionId: string, surfaces: SessionSurface[]): void {
+    const kept = this.deps.sql.exec<{ surfaces: string | null }>("SELECT surfaces FROM sessions WHERE session_id = ?", sessionId).toArray()[0]?.surfaces;
+    if (kept && (JSON.parse(kept) as SessionSurface[]).length > surfaces.length) return;
+    this.deps.sql.exec("UPDATE sessions SET surfaces = ? WHERE session_id = ?", JSON.stringify(surfaces), sessionId);
   }
 
   // ---------------------------------------------------------------- the host

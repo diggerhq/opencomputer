@@ -67,9 +67,10 @@ import type {
 import { log } from '../log.js';
 import { askKey, cloudApi } from './cloud.js';
 import { anchoredApi } from './anchor.js';
+import { redriveSent } from './sent-redrive.js';
+import { copyPersonFiles as copySlackFiles, withPersonFiles } from './slack-files.js';
 import type { Work } from './work.js';
 import { endDevices } from './device.js';
-import { fileResult } from './work-tools.js';
 import { createTelemetry } from '../telemetry/emitter.js';
 import type { Dimensions } from '../telemetry/envelope.js';
 import { TIERS, tierOf } from '../tiers.js';
@@ -203,6 +204,8 @@ let exiting = false; // idle exit: new work cancels it
 let restarting = false; // !restart: exits after the turn, whatever arrives
 let quitting = false;
 const tasks = new RunningSubagents(); // reported; no idle exit until they end (work 084)
+let uploads = 0; // a shared file's uploads (design 022 5.1): the same
+const working = () => tasks.size + uploads;
 const out = (m: RunnerToHost) => send(host, m);
 
 const report = (status: SessionReport['status'] = s!.isBusy ? 'busy' : 'idle'): SessionReport => ({
@@ -210,13 +213,14 @@ const report = (status: SessionReport['status'] = s!.isBusy ? 'busy' : 'idle'): 
   status,
   sdkSessionId: s!.info.sdkSessionId,
   forkPath: s!.info.cwd,
-  runnerVersion: spec.version,
+  runnerVersion: spec.version, ...(process.env.SP_RUNNER_WIRE && { runnerWire: process.env.SP_RUNNER_WIRE }), // wire: host/release.ts
   model: s!.info.model,
   effort: s!.info.effort,
   speed: s!.info.speed,
   mode: s!.info.mode,
   ...(ss!.harness === 'codex' && { harness: 'codex' as const }), // absent for Claude: its report is unchanged
   ...(tasks.size > 0 && { subagents: tasks.size }), // absent: none (work 084)
+  ...(uploads > 0 && { uploads }),
 });
 const sendSpare = () => spare && out({ t: 'spare', spare: { id: spec.id!, ready: spare.ready, version: spec.version, kind: spare.kind } });
 
@@ -237,10 +241,15 @@ const hooks: SessionHooks = {
   busy: (busy) => {
     out({ t: 'report', report: report() });
     if (!busy) flushTelemetry(); // the turn row leaves before an idle exit can
-    if (!busy && ((exiting && !tasks.size) || restarting)) quit();
+    if (!busy && ((exiting && !working()) || restarting)) quit();
     else if (!busy) sub.idle(); // a turn refused its model: retried on the one below (work 077)
   },
   output: () => clearFeedback(),
+  uploading: (d) => {
+    uploads += d;
+    out({ t: 'report', report: report() });
+    if (exiting && !working() && !s?.isBusy) setImmediate(quit);
+  },
   work,
   previews,
   ...(workspacesEnabled() && { checkout }),
@@ -249,7 +258,7 @@ const hooks: SessionHooks = {
     if (!s!.isBusy) setImmediate(quit); // after the reply to this `!restart` goes out
   },
   event: (e) => {
-    if (e.t === 'task' && tasks.seen(e)) out({ t: 'report', report: report() }), exiting && !tasks.size && !s?.isBusy && setImmediate(quit);
+    if (e.t === 'task' && tasks.seen(e)) out({ t: 'report', report: report() }), exiting && !working() && !s?.isBusy && setImmediate(quit);
     if (e.t === 'limit' && e.kind === 'credits') out({ t: 'out-of-credits' });
     void sub.event(e);
     if (e.t === 'turn_ended' && e.reason === 'done') void retitle();
@@ -327,7 +336,7 @@ function bind(b: Bound, kind?: HarnessKind) {
       speed: b.speed,
       sdkSessionId: b.sdkSessionId,
     },
-    isSlackSpec(b) ? makeClient(botToken) : new NullSurface((f) => fileResult(work, b.forkPath, f)),
+    isSlackSpec(b) ? makeClient(botToken) : new NullSurface(),
     () => out({ t: 'report', report: report() }),
     hooks,
     kind,
@@ -344,7 +353,9 @@ async function link(b: Bound, a: RunnerApi | undefined = spec.api) {
   if (!a?.token || !s || api) return;
   // A suspend ends the session, so its devices stop first (device.ts endDevices). An idle exit or a restart
   // does not: Limrun's inactivity timeout ends an unused device, and the edge stops them when the thread is done.
-  api = await attachApi(a, s, { owner: b.owner, spec: b, redact: (t) => guard.redact(secrets.redact(t)), suspend: () => ((exiting = true), void endDevices(work).finally(quit)), slack: slackMessage, attachments: apiAttachments, refusal: () => sub.refusal(), telemetry });
+  api = await attachApi(a, s, { owner: b.owner, spec: b, redact: (t) => guard.redact(secrets.redact(t)), suspend: () => ((exiting = true), void endDevices(work).finally(quit)), slack: slackMessage, copyPersonFiles: (t) => void copySlackFiles(t, { cwd: () => s!.info.cwd, sessionId: () => ss?.sessionId, api: () => work.api, slackToken: () => botToken, dir: () => attachmentsOf(ss!), uploading: (d) => hooks.uploading?.(d) }), attachments: apiAttachments, refusal: () => sub.refusal(), telemetry });
+  // Files shared before a stop whose store upload did not finish (design 022 5.1), off the turn.
+  void redriveSent(s.info.cwd, api.api.tap.files, work.api, (d) => hooks.uploading?.(d), (l) => s?.notes.add(l)).catch((e) => log.warn('send_file: re-drive failed:', e?.message ?? e));
   // A resume on a machine without them: the API attachments the conversation named come back at their paths, off the turn.
   if (b.sessionId) void restoreAttachments(b.sessionId, { api: work.api }, attachmentsOf(b)).catch((e) => log.warn('attachments: not restored:', e?.message ?? e));
 }
@@ -456,7 +467,7 @@ async function handle(text: string, m: SlackTurn, from: SentFrom) {
   const files = [...(m.files ?? []), ...linkedFiles(linked)];
   const fetching = fetchAttachments(files, { slack: botToken }, attachmentsOf(ss), lateNotes);
   const atts = files.length ? turns.timed('attachments', fetching, { count: files.length }) : fetching;
-  await s.send(withLinked(text, linked), m.userId, atts, m.mentioned && m.mentionedInline ? 'inline' : m.mentioned, from, owner ? 'owner' : 'driver');
+  await s.send(withLinked(text, linked), m.userId, atts, m.mentioned && m.mentionedInline ? 'inline' : m.mentioned, withPersonFiles(m, from), owner ? 'owner' : 'driver');
   // The Slack actor set the status to `processing` on receipt. A reply that only
   // answered an open prompt starts no turn, and nothing would clear it.
   if (!s.isBusy) void s.setStatus('active');
@@ -536,7 +547,7 @@ async function onHost(m: HostToRunner) {
     case 'exit': // with `ms` (retired): its turn is interrupted, and it quits after `ms` even if busy, ending its own harness (the host may not signal it)
       exiting = true;
       if (m.ms !== undefined) void s?.interrupt().catch(() => {});
-      if (!s?.isBusy && !tasks.size) quit(); else if (m.ms !== undefined) setTimeout(quit, m.ms).unref();
+      if (!s?.isBusy && !working()) quit(); else if (m.ms !== undefined) setTimeout(quit, m.ms).unref();
       return;
   }
 }

@@ -10,6 +10,10 @@ import { isSessionId } from "../../ids/session-ids.js";
 import { APP_OPEN_NUMBERS, APP_TURN_HOPS, APP_TURN_NUMBERS } from "../../telemetry/app-turn.js";
 
 const DAY_MS = 86_400_000;
+/** A count's bound per fact (#1334's third read): `hot_path` sums bucket counts across turns, so one made-up fact must not set the window's percentiles. */
+const COUNT_MAX = 100_000;
+/** A number named `…_ms` is a time, bounded by a day; any other is a count (deltas, buckets, flags). */
+const boundOf = (k: string) => (k.endsWith("_ms") ? DAY_MS : COUNT_MAX);
 const TURN_ID = /^tn_[0-9A-Za-z]{4,60}$/;
 const FACTS = {
   "app.turn": { numbers: new Set<string>(APP_TURN_NUMBERS), signed: new Set<string>(APP_TURN_HOPS), turn: true },
@@ -32,7 +36,8 @@ export function appFact(body: unknown): AppFact | { error: string } {
     } else if (k === "turn_id" && table.turn) {
       if (typeof v !== "string" || !TURN_ID.test(v)) return { error: "turn_id is a turn's id." };
     } else if (table.numbers.has(k)) {
-      if (typeof v !== "number" || !Number.isFinite(v) || v < 0 || v > DAY_MS) return { error: `${k} is a number from 0 to ${DAY_MS}.` };
+      const max = boundOf(k);
+      if (typeof v !== "number" || !Number.isFinite(v) || v < 0 || v > max) return { error: `${k} is a number from 0 to ${max}.` };
     } else if (table.signed.has(k)) {
       if (typeof v !== "number" || !Number.isFinite(v) || Math.abs(v) > DAY_MS) return { error: `${k} is a number within ${DAY_MS} of 0.` };
     } else {

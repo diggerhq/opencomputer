@@ -27,7 +27,7 @@ import {
   type Session,
   type WebContents,
 } from 'electron'
-import { APP_ORIGIN, IPC_PRINCIPAL, IPC_TO_MAIN, IPC_TO_PAGE, SHELL_API, type AppUpdate, type Frame, type MainToPage, type Notice, type OpenTarget, type PageToMain } from '../shared/bridge'
+import { APP_ORIGIN, IPC_PRINCIPAL, IPC_TO_MAIN, IPC_WEB, IPC_TO_PAGE, SHELL_API, type AppUpdate, type Frame, type MainToPage, type Notice, type OpenTarget, type PageToMain } from '../shared/bridge'
 import { Auth } from './auth'
 import { edgeUrl, LIVE_PATH, START_HOTKEY, uiBundleKey, UPDATE_URL } from './config'
 import { locationTarget, parseDeepLink } from './deeplink'
@@ -420,6 +420,10 @@ async function main(): Promise<void> {
 
   ipcMain.on(IPC_PRINCIPAL, (event) => {
     event.returnValue = trusted(event) && onApp(event.sender) ? auth.principal : null
+  })
+  // The web app's origin, for the pages the surface opens in the browser (billing, connections).
+  ipcMain.on(IPC_WEB, (event) => {
+    event.returnValue = trusted(event) && onApp(event.sender) ? edge : null
   })
 
   const isString = (v: unknown, max: number): v is string => typeof v === 'string' && v.length <= max
