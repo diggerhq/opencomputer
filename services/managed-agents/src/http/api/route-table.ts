@@ -145,6 +145,9 @@ export function matchApiRoute(method: string, suffix: string): Route | null {
     if (is("GET", 5) && p[4] === "url") return { op: "attachments.url", sessionId, sub: p[3] };
     return null;
   }
+  // A connection ask in the app (work 080): the caller's connections for a service, and a grant of one.
+  if (r === "connections" && is("GET", 4)) return { op: "connections.session.get", sessionId, sub: p[3] };
+  if (r === "connections" && is("POST", 4)) return { op: "connections.session.grant", sessionId, sub: p[3] };
   if (r === "secrets" && is("GET", 3)) return { op: "secrets.session.list", sessionId };
   if (r === "secrets" && is("PUT", 4)) return { op: "secrets.session.put", sessionId, sub: p[3] };
   if (r === "secrets" && is("DELETE", 4)) return { op: "secrets.session.delete", sessionId, sub: p[3] };
@@ -156,7 +159,7 @@ export function scopeOf(op: string): ApiScope | null {
   if (op === "me" || op === "ticket" || op === "settings.get") return null;
   if (op === "asks.answer" || op === "asks.dismiss") return "asks:answer";
   if (op === "secrets" || op === "secrets.put" || op === "secrets.delete" || op === "secrets.session.put" || op === "secrets.session.delete") return "secrets:write";
-  if (op === "secrets.events" || op === "secrets.session.list") return "sessions:read";
+  if (op === "secrets.events" || op === "secrets.session.list" || op === "connections.session.get") return "sessions:read";
   if (op === "work.repository.put" || op === "mutate" || op === "work.tell" || op === "work.merge" || op === "work.revert" || op.startsWith("work.device.")) return "work:write";
   if (op === "live" || op === "attachments.url") return "sessions:read";
   if (op === "feed" || op === "occurrences" || op === "telemetry") return "sessions:read";

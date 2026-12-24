@@ -89,6 +89,8 @@ const COMPUTER_API_ROUTES: ReadonlyArray<{
     methods: new Set(["POST"]),
     pattern: route(`/sessions/${SEG}/subagents/${SEG}/stop`),
   },
+  // A session's connection ask (work 080): the caller's connections for a service, and a grant of one.
+  { methods: new Set(["GET", "POST"]), pattern: route(`/sessions/${SEG}/connections/${SEG}`) },
   // Secrets (docs/api/http/secrets.mdx).
   { methods: new Set(["GET"]), pattern: route("/secrets") },
   { methods: new Set(["GET"]), pattern: route(`/secrets/${SEG}/events`) },
