@@ -262,14 +262,8 @@ export function createSession(
     tx.owe({ group: `usage:${id}`, call: "usage.created", body: { sessionId: id, createdAt: now } });
     // The thread it is under may now be told by this one (design 026 5.6).
     if (parent) tx.sendAccess(parent.id);
-    if (starter?.slack_thread_key) tx.owe({ group: id, call: "Slack.announce", body: { sessionId: id, parent: starter.id, brief: (body.input ?? "").slice(0, 280) } });
     return { ok: true, session: apiSession(sql, readSession(sql, id)!, p), place: null, duplicate: false };
   });
-}
-
-/** `Slack.announce` answered: the child's thread key (spec 40.1). */
-export function setSlackThread(sql: Sql, sessionId: string, key: string): void {
-  sql.exec("UPDATE session SET slack_thread_key = ? WHERE id = ?", key, sessionId);
 }
 
 // ------------------------------------------------------------------ get, patch

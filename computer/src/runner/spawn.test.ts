@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { CloudError } from './cloud.js';
-import { startThreadTool } from './spawn.js';
+import { startKey, startThreadTool } from './spawn.js';
 import type { CloudCall } from './cloud.js';
 import type { Work } from './work.js';
 
@@ -39,8 +39,25 @@ describe('start_thread', () => {
   it('on a server that takes no `parent`, starts under the caller as it did, and says `under` is not taken yet', async () => {
     const t = rig(before026);
     expect(text(await t.tool.handler({ task: 'Fix the cookie', name: 'Cookie fix' }, { id: 'toolu_1' }))).toBe('Started cs_0000000000000009.');
-    expect(t.calls.map((c) => [c.o.body.parent, c.o.key])).toEqual([[ME, 'toolu_1'], [undefined, 'toolu_1:unparented']]);
+    const key = startKey(ME, ME, 'Fix the cookie', 'Cookie fix');
+    expect(t.calls.map((c) => [c.o.body.parent, c.o.key])).toEqual([[ME, key], [undefined, `${key}:unparented`]]);
     const r = await t.tool.handler({ task: 'Fix the cookie', name: 'Cookie fix', under: 'top' }, { id: 'toolu_2' });
     expect(r).toMatchObject({ isError: true, content: [{ text: expect.stringContaining('only under the caller') }] });
+  });
+
+  it('keys a start on what it starts, so a second call for the same thread gets the first, and says so', async () => {
+    const seen = new Set<string>();
+    const t = rig();
+    t.tool = startThreadTool(() => '/w', {
+      api: { call: async (_m, path, o) => (t.calls.push({ path, o: o as CloudCall & { body: Body } }), seen.has(o!.key!) ? { session: { id: 'cs_0000000000000009' }, duplicate: true } : (seen.add(o!.key!), { session: { id: 'cs_0000000000000009' } })) },
+      session: () => ({ id: ME }),
+    });
+    expect(text(await t.tool.handler({ task: 'Fix the cookie', name: 'Cookie fix' }, { id: 'toolu_1' }))).toBe('Started cs_0000000000000009.');
+    expect(text(await t.tool.handler({ task: 'Fix the cookie', name: 'Cookie fix' }, { id: 'toolu_2' }))).toBe('Already started cs_0000000000000009; no new thread.');
+    await t.tool.handler({ task: 'Fix the cookie', name: 'Cookie fix', under: 'top' }, { id: 'toolu_3' });
+    await t.tool.handler({ task: 'Fix the cookie twice', name: 'Cookie fix' }, { id: 'toolu_4' });
+    const keys = t.calls.map((c) => c.o.key);
+    expect(keys[0]).toBe(keys[1]);
+    expect(new Set([keys[0], keys[2], keys[3]]).size).toBe(3);
   });
 });
