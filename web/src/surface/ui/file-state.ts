@@ -33,11 +33,14 @@ export function fileView(row: Attachment | null | undefined, eventAt: string, no
   return { state: 'placeholder' }
 }
 
-// When to read the row again, or undefined when it is settled for good: a row
-// can still appear after "not available" (a re-drive lands), so that one is read
-// again, slowly.
+// When to read the row again, or undefined when it is settled for good (shown,
+// or deleted). A row can still appear after "not available", and a failed row
+// can still be attached: the store reopens it when the runner uploads it again
+// (a lost `fail` answer, or the sweep failing it while the machine slept, then
+// the re-drive). Both are read again, slowly.
 export function nextRead(row: Attachment | null | undefined, eventAt: string, now: number, misses = 0): number | undefined {
   const v = fileView(row, eventAt, now)
-  if (v.state === 'shown' || v.state === 'failed' || (v.state === 'gone' && row != null)) return undefined
+  if (v.state === 'shown' || (v.state === 'gone' && row != null)) return undefined
+  if (v.state === 'failed') return SLOW_REFETCH_MS
   return old(eventAt, now) || misses >= 2 ? SLOW_REFETCH_MS : REFETCH_MS
 }

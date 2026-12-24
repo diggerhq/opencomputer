@@ -78,11 +78,12 @@ describe('uploadToStore', () => {
     expect(calls.map((c) => `${c.method} ${c.route}`)).toEqual(['PUT ', 'POST /complete', 'POST /complete']);
   });
 
-  it('a row the store failed or deleted is not shown', async () => {
-    const failed = fakeApi(() => ({ attachment: { state: 'failed', note: 'too big' } }));
-    expect(await uploadToStore(failed.api, 'cs_x', meta, copy, { sleep })).toEqual({ ok: false, reason: 'too big', rowFailed: true });
-    const deleted = fakeApi(() => ({ attachment: { state: 'deleted' } }));
-    expect(await uploadToStore(deleted.api, 'cs_x', meta, copy, { sleep })).toMatchObject({ ok: false, rowFailed: true });
+  it('a refusal fails the row; a fail answered 409 (the row is stored after all) is no failure', async () => {
+    const bad = new CloudError(400, 'invalid_request', 'bad');
+    const failed = fakeApi(() => bad);
+    expect(await uploadToStore(failed.api, 'cs_x', meta, copy, { sleep })).toEqual({ ok: false, reason: 'bad', rowFailed: true });
+    const stored = fakeApi(() => bad, () => new CloudError(409, 'invalid_state', 'The attachment is attached.'));
+    expect((await uploadToStore(stored.api, 'cs_x', meta, copy, { sleep })).ok).toBe(true);
   });
 
   it('says when even the fail call did not land, so the copy is kept', async () => {
@@ -100,14 +101,14 @@ describe('uploadToStore', () => {
 });
 
 describe('failRow', () => {
-  it('a 409 (the row is settled already) counts as settled', async () => {
+  it('a 409 (the row is ready, attached or deleted already) is settled, not failed', async () => {
     const { api } = fakeApi(() => ({}), () => new CloudError(409, 'conflict', 'ready'));
-    expect(await failRow(api, 'cs_x', meta, 'x', sleep)).toBe(true);
+    expect(await failRow(api, 'cs_x', meta, 'x', sleep)).toBe('settled');
   });
 
   it('a fail refused for good (403, 404) leaves nothing to try, so the copy can go', async () => {
     const { api, calls } = fakeApi(() => ({}), () => new CloudError(404, 'not_found', 'no route'));
-    expect(await failRow(api, 'cs_x', meta, 'x', sleep)).toBe(true);
+    expect(await failRow(api, 'cs_x', meta, 'x', sleep)).toBe('failed');
     expect(calls).toHaveLength(1);
   });
 

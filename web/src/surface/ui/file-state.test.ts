@@ -28,7 +28,7 @@ describe('fileView', () => {
     expect(nextRead(row('uploading'), at, t0 + PLACEHOLDER_MS + 1)).toBe(SLOW_REFETCH_MS)
     expect(nextRead(null, at, t0 + PLACEHOLDER_MS + 1)).toBe(SLOW_REFETCH_MS)
     expect(nextRead(row('attached'), at, t0)).toBeUndefined()
-    expect(nextRead(row('failed'), at, t0)).toBeUndefined()
+    expect(nextRead(row('failed'), at, t0)).toBe(SLOW_REFETCH_MS) // the store reopens a failed row on a re-drive
     expect(nextRead(row('deleted'), at, t0)).toBeUndefined()
   })
   it('is shown once attached, however late', () => {

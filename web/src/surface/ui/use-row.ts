@@ -8,13 +8,14 @@ import { nextRead } from './file-state'
 
 // The store's row, read until it settles (`undefined` until the first read
 // lands), and when it was last read. A failed read keeps the last row and is
-// tried again. A settled row is kept for the page's life, so a file scrolled
+// tried again. A settled row (shown or deleted, never failed: the store reopens
+// a failed row when the runner uploads it again) is kept for the page's life, so a file scrolled
 // back into the virtualised list draws at once, with no read.
 type Read = { row: Attachment | null | undefined; now: number }
 const settledRows = new Map<string, Attachment>()
 // `external`: a person's Slack file, for which no row is the usual end (a turn let pass, a linked file, `slackFiles:
-// link`): a missing row is read slowly after the first ten minutes (a copy taken late in a long turn still lands),
-// and not again once the message is an hour old.
+// link`): a missing or failed row is read slowly after the first ten minutes (a copy taken late in a long turn
+// still lands), and not again once the message is an hour old.
 export const EXTERNAL_WATCH_MS = 60 * 60_000
 export function useRow(sid: string, id: string, at: string, external = false): Read {
   const surface = useSurface()
@@ -39,7 +40,7 @@ export function useRow(sid: string, id: string, at: string, external = false): R
         row = next
       }
       setRead({ row, now })
-      const wait = external && row === null && now - Date.parse(at) > EXTERNAL_WATCH_MS ? undefined : nextRead(row, at, now, misses)
+      const wait = external && (row === null || row?.state === 'failed') && now - Date.parse(at) > EXTERNAL_WATCH_MS ? undefined : nextRead(row, at, now, misses)
       if (wait === undefined) {
         if (row) settledRows.set(key, row)
       } else timer = setTimeout(() => void again(), wait)

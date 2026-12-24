@@ -59,3 +59,20 @@ describe('listCopies, beside a send still copying', () => {
     expect(existsSync(stale)).toBe(false);
   });
 });
+
+describe('listCopies, with a meta.json naming a path', () => {
+  it('skips a copy whose name is not a plain file name, so nothing outside .sent/<id>/ is uploaded or removed', async () => {
+    const root = mkdtempSync(path.join(os.tmpdir(), 'sent-name-'));
+    const ws = path.join(root, 'ws');
+    const outside = path.join(root, 'keep.txt');
+    writeFileSync(outside, 'keep');
+    for (const [i, name] of ['../../keep.txt', '..', 'a/b.txt', ''].entries()) {
+      const id = `at_${i}a23456789abcdef`;
+      mkdirSync(path.join(ws, '.sent', id), { recursive: true });
+      writeFileSync(path.join(ws, '.sent', id, 'meta.json'), JSON.stringify({ attachmentId: id, eventId: 'ev_1', turnId: null, name, mimetype: 'text/plain', bytes: 4 }));
+    }
+    expect(await listCopies(ws)).toEqual([]);
+    expect(readFileSync(outside, 'utf8')).toBe('keep');
+    rmSync(root, { recursive: true, force: true });
+  });
+});

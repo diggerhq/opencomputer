@@ -54,9 +54,6 @@ const since = (t: number) => Math.round(performance.now() - t);
  */
 const final = (e: unknown) => e instanceof CloudError && e.status >= 400 && e.status < 500 && ![408, 409, 429].includes(e.status);
 
-/** A row the PUT answered settled, not `uploading`: its outcome, without uploading. */
-class Settled extends Error {}
-
 /** One try: row, bytes, complete (or `complete` first when `at.bytesDone`). Throws why it did not land. */
 async function once(api: CloudApi, sessionId: string, m: SentMeta, copy: string, put: typeof fetch, at: { bytesDone: boolean; created?: boolean }): Promise<StoreOutcome & { ok: true }> {
   const route = `/sessions/${enc(sessionId)}/attachments/${enc(m.attachmentId)}`;
@@ -74,10 +71,9 @@ async function once(api: CloudApi, sessionId: string, m: SentMeta, copy: string,
   const made = await api.call('PUT', route, { body: { name: m.name, mimetype: m.mimetype, bytes: m.bytes, eventId: m.eventId, turnId: m.turnId, ...person } });
   at.created = true;
   const create = since(t);
-  const state = made?.attachment?.state;
-  if (state === 'failed') throw new Settled(made.attachment.note ?? 'the store failed the file');
-  if (state === 'deleted') throw new Settled('the file was deleted');
-  if (state !== 'uploading') return { ok: true, ms: { create, bytes: 0, complete: 0 } }; // stored already
+  // The creator's PUT of a `failed` row reopens it as `uploading`, and a `deleted` one is refused (`create` in the
+  // store's attachments.ts), so the PUT answers `uploading`, or `ready`/`attached` when the bytes landed already.
+  if (made?.attachment?.state !== 'uploading') return { ok: true, ms: { create, bytes: 0, complete: 0 } }; // stored already
   const up = made.upload as { url: string; method: string; headers?: Record<string, string> };
   t = performance.now();
   const r = await put(up.url, {
@@ -98,23 +94,25 @@ async function once(api: CloudApi, sessionId: string, m: SentMeta, copy: string,
 const why = (e: any): string => String(e?.message ?? e).slice(0, REASON_MAX);
 
 /**
- * The row failed with `reason` (the call is allowed over a limit), up to three tries with a backoff. Resolves whether
- * there is nothing left to try: the row is failed or already settled (409), or `fail` was refused for good (403, 404:
- * a service without the route, a key without the scope), when keeping the copy would only grow `.sent/`. False only
- * when every try failed in a way a later try could change (network, 5xx, 429).
+ * The row failed with `reason` (the call is allowed over a limit), up to three tries with a backoff. Resolves what is
+ * left: `failed` when the row is failed, or `fail` was refused for good (403, 404: a service without the route, a key
+ * without the scope), when keeping the copy would only grow `.sent/`; `settled` when the store answers the row is not
+ * uploading (409: ready, attached or deleted), so the file is not to be reported unstored; false only when every try
+ * failed in a way a later try could change (network, 5xx, 429), and the copy is still needed.
  */
-export async function failRow(api: CloudApi, sessionId: string, m: SentMeta, reason: string, sleep: Sleep = nap): Promise<boolean> {
+export type FailOutcome = 'failed' | 'settled' | false;
+export async function failRow(api: CloudApi, sessionId: string, m: SentMeta, reason: string, sleep: Sleep = nap): Promise<FailOutcome> {
   const body = { reason: reason.slice(0, REASON_MAX), name: m.name, mimetype: m.mimetype, bytes: m.bytes, eventId: m.eventId, turnId: m.turnId };
   const route = `/sessions/${enc(sessionId)}/attachments/${enc(m.attachmentId)}/fail`;
   for (let i = 0; ; i++) {
     try {
       await api.call('POST', route, { body });
-      return true;
+      return 'failed';
     } catch (e) {
-      if (e instanceof CloudError && e.status === 409) return true;
+      if (e instanceof CloudError && e.status === 409) return 'settled';
       if (final(e)) {
         log.warn(`send_file: ${m.attachmentId}: the store refused to fail the row (${why(e)}); the copy is dropped`);
-        return true;
+        return 'failed';
       }
       if (i >= FAIL_BACKOFF_MS.length) return false;
       await sleep(FAIL_BACKOFF_MS[i]);
@@ -125,6 +123,10 @@ export async function failRow(api: CloudApi, sessionId: string, m: SentMeta, rea
 /** Which limit a quota refusal names, from its body (`error.limit`), as the answer says it. */
 const quotaOf = (e: CloudError) => (e.body?.error?.limit === 'organization' ? "this organization's 20 GiB is used" : "this session's 5 GiB is used");
 
+/** A failed upload's outcome, by what `fail` found: a row already stored (409, the last try's bytes landed) is no failure. */
+const failed = (f: FailOutcome, reason: string, quota?: string): StoreOutcome =>
+  f === 'settled' ? { ok: true, ms: { create: 0, bytes: 0, complete: 0 } } : { ok: false, reason, ...(quota && { quota }), rowFailed: !!f };
+
 /**
  * The file into the store, up to three tries; a failure fails the row. `created`: the row is known to exist already (a
  * re-drive), so a person's file whose create fails again is still failed. Never throws.
@@ -134,7 +136,7 @@ export async function uploadToStore(api: CloudApi, sessionId: string, m: SentMet
   const at: { bytesDone: boolean; created?: boolean } = { bytesDone: false, created: o.created };
   // A person's Slack file whose row was never made stays without one (the chip stays the link, as under `slackFiles:
   // link`, which a create that never got an answer cannot tell from `copy`): `fail` would make a row with no `external`.
-  const fail = (reason: string) => (m.external && !at.created ? Promise.resolve(true) : failRow(api, sessionId, m, reason, sleep));
+  const fail = (reason: string): Promise<FailOutcome> => (m.external && !at.created ? Promise.resolve('failed') : failRow(api, sessionId, m, reason, sleep));
   let reason = '';
   for (let i = 0; i < STORE_TRIES; i++) {
     if (!(await stat(copy).catch(() => undefined))) {
@@ -145,9 +147,8 @@ export async function uploadToStore(api: CloudApi, sessionId: string, m: SentMet
       return await once(api, sessionId, m, copy, o.fetch ?? fetch, at);
     } catch (e) {
       reason = why(e);
-      if (e instanceof Settled) return { ok: false, reason, rowFailed: true };
       if (e instanceof CloudError && e.code === 'attachment_quota') {
-        return { ok: false, reason, quota: quotaOf(e), rowFailed: await fail(reason) };
+        return failed(await fail(reason), reason, quotaOf(e));
       }
       // A person's Slack file the organization keeps in Slack (`slackFiles: 'link'`): no row, the app keeps the link.
       if (m.external && e instanceof CloudError && e.status === 403 && e.reason === 'slack_files_link') return { ok: false, reason, rowFailed: true };
@@ -155,5 +156,5 @@ export async function uploadToStore(api: CloudApi, sessionId: string, m: SentMet
       if (i < STORE_TRIES - 1) await sleep(BACKOFF_MS[i] ?? 4_000);
     }
   }
-  return { ok: false, reason, rowFailed: await fail(reason) };
+  return failed(await fail(reason), reason);
 }

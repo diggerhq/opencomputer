@@ -77,11 +77,11 @@ describe("redriveSent, when a row cannot settle or a copy is not this session's"
     const api: CloudApi = {
       call: async (method) => {
         if (method === 'GET') return { attachments: [] };
-        if (method === 'PUT') return { attachment: { state: 'failed', note: 'x' } };
+        if (method === 'PUT') throw new CloudError(400, 'invalid_request', 'x');
         return {};
       },
     };
-    // A row the store failed already is settled: the copy goes and the agent hears.
+    // A refusal for good fails the row: the copy goes and the agent hears.
     await redriveSent(cwd, files, api, () => {}, late);
     expect(existsSync(copy)).toBe(false);
     expect(late).toHaveBeenCalledWith(expect.stringContaining('f.png, sent before the runner restarted, could not be stored'));
@@ -139,5 +139,21 @@ describe("redriveSent, when a row cannot settle or a copy is not this session's"
     };
     await redriveSent(cwd, files, api);
     expect(calls).toContain('POST /sessions/cs_x/attachments/at_9123456789abcdef/fail');
+  });
+
+  it('a re-driven copy whose rows list did not load, and whose fail answers 409 (attached already), is dropped and not reported unstored', async () => {
+    const copy = await copyOf('at_8a23456789abcdef', 'cs_x');
+    const meta = JSON.parse(readFileSync(path.join(path.dirname(copy), 'meta.json'), 'utf8'));
+    writeFileSync(path.join(path.dirname(copy), 'meta.json'), JSON.stringify({ ...meta, redriven: true }));
+    const late = vi.fn();
+    const api: CloudApi = {
+      call: async (method) => {
+        if (method === 'GET') throw new Error('network');
+        throw new CloudError(409, 'invalid_state', 'The attachment is attached.');
+      },
+    };
+    await redriveSent(cwd, files, api, () => {}, late);
+    expect(late).not.toHaveBeenCalled();
+    expect(existsSync(copy)).toBe(false);
   });
 });
