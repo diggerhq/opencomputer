@@ -192,6 +192,7 @@ export function createSession(
     if (p.kind === "agent") {
       starter = readSession(sql, p.session ?? "");
       if (!starter) return notFound();
+      if (starter.role === "actor") return refusal("forbidden", 403, "A person's actor starts threads only by routing.");
       owner = starter.owner;
       person = { name: starter.owner_name, email: starter.owner_email };
       const from = parse<Origin>(starter.origin, { type: "api", client: null, slack: null });
@@ -390,7 +391,7 @@ function slackThreadMatch(text: string): { sql: string; arg: string } {
 
 /** `GET /sessions` as today (filters, order, cursor), over Org's rows; plus `slackThread`. An agent lists itself and the threads under it. */
 export function listSessions(sql: Sql, p: Principal, q: ListQuery): Reply<SessionPage> {
-  const where = ["1"];
+  const where = ["role IS NOT 'actor'"];
   const args: unknown[] = [];
   const owner = q.owner ?? (p.kind === "agent" || p.kind === "platform" ? "anyone" : "me");
   if (p.kind === "agent") {

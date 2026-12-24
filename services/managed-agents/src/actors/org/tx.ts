@@ -93,6 +93,8 @@ export interface NewSession {
   placedBy?: string | null;
   position?: number;
   doneAt?: number | null;
+  /** `actor` for a person's actor (org/actor.ts); none for a thread. */
+  role?: "actor" | null;
 }
 
 /** The body of the owed `Live.publish`: the range of feed versions. */
@@ -218,7 +220,7 @@ export class Tx {
       `INSERT INTO session (id, owner, owner_name, owner_email, origin, slack_thread_key, machine, role, created_at, created_by, title, title_by,
          writers, aside, metadata, blocked, revision, summary, create_hash, last_active_at, version, audience,
          parent_session, position, placed_by, done_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       n.id,
       n.owner,
       n.ownerName ?? null,
@@ -226,6 +228,7 @@ export class Tx {
       JSON.stringify(n.origin),
       n.slackThreadKey ?? null,
       n.machine,
+      n.role ?? null,
       n.createdAt ?? this.now,
       n.createdBy,
       n.title ?? null,

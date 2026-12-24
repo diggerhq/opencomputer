@@ -82,16 +82,28 @@ export interface MutationArgs {
   "need.answer": { needId: string; option?: number; text?: string };
   /** Withdraw a need that no longer matters. By the thread's own agent. */
   "need.withdraw": { needId: string; why?: string };
-  /** What a person said on home with the box's scope Everything (026 5.8): delivered to a thread the router picks, or a new one. */
-  say: { text: string };
+  /**
+   * What a person said and sent elsewhere (026 5.8, work 182): their actor picks the thread, or a new one. `from`: the
+   * thread they were in, and the last event they had read there. Answered at once; the `route` op (the reply's `opId`)
+   * then says where it went. `refused` `actor_off` for a person who has none.
+   */
+  say: { text: string; from?: { sid: string; seq?: number } };
+  /** The actor's answer: `to` a thread, or a new one `under` one, or neither for a new top-level one. `refused` `too_late` past the deadline. */
+  "route.answer": { opId: string; to?: string; under?: string; why?: string };
+  /** The person's go for a message to a thread at work (the op's `state` is `confirm`). */
+  "route.confirm": { opId: string };
+  /** The person's "not that": as `route.answer` says where, over what was chosen. */
+  "route.correct": { opId: string; to?: string; under?: string };
+  /** Two threads concern each other. By the actor; undone as any op. */
+  "link.add": { sid: string; to: string; why: string };
 }
 
 /** The `value` of an applied mutation's reply, for those that answer with one a caller reads. */
 export interface MutationValues {
   "thread.attention": { needId: string };
   "thread.ready": { noteId: string };
-  /** Where it went (`sid`, `turnId`), whether that thread is new (`started`), and the `route` op that says why. */
-  say: { opId: string; sid: string; turnId: string; started: boolean };
+  /** The `route` op, whose `args` say where it went and why, once that is known. */
+  say: { opId: string };
 }
 
 export type MutationName = keyof MutationArgs;
@@ -129,6 +141,10 @@ export const MUTATION_ROUTES: Record<MutationName, readonly [method: string, pat
   "need.answer": ["POST", "/work/needs/{needId}/answer"],
   "need.withdraw": ["POST", "/work/needs/{needId}/withdraw"],
   say: ["POST", "/work/say"],
+  "route.answer": ["POST", "/work/routes/{opId}/answer"],
+  "route.confirm": ["POST", "/work/routes/{opId}/confirm"],
+  "route.correct": ["POST", "/work/routes/{opId}/correct"],
+  "link.add": ["POST", "/work/threads/{sid}/links"],
 };
 
 /**

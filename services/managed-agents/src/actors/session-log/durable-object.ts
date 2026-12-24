@@ -129,6 +129,8 @@ export const ACCEPT_WAIT_MS = 45_000;
 export const INBOX_TEXT_CHARS = 280;
 /** An append during a running turn writes the summary slot when it was last written longer ago than this. */
 export const SLOT_REFRESH_MS = 30_000;
+/** What a person's actor is woken with (org/actor.ts). */
+const ACTOR_CAUSES = new Set(["platform:asked", "platform:overheard"]);
 /** The events that count as occurrences when appended (spec 35.2). */
 const OCCURRENCES = new Set(["message.received", "ask.opened", "ask.closed", "turn.completed", "turn.failed", "turn.cancelled"]);
 const SWEEP_PURPOSE = "sweep";
@@ -647,6 +649,8 @@ export class SessionLogDurableObject extends DurableObject<SessionLogEnv> implem
       let agentTurns = this.meta.agentTurns;
       if (entry.kind === "turn") {
         if (isPerson(p)) agentTurns = 0;
+        // A person's actor has no person's turns to count from: each of its turns follows from one (org/actor.ts).
+        else if (p.kind === "platform" && ACTOR_CAUSES.has(entry.cause ?? "")) agentTurns = 0;
         else if (agentTurns >= AGENT_TURNS_MAX) return { ok: false, code: "agent_turns" };
         else agentTurns += 1;
       }

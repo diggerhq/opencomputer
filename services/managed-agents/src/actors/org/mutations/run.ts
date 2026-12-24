@@ -31,6 +31,7 @@ import { RESULT_MUTATIONS } from "./result.js";
 import { PROPOSAL_MUTATIONS } from "./proposal.js";
 import { UNDO_MUTATIONS } from "./undo.js";
 import { NEED_MUTATIONS } from "./need.js";
+import { ROUTE_MUTATIONS } from "./route.js";
 import type { MutationName } from "./table.js";
 
 export { applied, refuse, refuseKeeping, type MutationFn, type MutationOutcome, type MutationRefusal } from "./outcome.js";
@@ -44,6 +45,7 @@ export const MUTATIONS: Record<MutationName, MutationFn> = {
   ...PROPOSAL_MUTATIONS,
   ...UNDO_MUTATIONS,
   ...NEED_MUTATIONS,
+  ...ROUTE_MUTATIONS,
 };
 
 /** Run one mutation by name. A refusal leaves no write behind. */

@@ -117,6 +117,8 @@ export const STEPS: ((sql: Sql) => void)[] = [
   surfaces,
   // People's Slack files (design 022, 5.3): `meta.slack_files`, the organization's `slackFiles` setting; NULL is `copy`.
   addSlackFiles,
+  // A person's actor (work 182): the session that is it, what it is asked and what it heard (org/actor.ts).
+  actorTables,
 ];
 
 /** `meta.slack_files` (the last step); only when missing, so `completeFolded` may run it too. */
@@ -242,6 +244,18 @@ export function completeFolded(sql: Sql): void {
   addThings(sql);
   if (!sql.exec("PRAGMA table_info(surface)").length) surfaces(sql);
   addSlackFiles(sql);
+  actorTables(sql);
+}
+
+/** The actor's tables (work 182, org/actor.ts), none of them in the feed; `IF NOT EXISTS`, so `completeFolded` may run it too. */
+function actorTables(sql: Sql): void {
+  sql.exec("CREATE TABLE IF NOT EXISTS actor (owner TEXT PRIMARY KEY, session_id TEXT NOT NULL UNIQUE)");
+  // Beside a `route` op: as whom its words are delivered, and until when the actor may answer.
+  sql.exec("CREATE TABLE IF NOT EXISTS route (op_id TEXT PRIMARY KEY, owner TEXT NOT NULL, principal TEXT NOT NULL, person TEXT NOT NULL, deadline INTEGER, at INTEGER NOT NULL)");
+  sql.exec("CREATE TABLE IF NOT EXISTS heard (n INTEGER PRIMARY KEY AUTOINCREMENT, owner TEXT NOT NULL, session_id TEXT, epoch INTEGER, seq INTEGER, note TEXT, at INTEGER NOT NULL)");
+  // Where a message sent elsewhere came from: the thread it went to may read that one.
+  sql.exec("CREATE TABLE IF NOT EXISTS sent_from (session_id TEXT NOT NULL, from_session TEXT NOT NULL, from_seq INTEGER, at INTEGER NOT NULL, PRIMARY KEY (session_id, from_session))");
+  sql.exec("CREATE INDEX IF NOT EXISTS sent_from_source ON sent_from (from_session)");
 }
 
 /** After this long without activity a thread with no place is put in Earlier by the migration (work 174 5.1 rule 10). */

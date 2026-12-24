@@ -61,9 +61,14 @@ export function reach(sql: Sql, p: Principal, s: Pick<SessionRec, "id" | "parent
  * shared with; an agent what it reaches (`reach`).
  */
 export function seesSession(sql: Sql, p: Principal, s: SessionRec): boolean {
-  if (p.kind !== "agent") return visible(p, s.audience) || (isMember(p) && sharedWith(s).includes(byOf(p)));
-  return reach(sql, p, s) !== null;
+  // An actor's audience is nobody's, which keeps it out of every list and feed: only its person reads it, by its id.
+  if (p.kind !== "agent") return visible(p, s.audience) || (isMember(p) && (sharedWith(s).includes(byOf(p)) || (s.role === "actor" && s.owner === p.subject)));
+  return reach(sql, p, s) !== null || sentFrom(sql, p.session, s.id);
 }
+
+/** Whether a message sent elsewhere brought `source` to thread `id` (org/actor.ts), which may then read it. */
+const sentFrom = (sql: Sql, id: string | undefined, source: string): boolean =>
+  id !== undefined && sql.exec("SELECT 1 FROM sent_from WHERE session_id = ? AND from_session = ?", id, source).length > 0;
 
 /**
  * Whether a person may write to a thread (spec 36.2, as its SessionLog decides it): its owner, or one

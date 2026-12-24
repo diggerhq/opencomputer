@@ -5,6 +5,7 @@
 // `resolution: 'force'` does it anyway. The reversal is itself an op, named `undo`. An op from
 // before threads had parents (work 174 5.1 rule 23) has no inverse over today's rows: `no_inverse`.
 
+import { actorOwner, hear } from "../actor.js";
 import { parse } from "../parse-json.js";
 import { placeRefusal } from "../placement.js";
 import { readSession } from "../records.js";
@@ -16,7 +17,7 @@ import { Changes, TABLES, type OpFields, type OpInverse, type Table, type Values
 import { applied, refuse, type MutationFn } from "./outcome.js";
 import type { MutationName } from "./table.js";
 
-type OpRec = { id: string; name: string; args: string; inverse: string | null; fields: string; session_id: string | null; undone_by: string | null; version: number; audience: string };
+type OpRec = { id: string; by: string; name: string; args: string; inverse: string | null; fields: string; session_id: string | null; undone_by: string | null; version: number; audience: string };
 type Plan = { fields: OpFields; inverse: OpInverse };
 
 /** The op's fields and inverse in the one shape; `thread.rename` writes its own two-field form. */
@@ -71,6 +72,9 @@ const undo: MutationFn = (tx, p: Principal, args) => {
   // A merge is undone on GitHub, by `result.revert`.
   if (op.name === "result.merge" || op.name === "result.revert") return refuse("refused", "on_github");
 
+  // Where a message went is corrected by `route.correct`: what was delivered has no inverse over the rows.
+  if (op.name === "route") return refuse("refused", "no_inverse");
+
   const things = tx.sql.exec<{ things: number | null }>("SELECT things FROM meta WHERE k = 1")[0]?.things ?? 0;
   const plan = planOf(op);
   const rows = [...Object.keys(plan.fields.rows), ...Object.keys(plan.inverse.rows)];
@@ -97,6 +101,8 @@ const undo: MutationFn = (tx, p: Principal, args) => {
     if (first && tx.sql.exec("UPDATE op SET undone_by = NULL WHERE id = ? RETURNING id", first).length > 0) tx.stamp("op", first);
   }
   const sessionId = op.session_id && readSession(tx.sql, op.session_id) ? op.session_id : null;
+  const actor = op.by.startsWith("agent:") && isMember(p) ? actorOwner(tx.sql, { ...p, kind: "agent", session: op.by.slice(6) }) : null;
+  if (actor) hear(tx, actor, { note: `They undid what you did: ${op.name} ${op.args} on thread ${op.session_id}.` }, { name: null, email: null });
   const id = ch.op({ name: "undo", args: { opId: op.id, resolution: resolution ?? null }, sessionId, audience: op.audience });
   return applied({ op: id });
 };

@@ -10,8 +10,8 @@ export interface SessionRec {
   origin: string;
   slack_thread_key: string | null;
   machine: string;
-  /** Only a start session the migration left to be removed (work 174 5.1 rule 9) still has one. */
-  role: "track" | "start" | null;
+  /** `actor`: a person's actor (org/actor.ts), which is no thread. `start`: one the migration left to be removed (work 174 5.1 rule 9). */
+  role: "track" | "start" | "actor" | null;
   created_at: number;
   created_by: string;
   title: string | null;
