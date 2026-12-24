@@ -551,7 +551,10 @@ async function main(): Promise<void> {
   }
   setAbout()
   // A test drives the update through this in place of electron-updater, which only a packaged app has.
-  const testUpdater = !app.isPackaged && process.env.OC_FAKE_UPDATER ? ((globalThis as { ocUpdater?: EventEmitter }).ocUpdater = new EventEmitter()) : null
+  const testUpdater =
+    !app.isPackaged && process.env.OC_FAKE_UPDATER
+      ? ((globalThis as { ocUpdater?: EventEmitter }).ocUpdater = Object.assign(new EventEmitter(), { checkForUpdates: async () => {}, quitAndInstall: () => app.quit() }))
+      : null
   const updates: Updates = new Updates(
     (testUpdater as Updater | null) ?? autoUpdater,
     version,

@@ -19,13 +19,10 @@ const launch = async () => {
     args: [...(process.platform === 'linux' ? ['--no-sandbox'] : []), `--user-data-dir=${userData}`, join(__dirname, '../..')],
     env: { ...process.env, OC_EDGE_URL: edge.url, OC_PLAIN_KEY_STORE: '1', OC_UI: 'placeholder', OC_FAKE_UPDATER: '1' },
   })
-  await app.evaluate(({ app, shell }) => {
+  await app.evaluate(({ shell }) => {
     shell.openExternal = async (url: string) => {
       if (url.includes('/auth/app/authorize')) await fetch(url)
     }
-    const u = (globalThis as any).ocUpdater
-    u.checkForUpdates = async () => {}
-    u.quitAndInstall = () => app.quit()
   })
   page = await app.firstWindow()
 }
@@ -79,7 +76,8 @@ test('out of sight, it restarts by itself and comes back out of sight', async ()
 
   await launch()
   await page.waitForURL('oc://app/')
-  await page.locator('#log').waitFor()
+  // Not `waitFor`, which waits for a frame: a hidden window draws none.
+  await expect.poll(() => page.evaluate(() => !!document.getElementById('log'))).toBe(true)
   await new Promise((r) => setTimeout(r, 1000))
   expect(await win()).toMatchObject({ visible: false })
 })
