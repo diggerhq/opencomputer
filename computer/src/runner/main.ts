@@ -277,8 +277,7 @@ let titled = false;
 let codex: Harness | undefined;
 async function retitle() {
   const sid = s?.info.sdkSessionId;
-  if (ss?.role?.name === 'actor') return; // nobody reads its title
-  if (titling || titled || !sid || !s || !(s.thread.slack || api) || api?.api.renamed) return;
+  if (ss?.role?.name === 'actor' || titling || titled || !sid || !s || !(s.thread.slack || api) || api?.api.renamed) return;
   titling = true;
   const named = ss?.harness === 'codex' ? codex?.name?.(s.info.title) : nameSession(sid, s.info.cwd, s.info.title);
   const r = await Promise.resolve(named).finally(() => (titling = false));
@@ -376,8 +375,7 @@ const spare = parked && new Spare(parked.prewarm, { changed: sendSpare, died: (w
  * claim is answered within ~40 ms, before any message goes in.
  */
 async function claim(b: Bound, a?: RunnerApi) {
-  // Neither can use the parked process: Codex is another, and a person's actor has none of a thread's tools.
-  if (b.harness === 'codex' || b.role?.name === 'actor') return claimCold(b, a);
+  if (b.harness === 'codex' || b.role?.name === 'actor') return claimCold(b, a); // neither can use the parked process
   const p = spare?.take();
   if (!p || s) throw new Error(s ? 'already claimed' : 'no spare is parked');
   ensureSkills(b.forkPath); // project skills must be on disk before the claim scans them

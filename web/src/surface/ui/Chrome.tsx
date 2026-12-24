@@ -111,15 +111,15 @@ export function KeysSheet() {
             </div>
           ))}
         </dl>
-        <label className="flex items-start gap-3 border-t pt-4">
-          <span className="min-w-0 flex-1">
+        <div className="flex items-start gap-3 border-t pt-4">
+          <label htmlFor="file-for-me" className="min-w-0 flex-1">
             <span className="block font-medium">File things for me</span>
             <span className="text-muted-foreground text-meta block">
               A model reads each message you send and puts new threads where they belong. Adds Elsewhere beside Send, for what is not for the thread you are in.
             </span>
-          </span>
-          <Switch checked={actor} onCheckedChange={(v) => surface.setActor(v)} />
-        </label>
+          </label>
+          <Switch id="file-for-me" checked={actor} onCheckedChange={(v) => surface.setActor(v)} />
+        </div>
       </DialogContent>
     </Dialog>
   )

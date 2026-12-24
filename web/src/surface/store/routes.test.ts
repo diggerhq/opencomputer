@@ -10,7 +10,7 @@ import { opLines } from './transcript'
 const NOW = 10_000_000
 const op = (id: string, args: object, over: Partial<OpRow> = {}): OpRow =>
   ({ kind: 'op', id, version: 1, at: NOW - 1_000, by: 'user:usr_me', name: 'route', inverse: null, fields: {}, sessionId: 'cs_a', trackId: null, atSeq: null, undoneBy: null, ...over,
-    args: { text: 'fix the email', from: { sid: 'cs_a', seq: 4 }, state: 'sent', to: 'cs_b', started: false, turnId: 'tn_1', why: 'It is on this', ...args } }) as OpRow
+    args: { text: 'fix the email', from: { sid: 'cs_a', seq: 4 }, state: 'sent', to: 'cs_b', started: false, turnId: 'tn_1', why: 'It is on this', ...args } })
 const ids = (ops: OpRow[], sid: string | null, seen: string[] = []) => receipts(ops, sid, seen, NOW).map((r) => r.id)
 const rowsOf = (...ops: OpRow[]): Rows => ({ ...emptyRows(), op: new Map(ops.map((o) => [o.id, o])) })
 const wrote = (name: string, args: object) => ({ kind: 'mutation', key: 'k', at: NOW, name, args }) as unknown as Pending
