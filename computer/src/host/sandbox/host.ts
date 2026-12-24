@@ -56,6 +56,7 @@ import { sandboxPrune } from './prune.js';
 import { sandboxStarts } from './start.js';
 import { SWEEP_AGE_MS, sandboxSweep } from './sweep.js';
 import { threadLocks } from './thread-lock.js';
+import { findNix, sandboxToolchains } from './toolchains.js';
 import { sandboxUses } from './use.js';
 import { sandboxWorkspaces } from './workspace.js';
 
@@ -107,6 +108,9 @@ export function sandboxHost(d: SandboxHostDeps) {
   const { image, abi } = d;
   if (!image || !abi) throw new Error("SP_LAUNCH=podman needs SP_IMAGE and SP_IMAGE_ABI; the release's .sp-version.env sets both");
   const runRoot = (id: string) => sandboxRunFor(d.run, id);
+  // Work 183: the threads' toolchains, built by the host's Nix; none on a host without it.
+  const toolchains = sandboxToolchains({ dir: path.join(d.data, 'state', 'toolchains'), nix: findNix(), runRoot,
+    urls: d.historyUrls && ((object) => d.historyUrls!(object)) });
   const records = sandboxRecords(path.join(d.data, 'state', 'sandboxes'));
   const locks = threadLocks();
   const ports = previewPorts(path.join(d.data, 'state', 'previews.json'));
@@ -118,7 +122,7 @@ export function sandboxHost(d: SandboxHostDeps) {
     return key;
   });
   const all = containers({
-    as, runRoot, dataDir: d.data, root: d.root, image, abi, modelSocket: d.modelSocket,
+    as, runRoot, dataDir: d.data, root: d.root, image, abi, modelSocket: d.modelSocket, nixStore: toolchains.available(),
     start: (id, ms) => launch({ id, socket: socketFor(runRoot(id), id), version: d.version }, 'podman', env, d.root, d.systemdRun, ms),
     vars: () => runnerVars(env), definition: definitionFile,
     serveTokens,
@@ -145,12 +149,13 @@ export function sandboxHost(d: SandboxHostDeps) {
   /** Step 10: spares are containers too (spares.ts); pool.ts decides how many. */
   const spares = sandboxSpares({ tm: d.tm, records, locks, containers: all, models: d.models, runRoot, version: d.version, mint: d.mint, workspace, dial, deleteRun: sweep.deleteRun, saved: (p, k) => !!snapshots.last(p, k) });
   const prune = sandboxPrune({ as, records, locks, mounts: mnt, helper: scripts.helperScripts, running: d.running, claim: uses.claim, lastUsed: artifacts.lastUsed,
-    remove: all.remove, deleteRun: sweep.deleteRun, captured: (r, since) => snapshots.verify(r, since) });
+    remove: all.remove, deleteRun: sweep.deleteRun, captured: async (r, since) => (await snapshots.verify(r, since)) ?? toolchains.verify(r) });
   useForkKeeper(async (person) => (await artifacts.pruneIdle(person.dir), prune.pruneIdle(person.dir)));
   return {
     stop: all.stop,
     spares,
-    starts: sandboxStarts({ tm: d.tm, records, locks, containers: all, runRoot, image, abi, version: d.version, mint: d.mint, pullHistory: (r) => snapshots.pullHistory(r), workspace, workspaces: workspacesEnabled, dial,
+    starts: sandboxStarts({ tm: d.tm, records, locks, containers: all, runRoot, image, abi, version: d.version, mint: d.mint, pullHistory: (r) => snapshots.pullHistory(r),
+      toolchain: (id, r) => void toolchains.ensure(id, r), workspace, workspaces: workspacesEnabled, dial,
       legacy: legacyMigration({ as, records, mounts: mnt, root: d.root, image, helperRun, runRoot, agentHome: user.env.HOME, there: workspace.there }) }), // ONE-TIME systemd->podman migration (work 103): delete in step 11
     /** Host restart: the running containers taken back, by id (sweep.ts). */
     reconcile: sweep.reconcile,
@@ -179,6 +184,8 @@ export function sandboxHost(d: SandboxHostDeps) {
     },
     /** The virtual ports, and how a container's preview socket is reached (previews.ts). */
     previews: { ports, run: runRoot, uid: user.uid },
+    /** `deps_add` of a sandboxed session (work 183). */
+    toolchains,
     /** `checkout_repo` of a sandboxed session, by its runner id. */
     checkout: workspace.checkout,
     /** Work 183: a sandboxed thread's turn ended (its runner reported busy, then not); its worktrees go to the thread mirror. */

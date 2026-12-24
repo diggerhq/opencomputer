@@ -268,6 +268,14 @@ async function onRunner(r: Runner, m: RunnerToHost) {
         (e) => fail(String(e?.message ?? e)),
       );
     }
+    case 'deps-add': {
+      const fail = (error: string) => send(r.sock, { t: 'deps-added', id: m.id, error } satisfies HostToRunner);
+      if (!r.sandbox) return fail('only a sandboxed thread has a toolchain');
+      return sandbox!.toolchains.add(r.id, r.sandbox.record, m.packages).then(
+        ({ packages, saved }) => send(r.sock, { t: 'deps-added', id: m.id, result: { packages, saved } } satisfies HostToRunner),
+        (e) => fail(String(e?.message ?? e)),
+      );
+    }
     case 'token':
       return tokens.request(r.key, m.repos).then(
         (result) => send(r.sock, { t: 'token', id: m.id, result } satisfies HostToRunner),

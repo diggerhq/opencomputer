@@ -1,6 +1,6 @@
 // Calvin's tools for a session: send_file and post_card always; the tools that
 // reach the cloud (section 41: start_thread, read_thread, post_thread and the
-// work, reach and Doc tools, device), checkout_repo, request_secret, request_connection, preview and unpreview when the
+// work, reach and Doc tools, device), checkout_repo, deps_add, request_secret, request_connection, preview and unpreview when the
 // process that hosts the session wires the hook that serves them (the runner
 // does). `cwd` is read when a tool runs: a spare's tools (work 069) exist
 // before its session has a folder. The list is the same for every thread
@@ -10,6 +10,7 @@
 
 import { inCall } from './anchor.js';
 import { checkoutTool } from './checkout.js';
+import { depsAddTool } from './deps-add.js';
 import { deviceTool } from './device.js';
 import { linkRepoSkills } from './repo-skills.js';
 import { type CardSender, postCardTool } from './post-card.js';
@@ -36,6 +37,7 @@ function listed(cwd: () => string, hooks: SessionHooks, send: FileSender, card: 
     ...(hooks.work ? [startThreadTool(cwd, hooks.work), ...threadTools(hooks.work), ...workTools(hooks.work), ...reachTools(hooks.work), ...docTools(hooks.work)] : []),
     ...(hooks.work ? [deviceTool(hooks.work, hooks.secrets && ((layer, vars) => hooks.secrets!.layer(layer, vars)))] : []),
     ...(hooks.checkout ? [checkoutTool(hooks.checkout, () => linkRepoSkills(cwd()))] : []),
+    ...(hooks.depsAdd ? [depsAddTool(hooks.depsAdd)] : []),
     ...(hooks.requestSecret ? [requestSecretTool(hooks.requestSecret, () => hooks.secrets?.names ?? [])] : []),
     ...(hooks.requestConnection ? [requestConnectionTool(hooks.requestConnection)] : []),
     ...(hooks.previews ? previewTools(hooks.previews) : []),

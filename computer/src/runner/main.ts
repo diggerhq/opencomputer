@@ -78,6 +78,7 @@ import { meteredClient } from './surface-meter.js';
 import { serveFiles } from './send-file-socket.js';
 import { servedPreviews } from './preview-socket.js';
 import { Waiters } from './waiters.js';
+import { depsAvailable, depsRequests } from './deps-add.js';
 import { TurnEvents } from './turn-events.js';
 import { sampleLoopLag } from './loop-lag.js';
 import { presetTtls } from './cache-ttl.js';
@@ -123,7 +124,9 @@ configureCompaction(env); // between turns in a fork (shadow.ts), Claude Code's 
 const bin = path.join(ROOT, 'bin');
 const helper = path.join(bin, 'git-credential-slack-presence');
 if (existsSync(helper)) {
-  env.PATH = `${bin}${path.delimiter}${env.PATH ?? ''}`;
+  // Work 183: then the thread's Nix toolchain (deps_add), a link the host points at its env; absent until it has one.
+  const toolchain = depsAvailable() ? [path.join(HOST_RUN, 'toolchain', 'bin')] : [];
+  env.PATH = [bin, ...toolchain, env.PATH ?? ''].join(path.delimiter);
   if (workspacesEnabled()) {
     // Appended to any GIT_CONFIG_* already set. The empty value drops other helpers;
     // useHttpPath sends owner/name, so the token can be narrowed to the repository.
@@ -244,6 +247,7 @@ const hooks: SessionHooks = {
   work,
   previews,
   ...(workspacesEnabled() && { checkout }),
+  ...(depsAvailable() && { depsAdd: (p: string[]) => deps.add(p) }),
   restart: () => {
     restarting = true;
     if (!s!.isBusy) setImmediate(quit); // after the reply to this `!restart` goes out
@@ -482,6 +486,8 @@ function checkout(repos: string[]) {
   return checkouts.ask((id) => ({ t: 'checkout', id, repos }), (m) => answered(m, 'checkout failed'));
 }
 
+const deps = depsRequests(toHost);
+
 // request_secret and request_connection: the gateway posts a button in the thread and answers through the host.
 const asks = new Waiters<RunnerToHost, { error?: string }>({ send: toHost, ms: 30_000, late: 'no answer from the gateway within 30 s' });
 const refused = (m: { error?: string }) => {
@@ -533,6 +539,8 @@ async function onHost(m: HostToRunner) {
       return asks.answer(m.id, m);
     case 'checked-out':
       return checkouts.answer(m.id, m);
+    case 'deps-added':
+      return deps.answer(m);
     case 'exit': // with `ms` (retired): its turn is interrupted, and it quits after `ms` even if busy, ending its own harness (the host may not signal it)
       exiting = true;
       if (m.ms !== undefined) void s?.interrupt().catch(() => {});
@@ -573,6 +581,7 @@ const server = net.createServer((sock) => {
     if (host === sock) host = undefined;
     // The host restarted: its answer will never come (the clone may still finish; checking out again joins it).
     checkouts.answerAll({ error: 'the host restarted during the checkout; check out again' });
+    deps.hostGone();
   });
   lines(sock, onHost);
   if (s) out({ t: 'report', report: report() });
