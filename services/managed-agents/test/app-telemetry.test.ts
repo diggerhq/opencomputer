@@ -5,7 +5,7 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { appFact } from "../src/http/api/app-telemetry.js";
-import { APP_OPEN_KEYS, APP_OPEN_NUMBERS, APP_TURN_HOPS, APP_TURN_LAG_EDGES, APP_TURN_NUMBERS } from "../src/telemetry/app-turn.js";
+import { APP_OPEN_KEYS, APP_LOAD_NUMBERS, APP_OPEN_NUMBERS, APP_TURN_HOPS, APP_TURN_LAG_EDGES, APP_TURN_NUMBERS } from "../src/telemetry/app-turn.js";
 import { routeComputerApi, type ComputerApiStub } from "../src/http/api/dispatch.js";
 import { matchApiRoute, scopeOf } from "../src/http/api/route-table.js";
 import { CATALOG } from "../src/telemetry/catalog.js";
@@ -112,7 +112,29 @@ describe("POST /telemetry", () => {
     expect(appFact({ name: "app.open", data: { shown_ms: 1 } })).toHaveProperty("error");
   });
 
+  it("emits one app.load per load, with a thread or without one", async () => {
+    const c = capture();
+    const data = {
+      placeholder_ms: 640, wait_me_ms: 0, wait_home_ms: 0, wait_chunk_ms: 310, wait_host_ms: 220, wait_surface_ms: 16, wait_list_ms: 0,
+      script_ms: 180, me_ms: 190, me_held: 1, shell_ms: 650, list_ms: 660, list_held: 1, thread_ms: 700, thread_held: 1, reload: 1, entry_cached: 1,
+    };
+    expect(Object.keys(data).sort()).toEqual([...APP_LOAD_NUMBERS].sort());
+    expect((await post({ name: "app.load", data: { session_id: SID, ...data } }, member, c.waitUntil)).status).toBe(202);
+    const { thread_ms: _t, thread_held: _h, ...home } = data;
+    expect((await post({ name: "app.load", data: home }, member, c.waitUntil)).status).toBe(202);
+    await c.settle();
+    const [withThread, atHome] = c.lines.filter((l) => l.event_name === "app.load");
+    expect(withThread).toMatchObject({ org_id: "org_1", surface: "app", conversation_id: SID });
+    expect(JSON.parse(withThread!.data)).toEqual(data);
+    expect(atHome!.conversation_id ?? "").toBe("");
+    expect(JSON.parse(atHome!.data)).toEqual(home);
+    // Closed: a word or a path is not a number, and an unknown key is dropped.
+    expect(appFact({ name: "app.load", data: { ...data, wait_me_ms: "slow" } })).toHaveProperty("error");
+    expect(appFact({ name: "app.load", data: { ...data, path: "/computer/work" } })).toEqual({ name: "app.load", data: { ...data, dropped_keys: 1 } });
+  });
+
   it("keeps the catalog's keys equal to the table's", () => {
+    expect(CATALOG["app.load"].data).toEqual([...APP_LOAD_NUMBERS, "dropped_keys"]);
     expect(CATALOG["app.open"].data).toEqual([...APP_OPEN_NUMBERS, "dropped_keys"]);
     expect(CATALOG["app.turn"].data).toEqual([...APP_TURN_NUMBERS, ...APP_TURN_HOPS, "dropped_keys"]);
   });

@@ -1,3 +1,6 @@
+import { useLayoutEffect } from 'react'
+import { pageLoad, type LoadWait } from '@/lib/load-meter'
+
 // First paint of the app, and the work surface while its host is still
 // coming up. The bars sit where the real list, thread header, messages, live
 // line, and composer sit, so the page can replace them without a jump.
@@ -12,7 +15,9 @@ const ROWS = [
   { title: '82%', meta: '24%' },
 ]
 
-export function WorkSkeleton() {
+export function WorkSkeleton({ wait }: { wait: LoadWait }) {
+  // Timed on the page's first load (lib/load-meter.ts): what it stood in for, and how long.
+  useLayoutEffect(() => pageLoad.placeholder(wait), [wait])
   return (
     <div
       className="surface bg-background text-foreground fixed inset-0 flex h-dvh flex-col overflow-hidden text-sm antialiased"

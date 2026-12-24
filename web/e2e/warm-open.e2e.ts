@@ -60,6 +60,13 @@ test('a warm open draws the list and the thread with the API silent, and shows n
   })
   await page.routeWebSocket(/\/live$/, () => {})
   await watchBars(page)
+  // Each load's `app.load` (lib/load-meter.ts), as the page sent it.
+  const loads: Record<string, number>[] = []
+  page.on('request', (r) => {
+    if (!r.url().endsWith('/telemetry')) return
+    const fact = r.postDataJSON() as { name: string; data: Record<string, number> }
+    if (fact.name === 'app.load') loads.push(fact.data)
+  })
 
   await page.goto(`${APP}/computer/work/t/${SID}`)
   await expect(page.locator(ROW).last()).toContainText('(1000)')
@@ -72,4 +79,12 @@ test('a warm open draws the list and the thread with the API silent, and shows n
   await expect(page.locator(`[data-nav="thread:${SID}"]`).first()).toBeVisible()
   expect(unanswered).toBeGreaterThan(0)
   expect(await page.evaluate(() => window.bars178.includes(true))).toBe(false)
+  // The first visit waited on `/me` and the server; the warm open on neither, and says so.
+  await expect.poll(() => loads.length).toBe(2)
+  const [first, warm] = loads
+  console.log('app.load', JSON.stringify(loads))
+  expect(first).toMatchObject({ session_id: SID, me_held: 0, list_held: 0, thread_held: 0, reload: 0 })
+  expect(first.wait_me_ms).toBeGreaterThan(0)
+  expect(warm).toMatchObject({ session_id: SID, me_held: 1, list_held: 1, thread_held: 1, reload: 1, wait_me_ms: 0, wait_list_ms: 0 })
+  for (const l of loads) expect(l.shell_ms).toBeLessThanOrEqual(l.thread_ms)
 })

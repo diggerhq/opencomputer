@@ -109,7 +109,7 @@ export default function App() {
             <Route
               index
               element={
-                <Suspense fallback={<WorkSkeleton />}>
+                <Suspense fallback={<WorkSkeleton wait="chunk" />}>
                   <HomeRoute />
                 </Suspense>
               }
@@ -117,7 +117,7 @@ export default function App() {
             <Route
               path="getting-started"
               element={
-                <Suspense fallback={<WorkSkeleton />}>
+                <Suspense fallback={<WorkSkeleton wait="chunk" />}>
                   <HomeRoute />
                 </Suspense>
               }
@@ -170,7 +170,7 @@ export default function App() {
             {/* Every other page opens in the same rail. */}
             <Route
               element={
-                <Suspense fallback={<WorkSkeleton />}>
+                <Suspense fallback={<WorkSkeleton wait="chunk" />}>
                   <RailLayout />
                 </Suspense>
               }

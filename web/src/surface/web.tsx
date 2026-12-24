@@ -78,7 +78,7 @@ export default function WebSurface() {
   })
   if (host && inspect)
     return (
-      <Suspense fallback={<WorkSkeleton />}>
+      <Suspense fallback={<WorkSkeleton wait="chunk" />}>
         <Inspect host={host} base={BASE} />
       </Suspense>
     )
@@ -95,7 +95,7 @@ export default function WebSurface() {
         }
       />
     )
-  if (!isError) return <WorkSkeleton />
+  if (!isError) return <WorkSkeleton wait="host" />
   return (
     <div className="surface bg-background text-foreground fixed inset-0 flex flex-col items-center justify-center gap-3 text-sm">
       <p>Could not reach your computer.</p>

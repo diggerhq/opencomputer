@@ -25,6 +25,7 @@ import { hotPathMeter, appTurnFact } from './hot-path'
 import { saveMerged } from './doc-save'
 import { OUT_OF_CREDITS, sayFailure, sayMergeFailure, whatFailed } from './failure-text'
 import { appOpenFact, navigationStart, openMeter } from './open-meter'
+import { appLoadFact, pageLoad, sendLoadWith } from '@/lib/load-meter'
 import { preparer, typingMeter, type ComputerAhead } from './prepare'
 import { mergeable, pullNumber, revertOf, underWay } from './pulls'
 import { hurriedClient } from './hurried-client'
@@ -161,8 +162,12 @@ export function createSurface(o: SurfaceOptions) {
   const onServer = (sid: string) => get().base.session.has(sid) || under.session.has(sid)
 
   const stops: (() => void)[] = []
+  // The feed hands what the device holds to a new subscriber at once; every later frame is the server's.
+  let subscribing = false
+  let heldFrame = false
   const onFrame = (frame: FeedFrame) => {
     const s = get()
+    heldFrame = subscribing
     // The pending copies this frame confirms have already left `pending()`
     // (the SDK drops them in the same step), so one set shows neither twice.
     const base = applyFrame(s.base, frame)
@@ -444,13 +449,36 @@ export function createSurface(o: SurfaceOptions) {
     visible: () => typeof document === 'undefined' || document.visibilityState === 'visible',
   }
   const meter = hotPathMeter({ ...paints, clock: () => client.clock?.() ?? null, report: (t) => tell(appTurnFact(t)) })
+  let recalled: string | null = null
   const opens = openMeter({
     ...paints,
     state: (sid) => (get().convos[sid]?.loaded ? 'loaded' : get().missing[sid] || get().unopened[sid] ? 'gone' : 'waiting'),
-    report: (x) => tell(appOpenFact(x)),
+    report: (o) => {
+      // A page that loads at a thread takes it from the device after the meter starts: that is held too.
+      const x = { ...o, held: o.held || (o.pageLoad && o.session === recalled) }
+      tell(appOpenFact(x))
+      // The page's load (lib/load-meter.ts) waits for the thread open when it began.
+      if (x.left) pageLoad.abandon()
+      else pageLoad.thread({ ms: performance.now(), held: x.held })
+    },
   })
   opens.at(get().loc.thread, { from: navigationStart() })
   stops.push(store.subscribe(opens.changed))
+  // The page's load: the list is drawn when it has rows, from the device or the server, or the server said it has
+  // none; no thread to wait for when none is open or the open one is gone.
+  sendLoadWith((l) => tell(appLoadFact(l, get().loc.thread)))
+  let listSeen = false
+  const loadWatch = () => {
+    const s = get()
+    if (!listSeen && (s.rows.session.size || s.synced)) {
+      listSeen = true
+      pageLoad.list(heldFrame)
+    }
+    const t = s.loc.thread
+    if (!t || s.missing[t] || s.unopened[t]) pageLoad.thread(null)
+  }
+  loadWatch()
+  stops.push(store.subscribe(loadWatch))
   // A new thread's workspace, readied while its first message is typed (work 184).
   const prepare = preparer({
     now: paints.now,
@@ -513,9 +541,16 @@ export function createSurface(o: SurfaceOptions) {
     // The open thread is taken from the device before the first frame, so a reload draws the list
     // and the conversation at once, not one after the other (work 178).
     const here = get().loc.thread
-    if (here) await recall(here)
+    if (here) {
+      await recall(here)
+      if (get().convos[here]?.loaded) recalled = here
+    }
     if (closed) return
+    subscribing = true
     stops.push(client.feed(['session', 'need', 'note', 'result', 'proposal', 'doc', 'read', 'pref', 'machine', 'op']).subscribe(onFrame))
+    // The SDK subscribes once its storage is read, a microtask on: a frame before the next task is the device's,
+    // as no request can have been answered yet.
+    setTimeout(() => (subscribing = false), 0)
     stops.push(client.pending().subscribe((pending) => recompose({ pending })))
     stops.push(client.attachments().subscribe(onAttachments))
     stops.push(client.failures.subscribe(onFailure))
