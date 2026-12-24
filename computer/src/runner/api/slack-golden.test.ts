@@ -183,8 +183,8 @@ const SCENARIOS: Record<string, { o?: Parameters<typeof setup>[1]; run(t: T): Pr
   file: {
     async run(t) {
       // Slack's upload URL takes the bytes; the fetch is logged in place of the network (work 150 piece 4).
-      vi.stubGlobal('fetch', async (url: string, init: { method: string; body: Uint8Array }) => {
-        t.rec.push({ fetch: url, method: init.method, bytes: init.body.length });
+      vi.stubGlobal('fetch', async (url: string, init: { method: string; body: ReadableStream }) => {
+        t.rec.push({ fetch: url, method: init.method, bytes: (await new Response(init.body).arrayBuffer()).byteLength });
         return new Response(null, { status: 200 });
       });
       writeFileSync(`${CWD}/chart.png`, 'not really a png');
@@ -282,4 +282,18 @@ describe('Slack golden (work 084): what a session posts is unchanged', () => {
       expect(normalise(events)).toBe(readFileSync(jfile, 'utf8'));
     });
   }
+});
+
+describe('What Slack is sent for a file comes from its log entry (design 022 8.1)', () => {
+  it("the recorded journal's file gives the Slack calls of the live run, and is in the log before its call completes", async () => {
+    const { fileCalls } = await import('../file-calls.js');
+    const live = JSON.parse(readFileSync(path.join(DIR, 'file.json'), 'utf8')) as { slack?: string; args?: unknown }[];
+    const events = readFileSync(path.join(DIR, 'file.journal.ndjson'), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+    const shared = events.filter((e) => e.type === 'attachment.shared');
+    expect(shared).toHaveLength(1);
+    const calls = fileCalls(shared[0].data, { channel: 'C1', threadTs: '1.0' }, 'F1');
+    expect(live.filter((r) => r.slack?.startsWith('files.'))).toEqual(calls.map((c) => ({ slack: c.method, args: c.args })));
+    const completed = events.find((e) => e.type === 'tool.completed' && e.data.callId === 'tu_1');
+    expect(shared[0].seq).toBeLessThan(completed.seq);
+  });
 });

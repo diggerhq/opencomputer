@@ -192,6 +192,13 @@ ev("app.turn", 79199, dict(deltas=0, lag_n=0, deltas_hidden=2), service="gateway
 ev("app.turn", 79203, dict(first_sign_ms=9000, deltas=3, lag_n=3, lag_le_10000=3, stalls=5, stall_max_ms=9000, hop_host_ms=-9), service="gateway", surface="app", turn_id="tn_a1", **hp)
 ev("app.turn", 79204, dict(deltas=4, lag_n=0, hop_paint_ms=8, hop_host_ms=10), service="gateway", surface="app", turn_id="tn_a3", **hp)
 ev("ack.done", 79202, dict(call_ms=100), service="gateway", surface="slack", duration_ms=800, **hp)
+# Which of a turn's reports wins (#1334's third read), in an org of its own: the sender's (it has the first sign) over a
+# watcher tab that timed more, and a sound clock over one whose every lag came out negative.
+hw = dict(org_id="o150w")
+ev("app.turn", 79200, dict(deltas=5, lag_n=5, lag_le_100=5), service="gateway", surface="app", turn_id="tn_w1", **hw)
+ev("app.turn", 79201, dict(first_sign_ms=250, first_text_ms=450, deltas=2, lag_n=2, lag_le_50=2), service="gateway", surface="app", turn_id="tn_w1", **hw)
+ev("app.turn", 79202, dict(first_sign_ms=260, deltas=6, lag_n=6, lag_neg=6), service="gateway", surface="app", turn_id="tn_w2", **hw)
+ev("app.turn", 79203, dict(first_sign_ms=270, deltas=3, lag_n=3, lag_le_25=3), service="gateway", surface="app", turn_id="tn_w2", **hw)
 ev("surface.call", 79300, dict(method="chat.appendStream", status="ok", rate_limited=False, queued_ms=60, text_queued_ms=100), service="runner", turn_id="tn_s1", duration_ms=50, **hp)
 ev("surface.call", 79301, dict(method="chat.appendStream", status="ok", rate_limited=False, text_queued_ms=1100), service="runner", turn_id="tn_s1", duration_ms=100, **hp)
 ev("surface.call", 79302, dict(method="chat.appendStream", status="error", rate_limited=True, text_queued_ms=10), service="runner", turn_id="tn_s1", duration_ms=5, **hp)
@@ -370,6 +377,10 @@ check("150: item shown, Slack only", (hpv("slack", "item_shown_ms", "max"), hpv(
 check("150: Slack's write lag, every appendStream", hpv("slack", "write_lag_ms", "n", "max") == (2, 600), hpr)
 check("150: the app's hops", (hpv("app", "hop_runner_ms", "n", "max"), hpv("app", "hop_paint_ms", "max"), hpv("app", "clock_rtt_ms", "max")) == ((2, 30), (16,), (40,)), hpr)
 check("150: how far to trust the app's clocks", (hpv("app", "hop_host_negative", "n", "mean"), hpv("app", "lag_neg", "n", "max"), hpv("app", "deltas_hidden", "n", "mean")) == ((2, 0.5), (2, 1), (3, 1.333)), hpr)
+
+hpw = rows("hot_path", org_id="o150w", since="2026-10-15 00:00:00", until="2026-10-16 00:00:00")
+hwv = lambda metric, *keys: tuple(one(hpw, surface="app", metric=metric).get(k) for k in keys)  # noqa: E731
+check("150: the sender's report wins over a watcher's, a sound clock over a broken one", (hwv("first_sign_ms", "n", "max"), hwv("first_text_ms", "n", "max"), hwv("lag_neg", "n", "max")) == ((2, 270), (1, 450), (2, 0)), hpw)
 
 twr = rows("thread_waits", org_id="o184", since="2026-10-15 00:00:00", until="2026-10-16 00:00:00")
 twv = lambda metric, split, *keys: tuple(one(twr, metric=metric, split=split).get(k) for k in keys)  # noqa: E731

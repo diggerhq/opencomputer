@@ -91,6 +91,14 @@
   "step": "send_file"
  },
  {
+  "slack": "files.getUploadURLExternal",
+  "args": {
+   "filename": "chart.png",
+   "length": 16,
+   "alt_text": "a chart"
+  }
+ },
+ {
   "slack": "chat.stopStream",
   "args": {
    "channel": "C1",
@@ -104,14 +112,6 @@
     }
    ],
    "session_status": "processing"
-  }
- },
- {
-  "slack": "files.getUploadURLExternal",
-  "args": {
-   "filename": "chart.png",
-   "length": 16,
-   "alt_text": "a chart"
   }
  },
  {
@@ -136,7 +136,7 @@
  {
   "answer": {
    "ok": true,
-   "text": "Posted chart.png to the thread."
+   "text": "Sent chart.png. Slack: shown."
   }
  },
  {

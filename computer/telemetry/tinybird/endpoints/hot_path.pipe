@@ -18,10 +18,10 @@ SQL >
 
 NODE hp_app
 DESCRIPTION >
-    One `app.turn` per turn, the most measured (design 022, 8.2): a page sends each turn once, so a second is a retry or another tab (often a hidden one, which reports at once and timed nothing), and never counts twice. The most timed deltas win, then one with a first sign, then the first.
+    One `app.turn` per turn, the most measured (design 022, 8.2): a page sends each turn once, so a second is a retry or another tab (often a hidden one, which reports at once and timed nothing), and never counts twice. One with a first sign wins (the sender's tab, so a watcher's report does not drop its first sign and first text), then the most deltas timed with a sound clock (`lag_n − lag_neg`, so a tab with a broken clock does not beat a good one), then the first.
 SQL >
     SELECT data FROM hp_events WHERE event_name = 'app.turn'
-    ORDER BY JSONExtractInt(data, 'lag_n') DESC, JSONHas(data, 'first_sign_ms') DESC, occurred_at
+    ORDER BY JSONHas(data, 'first_sign_ms') DESC, JSONExtractInt(data, 'lag_n') - JSONExtractInt(data, 'lag_neg') DESC, occurred_at
     LIMIT 1 BY turn_id
 
 NODE hp_slack_text

@@ -27,6 +27,7 @@ import type { HarnessEvent } from '../harness/types.js';
 import { SILENT } from '../system-prompt.js';
 import { Anchors } from '../anchor.js';
 import { Asks } from './asks.js';
+import { Files, type FileLog } from './files.js';
 import { PreparingCalls } from './preparing.js';
 import { Subagents } from './subagents.js';
 
@@ -70,6 +71,8 @@ export interface SessionTap {
   began(): void;
   ended(failure?: string): void;
   readonly asks: Asks;
+  /** send_file's record (files.ts). */
+  readonly files: FileLog;
 }
 
 /** Inline limit of a tool's input or output in an event. */
@@ -112,6 +115,7 @@ export const messageOrigin = (from?: Pick<SentFrom, 'attachments' | 'surfaceId'>
 
 export class Tap implements SessionTap {
   readonly asks: Asks;
+  readonly files: Files;
   readonly subagents: Subagents;
   /** The calls in flight with the seq of their `tool.started`, for the anchor of what a tool raises (anchor.ts). */
   readonly anchors: Anchors;
@@ -179,6 +183,13 @@ export class Tap implements SessionTap {
       },
       now: () => this.now(),
     });
+    this.files = new Files(log.sessionId, {
+      append: (type, data, turnId) => this.appended(type, data, turnId),
+      callOf: (id) => this.calls.get(id),
+      turnId: () => this.cur?.id ?? null,
+      tailAfter: (n) => this.log.journal.tailTurnsAfter(n),
+      read: (a, l) => this.log.journal.read(a, l),
+    });
     this.preparing = new PreparingCalls(
       (data) => this.log.delta({ type: 'tool.preparing', turnId: this.cur?.id ?? null, data }),
       () => this.now(),
@@ -192,11 +203,16 @@ export class Tap implements SessionTap {
 
   /** Append one event; returns its seq (0 when the log refused it). */
   append(type: string, data: unknown, turnId: string | null = this.cur?.id ?? null, actor: Actor | null = null): number {
+    return this.appended(type, data, turnId, actor)?.seq ?? 0;
+  }
+
+  /** Append one event; returns it as stored (undefined when the log refused it). */
+  private appended(type: string, data: unknown, turnId: string | null, actor: Actor | null = null) {
     try {
-      return this.log.append(type, data, { turnId, actor }).seq;
+      return this.log.append(type, data, { turnId, actor });
     } catch (e) {
       log.error(`journal ${type}`, e);
-      return 0;
+      return undefined;
     }
   }
 

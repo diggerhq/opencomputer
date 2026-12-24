@@ -1,0 +1,97 @@
+// A sent file into the attachments' store (design 022 5.1, work 126's calls):
+// the row under the attachment's id, naming the event that shared it; the
+// bytes straight to the store by the signed URL; complete. No bytes pass
+// through our API. The bytes are the copy under `.sent/`, read as a stream.
+//
+// Invariants:
+// - every shared file ends with a row a client can read: after three failed
+//   tries, at a refusal no retry can change (a limit, a bad request), or when
+//   the copy is gone, the row is failed with the reason (`POST …/fail`);
+// - a retry starts from the first byte (an upload is one signed PUT of the
+//   whole file) and is idempotent by the id: the store's PUT answers the same
+//   row, with a new URL while it is `uploading`;
+// - the session's key goes only to the API (cloud.ts); the signed URL is
+//   fetched with the headers the store gave and no credential.
+
+import { createReadStream } from 'node:fs';
+import { stat } from 'node:fs/promises';
+import { Readable } from 'node:stream';
+import { CloudError, type CloudApi } from './cloud.js';
+import type { SentMeta } from './sent-copy.js';
+
+export const STORE_TRIES = 3;
+const BACKOFF_MS = [1_000, 4_000];
+const REASON_MAX = 200;
+
+/** How the store's upload ended, with each round trip's time for the meter. */
+export type StoreOutcome =
+  | { ok: true; ms: { create: number; bytes: number; complete: number } }
+  | { ok: false; reason: string; /** The store refused the row at a limit: the answer says which. */ quota?: string };
+
+const enc = encodeURIComponent;
+const since = (t: number) => Math.round(performance.now() - t);
+/** A refusal another try cannot change: a limit, the request itself, who may. */
+const final = (e: unknown) => e instanceof CloudError && e.status >= 400 && e.status < 500 && e.status !== 408 && e.status !== 409;
+
+/** One try: row, bytes, complete. Throws why it did not land. */
+async function once(api: CloudApi, sessionId: string, m: SentMeta, copy: string, put: typeof fetch): Promise<StoreOutcome & { ok: true }> {
+  const route = `/sessions/${enc(sessionId)}/attachments/${enc(m.attachmentId)}`;
+  let t = performance.now();
+  const made = await api.call('PUT', route, { body: { name: m.name, mimetype: m.mimetype, bytes: m.bytes, eventId: m.eventId, turnId: m.turnId } });
+  const create = since(t);
+  if (made?.attachment?.state !== 'uploading') return { ok: true, ms: { create, bytes: 0, complete: 0 } }; // stored already
+  const up = made.upload as { url: string; method: string; headers?: Record<string, string> };
+  t = performance.now();
+  const r = await put(up.url, {
+    method: up.method || 'PUT',
+    headers: { ...up.headers, 'content-length': String(m.bytes) },
+    body: Readable.toWeb(createReadStream(copy)) as ReadableStream,
+    duplex: 'half',
+    signal: AbortSignal.timeout(30_000 + Math.ceil(m.bytes / 100)), // ~100 KB/s floor, as Slack's upload
+  } as RequestInit);
+  if (!r.ok) throw new Error(`the store refused the bytes: HTTP ${r.status}`);
+  const bytes = since(t);
+  t = performance.now();
+  await api.call('POST', `${route}/complete`);
+  return { ok: true, ms: { create, bytes, complete: since(t) } };
+}
+
+const why = (e: any): string => String(e?.message ?? e).slice(0, REASON_MAX);
+
+/** The row failed with `reason` (the call is allowed over a limit); best effort, twice. */
+export async function failRow(api: CloudApi, sessionId: string, m: SentMeta, reason: string): Promise<void> {
+  const body = { reason: reason.slice(0, REASON_MAX), name: m.name, mimetype: m.mimetype, bytes: m.bytes, eventId: m.eventId, turnId: m.turnId };
+  const route = `/sessions/${enc(sessionId)}/attachments/${enc(m.attachmentId)}/fail`;
+  for (let i = 0; i < 2; i++) {
+    try {
+      return void (await api.call('POST', route, { body }));
+    } catch (e) {
+      if (final(e)) return; // 409: ready, attached or deleted; nothing to fail
+    }
+  }
+}
+
+/** The file into the store, up to three tries; a failure fails the row. Never throws. */
+export async function uploadToStore(api: CloudApi, sessionId: string, m: SentMeta, copy: string, o: { fetch?: typeof fetch; sleep?: (ms: number) => Promise<void> } = {}): Promise<StoreOutcome> {
+  const sleep = o.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
+  let reason = '';
+  for (let i = 0; i < STORE_TRIES; i++) {
+    if (!(await stat(copy).catch(() => undefined))) {
+      reason = 'the copy of the file to upload is gone';
+      break;
+    }
+    try {
+      return await once(api, sessionId, m, copy, o.fetch ?? fetch);
+    } catch (e) {
+      reason = why(e);
+      if (e instanceof CloudError && e.code === 'attachment_quota') {
+        await failRow(api, sessionId, m, reason);
+        return { ok: false, reason, quota: /organi[sz]ation/i.test(e.message) ? "this organization's 20 GiB is used" : "this session's 5 GiB is used" };
+      }
+      if (final(e)) break;
+      if (i < STORE_TRIES - 1) await sleep(BACKOFF_MS[i] ?? 4_000);
+    }
+  }
+  await failRow(api, sessionId, m, reason);
+  return { ok: false, reason };
+}
