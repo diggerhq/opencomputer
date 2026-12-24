@@ -233,7 +233,7 @@
   /* Lines + focus */
   --border: #e3ddd2;
   --input: #d8d1c4;
-  --ring: #1264a3; /* brand blue, focus only */
+  --ring: #1264a3; /* brand blue: focus, and the update pill */
 
   /* Table rows */
   /* ink washes, so hover is half of selected on any surface (paper,

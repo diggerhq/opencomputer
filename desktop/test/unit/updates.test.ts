@@ -1,25 +1,25 @@
 import { EventEmitter } from 'node:events'
-import { describe, expect, test } from 'vitest'
-import { channelOf, menuLabel, Updates, type UpdateHooks, type UpdateState } from '../../src/main/updates'
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
+import { appUpdate, missed } from '../../src/main/releases'
+import { channelOf, menuLabel, UPDATE_TIMES, Updates, type UpdateHooks, type UpdateState } from '../../src/main/updates'
 
 class FakeUpdater extends EventEmitter {
   checks = 0
-  installs = 0
+  installs: boolean[][] = []
   async checkForUpdates() {
     this.checks++
   }
-  quitAndInstall() {
-    this.installs++
+  quitAndInstall(...how: boolean[]) {
+    this.installs.push(how)
   }
 }
 
 function setup(unsupported?: string) {
   const updater = new FakeUpdater()
   const told: { title: string; restart?: boolean }[] = []
-  const ready: string[] = []
   const states: UpdateState['kind'][] = []
-  const hooks: UpdateHooks = { changed: (s) => states.push(s.kind), notifyReady: (v) => ready.push(v), tell: (m) => told.push({ title: m.title, restart: m.restart }) }
-  return { updater, told, ready, states, updates: new Updates(updater, '0.2.0', hooks, unsupported) }
+  const hooks: UpdateHooks = { changed: (s) => states.push(s.kind), tell: (m) => told.push({ title: m.title, restart: m.restart }) }
+  return { updater, told, states, updates: new Updates(updater, '0.2.0', hooks, unsupported) }
 }
 
 describe('the update channel follows the version', () => {
@@ -31,19 +31,19 @@ describe('the update channel follows the version', () => {
 })
 
 describe('updates', () => {
-  test('a background check that finds an update downloads it and notifies once, without a message box', () => {
-    const { updater, told, ready, updates } = setup()
+  test('a background check that finds an update downloads it without a message box', () => {
+    const { updater, told, updates } = setup()
     updates.check()
     updater.emit('checking-for-update')
     updater.emit('update-available', { version: '0.3.0' })
     expect(menuLabel(updates.state)).toEqual({ label: 'Downloading Update…', enabled: false })
     updater.emit('update-downloaded', { version: '0.3.0' })
-    updater.emit('update-downloaded', { version: '0.3.0' })
-    expect(ready).toEqual(['0.3.0'])
     expect(told).toEqual([])
     expect(menuLabel(updates.state)).toEqual({ label: 'Restart to Update to 0.3.0', enabled: true })
     updates.restart()
-    expect(updater.installs).toBe(1)
+    updates.restart()
+    // Silent, and running again after.
+    expect(updater.installs).toEqual([[true, true]])
   })
 
   test('a background check that fails or finds nothing stays quiet', () => {
@@ -65,14 +65,13 @@ describe('updates', () => {
     expect(told.map((t) => t.title)).toEqual(['You’re up to date', 'Couldn’t check for updates'])
   })
 
-  test('"Check for Updates…" says it is downloading, and the ready update notifies', () => {
-    const { updater, told, ready, updates } = setup()
+  test('"Check for Updates…" says it is downloading, once', () => {
+    const { updater, told, updates } = setup()
     updates.check(true)
     updater.emit('update-available', { version: '0.3.0' })
     updates.check(true)
     updater.emit('update-downloaded', { version: '0.3.0' })
     expect(told.map((t) => t.title)).toEqual(['Downloading OpenComputer 0.3.0', 'Downloading OpenComputer 0.3.0'])
-    expect(ready).toEqual(['0.3.0'])
     expect(updater.checks).toBe(1)
   })
 
@@ -102,5 +101,65 @@ describe('updates', () => {
     expect(updater.checks).toBe(0)
     expect(told.map((t) => t.title)).toEqual(['Updates'])
     expect(menuLabel(updates.state).enabled).toBe(true)
+  })
+})
+
+describe('with nobody doing anything', () => {
+  beforeEach(() => void vi.useFakeTimers())
+  afterEach(() => void vi.useRealTimers())
+  test('it looks again every hour, and after a sleep at once', () => {
+    const { updater, updates } = setup()
+    updates.start()
+    updater.emit('update-not-available')
+    vi.advanceTimersByTime(UPDATE_TIMES.check - 1)
+    expect(updater.checks).toBe(1)
+    vi.advanceTimersByTime(UPDATE_TIMES.tick)
+    expect(updater.checks).toBe(2)
+    updater.emit('error', new Error('offline'))
+    vi.setSystemTime(Date.now() + 8 * 60 * 60_000)
+    vi.advanceTimersByTime(UPDATE_TIMES.tick)
+    expect(updater.checks).toBe(3)
+  })
+
+  test('a downloaded update waits for the person, however long, and is not looked for again', () => {
+    const { updater, updates } = setup()
+    updates.start()
+    updater.emit('update-downloaded', { version: '0.3.0' })
+    vi.advanceTimersByTime(48 * 60 * 60_000)
+    expect(updater.installs).toEqual([])
+    expect(updater.checks).toBe(1)
+  })
+
+  test('an install that fails can be tried again', () => {
+    const { updater, updates } = setup()
+    updates.start()
+    updater.emit('update-downloaded', { version: '0.3.0' })
+    updates.restart()
+    updater.emit('error', new Error('no space'))
+    updater.emit('update-downloaded', { version: '0.3.0' })
+    updates.restart()
+    expect(updater.installs).toHaveLength(2)
+  })
+})
+
+describe('how far behind', () => {
+  const list = ['0.2.0', '0.3.0-beta.1', '0.3.0', '0.4.0'].map((version, i) => ({ version, date: `2026-12-0${i + 1}` }))
+  const names = (v: string) => missed(list, v)?.map((r) => r.version)
+
+  test('counts what its channel would get, and nothing when it cannot know', () => {
+    expect(names('0.2.0')).toEqual(['0.3.0', '0.4.0'])
+    expect(names('0.3.0-beta.1')).toEqual(['0.3.0', '0.4.0'])
+    expect(names('0.4.0')).toEqual([])
+    expect(names('0.1.0')).toBeUndefined()
+    expect(missed('<html>', '0.2.0')).toBeNull()
+  })
+
+  test('the page hears of a downloaded update, or of a newer one where the app cannot take it', () => {
+    const behind = missed(list, '0.2.0')
+    expect(appUpdate(null, behind, false)).toBeNull()
+    expect(appUpdate('0.3.0', behind, false)).toEqual({ version: '0.3.0', by: 'restart', behind: 2 })
+    expect(appUpdate('0.3.0', null, false)).toEqual({ version: '0.3.0', by: 'restart', behind: null })
+    expect(appUpdate(null, behind, true)).toEqual({ version: '0.4.0', by: 'download', behind: 2 })
+    expect(appUpdate(null, [], true)).toBeNull()
   })
 })
