@@ -65,6 +65,15 @@ describe('validateDefinition', () => {
     expect(isLazy(other)).toBe(true);
   });
 
+  it('keeps the memory role, which is always eager, on a non-GitHub remote', () => {
+    const [m] = validateDefinition(
+      { repos: [{ name: 'memory', remote: 'https://acme.code.storage/memory-acct.git', branch: 'main', role: 'memory', clone: 'lazy' }] },
+      true,
+    ).repos;
+    expect(m).toEqual({ name: 'memory', remote: 'https://acme.code.storage/memory-acct.git', branch: 'main', clone: 'lazy', role: 'memory' });
+    expect(isLazy(m)).toBe(false);
+  });
+
   it('drops a role it does not know, keeping the repository and the rest of the definition', () => {
     const d = validateDefinition(
       { repos: [{ name: 'a', remote: 'https://github.com/o/a', role: 'notes' }, { name: 'b', remote: 'https://github.com/o/b', role: 'knowledge' }] },
@@ -89,6 +98,15 @@ describe('validateDefinition', () => {
         repos: [
           { name: 'a', remote: 'https://github.com/o/a', role: 'knowledge' },
           { name: 'b', remote: 'https://github.com/o/b', role: 'knowledge' },
+        ],
+      },
+    ],
+    [
+      'a second memory repository',
+      {
+        repos: [
+          { name: 'a', remote: 'https://acme.code.storage/a.git', role: 'memory' },
+          { name: 'b', remote: 'https://acme.code.storage/b.git', role: 'memory' },
         ],
       },
     ],

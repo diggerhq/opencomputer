@@ -13,6 +13,7 @@ import { sqlStorage } from "./fixtures/computer-sql.js";
 
 const KEY = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=";
 const SESSION = { key: "T1:C1:100.1", ownerId: "U_OWNER", channelId: "C1", threadTs: "100.1" };
+const OWNERLESS = { key: "T1:C2:400.1", channelId: "C2", threadTs: "400.1" };
 
 let calls: Array<{ method: string; body: Record<string, unknown> }>;
 let pushes: Array<{ key?: string; owner?: string }>;
@@ -51,7 +52,7 @@ beforeEach(() => {
     member: (userId) => people.member(userId),
     instructs: async (_key, userId) => !drivers || drivers.includes(userId),
     slack,
-    session: (key) => (key === SESSION.key ? SESSION : undefined),
+    session: (key) => (key === SESSION.key ? SESSION : key === OWNERLESS.key ? OWNERLESS : undefined),
     push: async (which) => void pushes.push(which),
     linkOfSlack: (userId) => links[userId],
     isAdmin: async (member) => admins.has(member),
@@ -154,6 +155,14 @@ describe("computer session secrets (ported from dash-cal)", () => {
     expect(last("chat.update")).toMatchObject({ channel: "C1", ts: "300.1", blocks: [] });
     expect(woken).toEqual([{ key: SESSION.key, userId: "U_OWNER", text: expect.stringMatching(/^Secret \$GCP_SA is set/) }]);
     await expect(s.request(SESSION.key, { name: "PATH", reason: "x" })).rejects.toThrow(/reserved/);
+  });
+
+  it("a session with no Slack owner (started off Slack, owner not linked) still asks in its thread and is woken", async () => {
+    await s.request(OWNERLESS.key, { name: "KERNEL_API_KEY", reason: "stealth browser" });
+    expect(last("chat.postMessage")).toMatchObject({ channel: "C2", thread_ts: "400.1" });
+    await submit(submission("KERNEL_API_KEY", "k", "session", { k: OWNERLESS.key, ch: "C2", th: "400.1", rq: "500.1" }), "U_OWNER");
+    expect(last("chat.update")).toMatchObject({ channel: "C2", ts: "500.1", blocks: [] });
+    expect(woken).toEqual([{ key: OWNERLESS.key, userId: "U_OWNER", text: expect.stringMatching(/^Secret \$KERNEL_API_KEY is set/) }]);
   });
 
   it("from a session's thread the modal needs someone who can drive it; a failed lookup says try again (work 112)", async () => {

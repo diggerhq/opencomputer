@@ -9,6 +9,10 @@
 // (carrying `role`) and written to with `api` frames (carrying what the runner needs: `secrets`,
 // `model`); `watch` and `block` go to the host, `delta` comes from it; model traffic goes through
 // the host's model proxy by profile.
+//
+// Protocol 7 (work 168, CI runners) only adds the `ci-*` frames (CalvinGatewayToHostCi): the gateway
+// takes a hello from CALVIN_PROTOCOL_MIN, welcomes with the lower of the host's number and its own,
+// and sends the CI frames only to a host at CALVIN_CI_PROTOCOL or more (calvin src/protocol-ci.ts).
 
 import type { CalvinApiActor, CalvinApiError, CalvinDelta, CalvinJournalEvent, CalvinJournalReport } from "./api-shapes.js";
 import type { CalvinGitHubToken, CalvinHostCredentials } from "./credentials.js";
@@ -19,8 +23,12 @@ import type { SecretRequest, SessionSecret } from "./secrets.js";
 import type { CalvinApiSessionStatus, CalvinHarness, CalvinRoleSpec, CalvinSessionAccess, CalvinSessionReport, CalvinSessionSpec } from "./session.js";
 import type { WorkspaceDefinition } from "./workspace.js";
 
-export const CALVIN_PROTOCOL_VERSION = 6;
-/** The close code of a host below CALVIN_PROTOCOL_VERSION: it runs its self-update at once. */
+export const CALVIN_PROTOCOL_VERSION = 7;
+/** The oldest protocol a host may say in its hello; welcomed with min(its number, CALVIN_PROTOCOL_VERSION). */
+export const CALVIN_PROTOCOL_MIN = 6;
+/** The first protocol with the `ci-*` frames. */
+export const CALVIN_CI_PROTOCOL = 7;
+/** The close code of a host below CALVIN_PROTOCOL_MIN: it runs its self-update at once. */
 export const UPGRADE_REQUIRED = 4426;
 
 export type CalvinGatewayToHost =
@@ -47,6 +55,13 @@ export type CalvinGatewayToHost =
   /** `models` replaces the whole map of the `welcome`. */
   | { t: "credentials"; credentials: CalvinHostCredentials; models?: Partial<Record<CalvinHarness, ModelRoute>> }
   | { t: "secrets"; sessionKey: string; secrets: SessionSecret[] }
+  /** Work 080: a connection was granted to a session from the app; its runner closes the matching connection ask. */
+  | { t: "connection-granted"; sessionKey: string; service: string }
+  /**
+   * Work 184: someone is typing a new thread's first message; the host fetches the clones of `person` (a person's
+   * `dir`) so the thread's start need not. A hint: a host that does not know it ignores it, and nothing answers.
+   */
+  | { t: "refresh-clones"; person: string }
   /** Work 077: a live session's model route changed. The host ignores sessions it does not run. */
   | { t: "model"; sessionKey: string; model: ModelRoute }
   /**
@@ -68,7 +83,8 @@ export type CalvinGatewayToHost =
    */
   | { t: "assign"; organizationId: string; hostToken: string; gatewayUrl: string }
   | CalvinGatewayToHostV4
-  | CalvinGatewayToHostV5;
+  | CalvinGatewayToHostV5
+  | CalvinGatewayToHostCi;
 
 export type CalvinHostToGateway =
   /** `features`: what this host can do; `model-proxy` (work 077) means subscription routes may go to it. */
@@ -91,14 +107,15 @@ export type CalvinHostToGateway =
   /**
    * `kind` "opencomputer" asks for a one-hour OpenComputer key, "automation-repo"
    * for a one-hour push credential to the organization's automations
-   * repository (work 067); GitHub otherwise.
+   * repository (work 067), "memory-repo" for one to its memory repository
+   * (work 170); GitHub otherwise.
    */
   | {
       t: "token";
       id: string;
       sessionKey?: string;
       repos?: string[];
-      kind?: "github" | "opencomputer" | "automation-repo";
+      kind?: "github" | "opencomputer" | "automation-repo" | "memory-repo";
     }
   /** Work 074: register a port's public URL (`preview` tool), or release a name (`unpreview`). */
   | { t: "preview"; id: string; from: string; req: CalvinPreviewRequest }
@@ -126,7 +143,8 @@ export type CalvinHostToGateway =
     }
   | { t: "model-denied"; sessionKey: string; model: string; fallbackTo: string }
   | CalvinHostToGatewayV4
-  | CalvinHostToGatewayV5;
+  | CalvinHostToGatewayV5
+  | CalvinHostToGatewayCi;
 
 export interface CalvinWireConfig {
   /** base64url, 32 bytes: verifies X-Wire-Auth. Today the previews key. */
@@ -225,3 +243,38 @@ export type CalvinHostToGatewayV4 =
 export type CalvinGatewayToHostV5 = { t: "model-request" } & ModelRequest;
 
 export type CalvinHostToGatewayV5 = ({ t: "model-observed" } & ModelObserved) | ({ t: "model-response" } & ModelResponse);
+
+/** A CI job's runner size (calvin src/ci-protocol.ts `CiSize`): vCPU x GiB. */
+export type CalvinCiSize = "2x8" | "4x16" | "8x32";
+
+/** oc-ci's status (calvin `CiStatus`); only the fields the router reads are declared. */
+export interface CalvinCiStatus {
+  ready?: boolean;
+  draining?: boolean;
+  slots?: number;
+  freeSlots?: number;
+  reason?: string;
+  sizes?: CalvinCiSize[];
+  [k: string]: unknown;
+}
+
+/** Protocol 7 (work 168): the CI queue's requests to oc-ci on the host, each answered by one `ci-result` of its `id`. */
+export type CalvinGatewayToHostCi =
+  /** With `reject`, the job fails with that reason before its first step (a reject clone, no slot). */
+  | { t: "ci-assign"; id: string; jobId: string; size: CalvinCiSize; jitConfig: string; reject?: string }
+  | { t: "ci-status"; id: string }
+  | { t: "ci-drain"; id: string; cancel?: boolean }
+  /** Whether CI is on here (Max and `settings.ci.enabled`); the host's root sets or removes the marker. */
+  | { t: "ci-marker"; enabled: boolean };
+
+export type CalvinHostToGatewayCi = {
+  t: "ci-result";
+  id: string;
+  ok: boolean;
+  /** oc-ci's refusal (`full`, `duplicate`, `draining`, …), or `unavailable` when it is not reachable. */
+  code?: string;
+  error?: string;
+  index?: number;
+  status?: CalvinCiStatus;
+  drained?: boolean;
+};

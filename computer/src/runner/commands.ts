@@ -34,6 +34,7 @@ export interface CommandHost {
   model: string;
   say(text: string): Promise<void>;
   interrupt(): Promise<void>;
+  stopAgents(): Promise<number>;
   setMode(mode: PermissionMode): Promise<void>;
   updateContextBar(): Promise<void>;
   ensureHarness(): Harness;
@@ -47,6 +48,7 @@ export async function runCommand(s: CommandHost, cmd: string | undefined, arg: s
       return s.say(helpText(s.model, s.info.mode));
     case 'stop':
     case 'esc':
+      if (/^agents?$/i.test(arg)) return stopAgents(s);
       return s.interrupt();
     case 'mode': {
       const mode = MODE_ALIASES[arg.toLowerCase()];
@@ -94,4 +96,10 @@ async function restart(s: CommandHost) {
       : `restarting \`${bootCommit ?? '?'}\`${to}; your next message starts the new version and the conversation carries over`,
   );
   s.hooks.restart();
+}
+
+/** `!stop agents`: the one act that stops background agents; the session hears of each as Claude Code reports it. */
+async function stopAgents(s: CommandHost) {
+  const n = await s.stopAgents();
+  return s.say(n ? `stopping ${n} background agent${n === 1 ? '' : 's'}` : 'no background agents are running');
 }

@@ -116,6 +116,9 @@ export const Question = Schema.Struct({
 
 export const SecretRequest = Schema.Struct({ name: Schema.String, purpose: Schema.String, file: Schema.Boolean }).annotate({ identifier: 'SecretRequest' });
 
+/** request_connection in a session off Slack (work 080): the service to grant, and what it is for. */
+export const ConnectionAsk = Schema.Struct({ service: Schema.String, reason: Schema.String }).annotate({ identifier: 'ConnectionAsk' });
+
 export const ApprovalAnswer = Schema.Struct({
   decision: Schema.Literals(['allow', 'deny', 'always']),
   message: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(2000))),
@@ -134,7 +137,7 @@ export const Ask = Schema.Struct({
   id: AskId,
   sessionId: SessionId,
   turnId: TurnId,
-  kind: open(['approval', 'question', 'secret']),
+  kind: open(['approval', 'question', 'secret', 'connection']),
   /** Asks never expire. `declined`: a message sent while it was open closed it and reached the agent as instructions (`answer` names it). */
   status: open(['open', 'answered', 'dismissed', 'declined', 'interrupted']),
   createdAt: Time,
@@ -146,6 +149,8 @@ export const Ask = Schema.Struct({
   approval: Schema.NullOr(Approval),
   question: Schema.NullOr(Question),
   secret: Schema.NullOr(SecretRequest),
+  /** A connection ask: closed `answered` once the person grants one (from the app) and the next message reaches the agent. */
+  connection: Schema.optionalKey(Schema.NullOr(ConnectionAsk)),
 }).annotate({ identifier: 'Ask' });
 
 /**
@@ -323,7 +328,7 @@ export const Result = Schema.Struct({
 /** The `error` of every failed response (errors.mdx); code-specific fields beside these. */
 export const ApiError = Schema.Struct({
   code: open([
-    'invalid_request', 'unsupported_model', 'unsupported_effort', 'unsupported_mode', 'invalid_answer', 'answer_with_secret',
+    'invalid_request', 'unsupported_model', 'unsupported_effort', 'unsupported_mode', 'invalid_answer', 'answer_with_secret', 'answer_with_connection',
     'invalid_path', 'invalid_archive', 'invalid_cursor', 'unauthenticated', 'insufficient_credits', 'forbidden',
     'admin_required', 'not_found', 'session_not_found', 'turn_not_found', 'ask_not_found', 'path_not_found',
     'secret_not_found', 'id_conflict', 'idempotency_conflict', 'ask_closed', 'session_busy', 'turn_not_cancellable',

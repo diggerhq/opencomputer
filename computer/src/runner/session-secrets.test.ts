@@ -54,6 +54,22 @@ describe('SessionSecrets', () => {
     delete process.env.SP_TEST_KEY;
   });
 
+  it("sets a tool's layer of variables in commands and this process, replaces it, and unsets what it dropped", () => {
+    const s = secrets();
+    const values = () => readFileSync(path.join(path.dirname(s.envFile), 'values.sh'), 'utf8');
+    s.layer('device-ios', { LIM_TEST_URL: 'https://a', LIM_TEST_TOKEN: 't1' });
+    s.apply([{ name: 'TOKEN', value: 'ghp_abcdefghij', scope: 'user' }]);
+    expect(values()).toContain(`export LIM_TEST_URL='https://a'\nexport LIM_TEST_TOKEN='t1'`);
+    expect(process.env.LIM_TEST_TOKEN).toBe('t1');
+    s.layer('device-ios', { LIM_TEST_URL: 'https://b' });
+    expect(values()).toContain(`unset LIM_TEST_TOKEN\nexport LIM_TEST_URL='https://b'`);
+    expect(process.env.LIM_TEST_TOKEN).toBeUndefined();
+    s.layer('device-ios', {});
+    expect(values()).not.toContain('export LIM_TEST');
+    expect(values()).toContain('unset LIM_TEST_URL');
+    expect(process.env.LIM_TEST_URL).toBeUndefined();
+  });
+
   it('gives every session SP_SESSION_ID: its id, else its key', () => {
     const owner = { gitName: 'Ada', gitEmail: 'ada@example.com' };
     expect(sessionVars({ key: 'C1:1.2', sessionId: 'cs_abc', owner })).toEqual({

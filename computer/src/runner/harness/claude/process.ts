@@ -54,6 +54,10 @@ function shared(h: SpareSpec, fast = true): Options {
     allowDangerouslySkipPermissions: true,
     includePartialMessages: true,
     agentProgressSummaries: true,
+    // Every agent has its own stop (the panel's button, `subagents.stop`,
+    // `!stop agents`), so an interrupt stops the turn only: without this
+    // Claude Code kills every background agent with it (work 172).
+    perTaskStopAffordance: true,
     // A spare parks at the default; a claim or `!effort` moves it.
     effort: DEFAULT_EFFORT,
     canUseTool: h.canUseTool,

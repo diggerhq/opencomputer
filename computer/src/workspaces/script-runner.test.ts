@@ -117,6 +117,44 @@ describe('workspace scripts', () => {
     expect(row(await run('ws-sync.sh', ['--only=forward', clones, 'alpha', 'main']), 'alpha')[0]).toBe('moved');
   });
 
+  it('ws-syncall.sh fetches many clones in one run, then fast-forwards those behind', async () => {
+    const alpha = path.join(clones, 'alpha');
+    const pushed = push('many.txt', '1');
+    const fetched = rows(await run('ws-syncall.sh', ['fetch', clones, '20'], 'alpha\t\ngone\tmain\n'));
+    const short = git(alpha, 'rev-parse', '--short', 'origin/main');
+    expect(fetched.get('alpha')).toEqual(['ok', 'main', 'fetched', expect.stringMatching(/^\d+$/), 'behind', short, '']);
+    expect(fetched.get('gone')).toEqual(['failed', 'no clone at gone']);
+    expect(existsSync(path.join(clones, 'gone'))).toBe(false);
+    expect(git(alpha, 'rev-parse', 'HEAD')).not.toBe(pushed); // fetch only reads the checkout
+    expect(row(await run('ws-syncall.sh', ['forward', clones, '20'], 'alpha\tmain\n'), 'alpha')).toEqual(['moved', short, '']);
+    expect(git(alpha, 'rev-parse', 'HEAD')).toBe(pushed);
+    expect(row(await run('ws-syncall.sh', ['fetch', clones, '20'], 'alpha\tmain\n'), 'alpha')).toEqual(['main', 'fetched', expect.any(String), 'current', short, '']);
+    // On another branch: nothing to fast-forward, and the reason.
+    git(alpha, 'checkout', '--quiet', '-b', 'elsewhere');
+    expect(row(await run('ws-syncall.sh', ['fetch', clones, '20'], 'alpha\tmain\n'), 'alpha').slice(3)).toEqual(['kept', short, 'checkout is on elsewhere, not main; not fast-forwarded']);
+    git(alpha, 'checkout', '--quiet', 'main');
+    git(alpha, 'branch', '--quiet', '-D', 'elsewhere');
+  });
+
+  it('ws-syncall.sh refresh fetches every clone at once and leaves the checkouts alone', async () => {
+    const alpha = path.join(clones, 'alpha');
+    const head = git(alpha, 'rev-parse', 'HEAD');
+    const pushed = push('refresh.txt', '1');
+    // A clone whose remote is gone says so, and holds up nobody.
+    const broken = path.join(clones, 'broken');
+    git(clones, 'clone', '--quiet', remote, 'broken');
+    git(broken, 'remote', 'set-url', 'origin', path.join(tmp, 'nowhere.git'));
+    const out = await run('ws-syncall.sh', ['refresh', clones, '20'], 'broken\tmain\nalpha\t\ngone\tmain\n');
+    execFileSync('rm', ['-rf', broken]);
+    expect(out.trim().split('\n').map((l) => l.split('\t')[0])).toEqual(['broken', 'alpha', 'gone']); // the input's order
+    expect(rows(out).get('alpha')).toEqual(['ok', 'main', 'fetched', expect.stringMatching(/^\d+$/), '']);
+    expect(rows(out).get('broken')).toEqual(['ok', 'main', 'failed', expect.stringMatching(/^\d+$/), expect.stringContaining('nowhere.git')]);
+    expect(rows(out).get('gone')).toEqual(['failed', 'no clone at gone']);
+    expect(git(alpha, 'rev-parse', 'origin/main')).toBe(pushed);
+    expect(git(alpha, 'rev-parse', 'HEAD')).toBe(head);
+    await run('ws-syncall.sh', ['forward', clones, '20'], 'alpha\tmain\n'); // as the tests after this one expect
+  });
+
   it('ws-fetch.sh fetches the refs it is given', async () => {
     const pushed = push('four.txt', '4');
     expect(await run('ws-fetch.sh', [clones, 'alpha', 'main'])).toBe('alpha\tok\n');

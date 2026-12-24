@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { isGrantRoute, mintManagedAgentsAssertion, proxyManagedAgents } from "./managed_agents";
 
-const SESSION = "T06GJFPHY5R:C0C9F5SV47Q:1792176058.240229";
+const SESSION = "T0TESTTEAM1:C0TESTCHAN1:1792176058.240229";
 const COMPUTER = { orgID: "org_test", userID: "computer", principal: "computer" as const, sessionKey: SESSION };
 const ENV = { MANAGED_AGENTS_API_URL: "https://managedagents.test", OC_MANAGED_AGENTS_SECRET: "test-secret" };
 
@@ -38,6 +38,8 @@ describe("computer principal", () => {
     ["POST", "/connections/channel-identity/link"],
     ["POST", "/projects/p1/service-connections"],
     ["DELETE", "/projects/p1/service-connections"],
+    ["POST", "/computer/service-connections"],
+    ["DELETE", "/computer/service-connections"],
     ["POST", "/model-access/connections"],
     ["POST", "/model-access/connections/m1/complete"],
     ["PUT", "/projects/p1/model-access/bindings/openai/production"],
@@ -49,6 +51,8 @@ describe("computer principal", () => {
     ["POST", "/projects/p1/github/connect"],
     ["POST", "/projects/p1/github/attach"],
     ["DELETE", "/projects/p1/github"],
+    ["POST", "/computer/connection-link"],
+    ["POST", "/computer/connection-link/grant"],
   ])("refuses %s %s", (method, suffix) => {
     expect(isGrantRoute(method, suffix)).toBe(true);
   });
@@ -58,12 +62,14 @@ describe("computer principal", () => {
     ["POST", "/connections/linear/fetch"],
     ["POST", "/connections/google/fetch"],
     ["GET", "/projects/p1/service-connections"],
+    ["GET", "/computer/service-connections"],
     ["GET", "/projects/p1/secrets"],
     ["PUT", "/projects/p1/secrets/API_KEY"],
     ["POST", "/projects"],
     ["POST", "/deployments"],
     ["POST", "/sessions"],
     ["POST", "/automations/repository/credentials"],
+    ["POST", "/memory/repository/credentials"],
   ])("allows %s %s", (method, suffix) => {
     expect(isGrantRoute(method, suffix)).toBe(false);
   });

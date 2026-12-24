@@ -107,8 +107,11 @@ export interface SecretsStoreDeps {
   /** Whether a person may write to a session (work 112: `can(instruct)`). Throws when Slack could not be asked. */
   instructs(sessionKey: string, userId: string): Promise<boolean>;
   slack(method: string, body: Record<string, unknown>): Promise<SlackResult>;
-  /** The session a runner key names, if this workspace has its conversation. */
-  session(runnerKey: string): { key: string; ownerId: string; channelId: string; threadTs: string } | undefined;
+  /**
+   * The session a runner key names, if this workspace has its conversation. `ownerId` is its Slack owner;
+   * none for a session started off Slack by a member who linked no Slack user, which still asks in its thread.
+   */
+  session(runnerKey: string): { key: string; ownerId?: string; channelId: string; threadTs: string } | undefined;
   /** Send changed secrets to running sessions: one session, one person's sessions, or all. */
   push(which: { key?: string; owner?: string }): Promise<void>;
   /** The organization member (`usr_…`) a Slack user linked, if any: a secret set in Slack is theirs on the API too. */
@@ -118,7 +121,7 @@ export interface SecretsStoreDeps {
   /** A Slack user's display name, or their id when Slack does not say: who set a secret, in a refusal. */
   name?(slackUserId: string): Promise<string>;
   /** Tell a session that asked for a secret that it is set; starts its next turn. */
-  wake(session: { key: string; ownerId: string; channelId: string; threadTs: string }, userId: string, text: string, ts: string): Promise<void>;
+  wake(session: { key: string }, userId: string, text: string, ts: string): Promise<void>;
 }
 
 export class SecretsStore {
@@ -436,7 +439,7 @@ export class SecretsStore {
     };
     const view = secretModal(d, meta, {
       session: !!session,
-      ...(session && session.ownerId !== ctx.userId ? { otherOwner: session.ownerId } : {}),
+      ...(session?.ownerId && session.ownerId !== ctx.userId ? { otherOwner: session.ownerId } : {}),
       member,
     });
     const r = await this.deps.slack("views.open", { trigger_id: triggerId, view });

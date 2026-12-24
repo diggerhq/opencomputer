@@ -13,8 +13,9 @@ import {
   useQuery,
   useQueryClient,
 } from '@tanstack/react-query'
-import { Ellipsis, Loader2 } from 'lucide-react'
+import { Ellipsis, Loader2, Mail } from 'lucide-react'
 import { Link } from 'react-router-dom'
+import { sendDesktopLink } from '@/api/client'
 import { ApiError } from '@/api/errors'
 import { ConfirmDialog } from '@/components/confirm-dialog'
 import { CopyCommand, CopyRow } from '@/components/copy-row'
@@ -35,7 +36,7 @@ import {
 } from '@/components/ui/dropdown-menu'
 import { Input } from '@/components/ui/input'
 import { AuthContext } from '@/hooks/useAuth'
-import { TRIAL_CREDITS_USD } from '@/lib/billing-onramp'
+import { OFFER_CREDITS, TRIAL_CREDITS_USD } from '@/lib/billing-onramp'
 import { SELFHOST } from '@/lib/selfhost'
 import { notifyError, notifySuccess } from '@/lib/errors'
 import { cn } from '@/lib/utils'
@@ -44,6 +45,7 @@ import {
   trackAgentConnected,
   trackAgentFailed,
   trackAgentStepShown,
+  trackDesktopLink,
   trackLinked,
   trackLinkShown,
 } from './computer-analytics'
@@ -56,7 +58,9 @@ import {
   disconnectClaudeSubscription,
   disconnectCodexSubscription,
   getComputer,
+  getOrgFallbacks,
   isHarnessAvailable,
+  orgFallbacksQueryKey,
   resumeClaudeSubscription,
   setAgentChoice,
   subscriptionProviderSchema,
@@ -69,12 +73,14 @@ import {
   type SubscriptionProvider,
 } from './computer-api'
 import { agentSummary, linkedSlackUserLine } from './computer-state'
+import { isHandheld } from './handheld'
+import { OrgCoversYou } from './OrgFallbacks'
 
 /**
  * Setup step 1 and the Your agent card (serverless-agents-ws work 081): the
  * person brings their own Claude subscription or ChatGPT plan, or starts on
  * free credits. Since work 082 a subscription connects with one command
- * (`npx -y @opencomputer/cli model connect … --code …`) that signs in in the
+ * (`npx -y @opencomputer/cli@latest model connect … --code …`) that signs in in the
  * browser and hands the login to the computer; a Claude setup token can
  * still be pasted. Copy is the doc's Copy table, kept short.
  */
@@ -200,7 +206,7 @@ export function AgentSetup({
   onDone,
 }: {
   agent: ComputerAgent
-  selected: AgentCardChoice
+  selected: AgentCardChoice | null
   onSelect: (choice: AgentCardChoice) => void
   onDone?: () => void
 }) {
@@ -242,75 +248,225 @@ export function AgentSetup({
     if (agent.choice !== choice) choose.mutate(choice)
   }
   const onCredits = !agent.subscription && agent.choice === 'credits'
+  // No subscription yet: the trial is the way in. Bringing a Claude or
+  // ChatGPT plan stays available, underneath, and only then shows a command.
+  // Work 164: an organization with fallbacks covers a member without a
+  // subscription; the managed route ("credits") runs on them first.
+  const orgFallbacks = useQuery({
+    queryKey: orgFallbacksQueryKey,
+    queryFn: getOrgFallbacks,
+  })
+  const orgCovers =
+    !agent.subscription &&
+    !!orgFallbacks.data &&
+    orgFallbacks.data.fallbacks.anthropic.length +
+      orgFallbacks.data.fallbacks.openai.length >
+      0
+  const creditsLead =
+    !orgCovers && OFFER_CREDITS && !SELFHOST && !agent.subscription
+  // A phone or tablet can't run the connect command: setup offers a link to
+  // finish on a computer, with the usual step a tap away.
+  const [handheld] = useState(isHandheld)
+  const [onComputer, setOnComputer] = useState(false)
+  if (
+    handheld &&
+    !onComputer &&
+    !onDone &&
+    !SELFHOST &&
+    !orgCovers &&
+    !creditsLead &&
+    !agent.subscription
+  ) {
+    return <PhoneHandoff onSkip={() => setOnComputer(true)} />
+  }
 
   return (
     <>
-      <p>Bring your own subscription.</p>
-      <div
-        role="radiogroup"
-        aria-label="Coding agent"
-        className="grid gap-3 sm:grid-cols-2"
-      >
-        <AgentOption
-          checked={selected === 'claude'}
-          onSelect={() => pick('claude')}
-          name="Claude Code"
-          plans="Pro or Max"
-          mark={<span className="bg-[#d97757] text-white">✳</span>}
+      {orgCovers ? (
+        <OrgCoversYou
+          pending={choose.isPending && choose.variables === 'credits'}
+          done={onCredits}
+          onUse={() => choose.mutate('credits')}
         />
-        <AgentOption
-          checked={selected === 'codex'}
-          onSelect={() => pick('codex')}
-          name="Codex"
-          plans="ChatGPT Plus or Pro"
-          mark={<span className="bg-foreground text-background">◎</span>}
-        />
+      ) : null}
+      {creditsLead ? (
+        <div className="flex flex-wrap items-center justify-between gap-4 rounded-lg border px-4 py-3">
+          <div className="min-w-0">
+            <p className="text-foreground font-semibold">
+              Start with your trial credits
+            </p>
+            <p className="mt-1 max-w-prose text-pretty">
+              Your trial includes ${TRIAL_CREDITS_USD} of model credits. It runs{' '}
+              {agent.managedModel}. Nothing to install.
+            </p>
+          </div>
+          <CreditsButton
+            pending={choose.isPending && choose.variables === 'credits'}
+            done={onCredits}
+            onClick={() => choose.mutate('credits')}
+            disabled={choose.isPending || onCredits}
+          />
+        </div>
+      ) : null}
+      <div className="space-y-3">
+        <div>
+          <p className="text-foreground font-medium">
+            {creditsLead || orgCovers
+              ? 'Or bring your own subscription'
+              : 'Bring your own subscription.'}
+          </p>
+          {creditsLead || orgCovers ? (
+            <p>
+              Claude Pro or Max, or ChatGPT Plus or Pro. You sign in from a
+              terminal.
+            </p>
+          ) : null}
+        </div>
+        <div
+          role="radiogroup"
+          aria-label="Coding agent"
+          className="grid gap-3 sm:grid-cols-2"
+        >
+          <AgentOption
+            checked={selected === 'claude'}
+            onSelect={() => pick('claude')}
+            name="Claude Code"
+            plans="Pro or Max"
+            mark={<span className="bg-[#d97757] text-white">✳</span>}
+          />
+          <AgentOption
+            checked={selected === 'codex'}
+            onSelect={() => pick('codex')}
+            name="Codex"
+            plans="ChatGPT Plus or Pro"
+            mark={<span className="bg-foreground text-background">◎</span>}
+          />
+        </div>
+        {selected && !isHarnessAvailable(agent, selected) ? (
+          // Not rolled out to this computer (or switched off): the card only
+          // records the interest, no code is minted.
+          <p className="bg-muted/60 text-foreground rounded-lg px-4 py-3">
+            {PROVIDER_NAME[selected]} is coming. We&apos;ll let you know.
+          </p>
+        ) : selected ? (
+          <SubscriptionConnect
+            // A new card is a new command: its own sign-in and wait.
+            key={selected}
+            provider={selected}
+            replacing={agent.subscription?.provider === selected}
+            onDone={onDone}
+          />
+        ) : null}
       </div>
-      {!isHarnessAvailable(agent, selected) ? (
-        // Not rolled out to this computer (or switched off): the card only
-        // records the interest, no code is minted.
-        <p className="bg-muted/60 text-foreground rounded-lg px-4 py-3">
-          {PROVIDER_NAME[selected]} is coming. We&apos;ll let you know.
-        </p>
-      ) : (
-        <SubscriptionConnect
-          // A new card is a new command: its own sign-in and wait.
-          key={selected}
-          provider={selected}
-          replacing={agent.subscription?.provider === selected}
-          onDone={onDone}
-        />
-      )}
-      {!SELFHOST && (
+      {OFFER_CREDITS && !SELFHOST && agent.subscription ? (
         <div className="flex flex-wrap items-center justify-between gap-4 rounded-lg border border-dashed px-4 py-3">
           <div>
             <p className="text-foreground font-semibold">
-              {agent.subscription
-                ? 'Switch to OpenComputer credits.'
-                : `No subscription? Your trial includes $${TRIAL_CREDITS_USD} of model credits.`}
+              Switch to OpenComputer credits.
             </p>
             <p>
-              {agent.subscription
-                ? `Disconnects ${PROVIDER_NAME[agent.subscription.provider]}; runs`
-                : 'Runs'}{' '}
+              Disconnects {PROVIDER_NAME[agent.subscription.provider]}; runs{' '}
               {agent.managedModel} on our credits.
             </p>
           </div>
-          <Button
+          <CreditsButton
             variant="outline"
+            pending={choose.isPending && choose.variables === 'credits'}
+            done={onCredits}
             onClick={() => choose.mutate('credits')}
             disabled={choose.isPending || onCredits}
-          >
-            {choose.isPending && choose.variables === 'credits' ? (
-              <Loader2 className="size-4 animate-spin" aria-hidden />
-            ) : null}
-            {onCredits
-              ? 'Using OpenComputer credits'
-              : 'Use OpenComputer credits'}
-          </Button>
+          />
         </div>
-      )}
+      ) : null}
     </>
+  )
+}
+
+/**
+ * Step 1 on a phone or tablet: an email with a link to finish on a computer,
+ * where the one connect command runs. "I'm on a computer" shows the usual
+ * step, for a guess that was wrong.
+ */
+function PhoneHandoff({ onSkip }: { onSkip: () => void }) {
+  useEffect(() => {
+    trackDesktopLink('shown')
+  }, [])
+  const send = useMutation({
+    mutationFn: sendDesktopLink,
+    onSuccess: (result) => trackDesktopLink(result.sent ? 'sent' : 'failed'),
+    onError: () => trackDesktopLink('failed'),
+  })
+  const sent = send.data?.sent === true
+  const failed = send.isError || send.data?.sent === false
+  return (
+    <div className="space-y-4">
+      <div>
+        <p className="text-foreground font-semibold">Finish on your computer</p>
+        <p className="mt-1 max-w-prose text-pretty">
+          Your agent runs on your own Claude or ChatGPT plan, connected with one
+          command in a terminal. We&apos;ll email you a link to pick up here on
+          your computer.
+        </p>
+      </div>
+      {sent ? (
+        <p role="status" className="text-foreground">
+          Sent. Open the email on your computer.
+        </p>
+      ) : (
+        <Button
+          size="lg"
+          onClick={() => send.mutate()}
+          disabled={send.isPending}
+        >
+          {send.isPending ? (
+            <Loader2 className="size-4 animate-spin" aria-hidden />
+          ) : (
+            <Mail className="size-4" aria-hidden />
+          )}
+          Email me the link
+        </Button>
+      )}
+      {failed && !sent ? (
+        <p role="alert">
+          Couldn&apos;t send the email. Open{' '}
+          <span className="text-foreground font-medium">
+            app.opencomputer.dev
+          </span>{' '}
+          on your computer to finish.
+        </p>
+      ) : null}
+      <button
+        type="button"
+        onClick={() => {
+          trackDesktopLink('skipped')
+          onSkip()
+        }}
+        className="text-muted-foreground decoration-muted-foreground/40 hover:text-foreground block text-sm underline underline-offset-4"
+      >
+        I&apos;m on a computer
+      </button>
+    </div>
+  )
+}
+
+function CreditsButton({
+  pending,
+  done,
+  disabled,
+  onClick,
+  variant = 'default',
+}: {
+  pending: boolean
+  done: boolean
+  disabled: boolean
+  onClick: () => void
+  variant?: 'default' | 'outline'
+}) {
+  return (
+    <Button size="lg" variant={variant} onClick={onClick} disabled={disabled}>
+      {pending ? <Loader2 className="size-4 animate-spin" aria-hidden /> : null}
+      {done ? 'Using OpenComputer credits' : 'Use OpenComputer credits'}
+    </Button>
   )
 }
 
@@ -685,7 +841,7 @@ function CommandConnect({
           </div>
         </>
       )}
-      <div className="text-muted-foreground flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
+      <div className="text-foreground flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
         {connected ? (
           <span>{PROVIDER_NAME[provider]} is connected.</span>
         ) : expired ? (
@@ -702,7 +858,7 @@ function CommandConnect({
         <Button
           variant="link"
           size="xs"
-          className="text-muted-foreground h-auto px-0 text-xs underline"
+          className="text-foreground h-auto px-0 text-sm underline"
           disabled={code.isFetching}
           onClick={renew}
         >
@@ -801,7 +957,7 @@ export function LinkSlack() {
               </div>
             </>
           )}
-          <div className="text-muted-foreground flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
+          <div className="text-foreground flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
             <span className="flex items-center gap-1.5" aria-live="polite">
               <Loader2 className="size-3 animate-spin" aria-hidden />
               Waiting for it in Slack…
@@ -810,7 +966,7 @@ export function LinkSlack() {
             <Button
               variant="link"
               size="xs"
-              className="text-muted-foreground h-auto px-0 text-xs underline"
+              className="text-foreground h-auto px-0 text-sm underline"
               disabled={code.isFetching}
               onClick={renew}
             >

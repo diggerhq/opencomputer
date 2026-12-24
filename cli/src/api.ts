@@ -3,6 +3,8 @@ import { createHash } from "node:crypto";
 import type { AutomationsRepositoryCredential } from "./push.js";
 import type { ResolvedConfig } from "./config.js";
 import type { MemoryDeclaration, ProjectResourceManifest } from "./project.js";
+import type { OrgKeyProvider, OrgModelKey } from "./computer-model-key.js";
+import type { OrgFallback, OrgFallbackKind, OrgFallbacks } from "./computer-model-fallbacks.js";
 
 export interface OpenComputerIdentity {
   user_id: string | null;
@@ -129,6 +131,21 @@ export interface ProjectServiceAttachment {
   label: string;
   connectionId: string;
   connection: ServiceConnection;
+  createdAt: string;
+  updatedAt: string;
+}
+
+/** A connection granted to the organization's computer (work 080). */
+export interface ComputerServiceAttachment {
+  service: string;
+  provider: string;
+  label: string;
+  connectionId: string;
+  connection: ServiceConnection;
+  /** `session` (one Slack thread), `user` (one Slack user's threads) or `everyone`. */
+  scope: "session" | "user" | "everyone";
+  subject: string;
+  grantedBy: string;
   createdAt: string;
   updatedAt: string;
 }
@@ -479,7 +496,17 @@ export interface CreditsStatus {
   workMinutes?: boolean;
   billingUrl: string;
   upgradeUrl: string;
-  plans: Array<{ id: "pro" | "max"; name?: string; priceUsd: number; creditsUsd: number }>;
+  /**
+   * Plans shown to this org. `firstMonthPriceUsd` (Max only, newer APIs): the
+   * first month's price when the org has never paid.
+   */
+  plans: Array<{
+    id: "pro" | "max";
+    name?: string;
+    priceUsd: number;
+    creditsUsd: number;
+    firstMonthPriceUsd?: number;
+  }>;
 }
 
 function errorMessage(body: unknown, status: number): string {
@@ -706,6 +733,14 @@ export class OpenComputerClient {
   automationsRepositoryCredential() {
     return this.request<AutomationsRepositoryCredential>(
       "/api/managed-agents/automations/repository/credentials",
+      { method: "POST" },
+    );
+  }
+
+  /** A one-hour credential for the organization's memory repository (work 170). */
+  memoryRepositoryCredential() {
+    return this.request<AutomationsRepositoryCredential>(
+      "/api/managed-agents/memory/repository/credentials",
       { method: "POST" },
     );
   }
@@ -969,6 +1004,66 @@ export class OpenComputerClient {
     );
   }
 
+  async computerServiceConnections(): Promise<ComputerServiceAttachment[]> {
+    const result = await this.request<{
+      attachments: ComputerServiceAttachment[];
+    }>("/api/managed-agents/computer/service-connections");
+    return result.attachments ?? [];
+  }
+
+  /** Grants one of your connections to everyone on the computer (admins only). */
+  grantComputerServiceConnection(connectionId: string) {
+    return this.request<ComputerServiceAttachment>(
+      "/api/managed-agents/computer/service-connections",
+      { method: "POST", body: JSON.stringify({ connectionId }) },
+    );
+  }
+
+  /**
+   * Calls a service through a connection, as the connections route proxies
+   * it: the answer is the provider's response as JSON. On the computer, only
+   * granted connections answer.
+   */
+  connectionFetch(input: {
+    service: string;
+    path: string;
+    method?: string;
+    headers?: Record<string, string>;
+    body?: string;
+    label?: string;
+  }) {
+    const provider =
+      input.service === "linear" || input.service === "github"
+        ? input.service
+        : "google";
+    return this.request<unknown>(
+      `/api/managed-agents/connections/${provider}/fetch`,
+      { method: "POST", body: JSON.stringify(input) },
+    );
+  }
+
+  /**
+   * Revokes one grant of a connection to the computer, named by its scope
+   * and subject (the session key or Slack user ID; none for `everyone`).
+   * The connection's other grants stay.
+   */
+  revokeComputerServiceConnection(
+    connectionId: string,
+    grant: { scope: ComputerServiceAttachment["scope"]; subject?: string },
+  ) {
+    return this.request<void>(
+      "/api/managed-agents/computer/service-connections",
+      {
+        method: "DELETE",
+        body: JSON.stringify({
+          connectionId,
+          scope: grant.scope,
+          ...(grant.scope === "everyone" ? {} : { subject: grant.subject }),
+        }),
+      },
+    );
+  }
+
   /**
    * Live status for one connected account.
    *
@@ -1035,6 +1130,85 @@ export class OpenComputerClient {
       method: "POST",
       body: JSON.stringify(input),
     });
+  }
+
+  /** `GET /api/managed-agents/computer/model-key`: both organization keys, last four only. */
+  async computerModelKeys(): Promise<Record<OrgKeyProvider, OrgModelKey>> {
+    return (
+      await this.request<{ keys: Record<OrgKeyProvider, OrgModelKey> }>(
+        "/api/managed-agents/computer/model-key",
+      )
+    ).keys;
+  }
+
+  /** An admin sets the organization's key for one provider; the backend checks its format. */
+  async setComputerModelKey(
+    provider: OrgKeyProvider,
+    key: string,
+  ): Promise<OrgModelKey> {
+    return (
+      await this.request<{ key: OrgModelKey }>(
+        `/api/managed-agents/computer/model-key/${provider}`,
+        { method: "PUT", body: JSON.stringify({ key }) },
+      )
+    ).key;
+  }
+
+  async removeComputerModelKey(provider: OrgKeyProvider): Promise<void> {
+    await this.request<void>(
+      `/api/managed-agents/computer/model-key/${provider}`,
+      { method: "DELETE" },
+    );
+  }
+
+  /** `GET /api/managed-agents/computer/model-fallbacks`: both providers' fallbacks in order, last four only. */
+  async computerModelFallbacks(): Promise<OrgFallbacks> {
+    return (
+      await this.request<{ fallbacks: OrgFallbacks }>(
+        "/api/managed-agents/computer/model-fallbacks",
+      )
+    ).fallbacks;
+  }
+
+  /** An admin appends a fallback; the backend checks the value's format for its kind. */
+  async addComputerModelFallback(
+    provider: OrgKeyProvider,
+    input: { kind: OrgFallbackKind; label?: string; key: string },
+  ): Promise<OrgFallback> {
+    return (
+      await this.request<{ fallback: OrgFallback }>(
+        `/api/managed-agents/computer/model-fallbacks/${provider}`,
+        { method: "POST", body: JSON.stringify(input) },
+      )
+    ).fallback;
+  }
+
+  async reorderComputerModelFallbacks(
+    provider: OrgKeyProvider,
+    ids: string[],
+  ): Promise<OrgFallback[]> {
+    return (
+      await this.request<{ fallbacks: OrgFallback[] }>(
+        `/api/managed-agents/computer/model-fallbacks/${provider}/order`,
+        { method: "PUT", body: JSON.stringify({ ids }) },
+      )
+    ).fallbacks;
+  }
+
+  async renameComputerModelFallback(id: string, label: string): Promise<OrgFallback> {
+    return (
+      await this.request<{ fallback: OrgFallback }>(
+        `/api/managed-agents/computer/model-fallbacks/${encodeURIComponent(id)}`,
+        { method: "PATCH", body: JSON.stringify({ label }) },
+      )
+    ).fallback;
+  }
+
+  async removeComputerModelFallback(id: string): Promise<void> {
+    await this.request<void>(
+      `/api/managed-agents/computer/model-fallbacks/${encodeURIComponent(id)}`,
+      { method: "DELETE" },
+    );
   }
 
   connectModelAccessApiKey(input: {

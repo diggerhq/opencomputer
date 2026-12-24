@@ -2,6 +2,8 @@ import posthog from 'posthog-js'
 import { z } from 'zod'
 import * as S from './schemas'
 import { ApiError } from './errors'
+import { forgetConversations } from '../surface/store/kept'
+import { forgetSession } from '../lib/held-session'
 
 export { ApiError } from './errors'
 
@@ -153,6 +155,8 @@ export async function apiFetch<T>(
 // Sign-out redirect (so we're not instantly re-logged-in). Navigate there.
 // Fall back to /auth/login only when there was no WorkOS session to end.
 export async function logout(): Promise<void> {
+  forgetSession()
+  const forgotten = forgetConversations()
   let dest = '/auth/login'
   try {
     const res = await fetch('/auth/logout', {
@@ -167,6 +171,7 @@ export async function logout(): Promise<void> {
   } catch {
     // ignore — fall back to /auth/login
   }
+  await forgotten
   posthog.reset()
   window.location.replace(dest)
 }
@@ -273,6 +278,18 @@ export const startGitHubStar = () =>
 export const claimGitHubStar = () =>
   apiFetch('/github-star/claim', { method: 'POST' }, GitHubStarSchema)
 
+// Setup on a phone (api-edge onboarding_handoff.ts): email a link to finish
+// on a computer, and report the agent connecting for Meta.
+export const sendDesktopLink = () =>
+  apiFetch(
+    '/onboarding/desktop-link',
+    { method: 'POST' },
+    z.object({ sent: z.boolean() }),
+  )
+
+export const reportAgentConnected = () =>
+  apiFetchResponse('/onboarding/agent-connected', { method: 'POST' })
+
 // Billing API
 export const getBilling = () => apiFetch('/billing', {}, S.BillingStateSchema)
 
@@ -312,22 +329,29 @@ export const autumnTopup = (credits: number) =>
 
 // Where a checkout was opened from; the edge records it on
 // billing.checkout_opened.
-export type CheckoutFrom = 'paywall' | 'warning' | 'billing_page' | 'signup'
+export type CheckoutFrom =
+  | 'paywall'
+  | 'warning'
+  | 'billing_page'
+  | 'signup'
+  // Setup's pay step (169); Stripe returns to setup, not Billing.
+  | 'setup'
+  // The CI page's signup (work 168); Stripe returns to /ci.
+  | 'ci'
 
-// `promo` claims a deal (e.g. 'bfcm2026') with this checkout; the edge checks
-// the org may still claim it.
+// A Max checkout takes the first-month offer on its own when the org may
+// still claim it (the edge decides); no promo id rides along.
 export const autumnSubscribeUsagePlan = (
   plan: 'pro' | 'max',
   from: CheckoutFrom = 'billing_page',
-  promo?: string,
 ) =>
   apiFetch<{ url: string | null }>('/billing/autumn/plan', {
     method: 'POST',
-    body: JSON.stringify({ plan, from, ...(promo ? { promo } : {}) }),
+    body: JSON.stringify({ plan, from }),
   })
 
-// The current plan deal for this org. 404 when there is none (or the edge
-// predates it): callers show normal pricing.
+// The org's plan offer. 404 or an error (an edge that predates it): callers
+// show catalog prices.
 export const getBillingPromo = () =>
   apiFetch('/billing/promo', {}, S.BillingPromoSchema)
 

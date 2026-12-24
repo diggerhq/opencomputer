@@ -78,10 +78,12 @@ export const EVENT_DATA = {
   }),
   'tool.completed': Schema.Struct({
     ...InSubagent, toolName: Schema.String, callId: Schema.String, parentCallId: NullString, title: Schema.String, output: Json, outputTruncated: Schema.Boolean,
-    fileChanges: Schema.NullOr(Schema.Array(FileChange)), durationMs: Schema.NullOr(Count),
+    fileChanges: Schema.NullOr(Schema.Array(FileChange)).annotate({ description: 'Deprecated: always null' }),
+    durationMs: Schema.NullOr(Count),
   }),
   'tool.failed': Schema.Struct({
     ...InSubagent, toolName: Schema.String, callId: Schema.String, parentCallId: NullString, title: Schema.String, message: Schema.String,
+    messageTruncated: Schema.optionalKey(Schema.Boolean.annotate({ description: 'The message was cut at 64 KiB, as tool.completed\'s outputTruncated; absent from a runner before it' })),
     settledBy: NullString.annotate({ description: 'The turn-ending event type that settled a call still open, else null' }),
   }),
   'subagent.started': Schema.Struct({ subagent: Subagent }),

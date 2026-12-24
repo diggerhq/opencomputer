@@ -264,11 +264,25 @@ describe("the Slack actor: the working status", () => {
     await slackOf(org).accept(message({ text: "hi", ts: "1130.1", user: "UGUEST9" }));
     await settled(org);
     await until(async () => (seen.push(...(await calls())), seen.filter(([m]) => m === "reactions.remove").length === 2));
-    for (const ts of ["1120.1", "1130.1"]) {
+    // Slack takes no empty status: a thread with a session goes back to `active`, one without is `closed`.
+    for (const [ts, off] of [["1120.1", "active"], ["1130.1", "closed"]] as const) {
       const status = seen.filter(([m, b]) => m === "agents.sessions.setStatus" && b.thread_ts === ts).map(([, b]) => b.status);
-      expect(status).toEqual(["processing", ""]);
+      expect(status).toEqual(["processing", off]);
       expect(seen.filter(([m, b]) => m === "reactions.remove" && b.timestamp === ts).map(([, b]) => b.name)).toEqual(["eyes"]);
     }
+    expect(await inSlack(org, (exec) => exec("SELECT * FROM acks"))).toEqual([]);
+  });
+
+  it("is not started in a thread nobody addressed, even while an earlier message there is still queued", async () => {
+    const org = "org_ack_unaddressed";
+    await linked(org);
+    const calls = await recordSlack(org, people);
+    // An earlier reply in this people-only thread, its `process` still owed (held an hour off).
+    const earlier = { eventId: "Ev1150.2", teamId: "T1", channelId: "C1", threadTs: "1150.1", messageTs: "1150.2", userId: "U1", text: "chat", mentioned: false, channelType: "channel", receivedAt: Date.now() };
+    await inSlack(org, (exec) => exec("INSERT INTO _owed (grp, key, call, body, at, schedule) VALUES ('thread:C1:1150.1', NULL, 'process', ?, ?, NULL)", JSON.stringify(earlier), Date.now() + 3_600_000));
+    await slackOf(org).accept(message({ text: "more chat", ts: "1150.3", thread: "1150.1", mention: false }));
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect(statuses(await calls())).toEqual([]);
     expect(await inSlack(org, (exec) => exec("SELECT * FROM acks"))).toEqual([]);
   });
 
@@ -354,7 +368,7 @@ describe("the Slack actor: commands, buttons, held messages", () => {
     await slackOf(org).accept(press);
     await settled(org);
     const entries = (await callsOf(logOf(sid))).map((c) => c.args[1]);
-    expect(entries.slice(1)).toEqual([{ id: await entryIdFor("an", "I7"), kind: "answer", body: { askId: "pr1", answer: { value: "allow" } }, surfaceId: await surfaceIdFor(sid, "slack", key) }]);
+    expect(entries.slice(1)).toEqual([{ id: await entryIdFor("an", "I7"), kind: "answer", body: { askId: "pr1", slack: { userId: "U1", value: "allow" } }, surfaceId: await surfaceIdFor(sid, "slack", key) }]);
   });
 
   it("posts into a thread for whoever may read its session, and announces a child once", async () => {
@@ -536,7 +550,7 @@ describe("the Slack actor: billing notices (Computer owes them)", () => {
     expect(body).toMatchObject({ channel: "C1", thread_ts: "300.1" });
     expect(body.text).toContain("Your 3-day trial has ended");
     expect(body.text).toContain("https://app.opencomputer.dev/billing");
-    expect(body.blocks[1]).toMatchObject({ type: "actions", elements: [{ type: "button", text: { text: "Pick a plan" } }] });
+    expect(body.blocks[1]).toMatchObject({ type: "actions", elements: [{ type: "button", text: { text: "Pick a plan" } }, { type: "button", text: { text: "Connect your own key" }, url: "https://app.opencomputer.dev/managed-agents/connections" }] });
     // A session with no thread: nobody to tell.
     expect(await slackOf(org).billing({ ...paywall, sessionId: "cs_api" })).toBe("known");
     // Admitted again: the next halt is news.

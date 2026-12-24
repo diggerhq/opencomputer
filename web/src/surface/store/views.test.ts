@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import type { MachineRow, PlaceRow, SessionRow } from '@opencomputer/sdk/computer'
+import type { MachineRow, SessionRow } from '@opencomputer/sdk/computer'
 import { Draft, emptyRows, type Rows } from './rows'
 import { threadView } from './views'
 
@@ -28,10 +28,9 @@ function session(over: Partial<SessionRow> = {}): SessionRow {
   } as unknown as SessionRow
 }
 
-const place = { kind: 'place', id: SID, version: 1, sessionId: SID, trackId: null, position: 1, doneAt: null, earlierAt: null, keep: false, attention: null, readySeq: null } as unknown as PlaceRow
 const machine = (state: string, id = ORG) => ({ kind: 'machine', id, version: 1, state, revision: 1 }) as MachineRow
 
-function rowsOf(...rows: (SessionRow | PlaceRow | MachineRow)[]): Rows {
+function rowsOf(...rows: (SessionRow | MachineRow)[]): Rows {
   const d = new Draft(emptyRows())
   for (const r of rows) d.set(r)
   return d.done()
@@ -39,28 +38,28 @@ function rowsOf(...rows: (SessionRow | PlaceRow | MachineRow)[]): Rows {
 
 describe('threadView: a thread waiting on its machine', () => {
   it('says the computer is being set up while the machine is provisioning', () => {
-    const v = threadView(rowsOf(session(), place, machine('provisioning')), 'usr_me', SID)!
+    const v = threadView(rowsOf(session(), machine('provisioning')), 'usr_me', SID)!
     expect(v.mark).toBe('working')
     expect(v.waiting).toMatch(/Setting up your computer/)
     expect(v.line).toBe(v.waiting)
   })
 
   it('names the machine of an optimistic row, which does not know its machine yet', () => {
-    expect(threadView(rowsOf(session({ machine: '' }), place, machine('waking')), 'usr_me', SID)!.waiting).toBe('Waking your computer')
+    expect(threadView(rowsOf(session({ machine: '' }), machine('waking')), 'usr_me', SID)!.waiting).toBe('Waking your computer')
   })
 
   it('says the computer could not start when it failed', () => {
-    expect(threadView(rowsOf(session(), place, machine('failed')), 'usr_me', SID)!.waiting).toBe('Your computer could not start')
+    expect(threadView(rowsOf(session(), machine('failed')), 'usr_me', SID)!.waiting).toBe('Your computer could not start')
   })
 
   it('says nothing once the machine is up or the thread has begun', () => {
-    expect(threadView(rowsOf(session(), place, machine('ready')), 'usr_me', SID)!.waiting).toBeNull()
-    expect(threadView(rowsOf(session({ status: 'running', lastSeq: 3 }), place, machine('provisioning')), 'usr_me', SID)!.waiting).toBeNull()
-    expect(threadView(rowsOf(session(), place), 'usr_me', SID)!.waiting).toBeNull()
+    expect(threadView(rowsOf(session(), machine('ready')), 'usr_me', SID)!.waiting).toBeNull()
+    expect(threadView(rowsOf(session({ status: 'running', lastSeq: 3 }), machine('provisioning')), 'usr_me', SID)!.waiting).toBeNull()
+    expect(threadView(rowsOf(session()), 'usr_me', SID)!.waiting).toBeNull()
   })
 
   it('updates when only the machine row changes', () => {
-    const first = rowsOf(session(), place, machine('provisioning'))
+    const first = rowsOf(session(), machine('provisioning'))
     const before = threadView(first, 'usr_me', SID)!
     const d = new Draft(first)
     d.set(machine('ready'))

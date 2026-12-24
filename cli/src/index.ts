@@ -48,7 +48,7 @@ Usage:
   opencomputer logout [--local]
   opencomputer whoami
   opencomputer billing
-  opencomputer upgrade [pro]
+  opencomputer upgrade [max]
   opencomputer agents
   opencomputer init <directory|.>
   opencomputer template validate [directory] [--repository-url <url>] [--app-url <url>]
@@ -91,6 +91,10 @@ Usage:
   opencomputer connection status <alias|connection-id> [--service <name>]
   opencomputer connection attach <alias|connection-id> [--service <name>] [--project <id|slug|current>]
   opencomputer connection detach <alias|connection-id> [--service <name>] [--project <id|slug|current>]
+  opencomputer connection grant <alias|connection-id> [--service <name>]
+  opencomputer connection revoke <alias|connection-id> [--service <name>] [--everyone | --session <key> | --user <slack-user-id>]
+  opencomputer connection grants
+  opencomputer connection fetch <service> <path> [--method <m>] [--data <body>] [--header 'Name: value'] [--alias <name>]
   opencomputer connection remove <alias|connection-id> [--service <name>]
   opencomputer github status [--project <id|slug>]
   opencomputer github connect [--new | --connection <id|account>] [--environment development|production] [--project <id|slug>] [--no-wait]
@@ -106,6 +110,25 @@ Usage:
   opencomputer model list
   opencomputer model disconnect codex
       "models" and "model-access" are aliases of "model"
+  opencomputer computer memory clone [--directory <path>]
+  opencomputer computer memory remote
+      the organization's memory: what its computer sessions learned, one
+      repository every session reads and pushes to. clone (into ./memory by default)
+      sets git up to fetch a fresh one-hour credential itself, so pull and push just work
+  opencomputer computer model-fallbacks list
+  opencomputer computer model-fallbacks add --provider anthropic|openai [--kind api_key|subscription] [--label <name>] [--value-stdin]
+  opencomputer computer model-fallbacks move <id> --to <position>
+  opencomputer computer model-fallbacks rename <id> --label <name>
+  opencomputer computer model-fallbacks remove <id>
+      the organization's fallbacks, in order: members without their own subscription
+      run on the first healthy one. A subscription is a \`claude setup-token\` token
+      (anthropic only). Admins only; values are read hidden and only the last four is shown
+  opencomputer computer model-key show
+  opencomputer computer model-key set --provider anthropic|openai [--value-stdin]
+  opencomputer computer model-key remove --provider anthropic|openai
+      the organization's API keys members without their own subscription run on:
+      anthropic for Claude Code threads, openai for Codex threads. Admins only;
+      the key is read hidden (or piped with --value-stdin) and only its last four is shown
   opencomputer model-route set --project <id|slug> --connection <id> --model <model> [--agent <agent>] [--fallback fail|managed]
   opencomputer model-route list --project <id|slug>
   opencomputer model-route delete --project <id|slug> [--agent <agent>]

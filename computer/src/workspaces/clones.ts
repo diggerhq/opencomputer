@@ -44,18 +44,21 @@ const CLONE_TIMEOUT = 30 * 60e3;
 
 // ---------------------------------------------------------------- layout
 
+/** Whose clones: a person is their directory here. */
+export type Owner = Pick<Person, 'dir'>;
+
 /** A session key as a directory and branch name: `C0B:1791.82` → `C0B-1791-82`. */
 export function safeKey(key: string) {
   return key.replace(/[^a-zA-Z0-9]+/g, '-').replace(/^-|-$/g, '');
 }
 
 /** Root of a person's area on the host: <SP_DATA>/people/<dir>. */
-export function personRoot(person: Person): string {
+export function personRoot(person: Owner): string {
   if (!/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(person.dir)) throw new Error(`bad person dir: ${person.dir}`);
   return path.join(HOST_DATA, 'people', person.dir);
 }
-export const workspaceDir = (person: Person) => path.join(personRoot(person), 'ws');
-export const forkDir = (person: Person, sessionKey: string) => path.join(personRoot(person), 'sessions', safeKey(sessionKey));
+export const workspaceDir = (person: Owner) => path.join(personRoot(person), 'ws');
+export const forkDir = (person: Owner, sessionKey: string) => path.join(personRoot(person), 'sessions', safeKey(sessionKey));
 
 // ---------------------------------------------------------------- git
 
@@ -69,6 +72,8 @@ let scripts: (clonesDir: string) => ScriptRunner = hostScripts;
 export const useScripts = (f: (clonesDir: string) => ScriptRunner) => void (scripts = f);
 /** The scripts (script-runner.ts) for the clones directory this clone is in, and its name there. */
 export const scriptsFor = (clone: string) => ({ s: scripts(path.dirname(clone)), repo: path.basename(clone) });
+/** The scripts for a whole clones directory (a person's `ws`): one run for many of its clones. */
+export const scriptsIn = (clonesDir: string) => scripts(clonesDir);
 export function errText(e: any): string {
   if (e?.killed) return 'timed out';
   const lines = String(e?.stderr || e?.message || e).trim().split('\n').filter(Boolean);
@@ -82,15 +87,34 @@ export const isClone = (dir: string) => {
     return false; // `dir` is a file (ENOTDIR), or cannot be looked into
   }
 };
+/** ws-syncall.sh's word for how a clone's fetch went, as telemetry's error type; none when it was fetched. */
+export const fetchErrorOf = (word: string | undefined) => (word === 'fetched' ? undefined : word === 'timeout' ? 'timeout' : 'git_fetch');
 export const fetchErrorType = (e: unknown) => ((e as { killed?: boolean })?.killed ? 'timeout' : 'git_fetch');
 
 /** Timings the host agent reports as telemetry (work 054); calls never affect the work. */
 export interface WorkspaceObserver {
   repoForked?(t: { repo: string; ms: number; fetchMs: number; worktreeMs: number; lockWaitMs: number; fetchSkipped: boolean; fetchError?: string }): void;
   repoFetched?(t: { repo: string; ms: number; fastForwarded: boolean; trigger: FetchTrigger; fetchError?: string }): void;
+  clonesRefreshed?(t: RefreshTimes & { person: string }): void;
 }
-/** Why housekeeping fetched a clone: its periodic pass, or a push to the branch it forks from. */
-export type FetchTrigger = 'periodic' | 'pushed';
+/** One request to refresh a person's clones (refresh.ts); `ms` is 0 when it did nothing. */
+export interface RefreshTimes {
+  /** ran; fresh: nothing was old enough to fetch; joined: one was running already; empty: the person has no clones yet. */
+  result: 'ran' | 'fresh' | 'joined' | 'empty' | 'failed';
+  ms: number;
+  /** The person's clones, and of them those left alone, fetched and failed. */
+  repos: number;
+  fresh: number;
+  fetched: number;
+  failed: number;
+  /** The slowest repository's fetch; the rest of `ms` is the wait for a turn and starting the script. */
+  slowestMs: number;
+  queuedMs: number;
+  /** Eager clones the person did not have, now being made in the background. */
+  missing: number;
+}
+/** Why a clone was fetched ahead of a fork: housekeeping's periodic pass, a push to the branch it forks from, or its person typing (refresh.ts). */
+export type FetchTrigger = 'periodic' | 'pushed' | 'typing';
 let observer: WorkspaceObserver = {};
 export const observeWorkspaces = (o: WorkspaceObserver) => void (observer = o);
 /** The observer now (fork.ts and housekeep.ts report through it). */
@@ -103,6 +127,9 @@ export const observe = (f: () => void) => {
 
 // One queue per clone: no concurrent clone, worktree add, prune or fast-forward on the same repository.
 export const serial = keyedQueue();
+/** `fn` with every one of these clones' worktree locks held, taken in one order whoever asks. */
+export const holding = <T>(clones: string[], fn: () => Promise<T>): Promise<T> =>
+  [...new Set(clones)].sort().reduceRight<() => Promise<T>>((inner, c) => () => serial(c, inner), fn)();
 // Fetches have their own lane per clone, so worktree operations never wait behind one.
 export const fetchLane = keyedQueue();
 export const freshness = new Freshness();
@@ -118,7 +145,18 @@ export async function defaultBranch(clone: string, repo: RepoDef) {
   return b;
 }
 
+/** The branch a clone's forks start from, when known without a script: the definition's, or one found before. */
+export const knownBranch = (clone: string, repo: RepoDef) => repo.branch ?? branches.get(clone);
+/** A branch a script found (housekeep.ts `syncAll`), so later calls of defaultBranch need none. */
+export const rememberBranch = (clone: string, b: string) => void (b && branches.set(clone, b));
+
+/** When each clone was last fetched by this process, for its status (housekeep.ts). */
 export const fetchedAt = new Map<string, string>();
+/** A fetch of `clone` that started at `startedAt` (epoch ms) went through: the one way a clone becomes fresh. */
+export function fetchSucceeded(clone: string, startedAt: number) {
+  fetchedAt.set(clone, new Date().toISOString());
+  freshness.fetchedFrom(clone, startedAt);
+}
 const PREPARED_FILE = '.workspace-prepared';
 
 export async function cloneRepo(clone: string, repo: RepoDef): Promise<boolean> {
@@ -127,8 +165,7 @@ export async function cloneRepo(clone: string, repo: RepoDef): Promise<boolean> 
     const t0 = Date.now();
     const setup = repo.setup ?? [];
     const cloned = () => {
-      fetchedAt.set(clone, new Date().toISOString());
-      freshness.fetchedFrom(clone, t0);
+      fetchSucceeded(clone, t0);
       log.info(`workspaces: cloned ${repo.name} into ${clone} in ${Date.now() - t0} ms`);
     };
     // A lazy repository is cloned while a session waits: blobs come on demand (checkout fetches HEAD's).
@@ -155,7 +192,7 @@ export async function copyRootFiles(def: Definition, dir: string) {
 // ---------------------------------------------------------------- workspace
 
 /** Ensure the person's workspace exists (clone its eager repositories if missing). Idempotent; nothing waits on it. */
-export async function ensureWorkspace(person: Person): Promise<void> {
+export async function ensureWorkspace(person: Owner): Promise<void> {
   const def = loadDefinition();
   const ws = workspaceDir(person);
   await mkdir(ws, { recursive: true });
@@ -181,7 +218,7 @@ export async function ensureWorkspace(person: Person): Promise<void> {
 // One background preparation per person at a time: forks in a row must not stack clones of the same failing repository.
 const preparing = new Map<string, Promise<void>>();
 /** ensureWorkspace without waiting: for forks, and for people the gateway just added. */
-export function prepareInBackground(person: Person) {
+export function prepareInBackground(person: Owner) {
   if (preparing.has(person.dir)) return;
   const run = ensureWorkspace(person)
     .catch((e) => log.warn(`workspaces: ${errText(e)}`))
@@ -189,6 +226,6 @@ export function prepareInBackground(person: Person) {
   preparing.set(person.dir, run);
 }
 
-export function workspacePrepared(person: Person): boolean {
+export function workspacePrepared(person: Owner): boolean {
   return existsSync(path.join(workspaceDir(person), PREPARED_FILE));
 }

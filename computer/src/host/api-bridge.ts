@@ -38,6 +38,7 @@ import type { ApiError, GatewayToHost, HostToGateway, JournalDelta, JournalEvent
 import { log } from '../log.js';
 import { type DiskRead, Spool, SPOOL_BYTES } from './api-spool.js';
 import { deltaLink } from './delta-link.js';
+import { unavailable } from './unavailable.js';
 import type { MirrorMeter } from './mirror-meter.js';
 
 /** A subscription as the mirror holds it. */
@@ -309,7 +310,9 @@ export function apiBridge(d: BridgeDeps) {
       await step;
       outcome = await issued;
     } catch (e) {
-      outcome = { error: apiError('unavailable', String((e as Error)?.message ?? e), 503, { retryable: true }) };
+      // The person reads this message (work 160): an Unavailable's words as they are, anything else in plain words.
+      log.warn(`api: ${m.method} for ${m.sessionId} failed: ${String((e as Error)?.message ?? e)}`);
+      outcome = { error: unavailable(e) ?? apiError('unavailable', 'The computer could not take this message right now.', 503, { retryable: true }) };
     } finally {
       if (chains.get(m.sessionId) === tail) chains.delete(m.sessionId);
     }

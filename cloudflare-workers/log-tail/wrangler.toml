@@ -1,7 +1,8 @@
 name = "opensandbox-log-tail"
 main = "src/index.ts"
 compatibility_date = "2024-12-01"
-account_id = "1241f114453e32d292197e3fb36210b2"
+# No account_id: set CLOUDFLARE_ACCOUNT_ID to the dev account (kept out of this
+# public repository).
 workers_dev = false
 
 # Secrets (set via `wrangler secret put`):

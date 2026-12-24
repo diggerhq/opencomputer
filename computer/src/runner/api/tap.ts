@@ -25,6 +25,7 @@ import { mintId } from '../../session-ids.js';
 import { toolTitle } from '../format.js';
 import type { HarnessEvent } from '../harness/types.js';
 import { SILENT } from '../system-prompt.js';
+import { Anchors } from '../anchor.js';
 import { Asks } from './asks.js';
 import { PreparingCalls } from './preparing.js';
 import { Subagents } from './subagents.js';
@@ -45,6 +46,8 @@ export interface SentFrom {
   attachments?: ApiAttachment[];
   /** The surface it was typed on (design 022 3.1), from the `api` frame; absent: no surface sent it. */
   surfaceId?: string;
+  /** No person wrote it (026 5.7): who did, as the model is told (not-the-persons.ts); absent: a person. */
+  sender?: string;
 }
 
 /** What the tap needs from the runner. */
@@ -110,6 +113,8 @@ export const messageOrigin = (from?: Pick<SentFrom, 'attachments' | 'surfaceId'>
 export class Tap implements SessionTap {
   readonly asks: Asks;
   readonly subagents: Subagents;
+  /** The calls in flight with the seq of their `tool.started`, for the anchor of what a tool raises (anchor.ts). */
+  readonly anchors: Anchors;
   /** The turn running now, as the journal knows it. */
   cur?: OpenTurn;
   /** The turn the next `began` opens: a message sent while none ran, or one that interrupts the running one. */
@@ -141,6 +146,7 @@ export class Tap implements SessionTap {
     private h: TapHost,
   ) {
     this.status = log.fold.status;
+    this.anchors = new Anchors(() => this.cur?.id);
     this.settingsNow = { ...log.fold.session().settings };
     this.asks = new Asks({
       sessionId: log.sessionId,
@@ -273,6 +279,20 @@ export class Tap implements SessionTap {
     this.closeTurn();
   }
 
+  /**
+   * A message the runner may not run (no model route: model-access.ts's refusal): its turn starts and fails at once
+   * with the reason, `model_unavailable`, and the harness never sees it.
+   */
+  refused(text: string, from: SentFrom, reason: string) {
+    if (this.cur) return;
+    this.sent(text, undefined, false, from);
+    this.began();
+    const t = this.cur!;
+    this.settle(t.id, 'turn.failed');
+    this.append('turn.failed', { error: { code: 'model_unavailable', message: reason } }, t.id);
+    this.closeTurn();
+  }
+
   /** The api gave up waiting for the harness to stop (10 s): the turn ends now, `forced`. */
   forceCancel(): boolean {
     const t = this.cur;
@@ -295,8 +315,8 @@ export class Tap implements SessionTap {
   private settle(turnId: string, ending: string) {
     for (const c of [...this.calls.values()]) {
       if (c.turnId !== turnId || (c.subagentId && this.subagents.get(c.subagentId)?.background)) continue;
-      this.calls.delete(c.callId);
-      this.append('tool.failed', { ...this.callData(c), message: 'the turn ended before the call did', settledBy: ending }, turnId);
+      this.forget(c);
+      this.append('tool.failed', { ...this.callData(c), message: 'the turn ended before the call did', messageTruncated: false, settledBy: ending }, turnId);
     }
   }
 
@@ -389,15 +409,15 @@ export class Tap implements SessionTap {
         const c: Call = { toolName: e.name, callId: e.id, parentCallId: e.parent ?? null, subagentId, title: toolTitle(e.name, e.input, this.h.cwd()), started: this.now(), turnId: owner };
         this.calls.set(e.id, c);
         const input = clip(e.input);
-        this.append('tool.started', { ...this.callData(c), input: input.value, inputTruncated: input.truncated }, owner);
+        this.anchors.started(c.callId, owner, this.append('tool.started', { ...this.callData(c), input: input.value, inputTruncated: input.truncated }, owner));
         return;
       }
       case 'tool_result': {
         const c = this.calls.get(e.id);
         if (!c) return;
         if (e.ok) return this.completed(c, e.output);
-        this.calls.delete(c.callId);
-        this.append('tool.failed', { ...this.callData(c), message: e.output.slice(0, TOOL_JSON_MAX), settledBy: null }, c.turnId);
+        this.forget(c);
+        this.append('tool.failed', { ...this.callData(c), message: e.output.slice(0, TOOL_JSON_MAX), messageTruncated: e.output.length > TOOL_JSON_MAX, settledBy: null }, c.turnId);
         return;
       }
       case 'task':
@@ -445,8 +465,13 @@ export class Tap implements SessionTap {
     }
   }
 
-  private completed(c: Call, output: string | null) {
+  private forget(c: Call) {
     this.calls.delete(c.callId);
+    this.anchors.settled(c.callId);
+  }
+
+  private completed(c: Call, output: string | null) {
+    this.forget(c);
     const out = clip(output);
     this.append('tool.completed', { ...this.callData(c), output: out.value, outputTruncated: out.truncated, fileChanges: null, durationMs: count(this.now() - c.started) }, c.turnId);
   }

@@ -82,13 +82,65 @@ export interface EventsQuery {
   types?: string[];
   minSeq?: number;
   tailTurns?: number;
+  /** The events of one tool call: those whose `data.callId` is it (work 026, 6.4). */
+  callId?: string;
+  /**
+   * Page backward: the events before this, newest page first (each page in seq order). An events cursor, or a
+   * bare seq. Not with `after` or `tailTurns`.
+   */
+  before?: string | number;
+  /** Items unfolded: every stored event as stored (deltas included). The read folds nothing either way; it is echoed. */
+  raw?: boolean;
+}
+
+/** An event whose data could not be read (its R2 blob is gone): it is in the page with `data: null`, and listed here. */
+export interface EventGap {
+  seq: number;
+  reason: "blob_missing";
 }
 
 export type EventsPage =
-  /** `cursor`: after the last event returned, or the one given when there is none. */
-  | { ok: true; events: ApiEvent[]; cursor: string; lastSeq: number; hasMore: boolean; earlierTurns?: Turn[]; syncedAt: string | null }
+  /**
+   * `cursor`: after the last event returned, or the one given when there is none. With `before`, `hasMore` says
+   * there are earlier events, and `earlier` is the `before` of the next page back (null at the start).
+   */
+  | {
+      ok: true;
+      events: ApiEvent[];
+      cursor: string;
+      lastSeq: number;
+      hasMore: boolean;
+      earlierTurns?: Turn[];
+      syncedAt: string | null;
+      gaps?: EventGap[];
+      earlier?: string | null;
+      raw?: true;
+    }
   | EventsReset
   | LogReadRefusal;
+
+/** Tokens, one turn's or summed (work 026, 7.3): computed on read from `usage.recorded`; never money. */
+export interface UsageTokens {
+  inputTokens: number;
+  outputTokens: number;
+  reasoningTokens: number;
+  cachedTokens: number;
+  cacheWriteTokens: number;
+}
+
+export interface TurnTokens extends UsageTokens {
+  turnId: string;
+  status: TurnStatus;
+  startedAt: string | null;
+  endedAt: string | null;
+  /** The model its `turn.started` named; null when none did. */
+  model: string | null;
+}
+
+/** `turns`: the newest `USAGE_MAX_TURNS`, in seq order; `more`: there are older ones (counted in `total`). */
+export type UsageResult = { ok: true; usage: { total: UsageTokens & { turns: number }; turns: TurnTokens[]; more: boolean }; lastSeq: number } | LogReadRefusal;
+
+export const USAGE_MAX_TURNS = 200;
 
 export interface TurnsQuery {
   status?: TurnStatus[];
@@ -198,7 +250,11 @@ export interface SessionLogRpc {
 
   // ---------------------------------------------------------------- every writer (Org, the Slack actor, the HTTP API)
   /** `wait`: the drain is awaited (bounded) and `outcome` is the entry's after it; the API's writes. */
-  accept(p: Principal, entry: { id: string; kind: InboxKind; body: unknown; trace?: string; /** The Slack actor only: the thread's surface (design 022 3.1); read only from a principal via `slack`. */ surfaceId?: string }, opts?: { wait?: boolean }): Promise<AcceptResult>;
+  /**
+   * `cause`: why the turn runs (design 026 5.7), kept only from the platform; a person's is `person`, an agent's `agent:<its session>`.
+   * `surfaceId`: the Slack actor only: the thread's surface (design 022 3.1); read only from a principal via `slack`.
+   */
+  accept(p: Principal, entry: { id: string; kind: InboxKind; body: unknown; trace?: string; cause?: string; surfaceId?: string }, opts?: { wait?: boolean }): Promise<AcceptResult>;
 
   // ---------------------------------------------------------------- Org
   /** Kept only if `access.revision` is newer. */
@@ -214,6 +270,8 @@ export interface SessionLogRpc {
   events(query: EventsQuery, p: Principal): Promise<EventsPage>;
   turns(query: TurnsQuery, p: Principal): Promise<TurnsPage>;
   turn(turnId: string, query: TurnQuery, p: Principal): Promise<TurnResult>;
+  /** Tokens per turn and in total, summed on read (work 026, 7.3). */
+  usage(minSeq: number | undefined, p: Principal): Promise<UsageResult>;
   asks(query: AsksQuery, p: Principal): Promise<AsksPage>;
   ask(askId: string, minSeq: number | undefined, p: Principal): Promise<AskResult>;
   /**
@@ -233,6 +291,9 @@ export interface Summary extends LogSummary {
   /** seq of the newest message.completed, ask.opened, turn.completed or turn.failed. */
   lastAgentSeq: number;
   agentTitle: string | null;
-  /** The entries that are `waiting` or `refused`. `text` is the first 280 characters of a turn's input. */
-  inbox: { id: string; kind: string; by: string; at: string; text: string | null; error: string | null }[];
+  /**
+   * The entries that are `waiting` or `refused`. `text` is the first 280 characters of a turn's input; a refused
+   * entry's `error` is the host's code and `message` its words for the person (first 280 characters).
+   */
+  inbox: { id: string; kind: string; by: string; at: string; text: string | null; error: string | null; message?: string | null }[];
 }

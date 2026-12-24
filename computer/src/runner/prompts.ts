@@ -406,7 +406,7 @@ export function previewFor(name: string, input: any, cwd: string): string | unde
     case 'ExitPlanMode':
       return String(input.plan ?? '').slice(0, 11000);
     case START_THREAD_TOOL:
-      return `↳ ${input.task ?? ''}${input.brief ? `\nBrief: \`${input.brief}\`` : ''}`;
+      return `↳ ${input.task ?? ''}${input.brief ? `\nBrief: \`${input.brief}\`` : ''}${input.under ? `\nUnder: ${input.under}` : ''}`;
     case POST_THREAD_TOOL:
       return `${input.thread ?? ''}\n` + fence(String(input.text ?? ''), 1500);
     case SEND_FILE_TOOL:

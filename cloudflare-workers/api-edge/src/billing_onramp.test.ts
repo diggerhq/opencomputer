@@ -63,27 +63,28 @@ describe("billing_onramp", () => {
     expect(body.error.message).toMatch(/do not retry/);
     expect(body.error.message).toContain("You've used your free credits.");
     expect(body.error.message).toContain(
-      "upgrade to Pro ($200/mo) at https://app.opencomputer.dev/billing?plan=max",
+      "upgrade to Max ($20 the first month, then $200/mo) at https://app.opencomputer.dev/billing?plan=max",
     );
     expect(body.error.upgradeUrl).toBe("https://app.opencomputer.dev/billing?plan=max");
     expect(body.error.actionUrl).toBe("https://app.opencomputer.dev/billing?plan=max");
   });
 
-  it("never offers top-ups or the retired $20 plan in any 402", async () => {
+  it("never offers top-ups or the Pro plan in any 402", async () => {
     for (const plan of [undefined, "base", "pro", "max"] as const) {
       const body = (await insufficientCreditsResponse(req, { plan }).json()) as {
         error: Record<string, string>;
       };
-      expect(body.error.message).not.toMatch(/top.?up|\$20\b|plan=pro/i);
+      expect(body.error.message).not.toMatch(/top.?up|\$20\/mo|\bPro\b|plan=pro/i);
       expect(body.error.upgradeUrl).not.toContain("plan=pro");
     }
   });
 
-  it("points a legacy $20 Pro org at the $200 Pro, and does not upsell a $200 Pro org", async () => {
+  it("points a Pro org at Max at its catalog price, and does not upsell a Max org", async () => {
     const legacy = (await insufficientCreditsResponse(req, { plan: "pro" }).json()) as {
       error: Record<string, string>;
     };
-    expect(legacy.error.message).toContain("upgrade to Pro ($200/mo) at https://app.opencomputer.dev/billing?plan=max");
+    // A Pro subscriber has paid before, so the first-month price is not theirs.
+    expect(legacy.error.message).toContain("upgrade to Max ($200/mo) at https://app.opencomputer.dev/billing?plan=max");
     const max = (await insufficientCreditsResponse(req, { plan: "max" }).json()) as {
       error: Record<string, string>;
     };
@@ -91,19 +92,22 @@ describe("billing_onramp", () => {
     expect(max.error.actionUrl).toBe("https://app.opencomputer.dev/billing");
   });
 
-  it("offers only the $200 Pro, listing legacy Pro to its own subscribers", () => {
-    expect(USAGE_PLAN_OFFERS).toEqual([{ id: "max", name: "Pro", priceUsd: 200, creditsUsd: 2_000 }]);
+  it("offers only Max, listing Pro to its own subscribers", () => {
+    expect(USAGE_PLAN_OFFERS).toEqual([{ id: "max", name: "Max", priceUsd: 200, creditsUsd: 2_000 }]);
     expect(usagePlanOffers("base").map((p) => p.id)).toEqual(["max"]);
     expect(usagePlanOffers("max").map((p) => p.id)).toEqual(["max"]);
     expect(usagePlanOffers("pro").map((p) => [p.id, p.name])).toEqual([
-      ["pro", "Pro (legacy)"],
-      ["max", "Pro"],
+      ["pro", "Pro"],
+      ["max", "Max"],
+    ]);
+    expect(usagePlanOffers("base", true)).toEqual([
+      { id: "max", name: "Max", priceUsd: 200, creditsUsd: 2_000, firstMonthPriceUsd: 20 },
     ]);
   });
 
-  it("paywall copy names Pro and BYO subscriptions but not the grant amount", () => {
+  it("paywall copy names Max and its first-month price but not the grant amount", () => {
     expect(FREE_CREDITS_PAYWALL).toBe(
-      "You've used your free credits. Upgrade to Pro ($200/mo) to keep going.",
+      "You've used your free credits. Upgrade to Max ($20 the first month, then $200/mo) to keep going.",
     );
   });
 
@@ -118,12 +122,16 @@ describe("billing_onramp", () => {
 
   it("402 names the work-minute halt reason, links Billing with no plan forced", async () => {
     const cases = {
-      trial_days: "Your 3-day trial has ended. Ask the user to pick a plan",
+      trial_days:
+        "Your 3-day trial has ended. Ask the user to subscribe to Max ($20 the first month, then $200/mo) at",
       trial_minutes: "You've used your trial's 600 work minutes.",
       trial_tokens: "You've used your trial's model credit.",
       credits_empty: "buy credits or upgrade",
       payment: "update their payment method",
-      lapsed: "Your plan has ended.",
+      lapsed: "Your plan has ended. Ask the user to subscribe to Max at",
+      no_plan:
+        "This workspace has no plan. Ask the user to subscribe to Max at https://app.opencomputer.dev/billing to start " +
+        "($20 the first month for a workspace that has never paid, then $200/mo)",
     };
     for (const [haltReason, copy] of Object.entries(cases)) {
       for (const plan of ["base", "pro", "max"] as const) {
@@ -207,7 +215,11 @@ describe("billing_onramp", () => {
 
     // `opencomputer upgrade` looks the status up without showing the warning.
     const hidden = await status("https://app.opencomputer.dev/api/billing/credits");
-    expect(await hidden.json()).toMatchObject({ billingWarning: "trial_days" });
+    // A trial org has never paid: the CLI can quote the Max first month.
+    expect(await hidden.json()).toMatchObject({
+      billingWarning: "trial_days",
+      plans: [{ id: "max", priceUsd: 200, firstMonthPriceUsd: 20 }],
+    });
     await Promise.all(waits);
     expect(fetchMock).not.toHaveBeenCalled();
 

@@ -114,6 +114,20 @@ describe('TurnEvents', () => {
     expect(events.filter((e) => e.duration_ms !== undefined).map((e) => e.event_name)).toEqual(['surface.call', 'surface.call']);
   });
 
+  it("carries the API's turn id on the turn it starts, never on a steer or the next turn", async () => {
+    const { te, out } = setup();
+    te.delivered(trace(1));
+    te.pushed(false, 'person', 'tn_000000000001');
+    te.delivered(trace(2));
+    te.pushed(true, 'person', 'tn_000000000002');
+    te.ended(false);
+    te.delivered(trace(3));
+    te.pushed(false);
+    te.ended(false);
+    const started = named(await out(), 'turn.started');
+    expect(started.map((e) => e.data.public_turn_id)).toEqual(['tn_000000000001', undefined, undefined]); // the steer no tool result carried back starts the second
+  });
+
   it('reports the harness starting once, though the SDK repeats init every turn', async () => {
     const { te, sdk, out } = setup();
     for (const n of [1, 2]) {
@@ -199,12 +213,13 @@ describe('TurnEvents', () => {
     te.delivered(trace(1));
     te.pushed(false);
     te.delivered(trace(2));
-    te.pushed(true);
+    te.pushed(true, 'agent');
     sdk.result('toolu_1');
     te.ended(false);
     const events = await out();
     const [steer] = named(events, 'prompt.pushed').filter((e) => e.data.steer);
-    expect(steer).toMatchObject({ trace_id: trace(2).id, turn_id: named(events, 'turn.started')[0].turn_id });
+    expect(steer).toMatchObject({ trace_id: trace(2).id, turn_id: named(events, 'turn.started')[0].turn_id, data: { by: 'agent' } });
+    expect(named(events, 'prompt.pushed')[0]!.data.by).toBe('person');
     expect(named(events, 'turn.started')).toHaveLength(1);
   });
 

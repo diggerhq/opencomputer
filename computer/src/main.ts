@@ -176,7 +176,7 @@ async function route(m: Msg, ctx: Ctx, mentioned: boolean) {
 const resolveLinks = linkResolver();
 
 async function deliver(s: Session, m: Msg, text: string, mentioned = true, midThread = false) {
-  if (text.startsWith('!')) return s.command(text, m.user!);
+  if (text.startsWith('!') && !text.startsWith('!!')) return s.command(text, m.user!);
   if (s.isBusy) void s.client.reactions.add({ channel: m.channel, timestamp: m.ts, name: 'eyes' }).catch(() => {});
   // One machine has no people table: whoever posts is the owner for the link check (work 049).
   const req = { text, poster: m.user!, owner: m.user!, destination: m.channel };

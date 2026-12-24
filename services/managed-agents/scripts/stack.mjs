@@ -269,8 +269,11 @@ async function githubApp() {
     metadata: "read",
     pull_requests: "write",
     workflows: "write",
+    // CI runners on the computer (work 168): the App registers just-in-time
+    // runners; agent tokens never carry it (`AGENT_GITHUB_PERMISSIONS`).
+    organization_self_hosted_runners: "write",
   };
-  const GITHUB_APP_EVENTS = ["push", "pull_request", "check_run", "check_suite"];
+  const GITHUB_APP_EVENTS = ["push", "pull_request", "check_run", "check_suite", "workflow_job"];
   const stack = loadStack();
   if (!stack.apiEdgeUrl) {
     die("the stack has no dashboard yet: bring the api-edge stack up, then `up --api-edge-url URL`");

@@ -1,48 +1,21 @@
 import { describe, expect, it } from 'vitest'
-import { BrainCircuit, Database, KeySquare, Plug } from 'lucide-react'
+import { BrainCircuit, Database, KeySquare } from 'lucide-react'
 import { managedAgentsNav } from './app-shell-nav'
 
 describe('managed agents navigation', () => {
   const defaults = {}
 
-  it('links Automations to its own page', () => {
-    const nav = managedAgentsNav({
-      ...defaults,
-      computerEnabled: true,
-    })
-    expect(nav.map((group) => group.items.map((item) => item.label))).toEqual([
-      ['Computer', 'Work', 'Secrets', 'Automations'],
-      ['Connections'],
-    ])
-    expect(nav[0]?.items[0]).toMatchObject({
-      to: '/computer',
-      label: 'Computer',
-    })
-    expect(nav[0]?.items[1]).toMatchObject({ to: '/computer/work' })
-    expect(nav[0]?.items[2]).toMatchObject({ to: '/computer/secrets' })
-    expect(nav[0]?.items[3]).toMatchObject({ to: '/automations' })
-    expect(nav[1]?.items[0]).toMatchObject({
-      to: '/managed-agents/connections',
-      label: 'Connections',
-      icon: Plug,
-    })
-  })
-
-  it('shows Automations next to the computer before the first one exists', () => {
+  it('keeps Computer, Work, Secrets, Automations, and Connections out of the sidebar', () => {
     expect(
-      managedAgentsNav({ ...defaults, computerEnabled: true }).map((group) =>
+      managedAgentsNav({ ...defaults, computerEnabled: true }).flatMap(
+        (group) => group.items.map((item) => item.label),
+      ),
+    ).toEqual([])
+    expect(
+      managedAgentsNav(defaults).flatMap((group) =>
         group.items.map((item) => item.label),
       ),
-    ).toEqual([
-      ['Computer', 'Work', 'Secrets', 'Automations'],
-      ['Connections'],
-    ])
-  })
-
-  it('hides the computer from organizations without it (rollout flag)', () => {
-    expect(
-      managedAgentsNav(defaults)[0]?.items.map((item) => item.label),
-    ).toEqual(['Automations'])
+    ).toEqual([])
   })
 
   it('shows project navigation only after a project is selected', () => {

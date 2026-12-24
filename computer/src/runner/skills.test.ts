@@ -40,7 +40,7 @@ describe('ensureSkills', () => {
     ensureSkills(cwd);
     ensureSkills(cwd); // idempotent
     const exclude = await readFile(path.join(cwd, '.git', 'info', 'exclude'), 'utf8');
-    expect(exclude).toBe('*.log\n.claude/skills/slack-formatting/\n.claude/skills/.calvin-skills\n');
+    expect(exclude).toBe('*.log\n.claude/skills/slack-formatting/\n.claude/skills/.calvin-skills\n.claude/skills/*--*\n.claude/skills/.calvin-repo-skills\n');
   });
 
   it('a missing source directory is a warning, not a failure', async () => {

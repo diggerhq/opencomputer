@@ -12,6 +12,7 @@
 
 import { ApiError } from './errors'
 import { workMock } from './mock-work'
+import { ciMock } from './mock-ci'
 
 // Fixed clock so screenshots are deterministic.
 const BASE = new Date('2026-06-26T17:00:00Z').getTime()
@@ -60,7 +61,8 @@ const apiKeys = [
 ]
 
 // `?billing=` picks a billing state to review: trial (default), pro, max,
-// max_downgrade, halted_<halt_reason>, warning_<warning>.
+// max_downgrade, halted_<halt_reason>, warning_<warning>, unpaid (a new org
+// with no plan and no trial: setup's pay step and the paywall, 169).
 function autumnMock() {
   // Trial and period dates follow the real clock so "days left" reads right.
   const fromNow = (days: number) =>
@@ -116,6 +118,19 @@ function autumnMock() {
     periodEndsAt: fromNow(12),
   })
   if (!scenario || scenario === 'trial') return trial
+  if (scenario === 'unpaid')
+    return {
+      ...trial,
+      usagePlan: 'base',
+      creditsRemainingCents: 0,
+      creditBreakdown: { ...trial.creditBreakdown, planRemainingCents: 0 },
+      trialStartedAt: null,
+      trialEndsAt: null,
+      workMinutes: { granted: 0, remaining: 0, resetsAt: null },
+      // Signup halts it until it subscribes (169).
+      isHalted: true,
+      haltReason: 'no_plan',
+    }
   if (scenario === 'pro' || scenario === 'max') return paid(scenario)
   if (scenario === 'max_downgrade')
     return {
@@ -129,6 +144,10 @@ function autumnMock() {
     const base = haltReason.startsWith('trial') ? trial : paid('pro')
     return {
       ...base,
+      // The trial's days are up: no live trial, so setup's paywall too (169).
+      ...(haltReason === 'trial_days'
+        ? { trialStartedAt: fromNow(-3.1), trialEndsAt: fromNow(-0.1) }
+        : {}),
       isHalted: true,
       haltReason,
       workMinutes: { ...base.workMinutes, remaining: 0 },
@@ -139,35 +158,60 @@ function autumnMock() {
   return trial
 }
 
-// `?promo_state=` picks the Black Friday deal state: open (default), late (the
-// 12-month spots are gone), claimed, ineligible, none (404 → normal pricing).
+// `?promo_state=` picks the org's offer (GET /billing/promo): eligible for
+// Max at $20 the first month (default), paid (already paid once → $200/mo),
+// claimed (the first month is running), bfcm_claimed (a Black Friday Pro lock
+// from before that deal ended), none (404 → normal pricing).
 function promoMock() {
   const scenario =
     typeof window === 'undefined'
       ? null
       : new URLSearchParams(window.location.search).get('promo_state')
   if (scenario === 'none') return NOT_FOUND
-  const promo = {
-    id: 'bfcm2026',
+  if (scenario === 'bfcm_claimed')
+    return {
+      id: 'bfcm2026',
+      active: false,
+      endsAt: '2026-12-01T07:59:00Z',
+      earlyCap: 50,
+      earlyLeft: 0,
+      plans: {
+        pro: {
+          price: 10,
+          minutes: 4_000,
+          normalPrice: 20,
+          normalMinutes: 2_000,
+        },
+        max: {
+          price: 100,
+          minutes: 50_000,
+          normalPrice: 200,
+          normalMinutes: 25_000,
+        },
+      },
+      eligible: false,
+      claim: { plan: 'pro', months: 12, endsAt: '2027-11-27T00:00:00Z' },
+    }
+  return {
+    id: 'max_first_month',
     active: true,
-    endsAt: '2026-12-01T07:59:00Z',
-    earlyCap: 50,
-    earlyLeft: scenario === 'late' ? 0 : 37,
+    endsAt: null,
+    earlyCap: 0,
+    earlyLeft: 0,
     plans: {
-      pro: { price: 10, minutes: 4_000, normalPrice: 20, normalMinutes: 2_000 },
       max: {
-        price: 100,
-        minutes: 50_000,
+        price: 20,
+        minutes: 25_000,
         normalPrice: 200,
         normalMinutes: 25_000,
       },
     },
-    eligible: scenario !== 'ineligible' && scenario !== 'claimed',
-    claim: null as null | { plan: 'pro'; months: number; endsAt: string },
+    eligible: scenario !== 'paid' && scenario !== 'claimed',
+    claim:
+      scenario === 'claimed'
+        ? { plan: 'max', months: 1, endsAt: '2027-01-12T00:00:00Z' }
+        : null,
   }
-  if (scenario === 'claimed')
-    promo.claim = { plan: 'pro', months: 12, endsAt: '2027-11-27T00:00:00Z' }
-  return promo
 }
 
 const billing = {
@@ -716,7 +760,14 @@ const ROUTES: Array<[RegExp, Handler]> = [
     /^\/managed-agents\/account\/runtime-profile$/,
     () => ({ customized: false, displayName: 'OpenComputer default' }),
   ],
-  [/^\/managed-agents\/projects$/, () => ({ projects: managedProjects })],
+  [
+    /^\/managed-agents\/projects$/,
+    () => ({
+      // `?computer=setup` is a brand-new workspace: no projects, so landing
+      // shows setup instead of work.
+      projects: previewComputerMode() === 'setup' ? [] : managedProjects,
+    }),
+  ],
   [/^\/managed-agents\/projects\?archived=true$/, () => ({ projects: [] })],
   [
     /^\/managed-agents\/projects\/[^/]+\/service-connections$/,
@@ -888,10 +939,17 @@ const POST_ROUTES: [RegExp, () => unknown][] = [
     () => (githubStar = { ...githubStar, eligible: false, claimed: true }),
   ],
   [/^\/managed-agents\/computer$/, previewComputer],
+  // Setup on a phone: the desktop link always sends.
+  [/^\/onboarding\/desktop-link$/, () => ({ sent: true })],
+  // A started session (the CI page's workflow switch, the first task).
+  [
+    /^\/managed-agents\/computer\/sessions$/,
+    () => ({ session: { id: 'cs_preview_started' } }),
+  ],
   [
     /^\/managed-agents\/computer\/slack\/install$/,
     // Round-trips through the page's Slack return handling.
-    () => ({ url: `${window.location.origin}/computer?slack=connected` }),
+    () => ({ url: `${window.location.origin}/?slack=connected` }),
   ],
   [
     /^\/managed-agents\/projects$/,
@@ -937,10 +995,167 @@ const POST_ROUTES: [RegExp, () => unknown][] = [
   ],
 ]
 
-export function mockFetch<T>(path: string, options: RequestInit = {}): T {
+// The organization's model fallbacks (work 164), stateful in the preview.
+// `?fallbacks=none` starts empty; `?role=member` reads them without controls.
+type PreviewFallback = {
+  id: string
+  kind: 'api_key' | 'subscription'
+  label: string
+  last4: string
+  addedBy?: string
+  setAt: string
+  health: 'serving' | 'standby' | 'limited' | 'invalid'
+  limitedUntil?: string
+}
+const previewParams = () =>
+  new URLSearchParams(
+    typeof window === 'undefined' ? '' : window.location.search,
+  )
+let previewFallbacks: Record<'anthropic' | 'openai', PreviewFallback[]> | null =
+  null
+function previewFallbackLists() {
+  previewFallbacks ??=
+    previewParams().get('fallbacks') === 'none'
+      ? { anthropic: [], openai: [] }
+      : {
+          anthropic: [
+            {
+              id: 'fb_00000000000000a1',
+              kind: 'api_key',
+              label: 'Production key',
+              last4: 'q7Xa',
+              addedBy: 'Mohamed',
+              setAt: new Date(BASE - 3 * 86_400_000).toISOString(),
+              health: 'limited',
+              limitedUntil: new Date(BASE + 40 * 60_000).toISOString(),
+            },
+            {
+              id: 'fb_00000000000000a2',
+              kind: 'api_key',
+              label: 'Backup key',
+              last4: '9fLe',
+              addedBy: 'Igor',
+              setAt: new Date(BASE - 86_400_000).toISOString(),
+              health: 'serving',
+            },
+            {
+              id: 'fb_00000000000000a3',
+              kind: 'subscription',
+              label: 'ops@digger.dev',
+              last4: 'Xk2P',
+              addedBy: 'Mohamed',
+              setAt: new Date(BASE - 86_400_000).toISOString(),
+              health: 'standby',
+            },
+          ],
+          openai: [
+            {
+              id: 'fb_00000000000000b1',
+              kind: 'api_key',
+              label: 'Codex key',
+              last4: 'T2kd',
+              addedBy: 'Mohamed',
+              setAt: new Date(BASE - 2 * 86_400_000).toISOString(),
+              health: 'serving',
+            },
+          ],
+        }
+  return previewFallbacks
+}
+/** Health in order: the first healthy one serves, the rest stand by. */
+function rehealth(list: PreviewFallback[]) {
+  let served = false
+  for (const f of list) {
+    if (f.health === 'limited' || f.health === 'invalid') continue
+    f.health = served ? 'standby' : 'serving'
+    served = true
+  }
+}
+function previewFallbackRequest(path: string, method: string, body: unknown) {
+  const lists = previewFallbackLists()
+  const input = (typeof body === 'string' ? JSON.parse(body) : {}) as {
+    kind?: 'api_key' | 'subscription'
+    label?: string
+    key?: string
+    ids?: string[]
+  }
+  const rest = path.slice('/managed-agents/computer/model-fallbacks'.length)
+  if (method === 'GET' && !rest)
+    return {
+      fallbacks: lists,
+      canManage: previewParams().get('role') !== 'member',
+    }
+  const providerMatch = /^\/(anthropic|openai)(\/order)?$/.exec(rest)
+  if (providerMatch) {
+    const list = lists[providerMatch[1] as 'anthropic' | 'openai']
+    if (providerMatch[2]) {
+      list.sort(
+        (a, b) =>
+          (input.ids ?? []).indexOf(a.id) - (input.ids ?? []).indexOf(b.id),
+      )
+      rehealth(list)
+      return { fallbacks: list }
+    }
+    const kind = input.kind ?? 'api_key'
+    const fallback: PreviewFallback = {
+      id: `fb_${Math.random().toString(16).slice(2, 18).padEnd(16, '0')}`,
+      kind,
+      label: input.label || (kind === 'api_key' ? 'API key' : 'Subscription'),
+      last4: (input.key ?? '').slice(-4),
+      addedBy: 'You',
+      setAt: new Date().toISOString(),
+      health: 'standby',
+    }
+    list.push(fallback)
+    rehealth(list)
+    return { fallback }
+  }
+  const id = rest.slice(1)
+  for (const list of Object.values(lists)) {
+    const at = list.findIndex((f) => f.id === id)
+    if (at < 0) continue
+    if (method === 'DELETE') {
+      list.splice(at, 1)
+      rehealth(list)
+      return undefined
+    }
+    list[at].label = input.label ?? list[at].label
+    return { fallback: list[at] }
+  }
+  throw new ApiError('Not found', 404)
+}
+
+export function mockFetch<T>(
+  path: string,
+  options: RequestInit = {},
+): T | Promise<T> {
+  // Preview only: `?slow=1` holds every read so the work skeleton can be seen.
+  if (typeof window !== 'undefined') {
+    const slow = new URLSearchParams(window.location.search).get('slow')
+    if (slow && !(options as { _slow?: boolean })._slow) {
+      const ms = Number(slow) > 1 ? Number(slow) : 2500
+      return new Promise((resolve) => {
+        setTimeout(
+          () =>
+            resolve(
+              mockFetch<T>(path, { ...options, _slow: true } as RequestInit),
+            ),
+          ms,
+        )
+      })
+    }
+  }
+  return mockFetchNow<T>(path, options)
+}
+
+function mockFetchNow<T>(path: string, options: RequestInit = {}): T {
   const method = (options.method ?? 'GET').toUpperCase()
   const work = workMock(path, method, options.body)
   if (work !== undefined) return work as T
+  const ci = ciMock(path, method, options.body)
+  if (ci !== undefined) return ci as T
+  if (path.startsWith('/managed-agents/computer/model-fallbacks'))
+    return previewFallbackRequest(path, method, options.body) as T
   if (
     /^\/managed-agents\/projects\/[^/]+\/service-connections$/.test(path) &&
     (method === 'POST' || method === 'DELETE')

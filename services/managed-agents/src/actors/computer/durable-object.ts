@@ -61,8 +61,10 @@
 // For the Slack queue it is the fallback: an accept drains the queue inline
 // (work 068 §3), and the alarm runs it first, before any other purpose.
 
-import { isSessionId, workOsUserOf } from "../../ids/session-ids.js";
-import type { AccessCarry, ComputerRpc, SlackCarry, SlackModalReply, StartSpec } from "./contract.js";
+import { isSessionId, memberId, workOsUserOf } from "../../ids/session-ids.js";
+import type { AccessCarry, CiAnswer, CiAsk, CiReadiness, ComputerRpc, SlackCarry, SlackModalReply, StartSpec } from "./contract.js";
+import { ComputerCiLink, agreedProtocol, socketProtocol } from "./ci-link.js";
+import type { OrgCiSettings } from "../org/contract.js";
 import type { SessionSurface } from "../../api-objects/objects.js";
 import type { BillingNotice, SlackRpc } from "../slack/contract.js";
 import { type Access, type Principal, byOf } from "../../auth/principal.js";
@@ -75,9 +77,9 @@ import { surfaceIdFor } from "../../ids/surface-ids.js";
 import { liveOf, logOf, orgOf, slackOf } from "../addresses.js";
 import { DurableObject } from "cloudflare:workers";
 
-import type { GitHubInstallation, GitHubTokenMint } from "../../protocol.js";
-import { listGitHubInstallationRepositories } from "../../edge/github.js";
-import { type BillingWarning, type DeliveryAdmission, admitDelivery, refusal } from "./admission.js";
+import type { ComputerGrantScope, GitHubInstallation, GitHubTokenMint, OwnComputerConnection } from "../../protocol.js";
+import { AGENT_GITHUB_PERMISSIONS, listGitHubInstallationRepositories } from "../../edge/github.js";
+import { type BillingWarning, type DeliveryAdmission, admitDelivery, outOfCreditsReason, refusal } from "./admission.js";
 import { ComputerRuntimeBilling } from "./machine/billing.js";
 import { PlatformComputerCloud } from "./machine/cloud.js";
 import {
@@ -103,10 +105,29 @@ import { LOOKUP_FAILED_TEXT } from "../../slack-api/threads.js";
 import { type ComputerInstallation, type ComputerRepository, selectTokenTarget, workspaceDefinition } from "./held-for-org/github.js";
 import { hostToken } from "./host-link/host-token.js";
 import { type AdoptedComputer, ComputerLifecycle, type ComputerState, type LifecycleReply } from "./machine/lifecycle.js";
-import { MANAGED_MODEL_PROVIDER, type ModelCredentials, managedModelRoute, requestManagedModelKey } from "./held-for-org/model-access/model-key.js";
+import { MANAGED_MODEL_PROVIDER, OPENAI_KEY_PROFILE, type ModelCredentials, freePlanRefusal, managedModelRoute, orgClaudeRoute, orgCodexRoute, requestManagedModelKey } from "./held-for-org/model-access/model-key.js";
 import { apiSubscriptionOwner, linkedSlackUser, routeApiSession } from "./held-for-org/model-access/api-session-route.js";
+import { AppConnections, type ConnectionsApiOp, grantOwnerIds, isConnectionsApiOp } from "./held-for-org/app-connections.js";
+import {
+  ORG_KEY_PROVIDERS,
+  ORG_MODEL_KEY_ERRORS,
+  type OrgFallbackKind,
+  type OrgFallbackView,
+  type OrgFallbacksView,
+  type OrgKeyProvider,
+  type OrgModelKeysView,
+  routeCredential,
+} from "./held-for-org/model-access/org-model-key.js";
+import { type OrgFallbackRefusal, OrgFallbacks } from "./held-for-org/model-access/org-fallbacks.js";
+import { verifyFallback } from "./held-for-org/model-access/verify-fallback.js";
 import { mintOpenComputerKey } from "./held-for-org/keys/opencomputer-key.js";
-import { type AutomationRepositoryEnv, automationRepositoryCredential } from "../../edge/automation-repository.js";
+import {
+  type AutomationRepositoryCredential,
+  type AutomationRepositoryEnv,
+  automationRepositoryCredential,
+} from "../../edge/automation-repository.js";
+import { memoryRepositoryCredential } from "../../edge/memory-repository.js";
+import { codeStorageConfigurationFromEnv } from "../../edge/template-service.js";
 import { daysUnpaid, idleParkMs, parkingDecision, unpaidStage, unpaidWarning, unpaidWarningGiven } from "./machine/parking.js";
 import { type ComputerPlan, type ResolvedPlan, type UsagePlan, resolvePlan, sizeTier } from "./machine/plan.js";
 import { POOL_OBJECT, isPoolId } from "../../ids/computer-names.js";
@@ -114,11 +135,11 @@ import { ComputerPool, type PoolClaim, type PoolProbeResult, type PoolSlot, type
 import { ComputerPreviews } from "./previews.js";
 import { workspaceFile } from "./workspace-file.js";
 import { ComputerKeys, type SyncedKey } from "./held-for-org/keys/keys.js";
-import { type ApiRow, ComputerSessionsApi } from "./session-drain.js";
-import type { ApiOp, ApiReply, ApiRequest } from "./contract.js";
+import { type Ahead, type ApiRow, ComputerSessionsApi } from "./session-drain.js";
+import type { ApiOp, ApiReply, ApiRequest, SessionComputerOp } from "./contract.js";
 import type { PreviewComputerState } from "../../previews/worker.js";
 import type { CalvinGitHubToken } from "../../host-protocol/credentials.js";
-import { CALVIN_PROTOCOL_VERSION, UPGRADE_REQUIRED, type CalvinGatewayToHost, type CalvinHostToGateway } from "../../host-protocol/frames.js";
+import { CALVIN_PROTOCOL_MIN, UPGRADE_REQUIRED, type CalvinGatewayToHost, type CalvinHostToGateway } from "../../host-protocol/frames.js";
 import type { ModelProfile, ModelRoute } from "../../host-protocol/model.js";
 import { type CalvinPerson, personFor } from "../../host-protocol/person.js";
 import type { CalvinPreviewConfig } from "../../host-protocol/previews.js";
@@ -130,7 +151,17 @@ import { type SubmittedView, parseSecretCommand } from "./held-for-org/secrets/s
 import { parseVariableCommand } from "./held-for-org/secrets/variables.js";
 import { type SecretsApiOp, SecretsStore } from "./held-for-org/secrets/secrets-store.js";
 import { ACCESS_DEFAULT_SETTING, driversCommandText } from "./copied/access.js";
-import { CONNECTION_VIEW, ComputerConnections, type ConnectionRequest, type GrantableConnection } from "./held-for-org/connections.js";
+import { ConnectionLinks } from "./held-for-org/connection-links.js";
+import {
+  CONNECTION_VIEW,
+  REVOKE_PREFIX,
+  ComputerConnections,
+  type ConnectionRequest,
+  type GrantableConnection,
+  type GrantScope,
+  type LinkView,
+  type SlackConnect,
+} from "./held-for-org/connections.js";
 import {
   AGENT_ERRORS,
   type AgentChoice,
@@ -151,6 +182,7 @@ import {
   type ProbeOutcome,
   type RedeemInput,
   type RedeemResult,
+  type RouteReason,
   WEB_OWNER_PREFIX,
   parseClaudeCommand,
   parseCodexCommand,
@@ -170,6 +202,7 @@ interface AccountStub {
   mintGitHubInstallationToken(input: {
     installationId: string;
     permissions?: Record<string, "read" | "write">;
+    permissionsUpTo?: Record<string, "read" | "write">;
     repositories?: string[];
   }): Promise<GitHubTokenMint>;
   resolveManagedModelCredential(provider: string): Promise<{ id: string; key: string } | null>;
@@ -181,6 +214,9 @@ interface AccountStub {
     subject: string;
     grantedBy: string;
   }): Promise<void>;
+  ownComputerConnections(ownerUserIds: string[]): Promise<OwnComputerConnection[]>;
+  revokeOwnComputerServiceConnection(input: { connectionId: string; ownerUserIds: string[]; scope: ComputerGrantScope; subject: string }): Promise<number>;
+  moveSlackConnections(fromOwnerUserId: string, toOwnerUserId: string): Promise<number>;
 }
 
 export interface ComputerSession {
@@ -305,7 +341,7 @@ const DEFINITION_TIMEOUT_MS = 10_000;
 /** A drain re-reads the organization's repositories at most this often (`definitionCheckedAt`). */
 const DEFINITION_RECHECK_MS = 60_000;
 
-type AlarmPurpose = typeof OWED_PURPOSE | "lifecycle" | "slack" | "idle" | "pool" | "assign" | "billing" | "size" | "model" | "agent" | "recover" | "machine" | "dial";
+type AlarmPurpose = typeof OWED_PURPOSE | "lifecycle" | "slack" | "idle" | "pool" | "assign" | "billing" | "size" | "model" | "agent" | "recover" | "machine" | "dial" | "fallback";
 
 /** How soon a refused `Org.acceptMachine` is tried again. */
 const MACHINE_RETRY_MS = 30_000;
@@ -349,17 +385,21 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
    * `!codex`, `!link` and their modals, undefined in the public build.
    */
   private readonly access: ModelAccess;
+  private readonly fallbacks: OrgFallbacks;
   private readonly connections: ComputerConnections;
   private readonly billing: ComputerRuntimeBilling;
   /** Work 054: the gateway's telemetry events (telemetry/computer.ts); sends nothing unless configured. */
   private readonly telemetry: ComputerTelemetry;
   /** Work 074: the organization's tunnel and preview names (previews.ts). */
   private readonly previews: ComputerPreviews;
+  /** Work 168: the CI queue's requests to oc-ci on the host (ci-link.ts). */
+  private readonly ci = new ComputerCiLink({ socket: () => this.socket() });
   /** Work 084: the organization's API keys as the wire knows them (keys.ts). */
   private readonly keys: ComputerKeys;
   private readonly apiTelemetry: ApiTelemetry;
   /** Work 084: the session API, its rows and the host's session frames (session-drain.ts). */
   private readonly api: ComputerSessionsApi;
+  private readonly appConnections: AppConnections;
   /** This object's storage as the shared actor module's `Sql` (durable/sql.ts). */
   private readonly store: Sql;
   private pool?: ComputerPool;
@@ -441,6 +481,7 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
       );
       CREATE TABLE IF NOT EXISTS notices (thread_key TEXT NOT NULL, kind TEXT NOT NULL, PRIMARY KEY (thread_key, kind));
       CREATE TABLE IF NOT EXISTS billing_warnings (recipient TEXT NOT NULL, kind TEXT NOT NULL, PRIMARY KEY (recipient, kind));
+      CREATE TABLE IF NOT EXISTS dashboard_members (member TEXT PRIMARY KEY, user_id TEXT NOT NULL);
     `);
     // Columns added after the table first shipped (lifecycle.ts's pattern). `thread_key`:
     // `<channel>:<thread ts>`, a row's chain (NULL on older rows: a chain of its own).
@@ -482,13 +523,24 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
       member: async (userId) => (await this.actors.slack().principal(userId)) !== null,
       instructs: (key, userId) => this.instructs(key, userId),
       slack: (method, body) => this.slack(method, body),
-      session: (key) => this.runnerSession(key),
+      session: (key) => this.secretSession(key),
       push: (which) => this.pushSecrets(which),
       // Lazy: `this.access` is built below.
       linkOfSlack: (slackUserId) => this.access.agents.linkOfSlack(slackUserId),
       isAdmin: (member) => this.actors.org().isAdmin(member),
       name: (slackUserId) => this.actors.slack().userName(slackUserId),
       wake: (session, userId, text, ts) => this.wakeSession(session, userId, text, ts),
+    });
+    this.fallbacks = new OrgFallbacks({
+      sql,
+      encryptionKey: () => env.BLUE_CHANNEL_ENCRYPTION_KEY,
+      accountId: () => this.setting("accountId"),
+      legacy: (provider) => this.legacyOrgKey(provider),
+      dropLegacy: (provider) => {
+        const names = ORG_KEY_SETTINGS[provider];
+        this.remove(names.sealed, names.last4, names.setAt);
+      },
+      verify: (provider, kind, value) => this.verifyFallback(provider, kind, value),
     });
     this.access = createModelAccess({
       sql,
@@ -499,6 +551,8 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
       harnesses: () => this.harnesses(),
       host: () => this.liveHost(),
       managedRoute: async () => (await this.managedModel((await this.organizationModelKey()).key)).route,
+      orgCodexRoute: async () => orgCodexRoute(this.liveHost()?.profiles, await this.orgModelKey("openai")),
+      orgClaudeRoute: async () => orgClaudeRoute(this.liveHost()?.profiles, await this.orgModelKey("anthropic")),
       send: (frame) => this.send(frame),
       schedule: (purpose) => this.purposeScheduler(purpose),
       liveSessions: () => this.liveSessions(),
@@ -526,11 +580,31 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
     this.connections = new ComputerConnections({
       slack: (method, body) => this.slack(method, body),
       session: (key) => this.runnerSession(key),
+      // Strict: a grant needs a known driver, so a session Org has no record of is its owner's alone.
+      instructs: (key, userId) => this.instructs(key, userId, true),
       linkOfSlack: (slackUserId) => this.access.agents.linkOfSlack(slackUserId),
       grantable: (userId, service) => this.account().grantableComputerConnections(userId, service),
       grant: (input) => this.account().grantOwnComputerServiceConnection(input),
       wake: (session, userId, text, ts) => this.wakeSession(session, userId, text, ts),
       origin: () => publicOrigin(this.env),
+      links: new ConnectionLinks(sql),
+      connectUrl: (token) =>
+        `${publicOrigin(this.env)}/api/managed-agents/computer/connect#org=${encodeURIComponent(this.accountId())}&link=${encodeURIComponent(token)}`,
+      slackEmail: (slackUserId) =>
+        [...sql.exec<{ git_email: string }>("SELECT git_email FROM people WHERE slack_user_id = ?", slackUserId)][0]?.git_email,
+      threadUrl: (session) => slackThreadUrl(this.setting("slackTeamId") ?? "", session.channelId, session.threadTs) ?? undefined,
+      owned: (ownerUserIds) => this.account().ownComputerConnections(ownerUserIds),
+      revoke: (input) => this.account().revokeOwnComputerServiceConnection(input),
+      move: (from, to) => this.account().moveSlackConnections(from, to),
+    });
+    // Work 080 in the app: an API session's connection ask, answered by the signed-in person.
+    this.appConnections = new AppConnections({
+      row: (sessionId) => this.api.row(sessionId),
+      userOf: (member) => this.userOf(member),
+      slackOf: (member) => linkedSlackUser(this.access, member, this.userOf),
+      grantable: (userId, service) => this.account().grantableComputerConnections(userId, service),
+      grant: (input) => this.account().grantOwnComputerServiceConnection(input),
+      granted: (sessionKey, service) => this.send({ t: "connection-granted", sessionKey, service }),
     });
     this.billing = new ComputerRuntimeBilling({
       sql,
@@ -597,11 +671,17 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
       organizationId: () => this.accountId(),
       host: () => this.apiHost(),
       send: (frame) => this.send(frame),
-      routeSession: (session, member) => routeApiSession({ access: this.access, profiles: () => this.liveHost()?.profiles, send: (frame) => this.send(frame) }, session, member),
+      routeSession: async (session, member, slackUser) => {
+        const routed = await routeApiSession({ access: this.access, profiles: () => this.liveHost()?.profiles, send: (frame) => this.send(frame), userOf: this.userOf }, session, member, slackUser);
+        this.routeResolved(session.key, routed);
+        return routed;
+      },
       closeHost: (code, reason) => this.socket()?.close(code, reason),
       wake: () => this.wakeForApi(),
       computerStatus: () => this.apiComputerStatus(),
       admitted: (row) => this.admitSpend(row),
+      wakeAhead: () => this.wakeAhead(),
+      planRefusal: async () => ((await this.needsSubscription()) ? freePlanRefusal(publicOrigin(this.env)) : undefined),
       sendOwed: (call, body) => this.sendOwed(call, body),
       slackPerson: (slackUserId) => this.person(slackUserId),
       linkOfSlack: (slackUserId) => this.access.agents.linkOfSlack(slackUserId),
@@ -618,7 +698,7 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
       log: (sessionId) => this.actors.log(sessionId),
       live: () => this.actors.live(),
       chooseHarness: (row, harness) => this.chooseHarness(row.key, row.ownerId ?? row.ownerUserId ?? "", harness),
-      slackOfMember: (member) => linkedSlackUser(this.access, member),
+      slackOfMember: (member) => this.slackOfMember(member),
       transaction: (fn) => ctx.storage.transactionSync(fn),
     });
     // The retired Work board's stamp: its triggers moved a counter on every session and person write.
@@ -630,6 +710,27 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
   }
 
   // ------------------------------------------------------------------ settings
+
+  /**
+   * Records which dashboard user a member id is (work 157). A dashboard user id that is no WorkOS id (our own
+   * UUIDs) hashes to its member id (`usr_x…`), which nothing can invert; model access keys the person by the
+   * dashboard user id. Every dashboard call that names the user records it, so an API session's owner resolves.
+   */
+  private async noteDashboardUser(userId: string): Promise<void> {
+    const member = await memberId(userId);
+    if (workOsUserOf(member)) return;
+    this.ctx.storage.sql.exec(
+      "INSERT INTO dashboard_members (member, user_id) VALUES (?, ?) ON CONFLICT(member) DO UPDATE SET user_id = excluded.user_id",
+      member,
+      userId,
+    );
+  }
+
+  /** The dashboard user id behind a member id: a WorkOS member's own, else the one a dashboard call recorded. */
+  private readonly userOf = (member: string): string | null =>
+    workOsUserOf(member) ??
+    [...this.ctx.storage.sql.exec<{ userId: string }>("SELECT user_id AS userId FROM dashboard_members WHERE member = ?", member)][0]?.userId ??
+    null;
 
   private setting(key: string): string | undefined {
     return [...this.ctx.storage.sql.exec<{ value: string }>("SELECT value FROM settings WHERE key = ?", key)][0]?.value;
@@ -845,6 +946,7 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
         if (session.surfaces) this.api.setSurfaces(session.sessionId, session.surfaces);
       }
       if ((got.knowledge ?? "") !== before) await this.refreshDefinition();
+      if (got.ci) await this.syncCiMarker(got.ci);
     } catch (error) {
       console.warn(JSON.stringify({ level: "warn", event: "computer.org_read_failed", message: errorText(error) }));
       if (owed) throw error;
@@ -886,8 +988,11 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
       if (before !== slack.teamId) {
         this.put("slackLinked", slack.teamId);
         // Model access keys people by their WorkOS user; the Slack actor names the installer's member id.
-        const dashboardUser = installer?.member ? workOsUserOf(installer.member) : null;
-        if (installer && dashboardUser) await this.access.agents.rekey(dashboardUser, installer.slackUser);
+        const dashboardUser = installer?.member ? this.userOf(installer.member) : null;
+        if (installer && dashboardUser) {
+          await this.access.agents.rekey(dashboardUser, installer.slackUser);
+          await this.connections.adopt(installer.slackUser);
+        }
         if (installer) this.put("slackLinkedInstaller", installer.slackUser);
         else this.remove("slackLinkedInstaller");
       }
@@ -942,8 +1047,9 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
    */
   async command(p: Principal, c: Parameters<ComputerRpc["command"]>[1]): Promise<{ reply: string; member?: string }> {
     this.bind(p.org);
-    // A linked person's subject is their member id: the Slack user is the one linked to it.
-    const userId = p.subject.startsWith("slack:") ? p.subject.slice(p.subject.lastIndexOf(":") + 1) : linkedSlackUser(this.access, p.subject);
+    // A linked person's subject is their member id; from Slack, the credential still names the Slack user.
+    const slackUser = (id: string) => (id.startsWith("slack:") ? id.slice(id.lastIndexOf(":") + 1) : undefined);
+    const userId = slackUser(p.credential.id) ?? slackUser(p.subject) ?? linkedSlackUser(this.access, p.subject, this.userOf);
     if (!userId) return { reply: "This command works from Slack." };
     const row = c.sessionId
       ? [...this.ctx.storage.sql.exec<{ key: string; channelId: string; threadTs: string; ownerId: string | null }>(
@@ -960,6 +1066,10 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
       if (c.triggerId) await this.connections.open(c.args, c.triggerId, here);
       return { reply: "" };
     }
+    if (c.name === "connections") {
+      await this.connections.list(here);
+      return { reply: "" };
+    }
     const text = `!${c.name} ${c.args}`.trim();
     const slack = this.access.slack;
     if (c.name === "secret") {
@@ -972,6 +1082,8 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
       const command = parseLinkCommand(text);
       if (command && slack) await slack.link.command(command, here);
       const member = this.access.agents.linkOfSlack(userId);
+      // Work 080: once linked, their Slack-owned connections move to their dashboard user.
+      if (member) await this.connections.adopt(userId);
       return { reply: "", ...(member ? { member } : {}) };
     } else if (c.name === "claude") {
       const command = parseClaudeCommand(text);
@@ -1060,6 +1172,7 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
         else if (purpose === "agent") await this.access.agents.expire();
         else if (purpose === "recover") await this.api.recoverTick();
         else if (purpose === "dial") await this.dialCheck();
+        else if (purpose === "fallback") await this.fallbackRecovered();
       } catch (error) {
         failed(purpose)(error);
       }
@@ -1144,6 +1257,11 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
     }
     const resolved = await resolvePlan(this.env.OPENCOMPUTER_BILLING, this.accountId());
     if (!resolved.known) return resolved;
+    // The host's managed route follows the plan (managedModel): a refusal while free, the real route once paid.
+    // A host connected before either was sent gets its credentials again, once per change.
+    const routedAs = this.setting("managedRoutePlan");
+    // Work 168: CI is on only on Max, so a change of usage plan is the host's marker again.
+    if ((this.setting("usagePlan") ?? null) !== (resolved.usagePlan ?? null) && this.ci.speaksCi()) this.ctx.waitUntil(this.syncCiMarker());
     this.put("plan", resolved.plan);
     if (resolved.usagePlan) this.put("usagePlan", resolved.usagePlan);
     else this.remove("usagePlan");
@@ -1152,6 +1270,10 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
     if (resolved.trialEndsAt !== null) this.put("trialEndsAt", String(resolved.trialEndsAt));
     else this.remove("trialEndsAt");
     this.put("planCheckedAt", String(Date.now()));
+    if (this.socket() && routedAs !== resolved.plan && (resolved.plan === "free" || routedAs === "free")) {
+      this.put("managedRoutePlan", resolved.plan);
+      this.ctx.waitUntil(this.hostCredentials().then((frame) => void this.send({ t: "credentials", ...frame })));
+    }
     return resolved;
   }
 
@@ -1173,10 +1295,62 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
    */
   private workload(): { busySessions: number } {
     const count = (query: string) => [...this.ctx.storage.sql.exec<{ n: number }>(query)][0]?.n ?? 0;
+    // Work 168: CI jobs running here (the CI queue's lease) count as one busy session: no park, no resize under them.
+    const ci = Number(this.setting("ciBusyUntil") ?? 0) > Date.now() ? 1 : 0;
     return {
       // Work 084: a session whose subagents still run is working, even with its turn over.
-      busySessions: count("SELECT COUNT(*) AS n FROM sessions WHERE status IN ('starting', 'busy') OR subagents > 0"),
+      busySessions: count("SELECT COUNT(*) AS n FROM sessions WHERE status IN ('starting', 'busy') OR subagents > 0") + ci,
     };
+  }
+
+  // ------------------------------------------------------------------ CI runners (work 168)
+
+  async ciPrepare(wake: boolean): Promise<CiReadiness> {
+    const host = this.ci.hostProtocol();
+    if (host !== undefined) {
+      if (this.ci.speaksCi()) return { state: "ready" };
+      return { state: "unavailable", reason: `the computer's host speaks protocol ${String(host)}; CI needs 7 (it updates itself)` };
+    }
+    const row = this.lifecycle.row();
+    const asleep = !row || row.state === "deleted" || row.state === "failed" || row.state === "parked" || row.state === "parking";
+    if (!wake) return asleep ? { state: "asleep" } : { state: "waking" };
+    if (asleep && (await this.needsSubscription())) return { state: "unavailable", reason: "the computer does not wake for this organization" };
+    await this.wakeForApi();
+    return { state: "waking" };
+  }
+
+  async ciAsk(req: CiAsk): Promise<CiAnswer> {
+    const answer = await this.ci.ask(req);
+    if (req.t === "ci-assign" && answer.ok) this.noteActivity();
+    return answer;
+  }
+
+  async ciLease(until: number): Promise<void> {
+    if (until > Date.now()) {
+      this.put("ciBusyUntil", String(until));
+      this.noteActivity();
+    } else {
+      this.remove("ciBusyUntil");
+    }
+  }
+
+  /** The host's CI marker: on while the organization turned CI on and is on Max. An unknown plan changes nothing. Never throws. */
+  private async syncCiMarker(known?: OrgCiSettings): Promise<void> {
+    if (!this.ci.speaksCi() || isPoolId(this.setting("accountId") ?? "")) return;
+    try {
+      const settings = known ?? (await this.actors.org().ciSettings());
+      const plan = await this.knownPlan();
+      if (!plan.known) return;
+      const on = settings.enabled && plan.usagePlan === "max";
+      this.ci.marker(on);
+      // CI's own disk at LUN 1, asked for once; turning CI off keeps it (it holds only a cache).
+      if (on && this.lifecycle.needsCiDisk()) {
+        const reply = await this.lifecycle.enableCiDisk();
+        if (reply.status >= 300) console.warn(JSON.stringify({ level: "warn", event: "computer.ci_disk_refused", status: reply.status, error: reply.error }));
+      }
+    } catch (error) {
+      console.warn(JSON.stringify({ level: "warn", event: "computer.ci_marker_failed", message: errorText(error) }));
+    }
   }
 
   /**
@@ -1228,9 +1402,26 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
     );
   }
 
-  /** Wakes a parked computer on the size its plan wants (the plan unknown: the size it had). */
+  /** Wakes a parked computer on the size its plan wants (the plan unknown: the size it had). A trial with no plan connected stays parked. */
   private async wakeComputer(): Promise<boolean> {
+    if (await this.needsSubscription()) return false;
     return this.lifecycle.wake((await this.desiredSize()) ?? undefined);
+  }
+
+  /**
+   * A free organization (a trial) with no Claude or ChatGPT plan connected (2026-12-01): no VM is created,
+   * woken or kept on for it, and its turns are refused before anything wakes the machine. Paid, unknown
+   * (billing that cannot answer) or a pool slot: false. The subscriptions are the overlay's table
+   * (model-subscriptions-store.ts); a build without it has none connected.
+   */
+  private async needsSubscription(fresh = false): Promise<boolean> {
+    if (isPoolId(this.setting("accountId") ?? "")) return false;
+    const { plan, known } = await this.knownPlan(fresh);
+    if (!known || plan !== "free") return false;
+    if (await this.fallbacks.any()) return false;
+    const sql = this.ctx.storage.sql;
+    if (![...sql.exec("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'model_subscriptions'")].length) return true;
+    return ![...sql.exec("SELECT 1 FROM model_subscriptions LIMIT 1")].length;
   }
 
   private async idleCheck(): Promise<void> {
@@ -1242,12 +1433,15 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
     const plan = pool ? "free" : await this.plan();
     const unpaid = plan === "paid" && row.state === "ready" ? await this.unpaidCheck() : null;
     // A free organization's trial keeps its computer on; once billing refuses it, the VM goes (work 092).
-    const { trialEndsAt, haltedAt } = plan === "free" && !pool ? await this.knownPlan() : { trialEndsAt: null, haltedAt: null };
+    // Asked fresh, not from the 10-minute cache, so a halt parks within TRIAL_RECHECK_MS.
+    const { trialEndsAt, haltedAt } = plan === "free" && !pool ? await this.knownPlan(true) : { trialEndsAt: null, haltedAt: null };
+    // A trial with no plan connected parks as a halted one does: once nothing runs.
+    const unconnected = plan === "free" && !pool && (await this.needsSubscription());
     const decision = parkingDecision({
       plan,
       unpaid: unpaid !== null,
       trialEndsAt,
-      halted: haltedAt !== null,
+      halted: haltedAt !== null || unconnected,
       pool,
       // Re-read: the reconcile may have started a resize.
       state: this.lifecycle.row()?.state ?? row.state,
@@ -1355,6 +1549,7 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
   /** `userId`: the dashboard user asking, for their `agent` block (work 081); none, no block. */
   async overview(accountId: string, userId?: string): Promise<ComputerOverview> {
     this.bind(accountId);
+    if (userId) await this.noteDashboardUser(userId);
     this.kickPool();
     // The link is the Slack actor's: what it last told this object, or this object's own until it has.
     const seen = this.setting("slackSeen");
@@ -1376,32 +1571,39 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
 
   async agentConnect(accountId: string, userId: string, token: unknown): Promise<ConnectResult> {
     this.bind(accountId);
+    await this.noteDashboardUser(userId);
     return this.access.agents.connect(userId, token);
   }
 
   async agentDisconnect(accountId: string, userId: string): Promise<void> {
     this.bind(accountId);
+    await this.noteDashboardUser(userId);
     await this.access.agents.disconnect(userId);
   }
 
   /** PUT /v1/computer/agent/codex (work 082): the Codex CLI's auth.json. */
   async agentConnectCodex(accountId: string, userId: string, authJson: unknown): Promise<CodexConnectResult> {
     this.bind(accountId);
+    await this.noteDashboardUser(userId);
     return this.access.agents.connectCodex(userId, authJson);
   }
 
   async agentDisconnectCodex(accountId: string, userId: string): Promise<void> {
     this.bind(accountId);
+    await this.noteDashboardUser(userId);
     await this.access.agents.disconnectCodex(userId);
   }
 
   async agentResume(accountId: string, userId: string): Promise<AgentView> {
     this.bind(accountId);
+    await this.noteDashboardUser(userId);
     return this.access.agents.resume(userId);
   }
 
   agentChoose(accountId: string, userId: string, choice: AgentChoice): AgentView {
     this.bind(accountId);
+    // Synchronous for its callers; the record lands once the member id is hashed.
+    this.ctx.waitUntil(this.noteDashboardUser(userId));
     this.access.agents.setChoice(userId, choice);
     return this.access.agents.view(userId);
   }
@@ -1412,12 +1614,67 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
    * installed and they have no Slack half; then a connect code is refused,
    * as their PUTs are (they link first, or connect from Slack).
    */
+  /** Work 080: the dashboard's Connect page opened a link minted in Slack. */
+  async connectionLinkView(
+    accountId: string,
+    userId: string,
+    email: string | undefined,
+    token: string,
+  ): Promise<{ ok: true; view: LinkView } | { ok: false; status: number; error: string }> {
+    this.bind(accountId);
+    const r = await this.connections.linkView(token, userId, email);
+    return r.ok ? { ok: true, view: r.value } : r;
+  }
+
+  /** Work 080, Slack-native: a Connect link opened with no sign-in; what to connect, as whom. */
+  async connectionSlackStart(
+    accountId: string,
+    token: string,
+  ): Promise<{ ok: true; connect: SlackConnect } | { ok: false; status: number; error: string }> {
+    // The organization comes from the link's URL: never bind an object to it, only answer when it is this one's.
+    if (this.setting("accountId") !== accountId) return { ok: false, status: 404, error: "This link has expired or was used. Click Grant in the thread again for a new one." };
+    const r = await this.connections.slackConnectStart(token);
+    return r.ok ? { ok: true, connect: r.value } : r;
+  }
+
+  /** Work 080, Slack-native: the connection the link's OAuth will confirm. */
+  async connectionSlackPending(accountId: string, token: string, connectionId: string): Promise<void> {
+    if (this.setting("accountId") !== accountId) return;
+    await this.connections.slackConnectPending(token, connectionId);
+  }
+
+  /** Work 080, Slack-native: the provider confirmed a connection; grant it when a Connect link started it. */
+  async connectionSlackConnected(accountId: string, connectionId: string): Promise<boolean> {
+    if (this.setting("accountId") !== accountId) return false;
+    const r = await this.connections.slackConnected(connectionId);
+    if (!r) return false;
+    this.ctx.waitUntil(r.after().catch((error) => console.error("computer.connection_followup_failed", errorText(error))));
+    return true;
+  }
+
+  /** Work 080: the Connect page grants; the thread hears of it and the session that asked continues. */
+  async connectionLinkGrant(
+    accountId: string,
+    userId: string,
+    email: string | undefined,
+    token: string,
+    connectionId: string,
+    scope: GrantScope,
+  ): Promise<{ ok: true } | { ok: false; status: number; error: string }> {
+    this.bind(accountId);
+    const r = await this.connections.linkGrant(token, userId, email, connectionId, scope);
+    if (!r.ok) return r;
+    this.ctx.waitUntil(r.value.after().catch((error) => console.error("computer.connection_followup_failed", errorText(error))));
+    return { ok: true };
+  }
+
   async agentConnectCode(
     accountId: string,
     userId: string,
     purpose: ConnectCodePurpose = "connect",
   ): Promise<MintResult> {
     this.bind(accountId);
+    await this.noteDashboardUser(userId);
     const unlinked = this.access.agents.needsLink(userId);
     if (purpose === "link" && !unlinked) return { ok: false, ...AGENT_ERRORS.linkNotNeeded };
     if (purpose === "connect" && unlinked) return { ok: false, ...AGENT_ERRORS.connectInSlack };
@@ -1483,14 +1740,31 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
    * minted for and the Slack user who owns it, as this gateway has them. Null
    * when the session is not live here, so the key reaches only grants for everyone.
    */
-  async grantAudience(sessionKey: string): Promise<{ sessionKey: string; ownerId: string } | null> {
+  async grantAudience(sessionKey: string): Promise<{ sessionKey: string; ownerId: string; ownerIds?: string[] } | null> {
     // A key of tracks and threads is minted for the session's `cs_…` id: its runner's key is the row's.
     const runner = isSessionId(sessionKey)
       ? [...this.ctx.storage.sql.exec<{ key: string }>("SELECT runner_key AS key FROM sessions WHERE session_id = ?", sessionKey)][0]?.key
       : sessionKey;
     const key = this.liveSessionKey(runner);
-    const ownerId = key ? this.runnerSession(key)?.ownerId : undefined;
-    return key && ownerId ? { sessionKey: key, ownerId } : null;
+    if (key) {
+      const ownerId = this.runnerSession(key)!.ownerId;
+      const member = this.access.agents.linkOfSlack(ownerId);
+      return { sessionKey: key, ownerId, ...(member ? { ownerIds: [member] } : {}) };
+    }
+    // An app thread (work 080): its owner is a dashboard member, and their Slack user once `!link`ed.
+    const row = runner ? this.apiGrantOwner(runner) : undefined;
+    return row ? { sessionKey: row.key, ownerId: row.ownerIds[0]!, ownerIds: row.ownerIds } : null;
+  }
+
+  /** A live session started off Slack, and its owner's identities that user-scope grants name. */
+  private apiGrantOwner(key: string): { key: string; ownerIds: string[] } | undefined {
+    const row = [...this.ctx.storage.sql.exec<{ status: string; ownerId: string | null; ownerUserId: string | null }>(
+      "SELECT status, owner_id AS ownerId, owner_user_id AS ownerUserId FROM sessions WHERE runner_key = ?",
+      key,
+    )][0];
+    if (!row || (row.status !== "starting" && row.status !== "idle" && row.status !== "busy")) return undefined;
+    const ownerIds = grantOwnerIds(row, (member) => this.userOf(member), (member) => linkedSlackUser(this.access, member, this.userOf));
+    return ownerIds.length ? { key, ownerIds } : undefined;
   }
 
   /** The computer as an operator sees it: why it is up or parked, and when it is looked at next. Null: none. */
@@ -1538,6 +1812,8 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
   }
 
   private async ensureComputerOnce(accountId: string): Promise<LifecycleReply> {
+    // A trial gets its computer once it connects a Claude or ChatGPT plan (or pays), not at signup.
+    if (await this.needsSubscription(true)) return { status: 402, error: freePlanRefusal(publicOrigin(this.env)) };
     // A new computer on the usage plan's size; unknown, the default (never the bigger one on a guess).
     const size = (await this.desiredSize(true)) ?? sizeFor(this.env, "default");
     const row = this.lifecycle.row();
@@ -1774,8 +2050,24 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
   // ------------------------------------------------------------------ session API (work 084)
 
   /** One session API operation (http/api/dispatch.ts resolved the caller); never throws for a refusal. */
-  async computerApi(accountId: string, caller: ApiRequest, op: ApiOp | SecretsApiOp): Promise<ApiReply> {
+  async computerApi(accountId: string, caller: ApiRequest, op: ApiOp | SecretsApiOp | SessionComputerOp | ConnectionsApiOp): Promise<ApiReply> {
     this.bind(accountId);
+    // The edge checked the session's access with Org and refused session keys.
+    if (isConnectionsApiOp(op)) return this.appConnections.api(caller, op);
+    if (op.op === "session.computer") {
+      // The edge checked the session's access with Org. Read only: nothing here wakes the machine.
+      const row = this.api.row(op.sessionId);
+      const machine = this.lifecycle.view();
+      return {
+        status: 200,
+        body: {
+          computer: {
+            machine: machine ? { ...machine, shared: true } : null,
+            thread: row ? { runner: row.status, activeTurnId: row.activeTurnId, model: row.model, effort: row.effort, mode: row.mode, workspace: "/workspace" } : null,
+          },
+        },
+      };
+    }
     if (op.op === "secrets.session.put" || op.op === "secrets.session.list" || op.op === "secrets.session.delete") {
       // The edge checked the session's access with Org; this is its runner's row.
       const row = this.api.row(op.sessionId);
@@ -1812,6 +2104,27 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
     this.noteActivity();
   }
 
+  /**
+   * Work is about to come (someone types, a wire client connects): a parked computer is woken for it, where a turn
+   * would be let wake it, and a running one counts as in use. Quiet: nobody is told of a refusal, and billing that
+   * cannot answer refuses. Never creates a computer: that is the work's own to do (`wakeForApi`).
+   */
+  private async wakeAhead(): Promise<Ahead> {
+    const state = this.lifecycle.row()?.state;
+    if (state === "provisioning" || state === "waking" || state === "resizing" || state === "ready") {
+      this.noteActivity();
+      return "up";
+    }
+    if (state !== "parked" && state !== "parking") return "not_set_up";
+    const allowed = async () => !(await this.needsSubscription()) && ((await this.admission()).deliver || (await this.onFallbackOnly()));
+    if (!(await allowed().catch(() => false))) return "asleep";
+    console.log(JSON.stringify({ level: "info", event: "computer.wake_ahead", accountId: this.setting("accountId") }));
+    // lifecycle.wake answers false when a wake is already in flight: still on its way up.
+    await this.wakeComputer();
+    this.noteActivity();
+    return "waking";
+  }
+
   /** Billing's admission (cached, revalidated off the path; ADMISSION_FRESH_MS), with nothing told. Throws when billing is unavailable. */
   private async admission(): Promise<DeliveryAdmission> {
     const accountId = this.accountId();
@@ -1829,7 +2142,7 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
    * Slack thread is owed the paywall. Admitted: a paywall told before is forgotten, and a standing
    * warning is owed once per reason. Throws when billing is unavailable.
    */
-  private async admitSpend(row: Pick<ApiRow, "sessionId" | "originType">): Promise<boolean> {
+  private async admitSpend(row: Pick<ApiRow, "sessionId" | "originType">): Promise<true | { refused: string }> {
     const admission = await this.admission();
     if (admission.deliver) {
       if (this.setting("billingPaywalled")) {
@@ -1839,8 +2152,24 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
       if (admission.warning) this.oweWarning(admission.warning, row.sessionId);
       return true;
     }
+    // Out of credits, with a healthy fallback of its own connected: the turn runs on it (2026-12-24, Mo: "Run on
+    // the fallback"). The paywall stays as told, so credits coming back is still news.
+    if (await this.onFallbackOnly()) {
+      console.log(JSON.stringify({ level: "info", event: "computer.delivery_on_fallback", accountId: this.accountId(), haltReason: admission.haltReason ?? null }));
+      return true;
+    }
     console.log(JSON.stringify({ level: "info", event: "computer.delivery_refused_credits", accountId: this.accountId() }));
     if (row.originType === "slack") this.owePaywall(row.sessionId, { onPro: admission.onPro === true, haltReason: admission.haltReason ?? null });
+    return { refused: outOfCreditsReason(admission.onPro === true, admission.haltReason ?? null) };
+  }
+
+  /**
+   * Whether an organization billing refuses can still run: it has a healthy fallback of its own (work 164), for
+   * either harness, which its sessions' model calls go to before the platform's (org-model-key.ts).
+   */
+  private async onFallbackOnly(): Promise<boolean> {
+    if (!this.setting("accountId")) return false;
+    for (const provider of ORG_KEY_PROVIDERS) if (await this.fallbacks.serving(provider)) return true;
     return false;
   }
 
@@ -1915,19 +2244,32 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
     return this.lifecycle.delete({ deleteDisk: false });
   }
 
-  /** A one-hour push credential for this organization's automations repository (work 067). */
-  private async automationPushCredential(): Promise<CalvinGitHubToken> {
-    if (!this.env.SERVERLESS_AGENTS_DB) throw new Error("Automation repositories are not configured on this gateway");
-    const credential = await automationRepositoryCredential(
-      { ...this.env, SERVERLESS_AGENTS_DB: this.env.SERVERLESS_AGENTS_DB } as AutomationRepositoryEnv,
-      { accountId: this.accountId(), userId: "computer" },
-    );
+  /**
+   * A one-hour push credential for one of this organization's Code.Storage
+   * repositories: its automations (work 067) or its memory (work 170).
+   */
+  private async repositoryPushCredential(kind: "automation-repo" | "memory-repo"): Promise<CalvinGitHubToken> {
+    if (!this.env.SERVERLESS_AGENTS_DB) throw new Error("Organization repositories are not configured on this gateway");
+    const env = { ...this.env, SERVERLESS_AGENTS_DB: this.env.SERVERLESS_AGENTS_DB } as AutomationRepositoryEnv;
+    const input = { accountId: this.accountId(), userId: "computer" };
+    const credential: AutomationRepositoryCredential =
+      kind === "automation-repo" ? await automationRepositoryCredential(env, input) : await memoryRepositoryCredential(env, input);
     return { token: credential.password, expiresAt: credential.expiresAt, remoteUrl: credential.remoteUrl, username: credential.username };
   }
 
   growComputerDisk(accountId: string, diskGiB: number): Promise<LifecycleReply> {
     this.bind(accountId);
     return this.lifecycle.growDisk(diskGiB);
+  }
+
+  /**
+   * Turns on the computer's CI disk (work 168): a second disk at LUN 1 the
+   * host mounts at /ci. Idempotent; a running computer gets it hot-attached,
+   * any other on its next create or wake. PR 4 calls it for Max organizations.
+   */
+  enableComputerCi(accountId: string, diskGiB?: number): Promise<LifecycleReply> {
+    this.bind(accountId);
+    return this.lifecycle.enableCiDisk(diskGiB);
   }
 
   // ------------------------------------------------------------------ preview URLs (work 074; the previews Worker asks)
@@ -1984,15 +2326,8 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
    */
   async wireWake(): Promise<"waking" | "asleep" | "gone"> {
     if (!this.previewOrganization()) return "gone";
-    const state = this.lifecycle.row()?.state;
-    if (state === "provisioning" || state === "waking" || state === "resizing" || state === "ready") return "waking";
-    if (state !== "parked" && state !== "parking") return "gone";
-    if (!(await this.admission().then((a) => a.deliver, () => false))) return "asleep";
-    console.log(JSON.stringify({ level: "info", event: "computer.wire_wake", accountId: this.setting("accountId") }));
-    // lifecycle.wake answers false when a wake is already in flight: still on its way up.
-    await this.wakeComputer();
-    this.noteActivity();
-    return "waking";
+    const machine = await this.wakeAhead();
+    return machine === "not_set_up" ? "gone" : machine === "asleep" ? "asleep" : "waking";
   }
 
   /** The API's `/work/results/{id}/file` (contract.ts): a parked computer is woken, and the client told to try again. */
@@ -2172,6 +2507,13 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
       });
       return {};
     }
+    // `!connections`' Revoke: the list, redrawn, replaces the message.
+    if (actionId.startsWith(REVOKE_PREFIX)) {
+      const { text, blocks } = await this.connections.revoke(interaction.actions?.[0]?.value ?? "", userId);
+      const responseUrl = interaction.response_url;
+      if (responseUrl) await fetch(responseUrl, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ replace_original: true, text, blocks }) });
+      return {};
+    }
     if (actionId.startsWith("cn:") && interaction.trigger_id) {
       const container = interaction.container;
       const channelId = interaction.channel?.id ?? container?.channel_id;
@@ -2251,9 +2593,11 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
     console.log(JSON.stringify({ level: "info", event: "computer.definition_refreshed", ms: Date.now() - started, changed: !!definition && JSON.stringify(definition) !== before }));
     if (!definition || JSON.stringify(definition) === before || !this.socket()) return;
     const preview = await this.previewWelcome();
+    const socket = this.socket();
+    if (!socket) return;
     this.send({
       t: "welcome",
-      protocol: CALVIN_PROTOCOL_VERSION,
+      protocol: socketProtocol(socket),
       ...(await this.hostCredentials()),
       people: this.people(),
       definition,
@@ -2310,8 +2654,8 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
           const result =
             event.kind === "opencomputer"
               ? await mintOpenComputerKey(this.env, this.accountId(), this.keySession(event.sessionKey))
-              : event.kind === "automation-repo"
-                ? await this.automationPushCredential()
+              : event.kind === "automation-repo" || event.kind === "memory-repo"
+                ? await this.repositoryPushCredential(event.kind)
                 : await this.mintToken(event.repos);
           this.send({ t: "token", id: event.id, result });
         } catch (error) {
@@ -2336,6 +2680,9 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
         return;
       case "out-of-credits":
         return this.outOfCredits(event.sessionKey);
+      // Work 168: oc-ci's answer to a `ci-*` request (ci-link.ts).
+      case "ci-result":
+        return this.ci.answered(event);
       // Work 077: the model proxy's answers and reports, relayed by the host.
       case "probed":
         return this.access.models.probed(event.id, event.result, event.error);
@@ -2343,6 +2690,7 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
         return this.access.models.bound(event.sessionKey, event.mode, event.key ?? event.fingerprint, event.profile);
       // Work 097, protocol 5: what an upstream answered on a session's credential, and the answer to a `model-request`.
       case "model-observed":
+        await this.fallbackObserved(event);
         return this.access.models.observed?.(event);
       case "model-response":
         return this.access.models.responded?.(event);
@@ -2385,6 +2733,7 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
     if (this.ctx.getWebSockets().some((socket) => socket !== ws && socket.readyState === WebSocket.OPEN)) return;
     // Work 084: API calls waiting on the host fail now; lost writers are recovered later.
     this.api.onHostClosed();
+    this.ci.closed();
     // No host, no working session: stop billing now.
     this.billing.closeAll("host_disconnected", Date.now());
     await this.scheduleBilling();
@@ -2392,8 +2741,9 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
   }
 
   private async hello(ws: WebSocket, event: Extract<CalvinHostToGateway, { t: "hello" }>): Promise<void> {
-    // Protocol 6 (tracks and threads): one number on both sides; a host that says less upgrades first.
-    if (!(typeof event.protocol === "number" && event.protocol >= CALVIN_PROTOCOL_VERSION)) {
+    // Protocol 6 (tracks and threads) or more; a host that says less upgrades first. Welcomed with
+    // the lower of its number and ours (work 168: 7 adds only the CI frames).
+    if (!(typeof event.protocol === "number" && event.protocol >= CALVIN_PROTOCOL_MIN)) {
       console.warn(JSON.stringify({ level: "warn", event: "computer.host_upgrade_required", hostId: event.hostId, version: event.version, protocol: event.protocol }));
       ws.close(UPGRADE_REQUIRED, "upgrade required");
       return;
@@ -2408,6 +2758,7 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
       hostId: event.hostId,
       version: event.version,
       connectedAt: Date.now(),
+      protocol: agreedProtocol(event.protocol),
       ...(features ? { features } : {}),
       welcomed: false,
     } satisfies HostAttachment);
@@ -2440,7 +2791,7 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
     ws.send(
       JSON.stringify({
         t: "welcome",
-        protocol: CALVIN_PROTOCOL_VERSION,
+        protocol: socketProtocol(ws),
         ...(await this.hostCredentials()),
         people: this.people(),
         ...(definition ? { definition } : {}),
@@ -2506,7 +2857,7 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
     ws.send(
       JSON.stringify({
         t: "welcome",
-        protocol: CALVIN_PROTOCOL_VERSION,
+        protocol: socketProtocol(ws),
         credentials: { slackBotToken: "", slackBotUserId: "" },
         people: [],
       } satisfies CalvinGatewayToHost),
@@ -2556,7 +2907,7 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
     const slack = this.runnerSession(key);
     if (slack) return slack;
     const row = this.api.row(key);
-    const ownerId = row?.ownerUserId ? apiSubscriptionOwner(this.access, row.ownerUserId) : undefined;
+    const ownerId = row?.ownerUserId ? apiSubscriptionOwner(this.access, row.ownerUserId, this.userOf) : undefined;
     return row && ownerId ? { key: row.key, ownerId, channelId: row.channelId, threadTs: row.threadTs } : undefined;
   }
 
@@ -2601,9 +2952,169 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
     });
   }
 
+  /** Billing says the organization is on the free plan (a pool slot is not). */
+  private async freePlanKnown(): Promise<boolean> {
+    if (isPoolId(this.setting("accountId") ?? "")) return false;
+    const { plan, known } = await this.knownPlan();
+    return known && plan === "free";
+  }
+
   /** The organization's managed models: no key in the host's credentials; the profile route that carries it, or a refusal. */
   private async managedModel(key: string | null): Promise<{ credentials: ModelCredentials; route: ModelRoute; fallback: boolean }> {
-    return { credentials: {}, ...(await managedModelRoute(key, this.env, this.liveHost()?.profiles)) };
+    // A free organization (trial, or no plan) never runs on the managed models, whatever its key (2026-12-01):
+    // the route is a refusal that says to connect a plan. Billing that cannot answer counts as paid (plan.ts).
+    const { plan, known } = isPoolId(this.setting("accountId") ?? "") ? { plan: "paid", known: false } : await this.knownPlan();
+    const freePlan = known && plan === "free" ? { origin: publicOrigin(this.env) } : undefined;
+    return { credentials: {}, ...(await managedModelRoute(key, this.env, this.liveHost()?.profiles, freePlan, await this.orgModelKey())) };
+  }
+
+  // ------------------------------------------------------------------ the organization's API keys (org-model-key.ts)
+
+  /** The organization's serving fallback for `provider` (the first healthy one), unsealed; null when none is. */
+  private async orgModelKey(provider: OrgKeyProvider = "anthropic"): Promise<string | null> {
+    if (!this.setting("accountId")) return null;
+    return (await this.fallbacks.serving(provider))?.value ?? null;
+  }
+
+  /** The single key per provider stored before work 164 (`ORG_KEY_SETTINGS`), for `OrgFallbacks` to migrate. */
+  private async legacyOrgKey(provider: OrgKeyProvider): Promise<{ value: string; setAt: string } | undefined> {
+    const names = ORG_KEY_SETTINGS[provider];
+    const sealed = this.setting(names.sealed);
+    const accountId = this.setting("accountId");
+    if (!sealed || !accountId) return undefined;
+    try {
+      return { value: await unseal(sealed, this.env.BLUE_CHANNEL_ENCRYPTION_KEY, names.purpose, orgModelKeyContext(accountId, provider)), setAt: this.setting(names.setAt) ?? new Date().toISOString() };
+    } catch {
+      console.error(JSON.stringify({ level: "error", event: "computer.org_model_key_undecryptable", accountId, provider }));
+      return undefined;
+    }
+  }
+
+  /** GET /v1/computer/model-key (the installed CLI): per provider, the serving fallback as the single key it knew. Any member may look. */
+  async orgModelKeyView(accountId: string): Promise<OrgModelKeysView> {
+    this.bind(accountId);
+    return { anthropic: await this.fallbacks.firstView("anthropic"), openai: await this.fallbacks.firstView("openai") };
+  }
+
+  /** PUT /v1/computer/model-key/{provider}, by an admin (`admin` is the edge's word): replaces the first fallback of its kind. Never logged or echoed. */
+  async setOrgModelKey(accountId: string, admin: boolean, raw: unknown, provider: OrgKeyProvider = "anthropic", addedBy?: string): Promise<{ ok: true; key: OrgModelKeysView[OrgKeyProvider] } | OrgModelKeyRefusal> {
+    if (!admin) return { ok: false, ...ORG_MODEL_KEY_ERRORS.forbidden };
+    this.bind(accountId);
+    const result = await this.fallbacks.putKey(provider, raw, addedBy);
+    if (!result.ok) return result;
+    console.log(JSON.stringify({ level: "info", event: "computer.org_model_key_set", accountId, provider }));
+    await this.orgModelKeyChanged(provider);
+    return { ok: true, key: await this.fallbacks.firstView(provider) };
+  }
+
+  /** DELETE /v1/computer/model-key/{provider} (admins): every fallback of the provider goes; sessions go back to what runs without them. */
+  async clearOrgModelKey(accountId: string, admin: boolean, provider: OrgKeyProvider = "anthropic"): Promise<{ ok: true } | OrgModelKeyRefusal> {
+    if (!admin) return { ok: false, ...ORG_MODEL_KEY_ERRORS.forbidden };
+    this.bind(accountId);
+    if (!(await this.fallbacks.clear(provider))) return { ok: true };
+    console.log(JSON.stringify({ level: "info", event: "computer.org_model_key_cleared", accountId, provider }));
+    await this.orgModelKeyChanged(provider);
+    return { ok: true };
+  }
+
+  // ------------------------------------------------------------------ the organization's fallbacks (work 164, org-fallbacks.ts)
+
+  /** GET /v1/computer/model-fallbacks: every member sees the lists, last four characters only. */
+  async orgFallbacksView(accountId: string): Promise<OrgFallbacksView> {
+    this.bind(accountId);
+    return this.fallbacks.view();
+  }
+
+  /** POST /v1/computer/model-fallbacks/{provider} (admins): appended at the bottom. */
+  async addOrgFallback(
+    accountId: string,
+    admin: boolean,
+    provider: OrgKeyProvider,
+    input: { kind: OrgFallbackKind; label?: unknown; key?: unknown },
+    addedBy?: string,
+  ): Promise<{ ok: true; fallback: OrgFallbackView } | OrgFallbackRefusal> {
+    if (!admin) return { ok: false, ...ORG_MODEL_KEY_ERRORS.forbidden };
+    this.bind(accountId);
+    const result = await this.fallbacks.add(provider, input.kind, input.label, input.key, addedBy);
+    if (!result.ok) return result;
+    console.log(JSON.stringify({ level: "info", event: "computer.org_fallback_added", accountId, provider, kind: input.kind }));
+    await this.orgModelKeyChanged(provider);
+    return result;
+  }
+
+  /** PATCH /v1/computer/model-fallbacks/{id} (admins): a new name. */
+  async renameOrgFallback(accountId: string, admin: boolean, id: string, label: unknown): Promise<{ ok: true; fallback: OrgFallbackView } | OrgFallbackRefusal> {
+    if (!admin) return { ok: false, ...ORG_MODEL_KEY_ERRORS.forbidden };
+    this.bind(accountId);
+    return this.fallbacks.rename(id, label);
+  }
+
+  /** PUT /v1/computer/model-fallbacks/{provider}/order (admins). */
+  async reorderOrgFallbacks(accountId: string, admin: boolean, provider: OrgKeyProvider, ids: unknown): Promise<{ ok: true; fallbacks: OrgFallbackView[] } | OrgFallbackRefusal> {
+    if (!admin) return { ok: false, ...ORG_MODEL_KEY_ERRORS.forbidden };
+    this.bind(accountId);
+    const result = await this.fallbacks.reorder(provider, ids);
+    if (result.ok) await this.orgModelKeyChanged(provider);
+    return result;
+  }
+
+  /** DELETE /v1/computer/model-fallbacks/{id} (admins). */
+  async removeOrgFallback(accountId: string, admin: boolean, id: string): Promise<{ ok: true } | OrgFallbackRefusal> {
+    if (!admin) return { ok: false, ...ORG_MODEL_KEY_ERRORS.forbidden };
+    this.bind(accountId);
+    const { provider } = await this.fallbacks.remove(id);
+    if (provider) {
+      console.log(JSON.stringify({ level: "info", event: "computer.org_fallback_removed", accountId, provider }));
+      await this.orgModelKeyChanged(provider);
+    }
+    return { ok: true };
+  }
+
+  /** Asks the provider whether a fallback credential works (verify-fallback.ts); a field so tests answer for it. */
+  private verifyFallback: typeof verifyFallback = (provider, kind, value) => verifyFallback(provider, kind, value);
+
+  /** The proxy saw a fallback rate-limited or rejected: sessions move to the next one, and come back when it recovers. */
+  private async fallbackObserved(observed: { key: string; status?: number; headers?: Record<string, string>; body?: string }): Promise<void> {
+    if (!this.setting("accountId")) return;
+    const change = await this.fallbacks.observed(observed);
+    if (!change) return;
+    void this.telemetry.within(undefined, async (t) => t.emit("model.org_fallback_health", { data: change }));
+    await this.orgModelKeyChanged(change.provider);
+    await this.purposeScheduler("fallback")(this.fallbacks.nextRecovery());
+  }
+
+  /** The "fallback" alarm: a rate-limited fallback's limit passed; one higher in the list serves again. */
+  private async fallbackRecovered(): Promise<void> {
+    await this.orgModelKeyChanged("anthropic");
+    await this.purposeScheduler("fallback")(this.fallbacks.nextRecovery());
+  }
+
+  /**
+   * The serving fallback may have changed. Anthropic's is the managed route: the host gets it as `models` now,
+   * and a session sent the old one explicitly gets the new one at its next turn. OpenAI's is a per-session
+   * route only: each Codex turn is routed again, so the next one runs on the new fallback, or is refused without one.
+   */
+  private async orgModelKeyChanged(provider: OrgKeyProvider): Promise<void> {
+    this.unsealed.clear();
+    if (provider === "anthropic" && this.socket()) this.send({ t: "credentials", ...(await this.hostCredentials()) });
+  }
+
+  /** `model.route_resolved`: which credential a session's turn runs on. Names the kind only, never a key or a fingerprint. */
+  private routeResolved(sessionKey: string, routed: { model?: ModelRoute; refused?: true; reason?: RouteReason; error?: unknown }): void {
+    if (routed.error && !routed.refused) return;
+    const route = routed.refused ? { mode: "refuse" } : (routed.model ?? { mode: "managed" });
+    void this.telemetry.within(undefined, async (t) => {
+      const orgServing = this.setting("accountId") ? await this.fallbacks.serving("anthropic") : undefined;
+      let credential = routeCredential(route, routed.reason, orgServing?.kind);
+      // The managed route of a free organization without its own Anthropic key is the plan refusal: nothing is spent.
+      if (credential === "platform_fallback" && (await this.freePlanKnown().catch(() => false))) credential = "none";
+      const codexKey = route.mode === "profile" && (route as { profile?: string }).profile === OPENAI_KEY_PROFILE;
+      const position = credential === "org_api_key" || credential === "org_subscription" ? (codexKey ? (await this.fallbacks.serving("openai"))?.position : orgServing?.position) : undefined;
+      t.emit("model.route_resolved", {
+        session_key: sessionKey,
+        data: { credential, ...(routed.reason ? { reason: routed.reason } : {}), ...(position ? { fallback_position: position } : {}) },
+      });
+    });
   }
 
   /**
@@ -2758,12 +3269,14 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
    * Whether this Slack user may write to the session behind a runner key: Org's
    * access record decides (spec 35.2), read as their principal (the Slack actor's).
    * A session Org has no record of is as before for one without an owner: allowed.
+   * `strict` (granting a connection): such a session is its owner's alone.
    */
-  private async instructs(key: string, userId: string): Promise<boolean> {
+  private async instructs(key: string, userId: string, strict = false): Promise<boolean> {
+    if (strict && this.session(key)?.ownerId === userId) return true;
     const sessionId = this.sessionIdOf(key);
-    if (!sessionId) return true;
+    if (!sessionId) return !strict;
     const access = await this.actors.org().access(sessionId);
-    if (!access) return true;
+    if (!access) return !strict;
     const p = await this.actors.slack().principal(userId);
     if (access.writers === "members") return !!p && (p.kind === "member" || p.kind === "key");
     return !!p && access.writers.includes(byOf(p));
@@ -2795,6 +3308,33 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
   }
 
   /**
+   * The Slack user a member is, for the owner of a Slack thread they start: model access's link, else the
+   * Slack actor's, which is the one that named them by their member id.
+   */
+  private async slackOfMember(member: string): Promise<string | undefined> {
+    const linked = linkedSlackUser(this.access, member, this.userOf);
+    if (linked) return linked;
+    try {
+      return await this.actors.slack().slackUserOf(member);
+    } catch (error) {
+      console.warn(JSON.stringify({ level: "warn", event: "computer.slack_of_member_failed", message: errorText(error) }));
+      return undefined;
+    }
+  }
+
+  /**
+   * A runner key's conversation for secrets: as `runnerSession`, and also a session with no Slack owner (started
+   * off Slack by a member who linked no Slack user), so its request_secret can still post the button in its thread.
+   */
+  private secretSession(key: string): { key: string; ownerId?: string; channelId: string; threadTs: string } | undefined {
+    const parsed = parseSessionKey(key);
+    if (!parsed || parsed.teamId !== this.setting("slackTeamId")) return undefined;
+    const row = this.session(key);
+    if (!row) return undefined;
+    return { key, ...(row.ownerId ? { ownerId: row.ownerId } : {}), channelId: row.channelId, threadTs: row.threadTs };
+  }
+
+  /**
    * The `cs_…` id of the session a host names (by its runner's key) for an OpenComputer key: the key's
    * `session_key`, which the edge makes an agent principal of that session. Undefined: no session here,
    * and no key is minted.
@@ -2815,7 +3355,7 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
    * the Slack user they linked (work 083). Undefined: the session's and the workspace's secrets only.
    */
   private secretsOwner(row: { ownerId: string | null; ownerUserId: string | null }): string | undefined {
-    return row.ownerId ?? linkedSlackUser(this.access, row.ownerUserId ?? undefined);
+    return row.ownerId ?? linkedSlackUser(this.access, row.ownerUserId ?? undefined, this.userOf);
   }
 
   /** Secrets changed: send each affected running session its new set. */
@@ -2899,7 +3439,7 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
           new Promise<null>((resolve) => setTimeout(() => resolve(null), DEFINITION_TIMEOUT_MS)),
         ]);
         if (fresh) {
-          const definition = workspaceDefinition("organization", fresh, this.knowledge());
+          const definition = workspaceDefinition("organization", fresh, this.knowledge(), await this.memoryRemote());
           const changed = JSON.stringify(definition) !== this.setting("definition");
           this.put("definition", JSON.stringify(definition));
           span.end({ outcome: "completed", data: { ...data(), repos: fresh.length, changed, timed_out: false } });
@@ -2920,7 +3460,32 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
     return this.setting("knowledge") || undefined;
   }
 
-  /** A host's `token`: from the installation that owns the requested repositories, narrowed to them. */
+  /**
+   * The clone URL (no credentials) of the organization's memory repository
+   * (work 170), creating it on first ask; none when this gateway has no
+   * Code.Storage or it fails (the next definition tries again).
+   */
+  private async memoryRemote(): Promise<string | undefined> {
+    const cached = this.setting("memory_remote");
+    if (cached) return cached;
+    if (!this.env.SERVERLESS_AGENTS_DB) return undefined;
+    const env = { ...this.env, SERVERLESS_AGENTS_DB: this.env.SERVERLESS_AGENTS_DB } as AutomationRepositoryEnv;
+    if (!codeStorageConfigurationFromEnv(env)) return undefined;
+    try {
+      const { remoteUrl } = await memoryRepositoryCredential(env, { accountId: this.accountId(), userId: "computer" });
+      this.put("memory_remote", remoteUrl);
+      return remoteUrl;
+    } catch (error) {
+      console.warn(JSON.stringify({ level: "warn", event: "computer.memory_repository_failed", message: errorText(error) }));
+      return undefined;
+    }
+  }
+
+  /**
+   * A host's `token`: from the installation that owns the requested
+   * repositories, narrowed to them and to what an agent may do
+   * (`AGENT_GITHUB_PERMISSIONS`, never the App's runner administration).
+   */
   private async mintToken(repos: string[] | undefined): Promise<{ token: string; expiresAt: string }> {
     const installations = await this.installations();
     let target = selectTokenTarget(repos, installations, this.cachedRepositories());
@@ -2930,6 +3495,7 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
     if (!target.ok) throw new Error(target.error);
     const minted = await this.account().mintGitHubInstallationToken({
       installationId: target.installationId,
+      permissionsUpTo: { ...AGENT_GITHUB_PERMISSIONS },
       ...(target.repositories ? { repositories: target.repositories } : {}),
     });
     if (minted.outcome === "minted") return { token: minted.token, expiresAt: minted.expiresAt };
@@ -2990,6 +3556,19 @@ function paywallShown(t: GatewayTelemetry, haltReason: string | null): void {
 
 function errorText(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
+}
+
+type OrgModelKeyRefusal = { ok: false; status: number; code: string; message: string };
+
+/** Where each of the organization's API keys was kept before work 164 (org-fallbacks.ts migrates them), and the seal purpose that kept it. */
+const ORG_KEY_SETTINGS = {
+  anthropic: { sealed: "orgModelKeySealed", last4: "orgModelKeyLast4", setAt: "orgModelKeySetAt", purpose: "org-model-key" },
+  openai: { sealed: "orgOpenaiKeySealed", last4: "orgOpenaiKeyLast4", setAt: "orgOpenaiKeySetAt", purpose: "org-openai-key" },
+} as const satisfies Record<OrgKeyProvider, { sealed: string; last4: string; setAt: string; purpose: SealPurpose }>;
+
+/** The AAD of an organization's sealed API key for `provider`. */
+function orgModelKeyContext(accountId: string, provider: OrgKeyProvider): string {
+  return `${accountId}\0org-${provider}-api-key`;
 }
 
 /** The AAD of an organization's sealed model key. */

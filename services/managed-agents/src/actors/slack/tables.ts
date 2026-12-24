@@ -30,6 +30,9 @@ export const links = {
   memberOf(sql: Sql, slackUser: string): string | undefined {
     return sql.exec<{ member: string }>("SELECT member FROM link WHERE slack_user = ?", slackUser)[0]?.member;
   },
+  slackOf(sql: Sql, member: string): string | undefined {
+    return sql.exec<{ slackUser: string }>("SELECT slack_user AS slackUser FROM link WHERE member = ? ORDER BY slack_user LIMIT 1", member)[0]?.slackUser;
+  },
   put(sql: Sql, slackUser: string, member: string): void {
     sql.exec("INSERT INTO link (slack_user, member) VALUES (?, ?) ON CONFLICT(slack_user) DO UPDATE SET member = excluded.member", slackUser, member);
   },

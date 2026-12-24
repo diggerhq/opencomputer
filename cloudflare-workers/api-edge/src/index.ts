@@ -11,6 +11,7 @@
 //   POST /webhooks/stripe      — Stripe webhook → DO /mark-pro or /mark-free
 //   ANY  /api/managed-agents/* — managed agents, behind the credit gate
 //   ANY  /api/dashboard/*      — dashboard API (dashboard.ts)
+//   GET  /desktop/updates/*, /desktop/download/* — the desktop app's releases (desktop_releases.ts)
 //   GET  /health
 //
 // The sandbox API (/api/sandboxes, snapshots, preview hosts, the cell proxy,
@@ -33,9 +34,11 @@ import {
   createAutumnCustomer,
 } from "./autumn_webhook";
 import { runAutumnMeter } from "./autumn_meter";
+import { ciUsageInternal } from "./ci_usage";
 import { runBillingClock } from "./billing_clock";
 import { PUBLIC_PROMO_PREFIX, handlePublicPromo, runPromoRevertSweep } from "./promo";
-import { runSlackConnectInvites } from "./slack_connect";
+import { handleDesktopRelease, isDesktopReleasePath, type DesktopReleasesEnv } from "./desktop_releases";
+import { isWorkEmail, runSlackConnectInvites } from "./slack_connect";
 import { runActivationAlerts } from "./slack_alerts";
 import { disableManagedBilling, enableManagedBilling } from "./model_billing";
 import { runModelMeter, syncModelCaps } from "./model_meter";
@@ -65,6 +68,7 @@ import {
   handleManagedSlackCallback,
   handleManagedLinearCallback,
   handleComputerSlackCallback,
+  handleComputerSlackConnect,
   handleComputerSlackWebhook,
   handleComputerAgentConnect,
   handleManagedAgentChannelConnection,
@@ -86,7 +90,7 @@ import {
   withComputerApiCors,
   COMPUTER_API_PREFIX,
 } from "./computer_api";
-import { emitBillingEvent, type BillingEventsEnv } from "./billing_events";
+import { captureOrgEvent, emitBillingEvent, type BillingEventsEnv } from "./billing_events";
 import { sendLoopsEvent, type LoopsEnv } from "./loops";
 import {
   type EdgeRequestFacts,
@@ -107,19 +111,22 @@ import {
 import { appDeviceLive, appTokenPrincipal, handleAppAuth, verifyAppToken } from "./app_auth";
 import { createdKeyForSync, revokeComputerKey, revokeLiveCredential, syncComputerKey } from "./computer_keys";
 import { mintSessionJWT, SESSION_TTL_SEC, verifySessionJWT } from "./jwt";
-import { FIRST_TOUCH_COOKIE, readCookie, recordSignupAttribution, withFirstTouchCookie } from "./signup_attribution";
+import { fetchAsset, withWhoCookie } from "./page_assets";
+import { FIRST_TOUCH_COOKIE, metaMatchFromRequest, readCookie, recordSignupAttribution, withFirstTouchCookie } from "./signup_attribution";
 import {
   ensureSelfhostOrg,
   isSelfhost,
   notInvitedPage,
   SelfhostNotInvited,
+  SWITCH_ACCOUNT_PATH,
+  switchAccount,
   selfhostBillingPath,
   signInNotConfigured,
   withSelfhostSignIn,
   type SelfhostEnv,
 } from "./selfhost";
 
-export interface Env extends DashboardEnv, AgentFeedbackEnv, BillingEventsEnv, LoopsEnv, SelfhostEnv {
+export interface Env extends DashboardEnv, AgentFeedbackEnv, BillingEventsEnv, LoopsEnv, SelfhostEnv, DesktopReleasesEnv {
   CF_ADMIN_SECRET: string;
   STRIPE_WEBHOOK_SECRET: string;
   EVENT_SECRET: string;
@@ -490,7 +497,7 @@ async function authenticateKey(apiKey: string, env: Env, ctx?: ExecutionContext,
 
 // The 402 for a halted Autumn org, so its message fits the org: a work-minute
 // halt names its reason and links Billing; on the credit rule, free gets the
-// paywall, legacy $20 Pro the upgrade to Pro, $200 Pro no upsell. Counted as
+// paywall, Pro the upgrade to Max, Max no upsell. Counted as
 // billing.paywall_shown. Only read on the (rare) halted path, after the
 // self-heal re-projected the row; any failure falls back to the paywall.
 async function haltedOrgResponse(
@@ -607,6 +614,9 @@ async function authLogin(req: Request, env: Env): Promise<Response> {
   authURL.searchParams.set("provider", "authkit");
   authURL.searchParams.set("redirect_uri", redirectURI);
   authURL.searchParams.set("response_type", "code");
+  // prompt=login forces re-authentication at the identity provider (WorkOS: Get authorization URL),
+  // so the self-hosted switch-account flow lands on an account choice. Only that value passes.
+  if (reqURL.searchParams.get("prompt") === "login") authURL.searchParams.set("prompt", "login");
   // Deferred deep link: carry the originally-requested path through WorkOS via
   // the OAuth `state` param so the callback can land the user back on it (incl.
   // a /do?action=… deferred action). Only same-origin paths survive validation.
@@ -626,7 +636,7 @@ async function authLogin(req: Request, env: Env): Promise<Response> {
  * login can land the user in the team they were invited to.
  */
 export async function acceptPendingInvitations(
-  env: Pick<Env, "OPENCOMPUTER_DB">,
+  env: Pick<Env, "OPENCOMPUTER_DB"> & BillingEventsEnv,
   userID: string,
   email: string,
   nowSec: number,
@@ -644,6 +654,16 @@ export async function acceptPendingInvitations(
   const pending = results ?? [];
   if (pending.length === 0) return null;
 
+  const joined: typeof pending = [];
+  for (const inv of pending) {
+    const existing = await env.OPENCOMPUTER_DB.prepare(
+      `SELECT 1 AS ok FROM org_memberships WHERE org_id = ?1 AND user_id = ?2`,
+    )
+      .bind(inv.org_id, userID)
+      .first();
+    if (!existing) joined.push(inv);
+  }
+
   const statements: D1PreparedStatement[] = [];
   for (const inv of pending) {
     const role = ["owner", "admin", "member"].includes(inv.role) ? inv.role : "member";
@@ -659,6 +679,10 @@ export async function acceptPendingInvitations(
     );
   }
   await env.OPENCOMPUTER_DB.batch(statements);
+  for (const inv of joined) {
+    const role = ["owner", "admin", "member"].includes(inv.role) ? inv.role : "member";
+    await captureOrgEvent(env, "member.joined", userID, inv.org_id, { role, new_to_org: true });
+  }
   return pending[0].org_id;
 }
 
@@ -807,9 +831,17 @@ async function provisionWorkOSIdentity(
     // home_cell is a legacy NOT NULL column from the sandbox era. A new org has
     // no cell, so it gets '' (no cell); max_concurrent_sandboxes keeps its
     // column default.
+    //
+    // No trial (serverless-agents-ws 169): a new Autumn customer has no plan
+    // (the catalog's trial no longer auto-enables), so the org starts halted
+    // with halt_reason 'no_plan' and no trial_started_at, and nothing runs
+    // until it subscribes to Max. Written here rather than left to the first
+    // projection, since the session gate reads only D1 and an unprojected org
+    // would otherwise run for free.
+    const noPlan = provider === "autumn";
     await env.OPENCOMPUTER_DB.prepare(
-      `INSERT INTO orgs (id, name, slug, plan, home_cell, is_personal, owner_user_id, billing_provider, trial_started_at, created_at, updated_at)
-       VALUES (?1, ?2, ?3, 'free', '', 1, ?4, ?6, ?7, ?5, ?5)`,
+      `INSERT INTO orgs (id, name, slug, plan, home_cell, is_personal, owner_user_id, billing_provider, usage_plan, is_halted, halted_at, halt_reason, created_at, updated_at)
+       VALUES (?1, ?2, ?3, 'free', '', 1, ?4, ?6, 'base', ?7, ?8, ?9, ?5, ?5)`,
     )
       .bind(
         orgID,
@@ -818,8 +850,9 @@ async function provisionWorkOSIdentity(
         userID,
         nowSec,
         provider,
-        // A new Autumn customer starts on the trial plan (autoEnable).
-        provider === "autumn" ? nowSec : null,
+        noPlan ? 1 : 0,
+        noPlan ? nowSec : null,
+        noPlan ? "no_plan" : null,
       )
       .run();
     await env.OPENCOMPUTER_DB.prepare(
@@ -828,6 +861,8 @@ async function provisionWorkOSIdentity(
       .bind(orgID, userID, nowSec)
       .run();
     if (provider === "autumn") {
+      // The funnel's signup event; its name predates 169, when signup started
+      // a trial. Kept so the #signups alert and the funnels keep counting.
       await emitBillingEvent(env, "billing.trial_started", {
         orgId: orgID,
         userId: userID,
@@ -916,7 +951,7 @@ async function authCallback(req: Request, env: Env, ctx?: ExecutionContext): Pro
   try {
     return await completeAuthCallback(req, env, reqURL, tokenBody, ctx);
   } catch (err) {
-    if (err instanceof SelfhostNotInvited) return notInvitedPage();
+    if (err instanceof SelfhostNotInvited) return notInvitedPage(workosSessionIdFromAccessToken(tokenBody.access_token));
     console.error("auth callback: post-exchange failure", err);
     const state = parseAuthState(reqURL.searchParams.get("state"));
     if (state.retried) {
@@ -988,6 +1023,8 @@ async function completeAuthCallback(
       authMethod: tokenBody.authentication_method,
       planIntent,
       cookie: readCookie(req.headers.get("cookie"), FIRST_TOUCH_COOKIE),
+      workEmail: isWorkEmail(profile.email),
+      meta: metaMatchFromRequest(req),
     });
   }
 
@@ -1464,6 +1501,7 @@ async function authCLIExchange(req: Request, env: Env, ctx?: ExecutionContext): 
       authMethod: providerBody?.authentication_method,
       planIntent: null,
       cookie: null,
+      workEmail: isWorkEmail(typedProfile.email),
     });
   }
 
@@ -2127,8 +2165,8 @@ export default {
     const url = new URL(req.url);
     const path = url.pathname;
     if (isSelfhost(env)) {
-      // managed-agents reports runtime usage for billing; accepted and dropped, so it doesn't retry.
-      if (path === "/internal/agent-runtime-usage") return new Response(null, { status: 204 });
+      // managed-agents reports runtime and CI overflow usage for billing; accepted and dropped, so it doesn't retry.
+      if (path === "/internal/agent-runtime-usage" || path === "/internal/ci-usage") return new Response(null, { status: 204 });
       if (selfhostBillingPath(path)) return json({ error: "not found" }, 404);
       if (path.startsWith("/auth/") || path.startsWith("/api/")) env = await withSelfhostSignIn(env);
     }
@@ -2150,6 +2188,12 @@ export default {
       return handlePublicPromo(req, env.OPENCOMPUTER_DB, path);
     }
 
+    // The desktop app's update feed and download links (desktop_releases.ts):
+    // anonymous, ahead of the SPA fallthrough, which would answer them with index.html.
+    if (isDesktopReleasePath(path)) {
+      return handleDesktopRelease(req, env, path);
+    }
+
 
     // Reconciler trigger for the Autumn re-check+project (EVENT_SECRET HMAC).
     if (path === "/internal/autumn-project") {
@@ -2159,6 +2203,11 @@ export default {
     if (path === "/internal/agent-runtime-usage") {
       if (req.method !== "POST") return json({ error: "method not allowed" }, 405);
       return agentRuntimeUsageInternal(req, env);
+    }
+    // CI overflow jobs (work 168), signed like agent runtime usage.
+    if (path === "/internal/ci-usage") {
+      if (req.method !== "POST") return json({ error: "method not allowed" }, 405);
+      return ciUsageInternal(req, env);
     }
 
     // Migrate tool: flip D1 billing_provider for one org (EVENT_SECRET HMAC).
@@ -2358,6 +2407,7 @@ export default {
     if (path === "/auth/login")    { if (req.method === "GET")  return withFirstTouchCookie(req, await authLogin(req, env)); }
     if (path === "/auth/callback") { if (req.method === "GET")  return authCallback(req, env, ctx); }
     if (path === "/auth/logout")   { if (req.method === "POST") return authLogout(req, env, ctx); }
+    if (path === SWITCH_ACCOUNT_PATH && isSelfhost(env)) { if (req.method === "POST") return switchAccount(req, env); }
     if (path === "/auth/refresh")  { if (req.method === "POST") return authRefresh(req, env); }
 
     // Stripe webhook (test mode in app2, live in app).
@@ -2437,6 +2487,15 @@ export default {
     // dashboard-minted code in the body is the only credential, so it stays
     // above the API-key check. Every method lands here (non-POST is a 405)
     // so the path never falls through to the API-key mount.
+    // A Connect link from a Slack thread's Grant button (work 080, Slack-native): GET is its
+    // page, which changes nothing; the page posts the one-time link (from the URL fragment),
+    // the only credential, and the backend answers with a redirect to the service's OAuth.
+    if (
+      path === "/api/managed-agents/computer/connect" &&
+      (req.method === "GET" || req.method === "POST")
+    ) {
+      return handleComputerSlackConnect(req, env);
+    }
     if (path === "/api/managed-agents/computer/agent/connect") {
       return handleComputerAgentConnect(req, env);
     }
@@ -2537,7 +2596,10 @@ export default {
     // "single-page-application" serves index.html for client-side routes.
     // Visitors who land on the app first get the site's first-touch cookie
     // here (work 087).
-    if (env.ASSETS) return withFirstTouchCookie(req, await env.ASSETS.fetch(req));
+    if (env.ASSETS) {
+      const res = withFirstTouchCookie(req, await fetchAsset(req, env.ASSETS));
+      return withWhoCookie(req, res, env.SESSION_JWT_SECRET);
+    }
     return new Response("not found", { status: 404 });
   },
 
@@ -2558,8 +2620,8 @@ export default {
     ctx.waitUntil(
       runRetentionSweep(env).catch((err) => console.error("retention: run failed", err)),
     );
-    // Slack Connect invite per signup, regardless of billing config. Dormant
-    // unless SLACK_CONNECT_TOKEN is set. See slack_connect.ts.
+    // Slack Connect invite per activated signup, regardless of billing config. Dormant
+    // unless SLACK_CONNECT_TOKEN and SERVERLESS_AGENTS_DB are set. See slack_connect.ts.
     ctx.waitUntil(
       runSlackConnectInvites(env, Date.now()).catch((err) => console.error("slack-connect: run failed", err)),
     );
@@ -2575,8 +2637,9 @@ export default {
     ctx.waitUntil(
       runBillingClock(env, Date.now()).catch((err) => console.error("billing-clock: run failed", err)),
     );
-    // Promotions whose months are up go back to the catalog plan at the end of
-    // that billing cycle (promo.ts).
+    // Promotions whose months are up go back to the catalog price and minutes
+    // in the last days of that billing cycle, billed from the next renewal
+    // (promo.ts).
     ctx.waitUntil(
       runPromoRevertSweep(env, Date.now()).catch((err) => console.error("promo-revert: run failed", err)),
     );

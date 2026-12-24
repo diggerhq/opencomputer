@@ -323,9 +323,139 @@ export function isHarnessAvailable(
 
 /** The one command a person runs to connect a subscription with a code. */
 export function connectCommand(provider: SubscriptionProvider, code: string) {
-  return `npx -y @opencomputer/cli model connect ${provider} --code ${code}`
+  return `npx -y @opencomputer/cli@latest model connect ${provider} --code ${code}`
 }
 
 export async function disconnectCodexSubscription() {
   await apiFetch('/managed-agents/computer/agent/codex', { method: 'DELETE' })
+}
+
+// The organization's model API keys: sessions with no member's subscription run
+// on them, Claude Code threads on the Anthropic key and Codex threads on the
+// OpenAI key. Only an admin can set or clear one; reads show the last four.
+export type OrgKeyProvider = 'anthropic' | 'openai'
+
+export const orgModelKeySchema = z.union([
+  z.object({ set: z.literal(false) }),
+  z.object({ set: z.literal(true), last4: z.string(), setAt: z.string() }),
+])
+
+export type OrgModelKey = z.infer<typeof orgModelKeySchema>
+
+export const orgModelKeyQueryKey = ['managed-computer', 'model-key'] as const
+
+export async function getOrgModelKeys() {
+  return (
+    await apiFetch(
+      '/managed-agents/computer/model-key',
+      undefined,
+      z.object({
+        keys: z.object({
+          anthropic: orgModelKeySchema,
+          openai: orgModelKeySchema,
+        }),
+      }),
+    )
+  ).keys
+}
+
+export async function setOrgModelKey(provider: OrgKeyProvider, key: string) {
+  return (
+    await apiFetch(
+      `/managed-agents/computer/model-key/${provider}`,
+      { method: 'PUT', body: JSON.stringify({ key }) },
+      z.object({ key: orgModelKeySchema }),
+    )
+  ).key
+}
+
+export async function clearOrgModelKey(provider: OrgKeyProvider) {
+  await apiFetch(`/managed-agents/computer/model-key/${provider}`, {
+    method: 'DELETE',
+  })
+}
+
+// The organization's model fallbacks (work 164): an ordered list per provider,
+// each an API key or (Claude only) a subscription token; members without a
+// subscription of their own run on the first healthy one. Every member reads
+// the lists (last four only); `canManage` says whether this person may change
+// them. A rate-limited fallback is skipped until `limitedUntil`, a rejected one
+// until an admin removes it.
+export const orgFallbackSchema = z.object({
+  id: z.string(),
+  kind: z.enum(['api_key', 'subscription']),
+  label: z.string(),
+  last4: z.string(),
+  addedBy: z.string().optional(),
+  setAt: z.string(),
+  health: z.enum(['serving', 'standby', 'limited', 'invalid']),
+  limitedUntil: z.string().optional(),
+})
+
+export type OrgFallback = z.infer<typeof orgFallbackSchema>
+export type OrgFallbackKind = OrgFallback['kind']
+
+const orgFallbacksSchema = z.object({
+  fallbacks: z.object({
+    anthropic: z.array(orgFallbackSchema),
+    openai: z.array(orgFallbackSchema),
+  }),
+  canManage: z.boolean(),
+})
+
+export type OrgFallbacks = z.infer<typeof orgFallbacksSchema>
+
+export const orgFallbacksQueryKey = [
+  'managed-computer',
+  'model-fallbacks',
+] as const
+
+export async function getOrgFallbacks() {
+  return apiFetch(
+    '/managed-agents/computer/model-fallbacks',
+    undefined,
+    orgFallbacksSchema,
+  )
+}
+
+export async function addOrgFallback(
+  provider: OrgKeyProvider,
+  input: { kind: OrgFallbackKind; label?: string; key: string },
+) {
+  return (
+    await apiFetch(
+      `/managed-agents/computer/model-fallbacks/${provider}`,
+      { method: 'POST', body: JSON.stringify(input) },
+      z.object({ fallback: orgFallbackSchema }),
+    )
+  ).fallback
+}
+
+export async function reorderOrgFallbacks(
+  provider: OrgKeyProvider,
+  ids: string[],
+) {
+  return (
+    await apiFetch(
+      `/managed-agents/computer/model-fallbacks/${provider}/order`,
+      { method: 'PUT', body: JSON.stringify({ ids }) },
+      z.object({ fallbacks: z.array(orgFallbackSchema) }),
+    )
+  ).fallbacks
+}
+
+export async function renameOrgFallback(id: string, label: string) {
+  return (
+    await apiFetch(
+      `/managed-agents/computer/model-fallbacks/${id}`,
+      { method: 'PATCH', body: JSON.stringify({ label }) },
+      z.object({ fallback: orgFallbackSchema }),
+    )
+  ).fallback
+}
+
+export async function removeOrgFallback(id: string) {
+  await apiFetch(`/managed-agents/computer/model-fallbacks/${id}`, {
+    method: 'DELETE',
+  })
 }

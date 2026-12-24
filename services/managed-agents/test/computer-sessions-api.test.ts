@@ -6,13 +6,15 @@ import { matchApiRoute } from "../src/http/api/route-table.js";
 import { writeParams } from "../src/http/api/session-input.js";
 import { ComputerKeys } from "../src/actors/computer/held-for-org/keys/keys.js";
 import type { CalvinGatewayToHost } from "../src/host-protocol/frames.js";
-import type { CalvinPerson } from "../src/host-protocol/person.js";
+import { type CalvinPerson, personForMember } from "../src/host-protocol/person.js";
 import type { AppendResult, EpochTail, RecoverInput, RecoverResult } from "../src/actors/session-log/contract.js";
 import type { ApiRequest } from "../src/actors/computer/contract.js";
 import {
   ComputerSessionsApi,
+  type Ahead,
   GAP_CLOSE_INTERVAL_MS,
   RECOVER_AFTER_MS,
+  PREPARE_WAITS_MS,
 } from "../src/actors/computer/session-drain.js";
 import { ApiTelemetry } from "../src/actors/computer/telemetry/api.js";
 import { createTelemetry } from "../src/telemetry/emitter.js";
@@ -159,7 +161,7 @@ const event = (seq: number, sessionId = SID): ApiEvent => ({
   data: {},
 });
 
-function fixture(options: { protocol?: number | null; status?: "ready" | "asleep" | "not_set_up"; admitted?: boolean | "throws"; ticketKey?: boolean; wireUrl?: string; events?: Record<string, any>[]; telemetry?: ApiTelemetry; routeSession?: SessionsApiDeps["routeSession"]; secretsFor?: SessionsApiDeps["secretsFor"] } = {}) {
+function fixture(options: { protocol?: number | null; status?: "ready" | "asleep" | "not_set_up"; admitted?: boolean | "throws"; ticketKey?: boolean; wireUrl?: string; events?: Record<string, any>[]; telemetry?: ApiTelemetry; ahead?: Ahead; routeSession?: SessionsApiDeps["routeSession"]; planRefusal?: string; secretsFor?: SessionsApiDeps["secretsFor"] } = {}) {
   const sql = sqlStorage();
   sql.exec(`
     CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -181,7 +183,7 @@ function fixture(options: { protocol?: number | null; status?: "ready" | "asleep
   const recovers: number[] = [];
   const pendingWork: Promise<unknown>[] = [];
   let clock = 1_800_000_000_000;
-  const state = { protocol: options.protocol === undefined ? 6 : options.protocol, wakes: 0, admissions: [] as string[], otherOwed: [] as Array<[string, unknown]>, links: new Map<string, string>() };
+  const state = { protocol: options.protocol === undefined ? 6 : options.protocol, wakes: 0, aheads: 0, admissions: [] as string[], otherOwed: [] as Array<[string, unknown]>, links: new Map<string, string>() };
   const settings = new Map<string, string>();
   const env = {
     SESSION_LOG: { getByName: (id: string) => logOf(id) },
@@ -219,10 +221,15 @@ function fixture(options: { protocol?: number | null; status?: "ready" | "asleep
       state.wakes++;
     },
     computerStatus: () => options.status ?? "ready",
+    planRefusal: async () => options.planRefusal,
     admitted: async (row) => {
       state.admissions.push(row.sessionId);
       if (options.admitted === "throws") throw new Error("billing down");
-      return options.admitted ?? true;
+      return options.admitted === false ? { refused: "Your organization is out of credits." } : true;
+    },
+    wakeAhead: async () => {
+      state.aheads++;
+      return options.ahead ?? "up";
     },
     sendOwed: async (call, body) => void state.otherOwed.push([call, body]),
     slackPerson: (slackUserId): CalvinPerson => ({ slackUserId, name: "Owner", gitName: "Owner via Computer", gitEmail: "owner@example.com" }) as CalvinPerson,
@@ -410,6 +417,21 @@ describe("writes: every one through the inbox and the drain (spec 36.2, 36.3)", 
     expect(f.frames("api")[0]!.actor.via).toBe("app");
   });
 
+  it("a Slack turn routes its model as the Slack user who posted it; a body from any other caller names nobody", async () => {
+    const routed: Array<[string | undefined, string | undefined]> = [];
+    const f = fixture({ routeSession: async (session, member, slackUser) => (routed.push([member, slackUser]), { session }) });
+    await created(f);
+    f.answers.set("turns.send", () => ({ result: { turn: {}, delivery: "started", duplicate: false, seq: 1 } }));
+    const fromSlack = { ...entry("tn_4m8q2x7c1v9b", "turn", { input: "hi", slack: { userId: "U2" } }), actor: { subject: "usr_linked", kind: "member" as const, via: "slack" as const, admin: false } };
+    f.logOf(SID).entries = [fromSlack, entry("tn_4m8q2x7c1v9c", "turn", { input: "hi", slack: { userId: "U1" } })];
+    await f.api.drain(SID);
+    // The deliveries' routes (a `start` before them routes as the owner).
+    expect(routed.slice(-2)).toEqual([
+      ["usr_linked", "U2"],
+      [OWNER, undefined],
+    ]);
+  });
+
   it("a session's runner resumes its conversation: the reported sdkSessionId rides on the frame's session", async () => {
     const f = fixture();
     await created(f);
@@ -457,6 +479,16 @@ describe("writes: every one through the inbox and the drain (spec 36.2, 36.3)", 
     expect(f.logOf(SID).outcomes).toEqual([{ id: "ie_0000000000000001", outcome: { ok: false, code: "insufficient_credits", message: "Your organization is out of credits." } }]);
     expect(f.state.wakes).toBe(0);
     expect(f.api.owes()).toBe(true); // the runner's `start` still waits for a host; it wakes nothing
+  });
+
+  it("a trial with no plan connected is refused before its computer is woken, whatever its credits", async () => {
+    const f = fixture({ planRefusal: "Connect your Claude or ChatGPT plan.", protocol: null, status: "asleep" });
+    await created(f);
+    f.logOf(SID).entries = [entry("ie_0000000000000001", "turn", { input: "hi" })];
+    await f.api.drain(SID);
+    await Promise.all(f.pending());
+    expect(f.logOf(SID).outcomes).toEqual([{ id: "ie_0000000000000001", outcome: { ok: false, code: "model_refused", message: "Connect your Claude or ChatGPT plan." } }]);
+    expect(f.state.wakes).toBe(0);
   });
 
   it("refused turns leave the entries that spend nothing, and those still wake the machine", async () => {
@@ -765,6 +797,39 @@ describe("telemetry hooks (work 084 instrumentation): one event per unit of work
     expect(r.events[0]!.data).toHaveProperty("do_pre_ms");
     expect(r.events[1]!.data).toMatchObject({ kind: "gap_4010", epoch: 1 });
     expect(r.events[2]).toMatchObject({ outcome: "failed", error_code: "gap" });
+  });
+
+  it("prepare asks a running machine for the caller's clones, and says what became of it on prepare.asked", async () => {
+    const r = recorded();
+    const ask = async (options: Parameters<typeof fixture>[0], by = caller()) => {
+      const f = fixture({ telemetry: r.telemetry, ...options });
+      const reply = await f.api.handle(by, { op: "prepare" });
+      expect(reply.status).toBe(202);
+      await tick();
+      return { ...(reply.body as object), result: r.events.filter((e) => e.event_name === "prepare.asked").at(-1)!.data.result, aheads: f.state.aheads, frames: f.frames("refresh-clones") };
+    };
+    const c = caller();
+    const agent: ApiRequest = { ...c, principal: { ...c.principal, kind: "agent", via: "agent", audiences: [], session: SID } };
+    expect(await ask({})).toEqual({ computer: "up", result: "asked", aheads: 1, frames: [{ t: "refresh-clones", person: personForMember(OWNER).dir }] });
+    expect(await ask({ protocol: null })).toEqual({ computer: "up", result: "starting", aheads: 1, frames: [] });
+    for (const ahead of ["waking", "asleep", "not_set_up"] as const) expect(await ask({ protocol: null, ahead })).toEqual({ computer: ahead, result: ahead, aheads: 1, frames: [] });
+    expect(await ask({}, agent)).toEqual({ computer: null, result: "not_member", aheads: 0, frames: [] });
+  });
+
+  it("who typed while the machine woke is told to its host at hello, once, and not when that is long ago", async () => {
+    const f = fixture({ protocol: null, ahead: "waking" });
+    await f.api.handle(caller(), { op: "prepare" });
+    await f.api.handle(caller(), { op: "prepare" });
+    f.state.protocol = 6;
+    f.api.onHello();
+    f.api.onHello();
+    expect(f.frames("refresh-clones")).toEqual([{ t: "refresh-clones", person: personForMember(OWNER).dir }]);
+    f.state.protocol = null;
+    await f.api.handle(caller(), { op: "prepare" });
+    f.advance(PREPARE_WAITS_MS);
+    f.state.protocol = 6;
+    f.api.onHello();
+    expect(f.frames("refresh-clones")).toHaveLength(1);
   });
 
   it("a ticket is one ticket.minted", async () => {

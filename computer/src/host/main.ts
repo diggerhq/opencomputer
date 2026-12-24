@@ -45,8 +45,10 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import type net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
-import { mkdirSync } from 'node:fs';
-import { HOST_DATA, HOST_RUN, HOST_TOKEN_SOCKET, MODEL_SOCKET, PROTOCOL_VERSION } from '../protocol.js';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { HOST_DATA, HOST_RUN, HOST_TOKEN_SOCKET, MODEL_SOCKET, PROTOCOL_MIN, PROTOCOL_VERSION } from '../protocol.js';
+import { askCi } from '../ci-protocol.js';
+import { ciLink } from './ci-link.js';
 import { codexBin } from '../runner-env.js';
 import { prereadCodex } from './codex-preread.js';
 import type {
@@ -65,6 +67,7 @@ import {
   configureAsRunner,
   fetchRepo,
   prepareInBackground,
+  refreshClones,
   observeWorkspaces,
   oldestFetchAgeS,
   startHousekeeping,
@@ -93,6 +96,7 @@ import { gatewayLink } from './gateway-link.js';
 import { ofAnotherRelease, updateOnClose, updateOnWelcome } from './release.js';
 import { gatewayUpdates } from './gateway-updates.js';
 import { callRunner as call } from './runner-call.js';
+import { relayed } from './spare-frames.js';
 import { apiHost, type StartOptions } from './api-host.js';
 import { wireFor } from './api-wire.js';
 import { sandboxHost, sandboxWorkspace } from './sandbox/host.js';
@@ -185,7 +189,7 @@ const sandbox = LAUNCH === 'podman'
   ? sandboxHost({ env, image: config.image, abi: config.imageAbi, systemdRun: config.systemdRun, run: HOST_RUN, data: HOST_DATA, root: ROOT, version: VERSION, tm,
       modelSocket: config.modelSocket ?? MODEL_SOCKET, models: subs,
       mint: (spec, id, run) => api.mint(spec, id, run), serveTokens: runnerSockets,
-      serveHelper: (socket, allowed) => tokens.serveHelper(socket, allowed), running: (id) => allRunners().some((r) => r.id === id),
+      serveHelper: (socket, allowed, memory) => tokens.serveHelper(socket, allowed, memory), running: (id) => allRunners().some((r) => r.id === id),
       adopt: (record, run, sock) => starts.adopt(record.id, sock, { verify: true, sandbox: { record, run } }),
       unpreview: (name, from) => previews.forget(name, from), sweepAgeMs: config.sweepAgeMs })
   : undefined;
@@ -239,12 +243,14 @@ async function onRunner(r: Runner, m: RunnerToHost) {
       return pool.changed(r);
     case 'reply':
       return r.calls.get(m.id)?.(m);
-    case 'secret-request': {
+    case 'secret-request':
+    case 'connection-request': {
       // The ids are UUIDs, so the runner's id carries through to the gateway and back.
-      if (!link.connected) return send(r.sock, { t: 'secret-asked', id: m.id, error: 'gateway not connected' } satisfies HostToRunner);
+      const answer = m.t === 'secret-request' ? 'secret-asked' : 'connection-asked';
+      if (!link.connected) return send(r.sock, { t: answer, id: m.id, error: 'gateway not connected' } satisfies HostToRunner);
       spawning.set(m.id, r);
       setTimeout(() => spawning.delete(m.id), 60_000).unref();
-      return toGateway({ ...m, from: r.key });
+      return toGateway(relayed(m, r.key));
     }
     case 'preview': // the host probes the port between the gateway's answer and the runner's (previews.ts)
     case 'unpreview': return previews.request(r.key, m, r.sandbox?.record.id).then((a) => send(r.sock, a satisfies HostToRunner));
@@ -306,6 +312,7 @@ const link = gatewayLink({
 function toGateway(m: HostToGateway) {
   link.send(m);
 }
+const ci = ciLink({ ask: (req) => askCi(req), send: toGateway, want: (state) => writeFileSync(path.join(HOST_RUN, 'ci-want'), `${state}\n`), warn: (m) => log.warn(m) });
 const api = apiHost({ dataDir: HOST_DATA, stateDir: path.join(HOST_DATA, 'host-api'), runDir: path.join(HOST_RUN, 'host-api'),
   send: (m) => link.open && (link.send(m), true), buffered: () => link.buffered, start: startSession, retire: retireRunner,
   dial: LAUNCH === 'podman' ? checkedDial({ uid: runnerUser(RUNNER_USER)?.uid }) : undefined, // a container's sockets are its user's (checked-socket.ts)
@@ -319,7 +326,8 @@ setInterval(() => {
 }, 5 * 60_000).unref(); // the gateway grows /data near capacity (work 071)
 
 async function onGateway(m: GatewayToHost) {
-  if (m.t === 'welcome' && updateOnWelcome(m.protocol, PROTOCOL_VERSION, HOST_RUN)) return link.refuse(); // one protocol, both sides (release.ts)
+  if (m.t === 'welcome' && updateOnWelcome(m.protocol, PROTOCOL_VERSION, HOST_RUN, undefined, PROTOCOL_MIN)) return link.refuse(); // PROTOCOL_MIN to ours (release.ts)
+  if (ci.onGateway(m)) return; // `ci-assign`, `ci-status`, `ci-drain`, `ci-marker` (work 168, ci-link.ts)
   if (subs.onGateway(m)) return; // `model`, `model-request` (work 097); reads `models` from `welcome` and `credentials`
   if (await api.onGateway(m)) return; // `start`, `api`, `journal-ack`, `access`, `revoked` (work 084, api-host.ts)
   switch (m.t) {
@@ -351,6 +359,11 @@ async function onGateway(m: GatewayToHost) {
       if (r) send(r.sock, { t: 'secrets', secrets: m.secrets } satisfies HostToRunner);
       return;
     }
+    case 'connection-granted': {
+      const r = runners.get(m.sessionKey);
+      if (r) send(r.sock, { t: 'connection-granted', service: m.service } satisfies HostToRunner);
+      return;
+    }
     case 'pushed':
       // Only a push to the branch forks start from fetches (not sessions' own sp/* branches).
       if (!workspacesEnabled()) return;
@@ -358,9 +371,14 @@ async function onGateway(m: GatewayToHost) {
         (n) => n && log.info(`pushed ${m.repo} ${m.ref}: fetched ${n} clone(s)`),
         (e) => log.warn(`fetch ${m.repo}:`, e?.message ?? e),
       );
+    case 'refresh-clones':
+      // Someone is typing a new thread's first message: their clones are fetched now, not once it is sent.
+      if (!workspacesEnabled()) return;
+      return void refreshClones({ dir: m.person }).catch((e) => log.warn('refresh-clones:', e?.message ?? e));
     case 'token':
       return tokens.answer(m);
-    case 'secret-asked': {
+    case 'secret-asked':
+    case 'connection-asked': {
       const r = spawning.get(m.id);
       spawning.delete(m.id);
       if (r) send(r.sock, m satisfies HostToRunner);

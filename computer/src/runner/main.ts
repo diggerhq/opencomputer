@@ -60,12 +60,15 @@ import type {
   RunnerSpec,
   RunnerToHost,
   SecretRequest,
+  ConnectionRequest,
   SessionReport,
   PreviewToolResult,
 } from '../protocol.js';
 import { log } from '../log.js';
 import { askKey, cloudApi } from './cloud.js';
+import { anchoredApi } from './anchor.js';
 import type { Work } from './work.js';
+import { endDevices } from './device.js';
 import { fileResult } from './work-tools.js';
 import { createTelemetry } from '../telemetry/emitter.js';
 import type { Dimensions } from '../telemetry/envelope.js';
@@ -221,9 +224,10 @@ const previews = servedPreviews(env.SP_PREVIEW_SOCKET, {
   preview: (req) => askGateway<PreviewToolResult>((id) => ({ t: 'preview', id, req })),
   unpreview: (name) => askGateway<unknown>((id) => ({ t: 'unpreview', id, req: { name } })).then(() => {}),
 });
-// The public API as this session's agent (section 41): the key is the token socket's, bound to the session.
+// The public API as this session's agent (section 41): the key is the token socket's, bound to the session. What a
+// tool call sends carries that call's anchor (design 026 5.1), from the tap of the session's API writer.
 const work: Work = {
-  api: cloudApi({ key: () => askKey(env.SP_TOKEN_SOCKET!) }),
+  api: anchoredApi(cloudApi({ key: () => askKey(env.SP_TOKEN_SOCKET!) }), () => api?.api.tap.anchors),
   session: () => {
     if (!ss?.sessionId) throw new Error('this session has no id on the API yet');
     return { id: ss.sessionId, role: ss.role, ...(isSlackSpec(ss) && ss.teamId && ss.threadTs && { slackThread: `${ss.teamId}:${ss.channel}:${ss.threadTs}` }) };
@@ -253,6 +257,7 @@ const hooks: SessionHooks = {
   secrets,
   guard,
   requestSecret,
+  requestConnection,
   turns,
 };
 
@@ -265,7 +270,7 @@ async function retitle() {
   const sid = s?.info.sdkSessionId;
   if (titling || titled || !sid || !s || !(s.thread.slack || api) || api?.api.renamed) return;
   titling = true;
-  const named = ss?.harness === 'codex' ? codex?.name?.() : nameSession(sid, s.info.cwd);
+  const named = ss?.harness === 'codex' ? codex?.name?.(s.info.title) : nameSession(sid, s.info.cwd, s.info.title);
   const r = await Promise.resolve(named).finally(() => (titling = false));
   titled = !!r?.done;
   if (!r?.title || r.title === s.info.title || api?.api.renamed) return;
@@ -337,7 +342,9 @@ let api: AttachedApi | undefined;
 /** The session's API writer (work 084): takes the journal's lock, serves the API socket. */
 async function link(b: Bound, a: RunnerApi | undefined = spec.api) {
   if (!a?.token || !s || api) return;
-  api = await attachApi(a, s, { owner: b.owner, spec: b, redact: (t) => guard.redact(secrets.redact(t)), suspend: () => ((exiting = true), quit()), slack: slackMessage, attachments: apiAttachments, telemetry });
+  // A suspend ends the session, so its devices stop first (device.ts endDevices). An idle exit or a restart
+  // does not: Limrun's inactivity timeout ends an unused device, and the edge stops them when the thread is done.
+  api = await attachApi(a, s, { owner: b.owner, spec: b, redact: (t) => guard.redact(secrets.redact(t)), suspend: () => ((exiting = true), void endDevices(work).finally(quit)), slack: slackMessage, attachments: apiAttachments, refusal: () => sub.refusal(), telemetry });
   // A resume on a machine without them: the API attachments the conversation named come back at their paths, off the turn.
   if (b.sessionId) void restoreAttachments(b.sessionId, { api: work.api }, attachmentsOf(b)).catch((e) => log.warn('attachments: not restored:', e?.message ?? e));
 }
@@ -435,7 +442,7 @@ async function handle(text: string, m: SlackTurn, from: SentFrom) {
   exiting = false; // new work cancels a pending idle exit
   // The owner rule (section 40.11): the session's owner, or someone who may write to it (SessionLog let the message in).
   const owner = !ss.owner.slackUserId || m.userId === ss.owner.slackUserId;
-  if (text.startsWith('!')) {
+  if (text.startsWith('!') && !text.startsWith('!!')) {
     if (!owner && commandAction(text) === 'settings') await s.say(`<@${m.userId}> only the session's owner can use \`!${commandWord(text)}\`.`);
     else await s.command(text, m.userId);
     return clearFeedback(m.ts);
@@ -475,20 +482,27 @@ function checkout(repos: string[]) {
   return checkouts.ask((id) => ({ t: 'checkout', id, repos }), (m) => answered(m, 'checkout failed'));
 }
 
-// request_secret: the gateway posts a button in the thread and answers through the host.
-const secretAsks = new Waiters<RunnerToHost, { error?: string }>({ send: toHost, ms: 30_000, late: 'no answer from the gateway within 30 s' });
+// request_secret and request_connection: the gateway posts a button in the thread and answers through the host.
+const asks = new Waiters<RunnerToHost, { error?: string }>({ send: toHost, ms: 30_000, late: 'no answer from the gateway within 30 s' });
+const refused = (m: { error?: string }) => {
+  if (m.error) throw new Error(m.error);
+};
 function requestSecret(req: SecretRequest) {
   if (ss?.kind === 'api') {
     if (!api) return Promise.reject(new Error('The session API is not ready'));
     api.api.tap.asks.open({ kind: 'secret', secret: { name: req.name, purpose: req.reason, file: !!req.file } }, () => {});
     return Promise.resolve();
   }
-  return secretAsks.ask(
-    (id) => ({ t: 'secret-request', id, req }),
-    (m) => {
-      if (m.error) throw new Error(m.error);
-    },
-  );
+  return asks.ask((id) => ({ t: 'secret-request', id, req }), refused);
+}
+function requestConnection(req: ConnectionRequest) {
+  // Slack: a Grant button in the thread (work 080). An API session: an ask the app draws as a Connect card.
+  if (ss?.kind === 'api') {
+    if (!api) return Promise.reject(new Error('The session API is not ready'));
+    api.api.tap.asks.open({ kind: 'connection', connection: { service: req.service, reason: req.reason } }, () => {});
+    return Promise.resolve();
+  }
+  return asks.ask((id) => ({ t: 'connection-request', id, req }), refused);
 }
 
 async function onHost(m: HostToRunner) {
@@ -512,8 +526,11 @@ async function onHost(m: HostToRunner) {
       secrets.apply(m.secrets);
       return api?.api.tap.asks.secretsSet(m.secrets.map((secret) => secret.name));
     case 'preview-ports': return previews.restore(m.ports); // after a resume: its previews answer again without a new `preview` (work 103)
+    case 'connection-granted':
+      return api?.api.tap.asks.connectionGranted(m.service);
     case 'secret-asked':
-      return secretAsks.answer(m.id, m);
+    case 'connection-asked':
+      return asks.answer(m.id, m);
     case 'checked-out':
       return checkouts.answer(m.id, m);
     case 'exit': // with `ms` (retired): its turn is interrupted, and it quits after `ms` even if busy, ending its own harness (the host may not signal it)

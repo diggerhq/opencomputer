@@ -121,7 +121,7 @@ GO_VERSION="${GO_VERSION:-}"
 NODE_MAJOR="${NODE_MAJOR:-24}"
 PLAYWRIGHT_VERSION="${PLAYWRIGHT_VERSION:-1.64.1}"
 # Pinned: the Codex harness speaks this version's app-server protocol (work 082; src/runner/harness/codex/).
-CODEX_VERSION="${CODEX_VERSION:-0.170.0}"
+CODEX_VERSION="${CODEX_VERSION:-0.179.0}"
 INSTALL_DOCKER="${INSTALL_DOCKER:-0}"
 CODE_ONLY="${CODE_ONLY:-0}"
 
@@ -678,6 +678,12 @@ EOF
 # the runners slice and the host agent's MemoryMax.
 AGENT_UID="$AGENT_UID" bash "$SP_CURRENT/deploy/vm/limits.sh" install
 
+# Sessions cannot resolve public file-drop and paste hosts (tmpfiles.org and
+# the like): an agent once uploaded a person's files to one for a download
+# link. A local resolver answers NXDOMAIN for them, and a nat rule sends the
+# agent's DNS to it; it fails open (deploy/vm/dns-deny.sh).
+AGENT_UID="$AGENT_UID" bash "$SP_CURRENT/deploy/vm/dns-deny.sh" install
+
 # /data grows online when its disk is made bigger (Premium SSD v2 grows without
 # a reboot): a timer extends the ext4 to the disk; never formats, a no-op when
 # sizes match (deploy/vm/grow-data.sh).
@@ -695,6 +701,14 @@ bash "$SP_CURRENT/deploy/vm/self-update.sh" install
 # starts no session until a release passes.
 AGENT_USER="$AGENT_USER" SP_CURRENT="$SP_CURRENT" bash "$SP_CURRENT/deploy/vm/modelproxy.sh" install \
   || warn "oc-modelproxy not updated: the installed one, if any, keeps serving; without one no session starts"
+
+# CI runners (work 168): Cloud Hypervisor, its firmware and the oc-ci service,
+# installed and checked on every computer, but started, and ci.slice carved out
+# of the sessions' limits (limits.sh), only where CI is on
+# (/etc/opencomputer/ci.enabled; deploy/vm/ci-runner.sh). A failure here is
+# CI's alone: sessions do not depend on any of it.
+AGENT_USER="$AGENT_USER" SP_CURRENT="$SP_CURRENT" bash "$SP_CURRENT/deploy/vm/ci-runner.sh" install \
+  || warn "CI runner support not installed or not updated (deploy/vm/ci-runner.sh); sessions are unaffected"
 
 # The host agent: a system service running as the agent user. KillMode is the
 # default (control-group) on purpose: runners are NOT in this unit's cgroup

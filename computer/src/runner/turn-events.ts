@@ -47,6 +47,12 @@ interface Turn {
   sentAt: number;
 }
 
+/** A message pushed: its delivery's trace, and the API's id of the turn it starts, when its sender named one. */
+interface Delivery {
+  trace?: TraceContext;
+  publicId?: string;
+}
+
 const SEEN_TRACES = 500;
 const PART_EVENT = { names: 'names.resolved', intro: 'intro.posted', attachments: 'attachments.fetched' } as const;
 
@@ -54,9 +60,9 @@ export class TurnEvents {
   private seen = new Set<string>();
   /** The delivery being handled, until it is pushed. */
   private current?: TraceContext;
-  private queue: (TraceContext | undefined)[] = [];
+  private queue: Delivery[] = [];
   /** Steers pushed into the running turn and not yet carried back to the model with a tool result. */
-  private steers: (TraceContext | undefined)[] = [];
+  private steers: Delivery[] = [];
   /** Bash calls awaiting their result: what each command was for (command-kinds.ts); comma-joined on `tool.completed`. */
   private kinds = new Map<string, CommandKind[]>();
   /** Tool calls started and not yet completed, so a file a script posts can name the call it ran in. */
@@ -106,14 +112,14 @@ export class TurnEvents {
     }
   }
 
-  /** The current delivery went into the inbox: a steer joins the running turn, anything else waits for one. */
-  pushed(steer: boolean) {
+  /** The current delivery went into the inbox: a steer joins the running turn, anything else waits for one. `by`: who wrote it (026 5.7); `publicId`: the turn's API id. */
+  pushed(steer: boolean, by: 'person' | 'agent' = 'person', publicId?: string) {
     const trace = this.current;
     this.current = undefined;
     const joins = steer && this.turn ? this.turn : undefined;
-    this.t.emit('prompt.pushed', { ...traceFields(trace), ...(joins ? { turn_id: joins.id } : {}), data: { steer: !!joins } });
-    if (joins) return void this.steers.push(trace);
-    this.queue.push(trace);
+    this.t.emit('prompt.pushed', { ...traceFields(trace), ...(joins ? { turn_id: joins.id } : {}), data: { steer: !!joins, by } });
+    if (joins) return void this.steers.push({ trace });
+    this.queue.push({ trace, publicId });
     if (!this.turn) this.begin();
   }
 
@@ -297,19 +303,19 @@ export class TurnEvents {
   // ---------------------------------------------------------------- internals
 
   private begin() {
-    const trace = this.queue.shift();
+    const { trace, publicId } = this.queue.shift() ?? {};
     const now = this.wall();
     const turn: Turn = { id: uuidv7(now), seq: ++this.seq, trace, sentAt: trace?.sentAt ?? now };
     this.turn = turn;
     const clients = this.ctx.apiClients?.();
     const api = clients !== undefined; // splits K1-K6 by protocol and attached clients (Q1)
-    this.t.emit('turn.started', { ...this.fields(turn), data: { turn_seq: turn.seq, host_protocol: api ? 4 : 3, api, api_clients: clients ?? 0 } });
+    this.t.emit('turn.started', { ...this.fields(turn), data: { turn_seq: turn.seq, host_protocol: api ? 4 : 3, api, api_clients: clients ?? 0, ...(publicId ? { public_turn_id: publicId } : {}) } });
   }
 
   /** Model output: a turn is open from here on. */
   private onStream(e: Extract<HarnessEvent, { t: 'request' | 'block' | 'live' }>) {
     // Output with no turn open: the harness started one on its own; report it without a trace.
-    if (!this.turn) (this.queue.unshift(undefined), this.begin());
+    if (!this.turn) (this.queue.unshift({}), this.begin());
     const turn = this.turn!;
     if (e.t === 'request') {
       const u = e.usage;

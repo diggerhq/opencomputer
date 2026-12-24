@@ -4,6 +4,9 @@ import posthog from 'posthog-js'
 import { getMe, refreshSession, switchOrg as switchOrgApi } from '../api/client'
 import { ApiError } from '../api/errors'
 import { AuthContext, ME_QUERY_KEY } from './useAuth'
+import { clearFunnelContext, setFunnelContext } from '../lib/funnel-analytics'
+import { forgetSession, holdMe } from '../lib/held-session'
+import { setMetaOrg } from '../lib/meta-pixel'
 
 // Session cookies carry a fixed 8h expiry. Re-mint one whenever the user
 // comes back to the tab (and on load), throttled so a flurry of focus events
@@ -36,6 +39,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     query.error instanceof ApiError && query.error.status === 401
   const user = unauthorized ? null : (query.data ?? null)
 
+  // Kept on the device for the next visit once `/me` itself has said it.
+  const answered = query.isFetchedAfterMount ? query.data : undefined
+  useEffect(() => {
+    if (unauthorized) forgetSession()
+    else if (answered) holdMe(answered)
+  }, [unauthorized, answered])
+
   useEffect(() => {
     if (!user) return
     refreshSessionThrottled()
@@ -54,6 +64,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (user?.id) {
       posthog.identify(user.id, { email: user.email, org_id: user.orgId })
+      if (user.orgId) {
+        posthog.group('organization', user.orgId, { org_id: user.orgId })
+      }
+      setFunnelContext({ orgId: user.orgId, memberSince: user.memberSince })
+      setMetaOrg(user.orgId)
+    } else {
+      clearFunnelContext()
+      setMetaOrg(undefined)
     }
   }, [user])
 

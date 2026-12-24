@@ -20,7 +20,7 @@ type FromMain =
 export interface Bridge {
   send(msg: Record<string, unknown>): void
   on(cb: (msg: FromMain) => void): void
-  host: { platform: 'desktop'; principal: Principal; name?: string }
+  host: { platform: 'desktop'; api?: number; principal: Principal; name?: string; hotkey?: string; web?: string }
 }
 
 declare global {
@@ -50,13 +50,19 @@ export function desktopHost(oc: Bridge): Host {
     } else if (m.t === 'open') open(m.target)
     else if (m.t === 'answer') answer(m)
     // Another person's rows must never show: start again as whoever it is now.
-    else if (m.t === 'principal' || m.t === 'signed-out') location.reload()
+    // Signed out, the shell takes the window to its sign-in page; a reload
+    // here would race that and come back as a blank app with no principal.
+    else if (m.t === 'principal') location.reload()
   })
 
   return {
     platform: 'desktop',
     principal: oc.host.principal,
     name: oc.host.name,
+    hotkey: oc.host.hotkey,
+    // Older shells don't say where the web app is; those get no billing or connections link.
+    billing: oc.host.web ? `${oc.host.web}/billing` : undefined,
+    connections: oc.host.web ? `${oc.host.web}/managed-agents/connections` : undefined,
     // The shell answers `/api` only to its own page, which says so (spec 24.2).
     api: {
       fetch(path, init) {
@@ -83,7 +89,10 @@ export function desktopHost(oc: Bridge): Host {
     },
     notify: (n) => oc.send({ t: 'notify', n }),
     badge: (count) => oc.send({ t: 'badge', count }),
+    ready: () => oc.send({ t: 'ready' }),
+    busy: (busy) => oc.send({ t: 'busy', busy }),
     openExternal: (url) => oc.send({ t: 'open.external', url }),
+    signOut: () => oc.send({ t: 'signout' }),
     onOpen(cb) {
       open = cb
     },
@@ -107,7 +116,12 @@ export function desktopHost(oc: Bridge): Host {
       set(l) {
         loc = l
         const path = l.thread ? `/t/${l.thread}` : l.track ? `/k/${l.track}` : l.start ? '/new' : '/'
-        oc.send({ t: 'location', path: l.result ? `${path}?r=${l.result}` : path })
+        const q = new URLSearchParams()
+        if (l.result) q.set('r', l.result)
+        if (l.thread && l.at !== null) q.set('at', String(l.at))
+        if (l.thread && l.call) q.set('call', l.call)
+        const qs = q.toString()
+        oc.send({ t: 'location', path: qs ? `${path}?${qs}` : path })
       },
       onChange(cb) {
         moved.add(cb)

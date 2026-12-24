@@ -581,6 +581,10 @@ export async function proxyManagedGoogleAccountRequest(
   input: ConnectionRequestInput,
 ): Promise<ConnectionRequestResult> {
   toolkitForGoogleService(input.service);
+  // As for a direct Google call: a path on the provider's API, never a URL of its own.
+  if (!input.path.startsWith("/") || input.path.startsWith("//") || input.path.includes("\\")) {
+    throw new Error("Connection request path must be relative");
+  }
   const method = (input.method ?? "GET").toUpperCase();
   if (!["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD"].includes(method)) {
     throw new Error(`HTTP method ${method} is not supported`);
@@ -618,13 +622,17 @@ export async function proxyManagedGoogleAccountRequest(
       }),
     },
   );
+  const responseBody =
+    typeof result.data === "string"
+      ? result.data
+      : JSON.stringify(result.data ?? null);
+  if (responseBody.length > 4_000_000) {
+    throw new Error("Connection response exceeds 4000000 bytes");
+  }
   return {
     status: result.status,
     headers: result.headers ?? {},
-    body:
-      typeof result.data === "string"
-        ? result.data
-        : JSON.stringify(result.data ?? null),
+    body: responseBody,
   };
 }
 

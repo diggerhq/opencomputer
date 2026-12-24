@@ -18,7 +18,7 @@
 // content. Adding an event or a key here is the whole schema change: the
 // Tinybird column is the JSON `data` string.
 
-import { APP_TURN_HOPS, APP_TURN_NUMBERS } from './app-turn.js';
+import { APP_OPEN_NUMBERS, APP_TURN_HOPS, APP_TURN_NUMBERS } from './app-turn.js';
 
 // `edge`, `session` and `workerd`: serverless agent sessions (work 073), bluecode only.
 /** calvin api/cli-telemetry.ts CLI_COMMON: keys the host adds to every `cli.*` event. */
@@ -112,18 +112,33 @@ export const CATALOG = {
   // `!link <code>` refused; `reason` malformed|unknown|expired|wrong_purpose|not_member; `failures` with this one
   // and `kept` the code survives (absent when there was no live code).
   'subscription.link_refused': gateway('reason', 'failures', 'kept'),
+  // Which credential a session's turn runs on (org-model-key.ts `routeCredential`): `credential`
+  // personal_sub|org_api_key|org_subscription|platform_fallback|none; `reason` model access's (subscription,
+  // no_subscription, …); `fallback_position` which of the organization's fallbacks served, from 1 (work 164).
+  // Never a key, a token or a fingerprint.
+  'model.route_resolved': gateway('credential', 'reason', 'fallback_position'),
+  // One of the organization's fallbacks changed health from what the proxy saw (work 164; org-fallbacks.ts
+  // `observed`): `provider` anthropic|openai, `position` from 1, `kind` api_key|subscription, `health`
+  // limited|invalid. Never a key or a fingerprint.
+  'model.org_fallback_health': gateway('provider', 'position', 'kind', 'health'),
   // ---------------------------------------------------------------- host
   'deliver.received': host(),
   'workspace.ensured': host('cloned', 'repos'),
   'fork.repo': host('repo', 'fetch_ms', 'worktree_ms', 'lock_wait_ms', 'fetch_error_type'),
-  'fork.done': host('repos', 'fork_error_type'),
+  // Work 184, the wait for refs on the start's path. `add_ms`: the worktrees made (the fetch included); `stale`: clones
+  // that needed a fetch, none when 0; `fetch_failed`: clones on cached refs as fetching them failed; `refresh_wait_ms`: waited for a refresh asked by
+  // typing, `refresh_late` it did not finish in time; `refresh_age_ms`: since the person's last refresh started.
+  'fork.done': host('repos', 'fork_error_type', 'add_ms', 'stale', 'fetch_failed', 'refresh_wait_ms', 'refresh_late', 'refresh_age_ms'),
+  // The person's clones fetched while they typed (work 184; workspaces/refresh.ts). `result` ran|fresh|joined|empty|failed.
+  // `slowest_ms`: the slowest repository's fetch; `queued_ms`: waited for other people's; `missing`: clones not made yet.
+  'workspace.refreshed': host('result', 'repos', 'fresh', 'fetched', 'failed', 'slowest_ms', 'queued_ms', 'missing'),
   'runner.launched': host('launch_mode', 'attempt'),
   'runner.ready': host('polls'),
   'deliver.forwarded': host('credentials_sent', 'secrets_count'),
   'runner.exited': host('busy', 'exit_reason', 'last_status'),
   'turn.abandoned': host('exit_reason'),
   'token.minted': host('cache_hit', 'repos'),
-  'housekeeping.fetch': host('repo', 'fast_forwarded'),
+  'housekeeping.fetch': host('repo', 'fast_forwarded', 'trigger'),
   'host.sample': host(
     'load1',
     'cpu_pct',
@@ -184,7 +199,8 @@ export const CATALOG = {
   'delivery.received': runner(),
   'prompt.pushed': runner('steer'),
   // host_protocol 4: this runner writes the session's journal (work 084); api_clients: non-mirror API subscribers then (Q1).
-  'turn.started': runner('turn_seq', 'host_protocol', 'api', 'api_clients'),
+  // public_turn_id: the API's `tn_` id when the sender named one, which `app.turn` carries (work 184).
+  'turn.started': runner('turn_seq', 'host_protocol', 'api', 'api_clients', 'public_turn_id'),
   'names.resolved': runner('count', 'timed_out'),
   'attachments.fetched': runner('count', 'bytes'),
   'intro.posted': runner(),
@@ -283,8 +299,13 @@ export const CATALOG = {
   // awaiting the Computer DO / the SessionLog; events/empty: events.list's page;
   // oldest_age_ms/newest_age_ms: now − createdAt of its first/last event (delivery freshness).
   // The app's hot path, one per turn a page painted (design 022, 8.2; http/api/app-telemetry.ts; the keys are
-  // telemetry/app-turn.ts's); surface `app`. Lag counted per bucket (`lag_le_<ms>`), each hop's median for the turn.
-  'app.turn': gateway(...APP_TURN_NUMBERS, ...APP_TURN_HOPS),
+  // telemetry/app-turn.ts's, and `dropped_keys` how many others the page sent); surface `app`. Lag counted per bucket (`lag_le_<ms>`), each hop's median for the turn.
+  'app.turn': gateway(...APP_TURN_NUMBERS, ...APP_TURN_HOPS, 'dropped_keys'),
+  // One per thread opened in the app (work 184): the click, or the page's load, → its conversation painted.
+  'app.open': gateway(...APP_OPEN_NUMBERS, 'dropped_keys'),
+  // One per POST /prepare (work 184), sent while a person types a new thread's first message. `result` asked | waking |
+  // starting | asleep | not_set_up | not_member: whether the machine was asked to fetch their clones, or woken to (telemetry/api.ts).
+  'prepare.asked': gateway('result'),
   'httpapi.request': gateway(
     'route', 'op', 'method', 'status', 'do_ms', 'log_ms', 'events', 'empty', 'oldest_age_ms', 'newest_age_ms', 'replayed',
   ),
@@ -316,10 +337,17 @@ export const CATALOG = {
   // Shown on a surface: surface api|cli|slack|web. The edge sends api, cli and web; blue's computer gateway sends
   // slack (the catalog's `service` is not enforced). warning_shown: reason trial_minutes|trial_days|trial_tokens|
   // allowance_80|credits_low|payment_failed; in Slack once per reason per run of warnings, DMed to the installer or
-  // in the thread. paywall_shown: reason trial_minutes|trial_days|trial_tokens|credits_empty|payment|lapsed, or
+  // in the thread. paywall_shown: reason trial_minutes|trial_days|trial_tokens|credits_empty|payment|no_plan|lapsed, or
   // credits_exhausted for the credit rule; in Slack once per thread.
   'billing.warning_shown': edge('reason', 'surface'),
   'billing.paywall_shown': edge('reason', 'surface'),
+  // Devices (work 002 in native-apps-ws; src/http/api/devices.ts), edge only: a session's cloud simulator or
+  // emulator started on OpenComputer's Limrun account, and stopped (Limrun's own timeouts end the rest).
+  // org_id and conversation_id (the session) are the envelope's; platform ios|android|macos; instance_id the device's;
+  // build_id its build sandbox's; reused: this session's running device was returned; attached: to the sandbox;
+  // by: who stopped it, agent | person | thread.done | thread.delete.
+  'device.started': edge('platform', 'instance_id', 'build_id', 'reused', 'attached'),
+  'device.stopped': edge('platform', 'instance_id', 'build_id', 'by'),
   // From the computer's object: a paid computer's VM deleted (parked, disks kept) after `days_unpaid` days halted.
   'billing.vm_terminated': gateway('days_unpaid'),
   // ---------------------------------------------------------------- collector

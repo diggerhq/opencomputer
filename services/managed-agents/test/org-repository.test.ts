@@ -37,6 +37,14 @@ describe("checkChoice", () => {
     });
   });
 
+  it("accepts an empty repository, which has no branches yet", async () => {
+    const gh = github({ "/repos/acme/knowledge": repo, "/repos/acme/knowledge/git/ref/heads/trunk": [409, { message: "Git Repository is empty." }] });
+    expect(await checkChoice(account(), gh.fetch, { installationId: "12", owner: "acme", name: "knowledge" })).toEqual({
+      ok: true,
+      repository: { installationId: "12", owner: "acme", name: "Knowledge", branch: "trunk", id: 7 },
+    });
+  });
+
   it("refuses another account's owner, a missing repository or branch, and answers 503 when GitHub is down", async () => {
     const gh = github({ "/repos/acme/knowledge": repo });
     expect(await checkChoice(account(), gh.fetch, { installationId: "12", owner: "other", name: "knowledge" })).toMatchObject({ ok: false, status: 400, field: "owner", reason: "owner_mismatch" });
@@ -79,7 +87,7 @@ describe("listGranted", () => {
   it("pages, names an installation's problem, and answers 503 when GitHub is down", async () => {
     const gh = github({ "/installation/repositories?per_page=100&page=1": granted(100, 520), "/installation/repositories?per_page=100&page=6": granted(20, 520) });
     const first = await listGranted(account(), gh.fetch, {});
-    expect(first.ok && first.installations[0]).toMatchObject({ nextPage: 2, truncated: false });
+    expect(first.ok && first.installations[0]).toMatchObject({ nextPage: 2, totalCount: 520, truncated: false });
     const last = await listGranted(account(), gh.fetch, { installationId: "12", page: 6 });
     expect(last.ok && last.installations[0]).toMatchObject({ nextPage: null });
     expect(await listGranted(account(), gh.fetch, { installationId: "99" })).toEqual({ ok: true, installations: [] });

@@ -15,6 +15,8 @@ export type FakeEdge = {
   seen: string[]
   apiHeaders: Record<string, string | string[] | undefined>[]
   sockets: WebSocket[]
+  /** While set, the socket cannot be reached: an upgrade is cut off. */
+  down: boolean
   frames: Record<string, unknown>[]
   /** Access tokens are valid until this is bumped. */
   revokeAccess(): void
@@ -22,6 +24,8 @@ export type FakeEdge = {
   /** The access token of a generation, shaped as the edge's: a JWT whose claims name the member. */
   token(generation: number): string
   accessLifeSeconds: number
+  /** What is under /desktop/ui/ (test/ui-publisher.ts). */
+  ui: Map<string, Buffer>
   close(): Promise<void>
 }
 
@@ -44,8 +48,10 @@ export async function startFakeEdge(o: { surface?: Caller } = {}): Promise<FakeE
     seen: [],
     apiHeaders: [],
     sockets: [],
+    down: false,
     frames: [],
     accessLifeSeconds: 900,
+    ui: new Map(),
     token: tokenOf,
     revokeAccess: () => void generation++,
     revokeDevice: () => {
@@ -115,6 +121,11 @@ export async function startFakeEdge(o: { surface?: Caller } = {}): Promise<FakeE
       if (url.pathname.endsWith('/echo')) return json(200, { got: await body(req) })
       return json(404, { error: { code: 'not_found' } })
     }
+    if (url.pathname.startsWith('/desktop/ui/')) {
+      // As the edge: a file that is not there is the dashboard's document.
+      const data = edge.ui.get(url.pathname.slice('/desktop/ui/'.length))
+      return res.writeHead(200, { 'content-type': data ? 'text/plain' : 'text/html' }).end(data ?? '<!doctype html>')
+    }
     res.writeHead(404).end()
   })
 
@@ -125,6 +136,7 @@ export async function startFakeEdge(o: { surface?: Caller } = {}): Promise<FakeE
   server.on('upgrade', (req, socket, head) => {
     const url = new URL(req.url ?? '/', edge.url)
     edge.seen.push(`UPGRADE ${url.pathname}${url.search}`)
+    if (edge.down) return socket.destroy()
     const offered = (req.headers['sec-websocket-protocol'] ?? '').split(',').map((s) => s.trim())
     const token = offered.find((p) => p.startsWith('oc.bearer.'))?.slice('oc.bearer.'.length)
     wss.handleUpgrade(req, socket, head, (ws) => {

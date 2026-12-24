@@ -2,8 +2,8 @@ import { describe, expect, it } from 'vitest'
 import type { ApiEvent } from '@opencomputer/sdk/computer'
 import { buildTranscript, unsent, type Item } from './transcript'
 
-// The settled pattern: a running turn shows one work line and its latest
-// message; an ended turn folds everything before its last message into one line.
+// The settled pattern: every message stays in view; the steps and thinking
+// between messages are one line per run.
 
 let seq = 0
 const ev = (type: string, turnId: string, data: Record<string, unknown> = {}): ApiEvent =>
@@ -23,26 +23,37 @@ describe('work', () => {
     ev('tool.started', 't1', { callId: 'c2', title: 'Edit a file' }),
   ]
 
-  it('a running turn keeps its latest message in view', () => {
+  it('a running turn keeps its message in view', () => {
     const items = buildTranscript(running().slice(0, -1))
     expect(items.map((i) => i.kind)).toEqual(['user', 'work', 'agent'])
     expect(items[2]).toMatchObject({ text: 'Found it.' })
   })
 
-  it('a running turn keeps its latest message in view while the agent works on', () => {
+  it('a message settles the work before it; the agent’s next step starts a new line after it', () => {
     const items = buildTranscript(running())
-    expect(items.map((i) => i.kind)).toEqual(['user', 'work', 'agent'])
+    expect(items.map((i) => i.kind)).toEqual(['user', 'work', 'agent', 'work'])
     expect(items[2]).toMatchObject({ text: 'Found it.' })
-    const [w] = works(items)
-    expect(w.settled).toBe(false)
-    expect(w.entries.map((en) => en.kind)).toEqual(['thinking', 'step', 'step'])
+    const [before, after] = works(items)
+    expect(before).toMatchObject({ settled: true, ms: 4000 })
+    expect(before.entries.map((en) => en.kind)).toEqual(['thinking', 'step'])
+    expect(after.settled).toBe(false)
+    expect(after.entries.map((en) => en.kind)).toEqual(['step'])
   })
 
-  it('a new message takes its predecessor’s place, which folds into the work', () => {
+  it('a new message does not hide the one before it under the work', () => {
     const items = buildTranscript([...running(), ev('message.completed', 't1', { text: 'Editing now.' })])
-    expect(items.map((i) => i.kind)).toEqual(['user', 'work', 'agent'])
-    expect(items[2]).toMatchObject({ text: 'Editing now.' })
-    expect(works(items)[0].entries.map((en) => en.kind)).toEqual(['thinking', 'step', 'text', 'step'])
+    expect(items.map((i) => i.kind)).toEqual(['user', 'work', 'agent', 'work', 'agent'])
+    expect(items.filter((i) => i.kind === 'agent').map((i) => i.text)).toEqual(['Found it.', 'Editing now.'])
+  })
+
+  it('what the agent says before its first step stays above that step', () => {
+    const items = buildTranscript([
+      ev('message.received', 't3', { input: 'Fix it' }),
+      ev('turn.started', 't3'),
+      ev('message.completed', 't3', { text: 'Looking at the handler.' }),
+      ev('tool.started', 't3', { callId: 'c1', title: 'Read a file' }),
+    ])
+    expect(items.map((i) => i.kind)).toEqual(['user', 'agent', 'work'])
   })
 
   it('the reply being written is the answer from its first token, and keeps its key when complete', () => {
@@ -65,20 +76,30 @@ describe('work', () => {
     expect(ended.map((i) => i.kind)).toEqual(['user', 'agent'])
   })
 
-  it('an ended turn folds thinking, steps and passing messages into one line before its answer', () => {
+  it('an ended turn keeps every message in view, with its work in a line before each', () => {
     const items = buildTranscript([...running(), ev('message.completed', 't1', { text: 'Fixed.' }), ev('turn.completed', 't1')])
-    expect(items.map((i) => i.kind)).toEqual(['user', 'work', 'agent'])
-    const [w] = works(items)
-    expect(w.settled).toBe(true)
-    expect(w.entries.map((en) => [en.kind, en.kind === 'step' ? en.status : en.text])).toEqual([
+    expect(items.map((i) => i.kind)).toEqual(['user', 'work', 'agent', 'work', 'agent'])
+    const [first, second] = works(items)
+    expect(first.entries.map((en) => [en.kind, en.kind === 'step' ? en.status : en.text])).toEqual([
       ['thinking', 'Read the handler first.'],
       ['step', 'done'],
-      ['text', 'Found it.'],
-      ['step', 'done'],
     ])
-    // From turn.started to the answer.
-    expect(w.ms).toBe(6000)
-    expect(items[2]).toMatchObject({ kind: 'agent', text: 'Fixed.' })
+    expect(second).toMatchObject({ settled: true, entries: [{ kind: 'step', status: 'done' }] })
+    // From turn.started to the first message, then from the step to the answer.
+    expect([first.ms, second.ms]).toEqual([4000, 1000])
+    expect(items[4]).toMatchObject({ kind: 'agent', text: 'Fixed.' })
+  })
+
+  it('an answer followed only by steps stays in view', () => {
+    const items = buildTranscript([
+      ...running().slice(0, 5),
+      ev('message.completed', 't1', { text: 'Here is the fix.' }),
+      ev('tool.started', 't1', { callId: 'c9', title: 'Mark ready' }),
+      ev('tool.completed', 't1', { callId: 'c9' }),
+      ev('turn.completed', 't1'),
+    ])
+    expect(items.map((i) => i.kind)).toEqual(['user', 'work', 'agent', 'work'])
+    expect(items[2]).toMatchObject({ text: 'Here is the fix.' })
   })
 
   it('what the agent said before it asked stays beside the ask', () => {
@@ -90,8 +111,8 @@ describe('work', () => {
       ev('message.completed', 't1', { text: 'Pushed.' }),
       ev('turn.completed', 't1'),
     ])
-    expect(items.map((i) => i.kind)).toEqual(['user', 'work', 'agent', 'ask', 'work', 'agent'])
-    expect(items[2]).toMatchObject({ text: 'I need to push.' })
+    expect(items.map((i) => i.kind)).toEqual(['user', 'work', 'agent', 'work', 'agent', 'ask', 'work', 'agent'])
+    expect(items[4]).toMatchObject({ text: 'I need to push.' })
   })
 
   it('a turn with only an answer has no work line', () => {
@@ -109,7 +130,7 @@ describe('work', () => {
 
   it('the next turn starts its own', () => {
     const items = buildTranscript([...running(), ev('turn.cancelled', 't1'), ev('tool.started', 't2', { callId: 'c3', title: 'Run tests' })])
-    expect(works(items).map((w) => w.settled)).toEqual([true, false])
+    expect(works(items).map((w) => w.settled)).toEqual([true, true, false])
   })
 
   it('a subagent’s thinking is not shown', () => {
@@ -207,7 +228,7 @@ describe('subagents', () => {
 
   it('a message between two subagents ends the group', () => {
     const items = buildTranscript([...launched(), ev('message.completed', 't1', { text: 'One more.' }), ...launch(2)])
-    expect(items.map((i) => i.kind)).toEqual(['user', 'subagents', 'work', 'agent', 'subagents'])
+    expect(items.map((i) => i.kind)).toEqual(['user', 'subagents', 'agent', 'work', 'subagents'])
   })
 
   it('a line that only launched is not drawn; one that did more keeps the rest', () => {
@@ -246,6 +267,29 @@ describe('attachments', () => {
     const items = buildTranscript([ev('message.received', 't1', { input: '', attachments: files })])
     expect(items).toMatchObject([{ kind: 'user', text: '', attachments: files }])
     expect(buildTranscript([ev('message.received', 't2', { input: '' })])).toEqual([])
+  })
+
+  it('say why the host refused a message, in its words or the code\'s', () => {
+    const entry = { id: 'tn_1', kind: 'turn', by: 'usr_1', at: '2026-12-06T00:00:00Z', text: 'hi', error: 'unavailable' }
+    const told = unsent([], [], [{ ...entry, message: 'The agent could not be started: no runner came' }], 'cs_1')
+    expect(told).toMatchObject([{ kind: 'user', state: 'failed', reason: 'The agent could not be started: no runner came' }])
+    expect(unsent([], [], [entry], 'cs_1')).toMatchObject([{ state: 'failed', reason: 'the service is not reachable right now' }])
+    expect(unsent([], [], [{ ...entry, error: 'odd_code', message: null }], 'cs_1')).toMatchObject([{ reason: 'odd_code' }])
+  })
+
+  it('say under a message already shown that it was refused for credits, with the ways out', () => {
+    const entry = { id: 'tn_1', kind: 'turn', by: 'usr_1', at: '2026-12-06T00:00:00Z', text: 'u up', error: 'insufficient_credits', message: "You've used this month's Pro credits." }
+    expect(unsent([], [], [entry], 'cs_1')).toMatchObject([{ kind: 'user', state: 'failed', fix: 'credits' }])
+    const shown = [{ ...ev('message.received', 'tn_1', { input: 'u up' }), turnId: 'tn_1' }]
+    expect(unsent(shown, [], [entry], 'cs_1')).toEqual([
+      { kind: 'line', key: 'tn_1:refused', text: "Not taken on · You've used this month's Pro credits.", tone: 'error', at: entry.at, fix: 'credits' },
+    ])
+    expect(unsent(shown, [], [{ ...entry, error: null, message: null }], 'cs_1')).toEqual([])
+  })
+
+  it('say a refused model key plainly, with a way to the connected keys', () => {
+    const items = buildTranscript([ev('message.received', 't1', { input: 'yo' }), ev('turn.failed', 't1', { error: { code: 'model_rejected', message: 'the turn ended: authentication_failed' } })])
+    expect(items[items.length - 1]).toMatchObject({ kind: 'line', tone: 'error', fix: 'keys', text: 'The model provider refused the key this turn ran on.' })
   })
 
   it('show how far their uploads are while the message is pending', () => {
@@ -343,5 +387,72 @@ describe('delivery', () => {
     expect(items[items.length - 1]).toMatchObject({ state: 'waiting' })
     const note = { ...steer('From the track'), actor: { id: 'agent', name: null, via: 'agent', client: null } } as ApiEvent
     expect(buildTranscript([...start(), note]).slice(-1)[0]).toMatchObject({ kind: 'line', text: 'From the track' })
+  })
+})
+
+// A conversation is read from its end (work 139), so the events may start
+// anywhere. What they build is the end of what the whole log builds: only the
+// item at the cut may differ, and the events before it add items above.
+describe('a log read from its end', () => {
+  const sa = (id: string, status: string) => ({ id, sessionId: 'cs_1', turnId: 'w2', callId: 'k2', name: 'Find', agentType: 'Explore', background: false, status, activity: null, toolCalls: 0, tokens: 0 })
+  const log = (): ApiEvent[] => [
+    ev('message.received', 'w1', { input: 'Why is it slow?', messageId: 'm1' }),
+    ev('turn.started', 'w1'),
+    ev('reasoning.completed', 'w1', { text: 'Look at CI.' }),
+    ev('tool.started', 'w1', { callId: 'k1', title: 'Read ci.yml' }),
+    ev('tool.completed', 'w1', { callId: 'k1' }),
+    ev('message.completed', 'w1', { text: 'Looking.', blockId: 'b1' }),
+    ev('message.received', 'w1', { input: 'Check the cache too', delivery: 'steered', messageId: 'm2' }),
+    ev('turn.steered', 'w1', { messageSeq: seq }),
+    ev('tool.started', 'w1', { callId: 'k1b', title: 'Read cache' }),
+    ev('tool.failed', 'w1', { callId: 'k1b' }),
+    ev('message.completed', 'w1', { text: 'The cache never hits.', blockId: 'b2' }),
+    ev('turn.completed', 'w1'),
+    ev('session.compacted', ''),
+    ev('message.received', 'w2', { input: 'Who calls it?', messageId: 'm3' }),
+    ev('turn.started', 'w2'),
+    ev('tool.started', 'w2', { callId: 'k2', title: 'Task: Find' }),
+    ev('subagent.started', 'w2', { subagent: sa('sa_9', 'running') }),
+    ev('tool.started', 'w2', { callId: 'k3', parentCallId: 'k2', subagentId: 'sa_9', title: 'Grep' }),
+    ev('tool.completed', 'w2', { callId: 'k3', parentCallId: 'k2', subagentId: 'sa_9' }),
+    ev('subagent.ended', 'w2', { subagent: sa('sa_9', 'completed') }),
+    ev('tool.completed', 'w2', { callId: 'k2' }),
+    ev('message.completed', 'w2', { text: 'May I push?', blockId: 'b3' }),
+    ev('ask.opened', 'w2', { ask: { id: 'a9', kind: 'question' } }),
+    ev('ask.closed', 'w2', { ask: { id: 'a9', kind: 'question', answer: 'yes' } }),
+    ev('tool.started', 'w2', { callId: 'k4', title: 'Push' }),
+    ev('tool.completed', 'w2', { callId: 'k4' }),
+    ev('message.completed', 'w2', { text: 'Pushed.', blockId: 'b4' }),
+    ev('turn.completed', 'w2'),
+    ev('message.received', 'w3', { input: 'And the nightly?', messageId: 'm4' }),
+    ev('turn.started', 'w3'),
+    ev('tool.started', 'w3', { callId: 'k5', title: 'Run it' }),
+    ev('turn.cancelled', 'w3'),
+    ev('message.received', 'w4', { input: 'Again', delivery: 'queued', messageId: 'm5' }),
+    ev('turn.started', 'w4'),
+    ev('tool.started', 'w4', { callId: 'k6', title: 'Run it again' }),
+    ev('tool.completed', 'w4', { callId: 'k6' }),
+    ev('message.completed', 'w4', { text: 'Still going.', blockId: 'b5' }),
+    ev('tool.started', 'w4', { callId: 'k7', title: 'Wait' }),
+  ]
+  const keys = (items: Item[]) => items.map((i) => i.key)
+
+  it('cut at any event, it builds the end of the whole conversation', () => {
+    const all = log()
+    // Whole, and stopped at each event: a conversation is read while it runs too.
+    for (let end = 1; end <= all.length; end++) {
+      const whole = keys(buildTranscript(all.slice(0, end)))
+      for (let cut = 0; cut < end; cut++) {
+        const tail = keys(buildTranscript(all.slice(cut, end))).slice(1)
+        expect(tail, `events ${cut} to ${end}`).toEqual(tail.length ? whole.slice(-tail.length) : [])
+      }
+    }
+  })
+
+  it('a subagent or an ask whose start is before the cut waits for it', () => {
+    const all = log()
+    const from = (type: string) => buildTranscript(all.slice(all.findIndex((e) => e.type === type)))
+    expect(from('subagent.ended').some((i) => i.kind === 'subagents')).toBe(false)
+    expect(from('ask.closed').some((i) => i.kind === 'ask')).toBe(false)
   })
 })

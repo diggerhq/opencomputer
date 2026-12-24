@@ -10,6 +10,11 @@ describe('repoIndex', () => {
     expect(repoIndex([], new Set())).toBeUndefined();
   });
 
+  it('leaves out the memory repository, which has its own section', () => {
+    expect(repoIndex([repo('api'), repo('memory', { role: 'memory' })], new Set(['api']))).toBeUndefined();
+    expect(repoIndex([repo('api'), repo('memory', { role: 'memory' })], new Set(['memory']))).not.toContain('`memory`');
+  });
+
   it('lists checked-out repositories first, then by last push, with metadata', () => {
     const md = repoIndex(
       [

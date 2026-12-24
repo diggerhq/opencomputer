@@ -1,7 +1,7 @@
 // GitHub tokens for sessions, relayed through the host (work 045), one-hour
 // OpenComputer keys for the opencomputer shim (work 067, kind 'opencomputer'),
 // and push credentials for the organization's automations repository (kind
-// 'automation-repo'): the git credential helper and the shims ask on the host's token socket, runners
+// 'automation-repo') and its memory repository ('memory-repo', work 170): the git credential helper and the shims ask on the host's token socket, runners
 // ask over their own sockets, and the host asks the gateway once per session
 // and repository set, caching the answer until 5 minutes before it expires.
 //
@@ -43,8 +43,10 @@ export interface TokenRelay {
   /**
    * The helper containers' token socket: GitHub tokens only, for no session, and only for repositories among
    * `allowed()` (`owner/name` of each repository in the workspace definition). A request naming none is refused.
+   * Besides, while `memory()`, the organization memory's credential (`memory-repo`, work 170), which every session
+   * of the organization gets anyway; never a person's (`user-memory-repo`).
    */
-  serveHelper(socket: string, allowed: () => string[]): net.Server;
+  serveHelper(socket: string, allowed: () => string[], memory?: () => boolean): net.Server;
 }
 
 /**
@@ -59,6 +61,9 @@ export function freshTokenDir(run: RunRoot) {
   chmodSync(dir, 0o2750);
   return dir;
 }
+
+/** Kinds a session may ask for besides GitHub tokens: org-wide credentials the gateway mints for the organization. */
+const ORG_KINDS = new Set<unknown>(['opencomputer', 'automation-repo', 'memory-repo'] satisfies TokenKind[]);
 
 /** `ask` sends to the gateway and returns false when it is not connected. */
 export function tokenRelay(ask: (m: Extract<HostToGateway, { t: 'token' }>) => boolean, tm: Telemetry): TokenRelay {
@@ -126,10 +131,12 @@ export function tokenRelay(ask: (m: Extract<HostToGateway, { t: 'token' }>) => b
       return handle;
     },
     serve: (socket, session) =>
-      listen(socket, (req) => request(session?.() || undefined, req.repos, req.kind === 'opencomputer' || req.kind === 'automation-repo' ? req.kind : 'github')),
-    serveHelper: (socket, allowed) =>
+      listen(socket, (req) => request(session?.() || undefined, req.repos, ORG_KINDS.has(req.kind) ? req.kind : 'github')),
+    serveHelper: (socket, allowed, memory = () => false) =>
       listen(socket, async (req) => {
-        if (req.kind !== undefined && req.kind !== 'github') throw new Error('this socket gives GitHub tokens only');
+        // The organization's memory (work 170) is org-wide, as the clones of its repositories: never a person's.
+        if (req.kind === 'memory-repo' && memory()) return request(undefined, undefined, 'memory-repo');
+        if (req.kind !== undefined && req.kind !== 'github') throw new Error('this socket gives GitHub tokens and the organization memory\'s credential only');
         const slug = (r: string) => r.replace(/\.git$/, '').toLowerCase();
         const granted = new Set(allowed().map(slug));
         const repos = Array.isArray(req.repos) ? req.repos.filter((r): r is string => typeof r === 'string') : [];

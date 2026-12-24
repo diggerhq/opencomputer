@@ -6,7 +6,8 @@
 // A row per agent: status, name, type, what it is doing now (the harness's
 // progress description or, with Claude's agentProgressSummaries, a
 // model-written line), tool calls, tokens, elapsed. Stop while it runs; Result once done
-// opens its final answer in a modal.
+// opens its final answer in a modal. Stopping is only ever one of these acts:
+// interrupting a turn leaves its agents running (work 172).
 
 import type { WebClient } from '@slack/web-api';
 import type { KnownBlock } from '@slack/types';
@@ -57,6 +58,13 @@ export class AgentsPanel {
 
   get running() {
     return [...this.agents.values()].some((a) => a.status === 'running');
+  }
+
+  /** Stops every agent still running, as their Stop buttons would; how many. */
+  async stopAll() {
+    const ids = [...this.agents.values()].filter((a) => a.status === 'running' && !a.stopping).map((a) => a.id);
+    await Promise.all(ids.map((id) => this.onAction('stop', id, '')));
+    return ids.length;
   }
 
   has(taskId: string) {

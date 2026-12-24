@@ -4,40 +4,57 @@
 // a push to the branch forks start from.
 //
 // Invariants:
-// - At most HOUSEKEEPING_FETCHES housekeeping fetches run at once on the host,
-//   each in its clone's fetch lane; the fast-forward runs under the worktree lock.
+// - A periodic pass syncs a person's clones in at most two script runs
+//   (ws-syncall.sh): one fetches them all, the other fast-forwards those behind,
+//   under their worktree locks. On a `podman` host each run is a helper
+//   container, and every container waits on Podman's one storage lock, which
+//   sessions' starts wait on too: never one container per repository and step.
+// - The pass's fetch runs outside the clones' fetch lanes (a lane held for a
+//   whole pass would keep a fork's fetch waiting for minutes); git's own ref
+//   locks keep two fetches of one clone safe, and the loser fetches next pass.
+// - At most HOUSEKEEPING_FETCHES passes fetch at once on the host, and at most
+//   as many fetches after a push, each in its clone's fetch lane.
 // - One pass per person at a time.
+// - Every person with a directory on the host has their forks kept (pruned),
+//   not only the people the gateway names: those are Slack's, and a member
+//   with no Slack identity (work 084, `user-<id>`) or a directory whose person
+//   is gone would otherwise keep every thread forever (work 180). Such a
+//   directory gets the fork keeper alone: no clone, fetch or report.
 // - A clone's checkout is only ever fast-forwarded: never when it is on another
 //   branch, has local changes or has diverged.
 
 import { readdir } from 'node:fs/promises';
 import path from 'node:path';
 import { log } from '../log.js';
-import type { Person, WorkspaceStatus } from '../protocol.js';
+import { HOST_DATA, type Person, type WorkspaceStatus } from '../protocol.js';
 import { isLazy, loadDefinition, type RepoDef, repoSlug, workspacesEnabled } from './definition.js';
 import { mkdir } from './as-runner.js';
 import {
-  cloneRepo, copyRootFiles, defaultBranch, errText, type FetchTrigger, fetchedAt, fetchErrorType, fetchInterval, fetchLane, fetchTimeout, freshness,
-  HOUSEKEEPING_FETCHES, isClone, observe, observed, personRoot, scriptsFor, serial, workspaceDir,
+  cloneRepo, copyRootFiles, defaultBranch, errText, type FetchTrigger, fetchedAt, fetchErrorOf, fetchErrorType, fetchInterval, fetchLane, fetchSucceeded, fetchTimeout, freshness,
+  HOUSEKEEPING_FETCHES, holding, isClone, knownBranch, observe, observed, personRoot, rememberBranch, scriptsFor, scriptsIn, serial, workspaceDir,
 } from './clones.js';
 import { limit } from './fetch-schedule.js';
 import { syncKnowledgeHooks } from './knowledge-hooks.js';
 import { pruneIdleArtifacts } from './idle.js';
 import { pruneForks } from './prune.js';
-import { row } from './script-runner.js';
+import { row, rows } from './script-runner.js';
 
 type RepoStatus = WorkspaceStatus['repos'][number];
 
 const housekeepingFetch = limit(HOUSEKEEPING_FETCHES);
+const housekeepingPass = limit(HOUSEKEEPING_FETCHES);
+/** A run of ws-syncall.sh for `n` clones: each one's git is bounded by fetchTimeout, the run by all of them. */
+const syncAllTimeout = (n: number) => n * fetchTimeout() + 60e3;
 
-/**
- * Fast-forward the checkout (ws-sync.sh): `ff` is a string that says why not, `true` that it moved; `head` is origin/<b>, short.
- * Bounded like a fetch: the merge downloads contents on a partial clone.
- */
+/** A fast-forward's fields (ws-sync.sh `--only=forward`): `ff` is a string that says why not, `true` that it moved; `head` is origin/<b>, short. */
+function forwarded([state, head, why]: string[]): { ff: string | boolean | undefined; head?: string } {
+  return { ff: state === 'moved' ? true : state === 'current' ? undefined : why, head: head || undefined };
+}
+
+/** Fast-forward the checkout (ws-sync.sh). Bounded like a fetch: the merge downloads contents on a partial clone. */
 async function fastForward(clone: string, b: string): Promise<{ ff: string | boolean | undefined; head?: string }> {
   const { s, repo } = scriptsFor(clone);
-  const [state, head, why] = row(await s.run('ws-sync.sh', ['--only=forward', s.clones, repo, b], { timeoutMs: fetchTimeout() }), repo);
-  return { ff: state === 'moved' ? true : state === 'current' ? undefined : why, head: head || undefined };
+  return forwarded(row(await s.run('ws-sync.sh', ['--only=forward', s.clones, repo, b], { timeoutMs: fetchTimeout() }), repo));
 }
 
 /**
@@ -62,7 +79,7 @@ async function syncRepo(person: Person, repo: RepoDef, trigger: FetchTrigger): P
         const started = Date.now();
         const { s, repo: name } = scriptsFor(clone);
         await s.run('ws-sync.sh', ['--only=fetch', s.clones, name], { timeoutMs: fetchTimeout() }).then((out) => row(out, name)).then(
-          () => (fetchedAt.set(clone, new Date().toISOString()), freshness.fetchedFrom(clone, started)),
+          () => fetchSucceeded(clone, started),
           (e) => (problems.push(`fetch: ${errText(e)}`), (fetchError = fetchErrorType(e))),
         );
         ms = Date.now() - started;
@@ -76,6 +93,95 @@ async function syncRepo(person: Person, repo: RepoDef, trigger: FetchTrigger): P
   } catch (e) {
     return { name: repo.name, fetchedAt: fetchedAt.get(clone), problem: errText(e) };
   }
+}
+
+/**
+ * syncRepo for all of a person's repositories at once (the periodic pass): clone what is missing (eager only), then
+ * one ws-syncall.sh run fetches every clone and a second fast-forwards those it found behind. Rows in `defs`' order.
+ */
+async function syncAll(person: Person, defs: RepoDef[]): Promise<RepoStatus[]> {
+  const ws = workspaceDir(person);
+  const done = new Map<string, RepoStatus>();
+  const ready: { repo: RepoDef; clone: string; problems: string[] }[] = [];
+  await Promise.all(
+    defs.map(async (repo) => {
+      if (repo.unpublished) return void done.set(repo.name, { name: repo.name, problem: 'unpublished; not cloned' });
+      const clone = path.join(ws, repo.name);
+      // Lazy and not checked out by any session yet: nothing to keep fetched. Once cloned, it is kept warm like the rest.
+      if (isLazy(repo) && !isClone(clone)) return void done.set(repo.name, { name: repo.name });
+      try {
+        await cloneRepo(clone, repo);
+        const problems: string[] = [];
+        await syncKnowledgeHooks(clone, repo).catch((e) => problems.push(`hooks: ${errText(e)}`));
+        ready.push({ repo, clone, problems });
+      } catch (e) {
+        done.set(repo.name, { name: repo.name, fetchedAt: fetchedAt.get(clone), problem: errText(e) });
+      }
+    }),
+  );
+  const s = scriptsIn(ws);
+  const secs = String(Math.ceil(fetchTimeout() / 1000));
+  const lines = <R extends { repo: RepoDef }>(rs: R[], base: (r: R) => string) => rs.map((r) => `${r.repo.name}\t${base(r)}\n`).join('');
+  const finish = (r: (typeof ready)[number], head?: string) =>
+    done.set(r.repo.name, { name: r.repo.name, fetchedAt: fetchedAt.get(r.clone), head, ...(r.problems.length && { problem: r.problems.join('; ') }) });
+
+  const started = Date.now();
+  let fetched = new Map<string, string[]>();
+  if (ready.length) {
+    try {
+      const stdin = lines(ready, (r) => knownBranch(r.clone, r.repo) ?? '');
+      fetched = rows(await housekeepingPass(() => s.run('ws-syncall.sh', ['fetch', s.clones, secs], { stdin, timeoutMs: syncAllTimeout(ready.length) })));
+    } catch (e) {
+      for (const r of ready) {
+        r.problems.push(`fetch: ${errText(e)}`);
+        observe(() => observed().repoFetched?.({ repo: r.repo.name, ms: Date.now() - started, fastForwarded: false, trigger: 'periodic', fetchError: fetchErrorType(e) }));
+        finish(r);
+      }
+      return defs.map((d) => done.get(d.name)!);
+    }
+  }
+
+  const behind: { repo: RepoDef; clone: string; problems: string[]; base: string; ms: number; fetchError?: string; head?: string }[] = [];
+  for (const r of ready) {
+    const [status, ...f] = fetched.get(r.repo.name) ?? [];
+    if (status !== 'ok') {
+      r.problems.push(status === 'failed' ? f[0] || 'failed' : `no result for ${r.repo.name}`);
+      finish(r);
+      continue;
+    }
+    const [base, fetch, ms, state, head, why] = f;
+    rememberBranch(r.clone, base);
+    if (fetch === 'fetched') fetchSucceeded(r.clone, started);
+    if (why) r.problems.push(why);
+    const fetchError = fetchErrorOf(fetch);
+    if (state === 'behind') {
+      behind.push({ ...r, base, ms: Number(ms) || 0, fetchError, head });
+      continue;
+    }
+    observe(() => observed().repoFetched?.({ repo: r.repo.name, ms: Number(ms) || 0, fastForwarded: false, trigger: 'periodic', fetchError }));
+    finish(r, head || undefined);
+  }
+
+  if (behind.length) {
+    const out = await holding(
+      behind.map((r) => r.clone),
+      () => s.run('ws-syncall.sh', ['forward', s.clones, secs], { stdin: lines(behind, (r) => r.base), timeoutMs: syncAllTimeout(behind.length) }),
+    ).catch((e: unknown) => (e instanceof Error ? e : new Error(String(e))));
+    for (const r of behind) {
+      let ff: string | boolean | undefined;
+      let head = r.head;
+      try {
+        if (out instanceof Error) throw out;
+        ({ ff, head = r.head } = forwarded(row(out, r.repo.name)));
+      } catch (e) {
+        ff = `fast-forward: ${errText(e)}`;
+      }
+      if (typeof ff === 'string') r.problems.push(ff);
+      observe(() => observed().repoFetched?.({ repo: r.repo.name, ms: r.ms, fastForwarded: ff === true, trigger: 'periodic', fetchError: r.fetchError }));
+      finish(r, head || undefined);
+    }
+  }
+  return defs.map((d) => done.get(d.name)!);
 }
 
 /** What a pass does about a person's forks: the rows of those it kept from pruning. */
@@ -98,7 +204,7 @@ export async function housekeep(person: Person, active: Set<string> = new Set())
   const ws = workspaceDir(person);
   await mkdir(ws, { recursive: true });
   await copyRootFiles(def, ws);
-  const repos = await Promise.all(def.repos.map((r) => syncRepo(person, r, 'periodic')));
+  const repos = await syncAll(person, def.repos);
   const defined = new Set(def.repos.map((r) => r.name));
   for (const name of (await readdir(ws)).sort()) {
     if (!defined.has(name) && isClone(path.join(ws, name))) repos.push({ name, problem: 'removed from the definition; clone kept' });
@@ -119,6 +225,26 @@ const lastStatus = new Map<string, WorkspaceStatus>();
 const running = new Map<string, Promise<void>>();
 let reporter: ((s: WorkspaceStatus) => void) | undefined;
 let activeForks: () => Set<string> = () => new Set();
+
+/** The person directories on the host (`<SP_DATA>/people/*`) that `named` does not hold. */
+export async function unnamedPeople(named: Person[], root = path.join(HOST_DATA, 'people')): Promise<Person[]> {
+  const known = new Set(named.map((p) => p.dir));
+  const dirs = await readdir(root, { withFileTypes: true }).catch(() => []);
+  return dirs
+    .filter((d) => d.isDirectory() && !known.has(d.name) && /^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(d.name))
+    .map((d) => ({ slackUserId: '', dir: d.name, gitName: '', gitEmail: '' }));
+}
+
+/** The fork keeper alone, for a directory the gateway names no person for. */
+function keepOnly(person: Person) {
+  if (running.has(person.dir)) return running.get(person.dir);
+  const run = keepForks(person, activeForks())
+    .then(() => undefined)
+    .catch((e) => log.warn(`workspaces: keeping the forks of ${person.dir}: ${errText(e)}`))
+    .finally(() => running.delete(person.dir));
+  running.set(person.dir, run);
+  return run;
+}
 
 function cycle(person: Person) {
   const busy = running.get(person.dir);
@@ -143,7 +269,10 @@ export function startHousekeeping(
   reporter = report;
   activeForks = active;
   const tick = () => {
-    if (workspacesEnabled()) for (const p of people()) void cycle(p);
+    if (!workspacesEnabled()) return;
+    const named = people();
+    for (const p of named) void cycle(p);
+    void unnamedPeople(named).then((rest) => rest.forEach((p) => void keepOnly(p)));
   };
   tick();
   const timer = setInterval(tick, fetchInterval());

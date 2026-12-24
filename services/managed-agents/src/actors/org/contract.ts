@@ -27,11 +27,27 @@ export interface SessionRow extends Session {
   blocked: boolean;
   inbox: Summary["inbox"];
   machine: string;
-  role: "track" | "start" | null;
+  /** No longer written (design 026 6.1): null, but `start` on a start session nothing was sent to, until it is removed. */
+  role: "start" | null;
+  /** The thread it is under; null for a top-level thread (design 026 5.4). */
+  parentSession: string | null;
+  position: number;
+  placedBy: string | null;
+  doneAt: string | null;
+  doneBy: string | null;
+  outcome: string | null;
+  keep: boolean;
+  broughtBackAt: string | null;
+  earlierAt: string | null;
+  /** Since when this top-level thread has had a thread or a result under it. */
+  thingSince: string | null;
+  /** The id of the track this thread was, for the clients from before. */
+  wasTrack: string | null;
 }
 
 /** A feed row: `{ kind, id, version, …the table's fields in camelCase }`. `audience` only between actors. */
 export type Row = { kind: string; id: string; version: number; audience?: string; [field: string]: unknown };
+/** No longer sent (design 026 7.4): a thread's place is on its `session` row. */
 export type PlaceRow = Row & { kind: "place"; trackId: string | null; position: number; parentSession: string | null; doneAt: string | null };
 /** `kind` is the table; the table's own `kind` column is sent as `type` (lane 4's log). */
 /**
@@ -54,9 +70,11 @@ export type PullRecord = {
 export type MergeMethod = "squash" | "merge" | "rebase";
 export type ResultRow = Row & { kind: "result"; sessionId: string; type: string; ref: string; title: string | null; state: string | null; pull: PullRecord | null };
 export type ReviewRow = { resultId: string; head: string; parts: unknown };
-export type DocRev = { trackId: string; rev: number; by: string; at: string; text: string };
+/** `trackId`: the Doc's stored key, the track's id for a Doc from before threads had parents. `sessionId`: the top-level thread it belongs to. */
+export type DocRev = { trackId: string; sessionId: string; rev: number; by: string; at: string; text: string };
 
 export type MachineState = PublicComputerState;
+/** No longer written (design 026 6.1): a session is started with `role: null`. */
 export type RoleSpec = { name: "track"; trackId: string } | { name: "start" };
 
 export interface CreateSessionBody {
@@ -81,9 +99,15 @@ export interface AccessInput {
   people?: string[];
 }
 export type CreateSession = CreateSessionBody & {
+  /** From an older client: the track whose thread it goes under. */
   trackId?: string;
-  /** The agent caller's own session; set by the edge, never read from a request's body. */
-  parent?: string;
+  /**
+   * The thread it goes under (design 026 5.5), or null for the top level. Absent: under the agent that
+   * starts it, or at the top level for a person. An agent may name itself, a thread under it, or a
+   * top-level thread of its owner; a person a thread they own.
+   */
+  parent?: string | null;
+  /** Ignored: there is no start session any more. */
   role?: "start";
   writers?: "members" | string[];
   slackThread?: string;
@@ -93,6 +117,8 @@ export type CreateSession = CreateSessionBody & {
   turnId?: string;
   /** The request's trace, carried to the first turn; not part of the create's idempotency. */
   trace?: string;
+  /** The dashboard user id for PostHog. Set by the edge, never read from a request body, not stored. */
+  analyticsUserId?: string;
   /** With `input`: the first turn's attachments, reserved by the edge (`attachmentReserve`) before the create; what the turn carries. */
   attachments?: AttachmentMeta[];
 };
@@ -118,7 +144,19 @@ export interface SettingsEntry {
 export type SlackAccessDefault = "open" | "owner";
 export interface OrgSettings {
   apiAccessDefault: "owner" | "org";
+  /** CI runners (work 168, org/ci-settings.ts). */
+  ci: OrgCiSettings;
 }
+/** Whether `runs-on: opencomputer` jobs run on the organization's Computer (Max only), and their overflow. */
+export interface OrgCiSettings {
+  enabled: boolean;
+  /** A job that finds no free slot runs on a Lambda MicroVM, billed from the balance. */
+  overflow: boolean;
+  /** The month's overflow spend at which overflow stops, in dollars. */
+  overflowCapUsd: number;
+}
+/** `PATCH /settings`: any field, and any field of `ci`. */
+export type OrgSettingsPatch = { apiAccessDefault?: OrgSettings["apiAccessDefault"]; ci?: OrgCiSettings };
 /** `GET /sessions`'s query, as today, plus `slackThread`. */
 export interface ListQuery {
   owner?: string;
@@ -133,9 +171,13 @@ export interface ListQuery {
   limit?: number;
   cursor?: string;
   slackThread?: string;
+  /** The threads directly under a session (`session.parent_session`). */
+  parent?: string;
 }
+/** A listed session: the feed's row, which carries its parent and Done (design 026 7.4). */
+export type ListedSession = SessionRow;
 export interface SessionPage {
-  sessions: SessionRow[];
+  sessions: ListedSession[];
   nextCursor: string | null;
 }
 
@@ -155,7 +197,9 @@ export type FeedFrame = {
   gone: { kind: string; id: string }[];
   /** The feed version `to` names: a mutation's reply names the one that holds its effect. */
   version: number;
-  counts?: { earlier: number; trackEarlier: Record<string, number> };
+  /** `parentEarlier`: the Earlier threads under each parent, which the snapshot leaves out. `trackEarlier` is always empty: tracks are gone. */
+  /** `earlier`: every thread out of the snapshot (`earlier_at` set). `parentEarlier`: those of them under each parent. `doneEarlier`: the top-level ones that are Done. */
+  counts?: { earlier: number; trackEarlier: Record<string, number>; parentEarlier?: Record<string, number>; doneEarlier?: number };
 };
 /** What Org publishes to Live on `feed` (spec 40.4): rows and gone entries with their audience. */
 export type FeedPush = {
@@ -163,6 +207,8 @@ export type FeedPush = {
   to: string;
   rows: (Row & { audience: string })[];
   gone: { kind: string; id: string; audience: string }[];
+  /** The same range for a socket that did not announce `things` (legacy-projection.ts): tracks and places. */
+  legacy?: { rows: (Row & { audience: string })[]; gone: { kind: string; id: string; audience: string }[] };
   version: number;
 };
 export type Occurrence = { n: string; key: string; kind: string; sessionId: string | null; trackId: string | null; by: string | null; at: string };
@@ -176,16 +222,22 @@ export type MutateRequest = {
   /** What GitHub did, as the edge saw it, never a body's: `result.merge` and `result.revert` record it (http/api/result-merge.ts). */
   merge?: MergeFacts;
   revert?: RevertFacts;
+  /** Where the agent's tool call is in its log (design 026 5.1): the runner's `x-oc-turn`, `x-oc-call`, `x-oc-seq` headers, never a body's. Not part of the request's hash. */
+  anchor?: AnchorFacts;
 };
+export type AnchorFacts = { turn?: string; call?: string; seq?: number };
 /** What the edge knows and a body cannot claim: a mutation's fourth argument. */
-export type EdgeFacts = Pick<MutateRequest, "person" | "merge" | "revert">;
+export type EdgeFacts = Pick<MutateRequest, "person" | "merge" | "revert" | "anchor"> & {
+  /** Set by `proposal.accept` alone, for a `move` the copy from tracks carried: the depth cap does not refuse it. */
+  carried?: true;
+};
 /** A merge GitHub made, of the commit `head`. `method` null: the pull request was found merged. */
 export type MergeFacts = { number: number; base: string; head: string; method: MergeMethod | null; sha: string | null; branchDeleted: boolean };
 /** A merge's revert: its pull request, and whether GitHub merged it (`why` not, in its words). */
 export type RevertFacts = { number: number; url: string; title: string; merged: boolean; why: string | null };
 export type MutateReply =
   /** `version`: the feed version that holds the effect; a client's feed that reached it shows it. */
-  | { protocol: 1; version: number; value?: unknown }
+  | { protocol: 1; version: number; value?: unknown; opId?: string }
   | { error: { code: "refused" | "not_found" | "taken" | "conflict" | "idempotency_conflict" | "invalid_request" | "forbidden"; message?: string; reason?: string; [field: string]: unknown } };
 export type Overview = { tracks: unknown[]; threads: unknown[] };
 export type SlackEcho =
@@ -195,7 +247,8 @@ export type SummaryPub = {
   sessionId: string;
   revision: number;
   summary: Summary;
-  occurrences: { epoch: number; seq: number; kind: string; by: string | null; at: number }[];
+  /** `cause`: of a turn's end or a question, why that turn ran (design 026 5.7). */
+  occurrences: { epoch: number; seq: number; kind: string; by: string | null; at: number; cause?: string | null }[];
 };
 export type MachinePub = {
   machine: string;
@@ -207,37 +260,56 @@ export type MachinePub = {
 /** `checks`: a completed check suite's conclusion for `head`; null on a pull request event. `base`, `sha` (the merge commit): of a merged one. */
 export type PullPub = { url: string; state: "open" | "merged" | "closed"; checks: string | null; title: string; at: number; head?: string | null; draft?: boolean | null; base?: string | null; sha?: string | null };
 
+/** Org's whole store as an operator reads it: the statements that made it and every row of every table, of Org's own tables and `_migrations`. */
+export interface OrgExport {
+  schema: string[];
+  tables: Record<string, Record<string, unknown>[]>;
+}
+
+/** The store is more than one export carries; `table` is where the reading stopped. Nothing is returned in part. */
+export interface OrgExportTooLarge {
+  error: "too_large";
+  limit: number;
+  table: string;
+}
+
 export interface OrgRpc {
+  /**
+   * The store as it stands, for rehearsing the things migration on a copy (work 174). Operator only
+   * (GET /internal/org/export); reads and nothing else, so it neither migrates nor creates an Org.
+   * To be removed with the old UI.
+   */
+  exportStore(limit?: number): Promise<OrgExport | OrgExportTooLarge>;
   // the directory
-  createSession(p: Principal, body: CreateSession): Promise<Reply<{ session: SessionRow; place: PlaceRow | null; duplicate: boolean }>>;
+  createSession(p: Principal, body: CreateSession): Promise<Reply<{ session: SessionRow; place: null; duplicate: boolean }>>;
   getSession(p: Principal, id: string): Promise<Reply<{ session: SessionRow }>>;
   /** Owner first (spec 36.1): only the owner changes anything of it; one it is shared with gets `owner_only`, anyone else `session_not_found`. */
   patchSession(p: Principal, id: string, patch: SessionPatch): Promise<Reply<{ session: SessionRow }>>;
   listSessions(p: Principal, q: ListQuery): Promise<Reply<SessionPage>>;
   settings(p: Principal): Promise<OrgSettings>;
   /** Admins only (`admin_required`). */
-  setSettings(p: Principal, patch: Partial<OrgSettings>): Promise<Reply<{ settings: OrgSettings }>>;
+  setSettings(p: Principal, patch: OrgSettingsPatch): Promise<Reply<{ settings: OrgSettings }>>;
   /** The Slack actor only, `!access default`: who drives a new Slack session. Admins only (`admin_required`). */
   setSlackAccessDefault(p: Principal, value: SlackAccessDefault): Promise<Reply<{ value: SlackAccessDefault }>>;
 
   // the feed and the work part
-  feed(p: Principal, q: { after?: string; kinds?: string[] }): Promise<FeedFrame | { reset: true; cursor: null }>;
+  feed(p: Principal, q: { after?: string; kinds?: string[]; legacy?: boolean }): Promise<FeedFrame | { reset: true; cursor: null }>;
   mutate(p: Principal, m: MutateRequest): Promise<MutateReply>;
-  threads(p: Principal, q: { earlier?: boolean; trackId?: string; before?: string; limit?: number }): Promise<{ rows: Row[]; next: string | null }>;
+  threads(p: Principal, q: { earlier?: boolean; done?: boolean; trackId?: string; before?: string; limit?: number; legacy?: boolean }): Promise<{ rows: Row[]; next: string | null }>;
   /** One thread's `session`, `place` and `result` rows, as `threads` holds them; null when `p` may not see it. */
-  thread(p: Principal, sessionId: string): Promise<{ rows: Row[] } | null>;
-  search(p: Principal, q: { q: string; limit?: number }): Promise<{ rows: Row[] }>;
+  thread(p: Principal, sessionId: string, legacy?: boolean): Promise<{ rows: Row[] } | null>;
+  search(p: Principal, q: { q: string; limit?: number; legacy?: boolean }): Promise<{ rows: Row[] }>;
   result(p: Principal, id: string): Promise<ResultRow | null>;
   /** Before the edge merges or reverts a result's pull request: whether `p` may, and the row. `replay`: the reply this request already got (its `Idempotency-Key`), to send again. */
   mergeStart(p: Principal, id: string, m: Pick<MutateRequest, "name" | "args" | "idem">): Promise<Reply<{ result: ResultRow; replay: MutateReply | null }>>;
   /** The merge (of `head`) or revert `p` is about to ask GitHub for, so the webhook of it is theirs and nobody else begins one; null: GitHub refused, it is off. */
   mergeIntent(p: Principal, id: string, intent: { head: string } | "revert" | null): Promise<Reply<object>>;
   overview(p: Principal): Promise<Overview>;
-  /** tell_track: the agent session of the caller's track. */
+  /** tell_track, for a runner from before: the thread the caller is under. */
   trackAgent(p: Principal): Promise<string | null>;
-  /** A track's `doc` row (doc_read): its agent cannot read it from the feed. */
-  doc(p: Principal, trackId: string): Promise<Row | null>;
-  docRevisions(p: Principal, trackId: string, rev?: number): Promise<DocRev[]>;
+  /** The `doc` row of the top-level thread above `id` (a `cs_`, or the `trk_` of the track it was); an agent cannot read it from the feed. */
+  doc(p: Principal, id: string): Promise<Row | null>;
+  docRevisions(p: Principal, id: string, rev?: number): Promise<DocRev[]>;
   review(p: Principal, resultId: string): Promise<ReviewRow | null>;
 
   // the occurrence stream
@@ -250,9 +322,11 @@ export interface OrgRpc {
   /** SessionLog only, when it holds none. */
   access(sessionId: string): Promise<Access | null>;
   /** Computer only. */
-  forHost(machine: string): Promise<{ sessions: { sessionId: string; access: Access; surfaces: SessionSurface[] }[]; admins: string[]; knowledge: string | null }>;
+  forHost(machine: string): Promise<{ sessions: { sessionId: string; access: Access; surfaces: SessionSurface[] }[]; admins: string[]; knowledge: string | null; ci: OrgCiSettings }>;
   /** SessionLog only: a surface a message was first written from (an API key's, `opc`'s), connected to the session (design 022 3.1). */
   addSurface(sessionId: string, surface: SurfaceSpec): Promise<void>;
+  /** The CI queue (work 168) only: the organization's CI settings. */
+  ciSettings(): Promise<OrgCiSettings>;
   /** Computer only: whether a member (`usr_…`) is an admin, as Org last saw them (a session secret's owner rule in Slack). */
   isAdmin(member: string): Promise<boolean>;
   repository(p: Principal): Promise<Repository | null>;
@@ -328,6 +402,8 @@ export interface GrantingInstallation {
   settingsUrl: string;
   repositories: GrantedRepository[];
   nextPage: number | null;
+  /** All the repositories it grants, as GitHub counts them; null when unknown. */
+  totalCount: number | null;
   truncated: boolean;
   problem: RepositoryProblem | null;
   problemMessage: string | null;

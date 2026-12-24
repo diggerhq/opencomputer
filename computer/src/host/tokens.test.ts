@@ -128,6 +128,41 @@ describe('token relay', () => {
     }
   });
 
+  it('hands git the organization\'s memory repository', async () => {
+    const asked: Extract<HostToGateway, { t: 'token' }>[] = [];
+    const tm = createTelemetry({ service: 'host', version: 'v', region: 'r', send: () => {} });
+    const relay = tokenRelay((m) => {
+      asked.push(m);
+      const expiresAt = new Date(Date.now() + 3600_000).toISOString();
+      queueMicrotask(() =>
+        relay.answer({ id: m.id, result: { token: `jwt_${m.kind}`, expiresAt, username: 't', remoteUrl: 'https://acme.code.storage/memory-acct.git' } }),
+      );
+      return true;
+    }, tm);
+    const root = mkdtempSync(path.join(tmpdir(), 'tokens-'));
+    freshTokenDir(root);
+    const serving = relay.serveRunner(root, 'r1', () => 'T1:C1:1.1');
+    const env = { ...process.env, SP_RUN: root, SP_TOKEN_SOCKET: tokenSocketFor(root, 'r1') };
+    await vi.waitFor(() => expect(existsSync(env.SP_TOKEN_SOCKET)).toBe(true));
+    const get = async (repoPath: string) => {
+      const p = execFile(helper, ['get'], { env });
+      p.stdin?.end(`protocol=https\nhost=acme.code.storage\npath=${repoPath}\n\n`);
+      return new Promise<string>((resolve) => {
+        let text = '';
+        p.stdout?.on('data', (d) => (text += d));
+        p.on('close', () => resolve(text));
+      });
+    };
+    try {
+      expect((await run(helper, ['memory-remote'], { env })).stdout).toBe('https://acme.code.storage/memory-acct.git\n');
+      expect(await get('memory-acct.git')).toMatch(/^username=t\npassword=jwt_memory-repo\n/);
+      // One ask: the answer is cached.
+      expect(asked.map((m) => m.kind)).toEqual(['memory-repo']);
+    } finally {
+      serving.close();
+    }
+  });
+
   it("the helpers' socket gives GitHub tokens for the definition's repositories and nothing else", async () => {
     const asked: Extract<HostToGateway, { t: 'token' }>[] = [];
     const tm = createTelemetry({ service: 'host', version: 'v', region: 'r', send: () => {} });
@@ -152,8 +187,40 @@ describe('token relay', () => {
       expect(await ask({ repos: ['acme/widgets', 'acme/other'] })).toEqual({ error: 'not a repository of this workspace' });
       expect(await ask({})).toEqual({ error: 'not a repository of this workspace' });
       expect(await ask({ repos: 'acme/widgets' })).toEqual({ error: 'not a repository of this workspace' });
-      expect(await ask({ kind: 'opencomputer' })).toEqual({ error: 'this socket gives GitHub tokens only' });
-      expect(await ask({ kind: 'automation-repo', repos: ['acme/widgets'] })).toEqual({ error: 'this socket gives GitHub tokens only' });
+      expect(await ask({ kind: 'opencomputer' })).toEqual({ error: "this socket gives GitHub tokens and the organization memory's credential only" });
+      expect(await ask({ kind: 'automation-repo', repos: ['acme/widgets'] })).toEqual({ error: "this socket gives GitHub tokens and the organization memory's credential only" });
+      expect(await ask({ kind: 'memory-repo' })).toEqual({ error: "this socket gives GitHub tokens and the organization memory's credential only" });
+      expect(asked.length).toBe(1);
+    } finally {
+      server.close();
+    }
+  });
+
+  it("the helpers' socket gives the organization memory's credential while the definition has one, never a person's", async () => {
+    const asked: Extract<HostToGateway, { t: 'token' }>[] = [];
+    const tm = createTelemetry({ service: 'host', version: 'v', region: 'r', send: () => {} });
+    const relay = tokenRelay((m) => {
+      asked.push(m);
+      queueMicrotask(() => relay.answer({ id: m.id, result: { token: 'jwt', expiresAt: new Date(Date.now() + 3600_000).toISOString() } }));
+      return true;
+    }, tm);
+    const dir = mkdtempSync(path.join(tmpdir(), 'tokens-'));
+    const socket = path.join(dir, 'token.sock');
+    let memory = true;
+    const server = relay.serveHelper(socket, () => [], () => memory);
+    await new Promise((r) => server.once('listening', r));
+    const ask = (req: unknown) =>
+      new Promise<{ token?: string; error?: string }>((resolve, reject) => {
+        const c = net.connect(socket, () => c.write(JSON.stringify(req) + '\n'));
+        let got = '';
+        c.on('data', (d) => (got += d)).on('end', () => resolve(JSON.parse(got))).on('error', reject);
+      });
+    try {
+      expect(await ask({ kind: 'memory-repo' })).toMatchObject({ token: 'jwt' });
+      expect(asked).toEqual([expect.objectContaining({ kind: 'memory-repo', sessionKey: undefined })]);
+      expect(await ask({ kind: 'user-memory-repo' })).toMatchObject({ error: expect.any(String) });
+      memory = false;
+      expect(await ask({ kind: 'memory-repo' })).toMatchObject({ error: expect.any(String) });
       expect(asked.length).toBe(1);
     } finally {
       server.close();

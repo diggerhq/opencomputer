@@ -1,4 +1,13 @@
 import {
+  OFFER_CREDITS,
+  PLAN_NAMES,
+  PLAN_OFFERS,
+  formatMinutes,
+} from '@/lib/billing-onramp'
+import { useCreditState } from '@/hooks/useCreditState'
+import { useBillingActions } from '@/hooks/useBillingActions'
+import { useBillingPromo } from '@/hooks/useBillingPromo'
+import {
   useContext,
   useEffect,
   useMemo,
@@ -62,8 +71,11 @@ import {
 } from './computer-slack'
 import {
   trackFirstSessionStartClicked,
+  trackGithubSkipped,
   trackSetupSlackClicked,
+  trackSetupStepShown,
 } from './computer-analytics'
+import { trackOnboardingCompleted } from '@/lib/funnel-analytics'
 import { ChatTextarea } from '@/components/chat-textarea'
 import {
   AgentCard,
@@ -82,8 +94,8 @@ import {
   type ComputerStatus,
 } from './computer-api'
 import {
-  EXAMPLE_ASKS,
   SETUP_STEPS,
+  exampleAsks,
   agentSummary,
   SLACK_RETURN_PARAMS,
   alreadyLinkedCopy,
@@ -100,10 +112,12 @@ import {
   sessionIsLive,
   sessionPollInterval,
   firstTaskLead,
+  setupItemState,
   setupStep,
   slackLinks,
   slackReturnFromSearch,
   splitSessions,
+  type SetupItemState,
   type SetupStep,
   type SlackReturn,
 } from './computer-state'
@@ -193,22 +207,38 @@ function ComputerPageContent() {
   const skipGithub = () => {
     localStorage.setItem(GITHUB_SKIPPED_KEY, '1')
     setGithubSkipped(true)
+    trackGithubSkipped()
   }
+  // No plan and no live trial: setup stops at the plan, with no way past it
+  // but paying (169). Unknown billing never walls.
+  const { needsPlan, usagePlan } = useCreditState()
+  const paid = usagePlan === 'pro' || usagePlan === 'max'
   const step = status.data
-    ? setupStep(status.data, sessions.data, githubSkipped)
+    ? setupStep(status.data, sessions.data, githubSkipped, needsPlan)
     : null
+  // Setup finished in this visit. Distinct from computer.setup.step_shown,
+  // which records each step while it is on screen.
+  const sawSetup = useRef(false)
+  useEffect(() => {
+    if (step) {
+      sawSetup.current = true
+      return
+    }
+    if (!sawSetup.current || !status.data) return
+    sawSetup.current = false
+    const viaSlack = (sessions.data ?? []).some((s) => s.slackUrl != null)
+    trackOnboardingCompleted(viaSlack ? 'slack' : 'web')
+  }, [step, status.data, sessions.data])
   const [waitedForFirstTask, setWaitedForFirstTask] = useState(false)
   const [firstTaskDismissed, setFirstTaskDismissed] = useState(false)
   if (step === 'start' && !waitedForFirstTask) setWaitedForFirstTask(true)
 
   if (status.isLoading) {
     return (
-      <div
-        role="status"
-        aria-label="Loading"
-        className="flex min-h-64 items-center justify-center"
-      >
-        <Loader2 className="text-muted-foreground size-5 animate-spin" />
+      <div role="status" aria-label="Loading" className="flex flex-col gap-3">
+        <div className="bg-muted h-6 w-48 animate-pulse rounded-md" />
+        <div className="bg-muted h-4 w-full max-w-xl animate-pulse rounded-md" />
+        <div className="bg-muted h-4 max-w-lg animate-pulse rounded-md" />
       </div>
     )
   }
@@ -253,12 +283,10 @@ function ComputerPageContent() {
   // work, so wait for the sessions rather than flash one and then the other.
   if (sessionsLoading && step === null) {
     return (
-      <div
-        role="status"
-        aria-label="Loading"
-        className="flex min-h-64 items-center justify-center"
-      >
-        <Loader2 className="text-muted-foreground size-5 animate-spin" />
+      <div role="status" aria-label="Loading" className="flex flex-col gap-3">
+        <div className="bg-muted h-6 w-48 animate-pulse rounded-md" />
+        <div className="bg-muted h-4 w-full max-w-xl animate-pulse rounded-md" />
+        <div className="bg-muted h-4 max-w-lg animate-pulse rounded-md" />
       </div>
     )
   }
@@ -297,7 +325,7 @@ function ComputerPageContent() {
             failed={sessions.isError}
           />
           <AgentCard status={status.data} />
-          <IdeasToTry />
+          <IdeasToTry repoConnected={status.data.github.connected} />
         </div>
       </WithDeveloperFooter>
     )
@@ -307,6 +335,8 @@ function ComputerPageContent() {
     <Setup
       status={status.data}
       step={step}
+      plan={paid ? usagePlan : null}
+      showPlan={paid || needsPlan}
       notice={slackProblemPanel}
       onSkipGithub={skipGithub}
       createError={createError}
@@ -334,7 +364,7 @@ function WithDeveloperFooter({ children }: { children: ReactNode }) {
           Building your own agent?
           <Link
             to="/new"
-            className="hover:text-foreground decoration-muted-foreground/40 inline-flex items-center gap-1 underline underline-offset-4 transition-colors"
+            className="text-foreground decoration-foreground/40 hover:decoration-foreground inline-flex items-center gap-1 underline underline-offset-4 transition-colors"
           >
             Set it up on OpenComputer infrastructure
             <ArrowRight className="size-3" aria-hidden />
@@ -596,10 +626,10 @@ function Connection({
   )
 }
 
-function IdeasToTry() {
+function IdeasToTry({ repoConnected }: { repoConnected: boolean }) {
   return (
     <details className="group">
-      <summary className="text-muted-foreground hover:text-foreground focus-visible:ring-ring/50 inline-flex cursor-pointer list-none items-center gap-1.5 rounded-sm text-sm transition-colors outline-none focus-visible:ring-3 [&::-webkit-details-marker]:hidden">
+      <summary className="text-foreground hover:text-foreground focus-visible:ring-ring/50 inline-flex cursor-pointer list-none items-center gap-1.5 rounded-sm text-sm transition-colors outline-none focus-visible:ring-3 [&::-webkit-details-marker]:hidden">
         <ChevronRight
           className="size-3.5 transition-transform group-open:rotate-90"
           aria-hidden
@@ -607,7 +637,7 @@ function IdeasToTry() {
         Ideas to try
       </summary>
       <div className="mt-3 grid gap-2">
-        {EXAMPLE_ASKS.map((ask) => (
+        {exampleAsks(repoConnected).map((ask) => (
           <CopyRow key={ask} value={`@OpenComputer ${ask}`} />
         ))}
       </div>
@@ -816,6 +846,8 @@ function SlackInstallFailed({
 function Setup({
   status,
   step,
+  plan,
+  showPlan,
   notice,
   onSkipGithub,
   createError,
@@ -824,6 +856,13 @@ function Setup({
 }: {
   status: ComputerStatus
   step: SetupStep
+  /** The paid plan the organization is on, for the pay step's done row. */
+  plan: 'pro' | 'max' | null
+  /**
+   * Whether the plan is a step: when it must pay, and once it has. A live
+   * trial (or billing unknown) leaves it out.
+   */
+  showPlan: boolean
   notice: ReactNode
   onSkipGithub: () => void
   createError: Error | null
@@ -835,27 +874,28 @@ function Setup({
   const failed = failedToCreate || computer?.state === 'failed'
   // Without the backend's agent block (an older edge), setup is two steps.
   const { agent } = status
-  const steps = SETUP_STEPS.filter((id) => id !== 'agent' || agent)
+  const steps = SETUP_STEPS.filter(
+    (id) => (id !== 'agent' || agent) && (id !== 'pay' || showPlan),
+  )
   const position = steps.indexOf(step) + 1
   const number = (id: SetupStep) => steps.indexOf(id) + 1
   const boot = bootProgress(status)
-  const [agentCard, setAgentCard] = useState<AgentCardChoice>(
-    agent?.choice === 'codex' ? 'codex' : 'claude',
+  const [agentCard, setAgentCard] = useState<AgentCardChoice | null>(
+    agent?.choice === 'codex' || agent?.choice === 'claude'
+      ? agent.choice
+      : null,
   )
-  const done: Record<SetupStep, boolean> = {
-    // An installed organization that never chose and has no subscription
-    // reads "free credits": routing decides from the subscription row alone,
-    // so that is what runs its threads.
-    agent: Boolean(agent) && step !== 'agent',
-    // Skipped counts as done; its row still offers to connect.
-    github: step !== 'github',
-    start: false,
-  }
+  // Done only for steps already passed. GitHub is not done while the
+  // person is still on the agent step, and a skip counts once they move on.
+  const progress = (id: SetupStep): SetupItemState =>
+    setupItemState(steps, step, id)
   const slack = slackLinks(status.slack)
   // The last step holds the most; the others leave the bottom free.
   const stepsRunLong = step === 'start'
-  const progress = (id: SetupStep): SetupItemState =>
-    id === step ? 'current' : done[id] ? 'done' : 'upcoming'
+  const asks = exampleAsks(status.github.connected)
+  useEffect(() => {
+    trackSetupStepShown(step)
+  }, [step])
   return (
     <WithDeveloperFooter>
       <div className="flex flex-1 flex-col gap-6">
@@ -876,19 +916,19 @@ function Setup({
             Set up your computer
           </h1>
           <div className="mt-4 flex gap-1.5" aria-hidden>
-            {steps.map((id) => (
-              <span
-                key={id}
-                className={cn(
-                  'h-1 flex-1 rounded-full transition-colors',
-                  done[id]
-                    ? 'bg-primary'
-                    : id === step
-                      ? 'bg-primary/35'
-                      : 'bg-muted',
-                )}
-              />
-            ))}
+            {steps.map((id) => {
+              const state = progress(id)
+              return (
+                <span
+                  key={id}
+                  data-setup-state={state}
+                  className={cn(
+                    'h-1 flex-1 rounded-full',
+                    state === 'upcoming' ? 'bg-muted' : 'bg-primary',
+                  )}
+                />
+              )
+            })}
           </div>
         </header>
 
@@ -961,17 +1001,32 @@ function Setup({
                 Pick the repositories it can work in. It reads and runs the code
                 to answer, and changes it when you say so.
               </p>
-              <div className="flex flex-wrap items-center gap-x-5 gap-y-3">
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-3">
                 <GitHubAction size="lg" />
-                <button
+                <Button
                   type="button"
+                  variant="outline"
+                  size="lg"
                   onClick={onSkipGithub}
-                  className="hover:text-foreground decoration-muted-foreground/40 underline underline-offset-4 transition-colors"
                 >
                   Skip for now
-                </button>
+                </Button>
               </div>
             </SetupItem>
+            {showPlan ? (
+              <SetupItem
+                number={number('pay')}
+                title="Subscribe to Max"
+                state={progress('pay')}
+                summary={
+                  plan
+                    ? `${PLAN_NAMES[plan]} · ${formatMinutes(PLAN_OFFERS[plan].minutes)} a month`
+                    : undefined
+                }
+              >
+                <PayStep />
+              </SetupItem>
+            ) : null}
             <SetupItem
               number={number('start')}
               title="Give it its first task"
@@ -980,7 +1035,7 @@ function Setup({
               {status.slack.installed ? (
                 <>
                   <p>{firstTaskLead(computer)} For example:</p>
-                  <CopyRow value={`@OpenComputer ${EXAMPLE_ASKS[0]}`} />
+                  <CopyRow value={`@OpenComputer ${asks[0]}`} />
                   <div className="flex flex-wrap items-center gap-x-5 gap-y-3">
                     {slack.dm ? (
                       <Button size="lg" asChild>
@@ -996,7 +1051,7 @@ function Setup({
                           href={slack.web}
                           target="_blank"
                           rel="noreferrer"
-                          className="hover:text-foreground decoration-muted-foreground/40 underline underline-offset-4 transition-colors"
+                          className="text-foreground decoration-foreground/40 hover:decoration-foreground text-sm underline underline-offset-4 transition-colors"
                         >
                           Open Slack in the browser
                         </a>
@@ -1014,7 +1069,7 @@ function Setup({
                     <PulseDot tone="busy" />
                     Waiting for its first task. This page moves on by itself.
                   </p>
-                  <WebStart />
+                  <WebStart example={asks[0]} />
                 </>
               ) : (
                 <WebFirstStart />
@@ -1022,8 +1077,9 @@ function Setup({
             </SetupItem>
           </ol>
           <div className="flex flex-col gap-6 self-start xl:[grid-area:context]">
-            <SetupContext step={step} agentCard={agentCard} />
-            <GitHubStarBonus />
+            <SetupContext step={step} agentCard={agentCard} asks={asks} />
+            {/* One thing to do on the plan step: subscribe. */}
+            {step === 'pay' ? null : <GitHubStarBonus />}
           </div>
           {/* The scene only uses height nobody else needs: its area is a size
               container that adds nothing to the page (no row gap either), and
@@ -1053,7 +1109,7 @@ const GITHUB_SKIPPED_KEY = 'computer.setup.githubSkipped'
  * The first task, asked right here: starting it brings the computer to life
  * when there is none yet, then opens the session.
  */
-function FirstTaskComposer() {
+function FirstTaskComposer({ example }: { example: string }) {
   const navigate = useNavigate()
   const queryClient = useQueryClient()
   const [input, setInput] = useState('')
@@ -1078,7 +1134,7 @@ function FirstTaskComposer() {
           value={input}
           onChange={(event) => setInput(event.target.value)}
           onSend={send}
-          placeholder={`For example: ${EXAMPLE_ASKS[0]}`}
+          placeholder={`For example: ${example}`}
           className="text-foreground min-h-16 resize-none border-0 bg-transparent px-3 pt-2.5 shadow-none focus-visible:ring-0 dark:bg-transparent"
         />
         <div className="flex justify-end px-2 pb-2">
@@ -1099,6 +1155,81 @@ function FirstTaskComposer() {
         </p>
       ) : null}
     </div>
+  )
+}
+
+/**
+ * The plan, after the agent and GitHub (169): no trial, so nothing runs until
+ * the organization subscribes to Max, and there is no skipping it. One button
+ * to Stripe's checkout, which returns to setup (`/?usage-plan=max`); until
+ * billing shows the plan, the step says it is activating. The price waits for
+ * the offer, so "$20 the first month" never flips to "$200/mo" under the
+ * button.
+ */
+function PayStep() {
+  const [searchParams] = useSearchParams()
+  const returning = searchParams.get('usage-plan') === 'max'
+  const { usagePlan } = useCreditState()
+  const promo = useBillingPromo()
+  const actions = useBillingActions({ from: 'setup', usagePlan })
+  if (returning) {
+    return (
+      <p role="status" className="inline-flex items-center gap-2">
+        <Loader2 className="size-4 animate-spin" aria-hidden />
+        Payment received. Activating Max, this takes a few seconds.
+      </p>
+    )
+  }
+  if (!promo.settled) {
+    return (
+      <div role="status" aria-label="Loading" className="space-y-3">
+        <div className="bg-muted h-4 w-full max-w-sm animate-pulse rounded-md" />
+        <div className="bg-muted h-10 w-48 animate-pulse rounded-md" />
+      </div>
+    )
+  }
+  const pricing = promo.pricing('max')
+  return (
+    <>
+      <p>
+        Max runs your computer and its automations, with{' '}
+        {formatMinutes(PLAN_OFFERS.max.minutes)} of work a month. Your computer
+        starts once it is on.
+      </p>
+      <div className="bg-card rounded-lg border px-4 py-3">
+        <p className="flex items-baseline gap-2">
+          <span className="text-2xl font-semibold tracking-tight">
+            ${pricing.priceUsd}
+          </span>
+          <span className="text-muted-foreground">
+            {pricing.firstMonth
+              ? `the first month, then $${pricing.normalPriceUsd}/mo`
+              : 'a month'}
+          </span>
+        </p>
+        <p className="text-muted-foreground mt-0.5">
+          {formatMinutes(pricing.minutes)} of work a month · cancel anytime
+        </p>
+      </div>
+      <div className="flex flex-wrap items-center gap-x-5 gap-y-3">
+        <Button
+          size="lg"
+          disabled={actions.pending}
+          onClick={() => actions.subscribe.mutate('max')}
+        >
+          {actions.subscribe.isPending ? (
+            <Loader2 className="size-4 animate-spin" aria-hidden />
+          ) : null}
+          Subscribe to Max
+          {actions.subscribe.isPending ? null : (
+            <ArrowRight className="size-4" aria-hidden />
+          )}
+        </Button>
+        <span className="text-muted-foreground text-xs">
+          Checkout with Stripe. No charge until you confirm.
+        </span>
+      </div>
+    </>
   )
 }
 
@@ -1135,7 +1266,7 @@ function WebFirstStart() {
  * and the composer only opens on request (Mohamed, 2026-11-18: shown upfront,
  * everyone would take the text box).
  */
-function WebStart() {
+function WebStart({ example }: { example: string }) {
   const [open, setOpen] = useState(false)
   return (
     <div className="border-t pt-4">
@@ -1144,13 +1275,13 @@ function WebStart() {
           <p className="text-foreground font-medium">
             Give it a first task here
           </p>
-          <FirstTaskComposer />
+          <FirstTaskComposer example={example} />
         </div>
       ) : (
         <button
           type="button"
           onClick={() => setOpen(true)}
-          className="hover:text-foreground decoration-muted-foreground/40 inline-flex items-center gap-1 underline underline-offset-4 transition-colors"
+          className="text-foreground decoration-foreground/40 hover:decoration-foreground inline-flex min-h-9 items-center gap-1 text-sm underline underline-offset-4 transition-colors"
         >
           Prefer to start on the web? Give it a first task here
           <ArrowRight className="size-3" aria-hidden />
@@ -1188,10 +1319,12 @@ function SlackNudge() {
 function SetupContext({
   step,
   agentCard,
+  asks,
   className,
 }: {
   step: SetupStep
-  agentCard: AgentCardChoice
+  agentCard: AgentCardChoice | null
+  asks: readonly string[]
   className?: string
 }) {
   return (
@@ -1203,10 +1336,28 @@ function SetupContext({
         <div className="bg-panel rounded-xl border p-5 shadow-sm">
           <h2 className="font-semibold">Your agent, in the cloud</h2>
           <p className="text-muted-foreground mt-2">
-            {agentCard === 'codex' ? 'Codex' : 'Claude Code'} on its own
-            machine, with your repos. Ask in Slack; it runs tests, opens PRs and
-            fixes CI.
+            {agentCard === 'codex'
+              ? 'Codex on its own machine, with your repos. Ask in Slack; it runs tests, opens PRs and fixes CI.'
+              : agentCard === 'claude'
+                ? 'Claude Code on its own machine, with your repos. Ask in Slack; it runs tests, opens PRs and fixes CI.'
+                : OFFER_CREDITS
+                  ? 'It runs in the cloud on your trial credits. Ask it to build something, and watch it work in the browser.'
+                  : 'Your agent on its own machine, with your repos. Bring your Claude or ChatGPT plan to start.'}
           </p>
+        </div>
+      ) : step === 'pay' ? (
+        <div className="bg-panel rounded-xl border p-5 shadow-sm">
+          <h2 className="font-semibold">What Max includes</h2>
+          <ContextPoints
+            points={[
+              [
+                ComputerIcon,
+                `${formatMinutes(PLAN_OFFERS.max.minutes)} of work a month`,
+              ],
+              [MessagesSquare, 'Tasks from the web, Slack and the CLI'],
+              [RotateCcw, 'Automations that run on their own schedule'],
+            ]}
+          />
         </div>
       ) : step === 'github' ? (
         <>
@@ -1224,7 +1375,7 @@ function SetupContext({
         <>
           <ContextHeading>More to try</ContextHeading>
           <ul className="space-y-1">
-            {EXAMPLE_ASKS.slice(1).map((ask) => (
+            {asks.slice(1).map((ask) => (
               <AskItem key={ask} ask={ask} />
             ))}
           </ul>
@@ -1238,7 +1389,7 @@ function ContextHeading({ children }: { children: ReactNode }) {
   return (
     // Above the aside on wide screens, so the card below it starts level
     // with the steps.
-    <h2 className="text-muted-foreground mb-3 text-xs font-medium tracking-wide uppercase xl:absolute xl:bottom-full xl:left-0">
+    <h2 className="text-foreground mb-3 text-sm font-medium xl:absolute xl:bottom-full xl:left-0">
       {children}
     </h2>
   )
@@ -1265,23 +1416,21 @@ function ContextPoints({
 function TerminalPreview() {
   return (
     <div
-      className="bg-panel text-muted-foreground space-y-1.5 rounded-lg border p-4 font-mono text-xs"
+      className="bg-panel text-foreground space-y-1.5 rounded-lg border p-4 font-mono text-xs"
       aria-hidden
     >
-      <p className="opacity-70">~/acme/web</p>
+      <p className="text-muted-foreground">~/acme/web</p>
       <p>
-        <span className="opacity-70">$ </span>
+        <span className="text-muted-foreground">$ </span>
         {'pnpm test cart'}
       </p>
       <p>
-        <span className="text-emerald-600/70 dark:text-emerald-400/70">
-          {'✓ '}
-        </span>
+        <span className="text-emerald-700 dark:text-emerald-400">{'✓ '}</span>
         {'214 passed '}
-        <span className="opacity-70">{'· 50 runs · 3.1s'}</span>
+        <span className="text-muted-foreground">{'· 50 runs · 3.1s'}</span>
       </p>
       <p>
-        <span className="opacity-70">$ </span>
+        <span className="text-muted-foreground">$ </span>
         {'git push origin fix/cart-clock'}
       </p>
     </div>
@@ -1303,7 +1452,7 @@ function AskItem({ ask }: { ask: string }) {
             .catch((error: unknown) => notifyError("Couldn't copy.", error))
         }}
       >
-        <span className="text-muted-foreground group-hover:text-foreground flex-1 transition-colors">
+        <span className="text-foreground flex-1">
           {ask.charAt(0).toUpperCase() + ask.slice(1)}
         </span>
         <span className="sr-only" aria-live="polite">
@@ -1324,8 +1473,6 @@ function AskItem({ ask }: { ask: string }) {
     </li>
   )
 }
-
-type SetupItemState = 'done' | 'current' | 'upcoming'
 
 function SetupItem({
   number,
@@ -1384,7 +1531,7 @@ function SetupItem({
         {state === 'done' ? doneAction : null}
       </div>
       {current ? (
-        <div className="text-muted-foreground mt-3 space-y-4 pl-10 text-sm">
+        <div className="text-foreground mt-3 space-y-4 pl-10 text-sm leading-6">
           {children}
         </div>
       ) : null}

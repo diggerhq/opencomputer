@@ -14,8 +14,13 @@
 // operation without `prefix` (an edge from before it was stored) gets the
 // name derived from `organizationId`, which is what such computers were
 // created with.
+//
+// The CI disk (work 168): `putCiDisk`, `putVm` with `ciDisk`, and
+// `attachCiDisk` (hot-attach to a running VM) are newer operations. A
+// platform that predates them refuses them as `invalid_request`; the
+// lifecycle treats every CI disk failure as CI's alone, never the computer's.
 
-export type CloudResourceKind = "vm" | "nic" | "dataDisk" | "osDisk";
+export type CloudResourceKind = "vm" | "nic" | "dataDisk" | "osDisk" | "ciDisk";
 
 /** What the lifecycle reads of an ARM resource. */
 export interface CloudResource {
@@ -30,6 +35,8 @@ export interface CloudResource {
   failure?: string | null;
   /** That failure's code, e.g. `ZonalAllocationFailed` (work 106: capacity failures fall back). */
   failureCode?: string | null;
+  /** A VM's attached data disks' LUNs (0: data disk, 1: CI disk). Absent from a platform that predates them. */
+  dataDiskLuns?: number[];
 }
 
 /** Which computer an operation is about. */
@@ -45,6 +52,7 @@ export type CloudOperation =
   | { op: "check" }
   | ({ op: "get"; kind: CloudResourceKind; instanceView?: boolean } & Targeted)
   | ({ op: "putDataDisk"; diskGiB: number; zone: string } & Targeted)
+  | ({ op: "putCiDisk"; diskGiB: number; zone: string } & Targeted)
   | ({ op: "putNic" } & Targeted)
   | ({
       op: "putVm";
@@ -54,7 +62,11 @@ export type CloudOperation =
       sshPublicKey: string;
       gatewayUrl?: string;
       hostToken?: string;
+      /** Attach the CI disk at LUN 1. */
+      ciDisk?: boolean;
     } & Targeted)
+  /** Attach the CI disk at LUN 1 to the VM as it is, running or not (a PATCH of its data disks). */
+  | ({ op: "attachCiDisk" } & Targeted)
   | ({ op: "resizeVm"; size: string } & Targeted)
   | ({ op: "growDataDisk"; diskGiB: number } & Targeted)
   | ({ op: "tagOsDisk" } & Targeted)

@@ -4,6 +4,7 @@ import {
   type ManagedAgentEvent,
   type ManagedAgentLog,
   type ManagedGitHubInstallation,
+  type ComputerServiceAttachment,
   type ManagedGitHubStatus,
   type ManagedSessionSnapshot,
   type ManagedSessionSummary,
@@ -19,10 +20,12 @@ import {
   creditsSummary,
   fetchCredits,
   formatBilling,
+  upgradePlanLabel,
   upgradeUrlFor,
   UPGRADE_PLAN,
 } from "./billing.js";
 import { codexLogin } from "./codex-oauth.js";
+import { cloneMemoryRepository, gitCredentialResponse } from "./computer-memory.js";
 import {
   codexAuthJson,
   type ComputerConnectProvider,
@@ -101,6 +104,18 @@ import {
   type MemoryEditDraft,
   type MemoryResourceSummary,
 } from "./memory-commands.js";
+import {
+  COMPUTER_MODEL_KEY_USAGE,
+  formatOrgModelKeys,
+  ORG_KEY_PROVIDERS,
+  orgKeyProvider,
+} from "./computer-model-key.js";
+import {
+  COMPUTER_MODEL_FALLBACKS_USAGE,
+  formatOrgFallbacks,
+  movedOrder,
+  orgFallbackKind,
+} from "./computer-model-fallbacks.js";
 
 export interface GlobalOptions {
   apiUrl?: string;
@@ -209,6 +224,11 @@ function flag(args: string[], name: string): boolean {
   if (index < 0) return false;
   args.splice(index, 1);
   return true;
+}
+
+/** The `connection revoke` flag that names one grant to the computer. */
+function grantFlag(scope: ComputerServiceAttachment["scope"], subject: string): string {
+  return scope === "everyone" ? "--everyone" : `--${scope} ${subject}`;
 }
 
 function option(args: string[], name: string): string | undefined {
@@ -364,7 +384,7 @@ async function claudeTokenFromStdin(): Promise<string> {
     throw new CLIError(
       "value_stdin_required",
       "--token-stdin needs the token piped in.",
-      'Use `printf %s "$TOKEN" | npx -y @opencomputer/cli model connect claude --code <code> --token-stdin`, or drop --token-stdin to run `claude setup-token`.',
+      'Use `printf %s "$TOKEN" | npx -y @opencomputer/cli@latest model connect claude --code <code> --token-stdin`, or drop --token-stdin to run `claude setup-token`.',
     );
   const token = (await readStdinValue(true)).trim();
   if (!isClaudeSetupToken(token))
@@ -1388,11 +1408,11 @@ export async function runCommand(
   }
 
   if (command === "upgrade") {
-    // `pro` and `max` are both accepted for older scripts; both open the one
-    // plan on sale, Pro ($200/mo), whose billing id is `max`.
-    const requested = args.shift() ?? "pro";
+    // `max` and `pro` are both accepted (older scripts say `pro`); both open
+    // the one plan on sale, Max.
+    const requested = args.shift() ?? "max";
     if (requested !== "pro" && requested !== "max") {
-      throw new Error("Usage: opencomputer upgrade [pro]");
+      throw new Error("Usage: opencomputer upgrade [max]");
     }
     if (args.length) throw new Error(`Unexpected argument: ${args[0]}`);
     const plan = UPGRADE_PLAN;
@@ -1401,12 +1421,10 @@ export async function runCommand(
     if (globals.json) {
       printJSON({ plan, url, credits: creditsSummary(status) });
     } else if (status?.usagePlan === plan) {
-      process.stdout.write(`This organization is already on Pro. Manage billing at ${status.billingUrl}\n`);
+      process.stdout.write(`This organization is already on Max. Manage billing at ${status.billingUrl}\n`);
     } else {
-      const offer = status?.plans.find((p) => p.id === plan);
       process.stdout.write(
-        "Open this link to upgrade to Pro" +
-          (offer ? ` ($${offer.priceUsd}/mo, $${offer.creditsUsd.toLocaleString("en-US")} in credits every month)` : " ($200/mo)") +
+        `Open this link to upgrade to ${upgradePlanLabel(status)}` +
           `:\n\n  ${url}\n\nCheckout completes in the browser; the CLI resumes working as soon as the plan is active.\n`,
       );
     }
@@ -2194,6 +2212,137 @@ export async function runCommand(
       return;
     }
 
+    // The organization's computer (work 080): Slack threads use only the
+    // connections people grant it. From here, an admin grants their own
+    // connection to everyone; thread and personal grants are made in Slack.
+    if (action === "grants") {
+      if (args.length) throw new Error(`Unexpected argument: ${args[0]}`);
+      const attachments = await client.computerServiceConnections();
+      if (globals.json) {
+        printJSON(attachments);
+        return;
+      }
+      if (!attachments.length) {
+        process.stdout.write("No connections are granted to the computer.\n");
+        return;
+      }
+      for (const attachment of attachments) {
+        const audience =
+          attachment.scope === "everyone"
+            ? "everyone"
+            : `${attachment.scope} ${attachment.subject}`;
+        process.stdout.write(
+          `${attachment.label.padEnd(18)} ${attachment.service.padEnd(8)} ` +
+            `${audience.padEnd(26)} ${attachment.connectionId}\n`,
+        );
+      }
+      return;
+    }
+
+    if (action === "grant" || action === "revoke") {
+      const target = args.shift();
+      if (!target) {
+        throw new Error(
+          action === "grant"
+            ? "Use `opencomputer connection grant <alias|connection-id>`"
+            : "Use `opencomputer connection revoke <alias|connection-id> [--everyone | --session <key> | --user <slack-user-id>]`",
+        );
+      }
+      const service = option(args, "--service");
+      // Revoke names one grant; the connection's other grants stay.
+      const everyone = action === "revoke" && flag(args, "--everyone");
+      const session = action === "revoke" ? option(args, "--session") : undefined;
+      const user = action === "revoke" ? option(args, "--user") : undefined;
+      if (args.length) throw new Error(`Unexpected argument: ${args[0]}`);
+      if ([everyone, session, user].filter(Boolean).length > 1) {
+        throw new Error("Choose one grant to revoke: --everyone, --session <key> or --user <slack-user-id>");
+      }
+      const connection = await findConnection(target, service);
+      const resolved = service ?? serviceOfConnection(connection);
+      if (action === "grant") {
+        // The computer reaches GitHub through its own app, never a person's.
+        if (resolved === "github") {
+          throw new Error("GitHub connections cannot be granted to the computer");
+        }
+        const attachment = await client.grantComputerServiceConnection(
+          connection.id,
+        );
+        if (globals.json) printJSON(attachment);
+        else
+          process.stdout.write(
+            `Granted ${connection.label} (${resolved}) to everyone on the computer.\n`,
+          );
+        return;
+      }
+      let grant: { scope: ComputerServiceAttachment["scope"]; subject: string };
+      if (everyone) grant = { scope: "everyone", subject: "" };
+      else if (session) grant = { scope: "session", subject: session };
+      else if (user) grant = { scope: "user", subject: user };
+      else {
+        // No grant named: the connection's only grant, or the choices.
+        const grants = (await client.computerServiceConnections()).filter(
+          (attachment) => attachment.connectionId === connection.id,
+        );
+        if (!grants.length) {
+          throw new Error(`${connection.label} (${resolved}) is not granted to the computer.`);
+        }
+        if (grants.length > 1) {
+          throw new Error(
+            `${connection.label} (${resolved}) has ${grants.length} grants; choose the one to revoke:\n` +
+              grants
+                .map((g) => `  opencomputer connection revoke ${connection.id} ${grantFlag(g.scope, g.subject)}`)
+                .join("\n"),
+          );
+        }
+        grant = { scope: grants[0]!.scope, subject: grants[0]!.subject };
+      }
+      await client.revokeComputerServiceConnection(connection.id, grant);
+      const audience =
+        grant.scope === "everyone" ? "everyone" : `${grant.scope} ${grant.subject}`;
+      if (globals.json) printJSON({ revoked: connection.id, scope: grant.scope, subject: grant.subject });
+      else
+        process.stdout.write(
+          `Revoked ${connection.label} (${resolved}) from ${audience} on the computer.\n`,
+        );
+      return;
+    }
+
+    // A call through a connection, for agents on the computer and scripts:
+    // `connection fetch linear /graphql --data '{"query":"{ viewer { id } }"}'`.
+    if (action === "fetch") {
+      const service = args.shift();
+      const path = args.shift();
+      if (!service || !path) {
+        throw new Error(
+          "Use `opencomputer connection fetch <service> <path> [--method <m>] [--data <body>] [--header 'Name: value'] [--alias <name>]`",
+        );
+      }
+      const data = option(args, "--data");
+      const headers: Record<string, string> = {};
+      for (const header of options(args, "--header")) {
+        const colon = header.indexOf(":");
+        if (colon < 1) throw new Error(`Invalid header ${JSON.stringify(header)}: use 'Name: value'`);
+        headers[header.slice(0, colon).trim()] = header.slice(colon + 1).trim();
+      }
+      const method = option(args, "--method") ?? (data === undefined ? "GET" : "POST");
+      const label = option(args, "--alias");
+      if (args.length) throw new Error(`Unexpected argument: ${args[0]}`);
+      if (data !== undefined && !Object.keys(headers).some((h) => h.toLowerCase() === "content-type")) {
+        headers["Content-Type"] = "application/json";
+      }
+      printJSON(
+        await client.connectionFetch({
+          service,
+          path,
+          method: method.toUpperCase(),
+          ...(Object.keys(headers).length ? { headers } : {}),
+          ...(data === undefined ? {} : { body: data }),
+          ...(label ? { label } : {}),
+        }),
+      );
+      return;
+    }
+
     if (action === "remove" || action === "disconnect") {
       const target = args.shift();
       if (!target) {
@@ -2216,8 +2365,178 @@ export async function runCommand(
     }
 
     throw new Error(
-      "Use `opencomputer connection connect|reconnect|list|status|attach|detach|remove`.",
+      "Use `opencomputer connection connect|reconnect|list|status|attach|detach|grant|revoke|grants|fetch|remove`.",
     );
+  }
+
+  // The organization's model fallbacks (work 164): an ordered list per
+  // provider, the first healthy one serving members without a subscription of
+  // their own. Values are read hidden or from standard input, never printed.
+  if (command === "computer" && args[0] === "memory") {
+    args.shift();
+    const action = args.shift();
+    if (action === "git-credential") {
+      // Called by git as the clone's credential helper; its protocol is on
+      // stdin and stdout, so nothing else is printed.
+      const operation = args.shift();
+      const chunks: Buffer[] = [];
+      for await (const chunk of process.stdin) {
+        chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+      }
+      if (operation !== "get") return;
+      process.stdout.write(
+        gitCredentialResponse(
+          operation,
+          Buffer.concat(chunks).toString("utf8"),
+          await client.memoryRepositoryCredential(),
+        ),
+      );
+      return;
+    }
+    if (action === "clone") {
+      const directory = option(args, "--directory") ?? "memory";
+      if (args.length) throw new Error(`Unexpected argument: ${args[0]}`);
+      const credential = await client.memoryRepositoryCredential();
+      cloneMemoryRepository({ credential, directory, apiUrl: config.apiUrl });
+      if (globals.json) printJSON({ remoteUrl: credential.remoteUrl, directory });
+      else
+        process.stdout.write(
+          `Cloned the organization's memory into ${directory}.\n` +
+            `Start at ${directory}/MEMORY.md; commit and \`git push\` to share an edit with every session.\n`,
+        );
+      return;
+    }
+    if (action === "remote") {
+      if (args.length) throw new Error(`Unexpected argument: ${args[0]}`);
+      const { remoteUrl } = await client.memoryRepositoryCredential();
+      if (globals.json) printJSON({ remoteUrl });
+      else process.stdout.write(`${remoteUrl}\n`);
+      return;
+    }
+    throw new Error(
+      "Usage: opencomputer computer memory <clone [--directory <path>]|remote>",
+    );
+  }
+
+  if (command === "computer" && args[0] === "model-fallbacks") {
+    args.shift();
+    const action = args.shift();
+    if (action === "list" || action === "show" || action === undefined) {
+      if (args.length) throw new Error(`Unexpected argument: ${args[0]}`);
+      const fallbacks = await client.computerModelFallbacks();
+      if (globals.json) printJSON({ fallbacks });
+      else process.stdout.write(formatOrgFallbacks(fallbacks));
+      return;
+    }
+    if (action === "add") {
+      const provider = orgKeyProvider(option(args, "--provider"));
+      const kind = orgFallbackKind(option(args, "--kind"));
+      const label = option(args, "--label");
+      const valueStdin = flag(args, "--value-stdin");
+      if (args.length)
+        throw new Error(
+          `Unexpected argument: ${args[0]}. The value is read hidden or with --value-stdin, never from the command line.`,
+        );
+      const raw = valueStdin
+        ? await readStdinValue(true)
+        : await readTemplateSecretValue(
+            kind === "subscription"
+              ? "Claude setup token from `claude setup-token` (hidden): "
+              : `${provider === "openai" ? "OpenAI" : "Anthropic"} API key (hidden): `,
+          );
+      const fallback = await client.addComputerModelFallback(provider, {
+        kind,
+        key: raw.trim(),
+        ...(label ? { label } : {}),
+      });
+      if (globals.json) printJSON({ provider, fallback });
+      else
+        process.stdout.write(
+          `Added ${fallback.label} (…${fallback.last4}) to the ${provider} fallbacks${fallback.health === "serving" ? "; it serves now" : ""}.\n`,
+        );
+      return;
+    }
+    if (action === "move") {
+      const id = args.shift();
+      const to = Number(option(args, "--to"));
+      if (!id || !Number.isInteger(to) || to < 1 || args.length)
+        throw new Error(COMPUTER_MODEL_FALLBACKS_USAGE);
+      const all = await client.computerModelFallbacks();
+      const provider = ORG_KEY_PROVIDERS.find((p) => all[p].some((f) => f.id === id));
+      if (!provider) throw new Error(`No fallback ${id}.`);
+      const fallbacks = await client.reorderComputerModelFallbacks(
+        provider,
+        movedOrder(all[provider].map((f) => f.id), id, to),
+      );
+      if (globals.json) printJSON({ provider, fallbacks });
+      else process.stdout.write(formatOrgFallbacks({ ...all, [provider]: fallbacks }));
+      return;
+    }
+    if (action === "rename") {
+      const id = args.shift();
+      const label = option(args, "--label");
+      if (!id || !label || args.length) throw new Error(COMPUTER_MODEL_FALLBACKS_USAGE);
+      const fallback = await client.renameComputerModelFallback(id, label);
+      if (globals.json) printJSON({ fallback });
+      else process.stdout.write(`Renamed ${id} to ${fallback.label}.\n`);
+      return;
+    }
+    if (action === "remove") {
+      const id = args.shift();
+      if (!id || args.length) throw new Error(COMPUTER_MODEL_FALLBACKS_USAGE);
+      await client.removeComputerModelFallback(id);
+      if (globals.json) printJSON({ id, removed: true });
+      else process.stdout.write(`Removed ${id}.\n`);
+      return;
+    }
+    throw new Error(COMPUTER_MODEL_FALLBACKS_USAGE);
+  }
+
+  // The organization's model API keys on its computer: members without a
+  // subscription of their own run on them. The key is read hidden or from
+  // standard input and never printed; only its last four come back.
+  if (command === "computer" && args[0] === "model-key") {
+    args.shift();
+    const action = args.shift();
+    if (action === "show" || action === "list" || action === undefined) {
+      if (args.length) throw new Error(`Unexpected argument: ${args[0]}`);
+      const keys = await client.computerModelKeys();
+      if (globals.json) printJSON({ keys });
+      else process.stdout.write(formatOrgModelKeys(keys));
+      return;
+    }
+    if (action === "set") {
+      const provider = orgKeyProvider(option(args, "--provider"));
+      const valueStdin = flag(args, "--value-stdin");
+      if (args.length)
+        throw new Error(
+          `Unexpected argument: ${args[0]}. The key is read hidden or with --value-stdin, never from the command line.`,
+        );
+      const raw = valueStdin
+        ? await readStdinValue(true)
+        : await readTemplateSecretValue(
+            `${provider === "openai" ? "OpenAI" : "Anthropic"} API key (hidden): `,
+          );
+      const key = await client.setComputerModelKey(provider, raw.trim());
+      if (globals.json) printJSON({ provider, key });
+      else
+        process.stdout.write(
+          `Saved the organization's ${provider === "openai" ? "OpenAI" : "Anthropic"} key${key.set ? ` ending …${key.last4}` : ""}.\n`,
+        );
+      return;
+    }
+    if (action === "remove" || action === "clear") {
+      const provider = orgKeyProvider(option(args, "--provider"));
+      if (args.length) throw new Error(`Unexpected argument: ${args[0]}`);
+      await client.removeComputerModelKey(provider);
+      if (globals.json) printJSON({ provider, removed: true });
+      else
+        process.stdout.write(
+          `Removed the organization's ${provider === "openai" ? "OpenAI" : "Anthropic"} key.\n`,
+        );
+      return;
+    }
+    throw new Error(COMPUTER_MODEL_KEY_USAGE);
   }
 
   // `model` is the noun; `models` and `model-access` (the original name) are

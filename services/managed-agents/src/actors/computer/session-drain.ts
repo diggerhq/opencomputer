@@ -22,7 +22,7 @@ import { apiVia, type Access } from "../../auth/principal.js";
 import type { DeliveredOutcome, Inbox, InboxEntry, InboxKind } from "../session-log/contract.js";
 import type { DeltaPush, LiveRpc } from "../live/contract.js";
 import type { ApiOp, ApiReply, ApiRequest, StartSpec } from "./contract.js";
-import type { ApiTelemetry } from "./telemetry/api.js";
+import type { ApiTelemetry, Prepared } from "./telemetry/api.js";
 import type { RoutedApiSession } from "./held-for-org/model-access/api-session-route.js";
 import { logOf } from "../addresses.js";
 import { emitter } from "../../telemetry/log-emitter.js";
@@ -80,6 +80,8 @@ const APPLIED_MAX = 1_024;
 /** A journal gap closes the host's socket (it reconnects and resends from the last ack) at most this often. */
 export const GAP_CLOSE_INTERVAL_MS = 30_000;
 const TICKETS_PER_MINUTE = 60;
+/** Who typed while no host was there is told to it at its `hello`, for this long: a page still typing asks again every 45 s. */
+export const PREPARE_WAITS_MS = 5 * 60_000;
 const RETRY_COMPUTER_MS = 5_000;
 
 export interface ApiRow {
@@ -149,8 +151,8 @@ export interface SessionsApiDeps {
   /** The connected host, once welcomed; undefined when none is. */
   host: () => object | undefined;
   send: (frame: CalvinGatewayToHost) => boolean;
-  /** Resolves the owner's subscription and runner before starting or delivering a turn. */
-  routeSession?: (session: CalvinSessionSpec, member?: string) => Promise<RoutedApiSession>;
+  /** Resolves the owner's subscription and runner before starting or delivering a turn; `slackUser`: who posted it, for a Slack turn. */
+  routeSession?: (session: CalvinSessionSpec, member?: string, slackUser?: string) => Promise<RoutedApiSession>;
   closeHost: (code: number, reason: string) => void;
   /** Starts or wakes the computer (no Slack notice). */
   wake: () => Promise<void>;
@@ -159,7 +161,11 @@ export interface SessionsApiDeps {
    * Billing's admission for a session's spending entries, asked before the machine is woken or a frame
    * sent (cached); a refusal owes the session's paywall. Throws when billing is unavailable.
    */
-  admitted: (row: ApiRow) => Promise<boolean>;
+  admitted: (row: ApiRow) => Promise<true | { refused: string }>;
+  /** Wakes a parked machine for work that is about to come, and keeps a running one from parking (durable-object.ts `wakeAhead`). */
+  wakeAhead: () => Promise<Ahead>;
+  /** Why the organization's turns are refused before any machine wakes (a trial with no plan connected); undefined: they are not. */
+  planRefusal?: () => Promise<string | undefined>;
   /** The calls owed here that are not drains (the Computer's own, on the same outbox). */
   sendOwed: (call: string, body: unknown) => Promise<void>;
   slackPerson: (slackUserId: string) => CalvinPerson;
@@ -182,7 +188,7 @@ export interface SessionsApiDeps {
   /** `start`: the session's harness, the spec's or its owner's (model access's `harnessFor`). */
   chooseHarness?: (row: Pick<ApiRow, "key" | "ownerId" | "ownerUserId">, harness?: CalvinHarness) => void;
   /** The Slack user a member linked, for a Slack thread started by one. */
-  slackOfMember?: (member: string) => string | undefined;
+  slackOfMember?: (member: string) => string | undefined | Promise<string | undefined>;
   /** Runs `fn` in one storage transaction. Absent: as is. */
   transaction?: <T>(fn: () => T) => T;
   /** Work 084 instrumentation: rollups and rare events (telemetry/api.ts). Absent: nothing is measured. */
@@ -190,6 +196,9 @@ export interface SessionsApiDeps {
   /** Tests: the catalog events' Tinybird POST goes here instead of `fetch`. */
   telemetryFetch?: typeof fetch;
 }
+
+/** The machine ahead of work: up or on its way, woken now, kept asleep by billing or a missing plan, or not there to wake. `POST /prepare` answers it. */
+export type Ahead = "up" | "waking" | "asleep" | "not_set_up";
 
 /** `timedOut`: no answer within the frame's timeout (not a host that closed). */
 type HostOutcome = { result?: unknown; error?: CalvinApiError; timedOut?: true };
@@ -216,6 +225,8 @@ export class ComputerSessionsApi {
   private readonly chains = new Map<string, Promise<void>>();
   private readonly tickets = new Map<string, number[]>();
   private gapClosedAt = 0;
+  /** People (their `dir`) who typed while no host was there, and until when it is worth telling it. In memory: a hint, like `watches`. */
+  private readonly preparing = new Map<string, number>();
 
   constructor(private readonly deps: SessionsApiDeps) {
     this.now = deps.now ?? Date.now;
@@ -290,6 +301,8 @@ export class ComputerSessionsApi {
     switch (op.op) {
       case "me":
         return this.me(caller);
+      case "prepare":
+        return this.prepare(caller);
       case "ticket":
         return this.ticket(caller, op.body);
     }
@@ -310,6 +323,28 @@ export class ComputerSessionsApi {
         capabilities: capabilities(attachmentsOf(this.deps.env) !== null),
       },
     };
+  }
+
+  /**
+   * Someone types a new thread's first message (work 184): a running host fetches their clones now; a parked machine
+   * is woken as the send would wake it, behind the same credit gate, and its host is told at `hello`. A computer that
+   * was never set up is left to the send. Always 202, with the machine as it was found (null: the caller is no person).
+   */
+  private async prepare(caller: ApiRequest): Promise<ApiReply> {
+    const { kind, subject } = caller.principal;
+    // A thread's owner is a member; an agent or a project key has no clones of its own.
+    const computer = kind === "agent" || !subject.startsWith("usr_") ? null : await this.deps.wakeAhead();
+    const result = computer ? this.askForClones(personForMember(subject).dir, computer) : "not_member";
+    this.deps.telemetry?.prepareAsked(subject, result);
+    return { status: 202, body: { computer } };
+  }
+
+  /** Have the host refresh `person`'s clones, now or at its hello. */
+  private askForClones(person: string, computer: Ahead): Prepared {
+    if (this.deps.host() && this.deps.send({ t: "refresh-clones", person })) return "asked";
+    if (computer === "asleep" || computer === "not_set_up") return computer;
+    this.preparing.set(person, this.now() + PREPARE_WAITS_MS);
+    return computer === "waking" ? "waking" : "starting";
   }
 
   private async ticket(caller: ApiRequest, body: unknown): Promise<ApiReply> {
@@ -376,7 +411,7 @@ export class ComputerSessionsApi {
     const slack = s.origin.slack;
     const key = slack?.teamId && slack.threadTs ? sessionKey(slack.teamId, slack.channelId, slack.threadTs) : s.id;
     const member = isMemberId(s.owner.id) ? s.owner.id : null;
-    const slackUser = s.owner.id.startsWith("slack:") ? s.owner.id.slice(s.owner.id.lastIndexOf(":") + 1) : member && slack ? (this.deps.slackOfMember?.(member) ?? null) : null;
+    const slackUser = s.owner.id.startsWith("slack:") ? s.owner.id.slice(s.owner.id.lastIndexOf(":") + 1) : member && slack ? ((await this.deps.slackOfMember?.(member)) ?? null) : null;
     const now = this.now();
     const role = spec.role ? JSON.stringify(spec.role) : null;
     const metadata = Object.keys(s.metadata ?? {}).length ? JSON.stringify(s.metadata) : null;
@@ -489,9 +524,15 @@ export class ComputerSessionsApi {
   private async admit(sessionId: string, inbox: Inbox): Promise<Inbox> {
     const spending = inbox.entries.filter((entry) => SPENDS.has(entry.kind));
     const row = this.row(sessionId);
-    if (spending.length === 0 || !row || (await this.deps.admitted(row))) return inbox;
+    if (spending.length === 0 || !row) return inbox;
+    const refusal = await this.deps.planRefusal?.();
+    const admitted = refusal ? undefined : await this.deps.admitted(row);
+    if (admitted === true) return inbox;
     const log = this.log(sessionId);
-    for (const entry of spending) await log.delivered(entry.id, { ok: false, code: "insufficient_credits", message: "Your organization is out of credits." });
+    const outcome = refusal
+      ? { ok: false as const, code: "model_refused", message: refusal }
+      : { ok: false as const, code: "insufficient_credits", message: admitted?.refused ?? "Your organization is out of credits." };
+    for (const entry of spending) await log.delivered(entry.id, outcome);
     return { ...inbox, entries: inbox.entries.filter((entry) => !SPENDS.has(entry.kind)) };
   }
 
@@ -535,7 +576,7 @@ export class ComputerSessionsApi {
     let model: RoutedApiSession["model"];
     if (SPENDS.has(entry.kind)) {
       if (this.deps.routeSession) {
-        const routed = await this.deps.routeSession(session, entry.actor.subject);
+        const routed = await this.deps.routeSession(session, entry.actor.subject, slackPoster(entry));
         if (routed.refused) return { ok: false, code: "model_refused", message: routed.error?.message ?? "The model is not available." };
         if (routed.error?.code === "computer_unavailable") return "lost";
         if (routed.error) {
@@ -622,8 +663,10 @@ export class ComputerSessionsApi {
     }
   }
 
-  /** At `hello`: the drains that waited for the host, and the watch leases still live. */
+  /** At `hello`: who typed meanwhile, before the drains so a start finds its refresh running; the drains that waited for the host; the watch leases still live. */
   private helloOwed(): void {
+    for (const [person, until] of this.preparing) if (until > this.now()) this.deps.send({ t: "refresh-clones", person });
+    this.preparing.clear();
     owed.due(this.deps.store);
     this.deps.waitUntil(this.runOwed().catch((error: unknown) => console.warn(JSON.stringify({ level: "warn", event: "computer.drain_failed", message: String(error) }))));
     const now = this.now();
@@ -1089,6 +1132,13 @@ function parseMetadata(raw: string | null): Record<string, string> {
 }
 
 /** An inbox entry as a dispatch's dimensions (the dispatch alerts): its id, and its trace when it has one. */
+/** The Slack user who posted a turn the Slack actor accepted; never read from a body any other caller wrote. */
+function slackPoster(entry: InboxEntry): string | undefined {
+  if (entry.actor.via !== "slack" || !entry.body || typeof entry.body !== "object") return undefined;
+  const slack = (entry.body as { slack?: { userId?: unknown } }).slack;
+  return typeof slack?.userId === "string" && slack.userId ? slack.userId : undefined;
+}
+
 function dispatchOf(entry: InboxEntry): { dispatch_id: string; trace_id?: string } {
   return { dispatch_id: entry.id, ...(entry.trace ? { trace_id: entry.trace } : {}) };
 }

@@ -33,11 +33,12 @@ export interface Principal {
   credential: { id: string; expiresAt: number | null };
 }
 
-/** What a member by the Mac app's token may do: what the surface uses (no terminals, no secrets). */
+/** What a member by the Mac app's token may do: what the surface uses, its secret form included (no terminals). */
 export const MEMBER_SCOPES: readonly ApiScope[] = [
   "sessions:read",
   "sessions:write",
   "asks:answer",
+  "secrets:write",
   "work:read",
   "work:write",
 ];

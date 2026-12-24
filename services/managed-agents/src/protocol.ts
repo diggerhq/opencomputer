@@ -1613,6 +1613,17 @@ export interface ComputerServiceAttachment {
   updatedAt: string;
 }
 
+/** One of a person's connections the computer can use, and where it is granted (`!connections`). */
+export interface OwnComputerConnection {
+  connectionId: string;
+  service: string;
+  label: string;
+  displayName?: string;
+  /** Which of the person's identities owns it: their Slack user (`slack:<id>`) or their dashboard user. */
+  ownerUserId: string;
+  grants: Array<{ scope: ComputerGrantScope; subject: string }>;
+}
+
 // ── Model access (work 011) ─────────────────────────────────────────────────
 // Organization-owned Claude/Codex subscription connections. Tokens are never
 // part of these public shapes.

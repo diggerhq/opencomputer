@@ -43,6 +43,8 @@ const COMPUTER_API_ROUTES: ReadonlyArray<{
   { methods: new Set(["POST"]), pattern: route("/tickets") },
   // The organization's API settings: apiAccessDefault (docs/api/sessions.mdx).
   { methods: new Set(["GET", "PATCH"]), pattern: route("/settings") },
+  // The organization's CI runners: queue, overflow use, GitHub runner permission (work 168).
+  { methods: new Set(["GET"]), pattern: route("/ci") },
   { methods: new Set(["GET", "POST"]), pattern: route("/sessions") },
   { methods: new Set(["GET", "PATCH"]), pattern: route(`/sessions/${SEG}`) },
   {
@@ -62,6 +64,9 @@ const COMPUTER_API_ROUTES: ReadonlyArray<{
     pattern: route(`/sessions/${SEG}/turns/${SEG}/cancel`),
   },
   { methods: new Set(["GET"]), pattern: route(`/sessions/${SEG}/events`) },
+  // Inspect's reads (work 026, 7.3): tokens per turn; the machine's state, never waking it.
+  { methods: new Set(["GET"]), pattern: route(`/sessions/${SEG}/usage`) },
+  { methods: new Set(["GET"]), pattern: route(`/sessions/${SEG}/computer`) },
   { methods: new Set(["GET"]), pattern: route(`/sessions/${SEG}/asks`) },
   { methods: new Set(["GET"]), pattern: route(`/sessions/${SEG}/asks/${SEG}`) },
   {
@@ -84,6 +89,8 @@ const COMPUTER_API_ROUTES: ReadonlyArray<{
     methods: new Set(["POST"]),
     pattern: route(`/sessions/${SEG}/subagents/${SEG}/stop`),
   },
+  // A session's connection ask (work 080): the caller's connections for a service, and a grant of one.
+  { methods: new Set(["GET", "POST"]), pattern: route(`/sessions/${SEG}/connections/${SEG}`) },
   // Secrets (docs/api/http/secrets.mdx).
   { methods: new Set(["GET"]), pattern: route("/secrets") },
   { methods: new Set(["GET"]), pattern: route(`/secrets/${SEG}/events`) },
@@ -91,6 +98,12 @@ const COMPUTER_API_ROUTES: ReadonlyArray<{
   {
     methods: new Set(["PUT", "DELETE"]),
     pattern: route(`/(?:sessions/${SEG}|me|organization)/secrets/${SEG}`),
+  },
+  // Connections granted to the computer (serverless-agents-ws work 080):
+  // people list, grant and revoke; computer keys only list (isGrantRoute).
+  {
+    methods: new Set(["GET", "POST", "DELETE"]),
+    pattern: route("/service-connections"),
   },
   // The Work API (work tracking tech design 3.10).
   { methods: new Set(["GET", "PUT"]), pattern: route("/work/repository") },
@@ -101,8 +114,10 @@ const COMPUTER_API_ROUTES: ReadonlyArray<{
   { methods: new Set(["POST"]), pattern: route("/feed/mismatch"), scope: "sessions:read" },
   { methods: new Set(["GET"]), pattern: route("/occurrences"), scope: "sessions:read" },
   { methods: new Set(["GET"]), pattern: route("/live"), scope: "sessions:read" },
-  // The app's own measurements (design 022, 8.2): one `app.turn` per turn a page painted.
+  // The app's own measurements (design 022, 8.2; work 184): `app.turn` per turn a page painted, `app.open` per thread opened.
   { methods: new Set(["POST"]), pattern: route("/telemetry"), scope: "sessions:read" },
+  // The app says a person is typing a new thread's first message, so its repositories are fetched meanwhile (work 184).
+  { methods: new Set(["POST"]), pattern: route("/prepare"), scope: "sessions:write" },
   { methods: new Set(["GET"]), pattern: route("/work/threads"), scope: "work:read" },
   { methods: new Set(["GET"]), pattern: route("/work/overview"), scope: "work:read" },
   {
@@ -112,6 +127,10 @@ const COMPUTER_API_ROUTES: ReadonlyArray<{
   },
   { methods: new Set(["GET"]), pattern: route(`/work/results/${SEG}/review`), scope: "work:read" },
   { methods: new Set(["GET"]), pattern: route(`/work/results/${SEG}/diff`), scope: "work:read" },
+  // A file or page the agent recorded on a thread (no Slack upload). The
+  // dashboard cookie reads it here; blue signs the wire call. This is not
+  // `/sessions/…/workspace/file`, which the wire accepts only with an API key.
+  { methods: new Set(["GET"]), pattern: route(`/work/results/${SEG}/file`), scope: "work:read" },
   { methods: new Set(["GET"]), pattern: route("/work/search"), scope: "work:read" },
   // 37.2: the new turns and sessions routes.
   { methods: new Set(["POST"]), pattern: route("/work/tell-track"), scope: "work:write" },
@@ -139,10 +158,13 @@ const COMPUTER_API_ROUTES: ReadonlyArray<{
   { methods: new Set(["DELETE"]), pattern: route(`/work/tracks/${SEG}`), scope: "work:write" },
   { methods: new Set(["PUT"]), pattern: route(`/work/reads/${SEG}`), scope: "work:write" },
   { methods: new Set(["PUT"]), pattern: route(`/work/prefs/${SEG}`), scope: "work:write" },
+  // A session's cloud device (Limrun): the key stays on Blue's edge, which creates and deletes instances.
+  { methods: new Set(["POST"]), pattern: route("/work/devices"), scope: "work:write" },
+  { methods: new Set(["DELETE"]), pattern: route(`/work/devices(?:/${SEG})?`), scope: "work:write" },
   { methods: new Set(["PUT"]), pattern: route(`/work/results/${SEG}`), scope: "work:write" },
   { methods: new Set(["PUT"]), pattern: route(`/work/results/${SEG}/review`), scope: "work:write" },
-  // A person merges a thread's pull request, and reverts the merge (work 118).
-  { methods: new Set(["POST"]), pattern: route(`/work/results/${SEG}/(?:merge|revert)`), scope: "work:write" },
+  // A person merges a thread's pull request, and reverts the merge (work 118); stops the device a device result shows.
+  { methods: new Set(["POST"]), pattern: route(`/work/results/${SEG}/(?:merge|revert|stop)`), scope: "work:write" },
   { methods: new Set(["POST"]), pattern: route("/work/proposals"), scope: "work:write" },
   {
     methods: new Set(["POST"]),
@@ -150,6 +172,10 @@ const COMPUTER_API_ROUTES: ReadonlyArray<{
     scope: "work:write",
   },
   { methods: new Set(["POST"]), pattern: route(`/work/ops/${SEG}/undo`), scope: "work:write" },
+  // Design 026, 7.2: a thread's own document, a need's answer, and a line to the organisation.
+  { methods: new Set(["PUT"]), pattern: route(`/work/threads/${SEG}/doc`), scope: "work:write" },
+  { methods: new Set(["POST"]), pattern: route(`/work/needs/${SEG}/(?:answer|withdraw)`), scope: "work:write" },
+  { methods: new Set(["POST"]), pattern: route("/work/say"), scope: "work:write" },
 ];
 
 /** The socket of tracks and threads (spec 38), relative to the mount. */
@@ -264,6 +290,10 @@ const API_REQUEST_HEADERS = [
   // built for.
   "x-oc-trace",
   "x-oc-principal",
+  // Where a runner's tool call is in its log (design 026 5.1). Org believes them only of an agent, about its own session.
+  "x-oc-turn",
+  "x-oc-call",
+  "x-oc-seq",
 ];
 
 /** Response headers passed back from blue. */

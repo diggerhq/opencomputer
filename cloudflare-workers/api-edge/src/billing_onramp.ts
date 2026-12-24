@@ -14,6 +14,7 @@ import {
 } from "./autumn_webhook";
 import { emitBillingEvent, type BillingEventsEnv } from "./billing_events";
 import { coloGet, coloPut } from "./colo_cache";
+import { AUTO_MAX_PROMO, orgPaidHistory, promoActive } from "./promo_claims";
 
 export { activeUsagePlan, type UsagePlan };
 
@@ -35,23 +36,28 @@ export interface BillingLinks {
   upgradeUrl: string;
 }
 
-// The one plan new customers can buy. Its Autumn id stays `max` (no Stripe
-// migration); it is displayed as "Pro". The old $20/mo plan (Autumn id `pro`)
-// is retired for new customers and shown as "Pro (legacy)" to its existing
-// subscribers only, so nothing here ever links to it. Top-ups are no longer
-// sold either.
+// The one plan customers can buy: Max (Autumn id `max`), $20 the first month
+// for a workspace that has never paid (promo_claims.ts `max_first_month`), then
+// $200/mo (serverless-agents-ws 169). Pro ($20/mo, Autumn id `pro`) is no
+// longer sold; its existing subscribers keep it, so nothing here ever links to
+// it. Top-ups are no longer sold either.
 export const UPGRADE_PLAN = "max" as const;
 export const UPGRADE_PLAN_PRICE_USD = 200;
+export const FIRST_MONTH_PRICE_USD = 20;
 export const PLAN_DISPLAY_NAMES: Record<UsagePlan, string> = {
   base: "Free",
-  pro: "Pro (legacy)",
-  max: "Pro",
+  pro: "Pro",
+  max: "Max",
 };
+
+// How the copy names the plan to buy: with the first-month price for an org
+// with no paid plan, the catalog price for a Pro subscriber (who never gets it).
+const MAX_OFFER_TEXT = `Max ($${FIRST_MONTH_PRICE_USD} the first month, then $${UPGRADE_PLAN_PRICE_USD}/mo)`;
+const MAX_PRICE_TEXT = `Max ($${UPGRADE_PLAN_PRICE_USD}/mo)`;
 
 // The free-tier paywall copy, shared by every surface. It does not state the
 // grant amount: that is still $5 today and changes in a later step.
-export const FREE_CREDITS_PAYWALL =
-  `You've used your free credits. Upgrade to Pro ($${UPGRADE_PLAN_PRICE_USD}/mo) to keep going.`;
+export const FREE_CREDITS_PAYWALL = `You've used your free credits. Upgrade to ${MAX_OFFER_TEXT} to keep going.`;
 
 export function billingLinks(request: Request): BillingLinks {
   const origin = new URL(request.url).origin;
@@ -62,18 +68,27 @@ export function billingLinks(request: Request): BillingLinks {
 }
 
 // Agent-facing paywall by orgs.halt_reason (serverless-agents-ws 086). Every
-// work-minute halt points at the Billing page with no plan forced: the trial
-// and lapsed orgs pick a plan there, a paid org buys credits or upgrades, and a
-// failed payment updates its card. Wording follows blue's Slack paywall
+// work-minute halt points at the Billing page with no plan forced: a trial org
+// gets Max at its first-month price (a trial org has never paid), an org with
+// no plan (169: a signup that hasn't subscribed, or a plan that ended) gets
+// Max with the first month said to be for a workspace that never paid, since
+// one that did pays $200, a paid org buys credits or upgrades, and a failed
+// payment updates its card. "lapsed" is what no_plan replaced; it stays for
+// rows projected before 169. Wording follows blue's Slack paywall
 // (src/computer/admission.ts outOfCreditsNotice).
 const WORK_MINUTE_PAYWALL: Record<Exclude<HaltReason, "credits_exhausted">, (billingUrl: string) => string> = {
-  trial_days: (u) => `Your 3-day trial has ended. Ask the user to pick a plan at ${u} to keep going`,
-  trial_minutes: (u) => `You've used your trial's 600 work minutes. Ask the user to pick a plan at ${u} to keep going`,
-  trial_tokens: (u) => `You've used your trial's model credit. Ask the user to pick a plan at ${u} to keep going`,
+  trial_days: (u) => `Your 3-day trial has ended. Ask the user to subscribe to ${MAX_OFFER_TEXT} at ${u} to keep going`,
+  trial_minutes: (u) =>
+    `You've used your trial's 600 work minutes. Ask the user to subscribe to ${MAX_OFFER_TEXT} at ${u} to keep going`,
+  trial_tokens: (u) =>
+    `You've used your trial's model credit. Ask the user to subscribe to ${MAX_OFFER_TEXT} at ${u} to keep going`,
   credits_empty: (u) =>
     `You've used this month's work minutes and your credits. Ask the user to buy credits or upgrade at ${u} to keep going`,
   payment: (u) => `The last payment didn't go through. Ask the user to update their payment method at ${u}`,
-  lapsed: (u) => `Your plan has ended. Ask the user to pick a plan at ${u} to keep going`,
+  no_plan: (u) =>
+    `This workspace has no plan. Ask the user to subscribe to Max at ${u} to start ` +
+    `($${FIRST_MONTH_PRICE_USD} the first month for a workspace that has never paid, then $${UPGRADE_PLAN_PRICE_USD}/mo)`,
+  lapsed: (u) => `Your plan has ended. Ask the user to subscribe to Max at ${u} to keep going`,
 };
 
 /** A known work-minute halt reason, or null (the credit rule, or unknown). */
@@ -85,8 +100,8 @@ export function workMinuteHaltReason(reason: string | null | undefined): Exclude
 
 // Out-of-credits message for an org halted on the credit rule (no halt_reason
 // yet, or "credits_exhausted"). Free (and unknown/legacy) orgs get the
-// paywall; a legacy $20 Pro org is pointed at the same Pro upgrade; a $200 Pro
-// org keeps its current halt but is never offered a top-up.
+// paywall; a Pro org is pointed at Max at its catalog price; a Max org keeps
+// its current halt but is never offered a top-up.
 export function insufficientCreditsMessage(
   links: BillingLinks,
   plan?: UsagePlan | null,
@@ -98,18 +113,18 @@ export function insufficientCreditsMessage(
   }
   if (plan === "max") {
     return (
-      "You've used this month's Pro credits. They renew at the start of the next billing period; " +
+      "You've used this month's Max credits. They renew at the start of the next billing period; " +
       `the user can review billing at ${links.billingUrl}. Do not retry until credits renew.`
     );
   }
   if (plan === "pro") {
     return (
-      `You've used this month's credits. Ask the user to upgrade to Pro ($${UPGRADE_PLAN_PRICE_USD}/mo) at ${links.upgradeUrl} ` +
+      `You've used this month's credits. Ask the user to upgrade to ${MAX_PRICE_TEXT} at ${links.upgradeUrl} ` +
       "to keep going; do not retry until they have."
     );
   }
   return (
-    `You've used your free credits. Ask the user to upgrade to Pro ($${UPGRADE_PLAN_PRICE_USD}/mo) at ${links.upgradeUrl} ` +
+    `You've used your free credits. Ask the user to upgrade to ${MAX_OFFER_TEXT} at ${links.upgradeUrl} ` +
     "to keep going; do not retry until they have."
   );
 }
@@ -230,9 +245,17 @@ export interface CreditsStatus {
   workMinutes: boolean;
   billingUrl: string;
   upgradeUrl: string;
-  // Plans shown to this org. `name` is the display name (`max` is "Pro").
-  // The retired $20 plan is listed only for orgs already on it.
-  plans: Array<{ id: "pro" | "max"; name: string; priceUsd: number; creditsUsd: number }>;
+  // Plans shown to this org. `name` is the display name ("Max", "Pro").
+  // Pro is listed only for orgs already on it. `firstMonthPriceUsd` (Max
+  // only, additive): what the first month costs this org when it has never
+  // paid, so clients can quote "$20 the first month, then $200/mo".
+  plans: Array<{
+    id: "pro" | "max";
+    name: string;
+    priceUsd: number;
+    creditsUsd: number;
+    firstMonthPriceUsd?: number;
+  }>;
 }
 
 // orgs.billing_warning: set by the billing clock before an org halts.
@@ -250,14 +273,28 @@ export function billingWarningOf(value: unknown): BillingWarning | null {
   return (BILLING_WARNINGS as readonly unknown[]).includes(value) ? (value as BillingWarning) : null;
 }
 
-const PRO_OFFER = { id: "max", name: PLAN_DISPLAY_NAMES.max, priceUsd: UPGRADE_PLAN_PRICE_USD, creditsUsd: 2_000 } as const;
-const LEGACY_PRO_OFFER = { id: "pro", name: PLAN_DISPLAY_NAMES.pro, priceUsd: 20, creditsUsd: 200 } as const;
+const MAX_OFFER = { id: "max", name: PLAN_DISPLAY_NAMES.max, priceUsd: UPGRADE_PLAN_PRICE_USD, creditsUsd: 2_000 } as const;
+const PRO_OFFER = { id: "pro", name: PLAN_DISPLAY_NAMES.pro, priceUsd: 20, creditsUsd: 200 } as const;
 
 // Kept for callers that list offers without an org: only the plan on sale.
-export const USAGE_PLAN_OFFERS: CreditsStatus["plans"] = [PRO_OFFER];
+export const USAGE_PLAN_OFFERS: CreditsStatus["plans"] = [MAX_OFFER];
 
-export function usagePlanOffers(current: UsagePlan): CreditsStatus["plans"] {
-  return current === "pro" ? [LEGACY_PRO_OFFER, PRO_OFFER] : [PRO_OFFER];
+export function usagePlanOffers(current: UsagePlan, firstMonth = false): CreditsStatus["plans"] {
+  const max = firstMonth ? { ...MAX_OFFER, firstMonthPriceUsd: FIRST_MONTH_PRICE_USD } : MAX_OFFER;
+  return current === "pro" ? [PRO_OFFER, max] : [max];
+}
+
+// Whether a Max checkout would get the first month at its offer price, from
+// D1 alone (no Autumn call): the offer runs and the org has never paid. The
+// checkout makes the final call (it also asks Autumn), so this only words the
+// price; a failed read quotes the catalog price.
+async function firstMonthOffered(db: D1Database, orgID: string, usagePlan: UsagePlan): Promise<boolean> {
+  if (usagePlan === "pro" || usagePlan === "max" || !promoActive(AUTO_MAX_PROMO, Date.now())) return false;
+  try {
+    return !(await orgPaidHistory(db, orgID)).everPaid;
+  } catch {
+    return false;
+  }
 }
 
 // GET /api/billing/credits — API-key authenticated credit status for the CLI.
@@ -300,7 +337,7 @@ export async function handleCreditsStatus(
     billingWarning,
     workMinutes: r.customer.balances?.[WORK_MINUTES_FEATURE_ID] !== undefined || org.trialStartedAt != null,
     ...links,
-    plans: usagePlanOffers(usagePlan),
+    plans: usagePlanOffers(usagePlan, await firstMonthOffered(env.OPENCOMPUTER_DB, caller.orgID, usagePlan)),
   };
   if (billingWarning && new URL(req.url).searchParams.get("display") === "1") {
     waitUntil(

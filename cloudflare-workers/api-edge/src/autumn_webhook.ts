@@ -22,6 +22,7 @@ import { emitBillingEvent, type BillingEventName, type BillingEventsEnv } from "
 import { notifyTrialEvent, syncLoopsPlan, trialReason, type LoopsEnv } from "./loops";
 import { sendSlackAlert, trialEndedAlert } from "./slack_alerts";
 import { activatePromoClaim } from "./promo_claims";
+import { orgCampaign, orgPromo } from "./funnel_attribution";
 
 // AutumnApiEnv is the minimal binding set for calling Autumn's REST API
 // (GetCustomer / checkout). The dashboard handlers satisfy this without the
@@ -550,6 +551,29 @@ const HEAL_CACHE_CAP = 10_000;
 // and re-project D1, so a user who just topped up isn't stuck behind a lagging
 // webhook/reconciler. Returns whether the org is STILL halted afterward — the
 // caller 402s on true, proceeds on false.
+/**
+ * The internal usage routes' signature: `X-Signature` = HMAC-SHA256(secret,
+ * `${X-Timestamp}.${path}.${body}`), within SVIX_TOLERANCE_SEC. Null when it
+ * holds; otherwise the response to send.
+ */
+export async function verifyInternalUsageSignature(
+  req: Request,
+  rawBody: string,
+  secret: string | undefined,
+): Promise<Response | null> {
+  const ts = req.headers.get("X-Timestamp") ?? "";
+  const sig = req.headers.get("X-Signature") ?? "";
+  if (!ts || !sig) return json({ error: "missing signature headers" }, 400);
+  const tsNum = parseInt(ts, 10);
+  if (!Number.isFinite(tsNum) || Math.abs(Date.now() / 1000 - tsNum) > SVIX_TOLERANCE_SEC) {
+    return json({ error: "timestamp out of window" }, 401);
+  }
+  if (!secret) return json({ error: "usage billing is not configured" }, 503);
+  const expected = await hmacHex(secret, `${ts}.${new URL(req.url).pathname}.${rawBody}`);
+  if (!timingSafeEqual(expected, sig)) return json({ error: "signature mismatch" }, 401);
+  return null;
+}
+
 export async function selfHealHalt(env: AutumnEnv, orgID: string): Promise<boolean> {
   const now = Date.now();
   const last = lastHealCheck.get(orgID) ?? 0;
@@ -583,6 +607,10 @@ export type HaltReason =
   | "trial_tokens"
   | "credits_empty"
   | "payment"
+  // No paid plan and no trial (169): a signup that hasn't subscribed, or a plan
+  // that ended. Replaces "lapsed", which haltReason no longer returns; rows
+  // projected before 169 may still hold it until their next projection.
+  | "no_plan"
   | "lapsed"
   | "credits_exhausted";
 
@@ -597,15 +625,26 @@ function hasActiveSubscription(customer: AutumnCustomer, planID: string): boolea
   return (customer.subscriptions ?? []).some((s) => s.plan_id === planID && (!s.status || s.status === "active"));
 }
 
-// haltReason decides whether an org is halted, and why. An org is on work
-// minutes once Autumn shows a work_minutes balance; every other org keeps the
-// credit rule until it is migrated (step 8). trial_started_at alone is not
-// enough: signup stamps it even when the Autumn catalog has no trial plan yet.
+// The plans that put an org on a footing of its own: the credit rule's base,
+// the trial, and the paid plans. An Autumn customer with none of them has no
+// plan at all (169: the trial no longer auto-enables, and nothing replaces a
+// paid plan when it ends).
+const FOOTING_PLANS = ["base", "trial", "pro", "max"];
+
+// haltReason decides whether an org is halted, and why. An org with no plan
+// at all is halted as no_plan. Otherwise an org is on work minutes once
+// Autumn shows a work_minutes balance; every other org keeps the credit rule
+// until it is migrated (step 8). trial_started_at alone is not enough: signup
+// stamped it even when the Autumn catalog had no trial plan yet.
 export function haltReason(
   customer: AutumnCustomer,
   org: { trialStartedAt: number | null; paymentPastDueAt: number | null },
   nowSec: number,
 ): HaltReason | null {
+  // Checked before the credit rule: a customer with no plan has no balances
+  // either, which the credit rule would read as credits_exhausted, a halt that
+  // keeps a paid org's fallback model.
+  if (!FOOTING_PLANS.some((plan) => hasActiveSubscription(customer, plan))) return "no_plan";
   const credits = customer.balances?.[CREDITS_FEATURE_ID]?.remaining ?? 0;
   const minutesBalance = customer.balances?.[WORK_MINUTES_FEATURE_ID];
   if (minutesBalance === undefined) {
@@ -620,14 +659,16 @@ export function haltReason(
     return minutes <= 0 && credits <= 0 ? "credits_empty" : null;
   }
   if (hasActiveSubscription(customer, "trial")) {
-    // Autumn re-enables trial when a paid plan ends; the original start still
-    // counts, so a cancelled org gets no second trial.
+    // Until 169 Autumn re-enabled the trial when a paid plan ended; the
+    // original start still counts, so such an org gets no second trial.
     if (org.trialStartedAt != null && nowSec - org.trialStartedAt >= TRIAL_DAYS * DAY_SEC) return "trial_days";
     if (minutes <= 0) return "trial_minutes";
     if (credits <= 0) return "trial_tokens";
     return null;
   }
-  return "lapsed";
+  // Work minutes on base with no trial: a plan that ended, or the credit
+  // rule's base beside a stale minutes balance. Either way, no plan to run on.
+  return "no_plan";
 }
 
 // ── warnings before the stop (serverless-agents-ws 086, step 4) ─────────────
@@ -810,7 +851,13 @@ export async function syncAutumnToD1(env: AutumnSyncEnv, orgID: string): Promise
 
   // After the writes, so the event's send time never widens the window in which
   // a concurrent projection can interleave.
-  if (planChange) await emitBillingEvent(env, "billing.plan_changed", { orgId: orgID, data: planChange });
+  if (planChange) {
+    const [campaign, promo] = await Promise.all([orgCampaign(env.OPENCOMPUTER_DB, orgID), orgPromo(env.OPENCOMPUTER_DB, orgID)]);
+    await emitBillingEvent(env, "billing.plan_changed", {
+      orgId: orgID,
+      data: { ...planChange, ...(campaign ? { campaign } : {}), ...(promo && planChange.to !== "base" ? { promo } : {}) },
+    });
+  }
 
   // Lifecycle email (088), on the transition only: the first trial warning and
   // a fresh halt on a trial limit. notifyTrialEvent also claims each event once
@@ -833,6 +880,16 @@ export async function syncAutumnToD1(env: AutumnSyncEnv, orgID: string): Promise
   // Every projection runs this, so the webhook, the checkout return and the
   // billing page all get there; it is a no-op without a pending claim.
   if (isPaidUsagePlan(usagePlan)) {
+    // Remember that the org has paid (orgs.paid_plan_at, migration 0028): the
+    // Max first-month offer is for orgs that never did. Best-effort; a database
+    // without the column yet just skips it.
+    try {
+      await env.OPENCOMPUTER_DB.prepare("UPDATE orgs SET paid_plan_at = ?1 WHERE id = ?2 AND paid_plan_at IS NULL")
+        .bind(nowSec, orgID)
+        .run();
+    } catch (err) {
+      console.error(`billing: stamp paid_plan_at org=${orgID}`, err);
+    }
     await activatePromoClaim(env.OPENCOMPUTER_DB, orgID, usagePlan, nowSec * 1_000).catch((err) =>
       console.error(`promo: activate claim org=${orgID}`, err),
     );
@@ -1067,6 +1124,9 @@ export async function autumnUsagePlanPurchase(
     // A promotion's terms for this customer only (promo_claims.ts): Autumn's
     // attach `customize` replaces the plan's base price and its items.
     customize?: { price: number; workMinutes: number };
+    // An Autumn reward (coupon) on the checkout, e.g. `max_first_month`: the
+    // catalog plan with the reward's discount on the first invoice.
+    rewardId?: string;
     // The customer, when the caller has already loaded it.
     customer?: AutumnCustomer | null;
   },
@@ -1093,6 +1153,7 @@ export async function autumnUsagePlanPurchase(
     };
   }
   if (params.customize) body.customize = usagePlanCustomize(params.customize);
+  if (params.rewardId) body.discounts = [{ reward_id: params.rewardId }];
 
   const base = env.AUTUMN_BASE_URL || DEFAULT_BASE_URL;
   const resp = await fetch(`${base}/billing.attach`, {
@@ -1123,26 +1184,51 @@ export function usagePlanCustomize(terms: { price: number; workMinutes: number }
   };
 }
 
-// autumnRevertUsagePlan puts a promotional Pro/Max customer back on the
-// catalog plan (price and minutes) at the end of the current billing cycle.
-// Attaching the standard plan again is how Autumn moves a customer off a
-// custom version; plan_schedule defers it to the period end, so the promo
-// cycle already paid for runs out first.
+// The catalog Pro and Max: monthly price and work-minute pool, as
+// scripts/autumn/autumn.config.ts defines them. A promo revert restates these
+// with usagePlanCustomize; keep the two in step.
+export const USAGE_PLAN_CATALOG: Record<"pro" | "max", { price: number; workMinutes: number }> = {
+  pro: { price: 20, workMinutes: 2_000 },
+  max: { price: 200, workMinutes: 25_000 },
+};
+
+// autumnRevertUsagePlan puts a promotional Pro/Max customer (a `customize`
+// offer such as BFCM) back on the catalog price and minutes —
+// POST /billing.update with `customize` at the catalog terms
+// (USAGE_PLAN_CATALOG) and proration_behavior "none".
+//
+// Why not billing.attach of the catalog plan (the old revert, with
+// plan_schedule end_of_cycle): Autumn refuses to attach a plan the customer is
+// already on, customized version or not. Sandbox, 2026-12-12: 400
+// plan_already_attached, "Cannot attach because the customer's current product
+// 'Max' is the same as the product being attached" — so every revert failed.
+// billing.update on the same plan is the call that changes a subscription's
+// customization; in the sandbox its preview charged $0 now and $200 next
+// cycle, and the real call returned { payment_url: null } with no invoice.
+//
+// It takes effect in Autumn at once, with nothing prorated: Stripe bills the
+// catalog price from the next renewal. So the caller (runPromoRevertSweep)
+// makes it only near the end of the claim's last billing period.
 export async function autumnRevertUsagePlan(
   env: AutumnApiEnv,
   params: { customerId: string; planId: "pro" | "max" },
 ): Promise<void> {
   const base = env.AUTUMN_BASE_URL || DEFAULT_BASE_URL;
-  const resp = await fetch(`${base}/billing.attach`, {
+  const resp = await fetch(`${base}/billing.update`, {
     method: "POST",
     headers: {
       Authorization: `Bearer ${env.AUTUMN_SECRET_KEY}`,
       "content-type": "application/json",
       "x-api-version": "2.3.0",
     },
-    body: JSON.stringify({ customer_id: params.customerId, plan_id: params.planId, plan_schedule: "end_of_cycle" }),
+    body: JSON.stringify({
+      customer_id: params.customerId,
+      plan_id: params.planId,
+      proration_behavior: "none",
+      customize: usagePlanCustomize(USAGE_PLAN_CATALOG[params.planId]),
+    }),
   });
-  if (!resp.ok) throw new Error(`autumn billing.attach (revert) ${resp.status}: ${await resp.text()}`);
+  if (!resp.ok) throw new Error(`autumn billing.update (revert) ${resp.status}: ${await resp.text()}`);
 }
 
 // autumnSetupPayment creates a Stripe SETUP session that saves a card for future
@@ -1193,8 +1279,10 @@ export async function autumnOpenCustomerPortal(
 
 // autumnCancelPlan cancels a paid plan at the end of its period, or with
 // `uncancel` keeps it (also dropping a scheduled downgrade) —
-// POST /billing.update. Autumn re-enables the trial when the plan ends, which
-// the halt rules read as lapsed.
+// POST /billing.update. Nothing replaces the plan when it ends (169: the trial
+// no longer auto-enables), so the webhook's projection halts the org as
+// no_plan; an org cancelled before 169 got the trial back, and its old start
+// halts it as trial_days.
 export async function autumnCancelPlan(
   env: AutumnApiEnv,
   params: { customerId: string; planId: "pro" | "max"; action: "cancel_end_of_cycle" | "uncancel" },

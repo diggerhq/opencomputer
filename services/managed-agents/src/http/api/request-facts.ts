@@ -34,6 +34,7 @@ export function routeFamily(op: string): string {
   if (op.startsWith("subagents.")) return "subagents";
   if (op === "ticket") return "tickets";
   if (op === "secrets" || op.startsWith("secrets.")) return "secrets";
+  if (op.startsWith("connections.")) return "connections";
   if (op.startsWith("work.") || op === "mutate") return "work";
   if (op === "feed" || op === "occurrences" || op === "live") return "feed";
   if (op.startsWith("attachments.")) return "attachments";
@@ -41,7 +42,7 @@ export function routeFamily(op: string): string {
 }
 
 const OPS = new Set([
-  "me", "ticket", "settings.get", "settings.patch", "secrets", "secrets.list", "secrets.events", "secrets.put", "secrets.delete", "secrets.session.put", "secrets.session.list", "secrets.session.delete", "list", "create", "get", "patch", "capabilities",
+  "me", "prepare", "ticket", "settings.get", "settings.patch", "ci.get", "secrets", "secrets.list", "secrets.events", "secrets.put", "secrets.delete", "secrets.session.put", "secrets.session.list", "secrets.session.delete", "connections.session.get", "connections.session.grant", "list", "create", "get", "patch", "capabilities",
   "aside.set", "aside.clear",
   "sessions.interrupt", "sessions.compact", "sessions.suspend", "sessions.resume",
   "turns.send", "turns.list", "turns.get", "turns.cancel", "events.list",

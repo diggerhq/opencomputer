@@ -878,4 +878,15 @@ describe("Composio connections", () => {
       ),
     ).resolves.toMatchObject({ status: 200, body: '{"id":"event_123"}' });
   });
+
+  it("refuses a proxied Google path that is not relative, before calling Composio", async () => {
+    const fetch = vi.fn();
+    vi.stubGlobal("fetch", fetch);
+    for (const path of ["https://evil.example/x", "//evil.example/x", "/\\evil.example/x", "users/me"]) {
+      await expect(
+        proxyManagedGoogleAccountRequest({ apiKey: "secret" }, "ca_gmail", { service: "gmail", path }),
+      ).rejects.toThrow("Connection request path must be relative");
+    }
+    expect(fetch).not.toHaveBeenCalled();
+  });
 });

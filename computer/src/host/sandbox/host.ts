@@ -26,7 +26,8 @@
 // answer with a token of the organization.
 //
 // Invariant: the helpers' token socket gives GitHub tokens for the
-// definition's repositories only, for no session (tokens.ts `serveHelper`).
+// definition's repositories only, for no session (tokens.ts `serveHelper`),
+// and the organization memory's credential when the definition has one.
 
 import type net from 'node:net';
 import path from 'node:path';
@@ -36,7 +37,7 @@ import { type RunRoot, sandboxRunFor, socketFor } from '../../ipc.js';
 import { log } from '../../log.js';
 import { runnerVars } from '../../runner-env.js';
 import type { Telemetry } from '../../telemetry/emitter.js';
-import { definitionFile, forkDir, loadDefinition, repoSlug, useForkKeeper, useScripts, workspacesEnabled } from '../../workspaces/index.js';
+import { definitionFile, forkDir, isMemory, loadDefinition, repoSlug, useForkKeeper, useScripts, workspacesEnabled } from '../../workspaces/index.js';
 import { launch } from '../launch.js';
 import { legacyMigration } from '../legacy-migration/migrate.js'; // ONE-TIME systemd->podman migration (work 103): delete in step 11
 import { dialSocket } from '../runner-sockets.js';
@@ -81,7 +82,7 @@ export interface SandboxHostDeps {
   /** `tokens.serveRunner`, with the runner's offload socket when the host serves one (main.ts; `offload`: its path). */
   serveTokens(run: RunRoot, id: string, session: () => string | undefined): { close(): void; offload?: string };
   /** `tokens.serveHelper`. */
-  serveHelper(socket: string, allowed: () => string[]): net.Server;
+  serveHelper(socket: string, allowed: () => string[], memory: () => boolean): net.Server;
   /** True while the runner with this id is connected. */
   running(id: string): boolean;
   /** Take a runner found running at the host's start on as its record's (start-runner.ts `adopt`, verified). */
@@ -187,6 +188,11 @@ export function sandboxHost(d: SandboxHostDeps) {
         }
     },
     /** Open the helpers' token socket; the caller closes it when the host stops. */
-    serveHelpers: () => d.serveHelper(path.join(helperRun, 'token.sock'), () => (workspacesEnabled() ? loadDefinition().repos.map((r) => repoSlug(r.remote)) : [])),
+    serveHelpers: () =>
+      d.serveHelper(
+        path.join(helperRun, 'token.sock'),
+        () => (workspacesEnabled() ? loadDefinition().repos.map((r) => repoSlug(r.remote)) : []),
+        () => workspacesEnabled() && loadDefinition().repos.some(isMemory),
+      ),
   };
 }
