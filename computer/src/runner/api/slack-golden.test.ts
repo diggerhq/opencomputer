@@ -180,6 +180,24 @@ const SCENARIOS: Record<string, { o?: Parameters<typeof setup>[1]; run(t: T): Pr
       await t.settle(3000);
     },
   },
+  file: {
+    async run(t) {
+      // Slack's upload URL takes the bytes; the fetch is logged in place of the network (work 150 piece 4).
+      vi.stubGlobal('fetch', async (url: string, init: { method: string; body: Uint8Array }) => {
+        t.rec.push({ fetch: url, method: init.method, bytes: init.body.length });
+        return new Response(null, { status: 200 });
+      });
+      writeFileSync(`${CWD}/chart.png`, 'not really a png');
+      await t.send('draw the chart');
+      await t.feed(first(), ...text('0', 'Here it is.'), ...tool('tu_1', 'mcp__calvin__send_file', { path: 'chart.png', comment: 'The chart.' }));
+      t.step('send_file');
+      t.rec.push({ answer: await t.sess.sendFile({ path: 'chart.png', comment: 'The chart.', alt_text: 'a chart' }) });
+      await t.settle();
+      await t.feed(result('tu_1', 'Posted chart.png to the thread.'));
+      await t.feed(first(), ...text('1', 'Done.'), done());
+      await t.settle(3000);
+    },
+  },
   channel: {
     o: { kind: 'channel', fresh: true },
     async run(t) {
@@ -210,7 +228,7 @@ async function play(name: string, attach?: (t: T) => void | Promise<void>) {
   return `${JSON.stringify(rec, null, 1)}\n`;
 }
 
-afterEach(() => vi.useRealTimers());
+afterEach(() => (vi.useRealTimers(), vi.unstubAllGlobals()));
 
 /** Ids and times out of a journal, so it compares across runs: each id becomes its kind and order of appearance. */
 function normalise(events: JournalEvent[]): string {

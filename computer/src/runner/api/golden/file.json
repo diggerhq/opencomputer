@@ -1,0 +1,201 @@
+[
+ {
+  "step": "send draw the chart"
+ },
+ {
+  "slack": "conversations.info",
+  "args": {
+   "channel": "C1"
+  }
+ },
+ {
+  "slack": "users.info",
+  "args": {
+   "user": "U1"
+  }
+ },
+ {
+  "harness": "start",
+  "resume": "sdk-0",
+  "mode": "default",
+  "model": "claude-opus-5-5",
+  "effort": "medium"
+ },
+ {
+  "harness": "send",
+  "v": {
+   "text": "[Slack: from name-U1 (<@U1>) in #eng, mentions you]\ndraw the chart",
+   "how": "queue"
+  }
+ },
+ {
+  "slack": "agents.sessions.setStatus",
+  "args": {
+   "channel_id": "C1",
+   "status": "processing",
+   "thread_ts": "1.0",
+   "title": "golden",
+   "initiator_user_id": "U1"
+  }
+ },
+ {
+  "busy": true
+ },
+ {
+  "slack": "chat.startStream",
+  "args": {
+   "channel": "C1",
+   "thread_ts": "1.0",
+   "recipient_user_id": "U1",
+   "recipient_team_id": "T1",
+   "task_display_mode": "timeline",
+   "chunks": [
+    {
+     "type": "task_update",
+     "id": "run-00000001",
+     "title": "Started",
+     "status": "in_progress"
+    }
+   ]
+  }
+ },
+ {
+  "step": "feed request,block,live,block,text,message,block,block,message,tool"
+ },
+ {
+  "slack": "chat.appendStream",
+  "args": {
+   "channel": "C1",
+   "ts": "1.2",
+   "chunks": [
+    {
+     "type": "task_update",
+     "id": "run-00000001",
+     "title": "Started",
+     "status": "complete"
+    },
+    {
+     "type": "markdown_text",
+     "text": "Here it is."
+    },
+    {
+     "type": "task_update",
+     "id": "run-00000002",
+     "title": "Send chart.png",
+     "status": "in_progress"
+    }
+   ]
+  }
+ },
+ {
+  "step": "send_file"
+ },
+ {
+  "slack": "chat.stopStream",
+  "args": {
+   "channel": "C1",
+   "ts": "1.2",
+   "chunks": [
+    {
+     "type": "task_update",
+     "id": "run-00000002",
+     "title": "Send chart.png · continues below ↓",
+     "status": "pending"
+    }
+   ],
+   "session_status": "processing"
+  }
+ },
+ {
+  "slack": "files.getUploadURLExternal",
+  "args": {
+   "filename": "chart.png",
+   "length": 16,
+   "alt_text": "a chart"
+  }
+ },
+ {
+  "fetch": "https://upload.invalid",
+  "method": "POST",
+  "bytes": 16
+ },
+ {
+  "slack": "files.completeUploadExternal",
+  "args": {
+   "files": [
+    {
+     "id": "F1",
+     "title": "chart.png"
+    }
+   ],
+   "channel_id": "C1",
+   "thread_ts": "1.0",
+   "initial_comment": "The chart."
+  }
+ },
+ {
+  "answer": {
+   "ok": true,
+   "text": "Posted chart.png to the thread."
+  }
+ },
+ {
+  "step": "feed tool_result"
+ },
+ {
+  "slack": "chat.startStream",
+  "args": {
+   "channel": "C1",
+   "thread_ts": "1.0",
+   "recipient_user_id": "U1",
+   "recipient_team_id": "T1",
+   "task_display_mode": "timeline",
+   "chunks": [
+    {
+     "type": "task_update",
+     "id": "run-00000003",
+     "title": "Send chart.png · Posted chart.png to the thread.",
+     "status": "complete"
+    }
+   ]
+  }
+ },
+ {
+  "step": "feed request,block,live,block,text,message,turn_ended"
+ },
+ {
+  "slack": "chat.stopStream",
+  "args": {
+   "channel": "C1",
+   "ts": "1.6",
+   "chunks": [
+    {
+     "type": "task_update",
+     "id": "run-00000003",
+     "title": "Send chart.png",
+     "status": "complete",
+     "output": "Posted chart.png to the thread."
+    },
+    {
+     "type": "markdown_text",
+     "text": "Done."
+    }
+   ],
+   "blocks": [
+    {
+     "type": "context",
+     "elements": [
+      {
+       "type": "mrkdwn",
+       "text": "default · default · 4s · ctx 1.2k"
+      }
+     ]
+    }
+   ],
+   "session_status": "active"
+  }
+ },
+ {
+  "busy": false
+ }
+]
