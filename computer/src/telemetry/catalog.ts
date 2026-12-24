@@ -125,6 +125,8 @@ export const CATALOG = {
   'token.minted': host('cache_hit', 'repos', 'kind'),
   // `trigger`: 'periodic' (the housekeeping pass), 'pushed' (a push to the branch forks start from) or 'typing' (workspaces/refresh.ts).
   'housekeeping.fetch': host('repo', 'fast_forwarded', 'trigger'),
+  // At a host's start, the runners of another release: kept (same host-runner frames, host/release.ts) or stopped; `wire` is this release's.
+  'host.release_runners': host('kept', 'stopped', 'wire'),
   'host.sample': host(
     'load1',
     'cpu_pct',

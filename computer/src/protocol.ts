@@ -180,6 +180,8 @@ export interface SessionReport {
   sdkSessionId?: string;
   forkPath?: string;
   runnerVersion?: string;
+  /** The hash of the host-runner frames of the runner's release (host/release.ts `runnerWire`); absent: unknown. */
+  runnerWire?: string;
   model?: string;
   effort?: EffortLevel;
   speed?: Speed;
