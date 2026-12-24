@@ -277,6 +277,7 @@ let titled = false;
 let codex: Harness | undefined;
 async function retitle() {
   const sid = s?.info.sdkSessionId;
+  if (ss?.role?.name === 'actor') return; // nobody reads its title
   if (titling || titled || !sid || !s || !(s.thread.slack || api) || api?.api.renamed) return;
   titling = true;
   const named = ss?.harness === 'codex' ? codex?.name?.(s.info.title) : nameSession(sid, s.info.cwd, s.info.title);
@@ -375,7 +376,8 @@ const spare = parked && new Spare(parked.prewarm, { changed: sendSpare, died: (w
  * claim is answered within ~40 ms, before any message goes in.
  */
 async function claim(b: Bound, a?: RunnerApi) {
-  if (b.harness === 'codex') return claimForCodex(b, a);
+  // Neither can use the parked process: Codex is another, and a person's actor has none of a thread's tools.
+  if (b.harness === 'codex' || b.role?.name === 'actor') return claimCold(b, a);
   const p = spare?.take();
   if (!p || s) throw new Error(s ? 'already claimed' : 'no spare is parked');
   ensureSkills(b.forkPath); // project skills must be on disk before the claim scans them
@@ -395,12 +397,12 @@ async function claim(b: Bound, a?: RunnerApi) {
   void session.thread.where();
 }
 
-/** `claim` for a Codex session: the parked Claude Code goes, Codex starts now; the host sends the session's credentials next. */
-async function claimForCodex(b: Bound, a?: RunnerApi) {
+/** `claim` for a Codex session or a person's actor: the parked Claude Code goes, its own harness starts now. */
+async function claimCold(b: Bound, a?: RunnerApi) {
   if (!spare || s) throw new Error(s ? 'already claimed' : 'no spare is parked');
   const kind = await codexFor(b);
   spare.close();
-  sub.reset(); // the session's route comes next; the proxy's endpoint stays
+  if (kind) sub.reset(); // Codex's route comes next; the proxy's endpoint stays. Claude's came before the claim
 
   const session = bind(b, kind);
   session.prewarm();

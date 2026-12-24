@@ -137,8 +137,8 @@ export interface SessionSpec {
   role?: RoleSpec | null;
 }
 
-/** A session's role (work 118): a track's own session, or the one a person's start box opened. */
-export type RoleSpec = { name: 'track'; trackId: string } | { name: 'start' };
+/** A session's role (work 118): a track's own session, the one a person's start box opened, or a person's actor (work 182). */
+export type RoleSpec = { name: 'track'; trackId: string } | { name: 'start' } | { name: 'actor' };
 
 /**
  * Telemetry trace context (work 054): minted by the gateway per message and

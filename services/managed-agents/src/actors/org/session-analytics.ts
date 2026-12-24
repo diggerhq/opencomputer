@@ -85,7 +85,7 @@ export function sessionCreatedFact(
   const origin = parse<Origin>(s.origin, { type: "api", client: null, slack: null });
   const metadata = parse<Record<string, string> | null>(s.metadata, null);
   const surface = sessionSurface(p.kind, p.via, origin.type);
-  const mine = count(sql, "SELECT COUNT(*) AS c FROM session WHERE role IS NOT 'actor' AND owner = ?", s.owner);
+  const mine = count(sql, "SELECT COUNT(*) AS c FROM session WHERE owner = ? AND role IS NOT 'actor'", s.owner);
   const total = count(sql, "SELECT COUNT(*) AS c FROM session WHERE role IS NOT 'actor'");
   const slackSessions = count(sql, "SELECT COUNT(*) AS c FROM session WHERE slack_thread_key IS NOT NULL AND role IS NULL");
   const knowledge = sql.exec<{ knowledge: string | null }>("SELECT knowledge FROM meta WHERE k = 1")[0]?.knowledge ?? null;

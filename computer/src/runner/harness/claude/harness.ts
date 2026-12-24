@@ -15,6 +15,7 @@ import type { EffortLevel as SdkEffort, PermissionMode as SdkMode, Query, SDKUse
 import { Effect, Scope, Stream } from 'effect';
 import { log } from '../../../log.js';
 import { userContent } from '../../attachments.js';
+import { ACTOR_PROMPT, actorWork } from '../../actor.js';
 import { ensureSkills } from '../../skills.js';
 import { calvinServer } from './mcp.js';
 import {
@@ -133,8 +134,10 @@ function running(q: Query, inbox: Inbox, t: Translator): Running {
 
 /** The process options for `spec`, with the hooks reporting through `t`. */
 function processSpec(spec: StartSpec, t: Translator): HarnessSpec {
-  ensureSkills(spec.cwd); // project skills must be on disk before the harness scans them
+  const actor = actorWork(spec.tools.hooks) !== undefined;
+  if (!actor) ensureSkills(spec.cwd); // project skills must be on disk before the harness scans them
   return {
+    ...(actor && { only: ACTOR_PROMPT }),
     cwd: spec.cwd,
     sdkSessionId: spec.resume,
     mode: spec.mode,
