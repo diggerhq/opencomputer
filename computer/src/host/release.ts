@@ -18,6 +18,8 @@
 //   once idle for `OLD_RELEASE_IDLE_MS` and a jitter (main.ts), so a deploy
 //   neither interrupts turns nor cold-starts every session at once
 //   (2026-12-24: three deploys in seven minutes did both, three times).
+//   Each host start reports what it did as `host.release_runners` (kept,
+//   stopped, wire); a deploy that touched none of the wire's files keeps all.
 //
 // Invariant: the host never updates itself; it only leaves the request, and
 // root's unit decides (a host that is not a backend-made computer has no unit
