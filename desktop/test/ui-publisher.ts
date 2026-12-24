@@ -12,7 +12,8 @@ export function publish(version: number, files: Record<string, string | Buffer>,
   const manifest = Buffer.from(JSON.stringify({ version, shell: o.shell ?? 1, files: hashes }))
   return new Map([
     ['manifest.json', manifest],
-    ['manifest.sig', sign(null, manifest, o.key ?? privateKey)],
+    // In base64, as opencomputer-deploy's sign-desktop-ui.sh writes it.
+    ['manifest.sig', Buffer.from(sign(null, manifest, o.key ?? privateKey).toString('base64'))],
     ...Object.values(files).map((text) => [`files/${sha(text)}.txt`, Buffer.from(text)] as const),
   ])
 }
