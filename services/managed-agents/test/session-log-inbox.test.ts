@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { AGENT_TURNS_MAX, INBOX_KEEP_MS, INBOX_MAX_WAITING } from "../src/actors/session-log/durable-object.js";
+import { surfaceIdFor } from "../src/ids/surface-ids.js";
 import { accessOf, agent, MACHINE, MATE_ID, member, openLog, OWNER_ID, platform } from "./session-log-kit.js";
 
 /** Tracks and threads, spec 36.2 and 40.2: the log's access, its inbox, and the drain it owes its machine. */
@@ -211,6 +212,7 @@ describe("inbox", () => {
       actor: { subject: "usr_owner00000001", kind: "member", via: "app", admin: false },
       trace: "00-abc-def-01",
       at: expect.any(Number),
+      surfaceId: await surfaceIdFor(log.sessionId, "app"),
     });
     expect(inbox.entries[1]).toMatchObject({ by: `user:${MATE_ID}`, actor: { via: "slack" }, trace: null });
   });
