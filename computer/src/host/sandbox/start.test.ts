@@ -19,7 +19,7 @@ const spec: SessionSpec = { key: 'C1:1.1', kind: 'thread', owner, title: 't', mo
 const sock = { destroyed: false } as net.Socket;
 
 function rig(o: { have?: ContainerInfo[]; homes?: string[]; fail?: Partial<Record<'create' | 'up' | 'inventory' | 'mount' | 'prepare', Error>>; stale?: boolean;
-  dial?: () => Promise<net.Socket | undefined>; definition?: boolean; clones?: string[]; api?: boolean; unread?: string; there?: boolean; stays?: boolean;
+  dial?: () => Promise<net.Socket | undefined>; definition?: boolean; clones?: string[]; api?: boolean; unread?: string; there?: boolean; stays?: boolean; history?: string;
   legacy?: (records: ReturnType<typeof sandboxRecords>) => SandboxStartDeps['legacy'] } = {}) { // legacy: ONE-TIME systemd->podman migration (work 103)
   const log: string[] = [];
   const ups: RunnerSpec[] = [];
@@ -55,6 +55,7 @@ function rig(o: { have?: ContainerInfo[]; homes?: string[]; fail?: Partial<Recor
       diagnose: async () => 'Active: inactive (dead)\n--- podman logs\nboom',
     },
     mint: async (s, id, run) => (log.push(`mint ${id} ${run} sdk=${s.sdkSessionId ?? '-'}`), o.api ? ({ journal: '/data/journals/s1/journal.jsonl' } as RunnerApi) : undefined),
+    pullHistory: o.history === undefined ? undefined : async (r) => (log.push(`history ${r.id}`), o.history),
     workspaces: () => !!o.definition,
     workspace: {
       repos: (r) => (r.repos ? Object.keys(r.repos) : (o.clones ?? [])),
@@ -80,13 +81,27 @@ const container = (id: string, over: Partial<ContainerInfo> = {}): ContainerInfo
 afterEach(() => vi.useRealTimers());
 
 describe('sandbox start', () => {
+  it('a new home gets the thread\'s saved transcripts before the runner starts, and resumes only when they came back', async () => {
+    const t = rig({ history: 'restored (99 bytes)' });
+    const s = await t.start({ ...spec, sdkSessionId: 'sdk-old' }, {});
+    const id = s.record.id;
+    expect(t.log).toEqual(['dirs C1:1.1 ', `create ${id}`, `history ${id}`, `mint ${id} /run/sp/sandbox/${id} sdk=sdk-old`, `up ${id} C1:1.1`, `mount ${id} 5 pat /workspace`]);
+    expect(t.ups[0].session).toMatchObject({ sdkSessionId: 'sdk-old' });
+    for (const history of ['none', 'not restored: download: HTTP 403']) {
+      const u = rig({ history });
+      const r = await u.start({ ...spec, sdkSessionId: 'sdk-old' }, {});
+      expect(u.log).toContain(`history ${r.record.id}`);
+      expect(u.ups[0].session).not.toHaveProperty('sdkSessionId');
+    }
+  });
+
   it('a new thread: record, workspace, Create, up; no transcript and no host path go in', async () => {
     const t = rig();
     const s = await t.start({ ...spec, sdkSessionId: 'old', forkPath: '/data/people/pat/sessions/C1-1.1' }, {});
     const id = s.record.id;
     expect(id).toMatch(/^[0-9a-f]{16}$/);
     expect(t.records.find('pat', 'C1:1.1')).toMatchObject({ id, person: 'pat', key: 'C1:1.1' });
-    expect(t.log).toEqual(['dirs C1:1.1 ', `mint ${id} /run/sp/sandbox/${id} sdk=-`, `create ${id}`, `up ${id} C1:1.1`, `mount ${id} 5 pat /workspace`]);
+    expect(t.log).toEqual(['dirs C1:1.1 ', `create ${id}`, `mint ${id} /run/sp/sandbox/${id} sdk=-`, `up ${id} C1:1.1`, `mount ${id} 5 pat /workspace`]);
     expect(t.ups[0]).toMatchObject({ id, socket: `/run/sp/sandbox/${id}/runners/${id}.sock`, version: 'v9', session: { key: 'C1:1.1', forkPath: '/workspace' } });
     expect(t.ups[0].session).not.toHaveProperty('sdkSessionId');
     expect(s).toMatchObject({ sock, resumed: false, run: `/run/sp/sandbox/${id}` });
@@ -113,7 +128,7 @@ describe('sandbox start', () => {
     expect(asked).toEqual(['C1:1.1']);
     expect(s.record.id).toBe(id);
     expect(s.resumed).toBe(true);
-    expect(t.log).toEqual(['dirs C1:1.1 hello', 'inventory', `mint ${id} /run/sp/sandbox/${id} sdk=sdk-old`, `recreate ${id}`, `up ${id} C1:1.1`, `mount ${id} 5 pat /workspace /clones/hello`]);
+    expect(t.log).toEqual(['dirs C1:1.1 hello', 'inventory', `recreate ${id}`, `mint ${id} /run/sp/sandbox/${id} sdk=sdk-old`, `up ${id} C1:1.1`, `mount ${id} 5 pat /workspace /clones/hello`]);
     expect(t.ups[0].session).toMatchObject({ sdkSessionId: 'sdk-old', forkPath: '/workspace' });
     // Its record found from now on: not asked again.
     await t.start({ ...spec, sdkSessionId: 'sdk-old' }, {});
@@ -178,7 +193,7 @@ describe('sandbox start', () => {
     const t = rig({ have: [container(id, { state: 'running' })], homes: [id] });
     t.records.write(record);
     const s = await t.start({ ...spec, sdkSessionId: 'sdk1' }, {});
-    expect(t.log).toEqual(['dirs C1:1.1 ', `mint ${id} /run/sp/sandbox/${id} sdk=-`, `remove ${id}`, `create ${id}`, `up ${id} C1:1.1`, `mount ${id} 5 pat /workspace`]);
+    expect(t.log).toEqual(['dirs C1:1.1 ', `remove ${id}`, `create ${id}`, `mint ${id} /run/sp/sandbox/${id} sdk=-`, `up ${id} C1:1.1`, `mount ${id} 5 pat /workspace`]);
     expect(s.session.sdkSessionId).toBeUndefined(); // a new home has no transcript
     expect(s.record).not.toHaveProperty('unclaimed');
     expect(t.records.get(id)).not.toHaveProperty('unclaimed');

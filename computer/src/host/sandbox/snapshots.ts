@@ -7,7 +7,10 @@
 // ran and what each repository's ended as, which a thread is never deleted
 // without. The file is the thread's, `<person>/<thread>.json`, and outlives its
 // sandbox: a thread that comes back after the prune gets its worktrees back
-// from it (`restore`).
+// from it (`restore`). After the worktrees, the conversation: the home's
+// transcripts to the thread's object in the organization's Tigris bucket
+// (bin/ws-history.sh, a URL the gateway presigned), brought back into the
+// new home of a thread whose sandbox was pruned (`pullHistory`).
 //
 // Invariants:
 // - The host runs no git and reads no file a session wrote: the script runs in
@@ -46,7 +49,12 @@ export interface SnapshotState {
   at: string;
   /** By repository name; every repository of the record. */
   repos: Record<string, RepoSnapshot>;
+  /** The conversation's transcripts in the organization's Tigris bucket (bin/ws-history.sh); absent where history is not set up. */
+  history?: HistoryResult;
 }
+
+/** `none`: the home had no transcript yet. */
+export type HistoryResult = { ok: true; bytes: number | 'none' } | { ok: false; error: string };
 
 export interface SnapshotsDeps {
   records: Records;
@@ -55,6 +63,13 @@ export interface SnapshotsDeps {
   helper(person: string, binds: Bind[]): ScriptRunner;
   /** `sandboxScripts.sessionScripts`: the scripts in a thread's running container. */
   scripts(id: string): ScriptRunner;
+  /**
+   * The presigned URLs of the thread's history object (the gateway's, kind 'thread-history'); absent: history is not
+   * kept on this computer. Rejects when the gateway cannot sign them.
+   */
+  history?(person: string, thread: string): Promise<{ putUrl?: string; getUrl?: string }>;
+  /** The thread's home volume (`sp-home-<id>`), a helper's bind source. */
+  home(id: string): string;
   /** `$SP_DATA/state/snapshots`: `<person>/<thread>.json`, kept past the thread's sandbox, as restore needs it. */
   dir: string;
 }
@@ -62,6 +77,11 @@ export interface SnapshotsDeps {
 /** The first turn waits on it: the fetch is mostly what the clone lacks (alternates), a whole history at worst. */
 const RESTORE_FETCH_TIMEOUT_MS = 180_000;
 const RESTORE_TIMEOUT_MS = 120_000;
+/** As HELPER_SECONDS: a long conversation's transcripts are tens of MB at most. */
+const HISTORY_TIMEOUT_MS = 300_000;
+/** The object's name under `<person>/<thread>/` in the bucket. */
+export const HISTORY_OBJECT = 'claude.tar.gz';
+const HOME = '/home/agent';
 
 export type SandboxSnapshots = ReturnType<typeof sandboxSnapshots>;
 
@@ -102,6 +122,48 @@ export function sandboxSnapshots(d: SnapshotsDeps) {
     renameSync(`${f}.tmp`, f);
   }
 
+  /** Parse ws-history.sh's line. */
+  function historyLine(out: string): HistoryResult & { kept?: boolean } {
+    const [status, f] = rows(out).get('history') ?? ['failed', 'no result'];
+    if (status === 'ok') return { ok: true, bytes: Number(f) || 0 };
+    if (status === 'none') return { ok: true, bytes: 'none' };
+    if (status === 'kept') return { ok: true, bytes: 'none', kept: true };
+    return { ok: false, error: f || 'failed' };
+  }
+
+  /** The home's transcripts to the bucket; undefined where history is not kept. Never rejects. */
+  async function pushHistory(r: SandboxRecord): Promise<HistoryResult | undefined> {
+    if (!d.history) return undefined;
+    try {
+      const { putUrl } = await d.history(r.person, safeKey(r.key));
+      if (!putUrl) return { ok: false, error: 'the gateway gave no upload URL' };
+      const binds: Bind[] = [{ src: d.home(r.id), dst: HOME, ro: true }];
+      return historyLine(await d.helper(r.person, binds).run('ws-history.sh', ['push', HOME], { timeoutMs: HISTORY_TIMEOUT_MS, stdin: `${putUrl}\n` }));
+    } catch (e) {
+      return { ok: false, error: String((e as Error)?.message ?? e) };
+    }
+  }
+
+  /**
+   * Bring the thread's transcripts back into its home, before its runner first starts there (a thread whose home was
+   * pruned): resumes the conversation. A home that has transcripts is left as it is. Resolves with what it came to; never rejects.
+   */
+  async function pullHistory(r: SandboxRecord): Promise<string | undefined> {
+    if (!d.history) return undefined;
+    let what: string;
+    try {
+      const { getUrl } = await d.history(r.person, safeKey(r.key));
+      if (!getUrl) throw new Error('the gateway gave no download URL');
+      const binds: Bind[] = [{ src: d.home(r.id), dst: HOME }];
+      const h = historyLine(await d.helper(r.person, binds).run('ws-history.sh', ['pull', HOME], { timeoutMs: HISTORY_TIMEOUT_MS, stdin: `${getUrl}\n` }));
+      what = !h.ok ? `not restored: ${h.error}` : h.kept ? 'kept' : h.bytes === 'none' ? 'none' : `restored (${h.bytes} bytes)`;
+    } catch (e) {
+      what = `not restored: ${String((e as Error)?.message ?? e)}`;
+    }
+    if (what !== 'none' && what !== 'kept') (what.startsWith('restored') ? log.info : log.warn)(`history of thread ${r.key} (${r.person}): ${what}`);
+    return what;
+  }
+
   /** One run for the record as it is now. Never rejects. */
   async function run(r: SandboxRecord, turnAt: string): Promise<SnapshotState> {
     const names = Object.keys(r.repos ?? {});
@@ -120,9 +182,11 @@ export function sandboxSnapshots(d: SnapshotsDeps) {
         repos = Object.fromEntries(names.map((n) => [n, { ok: false as const, error }]));
       }
     }
-    const s: SnapshotState = { key: r.key, person: r.person, turnAt, at: new Date().toISOString(), repos };
+    const history = await pushHistory(r);
+    const s: SnapshotState = { key: r.key, person: r.person, turnAt, at: new Date().toISOString(), repos, ...(history && { history }) };
     write(s);
     const failed = Object.entries(repos).filter(([, x]) => !x.ok);
+    if (history && !history.ok) log.warn(`history of thread ${r.key} (${r.person}): ${history.error}`);
     if (failed.length) log.warn(`snapshot of thread ${r.key} (${r.person}): ${failed.map(([n, x]) => `${n}: ${(x as { error: string }).error}`).join('; ')}`);
     return s;
   }
@@ -179,6 +243,7 @@ export function sandboxSnapshots(d: SnapshotsDeps) {
     }
     if (!s || Date.parse(s.at) < since) return 'no snapshot since its last use';
     const not: string[] = [];
+    if (d.history && !s.history?.ok) not.push(`its history is not saved${s.history && !s.history.ok ? `: ${s.history.error}` : ''}`);
     const want: string[] = [];
     for (const name of names) {
       const x = s.repos[name];
@@ -230,6 +295,7 @@ export function sandboxSnapshots(d: SnapshotsDeps) {
     /** The last snapshot of this person's thread, or undefined when none ran. */
     last: read,
     restore,
+    pullHistory,
     /**
      * A turn of the thread with this sandbox id ended: snapshot it now, or once the one running is written. Resolves
      * when the runs this call started are written (at once when one was running); never rejects.

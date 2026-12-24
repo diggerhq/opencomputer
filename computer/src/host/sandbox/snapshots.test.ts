@@ -14,15 +14,15 @@ const record: SandboxRecord = {
 const records = { get: (id: string) => (id === 'r1' ? record : undefined) } as unknown as Records;
 const mounts = { workspace: () => '/data/people/p/sessions/T1-C1-1-1', registry: (_r: unknown, n: string) => `/data/people/p/wt/T1-C1-1-1/${n}` } as unknown as Mounts;
 
-function setup(answer: (call: number, script: string) => Promise<string>) {
-  const calls: { script: string; args: string[]; binds?: unknown[]; in?: string }[] = [];
+function setup(answer: (call: number, script: string) => Promise<string>, history?: (person: string, thread: string) => Promise<{ putUrl?: string; getUrl?: string }>) {
+  const calls: { script: string; args: string[]; binds?: unknown[]; in?: string; stdin?: unknown }[] = [];
   const helper = (_person: string, binds: unknown[]): ScriptRunner => ({
-    run: async (script: string, args: string[]) => (calls.push({ script, args, binds }), answer(calls.length, script)),
+    run: async (script: string, args: string[], o: { stdin?: unknown }) => (calls.push({ script, args, binds, ...(o.stdin !== undefined && { stdin: o.stdin }) }), answer(calls.length, script)),
   }) as unknown as ScriptRunner;
   const scripts = (id: string): ScriptRunner => ({
     run: async (script: string, args: string[]) => (calls.push({ script, args, in: id }), answer(calls.length, script)),
   }) as unknown as ScriptRunner;
-  const s = sandboxSnapshots({ records, mounts, helper, scripts, dir: mkdtempSync(path.join(tmpdir(), 'snapshots-')) });
+  const s = sandboxSnapshots({ records, mounts, helper, scripts, home: (id) => `sp-home-${id}`, history, dir: mkdtempSync(path.join(tmpdir(), 'snapshots-')) });
   return { s, calls };
 }
 
@@ -108,5 +108,40 @@ describe('thread snapshots (work 183)', () => {
     expect(await s.verify(record, 0)).toBe("alpha has no GitHub origin to mirror, beta's snapshot failed: fatal: no");
     const t = setup(async (_n, script) => (script === 'ws-snapshot.sh' ? '1\tok\tabc\tdef\tsp/k\t0\n2\tok\tabd\tdef\tsp/k\t0\n' : 'alpha\tok\nbeta\tfailed\tthe mirror has nothing\n'));
     expect(await t.s.verify(record, 0)).toBe("beta's snapshot not read back: the mirror has nothing");
+  });
+
+  it('saves the history after the worktrees, from the home read-only, with the URL on stdin; a failure is recorded', async () => {
+    const asked: string[] = [];
+    const urls = async (p: string, t: string) => (asked.push(`${p}/${t}`), { putUrl: 'https://t3/put', getUrl: 'https://t3/get' });
+    const { s, calls } = setup(async (_n, script) => (script === 'ws-snapshot.sh' ? '1\tok\tabc\tdef\tsp/k\t0\n2\tok\tabd\tdef\tsp/k\t0\n' : 'history\tok\t1234\n'), urls);
+    await s.turnEnded('r1');
+    expect(asked).toEqual(['p/T1-C1-1-1']);
+    expect(calls[1]).toEqual({ script: 'ws-history.sh', args: ['push', '/home/agent'], binds: [{ src: 'sp-home-r1', dst: '/home/agent', ro: true }], stdin: 'https://t3/put\n' });
+    expect(s.last('p', record.key)?.history).toEqual({ ok: true, bytes: 1234 });
+    const f = setup(async (_n, script) => (script === 'ws-snapshot.sh' ? '1\tok\tabc\tdef\tsp/k\t0\n2\tok\tabd\tdef\tsp/k\t0\n' : 'history\tfailed\tupload: HTTP 403\n'), urls);
+    await f.s.turnEnded('r1');
+    expect(f.s.last('p', record.key)?.history).toEqual({ ok: false, error: 'upload: HTTP 403' });
+    const g = setup(async () => '1\tok\tabc\tdef\tsp/k\t0\n2\tok\tabd\tdef\tsp/k\t0\n', async () => Promise.reject(new Error('Thread history is not configured on this gateway')));
+    await g.s.turnEnded('r1');
+    expect(g.s.last('p', record.key)?.history).toEqual({ ok: false, error: 'Thread history is not configured on this gateway' });
+  });
+
+  it('does not verify a thread whose history was not saved', async () => {
+    const urls = async () => ({ putUrl: 'https://t3/put', getUrl: 'https://t3/get' });
+    const { s } = setup(async (_n, script) => (script === 'ws-snapshot.sh' ? '1\tok\tabc\tdef\tsp/k\t0\n2\tok\tabd\tdef\tsp/k\t0\n' : script === 'ws-history.sh' ? 'history\tfailed\tupload: HTTP 500\n' : 'alpha\tok\nbeta\tok\n'), urls);
+    expect(await s.verify(record, Date.now())).toBe('its history is not saved: upload: HTTP 500');
+    const t = setup(async (_n, script) => (script === 'ws-snapshot.sh' ? '1\tok\tabc\tdef\tsp/k\t0\n2\tok\tabd\tdef\tsp/k\t0\n' : script === 'ws-history.sh' ? 'history\tnone\n' : 'alpha\tok\nbeta\tok\n'), urls);
+    expect(await t.s.verify(record, Date.now())).toBeUndefined(); // no transcript yet: nothing to lose
+  });
+
+  it('pulls the history into a new home with the URL on stdin, and says what it came to', async () => {
+    const urls = async () => ({ putUrl: 'https://t3/put', getUrl: 'https://t3/get' });
+    const { s, calls } = setup(async () => 'history\tok\t99\n', urls);
+    expect(await s.pullHistory(record)).toBe('restored (99 bytes)');
+    expect(calls[0]).toEqual({ script: 'ws-history.sh', args: ['pull', '/home/agent'], binds: [{ src: 'sp-home-r1', dst: '/home/agent' }], stdin: 'https://t3/get\n' });
+    expect(await setup(async () => 'history\tnone\n', urls).s.pullHistory(record)).toBe('none');
+    expect(await setup(async () => 'history\tkept\n', urls).s.pullHistory(record)).toBe('kept');
+    expect(await setup(async () => 'history\tfailed\tdownload: HTTP 403\n', urls).s.pullHistory(record)).toBe('not restored: download: HTTP 403');
+    expect(await setup(async () => '').s.pullHistory(record)).toBeUndefined(); // history not kept here
   });
 });
