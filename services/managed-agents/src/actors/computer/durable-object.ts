@@ -131,7 +131,7 @@ import { ComputerPool, type PoolClaim, type PoolProbeResult, type PoolSlot, type
 import { ComputerPreviews } from "./previews.js";
 import { workspaceFile } from "./workspace-file.js";
 import { ComputerKeys, type SyncedKey } from "./held-for-org/keys/keys.js";
-import { type ApiRow, ComputerSessionsApi } from "./session-drain.js";
+import { type Ahead, type ApiRow, ComputerSessionsApi } from "./session-drain.js";
 import type { ApiOp, ApiReply, ApiRequest, SessionComputerOp } from "./contract.js";
 import type { PreviewComputerState } from "../../previews/worker.js";
 import type { CalvinGitHubToken } from "../../host-protocol/credentials.js";
@@ -675,6 +675,7 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
       wake: () => this.wakeForApi(),
       computerStatus: () => this.apiComputerStatus(),
       admitted: (row) => this.admitSpend(row),
+      wakeAhead: () => this.wakeAhead(),
       planRefusal: async () => ((await this.needsSubscription()) ? freePlanRefusal(publicOrigin(this.env)) : undefined),
       sendOwed: (call, body) => this.sendOwed(call, body),
       slackPerson: (slackUserId) => this.person(slackUserId),
@@ -2086,6 +2087,27 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
     this.noteActivity();
   }
 
+  /**
+   * Work is about to come (someone types, a wire client connects): a parked computer is woken for it, where a turn
+   * would be let wake it, and a running one counts as in use. Quiet: nobody is told of a refusal, and billing that
+   * cannot answer refuses. Never creates a computer: that is the work's own to do (`wakeForApi`).
+   */
+  private async wakeAhead(): Promise<Ahead> {
+    const state = this.lifecycle.row()?.state;
+    if (state === "provisioning" || state === "waking" || state === "resizing" || state === "ready") {
+      this.noteActivity();
+      return "up";
+    }
+    if (state !== "parked" && state !== "parking") return "not_set_up";
+    const allowed = async () => !(await this.needsSubscription()) && (await this.admission()).deliver;
+    if (!(await allowed().catch(() => false))) return "asleep";
+    console.log(JSON.stringify({ level: "info", event: "computer.wake_ahead", accountId: this.setting("accountId") }));
+    // lifecycle.wake answers false when a wake is already in flight: still on its way up.
+    await this.wakeComputer();
+    this.noteActivity();
+    return "waking";
+  }
+
   /** Billing's admission (cached, revalidated off the path; ADMISSION_FRESH_MS), with nothing told. Throws when billing is unavailable. */
   private async admission(): Promise<DeliveryAdmission> {
     const accountId = this.accountId();
@@ -2271,15 +2293,8 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
    */
   async wireWake(): Promise<"waking" | "asleep" | "gone"> {
     if (!this.previewOrganization()) return "gone";
-    const state = this.lifecycle.row()?.state;
-    if (state === "provisioning" || state === "waking" || state === "resizing" || state === "ready") return "waking";
-    if (state !== "parked" && state !== "parking") return "gone";
-    if (!(await this.admission().then((a) => a.deliver, () => false))) return "asleep";
-    console.log(JSON.stringify({ level: "info", event: "computer.wire_wake", accountId: this.setting("accountId") }));
-    // lifecycle.wake answers false when a wake is already in flight: still on its way up.
-    await this.wakeComputer();
-    this.noteActivity();
-    return "waking";
+    const machine = await this.wakeAhead();
+    return machine === "not_set_up" ? "gone" : machine === "asleep" ? "asleep" : "waking";
   }
 
   /** The API's `/work/results/{id}/file` (contract.ts): a parked computer is woken, and the client told to try again. */

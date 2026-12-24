@@ -94,6 +94,8 @@ export function matchApiRoute(method: string, suffix: string): Route | null {
   if (is("GET", 1) && p[0] === "live") return { op: "live" };
   // The app's own measurements (design 022, 8.2; app-telemetry.ts).
   if (is("POST", 1) && p[0] === "telemetry") return { op: "telemetry" };
+  // A person started typing a new thread's first message: their clones are fetched meanwhile (work 184).
+  if (is("POST", 1) && p[0] === "prepare") return { op: "prepare" };
   if (is("POST", 4) && p[0] === "slack" && p[1] === "threads" && p[3] === "messages") return { op: "slack.post", sub: p[2] };
   // The Work API (spec 37): tracks and threads, and the knowledge repository setting, all Org's.
   if (p[0] === "work") {

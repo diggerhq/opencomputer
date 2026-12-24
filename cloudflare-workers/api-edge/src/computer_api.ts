@@ -114,8 +114,10 @@ const COMPUTER_API_ROUTES: ReadonlyArray<{
   { methods: new Set(["POST"]), pattern: route("/feed/mismatch"), scope: "sessions:read" },
   { methods: new Set(["GET"]), pattern: route("/occurrences"), scope: "sessions:read" },
   { methods: new Set(["GET"]), pattern: route("/live"), scope: "sessions:read" },
-  // The app's own measurements (design 022, 8.2): one `app.turn` per turn a page painted.
+  // The app's own measurements (design 022, 8.2; work 184): `app.turn` per turn a page painted, `app.open` per thread opened.
   { methods: new Set(["POST"]), pattern: route("/telemetry"), scope: "sessions:read" },
+  // The app says a person is typing a new thread's first message, so its repositories are fetched meanwhile (work 184).
+  { methods: new Set(["POST"]), pattern: route("/prepare"), scope: "sessions:write" },
   { methods: new Set(["GET"]), pattern: route("/work/threads"), scope: "work:read" },
   { methods: new Set(["GET"]), pattern: route("/work/overview"), scope: "work:read" },
   {

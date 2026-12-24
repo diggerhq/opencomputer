@@ -134,8 +134,7 @@ function Open() {
       if (failed) surface.toast({ text: 'Remove the failed file to start', tone: 'error' })
       return
     }
-    surface.setDraft('pal', '')
-    surface.start(input, { open })
+    surface.start(input, { open, draftKey: 'pal' })
     close()
     if (!open) surface.toast({ text: 'Started' })
   }
