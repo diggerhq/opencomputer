@@ -93,4 +93,20 @@ describe('thread snapshots (work 183)', () => {
     expect(out.get('alpha')).toBe('not restored: no thread mirror');
     expect(calls.at(-1)).toMatchObject({ script: 'ws-restore.sh', args: ['/workspace', 'T1-C1-1-1', 'beta=abc:def:-'] });
   });
+
+  it('verifies a thread by reading its snapshot back, after taking one when the last is older than its last use', async () => {
+    const { s, calls } = setup(async (_n, script) => (script === 'ws-snapshot.sh' ? '1\tok\tabc\tdef\tsp/k\t0\n2\tok\tabd\tdef\tsp/k\t0\n' : 'alpha\tok\nbeta\tok\n'));
+    expect(await s.verify(record, Date.now())).toBeUndefined();
+    expect(calls.map((c) => c.script)).toEqual(['ws-snapshot.sh', 'ws-restore-fetch.sh']);
+    expect(calls[1]).toMatchObject({ args: ['/tmp/verify', 'T1-C1-1-1', 'alpha=abc', 'beta=abd'], binds: [] });
+    expect(await s.verify(record, 0)).toBeUndefined();
+    expect(calls.length).toBe(3); // no new snapshot
+  });
+
+  it('does not verify a failed snapshot, a repository with none, or one the mirror does not give back', async () => {
+    const { s } = setup(async (_n, script) => (script === 'ws-snapshot.sh' ? '1\tok\tnone\t-\t-\t0\n2\tfailed\tfatal: no\n' : ''));
+    expect(await s.verify(record, 0)).toBe("alpha has no GitHub origin to mirror, beta's snapshot failed: fatal: no");
+    const t = setup(async (_n, script) => (script === 'ws-snapshot.sh' ? '1\tok\tabc\tdef\tsp/k\t0\n2\tok\tabd\tdef\tsp/k\t0\n' : 'alpha\tok\nbeta\tfailed\tthe mirror has nothing\n'));
+    expect(await t.s.verify(record, 0)).toBe("beta's snapshot not read back: the mirror has nothing");
+  });
 });

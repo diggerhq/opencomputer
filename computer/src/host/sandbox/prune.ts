@@ -6,7 +6,8 @@
 //
 // Invariants:
 // - A thread with uncommitted changes or commits on no remote is never
-//   removed. Only its container goes (`podman rm --force`, which releases the
+//   removed, unless (SP_PRUNE_CAPTURED=1, work 183) its last snapshot is newer
+//   than its last use and the thread mirror holds it, read back just now. Only its container goes (`podman rm --force`, which releases the
 //   image and the writable layer); its home, workspace and record stay, and
 //   the next message creates the container again. Why it was kept is reported.
 // - Git is asked in a helper container that sees the workspace read-only, for
@@ -64,6 +65,11 @@ export interface PruneDeps {
   lastUsed(r: SandboxRecord): Promise<number>;
   /** Remove: the container and its home, and what the host keeps by the id; true when both went (containers.ts). */
   remove(id: string): Promise<boolean>;
+  /**
+   * `snapshots.verify` (work 183): why the thread's worktrees are not known to be in the thread mirror as they are,
+   * undefined when they are. Asked only with SP_PRUNE_CAPTURED=1, for a thread whose work is not all on a remote.
+   */
+  captured?(r: SandboxRecord, since: number): Promise<string | undefined>;
   /** Delete the thread's run directory (sweep.ts); true when it is gone. */
   deleteRun(id: string): Promise<boolean>;
   now?: () => number;
@@ -101,10 +107,23 @@ export function sandboxPrune(d: PruneDeps) {
 
   const inUse = (r: SandboxRecord) => d.running(r.id) || d.records.get(r.id)?.usedAt !== r.usedAt;
 
-  /** Prune one thread. Returns why it was kept; undefined when it is gone, or in use again. */
-  async function prune(r: SandboxRecord): Promise<string | undefined> {
-    const asked = Date.now();
+  /**
+   * Work 183: with SP_PRUNE_CAPTURED=1, work on no remote does not keep a thread whose last snapshot is newer than its
+   * last use and read back from the mirror; restore (snapshots.ts) brings it back at the thread's next start.
+   */
+  async function unsavedAndUncaptured(r: SandboxRecord, used: number): Promise<string | undefined> {
     const why = await unsaved(r);
+    if (!why || process.env.SP_PRUNE_CAPTURED !== '1' || !d.captured) return why;
+    const not = await d.captured(r, used).catch((e) => `snapshot not verified: ${msg(e)}`);
+    if (not) return `${why}; not in the thread mirror: ${not}`;
+    log.info(`workspaces: ${r.key} (${r.person}): ${why}, all in the thread mirror`);
+    return undefined;
+  }
+
+  /** Prune one thread, last used at `used`. Returns why it was kept; undefined when it is gone, or in use again. */
+  async function prune(r: SandboxRecord, used = Date.parse(r.usedAt)): Promise<string | undefined> {
+    const asked = Date.now();
+    const why = await unsavedAndUncaptured(r, used);
     return d.locks.run(r.person, r.key, async () => {
       // A start had the turn since git was asked (it wrote the record), or the thread runs: what git said is old.
       if (inUse(r)) return undefined;
@@ -152,7 +171,7 @@ export function sandboxPrune(d: PruneDeps) {
       if (!why) {
         kept.delete(r.id);
         try {
-          why = await prune(r);
+          why = await prune(r, used);
           if (why) kept.set(r.id, { used, why, at: now() });
         } catch (e) {
           why = `prune failed: ${msg(e)}`; // tried again at the next pass
