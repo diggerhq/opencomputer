@@ -761,6 +761,21 @@ export function createSurface(o: SurfaceOptions) {
       )
     },
 
+    // A connection ask (work 080): the person's own connections for the service, and a grant of
+    // one to this thread or all their threads. As with a secret, the next message closes the ask.
+    connectionOptions(sid: string, service: string) {
+      return client.connectionOptions(sid, service)
+    },
+    async grantConnection(sid: string, service: { id: string; name: string }, grant: { connectionId: string; scope: 'session' | 'user' }) {
+      await client.grantConnection(sid, service.id, grant)
+      const st = get().rows.session.get(sid)?.status
+      settle(
+        client.send(sid, `${service.name} is granted to ${grant.scope === 'user' ? 'all my threads' : 'this thread'}. Continue.`, {
+          ifBusy: st === 'running' || st === 'starting' ? 'queue' : undefined,
+        }),
+      )
+    },
+
     // -- threads --
     // Marks it Done, and with it every open thread under it (026 5.4: the page says so first).
     // `stay`: the page stays where it is. Undo opens them all again.
