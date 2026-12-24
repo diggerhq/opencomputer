@@ -358,10 +358,9 @@ export function demoHost(o: {
 // `?update=3`: the desktop app three releases behind.
 function demoUpdate(): Host['appUpdate'] {
   const behind = Number(new URLSearchParams(window.location.search).get('update'))
-  const since = new Date(Date.now() - 3 * 86_400_000).toISOString()
   return {
     on(cb) {
-      cb(behind ? { version: '0.7.0', by: 'restart', behind, since } : null)
+      cb(behind ? { version: '0.7.0', by: 'restart', behind } : null)
       return () => {}
     },
     install() {},

@@ -82,7 +82,7 @@ the Windows installer on Linux needs `wine`.
 - Closing the window quits the app on Windows and Linux (there is no tray yet),
   so notifications stop with it.
 - Updates: the NSIS install and the AppImage update themselves; a .deb shows a
-  card with the download.
+  pill with the download.
 
 ## Signing and notarisation
 
@@ -113,12 +113,12 @@ are meant to ship.
   so a beta install moves on to the next stable release. The app checks at
   launch and every hour and downloads in the background. It restarts into the
   new version when someone clicks, never unasked; quitting installs it too.
-  - The page shows a card, "Update ready", with how many releases
-    the app has missed (counted from `releases.json`) and "Restart to update".
+  - The page shows a small pill, "Restart to update · 3 behind": how many
+    releases the app has missed, counted from `releases.json`.
   - "Check for Updates…" (the app menu on a Mac, Help elsewhere) answers every
     outcome in a message box.
   - The Mac zip, the NSIS install and the AppImage update. A .deb cannot: its
-    card offers the download. An unpackaged run does not update, and says so.
+    pill offers the download. An unpackaged run does not update, and says so.
 - **The UI**: follows `main` by itself, with no app release (work 186). Every
   api-edge deploy publishes the surface's build at `<edge>/desktop/ui/`: a
   manifest (version, shell API needed, a SHA-256 per file), its Ed25519

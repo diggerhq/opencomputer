@@ -18,12 +18,11 @@ export type Location = {
 
 // A newer desktop app than the one running: a restart installs it, or, for an
 // install that cannot update itself, there is one to download. `behind` is
-// how many releases were missed, `since` when the first of them came out.
+// how many releases were missed, where the shell knows.
 export type AppUpdate = {
   version: string
   by: 'restart' | 'download'
   behind: number | null
-  since: string | null
 }
 
 export interface Host {

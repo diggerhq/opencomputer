@@ -157,9 +157,9 @@ describe('how far behind', () => {
   test('the page hears of a downloaded update, or of a newer one where the app cannot take it', () => {
     const behind = missed(list, '0.2.0')
     expect(appUpdate(null, behind, false)).toBeNull()
-    expect(appUpdate('0.3.0', behind, false)).toEqual({ version: '0.3.0', by: 'restart', behind: 2, since: '2026-12-03' })
-    expect(appUpdate('0.3.0', null, false)).toEqual({ version: '0.3.0', by: 'restart', behind: null, since: null })
-    expect(appUpdate(null, behind, true)).toEqual({ version: '0.4.0', by: 'download', behind: 2, since: '2026-12-03' })
+    expect(appUpdate('0.3.0', behind, false)).toEqual({ version: '0.3.0', by: 'restart', behind: 2 })
+    expect(appUpdate('0.3.0', null, false)).toEqual({ version: '0.3.0', by: 'restart', behind: null })
+    expect(appUpdate(null, behind, true)).toEqual({ version: '0.4.0', by: 'download', behind: 2 })
     expect(appUpdate(null, [], true)).toBeNull()
   })
 })

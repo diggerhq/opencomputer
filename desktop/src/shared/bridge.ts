@@ -25,10 +25,9 @@ export type Notice = {
 /**
  * A newer app than the one running: downloaded, and a restart installs it; or,
  * for an install that cannot update itself, there to download. `behind` is how
- * many releases this one has missed and `since` when the first of them came
- * out, where the shell knows.
+ * many releases this one has missed, where the shell knows.
  */
-export type AppUpdate = { version: string; by: 'restart' | 'download'; behind: number | null; since: string | null }
+export type AppUpdate = { version: string; by: 'restart' | 'download'; behind: number | null }
 
 export type BackupKind = 'queue' | 'drafts'
 

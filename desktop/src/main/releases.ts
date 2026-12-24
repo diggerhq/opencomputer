@@ -20,7 +20,7 @@ export function missed(list: unknown, current: string): Release[] | null {
  * says this install cannot update itself, so a newer one is a download.
  */
 export function appUpdate(ready: string | null, behind: Release[] | null, manual: boolean): AppUpdate | null {
-  const facts = { behind: behind?.length || null, since: behind?.[0]?.date ?? null }
+  const facts = { behind: behind?.length || null }
   if (ready) return { version: ready, by: 'restart', ...facts }
   if (manual && behind?.length) return { version: behind.at(-1)!.version, by: 'download', ...facts }
   return null
