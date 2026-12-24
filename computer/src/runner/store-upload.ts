@@ -58,7 +58,7 @@ const final = (e: unknown) => e instanceof CloudError && e.status >= 400 && e.st
 class Settled extends Error {}
 
 /** One try: row, bytes, complete (or `complete` first when `at.bytesDone`). Throws why it did not land. */
-async function once(api: CloudApi, sessionId: string, m: SentMeta, copy: string, put: typeof fetch, at: { bytesDone: boolean }): Promise<StoreOutcome & { ok: true }> {
+async function once(api: CloudApi, sessionId: string, m: SentMeta, copy: string, put: typeof fetch, at: { bytesDone: boolean; created?: boolean }): Promise<StoreOutcome & { ok: true }> {
   const route = `/sessions/${enc(sessionId)}/attachments/${enc(m.attachmentId)}`;
   let t = performance.now();
   if (at.bytesDone) {
@@ -72,6 +72,7 @@ async function once(api: CloudApi, sessionId: string, m: SentMeta, copy: string,
   }
   const person = m.external ? { author: m.author ?? null, external: m.external, ...(m.slack ? { slack: m.slack } : {}) } : {};
   const made = await api.call('PUT', route, { body: { name: m.name, mimetype: m.mimetype, bytes: m.bytes, eventId: m.eventId, turnId: m.turnId, ...person } });
+  at.created = true;
   const create = since(t);
   const state = made?.attachment?.state;
   if (state === 'failed') throw new Settled(made.attachment.note ?? 'the store failed the file');
@@ -127,7 +128,10 @@ const quotaOf = (e: CloudError) => (e.body?.error?.limit === 'organization' ? "t
 /** The file into the store, up to three tries; a failure fails the row. Never throws. */
 export async function uploadToStore(api: CloudApi, sessionId: string, m: SentMeta, copy: string, o: { fetch?: typeof fetch; sleep?: Sleep } = {}): Promise<StoreOutcome> {
   const sleep = o.sleep ?? nap;
-  const at = { bytesDone: false };
+  const at: { bytesDone: boolean; created?: boolean } = { bytesDone: false };
+  // A person's Slack file whose row was never made stays without one (the chip stays the link, as under `slackFiles:
+  // link`, which a create that never got an answer cannot tell from `copy`): `fail` would make a row with no `external`.
+  const fail = (reason: string) => (m.external && !at.created ? Promise.resolve(true) : failRow(api, sessionId, m, reason, sleep));
   let reason = '';
   for (let i = 0; i < STORE_TRIES; i++) {
     if (!(await stat(copy).catch(() => undefined))) {
@@ -140,7 +144,7 @@ export async function uploadToStore(api: CloudApi, sessionId: string, m: SentMet
       reason = why(e);
       if (e instanceof Settled) return { ok: false, reason, rowFailed: true };
       if (e instanceof CloudError && e.code === 'attachment_quota') {
-        return { ok: false, reason, quota: quotaOf(e), rowFailed: await failRow(api, sessionId, m, reason, sleep) };
+        return { ok: false, reason, quota: quotaOf(e), rowFailed: await fail(reason) };
       }
       // A person's Slack file the organization keeps in Slack (`slackFiles: 'link'`): no row, the app keeps the link.
       if (m.external && e instanceof CloudError && e.status === 403 && e.reason === 'slack_files_link') return { ok: false, reason, rowFailed: true };
@@ -148,5 +152,5 @@ export async function uploadToStore(api: CloudApi, sessionId: string, m: SentMet
       if (i < STORE_TRIES - 1) await sleep(BACKOFF_MS[i] ?? 4_000);
     }
   }
-  return { ok: false, reason, rowFailed: await failRow(api, sessionId, m, reason, sleep) };
+  return { ok: false, reason, rowFailed: await fail(reason) };
 }

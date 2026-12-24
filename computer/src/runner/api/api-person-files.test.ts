@@ -129,3 +129,16 @@ describe('a steered message’s files (TakenFiles)', () => {
     expect(copied).toEqual([]);
   });
 });
+
+describe('two messages before the first output (TakenFiles.moved)', () => {
+  it("the first message's files wait for the turn that replaced its own, which never begins", async () => {
+    const { TakenFiles } = await import('./person-files.js');
+    const copied: string[][] = [];
+    const files = new TakenFiles((w) => void copied.push(w.map((x) => x.file.ref.id)));
+    files.received('ev_1', 'tn_a', [photo('at_0000000000000001')]);
+    files.received('ev_2', 'tn_b', [photo('at_0000000000000002')]);
+    files.moved('tn_a', 'tn_b');
+    files.taken('tn_b');
+    expect(copied).toEqual([['at_0000000000000001', 'at_0000000000000002']]);
+  });
+});

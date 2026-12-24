@@ -49,6 +49,11 @@ export class TakenFiles {
     for (const x of this.waiting) if (x.in === null) x.in = turnId;
   }
 
+  /** `from`, a turn not begun yet, was replaced by `to` (a second message before the harness's first output): its files wait for `to`. */
+  moved(from: string, to: string): void {
+    for (const x of this.waiting) if (x.in === from) x.in = to;
+  }
+
   /** The agent replied or called a tool in `turnId`: its files are copied. */
   taken(turnId: string): void {
     if (!this.waiting.some((x) => x.in === turnId)) return;

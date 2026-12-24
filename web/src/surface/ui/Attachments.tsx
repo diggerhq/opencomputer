@@ -221,7 +221,7 @@ export function MessageFile({ a, sending }: { a: ItemAttachment; sending: boolea
 
 // A person's Slack file (design 022 5.3): a chip that opens it in Slack until the store's row is readable, then the
 // file itself. One the agent did not take the turn of never gets a row, and stays a link; so does one that failed.
-// `at`: when its message was recorded, after which a row not seen for ten minutes is not looked for again.
+// `at`: when its message was recorded; a row not seen within the hour after it is not looked for again (use-row.ts).
 export function SlackFileChip({ a, at }: { a: ItemAttachment & { external: { url: string } }; at: string }) {
   const surface = useSurface()
   const sid = useContext(SessionContext)

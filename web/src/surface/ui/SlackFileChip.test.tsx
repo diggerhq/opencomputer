@@ -10,6 +10,7 @@ import type { Attachment } from '@opencomputer/sdk/computer'
 import { SurfaceContext } from '../hooks'
 import type { Surface } from '../store/surface-store'
 import { MessageAttachments, SessionScope } from './Attachments'
+import { EXTERNAL_WATCH_MS } from './use-row'
 import { PLACEHOLDER_MS, REFETCH_MS, SLOW_REFETCH_MS } from './file-state'
 
 const URL_ = 'https://acme.slack.com/files/U1/F1/photo.png'
@@ -69,9 +70,9 @@ describe("a person's Slack file", () => {
     expect(surface.attachment).toHaveBeenCalledTimes(3)
   })
 
-  it('stays a link when no row ever comes (a turn the agent let pass), and an old one is read once', async () => {
+  it('stays a link when no row ever comes (a turn the agent let pass), and one older than the hour is read once', async () => {
     rows = []
-    draw(new Date(Date.now() - PLACEHOLDER_MS - 1000).toISOString(), 'cs_8')
+    draw(new Date(Date.now() - EXTERNAL_WATCH_MS - 1000).toISOString(), 'cs_8')
     await tick(0)
     await tick(REFETCH_MS * 3)
     expect(el.querySelector('[data-slot="slack-file"]')!.getAttribute('href')).toBe(URL_)
@@ -94,6 +95,16 @@ describe("a person's Slack file", () => {
     await tick(0)
     expect(el.querySelector('a')).toBeNull()
     expect(el.querySelector('[data-slot="slack-file"]')!.textContent).toContain('photo.png')
+  })
+
+  it('shows a copy that lands after the first ten minutes (a long turn), by the slow re-read', async () => {
+    rows = [null, { state: 'attached' } as Attachment]
+    draw(new Date(Date.now() - PLACEHOLDER_MS - 5 * 60_000).toISOString(), 'cs_11')
+    await tick(0)
+    expect(el.querySelector('[data-slot="slack-file"]')).not.toBeNull()
+    await tick(SLOW_REFETCH_MS)
+    expect(el.querySelector('[data-slot="slack-file"]')).toBeNull()
+    expect(el.querySelector('img')).not.toBeNull()
   })
 
   it('stays a link when its copy failed', async () => {

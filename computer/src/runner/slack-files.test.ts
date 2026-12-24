@@ -131,21 +131,31 @@ describe('copyPersonFiles', () => {
 
   it('a copy whose row is left uploading (its fail not landed) stays in .sent/ for the re-drive', async () => {
     const cwd = mkdtempSync(path.join(HOME, 'keep-'));
-    stubFetch();
-    const { api } = fakeApi(() => new CloudError(503, 'unavailable', 'down'), true);
+    vi.stubGlobal('fetch', vi.fn(async (u: string) => (String(u).includes('slack') ? new Response(PNG) : new Response('down', { status: 503 }))));
+    const { api } = fakeApi(() => ({ attachment: { state: 'uploading' }, upload: { url: 'https://store.test/put', method: 'PUT', headers: {} } }), true);
     await copyPersonFiles(taken(cwd), deps(cwd, api, [], () => Promise.resolve()));
     const [kept] = readdirSync(sentDir(cwd)).filter((n) => n.startsWith('at_'));
     // Its session named, so a fork of this workspace does not re-drive it into its own session (sent-redrive.ts).
     expect(JSON.parse(readFileSync(path.join(sentDir(cwd), kept!, 'meta.json'), 'utf8')).sessionId).toBe('cs_x');
   });
 
-  it('a 403 that is not the organization keeping files in Slack fails the row', async () => {
-    const cwd = mkdtempSync(path.join(HOME, 'forbidden-'));
-    stubFetch();
-    const { api, calls } = fakeApi(() => new CloudError(403, 'forbidden', 'no scope'));
+  it('a create that never made the row (refused, or no answer three times) makes none: under `link` there is never a row', async () => {
+    for (const e of [new CloudError(403, 'forbidden', 'no scope'), new CloudError(503, 'unavailable', 'down')]) {
+      const cwd = mkdtempSync(path.join(HOME, 'nocreate-'));
+      stubFetch();
+      const { api, calls } = fakeApi(() => e);
+      await copyPersonFiles(taken(cwd), deps(cwd, api, [], () => Promise.resolve()));
+      expect(calls.every((c) => c.method === 'PUT')).toBe(true);
+      expect(readdirSync(sentDir(cwd)).filter((n) => n.startsWith('at_'))).toEqual([]);
+    }
+  });
+
+  it('a row made whose bytes never land is failed, as piece 4 fails its own', async () => {
+    const cwd = mkdtempSync(path.join(HOME, 'bytes-'));
+    vi.stubGlobal('fetch', vi.fn(async (u: string) => (String(u).includes('slack') ? new Response(PNG) : new Response('down', { status: 503 }))));
+    const { api, calls } = fakeApi(() => ({ attachment: { state: 'uploading' }, upload: { url: 'https://store.test/put', method: 'PUT', headers: {} } }));
     await copyPersonFiles(taken(cwd), deps(cwd, api, [], () => Promise.resolve()));
-    expect(calls.map((c) => c.method)).toEqual(['PUT', 'POST']);
-    expect(calls[1]!.route).toMatch(/\/fail$/);
+    expect(calls.at(-1)!.route).toMatch(/\/fail$/);
   });
 
   it('a download that fails makes no row: the chip stays the link', async () => {

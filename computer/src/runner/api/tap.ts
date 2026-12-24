@@ -272,6 +272,7 @@ export class Tap implements SessionTap {
       const ifBusy = from?.ifBusy ?? (interrupted.length ? 'interrupt' : 'steer');
       this.received({ input: text, ifBusy, delivery: 'started', interruptedTurnIds: interrupted, declinedAskIds: [], ...messageOrigin(from) }, id, actor, from);
     }
+    if (this.next && this.next !== id) this.personFiles.moved(this.next, id); // the one it replaces never begins
     this.next = id;
   }
 
