@@ -24,7 +24,7 @@ import { Reply } from "./reply.js";
 import { bodyOf } from "./request-body.js";
 import { requestFact, timedDo, timedStub } from "./request-facts.js";
 import { ACTOR_OPS, matchApiRoute, scopeOf } from "./route-table.js";
-import { appTurnData, emitAppTurn } from "./app-telemetry.js";
+import { appFact, emitAppFact } from "./app-telemetry.js";
 import { actorRoute } from "./session-routes.js";
 
 /** What api-http needs of the Computer DO stub. */
@@ -158,6 +158,8 @@ async function routeApi(
       : { op: "secrets.put", name, body: parsed.value });
   }
   if (route.op === "me") return call({ op: "me" });
+  // The person is typing a new thread's first message (work 184): no body, and nothing waits for the answer.
+  if (route.op === "prepare") return call({ op: "prepare" });
   if (route.op === "capabilities" && !route.sessionId) return out.send(200, { capabilities: capabilities(attachmentsOf(env) !== null) });
 
   const needsBody = request.method === "POST" || request.method === "PATCH" || request.method === "PUT";
@@ -168,11 +170,11 @@ async function routeApi(
     body = parsed.value;
   }
   if (route.op === "telemetry") {
-    const fact = appTurnData(body);
+    const fact = appFact(body);
     if ("error" in fact) return out.error(400, "invalid_request", fact.error);
     // Only a session the caller may see: Org judges, as for every per-session route.
     if (!(await timedDo(out.facts, orgOf(env, p.org).getSession(p, String(fact.data.session_id)))).ok) return out.error(404, "session_not_found", "No such session.");
-    const sent = emitAppTurn(env, p, fact.data);
+    const sent = emitAppFact(env, p, fact);
     if (waitUntil) waitUntil(sent);
     return out.send(202, { accepted: true });
   }

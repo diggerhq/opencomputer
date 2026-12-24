@@ -199,6 +199,23 @@ ev("surface.call", 79310, dict(method="chat.appendStream", status="ok", rate_lim
 ev("surface.call", 79311, dict(method="chat.appendStream", status="ok", rate_limited=False, queued_ms=500), service="runner", turn_id="tn_s2", duration_ms=100, **hp)
 ev("file.posted", 79312, dict(kind="image", bytes=1000, source="path"), service="runner", turn_id="tn_s1", duration_ms=900, **hp)
 
+# Work 184: starting and opening threads, in an org of its own on the same day. tn_n1 woke the computer, tn_n2 found it up, tn_n3 was not prepared, tn_n4 is a reply.
+tw = dict(org_id="o184")
+app = dict(service="gateway", surface="app", **tw)
+ev("app.turn", 79400, dict(new_thread=1, prepare_woke=1, prepare_lead_ms=9000, prepare_ms=90, typing_ms=9100, answer_ms=30000, done_ms=40000), turn_id="tn_n1", **app)
+ev("app.turn", 79401, dict(new_thread=1, prepare_woke=0, prepare_lead_ms=5000, typing_ms=5000, answer_ms=4000, done_ms=8000), turn_id="tn_n2", **app)
+ev("app.turn", 79402, dict(new_thread=1, answer_ms=6000), turn_id="tn_n3", **app)
+ev("app.turn", 79403, dict(new_thread=0, typing_ms=100, answer_ms=700, done_ms=900), turn_id="tn_n4", **app)
+# Another tab's report of tn_n1 and a retry of it.
+ev("app.turn", 79399, dict(deltas=0, deltas_hidden=2), turn_id="tn_n1", **app)
+ev("app.turn", 79405, dict(new_thread=1, prepare_woke=1, answer_ms=99000), turn_id="tn_n1", **app)
+for i, (ms, data) in enumerate([(800, dict(stale=0)), (900, dict(stale=0, refresh_wait_ms=300)), (5800, dict(stale=0, refresh_wait_ms=5000, refresh_late=True)), (2200, dict(stale=2, refresh_wait_ms=0)), (7000, dict(repos=1))]):
+    ev("fork.done", 79410 + i, data, service="host", duration_ms=ms, outcome="completed", **tw)
+for i, result in enumerate(("asked", "asked", "waking")):
+    ev("prepare.asked", 79420 + i, dict(result=result), **app)
+for i, data in enumerate((dict(shown_ms=20, held=1, page_load=0, left=0), dict(shown_ms=300, held=0, page_load=0, left=0), dict(shown_ms=900, held=1, page_load=1, left=0), dict(shown_ms=4000, held=0, page_load=0, left=1))):
+    ev("app.open", 79430 + i, data, **app)
+
 with tempfile.NamedTemporaryFile("w", suffix=".ndjson", delete=False) as out:
     out.write("\n".join(json.dumps(f) for f in base + v4 + events))
 s = load(out.name)
@@ -353,6 +370,16 @@ check("150: item shown, Slack only", (hpv("slack", "item_shown_ms", "max"), hpv(
 check("150: Slack's write lag, every appendStream", hpv("slack", "write_lag_ms", "n", "max") == (2, 600), hpr)
 check("150: the app's hops", (hpv("app", "hop_runner_ms", "n", "max"), hpv("app", "hop_paint_ms", "max"), hpv("app", "clock_rtt_ms", "max")) == ((2, 30), (16,), (40,)), hpr)
 check("150: how far to trust the app's clocks", (hpv("app", "hop_host_negative", "n", "mean"), hpv("app", "lag_neg", "n", "max"), hpv("app", "deltas_hidden", "n", "mean")) == ((2, 0.5), (2, 1), (3, 1.333)), hpr)
+
+twr = rows("thread_waits", org_id="o184", since="2026-10-15 00:00:00", until="2026-10-16 00:00:00")
+twv = lambda metric, split, *keys: tuple(one(twr, metric=metric, split=split).get(k) for k in keys)  # noqa: E731
+check("184: a started thread's answer by what its typing did, each turn once, replies left out", [twv("answer_ms", k, "n", "p50") for k in ("woken", "prepared", "unprepared")] == [(1, 30000), (1, 4000), (1, 6000)], twr)
+check("184: typing and preparing, of started threads", (twv("typing_ms", "", "n", "max"), twv("prepare_lead_ms", "", "n", "max"), twv("prepare_ms", "", "n", "max")) == ((2, 9100), (2, 9000), (1, 90)), twr)
+check("184: worktrees by where the refs came from, a fork outside a container left out", [twv("fork_ms", k, "n", "p50") for k in ("fresh", "waited", "late", "fetched")] == [(1, 800), (1, 900), (1, 5800), (1, 2200)], twr)
+check("184: what became of each request", (twv("asked", "asked", "n", "p50"), twv("asked", "waking", "n")) == ((2, None), (1,)), twr)
+check("184: opening a thread, and the share left", ([twv("open_ms", k, "n", "max") for k in ("held", "read", "page_load")], twv("open_left", "", "n", "mean")) == ([(1, 20), (1, 300), (1, 900)], (4, 0.25)), twr)
+hp184 = rows("hot_path", org_id="o184", since="2026-10-15 00:00:00", until="2026-10-16 00:00:00")
+check("184: hot_path has the reply's answer alone", (lambda r: (r.get("n"), r.get("max")))(one(hp184, surface="app", metric="answer_ms")) == (1, 700), hp184)
 
 # --- Grafana: every panel and rule runs ------------------------------------------------
 

@@ -67,6 +67,7 @@ import {
   configureAsRunner,
   fetchRepo,
   prepareInBackground,
+  refreshClones,
   observeWorkspaces,
   oldestFetchAgeS,
   startHousekeeping,
@@ -370,6 +371,10 @@ async function onGateway(m: GatewayToHost) {
         (n) => n && log.info(`pushed ${m.repo} ${m.ref}: fetched ${n} clone(s)`),
         (e) => log.warn(`fetch ${m.repo}:`, e?.message ?? e),
       );
+    case 'refresh-clones':
+      // Someone is typing a new thread's first message: their clones are fetched now, not once it is sent.
+      if (!workspacesEnabled()) return;
+      return void refreshClones({ dir: m.person }).catch((e) => log.warn('refresh-clones:', e?.message ?? e));
     case 'token':
       return tokens.answer(m);
     case 'secret-asked':
