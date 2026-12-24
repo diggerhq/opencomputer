@@ -186,6 +186,7 @@ export interface SessionReport {
   /** Work 082: the harness the runner runs; absent = claude (so a Claude runner's report is unchanged). */
   harness?: HarnessName;
   subagents?: number; // work 084: running subagents (absent = 0); the host never idle-exits a runner with any
+  uploads?: number; // design 022 5.1: a shared file's uploads running (absent = 0); the same
 }
 
 export interface WorkspaceStatus {

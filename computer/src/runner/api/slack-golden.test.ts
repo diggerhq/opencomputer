@@ -180,6 +180,24 @@ const SCENARIOS: Record<string, { o?: Parameters<typeof setup>[1]; run(t: T): Pr
       await t.settle(3000);
     },
   },
+  file: {
+    async run(t) {
+      // Slack's upload URL takes the bytes; the fetch is logged in place of the network (work 150 piece 4).
+      vi.stubGlobal('fetch', async (url: string, init: { method: string; body: ReadableStream }) => {
+        t.rec.push({ fetch: url, method: init.method, bytes: (await new Response(init.body).arrayBuffer()).byteLength });
+        return new Response(null, { status: 200 });
+      });
+      writeFileSync(`${CWD}/chart.png`, 'not really a png');
+      await t.send('draw the chart');
+      await t.feed(first(), ...text('0', 'Here it is.'), ...tool('tu_1', 'mcp__calvin__send_file', { path: 'chart.png', comment: 'The chart.' }));
+      t.step('send_file');
+      t.rec.push({ answer: await t.sess.sendFile({ path: 'chart.png', comment: 'The chart.', alt_text: 'a chart' }) });
+      await t.settle();
+      await t.feed(result('tu_1', 'Posted chart.png to the thread.'));
+      await t.feed(first(), ...text('1', 'Done.'), done());
+      await t.settle(3000);
+    },
+  },
   channel: {
     o: { kind: 'channel', fresh: true },
     async run(t) {
@@ -210,7 +228,7 @@ async function play(name: string, attach?: (t: T) => void | Promise<void>) {
   return `${JSON.stringify(rec, null, 1)}\n`;
 }
 
-afterEach(() => vi.useRealTimers());
+afterEach(() => (vi.useRealTimers(), vi.unstubAllGlobals()));
 
 /** Ids and times out of a journal, so it compares across runs: each id becomes its kind and order of appearance. */
 function normalise(events: JournalEvent[]): string {
@@ -264,4 +282,18 @@ describe('Slack golden (work 084): what a session posts is unchanged', () => {
       expect(normalise(events)).toBe(readFileSync(jfile, 'utf8'));
     });
   }
+});
+
+describe('What Slack is sent for a file comes from its log entry (design 022 8.1)', () => {
+  it("the recorded journal's file gives the Slack calls of the live run, and is in the log before its call completes", async () => {
+    const { fileCalls } = await import('../file-calls.js');
+    const live = JSON.parse(readFileSync(path.join(DIR, 'file.json'), 'utf8')) as { slack?: string; args?: unknown }[];
+    const events = readFileSync(path.join(DIR, 'file.journal.ndjson'), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+    const shared = events.filter((e) => e.type === 'attachment.shared');
+    expect(shared).toHaveLength(1);
+    const calls = fileCalls(shared[0].data, { channel: 'C1', threadTs: '1.0' }, 'F1');
+    expect(live.filter((r) => r.slack?.startsWith('files.'))).toEqual(calls.map((c) => ({ slack: c.method, args: c.args })));
+    const completed = events.find((e) => e.type === 'tool.completed' && e.data.callId === 'tu_1');
+    expect(shared[0].seq).toBeLessThan(completed.seq);
+  });
 });

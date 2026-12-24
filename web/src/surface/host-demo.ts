@@ -23,6 +23,8 @@ import { inspectReply, withToolIO } from './demo-inspect'
 // here, and an upload is answered the way the server and its store would, so
 // the composer's chips can be looked at in every state. A file named "slow"
 // uploads part way and stops; one named "large" is refused as too large.
+// A file the agent sends (a message asking for a chart, demo-turn.ts) has no
+// row at first, then one uploading, then attached after SHARED_MS.
 
 const replies = recording.replies as Record<string, unknown>
 const json = (status: number, body: unknown) =>
@@ -38,6 +40,17 @@ const FILES: AttachmentRef[] = [
   { id: 'at_demo_flame', name: 'flamegraph.png', mimetype: 'image/png', bytes: 96_512 },
   { id: 'at_demo_log', name: 'ci-run-4821.log', mimetype: 'text/plain', bytes: 2_359_296 },
 ]
+
+// Files the agent sent in a demo turn, by id: when.
+const shared = new Map<string, { file: AttachmentRef; at: number }>()
+const SHARED_MS = 8_000
+const sharedRow = (id: string) => {
+  const s = shared.get(id)
+  if (!s) return null
+  const age = Date.now() - s.at
+  if (age < 1_000) return json(404, { error: { code: 'attachment_not_found', message: 'No row yet.' } })
+  return json(200, { attachment: { ...s.file, state: age < SHARED_MS ? 'uploading' : 'attached', note: null } })
+}
 
 // A picture drawn here, in the file's own colours, as the bytes of a demo attachment.
 function picture(name: string): Promise<Blob> {
@@ -63,7 +76,7 @@ const urls = new Map<string, Promise<string>>()
 function signedUrl(path: string): Promise<Response> | null {
   const m = /^\/sessions\/[^/]+\/attachments\/([^/]+)\/url$/.exec(new URL(path, 'http://demo').pathname)
   if (!m) return null
-  const file = FILES.find((f) => f.id === m[1])
+  const file = FILES.find((f) => f.id === m[1]) ?? shared.get(m[1])?.file
   if (!file) return Promise.resolve(json(404, { error: { code: 'attachment_not_found', message: 'Not recorded.' } }))
   const bytes = () => (file.mimetype.startsWith('image/') ? picture(file.name) : Promise.resolve(new Blob([`[demo] ${file.name}\n`], { type: file.mimetype })))
   let url = urls.get(file.id)
@@ -144,6 +157,13 @@ let long: { sid: string; events: ApiEvent[] } | null = null
 // What a read of the long thread waits, in ms: a round trip.
 const LAG = 60
 
+// The store's row of a file a demo turn sent.
+function sharedRead(path: string): Promise<Response> | null {
+  const m = /^\/sessions\/[^/]+\/attachments\/([^/]+)$/.exec(new URL(path, 'http://demo').pathname)
+  const r = m && sharedRow(m[1])
+  return r ? Promise.resolve(r) : null
+}
+
 function read(path: string, empty: boolean): Promise<Response> {
   const url = new URL(path, 'http://demo')
   const log = long
@@ -177,6 +197,12 @@ const logOf = (sid: string) => {
   return log
 }
 
+const share = (turnId: string): AttachmentRef => {
+  const file = { id: `at_demo_${turnId.replace(/\W/g, '')}`, name: 'install-time.png', mimetype: 'image/png', bytes: 48_213, external: null }
+  shared.set(file.id, { file, at: Date.now() + 2_000 })
+  return file
+}
+
 // Each session's demo turn while it runs: a message sent to it steers it.
 const playing = new Map<string, DemoTurn>()
 
@@ -189,6 +215,7 @@ const play = (sid: string, turnId: string, input: string, held = false) => {
     log: logOf(sid),
     emit: (f) => toSocket(f),
     slow: /wait|slow/i.test(input),
+    file: /chart/i.test(input) ? share(turnId) : undefined,
     held,
     // Steers a turn did not take start the next one, as the runner's harness does.
     ended: (left) => {
@@ -270,7 +297,7 @@ export function demoHost(o: {
     api: {
       fetch: (path, init) =>
         (init?.method ?? 'GET') === 'GET'
-          ? (signedUrl(path) ?? read(path, !!o.empty))
+          ? (signedUrl(path) ?? sharedRead(path) ?? read(path, !!o.empty))
           : write(path, init),
       uploadTo: (url, req) => upload(url, req),
     },

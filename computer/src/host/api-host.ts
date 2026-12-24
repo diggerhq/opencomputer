@@ -52,7 +52,7 @@ import { log } from '../log.js';
 import { apiBridge, localPort, type WriterPort } from './api-bridge.js';
 import { mirrorAcks } from './mirror-acks.js';
 import { type Dial, remotePort } from './remote-port.js';
-import { apiSocketFor, mintToken, runnerApis, subagentsRunning } from './runner-api.js';
+import { apiSocketFor, mintToken, runnerApis, workRunning } from './runner-api.js';
 import { apiRelay, type WireHooks, type WireLinkLike } from './api-relay.js';
 import { type ApiMeter, apiMeter } from './api-meter.js';
 import type { Telemetry } from '../telemetry/emitter.js';
@@ -550,7 +550,7 @@ export function apiHost(d: ApiHostDeps) {
     /** A terminal is open in the session: it is not suspended for idleness. */
     terminalsOpen: (sessionId: string | undefined) => !!sessionId && (terminals.get(sessionId) ?? 0) > 0,
     /** Subagents run in the runner (its report says so): it is not idle, whatever `status` says. */
-    subagentsRunning,
+    workRunning,
     /** The session id of a runner's session, if it is an API writer. */
     sessionOf: (runnerId: string) => tokens.get(runnerId)?.sessionId,
     get spooledBytes() {

@@ -51,5 +51,7 @@ export interface SessionHooks {
   restart?(): void;
   event?(e: HarnessEvent): void; // every harness record, as the runner watches for refusals (out of credits, a denied model)
   turns?: TurnEvents; // telemetry (work 054): reports turns as facts, never steers them
+  /** A shared file's uploads started (+1) or settled (-1): the session is not idle while any run (design 022 5.1). */
+  uploading?(delta: 1 | -1): void;
   api?: SessionTap; // the session's API journal (work 084, api/tap.ts): hears turns, never steers them
 }

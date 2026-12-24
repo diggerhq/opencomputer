@@ -254,7 +254,7 @@ export class TurnEvents {
    * With exactly one tool call running, the file names it: the call that
    * rendered and posted. The `visuals` pipe ends an episode here (work 063).
    */
-  filePosted(p: { kind: string; bytes: number; source: string; ms?: number }) {
+  filePosted(p: { kind: string; bytes: number; source: string; ms?: number; steps?: Record<string, number> }) {
     const turn = this.turn ?? this.closing[0];
     if (!turn) return;
     const [call, second] = this.open;
@@ -262,7 +262,8 @@ export class TurnEvents {
       ...this.fields(turn),
       ...(call && !second ? { tool_call_id: call } : {}),
       ...(p.ms !== undefined ? { duration_ms: p.ms } : {}),
-      data: { kind: p.kind, bytes: p.bytes, source: p.source },
+      // Each step's ms as `<step>_ms` (copy, slack, app, store_create, store_bytes, store_complete): work 150's measures.
+      data: { kind: p.kind, bytes: p.bytes, source: p.source, ...Object.fromEntries(Object.entries(p.steps ?? {}).map(([k, v]) => [`${k}_ms`, v])) },
     });
   }
 

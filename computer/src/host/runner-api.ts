@@ -11,7 +11,7 @@
 // - The token is 32 random bytes, one per launch or claim; it is kept in a
 //   0600 file in a 0700 directory of the host's own (never the runners'), and
 //   forgotten when its runner exits.
-// - A runner reporting running subagents is not idle (subagentsRunning).
+// - A runner reporting running subagents or uploads is not idle (workRunning).
 // - runners.json (run state, read back once when a restarted host builds this)
 //   is written off the host loop: one async tmp-write-and-rename at a time,
 //   sets and deletes meanwhile coalesce into the next one. A write still due
@@ -104,9 +104,9 @@ export function runnerApis(file: string) {
 export type RunnerApis = ReturnType<typeof runnerApis>;
 
 /**
- * Whether a runner reports running subagents, which keep it from idle exit
- * (background ones outlive their turn). An older runner (absent) has none.
+ * Whether a runner reports running subagents or file uploads, which keep it from idle exit
+ * (background ones outlive their turn; design 022 5.1). An older runner (absent) has none.
  */
-export function subagentsRunning(report: SessionReport | undefined): boolean {
-  return (report?.subagents ?? 0) > 0;
+export function workRunning(report: SessionReport | undefined): boolean {
+  return (report?.subagents ?? 0) + (report?.uploads ?? 0) > 0;
 }

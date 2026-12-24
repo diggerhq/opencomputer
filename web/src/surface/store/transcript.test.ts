@@ -456,3 +456,40 @@ describe('a log read from its end', () => {
     expect(from('ask.closed').some((i) => i.kind === 'ask')).toBe(false)
   })
 })
+
+describe('a file the agent sent (design 022 5.1)', () => {
+  const shared = (more: Record<string, unknown> = {}) => ({
+    attachment: { id: 'at_chart', name: 'chart.png', mimetype: 'image/png', bytes: 2048, external: null },
+    caption: 'The chart.', title: null, alt: 'a chart', callId: 'c9', subagentId: null,
+    ...more,
+  })
+
+  it('is drawn where it was sent, between the work before and after it', () => {
+    const items = buildTranscript([
+      ev('message.received', 'tf', { input: 'draw it' }),
+      ev('turn.started', 'tf'),
+      ev('tool.started', 'tf', { callId: 'c8', title: 'Run the script' }),
+      ev('tool.completed', 'tf', { callId: 'c8' }),
+      ev('tool.started', 'tf', { callId: 'c9', title: 'send_file' }),
+      ev('attachment.shared', 'tf', shared()),
+      ev('tool.completed', 'tf', { callId: 'c9' }),
+      ev('message.completed', 'tf', { blockId: 'b1', text: 'Here it is.' }),
+    ])
+    expect(items.map((i) => i.kind)).toEqual(['user', 'work', 'file', 'agent'])
+    const file = items.find((i) => i.kind === 'file')!
+    expect(file).toMatchObject({ key: 'fl-at_chart', run: null, file: { caption: 'The chart.', alt: 'a chart' } })
+  })
+
+  it('names the subagent that sent it, and skips one without an id', () => {
+    const sub = { id: 'sa_9', sessionId: 'cs_1', turnId: 'tg', callId: 'k9', name: 'Render', agentType: 'general', background: false, status: 'running', activity: null, toolCalls: 0, tokens: 0 }
+    const items = buildTranscript([
+      ev('turn.started', 'tg'),
+      ev('subagent.started', 'tg', { subagent: sub }),
+      ev('attachment.shared', 'tg', shared({ subagentId: 'sa_9' })),
+      ev('attachment.shared', 'tg', shared({ attachment: { name: 'x' } })),
+    ])
+    const files = items.filter((i) => i.kind === 'file')
+    expect(files).toHaveLength(1)
+    expect(files[0]).toMatchObject({ run: 'Render' })
+  })
+})
