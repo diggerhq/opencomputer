@@ -92,10 +92,11 @@ const why = (e: any): string => String(e?.message ?? e).slice(0, REASON_MAX);
  * The row failed with `reason` (the call is allowed over a limit), up to three tries with a backoff. Resolves what is
  * left: `failed` when the row is failed, or `fail` was refused for good (403, 404: a service without the route, a key
  * without the scope), when keeping the copy would only grow `.sent/`; `settled` when the store answers the row is not
- * uploading (409: ready, attached or deleted), so the file is not to be reported unstored; false only when every try
+ * uploading (409: ready or attached), so the file is not to be reported unstored; `deleted` when the 409 names a row
+ * a person removed while it uploaded; false only when every try
  * failed in a way a later try could change (network, 5xx, 429), and the copy is still needed.
  */
-export type FailOutcome = 'failed' | 'settled' | false;
+export type FailOutcome = 'failed' | 'settled' | 'deleted' | false;
 export async function failRow(api: CloudApi, sessionId: string, m: SentMeta, reason: string, sleep: Sleep = nap): Promise<FailOutcome> {
   const body = { reason: reason.slice(0, REASON_MAX), name: m.name, mimetype: m.mimetype, bytes: m.bytes, eventId: m.eventId, turnId: m.turnId };
   const route = `/sessions/${enc(sessionId)}/attachments/${enc(m.attachmentId)}/fail`;
@@ -104,7 +105,7 @@ export async function failRow(api: CloudApi, sessionId: string, m: SentMeta, rea
       await api.call('POST', route, { body });
       return 'failed';
     } catch (e) {
-      if (e instanceof CloudError && e.status === 409) return 'settled';
+      if (e instanceof CloudError && e.status === 409) return e.body?.error?.state === 'deleted' ? 'deleted' : 'settled';
       if (final(e)) {
         log.warn(`send_file: ${m.attachmentId}: the store refused to fail the row (${why(e)}); the copy is dropped`);
         return 'failed';
@@ -120,7 +121,9 @@ const quotaOf = (e: CloudError) => (e.body?.error?.limit === 'organization' ? "t
 
 /** A failed upload's outcome, by what `fail` found: a row already stored (409, the last try's bytes landed) is no failure. */
 const failed = (f: FailOutcome, reason: string, quota?: string): StoreOutcome =>
-  f === 'settled' ? { ok: true, ms: { create: 0, bytes: 0, complete: 0 } } : { ok: false, reason, ...(quota && { quota }), rowFailed: !!f };
+  f === 'settled'
+    ? { ok: true, ms: { create: 0, bytes: 0, complete: 0 } }
+    : { ok: false, reason: f === 'deleted' ? 'the file was removed' : reason, ...(quota && { quota }), rowFailed: !!f };
 
 /** The file into the store, up to three tries; a failure fails the row. Never throws. */
 export async function uploadToStore(api: CloudApi, sessionId: string, m: SentMeta, copy: string, o: { fetch?: typeof fetch; sleep?: Sleep } = {}): Promise<StoreOutcome> {

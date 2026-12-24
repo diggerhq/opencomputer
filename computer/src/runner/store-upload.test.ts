@@ -84,6 +84,8 @@ describe('uploadToStore', () => {
     expect(await uploadToStore(failed.api, 'cs_x', meta, copy, { sleep })).toEqual({ ok: false, reason: 'bad', rowFailed: true });
     const stored = fakeApi(() => bad, () => new CloudError(409, 'invalid_state', 'The attachment is attached.'));
     expect((await uploadToStore(stored.api, 'cs_x', meta, copy, { sleep })).ok).toBe(true);
+    const removed = fakeApi(() => bad, () => new CloudError(409, 'invalid_state', 'The attachment is deleted.', undefined, { error: { state: 'deleted' } }));
+    expect(await uploadToStore(removed.api, 'cs_x', meta, copy, { sleep })).toEqual({ ok: false, reason: 'the file was removed', rowFailed: true });
   });
 
   it('says when even the fail call did not land, so the copy is kept', async () => {
