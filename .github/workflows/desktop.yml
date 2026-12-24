@@ -364,6 +364,7 @@ jobs:
           for f in "$channel.yml" "$channel-mac.yml" "$channel-linux.yml"; do
             curl -fsS "https://app.opencomputer.dev/desktop/updates/$f" | grep -qx "version: $v" || { echo "::error::$f does not name $v"; exit 1; }
           done
+          curl -fsS https://app.opencomputer.dev/desktop/updates/releases.json | grep -q "\"version\": \"$v\"" || { echo "::error::releases.json does not list $v"; exit 1; }
           if [ "$channel" = latest ]; then
             for t in mac windows linux-appimage linux-deb; do
               curl -fsSI "https://app.opencomputer.dev/desktop/download/$t" | grep -qi "^location: .*$v" || { echo "::error::/desktop/download/$t is not $v"; exit 1; }
