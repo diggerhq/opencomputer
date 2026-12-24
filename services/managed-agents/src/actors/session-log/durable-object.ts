@@ -700,7 +700,15 @@ export class SessionLogDurableObject extends DurableObject<SessionLogEnv> implem
             now,
             id,
           );
-      if (changed.toArray().length === 0) return;
+      const row = changed.toArray()[0] as { n: number } | undefined;
+      if (!row) return;
+      // A person's turn taken on clears their earlier "not sent" ones: they sent again, and the agent is working.
+      if (ok)
+        this.sql.exec(
+          `DELETE FROM inbox WHERE state = 'refused' AND kind = 'turn' AND n < ? AND "by" LIKE 'user:%' AND "by" = (SELECT "by" FROM inbox WHERE n = ? AND kind = 'turn')`,
+          row.n,
+          row.n,
+        );
       alarms.set(this.db, SWEEP_PURPOSE, now + INBOX_KEEP_MS);
       this.bump(this.meta, now);
     });
