@@ -40,6 +40,12 @@ export interface Host {
     choices?: { id: string; label: string }[]
   }): void
   badge(count: number): void
+  // The surface has rendered (desktop only): the shell goes back to the
+  // bundle before a new one that never says so (work 186).
+  ready?(): void
+  // Whether a reload would lose something, an upload under way (desktop only):
+  // the shell reloads the page to update it, and waits while it would.
+  busy?(busy: boolean): void
   openExternal(url: string): void
   // Ends the session, where the host owns it (desktop only; the web tab's
   // account menu signs out there).
