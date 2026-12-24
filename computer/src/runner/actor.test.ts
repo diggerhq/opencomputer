@@ -10,6 +10,7 @@ const { calvinTools } = await import('./tools.js');
 const { invoke } = await import('./tool.js');
 const { prefaced } = await import('./role-notes.js');
 const { startHarness } = await import('./harness/claude/process.js');
+const { codexKind } = await import('./harness/codex/index.js');
 const { Inbox } = await import('./harness/claude/inbox.js');
 
 const rig = (role: 'actor' | null) => {
@@ -27,6 +28,12 @@ describe("a person's actor", () => {
   it('has its own tools and no other; a thread has none of them', () => {
     expect(rig('actor').tools.map((t) => t.name)).toEqual(['route', 'place', 'link', 'would_tell']);
     expect(rig(null).tools.map((t) => t.name)).not.toContain('route');
+  });
+
+  it('does not run on Codex, whose shell cannot be taken away', () => {
+    const start = vi.fn();
+    expect(() => codexKind({} as never, 'k', start).start({ tools: { hooks: rig('actor').hooks } } as never)).toThrow('does not run on Codex');
+    expect(start).not.toHaveBeenCalled();
   });
 
   it('is no actor before a spare has its session', () => {

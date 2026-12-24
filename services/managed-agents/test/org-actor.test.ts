@@ -10,7 +10,7 @@ import { emptySummary } from "../src/actors/org/summary.js";
 import { transact } from "../src/actors/org/tx.js";
 import { removeSession } from "../src/actors/org/mutations/remove-session.js";
 import { readSession } from "../src/actors/org/records.js";
-import { listSessions, patchSession } from "../src/actors/org/sessions.js";
+import { createSession, listSessions, patchSession } from "../src/actors/org/sessions.js";
 import { acceptSummary, feed, mutate } from "../src/actors/org/feed.js";
 import { heardOf, heardText, routesDue, type RouteArgs } from "../src/actors/org/actor.js";
 
@@ -308,6 +308,18 @@ describe("who reads what", () => {
       say(sql);
       expect(refusal(send(sql, A, "thread.place", { sid: T, parent: actorId(sql) })).code).toBe("not_found");
       expect(session(sql, T).parent_session).toBeNull();
+      expect(createSession(sql, Date.now(), A, { input: "x", parent: actorId(sql) } as never, "h", "org_t", [])).toMatchObject({ ok: false });
+      expect(sql.exec("SELECT 1 FROM session WHERE parent_session = ?", actorId(sql))).toEqual([]);
+    });
+  });
+
+  it("starts its actor on Claude, the harness that can go without a shell", async () => {
+    await withOrg((sql) => {
+      on(sql);
+      seedThread(sql, T);
+      say(sql);
+      const starts = sql.exec<{ body: string }>("SELECT body FROM _owed WHERE call = 'Computer.start'").map((r) => JSON.parse(r.body) as { sessionId: string; harness?: string });
+      expect(starts).toContainEqual(expect.objectContaining({ sessionId: actorId(sql), harness: "claude" }));
     });
   });
 });
