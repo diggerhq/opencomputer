@@ -178,13 +178,15 @@ export class OrgDurableObject extends DurableObject<OrgEnv> implements OrgRpc {
       }
       case "Computer.setSurfaces": {
         const s = readSession(sql, sessionId);
-        if (!s) return;
+        // A stand-in (schema `standIn`) has no machine to tell.
+        if (!s || s.machine === "") return;
         return this.out.computer(s.machine).setSurfaces(sessionId, surfaces.surfacesOf(sql, sessionId));
       }
       case "Computer.stop":
         if (body.machine === "") return;
         return this.out.computer((body.machine as string | undefined) ?? this.org).stop(sessionId);
       case "Computer.changed":
+        if (body.machine === "") return;
         return this.out.computer((body.machine as string | undefined) ?? this.org).changed("org");
       case "SessionLog.setAccess": {
         const access = accessOf(sql, sessionId);

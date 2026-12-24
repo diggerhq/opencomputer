@@ -69,6 +69,13 @@ CREATE TABLE IF NOT EXISTS meta (
  * track's agent) and the occurrences waiting to go to Org, with `meta`'s added columns. One step
  * until the first deploy: the steps before it were folded in, as nothing had stored them yet.
  */
+// A column added only when absent: a dev store that ran #1340 before main's `cause` and `call_id` steps holds
+// `surface_id` at an earlier index, so these three steps meet stores in either order.
+const hasColumn = (sql: Sql, table: string, column: string) => sql.exec("SELECT 1 FROM pragma_table_info(?) WHERE name = ?", table, column).length > 0;
+const addColumn = (sql: Sql, table: string, column: string, type: string) => {
+  if (!hasColumn(sql, table, column)) sql.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${type}`);
+};
+
 export const MIGRATIONS: ((sql: Sql) => void)[] = [
   (sql) => {
     sql.exec(`CREATE TABLE inbox (n INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT NOT NULL UNIQUE, kind TEXT NOT NULL,
@@ -82,19 +89,20 @@ export const MIGRATIONS: ((sql: Sql) => void)[] = [
   },
   // Why a turn ran (design 026 5.7): on the entry that asked for it, and on the occurrence of its end.
   (sql) => {
-    sql.exec("ALTER TABLE inbox ADD COLUMN cause TEXT");
-    sql.exec("ALTER TABLE occ_pending ADD COLUMN cause TEXT");
+    addColumn(sql, "inbox", "cause", "TEXT");
+    addColumn(sql, "occ_pending", "cause", "TEXT");
   },
   // The call an event belongs to (`data.callId`), for the events read's `callId` (work 026, 6.4). Rows spilled to R2
   // before this step have none.
   (sql) => {
+    if (hasColumn(sql, "events", "call_id")) return;
     sql.exec("ALTER TABLE events ADD COLUMN call_id TEXT");
     sql.exec("UPDATE events SET call_id = json_extract(data, '$.callId') WHERE data IS NOT NULL AND json_valid(data) AND json_type(data, '$.callId') = 'text'");
     sql.exec("CREATE INDEX events_call ON events (call_id, seq) WHERE call_id IS NOT NULL");
   },
   // Design 022 3.1: the surface each entry came from, and the surfaces whose row Org was owed (or holds) already.
   (sql) => {
-    sql.exec("ALTER TABLE inbox ADD COLUMN surface_id TEXT");
-    sql.exec("CREATE TABLE surface (id TEXT PRIMARY KEY)");
+    addColumn(sql, "inbox", "surface_id", "TEXT");
+    sql.exec("CREATE TABLE IF NOT EXISTS surface (id TEXT PRIMARY KEY)");
   },
 ];

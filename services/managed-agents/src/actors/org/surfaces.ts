@@ -105,7 +105,8 @@ export async function carry(sql: Sql, owe: (machine: string) => void, batch = CA
       // Removed while the ids were derived: no rows for a session that is gone.
       if (!sql.exec("SELECT 1 FROM session WHERE id = ?", s.id).length) continue;
       insert(sql, s.id, rows, s.created_at);
-      machines.add(s.machine);
+      // A stand-in has no machine (schema `standIn`): nothing to tell.
+      if (s.machine) machines.add(s.machine);
       carried++;
     }
     for (const machine of machines) owe(machine);
