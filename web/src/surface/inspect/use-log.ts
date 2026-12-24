@@ -4,7 +4,7 @@ import type { Host } from '../host'
 import { eventsOf } from './reads'
 
 // One thread's log as Inspect holds it: the live tail from the SDK client
-// (its last turns, then every event as it lands), pages before it read on
+// (its last events, then every event as it lands), pages before it read on
 // demand, the text still streaming, and the seqs whose bodies are gone.
 
 // Older events are read this many at a time (the server's most).
@@ -69,7 +69,9 @@ export function useLog(host: Host, client: Client, sid: string): Log {
     gone.current = false
     held.current = new Map()
     back.current = null
-    const stop = client.events(sid, { tailTurns: 20 }).subscribe((u) => {
+    const stop = client.events(sid).subscribe((u) => {
+      // Told whole again: pages read back before this do not meet the new window.
+      if (u.reset?.seq === null) back.current = null
       if (u.reset)
         for (const s of [...held.current.keys()])
           if (u.reset.seq === null || s > u.reset.seq) held.current.delete(s)

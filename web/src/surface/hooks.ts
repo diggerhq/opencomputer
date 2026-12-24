@@ -3,7 +3,7 @@ import { useStore } from 'zustand'
 import type { derive } from '@opencomputer/sdk/computer'
 import type { State } from './store/surface-state'
 import type { Surface } from './store/surface-store'
-import { buildTranscript, opLines, unsent, type Item } from './store/transcript'
+import { answeredWords, buildTranscript, opLines, unsent, type Item } from './store/transcript'
 import { homeView, listView, threadView, underView, type ListView, type ThreadView, type UnderView } from './store/views'
 
 // How components read the store: selectors, never a fetch (spec 26.2).
@@ -33,9 +33,13 @@ export const useUnder = (sid: string | null): UnderView => useS((s) => (sid ? un
 export interface Conversation {
   // With the reply being written, as the message it will be.
   items: Item[]
-  // False only for a conversation never seen on this device.
+  // False until there is enough of it to draw: nothing is drawn in parts (work 139).
   loaded: boolean
+  // Events exist before the first one held: `surface.earlier` reads a page of them.
+  hasEarlier: boolean
   working: boolean
+  // The session has a row: its conversation exists to be read.
+  known: boolean
 }
 
 const NO_EVENTS: never[] = []
@@ -50,22 +54,31 @@ export function useConversation(sid: string | null): Conversation {
   const pending = useS((s) => s.pending)
   const attachments = useS((s) => s.attachments)
   const ops = useS((s) => s.rows.op)
-  const events = convo?.events ?? NO_EVENTS
+  const needs = useS((s) => s.rows.need)
+  const loaded = convo?.loaded ?? false
+  const hasEarlier = convo?.hasEarlier ?? false
+  const events = (loaded && convo?.events) || NO_EVENTS
   const open = convo?.open ?? null
   const items = useMemo(() => {
     if (!sid) return []
     const rows = surface.get().rows
+    // Structural lines are placed by time, so those older than the window
+    // wait for the events they belong between.
+    const from = hasEarlier ? events[0]?.createdAt : undefined
     const lines = opLines(ops.values(), { sessionId: sid }, {
       thread: (id) => rows.session.get(id)?.title ?? 'A thread',
       me: `user:${surface.me}`,
     })
-    const base = buildTranscript(events, surface.me, open)
-    const merged = lines.length ? [...base, ...lines].sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0)) : base
+    const base = buildTranscript(events, surface.me, open, answeredWords([...needs.values()].filter((n) => n.sessionId === sid)))
+    const held = lines.filter((i) => loaded && (!from || i.at >= from))
+    const merged = held.length ? [...base, ...held].sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0)) : base
     return [...merged, ...unsent(events, pending, session?.inbox ?? NO_EVENTS, sid, attachments)]
-  }, [surface, sid, events, open, pending, attachments, session?.inbox, ops])
+  }, [surface, sid, events, loaded, hasEarlier, open, pending, attachments, session?.inbox, ops, needs])
   return {
     items,
-    loaded: convo?.loaded ?? false,
+    loaded,
+    hasEarlier,
+    known: !!session,
     working: session?.status === 'running' || session?.status === 'starting',
   }
 }

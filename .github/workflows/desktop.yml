@@ -20,6 +20,7 @@ on:
     paths:
       - desktop/**
       - web/src/surface/**
+      - web/desktop-shell.json
       - sdks/typescript/**
       - services/managed-agents/**
       - .github/workflows/desktop.yml
@@ -31,6 +32,7 @@ on:
     paths:
       - desktop/**
       - web/src/surface/**
+      - web/desktop-shell.json
       - sdks/typescript/**
       - services/managed-agents/**
       - .github/workflows/desktop.yml

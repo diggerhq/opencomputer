@@ -1,4 +1,4 @@
-import type { ApiEvent, Ask, AttachmentRef, InboxEntry, OpRow, Pending, PendingAttachment, Subagent } from '@opencomputer/sdk/computer'
+import type { ApiEvent, Ask, AttachmentRef, InboxEntry, NeedRow, OpRow, Pending, PendingAttachment, Subagent } from '@opencomputer/sdk/computer'
 import { sayFailure } from './failure-text'
 
 // Folds a session's events into what a conversation shows: people's messages,
@@ -69,6 +69,23 @@ export type OpenBlock = { blockId: string; type: string; turnId: string; text: s
 
 const str = (v: unknown): string | null => (typeof v === 'string' ? v : null)
 
+/**
+ * What `need.answer` wrote as the person's message before work 179 (`Answering "<what>":` and their words), to
+ * those words, for each answered need of `needs`: the exact text it wrote from the need's stored answer, so
+ * that only those messages lose the prefix.
+ */
+export function answeredWords(needs: Iterable<NeedRow>): Map<string, string> {
+  const out = new Map<string, string>()
+  for (const n of needs) {
+    const a = n.answer
+    if (n.state !== 'answered' || !a) continue
+    const label = a.option !== undefined ? n.options?.[a.option]?.label : undefined
+    const words = label && a.text ? `${label}\n\n${a.text}` : (label ?? a.text)
+    if (words) out.set(`Answering "${n.what}":\n${words}`.trim(), words.trim())
+  }
+  return out
+}
+
 const withoutSlackHeader = (text: string | null): string | null =>
   text && text.replace(/^\[Slack: from [^\n]*\]\n?/gm, '').trim()
 
@@ -77,9 +94,16 @@ const withoutSlackHeader = (text: string | null): string | null =>
 // its messages (steps, thinking) is work, one line per run (see lines). A turn
 // is laid out in order as it goes, so nothing it does later moves what is drawn.
 //
+// An item is created, keyed and placed by its first event; later events only
+// update it (work 139). So the events may be the log's end, starting anywhere:
+// what is built from them is the end of what the whole log builds, and the
+// events before them, arriving later, add items above and move none.
+//
 // `me`: the person looking. `open`: the text still streaming, drawn as the
 // message it will become, under the same key.
-export function buildTranscript(events: readonly ApiEvent[], me?: string, open?: OpenBlock | null): Item[] {
+// `answered`: messages stored before work 179 as `Answering "<need>":` and the answer, each to the
+// person's own words; built from the stored needs (answeredWords), so a message is never cut by its text alone.
+export function buildTranscript(events: readonly ApiEvent[], me?: string, open?: OpenBlock | null, answered?: ReadonlyMap<string, string>): Item[] {
   const items: Built[] = []
   const steps = new Map<string, Step>()
   type Agent = Extract<Item, { kind: 'agent' }>
@@ -117,7 +141,8 @@ export function buildTranscript(events: readonly ApiEvent[], me?: string, open?:
       case 'message.received': {
         // Input the platform writes is not drawn as a message (R15).
         if (e.actor?.via === 'platform' || e.actor?.id === 'platform') break
-        const text = withoutSlackHeader(str(d.input)) ?? ''
+        const said = withoutSlackHeader(str(d.input)) ?? ''
+        const text = answered?.get(said) ?? said
         // The event's own array is kept: an unchanged item compares equal by field.
         const attachments = Array.isArray(d.attachments) && d.attachments.length ? (d.attachments as ItemAttachment[]) : undefined
         // Journals before the computer stopped using the git author name carry " via Computer".
@@ -156,13 +181,15 @@ export function buildTranscript(events: readonly ApiEvent[], me?: string, open?:
       case 'tool.failed': {
         // A subagent's steps are its own; other nested calls are not shown.
         const sub = subs.get(str(d.subagentId) ?? '')
-        if (!sub && d.parentCallId) break
+        if (!sub && (d.parentCallId || d.subagentId)) break
         const callId = str(d.callId) ?? e.id
         const status = e.type === 'tool.started' ? 'running' : e.type === 'tool.completed' ? 'done' : 'failed'
         if (!sub && status === 'running') running.set(callId, { title: str(d.title) ?? str(d.toolName) ?? 'Tool', since: e.createdAt, turnId: e.turnId ?? '' })
         else running.delete(callId)
         let step = steps.get(callId)
         if (step) step.status = status
+        // A call that began before these events belongs to an item above them.
+        else if (status !== 'running') break
         else {
           step = { kind: 'step', key: `step-${callId}`, title: str(d.title) ?? str(d.toolName) ?? 'Tool', status }
           steps.set(callId, step)
@@ -186,7 +213,7 @@ export function buildTranscript(events: readonly ApiEvent[], me?: string, open?:
             seen.activity = null
             for (const s of seen.steps) if (s.status === 'running') s.status = 'done'
           }
-        } else {
+        } else if (e.type === 'subagent.started') {
           const item: Sub = { kind: 'subagent', key: `sa-${a.id}`, sub: a, steps: [], activity: a.activity ?? null, before: [], at: e.createdAt }
           subs.set(a.id, item)
           items.push(item)
@@ -199,7 +226,7 @@ export function buildTranscript(events: readonly ApiEvent[], me?: string, open?:
         if (!ask) break
         const seen = asks.get(ask.id)
         if (seen) seen.ask = ask
-        else {
+        else if (e.type === 'ask.opened') {
           const item = { kind: 'ask' as const, key: `ask-${ask.id}`, ask, at: e.createdAt }
           asks.set(ask.id, item)
           items.push(item)

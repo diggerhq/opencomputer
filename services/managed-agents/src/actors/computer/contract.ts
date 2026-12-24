@@ -138,6 +138,11 @@ export interface ApiRequest {
   userAgent?: string | null;
 }
 
+/** A thread's connection ask, answered in the app (work 080): its owner's connections, and a grant. */
+export type ConnectionsApiOp =
+  | { op: "connections.session.get"; sessionId: string; service: string }
+  | { op: "connections.session.grant"; sessionId: string; service: string; body: unknown };
+
 export type ApiOp =
   | { op: "me" }
   | { op: "ticket"; body: unknown };

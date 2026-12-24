@@ -381,6 +381,8 @@ export type GatewayToHost =
   | { t: 'credentials'; credentials: HostCredentials; models?: ModelRoutes }
   /** A session's secrets changed: the host passes them to its runner, if one is running. */
   | { t: 'secrets'; sessionKey: string; secrets: SessionSecret[] }
+  /** A connection was granted to a session (work 080, from the app): its runner closes the matching connection ask. */
+  | { t: 'connection-granted'; sessionKey: string; service: string }
   /** A push to a repository: fetch it in every workspace that has it (D4). */
   | { t: 'pushed'; repo: string; ref: string }
   | { t: 'token'; id: string; result?: GitHubToken; error?: string }
@@ -434,6 +436,8 @@ export type HostToRunner =
   | { t: 'secrets'; secrets: SessionSecret[] }
   | { t: 'secret-asked'; id: string; error?: string }
   | { t: 'connection-asked'; id: string; error?: string }
+  /** A connection to `service` was granted to this session: its open connection ask closes with the next message. */
+  | { t: 'connection-granted'; service: string }
   | { t: 'checked-out'; id: string; result?: CheckoutResult[]; error?: string }
   /**
    * A spare becomes this session's runner (work 069): its fork is complete.

@@ -18,7 +18,7 @@ import { attachmentsOf } from "../../attachments/store.js";
 import type { ComputerEdgeEnv } from "../../actors/computer/config.js";
 import { isSessionId } from "../../ids/session-ids.js";
 import { TICKET_MAX_SESSIONS } from "../../wire/ticket.js";
-import type { ApiOp, ApiReply, ApiRequest, SessionComputerOp } from "../../actors/computer/contract.js";
+import type { ApiOp, ApiReply, ApiRequest, ConnectionsApiOp, SessionComputerOp } from "../../actors/computer/contract.js";
 import type { SecretsApiOp } from "../../actors/computer/held-for-org/secrets/secrets-store.js";
 import { Reply } from "./reply.js";
 import { bodyOf } from "./request-body.js";
@@ -29,7 +29,7 @@ import { actorRoute } from "./session-routes.js";
 
 /** What api-http needs of the Computer DO stub. */
 export interface ComputerApiStub {
-  computerApi(accountId: string, caller: ApiRequest, op: ApiOp | SecretsApiOp | SessionComputerOp): Promise<ApiReply>;
+  computerApi(accountId: string, caller: ApiRequest, op: ApiOp | SecretsApiOp | SessionComputerOp | ConnectionsApiOp): Promise<ApiReply>;
 }
 
 const REQUEST_ID = /^req_[0-9A-Za-z_-]{4,60}$/;
@@ -91,6 +91,10 @@ async function routeApi(
   if ((route.op === "secrets" || route.op.startsWith("secrets.")) && p.kind === "agent") {
     return out.error(403, "forbidden", "Sessions cannot read or set secrets over this API.", { reason: "computer_principal" });
   }
+  // Nor grant themselves connections (work 080): only the person does, from the app.
+  if (route.op.startsWith("connections.") && p.kind !== "member") {
+    return out.error(403, "forbidden", "Only a signed-in person grants connections.", { reason: "not_a_person" });
+  }
   const scope = scopeOf(route.op);
   if (scope && !p.scopes.includes(scope)) {
     return out.error(403, "forbidden", `This key does not have the ${scope} scope.`, { reason: "missing_scope", scope });
@@ -114,7 +118,7 @@ async function routeApi(
     requestId: out.requestId,
     userAgent: ua,
   };
-  const call = (op: ApiOp | SecretsApiOp | SessionComputerOp) => computer.computerApi(accountId, caller, op).then((reply) => out.of(reply));
+  const call = (op: ApiOp | SecretsApiOp | SessionComputerOp | ConnectionsApiOp) => computer.computerApi(accountId, caller, op).then((reply) => out.of(reply));
 
   if (route.op === "secrets") return out.error(409, "feature_unavailable", "Only organization secrets can be set over this API for now.", { feature: "secrets" });
   if (route.op === "secrets.list") return call({ op: "secrets.list" });
@@ -123,6 +127,14 @@ async function routeApi(
     const sessionId = route.sessionId!;
     if (!isSessionId(sessionId) || !(await timedDo(out.facts, orgOf(env, p.org).getSession(p, sessionId))).ok) return out.error(404, "session_not_found", "No such session.");
     return call({ op: "session.computer", sessionId });
+  }
+  if (route.op.startsWith("connections.session.")) {
+    const sessionId = route.sessionId!;
+    if (!isSessionId(sessionId) || !(await timedDo(out.facts, orgOf(env, p.org).getSession(p, sessionId))).ok) return out.error(404, "session_not_found", "No such session.");
+    if (route.op === "connections.session.get") return call({ op: "connections.session.get", sessionId, service: route.sub! });
+    const parsed = await bodyOf(request);
+    if ("error" in parsed) return out.error(...parsed.error);
+    return call({ op: "connections.session.grant", sessionId, service: route.sub!, body: parsed.value });
   }
   if (route.op.startsWith("secrets.session.")) {
     // A session's own layer: Org judges who may see the session (else 404); the Computer holds its runner.

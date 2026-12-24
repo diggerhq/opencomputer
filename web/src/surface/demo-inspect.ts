@@ -346,26 +346,16 @@ export function inspectReply(
     }
   // Events: the live tail's reads stay host-demo's, but for the long thread's;
   // Inspect's filtered reads are answered here.
-  if (sid === LONG && (q.has('after') || q.has('tailTurns'))) {
-    const all = longEvents()
-    const last = all[all.length - 1].seq
-    const turns = Number(q.get('tailTurns') ?? 0)
-    const from = q.has('after')
-      ? last + 1
-      : all.findIndex((e) => e.turnId === `tn_long_${LONG_TURNS - turns + 1}`) -
-        1
+  if (sid === LONG && q.has('after')) {
+    const last = longEvents()[longEvents().length - 1].seq
     return {
       status: 200,
-      body: {
-        events: all.slice(Math.max(0, from)),
-        cursor: `long.${last}`,
-        hasMore: false,
-        lastSeq: last,
-      },
+      body: { events: [], cursor: `long.${last}`, hasMore: false, lastSeq: last },
     }
   }
   if (q.has('after')) return undefined
   let events = sid === LONG ? longEvents() : eventsIn(replies, sid)
+  const tail = events[events.length - 1]?.seq ?? 0
   const callId = q.get('callId')
   const types = q.get('types')?.split(',').filter(Boolean)
   const before = q.get('before')
@@ -398,8 +388,8 @@ export function inspectReply(
     body: {
       events,
       hasMore,
-      cursor: recorded?.cursor ?? null,
-      lastSeq: recorded?.lastSeq ?? 0,
+      cursor: sid === LONG ? `long.${tail}` : (recorded?.cursor ?? null),
+      lastSeq: sid === LONG ? tail : (recorded?.lastSeq ?? 0),
       earlier: hasMore && events[0] ? String(events[0].seq) : null,
       gaps: [],
       raw: true,

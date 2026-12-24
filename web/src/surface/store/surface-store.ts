@@ -180,6 +180,27 @@ export function createSurface(o: SurfaceOptions) {
     })
     for (const sid of watching.keys()) begin(sid)
     recompose()
+    if (!frame.more) framed = true
+    aheadOfMarked()
+  }
+  // The feed has arrived: the threads with a mark, then the latest, are the
+  // ones most likely opened next, so their conversations are read ahead, one
+  // after another (work 139, 7.4).
+  const AHEAD = 10
+  let framed = false
+  let wentAhead = false
+  const aheadOfMarked = () => {
+    if (wentAhead || !framed || !get().synced) return
+    wentAhead = true
+    void readAhead()
+  }
+  const readAhead = async () => {
+    const l = list()
+    const shown = [...l.things.flatMap((t) => [t, ...underView(get().rows, me, t.id).open]), ...l.loose]
+    const next = shown.sort(
+      (a, b) => Number(!!b.mark) - Number(!!a.mark) || (a.session.lastActiveAt < b.session.lastActiveAt ? 1 : a.session.lastActiveAt > b.session.lastActiveAt ? -1 : 0),
+    )
+    for (const t of next.slice(0, AHEAD)) await ahead(t.id)
   }
 
   // ---- what follows a change: reading, notifying, staying somewhere real ----
@@ -379,9 +400,13 @@ export function createSurface(o: SurfaceOptions) {
   // The bytes of the files attached in this page, for their thumbnails: in
   // memory only, and dropped with the client's record.
   const blobs = new Map<string, Blob>()
+  let uploading = false
   const onAttachments = (attachments: PendingAttachment[]) => {
     for (const id of [...blobs.keys()]) if (!attachments.some((a) => a.id === id)) blobs.delete(id)
     set({ attachments })
+    const now = attachments.some((a) => a.state === 'queued' || a.state === 'uploading')
+    if (now !== uploading) host.busy?.(now)
+    uploading = now
   }
   // What was kept names files by id: one the client does not hold (sent or
   // removed in another tab, or dropped for its age) leaves no chip behind.
@@ -419,7 +444,7 @@ export function createSurface(o: SurfaceOptions) {
     document.addEventListener('visibilitychange', changed)
     stops.push(() => document.removeEventListener('visibilitychange', changed))
   }
-  const { watching, begin, watch } = watchConversations({ client, store, onServer, meter })
+  const { watching, begin, watch, earlier, ahead, recall } = watchConversations({ client, store, onServer, meter })
 
   // ---- a newer build ----
 
@@ -456,7 +481,13 @@ export function createSurface(o: SurfaceOptions) {
 
   // ---- start ----
 
-  void client.ready.then(() => {
+  let closed = false
+  void client.ready.then(async () => {
+    // The open thread is taken from the device before the first frame, so a reload draws the list
+    // and the conversation at once, not one after the other (work 178).
+    const here = get().loc.thread
+    if (here) await recall(here)
+    if (closed) return
     stops.push(client.feed(['session', 'need', 'note', 'result', 'proposal', 'doc', 'read', 'pref', 'machine', 'op']).subscribe(onFrame))
     stops.push(client.pending().subscribe((pending) => recompose({ pending })))
     stops.push(client.attachments().subscribe(onAttachments))
@@ -467,6 +498,7 @@ export function createSurface(o: SurfaceOptions) {
       client.status.subscribe((status) => {
         set({ status })
         if (status === 'online') set({ synced: true })
+        aheadOfMarked()
       }),
     )
     dropUnknown(client.attachments().get())
@@ -704,6 +736,11 @@ export function createSurface(o: SurfaceOptions) {
     dismissAsk(sid: string, askId: string) {
       settle(client.dismiss(sid, askId))
     },
+    // A message the host refused ("Not sent") stays in the session's inbox
+    // until dismissed: the same dismiss, naming the entry (spec 40.2 step 6).
+    dismissUnsent(sid: string, entryId: string) {
+      settle(client.dismiss(sid, entryId))
+    },
     // Also "Send now" for messages waiting on the running turn: it stops, and
     // the agent starts again from what is waiting (work 134).
     stop(sid: string) {
@@ -725,6 +762,21 @@ export function createSurface(o: SurfaceOptions) {
           `Secret $${name} is set for this session. It is available in your next command${secret.file ? ' as the path of a file holding it' : ''}. Continue.`,
           { ifBusy: st === 'running' || st === 'starting' ? 'queue' : undefined },
         ),
+      )
+    },
+
+    // A connection ask (work 080): the person's own connections for the service, and a grant of
+    // one to this thread or all their threads. As with a secret, the next message closes the ask.
+    connectionOptions(sid: string, service: string) {
+      return client.connectionOptions(sid, service)
+    },
+    async grantConnection(sid: string, service: { id: string; name: string }, grant: { connectionId: string; scope: 'session' | 'user' }) {
+      await client.grantConnection(sid, service.id, grant)
+      const st = get().rows.session.get(sid)?.status
+      settle(
+        client.send(sid, `${service.name} is granted to ${grant.scope === 'user' ? 'all my threads' : 'this thread'}. Continue.`, {
+          ifBusy: st === 'running' || st === 'starting' ? 'queue' : undefined,
+        }),
       )
     },
 
@@ -886,8 +938,12 @@ export function createSurface(o: SurfaceOptions) {
     under: (sid: string) => underView(get().rows, me, sid),
     home: () => homeView(get().rows, me),
     watch,
+    // One page of the events before a conversation's window (work 139).
+    earlier,
+    ahead,
     ...actions,
     close() {
+      closed = true
       for (const stop of stops) stop()
       for (const w of watching.values()) w.stop()
       client.close()

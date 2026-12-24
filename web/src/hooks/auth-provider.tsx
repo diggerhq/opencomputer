@@ -5,6 +5,7 @@ import { getMe, refreshSession, switchOrg as switchOrgApi } from '../api/client'
 import { ApiError } from '../api/errors'
 import { AuthContext, ME_QUERY_KEY } from './useAuth'
 import { clearFunnelContext, setFunnelContext } from '../lib/funnel-analytics'
+import { forgetSession, holdMe } from '../lib/held-session'
 import { setMetaOrg } from '../lib/meta-pixel'
 
 // Session cookies carry a fixed 8h expiry. Re-mint one whenever the user
@@ -37,6 +38,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const unauthorized =
     query.error instanceof ApiError && query.error.status === 401
   const user = unauthorized ? null : (query.data ?? null)
+
+  // Kept on the device for the next visit once `/me` itself has said it.
+  const answered = query.isFetchedAfterMount ? query.data : undefined
+  useEffect(() => {
+    if (unauthorized) forgetSession()
+    else if (answered) holdMe(answered)
+  }, [unauthorized, answered])
 
   useEffect(() => {
     if (!user) return

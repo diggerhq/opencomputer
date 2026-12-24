@@ -3,11 +3,12 @@ import { lazy, Suspense, useSyncExternalStore } from 'react'
 import { BillingWarningBanner, HaltModal } from '@/components/billing-surfaces'
 import { WorkSkeleton } from '@/components/work-skeleton'
 import { Button } from '@/components/ui/button'
-import { useAuth } from '@/hooks/useAuth'
+import { useAuth, type AuthUser } from '@/hooks/useAuth'
 import { AccountMenu } from './AccountMenu'
 import type { Host } from './host'
 import { Surface } from './Surface'
 import { isInspect, ROUTE_EVENT } from './inspect/route'
+import { API, BASE, loadHost, login, principalOf } from './boot'
 
 // Inspect (work 026, 4.4): every thread, raw, its own page and its own chunk.
 const Inspect = lazy(() => import('./inspect/Inspect'))
@@ -28,38 +29,24 @@ const inInspect = () => isInspect(BASE, location.pathname)
 // over recorded data instead of the API (host-demo.ts), to look at; a
 // production build has none.
 
-const BASE = '/computer/work'
-// The Computer API takes the dashboard's cookie (spec 37); Live is `${API}/live`.
-const API = '/api/managed-agents/computer'
-
-function login(): Promise<never> {
-  const returnTo = location.pathname + location.search
-  location.replace(`/auth/login?returnTo=${encodeURIComponent(returnTo)}`)
-  return new Promise(() => {})
-}
-
 const FAKE_ALLOWED = import.meta.env.DEV || import.meta.env.VITE_PREVIEW === '1'
 
-async function makeHost(fake: string | null, email?: string): Promise<Host> {
+async function makeHost(fake: string | null, user: AuthUser): Promise<Host> {
   if (FAKE_ALLOWED && (fake !== null || import.meta.env.VITE_PREVIEW === '1')) {
     const { demoHost } = await import('./host-demo')
-    return demoHost({ base: BASE, empty: fake === 'empty' })
+    return demoHost({
+      base: BASE,
+      empty: fake === 'empty',
+      long: fake === 'long' || fake === 'tools' ? fake : undefined,
+    })
   }
-  // The principal as the server names it (`usr_…`, not the dashboard's user
-  // id): every feed frame carries it, and the client drops frames that differ.
-  const feed = await fetch(`${API}/feed?kinds=pref&things=1`, {
-    credentials: 'include',
-  })
-  if (feed.status === 401) return login()
-  if (!feed.ok) throw new Error(`feed ${feed.status}`)
-  const { org, subject } = (await feed.json()) as {
-    org: string
-    subject: string
-  }
-  const { webHost } = await import('./host-web')
+  const [principal, { webHost }] = await Promise.all([
+    principalOf(user),
+    loadHost(),
+  ])
   return webHost({
-    principal: { org, subject },
-    name: email?.split('@')[0],
+    principal,
+    name: user.email.split('@')[0],
     api: API,
     base: BASE,
     signedOut: () => void login(),
@@ -80,7 +67,7 @@ export default function WebSurface() {
     isFetching,
   } = useQuery({
     queryKey: ['surface-host', user?.orgId, fake],
-    queryFn: () => makeHost(fake, user?.email),
+    queryFn: () => makeHost(fake, user!),
     enabled: !!user,
     staleTime: Infinity,
     gcTime: Infinity,

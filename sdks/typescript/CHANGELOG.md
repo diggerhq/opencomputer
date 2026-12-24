@@ -1,5 +1,36 @@
 # Changelog
 
+## 3.6.0
+
+- `@opencomputer/sdk/computer`: `events(sessionId)` is a window on the end of
+  the session's log. Its first value is the last 200 events, read in one
+  request and told in one update with `reset: { seq: null }`, however long
+  the log is; it was the last 20 turns, read and told a page at a time.
+  Every `EventsUpdate` carries `hasEarlier`.
+- New `earlier(sessionId)`: extends the window back by a page of up to 500
+  events, told through `events()` and by the promise, which resolves with
+  the update or null when nothing was read. Calls made while one runs share
+  it.
+- New `prefetch(sessionId)`: reads the window without following it, so a
+  later `events()` has it at once. It resolves with the window, or null when
+  it could not be read.
+- New `held(sessionId)`: the window as memory or storage has it, or null,
+  without a request.
+- A reader more than 500 events behind, or reset below everything it holds,
+  is given the log's end again in one update instead of reading its way
+  there.
+- An event whose stored data is gone comes with `data: null`; it used to fail
+  every read of its page.
+- Needs a server that reads `GET /sessions/{id}/events?before` (3.4's).
+- Breaking for TypeScript callers: `events()` no longer takes `tailTurns`
+  (a second argument does not compile), and `hasEarlier` is required on
+  `EventsUpdate`. A subscriber that joins a window already held gets it with
+  `reset: { seq: null }`.
+- With `keepEvents`, a session's window is kept as one value in `ev/<session>`:
+  its last 500 events, for the 50 sessions last written (`ev/recent`). It is
+  removed when the server refuses the session. Events kept by an earlier
+  version are not read.
+
 ## 3.5.0
 
 - `@opencomputer/sdk/computer`: threads with parents (design 026). A `session`

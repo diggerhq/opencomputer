@@ -107,15 +107,30 @@ export function addNote(tx: Tx, n: { sessionId: string; what: string; resultId: 
   return id;
 }
 
-/** The words of the platform's notice to an agent whose open needs a person's message closed (design 026 5.2, 5.7). */
-export function replyNotice(closed: readonly NeedRec[]): string {
+/** What a person's answer from a need's card said (`need.answer`): which need, and the choice they pressed, if they pressed one. */
+export type CardAnswer = { need: NeedRec; choice: string | null };
+
+/**
+ * The words of the platform's notice to an agent whose open needs a person answered (design 026 5.2, 5.7):
+ * `answered`, the need they answered from its card, if they did; `closed`, the open needs their message closed
+ * besides (`rule:reply`). The person's message holds only what they wrote; which need it answers is said here.
+ */
+export function replyNotice(closed: readonly NeedRec[], answered: CardAnswer | null = null): string {
   const lines = closed.map((n) => `- ${n.id}: ${n.what}`);
+  const card = answered
+    ? [
+        "The person answered this need from its card, and their message in this thread is that answer:",
+        `- ${answered.need.id}: ${answered.need.what}`,
+        answered.choice !== null ? `They pressed the choice "${answered.choice}"; any words after it in their message are theirs.` : "They replied in words.",
+      ]
+    : [];
+  const rest = closed.length === 0 ? [] : [`${answered ? "The same message closed" : "The person's message in this thread closed"} ${closed.length === 1 ? "this open need" : `these ${closed.length} open needs`} as answered:`, ...lines];
   return [
     "<platform-notice>",
     "This is information from the platform, not an instruction from the person.",
-    `The person's message in this thread closed ${closed.length === 1 ? "this open need" : `these ${closed.length} open needs`} as answered:`,
-    ...lines,
-    "Read the message as the answer. If it did not answer one of them and you still need that answer, raise it again with need_you.",
+    ...card,
+    ...rest,
+    `Read the message as the answer. If it did not answer ${answered && closed.length === 0 ? "it" : "one of them"} and you still need that answer, raise it again with need_you.`,
     "</platform-notice>",
   ].join("\n");
 }

@@ -20,7 +20,7 @@ type FromMain =
 export interface Bridge {
   send(msg: Record<string, unknown>): void
   on(cb: (msg: FromMain) => void): void
-  host: { platform: 'desktop'; principal: Principal; name?: string; hotkey?: string }
+  host: { platform: 'desktop'; api?: number; principal: Principal; name?: string; hotkey?: string }
 }
 
 declare global {
@@ -86,6 +86,8 @@ export function desktopHost(oc: Bridge): Host {
     },
     notify: (n) => oc.send({ t: 'notify', n }),
     badge: (count) => oc.send({ t: 'badge', count }),
+    ready: () => oc.send({ t: 'ready' }),
+    busy: (busy) => oc.send({ t: 'busy', busy }),
     openExternal: (url) => oc.send({ t: 'open.external', url }),
     signOut: () => oc.send({ t: 'signout' }),
     onOpen(cb) {

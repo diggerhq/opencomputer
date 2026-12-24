@@ -3,13 +3,14 @@
 // on oc://app/, reads through the proxy and the relayed socket, and shows a
 // track the member made.
 // Skipped when the bundle has not been built into ui/.
-import { existsSync, mkdtempSync, rmSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { _electron as electron, type ElectronApplication, type Page } from 'playwright-core'
 import { afterAll, beforeAll, expect, test } from 'vitest'
 import { startStack, type Caller, type Stack } from '../../../services/managed-agents/test/fixtures/stack'
 import { EDGE_MEMBER, startFakeEdge, type FakeEdge } from '../fake-edge'
+import { publish, UI_KEY } from '../ui-publisher'
 
 const root = join(__dirname, '../..')
 const built = existsSync(join(root, 'ui/index.html'))
@@ -31,7 +32,7 @@ beforeAll(async () => {
   userData = mkdtempSync(join(tmpdir(), 'oc-desktop-'))
   app = await electron.launch({
     args: [...(process.platform === 'linux' ? ['--no-sandbox'] : []), `--user-data-dir=${userData}`, root],
-    env: { ...process.env, OC_EDGE_URL: edge.url, OC_PLAIN_KEY_STORE: '1' },
+    env: { ...process.env, OC_EDGE_URL: edge.url, OC_PLAIN_KEY_STORE: '1', OC_UI_KEY: UI_KEY },
   })
   await app.evaluate(({ shell }) => {
     shell.openExternal = async (url: string) => {
@@ -82,6 +83,26 @@ test.skipIf(!built)('a page that reconnects before the shell does still hears wh
   await expect.poll(() => edge.sockets.length, { timeout: 60_000 }).toBe(1)
   await track(2, 'Invoices export')
   await page.getByText('Invoices export').first().waitFor()
+})
+
+// Work 186: the surface says it is up, so a newer build of it is kept.
+test.skipIf(!built)('a newer surface from the edge replaces the one built in', async () => {
+  const { version, files } = JSON.parse(readFileSync(join(root, 'ui/manifest.json'), 'utf8')) as { version: number; files: Record<string, string> }
+  const newer = Object.fromEntries(Object.keys(files).map((path) => [path, readFileSync(join(root, 'ui', path))]))
+  newer['index.html'] = Buffer.from(newer['index.html']!.toString().replace('<body>', '<body data-newer>'))
+  edge.ui = publish(version + 1, newer)
+  // Hidden, as when the app takes one by itself: Chromium slows such a page.
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.hide())
+  await app.evaluate(({ Menu }) => {
+    const view = Menu.getApplicationMenu()!.items.find((i) => i.label === 'View')!
+    view.submenu!.items.find((i) => i.label === 'Reload')!.click()
+  })
+  await expect.poll(() => JSON.parse(readFileSync(join(userData, 'ui/state.json'), 'utf8')).current, { timeout: 15_000 }).toBe(`v${version + 1}`)
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.show())
+  await page.locator('body[data-newer]').waitFor({ state: 'attached' })
+  await page.getByText('Billing page').first().waitFor()
+  // Only what changed was fetched.
+  expect(edge.seen.filter((s) => s.startsWith('GET /desktop/ui/files/'))).toHaveLength(1)
 })
 
 // Last: it ends the session. The surface's own button signs out, and the

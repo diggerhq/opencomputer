@@ -8,6 +8,7 @@ import {
   useSearchParams,
 } from 'react-router-dom'
 import { AuthProvider } from './hooks/auth-provider'
+import Work from './surface/Work'
 import ProtectedRoute from './components/ProtectedRoute'
 import AppShell from './components/app-shell'
 import OldSessionRedirect from './components/old-session-redirect'
@@ -32,7 +33,6 @@ const ManagedComputerConnect = lazy(
 )
 const RailLayout = lazy(() => import('./components/rail-layout'))
 // The work app: its own full-screen surface, with its own navigation inside.
-const Work = lazy(() => import('./surface/web'))
 const ManagedAgentDetail = lazy(() => import('./managed-agents/Detail'))
 const ManagedProjectDetail = lazy(() => import('./managed-agents/Project'))
 const ManagedSessionDetail = lazy(() => import('./managed-agents/Session'))
@@ -161,14 +161,7 @@ export default function App() {
                 element={<ManagedAgentDetail />}
               />
             </Route>
-            <Route
-              path="computer/work/*"
-              element={
-                <Suspense fallback={<WorkSkeleton />}>
-                  <Work />
-                </Suspense>
-              }
-            />
+            <Route path="computer/work/*" element={<Work />} />
             {/* The old session pages' links (opc prints them). */}
             <Route
               path="computer/sessions/*"

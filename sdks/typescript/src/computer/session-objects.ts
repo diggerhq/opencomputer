@@ -3,7 +3,7 @@
 
 export type SessionStatus = "starting" | "running" | "waiting" | "idle" | "suspended";
 export type IfBusy = "queue" | "steer" | "interrupt";
-export type AskKind = "approval" | "question" | "secret";
+export type AskKind = "approval" | "question" | "secret" | "connection";
 export type AskStatus = "open" | "answered" | "dismissed" | "declined" | "interrupted";
 
 export interface Actor {
@@ -91,6 +91,23 @@ export interface Ask {
   /** `{ questions: [{ id, header, text, options: [{ label, description? }], multiSelect? }] }`. */
   question: Record<string, unknown> | null;
   secret: Record<string, unknown> | null;
+  /** `{ service, reason }` for a connection ask (work 080): answered by granting one, not over the API. */
+  connection?: ConnectionAsk | null;
+}
+
+export interface ConnectionAsk {
+  service: string;
+  reason: string;
+}
+
+/** `GET /sessions/{id}/connections/{service}`: the caller's connections they may grant this thread. */
+export interface ConnectionOptions {
+  service: string;
+  /** Display name, e.g. `Gmail`. */
+  name: string;
+  /** `user` (all the caller's threads) only for the thread's owner. */
+  scopes: Array<"session" | "user">;
+  connections: Array<{ id: string; label: string; displayName?: string }>;
 }
 
 export type Answer =
