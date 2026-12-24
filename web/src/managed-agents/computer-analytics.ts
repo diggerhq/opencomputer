@@ -1,4 +1,6 @@
 import posthog from 'posthog-js'
+import { reportAgentConnected } from '@/api/client'
+import { metaAgentConnected } from '@/lib/meta-pixel'
 import type {
   AgentChoice,
   ComputerAgentConnect,
@@ -26,6 +28,17 @@ export function trackAgentStepShown(): void {
 /** Which setup step is on screen. `agent_shown` stays for the existing funnel. */
 export function trackSetupStepShown(step: SetupStep): void {
   posthog.capture('computer.setup.step_shown', { step })
+}
+
+/**
+ * Step 1 on a phone or tablet (handheld.ts): the handoff shown, its email
+ * sent, or skipped for the usual step. Sent over shown is the handoff's
+ * funnel; a later agent_connected from the same person is it working.
+ */
+export function trackDesktopLink(
+  action: 'shown' | 'sent' | 'failed' | 'skipped',
+): void {
+  posthog.capture('computer.setup.desktop_link', { action })
 }
 
 export function trackGithubSkipped(): void {
@@ -61,6 +74,10 @@ export function trackAgentConnected(props: {
   via: ComputerAgentConnect['via'] | 'command'
 }): void {
   posthog.capture('computer.setup.agent_connected', props)
+  // Meta too, from the browser and from the edge with the signup's click
+  // ids, so a setup finished on a laptop credits the ad clicked on a phone.
+  metaAgentConnected()
+  void reportAgentConnected().catch(() => {})
 }
 
 export function trackAgentFailed(code: AgentFailureCode): void {

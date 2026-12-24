@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 // An ask's controls: an approval that can be remembered or is a plan, a
-// question answered in words, a secret typed and sent once.
+// question answered in words, a secret typed and sent once, a connection granted.
 
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
@@ -33,13 +33,23 @@ let surface: {
   answer: ReturnType<typeof vi.fn>
   dismissAsk: ReturnType<typeof vi.fn>
   setSecret: ReturnType<typeof vi.fn>
+  connectionOptions: ReturnType<typeof vi.fn>
+  grantConnection: ReturnType<typeof vi.fn>
+  host: { platform: string }
 }
 
 beforeEach(() => {
   el = document.createElement('div')
   document.body.append(el)
   root = createRoot(el)
-  surface = { answer: vi.fn(), dismissAsk: vi.fn(), setSecret: vi.fn() }
+  surface = {
+    answer: vi.fn(),
+    dismissAsk: vi.fn(),
+    setSecret: vi.fn(),
+    connectionOptions: vi.fn(),
+    grantConnection: vi.fn(),
+    host: { platform: 'web' },
+  }
 })
 afterEach(() => {
   act(() => root.unmount())
@@ -176,5 +186,80 @@ describe('secret', () => {
         'Could not save the secret. Please retry.',
       ),
     )
+  })
+})
+
+describe('connection', () => {
+  const connection = ask({
+    kind: 'connection',
+    connection: { service: 'gmail', reason: 'To read your inbox' },
+  })
+  const options = (over: object = {}) => ({
+    service: 'gmail',
+    name: 'Gmail',
+    scopes: ['session', 'user'],
+    connections: [
+      { id: 'conn_1', label: 'me@work.com' },
+      { id: 'conn_2', label: 'me@home.com' },
+    ],
+    ...over,
+  })
+
+  it('grants the picked connection to all my threads', async () => {
+    surface.connectionOptions.mockResolvedValue(options())
+    surface.grantConnection.mockResolvedValue(undefined)
+    draw(connection)
+    await vi.waitFor(() => expect(el.textContent).toContain('me@home.com'))
+    expect(el.textContent).toContain('This needs a Gmail connection.')
+    expect(el.textContent).toContain('To read your inbox')
+    expect(surface.connectionOptions).toHaveBeenCalledWith('cs_1', 'gmail')
+    const radio = (value: string) =>
+      el.querySelector<HTMLInputElement>(`input[value="${value}"]`)!
+    expect(radio('conn_1').checked).toBe(true)
+    act(() => radio('conn_2').click())
+    act(() => radio('user').click())
+    await act(() => Promise.resolve(button('Grant and continue').click()))
+    expect(surface.grantConnection).toHaveBeenCalledWith(
+      'cs_1',
+      { id: 'gmail', name: 'Gmail' },
+      { connectionId: 'conn_2', scope: 'user' },
+    )
+    await vi.waitFor(() => expect(el.textContent).toContain('Granted'))
+  })
+
+  it('offers only this thread when not the owner', async () => {
+    surface.connectionOptions.mockResolvedValue(
+      options({ scopes: ['session'] }),
+    )
+    draw(connection)
+    await vi.waitFor(() => expect(el.textContent).toContain('me@work.com'))
+    expect(el.textContent).not.toContain('All my threads')
+  })
+
+  it('with nothing to grant, links to connect one', async () => {
+    surface.connectionOptions.mockResolvedValue(options({ connections: [] }))
+    draw(connection)
+    await vi.waitFor(() => expect(el.textContent).toContain('Connect Gmail'))
+    const link = el.querySelector('a')!
+    expect(link.getAttribute('href')).toBe('/managed-agents/connections')
+    expect(link.target).toBe('_blank')
+    expect(el.textContent).not.toContain('Grant and continue')
+  })
+
+  it('says when the grant failed', async () => {
+    surface.connectionOptions.mockResolvedValue(options())
+    surface.grantConnection.mockRejectedValue(new Error('no'))
+    draw(connection)
+    await vi.waitFor(() => expect(el.textContent).toContain('me@work.com'))
+    await act(() => Promise.resolve(button('Grant and continue').click()))
+    await vi.waitFor(() =>
+      expect(el.textContent).toContain('Could not grant the connection.'),
+    )
+  })
+
+  it('says a closed one was granted', () => {
+    draw({ ...connection, status: 'answered' })
+    expect(el.textContent).toContain('Granted')
+    expect(surface.connectionOptions).not.toHaveBeenCalled()
   })
 })

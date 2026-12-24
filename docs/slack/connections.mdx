@@ -15,7 +15,7 @@ A connection holds the credentials for one account on a service. A session calls
 
 GitHub is not on the list: the computer reaches GitHub through the organization's GitHub App. See [Branches and pull requests](/slack/branches-and-pull-requests).
 
-## Grant a connection from a thread
+## Grant a connection in Slack
 
 <Steps>
   <Step title="The session asks">
@@ -34,6 +34,18 @@ GitHub is not on the list: the computer reaches GitHub through the organization'
 
 Granting the same service, label and audience again replaces the connection behind that grant.
 
+## Grant a connection in the app
+
+In a thread started in the app, not in Slack, `request_connection` opens an [ask](/api/asks) of kind `connection` instead of posting a button. The app shows it in the thread as a card: **This needs a Gmail connection.**, the session's reason, and your connections for the service.
+
+| Control | Effect |
+| --- | --- |
+| Connection | One of your own connections for the service |
+| **This thread** | Grants it to this session only |
+| **All my threads** | Grants it to every session you start. Offered only to the thread's owner |
+| **Grant and continue** | Grants the connection. The ask closes when your next message reaches the session |
+| **Connect Gmail** (or **Connect another account**) | Opens the dashboard's Connections page in a new tab, to connect a new account |
+
 ## Connect a service from Slack
 
 When you have no connection for the service yet, **Grant** opens a **Connect** form instead, with two links that only you see:
@@ -49,7 +61,7 @@ After you `!link` your Slack account to a dashboard user, the connections your S
 
 ## See and revoke your grants
 
-Send `!connections` (or `!connection`). The gateway answers with a message only you see: each of your connections, and where it is granted.
+Send `!connections` (or `!connection`) in Slack. The gateway answers with a message only you see: each of your connections, and where it is granted.
 
 | Where | Shown as |
 | --- | --- |
@@ -92,4 +104,4 @@ opencomputer connection fetch linear /graphql --data '{"query":"{ viewer { name 
 
 The path is relative to the provider's API: it must start with `/`, not `//`, and contain no `\`. A response larger than 4,000,000 bytes fails. `opencomputer connection grants` shows the session what is granted.
 
-{/* Sources: services/managed-agents/src/actors/computer/held-for-org/connections.ts (CONNECTION_SERVICES, serviceName, requestBlocks, grantModal, open, submit, linkView, linkGrant, slackConnected, list, listBlocks, where, revoke, driversOnlyText); services/managed-agents/src/actors/computer/held-for-org/connection-links.ts; services/managed-agents/src/actors/slack/access.ts (connections, connection); services/managed-agents/src/edge/computer-service-connections.ts; services/managed-agents/src/edge/account-do.ts (grantOwnComputerServiceConnection, moveSlackConnections); services/managed-agents/src/connections/composio.ts (relative path, 4000000 bytes); computer/src/runner/request-connection.ts; computer/definitions/computer/AGENTS.md (Connections); cli/src/commands.ts and cli/src/index.ts (connection grant, revoke, grants, fetch) */}
+{/* Sources: services/managed-agents/src/actors/computer/held-for-org/connections.ts (CONNECTION_SERVICES, serviceName, requestBlocks, grantModal, open, submit, linkView, linkGrant, slackConnected, list, listBlocks, where, revoke, driversOnlyText); services/managed-agents/src/actors/computer/held-for-org/connection-links.ts; services/managed-agents/src/actors/slack/access.ts (connections, connection); services/managed-agents/src/actors/computer/held-for-org/app-connections.ts; services/managed-agents/src/http/api/dispatch.ts (connections.session); computer/src/runner/main.ts (requestConnection); computer/src/runner/api/asks.ts (connection asks); web/src/surface/ui/ConnectionForm.tsx; services/managed-agents/src/edge/computer-service-connections.ts; services/managed-agents/src/edge/account-do.ts (grantOwnComputerServiceConnection, moveSlackConnections); services/managed-agents/src/connections/composio.ts (relative path, 4000000 bytes); computer/src/runner/request-connection.ts; computer/definitions/computer/AGENTS.md (Connections); cli/src/commands.ts and cli/src/index.ts (connection grant, revoke, grants, fetch) */}

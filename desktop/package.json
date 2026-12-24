@@ -3,7 +3,7 @@
   "productName": "OpenComputer",
   "version": "0.1.0",
   "private": true,
-  "description": "The OpenComputer desktop app (macOS, Windows, Linux): an Electron shell around the tracks-and-threads surface",
+  "description": "The OpenComputer desktop app (macOS, Windows, Linux): an Electron shell around the work surface",
   "author": "OpenComputer",
   "main": "dist/main.cjs",
   "scripts": {

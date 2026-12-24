@@ -96,7 +96,6 @@ export async function actorRoute(request: Request, env: ResultDiffEnv & Attachme
       ...(person ? { person } : {}),
       ...(trace ? { trace } : {}),
       ...(attachments ? { attachments } : {}),
-      ...(p.kind === "agent" && p.session ? { parent: p.session } : {}),
       ...(analyticsUserId ? { analyticsUserId } : {}),
     }));
     if (!made.ok) return refusalOf(out, made);
@@ -241,7 +240,24 @@ export async function actorRoute(request: Request, env: ResultDiffEnv & Attachme
       if (tailTurns !== undefined && after !== undefined) return out.error(400, "invalid_request", "tailTurns cannot be sent with after.", { field: "tailTurns" });
       const types = query.get("types")?.split(",").filter(Boolean);
       const turnId = query.get("turnId") ?? undefined;
+      // Inspect's (work 026, 6.4): one call's events, paging backward (a cursor or a bare seq), items unfolded.
+      const callId = query.get("callId") ?? undefined;
+      if (callId !== undefined && !/^[\x21-\x7e]{1,255}$/.test(callId)) return out.error(400, "invalid_request", "callId is 1 to 255 printable characters.", { field: "callId" });
+      const beforeText = query.get("before") ?? undefined;
+      let before: string | number | undefined;
+      if (beforeText !== undefined) {
+        if (after !== undefined || tailTurns !== undefined) return out.error(400, "invalid_request", "before cannot be sent with after or tailTurns.", { field: "before" });
+        if (/^(0|[1-9]\d{0,15})$/.test(beforeText)) before = Number(beforeText);
+        else if (cursor.read("e", beforeText)) before = beforeText;
+        else return out.error(400, "invalid_request", "before is an events cursor or a seq.", { field: "before" });
+      }
+      const rawText = query.get("raw");
+      if (rawText !== null && rawText !== "true" && rawText !== "false" && rawText !== "1" && rawText !== "0") return out.error(400, "invalid_request", "raw is true or false.", { field: "raw" });
+      const raw = rawText === "true" || rawText === "1";
       const q = {
+        ...(callId ? { callId } : {}),
+        ...(before !== undefined ? { before } : {}),
+        ...(raw ? { raw } : {}),
         ...(after !== undefined ? { after } : {}),
         ...(typeof lim === "number" ? { limit: lim } : {}),
         ...(typeof tailTurns === "number" ? { tailTurns } : {}),
@@ -253,6 +269,8 @@ export async function actorRoute(request: Request, env: ResultDiffEnv & Attachme
       if (r.ok) delivered(out.facts, r.events);
       return answer(r);
     }
+    case "usage.get":
+      return answer(await timedLog(out.facts, log.usage(minSeq, p)));
     case "turns.list": {
       const lim = limit(100);
       if (lim === null) return out.error(400, "invalid_request", "limit is 1 to 100.", { field: "limit" });

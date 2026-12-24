@@ -105,6 +105,7 @@ import { hostToken } from "./host-link/host-token.js";
 import { type AdoptedComputer, ComputerLifecycle, type ComputerState, type LifecycleReply } from "./machine/lifecycle.js";
 import { MANAGED_MODEL_PROVIDER, OPENAI_KEY_PROFILE, type ModelCredentials, freePlanRefusal, managedModelRoute, orgClaudeRoute, orgCodexRoute, requestManagedModelKey } from "./held-for-org/model-access/model-key.js";
 import { apiSubscriptionOwner, linkedSlackUser, routeApiSession } from "./held-for-org/model-access/api-session-route.js";
+import { AppConnections, type ConnectionsApiOp, grantOwnerIds, isConnectionsApiOp } from "./held-for-org/app-connections.js";
 import {
   ORG_MODEL_KEY_ERRORS,
   type OrgFallbackKind,
@@ -131,7 +132,7 @@ import { ComputerPreviews } from "./previews.js";
 import { workspaceFile } from "./workspace-file.js";
 import { ComputerKeys, type SyncedKey } from "./held-for-org/keys/keys.js";
 import { type ApiRow, ComputerSessionsApi } from "./session-drain.js";
-import type { ApiOp, ApiReply, ApiRequest } from "./contract.js";
+import type { ApiOp, ApiReply, ApiRequest, SessionComputerOp } from "./contract.js";
 import type { PreviewComputerState } from "../../previews/worker.js";
 import type { CalvinGitHubToken } from "../../host-protocol/credentials.js";
 import { CALVIN_PROTOCOL_MIN, UPGRADE_REQUIRED, type CalvinGatewayToHost, type CalvinHostToGateway } from "../../host-protocol/frames.js";
@@ -394,6 +395,7 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
   private readonly apiTelemetry: ApiTelemetry;
   /** Work 084: the session API, its rows and the host's session frames (session-drain.ts). */
   private readonly api: ComputerSessionsApi;
+  private readonly appConnections: AppConnections;
   /** This object's storage as the shared actor module's `Sql` (durable/sql.ts). */
   private readonly store: Sql;
   private pool?: ComputerPool;
@@ -589,6 +591,15 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
       owned: (ownerUserIds) => this.account().ownComputerConnections(ownerUserIds),
       revoke: (input) => this.account().revokeOwnComputerServiceConnection(input),
       move: (from, to) => this.account().moveSlackConnections(from, to),
+    });
+    // Work 080 in the app: an API session's connection ask, answered by the signed-in person.
+    this.appConnections = new AppConnections({
+      row: (sessionId) => this.api.row(sessionId),
+      userOf: (member) => this.userOf(member),
+      slackOf: (member) => linkedSlackUser(this.access, member, this.userOf),
+      grantable: (userId, service) => this.account().grantableComputerConnections(userId, service),
+      grant: (input) => this.account().grantOwnComputerServiceConnection(input),
+      granted: (sessionKey, service) => this.send({ t: "connection-granted", sessionKey, service }),
     });
     this.billing = new ComputerRuntimeBilling({
       sql,
@@ -1711,14 +1722,31 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
    * minted for and the Slack user who owns it, as this gateway has them. Null
    * when the session is not live here, so the key reaches only grants for everyone.
    */
-  async grantAudience(sessionKey: string): Promise<{ sessionKey: string; ownerId: string } | null> {
+  async grantAudience(sessionKey: string): Promise<{ sessionKey: string; ownerId: string; ownerIds?: string[] } | null> {
     // A key of tracks and threads is minted for the session's `cs_…` id: its runner's key is the row's.
     const runner = isSessionId(sessionKey)
       ? [...this.ctx.storage.sql.exec<{ key: string }>("SELECT runner_key AS key FROM sessions WHERE session_id = ?", sessionKey)][0]?.key
       : sessionKey;
     const key = this.liveSessionKey(runner);
-    const ownerId = key ? this.runnerSession(key)?.ownerId : undefined;
-    return key && ownerId ? { sessionKey: key, ownerId } : null;
+    if (key) {
+      const ownerId = this.runnerSession(key)!.ownerId;
+      const member = this.access.agents.linkOfSlack(ownerId);
+      return { sessionKey: key, ownerId, ...(member ? { ownerIds: [member] } : {}) };
+    }
+    // An app thread (work 080): its owner is a dashboard member, and their Slack user once `!link`ed.
+    const row = runner ? this.apiGrantOwner(runner) : undefined;
+    return row ? { sessionKey: row.key, ownerId: row.ownerIds[0]!, ownerIds: row.ownerIds } : null;
+  }
+
+  /** A live session started off Slack, and its owner's identities that user-scope grants name. */
+  private apiGrantOwner(key: string): { key: string; ownerIds: string[] } | undefined {
+    const row = [...this.ctx.storage.sql.exec<{ status: string; ownerId: string | null; ownerUserId: string | null }>(
+      "SELECT status, owner_id AS ownerId, owner_user_id AS ownerUserId FROM sessions WHERE runner_key = ?",
+      key,
+    )][0];
+    if (!row || (row.status !== "starting" && row.status !== "idle" && row.status !== "busy")) return undefined;
+    const ownerIds = grantOwnerIds(row, (member) => this.userOf(member), (member) => linkedSlackUser(this.access, member, this.userOf));
+    return ownerIds.length ? { key, ownerIds } : undefined;
   }
 
   /** The computer as an operator sees it: why it is up or parked, and when it is looked at next. Null: none. */
@@ -2004,8 +2032,24 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
   // ------------------------------------------------------------------ session API (work 084)
 
   /** One session API operation (http/api/dispatch.ts resolved the caller); never throws for a refusal. */
-  async computerApi(accountId: string, caller: ApiRequest, op: ApiOp | SecretsApiOp): Promise<ApiReply> {
+  async computerApi(accountId: string, caller: ApiRequest, op: ApiOp | SecretsApiOp | SessionComputerOp | ConnectionsApiOp): Promise<ApiReply> {
     this.bind(accountId);
+    // The edge checked the session's access with Org and refused session keys.
+    if (isConnectionsApiOp(op)) return this.appConnections.api(caller, op);
+    if (op.op === "session.computer") {
+      // The edge checked the session's access with Org. Read only: nothing here wakes the machine.
+      const row = this.api.row(op.sessionId);
+      const machine = this.lifecycle.view();
+      return {
+        status: 200,
+        body: {
+          computer: {
+            machine: machine ? { ...machine, shared: true } : null,
+            thread: row ? { runner: row.status, activeTurnId: row.activeTurnId, model: row.model, effort: row.effort, mode: row.mode, workspace: "/workspace" } : null,
+          },
+        },
+      };
+    }
     if (op.op === "secrets.session.put" || op.op === "secrets.session.list" || op.op === "secrets.session.delete") {
       // The edge checked the session's access with Org; this is its runner's row.
       const row = this.api.row(op.sessionId);

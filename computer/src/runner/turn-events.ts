@@ -106,12 +106,12 @@ export class TurnEvents {
     }
   }
 
-  /** The current delivery went into the inbox: a steer joins the running turn, anything else waits for one. */
-  pushed(steer: boolean) {
+  /** The current delivery went into the inbox: a steer joins the running turn, anything else waits for one. `by`: who wrote it (026 5.7). */
+  pushed(steer: boolean, by: 'person' | 'agent' = 'person') {
     const trace = this.current;
     this.current = undefined;
     const joins = steer && this.turn ? this.turn : undefined;
-    this.t.emit('prompt.pushed', { ...traceFields(trace), ...(joins ? { turn_id: joins.id } : {}), data: { steer: !!joins } });
+    this.t.emit('prompt.pushed', { ...traceFields(trace), ...(joins ? { turn_id: joins.id } : {}), data: { steer: !!joins, by } });
     if (joins) return void this.steers.push(trace);
     this.queue.push(trace);
     if (!this.turn) this.begin();

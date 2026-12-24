@@ -66,6 +66,7 @@ import type {
 } from '../protocol.js';
 import { log } from '../log.js';
 import { askKey, cloudApi } from './cloud.js';
+import { anchoredApi } from './anchor.js';
 import type { Work } from './work.js';
 import { endDevices } from './device.js';
 import { fileResult } from './work-tools.js';
@@ -223,9 +224,10 @@ const previews = servedPreviews(env.SP_PREVIEW_SOCKET, {
   preview: (req) => askGateway<PreviewToolResult>((id) => ({ t: 'preview', id, req })),
   unpreview: (name) => askGateway<unknown>((id) => ({ t: 'unpreview', id, req: { name } })).then(() => {}),
 });
-// The public API as this session's agent (section 41): the key is the token socket's, bound to the session.
+// The public API as this session's agent (section 41): the key is the token socket's, bound to the session. What a
+// tool call sends carries that call's anchor (design 026 5.1), from the tap of the session's API writer.
 const work: Work = {
-  api: cloudApi({ key: () => askKey(env.SP_TOKEN_SOCKET!) }),
+  api: anchoredApi(cloudApi({ key: () => askKey(env.SP_TOKEN_SOCKET!) }), () => api?.api.tap.anchors),
   session: () => {
     if (!ss?.sessionId) throw new Error('this session has no id on the API yet');
     return { id: ss.sessionId, role: ss.role, ...(isSlackSpec(ss) && ss.teamId && ss.threadTs && { slackThread: `${ss.teamId}:${ss.channel}:${ss.threadTs}` }) };
@@ -268,7 +270,7 @@ async function retitle() {
   const sid = s?.info.sdkSessionId;
   if (titling || titled || !sid || !s || !(s.thread.slack || api) || api?.api.renamed) return;
   titling = true;
-  const named = ss?.harness === 'codex' ? codex?.name?.() : nameSession(sid, s.info.cwd);
+  const named = ss?.harness === 'codex' ? codex?.name?.(s.info.title) : nameSession(sid, s.info.cwd, s.info.title);
   const r = await Promise.resolve(named).finally(() => (titling = false));
   titled = !!r?.done;
   if (!r?.title || r.title === s.info.title || api?.api.renamed) return;
@@ -494,8 +496,12 @@ function requestSecret(req: SecretRequest) {
   return asks.ask((id) => ({ t: 'secret-request', id, req }), refused);
 }
 function requestConnection(req: ConnectionRequest) {
-  // Connections are granted with a button in a Slack thread (work 080); an API session has none to post it in.
-  if (ss?.kind === 'api') return Promise.reject(new Error('connections are granted from a Slack thread; this API session has none'));
+  // Slack: a Grant button in the thread (work 080). An API session: an ask the app draws as a Connect card.
+  if (ss?.kind === 'api') {
+    if (!api) return Promise.reject(new Error('The session API is not ready'));
+    api.api.tap.asks.open({ kind: 'connection', connection: { service: req.service, reason: req.reason } }, () => {});
+    return Promise.resolve();
+  }
   return asks.ask((id) => ({ t: 'connection-request', id, req }), refused);
 }
 
@@ -520,6 +526,8 @@ async function onHost(m: HostToRunner) {
       secrets.apply(m.secrets);
       return api?.api.tap.asks.secretsSet(m.secrets.map((secret) => secret.name));
     case 'preview-ports': return previews.restore(m.ports); // after a resume: its previews answer again without a new `preview` (work 103)
+    case 'connection-granted':
+      return api?.api.tap.asks.connectionGranted(m.service);
     case 'secret-asked':
     case 'connection-asked':
       return asks.answer(m.id, m);

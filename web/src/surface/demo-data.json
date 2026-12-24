@@ -14,66 +14,6 @@
    "rows": [
     {
      "kind": "session",
-     "version": 7,
-     "id": "cs_0pmnvt9w0pba00an",
-     "title": "Why is the build slow?",
-     "status": "idle",
-     "archived": false,
-     "aside": false,
-     "owner": {
-      "id": "usr_igor",
-      "name": "",
-      "email": null
-     },
-     "origin": {
-      "type": "app",
-      "client": null,
-      "slack": null
-     },
-     "settings": {
-      "model": "claude-opus-5-5",
-      "effort": null,
-      "mode": "bypassPermissions",
-      "speed": null
-     },
-     "metadata": {},
-     "activeTurnId": null,
-     "queued": [],
-     "asks": [],
-     "subagents": [],
-     "lastTurn": {
-      "id": "tn_tpy239jy30dk",
-      "status": "completed",
-      "endedAt": "2026-11-26T18:15:51.901000Z",
-      "text": null,
-      "error": null,
-      "reason": null,
-      "forced": null
-     },
-     "lastText": "The dependency cache is keyed on the lockfile’s mtime, so every run misses it. Keying it on the hash fixes it.",
-     "context": {
-      "usedTokens": null,
-      "windowTokens": null
-     },
-     "lastSeq": 26,
-     "logEpoch": 0,
-     "epochStartSeq": 1,
-     "createdAt": "2026-11-26T18:14:49.313Z",
-     "lastActiveAt": "2026-11-26T18:15:51.901000Z",
-     "syncedAt": "2026-11-26T18:14:49.590Z",
-     "urls": {
-      "dashboard": null
-     },
-     "titleBy": null,
-     "agentTitle": "Why is the build slow?",
-     "lastAgentSeq": 25,
-     "blocked": false,
-     "inbox": [],
-     "machine": "org_demo",
-     "role": "start"
-    },
-    {
-     "kind": "session",
      "version": 31,
      "id": "cs_zt3hr4eb8m5m5zp7",
      "title": "Billing page",
@@ -110,7 +50,7 @@
       "reason": null,
       "forced": null
      },
-     "lastText": "Two threads are on it.",
+     "lastText": "Three threads are on it: the layout is ready, Stripe waits on a restart.",
      "context": {
       "usedTokens": null,
       "windowTokens": null
@@ -130,7 +70,18 @@
      "blocked": false,
      "inbox": [],
      "machine": "org_demo",
-     "role": "track"
+     "role": null,
+     "parentSession": null,
+     "position": 1795716889736,
+     "placedBy": "agent:cs_1pvk8h0f02vysf6g",
+     "doneAt": null,
+     "doneBy": null,
+     "outcome": null,
+     "keep": false,
+     "broughtBackAt": null,
+     "earlierAt": null,
+     "thingSince": "2026-11-26T18:14:49.969Z",
+     "wasTrack": "trk_f4kr1av82qwayd6t"
     },
     {
      "kind": "session",
@@ -190,7 +141,18 @@
      "blocked": false,
      "inbox": [],
      "machine": "org_demo",
-     "role": null
+     "role": null,
+     "parentSession": "cs_zt3hr4eb8m5m5zp7",
+     "position": 1795716889969,
+     "placedBy": "agent:cs_zt3hr4eb8m5m5zp7",
+     "doneAt": null,
+     "doneBy": null,
+     "outcome": null,
+     "keep": false,
+     "broughtBackAt": null,
+     "earlierAt": null,
+     "thingSince": null,
+     "wasTrack": null
     },
     {
      "kind": "session",
@@ -264,84 +226,577 @@
      "blocked": true,
      "inbox": [],
      "machine": "org_demo",
-     "role": null
-    },
-    {
-     "kind": "place",
-     "id": "cs_0pmnvt9w0pba00an",
-     "version": 1,
-     "sessionId": "cs_0pmnvt9w0pba00an",
-     "trackId": null,
-     "position": 1795716889313,
-     "placedBy": "user:usr_igor",
-     "parentSession": null,
-     "doneAt": null,
-     "outcome": null,
-     "doneBy": null,
-     "keep": false,
-     "broughtBackAt": null,
-     "earlierAt": null,
-     "readySeq": null,
-     "readyWhat": null,
-     "readyResult": null,
-     "attention": null
-    },
-    {
-     "kind": "place",
-     "id": "cs_3spt93q49avhm70y",
-     "version": 24,
-     "sessionId": "cs_3spt93q49avhm70y",
-     "trackId": "trk_f4kr1av82qwayd6t",
+     "role": null,
+     "parentSession": "cs_zt3hr4eb8m5m5zp7",
      "position": 1795716890143,
      "placedBy": "agent:cs_zt3hr4eb8m5m5zp7",
-     "parentSession": "cs_zt3hr4eb8m5m5zp7",
      "doneAt": null,
-     "outcome": null,
      "doneBy": null,
+     "outcome": null,
      "keep": false,
      "broughtBackAt": null,
      "earlierAt": null,
-     "readySeq": null,
-     "readyWhat": null,
-     "readyResult": null,
-     "attention": null
+     "thingSince": null,
+     "wasTrack": null
     },
     {
-     "kind": "place",
-     "id": "cs_3pvsmyj1wb15ymvy",
-     "version": 32,
-     "sessionId": "cs_3pvsmyj1wb15ymvy",
-     "trackId": "trk_f4kr1av82qwayd6t",
-     "position": 1795716889969,
+     "kind": "session",
+     "version": 40,
+     "id": "cs_demo0invoices0",
+     "title": "Send invoices by e-mail",
+     "status": "idle",
+     "archived": false,
+     "aside": false,
+     "owner": {
+      "id": "usr_igor",
+      "name": "",
+      "email": null
+     },
+     "origin": {
+      "type": "app",
+      "client": null,
+      "slack": null
+     },
+     "settings": {
+      "model": "claude-opus-5-5",
+      "effort": null,
+      "mode": "bypassPermissions",
+      "speed": null
+     },
+     "metadata": {},
+     "activeTurnId": null,
+     "queued": [],
+     "asks": [],
+     "subagents": [],
+     "lastTurn": {
+      "id": "tn_demo0invoice",
+      "status": "completed",
+      "endedAt": "2026-11-26T18:20:49.313Z",
+      "text": null,
+      "error": null,
+      "reason": null,
+      "forced": null
+     },
+     "lastText": "Two questions before I write the templates.",
+     "context": {
+      "usedTokens": null,
+      "windowTokens": null
+     },
+     "lastSeq": 12,
+     "logEpoch": 0,
+     "epochStartSeq": 1,
+     "createdAt": "2026-11-26T18:16:49.313Z",
+     "lastActiveAt": "2026-11-26T18:20:49.313Z",
+     "syncedAt": "2026-11-26T18:20:49.313Z",
+     "urls": {
+      "dashboard": null
+     },
+     "titleBy": null,
+     "agentTitle": "Send invoices by e-mail",
+     "lastAgentSeq": 10,
+     "blocked": true,
+     "inbox": [],
+     "machine": "org_demo",
+     "role": null,
+     "parentSession": "cs_zt3hr4eb8m5m5zp7",
+     "position": 1795717009313,
      "placedBy": "agent:cs_zt3hr4eb8m5m5zp7",
-     "parentSession": "cs_zt3hr4eb8m5m5zp7",
      "doneAt": null,
-     "outcome": null,
      "doneBy": null,
+     "outcome": null,
      "keep": false,
      "broughtBackAt": null,
      "earlierAt": null,
-     "readySeq": 3,
-     "readyWhat": "The layout PR is ready to review",
-     "readyResult": "res_vmzk5sz6fq7y6w60",
-     "attention": null
+     "thingSince": null,
+     "wasTrack": null
     },
     {
-     "kind": "track",
-     "id": "trk_f4kr1av82qwayd6t",
-     "version": 18,
-     "owner": "usr_igor",
-     "name": "Billing page",
-     "nameBy": "agent:cs_1pvk8h0f02vysf6g",
-     "formerNames": [],
-     "stand": "Layout drafted; wiring the API is waiting on a restart.",
-     "standAt": "2026-11-26T18:14:49.944Z",
-     "agentSession": "cs_zt3hr4eb8m5m5zp7",
-     "position": 1795716889736,
-     "keep": false,
+     "kind": "session",
+     "version": 40,
+     "id": "cs_demo0taxrules00",
+     "title": "Work out tax on invoices",
+     "status": "running",
+     "archived": false,
+     "aside": false,
+     "owner": {
+      "id": "usr_igor",
+      "name": "",
+      "email": null
+     },
+     "origin": {
+      "type": "app",
+      "client": null,
+      "slack": null
+     },
+     "settings": {
+      "model": "claude-opus-5-5",
+      "effort": null,
+      "mode": "bypassPermissions",
+      "speed": null
+     },
+     "metadata": {},
+     "activeTurnId": "tn_demo0taxrules",
+     "queued": [],
+     "asks": [],
+     "subagents": [],
+     "lastTurn": null,
+     "lastText": null,
+     "context": {
+      "usedTokens": null,
+      "windowTokens": null
+     },
+     "lastSeq": 5,
+     "logEpoch": 0,
+     "epochStartSeq": 1,
+     "createdAt": "2026-11-26T18:17:49.313Z",
+     "lastActiveAt": "2026-11-26T18:18:49.313Z",
+     "syncedAt": "2026-11-26T18:18:49.313Z",
+     "urls": {
+      "dashboard": null
+     },
+     "titleBy": null,
+     "agentTitle": "Work out tax on invoices",
+     "lastAgentSeq": 5,
+     "blocked": false,
+     "inbox": [],
+     "machine": "org_demo",
+     "role": null,
+     "parentSession": "cs_demo0invoices0",
+     "position": 1795717069313,
+     "placedBy": "agent:cs_demo0invoices0",
      "doneAt": null,
+     "doneBy": null,
      "outcome": null,
-     "createdBy": "agent:cs_1pvk8h0f02vysf6g"
+     "keep": false,
+     "broughtBackAt": null,
+     "earlierAt": null,
+     "thingSince": null,
+     "wasTrack": null
+    },
+    {
+     "kind": "session",
+     "version": 40,
+     "id": "cs_demo0nodeup0000",
+     "title": "Upgrade the Node runtime to 24",
+     "status": "idle",
+     "archived": false,
+     "aside": false,
+     "owner": {
+      "id": "usr_igor",
+      "name": "",
+      "email": null
+     },
+     "origin": {
+      "type": "app",
+      "client": null,
+      "slack": null
+     },
+     "settings": {
+      "model": "claude-opus-5-5",
+      "effort": null,
+      "mode": "bypassPermissions",
+      "speed": null
+     },
+     "metadata": {},
+     "activeTurnId": null,
+     "queued": [],
+     "asks": [],
+     "subagents": [],
+     "lastTurn": {
+      "id": "tn_demo0nodeup00",
+      "status": "failed",
+      "endedAt": "2026-11-26T18:38:49.313Z",
+      "text": null,
+      "error": {
+       "code": "machine_failed",
+       "message": "The machine ran out of disk while installing."
+      },
+      "reason": null,
+      "forced": null
+     },
+     "lastText": null,
+     "context": {
+      "usedTokens": null,
+      "windowTokens": null
+     },
+     "lastSeq": 7,
+     "logEpoch": 0,
+     "epochStartSeq": 1,
+     "createdAt": "2026-11-26T18:34:49.313Z",
+     "lastActiveAt": "2026-11-26T18:38:49.313Z",
+     "syncedAt": "2026-11-26T18:38:49.313Z",
+     "urls": {
+      "dashboard": null
+     },
+     "titleBy": null,
+     "agentTitle": "Upgrade the Node runtime to 24",
+     "lastAgentSeq": 6,
+     "blocked": true,
+     "inbox": [],
+     "machine": "org_demo",
+     "role": null,
+     "parentSession": null,
+     "position": 1795718089313,
+     "placedBy": "user:usr_igor",
+     "doneAt": null,
+     "doneBy": null,
+     "outcome": null,
+     "keep": false,
+     "broughtBackAt": null,
+     "earlierAt": null,
+     "thingSince": null,
+     "wasTrack": null
+    },
+    {
+     "kind": "session",
+     "version": 40,
+     "id": "cs_demo0bucket0000",
+     "title": "Rename the staging bucket",
+     "status": "idle",
+     "archived": false,
+     "aside": false,
+     "owner": {
+      "id": "usr_igor",
+      "name": "",
+      "email": null
+     },
+     "origin": {
+      "type": "app",
+      "client": null,
+      "slack": null
+     },
+     "settings": {
+      "model": "claude-opus-5-5",
+      "effort": null,
+      "mode": "bypassPermissions",
+      "speed": null
+     },
+     "metadata": {},
+     "activeTurnId": null,
+     "queued": [],
+     "asks": [],
+     "subagents": [],
+     "lastTurn": {
+      "id": "tn_demo0bucket0",
+      "status": "completed",
+      "endedAt": "2026-11-26T18:42:49.313Z",
+      "text": null,
+      "error": null,
+      "reason": null,
+      "forced": null
+     },
+     "lastText": "Renamed it to acme-staging-assets and updated the two configs that named it.",
+     "context": {
+      "usedTokens": null,
+      "windowTokens": null
+     },
+     "lastSeq": 8,
+     "logEpoch": 0,
+     "epochStartSeq": 1,
+     "createdAt": "2026-11-26T18:40:49.313Z",
+     "lastActiveAt": "2026-11-26T18:42:49.313Z",
+     "syncedAt": "2026-11-26T18:42:49.313Z",
+     "urls": {
+      "dashboard": null
+     },
+     "titleBy": null,
+     "agentTitle": "Rename the staging bucket",
+     "lastAgentSeq": 7,
+     "blocked": false,
+     "inbox": [],
+     "machine": "org_demo",
+     "role": null,
+     "parentSession": null,
+     "position": 1795718449313,
+     "placedBy": "user:usr_igor",
+     "doneAt": null,
+     "doneBy": null,
+     "outcome": null,
+     "keep": false,
+     "broughtBackAt": null,
+     "earlierAt": null,
+     "thingSince": null,
+     "wasTrack": null
+    },
+    {
+     "kind": "session",
+     "version": 40,
+     "id": "cs_demo0rotatepw00",
+     "title": "Rotate the staging database password",
+     "status": "idle",
+     "archived": false,
+     "aside": false,
+     "owner": {
+      "id": "usr_igor",
+      "name": "",
+      "email": null
+     },
+     "origin": {
+      "type": "app",
+      "client": null,
+      "slack": null
+     },
+     "settings": {
+      "model": "claude-opus-5-5",
+      "effort": null,
+      "mode": "bypassPermissions",
+      "speed": null
+     },
+     "metadata": {},
+     "activeTurnId": null,
+     "queued": [],
+     "asks": [],
+     "subagents": [],
+     "lastTurn": {
+      "id": "tn_demo0rotatep",
+      "status": "completed",
+      "endedAt": "2026-11-24T16:24:49.313Z",
+      "text": null,
+      "error": null,
+      "reason": null,
+      "forced": null
+     },
+     "lastText": "Rotated it and revoked the old one.",
+     "context": {
+      "usedTokens": null,
+      "windowTokens": null
+     },
+     "lastSeq": 8,
+     "logEpoch": 0,
+     "epochStartSeq": 1,
+     "createdAt": "2026-11-24T16:14:49.313Z",
+     "lastActiveAt": "2026-11-24T16:24:49.313Z",
+     "syncedAt": "2026-11-24T16:24:49.313Z",
+     "urls": {
+      "dashboard": null
+     },
+     "titleBy": null,
+     "agentTitle": "Rotate the staging database password",
+     "lastAgentSeq": 7,
+     "blocked": false,
+     "inbox": [],
+     "machine": "org_demo",
+     "role": null,
+     "parentSession": null,
+     "position": 1795536889313,
+     "placedBy": "user:usr_igor",
+     "doneAt": "2026-11-24T16:34:49.313Z",
+     "doneBy": "user:usr_igor",
+     "outcome": "Rotated; the old one is revoked.",
+     "keep": false,
+     "broughtBackAt": null,
+     "earlierAt": null,
+     "thingSince": null,
+     "wasTrack": null
+    },
+    {
+     "kind": "session",
+     "version": 40,
+     "id": "cs_demo0badges0000",
+     "title": "Tidy the README badges",
+     "status": "idle",
+     "archived": false,
+     "aside": false,
+     "owner": {
+      "id": "usr_igor",
+      "name": "",
+      "email": null
+     },
+     "origin": {
+      "type": "app",
+      "client": null,
+      "slack": null
+     },
+     "settings": {
+      "model": "claude-opus-5-5",
+      "effort": null,
+      "mode": "bypassPermissions",
+      "speed": null
+     },
+     "metadata": {},
+     "activeTurnId": null,
+     "queued": [],
+     "asks": [],
+     "subagents": [],
+     "lastTurn": {
+      "id": "tn_demo0badges0",
+      "status": "completed",
+      "endedAt": "2026-11-12T21:04:49.313Z",
+      "text": null,
+      "error": null,
+      "reason": null,
+      "forced": null
+     },
+     "lastText": "The badges are in one row now.",
+     "context": {
+      "usedTokens": null,
+      "windowTokens": null
+     },
+     "lastSeq": 8,
+     "logEpoch": 0,
+     "epochStartSeq": 1,
+     "createdAt": "2026-11-12T20:54:49.313Z",
+     "lastActiveAt": "2026-11-12T21:04:49.313Z",
+     "syncedAt": "2026-11-12T21:04:49.313Z",
+     "urls": {
+      "dashboard": null
+     },
+     "titleBy": null,
+     "agentTitle": "Tidy the README badges",
+     "lastAgentSeq": 7,
+     "blocked": false,
+     "inbox": [],
+     "machine": "org_demo",
+     "role": null,
+     "parentSession": null,
+     "position": 1794516889313,
+     "placedBy": "user:usr_igor",
+     "doneAt": null,
+     "doneBy": null,
+     "outcome": null,
+     "keep": false,
+     "broughtBackAt": null,
+     "earlierAt": "2026-11-20T12:14:49.313Z",
+     "thingSince": null,
+     "wasTrack": null
+    },
+    {
+     "kind": "session",
+     "version": 7,
+     "id": "cs_0pmnvt9w0pba00an",
+     "title": "Why is the build slow?",
+     "status": "idle",
+     "archived": false,
+     "aside": false,
+     "owner": {
+      "id": "usr_igor",
+      "name": "",
+      "email": null
+     },
+     "origin": {
+      "type": "app",
+      "client": null,
+      "slack": null
+     },
+     "settings": {
+      "model": "claude-opus-5-5",
+      "effort": null,
+      "mode": "bypassPermissions",
+      "speed": null
+     },
+     "metadata": {},
+     "activeTurnId": null,
+     "queued": [],
+     "asks": [],
+     "subagents": [],
+     "lastTurn": {
+      "id": "tn_tpy239jy30dk",
+      "status": "completed",
+      "endedAt": "2026-11-26T18:15:51.901000Z",
+      "text": null,
+      "error": null,
+      "reason": null,
+      "forced": null
+     },
+     "lastText": "The dependency cache is keyed on the lockfile’s mtime, so every run misses it. Keying it on the hash fixes it.",
+     "context": {
+      "usedTokens": null,
+      "windowTokens": null
+     },
+     "lastSeq": 42,
+     "logEpoch": 0,
+     "epochStartSeq": 1,
+     "createdAt": "2026-11-26T18:14:49.313Z",
+     "lastActiveAt": "2026-11-26T18:20:48.000Z",
+     "syncedAt": "2026-11-26T18:14:49.590Z",
+     "urls": {
+      "dashboard": null
+     },
+     "titleBy": null,
+     "agentTitle": "Why is the build slow?",
+     "lastAgentSeq": 40,
+     "blocked": false,
+     "inbox": [],
+     "machine": "org_demo",
+     "role": null,
+     "parentSession": null,
+     "position": 1795717489313,
+     "placedBy": "user:usr_igor",
+     "doneAt": null,
+     "doneBy": null,
+     "outcome": null,
+     "keep": false,
+     "broughtBackAt": null,
+     "earlierAt": null,
+     "thingSince": null,
+     "wasTrack": null
+    },
+    {
+     "kind": "need",
+     "version": 40,
+     "answer": null,
+     "answeredBy": null,
+     "answeredAt": null,
+     "state": "open",
+     "turnId": "tn_demo0invoice",
+     "id": "nd_demo0which",
+     "sessionId": "cs_demo0invoices0",
+     "what": "Which e-mails should customers get for an invoice?",
+     "options": [
+      {
+       "label": "Stripe's own e-mails"
+      },
+      {
+       "label": "Our templates, through Postmark"
+      }
+     ],
+     "recommend": 1,
+     "holds": "the invoice e-mails",
+     "atSeq": 6,
+     "atCall": "call_inv_need1",
+     "createdAt": "2026-11-26T18:19:49.313Z"
+    },
+    {
+     "kind": "need",
+     "version": 40,
+     "answer": null,
+     "answeredBy": null,
+     "answeredAt": null,
+     "state": "open",
+     "turnId": "tn_demo0invoice",
+     "id": "nd_demo0from00",
+     "sessionId": "cs_demo0invoices0",
+     "what": "What address should invoices come from?",
+     "options": null,
+     "recommend": null,
+     "holds": null,
+     "atSeq": 8,
+     "atCall": "call_inv_need2",
+     "createdAt": "2026-11-26T18:19:49.313Z"
+    },
+    {
+     "kind": "note",
+     "version": 40,
+     "id": "nt_demo0layout",
+     "sessionId": "cs_3pvsmyj1wb15ymvy",
+     "what": "The layout PR is ready to review",
+     "resultId": "res_vmzk5sz6fq7y6w60",
+     "atSeq": 4,
+     "atCall": "call_ndw5c26b",
+     "turnId": "tn_b98m3fcpv60f",
+     "createdAt": "2026-11-26T18:14:50.423Z"
+    },
+    {
+     "kind": "note",
+     "version": 40,
+     "id": "nt_demo0build0",
+     "sessionId": "cs_0pmnvt9w0pba00an",
+     "what": "Opened PR #318 with the cache fix",
+     "resultId": null,
+     "atSeq": 38,
+     "atCall": "r4",
+     "turnId": "tn_rd7k2m9q4x1v",
+     "createdAt": "2026-11-26T18:20:40.000Z"
     },
     {
      "kind": "result",
@@ -353,7 +808,10 @@
      "title": "Billing page layout",
      "state": null,
      "stateAt": null,
-     "meta": null
+     "meta": null,
+     "atSeq": 4,
+     "atCall": "call_ndw5c26b",
+     "turnId": "tn_b98m3fcpv60f"
     },
     {
      "kind": "proposal",
@@ -365,62 +823,103 @@
      "what": "Opened the layout PR",
      "args": {},
      "state": "open",
-     "atSeq": 3
+     "atSeq": 3,
+     "atCall": null,
+     "turnId": null
+    },
+    {
+     "kind": "proposal",
+     "id": "prp_demo0bucket0",
+     "version": 40,
+     "type": "done",
+     "target": "cs_demo0bucket0000",
+     "by": "agent:cs_demo0bucket0000",
+     "what": "Renamed the bucket and updated its configs",
+     "args": {},
+     "state": "open",
+     "atSeq": 4,
+     "atCall": "call_sug_1",
+     "turnId": null
     },
     {
      "kind": "doc",
-     "id": "trk_f4kr1av82qwayd6t",
+     "id": "cs_zt3hr4eb8m5m5zp7",
      "version": 14,
      "trackId": "trk_f4kr1av82qwayd6t",
      "rev": 1,
      "text": "## Goal\nA billing page: plan, invoices, card.\n\n## Plan\n- Page and layout\n- Stripe API wiring",
-     "spans": []
+     "spans": [],
+     "sessionId": "cs_zt3hr4eb8m5m5zp7"
     },
     {
      "kind": "read",
-     "id": "cs_0pmnvt9w0pba00an",
-     "version": 38,
+     "version": 40,
+     "id": "usr_igor:cs_0pmnvt9w0pba00an",
      "member": "usr_igor",
      "sessionId": "cs_0pmnvt9w0pba00an",
-     "readSeq": 1000000
+     "readSeq": 26
     },
     {
-     "kind": "op",
-     "id": "op_xwp2h9c92rndb4gj",
-     "version": 12,
-     "at": "2026-11-26T18:14:49.736Z",
-     "by": "agent:cs_1pvk8h0f02vysf6g",
-     "name": "track.create",
-     "args": {
-      "tid": "trk_f4kr1av82qwayd6t",
-      "agentSessionId": "cs_zt3hr4eb8m5m5zp7",
-      "name": "Billing page",
-      "sid": null
-     },
-     "inverse": {
-      "rows": {},
-      "restore": [],
-      "dissolve": [
-       "trk_f4kr1av82qwayd6t"
-      ]
-     },
-     "fields": {
-      "rows": {},
-      "tracks": {
-       "trk_f4kr1av82qwayd6t": "present"
-      }
-     },
-     "sessionId": null,
-     "trackId": "trk_f4kr1av82qwayd6t",
-     "atSeq": null,
-     "undoneBy": null
+     "kind": "read",
+     "version": 40,
+     "id": "usr_igor:cs_zt3hr4eb8m5m5zp7",
+     "member": "usr_igor",
+     "sessionId": "cs_zt3hr4eb8m5m5zp7",
+     "readSeq": 6
+    },
+    {
+     "kind": "read",
+     "version": 40,
+     "id": "usr_igor:cs_3spt93q49avhm70y",
+     "member": "usr_igor",
+     "sessionId": "cs_3spt93q49avhm70y",
+     "readSeq": 7
+    },
+    {
+     "kind": "read",
+     "version": 40,
+     "id": "usr_igor:cs_demo0nodeup0000",
+     "member": "usr_igor",
+     "sessionId": "cs_demo0nodeup0000",
+     "readSeq": 2
+    },
+    {
+     "kind": "read",
+     "version": 40,
+     "id": "usr_igor:cs_demo0bucket0000",
+     "member": "usr_igor",
+     "sessionId": "cs_demo0bucket0000",
+     "readSeq": 8
+    },
+    {
+     "kind": "read",
+     "version": 40,
+     "id": "usr_igor:cs_demo0rotatepw00",
+     "member": "usr_igor",
+     "sessionId": "cs_demo0rotatepw00",
+     "readSeq": 8
+    },
+    {
+     "kind": "read",
+     "version": 40,
+     "id": "usr_igor:cs_demo0badges0000",
+     "member": "usr_igor",
+     "sessionId": "cs_demo0badges0000",
+     "readSeq": 8
+    },
+    {
+     "kind": "read",
+     "version": 40,
+     "id": "usr_igor:cs_demo0invoices0",
+     "member": "usr_igor",
+     "sessionId": "cs_demo0invoices0",
+     "readSeq": 4
     }
    ],
    "gone": [],
    "version": 38,
    "counts": {
-    "earlier": 0,
-    "trackEarlier": {}
+    "earlier": 1
    }
   },
   "/sessions/cs_0pmnvt9w0pba00an/events": {
@@ -1023,13 +1522,13 @@
      "turnId": "tn_zt3hr4eb8m5m",
      "type": "message.received",
      "actor": {
-      "id": "platform",
+      "id": "usr_igor",
       "name": null,
-      "via": "agent",
+      "via": "app",
       "client": null
      },
      "data": {
-      "input": "This track was made by the agent of thread cs_1pvk8h0f02vysf6g (agent:cs_1pvk8h0f02vysf6g), for usr_igor.\n\nIt has no thread yet.\n\nThe person's words:\n\nBuild the billing page, track it\n\nYou may start threads for the work it asks for.",
+      "input": "A billing page: plan, invoices, card. Split it into threads and keep the Doc current.",
       "ifBusy": "queue",
       "delivery": "queued",
       "interruptedTurnIds": [],
@@ -1072,7 +1571,7 @@
      "type": "message.completed",
      "actor": null,
      "data": {
-      "text": "Two threads are on it."
+      "text": "Three threads are on it: the layout, the Stripe wiring, and the invoice e-mails."
      }
     },
     {
@@ -1471,103 +1970,9 @@
    "rows": [
     {
      "kind": "session",
-     "version": 37,
-     "id": "cs_3spt93q49avhm70y",
-     "title": "Wire the billing API to Stripe",
-     "status": "waiting",
-     "archived": false,
-     "aside": false,
-     "owner": {
-      "id": "usr_igor",
-      "name": "",
-      "email": null
-     },
-     "origin": {
-      "type": "app",
-      "client": null,
-      "slack": null
-     },
-     "settings": {
-      "model": "claude-opus-5-5",
-      "effort": null,
-      "mode": "bypassPermissions",
-      "speed": null
-     },
-     "metadata": {},
-     "activeTurnId": "tn_bvfj4w8ynttk",
-     "queued": [],
-     "asks": [
-      {
-       "id": "ask_0001x29et7ku",
-       "status": "open",
-       "kind": "approval",
-       "approval": {
-        "toolName": "Bash",
-        "title": "Restart the billing service",
-        "command": "systemctl restart billing",
-        "input": {
-         "command": "systemctl restart billing"
-        }
-       },
-       "sessionId": "cs_3spt93q49avhm70y",
-       "turnId": "tn_bvfj4w8ynttk",
-       "createdAt": "2026-11-26T18:14:50.423Z",
-       "closedAt": null,
-       "closedBy": null,
-       "answer": null,
-       "question": null,
-       "secret": null
-      }
-     ],
-     "subagents": [],
-     "lastTurn": null,
-     "lastText": null,
-     "context": {
-      "usedTokens": null,
-      "windowTokens": null
-     },
-     "lastSeq": 7,
-     "logEpoch": 0,
-     "epochStartSeq": 1,
-     "createdAt": "2026-11-26T18:14:50.143Z",
-     "lastActiveAt": "2026-11-26T18:14:50.423Z",
-     "syncedAt": "2026-11-26T18:14:50.529Z",
-     "urls": {
-      "dashboard": null
-     },
-     "titleBy": null,
-     "agentTitle": "Wire the billing API to Stripe",
-     "lastAgentSeq": 6,
-     "blocked": true,
-     "inbox": [],
-     "machine": "org_demo",
-     "role": null
-    },
-    {
-     "kind": "place",
-     "id": "cs_3spt93q49avhm70y",
-     "version": 24,
-     "sessionId": "cs_3spt93q49avhm70y",
-     "trackId": "trk_f4kr1av82qwayd6t",
-     "position": 1795716890143,
-     "placedBy": "agent:cs_zt3hr4eb8m5m5zp7",
-     "parentSession": "cs_zt3hr4eb8m5m5zp7",
-     "doneAt": null,
-     "outcome": null,
-     "doneBy": null,
-     "keep": false,
-     "broughtBackAt": null,
-     "earlierAt": null,
-     "readySeq": null,
-     "readyWhat": null,
-     "readyResult": null,
-     "attention": null
-    },
-    {
-     "kind": "session",
-     "version": 35,
-     "id": "cs_3pvsmyj1wb15ymvy",
-     "title": "Draft the billing page layout",
+     "version": 40,
+     "id": "cs_demo0oldlogs000",
+     "title": "Why are the CI logs truncated?",
      "status": "idle",
      "archived": false,
      "aside": false,
@@ -1593,15 +1998,15 @@
      "asks": [],
      "subagents": [],
      "lastTurn": {
-      "id": "tn_b98m3fcpv60f",
+      "id": "tn_demo0oldlogs",
       "status": "completed",
-      "endedAt": "2026-11-26T18:14:50.423Z",
+      "endedAt": "2026-10-29T23:44:49.313Z",
       "text": null,
       "error": null,
       "reason": null,
       "forced": null
      },
-     "lastText": "The layout is in PR #42: plan card, invoice table and the card form.",
+     "lastText": "The runner caps a step at 4 MB; the setting is now 16 MB.",
      "context": {
       "usedTokens": null,
       "windowTokens": null
@@ -1609,134 +2014,895 @@
      "lastSeq": 8,
      "logEpoch": 0,
      "epochStartSeq": 1,
-     "createdAt": "2026-11-26T18:14:49.969Z",
-     "lastActiveAt": "2026-11-26T18:14:50.423Z",
-     "syncedAt": "2026-11-26T18:14:50.479Z",
+     "createdAt": "2026-10-29T23:34:49.313Z",
+     "lastActiveAt": "2026-10-29T23:44:49.313Z",
+     "syncedAt": "2026-10-29T23:44:49.313Z",
      "urls": {
       "dashboard": null
      },
      "titleBy": null,
-     "agentTitle": "Draft the billing page layout",
+     "agentTitle": "Why are the CI logs truncated?",
      "lastAgentSeq": 7,
      "blocked": false,
      "inbox": [],
      "machine": "org_demo",
-     "role": null
-    },
-    {
-     "kind": "place",
-     "id": "cs_3pvsmyj1wb15ymvy",
-     "version": 32,
-     "sessionId": "cs_3pvsmyj1wb15ymvy",
-     "trackId": "trk_f4kr1av82qwayd6t",
-     "position": 1795716889969,
-     "placedBy": "agent:cs_zt3hr4eb8m5m5zp7",
-     "parentSession": "cs_zt3hr4eb8m5m5zp7",
-     "doneAt": null,
-     "outcome": null,
-     "doneBy": null,
-     "keep": false,
-     "broughtBackAt": null,
-     "earlierAt": null,
-     "readySeq": 3,
-     "readyWhat": "The layout PR is ready to review",
-     "readyResult": "res_vmzk5sz6fq7y6w60",
-     "attention": null
-    },
-    {
-     "kind": "session",
-     "version": 7,
-     "id": "cs_0pmnvt9w0pba00an",
-     "title": "Why is the build slow?",
-     "status": "idle",
-     "archived": false,
-     "aside": false,
-     "owner": {
-      "id": "usr_igor",
-      "name": "",
-      "email": null
-     },
-     "origin": {
-      "type": "app",
-      "client": null,
-      "slack": null
-     },
-     "settings": {
-      "model": "claude-opus-5-5",
-      "effort": null,
-      "mode": "bypassPermissions",
-      "speed": null
-     },
-     "metadata": {},
-     "activeTurnId": null,
-     "queued": [],
-     "asks": [],
-     "subagents": [],
-     "lastTurn": {
-      "id": "tn_tpy239jy30dk",
-      "status": "completed",
-      "endedAt": "2026-11-26T18:14:49.519Z",
-      "text": null,
-      "error": null,
-      "reason": null,
-      "forced": null
-     },
-     "lastText": "The dependency cache is keyed on the lockfile’s mtime, so every run misses it. Keying it on the hash fixes it.",
-     "context": {
-      "usedTokens": null,
-      "windowTokens": null
-     },
-     "lastSeq": 6,
-     "logEpoch": 0,
-     "epochStartSeq": 1,
-     "createdAt": "2026-11-26T18:14:49.313Z",
-     "lastActiveAt": "2026-11-26T18:14:49.519Z",
-     "syncedAt": "2026-11-26T18:14:49.590Z",
-     "urls": {
-      "dashboard": null
-     },
-     "titleBy": null,
-     "agentTitle": "Why is the build slow?",
-     "lastAgentSeq": 5,
-     "blocked": false,
-     "inbox": [],
-     "machine": "org_demo",
-     "role": "start"
-    },
-    {
-     "kind": "place",
-     "id": "cs_0pmnvt9w0pba00an",
-     "version": 1,
-     "sessionId": "cs_0pmnvt9w0pba00an",
-     "trackId": null,
-     "position": 1795716889313,
-     "placedBy": "user:usr_igor",
+     "role": null,
      "parentSession": null,
+     "position": 1793316889313,
+     "placedBy": "user:usr_igor",
      "doneAt": null,
-     "outcome": null,
      "doneBy": null,
+     "outcome": null,
      "keep": false,
      "broughtBackAt": null,
-     "earlierAt": null,
-     "readySeq": null,
-     "readyWhat": null,
-     "readyResult": null,
-     "attention": null
+     "earlierAt": "2026-11-05T22:14:49.313Z",
+     "thingSince": null,
+     "wasTrack": null
     },
     {
-     "kind": "result",
-     "id": "res_vmzk5sz6fq7y6w60",
-     "version": 29,
-     "sessionId": "cs_3pvsmyj1wb15ymvy",
-     "type": "pr",
-     "ref": "https://github.com/acme/app/pull/42",
-     "title": "Billing page layout",
-     "state": null,
-     "stateAt": null,
-     "meta": null
+     "kind": "read",
+     "version": 40,
+     "id": "usr_igor:cs_demo0oldlogs000",
+     "member": "usr_igor",
+     "sessionId": "cs_demo0oldlogs000",
+     "readSeq": 8
     }
    ],
    "next": null
+  },
+  "/sessions/cs_demo0invoices0/events": {
+   "events": [
+    {
+     "id": "ev_cs_demo0invoices0_1",
+     "seq": 1,
+     "createdAt": "2026-11-26T18:16:49.313Z",
+     "sessionId": "cs_demo0invoices0",
+     "turnId": "tn_demo0invoice",
+     "type": "message.received",
+     "actor": {
+      "id": "cs_zt3hr4eb8m5m5zp7",
+      "name": null,
+      "via": "agent",
+      "client": null
+     },
+     "data": {
+      "input": "Send each invoice by e-mail when it is issued.",
+      "ifBusy": "queue",
+      "delivery": "queued",
+      "interruptedTurnIds": [],
+      "declinedAskIds": []
+     }
+    },
+    {
+     "id": "ev_cs_demo0invoices0_2",
+     "seq": 2,
+     "createdAt": "2026-11-26T18:16:49.313Z",
+     "sessionId": "cs_demo0invoices0",
+     "turnId": null,
+     "type": "session.status_changed",
+     "actor": null,
+     "data": {
+      "from": "idle",
+      "to": "running"
+     }
+    },
+    {
+     "id": "ev_cs_demo0invoices0_3",
+     "seq": 3,
+     "createdAt": "2026-11-26T18:16:49.313Z",
+     "sessionId": "cs_demo0invoices0",
+     "turnId": "tn_demo0invoice",
+     "type": "turn.started",
+     "actor": null,
+     "data": {
+      "turn": {
+       "trigger": "message"
+      }
+     }
+    },
+    {
+     "id": "ev_cs_demo0invoices0_4",
+     "seq": 4,
+     "createdAt": "2026-11-26T18:17:49.313Z",
+     "sessionId": "cs_demo0invoices0",
+     "turnId": "tn_demo0invoice",
+     "type": "tool.started",
+     "actor": null,
+     "data": {
+      "callId": "call_inv_read",
+      "toolName": "Bash",
+      "title": "Read `services/billing/invoice.ts`"
+     }
+    },
+    {
+     "id": "ev_cs_demo0invoices0_5",
+     "seq": 5,
+     "createdAt": "2026-11-26T18:17:49.313Z",
+     "sessionId": "cs_demo0invoices0",
+     "turnId": "tn_demo0invoice",
+     "type": "tool.completed",
+     "actor": null,
+     "data": {
+      "callId": "call_inv_read",
+      "toolName": "Bash",
+      "title": "Read `services/billing/invoice.ts`"
+     }
+    },
+    {
+     "id": "ev_cs_demo0invoices0_6",
+     "seq": 6,
+     "createdAt": "2026-11-26T18:19:49.313Z",
+     "sessionId": "cs_demo0invoices0",
+     "turnId": "tn_demo0invoice",
+     "type": "tool.started",
+     "actor": null,
+     "data": {
+      "callId": "call_inv_need1",
+      "toolName": "need_you",
+      "title": "Asked: which e-mails to send"
+     }
+    },
+    {
+     "id": "ev_cs_demo0invoices0_7",
+     "seq": 7,
+     "createdAt": "2026-11-26T18:19:49.313Z",
+     "sessionId": "cs_demo0invoices0",
+     "turnId": "tn_demo0invoice",
+     "type": "tool.completed",
+     "actor": null,
+     "data": {
+      "callId": "call_inv_need1",
+      "toolName": "need_you",
+      "title": "Asked: which e-mails to send"
+     }
+    },
+    {
+     "id": "ev_cs_demo0invoices0_8",
+     "seq": 8,
+     "createdAt": "2026-11-26T18:19:49.313Z",
+     "sessionId": "cs_demo0invoices0",
+     "turnId": "tn_demo0invoice",
+     "type": "tool.started",
+     "actor": null,
+     "data": {
+      "callId": "call_inv_need2",
+      "toolName": "need_you",
+      "title": "Asked: the address invoices come from"
+     }
+    },
+    {
+     "id": "ev_cs_demo0invoices0_9",
+     "seq": 9,
+     "createdAt": "2026-11-26T18:19:49.313Z",
+     "sessionId": "cs_demo0invoices0",
+     "turnId": "tn_demo0invoice",
+     "type": "tool.completed",
+     "actor": null,
+     "data": {
+      "callId": "call_inv_need2",
+      "toolName": "need_you",
+      "title": "Asked: the address invoices come from"
+     }
+    },
+    {
+     "id": "ev_cs_demo0invoices0_10",
+     "seq": 10,
+     "createdAt": "2026-11-26T18:20:49.313Z",
+     "sessionId": "cs_demo0invoices0",
+     "turnId": "tn_demo0invoice",
+     "type": "message.completed",
+     "actor": null,
+     "data": {
+      "text": "Two questions before I write the templates: whose e-mails to send, and the address they come from."
+     }
+    },
+    {
+     "id": "ev_cs_demo0invoices0_11",
+     "seq": 11,
+     "createdAt": "2026-11-26T18:20:49.313Z",
+     "sessionId": "cs_demo0invoices0",
+     "turnId": "tn_demo0invoice",
+     "type": "turn.completed",
+     "actor": null,
+     "data": {}
+    },
+    {
+     "id": "ev_cs_demo0invoices0_12",
+     "seq": 12,
+     "createdAt": "2026-11-26T18:20:49.313Z",
+     "sessionId": "cs_demo0invoices0",
+     "turnId": null,
+     "type": "session.status_changed",
+     "actor": null,
+     "data": {
+      "from": "running",
+      "to": "idle"
+     }
+    }
+   ],
+   "lastSeq": 12,
+   "hasMore": false,
+   "syncedAt": "2026-11-26T18:44:49.313Z",
+   "cursor": "e1.0.12",
+   "earlierTurns": []
+  },
+  "/sessions/cs_demo0taxrules00/events": {
+   "events": [
+    {
+     "id": "ev_cs_demo0taxrules00_1",
+     "seq": 1,
+     "createdAt": "2026-11-26T18:17:49.313Z",
+     "sessionId": "cs_demo0taxrules00",
+     "turnId": "tn_demo0taxrule",
+     "type": "message.received",
+     "actor": {
+      "id": "cs_demo0invoices0",
+      "name": null,
+      "via": "agent",
+      "client": null
+     },
+     "data": {
+      "input": "Work out which tax applies to each invoice line.",
+      "ifBusy": "queue",
+      "delivery": "queued",
+      "interruptedTurnIds": [],
+      "declinedAskIds": []
+     }
+    },
+    {
+     "id": "ev_cs_demo0taxrules00_2",
+     "seq": 2,
+     "createdAt": "2026-11-26T18:17:49.313Z",
+     "sessionId": "cs_demo0taxrules00",
+     "turnId": null,
+     "type": "session.status_changed",
+     "actor": null,
+     "data": {
+      "from": "idle",
+      "to": "running"
+     }
+    },
+    {
+     "id": "ev_cs_demo0taxrules00_3",
+     "seq": 3,
+     "createdAt": "2026-11-26T18:17:49.313Z",
+     "sessionId": "cs_demo0taxrules00",
+     "turnId": "tn_demo0taxrule",
+     "type": "turn.started",
+     "actor": null,
+     "data": {
+      "turn": {
+       "trigger": "message"
+      }
+     }
+    },
+    {
+     "id": "ev_cs_demo0taxrules00_4",
+     "seq": 4,
+     "createdAt": "2026-11-26T18:18:49.313Z",
+     "sessionId": "cs_demo0taxrules00",
+     "turnId": "tn_demo0taxrule",
+     "type": "tool.started",
+     "actor": null,
+     "data": {
+      "callId": "call_tax_1",
+      "toolName": "Bash",
+      "title": "Read `services/billing/tax.ts`"
+     }
+    },
+    {
+     "id": "ev_cs_demo0taxrules00_5",
+     "seq": 5,
+     "createdAt": "2026-11-26T18:18:49.313Z",
+     "sessionId": "cs_demo0taxrules00",
+     "turnId": "tn_demo0taxrule",
+     "type": "tool.completed",
+     "actor": null,
+     "data": {
+      "callId": "call_tax_1",
+      "toolName": "Bash",
+      "title": "Read `services/billing/tax.ts`"
+     }
+    }
+   ],
+   "lastSeq": 5,
+   "hasMore": false,
+   "syncedAt": "2026-11-26T18:44:49.313Z",
+   "cursor": "e1.0.5",
+   "earlierTurns": []
+  },
+  "/sessions/cs_demo0nodeup0000/events": {
+   "events": [
+    {
+     "id": "ev_cs_demo0nodeup0000_1",
+     "seq": 1,
+     "createdAt": "2026-11-26T18:34:49.313Z",
+     "sessionId": "cs_demo0nodeup0000",
+     "turnId": "tn_demo0nodeup0",
+     "type": "message.received",
+     "actor": {
+      "id": "usr_igor",
+      "name": null,
+      "via": "app",
+      "client": null
+     },
+     "data": {
+      "input": "Upgrade the Node runtime to 24 and fix what breaks.",
+      "ifBusy": "queue",
+      "delivery": "queued",
+      "interruptedTurnIds": [],
+      "declinedAskIds": []
+     }
+    },
+    {
+     "id": "ev_cs_demo0nodeup0000_2",
+     "seq": 2,
+     "createdAt": "2026-11-26T18:34:49.313Z",
+     "sessionId": "cs_demo0nodeup0000",
+     "turnId": null,
+     "type": "session.status_changed",
+     "actor": null,
+     "data": {
+      "from": "idle",
+      "to": "running"
+     }
+    },
+    {
+     "id": "ev_cs_demo0nodeup0000_3",
+     "seq": 3,
+     "createdAt": "2026-11-26T18:34:49.313Z",
+     "sessionId": "cs_demo0nodeup0000",
+     "turnId": "tn_demo0nodeup0",
+     "type": "turn.started",
+     "actor": null,
+     "data": {
+      "turn": {
+       "trigger": "message"
+      }
+     }
+    },
+    {
+     "id": "ev_cs_demo0nodeup0000_4",
+     "seq": 4,
+     "createdAt": "2026-11-26T18:36:49.313Z",
+     "sessionId": "cs_demo0nodeup0000",
+     "turnId": "tn_demo0nodeup0",
+     "type": "tool.started",
+     "actor": null,
+     "data": {
+      "callId": "call_node_1",
+      "toolName": "Bash",
+      "title": "Run `nvm install 24`"
+     }
+    },
+    {
+     "id": "ev_cs_demo0nodeup0000_5",
+     "seq": 5,
+     "createdAt": "2026-11-26T18:36:49.313Z",
+     "sessionId": "cs_demo0nodeup0000",
+     "turnId": "tn_demo0nodeup0",
+     "type": "tool.completed",
+     "actor": null,
+     "data": {
+      "callId": "call_node_1",
+      "toolName": "Bash",
+      "title": "Run `nvm install 24`"
+     }
+    },
+    {
+     "id": "ev_cs_demo0nodeup0000_6",
+     "seq": 6,
+     "createdAt": "2026-11-26T18:38:49.313Z",
+     "sessionId": "cs_demo0nodeup0000",
+     "turnId": "tn_demo0nodeup0",
+     "type": "turn.failed",
+     "actor": null,
+     "data": {
+      "error": {
+       "code": "machine_failed",
+       "message": "The machine ran out of disk while installing."
+      }
+     }
+    },
+    {
+     "id": "ev_cs_demo0nodeup0000_7",
+     "seq": 7,
+     "createdAt": "2026-11-26T18:38:49.313Z",
+     "sessionId": "cs_demo0nodeup0000",
+     "turnId": null,
+     "type": "session.status_changed",
+     "actor": null,
+     "data": {
+      "from": "running",
+      "to": "idle"
+     }
+    }
+   ],
+   "lastSeq": 7,
+   "hasMore": false,
+   "syncedAt": "2026-11-26T18:44:49.313Z",
+   "cursor": "e1.0.7",
+   "earlierTurns": []
+  },
+  "/sessions/cs_demo0bucket0000/events": {
+   "events": [
+    {
+     "id": "ev_cs_demo0bucket0000_1",
+     "seq": 1,
+     "createdAt": "2026-11-26T18:40:49.313Z",
+     "sessionId": "cs_demo0bucket0000",
+     "turnId": "tn_demo0bucket0",
+     "type": "message.received",
+     "actor": {
+      "id": "usr_igor",
+      "name": null,
+      "via": "app",
+      "client": null
+     },
+     "data": {
+      "input": "Rename the staging bucket to acme-staging-assets.",
+      "ifBusy": "queue",
+      "delivery": "queued",
+      "interruptedTurnIds": [],
+      "declinedAskIds": []
+     }
+    },
+    {
+     "id": "ev_cs_demo0bucket0000_2",
+     "seq": 2,
+     "createdAt": "2026-11-26T18:40:49.313Z",
+     "sessionId": "cs_demo0bucket0000",
+     "turnId": null,
+     "type": "session.status_changed",
+     "actor": null,
+     "data": {
+      "from": "idle",
+      "to": "running"
+     }
+    },
+    {
+     "id": "ev_cs_demo0bucket0000_3",
+     "seq": 3,
+     "createdAt": "2026-11-26T18:40:49.313Z",
+     "sessionId": "cs_demo0bucket0000",
+     "turnId": "tn_demo0bucket0",
+     "type": "turn.started",
+     "actor": null,
+     "data": {
+      "turn": {
+       "trigger": "message"
+      }
+     }
+    },
+    {
+     "id": "ev_cs_demo0bucket0000_4",
+     "seq": 4,
+     "createdAt": "2026-11-26T18:41:49.313Z",
+     "sessionId": "cs_demo0bucket0000",
+     "turnId": "tn_demo0bucket0",
+     "type": "tool.started",
+     "actor": null,
+     "data": {
+      "callId": "call_sug_1",
+      "toolName": "Bash",
+      "title": "Run `gsutil mv` and update `config/staging.yml`"
+     }
+    },
+    {
+     "id": "ev_cs_demo0bucket0000_5",
+     "seq": 5,
+     "createdAt": "2026-11-26T18:41:49.313Z",
+     "sessionId": "cs_demo0bucket0000",
+     "turnId": "tn_demo0bucket0",
+     "type": "tool.completed",
+     "actor": null,
+     "data": {
+      "callId": "call_sug_1",
+      "toolName": "Bash",
+      "title": "Run `gsutil mv` and update `config/staging.yml`"
+     }
+    },
+    {
+     "id": "ev_cs_demo0bucket0000_6",
+     "seq": 6,
+     "createdAt": "2026-11-26T18:42:49.313Z",
+     "sessionId": "cs_demo0bucket0000",
+     "turnId": "tn_demo0bucket0",
+     "type": "message.completed",
+     "actor": null,
+     "data": {
+      "text": "Renamed it to acme-staging-assets and updated the two configs that named it."
+     }
+    },
+    {
+     "id": "ev_cs_demo0bucket0000_7",
+     "seq": 7,
+     "createdAt": "2026-11-26T18:42:49.313Z",
+     "sessionId": "cs_demo0bucket0000",
+     "turnId": "tn_demo0bucket0",
+     "type": "turn.completed",
+     "actor": null,
+     "data": {}
+    },
+    {
+     "id": "ev_cs_demo0bucket0000_8",
+     "seq": 8,
+     "createdAt": "2026-11-26T18:42:49.313Z",
+     "sessionId": "cs_demo0bucket0000",
+     "turnId": null,
+     "type": "session.status_changed",
+     "actor": null,
+     "data": {
+      "from": "running",
+      "to": "idle"
+     }
+    }
+   ],
+   "lastSeq": 8,
+   "hasMore": false,
+   "syncedAt": "2026-11-26T18:44:49.313Z",
+   "cursor": "e1.0.8",
+   "earlierTurns": []
+  },
+  "/sessions/cs_demo0rotatepw00/events": {
+   "events": [
+    {
+     "id": "ev_cs_demo0rotatepw00_1",
+     "seq": 1,
+     "createdAt": "2026-11-24T16:14:49.313Z",
+     "sessionId": "cs_demo0rotatepw00",
+     "turnId": "tn_demo0rotatep",
+     "type": "message.received",
+     "actor": {
+      "id": "usr_igor",
+      "name": null,
+      "via": "app",
+      "client": null
+     },
+     "data": {
+      "input": "Rotate the staging database password.",
+      "ifBusy": "queue",
+      "delivery": "queued",
+      "interruptedTurnIds": [],
+      "declinedAskIds": []
+     }
+    },
+    {
+     "id": "ev_cs_demo0rotatepw00_2",
+     "seq": 2,
+     "createdAt": "2026-11-24T16:14:49.313Z",
+     "sessionId": "cs_demo0rotatepw00",
+     "turnId": null,
+     "type": "session.status_changed",
+     "actor": null,
+     "data": {
+      "from": "idle",
+      "to": "running"
+     }
+    },
+    {
+     "id": "ev_cs_demo0rotatepw00_3",
+     "seq": 3,
+     "createdAt": "2026-11-24T16:14:49.313Z",
+     "sessionId": "cs_demo0rotatepw00",
+     "turnId": "tn_demo0rotatep",
+     "type": "turn.started",
+     "actor": null,
+     "data": {
+      "turn": {
+       "trigger": "message"
+      }
+     }
+    },
+    {
+     "id": "ev_cs_demo0rotatepw00_4",
+     "seq": 4,
+     "createdAt": "2026-11-24T16:19:49.313Z",
+     "sessionId": "cs_demo0rotatepw00",
+     "turnId": "tn_demo0rotatep",
+     "type": "tool.started",
+     "actor": null,
+     "data": {
+      "callId": "call_pw_1",
+      "toolName": "Bash",
+      "title": "Run `scripts/rotate-db-password staging`"
+     }
+    },
+    {
+     "id": "ev_cs_demo0rotatepw00_5",
+     "seq": 5,
+     "createdAt": "2026-11-24T16:19:49.313Z",
+     "sessionId": "cs_demo0rotatepw00",
+     "turnId": "tn_demo0rotatep",
+     "type": "tool.completed",
+     "actor": null,
+     "data": {
+      "callId": "call_pw_1",
+      "toolName": "Bash",
+      "title": "Run `scripts/rotate-db-password staging`"
+     }
+    },
+    {
+     "id": "ev_cs_demo0rotatepw00_6",
+     "seq": 6,
+     "createdAt": "2026-11-24T16:24:49.313Z",
+     "sessionId": "cs_demo0rotatepw00",
+     "turnId": "tn_demo0rotatep",
+     "type": "message.completed",
+     "actor": null,
+     "data": {
+      "text": "Rotated it and revoked the old one."
+     }
+    },
+    {
+     "id": "ev_cs_demo0rotatepw00_7",
+     "seq": 7,
+     "createdAt": "2026-11-24T16:24:49.313Z",
+     "sessionId": "cs_demo0rotatepw00",
+     "turnId": "tn_demo0rotatep",
+     "type": "turn.completed",
+     "actor": null,
+     "data": {}
+    },
+    {
+     "id": "ev_cs_demo0rotatepw00_8",
+     "seq": 8,
+     "createdAt": "2026-11-24T16:24:49.313Z",
+     "sessionId": "cs_demo0rotatepw00",
+     "turnId": null,
+     "type": "session.status_changed",
+     "actor": null,
+     "data": {
+      "from": "running",
+      "to": "idle"
+     }
+    }
+   ],
+   "lastSeq": 8,
+   "hasMore": false,
+   "syncedAt": "2026-11-26T18:44:49.313Z",
+   "cursor": "e1.0.8",
+   "earlierTurns": []
+  },
+  "/sessions/cs_demo0badges0000/events": {
+   "events": [
+    {
+     "id": "ev_cs_demo0badges0000_1",
+     "seq": 1,
+     "createdAt": "2026-11-12T20:54:49.313Z",
+     "sessionId": "cs_demo0badges0000",
+     "turnId": "tn_demo0badges0",
+     "type": "message.received",
+     "actor": {
+      "id": "usr_igor",
+      "name": null,
+      "via": "app",
+      "client": null
+     },
+     "data": {
+      "input": "Tidy the README badges.",
+      "ifBusy": "queue",
+      "delivery": "queued",
+      "interruptedTurnIds": [],
+      "declinedAskIds": []
+     }
+    },
+    {
+     "id": "ev_cs_demo0badges0000_2",
+     "seq": 2,
+     "createdAt": "2026-11-12T20:54:49.313Z",
+     "sessionId": "cs_demo0badges0000",
+     "turnId": null,
+     "type": "session.status_changed",
+     "actor": null,
+     "data": {
+      "from": "idle",
+      "to": "running"
+     }
+    },
+    {
+     "id": "ev_cs_demo0badges0000_3",
+     "seq": 3,
+     "createdAt": "2026-11-12T20:54:49.313Z",
+     "sessionId": "cs_demo0badges0000",
+     "turnId": "tn_demo0badges0",
+     "type": "turn.started",
+     "actor": null,
+     "data": {
+      "turn": {
+       "trigger": "message"
+      }
+     }
+    },
+    {
+     "id": "ev_cs_demo0badges0000_4",
+     "seq": 4,
+     "createdAt": "2026-11-12T20:59:49.313Z",
+     "sessionId": "cs_demo0badges0000",
+     "turnId": "tn_demo0badges0",
+     "type": "tool.started",
+     "actor": null,
+     "data": {
+      "callId": "call_bd_1",
+      "toolName": "Bash",
+      "title": "Edit `README.md`"
+     }
+    },
+    {
+     "id": "ev_cs_demo0badges0000_5",
+     "seq": 5,
+     "createdAt": "2026-11-12T20:59:49.313Z",
+     "sessionId": "cs_demo0badges0000",
+     "turnId": "tn_demo0badges0",
+     "type": "tool.completed",
+     "actor": null,
+     "data": {
+      "callId": "call_bd_1",
+      "toolName": "Bash",
+      "title": "Edit `README.md`"
+     }
+    },
+    {
+     "id": "ev_cs_demo0badges0000_6",
+     "seq": 6,
+     "createdAt": "2026-11-12T21:04:49.313Z",
+     "sessionId": "cs_demo0badges0000",
+     "turnId": "tn_demo0badges0",
+     "type": "message.completed",
+     "actor": null,
+     "data": {
+      "text": "The badges are in one row now."
+     }
+    },
+    {
+     "id": "ev_cs_demo0badges0000_7",
+     "seq": 7,
+     "createdAt": "2026-11-12T21:04:49.313Z",
+     "sessionId": "cs_demo0badges0000",
+     "turnId": "tn_demo0badges0",
+     "type": "turn.completed",
+     "actor": null,
+     "data": {}
+    },
+    {
+     "id": "ev_cs_demo0badges0000_8",
+     "seq": 8,
+     "createdAt": "2026-11-12T21:04:49.313Z",
+     "sessionId": "cs_demo0badges0000",
+     "turnId": null,
+     "type": "session.status_changed",
+     "actor": null,
+     "data": {
+      "from": "running",
+      "to": "idle"
+     }
+    }
+   ],
+   "lastSeq": 8,
+   "hasMore": false,
+   "syncedAt": "2026-11-26T18:44:49.313Z",
+   "cursor": "e1.0.8",
+   "earlierTurns": []
+  },
+  "/sessions/cs_demo0oldlogs000/events": {
+   "events": [
+    {
+     "id": "ev_cs_demo0oldlogs000_1",
+     "seq": 1,
+     "createdAt": "2026-10-29T23:34:49.313Z",
+     "sessionId": "cs_demo0oldlogs000",
+     "turnId": "tn_demo0oldlogs",
+     "type": "message.received",
+     "actor": {
+      "id": "usr_igor",
+      "name": null,
+      "via": "app",
+      "client": null
+     },
+     "data": {
+      "input": "Why are the CI logs truncated?",
+      "ifBusy": "queue",
+      "delivery": "queued",
+      "interruptedTurnIds": [],
+      "declinedAskIds": []
+     }
+    },
+    {
+     "id": "ev_cs_demo0oldlogs000_2",
+     "seq": 2,
+     "createdAt": "2026-10-29T23:34:49.313Z",
+     "sessionId": "cs_demo0oldlogs000",
+     "turnId": null,
+     "type": "session.status_changed",
+     "actor": null,
+     "data": {
+      "from": "idle",
+      "to": "running"
+     }
+    },
+    {
+     "id": "ev_cs_demo0oldlogs000_3",
+     "seq": 3,
+     "createdAt": "2026-10-29T23:34:49.313Z",
+     "sessionId": "cs_demo0oldlogs000",
+     "turnId": "tn_demo0oldlogs",
+     "type": "turn.started",
+     "actor": null,
+     "data": {
+      "turn": {
+       "trigger": "message"
+      }
+     }
+    },
+    {
+     "id": "ev_cs_demo0oldlogs000_4",
+     "seq": 4,
+     "createdAt": "2026-10-29T23:39:49.313Z",
+     "sessionId": "cs_demo0oldlogs000",
+     "turnId": "tn_demo0oldlogs",
+     "type": "tool.started",
+     "actor": null,
+     "data": {
+      "callId": "call_old_1",
+      "toolName": "Bash",
+      "title": "Read the runner settings"
+     }
+    },
+    {
+     "id": "ev_cs_demo0oldlogs000_5",
+     "seq": 5,
+     "createdAt": "2026-10-29T23:39:49.313Z",
+     "sessionId": "cs_demo0oldlogs000",
+     "turnId": "tn_demo0oldlogs",
+     "type": "tool.completed",
+     "actor": null,
+     "data": {
+      "callId": "call_old_1",
+      "toolName": "Bash",
+      "title": "Read the runner settings"
+     }
+    },
+    {
+     "id": "ev_cs_demo0oldlogs000_6",
+     "seq": 6,
+     "createdAt": "2026-10-29T23:44:49.313Z",
+     "sessionId": "cs_demo0oldlogs000",
+     "turnId": "tn_demo0oldlogs",
+     "type": "message.completed",
+     "actor": null,
+     "data": {
+      "text": "The runner caps a step at 4 MB; the setting is now 16 MB."
+     }
+    },
+    {
+     "id": "ev_cs_demo0oldlogs000_7",
+     "seq": 7,
+     "createdAt": "2026-10-29T23:44:49.313Z",
+     "sessionId": "cs_demo0oldlogs000",
+     "turnId": "tn_demo0oldlogs",
+     "type": "turn.completed",
+     "actor": null,
+     "data": {}
+    },
+    {
+     "id": "ev_cs_demo0oldlogs000_8",
+     "seq": 8,
+     "createdAt": "2026-10-29T23:44:49.313Z",
+     "sessionId": "cs_demo0oldlogs000",
+     "turnId": null,
+     "type": "session.status_changed",
+     "actor": null,
+     "data": {
+      "from": "running",
+      "to": "idle"
+     }
+    }
+   ],
+   "lastSeq": 8,
+   "hasMore": false,
+   "syncedAt": "2026-11-26T18:44:49.313Z",
+   "cursor": "e1.0.8",
+   "earlierTurns": []
   }
  }
 }

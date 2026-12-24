@@ -8,7 +8,6 @@ import { runMutation, type MutationOutcome } from "../src/actors/org/mutations/r
 import { STEPS } from "../src/actors/org/schema.js";
 import { emptySummary } from "../src/actors/org/summary.js";
 import { transact } from "../src/actors/org/tx.js";
-import { mutate } from "../src/actors/org/feed.js";
 import { doc as docRow } from "../src/actors/org/work.js";
 import orgReviewSchema from "../src/actors/org/review.v1.json" with { type: "json" };
 import sdkReviewSchema from "../../../sdks/typescript/schema/review.v1.json" with { type: "json" };
@@ -49,20 +48,19 @@ const A = member("usr_a");
 const B = member("usr_b");
 const sid = (n: number) => `cs_${String(n).padStart(16, "0")}`;
 const tid = (n: number) => `trk_${String(n).padStart(16, "0")}`;
-const agentSid = (n: number) => `cs_A${String(n).padStart(15, "0")}`;
 
-function seedThread(sql: Sql, id: string, owner = "usr_a", o: { parent?: string; role?: "start"; summary?: Partial<Summary> } = {}): void {
+function seedThread(sql: Sql, id: string, owner = "usr_a", o: { parent?: string; summary?: Partial<Summary> } = {}): void {
   transact(sql, Date.now(), (tx) => {
-    const s = tx.addSession({
+    tx.addSession({
       id,
       owner,
       origin: { type: "api", client: null, slack: null },
       machine: "org_t",
-      role: o.role ?? null,
+      parentSession: o.parent ?? null,
+      placedBy: o.parent ? `agent:${o.parent}` : `user:${owner}`,
       createdBy: o.parent ? `agent:${o.parent}` : `user:${owner}`,
       summary: { ...emptySummary({}, "First words"), ...o.summary },
     });
-    tx.addPlace({ sessionId: id, placedBy: o.parent ? `agent:${o.parent}` : `user:${owner}`, parentSession: o.parent ?? null, audience: s.audience });
   });
 }
 
@@ -72,15 +70,17 @@ const ok = (out: MutationOutcome) => {
   expect(out).toMatchObject({ ok: true });
   return out as { ok: true; value?: { op?: string } };
 };
-const place = (sql: Sql, id: string) => sql.exec<Record<string, unknown>>("SELECT * FROM place WHERE session_id = ?", id)[0];
+const row = (sql: Sql, id: string) => sql.exec<Record<string, unknown>>("SELECT * FROM session WHERE id = ?", id)[0];
 const owedCalls = (sql: Sql) => sql.exec<{ call: string; body: string }>("SELECT call, body FROM _owed ORDER BY n").map((r) => `${r.call} ${r.body}`);
 const occurrences = (sql: Sql) => sql.exec<{ kind: string }>("SELECT kind FROM occurrence ORDER BY n").map((r) => r.kind);
 
-/** A track owned by usr_a with thread `sid(1)` in it. */
+/** A thread of usr_a that was the track `tid(n)`: what an older client still names by the track's id. */
 function seedTrack(sql: Sql, n = 1, thread = sid(n)): void {
   seedThread(sql, thread);
-  ok(run(sql, A, "track.create", { tid: tid(n), agentSessionId: agentSid(n), name: "Dock", sid: thread }));
+  sql.exec("UPDATE session SET was_track = ?, title = 'Dock' WHERE id = ?", tid(n), thread);
 }
+
+const parentOf = (sql: Sql, id: string) => row(sql, id)?.parent_session ?? null;
 
 describe("thread mutations: the happy paths", () => {
   const cases: { name: string; args: (s: string) => Record<string, unknown>; by?: (s: string) => Principal; check: (sql: Sql, s: string) => void; summary?: Partial<Summary> }[] = [
@@ -89,9 +89,9 @@ describe("thread mutations: the happy paths", () => {
       args: (s) => ({ sid: s, outcome: "done" }),
       summary: { status: "running" },
       check: (sql, s) => {
-        expect(place(sql, s)).toMatchObject({ outcome: "done", done_by: "user:usr_a" });
-        expect(place(sql, s)!.done_at).not.toBeNull();
-        expect(place(sql, s)!.earlier_at).not.toBeNull();
+        expect(row(sql, s)).toMatchObject({ outcome: "done", done_by: "user:usr_a" });
+        expect(row(sql, s)!.done_at).not.toBeNull();
+        expect(row(sql, s)!.earlier_at).not.toBeNull();
         expect(occurrences(sql)).toEqual(["thread.done"]);
         expect(owedCalls(sql).some((c) => c.startsWith("SessionLog.accept") && c.includes('"interrupt"'))).toBe(true);
       },
@@ -99,14 +99,14 @@ describe("thread mutations: the happy paths", () => {
     {
       name: "thread.keep",
       args: (s) => ({ sid: s, keep: true }),
-      check: (sql, s) => expect(place(sql, s)).toMatchObject({ keep: 1, earlier_at: null }),
+      check: (sql, s) => expect(row(sql, s)).toMatchObject({ keep: 1, earlier_at: null }),
     },
     {
       name: "thread.reopen",
       args: (s) => ({ sid: s }),
       check: (sql, s) => {
-        expect(place(sql, s)).toMatchObject({ done_at: null, outcome: null });
-        expect(place(sql, s)!.brought_back_at).not.toBeNull();
+        expect(row(sql, s)).toMatchObject({ done_at: null, outcome: null });
+        expect(row(sql, s)!.brought_back_at).not.toBeNull();
       },
     },
     {
@@ -123,7 +123,7 @@ describe("thread mutations: the happy paths", () => {
       args: (s) => ({ sid: s, what: "PR open" }),
       summary: { lastSeq: 42 },
       check: (sql, s) => {
-        expect(place(sql, s)).toMatchObject({ ready_seq: 42, ready_what: "PR open" });
+        expect(sql.exec("SELECT session_id, what, at_seq FROM note")).toEqual([{ session_id: s, what: "PR open", at_seq: 42 }]);
         expect(occurrences(sql)).toEqual(["thread.ready"]);
       },
     },
@@ -132,7 +132,7 @@ describe("thread mutations: the happy paths", () => {
       by: (s) => agent(s),
       args: (s) => ({ sid: s, what: "Which branch?" }),
       check: (sql, s) => {
-        expect(place(sql, s)).toMatchObject({ attention: "Which branch?" });
+        expect(sql.exec("SELECT session_id, what, state FROM need")).toEqual([{ session_id: s, what: "Which branch?", state: "open" }]);
         expect(sql.exec("SELECT blocked FROM session WHERE id = ?", s)).toEqual([{ blocked: 1 }]);
         expect(occurrences(sql)).toEqual(["thread.attention"]);
       },
@@ -141,9 +141,8 @@ describe("thread mutations: the happy paths", () => {
       name: "thread.delete",
       args: (s) => ({ sid: s }),
       check: (sql, s) => {
-        expect(sql.exec("SELECT id FROM session WHERE id = ?", s)).toEqual([]);
-        expect(place(sql, s)).toBeUndefined();
-        expect(sql.exec("SELECT kind FROM gone ORDER BY kind")).toEqual([{ kind: "place" }, { kind: "session" }]);
+        expect(row(sql, s)).toBeUndefined();
+        expect(sql.exec("SELECT kind FROM gone ORDER BY kind")).toEqual([{ kind: "session" }]);
         const calls = owedCalls(sql);
         expect(calls.some((c) => c.startsWith("Computer.stop"))).toBe(true);
         expect(calls.some((c) => c.startsWith("SessionLog.destroy"))).toBe(true);
@@ -160,26 +159,73 @@ describe("thread mutations: the happy paths", () => {
       });
     });
   }
+});
 
-  it("thread.place into a track and out, which dissolves the emptied track (T14)", async () => {
+describe("thread.place (design 026 5.5)", () => {
+  it("under a thread and back to the top level; an older client's trackId names the thread the track became", async () => {
     await withOrg((sql) => {
       seedTrack(sql);
       seedThread(sql, sid(2));
       sql.exec("DELETE FROM _owed");
-      ok(run(sql, A, "thread.place", { sid: sid(2), trackId: tid(1) }));
-      expect(place(sql, sid(2))).toMatchObject({ track_id: tid(1), placed_by: "user:usr_a" });
+      ok(run(sql, A, "thread.place", { sid: sid(2), parent: sid(1) }));
+      expect(row(sql, sid(2))).toMatchObject({ parent_session: sid(1), placed_by: "user:usr_a" });
       expect(occurrences(sql)).toContain("thread.placed");
-      const calls = owedCalls(sql);
-      expect(calls.some((c) => c.startsWith("SessionLog.setAccess") && c.includes(sid(2)))).toBe(true);
-      expect(calls.some((c) => c.startsWith("SessionLog.setAccess") && c.includes(agentSid(1)))).toBe(true);
-
-      ok(run(sql, A, "thread.place", { sid: sid(1), trackId: null }));
-      expect(sql.exec("SELECT id FROM track")).toHaveLength(1);
+      ok(run(sql, A, "thread.place", { sid: sid(2), parent: null }));
+      expect(parentOf(sql, sid(2))).toBeNull();
+      ok(run(sql, A, "thread.place", { sid: sid(2), trackId: tid(1) }));
+      expect(parentOf(sql, sid(2))).toBe(sid(1));
+      expect(sql.exec("SELECT args FROM op ORDER BY version DESC LIMIT 1")).toEqual([{ args: JSON.stringify({ sid: sid(2), parent: sid(1) }) }]);
       ok(run(sql, A, "thread.place", { sid: sid(2), trackId: null }));
-      expect(sql.exec("SELECT id FROM track")).toEqual([]);
-      expect(sql.exec("SELECT id FROM session WHERE id = ?", agentSid(1))).toEqual([]);
-      expect(sql.exec("SELECT kind FROM gone WHERE id = ? ORDER BY kind", tid(1))).toEqual([{ kind: "doc" }, { kind: "track" }]);
-      expect(owedCalls(sql).some((c) => c.startsWith("Computer.stop") && c.includes(agentSid(1)))).toBe(true);
+      expect(parentOf(sql, sid(2))).toBeNull();
+      expect(run(sql, A, "thread.place", { sid: sid(2), trackId: tid(9) })).toMatchObject({ ok: false, code: "not_found" });
+      expect(run(sql, A, "thread.place", { sid: sid(2), parent: sid(9) })).toMatchObject({ ok: false, code: "not_found" });
+      // Nothing of the thread it was under is removed when it empties.
+      expect(row(sql, sid(1))).toMatchObject({ was_track: tid(1) });
+    });
+  });
+
+  it("refuses a cycle, and a place deeper than the cap for it or anything under it", async () => {
+    await withOrg((sql) => {
+      for (const n of [1, 2, 3, 4, 5]) seedThread(sql, sid(n));
+      ok(run(sql, A, "thread.place", { sid: sid(2), parent: sid(1) }));
+      ok(run(sql, A, "thread.place", { sid: sid(3), parent: sid(2) }));
+      expect(run(sql, A, "thread.place", { sid: sid(1), parent: sid(1) })).toMatchObject({ ok: false, code: "refused", reason: "cycle" });
+      expect(run(sql, A, "thread.place", { sid: sid(1), parent: sid(3) })).toMatchObject({ ok: false, code: "refused", reason: "cycle" });
+      expect(run(sql, A, "thread.place", { sid: sid(4), parent: sid(3) })).toMatchObject({ ok: false, code: "refused", reason: "too_deep" });
+      // sid(4) with sid(5) under it is two levels: it fits at the top or under sid(1), not under sid(2).
+      ok(run(sql, A, "thread.place", { sid: sid(5), parent: sid(4) }));
+      expect(run(sql, A, "thread.place", { sid: sid(4), parent: sid(2) })).toMatchObject({ ok: false, code: "refused", reason: "too_deep" });
+      ok(run(sql, A, "thread.place", { sid: sid(4), parent: sid(1) }));
+      expect(sql.exec("SELECT id, parent_session FROM session ORDER BY id").map((r) => r.parent_session)).toEqual([null, sid(1), sid(2), sid(1), sid(4)]);
+    });
+  });
+
+  it("an agent moves itself and what is under it, never a thread a person placed or one it does not reach", async () => {
+    await withOrg((sql) => {
+      seedThread(sql, sid(1));
+      const bot = agent(sid(1));
+      seedThread(sql, sid(2), "usr_a", { parent: sid(1) });
+      ok(run(sql, bot, "thread.place", { sid: sid(2), parent: null }));
+      expect(row(sql, sid(2))).toMatchObject({ parent_session: null, placed_by: `agent:${sid(1)}` });
+      // At the top level it is no longer under the agent.
+      expect(run(sql, bot, "thread.place", { sid: sid(2), parent: sid(1) })).toMatchObject({ ok: false, code: "not_found" });
+      // A thread the person put under it stays where the person put it.
+      seedThread(sql, sid(3));
+      ok(run(sql, A, "thread.place", { sid: sid(3), parent: sid(1) }));
+      expect(run(sql, bot, "thread.place", { sid: sid(3), parent: null })).toMatchObject({ ok: false, code: "refused", reason: "user_set" });
+      // A child may not move its parent, nor a thread beside it.
+      seedThread(sql, sid(4), "usr_a", { parent: sid(1) });
+      expect(run(sql, agent(sid(4)), "thread.place", { sid: sid(1), parent: null })).toMatchObject({ ok: false, code: "not_found" });
+      expect(run(sql, agent(sid(4)), "thread.place", { sid: sid(3), parent: null })).toMatchObject({ ok: false, code: "not_found" });
+      // It moves itself under another top-level thread of its owner, not under another member's.
+      seedThread(sql, sid(5));
+      seedThread(sql, sid(6), "usr_b");
+      expect(run(sql, agent(sid(4)), "thread.place", { sid: sid(4), parent: sid(6) })).toMatchObject({ ok: false, code: "not_found" });
+      ok(run(sql, agent(sid(4)), "thread.place", { sid: sid(4), parent: sid(5) }));
+      expect(parentOf(sql, sid(4))).toBe(sid(5));
+      // A member moves only their own threads, under their own.
+      expect(run(sql, B, "thread.place", { sid: sid(6), parent: sid(5) })).toMatchObject({ ok: false, code: "not_found" });
+      expect(run(sql, B, "thread.place", { sid: sid(5), parent: null })).toMatchObject({ ok: false, code: "not_found" });
     });
   });
 });
@@ -196,6 +242,7 @@ describe("thread mutations: 19.2's refusals", () => {
         [agent(sid(1)), "thread.done", { sid: sid(1) }],
         [agent(sid(1)), "thread.delete", { sid: sid(2) }],
         [agent(sid(1)), "thread.ready", { sid: sid(2), what: "x" }],
+        [agent(sid(2)), "thread.rename", { sid: sid(1), title: "x" }],
         [A, "thread.ready", { sid: sid(1), what: "x" }],
         [A, "thread.attention", { sid: sid(1), what: "x" }],
         [agent(sid(9)), "thread.keep", { sid: sid(1), keep: true }],
@@ -213,229 +260,203 @@ describe("thread mutations: 19.2's refusals", () => {
       ok(run(sql, member("usr_b", true), "thread.writers", { sid: sid(1), writers: "members" }));
     });
   });
+});
 
-  it("a track's agent places a thread it started, never one a person placed or one that is marked", async () => {
+const tree = (sql: Sql) => ({
+  session: sql.exec("SELECT id, parent_session, placed_by, done_at, outcome, done_by, keep, earlier_at, brought_back_at, title, title_by, writers, blocked FROM session ORDER BY id"),
+  need: sql.exec("SELECT id, state FROM need ORDER BY id"),
+  proposal: sql.exec("SELECT id, state FROM proposal ORDER BY id"),
+});
+const opOf = (out: MutationOutcome) => (ok(out).value as { op: string }).op;
+
+describe("Done, reopen and delete over what is under a thread (design 026 5.4)", () => {
+  const pid = (n: number) => `prp_${String(n).padStart(16, "0")}`;
+  /** sid(1) > sid(2) > sid(3), and sid(4) under sid(1), Done before. sid(2) works, asks, and says it finished. */
+  function seedTree(sql: Sql): void {
+    seedThread(sql, sid(1));
+    seedThread(sql, sid(2), "usr_a", { parent: sid(1), summary: { status: "running" } });
+    seedThread(sql, sid(3), "usr_a", { parent: sid(2) });
+    seedThread(sql, sid(4), "usr_a", { parent: sid(1) });
+    ok(run(sql, A, "thread.done", { sid: sid(4), outcome: "dropped" }));
+    ok(run(sql, agent(sid(2)), "thread.attention", { sid: sid(2), what: "Which branch?" }));
+    ok(run(sql, agent(sid(2)), "proposal.create", { proposalId: pid(1), kind: "done", target: sid(2), what: "PR merged" }));
+    ok(run(sql, agent(sid(3)), "proposal.create", { proposalId: pid(2), kind: "move", target: sid(3), what: "Stands alone", args: { parent: null } }));
+  }
+
+  it("Done closes every open thread under it, their needs and proposals, in one op; Undo restores exactly that", async () => {
     await withOrg((sql) => {
-      seedTrack(sql);
-      const bot = agent(agentSid(1));
-      seedThread(sql, sid(2), "usr_a", { parent: agentSid(1) });
-      ok(run(sql, bot, "thread.place", { sid: sid(2), trackId: tid(1) }));
-      expect(place(sql, sid(2))).toMatchObject({ track_id: tid(1), placed_by: `agent:${agentSid(1)}` });
-      // sid(1) was placed by the person who made the track.
-      expect(run(sql, bot, "thread.place", { sid: sid(1), trackId: null })).toMatchObject({ ok: false, code: "refused", reason: "user_set" });
-      // A thread it neither started nor holds.
-      seedThread(sql, sid(3));
-      expect(run(sql, bot, "thread.place", { sid: sid(3), trackId: tid(1) })).toMatchObject({ ok: false, code: "not_found" });
-      // Unread: the agent wrote past the owner's read mark.
-      seedThread(sql, sid(4), "usr_a", { parent: agentSid(1), summary: { lastAgentSeq: 5 } });
-      expect(run(sql, bot, "thread.place", { sid: sid(4), trackId: tid(1) })).toMatchObject({ ok: false, code: "refused", reason: "marked" });
+      seedTree(sql);
+      sql.exec("DELETE FROM _owed");
+      sql.exec("DELETE FROM occurrence");
+      const before = tree(sql);
+      const ops = sql.exec("SELECT COUNT(*) AS n FROM op")[0]!.n as number;
+      const op = opOf(run(sql, A, "thread.done", { sid: sid(1), outcome: "shipped" }));
+      expect(sql.exec("SELECT COUNT(*) AS n FROM op")[0]!.n).toBe(ops + 1);
+      const done = sql.exec<Record<string, unknown>>("SELECT id, outcome, done_by FROM session ORDER BY id");
+      expect(done).toEqual([
+        { id: sid(1), outcome: "shipped", done_by: "user:usr_a" },
+        // What it said of itself when it finished.
+        { id: sid(2), outcome: "PR merged", done_by: "user:usr_a" },
+        { id: sid(3), outcome: null, done_by: "user:usr_a" },
+        // Done before, and as it was.
+        { id: sid(4), outcome: "dropped", done_by: "user:usr_a" },
+      ]);
+      expect(sql.exec("SELECT state FROM need")).toEqual([{ state: "void" }]);
+      expect(sql.exec("SELECT id, state FROM proposal ORDER BY id")).toEqual([
+        { id: pid(1), state: "accepted" },
+        { id: pid(2), state: "void" },
+      ]);
+      expect(occurrences(sql)).toEqual(["thread.done", "thread.done", "thread.done"]);
+      expect(owedCalls(sql).filter((c) => c.startsWith("SessionLog.accept") && c.includes('"interrupt"')).map((c) => c.includes(sid(2)))).toEqual([true]);
+      // Done again changes nothing and writes no op.
+      expect(ok(run(sql, A, "thread.done", { sid: sid(1) })).value).toBeUndefined();
+
+      ok(run(sql, A, "undo", { opId: op }));
+      expect(tree(sql)).toEqual(before);
     });
   });
 
-  it("a start-box session places itself once, before its first turn ends, into its owner's open track", async () => {
+  it("the Undo of a Done leaves a thread closed apart from it closed", async () => {
     await withOrg((sql) => {
-      seedTrack(sql);
-      seedThread(sql, sid(5), "usr_a", { role: "start" });
-      ok(run(sql, agent(sid(5)), "thread.place", { sid: sid(5), trackId: tid(1) }));
-      ok(run(sql, A, "thread.place", { sid: sid(5), trackId: null }));
-      expect(run(sql, agent(sid(5)), "thread.place", { sid: sid(5), trackId: tid(1) })).toMatchObject({ ok: false });
+      seedTree(sql);
+      const op = opOf(run(sql, A, "thread.done", { sid: sid(1) }));
+      ok(run(sql, A, "undo", { opId: op }));
+      expect(sql.exec("SELECT id FROM session WHERE done_at IS NOT NULL")).toEqual([{ id: sid(4) }]);
     });
+  });
+
+  it("reopening a thread reopens every Done thread above it, and nothing beside it", async () => {
+    await withOrg((sql) => {
+      seedTree(sql);
+      ok(run(sql, A, "thread.done", { sid: sid(1) }));
+      const before = tree(sql);
+      const op = opOf(run(sql, A, "thread.reopen", { sid: sid(3) }));
+      expect(sql.exec("SELECT id FROM session WHERE done_at IS NULL ORDER BY id")).toEqual([{ id: sid(1) }, { id: sid(2) }, { id: sid(3) }]);
+      expect(row(sql, sid(4))).toMatchObject({ outcome: "dropped" });
+      ok(run(sql, A, "undo", { opId: op }));
+      expect(tree(sql)).toEqual(before);
+    });
+  });
+
+  it("thread.delete of a thread with threads under it asks: keep leaves them at the top level, delete removes them", async () => {
+    for (const threads of ["keep", "delete"] as const) {
+      await withOrg((sql) => {
+        seedTree(sql);
+        expect(run(sql, A, "thread.delete", { sid: sid(1) })).toMatchObject({ ok: false, code: "refused", reason: "choose_threads", threads: [sid(2), sid(4)] });
+        expect(run(sql, A, "thread.delete", { sid: sid(1), threads: "all" })).toMatchObject({ ok: false, code: "invalid_request" });
+        expect(sql.exec("SELECT COUNT(*) AS n FROM session")).toEqual([{ n: 4 }]);
+        ok(run(sql, A, "thread.delete", { sid: sid(1), threads }));
+        const left = sql.exec("SELECT id, parent_session FROM session ORDER BY id");
+        if (threads === "delete") {
+          expect(left).toEqual([]);
+          expect(sql.exec("SELECT COUNT(*) AS n FROM need")).toEqual([{ n: 0 }]);
+          expect(sql.exec("SELECT COUNT(*) AS n FROM proposal")).toEqual([{ n: 0 }]);
+        } else {
+          expect(left).toEqual([
+            { id: sid(2), parent_session: null },
+            { id: sid(3), parent_session: sid(2) },
+            { id: sid(4), parent_session: null },
+          ]);
+          expect(sql.exec("SELECT state FROM need")).toEqual([{ state: "open" }]);
+        }
+        // A thread with nothing under it asks nothing.
+        if (threads === "keep") ok(run(sql, A, "thread.delete", { sid: sid(3) }));
+      });
+    }
   });
 });
 
-const track = (sql: Sql, id: string) => sql.exec<Record<string, unknown>>("SELECT * FROM track WHERE id = ?", id)[0];
+describe("the track mutations, for clients from before threads had parents (work 174 5.1)", () => {
+  // `track.create`, `track.set_stand` and `track.dissolve`: test/org-legacy-projection.test.ts.
 
-describe("track mutations", () => {
-  it("track.create by a person wraps a thread (40.7): track, empty doc, agent session, place, first input, op", async () => {
-    await withOrg((sql) => {
-      seedThread(sql, sid(1));
-      sql.exec("DELETE FROM _owed");
-      const out = ok(run(sql, A, "track.create", { tid: tid(1), agentSessionId: agentSid(1), name: "Dock", sid: sid(1) }));
-      expect(out.value).toMatchObject({ trackId: tid(1) });
-      expect(track(sql, tid(1))).toMatchObject({ owner: "usr_a", name: "Dock", name_by: null, agent_session: agentSid(1), created_by: "user:usr_a", audience: "member:usr_a" });
-      expect(sql.exec("SELECT rev, text FROM doc WHERE track_id = ?", tid(1))).toEqual([{ rev: 0, text: "" }]);
-      expect(sql.exec("SELECT role, writers, audience FROM session WHERE id = ?", agentSid(1))).toEqual([{ role: "track", writers: '["user:usr_a"]', audience: "member:usr_a" }]);
-      expect(place(sql, agentSid(1))).toBeUndefined();
-      expect(place(sql, sid(1))).toMatchObject({ track_id: tid(1) });
-      const calls = owedCalls(sql);
-      expect(calls.some((c) => c.startsWith("Computer.start") && c.includes(agentSid(1)))).toBe(true);
-      const first = calls.find((c) => c.startsWith("SessionLog.accept") && c.includes(agentSid(1)))!;
-      expect(first).toContain("made by user:usr_a");
-      expect(first).toContain(sid(1));
-      expect(first).toContain("Do not start threads");
-      expect(sql.exec("SELECT name FROM op")).toEqual([{ name: "track.create" }]);
-      expect(run(sql, A, "track.create", { tid: tid(1), agentSessionId: agentSid(2) })).toMatchObject({ ok: false, code: "taken" });
-    });
-  });
-
-  it("a new track's Doc reads empty at revision 0 for its owner and its agent, and its agent can edit it at once", async () => {
-    await withOrg((sql) => {
-      ok(run(sql, A, "track.create", { tid: tid(1), agentSessionId: agentSid(1), firstInput: "Plan the launch" }));
-      const empty = { kind: "doc", id: tid(1), trackId: tid(1), rev: 0, text: "", spans: [] };
-      expect(docRow(sql, A, tid(1))).toMatchObject(empty);
-      expect(docRow(sql, agent(agentSid(1)), tid(1))).toMatchObject(empty);
-      expect(docRow(sql, B, tid(1))).toBeNull();
-      expect(docRow(sql, agent(sid(9)), tid(1))).toBeNull();
-      ok(run(sql, agent(agentSid(1)), "doc.save", { tid: tid(1), baseRev: 0, text: "# Plan" }));
-      expect(docRow(sql, agent(agentSid(1)), tid(1))).toMatchObject({ rev: 1, text: "# Plan" });
-    });
-  });
-
-  it("track.create by a person with no thread: its agent's Session.owner has the edge's name, never a body's", async () => {
-    await withOrg((sql) => {
-      const person = { name: "Ada Lovelace", email: "ada@example.com" };
-      const r = transact(sql, Date.now(), () => mutate(sql, Date.now(), A, { name: "track.create", args: { tid: tid(1), agentSessionId: agentSid(1), firstInput: "x", person: { name: "Mallory", email: null } }, person }, "h1"));
-      expect(r).toMatchObject({ protocol: 1 });
-      expect(sql.exec("SELECT owner_name, owner_email FROM session WHERE id = ?", agentSid(1))).toEqual([{ owner_name: "Ada Lovelace", owner_email: "ada@example.com" }]);
-      mutate(sql, Date.now(), A, { name: "track.create", args: { tid: tid(2), agentSessionId: agentSid(2), person: { name: "Mallory", email: null } } }, "h2");
-      expect(sql.exec("SELECT owner_name FROM session WHERE id = ?", agentSid(2))).toEqual([{ owner_name: null }]);
-    });
-  });
-
-  it("track.create by an agent: its own thread (G3), or from the start box, which removes the calling thread (J5)", async () => {
-    await withOrg((sql) => {
-      seedThread(sql, sid(1));
-      expect(run(sql, agent(sid(2)), "track.create", { tid: tid(1), agentSessionId: agentSid(1), sid: sid(1) })).toMatchObject({ ok: false, code: "not_found" });
-      ok(run(sql, agent(sid(1)), "track.create", { tid: tid(1), agentSessionId: agentSid(1), sid: sid(1) }));
-      expect(track(sql, tid(1))).toMatchObject({ owner: "usr_a", created_by: `agent:${sid(1)}`, name: null });
-      expect(owedCalls(sql).find((c) => c.startsWith("SessionLog.accept") && c.includes(agentSid(1)))).toContain("You may start threads");
-
-      seedThread(sql, sid(5), "usr_a", { role: "start" });
-      ok(run(sql, agent(sid(5)), "track.create", { tid: tid(2), agentSessionId: agentSid(2), firstInput: "Ship the dock redesign" }));
-      expect(track(sql, tid(2))).toMatchObject({ owner: "usr_a" });
-      expect(sql.exec("SELECT id FROM session WHERE id = ?", sid(5))).toEqual([]);
-      expect(owedCalls(sql).find((c) => c.startsWith("SessionLog.accept") && c.includes(agentSid(2)))).toContain("Ship the dock redesign");
-      // A plain thread's agent cannot start a track with no thread.
-      seedThread(sql, sid(6));
-      expect(run(sql, agent(sid(6)), "track.create", { tid: tid(3), agentSessionId: agentSid(3) })).toMatchObject({ ok: false, code: "not_found" });
-    });
-  });
-
-  const owned: { name: string; args: Record<string, unknown>; check: (sql: Sql) => void; op: boolean }[] = [
-    {
-      name: "track.rename",
-      args: { name: "Harbor" },
-      op: true,
-      check: (sql) => {
-        expect(track(sql, tid(1))).toMatchObject({ name: "Harbor", name_by: "user:usr_a", former_names: '["Dock"]' });
-        expect(sql.exec("SELECT title FROM session WHERE id = ?", agentSid(1))).toEqual([{ title: "Harbor" }]);
-      },
-    },
-    { name: "track.set_stand", args: { stand: "Waiting on review" }, op: false, check: (sql) => expect(track(sql, tid(1))).toMatchObject({ stand: "Waiting on review" }) },
+  const owned: { name: string; args: Record<string, unknown>; check: (sql: Sql) => void; agentMay?: boolean }[] = [
+    { name: "track.rename", args: { name: "Harbor" }, agentMay: true, check: (sql) => expect(row(sql, sid(1))).toMatchObject({ title: "Harbor", title_by: "user:usr_a", former_titles: '["Dock"]' }) },
     {
       name: "track.done",
       args: { outcome: "shipped" },
-      op: true,
       check: (sql) => {
-        expect(track(sql, tid(1))).toMatchObject({ outcome: "shipped" });
-        expect(place(sql, sid(1))).toMatchObject({ outcome: "shipped", done_by: "user:usr_a" });
+        expect(row(sql, sid(1))).toMatchObject({ outcome: "shipped", done_by: "user:usr_a" });
+        expect(row(sql, sid(2))!.done_at).not.toBeNull();
         expect(occurrences(sql)).toContain("thread.done");
       },
     },
-    { name: "track.reopen", args: {}, op: true, check: (sql) => expect(track(sql, tid(1))).toMatchObject({ done_at: null }) },
-    { name: "track.keep", args: { keep: true }, op: true, check: (sql) => expect(track(sql, tid(1))).toMatchObject({ keep: 1 }) },
-    {
-      name: "track.dissolve",
-      args: { threads: "keep" },
-      op: true,
-      check: (sql) => {
-        expect(track(sql, tid(1))).toBeUndefined();
-        expect(sql.exec("SELECT 1 FROM doc")).toEqual([]);
-        expect(place(sql, sid(1))).toMatchObject({ track_id: null });
-        expect(sql.exec("SELECT id FROM session WHERE id = ?", agentSid(1))).toEqual([]);
-      },
-    },
-    {
-      name: "track.delete",
-      args: {},
-      op: false,
-      check: (sql) => {
-        expect(track(sql, tid(1))).toBeUndefined();
-        expect(sql.exec("SELECT id FROM session")).toEqual([]);
-        expect(sql.exec("SELECT id FROM op")).toEqual([]);
-      },
-    },
+    { name: "track.reopen", args: {}, check: (sql) => expect(row(sql, sid(1))).toMatchObject({ done_at: null }) },
+    { name: "track.keep", args: { keep: true }, check: (sql) => expect(row(sql, sid(1))).toMatchObject({ keep: 1 }) },
+    { name: "track.delete", args: {}, check: (sql) => expect(sql.exec("SELECT id FROM session")).toEqual([]) },
   ];
   for (const c of owned) {
-    it(`${c.name}: the owner does it; another member${c.name === "track.rename" || c.name === "track.set_stand" ? "" : " and the track's agent"} cannot`, async () => {
+    it(`${c.name} acts on the thread the track became: the owner does it; another member${c.agentMay ? "" : " and an agent"} cannot`, async () => {
       await withOrg((sql) => {
         seedTrack(sql);
+        seedThread(sql, sid(2), "usr_a", { parent: sid(1) });
         const args = { tid: tid(1), ...c.args };
         expect(run(sql, B, c.name, args)).toMatchObject({ ok: false, code: "not_found" });
-        if (c.name !== "track.set_stand" && c.name !== "track.rename") expect(run(sql, agent(agentSid(1)), c.name, args)).toMatchObject({ ok: false, code: "not_found" });
-        const before = sql.exec("SELECT COUNT(*) AS n FROM op")[0]!.n as number;
+        expect(run(sql, A, c.name, { ...args, tid: tid(9) })).toMatchObject({ ok: false, code: "not_found" });
+        if (!c.agentMay) expect(run(sql, agent(sid(1)), c.name, args)).toMatchObject({ ok: false, code: "not_found" });
         ok(run(sql, A, c.name, args));
         c.check(sql);
-        if (c.name !== "track.delete") expect(sql.exec("SELECT COUNT(*) AS n FROM op")[0]!.n).toBe(before + (c.op ? 1 : 0));
+        // The op is the thread's, by its name of today.
+        if (c.name !== "track.delete") expect(sql.exec("SELECT name, session_id FROM op ORDER BY version DESC LIMIT 1")).toEqual([{ name: c.name.replace("track.", "thread."), session_id: sid(1) }]);
       });
     });
   }
 
-  it("the track's agent sets the stand and renames a track it named", async () => {
+  it("the thread's agent renames it until a person has", async () => {
     await withOrg((sql) => {
-      seedThread(sql, sid(1));
-      ok(run(sql, A, "track.create", { tid: tid(1), agentSessionId: agentSid(1), sid: sid(1) }));
-      ok(run(sql, agent(agentSid(1)), "track.set_stand", { tid: tid(1), stand: "Two threads running" }));
-      ok(run(sql, agent(agentSid(1)), "track.rename", { tid: tid(1), name: "Dock" }));
-      expect(track(sql, tid(1))).toMatchObject({ name: "Dock", name_by: `agent:${agentSid(1)}`, stand: "Two threads running" });
-    });
-  });
-
-  it("the track's agent renames a fresh track a person made with a default name", async () => {
-    await withOrg((sql) => {
-      ok(run(sql, A, "track.create", { tid: tid(1), agentSessionId: agentSid(1), name: "New track" }));
-      expect(track(sql, tid(1))).toMatchObject({ name: "New track", name_by: null });
-      ok(run(sql, agent(agentSid(1)), "track.rename", { tid: tid(1), name: "Dock redesign" }));
-      expect(track(sql, tid(1))).toMatchObject({ name: "Dock redesign", name_by: `agent:${agentSid(1)}`, former_names: '["New track"]' });
-    });
-  });
-
-  it("the track's agent cannot rename a track once a person renamed it", async () => {
-    await withOrg((sql) => {
-      ok(run(sql, A, "track.create", { tid: tid(1), agentSessionId: agentSid(1), name: "New track" }));
-      ok(run(sql, agent(agentSid(1)), "track.rename", { tid: tid(1), name: "Dock redesign" }));
+      seedTrack(sql);
+      ok(run(sql, agent(sid(1)), "track.rename", { tid: tid(1), name: "Dock redesign" }));
+      expect(row(sql, sid(1))).toMatchObject({ title: "Dock redesign", title_by: `agent:${sid(1)}` });
       ok(run(sql, A, "track.rename", { tid: tid(1), name: "Harbor" }));
-      expect(run(sql, agent(agentSid(1)), "track.rename", { tid: tid(1), name: "Dock" })).toMatchObject({ ok: false, code: "refused", reason: "user_set" });
-      expect(track(sql, tid(1))).toMatchObject({ name: "Harbor", name_by: "user:usr_a" });
-    });
-  });
-
-  it("track.dissolve with threads: 'stop' interrupts the working threads", async () => {
-    await withOrg((sql) => {
-      seedThread(sql, sid(1), "usr_a", { summary: { status: "running" } });
-      ok(run(sql, A, "track.create", { tid: tid(1), agentSessionId: agentSid(1), sid: sid(1) }));
-      sql.exec("DELETE FROM _owed");
-      ok(run(sql, A, "track.dissolve", { tid: tid(1), threads: "stop" }));
-      expect(owedCalls(sql).some((c) => c.startsWith("SessionLog.accept") && c.includes('"interrupt"') && c.includes(sid(1)))).toBe(true);
+      expect(run(sql, agent(sid(1)), "track.rename", { tid: tid(1), name: "Dock" })).toMatchObject({ ok: false, code: "refused", reason: "user_set" });
+      expect(row(sql, sid(1))).toMatchObject({ title: "Harbor", title_by: "user:usr_a" });
     });
   });
 });
 
-const doc = (sql: Sql) => sql.exec<{ rev: number; text: string; spans: string }>("SELECT rev, text, spans FROM doc WHERE track_id = ?", tid(1))[0]!;
+const doc = (sql: Sql) => sql.exec<{ rev: number; text: string; spans: string }>("SELECT rev, text, spans FROM doc WHERE session_id = ?", sid(1))[0]!;
 const proposals = (sql: Sql) => sql.exec<{ id: string; kind: string; state: string }>("SELECT id, kind, state FROM proposal ORDER BY id");
 
-describe("doc.save (22.3)", () => {
-  it("a person saves with spans; a stale base is a conflict with the current rev and text", async () => {
+describe("doc.save (22.3; design 026 6.3)", () => {
+  it("a top-level thread's Doc reads empty at revision 0 before its first save, for its owner and the agents in it", async () => {
     await withOrg((sql) => {
-      seedTrack(sql);
-      expect(ok(run(sql, A, "doc.save", { tid: tid(1), baseRev: 0, text: "Goal\nShip it", spans: [{ from: 0, to: 2, by: "user:usr_a" }] })).value).toEqual({ rev: 1 });
-      expect(doc(sql)).toMatchObject({ rev: 1, text: "Goal\nShip it" });
-      expect(sql.exec("SELECT rev, by FROM doc_rev")).toEqual([{ rev: 1, by: "user:usr_a" }]);
-      expect(run(sql, A, "doc.save", { tid: tid(1), baseRev: 0, text: "x", spans: [] })).toMatchObject({ ok: false, code: "conflict", rev: 1, text: "Goal\nShip it" });
-      expect(run(sql, B, "doc.save", { tid: tid(1), baseRev: 1, text: "x", spans: [] })).toMatchObject({ ok: false, code: "not_found" });
-      expect(run(sql, agent(sid(1)), "doc.save", { tid: tid(1), baseRev: 1, text: "x" })).toMatchObject({ ok: false, code: "not_found" });
+      seedThread(sql, sid(1));
+      seedThread(sql, sid(2), "usr_a", { parent: sid(1) });
+      const empty = { kind: "doc", id: sid(1), sessionId: sid(1), rev: 0, text: "", spans: [] };
+      expect(docRow(sql, A, sid(1))).toMatchObject(empty);
+      expect(docRow(sql, agent(sid(1)), sid(1))).toMatchObject(empty);
+      // A thread under it names the same Doc.
+      expect(docRow(sql, agent(sid(2)), sid(2))).toMatchObject(empty);
+      expect(docRow(sql, agent(sid(9)), sid(1))).toBeNull();
+      expect(sql.exec("SELECT COUNT(*) AS n FROM doc")).toEqual([{ n: 0 }]);
+      ok(run(sql, agent(sid(2)), "doc.save", { sid: sid(2), baseRev: 0, text: "# Plan" }));
+      expect(docRow(sql, A, sid(1))).toMatchObject({ id: sid(1), rev: 1, text: "# Plan" });
+      expect(docRow(sql, agent(sid(1)), sid(2))).toMatchObject({ id: sid(1), rev: 1, text: "# Plan" });
     });
   });
 
-  it("the track's agent adds lines around a person's (span moved), and a change to them becomes an edit proposal; accepting it saves", async () => {
+  it("a person saves with spans, by the thread or by the track it was; a stale base is a conflict with the current rev and text", async () => {
     await withOrg((sql) => {
       seedTrack(sql);
-      const bot = agent(agentSid(1));
-      ok(run(sql, A, "doc.save", { tid: tid(1), baseRev: 0, text: "Goal: ship", spans: [{ from: 0, to: 1, by: "user:usr_a" }] }));
-      ok(run(sql, bot, "doc.save", { tid: tid(1), baseRev: 1, text: "# Dock\nGoal: ship\nPlan: two threads" }));
+      expect(ok(run(sql, A, "doc.save", { sid: sid(1), baseRev: 0, text: "Goal\nShip it", spans: [{ from: 0, to: 2, by: "user:usr_a" }] })).value).toEqual({ rev: 1 });
+      expect(doc(sql)).toMatchObject({ rev: 1, text: "Goal\nShip it" });
+      expect(sql.exec("SELECT rev, by FROM doc_rev")).toEqual([{ rev: 1, by: "user:usr_a" }]);
+      expect(run(sql, A, "doc.save", { tid: tid(1), baseRev: 0, text: "x", spans: [] })).toMatchObject({ ok: false, code: "conflict", rev: 1, text: "Goal\nShip it" });
+      expect(ok(run(sql, A, "doc.save", { tid: tid(1), baseRev: 1, text: "Goal", spans: [] })).value).toEqual({ rev: 2 });
+      expect(run(sql, B, "doc.save", { sid: sid(1), baseRev: 2, text: "x", spans: [] })).toMatchObject({ ok: false, code: "not_found" });
+      expect(run(sql, agent(sid(9)), "doc.save", { sid: sid(1), baseRev: 2, text: "x" })).toMatchObject({ ok: false, code: "not_found" });
+      expect(run(sql, A, "doc.save", { tid: tid(9), baseRev: 2, text: "x", spans: [] })).toMatchObject({ ok: false, code: "not_found" });
+    });
+  });
+
+  it("an agent adds lines around a person's (span moved), and a change to them becomes an edit proposal; accepting it saves", async () => {
+    await withOrg((sql) => {
+      seedThread(sql, sid(1));
+      const bot = agent(sid(1));
+      ok(run(sql, A, "doc.save", { sid: sid(1), baseRev: 0, text: "Goal: ship", spans: [{ from: 0, to: 1, by: "user:usr_a" }] }));
+      ok(run(sql, bot, "doc.save", { sid: sid(1), baseRev: 1, text: "# Dock\nGoal: ship\nPlan: two threads" }));
       expect(JSON.parse(doc(sql).spans)).toEqual([{ from: 1, to: 2, by: "user:usr_a" }]);
 
-      const out = run(sql, bot, "doc.save", { tid: tid(1), baseRev: 2, text: "# Dock\nGoal: ship by Friday\nPlan: two threads" });
+      const out = run(sql, bot, "doc.save", { sid: sid(1), baseRev: 2, text: "# Dock\nGoal: ship by Friday\nPlan: two threads" });
       expect(out).toMatchObject({ ok: false, code: "refused", reason: "proposed" });
       expect(doc(sql).rev).toBe(2);
       const [p] = proposals(sql);
@@ -450,16 +471,18 @@ describe("doc.save (22.3)", () => {
 
   it("an edit proposal whose base moved is voided on accept, with the conflict", async () => {
     await withOrg((sql) => {
-      seedTrack(sql);
-      ok(run(sql, A, "doc.save", { tid: tid(1), baseRev: 0, text: "Mine", spans: [{ from: 0, to: 1, by: "user:usr_a" }] }));
-      run(sql, agent(agentSid(1)), "doc.save", { tid: tid(1), baseRev: 1, text: "Not yours" });
-      ok(run(sql, A, "doc.save", { tid: tid(1), baseRev: 1, text: "Mine, edited", spans: [{ from: 0, to: 1, by: "user:usr_a" }] }));
+      seedThread(sql, sid(1));
+      ok(run(sql, A, "doc.save", { sid: sid(1), baseRev: 0, text: "Mine", spans: [{ from: 0, to: 1, by: "user:usr_a" }] }));
+      run(sql, agent(sid(1)), "doc.save", { sid: sid(1), baseRev: 1, text: "Not yours" });
+      ok(run(sql, A, "doc.save", { sid: sid(1), baseRev: 1, text: "Mine, edited", spans: [{ from: 0, to: 1, by: "user:usr_a" }] }));
       const [p] = proposals(sql);
       expect(run(sql, A, "proposal.accept", { proposalId: p!.id })).toMatchObject({ ok: false, code: "conflict", rev: 2 });
       expect(proposals(sql)[0]).toMatchObject({ state: "void" });
     });
   });
 });
+
+const notes = (sql: Sql) => sql.exec("SELECT session_id, what, result_id, at_seq FROM note ORDER BY created_at, id");
 
 describe("read, pref, result, review", () => {
   it("read.set keeps the max; pref.set is the member's own; agents may do neither", async () => {
@@ -494,17 +517,17 @@ describe("read, pref, result, review", () => {
     await withOrg((sql) => {
       seedThread(sql, sid(1), "usr_a", { summary: { lastSeq: 7 } });
       ok(run(sql, agent(sid(1)), "result.add", { resultId: "res_0000000000000001", sid: sid(1), kind: "preview", ref: "https://x.opencomputer.app", title: "Preview" }));
-      expect(place(sql, sid(1))).toMatchObject({ ready_seq: null });
+      expect(notes(sql)).toEqual([]);
       ok(run(sql, agent(sid(1)), "result.add", { resultId: "res_0000000000000002", sid: sid(1), kind: "pr", ref: "https://github.com/o/r/pull/1", title: "Fix login" }));
-      expect(place(sql, sid(1))).toMatchObject({ ready_seq: 7, ready_what: "Pull request: Fix login", ready_result: "res_0000000000000002" });
-      sql.exec("UPDATE place SET ready_seq = NULL WHERE session_id = ?", sid(1));
+      const first = [{ session_id: sid(1), what: "Pull request: Fix login", result_id: "res_0000000000000002", at_seq: 7 }];
+      expect(notes(sql)).toEqual(first);
       ok(run(sql, agent(sid(1)), "result.add", { resultId: "res_0000000000000003", sid: sid(1), kind: "pr", ref: "https://github.com/o/r/pull/1", title: "Fix login redirect" }));
-      expect(place(sql, sid(1))).toMatchObject({ ready_seq: null });
+      expect(notes(sql)).toEqual(first);
 
       seedThread(sql, sid(2), "usr_a", { summary: { lastSeq: 3 } });
       ok(run(sql, A, "thread.done", { sid: sid(2) }));
       ok(run(sql, agent(sid(2)), "result.add", { resultId: "res_0000000000000004", sid: sid(2), kind: "pr", ref: "https://github.com/o/r/pull/2", title: "Late" }));
-      expect(place(sql, sid(2))).toMatchObject({ ready_seq: null });
+      expect(notes(sql)).toEqual(first);
     });
   });
 
@@ -515,7 +538,7 @@ describe("read, pref, result, review", () => {
       ok(run(sql, agent(sid(1)), "result.add", { resultId: "res_0000000000000001", ...device, meta: { state: "ready", streamToken: "t" } }));
       ok(run(sql, agent(sid(1)), "result.add", { resultId: "res_0000000000000002", ...device, meta: { state: "ended" } }));
       expect(sql.exec("SELECT id, kind, meta FROM result")).toEqual([{ id: "res_0000000000000001", kind: "device", meta: JSON.stringify({ state: "ended" }) }]);
-      expect(place(sql, sid(1))).toMatchObject({ ready_seq: null });
+      expect(notes(sql)).toEqual([]);
     });
   });
 
@@ -574,66 +597,75 @@ describe("proposals", () => {
       expect(run(sql, B, "proposal.accept", { proposalId: pid(1) })).toMatchObject({ ok: false, code: "not_found" });
       expect(run(sql, agent(sid(2)), "proposal.accept", { proposalId: pid(1) })).toMatchObject({ ok: false, code: "not_found" });
       ok(run(sql, A, "proposal.accept", { proposalId: pid(1) }));
-      expect(place(sql, sid(2))).toMatchObject({ done_by: "user:usr_a" });
+      expect(row(sql, sid(2))).toMatchObject({ done_by: "user:usr_a" });
       expect(sql.exec("SELECT name, by FROM op WHERE session_id = ?", sid(2))).toEqual([{ name: "thread.done", by: "user:usr_a" }]);
+      expect(sql.exec("SELECT state FROM proposal WHERE id = ?", pid(1))).toEqual([{ state: "accepted" }]);
       expect(run(sql, A, "proposal.accept", { proposalId: pid(1) })).toMatchObject({ ok: false, code: "refused", reason: "not_open" });
 
-      ok(run(sql, agent(sid(3)), "proposal.create", { proposalId: pid(2), kind: "wrap", target: sid(3), what: "Several pieces of work", args: { name: "Login" } }));
-      ok(run(sql, A, "proposal.accept", { proposalId: pid(2) }));
-      expect(sql.exec("SELECT name FROM track WHERE id != ?", tid(1))).toEqual([{ name: "Login" }]);
+      // A wrap made a track: refused, saying what to propose instead.
+      const wrap = run(sql, agent(sid(3)), "proposal.create", { proposalId: pid(2), kind: "wrap", target: sid(3), what: "Several pieces of work", args: { name: "Login" } });
+      expect(wrap).toMatchObject({ ok: false, code: "refused" });
+      expect((wrap as { reason: string }).reason).toContain("Tracks are gone");
 
-      ok(run(sql, agent(agentSid(1)), "proposal.create", { proposalId: pid(3), kind: "done", target: tid(1), what: "All shipped" }));
+      // An older client names a track: the proposal is on the thread it became.
+      ok(run(sql, agent(sid(1)), "proposal.create", { proposalId: pid(3), kind: "done", target: tid(1), what: "All shipped" }));
+      expect(sql.exec("SELECT target FROM proposal WHERE id = ?", pid(3))).toEqual([{ target: sid(1) }]);
       ok(run(sql, A, "proposal.dismiss", { proposalId: pid(3) }));
       expect(sql.exec("SELECT state FROM proposal WHERE id = ?", pid(3))).toEqual([{ state: "dismissed" }]);
     });
   });
 
-  it("a move proposal accepted places the thread", async () => {
+  it("a move proposal accepted places the thread, by the parent or by the track an older client names", async () => {
     await withOrg((sql) => {
       seedTrack(sql);
       seedThread(sql, sid(2));
-      ok(run(sql, agent(sid(2)), "proposal.create", { proposalId: pid(1), kind: "move", target: sid(2), what: "Belongs in Dock", args: { trackId: tid(1) } }));
+      seedThread(sql, sid(3));
+      ok(run(sql, agent(sid(2)), "proposal.create", { proposalId: pid(1), kind: "move", target: sid(2), what: "Belongs in Dock", args: { parent: sid(1) } }));
       ok(run(sql, A, "proposal.accept", { proposalId: pid(1) }));
-      expect(place(sql, sid(2))).toMatchObject({ track_id: tid(1), placed_by: "user:usr_a" });
+      expect(row(sql, sid(2))).toMatchObject({ parent_session: sid(1), placed_by: "user:usr_a" });
+      ok(run(sql, agent(sid(3)), "proposal.create", { proposalId: pid(2), kind: "move", target: sid(3), what: "Belongs in Dock", args: { trackId: tid(1) } }));
+      expect(sql.exec("SELECT args FROM proposal WHERE id = ?", pid(2))).toEqual([{ args: JSON.stringify({ parent: sid(1) }) }]);
+      ok(run(sql, A, "proposal.accept", { proposalId: pid(2) }));
+      expect(parentOf(sql, sid(3))).toBe(sid(1));
+      // Out again, to the top level.
+      ok(run(sql, agent(sid(3)), "proposal.create", { proposalId: pid(3), kind: "move", target: sid(3), what: "Stands alone", args: { parent: null } }));
+      ok(run(sql, A, "proposal.accept", { proposalId: pid(3) }));
+      expect(parentOf(sql, sid(3))).toBeNull();
+      // One check of the id, the routes' own: an id the accept route would refuse is never stored.
+      for (const bad of ["prp_abc1", "prp_ABCDEFGHJKMNPQRS", "prp_000000000000000000", "prp_000000000000000u"])
+        expect(run(sql, agent(sid(3)), "proposal.create", { proposalId: bad, kind: "done", target: sid(3), what: "x" })).toMatchObject({ ok: false, code: "invalid_request", reason: "proposalId" });
+      expect(run(sql, agent(sid(3)), "proposal.create", { proposalId: pid(4), kind: "move", target: sid(3), what: "x", args: {} })).toMatchObject({ ok: false, code: "invalid_request" });
     });
   });
 });
 
-const state = (sql: Sql) => ({
-  place: sql.exec("SELECT session_id, track_id, placed_by, done_at, outcome, done_by, keep, earlier_at, brought_back_at FROM place ORDER BY session_id"),
-  track: sql.exec("SELECT id, name, name_by, former_names, keep, done_at, outcome FROM track ORDER BY id"),
-  session: sql.exec("SELECT id, title, title_by, writers FROM session WHERE role IS NULL ORDER BY id"),
-  doc: sql.exec("SELECT track_id, rev, text FROM doc ORDER BY track_id"),
-});
-const opOf = (out: MutationOutcome) => (ok(out).value as { op: string }).op;
-
 describe("undo (19.3)", () => {
-  // Each mutation with an inverse, from a track with sid(1) and a thread sid(2) on its own.
+  // Each mutation with an inverse, from sid(1) (once a track) with sid(3) under it, and sid(2) on its own.
   const cases: [string, Record<string, unknown>][] = [
     ["thread.rename", { sid: sid(2), title: "Login" }],
+    ["thread.place", { sid: sid(2), parent: sid(1) }],
     ["thread.place", { sid: sid(2), trackId: tid(1) }],
-    ["thread.place", { sid: sid(1), trackId: null }],
+    ["thread.place", { sid: sid(3), parent: null }],
     ["thread.done", { sid: sid(1) }],
     ["thread.keep", { sid: sid(2), keep: true }],
     ["thread.writers", { sid: sid(2), writers: ["user:usr_a"] }],
-    ["track.create", { tid: tid(2), agentSessionId: agentSid(2), sid: sid(2), name: "Login" }],
     ["track.rename", { tid: tid(1), name: "Harbor" }],
     ["track.done", { tid: tid(1), outcome: "shipped" }],
     ["track.keep", { tid: tid(1), keep: true }],
-    ["track.dissolve", { tid: tid(1), threads: "keep" }],
   ];
   for (const [name, args] of cases) {
     it(`${name} ${JSON.stringify(args)} is undone back to the rows before it`, async () => {
       await withOrg((sql) => {
         seedTrack(sql);
         seedThread(sql, sid(2));
-        ok(run(sql, A, "doc.save", { tid: tid(1), baseRev: 0, text: "Goal", spans: [] }));
-        const before = state(sql);
+        seedThread(sql, sid(3), "usr_a", { parent: sid(1) });
+        const before = tree(sql);
         const op = opOf(run(sql, A, name, args));
+        expect(tree(sql)).not.toEqual(before);
         expect(run(sql, B, "undo", { opId: op })).toMatchObject({ ok: false, code: "not_found" });
         expect(run(sql, agent(sid(1)), "undo", { opId: op })).toMatchObject({ ok: false, code: "not_found" });
         ok(run(sql, A, "undo", { opId: op }));
-        expect(state(sql)).toEqual(before);
+        expect(tree(sql)).toEqual(before);
         expect(sql.exec("SELECT undone_by FROM op WHERE id = ?", op)).toEqual([{ undone_by: "user:usr_a" }]);
         expect(run(sql, A, "undo", { opId: op })).toMatchObject({ ok: false, code: "refused", reason: "undone" });
       });
@@ -644,9 +676,9 @@ describe("undo (19.3)", () => {
     await withOrg((sql) => {
       seedThread(sql, sid(1));
       ok(run(sql, A, "thread.done", { sid: sid(1) }));
-      const before = state(sql);
+      const before = tree(sql);
       ok(run(sql, A, "undo", { opId: opOf(run(sql, A, "thread.reopen", { sid: sid(1) })) }));
-      expect(state(sql)).toEqual(before);
+      expect(tree(sql)).toEqual(before);
     });
   });
 
@@ -659,46 +691,40 @@ describe("undo (19.3)", () => {
         ok: false,
         code: "refused",
         reason: "changed",
-        would: expect.arrayContaining([{ row: `track:${tid(1)}`, column: "name", now: "Port", op: "Harbor", back: "Dock" }]),
+        would: expect.arrayContaining([{ row: `session:${sid(1)}`, column: "title", now: "Port", op: "Harbor", back: "Dock" }]),
       });
       const back = opOf(run(sql, A, "undo", { opId: op, resolution: "force" }));
-      expect(track(sql, tid(1))).toMatchObject({ name: "Dock" });
+      expect(row(sql, sid(1))).toMatchObject({ title: "Dock" });
       ok(run(sql, A, "undo", { opId: back }));
-      expect(track(sql, tid(1))).toMatchObject({ name: "Port" });
+      expect(row(sql, sid(1))).toMatchObject({ title: "Port" });
       expect(sql.exec("SELECT undone_by FROM op WHERE id = ?", op)).toEqual([{ undone_by: null }]);
     });
   });
 
-  it("track.dissolve's undo restores the track, its Doc and places, with a new agent session", async () => {
+  it("a move is undone to the top level when where it was is gone, or is under it by now", async () => {
     await withOrg((sql) => {
-      seedTrack(sql);
-      ok(run(sql, A, "doc.save", { tid: tid(1), baseRev: 0, text: "Goal", spans: [] }));
-      const op = opOf(run(sql, A, "track.dissolve", { tid: tid(1), threads: "keep" }));
-      sql.exec("DELETE FROM _owed");
-      ok(run(sql, A, "undo", { opId: op }));
-      const t = track(sql, tid(1))!;
-      expect(t).toMatchObject({ name: "Dock" });
-      expect(t.agent_session).not.toBe(agentSid(1));
-      expect(doc(sql)).toMatchObject({ rev: 1, text: "Goal" });
-      expect(place(sql, sid(1))).toMatchObject({ track_id: tid(1) });
-      expect(owedCalls(sql).some((c) => c.startsWith("Computer.start") && c.includes(t.agent_session as string))).toBe(true);
+      for (const n of [1, 2, 3]) seedThread(sql, sid(n));
+      ok(run(sql, A, "thread.place", { sid: sid(2), parent: sid(1) }));
+      const out = opOf(run(sql, A, "thread.place", { sid: sid(2), parent: null }));
+      ok(run(sql, A, "thread.place", { sid: sid(1), parent: sid(2) }));
+      ok(run(sql, A, "undo", { opId: out }));
+      expect(parentOf(sql, sid(2))).toBeNull();
+
+      ok(run(sql, A, "thread.place", { sid: sid(3), parent: sid(2) }));
+      const away = opOf(run(sql, A, "thread.place", { sid: sid(3), parent: null }));
+      ok(run(sql, A, "thread.delete", { sid: sid(2), threads: "keep" }));
+      ok(run(sql, A, "undo", { opId: away, resolution: "force" }));
+      expect(parentOf(sql, sid(3))).toBeNull();
     });
   });
 
-  it("T8u: undo of a wrap whose agent started threads asks keep or stop", async () => {
-    for (const threads of ["keep", "stop"] as const) {
-      await withOrg((sql) => {
-        seedThread(sql, sid(1));
-        const op = opOf(run(sql, agent(sid(1)), "track.create", { tid: tid(1), agentSessionId: agentSid(1), sid: sid(1) }));
-        seedThread(sql, sid(3), "usr_a", { parent: agentSid(1) });
-        ok(run(sql, agent(agentSid(1)), "thread.place", { sid: sid(3), trackId: tid(1) }));
-        expect(run(sql, A, "undo", { opId: op })).toMatchObject({ ok: false, code: "refused", reason: "choose_threads", threads: [sid(3)] });
-        ok(run(sql, A, "undo", { opId: op, threads }));
-        expect(track(sql, tid(1))).toBeUndefined();
-        expect(place(sql, sid(1))).toMatchObject({ track_id: null });
-        if (threads === "keep") expect(place(sql, sid(3))).toMatchObject({ track_id: null });
-        else expect(place(sql, sid(3))).toBeUndefined();
-      });
-    }
+  it("an op from before threads had parents has no inverse over today's rows (work 174 5.1 rule 23)", async () => {
+    await withOrg((sql) => {
+      seedThread(sql, sid(1));
+      const op = opOf(run(sql, A, "thread.keep", { sid: sid(1), keep: true }));
+      sql.exec("UPDATE meta SET things = (SELECT version FROM op WHERE id = ?)", op);
+      expect(run(sql, A, "undo", { opId: op })).toMatchObject({ ok: false, code: "refused", reason: "no_inverse" });
+      expect(row(sql, sid(1))).toMatchObject({ keep: 1 });
+    });
   });
 });

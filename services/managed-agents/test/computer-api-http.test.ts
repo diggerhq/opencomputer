@@ -234,7 +234,9 @@ describe("the session directory through Org", () => {
     const taken = await call("POST", "/sessions", { body: { id: SID } });
     expect(taken.status).toBe(409);
     expect(taken.body.error.code).toBe("taken");
-    expect((await call("POST", "/sessions", { body: { parent: OTHER } })).status).toBe(400);
+    expect((await call("POST", "/sessions", { body: { parent: "nope" } })).status).toBe(400);
+    await call("POST", "/sessions", { body: { parent: OTHER } });
+    expect(org.createSession).toHaveBeenLastCalledWith(expect.anything(), { parent: OTHER, person: { name: null, email: null }, analyticsUserId: USER });
   });
 
   it("POST /sessions: Session.owner's name and email are the credential's; a body cannot name them", async () => {
@@ -246,11 +248,13 @@ describe("the session directory through Org", () => {
     expect(org.createSession).toHaveBeenCalledWith(expect.anything(), { id: SID, person: { name: "Ada Lovelace", email: "ada@example.com" }, analyticsUserId: USER });
   });
 
-  it("POST /sessions from an agent: parent is the caller's own session; role is a member's only", async () => {
+  it("POST /sessions from an agent: Org puts it under the caller unless the body names a parent; role is a member's only", async () => {
     const org = { createSession: vi.fn(async () => ({ ok: true, session: row(), place: null, duplicate: false })) };
     const { call } = setup({ org });
     await call("POST", "/sessions", { body: { title: "child" }, identity: agent });
-    expect(org.createSession).toHaveBeenCalledWith(expect.objectContaining({ kind: "agent" }), { title: "child", parent: OTHER });
+    expect(org.createSession).toHaveBeenCalledWith(expect.objectContaining({ kind: "agent" }), { title: "child" });
+    await call("POST", "/sessions", { body: { title: "child", parent: null }, identity: agent });
+    expect(org.createSession).toHaveBeenLastCalledWith(expect.objectContaining({ kind: "agent" }), { title: "child", parent: null });
     const role = await call("POST", "/sessions", { body: { role: "start" }, identity: agent });
     expect(role.status).toBe(403);
     await call("POST", "/sessions", { body: { role: "start" } });
@@ -487,6 +491,50 @@ describe("the writes through the inbox (spec 37.2, 40.2)", () => {
     const w = setup(again);
     const first = await w.call("POST", `/sessions/${SID}/asks/ak_0123456789ab/answer`, { body: { decision: "allow" }, headers: { "idempotency-key": "a1" } });
     expect(first).toEqual({ status: 202, body: { accepted: true, id: up.entries[0]!.entry.id } });
+  });
+});
+
+describe("Inspect's reads (design 026, 6.4 and 7.3)", () => {
+  const p = expect.objectContaining({ subject: MEMBER });
+
+  it("events: callId, before (a cursor or a seq) and raw pass to the log; before with after or tailTurns is refused", async () => {
+    const log = { events: vi.fn(async () => ({ ok: true, events: [], lastSeq: 9, cursor: "e1.2.0", earlier: null, gaps: [{ seq: 3, reason: "blob_missing" }] })) };
+    const { call } = setup({ log });
+    const r = await call("GET", `/sessions/${SID}/events?callId=toolu_01&before=40&raw=true&limit=50`);
+    expect(r).toEqual({ status: 200, body: { events: [], lastSeq: 9, cursor: "e1.2.0", earlier: null, gaps: [{ seq: 3, reason: "blob_missing" }] } });
+    expect(log.events).toHaveBeenCalledWith({ callId: "toolu_01", before: 40, raw: true, limit: 50 }, p);
+    await call("GET", `/sessions/${SID}/events?before=e1.2.4`);
+    expect(log.events).toHaveBeenLastCalledWith({ before: "e1.2.4" }, p);
+    for (const bad of ["before=x", "before=5&after=e1.2.4", "before=5&tailTurns=2", "raw=yes"]) {
+      expect((await call("GET", `/sessions/${SID}/events?${bad}`)).status).toBe(400);
+    }
+    expect(log.events).toHaveBeenCalledTimes(2);
+  });
+
+  it("usage: the log's tokens as the principal", async () => {
+    const usage = { total: { turns: 0, inputTokens: 0, outputTokens: 0, reasoningTokens: 0, cachedTokens: 0, cacheWriteTokens: 0 }, turns: [], more: false };
+    const log = { usage: vi.fn(async () => ({ ok: true, usage, lastSeq: 2 })) };
+    const { call } = setup({ log });
+    expect(await call("GET", `/sessions/${SID}/usage`)).toEqual({ status: 200, body: { usage, lastSeq: 2 } });
+    expect(log.usage).toHaveBeenCalledWith(undefined, p);
+  });
+
+  it("computer: Org judges the session first, then the Computer answers its read", async () => {
+    const org = { getSession: vi.fn(async (_p: Principal, id: string) => (id === SID ? { ok: true, session: row() } : { ok: false, code: "session_not_found" })) };
+    const { call, stub } = setup({ org });
+    (stub.computerApi as ReturnType<typeof vi.fn>).mockResolvedValue({ status: 200, body: { computer: { machine: null, thread: null } } });
+    expect(await call("GET", `/sessions/${SID}/computer`)).toEqual({ status: 200, body: { computer: { machine: null, thread: null } } });
+    expect(stub.computerApi).toHaveBeenCalledWith(ORG, expect.anything(), { op: "session.computer", sessionId: SID });
+    expect((await call("GET", `/sessions/${OTHER}/computer`)).status).toBe(404);
+    expect(stub.computerApi).toHaveBeenCalledTimes(1);
+  });
+
+  it("GET /sessions passes parent and archived=all", async () => {
+    const org = { listSessions: vi.fn(async () => ({ ok: true, sessions: [], nextCursor: null })) };
+    const { call } = setup({ org });
+    await call("GET", `/sessions?archived=all&parent=${SID}&order=active`);
+    expect(org.listSessions).toHaveBeenCalledWith(p, { archived: "all", parent: SID, order: "active" });
+    expect((await call("GET", "/sessions?archived=some")).status).toBe(400);
   });
 });
 

@@ -1,123 +1,107 @@
-// The tools a thread's agent has on the work it belongs to (work 118, section
-// 41): see the work, wrap itself into a track or start one, say it is ready or
-// needs the person, propose done, record a result and its review summary, tell
-// its track. Each is one call to the public API (work.ts, cloud.ts); Org
-// decides what applies, and a refusal comes back as the tool's failed result.
+// What a thread says about itself (design 026 5.2, 5.4, 8.1): it needs the
+// person (need_you, withdraw_need), it has something for them (mark_ready),
+// it is finished (propose_done), and what it made (add_result,
+// review_summary). Each is one call to the public API (work.ts, cloud.ts),
+// anchored to the tool call that made it (anchor.ts); Org decides what
+// applies, and a refusal comes back as the tool's failed result.
 //
 // Invariants: an agent proposes and marks, it never decides for a person: a
-// refusal is told, never worked around; every write carries the tool call's id.
+// refusal is told, never worked around; every write carries the tool call's
+// id; each acts on the caller's own thread, never on another.
 
 import { createHash } from 'node:crypto';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
 import reviewJson from '../../schema/review.v1.json' with { type: 'json' };
-import { CloudError } from './cloud.js';
-import { trackOf } from './spawn.js';
-import { sessionOf } from './threads.js';
+import { mintId } from '../session-ids.js';
+import { type MutationArgs, NEED_OPTIONS_MAX } from './mutation-table.js';
 import { tool, type CalvinTool } from './tool.js';
-import { answer, keyOf, notFor, said, TID, type Work, workId } from './work.js';
-
-const MAX_LIST_CHARS = 60_000;
+import { answer, keyOf, mutate, type Work } from './work.js';
 
 /** `{ head, parts }` of a review summary: the SDK's schema (sdks/typescript/src/computer/review.ts), from the copy its `npm run schema` writes here. */
 export const reviewSummary = z.fromJSONSchema(reviewJson as z.core.JSONSchema.JSONSchema) as z.ZodObject;
 
-/** Org refused for a thread or a choice that is not this agent's: the case a proposal is for. */
-const notMine = (e: unknown) => e instanceof CloudError && ['refused', 'not_found', 'forbidden'].includes(e.code);
+const always = { alwaysLoad: true };
+
+/** need_you's arguments as `thread.attention` takes them: `recommend` named by its label, sent as its index. */
+export function needArgs(sid: string, a: { what: string; options?: Array<{ label: string; then?: string }>; recommend?: string; holds?: string }): MutationArgs['thread.attention'] {
+  const options = a.options?.length
+    ? // biome-ignore lint/suspicious/noThenProperty: a need option's `then` is the mutation table's field (NeedOption)
+      a.options.map((o) => ({ label: o.label.trim(), ...(o.then?.trim() ? { then: o.then.trim() } : {}) }))
+    : undefined;
+  let recommend: number | undefined;
+  if (a.recommend?.trim()) {
+    recommend = options?.findIndex((o) => o.label === a.recommend!.trim()) ?? -1;
+    if (recommend < 0) throw new Error('`recommend` is the label of one of the options');
+  }
+  return { sid, what: a.what, ...(options ? { options } : {}), ...(recommend !== undefined ? { recommend } : {}), ...(a.holds?.trim() ? { holds: a.holds.trim() } : {}) };
+}
 
 export function workTools(w: Work): CalvinTool[] {
   const own = () => w.session().id;
   const tools = [
-    tool('list_work', 'The work you can see: the open tracks and threads, with their ids, names and marks. Read it before placing, telling or starting something.', {}, () =>
-      answer('could not list the work', async () => {
-        const text = JSON.stringify(await w.api.call('GET', '/work/overview'), null, 1);
-        return text.length > MAX_LIST_CHARS ? `${text.slice(0, MAX_LIST_CHARS)}\n[cut]` : text;
-      }),
-    ),
     tool(
-      'track_this',
-      'Make this thread a track: use it when the work has grown into several threads or will run for days. This thread becomes the track\'s first thread. The person can undo it, and an undo sticks.',
-      { name: z.string().min(1).max(200).optional().describe('The track\'s name; omit to let it be named from the work') },
-      ({ name }, call) => {
-        const no = notFor(w, 'track_this', { track: false });
-        if (no) return Promise.resolve(said(no, true));
-        return answer('not made a track', async () => {
-          const tid = workId('trk');
-          await w.api.call('POST', '/work/tracks', { body: { tid, agentSessionId: workId('cs'), sid: own(), ...(name ? { name } : {}) }, key: keyOf(call) });
-          return `This thread is now in the new track ${tid}.`;
-        });
-      },
-    ),
-    tool(
-      'start_track',
-      'From the start box only, in your first turn: start a track for what the person asked, instead of answering in this thread. `message` is the track\'s first message; this thread is removed.',
-      { name: z.string().min(1).max(200).optional().describe('The track\'s name'), message: z.string().min(1).max(20_000).describe('What the track is asked to do') },
-      ({ name, message }, call) => {
-        const no = notFor(w, 'start_track', { track: false });
-        if (no) return Promise.resolve(said(no, true));
-        return answer('no track started', async () => {
-          const tid = workId('trk');
-          await w.api.call('POST', '/work/tracks', { body: { tid, agentSessionId: workId('cs'), firstInput: message, ...(name ? { name } : {}) }, key: keyOf(call) });
-          return `Started the track ${tid}; this thread is removed. End your turn.`;
-        });
-      },
-    ),
-    tool(
-      'place_thread',
-      'Put a thread in a track. A track\'s agent places threads into its own track. A session the start box opened places itself into one of its owner\'s open tracks, once, in its first turn. ' +
-        'Where the thread is not yours to move, this proposes the move to the person instead.',
+      'need_you',
+      'Say this thread cannot go on with something until the person decides or does it: `what`, in one line, as they read it on their home. Call it before you end a turn that asks them to ' +
+        'approve, choose or answer (a spec or plan to approve, a question): nothing else raises it, and a question left only in your reply goes unseen. ' +
+        `Give up to ${NEED_OPTIONS_MAX} \`options\` when the answer is a choice (each a short label and, optionally, what it leads to), \`recommend\` the one you would pick, and say in \`holds\` what waits on the answer. ` +
+        'Do not go on with what it holds until they answer. You may have more than one open; each stays open until they answer or you withdraw it (withdraw_need). Returns the need\'s id.',
       {
-        thread: z.string().optional().describe('The thread: a session id (cs_…) or its Slack link; omit for this thread'),
-        track: z.string().regex(TID).optional().describe('The track (trk_…); omit for this session\'s own track'),
+        what: z.string().min(1).max(500).describe('One line: what you need from the person'),
+        options: z
+          .array(
+            z.object({
+              label: z.string().min(1).max(80).describe('The choice, as a button reads'),
+              // biome-ignore lint/suspicious/noThenProperty: a need option's `then` is the mutation table's field (NeedOption)
+              then: z.string().max(300).optional().describe('What choosing it leads to'),
+            }),
+          )
+          .max(NEED_OPTIONS_MAX)
+          .optional()
+          .describe('The choices, when the answer is one; omit for a free reply. A free reply is always possible.'),
+        recommend: z.string().optional().describe('The label of the option you recommend'),
+        holds: z.string().max(300).optional().describe('What does not proceed until this is answered'),
       },
-      ({ thread, track }, call) =>
-        answer('not placed', async () => {
-          const sid = thread ? await sessionOf(w, thread) : own();
-          const trackId = track ?? (await trackOf(w));
-          if (!trackId) throw new Error('name the track (trk_…); list_work shows them');
-          try {
-            await w.api.call('PUT', `/work/threads/${sid}/track`, { body: { trackId }, key: keyOf(call) });
-            return `Placed ${sid} in ${trackId}.`;
-          } catch (e) {
-            if (sid === own() || !notMine(e)) throw e;
-            const what = `Move this thread into the track`;
-            await w.api.call('POST', '/work/proposals', { body: { proposalId: workId('prp'), kind: 'move', target: sid, what, args: { trackId } }, key: keyOf(call, 'propose') });
-            return `Proposed to the person: move ${sid} into ${trackId}. It moves when they accept.`;
-          }
+      (a, call) =>
+        answer('not raised', async () => {
+          const r = await mutate(w, 'thread.attention', needArgs(own(), a), { key: keyOf(call) });
+          const id = r?.value?.needId;
+          return typeof id === 'string' ? `Raised the need ${id}; it stays open until the person answers or you withdraw it.` : 'Marked as needing the person.';
+        }),
+      always,
+    ),
+    tool(
+      'withdraw_need',
+      'Withdraw a need you raised that no longer matters (you found the answer, or the work it held went another way). `why` in one line, shown to the person.',
+      { need: z.string().describe('The need\'s id (nd_…), as need_you returned it'), why: z.string().max(300).optional() },
+      ({ need, why }, call) =>
+        answer('not withdrawn', async () => {
+          await mutate(w, 'need.withdraw', { needId: need.trim(), ...(why?.trim() ? { why: why.trim() } : {}) }, { key: keyOf(call) });
+          return `Withdrew ${need.trim()}.`;
         }),
     ),
     tool(
       'mark_ready',
-      'Say this thread has something for the person to look at: the work is done, or you found something they should review (a bug, a risk, an answer to check). `what` in one line, as they will read it in the list. Name the result (from add_result) when there is one; a pull request result marks the thread ready by itself.',
+      'Tell the person this thread has something for them to look at: the work is done, or you found something they should review (a bug, a risk, an answer to check). `what` in one line, as they will read it. Name the result (from add_result) when there is one; a pull request result marks the thread ready by itself.',
       { what: z.string().min(1).max(500).describe('One line: what is ready'), result: z.string().optional().describe('The result\'s id (res_…)') },
       ({ what, result }, call) =>
         answer('not marked ready', async () => {
-          await w.api.call('PUT', `/work/threads/${own()}/ready`, { body: { what, ...(result ? { resultId: result } : {}) }, key: keyOf(call) });
+          await mutate(w, 'thread.ready', { sid: own(), what, ...(result ? { resultId: result } : {}) }, { key: keyOf(call) });
           return 'Marked ready.';
         }),
-    ),
-    tool(
-      'need_you',
-      'Say this thread cannot go on without the person: `what` they must decide or do, in one line. Call it before you end a turn that asks them to approve, choose or answer (a spec or plan to approve, a question): nothing else marks the thread, and a question left in your reply goes unseen in the list. It clears when they answer.',
-      { what: z.string().min(1).max(500).describe('One line: what you need from the person') },
-      ({ what }, call) =>
-        answer('not marked', async () => {
-          await w.api.call('PUT', `/work/threads/${own()}/attention`, { body: { what }, key: keyOf(call) });
-          return 'Marked as needing the person.';
-        }),
+      always,
     ),
     tool(
       'propose_done',
-      'Propose that this thread, or its track, is done: `what` was achieved, in one line. The person accepts or dismisses; you never mark done yourself.',
-      { what: z.string().min(1).max(500).describe('One line: what was done'), target: z.enum(['thread', 'track']).optional().describe('`thread` (the default) or `track`') },
-      ({ what, target }, call) =>
+      'Say this thread\'s work is finished: it shows as finished, not confirmed, and the person marks it Done or tells you more. `outcome`: what was achieved, in one line. Done is theirs; you never mark it yourself.',
+      { outcome: z.string().min(1).max(500).optional().describe('One line: what was done') },
+      ({ outcome }, call) =>
         answer('not proposed', async () => {
-          const on = target === 'track' ? await trackOf(w) : own();
-          if (!on) throw new Error('this session is in no track');
-          await w.api.call('POST', '/work/proposals', { body: { proposalId: workId('prp'), kind: 'done', target: on, what }, key: keyOf(call) });
-          return `Proposed done for the ${target ?? 'thread'}; the person decides.`;
+          await mutate(w, 'proposal.create', { proposalId: mintId('prp'), kind: 'done', target: own(), what: outcome?.trim() || 'Finished' }, { key: keyOf(call) });
+          return 'Proposed done; the person decides.';
         }),
+      always,
     ),
     tool(
       'add_result',
@@ -126,10 +110,11 @@ export function workTools(w: Work): CalvinTool[] {
       { kind: z.enum(['pr', 'changes', 'preview', 'file', 'document']), ref: z.string().min(1).max(2000), title: z.string().min(1).max(300) },
       ({ kind, ref, title }, call) =>
         answer('result not added', async () => {
-          const id = workId('res');
-          const r = await w.api.call('PUT', `/work/results/${id}`, { body: { sid: own(), kind, ref, title }, key: keyOf(call) });
+          const id = mintId('res');
+          const r = await mutate(w, 'result.add', { resultId: id, sid: own(), kind, ref, title }, { key: keyOf(call) });
           return `Added the result ${r?.value?.resultId ?? id}.`;
         }),
+      always,
     ),
     tool(
       'review_summary',
@@ -142,22 +127,9 @@ export function workTools(w: Work): CalvinTool[] {
       { result: z.string().describe('The result\'s id (res_…) of the pull request'), ...reviewSummary.shape },
       ({ result, ...summary }, call) =>
         answer('summary not saved', async () => {
-          await w.api.call('PUT', `/work/results/${result}/review`, { body: summary, key: keyOf(call) });
+          await mutate(w, 'review.save', { resultId: result, ...summary } as MutationArgs['review.save'], { key: keyOf(call) });
           return 'Saved the review summary.';
         }),
-    ),
-    tool(
-      'tell_track',
-      'Tell the agent of the track this thread is in something it should know: a finding, a blocker, that you are done. It arrives there as a message.',
-      { message: z.string().min(1).max(100_000) },
-      ({ message }, call) => {
-        const no = notFor(w, 'tell_track', { track: false });
-        if (no) return Promise.resolve(said(no, true));
-        return answer('not told', async () => {
-          await w.api.call('POST', '/work/tell-track', { body: { message }, key: keyOf(call) });
-          return 'Told the track.';
-        });
-      },
     ),
   ];
   return tools as CalvinTool[];
@@ -172,7 +144,7 @@ export function workTools(w: Work): CalvinTool[] {
 export async function fileResult(w: Work, cwd: string, f: { path: string; title?: string; filename: string }): Promise<void> {
   const ref = f.path.startsWith(`${cwd}/`) ? f.path.slice(cwd.length + 1) : await keep(cwd, f.path, f.filename);
   const kind = /\.(md|mdx|txt|pdf|docx?|html?)$/i.test(f.filename) ? 'document' : 'file';
-  await w.api.call('PUT', `/work/results/${workId('res')}`, { body: { sid: w.session().id, kind, ref, title: f.title ?? f.filename }, key: `file:${kind}:${ref}` });
+  await mutate(w, 'result.add', { resultId: mintId('res'), sid: w.session().id, kind, ref, title: f.title ?? f.filename }, { key: `file:${kind}:${ref}` });
 }
 
 /** A copy of `file` in the workspace's `.sent/`; its path there, relative to `cwd`. */

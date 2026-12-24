@@ -199,12 +199,13 @@ describe('TurnEvents', () => {
     te.delivered(trace(1));
     te.pushed(false);
     te.delivered(trace(2));
-    te.pushed(true);
+    te.pushed(true, 'agent');
     sdk.result('toolu_1');
     te.ended(false);
     const events = await out();
     const [steer] = named(events, 'prompt.pushed').filter((e) => e.data.steer);
-    expect(steer).toMatchObject({ trace_id: trace(2).id, turn_id: named(events, 'turn.started')[0].turn_id });
+    expect(steer).toMatchObject({ trace_id: trace(2).id, turn_id: named(events, 'turn.started')[0].turn_id, data: { by: 'agent' } });
+    expect(named(events, 'prompt.pushed')[0]!.data.by).toBe('person');
     expect(named(events, 'turn.started')).toHaveLength(1);
   });
 

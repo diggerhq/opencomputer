@@ -344,7 +344,7 @@ describe('Session: who prompts wait on (work 112)', () => {
 });
 
 const { Inbox } = await import('./harness/claude/inbox.js');
-const { APP_NOTE } = await import('./role-notes.js');
+const APP_NOTE = (await import('./role-notes.js')).noteText(false);
 
 describe('Session: the role note (role-notes.ts)', () => {
   const work = { api: { call: async () => ({}) }, session: () => ({ id: 'cs_1' }) };

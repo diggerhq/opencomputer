@@ -1,4 +1,4 @@
-import { useContext, useState } from 'react'
+import { useContext, useEffect, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, Navigate } from 'react-router-dom'
 import { WorkSkeleton } from '@/components/work-skeleton'
@@ -34,6 +34,7 @@ import {
   getComputerSessions,
 } from './computer-api'
 import ComputerPage from './Computer'
+import { heldAbout, holdAbout } from '@/lib/held-session'
 import { arrivalDecision, type Arrival } from './arrival'
 import { useCreditState } from '@/hooks/useCreditState'
 import { usePlanReturn } from '@/hooks/usePlanReturn'
@@ -75,6 +76,11 @@ function useArrival(enabled: boolean): Arrival {
     retry: false,
     refetchOnMount: 'always',
   })
+  const user = useContext(AuthContext)?.user
+  const inUse = enabled && sessions.isFetchedAfterMount && sessionCount > 0
+  useEffect(() => {
+    if (user && inUse) holdAbout(user, { used: true })
+  }, [user, inUse])
   if (!enabled) return 'work'
   // A cached empty list must not count until this visit has read it. A later
   // refetch keeps the last answer, so setup does not flash back on.
@@ -116,7 +122,7 @@ function Onboarding() {
       <header className="flex h-14 shrink-0 items-center px-3">
         <AccountMenu side="bottom" />
       </header>
-      <div className="mx-auto flex w-full max-w-3xl flex-1 flex-col px-4 py-6">
+      <div className="mx-auto flex w-full max-w-3xl flex-1 flex-col px-4 py-6 xl:max-w-6xl">
         <ComputerPage />
       </div>
     </div>
@@ -137,7 +143,10 @@ export default function ProjectsHome({ list = false }: { list?: boolean }) {
   // The computer override no longer reopens setup for a workspace that has
   // already been used. It follows the same arrival as the default.
   const followArrival = !list && computerEnabled && !redirectToAutomations
-  const arrival = useArrival(followArrival)
+  // This device has already seen the server say so: straight to work, whose
+  // paywall guard still sends an unpaid organization back here.
+  const usedBefore = Boolean(user && heldAbout(user)?.used)
+  const arrival = useArrival(followArrival && !usedBefore)
   // No plan and no live trial: setup until it pays, whatever else is true
   // (169). Before the automations redirect, which the paywall would only
   // send back here. Stripe's return to setup stays on it until the plan is in.
@@ -233,6 +242,8 @@ export default function ProjectsHome({ list = false }: { list?: boolean }) {
   // list. Explicit /automations visits always keep the list. Everyone else
   // with a computer lands on work, or on setup when the server has never
   // seen a session or a project. Decided here, before any app shell.
+  if (followArrival && usedBefore && !credit.settled && !planReturn.pending)
+    return <Navigate to="/computer/work" replace />
   if (paywalled && !credit.settled) return <WorkSkeleton />
   if (paywalled && (credit.needsPlan || planReturn.pending))
     return <Onboarding />

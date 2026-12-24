@@ -5,10 +5,14 @@ import type { Channel, Principal, UploadRequest } from '@opencomputer/sdk/comput
 
 export type Location = {
   thread: string | null
+  // An old `/k/<trk>` link (design 026 5.10): resolved to the thread the track became, by its `wasTrack`.
   track: string | null
+  // Where in the thread to land (`?at=<seq>`, and `?call=<id>` when known): scrolled to and marked.
+  at: number | null
+  call: string | null
   // The result open over the main area (S9, S10).
   result: string | null
-  // The start box (S5).
+  // Home with its box focused (`/new`).
   start: boolean
 }
 
@@ -36,6 +40,12 @@ export interface Host {
     choices?: { id: string; label: string }[]
   }): void
   badge(count: number): void
+  // The surface has rendered (desktop only): the shell goes back to the
+  // bundle before a new one that never says so (work 186).
+  ready?(): void
+  // Whether a reload would lose something, an upload under way (desktop only):
+  // the shell reloads the page to update it, and waits while it would.
+  busy?(busy: boolean): void
   openExternal(url: string): void
   // Ends the session, where the host owns it (desktop only; the web tab's
   // account menu signs out there).
@@ -63,6 +73,14 @@ export interface Host {
   // which opens only for someone who could open it anyway. None in the Mac
   // app, whose addresses are its own.
   link?(loc: Location): string
+  // Opens Inspect (work 026, 4.4), on a thread when one is given, at the call
+  // or the event named: the web tab's own page. None in the Mac app.
+  inspect?(threadId: string | null, at?: { seq?: number | null; call?: string | null }): void
+  // The shell's own build (web only): whether the server now serves a newer one, and loading it.
+  build?: {
+    newer(): Promise<boolean>
+    reload(): void
+  }
   // Where the host keeps what is open: the URL on the web.
   location: {
     get(): Location
@@ -74,6 +92,8 @@ export interface Host {
 export const NOWHERE: Location = {
   thread: null,
   track: null,
+  at: null,
+  call: null,
   result: null,
   start: false,
 }
