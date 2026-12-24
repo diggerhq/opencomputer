@@ -647,7 +647,8 @@ export function createSurface(o: SurfaceOptions) {
     },
     // Elsewhere (work 181): the person says only that it is not for this thread; a place is found.
     // PROTOTYPE: words in common stand in for the model that will read this conversation and the open threads.
-    elsewhere(from: string, input: string) {
+    // `passage`: a highlighted passage (work 185); what this conversation is about is weighed without it.
+    elsewhere(from: string, input: string, opt: { passage?: string } = {}) {
       const key = `${Date.now()}`
       const put = (f: Partial<Filed>) => {
         const mine = get().filed[from] ?? []
@@ -657,7 +658,7 @@ export function createSurface(o: SurfaceOptions) {
       put({})
       setTimeout(() => {
         const words = (t: string) => new Set(t.toLowerCase().match(/[a-z0-9]{4,}/g) ?? [])
-        const said = words(input)
+        const said = words(opt.passage ?? input)
         const hit = actions
           .places(from)
           .map((t) => ({ t, n: [...words(t.title)].filter((w) => said.has(w)) }))
@@ -669,9 +670,12 @@ export function createSurface(o: SurfaceOptions) {
         }
         const s = get().rows.session.get(from)?.settings
         const here = get().rows.session.get(from)
-        const related = [...words(`${here?.title ?? ''} ${here?.lastText ?? ''}`)].some((w) => said.has(w))
+        // A passage was said here, so its own words are in this conversation: weigh only the title then.
+        const related = [...words(opt.passage ? (here?.title ?? '') : `${here?.title ?? ''} ${here?.lastText ?? ''}`)].some((w) => said.has(w))
         const id = actions.start(input, { open: false, parent: related ? from : null, settings: { model: s?.model ?? undefined, effort: s?.effort ?? undefined } })
         set({ sentFrom: { ...get().sentFrom, [`${id}:${input}`]: from } })
+        // PROTOTYPE: the agent names its thread (work 177); here the passage stands in.
+        if (opt.passage) actions.rename(id, opt.passage.length > 48 ? `${opt.passage.slice(0, 47)}…` : opt.passage)
         put({ id, started: true, why: related ? 'It follows from this conversation' : 'Nothing open covers it' })
       }, 1400)
     },

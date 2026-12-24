@@ -121,7 +121,7 @@
       "reason": null,
       "forced": null
      },
-     "lastText": "The layout is in PR #42: plan card, invoice table and the card form.",
+     "lastText": "The layout is in PR #42: plan card, invoice table and the card form. To see it in the desktop app, quit it and open it again: the desktop app only picks up a new UI the next time it starts.",
      "context": {
       "usedTokens": null,
       "windowTokens": null
@@ -1691,7 +1691,7 @@
      "type": "message.completed",
      "actor": null,
      "data": {
-      "text": "The layout is in PR #42: plan card, invoice table and the card form."
+      "text": "The layout is in PR #42: plan card, invoice table and the card form. To see it in the desktop app, quit it and open it again: the desktop app only picks up a new UI the next time it starts."
      }
     },
     {
