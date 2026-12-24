@@ -63,11 +63,11 @@ describe('redriveSent', () => {
 
 describe("redriveSent, when a row cannot settle or a copy is not this session's", () => {
   const files: FileLog = { sessionId: 'cs_x', record: () => undefined, find: () => undefined, recent: () => [], started: () => true };
-  const copyOf = async (id: string, sessionId?: string) => {
+  const copyOf = async (id: string, sessionId?: string, person = {}) => {
     writeFileSync(path.join(cwd, 'f.png'), 'png!');
     const c = await checkAndCopy(path.join(cwd, 'f.png'), cwd, id, '');
     if (!('copy' in c)) throw new Error('no copy');
-    await writeMeta(c.copy, { attachmentId: id, eventId: 'ev_A', turnId: 'tu_1', name: 'f.png', mimetype: 'image/png', bytes: 4, sessionId });
+    await writeMeta(c.copy, { attachmentId: id, eventId: 'ev_A', turnId: 'tu_1', name: 'f.png', mimetype: 'image/png', bytes: 4, sessionId, ...person });
     return c.copy;
   };
 
@@ -116,6 +116,31 @@ describe("redriveSent, when a row cannot settle or a copy is not this session's"
     expect(late).not.toHaveBeenCalled();
     expect(existsSync(copy)).toBe(false);
   });
+
+  it("a person's Slack file that ends not stored tells the agent nothing: it never sent it", async () => {
+    const copy = await copyOf('at_8123456789abcdef', 'cs_x', { author: 'user:usr_ann', external: { surfaceId: 'sf_cccccccccccccccc', url: 'https://acme.slack.com/files/U1/F1/f.png' } });
+    const late = vi.fn();
+    const api: CloudApi = { call: async (method) => (method === 'GET' ? { attachments: [] } : method === 'PUT' ? { attachment: { state: 'failed', note: 'x' } } : {}) };
+    await redriveSent(cwd, files, api, () => {}, late);
+    expect(existsSync(copy)).toBe(false);
+    expect(late).not.toHaveBeenCalled();
+  });
+
+  it("a person's Slack file whose row the list holds is failed when its create fails again", async () => {
+    await copyOf('at_9123456789abcdef', 'cs_x', { author: 'user:usr_ann', external: { surfaceId: 'sf_cccccccccccccccc', url: 'https://acme.slack.com/files/U1/F1/f.png' } });
+    const calls: string[] = [];
+    const api: CloudApi = {
+      call: async (method, route) => {
+        calls.push(`${method} ${route}`);
+        if (method === 'GET') return { attachments: [{ id: 'at_9123456789abcdef', state: 'uploading' }] };
+        if (method === 'PUT') throw new CloudError(403, 'forbidden', 'no scope');
+        return {};
+      },
+    };
+    await redriveSent(cwd, files, api);
+    expect(calls).toContain('POST /sessions/cs_x/attachments/at_9123456789abcdef/fail');
+  });
+
   it('a re-driven copy whose rows list did not load, and whose fail answers 409 (attached already), is dropped and not reported unstored', async () => {
     const copy = await copyOf('at_8a23456789abcdef', 'cs_x');
     const meta = JSON.parse(readFileSync(path.join(path.dirname(copy), 'meta.json'), 'utf8'));

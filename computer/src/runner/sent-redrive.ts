@@ -40,7 +40,8 @@ export async function redriveSent(cwd: string, files: FileLog, api: CloudApi, up
   const held = new Set(copies.map((c) => c.meta.attachmentId));
   const notStored = (m: SentMeta, reason: string) => {
     log.warn(`send_file: ${m.attachmentId} not stored on re-drive: ${reason}`);
-    late(`send_file: ${m.name}, sent before the runner restarted, could not be stored for the app (${reason}).`);
+    // A person's Slack file (slack-files.ts) is not one the agent sent: nothing to tell it.
+    if (!m.external) late(`send_file: ${m.name}, sent before the runner restarted, could not be stored for the app (${reason}).`);
   };
   const runs: Promise<unknown>[] = copies.map(async ({ copy, meta: m }) => {
     uploading(1);
@@ -49,6 +50,8 @@ export async function redriveSent(cwd: string, files: FileLog, api: CloudApi, up
       if (m.redriven) {
         // Stored after all (the last pass's upload landed after it was cut short): nothing to tell.
         if (['ready', 'attached'].includes(rows?.get(m.attachmentId) ?? '')) return void (settled = true);
+        // A person's Slack file whose row was never made gets none (store-upload.ts): its chip stays the link.
+        if (m.external && rows && !rows.has(m.attachmentId)) return void (settled = true);
         const reason = 'the upload was cut short twice';
         const f = await failRow(api, files.sessionId, m, reason);
         settled = !!f;
@@ -56,7 +59,8 @@ export async function redriveSent(cwd: string, files: FileLog, api: CloudApi, up
         return;
       }
       await writeMeta(copy, { ...m, redriven: true });
-      const o = await uploadToStore(api, files.sessionId, m, copy);
+      // A row the list holds was made by the pass cut short; an unread list may hold it too: `fail` it if the upload fails.
+      const o = await uploadToStore(api, files.sessionId, m, copy, { created: rows ? rows.has(m.attachmentId) : true });
       settled = o.ok || o.rowFailed;
       if (!o.ok && o.rowFailed) notStored(m, o.reason);
     } finally {

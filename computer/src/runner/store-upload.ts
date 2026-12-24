@@ -14,7 +14,10 @@
 //   `complete` first; otherwise it starts from the first byte (an upload is one
 //   signed PUT of the whole file);
 // - the session's key goes only to the API (cloud.ts); the signed URL is
-//   fetched with the headers the store gave and no credential.
+//   fetched with the headers the store gave and no credential;
+// - a person's Slack file (`external`, slack-files.ts) is created with its
+//   author, `external` and Slack ids; a 403 for one (the organization's
+//   `slackFiles: 'link'`) makes no row, failed or not.
 
 import { createReadStream } from 'node:fs';
 import { stat } from 'node:fs/promises';
@@ -52,7 +55,7 @@ const since = (t: number) => Math.round(performance.now() - t);
 const final = (e: unknown) => e instanceof CloudError && e.status >= 400 && e.status < 500 && ![408, 409, 429].includes(e.status);
 
 /** One try: row, bytes, complete (or `complete` first when `at.bytesDone`). Throws why it did not land. */
-async function once(api: CloudApi, sessionId: string, m: SentMeta, copy: string, put: typeof fetch, at: { bytesDone: boolean }): Promise<StoreOutcome & { ok: true }> {
+async function once(api: CloudApi, sessionId: string, m: SentMeta, copy: string, put: typeof fetch, at: { bytesDone: boolean; created?: boolean }): Promise<StoreOutcome & { ok: true }> {
   const route = `/sessions/${enc(sessionId)}/attachments/${enc(m.attachmentId)}`;
   let t = performance.now();
   if (at.bytesDone) {
@@ -64,7 +67,9 @@ async function once(api: CloudApi, sessionId: string, m: SentMeta, copy: string,
     at.bytesDone = false;
     t = performance.now();
   }
-  const made = await api.call('PUT', route, { body: { name: m.name, mimetype: m.mimetype, bytes: m.bytes, eventId: m.eventId, turnId: m.turnId } });
+  const person = m.external ? { author: m.author ?? null, external: m.external, ...(m.slack ? { slack: m.slack } : {}) } : {};
+  const made = await api.call('PUT', route, { body: { name: m.name, mimetype: m.mimetype, bytes: m.bytes, eventId: m.eventId, turnId: m.turnId, ...person } });
+  at.created = true;
   const create = since(t);
   // The creator's PUT of a `failed` row reopens it as `uploading`, and a `deleted` one is refused (`create` in the
   // store's attachments.ts), so the PUT answers `uploading`, or `ready`/`attached` when the bytes landed already.
@@ -125,10 +130,16 @@ const failed = (f: FailOutcome, reason: string, quota?: string): StoreOutcome =>
     ? { ok: true, ms: { create: 0, bytes: 0, complete: 0 } }
     : { ok: false, reason: f === 'deleted' ? 'the file was removed' : reason, ...(quota && { quota }), rowFailed: !!f };
 
-/** The file into the store, up to three tries; a failure fails the row. Never throws. */
-export async function uploadToStore(api: CloudApi, sessionId: string, m: SentMeta, copy: string, o: { fetch?: typeof fetch; sleep?: Sleep } = {}): Promise<StoreOutcome> {
+/**
+ * The file into the store, up to three tries; a failure fails the row. `created`: the row is known to exist already (a
+ * re-drive), so a person's file whose create fails again is still failed. Never throws.
+ */
+export async function uploadToStore(api: CloudApi, sessionId: string, m: SentMeta, copy: string, o: { fetch?: typeof fetch; sleep?: Sleep; created?: boolean } = {}): Promise<StoreOutcome> {
   const sleep = o.sleep ?? nap;
-  const at = { bytesDone: false };
+  const at: { bytesDone: boolean; created?: boolean } = { bytesDone: false, created: o.created };
+  // A person's Slack file whose row was never made stays without one (the chip stays the link, as under `slackFiles:
+  // link`, which a create that never got an answer cannot tell from `copy`): `fail` would make a row with no `external`.
+  const fail = (reason: string): Promise<FailOutcome> => (m.external && !at.created ? Promise.resolve('failed') : failRow(api, sessionId, m, reason, sleep));
   let reason = '';
   for (let i = 0; i < STORE_TRIES; i++) {
     if (!(await stat(copy).catch(() => undefined))) {
@@ -140,11 +151,13 @@ export async function uploadToStore(api: CloudApi, sessionId: string, m: SentMet
     } catch (e) {
       reason = why(e);
       if (e instanceof CloudError && e.code === 'attachment_quota') {
-        return failed(await failRow(api, sessionId, m, reason, sleep), reason, quotaOf(e));
+        return failed(await fail(reason), reason, quotaOf(e));
       }
+      // A person's Slack file the organization keeps in Slack (`slackFiles: 'link'`): no row, the app keeps the link.
+      if (m.external && e instanceof CloudError && e.status === 403 && e.reason === 'slack_files_link') return { ok: false, reason, rowFailed: true };
       if (final(e)) break;
       if (i < STORE_TRIES - 1) await sleep(BACKOFF_MS[i] ?? 4_000);
     }
   }
-  return failed(await failRow(api, sessionId, m, reason, sleep), reason);
+  return failed(await fail(reason), reason);
 }

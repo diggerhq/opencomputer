@@ -1,10 +1,10 @@
-import { useContext, useEffect, useState } from 'react'
-import type { Attachment, AttachmentShared } from '@opencomputer/sdk/computer'
+import { useContext } from 'react'
+import type { AttachmentShared } from '@opencomputer/sdk/computer'
 import { cn } from '@/lib/utils'
-import { useSurface } from '../hooks'
 import { MessageFile, MessageImage } from './Attachments'
 import { formatBytes, isImage, SessionContext } from './attachment-rules'
-import { fileView, nextRead } from './file-state'
+import { fileView } from './file-state'
+import { useRow } from './use-row'
 import { I } from './icons'
 import { Rich } from './Rich'
 
@@ -13,50 +13,6 @@ import { Rich } from './Rich'
 // before its bytes are stored, so it starts as a placeholder; the store's row
 // is read again every REFETCH_MS until it is attached or failed (piece 7 pushes
 // it instead), and an id still with no row ten minutes after it was sent says "not available".
-
-// The store's row, read until it settles (`undefined` until the first read
-// lands), and when it was last read. A failed read keeps the last row and is
-// tried again. A settled row (shown or deleted, never failed: the store reopens
-// a failed row when the runner uploads it again) is kept for the page's life, so a file scrolled
-// back into the virtualised list draws at once, with no read.
-type Read = { row: Attachment | null | undefined; now: number }
-const settledRows = new Map<string, Attachment>()
-function useRow(sid: string, id: string, at: string): Read {
-  const surface = useSurface()
-  const key = `${sid}/${id}`
-  const [read, setRead] = useState<Read>(() => ({ row: settledRows.get(key), now: Date.now() }))
-  useEffect(() => {
-    if (!sid || settledRows.has(key)) return
-    let gone = false
-    let timer: ReturnType<typeof setTimeout> | undefined
-    let row: Attachment | null | undefined
-    let misses = 0
-    const again = async () => {
-      const next = await surface.attachment(sid, id).then(
-        (r) => r,
-        () => undefined,
-      )
-      if (gone) return
-      const now = Date.now()
-      if (next === undefined) misses++
-      else {
-        misses = 0
-        row = next
-      }
-      setRead({ row, now })
-      const wait = nextRead(row, at, now, misses)
-      if (wait === undefined) {
-        if (row) settledRows.set(key, row)
-      } else timer = setTimeout(() => void again(), wait)
-    }
-    void again()
-    return () => {
-      gone = true
-      clearTimeout(timer)
-    }
-  }, [surface, sid, id, at, key])
-  return read
-}
 
 // The title names the file in the app; the download keeps the file's extension.
 const withExt = (title: string, name: string) => {

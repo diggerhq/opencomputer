@@ -5,7 +5,9 @@ import { cn } from '@/lib/utils'
 import { useS, useSurface } from '../hooks'
 import type { ItemAttachment } from '../store/transcript'
 import { formatBytes, isImage, SessionContext } from './attachment-rules'
+import { fileView } from './file-state'
 import { I } from './icons'
+import { useRow } from './use-row'
 
 // Files on messages (work 126): the chips under a composer while they upload,
 // and the chips on a sent message. An image is shown as a thumbnail: from the
@@ -217,10 +219,60 @@ export function MessageFile({ a, sending }: { a: ItemAttachment; sending: boolea
   )
 }
 
-export function MessageAttachments({ attachments, sending, className }: { attachments: ItemAttachment[]; sending: boolean; className?: string }) {
+// A person's Slack file (design 022 5.3): a chip that opens it in Slack until the store's row is readable, then the
+// file itself. One the agent did not take the turn of never gets a row, and stays a link; so does one that failed.
+// `at`: when its message was recorded; a row not seen within the hour after it is not looked for again (use-row.ts).
+export function SlackFileChip({ a, at }: { a: ItemAttachment & { external: { url: string } }; at: string }) {
+  const surface = useSurface()
+  const sid = useContext(SessionContext)
+  const { row, now } = useRow(sid, a.id, at, true)
+  if (fileView(row, at, now).state === 'shown') return isImage(a) ? <MessageImage a={a} sending={false} /> : <MessageFile a={a} sending={false} />
+  const url = a.external.url
+  // Only Slack's https pages are opened; the schema takes any string.
+  if (!/^https:\/\//.test(url))
+    return (
+      <span className={CHIP} data-slot="slack-file" title={a.name}>
+        <span className="text-muted-foreground flex-none">{I.file}</span>
+        <span className="min-w-0 flex-1 truncate">{a.name}</span>
+        <span className="text-muted-foreground flex-none">Slack</span>
+      </span>
+    )
+  return (
+    <a
+      href={url}
+      target="_blank"
+      rel="noopener noreferrer"
+      className={cn(CHIP, 'hover:bg-background outline-none focus-visible:focus-ring')}
+      title={`Open ${a.name} in Slack`}
+      data-slot="slack-file"
+      onClick={(e) => {
+        // The Mac app does not navigate away from itself: Slack opens in the browser.
+        if (surface.host.platform !== 'desktop') return
+        e.preventDefault()
+        surface.openExternal(url)
+      }}
+    >
+      <span className="text-muted-foreground flex-none">{I.file}</span>
+      <span className="min-w-0 flex-1 truncate">{a.name}</span>
+      <span className="text-muted-foreground flex-none">Slack</span>
+      <span className="text-muted-foreground flex-none">{I.out}</span>
+    </a>
+  )
+}
+
+// `at`: when the message was recorded, for a person's Slack file (SlackFileChip).
+export function MessageAttachments({ attachments, sending, at, className }: { attachments: ItemAttachment[]; sending: boolean; at?: string; className?: string }) {
   return (
     <div className={cn('flex flex-wrap gap-1.5', className)} data-slot="message-attachments">
-      {attachments.map((a) => (isImage(a) ? <MessageImage key={a.id} a={a} sending={sending} /> : <MessageFile key={a.id} a={a} sending={sending} />))}
+      {attachments.map((a) =>
+        a.external && at ? (
+          <SlackFileChip key={a.id} a={{ ...a, external: a.external }} at={at} />
+        ) : isImage(a) ? (
+          <MessageImage key={a.id} a={a} sending={sending} />
+        ) : (
+          <MessageFile key={a.id} a={a} sending={sending} />
+        ),
+      )}
     </div>
   )
 }

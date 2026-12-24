@@ -25,6 +25,10 @@ import { inspectReply, withToolIO } from './demo-inspect'
 // uploads part way and stops; one named "large" is refused as too large.
 // A file the agent sends (a message asking for a chart, demo-turn.ts) has no
 // row at first, then one uploading, then attached after SHARED_MS.
+// People's Slack files (design 022 5.3): the billing thread's first message
+// came from Slack with a photo, and the agent took that turn, so its row is
+// attached; a later message there with a file was a turn the agent let pass,
+// so the file has no row and stays a link to Slack.
 
 const replies = recording.replies as Record<string, unknown>
 const json = (status: number, body: unknown) =>
@@ -112,10 +116,52 @@ async function upload(url: string, req: UploadRequest): Promise<Response> {
   return new Response(null, { status: 200 })
 }
 
+// The billing thread, its Slack message whose turn the agent took, and the Slack surface.
+const BILLING = 'cs_zt3hr4eb8m5m5zp7'
+const TAKEN = 'ev_cs_zt3hr4eb8m5m5zp7_1_1'
+const SLACK_SURFACE = 'sf_demo0slack00001'
+const slackFile = (id: string, name: string): AttachmentRef => ({
+  id,
+  name,
+  mimetype: 'image/png',
+  bytes: 212_480,
+  external: { surfaceId: SLACK_SURFACE, url: `https://acme.slack.com/files/U07IGOR/F${id.slice(-6).toUpperCase()}/${name}` },
+})
+const TAKEN_FILE = slackFile('at_demo_wboard', 'whiteboard.png')
+const SILENT_FILE = slackFile('at_demo_oldinv', 'old-invoice.png')
+// Copied long ago: the store's row is attached.
+shared.set(TAKEN_FILE.id, { file: TAKEN_FILE, at: 0 })
+
+type Recorded = { id: string; seq: number; createdAt: string; type: string; data: Record<string, unknown> } & Record<string, unknown>
+// The silent turn after the billing thread's recorded one: a Slack message with a file, and no reply.
+function silentTurn(last: Recorded): Recorded[] {
+  const at = '2026-11-26T18:20:00.000Z'
+  const turnId = 'tn_demo0silent0'
+  const base = { sessionId: BILLING, createdAt: at, actor: null }
+  const slack = { id: 'usr_igor', name: null, via: 'slack', client: null }
+  return [
+    { ...base, id: 'ev_demo_silent_1', seq: last.seq + 1, turnId, type: 'message.received', actor: slack, data: { input: 'the old invoice mock, for whoever picks this up', ifBusy: 'queue', delivery: 'started', attachments: [SILENT_FILE], surfaceId: SLACK_SURFACE } },
+    { ...base, id: 'ev_demo_silent_2', seq: last.seq + 2, turnId: null, type: 'session.status_changed', data: { from: 'idle', to: 'running' } },
+    { ...base, id: 'ev_demo_silent_3', seq: last.seq + 3, turnId, type: 'turn.started', data: { turn: { trigger: 'message' } } },
+    { ...base, id: 'ev_demo_silent_4', seq: last.seq + 4, turnId, type: 'turn.completed', data: {} },
+    { ...base, id: 'ev_demo_silent_5', seq: last.seq + 5, turnId: null, type: 'session.status_changed', data: { from: 'running', to: 'idle' } },
+  ]
+}
+
 function withFiles(recorded: unknown): unknown {
-  const r = recorded as { events?: { id: string; data: Record<string, unknown> }[] }
+  const r = recorded as { events?: Recorded[]; lastSeq?: number; cursor?: string }
   if (!r?.events) return recorded
-  return { ...r, events: r.events.map((e) => (e.id === WITH_FILES ? { ...e, data: { ...e.data, attachments: FILES } } : e)) }
+  const events = r.events.map((e) =>
+    e.id === WITH_FILES
+      ? { ...e, data: { ...e.data, attachments: FILES } }
+      : e.id === TAKEN
+        ? { ...e, actor: { ...(e.actor as object), via: 'slack' }, data: { ...e.data, attachments: [TAKEN_FILE], surfaceId: SLACK_SURFACE } }
+        : e,
+  )
+  if (!events.some((e) => e.id === TAKEN)) return { ...r, events }
+  const more = silentTurn(events[events.length - 1])
+  const lastSeq = more[more.length - 1].seq
+  return { ...r, events: [...events, ...more], lastSeq, cursor: `e1.1.${lastSeq}` }
 }
 
 function reply(path: string, empty: boolean): Response {
@@ -188,7 +234,7 @@ const logOf = (sid: string) => {
     logs.set(sid, (log = { seq, cursor: `e1.0.${seq}` }))
   }
   if (!log) {
-    const recorded = replies[`/sessions/${sid}/events`] as
+    const recorded = withFiles(replies[`/sessions/${sid}/events`]) as
       | { cursor: string; events: { seq: number }[] }
       | undefined
     const seq = Math.max(0, ...(recorded?.events.map((e) => e.seq) ?? []))

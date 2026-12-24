@@ -144,6 +144,8 @@ export interface SettingsEntry {
 export type SlackAccessDefault = "open" | "owner";
 export interface OrgSettings {
   apiAccessDefault: "owner" | "org";
+  /** People's Slack files (design 022, 5.3): copied into the store when the agent takes their turn (`copy`), or never (`link`). */
+  slackFiles: "copy" | "link";
   /** CI runners (work 168, org/ci-settings.ts). */
   ci: OrgCiSettings;
 }
@@ -156,7 +158,7 @@ export interface OrgCiSettings {
   overflowCapUsd: number;
 }
 /** `PATCH /settings`: any field, and any field of `ci`. */
-export type OrgSettingsPatch = { apiAccessDefault?: OrgSettings["apiAccessDefault"]; ci?: OrgCiSettings };
+export type OrgSettingsPatch = { apiAccessDefault?: OrgSettings["apiAccessDefault"]; slackFiles?: OrgSettings["slackFiles"]; ci?: OrgCiSettings };
 /** `GET /sessions`'s query, as today, plus `slackThread`. */
 export interface ListQuery {
   owner?: string;

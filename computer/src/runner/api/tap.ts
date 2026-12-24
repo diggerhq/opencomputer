@@ -27,6 +27,7 @@ import type { HarnessEvent } from '../harness/types.js';
 import { SILENT } from '../system-prompt.js';
 import { Anchors } from '../anchor.js';
 import { Asks } from './asks.js';
+import { type PersonFile, TakenFiles, type Waiting } from './person-files.js';
 import { Files, type FileLog } from './files.js';
 import { PreparingCalls } from './preparing.js';
 import { Subagents } from './subagents.js';
@@ -47,6 +48,8 @@ export interface SentFrom {
   attachments?: ApiAttachment[];
   /** The surface it was typed on (design 022 3.1), from the `api` frame; absent: no surface sent it. */
   surfaceId?: string;
+  /** A Slack message's files (design 022 5.3, slack-files.ts): entries on its `message.received`, copied when the agent takes the turn. */
+  personFiles?: PersonFile[];
   /** No person wrote it (026 5.7): who did, as the model is told (not-the-persons.ts); absent: a person. */
   sender?: string;
 }
@@ -60,6 +63,8 @@ export interface TapHost {
   /** A turn ended (called off Session.endTurn): the api delivers what waits. */
   idle(): void;
   now?: () => number;
+  /** The agent took the turn people's Slack files came with: they are copied into the store (slack-files.ts). */
+  copyPersonFiles?(files: Waiting[]): void;
 }
 
 /** SessionHooks.api: what Session calls. */
@@ -106,10 +111,11 @@ const count = (n: number | undefined) => Math.max(0, Math.round(n ?? 0));
 
 /**
  * Where a message came from, as its `message.received` records them (design 022 7.1): its files and the surface it was
- * typed on, as the `api` frame carried it. No file of it is a Slack one until work 150 piece 8.
+ * typed on, as the `api` frame carried it. Its files are the session's own uploads, then people's Slack files with
+ * `external` (design 022 5.3).
  */
-export const messageOrigin = (from?: Pick<SentFrom, 'attachments' | 'surfaceId'>): Pick<EventDataOf<'message.received'>, 'attachments' | 'surfaceId'> => ({
-  attachments: (from?.attachments ?? []).map((a) => ({ ...a, external: null })),
+export const messageOrigin = (from?: Pick<SentFrom, 'attachments' | 'surfaceId' | 'personFiles'>): Pick<EventDataOf<'message.received'>, 'attachments' | 'surfaceId'> => ({
+  attachments: [...(from?.attachments ?? []).map((a) => ({ ...a, external: null })), ...(from?.personFiles ?? []).map((p) => p.ref)],
   surfaceId: from?.surfaceId ?? null,
 });
 
@@ -144,6 +150,8 @@ export class Tap implements SessionTap {
   /** Why the running turn is being stopped, where the api asked. */
   cancelling?: 'interrupted' | 'withdrawn';
   private steers: { actor: Actor; seq: number }[] = []; // delivered to the running turn, not yet taken: `turn.steered` waits for the next request
+  /** People's Slack files waiting for the agent to take their turn (design 022 5.3). */
+  private personFiles = new TakenFiles((files) => this.h.copyPersonFiles?.(files));
 
   constructor(
     readonly log: SessionLog,
@@ -201,6 +209,13 @@ export class Tap implements SessionTap {
     return this.h.now?.() ?? Date.now();
   }
 
+  /** A message's `message.received`, appended; its Slack files wait for the agent to take `turnId`. Its seq (0 when refused). */
+  private received(data: EventDataOf<'message.received'>, turnId: string, actor: Actor, from?: SentFrom): number {
+    const e = this.appended('message.received', data, turnId, actor);
+    if (e) this.personFiles.received(e.id, turnId, from?.personFiles, data.delivery === 'steered');
+    return e?.seq ?? 0;
+  }
+
   /** Append one event; returns its seq (0 when the log refused it). */
   append(type: string, data: unknown, turnId: string | null = this.cur?.id ?? null, actor: Actor | null = null): number {
     return this.appended(type, data, turnId, actor)?.seq ?? 0;
@@ -245,7 +260,7 @@ export class Tap implements SessionTap {
     if (steer && this.cur) {
       if (from?.recorded) return;
       const named = from?.turnId ? { messageId: from.turnId } : {};
-      const seq = this.append('message.received', { input: text, ifBusy: 'steer', delivery: 'steered', interruptedTurnIds: [], declinedAskIds: [], ...named, ...messageOrigin(from) }, this.cur.id, actor);
+      const seq = this.received({ input: text, ifBusy: 'steer', delivery: 'steered', interruptedTurnIds: [], declinedAskIds: [], ...named, ...messageOrigin(from) }, this.cur.id, actor, from);
       this.steers.push({ actor, seq });
       return;
     }
@@ -255,16 +270,17 @@ export class Tap implements SessionTap {
     if (this.cur) this.cancelling ??= 'interrupted';
     if (!from?.recorded) {
       const ifBusy = from?.ifBusy ?? (interrupted.length ? 'interrupt' : 'steer');
-      this.append('message.received', { input: text, ifBusy, delivery: 'started', interruptedTurnIds: interrupted, declinedAskIds: [], ...messageOrigin(from) }, id, actor);
+      this.received({ input: text, ifBusy, delivery: 'started', interruptedTurnIds: interrupted, declinedAskIds: [], ...messageOrigin(from) }, id, actor, from);
     }
+    if (this.next && this.next !== id) this.personFiles.moved(this.next, id); // the one it replaces never begins
     this.next = id;
   }
 
   replied(text: string, slackUser: string | undefined, declined: string[], from?: SentFrom): number {
     const actor = from?.actor ?? this.h.actorOf(slackUser);
     const named = from?.turnId ? { messageId: from.turnId } : {};
-    const data = { input: text, ifBusy: from?.ifBusy ?? 'steer', delivery: 'steered', interruptedTurnIds: [], declinedAskIds: declined, ...named, ...messageOrigin(from) };
-    const seq = this.append('message.received', data, this.turnId(), actor);
+    const data = { input: text, ifBusy: from?.ifBusy ?? 'steer', delivery: 'steered' as const, interruptedTurnIds: [], declinedAskIds: declined, ...named, ...messageOrigin(from) };
+    const seq = this.received(data, this.turnId(), actor, from);
     this.steers.push({ actor, seq });
     return seq;
   }
@@ -276,6 +292,7 @@ export class Tap implements SessionTap {
     this.next = this.woke = undefined;
     this.syncSettings();
     this.cur = { id, started: this.now(), texts: [], firstTokenMs: null };
+    this.personFiles.steeredInto(id); // the steers the last turn did not take: the harness starts this one with them
     const { model, effort, mode } = this.h.settings(); // speed is the session's only (session.updated), not a turn's
     this.append('turn.started', { model, effort, mode, trigger: by ? 'subagent' : 'message', subagentId: by ?? null }, id);
     this.setStatus(this.asks.openIds().length ? 'waiting' : 'running');
@@ -320,6 +337,7 @@ export class Tap implements SessionTap {
   }
 
   private closeTurn() {
+    if (this.cur) this.personFiles.ended(this.cur.id); // not taken: its Slack files stay links
     this.cur = this.cancelling = undefined;
     this.steers = []; // not taken before the turn ended: the harness starts the next turn with them
     this.preparing.clear();
@@ -378,6 +396,7 @@ export class Tap implements SessionTap {
         if (e.phase === 'first_token' && t && t.firstTokenMs === null) t.firstTokenMs = count(this.now() - t.started);
         // Claude Code says nothing when it takes a steer in (/tmp/build084/claude-steer-signal-noreplay.ndjson): its next request carries it.
         if (e.phase === 'start' && t) for (const s of this.steers.splice(0)) this.append('turn.steered', { messageSeq: s.seq }, t.id, s.actor);
+        if (e.phase === 'start' && t) this.personFiles.steeredInto(t.id);
         return;
       case 'block':
         if (e.kind === 'tool' && e.phase === 'start' && e.name) this.preparing.start(e.id, e.name);
@@ -404,6 +423,7 @@ export class Tap implements SessionTap {
         t.silent = false;
         t.texts.push(text);
         this.append('message.completed', { blockId, parentCallId: null, text }, turnId);
+        this.personFiles.taken(t.id);
         return;
       }
       case 'thinking': {
@@ -426,6 +446,7 @@ export class Tap implements SessionTap {
         this.calls.set(e.id, c);
         const input = clip(e.input);
         this.anchors.started(c.callId, owner, this.append('tool.started', { ...this.callData(c), input: input.value, inputTruncated: input.truncated }, owner));
+        this.personFiles.taken(owner);
         return;
       }
       case 'tool_result': {

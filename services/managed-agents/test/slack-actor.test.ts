@@ -356,6 +356,28 @@ describe("the Slack actor: commands, buttons, held messages", () => {
     expect(await inSlack(org, (exec) => exec("SELECT COUNT(*) AS n FROM session_context"))).toEqual([{ n: 0 }]);
   });
 
+  it("hands a held message's Slack file objects to the next turn with its poster, and an old row's names only (design 022 5.3)", async () => {
+    const org = "org_held_files";
+    await linked(org);
+    const key = "T1:C1:650.1";
+    const sid = await sessionIdFor(key);
+    await slackOf(org).accept(message({ text: "start", ts: "650.1" }));
+    await settled(org);
+    const photo = { id: "F0001", name: "photo.png", mimetype: "image/png", size: 10, url: "https://files.slack.com/files-pri/T1-F0001/photo.png", permalink: "https://acme.slack.com/files/U2/F0001/photo.png" };
+    await inSlack(org, (exec) => {
+      exec("INSERT INTO session_context (key, user_id, ts, text, files, at) VALUES (?, 'U2', '650.2', 'look', ?, ?)", key, JSON.stringify([photo]), Date.now());
+      exec("INSERT INTO session_context (key, user_id, ts, text, files, at) VALUES (?, 'U3', '650.3', 'older', ?, ?)", key, JSON.stringify(["notes.txt"]), Date.now());
+      return [];
+    });
+    await slackOf(org).accept(message({ text: "go on", ts: "650.4", thread: "650.1" }));
+    await settled(org);
+    const last = (await callsOf(logOf(sid))).at(-1)!.args[1] as { body: { slack: { context: { messages: unknown[] }[] } } };
+    expect(last.body.slack.context[0]!.messages).toEqual([
+      { name: "<@U2>", ts: "650.2", text: "look", files: ["photo.png"], slackFiles: [photo], by: "user:slack:T1:U2" },
+      { name: "<@U3>", ts: "650.3", text: "older", files: ["notes.txt"] },
+    ]);
+  });
+
   it("makes a prompt's button an answer entry naming the ask", async () => {
     const org = "org_button";
     await linked(org);
