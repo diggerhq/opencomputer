@@ -14,8 +14,14 @@ export function edgeUrl(isPackaged: boolean): string {
 export const COMPUTER_API_PREFIX = '/api/managed-agents/computer'
 export const LIVE_PATH = `${COMPUTER_API_PREFIX}/live`
 
-/** Ed25519 public key (PEM) that signs a fetched UI bundle's manifest; empty: fetched bundles are never used. */
-export const UI_BUNDLE_KEY: string = __OC_UI_KEY__
+/**
+ * Ed25519 public key (PEM) that signs a fetched UI bundle's manifest; empty:
+ * fetched bundles are never used. An unpackaged run has none unless a test
+ * gives it one: production's UI must not replace the one being worked on.
+ */
+export function uiBundleKey(isPackaged: boolean): string {
+  return isPackaged ? __OC_UI_KEY__ : (process.env.OC_UI_KEY ?? '')
+}
 export const UPDATE_URL: string = __OC_UPDATE_URL__
 
 /**

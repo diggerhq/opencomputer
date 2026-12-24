@@ -14,11 +14,11 @@
 //   wrote, so a mutation may call another through `runMutation` and pass its refusal on.
 // The envelope (the `Idempotency-Key`, the publish) is `Org.mutate`'s, not a mutation's.
 //
-// Files: thread.ts, track.ts (40.7), doc.ts (doc.save, read.set, pref.set), result.ts, proposal.ts,
-// undo.ts; table.ts the names, routes and argument shapes clients send by; outcome.ts the shapes.
+// Files: thread.ts, track.ts (the names older clients send), doc.ts (doc.save, read.set, pref.set), result.ts, proposal.ts,
+// undo.ts, need.ts; table.ts the names, routes and argument shapes clients send by; outcome.ts the shapes.
 // Shared by them: args.ts (argument checks, `byFor`), changes.ts (`Changes`, which writes field
 // changes with their effects and makes every op's `fields` and `inverse`; undo.ts replays them),
-// done.ts, places.ts, anchor.ts, remove-session.ts, track-agent.ts.
+// done.ts, anchor.ts, remove-session.ts.
 
 import type { Principal } from "../../../auth/principal.js";
 import type { EdgeFacts } from "../contract.js";
@@ -30,6 +30,7 @@ import { DOC_MUTATIONS } from "./doc.js";
 import { RESULT_MUTATIONS } from "./result.js";
 import { PROPOSAL_MUTATIONS } from "./proposal.js";
 import { UNDO_MUTATIONS } from "./undo.js";
+import { NEED_MUTATIONS } from "./need.js";
 import type { MutationName } from "./table.js";
 
 export { applied, refuse, refuseKeeping, type MutationFn, type MutationOutcome, type MutationRefusal } from "./outcome.js";
@@ -42,6 +43,7 @@ export const MUTATIONS: Record<MutationName, MutationFn> = {
   ...RESULT_MUTATIONS,
   ...PROPOSAL_MUTATIONS,
   ...UNDO_MUTATIONS,
+  ...NEED_MUTATIONS,
 };
 
 /** Run one mutation by name. A refusal leaves no write behind. */

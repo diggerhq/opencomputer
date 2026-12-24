@@ -71,6 +71,8 @@ export function computerApiRouteFamily(suffix: string): string {
   switch (third) {
     case "capabilities":
     case "aside":
+    case "usage":
+    case "computer":
       return "sessions";
     case "interrupt":
     case "compact":

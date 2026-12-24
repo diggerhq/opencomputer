@@ -328,6 +328,8 @@ import { SessionLogDurableObject } from "../actors/session-log/durable-object.js
 // Kept for the class that exists in production; removed with a deleted_classes migration (org/work-index.ts).
 import { WorkIndexDurableObject } from "../actors/org/work-index.js";
 import { OrgDurableObject } from "../actors/org/durable-object.js";
+import type { OrgRpc } from "../actors/org/contract.js";
+import type { ActorEnv } from "../actors/addresses.js";
 import { SlackDurableObject } from "../actors/slack/durable-object.js";
 import { CiQueueDurableObject } from "../actors/ci-queue/durable-object.js";
 import type { ComputerEdgeEnv } from "../actors/computer/config.js";
@@ -887,6 +889,35 @@ async function operatorComputer(
     return json({ ...woken.status, error: woken.reply.error ?? "wake failed" }, { status: woken.reply.status });
   }
   return json(woken.status, { status: woken.reply.status });
+}
+
+/**
+ * An operator reads one organization's Org store whole (work 174), to rehearse the things migration
+ * on a copy: `{schema, tables}`, the statements that made the store and every row. It holds what
+ * the organization's people wrote and read (names, emails, thread titles, agent text), so it is
+ * behind the operator secret, refused when that is unset, and GET only: it writes nothing. To be
+ * removed with the old UI.
+ */
+async function operatorOrgExport(
+  request: Request,
+  env: Env & PlatformEnv,
+): Promise<Response> {
+  if (request.method !== "GET") {
+    return problem(405, "method_not_allowed", "Method not allowed");
+  }
+  const refused = await operatorRefusal(request, env);
+  if (refused) return refused;
+  const accountId = new URL(request.url).searchParams.get("account_id");
+  if (!accountId || accountId.length > 200 || !/^[A-Za-z0-9_-]+$/.test(accountId)) {
+    return problem(400, "invalid_account_id", "A valid account_id is required");
+  }
+  const orgs = (env as unknown as Partial<ActorEnv>).ORGS;
+  if (!orgs) return problem(503, "not_configured", "Organizations are not configured");
+  const dump = await (orgs.getByName(accountId) as unknown as OrgRpc).exportStore();
+  if ("error" in dump) {
+    return problem(413, "too_large", `This organization's store is more than one export carries (${dump.limit} characters); nothing was returned`);
+  }
+  return json(dump, { headers: { "cache-control": "no-store" } });
 }
 
 async function backfillSessionIndex(
@@ -10835,6 +10866,9 @@ export default {
           env as Env & PlatformEnv & ComputerEdgeEnv,
           url.pathname.endsWith("/wake") ? "wake" : "status",
         );
+      }
+      if (url.pathname === "/internal/org/export") {
+        return await operatorOrgExport(request, env as Env & PlatformEnv);
       }
       if (url.pathname === "/internal/ci-overflow/images") {
         return await operatorCiOverflowImages(request, env as Env & PlatformEnv & CiImageBuilderEnv);

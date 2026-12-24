@@ -1,39 +1,55 @@
 import type { Channel, ClientFrame, Principal, ServerFrame, UploadRequest } from '@opencomputer/sdk/computer'
 import type { Host, Location } from './host'
 import { NOWHERE } from './host'
+import { isInspect, openInspect } from './inspect/route'
 
 // The browser's host (spec 25): the dashboard's cookie, one socket per tab,
 // the URL as the location.
 
-// /<base>, /<base>/new, /<base>/t/<thread>, /<base>/k/<track>; ?r=<result> over any of them.
+// /<base> (home), /<base>/new, /<base>/t/<thread>?at=<seq>&call=<id>, and old /<base>/k/<track> links; ?r=<result> over any of them.
 const pathOf = (l: Location) =>
   l.thread ? `/t/${encodeURIComponent(l.thread)}` : l.track ? `/k/${encodeURIComponent(l.track)}` : l.start ? '/new' : ''
 
 /** The full address of a thread or track, without this tab's other parameters. */
 export function urlLink(base: string): NonNullable<Host['link']> {
-  return (l) => `${location.origin}${base}${pathOf(l)}${l.result ? `?r=${encodeURIComponent(l.result)}` : ''}`
+  return (l) => {
+    const q = params(new URLSearchParams(), l).toString()
+    return `${location.origin}${base}${pathOf(l)}${q ? `?${q}` : ''}`
+  }
+}
+
+const params = (q: URLSearchParams, l: Location) => {
+  for (const [k, v] of [
+    ['r', l.result],
+    ['at', l.at === null ? null : String(l.at)],
+    ['call', l.call],
+  ] as const)
+    if (v) q.set(k, v)
+    else q.delete(k)
+  return q
 }
 
 export function urlLocation(base: string): Host['location'] {
   const read = (): Location => {
     const rest = location.pathname.startsWith(base) ? location.pathname.slice(base.length) : ''
     const [, kind, id] = rest.split('/')
-    const result = new URLSearchParams(location.search).get('r')
+    const q = new URLSearchParams(location.search)
+    const thread = kind === 't' && id ? decodeURIComponent(id) : null
+    const at = thread ? Number.parseInt(q.get('at') ?? '', 10) : Number.NaN
     return {
       ...NOWHERE,
-      thread: kind === 't' && id ? decodeURIComponent(id) : null,
+      thread,
       track: kind === 'k' && id ? decodeURIComponent(id) : null,
+      at: Number.isFinite(at) ? at : null,
+      call: thread ? q.get('call') : null,
       start: kind === 'new',
-      result,
+      result: q.get('r'),
     }
   }
   const write = (l: Location) => {
     const path = pathOf(l)
     // Other parameters (the fake's switches) stay.
-    const q = new URLSearchParams(location.search)
-    if (l.result) q.set('r', l.result)
-    else q.delete('r')
-    const qs = q.toString()
+    const qs = params(new URLSearchParams(location.search), l).toString()
     return `${base}${path}${qs ? `?${qs}` : ''}`
   }
   return {
@@ -45,7 +61,10 @@ export function urlLocation(base: string): Host['location'] {
       else history.pushState(null, '', url)
     },
     onChange(cb) {
-      const on = () => cb(read())
+      // Inspect's addresses are not the surface's: it is not mounted there.
+      const on = () => {
+        if (!isInspect(base, location.pathname)) cb(read())
+      }
       addEventListener('popstate', on)
       return () => removeEventListener('popstate', on)
     },
@@ -153,6 +172,22 @@ export function xhrUpload(url: string, req: UploadRequest, o?: { credentials?: b
   })
 }
 
+// The page's entry script against the one the server serves now: a deploy names a new one.
+const ENTRY = /<script[^>]*type="module"[^>]*src="([^"]+)"/
+export function webBuild(): NonNullable<Host['build']> {
+  return {
+    async newer() {
+      const mine = document.querySelector('script[type="module"][src]')?.getAttribute('src')
+      if (!mine || import.meta.env.DEV) return false
+      const reply = await fetch(location.pathname, { cache: 'no-store', credentials: 'same-origin' })
+      if (!reply.ok) return false
+      const theirs = ENTRY.exec(await reply.text())?.[1]
+      return !!theirs && theirs !== mine
+    },
+    reload: () => location.reload(),
+  }
+}
+
 export function webHost(o: {
   principal: Principal
   name?: string
@@ -183,6 +218,8 @@ export function webHost(o: {
     connect: () => socketChannel(ws, ['oc.live.v1']),
     location: urlLocation(o.base),
     link: urlLink(o.base),
+    inspect: (thread, at) => openInspect(o.base, thread, at),
+    build: webBuild(),
     ...browserParts(),
   }
 }

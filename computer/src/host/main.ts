@@ -358,6 +358,11 @@ async function onGateway(m: GatewayToHost) {
       if (r) send(r.sock, { t: 'secrets', secrets: m.secrets } satisfies HostToRunner);
       return;
     }
+    case 'connection-granted': {
+      const r = runners.get(m.sessionKey);
+      if (r) send(r.sock, { t: 'connection-granted', service: m.service } satisfies HostToRunner);
+      return;
+    }
     case 'pushed':
       // Only a push to the branch forks start from fetches (not sessions' own sp/* branches).
       if (!workspacesEnabled()) return;

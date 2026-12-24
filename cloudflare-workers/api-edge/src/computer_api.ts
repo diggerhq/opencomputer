@@ -64,6 +64,9 @@ const COMPUTER_API_ROUTES: ReadonlyArray<{
     pattern: route(`/sessions/${SEG}/turns/${SEG}/cancel`),
   },
   { methods: new Set(["GET"]), pattern: route(`/sessions/${SEG}/events`) },
+  // Inspect's reads (work 026, 7.3): tokens per turn; the machine's state, never waking it.
+  { methods: new Set(["GET"]), pattern: route(`/sessions/${SEG}/usage`) },
+  { methods: new Set(["GET"]), pattern: route(`/sessions/${SEG}/computer`) },
   { methods: new Set(["GET"]), pattern: route(`/sessions/${SEG}/asks`) },
   { methods: new Set(["GET"]), pattern: route(`/sessions/${SEG}/asks/${SEG}`) },
   {
@@ -86,6 +89,8 @@ const COMPUTER_API_ROUTES: ReadonlyArray<{
     methods: new Set(["POST"]),
     pattern: route(`/sessions/${SEG}/subagents/${SEG}/stop`),
   },
+  // A session's connection ask (work 080): the caller's connections for a service, and a grant of one.
+  { methods: new Set(["GET", "POST"]), pattern: route(`/sessions/${SEG}/connections/${SEG}`) },
   // Secrets (docs/api/http/secrets.mdx).
   { methods: new Set(["GET"]), pattern: route("/secrets") },
   { methods: new Set(["GET"]), pattern: route(`/secrets/${SEG}/events`) },
@@ -165,6 +170,10 @@ const COMPUTER_API_ROUTES: ReadonlyArray<{
     scope: "work:write",
   },
   { methods: new Set(["POST"]), pattern: route(`/work/ops/${SEG}/undo`), scope: "work:write" },
+  // Design 026, 7.2: a thread's own document, a need's answer, and a line to the organisation.
+  { methods: new Set(["PUT"]), pattern: route(`/work/threads/${SEG}/doc`), scope: "work:write" },
+  { methods: new Set(["POST"]), pattern: route(`/work/needs/${SEG}/(?:answer|withdraw)`), scope: "work:write" },
+  { methods: new Set(["POST"]), pattern: route("/work/say"), scope: "work:write" },
 ];
 
 /** The socket of tracks and threads (spec 38), relative to the mount. */
@@ -279,6 +288,10 @@ const API_REQUEST_HEADERS = [
   // built for.
   "x-oc-trace",
   "x-oc-principal",
+  // Where a runner's tool call is in its log (design 026 5.1). Org believes them only of an agent, about its own session.
+  "x-oc-turn",
+  "x-oc-call",
+  "x-oc-seq",
 ];
 
 /** Response headers passed back from blue. */

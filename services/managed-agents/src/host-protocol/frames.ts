@@ -55,6 +55,8 @@ export type CalvinGatewayToHost =
   /** `models` replaces the whole map of the `welcome`. */
   | { t: "credentials"; credentials: CalvinHostCredentials; models?: Partial<Record<CalvinHarness, ModelRoute>> }
   | { t: "secrets"; sessionKey: string; secrets: SessionSecret[] }
+  /** Work 080: a connection was granted to a session from the app; its runner closes the matching connection ask. */
+  | { t: "connection-granted"; sessionKey: string; service: string }
   /** Work 077: a live session's model route changed. The host ignores sessions it does not run. */
   | { t: "model"; sessionKey: string; model: ModelRoute }
   /**

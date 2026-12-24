@@ -1,7 +1,7 @@
 // The feed's rows (spec section 35.1: `{ kind, id, version, …fields in camelCase }`).
 
-import type { MutationName } from "./mutation-table.js";
-import type { Session } from "./session-objects.js";
+import type { MutationName, NeedOption } from "./mutation-table.js";
+import type { Session, TurnCause } from "./session-objects.js";
 
 /** A principal as rows name it: `usr_…`, `agent:<session id>`, `rule:<name>`, `platform`. */
 export type By = string;
@@ -32,7 +32,69 @@ export interface SessionRow extends RowBase<"session">, Omit<Session, "id"> {
   blocked: boolean;
   inbox: InboxEntry[];
   machine: string;
+  /** No longer written once threads have parents (design 026 6.1): null until the field is removed. */
   role: null | "track" | "start";
+  // What `place` held, on the thread itself (design 026 6.1, 7.4). Absent on a row from a server that
+  // still sends `place` rows: read them through `placed` (derive.ts), which falls back to the place.
+  /** The thread it was started under or moved to; null: top-level. */
+  parentSession?: string | null;
+  /** Where it sorts in its group, newest first: when it was started or last moved, epoch milliseconds. Never its activity. */
+  position?: number;
+  placedBy?: By | null;
+  doneAt?: string | null;
+  doneBy?: By | null;
+  outcome?: string | null;
+  keep?: boolean;
+  broughtBackAt?: string | null;
+  earlierAt?: string | null;
+  /** When a top-level thread first had a thread under it or a result: it is listed under Things from then on. Never cleared. */
+  thingSince?: string | null;
+  /** The id of the track this thread was made from (`trk_…`), for old links and old callers. */
+  wasTrack?: string | null;
+}
+
+/** Where a need, a note, a result or a proposal was raised (design 026 5.1): written by the runner, never by the model. */
+export interface Anchor {
+  /** The sequence number of the tool call's `tool.started` event; the thread's last known one when the runner sent none. */
+  atSeq: number;
+  /** The harness's id for the tool call; null when the runner sent none. */
+  atCall: string | null;
+  turnId: string | null;
+}
+
+export type NeedState = "open" | "answered" | "withdrawn" | "void";
+
+/** How a need was answered: `option` an index into its options; `via` a pressed choice (`need.answer`) or a message in the thread. */
+export interface NeedAnswer {
+  option?: number;
+  text?: string;
+  via: "choice" | "reply";
+}
+
+/** A question that holds something until a person answers it or its thread withdraws it (design 026 5.2). `id` is `nd_…`. */
+export interface NeedRow extends RowBase<"need">, Anchor {
+  sessionId: string;
+  what: string;
+  /** At most four; null: a free reply is wanted. */
+  options: NeedOption[] | null;
+  /** The option the agent recommends, as an index into `options`. */
+  recommend: number | null;
+  /** What does not proceed until it is answered. */
+  holds: string | null;
+  state: NeedState;
+  answer: NeedAnswer | null;
+  answeredBy: By | null;
+  answeredAt: string | null;
+  createdAt: string;
+}
+
+/** One line to the person, holding nothing (design 026 5.3). Unseen while `atSeq` is past the person's `read.readSeq` of its thread. `id` is `nt_…`. */
+export interface NoteRow extends RowBase<"note">, Anchor {
+  sessionId: string;
+  what: string;
+  /** The result it points at. */
+  resultId: string | null;
+  createdAt: string;
 }
 
 /** `id` is the session's id. Times are epoch milliseconds. */
@@ -85,6 +147,11 @@ export interface ResultRow extends RowBase<"result"> {
   meta: Record<string, unknown> | null;
   /** A `pr` result: what the platform knows of the pull request. Null until GitHub has said anything. */
   pull: PullRecord | null;
+  /** The `add_result` call that made it (design 026 5.1); absent on a row from before results were anchored. */
+  atSeq?: number | null;
+  atCall?: string | null;
+  turnId?: string | null;
+  createdAt?: string;
 }
 
 export type MergeMethod = "squash" | "merge" | "rebase";
@@ -115,26 +182,30 @@ export interface ProposalRow extends RowBase<"proposal"> {
   what: string | null;
   args: Record<string, unknown> | null;
   state: "open" | "accepted" | "dismissed" | "void";
+  /** The call that raised it, once the runner sends anchors; before that, the thread's last sequence number. */
   atSeq: number | null;
+  atCall?: string | null;
+  turnId?: string | null;
 }
 
-/** `id` is the track's id. */
+/** `id` is the track's id; once Docs are keyed by thread (design 026 6.3), the top-level thread's, which `sessionId` then names. */
 export interface DocRow extends RowBase<"doc"> {
   trackId: string;
+  sessionId?: string;
   rev: number;
   text: string;
   /** Line ranges a person wrote: `[{ from, to, by }]`. */
   spans: { from: number; to: number; by: By }[];
 }
 
-/** `id` is `<member>:<sessionId>`. */
+/** `id` is the `sessionId` (the feed sends only the member's own); older fakes use `<member>:<sessionId>`. */
 export interface ReadRow extends RowBase<"read"> {
   member: string;
   sessionId: string;
   readSeq: number;
 }
 
-/** `id` is `<member>:<key>`. */
+/** `id` is the `key` (the feed sends only the member's own); older fakes use `<member>:<key>`. */
 export interface PrefRow extends RowBase<"pref"> {
   member: string;
   key: string;
@@ -149,18 +220,24 @@ export interface MachineRow extends RowBase<"machine"> {
 export interface OpRow extends RowBase<"op"> {
   at: number;
   by: By;
-  name: MutationName;
+  /** A mutation's name, or `route`: where what was said on home went (design 026 5.8). */
+  name: MutationName | "route";
   args: Record<string, unknown>;
   inverse: unknown;
   fields: unknown;
   sessionId: string | null;
   trackId: string | null;
+  /** The call that made the change, once the runner sends anchors. */
   atSeq: number | null;
+  atCall?: string | null;
+  turnId?: string | null;
+  /** What caused the turn it was made in (`TurnCause`). */
+  cause?: TurnCause | null;
   undoneBy: string | null;
 }
 
-export type Row = SessionRow | PlaceRow | TrackRow | ResultRow | ProposalRow | DocRow | ReadRow | PrefRow | MachineRow | OpRow;
+export type Row = SessionRow | PlaceRow | TrackRow | NeedRow | NoteRow | ResultRow | ProposalRow | DocRow | ReadRow | PrefRow | MachineRow | OpRow;
 export type RowKind = Row["kind"];
 export type RowOf<K extends RowKind> = Extract<Row, { kind: K }>;
 
-export const ROW_KINDS = ["session", "place", "track", "result", "proposal", "doc", "read", "pref", "machine", "op"] as const satisfies readonly RowKind[];
+export const ROW_KINDS = ["session", "place", "track", "need", "note", "result", "proposal", "doc", "read", "pref", "machine", "op"] as const satisfies readonly RowKind[];

@@ -13,8 +13,9 @@ import {
   useQuery,
   useQueryClient,
 } from '@tanstack/react-query'
-import { Ellipsis, Loader2 } from 'lucide-react'
+import { Ellipsis, Loader2, Mail } from 'lucide-react'
 import { Link } from 'react-router-dom'
+import { sendDesktopLink } from '@/api/client'
 import { ApiError } from '@/api/errors'
 import { ConfirmDialog } from '@/components/confirm-dialog'
 import { CopyCommand, CopyRow } from '@/components/copy-row'
@@ -44,6 +45,7 @@ import {
   trackAgentConnected,
   trackAgentFailed,
   trackAgentStepShown,
+  trackDesktopLink,
   trackLinked,
   trackLinkShown,
 } from './computer-analytics'
@@ -71,6 +73,7 @@ import {
   type SubscriptionProvider,
 } from './computer-api'
 import { agentSummary, linkedSlackUserLine } from './computer-state'
+import { isHandheld } from './handheld'
 import { OrgCoversYou } from './OrgFallbacks'
 
 /**
@@ -261,6 +264,21 @@ export function AgentSetup({
       0
   const creditsLead =
     !orgCovers && OFFER_CREDITS && !SELFHOST && !agent.subscription
+  // A phone or tablet can't run the connect command: setup offers a link to
+  // finish on a computer, with the usual step a tap away.
+  const [handheld] = useState(isHandheld)
+  const [onComputer, setOnComputer] = useState(false)
+  if (
+    handheld &&
+    !onComputer &&
+    !onDone &&
+    !SELFHOST &&
+    !orgCovers &&
+    !creditsLead &&
+    !agent.subscription
+  ) {
+    return <PhoneHandoff onSkip={() => setOnComputer(true)} />
+  }
 
   return (
     <>
@@ -361,6 +379,73 @@ export function AgentSetup({
         </div>
       ) : null}
     </>
+  )
+}
+
+/**
+ * Step 1 on a phone or tablet: an email with a link to finish on a computer,
+ * where the one connect command runs. "I'm on a computer" shows the usual
+ * step, for a guess that was wrong.
+ */
+function PhoneHandoff({ onSkip }: { onSkip: () => void }) {
+  useEffect(() => {
+    trackDesktopLink('shown')
+  }, [])
+  const send = useMutation({
+    mutationFn: sendDesktopLink,
+    onSuccess: (result) => trackDesktopLink(result.sent ? 'sent' : 'failed'),
+    onError: () => trackDesktopLink('failed'),
+  })
+  const sent = send.data?.sent === true
+  const failed = send.isError || send.data?.sent === false
+  return (
+    <div className="space-y-4">
+      <div>
+        <p className="text-foreground font-semibold">Finish on your computer</p>
+        <p className="mt-1 max-w-prose text-pretty">
+          Your agent runs on your own Claude or ChatGPT plan, connected with one
+          command in a terminal. We&apos;ll email you a link to pick up here on
+          your computer.
+        </p>
+      </div>
+      {sent ? (
+        <p role="status" className="text-foreground">
+          Sent. Open the email on your computer.
+        </p>
+      ) : (
+        <Button
+          size="lg"
+          onClick={() => send.mutate()}
+          disabled={send.isPending}
+        >
+          {send.isPending ? (
+            <Loader2 className="size-4 animate-spin" aria-hidden />
+          ) : (
+            <Mail className="size-4" aria-hidden />
+          )}
+          Email me the link
+        </Button>
+      )}
+      {failed && !sent ? (
+        <p role="alert">
+          Couldn&apos;t send the email. Open{' '}
+          <span className="text-foreground font-medium">
+            app.opencomputer.dev
+          </span>{' '}
+          on your computer to finish.
+        </p>
+      ) : null}
+      <button
+        type="button"
+        onClick={() => {
+          trackDesktopLink('skipped')
+          onSkip()
+        }}
+        className="text-muted-foreground decoration-muted-foreground/40 hover:text-foreground block text-sm underline underline-offset-4"
+      >
+        I&apos;m on a computer
+      </button>
+    </div>
   )
 }
 

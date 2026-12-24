@@ -192,7 +192,7 @@ export interface Harness {
   setSpeed(speed: Speed): Effect.Effect<void, Error>;
   stopTask(id: string): Effect.Effect<void, Error>;
   /** The session's title after a turn (work 093), where the harness names its own sessions (Codex). */
-  name?(): Promise<Naming | undefined>;
+  name?(current?: string): Promise<Naming | undefined>;
 }
 
 /**

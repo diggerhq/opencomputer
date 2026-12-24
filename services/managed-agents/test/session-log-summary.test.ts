@@ -110,8 +110,8 @@ describe("the summary slot", () => {
     expect(log.fakes.summaries.length).toBe(1);
     expect(log.fakes.summaries[0]).toMatchObject({ revision: 2, summary: { lastSeq: 5, status: "running", activeTurnId: null } });
     expect(log.fakes.summaries[0]!.occurrences).toEqual([
-      { epoch: 1, seq: 3, kind: "message.received", by: `user:${OWNER_ID}`, at: expect.any(Number) },
-      { epoch: 1, seq: 5, kind: "turn.completed", by: null, at: expect.any(Number) },
+      { epoch: 1, seq: 3, kind: "message.received", by: `user:${OWNER_ID}`, at: expect.any(Number), cause: null },
+      { epoch: 1, seq: 5, kind: "turn.completed", by: null, at: expect.any(Number), cause: null },
     ]);
     expect(await owes(log)).toBe(0);
     expect(await pending(log)).toEqual([]);

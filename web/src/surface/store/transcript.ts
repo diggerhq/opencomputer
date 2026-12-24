@@ -1,4 +1,4 @@
-import type { ApiEvent, Ask, AttachmentRef, InboxEntry, OpRow, Pending, PendingAttachment, Subagent } from '@opencomputer/sdk/computer'
+import type { ApiEvent, Ask, AttachmentRef, InboxEntry, NeedRow, OpRow, Pending, PendingAttachment, Subagent } from '@opencomputer/sdk/computer'
 import { sayFailure } from './failure-text'
 
 // Folds a session's events into what a conversation shows: people's messages,
@@ -37,9 +37,6 @@ export type Item =
   | { kind: 'subagents'; key: string; subs: SubRow[]; at: string }
   // A line that is not a message: a structural change, "Stopped", a failure.
   | { kind: 'line'; key: string; text: string; tone: 'muted' | 'error'; at: string; undo?: string; undone?: boolean }
-  // A track's threads, where they joined it, drawn as one group of rows. `ids`:
-  // their session ids, comma-joined, so an unchanged group compares equal.
-  | { kind: 'threads'; key: string; ids: string; at: string }
 
 // Where the person's own message is on its way to the agent (work 134). No
 // state: the agent has read it, and it is drawn where it did.
@@ -72,6 +69,23 @@ export type OpenBlock = { blockId: string; type: string; turnId: string; text: s
 
 const str = (v: unknown): string | null => (typeof v === 'string' ? v : null)
 
+/**
+ * What `need.answer` wrote as the person's message before work 179 (`Answering "<what>":` and their words), to
+ * those words, for each answered need of `needs`: the exact text it wrote from the need's stored answer, so
+ * that only those messages lose the prefix.
+ */
+export function answeredWords(needs: Iterable<NeedRow>): Map<string, string> {
+  const out = new Map<string, string>()
+  for (const n of needs) {
+    const a = n.answer
+    if (n.state !== 'answered' || !a) continue
+    const label = a.option !== undefined ? n.options?.[a.option]?.label : undefined
+    const words = label && a.text ? `${label}\n\n${a.text}` : (label ?? a.text)
+    if (words) out.set(`Answering "${n.what}":\n${words}`.trim(), words.trim())
+  }
+  return out
+}
+
 const withoutSlackHeader = (text: string | null): string | null =>
   text && text.replace(/^\[Slack: from [^\n]*\]\n?/gm, '').trim()
 
@@ -80,9 +94,16 @@ const withoutSlackHeader = (text: string | null): string | null =>
 // its messages (steps, thinking) is work, one line per run (see lines). A turn
 // is laid out in order as it goes, so nothing it does later moves what is drawn.
 //
+// An item is created, keyed and placed by its first event; later events only
+// update it (work 139). So the events may be the log's end, starting anywhere:
+// what is built from them is the end of what the whole log builds, and the
+// events before them, arriving later, add items above and move none.
+//
 // `me`: the person looking. `open`: the text still streaming, drawn as the
 // message it will become, under the same key.
-export function buildTranscript(events: readonly ApiEvent[], me?: string, open?: OpenBlock | null): Item[] {
+// `answered`: messages stored before work 179 as `Answering "<need>":` and the answer, each to the
+// person's own words; built from the stored needs (answeredWords), so a message is never cut by its text alone.
+export function buildTranscript(events: readonly ApiEvent[], me?: string, open?: OpenBlock | null, answered?: ReadonlyMap<string, string>): Item[] {
   const items: Built[] = []
   const steps = new Map<string, Step>()
   type Agent = Extract<Item, { kind: 'agent' }>
@@ -120,13 +141,14 @@ export function buildTranscript(events: readonly ApiEvent[], me?: string, open?:
       case 'message.received': {
         // Input the platform writes is not drawn as a message (R15).
         if (e.actor?.via === 'platform' || e.actor?.id === 'platform') break
-        const text = withoutSlackHeader(str(d.input)) ?? ''
+        const said = withoutSlackHeader(str(d.input)) ?? ''
+        const text = answered?.get(said) ?? said
         // The event's own array is kept: an unchanged item compares equal by field.
         const attachments = Array.isArray(d.attachments) && d.attachments.length ? (d.attachments as ItemAttachment[]) : undefined
         // Journals before the computer stopped using the git author name carry " via Computer".
         const name = e.actor?.name?.replace(/ via Computer$/, '')
         if (!text && !attachments) break
-        // What a track's agent passes to a thread is a marked line, not the person speaking (G4).
+        // What another agent passes to a thread is a marked line, not the person speaking (G4).
         if (e.actor?.via === 'agent') {
           if (text) items.push({ kind: 'line', key: messageKey(e), text, tone: 'muted', at: e.createdAt })
         } else {
@@ -159,13 +181,15 @@ export function buildTranscript(events: readonly ApiEvent[], me?: string, open?:
       case 'tool.failed': {
         // A subagent's steps are its own; other nested calls are not shown.
         const sub = subs.get(str(d.subagentId) ?? '')
-        if (!sub && d.parentCallId) break
+        if (!sub && (d.parentCallId || d.subagentId)) break
         const callId = str(d.callId) ?? e.id
         const status = e.type === 'tool.started' ? 'running' : e.type === 'tool.completed' ? 'done' : 'failed'
         if (!sub && status === 'running') running.set(callId, { title: str(d.title) ?? str(d.toolName) ?? 'Tool', since: e.createdAt, turnId: e.turnId ?? '' })
         else running.delete(callId)
         let step = steps.get(callId)
         if (step) step.status = status
+        // A call that began before these events belongs to an item above them.
+        else if (status !== 'running') break
         else {
           step = { kind: 'step', key: `step-${callId}`, title: str(d.title) ?? str(d.toolName) ?? 'Tool', status }
           steps.set(callId, step)
@@ -189,7 +213,7 @@ export function buildTranscript(events: readonly ApiEvent[], me?: string, open?:
             seen.activity = null
             for (const s of seen.steps) if (s.status === 'running') s.status = 'done'
           }
-        } else {
+        } else if (e.type === 'subagent.started') {
           const item: Sub = { kind: 'subagent', key: `sa-${a.id}`, sub: a, steps: [], activity: a.activity ?? null, before: [], at: e.createdAt }
           subs.set(a.id, item)
           items.push(item)
@@ -202,7 +226,7 @@ export function buildTranscript(events: readonly ApiEvent[], me?: string, open?:
         if (!ask) break
         const seen = asks.get(ask.id)
         if (seen) seen.ask = ask
-        else {
+        else if (e.type === 'ask.opened') {
           const item = { kind: 'ask' as const, key: `ask-${ask.id}`, ask, at: e.createdAt }
           asks.set(ask.id, item)
           items.push(item)
@@ -217,6 +241,7 @@ export function buildTranscript(events: readonly ApiEvent[], me?: string, open?:
       case 'session.compacted':
         items.push({ kind: 'line', key: e.id, text: 'Context compacted', tone: 'muted', at: e.createdAt })
         break
+      // Written by a track's agent before tracks went (design 026): old journals still hold them.
       case 'track.note': {
         const text = str(d.text)
         if (text) items.push({ kind: 'line', key: e.id, text, tone: 'muted', at: e.createdAt })
@@ -410,18 +435,17 @@ export function formatDuration(ms: number): string {
 }
 
 // One line per structural change an agent made, with its Undo (A18, R15):
-// "Now in the track X · Undo" in a thread, "Renamed from X · Undo".
+// "Moved under X · Undo", "Renamed from X · Undo".
 export function opLines(
   ops: Iterable<OpRow>,
-  where: { sessionId: string } | { trackId: string },
-  names: { track(id: string): string; thread(id: string): string; me?: string },
+  where: { sessionId: string },
+  names: { thread(id: string): string; me?: string },
 ): Item[] {
   const out: Item[] = []
-  const inThread = 'sessionId' in where
   for (const op of ops) {
-    if (inThread ? op.sessionId !== where.sessionId : op.trackId !== where.trackId) continue
+    if (op.sessionId !== where.sessionId) continue
     // A person's merge of a pull request, and its revert (work 118): GitHub's, so said whoever did it.
-    if ((op.name === 'result.merge' || op.name === 'result.revert') && inThread) {
+    if (op.name === 'result.merge' || op.name === 'result.revert') {
       const m = op.args as { number?: number; base?: string; method?: string | null; branchDeleted?: boolean }
       const who = op.by === names.me ? 'You' : op.by.startsWith('agent:') ? 'The agent' : 'A teammate'
       const how = m.method === 'squash' ? ' · squashed' : m.method === 'rebase' ? ' · rebased' : ''
@@ -443,12 +467,8 @@ export function opLines(
     const a = op.args as Record<string, string | null | undefined>
     const before = (op.inverse as { args?: Record<string, string> } | null)?.args
     let text: string | null = null
-    if (op.name === 'track.create' && inThread) text = op.undoneBy ? 'Was made a track' : `Now in the track **${names.track(String(a.tid))}**`
-    else if (op.name === 'thread.place' && inThread)
-      text = a.trackId ? `Moved to the track **${names.track(a.trackId)}**` : 'Taken out of its track'
-    else if (op.name === 'thread.place' && a.sid) text = `**${names.thread(a.sid)}** joined`
-    else if (op.name === 'thread.rename' && before?.title && inThread) text = `Renamed from **${before.title}**`
-    else if (op.name === 'track.rename' && before?.name && !inThread) text = `Renamed from **${before.name}**`
+    if (op.name === 'thread.place' && 'parent' in a) text = a.parent ? `Moved under **${names.thread(a.parent)}**` : 'Moved out to the top'
+    else if (op.name === 'thread.rename' && before?.title) text = `Renamed from **${before.title}**`
     if (!text) continue
     out.push({
       kind: 'line',
@@ -461,4 +481,34 @@ export function opLines(
     })
   }
   return out
+}
+
+// The item a place in a thread falls in (design 026 5.1): the one holding the call `call` (an ask, or a
+// step of a turn's work), else the one drawn where event `at` happened. Null while its events are not here.
+export function anchorKey(items: readonly Item[], events: readonly ApiEvent[], at: number | null, call: string | null): string | null {
+  const holding = (id: string) => {
+    for (const i of items) {
+      if (i.key === `ask-${id}`) return i.key
+      if (i.kind === 'work' && i.entries.some((e) => e.key === `step-${id}`)) return i.key
+      if (i.kind === 'subagents' && i.subs.some((s) => s.sub.callId === id)) return i.key
+    }
+    return null
+  }
+  if (call) {
+    const k = holding(call)
+    if (k) return k
+  }
+  const e =
+    at !== null
+      ? (events.find((x) => x.seq === at) ?? events.find((x) => x.seq > at))
+      : call
+        ? events.find((x) => str((x.data as Record<string, unknown> | undefined)?.callId) === call)
+        : undefined
+  if (!e) return null
+  const c = str((e.data as Record<string, unknown> | undefined)?.callId)
+  const k = c ? holding(c) : null
+  if (k) return k
+  let best: string | null = null
+  for (const i of items) if (i.at <= e.createdAt) best = i.key
+  return best ?? items[0]?.key ?? null
 }

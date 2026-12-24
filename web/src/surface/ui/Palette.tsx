@@ -15,7 +15,7 @@ import {
 import { Kbd } from '@/components/ui/kbd'
 import { cn } from '@/lib/utils'
 import { useList, useS, useSurface } from '../hooks'
-import type { Mark } from '../store/views'
+import type { Mark, ThreadView } from '../store/views'
 import { DraftChips } from './Attachments'
 import { useFileDrop } from './file-drop'
 import { oneLayer } from './one-layer'
@@ -24,11 +24,10 @@ import { Mk } from './Mark'
 const NONE: string[] = []
 
 interface Hit {
-  kind: 'thread' | 'track'
   id: string
   name: string
   mark: Mark
-  // The track a thread is in.
+  // The top-level thread it is under.
   within?: string
 }
 
@@ -85,21 +84,14 @@ function Open() {
         (rows) => {
           if (!live) return
           const hits: Hit[] = []
+          const rowsNow = surface.get().rows
           for (const r of rows) {
             if (r.kind === 'session' && r.role !== 'track')
-              hits.push({
-                kind: 'thread',
-                id: r.id,
-                name: r.title || 'New thread',
-                mark: null,
-              })
+              hits.push({ id: r.id, name: r.title || 'New thread', mark: null })
+            // A track found on an older server: the thread it became, if this page holds it.
             else if (r.kind === 'track')
-              hits.push({
-                kind: 'track',
-                id: r.id,
-                name: r.name || 'New track',
-                mark: null,
-              })
+              for (const t of rowsNow.session.values())
+                if (t.wasTrack === r.id) hits.push({ id: t.id, name: t.title || r.name || 'New thread', mark: null })
           }
           setFound(hits)
           setUnsearched(false)
@@ -116,35 +108,25 @@ function Open() {
   const hits = useMemo(() => {
     if (!q) return []
     const all: Hit[] = []
-    const tracks = [...list.tracks, ...list.earlierTracks]
-    for (const k of tracks)
-      all.push({ kind: 'track', id: k.id, name: k.name, mark: k.mark })
-    for (const t of [...list.threads, ...list.earlierThreads])
-      all.push({ kind: 'thread', id: t.id, name: t.title, mark: t.mark })
-    for (const k of tracks)
-      for (const t of [...k.threads, ...k.earlierThreads])
-        all.push({
-          kind: 'thread',
-          id: t.id,
-          name: t.title,
-          mark: t.mark,
-          within: k.name,
-        })
+    const add = (t: ThreadView, within?: string) => {
+      all.push({ id: t.id, name: t.title, mark: t.mark, within })
+      for (const k of surface.under(t.id).open) add(k, within ?? t.title)
+    }
+    for (const t of [...list.things, ...list.loose, ...list.earlier, ...list.done]) add(t)
     const seen = new Set<string>()
     return [
       ...all.filter((h) => h.name.toLowerCase().includes(q)),
       ...(q.length < 2 ? [] : found),
     ]
-      .filter((h) => !seen.has(h.kind + h.id) && seen.add(h.kind + h.id))
+      .filter((h) => !seen.has(h.id) && seen.add(h.id))
       .slice(0, 6)
-  }, [list, q, found])
+  }, [surface, list, q, found])
 
   const close = () => surface.setPalette(false)
   const go = (h: Hit) => {
     surface.setDraft('pal', '')
     close()
-    if (h.kind === 'track') surface.openTrack(h.id)
-    else surface.openThread(h.id)
+    surface.openThread(h.id)
   }
   const start = (open: boolean) => {
     const input = text.trim()
@@ -163,7 +145,7 @@ function Open() {
     // until an arrow says so and Enter starts by default.
     <Command
       shouldFilter={false}
-      value={hits[sel] ? hits[sel].kind + hits[sel].id : ''}
+      value={hits[sel] ? hits[sel].id : ''}
       disablePointerSelection
       loop={false}
       className="rounded-none p-0"
@@ -225,8 +207,8 @@ function Open() {
           <CommandGroup heading="Or go to">
             {hits.map((h) => (
               <CommandItem
-                key={h.kind + h.id}
-                value={h.kind + h.id}
+                key={h.id}
+                value={h.id}
                 onSelect={() => go(h)}
               >
                 <Mk mark={h.mark} />
@@ -243,7 +225,7 @@ function Open() {
         <span>
           {unsearched && q.length >= 2
             ? 'Search could not reach the server: only what the list holds is shown.'
-            : 'Starts a thread. It becomes a track if the work turns out bigger.'}
+            : 'Starts a thread. Threads can go under it if the work turns out bigger.'}
         </span>
         <span className="flex-1" />
         <span className="flex items-center gap-1 max-[700px]:hidden">

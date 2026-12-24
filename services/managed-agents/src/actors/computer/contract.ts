@@ -138,9 +138,20 @@ export interface ApiRequest {
   userAgent?: string | null;
 }
 
+/** A thread's connection ask, answered in the app (work 080): its owner's connections, and a grant. */
+export type ConnectionsApiOp =
+  | { op: "connections.session.get"; sessionId: string; service: string }
+  | { op: "connections.session.grant"; sessionId: string; service: string; body: unknown };
+
 export type ApiOp =
   | { op: "me" }
   | { op: "ticket"; body: unknown };
+
+/** Inspect's computer read (work 026, 7.3): the machine's state and size and the thread's runner, never waking it. */
+export interface SessionComputerOp {
+  op: "session.computer";
+  sessionId: string;
+}
 
 export interface ApiErrorReply {
   code: string;
