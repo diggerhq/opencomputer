@@ -145,7 +145,7 @@ export type ConnectionsApiOp =
 
 export type ApiOp =
   | { op: "me" }
-  /** Work 184: the person is typing a new thread's first message; a running machine fetches their clones. */
+  /** Work 184: the person is typing a new thread's first message; the machine fetches their clones, woken for it when parked. */
   | { op: "prepare" }
   | { op: "ticket"; body: unknown };
 

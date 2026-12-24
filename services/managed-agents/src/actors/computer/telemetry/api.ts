@@ -9,7 +9,7 @@
 //   sessionlog.recovery  per 4010 gap close, stale-epoch resend, recover-alarm decision,
 //                        recovery, epoch send and tail-read retry (Q6)
 //   computer.unavailable per outage: the first 503 computer_unavailable → the host's hello (Q4)
-//   prepare.asked        per POST /prepare: whether the host was asked (work 184)
+//   prepare.asked        per POST /prepare: whether the host was asked, or the machine woken (work 184)
 //   ticket.minted        per ticket request: minted or why not, and the time (Q5)
 //   keys.synced, keys.revoked  per key write to KV and per revoke (Q9)
 //
@@ -68,6 +68,12 @@ export interface ApiTelemetryOptions {
   surfaceOf: (sessionId: string) => ApiSurface;
   now?: () => number;
 }
+
+/**
+ * What became of a `POST /prepare`: the host was asked; a parked machine is woken for it; `no_host`: on its way up
+ * already, asked at its hello; `refused`: parked, and billing or a missing plan keeps it so; never set up; no person's.
+ */
+export type Prepared = "sent" | "waking" | "no_host" | "refused" | "not_set_up" | "not_member";
 
 export class ApiTelemetry {
   private readonly now: () => number;
@@ -182,7 +188,7 @@ export class ApiTelemetry {
   }
 
   /** One `POST /prepare` (work 184): what became of it. */
-  prepareAsked(subject: string, result: "sent" | "no_host" | "asleep" | "not_set_up" | "not_member"): void {
+  prepareAsked(subject: string, result: Prepared): void {
     this.one("prepare.asked", { surface: "app", ...(subject.startsWith("usr_") ? { person_id: subject } : {}), data: { result } });
   }
 

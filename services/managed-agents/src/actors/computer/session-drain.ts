@@ -22,7 +22,7 @@ import type { Access } from "../../auth/principal.js";
 import type { DeliveredOutcome, Inbox, InboxEntry, InboxKind } from "../session-log/contract.js";
 import type { DeltaPush, LiveRpc } from "../live/contract.js";
 import type { ApiOp, ApiReply, ApiRequest, StartSpec } from "./contract.js";
-import type { ApiTelemetry } from "./telemetry/api.js";
+import type { ApiTelemetry, Prepared } from "./telemetry/api.js";
 import type { RoutedApiSession } from "./held-for-org/model-access/api-session-route.js";
 import { logOf } from "../addresses.js";
 import { emitter } from "../../telemetry/log-emitter.js";
@@ -80,6 +80,8 @@ const APPLIED_MAX = 1_024;
 /** A journal gap closes the host's socket (it reconnects and resends from the last ack) at most this often. */
 export const GAP_CLOSE_INTERVAL_MS = 30_000;
 const TICKETS_PER_MINUTE = 60;
+/** Who typed while no host was there is told to it at its `hello`, for this long: a page still typing asks again every 45 s. */
+export const PREPARE_WAITS_MS = 5 * 60_000;
 const RETRY_COMPUTER_MS = 5_000;
 
 export interface ApiRow {
@@ -156,6 +158,8 @@ export interface SessionsApiDeps {
    * sent (cached); a refusal owes the session's paywall. Throws when billing is unavailable.
    */
   admitted: (row: ApiRow) => Promise<boolean>;
+  /** Whether a send now would be let wake the machine: a plan connected and billing's admission (cached), with nobody told. Throws when billing is unavailable. */
+  mayWake: () => Promise<boolean>;
   /** Why the organization's turns are refused before any machine wakes (a trial with no plan connected); undefined: they are not. */
   planRefusal?: () => Promise<string | undefined>;
   /** The calls owed here that are not drains (the Computer's own, on the same outbox). */
@@ -214,6 +218,8 @@ export class ComputerSessionsApi {
   private readonly chains = new Map<string, Promise<void>>();
   private readonly tickets = new Map<string, number[]>();
   private gapClosedAt = 0;
+  /** People (their `dir`) who typed while no host was there, and until when it is worth telling it. In memory: a hint, like `watches`. */
+  private readonly preparing = new Map<string, number>();
 
   constructor(private readonly deps: SessionsApiDeps) {
     this.now = deps.now ?? Date.now;
@@ -312,15 +318,29 @@ export class ComputerSessionsApi {
     };
   }
 
-  /** Never wakes the machine, and always 202: the page asked in passing and does nothing with the answer. */
-  private prepare(caller: ApiRequest): ApiReply {
+  /**
+   * Someone types a new thread's first message (work 184): a running host fetches their clones now; a parked machine
+   * is woken as the send would wake it, behind the same credit gate, and its host is told at `hello`. A computer that
+   * was never set up is left to the send. Always 202: the page asked in passing and does nothing with the answer.
+   */
+  private async prepare(caller: ApiRequest): Promise<ApiReply> {
     const { kind, subject } = caller.principal;
-    const status = this.deps.computerStatus();
-    const ask = () => (this.deps.host() && this.deps.send({ t: "prepare", person: personForMember(subject).dir }) ? "sent" : "no_host");
     // A thread's owner is a member; an agent or a project key has no clones of its own.
-    const result = kind === "agent" || !subject.startsWith("usr_") ? "not_member" : status === "ready" ? ask() : status;
+    const result = kind === "agent" || !subject.startsWith("usr_") ? "not_member" : await this.prepareFor(personForMember(subject).dir);
     this.deps.telemetry?.prepareAsked(subject, result);
     return { status: 202, body: { result } };
+  }
+
+  private async prepareFor(person: string): Promise<Prepared> {
+    if (this.deps.host() && this.deps.send({ t: "prepare", person })) return "sent";
+    const status = this.deps.computerStatus();
+    if (status === "not_set_up") return "not_set_up";
+    // Billing unavailable wakes nothing, as for a turn.
+    if (status === "asleep" && !(await this.deps.mayWake().catch(() => false))) return "refused";
+    this.preparing.set(person, this.now() + PREPARE_WAITS_MS);
+    if (status !== "asleep") return "no_host";
+    this.wakeHost();
+    return "waking";
   }
 
   private async ticket(caller: ApiRequest, body: unknown): Promise<ApiReply> {
@@ -631,8 +651,10 @@ export class ComputerSessionsApi {
     }
   }
 
-  /** At `hello`: the drains that waited for the host, and the watch leases still live. */
+  /** At `hello`: who typed meanwhile, before the drains so a start finds its refresh running; the drains that waited for the host; the watch leases still live. */
   private helloOwed(): void {
+    for (const [person, until] of this.preparing) if (until > this.now()) this.deps.send({ t: "prepare", person });
+    this.preparing.clear();
     owed.due(this.deps.store);
     this.deps.waitUntil(this.runOwed().catch((error: unknown) => console.warn(JSON.stringify({ level: "warn", event: "computer.drain_failed", message: String(error) }))));
     const now = this.now();

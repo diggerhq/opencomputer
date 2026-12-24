@@ -303,8 +303,8 @@ export const CATALOG = {
   'app.turn': gateway(...APP_TURN_NUMBERS, ...APP_TURN_HOPS),
   // One per thread opened in the app (work 184): the click, or the page's load, → its conversation painted.
   'app.open': gateway(...APP_OPEN_NUMBERS),
-  // One per POST /prepare (work 184), sent while a person types a new thread's first message. `result` sent | asleep |
-  // no_host | not_set_up | not_member: whether the machine was asked to fetch their clones; it is never woken for it.
+  // One per POST /prepare (work 184), sent while a person types a new thread's first message. `result` sent | waking |
+  // no_host | refused | not_set_up | not_member: whether the machine was asked to fetch their clones, or woken to (telemetry/api.ts).
   'prepare.asked': gateway('result'),
   'httpapi.request': gateway(
     'route', 'op', 'method', 'status', 'do_ms', 'log_ms', 'events', 'empty', 'oldest_age_ms', 'newest_age_ms', 'replayed',

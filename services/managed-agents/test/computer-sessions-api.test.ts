@@ -13,6 +13,7 @@ import {
   ComputerSessionsApi,
   GAP_CLOSE_INTERVAL_MS,
   RECOVER_AFTER_MS,
+  PREPARE_WAITS_MS,
 } from "../src/actors/computer/session-drain.js";
 import { ApiTelemetry } from "../src/actors/computer/telemetry/api.js";
 import { createTelemetry } from "../src/telemetry/emitter.js";
@@ -223,6 +224,10 @@ function fixture(options: { protocol?: number | null; status?: "ready" | "asleep
       state.admissions.push(row.sessionId);
       if (options.admitted === "throws") throw new Error("billing down");
       return options.admitted ?? true;
+    },
+    mayWake: async () => {
+      if (options.admitted === "throws") throw new Error("billing down");
+      return !options.planRefusal && (options.admitted ?? true);
     },
     sendOwed: async (call, body) => void state.otherOwed.push([call, body]),
     slackPerson: (slackUserId): CalvinPerson => ({ slackUserId, name: "Owner", gitName: "Owner via Computer", gitEmail: "owner@example.com" }) as CalvinPerson,
@@ -752,22 +757,44 @@ describe("telemetry hooks (work 084 instrumentation): one event per unit of work
     expect(r.events[2]).toMatchObject({ outcome: "failed", error_code: "gap" });
   });
 
-  it("prepare asks a running machine for the caller's clones, never wakes one, and says what became of it", async () => {
+  it("prepare asks a running machine for the caller's clones, wakes a parked one a send could wake, and says what became of it", async () => {
     const r = recorded();
-    const ask = async (f: ReturnType<typeof fixture>, by = caller()) => {
+    const ask = async (options: Parameters<typeof fixture>[0], by = caller()) => {
+      const f = fixture({ telemetry: r.telemetry, ...options });
       const reply = await f.api.handle(by, { op: "prepare" });
+      await Promise.all(f.pending());
       expect(reply.status).toBe(202);
-      expect(f.state.wakes).toBe(0);
-      return { result: (reply.body as { result: string }).result, frames: f.frames("prepare") };
+      return { result: (reply.body as { result: string }).result, wakes: f.state.wakes, frames: f.frames("prepare") };
     };
     const c = caller();
     const agent: ApiRequest = { ...c, principal: { ...c.principal, kind: "agent", via: "agent", audiences: [], session: SID } };
-    expect(await ask(fixture({ telemetry: r.telemetry }))).toEqual({ result: "sent", frames: [{ t: "prepare", person: personForMember(OWNER).dir }] });
-    expect(await ask(fixture({ telemetry: r.telemetry, status: "asleep" }))).toEqual({ result: "asleep", frames: [] });
-    expect(await ask(fixture({ telemetry: r.telemetry, protocol: null }))).toEqual({ result: "no_host", frames: [] });
-    expect(await ask(fixture({ telemetry: r.telemetry }), agent)).toEqual({ result: "not_member", frames: [] });
+    const parked = { protocol: null, status: "asleep" } as const;
+    expect(await ask({})).toEqual({ result: "sent", wakes: 0, frames: [{ t: "prepare", person: personForMember(OWNER).dir }] });
+    expect(await ask(parked)).toEqual({ result: "waking", wakes: 1, frames: [] });
+    expect(await ask({ ...parked, admitted: false })).toEqual({ result: "refused", wakes: 0, frames: [] });
+    expect(await ask({ ...parked, admitted: "throws" })).toEqual({ result: "refused", wakes: 0, frames: [] });
+    expect(await ask({ ...parked, planRefusal: "Connect a plan." })).toEqual({ result: "refused", wakes: 0, frames: [] });
+    expect(await ask({ protocol: null })).toEqual({ result: "no_host", wakes: 0, frames: [] });
+    expect(await ask({ ...parked, status: "not_set_up" })).toEqual({ result: "not_set_up", wakes: 0, frames: [] });
+    expect(await ask(parked, agent)).toEqual({ result: "not_member", wakes: 0, frames: [] });
     await tick();
-    expect(r.events.filter((e) => e.event_name === "prepare.asked").map((e) => e.data)).toEqual(["sent", "asleep", "no_host", "not_member"].map((result) => ({ result })));
+    expect(r.events.filter((e) => e.event_name === "prepare.asked").map((e) => e.data.result)).toEqual(["sent", "waking", "refused", "refused", "refused", "no_host", "not_set_up", "not_member"]);
+  });
+
+  it("who typed while the machine woke is told to its host at hello, once, and not when that is long ago", async () => {
+    const f = fixture({ protocol: null, status: "asleep" });
+    await f.api.handle(caller(), { op: "prepare" });
+    await f.api.handle(caller(), { op: "prepare" });
+    f.state.protocol = 6;
+    f.api.onHello();
+    f.api.onHello();
+    expect(f.frames("prepare")).toEqual([{ t: "prepare", person: personForMember(OWNER).dir }]);
+    f.state.protocol = null;
+    await f.api.handle(caller(), { op: "prepare" });
+    f.advance(PREPARE_WAITS_MS);
+    f.state.protocol = 6;
+    f.api.onHello();
+    expect(f.frames("prepare")).toHaveLength(1);
   });
 
   it("a ticket is one ticket.minted", async () => {

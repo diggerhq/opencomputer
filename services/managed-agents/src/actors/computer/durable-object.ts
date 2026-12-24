@@ -675,6 +675,7 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
       wake: () => this.wakeForApi(),
       computerStatus: () => this.apiComputerStatus(),
       admitted: (row) => this.admitSpend(row),
+      mayWake: async () => !(await this.needsSubscription()) && (await this.admission()).deliver,
       planRefusal: async () => ((await this.needsSubscription()) ? freePlanRefusal(publicOrigin(this.env)) : undefined),
       sendOwed: (call, body) => this.sendOwed(call, body),
       slackPerson: (slackUserId) => this.person(slackUserId),
