@@ -178,7 +178,7 @@ function Shell({
                 className={cn(TOP, 'mb-1')}
                 onClick={() => surface.openStart()}
               >
-                {I.compose}New thread<Kbd className="ml-auto">N</Kbd>
+                {I.compose}New thread<Kbd className="ml-auto">⌘⇧O</Kbd>
               </Button>
               {ready ? <List /> : <div className="flex-1" />}
               {!listHidden && (
@@ -204,7 +204,7 @@ function Shell({
                   <Tip
                     label={
                       <>
-                        Inspect <Kbd>I</Kbd>
+                        Inspect <Kbd>⌘I</Kbd>
                       </>
                     }
                   >
