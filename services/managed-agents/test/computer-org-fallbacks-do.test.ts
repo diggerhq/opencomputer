@@ -219,6 +219,27 @@ describe("the organization's model fallbacks", () => {
     socket.close();
   }, 30_000);
 
+  it("runs an organization out of credits on its healthy fallback, and refuses it without one", async () => {
+    const org = "org_fallbacks_halted";
+    const { stub, socket } = await setUp(org, "T0FBHALT");
+    const call = as(org);
+    const admit = () =>
+      inside(stub, async (instance) => {
+        instance.admission = async () => ({ deliver: false, onPro: true, haltReason: null });
+        return instance.admitSpend({ sessionId: "cs_halted", originType: "api" });
+      });
+
+    expect(await admit()).toEqual({ refused: "You've used this month's Pro credits." });
+    expect((await call("admin", "POST", "/anthropic", { kind: "api_key", key: KEY })).status).toBe(201);
+    expect(await admit()).toBe(true);
+
+    // Its only fallback goes invalid: refused again.
+    await inside(stub, (instance) => (instance.verifyFallback = async () => "rejected"));
+    await inside(stub, async (instance) => instance.fallbackObserved({ key: await modelKey("anthropic-key", { token: KEY }), status: 401 }));
+    expect(await admit()).toEqual({ refused: "You've used this month's Pro credits." });
+    socket.close();
+  }, 30_000);
+
   it("moves an organization's single key from before work 164 to the top of the list", async () => {
     const org = "org_fallbacks_legacy";
     const { stub } = await setUp(org, "T0FBLEGACY");

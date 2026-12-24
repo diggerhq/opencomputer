@@ -107,6 +107,7 @@ import { MANAGED_MODEL_PROVIDER, OPENAI_KEY_PROFILE, type ModelCredentials, free
 import { apiSubscriptionOwner, linkedSlackUser, routeApiSession } from "./held-for-org/model-access/api-session-route.js";
 import { AppConnections, type ConnectionsApiOp, grantOwnerIds, isConnectionsApiOp } from "./held-for-org/app-connections.js";
 import {
+  ORG_KEY_PROVIDERS,
   ORG_MODEL_KEY_ERRORS,
   type OrgFallbackKind,
   type OrgFallbackView,
@@ -2101,7 +2102,7 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
       return "up";
     }
     if (state !== "parked" && state !== "parking") return "not_set_up";
-    const allowed = async () => !(await this.needsSubscription()) && (await this.admission()).deliver;
+    const allowed = async () => !(await this.needsSubscription()) && ((await this.admission()).deliver || (await this.onFallbackOnly()));
     if (!(await allowed().catch(() => false))) return "asleep";
     console.log(JSON.stringify({ level: "info", event: "computer.wake_ahead", accountId: this.setting("accountId") }));
     // lifecycle.wake answers false when a wake is already in flight: still on its way up.
@@ -2137,9 +2138,25 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
       if (admission.warning) this.oweWarning(admission.warning, row.sessionId);
       return true;
     }
+    // Out of credits, with a healthy fallback of its own connected: the turn runs on it (2026-12-24, Mo: "Run on
+    // the fallback"). The paywall stays as told, so credits coming back is still news.
+    if (await this.onFallbackOnly()) {
+      console.log(JSON.stringify({ level: "info", event: "computer.delivery_on_fallback", accountId: this.accountId(), haltReason: admission.haltReason ?? null }));
+      return true;
+    }
     console.log(JSON.stringify({ level: "info", event: "computer.delivery_refused_credits", accountId: this.accountId() }));
     if (row.originType === "slack") this.owePaywall(row.sessionId, { onPro: admission.onPro === true, haltReason: admission.haltReason ?? null });
     return { refused: outOfCreditsReason(admission.onPro === true, admission.haltReason ?? null) };
+  }
+
+  /**
+   * Whether an organization billing refuses can still run: it has a healthy fallback of its own (work 164), for
+   * either harness, which its sessions' model calls go to before the platform's (org-model-key.ts).
+   */
+  private async onFallbackOnly(): Promise<boolean> {
+    if (!this.setting("accountId")) return false;
+    for (const provider of ORG_KEY_PROVIDERS) if (await this.fallbacks.serving(provider)) return true;
+    return false;
   }
 
   /** The paywall, owed to the session's Slack thread; `billingPaywalled` until a turn is admitted again. */

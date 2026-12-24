@@ -547,7 +547,7 @@ describe("the Slack actor: billing notices (Computer owes them)", () => {
     expect(body).toMatchObject({ channel: "C1", thread_ts: "300.1" });
     expect(body.text).toContain("Your 3-day trial has ended");
     expect(body.text).toContain("https://app.opencomputer.dev/billing");
-    expect(body.blocks[1]).toMatchObject({ type: "actions", elements: [{ type: "button", text: { text: "Pick a plan" } }] });
+    expect(body.blocks[1]).toMatchObject({ type: "actions", elements: [{ type: "button", text: { text: "Pick a plan" } }, { type: "button", text: { text: "Connect your own key" }, url: "https://app.opencomputer.dev/managed-agents/connections" }] });
     // A session with no thread: nobody to tell.
     expect(await slackOf(org).billing({ ...paywall, sessionId: "cs_api" })).toBe("known");
     // Admitted again: the next halt is news.

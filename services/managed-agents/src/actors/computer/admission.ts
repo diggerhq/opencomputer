@@ -13,7 +13,8 @@
 //     cannot, and its capped key would only fail the turn, so every
 //     organization out of credits hits the same paywall
 //     (2026-10-15: "when you run out it should make you hit a paywall in
-//     slack");
+//     slack"), unless it connected a healthy fallback of its own (work 164):
+//     its turns run on that (durable-object.ts `onFallbackOnly`, 2026-12-24);
 //   - no binding (development): allowed;
 //   - billing unavailable: throws, and the owed drain retries the message.
 
