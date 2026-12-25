@@ -111,6 +111,8 @@
   --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
 
   /* Session lifecycle status (solid = dot/icon/text; -bg = badge tint) */
+  --color-mark: var(--mark);
+  --color-mark-edge: var(--mark-edge);
   --color-status-running: var(--status-running);
   --color-status-running-bg: var(--status-running-bg);
   --color-status-stopped: var(--status-stopped);
@@ -598,10 +600,18 @@ html:has(.surface) * {
 /* PROTOTYPE (work 194): a passage something points at (surface PassageMarks.tsx). A highlighter's
    wash, warm and faint: it is read through, and is not the selection's blue. */
 ::highlight(point) {
-  background-color: rgb(250 204 60 / 0.34);
+  background-color: rgb(244 200 74 / 0.3);
 }
 .dark ::highlight(point) {
   background-color: rgb(234 179 8 / 0.24);
+}
+:root {
+  --mark: #f3d277;
+  --mark-edge: rgb(120 84 0 / 0.22);
+}
+.dark {
+  --mark: #cf9f2e;
+  --mark-edge: rgb(255 255 255 / 0.16);
 }
 [data-point-open] [data-msg-acts] {
   display: none;

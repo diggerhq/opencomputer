@@ -64,12 +64,12 @@ export function usePoint(sid: string) {
   }
 }
 
-// A label at once: these are icons alone, so the name must not wait.
+// The name of an icon, for a pointer that rests on it; one on its way past sets off nothing.
 export function Hint({ label, k, children, side = 'top' }: { label: ReactNode; k?: string; children: ReactElement; side?: 'top' | 'bottom' }) {
   return (
-    <Tooltip delayDuration={0} disableHoverableContent>
+    <Tooltip delayDuration={250} disableHoverableContent>
       <TooltipTrigger asChild>{children}</TooltipTrigger>
-      <TooltipContent side={side} sideOffset={4}>
+      <TooltipContent side={side} sideOffset={8}>
         {label}
         {k && <span className="opacity-55">{k}</span>}
       </TooltipContent>
@@ -78,29 +78,32 @@ export function Hint({ label, k, children, side = 'top' }: { label: ReactNode; k
 }
 
 export const ACT =
-  'text-muted-foreground hover:text-foreground hover:bg-foreground/8 active:bg-foreground/12 focus-visible:focus-ring grid flex-none cursor-pointer place-items-center rounded-[5px] outline-none transition-colors'
+  'text-muted-foreground hover:text-foreground hover:bg-hover active:bg-pressed focus-visible:focus-ring grid flex-none cursor-pointer place-items-center rounded-md outline-none transition-colors duration-100'
 
-// The three marks. `target` is read when one is pressed; `after` puts away whatever showed them.
-export function Trio({
+// What can be done with a place. `target` is read when one is pressed; `after` puts away whatever
+// showed them. Highlight is its colour, the two that carry words are icons, and the one that acts
+// at once says its name: no two of them are told apart by a guess.
+export function Acts({
   sid,
   target,
   after,
-  small,
   keys,
   what,
   side,
   mark,
+  icons,
 }: {
   sid: string
   target: () => Target | null
   after?: () => void
-  small?: boolean
   // The letters are live only on a selection.
   keys?: boolean
   what: 'passage' | 'message'
   side?: 'top' | 'bottom'
-  // Only a passage is highlighted by hand.
-  mark?: boolean
+  // Only a passage has a highlight. `kept`: it stays while something points here.
+  mark?: { on: boolean; kept?: boolean; toggle: () => void }
+  // On a message, where they show under a passing pointer: icons alone.
+  icons?: boolean
 }) {
   const surface = useSurface()
   const point = usePoint(sid)
@@ -109,36 +112,65 @@ export function Trio({
     if (t) fn(t)
     after?.()
   }
-  const size = cn(ACT, small ? 'size-6 [&_svg]:size-3.5' : 'size-7')
+  const size = cn(ACT, icons ? 'size-6 [&_svg]:size-3.5' : 'size-7 [@media(pointer:coarse)]:size-9')
+  const swatch = mark && (mark.kept ? 'Highlighted while something points here' : mark.on ? 'Remove highlight' : 'Highlight')
   return (
     <>
       {mark && (
-        <Hint label="Highlight" k={keys ? 'H' : undefined} side={side}>
-          <button type="button" data-act="mark" aria-label="Highlight" className={size} onClick={run(point.mark)}>
-            {I.highlighter}
+        <Hint label={swatch} k={keys ? 'H' : undefined} side={side}>
+          <button
+            type="button"
+            data-act={mark.on ? 'unmark' : 'mark'}
+            aria-label={swatch}
+            aria-pressed={mark.on}
+            aria-disabled={mark.kept}
+            className={cn(size, mark.kept && 'cursor-default hover:bg-transparent active:bg-transparent')}
+            onClick={() => {
+              if (mark.kept) return
+              mark.toggle()
+              after?.()
+            }}
+          >
+            <span className={cn('grid place-items-center rounded-full p-[2px]', mark.on && 'ring-foreground/45 ring-1')}>{I.swatch}</span>
           </button>
         </Hint>
       )}
+      <Hint label="Quote" k={keys ? 'Q' : undefined} side={side}>
+        <button type="button" data-act="quote" aria-label="Quote" className={size} onClick={run(point.quote)}>
+          {I.quote}
+        </button>
+      </Hint>
       {surface.canLink && (
-        <Hint label={`Copy link to this ${what}`} k={keys ? 'C' : undefined} side={side}>
+        <Hint label={what === 'message' ? 'Copy link to message' : 'Copy link'} k={keys ? 'C' : undefined} side={side}>
           <button type="button" data-act="copy" aria-label={`Copy link to this ${what}`} className={size} onClick={run(point.copy)}>
             {I.link}
           </button>
         </Hint>
       )}
-      <Hint label="Quote in the box" k={keys ? 'Q' : undefined} side={side}>
-        <button type="button" data-act="quote" aria-label="Quote in the box" className={size} onClick={run(point.quote)}>
-          {I.quote}
-        </button>
-      </Hint>
-      <Hint label="Look at this, elsewhere" k={keys ? 'L' : undefined} side={side}>
-        <button type="button" data-act="look" aria-label="Look at this, elsewhere" className={size} onClick={run(point.look)}>
-          {I.forward}
-        </button>
-      </Hint>
+      {icons ? (
+        <Hint label="Look at this" side={side}>
+          <button type="button" data-act="look" aria-label="Look at this" className={size} onClick={run(point.look)}>
+            {I.look}
+          </button>
+        </Hint>
+      ) : (
+        <>
+          <span className="bg-foreground/10 mx-1 h-4 w-px flex-none" />
+          <button
+            type="button"
+            data-act="look"
+            className={cn(ACT, 'text-foreground flex h-7 items-center gap-1.5 px-2 [@media(pointer:coarse)]:h-9 text-[13px] font-medium whitespace-nowrap')}
+            onClick={run(point.look)}
+          >
+            Look at this
+            {keys && <span className="text-muted-foreground/70 text-[11px] leading-none font-normal translate-y-[0.5px] [@media(pointer:coarse)]:hidden">L</span>}
+          </button>
+        </>
+      )}
     </>
   )
 }
 
-// The surface the marks sit on wherever they float: paper, a hairline, hardly a shadow.
-export const FLOAT = 'bg-popover text-popover-foreground border-foreground/12 flex items-center gap-px rounded-[7px] border p-0.5 shadow-[0_1px_3px_rgb(0_0_0/0.08)]'
+// The surface they float on: paper lifted off paper by its shadow and a hair of ink, no drawn box.
+export const FLOAT =
+  'bg-popover text-popover-foreground rounded-[10px] shadow-[0_0_0_0.5px_rgb(20_19_17/0.14),0_1px_2px_rgb(20_19_17/0.05),0_8px_24px_-6px_rgb(20_19_17/0.16)] dark:shadow-[0_0_0_0.5px_rgb(255_255_255/0.16),0_8px_24px_-6px_rgb(0_0_0/0.6)]'

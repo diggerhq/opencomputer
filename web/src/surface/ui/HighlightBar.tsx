@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { useSurface } from '../hooks'
 import { seqOf } from './links'
-import { FLOAT, Trio, usePoint, type Target } from './point'
+import { Acts, FLOAT, usePoint, type Target } from './point'
 
 // PROTOTYPE (work 185, 194): point at something in a conversation, a passage by selecting it or a
 // whole message by a right-click (or a click on its author line), and the three marks appear on it,
@@ -42,7 +42,7 @@ function read(sid: string): Sel | null {
     text,
     top: last.top,
     bottom: last.bottom,
-    x: last.right,
+    x: last.top - first.top > 4 ? last.right : (first.left + last.right) / 2,
     lines: last.top - first.top > 4,
     kind: msg?.dataset.msg ?? null,
     time: msg?.dataset.time ?? null,
@@ -72,7 +72,7 @@ export function HighlightBar({ sid }: { sid: string }) {
       e.preventDefault()
       const body = msg.querySelector<HTMLElement>('[data-msg-text]') ?? msg
       clearTimeout(t0)
-      setSel({ text: (body.innerText ?? '').trim(), top: e.clientY - 4, bottom: e.clientY + 4, x: e.clientX + 44, lines: false, kind: msg.dataset.msg ?? null, time: msg.dataset.time ?? null, whole: true })
+      setSel({ text: (body.innerText ?? '').trim(), top: e.clientY - 4, bottom: e.clientY + 4, x: e.clientX, lines: false, kind: msg.dataset.msg ?? null, time: msg.dataset.time ?? null, whole: true })
     }
     let t0: ReturnType<typeof setTimeout> | undefined
     const away = (e: MouseEvent) => {
@@ -133,19 +133,20 @@ export function HighlightBar({ sid }: { sid: string }) {
   // what was selected. On a phone the system's own menu sits above and its handles hang below.
   const coarse = touch()
   const below = coarse || sel.lines || sel.top < 56
-  const W = (surface.canLink ? 94 : 64) + (sel.whole ? 0 : 29)
-  const left = Math.min(Math.max(sel.x - W, 8), innerWidth - W - 8)
+  // Centred on what it acts on, and kept on the screen.
+  const W = (coarse ? 208 : 196) - ((surface.canLink ? 0 : 1) + (sel.whole ? 1 : 0)) * (coarse ? 36 : 28)
+  const left = Math.min(Math.max(sel.x - W / 2, 8), innerWidth - W - 8)
   return (
     <div
       role="toolbar"
       aria-label={sel.whole ? 'Act on this message' : 'Act on the selected text'}
       data-highlight-bar
-      className={`${FLOAT} animate-in fade-in-0 fixed z-50 duration-100`}
-      style={below ? { top: sel.bottom + (coarse ? 26 : 6), left } : { top: sel.top - 6, left, transform: 'translateY(-100%)' }}
+      className={`${FLOAT} animate-in fade-in-0 zoom-in-97 ease-snappy fixed z-50 flex items-center p-[3px] duration-150 ${below ? 'origin-top' : 'origin-bottom'}`}
+      style={below ? { top: sel.bottom + (coarse ? 26 : 8), left } : { bottom: innerHeight - sel.top + 8, left }}
       // Keep the selection while pressing a button.
       onMouseDown={(e) => e.preventDefault()}
     >
-      <Trio sid={sid} target={() => target(sel)} after={put} keys mark={!sel.whole} what={sel.whole ? 'message' : 'passage'} side={below ? 'bottom' : 'top'} />
+      <Acts sid={sid} target={() => target(sel)} after={put} keys mark={sel.whole ? undefined : { on: false, toggle: () => point.mark(target(sel)) }} what={sel.whole ? 'message' : 'passage'} side={below ? 'bottom' : 'top'} />
     </div>
   )
 }

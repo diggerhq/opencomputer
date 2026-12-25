@@ -2,8 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { THREAD_DEPTH_MAX } from '@opencomputer/sdk/computer'
 import { useS, useSurface, useThread } from '../hooks'
 import { findPassage, removeMark, ThreadLink, useRefs, type Ref } from './links'
-import { ago } from './day-label'
-import { Trio, type Target } from './point'
+import { Acts, FLOAT, type Target } from './point'
 import { ToPicker } from './ToPicker'
 
 // PROTOTYPE (work 194): a highlight is not something kept by hand. A passage is marked while
@@ -13,12 +12,12 @@ import { ToPicker } from './ToPicker'
 
 type Group = { key: string; at: number; q: string | null; refs: Ref[] }
 type Shown = { group: Group; body: HTMLElement; range: Range | null }
-type Card = { key: string; top: number; left: number; target: Target }
+// `top`, `bottom`: the passage; `x`: its middle.
+type Card = { key: string; top: number; bottom: number; x: number; target: Target }
 
 const inside = (b: DOMRect, x: number, y: number) => x >= b.left - 1 && x <= b.right + 1 && y >= b.top - 1 && y <= b.bottom + 1
 
 export function PassageMarks({ sid }: { sid: string }) {
-  const surface = useSurface()
   const refs = useRefs()
   const events = useS((s) => s.convos[sid]?.events)
   const arrive = useS((s) => (s.arrive?.sid === sid ? s.arrive : null))
@@ -114,7 +113,7 @@ export function PassageMarks({ sid }: { sid: string }) {
       const h = hit(e.clientX, e.clientY)
       if (h) {
         const all = h.s.range!.getBoundingClientRect()
-        return setCard({ key: h.s.group.key, top: all.bottom + 6, left: h.b.left, target: { at: h.s.group.at, text: h.s.range!.toString().trim(), whole: false } })
+        return setCard({ key: h.s.group.key, top: all.top, bottom: all.bottom, x: all.left + all.width / 2, target: { at: h.s.group.at, text: h.s.range!.toString().trim(), whole: false } })
       }
       // The bar in the margin is drawn by the message's own element, left of it.
       const body = t.closest<HTMLElement>('[data-pointed]')
@@ -123,7 +122,7 @@ export function PassageMarks({ sid }: { sid: string }) {
       const b = body.getBoundingClientRect()
       if (e.clientX >= b.left) return
       const text = (body.querySelector<HTMLElement>('[data-msg-text]') ?? body).innerText.trim()
-      setCard({ key: s.group.key, top: Math.min(e.clientY + 10, b.bottom + 6), left: b.left - 12, target: { at: s.group.at, text, whole: true } })
+      setCard({ key: s.group.key, top: b.top, bottom: b.bottom, x: b.left + 100, target: { at: s.group.at, text, whole: true } })
     }
     let over = false
     const move = (e: MouseEvent) => {
@@ -168,67 +167,76 @@ export function PassageMarks({ sid }: { sid: string }) {
 
   const group = card && groups.find((g) => g.key === card.key)
   if (!card || !group) return null
+  // The bar a selection has, in the same place, now on a kept passage: its colour is on, and under
+  // it is what points here, when anything does. Above the passage, so the text under it stays read.
+  const by = group.refs.filter((r) => r.how !== 'mark')
+  const hand = group.refs.find((r) => r.how === 'mark')
+  const W = by.length ? 288 : card.target.whole ? 146 : 172
+  const left = Math.min(Math.max(card.x - W / 2, 8), innerWidth - W - 8)
+  const above = card.top > 60 + by.length * 28
   return (
     <div
       data-point-card
       role="dialog"
-      aria-label="What points here"
-      className="bg-popover text-popover-foreground border-foreground/12 animate-in fade-in-0 fixed z-50 w-72 max-w-[calc(100vw-1rem)] rounded-lg border text-sm shadow-[0_2px_10px_rgb(0_0_0/0.1)] duration-100"
-      style={{ top: Math.min(card.top, innerHeight - 180), left: Math.min(Math.max(card.left, 8), innerWidth - 296) }}
+      aria-label="This highlight"
+      className={`${FLOAT} animate-in fade-in-0 zoom-in-97 ease-snappy fixed z-50 max-w-[calc(100vw-1rem)] text-[13px] leading-5 duration-150 ${above ? 'origin-bottom' : 'origin-top'}`}
+      style={{ left, width: by.length ? W : undefined, ...(above ? { bottom: innerHeight - card.top + 8 } : { top: card.bottom + 8 }) }}
     >
-      <div className="flex flex-col gap-2 px-3 pt-2.5 pb-2">
-        {group.refs.map((r, i) => (
-          <Pointer key={i} r={r} sid={sid} close={() => setCard(null)} />
-        ))}
-      </div>
-      <div className="border-foreground/8 flex items-center gap-px border-t px-1.5 py-1">
-        <Trio sid={sid} small target={() => card.target} after={() => setCard(null)} what={card.target.whole ? 'message' : 'passage'} side="bottom" />
+      {by.length > 0 && (
+        <div className="border-foreground/8 flex flex-col border-b py-0.5 pr-1.5 pl-3">
+          {by.map((r, i) => (
+            <Pointer key={i} r={r} sid={sid} close={() => setCard(null)} />
+          ))}
+        </div>
+      )}
+      <div className="flex items-center p-[3px]">
+        <Acts
+          sid={sid}
+          target={() => card.target}
+          after={() => setCard(null)}
+          what={card.target.whole ? 'message' : 'passage'}
+          side={above ? 'top' : 'bottom'}
+          mark={
+            card.target.whole
+              ? undefined
+              : { on: true, kept: !hand || by.length > 0, toggle: () => hand && hand.at !== null && hand.q && removeMark(sid, hand.at, hand.q) }
+          }
+        />
       </div>
     </div>
   )
-
 }
 
-// One thing that points at the passage: where it went, or what links to it.
+// One thing that points at the passage, on one line: where it went, or what links to it. The
+// sentence it stands in is in the thread's own list of links.
 function Pointer({ r, sid, close }: { r: Ref; sid: string; close: () => void }) {
-const surface = useSurface()
+  const surface = useSurface()
   const thread = useThread(sid)
-const filed = useS((s) => (r.filed ? (s.filed[r.filed.origin] ?? []).find((f) => f.key === r.filed!.key) : undefined))
-const LABEL = 'text-muted-foreground text-meta'
-if (r.how === 'mark')
-  return (
-    <div className="flex items-baseline gap-2">
-      <div className="min-w-0 flex-1">
-        Highlighted <span className={LABEL}>{r.when ? (ago(r.when) === 'now' ? 'just now' : `${ago(r.when)} ago`) : ''}</span>
-      </div>
+  const filed = useS((s) => (r.filed ? (s.filed[r.filed.origin] ?? []).find((f) => f.key === r.filed!.key) : undefined))
+  const own = r.from === sid
+  const label =
+    r.how === 'draft' ? 'Quoted in' : r.how === 'look' ? 'Sent to' : r.how === 'quote' ? (own ? 'Quoted' : 'Quoted in') : 'Linked from'
+  let where = r.from ? <ThreadLink id={r.from} at={r.how === 'draft' ? null : r.fromAt} /> : null
+  if (r.how === 'draft' && (own || !r.from)) where = <>{own ? 'the box below' : 'the box at home'}</>
+  else if (r.how === 'look' && !r.from) where = <span className="text-muted-foreground">finding where…</span>
+  else if (own)
+    where = (
       <button
         type="button"
-        data-act="unmark"
-        className="text-muted-foreground hover:text-foreground text-meta cursor-pointer underline-offset-[3px] hover:underline"
+        className="decoration-foreground/30 hover:decoration-foreground cursor-pointer underline underline-offset-[3px]"
         onClick={() => {
-          if (r.at !== null && r.q) removeMark(sid, r.at, r.q)
           close()
+          surface.openThread(sid, { at: r.fromAt, call: null })
         }}
       >
-        Remove
+        later in this thread
       </button>
-    </div>
-  )
-if (r.how === 'draft')
+    )
   return (
-    <div>
-      <div className={LABEL}>Quoted in a draft</div>
-      {r.from === sid ? 'In the box below, not sent yet' : r.from ? <ThreadLink id={r.from} at={null} /> : 'In the box at home'}
-    </div>
-  )
-if (r.how === 'look')
-  return (
-    <div className="flex items-start gap-1">
-      <div className="min-w-0 flex-1">
-        <div className={LABEL}>{r.from ? 'Sent to' : 'Sent elsewhere'}</div>
-        {r.from ? <ThreadLink id={r.from} at={r.fromAt} /> : <span className="text-muted-foreground">Finding where it belongs…</span>}
-      </div>
-      {filed?.id && thread && (
+    <div className="flex h-7 items-center gap-1.5">
+      <span className="text-muted-foreground flex-none">{label}</span>
+      <span className="min-w-0 flex-1 truncate">{where}</span>
+      {r.how === 'look' && filed?.id && thread && (
         <ToPicker
           correcting
           thread={thread}
@@ -243,27 +251,4 @@ if (r.how === 'look')
       )}
     </div>
   )
-if (r.how === 'quote' && r.from === sid)
-  return (
-    <div>
-      <div className={LABEL}>Quoted</div>
-      <button
-        type="button"
-        className="decoration-foreground/30 hover:decoration-foreground cursor-pointer underline underline-offset-[3px]"
-        onClick={() => {
-          close()
-          surface.openThread(sid, { at: r.fromAt, call: null })
-        }}
-      >
-        Later in this thread
-      </button>
-    </div>
-  )
-return (
-  <div>
-    <div className={LABEL}>{r.how === 'quote' ? 'Quoted in' : 'Linked from'}</div>
-    {r.from && <ThreadLink id={r.from} at={r.fromAt} />}
-    {r.how === 'link' && <div className="text-muted-foreground text-meta mt-0.5 line-clamp-2">{r.text}</div>}
-  </div>
-)
 }

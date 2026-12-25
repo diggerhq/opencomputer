@@ -39,7 +39,7 @@ import { Mk } from './Mark'
 import { MEASURE } from './pane-classes'
 import { PullLink } from './PullLink'
 import { seqOf, ThreadLink, threadRef } from './links'
-import { FLOAT, Trio } from './point'
+import { Acts } from './point'
 import { Rich } from './Rich'
 import { Tip } from './Tip'
 
@@ -733,11 +733,10 @@ function MsgActs({ sid }: { sid: string }) {
       ref={ref}
       data-msg-acts
       className={cn(
-        FLOAT,
-        'invisible absolute -top-3.5 right-2 z-[1] opacity-0 transition-opacity delay-75 duration-100 group-hover/msg:visible group-hover/msg:opacity-100 focus-within:visible focus-within:opacity-100 [@media(hover:none)]:hidden',
+        'bg-background invisible absolute -top-0.5 left-[min(36.5rem,100%-4.75rem)] z-[1] flex items-center rounded-md [[data-msg=user]_&]:top-2.5 [[data-msg=user]_&]:right-2 [[data-msg=user]_&]:left-auto [[data-msg=user]_&]:bg-inherit opacity-0 transition-opacity delay-75 duration-100 group-hover/msg:visible group-hover/msg:opacity-100 focus-within:visible focus-within:opacity-100 [@media(hover:none)]:hidden',
       )}
     >
-      <Trio sid={sid} small target={target} what="message" />
+      <Acts sid={sid} icons target={target} what="message" />
     </div>
   )
 }

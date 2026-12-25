@@ -237,7 +237,7 @@ function Highlights({ sid }: { sid: string }) {
     <Section title="Highlights">
       {list.map((h) => (
         <button key={`${h.at}|${h.q}`} type="button" data-side-highlight className={ROW} onClick={() => surface.openThread(sid, { at: h.at, call: null, q: h.q })}>
-          <span className="text-muted-foreground flex-none [&_svg]:size-3.5">{I.highlighter}</span>
+          <span className="grid size-3.5 flex-none place-items-center [&>span]:size-2">{I.swatch}</span>
           <span className="min-w-0 flex-1 truncate">{h.q}</span>
         </button>
       ))}

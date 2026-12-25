@@ -13,12 +13,9 @@ import {
   Ellipsis,
   FileDiff,
   FileText,
-  Forward,
-  Highlighter,
   GitPullRequest,
   Globe,
   House,
-  Link2,
   ListTree,
   LogOut,
   Maximize2,
@@ -31,11 +28,18 @@ import {
   Square,
   SquareTerminal,
   SunMoon,
-  Quote,
   X,
 } from 'lucide-react'
 
 // The surface's icons, at the sizes it shows them.
+
+// PROTOTYPE (work 194): the marks for acting on a place, drawn as one set: a 16 grid, one light
+// line, the same optical size. Quote is what a quote looks like in the box: a bar and its lines.
+const mark = (d: string) => (
+  <svg viewBox="0 0 16 16" className="size-4" fill="none" stroke="currentColor" strokeWidth={1.3} strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+    <path d={d} />
+  </svg>
+)
 
 const ic = 'size-3.5'
 export const I = {
@@ -70,8 +74,9 @@ export const I = {
   file: <File className={ic} />,
   download: <Download className={ic} />,
   // PROTOTYPE (work 194): the three things done with what is pointed at, the same wherever they show.
-  link: <Link2 className="size-4" strokeWidth={1.75} />,
-  quote: <Quote className="size-4" strokeWidth={1.75} />,
-  highlighter: <Highlighter className="size-4" strokeWidth={1.75} />,
-  forward: <Forward className="size-4" strokeWidth={1.75} />,
+  link: mark('M6.7 9.3a2.6 2.6 0 0 0 3.7 0l2.3-2.3a2.6 2.6 0 0 0-3.7-3.7l-.9.9M9.3 6.7a2.6 2.6 0 0 0-3.7 0L3.3 9a2.6 2.6 0 0 0 3.7 3.7l.9-.9'),
+  quote: mark('M3 3.5v9M6.5 4.75H13M6.5 8H13M6.5 11.25h3.75'),
+  // A highlight is its colour.
+  swatch: <span className="bg-mark ring-mark-edge block size-3 rounded-full ring-1 ring-inset" />,
+  look: mark('M13.5 2.5 7.25 8.75M13.5 2.5 9.6 13.4 7.25 8.75 2.6 6.4z'),
 }
