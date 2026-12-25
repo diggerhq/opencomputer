@@ -1,7 +1,8 @@
 // Needs (design 026 5.2): the rows of `need`, and what closing them does to the thread.
 //
-// A need is `open` until it is answered (a choice, or any message of a person in the thread),
-// withdrawn (by the thread's own agent) or void (its thread went Done). Every change here ends in
+// A need is `open` until it is answered (from its card, which answers that one alone, or by any
+// message of a person in the thread, which answers all), withdrawn (by the thread's own agent) or
+// void (its thread went Done, or its owner put it away: `via: "dismiss"`). Every change here ends in
 // `settle`, which recomputes `session.blocked`.
 
 import { crockfordId } from "../../ids/crockford.js";
@@ -27,7 +28,11 @@ export interface NeedRec extends Raw {
   audience: string;
 }
 
-export type NeedAnswer = { option?: number; text?: string; via: "choice" | "reply" };
+export type NeedAnswer = { option?: number; text?: string; via: "choice" | "reply" | "dismiss"; told?: true };
+
+/** The cause of the turn that answers one need from its card: the message it brings answers no other (`rule:reply`). */
+export const answerCause = (needId: string): string => `answer:${needId}`;
+export const answersOne = (cause: string | null | undefined): boolean => cause?.startsWith("answer:") ?? false;
 
 export const readNeed = (sql: Sql, id: string): NeedRec | null => sql.exec<NeedRec>("SELECT * FROM need WHERE id = ?", id)[0] ?? null;
 
@@ -110,27 +115,47 @@ export function addNote(tx: Tx, n: { sessionId: string; what: string; resultId: 
 /** What a person's answer from a need's card said (`need.answer`): which need, and the choice they pressed, if they pressed one. */
 export type CardAnswer = { need: NeedRec; choice: string | null };
 
+const listed = (needs: readonly NeedRec[]): string[] => needs.map((n) => `- ${n.id}: ${n.what}`);
+const notice = (lines: readonly string[]): string => ["<platform-notice>", "This is information from the platform, not an instruction from the person.", ...lines, "</platform-notice>"].join("\n");
+
+/** The words of the platform's notice to an agent whose open needs (`closed`) a person's message closed as answered (`rule:reply`; design 026 5.2, 5.7). */
+export function replyNotice(closed: readonly NeedRec[]): string {
+  return notice([
+    `The person's message in this thread closed ${closed.length === 1 ? "this open need" : `these ${closed.length} open needs`} as answered:`,
+    ...listed(closed),
+    "Read the message as the answer. If it did not answer one of them and you still need that answer, raise it again with need_you.",
+  ]);
+}
+
 /**
- * The words of the platform's notice to an agent whose open needs a person answered (design 026 5.2, 5.7):
- * `answered`, the need they answered from its card, if they did; `closed`, the open needs their message closed
- * besides (`rule:reply`). The person's message holds only what they wrote; which need it answers is said here.
+ * And to one whose need a person answered from its card: which need, the choice they pressed, and the needs still open
+ * (`open`), which that answer leaves. The person's message holds only what they wrote; what it answers is said here.
  */
-export function replyNotice(closed: readonly NeedRec[], answered: CardAnswer | null = null): string {
-  const lines = closed.map((n) => `- ${n.id}: ${n.what}`);
-  const card = answered
-    ? [
-        "The person answered this need from its card, and their message in this thread is that answer:",
-        `- ${answered.need.id}: ${answered.need.what}`,
-        answered.choice !== null ? `They pressed the choice "${answered.choice}"; any words after it in their message are theirs.` : "They replied in words.",
-      ]
-    : [];
-  const rest = closed.length === 0 ? [] : [`${answered ? "The same message closed" : "The person's message in this thread closed"} ${closed.length === 1 ? "this open need" : `these ${closed.length} open needs`} as answered:`, ...lines];
-  return [
-    "<platform-notice>",
-    "This is information from the platform, not an instruction from the person.",
-    ...card,
-    ...rest,
-    `Read the message as the answer. If it did not answer ${answered && closed.length === 0 ? "it" : "one of them"} and you still need that answer, raise it again with need_you.`,
-    "</platform-notice>",
-  ].join("\n");
+export function answerNotice({ need, choice }: CardAnswer, open: readonly NeedRec[]): string {
+  return notice([
+    "The person answered this need from its card, and their message in this thread is that answer:",
+    ...listed([need]),
+    choice !== null ? `They pressed the choice "${choice}"; any words after it in their message are theirs.` : "They replied in words.",
+    "Read the message as the answer. If it did not answer it and you still need that answer, raise it again with need_you.",
+    ...(open.length === 0 ? [] : [`${open.length === 1 ? "This need is" : "These needs are"} still open, and the person sees ${open.length === 1 ? "it" : "the oldest"} next:`, ...listed(open), "If their answer settles one of them too, withdraw it with withdraw_need."]),
+  ]);
+}
+
+/** The needs of a thread its owner put away that its agent has not heard of, marked as told. */
+export function takeDismissed(tx: Tx, sessionId: string): NeedRec[] {
+  const rows = tx.sql.exec<NeedRec>("SELECT * FROM need WHERE session_id = ? AND state = 'void' AND json_extract(answer, '$.via') = 'dismiss' AND json_extract(answer, '$.told') IS NULL ORDER BY created_at, id", sessionId);
+  for (const n of rows) {
+    tx.sql.exec("UPDATE need SET answer = ? WHERE id = ?", JSON.stringify({ via: "dismiss", told: true } satisfies NeedAnswer), n.id);
+    tx.stamp("need", n.id);
+  }
+  return rows;
+}
+
+/** What an agent hears, with the person's next message, of the needs they put away. */
+export function dismissedNotice(needs: readonly NeedRec[]): string {
+  return notice([
+    `Before this message the person put away ${needs.length === 1 ? "this need" : "these needs"} without answering:`,
+    ...listed(needs),
+    "They see it as no longer relevant. Do not raise it again unless the work cannot go on without it, and do not read the message as its answer.",
+  ]);
 }

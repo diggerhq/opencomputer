@@ -43,6 +43,8 @@ export interface SessionRow extends Session {
   thingSince: string | null;
   /** The id of the track this thread was, for the clients from before. */
   wasTrack: string | null;
+  /** What stands above its text box (mutations/page.ts); `at`: when the agent last said the summary holds; `hiddenAt`: since when a person has put it away. */
+  page: { summary: string | null; at: string | null; replies: string[]; hiddenAt: string | null };
 }
 
 /** A feed row: `{ kind, id, version, …the table's fields in camelCase }`. `audience` only between actors. */

@@ -26,13 +26,13 @@ export function threadOf(tx: Tx, p: Principal, sid: unknown): Thread | MutationR
   return { s };
 }
 
-const isRefusal = (v: unknown): v is MutationRefusal => typeof v === "object" && v !== null && (v as { ok?: unknown }).ok === false;
+export const isRefusal = (v: unknown): v is MutationRefusal => typeof v === "object" && v !== null && (v as { ok?: unknown }).ok === false;
 
 /** 19.2: "They own the session" for a member; the platform (a rule) always; never an agent. */
-const ownerOnly = (p: Principal, s: SessionRec): boolean => p.kind === "platform" || ownsSession(p, s);
+export const ownerOnly = (p: Principal, s: SessionRec): boolean => p.kind === "platform" || ownsSession(p, s);
 
 /** 19.2: "It is the agent's own session" (the platform too); never a member. */
-const ownAgent = (p: Principal, s: SessionRec): boolean => p.kind === "platform" || isOwnSession(p, s.id);
+export const ownAgent = (p: Principal, s: SessionRec): boolean => p.kind === "platform" || isOwnSession(p, s.id);
 
 // ------------------------------------------------------------------ thread.place
 

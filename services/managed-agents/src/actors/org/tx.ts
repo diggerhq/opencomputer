@@ -27,6 +27,7 @@ import { owed, type Owed } from "../../durable/outbox.js";
 import { FEED_TABLES, type FeedTable } from "./schema.js";
 import { NOTICE_RETRY_MS, WAKE_DEBOUNCE_MS } from "./limits.js";
 import { readSession, type Raw, type SessionRec } from "./records.js";
+import { answersOne } from "./needs.js";
 import { audienceOf } from "./audience.js";
 import { summaryOf } from "./summary.js";
 import { rowOf } from "./feed-rows.js";
@@ -48,7 +49,7 @@ export interface OccurInput {
   by: string | null;
   audience: string;
   at?: number;
-  /** Of a turn's end: why that turn ran (design 026 5.7). A turn a person caused wakes nobody. */
+  /** Of a turn's end: why that turn ran (design 026 5.7). A turn a person caused (`person`, or `answer:<need>` from a need's card) wakes nobody. */
   cause?: string | null;
 }
 
@@ -162,7 +163,7 @@ export class Tx {
       o.at ?? this.now,
       o.audience,
     );
-    if (WAKE_KINDS.has(o.kind) && o.cause !== "person") this.woke.push(n);
+    if (WAKE_KINDS.has(o.kind) && o.cause !== "person" && !answersOne(o.cause)) this.woke.push(n);
     if (ECHO_KINDS.has(o.kind)) owed.add(this.sql, { group: `slack:${o.sessionId ?? "machine"}`, call: "Slack.notify", body: { n }, schedule: NOTICE_RETRY_MS });
     return true;
   }

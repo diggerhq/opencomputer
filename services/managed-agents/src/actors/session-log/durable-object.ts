@@ -39,6 +39,7 @@ import { type AcceptResult, type DeliveredOutcome, type EntryError, type EntryOu
 import { type ComputerRpc } from "../computer/contract.js";
 import { type LiveRpc } from "../live/contract.js";
 import { type OrgRpc, type SummaryPub } from "../org/contract.js";
+import { answersOne } from "../org/needs.js";
 import type { FoldSummary } from "./summary.js";
 import { decodeCursor, encodeCursor } from "../../api-objects/list-cursor.js";
 import { crockfordId } from "../../ids/crockford.js";
@@ -139,11 +140,15 @@ function causeOfTurn(sql: SqlStorage, id: string): string | null {
   return sql.exec<{ cause: string | null }>("SELECT cause FROM inbox WHERE id = ?", id).toArray()[0]?.cause ?? null;
 }
 
-/** The cause an entry is stored with (design 026 5.7): the platform says its own; anyone else's is who they are. */
+/**
+ * The cause an entry is stored with (design 026 5.7): the platform says its own; anyone else's is who they are. A
+ * person's is `person`, or `answer:<need>` when Org sends their answer to one need (org/mutations/need.ts); the API's
+ * routes pass no cause.
+ */
 function causeOf(p: Principal, said: string | undefined): string {
   if (p.kind === "platform") return said ?? "platform:system";
   if (p.kind === "agent") return `agent:${p.session ?? p.subject}`;
-  return "person";
+  return answersOne(said) ? said! : "person";
 }
 
 function byOfActor(actor: ApiEvent["actor"]): string | null {

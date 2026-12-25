@@ -22,6 +22,10 @@ export interface NeedOption {
 export const NEED_OPTIONS_MAX = 4;
 /** A thread has at most this many open needs (`refused` `too_many_needs`, 026 5.2). */
 export const NEEDS_OPEN_MAX = 5;
+/** The most a thread's summary holds (`page.set`): characters as read, so a link counts as its words. */
+export const SUMMARY_MAX = { characters: 600, first: 200, bullets: 8, labels: 3 } as const;
+/** A thread's suggested replies: how many, and how long each may be. */
+export const REPLIES_MAX = { count: 3, characters: 40 } as const;
 /** The depth of a thread under a top-level one, which is depth 1 (`refused` `too_deep`, 026 5.5). */
 export const THREAD_DEPTH_MAX = 3;
 
@@ -78,8 +82,19 @@ export interface MutationArgs {
   "proposal.accept": { proposalId: string };
   "proposal.dismiss": { proposalId: string };
   undo: { opId: string; resolution?: "force" };
-  /** Answer a need with one of its options (its index), with words, or both. By anyone who may write to the thread. */
+  /** Answer a need with one of its options (its index), with words, or both; the thread's other needs stay open. By anyone who may write to the thread. */
   "need.answer": { needId: string; option?: number; text?: string };
+  /**
+   * What stands above the thread's text box: `summary`, where the thread stands, in a small subset of markdown, and
+   * `replies`, up to three a person can press to send. Each replaces what was there; one left out stays, and neither
+   * says the summary still holds. `refused` says what is over the limits. By the thread's own agent.
+   */
+  "page.set": { sid: string; summary?: string; replies?: string[] };
+  /**
+   * Put away what stands above the thread's text box, saying nothing to the agent now. `needId`, `proposalId`: the
+   * question or the proposal shown there, closed with it. While others are open the rest stays. By the thread's owner.
+   */
+  "page.dismiss": { sid: string; needId?: string; proposalId?: string };
   /** Withdraw a need that no longer matters. By the thread's own agent. */
   "need.withdraw": { needId: string; why?: string };
   /** What a person said on home with the box's scope Everything (026 5.8): delivered to a thread the router picks, or a new one. */
@@ -128,6 +143,8 @@ export const MUTATION_ROUTES: Record<MutationName, readonly [method: string, pat
   undo: ["POST", "/work/ops/{opId}/undo"],
   "need.answer": ["POST", "/work/needs/{needId}/answer"],
   "need.withdraw": ["POST", "/work/needs/{needId}/withdraw"],
+  "page.set": ["PUT", "/work/threads/{sid}/page"],
+  "page.dismiss": ["POST", "/work/threads/{sid}/page/dismiss"],
   say: ["POST", "/work/say"],
 };
 
