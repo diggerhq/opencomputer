@@ -47,7 +47,7 @@ export function listRow(t: Listed, me: string): string {
   return parts.join('  ');
 }
 
-async function overview(w: Work): Promise<Listed[]> {
+export async function overview(w: Work): Promise<Listed[]> {
   const r = await w.api.call('GET', '/work/overview');
   return (Array.isArray(r?.threads) ? r.threads : []).filter((t: Listed) => typeof t?.id === 'string');
 }
