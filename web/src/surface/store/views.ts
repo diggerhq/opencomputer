@@ -7,6 +7,7 @@ import {
   type ResultRow,
   type SessionRow,
 } from '@opencomputer/sdk/computer'
+import { headline } from './approval'
 import type { Rows } from './rows'
 
 // What the screen reads, derived from the rows by `derive` (design 026 3.2), the one derivation the
@@ -99,11 +100,7 @@ export function machineLine(rows: Rows, session: SessionRow): string | null {
 export const firstLine = (s: string | null | undefined) => (s ? (s.split('\n').find((l) => l.trim()) ?? null) : null)
 
 export const askLine = (ask: Ask): string => {
-  if (ask.kind === 'approval') {
-    const a = ask.approval ?? {}
-    const line = [a.title, a.command, a.toolName].find((v) => typeof v === 'string')
-    return typeof line === 'string' ? line : 'Needs your OK'
-  }
+  if (ask.kind === 'approval') return headline(ask)
   if (ask.kind === 'question') {
     const qs = (ask.question?.questions ?? []) as { text?: string }[]
     return qs[0]?.text ?? 'Has a question'

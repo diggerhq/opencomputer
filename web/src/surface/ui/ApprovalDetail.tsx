@@ -1,93 +1,20 @@
-import type { ReactNode } from 'react'
+import { useId, useState, type ReactNode } from 'react'
 import type { Ask } from '@opencomputer/sdk/computer'
 import { cn } from '@/lib/utils'
+import {
+  headline,
+  inputOf,
+  mcpName,
+  str,
+  toolOf,
+  type Input,
+} from '../store/approval'
 import { Rich } from './Rich'
 
 // What an approval asks to run, read from its payload: `approval.input` is the
 // tool's own input (Claude Code's or Codex's), so each known tool is shown the
 // way a person checks it before allowing it, and anything else as its
 // arguments. Ported from the old sessions view's ask-detail and ask-line.
-
-type Input = Record<string, unknown>
-
-const str = (v: unknown) => (typeof v === 'string' ? v : null)
-
-/** `mcp__server__tool` as its server and tool. */
-function mcpName(name: string) {
-  const m = name.match(/^mcp__(.+?)__(.+)$/)
-  return m ? { server: m[1], tool: m[2] } : null
-}
-
-const basename = (p: string) => p.split('/').filter(Boolean).pop() ?? p
-
-// Lines that set up a script rather than say what it runs.
-const SETUP =
-  /^(#|set\s|export\s|for\s|while\s|if\s|do$|then$|done|fi$|else$|\}|\{$|[A-Z_][A-Z0-9_]*=\S*$)/
-
-/** The command's program, and its subcommand when it reads as one: "git push", "psql". */
-function program(command: string) {
-  const line = command
-    .split('\n')
-    .map((l) =>
-      l
-        .trim()
-        .replace(/^(cd\s+\S+\s*(&&|;)\s*)+/, '')
-        .replace(/^((sudo|env|time|nohup|exec)\s+)+/, '')
-        .replace(/^([A-Z_][A-Z0-9_]*=\S+\s+)+/, ''),
-    )
-    .find((l) => l && !SETUP.test(l))
-  if (!line) return null
-  const [cmd, sub] = line.split(/\s+/)
-  const name = basename(cmd)
-  return sub && /^[a-z][a-z0-9:-]*$/.test(sub) ? `${name} ${sub}` : name
-}
-
-const toolOf = (ask: Ask) => str(ask.approval?.toolName) ?? ''
-const inputOf = (ask: Ask) => (ask.approval?.input ?? {}) as Input
-
-/**
- * The approval in one line: the agent's own description of a command when it
- * gave one, else what the call does ("Run git push", "Edit Billing.tsx"), else
- * its title without the "Claude wants to" preamble.
- */
-function headline(ask: Ask): string {
-  const a = ask.approval
-  if (!a) return 'Needs your OK'
-  const input = inputOf(ask)
-  const title = str(a.title)?.trim() ?? ''
-  const plain = title.replace(/^Claude wants to\s+/i, '')
-  const own = title && plain === title ? title : null
-  const tool = toolOf(ask)
-  switch (tool) {
-    case 'Bash': {
-      const desc = str(input.description) ?? own
-      if (desc) return desc
-      const prog = program(str(input.command) ?? str(a.command) ?? '')
-      return prog ? `Run ${prog}` : 'Run a command'
-    }
-    case 'Edit':
-    case 'MultiEdit':
-    case 'NotebookEdit': {
-      const p = str(input.file_path) ?? str(input.notebook_path)
-      return p ? `Edit ${basename(p)}` : 'Edit a file'
-    }
-    case 'Write': {
-      const p = str(input.file_path)
-      return p ? `Write ${basename(p)}` : 'Write a file'
-    }
-    case 'ExitPlanMode':
-      return 'Review the plan'
-  }
-  if (own) return own
-  if (plain && !/^use\s/i.test(plain))
-    return plain[0].toUpperCase() + plain.slice(1)
-  const mcp = mcpName(tool)
-  if (mcp) {
-    const words = mcp.tool.replace(/_/g, ' ')
-    return `${words[0].toUpperCase()}${words.slice(1)} · ${mcp.server}`
-  }
-  return tool ? `Use ${tool}` : 'Needs your OK'
-}
 
 /** The label over the detail: the tool, then where it acts. */
 function head(ask: Ask): { tool: string; target: string | null } {
@@ -209,6 +136,128 @@ function body(ask: Ask): ReactNode {
         </span>
       ))}
     </Block>
+  )
+}
+
+/** A command on one line: its lines joined, the whitespace runs closed up. */
+const oneLine = (s: string) =>
+  s
+    .replace(/\\\n/g, ' ')
+    .split('\n')
+    .map((l) => l.trim())
+    .filter(Boolean)
+    .join(' ⏎ ')
+    .replace(/\s+/g, ' ')
+
+const count = (s: string) => (s ? s.split('\n').length : 0)
+
+/** How much an edit changes, as a diff's counts: "+12 −3". */
+function changes(input: Input): string | null {
+  let add = 0
+  let del = 0
+  const diff = str(input.diff)
+  if (diff) {
+    for (const l of diff.split('\n')) {
+      if (l.startsWith('+') && !l.startsWith('+++')) add++
+      else if (l.startsWith('-') && !l.startsWith('---')) del++
+    }
+  } else {
+    const edits = Array.isArray(input.edits)
+      ? (input.edits as Input[])
+      : [input]
+    for (const e of edits) {
+      add += count(str(e.new_string) ?? '')
+      del += count(str(e.old_string) ?? '')
+    }
+  }
+  return add || del ? `+${add} −${del}` : null
+}
+
+/**
+ * The one line under an approval's headline that says what exactly runs: the
+ * command itself, the file and how much changes, the tool and its server. The
+ * rest is a click away (`ApprovalBrief`).
+ */
+function gist(ask: Ask): { text: string; mono: boolean } | null {
+  const input = inputOf(ask)
+  const tool = toolOf(ask)
+  switch (tool) {
+    case 'Bash': {
+      const c = str(input.command) ?? str(ask.approval?.command)
+      return c ? { text: oneLine(c), mono: true } : null
+    }
+    case 'Edit':
+    case 'MultiEdit':
+    case 'NotebookEdit': {
+      const p = str(input.file_path) ?? str(input.notebook_path)
+      const n = changes(input)
+      return p ? { text: n ? `${p}  ${n}` : p, mono: true } : null
+    }
+    case 'Write': {
+      const p = str(input.file_path)
+      const n = count(str(input.content) ?? '')
+      return p ? { text: n ? `${p}  ${n} lines` : p, mono: true } : null
+    }
+    case 'ExitPlanMode':
+      return null
+  }
+  const mcp = mcpName(tool)
+  const args = Object.entries(input)
+    .map(([k, v]) => `${k}: ${typeof v === 'string' ? v : JSON.stringify(v)}`)
+    .join(', ')
+  const where = mcp ? mcp.server : tool
+  return args || where
+    ? { text: [where, oneLine(args)].filter(Boolean).join(' · '), mono: !!args }
+    : null
+}
+
+/**
+ * An approval where the next step stands, above the box: its headline, one
+ * line of what runs, and the call in full only when asked for. A plan is what
+ * is being approved, so it shows open.
+ */
+export function ApprovalBrief({ ask }: { ask: Ask }) {
+  const plan = toolOf(ask) === 'ExitPlanMode'
+  const [open, setOpen] = useState(plan)
+  const id = useId()
+  const g = gist(ask)
+  const detail = open ? body(ask) : null
+  return (
+    <div className="min-w-0">
+      <div className="text-reading font-medium text-pretty">
+        {headline(ask)}
+      </div>
+      {(g || !plan) && (
+        <div className="text-muted-foreground text-meta mt-1 flex min-w-0 items-baseline gap-3">
+          {g && !open && (
+            <span
+              className={cn(
+                'min-w-0 truncate',
+                g.mono &&
+                  'font-mono text-[0.92em] [font-variant-ligatures:none]',
+              )}
+              title={g.text}
+            >
+              {g.text}
+            </span>
+          )}
+          <button
+            type="button"
+            aria-expanded={open}
+            aria-controls={id}
+            className="text-faint hover:text-foreground focus-visible:focus-ring relative shrink-0 rounded-sm outline-none after:absolute after:-inset-x-2 after:-inset-y-1.5"
+            onClick={() => setOpen(!open)}
+          >
+            {open ? 'Hide' : 'Show'}
+          </button>
+        </div>
+      )}
+      {detail && (
+        <div id={id} className="mt-2">
+          {detail}
+        </div>
+      )}
+    </div>
   )
 }
 

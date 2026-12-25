@@ -11,6 +11,9 @@ import { ago } from './day-label'
 import { I } from './icons'
 import { resultState, threadState, type Tone } from './live-state'
 import { Rich } from './Rich'
+import { headline } from '../store/approval'
+import { ApprovalBrief } from './ApprovalDetail'
+import { ApprovalActs } from './AskBlock'
 import { inline, linked, parseSummary, plain, type Block, type Row, type Span } from './summary'
 import { Tip } from './Tip'
 
@@ -214,7 +217,10 @@ function Step({ step, thread, onTurn, inset }: { step: NextStep; thread: ThreadV
   let more: ReactNode = null
   let acts: ReactNode = null
 
-  if (step.kind === 'need') {
+  if (step.kind === 'approval') {
+    ask = <ApprovalBrief key={step.ask.id} ask={step.ask} />
+    acts = <ApprovalActs ask={step.ask} className={CHOICE} />
+  } else if (step.kind === 'need') {
     const { need, at, of } = step
     ask = <Rich text={need.what} />
     if (need.holds) more = `Waiting on this: ${need.holds}`
@@ -281,11 +287,11 @@ function Step({ step, thread, onTurn, inset }: { step: NextStep; thread: ThreadV
   if (refused) more = `Not merged: ${refused}`
 
   return (
-    <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3" data-next={step.kind} data-need={step.kind === 'need' ? step.need.id : undefined}>
+    <div className="flex min-w-0 flex-wrap items-center justify-between gap-x-6 gap-y-3" data-next={step.kind} data-need={step.kind === 'need' ? step.need.id : undefined}>
       {(ask || more) && (
         // Said when it changes: a question can come while the person is in the box.
-        <div aria-live="polite" className={cn('min-w-0 break-words', inset && 'pr-8')}>
-          {ask && <div className="text-reading font-medium text-pretty">{ask}</div>}
+        <div aria-live="polite" className={cn('min-w-0 break-words', step.kind === 'approval' && 'w-full', inset && 'pr-8')}>
+          {ask && <div className={cn(step.kind !== 'approval' && 'text-reading font-medium text-pretty')}>{ask}</div>}
           {more && <p className="text-muted-foreground text-meta mt-0.5">{more}</p>}
         </div>
       )}
@@ -341,7 +347,7 @@ export function Tray({ thread, step: next, onTurn }: { thread: ThreadView; step:
   if (!blocks.length && !step) return null
 
   const first = blocks[0]?.kind === 'text' ? blocks[0].text : null
-  const asks = step?.kind === 'need' ? step.need.what : null
+  const asks = step?.kind === 'need' ? step.need.what : step?.kind === 'approval' ? headline(step.ask) : null
   const line = asks ?? first ?? (step?.kind === 'proposal' ? step.proposal.what : null)
   if (folded && line)
     return (
