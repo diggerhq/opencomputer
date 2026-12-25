@@ -72,6 +72,7 @@ const SAID: Partial<Record<string, string>> = {
   'thread.done': 'Could not mark it done',
   'thread.place': 'Could not move it',
   'thread.rename': 'Could not rename it',
+  'page.set': 'Could not change the page',
   'track.create': 'Could not make the track',
   'doc.save': 'Could not save the Doc',
   'highlight.set': 'Could not change the highlight',

@@ -34,6 +34,16 @@ export const THREAD_DEPTH_MAX = 3;
 /** The reasons of `refused` that the parent rules add (026 5.2, 5.4, 5.5). */
 export type ThingRefusal = "cycle" | "too_deep" | "too_many_needs" | "choose_threads";
 
+/** A page takes at most this many changes in one `page.set`. */
+export const PAGE_ITEMS_MAX = 200;
+
+/** How one thing sits on a page (026 4.3); what is left out stays as it is. */
+export interface PageItem {
+  /** The thing's id: a result's (`res_…`). */
+  id: string;
+  visible?: boolean;
+}
+
 /** The arguments of each mutation, path ids included. */
 export interface MutationArgs {
   "thread.rename": { sid: string; title: string };
@@ -95,8 +105,12 @@ export interface MutationArgs {
    * What stands above the thread's text box: `summary`, where the thread stands, in a small subset of markdown, and
    * `replies`, up to three a person can press to send. Each replaces what was there; one left out stays, and neither
    * says the summary still holds. `refused` says what is over the limits. By the thread's own agent.
+   *
+   * `items` arranges the lists beside the conversation: the things on them are not changed, nor is any other page. By
+   * the thread's own agent, or a person who may write to it. `refused`: `always_visible` (a need, a thread),
+   * `user_set` (an agent, where a person set it); both with the `items` it was refused for. All of a call or none.
    */
-  "page.set": { sid: string; summary?: string; replies?: string[] };
+  "page.set": { sid: string; summary?: string; replies?: string[]; items?: PageItem[] };
   /**
    * Put away what stands above the thread's text box, saying nothing to the agent now. `needId`, `proposalId`: the
    * question or the proposal shown there, closed with it. While others are open the rest stays. By the thread's owner.

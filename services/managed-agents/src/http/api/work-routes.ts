@@ -131,6 +131,10 @@ export async function orgRoute(
     }
     case "work.overview":
       return out.send(200, { protocol: LIVE_PROTOCOL, ...(await org().overview(p)) });
+    case "work.page": {
+      const page = await org().page(p, route.args!.sid!);
+      return page ? out.send(200, { protocol: LIVE_PROTOCOL, page }) : out.error(404, "session_not_found", "No such session.");
+    }
     case "work.doc": {
       const doc = await org().doc(p, route.sub!);
       return doc ? out.send(200, { protocol: LIVE_PROTOCOL, doc }) : out.error(404, "not_found", "No such thread.");

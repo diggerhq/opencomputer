@@ -429,37 +429,48 @@ export function ThreadPane({ sid }: { sid: string }) {
       <ConnectCard />
       <LiveStatus sid={sid} />
       <Receipts sid={sid} />
-      <Composer
-        draftKey={`t:${sid}`}
-        placeholder={
-          step?.kind === 'need'
-            ? step.need.options?.length
-              ? 'Or answer in your own words…'
-              : 'Answer in your own words…'
-            : working
-              ? 'Reply · the agent reads it at its next step'
-              : 'Reply in this thread…'
-        }
-        above={<Tray key={sid} thread={thread} step={step} onTurn={setTurned} />}
-        onSend={reply}
-        onElsewhere={(text) => {
-          surface.elsewhere(sid, text)
-          document.querySelector<HTMLElement>(`[data-draft="t:${sid}"]`)?.focus()
-        }}
-        className={cn(COMPOSER, 'mb-0')}
-        // A thread from Slack keeps the settings Slack gave it.
-        tools={
-          !slack && (
-            <SettingsPickers
-              value={{
-                model: settings.model ?? undefined,
-                effort: settings.effort ?? undefined,
-              }}
-              onChange={(p) => surface.setSettings(sid, p)}
-            />
-          )
-        }
-      />
+      {thread.standIn ? (
+        // Nothing runs it: a message here would have no one to read it. What waits on the person still shows.
+        <div className={cn(COMPOSER, 'mb-0 rounded-xl border p-1.5')} data-slot="stand-in">
+          <Tray key={sid} thread={thread} step={step} onTurn={setTurned} />
+          <p className="text-muted-foreground text-meta px-2.5 py-2">
+            This groups the threads of a track whose agent no longer exists. Nothing answers here; open a thread under it, or
+            start a new one.
+          </p>
+        </div>
+      ) : (
+        <Composer
+          draftKey={`t:${sid}`}
+          placeholder={
+            step?.kind === 'need'
+              ? step.need.options?.length
+                ? 'Or answer in your own words…'
+                : 'Answer in your own words…'
+              : working
+                ? 'Reply · the agent reads it at its next step'
+                : 'Reply in this thread…'
+          }
+          above={<Tray key={sid} thread={thread} step={step} onTurn={setTurned} />}
+          onSend={reply}
+          onElsewhere={(text) => {
+            surface.elsewhere(sid, text)
+            document.querySelector<HTMLElement>(`[data-draft="t:${sid}"]`)?.focus()
+          }}
+          className={cn(COMPOSER, 'mb-0')}
+          // A thread from Slack keeps the settings Slack gave it.
+          tools={
+            !slack && (
+              <SettingsPickers
+                value={{
+                  model: settings.model ?? undefined,
+                  effort: settings.effort ?? undefined,
+                }}
+                onChange={(p) => surface.setSettings(sid, p)}
+              />
+            )
+          }
+        />
+      )}
       <ThreadLine thread={thread} working={working} menu={menu} onDone={markDone} />
     </div>
   )

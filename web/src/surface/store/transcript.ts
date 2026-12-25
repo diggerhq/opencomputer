@@ -1,4 +1,4 @@
-import type { ApiEvent, Ask, AttachmentRef, AttachmentShared, InboxEntry, NeedRow, OpRow, Pending, PendingAttachment, Subagent } from '@opencomputer/sdk/computer'
+import type { ApiEvent, Ask, AttachmentRef, AttachmentShared, InboxEntry, MutationArgs, NeedRow, OpRow, Pending, PendingAttachment, Subagent } from '@opencomputer/sdk/computer'
 import { OUT_OF_CREDITS, sayFailure } from './failure-text'
 
 // Folds a session's events into what a conversation shows: people's messages,
@@ -483,6 +483,16 @@ export function formatDuration(ms: number): string {
   return m % 60 ? `${h}h ${m % 60}m` : `${h}h`
 }
 
+// "Hid 5 things from this page", "Showed 1 thing on this page", or both.
+function pageLine(args: OpRow['args']): string | null {
+  const items = (args as Partial<MutationArgs['page.set']>).items ?? []
+  const things = (n: number) => `${n} thing${n === 1 ? '' : 's'}`
+  const hid = items.filter((i) => i.visible === false).length
+  const showed = items.filter((i) => i.visible === true).length
+  if (hid && showed) return `Hid ${things(hid)} from this page and showed ${showed}`
+  return hid ? `Hid ${things(hid)} from this page` : showed ? `Showed ${things(showed)} on this page` : null
+}
+
 // One line per structural change an agent made, with its Undo (A18, R15):
 // "Moved under X · Undo", "Renamed from X · Undo".
 export function opLines(
@@ -541,6 +551,7 @@ export function opLines(
     let text: string | null = null
     if (op.name === 'thread.place' && 'parent' in a) text = a.parent ? `Moved under **${names.thread(a.parent)}**` : 'Moved out to the top'
     else if (op.name === 'thread.rename' && before?.title) text = `Renamed from **${before.title}**`
+    else if (op.name === 'page.set') text = pageLine(op.args)
     if (!text) continue
     out.push({
       kind: 'line',

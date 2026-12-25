@@ -6,7 +6,7 @@ import { cn } from '@/lib/utils'
 import { useHighlights, useS, useSurface, useUnder } from '../hooks'
 import { SIDE_WIDTH } from '../store/surface-state'
 import { askLine, failureLine, type ThreadView } from '../store/views'
-import type { SideOf } from './side-of'
+import { foldMade, type SideOf } from './side-of'
 import { DeviceLabel, DevicePanel } from './DevicePanel'
 import { DocView } from './DocView'
 import { I } from './icons'
@@ -149,6 +149,10 @@ function Sections({ thread, side }: { thread: ThreadView; side: SideOf }) {
   const surface = useSurface()
   const under = useUnder(thread.id)
   const [doneOpen, setDoneOpen] = useState(false)
+  const [filesOpen, setFilesOpen] = useState(false)
+  const [allOpen, setAllOpen] = useState(false)
+  const { kept, folded } = foldMade(side.made.filter((m) => m.visible))
+  const hidden = side.made.filter((m) => !m.visible)
   return (
     <div className="flex-1 overflow-y-auto pr-3 pb-4 pl-1.5">
       {side.needs.length > 0 && (
@@ -201,22 +205,33 @@ function Sections({ thread, side }: { thread: ThreadView; side: SideOf }) {
               <span className="min-w-0 flex-1 truncate">Doc</span>
             </button>
           )}
-          {side.made.map(({ result: r, from }) => {
-            // Which pull request it is, "opencomputer #1490", unless the title already says so.
-            const detail = [from, r.title ? pullRef(r) : null, resultDetail(r)].filter(Boolean).join(' · ')
-            return (
-              <span key={r.id} className="flex min-w-0 items-center gap-1">
-                <button type="button" className={cn(ROW, 'flex-1')} onClick={() => surface.openResult(r)}>
-                  <ResultIcon result={r} />
-                  <span className="min-w-0 flex-1">
-                    <span className="block truncate">{resultTitle(r)}</span>
-                    {detail && <span className="text-muted-foreground block truncate text-xs">{detail}</span>}
-                  </span>
-                </button>
-                <MergeButton result={r} />
-              </span>
-            )
-          })}
+          {kept.map((m) => (
+            <Made key={m.result.id} m={m} page={thread.id} />
+          ))}
+          {folded.length > 0 && (
+            <button
+              type="button"
+              className={cn(ROW, 'text-muted-foreground text-xs')}
+              aria-expanded={filesOpen}
+              onClick={() => setFilesOpen(!filesOpen)}
+            >
+              <span className={cn('transition-transform [&_svg]:size-3', filesOpen && 'rotate-90')}>{I.chevR}</span>
+              {folded.length} files
+            </button>
+          )}
+          {filesOpen && folded.map((m) => <Made key={m.result.id} m={m} page={thread.id} />)}
+          {hidden.length > 0 && (
+            <button
+              type="button"
+              className={cn(ROW, 'text-muted-foreground text-xs')}
+              aria-expanded={allOpen}
+              onClick={() => setAllOpen(!allOpen)}
+            >
+              <span className={cn('transition-transform [&_svg]:size-3', allOpen && 'rotate-90')}>{I.chevR}</span>
+              Show all ({hidden.length} more)
+            </button>
+          )}
+          {allOpen && hidden.map((m) => <Made key={m.result.id} m={m} page={thread.id} />)}
         </Section>
       )}
       <Highlights sid={thread.id} />
@@ -311,5 +326,38 @@ function Need({ r, here }: { r: derive.NeedsYouRow; here: string }) {
         )}
       </span>
     </button>
+  )
+}
+
+// One thing made: opens it, with Merge beside a pull request that can merge. One that is over
+// (merged, closed) or hidden from this page is dimmed, so what is still open reads first.
+function Made({ m: { result: r, from, visible }, page }: { m: SideOf['made'][number]; page: string }) {
+  const surface = useSurface()
+  // Which pull request it is, "opencomputer #1490", unless the title already says so.
+  const detail = [from, r.title ? pullRef(r) : null, resultDetail(r)].filter(Boolean).join(' · ')
+  const label = visible ? 'Hide from this page' : 'Show on this page'
+  const over = !visible || (r.type === 'pr' && (r.state === 'merged' || r.state === 'closed'))
+  return (
+    <span className="group/row flex min-w-0 items-center gap-1">
+      <button type="button" className={cn(ROW, 'flex-1')} onClick={() => surface.openResult(r)}>
+        <ResultIcon result={r} />
+        <span className="min-w-0 flex-1">
+          <span className={cn('block truncate', over && 'text-muted-foreground')}>{resultTitle(r)}</span>
+          {detail && <span className="text-muted-foreground block truncate text-xs">{detail}</span>}
+        </span>
+      </button>
+      <Tip label={label}>
+        <Button
+          variant="ghost"
+          size="icon-xs"
+          className={cn('text-faint', visible && 'opacity-0 group-hover/row:opacity-100 focus-visible:opacity-100')}
+          aria-label={label}
+          onClick={() => surface.setVisible(page, r.id, !visible)}
+        >
+          {visible ? I.hide : I.show}
+        </Button>
+      </Tip>
+      <MergeButton result={r} />
+    </span>
   )
 }

@@ -120,6 +120,7 @@ const COMPUTER_API_ROUTES: ReadonlyArray<{
   { methods: new Set(["POST"]), pattern: route("/prepare"), scope: "sessions:write" },
   { methods: new Set(["GET"]), pattern: route("/work/threads"), scope: "work:read" },
   { methods: new Set(["GET"]), pattern: route("/work/overview"), scope: "work:read" },
+  { methods: new Set(["GET"]), pattern: route(`/work/threads/${SEG}/page`), scope: "work:read" },
   {
     methods: new Set(["GET"]),
     pattern: route(`/work/tracks/${SEG}/doc(?:/revisions(?:/${SEG})?)?`),

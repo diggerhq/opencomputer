@@ -27,6 +27,7 @@ export const FEED_TABLES = {
   op: ["id"],
   need: ["id"],
   note: ["id"],
+  arrangement: ["id"],
   highlight: ["id"],
 } as const satisfies Record<string, readonly string[]>;
 export type FeedTable = keyof typeof FEED_TABLES;
@@ -122,6 +123,8 @@ export const STEPS: ((sql: Sql) => void)[] = [
   addPage,
   // A person's actor (work 182): the session that is it, what it is asked and what it heard (org/actor.ts).
   actorTables,
+  // How a thread's page differs from its default (design 026 4.3, 6.2; work 176).
+  addArrangement,
   // Highlights (work 194): passages of a thread a person marked, which stay marked and which links name.
   highlightTable,
 ];
@@ -181,6 +184,20 @@ export function addNeeds(sql: Sql): void {
   sql.exec("CREATE INDEX IF NOT EXISTS note_session ON note (session_id)");
   sql.exec("CREATE INDEX IF NOT EXISTS note_feed ON note (version, audience)");
   if (!columnsOf(sql, "op").has("cause")) sql.exec("ALTER TABLE op ADD COLUMN cause TEXT");
+}
+
+/**
+ * The arrangement (design 026 4.3): one row per thing whose place on a page is not the default, keyed
+ * `<page's thread>:<thing>`. `set_by` is who last set it. `IF NOT EXISTS`, so `completeFolded` may run it too.
+ */
+export function addArrangement(sql: Sql): void {
+  sql.exec(
+    `CREATE TABLE IF NOT EXISTS arrangement (id TEXT PRIMARY KEY, session_id TEXT NOT NULL, thing TEXT NOT NULL,
+       visible INTEGER NOT NULL DEFAULT 1, set_by TEXT, ${FEED})`,
+  );
+  sql.exec("CREATE INDEX IF NOT EXISTS arrangement_session ON arrangement (session_id)");
+  sql.exec("CREATE INDEX IF NOT EXISTS arrangement_thing ON arrangement (thing)");
+  sql.exec("CREATE INDEX IF NOT EXISTS arrangement_feed ON arrangement (version, audience)");
 }
 
 /**
@@ -268,6 +285,7 @@ export function completeFolded(sql: Sql): void {
   addSlackFiles(sql);
   addPage(sql);
   actorTables(sql);
+  addArrangement(sql);
   highlightTable(sql);
 }
 
