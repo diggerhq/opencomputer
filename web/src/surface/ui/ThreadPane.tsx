@@ -1,7 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { derive, type ResultRow } from '@opencomputer/sdk/computer'
 import { Button } from '@/components/ui/button'
-import { Kbd } from '@/components/ui/kbd'
 import { SlackMark } from '@/components/slack-mark'
 import { cn } from '@/lib/utils'
 import { useConversation, useS, useSurface, useThread } from '../hooks'
@@ -417,26 +416,6 @@ export function ThreadPane({ sid }: { sid: string }) {
           </Tip>
         )}
         {listHidden && <NewThread className="max-[700px]:h-9" />}
-        {surface.canLink && (
-          <Tip
-            label={
-              <>
-                Copy link<Kbd>⌘⇧L</Kbd>
-              </>
-            }
-          >
-            <Button
-              variant="ghost"
-              size="icon-sm"
-              // On a phone the ⋯ menu has it: the title needs the room.
-              className="text-muted-foreground max-[700px]:hidden"
-              aria-label="Copy link to this thread"
-              onClick={() => surface.copyLink({ thread: sid })}
-            >
-              {I.link}
-            </Button>
-          </Tip>
-        )}
         <InspectLink sid={sid} call={arrived?.call} seq={arrived?.at} />
       </div>
       {thread.results.length > 0 && (
