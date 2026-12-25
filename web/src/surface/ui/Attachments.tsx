@@ -1,10 +1,10 @@
-import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { createContext, useContext, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react'
 import { Dialog as DialogPrimitive } from 'radix-ui'
 import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
 import { useS, useSurface } from '../hooks'
 import type { ItemAttachment } from '../store/transcript'
-import { formatBytes, isImage, SessionContext } from './attachment-rules'
+import { formatBytes, imageBox, type ImageSize, isImage, seenImages, SessionContext } from './attachment-rules'
 import { fileView } from './file-state'
 import { I } from './icons'
 import { Tip } from './Tip'
@@ -44,6 +44,8 @@ export function DraftChip({ id, draftKey }: { id: string; draftKey: string }) {
   const image = a && isImage(a)
   // After a reload the page has no bytes: a plain file chip.
   const url = useLocalUrl(image ? surface.attachmentBlob(id) : undefined)
+  // Not every image is one the browser can draw (HEIC).
+  const [undrawable, setUndrawable] = useState(false)
   if (!a) return null
   const failed = a.state === 'failed'
   const pct = Math.round(a.progress * 100)
@@ -54,8 +56,8 @@ export function DraftChip({ id, draftKey }: { id: string; draftKey: string }) {
       data-state={a.state}
       title={title}
     >
-      {url ? (
-        <img src={url} alt="" className="size-6 flex-none rounded object-cover" />
+      {url && !undrawable ? (
+        <img src={url} alt="" className="size-6 flex-none rounded object-cover" onError={() => setUndrawable(true)} />
       ) : (
         <span className="text-muted-foreground flex-none">{I.file}</span>
       )}
@@ -130,50 +132,51 @@ export function DraftChips({ draftKey, ids }: { draftKey: string; ids: string[] 
 
 // ---- on a message ----
 
-// An image is drawn in its own shape: a fixed height, and the width its
-// proportions give, within bounds (only a very wide or very tall one is
-// cropped). Until it has loaded, the box is 4:3 at that height. `thumb` is a
-// picture on a person's message, a row of them at one height; `large` is one
-// the agent sent, which may be a chart or a screenshot meant to be read, and
-// is never cropped: a wide one is as wide as the measure lets it be.
-export type ImageSize = 'thumb' | 'large'
-const SIZE = { thumb: { h: 160, min: 96, max: 320 }, large: { h: 320, min: 160, max: 640 } } as const
-const DEFAULT_RATIO = 4 / 3
+// An image is drawn in its own shape (imageBox). The hairline is laid over the
+// picture, so a white screenshot has an edge on a white page.
+const FRAME =
+  "relative block overflow-hidden rounded-xl bg-muted/60 after:pointer-events-none after:absolute after:inset-0 after:rounded-[inherit] after:ring-1 after:ring-inset after:ring-black/8 after:content-[''] dark:after:ring-white/10"
+const FIT = { cover: 'object-cover', top: 'object-cover object-top', whole: 'object-scale-down' } as const
 
-function frame(size: ImageSize, ratio: number) {
-  const { h, min, max } = SIZE[size]
-  const w = Math.min(max, Math.max(min, ratio * h))
-  // A large one keeps its proportions when it is clamped to the widest; a thumb keeps the row's height.
-  const height = size === 'large' ? Math.min(h, w / ratio) : h
-  return { width: `min(100%, ${Math.round(w)}px)`, aspectRatio: `${Math.round(w)} / ${Math.round(height)}` }
+// The width in pixels, not a share of the message's: the message is as wide as its content asks.
+const boxStyle = ({ width, height }: { width: number; height: number }) => ({ width, maxWidth: '100%', aspectRatio: `${width} / ${height}` })
+
+const WAITING = 'text-muted-foreground flex flex-col items-center justify-center gap-1.5 px-3 text-xs'
+
+function Waiting({ name }: { name: string }) {
+  return (
+    <>
+      <span className="opacity-60">{I.image}</span>
+      <span className="max-w-full truncate">{name}</span>
+    </>
+  )
 }
 
-const FRAME = 'relative block overflow-hidden rounded-xl bg-muted/60 ring-1 ring-inset ring-black/5 dark:ring-white/10'
-
 // What stands where an image will be: its frame, quiet, with the file's name.
-export function ImagePlaceholder({ name, size, busy, tone, title, children }: { name: string; size: ImageSize; busy?: boolean; tone?: 'failed'; title?: string; children?: ReactNode }) {
+export function ImagePlaceholder({ id, name, size, busy, tone, title, children }: { id?: string; name: string; size: ImageSize; busy?: boolean; tone?: 'failed'; title?: string; children?: ReactNode }) {
   return (
     <span
-      className={cn(FRAME, 'text-muted-foreground flex flex-col items-center justify-center gap-1.5 px-3 text-xs', busy && 'animate-pulse', tone === 'failed' && 'text-destructive ring-destructive/40')}
-      style={frame(size, DEFAULT_RATIO)}
+      className={cn(FRAME, WAITING, busy && 'animate-pulse motion-reduce:animate-none', tone === 'failed' && 'text-destructive after:ring-destructive/40 dark:after:ring-destructive/40')}
+      style={boxStyle(imageBox(size, (id && seenImages.get(id)) || null))}
       title={title ?? name}
       data-slot="image-placeholder"
     >
-      <span className="opacity-60">{I.image}</span>
-      <span className="max-w-full truncate">{name}</span>
+      <Waiting name={name} />
       {children}
     </span>
   )
 }
 
 // The images of one message, so the viewer can step from one to the next.
-type Shown = { a: ItemAttachment; url: string; alt: string | null }
+type Shown = { a: ItemAttachment; url: string; alt: string | null; thumb: RefObject<HTMLButtonElement | null>; retry: () => void }
 type Group = { put: (id: string, shown: Shown | null) => void; open: (id: string) => void }
 const GroupContext = createContext<Group | null>(null)
 
 export function ImageGroup({ order, children }: { order: string[]; children: ReactNode }) {
   const [shown, setShown] = useState<Record<string, Shown>>({})
+  // The image in the viewer stays while the viewer fades out.
   const [at, setAt] = useState<string | null>(null)
+  const [open, setOpen] = useState(false)
   const group = useMemo<Group>(
     () => ({
       put: (id, s) =>
@@ -184,7 +187,10 @@ export function ImageGroup({ order, children }: { order: string[]; children: Rea
           else delete next[id]
           return next
         }),
-      open: setAt,
+      open: (id) => {
+        setAt(id)
+        setOpen(true)
+      },
     }),
     [],
   )
@@ -193,7 +199,7 @@ export function ImageGroup({ order, children }: { order: string[]; children: Rea
   return (
     <GroupContext.Provider value={group}>
       {children}
-      {index >= 0 && <Viewer items={items} index={index} onIndex={(i) => setAt(items[i].a.id)} onClose={() => setAt(null)} />}
+      {index >= 0 && <Viewer open={open} items={items} index={index} onIndex={(i) => setAt(items[i].a.id)} onClose={() => setOpen(false)} />}
     </GroupContext.Provider>
   )
 }
@@ -214,81 +220,135 @@ function Thumb({ a, sending, alt, size = 'thumb' }: { a: ItemAttachment; sending
   const surface = useSurface()
   const sid = useContext(SessionContext)
   const group = useContext(GroupContext)!
+  const thumb = useRef<HTMLButtonElement>(null)
   // The file, when it was attached in this page: taken once and shown from
   // then on, so the picture does not change when the message is accepted.
   const [blob] = useState(() => surface.attachmentBlob(a.id))
   const local = useLocalUrl(blob)
+  const [seen, setSeen] = useState(() => seenImages.get(a.id) ?? null)
   // Else the server's, once it has the message.
-  const [signed, setSigned] = useState<string | null>(null)
-  const [ratio, setRatio] = useState(DEFAULT_RATIO)
-  const ask = !blob && !sending
+  const [signed, setSigned] = useState<string | null>(blob ? null : (seen?.url ?? null))
+  // A signed URL ends after a few minutes, which one scrolled to late may have
+  // passed: it is asked for once more, and then the image is a file to download.
+  const [tries, setTries] = useState(0)
+  const retry = useCallback(() => setTries((n) => n + 1), [])
+  const failed = tries > (blob ? 0 : 1)
+  const ask = !blob && !sending && !failed
   useEffect(() => {
     if (!ask) return
     let gone = false
     surface.client.attachmentUrl(sid, a.id).then(
       (url) => void (gone || setSigned(url)),
-      () => {},
+      () => void (gone || retry()),
     )
     return () => {
       gone = true
     }
-  }, [surface, ask, sid, a.id])
-  const url = local ?? signed
+  }, [surface, ask, sid, a.id, tries, retry])
+  const url = failed ? null : (local ?? signed)
   const label = alt ?? a.name
   useEffect(() => {
-    group.put(a.id, url ? { a, url, alt: alt ?? null } : null)
-  }, [group, a, url, alt])
+    group.put(a.id, url ? { a, url, alt: alt ?? null, thumb, retry } : null)
+  }, [group, a, url, alt, retry])
   useEffect(() => () => group.put(a.id, null), [group, a.id])
-  const uploading = sending && a.upload !== 'ready'
+  if (failed) return <MessageFile a={a} sending={sending} />
+  const uploading = sending && a.upload !== 'ready' && a.upload !== 'failed'
   if (!url)
     return (
-      <ImagePlaceholder name={a.name} size={size} busy={ask}>
+      <ImagePlaceholder id={a.id} name={a.name} size={size} busy={ask}>
         {uploading && <Progress a={a} />}
       </ImagePlaceholder>
     )
+  const box = imageBox(size, seen)
   return (
     <button
+      ref={thumb}
       type="button"
       className={cn(FRAME, 'group cursor-zoom-in outline-none focus-visible:focus-ring')}
-      style={frame(size, ratio)}
+      style={boxStyle(box)}
       title={a.name}
-      aria-label={`Open ${a.name}`}
+      aria-label={`Open ${label}`}
       onClick={() => group.open(a.id)}
     >
+      {!seen && (
+        <span className={cn(WAITING, 'absolute inset-0')} aria-hidden>
+          <Waiting name={a.name} />
+        </span>
+      )}
       <img
+        // A second try at the same URL is a new request.
+        key={tries}
         src={url}
         alt={label}
         loading="lazy"
         decoding="async"
-        className="size-full object-cover transition-[filter] duration-150 group-hover:brightness-[0.92]"
+        className={cn(
+          'relative size-full transition-[opacity,filter] duration-200 group-hover:brightness-[0.94] motion-reduce:transition-none',
+          FIT[box.fit],
+          !seen && 'opacity-0',
+        )}
         onLoad={(e) => {
+          // One with no size of its own (an SVG) is drawn as the 4:3 box.
           const { naturalWidth: w, naturalHeight: h } = e.currentTarget
-          if (w && h) setRatio(w / h)
+          // The URL of a file this page holds ends with this element; its shape does not.
+          const now = { w: w || 400, h: h || 300, url: blob ? null : url }
+          seenImages.set(a.id, now)
+          setSeen(now)
         }}
+        onError={retry}
       />
       {uploading && <Progress a={a} />}
     </button>
   )
 }
 
+const CHROME =
+  'text-white/80 hover:text-white hover:bg-white/10 flex size-9 flex-none items-center justify-center rounded-full transition-colors outline-none focus-visible:ring-2 focus-visible:ring-white/70'
+const STEP = cn(CHROME, 'absolute top-1/2 size-10 -translate-y-1/2 bg-neutral-800/80 ring-1 ring-white/15 hover:bg-neutral-700/90 max-sm:top-auto max-sm:bottom-3 max-sm:translate-y-0')
+const FADE = 'data-open:animate-in data-open:fade-in-0 data-closed:animate-out data-closed:fade-out-0 fixed inset-0 z-50 duration-150 motion-reduce:animate-none'
+
 // The image full size, over a dark page: its name and size, a download, and
-// the message's other images a step away (the arrows, or the arrow keys).
-function Viewer({ items, index, onIndex, onClose }: { items: Shown[]; index: number; onIndex: (i: number) => void; onClose: () => void }) {
-  const { a, url, alt } = items[index]
+// the message's other images a step away (the arrows, the arrow keys, a swipe).
+function Viewer({ open, items, index, onIndex, onClose }: { open: boolean; items: Shown[]; index: number; onIndex: (i: number) => void; onClose: () => void }) {
+  const item = items[index]
+  const { a, alt } = item
   const { busy, download } = useDownload(a)
+  // Which image is at its actual size, and which can be: one drawn smaller than it is.
+  const [zoomed, setZoomed] = useState<string | null>(null)
+  const [larger, setLarger] = useState<string | null>(null)
+  const zoom = zoomed === a.id
   const many = items.length > 1
-  const step = (d: number) => onIndex((index + d + items.length) % items.length)
-  const chrome = 'text-white/80 hover:text-white hover:bg-white/10 flex size-9 items-center justify-center rounded-full transition-colors outline-none focus-visible:ring-2 focus-visible:ring-white/60'
+  const step = (d: number) => {
+    setZoomed(null)
+    onIndex((index + d + items.length) % items.length)
+  }
+  const close = () => {
+    setZoomed(null)
+    onClose()
+  }
   return (
-    <DialogPrimitive.Root open onOpenChange={(o) => o || onClose()}>
+    <DialogPrimitive.Root open={open} onOpenChange={(o) => o || close()}>
       <DialogPrimitive.Portal>
-        <DialogPrimitive.Overlay className="data-open:animate-in data-open:fade-in-0 data-closed:animate-out data-closed:fade-out-0 fixed inset-0 z-50 bg-black/85 backdrop-blur-sm duration-150" />
+        <DialogPrimitive.Overlay className={cn(FADE, 'bg-black/85 backdrop-blur-sm')} />
         <DialogPrimitive.Content
           aria-describedby={undefined}
-          className="data-open:animate-in data-open:fade-in-0 data-closed:animate-out data-closed:fade-out-0 fixed inset-0 z-50 flex flex-col duration-150 outline-none"
+          // The Mac app's top bars, under this, drag the window: nothing here does.
+          className={cn(FADE, 'flex flex-col pt-[env(safe-area-inset-top)] pr-[env(safe-area-inset-right)] pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)] outline-none [-webkit-app-region:no-drag]')}
           data-slot="image-viewer"
+          onOpenAutoFocus={(e) => {
+            // The viewer itself, so no button is ringed before a key is pressed.
+            e.preventDefault()
+            ;(e.currentTarget as HTMLElement).focus()
+          }}
+          onCloseAutoFocus={(e) => {
+            // Back to the picture last looked at, where the reader was.
+            e.preventDefault()
+            item.thumb.current?.focus({ preventScroll: true })
+          }}
           onKeyDown={(e) => {
-            if (!many) return
+            // The page's own keys do not act under the viewer.
+            e.stopPropagation()
+            if (!many || e.metaKey || e.ctrlKey || e.altKey) return
             if (e.key === 'ArrowLeft') step(-1)
             else if (e.key === 'ArrowRight') step(1)
             else return
@@ -296,48 +356,150 @@ function Viewer({ items, index, onIndex, onClose }: { items: Shown[]; index: num
           }}
         >
           <div className="flex h-14 flex-none items-center gap-3 pr-3 pl-5 text-white">
-            <DialogPrimitive.Title className="min-w-0 truncate text-sm font-medium">{a.name}</DialogPrimitive.Title>
-            <span className="flex-none text-xs text-white/50 tabular-nums">
+            <DialogPrimitive.Title className="min-w-0 truncate text-sm font-medium" title={a.name}>
+              {a.name}
+            </DialogPrimitive.Title>
+            <span className="flex-none text-xs text-white/60 tabular-nums" aria-live="polite">
               {[formatBytes(a.bytes), many && `${index + 1} of ${items.length}`].filter(Boolean).join(' · ')}
             </span>
             <div className="ml-auto flex flex-none items-center gap-1">
-              <button type="button" className={chrome} aria-label={`Download ${a.name}`} disabled={busy} onClick={() => void download()}>
+              {(zoom || larger === a.id) && (
+                <button type="button" className={CHROME} aria-label={zoom ? 'Fit to window' : 'Actual size'} title={zoom ? 'Fit to window' : 'Actual size'} onClick={() => setZoomed(zoom ? null : a.id)}>
+                  {zoom ? I.zoomOut : I.zoomIn}
+                </button>
+              )}
+              <button type="button" className={cn(CHROME, 'disabled:opacity-50')} aria-label={`Download ${a.name}`} title="Download" disabled={busy} onClick={() => void download()}>
                 {I.downloadLg}
               </button>
-              <DialogPrimitive.Close className={chrome} aria-label="Close">
+              <DialogPrimitive.Close className={CHROME} aria-label="Close" title="Close">
                 {I.closeLg}
               </DialogPrimitive.Close>
             </div>
           </div>
-          {/* A click beside the image closes it, as Escape and the close button do from the keyboard. */}
-          {/* eslint-disable-next-line jsx-a11y/click-events-have-key-events, jsx-a11y/no-static-element-interactions */}
-          <div
-            className="relative flex min-h-0 flex-1 items-center justify-center px-4 pb-8 sm:px-20"
-            onClick={(e) => {
-              if (e.target === e.currentTarget) onClose()
-            }}
-          >
-            <img
+          <div className="relative flex min-h-0 flex-1">
+            <Stage
               key={a.id}
-              src={url}
-              alt={alt ?? a.name}
-              className="animate-in fade-in-0 zoom-in-98 max-h-full max-w-full rounded-lg object-contain shadow-2xl duration-150"
+              item={item}
+              many={many}
+              zoom={zoom}
+              onZoom={(z) => setZoomed(z ? a.id : null)}
+              onLarger={(l) => setLarger(l ? a.id : null)}
+              onStep={step}
+              onClose={close}
             />
             {many && (
               <>
-                <button type="button" className={cn(chrome, 'absolute left-3 size-10 bg-white/10')} aria-label="Previous image" onClick={() => step(-1)}>
+                <button type="button" className={cn(STEP, 'left-3')} aria-label="Previous image" onClick={() => step(-1)}>
                   {I.prev}
                 </button>
-                <button type="button" className={cn(chrome, 'absolute right-3 size-10 bg-white/10')} aria-label="Next image" onClick={() => step(1)}>
+                <button type="button" className={cn(STEP, 'right-3')} aria-label="Next image" onClick={() => step(1)}>
                   {I.next}
                 </button>
               </>
             )}
           </div>
-          {alt && alt !== a.name && <p className="mx-auto -mt-4 mb-5 max-w-180 flex-none px-6 text-center text-xs text-white/60">{alt}</p>}
+          {alt && alt !== a.name && <p className="mx-auto line-clamp-3 max-w-180 flex-none px-6 pb-5 text-center text-xs text-pretty text-white/70">{alt}</p>}
         </DialogPrimitive.Content>
       </DialogPrimitive.Portal>
     </DialogPrimitive.Root>
+  )
+}
+
+// One image in the viewer: whole, or at its actual size and scrolled or dragged.
+// A click on it goes between the two, at the point clicked; one beside it closes.
+function Stage({ item, many, zoom, onZoom, onLarger, onStep, onClose }: { item: Shown; many: boolean; zoom: boolean; onZoom: (z: boolean) => void; onLarger: (l: boolean) => void; onStep: (d: number) => void; onClose: () => void }) {
+  const area = useRef<HTMLDivElement>(null)
+  const img = useRef<HTMLImageElement>(null)
+  // Where in the image to look once it is at its actual size: 0 to 1 each way.
+  const look = useRef({ x: 0.5, y: 0 })
+  const press = useRef<{ x: number; y: number; left: number; top: number; moved: boolean } | null>(null)
+  const touch = useRef<{ x: number; y: number } | null>(null)
+  const [larger, setLarger] = useState(false)
+
+  const measure = useCallback(() => {
+    const i = img.current
+    if (!i || zoom || !i.naturalWidth) return
+    const l = i.naturalWidth > i.clientWidth * 1.1
+    setLarger(l)
+    onLarger(l)
+  }, [zoom, onLarger])
+  useEffect(() => {
+    window.addEventListener('resize', measure)
+    return () => window.removeEventListener('resize', measure)
+  }, [measure])
+  useLayoutEffect(() => {
+    const el = area.current
+    if (!zoom || !el) return
+    el.scrollLeft = look.current.x * el.scrollWidth - el.clientWidth / 2
+    el.scrollTop = look.current.y * el.scrollHeight - el.clientHeight / 2
+    // The keys that scroll then scroll the image.
+    el.focus({ preventScroll: true })
+    look.current = { x: 0.5, y: 0 }
+  }, [zoom])
+
+  return (
+    // The keyboard has the header's buttons and Escape for both.
+    // eslint-disable-next-line jsx-a11y/click-events-have-key-events, jsx-a11y/no-static-element-interactions
+    <div
+      ref={area}
+      tabIndex={-1}
+      data-slot="image-stage"
+      className={cn(
+        'flex min-w-0 flex-1 outline-none',
+        zoom ? 'cursor-grab overflow-auto overscroll-contain active:cursor-grabbing' : cn('touch-pinch-zoom items-center justify-center overflow-hidden px-4 pb-6', many && 'max-sm:pb-16 sm:px-20'),
+      )}
+      onClick={(e) => {
+        if (press.current?.moved) return
+        if (e.target !== img.current) return onClose()
+        if (zoom) return onZoom(false)
+        if (!larger) return
+        const r = img.current.getBoundingClientRect()
+        look.current = { x: (e.clientX - r.left) / r.width, y: (e.clientY - r.top) / r.height }
+        onZoom(true)
+      }}
+      onPointerDown={(e) => {
+        const el = e.currentTarget
+        press.current = { x: e.clientX, y: e.clientY, left: el.scrollLeft, top: el.scrollTop, moved: false }
+      }}
+      onPointerMove={(e) => {
+        const p = press.current
+        // A finger scrolls by itself.
+        if (!zoom || !p || e.pointerType !== 'mouse' || !(e.buttons & 1)) return
+        const dx = e.clientX - p.x
+        const dy = e.clientY - p.y
+        if (Math.abs(dx) + Math.abs(dy) > 4) p.moved = true
+        if (!p.moved) return
+        e.currentTarget.scrollLeft = p.left - dx
+        e.currentTarget.scrollTop = p.top - dy
+      }}
+      onTouchStart={(e) => {
+        touch.current = zoom || e.touches.length > 1 ? null : { x: e.touches[0].clientX, y: e.touches[0].clientY }
+      }}
+      onTouchEnd={(e) => {
+        const from = touch.current
+        touch.current = null
+        // While the page itself is pinched larger, a finger moves the page.
+        if (!from || (window.visualViewport?.scale ?? 1) > 1.01) return
+        const dx = e.changedTouches[0].clientX - from.x
+        const dy = e.changedTouches[0].clientY - from.y
+        if (many && Math.abs(dx) > 48 && Math.abs(dx) > 1.5 * Math.abs(dy)) onStep(dx < 0 ? 1 : -1)
+        else if (dy > 96 && dy > 1.5 * Math.abs(dx)) onClose()
+      }}
+    >
+      <img
+        ref={img}
+        src={item.url}
+        alt={item.alt ?? item.a.name}
+        draggable={false}
+        onLoad={measure}
+        onError={item.retry}
+        // The page's own ground behind it: one drawn for a page, with nothing behind its text, can be read.
+        className={cn(
+          'animate-in fade-in-0 bg-background duration-150 motion-reduce:animate-none',
+          zoom ? 'm-auto max-w-none flex-none' : cn('max-h-full max-w-full rounded-lg object-contain shadow-2xl', larger && 'cursor-zoom-in'),
+        )}
+      />
+    </div>
   )
 }
 
@@ -409,11 +571,11 @@ export function MessageFile({ a, sending }: { a: ItemAttachment; sending: boolea
 // A person's Slack file (design 022 5.3): a chip that opens it in Slack until the store's row is readable, then the
 // file itself. One the agent did not take the turn of never gets a row, and stays a link; so does one that failed.
 // `at`: when its message was recorded; a row not seen within the hour after it is not looked for again (use-row.ts).
-export function SlackFileChip({ a, at }: { a: ItemAttachment & { external: { url: string } }; at: string }) {
+export function SlackFileChip({ a, at, size }: { a: ItemAttachment & { external: { url: string } }; at: string; size?: ImageSize }) {
   const surface = useSurface()
   const sid = useContext(SessionContext)
   const { row, now } = useRow(sid, a.id, at, true)
-  if (fileView(row, at, now).state === 'shown') return isImage(a) ? <MessageImage a={a} sending={false} /> : <MessageFile a={a} sending={false} />
+  if (fileView(row, at, now).state === 'shown') return isImage(a) ? <MessageImage a={a} sending={false} size={size} /> : <MessageFile a={a} sending={false} />
   const url = a.external.url
   // Only Slack's https pages are opened; the schema takes any string.
   if (!/^https:\/\//.test(url))
@@ -448,13 +610,14 @@ export function SlackFileChip({ a, at }: { a: ItemAttachment & { external: { url
 }
 
 // `at`: when the message was recorded, for a person's Slack file (SlackFileChip).
-// The images on a row of their own, at one height, and the other files under them.
+// The images on a row of their own, at one height, and the other files under them. A picture that is the only one is drawn larger.
 export function MessageAttachments({ attachments, sending, at, className }: { attachments: ItemAttachment[]; sending: boolean; at?: string; className?: string }) {
+  const size = attachments.filter(isImage).length === 1 ? 'lone' : 'thumb'
   const draw = (a: ItemAttachment) =>
     a.external && at ? (
-      <SlackFileChip key={a.id} a={{ ...a, external: a.external }} at={at} />
+      <SlackFileChip key={a.id} a={{ ...a, external: a.external }} at={at} size={size} />
     ) : isImage(a) ? (
-      <MessageImage key={a.id} a={a} sending={sending} />
+      <MessageImage key={a.id} a={a} sending={sending} size={size} />
     ) : (
       <MessageFile key={a.id} a={a} sending={sending} />
     )

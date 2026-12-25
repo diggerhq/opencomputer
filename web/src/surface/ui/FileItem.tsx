@@ -34,6 +34,7 @@ export function FileItem({ file, run, at }: { file: AttachmentShared; run: strin
         image ? <MessageImage a={{ ...a, name }} sending={false} alt={file.alt} size="large" /> : <MessageFile a={{ ...a, name }} sending={false} />
       ) : image ? (
         <ImagePlaceholder
+          id={a.id}
           name={name}
           size="large"
           busy={view.state === 'placeholder'}

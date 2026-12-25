@@ -13,6 +13,7 @@ import type { State } from '../store/surface-state'
 import type { Surface } from '../store/surface-store'
 import type { ItemAttachment } from '../store/transcript'
 import { MessageAttachments, SessionScope } from './Attachments'
+import { imageBox, seenImages } from './attachment-rules'
 import { Composer } from './Composer'
 
 const pending = (over: Partial<PendingAttachment>): PendingAttachment => ({
@@ -44,6 +45,7 @@ let surface: {
 }
 
 beforeEach(() => {
+  seenImages.clear()
   el = document.createElement('div')
   document.body.append(el)
   root = createRoot(el)
@@ -87,6 +89,26 @@ const button = (label: string) => {
   return b
 }
 const click = (b: HTMLElement) => void act(() => b.dispatchEvent(new MouseEvent('click', { bubbles: true })))
+
+const load = (img: HTMLImageElement, w: number, h: number) => {
+  Object.defineProperty(img, 'naturalWidth', { value: w, configurable: true })
+  Object.defineProperty(img, 'naturalHeight', { value: h, configurable: true })
+  act(() => void img.dispatchEvent(new Event('load')))
+}
+const fail = (img: HTMLImageElement) => act(() => void img.dispatchEvent(new Event('error')))
+
+describe("an image's box", () => {
+  it.each([
+    ['a photo fits the bounds', 'lone', 4000, 3000, { width: 320, height: 240, fit: 'cover' }],
+    ['a wide chart is as wide as it may be', 'large', 2400, 800, { width: 640, height: 213, fit: 'cover' }],
+    ['a phone screenshot is whole', 'thumb', 1170, 2532, { width: 74, height: 160, fit: 'cover' }],
+    ['a very tall page shows its top', 'large', 1200, 9000, { width: 140, height: 320, fit: 'top' }],
+    ['an icon is not enlarged', 'lone', 32, 32, { width: 104, height: 56, fit: 'whole' }],
+    ['a small one in a row keeps the height of the row', 'thumb', 32, 32, { width: 160, height: 160, fit: 'whole' }],
+  ] as const)('%s', (_, size, w, h, box) => {
+    expect(imageBox(size, { w, h })).toEqual(box)
+  })
+})
 
 describe('the composer', () => {
   it('shows a chip per attached file, with its upload, and sends once there is a file even without text', () => {
@@ -223,7 +245,7 @@ describe("a message's attachments", () => {
     // Before the URL: a placeholder of the picture's frame.
     const box = el.querySelector<HTMLElement>('[title="shot.png"]')!
     expect(box.dataset.slot).toBe('image-placeholder')
-    expect(box.style.aspectRatio).toBe('213 / 160')
+    expect(box.style.aspectRatio).toBe('320 / 240')
     await flush()
     expect(surface.client.attachmentUrl).toHaveBeenCalledWith('cs_7', 'at_img')
     expect(surface.client.attachmentUrl).toHaveBeenCalledTimes(1)
@@ -231,7 +253,7 @@ describe("a message's attachments", () => {
     expect(img.getAttribute('src')).toBe('https://store.test/cs_7/at_img')
     expect(img.getAttribute('loading')).toBe('lazy')
     expect(img.getAttribute('alt')).toBe('shot.png')
-    expect(button('Open shot.png').style.aspectRatio).toBe('213 / 160')
+    expect(button('Open shot.png').style.aspectRatio).toBe('320 / 240')
     // Nothing was pulled into the page.
     expect(objectUrl).not.toHaveBeenCalled()
     const chips = [...el.querySelectorAll('button')].map((b) => b.textContent)
@@ -301,6 +323,88 @@ describe("a message's attachments", () => {
     await flush()
     expect(surface.client.attachmentUrl).toHaveBeenLastCalledWith('cs_7', 'at_img2', { download: true })
     clicked.mockRestore()
+  })
+
+  it('gives focus back to the picture last looked at when the viewer closes', async () => {
+    const second: ItemAttachment = { id: 'at_img2', name: 'second.png', mimetype: 'image/png', bytes: 200 }
+    draw(
+      <SessionScope sid="cs_7">
+        <MessageAttachments attachments={[image, second]} sending={false} />
+      </SessionScope>,
+    )
+    await flush()
+    click(button('Open shot.png'))
+    expect(document.activeElement?.getAttribute('data-slot')).toBe('image-viewer')
+    click(document.querySelector<HTMLElement>('[aria-label="Next image"]')!)
+    click(document.querySelector<HTMLElement>('[role=dialog] [aria-label=Close]')!)
+    await flush()
+    expect(document.activeElement).toBe(button('Open second.png'))
+  })
+
+  it('shows an image larger than the window at its actual size, and whole again', async () => {
+    draw(
+      <SessionScope sid="cs_7">
+        <MessageAttachments attachments={[image]} sending={false} />
+      </SessionScope>,
+    )
+    await flush()
+    click(button('Open shot.png'))
+    const zoom = () => document.querySelector<HTMLElement>('[role=dialog] [aria-label="Actual size"]')
+    expect(zoom()).toBeNull()
+    load(document.querySelector('[role=dialog] img')!, 3000, 2000)
+    click(zoom()!)
+    expect(document.querySelector('[data-slot=image-stage]')!.className).toContain('overflow-auto')
+    click(document.querySelector<HTMLElement>('[role=dialog] [aria-label="Fit to window"]')!)
+    expect(document.querySelector('[data-slot=image-stage]')!.className).not.toContain('overflow-auto')
+    // Beside the image: closed.
+    click(document.querySelector<HTMLElement>('[data-slot=image-stage]')!)
+    expect(document.querySelector('[role=dialog]')).toBeNull()
+  })
+
+  it('draws an image seen before in its own shape at once, when its message is drawn again', async () => {
+    const view = (
+      <SessionScope sid="cs_7">
+        <MessageAttachments attachments={[image]} sending={false} />
+      </SessionScope>
+    )
+    draw(view)
+    await flush()
+    load(el.querySelector('img')!, 800, 1600)
+    expect(button('Open shot.png').style.aspectRatio).toBe('120 / 240')
+    draw(null)
+    draw(view)
+    expect(button('Open shot.png').style.aspectRatio).toBe('120 / 240')
+    expect(el.querySelector('img')!.className).not.toContain('opacity-0')
+  })
+
+  it('asks for the URL of an image that did not load once more, then shows it as a file', async () => {
+    draw(
+      <SessionScope sid="cs_7">
+        <MessageAttachments attachments={[image]} sending={false} />
+      </SessionScope>,
+    )
+    await flush()
+    fail(el.querySelector('img')!)
+    await flush()
+    expect(surface.client.attachmentUrl).toHaveBeenCalledTimes(2)
+    fail(el.querySelector('img')!)
+    await flush()
+    expect(el.querySelector('img')).toBeNull()
+    expect(button('Download shot.png').textContent).toContain('100 B')
+    expect(surface.client.attachmentUrl).toHaveBeenCalledTimes(2)
+  })
+
+  it('shows an image whose URL is refused as a file', async () => {
+    surface.client.attachmentUrl.mockRejectedValue(new Error('gone'))
+    draw(
+      <SessionScope sid="cs_7">
+        <MessageAttachments attachments={[image]} sending={false} />
+      </SessionScope>,
+    )
+    await flush()
+    await flush()
+    expect(el.querySelector('[data-slot=image-placeholder]')).toBeNull()
+    expect(button('Download shot.png')).toBeTruthy()
   })
 
   it('hands a download to the browser in the Mac app, which does not navigate', async () => {
