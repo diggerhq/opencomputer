@@ -275,6 +275,38 @@ describe('epoch adoption (recovery-fix)', () => {
     t.a.down(id);
   };
 
+  it('a runner the API side does not hold (kept across a restart) is retired by session, and the epoch is adopted (2026-12-25)', async () => {
+    const asked: [string, string | undefined][] = [];
+    const ref: { t?: Awaited<ReturnType<typeof outage>> } = {};
+    const t = (ref.t = await outage({
+      retireSession: async (sessionId, key) => {
+        asked.push([sessionId, key]);
+        await ref.t!.runner.gone(), await ref.t!.runner.j.release();
+        return ['r0'];
+      },
+    }));
+    t.a.down('r1'); // the API side lost it; the runner still holds the lock
+    t.a.onGateway(t.dO.recover(3));
+    await until(() => readJournalFile(t.file, 0).epoch === 2);
+    expect(asked).toEqual([[S, S]]);
+    expect(readJournalFile(t.file, 0).events).toEqual(t.dO.log);
+    await t.a.stop();
+  });
+
+  it('a journal still locked by no runner the host holds: the session\'s sandbox is stopped once, and the epoch is adopted (2026-12-25)', async () => {
+    const stopped: string[] = [];
+    const ref: { t?: Awaited<ReturnType<typeof outage>> } = {};
+    const t = (ref.t = await outage({
+      retireSession: async () => [],
+      stopSandbox: async (sp) => (stopped.push(sp.key), ref.t!.runner.gone(), await ref.t!.runner.j.release(), true),
+    }));
+    t.a.down('r1');
+    t.a.onGateway(t.dO.recover(3));
+    await until(() => readJournalFile(t.file, 0).epoch === 2);
+    expect(stopped).toEqual([S]);
+    await t.a.stop();
+  });
+
   it('a host whose adoption dies mid-tail reports the old epoch at hello, and the resent frame adopts (review r2 P1-2, P2-7)', async () => {
     const ref: { t?: Awaited<ReturnType<typeof outage>> } = {};
     // What the host's meter hears of adoptions, and nothing else of it: an attempt is over when it is told.

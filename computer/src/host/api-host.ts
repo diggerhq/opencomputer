@@ -83,6 +83,13 @@ export interface ApiHostDeps {
   buffered?(): number;
   /** Stop runner `runnerId` now (its session's epoch moved on): interrupt it, tell it to exit within 8 s, kill it after 10 s. */
   retire?(runnerId: string): Promise<unknown>;
+  /**
+   * Stop every runner the host has for the session that the API side does not hold as its writer (a runner of the release
+   * before, taken back at a restart without its API registration): the ids retired. Its session's epoch moved on.
+   */
+  retireSession?(sessionId: string, key: string | undefined, skip: Set<string>): Promise<string[]>;
+  /** Stop the session's sandbox if it runs (a podman host): the last resort when an unknown writer keeps its journal locked. */
+  stopSandbox?(spec: SessionSpec): Promise<boolean>;
   /** Start the session's runner (or find it running), then deliver `msg`; resolves with its status. */
   start(spec: SessionSpec, o: StartOptions): Promise<SessionStatus | undefined>;
   /**
@@ -148,6 +155,8 @@ export function apiHost(d: ApiHostDeps) {
   /** Adoptions that failed, per session: retried no sooner than `next`. Runners already told to go (retired once). */
   const failed = new Map<string, { epoch: number; next: number; delay: number }>();
   const retired = new Set<string>();
+  /** Sessions whose sandbox an adoption stopped, by the epoch it was for: once per epoch. */
+  const stoppedFor = new Map<string, number>();
   /** Frames whose epoch is ahead of the host's, held per session until that epoch's adoption commits (review r2 P1-1). */
   const held = new Map<string, { epoch: number; go(): void }[]>();
   const heldSaid = new Set<string>();
@@ -329,10 +338,24 @@ export function apiHost(d: ApiHostDeps) {
       await pending.get(sessionId)?.done; // a runner being started: let it register, then stop it
       const r = live.get(sessionId);
       if (r && !retired.has(r.runnerId)) retired.add(r.runnerId), (retiredRunner = true), await d.retire?.(r.runnerId);
+      // A runner the API side never registered (kept across a restart: 2026-12-25) holds the journal's lock just the same.
+      const others = (await d.retireSession?.(sessionId, specs.get(sessionId)?.key, retired)) ?? [];
+      for (const id of others) retired.add(id), (retiredRunner = true);
+      if (others.length) log.warn(`${sessionId}: retired runner(s) ${others.join(', ')} the API side did not hold, for epoch ${m.epoch}`);
       await handOff(sessionId);
       ensureSessionJournalDir(d.dataDir, sessionId);
       moveFlatSessionLogged(d.dataDir, sessionId); // what a runner from before the move left flat (goes in step 12 of work 103)
-      const j = await Journal.open(file, { sessionId, epoch: m.epoch, lastSeq: m.lastSeq, epochStartSeq: m.startSeq, tail: m.tail, waitMs: fail ? 0 : (d.lockWaitMs ?? 10_000) });
+      const open = () => Journal.open(file, { sessionId, epoch: m.epoch, lastSeq: m.lastSeq, epochStartSeq: m.startSeq, tail: m.tail, waitMs: fail ? 0 : (d.lockWaitMs ?? 10_000) });
+      const j = await open().catch(async (e: unknown) => {
+        // Still locked and no writer this host knows of: whatever holds it is in the session's sandbox, which is stopped (once per epoch).
+        const spec = specs.get(sessionId);
+        if ((e as { code?: string })?.code !== 'locked' || live.has(sessionId) || !spec || stoppedFor.get(sessionId) === m.epoch || !d.stopSandbox) throw e;
+        stoppedFor.set(sessionId, m.epoch);
+        if (!(await d.stopSandbox(spec))) throw e;
+        log.warn(`${sessionId}: journal locked by no runner the host holds; its sandbox stopped for epoch ${m.epoch}`);
+        retiredRunner = true;
+        return open();
+      });
       await j.release();
       forgetJournalFile(file);
       logs.set(sessionId, { epoch: m.epoch, lastSeq: m.lastSeq });

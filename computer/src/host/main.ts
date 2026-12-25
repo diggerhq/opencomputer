@@ -326,6 +326,18 @@ function toGateway(m: HostToGateway) {
 const ci = ciLink({ ask: (req) => askCi(req), send: toGateway, want: (state) => writeFileSync(path.join(HOST_RUN, 'ci-want'), `${state}\n`), warn: (m) => log.warn(m) });
 const api = apiHost({ dataDir: HOST_DATA, stateDir: path.join(HOST_DATA, 'host-api'), runDir: path.join(HOST_RUN, 'host-api'),
   send: (m) => link.open && (link.send(m), true), buffered: () => link.buffered, start: startSession, retire: retireRunner,
+  // A runner of the session the API side does not hold (kept across a restart) is retired too when the session's epoch moves on.
+  retireSession: async (sessionId, key, skip) => {
+    const found = [...runners.values()].filter((r) => !skip.has(r.id) && (api.sessionOf(r.id) === sessionId || (!!key && r.key === key)));
+    await Promise.all(found.map((r) => retireRunner(r.id, r)));
+    return found.map((r) => r.id);
+  },
+  stopSandbox: async (spec) => {
+    const place = await sandbox?.place(spec);
+    if (!place?.running) return false;
+    await sandbox!.stop(place.id, 0);
+    return true;
+  },
   dial: LAUNCH === 'podman' ? checkedDial({ uid: runnerUser(RUNNER_USER)?.uid }) : undefined, // a container's sockets are its user's (checked-socket.ts)
   forkPath: (key) => runners.get(key)?.report?.forkPath,
   routed: async (id) => { const r = [...runners.values()].find((x) => x.id === id); if (r) await subs.called(r.key); }, // model-access.ts `called`
