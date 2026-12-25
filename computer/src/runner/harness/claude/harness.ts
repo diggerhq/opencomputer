@@ -36,7 +36,7 @@ import {
   type StartSpec,
 } from '../types.js';
 import { claudeGate } from './gate.js';
-import { compactionHooks } from './hooks.js';
+import { harnessHooks } from './hooks.js';
 import { Inbox } from './inbox.js';
 import { type ClaimSpec, claimHarness, type HarnessSpec, prewarmHarness, startHarness } from './process.js';
 import { ShadowCompaction, type ShadowHost } from './shadow.js';
@@ -131,6 +131,9 @@ function running(q: Query, inbox: Inbox, t: Translator): Running {
   return { harness: new ClaudeHarness(q, inbox, t), scope };
 }
 
+/** What a turn that is about to end is asked (page.ts); read then, as a spare has no session yet. */
+const reminder = (tools: CalvinTools) => async (last?: string) => tools.hooks.page?.reminder(last);
+
 /** The process options for `spec`, with the hooks reporting through `t`. */
 function processSpec(spec: StartSpec, t: Translator): HarnessSpec {
   ensureSkills(spec.cwd); // project skills must be on disk before the harness scans them
@@ -143,7 +146,7 @@ function processSpec(spec: StartSpec, t: Translator): HarnessSpec {
     fast: spec.speed !== 'standard',
     canUseTool: claudeGate(spec.gate),
     calvin: calvinServer(spec.tools),
-    hooks: compactionHooks((chars) => t.summarized(chars)),
+    hooks: harnessHooks((chars) => t.summarized(chars), reminder(spec.tools)),
   };
 }
 
@@ -201,7 +204,7 @@ export function claudeSpare(late: { gate: Gate; tools: CalvinTools }) {
       prewarmHarness({
         canUseTool: claudeGate(late.gate),
         calvin: calvinServer(late.tools),
-        hooks: compactionHooks((chars) => t.summarized(chars)),
+        hooks: harnessHooks((chars) => t.summarized(chars), reminder(late.tools)),
       }),
     /** The parked process as the session's harness; `p.claimed` says whether it took. */
     claim(p: SpareProcess, c: Omit<ClaimSpec, 'effort' | 'fast'> & { effort: Effort; speed: Speed }): Running {

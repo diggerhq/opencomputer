@@ -1,6 +1,6 @@
 import { EditorView } from '@codemirror/view'
 import { tinykeys } from 'tinykeys'
-import { mergeable } from '../store/pulls'
+import { nextStep } from '../store/next-step'
 import type { Surface } from '../store/surface-store'
 
 // Spec section 12: one key per frequent action. Actions that change something
@@ -109,12 +109,11 @@ export function bindKeys(root: HTMLElement, surface: Surface): () => void {
           void surface.undoLast()
         } else mod(() => void surface.undoLast())(e)
       },
-      // Merge, where the thread offers it: on its done suggestion (work 118).
+      // Merge, while the thread offers it above the box (work 118, 189).
       '$mod+Shift+m': mod(() => {
         const t = openThread()
-        if (!t || t.done || !t.proposals.some((x) => x.type === 'done')) return
-        const pulls = t.results.filter(mergeable)
-        if (pulls.length === 1) surface.merge(pulls[0].id)
+        const step = t && !t.done ? nextStep(t) : null
+        if ((step?.kind === 'merge' || step?.kind === 'proposal') && step.pull) surface.merge(step.pull.id)
       }),
       Space: plain(() => {
         if (surface.get().loc.result) surface.closeResult()

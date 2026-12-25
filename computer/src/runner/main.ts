@@ -26,9 +26,8 @@
 // session (work 046) arrive as `secrets` before deliveries and on change; see
 // session-secrets.ts for how they reach commands and stay out of Slack.
 // Work 084: with RunnerSpec.api or claim.api it is the session's API writer too (api/attach.ts).
-// SP_FAKE_SLACK=1 renders
-// to a fake client that prints every call; SP_SLACK_API_URL points the real
-// client at another Slack API base URL (a local fake, in dev checks).
+// SP_FAKE_SLACK=1 renders to a fake client that prints every call; SP_SLACK_API_URL points the real client
+// at another Slack API base URL (a local fake, in dev checks).
 
 import net from 'node:net';
 import './clean-env.js'; // first: before any module reads the environment
@@ -69,6 +68,7 @@ import { askKey, cloudApi } from './cloud.js';
 import { anchoredApi } from './anchor.js';
 import { redriveSent } from './sent-redrive.js';
 import { copyPersonFiles as copySlackFiles, withPersonFiles } from './slack-files.js';
+import { Page } from './page.js';
 import type { Work } from './work.js';
 import { endDevices } from './device.js';
 import { createTelemetry } from '../telemetry/emitter.js';
@@ -250,7 +250,7 @@ const hooks: SessionHooks = {
     out({ t: 'report', report: report() });
     if (exiting && !working() && !s?.isBusy) setImmediate(quit);
   },
-  work,
+  work, page: new Page(work),
   previews,
   ...(workspacesEnabled() && { checkout }),
   restart: () => {
@@ -260,7 +260,7 @@ const hooks: SessionHooks = {
   event: (e) => {
     if (e.t === 'task' && tasks.seen(e)) out({ t: 'report', report: report() }), exiting && !working() && !s?.isBusy && setImmediate(quit);
     if (e.t === 'limit' && e.kind === 'credits') out({ t: 'out-of-credits' });
-    void sub.event(e);
+    void sub.event(e), hooks.page!.event(e);
     if (e.t === 'turn_ended' && e.reason === 'done') void retitle();
   },
   secrets,

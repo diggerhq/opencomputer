@@ -1,19 +1,18 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { derive, type NeedRow, type ProposalRow, type ResultRow } from '@opencomputer/sdk/computer'
+import { derive, type ResultRow } from '@opencomputer/sdk/computer'
 import { Button } from '@/components/ui/button'
-import { Kbd } from '@/components/ui/kbd'
 import { SlackMark } from '@/components/slack-mark'
 import { cn } from '@/lib/utils'
 import { useConversation, useS, useSurface, useThread } from '../hooks'
 import { ixOf, type ThreadView } from '../store/views'
 import { I } from './icons'
-import { ACTS, BLOCK, COMPOSER, HD, IN } from './pane-classes'
-import { mergeable, pullNumber, refusalOf } from '../store/pulls'
+import { COMPOSER, HD, IN } from './pane-classes'
+import { nextStep } from '../store/next-step'
+import { mergeable, refusalOf } from '../store/pulls'
 import { resultDetail, resultTitle } from './result-text'
 import { useConfirm } from './use-confirm'
 import { MergeButton } from './MergeButton'
 import { ResultIcon } from './ResultIcon'
-import { Rich } from './Rich'
 import { Mk } from './Mark'
 import { Tip } from './Tip'
 import { Composer } from './Composer'
@@ -29,6 +28,7 @@ import { SettingsPickers } from './SettingsPickers'
 import { deviceOf } from './device-meta'
 import { sideOf } from './side-of'
 import { ThreadSide } from './ThreadSide'
+import { Tray } from './Tray'
 import {
   trackFirstCompletedSessionOnce,
   trackShareOpened,
@@ -77,130 +77,6 @@ function Name({
         }
       }}
     />
-  )
-}
-
-export function Proposal({
-  p,
-  thread,
-}: {
-  p: ProposalRow
-  thread: ThreadView
-}) {
-  const surface = useSurface()
-  const change = thread.results.find(
-    (r) => r.type === 'pr' || r.type === 'changes',
-  )
-  // Work 118: merging is its own act, not Done. One open pull request that can merge is offered first.
-  const pulls = thread.results.filter((r) => mergeable(r))
-  const pull = pulls.length === 1 ? pulls[0] : null
-  const accept = () => surface.accept(p.id)
-  const dismiss = () => surface.dismissProposal(p.id)
-  return (
-    <div className={BLOCK}>
-      <Rich
-        text={
-          p.what ??
-          (p.type === 'done'
-            ? 'This looks finished.'
-            : p.type === 'move'
-              ? 'This belongs with other work.'
-              : 'A suggestion.')
-        }
-      />
-      <div className={ACTS}>
-        {p.type === 'done' ? (
-          <>
-            {pull && (
-              <Button size="sm" onClick={() => surface.merge(pull.id)}>
-                Merge #{pullNumber(pull)}
-                <Kbd className="bg-primary-foreground/15 text-primary-foreground">
-                  ⌘⇧M
-                </Kbd>
-              </Button>
-            )}
-            <Button
-              size="sm"
-              variant={pull ? 'outline' : 'default'}
-              onClick={accept}
-            >
-              Done
-              {pull ? (
-                <Kbd>⌘E</Kbd>
-              ) : (
-                <Kbd className="bg-primary-foreground/15 text-primary-foreground">
-                  ⌘E
-                </Kbd>
-              )}
-            </Button>
-            {change && (
-              <Button
-                size="sm"
-                variant="outline"
-                onClick={() => surface.openResult(change)}
-              >
-                Review changes<Kbd>Space</Kbd>
-              </Button>
-            )}
-          </>
-        ) : p.type === 'move' ? (
-          <>
-            <Button size="sm" onClick={accept}>
-              Move
-            </Button>
-            <Button size="sm" variant="outline" onClick={dismiss}>
-              Leave it
-            </Button>
-          </>
-        ) : (
-          <>
-            <Button size="sm" onClick={accept}>
-              Accept
-            </Button>
-            <Button size="sm" variant="outline" onClick={dismiss}>
-              Dismiss
-            </Button>
-          </>
-        )}
-      </div>
-    </div>
-  )
-}
-
-// A need the agent raised (design 026 5.2), where the conversation ends: its question, its options
-// (the recommended one first in weight), and what waits on it. A typed reply answers it too.
-export function NeedBlock({ need }: { need: NeedRow }) {
-  const surface = useSurface()
-  const options = need.options ?? []
-  return (
-    <div className={cn(BLOCK, 'border-status-pending/40')} data-need={need.id}>
-      <div className="flex items-start gap-2">
-        <Mk mark="needs" small className="mt-1.5" />
-        <div className="min-w-0 flex-1">
-          <Rich text={need.what} />
-          {need.holds && (
-            <p className="text-muted-foreground text-meta mt-1">
-              Until it is answered, {need.holds} waits.
-            </p>
-          )}
-        </div>
-      </div>
-      {options.length > 0 && (
-        <div className={ACTS}>
-          {options.map((o, i) => (
-            <Button
-              key={i}
-              size="sm"
-              variant={need.recommend === i ? 'default' : 'outline'}
-              title={o.then ?? undefined}
-              onClick={() => surface.answerNeed(need.id, { option: i })}
-            >
-              {o.label}
-            </Button>
-          ))}
-        </div>
-      )}
-    </div>
   )
 }
 
@@ -306,6 +182,8 @@ export function ThreadPane({ sid }: { sid: string }) {
   // Whose name is being edited, so moving to another thread ends the edit.
   const [renaming, setRenaming] = useState<string | null>(null)
   const [confirm, dialog] = useConfirm()
+  // The question turned to above the box, when several are open (an id, so another thread's never matches).
+  const [turned, setTurned] = useState<string | null>(null)
   // On a phone the side pane is a sheet over the conversation, open on demand.
   const [sheet, setSheet] = useState(false)
   const missing = useS((s) => s.missing[sid] === true)
@@ -385,7 +263,8 @@ export function ThreadPane({ sid }: { sid: string }) {
   const settings = thread.session.settings
   const working = status === 'running' || status === 'starting' || liveTurn
 
-  const reply = replyTo(surface, thread)
+  const step = nextStep(thread, turned)
+  const reply = replyTo(surface, thread, step?.kind === 'need' ? step.need.id : null)
   const side = sideInfo
 
   const menu = (): MenuItem[] => {
@@ -542,27 +421,21 @@ export function ThreadPane({ sid }: { sid: string }) {
         </div>
       )}
       <Delivered results={thread.results} />
-      <Conversation sid={sid}>
-        {thread.needs.map((n) => (
-          <NeedBlock key={n.id} need={n} />
-        ))}
-        {thread.proposals.map((p) => (
-          <Proposal key={p.id} p={p} thread={thread} />
-        ))}
-      </Conversation>
+      <Conversation sid={sid} />
       <ConnectCard />
       <LiveStatus sid={sid} />
       <Composer
         draftKey={`t:${sid}`}
         placeholder={
-          thread.needs.length
-            ? thread.needs.length > 1
-              ? 'Answer, in your own words: it goes to every question above'
+          step?.kind === 'need'
+            ? step.need.options?.length
+              ? 'Or answer in your own words…'
               : 'Answer in your own words…'
             : working
               ? 'Reply · the agent reads it at its next step'
               : 'Reply in this thread…'
         }
+        above={<Tray key={sid} thread={thread} step={step} draftKey={`t:${sid}`} onTurn={setTurned} />}
         onSend={reply}
         className={COMPOSER}
         // A thread from Slack keeps the settings Slack gave it.

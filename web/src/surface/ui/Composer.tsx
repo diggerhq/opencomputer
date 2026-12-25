@@ -26,6 +26,7 @@ export function Composer({
   rows = 1,
   className,
   tools,
+  above,
 }: {
   draftKey: string
   placeholder: string
@@ -36,6 +37,8 @@ export function Composer({
   className?: string
   // Beside the send button, under the text: the settings pickers.
   tools?: ReactNode
+  // Over the text, in the same frame: a thread's tray.
+  above?: ReactNode
 }) {
   const surface = useSurface()
   const text = useS((s) => s.drafts[draftKey] ?? '')
@@ -81,9 +84,11 @@ export function Composer({
         drop.over && 'border-ring ring-ring/30 ring-3',
         className,
       )}
+      data-composer
       data-dragging={drop.over || undefined}
       {...drop.handlers}
     >
+      {above}
       <MarkdownInput
         draftKey={draftKey}
         placeholder={placeholder}

@@ -142,9 +142,10 @@ const COMPUTER_API_ROUTES: ReadonlyArray<{
   // 37.3: the mutations, each its own request, all `work:write`.
   {
     methods: new Set(["PUT"]),
-    pattern: route(`/work/threads/${SEG}/(?:title|track|keep|ready|attention|writers)`),
+    pattern: route(`/work/threads/${SEG}/(?:title|track|keep|ready|attention|writers|page)`),
     scope: "work:write",
   },
+  { methods: new Set(["POST"]), pattern: route(`/work/threads/${SEG}/page/dismiss`), scope: "work:write" },
   { methods: new Set(["PUT", "DELETE"]), pattern: route(`/work/threads/${SEG}/done`), scope: "work:write" },
   { methods: new Set(["DELETE"]), pattern: route(`/work/threads/${SEG}`), scope: "work:write" },
   { methods: new Set(["POST"]), pattern: route("/work/tracks"), scope: "work:write" },

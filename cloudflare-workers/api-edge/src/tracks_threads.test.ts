@@ -203,6 +203,8 @@ describe("the allowlist of tracks and threads", () => {
     ["PUT", `/work/threads/${SESSION}/ready`],
     ["PUT", `/work/threads/${SESSION}/attention`],
     ["PUT", `/work/threads/${SESSION}/writers`],
+    ["PUT", `/work/threads/${SESSION}/page`],
+    ["POST", `/work/threads/${SESSION}/page/dismiss`],
     ["DELETE", `/work/threads/${SESSION}`],
     ["POST", "/work/tracks"],
     ["PUT", "/work/tracks/trk_1/name"],

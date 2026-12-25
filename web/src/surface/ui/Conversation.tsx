@@ -777,7 +777,6 @@ const pullLink: MarkdownLink = (href, plain) => (
 
 export function Conversation(props: {
   sid: string
-  children?: ReactNode
   id?: string
   // Short feeds sit on the composer. Long ones scroll upward from there.
   anchor?: 'end'
@@ -794,11 +793,10 @@ export function Conversation(props: {
 
 function Transcript(props: {
   sid: string
-  children?: ReactNode
   id?: string
   anchor?: 'end'
 }) {
-  const { sid, children, id, anchor } = props
+  const { sid, id, anchor } = props
   const surface = useSurface()
   const convo = useConversation(sid)
   // What the agent has not read yet waits by the composer, and joins the
@@ -1026,8 +1024,10 @@ function Transcript(props: {
             </div>
           )}
           {rows.length > 0 && (
+            // Every row has its space above it, the first too (taken back here): a row
+            // that stops being the first when earlier ones land keeps its height.
             <div
-              className="relative flex-none"
+              className="relative -mt-4 flex-none"
               style={{ height: v.getTotalSize() }}
             >
               {v.getVirtualItems().map((it) => {
@@ -1037,10 +1037,7 @@ function Transcript(props: {
                     key={it.key}
                     ref={v.measureElement}
                     data-index={it.index}
-                    className={cn(
-                      'absolute top-0 left-0 flex w-full flex-col',
-                      it.index > 0 && 'pt-4',
-                    )}
+                    className="absolute top-0 left-0 flex w-full flex-col pt-4"
                     data-arrived={flash === row.key || undefined}
                     style={{ transform: `translateY(${it.start}px)` }}
                   >
@@ -1061,7 +1058,6 @@ function Transcript(props: {
               })}
             </div>
           )}
-          {children}
         </div>
         {!atEnd && (
           <Button

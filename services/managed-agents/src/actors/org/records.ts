@@ -44,6 +44,12 @@ export interface SessionRec {
   /** Where the work stands, as the track this thread was said it, and when. Read only by a client from before threads had parents (legacy-projection.ts). */
   stand: string | null;
   stand_at: number | null;
+  /** What stands above its text box (mutations/page.ts): the agent's summary, when it last said it holds, its suggested replies (JSON), and since when a person has put them away. */
+  page_summary: string | null;
+  page_summary_at: number | null;
+  page_replies: string | null;
+  page_replies_at: number | null;
+  page_hidden_at: number | null;
 }
 
 export type Raw = Record<string, unknown> & { version: number; audience: string };

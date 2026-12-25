@@ -117,9 +117,19 @@ export const STEPS: ((sql: Sql) => void)[] = [
   surfaces,
   // People's Slack files (design 022, 5.3): `meta.slack_files`, the organization's `slackFiles` setting; NULL is `copy`.
   addSlackFiles,
+  // What stands above a thread's text box (design 026 4.3; work 189): its summary and suggested replies.
+  addPage,
 ];
 
-/** `meta.slack_files` (the last step); only when missing, so `completeFolded` may run it too. */
+/** The columns of a thread's page on `session`; each only when missing, so `completeFolded` may run it too. */
+function addPage(sql: Sql): void {
+  const have = columnsOf(sql, "session");
+  for (const [column, type] of [["page_summary", "TEXT"], ["page_summary_at", "INTEGER"], ["page_replies", "TEXT"], ["page_replies_at", "INTEGER"], ["page_hidden_at", "INTEGER"]] as const) {
+    if (!have.has(column)) sql.exec(`ALTER TABLE session ADD COLUMN ${column} ${type}`);
+  }
+}
+
+/** `meta.slack_files`; only when missing, so `completeFolded` may run it too. */
 function addSlackFiles(sql: Sql): void {
   if (!columnsOf(sql, "meta").has("slack_files")) sql.exec("ALTER TABLE meta ADD COLUMN slack_files TEXT");
 }
@@ -242,6 +252,7 @@ export function completeFolded(sql: Sql): void {
   addThings(sql);
   if (!sql.exec("PRAGMA table_info(surface)").length) surfaces(sql);
   addSlackFiles(sql);
+  addPage(sql);
 }
 
 /** After this long without activity a thread with no place is put in Earlier by the migration (work 174 5.1 rule 10). */

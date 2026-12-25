@@ -264,7 +264,7 @@ function Shell({
               </div>
             </aside>
             <main
-              className="relative flex min-w-0 flex-1 max-[700px]:overflow-clip"
+              className="relative flex min-w-0 flex-1 max-[700px]:min-h-0 max-[700px]:overflow-clip"
               data-mode={home ? 'home' : 'thread'}
             >
               <section

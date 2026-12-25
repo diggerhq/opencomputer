@@ -103,6 +103,7 @@ export function sessionRow(sql: Sql, s: SessionRec): SessionRow & Row & { audien
     earlierAt: isoOrNull(s.earlier_at),
     thingSince: isoOrNull(s.thing_since),
     wasTrack: s.was_track,
+    page: { summary: s.page_summary, at: isoOrNull(s.page_summary_at), replies: parse<string[]>(s.page_replies, []), hiddenAt: isoOrNull(s.page_hidden_at) },
   };
 }
 

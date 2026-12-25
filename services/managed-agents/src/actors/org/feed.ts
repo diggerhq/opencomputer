@@ -1,7 +1,7 @@
 // Org's feed, occurrence stream, mutation envelope and summary slot (spec 37.1, 37.3, 40.3, 40.4).
 // Pure functions over `Sql`.
 
-import type { FeedFrame, FeedPush, MutateReply, MutateRequest, Occurrence, Row, SummaryPub } from "./contract.js";
+import { answersOne, type FeedFrame, type FeedPush, type MutateReply, type MutateRequest, type Occurrence, type Row, type SummaryPub } from "./contract.js";
 import type { Summary } from "../session-log/contract.js";
 import { cursor } from "../../durable/cursor.js";
 import { platformPrincipal, type Principal } from "../../auth/principal.js";
@@ -11,7 +11,7 @@ import { runMutation } from "./mutations/run.js";
 import { FEED_KINDS, FEED_TABLES, type FeedTable } from "./schema.js";
 import { isPerson } from "./audience.js";
 import { crockfordId } from "../../ids/crockford.js";
-import { closeNeeds, replyNotice } from "./needs.js";
+import { closeNeeds, dismissedNotice, replyNotice, takeDismissed } from "./needs.js";
 import { forClient, rowOf } from "./feed-rows.js";
 import { LEGACY_KINDS, LEGACY_SESSION_WHERE, legacyCounts, legacyTables, project, projectGone } from "./legacy-projection.js";
 import { iso } from "./iso.js";
@@ -270,7 +270,9 @@ export function acceptSummary(sql: Sql, now: number, pub: SummaryPub): { accepte
     let any = false;
     let reply = false;
     let person: string | null = null;
+    // When they last wrote, and when they last wrote a message that is not one need's answer from its card.
     let saidAt = 0;
+    let openAt: number | null = null;
     for (const o of pub.occurrences) {
       const written = tx.occur({ key: `${s.id}:${o.epoch}:${o.seq}`, kind: o.kind, sessionId: s.id, by: o.by, audience: s.audience, at: o.at, cause: o.cause ?? null });
       any ||= written;
@@ -279,6 +281,7 @@ export function acceptSummary(sql: Sql, now: number, pub: SummaryPub): { accepte
       if (said) {
         person = o.by;
         saidAt = Math.max(saidAt, o.at);
+        if (!answersOne(o.cause)) openAt = Math.max(openAt ?? 0, o.at);
       }
     }
     // A refused entry not seen before (spec 39): `turn.refused`, idempotent by its key.
@@ -286,11 +289,14 @@ export function acceptSummary(sql: Sql, now: number, pub: SummaryPub): { accepte
       if (entry.error !== null) tx.occur({ key: `${s.id}:inbox:${entry.id}`, kind: "turn.refused", sessionId: s.id, by: "platform", audience: s.audience });
     }
     if (reply) {
-      // rule:reply (design 026 5.2): a person's message answers every open need of the thread, and the
+      // rule:reply (design 026 5.2): a person's message in the thread answers its every open need, and the
       // agent is told which, inside the turn that message started, so that it raises again what was not answered.
       // Only what was asked by the time the message was written: the log's word of a message can reach here
       // after a need the agent raised on reading it, and that need is not answered by what it answers.
-      const closed = closeNeeds(tx, s.id, "answered", person ?? "rule:reply", { via: "reply" }, saidAt);
+      // A need's answer from its card closed that one already, and leaves the others.
+      const closed = openAt === null ? [] : closeNeeds(tx, s.id, "answered", person ?? "rule:reply", { via: "reply" }, openAt);
+      // The replies the agent suggested were to what came before this message.
+      sql.exec("UPDATE session SET page_replies = NULL, page_replies_at = NULL WHERE id = ? AND page_replies_at <= ?", s.id, saidAt);
       // The same message says "not yet" to the thread's own finish: it is working again, and shows so
       // (026 is silent; before it, working showed over ready).
       for (const f of sql.exec<{ id: string }>("SELECT id FROM proposal WHERE target = ? AND kind = 'done' AND state = 'open' AND by = ?", s.id, `agent:${s.id}`)) {
@@ -299,6 +305,10 @@ export function acceptSummary(sql: Sql, now: number, pub: SummaryPub): { accepte
       }
       if (closed.length > 0) {
         tx.accept(s.id, { id: crockfordId("tn", 12), kind: "turn", body: { input: replyNotice(closed), ifBusy: "steer" }, cause: "platform:reply" });
+      }
+      const dismissed = takeDismissed(tx, s.id);
+      if (dismissed.length > 0) {
+        tx.accept(s.id, { id: crockfordId("tn", 12), kind: "turn", body: { input: dismissedNotice(dismissed), ifBusy: "steer" }, cause: "platform:reply" });
       }
       // A person's message to a Done thread reopens it and the threads above it (5.4).
       if (chainOf(sql, s).some((t) => t.done_at !== null)) reopen(tx, s.id);
