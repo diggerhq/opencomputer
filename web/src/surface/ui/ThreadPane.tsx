@@ -272,6 +272,7 @@ export function ThreadPane({ sid }: { sid: string }) {
 
   const menu = (): MenuItem[] => {
     const items: MenuItem[] = [
+      { label: 'Find in thread', onSelect: () => surface.openFind() },
       { label: 'Rename', onSelect: () => setRenaming(sid) },
     ]
     const targets = surface.targets(sid)

@@ -82,6 +82,15 @@ export function bindKeys(root: HTMLElement, surface: Surface): () => void {
         e.preventDefault()
         surface.setPalette(!surface.get().palette)
       },
+      // Find in the open thread, also while typing. With no thread or a review open, the browser's own find.
+      '$mod+f': (e) => {
+        const s = surface.get()
+        if (!s.loc.thread || s.loc.result || s.palette || s.keysSheet) return
+        // Asked for again from the bar: the browser's own.
+        if (e.target instanceof Element && e.target.closest('[data-find-bar]')) return
+        e.preventDefault()
+        surface.openFind()
+      },
       '$mod+r': mod(() => {
         const s = surface.get()
         const key = s.loc.thread ? `t:${s.loc.thread}` : 'new'
@@ -135,6 +144,7 @@ export function bindKeys(root: HTMLElement, surface: Surface): () => void {
         const s = surface.get()
         if (s.keysSheet) return surface.setKeysSheet(false)
         if (s.palette) return surface.setPalette(false)
+        if (s.find) return surface.closeFind()
         if (typing(e)) return (e.target as HTMLElement).blur()
         if (s.loc.result) return surface.closeResult()
       },

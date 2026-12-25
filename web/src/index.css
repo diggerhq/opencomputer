@@ -614,3 +614,12 @@ html:has(.surface) * {
     transparent
   );
 }
+
+/* Finding in a thread (work 193, surface Find.tsx): every match, and the one the reader is at. */
+::highlight(find) {
+  background-color: color-mix(in oklab, var(--live) 20%, transparent);
+}
+::highlight(find-now) {
+  background-color: var(--live);
+  color: var(--background);
+}
