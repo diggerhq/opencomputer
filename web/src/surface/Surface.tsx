@@ -6,6 +6,7 @@ import {
   useState,
   type ReactNode,
 } from 'react'
+import { PaintMark } from '@/components/page-marks'
 import { Button } from '@/components/ui/button'
 import { Kbd } from '@/components/ui/kbd'
 import { TooltipProvider } from '@/components/ui/tooltip'
@@ -13,13 +14,7 @@ import { useTheme } from '@/hooks/useTheme'
 import { cn } from '@/lib/utils'
 import '@/index.css'
 import type { Host } from './host'
-import {
-  SurfaceContext,
-  useList,
-  useOpenTrackId,
-  useS,
-  useSurface,
-} from './hooks'
+import { SurfaceContext, useList, useS, useSurface } from './hooks'
 import {
   createSurface,
   type Surface as SurfaceApi,
@@ -32,38 +27,21 @@ import { Tip } from './ui/Tip'
 import { KeysSheet, Toasts } from './ui/Chrome'
 import { bindKeys } from './ui/keys'
 import { List } from './ui/List'
+import { AppUpdatePill } from './ui/AppUpdatePill'
 import { DesktopApp } from './ui/DesktopApp'
 import { Palette } from './ui/Palette'
-import { StartBox } from './ui/StartBox'
+import { Home } from './ui/Home'
 import { ThreadPane } from './ui/ThreadPane'
-import { TrackPane } from './ui/TrackPane'
 
-// The surface (spec part one): the list, the two panes, and what opens over
-// them. The same tree in the web tab and the Mac app; `host` is the difference.
+// The surface (spec part one, design 026 4): the list, then home or a thread's
+// page, and what opens over them. The same tree in the web tab and the Mac
+// app; `host` is the difference.
 
 const Review = lazy(() => import('./ui/Review'))
 
-type Mode = 'tp' | 'kp' | 't' | 'k' | 'new'
-const MODE = { L1: 'tp', L2: 'kp', L3: 't' } as const
-
-// How the two panes share the width in each mode. Too narrow for two panes,
-// the thread or its track shows alone, picked from the list.
-const PANE =
-  'flex min-w-0 flex-col overflow-hidden transition-[flex-grow,flex-basis,opacity] duration-200 ease-out'
-const TRACK: Record<Mode, string> = {
-  tp: 'basis-[348px] grow-0 shrink-0 border-r max-[960px]:basis-0 max-[960px]:opacity-0 max-[960px]:border-0',
-  kp: 'basis-0 grow border-r max-[960px]:grow-0 max-[960px]:opacity-0 max-[960px]:border-0',
-  t: 'basis-0 grow-0 opacity-0',
-  k: 'basis-0 grow',
-  new: 'basis-0 grow-0 opacity-0',
-}
-const THREAD: Record<Mode, string> = {
-  tp: 'basis-0 grow',
-  kp: 'basis-[420px] grow-0 shrink-0 max-[1100px]:basis-[380px] max-[960px]:basis-0 max-[960px]:grow',
-  t: 'basis-0 grow',
-  k: 'basis-0 grow-0 opacity-0',
-  new: 'basis-0 grow-0 opacity-0',
-}
+// A row at the top of the list: Home, New thread.
+const TOP =
+  'text-muted-foreground hover:bg-row-hover mx-2 min-h-9 justify-start gap-2.5 px-2.5 font-normal max-[700px]:min-h-11'
 
 function Shell({
   account,
@@ -80,9 +58,10 @@ function Shell({
   const ready = useS((s) => s.ready)
   const listHidden = useS((s) => s.listHidden)
   const status = useS((s) => s.status)
-  const trackId = useOpenTrackId()
-  const layout = useS((s) => (trackId ? (s.layout[trackId] ?? 'L1') : 'L1'))
-  const blocked = useList().blocked
+  const needsYou = useList().needsYou
+  useEffect(() => {
+    if (ready) surface.host.ready?.()
+  }, [ready, surface])
   // The dashboard's theme (`.dark` on <html>), so the two toggles agree.
   const { dark, setDark } = useTheme()
 
@@ -91,16 +70,16 @@ function Shell({
     [surface],
   )
   // On a phone the list and the composer stack, so the composer is never
-  // covered. A thread or track steps the list aside; a deep link that is
+  // covered. A thread steps the list aside; a deep link that is
   // already open does that on the first paint too. The start box keeps the
   // list, the same shape as the loading skeleton.
-  const where = `${loc.thread}|${loc.track}|${loc.result}|${loc.start}`
+  const where = `${loc.thread}|${loc.result}|${loc.start}`
   const lastWhere = useRef(where)
   const phoneSeen = useRef(false)
   useEffect(() => {
     const phone = window.matchMedia('(max-width: 700px)').matches
     if (!phone) return
-    const open = Boolean(loc.thread || loc.track)
+    const open = Boolean(loc.thread)
     if (!phoneSeen.current) {
       phoneSeen.current = true
       if (open && !listHidden) surface.toggleList()
@@ -109,19 +88,13 @@ function Shell({
     if (lastWhere.current === where) return
     lastWhere.current = where
     if (open && !listHidden) surface.toggleList()
-  }, [where, listHidden, surface, loc.thread, loc.track])
-  // The tab says when something is blocked on the person (R27).
+  }, [where, listHidden, surface, loc.thread])
+  // The tab says when something needs the person (R27).
   useEffect(() => {
-    document.title = `${blocked ? '● ' : ''}OpenComputer`
-  }, [blocked])
+    document.title = `${needsYou ? '● ' : ''}OpenComputer`
+  }, [needsYou])
 
-  const mode: Mode = loc.thread
-    ? trackId
-      ? MODE[layout]
-      : 't'
-    : loc.track
-      ? 'k'
-      : 'new'
+  const home = !loc.thread
   const me = surface.host.name ?? ''
   const desktop = surface.host.platform === 'desktop'
 
@@ -166,7 +139,7 @@ function Shell({
           <div className="flex min-h-0 flex-1 max-[700px]:flex-col">
             <aside
               className={cn(
-                'bg-sidebar relative flex w-68 flex-none flex-col border-r transition-[margin] duration-200 ease-out select-none max-[700px]:max-h-[42%] max-[700px]:min-h-0 max-[700px]:w-full max-[700px]:flex-1 max-[700px]:border-r-0 max-[700px]:border-b',
+                'bg-sidebar relative flex w-68 flex-none flex-col border-r select-none max-[700px]:max-h-[42%] max-[700px]:min-h-0 max-[700px]:w-full max-[700px]:flex-1 max-[700px]:border-r-0 max-[700px]:border-b',
                 listHidden && '-ml-68 max-[700px]:ml-0 max-[700px]:hidden',
               )}
             >
@@ -187,27 +160,36 @@ function Shell({
               </div>
               <Button
                 variant="ghost"
-                className={cn(
-                  'text-muted-foreground hover:bg-row-hover mx-2 mb-0.5 min-h-11 justify-start gap-2 px-2 font-normal',
-                  mode === 'new' && 'bg-row-selected text-strong',
-                )}
-                onClick={() => surface.openStart()}
+                className={cn(TOP, home && 'bg-row-selected text-strong')}
+                data-nav="home"
+                onClick={() => surface.openHome()}
               >
-                {I.compose}New<Kbd className="ml-auto">N</Kbd>
+                {I.home}Home
+                {needsYou > 0 && (
+                  <span
+                    className="bg-status-pending-bg text-status-pending ml-auto rounded-full px-1.5 text-xs leading-[1.125rem] font-semibold tabular-nums"
+                    aria-label={`${needsYou} need you`}
+                  >
+                    {needsYou}
+                  </span>
+                )}
               </Button>
               <Button
                 variant="ghost"
-                className="text-muted-foreground hover:bg-row-hover mx-2 mb-1 min-h-11 justify-start gap-2 px-2 font-normal"
-                onClick={() => surface.startTrack()}
+                className={cn(TOP, 'mb-1')}
+                onClick={() => surface.openStart()}
               >
-                {I.track}Start a track<Kbd className="ml-auto">⇧N</Kbd>
+                {I.compose}New thread<Kbd className="ml-auto">⌘⇧O</Kbd>
               </Button>
               {ready ? <List /> : <div className="flex-1" />}
+              {!listHidden && (
+                <AppUpdatePill className="mx-3 mb-2 self-start" />
+              )}
               <div className="text-muted-foreground text-meta flex items-center gap-1 border-t px-2 py-2 max-[700px]:hidden">
                 {meSlot ?? (
                   <>
                     {me && (
-                      <span className="bg-secondary text-foreground mr-1.5 flex size-6 items-center justify-center rounded-full text-xs font-medium">
+                      <span className="bg-pressed text-foreground mr-1.5 flex size-6 items-center justify-center rounded-full text-xs font-medium">
                         {me[0].toUpperCase()}
                       </span>
                     )}
@@ -219,6 +201,25 @@ function Shell({
                 )}
                 <span className="flex-1" />
                 {!desktop && <DesktopApp />}
+                {surface.host.inspect && (
+                  <Tip
+                    label={
+                      <>
+                        Inspect <Kbd>⌘I</Kbd>
+                      </>
+                    }
+                  >
+                    <Button
+                      variant="ghost"
+                      size="icon-sm"
+                      className="text-muted-foreground"
+                      aria-label="Inspect"
+                      onClick={() => surface.host.inspect?.(loc.thread)}
+                    >
+                      {I.inspect}
+                    </Button>
+                  </Tip>
+                )}
                 <Tip label="Light or dark">
                   <Button
                     variant="ghost"
@@ -263,31 +264,26 @@ function Shell({
               </div>
             </aside>
             <main
-              className="relative flex min-w-0 flex-1 max-[700px]:overflow-clip"
-              data-mode={mode}
+              className="relative flex min-w-0 flex-1 max-[700px]:min-h-0 max-[700px]:overflow-clip"
+              data-mode={home ? 'home' : 'thread'}
             >
               <section
-                className={cn(PANE, 'bg-sidebar/50', TRACK[mode])}
-                id="track"
-              >
-                {ready && trackId && <TrackPane key={trackId} tid={trackId} />}
-              </section>
-              <section
-                className={cn(PANE, '@container', THREAD[mode])}
+                className="@container flex min-w-0 flex-1 flex-col overflow-hidden"
                 id="thread"
               >
                 {ready && loc.thread && (
                   <ThreadPane key={loc.thread} sid={loc.thread} />
                 )}
+                {ready && home && <Home />}
               </section>
               {loc.result && (
                 <Suspense fallback={null}>
                   <Review key={loc.result} resultId={loc.result} />
                 </Suspense>
               )}
-              {mode === 'new' && <StartBox />}
             </main>
           </div>
+          {listHidden && <AppUpdatePill className="mb-2 self-center" />}
         </div>
         <Palette />
         <KeysSheet />
@@ -315,7 +311,8 @@ export function Surface({
   // Made in an effect: a closed surface is never reused (StrictMode mounts twice).
   const [surface, setSurface] = useState<SurfaceApi | null>(null)
   useEffect(() => {
-    const key = `oc-surface:${host.principal.org}:${host.principal.subject}`
+    // Its own, as its database is (store/idb.ts): what the other tree keeps has another shape.
+    const key = `oc-things:${host.principal.org}:${host.principal.subject}`
     const made = createSurface({
       host,
       storage: idbStorage(host.principal),
@@ -330,10 +327,11 @@ export function Surface({
     setSurface(made)
     return () => made.close()
   }, [host])
-  if (!surface) return <WorkSkeleton />
+  if (!surface) return <WorkSkeleton wait="surface" />
   return (
     <SurfaceContext.Provider value={surface}>
       <Shell account={account} me={me} banner={banner} />
+      <PaintMark of="shell" />
     </SurfaceContext.Provider>
   )
 }

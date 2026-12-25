@@ -12,6 +12,7 @@
 //   start (about 250 ms) is small next to the runner's launch.
 
 import { Effect, Scope } from 'effect';
+import { actorWork } from '../../actor.js';
 import type { HarnessKind } from '../types.js';
 import { CODEX_CAPS, CodexHarness, type CodexOptions } from './harness.js';
 
@@ -23,6 +24,8 @@ export function codexKind(o: Omit<CodexOptions, 'sessionKey'>, sessionKey: strin
     id: 'codex',
     caps: CODEX_CAPS,
     start(spec) {
+      // Its shell cannot be taken away, and a person's actor must have none (../../actor.ts).
+      if (actorWork(spec.tools.hooks)) throw new Error("a person's actor does not run on Codex");
       const harness = new CodexHarness(spec, { ...o, sessionKey });
       started?.(harness);
       const scope = Effect.runSync(Scope.make());

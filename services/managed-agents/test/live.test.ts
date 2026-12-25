@@ -480,3 +480,73 @@ describe("Live: revoke", () => {
     expect(await client.end()).toMatchObject({ code: 4003 });
   });
 });
+
+describe("Live: a client from before threads had parents (org/legacy-projection.ts)", () => {
+  it("a socket that did not announce `things` is sent the range as tracks and places; one that did, as it is", async () => {
+    const live = liveOf("org_legacy");
+    const old = await connect("org_legacy", member("org_legacy"));
+    const response = await upgrade("org_legacy", member("org_legacy"));
+    const now = new Client(response.webSocket!);
+    now.send({ t: "hello", protocol: 1, things: true });
+    expect(await now.next("ready")).toMatchObject({ protocol: 1 });
+    old.send({ t: "sub", stream: "feed", kinds: ["session", "place", "track"] });
+    now.send({ t: "sub", stream: "feed" });
+    await old.next("subd");
+    await now.next("subd");
+    await live.publish("feed", {
+      from: "f1.1",
+      to: "f1.2",
+      rows: [
+        { kind: "session", id: "cs_1", version: 2, audience: "org" },
+        { kind: "need", id: "nd_1", version: 2, audience: "org" },
+      ],
+      gone: [{ kind: "note", id: "nt_1", audience: "org" }],
+      legacy: {
+        rows: [
+          { kind: "session", id: "cs_1", version: 2, audience: "org", role: "track" },
+          { kind: "place", id: "cs_1", version: 2, audience: "org" },
+          { kind: "track", id: "trk_1", version: 2, audience: "org" },
+          { kind: "place", id: "cs_2", version: 2, audience: "member:user_9" },
+          { kind: "doc", id: "trk_1", version: 2, audience: "org" },
+        ],
+        gone: [{ kind: "track", id: "trk_2", audience: "org" }],
+      },
+      version: 2,
+    });
+    expect(await old.next("feed")).toMatchObject({
+      from: "f1.1",
+      to: "f1.2",
+      rows: [
+        { kind: "session", id: "cs_1", version: 2, role: "track" },
+        { kind: "place", id: "cs_1", version: 2 },
+        { kind: "track", id: "trk_1", version: 2 },
+      ],
+      gone: [{ kind: "track", id: "trk_2" }],
+    });
+    const frame = await now.next("feed");
+    expect(frame.rows).toEqual([
+      { kind: "session", id: "cs_1", version: 2 },
+      { kind: "need", id: "nd_1", version: 2 },
+    ]);
+    expect(frame.gone).toEqual([{ kind: "note", id: "nt_1" }]);
+  });
+
+  it("a range with no such copy (Org does not send one yet) goes to both as it is", async () => {
+    const live = liveOf("org_legacy_none");
+    const old = await connect("org_legacy_none", member("org_legacy_none"));
+    const response = await upgrade("org_legacy_none", member("org_legacy_none"));
+    const now = new Client(response.webSocket!);
+    now.send({ t: "hello", protocol: 1, things: true });
+    await now.next("ready");
+    old.send({ t: "sub", stream: "feed" });
+    now.send({ t: "sub", stream: "feed" });
+    await old.next("subd");
+    await now.next("subd");
+    await live.publish("feed", { from: "f1.1", to: "f1.2", rows: [{ kind: "place", id: "cs_1", version: 2, audience: "org" }], gone: [{ kind: "track", id: "trk_2", audience: "org" }], version: 2 });
+    for (const client of [old, now]) {
+      const frame = await client.next("feed");
+      expect(frame.rows).toEqual([{ kind: "place", id: "cs_1", version: 2 }]);
+      expect(frame.gone).toEqual([{ kind: "track", id: "trk_2" }]);
+    }
+  });
+});

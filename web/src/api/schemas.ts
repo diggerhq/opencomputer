@@ -231,6 +231,144 @@ export const InvoicesResponseSchema = z.object({
   invoices: z.array(StripeInvoiceSchema),
 })
 
+// Inspect's reads of the Computer API (work 026, 4.4): the session list, a
+// session's usage and its computer. Only the fields Inspect draws are named;
+// the rest pass through.
+const PersonSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  email: z.string().nullable(),
+})
+
+export const InspectSessionSchema = z.looseObject({
+  id: z.string(),
+  title: z.string(),
+  status: z.string(),
+  archived: z.boolean(),
+  owner: PersonSchema,
+  origin: z.looseObject({ type: z.string(), client: z.string().nullable() }),
+  settings: z.looseObject({
+    model: z.string().nullable(),
+    effort: z.string().nullable(),
+    mode: z.string(),
+    speed: z.string().nullable(),
+  }),
+  metadata: z.record(z.string(), z.string()),
+  activeTurnId: z.string().nullable(),
+  queued: z.array(z.unknown()),
+  asks: z.array(z.looseObject({ id: z.string(), status: z.string() })),
+  subagents: z.array(
+    z.looseObject({
+      id: z.string(),
+      name: z.string(),
+      status: z.string(),
+      activity: z.string().nullable(),
+    }),
+  ),
+  lastTurn: z
+    .looseObject({ id: z.string(), status: z.string(), endedAt: z.string() })
+    .nullable(),
+  context: z.object({
+    usedTokens: z.number().nullable(),
+    windowTokens: z.number().nullable(),
+  }),
+  lastSeq: z.number(),
+  createdAt: z.string(),
+  lastActiveAt: z.string(),
+  // On the list's rows; not on a single session's read.
+  parentSession: z.string().nullable().optional(),
+  trackId: z.string().nullable().optional(),
+  // When it was marked Done; absent before the server carries it.
+  doneAt: z.string().nullable().optional(),
+})
+
+export const InspectSessionReplySchema = z.object({
+  session: InspectSessionSchema,
+})
+
+export const InspectSessionsPageSchema = z.object({
+  sessions: z.array(InspectSessionSchema),
+  nextCursor: z.string().nullable(),
+})
+
+const UsageTokensSchema = z.object({
+  inputTokens: z.number(),
+  outputTokens: z.number(),
+  reasoningTokens: z.number(),
+  cachedTokens: z.number(),
+  cacheWriteTokens: z.number(),
+})
+
+export const InspectUsageSchema = z.object({
+  usage: z.object({
+    total: UsageTokensSchema.extend({ turns: z.number() }),
+    turns: z.array(
+      UsageTokensSchema.extend({
+        turnId: z.string(),
+        status: z.string(),
+        startedAt: z.string().nullable(),
+        endedAt: z.string().nullable(),
+        model: z.string().nullable(),
+      }),
+    ),
+    more: z.boolean(),
+  }),
+  lastSeq: z.number(),
+})
+
+export const InspectComputerSchema = z.object({
+  computer: z.object({
+    machine: z
+      .looseObject({
+        state: z.string(),
+        connected: z.boolean(),
+        vcpus: z.number(),
+        memoryGiB: z.number(),
+        diskGiB: z.number(),
+        lastError: z.string().nullable(),
+        createdAt: z.string(),
+        updatedAt: z.string(),
+        shared: z.boolean(),
+      })
+      .nullable(),
+    thread: z
+      .looseObject({
+        runner: z.string(),
+        activeTurnId: z.string().nullable(),
+        model: z.string().nullable(),
+        effort: z.string().nullable(),
+        mode: z.string().nullable(),
+        workspace: z.string(),
+      })
+      .nullable(),
+  }),
+})
+
+export const InspectEventsPageSchema = z.looseObject({
+  events: z.array(
+    z.object({
+      id: z.string(),
+      seq: z.number(),
+      createdAt: z.string(),
+      sessionId: z.string(),
+      turnId: z.string().nullable(),
+      type: z.string(),
+      actor: z
+        .looseObject({
+          id: z.string(),
+          name: z.string().nullable(),
+          via: z.string(),
+          client: z.string().nullable(),
+        })
+        .nullable(),
+      data: z.unknown(),
+    }),
+  ),
+  hasMore: z.boolean(),
+  earlier: z.string().nullable().optional(),
+  gaps: z.array(z.object({ seq: z.number(), reason: z.string() })).optional(),
+})
+
 export type OrgInfo = z.infer<typeof OrgInfoSchema>
 export type MeResponse = z.infer<typeof MeResponseSchema>
 export type Org = z.infer<typeof OrgSchema>
@@ -245,3 +383,7 @@ export type BillingPromo = z.infer<typeof BillingPromoSchema>
 export type AgentSessionUsageRow = z.infer<typeof AgentSessionUsageRowSchema>
 export type AgentSessionUsage = z.infer<typeof AgentSessionUsageSchema>
 export type StripeInvoice = z.infer<typeof StripeInvoiceSchema>
+export type InspectSession = z.infer<typeof InspectSessionSchema>
+export type InspectUsage = z.infer<typeof InspectUsageSchema>
+export type InspectComputer = z.infer<typeof InspectComputerSchema>
+export type InspectEventsPage = z.infer<typeof InspectEventsPageSchema>

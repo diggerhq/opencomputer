@@ -2,12 +2,14 @@ import { useLayoutEffect, useRef } from 'react'
 import { cn } from '@/lib/utils'
 import type { Mark } from '../store/views'
 
-// The mark of spec section 3: dot (blocked), ring (ready), breathing dot
-// (working). Only blocked is amber: it alone waits on the person. Working is
-// quiet on purpose: a muted dot that fades slowly.
+// The marks of design 026 4.5: a filled dot when it needs the person (amber; red
+// when what needs them is a failure), a ring when it finished and waits to be
+// looked at, a breathing dot while it works. Working is quiet on purpose: a dot
+// that fades slowly.
 const MARK: Record<string, string> = {
-  blocked: 'bg-status-pending',
-  ready: 'shadow-[inset_0_0_0_2px_var(--muted-foreground)]',
+  needs: 'bg-status-pending',
+  failed: 'bg-status-error',
+  finished: 'shadow-[inset_0_0_0_2px_var(--muted-foreground)]',
   working:
     'bg-[var(--live,#1264A3)] animate-breathe motion-reduce:animate-none motion-reduce:opacity-70',
 }
@@ -32,7 +34,7 @@ export function Mk({
       data-mark-dot={mark ?? ''}
       className={cn(
         'relative inline-block flex-none rounded-full',
-        small ? 'size-[7px]' : 'size-[9px]',
+        small ? 'size-[0.4375rem]' : 'size-[0.5625rem]',
         mark && MARK[mark],
         className,
       )}

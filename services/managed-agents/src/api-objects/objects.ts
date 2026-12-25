@@ -14,7 +14,8 @@ export type TurnStatus = "queued" | "running" | "cancelling" | "completed" | "fa
 export type AskStatus = "open" | "answered" | "dismissed" | "declined" | "interrupted";
 export type AskKind = "approval" | "question" | "secret";
 export type IfBusy = "queue" | "steer" | "interrupt";
-export type OriginType = "slack" | "opc" | "dashboard" | "api";
+/** `dashboard`, on sessions created before it was renamed, is `app` (design 022 X14). */
+export type OriginType = "slack" | "opc" | "app" | "api";
 
 export interface Person {
   id: string;
@@ -78,6 +79,8 @@ export interface Turn {
   input: string | null;
   /** null when no one sent it (`trigger: "subagent"`, or a turn the writer started on its own). */
   author: Actor | null;
+  /** Why it ran (design 026 5.7): `person`, `agent:<session>`, `report:<session>`, `platform:<what>`; absent when not known. */
+  cause?: string;
   steering: Steering[];
   createdAt: string;
   startedAt: string | null;
@@ -159,6 +162,16 @@ export interface SessionContext {
   windowTokens: number | null;
 }
 
+/** A surface connected to a session (design 022 3.1): one `app`, one `opc`, one per Slack thread, one per API key. */
+export interface SessionSurface {
+  /** `sf_` + 16, derived (ids/surface-ids.ts). */
+  id: string;
+  kind: "app" | "slack" | "opc" | "api" | (string & {});
+  /** `client`: the API key's id, for kind `api`. */
+  link: { slack: { team: string; channel: string; ts: string } | null; client: string | null };
+  since: string;
+}
+
 export interface Session {
   id: string;
   title: string;
@@ -190,6 +203,8 @@ export interface Session {
   access?: SessionAccess;
   /** Whether the caller may change `access`: the owner, a listed person, or an org admin. Absent from the feed's row. */
   canManageAccess?: boolean;
+  /** The surfaces connected to it, oldest first; `app` is always one (design 022 3.1). This service always sends it. */
+  surfaces?: SessionSurface[];
 }
 
 /**

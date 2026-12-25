@@ -26,7 +26,8 @@
 // answer with a token of the organization.
 //
 // Invariant: the helpers' token socket gives GitHub tokens for the
-// definition's repositories only, for no session (tokens.ts `serveHelper`).
+// definition's repositories only, for no session (tokens.ts `serveHelper`),
+// and the organization memory's credential when the definition has one.
 
 import type net from 'node:net';
 import path from 'node:path';
@@ -36,7 +37,7 @@ import { type RunRoot, sandboxRunFor, socketFor } from '../../ipc.js';
 import { log } from '../../log.js';
 import { runnerVars } from '../../runner-env.js';
 import type { Telemetry } from '../../telemetry/emitter.js';
-import { definitionFile, forkDir, loadDefinition, repoSlug, useForkKeeper, useScripts, workspacesEnabled } from '../../workspaces/index.js';
+import { definitionFile, forkDir, isMemory, loadDefinition, repoSlug, starts as startGate, useForkKeeper, useScripts, workspacesEnabled } from '../../workspaces/index.js';
 import { launch } from '../launch.js';
 import { legacyMigration } from '../legacy-migration/migrate.js'; // ONE-TIME systemd->podman migration (work 103): delete in step 11
 import { dialSocket } from '../runner-sockets.js';
@@ -81,7 +82,7 @@ export interface SandboxHostDeps {
   /** `tokens.serveRunner`, with the runner's offload socket when the host serves one (main.ts; `offload`: its path). */
   serveTokens(run: RunRoot, id: string, session: () => string | undefined): { close(): void; offload?: string };
   /** `tokens.serveHelper`. */
-  serveHelper(socket: string, allowed: () => string[]): net.Server;
+  serveHelper(socket: string, allowed: () => string[], memory: () => boolean): net.Server;
   /** True while the runner with this id is connected. */
   running(id: string): boolean;
   /** Take a runner found running at the host's start on as its record's (start-runner.ts `adopt`, verified). */
@@ -128,7 +129,8 @@ export function sandboxHost(d: SandboxHostDeps) {
   const uses = sandboxUses({ as, records, workspace: mnt.workspace, unitActive: all.unitActive });
   const scripts = sandboxScripts({ as, sudo: user.sudo, tm: d.tm, root: d.root, dataDir: d.data, helperRun, image, execIn: all.execIn, enter: uses.enter, running: all.unitActive });
   const workspace = sandboxWorkspaces({ as, records, mounts: mnt, scripts: scripts.sessionScripts, pid: all.pid });
-  const artifacts = sandboxArtifacts({ as, records, locks, mounts: mnt, helper: scripts.helperScripts, running: d.running, claim: uses.claim });
+  const artifacts = sandboxArtifacts({ as, records, locks, mounts: mnt, helper: scripts.helperScripts, running: d.running, claim: uses.claim, quiet: startGate.quiet,
+    prunedFile: path.join(d.data, 'state', 'artifacts-pruned.json') });
   // A clones directory is `<people>/<person>/ws`: the helper is that person's.
   useScripts((clonesDir) => scripts.helperScripts(path.basename(path.dirname(clonesDir))));
   const dial = (socket: string) => dialSocket(socket, { uid: user.uid });
@@ -139,12 +141,12 @@ export function sandboxHost(d: SandboxHostDeps) {
   /** Step 10: spares are containers too (spares.ts); pool.ts decides how many. */
   const spares = sandboxSpares({ tm: d.tm, records, locks, containers: all, models: d.models, runRoot, version: d.version, mint: d.mint, workspace, dial, deleteRun: sweep.deleteRun });
   const prune = sandboxPrune({ as, records, locks, mounts: mnt, helper: scripts.helperScripts, running: d.running, claim: uses.claim, lastUsed: artifacts.lastUsed,
-    remove: all.remove, deleteRun: sweep.deleteRun });
+    remove: all.remove, deleteRun: sweep.deleteRun, quiet: startGate.quiet });
   useForkKeeper(async (person) => (await artifacts.pruneIdle(person.dir), prune.pruneIdle(person.dir)));
   return {
     stop: all.stop,
     spares,
-    starts: sandboxStarts({ tm: d.tm, records, locks, containers: all, runRoot, image, abi, version: d.version, mint: d.mint, workspace, workspaces: workspacesEnabled, dial,
+    starts: sandboxStarts({ tm: d.tm, during: startGate.during, records, locks, containers: all, runRoot, image, abi, version: d.version, mint: d.mint, workspace, workspaces: workspacesEnabled, dial,
       legacy: legacyMigration({ as, records, mounts: mnt, root: d.root, image, helperRun, runRoot, agentHome: user.env.HOME, there: workspace.there }) }), // ONE-TIME systemd->podman migration (work 103): delete in step 11
     /** Host restart: the running containers taken back, by id (sweep.ts). */
     reconcile: sweep.reconcile,
@@ -187,6 +189,11 @@ export function sandboxHost(d: SandboxHostDeps) {
         }
     },
     /** Open the helpers' token socket; the caller closes it when the host stops. */
-    serveHelpers: () => d.serveHelper(path.join(helperRun, 'token.sock'), () => (workspacesEnabled() ? loadDefinition().repos.map((r) => repoSlug(r.remote)) : [])),
+    serveHelpers: () =>
+      d.serveHelper(
+        path.join(helperRun, 'token.sock'),
+        () => (workspacesEnabled() ? loadDefinition().repos.map((r) => repoSlug(r.remote)) : []),
+        () => workspacesEnabled() && loadDefinition().repos.some(isMemory),
+      ),
   };
 }

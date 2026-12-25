@@ -27,6 +27,8 @@ export interface CloudCall {
   key?: string;
   /** Milliseconds before the call is abandoned; default 30 s (a device start waits for Limrun). */
   timeout?: number;
+  /** More request headers: a tool call's anchor (anchor.ts). Never the authorization or the key's. */
+  headers?: Record<string, string>;
 }
 
 /** An API error: `code` is the API's (`refused`, `not_found`, …), `reason` its reason when it gave one. */
@@ -39,6 +41,8 @@ export class CloudError extends Error {
 export interface CloudApi {
   /** `path` below the edge's `/api/managed-agents/computer` (spec 34.2), e.g. `/sessions`; resolves with the reply's JSON (null for an empty one). */
   call(method: 'GET' | 'POST' | 'PUT' | 'DELETE', path: string, o?: CloudCall): Promise<any>;
+  /** The app's origin, the key's `apiUrl` (the app serves the public API): what a link to a thread starts with. */
+  origin?(): Promise<string>;
 }
 
 /** One JSON line to the token socket, one back. */
@@ -84,6 +88,7 @@ export function cloudApi(o: { key: () => Promise<CloudKey>; fetch?: typeof fetch
     return doFetch(url, {
       method,
       headers: {
+        ...c.headers,
         authorization: `Bearer ${k.token}`,
         ...(c.body !== undefined ? { 'content-type': 'application/json' } : {}),
         ...(c.key ? { 'idempotency-key': c.key } : {}),
@@ -93,6 +98,11 @@ export function cloudApi(o: { key: () => Promise<CloudKey>; fetch?: typeof fetch
     });
   };
   return {
+    async origin() {
+      const k = await key();
+      if (!k.apiUrl) throw new Error('the host gave a key without its API URL');
+      return new URL(k.apiUrl).origin;
+    },
     async call(method, path, c = {}) {
       let res = await once(method, path, c);
       if (res.status === 401) (held = undefined), (res = await once(method, path, c));

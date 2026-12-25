@@ -7,7 +7,7 @@ description: "A session's events are numbered by `seq` from 1 with no gaps; read
 {"id":"ev_0123456789abcdef","seq":412,"createdAt":"2026-01-01T12:00:00.000Z","sessionId":"cs_0123456789abcdef","turnId":"tn_0123456789ab","actor":{"id":"usr_...","name":"Ada","via":"opc","client":"opc/0.1.0"},"type":"message.received","data":{"input":"Add a test for the empty case","ifBusy":"steer","delivery":"steered","interruptedTurnIds":[],"declinedAskIds":[]}}
 ```
 
-`actor` is who caused the event (`via` is `slack`, `opc`, `dashboard` or `api`), or null. Event types and their `data` fields: [API schema](/reference/api-schema#events). A client must ignore types it does not know.
+`actor` is who caused the event (`via` is `slack`, `opc`, `app` or `api`; `dashboard`, on events recorded before, means `app`), or null. A message's `surfaceId` names the [surface](/api/surfaces) it was typed on. Event types and their `data` fields: [API schema](/reference/api-schema#events). A client must ignore types it does not know.
 
 ## Read a range
 
@@ -24,8 +24,19 @@ GET /sessions/cs_0123456789abcdef/events?after=<cursor>&limit=100&types=turn.*,a
 | `tailTurns` | Start at the last 1 to 50 turns instead; `earlierTurns` in the result holds the turns before them. Cannot be combined with `after` |
 | `turnId` | Only events of this turn |
 | `types` | A comma-separated list of types. A trailing `*` matches a prefix |
+| `callId` | Only the events of this tool call (`data.callId`). Events stored before this filter existed, and too large to keep inline, are not matched |
+| `before` | Page backward: the events before this `cursor` or bare `seq`, the newest page first, each page in `seq` order. Cannot be combined with `after` or `tailTurns` |
+| `raw` | `true`: every event as stored, deltas included. The read folds nothing either way; the page echoes `raw: true` |
 
 The result is `events`, `cursor` (after the last event returned, or the one sent when there is none), `lastSeq` (the journal's last `seq`), `hasMore`, and `earlierTurns` with `tailTurns`. Send `cursor` as the next `after`, whether or not `hasMore` is true. With a filter, the page may be shorter than the range it covered.
+
+With `before`, `hasMore` says there are earlier events and `earlier` is the `before` of the page before this one (`null` at the start). An event whose stored data could not be read is still in the page, with `data: null`, and listed in `gaps` as `{ seq, reason: "blob_missing" }`; the rest of the page is whole.
+
+## Usage and the computer
+
+`GET /sessions/{id}/usage` answers `usage: { total, turns, more }` and `lastSeq`. `total` sums `inputTokens`, `outputTokens`, `reasoningTokens`, `cachedTokens` and `cacheWriteTokens` over every started turn and counts them in `turns`; `turns` lists the newest 200 in `seq` order, each with `turnId`, `status`, `startedAt`, `endedAt`, the `model` its `turn.started` named, and the same tokens. It is computed on read and carries no cost.
+
+`GET /sessions/{id}/computer` answers `computer: { machine, thread }`: the organization's machine (`state`, `connected`, `vcpus`, `memoryGiB`, `diskGiB`, `lastError`, `createdAt`, `updatedAt`, and `shared: true`, since every session of the organization runs on it), or `null` when there is none; and the session's runner there (`runner`, `activeTurnId`, `model`, `effort`, `mode`, `workspace`), or `null`. It never wakes the machine.
 
 | Error | Cause | What to do |
 | --- | --- | --- |

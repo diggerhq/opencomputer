@@ -626,7 +626,7 @@ function Summary({
                 {p.eye.length > 0 && (
                   <>
                     {' '}
-                    <Mk mark="blocked" small className="ml-1 align-[1px]" />
+                    <Mk mark="needs" small className="ml-1 align-[1px]" />
                   </>
                 )}
                 <span className="mt-1.5 flex h-[3px] w-full gap-0.5">
@@ -674,7 +674,7 @@ function Summary({
                   title={e.path ? 'Open in the full diff' : undefined}
                   onClick={() => (e.path ? toFull(e.path) : go(i))}
                 >
-                  <Mk mark="blocked" small className="-translate-y-px" />
+                  <Mk mark="needs" small className="-translate-y-px" />
                   <span className="min-w-0 flex-1">
                     <Rich text={e.text} />
                     {e.path && (
@@ -1010,7 +1010,7 @@ function Changes({ result }: { result: ResultRow }) {
             onClick={() => surface.setReviewMode('full')}
           >
             Full diff
-            <Kbd className="bg-transparent max-[700px]:hidden">F</Kbd>
+            <Kbd className="bg-transparent max-[700px]:hidden">⌘⇧F</Kbd>
           </ToggleGroupItem>
         </ToggleGroup>
         <span className="flex-1" />
@@ -1048,7 +1048,7 @@ function Changes({ result }: { result: ResultRow }) {
           >
             Done
             <Kbd className="bg-primary-foreground/20 text-primary-foreground/80 ml-0.5 max-[1100px]:hidden">
-              E
+              ⌘E
             </Kbd>
           </Button>
         )}

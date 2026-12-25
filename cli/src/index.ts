@@ -91,6 +91,10 @@ Usage:
   opencomputer connection status <alias|connection-id> [--service <name>]
   opencomputer connection attach <alias|connection-id> [--service <name>] [--project <id|slug|current>]
   opencomputer connection detach <alias|connection-id> [--service <name>] [--project <id|slug|current>]
+  opencomputer connection grant <alias|connection-id> [--service <name>]
+  opencomputer connection revoke <alias|connection-id> [--service <name>] [--everyone | --session <key> | --user <slack-user-id>]
+  opencomputer connection grants
+  opencomputer connection fetch <service> <path> [--method <m>] [--data <body>] [--header 'Name: value'] [--alias <name>]
   opencomputer connection remove <alias|connection-id> [--service <name>]
   opencomputer github status [--project <id|slug>]
   opencomputer github connect [--new | --connection <id|account>] [--environment development|production] [--project <id|slug>] [--no-wait]
@@ -106,6 +110,11 @@ Usage:
   opencomputer model list
   opencomputer model disconnect codex
       "models" and "model-access" are aliases of "model"
+  opencomputer computer memory clone [--directory <path>]
+  opencomputer computer memory remote
+      the organization's memory: what its computer sessions learned, one
+      repository every session reads and pushes to. clone (into ./memory by default)
+      sets git up to fetch a fresh one-hour credential itself, so pull and push just work
   opencomputer computer model-fallbacks list
   opencomputer computer model-fallbacks add --provider anthropic|openai [--kind api_key|subscription] [--label <name>] [--value-stdin]
   opencomputer computer model-fallbacks move <id> --to <position>

@@ -1,9 +1,10 @@
 // The shape of a Session (session.ts): what it persists about its
 // conversation, and the observers a hosting process gives it.
 
-import type { CheckoutResult, EffortLevel, PermissionMode, SecretRequest, Speed } from '../protocol.js';
+import type { CheckoutResult, ConnectionRequest, EffortLevel, PermissionMode, SecretRequest, Speed } from '../protocol.js';
 import type { SessionTap } from './api/tap.js';
 import type { HarnessEvent } from './harness/types.js';
+import type { Page } from './page.js';
 import type { PreviewHooks } from './preview.js';
 import type { PromptGuard } from './prompt-guard.js';
 import type { SessionSecrets } from './session-secrets.js';
@@ -36,6 +37,7 @@ export interface SessionHooks {
   output?(): void;
   /** The public API as this session's agent (work 118, section 41); offers the tools that reach the cloud when set. */
   work?: Work;
+  page?: Page; // the summary above the text box (work 189): what the agent keeps there, and when to ask for it
   previews?: PreviewHooks; // public URLs for the session's servers (work 074); offers preview and unpreview
   /** The session's secrets (work 046): usable by commands, redacted from everything posted. */
   secrets?: SessionSecrets;
@@ -43,11 +45,15 @@ export interface SessionHooks {
   guard?: PromptGuard;
   /** Ask the person for a secret through the gateway; offers the request_secret tool when set. */
   requestSecret?(req: SecretRequest): Promise<void>;
+  /** Ask the person to grant a connection (work 080) through the gateway; offers the request_connection tool when set. */
+  requestConnection?(req: ConnectionRequest): Promise<void>;
   /** Check out workspace repositories through the host (work 056); offers the checkout_repo tool when set. */
   checkout?(repos: string[]): Promise<CheckoutResult[]>;
   /** `!restart`: exit once the turn is over, so the next message starts on the deployed code and resumes. */
   restart?(): void;
   event?(e: HarnessEvent): void; // every harness record, as the runner watches for refusals (out of credits, a denied model)
   turns?: TurnEvents; // telemetry (work 054): reports turns as facts, never steers them
+  /** A shared file's uploads started (+1) or settled (-1): the session is not idle while any run (design 022 5.1). */
+  uploading?(delta: 1 | -1): void;
   api?: SessionTap; // the session's API journal (work 084, api/tap.ts): hears turns, never steers them
 }

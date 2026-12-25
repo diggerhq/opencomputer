@@ -76,8 +76,9 @@ describe("the summary slot", () => {
     await log.stub.accept(member(), { id: "tn_b", kind: "turn", body: { input: "second" } });
     await log.stub.accept(member(), { id: "in_c", kind: "interrupt", body: {} });
     await log.stub.accept(member(), { id: "tn_d", kind: "turn", body: { input: "fourth" } });
-    await log.stub.delivered("tn_a", { ok: false, code: "queue_full", message: "The queue is full." });
+    // tn_b taken on first: taken on after, it would clear the refused tn_a before it.
     await log.stub.delivered("tn_b", { ok: true });
+    await log.stub.delivered("tn_a", { ok: false, code: "queue_full", message: "The queue is full." });
     await log.flush();
     const { summary } = log.fakes.summaries.at(-1)!;
     expect(summary.revision).toBe(6);
@@ -90,6 +91,19 @@ describe("the summary slot", () => {
     await log.stub.accept(member(), { id: "ds_1", kind: "dismiss", body: { entryId: "tn_a" } });
     await log.flush();
     expect(log.fakes.summaries.at(-1)!.summary).toMatchObject({ revision: 7, inbox: [{ id: "in_c" }, { id: "tn_d" }] });
+  });
+
+  it("says of a person's message why it came: an answer to one need keeps that cause, any other claim does not", async () => {
+    const log = await openLog();
+    await log.stub.accept(member(), { id: T1, kind: "turn", body: { input: "Postgres" }, cause: "answer:nd_0000000001" });
+    await log.stub.append(log.identity, 1, running(log));
+    await log.flush();
+    expect(log.fakes.summaries.at(-1)!.occurrences).toMatchObject([{ kind: "message.received", cause: "answer:nd_0000000001" }]);
+    const other = await openLog();
+    await other.stub.accept(member(), { id: T1, kind: "turn", body: { input: "Postgres" }, cause: "platform:reply" });
+    await other.stub.append(other.identity, 1, running(other));
+    await other.flush();
+    expect(other.fakes.summaries.at(-1)!.occurrences).toMatchObject([{ kind: "message.received", cause: "person" }]);
   });
 
   it("is one owed call, replaced by a newer one, whose body is built when it is sent", async () => {
@@ -110,8 +124,8 @@ describe("the summary slot", () => {
     expect(log.fakes.summaries.length).toBe(1);
     expect(log.fakes.summaries[0]).toMatchObject({ revision: 2, summary: { lastSeq: 5, status: "running", activeTurnId: null } });
     expect(log.fakes.summaries[0]!.occurrences).toEqual([
-      { epoch: 1, seq: 3, kind: "message.received", by: `user:${OWNER_ID}`, at: expect.any(Number) },
-      { epoch: 1, seq: 5, kind: "turn.completed", by: null, at: expect.any(Number) },
+      { epoch: 1, seq: 3, kind: "message.received", by: `user:${OWNER_ID}`, at: expect.any(Number), cause: null },
+      { epoch: 1, seq: 5, kind: "turn.completed", by: null, at: expect.any(Number), cause: null },
     ]);
     expect(await owes(log)).toBe(0);
     expect(await pending(log)).toEqual([]);

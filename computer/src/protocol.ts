@@ -48,12 +48,16 @@ export * from './protocol-workspace.js';
 // Still 6 (design 022 3.1): it may carry `surfaceId` and `surfaces` (ApiSurface[]) too, for the same reason.
 // Optional and additive, so a 6 without it reads unchanged and no field changed meaning; a bump
 // would force the gateway and every host to update in lockstep for a field either side may omit.
+// Work 080: `connection-request` up and `connection-asked` down are new frames with no bump, as the
+// gateway already speaks them (managed-agents host-protocol/frames.ts); no field changed meaning.
 // 7 (work 168 PR 4, CI runners): `ci-assign`, `ci-status`, `ci-drain`, `ci-marker` in and `ci-result`
 // out (protocol-ci.ts). Nothing at 6 changed, so the two numbers are spoken together: the gateway
 // welcomes a host with the lower of its own and the host's, and sends the CI frames only to a host at
 // 7; a host takes any welcome from PROTOCOL_MIN to its own (host/release.ts), so neither side has to
 // update first.
-export const PROTOCOL_VERSION = 7;
+// 8 (work 182): a session's role may be `actor`, a person's actor, which this host runs with its own tools
+// only. No frame changed; the gateway starts one only on a host at 8, as an older one would give it a shell.
+export const PROTOCOL_VERSION = 8;
 /** The oldest protocol this release still speaks: the gateway's welcome may say any number from here to PROTOCOL_VERSION. */
 export const PROTOCOL_MIN = 6;
 
@@ -81,6 +85,8 @@ export interface SlackFile {
   size?: number;
   url_private?: string;
   url_private_download?: string;
+  /** The file's page in Slack (design 022 5.3): what the app links a person's file to until its copy can be read. */
+  permalink?: string;
 }
 
 /** A row of the gateway's people table: who may use the instance. */
@@ -133,8 +139,8 @@ export interface SessionSpec {
   role?: RoleSpec | null;
 }
 
-/** A session's role (work 118): a track's own session, or the one a person's start box opened. */
-export type RoleSpec = { name: 'track'; trackId: string } | { name: 'start' };
+/** A session's role (work 118): a track's own session, the one a person's start box opened, or a person's actor (work 182). */
+export type RoleSpec = { name: 'track'; trackId: string } | { name: 'start' } | { name: 'actor' };
 
 /**
  * Telemetry trace context (work 054): minted by the gateway per message and
@@ -176,6 +182,8 @@ export interface SessionReport {
   sdkSessionId?: string;
   forkPath?: string;
   runnerVersion?: string;
+  /** The hash of the host-runner frames of the runner's release (host/release.ts `runnerWire`); absent: unknown. */
+  runnerWire?: string;
   model?: string;
   effort?: EffortLevel;
   speed?: Speed;
@@ -184,6 +192,7 @@ export interface SessionReport {
   /** Work 082: the harness the runner runs; absent = claude (so a Claude runner's report is unchanged). */
   harness?: HarnessName;
   subagents?: number; // work 084: running subagents (absent = 0); the host never idle-exits a runner with any
+  uploads?: number; // design 022 5.1: a shared file's uploads running (absent = 0); the same
 }
 
 export interface WorkspaceStatus {
@@ -292,22 +301,30 @@ export interface SecretRequest {
   file?: boolean;
 }
 
+/** request_connection (work 080): ask the person in the thread to grant the computer a connection. */
+export interface ConnectionRequest {
+  service: string;
+  /** One line: what it is for, shown with the button. */
+  reason: string;
+}
+
 export interface GitHubToken {
   token: string;
   /** ISO time. */
   expiresAt: string;
   /** An OpenComputer key's API URL (kind 'opencomputer', work 067). */
   apiUrl?: string;
-  /** The automations repository's git remote, without credentials, and its basic-auth user (kind 'automation-repo'). */
+  /** The automations or memory repository's git remote, without credentials, and its basic-auth user (kind 'automation-repo', 'memory-repo'). */
   remoteUrl?: string;
   username?: string;
 }
 
 /**
  * What a token is for: GitHub (git, gh), the OpenComputer CLI (a one-hour org
- * key), or pushing to the organization's automations repository (work 067).
+ * key), or pushing to the organization's automations repository (work 067)
+ * or its memory repository (Agent Memory Repo, work 170).
  */
-export type TokenKind = 'github' | 'opencomputer' | 'automation-repo';
+export type TokenKind = 'github' | 'opencomputer' | 'automation-repo' | 'memory-repo';
 
 // ---------------------------------------------------------------- gateway ⇄ host
 
@@ -326,6 +343,8 @@ export type HostToGateway =
   | { t: 'token'; id: string; sessionKey?: string; repos?: string[]; kind?: TokenKind }
   /** Session `from` asks its person for a secret; answered by `secret-asked`. */
   | { t: 'secret-request'; id: string; from: string; req: SecretRequest }
+  /** Session `from` asks its person to grant it a connection (work 080); answered by `connection-asked`. */
+  | { t: 'connection-request'; id: string; from: string; req: ConnectionRequest }
   /** Session `from` registers a port's public URL, or releases a name (work 074); both answered by `previewed`. */
   | { t: 'preview'; id: string; from: string; req: PreviewRequest }
   | { t: 'unpreview'; id: string; from: string; req: { name: string } }
@@ -369,12 +388,21 @@ export type GatewayToHost =
   | { t: 'credentials'; credentials: HostCredentials; models?: ModelRoutes }
   /** A session's secrets changed: the host passes them to its runner, if one is running. */
   | { t: 'secrets'; sessionKey: string; secrets: SessionSecret[] }
+  /** A connection was granted to a session (work 080, from the app): its runner closes the matching connection ask. */
+  | { t: 'connection-granted'; sessionKey: string; service: string }
   /** A push to a repository: fetch it in every workspace that has it (D4). */
   | { t: 'pushed'; repo: string; ref: string }
+  /**
+   * Someone is typing a new thread's first message (work 184): fetch their clones now. `person` is the directory the
+   * thread will run under (`owner.dir`). A hint, answered by nothing; hosts from before it ignore it.
+   */
+  | { t: 'refresh-clones'; person: string }
   | { t: 'token'; id: string; result?: GitHubToken; error?: string }
   /** Answers `preview` and `unpreview`; `error` is a sentence for the model. */
   | { t: 'previewed'; id: string; result?: PreviewResult; error?: string }
   | { t: 'secret-asked'; id: string; error?: string }
+  /** Work 080: answers `connection-request` once the button is posted. */
+  | { t: 'connection-asked'; id: string; error?: string }
   | GatewayToHostModel
   | GatewayToHostV4
   | GatewayToHostCi;
@@ -419,6 +447,9 @@ export type HostToRunner =
   /** The session's secrets, all of them: sent before a delivery and whenever they change. */
   | { t: 'secrets'; secrets: SessionSecret[] }
   | { t: 'secret-asked'; id: string; error?: string }
+  | { t: 'connection-asked'; id: string; error?: string }
+  /** A connection to `service` was granted to this session: its open connection ask closes with the next message. */
+  | { t: 'connection-granted'; service: string }
   | { t: 'checked-out'; id: string; result?: CheckoutResult[]; error?: string }
   /**
    * A spare becomes this session's runner (work 069): its fork is complete.
@@ -453,6 +484,7 @@ export type RunnerToHost =
   | { t: 'preview'; id: string; req: PreviewRequest }
   | { t: 'unpreview'; id: string; req: { name: string } }
   | { t: 'secret-request'; id: string; req: SecretRequest }
+  | { t: 'connection-request'; id: string; req: ConnectionRequest }
   /** Check repositories (names or owner/name) out into this session's fork; answered by `checked-out`. */
   | { t: 'checkout'; id: string; repos: string[] }
   /** Telemetry the runner buffered (work 054); the host re-validates and ships it. */

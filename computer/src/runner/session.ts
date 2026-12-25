@@ -26,8 +26,10 @@ import type { Attachment } from './attachments.js';
 import { labelled, type Mentioned } from './names.js';
 import { log } from '../log.js';
 import type { PermissionMode } from '../protocol.js';
-import { prefaced } from './role-notes.js';
-import { appFilePosted, fileSender, type FileSender } from './send-file.js';
+import { fromOther, senderOf } from './not-the-persons.js';
+import { prefaced, turned } from './role-notes.js';
+import { fileSender, type FileSender, type FileUpload } from './send-file.js';
+import { fmtBytes } from './format.js';
 import { cardSender } from './post-card.js';
 import { TIERS, takeTier } from '../tiers.js';
 import { FIRST_THINKING_CARD_MS, OPENING_THINKING_CARD_MS, THINKING_CARD_MS, ThinkingCards } from './thinking.js';
@@ -137,13 +139,25 @@ export class Session {
     this.shadow = kind.compactor?.(this) ?? NO_COMPACTOR;
     this.thread = isSurface(client) ? client : new SlackSurface(client, info as ThreadInfo);
     this.fresh = !info.sdkSessionId;
-    this.sendFile = fileSender(
-      info.cwd,
-      (f) => this.below((b) => this.thread.upload(f, b)),
-      (b) => this.hooks.secrets?.foundIn(b),
-      (p) => this.hooks.turns?.filePosted(p),
-      this.thread.slack ? undefined : appFilePosted,
-    );
+    this.sendFile = fileSender({
+      cwd: info.cwd,
+      slack: this.thread.slack ? (f) => this.below((b) => this.thread.upload(f, b)) : undefined,
+      slackLink: this.thread.slack ? (f) => this.linkInSlack(f) : undefined,
+      log: () => this.hooks.api?.files,
+      api: () => this.hooks.work?.api,
+      leaks: () => this.hooks.secrets,
+      posted: (p) => this.hooks.turns?.filePosted(p),
+      late: (l) => this.notes.add(l),
+      uploading: (d) => this.hooks.uploading?.(d),
+    });
+  }
+
+  /** In Slack, a link to the app for a file Slack does not take (design 022 5.1). */
+  private async linkInSlack(f: FileUpload): Promise<boolean> {
+    const origin = await this.hooks.work?.api.origin?.();
+    const at = origin && this.hooks.api ? ` Open it in the app: ${origin}/computer/work/t/${this.hooks.api.files.sessionId}` : '';
+    await this.below(async (b) => void (await b, await this.thread.post(`${f.filename} is too large for Slack (${fmtBytes(f.bytes)}).${at}`, [])));
+    return !!at;
   }
 
   /** The Slack client; the runner replaces it when the bot token rotates. */
@@ -186,20 +200,23 @@ export class Session {
     }
     const named = mentioned === undefined ? typed : this.timed('names', labelled(this.thread, typed, userId ?? '', mentioned));
     const [text, atts] = await Promise.all([named, files]);
-    if (await replyToPrompts(this, text, userId ?? '', from, (declined) => this.hooks.api?.replied(text, userId, declined, from) ?? 0)) return;
+    // What the model reads; the log keeps the text as sent.
+    const input = from?.sender ? fromOther(from.sender, text) : text;
+    if (await replyToPrompts(this, input, userId ?? '', from, (declined) => this.hooks.api?.replied(text, userId, declined, from) ?? 0)) return;
     // `!! text` is Esc + type: stop what's running, then redirect. The API records the message before the harness stops.
     const stopping = urgent && this.busy;
     if (stopping) this.hooks.api?.sent(text, userId, false, from);
     if (stopping) await (this.hooks.turns?.interrupting('interrupted'), this.stopTurn());
     else if (this.busy) this.rotate();
     const h = this.ensureHarness();
-    const body = this.notes.with(this.noted ? text : prefaced(this.hooks.work, text));
+    const asked = mentioned === false ? input : turned(this.hooks.work, input);
+    const body = this.notes.with(this.noted ? asked : prefaced(this.hooks.work, asked, this.hooks.page?.note()));
     (this.used = true), (this.noted = true);
     if (this.busy) this.pending = true;
     if (!stopping) this.hooks.api?.sent(text, userId, this.busy && !urgent, from);
     // Mid-turn messages land at the next tool boundary, like Claude Code's queue.
     Effect.runSync(h.send({ text: body, attachments: atts }, this.busy && !urgent ? 'steer' : 'queue'));
-    this.hooks.turns?.pushed(this.busy && !urgent), this.busy && !urgent && this.heldSteer.arm();
+    this.hooks.turns?.pushed(this.busy && !urgent, senderOf(from?.actor) ? 'agent' : 'person', from?.turnId), this.busy && !urgent && this.heldSteer.arm();
     if (!this.busy) this.addressed = mentioned === undefined || mentioned === true;
     // An addressed turn's message opens now, before the model answers (work 068); a steer's output follows its turn's.
     if (!this.busy && this.addressed) this.timeline.open();
@@ -456,6 +473,12 @@ export class Session {
       return;
     }
     panel.onEvent(e);
+  }
+
+  /** `!stop agents`: every running subagent, as their Stop buttons would; how many. */
+  async stopAgents() {
+    const n = await Promise.all(this.panels.map((p) => p.stopAll()));
+    return n.reduce((a, b) => a + b, 0);
   }
 
   /** Stop one subagent (the panel's Stop button and `subagents.stop` alike); its `stopped` record ends it. */

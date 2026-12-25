@@ -1,117 +1,127 @@
-// The thread mutations of spec 39: rename, place, done, reopen, keep, ready, attention, writers,
-// delete. Authorization is 19.2's table; a row the caller may not see or
-// change is `not_found`.
+// The thread mutations of spec 39 and design 026 5.4: rename, place, done, reopen, keep, ready,
+// attention, writers, delete. A row the caller may not see or change is `not_found`.
 
 import { byOf, type Principal } from "../../../auth/principal.js";
 import { isPerson } from "../audience.js";
 import { parse } from "../parse-json.js";
-import { readPlace, readSession, readTrack, type PlaceRec, type SessionRec } from "../records.js";
-import { summaryOf } from "../summary.js";
+import { placeRefusal } from "../placement.js";
+import { chainOf, childrenOf, descendantsOf, readSession, threadOfTrack, type SessionRec } from "../records.js";
 import type { Tx } from "../tx.js";
-import { agentArranges, isMember, isOwnSession, ownsSession, ownsTrack, holdsTrack, seesSession } from "../who-may.js";
+import { isMember, isOwnSession, ownsSession, reach, seesSession } from "../who-may.js";
 import { byFor, isSid, isStr, isTid, optStr } from "./args.js";
 import { Changes } from "./changes.js";
-import { markDone } from "./done.js";
+import { finishOf, markDone } from "./done.js";
 import { removeSession } from "./remove-session.js";
 import { applied, refuse, type MutationFn, type MutationRefusal } from "./outcome.js";
-import type { MutationName } from "./table.js";
+import { NEED_OPTIONS_MAX, NEEDS_OPEN_MAX, type MutationName, type NeedOption } from "./table.js";
+import { addNeed, addNote, closeNeeds, openNeeds } from "../needs.js";
 
-type Thread = { s: SessionRec; place: PlaceRec };
+type Thread = { s: SessionRec };
 
-/** Unread for its owner: the agent wrote after the owner's read mark (spec 22.1, "New"). */
-function unread(tx: Tx, s: SessionRec): boolean {
-  const seq = tx.sql.exec<{ read_seq: number }>("SELECT read_seq FROM read WHERE member = ? AND session_id = ?", s.owner, s.id)[0]?.read_seq ?? 0;
-  return (summaryOf(s).lastAgentSeq ?? 0) > seq;
-}
-
-/** Ready for its owner: `ready_seq` past the owner's read mark, or an open proposal on it (spec 22.1). */
-function ready(tx: Tx, s: SessionRec, place: PlaceRec | null): boolean {
-  const seq = tx.sql.exec<{ read_seq: number }>("SELECT read_seq FROM read WHERE member = ? AND session_id = ?", s.owner, s.id)[0]?.read_seq ?? 0;
-  if (place?.ready_seq !== null && place?.ready_seq !== undefined && place.ready_seq > seq) return true;
-  return tx.sql.exec("SELECT 1 FROM proposal WHERE target = ? AND state = 'open'", s.id).length > 0;
-}
-
-/** The thread `sid` names, if `p` may see it; a track's agent session is not a thread. */
+/** The thread `sid` names, if `p` may see it. */
 export function threadOf(tx: Tx, p: Principal, sid: unknown): Thread | MutationRefusal {
   if (!isSid(sid)) return refuse("invalid_request", "sid");
   const s = readSession(tx.sql, sid);
-  if (!s || s.role === "track" || !seesSession(tx.sql, p, s)) return refuse("not_found");
-  const place = readPlace(tx.sql, sid);
-  if (!place) return refuse("not_found");
-  return { s, place };
+  if (!s || !seesSession(tx.sql, p, s)) return refuse("not_found");
+  return { s };
 }
 
-const isRefusal = (v: unknown): v is MutationRefusal => typeof v === "object" && v !== null && (v as { ok?: unknown }).ok === false;
+export const isRefusal = (v: unknown): v is MutationRefusal => typeof v === "object" && v !== null && (v as { ok?: unknown }).ok === false;
 
 /** 19.2: "They own the session" for a member; the platform (a rule) always; never an agent. */
-const ownerOnly = (p: Principal, s: SessionRec): boolean => p.kind === "platform" || ownsSession(p, s);
+export const ownerOnly = (p: Principal, s: SessionRec): boolean => p.kind === "platform" || ownsSession(p, s);
 
 /** 19.2: "It is the agent's own session" (the platform too); never a member. */
-const ownAgent = (p: Principal, s: SessionRec): boolean => p.kind === "platform" || isOwnSession(p, s.id);
+export const ownAgent = (p: Principal, s: SessionRec): boolean => p.kind === "platform" || isOwnSession(p, s.id);
 
 // ------------------------------------------------------------------ thread.place
 
-const threadPlace: MutationFn = (tx, p, args) => {
-  const { trackId } = args;
-  if (trackId !== null && !isTid(trackId)) return refuse("invalid_request", "trackId");
+/**
+ * `thread.place { sid, parent }` (design 026 5.5): the thread goes under `parent`, or to the top
+ * level. An older client's `{ sid, trackId }` names the thread that track became.
+ */
+const threadPlace: MutationFn = (tx, p, args, edge) => {
+  let parent: SessionRec | null = null;
+  if ("parent" in args && args.parent !== undefined) {
+    if (args.parent !== null && !isSid(args.parent)) return refuse("invalid_request", "parent");
+    if (args.parent !== null && !(parent = readSession(tx.sql, args.parent))) return refuse("not_found");
+  } else {
+    const { trackId } = args;
+    if (trackId !== null && !isTid(trackId)) return refuse("invalid_request", "parent");
+    if (trackId !== null && !(parent = threadOfTrack(tx.sql, trackId))) return refuse("not_found");
+  }
   const t = threadOf(tx, p, args.sid);
   if (isRefusal(t)) return t;
-  const { s, place } = t;
-  const target = trackId === null ? null : readTrack(tx.sql, trackId);
-  if (trackId !== null && !target) return refuse("not_found");
+  const { s } = t;
 
   if (p.kind === "agent") {
-    const startBox =
-      s.role === "start" &&
-      isOwnSession(p, s.id) &&
-      place.track_id === null &&
-      target !== null &&
-      target.owner === s.owner &&
-      target.done_at === null &&
-      summaryOf(s).lastTurn === null &&
-      tx.sql.exec("SELECT 1 FROM op WHERE name = 'thread.place' AND session_id = ?", s.id).length === 0;
-    if (!startBox) {
-      const reaches = agentArranges(tx.sql, p, place) || place.parent_session === p.session;
-      const into = target === null ? place.track_id !== null && holdsTrack(p, readTrack(tx.sql, place.track_id)) : holdsTrack(p, target);
-      if (!reaches || !into) return refuse("not_found");
-      if (isPerson(place.placed_by)) return refuse("refused", "user_set");
-      if (s.blocked === 1 || ready(tx, s, place) || unread(tx, s)) return refuse("refused", "marked");
-    }
+    // It moves itself and what is under it, to under itself or a thread under it, to the top level, or
+    // to another top-level thread of the same owner (where it may also start one).
+    const into = parent === null || reach(tx.sql, p, parent) === "act" || (parent.parent_session === null && parent.owner === s.owner);
+    if (reach(tx.sql, p, s) !== "act" || !into) return refuse("not_found");
+    if (isPerson(s.placed_by) && (s.parent_session ?? null) !== (parent?.id ?? null)) return refuse("refused", "user_set");
   } else if (p.kind !== "platform") {
-    if (!ownsSession(p, s) || (target && !ownsTrack(p, target))) return refuse("not_found");
+    if (!ownsSession(p, s) || (parent && !ownsSession(p, parent))) return refuse("not_found");
   }
+  if (parent?.role === "actor" || s.role === "actor") return refuse("not_found");
+  const no = placeRefusal(tx.sql, s.id, parent?.id ?? null);
+  // A move the copy from tracks carried was offered before there was a cap (proposal.ts).
+  if (no && !(no === "too_deep" && edge.carried)) return refuse("refused", no);
 
   const by = byFor(p, args);
   const ch = new Changes(tx, by);
-  ch.set("place", s.id, { track_id: target?.id ?? null, placed_by: by, position: tx.now });
-  const op = ch.op({ name: "thread.place", args: { sid: s.id, trackId: target?.id ?? null }, sessionId: s.id, trackId: target?.id ?? place.track_id, audience: s.audience });
-  tx.occurFor("thread.placed", s, by, target?.id ?? null);
+  ch.set("session", s.id, { parent_session: parent?.id ?? null, placed_by: by, position: tx.now });
+  const op = ch.op({ name: "thread.place", args: { sid: s.id, parent: parent?.id ?? null }, sessionId: s.id, audience: s.audience });
+  tx.occurFor("thread.placed", s, by);
   return applied({ op });
 };
 
 // ------------------------------------------------------------------ done, reopen, keep
 
+/**
+ * `thread.done` (design 026 5.4): the thread and every open thread under it are Done, each one
+ * interrupted if it is working, and the open needs and proposals of everything it closed are
+ * closed. One op, so Undo restores exactly what this Done closed.
+ */
 const threadDone: MutationFn = (tx, p, args) => {
   if (!optStr(args.outcome, 200)) return refuse("invalid_request", "outcome");
   const t = threadOf(tx, p, args.sid);
   if (isRefusal(t)) return t;
   if (!ownerOnly(p, t.s)) return refuse("not_found");
-  if (t.place.done_at !== null) return applied();
+  if (t.s.done_at !== null) return applied();
   const by = byFor(p, args);
   const ch = new Changes(tx, by);
-  markDone(ch, t.place, (args.outcome as string | undefined) ?? "done");
-  const op = ch.op({ name: "thread.done", args: { sid: t.s.id, outcome: args.outcome ?? null }, sessionId: t.s.id, trackId: t.place.track_id, audience: t.s.audience });
-  tx.occurFor("thread.done", t.s, by, t.place.track_id);
+  markDone(ch, t.s, (args.outcome as string | null | undefined) || "done");
+  tx.occurFor("thread.done", t.s, by);
+  for (const under of descendantsOf(tx.sql, t.s.id)) {
+    if (under.done_at !== null) continue;
+    // Not a thread the one doing this cannot reach (another member's private thread under a shared
+    // one): it stays open, and Undo restores exactly what was closed.
+    if (!seesSession(tx.sql, p, under)) continue;
+    // What it said of itself when it finished, if it did.
+    markDone(ch, under, finishOf(ch, under));
+    tx.occurFor("thread.done", under, by);
+  }
+  const op = ch.op({ name: "thread.done", args: { sid: t.s.id, outcome: args.outcome ?? null }, sessionId: t.s.id, audience: t.s.audience });
   return applied({ op });
 };
+
+/** The fields of a thread that is open again. */
+const OPEN = { done_at: null, outcome: null, done_by: null, earlier_at: null } as const;
+
+/** Reopen a thread and every Done thread above it (design 026 5.4), in `ch`. */
+export function reopenChain(ch: Changes, s: SessionRec): void {
+  ch.set("session", s.id, { ...OPEN, brought_back_at: ch.tx.now });
+  for (const up of chainOf(ch.tx.sql, s).slice(1)) if (up.done_at !== null) ch.set("session", up.id, { ...OPEN, brought_back_at: ch.tx.now });
+}
 
 const threadReopen: MutationFn = (tx, p, args) => {
   const t = threadOf(tx, p, args.sid);
   if (isRefusal(t)) return t;
   if (!ownerOnly(p, t.s)) return refuse("not_found");
   const ch = new Changes(tx, byFor(p, args));
-  ch.set("place", t.s.id, { done_at: null, outcome: null, done_by: null, earlier_at: null, brought_back_at: tx.now });
-  const op = ch.op({ name: "thread.reopen", args: { sid: t.s.id }, sessionId: t.s.id, trackId: t.place.track_id, audience: t.s.audience });
+  reopenChain(ch, t.s);
+  const op = ch.op({ name: "thread.reopen", args: { sid: t.s.id }, sessionId: t.s.id, audience: t.s.audience });
   return applied({ op });
 };
 
@@ -121,8 +131,8 @@ const threadKeep: MutationFn = (tx, p, args) => {
   if (isRefusal(t)) return t;
   if (!ownerOnly(p, t.s)) return refuse("not_found");
   const ch = new Changes(tx, byFor(p, args));
-  ch.set("place", t.s.id, args.keep ? { keep: 1, earlier_at: null } : { keep: 0 });
-  const op = ch.op({ name: "thread.keep", args: { sid: t.s.id, keep: args.keep }, sessionId: t.s.id, trackId: t.place.track_id, audience: t.s.audience });
+  ch.set("session", t.s.id, args.keep ? { keep: 1, earlier_at: null } : { keep: 0 });
+  const op = ch.op({ name: "thread.keep", args: { sid: t.s.id, keep: args.keep }, sessionId: t.s.id, audience: t.s.audience });
   return applied({ op });
 };
 
@@ -136,23 +146,64 @@ const threadReady: MutationFn = (tx, p, args) => {
   if (!ownAgent(p, t.s)) return refuse("not_found");
   const resultId = (args.resultId as string | null | undefined) ?? null;
   if (resultId !== null && tx.sql.exec("SELECT 1 FROM result WHERE id = ? AND session_id = ?", resultId, t.s.id).length === 0) return refuse("not_found", "result");
-  tx.sql.exec("UPDATE place SET ready_seq = ?, ready_what = ?, ready_result = ? WHERE session_id = ?", summaryOf(t.s).lastSeq, args.what, resultId, t.s.id);
-  tx.stamp("place", t.s.id);
-  tx.occurFor("thread.ready", t.s, byFor(p, args), t.place.track_id);
-  return applied();
+  const noteId = addNote(tx, { sessionId: t.s.id, what: args.what, resultId, audience: t.s.audience });
+  tx.occurFor("thread.ready", t.s, byFor(p, args));
+  return applied({ noteId });
 };
 
-const threadAttention: MutationFn = (tx, p, args) => {
+/** A need's options as stored: at most NEED_OPTIONS_MAX, each a label and optionally what it leads to. Null when malformed. */
+function optionsOf(v: unknown): NeedOption[] | null {
+  if (!Array.isArray(v) || v.length > NEED_OPTIONS_MAX) return null;
+  const out: NeedOption[] = [];
+  for (const o of v) {
+    if (typeof o !== "object" || o === null) return null;
+    const { label, then } = o as { label?: unknown; then?: unknown };
+    if (!isStr(label, 200) || !optStr(then, 500)) return null;
+    out.push({ label, ...(typeof then === "string" && then !== "" ? { then } : {}) });
+  }
+  return out;
+}
+
+/**
+ * `thread.attention` (design 026 5.2): opens a need, or with `what: null` withdraws every open need
+ * of the thread (what a runner from before needs means by it). The same question asked again while
+ * it is open is that need, not a second one.
+ *
+ * A runner from before needs sets one line of attention and sets it again to change it: its call has
+ * no anchor headers and no options. Such a call from a thread that has an open need raised the same
+ * way (the newest of them) changes that need's words, so a thread it runs holds one such need, never
+ * the cap's five.
+ */
+const threadAttention: MutationFn = (tx, p, args, edge) => {
   const what = args.what;
   if (what !== null && !isStr(what, 500)) return refuse("invalid_request", "what");
+  const options = args.options === undefined || args.options === null ? [] : optionsOf(args.options);
+  if (options === null) return refuse("invalid_request", "options");
+  const recommend = args.recommend ?? null;
+  if (recommend !== null && !(Number.isInteger(recommend) && (recommend as number) >= 0 && (recommend as number) < options.length)) return refuse("invalid_request", "recommend");
+  if (!optStr(args.holds, 500)) return refuse("invalid_request", "holds");
   const t = threadOf(tx, p, args.sid);
   if (isRefusal(t)) return t;
   if (!ownAgent(p, t.s)) return refuse("not_found");
-  tx.sql.exec("UPDATE place SET attention = ? WHERE session_id = ?", what, t.s.id);
-  tx.stamp("place", t.s.id);
-  tx.reblock(t.s.id);
-  if (what !== null) tx.occurFor("thread.attention", t.s, byFor(p, args), t.place.track_id);
-  return applied();
+  const by = byFor(p, args);
+  if (what === null) {
+    closeNeeds(tx, t.s.id, "withdrawn", by);
+    return applied();
+  }
+  const open = openNeeds(tx.sql, t.s.id);
+  const same = open.find((n) => n.what === what);
+  if (same) return applied({ needId: same.id });
+  const plain = (n: { options: string | null; at_call: string | null; turn_id: string | null }) => n.options === null && n.at_call === null && n.turn_id === null;
+  const before = edge.anchor === undefined && options.length === 0 ? open.filter(plain).at(-1) : undefined;
+  if (before) {
+    tx.sql.exec("UPDATE need SET what = ?, holds = ?, version = ? WHERE id = ?", what, (args.holds as string | null | undefined) || null, tx.version(), before.id);
+    tx.occurFor("thread.attention", t.s, by);
+    return applied({ needId: before.id });
+  }
+  if (open.length >= NEEDS_OPEN_MAX) return refuse("refused", "too_many_needs", { open: open.map((n) => ({ id: n.id, what: n.what })) });
+  const needId = addNeed(tx, { sessionId: t.s.id, what, options: options.length > 0 ? options : null, recommend: recommend as number | null, holds: (args.holds as string | null | undefined) || null, audience: t.s.audience });
+  tx.occurFor("thread.attention", t.s, by);
+  return applied({ needId });
 };
 
 // ------------------------------------------------------------------ writers
@@ -166,28 +217,47 @@ const threadWriters: MutationFn = (tx, p, args) => {
   if (!(p.kind === "platform" || ownsSession(p, t.s) || (isMember(p) && p.admin))) return refuse("not_found");
   const ch = new Changes(tx, byFor(p, args));
   ch.set("session", t.s.id, { writers: JSON.stringify(w === "members" ? "members" : [...new Set(w as string[])]) });
-  const op = ch.op({ name: "thread.writers", args: { sid: t.s.id, writers: w }, sessionId: t.s.id, trackId: t.place.track_id, audience: t.s.audience });
+  const op = ch.op({ name: "thread.writers", args: { sid: t.s.id, writers: w }, sessionId: t.s.id, audience: t.s.audience });
   return applied({ op });
 };
 
 // ------------------------------------------------------------------ delete
 
-/** Remove a thread (spec 39, `thread.delete`), and dissolve its track if it has no thread left. */
-export function deleteThread(tx: Tx, by: string, s: SessionRec, place: PlaceRec | null): void {
+/** Remove a thread (spec 39, `thread.delete`); the thread it was under has one agent fewer to hear from. */
+export function deleteThread(tx: Tx, s: SessionRec): void {
   removeSession(tx, s);
-  const left = place?.track_id ?? null;
-  if (left === null) return;
-  const track = readTrack(tx.sql, left);
-  if (!track) return;
-  if (tx.sql.exec("SELECT 1 FROM place WHERE track_id = ?", left).length === 0) new Changes(tx, by).dissolve(left, "keep");
-  else tx.sendAccess(track.agent_session);
+  if (s.parent_session !== null && readSession(tx.sql, s.parent_session)) tx.sendAccess(s.parent_session);
 }
 
+/**
+ * `thread.delete { sid, threads? }` (design 026 5.4): a thread with threads under it needs the choice
+ * (`refused` `choose_threads`): `keep` leaves them, at the top level; `delete` removes them too.
+ *
+ * The reach rule of the Done cascade holds here: a thread the one deleting cannot see (another
+ * member's private thread under a shared one) is never deleted and never named in the refusal. When
+ * the thread above it goes, it becomes a top-level thread of its owner, with what is under it.
+ */
 const threadDelete: MutationFn = (tx, p, args) => {
+  const { threads } = args;
+  if (threads !== undefined && threads !== null && threads !== "keep" && threads !== "delete") return refuse("invalid_request", "threads");
   const t = threadOf(tx, p, args.sid);
   if (isRefusal(t)) return t;
   if (!ownerOnly(p, t.s)) return refuse("not_found");
-  deleteThread(tx, byFor(p, args), t.s, t.place);
+  const under = childrenOf(tx.sql, t.s.id);
+  const seen = under.filter((c) => seesSession(tx.sql, p, c));
+  if (seen.length > 0 && !threads) return refuse("refused", "choose_threads", { threads: seen.map((c) => c.id) });
+  const by = byFor(p, args);
+  const ch = new Changes(tx, by);
+  const top = (c: SessionRec) => ch.set("session", c.id, { parent_session: null, placed_by: by, position: tx.now });
+  if (threads === "delete") {
+    const all = descendantsOf(tx.sql, t.s.id);
+    const going = new Set([t.s.id, ...all.filter((d) => seesSession(tx.sql, p, d)).map((d) => d.id)]);
+    for (const d of all) if (!going.has(d.id) && d.parent_session !== null && going.has(d.parent_session)) top(d);
+    for (const d of all.reverse()) if (going.has(d.id)) deleteThread(tx, d);
+  } else {
+    for (const c of under) top(c);
+  }
+  deleteThread(tx, t.s);
   return applied();
 };
 
@@ -196,9 +266,9 @@ const threadRename: MutationFn = (tx, p, args) => {
   const { sid, title } = args;
   if (typeof sid !== "string" || typeof title !== "string" || title.trim() === "" || title.length > 200) return refuse("invalid_request", "title");
   const session = readSession(tx.sql, sid);
-  if (!session || session.role === "track" || !seesSession(tx.sql, p, session)) return refuse("not_found");
+  if (!session || !seesSession(tx.sql, p, session)) return refuse("not_found");
   if (p.kind === "agent") {
-    if (!agentArranges(tx.sql, p, readPlace(tx.sql, sid))) return refuse("not_found");
+    if (reach(tx.sql, p, session) !== "act") return refuse("not_found");
     if (isPerson(session.title_by)) return refuse("refused", "user_set");
   } else if (p.kind !== "platform" && !ownsSession(p, session)) return refuse("not_found");
 
@@ -215,7 +285,6 @@ const threadRename: MutationFn = (tx, p, args) => {
     inverse: { title: session.title, titleBy: session.title_by },
     fields: { title: next, title_by: by },
     sessionId: sid,
-    trackId: readPlace(tx.sql, sid)?.track_id ?? null,
     audience: session.audience,
   });
   return applied({ op });

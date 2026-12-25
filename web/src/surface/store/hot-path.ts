@@ -1,4 +1,5 @@
 import type { ApiEvent, Delta } from '@opencomputer/sdk/computer'
+import type { Prepared } from './prepare'
 
 // The hot-path meter in the browser (design 022, 8.2; work 150, piece 1):
 // per turn, how soon the person saw what the agent made. Slack's side is
@@ -9,6 +10,12 @@ import type { ApiEvent, Delta } from '@opencomputer/sdk/computer'
 //   (its `message.received`). Only for a turn sent from this page.
 // - First text: the turn's first text delta made → painted. Only for a turn
 //   sent from this page, so its first delta is the turn's first.
+// - Answer: the person clicks send → the reply's first text painted, and done:
+//   → its turn over. What they waited, all on this page's clock; only for a
+//   turn sent from this page, and an answer only when it came to a visible one.
+// - Before the send (prepare.ts): how long the message was typed, how long
+//   ahead of it the thread's workspace was asked for, and whether that woke the
+//   computer.
 // - Text lag: each text delta made → painted, counted in LAG_EDGES's buckets,
 //   the same buckets Slack's writes are read in (hot_path.pipe). A lag that
 //   comes out negative (a clock off) is counted in `lagNeg`, never a bucket.
@@ -54,6 +61,10 @@ export interface AppTurn {
   turn: string
   firstSignMs?: number
   firstTextMs?: number
+  answerMs?: number
+  doneMs?: number
+  // Only of a turn sent from this page.
+  sent?: Prepared & { newThread: boolean; typingMs?: number }
   // Text deltas painted, those that arrived while the page was hidden, and those timed (a clock was known).
   deltas: number
   deltasHidden: number
@@ -86,6 +97,9 @@ interface Turn {
   sentAt?: number
   firstSignMs?: number
   firstTextMs?: number
+  answerMs?: number
+  doneMs?: number
+  sent?: AppTurn['sent']
   seenText: boolean
   deltas: number
   deltasHidden: number
@@ -104,6 +118,12 @@ const median = (xs: number[]): number | undefined => {
   if (!xs.length) return undefined
   const s = [...xs].sort((a, b) => a - b)
   return Math.round(s[Math.floor((s.length - 1) / 2)])
+}
+
+// The agent's own text, as the transcript shows it: not a subagent's, not an empty one.
+const isReply = (e: ApiEvent): boolean => {
+  const x = e.data as { text?: unknown; parentCallId?: unknown } | null
+  return !!x?.text && !x.parentCallId
 }
 
 export const lagBucket = (ms: number): string => {
@@ -173,6 +193,7 @@ export function hotPathMeter(d: HotPathDeps) {
       const first = !t.seenText
       t.seenText = true
       hop(t, 'paint', paint - received)
+      if (first && t.sentAt !== undefined) t.answerMs ??= Math.round(paint - t.sentAt)
       const h = x.hops
       if (x.at === undefined || h?.h === undefined || !clock) continue
       const lag = paint + clock.offset - x.at
@@ -206,7 +227,7 @@ export function hotPathMeter(d: HotPathDeps) {
     if (!t || t.ended) return
     t.ended = true
     turns.delete(id)
-    if (!t.deltas && !t.deltasHidden && t.firstSignMs === undefined) return
+    if (!t.deltas && !t.deltasHidden && t.sentAt === undefined) return
     const clock = d.clock()
     const hops: AppTurn['hops'] = {}
     for (const h of HOPS) {
@@ -218,6 +239,9 @@ export function hotPathMeter(d: HotPathDeps) {
       turn: id,
       firstSignMs: t.firstSignMs,
       firstTextMs: t.firstTextMs,
+      answerMs: t.answerMs,
+      doneMs: t.doneMs,
+      sent: t.sent,
       deltas: t.deltas,
       deltasHidden: t.deltasHidden,
       lagN: t.lagN,
@@ -239,8 +263,10 @@ export function hotPathMeter(d: HotPathDeps) {
       shows++
     },
     // The person sent `turnId` from this page.
-    sent(session: string, turnId: string) {
-      turnOf(session, turnId).sentAt = d.now()
+    sent(session: string, turnId: string, sent: AppTurn['sent'] = { newThread: false }) {
+      const t = turnOf(session, turnId)
+      t.sentAt = d.now()
+      t.sent = sent
     },
     // A text delta the store keeps arrived (before the store takes it in).
     delta(session: string, x: Delta) {
@@ -283,12 +309,25 @@ export function hotPathMeter(d: HotPathDeps) {
             if (gen === shows && d.visible())
               t.firstSignMs = Math.round(d.now() - sentAt)
           })
+        } else if (e.type === 'message.completed' && isReply(e)) {
+          // A reply that came whole, with no delta before it.
+          if (t.sentAt === undefined || t.seenText || t.answerMs !== undefined) continue
+          if (!d.visible()) {
+            t.seenText = true
+            continue
+          }
+          const sentAt = t.sentAt
+          const gen = shows
+          d.afterPaint(() => {
+            if (gen === shows && d.visible()) t.answerMs ??= Math.round(d.now() - sentAt)
+          })
         } else if (
           e.type === 'turn.completed' ||
           e.type === 'turn.failed' ||
           e.type === 'turn.cancelled'
         ) {
           const id = e.turnId
+          if (t.sentAt !== undefined) t.doneMs ??= Math.round(d.now() - t.sentAt)
           // After the paint, so deltas applied before it are counted; after the next
           // one when some of its deltas wait in the store's buffer (up to 50 ms).
           if (arrived.some((a) => a.d.turnId === id)) ending.push(id)
@@ -323,6 +362,15 @@ export function appTurnFact(t: AppTurn): {
   }
   if (t.firstSignMs !== undefined) data.first_sign_ms = t.firstSignMs
   if (t.firstTextMs !== undefined) data.first_text_ms = t.firstTextMs
+  if (t.answerMs !== undefined) data.answer_ms = t.answerMs
+  if (t.doneMs !== undefined) data.done_ms = t.doneMs
+  if (t.sent) {
+    data.new_thread = Number(t.sent.newThread)
+    if (t.sent.typingMs !== undefined) data.typing_ms = t.sent.typingMs
+    if (t.sent.prepareLeadMs !== undefined) data.prepare_lead_ms = t.sent.prepareLeadMs
+    if (t.sent.prepareMs !== undefined) data.prepare_ms = t.sent.prepareMs
+    if (t.sent.prepareWoke !== undefined) data.prepare_woke = Number(t.sent.prepareWoke)
+  }
   if (t.clockRttMs !== undefined) data.clock_rtt_ms = t.clockRttMs
   for (const [k, n] of Object.entries(t.lag)) data[`lag_${k}`] = n
   for (const [k, ms] of Object.entries(t.hops)) data[`hop_${k}_ms`] = ms

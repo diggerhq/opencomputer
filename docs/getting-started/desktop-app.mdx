@@ -37,10 +37,10 @@ On Windows and Linux, closing the window quits the app, and notifications stop u
 
 ## Updates
 
-The app checks for updates at launch and every four hours, and downloads them in the background. When an update is ready, the app shows a **Restart to update** notification, and the menu item changes to **Restart to Update**. Quitting the app also installs the update.
+The app checks for updates at launch and every hour, and downloads them in the background. When an update is ready, a **Restart to update** pill appears below the thread list. When the app has missed more than one release, the pill shows how many, for example **Restart to update · 3 behind**. Click it to restart into the new version. The app never restarts on its own, and quitting it also installs the update.
 
 To check now, choose **Check for Updates…** from the **OpenComputer** menu on macOS or the **Help** menu on Windows and Linux.
 
-The macOS app, the Windows installer and the AppImage update themselves. The `.deb` does not: download the new `.deb` to update.
+The macOS app, the Windows installer and the AppImage update themselves. The `.deb` cannot: its pill reads **Download update** and opens the latest `.deb` download.
 
-{/* Sources: opencomputer web/src/surface/ui/DesktopApp.tsx (footer download card, targets); cloudflare-workers/api-edge/src/desktop_releases.ts (/desktop/download targets, 302 to latest stable); desktop/README.md (Windows and Linux, Updates, Signing and notarisation); desktop/electron-builder.yml (universal Mac build, edge URL); desktop/src/shell/signin.html (sign-in screen); desktop/src/main/config.ts (START_HOTKEY); desktop/src/main/index.ts (menus, Sign Out, New Thread); desktop/src/main/updates.ts (CHECK_EVERY_MS, menu labels); web/src/surface/Surface.tsx (sidebar Sign out) */}
+{/* Sources: opencomputer web/src/surface/ui/DesktopApp.tsx (footer download card, targets); cloudflare-workers/api-edge/src/desktop_releases.ts (/desktop/download targets, 302 to latest stable); desktop/README.md (Windows and Linux, Updates, Signing and notarisation); desktop/electron-builder.yml (universal Mac build, edge URL); desktop/src/shell/signin.html (sign-in screen); desktop/src/main/config.ts (START_HOTKEY); desktop/src/main/index.ts (menus, Sign Out, New Thread); desktop/src/main/updates.ts (UPDATE_TIMES, menu labels); desktop/src/main/releases.ts (releases behind); web/src/surface/ui/AppUpdatePill.tsx (pill); web/src/surface/Surface.tsx (sidebar Sign out) */}

@@ -5,15 +5,32 @@
 // dashboard), and grants one to this thread or to all their threads. The
 // grant is checked again on submit: nobody grants a connection they do not
 // own, so the button carries no authority and forwarding it gives nothing.
-// Grants for everyone are an admin's, from the dashboard or the CLI.
+// Only people who can drive the session may click it (work 112, as for a
+// secret): anyone else in the thread is refused, privately, on click and on
+// submit. Grants for everyone are an admin's, from the dashboard or the CLI.
+//
+// Slack-native (Mohamed, 2026-12-17): a person needs no OpenComputer account.
+// With nothing to grant, the modal's Connect link runs the service's OAuth
+// straight away; the connection is owned by their Slack user (`slackOwner`)
+// and granted when the provider confirms it. Once they `!link`, the
+// connections their Slack user owns move to their dashboard user (`adopt`).
 
 import { base64url } from "../../../encoding/base64url.js";
+import { noReplyGitEmail } from "../../../host-protocol/person.js";
+import { LOOKUP_FAILED_TEXT } from "../../../slack-api/threads.js";
 import type { SlackResult } from "../../../slack-api/web-api.js";
+import type { ComputerGrantScope, OwnComputerConnection } from "../../../protocol.js";
+import { type ConnectionLink, type ConnectionLinks, slackOwner } from "./connection-links.js";
 
 export const CONNECTION_VIEW = "computer_connection";
 // GitHub is not here: the computer uses the organization's GitHub App.
 export const CONNECTION_SERVICES = ["linear", "gmail", "calendar", "drive", "sheets"] as const;
 const PREFIX = "cn:";
+/** `!connections`' Revoke buttons; the grant is in the button's value. */
+export const REVOKE_PREFIX = "cx:";
+
+/** Ephemeral or modal error: the clicker cannot drive the session that asked. */
+export const driversOnlyText = (name: string) => `Only people who can drive this session can grant it ${name}. Ask its owner to share it with you first.`;
 
 export interface ConnectionRequest {
   service: string;
@@ -39,6 +56,8 @@ interface Session {
 export interface ConnectionDeps {
   slack: (method: string, body: Record<string, unknown>) => Promise<SlackResult>;
   session: (key: string) => Session | undefined;
+  /** Whether the Slack user can drive (instruct) the session: its owner or a driver. May throw when Slack cannot be asked. */
+  instructs: (sessionKey: string, slackUserId: string) => Promise<boolean>;
   /** The dashboard user a Slack user linked with `!link`. */
   linkOfSlack: (slackUserId: string) => string | undefined;
   grantable: (dashboardUserId: string, service: string) => Promise<GrantableConnection[]>;
@@ -47,7 +66,45 @@ export interface ConnectionDeps {
   wake: (session: Session, userId: string, text: string, ts: string) => Promise<void>;
   /** https://app.opencomputer.dev */
   origin: () => string;
+  /** One-time Connect links, for a clicker with nothing to grant yet. */
+  links: Pick<ConnectionLinks, "mint" | "claim" | "spend" | "claimForSlack" | "pend" | "takeByConnection">;
+  /** Where a link connects with no sign-in: the public route that starts the service's OAuth. */
+  connectUrl: (token: string) => string;
+  /** The Slack user's email, when the computer knows it, to tell whether a dashboard user is the same person. */
+  slackEmail: (slackUserId: string) => string | undefined;
+  threadUrl: (session: Session) => string | undefined;
+  /** The owners' connections the computer can use, with their grants. */
+  owned: (ownerUserIds: string[]) => Promise<OwnComputerConnection[]>;
+  /** Revokes one grant of a connection one of the owners owns; how many were revoked. */
+  revoke: (input: { connectionId: string; ownerUserIds: string[]; scope: ComputerGrantScope; subject: string }) => Promise<number>;
+  /** Moves every connection one owner has to another (a Slack user's to their dashboard user); how many moved. */
+  move: (fromOwnerUserId: string, toOwnerUserId: string) => Promise<number>;
 }
+
+/** What the Connect page shows for a link (work 080, step 3). */
+export interface LinkView {
+  service: string;
+  name: string;
+  requestedBy: string;
+  threadUrl?: string;
+  /** "user" only when the dashboard user is the Slack user who clicked. */
+  scopes: GrantScope[];
+  connections: GrantableConnection[];
+}
+
+export type LinkResult<T> = { ok: true; value: T } | { ok: false; status: number; error: string };
+
+/** What a Slack-native connect needs to start the service's OAuth. */
+export interface SlackConnect {
+  service: string;
+  /** The service's name, for the page: "Gmail". */
+  name: string;
+  /** `slackOwner` of the Slack user who clicked: the connection's owner. */
+  ownerUserId: string;
+}
+
+/** One of a Slack user's own connections, and which of their identities owns it. */
+type OwnConnection = GrantableConnection & { ownerUserId: string };
 
 /** What the button carries: the session and the service. */
 interface ButtonData {
@@ -74,7 +131,7 @@ export function decodeConnectionButtonId(actionId: string): ButtonData | null {
   }
 }
 
-const isService = (s: unknown): s is string => typeof s === "string" && (CONNECTION_SERVICES as readonly string[]).includes(s);
+export const isService = (s: unknown): s is string => typeof s === "string" && (CONNECTION_SERVICES as readonly string[]).includes(s);
 
 export function serviceName(service: string): string {
   return { linear: "Linear", gmail: "Gmail", calendar: "Google Calendar", drive: "Google Drive", sheets: "Google Sheets" }[service] ?? service;
@@ -83,24 +140,28 @@ export function serviceName(service: string): string {
 type Block = Record<string, unknown>;
 const text = (t: string) => ({ type: "mrkdwn", text: t });
 const plain = (t: string) => ({ type: "plain_text", text: t.slice(0, 75) });
+/** The agent's reason, as text: no mentions, links or channel pings of its own on the bot's card. */
+const escapeMrkdwn = (t: string) => t.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 
 export function requestBlocks(d: ButtonData, reason: string): Block[] {
   const name = serviceName(d.s);
   return [
-    { type: "section", text: text(`:link: *This session asks to use ${name}*\n${reason.slice(0, 500)}`) },
+    { type: "section", text: text(`:link: *This session asks to use ${name}*\n${escapeMrkdwn(reason.slice(0, 500))}`) },
     { type: "actions", elements: [{ type: "button", text: plain(`Grant ${name}`), action_id: connectionButtonId(d), value: d.s, style: "primary" }] },
     { type: "context", elements: [text("Opens a private form listing your own connections. Nothing is granted until you choose.")] },
   ];
 }
 
-function infoModal(title: string, body: string, link?: { label: string; url: string }): Record<string, unknown> {
+function infoModal(title: string, body: string, links: { label: string; url: string }[] = []): Record<string, unknown> {
   return {
     type: "modal",
     title: plain(title.slice(0, 24)),
     close: plain("Close"),
     blocks: [
       { type: "section", text: text(body) },
-      ...(link ? [{ type: "actions", elements: [{ type: "button", text: plain(link.label), url: link.url, style: "primary" }] }] : []),
+      ...(links.length
+        ? [{ type: "actions", elements: links.map((l, i) => ({ type: "button", text: plain(l.label), url: l.url, ...(i === 0 ? { style: "primary" } : {}) })) }]
+        : []),
     ],
   };
 }
@@ -155,7 +216,7 @@ export class ComputerConnections {
     const r = await this.deps.slack("chat.postMessage", {
       channel: session.channelId,
       thread_ts: session.threadTs,
-      text: `This session asks to use ${serviceName(req.service)}: ${reason}`,
+      text: `This session asks to use ${serviceName(req.service)}: ${escapeMrkdwn(reason.slice(0, 500))}`,
       blocks: requestBlocks({ k: session.key, s: req.service }, reason),
     });
     if (!r.ok) throw new Error(`Slack post failed: ${r.error ?? "unknown_error"}`);
@@ -167,31 +228,41 @@ export class ComputerConnections {
     if (!d) return;
     const session = this.deps.session(d.k);
     const name = serviceName(d.s);
-    const user = this.deps.linkOfSlack(ctx.userId);
+    if (session) {
+      const refusal = await this.driverRefusal(session.key, ctx.userId, name);
+      if (refusal) return this.ephemeral(ctx, session, refusal);
+    }
     let view: Record<string, unknown>;
+    const connections = session ? await this.own(ctx.userId, d.s) : [];
     if (!session) {
       view = infoModal("Session ended", "That session has ended; nothing to grant.");
-    } else if (!user) {
-      view = infoModal(
-        "Link your account",
-        `To grant your ${name}, link your Slack user to your OpenComputer account first: open the Computer page, copy the \`!link\` command shown there and send it here. Then click *Grant ${name}* again.`,
-        { label: "Open the Computer page", url: `${this.deps.origin()}/computer` },
-      );
-    } else {
-      const connections = await this.deps.grantable(user, d.s);
+    } else if (connections.length) {
       const meta: ModalData = {
         ...d,
         ...(ctx.channelId ? { ch: ctx.channelId } : {}),
         th: session.threadTs,
         ...(ctx.messageTs ? { rq: ctx.messageTs } : {}),
       };
-      view = connections.length
-        ? grantModal(meta, connections, session.ownerId !== ctx.userId ? session.ownerId : undefined)
-        : infoModal(
-            `Connect ${name}`,
-            `You have no ${name} connection yet. Connect one on the dashboard, then click *Grant ${name}* again.`,
-            { label: `Connect ${name}`, url: `${this.deps.origin()}/managed-agents/connections` },
-          );
+      view = grantModal(meta, connections, session.ownerId !== ctx.userId ? session.ownerId : undefined);
+    } else {
+      // Nothing to grant yet: a link only this clicker sees. It connects
+      // the service as their Slack user, with no sign-in, and grants it;
+      // or, signed in, grants one of their dashboard connections.
+      const token = await this.deps.links.mint({
+        slackUserId: ctx.userId,
+        sessionKey: session.key,
+        service: d.s,
+        ...(ctx.channelId ? { channelId: ctx.channelId } : {}),
+        ...(ctx.messageTs ? { requestTs: ctx.messageTs } : {}),
+      });
+      view = infoModal(
+        `Connect ${name}`,
+        `Connect your ${name}; it is tied to your Slack account and the thread continues once it is connected. The link is yours alone and works once, for 30 minutes.`,
+        [
+          { label: `Connect ${name}`, url: this.deps.connectUrl(token) },
+          { label: "Use an OpenComputer connection", url: `${this.deps.origin()}/computer/connect?link=${encodeURIComponent(token)}` },
+        ],
+      );
     }
     const r = await this.deps.slack("views.open", { trigger_id: triggerId, view });
     if (!r.ok) console.error("connection_modal_failed", { error: r.error });
@@ -213,30 +284,284 @@ export class ComputerConnections {
     if (scope !== "session" && scope !== "user") return { errors: { scope: "Choose who it is for." } };
     const session = this.deps.session(meta.k);
     if (!session) return { errors: { conn: "This session has ended." } };
-    const user = this.deps.linkOfSlack(userId);
-    if (!user) return { errors: { conn: "Link your Slack user to OpenComputer first (`!link`)." } };
-    // The owner check: grantable lists only this person's own connections.
-    const connection = (await this.deps.grantable(user, meta.s)).find((c) => c.id === connectionId);
+    const refusal = await this.driverRefusal(session.key, userId, serviceName(meta.s));
+    if (refusal) return { errors: { conn: refusal } };
+    // The owner check: own lists only this person's own connections.
+    const connection = (await this.own(userId, meta.s)).find((c) => c.id === connectionId);
     if (!connection) return { errors: { conn: "That connection is not yours, or can no longer be granted." } };
     try {
-      await this.deps.grant({ connectionId, ownerUserId: user, scope, subject: scope === "session" ? session.key : userId, grantedBy: userId });
+      await this.deps.grant({ connectionId, ownerUserId: connection.ownerUserId, scope, subject: scope === "session" ? session.key : userId, grantedBy: userId });
     } catch (error) {
       return { errors: { conn: error instanceof Error ? error.message : "Could not grant it." } };
     }
     console.log("computer_connection_granted", { service: meta.s, scope, by: userId, session: session.key });
+    return { after: () => this.finish(session, { channelId: meta.ch, requestTs: meta.rq }, meta.s, userId, scope, connection.label) };
+  }
+
+  /** The Connect page opened a link: what to show, and the link is now this dashboard user's. */
+  async linkView(token: string, dashboardUserId: string, email: string | undefined): Promise<LinkResult<LinkView>> {
+    const found = await this.deps.links.claim(token, dashboardUserId);
+    if (!found.ok) return linkError(found.reason);
+    const { link } = found;
+    const session = this.deps.session(link.sessionKey);
+    if (!session) return { ok: false, status: 410, error: "That session has ended." };
+    const threadUrl = this.deps.threadUrl(session);
     return {
-      after: async () => {
-        const name = serviceName(meta.s);
-        const where = scope === "session" ? "this thread" : "their threads";
-        const note = `:link: <@${userId}> granted ${name} (\`${connection.label}\`) to ${where}.`;
-        if (meta.rq && meta.ch) await this.deps.slack("chat.update", { channel: meta.ch, ts: meta.rq, text: note, blocks: [] });
-        else await this.deps.slack("chat.postMessage", { channel: session.channelId, thread_ts: session.threadTs, text: note });
-        // The session asked and is waiting: tell it, when the grant reaches it.
-        const applies = scope === "session" || session.ownerId === userId;
-        if (meta.rq && applies) {
-          await this.deps.wake(session, userId, `${name} is granted to this session (connection "${connection.label}"). Continue.`, meta.rq);
-        }
+      ok: true,
+      value: {
+        service: link.service,
+        name: serviceName(link.service),
+        requestedBy: link.slackUserId,
+        ...(threadUrl ? { threadUrl } : {}),
+        scopes: this.samePerson(link, dashboardUserId, email) ? ["session", "user"] : ["session"],
+        connections: await this.deps.grantable(dashboardUserId, link.service),
       },
     };
   }
+
+  /** The Connect page grants: one of the dashboard user's own connections, for the Slack user who clicked. */
+  async linkGrant(
+    token: string,
+    dashboardUserId: string,
+    email: string | undefined,
+    connectionId: string,
+    scope: GrantScope,
+  ): Promise<LinkResult<{ after: () => Promise<void> }>> {
+    const found = await this.deps.links.claim(token, dashboardUserId);
+    if (!found.ok) return linkError(found.reason);
+    const { link } = found;
+    const session = this.deps.session(link.sessionKey);
+    if (!session) return { ok: false, status: 410, error: "That session has ended." };
+    const name = serviceName(link.service);
+    const refusal = await this.driverRefusal(session.key, link.slackUserId, name);
+    if (refusal) return { ok: false, status: 403, error: refusal };
+    if (scope !== "session" && !(scope === "user" && this.samePerson(link, dashboardUserId, email))) {
+      return { ok: false, status: 403, error: "Only the person who clicked Grant can grant it to all their threads; grant it to this thread." };
+    }
+    const connection = (await this.deps.grantable(dashboardUserId, link.service)).find((c) => c.id === connectionId);
+    if (!connection) return { ok: false, status: 404, error: "That connection is not yours, or can no longer be granted." };
+    // Spent before granting, so a double submit grants once.
+    if (!(await this.deps.links.spend(token, dashboardUserId)).ok) return linkError("unknown");
+    try {
+      await this.deps.grant({
+        connectionId,
+        ownerUserId: dashboardUserId,
+        scope,
+        subject: scope === "session" ? session.key : link.slackUserId,
+        grantedBy: link.slackUserId,
+      });
+    } catch (error) {
+      return { ok: false, status: 409, error: error instanceof Error ? error.message : "Could not grant it." };
+    }
+    console.log("computer_connection_granted", { service: link.service, scope, by: link.slackUserId, session: session.key, via: "link" });
+    return { ok: true, value: { after: () => this.finish(session, link, link.service, link.slackUserId, scope, connection.label) } };
+  }
+
+  /** A Connect link opened to connect from Slack: claimed for the Slack user who clicked, who must still drive the session. */
+  async slackConnectStart(token: string): Promise<LinkResult<SlackConnect>> {
+    const found = await this.deps.links.claimForSlack(token);
+    if (!found.ok) return linkError(found.reason);
+    const { link } = found;
+    const session = this.deps.session(link.sessionKey);
+    if (!session) return { ok: false, status: 410, error: "That session has ended." };
+    const refusal = await this.driverRefusal(session.key, link.slackUserId, serviceName(link.service));
+    if (refusal) return { ok: false, status: 403, error: refusal };
+    return { ok: true, value: { service: link.service, name: serviceName(link.service), ownerUserId: slackOwner(link.slackUserId) } };
+  }
+
+  /** The connection a Slack-native connect started: the provider's confirmation grants it. */
+  async slackConnectPending(token: string, connectionId: string): Promise<void> {
+    await this.deps.links.pend(token, connectionId);
+  }
+
+  /**
+   * The provider confirmed a connection. For each Connect link that started it, grant it: to all
+   * the clicker's threads when the session is theirs, else to that thread. Undefined when none did.
+   */
+  async slackConnected(connectionId: string): Promise<{ after: () => Promise<void> } | undefined> {
+    const followups: Array<() => Promise<void>> = [];
+    const granted = new Set<string>();
+    for (const link of this.deps.links.takeByConnection(connectionId)) {
+      const session = this.deps.session(link.sessionKey);
+      if (!session) continue;
+      const ownerUserId = slackOwner(link.slackUserId);
+      const connection = (await this.deps.grantable(ownerUserId, link.service)).find((c) => c.id === connectionId);
+      if (!connection || (await this.driverRefusal(session.key, link.slackUserId, serviceName(link.service)))) continue;
+      const scope: GrantScope = session.ownerId === link.slackUserId ? "user" : "session";
+      await this.deps.grant({
+        connectionId,
+        ownerUserId,
+        scope,
+        subject: scope === "session" ? session.key : link.slackUserId,
+        grantedBy: link.slackUserId,
+      });
+      console.log("computer_connection_granted", { service: link.service, scope, by: link.slackUserId, session: session.key, via: "slack" });
+      granted.add(link.slackUserId);
+      followups.push(() => this.finish(session, link, link.service, link.slackUserId, scope, connection.label));
+    }
+    // Granted as the Slack user's; a linked one's moves to their dashboard user now.
+    for (const slackUserId of granted) await this.adopt(slackUserId);
+    if (followups.length === 0) return undefined;
+    return { after: async () => void (await Promise.all(followups.map((f) => f()))) };
+  }
+
+  /** A Slack user's own connections for a service: their Slack user's, then their `!link`ed dashboard user's. */
+  /** `!connections`: the person's own connections and where each is granted, shown only to them. */
+  async list(ctx: OpenContext): Promise<void> {
+    const r = await this.deps.slack("chat.postEphemeral", {
+      channel: ctx.channelId ?? ctx.userId,
+      user: ctx.userId,
+      ...(ctx.threadTs ? { thread_ts: ctx.threadTs } : {}),
+      text: "Your connections",
+      blocks: await this.listBlocks(ctx.userId),
+    });
+    if (!r.ok) console.error("connection_list_failed", { error: r.error });
+  }
+
+  /**
+   * A Revoke click on `!connections`: checked again against who clicked, so a
+   * forwarded button revokes nothing. The list, redrawn, replaces the message.
+   */
+  async revoke(value: string, userId: string): Promise<{ text: string; blocks: Block[] }> {
+    const d = decodeRevoke(value);
+    const revoked = d ? await this.deps.revoke({ connectionId: d.c, ownerUserIds: this.owners(userId), scope: d.sc, subject: d.su }) : 0;
+    const note = revoked ? "Revoked. The computer can no longer use it there." : "Nothing to revoke: that grant is gone, or the connection is not yours.";
+    return { text: note, blocks: [{ type: "context", elements: [text(note)] }, ...(await this.listBlocks(userId))] };
+  }
+
+  private async listBlocks(userId: string): Promise<Block[]> {
+    await this.adopt(userId);
+    const owned = await this.deps.owned(this.owners(userId));
+    if (!owned.length) {
+      return [{ type: "section", text: text("You have no connections the computer can use. When a thread asks for one, click Grant on its request to connect it.") }];
+    }
+    const blocks: Block[] = [{ type: "section", text: text("*Your connections*, and where the computer may use them:") }];
+    for (const c of owned) {
+      const who = c.displayName && c.displayName !== c.label ? ` (${escapeMrkdwn(c.displayName)})` : "";
+      blocks.push({ type: "section", text: text(`*${serviceName(c.service)}* \`${escapeMrkdwn(c.label)}\`${who}`) });
+      if (!c.grants.length) blocks.push({ type: "context", elements: [text("Not granted anywhere.")] });
+      for (const g of c.grants) {
+        // Slack allows 50 blocks; the last says how to see the rest.
+        if (blocks.length >= 48) {
+          blocks.push({ type: "context", elements: [text("More grants than fit here: the Computer page on the dashboard lists them all.")] });
+          return blocks;
+        }
+        blocks.push({
+          type: "section",
+          text: text(`• ${this.where(g, userId)}`),
+          accessory: {
+            type: "button",
+            action_id: `${REVOKE_PREFIX}${blocks.length}`,
+            text: plain("Revoke"),
+            style: "danger",
+            value: JSON.stringify({ c: c.connectionId, sc: g.scope, su: g.subject }),
+          },
+        });
+      }
+    }
+    return blocks;
+  }
+
+  private where(g: { scope: ComputerGrantScope; subject: string }, userId: string): string {
+    if (g.scope === "everyone") return "Everyone on the computer";
+    if (g.scope === "user") return g.subject === userId ? "All your threads" : `<@${g.subject}>'s threads`;
+    const session = this.deps.session(g.subject);
+    const url = session ? this.deps.threadUrl(session) : undefined;
+    return url ? `<${url}|A thread>` : session ? "A thread" : "A thread that has ended";
+  }
+
+  /**
+   * Once a Slack user is `!link`ed, their Slack-owned connections move to their
+   * dashboard user, grants and all, so the dashboard lists them too. Unlinking
+   * leaves them there. Run at link time and again before each read, so a link
+   * made before this existed, or a connect that finished after it, catches up.
+   * Never throws: a failure is logged and the next read tries again.
+   */
+  async adopt(slackUserId: string): Promise<number> {
+    const member = this.deps.linkOfSlack(slackUserId);
+    if (!member) return 0;
+    try {
+      return await this.deps.move(slackOwner(slackUserId), member);
+    } catch (error) {
+      console.error("computer_connections_adopt_failed", { error: error instanceof Error ? error.message : String(error) });
+      return 0;
+    }
+  }
+
+  /** The Slack user's identities that own connections: their Slack user and, once `!link`ed, their dashboard user. */
+  private owners(slackUserId: string): string[] {
+    return [slackOwner(slackUserId), this.deps.linkOfSlack(slackUserId)].filter((o): o is string => Boolean(o));
+  }
+
+  private async own(slackUserId: string, service: string): Promise<OwnConnection[]> {
+    await this.adopt(slackUserId);
+    const lists = await Promise.all(this.owners(slackUserId).map(async (ownerUserId) => (await this.deps.grantable(ownerUserId, service)).map((c) => ({ ...c, ownerUserId }))));
+    return lists.flat();
+  }
+
+  /** After a grant: the request message says so, and the session that asked continues. */
+  private async finish(
+    session: Session,
+    request: { channelId?: string; requestTs?: string },
+    service: string,
+    userId: string,
+    scope: GrantScope,
+    label: string,
+  ): Promise<void> {
+    const name = serviceName(service);
+    const where = scope === "session" ? "this thread" : "their threads";
+    const note = `:link: <@${userId}> granted ${name} (\`${label}\`) to ${where}.`;
+    if (request.requestTs && request.channelId) await this.deps.slack("chat.update", { channel: request.channelId, ts: request.requestTs, text: note, blocks: [] });
+    else await this.deps.slack("chat.postMessage", { channel: session.channelId, thread_ts: session.threadTs, text: note });
+    // The session asked and is waiting: tell it, when the grant reaches it.
+    const applies = scope === "session" || session.ownerId === userId;
+    if (request.requestTs && applies) {
+      await this.deps.wake(session, userId, `${name} is granted to this session (connection "${label}"). Continue.`, request.requestTs);
+    }
+  }
+
+  /** Whether the dashboard user is the Slack user who clicked: their `!link`, or the same email. */
+  private samePerson(link: ConnectionLink, dashboardUserId: string, email: string | undefined): boolean {
+    if (this.deps.linkOfSlack(link.slackUserId) === dashboardUserId) return true;
+    // The computer's no-reply address for a Slack user with no email is nobody's sign-in.
+    const slackEmail = this.deps.slackEmail(link.slackUserId)?.toLowerCase();
+    if (!email || !slackEmail || slackEmail === noReplyGitEmail(link.slackUserId)) return false;
+    return slackEmail === email.toLowerCase();
+  }
+
+  /** Why the Slack user may not grant a connection to the session, or undefined when they can drive it. */
+  private async driverRefusal(sessionKey: string, userId: string, name: string): Promise<string | undefined> {
+    try {
+      return (await this.deps.instructs(sessionKey, userId)) ? undefined : driversOnlyText(name);
+    } catch {
+      return LOOKUP_FAILED_TEXT;
+    }
+  }
+
+  private async ephemeral(ctx: OpenContext, session: Session, text: string): Promise<void> {
+    const r = await this.deps.slack("chat.postEphemeral", {
+      channel: ctx.channelId ?? session.channelId,
+      user: ctx.userId,
+      thread_ts: ctx.threadTs ?? session.threadTs,
+      text,
+    });
+    if (!r.ok) console.error("connection_refusal_failed", { error: r.error });
+  }
+}
+
+function decodeRevoke(value: string): { c: string; sc: ComputerGrantScope; su: string } | null {
+  try {
+    const d = JSON.parse(value) as { c?: unknown; sc?: unknown; su?: unknown } | null;
+    return typeof d?.c === "string" && (d.sc === "session" || d.sc === "user" || d.sc === "everyone") && typeof d.su === "string"
+      ? { c: d.c, sc: d.sc, su: d.su }
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+function linkError(reason: "unknown" | "claimed"): { ok: false; status: number; error: string } {
+  return reason === "claimed"
+    ? { ok: false, status: 403, error: "This link was already opened. Click Grant in the thread again for a new one." }
+    : { ok: false, status: 404, error: "This link has expired or was used. Click Grant in the thread again for a new one." };
 }

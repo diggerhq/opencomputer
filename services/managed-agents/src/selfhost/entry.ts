@@ -175,6 +175,11 @@ export default {
       url.pathname = "/v1/computer/slack/callback";
       request = new Request(url, request);
     }
+    // The Slack-native Connect link (connections.ts connectUrl) names the same proxy path.
+    if (url.pathname === "/api/managed-agents/computer/connect") {
+      url.pathname = "/v1/computer/connect";
+      request = new Request(url, request);
+    }
     if (!computerPath(url.pathname) && !dashboardRoute(request.method, url.pathname)) return Response.json({ error: "not_found" }, { status: 404 });
     return edge.fetch(request, (slackPath(url.pathname) ? await withSlackApp(env) : env) as never, context);
   },

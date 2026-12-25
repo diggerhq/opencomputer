@@ -1,3 +1,4 @@
+import { statSync } from 'node:fs';
 import { mkdtemp, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -17,7 +18,7 @@ describe('SlackThread.upload', () => {
       files: { getUploadURLExternal: async () => ({ ok: true, upload_url: 'https://up', file_id: 'F1' }), completeUploadExternal: complete },
     } as any;
     const thread = new SlackThread(client, { kind: 'thread', channel: 'C1', threadTs: '1.2', userId: 'U1', title: 't' });
-    await thread.upload({ path: file, filename: 'clip.mp4' });
+    await thread.upload({ path: file, filename: 'clip.mp4', bytes: statSync(file).size });
     expect(fetch).toHaveBeenCalledTimes(1);
     expect(complete).toHaveBeenCalledTimes(1);
   });

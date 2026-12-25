@@ -1,0 +1,34 @@
+import { derive, type ResultRow } from '@opencomputer/sdk/computer'
+import type { Rows } from '../store/rows'
+import { ixOf, type ThreadView } from '../store/views'
+
+// What the column holds for a page, or null when it has nothing and is not drawn.
+export interface SideOf {
+  needs: derive.NeedsYouRow[]
+  made: { result: ResultRow; from: string | null }[]
+  doc: boolean
+  under: boolean
+  // The page's own live device, shown when there is nothing else to show.
+  device: ResultRow | null
+}
+
+export function sideOf(rows: Rows, thread: ThreadView, device: ResultRow | null): SideOf | null {
+  const ix = ixOf(rows)
+  const below = derive.descendantsOf(ix, thread.id).filter((t) => !derive.isDone(t))
+  const needs = [thread.id, ...below.map((t) => t.id)].flatMap((id) => derive.needsYouRows(ix, id))
+  const made = [
+    ...thread.results.map((result) => ({ result, from: null })),
+    ...below.flatMap((t) =>
+      [...rows.result.values()]
+        .filter((r) => r.sessionId === t.id && r.type !== 'device')
+        .map((result) => ({ result, from: rows.session.get(t.id)?.title || 'New thread' })),
+    ),
+  ]
+  const under = derive.childrenOf(ix, thread.id).length > 0
+  // A thing's Doc: one written, or room to write one on a top-level thread with threads under it.
+  const doc = rows.doc.has(thread.id) || (!thread.parent && (thread.thing || under))
+  // The thread's own needs are in its conversation; the column lists them only beside others.
+  const others = needs.some((n) => n.threadId !== thread.id)
+  if (!others && !made.length && !doc && !under && !device) return null
+  return { needs: others ? needs : [], made, doc, under, device }
+}

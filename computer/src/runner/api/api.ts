@@ -33,6 +33,7 @@
 //   Slack message always has, in the turn the cloud named (`turnId`); the
 //   button acts on its prompt as a click always has (prompts.ts).
 
+import type { Waiting as TakenFile } from './person-files.js';
 import { log } from '../../log.js';
 import { mintId } from '../../session-ids.js';
 import { NOT_ASKED, type ApiActor, type ApiAttachment, type ApiError, type ApiSurface, type Person, type SlackFile } from '../../protocol.js';
@@ -48,6 +49,7 @@ import type { Session } from '../session.js';
 import type { Attachment } from '../attachments.js';
 import type { AskAnswer } from './asks.js';
 import { mayAnswer, prompts } from '../prompts.js';
+import { senderOf } from '../not-the-persons.js';
 import { type IfBusy, messageOrigin, type SentFrom, Tap } from './tap.js';
 import type { ApiWrite } from './write-events.js';
 import { WRITES } from '../../api/schema-methods.js';
@@ -87,6 +89,8 @@ export interface SessionApiOptions {
   serial?<T>(job: () => Promise<T>): Promise<T>;
   /** A Slack message (`turns.send` with `slack`): the runner's Slack handling, in order with its others. Absent: sent as any other message. */
   slack?(text: string, m: SlackTurn, from: SentFrom): Promise<void>;
+  /** The agent took the turn people's Slack files came with: copy them into the store, off the turn (slack-files.ts). */
+  copyPersonFiles?(files: TakenFile[]): void;
   /**
    * The files of a message (work 126): fetched with the session's credential into its temp directory, as a Slack
    * message's are (runner/attachments.ts). Absent: the model is told each could not be downloaded.
@@ -152,6 +156,7 @@ export class SessionApi implements Writer {
       actorOf: (u) => this.slackActor(u),
       idle: () => this.idle(),
       now: o.now,
+      copyPersonFiles: o.copyPersonFiles,
     });
     session.hooks.api = this.tap;
     const call = dispatch(log, this.handlers());
@@ -271,7 +276,8 @@ export class SessionApi implements Writer {
     const data = e?.type === 'message.received' && e.turnId === turnId ? (e.data as Partial<EventDataOf<'message.received'>>) : undefined;
     const atts = data?.attachments;
     // Only the session's own uploads are fetched. A person's Slack file (`external`, its size perhaps unknown) is not
-    // one; none is recorded until work 150 piece 8, which decides how a queued turn gets it.
+    // one: a Slack message is never queued here (`slackTurn` hands it to the runner's Slack handling), so its files
+    // came with a turn that already ran, and were copied or not then (design 022 5.3).
     const attachments = Array.isArray(atts) ? atts.flatMap(({ external, bytes, ...a }) => (external || bytes === null ? [] : [{ ...a, bytes }])) : [];
     return { attachments, ...(data?.surfaceId ? { surfaceId: data.surfaceId } : {}) };
   }
@@ -315,9 +321,10 @@ export class SessionApi implements Writer {
   }
 
   /** A message from outside Slack, into a Slack session's thread (never throws: `say` logs Slack's refusals). The owner's
-   * own words post under their Slack name and photo when the app may (`chat:write.customize`); anyone else's, quoted. */
+   * own words post under their Slack name and photo when the app may (`chat:write.customize`); anyone else's, quoted.
+   * Only a person's: an agent's or the platform's message (a `<platform-notice>`) is for the agent, not the thread. */
   private async echo(text: string, actor: Actor) {
-    if (actor.via === 'slack' || !this.session.thread.slack) return;
+    if (actor.via === 'slack' || !this.session.thread.slack || senderOf(actor)) return;
     const { owner } = this.o;
     if (owner.slackUserId && actor.id === owner.userId && (await this.session.thread.sayAs(owner.slackUserId, echoPlain(text)))) return;
     // A message over the wire carries only the member id: the owner's own name is known here; anyone else's is not.
@@ -337,7 +344,9 @@ export class SessionApi implements Writer {
 
   /** A message as Session.send passes it to the tap. */
   private sentFrom(w: Waiting): SentFrom {
-    return { actor: w.actor, turnId: w.turnId, attachments: w.attachments, surfaceId: w.surfaceId };
+    // Not the person's (026 5.7): an agent's or the platform's message, but for the task a thread was started with.
+    const sender = this.log.fold.turns().some((t) => t.id !== w.turnId) ? senderOf(w.actor) : undefined;
+    return { actor: w.actor, turnId: w.turnId, attachments: w.attachments, surfaceId: w.surfaceId, ...(sender ? { sender } : {}) };
   }
 
   /** A turn ended: the next queued one starts. */

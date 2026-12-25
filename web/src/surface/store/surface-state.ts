@@ -3,20 +3,16 @@ import type { Host, Location } from '../host'
 import type { Refusal } from './pulls'
 import type { Rows } from './rows'
 import type { OpenBlock } from './transcript'
-import type { Counts } from './views'
 
 // What the surface's store holds (spec 26.2): what the server last said, the
 // person's unconfirmed writes replayed on top, and what is open on screen.
 
-export type Layout = 'L1' | 'L2' | 'L3'
-// The side pane's tabs on a track page (work 155); the conversation is always
-// the main pane. `thread` is one thread's details, the one in `trackThread`;
-// `device`, one thread's device, the one in `trackDevice`.
-export const TRACK_TABS = ['threads', 'doc', 'results', 'thread', 'device'] as const
-export type TrackTab = (typeof TRACK_TABS)[number]
+// What the server counts and the feed does not carry: the threads under Earlier.
+// `earlier`: aged, not Done. `done`: Done. Top-level threads, not yet read by query.
+export type Counts = { earlier: number; done: number }
 // The side pane's width when nothing was dragged, and its bounds.
-export const SIDE_WIDTH = 440
-export const SIDE_MIN = 320
+export const SIDE_WIDTH = 300
+export const SIDE_MIN = 240
 export type Theme = 'system' | 'light' | 'dark'
 
 export interface Toast {
@@ -29,8 +25,11 @@ export interface Toast {
 }
 
 export interface Convo {
+  // The end of the session's log: a window with no gaps (work 139).
   events: ApiEvent[]
-  // The first page has arrived (from storage or the server).
+  // Events exist before the first one held.
+  hasEarlier: boolean
+  // There is enough to draw: a viewport of rows, or all there is.
   loaded: boolean
   // Text still streaming; never stored (spec 26.4).
   open: OpenBlock | null
@@ -39,19 +38,16 @@ export interface Convo {
 // What is kept across reloads, beside the rows.
 export interface Kept {
   loc: Location
-  layout: Record<string, Layout>
-  trackTab: Record<string, TrackTab>
-  // The thread whose details are open in each track's side pane, as a closable tab.
-  trackThread: Record<string, string>
-  // The thread whose device is open in each track's side pane, as a closable tab.
-  trackDevice: Record<string, string>
   listHidden: boolean
-  // The track page's side pane: collapsed to a rail, and its dragged width.
+  // A thread page's side column: collapsed, and its dragged width.
   sideHidden: boolean
   sideWidth: number
-  openTracks: Record<string, boolean>
+  // Things opened in the list to show the threads under them: true open, false closed; unset, open while the open thread is in it.
+  openThings: Record<string, boolean>
+  // The finished threads folded under a thing in the list, shown.
+  finishedOpen: Record<string, boolean>
   earlierOpen: boolean
-  trackEarlierOpen: Record<string, boolean>
+  doneOpen: boolean
   drafts: Record<string, string>
   // The files attached in each composer, by draft key (work 126): ids of the
   // client's pending attachments. After a reload the ones it no longer holds
@@ -64,6 +60,8 @@ export interface Kept {
   reviewMode: 'summary' | 'full'
   // The thread's strip of image and page previews is folded away.
   previewsHidden: boolean
+  // Receipts of messages sent elsewhere that the person dismissed, by op id.
+  routesSeen: string[]
 }
 
 export interface State extends Kept {
@@ -90,45 +88,47 @@ export interface State extends Kept {
   unmerged: Record<string, Refusal>
   palette: boolean
   keysSheet: boolean
-  earlierNext: Record<string, string | null | undefined>
+  // Earlier's next page: unset before the first read, null when there is no more.
+  earlierNext: string | null | undefined
+  // The same, of the Done threads out of the snapshot.
+  doneNext: string | null | undefined
   // Threads a link named that the server does not have (spec 26.2): shown as not found.
   missing: Record<string, true>
   // Threads a link named whose read failed otherwise (forbidden, server error):
   // shown as not opened, with Try again.
   unopened: Record<string, true>
-}
-
-// The thread whose details show in the open track's side pane (work 155),
-// while it is still in that track.
-export function detailsOf(s: Pick<State, 'loc' | 'trackTab' | 'trackThread' | 'sideHidden' | 'rows'>): string | null {
-  const tid = s.loc.track
-  if (s.loc.thread || !tid || s.sideHidden || s.trackTab[tid] !== 'thread') return null
-  const sid = s.trackThread[tid]
-  return sid && s.rows.place.get(sid)?.trackId === tid ? sid : null
+  // The last arrival at a place in a thread: the page scrolls there and marks it, once per `n`.
+  arrive: { sid: string; at: number | null; call: string | null; n: number } | null
+  // Home's box sends to this thing, not to a new thread.
+  scope: string | null
+  // The device shown in a thread page's side column, in place of its sections: the page's id and the device's session.
+  device: { page: string; sid: string } | null
+  // The page whose side column shows its thing's Doc, in place of its sections.
+  doc: string | null
+  // A build newer than this page's is on the server: the shell reloads at the next quiet moment.
+  stale: boolean
 }
 
 export const KEPT: (keyof Kept)[] = [
   'loc',
-  'layout',
-  'trackTab',
-  'trackThread',
-  'trackDevice',
   'listHidden',
   'sideHidden',
   'sideWidth',
-  'openTracks',
+  'openThings',
+  'finishedOpen',
   'earlierOpen',
-  'trackEarlierOpen',
+  'doneOpen',
   'drafts',
   'draftAttachments',
   'startSession',
   'theme',
   'reviewMode',
   'previewsHidden',
+  'routesSeen',
 ]
 
-export const NO_COUNTS: Counts = { earlier: 0, trackEarlier: {} }
-export const EMPTY_CONVO: Convo = { events: [], loaded: false, open: null }
+export const NO_COUNTS: Counts = { earlier: 0, done: 0 }
+export const EMPTY_CONVO: Convo = { events: [], hasEarlier: false, loaded: false, open: null }
 
 export interface SurfaceOptions {
   host: Host

@@ -15,7 +15,7 @@ import { resultMerge, resultRevert, seedPull } from "./result-merge.js";
 import { liveUpgrade } from "./live-upgrade.js";
 import { logRefusalOf, refusalOf, strip, type LogRefused, type Reply } from "./reply.js";
 import { asObject, bodyOf, intParam } from "./request-body.js";
-import { delivered, timedDo, timedLog } from "./request-facts.js";
+import { delivered } from "./request-facts.js";
 import { resultDiff, type ResultDiffEnv } from "./result-diff.js";
 import { resultFile } from "./result-file.js";
 import type { Route } from "./route-table.js";
@@ -64,12 +64,12 @@ export async function actorRoute(request: Request, env: ResultDiffEnv & Attachme
    * A turn's attachments (work 126): named in Org before the accept (`attached`). A turn may name
    * ones another already did, so an accept that refuses leaves nothing to undo: they are sent again.
    */
-  const reserve = async (sessionId: string, turnId: string, messageId: string | null, ids: string[]) => timedDo(out.facts, org().attachmentReserve(p, sessionId, turnId, messageId, ids));
+  const reserve = async (sessionId: string, turnId: string, messageId: string | null, ids: string[]) => org().attachmentReserve(p, sessionId, turnId, messageId, ids);
 
   if (route.op === "list") {
     const q = listQuery(query);
     if ("error" in q) return out.error(400, "invalid_request", q.error, { field: q.field });
-    const r = await timedDo(out.facts, org().listSessions(p, q));
+    const r = await org().listSessions(p, q);
     return r.ok ? out.send(200, strip(r)) : refusalOf(out, r);
   }
 
@@ -90,15 +90,14 @@ export async function actorRoute(request: Request, env: ResultDiffEnv & Attachme
       if (!reserved.ok) return refusalOf(out, reserved);
       attachments = reserved.attachments;
     }
-    const made = await timedDo(out.facts, org().createSession(p, {
+    const made = await org().createSession(p, {
       ...create,
       ...(id ? { id } : {}),
       ...(person ? { person } : {}),
       ...(trace ? { trace } : {}),
       ...(attachments ? { attachments } : {}),
-      ...(p.kind === "agent" && p.session ? { parent: p.session } : {}),
       ...(analyticsUserId ? { analyticsUserId } : {}),
-    }));
+    });
     if (!made.ok) return refusalOf(out, made);
     const session = made.session;
     out.facts.sessionId = session.id;
@@ -140,13 +139,13 @@ export async function actorRoute(request: Request, env: ResultDiffEnv & Attachme
     case "slack.post":
       return slackPost(request, env, p, route.sub!, out);
     case "settings.get":
-      return out.send(200, { settings: await timedDo(out.facts, org().settings(p)) });
+      return out.send(200, { settings: await org().settings(p) });
     case "ci.get":
       return ciStatus(env, p, out);
     case "settings.patch": {
       const parsed = await bodyOf(request);
       if ("error" in parsed) return out.error(...parsed.error);
-      const r = await timedDo(out.facts, org().setSettings(p, parsed.value as OrgSettingsPatch));
+      const r = await org().setSettings(p, parsed.value as OrgSettingsPatch);
       return r.ok ? out.send(200, { settings: r.settings }) : refusalOf(out, r);
     }
   }
@@ -170,8 +169,8 @@ export async function actorRoute(request: Request, env: ResultDiffEnv & Attachme
 
   if (route.op === "get") {
     const [got, summary] = await Promise.all([
-      timedDo(out.facts, org().getSession(p, sessionId)),
-      timedLog(out.facts, logOf(env, sessionId).summary(minSeq, p)).catch(() => null),
+      org().getSession(p, sessionId),
+      logOf(env, sessionId).summary(minSeq, p).catch(() => null),
     ]);
     if (!got.ok) return refusalOf(out, got);
     // With minSeq the log has not reached: 503 with retryAfterMs, as every read (spec 37.1).
@@ -189,7 +188,7 @@ export async function actorRoute(request: Request, env: ResultDiffEnv & Attachme
       if (typeof ref !== "string" || !/^[\x21-\x7e]{1,255}$/.test(ref)) return out.error(400, "invalid_request", "ref is the id of what is set aside: 1 to 255 printable characters.", { field: "ref" });
       aside = ref;
     }
-    const r = await timedDo(out.facts, org().patchSession(p, sessionId, { aside }));
+    const r = await org().patchSession(p, sessionId, { aside });
     return r.ok ? out.send(200, { session: r.session }) : refusalOf(out, r);
   }
 
@@ -241,7 +240,24 @@ export async function actorRoute(request: Request, env: ResultDiffEnv & Attachme
       if (tailTurns !== undefined && after !== undefined) return out.error(400, "invalid_request", "tailTurns cannot be sent with after.", { field: "tailTurns" });
       const types = query.get("types")?.split(",").filter(Boolean);
       const turnId = query.get("turnId") ?? undefined;
+      // Inspect's (work 026, 6.4): one call's events, paging backward (a cursor or a bare seq), items unfolded.
+      const callId = query.get("callId") ?? undefined;
+      if (callId !== undefined && !/^[\x21-\x7e]{1,255}$/.test(callId)) return out.error(400, "invalid_request", "callId is 1 to 255 printable characters.", { field: "callId" });
+      const beforeText = query.get("before") ?? undefined;
+      let before: string | number | undefined;
+      if (beforeText !== undefined) {
+        if (after !== undefined || tailTurns !== undefined) return out.error(400, "invalid_request", "before cannot be sent with after or tailTurns.", { field: "before" });
+        if (/^(0|[1-9]\d{0,15})$/.test(beforeText)) before = Number(beforeText);
+        else if (cursor.read("e", beforeText)) before = beforeText;
+        else return out.error(400, "invalid_request", "before is an events cursor or a seq.", { field: "before" });
+      }
+      const rawText = query.get("raw");
+      if (rawText !== null && rawText !== "true" && rawText !== "false" && rawText !== "1" && rawText !== "0") return out.error(400, "invalid_request", "raw is true or false.", { field: "raw" });
+      const raw = rawText === "true" || rawText === "1";
       const q = {
+        ...(callId ? { callId } : {}),
+        ...(before !== undefined ? { before } : {}),
+        ...(raw ? { raw } : {}),
         ...(after !== undefined ? { after } : {}),
         ...(typeof lim === "number" ? { limit: lim } : {}),
         ...(typeof tailTurns === "number" ? { tailTurns } : {}),
@@ -249,36 +265,38 @@ export async function actorRoute(request: Request, env: ResultDiffEnv & Attachme
         ...(turnId ? { turnId } : {}),
         ...(minSeq !== undefined ? { minSeq } : {}),
       };
-      const r = await timedLog(out.facts, log.events(q, p));
+      const r = await log.events(q, p);
       if (r.ok) delivered(out.facts, r.events);
       return answer(r);
     }
+    case "usage.get":
+      return answer(await log.usage(minSeq, p));
     case "turns.list": {
       const lim = limit(100);
       if (lim === null) return out.error(400, "invalid_request", "limit is 1 to 100.", { field: "limit" });
       const status = query.get("status")?.split(",").filter(Boolean);
-      return answer(await timedLog(out.facts, log.turns({ ...(lim !== undefined ? { limit: lim } : {}), ...(pageCursor ? { cursor: pageCursor } : {}), ...(status ? { status: status as TurnStatus[] } : {}), ...(minSeq !== undefined ? { minSeq } : {}) }, p)));
+      return answer(await log.turns({ ...(lim !== undefined ? { limit: lim } : {}), ...(pageCursor ? { cursor: pageCursor } : {}), ...(status ? { status: status as TurnStatus[] } : {}), ...(minSeq !== undefined ? { minSeq } : {}) }, p));
     }
     case "turns.get":
-      return answer(await timedLog(out.facts, log.turn(route.sub!, { ...(minSeq !== undefined ? { minSeq } : {}) }, p)), "turn");
+      return answer(await log.turn(route.sub!, { ...(minSeq !== undefined ? { minSeq } : {}) }, p), "turn");
     case "asks.list": {
       const lim = limit(100);
       if (lim === null) return out.error(400, "invalid_request", "limit is 1 to 100.", { field: "limit" });
       const status = query.get("status") ?? "open";
       if (!ASK_STATUSES.has(status)) return out.error(400, "invalid_request", "status is open, answered, dismissed, declined, interrupted or all.", { field: "status" });
-      return answer(await timedLog(out.facts, log.asks({ status, ...(lim !== undefined ? { limit: lim } : {}), ...(pageCursor ? { cursor: pageCursor } : {}), ...(minSeq !== undefined ? { minSeq } : {}) }, p)));
+      return answer(await log.asks({ status, ...(lim !== undefined ? { limit: lim } : {}), ...(pageCursor ? { cursor: pageCursor } : {}), ...(minSeq !== undefined ? { minSeq } : {}) }, p));
     }
     case "asks.get":
-      return answer(await timedLog(out.facts, log.ask(route.sub!, minSeq, p)), "ask");
+      return answer(await log.ask(route.sub!, minSeq, p), "ask");
     case "subagents.list": {
       const lim = limit(100);
       if (lim === null) return out.error(400, "invalid_request", "limit is 1 to 100.", { field: "limit" });
       const status = query.get("status") ?? "running";
       if (status !== "running" && status !== "all") return out.error(400, "invalid_request", "status is running or all.", { field: "status" });
-      return answer(await timedLog(out.facts, log.subagents({ status, ...(lim !== undefined ? { limit: lim } : {}), ...(pageCursor ? { cursor: pageCursor } : {}), ...(minSeq !== undefined ? { minSeq } : {}) }, p)));
+      return answer(await log.subagents({ status, ...(lim !== undefined ? { limit: lim } : {}), ...(pageCursor ? { cursor: pageCursor } : {}), ...(minSeq !== undefined ? { minSeq } : {}) }, p));
     }
     case "subagents.get":
-      return answer(await timedLog(out.facts, log.subagent(route.sub!, minSeq, p)), "subagent");
+      return answer(await log.subagent(route.sub!, minSeq, p), "subagent");
     default:
       return out.error(404, "not_found", "No such route.");
   }

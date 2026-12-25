@@ -63,11 +63,27 @@ async function seeded(org: OrgDurableObject, sql: Sql): Promise<Principal> {
     TRK,
     TRACK_AGENT,
   );
-  sql.exec("UPDATE place SET parent_session = ?, track_id = ? WHERE session_id = ?", PARENT, TRK, SID);
+  sql.exec("UPDATE session SET parent_session = ? WHERE id = ?", PARENT, SID);
   return a;
 }
 
 describe("an agent's files: who creates them (design 022, 9)", () => {
+  it("under slackFiles: link no row of a person's Slack file is made; the agent's own files still are (design 022 5.3)", async () => {
+    await withActor(ORG, async (org, _f, sql) => {
+      const a = await seeded(org, sql);
+      const admin = { ...member("usr_boss", ORG), admin: true };
+      expect(await org.settings(a)).toMatchObject({ slackFiles: "copy" });
+      expect(await org.setSettings(a, { slackFiles: "link" })).toMatchObject({ ok: false, code: "admin_required" });
+      expect(await org.setSettings(admin, { slackFiles: "keep" as never })).toMatchObject({ ok: false, field: "slackFiles" });
+      expect(await org.setSettings(admin, { slackFiles: "link" })).toMatchObject({ ok: true, settings: { slackFiles: "link" } });
+      expect(await org.attachmentCreate(own(), SID, AT1, slackFile())).toMatchObject({ ok: false, code: "forbidden", status: 403, reason: "slack_files_link" });
+      expect(await org.attachmentCreate(own(), SID, AT2, file())).toMatchObject({ ok: true, created: true });
+      expect(sql.exec("SELECT id FROM attachment")).toEqual([{ id: AT2 }]);
+      expect(await org.setSettings(admin, { slackFiles: "copy" })).toMatchObject({ ok: true, settings: { slackFiles: "copy" } });
+      expect(await org.attachmentCreate(own(), SID, AT1, slackFile())).toMatchObject({ ok: true, created: true });
+    });
+  });
+
   it("the session's own agent creates a row tied to its event; a parent's, a track's and another session's agent are refused", async () => {
     await withActor(ORG, async (org, _f, sql) => {
       await seeded(org, sql);

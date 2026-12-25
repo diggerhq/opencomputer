@@ -243,6 +243,8 @@ describe("computer API allowlist", () => {
     ["GET", "/computer/sessions/cs_01h/turns/tn_1"],
     ["POST", "/computer/sessions/cs_01h/turns/tn_1/cancel"],
     ["GET", "/computer/sessions/cs_01h/events"],
+    ["GET", "/computer/sessions/cs_01h/usage"],
+    ["GET", "/computer/sessions/cs_01h/computer"],
     ["GET", "/computer/sessions/cs_01h/asks"],
     ["GET", "/computer/sessions/cs_01h/asks/toolu_1"],
     ["POST", "/computer/sessions/cs_01h/asks/toolu_1/answer"],
@@ -265,6 +267,9 @@ describe("computer API allowlist", () => {
     ["DELETE", "/computer/sessions/cs_01h/secrets/API_KEY"],
     ["DELETE", "/computer/me/secrets/API_KEY"],
     ["PUT", "/computer/organization/secrets/API_KEY"],
+    ["GET", "/computer/service-connections"],
+    ["POST", "/computer/service-connections"],
+    ["DELETE", "/computer/service-connections"],
     ["GET", "/computer/work/repository"],
     ["PUT", "/computer/work/repository"],
     ["GET", "/computer/work/repositories"],
@@ -296,6 +301,7 @@ describe("computer API allowlist", () => {
     ["GET", "/computer/sessions/a%2Fb"],
     ["GET", "/computer/sessions/cs_01h/unknown"],
     ["POST", "/computer/slack/install"],
+    ["PUT", "/computer/service-connections"],
     ["PUT", "/computer/settings"],
     ["GET", "/computer/settings/apiAccessDefault"],
     ["POST", "/computer/ci"],
@@ -1167,6 +1173,7 @@ describe("computer API telemetry: one edge.request per call", () => {
         `/computer/sessions/${SID}/interrupt`,
         `/computer/sessions/${SID}/turns/tn_1/cancel`,
         `/computer/sessions/${SID}/events`,
+        `/computer/sessions/${SID}/usage`,
         `/computer/sessions/${SID}/asks/toolu_1/answer`,
         `/computer/sessions/${SID}/subagents`,
         `/computer/sessions/${SID}/attachments/at_1/url`,
@@ -1180,7 +1187,7 @@ describe("computer API telemetry: one edge.request per call", () => {
         "/computer/nope",
       ].map(computerApiRouteFamily),
     ).toEqual([
-      "me", "tickets", "sessions", "sessions", "sessions", "sessions", "control", "turns", "events", "asks",
+      "me", "tickets", "sessions", "sessions", "sessions", "sessions", "control", "turns", "events", "sessions", "asks",
       "subagents", "attachments", "secrets", "secrets", "secrets", "secrets", "workspace", "work", "work", "other",
     ]);
   });

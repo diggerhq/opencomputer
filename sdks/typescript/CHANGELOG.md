@@ -1,5 +1,91 @@
 # Changelog
 
+## 3.6.0
+
+- `@opencomputer/sdk/computer`: `events(sessionId)` is a window on the end of
+  the session's log. Its first value is the last 200 events, read in one
+  request and told in one update with `reset: { seq: null }`, however long
+  the log is; it was the last 20 turns, read and told a page at a time.
+  Every `EventsUpdate` carries `hasEarlier`.
+- New `earlier(sessionId)`: extends the window back by a page of up to 500
+  events, told through `events()` and by the promise, which resolves with
+  the update or null when nothing was read. Calls made while one runs share
+  it.
+- New `prefetch(sessionId)`: reads the window without following it, so a
+  later `events()` has it at once. It resolves with the window, or null when
+  it could not be read.
+- New `held(sessionId)`: the window as memory or storage has it, or null,
+  without a request.
+- A reader more than 500 events behind, or reset below everything it holds,
+  is given the log's end again in one update instead of reading its way
+  there.
+- An event whose stored data is gone comes with `data: null`; it used to fail
+  every read of its page.
+- Needs a server that reads `GET /sessions/{id}/events?before` (3.4's).
+- Breaking for TypeScript callers: `events()` no longer takes `tailTurns`
+  (a second argument does not compile), and `hasEarlier` is required on
+  `EventsUpdate`. A subscriber that joins a window already held gets it with
+  `reset: { seq: null }`.
+- With `keepEvents`, a session's window is kept as one value in `ev/<session>`:
+  its last 500 events, for the 50 sessions last written (`ev/recent`). It is
+  removed when the server refuses the session. Events kept by an earlier
+  version are not read.
+
+## 3.5.0
+
+- `@opencomputer/sdk/computer`: threads with parents (design 026). A `session`
+  row carries what its `place` row held (`parentSession`, `position`,
+  `placedBy`, `doneAt`, `doneBy`, `outcome`, `keep`, `broughtBackAt`,
+  `earlierAt`) with `thingSince` and `wasTrack`; new rows `need` (`NeedRow`)
+  and `note` (`NoteRow`), each with where it was raised (`Anchor`). A server
+  sends them to a client that sets `ClientOptions.things`; one that does not is
+  sent the rows from before (`track` and `place`), so a client built on 3.3 or
+  3.4 keeps working after the server's copy.
+
+- `@opencomputer/sdk/computer`: `derive`, what is computed from rows and never
+  stored: which threads are things, what needs the person, a thread's state,
+  the sections of home and the order of the list (`derive.index(rows)`, then
+  `derive.homeOf`, `derive.listOf`, `derive.stateOf`, ...).
+
+- `@opencomputer/sdk/computer`: mutations `need.answer`, `need.withdraw` and
+  `say`. `thread.place` takes `parent`, `thread.attention` takes `options`,
+  `recommend` and `holds`, `thread.delete` takes `threads`, and `doc.save`
+  takes `sid` (`PUT /work/threads/{sid}/doc`); the shapes from before
+  (`trackId`, `tid`) are still taken. `MutationValues` types the value of a
+  reply. Also exported: `MUTATION_TABLE`, `MUTATION_ROUTES`,
+  `MUTATION_ROUTES_ALSO`, `EDGE_MUTATIONS`, `matchMutation`,
+  `mutationRequest`, `NEED_OPTIONS_MAX`, `NEEDS_OPEN_MAX`, `THREAD_DEPTH_MAX`,
+  `ThingRefusal`. `makeId` takes `nd` and `nt`.
+
+- `@opencomputer/sdk/computer`: `CreateSessionBody.parent`, the thread a new
+  one starts under; `parent` on `GET /sessions`; `OpRow.cause` and the op name
+  `route`; a Doc row's `sessionId`.
+
+- `@opencomputer/sdk/computer`: `FeedFrame.counts.parentEarlier` and
+  `doneEarlier` (how many of the top-level threads out of the snapshot are
+  Done), and `done=1|0` on `GET /work/threads`, so a list counts and reads
+  Earlier and Done apart.
+
+## 3.4.0
+
+- `@opencomputer/sdk/computer`: the bodies of Inspect's reads (design 026).
+  `EventPage` gains `earlier`, `gaps` (`EventGap`: an event whose stored data
+  is gone, sent with `data: null`) and `raw`, for `GET /sessions/{id}/events`
+  with `callId`, `before` and `raw`. New `UsageReply` (`GET /sessions/{id}/usage`,
+  tokens per turn and in total), `ComputerReply` (`GET /sessions/{id}/computer`,
+  never waking the machine) and `SessionsPage` (`GET /sessions`, now also with
+  `archived=all`). `TurnSummary.cause` (`TurnCause`): what caused a turn.
+
+- `@opencomputer/sdk/computer`: `mutate()` also returns `op`, the id of the
+  operation the server wrote for it (`MutateOk.opId`), or null: what `undo`
+  takes back. Result, proposal and op rows carry the call that made them
+  (`atCall`, `turnId` beside `atSeq`; a result's `createdAt`).
+
+- `@opencomputer/sdk/computer`: `ClientOptions.things`, off by default. A
+  client that sets it says it reads threads with parents: `things: true` in
+  its `hello`, and `things=1` on its reads of `/feed`, `/work/threads` and
+  `/work/search`. Today's server ignores both.
+
 ## 3.3.0
 
 - `@opencomputer/sdk/computer`: files attached to a message.

@@ -164,6 +164,7 @@ import {
 } from "./linear-webhook-route.js";
 import {
   renderConnectionCallback,
+  renderSlackConnectPage,
   type ConnectionCallbackOptions,
 } from "./connection-callback.js";
 import {
@@ -309,6 +310,7 @@ import {
   routeTemplateTaskRequest,
 } from "./template-service.js";
 import { automationRepositoryCredential } from "./automation-repository.js";
+import { memoryRepositoryCredential } from "./memory-repository.js";
 import { egressIpsResponse, fixedIpsRegions, egressPolicyResponse, parseFixedIps } from "./egress-exits.js";
 import {
   receiveGitHubWebhook,
@@ -326,9 +328,13 @@ import { SessionLogDurableObject } from "../actors/session-log/durable-object.js
 // Kept for the class that exists in production; removed with a deleted_classes migration (org/work-index.ts).
 import { WorkIndexDurableObject } from "../actors/org/work-index.js";
 import { OrgDurableObject } from "../actors/org/durable-object.js";
+import type { OrgRpc } from "../actors/org/contract.js";
+import type { ActorEnv } from "../actors/addresses.js";
 import { SlackDurableObject } from "../actors/slack/durable-object.js";
 import { CiQueueDurableObject } from "../actors/ci-queue/durable-object.js";
 import type { ComputerEdgeEnv } from "../actors/computer/config.js";
+import { computerOf, reservedName } from "../http/computer-objects.js";
+import { isPoolId } from "../ids/computer-names.js";
 import {
   type Latency,
   latencyTelemetry,
@@ -883,6 +889,35 @@ async function operatorComputer(
     return json({ ...woken.status, error: woken.reply.error ?? "wake failed" }, { status: woken.reply.status });
   }
   return json(woken.status, { status: woken.reply.status });
+}
+
+/**
+ * An operator reads one organization's Org store whole (work 174), to rehearse the things migration
+ * on a copy: `{schema, tables}`, the statements that made the store and every row. It holds what
+ * the organization's people wrote and read (names, emails, thread titles, agent text), so it is
+ * behind the operator secret, refused when that is unset, and GET only: it writes nothing. To be
+ * removed with the old UI.
+ */
+async function operatorOrgExport(
+  request: Request,
+  env: Env & PlatformEnv,
+): Promise<Response> {
+  if (request.method !== "GET") {
+    return problem(405, "method_not_allowed", "Method not allowed");
+  }
+  const refused = await operatorRefusal(request, env);
+  if (refused) return refused;
+  const accountId = new URL(request.url).searchParams.get("account_id");
+  if (!accountId || accountId.length > 200 || !/^[A-Za-z0-9_-]+$/.test(accountId)) {
+    return problem(400, "invalid_account_id", "A valid account_id is required");
+  }
+  const orgs = (env as unknown as Partial<ActorEnv>).ORGS;
+  if (!orgs) return problem(503, "not_configured", "Organizations are not configured");
+  const dump = await (orgs.getByName(accountId) as unknown as OrgRpc).exportStore();
+  if ("error" in dump) {
+    return problem(413, "too_large", `This organization's store is more than one export carries (${dump.limit} characters); nothing was returned`);
+  }
+  return json(dump, { headers: { "cache-control": "no-store" } });
 }
 
 async function backfillSessionIndex(
@@ -4310,13 +4345,19 @@ async function composioConnectionCallback(
   // Record the outcome while we are being told about it. Verified with the
   // provider rather than taken from the query string, so this is safe on an
   // unauthenticated route; the worst a forged call achieves is a re-check.
+  let slackOwned = false;
   if (accountId && connectionId && url.searchParams.get("status") === "success") {
     try {
       const stored = await env.ACCOUNTS.getByName(accountId).getConnection(
         connectionId,
       );
       if (stored) {
-        await reconcileToolConnection(env, accountId, stored, request.url);
+        const reconciled = await reconcileToolConnection(env, accountId, stored, request.url);
+        // Work 080, Slack-native: a connection a Slack user started from a Connect link is granted now.
+        if (reconciled.status === "connected" && reconciled.ownerUserId.startsWith("slack:")) {
+          slackOwned = true;
+          await computerOf(env as Env & ComputerEdgeEnv, accountId).connectionSlackConnected(accountId, connectionId);
+        }
       }
     } catch (error) {
       // The page still renders: the person authorized successfully, and the
@@ -4352,10 +4393,64 @@ async function composioConnectionCallback(
       provider,
       status:
         url.searchParams.get("status") === "success" ? "success" : "error",
-      ...(appUrl ? { dashboardUrl: new URL("/", appUrl).toString() } : {}),
+      ...(slackOwned
+        ? { message: SLACK_CONNECTED_MESSAGE }
+        : appUrl
+          ? { dashboardUrl: new URL("/", appUrl).toString() }
+          : {}),
     }),
     url.searchParams.get("status") === "success" ? 200 : 400,
   );
+}
+
+/**
+ * Work 080, Slack-native: a Connect link from a Slack thread's Grant button, opened with no
+ * OpenComputer sign-in. The link (one-time, the clicker's alone) is the only credential: the
+ * connection it starts is owned by that Slack user, and the provider's callback grants it.
+ *
+ * The link's token is in the URL fragment, which no server, proxy or log sees. Opening the page
+ * (`GET`, which link scanners and unfurlers do too) changes nothing; its button posts the token,
+ * and that first post spends the link.
+ */
+const SLACK_CONNECTED_MESSAGE = "Connected and granted. Go back to Slack: the thread continues on its own.";
+const SLACK_LINK_GONE = "This link has expired or was used. Click Grant in the thread again for a new one.";
+
+function computerSlackConnectPage(): Response {
+  const nonce = oauthNonce();
+  const response = html(renderSlackConnectPage(nonce, SLACK_LINK_GONE));
+  response.headers.set(
+    "content-security-policy",
+    `default-src 'none'; style-src 'unsafe-inline'; script-src 'nonce-${nonce}'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'`,
+  );
+  return response;
+}
+
+async function computerSlackConnect(request: Request, env: Env): Promise<Response> {
+  const page = (provider: string, status: "success" | "error", code: number, message?: string) =>
+    html(renderConnectionCallback({ provider, status, ...(message ? { message } : {}) }), code);
+  const raw = await request.text().catch(() => "");
+  const form = new URLSearchParams(raw.length <= 2048 ? raw : "");
+  const accountId = form.get("org") ?? "";
+  const token = form.get("link") ?? "";
+  if (!accountId || !/^[A-Za-z0-9_-]{43}$/.test(token) || reservedName(accountId) || isPoolId(accountId)) {
+    return page("the service", "error", 404, SLACK_LINK_GONE);
+  }
+  const computer = computerOf(env as Env & ComputerEdgeEnv, accountId);
+  const start = await computer.connectionSlackStart(accountId, token);
+  if (!start.ok) return page("the service", "error", start.status, start.error);
+  const { service, name, ownerUserId } = start.connect;
+  const linked = await linkManagedConnectionAs(env, { kind: "user", accountId, userId: ownerUserId }, service, service, false, request.url);
+  if (!linked.ok) return page(name, "error", linked.status);
+  const body = (await linked.json()) as { connectionId: string; status: string; authorizationUrl?: string };
+  await computer.connectionSlackPending(accountId, token, body.connectionId);
+  if (body.status === "connected") {
+    await computer.connectionSlackConnected(accountId, body.connectionId);
+    return page(name, "success", 200, SLACK_CONNECTED_MESSAGE);
+  }
+  if (!body.authorizationUrl?.startsWith("https://")) return page(name, "error", 502);
+  // Not a 303: the form page's `form-action 'self'` also covers where its post redirects. A
+  // `Refresh` is a new navigation, which it does not.
+  return new Response(null, { headers: { refresh: `0;url=${body.authorizationUrl}`, "cache-control": "no-store", "referrer-policy": "no-referrer" } });
 }
 
 const GITHUB_CONNECT_STATE_TTL_SECONDS = 1800;
@@ -8175,6 +8270,18 @@ async function linkManagedConnection(
   const service = typeof body?.service === "string" ? body.service : "";
   const reconnect = body?.reconnect === true;
   const label = connectionLabel(body?.label);
+  return linkManagedConnectionAs(env, identity, service, label, reconnect, request.url);
+}
+
+/** Starts (or restarts) a managed connection for the identity's user: the dashboard's, or a Slack user's (work 080). */
+async function linkManagedConnectionAs(
+  env: Env,
+  identity: RequestIdentity,
+  service: string,
+  label: string | null,
+  reconnect: boolean,
+  requestUrl: string,
+): Promise<Response> {
   if (!label) {
     return problem(
       400,
@@ -8186,7 +8293,7 @@ async function linkManagedConnection(
   const configuration = composioConfigForService(
     env as Env & PlatformEnv,
     service,
-    request.url,
+    requestUrl,
   );
   if (!configuration) {
     return problem(
@@ -10760,6 +10867,9 @@ export default {
           url.pathname.endsWith("/wake") ? "wake" : "status",
         );
       }
+      if (url.pathname === "/internal/org/export") {
+        return await operatorOrgExport(request, env as Env & PlatformEnv);
+      }
       if (url.pathname === "/internal/ci-overflow/images") {
         return await operatorCiOverflowImages(request, env as Env & PlatformEnv & CiImageBuilderEnv);
       }
@@ -10975,6 +11085,13 @@ export default {
         request.method === "GET"
       ) {
         return await composioConnectionCallback(request, env);
+      }
+
+      if (url.pathname === "/v1/computer/connect" && request.method === "GET") {
+        return computerSlackConnectPage();
+      }
+      if (url.pathname === "/v1/computer/connect" && request.method === "POST") {
+        return await computerSlackConnect(request, env);
       }
 
       const connectionProxyMatch = url.pathname.match(
@@ -11575,6 +11692,42 @@ export default {
         return withCors(
           json(
             await automationRepositoryCredential(platform, {
+              accountId: identity.accountId,
+              userId: identity.userId,
+            }),
+          ),
+        );
+      }
+
+      // A one-hour git credential for the organization's memory repository
+      // (work 170), for `opencomputer computer memory` and Dreaming. It holds
+      // what every session learned, so a key scoped to one project gets none.
+      if (
+        url.pathname === "/v1/memory/repository/credentials" &&
+        request.method === "POST"
+      ) {
+        if (identity.projectId) {
+          return withCors(
+            problem(
+              403,
+              "forbidden",
+              "A project-scoped key cannot reach the memory repository",
+            ),
+          );
+        }
+        const platform = env as Env & PlatformEnv;
+        if (!platform.CODE_STORAGE_ORG || !platform.PIERRE_PRIVATE_KEY) {
+          return withCors(
+            problem(
+              503,
+              "memory_repository_unavailable",
+              "Memory repositories are not configured",
+            ),
+          );
+        }
+        return withCors(
+          json(
+            await memoryRepositoryCredential(platform, {
               accountId: identity.accountId,
               userId: identity.userId,
             }),

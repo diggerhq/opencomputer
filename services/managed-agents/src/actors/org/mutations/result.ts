@@ -2,11 +2,11 @@
 // `result.merge` and `result.revert` (work 118): a person who may write to the result's thread. The
 // edge does GitHub's part first (http/api/result-merge.ts) and these record what it did (../pulls.ts).
 
+import { addNote } from "../needs.js";
 import { Validator, type Schema } from "@cfworker/json-schema";
 // The review summary's schema: defined in the SDK (sdks/typescript/src/computer/review.ts), copied here by its `npm run schema`.
 import reviewSchema from "../review.v1.json" with { type: "json" };
-import { readPlace, readSession } from "../records.js";
-import { summaryOf } from "../summary.js";
+import { readSession } from "../records.js";
 import type { Tx } from "../tx.js";
 import { isRid, pullFor, pullOf, recordMerge, recordRevert, settleReverts } from "../pulls.js";
 import { isOwnSession } from "../who-may.js";
@@ -37,24 +37,29 @@ const resultAdd: MutationFn = (tx, p, args) => {
     tx.stamp("result", id);
   } else {
     if (tx.sql.exec("SELECT 1 FROM result WHERE id = ?", resultId).length > 0) return refuse("taken");
+    const at = tx.anchorFor(sid);
     tx.sql.exec(
-      "INSERT INTO result (id, session_id, kind, ref, title, meta, version, audience) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+      "INSERT INTO result (id, session_id, kind, ref, title, meta, at_seq, at_call, turn_id, created_at, version, audience) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
       resultId,
       sid,
       kind,
       ref,
       title ?? null,
       metaText,
+      at.seq,
+      at.call,
+      at.turn,
+      tx.now,
       tx.version(),
       s.audience,
     );
-    // R20: a pull request waiting on the person is what makes its thread Ready, whether or not the agent says so.
-    const place = kind === "pr" ? readPlace(tx.sql, sid) : null;
-    if (place && place.done_at === null) {
-      tx.sql.exec("UPDATE place SET ready_seq = ?, ready_what = ?, ready_result = ? WHERE session_id = ?", summaryOf(s).lastSeq, `Pull request: ${title ?? ref}`.slice(0, 500), resultId, sid);
-      tx.stamp("place", sid);
-      tx.occurFor("thread.ready", s, byFor(p, args), place.track_id);
+    // R20: a pull request waiting on the person is a note on its thread, whether or not the agent says so.
+    if (kind === "pr" && s.done_at === null) {
+      addNote(tx, { sessionId: sid, what: `Pull request: ${title ?? ref}`.slice(0, 500), resultId, audience: s.audience });
+      tx.occurFor("thread.ready", s, byFor(p, args));
     }
+    // A thread with a result is a thing (design 026 5.9).
+    tx.thing(sid);
   }
   tx.occurFor("result.changed", s, byFor(p, args));
   return applied({ resultId: id });
@@ -98,7 +103,7 @@ const resultMerge: MutationFn = (tx, p, args, edge) => {
   if (r.state !== "merged") {
     tx.sql.exec("UPDATE result SET state = 'merged', state_at = ? WHERE id = ?", tx.now, r.id);
     tx.stamp("result", r.id);
-    tx.occur({ key: `${r.id}:merged`, kind: "result.changed", sessionId: r.session_id, trackId: readPlace(tx.sql, r.session_id)?.track_id ?? null, by: "platform", audience: r.audience });
+    tx.occur({ key: `${r.id}:merged`, kind: "result.changed", sessionId: r.session_id, by: "platform", audience: r.audience });
     settleReverts(tx, r.ref, by);
   }
   return applied({ number: g.number, base: g.base, method: null });

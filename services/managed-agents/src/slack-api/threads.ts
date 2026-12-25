@@ -13,6 +13,7 @@
 // or a reply to the host. Calvin's runner frames it (src/links.ts
 // `linkedBlock`) in a delimited block marked as other people's data.
 
+import type { CalvinSlackFile } from "../host-protocol/slack-file.js";
 import type { SlackResult } from "./web-api.js";
 import { decodeSlack } from "./web-api.js";
 
@@ -22,6 +23,13 @@ export interface LinkedMessage {
   ts: string;
   text: string;
   files?: string[];
+  /**
+   * A held message's files as Slack gave them (`context` only; design 022, 5.3), for the runner to give each an entry
+   * and copy it when the agent takes the turn. `files` keeps their names for the model's text.
+   */
+  slackFiles?: CalvinSlackFile[];
+  /** A held message's poster as `by` (`user:<member>` or `user:slack:<team>:<user>`): the author of its copied files. */
+  by?: string;
   /** The message the link points at, when it is a reply in a thread. */
   linked?: boolean;
   /** Replies left out just before this one (a trailing entry with only this set ends the list). */

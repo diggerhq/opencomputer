@@ -4,7 +4,9 @@
 //
 // Events: `signed_up` (new org), `trial_low` (a trial limit is near) and
 // `trial_ended` (the trial halted the org), each with `reason` = days |
-// minutes | tokens. The contact's `plan` property follows plan changes so a
+// minutes | tokens. `desktop_link_requested` (onboarding_handoff.ts) is setup
+// opened on a phone asking for a link to finish on a computer, with `link`.
+// The contact's `plan` property follows plan changes so a
 // loop can stop once the org pays.
 //
 // Off unless LOOPS_API_KEY is set. Never throws and stays bounded (one retry
@@ -17,7 +19,7 @@ export interface LoopsEnv {
   LOOPS_EXCLUDE_EMAILS?: string;
 }
 
-export type LoopsEvent = "signed_up" | "trial_low" | "trial_ended";
+export type LoopsEvent = "signed_up" | "trial_low" | "trial_ended" | "desktop_link_requested";
 
 export interface LoopsContact {
   email: string;

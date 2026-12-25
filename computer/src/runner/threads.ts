@@ -13,7 +13,8 @@ import { randomBytes } from 'node:crypto';
 import { tool } from './tool.js';
 import { z } from 'zod';
 import { defang } from '../links.js';
-import { refusal, SID, said, type Work } from './work.js';
+import { isSessionId } from '../session-ids.js';
+import { refusal, said, type Work } from './work.js';
 
 export const READ_THREAD_TOOL = 'mcp__calvin__read_thread';
 export const POST_THREAD_TOOL = 'mcp__calvin__post_thread';
@@ -31,13 +32,13 @@ export function slackLink(url: string): { channel: string; ts: string } | undefi
 /** The thread a web app link names (Copy link: `…/work/t/cs_…`), when it names one. */
 export function appLink(url: string): string | undefined {
   const id = url.match(/^https:\/\/[^/?#]+\/(?:[^?#]*\/)?t\/(cs_[0-9a-z]+)(?:[/?#]|$)/)?.[1];
-  return id && SID.test(id) ? id : undefined;
+  return id && isSessionId(id) ? id : undefined;
 }
 
 /** The session a tool call names: its id, the one a web app link names, or the one on a Slack thread. */
 export async function sessionOf(w: Work, thread: string): Promise<string> {
   const t = thread.trim();
-  if (SID.test(t)) return t;
+  if (isSessionId(t)) return t;
   // Read as the bare id would be: the link grants nothing.
   const app = appLink(t);
   if (app) return app;
@@ -46,6 +47,11 @@ export async function sessionOf(w: Work, thread: string): Promise<string> {
   const id = r?.sessions?.[0]?.id;
   if (typeof id !== 'string') throw new Error('no session runs on that Slack thread, or it is not shared with you');
   return id;
+}
+
+/** A tool's `under` (026 5.5): `"top"` for top level (null), else the thread it names. */
+export async function underOf(w: Work, under: string): Promise<string | null> {
+  return under.trim() === 'top' ? null : sessionOf(w, under);
 }
 
 /** The text of a session's events: what was sent to it and what its agent said. */
@@ -61,8 +67,9 @@ export function transcript(events: Array<{ type?: string; data?: any; at?: strin
   return lines;
 }
 
-export function threadTools(w: Work) {
-  const read = tool(
+/** read_thread: a thread's own tool, and its person's actor's (actor.ts). */
+export function readThreadTool(w: Work) {
+  return tool(
     'read_thread',
     'Read another thread: what was sent to it and what its agent said over its last 20 turns, text only. Give its session id (cs_…), ' +
       'as start_thread and list_work return, its link from the web app, or the link of the Slack thread it runs on. Use it for a thread named in a file, a brief or ' +
@@ -88,6 +95,9 @@ export function threadTools(w: Work) {
     },
     { alwaysLoad: true },
   );
+}
+
+export function threadTools(w: Work) {
   const post = tool(
     'post_thread',
     'Post a reply into another Slack thread, for the person you work for, when they ask you to. Give the thread\'s link and the text ' +
@@ -114,5 +124,5 @@ export function threadTools(w: Work) {
     },
     { alwaysLoad: true },
   );
-  return [read, post] as const;
+  return [readThreadTool(w), post] as const;
 }

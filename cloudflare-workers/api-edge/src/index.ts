@@ -68,6 +68,7 @@ import {
   handleManagedSlackCallback,
   handleManagedLinearCallback,
   handleComputerSlackCallback,
+  handleComputerSlackConnect,
   handleComputerSlackWebhook,
   handleComputerAgentConnect,
   handleManagedAgentChannelConnection,
@@ -110,7 +111,8 @@ import {
 import { appDeviceLive, appTokenPrincipal, handleAppAuth, verifyAppToken } from "./app_auth";
 import { createdKeyForSync, revokeComputerKey, revokeLiveCredential, syncComputerKey } from "./computer_keys";
 import { mintSessionJWT, SESSION_TTL_SEC, verifySessionJWT } from "./jwt";
-import { FIRST_TOUCH_COOKIE, readCookie, recordSignupAttribution, withFirstTouchCookie } from "./signup_attribution";
+import { fetchAsset, withWhoCookie } from "./page_assets";
+import { FIRST_TOUCH_COOKIE, metaMatchFromRequest, readCookie, recordSignupAttribution, withFirstTouchCookie } from "./signup_attribution";
 import {
   ensureSelfhostOrg,
   isSelfhost,
@@ -1022,6 +1024,7 @@ async function completeAuthCallback(
       planIntent,
       cookie: readCookie(req.headers.get("cookie"), FIRST_TOUCH_COOKIE),
       workEmail: isWorkEmail(profile.email),
+      meta: metaMatchFromRequest(req),
     });
   }
 
@@ -2484,6 +2487,15 @@ export default {
     // dashboard-minted code in the body is the only credential, so it stays
     // above the API-key check. Every method lands here (non-POST is a 405)
     // so the path never falls through to the API-key mount.
+    // A Connect link from a Slack thread's Grant button (work 080, Slack-native): GET is its
+    // page, which changes nothing; the page posts the one-time link (from the URL fragment),
+    // the only credential, and the backend answers with a redirect to the service's OAuth.
+    if (
+      path === "/api/managed-agents/computer/connect" &&
+      (req.method === "GET" || req.method === "POST")
+    ) {
+      return handleComputerSlackConnect(req, env);
+    }
     if (path === "/api/managed-agents/computer/agent/connect") {
       return handleComputerAgentConnect(req, env);
     }
@@ -2584,7 +2596,10 @@ export default {
     // "single-page-application" serves index.html for client-side routes.
     // Visitors who land on the app first get the site's first-touch cookie
     // here (work 087).
-    if (env.ASSETS) return withFirstTouchCookie(req, await env.ASSETS.fetch(req));
+    if (env.ASSETS) {
+      const res = withFirstTouchCookie(req, await fetchAsset(req, env.ASSETS));
+      return withWhoCookie(req, res, env.SESSION_JWT_SECRET);
+    }
     return new Response("not found", { status: 404 });
   },
 

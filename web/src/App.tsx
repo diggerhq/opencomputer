@@ -1,5 +1,5 @@
 import { SELFHOST } from '@/lib/selfhost'
-import { lazy, Suspense } from 'react'
+import { lazy, Suspense, useEffect } from 'react'
 import {
   Routes,
   Route,
@@ -8,6 +8,7 @@ import {
   useSearchParams,
 } from 'react-router-dom'
 import { AuthProvider } from './hooks/auth-provider'
+import Work from './surface/Work'
 import ProtectedRoute from './components/ProtectedRoute'
 import AppShell from './components/app-shell'
 import OldSessionRedirect from './components/old-session-redirect'
@@ -15,6 +16,7 @@ import PublicTemplateRoute from './components/PublicTemplateRoute'
 import PaywallGuard from './components/paywall-guard'
 import { templateDeployPathFromSearch } from './managed-agents/templates'
 import { WorkSkeleton } from './components/work-skeleton'
+import { metaPageView } from './lib/meta-pixel'
 
 // Route pages are code-split so the initial bundle stays small.
 const APIKeys = lazy(() => import('./pages/APIKeys'))
@@ -26,9 +28,11 @@ const ManagedAgentsHome = lazy(() => import('./managed-agents/Home'))
 const ManagedComputerSecrets = lazy(
   () => import('./managed-agents/ComputerSecrets'),
 )
+const ManagedComputerConnect = lazy(
+  () => import('./managed-agents/ComputerConnect'),
+)
 const RailLayout = lazy(() => import('./components/rail-layout'))
-// Tracks and threads: its own full-screen surface, with its own navigation inside.
-const WorkSurface = lazy(() => import('./surface/web'))
+// The work app: its own full-screen surface, with its own navigation inside.
 const ManagedAgentDetail = lazy(() => import('./managed-agents/Detail'))
 const ManagedProjectDetail = lazy(() => import('./managed-agents/Project'))
 const ManagedSessionDetail = lazy(() => import('./managed-agents/Session'))
@@ -77,9 +81,16 @@ function RetiredComputerRedirect() {
   return <Navigate to={{ pathname: '/', search }} replace />
 }
 
+function MetaPageViews() {
+  const { pathname } = useLocation()
+  useEffect(() => metaPageView(pathname), [pathname])
+  return null
+}
+
 export default function App() {
   return (
     <AuthProvider>
+      <MetaPageViews />
       <Routes>
         {/* Deferred-action executor — outside ProtectedRoute so the anonymous
             branch can fire analytics + capture returnTo before login. */}
@@ -98,7 +109,7 @@ export default function App() {
             <Route
               index
               element={
-                <Suspense fallback={<WorkSkeleton />}>
+                <Suspense fallback={<WorkSkeleton wait="chunk" />}>
                   <HomeRoute />
                 </Suspense>
               }
@@ -106,7 +117,7 @@ export default function App() {
             <Route
               path="getting-started"
               element={
-                <Suspense fallback={<WorkSkeleton />}>
+                <Suspense fallback={<WorkSkeleton wait="chunk" />}>
                   <HomeRoute />
                 </Suspense>
               }
@@ -150,14 +161,7 @@ export default function App() {
                 element={<ManagedAgentDetail />}
               />
             </Route>
-            <Route
-              path="computer/work/*"
-              element={
-                <Suspense fallback={<WorkSkeleton />}>
-                  <WorkSurface />
-                </Suspense>
-              }
-            />
+            <Route path="computer/work/*" element={<Work />} />
             {/* The old session pages' links (opc prints them). */}
             <Route
               path="computer/sessions/*"
@@ -166,7 +170,7 @@ export default function App() {
             {/* Every other page opens in the same rail. */}
             <Route
               element={
-                <Suspense fallback={<WorkSkeleton />}>
+                <Suspense fallback={<WorkSkeleton wait="chunk" />}>
                   <RailLayout />
                 </Suspense>
               }
@@ -174,6 +178,11 @@ export default function App() {
               <Route
                 path="computer/secrets"
                 element={<ManagedComputerSecrets />}
+              />
+              {/* A Slack thread's Grant button (work 080). */}
+              <Route
+                path="computer/connect"
+                element={<ManagedComputerConnect />}
               />
               <Route path="automations" element={<ManagedAgentsHome list />} />
               <Route

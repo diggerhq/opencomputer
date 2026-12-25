@@ -67,6 +67,7 @@ import {
   configureAsRunner,
   fetchRepo,
   prepareInBackground,
+  refreshClones,
   observeWorkspaces,
   oldestFetchAgeS,
   startHousekeeping,
@@ -92,9 +93,10 @@ import { unitExists } from './launch.js';
 import { loadHostConfig } from './host-config.js';
 import { runnerUser } from './runner-user.js';
 import { gatewayLink } from './gateway-link.js';
-import { ofAnotherRelease, updateOnClose, updateOnWelcome } from './release.js';
+import { OLD_RELEASE_IDLE_MS, OLD_RELEASE_JITTER_MS, ofAnotherRelease, runnerWire, speaksThisRelease, updateOnClose, updateOnWelcome } from './release.js';
 import { gatewayUpdates } from './gateway-updates.js';
 import { callRunner as call } from './runner-call.js';
+import { relayed } from './spare-frames.js';
 import { apiHost, type StartOptions } from './api-host.js';
 import { wireFor } from './api-wire.js';
 import { sandboxHost, sandboxWorkspace } from './sandbox/host.js';
@@ -112,6 +114,13 @@ const POOL_SIZE = config.poolSize;
 const LAUNCH = config.launch;
 const ROOT = path.resolve(import.meta.dirname, '..', '..');
 const VERSION = codeVersion(config.version, ROOT);
+/** This release's host-runner frames (release.ts); the runners it starts report it back, so the next release can keep them. */
+const WIRE = runnerWire(ROOT);
+if (WIRE) env.SP_RUNNER_WIRE = WIRE;
+else delete env.SP_RUNNER_WIRE;
+const HOST_STARTED = Date.now();
+/** Runners of another release kept at start (release.ts), by id: the idle time after which each is asked to exit. */
+const keptIdleMs = new Map<string, number>();
 const RUNNER_USER = { SP_RUNNER_USER: config.runnerUser, SP_RUNNER_PATH: config.runnerPath };
 
 // Workspace writes as the runners' user (077): `people` stays theirs on a computer whose host is sp-host.
@@ -187,7 +196,7 @@ const sandbox = LAUNCH === 'podman'
   ? sandboxHost({ env, image: config.image, abi: config.imageAbi, systemdRun: config.systemdRun, run: HOST_RUN, data: HOST_DATA, root: ROOT, version: VERSION, tm,
       modelSocket: config.modelSocket ?? MODEL_SOCKET, models: subs,
       mint: (spec, id, run) => api.mint(spec, id, run), serveTokens: runnerSockets,
-      serveHelper: (socket, allowed) => tokens.serveHelper(socket, allowed), running: (id) => allRunners().some((r) => r.id === id),
+      serveHelper: (socket, allowed, memory) => tokens.serveHelper(socket, allowed, memory), running: (id) => allRunners().some((r) => r.id === id),
       adopt: (record, run, sock) => starts.adopt(record.id, sock, { verify: true, sandbox: { record, run } }),
       unpreview: (name, from) => previews.forget(name, from), sweepAgeMs: config.sweepAgeMs })
   : undefined;
@@ -212,6 +221,7 @@ function register(r: Runner, found = false) {
 }
 
 function runnerClosed(r: Runner) {
+  keptIdleMs.delete(r.id);
   for (const c of r.calls.values()) c({ ok: false, error: 'runner gone' });
   if (!stopping) api.down(r.id), subs.closed(r.key, r.id);
   if (!r.key) {
@@ -241,12 +251,14 @@ async function onRunner(r: Runner, m: RunnerToHost) {
       return pool.changed(r);
     case 'reply':
       return r.calls.get(m.id)?.(m);
-    case 'secret-request': {
+    case 'secret-request':
+    case 'connection-request': {
       // The ids are UUIDs, so the runner's id carries through to the gateway and back.
-      if (!link.connected) return send(r.sock, { t: 'secret-asked', id: m.id, error: 'gateway not connected' } satisfies HostToRunner);
+      const answer = m.t === 'secret-request' ? 'secret-asked' : 'connection-asked';
+      if (!link.connected) return send(r.sock, { t: answer, id: m.id, error: 'gateway not connected' } satisfies HostToRunner);
       spawning.set(m.id, r);
       setTimeout(() => spawning.delete(m.id), 60_000).unref();
-      return toGateway({ ...m, from: r.key });
+      return toGateway(relayed(m, r.key));
     }
     case 'preview': // the host probes the port between the gateway's answer and the runner's (previews.ts)
     case 'unpreview': return previews.request(r.key, m, r.sandbox?.record.id).then((a) => send(r.sock, a satisfies HostToRunner));
@@ -286,9 +298,12 @@ function ensureRunner(spec: SessionSpec, f: Fields, first?: HostCredentials): Pr
 
 setInterval(() => {
   for (const r of runners.values()) {
-    if (api.subagentsRunning(r.report)) r.lastDelivery = Date.now(); // idle counts from the last subagent's end
-    if (!r.exiting && r.report?.status !== 'busy' && Date.now() - r.lastDelivery > IDLE_MS && !api.terminalsOpen(api.sessionOf(r.id))) {
-      log.info('idle, asking runner to exit', r.key);
+    if (api.workRunning(r.report)) r.lastDelivery = Date.now(); // idle counts from the end of the last subagent or upload
+    // A kept runner of another release (release.ts) goes sooner, idle counted from this host's start at the earliest.
+    const kept = keptIdleMs.get(r.id);
+    const idleFor = Date.now() - (kept === undefined ? r.lastDelivery : Math.max(r.lastDelivery, HOST_STARTED));
+    if (!r.exiting && r.report?.status !== 'busy' && idleFor > (kept ?? IDLE_MS) && !api.terminalsOpen(api.sessionOf(r.id))) {
+      log.info(kept === undefined ? 'idle, asking runner to exit' : 'idle runner of the release before, asking it to exit', r.key);
       r.exiting = true;
       send(r.sock, { t: 'exit' } satisfies HostToRunner);
     }
@@ -355,6 +370,11 @@ async function onGateway(m: GatewayToHost) {
       if (r) send(r.sock, { t: 'secrets', secrets: m.secrets } satisfies HostToRunner);
       return;
     }
+    case 'connection-granted': {
+      const r = runners.get(m.sessionKey);
+      if (r) send(r.sock, { t: 'connection-granted', service: m.service } satisfies HostToRunner);
+      return;
+    }
     case 'pushed':
       // Only a push to the branch forks start from fetches (not sessions' own sp/* branches).
       if (!workspacesEnabled()) return;
@@ -362,9 +382,14 @@ async function onGateway(m: GatewayToHost) {
         (n) => n && log.info(`pushed ${m.repo} ${m.ref}: fetched ${n} clone(s)`),
         (e) => log.warn(`fetch ${m.repo}:`, e?.message ?? e),
       );
+    case 'refresh-clones':
+      // Someone is typing a new thread's first message: their clones are fetched now, not once it is sent.
+      if (!workspacesEnabled()) return;
+      return void refreshClones({ dir: m.person }).catch((e) => log.warn('refresh-clones:', e?.message ?? e));
     case 'token':
       return tokens.answer(m);
-    case 'secret-asked': {
+    case 'secret-asked':
+    case 'connection-asked': {
       const r = spawning.get(m.id);
       spawning.delete(m.id);
       if (r) send(r.sock, m satisfies HostToRunner);
@@ -441,8 +466,18 @@ await api.boot(); // settles the journals no runner holds (work 084); none on a 
 api.rediscovered(sandbox ? await sandbox.reconcile()
   : await rediscover(HOST_RUN, (id, sock) => starts.adopt(id, sock, { verify: true }).then((r) => log.info('rediscovered runner', id, r.key || 'spare'))));
 sandbox?.sweeping();
-// A runner another release started is stopped (release.ts): its turn ends interrupted, its next delivery cold-starts it on this one.
-for (const r of ofAnotherRelease(runners.values(), VERSION)) (log.info(`runner ${r.id} (${r.key}) is of release ${r.report?.runnerVersion ?? 'unknown'}; stopping it`), void retireRunner(r.id));
+// A runner another release started (release.ts): kept when it speaks this release's frames, its turn running to its end and
+// the runner asked to exit once idle (the interval above); else stopped, its turn ends interrupted, its next delivery cold-starts it on this one.
+for (const r of ofAnotherRelease(runners.values(), VERSION)) {
+  if (speaksThisRelease(r, WIRE)) {
+    keptIdleMs.set(r.id, OLD_RELEASE_IDLE_MS + Math.floor(Math.random() * OLD_RELEASE_JITTER_MS));
+    log.info(`runner ${r.id} (${r.key}) is of release ${r.report?.runnerVersion}, same frames; keeping it until idle`);
+  } else {
+    log.info(`runner ${r.id} (${r.key}) is of release ${r.report?.runnerVersion ?? 'unknown'}; stopping it`);
+    void retireRunner(r.id);
+  }
+}
+tm.emit('host.release_runners', { data: { kept: keptIdleMs.size, stopped: ofAnotherRelease(runners.values(), VERSION).length - keptIdleMs.size, wire: WIRE ?? '' } });
 log.info(`host ${identity.hostId} (${VERSION}) run=${HOST_RUN} launch=${LAUNCH} ${workspacesEnabled() ? 'workspaces' : 'laptop'} mode, ${runners.size} live runner(s), pool ${POOL_SIZE}`);
 link.dial();
 setInterval(fillPool, 30_000).unref();

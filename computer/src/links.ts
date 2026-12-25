@@ -29,6 +29,10 @@ export interface LinkedMessage {
   text: string;
   /** The names of its files. Those the session also gets are in the link's `attached`. */
   files?: string[];
+  /** A held message's files as Slack gave them (`context` only, the Slack actor's; design 022 5.3): copied when the agent takes the turn (slack-files.ts). */
+  slackFiles?: SlackFile[];
+  /** A held message's poster as `by`: its copied files' author. */
+  by?: string;
   /** The message the link points at, when it is a reply in a thread. */
   linked?: boolean;
   /** Replies left out just before this one (a trailing entry with only this set ends the list). */
@@ -251,7 +255,9 @@ export function linkResolver() {
     const omitted = Math.max(replies.length, Number(all[0].reply_count) || 0) - keep.size;
     // Only of the messages shown: a file of a reply left out would have no message to belong to.
     const shown = new Set(messages.map((m) => m.ts));
-    const attached = attachedOf(all.filter((m) => shown.has(m.ts)).map((m) => ({ from: name(m), files: m.files })));
+    const kept = all.filter((m) => shown.has(m.ts));
+    await completeFiles(client, kept.flatMap((m) => m.files ?? []));
+    const attached = attachedOf(kept.map((m) => ({ from: name(m), files: m.files })));
     return { messages, ...attached, ...(omitted ? { omitted } : {}), ...(unread ? { unread } : {}) };
   }
 
@@ -401,8 +407,25 @@ function attachable(messages: { from: string; files?: any[] }[]): LinkedFile[] {
       size: f.size,
       url_private: f.url_private,
       url_private_download: f.url_private_download,
+      ...(typeof f.permalink === 'string' ? { permalink: f.permalink } : {}),
       from,
     }));
+}
+
+/**
+ * Slack's history sometimes gives a file only in part (`file_access: "check_file_info"`, or no download URL or
+ * size), and `attachable` would then leave it out: an image in a thread reached the session as "(not attached)".
+ * The newest few such files are completed in place from `files.info`; one that cannot be read stays as it was.
+ */
+export async function completeFiles(client: Pick<WebClient, 'files'>, files: any[]): Promise<void> {
+  const partial = files.filter((f) => f?.id && !((f.url_private_download ?? f.url_private) && typeof f.size === 'number')).slice(-MAX_LINKED_FILES);
+  await Promise.all(
+    partial.map(async (f) => {
+      const r = await client.files.info({ file: f.id }).catch(() => undefined);
+      // The name stays: the message's line already named the file by it (or by its id), and the two must match.
+      if (r?.file) Object.assign(f, r.file, { name: f.name });
+    }),
+  );
 }
 
 function attachedOf(messages: Parameters<typeof attachable>[0]) {

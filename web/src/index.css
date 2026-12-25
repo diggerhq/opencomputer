@@ -61,13 +61,13 @@
      person's messages in a thread, read for long stretches. meta: secondary
      lines, folds and small controls, between xs and sm. mono: code at the
      reading size, a step under it. (Register new names in lib/utils.ts.) */
-  --text-reading: 15px;
-  --text-reading--line-height: 24px;
+  --text-reading: 0.9375rem;
+  --text-reading--line-height: 1.5rem;
   --text-reading--letter-spacing: -0.005em;
-  --text-meta: 13px;
-  --text-meta--line-height: 20px;
-  --text-mono: 13px;
-  --text-mono--line-height: 21px;
+  --text-meta: 0.8125rem;
+  --text-meta--line-height: 1.25rem;
+  --text-mono: 0.8125rem;
+  --text-mono--line-height: 1.3125rem;
 
   /* shadcn semantic colors -> our tokens */
   --color-background: var(--background);
@@ -84,6 +84,7 @@
   --color-muted-foreground: var(--muted-foreground);
   --color-strong: var(--strong);
   --color-faint: var(--faint);
+  --color-live: var(--live);
   --color-accent: var(--accent);
   --color-accent-foreground: var(--accent-foreground);
   --color-destructive: var(--destructive);
@@ -158,6 +159,17 @@
       opacity: 0.3;
     }
   }
+  /* Arriving at a place in a thread from home (surface Conversation.tsx): it is marked, then fades. */
+  --animate-arrive: arrive 1.6s ease-out;
+  @keyframes arrive {
+    0%,
+    30% {
+      background-color: var(--status-pending-bg);
+    }
+    100% {
+      background-color: transparent;
+    }
+  }
   @keyframes oc-shimmer {
     0% {
       background-position: 120% 0;
@@ -221,7 +233,7 @@
   /* Lines + focus */
   --border: #e3ddd2;
   --input: #d8d1c4;
-  --ring: #1264a3; /* brand blue, focus only */
+  --ring: #1264a3; /* brand blue: focus, and the update pill */
 
   /* Table rows */
   /* ink washes, so hover is half of selected on any surface (paper,
@@ -433,26 +445,16 @@
 }
 
 /* The caret at the end of a reply that is still streaming (surface Conversation.tsx).
-   A short pulse in the live color, ending visible so reduced motion keeps it. */
+   A steady 2px bar in the live color: the text arriving is the motion. */
 .caret-end::after {
   content: '';
   display: inline-block;
-  width: 7px;
-  height: 0.875rem;
-  margin-left: 2px;
-  vertical-align: -2px;
+  width: 0.125rem;
+  height: 1em;
+  margin-left: 0.125rem;
+  vertical-align: -0.15em;
   border-radius: 1px;
   background: var(--live, var(--foreground));
-  animation: caret-pulse 1.1s ease-in-out infinite;
-}
-@keyframes caret-pulse {
-  0%,
-  100% {
-    opacity: 1;
-  }
-  50% {
-    opacity: 0.25;
-  }
 }
 
 /* The work surface (/computer/work) is its own full-screen page. Tokens live
@@ -485,6 +487,15 @@ html.dark:has(.surface) {
   --live: #8ec6ef;
   --ring: #8ec6ef;
 }
+/* Inspect (work 026, 4.5): always the warm dark, mono and dense, whatever
+   the app's theme; the live blue a step softer on its near-black. */
+.inspect {
+  --live: #7eb6e6;
+  --ring: #7eb6e6;
+  color-scheme: dark;
+  caret-color: var(--live);
+  font-family: var(--font-mono);
+}
 @media (min-width: 701px) {
   [data-phone-only] {
     display: none !important;
@@ -493,8 +504,21 @@ html.dark:has(.surface) {
 html:has(.surface) :where(p, li, h1, h2, h3) {
   overflow-wrap: anywhere;
 }
+/* Inspect (work 026, 4.5): always the warm dark, mono and dense, whatever
+   the app's theme; the live blue a step softer on its near-black. */
+.inspect {
+  --live: #7eb6e6;
+  --ring: #7eb6e6;
+  color-scheme: dark;
+  caret-color: var(--live);
+  font-family: var(--font-mono);
+}
 html:has(.surface) pre {
   overflow-wrap: normal;
+}
+/* Inspect draws raw output: a line with no break point still wraps. */
+html:has(.surface) .inspect pre {
+  overflow-wrap: anywhere;
 }
 html:has(.surface) .font-medium,
 html:has(.surface) .font-semibold,
@@ -537,8 +561,56 @@ html:has(.surface) * {
   background-size: 220% 100%;
   animation: oc-shimmer 1.6s ease-in-out infinite;
 }
-@media (prefers-reduced-motion: reduce) {
+/* An open that is quick shows no bars at all: they come in only once there is
+   something to wait for (work 178). */
+[data-slot='work-skeleton'] {
   .oc-shimmer {
+    animation:
+      oc-late 160ms ease-out calc(240ms + var(--waited, 0ms)) backwards,
+      oc-shimmer 1.6s ease-in-out var(--waited, 0ms) infinite;
+  }
+  [data-placeholder] {
+    animation: oc-late 160ms ease-out calc(240ms + var(--waited, 0ms)) backwards;
+  }
+}
+@keyframes oc-late {
+  from {
+    opacity: 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .oc-shimmer,
+  [data-slot='work-skeleton'] .oc-shimmer {
     animation: none;
   }
+}
+
+/* A reply arriving while the thread is open (surface Conversation.tsx): each
+   block fades in as it is first drawn. Blocks keep their elements as the text
+   grows, so only new ones animate; history is drawn without the class. */
+@keyframes oc-block-in {
+  from {
+    opacity: 0;
+    transform: translateY(3px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+.oc-reveal :is(p, li, h1, h2, h3, h4, h5, h6, pre, blockquote, table, hr) {
+  animation: oc-block-in 220ms ease-out both;
+}
+
+/* Work 191: text leaves a scrolled pane by fading, not by being cut at the
+   pane's edge. Inside the pane's own padding, so at rest nothing is faded. */
+@utility scroll-edges {
+  --edge: 20px;
+  mask-image: linear-gradient(
+    to bottom,
+    transparent,
+    #000 var(--edge),
+    #000 calc(100% - var(--edge)),
+    transparent
+  );
 }

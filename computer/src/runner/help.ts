@@ -6,7 +6,8 @@ import { ACCESS_HELP_LINE } from '../access.js';
 export function helpText(model: string, mode: string) {
   return [
     `*Commands* (model \`${model}\` · mode \`${mode}\`)`,
-    '`!stop` or `!esc`: stop the current turn',
+    '`!stop` or `!esc`: stop the current turn; background agents keep running',
+    '`!stop agents`: stop every background agent',
     '`!! <text>`: interrupt and redirect with new text',
     '`!mode <default|accept|plan|auto|bypass>`: permission mode',
     '`+smart` / `+fast` / `+default` at the start of a message: switch this thread to the smartest model, a quick one, or back to the default',

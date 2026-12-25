@@ -64,6 +64,9 @@ const COMPUTER_API_ROUTES: ReadonlyArray<{
     pattern: route(`/sessions/${SEG}/turns/${SEG}/cancel`),
   },
   { methods: new Set(["GET"]), pattern: route(`/sessions/${SEG}/events`) },
+  // Inspect's reads (work 026, 7.3): tokens per turn; the machine's state, never waking it.
+  { methods: new Set(["GET"]), pattern: route(`/sessions/${SEG}/usage`) },
+  { methods: new Set(["GET"]), pattern: route(`/sessions/${SEG}/computer`) },
   { methods: new Set(["GET"]), pattern: route(`/sessions/${SEG}/asks`) },
   { methods: new Set(["GET"]), pattern: route(`/sessions/${SEG}/asks/${SEG}`) },
   {
@@ -86,6 +89,8 @@ const COMPUTER_API_ROUTES: ReadonlyArray<{
     methods: new Set(["POST"]),
     pattern: route(`/sessions/${SEG}/subagents/${SEG}/stop`),
   },
+  // A session's connection ask (work 080): the caller's connections for a service, and a grant of one.
+  { methods: new Set(["GET", "POST"]), pattern: route(`/sessions/${SEG}/connections/${SEG}`) },
   // Secrets (docs/api/http/secrets.mdx).
   { methods: new Set(["GET"]), pattern: route("/secrets") },
   { methods: new Set(["GET"]), pattern: route(`/secrets/${SEG}/events`) },
@@ -93,6 +98,12 @@ const COMPUTER_API_ROUTES: ReadonlyArray<{
   {
     methods: new Set(["PUT", "DELETE"]),
     pattern: route(`/(?:sessions/${SEG}|me|organization)/secrets/${SEG}`),
+  },
+  // Connections granted to the computer (serverless-agents-ws work 080):
+  // people list, grant and revoke; computer keys only list (isGrantRoute).
+  {
+    methods: new Set(["GET", "POST", "DELETE"]),
+    pattern: route("/service-connections"),
   },
   // The Work API (work tracking tech design 3.10).
   { methods: new Set(["GET", "PUT"]), pattern: route("/work/repository") },
@@ -103,8 +114,10 @@ const COMPUTER_API_ROUTES: ReadonlyArray<{
   { methods: new Set(["POST"]), pattern: route("/feed/mismatch"), scope: "sessions:read" },
   { methods: new Set(["GET"]), pattern: route("/occurrences"), scope: "sessions:read" },
   { methods: new Set(["GET"]), pattern: route("/live"), scope: "sessions:read" },
-  // The app's own measurements (design 022, 8.2): one `app.turn` per turn a page painted.
+  // The app's own measurements (design 022, 8.2; work 184): `app.turn` per turn a page painted, `app.open` per thread opened.
   { methods: new Set(["POST"]), pattern: route("/telemetry"), scope: "sessions:read" },
+  // The app says a person is typing a new thread's first message, so its repositories are fetched meanwhile (work 184).
+  { methods: new Set(["POST"]), pattern: route("/prepare"), scope: "sessions:write" },
   { methods: new Set(["GET"]), pattern: route("/work/threads"), scope: "work:read" },
   { methods: new Set(["GET"]), pattern: route("/work/overview"), scope: "work:read" },
   {
@@ -129,9 +142,10 @@ const COMPUTER_API_ROUTES: ReadonlyArray<{
   // 37.3: the mutations, each its own request, all `work:write`.
   {
     methods: new Set(["PUT"]),
-    pattern: route(`/work/threads/${SEG}/(?:title|track|keep|ready|attention|writers)`),
+    pattern: route(`/work/threads/${SEG}/(?:title|track|keep|ready|attention|writers|page)`),
     scope: "work:write",
   },
+  { methods: new Set(["POST"]), pattern: route(`/work/threads/${SEG}/page/dismiss`), scope: "work:write" },
   { methods: new Set(["PUT", "DELETE"]), pattern: route(`/work/threads/${SEG}/done`), scope: "work:write" },
   { methods: new Set(["DELETE"]), pattern: route(`/work/threads/${SEG}`), scope: "work:write" },
   { methods: new Set(["POST"]), pattern: route("/work/tracks"), scope: "work:write" },
@@ -159,6 +173,13 @@ const COMPUTER_API_ROUTES: ReadonlyArray<{
     scope: "work:write",
   },
   { methods: new Set(["POST"]), pattern: route(`/work/ops/${SEG}/undo`), scope: "work:write" },
+  // Design 026, 7.2: a thread's own document, a need's answer, and a line to the organisation.
+  { methods: new Set(["PUT"]), pattern: route(`/work/threads/${SEG}/doc`), scope: "work:write" },
+  { methods: new Set(["POST"]), pattern: route(`/work/needs/${SEG}/(?:answer|withdraw)`), scope: "work:write" },
+  { methods: new Set(["POST"]), pattern: route("/work/say"), scope: "work:write" },
+  // A message sent elsewhere, and what a person's actor arranges (work 182).
+  { methods: new Set(["POST"]), pattern: route(`/work/routes/${SEG}/(?:answer|confirm|correct)`), scope: "work:write" },
+  { methods: new Set(["POST"]), pattern: route("/work/edits"), scope: "work:write" },
 ];
 
 /** The socket of tracks and threads (spec 38), relative to the mount. */
@@ -273,6 +294,10 @@ const API_REQUEST_HEADERS = [
   // built for.
   "x-oc-trace",
   "x-oc-principal",
+  // Where a runner's tool call is in its log (design 026 5.1). Org believes them only of an agent, about its own session.
+  "x-oc-turn",
+  "x-oc-call",
+  "x-oc-seq",
 ];
 
 /** Response headers passed back from blue. */

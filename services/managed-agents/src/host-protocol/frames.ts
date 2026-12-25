@@ -23,11 +23,13 @@ import type { SecretRequest, SessionSecret } from "./secrets.js";
 import type { CalvinApiSessionStatus, CalvinHarness, CalvinRoleSpec, CalvinSessionAccess, CalvinSessionReport, CalvinSessionSpec } from "./session.js";
 import type { WorkspaceDefinition } from "./workspace.js";
 
-export const CALVIN_PROTOCOL_VERSION = 7;
+export const CALVIN_PROTOCOL_VERSION = 8;
 /** The oldest protocol a host may say in its hello; welcomed with min(its number, CALVIN_PROTOCOL_VERSION). */
 export const CALVIN_PROTOCOL_MIN = 6;
 /** The first protocol with the `ci-*` frames. */
 export const CALVIN_CI_PROTOCOL = 7;
+/** The first protocol whose host runs a person's actor (role `actor`, work 182): an older one would run it as a thread, with a shell. */
+export const CALVIN_ACTOR_PROTOCOL = 8;
 /** The close code of a host below CALVIN_PROTOCOL_MIN: it runs its self-update at once. */
 export const UPGRADE_REQUIRED = 4426;
 
@@ -55,6 +57,13 @@ export type CalvinGatewayToHost =
   /** `models` replaces the whole map of the `welcome`. */
   | { t: "credentials"; credentials: CalvinHostCredentials; models?: Partial<Record<CalvinHarness, ModelRoute>> }
   | { t: "secrets"; sessionKey: string; secrets: SessionSecret[] }
+  /** Work 080: a connection was granted to a session from the app; its runner closes the matching connection ask. */
+  | { t: "connection-granted"; sessionKey: string; service: string }
+  /**
+   * Work 184: someone is typing a new thread's first message; the host fetches the clones of `person` (a person's
+   * `dir`) so the thread's start need not. A hint: a host that does not know it ignores it, and nothing answers.
+   */
+  | { t: "refresh-clones"; person: string }
   /** Work 077: a live session's model route changed. The host ignores sessions it does not run. */
   | { t: "model"; sessionKey: string; model: ModelRoute }
   /**
@@ -100,14 +109,15 @@ export type CalvinHostToGateway =
   /**
    * `kind` "opencomputer" asks for a one-hour OpenComputer key, "automation-repo"
    * for a one-hour push credential to the organization's automations
-   * repository (work 067); GitHub otherwise.
+   * repository (work 067), "memory-repo" for one to its memory repository
+   * (work 170); GitHub otherwise.
    */
   | {
       t: "token";
       id: string;
       sessionKey?: string;
       repos?: string[];
-      kind?: "github" | "opencomputer" | "automation-repo";
+      kind?: "github" | "opencomputer" | "automation-repo" | "memory-repo";
     }
   /** Work 074: register a port's public URL (`preview` tool), or release a name (`unpreview`). */
   | { t: "preview"; id: string; from: string; req: CalvinPreviewRequest }
@@ -151,6 +161,14 @@ export interface CalvinApiAttachment {
   bytes: number;
 }
 
+/** One of a session's surfaces (design 022 3.1), as the API's `SessionSurface`: the runner's `ApiSurface`. */
+export interface CalvinApiSurface {
+  id: string;
+  kind: string;
+  link: { slack: { team: string; channel: string; ts: string } | null; client: string | null };
+  since: string;
+}
+
 export type CalvinGatewayToHostV4 =
   /** Claim and fork for `session` with no input; answered by `started`. */
   | {
@@ -183,6 +201,10 @@ export type CalvinGatewayToHostV4 =
       credentials?: CalvinHostCredentials;
       secrets?: SessionSecret[];
       model?: ModelRoute;
+      /** Design 022 3.1: the surface the message came from; absent when none did (the runner writes null). */
+      surfaceId?: string;
+      /** Design 022 3.1: the session's surfaces, as Org last gave them. */
+      surfaces?: CalvinApiSurface[];
     }
   /** Protocol 6: someone watches the session until `until` (ms): its deltas come up as `delta` frames until then. */
   | { t: "watch"; sessionId: string; until: number }

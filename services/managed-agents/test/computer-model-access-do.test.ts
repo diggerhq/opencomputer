@@ -159,6 +159,24 @@ describe("vault secrets for API sessions", () => {
     expect(await op({ op: "secrets.session.delete", sessionId: "cs_00000000000000ff", name: "FORM_TOKEN" })).toMatchObject({ status: 404, error: { code: "session_not_found" } });
   });
 
+  it("the computer read answers the machine and the thread's runner, and never wakes the machine (work 026, 7.3)", async () => {
+    const org = "org_api_computer_read";
+    const stub = await seeded(org);
+    const caller: ApiRequest = {
+      principal: { org, subject: LINKED, kind: "member", via: "dashboard", scopes: ["sessions:read"], audiences: ["org", `member:${LINKED}`], admin: false, credential: { id: "ck_read", expiresAt: null } },
+      name: "Owner",
+      email: null,
+      client: null,
+      requestId: "req_read",
+    };
+    const before = await inside(stub, (instance) => instance.lifecycle.row());
+    const read = await inside(stub, (instance) => instance.computerApi(org, caller, { op: "session.computer", sessionId: A }));
+    expect(read).toEqual({ status: 200, body: { computer: { machine: null, thread: { runner: "idle", activeTurnId: null, model: null, effort: null, mode: null, workspace: "/workspace" } } } });
+    expect(await inside(stub, (instance) => instance.computerApi(org, caller, { op: "session.computer", sessionId: "cs_00000000000000ff" }))).toMatchObject({ status: 200, body: { computer: { thread: null } } });
+    expect(await inside(stub, (instance) => instance.lifecycle.row())).toEqual(before);
+    expect(await frames(stub)).toEqual([]);
+  });
+
   it("pushSecrets reaches API sessions with no Slack owner, by linked owner too; Slack sessions as before", async () => {
     const stub = await seeded("org_api_secrets_push");
     await inside(stub, (instance) => instance.pushSecrets({}));

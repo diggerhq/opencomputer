@@ -1,11 +1,13 @@
 // A session's display name, so the Slack sidebar shows what a thread is about
 // instead of its opening message (work 093). Two stages:
 //
-// 1. From the first turn: the title Claude Code writes itself from the first
-//    prompt (its `ai-title`, which the SDK reports as `customTitle`). Free.
-// 2. Once people have sent `TITLE_AFTER` messages: a title a model writes from
-//    the conversation so far, kept in the transcript as a custom title and
-//    marked with the `TITLED` tag, so a runner that restarts does not ask again.
+// 1. After the first turn: a name a model writes by `NAME_RULE` from the
+//    opening (work 177), so a thread that gets one message is named well too;
+//    Claude Code's own `ai-title` (reported as `customTitle`) only if that fails.
+// 2. Once people have sent `TITLE_AFTER` messages: the model again, from the
+//    conversation so far and the name it has, which it keeps unless the work
+//    changed; kept in the transcript as a custom title and marked with the
+//    `TITLED` tag, so a runner that restarts does not ask again.
 //
 // Invariants:
 // - It runs after a turn, off the turn's path, and never fails: no title is an
@@ -16,7 +18,7 @@
 
 import { getSessionInfo, getSessionMessages, query, renameSession, type SessionMessage, tagSession } from '@anthropic-ai/claude-agent-sdk';
 import { log } from '../../../log.js';
-import { cleanTitle, conversation, type Naming, TITLE_AFTER, TITLE_PROMPT } from '../title.js';
+import { askFor, cleanTitle, conversation, type Naming, TITLE_AFTER, TITLE_PROMPT } from '../title.js';
 
 const MODEL = 'haiku';
 /** The session tag that says stage 2 is done. */
@@ -57,19 +59,21 @@ async function ask(convo: string): Promise<string> {
 }
 
 /**
- * The session's title after this turn: Claude Code's own until the
- * conversation is long enough, then the model's, written once; `done` once
- * that has happened, so the caller can stop asking. Undefined on any failure.
+ * The session's title after this turn: a first one after the first turn, then
+ * the final one once the conversation is long enough, given the `current` name
+ * to keep if it still fits, written once; `done` once that has happened, so the
+ * caller can stop asking. Undefined on any failure.
  */
-export async function nameSession(sdkSessionId: string, cwd: string): Promise<Naming | undefined> {
+export async function nameSession(sdkSessionId: string, cwd: string, current?: string): Promise<Naming | undefined> {
   try {
     const info = await getSessionInfo(sdkSessionId, { dir: cwd });
     if (!info) return undefined;
     if (info.tag === TITLED) return { done: true };
     const own = info.customTitle?.trim() || undefined;
     const { said, text } = transcript(await getSessionMessages(sdkSessionId, { dir: cwd }));
-    if (said < TITLE_AFTER) return { title: own, done: false };
-    const title = cleanTitle(await ask(text));
+    // The first name once, after the first turn; between then and the last, the one it has stays.
+    if (said < TITLE_AFTER) return { title: said === 1 ? cleanTitle(await ask(text)) || own : undefined, done: false };
+    const title = cleanTitle(await ask(askFor(text, current)));
     if (!title) return { title: own, done: false };
     await renameSession(sdkSessionId, title, { dir: cwd });
     await tagSession(sdkSessionId, TITLED, { dir: cwd });

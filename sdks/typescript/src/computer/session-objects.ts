@@ -3,7 +3,7 @@
 
 export type SessionStatus = "starting" | "running" | "waiting" | "idle" | "suspended";
 export type IfBusy = "queue" | "steer" | "interrupt";
-export type AskKind = "approval" | "question" | "secret";
+export type AskKind = "approval" | "question" | "secret" | "connection";
 export type AskStatus = "open" | "answered" | "dismissed" | "declined" | "interrupted";
 
 export interface Actor {
@@ -25,14 +25,32 @@ export interface Origin {
   slack: { teamId: string | null; channelId: string; channelName: string | null; threadTs: string | null; url: string | null } | null;
 }
 
+/** A surface connected to a session (design 022 3.1): `kind` is open; readers ignore kinds they do not know. */
+export interface SessionSurface {
+  id: string;
+  kind: "app" | "slack" | "opc" | "api" | (string & {});
+  /** `slack`: the thread, for kind `slack`. `client`: the API key's id, for kind `api`. */
+  link: { slack: { team: string; channel: string; ts: string } | null; client: string | null };
+  /** When it was connected. */
+  since: string;
+}
+
 export interface TurnError {
   code: string;
   message: string;
   [field: string]: unknown;
 }
 
+/**
+ * What caused a turn (design 026 5.7): a `person`, their answer to one need from its card (`answer:nd_…`), a tell from a thread (`agent:cs_…`), the platform's digest of a
+ * child thread (`report:cs_…`), or a rule of the platform (`platform:<rule>`).
+ */
+export type TurnCause = "person" | `answer:${string}` | `agent:${string}` | `report:${string}` | `platform:${string}`;
+
 export interface TurnSummary {
   id: string;
+  /** Absent on a turn from before causes were stored. Also in the data of `turn.started`. */
+  cause?: TurnCause;
   status: "completed" | "failed" | "cancelled";
   endedAt: string;
   text: string | null;
@@ -83,6 +101,23 @@ export interface Ask {
   /** `{ questions: [{ id, header, text, options: [{ label, description? }], multiSelect? }] }`. */
   question: Record<string, unknown> | null;
   secret: Record<string, unknown> | null;
+  /** `{ service, reason }` for a connection ask (work 080): answered by granting one, not over the API. */
+  connection?: ConnectionAsk | null;
+}
+
+export interface ConnectionAsk {
+  service: string;
+  reason: string;
+}
+
+/** `GET /sessions/{id}/connections/{service}`: the caller's connections they may grant this thread. */
+export interface ConnectionOptions {
+  service: string;
+  /** Display name, e.g. `Gmail`. */
+  name: string;
+  /** `user` (all the caller's threads) only for the thread's owner. */
+  scopes: Array<"session" | "user">;
+  connections: Array<{ id: string; label: string; displayName?: string }>;
 }
 
 export type Answer =
@@ -190,6 +225,8 @@ export interface Session {
   canManageAccess?: boolean;
   owner: Person;
   origin: Origin;
+  /** The surfaces connected to it, oldest first; `app` is always one. Absent from a computer's own answer. */
+  surfaces?: SessionSurface[];
   settings: { model: string | null; effort: string | null; mode: string; speed: string | null };
   metadata: Record<string, string>;
   activeTurnId: string | null;

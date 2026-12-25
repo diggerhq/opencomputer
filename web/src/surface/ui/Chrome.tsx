@@ -36,7 +36,7 @@ export function Toasts() {
                   <>
                     Undo{' '}
                     <Kbd className="bg-transparent text-inherit opacity-60">
-                      Z
+                      ⌘Z
                     </Kbd>
                   </>
                 ),
@@ -66,19 +66,18 @@ export function Toasts() {
 // Spec section 12.
 const KEYS: [string, string[]][] = [
   ['Move in the list', ['J', 'K']],
-  ['New', ['N']],
-  ['New track', ['⇧N']],
+  ['Home', ['⌘⇧H']],
+  ['New thread', ['⌘⇧O']],
   ['Start from anywhere', ['⌘K']],
-  ['Reply', ['R']],
-  ['Done', ['E']],
-  ['Merge the pull request, when a thread suggests done', ['M']],
-  ['Undo', ['Z']],
-  ['Put the thread in a track', ['T']],
+  ['Reply', ['⌘R']],
+  ['Done', ['⌘E']],
+  ['Merge the pull request, when a thread suggests done', ['⌘⇧M']],
+  ['Undo', ['⌘Z']],
   ['Review changes', ['Space']],
-  ['Summary or full diff, in a review', ['F']],
-  ['Layout', ['1', '2', '3']],
+  ['Summary or full diff, in a review', ['⌘⇧F']],
+  ['Inspect: every thread, raw', ['⌘I']],
   ['Hide or show the list', ['[']],
-  ['Hide or show the side pane, on a track', [']']],
+  ['Hide or show the side column, on a thread', [']']],
   ['Close one layer', ['Esc']],
   ['This sheet', ['?']],
 ]

@@ -1,8 +1,12 @@
-import type { AttachmentRef, Channel, ServerFrame, UploadRequest } from '@opencomputer/sdk/computer'
+import type { ApiEvent, AttachmentRef, Channel, ServerFrame, UploadRequest } from '@opencomputer/sdk/computer'
 import type { Host } from './host'
 import { browserParts, urlLink, urlLocation } from './host-web'
+import { openInspect } from './inspect/route'
 import recording from './demo-data.json'
+import { demoLog, readLog, type DemoShape } from './demo-log'
+import { demoActor } from './demo-actor'
 import { playTurn, type DemoTurn } from './demo-turn'
+import { inspectReply, withToolIO } from './demo-inspect'
 
 // The surface over recorded data, to look at without a backend: `?fake` in
 // development and previews. demo-data.json is what the real server answered
@@ -11,13 +15,21 @@ import { playTurn, type DemoTurn } from './demo-turn'
 // write is never answered, so what it shows stays as the surface drew it.
 // A message sent to a thread is the one exception: the thread plays a scripted
 // turn (demo-turn.ts) over the socket, so sending and streaming can be watched.
-// `?fake=empty` is the same organization with nothing in it.
+// `?fake=empty` is the same organization with nothing in it. `?fake=long` and
+// `?fake=tools` make one thread (LONG) a long one (demo-log.ts), read in pages
+// the way the server answers them, each after a network's delay.
 //
 // Attachments (work 126) are the one thing the fake plays: a message of the
 // recording carries files so their chips can be seen, their bytes are drawn
 // here, and an upload is answered the way the server and its store would, so
 // the composer's chips can be looked at in every state. A file named "slow"
 // uploads part way and stops; one named "large" is refused as too large.
+// A file the agent sends (a message asking for a chart, demo-turn.ts) has no
+// row at first, then one uploading, then attached after SHARED_MS.
+// People's Slack files (design 022 5.3): the billing thread's first message
+// came from Slack with a photo, and the agent took that turn, so its row is
+// attached; a later message there with a file was a turn the agent let pass,
+// so the file has no row and stays a link to Slack.
 
 const replies = recording.replies as Record<string, unknown>
 const json = (status: number, body: unknown) =>
@@ -33,6 +45,17 @@ const FILES: AttachmentRef[] = [
   { id: 'at_demo_flame', name: 'flamegraph.png', mimetype: 'image/png', bytes: 96_512 },
   { id: 'at_demo_log', name: 'ci-run-4821.log', mimetype: 'text/plain', bytes: 2_359_296 },
 ]
+
+// Files the agent sent in a demo turn, by id: when.
+const shared = new Map<string, { file: AttachmentRef; at: number }>()
+const SHARED_MS = 8_000
+const sharedRow = (id: string) => {
+  const s = shared.get(id)
+  if (!s) return null
+  const age = Date.now() - s.at
+  if (age < 1_000) return json(404, { error: { code: 'attachment_not_found', message: 'No row yet.' } })
+  return json(200, { attachment: { ...s.file, state: age < SHARED_MS ? 'uploading' : 'attached', note: null } })
+}
 
 // A picture drawn here, in the file's own colours, as the bytes of a demo attachment.
 function picture(name: string): Promise<Blob> {
@@ -58,7 +81,7 @@ const urls = new Map<string, Promise<string>>()
 function signedUrl(path: string): Promise<Response> | null {
   const m = /^\/sessions\/[^/]+\/attachments\/([^/]+)\/url$/.exec(new URL(path, 'http://demo').pathname)
   if (!m) return null
-  const file = FILES.find((f) => f.id === m[1])
+  const file = FILES.find((f) => f.id === m[1]) ?? shared.get(m[1])?.file
   if (!file) return Promise.resolve(json(404, { error: { code: 'attachment_not_found', message: 'Not recorded.' } }))
   const bytes = () => (file.mimetype.startsWith('image/') ? picture(file.name) : Promise.resolve(new Blob([`[demo] ${file.name}\n`], { type: file.mimetype })))
   let url = urls.get(file.id)
@@ -94,10 +117,52 @@ async function upload(url: string, req: UploadRequest): Promise<Response> {
   return new Response(null, { status: 200 })
 }
 
+// The billing thread, its Slack message whose turn the agent took, and the Slack surface.
+const BILLING = 'cs_zt3hr4eb8m5m5zp7'
+const TAKEN = 'ev_cs_zt3hr4eb8m5m5zp7_1_1'
+const SLACK_SURFACE = 'sf_demo0slack00001'
+const slackFile = (id: string, name: string): AttachmentRef => ({
+  id,
+  name,
+  mimetype: 'image/png',
+  bytes: 212_480,
+  external: { surfaceId: SLACK_SURFACE, url: `https://acme.slack.com/files/U07IGOR/F${id.slice(-6).toUpperCase()}/${name}` },
+})
+const TAKEN_FILE = slackFile('at_demo_wboard', 'whiteboard.png')
+const SILENT_FILE = slackFile('at_demo_oldinv', 'old-invoice.png')
+// Copied long ago: the store's row is attached.
+shared.set(TAKEN_FILE.id, { file: TAKEN_FILE, at: 0 })
+
+type Recorded = { id: string; seq: number; createdAt: string; type: string; data: Record<string, unknown> } & Record<string, unknown>
+// The silent turn after the billing thread's recorded one: a Slack message with a file, and no reply.
+function silentTurn(last: Recorded): Recorded[] {
+  const at = '2026-11-26T18:20:00.000Z'
+  const turnId = 'tn_demo0silent0'
+  const base = { sessionId: BILLING, createdAt: at, actor: null }
+  const slack = { id: 'usr_igor', name: null, via: 'slack', client: null }
+  return [
+    { ...base, id: 'ev_demo_silent_1', seq: last.seq + 1, turnId, type: 'message.received', actor: slack, data: { input: 'the old invoice mock, for whoever picks this up', ifBusy: 'queue', delivery: 'started', attachments: [SILENT_FILE], surfaceId: SLACK_SURFACE } },
+    { ...base, id: 'ev_demo_silent_2', seq: last.seq + 2, turnId: null, type: 'session.status_changed', data: { from: 'idle', to: 'running' } },
+    { ...base, id: 'ev_demo_silent_3', seq: last.seq + 3, turnId, type: 'turn.started', data: { turn: { trigger: 'message' } } },
+    { ...base, id: 'ev_demo_silent_4', seq: last.seq + 4, turnId, type: 'turn.completed', data: {} },
+    { ...base, id: 'ev_demo_silent_5', seq: last.seq + 5, turnId: null, type: 'session.status_changed', data: { from: 'running', to: 'idle' } },
+  ]
+}
+
 function withFiles(recorded: unknown): unknown {
-  const r = recorded as { events?: { id: string; data: Record<string, unknown> }[] }
+  const r = recorded as { events?: Recorded[]; lastSeq?: number; cursor?: string }
   if (!r?.events) return recorded
-  return { ...r, events: r.events.map((e) => (e.id === WITH_FILES ? { ...e, data: { ...e.data, attachments: FILES } } : e)) }
+  const events = r.events.map((e) =>
+    e.id === WITH_FILES
+      ? { ...e, data: { ...e.data, attachments: FILES } }
+      : e.id === TAKEN
+        ? { ...e, actor: { ...(e.actor as object), via: 'slack' }, data: { ...e.data, attachments: [TAKEN_FILE], surfaceId: SLACK_SURFACE } }
+        : e,
+  )
+  if (!events.some((e) => e.id === TAKEN)) return { ...r, events }
+  const more = silentTurn(events[events.length - 1])
+  const lastSeq = more[more.length - 1].seq
+  return { ...r, events: [...events, ...more], lastSeq, cursor: `e1.1.${lastSeq}` }
 }
 
 function reply(path: string, empty: boolean): Response {
@@ -117,6 +182,10 @@ function reply(path: string, empty: boolean): Response {
         : { ...feed, from: after, to: after, rows: [], gone: [] },
     )
   }
+  // Inspect's reads (demo-inspect.ts).
+  if (empty && url.pathname === '/sessions') return json(200, { sessions: [], nextCursor: null })
+  const inspected = empty ? undefined : inspectReply(url, replies)
+  if (inspected) return json(inspected.status, withFiles(inspected.body))
   if (after !== null)
     return json(200, { events: [], cursor: after, hasMore: false })
   const recorded =
@@ -125,7 +194,33 @@ function reply(path: string, empty: boolean): Response {
       : replies[url.pathname]
   return recorded === undefined
     ? json(404, { error: { code: 'not_found', message: 'Not recorded.' } })
-    : json(200, withFiles(recorded))
+    : json(200, withToolIO(withFiles(recorded)))
+}
+
+// "Why is the build slow?", by id: the recording's order may change.
+const LONG = 'cs_0pmnvt9w0pba00an'
+// The long thread, when there is one: its session and its whole log.
+let long: { sid: string; events: ApiEvent[] } | null = null
+// What a read of the long thread waits, in ms: a round trip.
+const LAG = 60
+
+// The store's row of a file a demo turn sent.
+function sharedRead(path: string): Promise<Response> | null {
+  const m = /^\/sessions\/[^/]+\/attachments\/([^/]+)$/.exec(new URL(path, 'http://demo').pathname)
+  const r = m && sharedRow(m[1])
+  return r ? Promise.resolve(r) : null
+}
+
+function read(path: string, empty: boolean): Promise<Response> {
+  const url = new URL(path, 'http://demo')
+  const log = long
+  if (!log || url.pathname !== `/sessions/${log.sid}/events`)
+    return Promise.resolve(reply(path, empty))
+  // A mark per read, for a trace of what opening a thread asked for.
+  performance.mark(`demo:read${url.search}`)
+  return new Promise((done) =>
+    setTimeout(() => done(json(200, readLog(log.events, url.searchParams))), LAG),
+  )
 }
 
 // The frame callback of the open socket, for the scripted turn.
@@ -135,14 +230,24 @@ let toSocket: (f: ServerFrame) => void = () => {}
 const logs = new Map<string, { seq: number; cursor: string | null }>()
 const logOf = (sid: string) => {
   let log = logs.get(sid)
+  if (!log && long?.sid === sid) {
+    const seq = long.events.length
+    logs.set(sid, (log = { seq, cursor: `e1.0.${seq}` }))
+  }
   if (!log) {
-    const recorded = replies[`/sessions/${sid}/events`] as
+    const recorded = withFiles(replies[`/sessions/${sid}/events`]) as
       | { cursor: string; events: { seq: number }[] }
       | undefined
     const seq = Math.max(0, ...(recorded?.events.map((e) => e.seq) ?? []))
     logs.set(sid, (log = { seq, cursor: recorded?.cursor ?? null }))
   }
   return log
+}
+
+const share = (turnId: string): AttachmentRef => {
+  const file = { id: `at_demo_${turnId.replace(/\W/g, '')}`, name: 'install-time.png', mimetype: 'image/png', bytes: 48_213, external: null }
+  shared.set(file.id, { file, at: Date.now() + 2_000 })
+  return file
 }
 
 // Each session's demo turn while it runs: a message sent to it steers it.
@@ -157,6 +262,7 @@ const play = (sid: string, turnId: string, input: string, held = false) => {
     log: logOf(sid),
     emit: (f) => toSocket(f),
     slow: /wait|slow/i.test(input),
+    file: /chart/i.test(input) ? share(turnId) : undefined,
     held,
     // Steers a turn did not take start the next one, as the runner's harness does.
     ended: (left) => {
@@ -168,7 +274,11 @@ const play = (sid: string, turnId: string, input: string, held = false) => {
   playing.set(sid, t)
 }
 
+const actor = demoActor({ feed: replies['/feed'] as { to: string; rows: unknown[] }, emit: (f) => toSocket(f), play })
+
 function write(path: string, init?: RequestInit): Promise<Response> {
+  const heard = actor.write(init?.method ?? 'POST', path, JSON.parse(typeof init?.body === 'string' ? init.body : '{}') as Record<string, unknown>)
+  if (heard) return Promise.resolve(json(200, heard))
   const turn = /^\/sessions\/([^/]+)\/turns$/.exec(path)
   const interrupt = /^\/sessions\/([^/]+)\/interrupt$/.exec(path)
   const file = attachment(path, init)
@@ -225,8 +335,12 @@ function channel(): Channel {
 export function demoHost(o: {
   base: string
   empty?: boolean
+  long?: DemoShape
   platform?: Host['platform']
 }): Host {
+  long = o.long
+    ? { sid: LONG, events: demoLog(LONG, o.long, recording.principal.subject) }
+    : null
   return {
     platform: o.platform ?? 'web',
     principal: recording.principal,
@@ -234,13 +348,26 @@ export function demoHost(o: {
     api: {
       fetch: (path, init) =>
         (init?.method ?? 'GET') === 'GET'
-          ? (signedUrl(path) ?? Promise.resolve(reply(path, !!o.empty)))
+          ? (signedUrl(path) ?? sharedRead(path) ?? read(path, !!o.empty))
           : write(path, init),
       uploadTo: (url, req) => upload(url, req),
     },
     connect: channel,
     location: urlLocation(o.base),
-    ...(o.platform === 'desktop' ? {} : { link: urlLink(o.base) }),
+    ...(o.platform === 'desktop' ? {} : { link: urlLink(o.base), inspect: (thread: string | null, at?: { seq?: number | null; call?: string | null }) => openInspect(o.base, thread, at) }),
     ...browserParts(),
+    ...(o.platform === 'desktop' ? { appUpdate: demoUpdate() } : {}),
+  }
+}
+
+// `?update=3`: the desktop app three releases behind.
+function demoUpdate(): Host['appUpdate'] {
+  const behind = Number(new URLSearchParams(window.location.search).get('update'))
+  return {
+    on(cb) {
+      cb(behind ? { version: '0.7.0', by: 'restart', behind } : null)
+      return () => {}
+    },
+    install() {},
   }
 }

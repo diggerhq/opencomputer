@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import worker, { type Env, LiveCredentials } from "./index";
 import { hashAPIKey } from "./api_keys";
 import { isComputerApiRoute } from "./computer_api";
+import { MUTATION_TABLE } from "../../../sdks/typescript/src/computer/mutation-table";
 import { memberId } from "./principal";
 import { d1Of, schemaDB, type DatabaseSync } from "./test_sqlite_d1";
 
@@ -183,6 +184,7 @@ describe("the allowlist of tracks and threads", () => {
     ["GET", "/occurrences"],
     ["GET", "/live"],
     ["POST", "/telemetry"],
+    ["POST", "/prepare"],
     ["GET", "/work/threads"],
     ["GET", "/work/overview"],
     ["GET", "/work/tracks/trk_0123456789abcdef/doc"],
@@ -202,6 +204,8 @@ describe("the allowlist of tracks and threads", () => {
     ["PUT", `/work/threads/${SESSION}/ready`],
     ["PUT", `/work/threads/${SESSION}/attention`],
     ["PUT", `/work/threads/${SESSION}/writers`],
+    ["PUT", `/work/threads/${SESSION}/page`],
+    ["POST", `/work/threads/${SESSION}/page/dismiss`],
     ["DELETE", `/work/threads/${SESSION}`],
     ["POST", "/work/tracks"],
     ["PUT", "/work/tracks/trk_1/name"],
@@ -230,11 +234,18 @@ describe("the allowlist of tracks and threads", () => {
     expect(isComputerApiRoute(method, `/computer${path}`)).toBe(true);
   });
 
+  it.each(MUTATION_TABLE.map(({ name, method, path }) => [name, method, path.replace(/\{\w+\}/g, "x_1")]))("lets the mutation %s through (%s %s)", (_name, method, path) => {
+    expect(isComputerApiRoute(method, `/computer${path}`)).toBe(true);
+  });
+
   it.each([
+    ["POST", "/work/routes/op_1/undo"],
+    ["GET", "/work/edits"],
     ["GET", "/work/tracks"],
     ["POST", "/work/threads/cs_1/title"],
     ["PUT", "/work/threads/cs_1/rename"],
     ["GET", "/feed/mismatch"],
+    ["GET", "/prepare"],
     ["POST", "/work/ops/op_1/redo"],
     ["GET", "/work/devices"],
     ["POST", "/work/results/res_1/restart"],
@@ -259,6 +270,9 @@ describe("the allowlist of tracks and threads", () => {
           "x-oc-principal": `${ORG}/${SUBJECT}`,
           "x-oc-client": "cl_0123456789abcdef",
           "x-oc-n": "7",
+          "x-oc-turn": "tn_1",
+          "x-oc-call": "toolu_1",
+          "x-oc-seq": "42",
           "idempotency-key": "idem-7",
         },
         body: JSON.stringify({ title: "x" }),
@@ -272,6 +286,8 @@ describe("the allowlist of tracks and threads", () => {
     const headers = new Headers(init.headers);
     expect(headers.get("x-oc-trace")).toBe("tr_0123456789abcdef");
     expect(headers.get("x-oc-principal")).toBe(`${ORG}/${SUBJECT}`);
+    // Where a runner's tool call is in its log (design 026 5.1) reaches Org.
+    expect([headers.get("x-oc-turn"), headers.get("x-oc-call"), headers.get("x-oc-seq")]).toEqual(["tn_1", "toolu_1", "42"]);
     expect(headers.get("x-oc-client")).toBeNull();
     expect(headers.get("x-oc-n")).toBeNull();
     expect(headers.get("idempotency-key")).toBe("idem-7");
