@@ -13,6 +13,7 @@ import { FEED_KINDS, FEED_TABLES } from "./schema.js";
 import { feedRow, forClient, sessionRow } from "./feed-rows.js";
 import { iso } from "./iso.js";
 import { DAY_MS, RETAIN_MS } from "./limits.js";
+import { rank, refWords, wordsOf } from "./match.js";
 import { parse } from "./parse-json.js";
 import { descendantsOf, readSession, threadOfTrack, topOf, type SessionRec } from "./records.js";
 import { docOf } from "./mutations/doc.js";
@@ -209,28 +210,52 @@ export function thread(sql: Sql, p: Principal, sessionId: string, legacy?: boole
   return { rows: shaped(sql, rows, legacy) };
 }
 
-const like = (word: string): string => `%${word.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
-
-/** Rows whose title, former titles or result title contain every word of `q`. */
+/**
+ * Threads by name, former names included, and results by title or what they refer to, that hold every
+ * word of `q`: best match first, then newest, at most `limit` of each kind, so neither crowds out the other.
+ * It reads every name, since only `fold` compares them in every script; whole rows are read for the hits alone.
+ */
 export function search(sql: Sql, p: Principal, q: { q: string; limit?: number; legacy?: boolean }): { rows: Row[] } {
   const limit = Math.min(Math.max(Math.floor(q.limit ?? 50), 1), 50);
-  const words = q.q.toLowerCase().split(/\s+/).filter(Boolean).slice(0, 10);
+  const words = wordsOf(q.q);
   if (words.length === 0) return { rows: [] };
-  const all = (text: string) => words.map(() => `${text} LIKE ? ESCAPE '\\'`).join(" AND ");
-  const likes = words.map(like);
   const rows: (Row & { audience: string })[] = [];
-  const full = () => rows.length >= limit;
+  /** The best `limit` hits `p` may see: who may see one is asked in order, until there are enough. */
+  const best = <T extends { at: number | null }>(all: T[], rankOf: (one: T) => number | null, row: (one: T) => (Row & { audience: string }) | null) => {
+    const hits = all.flatMap((one) => {
+      const by = rankOf(one);
+      return by === null ? [] : [{ one, by }];
+    });
+    hits.sort((a, b) => a.by - b.by || (b.one.at ?? 0) - (a.one.at ?? 0));
+    let n = 0;
+    for (const { one } of hits) {
+      if (n === limit) break;
+      const seen = row(one);
+      if (!seen) continue;
+      rows.push(seen);
+      n++;
+    }
+  };
 
-  const sessionText = "lower(COALESCE(s.title, '') || ' ' || s.former_titles || ' ' || COALESCE(json_extract(s.summary, '$.agentTitle'), '') || ' ' || COALESCE(json_extract(s.summary, '$.title'), ''))";
-  for (const s of sql.exec<SessionRec>(`SELECT s.* FROM session s WHERE COALESCE(s.role, '') != 'actor' AND ${all(sessionText)} ORDER BY COALESCE(s.last_active_at, s.created_at) DESC LIMIT 500`, ...likes)) {
-    if (full()) break;
-    if (seesSession(sql, p, s)) rows.push(sessionRow(sql, s));
-  }
-  for (const r of sql.exec<Raw & { session_id: string }>(`SELECT * FROM result WHERE ${all("lower(COALESCE(title, ''))")} ORDER BY state_at DESC LIMIT 500`, ...likes)) {
-    if (full()) break;
-    const s = readSession(sql, r.session_id);
-    if (s && seesSession(sql, p, s)) rows.push(feedRow("result", r));
-  }
+  best(
+    sql.exec<{ id: string; at: number | null; title: string | null; former: string; agent: string | null; first: string | null }>(
+      "SELECT id, COALESCE(last_active_at, created_at) AS at, title, former_titles AS former, json_extract(summary, '$.agentTitle') AS agent, json_extract(summary, '$.title') AS first FROM session WHERE COALESCE(role, '') != 'actor'",
+    ),
+    (s) => rank(words, s.title ?? s.agent ?? s.first ?? "", [s.agent ?? "", s.first ?? "", ...parse<string[]>(s.former, [])].join(" ")),
+    ({ id }) => {
+      const s = readSession(sql, id);
+      return s && seesSession(sql, p, s) ? sessionRow(sql, s) : null;
+    },
+  );
+  best(
+    sql.exec<{ id: string; at: number | null; session_id: string; kind: string; ref: string; title: string | null }>("SELECT id, state_at AS at, session_id, kind, ref, title FROM result"),
+    (r) => rank(words, r.title ?? "", refWords(r.kind, r.ref)),
+    ({ id, session_id }) => {
+      const s = readSession(sql, session_id);
+      const raw = s && seesSession(sql, p, s) ? sql.exec<Raw>("SELECT * FROM result WHERE id = ?", id)[0] : undefined;
+      return raw ? feedRow("result", raw) : null;
+    },
+  );
   return { rows: shaped(sql, rows, q.legacy) };
 }
 
