@@ -1024,8 +1024,10 @@ function Transcript(props: {
             </div>
           )}
           {rows.length > 0 && (
+            // Every row has its space above it, the first too (taken back here): a row
+            // that stops being the first when earlier ones land keeps its height.
             <div
-              className="relative flex-none"
+              className="relative -mt-4 flex-none"
               style={{ height: v.getTotalSize() }}
             >
               {v.getVirtualItems().map((it) => {
@@ -1035,10 +1037,7 @@ function Transcript(props: {
                     key={it.key}
                     ref={v.measureElement}
                     data-index={it.index}
-                    className={cn(
-                      'absolute top-0 left-0 flex w-full flex-col',
-                      it.index > 0 && 'pt-4',
-                    )}
+                    className="absolute top-0 left-0 flex w-full flex-col pt-4"
                     data-arrived={flash === row.key || undefined}
                     style={{ transform: `translateY(${it.start}px)` }}
                   >
