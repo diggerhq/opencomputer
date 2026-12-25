@@ -300,15 +300,19 @@ const nameOf = (s: SessionRec): string => s.title ?? summaryOf(s).agentTitle ?? 
 /**
  * list_work (design 026 7.3): the threads the caller reaches, each with its parent, state, open needs
  * and results; no conversation text, and no tracks. An agent: the thread it is under, itself and
- * every thread under it. A member: the threads they own that are not in Earlier.
+ * every thread under it. A person's actor: their open threads. A member: the threads they own that are not in Earlier.
  */
 export function overview(sql: Sql, p: Principal): Overview {
   let sessionRows: SessionRec[];
   if (p.kind === "agent") {
     const own = p.session ? readSession(sql, p.session) : null;
     if (!own) return { tracks: [], threads: [] };
-    const above = own.parent_session ? readSession(sql, own.parent_session) : null;
-    sessionRows = [...(above ? [above] : []), own, ...descendantsOf(sql, own.id)].slice(0, 500);
+    if (own.role === "actor") {
+      sessionRows = sql.exec<SessionRec>("SELECT * FROM session WHERE owner = ? AND role IS NULL AND done_at IS NULL AND earlier_at IS NULL ORDER BY COALESCE(last_active_at, created_at) DESC LIMIT 500", own.owner);
+    } else {
+      const above = own.parent_session ? readSession(sql, own.parent_session) : null;
+      sessionRows = [...(above ? [above] : []), own, ...descendantsOf(sql, own.id)].slice(0, 500);
+    }
   } else if (p.kind === "platform") {
     return { tracks: [], threads: [] };
   } else {
@@ -452,6 +456,7 @@ export function age(sql: Sql, now: number): void {
     }
     sql.exec("DELETE FROM occurrence WHERE at < ?", old);
     sql.exec("DELETE FROM op WHERE at < ?", old);
+    sql.exec("DELETE FROM began WHERE at < ?", old);
     sql.exec("DELETE FROM _idem WHERE expires < ?", now);
   });
 }

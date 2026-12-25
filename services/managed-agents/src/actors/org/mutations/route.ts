@@ -1,9 +1,9 @@
 // Sending a message elsewhere (work 182): `say` takes it from the person, `route.answer` is where
-// their actor says it goes, `route.confirm` and `route.correct` are the person's word on that; and
-// `link.add`, the actor's note that two threads concern each other. How it runs: org/actor.ts.
+// their actor says it goes, `route.confirm` and `route.correct` are the person's word on that. A
+// message about the threads themselves is answered by `work.edit` (edit.ts). How it runs: org/actor.ts.
 
-import { byOf } from "../../../auth/principal.js";
-import { actorOn, actorOwner, ask, deliver, hear, holdForConfirm, readRoute, takeBack, targetOf, wider, withdraw, type Person, type Route } from "../actor.js";
+import { byOf, type Principal } from "../../../auth/principal.js";
+import { actorOn, actorOwner, ask, correction, deliver, holdForConfirm, nameOf, readRoute, takeBack, targetOf, wider, withdraw, type Person, type Route, type RouteEdit } from "../actor.js";
 import { placeRefusal } from "../placement.js";
 import { readSession } from "../records.js";
 import type { Tx } from "../tx.js";
@@ -13,6 +13,7 @@ import { isSid, isStr, optStr } from "./args.js";
 import { Changes } from "./changes.js";
 import { markDone } from "./done.js";
 import { applied, refuse, type MutationFn, type MutationRefusal } from "./outcome.js";
+import { runMutation } from "./run.js";
 import type { MutationName } from "./table.js";
 
 const personOf = (edge: EdgeFacts): Person => ({ name: edge.person?.name ?? null, email: edge.person?.email ?? null });
@@ -83,15 +84,21 @@ const routeConfirm: MutationFn = (tx, p, args) => {
   return applied({ sid: to.id, turnId: r.args.turnId });
 };
 
+/** What the actor did instead of delivering is undone, but for what was changed since, which is as the person wants it; what it offered is dismissed. */
+function takeBackEdit(tx: Tx, p: Principal, edit: RouteEdit | undefined): void {
+  if (edit?.op) runMutation(tx, p, "undo", { opId: edit.op, resolution: "rest" });
+  for (const o of edit?.offers ?? []) if (!o.held) runMutation(tx, p, "proposal.dismiss", { proposalId: o.proposalId });
+}
+
 /** "Not that": the person says where it goes, or (nothing said) that it is a thing of its own. */
-const routeCorrect: MutationFn = (tx, p, args, edge) => {
+const routeCorrect: MutationFn = (tx, p, args) => {
   const r = routeOf(tx, isMember(p) ? p.subject : null, args.opId);
   if ("ok" in r) return r;
   // Back to the thread it was written in, which may be another person's that they write to.
   const source = args.to && args.to === r.args.from?.sid ? readSession(tx.sql, r.args.from.sid) : null;
   const where = source && source.role === null && writesSession(tx.sql, p, source) ? { to: source } : whereOf(tx, r.owner, args);
   if ("ok" in where) return where;
-  const { to: was, started, state } = r.args;
+  const { to: was, started, state, edit } = r.args;
   const old = was ? readSession(tx.sql, was) : null;
   const by = byOf(p);
   if ("to" in where && where.to.id === was && state === "sent") return applied({ sid: was, turnId: r.args.turnId });
@@ -112,25 +119,18 @@ const routeCorrect: MutationFn = (tx, p, args, edge) => {
       const ch = new Changes(tx, by);
       markDone(ch, old, "sent elsewhere");
       ch.op({ name: "thread.done", args: { sid: old.id, outcome: "sent elsewhere" }, sessionId: old.id, audience: old.audience });
-    } else takeBack(tx, r);
+    } else if (state === "arranged") takeBackEdit(tx, p, edit);
+    else takeBack(tx, r);
     deliver(tx, r, where, null);
   }
-  const now = "to" in where ? `to ${where.to.id}` : where.under ? `to a new thread under ${where.under.id}` : "to a new thread at the top level";
-  hear(tx, r.owner, { note: `They corrected where a message went. The message began "${r.args.text.slice(0, 200)}"; it had gone to ${was ?? "nowhere yet"}, and they sent it ${now}.` }, personOf(edge));
+  const named = (id: string) => {
+    const s = readSession(tx.sql, id);
+    return s ? `${id} "${nameOf(s).slice(0, 80)}"` : id;
+  };
+  const now = "to" in where ? `to ${named(where.to.id)}` : where.under ? `to a new thread under ${named(where.under.id)}` : "to a new thread at the top level";
+  const had = state === "arranged" ? `you took it as about their threads (${edit?.did ?? "nothing done yet"})` : was ? `it had gone to ${named(was)}` : "it had gone nowhere yet";
+  correction(tx, r.owner, `The message "${r.args.text.slice(0, 200)}": ${had}, and they sent it ${now}.`);
   return applied({ sid: r.args.to, turnId: r.args.turnId });
-};
-
-const linkAdd: MutationFn = (tx, p, args) => {
-  if (!isStr(args.why, 200)) return refuse("invalid_request", "why");
-  const owner = actorOwner(tx.sql, p);
-  const s = owner ? targetOf(tx.sql, owner, args.sid) : null;
-  const to = owner ? targetOf(tx.sql, owner, args.to) : null;
-  if (!s || !to || s.id === to.id) return refuse("not_found");
-  // Said once, whichever way round; an undone link is not made again.
-  const held = tx.sql.exec("SELECT 1 FROM op WHERE name = 'link' AND ((session_id = ? AND json_extract(args, '$.to') = ?) OR (session_id = ? AND json_extract(args, '$.to') = ?)) LIMIT 1", s.id, to.id, to.id, s.id);
-  if (held.length > 0) return refuse("refused", "linked");
-  const op = new Changes(tx, byOf(p)).op({ name: "link", args: { to: to.id, why: args.why }, sessionId: s.id, audience: `member:${owner}` });
-  return applied({ op });
 };
 
 export const ROUTE_MUTATIONS = {
@@ -138,5 +138,4 @@ export const ROUTE_MUTATIONS = {
   "route.answer": routeAnswer,
   "route.confirm": routeConfirm,
   "route.correct": routeCorrect,
-  "link.add": linkAdd,
 } satisfies Partial<Record<MutationName, MutationFn>>;

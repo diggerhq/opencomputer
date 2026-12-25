@@ -77,7 +77,7 @@ export interface MutationArgs {
   "proposal.create": { proposalId: string; kind: "done" | "wrap" | "move" | "edit"; target: string; what: string; args?: Record<string, unknown> };
   "proposal.accept": { proposalId: string };
   "proposal.dismiss": { proposalId: string };
-  undo: { opId: string; resolution?: "force" };
+  undo: { opId: string; resolution?: "force" | "rest" };
   /** Answer a need with one of its options (its index), with words, or both. By anyone who may write to the thread. */
   "need.answer": { needId: string; option?: number; text?: string };
   /** Withdraw a need that no longer matters. By the thread's own agent. */
@@ -90,12 +90,34 @@ export interface MutationArgs {
   say: { text: string; from?: { sid: string; seq?: number } };
   /** The actor's answer: `to` a thread, or a new one `under` one, or neither for a new top-level one. `refused` `too_late` past the deadline. */
   "route.answer": { opId: string; to?: string; under?: string; why?: string };
-  /** The person's go for a message to a thread at work (the op's `state` is `confirm`). */
+  /** The person's go for a message to a thread more people read (the op's `state` is `confirm`). */
   "route.confirm": { opId: string };
   /** The person's "not that": as `route.answer` says where, over what was chosen. */
   "route.correct": { opId: string; to?: string; under?: string };
-  /** Two threads concern each other. By the actor; undone as any op. */
-  "link.add": { sid: string; to: string; why: string };
+  /**
+   * Arrange a person's threads, all of `items` as one op with one Undo. By their actor alone. `opId`: the `route` op
+   * whose message asked for it; without it nobody asked, and only a thread that just began outside the app, and nobody has placed, is put under another.
+   * Each change is answered on its own (`WorkEditResult`). `refused` `too_late` past the route's deadline.
+   */
+  "work.edit": { items: WorkEditItem[]; why: string; opId?: string };
+}
+
+/** One thread in a `work.edit`, and what is to be true of it: under which thread (null: the top level), its name, in Earlier or not, done or not. */
+export interface WorkEditItem {
+  thread: string;
+  under?: string | null;
+  title?: string;
+  earlier?: boolean;
+  done?: boolean;
+}
+export const WORK_EDIT_MAX = 50;
+
+/** What came of one change: `offered` waits for the person's word as a proposal; `refused` says why in `reason`. */
+export interface WorkEditResult {
+  thread: string;
+  change: "under" | "title" | "earlier" | "done";
+  result: "applied" | "offered" | "refused";
+  reason?: string;
 }
 
 /** The `value` of an applied mutation's reply, for those that answer with one a caller reads. */
@@ -104,6 +126,7 @@ export interface MutationValues {
   "thread.ready": { noteId: string };
   /** The `route` op, whose `args` say where it went and why, once that is known. */
   say: { opId: string };
+  "work.edit": { op: string | null; /** Whether the message it was for is answered by it. */ answered: boolean; items: WorkEditResult[] };
 }
 
 export type MutationName = keyof MutationArgs;
@@ -144,7 +167,7 @@ export const MUTATION_ROUTES: Record<MutationName, readonly [method: string, pat
   "route.answer": ["POST", "/work/routes/{opId}/answer"],
   "route.confirm": ["POST", "/work/routes/{opId}/confirm"],
   "route.correct": ["POST", "/work/routes/{opId}/correct"],
-  "link.add": ["POST", "/work/threads/{sid}/links"],
+  "work.edit": ["POST", "/work/edits"],
 };
 
 /**

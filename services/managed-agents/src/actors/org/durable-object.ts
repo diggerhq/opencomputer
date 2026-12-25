@@ -22,7 +22,7 @@ import { type SessionLogRpc } from "../session-log/contract.js";
 import { type SlackRpc } from "../slack/contract.js";
 import { computerSessionId } from "../../host-protocol/session-key.js";
 import { memberId, mintId } from "../../ids/session-ids.js";
-import { heardOf, heardText, overheardTurn, ROUTE_DUE, routesDue } from "./actor.js";
+import { begunOf, begunText, begunTold, begunTurn, ROUTE_DUE, routesDue } from "./actor.js";
 import { cursor } from "../../durable/cursor.js";
 import * as feeds from "./feed.js";
 import * as repositories from "./repository.js";
@@ -223,21 +223,22 @@ export class OrgDurableObject extends DurableObject<OrgEnv> implements OrgRpc {
         const cause = from.length === 1 ? `report:${from[0]}` : "platform:report";
         return this.send("SessionLog.accept", { sessionId, id: body.id, kind: "turn", body: { input: text, ifBusy: "queue" }, cause });
       }
-      case "Actor.hear": {
-        // What the person said since the actor last heard, read from the logs now (org/actor.ts).
-        const { actor, upTo, rows } = heardOf(sql, body.owner as string);
-        if (!actor) return void sql.exec("DELETE FROM heard WHERE owner = ?", body.owner);
+      case "Actor.began": {
+        // Threads that began outside the app with no place: each one's first message, read from its log now (org/actor.ts).
+        const { actor, rows } = begunOf(sql, body.owner as string);
         const said: string[] = [];
-        for (const h of rows) {
-          let text = h.note;
-          if (text === null && h.sessionId) {
-            const page = await this.out.log(h.sessionId).events({ after: cursor.encode("e", [h.epoch, h.seq - 1]), limit: 1 }, platformPrincipal(this.org));
-            text = page.ok ? heardText(sql, h, page.events[0]) : null;
-          }
+        const told: string[] = [];
+        for (const b of actor ? rows : []) {
+          const page = await this.out.log(b.sessionId).events({ after: cursor.encode("e", [b.epoch, b.seq - 1]), limit: 1 }, platformPrincipal(this.org));
+          // Its log could not be read: with the next that begin.
+          if (!page.ok) continue;
+          told.push(b.sessionId);
+          const text = begunText(sql, b, page.events[0]);
           if (text) said.push(text);
         }
-        if (said.length > 0) await this.send("SessionLog.accept", { sessionId: actor, id: body.id, kind: "turn", body: { input: overheardTurn(sql, body.owner as string, said), ifBusy: "queue" }, cause: "platform:overheard" });
-        sql.exec("DELETE FROM heard WHERE owner = ? AND n <= ?", body.owner, upTo);
+        if (actor && said.length > 0) await this.send("SessionLog.accept", { sessionId: actor, id: body.id, kind: "turn", body: { input: begunTurn(sql, body.owner as string, said), ifBusy: "queue" }, cause: "platform:began" });
+        if (actor) begunTold(sql, body.owner as string, told, Date.now());
+        else for (const b of rows) sql.exec("DELETE FROM began WHERE session_id = ?", b.sessionId);
         return;
       }
       case "Slack.notify": {

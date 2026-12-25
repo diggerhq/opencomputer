@@ -1,7 +1,6 @@
 // The thread mutations of spec 39 and design 026 5.4: rename, place, done, reopen, keep, ready,
 // attention, writers, delete. A row the caller may not see or change is `not_found`.
 
-import { actorOwner, placedByPerson, targetOf } from "../actor.js";
 import { byOf, type Principal } from "../../../auth/principal.js";
 import { isPerson } from "../audience.js";
 import { parse } from "../parse-json.js";
@@ -51,18 +50,11 @@ const threadPlace: MutationFn = (tx, p, args, edge) => {
     if (trackId !== null && !isTid(trackId)) return refuse("invalid_request", "parent");
     if (trackId !== null && !(parent = threadOfTrack(tx.sql, trackId))) return refuse("not_found");
   }
-  // A person's actor (org/actor.ts) acts on their threads, which it sees no other way.
-  const actor = actorOwner(tx.sql, p);
-  const theirs = actor === null ? null : targetOf(tx.sql, actor, args.sid);
-  const t = theirs ? { s: theirs } : threadOf(tx, p, args.sid);
+  const t = threadOf(tx, p, args.sid);
   if (isRefusal(t)) return t;
   const { s } = t;
 
-  if (actor !== null) {
-    // It places what nobody has: a top-level thread, once.
-    if (!theirs || (parent && !targetOf(tx.sql, actor, parent.id))) return refuse("not_found");
-    if (s.parent_session !== null || placedByPerson(tx.sql, s) || tx.sql.exec("SELECT 1 FROM op WHERE session_id = ? AND name = 'thread.place' LIMIT 1", s.id).length > 0) return refuse("refused", "user_set");
-  } else if (p.kind === "agent") {
+  if (p.kind === "agent") {
     // It moves itself and what is under it, to under itself or a thread under it, to the top level, or
     // to another top-level thread of the same owner (where it may also start one).
     const into = parent === null || reach(tx.sql, p, parent) === "act" || (parent.parent_session === null && parent.owner === s.owner);

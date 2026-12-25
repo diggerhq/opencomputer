@@ -106,8 +106,8 @@ function setAccess(tx: Tx, s: SessionRec, wanted: SessionAccess): void {
     for (const [table, column] of moves) {
       const keys = FEED_TABLES[table] as readonly string[];
       const key = keys[keys.length - 1]!;
-      // What the person sent elsewhere, and their actor's links, name other threads: they stay theirs alone.
-      const own = table === "op" ? " AND name NOT IN ('route', 'link')" : "";
+      // What the person sent elsewhere names other threads: it stays theirs alone.
+      const own = table === "op" ? " AND name <> 'route'" : "";
       const moved = tx.sql.exec<{ id: string }>(`UPDATE ${table} SET audience = ?, version = ? WHERE ${column} = ? AND audience = ?${own} RETURNING ${key} AS id`, rows.audience, tx.version(), s.id, s.audience);
       for (const row of moved) tx.gone(table, row.id, [s.audience]);
     }
@@ -323,6 +323,8 @@ export function patchSession(sql: Sql, now: number, p: Principal, id: string, pa
     // A person it is shared with uses it but changes nothing of it: its title, archive, metadata and settings are its owner's.
     const fields = patch.title !== undefined || patch.archived !== undefined || patch.metadata !== undefined || patch.settings !== undefined;
     if (fields && isMember(p) && !ownsSession(p, s)) return ownerOnly("Only the session's owner can rename, archive or change its settings.");
+    // An agent changes only what it acts on, and its parent, as `reach` has it; one that merely reads a thread changes nothing of it.
+    if (fields && p.kind === "agent" && !["act", "tell"].includes(reach(sql, p, s) ?? "")) return notFound();
     const done = s.done_at;
     let refused: Refusal | null = null;
     // All or nothing: one refused part undoes the parts before it.

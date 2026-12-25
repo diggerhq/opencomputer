@@ -115,7 +115,7 @@ export function KeysSheet() {
           <label htmlFor="file-for-me" className="min-w-0 flex-1">
             <span className="block font-medium">File things for me</span>
             <span className="text-muted-foreground text-meta block">
-              A model reads each message you send and puts new threads where they belong. Adds Elsewhere beside Send, for what is not for the thread you are in.
+              Adds Elsewhere beside Send, for what is not for the thread you are in: a model finds the right thread, starts one, or moves and names your threads as you ask. It also puts threads you start from Slack or the API where they belong.
             </span>
           </label>
           <Switch id="file-for-me" checked={actor} onCheckedChange={(v) => surface.setActor(v)} />

@@ -2,10 +2,10 @@
 //
 // It applies the op's inverse if every field in the op's `fields` still has the value the op gave
 // it, or already the value the inverse gives it; otherwise it is `refused` `changed` with `would` (what a reversal would now do), and
-// `resolution: 'force'` does it anyway. The reversal is itself an op, named `undo`. An op from
+// `resolution: 'force'` does it anyway, and `'rest'` leaves the rows changed since as they are and puts the others back. The reversal is itself an op, named `undo`. An op from
 // before threads had parents (work 174 5.1 rule 23) has no inverse over today's rows: `no_inverse`.
 
-import { actorOwner, hear } from "../actor.js";
+import { actorOwner, correction } from "../actor.js";
 import { parse } from "../parse-json.js";
 import { placeRefusal } from "../placement.js";
 import { readSession } from "../records.js";
@@ -64,7 +64,7 @@ function drift(tx: Tx, plan: Plan): Values[] {
 const undo: MutationFn = (tx, p: Principal, args) => {
   const { opId, resolution } = args;
   if (typeof opId !== "string" || !/^op_[0-9A-Za-z]{4,40}$/.test(opId)) return refuse("invalid_request", "opId");
-  if (resolution !== undefined && resolution !== null && resolution !== "force") return refuse("invalid_request", "resolution");
+  if (resolution !== undefined && resolution !== null && resolution !== "force" && resolution !== "rest") return refuse("invalid_request", "resolution");
   const op = tx.sql.exec<OpRec>("SELECT * FROM op WHERE id = ?", opId)[0];
   if (!op) return refuse("not_found");
   if (p.kind !== "platform" && !(isMember(p) && ownerOf(tx, op) === p.subject)) return refuse("not_found");
@@ -81,11 +81,15 @@ const undo: MutationFn = (tx, p: Principal, args) => {
   if (op.version <= things || rows.some((rk) => !TABLES.has(split(rk)[0]))) return refuse("refused", "no_inverse");
 
   const changed = drift(tx, plan);
-  if (changed.length > 0 && resolution !== "force") return refuse("refused", "changed", { would: changed });
+  const theirs = new Set(resolution === "rest" ? changed.map((c) => c.row as string) : []);
+  const inverse = Object.entries(plan.inverse.rows).filter(([rk]) => !theirs.has(rk));
+  if (changed.length > 0 && resolution !== "force" && !(resolution === "rest" && inverse.length > 0)) return refuse("refused", "changed", { would: changed });
 
   const by = byFor(p, args);
   const ch = new Changes(tx, by);
-  for (const [rk, values] of Object.entries(plan.inverse.rows)) {
+  // Every thread that goes back under another leaves its place first: two that had changed places would else be under each other on the way.
+  for (const [rk, values] of inverse) if (split(rk)[0] === "session" && typeof values.parent_session === "string") ch.set("session", split(rk)[1], { parent_session: null });
+  for (const [rk, values] of inverse) {
     const [table, key] = split(rk);
     const back = { ...values };
     // Where it was may be gone, or under it by now: then it goes to the top level.
@@ -102,7 +106,7 @@ const undo: MutationFn = (tx, p: Principal, args) => {
   }
   const sessionId = op.session_id && readSession(tx.sql, op.session_id) ? op.session_id : null;
   const actor = op.by.startsWith("agent:") && isMember(p) ? actorOwner(tx.sql, { ...p, kind: "agent", session: op.by.slice(6) }) : null;
-  if (actor) hear(tx, actor, { note: `They undid what you did: ${op.name} ${op.args} on thread ${op.session_id}.` }, { name: null, email: null });
+  if (actor) correction(tx, actor, `They undid this change of yours: ${op.args.slice(0, 600)}`);
   const id = ch.op({ name: "undo", args: { opId: op.id, resolution: resolution ?? null }, sessionId, audience: op.audience });
   return applied({ op: id });
 };

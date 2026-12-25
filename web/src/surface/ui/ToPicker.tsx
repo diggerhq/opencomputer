@@ -17,6 +17,7 @@ export function ToPicker({
   onPick,
   onPicked,
   canNest,
+  label = 'Not that',
 }: {
   // The thread it was written in; null when that was home.
   from: string | null
@@ -25,6 +26,7 @@ export function ToPicker({
   onPicked: () => void
   // A thread may go under that one (the depth allows it).
   canNest: boolean
+  label?: string
 }) {
   const surface = useSurface()
   const [open, setOpen] = useState(false)
@@ -36,7 +38,7 @@ export function ToPicker({
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
         <Button variant="ghost" size="sm" onKeyDown={keep} className="text-muted-foreground h-7 px-2 text-xs font-normal">
-          Not that
+          {label}
         </Button>
       </PopoverTrigger>
       <PopoverContent

@@ -15,10 +15,10 @@ export const WAKE_DEBOUNCE_MS = 20_000;
  */
 export const NOTICE_RETRY_MS = [1_000, 2_000, 5_000, 15_000, 30_000, 60_000, 60_000, 60_000];
 
-/** How long a person's actor has to say where a message goes (work 182); after it, a new thread. Provisional: the runner's own wake is not measured yet. */
-export const ROUTE_DEADLINE_MS = 15_000;
-/** What an actor overhears waits this long for more of it, then goes as one turn. */
-export const HEARD_DEBOUNCE_MS = 5_000;
+/** How long a person's actor has to say where a message goes (work 182); after it, a new thread. Room for a look at a thread or two. Provisional: the runner's own wake is not measured yet. */
+export const ROUTE_DEADLINE_MS = 25_000;
+/** A thread that began waits this long for others, then the person's actor is told of them in one turn. */
+export const BEGAN_DEBOUNCE_MS = 5_000;
 
 // Attachments (work 126, section 8): the limits Org owns. The count per message is the edge's and the SDK's.
 /** Bytes of one attachment: well under what a store takes in one PUT (5 GiB). */

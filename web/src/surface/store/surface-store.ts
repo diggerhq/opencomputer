@@ -719,7 +719,7 @@ export function createSurface(o: SurfaceOptions) {
     dropRoute(opId: string) {
       set({ routesSeen: [...get().routesSeen.slice(-49), opId] })
     },
-    // The person's actor hears what they send, and Elsewhere is offered. Off until they turn it on.
+    // Turns the person's actor on or off: Elsewhere is offered while it is on. Off until they turn it on.
     setActor(on: boolean) {
       mutate('pref.set', { key: 'actor', value: on })
     },

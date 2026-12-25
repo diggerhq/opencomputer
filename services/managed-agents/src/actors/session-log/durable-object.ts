@@ -130,7 +130,7 @@ export const INBOX_TEXT_CHARS = 280;
 /** An append during a running turn writes the summary slot when it was last written longer ago than this. */
 export const SLOT_REFRESH_MS = 30_000;
 /** What a person's actor is woken with (org/actor.ts). */
-const ACTOR_CAUSES = new Set(["platform:asked", "platform:overheard"]);
+const ACTOR_CAUSES = new Set(["platform:asked", "platform:began"]);
 /** The events that count as occurrences when appended (spec 35.2). */
 const OCCURRENCES = new Set(["message.received", "ask.opened", "ask.closed", "turn.completed", "turn.failed", "turn.cancelled"]);
 const SWEEP_PURPOSE = "sweep";
@@ -500,9 +500,9 @@ export class SessionLogDurableObject extends DurableObject<SessionLogEnv> implem
     this.putAccess(access);
   }
 
-  /** Kept only if its revision is newer than the one held. */
-  private putAccess(access: Access) {
-    if (this.access?.agents && access.revision <= this.access.revision) return;
+  /** Kept only if its revision is newer than the one held; `reread`, or the same: who reads a thread can change with no change to it. */
+  private putAccess(access: Access, reread = false) {
+    if (this.access?.agents && (reread ? access.revision < this.access.revision : access.revision <= this.access.revision)) return;
     const agents = access.agents ?? [];
     this.sql.exec(
       "INSERT OR REPLACE INTO access (k, owner, audience, writers, readers, machine, revision, agents) VALUES (1, ?, ?, ?, ?, ?, ?, ?)",
@@ -560,10 +560,27 @@ export class SessionLogDurableObject extends DurableObject<SessionLogEnv> implem
     return this.access;
   }
 
+  /**
+   * `accessFor`, when `p` may read; else null. An agent the held copy refuses is judged once more by
+   * Org's rows as they are now: a person's actor may read every thread of theirs, and the logs of
+   * those from before it were not told (org/access.ts).
+   */
+  private async readFor(p: Principal): Promise<Access | null> {
+    const access = await this.accessFor(p);
+    const sessionId = this.sessionId();
+    if (!access || !sessionId) return null;
+    if (mayRead(p, access, sessionId)) return access;
+    if (p.kind !== "agent") return null;
+    const now = await this.peers.org(p.org).access(sessionId);
+    if (!now || !mayRead(p, now, sessionId)) return null;
+    this.putAccess(now, true);
+    return now;
+  }
+
   /** Live's lease on this log's events (spec 40.4): the head cursor and the machine that serves the session, or null when `p` may not read. */
   async watch(p: Principal, until: number): Promise<{ head: string; machine: string } | null> {
-    const access = await this.accessFor(p);
-    if (!access || !mayRead(p, access, this.sessionId()!)) return null;
+    const access = await this.readFor(p);
+    if (!access) return null;
     if (until > this.meta.watchedUntil) {
       const next = { ...this.meta, watchedUntil: until };
       this.saveMeta(next);
@@ -1564,8 +1581,8 @@ export class SessionLogDurableObject extends DurableObject<SessionLogEnv> implem
 
   /** A read's gate: `not_found` to a principal that may not read, then `minSeq`, at once (the client retries). */
   private async admit(minSeq: number | undefined, p: Principal): Promise<LogReadRefusal | null> {
-    const access = await this.accessFor(p);
-    if (!access || !mayRead(p, access, this.sessionId()!)) return { ok: false, error: "not_found" };
+    const access = await this.readFor(p);
+    if (!access) return { ok: false, error: "not_found" };
     if (minSeq !== undefined && this.meta.ack < minSeq) return { ok: false, error: "unavailable", lastSeq: this.meta.ack, retryAfterMs: UNAVAILABLE_RETRY_AFTER_MS };
     return null;
   }

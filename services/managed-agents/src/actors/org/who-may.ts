@@ -37,10 +37,11 @@ export const isOwnSession = (p: Principal, sessionId: string): boolean => p.kind
 
 /**
  * What an agent may do with a thread (design 026 5.6), the one rule every tool and read uses:
- * `act` on itself and every thread under it; `tell` its parent; nothing else, which every caller
- * answers as `not_found`.
+ * `act` on itself and every thread under it; `tell` its parent; a person's actor may `arrange` every
+ * thread of theirs, which is to read it and to move it by `work.edit`, and nothing that `act` allows;
+ * nothing else, which every caller answers as `not_found`.
  */
-export function reach(sql: Sql, p: Principal, s: Pick<SessionRec, "id" | "parent_session">): "act" | "tell" | null {
+export function reach(sql: Sql, p: Principal, s: Pick<SessionRec, "id" | "parent_session">): "act" | "tell" | "arrange" | null {
   if (p.kind !== "agent" || !p.session) return null;
   if (p.session === s.id) return "act";
   const seen = new Set([s.id]);
@@ -50,7 +51,9 @@ export function reach(sql: Sql, p: Principal, s: Pick<SessionRec, "id" | "parent
     up = sql.exec<{ parent_session: string | null }>("SELECT parent_session FROM session WHERE id = ?", up)[0]?.parent_session ?? null;
   }
   const own = sql.exec<{ parent_session: string | null }>("SELECT parent_session FROM session WHERE id = ?", p.session)[0];
-  return own?.parent_session === s.id ? "tell" : null;
+  if (own?.parent_session === s.id) return "tell";
+  const theirs = sql.exec("SELECT 1 FROM actor a JOIN session s ON s.owner = a.owner WHERE a.session_id = ? AND s.id = ? AND s.role IS NULL", p.session, s.id);
+  return theirs.length > 0 ? "arrange" : null;
 }
 
 /**

@@ -33,6 +33,16 @@ describe('receipts', () => {
     expect(ids([waits, ...sent], 'cs_a')).toEqual(['op_w', 'op_2', 'op_3', 'op_4'])
   })
 
+  it('one about their threads is history like one sent, until Not that sends it on', () => {
+    const edit = { op: 'op_e', did: 'Moved 2 threads', offers: [], left: null }
+    const o = op('op_1', { state: 'arranged', to: null, turnId: null, edit })
+    expect(ids([o], 'cs_a')).toEqual(['op_1'])
+    expect(ids([{ ...o, at: NOW - 61 * 60_000 }], 'cs_a')).toEqual([])
+    const [after] = shown(rowsOf(o), wrote('route.correct', { opId: 'op_1', to: 'cs_c' }))
+    expect(after).toMatchObject({ state: 'sent', to: 'cs_c' })
+    expect(after.edit).toBeUndefined()
+  })
+
   it('follow the person at once: looking, sent, sent elsewhere', () => {
     expect(shown(emptyRows(), wrote('say', { text: 'hi', from: { sid: 'cs_a', seq: 4 } }))).toMatchObject([{ text: 'hi', state: 'asking', from: 'cs_a' }])
     expect(shown(rowsOf(op('op_1', { state: 'confirm' })), wrote('route.confirm', { opId: 'op_1' }))).toMatchObject([{ state: 'sent', to: 'cs_b' }])
@@ -48,12 +58,12 @@ describe('in the threads', () => {
     expect(sentFrom([op('op_1', { to: 'cs_a' })], 'tn_1')).toBeNull()
   })
 
-  it('a link is a line in both, with a way there and an undo', () => {
+  it('a change to several threads is a line in each it moved or named, undone together', () => {
     const names = { thread: (id: string) => ({ cs_a: 'Build', cs_b: 'Node' })[id] ?? '' }
-    const link = { ...op('op_l', {}, { name: 'link', by: 'agent:cs_actor' }), args: { to: 'cs_b', why: 'Both change the image' } }
-    expect(opLines([link], { sessionId: 'cs_a' }, names)).toMatchObject([{ text: 'Related to **Node** · Both change the image', open: 'cs_b', undo: 'op_l' }])
-    expect(opLines([link], { sessionId: 'cs_b' }, names)).toMatchObject([{ text: 'Related to **Build** · Both change the image', open: 'cs_a' }])
-    expect(opLines([link], { sessionId: 'cs_c' }, names)).toEqual([])
-    expect(opLines([{ ...link, undoneBy: 'op_u' }], { sessionId: 'cs_a' }, names)).toMatchObject([{ undo: undefined, undone: true }])
+    const items = [{ thread: 'cs_a', under: 'cs_b' }, { thread: 'cs_a', title: 'Image' }, { thread: 'cs_c', earlier: true }]
+    const edit = { ...op('op_e', {}, { name: 'work.edit', by: 'agent:cs_actor', sessionId: null }), args: { items, why: 'As you asked' } }
+    expect(opLines([edit], { sessionId: 'cs_a' }, names)).toMatchObject([{ text: 'Moved under **Node** · Renamed to **Image** · with 1 other thread', undo: 'op_e' }])
+    expect(opLines([edit], { sessionId: 'cs_c' }, names)).toEqual([])
+    expect(opLines([{ ...edit, undoneBy: 'op_u' }], { sessionId: 'cs_a' }, names)).toMatchObject([{ undo: undefined, undone: true }])
   })
 })

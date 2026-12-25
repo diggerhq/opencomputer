@@ -6,6 +6,7 @@
 // value }` for `session`, `need` and `proposal` rows; in `fields` the values the op gave, in
 // `inverse` the values before it. So the Undo of a Done restores exactly what that Done closed.
 
+import { recheckSources } from "../actor.js";
 import { trackLeft } from "../legacy-projection.js";
 import { descendantsOf, readSession } from "../records.js";
 import { summaryOf, working } from "../summary.js";
@@ -50,6 +51,8 @@ export class Changes {
     tx.sql.exec(`UPDATE ${table} SET ${columns.map((c) => `${c} = ?`).join(", ")} WHERE id = ?`, ...columns.map((c) => values[c] ?? null), key);
     tx.stamp(table, key);
 
+    // Somebody has said where it goes: it is no longer its person's actor's to place unasked (org/actor.ts).
+    if (table === "session" && "parent_session" in values) tx.sql.exec("DELETE FROM began WHERE session_id = ?", key);
     if (table === "session" && "parent_session" in values && (row.parent_session ?? null) !== (values.parent_session ?? null)) {
       // Who reaches it, and everything under it, follows from where it is.
       tx.sendAccess(key);
@@ -59,6 +62,7 @@ export class Changes {
         tx.stamp("session", under.id);
       }
       for (const parent of [row.parent_session, values.parent_session]) if (typeof parent === "string") tx.sendAccess(parent);
+      recheckSources(tx, key);
       tx.thing(key);
     }
     if (table === "session" && "done_at" in values && values.done_at !== null && values.done_at !== undefined && (row.done_at ?? null) === null) {

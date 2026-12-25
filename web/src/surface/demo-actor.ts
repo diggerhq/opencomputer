@@ -1,4 +1,4 @@
-import type { OpRow, Row, ServerFrame, SessionRow } from '@opencomputer/sdk/computer'
+import type { OpRow, ProposalRow, Row, ServerFrame, SessionRow } from '@opencomputer/sdk/computer'
 
 // The person's actor in the demo host (work 182): what is sent Elsewhere is placed by a word or two of
 // it, and the feed says where, as the server's `route` op does. Nothing here is a rule of the server.
@@ -65,11 +65,37 @@ export function demoActor(o: {
     }, AT_WORK_MS)
   }
 
+  // "Move …": two threads go under another, and the done one is offered.
+  const inverse = new Map<string, SessionRow[]>()
+  const offers = new Map<string, ProposalRow>()
+  const arrange = (id: string) => {
+    const under = 'cs_zt3hr4eb8m5m5zp7'
+    const moved = ['cs_demo0taxrules00', 'cs_demo0bucket0000'].map((sid) => sessions.get(sid)!)
+    const edit = `op_demoedit${version}`
+    inverse.set(edit, moved)
+    const rows = moved.map((s) => ({ ...s, version: next(), parentSession: under, position: Date.now() }))
+    for (const s of rows) sessions.set(s.id, s)
+    const node = sessions.get('cs_demo0nodeup0000')!
+    const offer: ProposalRow = { kind: 'proposal', id: `prp_demo${version}`, version: next(), type: 'done', target: node.id, by: 'agent:cs_demo_actor', what: 'Mark this done', args: {}, state: 'open', at: Date.now() } as unknown as ProposalRow
+    offers.set(offer.id, offer)
+    const change = op(edit, next(), 'work.edit', null, { items: rows.map((s) => ({ thread: s.id, under })), why: 'As you asked' }, 'agent:cs_demo_actor')
+    ops.set(edit, change)
+    const name = (s: SessionRow) => s.title ?? s.agentTitle ?? ''
+    route(id, { state: 'arranged', why: 'As you asked', edit: { op: edit, did: `Moved 2 threads under “${name(sessions.get(under)!)}”`, offers: [{ proposalId: offer.id, kind: 'done', what: `Mark “${name(node)}” done` }], left: null } }, [...rows, offer, change])
+  }
+  const putBack = (edit: string) => {
+    const rows = inverse.get(edit)!.map((s) => ({ ...s, version: next() }))
+    for (const s of rows) sessions.set(s.id, s)
+    inverse.delete(edit)
+    const undone = { ...ops.get(edit)!, version: next(), undoneBy: `op_undo${version}` }
+    ops.set(edit, undone)
+    push([...rows, undone])
+  }
+
   return {
-    // Rows the recording does not have: it is on, and it has linked two threads.
+    // Rows the recording does not have: it is on.
     rows: (): Row[] => [
       { kind: 'pref', id: 'actor', version: 1, member: ME, key: 'actor', value: true },
-      { ...op('op_demo_link', 1, 'link', 'cs_0pmnvt9w0pba00an', { to: 'cs_demo0nodeup0000', why: 'Both change the build image' }, 'agent:cs_demo_actor'), at: Date.parse('2026-11-26T19:00:00Z') },
     ],
     // The reply to a write it knows; null for another.
     write(method: string, path: string, body: Record<string, unknown>): Record<string, unknown> | null {
@@ -95,6 +121,7 @@ export function demoActor(o: {
         ops.set(id, row)
         queueMicrotask(() => push([row]))
         setTimeout(() => {
+          if (/^(move|put|tidy|clean)\b/i.test(text)) return arrange(id)
           const p = PLACES.find((x) => x.said.test(text) && x.to !== from?.sid)
           if (p?.shared) route(id, { state: 'confirm', to: p.to, why: p.why })
           else if (p) deliver(id, p.to, null, p.why, p.atWork)
@@ -103,9 +130,24 @@ export function demoActor(o: {
         }, ASKED_MS)
         return { opId: id, version: v }
       }
+      const undo = /^\/work\/ops\/([^/]+)\/undo$/.exec(path)
+      if (undo && inverse.has(undo[1])) {
+        putBack(undo[1])
+        return { version }
+      }
+      const accept = /^\/work\/proposals\/([^/]+)\/accept$/.exec(path)
+      const offered = accept && offers.get(accept[1])
+      if (offered) {
+        const s = { ...sessions.get(offered.target)!, version: next(), doneAt: new Date().toISOString(), doneBy: `user:${ME}` as const }
+        sessions.set(s.id, s)
+        push([s, { ...offered, version: next(), state: 'accepted' }])
+        return { version }
+      }
       const m = /^\/work\/routes\/([^/]+)\/(confirm|correct)$/.exec(path)
       const was = m && ops.get(m[1])
       if (!m || !was) return null
+      const edit = was.args.edit as { op: string } | undefined
+      if (edit && inverse.has(edit.op)) putBack(edit.op)
       if (m[2] === 'confirm') deliver(was.id, was.args.to as string, null, was.args.why as string)
       else deliver(was.id, (body.to as string | undefined) ?? null, (body.under as string | undefined) ?? null, null)
       return { version }

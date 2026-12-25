@@ -9,13 +9,25 @@ export interface RouteView {
   // The thread it was written in, and the one it went to (or waits for a yes to go to).
   from: string | null
   to: string | null
-  state: 'asking' | 'confirm' | 'sent'
+  // `arranged`: it was about their threads themselves, and `edit` is what was done.
+  state: 'asking' | 'confirm' | 'sent' | 'arranged'
   // A new thread was started for it.
   started: boolean
   why: string | null
   turnId: string | null
   // Sent to a thread at work, whose agent has not come to it yet.
   waits?: boolean
+  edit?: RouteEdit
+}
+
+// What a message asked of the person's threads came to, in the server's words.
+export interface RouteEdit {
+  // The op one Undo takes back; null when all of it waits for their word.
+  op: string | null
+  did: string | null
+  // Open proposals: each waits for their yes.
+  offers: { proposalId: string; kind: 'done' | 'move'; what: string }[]
+  left: string | null
 }
 
 type RouteArgs = Omit<RouteView, 'id' | 'at' | 'from'> & { from: { sid: string } | null }
@@ -40,8 +52,8 @@ export function receipts(ops: Iterable<OpRow>, sid: string | null, seen: readonl
     else if (r.from === sid && sid && !seen.includes(r.id) && now - r.at < SHOWN_MS) out.push(r)
   }
   out.sort((a, b) => a.at - b.at)
-  const waiting = out.filter((r) => r.state !== 'sent')
-  return [...out.filter((r) => r.state === 'sent').slice(-SHOWN), ...waiting].sort((a, b) => a.at - b.at)
+  const over = (r: RouteView) => r.state === 'sent' || r.state === 'arranged'
+  return [...out.filter(over).slice(-SHOWN), ...out.filter((r) => !over(r))].sort((a, b) => a.at - b.at)
 }
 
 // The thread the message of turn `turn` was sent from.

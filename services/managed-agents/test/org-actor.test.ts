@@ -4,7 +4,7 @@ import { migrate } from "../src/durable/migrations.js";
 import { sqlOf, type Sql } from "../src/durable/sql.js";
 import { type Principal } from "../src/auth/principal.js";
 import type { Summary } from "../src/actors/session-log/contract.js";
-import type { MutateReply, MutateRequest, SummaryPub } from "../src/actors/org/contract.js";
+import type { MutateReply, MutateRequest } from "../src/actors/org/contract.js";
 import { STEPS } from "../src/actors/org/schema.js";
 import { emptySummary } from "../src/actors/org/summary.js";
 import { transact } from "../src/actors/org/tx.js";
@@ -12,7 +12,11 @@ import { removeSession } from "../src/actors/org/mutations/remove-session.js";
 import { readSession } from "../src/actors/org/records.js";
 import { createSession, listSessions, patchSession } from "../src/actors/org/sessions.js";
 import { acceptSummary, feed, mutate } from "../src/actors/org/feed.js";
-import { heardOf, heardText, routesDue, type RouteArgs } from "../src/actors/org/actor.js";
+import { overview } from "../src/actors/org/work.js";
+import { accessOf } from "../src/actors/org/access.js";
+import { reach } from "../src/actors/org/who-may.js";
+import type { WorkEditItem, WorkEditResult } from "../src/actors/org/mutations/table.js";
+import { begunOf, begunText, begunTold, begunTurn, routesDue, type RouteArgs } from "../src/actors/org/actor.js";
 
 /** A person's actor and what is sent elsewhere (work 182), on a real Durable Object's storage. */
 
@@ -85,10 +89,22 @@ const hears = (sql: Sql, id: string, at: number) => {
   acceptSummary(sql, at, { sessionId: id, revision: rev, summary: { ...emptySummary({}, "First words"), revision: rev } as Summary, occurrences: [{ epoch: 1, seq: rev, kind: "message.received", by: "user:usr_a", at }] });
 };
 
+const corrected = (sql: Sql, who = "usr_a") => sql.exec<{ what: string }>("SELECT what FROM correction WHERE owner = ? ORDER BY n", who).map((r) => r.what);
+/** The actor arranges threads: for the message `opId`, or unasked. */
+const edit = (sql: Sql, items: WorkEditItem[], opId?: string, why = "As you asked") => send(sql, agent(actorId(sql)), "work.edit", { items, why, ...(opId ? { opId } : {}) });
+const edited = (sql: Sql, items: WorkEditItem[], opId?: string) => value<{ op: string | null; answered: boolean; items: WorkEditResult[] }>(edit(sql, items, opId));
+const proposals = (sql: Sql) => sql.exec<{ id: string; kind: string; target: string; state: string; by: string }>("SELECT id, kind, target, state, by FROM proposal ORDER BY rowid");
+
 /** The thread's log says how it is. */
 const reports = (sql: Sql, id: string, summary: Partial<Summary>) => {
   rev += 1;
   acceptSummary(sql, Date.now(), { sessionId: id, revision: rev, summary: { ...emptySummary({}, "First words"), ...summary, revision: rev } as Summary, occurrences: [] });
+};
+
+/** The thread runs its first message, `by` its person outside the app. */
+const begins = (sql: Sql, id: string, by = "user:usr_a") => {
+  rev += 1;
+  acceptSummary(sql, Date.now(), { sessionId: id, revision: rev, summary: { ...emptySummary({}, "First words"), activeTurnId: "tn_1", revision: rev } as Summary, occurrences: [{ epoch: 1, seq: 7, kind: "message.received", by, at: Date.now() }] });
 };
 
 describe("say", () => {
@@ -251,7 +267,7 @@ describe("route.correct", () => {
       expect(turnsOwed(sql)).toContainEqual(expect.objectContaining({ sessionId: U, kind: "cancel", body: { turnId } }));
       expect(turnsOwed(sql).filter((t) => t.sessionId === sid(3))[0]).toMatchObject({ body: { input: "Also fix the login page" } });
       expect(sql.exec("SELECT session_id FROM sent_from")).toEqual([{ session_id: sid(3) }]);
-      expect(heardOf(sql, "usr_a").rows[0]!.note).toContain("corrected");
+      expect(corrected(sql)).toEqual([expect.stringMatching(new RegExp(`Also fix the login page.*${U}.*${sid(3)}`))]);
     });
   });
 
@@ -431,65 +447,382 @@ describe("a correction", () => {
   });
 });
 
-describe("what it overhears", () => {
-  const said = (sql: Sql, by = "user:usr_a") => {
-    const pub: SummaryPub = { sessionId: T, revision: 5, summary: { ...emptySummary({}, "First words"), revision: 5 } as Summary, occurrences: [{ epoch: 1, seq: 7, kind: "message.received", by, at: Date.now() }] };
-    acceptSummary(sql, Date.now(), pub);
+describe("work.edit, for a message", () => {
+  const four = (sql: Sql) => {
+    on(sql);
+    for (const i of [1, 2, 3, 4]) seedThread(sql, sid(i), "usr_a", { agentTitle: `Thread ${i}` });
   };
-  it("is the person's messages, only while it is on", async () => {
+
+  it("moves, names and puts away several threads as one op, which one Undo takes back", async () => {
     await withOrg((sql) => {
-      seedThread(sql, T);
-      said(sql);
-      expect(heardOf(sql, "usr_a").rows).toEqual([]);
-    });
-    await withOrg((sql) => {
-      on(sql);
-      seedThread(sql, T);
-      said(sql);
-      const { actor, rows } = heardOf(sql, "usr_a");
-      expect(actor).toBe(actorId(sql));
-      expect(rows).toEqual([expect.objectContaining({ sessionId: T, epoch: 1, seq: 7 })]);
-      expect(heardText(sql, rows[0]!, { data: { input: "Hello" } })).toContain("Hello");
+      four(sql);
+      const id = say(sql, { text: "Put 2 and 3 under 1, call 2 Login, and 4 away" });
+      const done = edited(sql, [{ thread: U, under: T, title: "Login" }, { thread: sid(3), under: T }, { thread: sid(4), earlier: true }], id);
+      expect(done.items.map((i) => [i.thread, i.change, i.result])).toEqual([[U, "under", "applied"], [U, "title", "applied"], [sid(3), "under", "applied"], [sid(4), "earlier", "applied"]]);
+      expect(session(sql, U)).toMatchObject({ parent_session: T, title: "Login", title_by: "user:usr_a", placed_by: "user:usr_a" });
+      expect(session(sql, sid(4)).earlier_at).not.toBeNull();
+      expect(route(sql, id)).toMatchObject({ state: "arranged", to: null, edit: { op: done.op, offers: [], left: null, did: "Moved 2 threads under “Thread 1”, renamed “Thread 2” to “Login”, put “Thread 4” in Earlier" } });
+
+      expect(refusal(send(sql, B, "undo", { opId: done.op })).code).toBe("not_found");
+      value(send(sql, A, "undo", { opId: done.op }));
+      expect(session(sql, U)).toMatchObject({ parent_session: null, title: null });
+      expect(session(sql, sid(3)).parent_session).toBeNull();
+      expect(session(sql, sid(4)).earlier_at).toBeNull();
+      expect(corrected(sql)).toHaveLength(1);
     });
   });
-  it("is no agent's message", async () => {
+
+  it("is the message's answer: no new thread at the deadline, and no second answer", async () => {
+    await withOrg((sql) => {
+      four(sql);
+      const id = say(sql);
+      edited(sql, [{ thread: U, under: T }], id);
+      transact(sql, Date.now() + 60_000, (tx) => routesDue(tx));
+      expect(sql.exec("SELECT 1 FROM session WHERE role IS NULL")).toHaveLength(4);
+      expect(refusal(answer(sql, id, { to: U }))).toMatchObject({ reason: "too_late" });
+      expect(refusal(edit(sql, [{ thread: sid(3), under: T }], id))).toMatchObject({ reason: "too_late" });
+    });
+  });
+
+  it("leaves the message to be delivered when nothing came of it", async () => {
+    await withOrg((sql) => {
+      four(sql);
+      const id = say(sql);
+      expect(edited(sql, [{ thread: U, under: null }, { thread: sid(9), under: T }], id)).toEqual({
+        op: null,
+        answered: false,
+        items: [
+          { thread: U, change: "under", result: "refused", reason: "already" },
+          { thread: sid(9), change: "under", result: "refused", reason: "not_found" },
+        ],
+      });
+      expect(route(sql, id).state).toBe("asking");
+      value(answer(sql, id, { to: U }));
+      expect(route(sql, id)).toMatchObject({ state: "sent", to: U });
+    });
+  });
+
+  it("only offers Done, on the proposal its own agent made when there is one", async () => {
+    await withOrg((sql) => {
+      four(sql);
+      value(send(sql, agent(U), "proposal.create", { proposalId: "prp_0000000000000001", kind: "done", target: U, what: "Fixed the login page", args: {} }));
+      const id = say(sql);
+      const done = edited(sql, [{ thread: U, done: true }, { thread: sid(3), done: true }], id);
+      expect(done).toMatchObject({ op: null, items: [{ result: "offered" }, { result: "offered" }] });
+      expect(session(sql, U).done_at).toBeNull();
+      expect(proposals(sql).map((p) => [p.target, p.kind, p.state])).toEqual([[U, "done", "open"], [sid(3), "done", "open"]]);
+      expect(proposals(sql)[0]!.by).toBe(`agent:${U}`);
+      const { edit: e, state } = route(sql, id);
+      expect(state).toBe("arranged");
+      expect(e!.offers.map((o) => o.what)).toEqual(["Mark “Thread 2” done", "Mark “Thread 3” done"]);
+      value(send(sql, A, "proposal.accept", { proposalId: e!.offers[1]!.proposalId }));
+      expect(session(sql, sid(3)).done_at).not.toBeNull();
+    });
+  });
+
+  it("offers a move to where more people read, which an Undo could not take back", async () => {
     await withOrg((sql) => {
       on(sql);
-      seedThread(sql, T);
-      said(sql, `agent:${U}`);
-      expect(heardOf(sql, "usr_a").rows).toEqual([]);
+      seedThread(sql, T, "usr_a", {}, "org");
+      seedThread(sql, U, "usr_a", {}, "member:usr_a");
+      const id = say(sql, { from: undefined });
+      expect(edited(sql, [{ thread: U, under: T }], id)).toMatchObject({ op: null, items: [{ result: "offered" }] });
+      expect(session(sql, U).parent_session).toBeNull();
+      value(send(sql, A, "proposal.accept", { proposalId: route(sql, id).edit!.offers[0]!.proposalId }));
+      expect(session(sql, U).parent_session).toBe(T);
+    });
+  });
+
+  it("puts nothing in Earlier that is at work or waits on them, and no thread under a done one or itself", async () => {
+    await withOrg((sql) => {
+      four(sql);
+      seedThread(sql, sid(5), "usr_a", busy);
+      value(send(sql, A, "thread.done", { sid: sid(4) }));
+      sql.exec("UPDATE session SET blocked = 1 WHERE id = ?", sid(3));
+      const id = say(sql);
+      const { items } = edited(sql, [{ thread: sid(5), earlier: true }, { thread: sid(3), earlier: true }, { thread: U, under: sid(4) }, { thread: T, under: T }], id);
+      expect(items.map((i) => [i.result, i.reason])).toEqual([["refused", "working"], ["refused", "waits_on_them"], ["refused", "under_done"], ["refused", "cycle"]]);
+    });
+  });
+
+  it("reopens a done thread it was asked to bring back", async () => {
+    await withOrg((sql) => {
+      four(sql);
+      value(send(sql, A, "thread.done", { sid: U }));
+      edited(sql, [{ thread: U, done: false }], say(sql));
+      expect(session(sql, U).done_at).toBeNull();
+    });
+  });
+
+  it("is for the person's own actor and their own threads", async () => {
+    await withOrg((sql) => {
+      four(sql);
+      on(sql, "usr_b");
+      seedThread(sql, sid(6), "usr_b", {}, "org");
+      const id = say(sql);
+      const items = [{ thread: U, under: T }];
+      for (const p of [A, agent(T)]) expect(refusal(send(sql, p, "work.edit", { items, why: "x", opId: id })).code).toBe("not_found");
+      value(send(sql, B, "say", { text: "Mine" }));
+      expect(refusal(send(sql, agent(actorId(sql, "usr_b")), "work.edit", { items, why: "x", opId: id })).code).toBe("not_found");
+      expect(edited(sql, [{ thread: sid(6), title: "Mine" }, { thread: U, under: sid(6) }, { thread: actorId(sql), title: "Me" }], id).items.map((i) => i.reason)).toEqual(["not_found", "under_not_found", "not_found"]);
+      for (const bad of [[], [{ thread: "x" }], [{ thread: U, title: " " }], [{ thread: U, done: "yes" }]]) expect(refusal(edit(sql, bad as never, id)).code).toBe("invalid_request");
+    });
+  });
+
+  it("takes what was so already as an answer", async () => {
+    await withOrg((sql) => {
+      four(sql);
+      const id = say(sql);
+      expect(edited(sql, [{ thread: U, under: null }], id)).toMatchObject({ op: null, answered: true });
+      expect(route(sql, id)).toMatchObject({ state: "arranged", edit: { did: null, left: "Left “Thread 2” as it was: it was so already" } });
+    });
+  });
+
+  it("swaps a thread and the one under it, whatever the order, and Undo swaps them back", async () => {
+    await withOrg((sql) => {
+      four(sql);
+      value(send(sql, A, "thread.place", { sid: T, parent: sid(4) }));
+      value(send(sql, A, "thread.place", { sid: U, parent: T }));
+      const { op, items } = edited(sql, [{ thread: T, under: U }, { thread: U, under: sid(4) }], say(sql));
+      expect(items.map((i) => i.result)).toEqual(["applied", "applied"]);
+      expect([session(sql, T).parent_session, session(sql, U).parent_session]).toEqual([U, sid(4)]);
+      value(send(sql, A, "undo", { opId: op }));
+      expect([session(sql, T).parent_session, session(sql, U).parent_session]).toEqual([sid(4), T]);
+    });
+  });
+
+  it("puts away only its person's threads, and what it brings back does not age again at once", async () => {
+    await withOrg((sql) => {
+      four(sql);
+      seedThread(sql, sid(6), "usr_b", {}, "org");
+      sql.exec("UPDATE session SET parent_session = ? WHERE id = ?", U, sid(6));
+      edited(sql, [{ thread: U, earlier: true }], say(sql));
+      expect(session(sql, U).earlier_at).not.toBeNull();
+      expect(session(sql, sid(6)).earlier_at).toBeNull();
+      edited(sql, [{ thread: U, earlier: false }], say(sql));
+      expect(session(sql, U)).toMatchObject({ earlier_at: null, brought_back_at: expect.any(Number) });
+    });
+  });
+
+  it("“Not that” leaves what was changed since, and the thread's own word that it is done", async () => {
+    await withOrg((sql) => {
+      four(sql);
+      value(send(sql, agent(sid(3)), "proposal.create", { proposalId: "prp_0000000000000001", kind: "done", target: sid(3), what: "Fixed the login page", args: {} }));
+      const id = say(sql);
+      edited(sql, [{ thread: U, title: "Login" }, { thread: sid(4), under: T }, { thread: sid(3), done: true }], id);
+      value(send(sql, A, "thread.rename", { sid: U, title: "Sign in" }));
+      value(send(sql, A, "route.correct", { opId: id }));
+      expect(session(sql, U).title).toBe("Sign in");
+      expect(session(sql, sid(4)).parent_session).toBeNull();
+      expect(proposals(sql).map((p) => p.state)).toEqual(["open"]);
+      expect(route(sql, id)).toMatchObject({ state: "sent", started: true });
+      expect(route(sql, id).edit).toBeUndefined();
+    });
+  });
+
+  it("is taken back by “Not that”, offers too, and the words are delivered", async () => {
+    await withOrg((sql) => {
+      four(sql);
+      const id = say(sql);
+      edited(sql, [{ thread: U, under: T }, { thread: sid(3), done: true }], id);
+      value(send(sql, A, "route.correct", { opId: id, to: sid(4) }));
+      expect(session(sql, U).parent_session).toBeNull();
+      expect(proposals(sql).map((p) => p.state)).not.toContain("open");
+      expect(route(sql, id)).toMatchObject({ state: "sent", to: sid(4) });
+      expect(turnsOwed(sql).filter((t) => t.sessionId === sid(4))[0]).toMatchObject({ body: { input: "Also fix the login page" } });
+      expect(corrected(sql).at(-1)).toContain("you took it as about their threads");
+      // It is told so the next time it is asked, and nobody else's is.
+      say(sql, { text: "And another" });
+      const input = turnsOwed(sql).filter((t) => t.sessionId === actorId(sql)).at(-1)!.body.input!;
+      expect(input).toContain("What they have put right before");
+      expect(corrected(sql, "usr_b")).toEqual([]);
     });
   });
 });
 
-describe("what it does unasked", () => {
-  it("links two threads, which the person undoes and it does not repeat", async () => {
+describe("who reads what the actor moves", () => {
+  const G = sid(7);
+  /** P, for its person alone, under G, which others read. */
+  const nested = (sql: Sql) => {
+    on(sql);
+    seedThread(sql, G, "usr_a", {}, "org");
+    seedThread(sql, T, "usr_a", {}, "member:usr_a");
+    seedThread(sql, U, "usr_a", {}, "member:usr_a");
+    value(send(sql, A, "thread.place", { sid: T, parent: G }));
+  };
+
+  it("counts the threads above the one it goes under", async () => {
+    await withOrg((sql) => {
+      nested(sql);
+      const id = say(sql, { from: undefined });
+      expect(edited(sql, [{ thread: U, under: T }], id)).toMatchObject({ op: null, answered: true, items: [{ result: "offered" }] });
+      expect(session(sql, U).parent_session).toBeNull();
+      expect(route(sql, id).edit!.offers[0]!.what).toContain("which changes who can read them");
+    });
+  });
+
+  it("asks before words go to a thread under one others read, and starts none there", async () => {
+    await withOrg((sql) => {
+      nested(sql);
+      const id = say(sql, { from: undefined });
+      value(answer(sql, id, { to: T }));
+      expect(route(sql, id)).toMatchObject({ state: "confirm", to: T });
+      const other = say(sql, { from: undefined });
+      value(answer(sql, other, { under: T }));
+      expect(session(sql, route(sql, other).to!)).toMatchObject({ parent_session: null, audience: "member:usr_a" });
+    });
+  });
+
+  it("offers to put a shared thread under a private one, whose Doc its readers would read", async () => {
+    await withOrg((sql) => {
+      nested(sql);
+      seedThread(sql, sid(3), "usr_a", {}, "org");
+      expect(edited(sql, [{ thread: sid(3), under: U }], say(sql, { from: undefined })).items[0]!.result).toBe("offered");
+      // And one that has a shared thread under it.
+      value(send(sql, A, "thread.place", { sid: sid(3), parent: U }));
+      seedThread(sql, sid(4), "usr_a", {}, "member:usr_a");
+      expect(edited(sql, [{ thread: U, under: sid(4) }], say(sql, { from: undefined })).items[0]!.result).toBe("offered");
+    });
+  });
+
+  it("does not let an agent under a shared thread read where its words came from, nor one moved there since", async () => {
+    await withOrg((sql) => {
+      nested(sql);
+      const S = sid(3);
+      seedThread(sql, S, "usr_a", {}, "member:usr_a");
+      const first = say(sql, { from: { sid: S, seq: 1 } });
+      value(answer(sql, first, { to: T }));
+      value(send(sql, A, "route.confirm", { opId: first }));
+      expect(sql.exec("SELECT 1 FROM sent_from")).toEqual([]);
+
+      seedThread(sql, sid(4), "usr_a", {}, "member:usr_a");
+      value(send(sql, A, "thread.place", { sid: sid(4), parent: U }));
+      value(answer(sql, say(sql, { from: { sid: S, seq: 1 } }), { to: sid(4) }));
+      expect(sql.exec("SELECT 1 FROM sent_from")).toHaveLength(1);
+      value(send(sql, A, "thread.place", { sid: U, parent: G }));
+      expect(sql.exec("SELECT 1 FROM sent_from")).toEqual([]);
+    });
+  });
+});
+
+describe("work.edit, unasked", () => {
+  it("only puts a thread nobody has placed under another, and not again once undone", async () => {
+    await withOrg((sql) => {
+      on(sql);
+      for (const s of [T, U, sid(3), sid(4)]) seedThread(sql, s);
+      for (const s of [U, sid(3)]) begins(sql, s);
+      const { op, items } = edited(sql, [{ thread: U, under: T, title: "Mine", earlier: true, done: true }]);
+      expect(items.map((i) => [i.change, i.result, i.reason])).toEqual([["under", "applied", undefined], ["title", "refused", "not_asked"], ["earlier", "refused", "not_asked"], ["done", "refused", "not_asked"]]);
+      expect(session(sql, U)).toMatchObject({ parent_session: T, placed_by: `agent:${actorId(sql)}` });
+      expect(edited(sql, [{ thread: U, under: sid(3) }]).items[0]!.reason).toBe("not_yours_to_place");
+      value(send(sql, A, "undo", { opId: op }));
+      expect(edited(sql, [{ thread: U, under: T }]).items[0]!.reason).toBe("not_yours_to_place");
+      value(send(sql, A, "thread.place", { sid: sid(3), parent: T }));
+      value(send(sql, A, "thread.place", { sid: sid(3), parent: null }));
+      expect(edited(sql, [{ thread: sid(3), under: T }]).items[0]!.reason).toBe("not_yours_to_place");
+      // One that did not just begin has always been where its person left it.
+      expect(edited(sql, [{ thread: sid(4), under: T }]).items[0]!.reason).toBe("not_yours_to_place");
+    });
+  });
+
+  it("leaves one its person was asked to have at the top level", async () => {
     await withOrg((sql) => {
       on(sql);
       seedThread(sql, T);
       seedThread(sql, U);
-      say(sql);
-      const me = agent(actorId(sql));
-      const { op } = value<{ op: string }>(send(sql, me, "link.add", { sid: T, to: U, why: "Both change the login page" }));
-      value(send(sql, A, "undo", { opId: op }));
-      expect(heardOf(sql, "usr_a").rows[0]!.note).toContain("undid");
-      expect(refusal(send(sql, me, "link.add", { sid: U, to: T, why: "again" }))).toMatchObject({ reason: "linked" });
-      expect(refusal(send(sql, agent(T), "link.add", { sid: T, to: U, why: "x" })).code).toBe("not_found");
+      begins(sql, U);
+      expect(edited(sql, [{ thread: U, under: null }], say(sql)).items[0]!.reason).toBe("already");
+      expect(edited(sql, [{ thread: U, under: T }]).items[0]!.reason).toBe("not_yours_to_place");
     });
   });
 
-  it("places a thread nobody placed, and none that a person did; and cannot say Done", async () => {
+  it("puts nothing where more people read it", async () => {
     await withOrg((sql) => {
       on(sql);
-      for (const s of [T, U, sid(3)]) seedThread(sql, s);
+      seedThread(sql, T, "usr_a", {}, "org");
+      seedThread(sql, U, "usr_a", {}, "member:usr_a");
+      begins(sql, U);
+      expect(edited(sql, [{ thread: U, under: T }])).toMatchObject({ op: null, items: [{ reason: "changes_who_reads" }] });
+      expect(proposals(sql)).toEqual([]);
+    });
+  });
+});
+
+describe("what it may touch otherwise", () => {
+  it("reads every thread of its person's, and nothing of another's; changes none but by its own tools", async () => {
+    await withOrg((sql) => {
+      on(sql);
+      seedThread(sql, T, "usr_a", {}, "member:usr_a");
+      seedThread(sql, U, "usr_b", {}, "org");
       say(sql);
       const me = agent(actorId(sql));
-      value(send(sql, me, "thread.place", { sid: U, parent: T }));
-      expect(session(sql, U).parent_session).toBe(T);
+      expect(reach(sql, me, session(sql, T) as never)).toBe("arrange");
+      expect(reach(sql, me, session(sql, U) as never)).toBeNull();
+      expect(accessOf(sql, T)!.readers).toContain(`agent:${actorId(sql)}`);
+      expect(accessOf(sql, U)!.readers).not.toContain(`agent:${actorId(sql)}`);
+      expect((overview(sql, me).threads as { id: string }[]).map((t) => t.id)).toEqual([T]);
+      for (const [name, args] of [["thread.done", {}], ["thread.rename", { title: "Mine" }], ["thread.place", { parent: null }]] as const) expect(send(sql, me, name, { sid: T, ...args })).toHaveProperty("error");
+      for (const patch of [{ title: "Mine" }, { archived: true }, { metadata: { a: "b" } }]) expect(patchSession(sql, Date.now(), me, T, patch as never)).toMatchObject({ ok: false });
+      expect(session(sql, T)).toMatchObject({ title: null, done_at: null });
+    });
+  });
+});
+
+describe("a thread that begins elsewhere", () => {
+  const begun = (sql: Sql) => begunOf(sql, "usr_a").rows.map((r) => r.sessionId);
+
+  it("is told to the person's actor, once, with its first words", async () => {
+    await withOrg((sql) => {
+      on(sql);
+      seedThread(sql, T);
+      seedThread(sql, U);
+      begins(sql, T);
+      begins(sql, T);
+      const { actor, rows } = begunOf(sql, "usr_a");
+      expect(actor).toBe(actorId(sql));
+      expect(rows).toEqual([{ sessionId: T, epoch: 1, seq: 7 }]);
+      expect(sql.exec("SELECT 1 FROM _owed WHERE call = 'Actor.began'")).toHaveLength(1);
+      const text = begunText(sql, rows[0]!, { data: { input: "Fix the login page" } })!;
+      expect(begunTurn(sql, "usr_a", [text])).toMatch(new RegExp(`${T}[^]*Fix the login page[^]*${U}`));
+      // Placed meanwhile: nothing to say.
+      value(send(sql, A, "thread.place", { sid: T, parent: U }));
+      expect(begunText(sql, rows[0]!, { data: { input: "Fix the login page" } })).toBeNull();
+    });
+  });
+
+  it("is told in more than one turn when many begin, none of them twice", async () => {
+    await withOrg((sql) => {
+      on(sql);
+      const all = Array.from({ length: 25 }, (_, i) => sid(i + 10));
+      for (const s of all) {
+        seedThread(sql, s);
+        begins(sql, s);
+      }
+      const first = begun(sql);
+      expect(first.length).toBeLessThan(25);
+      sql.exec("DELETE FROM _owed WHERE call = 'Actor.began'");
+      transact(sql, Date.now(), () => begunTold(sql, "usr_a", first, Date.now()));
+      expect(sql.exec("SELECT 1 FROM _owed WHERE call = 'Actor.began'")).toHaveLength(1);
+      expect([...first, ...begun(sql)].sort()).toEqual(all);
+      // Told of already, and still its to place.
+      expect(edited(sql, [{ thread: first[0]!, under: first[1]! }]).items[0]!.result).toBe("applied");
+    });
+  });
+
+  it("is nothing to it when it is off, or the thread is an agent's, placed, or not new", async () => {
+    await withOrg((sql) => {
+      seedThread(sql, T);
+      begins(sql, T);
+      expect(begun(sql)).toEqual([]);
+      expect(sql.exec("SELECT 1 FROM actor")).toEqual([]);
+      on(sql);
+      begins(sql, T); // it ran before
+      seedThread(sql, U);
+      begins(sql, U, `agent:${T}`);
+      seedThread(sql, sid(3));
       value(send(sql, A, "thread.place", { sid: sid(3), parent: T }));
-      expect(refusal(send(sql, me, "thread.place", { sid: sid(3), parent: null })).reason).toBe("user_set");
-      expect(send(sql, me, "thread.done", { sid: U })).toHaveProperty("error");
-      expect(send(sql, me, "thread.rename", { sid: U, title: "Mine" })).toHaveProperty("error");
+      begins(sql, sid(3));
+      expect(begun(sql)).toEqual([]);
     });
   });
 });

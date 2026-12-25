@@ -252,7 +252,10 @@ function actorTables(sql: Sql): void {
   sql.exec("CREATE TABLE IF NOT EXISTS actor (owner TEXT PRIMARY KEY, session_id TEXT NOT NULL UNIQUE)");
   // Beside a `route` op: as whom its words are delivered, and until when the actor may answer.
   sql.exec("CREATE TABLE IF NOT EXISTS route (op_id TEXT PRIMARY KEY, owner TEXT NOT NULL, principal TEXT NOT NULL, person TEXT NOT NULL, deadline INTEGER, at INTEGER NOT NULL)");
-  sql.exec("CREATE TABLE IF NOT EXISTS heard (n INTEGER PRIMARY KEY AUTOINCREMENT, owner TEXT NOT NULL, session_id TEXT, epoch INTEGER, seq INTEGER, note TEXT, at INTEGER NOT NULL)");
+  // Threads begun outside the app with no place, which the actor is yet to be told of; and where their first message is.
+  sql.exec("CREATE TABLE IF NOT EXISTS began (session_id TEXT PRIMARY KEY, owner TEXT NOT NULL, epoch INTEGER NOT NULL, seq INTEGER NOT NULL, at INTEGER NOT NULL, told INTEGER NOT NULL DEFAULT 0)");
+  // What the person put right of what the actor did: the latest are in each of its turns.
+  sql.exec("CREATE TABLE IF NOT EXISTS correction (n INTEGER PRIMARY KEY AUTOINCREMENT, owner TEXT NOT NULL, what TEXT NOT NULL, at INTEGER NOT NULL)");
   // Where a message sent elsewhere came from: the thread it went to may read that one.
   sql.exec("CREATE TABLE IF NOT EXISTS sent_from (session_id TEXT NOT NULL, from_session TEXT NOT NULL, from_seq INTEGER, at INTEGER NOT NULL, PRIMARY KEY (session_id, from_session))");
   // Words sent to a thread at work, whose turn has not begun: what its agent is told when it does. `back`: they were taken back since.

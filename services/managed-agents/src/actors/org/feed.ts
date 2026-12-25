@@ -11,7 +11,7 @@ import { runMutation } from "./mutations/run.js";
 import { FEED_KINDS, FEED_TABLES, type FeedTable } from "./schema.js";
 import { isPerson } from "./audience.js";
 import { crockfordId } from "../../ids/crockford.js";
-import { hear, waitedFor } from "./actor.js";
+import { began, waitedFor } from "./actor.js";
 import { closeNeeds, replyNotice } from "./needs.js";
 import { forClient, rowOf } from "./feed-rows.js";
 import { LEGACY_KINDS, LEGACY_SESSION_WHERE, legacyCounts, legacyTables, project, projectGone } from "./legacy-projection.js";
@@ -46,7 +46,7 @@ function snapshotWhere(table: FeedTable, now: number, legacy: boolean): { sql: s
       return { sql: `target NOT IN ${earlier}`, args: [] };
     case "op":
       // A message sent elsewhere that is not delivered yet is always there: its receipt is the only way to it.
-      return { sql: `(((session_id IS NULL OR session_id NOT IN ${earlier}) AND at > ?) OR (name = 'route' AND json_extract(args, '$.state') <> 'sent'))`, args: [now - DAY_MS] };
+      return { sql: `(((session_id IS NULL OR session_id NOT IN ${earlier}) AND at > ?) OR (name = 'route' AND json_extract(args, '$.state') IN ('asking', 'confirm')))`, args: [now - DAY_MS] };
     default:
       return { sql: "1", args: [] };
   }
@@ -270,6 +270,8 @@ export function acceptSummary(sql: Sql, now: number, pub: SummaryPub): { accepte
     tx.stamp("session", s.id);
 
     waitedFor(tx, s.id, next);
+    // Before this the thread had run nothing: a message now is its first.
+    const first = before.lastTurn === null && before.activeTurnId === null;
     let any = false;
     let reply = false;
     let person: string | null = null;
@@ -279,8 +281,7 @@ export function acceptSummary(sql: Sql, now: number, pub: SummaryPub): { accepte
       any ||= written;
       const said = written && o.kind === "message.received" && isPerson(o.by);
       reply ||= said;
-      // A person's own message, wherever they sent it: their actor hears it.
-      if (said && s.role === null) hear(tx, o.by!.slice("user:".length), { sessionId: s.id, epoch: o.epoch, seq: o.seq }, o.by === `user:${s.owner}` ? { name: s.owner_name, email: s.owner_email } : { name: null, email: null });
+      if (said && first && o.by === `user:${s.owner}`) began(tx, s, o);
       if (said) {
         person = o.by;
         saidAt = Math.max(saidAt, o.at);

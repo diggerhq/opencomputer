@@ -21,7 +21,7 @@ import { NAME_RULE } from './harness/title.js';
 export const LIST_PAGE = 80;
 
 /** A thread as `GET /work/overview` lists it: today's fields, and those 026 7.3 adds (`parent`, `state`, `needs`). */
-interface Listed {
+export interface Listed {
   id: string;
   title?: string;
   parent?: string | null;

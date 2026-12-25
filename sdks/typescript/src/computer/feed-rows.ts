@@ -221,7 +221,7 @@ export interface OpRow extends RowBase<"op"> {
   at: number;
   by: By;
   /** A mutation's name; `route`, where a message sent Elsewhere went (work 182); or `link`, two threads that concern each other. */
-  name: MutationName | "route" | "link";
+  name: MutationName | "route";
   args: Record<string, unknown>;
   inverse: unknown;
   fields: unknown;

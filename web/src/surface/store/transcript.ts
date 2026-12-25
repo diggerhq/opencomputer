@@ -472,20 +472,24 @@ export function opLines(
 ): Item[] {
   const out: Item[] = []
   for (const op of ops) {
-    // Two threads the person's actor says concern each other (work 182): said in both.
-    if (op.name === 'link') {
-      const { to, why } = op.args as { to: string; why: string }
-      const other = op.sessionId === where.sessionId ? to : to === where.sessionId ? op.sessionId : null
-      if (other)
+    // The person's actor changed several threads at once (work 182): said in each, and undone together.
+    if (op.name === 'work.edit') {
+      const { items } = op.args as { items: { thread: string; under?: string | null; title?: string }[] }
+      const said = items.flatMap((i) => {
+        if (i.thread !== where.sessionId) return []
+        if (i.under !== undefined) return [i.under ? `Moved under **${names.thread(i.under)}**` : 'Moved out to the top']
+        return i.title ? [`Renamed to **${i.title}**`] : []
+      })
+      const others = new Set(items.map((i) => i.thread)).size - 1
+      if (said.length)
         out.push({
           kind: 'line',
           key: op.id,
-          text: `Related to **${names.thread(other)}** · ${why}`,
+          text: `${said.join(' · ')}${others ? ` · with ${others} other thread${others === 1 ? '' : 's'}` : ''}`,
           tone: 'muted',
           at: new Date(op.at).toISOString(),
           undo: op.undoneBy ? undefined : op.id,
           undone: !!op.undoneBy,
-          open: other,
         })
       continue
     }
