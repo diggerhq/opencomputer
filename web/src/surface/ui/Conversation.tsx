@@ -40,7 +40,7 @@ import { MessageAttachments, SessionScope } from './Attachments'
 import { FileItem } from './FileItem'
 import { I } from './icons'
 import { copyFrom } from './copy'
-import { at, following, type Seen } from './follow'
+import { at, following, stillHeight, type Seen } from './follow'
 import { Mk } from './Mark'
 import { MEASURE } from './pane-classes'
 import { PullLink } from './PullLink'
@@ -954,10 +954,20 @@ function Transcript(props: {
   const remember = (el: HTMLDivElement, end: boolean) =>
     places.set(sid, { top: el.scrollTop, end, sizes: v.measurementsCache })
   const [, redraw] = useReducer((n: number) => n + 1, 0)
+  // The still page (follow.ts), from the first message that arrives here with
+  // the reader at the end; a conversation just opened sits at its end. Once a reply reaches the foot of the view the page stays where it is and
+  // the reply runs on below, unless the reader follows it there.
+  const list = useRef<HTMLDivElement>(null)
+  const still = useRef<{ key?: string; on: boolean; over: boolean }>({ on: false, over: false })
   // The list is told where it is now, not by the scroll event: it takes that
   // for a reader's scroll, and corrects the rows' heights a frame late.
   const toEnd = (el: HTMLDivElement) => {
-    el.scrollTop = el.scrollHeight
+    // Rows still gliding to their place make the pane look taller than it is:
+    // the end is where they will be.
+    const box = still.current.on ? list.current : null
+    el.scrollTop = box
+      ? box.offsetTop - el.offsetTop + box.offsetHeight + parseFloat(getComputedStyle(el).paddingBottom) - el.clientHeight
+      : el.scrollHeight
     if (v.scrollOffset !== el.scrollTop) {
       v.scrollOffset = el.scrollTop
       redraw()
@@ -965,11 +975,67 @@ function Transcript(props: {
     seen.current = at(el)
     remember(el, true)
   }
+  // Whether the next message takes the reader to it from above the end: the page
+  // left the end for them, or they sent it, and they have not scrolled since.
+  const take = useRef(false)
+  const sent = useRef<string | undefined>(undefined)
+  // Makes the room under the last message; true when that message is new.
+  const makeRoom = (el: HTMLDivElement): boolean => {
+    const box = list.current
+    if (!box || !convo.loaded) return false
+    let i = rows.length - 1
+    while (i >= 0 && rows[i].item?.kind !== 'user') i--
+    const key = rows[i]?.key
+    const was = still.current
+    const fresh = key !== was.key
+    if (fresh) {
+      // A thread's first message, still being answered, is new as it opens.
+      const first = i === 0 && items.some((it) => it.kind === 'work' && !it.settled)
+      if (take.current) pin(true)
+      take.current = false
+      const on = was.on || (pinned.current && (was.key !== undefined || first))
+      still.current = { key, on, over: false }
+    }
+    const row = v.measurementsCache[i]
+    if (!row || !still.current.on) return false
+    const css = getComputedStyle(el)
+    // The rows' own part of the view: without its padding, and with the space
+    // above the first row, which is taken back.
+    const view =
+      el.clientHeight -
+      parseFloat(css.paddingTop) -
+      parseFloat(css.paddingBottom) -
+      parseFloat(getComputedStyle(box).marginTop)
+    const least = stillHeight(row, view)
+    box.style.minHeight = `${least}px`
+    const over = v.getTotalSize() > least + 1
+    if (over && !still.current.over) {
+      still.current.over = true
+      if (!fresh && pinned.current) {
+        pin(false)
+        take.current = true
+      }
+    }
+    // Steps folding to one line can bring the end back into view.
+    if (!over && pinned.current) still.current.over = false
+    return fresh
+  }
+  // The page turning to a new message: the rows start where they were.
+  const glide = (from: number, el: HTMLDivElement) => {
+    const by = el.scrollTop - from
+    if (by < 2 || by > el.clientHeight || reduced()) return
+    list.current?.animate(
+      [{ transform: `translateY(${by}px)` }, { transform: 'translateY(0)' }],
+      { duration: 280, easing: 'cubic-bezier(0.2, 0, 0, 1)' },
+    )
+  }
   // Whether the reader has left the end or come back to it since last seen.
   // Every render looks first, since the virtualizer re-renders on a scroll
   // before the pane's own scroll handler runs.
   const look = (el: HTMLDivElement) => {
     const now = at(el)
+    if (now.view === seen.current.view && now.top !== seen.current.top)
+      take.current = false
     pin(following(pinned.current, seen.current, now))
     seen.current = now
   }
@@ -1011,8 +1077,6 @@ function Transcript(props: {
   useLayoutEffect(() => {
     const el = ref.current
     if (!el) return
-    const grew = el.scrollHeight - height.current
-    height.current = el.scrollHeight
     look(el)
     const last = items[items.length - 1]
     // The person's own new message takes them to it.
@@ -1025,11 +1089,22 @@ function Transcript(props: {
     )
       pin(true)
     lastKey.current = last?.key
+    const mine = waiting.filter((w) => w.state === 'sending').pop()?.key
+    if (mine && mine !== sent.current) {
+      sent.current = mine
+      take.current = true
+    }
+    const turned = makeRoom(el)
+    const grew = el.scrollHeight - height.current
+    height.current = el.scrollHeight
     const first = rows[0]?.key
     const above = firstKey.current !== undefined && first !== firstKey.current
     firstKey.current = first
-    if (pinned.current) toEnd(el)
-    else if (above) {
+    if (pinned.current) {
+      const from = el.scrollTop
+      toEnd(el)
+      if (turned) glide(from, el)
+    } else if (above) {
       el.scrollTop += grew
       seen.current = at(el)
       remember(el, false)
@@ -1037,11 +1112,17 @@ function Transcript(props: {
     earlier(el)
   })
 
+  const room = useRef(makeRoom)
+  useLayoutEffect(() => {
+    room.current = makeRoom
+  })
+
   // The pane changing size (a growing composer, a layout change) keeps the end in view.
   useEffect(() => {
     const el = ref.current
     if (!el || typeof ResizeObserver === 'undefined') return
     const ro = new ResizeObserver(() => {
+      room.current(el)
       if (pinned.current) toEnd(el)
     })
     ro.observe(el)
@@ -1127,6 +1208,7 @@ function Transcript(props: {
             // Every row has its space above it, the first too (taken back here): a row
             // that stops being the first when earlier ones land keeps its height.
             <div
+              ref={list}
               className="relative -mt-4 flex-none"
               style={{ height: v.getTotalSize() }}
             >

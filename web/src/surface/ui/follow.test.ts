@@ -2,7 +2,7 @@
 // back down by the next render (131).
 
 import { describe, expect, it } from 'vitest'
-import { following, type Seen } from './follow'
+import { following, stillHeight, type Seen } from './follow'
 
 const s = (top: number, bottom: number, view = 400): Seen => ({
   top,
@@ -41,5 +41,16 @@ describe('following', () => {
 
   it('follows again on reaching the end', () => {
     expect(following(false, s(700, 100), s(800, 0))).toBe(true)
+  })
+})
+
+describe('stillHeight', () => {
+  it('puts a message at the top, with one view from it', () => {
+    expect(stillHeight({ start: 1000, size: 60 }, 500)).toBe(1500)
+  })
+
+  it('leaves most of the view for the reply under a long message', () => {
+    // Its last 200px show; the other 300 are the reply's.
+    expect(stillHeight({ start: 1000, size: 600 }, 500)).toBe(1900)
   })
 })
