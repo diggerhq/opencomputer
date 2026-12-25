@@ -529,13 +529,11 @@ html:has(.surface) :where(p, li, h1, h2, h3) {
     font-size: 1rem;
   }
 }
-/* A toast is set in the surface's type, not sonner's own. */
-html:has(.surface) [data-sonner-toaster] {
-  font-family: var(--font-sans);
-}
-/* On a phone a toast stands clear of the foot, and of the keyboard under it (phone/viewport.ts). */
+/* On a phone a toast is set in the surface's type, not sonner's own, and stands clear of the foot,
+   and of the keyboard under it (phone/viewport.ts). */
 @media (max-width: 700px) {
   html:has(.surface) [data-sonner-toaster] {
+    font-family: var(--font-sans);
     --mobile-offset-bottom: calc(var(--foot, 4.5rem) + 0.5rem) !important;
     --mobile-offset-left: 0.5rem !important;
     --mobile-offset-right: 0.5rem !important;

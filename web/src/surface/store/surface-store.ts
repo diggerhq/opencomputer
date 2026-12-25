@@ -698,8 +698,8 @@ export function createSurface(o: SurfaceOptions) {
     // A1, A22: the agent decides what this becomes; `open` lands on it. The
     // start box's files were uploaded to `startSession` (D8): that is the id.
     // `draftKey`: the composer it was typed in, cleared here. `parent`: the thread it starts under,
-    // named on its create.
-    start(input: string, opt: { open: boolean; draftKey?: string; parent?: string | null; settings?: SettingsPatch }) {
+    // named on its create. `replace`: it takes the place it was started from, in the host's history.
+    start(input: string, opt: { open: boolean; draftKey?: string; parent?: string | null; settings?: SettingsPatch; replace?: boolean }) {
       const attachments = attachmentsOf('new')
       const id = attachments ? (get().startSession ?? undefined) : undefined
       const r = client.createSession({ id, input, ...(opt.parent ? { parent: opt.parent } : {}), ...opt.settings, attachments })
@@ -707,7 +707,7 @@ export function createSurface(o: SurfaceOptions) {
       setDraftAttachments('new', [])
       set({ startSession: null })
       settle(r)
-      if (opt.open) go({ ...NOWHERE, thread: r.id }, { started: true, replace: get().loc.start })
+      if (opt.open) go({ ...NOWHERE, thread: r.id }, { started: true, replace: opt.replace })
       return r.id
     },
     // Elsewhere (work 182): the person says only that it is not for this thread, and their actor finds

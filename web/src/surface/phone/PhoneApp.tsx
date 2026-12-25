@@ -73,7 +73,8 @@ function NewBox({ focus }: { focus: boolean }) {
         placeholder="Start a new thread…"
         // eslint-disable-next-line jsx-a11y/no-autofocus
         autoFocus={focus}
-        onSend={(text) => void surface.start(text, { open: true, draftKey: 'new', settings: {} })}
+        // Started from New, the thread takes its place: back is where the person was before.
+        onSend={(text) => void surface.start(text, { open: true, draftKey: 'new', settings: {}, replace: focus })}
       />
     )
   const key = `need:${need.id}`
