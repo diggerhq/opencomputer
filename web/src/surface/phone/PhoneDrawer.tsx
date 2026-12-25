@@ -2,12 +2,13 @@ import type { ReactNode } from 'react'
 import { Button } from '@/components/ui/button'
 import { useTheme } from '@/hooks/useTheme'
 import { cn } from '@/lib/utils'
-import { useList, useS, useSurface } from '../hooks'
+import { useS, useSurface } from '../hooks'
 import { I } from '../ui/icons'
 import { List } from '../ui/List'
 import { startThread } from '../ui/start-thread'
 import type { Surface } from '../store/surface-store'
 import { useKeptScroll } from './context'
+import { useNeedsYou } from './held'
 import { atOnce } from './nav'
 import { ON_PANE, PANE_WIDTH, paneMoves, scrimMoves } from './pane'
 
@@ -24,7 +25,7 @@ export function PhoneDrawer({ open, me }: { open: boolean; me?: ReactNode }) {
   const ready = useS((s) => s.ready)
   const offline = useS((s) => s.status === 'offline')
   const home = useS((s) => !s.loc.thread)
-  const needsYou = useList().needsYou
+  const needsYou = useNeedsYou().length
   const { dark, setDark } = useTheme()
   const list = useKeptScroll('threads', (el) => el.querySelector('[data-slot="surface-list"]'))
   const name = surface.host.name ?? ''

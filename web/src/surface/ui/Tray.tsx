@@ -388,7 +388,8 @@ export function Tray({ thread, step: next, onTurn, onDone }: {
     <section aria-label="Where it stands" className={frame} data-tray={alone ? 'asks' : 'open'}>
       <div className={phone ? 'grid gap-3.5 px-3.5 py-3' : 'grid gap-5 px-4 py-4'}>
         {blocks.length > 0 && (
-          <div className="-m-1 max-h-[45dvh] overflow-y-auto overscroll-contain p-1">
+          // Its padding holds what reaches past the words: the focus ring, and on a phone what is pressed of Show all.
+          <div className={cn('-m-1 max-h-[45dvh] overflow-y-auto overscroll-contain p-1', phone && '-my-2 py-2')}>
             <div id={id} className={cn('grid gap-4 select-text', behind !== null ? 'opacity-70' : asks && 'text-muted-foreground')}>
               {blocks.map((b, i) => (
                 <div key={i} className={cn('min-w-0', i === 0 && 'pr-8', i > 0 && !all && '@max-[480px]:hidden')}>

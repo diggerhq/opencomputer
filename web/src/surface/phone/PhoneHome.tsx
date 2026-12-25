@@ -11,7 +11,7 @@ import { accepts, meta, since, suggests, usePath } from '../ui/home-row'
 import { TitleMk } from '../ui/Mark'
 import { Receipts } from '../ui/Receipts'
 import { useKeptScroll } from './context'
-import { heldKey, useAnswer, useAnswerNeed, useHeld, useReply } from './held'
+import { heldKey, useAnswer, useAnswerNeed, useNeedsYou, useReply } from './held'
 import { atOnce } from './nav'
 import { ACT } from './press'
 
@@ -21,8 +21,7 @@ import { ACT } from './press'
 export function PhoneHome() {
   const home = useHome()
   const list = useList()
-  const held = useHeld((s) => s.held)
-  const needsYou = home.needsYou.filter((r) => !held.includes(heldKey(r.kind, r.id)))
+  const needsYou = useNeedsYou()
   const working = useWorking()
   const ref = useKeptScroll('home')
   // A reply begun here is home's: away from it, the box is for a new thread again.

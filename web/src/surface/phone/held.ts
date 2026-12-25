@@ -1,6 +1,6 @@
 import { create } from 'zustand'
 import type { NeedRow } from '@opencomputer/sdk/computer'
-import { useSurface } from '../hooks'
+import { useHome, useSurface } from '../hooks'
 import { tick } from './press'
 
 // An answer given on the phone waits a moment before it goes (work 195): the
@@ -80,3 +80,9 @@ export const useReply = create<{ need: string | null }>(() => ({ need: null }))
 
 // A Needs you row's key.
 export const heldKey = (kind: string, id: string) => `${kind}:${id}`
+
+// Home's Needs you without what is answered and waits to go: the count beside Home says what home shows.
+export function useNeedsYou() {
+  const held = useHeld((s) => s.held)
+  return useHome().needsYou.filter((r) => !held.includes(heldKey(r.kind, r.id)))
+}
