@@ -98,7 +98,7 @@ export function ThreadSide({
           onPointerDown={(e) => sideDrag(pane, (w) => surface.setSideWidth(w))(e)}
           onDoubleClick={() => surface.setSideWidth(SIDE_WIDTH)}
         />
-        <div className={cn('flex h-12 flex-none items-center gap-0.5 border-b pr-2 pl-2.5 select-none', DRAG)}>
+        <div className={cn('flex h-12 flex-none items-center gap-0.5 pr-2 pl-2.5 select-none', DRAG)}>
           <Button
             variant="ghost"
             size="icon-sm"
