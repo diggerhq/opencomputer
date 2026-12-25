@@ -7,7 +7,7 @@ import type { Surface } from '../store/surface-store'
 // Going into a thread and coming back out move as a phone's screens do (work 195): the thread comes
 // in from the right, over what was there, and leaves to the right. What is on screen is the store's
 // place, one step behind while the browser takes its picture of the screen being left; nothing else
-// about going places changes. Home and Threads change at once, as tabs do.
+// about going places changes.
 
 type Moving = Document & { startViewTransition?: (change: () => void) => { finished: Promise<void> } }
 
@@ -44,17 +44,9 @@ export function atOnce(change: () => void) {
 
 const calm = () => !!document.querySelector('.surface[data-keyboard]') || matchMedia('(prefers-reduced-motion: reduce)').matches
 
-/** A screen over this one that is not a place of its own (a thread's side column), on and off as a place is. */
-export function slide(dir: 'push' | 'pop', change: () => void) {
-  const doc = document as Moving
-  if (!doc.startViewTransition || calm() || !matchMedia('(max-width: 700px)').matches) return change()
-  const html = document.documentElement
-  html.dataset.nav = dir
-  const t = doc.startViewTransition(() => flushSync(change))
-  void t.finished.finally(() => delete html.dataset.nav)
-}
-
-const moveOf = (from: Location, to: Location) => (to.thread ? (to.thread !== from.thread ? 'push' : null) : from.thread ? 'pop' : null)
+// From the list, slid in over the page, the page changes under it: the list going, or coming back, is the move.
+const moveOf = (from: Location, to: Location) =>
+  from.pane === 'threads' || to.pane === 'threads' ? null : to.thread ? (to.thread !== from.thread ? 'push' : null) : from.thread ? 'pop' : null
 
 function follow(surface: Surface) {
   const store = surface.store

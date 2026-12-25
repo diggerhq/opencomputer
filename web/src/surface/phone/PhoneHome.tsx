@@ -29,8 +29,8 @@ export function PhoneHome() {
   const clear = !needsYou.length && !home.suggested.length && !home.toLookAt.length
   const first = clear && !list.things.length && !list.loose.length && !list.earlier.length && !list.done.length && !list.earlierMore && !list.doneMore
   return (
-    <div ref={ref} data-phone-scroll="" className="absolute inset-0 flex flex-col gap-6 overflow-y-auto overscroll-contain pt-1 pb-8">
-      {first && <h2 className="mt-auto px-6 text-center text-xl font-semibold tracking-tight">What are you working on?</h2>}
+    <div ref={ref} data-phone-scroll="" className="absolute inset-0 flex flex-col gap-6 overflow-y-auto overscroll-contain pt-1 pb-6 *:first:mt-auto">
+      {first && <h2 className="px-6 text-center text-xl font-semibold tracking-tight">What are you working on?</h2>}
       <Receipts sid={null} className="mx-6 w-auto" />
       {first && (
         <div className="px-4">

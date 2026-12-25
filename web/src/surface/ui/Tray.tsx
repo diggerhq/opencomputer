@@ -320,7 +320,13 @@ function useHereSince(): number {
   return here
 }
 
-export function Tray({ thread, step: next, onTurn }: { thread: ThreadView; step: NextStep | null; onTurn: (needId: string) => void }) {
+export function Tray({ thread, step: next, onTurn, onDone }: {
+  thread: ThreadView
+  step: NextStep | null
+  onTurn: (needId: string) => void
+  // On a phone, whose line under the box is at its head: Done, once the agent thinks it is finished.
+  onDone?: () => void
+}) {
   const surface = useSurface()
   const page = thread.session.page
   // On a phone a question stands alone and whole: it is what the person is here to answer.
@@ -353,7 +359,7 @@ export function Tray({ thread, step: next, onTurn }: { thread: ThreadView; step:
 
   const summary = page && !waits && !alone ? page.summary : null
   const blocks = useMemo(() => (summary ? parseSummary(summary) : []), [summary])
-  if (!blocks.length && !step) return null
+  if (!blocks.length && !step && !onDone) return null
 
   const first = blocks[0]?.kind === 'text' ? blocks[0].text : null
   const asks = step?.kind === 'need' ? step.need.what : null
@@ -411,6 +417,14 @@ export function Tray({ thread, step: next, onTurn }: { thread: ThreadView; step:
           </div>
         )}
         {step && <Step step={step} thread={thread} onTurn={onTurn} inset={!blocks.length && !alone} />}
+        {!step && onDone && (
+          <div className="flex items-center gap-2.5">
+            <Button className={ACT} onClick={onDone}>
+              Done
+            </Button>
+            <span className="text-faint text-meta">Looks finished</span>
+          </div>
+        )}
       </div>
       {line && !alone && (
         <Tip label="Collapse">

@@ -5,7 +5,9 @@ import { Button } from '@/components/ui/button'
 import { Kbd } from '@/components/ui/kbd'
 import { cn } from '@/lib/utils'
 import { useS, useSurface, useUnder } from '../hooks'
-import { slide } from '../phone/nav'
+import { useIsPhone } from '../phone/context'
+import { ON_PANE, paneMoves, scrimMoves } from '../phone/pane'
+import { ACT } from '../phone/press'
 import { SIDE_WIDTH } from '../store/surface-state'
 import { askLine, failureLine, type ThreadView } from '../store/views'
 import { foldMade, type SideOf } from './side-of'
@@ -22,11 +24,12 @@ import { Tip } from './Tip'
 
 // A thread page's side column (design 026 4.3): what waits on the person here and under it, the
 // threads under it with their state, and what it made, with its thing's Doc. A device or the Doc,
-// opened, shows in its place. On a phone it is a sheet over the conversation, open on demand.
+// opened, shows in its place. On a phone it slides in from the right over the conversation, as the
+// list does from the left (phone/swipe.ts).
 
-const HEAD = 'text-muted-foreground px-2 pt-3 pb-1 text-xs font-medium'
+const HEAD = 'text-muted-foreground px-2 pt-3 pb-1 text-xs font-medium max-[700px]:text-meta'
 const ROW =
-  'hover:bg-row-hover focus-visible:bg-row-hover flex min-h-8 w-full min-w-0 items-center gap-2 rounded-md px-2 py-1 text-left text-sm outline-none'
+  'hover:bg-row-hover focus-visible:bg-row-hover flex min-h-8 w-full min-w-0 items-center gap-2 rounded-md px-2 py-1 text-left text-sm outline-none max-[700px]:min-h-11 max-[700px]:active:bg-row-hover'
 
 const MARK = 'w-2.5 justify-center'
 
@@ -34,14 +37,13 @@ export function ThreadSide({
   thread,
   side,
   sheet,
-  onSheet,
 }: {
   thread: ThreadView
   side: SideOf
   sheet: boolean
-  onSheet: (open: boolean) => void
 }) {
   const surface = useSurface()
+  const phone = useIsPhone()
   const hidden = useS((s) => s.sideHidden)
   const width = useS((s) => s.sideWidth)
   const shown = useS((s) => (s.device?.page === thread.id ? s.device.sid : null))
@@ -81,14 +83,21 @@ export function ThreadSide({
           </Tip>
         </div>
       )}
+      {phone && (
+        <button type="button" aria-label="Close" data-scrim-of="side" inert={!sheet} className={cn(scrimMoves(sheet), 'z-10')} onClick={() => surface.closePane()} />
+      )}
       <aside
         ref={pane}
+        data-pane-of="side"
+        inert={phone && !sheet}
         style={{ width }}
         className={cn(
           'bg-background relative flex max-w-[min(60%,calc(100%-22rem))] min-w-0 flex-none flex-col border-l',
-          'max-[700px]:absolute max-[700px]:inset-0 max-[700px]:z-10 max-[700px]:w-full! max-[700px]:max-w-full max-[700px]:border-l-0',
+          'max-[700px]:bg-sidebar max-[700px]:absolute max-[700px]:inset-y-0 max-[700px]:right-0 max-[700px]:z-10 max-[700px]:border-l-0',
+          // What it opens in its place needs the whole screen.
+          view === 'sections' ? 'max-[700px]:w-[min(19.5rem,86%)]! max-[700px]:max-w-full' : 'max-[700px]:w-full! max-[700px]:max-w-full',
+          phone ? paneMoves('side', sheet) : 'max-[700px]:hidden',
           hidden && 'min-[701px]:hidden',
-          !sheet && 'max-[700px]:hidden',
         )}
         aria-label="Side column"
         data-side={view}
@@ -106,15 +115,14 @@ export function ThreadSide({
           <Button
             variant="ghost"
             size="icon-sm"
-            // On a phone, the thread's own back arrow, where that one stands.
-            className={cn('text-muted-foreground max-[700px]:text-foreground max-[700px]:-ml-1.5 max-[700px]:size-11', !back && 'min-[701px]:hidden')}
-            aria-label={back ? 'Back' : 'Back to the conversation'}
-            onClick={() => (back ? close() : slide('pop', () => onSheet(false)))}
+            className={cn('text-muted-foreground max-[700px]:-ml-1.5 max-[700px]:size-11', !back && 'hidden')}
+            aria-label="Back"
+            onClick={close}
           >
             <span className="contents max-[700px]:hidden">{I.back}</span>
             <ChevronLeft className="size-5 min-[701px]:hidden" />
           </Button>
-          <span className="max-[700px]:text-reading flex min-w-0 flex-1 items-center gap-1.5 truncate px-1 font-medium max-[700px]:pl-0 max-[700px]:font-semibold">
+          <span className={cn('flex min-w-0 flex-1 items-center gap-1.5 truncate px-1 font-medium', back && 'max-[700px]:pl-0')}>
             {view === 'device' ? <DeviceLabel /> : view === 'doc' ? 'Doc' : thread.thing ? 'In this thing' : 'In this thread'}
           </span>
           <Tip
@@ -151,6 +159,7 @@ export function ThreadSide({
 
 function Sections({ thread, side }: { thread: ThreadView; side: SideOf }) {
   const surface = useSurface()
+  const phone = useIsPhone()
   const under = useUnder(thread.id)
   const [doneOpen, setDoneOpen] = useState(false)
   const [filesOpen, setFilesOpen] = useState(false)
@@ -179,7 +188,8 @@ function Sections({ thread, side }: { thread: ThreadView; side: SideOf }) {
                 // A thread under this one says it is finished: confirmed here, which is its Done.
                 <Button
                   size="xs"
-                  variant="outline"
+                  variant={phone ? 'secondary' : 'outline'}
+                  className={phone ? cn(ACT, ON_PANE) : undefined}
                   onClick={() => (t.finish ? surface.accept(t.finish.id) : surface.done(t.id, { stay: true }))}
                 >
                   Done
@@ -303,6 +313,7 @@ function Need({ r, here }: { r: derive.NeedsYouRow; here: string }) {
 // (merged, closed) or hidden from this page is dimmed, so what is still open reads first.
 function Made({ m: { result: r, from, visible }, page }: { m: SideOf['made'][number]; page: string }) {
   const surface = useSurface()
+  const phone = useIsPhone()
   // Which pull request it is, "opencomputer #1490", unless the title already says so.
   const detail = [from, r.title ? pullRef(r) : null, resultDetail(r)].filter(Boolean).join(' · ')
   const label = visible ? 'Hide from this page' : 'Show on this page'
@@ -328,7 +339,7 @@ function Made({ m: { result: r, from, visible }, page }: { m: SideOf['made'][num
           {visible ? I.hide : I.show}
         </Button>
       </Tip>
-      <MergeButton result={r} />
+      <MergeButton result={r} className={phone ? cn(ACT, ON_PANE) : undefined} />
     </span>
   )
 }

@@ -3,6 +3,8 @@ import type { Channel, Principal, UploadRequest } from '@opencomputer/sdk/comput
 // What the surface is given by whatever it runs in (spec section 25). The web
 // tab and the Mac app differ only behind this.
 
+export type Pane = 'threads' | 'side'
+
 export type Location = {
   thread: string | null
   // An old `/k/<trk>` link (design 026 5.10): resolved to the thread the track became, by its `wasTrack`.
@@ -14,8 +16,8 @@ export type Location = {
   result: string | null
   // Home with its box focused (`/new`).
   start: boolean
-  // The phone's Threads tab (`/threads`).
-  threads: boolean
+  // On a phone, what is slid in over the place: the list of threads, or what is in the open one (`?pane=`).
+  pane: Pane | null
 }
 
 // A newer desktop app than the one running: a restart installs it, or, for an
@@ -119,5 +121,5 @@ export const NOWHERE: Location = {
   call: null,
   result: null,
   start: false,
-  threads: false,
+  pane: null,
 }

@@ -1,4 +1,4 @@
-import type { ReactNode, RefObject } from 'react'
+import { useRef, type ReactNode, type RefObject } from 'react'
 import { X } from 'lucide-react'
 import type { NeedRow } from '@opencomputer/sdk/computer'
 import { Button } from '@/components/ui/button'
@@ -16,11 +16,12 @@ import { Foot } from './kit'
 import { useShown } from './nav'
 import { PhoneDrawer } from './PhoneDrawer'
 import { PhoneHome } from './PhoneHome'
+import { useSwipes } from './swipe'
 import { useViewport } from './viewport'
 
 // The surface at phone width (work 195): the wide layout with its sidebar tucked away. Home or a
-// thread has the screen, the box at its foot; the list slides in over home. The same store, home,
-// list and thread page; only the frame differs.
+// thread has the screen, the box at its foot; the list slides in over it from the left, and what is in
+// a thread from the right. The same store, home, list and thread page; only the frame differs.
 
 // The part of the window a keyboard leaves, in `root`, the surface's own element.
 export function PhoneFrame({ root, children }: { root: RefObject<HTMLElement | null>; children: ReactNode }) {
@@ -33,16 +34,19 @@ export function PhoneApp({ account, me }: { account?: ReactNode; me?: ReactNode 
   const loc = useShown()
   const ready = useS((s) => s.ready)
   const { need, from } = useAnswering()
+  const root = useRef<HTMLDivElement>(null)
+  useSwipes(root)
   return (
     <PhoneContext.Provider value={true}>
+      <div ref={root} className="relative flex min-h-0 flex-1 flex-col overflow-clip">
       {loc.thread ? (
         <section className="@container flex min-h-0 flex-1 flex-col overflow-hidden pt-[env(safe-area-inset-top)]" id="thread">
-          {ready && <ThreadPane key={loc.thread} sid={loc.thread} />}
+          {ready && <ThreadPane key={loc.thread} sid={loc.thread} sheet={loc.pane === 'side'} />}
         </section>
       ) : (
         <>
           <header className="relative z-[5] mt-[env(safe-area-inset-top)] flex h-12 flex-none items-center px-1">
-            <Button variant="ghost" className="text-muted-foreground size-11 [&_svg]:size-[1.125rem]" aria-label="Threads" onClick={() => surface.openThreads()}>
+            <Button variant="ghost" className="text-muted-foreground size-11 [&_svg]:size-[1.125rem]" aria-label="Threads" onClick={() => surface.openPane('threads')}>
               {I.side}
             </Button>
           </header>
@@ -50,9 +54,10 @@ export function PhoneApp({ account, me }: { account?: ReactNode; me?: ReactNode 
           {/* Being answered, a question has the screen: the rest steps back, and a tap on it leaves. */}
           {need && <button type="button" aria-label="Not now" className="bg-background/70 animate-in fade-in-0 absolute inset-0 z-[6] duration-200" onClick={leave} />}
           <Foot>{need ? <AnswerBox need={need} from={from} /> : <NewBox focus={loc.start} />}</Foot>
-          <PhoneDrawer open={loc.threads} account={account} me={me} />
         </>
       )}
+      <PhoneDrawer open={loc.pane === 'threads'} account={account} me={me} />
+      </div>
     </PhoneContext.Provider>
   )
 }

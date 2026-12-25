@@ -145,7 +145,13 @@ export function Composer({
       <div className={cn('group/box', FRAME, 'rounded-2xl p-1.5', className)} data-composer data-written={!!text || undefined}>
         {above}
         <DraftChips draftKey={draftKey} ids={ids} />
-        <div className="flex flex-wrap items-center">
+        {/* Between the buttons is the box too: a tap there writes. The text itself is what a keyboard goes to. */}
+        {/* eslint-disable-next-line jsx-a11y/click-events-have-key-events, jsx-a11y/no-static-element-interactions */}
+        <div
+          className="flex flex-wrap items-center"
+          onMouseDown={(e) => e.target === e.currentTarget && e.preventDefault()}
+          onClick={(e) => e.target === e.currentTarget && e.currentTarget.querySelector<HTMLElement>('[data-draft]')?.focus()}
+        >
           {canAttach && (
             <>
               {fileField}

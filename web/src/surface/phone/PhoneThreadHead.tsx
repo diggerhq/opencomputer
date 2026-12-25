@@ -21,7 +21,6 @@ export function PhoneThreadHead({ thread, working, side, onSide, menu, onDone }:
   onDone: () => void
 }) {
   const surface = useSurface()
-  const proposed = !thread.done && !working && thread.proposals.some((p) => p.type === 'done')
   const name = <h1 className="text-strong text-reading truncate font-medium">{thread.title}</h1>
   return (
     <header className="flex h-12 flex-none items-center px-1 select-none">
@@ -43,12 +42,9 @@ export function PhoneThreadHead({ thread, working, side, onSide, menu, onDone }:
           <Button variant="ghost" className={ACT} onClick={() => surface.reopen(thread.id)}>
             {I.reopen}Bring back
           </Button>
-        ) : proposed ? (
-          <Button className={ACT} onClick={onDone}>
-            Done
-          </Button>
         ) : (
-          // While it works, Done would stop it too: it is in the menu.
+          // While it works, Done would stop it too: it is in the menu. Where the thread looks finished it
+          // is by the box as well (Tray).
           !working && (
             <Button variant="ghost" className="text-muted-foreground size-11" aria-label="Done" onClick={onDone}>
               <Check className="size-[1.125rem]" />

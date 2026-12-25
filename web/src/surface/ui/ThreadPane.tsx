@@ -23,7 +23,6 @@ import { heldKey, useAnswerNeed, useHeld } from '../phone/held'
 import { useIsPhone } from '../phone/context'
 import { Foot } from '../phone/kit'
 import { PhoneThreadHead } from '../phone/PhoneThreadHead'
-import { slide } from '../phone/nav'
 import type { State } from '../store/surface-state'
 import { BackToList } from './BackToList'
 import { ConnectCard } from './ConnectCard'
@@ -187,7 +186,11 @@ export function Results({
   )
 }
 
-export function ThreadPane({ sid }: { sid: string }) {
+export function ThreadPane({ sid, sheet = false }: {
+  sid: string
+  // On a phone, whether what is in the thread is slid in over the conversation.
+  sheet?: boolean
+}) {
   const surface = useSurface()
   const phone = useIsPhone()
   const seen = useThread(sid)
@@ -203,8 +206,6 @@ export function ThreadPane({ sid }: { sid: string }) {
   const [confirm, dialog] = useConfirm()
   // The question turned to above the box, when several are open (an id, so another thread's never matches).
   const [turned, setTurned] = useState<string | null>(() => landing(surface.get().arrive, sid)?.need ?? null)
-  // On a phone the side pane is a sheet over the conversation, open on demand.
-  const [sheet, setSheet] = useState(false)
   const missing = useS((s) => s.missing[sid] === true)
   const listHidden = useS((s) => s.listHidden)
   const sideHidden = useS((s) => s.sideHidden)
@@ -293,6 +294,7 @@ export function ThreadPane({ sid }: { sid: string }) {
       : undefined,
   )
   const side = sideInfo
+  const proposed = !thread.done && !working && thread.proposals.some((p) => p.type === 'done')
 
   // On a proposed Done this accepts it, as ⌘E does.
   const markDone = () => {
@@ -383,7 +385,7 @@ export function ThreadPane({ sid }: { sid: string }) {
                   ? 'Reply…'
                   : 'Reply in this thread…'
           }
-          above={<Tray key={sid} thread={thread} step={step} onTurn={setTurned} />}
+          above={<Tray key={sid} thread={thread} step={step} onTurn={setTurned} onDone={phone && proposed ? markDone : undefined} />}
           onSend={reply}
           onElsewhere={(text) => {
             surface.elsewhere(sid, text)
@@ -418,7 +420,7 @@ export function ThreadPane({ sid }: { sid: string }) {
           thread={thread}
           working={working}
           side={!!side}
-          onSide={() => slide('push', () => setSheet(true))}
+          onSide={() => surface.openPane('side')}
           menu={menu}
           onDone={markDone}
         />
@@ -496,7 +498,7 @@ export function ThreadPane({ sid }: { sid: string }) {
               size="icon-sm"
               className="text-muted-foreground min-[701px]:hidden"
               aria-label="Side column"
-              onClick={() => slide('push', () => setSheet(true))}
+              onClick={() => surface.openPane('side')}
             >
               {side.device && !side.under && !side.doc ? I.device : I.pane}
             </Button>
@@ -524,7 +526,7 @@ export function ThreadPane({ sid }: { sid: string }) {
   return (
     <div className="flex h-full min-w-0" data-pane-row="thread">
       {pane}
-      <ThreadSide thread={thread} side={side} sheet={sheet} onSheet={setSheet} />
+      <ThreadSide thread={thread} side={side} sheet={sheet} />
     </div>
   )
 }

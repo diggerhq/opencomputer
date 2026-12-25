@@ -50,7 +50,8 @@ const DRAG_TYPE = 'application/x-oc-thread'
 // On a phone the list covers the pane. Opening what is already open does not
 // move, so the click itself has to put the pane in front.
 function reveal(surface: Surface, already: boolean, open: () => void) {
-  if (already && window.matchMedia('(max-width: 700px)').matches) {
+  // In the phone's own layout the list is a pane over it, which goes by itself.
+  if (already && !surface.get().loc.pane && window.matchMedia('(max-width: 700px)').matches) {
     if (!surface.get().listHidden) surface.toggleList()
     return
   }

@@ -18,7 +18,7 @@ import {
 } from '@opencomputer/sdk/computer'
 import type { To } from '../ui/ToPicker'
 import type { RouteView } from './routes'
-import type { Location } from '../host'
+import type { Location, Pane } from '../host'
 import { NOWHERE } from '../host'
 import { trackLinkCopied } from '@/lib/funnel-analytics'
 import { blockedIn } from './blocked'
@@ -48,6 +48,8 @@ function without<T>(r: Record<string, T>, key: string): Record<string, T> {
 }
 
 export type Surface = ReturnType<typeof createSurface>
+
+const samePlace = (a: Location, b: Location) => (Object.keys(NOWHERE) as (keyof Location)[]).every((k) => k === 'pane' || a[k] === b[k])
 
 export function createSurface(o: SurfaceOptions) {
   const { host } = o
@@ -295,6 +297,8 @@ export function createSurface(o: SurfaceOptions) {
         : {}
   function go(loc: Location, opt?: { replace?: boolean; started?: boolean; to?: Landing }) {
     const s = get()
+    // Picked in the list over it, the place is there already.
+    if (s.loc.pane === 'threads' && samePlace(loc, { ...s.loc, at: null, call: null })) return closePane()
     const change: Partial<State> = { loc, ...arriving(loc, opt?.to) }
     // A device shown in the side column belongs to the page it was opened on.
     if (s.device && s.device.page !== loc.thread) change.device = null
@@ -307,6 +311,8 @@ export function createSurface(o: SurfaceOptions) {
   }
   stops.push(
     host.location.onChange((loc) => {
+      // Only a pane over the place: the person has not gone anywhere.
+      if (loc.pane !== get().loc.pane && samePlace(loc, get().loc)) return set({ loc })
       opens.at(loc.thread)
       set({ loc, ...arriving(loc) })
       after()
@@ -559,6 +565,12 @@ export function createSurface(o: SurfaceOptions) {
     const up = derive.ancestorsOf(ix, sid).find((a) => !gone.has(a.id))
     go(up ? { ...NOWHERE, thread: up.id } : NOWHERE)
   }
+  function closePane() {
+    const loc = { ...get().loc, pane: null }
+    if (!get().loc.pane) return
+    set({ loc })
+    if (!host.location.back?.()) host.location.set(loc, { replace: true })
+  }
   const titleOf = (sid: string) => get().rows.session.get(sid)?.title || 'the thread'
 
   // A message typed in this composer starts a thread: home's box unless it is sent to a thing, and the palette's.
@@ -577,10 +589,13 @@ export function createSurface(o: SurfaceOptions) {
     openStart() {
       go({ ...NOWHERE, start: true })
     },
-    // The phone's Threads tab.
-    openThreads() {
-      go({ ...NOWHERE, threads: true })
+    // On a phone, the list or what is in the thread, slid in over the place; back puts it away.
+    openPane(pane: Pane) {
+      const loc = { ...get().loc, pane }
+      set({ loc })
+      host.location.set(loc)
     },
+    closePane,
     // Back, as the browser's button and the phone's swipe go: the host's history when it has one.
     back() {
       if (!host.location.back?.()) go(NOWHERE)

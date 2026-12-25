@@ -2,60 +2,75 @@ import type { ReactNode } from 'react'
 import { Button } from '@/components/ui/button'
 import { useTheme } from '@/hooks/useTheme'
 import { cn } from '@/lib/utils'
-import { useS, useSurface } from '../hooks'
+import { useList, useS, useSurface } from '../hooks'
 import { I } from '../ui/icons'
 import { List } from '../ui/List'
+import { startThread } from '../ui/start-thread'
 import { useKeptScroll } from './context'
+import { atOnce } from './nav'
+import { ON_PANE, PANE_WIDTH, paneMoves, scrimMoves } from './pane'
 
-// The sidebar of the wide layout, tucked away (work 195): it slides in over home from the left. A tap
-// beside it, or back, puts it away.
+// The sidebar of the wide layout, tucked away (work 195): it slides in from the left over home or a
+// thread. A tap beside it, a swipe or back puts it away. What is pressed most, Home and New, is at its
+// foot, under the thumb; the account, which hardly ever is, at its head.
 export function PhoneDrawer({ open, account, me }: { open: boolean; account?: ReactNode; me?: ReactNode }) {
   const surface = useSurface()
   const ready = useS((s) => s.ready)
   const offline = useS((s) => s.status === 'offline')
+  const home = useS((s) => !s.loc.thread)
+  const needsYou = useList().needsYou
   const { dark, setDark } = useTheme()
   const list = useKeptScroll('threads', (el) => el.querySelector('[data-slot="surface-list"]'))
   const name = surface.host.name ?? ''
   return (
-    <div className="absolute inset-0 z-20 overflow-hidden" inert={!open} style={open ? undefined : { pointerEvents: 'none' }}>
-      <button
-        type="button"
-        aria-label="Close"
-        className={cn('absolute inset-0 bg-black/45 transition-opacity duration-250 ease-snappy motion-reduce:transition-none', !open && 'opacity-0')}
-        onClick={() => surface.back()}
-      />
+    <div className="contents" inert={!open}>
+      <button type="button" aria-label="Close" data-scrim-of="threads" className={cn(scrimMoves(open), 'z-20')} onClick={() => surface.closePane()} />
       <aside
         aria-label="Threads"
-        className={cn(
-          'bg-sidebar absolute inset-y-0 left-0 flex w-[min(19.5rem,86%)] flex-col pt-[env(safe-area-inset-top)] select-none transition-transform duration-250 ease-snappy motion-reduce:transition-none',
-          !open && '-translate-x-full',
-        )}
+        data-pane-of="threads"
+        className={cn('bg-sidebar absolute inset-y-0 left-0 z-20 flex flex-col pt-[env(safe-area-inset-top)] select-none', PANE_WIDTH, paneMoves('threads', open))}
       >
-        {account && <div className="flex h-12 flex-none items-center px-3">{account}</div>}
-        <div ref={list} className="relative flex min-h-0 flex-1 flex-col">
-          {ready && <List />}
-        </div>
-        <div className="text-muted-foreground text-meta flex flex-none items-center gap-1 px-2 pt-2 pb-[max(0.5rem,env(safe-area-inset-bottom))]">
-          {me ?? (
-            <>
-              {name && (
-                <span className="bg-pressed text-foreground mr-1.5 ml-1 flex size-6 items-center justify-center rounded-full text-xs font-medium">
-                  {name[0].toUpperCase()}
-                </span>
-              )}
-              <span className="truncate">{name}</span>
-            </>
-          )}
-          {offline && <span className="text-faint ml-2">Offline</span>}
+        <div className="text-muted-foreground text-meta flex h-12 flex-none items-center gap-1 pr-1 pl-3">
+          {account}
+          {me ??
+            (name && (
+              <span className="flex min-w-0 items-center gap-2">
+                <span className="bg-pressed text-foreground flex size-6 flex-none items-center justify-center rounded-full text-xs font-medium">{name[0].toUpperCase()}</span>
+                <span className="truncate">{name}</span>
+              </span>
+            ))}
+          {offline && <span className="text-faint ml-1">Offline</span>}
           <span className="flex-1" />
-          <Button variant="ghost" className="text-muted-foreground size-11" aria-label="Theme" onClick={() => setDark(!dark)}>
+          <Button variant="ghost" className="size-11" aria-label="Theme" onClick={() => setDark(!dark)}>
             {I.theme}
           </Button>
           {surface.host.signOut && (
-            <Button variant="ghost" className="text-muted-foreground size-11" aria-label="Sign out" onClick={() => surface.host.signOut?.()}>
+            <Button variant="ghost" className="size-11" aria-label="Sign out" onClick={() => surface.host.signOut?.()}>
               {I.signOut}
             </Button>
           )}
+        </div>
+        <div ref={list} className="relative flex min-h-0 flex-1 flex-col">
+          {ready && <List />}
+        </div>
+        <div className="flex flex-none gap-1.5 px-2 pt-2 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
+          <Button
+            variant="ghost"
+            className={cn('h-11 min-w-0 flex-1 justify-start gap-2 rounded-xl px-3', home && 'bg-row-selected text-strong')}
+            aria-current={home ? 'page' : undefined}
+            onClick={() => surface.openHome()}
+          >
+            {I.home}Home
+            {needsYou > 0 && (
+              <span className="bg-status-pending-bg text-status-pending ml-auto rounded-full px-1.5 text-xs leading-[1.125rem] font-semibold tabular-nums" aria-label={`${needsYou} need you`}>
+                {needsYou}
+              </span>
+            )}
+          </Button>
+          {/* The keyboard comes up only for a focus given within the tap. */}
+          <Button variant="secondary" className={cn('h-11 flex-none gap-2 rounded-xl px-4', ON_PANE)} aria-label="New thread" onClick={() => startThread(surface, atOnce)}>
+            {I.plus}New
+          </Button>
         </div>
       </aside>
     </div>

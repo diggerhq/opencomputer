@@ -1,5 +1,5 @@
 import type { Channel, ClientFrame, Principal, ServerFrame, UploadRequest } from '@opencomputer/sdk/computer'
-import type { Host, Location } from './host'
+import type { Host, Location, Pane } from './host'
 import { NOWHERE } from './host'
 import { isInspect, openInspect } from './inspect/route'
 
@@ -8,7 +8,9 @@ import { isInspect, openInspect } from './inspect/route'
 
 // /<base> (home), /<base>/new, /<base>/t/<thread>?at=<seq>&call=<id>, and old /<base>/k/<track> links; ?r=<result> over any of them.
 const pathOf = (l: Location) =>
-  l.thread ? `/t/${encodeURIComponent(l.thread)}` : l.track ? `/k/${encodeURIComponent(l.track)}` : l.start ? '/new' : l.threads ? '/threads' : ''
+  l.thread ? `/t/${encodeURIComponent(l.thread)}` : l.track ? `/k/${encodeURIComponent(l.track)}` : l.start ? '/new' : ''
+
+const PANES: Pane[] = ['threads', 'side']
 
 /** The full address of a thread or track, without this tab's other parameters. */
 export function urlLink(base: string): NonNullable<Host['link']> {
@@ -23,6 +25,7 @@ const params = (q: URLSearchParams, l: Location) => {
     ['r', l.result],
     ['at', l.at === null ? null : String(l.at)],
     ['call', l.call],
+    ['pane', l.pane],
   ] as const)
     if (v) q.set(k, v)
     else q.delete(k)
@@ -43,15 +46,16 @@ export function urlLocation(base: string): Host['location'] {
       at: Number.isFinite(at) ? at : null,
       call: thread ? q.get('call') : null,
       start: kind === 'new',
-      threads: kind === 'threads',
       result: q.get('r'),
+      pane: PANES.find((p) => p === q.get('pane')) ?? null,
     }
   }
   const write = (l: Location) => {
     const path = pathOf(l)
     // Other parameters (the fake's switches) stay.
     const qs = params(new URLSearchParams(location.search), l).toString()
-    return `${base}${path}${qs ? `?${qs}` : ''}`
+    // At the root of an origin home has no path of its own, and an empty one means the page's.
+    return `${base + path || '/'}${qs ? `?${qs}` : ''}`
   }
   return {
     get: read,
