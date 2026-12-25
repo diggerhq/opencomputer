@@ -324,6 +324,28 @@ pub struct Sub {
     @std.Json(omit_empty) kinds: Vec<str> = [],
 }
 
+/// Asks for a block's text so far, when a delta's `offset` is not what this client holds.
+@derive(std.Json)
+pub struct BlockAsk {
+    t: str = "block",
+    session: str,
+    @std.Json(rename: "blockId") block_id: str,
+}
+
+/// The length of `s` in UTF-16 code units (a JavaScript string's `length`), which is how a
+/// delta's `offset` counts.
+pub fn utf16_len(s: str) -> u64 {
+    let b = std.bytes.of_str(s)
+    let v = b.view_of()
+    let n = 0u64
+    for i in 0..v.len {
+        let c = v[i]
+        if (c & 0xC0u8) != 0x80u8 { n += 1u64 }
+        if c >= 0xF0u8 { n += 1u64 }
+    }
+    n
+}
+
 @derive(std.Json)
 pub struct Unsub {
     t: str = "unsub",

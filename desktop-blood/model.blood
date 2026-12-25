@@ -157,7 +157,8 @@ pub fn apply(mut s: State, move ev: Ev) {
                 if !whole && offset != 0 { return }
                 s.stream_block = move block
                 s.stream_text = move text
-            } else if offset == s.stream_text.len() {
+            } else {
+                // `live.blood` passes on only deltas that continue what is held.
                 s.stream_text.push(text)
             }
         }

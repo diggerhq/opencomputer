@@ -74,6 +74,11 @@ struct Following {
     gen: u64 = 0,
     thread: str = "",
     last_send: u64 = 0,
+    /// The block being streamed, how much of it (UTF-16 units) this client holds, and
+    /// whether it has asked for the block so far after missing part of it.
+    block: str = "",
+    units: u64 = 0,
+    asked: bool = false,
 }
 
 fn send_frame(mut c: http.WsConn, mut f: Following, text: str) -> bool
@@ -112,6 +117,8 @@ fn follow(mut hub: std.sync.Shared<std.sync.Mutex<Hub>>, mut c: http.WsConn) -> 
                 send_frame(mut c, mut f, std.json.encode(Sub { stream: "deltas:$open" }))
             }
             f.thread = open.clone()
+            f.block = ""
+            f.asked = false
         }
         if f.ready && std.sys.Clock.now() - f.last_send > LIVE_PING_S * SEC {
             if !send_frame(mut c, mut f, r#"{"t":"ping"}"#) { return .Dropped }
@@ -137,6 +144,7 @@ fn take_frame(mut hub: std.sync.Shared<std.sync.Mutex<Hub>>, mut c: http.WsConn,
         "ready" => {
             f.ready = true
             f.thread = ""
+            f.block = ""
             post(mut hub, .Live(true))
             let cursor = std.sync.Shared.with_mutex(hub, { mut h => h.feed_cursor.clone() })
             send_frame(mut c, mut f, std.json.encode(Sub { stream: "feed", after: Option<str>.Some(cursor) }))
@@ -169,9 +177,26 @@ fn take_frame(mut hub: std.sync.Shared<std.sync.Mutex<Hub>>, mut c: http.WsConn,
             true
         }
         "delta" => {
-            if frame.session != f.thread { return true }
+            if frame.session != f.thread || frame.kind != "message.delta" { return true }
             let d = std.json.decode<DeltaData>(frame.data) ?? DeltaData {}
-            post(mut hub, .Delta { session: frame.session.clone(), block: d.block_id, text: d.text, offset: frame.offset, whole: frame.whole })
+            if frame.whole || frame.offset == 0 {
+                f.block = d.block_id.clone()
+                f.units = utf16_len(d.text)
+                f.asked = false
+            } else if d.block_id == f.block && frame.offset == f.units {
+                f.units += utf16_len(d.text)
+            } else {
+                // Missed part of the block (say, the thread opened mid-reply): ask for it whole.
+                if !f.asked || d.block_id != f.block {
+                    f.block = d.block_id.clone()
+                    f.units = 0
+                    f.asked = true
+                    let ask = std.json.encode(BlockAsk { session: frame.session.clone(), block_id: d.block_id.clone() })
+                    if !send_frame(mut c, mut f, ask) { return false }
+                }
+                return true
+            }
+            post(mut hub, .Delta { session: frame.session.clone(), block: d.block_id, text: d.text, offset: frame.offset, whole: frame.whole || frame.offset == 0 })
             true
         }
         "behind" | "reset" => {

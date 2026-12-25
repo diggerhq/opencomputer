@@ -87,3 +87,11 @@ test "the saved session round-trips without the access token" {
     let back = std.json.decode<ocdesk.Saved>(j) ?? ocdesk.Saved { refresh_token: "" }
     assert back.refresh_token == "ocr_1" && back.device_id == "dev_1"
 }
+
+test "a delta offset counts UTF-16 units, as JavaScript does" {
+    assert ocdesk.utf16_len("") == 0u64
+    assert ocdesk.utf16_len("abc") == 3u64
+    assert ocdesk.utf16_len("Here’s — é") == 10u64
+    assert ocdesk.utf16_len("✅") == 1u64
+    assert ocdesk.utf16_len("a😀b") == 4u64
+}

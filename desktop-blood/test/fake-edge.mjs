@@ -68,18 +68,23 @@ seed()
 
 // ---- The fake agent: streams a reply over deltas, then completes ----------------------------
 
+/** Blocks streaming now, by session, for `block` asks. */
+const blocks = new Map()
+
 function agentReply(sessionId, turnId, input) {
   const row = sessions.get(sessionId)
   row.status = 'running'
   touch(row)
-  const reply = `Got it: "${String(input).slice(0, 60)}". Here is what I did: read the code, made the change, and ran the tests. All green.`
+  const reply = `Got it: "${String(input).slice(0, 60)}". Here’s what I did — read the code, made the change, and ran the tests. All green ✅`
   const words = reply.split(' ')
   let text = ''
   let i = 0
   const blockId = `blk_${seq}`
+  blocks.set(sessionId, { blockId, turnId, get text() { return text } })
   const tick = setInterval(() => {
     if (i >= words.length) {
       clearInterval(tick)
+      blocks.delete(sessionId)
       addEvent(sessionId, 'message.completed', { text: reply }, 'agent', turnId)
       row.status = 'idle'
       row.lastText = reply
@@ -88,11 +93,12 @@ function agentReply(sessionId, turnId, input) {
       return
     }
     const piece = (i ? ' ' : '') + words[i++]
-    const offset = Buffer.byteLength(text)
+    // Like the real edge: UTF-16 code units, a JavaScript string's length.
+    const offset = text.length
     text += piece
     for (const s of sockets) {
       if (!s.subs.has(`deltas:${sessionId}`)) continue
-      send(s, { t: 'delta', session: sessionId, type: 'text', turnId, data: { blockId, text: piece }, offset })
+      send(s, { t: 'delta', session: sessionId, type: 'message.delta', turnId, data: { blockId, text: piece }, offset, ...(offset === 0 ? { whole: true } : {}) })
     }
   }, 80)
 }
@@ -236,6 +242,11 @@ function onFrame(s, text) {
   if (f.t === 'ping') return send(s, { t: 'pong' })
   if (f.t === 'auth') { if (access.has(f.token)) s.token = f.token; return }
   if (f.t === 'unsub') { s.subs.delete(f.stream); if (f.stream === 'feed') s.feed = undefined; return }
+  if (f.t === 'block') {
+    const b = blocks.get(f.session)
+    if (b && b.blockId === f.blockId) send(s, { t: 'delta', session: f.session, type: 'message.delta', turnId: b.turnId, data: { blockId: b.blockId, text: b.text }, offset: 0, whole: true })
+    return
+  }
   if (f.t === 'sub') {
     s.subs.add(f.stream)
     if (f.stream === 'feed') {
