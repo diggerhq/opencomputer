@@ -523,6 +523,24 @@ html:has(.surface) :where(p, li, h1, h2, h3) {
   caret-color: var(--live);
   font-family: var(--font-mono);
 }
+/* iOS zooms the page when a field under 16px takes the focus. */
+@media (max-width: 700px) and (pointer: coarse) {
+  html:has(.surface) .cm-editor {
+    font-size: 1rem;
+  }
+}
+/* A toast is set in the surface's type, not sonner's own. */
+html:has(.surface) [data-sonner-toaster] {
+  font-family: var(--font-sans);
+}
+/* On a phone a toast stands clear of what is at the foot: the rows, or the box. */
+@media (max-width: 700px) {
+  html:has(.surface) [data-sonner-toaster] {
+    --mobile-offset-bottom: calc(
+      4.5rem + env(safe-area-inset-bottom)
+    ) !important;
+  }
+}
 html:has(.surface) pre {
   overflow-wrap: normal;
 }

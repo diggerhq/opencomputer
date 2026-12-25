@@ -1,74 +1,74 @@
 import type { ReactNode } from 'react'
 import { derive, type NeedRow } from '@opencomputer/sdk/computer'
-import { cn } from '@/lib/utils'
 import { useHome, useList, useS, useSurface } from '../hooks'
-import { askLine, failureLine, underView, type ThreadView } from '../store/views'
+import { askLine, failureLine, ixOf, underView, type ThreadView } from '../store/views'
 import { choices } from '../ui/ask-choices'
-import { I } from '../ui/icons'
-import { Mk } from '../ui/Mark'
-import { heldKey, useHeld } from './held'
-import { Screen, SectionHead, TabBar, short, usePath } from './kit'
+import { Box, Clear, Examples, Section } from '../ui/Home'
+import { accepts, LIST, since, suggests, usePath } from '../ui/home-row'
+import { TitleMk } from '../ui/Mark'
+import { Receipts } from '../ui/Receipts'
+import { useKeptScroll } from './context'
+import { heldKey, useAnswer, useHeld } from './held'
+import { Act } from './kit'
 
-// Home on a phone (work 195): what is stuck on the person, whole, answered where it stands; then
-// what is moving; then what happened while they were away. Starting is the button at the corner.
+// Home on a phone (work 195): the same home, the box and then what waits, in rows. A question is
+// whole and its answers stand under it; what is moving comes after, as there is no list beside it.
 
-export function PhoneHome({ me }: { me?: ReactNode }) {
+export function PhoneHome({ start }: { start: boolean }) {
   const home = useHome()
+  const list = useList()
   const held = useHeld((s) => s.held)
-  const needsYou = home.needsYou.filter((r) => !held.some((h) => h.key === heldKey(r.kind, r.id)))
+  const needsYou = home.needsYou.filter((r) => !held.includes(heldKey(r.kind, r.id)))
   const working = useWorking()
-  const clear = !needsYou.length && !home.suggested.length
+  const ref = useKeptScroll('home')
+  const clear = !needsYou.length && !home.suggested.length && !home.toLookAt.length
+  const first = clear && !list.things.length && !list.loose.length && !list.earlier.length && !list.done.length && !list.earlierMore && !list.doneMore
   return (
-    <Screen scrollKey="home" bar={<TabBar title="Home" right={me} />} className="pb-28">
-      {clear ? (
-        <AllClear working={working.length} />
-      ) : (
-        <>
-          <SectionHead first count={needsYou.length}>Needs you</SectionHead>
-          <div className="flex flex-col gap-2.5 px-3">
-            {needsYou.map((r) => (
-              <NeedCard key={`${r.kind}:${r.id}`} r={r} />
-            ))}
-            {home.suggested.map((r) => (
-              <SuggestedCard key={r.proposal.id} r={r} />
-            ))}
-          </div>
-        </>
-      )}
-      {working.length > 0 && (
-        <>
-          <SectionHead count={working.length}>Working</SectionHead>
-          <ul>
-            {working.map((t) => (
-              <ThreadLine key={t.id} t={t} />
-            ))}
-          </ul>
-        </>
-      )}
-      {home.toLookAt.length > 0 && (
-        <>
-          <SectionHead>Since you were last here</SectionHead>
-          <ul>
-            {home.toLookAt.map((r) => (
-              <LookAtLine key={r.topId} r={r} />
-            ))}
-          </ul>
-        </>
-      )}
-    </Screen>
-  )
-}
-
-function AllClear({ working }: { working: number }) {
-  return (
-    <div className="flex flex-col items-center gap-1.5 px-8 pt-12 pb-6 text-center">
-      <span className="text-muted-foreground mb-1 [&_svg]:size-5">{I.check}</span>
-      <p className="text-strong text-[0.9375rem] font-medium">Nothing needs you</p>
-      {working > 0 && (
-        <p className="text-muted-foreground text-sm">
-          {working === 1 ? 'One thread is' : `${working} threads are`} working.
-        </p>
-      )}
+    <div ref={ref} data-phone-scroll="" className="absolute inset-0 overflow-y-auto overscroll-contain px-3 pt-[calc(0.75rem+env(safe-area-inset-top))] pb-8">
+      <div className="flex flex-col gap-7">
+        {first && <h2 className="pt-10 text-center text-xl font-semibold tracking-tight">What are you working on?</h2>}
+        {/* A phone's keyboard comes up when asked for: by New thread, or a tap on the box. */}
+        <Box rows={1} focus={start} pickers={false} />
+        <Receipts sid={null} className="w-full" />
+        {first && <Examples />}
+        {clear && !first && <Clear />}
+        {needsYou.length > 0 && (
+          <Section title="Needs you" count={needsYou.length}>
+            <div className={LIST}>
+              {needsYou.map((r) => (
+                <NeedsYou key={`${r.kind}:${r.id}`} r={r} />
+              ))}
+            </div>
+          </Section>
+        )}
+        {home.suggested.length > 0 && (
+          <Section title="Suggested" count={home.suggested.length}>
+            <div className={LIST}>
+              {home.suggested.map((r) => (
+                <Suggested key={r.proposal.id} r={r} />
+              ))}
+            </div>
+          </Section>
+        )}
+        {working.length > 0 && (
+          <Section title="Working" count={working.length}>
+            <div className={LIST}>
+              {working.map((t) => (
+                <Working key={t.id} t={t} />
+              ))}
+            </div>
+          </Section>
+        )}
+        {home.toLookAt.length > 0 && (
+          <Section title="Since you were last here">
+            <div className={LIST}>
+              {home.toLookAt.map((r) => (
+                <LookAt key={r.topId} r={r} />
+              ))}
+            </div>
+          </Section>
+        )}
+      </div>
     </div>
   )
 }
@@ -87,200 +87,159 @@ function useWorking(): ThreadView[] {
   return out.sort((a, b) => b.session.lastActiveAt.localeCompare(a.session.lastActiveAt))
 }
 
-const CARD = 'bg-card rounded-xl border border-border/70 shadow-[0_1px_2px_rgb(0_0_0/0.03)]'
-
-// The card's head: where it came from and when, then the whole question. Tapping it opens more.
-function CardHead(props: { mark: 'needs' | 'failed'; path: string; since: string; text: string; sub?: string | null; onOpen: () => void }) {
+// One row, on home's grid: the mark, the whole line, where it came from and when, and the answers
+// on the text's edge. The time stays when the path is cut.
+function Row(props: { mark: ThreadView['mark']; text: string; from: string; at?: string | null; onOpen: () => void; onDown?: () => void; acts?: ReactNode }) {
   return (
-    <button type="button" onClick={props.onOpen} className="block w-full px-3.5 pt-3 text-left outline-none active:opacity-70">
-      <span className="text-muted-foreground flex items-center gap-1.5 text-xs leading-4">
-        <Mk mark={props.mark} small />
-        <span className="min-w-0 flex-1 truncate">{props.path}</span>
-        <span className="text-faint flex-none tabular-nums">{props.since}</span>
-      </span>
-      <span className="text-strong mt-1.5 block text-[0.9375rem] leading-[1.35] font-semibold text-pretty">
-        {props.text}
-      </span>
-      {props.sub && <span className="text-muted-foreground mt-1 block text-sm leading-snug">{props.sub}</span>}
-    </button>
+    <div className="has-[>button:active]:bg-row-hover">
+      <button
+        type="button"
+        onClick={props.onOpen}
+        onPointerDown={props.onDown}
+        className="focus-visible:focus-ring text-reading flex min-h-11 w-full items-center gap-2.5 px-3.5 py-2.5 text-left outline-none"
+      >
+        <TitleMk mark={props.mark} small />
+        <span className="min-w-0 flex-1">
+          <span className="block leading-snug font-medium text-pretty">{props.text}</span>
+          <span className="text-muted-foreground text-meta mt-0.5 flex tracking-normal">
+            <span className="truncate">{props.from}</span>
+            {props.at && <span className="flex-none whitespace-pre"> · {props.at}</span>}
+          </span>
+        </span>
+      </button>
+      {props.acts && <div className="flex flex-wrap gap-2 pt-0.5 pr-3.5 pb-3.5 pl-[1.9375rem]">{props.acts}</div>}
+    </div>
   )
 }
 
-const BTN =
-  'inline-flex h-11 min-w-11 items-center justify-center rounded-lg px-3.5 text-sm font-medium whitespace-nowrap outline-none transition-[transform,background-color] duration-100 active:scale-[0.97] motion-reduce:active:scale-100 focus-visible:focus-ring'
-export const PRIMARY = cn(BTN, 'bg-primary text-primary-foreground active:bg-primary/90')
-export const SECONDARY = cn(BTN, 'border border-border bg-background text-foreground active:bg-pressed')
-const QUIET = cn(BTN, 'text-muted-foreground px-2.5 active:bg-pressed')
-
-function Buttons({ children }: { children: ReactNode }) {
-  return <div className="flex flex-wrap items-center gap-2 px-3.5 pt-3 pb-3.5">{children}</div>
-}
-
-// Which of a need's options stand on its card: all of up to three short ones; else the recommended
+// Which of a need's options stand in its row: all of up to three short ones; else the recommended
 // one, beside More.
-function onCard(need: NeedRow): number[] {
+function inRow(need: NeedRow): number[] {
   const opts = need.options ?? []
   if (opts.length <= 3 && opts.every((o) => o.label.length <= 32)) return opts.map((_, i) => i)
   const r = need.recommend ?? null
   return r !== null && opts[r] && opts[r].label.length <= 40 ? [r] : []
 }
 
-function NeedCard({ r }: { r: derive.NeedsYouRow }) {
+function NeedsYou({ r }: { r: derive.NeedsYouRow }) {
   const surface = useSurface()
-  const hold = useHeld((s) => s.hold)
+  const answer = useAnswer()
   const path = usePath(r.threadId, r.topId)
   const need = useS((s) => (r.kind === 'need' ? s.rows.need.get(r.id) : undefined))
   const session = useS((s) => s.rows.session.get(r.threadId))
   const ask = r.kind === 'ask' ? session?.asks.find((a) => a.id === r.id) : undefined
   const key = heldKey(r.kind, r.id)
   const openThread = () => surface.openThread(r.threadId, { at: r.atSeq, call: r.atCall })
-  const since = short(r.since)
+  const row = { from: path, at: since(r.since) }
   if (need) {
     const opts = need.options ?? []
-    const fit = onCard(need)
-    const more = opts.length > fit.length
+    const fit = inRow(need)
     const open = () => surface.openQuestion(need.id)
     return (
-      <div className={CARD}>
-        <CardHead mark="needs" path={path} since={since} text={r.what ?? need.what} sub={need.holds && `Holds ${need.holds}.`} onOpen={open} />
-        <Buttons>
-          {fit.map((i) => (
-            <button
-              key={i}
-              type="button"
-              className={i === need.recommend || (need.recommend == null && i === fit[0]) ? PRIMARY : SECONDARY}
-              onClick={() => hold(key, opts[i].label, () => surface.answerNeed(need.id, { option: i }))}
-            >
-              {opts[i].label}
-            </button>
-          ))}
-          {(more || !opts.length) && (
-            <button type="button" className={opts.length ? QUIET : SECONDARY} onClick={open}>
-              {opts.length ? 'More' : 'Answer'}
-            </button>
-          )}
-        </Buttons>
-      </div>
+      <Row
+        {...row}
+        mark="needs"
+        text={r.what ?? need.what}
+        onOpen={open}
+        acts={
+          <>
+            {fit.map((i) => (
+              <Act key={i} pick={need.recommend === i} onClick={() => answer(key, opts[i].label, () => surface.answerNeed(need.id, { option: i }))}>
+                {opts[i].label}
+              </Act>
+            ))}
+            {opts.length > fit.length && (
+              <Act variant="ghost" onClick={open}>
+                More
+              </Act>
+            )}
+            {!opts.length && <Act onClick={open}>Answer</Act>}
+          </>
+        }
+      />
     )
   }
   if (ask) {
     const cs = choices(ask)
     return (
-      <div className={CARD}>
-        <CardHead mark="needs" path={path} since={since} text={askLine(ask)} onOpen={openThread} />
-        <Buttons>
-          {cs.slice(0, 3).map((c, i) => (
-            <button key={c.label} type="button" className={c.primary || (!cs.some((x) => x.primary) && i === 0) ? PRIMARY : SECONDARY} onClick={() => hold(key, c.label, () => surface.answer(r.threadId, ask.id, c.answer))}>
-              {c.label}
-            </button>
-          ))}
-          {!cs.length && (
-            <button type="button" className={SECONDARY} onClick={openThread}>
-              Answer
-            </button>
-          )}
-        </Buttons>
-      </div>
+      <Row
+        {...row}
+        mark="needs"
+        text={r.what ?? askLine(ask)}
+        onOpen={openThread}
+        acts={
+          cs.length ? (
+            cs.slice(0, 3).map((c) => (
+              <Act key={c.label} variant={c.primary ? 'default' : 'outline'} onClick={() => answer(key, c.label, () => surface.answer(r.threadId, ask.id, c.answer))}>
+                {c.label}
+              </Act>
+            ))
+          ) : (
+            <Act onClick={openThread}>Answer</Act>
+          )
+        }
+      />
     )
   }
-  const failure = r.kind === 'failure'
+  const failed = r.kind === 'failure'
   return (
-    <div className={CARD}>
-      <CardHead
-        mark={failure ? 'failed' : 'needs'}
-        path={path}
-        since={since}
-        text={r.what ?? (failure ? (session && failureLine(session)) || 'It stopped with an error' : 'Needs you')}
-        onOpen={openThread}
-      />
-      <Buttons>
-        <button type="button" className={SECONDARY} onClick={openThread}>
-          Open thread
-        </button>
-      </Buttons>
-    </div>
+    <Row
+      {...row}
+      mark={failed ? 'failed' : 'needs'}
+      text={r.what ?? (failed ? (session && failureLine(session)) || 'It stopped with an error' : 'Needs you')}
+      onOpen={openThread}
+    />
   )
 }
 
-const ACCEPT: Record<string, string> = { done: 'Mark done', wrap: 'Wrap up', move: 'Move', edit: 'Apply' }
-const SAYS: Record<string, string> = { done: 'This looks finished', wrap: 'Ready to wrap up', move: 'Move this', edit: 'A change to this' }
-
-function SuggestedCard({ r }: { r: derive.SuggestedRow }) {
+function Suggested({ r }: { r: derive.SuggestedRow }) {
   const surface = useSurface()
   const p = r.proposal
-  const top = useS((s) => s.rows.session.get(r.threadId)?.title || 'New thread')
+  const path = usePath(r.threadId, useS((s) => derive.topOf(ixOf(s.rows), r.threadId)))
   return (
-    <div className={CARD}>
-      <button type="button" onClick={() => surface.openThread(r.raisedIn, { at: p.atSeq ?? null, call: p.atCall ?? null })} className="block w-full px-3.5 pt-3 text-left outline-none active:opacity-70">
-        <span className="text-muted-foreground block truncate text-xs leading-4">{top}</span>
-        <span className="text-strong mt-1.5 block text-[0.9375rem] leading-[1.35] font-semibold">{p.what || SAYS[p.type] || 'A suggestion'}</span>
-      </button>
-      <Buttons>
-        <button type="button" className={PRIMARY} onClick={() => surface.accept(p.id)}>
-          {ACCEPT[p.type] ?? 'Accept'}
-        </button>
-        <button type="button" className={QUIET} onClick={() => surface.dismissProposal(p.id)}>
-          Keep as is
-        </button>
-      </Buttons>
-    </div>
+    <Row
+      mark={null}
+      text={suggests(p)}
+      from={path}
+      onOpen={() => surface.openThread(r.raisedIn, { at: p.atSeq ?? null, call: p.atCall ?? null })}
+      acts={
+        <>
+          <Act pick onClick={() => surface.accept(p.id)}>
+            {accepts(p)}
+          </Act>
+          <Act variant="ghost" onClick={() => surface.dismissProposal(p.id)}>
+            Keep as is
+          </Act>
+        </>
+      }
+    />
   )
 }
 
-// A thread as one line in a list: its mark, its name (bold while unread), where it stands, when.
-export function ThreadLine({ t, line }: { t: ThreadView; line?: string | null }) {
+function Working({ t }: { t: ThreadView }) {
   const surface = useSurface()
+  const path = usePath(t.id, t.topId)
   return (
-    <li>
-      <button
-        type="button"
-        onClick={() => surface.openThread(t.id)}
-        onPointerDown={() => void surface.ahead(t.id)}
-        className="active:bg-pressed flex min-h-14 w-full items-start gap-3 px-4 py-2.5 text-left outline-none"
-      >
-        <span className="flex h-5 w-2 flex-none items-center justify-center">
-          <Mk mark={t.mark} small />
-        </span>
-        <span className="min-w-0 flex-1">
-          <span className="flex items-baseline gap-2">
-            <span className={cn('text-foreground min-w-0 flex-1 truncate text-[0.9375rem] leading-5', t.unread ? 'text-strong font-semibold' : 'font-medium')}>
-              {t.title}
-            </span>
-            <span className="text-faint flex-none text-xs tabular-nums">{short(t.session.lastActiveAt)}</span>
-          </span>
-          {(line ?? t.line ?? t.waiting) && (
-            <span className="text-muted-foreground mt-0.5 line-clamp-2 block text-sm leading-snug">{line ?? t.line ?? t.waiting}</span>
-          )}
-        </span>
-      </button>
-    </li>
+    <Row
+      mark="working"
+      text={t.title}
+      from={t.line || (t.topId === t.id ? 'Working' : path)}
+      onOpen={() => surface.openThread(t.id)}
+      onDown={() => void surface.ahead(t.id)}
+    />
   )
 }
 
-function LookAtLine({ r }: { r: derive.ToLookAtRow }) {
+function LookAt({ r }: { r: derive.ToLookAtRow }) {
   const surface = useSurface()
   const title = useS((s) => s.rows.session.get(r.topId)?.title || 'New thread')
   return (
-    <li>
-      <button
-        type="button"
-        onClick={() => surface.openThread(r.note.sessionId, { at: r.note.atSeq, call: r.note.atCall ?? null })}
-        className="active:bg-pressed flex min-h-14 w-full items-start gap-3 px-4 py-2.5 text-left outline-none"
-      >
-        <span className="flex h-5 w-2 flex-none items-center justify-center">
-          <Mk mark="finished" small />
-        </span>
-        <span className="min-w-0 flex-1">
-          <span className="flex items-baseline gap-2">
-            <span className="text-foreground min-w-0 flex-1 truncate text-[0.9375rem] leading-5 font-medium">{title}</span>
-            <span className="text-faint flex-none text-xs tabular-nums">{short(r.note.createdAt)}</span>
-          </span>
-          <span className="text-muted-foreground mt-0.5 line-clamp-2 block text-sm leading-snug">
-            {r.note.what}
-            {r.count > 1 && ` · ${r.count - 1} more`}
-          </span>
-        </span>
-      </button>
-    </li>
+    <Row
+      mark={null}
+      text={title}
+      from={r.count > 1 ? `${r.note.what} · ${r.count - 1} more` : r.note.what}
+      at={since(r.note.createdAt)}
+      onOpen={() => surface.openThread(r.note.sessionId, { at: r.note.atSeq, call: r.note.atCall ?? null })}
+    />
   )
 }

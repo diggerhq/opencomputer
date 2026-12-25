@@ -328,7 +328,7 @@ export function createSurface(o: SurfaceOptions) {
   const toast = (t: Omit<Toast, 'id'>) => {
     const id = makeId('op')
     set({ toasts: [...get().toasts.slice(-2), { ...t, id }] })
-    setTimeout(() => dismissToast(id), t.undo ? 8000 : 5000)
+    setTimeout(() => dismissToast(id), t.ms ?? (t.undo ? 8000 : 5000))
   }
   const dismissToast = (id: string) => set({ toasts: get().toasts.filter((t) => t.id !== id) })
 

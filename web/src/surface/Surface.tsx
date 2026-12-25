@@ -319,7 +319,7 @@ export function Surface({
   host: Host
   account?: ReactNode
   me?: ReactNode
-  // `me` as the phone's layout shows it, in the corner of its bar.
+  // `me` as the phone's layout shows it, at its foot.
   phoneMe?: ReactNode
   banner?: ReactNode
 }) {

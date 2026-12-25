@@ -90,7 +90,7 @@ export default function WebSurface() {
       <Surface
         host={host}
         me={<AccountMenu />}
-        phoneMe={<AccountMenu compact side="bottom" />}
+        phoneMe={<AccountMenu compact />}
         banner={
           <>
             <BillingWarningBanner />

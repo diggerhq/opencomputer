@@ -13,7 +13,7 @@ import { askLine, failureLine, ixOf } from '../store/views'
 import { choices } from './ask-choices'
 import { BackToList } from './BackToList'
 import { Composer } from './Composer'
-import { ago } from './day-label'
+import { accepts, LIST, meta, since, suggests, usePath } from './home-row'
 import { I } from './icons'
 import { InspectLink } from './InspectLink'
 import { TitleMk } from './Mark'
@@ -25,7 +25,6 @@ import { SettingsPickers } from './SettingsPickers'
 
 const ROW =
   'group/row flex min-h-10 w-full items-center gap-2 px-3.5 py-2 text-left outline-none'
-const LIST = 'divide-border/50 divide-y'
 
 export function Home() {
   const surface = useSurface()
@@ -109,7 +108,7 @@ export function Home() {
 const COUNT = ['', 'One thread is', 'Two threads are', 'Three threads are', 'Four threads are', 'Five threads are', 'Six threads are', 'Seven threads are', 'Eight threads are', 'Nine threads are']
 
 // A cleared desk: nothing waits, and what goes on without the person.
-function Clear() {
+export function Clear() {
   const n = useWorkingCount()
   return (
     <p className="text-muted-foreground text-center text-sm">
@@ -118,7 +117,7 @@ function Clear() {
   )
 }
 
-function Section(props: { title: string; count?: number; children: ReactNode }) {
+export function Section(props: { title: string; count?: number; children: ReactNode }) {
   return (
     <section className="flex flex-col gap-2">
       <h2 className="text-muted-foreground px-3.5 text-meta font-medium">
@@ -136,7 +135,7 @@ function Section(props: { title: string; count?: number; children: ReactNode }) 
 
 // The box: a new thread, or a message to one of the things (the scope). Sent to a thing, the person
 // stays on home, as the reply lands in its conversation.
-function Box() {
+export function Box({ rows = 2, focus = true, pickers = true }: { rows?: number; focus?: boolean; pickers?: boolean }) {
   const surface = useSurface()
   const scope = useS((s) => s.scope)
   const things = useList().things
@@ -148,11 +147,11 @@ function Box() {
       placeholder={
         target ? `Tell ${target.title || 'it'}…` : 'A question, a fix, or something bigger'
       }
-      rows={2}
+      rows={rows}
       className="w-full"
       // The start box is its composer: New lands in it.
       // eslint-disable-next-line jsx-a11y/no-autofocus
-      autoFocus
+      autoFocus={focus}
       onSend={(text) => {
         if (!target) return void surface.start(text, { open: true, draftKey: 'new', settings })
         // The files of the start box were uploaded for a new thread: the send takes them to this one.
@@ -174,7 +173,7 @@ function Box() {
               onEscapeKeyDown={oneLayer}
             />
           )}
-          {!target && (
+          {pickers && !target && (
             <SettingsPickers
               value={settings}
               onChange={(p) => setSettings({ ...settings, ...p })}
@@ -187,7 +186,7 @@ function Box() {
 }
 
 // With nothing waiting: work to start with.
-function Examples() {
+export function Examples() {
   const surface = useSurface()
   // The dashboard's computer status says whether GitHub is connected. The desktop shell does not
   // serve that route, and a 404 there is a console error, so this query stays on the web. Until it
@@ -224,14 +223,6 @@ function Examples() {
       ))}
     </div>
   )
-}
-
-// Where a row came from: its thing, then the thread in it when that is another.
-function usePath(threadId: string, topId: string): string {
-  return useS((s) => {
-    const title = (id: string) => s.rows.session.get(id)?.title || 'New thread'
-    return threadId === topId ? title(topId) : `${title(topId)} › ${title(threadId)}`
-  })
 }
 
 // One row: the chevron, the mark, the line (a click opens the conversation there), the faint meta,
@@ -300,15 +291,6 @@ function Row(props: {
     </div>
   )
 }
-
-// When it was asked or written: "5m ago", then the day.
-const since = (at: string | number | null | undefined) => {
-  const a = ago(at)
-  return !a ? null : a === 'now' ? 'just now' : /^\d+[mhd]$/.test(a) ? `${a} ago` : a
-}
-
-const meta = (...parts: (string | null | undefined)[]) =>
-  parts.filter(Boolean).join(' · ')
 
 function NeedsYou({ r }: { r: derive.NeedsYouRow }) {
   const surface = useSurface()
@@ -446,14 +428,6 @@ function NeedRowView(props: { need: NeedRow; text: string; meta: string; onOpen:
   )
 }
 
-const ACCEPT: Record<string, string> = { done: 'Mark done', wrap: 'Wrap up', move: 'Move', edit: 'Apply' }
-const SAYS: Record<string, string> = {
-  done: 'This looks finished',
-  wrap: 'Ready to wrap up',
-  move: 'Move this',
-  edit: 'A change to this',
-}
-
 function Suggested({ r }: { r: derive.SuggestedRow }) {
   const surface = useSurface()
   const p = r.proposal
@@ -461,13 +435,13 @@ function Suggested({ r }: { r: derive.SuggestedRow }) {
   return (
     <Row
       mark={null}
-      text={p.what || SAYS[p.type] || 'A suggestion'}
+      text={suggests(p)}
       meta={path}
       onOpen={() => surface.openThread(r.raisedIn, { at: p.atSeq ?? null, call: p.atCall ?? null })}
       buttons={
         <>
           <Button size="xs" variant="outline" className="border-foreground/40" onClick={() => surface.accept(p.id)}>
-            {ACCEPT[p.type] ?? 'Accept'}
+            {accepts(p)}
           </Button>
           <Button size="xs" variant="ghost" onClick={() => surface.dismissProposal(p.id)}>
             Keep as is

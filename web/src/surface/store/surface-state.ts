@@ -16,6 +16,8 @@ export const SIDE_MIN = 240
 export type Theme = 'system' | 'light' | 'dark'
 
 export interface Toast {
+  // How long it stays, when not the usual time.
+  ms?: number
   id: string
   text: string
   tone?: 'error'
