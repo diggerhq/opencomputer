@@ -24,14 +24,15 @@
 
 import { lstatSync, readFileSync } from 'node:fs';
 import { log } from '../../log.js';
-import type { CheckoutResult, Person } from '../../protocol.js';
+import type { CheckoutResult } from '../../protocol.js';
 import {
-  cloneRepo, errText, fetchedAt, forkFetchFresh, freshness, holding, isClone, prepareInBackground, safeKey, serial, workspacePrepared,
+  cloneRepo, errText, fetchSucceeded, holding, isClone, prepareInBackground, safeKey, serial, workspacePrepared,
 } from '../../workspaces/clones.js';
 import { type Definition, isLazy, loadDefinition, workspacesEnabled } from '../../workspaces/definition.js';
 import { findRepo, type ForkInfo } from '../../workspaces/fork.js';
 import { FORK_FILE } from '../../workspaces/idle.js';
 import { memorySection } from '../../workspaces/memory.js';
+import { refsForStart, type StartRefs } from '../../workspaces/refresh.js';
 import { repoIndex } from '../../workspaces/repo-index.js';
 import { rows, type ScriptRunner } from '../../workspaces/script-runner.js';
 import { CLONES, type Mounts, WORKSPACE } from './mounts.js';
@@ -46,6 +47,19 @@ const MKDIR_TIMEOUT_MS = 10_000;
 export const NO_DEFINITION = 'this host has no workspace definition; there is nothing to check out';
 
 type Repos = NonNullable<SandboxRecord['repos']>;
+
+/** How a start's worktrees were made (host/telemetry.ts `forkData`): what a refresh while its person typed (workspaces/refresh.ts) saved it. */
+export interface AddTimes {
+  addMs: number;
+  /** The clones that needed a fetch; none: ws-add.sh made no fetch. */
+  stale: number;
+  /** Clones on cached refs because fetching them failed. */
+  fetchFailed: number;
+  /** As `StartRefs` has them. */
+  waitMs: number;
+  late: boolean;
+  refreshAgeMs?: number;
+}
 
 export interface WorkspaceDeps {
   as: AsRunner;
@@ -123,37 +137,42 @@ export function sandboxWorkspaces(d: WorkspaceDeps) {
   const binds = (r: SandboxRecord, names: string[], journalDir?: string): Bind[] => m.bindsFor(r, names, journalDir);
   const mount = (id: string, pid: number, person: string, b: Bind[]) => m.applyMounts(id, pid, person, b);
 
-  /** One run of ws-add.sh in the thread's container for all of `names`: what was added, and why the rest was not. */
-  async function add(r: SandboxRecord, id: string, names: string[], def: Definition): Promise<{ added: Repos; failed: Map<string, string> }> {
+  /** One run of ws-add.sh in the thread's container for all of `names`: what was added, why the rest was not, and the refs it was made from. Never rejects. */
+  async function add(r: SandboxRecord, id: string, names: string[], def: Definition): Promise<{ added: Repos; failed: Map<string, string>; refs?: StartRefs }> {
     const added: Repos = {};
     const failed = new Map<string, string>();
     if (!names.length) return { added, failed };
     const clones = new Map(names.map((name) => [name, m.clone(r.person, name)] as const));
-    await holding([...clones.values()], async () => {
-      // One flag for the run: fetched unless every clone's refs are fresh (fetch-schedule.ts).
-      const fetch = [...clones.values()].some((c) => !freshness.fresh(c, forkFetchFresh()));
+    return holding([...clones.values()], async () => {
+      const refs = await refsForStart(m.clones(r.person), [...clones.values()]);
+      // One flag for the run: fetched unless every clone's refs are fresh (fetch-schedule.ts) or as good as they get.
+      const fetch = refs.stale.length > 0;
       const started = Date.now();
       // The branch forks start from, when the definition names it; the script finds origin/HEAD otherwise.
       const args = names.map((name) => {
         const b = def.repos.find((x) => x.name === name)?.branch;
         return b ? `${name}=${b}` : name;
       });
-      const out = rows(await d.scripts(id).run('ws-add.sh', [CLONES, WORKSPACE, branchOf(r), fetch ? '1' : '0', ...args], { timeoutMs: ADD_TIMEOUT_MS }));
-      for (const name of names) {
+      let out: Map<string, string[]>;
+      try {
+        out = rows(await d.scripts(id).run('ws-add.sh', [CLONES, WORKSPACE, branchOf(r), fetch ? '1' : '0', ...args], { timeoutMs: ADD_TIMEOUT_MS }));
+      } catch (e) {
+        for (const name of names) failed.set(name, errText(e));
+        return { added, failed, refs };
+      }
+      for (const [name, clone] of clones) {
         const [status, ...f] = out.get(name) ?? [];
         if (status !== 'ok') {
           failed.set(name, status === 'failed' ? f[0] || 'failed' : `no result for ${name}`);
           continue;
         }
-        const [branch, base, head, fetchError] = f;
+        const [branch, base, head, why] = f;
+        const fetchError = why || (fetch ? undefined : refs.cached.get(clone));
         added[name] = { branch, from: `origin/${base}`, base: head, ...(fetchError && { fetchError }) };
-        if (fetch && !fetchError) {
-          fetchedAt.set(clones.get(name)!, new Date().toISOString());
-          freshness.fetchedFrom(clones.get(name)!, started);
-        }
+        if (fetch && !fetchError) fetchSucceeded(clone, started);
       }
+      return { added, failed, refs };
     });
-    return { added, failed };
   }
 
   /** The session's copy of the record, in the shape a fork's record has always had. */
@@ -168,25 +187,29 @@ export function sandboxWorkspaces(d: WorkspaceDeps) {
   /**
    * Make the workspace of a thread whose record has no `repos` yet, in its running container: a worktree of each of
    * `names` (those `repos` gave this start, mounted already), then `.fork.json` and the root files. Resolves with the
-   * record, now with `repos`, and the time the worktrees took. Rejects when the root files could not be written.
+   * record, now with `repos`, and how the worktrees were made. Rejects when the root files could not be written.
    */
-  async function prepare(id: string, names: string[]): Promise<{ record: SandboxRecord; addMs: number }> {
+  async function prepare(id: string, names: string[]): Promise<{ record: SandboxRecord; times: AddTimes }> {
     return serial(`sandbox:${id}`, async () => {
       const r = need(id);
       const def = loadDefinition();
-      const person = { dir: r.person } as Person;
+      const person = { dir: r.person };
       // Nothing here waits on a clone (work 056): eager repositories still missing are cloned in the background.
       if (!workspacePrepared(person) || def.repos.some((x) => !x.unpublished && !isLazy(x) && !cloned(r.person, x.name))) prepareInBackground(person);
       const t0 = Date.now();
-      const { added, failed } = await add(r, id, names, def).catch((e) => ({ added: {} as Repos, failed: new Map(names.map((name) => [name, errText(e)])) }));
+      const { added, failed, refs } = await add(r, id, names, def);
       const addMs = Date.now() - t0;
       for (const [name, why] of failed) log.warn(`workspaces: ${name} left out of ${r.key}: ${why}`);
       await unpack(id, r, [forkFile(r, added, addMs), ...rootFiles(def, Object.keys(added))]);
       const record = { ...need(id), repos: added };
       d.records.write(record);
       log.info(`workspaces: ${Object.keys(added).length} repos in the container of ${r.key} (${r.person}) in ${addMs} ms`);
-      for (const [name, x] of Object.entries(added)) if (x.fetchError) log.warn(`workspaces: ${name} from cached ${x.from} (${x.base.slice(0, 8)}); fetch failed: ${x.fetchError}`);
-      return { record, addMs };
+      const cached = Object.entries(added).filter(([, x]) => x.fetchError);
+      for (const [name, x] of cached) log.warn(`workspaces: ${name} from cached ${x.from} (${x.base.slice(0, 8)}); fetch failed: ${x.fetchError}`);
+      return {
+        record,
+        times: { addMs, stale: refs?.stale.length ?? 0, fetchFailed: cached.length, waitMs: refs?.waitMs ?? 0, late: refs?.late ?? false, refreshAgeMs: refs?.refreshAgeMs },
+      };
     });
   }
 

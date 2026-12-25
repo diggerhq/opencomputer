@@ -222,6 +222,17 @@ describe("need.answer and need.withdraw", () => {
     });
   });
 
+  it("a typed answer may be as long as a message, such as a pasted log", async () => {
+    await withOrg((sql) => {
+      seedThread(sql, T);
+      const needId = open(sql);
+      expect(refusal(send(sql, A, "need.answer", { needId, text: "x".repeat(100_001) }))).toMatchObject({ code: "invalid_request", reason: "text" });
+      const log = "line\n".repeat(10_000);
+      value(send(sql, A, "need.answer", { needId, text: log }));
+      expect(turnsOwed(sql).filter((t) => t.kind === "turn")[0]!.body.input).toBe(log.trim());
+    });
+  });
+
   it("is anyone's who may write to the thread, and nobody else's", async () => {
     await withOrg((sql) => {
       // A private thread: another member does not see it.

@@ -17,6 +17,13 @@ export function accessOf(sql: Sql, sessionId: string): Access | null {
   const agents = new Set<string>();
   for (const up of chainOf(sql, s).slice(1)) agents.add(`agent:${up.id}`);
   const readers = [...agents, ...sharedWith(s)];
+  if (s.role === "actor") readers.push(`user:${s.owner}`);
+  // Its owner's actor. Not pushed to the logs of threads from before it: they ask when it first reads them (session-log).
+  else for (const a of sql.exec<{ session_id: string }>("SELECT session_id FROM actor WHERE owner = ?", s.owner)) readers.push(`agent:${a.session_id}`);
+  // The threads a message sent from here went to (org/actor.ts).
+  for (const to of sql.exec<{ session_id: string }>("SELECT session_id FROM sent_from WHERE from_session = ?", sessionId)) readers.push(`agent:${to.session_id}`);
+  // The threads where a person wrote a link to it (org/links.ts).
+  for (const by of sql.exec<{ id: string }>("SELECT DISTINCT from_session AS id FROM link WHERE to_session = ? AND grants = 1", sessionId)) readers.push(`agent:${by.id}`);
   for (const child of childrenOf(sql, sessionId)) agents.add(`agent:${child.id}`);
   const writers = parse<"members" | string[]>(s.writers, "members");
   const version = sql.exec<{ version: number }>("SELECT version FROM meta WHERE k = 1")[0]!.version;

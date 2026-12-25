@@ -7,7 +7,8 @@ import { cn } from '@/lib/utils'
 import { computerQueryKey, getComputer } from '@/managed-agents/computer-api'
 import { exampleAsks } from '@/managed-agents/computer-state'
 import { trackSuggestionUsed } from '@/managed-agents/computer-analytics'
-import { useHome, useList, useS, useSurface } from '../hooks'
+import { Receipts } from './Receipts'
+import { useHome, useList, useS, useSurface, useWorkingCount } from '../hooks'
 import { askLine, failureLine, ixOf } from '../store/views'
 import { choices } from './ask-choices'
 import { BackToList } from './BackToList'
@@ -15,36 +16,59 @@ import { Composer } from './Composer'
 import { ago } from './day-label'
 import { I } from './icons'
 import { InspectLink } from './InspectLink'
-import { Mk } from './Mark'
+import { TitleMk } from './Mark'
 import { oneLayer } from './one-layer'
+import { COMPOSER, IN, MEASURE } from './pane-classes'
 import { SettingsPickers } from './SettingsPickers'
 
-// Home (design 026 4.2): the box, then what waits for the person as small rows. A row opens the
-// conversation where it came from; its chevron opens the detail in place, where it can be answered.
+// Home (design 026 4.2): what waits for the person as small rows, and at the foot the box, placed
+// and drawn as a thread's is. A row opens the conversation where it came from; its chevron opens
+// the detail in place, where it can be answered. Home is also where a thread starts: New thread
+// (⌘⇧O, /new) lands here with the box focused.
 
 const ROW =
-  'group/row flex min-h-10 w-full items-center gap-2 px-2 py-1.5 text-left outline-none'
-const LIST = 'bg-card divide-y overflow-hidden rounded-lg border'
+  'group/row flex min-h-10 w-full items-center gap-2 px-3.5 py-2 text-left outline-none'
+const LIST = 'divide-border/50 divide-y'
 
 export function Home() {
   const surface = useSurface()
   const home = useHome()
-  const empty =
+  const list = useList()
+  const clear =
     !home.needsYou.length && !home.suggested.length && !home.toLookAt.length
+  // The question and the examples are for a person with no threads yet. For
+  // anyone else, nothing waiting is one line.
+  const first =
+    clear &&
+    !list.things.length &&
+    !list.loose.length &&
+    !list.earlier.length &&
+    !list.done.length &&
+    !list.earlierMore &&
+    !list.doneMore
   return (
-    <div className="bg-background animate-in fade-in-0 absolute inset-0 z-[2] overflow-y-auto px-10 pt-[max(8vh,2rem)] pb-[max(12vh,env(safe-area-inset-bottom))] duration-200 max-[700px]:px-4 max-[700px]:pt-12 max-[700px]:pb-8">
-      <div className="absolute top-2 left-2" data-phone-only="">
+    <div className={cn(IN, 'bg-background animate-in fade-in-0 absolute inset-0 z-[2] duration-200')}>
+      <div className="absolute top-2 left-2 z-[1]" data-phone-only="">
         <BackToList />
       </div>
-      <div className="mx-auto flex w-full max-w-160 flex-col gap-7">
-        {empty && (
-          <h2 className="text-center text-xl font-semibold tracking-tight">
-            What are you working on?
-          </h2>
+      <div
+        className={cn(
+          MEASURE,
+          'flex min-h-0 flex-1 flex-col gap-7 overflow-y-auto pt-[max(8vh,2rem)] pb-6 max-[700px]:pt-12',
         )}
-        <Box />
-        {empty ? (
-          <Examples />
+      >
+        {first ? (
+          // No threads yet: a word and work to start with, just over the box.
+          <div className="mt-auto flex flex-col gap-3">
+            <h2 className="text-center text-xl font-semibold tracking-tight">
+              What are you working on?
+            </h2>
+            <Examples />
+          </div>
+        ) : clear ? (
+          <div className="mt-auto">
+            <Clear />
+          </div>
         ) : (
           <>
             <Section title="Needs you" count={home.needsYou.length}>
@@ -55,7 +79,7 @@ export function Home() {
                   ))}
                 </div>
               ) : (
-                <p className="text-muted-foreground flex items-center gap-2 px-2 text-sm">
+                <p className="text-muted-foreground flex items-center gap-2 px-3.5 text-sm">
                   <span className="[&_svg]:size-4">{I.check}</span>
                   Nothing needs you.
                 </p>
@@ -79,22 +103,36 @@ export function Home() {
                 </div>
               </Section>
             )}
+            {surface.host.hotkey && (
+              <p className="text-muted-foreground/70 text-center text-xs">
+                From any other app: {surface.host.hotkey}.
+              </p>
+            )}
           </>
         )}
-        {!empty && surface.host.hotkey && (
-          <p className="text-muted-foreground/70 text-center text-xs">
-            From any other app: {surface.host.hotkey}.
-          </p>
-        )}
       </div>
+      <Receipts sid={null} />
+      <Box />
     </div>
+  )
+}
+
+const COUNT = ['', 'One thread is', 'Two threads are', 'Three threads are', 'Four threads are', 'Five threads are', 'Six threads are', 'Seven threads are', 'Eight threads are', 'Nine threads are']
+
+// A cleared desk: nothing waits, and what goes on without the person.
+function Clear() {
+  const n = useWorkingCount()
+  return (
+    <p className="text-muted-foreground text-center text-sm">
+      Nothing needs you.{n > 0 && ` ${COUNT[n] ?? `${n} threads are`} working.`}
+    </p>
   )
 }
 
 function Section(props: { title: string; count?: number; children: ReactNode }) {
   return (
     <section className="flex flex-col gap-2">
-      <h2 className="text-muted-foreground px-2 text-[13px] font-medium">
+      <h2 className="text-muted-foreground px-3.5 text-meta font-medium">
         {props.title}
         {props.count ? (
           <span className="text-muted-foreground/60 ml-1.5 tabular-nums">
@@ -121,13 +159,12 @@ function Box() {
       placeholder={
         target ? `Tell ${target.title || 'it'}…` : 'A question, a fix, or something bigger'
       }
-      rows={2}
-      className="w-full"
+      className={COMPOSER}
       // The start box is its composer: New lands in it.
       // eslint-disable-next-line jsx-a11y/no-autofocus
       autoFocus
       onSend={(text) => {
-        if (!target) return void surface.start(text, { open: true, settings })
+        if (!target) return void surface.start(text, { open: true, draftKey: 'new', settings })
         // The files of the start box were uploaded for a new thread: the send takes them to this one.
         surface.send(target.id, text, { draftKey: 'new' })
         surface.toast({ text: `Sent to ${target.title || 'the thread'}` })
@@ -177,7 +214,7 @@ function Examples() {
     (a) => a.charAt(0).toUpperCase() + a.slice(1),
   )
   return (
-    <div className="-mt-3 flex flex-col gap-2">
+    <div className="flex flex-col gap-2">
       <p className="text-muted-foreground text-center text-sm">
         No need to say what kind of thing it is.
         {surface.host.hotkey && ` From any other app: ${surface.host.hotkey}.`}
@@ -219,34 +256,19 @@ function Row(props: {
 }) {
   const [open, setOpen] = useState(false)
   return (
-    <div className="hover:bg-row-hover/50">
+    <div className="hover:bg-row-hover">
       <div className={ROW}>
-        {props.detail ? (
-          <button
-            type="button"
-            aria-label={open ? 'Hide details' : 'Show details'}
-            aria-expanded={open}
-            onClick={() => setOpen(!open)}
-            className="text-muted-foreground hover:text-foreground focus-visible:focus-ring -my-1 flex size-6 flex-none items-center justify-center rounded-sm outline-none [&_svg]:size-3.5"
-          >
-            <span className={cn('transition-transform', open && 'rotate-90')}>
-              {I.chevR}
-            </span>
-          </button>
-        ) : (
-          <span className="size-6 flex-none" />
-        )}
         <button
           type="button"
           onClick={props.onOpen}
           className="focus-visible:focus-ring flex min-w-0 flex-1 items-center gap-2.5 rounded-sm text-left outline-none"
         >
-          <Mk mark={props.mark} small />
+          <TitleMk mark={props.mark} small />
           <span className="min-w-0 flex-1">
-            <span className="block truncate text-[14.5px] font-medium">
+            <span className="block truncate text-sm font-medium">
               {props.text}
             </span>
-            <span className="text-muted-foreground/80 block truncate text-[12.5px]">
+            <span className="text-muted-foreground block truncate text-meta">
               {props.meta}
             </span>
           </span>
@@ -256,9 +278,27 @@ function Row(props: {
             {props.buttons}
           </span>
         )}
+        {props.detail && (
+          <button
+            type="button"
+            aria-label={open ? 'Hide details' : 'Show details'}
+            aria-expanded={open}
+            onClick={() => setOpen(!open)}
+            className="text-muted-foreground hover:bg-hover hover:text-foreground focus-visible:focus-ring -my-1 -mr-1 flex size-7 flex-none items-center justify-center rounded-md outline-none [&_svg]:size-3.5"
+          >
+            <span
+              className={cn(
+                'ease-snappy transition-transform duration-150',
+                open && 'rotate-90',
+              )}
+            >
+              {I.chevR}
+            </span>
+          </button>
+        )}
       </div>
       {open && props.detail && (
-        <div className="flex flex-col gap-2 pr-3.5 pb-3 pl-10 text-sm">
+        <div className="flex flex-col gap-2 pr-3.5 pb-3 pl-[31px] text-sm">
           {props.buttons && (
             <span className="flex flex-wrap items-center gap-1 min-[701px]:hidden">
               {props.buttons}
@@ -377,7 +417,7 @@ function NeedRowView(props: { need: NeedRow; text: string; meta: string; onOpen:
         <>
           {!inRow && <span className="flex flex-wrap items-center gap-1">{buttons}</span>}
           {need.holds && (
-            <p className="text-muted-foreground">Until it is answered, {need.holds} waits.</p>
+            <p className="text-muted-foreground">Waiting on this: {need.holds}</p>
           )}
           {options.some((o) => o.then) && (
             <ul className="text-muted-foreground flex flex-col gap-0.5">

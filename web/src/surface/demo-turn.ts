@@ -1,10 +1,12 @@
-import type { ApiEvent, ServerFrame } from '@opencomputer/sdk/computer'
+import type { ApiEvent, AttachmentRef, ServerFrame } from '@opencomputer/sdk/computer'
 
 // A turn the demo host plays when a message is sent (`?fake`): the events and
 // text deltas a real one sends, in the order the runner's tap writes them
 // (computer/src/runner/api/tap.ts): a passing message that streams and is
 // followed by work, then the answer, streamed, with a step after it the way
 // an agent marks its work ready. Its timing is a real turn's, made shorter.
+// A message that asks for a chart also gets a file sent (design 022 5.1):
+// recorded first, its bytes stored after (host-demo.ts plays the store's row).
 
 type Emit = (f: ServerFrame) => void
 
@@ -41,6 +43,8 @@ export function playTurn(o: {
   slow?: boolean
   // A turn started by steers its predecessor left: their messages are already recorded.
   held?: boolean
+  // Sends this file after its steps, as `send_file` does: the event first, the bytes after.
+  file?: AttachmentRef
   // Told the turn has ended, with the steers it did not take.
   ended?: (steers: { id: string; input: string }[]) => void
 }): DemoTurn {
@@ -121,6 +125,15 @@ export function playTurn(o: {
     await sleep(80)
     await step(`${o.turnId}_1`, 'Read `.github/workflows/ci.yml`', 600)
     await step(`${o.turnId}_2`, 'Run `act -j build --dryrun`', o.slow ? 30_000 : 900)
+    if (stopped) return
+    if (o.file) {
+      const callId = `${o.turnId}_f`
+      take()
+      send(ev('tool.started', { callId, toolName: 'mcp__calvin__send_file', title: `Send \`${o.file.name}\``, parentCallId: null }))
+      send(ev('attachment.shared', { attachment: o.file, caption: 'Install time per run, before and after the cache fix.', title: null, alt: 'A bar chart of install time per CI run', callId, subagentId: null }))
+      await sleep(300)
+      send(ev('tool.completed', { callId, toolName: 'mcp__calvin__send_file', title: `Send \`${o.file.name}\``, parentCallId: null }))
+    }
     if (stopped) return
     take()
     send(ev('reasoning.completed', { text: '', redacted: true, durationMs: 400 }))

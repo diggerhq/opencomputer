@@ -48,6 +48,8 @@ export interface Kept {
   finishedOpen: Record<string, boolean>
   earlierOpen: boolean
   doneOpen: boolean
+  // Threads whose summary above the box the person collapsed to one line, until they open it.
+  summaryFolded: Record<string, true>
   drafts: Record<string, string>
   // The files attached in each composer, by draft key (work 126): ids of the
   // client's pending attachments. After a reload the ones it no longer holds
@@ -60,6 +62,8 @@ export interface Kept {
   reviewMode: 'summary' | 'full'
   // The thread's strip of image and page previews is folded away.
   previewsHidden: boolean
+  // Receipts of messages sent elsewhere that the person dismissed, by op id.
+  routesSeen: string[]
 }
 
 export interface State extends Kept {
@@ -96,7 +100,9 @@ export interface State extends Kept {
   // shown as not opened, with Try again.
   unopened: Record<string, true>
   // The last arrival at a place in a thread: the page scrolls there and marks it, once per `n`.
-  arrive: { sid: string; at: number | null; call: string | null; n: number } | null
+  arrive: { sid: string; at: number | null; call: string | null; q: string | null; n: number } | null
+  // Finding in the open thread (work 193): the words; `n` moves when ⌘F asks for the bar again.
+  find: { sid: string; q: string; n: number } | null
   // Home's box sends to this thing, not to a new thread.
   scope: string | null
   // The device shown in a thread page's side column, in place of its sections: the page's id and the device's session.
@@ -116,12 +122,14 @@ export const KEPT: (keyof Kept)[] = [
   'finishedOpen',
   'earlierOpen',
   'doneOpen',
+  'summaryFolded',
   'drafts',
   'draftAttachments',
   'startSession',
   'theme',
   'reviewMode',
   'previewsHidden',
+  'routesSeen',
 ]
 
 export const NO_COUNTS: Counts = { earlier: 0, done: 0 }

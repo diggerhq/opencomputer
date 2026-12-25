@@ -17,11 +17,32 @@
 export class Freshness {
   private fetched = new Map<string, number>();
   private pushed = new Map<string, number>();
-  constructor(private now: () => number = Date.now) {}
+  private failures = new Map<string, { at: number; why: string }>();
+  constructor(private now: () => number = () => Date.now()) {} // looked up at each call, so a test that fakes Date fakes it here too
 
   /** A fetch of `clone` that started at `startedAt` succeeded. */
   fetchedFrom(clone: string, startedAt: number) {
     if (startedAt > (this.fetched.get(clone) ?? Number.NEGATIVE_INFINITY)) this.fetched.set(clone, startedAt);
+  }
+
+  /** A refresh of `clone` that started at `startedAt` failed (refresh.ts). */
+  failedFrom(clone: string, startedAt: number, why: string) {
+    this.failures.set(clone, { at: startedAt, why });
+  }
+
+  /** What a start does about `clone`: take its refs as they are, fetch them, or take them though the last refresh failed (and why), as trying again so soon is not worth its wait. */
+  state(clone: string, windowMs: number): 'fresh' | 'stale' | { failed: string } {
+    if (this.fresh(clone, windowMs)) return 'fresh';
+    const failed = this.failed(clone, windowMs);
+    return failed === undefined ? 'stale' : { failed };
+  }
+
+  /** Why the clone's last refresh failed, when that was within the window and nothing was fetched or pushed since. */
+  private failed(clone: string, windowMs: number): string | undefined {
+    const f = this.failures.get(clone);
+    if (!f || this.now() - f.at >= windowMs) return undefined;
+    if (Math.max(this.fetched.get(clone) ?? 0, this.pushed.get(clone) ?? 0) >= f.at) return undefined;
+    return f.why;
   }
 
   /** A push notification for the branch `clone` forks from arrived now. */

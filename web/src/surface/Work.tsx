@@ -30,5 +30,5 @@ export default function Work() {
       on = false
     }
   }, [View])
-  return View ? <View /> : <WorkSkeleton />
+  return View ? <View /> : <WorkSkeleton wait="chunk" />
 }
