@@ -230,6 +230,25 @@ describe("the feed", () => {
     await converged(w.me, feed);
   });
 
+  it("reads everything again when it asks for a kind its cursor was not read for", async () => {
+    const w = await setup();
+    const sid = await thread(w);
+    const first = watchFeed(w.client);
+    await converged(w.me, first);
+    await sleep(5);
+    w.client.close();
+    // As a client from before highlights left it, with one made while it was away.
+    const kinds = (await w.storage.get("feed/kinds")) as string[];
+    await w.storage.put("feed/kinds", kinds.filter((k) => k !== "need"));
+    for (const [key] of await w.storage.list("feed/row/need/")) await w.storage.delete(key);
+    const again = connect(w, w.storage);
+    const feed = watchFeed(again);
+    await until(() => feed.frames.filter((f) => f.from === null).length === 2);
+    await converged(w.me, feed);
+    expect(feed.rows.has(`session/${sid}`)).toBe(true);
+    expect([...((await w.storage.get("feed/kinds")) as string[])].sort()).toEqual([...kinds].sort());
+  });
+
   it("converges while pushed frames are dropped, duplicated and reordered", async () => {
     const w = await setup({ seed: 7 });
     w.net.chaos({ drop: 0.3, duplicate: 0.3, reorder: 0.3 });
