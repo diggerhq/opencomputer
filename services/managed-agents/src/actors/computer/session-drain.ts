@@ -188,9 +188,9 @@ export interface SessionsApiDeps {
   log?: (sessionId: string) => SessionLogRpc;
   /** The organization's Live (actors/addresses.ts `liveOf`). */
   live: () => LiveRpc;
-  /** `start`: the session's harness, the spec's or its owner's (model access's `harnessFor`). */
   /** The agent a session runs, by its runner key. */
   harnessOf?: (key: string) => CalvinHarness;
+  /** `start`: the session's harness, the spec's, its source's for a fork, or its owner's (model access's `harnessFor`). */
   chooseHarness?: (row: Pick<ApiRow, "key" | "ownerId" | "ownerUserId">, harness?: CalvinHarness) => void;
   /** The Slack user a member linked, for a Slack thread started by one. */
   slackOfMember?: (member: string) => string | undefined | Promise<string | undefined>;
