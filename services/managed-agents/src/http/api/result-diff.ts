@@ -5,7 +5,6 @@ import type { OrgRpc } from "../../actors/org/contract.js";
 import type { Principal } from "../../auth/principal.js";
 import { pullAccess, type PullEnv } from "./pull-access.js";
 import type { Reply } from "./reply.js";
-import { timedDo } from "./request-facts.js";
 import { PATH_ID } from "./route-table.js";
 
 /** What the diff reads: the actors, and the legacy account object that mints installation tokens. */
@@ -17,7 +16,7 @@ export type ResultDiffEnv = PullEnv;
  */
 export async function resultDiff(request: Request, env: ResultDiffEnv, p: Principal, resultId: string, org: () => OrgRpc, out: Reply): Promise<Response> {
   if (!PATH_ID.resultId!(resultId)) return out.error(404, "not_found", "No such result.");
-  const row = await timedDo(out.facts, org().result(p, resultId));
+  const row = await org().result(p, resultId);
   const pull = await pullAccess(env, p, row, { contents: "read", pull_requests: "read" }, out);
   if (pull instanceof Response) return pull;
   const { unavailable } = pull;

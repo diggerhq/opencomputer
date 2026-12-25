@@ -22,7 +22,7 @@ import type { ApiOp, ApiReply, ApiRequest, ConnectionsApiOp, SessionComputerOp }
 import type { SecretsApiOp } from "../../actors/computer/held-for-org/secrets/secrets-store.js";
 import { Reply } from "./reply.js";
 import { bodyOf } from "./request-body.js";
-import { requestFact, timedDo, timedStub } from "./request-facts.js";
+import { requestFact, timedActors } from "./request-facts.js";
 import { ACTOR_OPS, matchApiRoute, scopeOf } from "./route-table.js";
 import { appFact, emitAppFact } from "./app-telemetry.js";
 import { actorRoute } from "./session-routes.js";
@@ -66,7 +66,7 @@ export async function routeComputerApi(
 
 async function routeApi(
   request: Request,
-  env: ComputerEdgeEnv,
+  bindings: ComputerEdgeEnv,
   identity: RequestIdentity,
   accountId: string,
   stub: ComputerApiStub,
@@ -74,7 +74,7 @@ async function routeApi(
   out: Reply,
   waitUntil?: (promise: Promise<unknown>) => void,
 ): Promise<Response> {
-  const computer = timedStub(stub, out.facts);
+  const { env, computer } = timedActors(bindings, stub, out.facts);
   const route = matchApiRoute(request.method, suffix);
   if (!route) return out.error(404, "not_found", "No such route.");
   out.facts.op = route.op;
@@ -125,12 +125,12 @@ async function routeApi(
   if (route.op === "computer.get") {
     // Inspect's computer read: Org judges who may see the session (else 404); the Computer answers without waking.
     const sessionId = route.sessionId!;
-    if (!isSessionId(sessionId) || !(await timedDo(out.facts, orgOf(env, p.org).getSession(p, sessionId))).ok) return out.error(404, "session_not_found", "No such session.");
+    if (!isSessionId(sessionId) || !(await orgOf(env, p.org).getSession(p, sessionId)).ok) return out.error(404, "session_not_found", "No such session.");
     return call({ op: "session.computer", sessionId });
   }
   if (route.op.startsWith("connections.session.")) {
     const sessionId = route.sessionId!;
-    if (!isSessionId(sessionId) || !(await timedDo(out.facts, orgOf(env, p.org).getSession(p, sessionId))).ok) return out.error(404, "session_not_found", "No such session.");
+    if (!isSessionId(sessionId) || !(await orgOf(env, p.org).getSession(p, sessionId)).ok) return out.error(404, "session_not_found", "No such session.");
     if (route.op === "connections.session.get") return call({ op: "connections.session.get", sessionId, service: route.sub! });
     const parsed = await bodyOf(request);
     if ("error" in parsed) return out.error(...parsed.error);
@@ -139,7 +139,7 @@ async function routeApi(
   if (route.op.startsWith("secrets.session.")) {
     // A session's own layer: Org judges who may see the session (else 404); the Computer holds its runner.
     const sessionId = route.sessionId!;
-    if (!isSessionId(sessionId) || !(await timedDo(out.facts, orgOf(env, p.org).getSession(p, sessionId))).ok) return out.error(404, "session_not_found", "No such session.");
+    if (!isSessionId(sessionId) || !(await orgOf(env, p.org).getSession(p, sessionId)).ok) return out.error(404, "session_not_found", "No such session.");
     if (route.op === "secrets.session.list") return call({ op: "secrets.session.list", sessionId });
   }
   if (route.op.startsWith("secrets.")) {
@@ -173,7 +173,7 @@ async function routeApi(
     const fact = appFact(body);
     if ("error" in fact) return out.error(400, "invalid_request", fact.error);
     // Only a session the caller may see: Org judges, as for every per-session route.
-    if (!(await timedDo(out.facts, orgOf(env, p.org).getSession(p, String(fact.data.session_id)))).ok) return out.error(404, "session_not_found", "No such session.");
+    if (!(await orgOf(env, p.org).getSession(p, String(fact.data.session_id))).ok) return out.error(404, "session_not_found", "No such session.");
     const sent = emitAppFact(env, p, fact);
     if (waitUntil) waitUntil(sent);
     return out.send(202, { accepted: true });
@@ -185,7 +185,7 @@ async function routeApi(
     const mints = identity.apiKey && identity.apiKey.kind !== "project" && p.kind !== "agent";
     if (mints && Array.isArray(named) && named.length <= TICKET_MAX_SESSIONS && named.every((id) => typeof id === "string" && isSessionId(id))) {
       const org = orgOf(env, p.org);
-      const seen = await timedDo(out.facts, Promise.all([...new Set(named as string[])].map((id) => org.getSession(p, id))));
+      const seen = await Promise.all([...new Set(named as string[])].map((id) => org.getSession(p, id)));
       if (seen.some((r) => !r.ok)) return out.error(404, "session_not_found", "No such session.");
     }
     return call({ op: "ticket", body });
@@ -193,6 +193,6 @@ async function routeApi(
 
   // Per-session capabilities: the same for every session, once Org says the principal may see it.
   const sessionId = route.sessionId!;
-  if (!isSessionId(sessionId) || !(await timedDo(out.facts, orgOf(env, p.org).getSession(p, sessionId))).ok) return out.error(404, "session_not_found", "No such session.");
+  if (!isSessionId(sessionId) || !(await orgOf(env, p.org).getSession(p, sessionId)).ok) return out.error(404, "session_not_found", "No such session.");
   return out.send(200, { capabilities: capabilities(attachmentsOf(env) !== null) });
 }
