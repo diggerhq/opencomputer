@@ -351,5 +351,18 @@ export function demoHost(o: {
     location: urlLocation(o.base),
     ...(o.platform === 'desktop' ? {} : { link: urlLink(o.base), inspect: (thread: string | null, at?: { seq?: number | null; call?: string | null }) => openInspect(o.base, thread, at) }),
     ...browserParts(),
+    ...(o.platform === 'desktop' ? { appUpdate: demoUpdate() } : {}),
+  }
+}
+
+// `?update=3`: the desktop app three releases behind.
+function demoUpdate(): Host['appUpdate'] {
+  const behind = Number(new URLSearchParams(window.location.search).get('update'))
+  return {
+    on(cb) {
+      cb(behind ? { version: '0.7.0', by: 'restart', behind } : null)
+      return () => {}
+    },
+    install() {},
   }
 }

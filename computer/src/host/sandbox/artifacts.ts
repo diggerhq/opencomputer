@@ -25,6 +25,7 @@
 //   finds no container and creates it again (start.ts), as for a thread
 //   prune.ts kept.
 
+import { readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { lstat } from 'node:fs/promises';
 import path from 'node:path';
 import { log } from '../../log.js';
@@ -51,16 +52,47 @@ export interface ArtifactsDeps {
   running(id: string): boolean;
   /** `sandboxUses.claim`: the thread, free of `/files` scripts and terminals since `since`, until the function returned is called. */
   claim(id: string, since: number): (() => void) | undefined;
+  /** Resolves once no thread is starting (workspaces/start-gate.ts): each idle thread's prune waits for it. */
+  quiet?: () => Promise<unknown>;
+  /** Where the threads already pruned are kept across host restarts (every deploy); in memory only when absent. */
+  prunedFile?: string;
 }
 
 export type SandboxArtifacts = ReturnType<typeof sandboxArtifacts>;
+
+/** The file `savePruned` wrote, as entries; none when it is absent or unreadable. */
+export function loadPruned(file: string | undefined): [string, number][] {
+  if (!file) return [];
+  try {
+    const o = JSON.parse(readFileSync(file, 'utf8')) as Record<string, unknown>;
+    return Object.entries(o).filter((e): e is [string, number] => typeof e[1] === 'number');
+  } catch {
+    return [];
+  }
+}
+
+/** Written whole and renamed into place; a failure costs only the next restart's asking again. */
+export function savePruned(file: string, pruned: Map<string, number>): void {
+  try {
+    const tmp = `${file}.tmp`;
+    writeFileSync(tmp, JSON.stringify(Object.fromEntries(pruned)));
+    renameSync(tmp, file);
+  } catch (e) {
+    log.warn(`workspaces: pruned threads not saved to ${file}: ${(e as Error)?.message ?? e}`);
+  }
+}
 
 const mtime = async (p: string) => (await lstat(p).catch(() => undefined))?.mtimeMs ?? 0;
 
 export function sandboxArtifacts(d: ArtifactsDeps) {
   const { mounts: m } = d;
-  /** Threads already pruned, by their last use then. */
-  const pruned = new Map<string, number>();
+  /** Threads already pruned, by their last use then; read back after a restart, so a deploy does not ask git about every idle thread again. */
+  const pruned = new Map<string, number>(loadPruned(d.prunedFile));
+  const keep = () => {
+    if (!d.prunedFile) return;
+    for (const id of pruned.keys()) if (!d.records.get(id)) pruned.delete(id); // threads since removed
+    savePruned(d.prunedFile, pruned);
+  };
 
   /** Latest use: the record (every start and delivery) and each worktree's index and HEAD log, which live in the thread's registries. */
   async function lastUsed(r: SandboxRecord): Promise<number> {
@@ -121,12 +153,14 @@ export function sandboxArtifacts(d: ArtifactsDeps) {
       if (r.person !== person || d.running(r.id)) continue;
       const used = await lastUsed(r);
       if (Date.now() - used < artifactsIdle() || pruned.get(r.id) === used) continue;
+      await d.quiet?.(); // a start meanwhile is safe: the removal checks for a runner in the thread's turn
       const ws = m.workspace(r);
       const removed = await pruneArtifacts(r).catch((e) => (log.warn(`workspaces: artifacts of ${ws}: ${(e as Error)?.message ?? e}`), [] as string[]));
       if (removed.length) log.info(`workspaces: removed ${removed.length} build/dependency dirs from idle thread ${r.key} (${r.person}): ${removed.map((x) => path.relative(ws, x)).join(', ')}`);
       if (await dropContainer(r).catch((e) => (log.warn(`workspaces: container of idle thread ${r.key}: ${(e as Error)?.message ?? e}`), false)))
         log.info(`workspaces: removed the container of idle thread ${r.key} (${r.person}), sandbox ${r.id}`);
       pruned.set(r.id, used);
+      keep();
     }
   }
 

@@ -28,6 +28,7 @@ import { Tip } from './ui/Tip'
 import { KeysSheet, Toasts } from './ui/Chrome'
 import { bindKeys } from './ui/keys'
 import { List } from './ui/List'
+import { AppUpdatePill } from './ui/AppUpdatePill'
 import { DesktopApp } from './ui/DesktopApp'
 import { Palette } from './ui/Palette'
 import { Home } from './ui/Home'
@@ -181,9 +182,12 @@ function Shell({
                 className={cn(TOP, 'mb-1')}
                 onClick={() => surface.openStart()}
               >
-                {I.compose}New thread<Kbd className="ml-auto">N</Kbd>
+                {I.compose}New thread<Kbd className="ml-auto">⌘⇧O</Kbd>
               </Button>
               {ready ? <List /> : <div className="flex-1" />}
+              {!listHidden && (
+                <AppUpdatePill className="mx-3 mb-2 self-start" />
+              )}
               <div className="text-muted-foreground text-meta flex items-center gap-1 border-t px-2 py-2 max-[700px]:hidden">
                 {meSlot ?? (
                   <>
@@ -204,7 +208,7 @@ function Shell({
                   <Tip
                     label={
                       <>
-                        Inspect <Kbd>I</Kbd>
+                        Inspect <Kbd>⌘I</Kbd>
                       </>
                     }
                   >
@@ -282,6 +286,7 @@ function Shell({
               )}
             </main>
           </div>
+          {listHidden && <AppUpdatePill className="mb-2 self-center" />}
         </div>
         <Palette />
         <KeysSheet />
