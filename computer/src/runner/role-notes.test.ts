@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { NOTE, noteText, prefaced } from './role-notes.js';
+import { NOTE, noteText, prefaced, TURNED, turned } from './role-notes.js';
 import type { Work, WorkSession } from './work.js';
 
-const work = (s: WorkSession): Work => ({ api: { call: async () => ({}) } as never, session: () => s });
+const work = (s: WorkSession): Work => ({ api: { call: async () => ({}) } as never, session: () => s, role: () => s.role ?? null });
 
 describe('prefaced', () => {
   it('leaves a runner with no cloud as it is', () => {
@@ -23,5 +23,14 @@ describe('prefaced', () => {
       expect(NOTE).toContain(said);
     for (const gone of ['track_this', 'tell_track', 'set_stand', 'start_track', 'track']) expect(NOTE).not.toContain(gone);
     expect(NOTE).toMatch(/goes to them with send_file, never to an outside file host/);
+  });
+});
+
+describe('turned', () => {
+  it('goes before a message for the agent, and not where there is no page or a command is typed', () => {
+    expect(turned(work({ id: 'cs_1' }), 'hi')).toBe(`${TURNED}\n\nhi`);
+    expect(turned(work({ id: 'cs_1' }), '/compact')).toBe('/compact');
+    expect(turned(work({ id: 'cs_1', role: { name: 'actor' } }), 'hi')).toBe('hi');
+    expect(turned(undefined, 'hi')).toBe('hi');
   });
 });

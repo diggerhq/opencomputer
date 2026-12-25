@@ -18,7 +18,7 @@ export class Freshness {
   private fetched = new Map<string, number>();
   private pushed = new Map<string, number>();
   private failures = new Map<string, { at: number; why: string }>();
-  constructor(private now: () => number = Date.now) {}
+  constructor(private now: () => number = () => Date.now()) {} // looked up at each call, so a test that fakes Date fakes it here too
 
   /** A fetch of `clone` that started at `startedAt` succeeded. */
   fetchedFrom(clone: string, startedAt: number) {

@@ -27,6 +27,8 @@ export const FEED_TABLES = {
   op: ["id"],
   need: ["id"],
   note: ["id"],
+  arrangement: ["id"],
+  highlight: ["id"],
 } as const satisfies Record<string, readonly string[]>;
 export type FeedTable = keyof typeof FEED_TABLES;
 export const FEED_KINDS = Object.keys(FEED_TABLES) as FeedTable[];
@@ -119,7 +121,38 @@ export const STEPS: ((sql: Sql) => void)[] = [
   addSlackFiles,
   // What stands above a thread's text box (design 026 4.3; work 189): its summary and suggested replies.
   addPage,
+  // A person's actor (work 182): the session that is it, what it is asked and what it heard (org/actor.ts).
+  actorTables,
+  // How a thread's page differs from its default (design 026 4.3, 6.2; work 176).
+  addArrangement,
+  // Highlights (work 194): passages of a thread a person marked, which stay marked and which links name.
+  highlightTable,
+  // Links between threads (work 194, links.ts); the threads there already are read by the `links` alarm.
+  linkTables,
 ];
+
+/** The links' tables, none of them in the feed; `IF NOT EXISTS`, so `completeFolded` may run it too. */
+function linkTables(sql: Sql): void {
+  if (columnsOf(sql, "link").size > 0) return;
+  // `from_seq`: the message it is in, 0 for the summary. `grants`: the agent of `from_session` may read `to_session` for it.
+  sql.exec(`CREATE TABLE link (from_session TEXT NOT NULL, from_seq INTEGER NOT NULL, to_session TEXT NOT NULL, to_seq INTEGER, passage TEXT,
+     by TEXT NOT NULL, words TEXT NOT NULL, grants INTEGER NOT NULL, at INTEGER NOT NULL)`);
+  sql.exec("CREATE INDEX link_from ON link (from_session, at)");
+  sql.exec("CREATE INDEX link_to ON link (to_session, at)");
+  // How far each thread's messages were read. `want`: raised by each thing written since, 0 when all is read. `live`: 0 for one only the migration asked for, which waits.
+  sql.exec("CREATE TABLE linked (session_id TEXT PRIMARY KEY, cursor TEXT, want INTEGER NOT NULL DEFAULT 0, live INTEGER NOT NULL DEFAULT 0, tries INTEGER NOT NULL DEFAULT 0)");
+  sql.exec("INSERT INTO linked (session_id, want) SELECT id, 1 FROM session ORDER BY created_at");
+  if (sql.exec("SELECT 1 FROM linked LIMIT 1").length > 0) alarms.set(sql, "links", 0);
+}
+
+/** The highlight table; `IF NOT EXISTS`, so `completeFolded` may run it too. */
+function highlightTable(sql: Sql): void {
+  sql.exec(`CREATE TABLE IF NOT EXISTS highlight (id TEXT PRIMARY KEY, session_id TEXT NOT NULL, at_seq INTEGER NOT NULL, passage TEXT NOT NULL,
+     by TEXT NOT NULL, created_at INTEGER NOT NULL, ${FEED})`);
+  // The same words of the same message are highlighted once, whoever does it again.
+  sql.exec("CREATE UNIQUE INDEX IF NOT EXISTS highlight_passage ON highlight (session_id, at_seq, passage)");
+  sql.exec("CREATE INDEX IF NOT EXISTS highlight_feed ON highlight (version, audience)");
+}
 
 /** The columns of a thread's page on `session`; each only when missing, so `completeFolded` may run it too. */
 function addPage(sql: Sql): void {
@@ -167,6 +200,20 @@ export function addNeeds(sql: Sql): void {
   sql.exec("CREATE INDEX IF NOT EXISTS note_session ON note (session_id)");
   sql.exec("CREATE INDEX IF NOT EXISTS note_feed ON note (version, audience)");
   if (!columnsOf(sql, "op").has("cause")) sql.exec("ALTER TABLE op ADD COLUMN cause TEXT");
+}
+
+/**
+ * The arrangement (design 026 4.3): one row per thing whose place on a page is not the default, keyed
+ * `<page's thread>:<thing>`. `set_by` is who last set it. `IF NOT EXISTS`, so `completeFolded` may run it too.
+ */
+export function addArrangement(sql: Sql): void {
+  sql.exec(
+    `CREATE TABLE IF NOT EXISTS arrangement (id TEXT PRIMARY KEY, session_id TEXT NOT NULL, thing TEXT NOT NULL,
+       visible INTEGER NOT NULL DEFAULT 1, set_by TEXT, ${FEED})`,
+  );
+  sql.exec("CREATE INDEX IF NOT EXISTS arrangement_session ON arrangement (session_id)");
+  sql.exec("CREATE INDEX IF NOT EXISTS arrangement_thing ON arrangement (thing)");
+  sql.exec("CREATE INDEX IF NOT EXISTS arrangement_feed ON arrangement (version, audience)");
 }
 
 /**
@@ -253,6 +300,27 @@ export function completeFolded(sql: Sql): void {
   if (!sql.exec("PRAGMA table_info(surface)").length) surfaces(sql);
   addSlackFiles(sql);
   addPage(sql);
+  actorTables(sql);
+  addArrangement(sql);
+  highlightTable(sql);
+  linkTables(sql);
+}
+
+/** The actor's tables (work 182, org/actor.ts), none of them in the feed; `IF NOT EXISTS`, so `completeFolded` may run it too. */
+function actorTables(sql: Sql): void {
+  sql.exec("CREATE TABLE IF NOT EXISTS actor (owner TEXT PRIMARY KEY, session_id TEXT NOT NULL UNIQUE)");
+  // Beside a `route` op: as whom its words are delivered, and until when the actor may answer.
+  sql.exec("CREATE TABLE IF NOT EXISTS route (op_id TEXT PRIMARY KEY, owner TEXT NOT NULL, principal TEXT NOT NULL, person TEXT NOT NULL, deadline INTEGER, at INTEGER NOT NULL)");
+  // Threads begun outside the app with no place, which the actor is yet to be told of; and where their first message is.
+  sql.exec("CREATE TABLE IF NOT EXISTS began (session_id TEXT PRIMARY KEY, owner TEXT NOT NULL, epoch INTEGER NOT NULL, seq INTEGER NOT NULL, at INTEGER NOT NULL, told INTEGER NOT NULL DEFAULT 0)");
+  // What the person put right of what the actor did: the latest are in each of its turns.
+  sql.exec("CREATE TABLE IF NOT EXISTS correction (n INTEGER PRIMARY KEY AUTOINCREMENT, owner TEXT NOT NULL, what TEXT NOT NULL, at INTEGER NOT NULL)");
+  // Where a message sent elsewhere came from: the thread it went to may read that one.
+  sql.exec("CREATE TABLE IF NOT EXISTS sent_from (session_id TEXT NOT NULL, from_session TEXT NOT NULL, from_seq INTEGER, at INTEGER NOT NULL, PRIMARY KEY (session_id, from_session))");
+  // Words sent to a thread at work, whose turn has not begun: what its agent is told when it does. `back`: they were taken back since.
+  sql.exec("CREATE TABLE IF NOT EXISTS sent_waiting (turn_id TEXT PRIMARY KEY, session_id TEXT NOT NULL, op_id TEXT NOT NULL, from_session TEXT, from_seq INTEGER, back TEXT)");
+  sql.exec("CREATE INDEX IF NOT EXISTS sent_waiting_session ON sent_waiting (session_id)");
+  sql.exec("CREATE INDEX IF NOT EXISTS sent_from_source ON sent_from (from_session)");
 }
 
 /** After this long without activity a thread with no place is put in Earlier by the migration (work 174 5.1 rule 10). */

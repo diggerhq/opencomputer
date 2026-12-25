@@ -19,7 +19,7 @@ const CLEAN = '1\tok\tclean\t0\tsp/C1-1-1\t/x\n2\tok\tclean\t0\tsp/C1-1-1\t/y\n'
 /** One person's stopped thread, last used `usedDaysAgo` days ago, with two worktrees. Everything done is in `log`, in order. */
 function rig(o: { usedDaysAgo?: number; state?: string | Error; running?: () => boolean; remove?: boolean; repos?: SandboxRecord['repos'] | null; during?: () => void;
   /** Called at each Podman call and at Remove. */
-  at?: (what: string) => unknown; rm?: Error } = {}) {
+  at?: (what: string) => unknown; rm?: Error; captured?: (r: SandboxRecord, since: number) => Promise<string | undefined> } = {}) {
   const data = mkdtempSync(path.join(os.tmpdir(), 'sp-prune-'));
   const log: string[] = [];
   const helped: { person: string; binds?: Bind[]; args: string[] }[] = [];
@@ -55,6 +55,7 @@ function rig(o: { usedDaysAgo?: number; state?: string | Error; running?: () => 
     claim: uses.claim,
     as, records, mounts: m, helper, locks, running: o.running ?? (() => false), lastUsed: async (r) => Date.parse(r.usedAt),
     remove: async (id) => (log.push(`remove ${id}`), o.at?.('remove'), o.remove ?? true), deleteRun: async (id) => (log.push(`run deleted ${id}`), true), now: () => clock,
+    captured: o.captured,
   });
   return { p, uses, log, helped, record, records, m, data, locks, later: (ms: number) => void (clock += ms) };
 }
@@ -213,5 +214,36 @@ describe('pruning a sandboxed thread (work 103, Prune)', () => {
     await t.p.pruneIdle('pat');
     expect(t.log).not.toContain('ws-forget.sh');
     expect(t.records.get(ID)).toBeUndefined();
+  });
+
+  describe('work 183: work captured in the thread mirror', () => {
+    const DIRTY = '1\tok\tdirty\t0\tsp/C1-1-1\t/x\n2\tok\tclean\t2\tsp/C1-1-1\t/y\n';
+    const withFlag = async (f: () => Promise<void>) => {
+      process.env.SP_PRUNE_CAPTURED = '1';
+      try { await f(); } finally { delete process.env.SP_PRUNE_CAPTURED; }
+    };
+
+    it('prunes a thread with work on no remote once its snapshot is verified, asked since its last use', async () => withFlag(async () => {
+      const asked: number[] = [];
+      const t = rig({ state: DIRTY, captured: async (_r, since) => (asked.push(since), undefined) });
+      expect(await t.p.pruneIdle('pat')).toEqual([]);
+      expect(asked).toEqual([Date.parse(t.record.usedAt)]);
+      expect(t.log).toContain(`record deleted ${ID}`);
+    }));
+
+    it('keeps it, saying why, when the snapshot is not verified or verifying throws', async () => withFlag(async () => {
+      const t = rig({ state: DIRTY, captured: async () => "alpha's snapshot failed: fatal: no" });
+      expect((await t.p.pruneIdle('pat'))[0].problem).toBe("idle beyond retention, kept: alpha has uncommitted changes, beta has 2 unpushed commits; not in the thread mirror: alpha's snapshot failed: fatal: no");
+      const u = rig({ state: DIRTY, captured: async () => { throw new Error('boom'); } });
+      expect((await u.p.pruneIdle('pat'))[0].problem).toContain('not in the thread mirror: snapshot not verified: boom');
+      expect(u.log).not.toContain(`record deleted ${ID}`);
+    }));
+
+    it('without SP_PRUNE_CAPTURED=1 the mirror is not asked and the thread is kept', async () => {
+      let asked = false;
+      const t = rig({ state: DIRTY, captured: async () => ((asked = true), undefined) });
+      expect((await t.p.pruneIdle('pat'))[0].problem).toContain('alpha has uncommitted changes');
+      expect(asked).toBe(false);
+    });
   });
 });

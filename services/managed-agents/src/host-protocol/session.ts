@@ -40,7 +40,7 @@ export interface CalvinSessionSpec {
   role?: CalvinRoleSpec | null;
 }
 
-export type CalvinRoleSpec = { name: "track"; trackId: string } | { name: "start" };
+export type CalvinRoleSpec = { name: "track"; trackId: string } | { name: "start" } | { name: "actor" };
 
 /** Work 082: the agent a session runs. */
 export type CalvinHarness = "claude" | "codex";

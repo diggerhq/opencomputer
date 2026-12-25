@@ -3,20 +3,22 @@
 // row's `fields` and `inverse` follow from what was written and `undo` replays them the same way.
 //
 // An op written here has `fields: { rows }` and `inverse: { rows }`: `"<table>:<id>" → { column:
-// value }` for `session`, `need` and `proposal` rows; in `fields` the values the op gave, in
+// value }` for `session`, `need`, `proposal` and `arrangement` rows; in `fields` the values the op gave, in
 // `inverse` the values before it. So the Undo of a Done restores exactly what that Done closed.
 
+import { recheckSources } from "../actor.js";
 import { trackLeft } from "../legacy-projection.js";
 import { descendantsOf, readSession } from "../records.js";
 import { summaryOf, working } from "../summary.js";
 import type { Tx } from "../tx.js";
 
-export type Table = "session" | "need" | "proposal";
-export const TABLES: ReadonlySet<string> = new Set(["session", "need", "proposal"]);
+export type Table = "session" | "need" | "proposal" | "arrangement";
+export const TABLES: ReadonlySet<string> = new Set(["session", "need", "proposal", "arrangement"]);
 const COLUMNS: Record<Table, Set<string>> = {
   session: new Set(["parent_session", "position", "placed_by", "done_at", "outcome", "done_by", "keep", "brought_back_at", "earlier_at", "title", "title_by", "writers", "was_track", "page_replies", "page_hidden_at"]),
   need: new Set(["state", "answer", "answered_by", "answered_at"]),
   proposal: new Set(["state"]),
+  arrangement: new Set(["visible", "set_by"]),
 };
 
 export type Values = Record<string, unknown>;
@@ -50,6 +52,8 @@ export class Changes {
     tx.sql.exec(`UPDATE ${table} SET ${columns.map((c) => `${c} = ?`).join(", ")} WHERE id = ?`, ...columns.map((c) => values[c] ?? null), key);
     tx.stamp(table, key);
 
+    // Somebody has said where it goes: it is no longer its person's actor's to place unasked (org/actor.ts).
+    if (table === "session" && "parent_session" in values) tx.sql.exec("DELETE FROM began WHERE session_id = ?", key);
     if (table === "session" && "parent_session" in values && (row.parent_session ?? null) !== (values.parent_session ?? null)) {
       // Who reaches it, and everything under it, follows from where it is.
       tx.sendAccess(key);
@@ -59,13 +63,17 @@ export class Changes {
         tx.stamp("session", under.id);
       }
       for (const parent of [row.parent_session, values.parent_session]) if (typeof parent === "string") tx.sendAccess(parent);
+      recheckSources(tx, key);
       tx.thing(key);
     }
     if (table === "session" && "done_at" in values && values.done_at !== null && values.done_at !== undefined && (row.done_at ?? null) === null) {
       const s = readSession(tx.sql, key);
       if (s && working(summaryOf(s))) tx.interrupt(key);
     }
-    if (table === "session" && "writers" in values) tx.sendAccess(key);
+    if (table === "session" && "writers" in values) {
+      tx.sendAccess(key);
+      recheckSources(tx, key);
+    }
     // `was_track` is written only for older clients (mutations/track.ts): a track that is no more leaves their feed.
     if (table === "session" && "was_track" in values && typeof row.was_track === "string" && row.was_track !== values.was_track) {
       trackLeft(tx.sql, () => tx.version(), tx.now, row.was_track, String(row.audience));

@@ -31,6 +31,7 @@ import { AppUpdatePill } from './ui/AppUpdatePill'
 import { DesktopApp } from './ui/DesktopApp'
 import { Palette } from './ui/Palette'
 import { Home } from './ui/Home'
+import { HomeAndNew } from './ui/HomeAndNew'
 import { ThreadPane } from './ui/ThreadPane'
 
 // The surface (spec part one, design 026 4): the list, then home or a thread's
@@ -39,16 +40,43 @@ import { ThreadPane } from './ui/ThreadPane'
 
 const Review = lazy(() => import('./ui/Review'))
 
-// A row at the top of the list: Home, New thread.
-const TOP =
-  'text-muted-foreground hover:bg-row-hover mx-2 min-h-9 justify-start gap-2.5 px-2.5 font-normal max-[700px]:min-h-11'
+// The list's button and search, the two over Home and New, keep to that block's lines: its edges, its corners,
+// Home's icon under the first's, and New's last letter under the end of the second (12px and the border).
+const OVER =
+  'text-muted-foreground hover:bg-row-hover hover:text-foreground h-8 rounded-lg focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-0 focus-visible:ring-inset'
+
+// The way into search that is seen (work 193): it opens the box ⌘K opens. Beside the list's button it says
+// its name while there is room, and stays where it is when the list goes.
+function SearchButton({ short, className }: { short?: boolean; className?: string }) {
+  const surface = useSurface()
+  const button = (
+    <button
+      type="button"
+      className={cn(
+        OVER,
+        'flex items-center gap-2 pl-2 text-left transition-colors outline-none [&_svg]:size-4',
+        short ? 'pr-2' : 'pr-3.25',
+        className,
+      )}
+      aria-label="Search"
+      onClick={() => surface.setPalette(true)}
+    >
+      {I.search}
+      {!short && (
+        <>
+          <span className="flex-1">Search</span>
+          <Kbd className="text-faint min-w-0 bg-transparent px-0 shadow-none max-[700px]:hidden">⌘K</Kbd>
+        </>
+      )}
+    </button>
+  )
+  return short ? <Tip label={<>Search <Kbd>⌘K</Kbd></>}>{button}</Tip> : button
+}
 
 function Shell({
-  account,
   me: meSlot,
   banner,
 }: {
-  account?: ReactNode
   me?: ReactNode
   banner?: ReactNode
 }) {
@@ -111,10 +139,7 @@ function Shell({
       <Button
         variant="ghost"
         size="icon-sm"
-        className={cn(
-          'text-muted-foreground max-[700px]:hidden',
-          listHidden && 'fixed top-2.5 left-2 z-10',
-        )}
+        className={cn(OVER, 'w-10.5 border-0')}
         aria-label={listHidden ? 'Show list' : 'Hide list'}
         onClick={() => surface.toggleList()}
       >
@@ -135,6 +160,7 @@ function Shell({
           {banner}
           <div className="hidden h-14 shrink-0 items-center border-b px-2 max-[700px]:flex">
             {meSlot}
+            <SearchButton className="ml-auto h-11 pl-3" />
           </div>
           <div className="flex min-h-0 flex-1 max-[700px]:flex-col">
             <aside
@@ -145,42 +171,25 @@ function Shell({
             >
               <div
                 className={cn(
-                  'flex h-12 flex-none items-center gap-2 px-3',
+                  'flex h-12 flex-none items-center px-2 max-[700px]:hidden',
                   DRAG,
                 )}
               >
-                {/* The window's own buttons sit at the left in the Mac app. */}
-                {desktop && <span className="flex-1" />}
-                {account && (
-                  <div className="flex min-w-0 flex-1 items-center">
-                    {account}
-                  </div>
-                )}
-                {sideButton}
+                {/* These two stay where they are when the list goes. */}
+                <div
+                  className={cn(
+                    'flex items-center',
+                    listHidden ? 'fixed top-2 left-2 z-10' : 'min-w-0 flex-1',
+                  )}
+                >
+                  {sideButton}
+                  <SearchButton
+                    short={listHidden}
+                    className={cn(!listHidden && 'min-w-0 flex-1')}
+                  />
+                </div>
               </div>
-              <Button
-                variant="ghost"
-                className={cn(TOP, home && 'bg-row-selected text-strong')}
-                data-nav="home"
-                onClick={() => surface.openHome()}
-              >
-                {I.home}Home
-                {needsYou > 0 && (
-                  <span
-                    className="bg-status-pending-bg text-status-pending ml-auto rounded-full px-1.5 text-xs leading-[1.125rem] font-semibold tabular-nums"
-                    aria-label={`${needsYou} need you`}
-                  >
-                    {needsYou}
-                  </span>
-                )}
-              </Button>
-              <Button
-                variant="ghost"
-                className={cn(TOP, 'mb-1')}
-                onClick={() => surface.openStart()}
-              >
-                {I.compose}New thread<Kbd className="ml-auto">⌘⇧O</Kbd>
-              </Button>
+              <HomeAndNew />
               {ready ? <List /> : <div className="flex-1" />}
               {!listHidden && (
                 <AppUpdatePill className="mx-3 mb-2 self-start" />
@@ -293,18 +302,14 @@ function Shell({
   )
 }
 
-// `account`: what the host shows of where the person is (the web tab's
-// organization and its switcher); `me`, who they are and the way out to the
-// rest of the host; `banner`, what the host must say over everything
-// (billing).
+// `me`: who the person is and the way out to the rest of the host; `banner`,
+// what the host must say over everything (billing).
 export function Surface({
   host,
-  account,
   me,
   banner,
 }: {
   host: Host
-  account?: ReactNode
   me?: ReactNode
   banner?: ReactNode
 }) {
@@ -330,7 +335,7 @@ export function Surface({
   if (!surface) return <WorkSkeleton wait="surface" />
   return (
     <SurfaceContext.Provider value={surface}>
-      <Shell account={account} me={me} banner={banner} />
+      <Shell me={me} banner={banner} />
       <PaintMark of="shell" />
     </SurfaceContext.Provider>
   )

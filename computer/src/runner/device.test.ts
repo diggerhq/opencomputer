@@ -27,6 +27,7 @@ function rig(start: () => unknown = () => STARTED, pinned = true) {
       },
     },
     session: () => ({ id: SID }),
+    role: () => null,
   };
   const pins: Array<[string, Record<string, string>]> = [];
   const t = deviceTool(w, pinned ? (layer, vars) => pins.push([layer, vars]) : undefined);

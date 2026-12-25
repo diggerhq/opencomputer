@@ -4,10 +4,11 @@
 // process that hosts the session wires the hook that serves them (the runner
 // does). `cwd` is read when a tool runs: a spare's tools (work 069) exist
 // before its session has a folder. The list is the same for every thread
-// (design 026 8.1): Org's reach check decides what a call may touch. Every handler
+// (design 026 8.1), and a person's actor, which is no thread, has its own (actor.ts): Org's reach check decides what a call may touch. Every handler
 // runs as its call (anchor.ts inCall), whichever harness serves it, so what it
 // sends to the cloud is anchored to that call.
 
+import { actorTools, actorWork } from './actor.js';
 import { inCall } from './anchor.js';
 import { checkoutTool } from './checkout.js';
 import { deviceTool } from './device.js';
@@ -31,6 +32,8 @@ export function calvinTools(cwd: () => string, hooks: SessionHooks, send: FileSe
 }
 
 function listed(cwd: () => string, hooks: SessionHooks, send: FileSender, card: CardSender): CalvinTool[] {
+  const actor = actorWork(hooks);
+  if (actor) return actorTools(actor);
   return [
     sendFileTool(send),
     postCardTool(card),

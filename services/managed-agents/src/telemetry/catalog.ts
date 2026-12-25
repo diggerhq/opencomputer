@@ -169,6 +169,10 @@ export const CATALOG = {
   'api.stale_epoch': host('epoch', 'known'),
   // One per `epoch` frame adopted (or failed): from the frame to the commit.
   'api.epoch_adopted': host('epoch', 'start_seq', 'tail_events', 'torn', 'held_frames', 'retired_runner', 'attempt'),
+  // One per runner found running at a host start that is not the API writer of its session, and is stopped for it.
+  'runner.unattached': host('said'),
+  // One per call that needed the agent and found a runner that is not its session's writer; `stopped`: runners stopped for a new start.
+  'api.runner_unattached': host('method', 'stopped'),
   // Per minute on a v4 host, gauges only (Q10).
   'api.sample': host('host_protocol', 'open_journals', 'runner_writers', 'host_writers', 'journal_bytes', 'mirror_spooled_bytes', 'mirror_unacked_max', 'held_frames'),
   // The relay's events, sent the moment they happen and emitted by the host (api/wire-events.ts); surface `cli`.

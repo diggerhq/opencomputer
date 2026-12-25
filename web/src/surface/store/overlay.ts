@@ -85,7 +85,25 @@ const TABLE: { [N in MutationName]: Apply<N> } = {
     for (const r of [...d.all('result')]) if (set.has(r.sessionId)) d.delete('result', r.id)
     for (const n of [...d.all('need')]) if (set.has(n.sessionId)) d.delete('need', n.id)
     for (const n of [...d.all('note')]) if (set.has(n.sessionId)) d.delete('note', n.id)
+    for (const p of [...d.all('arrangement')]) if (set.has(p.sessionId)) d.delete('arrangement', p.id)
     for (const p of [...d.all('proposal')]) if (set.has(p.target)) d.delete('proposal', p.id)
+    for (const h of [...d.all('highlight')]) if (set.has(h.sessionId)) d.delete('highlight', h.id)
+  },
+  // One row per passage, found by its place and words, as the server finds it.
+  'highlight.set': (d, a, c) => {
+    const have = [...d.all('highlight')].find((h) => h.sessionId === a.sid && h.atSeq === a.seq && h.passage === a.passage)
+    if (!a.on) return have && d.delete('highlight', have.id)
+    if (!have)
+      d.set({ kind: 'highlight', id: a.highlightId, version: 0, sessionId: a.sid, atSeq: a.seq, passage: a.passage, by: `user:${c.me}`, createdAt: iso(c) })
+  },
+  'page.set': (d, a, c) => {
+    // The summary and the replies are the agent's.
+    for (const { id: thing, visible } of a.items ?? []) {
+      if (visible === undefined) continue
+      const id = `${a.sid}:${thing}`
+      const version = d.get('arrangement', id)?.version ?? 0
+      d.set({ kind: 'arrangement', id, version, sessionId: a.sid, thing, visible, setBy: c.me })
+    }
   },
   // Tracks are gone (design 026): nothing here sends these.
   'track.create': nothing,
@@ -123,7 +141,6 @@ const TABLE: { [N in MutationName]: Apply<N> } = {
     if (r) d.patch('result', a.resultId, { pull: { ...r.pull, reverting: { by: `user:${c.me}`, at: Date.now() } } })
   },
   // An agent's, never the person's.
-  'page.set': nothing,
   'page.dismiss': putAway,
   'proposal.create': nothing,
   'proposal.accept': (d, a, c) => {
@@ -151,8 +168,23 @@ const TABLE: { [N in MutationName]: Apply<N> } = {
       answeredAt: iso(c),
     }),
   'need.withdraw': (d, a) => d.patch('need', a.needId, { state: 'withdrawn' }),
-  // Routing is out of this release.
-  say: nothing,
+  // Until the server's own op arrives: the receipt, looking for a place.
+  say: (d, a, c) =>
+    d.set({
+      kind: 'op', id: `say:${c.at}`, version: 0, at: c.at, by: `user:${c.me}`, name: 'route', inverse: null, fields: {}, sessionId: a.from?.sid ?? null, trackId: null, atSeq: null, undoneBy: null,
+      args: { text: a.text, from: a.from ?? null, state: 'asking', to: null, started: false, turnId: null, why: null },
+    }),
+  'route.confirm': (d, a) => {
+    const op = d.get('op', a.opId)
+    if (op) d.patch('op', op.id, { args: { ...op.args, state: 'sent' } })
+  },
+  'route.correct': (d, a) => {
+    const op = d.get('op', a.opId)
+    if (op) d.patch('op', op.id, { args: { ...op.args, state: a.to ? 'sent' : 'asking', to: a.to ?? null, started: false, why: null, waits: false, edit: undefined } })
+  },
+  // The actor's, never the person's.
+  'route.answer': nothing,
+  'work.edit': nothing,
 }
 
 const newSession = (p: Extract<Pending, { kind: 'session' }>, me: string): SessionRow => {
