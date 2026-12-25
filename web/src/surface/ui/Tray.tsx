@@ -10,6 +10,7 @@ import { threadView, type ThreadView } from '../store/views'
 import { ago } from './day-label'
 import { I } from './icons'
 import { resultState, threadState, type Tone } from './live-state'
+import { Choice } from './Choice'
 import { Rich } from './Rich'
 import { headline } from '../store/approval'
 import { ApprovalBrief } from './ApprovalDetail'
@@ -178,18 +179,15 @@ function BlockView({ block }: { block: Block }) {
 
 // ---- the next step ----
 
-// A choice can be a sentence: it wraps rather than run out of the frame.
-const CHOICE = 'h-auto min-h-8 max-w-full px-3 py-1 text-left whitespace-normal pointer-coarse:min-h-11'
 const KEY = 'pointer-coarse:hidden'
-const KEY_ON = cn(KEY, 'bg-primary-foreground/15 text-primary-foreground')
 
 function MergeAct({ pull }: { pull: ResultRow }) {
   const surface = useSurface()
   return (
-    <Button className={CHOICE} onClick={() => surface.merge(pull.id)}>
+    <Choice lead onClick={() => surface.merge(pull.id)}>
       Merge #{pullNumber(pull)}
-      <Kbd className={KEY_ON}>⌘⇧M</Kbd>
-    </Button>
+      <Kbd className={KEY}>⌘⇧M</Kbd>
+    </Choice>
   )
 }
 
@@ -219,7 +217,7 @@ function Step({ step, thread, onTurn, inset }: { step: NextStep; thread: ThreadV
 
   if (step.kind === 'approval') {
     ask = <ApprovalBrief key={step.ask.id} ask={step.ask} />
-    acts = <ApprovalActs ask={step.ask} className={CHOICE} />
+    acts = <ApprovalActs ask={step.ask} />
   } else if (step.kind === 'need') {
     const { need, at, of } = step
     ask = <Rich text={need.what} />
@@ -227,15 +225,14 @@ function Step({ step, thread, onTurn, inset }: { step: NextStep; thread: ThreadV
     acts = (
       <>
         {(need.options ?? []).map((o, i) => (
-          <Button
+          <Choice
             key={`${need.id}:${i}`}
-            className={CHOICE}
-            variant={need.recommend === i ? 'default' : 'outline'}
+            lead={need.recommend === i}
             title={o.then ?? undefined}
             onClick={() => surface.answerNeed(need.id, { option: i })}
           >
             {o.label}
-          </Button>
+          </Choice>
         ))}
         <div className="flex items-center empty:hidden">
           {of > 1 && (
@@ -260,28 +257,28 @@ function Step({ step, thread, onTurn, inset }: { step: NextStep; thread: ThreadV
     ask = <Rich text={p.what ?? (p.type === 'move' ? 'This belongs with other work.' : 'A suggestion.')} />
     acts = (
       <>
-        <Button className={CHOICE} onClick={() => surface.accept(p.id)}>
+        <Choice lead onClick={() => surface.accept(p.id)}>
           {p.type === 'move' ? 'Move' : 'Accept'}
-        </Button>
-        <Button className={CHOICE} variant="outline" onClick={() => surface.dismissProposal(p.id)}>
+        </Choice>
+        <Choice onClick={() => surface.dismissProposal(p.id)}>
           {p.type === 'move' ? 'Leave it' : 'Dismiss'}
-        </Button>
+        </Choice>
       </>
     )
   } else if (step.kind === 'merge') {
     acts = (
       <>
         <MergeAct pull={step.pull} />
-        <Button className={CHOICE} variant="outline" onClick={() => surface.openResult(step.pull)}>
+        <Choice onClick={() => surface.openResult(step.pull)}>
           Review changes<Kbd className={KEY}>Space</Kbd>
-        </Button>
+        </Choice>
       </>
     )
   } else {
     acts = step.replies.map((r) => (
-      <Button key={r} className={CHOICE} variant="outline" onClick={() => surface.send(thread.id, r)}>
+      <Choice key={r} onClick={() => surface.send(thread.id, r)}>
         {r}
-      </Button>
+      </Choice>
     ))
   }
   if (refused) more = `Not merged: ${refused}`
@@ -374,7 +371,7 @@ export function Tray({ thread, step: next, onTurn }: { thread: ThreadView; step:
       <div className="grid gap-5 px-4 py-4">
         {blocks.length > 0 && (
           <div className="-m-1 max-h-[45dvh] overflow-y-auto overscroll-contain p-1">
-            <div id={id} className={cn('grid gap-4 select-text', behind !== null && 'opacity-70')}>
+            <div id={id} className={cn('grid gap-4 select-text', behind !== null ? 'opacity-70' : asks && 'text-muted-foreground')}>
               {blocks.map((b, i) => (
                 <div key={i} className={cn('min-w-0', i === 0 && 'pr-8', i > 0 && !all && '@max-[480px]:hidden')}>
                   <BlockView block={b} />
@@ -407,7 +404,7 @@ export function Tray({ thread, step: next, onTurn }: { thread: ThreadView; step:
             ref={control}
             variant="ghost"
             size="icon-sm"
-            className="text-faint hover:text-foreground absolute top-3.5 right-2 aria-expanded:not-hover:bg-transparent after:absolute pointer-coarse:after:-inset-2"
+            className="text-faint hover:text-foreground absolute top-3.5 right-2 aria-expanded:not-hover:bg-transparent aria-expanded:not-hover:text-faint after:absolute pointer-coarse:after:-inset-2"
             aria-label="Collapse"
             aria-expanded
             onClick={fold(true)}

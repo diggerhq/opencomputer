@@ -8,6 +8,7 @@ import { ACTS, BLOCK } from './pane-classes'
 import { Rich } from './Rich'
 import { headline } from '../store/approval'
 import { ApprovalDetail } from './ApprovalDetail'
+import { Choice } from './Choice'
 import { ConnectionForm } from './ConnectionForm'
 import { SecretForm } from './SecretForm'
 
@@ -91,13 +92,7 @@ export function AskBlock({ ask }: { ask: Ask }) {
 }
 
 /** An approval's answers: Allow, Always allow when the call can be remembered, Don't allow; a plan's own three. */
-export function ApprovalActs({
-  ask,
-  className,
-}: {
-  ask: Ask
-  className?: string
-}) {
+export function ApprovalActs({ ask }: { ask: Ask }) {
   const surface = useSurface()
   const plan = isPlan(ask)
   const a = ask.approval?.alwaysAllows
@@ -107,47 +102,29 @@ export function ApprovalActs({
   if (plan)
     return (
       <>
-        <Button className={className} onClick={() => decide('always')}>
+        <Choice lead onClick={() => decide('always')}>
           Approve, accept edits
-        </Button>
-        <Button
-          className={className}
-          variant="outline"
-          onClick={() => decide('allow')}
-        >
+        </Choice>
+        <Choice onClick={() => decide('allow')}>
           Approve, ask before edits
-        </Button>
-        <Button
-          className={className}
-          variant="outline"
-          onClick={() => decide('deny')}
-        >
-          Keep planning
-        </Button>
+        </Choice>
+        <Choice onClick={() => decide('deny')}>Keep planning</Choice>
       </>
     )
   return (
     <>
-      <Button className={className} onClick={() => decide('allow')}>
+      <Choice lead onClick={() => decide('allow')}>
         Allow
-      </Button>
+      </Choice>
       {always && (
-        <Button
-          className={className}
-          variant="outline"
+        <Choice
           title={`Allows ${always} without asking again in this thread`}
           onClick={() => decide('always')}
         >
           Always allow
-        </Button>
+        </Choice>
       )}
-      <Button
-        className={className}
-        variant="outline"
-        onClick={() => decide('deny')}
-      >
-        Don't allow
-      </Button>
+      <Choice onClick={() => decide('deny')}>Don't allow</Choice>
     </>
   )
 }

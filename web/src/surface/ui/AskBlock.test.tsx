@@ -143,7 +143,7 @@ describe('approval', () => {
     expect(el.textContent).toContain('Check the database')
     expect(el.querySelector('pre')).toBeNull()
     expect(el.textContent).toContain('echo done')
-    act(() => button('Show').click())
+    act(() => el.querySelector<HTMLElement>('[aria-expanded=false]')!.click())
     expect(el.querySelector('pre')?.textContent).toBe(command)
   })
 

@@ -9,6 +9,7 @@ import {
   toolOf,
   type Input,
 } from '../store/approval'
+import { I } from './icons'
 import { Rich } from './Rich'
 
 // What an approval asks to run, read from its payload: `approval.input` is the
@@ -48,7 +49,7 @@ function Block({
   return (
     <pre
       className={cn(
-        'bg-card max-h-60 overflow-auto rounded-md border px-3 py-2 font-mono text-xs leading-5 break-words whitespace-pre-wrap [font-variant-ligatures:none]',
+        'bg-foreground/4 max-h-60 overflow-auto rounded-lg px-3 py-2.5 font-mono text-xs leading-5 break-words whitespace-pre-wrap [font-variant-ligatures:none]',
         className,
       )}
     >
@@ -227,30 +228,36 @@ export function ApprovalBrief({ ask }: { ask: Ask }) {
       <div className="text-reading font-medium text-pretty">
         {headline(ask)}
       </div>
-      {(g || !plan) && (
-        <div className="text-muted-foreground text-meta mt-1 flex min-w-0 items-baseline gap-3">
-          {g && !open && (
-            <span
-              className={cn(
-                'min-w-0 truncate',
-                g.mono &&
-                  'font-mono text-[0.92em] [font-variant-ligatures:none]',
-              )}
-              title={g.text}
-            >
-              {g.text}
-            </span>
-          )}
-          <button
-            type="button"
-            aria-expanded={open}
-            aria-controls={id}
-            className="text-faint hover:text-foreground focus-visible:focus-ring relative shrink-0 rounded-sm outline-none after:absolute after:-inset-x-2 after:-inset-y-1.5"
-            onClick={() => setOpen(!open)}
+      {!plan && (
+        // The line is its own control: pressed, it opens to the call in full.
+        <button
+          type="button"
+          aria-expanded={open}
+          aria-controls={id}
+          title={open ? undefined : 'Show in full'}
+          className="text-muted-foreground hover:text-foreground focus-visible:focus-ring text-meta relative mt-1 flex max-w-full min-w-0 items-center gap-1.5 rounded-sm text-left outline-none after:absolute after:-inset-x-2 after:-inset-y-1 pointer-coarse:after:-inset-y-3"
+          onClick={() => setOpen(!open)}
+        >
+          <span
+            className={cn(
+              'min-w-0 truncate',
+              !open &&
+                g?.mono &&
+                'font-mono text-xs leading-5 [font-variant-ligatures:none]',
+            )}
           >
-            {open ? 'Hide' : 'Show'}
-          </button>
-        </div>
+            {open || !g ? head(ask).tool || 'Details' : g.text}
+          </span>
+          <span
+            aria-hidden
+            className={cn(
+              'text-faint shrink-0 [&_svg]:size-3.5',
+              open && 'rotate-180',
+            )}
+          >
+            {I.chev}
+          </span>
+        </button>
       )}
       {detail && (
         <div id={id} className="mt-2">
