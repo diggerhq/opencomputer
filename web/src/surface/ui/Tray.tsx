@@ -229,6 +229,65 @@ function Step({ step, thread, onTurn, inset }: { step: NextStep; thread: ThreadV
   if (step.kind === 'approval') {
     ask = <ApprovalBrief key={step.ask.id} ask={step.ask} />
     acts = <ApprovalActs ask={step.ask} />
+  } else if (step.kind === 'unsent') {
+    const { refused } = step
+    const n = refused.length
+    const billing = refused.some((r) => r.fix === 'credits') ? surface.host.billing : undefined
+    // The newest says why; they were refused for the same reason, as a rule.
+    ask = (
+      <span className="flex items-center gap-2">
+        <span aria-hidden className={cn('size-1.5 flex-none rounded-full', DOT.bad)} />
+        {n === 1 ? 'Your message was not sent' : `${n} messages were not sent`}
+      </span>
+    )
+    more = (
+      <>
+        <span className="block">{refused[n - 1].reason}</span>
+        <span className="border-border text-muted-foreground mt-2 grid gap-1.5 border-l-2 pl-3 text-reading">
+          {refused.map((r) => (
+            <span key={r.id} className="line-clamp-2 whitespace-pre-wrap">
+              {r.text}
+            </span>
+          ))}
+        </span>
+      </>
+    )
+    acts = (
+      <>
+        {billing && (
+          <Button size="choice" variant="secondary" onClick={() => press(() => surface.openExternal(billing))}>
+            Add credits
+          </Button>
+        )}
+        <Button size="choice" variant={billing ? 'outline' : 'secondary'} onClick={() => press(() => surface.sendAgain(thread.id, refused))}>
+          Send again
+        </Button>
+        <Button
+          size="choice"
+          variant="outline"
+          onClick={(e) => {
+            press(() => surface.editUnsent(thread.id, refused))
+            const box = e.currentTarget.closest('[data-composer]')?.querySelector('[data-draft]') as HTMLElement | null
+            box?.focus()
+          }}
+        >
+          Edit
+        </Button>
+        {mine && (
+          <Button
+            size="choice"
+            variant="ghost"
+            onClick={() =>
+              press(() => {
+                for (const r of refused) surface.dismissUnsent(thread.id, r.id)
+              })
+            }
+          >
+            Dismiss
+          </Button>
+        )}
+      </>
+    )
   } else if (step.kind === 'need') {
     const { need, at, of } = step
     ask = <Rich text={need.what} />
@@ -301,7 +360,7 @@ function Step({ step, thread, onTurn, inset }: { step: NextStep; thread: ThreadV
         // Said when it changes: a question can come while the person is in the box.
         <div aria-live="polite" className={cn('min-w-0 break-words', step.kind === 'approval' && 'w-full', inset && 'pr-8')}>
           {ask && <div className={cn(step.kind !== 'approval' && 'text-reading font-medium text-pretty')}>{ask}</div>}
-          {more && <p className="text-muted-foreground text-meta mt-0.5">{more}</p>}
+          {more && <div className="text-muted-foreground text-meta mt-0.5">{more}</div>}
         </div>
       )}
       {acts && <div className="flex max-w-full flex-wrap items-center gap-2 empty:hidden">{acts}</div>}
@@ -367,7 +426,15 @@ export function Tray({ thread, step: next, onTurn, onDone }: {
   if (!blocks.length && !step && !onDone) return null
 
   const first = blocks[0]?.kind === 'text' ? blocks[0].text : null
-  const asks = step?.kind === 'need' ? step.need.what : step?.kind === 'approval' ? headline(step.ask) : null
+  const unsent = step?.kind === 'unsent' ? step.refused : null
+  const asks =
+    step?.kind === 'need'
+      ? step.need.what
+      : step?.kind === 'approval'
+        ? headline(step.ask)
+        : unsent
+          ? `Not sent: ${unsent[unsent.length - 1].text}`
+          : null
   const line = asks ?? first ?? (step?.kind === 'proposal' ? step.proposal.what : null)
   // The keyboard leaves room for what is written and what it answers.
   const frame = cn(TRAY, phone && 'rounded-t-[15px]', step?.kind !== 'need' && 'in-data-[keyboard]:hidden')
@@ -382,7 +449,7 @@ export function Tray({ thread, step: next, onTurn, onDone }: {
           className="text-muted-foreground hover:text-foreground focus-visible:focus-ring flex w-full items-center gap-2 rounded-t-[inherit] py-2 pr-4 pl-4 text-left leading-6 outline-none pointer-coarse:min-h-11"
           onClick={fold(false)}
         >
-          {asks && <span role="img" aria-label="Needs you" className={cn("size-1.5 flex-none rounded-full", DOT.need)} />}
+          {asks && <span role="img" aria-label="Needs you" className={cn("size-1.5 flex-none rounded-full", unsent ? DOT.bad : DOT.need)} />}
           <span className={cn('min-w-0 flex-1 truncate', asks && 'text-foreground', !asks && behind !== null && 'opacity-70')}>
             {plain(line.replace(/\s*\n\s*/g, ' '))}
           </span>

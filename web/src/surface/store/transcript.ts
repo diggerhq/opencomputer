@@ -516,6 +516,40 @@ export function unsent(
   return out
 }
 
+// The person's own refused messages that are still theirs to act on (the thread's next step, by
+// its box): refused by the host, never drawn as received, and nothing of theirs sent since. One
+// they moved on from stays in the conversation as history. `me`: the person's user id.
+export type Refused = { id: string; text: string; at: string; reason: string; fix?: Fix }
+export function refusedNow(
+  events: readonly ApiEvent[],
+  pending: readonly Pending[],
+  inbox: readonly InboxEntry[],
+  sid: string,
+  me: string,
+): Refused[] {
+  const seen = new Set<string>()
+  let since = ''
+  for (const e of events)
+    if (e.type === 'message.received') {
+      seen.add(messageKey(e))
+      if (e.actor?.id === me && e.actor.via !== 'agent' && e.createdAt > since) since = e.createdAt
+    }
+  for (const p of pending) {
+    if ((p.kind === 'turn' || p.kind === 'session') && p.sessionId === sid) {
+      const at = new Date(p.at).toISOString()
+      if (at > since) since = at
+    }
+  }
+  for (const i of inbox) if (i.kind === 'turn' && !i.error && i.by === `user:${me}` && i.at > since) since = i.at
+  const out: Refused[] = []
+  for (const i of inbox) {
+    if (i.kind !== 'turn' || !i.error || !i.text || i.by !== `user:${me}` || seen.has(i.id) || i.at <= since) continue
+    const fix: Fix | undefined = OUT_OF_CREDITS.has(i.error) ? 'credits' : undefined
+    out.push({ id: i.id, text: i.text, at: i.at, reason: sayFailure({ code: i.error, reason: i.message ?? '' }), fix })
+  }
+  return out.sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0))
+}
+
 export function formatDuration(ms: number): string {
   const s = Math.max(1, Math.round(ms / 1000))
   if (s < 60) return `${s}s`

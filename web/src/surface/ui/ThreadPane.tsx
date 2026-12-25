@@ -4,7 +4,7 @@ import { Button } from '@/components/ui/button'
 import { Pressable } from '@/components/ui/pressable'
 import { SlackMark } from '@/components/slack-mark'
 import { cn } from '@/lib/utils'
-import { useConversation, useS, useSurface, useThread } from '../hooks'
+import { useConversation, useRefused, useS, useSurface, useThread } from '../hooks'
 import { ixOf, type ThreadView } from '../store/views'
 import { I } from './icons'
 import { COMPOSER, HD, IN } from './pane-classes'
@@ -212,6 +212,7 @@ export function ThreadPane({ sid, sheet = false }: {
     [seen, held],
   )
   const answerNeed = useAnswerNeed()
+  const refused = useRefused(sid)
   // Whose name is being edited, so moving to another thread ends the edit.
   const [renaming, setRenaming] = useState<string | null>(null)
   const [confirm, dialog] = useConfirm()
@@ -295,7 +296,7 @@ export function ThreadPane({ sid, sheet = false }: {
   const settings = thread.session.settings
   const working = status === 'running' || status === 'starting' || liveTurn
 
-  const next = nextStep(thread, turned)
+  const next = nextStep(thread, turned, refused)
   const step = next?.kind === 'merge' && held.includes(heldKey('merge', next.pull.id)) ? null : next
   const reply = replyTo(
     surface,
