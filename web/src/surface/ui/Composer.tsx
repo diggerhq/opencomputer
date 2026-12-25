@@ -2,7 +2,7 @@ import { useRef, type ReactNode } from 'react'
 import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
 import { useS, useSurface } from '../hooks'
-import { DraftChips } from './Attachments'
+import { AttachButton, DraftChips } from './Attachments'
 import { useFileDrop } from './file-drop'
 import { I } from './icons'
 import { threadRef } from '../store/passage'
@@ -51,7 +51,6 @@ export function Composer({
   const held = useS((s) => s.attachments.filter((a) => ids.includes(a.id)).length)
   const failed = useS((s) => s.attachments.some((a) => a.state === 'failed' && ids.includes(a.id)))
   const canAttach = useS((s) => s.canAttach !== false)
-  const fileInput = useRef<HTMLInputElement>(null)
   const meta = useRef(false)
   const ready = (!!text.trim() || held > 0) && !failed
   const send = () => {
@@ -111,27 +110,7 @@ export function Composer({
       />
       <DraftChips draftKey={draftKey} ids={ids} />
       <div className="flex items-center gap-1">
-        {canAttach && (
-          <>
-            <input
-              ref={fileInput}
-              type="file"
-              multiple
-              className="hidden"
-              aria-hidden
-              tabIndex={-1}
-              onChange={(e) => {
-                attach(e.target.files)
-                e.target.value = ''
-              }}
-            />
-            <Tip label="Attach files">
-              <Button variant="ghost" size="icon-sm" className="text-muted-foreground" aria-label="Attach files" onClick={() => fileInput.current?.click()}>
-                {I.attach}
-              </Button>
-            </Tip>
-          </>
-        )}
+        {canAttach && <AttachButton onFiles={attach} />}
         <div className="min-w-0 flex-1">{tools}</div>
         {onElsewhere && (
           <Tip label={ids.length ? 'Files cannot go elsewhere yet' : 'Not for this thread: a model picks one, or starts one'}>
