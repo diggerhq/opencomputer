@@ -85,7 +85,8 @@ export const I = {
   file: <File className={ic} />,
   download: <Download className={ic} />,
   link: act('M6.7 9.3a2.6 2.6 0 0 0 3.7 0l2.3-2.3a2.6 2.6 0 0 0-3.7-3.7l-.9.9M9.3 6.7a2.6 2.6 0 0 0-3.7 0L3.3 9a2.6 2.6 0 0 0 3.7 3.7l.9-.9'),
-  look: act('M13.5 2.5 7.25 8.75M13.5 2.5 9.6 13.4 7.25 8.75 2.6 6.4z'),
+  // Passed on to someone, as mail is forwarded.
+  look: act('M10 4.25 13.25 7.5 10 10.75M13.25 7.5H6.5A3.75 3.75 0 0 0 2.75 11.25V12'),
   // A highlight is its colour.
   swatch: <span className="bg-mark ring-mark-edge block size-3 rounded-full ring-1 ring-inset" />,
 }
