@@ -17,7 +17,7 @@ export function PhoneStep({ step, thread, onTurn }: { step: NextStep; thread: Th
   const surface = useSurface()
   const answer = useAnswerNeed()
   const mine = useS((s) => s.me === thread.session.owner.id)
-  const pull = step.kind === 'merge' || step.kind === 'proposal' ? step.pull : null
+  const pull = step.kind === 'merge' ? step.pull : null
   const refused = useS((s) => (pull ? refusalOf(pull, s.unmerged) : null))
   const merge: Choice[] = pull ? [{ label: `Merge #${pullNumber(pull)}`, pick: true, run: () => surface.merge(pull.id) }] : []
 
@@ -47,17 +47,11 @@ export function PhoneStep({ step, thread, onTurn }: { step: NextStep; thread: Th
     dismiss = { label: 'Dismiss question', run: () => surface.dismissStep(thread.id, { needId: need.id }) }
   } else if (step.kind === 'proposal') {
     const p = step.proposal
-    const change = thread.results.find((r) => r.type === 'pr' || r.type === 'changes')
-    ask = p.what ?? (p.type === 'done' ? 'This looks finished.' : p.type === 'move' ? 'This belongs with other work.' : 'A suggestion.')
-    if (p.type === 'done') {
-      of = [...merge, { label: 'Done', pick: !pull, run: () => surface.accept(p.id) }]
-      if (change) of.push({ label: 'Review', run: () => surface.openResult(change) })
-      dismiss = { label: 'Dismiss suggestion', run: () => surface.dismissStep(thread.id, { proposalId: p.id }) }
-    } else
-      of = [
-        { label: p.type === 'move' ? 'Move' : 'Accept', pick: true, run: () => surface.accept(p.id) },
-        { label: p.type === 'move' ? 'Leave it' : 'Dismiss', run: () => surface.dismissProposal(p.id) },
-      ]
+    ask = p.what ?? (p.type === 'move' ? 'This belongs with other work.' : 'A suggestion.')
+    of = [
+      { label: p.type === 'move' ? 'Move' : 'Accept', pick: true, run: () => surface.accept(p.id) },
+      { label: p.type === 'move' ? 'Leave it' : 'Dismiss', run: () => surface.dismissProposal(p.id) },
+    ]
   } else if (step.kind === 'merge') of = [...merge, { label: 'Review', run: () => surface.openResult(step.pull) }]
   else of = step.replies.map((r) => ({ label: r, run: () => surface.send(thread.id, r) }))
 
