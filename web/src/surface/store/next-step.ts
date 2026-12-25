@@ -4,12 +4,12 @@ import type { ThreadView } from './views'
 
 // What stands above a thread's text box (design 026 4.3, work 189): the agent's summary, then one
 // next step. The app works the step out from the records, first match: a question that waits on the
-// person, a suggestion to accept (Done, a move), a pull request that can merge, and last the
-// replies the agent suggests.
+// person, a suggestion to accept (a move), a pull request that can merge, and last the
+// replies the agent suggests. A proposed Done is not here: the line under the box offers Done (work 198).
 
 export type NextStep =
   | { kind: 'need'; need: NeedRow; at: number; of: number }
-  | { kind: 'proposal'; proposal: ProposalRow; pull: ResultRow | null }
+  | { kind: 'proposal'; proposal: ProposalRow }
   | { kind: 'merge'; pull: ResultRow }
   | { kind: 'replies'; replies: string[] }
 
@@ -26,13 +26,17 @@ export function nextStep(thread: ThreadView, shown?: string | null): NextStep | 
     const at = Math.max(0, needs.findIndex((n) => n.id === shown))
     return { kind: 'need', need: needs[at], at, of: needs.length }
   }
-  const pull = onlyMergeable(results)
-  if (proposals.length) return { kind: 'proposal', proposal: proposals[0], pull: proposals[0].type === 'done' ? pull : null }
+  const proposal = proposals.find((p) => p.type !== 'done')
+  if (proposal) return { kind: 'proposal', proposal }
   // While it works, or once it is done, neither a merge nor a reply is the next thing to do.
   if (thread.done || session.status === 'running' || session.status === 'starting') return null
+  const finished = proposals.length > 0
   const hidden = session.page?.hiddenAt
+  const pull = onlyMergeable(results)
   // Dismissed with the last question or suggestion, unless it came after.
-  if (pull && !(hidden && (pull.createdAt ?? '') <= hidden)) return { kind: 'merge', pull }
+  if (pull && !(!finished && hidden && (pull.createdAt ?? '') <= hidden)) return { kind: 'merge', pull }
+  // Finished, the next thing is Done, under the box.
+  if (finished) return null
   // A tool's own question is on screen in the conversation: a reply would not answer it.
   if (session.page?.replies.length && !hidden && !thread.ask) return { kind: 'replies', replies: session.page.replies }
   return null

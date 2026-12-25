@@ -920,7 +920,8 @@ export function createSurface(o: SurfaceOptions) {
     },
 
     // -- suggestions and undo --
-    accept(proposalId: string) {
+    // `stay`: as for `done`.
+    accept(proposalId: string, opt?: { stay?: boolean }) {
       const p = get().rows.proposal.get(proposalId)
       if (p?.type !== 'done' && p?.type !== 'wrap') return void mutate('proposal.accept', { proposalId })
       // Accepting a finish is Done, cascade and all.
@@ -928,6 +929,7 @@ export function createSurface(o: SurfaceOptions) {
       const closed = [p.target, ...derive.closedByDone(ix, p.target).threads.map((t) => t.id)]
       for (const id of closed) stopIfWorking(id)
       const sent = mutate('proposal.accept', { proposalId })
+      if (!opt?.stay) leave(p.target, new Set(closed))
       toast({ text: 'Marked done', undo: () => undoOf(sent) })
     },
     // Collapses what stands above the box to one line, on this device, until the person opens it (work 189).
