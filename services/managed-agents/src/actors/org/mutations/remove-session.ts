@@ -1,6 +1,7 @@
 // Removing a session and every row that names it.
 
 import { owed } from "../../../durable/outbox.js";
+import { leaveRoutes } from "../actor.js";
 import { removeForSession } from "../attachments.js";
 import { trackLeft } from "../legacy-projection.js";
 import type { SessionRec } from "../records.js";
@@ -8,7 +9,7 @@ import type { Tx } from "../tx.js";
 
 /**
  * Remove a session and every row that names it (spec 39, `thread.delete`): its results and
- * their reviews, proposals on it, read marks, ops; stop its runner and destroy its log, as owed
+ * their reviews, proposals on it, read marks, ops, its surfaces; stop its runner and destroy its log, as owed
  * calls.
  */
 export function removeSession(tx: Tx, s: SessionRec): void {
@@ -17,6 +18,7 @@ export function removeSession(tx: Tx, s: SessionRec): void {
     tx.remove("result", r.id);
   }
   for (const r of tx.sql.exec<{ id: string }>("SELECT id FROM proposal WHERE target = ?", s.id)) tx.remove("proposal", r.id);
+  leaveRoutes(tx, s.id);
   for (const r of tx.sql.exec<{ id: string }>("SELECT id FROM op WHERE session_id = ?", s.id)) tx.remove("op", r.id);
   for (const r of tx.sql.exec<{ id: string }>("SELECT id FROM need WHERE session_id = ?", s.id)) tx.remove("need", r.id);
   for (const r of tx.sql.exec<{ id: string }>("SELECT id FROM note WHERE session_id = ?", s.id)) tx.remove("note", r.id);
@@ -27,6 +29,8 @@ export function removeSession(tx: Tx, s: SessionRec): void {
     tx.remove("doc", s.id);
   }
   tx.remove("session", s.id);
+  tx.sql.exec("DELETE FROM surface WHERE session_id = ?", s.id);
+  owed.drop(tx.sql, { key: `surfaces:host:${s.id}` });
   if (s.was_track !== null) trackLeft(tx.sql, () => tx.version(), tx.now, s.was_track, s.audience);
   owed.drop(tx.sql, { key: `access:log:${s.id}` });
   owed.drop(tx.sql, { key: `access:host:${s.id}` });

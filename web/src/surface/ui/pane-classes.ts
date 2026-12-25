@@ -9,7 +9,7 @@ export const DRAG =
 
 // A pane's top bar.
 export const HD = cn(
-  'flex h-12 flex-none items-center gap-2 border-b pr-2 pl-4 whitespace-nowrap select-none',
+  'flex h-12 flex-none items-center gap-2 pr-2 pl-4 whitespace-nowrap select-none',
   DRAG,
 )
 // The bar at the window's left edge leaves room for the list's button while the list is hidden.

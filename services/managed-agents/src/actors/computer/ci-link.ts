@@ -9,36 +9,65 @@
 // - Every ask settles: with the host's `ci-result`, `unavailable` when the
 //   socket closes, or `timeout` after CI_ASK_TIMEOUT_MS. Nothing throws.
 // - A JIT config is passed through, never logged or kept here.
-// - The agreed protocol is min(host's hello, CALVIN_PROTOCOL_VERSION), kept on
-//   the socket's attachment; an attachment from before protocol 7 reads as
+// - The agreed protocol is min(host's hello, CALVIN_PROTOCOL_VERSION), worked
+//   out each time it is read from what the host said, kept on the socket's
+//   attachment: a socket outlives a deploy, and a newer gateway may speak more
+//   than the one that welcomed it. An attachment from before `hostProtocol`
+//   holds only what was agreed then; one from before protocol 7 reads as
 //   CALVIN_PROTOCOL_MIN (the only number that gateway spoke).
 
 import {
   CALVIN_CI_PROTOCOL,
   CALVIN_PROTOCOL_MIN,
+  CALVIN_ACTOR_PROTOCOL,
   CALVIN_PROTOCOL_VERSION,
   type CalvinGatewayToHost,
   type CalvinGatewayToHostCi,
   type CalvinHostToGatewayCi,
 } from "../../host-protocol/frames.js";
+import type { CalvinApiError } from "../../host-protocol/api-shapes.js";
+import type { CalvinSessionSpec } from "../../host-protocol/session.js";
 import type { HostAttachment } from "./telemetry/computer.js";
 import type { CiAnswer, CiAsk } from "./contract.js";
 
 /** How long an ask waits for the host's answer. An assign restores a clone first; oc-ci answers once it is placed. */
 export const CI_ASK_TIMEOUT_MS = 60_000;
 
+/** The close code that has a host dial again and say hello: any it does not act on would do. */
+export const HOST_AGAIN = 4011;
+
 /** The protocol a host saying `hello.protocol` is welcomed with. */
 export function agreedProtocol(hostSaid: number): number {
   return Math.min(hostSaid, CALVIN_PROTOCOL_VERSION);
+}
+
+/**
+ * Why a connected host at `protocol` does not get this session: a person's actor needs one that knows the role. `stale`:
+ * the number is an older gateway's, and the host may speak more; it is asked again (`staleProtocol`), and the turn waits for it.
+ */
+export function actorRefusal(session: Pick<CalvinSessionSpec, "role">, protocol: number | undefined, stale = false): CalvinApiError | undefined {
+  if (session.role?.name !== "actor" || protocol === undefined || protocol >= CALVIN_ACTOR_PROTOCOL) return undefined;
+  if (stale) return { code: "computer_unavailable", message: "The computer's host is connecting again.", status: 503, retryable: true };
+  return { code: "computer_outdated", message: "This computer's host is too old to run a person's actor. It updates itself.", status: 503, retryable: true };
 }
 
 /** The protocol agreed with the host on `ws` (CALVIN_PROTOCOL_MIN for an attachment from before 7). */
 export function socketProtocol(ws: WebSocket): number {
   try {
     const a = ws.deserializeAttachment() as HostAttachment | null;
+    if (typeof a?.hostProtocol === "number") return agreedProtocol(a.hostProtocol);
     return typeof a?.protocol === "number" ? a.protocol : CALVIN_PROTOCOL_MIN;
   } catch {
     return CALVIN_PROTOCOL_MIN;
+  }
+}
+
+/** Whether what `ws` holds is only what an older gateway agreed on: a new hello says what the host speaks, after which this is false. */
+export function staleProtocol(ws: WebSocket): boolean {
+  try {
+    return typeof (ws.deserializeAttachment() as HostAttachment | null)?.hostProtocol !== "number";
+  } catch {
+    return false;
   }
 }
 

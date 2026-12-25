@@ -37,10 +37,11 @@ export const isOwnSession = (p: Principal, sessionId: string): boolean => p.kind
 
 /**
  * What an agent may do with a thread (design 026 5.6), the one rule every tool and read uses:
- * `act` on itself and every thread under it; `tell` its parent; nothing else, which every caller
- * answers as `not_found`.
+ * `act` on itself and every thread under it; `tell` its parent; a person's actor may `arrange` every
+ * thread of theirs, which is to read it and to move it by `work.edit`, and nothing that `act` allows;
+ * nothing else, which every caller answers as `not_found`.
  */
-export function reach(sql: Sql, p: Principal, s: Pick<SessionRec, "id" | "parent_session">): "act" | "tell" | null {
+export function reach(sql: Sql, p: Principal, s: Pick<SessionRec, "id" | "parent_session">): "act" | "tell" | "arrange" | null {
   if (p.kind !== "agent" || !p.session) return null;
   if (p.session === s.id) return "act";
   const seen = new Set([s.id]);
@@ -50,7 +51,9 @@ export function reach(sql: Sql, p: Principal, s: Pick<SessionRec, "id" | "parent
     up = sql.exec<{ parent_session: string | null }>("SELECT parent_session FROM session WHERE id = ?", up)[0]?.parent_session ?? null;
   }
   const own = sql.exec<{ parent_session: string | null }>("SELECT parent_session FROM session WHERE id = ?", p.session)[0];
-  return own?.parent_session === s.id ? "tell" : null;
+  if (own?.parent_session === s.id) return "tell";
+  const theirs = sql.exec("SELECT 1 FROM actor a JOIN session s ON s.owner = a.owner WHERE a.session_id = ? AND s.id = ? AND s.role IS NULL", p.session, s.id);
+  return theirs.length > 0 ? "arrange" : null;
 }
 
 /**
@@ -61,9 +64,14 @@ export function reach(sql: Sql, p: Principal, s: Pick<SessionRec, "id" | "parent
  * shared with; an agent what it reaches (`reach`).
  */
 export function seesSession(sql: Sql, p: Principal, s: SessionRec): boolean {
-  if (p.kind !== "agent") return visible(p, s.audience) || (isMember(p) && sharedWith(s).includes(byOf(p)));
-  return reach(sql, p, s) !== null;
+  // An actor's audience is nobody's, which keeps it out of every list and feed: only its person reads it, by its id.
+  if (p.kind !== "agent") return visible(p, s.audience) || (isMember(p) && (sharedWith(s).includes(byOf(p)) || (s.role === "actor" && s.owner === p.subject)));
+  return reach(sql, p, s) !== null || sentFrom(sql, p.session, s.id);
 }
+
+/** Whether a message sent elsewhere brought `source` to thread `id` (org/actor.ts), which may then read it. */
+const sentFrom = (sql: Sql, id: string | undefined, source: string): boolean =>
+  id !== undefined && sql.exec("SELECT 1 FROM sent_from WHERE session_id = ? AND from_session = ?", id, source).length > 0;
 
 /**
  * Whether a person may write to a thread (spec 36.2, as its SessionLog decides it): its owner, or one

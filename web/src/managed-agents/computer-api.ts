@@ -401,6 +401,9 @@ const orgFallbacksSchema = z.object({
     openai: z.array(orgFallbackSchema),
   }),
   canManage: z.boolean(),
+  // Subscriptions can be added with `model connect` and a code (hosted
+  // computers); without it, only a pasted Claude setup token.
+  connect: z.boolean().optional(),
 })
 
 export type OrgFallbacks = z.infer<typeof orgFallbacksSchema>
@@ -429,6 +432,22 @@ export async function addOrgFallback(
       z.object({ fallback: orgFallbackSchema }),
     )
   ).fallback
+}
+
+/**
+ * A code whose `model connect` sign-in becomes the organization's next
+ * fallback of `provider`, under `label` (admins only). It doesn't replace the
+ * admin's own connect code.
+ */
+export function createOrgFallbackConnectCode(
+  provider: OrgKeyProvider,
+  label?: string,
+) {
+  return apiFetch(
+    `/managed-agents/computer/model-fallbacks/${provider}/connect-code`,
+    { method: 'POST', body: JSON.stringify(label ? { label } : {}) },
+    computerConnectCodeSchema,
+  )
 }
 
 export async function reorderOrgFallbacks(

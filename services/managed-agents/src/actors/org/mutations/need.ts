@@ -1,10 +1,10 @@
-// `need.answer`, `need.withdraw` (design 026 5.2), and `say` (5.8), which is in the table (table.ts) so that
-// every client sends by one route but is not built yet (work 174, stage 4): it answers as an unknown name does.
+// `need.answer`, `need.withdraw` (design 026 5.2).
 
 import { crockfordId } from "../../../ids/crockford.js";
 import { byOf } from "../../../auth/principal.js";
 import { parse } from "../parse-json.js";
-import { closeNeed, closeNeeds, readNeed, replyNotice, settle, type NeedAnswer, type NeedRec } from "../needs.js";
+import { answerCause } from "../contract.js";
+import { answerNotice, closeNeed, openNeeds, readNeed, settle, type NeedAnswer, type NeedRec } from "../needs.js";
 import { readSession, type SessionRec } from "../records.js";
 import type { Tx } from "../tx.js";
 import { isOwnSession, seesSession, writesSession } from "../who-may.js";
@@ -12,8 +12,6 @@ import type { Principal } from "../../../auth/principal.js";
 import { optStr } from "./args.js";
 import { applied, refuse, type MutationFn, type MutationRefusal } from "./outcome.js";
 import type { MutationName, NeedOption } from "./table.js";
-
-const notYet: MutationFn = () => refuse("invalid_request", "unknown_mutation");
 
 /** The need `needId` names and its thread, if `p` may see the thread. */
 function needOf(tx: Tx, p: Principal, needId: unknown): { need: NeedRec; s: SessionRec } | MutationRefusal {
@@ -33,8 +31,9 @@ function answerText(option: NeedOption | null, text: string | null): string {
  * `need.answer { needId, option?, text? }`: records the answer and sends it to the thread as a turn
  * authored by the person who gave it, queued as a message typed in the thread's box is. `via` is
  * `choice` when a choice was pressed (with or without words) and `reply` when only words were typed. The turn's
- * input is the person's words alone; a platform notice steered after it tells the agent which need they answer,
- * and, as any message of theirs does (`rule:reply`), closes the thread's other open needs and names them. No op:
+ * input is the person's words alone; a platform notice steered after it tells the agent which need they answer and
+ * which are still open: an answer from a card answers that need alone, and its turn's cause says so, so that
+ * `rule:reply` closes no other when the message reaches the log. No op:
  * an answer is a sent message and has no Undo.
  */
 const needAnswer: MutationFn = (tx, p, args) => {
@@ -54,14 +53,12 @@ const needAnswer: MutationFn = (tx, p, args) => {
   const answer: NeedAnswer = { ...(index !== null ? { option: index } : {}), ...(words !== null ? { text: words } : {}), via: index !== null ? "choice" : "reply" };
   const by = byOf(p);
   closeNeed(tx, need, "answered", by, answer);
-  // rule:reply here rather than when the message reaches the log, so that one notice says all of it.
-  const closed = closeNeeds(tx, s.id, "answered", by, { via: "reply" });
   settle(tx, s.id);
   const choice = index !== null ? options[index]! : null;
   const turnId = crockfordId("tn", 12);
-  tx.accept(s.id, { id: turnId, kind: "turn", body: { input: answerText(choice, words), ifBusy: "queue" } }, p.kind === "platform" ? undefined : p);
+  tx.accept(s.id, { id: turnId, kind: "turn", body: { input: answerText(choice, words), ifBusy: "queue" }, cause: answerCause(need.id) }, p.kind === "platform" ? undefined : p);
   // After the person's turn, so that it steers into it when the thread was idle; when it was busy, the notice is whole without the message.
-  tx.accept(s.id, { id: crockfordId("tn", 12), kind: "turn", body: { input: replyNotice(closed, { need, choice: choice?.label ?? null }), ifBusy: "steer" }, cause: "platform:reply" });
+  tx.accept(s.id, { id: crockfordId("tn", 12), kind: "turn", body: { input: answerNotice({ need, choice: choice?.label ?? null }, openNeeds(tx.sql, s.id)), ifBusy: "steer" }, cause: "platform:reply" });
   return applied({ turnId });
 };
 
@@ -81,5 +78,4 @@ const needWithdraw: MutationFn = (tx, p, args) => {
 export const NEED_MUTATIONS = {
   "need.answer": needAnswer,
   "need.withdraw": needWithdraw,
-  say: notYet,
 } satisfies Partial<Record<MutationName, MutationFn>>;

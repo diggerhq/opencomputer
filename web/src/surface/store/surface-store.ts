@@ -16,6 +16,8 @@ import {
   THREAD_DEPTH_MAX,
   derive,
 } from '@opencomputer/sdk/computer'
+import type { To } from '../ui/ToPicker'
+import type { RouteView } from './routes'
 import type { Location } from '../host'
 import { NOWHERE } from '../host'
 import { trackLinkCopied } from '@/lib/funnel-analytics'
@@ -24,6 +26,8 @@ import { watchConversations } from './conversations'
 import { hotPathMeter, appTurnFact } from './hot-path'
 import { saveMerged } from './doc-save'
 import { OUT_OF_CREDITS, sayFailure, sayMergeFailure, whatFailed } from './failure-text'
+import { appOpenFact, navigationStart, openMeter } from './open-meter'
+import { preparer, typingMeter, type ComputerAhead } from './prepare'
 import { mergeable, pullNumber, revertOf, underWay } from './pulls'
 import { hurriedClient } from './hurried-client'
 import { overlay } from './overlay'
@@ -78,6 +82,7 @@ export function createSurface(o: SurfaceOptions) {
     toasts: [],
     unmerged: {},
     palette: false,
+    routesSeen: [],
     keysSheet: false,
     earlierNext: undefined,
     doneNext: undefined,
@@ -287,12 +292,13 @@ export function createSurface(o: SurfaceOptions) {
       : get().arrive
         ? { arrive: null }
         : {}
-  function go(loc: Location, opt?: { replace?: boolean }) {
+  function go(loc: Location, opt?: { replace?: boolean; started?: boolean }) {
     const s = get()
     const change: Partial<State> = { loc, ...arriving(loc) }
     // A device shown in the side column belongs to the page it was opened on.
     if (s.device && s.device.page !== loc.thread) change.device = null
     if (s.doc && s.doc !== loc.thread) change.doc = null
+    opens.at(loc.thread, { started: opt?.started })
     set(change)
     host.location.set(loc, opt)
     after()
@@ -300,6 +306,7 @@ export function createSurface(o: SurfaceOptions) {
   }
   stops.push(
     host.location.onChange((loc) => {
+      opens.at(loc.thread)
       set({ loc, ...arriving(loc) })
       after()
     }),
@@ -357,6 +364,11 @@ export function createSurface(o: SurfaceOptions) {
       const id = (e.args as { resultId: string }).resultId
       if (e.name === 'result.merge') set({ unmerged: { ...get().unmerged, [id]: { why, head: get().base.result.get(id)?.pull?.head ?? null } } })
       return toast({ text: `${what}: ${why}`, tone: 'error' })
+    }
+    if (e.kind === 'mutation' && e.name === 'say') {
+      const { text, from } = e.args as MutationArgs['say']
+      const key = from ? draftKeyOf(from.sid) : 'new'
+      if (!get().drafts[key]) actions.setDraft(key, text)
     }
     // What the person typed is not lost: it goes back in its box, unless
     // something new was typed there meanwhile.
@@ -428,19 +440,42 @@ export function createSurface(o: SurfaceOptions) {
 
   // ---- conversations ----
 
-  // The hot path's times (design 022, 8.2), one fact per turn to the API's telemetry; never fails anything.
-  const meter = hotPathMeter({
+  // The hot path's times (design 022, 8.2), one fact per turn, and each thread's opening (work 184), to the
+  // API's telemetry; never fails anything.
+  const tell = (fact: { name: string; data: Record<string, string | number> }) =>
+    void host.api
+      .fetch('/telemetry', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(fact) })
+      .catch(() => {})
+  const paints = {
     now: () => Date.now(),
-    afterPaint: (fn) => (typeof requestAnimationFrame === 'function' ? requestAnimationFrame(() => fn()) : setTimeout(fn, 0)),
+    afterPaint: (fn: () => void) => void (typeof requestAnimationFrame === 'function' ? requestAnimationFrame(() => fn()) : setTimeout(fn, 0)),
     visible: () => typeof document === 'undefined' || document.visibilityState === 'visible',
-    clock: () => client.clock?.() ?? null,
-    report: (t) =>
-      void host.api
-        .fetch('/telemetry', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(appTurnFact(t)) })
-        .catch(() => {}),
+  }
+  const meter = hotPathMeter({ ...paints, clock: () => client.clock?.() ?? null, report: (t) => tell(appTurnFact(t)) })
+  const opens = openMeter({
+    ...paints,
+    state: (sid) => (get().convos[sid]?.loaded ? 'loaded' : get().missing[sid] || get().unopened[sid] ? 'gone' : 'waiting'),
+    report: (x) => tell(appOpenFact(x)),
   })
+  opens.at(get().loc.thread, { from: navigationStart() })
+  stops.push(store.subscribe(opens.changed))
+  // A new thread's workspace, readied while its first message is typed (work 184).
+  const prepare = preparer({
+    now: paints.now,
+    ask: async () => {
+      const r = await host.api.fetch('/prepare', { method: 'POST' })
+      return r.ok ? ((await r.json()) as { computer: ComputerAhead | null }).computer : null
+    },
+  })
+  const typing = typingMeter({ now: paints.now })
+  // A composer's message went: its text is cleared, and how long it was typed returned.
+  const takeDraft = (key: string) => {
+    const typingMs = typing.sent(key)
+    actions.setDraft(key, '')
+    return typingMs
+  }
   if (typeof document !== 'undefined') {
-    const changed = () => meter.visibilityChanged()
+    const changed = () => (meter.visibilityChanged(), opens.visibilityChanged())
     document.addEventListener('visibilitychange', changed)
     stops.push(() => document.removeEventListener('visibilitychange', changed))
   }
@@ -524,6 +559,9 @@ export function createSurface(o: SurfaceOptions) {
     go(up ? { ...NOWHERE, thread: up.id } : NOWHERE)
   }
   const titleOf = (sid: string) => get().rows.session.get(sid)?.title || 'the thread'
+
+  // A message typed in this composer starts a thread: home's box unless it is sent to a thing, and the palette's.
+  const startsThread = (key: string) => key === 'pal' || (key === 'new' && !get().scope)
 
   const actions = {
     // -- going places (only ever on the person's click, R22) --
@@ -610,6 +648,8 @@ export function createSurface(o: SurfaceOptions) {
       set({ scope })
     },
     setDraft(key: string, text: string) {
+      typing.changed(key, get().drafts[key] ?? '', text)
+      if (text && startsThread(key)) prepare.ask()
       const drafts = { ...get().drafts }
       if (text) drafts[key] = text
       else delete drafts[key]
@@ -648,22 +688,53 @@ export function createSurface(o: SurfaceOptions) {
     // -- talking --
     // A1, A22: the agent decides what this becomes; `open` lands on it. The
     // start box's files were uploaded to `startSession` (D8): that is the id.
-    // `parent`: the thread it starts under, named on its create.
-    start(input: string, opt: { open: boolean; parent?: string | null; settings?: SettingsPatch }) {
+    // `draftKey`: the composer it was typed in, cleared here. `parent`: the thread it starts under,
+    // named on its create.
+    start(input: string, opt: { open: boolean; draftKey?: string; parent?: string | null; settings?: SettingsPatch }) {
       const attachments = attachmentsOf('new')
       const id = attachments ? (get().startSession ?? undefined) : undefined
       const r = client.createSession({ id, input, ...(opt.parent ? { parent: opt.parent } : {}), ...opt.settings, attachments })
-      meter.sent(r.id, r.turnId)
+      meter.sent(r.id, r.turnId, { newThread: true, typingMs: opt.draftKey ? takeDraft(opt.draftKey) : undefined, ...prepare.started() })
       setDraftAttachments('new', [])
       set({ startSession: null })
       settle(r)
-      if (opt.open) go({ ...NOWHERE, thread: r.id })
+      if (opt.open) go({ ...NOWHERE, thread: r.id }, { started: true })
       return r.id
+    },
+    // Elsewhere (work 182): the person says only that it is not for this thread, and their actor finds
+    // where it goes. They stay where they are, and so does what they wrote, saying where it went: the `route` op (store/routes.ts).
+    elsewhere(from: string, text: string) {
+      const seq = get().convos[from]?.events.slice(-1)[0]?.seq ?? get().rows.session.get(from)?.lastSeq
+      mutate('say', { text, from: { sid: from, ...(seq ? { seq } : {}) } })
+    },
+    // More people read the chosen thread: the person says go.
+    confirmRoute(opId: string) {
+      mutate('route.confirm', { opId })
+    },
+    // Not that: the person says where after all. Null: the thread it was written in.
+    correctRoute(r: RouteView, to: To | null) {
+      const where = !to ? (r.from ? { to: r.from } : {}) : to.kind === 'thread' ? { to: to.id } : to.under && r.from ? { under: r.from } : {}
+      mutate('route.correct', { opId: r.id, ...where })
+    },
+    dropRoute(opId: string) {
+      set({ routesSeen: [...get().routesSeen.slice(-49), opId] })
+    },
+    // The open threads a message can go to, by last activity, each with the ones under it.
+    places(but: string | null): ThreadView[] {
+      const rows = get().rows
+      const l = list()
+      const out: ThreadView[] = []
+      const walk = (t: ThreadView) => {
+        if (t.id !== but) out.push(t)
+        for (const k of underView(rows, me, t.id).open) walk(k)
+      }
+      for (const t of [...l.things, ...l.loose].sort((a, b) => b.session.lastActiveAt.localeCompare(a.session.lastActiveAt))) walk(t)
+      return out
     },
     // A2, A3: a reply to a working agent steers it, read at its next step;
     // `now` stops what it is doing so it reads this at once (work 134).
-    // `draftKey`: the composer whose files go with it (work 126); the
-    // message waits for their uploads.
+    // `draftKey`: the composer it was typed in, cleared here, whose files go
+    // with it (work 126); the message waits for their uploads.
     send(sid: string, input: string, opt?: { now?: boolean; draftKey?: string }) {
       const st = get().rows.session.get(sid)?.status
       const busy = st === 'running' || st === 'starting'
@@ -697,7 +768,7 @@ export function createSurface(o: SurfaceOptions) {
       }
       if (opt?.draftKey) setDraftAttachments(opt.draftKey, kept)
       const r = client.send(sid, input, { ifBusy: busy ? (opt?.now ? 'interrupt' : 'steer') : undefined, attachments })
-      meter.sent(sid, r.turnId)
+      meter.sent(sid, r.turnId, { newThread: false, typingMs: opt?.draftKey ? takeDraft(opt.draftKey) : undefined })
       settle(r)
     },
     // Files for a composer's next message (work 126): uploaded at once by the
@@ -707,6 +778,7 @@ export function createSurface(o: SurfaceOptions) {
       if (!get().canAttach) return
       const sid = sessionOf(draftKey)
       if (!sid) return
+      if (startsThread(draftKey)) prepare.ask()
       const ids = [...(get().draftAttachments[draftKey] ?? [])]
       for (const file of files) {
         if (ids.length >= ATTACHMENTS_PER_MESSAGE) {
@@ -867,6 +939,12 @@ export function createSurface(o: SurfaceOptions) {
       for (const id of closed) stopIfWorking(id)
       const sent = mutate('proposal.accept', { proposalId })
       toast({ text: 'Marked done', undo: () => undoOf(sent) })
+    },
+    // Puts away what stands above the box (work 189): the question or suggestion on screen, and the
+    // summary until the agent has something new. Nothing is sent to the agent. Undo brings it back.
+    dismissPage(sid: string, on: { needId?: string; proposalId?: string }) {
+      const sent = mutate('page.dismiss', { sid, ...on })
+      toast({ text: 'Put away until there is something new', undo: () => undoOf(sent) })
     },
     dismissProposal(proposalId: string) {
       mutate('proposal.dismiss', { proposalId })

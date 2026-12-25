@@ -17,7 +17,7 @@ import type { RunnerSpec } from '../../protocol.js';
 
 /** The runner variables a start passes on, in the file's order. */
 export const BOOT_ENV = [
-  'SP_VERSION', 'SP_COMMITTER_NAME', 'SP_COMMITTER_EMAIL', 'SP_FAKE_SLACK', 'SP_SLACK_API_URL', 'MODEL', 'FOLD_AT', 'PERMISSION_MODE',
+  'SP_VERSION', 'SP_RUNNER_WIRE', 'SP_COMMITTER_NAME', 'SP_COMMITTER_EMAIL', 'SP_FAKE_SLACK', 'SP_SLACK_API_URL', 'MODEL', 'FOLD_AT', 'PERMISSION_MODE',
   'SP_REGION', 'SP_SUBSTRATE', 'SP_PROMPT_CACHE_TTL', 'SP_CONTEXT_WINDOW', 'SP_COMPACT_AT', 'SP_PROMPT_GUARD', 'SP_CODEX_PEER_CHECK',
   'HTTP_PROXY', 'HTTPS_PROXY', 'ALL_PROXY', 'http_proxy', 'https_proxy', 'all_proxy',
 ] as const;

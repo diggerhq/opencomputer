@@ -25,6 +25,16 @@ export interface Origin {
   slack: { teamId: string | null; channelId: string; channelName: string | null; threadTs: string | null; url: string | null } | null;
 }
 
+/** A surface connected to a session (design 022 3.1): `kind` is open; readers ignore kinds they do not know. */
+export interface SessionSurface {
+  id: string;
+  kind: "app" | "slack" | "opc" | "api" | (string & {});
+  /** `slack`: the thread, for kind `slack`. `client`: the API key's id, for kind `api`. */
+  link: { slack: { team: string; channel: string; ts: string } | null; client: string | null };
+  /** When it was connected. */
+  since: string;
+}
+
 export interface TurnError {
   code: string;
   message: string;
@@ -32,10 +42,10 @@ export interface TurnError {
 }
 
 /**
- * What caused a turn (design 026 5.7): a `person`, a tell from a thread (`agent:cs_…`), the platform's digest of a
+ * What caused a turn (design 026 5.7): a `person`, their answer to one need from its card (`answer:nd_…`), a tell from a thread (`agent:cs_…`), the platform's digest of a
  * child thread (`report:cs_…`), or a rule of the platform (`platform:<rule>`).
  */
-export type TurnCause = "person" | `agent:${string}` | `report:${string}` | `platform:${string}`;
+export type TurnCause = "person" | `answer:${string}` | `agent:${string}` | `report:${string}` | `platform:${string}`;
 
 export interface TurnSummary {
   id: string;
@@ -215,6 +225,8 @@ export interface Session {
   canManageAccess?: boolean;
   owner: Person;
   origin: Origin;
+  /** The surfaces connected to it, oldest first; `app` is always one. Absent from a computer's own answer. */
+  surfaces?: SessionSurface[];
   settings: { model: string | null; effort: string | null; mode: string; speed: string | null };
   metadata: Record<string, string>;
   activeTurnId: string | null;

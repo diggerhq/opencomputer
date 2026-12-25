@@ -1,19 +1,21 @@
 // Org's directory (spec 36.1, 37.2, 40.1): the only creator of a session, and the session API's
 // get, patch and list over Org's rows. Pure functions over `Sql`; a refusal is a value.
 
-import type { Origin, SessionAccess } from "../../api-objects/objects.js";
+import type { Origin, SessionAccess, SessionSurface } from "../../api-objects/objects.js";
 import { isId, isSessionId, mintId } from "../../ids/session-ids.js";
 import type { Access } from "../../auth/principal.js";
 import type { CreateSession, ListQuery, OrgCiSettings, OrgSettings, OrgSettingsPatch, SessionPage, SessionPatch, SessionRow, SlackAccessDefault } from "./contract.js";
 import type { Reply, Refusal } from "../../durable/rpc-reply.js";
 import { cursor } from "../../durable/cursor.js";
-import { byOf, mayWrite, type Principal } from "../../auth/principal.js";
+import { apiVia, byOf, mayWrite, type Principal } from "../../auth/principal.js";
 import type { Sql } from "../../durable/sql.js";
 import { runMutation } from "./mutations/run.js";
 import { fullName, storedRepository } from "./repository.js";
 import { FEED_TABLES, type FeedTable } from "./schema.js";
 import { accessOf } from "./access.js";
+import { slackFilesSetting } from "./attachments.js";
 import { applyCiPatch, checkCiPatch, ciSettings } from "./ci-settings.js";
+import { recheckSources } from "./actor.js";
 import { accessRows, audienceOf } from "./audience.js";
 import { sessionRow } from "./feed-rows.js";
 import { AGENT_THREADS_MAX } from "./limits.js";
@@ -23,6 +25,8 @@ import { readSession, threadOfTrack, type SessionRec } from "./records.js";
 import { emptySummary } from "./summary.js";
 import { titleFrom } from "./title.js";
 import { transact, type Tx } from "./tx.js";
+import { connect, connectNew, surfacesOf } from "./surfaces.js";
+import type { SurfaceSpec } from "../../ids/surface-ids.js";
 import { isMember, ownsSession, reach, seesSession, visible } from "./who-may.js";
 
 export const refusal = (code: string, status: number, message?: string, more: Record<string, unknown> = {}): Refusal => ({ ...more, ok: false, code, status, ...(message ? { message } : {}) });
@@ -102,11 +106,14 @@ function setAccess(tx: Tx, s: SessionRec, wanted: SessionAccess): void {
     for (const [table, column] of moves) {
       const keys = FEED_TABLES[table] as readonly string[];
       const key = keys[keys.length - 1]!;
-      const moved = tx.sql.exec<{ id: string }>(`UPDATE ${table} SET audience = ?, version = ? WHERE ${column} = ? AND audience = ? RETURNING ${key} AS id`, rows.audience, tx.version(), s.id, s.audience);
+      // What the person sent elsewhere names other threads: it stays theirs alone.
+      const own = table === "op" ? " AND name <> 'route'" : "";
+      const moved = tx.sql.exec<{ id: string }>(`UPDATE ${table} SET audience = ?, version = ? WHERE ${column} = ? AND audience = ?${own} RETURNING ${key} AS id`, rows.audience, tx.version(), s.id, s.audience);
       for (const row of moved) tx.gone(table, row.id, [s.audience]);
     }
     tx.sql.exec("UPDATE occurrence SET audience = ? WHERE session_id = ? AND audience = ?", rows.audience, s.id, s.audience);
   }
+  recheckSources(tx, s.id);
   tx.sendAccess(s.id);
 }
 
@@ -115,7 +122,7 @@ const DEFAULTS: Pick<OrgSettings, "apiAccessDefault"> = { apiAccessDefault: "own
 /** The organization's settings for the session API; any member reads them. */
 export function settings(sql: Sql): OrgSettings {
   const row = sql.exec<{ api_access_default: string | null }>("SELECT api_access_default FROM meta WHERE k = 1")[0]!;
-  return { apiAccessDefault: row.api_access_default === "org" ? "org" : DEFAULTS.apiAccessDefault, ci: ciSettings(sql) };
+  return { apiAccessDefault: row.api_access_default === "org" ? "org" : DEFAULTS.apiAccessDefault, slackFiles: slackFilesSetting(sql), ci: ciSettings(sql) };
 }
 
 export function slackAccessDefault(sql: Sql): SlackAccessDefault {
@@ -140,9 +147,12 @@ export function setSettings(sql: Sql, p: Principal, patch: OrgSettingsPatch): Re
   if (!(isMember(p) && p.admin)) return refusal("admin_required", 403, "Only an organization admin can change these settings.");
   const fields = patch && typeof patch === "object" && !Array.isArray(patch) ? Object.keys(patch) : null;
   if (!fields?.length) return refusal("invalid_request", 400, "The body names nothing to change.", { field: "" });
-  for (const field of fields) if (field !== "apiAccessDefault" && field !== "ci") return refusal("invalid_request", 400, `Unknown field ${field}.`, { field });
+  for (const field of fields) if (field !== "apiAccessDefault" && field !== "slackFiles" && field !== "ci") return refusal("invalid_request", 400, `Unknown field ${field}.`, { field });
   if (patch.apiAccessDefault !== undefined && patch.apiAccessDefault !== "owner" && patch.apiAccessDefault !== "org") {
     return refusal("invalid_request", 400, "apiAccessDefault is owner or org.", { field: "apiAccessDefault" });
+  }
+  if (patch.slackFiles !== undefined && patch.slackFiles !== "copy" && patch.slackFiles !== "link") {
+    return refusal("invalid_request", 400, "slackFiles is copy or link.", { field: "slackFiles" });
   }
   let ci: OrgCiSettings | null = null;
   if (patch.ci !== undefined) {
@@ -151,6 +161,7 @@ export function setSettings(sql: Sql, p: Principal, patch: OrgSettingsPatch): Re
     ci = checked.patch;
   }
   if (patch.apiAccessDefault !== undefined) sql.exec("UPDATE meta SET api_access_default = ? WHERE k = 1", patch.apiAccessDefault);
+  if (patch.slackFiles !== undefined) sql.exec("UPDATE meta SET slack_files = ? WHERE k = 1", patch.slackFiles);
   if (ci) applyCiPatch(sql, ci);
   return { ok: true, settings: settings(sql) };
 }
@@ -164,6 +175,7 @@ export function createSession(
   body: CreateSession,
   hash: string,
   machine: string,
+  surfaces: SurfaceSpec[],
 ): Reply<{ session: SessionRow; place: null; duplicate: boolean }> {
   if (body.id !== undefined && !isSessionId(body.id)) return refusal("invalid_request", 400, "id must be cs_ and 16 lowercase Crockford base32 characters.", { field: "id" });
   if (body.turnId !== undefined && !(isId("tn", body.turnId) && body.input !== undefined)) return refusal("invalid_request", 400, "turnId is tn_ and 12 lowercase Crockford base32 characters, sent only with input.", { field: "turnId" });
@@ -174,7 +186,7 @@ export function createSession(
     const by = byOf(p);
     let owner = p.subject;
     let person = body.person ?? { name: null, email: null };
-    let origin: Origin = body.origin ?? { type: p.via, client: null, slack: null };
+    let origin: Origin = body.origin ?? { type: apiVia(p.via), client: null, slack: null };
     // The agent that starts it, and the thread it goes under (design 026 5.5).
     let starter: SessionRec | null = null;
     let parent: SessionRec | null = null;
@@ -184,6 +196,7 @@ export function createSession(
     if (p.kind === "agent") {
       starter = readSession(sql, p.session ?? "");
       if (!starter) return notFound();
+      if (starter.role === "actor") return refusal("forbidden", 403, "A person's actor starts threads only by routing.");
       owner = starter.owner;
       person = { name: starter.owner_name, email: starter.owner_email };
       const from = parse<Origin>(starter.origin, { type: "api", client: null, slack: null });
@@ -192,12 +205,12 @@ export function createSession(
       else if (named !== null) {
         // Under a thread it acts on, or another top-level thread of the same owner.
         const t = readSession(sql, named);
-        if (!t || !(reach(sql, p, t) === "act" || (t.parent_session === null && t.owner === owner))) return noParent();
+        if (!t || t.role === "actor" || !(reach(sql, p, t) === "act" || (t.parent_session === null && t.owner === owner))) return noParent();
         parent = t;
       }
     } else if (typeof named === "string") {
       const t = readSession(sql, named);
-      if (!t || !ownsSession(p, t)) return noParent();
+      if (!t || t.role === "actor" || !ownsSession(p, t)) return noParent();
       parent = t;
     }
 
@@ -253,6 +266,7 @@ export function createSession(
       audience: rows.audience,
       parentSession: parent?.id ?? null,
     });
+    connectNew(tx, id, surfaces);
 
     // The first turn, owed with the session and from its creator: one turn whoever retries (spec 40.1).
     tx.start(id, { harness: body.harness, trace: body.trace, firstInput: body.input, turnId: body.turnId, as: p, attachments: body.attachments });
@@ -267,9 +281,19 @@ export function createSession(
   });
 }
 
-/** `Slack.announce` answered: the child's thread key (spec 40.1). */
-export function setSlackThread(sql: Sql, sessionId: string, key: string): void {
-  sql.exec("UPDATE session SET slack_thread_key = ? WHERE id = ?", key, sessionId);
+/** `Slack.announce` answered: the child's thread key (spec 40.1), and the thread connected as a surface (design 022 3.1). */
+export function setSlackThread(sql: Sql, now: number, sessionId: string, key: string, surface: SurfaceSpec | null): void {
+  transact(sql, now, (tx) => {
+    sql.exec("UPDATE session SET slack_thread_key = ? WHERE id = ?", key, sessionId);
+    if (surface && readSession(sql, sessionId)) connect(tx, sessionId, [surface]);
+  });
+}
+
+/** A surface a message was first written from (the SessionLog's owed call, design 022 3.1): idempotent by its id. */
+export function addSurface(sql: Sql, now: number, sessionId: string, surface: SurfaceSpec): void {
+  transact(sql, now, (tx) => {
+    if (readSession(sql, sessionId)) connect(tx, sessionId, [surface]);
+  });
 }
 
 // ------------------------------------------------------------------ get, patch
@@ -299,6 +323,8 @@ export function patchSession(sql: Sql, now: number, p: Principal, id: string, pa
     // A person it is shared with uses it but changes nothing of it: its title, archive, metadata and settings are its owner's.
     const fields = patch.title !== undefined || patch.archived !== undefined || patch.metadata !== undefined || patch.settings !== undefined;
     if (fields && isMember(p) && !ownsSession(p, s)) return ownerOnly("Only the session's owner can rename, archive or change its settings.");
+    // An agent changes only what it acts on, and its parent, as `reach` has it; one that merely reads a thread changes nothing of it.
+    if (fields && p.kind === "agent" && !["act", "tell"].includes(reach(sql, p, s) ?? "")) return notFound();
     const done = s.done_at;
     let refused: Refusal | null = null;
     // All or nothing: one refused part undoes the parts before it.
@@ -371,7 +397,7 @@ function slackThreadMatch(text: string): { sql: string; arg: string } {
 
 /** `GET /sessions` as today (filters, order, cursor), over Org's rows; plus `slackThread`. An agent lists itself and the threads under it. */
 export function listSessions(sql: Sql, p: Principal, q: ListQuery): Reply<SessionPage> {
-  const where = ["1"];
+  const where = ["role IS NOT 'actor'"];
   const args: unknown[] = [];
   const owner = q.owner ?? (p.kind === "agent" || p.kind === "platform" ? "anyone" : "me");
   if (p.kind === "agent") {
@@ -397,8 +423,10 @@ export function listSessions(sql: Sql, p: Principal, q: ListQuery): Reply<Sessio
   }
   const origins = q.origin ?? [];
   if (origins.length) {
-    where.push(`json_extract(origin, '$.type') IN (${origins.map(() => "?").join(",")})`);
-    args.push(...origins);
+    // `app` and `dashboard` are one kind (design 022 X14): either matches both.
+    const types = [...new Set(origins.flatMap((o) => (o === "app" || o === "dashboard" ? ["app", "dashboard"] : [o])))];
+    where.push(`json_extract(origin, '$.type') IN (${types.map(() => "?").join(",")})`);
+    args.push(...types);
   }
   const archived = q.archived ?? false;
   if (archived !== "all") where.push(`done_at IS ${archived ? "NOT NULL" : "NULL"}`);
@@ -449,10 +477,10 @@ export function listSessions(sql: Sql, p: Principal, q: ListQuery): Reply<Sessio
 
 export const access = (sql: Sql, sessionId: string): Access | null => accessOf(sql, sessionId);
 
-export function forHost(sql: Sql, machine: string): { sessions: { sessionId: string; access: Access }[]; admins: string[]; knowledge: string | null; ci: OrgCiSettings } {
+export function forHost(sql: Sql, machine: string): { sessions: { sessionId: string; access: Access; surfaces: SessionSurface[] }[]; admins: string[]; knowledge: string | null; ci: OrgCiSettings } {
   const sessions = sql
     .exec<{ id: string }>("SELECT id FROM session WHERE machine = ? ORDER BY id", machine)
-    .map((row) => ({ sessionId: row.id, access: accessOf(sql, row.id)! }));
+    .map((row) => ({ sessionId: row.id, access: accessOf(sql, row.id)!, surfaces: surfacesOf(sql, row.id) }));
   return { sessions, admins: adminsOf(sql), knowledge: fullName(storedRepository(sql)), ci: ciSettings(sql) };
 }
 

@@ -65,7 +65,7 @@ function rig(o: { settleMs?: number; deferMs?: number; fail?: Partial<Record<'cr
         await step(`prepare ${id} ${names.join(',')}`, undefined);
         const record = { ...records.get(id)!, repos: Object.fromEntries(names.map((n) => [n, { branch: 'b', from: 'origin/main', base: 'abc' }])) };
         records.write(record);
-        return { record, addMs: 7 };
+        return { record, times: { addMs: 7, stale: 0, fetchFailed: 0, waitMs: 0, late: false, refreshAgeMs: 900 } };
       },
     },
     dial: o.dial ?? (async () => sock),

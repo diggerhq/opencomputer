@@ -11,6 +11,7 @@ import {
 } from 'react'
 import { useVirtualizer, type VirtualItem } from '@tanstack/react-virtual'
 import { ChevronRight } from 'lucide-react'
+import { PaintMark } from '@/components/page-marks'
 import { Button } from '@/components/ui/button'
 import {
   Collapsible,
@@ -28,17 +29,21 @@ import {
   anchorKey,
   formatDuration,
   type Entry,
+  type Fix,
   type Item,
   type Step,
   type SubRow,
 } from '../store/transcript'
+import { sentFrom } from '../store/routes'
 import { AskBlock } from './AskBlock'
 import { MessageAttachments, SessionScope } from './Attachments'
+import { FileItem } from './FileItem'
 import { I } from './icons'
 import { at, following, type Seen } from './follow'
 import { Mk } from './Mark'
 import { MEASURE } from './pane-classes'
 import { PullLink } from './PullLink'
+import { SentElsewhere } from './Receipts'
 import { Rich } from './Rich'
 import { isFresh, useRevealedText } from './reveal'
 import { Tip } from './Tip'
@@ -89,6 +94,14 @@ function Line({ item }: { item: Extract<Item, { kind: 'line' }> }) {
     >
       <span className="min-w-0">
         <Rich text={item.text} />
+        {item.open && (
+          <>
+            {' · '}
+            <button className={LINK} onClick={() => surface.openThread(item.open!)}>
+              Open
+            </button>
+          </>
+        )}
         {item.undo && (
           <>
             {' · '}
@@ -104,7 +117,31 @@ function Line({ item }: { item: Extract<Item, { kind: 'line' }> }) {
           </>
         )}
       </span>
+      {item.fix && <Fixes fix={item.fix} />}
     </div>
+  )
+}
+
+// The ways out of a failure, where the host has the pages: add credits, or
+// connect the organization's own key or subscription (work 164).
+function Fixes({ fix }: { fix: Fix }) {
+  const surface = useSurface()
+  const connections = surface.host.connections
+  const billing = fix === 'credits' ? surface.host.billing : undefined
+  if (!billing && !connections) return null
+  return (
+    <span className="-my-0.5 flex flex-none gap-1">
+      {billing && (
+        <Button size="xs" variant="secondary" className="text-meta h-6" onClick={() => surface.openExternal(billing)}>
+          Add credits
+        </Button>
+      )}
+      {connections && (
+        <Button size="xs" variant="ghost" className="text-meta h-6" onClick={() => surface.openExternal(connections)}>
+          {fix === 'credits' ? 'Use your own key' : 'Check connected keys'}
+        </Button>
+      )}
+    </span>
   )
 }
 
@@ -437,6 +474,8 @@ const ESTIMATE: Partial<Record<Item['kind'], number>> = {
   user: 60,
   agent: 40,
   work: 28,
+  file: 160,
+  sent: 90,
 }
 
 // A reply, with a caret at the end of its last line while it streams: inside
@@ -490,25 +529,68 @@ function useLate(on: boolean, ms: number): boolean {
   return on && late
 }
 
+// A message leaving the dock (work 134) for its place in the conversation:
+// where it was, so it travels there instead of vanishing and reappearing.
+const leftDock = new Map<string, DOMRect>()
+const reduced = () =>
+  typeof matchMedia === 'function' &&
+  matchMedia('(prefers-reduced-motion: reduce)').matches
+
+function useArrival(key: string) {
+  const ref = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    const from = leftDock.get(key)
+    const el = ref.current
+    if (!from || !el || reduced()) {
+      leftDock.delete(key)
+      return
+    }
+    // Measured a frame later, once the list has placed and followed it.
+    el.style.opacity = '0'
+    const raf = requestAnimationFrame(() => {
+      leftDock.delete(key)
+      el.style.opacity = ''
+      const to = el.getBoundingClientRect()
+      const dy = from.top - to.top
+      if (Math.abs(dy) < 2) return
+      el.animate(
+        [
+          { transform: `translateY(${dy}px)`, backgroundColor: 'transparent' },
+          { transform: 'translateY(0)' },
+        ],
+        { duration: 280, easing: 'cubic-bezier(0.2, 0, 0, 1)' },
+      )
+    })
+    return () => {
+      cancelAnimationFrame(raf)
+      el.style.opacity = ''
+    }
+  }, [key])
+  return ref
+}
+
 // On the measure like the agent's text, so the reading edge stays put; a
 // quiet fill says whose turn it is.
 function UserTurn({ item }: { item: Extract<Item, { kind: 'user' }> }) {
   const slow = useLate(item.state === 'sending', SLOW_SEND_MS)
   const pending =
     item.state && (item.state !== 'sending' || slow) && PENDING[item.state]
+  const arrive = useArrival(item.key)
   return (
-    <div className="bg-foreground/7 dark:bg-muted/60 max-w-180 rounded-lg px-3.5 py-2.5">
+    <div ref={arrive} className="bg-foreground/[4.5%] dark:bg-muted/50 w-fit max-w-180 rounded-lg px-3.5 py-2.5">
       {(item.author || item.via) && (
         <div className="text-muted-foreground text-meta">
           {[item.author, item.via].filter(Boolean).join(' · ')}
         </div>
       )}
+      <SentFrom turn={item.key} />
       <div className={cn(pending && 'opacity-60')}>
         {item.text && <Rich text={item.text} size="reading" />}
         {item.attachments && (
           <MessageAttachments
             attachments={item.attachments}
             sending={item.state === 'sending'}
+            at={item.at}
             className={cn(item.text && 'mt-2')}
           />
         )}
@@ -516,6 +598,19 @@ function UserTurn({ item }: { item: Extract<Item, { kind: 'user' }> }) {
       {pending && <div className="text-faint text-meta mt-1">{pending}</div>}
       {item.state === 'failed' && <NotSent item={item} />}
     </div>
+  )
+}
+
+// A message the person sent from another thread (work 182) says which, and opens it.
+function SentFrom({ turn }: { turn: string }) {
+  const surface = useSurface()
+  const from = useS((s) => sentFrom(s.rows.op.values(), turn))
+  const title = useS((s) => (from ? s.rows.session.get(from)?.title : null))
+  if (!from) return null
+  return (
+    <button type="button" className="text-muted-foreground hover:text-foreground text-meta mb-0.5 block" onClick={() => surface.openThread(from)}>
+      From <span className="underline underline-offset-2">{title || 'another thread'}</span>
+    </button>
   )
 }
 
@@ -529,6 +624,7 @@ function NotSent({ item }: { item: Extract<Item, { kind: 'user' }> }) {
       <span className={cn(WARN, 'min-w-0 flex-1')}>
         Not sent{item.reason ? ` · ${item.reason}` : ''}
       </span>
+      {item.fix && <Fixes fix={item.fix} />}
       {sid && (
         <span className="-my-0.5 flex flex-none gap-1">
           {item.text && (
@@ -633,6 +729,13 @@ function Waiting({
   onSendNow: () => void
 }) {
   const slow = useLate(item.state === 'sending', SLOW_SEND_MS)
+  const box = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    const el = box.current
+    return () => {
+      if (el) leftDock.set(item.key, el.getBoundingClientRect())
+    }
+  }, [item.key])
   // From when it began waiting: the later of the step's start and its own.
   const waited = item.behind
     ? now - Math.max(Date.parse(item.behind.since), Date.parse(item.at))
@@ -652,7 +755,8 @@ function Waiting({
             : 'Read at the next step'
   return (
     <div
-      className="border-border/80 max-w-180 rounded-lg border border-dashed px-3.5 py-2.5"
+      ref={box}
+      className="border-border/80 animate-in fade-in-0 slide-in-from-bottom-1 ease-snappy max-w-180 rounded-lg border border-dashed px-3.5 py-2.5 duration-200"
       data-waiting={item.state}
     >
       {(item.author || item.via) && (
@@ -660,6 +764,7 @@ function Waiting({
           {[item.author, item.via].filter(Boolean).join(' · ')}
         </div>
       )}
+      <SentFrom turn={item.key} />
       <div className="text-foreground/80 line-clamp-3">
         <Rich text={item.text} size="reading" />
       </div>
@@ -718,6 +823,10 @@ const ItemView = memo(function ItemView({ item }: { item: Item }) {
       return <Work item={item} />
     case 'ask':
       return <AskBlock ask={item.ask} />
+    case 'file':
+      return <FileItem file={item.file} run={item.run} at={item.at} />
+    case 'sent':
+      return <SentElsewhere op={item.op} />
     case 'subagents':
       return <SubagentGroup subs={item.subs} />
     case 'line':
@@ -730,9 +839,14 @@ const ItemView = memo(function ItemView({ item }: { item: Item }) {
 // A day's first item, or the item itself: what the virtual list draws.
 type Row = { key: string; day?: string; item?: Item }
 
-function DayLine({ at }: { at: string }) {
+function DayLine({ at, fresh }: { at: string; fresh?: boolean }) {
   return (
-    <div className="text-faint after:bg-border text-meta flex max-w-180 items-center gap-3 font-medium after:h-px after:flex-1 after:content-['']">
+    <div
+      className={cn(
+        'text-faint after:bg-border text-meta flex max-w-180 items-center gap-3 font-medium after:h-px after:flex-1 after:content-[\'\']',
+        fresh && 'animate-in fade-in-0 duration-300',
+      )}
+    >
       {dayLabel(at)}
     </div>
   )
@@ -745,7 +859,6 @@ const pullLink: MarkdownLink = (href, plain) => (
 
 export function Conversation(props: {
   sid: string
-  children?: ReactNode
   id?: string
   // Short feeds sit on the composer. Long ones scroll upward from there.
   anchor?: 'end'
@@ -762,11 +875,10 @@ export function Conversation(props: {
 
 function Transcript(props: {
   sid: string
-  children?: ReactNode
   id?: string
   anchor?: 'end'
 }) {
-  const { sid, children, id, anchor } = props
+  const { sid, id, anchor } = props
   const surface = useSurface()
   const convo = useConversation(sid)
   // What the agent has not read yet waits by the composer, and joins the
@@ -894,8 +1006,9 @@ function Transcript(props: {
     if (
       last &&
       last.key !== lastKey.current &&
-      last.kind === 'user' &&
-      last.state === 'sending'
+      ((last.kind === 'user' && last.state === 'sending') ||
+        // Its optimistic row's key; the server's own follows in its place.
+        (last.kind === 'sent' && last.key.startsWith('say:')))
     )
       pin(true)
     lastKey.current = last?.key
@@ -964,7 +1077,7 @@ function Transcript(props: {
       <div className="relative flex min-h-0 flex-1 flex-col">
         <div
           className={cn(
-            'flex min-h-0 w-full min-w-0 flex-1 [scrollbar-width:thin] flex-col gap-4 overflow-x-hidden overflow-y-auto pt-6 pb-8 [overflow-anchor:none]',
+            'scroll-edges flex min-h-0 w-full min-w-0 flex-1 [scrollbar-width:thin] flex-col gap-4 overflow-x-hidden overflow-y-auto pt-6 pb-8 [overflow-anchor:none]',
             MEASURE,
           )}
           id={id}
@@ -972,6 +1085,7 @@ function Transcript(props: {
           ref={ref}
           onScroll={onScroll}
         >
+          {convo.loaded && <PaintMark of="thread" session={sid} key={sid} />}
           {fromEnd && <div className="min-h-0 flex-1" aria-hidden />}
           {/* Seen only by a reader who reaches the top before a page lands. */}
           {convo.loaded && convo.hasEarlier && (
@@ -993,8 +1107,10 @@ function Transcript(props: {
             </div>
           )}
           {rows.length > 0 && (
+            // Every row has its space above it, the first too (taken back here): a row
+            // that stops being the first when earlier ones land keeps its height.
             <div
-              className="relative flex-none"
+              className="relative -mt-4 flex-none"
               style={{ height: v.getTotalSize() }}
             >
               {v.getVirtualItems().map((it) => {
@@ -1004,10 +1120,7 @@ function Transcript(props: {
                     key={it.key}
                     ref={v.measureElement}
                     data-index={it.index}
-                    className={cn(
-                      'absolute top-0 left-0 flex w-full flex-col',
-                      it.index > 0 && 'pt-4',
-                    )}
+                    className="absolute top-0 left-0 flex w-full flex-col pt-4"
                     data-arrived={flash === row.key || undefined}
                     style={{ transform: `translateY(${it.start}px)` }}
                   >
@@ -1021,14 +1134,13 @@ function Transcript(props: {
                         <ItemView item={row.item} />
                       </div>
                     ) : (
-                      <DayLine at={row.day!} />
+                      <DayLine at={row.day!} fresh={leftDock.has(row.key.slice(4))} />
                     )}
                   </div>
                 )
               })}
             </div>
           )}
-          {children}
         </div>
         {!atEnd && (
           <Button

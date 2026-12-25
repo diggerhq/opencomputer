@@ -21,7 +21,6 @@ import type { Principal } from "../../auth/principal.js";
 import { isId } from "../../ids/session-ids.js";
 import { asObject, bodyOf } from "./request-body.js";
 import { refusalOf, type Reply } from "./reply.js";
-import { timedDo } from "./request-facts.js";
 import type { Route } from "./route-table.js";
 
 /** The store's configuration (work 126); a stack without it has no attachments: an upload answers `unavailable`. */
@@ -63,7 +62,7 @@ const expiresAt = (seconds: number) => new Date(Date.now() + seconds * 1000).toI
 export async function attachmentRoute(request: Request, env: AttachmentsEnv, p: Principal, route: Route, org: () => OrgRpc, out: Reply): Promise<Response> {
   const sessionId = route.sessionId!;
   if (route.op === "attachments.list") {
-    const r = await timedDo(out.facts, org().attachmentList(p, sessionId));
+    const r = await org().attachmentList(p, sessionId);
     return r.ok ? out.send(200, { attachments: r.attachments }) : refusalOf(out, r);
   }
   const id = route.sub!;
@@ -76,13 +75,13 @@ export async function attachmentRoute(request: Request, env: AttachmentsEnv, p: 
     case "attachments.fail":
       return fail(request, p, sessionId, id, org, out);
     case "attachments.get": {
-      const r = await timedDo(out.facts, org().attachmentRead(p, sessionId, id));
+      const r = await org().attachmentRead(p, sessionId, id);
       return r.ok ? out.send(200, { attachment: r.attachment }) : refusalOf(out, r);
     }
     case "attachments.url":
       return url(request, env, p, sessionId, id, org, out);
     case "attachments.delete": {
-      const r = await timedDo(out.facts, org().attachmentDelete(p, sessionId, id));
+      const r = await org().attachmentDelete(p, sessionId, id);
       return r.ok ? out.send(204, null) : refusalOf(out, r);
     }
     default:
@@ -114,7 +113,7 @@ async function put(request: Request, env: AttachmentsEnv, p: Principal, sessionI
   for (const field of AGENT_FIELDS) {
     if (body[field] !== undefined) (spec as unknown as Record<string, unknown>)[field] = body[field];
   }
-  const made = await timedDo(out.facts, org().attachmentCreate(p, sessionId, id, spec));
+  const made = await org().attachmentCreate(p, sessionId, id, spec);
   if (!made.ok) return refusalOf(out, made);
   if (!made.created) out.facts.replayed = true;
   if (made.attachment.state !== "uploading") return out.send(200, { attachment: made.attachment });
@@ -132,7 +131,7 @@ async function put(request: Request, env: AttachmentsEnv, p: Principal, sessionI
 async function complete(request: Request, env: AttachmentsEnv, p: Principal, sessionId: string, id: string, org: () => OrgRpc, out: Reply): Promise<Response> {
   const store = storeOf(env, request);
   const key = attachmentKey(p.org, sessionId, id);
-  const r = await timedDo(out.facts, org().attachmentRead(p, sessionId, id));
+  const r = await org().attachmentRead(p, sessionId, id);
   if (!r.ok) {
     // Deleted while it uploaded: Org's owed delete may have run before the object arrived.
     if (r.code === "attachment_deleted") await store?.delete(key).catch(() => undefined);
@@ -158,7 +157,7 @@ async function complete(request: Request, env: AttachmentsEnv, p: Principal, ses
     await store.delete(key).catch(() => undefined);
     return out.error(400, "content_mismatch", "The uploaded file is not the declared size.", { field: "bytes", bytes: object.bytes });
   }
-  const ready = await timedDo(out.facts, org().attachmentReady(p, id, object.etag));
+  const ready = await org().attachmentReady(p, id, object.etag);
   if (!ready.ok) {
     if (ready.code === "attachment_deleted") await store.delete(key).catch(() => undefined);
     return refusalOf(out, ready);
@@ -187,7 +186,7 @@ async function fail(request: Request, p: Principal, sessionId: string, id: strin
   if (typeof body.eventId !== "string") return out.error(400, "invalid_request", "eventId is the event that shares the file.", { field: "eventId" });
   const turnId = body.turnId ?? null;
   if (turnId !== null && typeof turnId !== "string") return out.error(400, "invalid_request", "turnId is the turn's id, or null.", { field: "turnId" });
-  const r = await timedDo(out.facts, org().attachmentFail(p, sessionId, id, { reason, name, mimetype, bytes, eventId: body.eventId, turnId }));
+  const r = await org().attachmentFail(p, sessionId, id, { reason, name, mimetype, bytes, eventId: body.eventId, turnId });
   return r.ok ? out.send(200, { attachment: r.attachment }) : refusalOf(out, r);
 }
 
@@ -196,7 +195,7 @@ async function fail(request: Request, p: Principal, sessionId: string, id: strin
  * with the row's `content-type`, `inline` for raster images only, `attachment` when asked.
  */
 async function url(request: Request, env: AttachmentsEnv, p: Principal, sessionId: string, id: string, org: () => OrgRpc, out: Reply): Promise<Response> {
-  const r = await timedDo(out.facts, org().attachmentRead(p, sessionId, id));
+  const r = await org().attachmentRead(p, sessionId, id);
   if (!r.ok) return refusalOf(out, r);
   const a = r.attachment;
   if (urlRefused(p, a)) return out.error(403, "forbidden", "A file copied from Slack is for the session's people and its own agent.", { reason: "external" });

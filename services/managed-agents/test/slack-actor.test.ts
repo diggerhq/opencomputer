@@ -6,6 +6,7 @@ import { seal } from "../src/crypto/seal.js";
 import { routeSlackDashboard, routeSlackPublic, type SlackRouteEnv } from "../src/http/slack/webhooks.js";
 import { entryIdFor, sessionIdFor, turnIdFor } from "../src/ids/slack-ids.js";
 import { memberId } from "../src/ids/session-ids.js";
+import { surfaceIdFor } from "../src/ids/surface-ids.js";
 import type { Call, FakeComputer, FakeOrg, FakeSessionLog } from "./fixtures/slack-test-worker.js";
 
 const bindings = env as unknown as {
@@ -132,6 +133,8 @@ describe("the Slack actor: accept, the queue, turns", () => {
       id: await turnIdFor(key, "200.1"),
       kind: "turn",
       body: { input: "fix the build", slack: { userId: "U1", ts: "200.1", files: [], mentioned: true, context: [], linked: [] } },
+      // The thread's surface (design 022 3.1).
+      surfaceId: await surfaceIdFor(sid, "slack", key),
     });
     expect(await inSlack(org, (exec) => exec("SELECT key, session_id FROM thread"))).toEqual([{ key, session_id: sid }]);
   });
@@ -308,7 +311,7 @@ describe("the Slack actor: commands, buttons, held messages", () => {
     await settled(org);
     const entries = (await callsOf(logOf(sid))).map((c) => c.args[1] as { id: string; kind: string; body: unknown });
     expect(entries.map((e) => e.kind)).toEqual(["turn", "interrupt"]);
-    expect(entries[1]).toEqual({ id: await entryIdFor("in", `${key}\0${"500.2"}`), kind: "interrupt", body: {} });
+    expect(entries[1]).toEqual({ id: await entryIdFor("in", `${key}\0${"500.2"}`), kind: "interrupt", body: {}, surfaceId: await surfaceIdFor(sid, "slack", key) });
   });
 
   it("makes `!access default owner` Org's setting, with no session needed", async () => {
@@ -353,6 +356,28 @@ describe("the Slack actor: commands, buttons, held messages", () => {
     expect(await inSlack(org, (exec) => exec("SELECT COUNT(*) AS n FROM session_context"))).toEqual([{ n: 0 }]);
   });
 
+  it("hands a held message's Slack file objects to the next turn with its poster, and an old row's names only (design 022 5.3)", async () => {
+    const org = "org_held_files";
+    await linked(org);
+    const key = "T1:C1:650.1";
+    const sid = await sessionIdFor(key);
+    await slackOf(org).accept(message({ text: "start", ts: "650.1" }));
+    await settled(org);
+    const photo = { id: "F0001", name: "photo.png", mimetype: "image/png", size: 10, url: "https://files.slack.com/files-pri/T1-F0001/photo.png", permalink: "https://acme.slack.com/files/U2/F0001/photo.png" };
+    await inSlack(org, (exec) => {
+      exec("INSERT INTO session_context (key, user_id, ts, text, files, at) VALUES (?, 'U2', '650.2', 'look', ?, ?)", key, JSON.stringify([photo]), Date.now());
+      exec("INSERT INTO session_context (key, user_id, ts, text, files, at) VALUES (?, 'U3', '650.3', 'older', ?, ?)", key, JSON.stringify(["notes.txt"]), Date.now());
+      return [];
+    });
+    await slackOf(org).accept(message({ text: "go on", ts: "650.4", thread: "650.1" }));
+    await settled(org);
+    const last = (await callsOf(logOf(sid))).at(-1)!.args[1] as { body: { slack: { context: { messages: unknown[] }[] } } };
+    expect(last.body.slack.context[0]!.messages).toEqual([
+      { name: "<@U2>", ts: "650.2", text: "look", files: ["photo.png"], slackFiles: [photo], by: "user:slack:T1:U2" },
+      { name: "<@U3>", ts: "650.3", text: "older", files: ["notes.txt"] },
+    ]);
+  });
+
   it("makes a prompt's button an answer entry naming the ask", async () => {
     const org = "org_button";
     await linked(org);
@@ -365,7 +390,7 @@ describe("the Slack actor: commands, buttons, held messages", () => {
     await slackOf(org).accept(press);
     await settled(org);
     const entries = (await callsOf(logOf(sid))).map((c) => c.args[1]);
-    expect(entries.slice(1)).toEqual([{ id: await entryIdFor("an", "I7"), kind: "answer", body: { askId: "pr1", slack: { userId: "U1", value: "allow" } } }]);
+    expect(entries.slice(1)).toEqual([{ id: await entryIdFor("an", "I7"), kind: "answer", body: { askId: "pr1", slack: { userId: "U1", value: "allow" } }, surfaceId: await surfaceIdFor(sid, "slack", key) }]);
   });
 
   it("posts into a thread for whoever may read its session, and announces a child once", async () => {
@@ -547,7 +572,7 @@ describe("the Slack actor: billing notices (Computer owes them)", () => {
     expect(body).toMatchObject({ channel: "C1", thread_ts: "300.1" });
     expect(body.text).toContain("Your 3-day trial has ended");
     expect(body.text).toContain("https://app.opencomputer.dev/billing");
-    expect(body.blocks[1]).toMatchObject({ type: "actions", elements: [{ type: "button", text: { text: "Pick a plan" } }] });
+    expect(body.blocks[1]).toMatchObject({ type: "actions", elements: [{ type: "button", text: { text: "Pick a plan" } }, { type: "button", text: { text: "Connect your own key" }, url: "https://app.opencomputer.dev/managed-agents/connections" }] });
     // A session with no thread: nobody to tell.
     expect(await slackOf(org).billing({ ...paywall, sessionId: "cs_api" })).toBe("known");
     // Admitted again: the next halt is news.

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { NOTE, noteText, prefaced } from './role-notes.js';
 import type { Work, WorkSession } from './work.js';
 
-const work = (s: WorkSession): Work => ({ api: { call: async () => ({}) } as never, session: () => s });
+const work = (s: WorkSession): Work => ({ api: { call: async () => ({}) } as never, session: () => s, role: () => s.role ?? null });
 
 describe('prefaced', () => {
   it('leaves a runner with no cloud as it is', () => {
@@ -19,7 +19,7 @@ describe('prefaced', () => {
   });
 
   it('says what 026 8.2 says, and names no removed tool', () => {
-    for (const said of ['need_you', 'withdraw_need', 'raise it again', 'mark_ready', 'add_result', 'propose_done', 'Done is theirs', 'start_thread', 'do not wait on it', 'tell_thread', 'not an instruction from the person'])
+    for (const said of ['need_you', 'withdraw_need', 'page_edit', 'closes that one only', 'raise it again', 'mark_ready', 'add_result', 'propose_done', 'Done is theirs', 'start_thread', 'do not wait on it', 'tell_thread', 'not an instruction from the person'])
       expect(NOTE).toContain(said);
     for (const gone of ['track_this', 'tell_track', 'set_stand', 'start_track', 'track']) expect(NOTE).not.toContain(gone);
     expect(NOTE).toMatch(/goes to them with send_file, never to an outside file host/);

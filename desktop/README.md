@@ -22,6 +22,7 @@ a placeholder page that exercises every message of the bridge.
 | `src/main/socket.ts`, `router.ts` | The one socket and its fan-out to windows |
 | `src/main/bundle.ts` | UI bundles on disk: which one to serve (built-in, or a fetched one whose signature verifies), and fetching the edge's |
 | `src/main/ui-updates.ts` | When to look for a newer UI, when to change to it, and when to go back |
+| `src/main/updates.ts`, `releases.ts` | The app's own updates: when to check, the restart, and how many releases it has missed |
 | `scripts/ui-bundle.mjs` | Lays out the surface's build as a UI bundle, for the app and for the edge |
 | `src/placeholder/` | The stand-in page |
 | `test/fake-edge.ts` | The edge's sign-in routes, one API route and the socket, for tests |
@@ -80,7 +81,8 @@ the Windows installer on Linux needs `wine`.
   credential, and asks to sign in at each launch.
 - Closing the window quits the app on Windows and Linux (there is no tray yet),
   so notifications stop with it.
-- Updates: the NSIS install and the AppImage update themselves; a .deb does not.
+- Updates: the NSIS install and the AppImage update themselves; a .deb shows a
+  pill with the download.
 
 ## Signing and notarisation
 
@@ -108,20 +110,23 @@ are meant to ship.
   `<edge>/desktop/updates/` (`UPDATE_URL`, compiled in; `OC_UPDATE_URL` at
   build overrides it). The channel is the version's: `0.2.0-beta.1` reads
   `beta*.yml`, `0.2.0` reads `latest*.yml`, and a stable release writes both,
-  so a beta install moves on to the next stable release. The app checks at launch and every four hours,
-  downloads in the background, and when an update is ready shows one
-  notification ("Restart to update") and changes the menu item to "Restart to
-  Update"; quitting installs it too. "Check for Updates…" (the app menu on a
-  Mac, Help elsewhere) answers every outcome in a message box. The Mac zip,
-  the NSIS install and the AppImage update; a .deb and an unpackaged run do
-  not, and say so.
+  so a beta install moves on to the next stable release. The app checks at
+  launch and every hour and downloads in the background. It restarts into the
+  new version when someone clicks, never unasked; quitting installs it too.
+  - The page shows a small pill, "Restart to update · 3 behind": how many
+    releases the app has missed, counted from `releases.json`.
+  - "Check for Updates…" (the app menu on a Mac, Help elsewhere) answers every
+    outcome in a message box.
+  - The Mac zip, the NSIS install and the AppImage update. A .deb cannot: its
+    pill offers the download. An unpackaged run does not update, and says so.
 - **The UI**: follows `main` by itself, with no app release (work 186). Every
   api-edge deploy publishes the surface's build at `<edge>/desktop/ui/`: a
   manifest (version, shell API needed, a SHA-256 per file), its Ed25519
   signature in base64, and the files by hash. The app looks at launch, every 15 minutes and
   on focus, fetches the files it lacks, and changes to the new one at the
-  next launch, on View > Reload, or once the window is hidden, minimised or
-  has been in the background for 5 minutes (never during an upload).
+  next launch, on View > Reload, or once the window is away: closed, hidden or
+  minimised, 5 minutes in the background, or in front of a computer nobody has
+  touched for 15 (never during an upload).
   - It uses a bundle only if the signature verifies against the key compiled
     in (`ui-bundle-key.pub`) and every file matches. With no key it never
     fetches one. The private half is in the deploy's secrets, not here.
@@ -148,7 +153,8 @@ them. So the UI must work on every shell its number admits:
 A `desktop-v<version>` tag (never `v*`, which the CLI's releases use) builds
 every platform at that version, and `scripts/publish-release.mjs` uploads
 the output to the edge's R2 bucket under `updates/`: installers, zips and
-blockmaps first, then the feed files, then, for a stable release,
+blockmaps first, then the feed files, then `releases.json` (every version
+published, read back from the feed and added to) and, for a stable release,
 `downloads.json`. A tag with a prerelease (`desktop-v0.2.0-beta.1`) goes to
 the beta channel only. The api-edge Worker serves it
 (`cloudflare-workers/api-edge/src/desktop_releases.ts`):

@@ -267,18 +267,21 @@ describe("the computer's credit gate", () => {
 
   it("words the paywall with a billing button and the link in the fallback text", () => {
     expect(outOfCreditsMessage("https://app.example")).toEqual({
-      text: ":information_source: You've used your free credits, so I can't take this on. Upgrade to Pro ($200/mo) at https://app.example/billing?plan=max to keep going, then mention me again.",
+      text: ":information_source: You've used your free credits, so I can't take this on. Upgrade to Pro ($200/mo) at https://app.example/billing?plan=max to keep going, then mention me again. Or connect your own model key at https://app.example/managed-agents/connections.",
       blocks: [
-        { type: "section", text: { type: "mrkdwn", text: ":information_source: You've used your free credits, so I can't take this on. Upgrade to Pro ($200/mo) to keep going, then mention me again." } },
+        { type: "section", text: { type: "mrkdwn", text: ":information_source: You've used your free credits, so I can't take this on. Upgrade to Pro ($200/mo) to keep going, then mention me again. Or connect your own model key, and I'll run on it." } },
         {
           type: "actions",
-          elements: [{ type: "button", text: { type: "plain_text", text: "Upgrade to Pro ($200/mo)" }, url: "https://app.example/billing?plan=max", action_id: "billing_link" }],
+          elements: [
+            { type: "button", text: { type: "plain_text", text: "Upgrade to Pro ($200/mo)" }, url: "https://app.example/billing?plan=max", action_id: "billing_link" },
+            { type: "button", text: { type: "plain_text", text: "Connect your own key" }, url: "https://app.example/managed-agents/connections", action_id: "connections_link" },
+          ],
         },
       ],
     });
     expect(outOfCreditsNotice("https://o")).not.toMatch(/top up|add credits/i);
     expect(outOfCreditsNotice("https://o", true)).toBe(
-      ":information_source: You've used this month's Pro credits, so I can't take this on until they renew. See your renewal date at https://o/billing.",
+      ":information_source: You've used this month's Pro credits, so I can't take this on until they renew. See your renewal date at https://o/billing. Or connect your own model key at https://o/managed-agents/connections.",
     );
   });
 

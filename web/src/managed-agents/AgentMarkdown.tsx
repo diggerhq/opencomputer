@@ -31,7 +31,7 @@ const SIZE = {
     prePad: 'px-3.5',
     // As wide as its columns need, not stretched over the measure.
     table: 'text-meta',
-    cell: 'py-1.5',
+    cell: 'py-2',
   },
 }
 
@@ -71,7 +71,30 @@ export function AgentMarkdown({
   )
 }
 
-const REMARK_PLUGINS = [remarkGfm, remarkFenceClosed]
+// A column of figures (durations, sizes, counts, money) reads down its
+// right edge, as in a ledger, unless the table set its own alignment.
+const FIGURE = /^[~≈<>+\-−]?[$€£]?\d[\d.,:]*\s*(%|[a-zµ]{1,3}|×)?(\s+\d[\d.,]*\s*[a-zµ]{1,3})*$/i
+type MdNode = { type: string; align?: (string | null)[]; children?: MdNode[]; value?: string }
+const textOf = (n: MdNode): string =>
+  n.value ?? (n.children ?? []).map(textOf).join('')
+function remarkFigures() {
+  const walk = (n: MdNode) => {
+    if (n.type === 'table' && n.align && n.children) {
+      const body = n.children.slice(1)
+      n.align = n.align.map((a, i) => {
+        if (a || !body.length) return a
+        const cells = body.map((r) => textOf(r.children?.[i] ?? { type: 'text' }).trim())
+        return cells.every((c) => !c || FIGURE.test(c)) && cells.some(Boolean)
+          ? 'right'
+          : a
+      })
+    }
+    n.children?.forEach(walk)
+  }
+  return walk
+}
+
+const REMARK_PLUGINS = [remarkGfm, remarkFenceClosed, remarkFigures]
 
 // A link, or what the markdown's reader draws in its place (markdown-link.ts).
 function Anchor({ children, ...props }: ComponentProps<'a'>) {
@@ -166,7 +189,7 @@ function markdownComponents(
       const block = (
         <div
           className={cn(
-            'bg-muted my-3 max-w-full min-w-0 rounded-md border',
+            'bg-muted my-3 max-w-full min-w-0 rounded-md',
             s.pre,
           )}
         >
@@ -202,7 +225,7 @@ function markdownComponents(
     },
     hr: (props) => <hr className="my-5" {...props} />,
     table: (props) => (
-      <div className="my-3 w-fit max-w-full overflow-x-auto rounded-md border">
+      <div className="my-4 w-fit max-w-full overflow-x-auto">
         <table
           className={cn(
             'border-collapse text-left tabular-nums [&_tr:last-child>td]:border-b-0',
@@ -215,14 +238,14 @@ function markdownComponents(
     th: (props) => (
       <th
         className={cn(
-          'text-muted-foreground border-b px-3 font-medium',
+          'text-muted-foreground border-b px-3 font-medium first:pl-0 last:pr-0',
           s.cell,
         )}
         {...props}
       />
     ),
     td: (props) => (
-      <td className={cn('border-border/60 border-b px-3', s.cell)} {...props} />
+      <td className={cn('border-border/50 border-b px-3 first:pl-0 last:pr-0', s.cell)} {...props} />
     ),
   }
 }

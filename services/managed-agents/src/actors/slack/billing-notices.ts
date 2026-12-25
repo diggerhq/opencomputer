@@ -13,13 +13,14 @@ export interface SlackNotice {
   blocks: Array<Record<string, unknown>>;
 }
 
-/** `lead`, then `verb` as a button to `url`; `rest` ends the sentence `verb` starts. */
-function notice(emoji: string, lead: string, verb: string, url: string, rest: string): SlackNotice {
+/** `lead`, then `verb` as a button to `url`; `rest` ends the sentence `verb` starts. `also`: a second way out, a button after the first. */
+function notice(emoji: string, lead: string, verb: string, url: string, rest: string, also?: { text: string; url: string }): SlackNotice {
+  const button = (text: string, to: string, action_id: string) => ({ type: "button", text: { type: "plain_text", text }, url: to, action_id });
   return {
-    text: `${emoji} ${lead} ${verb} at ${url}${rest}`,
+    text: `${emoji} ${lead} ${verb} at ${url}${rest}${also ? ` Or connect your own model key at ${also.url}.` : ""}`,
     blocks: [
-      { type: "section", text: { type: "mrkdwn", text: `${emoji} ${lead} ${verb}${rest}` } },
-      { type: "actions", elements: [{ type: "button", text: { type: "plain_text", text: verb }, url, action_id: "billing_link" }] },
+      { type: "section", text: { type: "mrkdwn", text: `${emoji} ${lead} ${verb}${rest}${also ? " Or connect your own model key, and I'll run on it." : ""}` } },
+      { type: "actions", elements: [button(verb, url, "billing_link"), ...(also ? [button(also.text, also.url, "connections_link")] : [])] },
     ],
   };
 }
@@ -33,7 +34,9 @@ function notice(emoji: string, lead: string, verb: string, url: string, rest: st
  */
 export function outOfCreditsMessage(origin: string, onPro = false, haltReason: string | null = null): SlackNotice {
   const billing = `${origin}/billing`;
-  const say = (lead: string, verb: string, rest: string, url = billing) => notice(":information_source:", lead, verb, url, rest);
+  // A refused organization with a healthy fallback of its own runs on it (work 164), so the paywall offers that way out too.
+  const own = { text: "Connect your own key", url: `${origin}/managed-agents/connections` };
+  const say = (lead: string, verb: string, rest: string, url = billing) => notice(":information_source:", lead, verb, url, rest, own);
   const again = " to keep going, then mention me again.";
   switch (haltReason) {
     case "trial_days":

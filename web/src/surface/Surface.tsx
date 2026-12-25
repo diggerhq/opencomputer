@@ -6,6 +6,7 @@ import {
   useState,
   type ReactNode,
 } from 'react'
+import { PaintMark } from '@/components/page-marks'
 import { Button } from '@/components/ui/button'
 import { Kbd } from '@/components/ui/kbd'
 import { TooltipProvider } from '@/components/ui/tooltip'
@@ -26,6 +27,7 @@ import { Tip } from './ui/Tip'
 import { KeysSheet, Toasts } from './ui/Chrome'
 import { bindKeys } from './ui/keys'
 import { List } from './ui/List'
+import { AppUpdatePill } from './ui/AppUpdatePill'
 import { DesktopApp } from './ui/DesktopApp'
 import { Palette } from './ui/Palette'
 import { Home } from './ui/Home'
@@ -137,7 +139,7 @@ function Shell({
           <div className="flex min-h-0 flex-1 max-[700px]:flex-col">
             <aside
               className={cn(
-                'bg-sidebar relative flex w-68 flex-none flex-col border-r transition-[margin] duration-200 ease-out select-none max-[700px]:max-h-[42%] max-[700px]:min-h-0 max-[700px]:w-full max-[700px]:flex-1 max-[700px]:border-r-0 max-[700px]:border-b',
+                'bg-sidebar relative flex w-68 flex-none flex-col border-r select-none max-[700px]:max-h-[42%] max-[700px]:min-h-0 max-[700px]:w-full max-[700px]:flex-1 max-[700px]:border-r-0 max-[700px]:border-b',
                 listHidden && '-ml-68 max-[700px]:ml-0 max-[700px]:hidden',
               )}
             >
@@ -165,7 +167,7 @@ function Shell({
                 {I.home}Home
                 {needsYou > 0 && (
                   <span
-                    className="bg-status-pending-bg text-status-pending ml-auto rounded-full px-1.5 text-xs leading-[18px] font-semibold tabular-nums"
+                    className="bg-status-pending-bg text-status-pending ml-auto rounded-full px-1.5 text-xs leading-[1.125rem] font-semibold tabular-nums"
                     aria-label={`${needsYou} need you`}
                   >
                     {needsYou}
@@ -177,14 +179,17 @@ function Shell({
                 className={cn(TOP, 'mb-1')}
                 onClick={() => surface.openStart()}
               >
-                {I.compose}New thread<Kbd className="ml-auto">N</Kbd>
+                {I.compose}New thread<Kbd className="ml-auto">⌘⇧O</Kbd>
               </Button>
               {ready ? <List /> : <div className="flex-1" />}
+              {!listHidden && (
+                <AppUpdatePill className="mx-3 mb-2 self-start" />
+              )}
               <div className="text-muted-foreground text-meta flex items-center gap-1 border-t px-2 py-2 max-[700px]:hidden">
                 {meSlot ?? (
                   <>
                     {me && (
-                      <span className="bg-secondary text-foreground mr-1.5 flex size-6 items-center justify-center rounded-full text-xs font-medium">
+                      <span className="bg-pressed text-foreground mr-1.5 flex size-6 items-center justify-center rounded-full text-xs font-medium">
                         {me[0].toUpperCase()}
                       </span>
                     )}
@@ -200,7 +205,7 @@ function Shell({
                   <Tip
                     label={
                       <>
-                        Inspect <Kbd>I</Kbd>
+                        Inspect <Kbd>⌘I</Kbd>
                       </>
                     }
                   >
@@ -259,7 +264,7 @@ function Shell({
               </div>
             </aside>
             <main
-              className="relative flex min-w-0 flex-1 max-[700px]:overflow-clip"
+              className="relative flex min-w-0 flex-1 max-[700px]:min-h-0 max-[700px]:overflow-clip"
               data-mode={home ? 'home' : 'thread'}
             >
               <section
@@ -278,6 +283,7 @@ function Shell({
               )}
             </main>
           </div>
+          {listHidden && <AppUpdatePill className="mb-2 self-center" />}
         </div>
         <Palette />
         <KeysSheet />
@@ -321,10 +327,11 @@ export function Surface({
     setSurface(made)
     return () => made.close()
   }, [host])
-  if (!surface) return <WorkSkeleton />
+  if (!surface) return <WorkSkeleton wait="surface" />
   return (
     <SurfaceContext.Provider value={surface}>
       <Shell account={account} me={me} banner={banner} />
+      <PaintMark of="shell" />
     </SurfaceContext.Provider>
   )
 }

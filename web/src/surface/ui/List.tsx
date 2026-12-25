@@ -4,6 +4,7 @@ import {
   type Range,
 } from '@tanstack/react-virtual'
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
+import { PaintMark, WaitMark } from '@/components/page-marks'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import { cn } from '@/lib/utils'
@@ -21,7 +22,7 @@ import { Mk } from './Mark'
 
 // A row; `data-sel` marks the open one, which J and K move from.
 const ROW =
-  'group/row relative flex w-full items-center gap-2.5 rounded-md px-2.5 text-left outline-none transition-colors hover:bg-row-hover focus-visible:bg-row-hover data-sel:bg-row-selected data-[drop]:bg-row-selected data-[drop]:ring-1 data-[drop]:ring-ring/40'
+  'group/row relative flex w-full items-center gap-2.5 rounded-md px-2.5 text-left outline-none transition-colors duration-150 hover:duration-0 hover:bg-row-hover focus-visible:bg-row-hover data-sel:bg-row-selected data-[drop]:bg-row-selected data-[drop]:ring-1 data-[drop]:ring-ring/40'
 // A section's label: furniture, quieter than the rows it heads.
 const SEC = 'text-faint px-2.5 pt-4 pb-1 text-xs font-medium'
 const FOLD =
@@ -126,7 +127,7 @@ function TopRow({ t, open, kids, dim }: { t: ThreadView; open: boolean; kids: bo
           {t.title}
         </span>
         {line && (
-          <span className="text-muted-foreground block truncate text-xs leading-[17px]">
+          <span className="text-muted-foreground block truncate text-xs leading-[1.0625rem]">
             {line}
           </span>
         )}
@@ -400,10 +401,14 @@ export function List() {
     return (
       <div className="flex-1 px-4 pt-3" data-slot="surface-list">
         {synced ? (
-          <p className="text-muted-foreground text-meta">Threads you start show up here.</p>
+          <>
+            <PaintMark of="list" />
+            <p className="text-muted-foreground text-meta">Threads you start show up here.</p>
+          </>
         ) : (
           // Held rows are drawn at once; this is only a first visit.
           <div className="space-y-2 pt-1" aria-label="Loading">
+            <WaitMark on="list" />
             {[70, 55, 62].map((w) => (
               <Skeleton key={w} className="h-4" style={{ width: `${w}%` }} />
             ))}
@@ -414,6 +419,7 @@ export function List() {
 
   return (
     <>
+      <PaintMark of="list" />
       <div className="flex-1 [scrollbar-width:thin] overflow-y-auto px-2" data-slot="surface-list" ref={ref}>
         <div className="relative" style={{ height: v.getTotalSize() }}>
           {v.getVirtualItems().map((it) => (

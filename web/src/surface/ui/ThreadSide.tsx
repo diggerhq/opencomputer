@@ -13,7 +13,7 @@ import { I } from './icons'
 import { Mk } from './Mark'
 import { MergeButton } from './MergeButton'
 import { DRAG } from './pane-classes'
-import { resultDetail, resultTitle } from './result-text'
+import { pullRef, resultDetail, resultTitle } from './result-text'
 import { ResultIcon } from './ResultIcon'
 import { sideDrag } from './side-drag'
 import { Tip } from './Tip'
@@ -98,7 +98,7 @@ export function ThreadSide({
           onPointerDown={(e) => sideDrag(pane, (w) => surface.setSideWidth(w))(e)}
           onDoubleClick={() => surface.setSideWidth(SIDE_WIDTH)}
         />
-        <div className={cn('flex h-12 flex-none items-center gap-0.5 border-b pr-2 pl-2.5 select-none', DRAG)}>
+        <div className={cn('flex h-12 flex-none items-center gap-0.5 pr-2 pl-2.5 select-none', DRAG)}>
           <Button
             variant="ghost"
             size="icon-sm"
@@ -148,7 +148,7 @@ function Sections({ thread, side }: { thread: ThreadView; side: SideOf }) {
   const under = useUnder(thread.id)
   const [doneOpen, setDoneOpen] = useState(false)
   return (
-    <div className="flex-1 overflow-y-auto px-1.5 pb-4">
+    <div className="flex-1 overflow-y-auto pr-3 pb-4 pl-1.5">
       {side.needs.length > 0 && (
         <Section title="Needs you" count={side.needs.length}>
           {side.needs.map((r) => (
@@ -199,22 +199,22 @@ function Sections({ thread, side }: { thread: ThreadView; side: SideOf }) {
               <span className="min-w-0 flex-1 truncate">Doc</span>
             </button>
           )}
-          {side.made.map(({ result: r, from }) => (
-            <span key={r.id} className="flex min-w-0 items-center gap-1">
-              <button type="button" className={cn(ROW, 'flex-1')} onClick={() => surface.openResult(r)}>
-                <ResultIcon result={r} />
-                <span className="min-w-0 flex-1">
-                  <span className="block truncate">{resultTitle(r)}</span>
-                  {(from || resultDetail(r)) && (
-                    <span className="text-muted-foreground block truncate text-xs">
-                      {[from, resultDetail(r)].filter(Boolean).join(' · ')}
-                    </span>
-                  )}
-                </span>
-              </button>
-              <MergeButton result={r} />
-            </span>
-          ))}
+          {side.made.map(({ result: r, from }) => {
+            // Which pull request it is, "opencomputer #1490", unless the title already says so.
+            const detail = [from, r.title ? pullRef(r) : null, resultDetail(r)].filter(Boolean).join(' · ')
+            return (
+              <span key={r.id} className="flex min-w-0 items-center gap-1">
+                <button type="button" className={cn(ROW, 'flex-1')} onClick={() => surface.openResult(r)}>
+                  <ResultIcon result={r} />
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate">{resultTitle(r)}</span>
+                    {detail && <span className="text-muted-foreground block truncate text-xs">{detail}</span>}
+                  </span>
+                </button>
+                <MergeButton result={r} />
+              </span>
+            )
+          })}
         </Section>
       )}
     </div>

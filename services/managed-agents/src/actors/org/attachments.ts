@@ -305,6 +305,15 @@ function quotaRefused(sql: Sql, sessionId: string, bytes: number): Refusal | nul
 // ------------------------------------------------------------------ create, ready (PUT, POST …/complete)
 
 /**
+ * The organization's `slackFiles` setting (design 022, 5.3): `copy`, the default, lets the session's own agent copy a
+ * person's Slack file into the store; under `link` a create that carries `external` is refused, and the file stays a
+ * link to Slack. `meta.slack_files`, NULL being the default.
+ */
+export function slackFilesSetting(sql: Sql): "copy" | "link" {
+  return sql.exec<{ v: string | null }>("SELECT slack_files AS v FROM meta WHERE k = 1")[0]?.v === "link" ? "link" : "copy";
+}
+
+/**
  * The row of an upload, before any byte is sent (section 4). A member or a member's key, of a
  * session Org does not hold yet or one they may write to; or the session's own agent, naming the
  * event that shares the file (design 022, 5.1). Idempotent by id: the same uploader's same row
@@ -324,6 +333,7 @@ export function create(sql: Sql, now: number, p: Principal, sessionId: string, i
   if (p.kind === "agent") {
     const refused = agentFieldsRefused(spec);
     if (refused) return refused;
+    if (spec.external != null && slackFilesSetting(sql) === "link") return refusal("forbidden", 403, "This organization keeps people's Slack files in Slack (slackFiles: link).", { reason: "slack_files_link" });
   } else {
     switch (writesSession(sql, p, sessionId)) {
       case "not_found":

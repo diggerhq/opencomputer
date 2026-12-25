@@ -23,7 +23,7 @@ export default function ProtectedRoute() {
     }
   }, [loading, user])
 
-  if (loading || !user) return <WorkSkeleton />
+  if (loading || !user) return <WorkSkeleton wait="me" />
 
   return <Outlet />
 }
