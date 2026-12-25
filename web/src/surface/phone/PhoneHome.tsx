@@ -1,4 +1,6 @@
-import { flushSync } from 'react-dom'
+import { useEffect } from 'react'
+import { CornerUpLeft } from 'lucide-react'
+import { cn } from '@/lib/utils'
 import { derive, type NeedRow } from '@opencomputer/sdk/computer'
 import { useHome, useList, useS, useSurface } from '../hooks'
 import { askLine, failureLine, ixOf, underView, type ThreadView } from '../store/views'
@@ -8,11 +10,12 @@ import { accepts, LIST, since, suggests, usePath } from '../ui/home-row'
 import { TitleMk } from '../ui/Mark'
 import { Receipts } from '../ui/Receipts'
 import { useKeptScroll } from './context'
-import { heldKey, useAnswer, useAnswerNeed, useHeld } from './held'
+import { heldKey, useAnswer, useAnswerNeed, useHeld, useReply } from './held'
 import { Choices, type Choice } from './kit'
+import { atOnce } from './nav'
 
 // Home on a phone (work 195): the same home, what waits, in rows; its box is at the foot. A question
-// is whole and its answers stand under it; what is moving comes after, as there is no list beside it.
+// is whole and its answers stand under it as buttons; what is moving comes after, as there is no list beside it.
 
 export function PhoneHome() {
   const home = useHome()
@@ -21,10 +24,12 @@ export function PhoneHome() {
   const needsYou = home.needsYou.filter((r) => !held.includes(heldKey(r.kind, r.id)))
   const working = useWorking()
   const ref = useKeptScroll('home')
+  // A reply begun here is home's: away from it, the box is for a new thread again.
+  useEffect(() => () => useReply.setState({ need: null }), [])
   const clear = !needsYou.length && !home.suggested.length && !home.toLookAt.length
   const first = clear && !list.things.length && !list.loose.length && !list.earlier.length && !list.done.length && !list.earlierMore && !list.doneMore
   return (
-    <div ref={ref} data-phone-scroll="" className="absolute inset-0 overflow-y-auto overscroll-contain px-3 pt-[calc(0.75rem+env(safe-area-inset-top))] pb-8">
+    <div ref={ref} data-phone-scroll="" className="absolute inset-0 overflow-y-auto overscroll-contain px-0.5 pt-2 pb-8">
       <div className="flex flex-col gap-7">
         {first && <h2 className="pt-10 text-center text-xl font-semibold tracking-tight">What are you working on?</h2>}
         <Receipts sid={null} className="w-full" />
@@ -87,9 +92,9 @@ function useWorking(): ThreadView[] {
 
 // One row, on home's grid: the mark, the whole line, where it came from and when, and the answers
 // on the text's edge. The time stays when the path is cut.
-function Row(props: { mark: ThreadView['mark']; text: string; from: string; at?: string | null; onOpen: () => void; onDown?: () => void; acts?: Choice[] }) {
+function Row(props: { mark: ThreadView['mark']; text: string; from: string; at?: string | null; onOpen: () => void; onDown?: () => void; acts?: Choice[]; lit?: boolean }) {
   return (
-    <div className="has-[>button:active]:bg-row-hover">
+    <div className={cn('has-[>button:active]:bg-row-hover transition-colors duration-150', props.lit && 'bg-row-hover')}>
       <button
         type="button"
         onClick={props.onOpen}
@@ -106,22 +111,21 @@ function Row(props: { mark: ThreadView['mark']; text: string; from: string; at?:
         </span>
       </button>
       {props.acts && (
-        <div className="pt-0.5 pr-3.5 pb-4 pl-[1.9375rem]">
-          <Choices of={props.acts} />
-        </div>
+        <Choices of={props.acts} className="pt-0.5 pr-3.5 pb-3.5 pl-[1.9375rem]" />
       )}
     </div>
   )
 }
 
-// What a row's answers are: a need's options where they are few and short enough to read there; else
-// the recommended one beside the way to them all, which is the thread, with this question at its box.
-function needChoices(need: NeedRow, pick: (i: number) => void, open: (write: boolean) => void): Choice[] {
+// What a row's answers are: a need's options where they are few and short enough to read there, else
+// the recommended one beside the way to them all, which is the thread. One with no options is answered
+// in words, here, in home's box.
+function needChoices(need: NeedRow, pick: (i: number) => void, open: () => void, reply: () => void): Choice[] {
   const opts = need.options ?? []
-  if (!opts.length) return [{ label: 'Answer…', quiet: true, run: () => open(true) }]
+  if (!opts.length) return [{ label: 'Reply', icon: <CornerUpLeft className="text-muted-foreground -ml-0.5" />, run: reply }]
   const all = opts.map((o, i) => ({ label: o.label, pick: need.recommend === i, run: () => pick(i) }))
   if (opts.length <= 3 && opts.every((o) => o.label.length <= 60)) return all
-  return [...all.filter((c) => c.pick), { label: `See all ${opts.length} answers`, quiet: true, run: () => open(false) }]
+  return [...all.filter((c) => c.pick), { label: `All ${opts.length} answers`, quiet: true, run: open }]
 }
 
 function NeedsYou({ r }: { r: derive.NeedsYouRow }) {
@@ -131,15 +135,25 @@ function NeedsYou({ r }: { r: derive.NeedsYouRow }) {
   const path = usePath(r.threadId, r.topId)
   const need = useS((s) => (r.kind === 'need' ? s.rows.need.get(r.id) : undefined))
   const session = useS((s) => s.rows.session.get(r.threadId))
+  const replying = useReply((s) => s.need === r.id)
   const ask = r.kind === 'ask' ? session?.asks.find((a) => a.id === r.id) : undefined
-  const open = (write = false) => {
-    // iOS raises the keyboard only for a focus given within the tap: the thread is drawn at once.
-    flushSync(() => surface.openThread(r.threadId, { at: r.atSeq, call: r.atCall }, r.kind === 'need' ? { need: r.id } : undefined))
-    if (write) document.querySelector<HTMLElement>(`[data-draft="t:${r.threadId}"]`)?.focus({ preventScroll: true })
+  const open = () => surface.openThread(r.threadId, { at: r.atSeq, call: r.atCall }, r.kind === 'need' ? { need: r.id } : undefined)
+  // iOS raises the keyboard only for a focus given within the tap: what takes it is drawn at once.
+  const write = (change: () => void, draft: string) => {
+    atOnce(change)
+    document.querySelector<HTMLElement>(`[data-draft="${draft}"]`)?.focus({ preventScroll: true })
   }
-  const row = { from: path, at: since(r.since), onOpen: () => open() }
+  const row = { from: path, at: since(r.since), onOpen: open }
   if (need)
-    return <Row {...row} mark="needs" text={r.what ?? need.what} acts={needChoices(need, (i) => answerNeed(need, { option: i }), open)} />
+    return (
+      <Row
+        {...row}
+        mark="needs"
+        text={r.what ?? need.what}
+        lit={replying}
+        acts={needChoices(need, (i) => answerNeed(need, { option: i }), open, () => write(() => useReply.setState({ need: need.id }), `need:${need.id}`))}
+      />
+    )
   if (ask) {
     const cs = choices(ask).slice(0, 3)
     return (
@@ -150,7 +164,7 @@ function NeedsYou({ r }: { r: derive.NeedsYouRow }) {
         acts={
           cs.length
             ? cs.map((c) => ({ label: c.label, pick: c.primary, run: () => answer(heldKey(r.kind, r.id), c.label, () => surface.answer(r.threadId, ask.id, c.answer)) }))
-            : [{ label: 'Answer…', quiet: true, run: () => open() }]
+            : [{ label: 'Reply', icon: <CornerUpLeft className="text-muted-foreground -ml-0.5" />, run: () => write(open, `t:${r.threadId}`) }]
         }
       />
     )

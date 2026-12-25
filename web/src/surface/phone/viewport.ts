@@ -8,6 +8,8 @@ import { useEffect, useLayoutEffect, type RefObject } from 'react'
 const FIELD = 'input, textarea, [contenteditable="true"]'
 // Less than any keyboard, more than a browser's own bars, which come and go.
 const KEYBOARD_PX = 140
+// A finger that has moved this far is dragging, not pressing.
+const DRAG_PX = 16
 
 export function useViewport(ref: RefObject<HTMLElement | null>) {
   // Not a layout effect: `ref` is an ancestor's, set after this component's own.
@@ -28,12 +30,27 @@ export function useViewport(ref: RefObject<HTMLElement | null>) {
       el.style.top = up ? `${vv.offsetTop}px` : ''
       sayFoot()
     }
+    // A drag on what is behind the box puts the keyboard away, as a conversation's does.
+    let from: number | null = null
+    const down = (e: TouchEvent) => {
+      const behind = e.target instanceof Element && !e.target.closest('[data-foot]')
+      from = behind && el.hasAttribute('data-keyboard') ? e.touches[0].clientY : null
+    }
+    const drag = (e: TouchEvent) => {
+      if (from === null || Math.abs(e.touches[0].clientY - from) < DRAG_PX) return
+      from = null
+      if (document.activeElement instanceof HTMLElement) document.activeElement.blur()
+    }
     fit()
     vv.addEventListener('resize', fit)
     vv.addEventListener('scroll', fit)
+    el.addEventListener('touchstart', down, { passive: true })
+    el.addEventListener('touchmove', drag, { passive: true })
     return () => {
       vv.removeEventListener('resize', fit)
       vv.removeEventListener('scroll', fit)
+      el.removeEventListener('touchstart', down)
+      el.removeEventListener('touchmove', drag)
       el.removeAttribute('data-keyboard')
       el.style.height = el.style.top = ''
     }

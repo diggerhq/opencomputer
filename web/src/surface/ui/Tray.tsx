@@ -327,7 +327,7 @@ function useHereSince(): number {
 }
 
 // The composer's frame is padded for the input; the tray fills it to the edges.
-const FRAME = 'bg-[color-mix(in_oklab,var(--card),var(--foreground)_2.5%)] text-reading @container relative -mx-1.5 -mt-1.5 rounded-t-[11px] border-b'
+export const TRAY = 'bg-[color-mix(in_oklab,var(--card),var(--foreground)_2.5%)] text-reading @container relative -mx-1.5 -mt-1.5 rounded-t-[11px] border-b'
 
 export function Tray({ thread, step: next, onTurn }: { thread: ThreadView; step: NextStep | null; onTurn: (needId: string) => void }) {
   const surface = useSurface()
@@ -364,7 +364,7 @@ export function Tray({ thread, step: next, onTurn }: { thread: ThreadView; step:
   const asks = step?.kind === 'need' ? step.need.what : null
   const line = asks ?? first ?? (step?.kind === 'proposal' ? step.proposal.what : null)
   // The keyboard leaves room for what is written and what it answers.
-  const frame = cn(FRAME, phone && '-mx-1 -mt-1 mb-1', !alone && 'in-data-[keyboard]:hidden')
+  const frame = cn(TRAY, phone && '-mx-1 -mt-1 mb-1', !alone && 'in-data-[keyboard]:hidden')
   if (folded && line)
     return (
       <section aria-label="Where it stands" className={frame} data-tray="folded">

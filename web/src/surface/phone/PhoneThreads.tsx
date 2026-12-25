@@ -5,7 +5,7 @@ import { useKeptScroll } from './context'
 export function PhoneThreads() {
   const ref = useKeptScroll('threads', (el) => el.querySelector('[data-slot="surface-list"]'))
   return (
-    <div ref={ref} className="absolute inset-0 flex flex-col pt-[calc(0.5rem+env(safe-area-inset-top))]">
+    <div ref={ref} className="absolute inset-0 -mx-0.5 flex flex-col">
       <List />
     </div>
   )

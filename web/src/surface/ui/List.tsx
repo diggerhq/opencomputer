@@ -22,12 +22,12 @@ import { Mk, TitleMk } from './Mark'
 
 // A row; `data-sel` marks the open one, which J and K move from.
 const ROW =
-  'group/row relative flex w-full items-center gap-2.5 rounded-md px-2.5 text-left outline-none transition-colors duration-150 hover:duration-0 hover:bg-row-hover focus-visible:bg-row-hover data-sel:bg-row-selected data-[drop]:bg-row-selected data-[drop]:ring-1 data-[drop]:ring-ring/40'
+  'group/row relative flex w-full items-center gap-2.5 rounded-md px-2.5 text-left outline-none transition-colors duration-150 hover:duration-0 hover:bg-row-hover focus-visible:bg-row-hover data-sel:bg-row-selected data-[drop]:bg-row-selected data-[drop]:ring-1 data-[drop]:ring-ring/40 max-[700px]:text-reading max-[700px]:active:bg-row-hover'
 // A section's label: furniture, quieter than the rows it heads.
-const SEC = 'text-faint px-2.5 pt-4 pb-1 text-xs font-medium'
+const SEC = 'text-faint px-2.5 pt-4 pb-1 text-xs font-medium max-[700px]:text-muted-foreground max-[700px]:text-meta max-[700px]:pb-1.5'
 const FOLD =
-  'text-muted-foreground hover:bg-row-hover hover:text-foreground flex w-full items-center gap-1 rounded-md px-2.5 text-left text-meta outline-none focus-visible:bg-row-hover max-[700px]:min-h-11'
-const WH = 'text-faint flex-none text-xs tabular-nums'
+  'text-muted-foreground hover:bg-row-hover hover:text-foreground flex w-full items-center gap-1 rounded-md px-2.5 text-left text-meta outline-none focus-visible:bg-row-hover max-[700px]:min-h-11 max-[700px]:text-reading max-[700px]:active:bg-row-hover'
+const WH = 'text-faint flex-none text-xs tabular-nums max-[700px]:text-meta'
 
 // The pointer or the focus resting on a thread's row reads its conversation
 // ahead, so opening it draws at once (work 139, 7.4).
@@ -100,7 +100,7 @@ function TopRow({ t, open, kids, dim }: { t: ThreadView; open: boolean; kids: bo
   const line = t.thing ? t.under || t.line : t.line
   return (
     <div
-      className={cn(ROW, 'min-h-11 py-1.5')}
+      className={cn(ROW, 'min-h-11 py-1.5 max-[700px]:py-2.5')}
       role="button"
       tabIndex={0}
       data-nav={`thread:${t.id}`}
@@ -127,7 +127,7 @@ function TopRow({ t, open, kids, dim }: { t: ThreadView; open: boolean; kids: bo
           {t.title}
         </span>
         {line && (
-          <span className="text-muted-foreground block truncate text-xs leading-[1.0625rem]">
+          <span className="text-muted-foreground block truncate text-xs leading-[1.0625rem] max-[700px]:text-meta max-[700px]:mt-0.5 max-[700px]:leading-snug">
             {line}
           </span>
         )}

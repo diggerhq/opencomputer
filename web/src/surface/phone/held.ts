@@ -73,5 +73,8 @@ if (typeof window !== 'undefined') {
   })
 }
 
+// The question of home being answered in its box, in the person's words: a need's id.
+export const useReply = create<{ need: string | null }>(() => ({ need: null }))
+
 // A Needs you row's key.
 export const heldKey = (kind: string, id: string) => `${kind}:${id}`

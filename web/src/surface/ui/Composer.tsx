@@ -30,6 +30,7 @@ export function Composer({
   tools,
   onElsewhere,
   above,
+  noFiles,
 }: {
   draftKey: string
   placeholder: string
@@ -44,6 +45,8 @@ export function Composer({
   onElsewhere?: (text: string) => void
   // Over the text, in the same frame: a thread's tray.
   above?: ReactNode
+  // What is written here carries no files: an answer to a question.
+  noFiles?: boolean
 }) {
   const surface = useSurface()
   const phone = useIsPhone()
@@ -52,7 +55,7 @@ export function Composer({
   // Of the draft's files, how many the client still holds, and whether one failed.
   const held = useS((s) => s.attachments.filter((a) => ids.includes(a.id)).length)
   const failed = useS((s) => s.attachments.some((a) => a.state === 'failed' && ids.includes(a.id)))
-  const canAttach = useS((s) => s.canAttach !== false)
+  const canAttach = useS((s) => s.canAttach !== false) && !noFiles
   const fileInput = useRef<HTMLInputElement>(null)
   const meta = useRef(false)
   const ready = (!!text.trim() || held > 0) && !failed
@@ -120,7 +123,7 @@ export function Composer({
       onFiles={canAttach ? attach : undefined}
       // A phone has no Shift for a new line, and a Send under the thumb.
       returns={phone}
-      className={cn(phone && 'flex-1', phone && !canAttach && 'pl-1')}
+      className={cn(phone && 'flex-1', phone && !canAttach && !noFiles && 'pl-1')}
     />
   )
   // On a phone, one line until there is more to say: the paperclip, the text, Send.

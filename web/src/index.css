@@ -555,6 +555,61 @@ html:has(.surface) [data-sonner-toaster] {
     font-size: var(--text-meta);
   }
 }
+/* A phone's screen is the app, not a page in a browser: nothing flashes under the finger, a second
+   tap is not a zoom, and the page does not pull away from its edges. */
+@media (max-width: 700px) {
+  html:has(.surface) {
+    -webkit-tap-highlight-color: transparent;
+    overscroll-behavior: none;
+    touch-action: manipulation;
+  }
+}
+/* Into a thread and back out of it (phone/nav.ts): the screen comes in from the right over the one
+   it leaves, which gives way a little, and goes back the same way. */
+@media (max-width: 700px) {
+  html[data-nav]::view-transition-old(root),
+  html[data-nav]::view-transition-new(root) {
+    animation-duration: 0.36s;
+    animation-timing-function: cubic-bezier(0.32, 0.72, 0, 1);
+    animation-fill-mode: both;
+    mix-blend-mode: normal;
+  }
+  html[data-nav='push']::view-transition-old(root) {
+    animation-name: nav-under-out;
+  }
+  html[data-nav='push']::view-transition-new(root) {
+    animation-name: nav-over-in;
+  }
+  html[data-nav='pop']::view-transition-old(root) {
+    animation-name: nav-over-out;
+    z-index: 1;
+  }
+  html[data-nav='pop']::view-transition-new(root) {
+    animation-name: nav-under-in;
+  }
+}
+@keyframes nav-over-in {
+  from {
+    transform: translateX(100%);
+  }
+}
+@keyframes nav-over-out {
+  to {
+    transform: translateX(100%);
+  }
+}
+@keyframes nav-under-out {
+  to {
+    transform: translateX(-28%);
+    opacity: 0.6;
+  }
+}
+@keyframes nav-under-in {
+  from {
+    transform: translateX(-28%);
+    opacity: 0.6;
+  }
+}
 html:has(.surface) pre {
   overflow-wrap: normal;
 }

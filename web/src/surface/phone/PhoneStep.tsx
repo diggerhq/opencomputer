@@ -11,7 +11,7 @@ import { useAnswerNeed } from './held'
 import { Choices, type Choice } from './kit'
 
 // The next step above a thread's box, as a phone shows it (work 195): the same step as the wide
-// layout's (Tray), what it asks and then its answers as one control.
+// layout's (Tray), what it asks and then its answers as its buttons.
 
 export function PhoneStep({ step, thread, onTurn }: { step: NextStep; thread: ThreadView; onTurn: (needId: string) => void }) {
   const surface = useSurface()
@@ -61,36 +61,42 @@ export function PhoneStep({ step, thread, onTurn }: { step: NextStep; thread: Th
   } else if (step.kind === 'merge') of = [...merge, { label: 'Review', run: () => surface.openResult(step.pull) }]
   else of = step.replies.map((r) => ({ label: r, run: () => surface.send(thread.id, r) }))
 
+  const corner = (turn || (dismiss && mine)) && (
+    <>
+      {turn}
+      {dismiss && mine && <Close label={dismiss.label} run={dismiss.run} />}
+    </>
+  )
   return (
     <div className="grid gap-3" data-next={step.kind} data-need={step.kind === 'need' ? step.need.id : undefined}>
-      {(ask || more) && (
-        // Said when it changes: a question can come while the person is in the box.
-        <div aria-live="polite" className="min-w-0 break-words">
-          {(turn || (dismiss && mine)) && (
-            // The words go round it.
-            <div className="float-right -mt-1 -mr-2 ml-2 flex items-center">
-              {turn}
-              {dismiss && mine && (
-                <Button variant="ghost" size="icon" className="text-muted-foreground relative after:absolute after:-inset-1.5" aria-label={dismiss.label} onClick={dismiss.run}>
-                  <X className="size-4" />
-                </Button>
-              )}
-            </div>
-          )}
-          {ask && (
-            <div className="text-reading font-medium text-pretty">
-              <Rich text={ask} />
-            </div>
-          )}
-          {more && <p className="text-muted-foreground text-meta mt-0.5">{more}</p>}
-        </div>
-      )}
-      {of.length > 0 && (
-        // Writing the answer instead: the room goes to the words.
-        <div className="in-data-[keyboard]:hidden">
-          <Choices of={of} />
-        </div>
-      )}
+      {(ask || more) && <Asked what={ask} more={more} corner={corner} />}
+      {/* Writing the answer instead: the room goes to the words. */}
+      <Choices of={of} className="in-data-[keyboard]:hidden" />
     </div>
+  )
+}
+
+// What is asked, whole, above the box that answers it, with what closes it at its corner: the words
+// go round that.
+export function Asked({ what, more, corner }: { what: string | null; more?: string | null; corner?: ReactNode }) {
+  return (
+    // Said when it changes: a question can come while the person is in the box.
+    <div aria-live="polite" className="min-w-0 break-words">
+      {corner && <div className="float-right -mt-1 -mr-2 ml-2 flex items-center">{corner}</div>}
+      {what && (
+        <div className="text-reading font-medium text-pretty">
+          <Rich text={what} />
+        </div>
+      )}
+      {more && <p className="text-muted-foreground text-meta mt-0.5">{more}</p>}
+    </div>
+  )
+}
+
+export function Close({ label, run }: { label: string; run: () => void }) {
+  return (
+    <Button variant="ghost" size="icon" className="text-muted-foreground relative after:absolute after:-inset-1.5" aria-label={label} onClick={run}>
+      <X className="size-4" />
+    </Button>
   )
 }

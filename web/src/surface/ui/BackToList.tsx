@@ -2,6 +2,7 @@ import { ArrowLeft, ChevronLeft } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { useS, useSurface } from '../hooks'
 import { useIsPhone } from '../phone/context'
+import { goBack } from '../phone/nav'
 
 // On a phone, opening a thread steps the list aside. This brings it back,
 // at a thumb-sized target. Hidden while the list is already on screen, so
@@ -13,7 +14,7 @@ export function BackToList() {
   const phone = useIsPhone()
   if (phone)
     return (
-      <Button type="button" variant="ghost" className="-mr-1 -ml-3 inline-flex size-11 shrink-0" aria-label="Back" onClick={() => surface.back()}>
+      <Button type="button" variant="ghost" className="-mr-1 -ml-3 inline-flex size-11 shrink-0" aria-label="Back" onClick={() => goBack(surface)}>
         <ChevronLeft className="size-5" />
       </Button>
     )
