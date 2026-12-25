@@ -15,7 +15,6 @@ import type { CiQueueStatus } from "../../actors/ci-queue/contract.js";
 import type { Principal } from "../../auth/principal.js";
 import type { ManagedAgentBillingService } from "../../edge/billing-admission.js";
 import type { Reply } from "./reply.js";
-import { timedDo } from "./request-facts.js";
 
 export type CiStatusEnv = ActorEnv & { ACCOUNTS: DurableObjectNamespace; OPENCOMPUTER_BILLING?: ManagedAgentBillingService };
 
@@ -61,8 +60,8 @@ export async function ciStatus(env: CiStatusEnv, p: Principal, out: Reply): Prom
   const queue = ciQueueOf(env, p.org);
   const billing = env.OPENCOMPUTER_BILLING;
   const [installations, status, usage] = await Promise.all([
-    timedDo(out.facts, account.listGitHubInstallations()),
-    queue ? timedDo(out.facts, queue.status()) : Promise.resolve(emptyCiStatus(new Date())),
+    account.listGitHubInstallations(),
+    queue ? queue.status() : Promise.resolve(emptyCiStatus(new Date())),
     billing?.ciOverflowUsage ? billing.ciOverflowUsage(p.org).catch(() => null) : Promise.resolve(null),
   ]);
   const views = await Promise.all(
@@ -70,7 +69,7 @@ export async function ciStatus(env: CiStatusEnv, p: Principal, out: Reply): Prom
       .filter((i) => i.state === "active")
       .map(async (i) => {
         if (i.accountType !== "Organization") return runnerPermission(i, null);
-        const permissions = await timedDo(out.facts, account.gitHubInstallationPermissions(i.id)).catch(() => null);
+        const permissions = await account.gitHubInstallationPermissions(i.id).catch(() => null);
         return runnerPermission(i, permissions);
       }),
   );

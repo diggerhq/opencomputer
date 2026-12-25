@@ -6,6 +6,7 @@ import {
   useState,
   type ReactNode,
 } from 'react'
+import { PaintMark } from '@/components/page-marks'
 import { Button } from '@/components/ui/button'
 import { Kbd } from '@/components/ui/kbd'
 import { TooltipProvider } from '@/components/ui/tooltip'
@@ -326,10 +327,11 @@ export function Surface({
     setSurface(made)
     return () => made.close()
   }, [host])
-  if (!surface) return <WorkSkeleton />
+  if (!surface) return <WorkSkeleton wait="surface" />
   return (
     <SurfaceContext.Provider value={surface}>
       <Shell account={account} me={me} banner={banner} />
+      <PaintMark of="shell" />
     </SurfaceContext.Provider>
   )
 }

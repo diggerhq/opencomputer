@@ -4,6 +4,7 @@ import { BillingWarningBanner, HaltModal } from '@/components/billing-surfaces'
 import { WorkSkeleton } from '@/components/work-skeleton'
 import { Button } from '@/components/ui/button'
 import { useAuth, type AuthUser } from '@/hooks/useAuth'
+import { sendPageLoad } from '@/lib/page-load'
 import { AccountMenu } from './AccountMenu'
 import type { Host } from './host'
 import { Surface } from './Surface'
@@ -44,7 +45,7 @@ async function makeHost(fake: string | null, user: AuthUser): Promise<Host> {
     principalOf(user),
     loadHost(),
   ])
-  return webHost({
+  const host = webHost({
     principal,
     name: user.email.split('@')[0],
     api: API,
@@ -53,6 +54,8 @@ async function makeHost(fake: string | null, user: AuthUser): Promise<Host> {
     billing: '/billing',
     connections: '/managed-agents/connections',
   })
+  sendPageLoad((path, init) => host.api.fetch(path, init))
+  return host
 }
 
 export default function WebSurface() {
@@ -78,7 +81,7 @@ export default function WebSurface() {
   })
   if (host && inspect)
     return (
-      <Suspense fallback={<WorkSkeleton />}>
+      <Suspense fallback={<WorkSkeleton wait="chunk" />}>
         <Inspect host={host} base={BASE} />
       </Suspense>
     )
@@ -95,7 +98,7 @@ export default function WebSurface() {
         }
       />
     )
-  if (!isError) return <WorkSkeleton />
+  if (!isError) return <WorkSkeleton wait="host" />
   return (
     <div className="surface bg-background text-foreground fixed inset-0 flex flex-col items-center justify-center gap-3 text-sm">
       <p>Could not reach your computer.</p>
