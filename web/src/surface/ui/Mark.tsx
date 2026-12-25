@@ -13,6 +13,16 @@ const MARK: Record<string, string> = {
   working:
     'bg-[var(--live,#1264A3)] animate-breathe motion-reduce:animate-none motion-reduce:opacity-70',
 }
+// The mark on its row's first line: beside the title it belongs to, not between
+// the title and the line under it.
+export function TitleMk({ mark, small, className }: { mark: Mark; small?: boolean; className?: string }) {
+  return (
+    <span className={cn('flex h-lh flex-none items-center self-start', className)}>
+      <Mk mark={mark} small={small} />
+    </span>
+  )
+}
+
 export function Mk({
   mark,
   small,
@@ -34,7 +44,7 @@ export function Mk({
       data-mark-dot={mark ?? ''}
       className={cn(
         'relative inline-block flex-none rounded-full',
-        small ? 'size-[7px]' : 'size-[9px]',
+        small ? 'size-[0.4375rem]' : 'size-[0.5625rem]',
         mark && MARK[mark],
         className,
       )}

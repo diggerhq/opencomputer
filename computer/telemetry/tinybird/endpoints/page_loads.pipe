@@ -1,0 +1,94 @@
+DESCRIPTION >
+    Work 178: loading the app over `[since, until)`, from the timestamps each load sent (`app.mark`, one per moment, all in the page's own clock), one row per metric and `split` with n, p50, p95, max and mean. From the navigation: `started_ms` (the page's script ran), `shell_ms`, `list_ms` and `thread_ms` (first painted), split `answered` (after its request's answer: `/me`, the feed, the thread's events) or `ahead` (before it, so from what the device held). `wait_ms`: how long each placeholder was up in a load, split by what it stood in for. `sent_ms` (navigation → request) and `request_ms` (request → answer), split by request, a script from the browser's cache apart. `unpainted`: its mean is the share of loads that never painted what they opened (the thread, else the list), split `left` (the person left first) and `over` (the load's 30 s passed). A mark after those 30 s, as of a computer that slept, is left out. Synthetic traffic is excluded unless `include_synthetic`.
+
+TOKEN "calvin_read" READ
+
+NODE pl_marks
+SQL >
+    %
+    SELECT
+        occurred_at,
+        conversation_id,
+        JSONExtractString(data, 'load_id') AS load_id,
+        JSONExtractString(data, 'mark') AS mark,
+        JSONExtractString(data, 'on') AS word,
+        JSONExtractInt(data, 'at') AS at,
+        JSONExtractInt(data, 'cached') AS cached
+    FROM calvin_events
+    WHERE
+        event_name = 'app.mark'
+        AND occurred_at >= {{ DateTime(since, required=True) }}
+        AND occurred_at < {{ DateTime(until, required=True) }}
+        {% if defined(org_id) %} AND org_id = {{ String(org_id) }} {% end %}
+        {% if not defined(include_synthetic) %} AND synthetic = false {% end %}
+    LIMIT 1 BY event_id
+
+NODE pl_timed
+DESCRIPTION >
+    Each mark as ms from its load's navigation.
+SQL >
+    SELECT m.load_id AS load_id, m.conversation_id AS conversation_id, m.mark AS mark, m.word AS word, m.cached AS cached, m.at - n.navigated_at AS ms
+    FROM pl_marks AS m
+    INNER JOIN (SELECT load_id, min(at) AS navigated_at FROM pl_marks WHERE mark = 'navigated' GROUP BY load_id) AS n ON m.load_id = n.load_id
+    WHERE m.at - n.navigated_at BETWEEN 0 AND 30000
+
+NODE pl_loads
+SQL >
+    SELECT
+        load_id,
+        minIfOrNull(ms, mark = 'started') AS started,
+        minIfOrNull(ms, mark = 'painted' AND word = 'shell') AS shell,
+        minIfOrNull(ms, mark = 'painted' AND word = 'list') AS list,
+        minIfOrNull(ms, mark = 'painted' AND word = 'thread') AS thread,
+        minIfOrNull(ms, mark = 'answered' AND word = 'me') AS me_answered,
+        minIfOrNull(ms, mark = 'answered' AND word = 'feed') AS feed_answered,
+        minIfOrNull(ms, mark = 'answered' AND word = 'events') AS events_answered,
+        countIf(mark = 'hidden') > 0 AS left_page,
+        if(any(conversation_id) != '', thread, list) IS NULL AS unpainted
+    FROM pl_timed
+    GROUP BY load_id
+
+NODE pl_units
+SQL >
+    SELECT m.1 AS metric, m.2 AS split, m.3 AS value
+    FROM pl_loads
+    ARRAY JOIN
+        [
+            ('started_ms', '', started),
+            ('shell_ms', if(ifNull(shell >= me_answered, 0), 'answered', 'ahead'), shell),
+            ('list_ms', if(ifNull(list >= feed_answered, 0), 'answered', 'ahead'), list),
+            ('thread_ms', if(ifNull(thread >= events_answered, 0), 'answered', 'ahead'), thread),
+            ('unpainted', 'left', toNullable(toInt64(unpainted AND left_page))),
+            ('unpainted', 'over', toNullable(toInt64(unpainted AND NOT left_page)))
+        ] AS m
+    WHERE m.3 IS NOT NULL
+    UNION ALL
+    SELECT 'wait_ms', word, toNullable(sumIf(ms, mark = 'waited') - sumIf(ms, mark = 'waiting'))
+    FROM pl_timed
+    WHERE mark IN ('waiting', 'waited')
+    GROUP BY load_id, word
+    HAVING countIf(mark = 'waiting') = countIf(mark = 'waited')
+    UNION ALL
+    SELECT 'sent_ms', word, toNullable(ms) FROM pl_timed WHERE mark = 'sent'
+    UNION ALL
+    SELECT 'request_ms', if(max(cached) = 1, concat(word, ' cached'), word), toNullable(maxIf(ms, mark = 'answered') - minIf(ms, mark = 'sent'))
+    FROM pl_timed
+    WHERE mark IN ('sent', 'answered')
+    GROUP BY load_id, word
+    HAVING uniqExact(mark) = 2
+
+NODE endpoint
+SQL >
+    SELECT
+        metric,
+        split,
+        toInt64(count()) AS n,
+        round(quantileExactOrNull(0.5)(value)) AS p50,
+        round(quantileExactOrNull(0.95)(value)) AS p95,
+        max(value) AS max,
+        round(avg(value), 3) AS mean
+    FROM pl_units
+    GROUP BY metric, split
+    ORDER BY metric, split
+
+TYPE ENDPOINT

@@ -5,14 +5,17 @@ import type { Ask } from './use-confirm'
 
 // What a thread's rows and panes do on the person's click or reply.
 
-// A typed reply answers every open need of the thread (design 026 5.2); else, to a single open
-// question, it is its answer (T3). One with files is a message, since an answer carries none.
-export function replyTo(surface: Surface, thread: ThreadView) {
+// A typed reply answers the question on screen above the box, `needId`, and no other (design 026 5.2);
+// else, to a single open question of a tool, it is its answer (T3). One with files is a message, since an
+// answer carries none.
+export function replyTo(surface: Surface, thread: ThreadView, needId: string | null) {
   const sid = thread.id
+  const draftKey = `t:${sid}`
   return (text: string, e: { meta: boolean }) => {
-    const files = surface.get().draftAttachments[`t:${sid}`]?.length
-    if (thread.needs.length && !files) {
-      for (const n of thread.needs) surface.answerNeed(n.id, { text })
+    const files = surface.get().draftAttachments[draftKey]?.length
+    if (needId && !files) {
+      surface.answerNeed(needId, { text })
+      surface.setDraft(draftKey, '')
       return
     }
     const ask = thread.ask
@@ -20,11 +23,12 @@ export function replyTo(surface: Surface, thread: ThreadView) {
       ask?.kind === 'question'
         ? ((ask.question?.questions ?? []) as { id?: string }[])
         : []
-    if (ask && qs.length === 1 && !files)
+    if (ask && qs.length === 1 && !files) {
       surface.answer(sid, ask.id, {
         answers: [{ questionId: qs[0].id ?? '0', choices: [], text }],
       })
-    else surface.send(sid, text, { now: e.meta, draftKey: `t:${sid}` })
+      surface.setDraft(draftKey, '')
+    } else surface.send(sid, text, { now: e.meta, draftKey })
   }
 }
 

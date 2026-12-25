@@ -39,6 +39,8 @@ export interface ThreadView {
   depth: number
   // A top-level thread with threads under it or results: listed under Things.
   thing: boolean
+  // A track whose agent was gone when tracks became threads: it groups its threads and has no agent to answer.
+  standIn: boolean
   // For a thing: "2 working · 1 needs you", over its open threads.
   under: string
   done: boolean
@@ -237,6 +239,7 @@ export function threadView(rows: Rows, me: string, sid: string): ThreadView | un
     topId: derive.topOf(ix, sid),
     depth: derive.depthOf(ix, sid),
     thing,
+    standIn: session.wasTrack != null && session.machine === '',
     under,
     done,
     outcome: done ? (session.outcome ?? 'done') : null,
@@ -294,6 +297,27 @@ export function underView(rows: Rows, me: string, sid: string): UnderView {
   const view = { open: views(rows, me, u.open), finished: views(rows, me, u.finished), done: views(rows, me, u.done) }
   m.set(key, view)
   return view
+}
+
+// How many of the person's open threads are working now, at any depth.
+export function workingCount(rows: Rows, me: string): number {
+  const count = (ts: readonly ThreadView[]): number =>
+    ts.reduce((n, t) => n + (derive.isWorking(t.session) ? 1 : 0) + count(underView(rows, me, t.id).open), 0)
+  const l = derive.listOf(ixOf(rows), me)
+  return count(views(rows, me, l.things)) + count(views(rows, me, l.loose))
+}
+
+// The open threads a message can go to, by last activity, each with the ones under it, but for `but`.
+// `nested`: a thread it is under is listed above it, which `but` is not.
+export function placesView(rows: Rows, me: string, l: ListView, but: string | null): (ThreadView & { nested: boolean })[] {
+  const out: (ThreadView & { nested: boolean })[] = []
+  const walk = (t: ThreadView, nested: boolean) => {
+    const listed = t.id !== but
+    if (listed) out.push({ ...t, nested })
+    for (const k of underView(rows, me, t.id).open) walk(k, nested || listed)
+  }
+  for (const t of [...l.things, ...l.loose].sort((a, b) => b.session.lastActiveAt.localeCompare(a.session.lastActiveAt))) walk(t, false)
+  return out
 }
 
 const homes = new WeakMap<Rows, { me: string; view: derive.HomeView }>()

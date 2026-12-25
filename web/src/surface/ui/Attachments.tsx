@@ -1,11 +1,14 @@
-import { useContext, useEffect, useState, type ReactNode } from 'react'
+import { useContext, useEffect, useRef, useState, type ReactNode } from 'react'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog'
 import { cn } from '@/lib/utils'
 import { useS, useSurface } from '../hooks'
 import type { ItemAttachment } from '../store/transcript'
 import { formatBytes, isImage, SessionContext } from './attachment-rules'
+import { fileView } from './file-state'
 import { I } from './icons'
+import { Tip } from './Tip'
+import { useRow } from './use-row'
 
 // Files on messages (work 126): the chips under a composer while they upload,
 // and the chips on a sent message. An image is shown as a thumbnail: from the
@@ -86,6 +89,32 @@ export function DraftChip({ id, draftKey }: { id: string; draftKey: string }) {
 
 // `ids`: the draft's, of which only those the client still holds are drawn
 // (one sent or dropped elsewhere leaves an id behind).
+// The paperclip under a composer.
+export function AttachButton({ onFiles }: { onFiles: (files: FileList | null) => void }) {
+  const input = useRef<HTMLInputElement>(null)
+  return (
+    <>
+      <input
+        ref={input}
+        type="file"
+        multiple
+        className="hidden"
+        aria-hidden
+        tabIndex={-1}
+        onChange={(e) => {
+          onFiles(e.target.files)
+          e.target.value = ''
+        }}
+      />
+      <Tip label="Attach files">
+        <Button variant="ghost" size="icon-sm" className="text-muted-foreground" aria-label="Attach files" onClick={() => input.current?.click()}>
+          {I.attach}
+        </Button>
+      </Tip>
+    </>
+  )
+}
+
 export function DraftChips({ draftKey, ids }: { draftKey: string; ids: string[] }) {
   const held = useS((s) => s.attachments)
   const shown = ids.filter((id) => held.some((a) => a.id === id))
@@ -104,7 +133,8 @@ export function DraftChips({ draftKey, ids }: { draftKey: string; ids: string[] 
 // One box for the placeholder and the picture, so a row does not move when it loads.
 const IMAGE_BOX = 'relative block h-36 w-48 overflow-hidden rounded-lg border'
 
-function MessageImage({ a, sending }: { a: ItemAttachment; sending: boolean }) {
+// `alt`: the agent's description of an image it sent (design 022 5.1); else its name.
+export function MessageImage({ a, sending, alt }: { a: ItemAttachment; sending: boolean; alt?: string | null }) {
   const surface = useSurface()
   const sid = useContext(SessionContext)
   const [open, setOpen] = useState(false)
@@ -143,13 +173,13 @@ function MessageImage({ a, sending }: { a: ItemAttachment; sending: boolean }) {
         aria-label={`Open ${a.name}`}
         onClick={() => setOpen(true)}
       >
-        <img src={url} alt={a.name} loading="lazy" decoding="async" className="size-full object-cover" />
+        <img src={url} alt={alt ?? a.name} loading="lazy" decoding="async" className="size-full object-cover" />
         {sending && a.upload !== 'ready' && <Progress a={a} />}
       </button>
       <Dialog open={open} onOpenChange={setOpen}>
         <DialogContent className="flex max-h-[90vh] max-w-[90vw] items-center justify-center bg-transparent p-0 shadow-none sm:max-w-[90vw]" showCloseButton={false}>
           <DialogTitle className="sr-only">{a.name}</DialogTitle>
-          <img src={url} alt={a.name} className="max-h-[90vh] max-w-[90vw] rounded-lg object-contain" />
+          <img src={url} alt={alt ?? a.name} className="max-h-[90vh] max-w-[90vw] rounded-lg object-contain" />
         </DialogContent>
       </Dialog>
     </>
@@ -171,7 +201,7 @@ function Progress({ a }: { a: ItemAttachment }) {
   )
 }
 
-function MessageFile({ a, sending }: { a: ItemAttachment; sending: boolean }) {
+export function MessageFile({ a, sending }: { a: ItemAttachment; sending: boolean }) {
   const surface = useSurface()
   const sid = useContext(SessionContext)
   const [busy, setBusy] = useState(false)
@@ -216,10 +246,60 @@ function MessageFile({ a, sending }: { a: ItemAttachment; sending: boolean }) {
   )
 }
 
-export function MessageAttachments({ attachments, sending, className }: { attachments: ItemAttachment[]; sending: boolean; className?: string }) {
+// A person's Slack file (design 022 5.3): a chip that opens it in Slack until the store's row is readable, then the
+// file itself. One the agent did not take the turn of never gets a row, and stays a link; so does one that failed.
+// `at`: when its message was recorded; a row not seen within the hour after it is not looked for again (use-row.ts).
+export function SlackFileChip({ a, at }: { a: ItemAttachment & { external: { url: string } }; at: string }) {
+  const surface = useSurface()
+  const sid = useContext(SessionContext)
+  const { row, now } = useRow(sid, a.id, at, true)
+  if (fileView(row, at, now).state === 'shown') return isImage(a) ? <MessageImage a={a} sending={false} /> : <MessageFile a={a} sending={false} />
+  const url = a.external.url
+  // Only Slack's https pages are opened; the schema takes any string.
+  if (!/^https:\/\//.test(url))
+    return (
+      <span className={CHIP} data-slot="slack-file" title={a.name}>
+        <span className="text-muted-foreground flex-none">{I.file}</span>
+        <span className="min-w-0 flex-1 truncate">{a.name}</span>
+        <span className="text-muted-foreground flex-none">Slack</span>
+      </span>
+    )
+  return (
+    <a
+      href={url}
+      target="_blank"
+      rel="noopener noreferrer"
+      className={cn(CHIP, 'hover:bg-background outline-none focus-visible:focus-ring')}
+      title={`Open ${a.name} in Slack`}
+      data-slot="slack-file"
+      onClick={(e) => {
+        // The Mac app does not navigate away from itself: Slack opens in the browser.
+        if (surface.host.platform !== 'desktop') return
+        e.preventDefault()
+        surface.openExternal(url)
+      }}
+    >
+      <span className="text-muted-foreground flex-none">{I.file}</span>
+      <span className="min-w-0 flex-1 truncate">{a.name}</span>
+      <span className="text-muted-foreground flex-none">Slack</span>
+      <span className="text-muted-foreground flex-none">{I.out}</span>
+    </a>
+  )
+}
+
+// `at`: when the message was recorded, for a person's Slack file (SlackFileChip).
+export function MessageAttachments({ attachments, sending, at, className }: { attachments: ItemAttachment[]; sending: boolean; at?: string; className?: string }) {
   return (
     <div className={cn('flex flex-wrap gap-1.5', className)} data-slot="message-attachments">
-      {attachments.map((a) => (isImage(a) ? <MessageImage key={a.id} a={a} sending={sending} /> : <MessageFile key={a.id} a={a} sending={sending} />))}
+      {attachments.map((a) =>
+        a.external && at ? (
+          <SlackFileChip key={a.id} a={{ ...a, external: a.external }} at={at} />
+        ) : isImage(a) ? (
+          <MessageImage key={a.id} a={a} sending={sending} />
+        ) : (
+          <MessageFile key={a.id} a={a} sending={sending} />
+        ),
+      )}
     </div>
   )
 }

@@ -56,6 +56,7 @@ import { log } from '../../log.js';
 import type { Telemetry } from '../../telemetry/emitter.js';
 import type { Dimensions } from '../../telemetry/envelope.js';
 import { coldStart } from '../cold-start.js';
+import { forkData } from '../telemetry.js';
 import { awaitRunner, dialSocket } from '../runner-sockets.js';
 import type { Containers, Inventory } from './containers.js';
 import { WORKSPACE } from './mounts.js';
@@ -68,6 +69,8 @@ export { WORKSPACE };
 
 export interface SandboxStartDeps {
   tm: Telemetry;
+  /** Marks each start in flight, so background disk work waits for it (workspaces/start-gate.ts). */
+  during?: <T>(start: () => Promise<T>) => Promise<T>;
   records: Records;
   /** The threads' turns, shared with prune and the sweep. */
   locks: ThreadLocks;
@@ -126,7 +129,10 @@ export function sandboxStarts(d: SandboxStartDeps) {
   }
 
   /** Start the runner of `spec`'s thread and connect to it, in the thread's turn. `f`: the delivery's trace. */
-  const start = (spec: SessionSpec, f: Dimensions): Promise<Started> => d.locks.run(spec.owner.dir, spec.key, () => startNow(spec, f));
+  const start = (spec: SessionSpec, f: Dimensions): Promise<Started> => {
+    const go = () => d.locks.run(spec.owner.dir, spec.key, () => startNow(spec, f));
+    return d.during ? d.during(go) : go();
+  };
 
   async function startNow(spec: SessionSpec, f: Dimensions): Promise<Started> {
     const now = new Date().toISOString();
@@ -136,7 +142,8 @@ export function sandboxStarts(d: SandboxStartDeps) {
       throw new Error(`this thread has files but no sandbox record, and the record ${unread.map((id) => `${id}.json`).join(', ')} did not load; nothing was started. Repair that file in the host's state/sandboxes, or remove it for a new sandbox`);
     found ??= await d.legacy?.(spec); // ONE-TIME systemd->podman migration (work 103): delete in step 11
     const { sdkSessionId, forkPath: _fork, ...fresh } = spec;
-    let record: SandboxRecord = found ? { ...found, usedAt: now } : { id: randomBytes(8).toString('hex'), person: spec.owner.dir, key: spec.key, createdAt: now, usedAt: now };
+    const writes = spec.sessionId ? { sessionId: spec.sessionId } : {}; // whose writer its runner is, for the host that finds it running
+    let record: SandboxRecord = found ? { ...found, ...writes, usedAt: now } : { id: randomBytes(8).toString('hex'), person: spec.owner.dir, key: spec.key, ...writes, createdAt: now, usedAt: now };
     d.records.write(record);
     const { id } = record;
     const run = d.runRoot(id);
@@ -209,8 +216,8 @@ export function sandboxStarts(d: SandboxStartDeps) {
             try {
               const p = await d.workspace.prepare(id, names);
               record = p.record;
-              data['container.add_ms'] = p.addMs;
-              done.end({ outcome: 'completed', data: { repos: Object.keys(p.record.repos ?? {}).length } });
+              data['container.add_ms'] = p.times.addMs;
+              done.end({ outcome: 'completed', data: forkData(p) });
             } catch (e) {
               done.end({ outcome: 'failed', error_type: 'git_worktree', data: { fork_error_type: 'git_worktree' } });
               throw e;

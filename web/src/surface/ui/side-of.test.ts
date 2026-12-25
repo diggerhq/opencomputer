@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest'
-import type { NeedRow, ResultRow, SessionRow } from '@opencomputer/sdk/computer'
+import type { ArrangementRow, NeedRow, ResultRow, SessionRow } from '@opencomputer/sdk/computer'
 import { Draft, emptyRows, type Rows } from '../store/rows'
 import { threadView } from '../store/views'
-import { sideOf } from './side-of'
+import { foldMade, sideOf } from './side-of'
 import { deviceOf } from './device-meta'
 
 // A thread page's side column: drawn only when it has something, a device alone shows as before,
@@ -37,7 +37,7 @@ const result = (id: string, sessionId: string, type: string): ResultRow =>
 const need = (id: string, sessionId: string): NeedRow =>
   ({ kind: 'need', id, version: 1, sessionId, what: 'Which one?', options: null, recommend: null, holds: null, state: 'open', answer: null, createdAt: 1, atSeq: 1, atCall: null }) as unknown as NeedRow
 
-function rowsOf(...rows: (SessionRow | ResultRow | NeedRow)[]): Rows {
+function rowsOf(...rows: (SessionRow | ResultRow | NeedRow | ArrangementRow)[]): Rows {
   const d = new Draft(emptyRows())
   for (const r of rows) d.set(r)
   return d.done()
@@ -73,9 +73,27 @@ describe('the side column', () => {
     expect(s.doc).toBe(true)
   })
 
+  it('says what this page does not show, and shows it on the page of the thread that made it', () => {
+    const rows = rowsOf(session('top'), session('kid', { parentSession: 'top' }), result('pr', 'kid', 'pr'), {
+      kind: 'arrangement', id: 'top:pr', version: 1, sessionId: 'top', thing: 'pr', visible: false, setBy: 'agent:top',
+    })
+    expect(side(rows, 'top')!.made.map((m) => m.visible)).toEqual([false])
+    expect(side(rows, 'kid')!.made.map((m) => m.visible)).toEqual([true])
+  })
+
   it('leaves a thread its own needs in the conversation', () => {
     const s = side(rowsOf(session('a'), need('n1', 'a'), result('r', 'a', 'preview')), 'a')!
     expect(s.needs).toEqual([])
     expect(s.made).toHaveLength(1)
+  })
+
+  it('folds many files behind the rest of what was made, and lists a few in place', () => {
+    const many = side(rowsOf(session('a'), result('f1', 'a', 'file'), result('pr', 'a', 'pr'), result('f2', 'a', 'file'), result('f3', 'a', 'file'), result('f4', 'a', 'file')), 'a')!
+    const f = foldMade(many.made)
+    expect(f.kept.map((m) => m.result.id)).toEqual(['pr'])
+    expect(f.folded.map((m) => m.result.id)).toEqual(['f1', 'f2', 'f3', 'f4'])
+    const few = foldMade(side(rowsOf(session('a'), result('f1', 'a', 'file'), result('pr', 'a', 'pr')), 'a')!.made)
+    expect(few.kept.map((m) => m.result.id)).toEqual(['pr', 'f1'])
+    expect(few.folded).toEqual([])
   })
 })

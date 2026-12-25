@@ -21,7 +21,7 @@ import { NAME_RULE } from './harness/title.js';
 export const LIST_PAGE = 80;
 
 /** A thread as `GET /work/overview` lists it: today's fields, and those 026 7.3 adds (`parent`, `state`, `needs`). */
-interface Listed {
+export interface Listed {
   id: string;
   title?: string;
   parent?: string | null;
@@ -47,7 +47,7 @@ export function listRow(t: Listed, me: string): string {
   return parts.join('  ');
 }
 
-async function overview(w: Work): Promise<Listed[]> {
+export async function overview(w: Work): Promise<Listed[]> {
   const r = await w.api.call('GET', '/work/overview');
   return (Array.isArray(r?.threads) ? r.threads : []).filter((t: Listed) => typeof t?.id === 'string');
 }

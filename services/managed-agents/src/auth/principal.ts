@@ -32,11 +32,21 @@ export interface Access {
   revision: number;
 }
 
+/** A stored `via` as the API says it: `dashboard`, what the app was called before, is `app` (design 022 X14). */
+export const apiVia = <V extends string>(via: V): V | "app" => (via === "dashboard" ? "app" : via);
+
 /** The `by` of a principal (spec 34.1): `user:<subject>`, `agent:<cs_…>` or `platform`. */
 export function byOf(p: Principal): string {
   if (p.kind === "platform") return "platform";
   if (p.kind === "agent") return `agent:${p.session ?? p.subject}`;
   return `user:${p.subject}`;
+}
+
+/** The `by` of an event's actor (spec 34.1), or null without one. */
+export function byOfActor(actor: { id: string; via: string } | null): string | null {
+  if (!actor) return null;
+  if (actor.id === "platform" || actor.id === "system" || (actor.via as string) === "platform" || actor.via === "system") return "platform";
+  return actor.id.startsWith("cs_") ? `agent:${actor.id}` : `user:${actor.id}`;
 }
 
 export function platformPrincipal(org: string): Principal {

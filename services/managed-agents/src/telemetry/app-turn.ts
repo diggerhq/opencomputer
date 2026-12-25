@@ -8,9 +8,16 @@ export const APP_TURN_LAG_EDGES = [25, 50, 100, 150, 200, 300, 500, 750, 1000, 1
 /**
  * Counts and times (ms), non-negative. `lag_neg`: deltas whose lag came out negative (a clock off), never a bucket;
  * `deltas_hidden`: deltas that arrived while the page was hidden, unmeasured.
+ *
+ * A turn sent from the page also says (work 184), each from the send: `answer_ms` → the reply's first text painted;
+ * `done_ms` → the turn over; and before it, `typing_ms`: the message's first character → the send; `prepare_lead_ms`:
+ * the last `POST /prepare` → the send, and `prepare_ms` that request's round trip; `prepare_woke` 1: the typing
+ * woke the computer. `new_thread` 1: it started the thread. Its `turn_id` is the public one (`tn_`): `turn.started` holds
+ * both, as `public_turn_id`.
  */
 export const APP_TURN_NUMBERS = [
   "first_sign_ms", "first_text_ms", "deltas", "deltas_hidden", "lag_n", "stalls", "stall_max_ms", "clock_rtt_ms", "lag_neg",
+  "new_thread", "typing_ms", "prepare_lead_ms", "prepare_ms", "prepare_woke", "answer_ms", "done_ms",
   "lag_le_25", "lag_le_50", "lag_le_100", "lag_le_150", "lag_le_200", "lag_le_300", "lag_le_500", "lag_le_750",
   "lag_le_1000", "lag_le_1500", "lag_le_2000", "lag_le_3000", "lag_le_5000", "lag_le_10000", "lag_gt_10000",
 ] as const;
@@ -18,5 +25,12 @@ export const APP_TURN_NUMBERS = [
 /** Each hop's median delay for the turn, ms: across machines, so a skewed clock may make one negative. */
 export const APP_TURN_HOPS = ["hop_runner_ms", "hop_host_ms", "hop_computer_ms", "hop_live_ms", "hop_paint_ms"] as const;
 
-/** Every key of the fact's data. */
+/**
+ * `app.open` (work 184): `shown_ms` from the click (or, with `page_load` 1, the page's navigation) → the conversation
+ * painted, or → the person left, with `left` 1. `held` 1: this page had it already.
+ */
+export const APP_OPEN_NUMBERS = ["shown_ms", "held", "page_load", "left"] as const;
+export const APP_OPEN_KEYS = ["session_id", ...APP_OPEN_NUMBERS] as const;
+
+/** Every key of `app.turn`'s data. */
 export const APP_TURN_KEYS = ["session_id", "turn_id", ...APP_TURN_NUMBERS, ...APP_TURN_HOPS] as const;

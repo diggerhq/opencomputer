@@ -153,6 +153,13 @@ export class SessionSecrets {
     }
   }
 
+  /** Bytes of the longest value foundIn looks for: a stream checked in chunks overlaps them by one less. */
+  longest(): number {
+    let n = 0;
+    for (const s of this.current) if (!s.variable) n = Math.max(n, Buffer.byteLength(s.value.trim()));
+    return n;
+  }
+
   private streaming?: ReturnType<SessionSecrets['stream']>;
 
   /** Streamed text, redacted; a tail that could start a value waits for the next delta, or for `end`. */

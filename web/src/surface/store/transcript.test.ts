@@ -277,6 +277,21 @@ describe('attachments', () => {
     expect(unsent([], [], [{ ...entry, error: 'odd_code', message: null }], 'cs_1')).toMatchObject([{ reason: 'odd_code' }])
   })
 
+  it('say under a message already shown that it was refused for credits, with the ways out', () => {
+    const entry = { id: 'tn_1', kind: 'turn', by: 'usr_1', at: '2026-12-06T00:00:00Z', text: 'u up', error: 'insufficient_credits', message: "You've used this month's Pro credits." }
+    expect(unsent([], [], [entry], 'cs_1')).toMatchObject([{ kind: 'user', state: 'failed', fix: 'credits' }])
+    const shown = [{ ...ev('message.received', 'tn_1', { input: 'u up' }), turnId: 'tn_1' }]
+    expect(unsent(shown, [], [entry], 'cs_1')).toEqual([
+      { kind: 'line', key: 'tn_1:refused', text: "Not taken on · You've used this month's Pro credits.", tone: 'error', at: entry.at, fix: 'credits' },
+    ])
+    expect(unsent(shown, [], [{ ...entry, error: null, message: null }], 'cs_1')).toEqual([])
+  })
+
+  it('say a refused model key plainly, with a way to the connected keys', () => {
+    const items = buildTranscript([ev('message.received', 't1', { input: 'yo' }), ev('turn.failed', 't1', { error: { code: 'model_rejected', message: 'the turn ended: authentication_failed' } })])
+    expect(items[items.length - 1]).toMatchObject({ kind: 'line', tone: 'error', fix: 'keys', text: 'The model provider refused the key this turn ran on.' })
+  })
+
   it('show how far their uploads are while the message is pending', () => {
     const pending = [{ key: 'k', kind: 'turn' as const, sessionId: 'cs_1', turnId: 'tn_9', input: 'x', attachments: ['at_1', 'at_lost'], at: 0 }]
     const held = [{ id: 'at_1', sessionId: 'cs_1', name: 'shot.png', mimetype: 'image/png', bytes: 10, state: 'uploading' as const, progress: 0.5 }]
@@ -439,5 +454,42 @@ describe('a log read from its end', () => {
     const from = (type: string) => buildTranscript(all.slice(all.findIndex((e) => e.type === type)))
     expect(from('subagent.ended').some((i) => i.kind === 'subagents')).toBe(false)
     expect(from('ask.closed').some((i) => i.kind === 'ask')).toBe(false)
+  })
+})
+
+describe('a file the agent sent (design 022 5.1)', () => {
+  const shared = (more: Record<string, unknown> = {}) => ({
+    attachment: { id: 'at_chart', name: 'chart.png', mimetype: 'image/png', bytes: 2048, external: null },
+    caption: 'The chart.', title: null, alt: 'a chart', callId: 'c9', subagentId: null,
+    ...more,
+  })
+
+  it('is drawn where it was sent, between the work before and after it', () => {
+    const items = buildTranscript([
+      ev('message.received', 'tf', { input: 'draw it' }),
+      ev('turn.started', 'tf'),
+      ev('tool.started', 'tf', { callId: 'c8', title: 'Run the script' }),
+      ev('tool.completed', 'tf', { callId: 'c8' }),
+      ev('tool.started', 'tf', { callId: 'c9', title: 'send_file' }),
+      ev('attachment.shared', 'tf', shared()),
+      ev('tool.completed', 'tf', { callId: 'c9' }),
+      ev('message.completed', 'tf', { blockId: 'b1', text: 'Here it is.' }),
+    ])
+    expect(items.map((i) => i.kind)).toEqual(['user', 'work', 'file', 'agent'])
+    const file = items.find((i) => i.kind === 'file')!
+    expect(file).toMatchObject({ key: 'fl-at_chart', run: null, file: { caption: 'The chart.', alt: 'a chart' } })
+  })
+
+  it('names the subagent that sent it, and skips one without an id', () => {
+    const sub = { id: 'sa_9', sessionId: 'cs_1', turnId: 'tg', callId: 'k9', name: 'Render', agentType: 'general', background: false, status: 'running', activity: null, toolCalls: 0, tokens: 0 }
+    const items = buildTranscript([
+      ev('turn.started', 'tg'),
+      ev('subagent.started', 'tg', { subagent: sub }),
+      ev('attachment.shared', 'tg', shared({ subagentId: 'sa_9' })),
+      ev('attachment.shared', 'tg', shared({ attachment: { name: 'x' } })),
+    ])
+    const files = items.filter((i) => i.kind === 'file')
+    expect(files).toHaveLength(1)
+    expect(files[0]).toMatchObject({ run: 'Render' })
   })
 })

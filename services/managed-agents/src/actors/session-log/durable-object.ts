@@ -27,7 +27,7 @@ import { gatewayTelemetry, type TelemetryEnv } from "../../telemetry/gateway.js"
 import { DurableObject } from "cloudflare:workers";
 
 import { alarms } from "../../durable/alarms.js";
-import { byOf, isPerson, knows, mayRead, mayWrite, type Access, type Principal } from "../../auth/principal.js";
+import { apiVia, byOf, byOfActor, isPerson, knows, mayRead, mayWrite, type Access, type Principal } from "../../auth/principal.js";
 import { computerOf, liveOf, orgOf, type ActorEnv } from "../addresses.js";
 import { emitter } from "../../telemetry/log-emitter.js";
 import { cursor } from "../../durable/cursor.js";
@@ -38,10 +38,11 @@ import { sqlOf, type Sql } from "../../durable/sql.js";
 import { type AcceptResult, type DeliveredOutcome, type EntryError, type EntryOutcome, type EventGap, type EventPush, type EventsReset, type TurnTokens, type UsageResult, type UsageTokens, USAGE_MAX_TURNS, type Inbox, type InboxEntry, type InboxKind, type Summary } from "./contract.js";
 import { type ComputerRpc } from "../computer/contract.js";
 import { type LiveRpc } from "../live/contract.js";
-import { type OrgRpc, type SummaryPub } from "../org/contract.js";
+import { answersOne, type OrgRpc, type SummaryPub } from "../org/contract.js";
 import type { FoldSummary } from "./summary.js";
 import { decodeCursor, encodeCursor } from "../../api-objects/list-cursor.js";
 import { crockfordId } from "../../ids/crockford.js";
+import { isSurfaceId, principalSurface, type SurfaceSpec } from "../../ids/surface-ids.js";
 import type { ApiEvent, Ask, Subagent, SubagentProgress, Turn } from "../../api-objects/objects.js";
 import { initialFoldState, type AskRecord, type FoldState, type FoldStore, type OpenToolCall, type SubagentRecord, type TurnRecord } from "./fold-state.js";
 import { applyEvent } from "./fold.js";
@@ -80,7 +81,7 @@ export interface SessionLogEnv extends TelemetryEnv, ActorEnv {
 
 /** The actors a log calls (spec 36.2). A seam: tests put fakes here. */
 export interface SessionLogPeers {
-  org(org: string): Pick<OrgRpc, "access" | "acceptSummary">;
+  org(org: string): Pick<OrgRpc, "access" | "acceptSummary" | "addSurface">;
   computer(machine: string): Pick<ComputerRpc, "drain">;
   live(org: string): Pick<LiveRpc, "publish">;
 }
@@ -128,27 +129,26 @@ export const ACCEPT_WAIT_MS = 45_000;
 export const INBOX_TEXT_CHARS = 280;
 /** An append during a running turn writes the summary slot when it was last written longer ago than this. */
 export const SLOT_REFRESH_MS = 30_000;
+/** What a person's actor is woken with (org/actor.ts). */
+const ACTOR_CAUSES = new Set(["platform:asked", "platform:began"]);
 /** The events that count as occurrences when appended (spec 35.2). */
 const OCCURRENCES = new Set(["message.received", "ask.opened", "ask.closed", "turn.completed", "turn.failed", "turn.cancelled"]);
 const SWEEP_PURPOSE = "sweep";
 
-/** The `by` of an event's actor (spec 34.1), or null without one. */
 /** Why turn `id` ran: the cause its inbox entry was accepted with; null when no entry asked for it. */
 function causeOfTurn(sql: SqlStorage, id: string): string | null {
   return sql.exec<{ cause: string | null }>("SELECT cause FROM inbox WHERE id = ?", id).toArray()[0]?.cause ?? null;
 }
 
-/** The cause an entry is stored with (design 026 5.7): the platform says its own; anyone else's is who they are. */
+/**
+ * The cause an entry is stored with (design 026 5.7): the platform says its own; anyone else's is who they are. A
+ * person's is `person`, or `answer:<need>` when Org sends their answer to one need (org/mutations/need.ts); the API's
+ * routes pass no cause.
+ */
 function causeOf(p: Principal, said: string | undefined): string {
   if (p.kind === "platform") return said ?? "platform:system";
   if (p.kind === "agent") return `agent:${p.session ?? p.subject}`;
-  return "person";
-}
-
-function byOfActor(actor: ApiEvent["actor"]): string | null {
-  if (!actor) return null;
-  if (actor.id === "platform" || actor.id === "system" || (actor.via as string) === "platform" || actor.via === "system") return "platform";
-  return actor.id.startsWith("cs_") ? `agent:${actor.id}` : `user:${actor.id}`;
+  return answersOne(said) ? said! : "person";
 }
 
 /** Event `data` whose JSON is longer than this many bytes goes to R2. */
@@ -197,6 +197,7 @@ type InboxRow = {
   result: string | null;
   error: string | null;
   done_at: number | null;
+  surface_id: string | null;
 };
 
 const entryOfRow = (row: InboxRow): InboxEntry => ({
@@ -207,6 +208,7 @@ const entryOfRow = (row: InboxRow): InboxEntry => ({
   actor: JSON.parse(row.actor) as InboxEntry["actor"],
   trace: row.trace,
   at: row.at,
+  surfaceId: row.surface_id ?? null,
 });
 
 /** The refused entry a `dismiss` names (spec 40.2 step 6): `body.entryId`, or the id under the names an ask's dismiss uses. */
@@ -452,7 +454,16 @@ export class SessionLogDurableObject extends DurableObject<SessionLogEnv> implem
     if (call === "drain") return this.sendDrain();
     if (call === "summary") return this.sendSummary();
     if (call === "live") return this.sendLive();
+    if (call === "surface") return this.sendSurface((_body as { surface: SurfaceSpec }).surface);
   };
+
+  /** A surface a message was first written from, to Org's set (design 022 3.1). */
+  private async sendSurface(surface: SurfaceSpec): Promise<void> {
+    const sessionId = this.sessionId();
+    const org = this.meta.organizationId;
+    if (!sessionId || !org) throw new Error("surface: the log does not know its organization");
+    await this.peers.org(org).addSurface(sessionId, surface);
+  }
 
   /** The push of the append that owes the `live:events` call, until its first try takes it. */
   private push: EventPush | null = null;
@@ -486,9 +497,9 @@ export class SessionLogDurableObject extends DurableObject<SessionLogEnv> implem
     this.putAccess(access);
   }
 
-  /** Kept only if its revision is newer than the one held. */
-  private putAccess(access: Access) {
-    if (this.access?.agents && access.revision <= this.access.revision) return;
+  /** Kept only if its revision is newer than the one held; `reread`, or the same: who reads a thread can change with no change to it. */
+  private putAccess(access: Access, reread = false) {
+    if (this.access?.agents && (reread ? access.revision < this.access.revision : access.revision <= this.access.revision)) return;
     const agents = access.agents ?? [];
     this.sql.exec(
       "INSERT OR REPLACE INTO access (k, owner, audience, writers, readers, machine, revision, agents) VALUES (1, ?, ?, ?, ?, ?, ?, ?)",
@@ -546,10 +557,27 @@ export class SessionLogDurableObject extends DurableObject<SessionLogEnv> implem
     return this.access;
   }
 
+  /**
+   * `accessFor`, when `p` may read; else null. An agent the held copy refuses is judged once more by
+   * Org's rows as they are now: a person's actor may read every thread of theirs, and the logs of
+   * those from before it were not told (org/access.ts).
+   */
+  private async readFor(p: Principal): Promise<Access | null> {
+    const access = await this.accessFor(p);
+    const sessionId = this.sessionId();
+    if (!access || !sessionId) return null;
+    if (mayRead(p, access, sessionId)) return access;
+    if (p.kind !== "agent") return null;
+    const now = await this.peers.org(p.org).access(sessionId);
+    if (!now || !mayRead(p, now, sessionId)) return null;
+    this.putAccess(now, true);
+    return now;
+  }
+
   /** Live's lease on this log's events (spec 40.4): the head cursor and the machine that serves the session, or null when `p` may not read. */
   async watch(p: Principal, until: number): Promise<{ head: string; machine: string } | null> {
-    const access = await this.accessFor(p);
-    if (!access || !mayRead(p, access, this.sessionId()!)) return null;
+    const access = await this.readFor(p);
+    if (!access) return null;
     if (until > this.meta.watchedUntil) {
       const next = { ...this.meta, watchedUntil: until };
       this.saveMeta(next);
@@ -584,7 +612,7 @@ export class SessionLogDurableObject extends DurableObject<SessionLogEnv> implem
    * `wait`: the caller answers with the entry's outcome (the API's writes, spec 40.2): the drain is
    * awaited, ACCEPT_WAIT_MS at most, and the outcome is the entry's as it then is.
    */
-  async accept(p: Principal, entry: { id: string; kind: InboxKind; body: unknown; trace?: string; cause?: string }, opts: { wait?: boolean } = {}): Promise<AcceptResult> {
+  async accept(p: Principal, entry: { id: string; kind: InboxKind; body: unknown; trace?: string; cause?: string; surfaceId?: string }, opts: { wait?: boolean } = {}): Promise<AcceptResult> {
     const access = await this.accessFor(p);
     if (!access) return { ok: false, code: "not_found" };
     const sessionId = this.sessionId()!;
@@ -594,6 +622,9 @@ export class SessionLogDurableObject extends DurableObject<SessionLogEnv> implem
     const now = Date.now();
     const by = byOf(p);
     const actor = JSON.stringify({ subject: p.subject, kind: p.kind, via: p.via, admin: p.admin });
+    // The surface it came from (design 022 3.1): the principal's own, or the thread the Slack actor names; else none (X19).
+    const surface = await principalSurface(sessionId, p);
+    const surfaceId = p.via === "slack" ? (isSurfaceId(entry.surfaceId) ? entry.surfaceId : null) : (surface?.id ?? null);
     const taken = this.db.transaction((): { ok: true; duplicate: boolean } | Extract<AcceptResult, { ok: false }> => {
       const existing = this.sql.exec<InboxRow>("SELECT * FROM inbox WHERE id = ?", entry.id).toArray()[0];
       if (existing) {
@@ -604,7 +635,7 @@ export class SessionLogDurableObject extends DurableObject<SessionLogEnv> implem
       }
       const insert = (state: "waiting" | "delivered") =>
         this.sql.exec(
-          `INSERT INTO inbox (id, kind, body, hash, "by", actor, trace, at, state, done_at, cause) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          `INSERT INTO inbox (id, kind, body, hash, "by", actor, trace, at, state, done_at, cause, surface_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           entry.id,
           entry.kind,
           JSON.stringify(body),
@@ -616,6 +647,7 @@ export class SessionLogDurableObject extends DurableObject<SessionLogEnv> implem
           state,
           state === "waiting" ? null : now,
           causeOf(p, entry.cause),
+          surfaceId,
         );
       if (entry.kind === "dismiss") {
         // A dismiss naming a refused entry removes it, and is itself done: nothing goes to the host.
@@ -631,10 +663,17 @@ export class SessionLogDurableObject extends DurableObject<SessionLogEnv> implem
       let agentTurns = this.meta.agentTurns;
       if (entry.kind === "turn") {
         if (isPerson(p)) agentTurns = 0;
+        // A person's actor has no person's turns to count from: each of its turns follows from one (org/actor.ts).
+        else if (p.kind === "platform" && ACTOR_CAUSES.has(entry.cause ?? "")) agentTurns = 0;
         else if (agentTurns >= AGENT_TURNS_MAX) return { ok: false, code: "agent_turns" };
         else agentTurns += 1;
       }
       insert("waiting");
+      // A surface first seen on a message taken (an API key's, `opc`'s) is owed to Org; `app` is always in the set,
+      // and the Slack actor connects its threads. A refused message connects none.
+      if (surface && surface.kind !== "app" && this.sql.exec("INSERT INTO surface (id) VALUES (?) ON CONFLICT (id) DO NOTHING RETURNING id", surface.id).toArray().length) {
+        owed.add(this.db, { group: "surface", key: `surface:${surface.id}`, call: "surface", body: { surface } });
+      }
       owed.add(this.db, { group: "drain", key: "drain", call: "drain" });
       this.bump({ ...this.meta, agentTurns }, now);
       return { ok: true, duplicate: false };
@@ -679,7 +718,15 @@ export class SessionLogDurableObject extends DurableObject<SessionLogEnv> implem
             now,
             id,
           );
-      if (changed.toArray().length === 0) return;
+      const row = changed.toArray()[0] as { n: number } | undefined;
+      if (!row) return;
+      // A person's turn taken on clears their earlier "not sent" ones: they sent again, and the agent is working.
+      if (ok)
+        this.sql.exec(
+          `DELETE FROM inbox WHERE state = 'refused' AND kind = 'turn' AND n < ? AND "by" LIKE 'user:%' AND "by" = (SELECT "by" FROM inbox WHERE n = ? AND kind = 'turn')`,
+          row.n,
+          row.n,
+        );
       alarms.set(this.db, SWEEP_PURPOSE, now + INBOX_KEEP_MS);
       this.bump(this.meta, now);
     });
@@ -1430,7 +1477,7 @@ export class SessionLogDurableObject extends DurableObject<SessionLogEnv> implem
       ifBusy,
       input: typeof body.input === "string" ? body.input : null,
       // The inbox keeps who, not their display name, which the host's message.received brings; the API's Actor needs a string.
-      author: { id: entry.actor.subject, name: entry.actor.subject, via: entry.actor.via, client: null },
+      author: { id: entry.actor.subject, name: entry.actor.subject, via: apiVia(entry.actor.via), client: null },
       steering: [],
       createdAt: new Date(entry.at).toISOString(),
       startedAt: null,
@@ -1531,8 +1578,8 @@ export class SessionLogDurableObject extends DurableObject<SessionLogEnv> implem
 
   /** A read's gate: `not_found` to a principal that may not read, then `minSeq`, at once (the client retries). */
   private async admit(minSeq: number | undefined, p: Principal): Promise<LogReadRefusal | null> {
-    const access = await this.accessFor(p);
-    if (!access || !mayRead(p, access, this.sessionId()!)) return { ok: false, error: "not_found" };
+    const access = await this.readFor(p);
+    if (!access) return { ok: false, error: "not_found" };
     if (minSeq !== undefined && this.meta.ack < minSeq) return { ok: false, error: "unavailable", lastSeq: this.meta.ack, retryAfterMs: UNAVAILABLE_RETRY_AFTER_MS };
     return null;
   }
