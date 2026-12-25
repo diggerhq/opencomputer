@@ -61,6 +61,7 @@
 // For the Slack queue it is the fallback: an accept drains the queue inline
 // (work 068 §3), and the alarm runs it first, before any other purpose.
 
+import { threadHistoryUrls, type ThreadHistoryEnv } from "../../edge/thread-history.js";
 import { isSessionId, memberId, workOsUserOf } from "../../ids/session-ids.js";
 import type { AccessCarry, CiAnswer, CiAsk, CiReadiness, ComputerRpc, SlackCarry, SlackModalReply, StartSpec } from "./contract.js";
 import { actorRefusal, ComputerCiLink, socketProtocol, staleProtocol, HOST_AGAIN } from "./ci-link.js";
@@ -2301,6 +2302,16 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
     return { token: credential.password, expiresAt: credential.expiresAt, remoteUrl: credential.remoteUrl, username: credential.username };
   }
 
+  /** Work 183: presigned URLs of `<person>/<thread>/<name>` in the organization's threads bucket on Tigris. */
+  private async threadHistoryCredential(history: string | undefined): Promise<CalvinGitHubToken> {
+    const [person, thread, name, ...rest] = (history ?? "").split("/");
+    if (!this.env.SERVERLESS_AGENTS_DB) throw new Error("Thread history is not configured on this gateway");
+    if (!person || !thread || !name || rest.length) throw new Error("Thread history is asked for as <person>/<thread>/<name>");
+    const env = { ...this.env, SERVERLESS_AGENTS_DB: this.env.SERVERLESS_AGENTS_DB } as ThreadHistoryEnv;
+    const urls = await threadHistoryUrls(env, { accountId: this.accountId(), person, thread, name });
+    return { token: "", expiresAt: urls.expiresAt, putUrl: urls.putUrl, getUrl: urls.getUrl };
+  }
+
   /** Work 183: the push credential for the private mirror of the one repository `repos` names. */
   private async threadMirrorPushCredential(repos: string[] | undefined): Promise<CalvinGitHubToken> {
     if (!this.env.SERVERLESS_AGENTS_DB) throw new Error("Organization repositories are not configured on this gateway");
@@ -2711,7 +2722,9 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
                 ? await this.repositoryPushCredential(event.kind)
                 : event.kind === "thread-mirror"
                   ? await this.threadMirrorPushCredential(event.repos)
-                  : await this.mintToken(event.repos);
+                  : event.kind === "thread-history"
+                    ? await this.threadHistoryCredential(event.history)
+                    : await this.mintToken(event.repos);
           this.send({ t: "token", id: event.id, result });
         } catch (error) {
           this.send({ t: "token", id: event.id, error: errorText(error) });

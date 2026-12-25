@@ -26,7 +26,7 @@ import type { Telemetry } from '../telemetry/emitter.js';
 
 export interface TokenRelay {
   /** A token from the gateway, cached until 5 minutes before it expires. */
-  request(sessionKey?: string, repos?: string[], kind?: TokenKind): Promise<GitHubToken>;
+  request(sessionKey?: string, repos?: string[], kind?: TokenKind, history?: string): Promise<GitHubToken>;
   /** The gateway's `token` answer. */
   answer(m: { id: string; result?: GitHubToken; error?: string }): void;
   /**
@@ -73,8 +73,8 @@ export function tokenRelay(ask: (m: Extract<HostToGateway, { t: 'token' }>) => b
   const waiters = new Map<string, (m: { result?: GitHubToken; error?: string }) => void>();
   const tokens = new Map<string, Promise<GitHubToken>>();
 
-  function request(sessionKey?: string, repos?: string[], kind: TokenKind = 'github'): Promise<GitHubToken> {
-    const k = `${kind}|${sessionKey ?? ''}|${[...(repos ?? [])].sort().join(',')}`;
+  function request(sessionKey?: string, repos?: string[], kind: TokenKind = 'github', history?: string): Promise<GitHubToken> {
+    const k = `${kind}|${sessionKey ?? ''}|${[...(repos ?? [])].sort().join(',')}|${history ?? ''}`;
     const data = { repos: repos?.length ?? 0, kind };
     const cached = tokens.get(k);
     if (cached) {
@@ -93,7 +93,7 @@ export function tokenRelay(ask: (m: Extract<HostToGateway, { t: 'token' }>) => b
         waiters.delete(id);
         m.result ? resolve(m.result) : reject(new Error(m.error ?? 'no token'));
       });
-      if (!ask({ t: 'token', id, sessionKey, repos, ...(kind !== 'github' && { kind }) })) {
+      if (!ask({ t: 'token', id, sessionKey, repos, ...(kind !== 'github' && { kind }), ...(history && { history }) })) {
         clearTimeout(timer);
         waiters.delete(id);
         reject(new Error('gateway not connected'));
