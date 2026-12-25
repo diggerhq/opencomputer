@@ -2,16 +2,15 @@ import {
   lazy,
   Suspense,
   useEffect,
-  useLayoutEffect,
   useRef,
   useState,
   type ReactNode,
 } from 'react'
+import { PaintMark } from '@/components/page-marks'
 import { Button } from '@/components/ui/button'
 import { Kbd } from '@/components/ui/kbd'
 import { TooltipProvider } from '@/components/ui/tooltip'
 import { useTheme } from '@/hooks/useTheme'
-import { pageLoad } from '@/lib/load-meter'
 import { cn } from '@/lib/utils'
 import '@/index.css'
 import type { Host } from './host'
@@ -53,8 +52,6 @@ function Shell({
   me?: ReactNode
   banner?: ReactNode
 }) {
-  // The page's load (lib/load-meter.ts): the shell is up.
-  useLayoutEffect(() => pageLoad.shell(), [])
   const surface = useSurface()
   const root = useRef<HTMLDivElement>(null)
   const loc = useS((s) => s.loc)
@@ -334,6 +331,7 @@ export function Surface({
   return (
     <SurfaceContext.Provider value={surface}>
       <Shell account={account} me={me} banner={banner} />
+      <PaintMark of="shell" />
     </SurfaceContext.Provider>
   )
 }

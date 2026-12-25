@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, type ReactNode } from 'react'
+import { useCallback, useEffect, type ReactNode } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import posthog from 'posthog-js'
 import { getMe, refreshSession, switchOrg as switchOrgApi } from '../api/client'
@@ -7,7 +7,6 @@ import { AuthContext, ME_QUERY_KEY } from './useAuth'
 import { clearFunnelContext, setFunnelContext } from '../lib/funnel-analytics'
 import { forgetSession, holdMe } from '../lib/held-session'
 import { setMetaOrg } from '../lib/meta-pixel'
-import { pageLoad } from '../lib/load-meter'
 
 // Session cookies carry a fixed 8h expiry. Re-mint one whenever the user
 // comes back to the tab (and on load), throttled so a flurry of focus events
@@ -42,11 +41,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   // Kept on the device for the next visit once `/me` itself has said it.
   const answered = query.isFetchedAfterMount ? query.data : undefined
-  // The page's load (lib/load-meter.ts): when it knew who is here, and whether the device told it.
-  const fetched = query.isFetchedAfterMount
-  useLayoutEffect(() => {
-    if (user) pageLoad.me(!fetched)
-  }, [user, fetched])
   useEffect(() => {
     if (unauthorized) forgetSession()
     else if (answered) holdMe(answered)

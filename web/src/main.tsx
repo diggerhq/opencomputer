@@ -19,8 +19,8 @@ import { initMetaPixel } from './lib/meta-pixel'
 import { ME_QUERY_KEY } from './hooks/useAuth'
 import { ApiError } from './api/errors'
 import { heldSession } from './lib/held-session'
+import { notePageLoad } from './lib/page-load'
 import { warmWork } from './surface/boot'
-import { startLoadMeter } from './lib/load-meter'
 import './index.css'
 
 // When the dashboard session expires (laptop sleep, cookie TTL), the polling
@@ -59,10 +59,10 @@ if (PH_TOKEN) {
 
 initMetaPixel()
 
+notePageLoad()
 // A returning person is drawn from what the device holds; `/me` is asked at
 // once all the same (`updatedAt: 0`) and has the last word. Set as data, not as
 // the query's initial data: a reset after a 401 must not bring it back.
-startLoadMeter()
 const held = heldSession()
 if (held) queryClient.setQueryData(ME_QUERY_KEY, held.me, { updatedAt: 0 })
 warmWork()

@@ -172,10 +172,8 @@ async function routeApi(
   if (route.op === "telemetry") {
     const fact = appFact(body);
     if ("error" in fact) return out.error(400, "invalid_request", fact.error);
-    // Only a session the caller may see: Org judges, as for every per-session route.
-    // A fact without one (`app.load` at home) names none; the credential still says whose it is.
-    const sid = fact.data.session_id;
-    if (sid !== undefined && !(await timedDo(out.facts, orgOf(env, p.org).getSession(p, String(sid)))).ok) return out.error(404, "session_not_found", "No such session.");
+    // Only a session the caller may see: Org judges, as for every per-session route. A page's load may name none.
+    if (fact.data.session_id !== undefined && !(await timedDo(out.facts, orgOf(env, p.org).getSession(p, String(fact.data.session_id)))).ok) return out.error(404, "session_not_found", "No such session.");
     const sent = emitAppFact(env, p, fact);
     if (waitUntil) waitUntil(sent);
     return out.send(202, { accepted: true });

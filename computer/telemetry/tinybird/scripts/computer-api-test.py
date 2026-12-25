@@ -223,6 +223,16 @@ for i, result in enumerate(("asked", "asked", "waking")):
 for i, data in enumerate((dict(shown_ms=20, held=1, page_load=0, left=0), dict(shown_ms=300, held=0, page_load=0, left=0), dict(shown_ms=900, held=1, page_load=1, left=0), dict(shown_ms=4000, held=0, page_load=0, left=1))):
     ev("app.open", 79430 + i, data, **app)
 
+# 178: page loads, as marks in the page's clock (an hour off here). A first visit; a warm reload whose list and thread
+# were painted before their answers; one left behind the list's bars; one that slept, its paint past the 30 s.
+def page(n, at, marks):
+    for i, (mark, on, ms, *cached) in enumerate(marks):
+        ev("app.mark", at + i / 100, {"load_id": f"l{n}", "mark": mark, **({"on": on} if on else {}), "at": 1792058400000 + ms, **({"cached": cached[0]} if cached else {})}, org_id="o178", surface="app", **({"conversation_id": "cs_1"} if n < 3 else {}))
+page(1, 79500, [("navigated", "open", 0), ("started", None, 300), ("waiting", "me", 310), ("waited", "me", 500), ("waiting", "chunk", 500), ("waited", "chunk", 600), ("waiting", "chunk", 610), ("waited", "chunk", 650), ("painted", "shell", 700), ("painted", "list", 900), ("painted", "list", 1500), ("painted", "thread", 1000), ("hidden", None, 5000), ("sent", "script", 20), ("answered", "script", 220, 0), ("sent", "me", 310), ("answered", "me", 490, 0), ("sent", "feed", 700), ("answered", "feed", 880, 0), ("sent", "events", 700), ("answered", "events", 980, 0)])
+page(2, 79510, [("navigated", "reload", 0), ("started", None, 50), ("painted", "shell", 100), ("painted", "list", 110), ("painted", "thread", 160), ("sent", "script", 5), ("answered", "script", 8, 1), ("sent", "me", 60), ("answered", "me", 260, 0), ("sent", "feed", 100), ("answered", "feed", 400, 0)])
+page(3, 79520, [("navigated", "open", 0), ("painted", "shell", 400), ("waiting", "list", 400), ("hidden", None, 2000)])
+page(4, 79530, [("navigated", "open", 0), ("painted", "shell", 600), ("painted", "list", 1000000)])
+
 with tempfile.NamedTemporaryFile("w", suffix=".ndjson", delete=False) as out:
     out.write("\n".join(json.dumps(f) for f in base + v4 + events))
 s = load(out.name)
@@ -391,6 +401,15 @@ check("184: what became of each request", (twv("asked", "asked", "n", "p50"), tw
 check("184: opening a thread, and the share left", ([twv("open_ms", k, "n", "max") for k in ("held", "read", "page_load")], twv("open_left", "", "n", "mean")) == ([(1, 20), (1, 300), (1, 900)], (4, 0.25)), twr)
 hp184 = rows("hot_path", org_id="o184", since="2026-10-15 00:00:00", until="2026-10-16 00:00:00")
 check("184: hot_path has the reply's answer alone", (lambda r: (r.get("n"), r.get("max")))(one(hp184, surface="app", metric="answer_ms")) == (1, 700), hp184)
+
+plr = rows("page_loads", org_id="o178", since="2026-10-15 00:00:00", until="2026-10-16 00:00:00")
+plv = lambda metric, split, *keys: tuple(one(plr, metric=metric, split=split).get(k) for k in keys)  # noqa: E731
+check("178: first paint of each, by whether its answer had come", [plv(m, k, "n", "max") for m in ("list_ms", "thread_ms") for k in ("answered", "ahead")] == [(1, 900), (1, 110), (1, 1000), (1, 160)], plr)
+check("178: the shell, without an answer to compare too", (plv("shell_ms", "answered", "n", "max"), plv("shell_ms", "ahead", "n", "max")) == ((1, 700), (3, 600)), plr)
+check("178: each placeholder's wait summed per load, one still up left out", (plv("wait_ms", "me", "n", "max"), plv("wait_ms", "chunk", "n", "max"), plv("wait_ms", "list", "n")) == ((1, 190), (1, 140), (None,)), plr)
+check("178: requests, the cached script apart", (plv("request_ms", "script", "n", "max"), plv("request_ms", "script cached", "n", "max"), plv("request_ms", "feed", "n", "max"), plv("sent_ms", "events", "n", "max")) == ((1, 200), (1, 3), (2, 300), (1, 700)), plr)
+check("178: the script's start", plv("started_ms", "", "n", "max") == (2, 300), plr)
+check("178: loads that never painted what they opened, left or over", (plv("unpainted", "left", "n", "mean"), plv("unpainted", "over", "n", "mean")) == ((4, 0.25), (4, 0.25)), plr)
 
 # --- Grafana: every panel and rule runs ------------------------------------------------
 

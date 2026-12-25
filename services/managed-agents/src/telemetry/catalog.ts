@@ -18,7 +18,8 @@
 // content. Adding an event or a key here is the whole schema change: the
 // Tinybird column is the JSON `data` string.
 
-import { APP_LOAD_NUMBERS, APP_OPEN_NUMBERS, APP_TURN_HOPS, APP_TURN_NUMBERS } from './app-turn.js';
+import { APP_MARK_KEYS } from './app-load.js';
+import { APP_OPEN_NUMBERS, APP_TURN_HOPS, APP_TURN_NUMBERS } from './app-turn.js';
 
 // `edge`, `session` and `workerd`: serverless agent sessions (work 073), bluecode only.
 /** calvin api/cli-telemetry.ts CLI_COMMON: keys the host adds to every `cli.*` event. */
@@ -303,8 +304,8 @@ export const CATALOG = {
   'app.turn': gateway(...APP_TURN_NUMBERS, ...APP_TURN_HOPS, 'dropped_keys'),
   // One per thread opened in the app (work 184): the click, or the page's load, → its conversation painted.
   'app.open': gateway(...APP_OPEN_NUMBERS, 'dropped_keys'),
-  // One per load of the work app (work 178): placeholders by what they waited on, and when shell, list and thread painted.
-  'app.load': gateway(...APP_LOAD_NUMBERS, 'dropped_keys'),
+  // One per moment of a page's load (work 178): what happened and when, by the page's clock (telemetry/app-load.ts).
+  'app.mark': gateway(...APP_MARK_KEYS, 'dropped_keys'),
   // One per POST /prepare (work 184), sent while a person types a new thread's first message. `result` asked | waking |
   // starting | asleep | not_set_up | not_member: whether the machine was asked to fetch their clones, or woken to (telemetry/api.ts).
   'prepare.asked': gateway('result'),

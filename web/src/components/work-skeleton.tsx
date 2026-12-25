@@ -1,5 +1,5 @@
-import { useLayoutEffect } from 'react'
-import { pageLoad, type LoadWait } from '@/lib/load-meter'
+import type { Wait } from '@/lib/page-load'
+import { WaitMark } from './page-marks'
 
 // First paint of the app, and the work surface while its host is still
 // coming up. The bars sit where the real list, thread header, messages, live
@@ -15,9 +15,7 @@ const ROWS = [
   { title: '82%', meta: '24%' },
 ]
 
-export function WorkSkeleton({ wait }: { wait: LoadWait }) {
-  // Timed on the page's first load (lib/load-meter.ts): what it stood in for, and how long.
-  useLayoutEffect(() => pageLoad.placeholder(wait), [wait])
+export function WorkSkeleton({ wait }: { wait: Wait }) {
   return (
     <div
       className="surface bg-background text-foreground fixed inset-0 flex h-dvh flex-col overflow-hidden text-sm antialiased"
@@ -27,6 +25,7 @@ export function WorkSkeleton({ wait }: { wait: LoadWait }) {
       aria-busy="true"
       aria-label="Loading work"
     >
+      <WaitMark on={wait} />
       <div className="hidden h-14 shrink-0 items-center border-b px-2 max-[700px]:flex">
         <Circle />
       </div>

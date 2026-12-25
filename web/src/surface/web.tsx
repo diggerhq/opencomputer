@@ -4,6 +4,7 @@ import { BillingWarningBanner, HaltModal } from '@/components/billing-surfaces'
 import { WorkSkeleton } from '@/components/work-skeleton'
 import { Button } from '@/components/ui/button'
 import { useAuth, type AuthUser } from '@/hooks/useAuth'
+import { sendPageLoad } from '@/lib/page-load'
 import { AccountMenu } from './AccountMenu'
 import type { Host } from './host'
 import { Surface } from './Surface'
@@ -44,7 +45,7 @@ async function makeHost(fake: string | null, user: AuthUser): Promise<Host> {
     principalOf(user),
     loadHost(),
   ])
-  return webHost({
+  const host = webHost({
     principal,
     name: user.email.split('@')[0],
     api: API,
@@ -53,6 +54,8 @@ async function makeHost(fake: string | null, user: AuthUser): Promise<Host> {
     billing: '/billing',
     connections: '/managed-agents/connections',
   })
+  sendPageLoad((path, init) => host.api.fetch(path, init))
+  return host
 }
 
 export default function WebSurface() {

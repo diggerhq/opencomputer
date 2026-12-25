@@ -3,10 +3,10 @@ import {
   useVirtualizer,
   type Range,
 } from '@tanstack/react-virtual'
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
+import { PaintMark, WaitMark } from '@/components/page-marks'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
-import { pageLoad } from '@/lib/load-meter'
 import { cn } from '@/lib/utils'
 import { useList, useS, useSurface } from '../hooks'
 import type { Surface } from '../store/surface-store'
@@ -401,16 +401,25 @@ export function List() {
     return (
       <div className="flex-1 px-4 pt-3" data-slot="surface-list">
         {synced ? (
-          <p className="text-muted-foreground text-meta">Threads you start show up here.</p>
+          <>
+            <PaintMark of="list" />
+            <p className="text-muted-foreground text-meta">Threads you start show up here.</p>
+          </>
         ) : (
           // Held rows are drawn at once; this is only a first visit.
-          <ListBars />
+          <div className="space-y-2 pt-1" aria-label="Loading">
+            <WaitMark on="list" />
+            {[70, 55, 62].map((w) => (
+              <Skeleton key={w} className="h-4" style={{ width: `${w}%` }} />
+            ))}
+          </div>
         )}
       </div>
     )
 
   return (
     <>
+      <PaintMark of="list" />
       <div className="flex-1 [scrollbar-width:thin] overflow-y-auto px-2" data-slot="surface-list" ref={ref}>
         <div className="relative" style={{ height: v.getTotalSize() }}>
           {v.getVirtualItems().map((it) => (
@@ -438,17 +447,5 @@ export function List() {
         </Button>
       )}
     </>
-  )
-}
-
-// The list's placeholder, timed on the page's first load (lib/load-meter.ts).
-function ListBars() {
-  useLayoutEffect(() => pageLoad.placeholder('list'), [])
-  return (
-    <div className="space-y-2 pt-1" aria-label="Loading">
-      {[70, 55, 62].map((w) => (
-        <Skeleton key={w} className="h-4" style={{ width: `${w}%` }} />
-      ))}
-    </div>
   )
 }

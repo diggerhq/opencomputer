@@ -32,18 +32,5 @@ export const APP_TURN_HOPS = ["hop_runner_ms", "hop_host_ms", "hop_computer_ms",
 export const APP_OPEN_NUMBERS = ["shown_ms", "held", "page_load", "left"] as const;
 export const APP_OPEN_KEYS = ["session_id", ...APP_OPEN_NUMBERS] as const;
 
-/**
- * `app.load` (work 178, 184): the work app's own load, each `…_ms` from the page's navigation. `placeholder_ms`: the
- * last placeholder gone; `wait_<w>_ms`: how long placeholders waiting on `w` showed (web/src/lib/load-meter.ts names
- * the waits); `script_ms` the entry script running; `me_ms` who is here known, `me_held` 1 from the device;
- * `shell_ms`, `list_ms` and `thread_ms` painted, `list_held`, `thread_held` 1 from the device; `reload` 1 a reload;
- * `entry_cached` 1 the entry script from the browser's cache. `session_id` only when a thread was open.
- */
-export const APP_LOAD_WAITS = ["me", "home", "chunk", "host", "surface", "list"] as const;
-export const APP_LOAD_NUMBERS = [
-  "placeholder_ms", ...APP_LOAD_WAITS.map((w) => `wait_${w}_ms` as const), "script_ms", "me_ms", "me_held",
-  "shell_ms", "list_ms", "list_held", "thread_ms", "thread_held", "reload", "entry_cached",
-] as const;
-
 /** Every key of `app.turn`'s data. */
 export const APP_TURN_KEYS = ["session_id", "turn_id", ...APP_TURN_NUMBERS, ...APP_TURN_HOPS] as const;
