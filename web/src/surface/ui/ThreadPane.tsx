@@ -6,6 +6,7 @@ import { Input } from '@/components/ui/input'
 import { SlackMark } from '@/components/slack-mark'
 import { cn } from '@/lib/utils'
 import { useConversation, useS, useSurface, useThread } from '../hooks'
+import { takesBack } from '../store/transcript'
 import { ixOf, type ThreadView } from '../store/views'
 import { I } from './icons'
 import { COMPOSER, HD, IN } from './pane-classes'
@@ -238,9 +239,10 @@ export function ThreadPane({ sid, sheet = false }: {
   const ownerId = thread?.session.owner.id
   const status = thread?.session.status
   // The open turn can be running before the feed's session row says so.
-  const liveTurn = useConversation(sid).items.some(
-    (i) => i.kind === 'work' && !i.settled,
-  )
+  const shown = useConversation(sid).items
+  const liveTurn = shown.some((i) => i.kind === 'work' && !i.settled)
+  // The last message the agent has not read yet: ↑ in an empty box takes it back to edit.
+  const takeBack = useMemo(() => [...shown].reverse().find(takesBack) ?? null, [shown])
   const finished =
     !!thread &&
     status !== 'running' &&
@@ -394,6 +396,11 @@ export function ThreadPane({ sid, sheet = false }: {
           }
           above={<Tray key={sid} thread={thread} step={step} onTurn={setTurned} onDone={phone && proposed ? onDone : undefined} />}
           onSend={reply}
+          onUp={() => {
+            if (!takeBack) return false
+            void surface.withdraw(sid, takeBack, { edit: true })
+            return true
+          }}
           onElsewhere={(text) => {
             surface.elsewhere(sid, text)
             document.querySelector<HTMLElement>(`[data-draft="t:${sid}"]`)?.focus()

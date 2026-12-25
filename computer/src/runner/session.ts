@@ -215,7 +215,7 @@ export class Session {
     if (this.busy) this.pending = true;
     if (!stopping) this.hooks.api?.sent(text, userId, this.busy && !urgent, from);
     // Mid-turn messages land at the next tool boundary, like Claude Code's queue.
-    Effect.runSync(h.send({ text: body, attachments: atts }, this.busy && !urgent ? 'steer' : 'queue'));
+    Effect.runSync(h.send({ text: body, attachments: atts }, this.busy && !urgent ? 'steer' : 'queue', from?.turnId));
     this.hooks.turns?.pushed(this.busy && !urgent, senderOf(from?.actor) ? 'agent' : 'person', from?.turnId), this.busy && !urgent && this.heldSteer.arm();
     if (!this.busy) this.addressed = mentioned === undefined || mentioned === true;
     // An addressed turn's message opens now, before the model answers (work 068); a steer's output follows its turn's.
@@ -239,6 +239,16 @@ export class Session {
     this.shadow.cancel();
     for (const p of [...prompts.values()]) if (p.session === this) await p.cancel();
     if (this.busy) await (this.hooks.turns?.interrupting('cancelled'), this.stopTurn());
+  }
+
+  /**
+   * Takes back the steer sent as `id` if the agent has not read it yet (the app's Edit and Remove
+   * on a waiting message): true when it is gone.
+   */
+  async withdraw(id: string): Promise<boolean> {
+    const h = this.run?.harness;
+    if (!this.busy || !h?.withdraw) return false;
+    return Effect.runPromise(h.withdraw(id));
   }
 
   /** The harness would not stop (the API's 10 s): its process ends, and the pump ends the turn `crashed`. */

@@ -92,6 +92,8 @@ export class Fold {
   private firstSeq = new Map<string, number>();
   /** Each named steer's message id to the turn it steered. */
   private steers = new Map<string, string>();
+  /** Each named steer's `message.received` time: which of its turn's `steering` a `message.withdrawn` takes out. */
+  private steerAt = new Map<string, string>();
 
   constructor(readonly seed: SessionSeed) {}
 
@@ -101,7 +103,7 @@ export class Fold {
       v: FOLD_STATE, title: this.title, origin: this.origin, settings: this.settings, archived: this.archived, metadata: this.metadata,
       status: this.sessionStatus, createdAt: this.createdAt, lastActiveAt: this.lastActiveAt, lastText: this.lastText, context: this.context,
       turns: [...this.turnMap.values()], live: [...this.live], lastTurnId: this.lastTurnId, asks: [...this.askMap.values()],
-      calls: [...this.calls].map(([t, m]) => [t, [...m.values()]] as [string, OpenCall[]]), subagents: [...this.subagentMap.values()], firstSeq: [...this.firstSeq], steers: [...this.steers],
+      calls: [...this.calls].map(([t, m]) => [t, [...m.values()]] as [string, OpenCall[]]), subagents: [...this.subagentMap.values()], firstSeq: [...this.firstSeq], steers: [...this.steers], steerAt: [...this.steerAt],
     };
   }
 
@@ -129,6 +131,7 @@ export class Fold {
     f.subagentMap = new Map(x.subagents.map((a) => [a.id, a]));
     f.firstSeq = new Map(x.firstSeq);
     f.steers = new Map(x.steers);
+    f.steerAt = new Map(Array.isArray(x.steerAt) ? x.steerAt : []);
     return f;
   }
 
@@ -163,6 +166,16 @@ export class Fold {
       case 'message.received':
         this.received(e, ev.data);
         return;
+      case 'message.withdrawn': {
+        // Taken back unread: it leaves its turn's steering, and no longer names a turn.
+        const id = ev.data.messageId;
+        const t = this.turnMap.get(this.steers.get(id) ?? '');
+        const at = this.steerAt.get(id);
+        const i = t ? t.steering.findIndex((s) => s.createdAt === at) : -1;
+        if (t && i >= 0) t.steering.splice(i, 1);
+        this.steers.delete(id), this.steerAt.delete(id);
+        return;
+      }
       case 'turn.queued':
       case 'turn.started': {
         if (!tid) return;
@@ -242,7 +255,7 @@ export class Fold {
     const existing = this.turnMap.get(e.turnId);
     if (d.delivery === 'steered' && existing) {
       if (steer.author) existing.steering.push({ ...steer, author: steer.author });
-      if (d.messageId) this.steers.set(d.messageId, e.turnId);
+      if (d.messageId) this.steers.set(d.messageId, e.turnId), this.steerAt.set(d.messageId, e.createdAt);
     }
     else if (!existing) this.newTurn(e.turnId, e, steer, d.ifBusy);
   }
@@ -412,7 +425,7 @@ interface FoldState {
   v: number; title: string; origin: Session['origin']; settings: Mutable<Session['settings']>; archived: boolean; metadata: Record<string, string>;
   status: string; createdAt: string | null; lastActiveAt: string | null; lastText: string | null; context: { usedTokens: number | null; windowTokens: number | null };
   turns: TurnState[]; live: string[]; lastTurnId: string | null; asks: Ask[]; calls: Array<[string, OpenCall[]]>; subagents: Mutable<Subagent>[];
-  firstSeq: Array<[string, number]>; steers: Array<[string, string]>;
+  firstSeq: Array<[string, number]>; steers: Array<[string, string]>; steerAt?: Array<[string, string]>;
 }
 
 function copyTurn(t: TurnState): Turn {

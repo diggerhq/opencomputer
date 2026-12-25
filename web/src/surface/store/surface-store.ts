@@ -922,6 +922,23 @@ export function createSurface(o: SurfaceOptions) {
     dismissUnsent(sid: string, entryId: string) {
       settle(client.dismiss(sid, entryId))
     },
+    // Takes back a message the agent has not read yet, by its key (the turnId
+    // it was sent with). `edit`: its words go back in the composer, after
+    // anything typed there since. Too late (read meanwhile): it stays, and says so.
+    async withdraw(sid: string, item: { key: string; text: string; attachments?: readonly unknown[] }, opt?: { edit?: boolean }) {
+      try {
+        await client.withdraw(sid, item.key)
+      } catch (e) {
+        const read = e instanceof Refused && e.code === 'turn_not_cancellable'
+        toast({ text: read ? 'The agent already read it' : `Not taken back: ${e instanceof Refused ? sayFailure(e) : 'something went wrong'}`, tone: 'error' })
+        return
+      }
+      if (!opt?.edit) return
+      const key = draftKeyOf(sid)
+      const typed = get().drafts[key]?.trim()
+      actions.setDraft(key, typed ? `${get().drafts[key]}\n\n${item.text}` : item.text)
+      if (item.attachments?.length) toast({ text: 'Its files were not kept: attach them again' })
+    },
     // Also "Send now" for messages waiting on the running turn: it stops, and
     // the agent starts again from what is waiting (work 134).
     stop(sid: string) {

@@ -173,6 +173,21 @@ describe("session fold", () => {
     expect(folded.store.turns.get(T2)!.turn).toMatchObject({ input: "older", ifBusy: "steer" });
   });
 
+  it("message.withdrawn takes a steered message back: it leaves the turn's steering and starts no turn", () => {
+    const { events, add } = log();
+    add("message.received", T1, { input: "first", ifBusy: "queue", delivery: "started", interruptedTurnIds: [] }, OWNER);
+    add("turn.started", T1, { model: null, effort: null, mode: null });
+    const older = add("message.received", T1, { input: "older", ifBusy: "steer", delivery: "steered", interruptedTurnIds: [], messageId: T3 }, MO);
+    add("message.received", T1, { input: "newer", ifBusy: "steer", delivery: "steered", interruptedTurnIds: [] }, MO);
+    add("message.withdrawn", T1, { messageSeq: older.seq, messageId: T3 }, MO);
+    expect(foldEvents(SESSION, events).store.turns.get(T1)!.turn.steering.map((s) => s.input)).toEqual(["newer"]);
+    add("turn.completed", T1, { text: null, durationMs: 5 });
+    add("turn.queued", T2, { position: 1 });
+    const folded = foldEvents(SESSION, events);
+    expect(folded.store.turns.get(T2)!.turn).toMatchObject({ input: "newer" });
+    for (const e of events) validEvent(e);
+  });
+
   it("queues, steers, interrupts, and gives an unread steered message its own turn", () => {
     const { events, add } = log();
     add("message.received", T1, { input: "first", ifBusy: "queue", delivery: "started", interruptedTurnIds: [] }, OWNER);

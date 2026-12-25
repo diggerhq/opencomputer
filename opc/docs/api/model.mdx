@@ -78,7 +78,7 @@ queued ──▶ running ──▶ completed
 
 ### Steered messages
 
-A message sent with `steer` while a turn runs does not get a turn of its own. It joins the running turn, and the agent reads it at its next step. The send response's `turn` is that running turn, and `delivery` says what happened. `turn.steered` is recorded when the agent takes the message in, not when it is accepted, so a client can mark it read.
+A message sent with `steer` while a turn runs does not get a turn of its own. It joins the running turn, and the agent reads it at its next step. The send response's `turn` is that running turn, and `delivery` says what happened. `turn.steered` is recorded when the agent takes the message in, not when it is accepted, so a client can mark it read. Until then it can be taken back: [cancel](/api/http/turns#cancel-a-queued-turn) it by the `turnId` it was sent with, and `message.withdrawn` records it.
 
 A message joins a turn only if the turn reads it. If the turn ends before the agent took the message in, the message starts a new turn at once, recorded as `turn.queued` or `turn.started` with a new turn id.
 

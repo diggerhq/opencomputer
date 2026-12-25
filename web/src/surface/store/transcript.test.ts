@@ -45,6 +45,20 @@ describe('delivery', () => {
     // Above the line of the turn still running.
     expect(withdrawn.slice(-3, -1).map((i) => (i.kind === 'line' ? i.text : i.kind))).toEqual(['user', 'Stopped'])
   })
+
+  it('a message taken back unread goes, with no line: a steer by message.withdrawn, a queued one by its withdrawn turn', () => {
+    const s = steer('Use pnpm')
+    const items = buildTranscript([...start(), s, steer('Keep this'), ev('message.withdrawn', 't1', { messageSeq: s.seq, messageId: 'tn_2' })])
+    expect(users(items).map((u) => [u.text, u.state])).toEqual([
+      ['Fix it', undefined],
+      ['Keep this', 'waiting'],
+    ])
+    const queued = ev('message.received', 't2', { input: 'Next', delivery: 'queued' })
+    const gone = buildTranscript([...start(), queued, ev('turn.cancelled', 't2', { reason: 'withdrawn', forced: false, input: 'Next' })])
+    expect(users(gone).map((u) => u.text)).toEqual(['Fix it'])
+    expect(gone.some((i) => i.kind === 'line' && i.text === 'Stopped')).toBe(false)
+  })
+
 })
 
 // A conversation is read from its end (work 139), so the events may start

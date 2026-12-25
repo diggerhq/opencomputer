@@ -181,7 +181,13 @@ export interface Harness {
   readonly events: Stream.Stream<HarnessEvent, HarnessFailed>;
   /** The harness answered its start-up handshake. */
   readonly ready: Effect.Effect<void, HarnessFailed>;
-  send(input: Input, how: Admission): Effect.Effect<void>;
+  /** `id`: the message's own id, by which a steer may be withdrawn while the agent has not read it. */
+  send(input: Input, how: Admission, id?: string): Effect.Effect<void>;
+  /**
+   * Takes back the steer sent as `id` if the agent has not read it yet: true when it is gone, false
+   * when it was read (or never sent). Absent where the harness cannot (Codex steers at once).
+   */
+  withdraw?(id: string): Effect.Effect<boolean>;
   /** Stops the open turn; never fails (a dead harness is already interrupted). */
   readonly interrupt: Effect.Effect<void>;
   setModel(model: string): Effect.Effect<void, Error>;

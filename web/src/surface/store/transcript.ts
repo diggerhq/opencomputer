@@ -120,6 +120,10 @@ const PAGE_TOOL = /(?:^|_|\.|\/)page_(?:edit|read)$/
 const withoutSlackHeader = (text: string | null): string | null =>
   text && text.replace(/^\[Slack: from [^\n]*\]\n?/gm, '').trim()
 
+// Only a message the agent will read later can be taken back: one still
+// sending, or waiting on the computer to start, has no turn to leave yet.
+export const takesBack = (i: Item): i is Extract<Item, { kind: 'user' }> => i.kind === 'user' && (i.state === 'waiting' || i.state === 'next')
+
 // One rule for what a turn shows (work 133, 187): every message the agent
 // writes stays in view, in order, from its first streamed token; what it does
 // between its messages (steps, thinking) is one line for the whole turn, last
@@ -338,14 +342,29 @@ export function buildTranscript(events: readonly ApiEvent[], me?: string, open?:
         read((u) => !u.queued && u.turnId === e.turnId, e.createdAt)
         break
       }
-      case 'turn.cancelled':
+      case 'turn.cancelled': {
         settle(e)
+        // Taken back before it started: its message goes, with no line for it.
+        if (d.reason === 'withdrawn') {
+          const i = unread.findIndex((u) => u.queued && u.turnId === e.turnId)
+          if (i >= 0) {
+            unread.splice(i, 1)
+            break
+          }
+        }
         // A queued message whose turn is withdrawn before it starts comes
         // first; steers the stopped turn did not take start the next one.
         read((u) => u.queued && u.turnId === e.turnId, e.createdAt)
         items.push({ kind: 'line', key: e.id, text: 'Stopped', tone: 'muted', at: e.createdAt })
         read((u) => u.turnId === e.turnId, e.createdAt)
         break
+      }
+      // A steer taken back unread: it goes.
+      case 'message.withdrawn': {
+        const i = unread.findIndex((u) => u.seq === d.messageSeq)
+        if (i >= 0) unread.splice(i, 1)
+        break
+      }
       case 'turn.completed':
         settle(e, typeof d.durationMs === 'number' ? d.durationMs : null)
         read((u) => !u.queued && u.turnId === e.turnId, e.createdAt)
