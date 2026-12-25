@@ -1,8 +1,6 @@
 // The window: a sign-in screen, then a thread list beside the open thread and its composer.
 namespace ocdesk
 
-/// How many transcript lines are drawn (newest at the bottom; older ones are clipped above).
-const SHOWN_LINES: u64 = 80u64
 
 fn accent() -> ui.Color { ui.Color.from_rgb(0x3b6cf6u32, 1.0) }
 
@@ -87,7 +85,6 @@ fn draw_thread(s: State, mut v: ui.View<Msg>) {
     let title = v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(16.0, ui.FACE_SEMIBOLD) })
     let summary = v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(12.0, ui.FACE_REGULAR) })
     let note = v.style(ui.Style { color: .Some(accent()), font: ui.Font.sized(12.0, ui.FACE_REGULAR) })
-    let clipped = v.style(ui.Style { clip_children: true })
     v.col("thread", ui.Box { w: .Fill, h: .Fill, gap: 12.0, style: pane }) { mut v =>
         if s.open.is_empty() {
             v.col("none", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
@@ -104,9 +101,9 @@ fn draw_thread(s: State, mut v: ui.View<Msg>) {
                 v.text("sum", row.status, summary)
             }
         }
-        v.col("lines", ui.Box { w: .Fill, h: .Fill, gap: 8.0, justify: .End, style: clipped }) { mut v =>
-            let from = if s.lines.len() > SHOWN_LINES { s.lines.len() - SHOWN_LINES } else { 0u64 }
-            for i in from..s.lines.len() { draw_line(mut v, i, s.lines[i]) }
+        // `main.blood` keeps this scrolled to the end: see `follow_end`.
+        v.scroll("lines", ui.Box { w: .Fill, h: .Fill, gap: 8.0 }) { mut v =>
+            for i in 0..s.lines.len() { draw_line(mut v, i, s.lines[i]) }
             if !s.stream_text.is_empty() {
                 draw_line(mut v, 1u64 << 40u64, Line { who: .Agent, text: s.stream_text.clone() })
             }

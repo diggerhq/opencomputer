@@ -46,7 +46,9 @@ fn run_window(mut hub: std.sync.Shared<std.sync.Mutex<Hub>>) needs { ui.WindowHo
     let r = ui.app.Runner.open<ui.app.Main, Msg>()
     defer r.close()
     let s = State {}
+    let f = Follow {}
     while !r.should_exit() {
+        follow_end(mut r, s, mut f)
         r.sh.clear()
         r.sh.window(ui.app.MAIN, "OpenComputer", 1040.0, 700.0)
         r.sh.every("drain", std.time.millis(100), .Tick)
@@ -83,6 +85,44 @@ fn run_window(mut hub: std.sync.Shared<std.sync.Mutex<Hub>>) needs { ui.WindowHo
             }
         }
     }
+}
+
+/// Where the transcript's scroll stood when it was last moved to the end.
+struct Follow {
+    pin: u64 = 0,
+    grew: u64 = 0,
+    at: f32 = 0.0,
+    /// Passes left to keep pushing it to the end, so a layout that lands a frame late is caught.
+    left: u64 = 0,
+}
+
+/// Keeps the transcript at its newest message. `ui` has no call to set a scroll offset, so this
+/// sends the scene a long wheel scroll over the transcript, which stops at the end. It follows
+/// when a thread opens or a message is sent, and when new text arrives while it is already at
+/// the end; a reader who has scrolled up stays where they are.
+fn follow_end(mut r: ui.app.Runner<ui.app.Main, Msg>, s: State, mut f: Follow) needs { ui.WindowHost } {
+    let .Some(slot) = r.find_slot(ui.app.MAIN) else { return }
+    let leased = r.take_slot(slot)
+    if move leased is .Some(lw) {
+        defer r.restore_slot(slot, move lw)
+        let id = ui.Id.root().child("root").child("main").child("thread").child("lines")
+        let now = lw.session.scene.scroll_of(id)
+        if s.pin != f.pin {
+            f.left = 3u64
+        } else if s.grew != f.grew && now + 2.0 >= f.at {
+            f.left = 3u64
+        }
+        f.pin = s.pin
+        f.grew = s.grew
+        if f.left == 0u64 { return }
+        f.left -= 1u64
+        let vp = lw.session.scene.vp()
+        let wheel = ui.Input.Wheel { x: 280.0 + (vp.w - 280.0) / 2.0, y: vp.h / 2.0, dy: 10000000.0 }
+        let unit = ()
+        lw.session.scene.input_with(mut unit, wheel, { _, mut v => draw(s, mut v) }, { mut _, move _msg, move sink => sink })
+        f.at = lw.session.scene.scroll_of(id)
+    }
+    r.invalidate(ui.app.MAIN)
 }
 
 /// One window message: drain what the workers said, update, and pass requests on.

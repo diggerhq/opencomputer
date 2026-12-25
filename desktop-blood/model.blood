@@ -56,6 +56,10 @@ pub struct State {
     note: str = "",
     sign_in_url: str = "",
     live: bool = false,
+    /// Bumped when the transcript must jump to its end (a thread opened, a message sent).
+    pin: u64 = 0,
+    /// Bumped when the transcript grew; it follows only if already at its end.
+    grew: u64 = 0,
     outbox: Vec<Req> = [],
 }
 
@@ -77,6 +81,7 @@ pub fn on(mut s: State, move msg: Msg) {
             s.last_seq = 0
             s.stream_block = ""
             s.stream_text = ""
+            s.pin += 1
             s.outbox.push(.Open(move id))
         }
         .NewThread => {
@@ -97,6 +102,7 @@ pub fn on(mut s: State, move msg: Msg) {
                 s.outbox.push(.Send { session: s.open.clone(), text })
             }
             s.draft = ""
+            s.pin += 1
         }
         .ToggleArchived => s.show_archived = !s.show_archived,
     }
@@ -130,7 +136,9 @@ pub fn apply(mut s: State, move ev: Ev) {
             if replace {
                 s.lines = []
                 s.last_seq = 0
+                s.pin += 1
             }
+            s.grew += 1
             for l in move lines {
                 if l.seq <= s.last_seq { continue }
                 s.last_seq = l.seq
@@ -144,6 +152,7 @@ pub fn apply(mut s: State, move ev: Ev) {
         }
         .Delta { session, block, text, offset, whole } => {
             if session != s.open { return }
+            s.grew += 1
             if whole || block != s.stream_block {
                 if !whole && offset != 0 { return }
                 s.stream_block = move block

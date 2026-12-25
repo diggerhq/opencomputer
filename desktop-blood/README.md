@@ -71,7 +71,7 @@ fake edge approves right away. Set `OC_API_KEY=osb_test` to skip sign-in.
 
 ## Known gaps
 
-- The transcript has no scrolling: it shows the last 80 lines, bottom-aligned, because `ui`
-  has no scroll-to-end.
+- `ui` has no call to set a scroll offset, so the transcript is kept at its end by sending
+  the scene a long synthetic wheel scroll (`follow_end` in `main.blood`).
 - Messages are plain text. There is no markdown, and no tool calls, attachments or approvals.
 - Only verified on Linux (X11 under Xvfb, wgpu on lavapipe).
