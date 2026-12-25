@@ -15,6 +15,7 @@ import { FEED_TABLES, type FeedTable } from "./schema.js";
 import { accessOf } from "./access.js";
 import { slackFilesSetting } from "./attachments.js";
 import { applyCiPatch, checkCiPatch, ciSettings } from "./ci-settings.js";
+import { recheckSources } from "./actor.js";
 import { accessRows, audienceOf } from "./audience.js";
 import { sessionRow } from "./feed-rows.js";
 import { AGENT_THREADS_MAX } from "./limits.js";
@@ -105,11 +106,14 @@ function setAccess(tx: Tx, s: SessionRec, wanted: SessionAccess): void {
     for (const [table, column] of moves) {
       const keys = FEED_TABLES[table] as readonly string[];
       const key = keys[keys.length - 1]!;
-      const moved = tx.sql.exec<{ id: string }>(`UPDATE ${table} SET audience = ?, version = ? WHERE ${column} = ? AND audience = ? RETURNING ${key} AS id`, rows.audience, tx.version(), s.id, s.audience);
+      // What the person sent elsewhere names other threads: it stays theirs alone.
+      const own = table === "op" ? " AND name <> 'route'" : "";
+      const moved = tx.sql.exec<{ id: string }>(`UPDATE ${table} SET audience = ?, version = ? WHERE ${column} = ? AND audience = ?${own} RETURNING ${key} AS id`, rows.audience, tx.version(), s.id, s.audience);
       for (const row of moved) tx.gone(table, row.id, [s.audience]);
     }
     tx.sql.exec("UPDATE occurrence SET audience = ? WHERE session_id = ? AND audience = ?", rows.audience, s.id, s.audience);
   }
+  recheckSources(tx, s.id);
   tx.sendAccess(s.id);
 }
 
@@ -192,6 +196,7 @@ export function createSession(
     if (p.kind === "agent") {
       starter = readSession(sql, p.session ?? "");
       if (!starter) return notFound();
+      if (starter.role === "actor") return refusal("forbidden", 403, "A person's actor starts threads only by routing.");
       owner = starter.owner;
       person = { name: starter.owner_name, email: starter.owner_email };
       const from = parse<Origin>(starter.origin, { type: "api", client: null, slack: null });
@@ -200,12 +205,12 @@ export function createSession(
       else if (named !== null) {
         // Under a thread it acts on, or another top-level thread of the same owner.
         const t = readSession(sql, named);
-        if (!t || !(reach(sql, p, t) === "act" || (t.parent_session === null && t.owner === owner))) return noParent();
+        if (!t || t.role === "actor" || !(reach(sql, p, t) === "act" || (t.parent_session === null && t.owner === owner))) return noParent();
         parent = t;
       }
     } else if (typeof named === "string") {
       const t = readSession(sql, named);
-      if (!t || !ownsSession(p, t)) return noParent();
+      if (!t || t.role === "actor" || !ownsSession(p, t)) return noParent();
       parent = t;
     }
 
@@ -318,6 +323,8 @@ export function patchSession(sql: Sql, now: number, p: Principal, id: string, pa
     // A person it is shared with uses it but changes nothing of it: its title, archive, metadata and settings are its owner's.
     const fields = patch.title !== undefined || patch.archived !== undefined || patch.metadata !== undefined || patch.settings !== undefined;
     if (fields && isMember(p) && !ownsSession(p, s)) return ownerOnly("Only the session's owner can rename, archive or change its settings.");
+    // An agent changes only what it acts on, and its parent, as `reach` has it; one that merely reads a thread changes nothing of it.
+    if (fields && p.kind === "agent" && !["act", "tell"].includes(reach(sql, p, s) ?? "")) return notFound();
     const done = s.done_at;
     let refused: Refusal | null = null;
     // All or nothing: one refused part undoes the parts before it.
@@ -390,7 +397,7 @@ function slackThreadMatch(text: string): { sql: string; arg: string } {
 
 /** `GET /sessions` as today (filters, order, cursor), over Org's rows; plus `slackThread`. An agent lists itself and the threads under it. */
 export function listSessions(sql: Sql, p: Principal, q: ListQuery): Reply<SessionPage> {
-  const where = ["1"];
+  const where = ["role IS NOT 'actor'"];
   const args: unknown[] = [];
   const owner = q.owner ?? (p.kind === "agent" || p.kind === "platform" ? "anyone" : "me");
   if (p.kind === "agent") {

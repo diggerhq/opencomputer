@@ -1,3 +1,4 @@
+import { useState, type CSSProperties } from 'react'
 import type { Wait } from '@/lib/page-load'
 import { WaitMark } from './page-marks'
 
@@ -15,11 +16,25 @@ const ROWS = [
   { title: '82%', meta: '24%' },
 ]
 
+// One wait is often several skeletons in a row, the first of them in the HTML
+// itself (scripts/first-paint.ts). Each goes on from the one it replaces, so the bars
+// neither leave nor start over between them.
+function timing() {
+  if (typeof document === 'undefined') return { since: 0, waited: 0 }
+  const now = performance.now()
+  const up = document.querySelector<HTMLElement>('[data-slot="work-skeleton"]')
+  const since = Number(up?.dataset.since ?? now)
+  return { since, waited: Math.round(now - since) }
+}
+
 export function WorkSkeleton({ wait }: { wait: Wait }) {
+  const [{ since, waited }] = useState(timing)
   return (
     <div
       className="surface bg-background text-foreground fixed inset-0 flex h-dvh flex-col overflow-hidden text-sm antialiased"
       data-slot="work-skeleton"
+      data-since={since}
+      style={{ '--waited': `${-waited}ms` } as CSSProperties}
       role="status"
       aria-live="polite"
       aria-busy="true"

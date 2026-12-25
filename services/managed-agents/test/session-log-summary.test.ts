@@ -93,6 +93,19 @@ describe("the summary slot", () => {
     expect(log.fakes.summaries.at(-1)!.summary).toMatchObject({ revision: 7, inbox: [{ id: "in_c" }, { id: "tn_d" }] });
   });
 
+  it("says of a person's message why it came: an answer to one need keeps that cause, any other claim does not", async () => {
+    const log = await openLog();
+    await log.stub.accept(member(), { id: T1, kind: "turn", body: { input: "Postgres" }, cause: "answer:nd_0000000001" });
+    await log.stub.append(log.identity, 1, running(log));
+    await log.flush();
+    expect(log.fakes.summaries.at(-1)!.occurrences).toMatchObject([{ kind: "message.received", cause: "answer:nd_0000000001" }]);
+    const other = await openLog();
+    await other.stub.accept(member(), { id: T1, kind: "turn", body: { input: "Postgres" }, cause: "platform:reply" });
+    await other.stub.append(other.identity, 1, running(other));
+    await other.flush();
+    expect(other.fakes.summaries.at(-1)!.occurrences).toMatchObject([{ kind: "message.received", cause: "person" }]);
+  });
+
   it("is one owed call, replaced by a newer one, whose body is built when it is sent", async () => {
     const log = await openLog({
       orgAnswers: () => {

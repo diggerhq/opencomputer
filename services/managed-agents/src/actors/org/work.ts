@@ -19,6 +19,7 @@ import { docOf } from "./mutations/doc.js";
 import { openNeeds } from "./needs.js";
 import { arrangementOf, forgetThing } from "./page.js";
 import { IN_TRACK_WHERE, LEGACY_KINDS, project } from "./legacy-projection.js";
+import { linkActor } from "./actor.js";
 import { statusOf, summaryOf, working } from "./summary.js";
 import { transact } from "./tx.js";
 import { audiencesOf, readsWork, seesSession } from "./who-may.js";
@@ -137,6 +138,7 @@ export function linkPerson(sql: Sql, now: number, from: string, to: string): voi
       for (const row of moved) tx.gone(table, String(row.id), [old]);
     }
     sql.exec("UPDATE occurrence SET audience = ? WHERE audience = ?", next, old);
+    linkActor(sql, from, to);
     for (const s of owned) {
       // A list of writers names the owner too (`user:<owner>`): it follows them.
       const writers = parse<"members" | string[]>(s.writers, "members");
@@ -227,7 +229,7 @@ export function search(sql: Sql, p: Principal, q: { q: string; limit?: number; l
   const full = () => rows.length >= limit;
 
   const sessionText = "lower(COALESCE(s.title, '') || ' ' || s.former_titles || ' ' || COALESCE(json_extract(s.summary, '$.agentTitle'), '') || ' ' || COALESCE(json_extract(s.summary, '$.title'), ''))";
-  for (const s of sql.exec<SessionRec>(`SELECT s.* FROM session s WHERE ${all(sessionText)} ORDER BY COALESCE(s.last_active_at, s.created_at) DESC LIMIT 500`, ...likes)) {
+  for (const s of sql.exec<SessionRec>(`SELECT s.* FROM session s WHERE COALESCE(s.role, '') != 'actor' AND ${all(sessionText)} ORDER BY COALESCE(s.last_active_at, s.created_at) DESC LIMIT 500`, ...likes)) {
     if (full()) break;
     if (seesSession(sql, p, s)) rows.push(sessionRow(sql, s));
   }
@@ -305,19 +307,23 @@ export const nameOf = (s: SessionRec): string => s.title ?? summaryOf(s).agentTi
 /**
  * list_work (design 026 7.3): the threads the caller reaches, each with its parent, state, open needs
  * and results; no conversation text, and no tracks. An agent: the thread it is under, itself and
- * every thread under it. A member: the threads they own that are not in Earlier.
+ * every thread under it. A person's actor: their open threads. A member: the threads they own that are not in Earlier.
  */
 export function overview(sql: Sql, p: Principal): Overview {
   let sessionRows: SessionRec[];
   if (p.kind === "agent") {
     const own = p.session ? readSession(sql, p.session) : null;
     if (!own) return { tracks: [], threads: [] };
-    const above = own.parent_session ? readSession(sql, own.parent_session) : null;
-    sessionRows = [...(above ? [above] : []), own, ...descendantsOf(sql, own.id)].slice(0, 500);
+    if (own.role === "actor") {
+      sessionRows = sql.exec<SessionRec>("SELECT * FROM session WHERE owner = ? AND role IS NULL AND done_at IS NULL AND earlier_at IS NULL ORDER BY COALESCE(last_active_at, created_at) DESC LIMIT 500", own.owner);
+    } else {
+      const above = own.parent_session ? readSession(sql, own.parent_session) : null;
+      sessionRows = [...(above ? [above] : []), own, ...descendantsOf(sql, own.id)].slice(0, 500);
+    }
   } else if (p.kind === "platform") {
     return { tracks: [], threads: [] };
   } else {
-    sessionRows = sql.exec<SessionRec>("SELECT * FROM session WHERE earlier_at IS NULL AND owner = ? ORDER BY position DESC LIMIT 500", p.subject);
+    sessionRows = sql.exec<SessionRec>("SELECT * FROM session WHERE earlier_at IS NULL AND role IS NOT 'actor' AND owner = ? ORDER BY position DESC LIMIT 500", p.subject);
   }
   const results = new Map<string, unknown[]>();
   for (const r of rawResults(sql, sessionRows.map((s) => s.id))) {
@@ -430,7 +436,7 @@ export function age(sql: Sql, now: number): void {
     const cutoff = now - EARLIER_AFTER_MS;
     const quiet = sql.exec<SessionRec>(
       `SELECT s.* FROM session s
-       WHERE s.earlier_at IS NULL AND s.done_at IS NULL AND s.keep = 0 AND s.blocked = 0
+       WHERE s.earlier_at IS NULL AND s.role IS NOT 'actor' AND s.done_at IS NULL AND s.keep = 0 AND s.blocked = 0
          AND COALESCE(s.last_active_at, s.created_at) < ? AND COALESCE(s.brought_back_at, 0) < ?
          AND NOT EXISTS (SELECT 1 FROM proposal x WHERE x.target = s.id AND x.state = 'open'
                            AND NOT (s.parent_session IS NOT NULL AND x.kind = 'done' AND x.by = 'agent:' || s.id))
@@ -457,6 +463,8 @@ export function age(sql: Sql, now: number): void {
     }
     sql.exec("DELETE FROM occurrence WHERE at < ?", old);
     sql.exec("DELETE FROM op WHERE at < ?", old);
+    sql.exec("DELETE FROM began WHERE at < ?", old);
+    sql.exec("DELETE FROM route WHERE op_id NOT IN (SELECT id FROM op)");
     sql.exec("DELETE FROM _idem WHERE expires < ?", now);
   });
 }

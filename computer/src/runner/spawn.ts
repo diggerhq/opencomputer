@@ -20,6 +20,7 @@ import { CloudError } from './cloud.js';
 import { underOf } from './threads.js';
 import { keyOf, refusal, said, type Work } from './work.js';
 import { NAME_RULE } from './harness/title.js';
+import { capabilities } from '../api/capabilities.js';
 
 export const START_THREAD_TOOL = 'mcp__calvin__start_thread';
 
@@ -50,6 +51,16 @@ export async function checkBrief(cwd: string, brief: string): Promise<string | u
 }
 
 /** A server that does not yet take `parent` on `POST /sessions` (before 026): it refuses the field by name. */
+/** The models a thread may start on: the list the app's model picker shows, which the server checks create against. */
+const MODELS = capabilities().models;
+
+/** A model and effort the app would refuse, as the refusal; undefined when they are fine. */
+export function checkModel(model?: string, effort?: string): string | undefined {
+  const m = model === undefined ? MODELS.find((x) => x.default)! : MODELS.find((x) => x.id === model);
+  if (!m) return `${model} is not a model a thread can run; one of ${MODELS.map((x) => x.id).join(', ')}`;
+  if (effort !== undefined && !m.efforts.includes(effort)) return `${m.id} takes effort ${m.efforts.join(', ')}, not ${effort}`;
+}
+
 const noParent = (e: unknown) => e instanceof CloudError && e.code === 'invalid_request' && e.body?.error?.field === 'parent';
 
 export function startThreadTool(cwd: () => string, w: Work) {
@@ -60,15 +71,24 @@ export function startThreadTool(cwd: () => string, w: Work) {
       'Markdown brief in the knowledge repository work doc that owns the topic, commit and push it to the default branch, and pass its path: ' +
       'the new thread gets the task and a link to the brief, and claims and reports there. Give it a short `name`, which is what the person sees in their list. It starts under this thread, and you are told when it stops; ' +
       '`under: "top"` starts it at the top level, `under: <cs_…>` under another top-level thread of the person\'s, for work that belongs there. ' +
+      'Give `model` (and `effort`) when the person asks for one, e.g. a Fable thread; without them it runs on the default, as a thread started in the app does. ' +
+      'Never use a subagent instead of a thread on the model asked for. ' +
       'Returns the new thread\'s id, which read_thread reads.',
     {
       task: z.string().min(3).max(150).describe('One line, imperative: what the new thread should do'),
       name: z.string().min(1).max(40).describe(`The thread's name in the person's list. ${NAME_RULE} Leave out what its parent's name already says.`),
       brief: z.string().optional().describe('Workspace-relative path of the brief, with an optional anchor, e.g. docs/work/047-x.md#item-2'),
       under: z.string().optional().describe('Where it starts: omit for under this thread, "top" for the top level, or a top-level thread (cs_…)'),
+      model: z.string().optional().describe(`The model it runs on: one of ${MODELS.map((m) => `${m.id} (${m.name})`).join(', ')}. Omit for the default.`),
+      effort: z.string().optional().describe('Its reasoning effort (low, medium, high, xhigh, max; what the model takes). Omit for the default.'),
     },
-    async ({ task, name, brief, under }, call) => {
+    async ({ task, name, brief, under, model, effort }, call) => {
       if (/\n/.test(task.trim())) return said('task must be one line; the brief holds the rest', true);
+      model = model?.trim() || undefined;
+      effort = effort?.trim() || undefined;
+      const wrong = checkModel(model, effort);
+      if (wrong) return said(`could not start the thread: ${wrong}`, true);
+      const settings = { ...(model ? { model } : {}), ...(effort ? { effort } : {}) };
       let briefUrl: string | undefined;
       try {
         if (brief?.trim()) briefUrl = (await checkBrief(cwd(), brief.trim())) ?? brief.trim();
@@ -78,14 +98,15 @@ export function startThreadTool(cwd: () => string, w: Work) {
         const input = briefUrl ? `${task.trim()}\nBrief: ${brief!.trim()} (${briefUrl})\nRead the brief first; claim and report there.` : task.trim();
         const title = name?.trim() || undefined;
         const start = (withParent: boolean) =>
-          w.api.call('POST', '/sessions', { body: { input, ...(title ? { title } : {}), ...(withParent ? { parent } : {}) }, key: keyOf(call, withParent ? '' : 'unparented') });
+          w.api.call('POST', '/sessions', { body: { input, ...(title ? { title } : {}), ...settings, ...(withParent ? { parent } : {}) }, key: keyOf(call, withParent ? '' : 'unparented') });
         const r = await start(true).catch((e) => {
           if (parent === own && noParent(e)) return start(false);
           if (noParent(e)) throw new Error('this server starts threads only under the caller yet; start it without `under`');
           throw e;
         });
         const where = parent === own ? '' : parent ? ` under ${parent}` : ' at the top level';
-        return said(`Started ${r?.session?.id ?? 'the thread'}${where}.${briefUrl ? ' It reads the brief and reports there.' : ''}`);
+        const on = model ? ` on ${model}${effort ? ` at ${effort} effort` : ''}` : effort ? ` at ${effort} effort` : '';
+        return said(`Started ${r?.session?.id ?? 'the thread'}${where}${on}.${briefUrl ? ' It reads the brief and reports there.' : ''}`);
       } catch (e) {
         return said(`could not start the thread: ${refusal(e)}`, true);
       }

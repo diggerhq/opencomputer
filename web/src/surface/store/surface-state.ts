@@ -48,6 +48,8 @@ export interface Kept {
   finishedOpen: Record<string, boolean>
   earlierOpen: boolean
   doneOpen: boolean
+  // Threads whose summary above the box the person collapsed to one line, until they open it.
+  summaryFolded: Record<string, true>
   drafts: Record<string, string>
   // The files attached in each composer, by draft key (work 126): ids of the
   // client's pending attachments. After a reload the ones it no longer holds
@@ -60,6 +62,8 @@ export interface Kept {
   reviewMode: 'summary' | 'full'
   // The thread's strip of image and page previews is folded away.
   previewsHidden: boolean
+  // Receipts of messages sent elsewhere that the person dismissed, by op id.
+  routesSeen: string[]
 }
 
 export interface State extends Kept {
@@ -116,12 +120,14 @@ export const KEPT: (keyof Kept)[] = [
   'finishedOpen',
   'earlierOpen',
   'doneOpen',
+  'summaryFolded',
   'drafts',
   'draftAttachments',
   'startSession',
   'theme',
   'reviewMode',
   'previewsHidden',
+  'routesSeen',
 ]
 
 export const NO_COUNTS: Counts = { earlier: 0, done: 0 }

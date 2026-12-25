@@ -26,9 +26,8 @@
 // session (work 046) arrive as `secrets` before deliveries and on change; see
 // session-secrets.ts for how they reach commands and stay out of Slack.
 // Work 084: with RunnerSpec.api or claim.api it is the session's API writer too (api/attach.ts).
-// SP_FAKE_SLACK=1 renders
-// to a fake client that prints every call; SP_SLACK_API_URL points the real
-// client at another Slack API base URL (a local fake, in dev checks).
+// SP_FAKE_SLACK=1 renders to a fake client that prints every call; SP_SLACK_API_URL points the real client
+// at another Slack API base URL (a local fake, in dev checks).
 
 import net from 'node:net';
 import './clean-env.js'; // first: before any module reads the environment
@@ -69,7 +68,8 @@ import { askKey, cloudApi } from './cloud.js';
 import { anchoredApi } from './anchor.js';
 import { redriveSent } from './sent-redrive.js';
 import { copyPersonFiles as copySlackFiles, withPersonFiles } from './slack-files.js';
-import type { Work } from './work.js';
+import { Page } from './page.js';
+import { type Work, workSession } from './work.js';
 import { endDevices } from './device.js';
 import { createTelemetry } from '../telemetry/emitter.js';
 import type { Dimensions } from '../telemetry/envelope.js';
@@ -232,10 +232,8 @@ const previews = servedPreviews(env.SP_PREVIEW_SOCKET, {
 // tool call sends carries that call's anchor (design 026 5.1), from the tap of the session's API writer.
 const work: Work = {
   api: anchoredApi(cloudApi({ key: () => askKey(env.SP_TOKEN_SOCKET!) }), () => api?.api.tap.anchors),
-  session: () => {
-    if (!ss?.sessionId) throw new Error('this session has no id on the API yet');
-    return { id: ss.sessionId, role: ss.role, ...(isSlackSpec(ss) && ss.teamId && ss.threadTs && { slackThread: `${ss.teamId}:${ss.channel}:${ss.threadTs}` }) };
-  },
+  role: () => ss?.role,
+  session: () => workSession(ss),
 };
 const hooks: SessionHooks = {
   busy: (busy) => {
@@ -250,7 +248,7 @@ const hooks: SessionHooks = {
     out({ t: 'report', report: report() });
     if (exiting && !working() && !s?.isBusy) setImmediate(quit);
   },
-  work,
+  work, page: new Page(work),
   previews,
   ...(workspacesEnabled() && { checkout }),
   restart: () => {
@@ -260,7 +258,7 @@ const hooks: SessionHooks = {
   event: (e) => {
     if (e.t === 'task' && tasks.seen(e)) out({ t: 'report', report: report() }), exiting && !working() && !s?.isBusy && setImmediate(quit);
     if (e.t === 'limit' && e.kind === 'credits') out({ t: 'out-of-credits' });
-    void sub.event(e);
+    void sub.event(e), hooks.page!.event(e);
     if (e.t === 'turn_ended' && e.reason === 'done') void retitle();
   },
   secrets,
@@ -277,7 +275,7 @@ let titled = false;
 let codex: Harness | undefined;
 async function retitle() {
   const sid = s?.info.sdkSessionId;
-  if (titling || titled || !sid || !s || !(s.thread.slack || api) || api?.api.renamed) return;
+  if (ss?.role?.name === 'actor' || titling || titled || !sid || !s || !(s.thread.slack || api) || api?.api.renamed) return;
   titling = true;
   const named = ss?.harness === 'codex' ? codex?.name?.(s.info.title) : nameSession(sid, s.info.cwd, s.info.title);
   const r = await Promise.resolve(named).finally(() => (titling = false));
@@ -375,7 +373,7 @@ const spare = parked && new Spare(parked.prewarm, { changed: sendSpare, died: (w
  * claim is answered within ~40 ms, before any message goes in.
  */
 async function claim(b: Bound, a?: RunnerApi) {
-  if (b.harness === 'codex') return claimForCodex(b, a);
+  if (b.harness === 'codex' || b.role?.name === 'actor') return claimCold(b, a); // neither can use the parked process
   const p = spare?.take();
   if (!p || s) throw new Error(s ? 'already claimed' : 'no spare is parked');
   ensureSkills(b.forkPath); // project skills must be on disk before the claim scans them
@@ -395,12 +393,12 @@ async function claim(b: Bound, a?: RunnerApi) {
   void session.thread.where();
 }
 
-/** `claim` for a Codex session: the parked Claude Code goes, Codex starts now; the host sends the session's credentials next. */
-async function claimForCodex(b: Bound, a?: RunnerApi) {
+/** `claim` for a Codex session or a person's actor: the parked Claude Code goes, its own harness starts now. */
+async function claimCold(b: Bound, a?: RunnerApi) {
   if (!spare || s) throw new Error(s ? 'already claimed' : 'no spare is parked');
   const kind = await codexFor(b);
   spare.close();
-  sub.reset(); // the session's route comes next; the proxy's endpoint stays
+  if (kind) sub.reset(); // Codex's route comes next; the proxy's endpoint stays. Claude's came before the claim
 
   const session = bind(b, kind);
   session.prewarm();

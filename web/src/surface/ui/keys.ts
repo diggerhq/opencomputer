@@ -1,6 +1,7 @@
+import { startThread } from './start-thread'
 import { EditorView } from '@codemirror/view'
 import { tinykeys } from 'tinykeys'
-import { mergeable } from '../store/pulls'
+import { nextStep } from '../store/next-step'
 import type { Surface } from '../store/surface-store'
 
 // Spec section 12: one key per frequent action. Actions that change something
@@ -23,6 +24,21 @@ const empty = (t: HTMLElement) =>
   t instanceof HTMLTextAreaElement || t instanceof HTMLInputElement
     ? t.value === ''
     : EditorView.findFromDOM(t)?.state.doc.length === 0
+
+// Keys that scroll. The browser does the scrolling, at its own pace and with key
+// repeat; it only needs the focus where the reading is.
+const READING = ['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End']
+
+// The conversation, when nothing else has the keys: no field, control, menu or
+// sheet. A row in the list keeps the focus after a click, and arrows mean
+// nothing there, so from it they read too.
+const conversation = (root: HTMLElement, surface: Surface): HTMLElement | null => {
+  const s = surface.get()
+  if (s.palette || s.keysSheet || s.loc.result) return null
+  const at = document.activeElement
+  if (at && at !== document.body && !at.closest('[data-slot=surface-list]')) return null
+  return root.querySelector<HTMLElement>('[data-conversation]')
+}
 
 export function bindKeys(root: HTMLElement, surface: Surface): () => void {
   const plain = (fn: (e: KeyboardEvent) => void) => (e: KeyboardEvent) => {
@@ -70,12 +86,26 @@ export function bindKeys(root: HTMLElement, surface: Surface): () => void {
     const r = t?.results.find((x) => x.type === 'pr' || x.type === 'changes')
     if (r) surface.openResult(r)
   }
+  const read = () => conversation(root, surface)?.focus({ preventScroll: true })
   return tinykeys(
     window,
     {
+      ...Object.fromEntries(READING.map((k) => [k, read])),
+      // From reading to answering.
+      Enter: (e) => {
+        const at = document.activeElement
+        const sid = surface.get().loc.thread
+        if (!sid || e.defaultPrevented) return
+        if (at !== document.body && !at?.matches('[data-conversation]')) return
+        if (at === document.body && !conversation(root, surface)) return
+        const box = root.querySelector<HTMLElement>(`[data-draft="t:${sid}"]`)
+        if (!box) return
+        e.preventDefault()
+        box.focus()
+      },
       j: plain(() => move(1)),
       k: plain(() => move(-1)),
-      '$mod+Shift+o': mod(() => surface.openStart()),
+      '$mod+Shift+o': mod(() => startThread(surface)),
       '$mod+Shift+h': mod(() => surface.openHome()),
       '$mod+k': (e) => {
         e.preventDefault()
@@ -91,8 +121,9 @@ export function bindKeys(root: HTMLElement, surface: Surface): () => void {
         const t = openThread()
         if (!t || t.done) return
         const p = t.proposals.find((x) => x.type === 'done')
-        if (p) surface.accept(p.id)
-        else surface.done(t.id, s.loc.result ? { stay: true } : undefined)
+        const opt = s.loc.result ? { stay: true } : undefined
+        if (p) surface.accept(p.id, opt)
+        else surface.done(t.id, opt)
         if (s.loc.result) surface.closeResult()
       }),
       // Done lands in the start box: ⌘Z in an empty box still takes "Undo" while it
@@ -109,12 +140,11 @@ export function bindKeys(root: HTMLElement, surface: Surface): () => void {
           void surface.undoLast()
         } else mod(() => void surface.undoLast())(e)
       },
-      // Merge, where the thread offers it: on its done suggestion (work 118).
+      // Merge, while the thread offers it above the box (work 118, 189).
       '$mod+Shift+m': mod(() => {
         const t = openThread()
-        if (!t || t.done || !t.proposals.some((x) => x.type === 'done')) return
-        const pulls = t.results.filter(mergeable)
-        if (pulls.length === 1) surface.merge(pulls[0].id)
+        const step = t && !t.done ? nextStep(t) : null
+        if (step?.kind === 'merge') surface.merge(step.pull.id)
       }),
       Space: plain(() => {
         if (surface.get().loc.result) surface.closeResult()

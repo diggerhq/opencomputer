@@ -16,6 +16,8 @@ import {
   THREAD_DEPTH_MAX,
   derive,
 } from '@opencomputer/sdk/computer'
+import type { To } from '../ui/ToPicker'
+import type { RouteView } from './routes'
 import type { Location } from '../host'
 import { NOWHERE } from '../host'
 import { trackLinkCopied } from '@/lib/funnel-analytics'
@@ -33,7 +35,7 @@ import { pageWake } from './page-wake'
 import { serverReads } from './server-reads'
 import { readRow, applyFrame, Draft, emptyRows, type Rows } from './rows'
 import { KEPT, NO_COUNTS, type Counts, type Kept, type State, type SurfaceOptions, type Theme, type Toast, SIDE_WIDTH } from './surface-state'
-import { homeView, ixOf, listView, threadView, underView, type ListView, type ThreadView } from './views'
+import { homeView, ixOf, listView, placesView, threadView, underView, type ListView, type ThreadView } from './views'
 
 // The surface's one store (spec 26.2): what the server last said, the
 // person's unconfirmed writes replayed on top, and what is open on screen.
@@ -80,6 +82,7 @@ export function createSurface(o: SurfaceOptions) {
     toasts: [],
     unmerged: {},
     palette: false,
+    routesSeen: [],
     keysSheet: false,
     earlierNext: undefined,
     doneNext: undefined,
@@ -97,6 +100,7 @@ export function createSurface(o: SurfaceOptions) {
     finishedOpen: {},
     earlierOpen: false,
     doneOpen: false,
+    summaryFolded: {},
     drafts: {},
     draftAttachments: {},
     startSession: null,
@@ -361,6 +365,11 @@ export function createSurface(o: SurfaceOptions) {
       const id = (e.args as { resultId: string }).resultId
       if (e.name === 'result.merge') set({ unmerged: { ...get().unmerged, [id]: { why, head: get().base.result.get(id)?.pull?.head ?? null } } })
       return toast({ text: `${what}: ${why}`, tone: 'error' })
+    }
+    if (e.kind === 'mutation' && e.name === 'say') {
+      const { text, from } = e.args as MutationArgs['say']
+      const key = from ? draftKeyOf(from.sid) : 'new'
+      if (!get().drafts[key]) actions.setDraft(key, text)
     }
     // What the person typed is not lost: it goes back in its box, unless
     // something new was typed there meanwhile.
@@ -693,6 +702,25 @@ export function createSurface(o: SurfaceOptions) {
       if (opt.open) go({ ...NOWHERE, thread: r.id }, { started: true })
       return r.id
     },
+    // Elsewhere (work 182): the person says only that it is not for this thread, and their actor finds
+    // where it goes. They stay where they are, and so does what they wrote, saying where it went: the `route` op (store/routes.ts).
+    elsewhere(from: string, text: string) {
+      const seq = get().convos[from]?.events.slice(-1)[0]?.seq ?? get().rows.session.get(from)?.lastSeq
+      mutate('say', { text, from: { sid: from, ...(seq ? { seq } : {}) } })
+    },
+    // More people read the chosen thread: the person says go.
+    confirmRoute(opId: string) {
+      mutate('route.confirm', { opId })
+    },
+    // Not that: the person says where after all. Null: the thread it was written in.
+    correctRoute(r: RouteView, to: To | null) {
+      const where = !to ? (r.from ? { to: r.from } : {}) : to.kind === 'thread' ? { to: to.id } : to.under && r.from ? { under: r.from } : {}
+      mutate('route.correct', { opId: r.id, ...where })
+    },
+    dropRoute(opId: string) {
+      set({ routesSeen: [...get().routesSeen.slice(-49), opId] })
+    },
+    places: (but: string | null) => placesView(get().rows, me, list(), but),
     // A2, A3: a reply to a working agent steers it, read at its next step;
     // `now` stops what it is doing so it reads this at once (work 134).
     // `draftKey`: the composer it was typed in, cleared here, whose files go
@@ -897,7 +925,8 @@ export function createSurface(o: SurfaceOptions) {
     },
 
     // -- suggestions and undo --
-    accept(proposalId: string) {
+    // `stay`: as for `done`.
+    accept(proposalId: string, opt?: { stay?: boolean }) {
       const p = get().rows.proposal.get(proposalId)
       if (p?.type !== 'done' && p?.type !== 'wrap') return void mutate('proposal.accept', { proposalId })
       // Accepting a finish is Done, cascade and all.
@@ -905,7 +934,20 @@ export function createSurface(o: SurfaceOptions) {
       const closed = [p.target, ...derive.closedByDone(ix, p.target).threads.map((t) => t.id)]
       for (const id of closed) stopIfWorking(id)
       const sent = mutate('proposal.accept', { proposalId })
+      if (!opt?.stay) leave(p.target, new Set(closed))
       toast({ text: 'Marked done', undo: () => undoOf(sent) })
+    },
+    // Collapses what stands above the box to one line, on this device, until the person opens it (work 189).
+    foldSummary(sid: string, folded: boolean) {
+      const summaryFolded = { ...get().summaryFolded }
+      if (folded) summaryFolded[sid] = true
+      else delete summaryFolded[sid]
+      set({ summaryFolded })
+    },
+    // Takes away a question or a proposed Done unanswered. Nothing is sent to the agent; the summary stays.
+    dismissStep(sid: string, on: { needId: string } | { proposalId: string }) {
+      const sent = mutate('page.dismiss', { sid, ...on })
+      toast({ text: 'needId' in on ? 'Question dismissed' : 'Suggestion dismissed', undo: () => undoOf(sent) })
     },
     dismissProposal(proposalId: string) {
       mutate('proposal.dismiss', { proposalId })

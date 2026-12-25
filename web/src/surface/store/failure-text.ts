@@ -75,6 +75,9 @@ const SAID: Partial<Record<string, string>> = {
   'track.create': 'Could not make the track',
   'doc.save': 'Could not save the Doc',
   undo: 'Could not undo that',
+  say: 'Your message was not sent',
+  'route.confirm': 'Your message was not sent',
+  'route.correct': 'Could not move it',
   'result.merge': 'Not merged',
   'result.revert': 'Could not revert the merge',
 }

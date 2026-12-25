@@ -43,6 +43,8 @@ export interface SessionRow extends Session {
   thingSince: string | null;
   /** The id of the track this thread was, for the clients from before. */
   wasTrack: string | null;
+  /** What stands above its text box (mutations/page.ts); `at`: when the agent last said the summary holds; `hiddenAt`: since when a person has put it away. */
+  page: { summary: string | null; at: string | null; replies: string[]; hiddenAt: string | null };
 }
 
 /** A feed row: `{ kind, id, version, …the table's fields in camelCase }`. `audience` only between actors. */
@@ -75,7 +77,7 @@ export type DocRev = { trackId: string; sessionId: string; rev: number; by: stri
 
 export type MachineState = PublicComputerState;
 /** No longer written (design 026 6.1): a session is started with `role: null`. */
-export type RoleSpec = { name: "track"; trackId: string } | { name: "start" };
+export type RoleSpec = { name: "track"; trackId: string } | { name: "start" } | { name: "actor" };
 
 export interface CreateSessionBody {
   id?: string;
@@ -430,3 +432,7 @@ export interface RepositoriesQuery {
   installationId?: string;
   page?: number;
 }
+
+/** The cause of the turn that answers one need from its card: the message it brings answers no other (`rule:reply`). */
+export const answerCause = (needId: string): string => `answer:${needId}`;
+export const answersOne = (cause: string | null | undefined): boolean => cause?.startsWith("answer:") ?? false;

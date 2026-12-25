@@ -5,15 +5,16 @@ import type { Ask } from './use-confirm'
 
 // What a thread's rows and panes do on the person's click or reply.
 
-// A typed reply answers every open need of the thread (design 026 5.2); else, to a single open
-// question, it is its answer (T3). One with files is a message, since an answer carries none.
-export function replyTo(surface: Surface, thread: ThreadView) {
+// A typed reply answers the question on screen above the box, `needId`, and no other (design 026 5.2);
+// else, to a single open question of a tool, it is its answer (T3). One with files is a message, since an
+// answer carries none.
+export function replyTo(surface: Surface, thread: ThreadView, needId: string | null) {
   const sid = thread.id
   const draftKey = `t:${sid}`
   return (text: string, e: { meta: boolean }) => {
     const files = surface.get().draftAttachments[draftKey]?.length
-    if (thread.needs.length && !files) {
-      for (const n of thread.needs) surface.answerNeed(n.id, { text })
+    if (needId && !files) {
+      surface.answerNeed(needId, { text })
       surface.setDraft(draftKey, '')
       return
     }

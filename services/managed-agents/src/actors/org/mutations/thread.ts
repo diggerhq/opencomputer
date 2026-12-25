@@ -26,13 +26,13 @@ export function threadOf(tx: Tx, p: Principal, sid: unknown): Thread | MutationR
   return { s };
 }
 
-const isRefusal = (v: unknown): v is MutationRefusal => typeof v === "object" && v !== null && (v as { ok?: unknown }).ok === false;
+export const isRefusal = (v: unknown): v is MutationRefusal => typeof v === "object" && v !== null && (v as { ok?: unknown }).ok === false;
 
 /** 19.2: "They own the session" for a member; the platform (a rule) always; never an agent. */
-const ownerOnly = (p: Principal, s: SessionRec): boolean => p.kind === "platform" || ownsSession(p, s);
+export const ownerOnly = (p: Principal, s: SessionRec): boolean => p.kind === "platform" || ownsSession(p, s);
 
 /** 19.2: "It is the agent's own session" (the platform too); never a member. */
-const ownAgent = (p: Principal, s: SessionRec): boolean => p.kind === "platform" || isOwnSession(p, s.id);
+export const ownAgent = (p: Principal, s: SessionRec): boolean => p.kind === "platform" || isOwnSession(p, s.id);
 
 // ------------------------------------------------------------------ thread.place
 
@@ -63,6 +63,7 @@ const threadPlace: MutationFn = (tx, p, args, edge) => {
   } else if (p.kind !== "platform") {
     if (!ownsSession(p, s) || (parent && !ownsSession(p, parent))) return refuse("not_found");
   }
+  if (parent?.role === "actor" || s.role === "actor") return refuse("not_found");
   const no = placeRefusal(tx.sql, s.id, parent?.id ?? null);
   // A move the copy from tracks carried was offered before there was a cap (proposal.ts).
   if (no && !(no === "too_deep" && edge.carried)) return refuse("refused", no);

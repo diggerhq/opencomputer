@@ -9,7 +9,7 @@ export const DRAG =
 
 // A pane's top bar.
 export const HD = cn(
-  'flex h-12 flex-none items-center gap-2 border-b pr-2 pl-4 whitespace-nowrap select-none',
+  'flex h-12 flex-none items-center gap-2 pr-2 pl-4 whitespace-nowrap select-none',
   DRAG,
 )
 // The bar at the window's left edge leaves room for the list's button while the list is hidden.
@@ -25,6 +25,9 @@ export const MEASURE = 'px-[max(1rem,calc(50%-22.5rem))]'
 // A pane's composer, on the conversation's measure.
 export const COMPOSER =
   'mx-[max(1rem,calc(50%-22.5rem))] mt-2 mb-[max(1rem,env(safe-area-inset-bottom))]'
+// What stands under a thread's composer: the line of the thread's own actions, which holds the pane's foot instead.
+export const UNDER =
+  '@container text-muted-foreground text-meta mx-[max(1rem,calc(50%-22.5rem))] mt-1 mb-[max(0.375rem,env(safe-area-inset-bottom))] flex min-h-8 flex-none items-center gap-0.5 px-1 whitespace-nowrap select-none'
 // A block in a conversation: a proposal or an ask, with its buttons.
 export const BLOCK = 'bg-card max-w-140 rounded-lg border px-4 py-3'
 export const ACTS = 'mt-3 flex flex-wrap items-center gap-2'

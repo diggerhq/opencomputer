@@ -16,7 +16,9 @@
 /* Self-hosted brand fonts — latin subset only (the dashboard is latin-only for
    now). Explicit @font-face instead of the full package CSS so the build does
    not bundle the cyrillic / greek / latin-ext / vietnamese subsets or the
-   unused italic / optical-size variants. */
+   unused optical-size variants. Only Inter has its italic: text read in a
+   conversation is set in it, and the browser fetches a face when it first
+   draws a letter in it. */
 @font-face {
   font-family: 'Geist Variable';
   font-style: normal;
@@ -43,6 +45,14 @@
   src: url('@fontsource-variable/inter/files/inter-latin-wght-normal.woff2')
     format('woff2-variations');
 }
+@font-face {
+  font-family: 'Inter Variable';
+  font-style: italic;
+  font-display: swap;
+  font-weight: 100 900;
+  src: url('@fontsource-variable/inter/files/inter-latin-wght-italic.woff2')
+    format('woff2-variations');
+}
 
 @custom-variant dark (&:is(.dark *));
 
@@ -61,13 +71,13 @@
      person's messages in a thread, read for long stretches. meta: secondary
      lines, folds and small controls, between xs and sm. mono: code at the
      reading size, a step under it. (Register new names in lib/utils.ts.) */
-  --text-reading: 15px;
-  --text-reading--line-height: 24px;
+  --text-reading: 0.9375rem;
+  --text-reading--line-height: 1.5rem;
   --text-reading--letter-spacing: -0.005em;
-  --text-meta: 13px;
-  --text-meta--line-height: 20px;
-  --text-mono: 13px;
-  --text-mono--line-height: 21px;
+  --text-meta: 0.8125rem;
+  --text-meta--line-height: 1.25rem;
+  --text-mono: 0.8125rem;
+  --text-mono--line-height: 1.3125rem;
 
   /* shadcn semantic colors -> our tokens */
   --color-background: var(--background);
@@ -445,26 +455,16 @@
 }
 
 /* The caret at the end of a reply that is still streaming (surface Conversation.tsx).
-   A short pulse in the live color, ending visible so reduced motion keeps it. */
+   A steady 2px bar in the live color: the text arriving is the motion. */
 .caret-end::after {
   content: '';
   display: inline-block;
-  width: 7px;
-  height: 0.875rem;
-  margin-left: 2px;
-  vertical-align: -2px;
+  width: 0.125rem;
+  height: 1em;
+  margin-left: 0.125rem;
+  vertical-align: -0.15em;
   border-radius: 1px;
   background: var(--live, var(--foreground));
-  animation: caret-pulse 1.1s ease-in-out infinite;
-}
-@keyframes caret-pulse {
-  0%,
-  100% {
-    opacity: 1;
-  }
-  50% {
-    opacity: 0.25;
-  }
 }
 
 /* The work surface (/computer/work) is its own full-screen page. Tokens live
@@ -576,11 +576,11 @@ html:has(.surface) * {
 [data-slot='work-skeleton'] {
   .oc-shimmer {
     animation:
-      oc-late 160ms ease-out 240ms backwards,
-      oc-shimmer 1.6s ease-in-out infinite;
+      oc-late 160ms ease-out calc(240ms + var(--waited, 0ms)) backwards,
+      oc-shimmer 1.6s ease-in-out var(--waited, 0ms) infinite;
   }
   [data-placeholder] {
-    animation: oc-late 160ms ease-out 240ms backwards;
+    animation: oc-late 160ms ease-out calc(240ms + var(--waited, 0ms)) backwards;
   }
 }
 @keyframes oc-late {
@@ -610,4 +610,17 @@ html:has(.surface) * {
 }
 .oc-reveal :is(p, li, h1, h2, h3, h4, h5, h6, pre, blockquote, table, hr) {
   animation: oc-block-in 220ms ease-out both;
+}
+
+/* Work 191: text leaves a scrolled pane by fading, not by being cut at the
+   pane's edge. Inside the pane's own padding, so at rest nothing is faded. */
+@utility scroll-edges {
+  --edge: 20px;
+  mask-image: linear-gradient(
+    to bottom,
+    transparent,
+    #000 var(--edge),
+    #000 calc(100% - var(--edge)),
+    transparent
+  );
 }

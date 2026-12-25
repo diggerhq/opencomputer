@@ -4,6 +4,7 @@ import { browserParts, urlLink, urlLocation } from './host-web'
 import { openInspect } from './inspect/route'
 import recording from './demo-data.json'
 import { demoLog, readLog, type DemoShape } from './demo-log'
+import { demoActor } from './demo-actor'
 import { playTurn, type DemoTurn } from './demo-turn'
 import { inspectReply, withToolIO } from './demo-inspect'
 
@@ -173,7 +174,7 @@ function reply(path: string, empty: boolean): Response {
     version: number
   }
   if (url.pathname === '/feed') {
-    if (empty) return json(200, { ...feed, rows: [], counts: {} })
+    if (empty) return json(200, { ...feed, rows: [], counts: { earlier: 0 } })
     return json(
       200,
       after === null
@@ -273,7 +274,11 @@ const play = (sid: string, turnId: string, input: string, held = false) => {
   playing.set(sid, t)
 }
 
+const actor = demoActor({ feed: replies['/feed'] as { to: string; rows: unknown[] }, emit: (f) => toSocket(f), play })
+
 function write(path: string, init?: RequestInit): Promise<Response> {
+  const heard = actor.write(init?.method ?? 'POST', path, JSON.parse(typeof init?.body === 'string' ? init.body : '{}') as Record<string, unknown>)
+  if (heard) return Promise.resolve(json(200, heard))
   const turn = /^\/sessions\/([^/]+)\/turns$/.exec(path)
   const interrupt = /^\/sessions\/([^/]+)\/interrupt$/.exec(path)
   const file = attachment(path, init)

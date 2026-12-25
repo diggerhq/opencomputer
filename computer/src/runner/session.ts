@@ -27,7 +27,7 @@ import { labelled, type Mentioned } from './names.js';
 import { log } from '../log.js';
 import type { PermissionMode } from '../protocol.js';
 import { fromOther, senderOf } from './not-the-persons.js';
-import { prefaced } from './role-notes.js';
+import { prefaced, turned } from './role-notes.js';
 import { fileSender, type FileSender, type FileUpload } from './send-file.js';
 import { fmtBytes } from './format.js';
 import { cardSender } from './post-card.js';
@@ -209,7 +209,8 @@ export class Session {
     if (stopping) await (this.hooks.turns?.interrupting('interrupted'), this.stopTurn());
     else if (this.busy) this.rotate();
     const h = this.ensureHarness();
-    const body = this.notes.with(this.noted ? input : prefaced(this.hooks.work, input));
+    const asked = mentioned === false ? input : turned(this.hooks.work, input);
+    const body = this.notes.with(this.noted ? asked : prefaced(this.hooks.work, asked, this.hooks.page?.note()));
     (this.used = true), (this.noted = true);
     if (this.busy) this.pending = true;
     if (!stopping) this.hooks.api?.sent(text, userId, this.busy && !urgent, from);

@@ -1,15 +1,31 @@
-// The tools a thread has on its own page (design 026 4.3): read it as the
-// person sees it (page_read), and set how things sit on it (page_edit).
+// The two tools a thread's agent has on its own page (design 026 4.3, 8.1):
+// page_edit writes the summary above the text box and the replies a person can
+// press (work 189), and hides or shows what is listed beside the conversation
+// (work 176); page_read says what they see of both now. What the app adds itself (questions, Merge, Done, the state of what is linked) comes
+// from the records and is never written here.
 //
-// Invariants: only the page changes, never the things on it, nor another
-// thread's page; what Org refuses is told with the things it is about, and
-// nothing of that call was applied; an edit answers with the page after it.
+// Invariants: Org checks the text (summary-text.ts), and its refusal says
+// what to change; the limits are said here from the same constants. Hiding
+// changes only this page, never the thing; a refused call applied nothing.
 
 import { z } from 'zod';
 import { CloudError } from './cloud.js';
-import { PAGE_ITEMS_MAX } from './mutation-table.js';
-import { tool, type CalvinTool } from './tool.js';
+import { PAGE_ITEMS_MAX, REPLIES_MAX, SUMMARY_MAX } from './mutation-table.js';
+import type { Page } from './page.js';
+import { overview } from './reach-tools.js';
+import { type CalvinTool, tool } from './tool.js';
 import { answer, keyOf, mutate, type Work } from './work.js';
+
+const always = { alwaysLoad: true };
+
+/** What `page_read` says, from the session's row and its open needs. */
+export function pageText(page: { summary?: string | null; at?: string | null; replies?: string[] } | undefined, needs: Array<{ id?: string; what?: string }> = []): string {
+  if (!page?.summary) return 'There is no summary above the text box yet.';
+  const lines = [`The summary, as of ${page.at ?? 'an unknown time'}:`, '', page.summary];
+  if (needs.length) lines.push('', 'Under it, what waits on them:', ...needs.map((n) => `- ${n.id ?? ''} ${n.what ?? ''}`.trimEnd()));
+  else if (page.replies?.length) lines.push('', `Under it, replies they can press: ${page.replies.map((r) => JSON.stringify(r)).join(', ')}`);
+  return lines.join('\n');
+}
 
 /** `GET /work/threads/{sid}/page`, as far as it is shown here. */
 interface PageRow {
@@ -22,8 +38,7 @@ interface PageRow {
   visible: boolean;
   setBy?: string | null;
 }
-interface Page {
-  title: string;
+interface Lists {
   sections: Array<{ name: string; rows: PageRow[] }>;
 }
 
@@ -39,10 +54,11 @@ function rowLine(r: PageRow): string {
   return parts.join('  ');
 }
 
-export function pageText(page: Page): string {
+/** What is listed beside the conversation, in the page's sections. */
+export function listsText(page: Lists): string {
   const sections = page.sections.filter((s) => s.rows.length > 0);
-  if (!sections.length) return `The page of ${JSON.stringify(page.title)} has nothing on it.`;
-  return [`The page of ${JSON.stringify(page.title)}.`, ...sections.flatMap((s) => ['', `${TITLES[s.name] ?? s.name}:`, ...s.rows.map(rowLine)])].join('\n');
+  if (!sections.length) return 'Nothing is listed beside the conversation.';
+  return ['Beside the conversation:', ...sections.flatMap((s) => ['', `${TITLES[s.name] ?? s.name}:`, ...s.rows.map(rowLine)])].join('\n');
 }
 
 const WHY: Record<string, string> = {
@@ -60,35 +76,56 @@ function explained(e: unknown): unknown {
   return new Error(`${why}${Array.isArray(items) ? `: ${items.join(', ')}` : ''}. Nothing was changed.`);
 }
 
-export function pageTools(w: Work): CalvinTool[] {
-  const read = async () => pageText((await w.api.call('GET', `/work/threads/${w.session().id}/page`)).page);
+export function pageTools(w: Work, page?: Page): CalvinTool[] {
+  const own = () => w.session().id;
+  const lists = async () => listsText((await w.api.call('GET', `/work/threads/${own()}/page`)).page);
   const tools = [
     tool(
-      'page_read',
-      "This thread's page as the person sees it beside the conversation: what needs them, the threads under it, and what it and they made. One line each: id, kind, state, title, when, the thread it is from, and whether it is visible.",
-      {},
-      () => answer('could not read the page', read),
-    ),
-    tool(
       'page_edit',
-      "Arrange this thread's page: `visible: false` takes a result out of the list, `true` puts it back. Any number at once, by the ids page_read gives. " +
-        'Only this page changes: the thing itself is kept, the person can still show it, and other pages are as they were. ' +
-        'Use it when the person asks to clean up or bring back what they see. What a person set stays as they set it. Returns the page as it is after.',
+      'Keep the summary above the text box, the first thing the person reads when they come back to this thread, perhaps days later, having forgotten it. From it alone they should know what the ' +
+        'thread is about, where it stands and what is left. Write it as soon as a message changes what the thread is about or what comes next, and before you end a turn that changed any of that; call this with no arguments when it still holds.\n' +
+        '`summary` replaces the whole text. Usually a line or two; when there is more to know at a glance (several parts, a status they asked for), the same with bullets under it. ' +
+        `It opens with a paragraph that is enough alone (at most ${SUMMARY_MAX.first} characters). Then, only if it helps: \`- text\` bullets; \`- **Name** text\` for every bullet, set in columns; ` +
+        '`- [**Name**](link) text` for a thread, a pull request or a result, which shows its live state, so do not write the state; `### Label` over a group of bullets. Bold, `code` and links work in the text; nothing else does. ' +
+        `At most ${SUMMARY_MAX.characters} characters, ${SUMMARY_MAX.bullets} bullets and ${SUMMARY_MAX.labels} labels. Say where things are, not what you did step by step.\n` +
+        'Under it the app shows the one next step itself: a question you raised with need_you, Merge, or Done. Do not write those in the summary. ' +
+        `\`replies\`: when there is none of those and you can tell what they would likely say next, up to ${REPLIES_MAX.count} short replies in their words (at most ${REPLIES_MAX.characters} characters each); pressing one sends it to you. ` +
+        'They go once the person writes.\n' +
+        '`items` hides or shows results listed beside the conversation, any number at once, by the ids page_read gives: use it when the person asks to clean up or bring back what they see there. ' +
+        'A hidden one is kept, stays on other pages, and the person can still show it. What a person set stays as they set it.',
       {
+        summary: z.string().optional().describe('The whole summary; omit to leave it as it is'),
+        replies: z.array(z.string()).optional().describe('What they would likely answer, in their words; [] takes them away'),
         items: z
           .array(z.object({ id: z.string().min(1).describe('The id page_read gives'), visible: z.boolean() }))
           .min(1)
-          .max(PAGE_ITEMS_MAX),
+          .max(PAGE_ITEMS_MAX)
+          .optional()
+          .describe('`visible: false` takes a result out of the list, `true` puts it back'),
       },
-      ({ items }, call) =>
-        answer('could not change the page', async () => {
-          await mutate(w, 'page.set', { sid: w.session().id, items }, { key: keyOf(call) }).catch((e) => {
+      ({ summary, replies, items }, call) =>
+        answer('not saved', async () => {
+          await mutate(w, 'page.set', { sid: own(), ...(summary !== undefined ? { summary } : {}), ...(replies !== undefined ? { replies } : {}), ...(items ? { items } : {}) }, { key: keyOf(call) }).catch((e) => {
             throw explained(e);
           });
-          // The edit is in: a page that cannot be read back is not a failed edit.
-          return read().catch(() => 'Done. The page could not be read back; page_read shows it.');
+          // Items alone say nothing of whether the summary holds.
+          if (!items || summary !== undefined || replies !== undefined) page?.wrote(summary);
+          // The edit is in: lists that cannot be read back are not a failed edit.
+          if (items) return lists().catch(() => 'Done. The lists could not be read back; page_read shows them.');
+          return summary === undefined && replies === undefined ? 'Kept: the summary still holds.' : 'Saved above the text box.';
         }),
+      always,
+    ),
+    tool(
+      'page_read',
+      "What the person sees on this thread's page now. Above the text box: your summary and when you wrote it, what waits on them, and the replies they can press. " +
+        'Beside the conversation: what needs them, the threads under this one, and what it and they made, one line each: id, kind, state, title, when, the thread it is from, and whether it is visible.',
+      {},
+      () => answer('could not read it', async () => {
+        const [got, rows, beside] = await Promise.all([w.api.call('GET', `/sessions/${own()}`), overview(w), lists()]);
+        return `${pageText(got?.session?.page, rows.find((t) => t.id === own())?.needs)}\n\n${beside}`;
+      }),
     ),
   ];
-  return tools as unknown as CalvinTool[];
+  return tools as CalvinTool[];
 }

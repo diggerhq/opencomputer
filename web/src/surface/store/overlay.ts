@@ -52,6 +52,15 @@ const place = (d: Draft, sid: string, parent: string | null, c: Ctx) => {
 
 const nothing = () => {}
 
+// Puts away the question or suggestion on screen; with none left, the summary and the replies too (work 189).
+const putAway = (d: Draft, a: MutationArgs['page.dismiss'], c: Ctx) => {
+  if (a.needId) d.patch('need', a.needId, { state: 'void', answer: { via: 'dismiss' }, answeredBy: c.me, answeredAt: iso(c) })
+  if (a.proposalId) d.patch('proposal', a.proposalId, { state: 'dismissed' })
+  const left = [...d.all('need')].some((n) => n.sessionId === a.sid && n.state === 'open') || [...d.all('proposal')].some((p) => p.target === a.sid && p.state === 'open')
+  const page = d.get('session', a.sid)?.page
+  if (!left) d.patch('session', a.sid, { page: { summary: null, at: null, ...page, replies: [], hiddenAt: iso(c) } })
+}
+
 const TABLE: { [N in MutationName]: Apply<N> } = {
   'thread.rename': (d, a, c) =>
     d.patch('session', a.sid, { title: a.title, titleBy: c.me }),
@@ -80,7 +89,8 @@ const TABLE: { [N in MutationName]: Apply<N> } = {
     for (const p of [...d.all('proposal')]) if (set.has(p.target)) d.delete('proposal', p.id)
   },
   'page.set': (d, a, c) => {
-    for (const { id: thing, visible } of a.items) {
+    // The summary and the replies are the agent's.
+    for (const { id: thing, visible } of a.items ?? []) {
       if (visible === undefined) continue
       const id = `${a.sid}:${thing}`
       const version = d.get('arrangement', id)?.version ?? 0
@@ -122,6 +132,8 @@ const TABLE: { [N in MutationName]: Apply<N> } = {
     const r = d.get('result', a.resultId)
     if (r) d.patch('result', a.resultId, { pull: { ...r.pull, reverting: { by: `user:${c.me}`, at: Date.now() } } })
   },
+  // An agent's, never the person's.
+  'page.dismiss': putAway,
   'proposal.create': nothing,
   'proposal.accept': (d, a, c) => {
     const p = d.get('proposal', a.proposalId)
@@ -148,8 +160,23 @@ const TABLE: { [N in MutationName]: Apply<N> } = {
       answeredAt: iso(c),
     }),
   'need.withdraw': (d, a) => d.patch('need', a.needId, { state: 'withdrawn' }),
-  // Routing is out of this release.
-  say: nothing,
+  // Until the server's own op arrives: the receipt, looking for a place.
+  say: (d, a, c) =>
+    d.set({
+      kind: 'op', id: `say:${c.at}`, version: 0, at: c.at, by: `user:${c.me}`, name: 'route', inverse: null, fields: {}, sessionId: a.from?.sid ?? null, trackId: null, atSeq: null, undoneBy: null,
+      args: { text: a.text, from: a.from ?? null, state: 'asking', to: null, started: false, turnId: null, why: null },
+    }),
+  'route.confirm': (d, a) => {
+    const op = d.get('op', a.opId)
+    if (op) d.patch('op', op.id, { args: { ...op.args, state: 'sent' } })
+  },
+  'route.correct': (d, a) => {
+    const op = d.get('op', a.opId)
+    if (op) d.patch('op', op.id, { args: { ...op.args, state: a.to ? 'sent' : 'asking', to: a.to ?? null, started: false, why: null, waits: false, edit: undefined } })
+  },
+  // The actor's, never the person's.
+  'route.answer': nothing,
+  'work.edit': nothing,
 }
 
 const newSession = (p: Extract<Pending, { kind: 'session' }>, me: string): SessionRow => {
@@ -198,6 +225,7 @@ const newSession = (p: Extract<Pending, { kind: 'session' }>, me: string): Sessi
     earlierAt: null,
     thingSince: null,
     wasTrack: null,
+    page: { summary: null, at: null, replies: [], hiddenAt: null },
   }
 }
 
@@ -218,6 +246,8 @@ export function overlay(rows: Rows, pending: Pending[], me: string): Rows {
       if (!s) continue
       if (s.status !== 'running' && s.status !== 'starting') d.patch('session', s.id, { status: 'running' })
       if (s.earlierAt) d.patch('session', s.id, { earlierAt: null })
+      // The suggested replies were for before it.
+      if (s.page?.replies.length) d.patch('session', s.id, { page: { ...s.page, replies: [] } })
       for (const t of derive.reopenedBy(ixOfDraft(d), s.id)) reopen(d, t.id, c)
       // It says "not yet" to the thread's own finish.
       for (const f of [...d.all('proposal')])

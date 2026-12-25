@@ -14,7 +14,7 @@ import { threadView, underView, type ListView, type ThreadView } from '../store/
 import type { Rows } from '../store/rows'
 import { I } from './icons'
 import { ago, when } from './day-label'
-import { Mk } from './Mark'
+import { Mk, TitleMk } from './Mark'
 
 // S1, design 026 4.1: the list. Things, then Loose, then the Earlier and Done
 // folds, each in `position` order, drawn as one virtual list so a long Earlier
@@ -22,7 +22,7 @@ import { Mk } from './Mark'
 
 // A row; `data-sel` marks the open one, which J and K move from.
 const ROW =
-  'group/row relative flex w-full items-center gap-2.5 rounded-md px-2.5 text-left outline-none transition-colors hover:bg-row-hover focus-visible:bg-row-hover data-sel:bg-row-selected data-[drop]:bg-row-selected data-[drop]:ring-1 data-[drop]:ring-ring/40'
+  'group/row relative flex w-full items-center gap-2.5 rounded-md px-2.5 text-left outline-none transition-colors duration-150 hover:duration-0 hover:bg-row-hover focus-visible:bg-row-hover data-sel:bg-row-selected data-[drop]:bg-row-selected data-[drop]:ring-1 data-[drop]:ring-ring/40'
 // A section's label: furniture, quieter than the rows it heads.
 const SEC = 'text-faint px-2.5 pt-4 pb-1 text-xs font-medium'
 const FOLD =
@@ -115,7 +115,7 @@ function TopRow({ t, open, kids, dim }: { t: ThreadView; open: boolean; kids: bo
       {...dragProps(t.id)}
       {...drop.props}
     >
-      <Mk mark={t.mark} />
+      {line ? <TitleMk mark={t.mark} /> : <Mk mark={t.mark} />}
       <span className="min-w-0 flex-1">
         <span
           className={cn(
@@ -127,7 +127,7 @@ function TopRow({ t, open, kids, dim }: { t: ThreadView; open: boolean; kids: bo
           {t.title}
         </span>
         {line && (
-          <span className="text-muted-foreground block truncate text-xs leading-[17px]">
+          <span className="text-muted-foreground block truncate text-xs leading-[1.0625rem]">
             {line}
           </span>
         )}

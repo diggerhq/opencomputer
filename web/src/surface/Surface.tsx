@@ -31,6 +31,7 @@ import { AppUpdatePill } from './ui/AppUpdatePill'
 import { DesktopApp } from './ui/DesktopApp'
 import { Palette } from './ui/Palette'
 import { Home } from './ui/Home'
+import { HomeAndNew } from './ui/HomeAndNew'
 import { ThreadPane } from './ui/ThreadPane'
 
 // The surface (spec part one, design 026 4): the list, then home or a thread's
@@ -38,10 +39,6 @@ import { ThreadPane } from './ui/ThreadPane'
 // app; `host` is the difference.
 
 const Review = lazy(() => import('./ui/Review'))
-
-// A row at the top of the list: Home, New thread.
-const TOP =
-  'text-muted-foreground hover:bg-row-hover mx-2 min-h-9 justify-start gap-2.5 px-2.5 font-normal max-[700px]:min-h-11'
 
 function Shell({
   account,
@@ -139,7 +136,7 @@ function Shell({
           <div className="flex min-h-0 flex-1 max-[700px]:flex-col">
             <aside
               className={cn(
-                'bg-sidebar relative flex w-68 flex-none flex-col border-r transition-[margin] duration-200 ease-out select-none max-[700px]:max-h-[42%] max-[700px]:min-h-0 max-[700px]:w-full max-[700px]:flex-1 max-[700px]:border-r-0 max-[700px]:border-b',
+                'bg-sidebar relative flex w-68 flex-none flex-col border-r select-none max-[700px]:max-h-[42%] max-[700px]:min-h-0 max-[700px]:w-full max-[700px]:flex-1 max-[700px]:border-r-0 max-[700px]:border-b',
                 listHidden && '-ml-68 max-[700px]:ml-0 max-[700px]:hidden',
               )}
             >
@@ -158,29 +155,7 @@ function Shell({
                 )}
                 {sideButton}
               </div>
-              <Button
-                variant="ghost"
-                className={cn(TOP, home && 'bg-row-selected text-strong')}
-                data-nav="home"
-                onClick={() => surface.openHome()}
-              >
-                {I.home}Home
-                {needsYou > 0 && (
-                  <span
-                    className="bg-status-pending-bg text-status-pending ml-auto rounded-full px-1.5 text-xs leading-[18px] font-semibold tabular-nums"
-                    aria-label={`${needsYou} need you`}
-                  >
-                    {needsYou}
-                  </span>
-                )}
-              </Button>
-              <Button
-                variant="ghost"
-                className={cn(TOP, 'mb-1')}
-                onClick={() => surface.openStart()}
-              >
-                {I.compose}New thread<Kbd className="ml-auto">⌘⇧O</Kbd>
-              </Button>
+              <HomeAndNew />
               {ready ? <List /> : <div className="flex-1" />}
               {!listHidden && (
                 <AppUpdatePill className="mx-3 mb-2 self-start" />
@@ -189,7 +164,7 @@ function Shell({
                 {meSlot ?? (
                   <>
                     {me && (
-                      <span className="bg-secondary text-foreground mr-1.5 flex size-6 items-center justify-center rounded-full text-xs font-medium">
+                      <span className="bg-pressed text-foreground mr-1.5 flex size-6 items-center justify-center rounded-full text-xs font-medium">
                         {me[0].toUpperCase()}
                       </span>
                     )}
@@ -264,7 +239,7 @@ function Shell({
               </div>
             </aside>
             <main
-              className="relative flex min-w-0 flex-1 max-[700px]:overflow-clip"
+              className="relative flex min-w-0 flex-1 max-[700px]:min-h-0 max-[700px]:overflow-clip"
               data-mode={home ? 'home' : 'thread'}
             >
               <section

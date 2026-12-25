@@ -22,6 +22,10 @@ export interface NeedOption {
 export const NEED_OPTIONS_MAX = 4;
 /** A thread has at most this many open needs (`refused` `too_many_needs`, 026 5.2). */
 export const NEEDS_OPEN_MAX = 5;
+/** The most a thread's summary holds (`page.set`): characters as read, so a link counts as its words. */
+export const SUMMARY_MAX = { characters: 600, first: 200, bullets: 8, labels: 3 } as const;
+/** A thread's suggested replies: how many, and how long each may be. */
+export const REPLIES_MAX = { count: 3, characters: 40 } as const;
 /** The depth of a thread under a top-level one, which is depth 1 (`refused` `too_deep`, 026 5.5). */
 export const THREAD_DEPTH_MAX = 3;
 
@@ -61,12 +65,6 @@ export interface MutationArgs {
   "thread.writers": { sid: string; writers: "members" | string[] };
   /** `threads`: what becomes of the threads under it, owed when it has any (`refused` `choose_threads`); kept ones become top-level. */
   "thread.delete": { sid: string; threads?: "keep" | "delete" };
-  /**
-   * Arrange a thread's page: the things on it are not changed, nor is any other page. All of `items` or none. By
-   * the thread's own agent, or a person who may write to it. `refused`: `always_visible` (a need, a thread),
-   * `user_set` (an agent, where a person set it); both with the `items` it was refused for.
-   */
-  "page.set": { sid: string; items: PageItem[] };
   "track.create": { tid: string; agentSessionId: string; name?: string; sid?: string; firstInput?: string };
   "track.rename": { tid: string; name: string };
   "track.set_stand": { tid: string; stand: string };
@@ -93,21 +91,71 @@ export interface MutationArgs {
   "proposal.create": { proposalId: string; kind: "done" | "wrap" | "move" | "edit"; target: string; what: string; args?: Record<string, unknown> };
   "proposal.accept": { proposalId: string };
   "proposal.dismiss": { proposalId: string };
-  undo: { opId: string; resolution?: "force" };
-  /** Answer a need with one of its options (its index), with words, or both. By anyone who may write to the thread. */
+  undo: { opId: string; resolution?: "force" | "rest" };
+  /** Answer a need with one of its options (its index), with words, or both; the thread's other needs stay open. By anyone who may write to the thread. */
   "need.answer": { needId: string; option?: number; text?: string };
+  /**
+   * What stands above the thread's text box: `summary`, where the thread stands, in a small subset of markdown, and
+   * `replies`, up to three a person can press to send. Each replaces what was there; one left out stays, and neither
+   * says the summary still holds. `refused` says what is over the limits. By the thread's own agent.
+   *
+   * `items` arranges the lists beside the conversation: the things on them are not changed, nor is any other page. By
+   * the thread's own agent, or a person who may write to it. `refused`: `always_visible` (a need, a thread),
+   * `user_set` (an agent, where a person set it); both with the `items` it was refused for. All of a call or none.
+   */
+  "page.set": { sid: string; summary?: string; replies?: string[]; items?: PageItem[] };
+  /**
+   * Put away what stands above the thread's text box, saying nothing to the agent now. `needId`, `proposalId`: the
+   * question or the proposal shown there, closed with it. While others are open the rest stays. By the thread's owner.
+   */
+  "page.dismiss": { sid: string; needId?: string; proposalId?: string };
   /** Withdraw a need that no longer matters. By the thread's own agent. */
   "need.withdraw": { needId: string; why?: string };
-  /** What a person said on home with the box's scope Everything (026 5.8): delivered to a thread the router picks, or a new one. */
-  say: { text: string };
+  /**
+   * What a person said and sent elsewhere (026 5.8, work 182): their actor picks the thread, or a new one. `from`: the
+   * thread they were in, and the last event they had read there. Answered at once; the `route` op (the reply's `opId`)
+   * then says where it went.
+   */
+  say: { text: string; from?: { sid: string; seq?: number } };
+  /** The actor's answer: `to` a thread, or a new one `under` one, or neither for a new top-level one. `refused` `too_late` past the deadline. */
+  "route.answer": { opId: string; to?: string; under?: string; why?: string };
+  /** The person's go for a message to a thread more people read (the op's `state` is `confirm`). */
+  "route.confirm": { opId: string };
+  /** The person's "not that": as `route.answer` says where, over what was chosen. */
+  "route.correct": { opId: string; to?: string; under?: string };
+  /**
+   * Arrange a person's threads, all of `items` as one op with one Undo. By their actor alone. `opId`: the `route` op
+   * whose message asked for it; without it nobody asked, and only a thread that just began outside the app, and nobody has placed, is put under another.
+   * Each change is answered on its own (`WorkEditResult`). `refused` `too_late` past the route's deadline.
+   */
+  "work.edit": { items: WorkEditItem[]; why: string; opId?: string };
+}
+
+/** One thread in a `work.edit`, and what is to be true of it: under which thread (null: the top level), its name, in Earlier or not, done or not. */
+export interface WorkEditItem {
+  thread: string;
+  under?: string | null;
+  title?: string;
+  earlier?: boolean;
+  done?: boolean;
+}
+export const WORK_EDIT_MAX = 50;
+
+/** What came of one change: `offered` waits for the person's word as a proposal; `refused` says why in `reason`. */
+export interface WorkEditResult {
+  thread: string;
+  change: "under" | "title" | "earlier" | "done";
+  result: "applied" | "offered" | "refused";
+  reason?: string;
 }
 
 /** The `value` of an applied mutation's reply, for those that answer with one a caller reads. */
 export interface MutationValues {
   "thread.attention": { needId: string };
   "thread.ready": { noteId: string };
-  /** Where it went (`sid`, `turnId`), whether that thread is new (`started`), and the `route` op that says why. */
-  say: { opId: string; sid: string; turnId: string; started: boolean };
+  /** The `route` op, whose `args` say where it went and why, once that is known. */
+  say: { opId: string };
+  "work.edit": { op: string | null; /** Whether the message it was for is answered by it. */ answered: boolean; items: WorkEditResult[] };
 }
 
 export type MutationName = keyof MutationArgs;
@@ -123,7 +171,6 @@ export const MUTATION_ROUTES: Record<MutationName, readonly [method: string, pat
   "thread.attention": ["PUT", "/work/threads/{sid}/attention"],
   "thread.writers": ["PUT", "/work/threads/{sid}/writers"],
   "thread.delete": ["DELETE", "/work/threads/{sid}"],
-  "page.set": ["PUT", "/work/threads/{sid}/page"],
   "track.create": ["POST", "/work/tracks"],
   "track.rename": ["PUT", "/work/tracks/{tid}/name"],
   "track.set_stand": ["PUT", "/work/tracks/{tid}/stand"],
@@ -145,7 +192,13 @@ export const MUTATION_ROUTES: Record<MutationName, readonly [method: string, pat
   undo: ["POST", "/work/ops/{opId}/undo"],
   "need.answer": ["POST", "/work/needs/{needId}/answer"],
   "need.withdraw": ["POST", "/work/needs/{needId}/withdraw"],
+  "page.set": ["PUT", "/work/threads/{sid}/page"],
+  "page.dismiss": ["POST", "/work/threads/{sid}/page/dismiss"],
   say: ["POST", "/work/say"],
+  "route.answer": ["POST", "/work/routes/{opId}/answer"],
+  "route.confirm": ["POST", "/work/routes/{opId}/confirm"],
+  "route.correct": ["POST", "/work/routes/{opId}/correct"],
+  "work.edit": ["POST", "/work/edits"],
 };
 
 /**

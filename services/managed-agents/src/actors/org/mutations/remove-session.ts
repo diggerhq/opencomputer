@@ -1,6 +1,7 @@
 // Removing a session and every row that names it.
 
 import { owed } from "../../../durable/outbox.js";
+import { leaveRoutes } from "../actor.js";
 import { removeForSession } from "../attachments.js";
 import { trackLeft } from "../legacy-projection.js";
 import type { SessionRec } from "../records.js";
@@ -19,6 +20,7 @@ export function removeSession(tx: Tx, s: SessionRec): void {
     forgetThing(tx, r.id);
   }
   for (const r of tx.sql.exec<{ id: string }>("SELECT id FROM proposal WHERE target = ?", s.id)) tx.remove("proposal", r.id);
+  leaveRoutes(tx, s.id);
   for (const r of tx.sql.exec<{ id: string }>("SELECT id FROM op WHERE session_id = ?", s.id)) tx.remove("op", r.id);
   for (const r of tx.sql.exec<{ id: string }>("SELECT id FROM need WHERE session_id = ?", s.id)) tx.remove("need", r.id);
   for (const r of tx.sql.exec<{ id: string }>("SELECT id FROM note WHERE session_id = ?", s.id)) tx.remove("note", r.id);

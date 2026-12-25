@@ -7,14 +7,13 @@ import type { Work } from './work.js';
 const ME = 'cs_0000000000000001';
 const page = {
   id: ME,
-  title: 'Login',
   sections: [
     { name: 'needs', rows: [] },
     { name: 'made', rows: [{ id: 'res_1', kind: 'file', title: 'before.png', state: null, createdAt: '2026-12-23T10:00:00.000Z', thread: null, visible: false, setBy: `agent:${ME}` }] },
   ],
 };
 const edit = async (call: Work['api']['call']) => {
-  const w: Work = { api: { call }, session: () => ({ id: ME }) };
+  const w: Work = { api: { call }, session: () => ({ id: ME }), role: () => null };
   return invoke(pageTools(w).find((t) => t.name === 'page_edit')!, { items: [{ id: 'res_1', visible: false }] }, { id: 'toolu_1' });
 };
 
@@ -26,7 +25,7 @@ describe('page_edit', () => {
       ['PUT', `/work/threads/${ME}/page`, { items: [{ id: 'res_1', visible: false }] }],
       ['GET', `/work/threads/${ME}/page`, undefined],
     ]);
-    expect(r.content[0].text).toBe('The page of "Login".\n\nMade:\nres_1  file  "before.png"  2026-12-23 10:00  not visible');
+    expect(r.content[0].text).toBe('Beside the conversation:\n\nMade:\nres_1  file  "before.png"  2026-12-23 10:00  not visible');
   });
 
   it('names what a refusal is about', async () => {

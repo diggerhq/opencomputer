@@ -23,11 +23,13 @@ import type { SecretRequest, SessionSecret } from "./secrets.js";
 import type { CalvinApiSessionStatus, CalvinHarness, CalvinRoleSpec, CalvinSessionAccess, CalvinSessionReport, CalvinSessionSpec } from "./session.js";
 import type { WorkspaceDefinition } from "./workspace.js";
 
-export const CALVIN_PROTOCOL_VERSION = 7;
+export const CALVIN_PROTOCOL_VERSION = 8;
 /** The oldest protocol a host may say in its hello; welcomed with min(its number, CALVIN_PROTOCOL_VERSION). */
 export const CALVIN_PROTOCOL_MIN = 6;
 /** The first protocol with the `ci-*` frames. */
 export const CALVIN_CI_PROTOCOL = 7;
+/** The first protocol whose host runs a person's actor (role `actor`, work 182): an older one would run it as a thread, with a shell. */
+export const CALVIN_ACTOR_PROTOCOL = 8;
 /** The close code of a host below CALVIN_PROTOCOL_MIN: it runs its self-update at once. */
 export const UPGRADE_REQUIRED = 4426;
 

@@ -22,6 +22,8 @@ import { type SessionLogRpc } from "../session-log/contract.js";
 import { type SlackRpc } from "../slack/contract.js";
 import { computerSessionId } from "../../host-protocol/session-key.js";
 import { memberId, mintId } from "../../ids/session-ids.js";
+import { begunOf, begunText, begunTold, begunTurn, ROUTE_DUE, routesDue } from "./actor.js";
+import { cursor } from "../../durable/cursor.js";
 import * as feeds from "./feed.js";
 import * as repositories from "./repository.js";
 import type { Fetch, StoredRepository, TokenMinter } from "./repository.js";
@@ -59,7 +61,7 @@ async function memberIds(access: unknown): Promise<CreateSession["access"]> {
 /** Every call Org makes out. A test replaces members of it. */
 export interface OrgOut {
   computer(machine: string): Pick<ComputerRpc, "start" | "stop" | "setAccess" | "setSurfaces" | "changed" | "accessCarry">;
-  log(sessionId: string): Pick<SessionLogRpc, "setAccess" | "accept" | "destroy">;
+  log(sessionId: string): Pick<SessionLogRpc, "setAccess" | "accept" | "destroy" | "events">;
   slack(): Pick<SlackRpc, "announce" | "notify">;
   live(): Pick<LiveRpc, "publish">;
   /** The usage row of a created session (D1 `session_creations`). */
@@ -163,8 +165,8 @@ export class OrgDurableObject extends DurableObject<OrgEnv> implements OrgRpc {
         const spec: StartSpec = {
           session,
           settings: session.settings,
-          // No session has a role any more (design 026): the start page and a track's agent are gone.
-          role: null,
+          // The only role left (design 026) is a person's actor's, whose runner gives it its own tools (org/actor.ts).
+          role: s.role === "actor" ? { name: "actor" } : null,
           ...(body.harness ? { harness: body.harness as string } : {}),
           ...(body.trace ? { trace: body.trace as string } : {}),
         };
@@ -221,6 +223,24 @@ export class OrgDurableObject extends DurableObject<OrgEnv> implements OrgRpc {
         if (from.length === 0) return;
         const cause = from.length === 1 ? `report:${from[0]}` : "platform:report";
         return this.send("SessionLog.accept", { sessionId, id: body.id, kind: "turn", body: { input: text, ifBusy: "queue" }, cause });
+      }
+      case "Actor.began": {
+        // Threads that began outside the app with no place: each one's first message, read from its log now (org/actor.ts).
+        const { actor, rows } = begunOf(sql, body.owner as string);
+        const said: string[] = [];
+        const told: string[] = [];
+        for (const b of actor ? rows : []) {
+          const page = await this.out.log(b.sessionId).events({ after: cursor.encode("e", [b.epoch, b.seq - 1]), limit: 1 }, platformPrincipal(this.org));
+          // Its log could not be read: with the next that begin.
+          if (!page.ok) continue;
+          told.push(b.sessionId);
+          const text = begunText(sql, b, page.events[0]);
+          if (text) said.push(text);
+        }
+        if (actor && said.length > 0) await this.send("SessionLog.accept", { sessionId: actor, id: body.id, kind: "turn", body: { input: begunTurn(sql, body.owner as string, said), ifBusy: "queue" }, cause: "platform:began" });
+        if (actor) begunTold(sql, body.owner as string, told, Date.now());
+        else for (const b of rows) sql.exec("DELETE FROM began WHERE session_id = ?", b.sessionId);
+        return;
       }
       case "Slack.notify": {
         const echo = work.echo(sql, body.n as number);
@@ -287,6 +307,11 @@ export class OrgDurableObject extends DurableObject<OrgEnv> implements OrgRpc {
             }
           }
         });
+        this.flush();
+      },
+      // The actor did not answer in time: what was sent elsewhere goes to a new thread.
+      [ROUTE_DUE]: () => {
+        transact(sql, Date.now(), (tx) => routesDue(tx));
         this.flush();
       },
       age: () => {
