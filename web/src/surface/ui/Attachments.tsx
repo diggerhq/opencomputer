@@ -7,6 +7,7 @@ import type { ItemAttachment } from '../store/transcript'
 import { formatBytes, isImage, SessionContext } from './attachment-rules'
 import { fileView } from './file-state'
 import { I } from './icons'
+import { ImageView } from './ImageView'
 import { useRow } from './use-row'
 
 // Files on messages (work 126): the chips under a composer while they upload,
@@ -152,7 +153,7 @@ export function MessageImage({ a, sending, alt }: { a: ItemAttachment; sending: 
       <Dialog open={open} onOpenChange={setOpen}>
         <DialogContent className="flex max-h-[90vh] max-w-[90vw] items-center justify-center bg-transparent p-0 shadow-none sm:max-w-[90vw]" showCloseButton={false}>
           <DialogTitle className="sr-only">{a.name}</DialogTitle>
-          <img src={url} alt={alt ?? a.name} className="max-h-[90vh] max-w-[90vw] rounded-lg object-contain" />
+          <ImageView src={url} alt={alt ?? a.name} className="max-h-[90vh] max-w-[90vw] rounded-lg" fitClassName="max-h-[90vh] max-w-[90vw]" />
         </DialogContent>
       </Dialog>
     </>

@@ -40,6 +40,7 @@ import {
 } from './sent-file'
 import { Mk } from './Mark'
 import { Rich } from './Rich'
+import { ImageView } from './ImageView'
 
 // ---- the diff as GitHub sends it, parsed and drawn by @pierre/diffs ----
 
@@ -1136,6 +1137,8 @@ function SentFile({ result }: { result: ResultRow }) {
   const html = file.data ? isHtmlFile(result.ref, file.data.text) : false
   const text = file.data?.text ?? null
   const url = file.data?.url ?? null
+  const image =
+    !file.isError && !!url && !!file.data?.blob.type.startsWith('image/')
   return (
     <>
       <Head back={thread?.title}>
@@ -1157,7 +1160,11 @@ function SentFile({ result }: { result: ResultRow }) {
       <div
         className={cn(
           'flex min-h-0 flex-1',
-          html ? 'flex-col' : 'items-center justify-center overflow-auto p-6',
+          html
+            ? 'flex-col'
+            : image
+              ? ''
+              : 'items-center justify-center overflow-auto p-6',
         )}
       >
         {file.isError ? (
@@ -1170,11 +1177,7 @@ function SentFile({ result }: { result: ResultRow }) {
         ) : !file.data || !url ? null : file.data.blob.type.startsWith(
             'image/',
           ) ? (
-          <img
-            src={url}
-            alt={name}
-            className="max-h-full max-w-full object-contain"
-          />
+          <ImageView src={url} alt={name} className="min-w-0 flex-1 p-4" />
         ) : html && text !== null ? (
           // A document of its own, with no scripts and no access to this page.
           <iframe
