@@ -1,0 +1,132 @@
+// bin/ws-snapshot.sh against real git (work 183): the commit it pushes to the thread mirror, what it leaves out, and
+// that nothing a session configured runs. The mirror is a local bare repository the remote Code.Storage URL is
+// rewritten to (environment configuration, which the script keeps); its remote comes through the real credential
+// helper and a token socket served as the host serves the helpers'.
+import { execFile, execFileSync } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { promisify } from 'node:util';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { tokenRelay } from '../host/tokens.js';
+import { createTelemetry } from '../telemetry/emitter.js';
+import { parseSnapshot } from '../host/sandbox/snapshots.js';
+
+const run = promisify(execFile);
+const script = path.resolve('bin/ws-snapshot.sh');
+const helper = path.resolve('bin/git-credential-slack-presence');
+const tmp = mkdtempSync(path.join(tmpdir(), 'ws-snapshot-'));
+const gitconfig = path.join(tmp, 'gitconfig');
+writeFileSync(gitconfig, '[user]\n\tname = check\n\temail = check@localhost\n[init]\n\tdefaultBranch = main\n');
+const base = { PATH: process.env.PATH, HOME: tmp, GIT_CONFIG_GLOBAL: gitconfig, GIT_CONFIG_NOSYSTEM: '1' };
+const git = (cwd: string, ...args: string[]) => execFileSync('git', args, { cwd, env: base, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+const REMOTE = 'https://acme.code.storage/threads-acct-acme-widgets-0123456789ab.git';
+const mirror = path.join(tmp, 'mirror.git');
+const clone = path.join(tmp, 'clones', 'widgets');
+const workspace = path.join(tmp, 'sessions', 'k1');
+const wt = path.join(workspace, 'widgets');
+const socket = path.join(tmp, 'token.sock');
+const asked: unknown[] = [];
+const relay = tokenRelay((m) => {
+  asked.push(m);
+  queueMicrotask(() => relay.answer({ id: m.id, result: { token: 'jwt', username: 't', remoteUrl: REMOTE, expiresAt: new Date(Date.now() + 3600_000).toISOString() } }));
+  return true;
+}, createTelemetry({ service: 'host', version: 'v', region: 'r', send: () => {} }));
+const server = relay.serveHelper(socket, () => ['acme/widgets']);
+const env = { ...base, SP_TOKEN_SOCKET: socket, GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: `url.${mirror}.insteadOf`, GIT_CONFIG_VALUE_0: REMOTE };
+const snapshot = async () => (await run(script, [workspace, 'T1-C1-1-1', 'widgets'], { env })).stdout;
+const inMirror = (...args: string[]) => git(mirror, ...args);
+
+beforeAll(async () => {
+  if (!server.listening) await new Promise((r) => server.once('listening', r));
+  git(tmp, 'init', '--quiet', '--bare', mirror);
+  mkdirSync(clone, { recursive: true });
+  mkdirSync(workspace, { recursive: true });
+  git(clone, 'init', '--quiet');
+  writeFileSync(path.join(clone, '.gitignore'), 'node_modules/\n.env\n');
+  writeFileSync(path.join(clone, 'a.txt'), 'a\n');
+  writeFileSync(path.join(clone, 'gone.txt'), 'gone\n');
+  git(clone, 'add', '-A');
+  git(clone, 'commit', '--quiet', '-m', 'first');
+  git(clone, 'remote', 'add', 'origin', 'https://github.com/acme/widgets.git');
+  git(clone, 'worktree', 'add', '--quiet', '-b', 'sp/k1', wt);
+});
+afterAll(() => void server.close());
+
+describe('ws-snapshot.sh', () => {
+  it('pushes HEAD as is when the worktree is clean, and touches no branch', async () => {
+    const head = git(wt, 'rev-parse', 'HEAD');
+    expect(await snapshot()).toBe(`1\tok\t${head}\t${head}\tsp/k1\t0\n`);
+    expect(inMirror('rev-parse', 'refs/threads/T1-C1-1-1')).toBe(head);
+    expect(inMirror('for-each-ref', '--format=%(refname)')).toBe('refs/threads/T1-C1-1-1');
+    expect(asked).toEqual([expect.objectContaining({ kind: 'thread-mirror', repos: ['acme/widgets'] })]);
+  });
+
+  it('pushes the worktree as one commit on HEAD: changes, deletions and new files, never ignored ones or big ones', async () => {
+    git(wt, 'commit', '--quiet', '--allow-empty', '-m', 'unpushed');
+    const head = git(wt, 'rev-parse', 'HEAD');
+    writeFileSync(path.join(wt, 'a.txt'), 'a\nchanged\n');
+    unlinkSync(path.join(wt, 'gone.txt'));
+    writeFileSync(path.join(wt, 'new file.txt'), 'new\n');
+    mkdirSync(path.join(wt, 'sub'));
+    writeFileSync(path.join(wt, 'sub', 's.txt'), 's\n');
+    symlinkSync('a.txt', path.join(wt, 'link'));
+    writeFileSync(path.join(wt, '.env'), 'SECRET=1\n');
+    mkdirSync(path.join(wt, 'node_modules'));
+    writeFileSync(path.join(wt, 'node_modules', 'x.js'), 'x\n');
+    writeFileSync(path.join(wt, 'big.bin'), Buffer.alloc(6 * 1024 * 1024, 1));
+    const status = git(wt, 'status', '--porcelain');
+
+    const [repo] = Object.values(parseSnapshot(await snapshot(), ['widgets']));
+    expect(repo).toMatchObject({ ok: true, head, branch: 'sp/k1', leftOut: 1 });
+    const snap = (repo as { snapshot: string }).snapshot;
+    expect(snap).not.toBe(head);
+    expect(inMirror('rev-parse', 'refs/threads/T1-C1-1-1')).toBe(snap);
+    expect(inMirror('rev-parse', `${snap}^`)).toBe(head);
+    expect(inMirror('ls-tree', '-r', '--name-only', snap).split('\n')).toEqual(['.gitignore', 'a.txt', 'link', 'new file.txt', 'sub/s.txt']);
+    expect(inMirror('show', `${snap}:a.txt`)).toBe('a\nchanged');
+    // The worktree, its index and its branch are as they were.
+    expect(git(wt, 'status', '--porcelain')).toBe(status);
+    expect(git(wt, 'rev-parse', 'HEAD')).toBe(head);
+  });
+
+  it('runs nothing a session configured: no filter, no rewritten remote, no credential helper', async () => {
+    const ran = path.join(tmp, 'ran');
+    writeFileSync(path.join(wt, '.gitattributes'), '* filter=planted\n');
+    git(clone, 'config', 'filter.planted.clean', `touch ${ran}; cat`);
+    git(clone, 'config', 'url.https://elsewhere.example/.insteadOf', 'https://acme.code.storage/');
+    git(clone, 'config', 'credential.helper', `!touch ${ran}`);
+    git(clone, 'config', 'core.fsmonitor', `touch ${ran}; false`);
+    try {
+      const [repo] = Object.values(parseSnapshot(await snapshot(), ['widgets']));
+      expect(repo).toMatchObject({ ok: true });
+      expect(existsSync(ran)).toBe(false);
+      expect(inMirror('ls-tree', '-r', '--name-only', 'refs/threads/T1-C1-1-1')).toContain('.gitattributes');
+    } finally {
+      for (const k of ['filter.planted.clean', 'url.https://elsewhere.example/.insteadOf', 'credential.helper', 'core.fsmonitor']) git(clone, 'config', '--unset', k);
+    }
+  });
+
+  it('skips a repository with no GitHub origin, and says why a push failed', async () => {
+    git(clone, 'remote', 'set-url', 'origin', 'https://acme.code.storage/memory-acct.git');
+    expect(await snapshot()).toBe('1\tok\tnone\t-\t-\t0\n');
+    git(clone, 'remote', 'set-url', 'origin', 'https://github.com/acme/widgets.git');
+    const out = (await run(script, [workspace, 'T1-C1-1-1', 'widgets'], { env: { ...env, GIT_CONFIG_VALUE_0: 'https://nowhere.example/x.git' } })).stdout;
+    expect(parseSnapshot(out, ['widgets']).widgets).toMatchObject({ ok: false, error: expect.stringMatching(/^fatal: unable to access/) });
+  });
+
+  it("the credential helper answers a mirror only for its repository, asked as such", async () => {
+    const get = (args: string[], p: string) =>
+      new Promise<string>((resolve) => {
+        const c = execFile(helper, args, { env });
+        let text = '';
+        c.stdout?.on('data', (d) => (text += d));
+        c.on('close', () => resolve(text));
+        c.stdin?.end(`protocol=https\nhost=acme.code.storage\npath=${p}\n\n`);
+      });
+    expect(await get(['thread-mirror', 'acme/widgets', 'get'], 'threads-acct-acme-widgets-0123456789ab.git')).toMatch(/^username=t\npassword=jwt\n/);
+    expect(await get(['get'], 'threads-acct-acme-widgets-0123456789ab.git')).toBe('');
+    expect(await get(['thread-mirror', 'acme/widgets', 'get'], 'memory-acct.git')).toBe('');
+    expect(await get(['thread-mirror', 'acme/widgets', 'store'], 'threads-acct-acme-widgets-0123456789ab.git')).toBe('');
+  });
+});

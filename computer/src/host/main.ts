@@ -265,6 +265,8 @@ async function onRunner(r: Runner, m: RunnerToHost) {
       return telemetry.relay(m.batch);
     case 'report':
       if (r.sandbox) m.report.forkPath = sandboxWorkspace(r.sandbox.record); // the runner says /workspace; the gateway keeps seeing host paths
+      // Work 183: busy, then not: a turn ended, and what it left in the worktrees goes to the thread mirror.
+      if (r.sandbox && r.key && r.report?.status === 'busy' && m.report.status !== 'busy') sandbox?.turnEnded(r.id);
       r.report = m.report;
       // A spare reports as it is claimed, before the host has it as the session's runner (startRunner forwards it then).
       return runners.get(r.key) === r && toGateway({ t: 'session', report: m.report });
