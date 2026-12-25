@@ -7,7 +7,6 @@ import {
   DialogDescription,
   DialogTitle,
 } from '@/components/ui/dialog'
-import { Kbd } from '@/components/ui/kbd'
 import { cn } from '@/lib/utils'
 import { useS, useSurface } from '../hooks'
 import { DraftChips } from './Attachments'
@@ -42,7 +41,7 @@ export function Palette() {
           variant="ghost"
           size="icon-sm"
           data-phone-only=""
-          className="text-muted-foreground absolute top-2 right-2 size-11"
+          className="text-muted-foreground absolute top-2.5 right-2.5 size-11"
           aria-label="Close"
           onClick={() => surface.setPalette(false)}
         >
@@ -116,7 +115,14 @@ function Open() {
   }, [waiting, found.settled, hits])
 
   const name = `“${text.trim().replace(/\s+/g, ' ')}”`
-  const count = hits.length ? `${hits.length} found` : !task && any && found.settled ? 'Nothing found' : ''
+  // Said only when the rows do not say it.
+  const note = found.unsearched
+    ? 'Search could not reach the server: only what the list holds is shown.'
+    : waiting
+      ? 'Looking…'
+      : any && !task && !hits.length && found.settled
+        ? 'No thread or result by that name.'
+        : null
   return (
     <div className="bg-popover text-popover-foreground flex size-full flex-col overflow-hidden max-[700px]:min-h-0">
       <div
@@ -126,7 +132,7 @@ function Open() {
         {...drop.handlers}
       >
         {/* On the column of the rows' marks, as the text is on theirs. */}
-        <span className="text-muted-foreground pointer-events-none absolute top-5 left-4 flex size-3.5 items-center justify-center" aria-hidden>
+        <span className="text-muted-foreground pointer-events-none absolute top-6 left-5 flex [&_svg]:size-4" aria-hidden>
           {I.search}
         </span>
         <ChatTextarea
@@ -159,52 +165,41 @@ function Open() {
             attach(files)
           }}
           onSend={() => (meta.current ? start(true) : enter())}
-          className="min-h-14 border-0 bg-transparent py-3.5 pr-4 pl-10 text-lg shadow-none focus-visible:ring-0 max-[700px]:pr-14 md:text-lg dark:bg-transparent"
+          className="min-h-16 border-0 bg-transparent py-4.5 pr-5 pl-12 text-lg shadow-none focus-visible:ring-0 max-[700px]:pr-16 md:text-lg dark:bg-transparent"
         />
-        <div className="px-2.5 pb-2 empty:hidden">
+        <div className="pr-5 pb-4 pl-10.5 empty:hidden">
           <DraftChips draftKey="new" ids={ids} />
         </div>
       </div>
       {any && (
         <div id={listId} role="listbox" aria-label="Found" className="flex min-h-0 flex-col border-t">
           {hits.length > 0 && (
-            <div className="max-h-[min(26.5rem,52vh)] min-h-0 [scrollbar-width:thin] overflow-y-auto px-2 max-[700px]:max-h-none">
+            // The rows fade into the space around them, so nothing has to be ruled off.
+            <div className="max-h-[min(28rem,52vh)] min-h-0 scroll-py-2 [scrollbar-width:thin] overflow-y-auto [mask-image:linear-gradient(transparent,black_0.5rem,black_calc(100%-0.5rem),transparent)] p-2 max-[700px]:max-h-none max-[700px]:pb-[max(0.5rem,env(safe-area-inset-bottom))]">
               <FoundList id={listId} found={found} sel={sel} onPick={go} />
             </div>
           )}
           {/* On a phone it is first: the keyboard covers the end of the list. */}
-          <div className={cn('px-2 py-1', hits.length > 0 && 'border-t max-[700px]:order-first max-[700px]:border-t-0 max-[700px]:border-b')}>
-            <Option id={`${listId}-${START}`} on={sel === START} onPick={() => start(false)} aside={<Kbd className="max-[700px]:hidden">⌘↩</Kbd>}>
-              <span className="text-muted-foreground flex size-3.5 flex-none items-center justify-center">{I.plus}</span>
+          <div className={cn('p-2', hits.length > 0 && 'pt-0 max-[700px]:order-first max-[700px]:pt-2 max-[700px]:pb-0')}>
+            {note && <p aria-hidden className="text-muted-foreground flex min-h-10 items-center pr-3 pl-10 text-sm">{note}</p>}
+            <Option
+              id={`${listId}-${START}`}
+              on={sel === START}
+              onPick={() => start(false)}
+              mark={I.plus}
+              aside={<span className="max-[700px]:hidden">{sel === START ? '⌘↩ to open it too' : '⌘↩'}</span>}
+            >
               <span className="min-w-0 truncate">
-                Start a thread {text.trim() && <span className="text-muted-foreground">{name}</span>}
+                {/* A task is read in the field: it is not said twice. */}
+                Start a thread {text.trim() && !task && <span className="text-muted-foreground">{name}</span>}
               </span>
             </Option>
           </div>
         </div>
       )}
-      <div className="text-muted-foreground flex items-center gap-4 border-t px-4 py-2 text-xs max-[700px]:mt-auto max-[700px]:pb-[max(0.5rem,env(safe-area-inset-bottom))]">
-        <span className="min-w-0 truncate">
-          {found.unsearched
-            ? 'Search could not reach the server: only what the list holds is shown.'
-            : waiting
-              ? 'Looking…'
-              : any && !task && !hits.length && found.settled
-                ? 'No thread or result by that name.'
-                : 'Finds threads and what they made, by name.'}
-        </span>
-        <span className="sr-only" role="status">
-          {count}
-        </span>
-        <span className="flex-1" />
-        <span className="flex flex-none items-center gap-1 max-[700px]:hidden">
-          <Kbd>↩</Kbd>
-          {hits.some((h) => h.id === sel) ? 'open' : 'start'}
-        </span>
-        <span className="flex flex-none items-center gap-1 max-[700px]:hidden">
-          <Kbd>⌘↩</Kbd>start and open
-        </span>
-      </div>
+      <span className="sr-only" role="status">
+        {note ?? (hits.length ? `${hits.length} found` : '')}
+      </span>
     </div>
   )
 }

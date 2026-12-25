@@ -121,6 +121,10 @@ describe('the ⌘K box', () => {
     press('Enter')
     await settle(() => fail())
     expect(calls.start).toHaveBeenCalledTimes(1)
+    act(() => store.setState({ palette: true }))
+    await type('zebra')
+    await settle(() => answer([]))
+    expect(document.querySelector('[role=status]')?.textContent).toBe('No thread or result by that name.')
   })
 
   it('does not search for a task, and Shift+Enter starts nothing', async () => {

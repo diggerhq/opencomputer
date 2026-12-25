@@ -1,5 +1,4 @@
 import { Fragment, useEffect, useRef, type ReactNode } from 'react'
-import { Kbd } from '@/components/ui/kbd'
 import { cn } from '@/lib/utils'
 import { when } from './day-label'
 import { spansOf } from './find-text'
@@ -16,14 +15,11 @@ export function FoundList({ id, found, sel, onPick }: { id: string; found: Found
       {found.threads.length > 0 && (
         <Group name="Threads">
           {found.threads.map((h) => (
-            <Option key={h.id} id={`${id}-${h.id}`} on={sel === h.id} onPick={() => onPick(h)} aside={when(h.at)}>
-              <span className="flex size-3.5 flex-none items-center justify-center">
-                <Mk mark={h.mark} />
-              </span>
+            <Option key={h.id} id={`${id}-${h.id}`} on={sel === h.id} onPick={() => onPick(h)} mark={<Mk mark={h.mark} />} aside={when(h.at)}>
               <span className="min-w-0 truncate">
                 <Hl text={h.name} words={found.words} />
               </span>
-              {h.within && <span className="text-faint max-w-2/5 flex-none truncate text-xs">{h.within}</span>}
+              {h.within && <span className="text-faint max-w-2/5 flex-none truncate text-xs max-[700px]:hidden">{h.within}</span>}
             </Option>
           ))}
         </Group>
@@ -31,10 +27,7 @@ export function FoundList({ id, found, sel, onPick }: { id: string; found: Found
       {found.made.length > 0 && (
         <Group name="Made">
           {found.made.map((h) => (
-            <Option key={h.id} id={`${id}-${h.id}`} on={sel === h.id} onPick={() => onPick(h)} aside={pullRef(h.result)}>
-              <span className="flex size-3.5 flex-none items-center justify-center">
-                <ResultIcon result={h.result} />
-              </span>
+            <Option key={h.id} id={`${id}-${h.id}`} on={sel === h.id} onPick={() => onPick(h)} mark={<ResultIcon result={h.result} />} aside={pullRef(h.result)}>
               <span className="min-w-0 truncate">
                 <Hl text={resultTitle(h.result)} words={found.words} />
               </span>
@@ -49,26 +42,25 @@ export function FoundList({ id, found, sel, onPick }: { id: string; found: Found
 
 function Group({ name, children }: { name: string; children: ReactNode }) {
   return (
-    <div role="group" aria-label={name} className="py-1">
-      <div className="text-muted-foreground px-2 py-1.5 text-xs font-medium" aria-hidden>
-        {name}
-      </div>
+    <div role="group" aria-label={name} className="not-first:mt-2">
       {children}
     </div>
   )
 }
 
-// One row: what it is, and at its end when or which. The one Enter takes says so.
+// One row: its mark, what it is, and at its end when or which. The one Enter takes is filled.
 export function Option({
   id,
   on,
   onPick,
+  mark,
   aside,
   children,
 }: {
   id: string
   on: boolean
   onPick: () => void
+  mark: ReactNode
   aside?: ReactNode
   children: ReactNode
 }) {
@@ -89,15 +81,13 @@ export function Option({
       onMouseDown={(e) => e.preventDefault()}
       onClick={onPick}
       className={cn(
-        'flex min-h-8 cursor-default items-center gap-2.5 rounded-md px-2 py-1.5 text-sm select-none max-[700px]:min-h-11',
+        'flex min-h-10 cursor-default items-center gap-3 rounded-lg px-3 py-2 text-sm select-none max-[700px]:min-h-12',
         on ? 'bg-row-selected text-strong' : 'hover:bg-row-hover',
       )}
     >
+      <span className="text-muted-foreground flex size-4 flex-none items-center justify-center [&_svg]:size-4">{mark}</span>
       {children}
-      <span className="text-faint ml-auto flex-none pl-2 text-xs tabular-nums" aria-hidden={on || undefined}>
-        {on && <Kbd className="max-[700px]:hidden">↩</Kbd>}
-        {aside && <span className={cn(on && 'min-[701px]:hidden')}>{aside}</span>}
-      </span>
+      {aside && <span className="text-faint ml-auto flex-none pl-3 text-xs tabular-nums">{aside}</span>}
     </div>
   )
 }
@@ -110,7 +100,7 @@ function Hl({ text, words }: { text: string; words: string[] }) {
       {spans.map(([from, to], i) => (
         <Fragment key={from}>
           {text.slice(i ? spans[i - 1][1] : 0, from)}
-          <mark className="text-strong rounded-[2px] bg-[color-mix(in_oklab,var(--live)_16%,transparent)]">{text.slice(from, to)}</mark>
+          <mark className="text-strong bg-transparent font-semibold">{text.slice(from, to)}</mark>
         </Fragment>
       ))}
       {text.slice(spans.length ? spans[spans.length - 1][1] : 0)}
