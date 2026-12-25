@@ -44,7 +44,7 @@ function liveOf(
     : undefined
   return {
     label: step ? present(step.title) : 'Thinking',
-    since: work?.at ?? null,
+    since: work?.since ?? null,
   }
 }
 
@@ -61,7 +61,7 @@ function clock(seconds: number): string {
 export function LiveStatus({ sid }: { sid: string }) {
   const convo = useConversation(sid)
   const live = liveOf(convo.items, convo.working)
-  // The work row's start. A new step does not change it, so the clock holds.
+  // When the turn began. A new step does not change it, so the clock holds.
   const since = live?.since ?? null
   const [now, setNow] = useState(() => Date.now())
   useEffect(() => {
@@ -85,9 +85,11 @@ export function LiveStatus({ sid }: { sid: string }) {
       >
         {live.label}
       </span>
-      <span className="text-faint text-meta shrink-0 tabular-nums">
-        {clock(elapsed)}
-      </span>
+      {since && (
+        <span className="text-faint text-meta shrink-0 tabular-nums">
+          {clock(elapsed)}
+        </span>
+      )}
     </div>
   )
 }
