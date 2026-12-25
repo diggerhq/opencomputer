@@ -537,6 +537,22 @@ html:has(.surface) [data-sonner-toaster] {
 @media (max-width: 700px) {
   html:has(.surface) [data-sonner-toaster] {
     --mobile-offset-bottom: calc(var(--foot, 4.5rem) + 0.5rem) !important;
+    --mobile-offset-left: 0.5rem !important;
+    --mobile-offset-right: 0.5rem !important;
+  }
+  /* The box's shape, and its button as the answers' (phone/kit.tsx). */
+  html:has(.surface) [data-sonner-toast][data-styled='true'] {
+    border-radius: var(--radius-xl);
+    padding: 0.375rem 0.375rem 0.375rem 0.875rem;
+    min-height: 3.5rem;
+  }
+  html:has(.surface) [data-sonner-toast][data-styled='true'] [data-button] {
+    background: color-mix(in oklab, var(--foreground) 9%, transparent);
+    color: var(--foreground);
+    border-radius: var(--radius-lg);
+    height: 2.75rem;
+    padding: 0 1rem;
+    font-size: var(--text-meta);
   }
 }
 html:has(.surface) pre {

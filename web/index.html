@@ -26,7 +26,7 @@
       var dark = stored
         ? stored === 'dark'
         : matchMedia(
-            '(prefers-color-scheme: dark), (max-width: 700px) and (pointer: coarse)',
+            '(prefers-color-scheme: dark), (max-width: 700px) and (hover: none)',
           ).matches
       document.documentElement.classList.toggle('dark', dark)
       // The browser's own bar goes with the page (useTheme.ts does it later).

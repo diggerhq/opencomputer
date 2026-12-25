@@ -68,9 +68,8 @@ export interface Kept {
   routesSeen: string[]
 }
 
-// What stands above the box of the thread the person lands in: this question, of several, and the box
-// itself focused, to write the answer.
-export type Landing = { need?: string; write?: boolean }
+// What stands above the box of the thread the person lands in: this question, of several.
+export type Landing = { need?: string }
 
 export interface State extends Kept {
   me: string

@@ -360,8 +360,6 @@ export function ThreadPane({ sid }: { sid: string }) {
         }
         above={<Tray key={sid} thread={thread} step={step} onTurn={setTurned} />}
         onSend={reply}
-        // Sent here to write the answer (a phone's home).
-        autoFocus={arrived?.write}
         onElsewhere={(text) => {
           surface.elsewhere(sid, text)
           document.querySelector<HTMLElement>(`[data-draft="t:${sid}"]`)?.focus()
@@ -475,8 +473,9 @@ export function ThreadPane({ sid }: { sid: string }) {
             </Button>
           </Tip>
         )}
-        {listHidden && <NewThread className="max-[700px]:h-9" />}
-        <InspectLink sid={sid} call={arrived?.call} seq={arrived?.at} />
+        {listHidden && !phone && <NewThread className="max-[700px]:h-9" />}
+        {/* A phone has it in the menu, and New thread on its home. */}
+        {!phone && <InspectLink sid={sid} call={arrived?.call} seq={arrived?.at} />}
         <MenuButton items={menu} />
       </div>
       {thread.results.length > 0 && (

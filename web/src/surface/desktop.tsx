@@ -18,7 +18,7 @@ document.documentElement.classList.toggle(
   'dark',
   stored
     ? stored === 'dark'
-    : matchMedia('(prefers-color-scheme: dark), (max-width: 700px) and (pointer: coarse)').matches,
+    : matchMedia('(prefers-color-scheme: dark), (max-width: 700px) and (hover: none)').matches,
 )
 
 async function host(): Promise<Host> {

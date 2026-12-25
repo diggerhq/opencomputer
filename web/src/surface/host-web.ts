@@ -127,8 +127,10 @@ export function socketChannel(url: string, protocols: string[]): Channel {
 // What every browser host shares: notifications from the page, links in a new tab.
 export function browserParts(): Pick<Host, 'notify' | 'badge' | 'openExternal' | 'onOpen'> {
   let open: Parameters<Host['onOpen']>[0] = () => {}
-  // Permission can only be asked from a gesture: the first click asks.
-  if (typeof Notification !== 'undefined' && Notification.permission === 'default')
+  // Permission can only be asked from a gesture: the first click asks. A phone is not asked: its
+  // browsers show no notification made by a page.
+  const phone = typeof matchMedia === 'function' && matchMedia('(max-width: 700px) and (hover: none)').matches
+  if (!phone && typeof Notification !== 'undefined' && Notification.permission === 'default')
     addEventListener('pointerdown', () => void Notification.requestPermission(), { once: true })
   return {
     notify(n) {

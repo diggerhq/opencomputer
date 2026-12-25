@@ -1,3 +1,4 @@
+import { flushSync } from 'react-dom'
 import { derive, type NeedRow } from '@opencomputer/sdk/computer'
 import { useHome, useList, useS, useSurface } from '../hooks'
 import { askLine, failureLine, ixOf, underView, type ThreadView } from '../store/views'
@@ -131,8 +132,11 @@ function NeedsYou({ r }: { r: derive.NeedsYouRow }) {
   const need = useS((s) => (r.kind === 'need' ? s.rows.need.get(r.id) : undefined))
   const session = useS((s) => s.rows.session.get(r.threadId))
   const ask = r.kind === 'ask' ? session?.asks.find((a) => a.id === r.id) : undefined
-  const open = (write = false) =>
-    surface.openThread(r.threadId, { at: r.atSeq, call: r.atCall }, r.kind === 'need' ? { need: r.id, write } : undefined)
+  const open = (write = false) => {
+    // iOS raises the keyboard only for a focus given within the tap: the thread is drawn at once.
+    flushSync(() => surface.openThread(r.threadId, { at: r.atSeq, call: r.atCall }, r.kind === 'need' ? { need: r.id } : undefined))
+    if (write) document.querySelector<HTMLElement>(`[data-draft="t:${r.threadId}"]`)?.focus({ preventScroll: true })
+  }
   const row = { from: path, at: since(r.since), onOpen: () => open() }
   if (need)
     return <Row {...row} mark="needs" text={r.what ?? need.what} acts={needChoices(need, (i) => answerNeed(need, { option: i }), open)} />

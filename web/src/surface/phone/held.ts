@@ -29,6 +29,9 @@ function go(key: string) {
   show()
 }
 
+// A line of a toast: enough to see it is the right one.
+const short = (s: string) => (s.length > 26 ? `${s.slice(0, 24).trimEnd()}…` : s)
+
 // Answers a row by its key, with Undo while it waits.
 export function useAnswer() {
   const surface = useSurface()
@@ -37,7 +40,7 @@ export function useAnswer() {
     waits.set(key, { send, timer: setTimeout(() => go(key), HOLD_MS) })
     show()
     surface.toast({
-      text: `Answered: ${label}`,
+      text: `Answered: ${short(label)}`,
       ms: HOLD_MS,
       undo: () => {
         // Too late: it went.

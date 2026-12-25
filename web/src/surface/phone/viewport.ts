@@ -1,4 +1,4 @@
-import { useLayoutEffect, type RefObject } from 'react'
+import { useEffect, useLayoutEffect, type RefObject } from 'react'
 
 // What a phone's keyboard leaves of the window (work 195). iOS lays the page out as if the keyboard
 // were not there and slides it up to show the field; Android makes the window shorter. Either way the
@@ -10,7 +10,8 @@ const FIELD = 'input, textarea, [contenteditable="true"]'
 const KEYBOARD_PX = 140
 
 export function useViewport(ref: RefObject<HTMLElement | null>) {
-  useLayoutEffect(() => {
+  // Not a layout effect: `ref` is an ancestor's, set after this component's own.
+  useEffect(() => {
     const el = ref.current
     const vv = window.visualViewport
     if (!el || !vv) return

@@ -46,7 +46,7 @@ export function Choices({ of }: { of: Choice[] }) {
           onClick={c.run}
           className={cn(
             'text-reading bg-foreground/[6%] active:bg-foreground/[16%] focus-visible:focus-ring flex min-h-11 min-w-0 flex-col justify-center px-3.5 py-2.5 leading-snug transition-colors duration-100 outline-none select-none focus-visible:-outline-offset-2',
-            row && of.length > 1 ? 'items-center text-center' : 'items-start text-left',
+            row && !c.quiet ? 'items-center text-center' : 'items-start text-left',
             c.pick && 'bg-foreground/[13%] text-strong font-medium',
             c.quiet && 'text-muted-foreground',
           )}

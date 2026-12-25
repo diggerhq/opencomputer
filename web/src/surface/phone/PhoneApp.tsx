@@ -52,6 +52,7 @@ function NewBox({ focus }: { focus: boolean }) {
     <Composer
       draftKey="new"
       placeholder="Start a new thread…"
+      // eslint-disable-next-line jsx-a11y/no-autofocus
       autoFocus={focus}
       onSend={(text) => void surface.start(text, { open: true, draftKey: 'new', settings: {} })}
     />
