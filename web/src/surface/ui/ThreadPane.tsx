@@ -17,6 +17,8 @@ import { Mk } from './Mark'
 import { Tip } from './Tip'
 import { Composer } from './Composer'
 import { NewThread } from './NewThread'
+import { HighlightBar } from './HighlightBar'
+import { PassageMarks } from './PassageMarks'
 import { Receipts } from './Receipts'
 import type { MenuItem } from './MenuButton'
 import { BackToList } from './BackToList'
@@ -283,6 +285,7 @@ export function ThreadPane({ sid }: { sid: string }) {
   // The rest of the thread's actions; Done, Bring back and Stop are on the line (ThreadLine).
   const menu = (): MenuItem[] => {
     const items: MenuItem[] = [
+      { label: 'Find in thread', onSelect: () => surface.openFind() },
       { label: 'Rename', onSelect: () => setRenaming(sid) },
     ]
     const targets = surface.targets(sid)
@@ -330,14 +333,16 @@ export function ThreadPane({ sid }: { sid: string }) {
   }
 
   const pane = (
-    <div className={cn(IN, side && 'flex-1')} data-pane="thread">
+    <div className={cn(IN, side && 'flex-1')} data-pane="thread" data-highlight={sid}>
+      <HighlightBar sid={sid} />
+      <PassageMarks sid={sid} />
       {dialog}
       <div
         className={cn(
           HD,
           'h-auto min-h-12 flex-wrap whitespace-normal',
-          // Room for the list's button, which a phone hides (BackToList stands in).
-          'in-data-[list=hidden]:pl-12 max-[700px]:in-data-[list=hidden]:pl-4',
+          // Room for the list's button and search, which a phone has elsewhere (BackToList stands in).
+          'in-data-[list=hidden]:pl-22.5 max-[700px]:in-data-[list=hidden]:pl-4',
         )}
       >
         <BackToList />

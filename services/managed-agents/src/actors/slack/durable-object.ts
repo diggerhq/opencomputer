@@ -8,6 +8,7 @@ import { DurableObject } from "cloudflare:workers";
 import { type AcceptResult } from "../session-log/contract.js";
 import { type SlackEcho } from "../org/contract.js";
 import { type BillingNotice, type BillingNoticeResult, type SlackGrant, type SlackRpc } from "./contract.js";
+import { POSTED_BY, POSTED_FOR } from "../../slack-api/posted-for.js";
 import { type Reply } from "../../durable/rpc-reply.js";
 import { type ActorEnv, logOf, orgOf, slackOf, computerOf } from "../addresses.js";
 import { alarms } from "../../durable/alarms.js";
@@ -1022,7 +1023,7 @@ export class SlackDurableObject extends DurableObject<SlackEnv> implements Slack
       threadTs: where.threadTs,
       messageTs: ts,
       userId: owner,
-      text: `Posted here for <@${owner}> by the session in ${source ? `<${source}|another thread>` : "another thread"}:\n${body}`,
+      text: `${POSTED_FOR} <@${owner}>${POSTED_BY}${source ? `<${source}|another thread>` : "another thread"}:\n${body}`,
       mentioned: false,
       channelType: "channel",
       receivedAt: Date.now(),

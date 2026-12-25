@@ -269,7 +269,7 @@ export function sandboxSpares(d: SpareDeps) {
     wake(); // the pool has one fewer: a refill that waited for the settle may not have to
     const { sdkSessionId: _transcript, forkPath: _fork, ...session } = spec; // a new home has no transcript; the runner's fork is /workspace
     const now = new Date().toISOString();
-    const record: SandboxRecord = { id, person: spec.owner.dir, key: spec.key, createdAt: now, usedAt: now, unclaimed: true };
+    const record: SandboxRecord = { id, person: spec.owner.dir, key: spec.key, ...(spec.sessionId && { sessionId: spec.sessionId }), createdAt: now, usedAt: now, unclaimed: true };
     const t00 = Date.now();
     d.records.write(record);
     const run = d.runRoot(id);

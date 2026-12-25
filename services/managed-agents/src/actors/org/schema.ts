@@ -28,6 +28,7 @@ export const FEED_TABLES = {
   need: ["id"],
   note: ["id"],
   arrangement: ["id"],
+  highlight: ["id"],
 } as const satisfies Record<string, readonly string[]>;
 export type FeedTable = keyof typeof FEED_TABLES;
 export const FEED_KINDS = Object.keys(FEED_TABLES) as FeedTable[];
@@ -124,7 +125,34 @@ export const STEPS: ((sql: Sql) => void)[] = [
   actorTables,
   // How a thread's page differs from its default (design 026 4.3, 6.2; work 176).
   addArrangement,
+  // Highlights (work 194): passages of a thread a person marked, which stay marked and which links name.
+  highlightTable,
+  // Links between threads (work 194, links.ts); the threads there already are read by the `links` alarm.
+  linkTables,
 ];
+
+/** The links' tables, none of them in the feed; `IF NOT EXISTS`, so `completeFolded` may run it too. */
+function linkTables(sql: Sql): void {
+  if (columnsOf(sql, "link").size > 0) return;
+  // `from_seq`: the message it is in, 0 for the summary. `grants`: the agent of `from_session` may read `to_session` for it.
+  sql.exec(`CREATE TABLE link (from_session TEXT NOT NULL, from_seq INTEGER NOT NULL, to_session TEXT NOT NULL, to_seq INTEGER, passage TEXT,
+     by TEXT NOT NULL, words TEXT NOT NULL, grants INTEGER NOT NULL, at INTEGER NOT NULL)`);
+  sql.exec("CREATE INDEX link_from ON link (from_session, at)");
+  sql.exec("CREATE INDEX link_to ON link (to_session, at)");
+  // How far each thread's messages were read. `want`: raised by each thing written since, 0 when all is read. `live`: 0 for one only the migration asked for, which waits.
+  sql.exec("CREATE TABLE linked (session_id TEXT PRIMARY KEY, cursor TEXT, want INTEGER NOT NULL DEFAULT 0, live INTEGER NOT NULL DEFAULT 0, tries INTEGER NOT NULL DEFAULT 0)");
+  sql.exec("INSERT INTO linked (session_id, want) SELECT id, 1 FROM session ORDER BY created_at");
+  if (sql.exec("SELECT 1 FROM linked LIMIT 1").length > 0) alarms.set(sql, "links", 0);
+}
+
+/** The highlight table; `IF NOT EXISTS`, so `completeFolded` may run it too. */
+function highlightTable(sql: Sql): void {
+  sql.exec(`CREATE TABLE IF NOT EXISTS highlight (id TEXT PRIMARY KEY, session_id TEXT NOT NULL, at_seq INTEGER NOT NULL, passage TEXT NOT NULL,
+     by TEXT NOT NULL, created_at INTEGER NOT NULL, ${FEED})`);
+  // The same words of the same message are highlighted once, whoever does it again.
+  sql.exec("CREATE UNIQUE INDEX IF NOT EXISTS highlight_passage ON highlight (session_id, at_seq, passage)");
+  sql.exec("CREATE INDEX IF NOT EXISTS highlight_feed ON highlight (version, audience)");
+}
 
 /** The columns of a thread's page on `session`; each only when missing, so `completeFolded` may run it too. */
 function addPage(sql: Sql): void {
@@ -274,6 +302,8 @@ export function completeFolded(sql: Sql): void {
   addPage(sql);
   actorTables(sql);
   addArrangement(sql);
+  highlightTable(sql);
+  linkTables(sql);
 }
 
 /** The actor's tables (work 182, org/actor.ts), none of them in the feed; `IF NOT EXISTS`, so `completeFolded` may run it too. */

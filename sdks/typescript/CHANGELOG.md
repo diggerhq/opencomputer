@@ -6,6 +6,12 @@
   4.3). Mutation `page.set` (`PUT /work/threads/{sid}/page`) takes
   `items`, which set what is `visible` on it, and the new row `arrangement` (`ArrangementRow`) says how a
   page differs from the default. The things themselves do not change.
+- `@opencomputer/sdk/computer`: a new feed kind, `highlight` (`HighlightRow`):
+  a passage of a message kept marked in its thread, by the message's `seq` and
+  its words. The mutation `highlight.set` marks one and takes it away.
+- A client that asks for a feed kind its stored cursor was not read for reads
+  the feed again from the start, once, showing what it holds until then. It
+  used to go on from the cursor, without the rows of that kind from before.
 
 ## 3.6.0
 

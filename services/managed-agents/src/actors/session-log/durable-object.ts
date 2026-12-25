@@ -27,7 +27,7 @@ import { gatewayTelemetry, type TelemetryEnv } from "../../telemetry/gateway.js"
 import { DurableObject } from "cloudflare:workers";
 
 import { alarms } from "../../durable/alarms.js";
-import { apiVia, byOf, isPerson, knows, mayRead, mayWrite, type Access, type Principal } from "../../auth/principal.js";
+import { apiVia, byOf, byOfActor, isPerson, knows, mayRead, mayWrite, type Access, type Principal } from "../../auth/principal.js";
 import { computerOf, liveOf, orgOf, type ActorEnv } from "../addresses.js";
 import { emitter } from "../../telemetry/log-emitter.js";
 import { cursor } from "../../durable/cursor.js";
@@ -135,7 +135,6 @@ const ACTOR_CAUSES = new Set(["platform:asked", "platform:began"]);
 const OCCURRENCES = new Set(["message.received", "ask.opened", "ask.closed", "turn.completed", "turn.failed", "turn.cancelled"]);
 const SWEEP_PURPOSE = "sweep";
 
-/** The `by` of an event's actor (spec 34.1), or null without one. */
 /** Why turn `id` ran: the cause its inbox entry was accepted with; null when no entry asked for it. */
 function causeOfTurn(sql: SqlStorage, id: string): string | null {
   return sql.exec<{ cause: string | null }>("SELECT cause FROM inbox WHERE id = ?", id).toArray()[0]?.cause ?? null;
@@ -150,12 +149,6 @@ function causeOf(p: Principal, said: string | undefined): string {
   if (p.kind === "platform") return said ?? "platform:system";
   if (p.kind === "agent") return `agent:${p.session ?? p.subject}`;
   return answersOne(said) ? said! : "person";
-}
-
-function byOfActor(actor: ApiEvent["actor"]): string | null {
-  if (!actor) return null;
-  if (actor.id === "platform" || actor.id === "system" || (actor.via as string) === "platform" || actor.via === "system") return "platform";
-  return actor.id.startsWith("cs_") ? `agent:${actor.id}` : `user:${actor.id}`;
 }
 
 /** Event `data` whose JSON is longer than this many bytes goes to R2. */
