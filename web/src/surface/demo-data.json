@@ -1571,7 +1571,7 @@
      "type": "message.completed",
      "actor": null,
      "data": {
-      "text": "Three threads are on it: the layout, the Stripe wiring, and the invoice e-mails."
+      "text": "Three threads are on it: [Draft the billing page layout](/t/cs_3pvsmyj1wb15ymvy), [Wire the billing API to Stripe](/t/cs_3spt93q49avhm70y) and [Send invoices by e-mail](/t/cs_demo0invoices0)."
      }
     },
     {
@@ -2193,7 +2193,7 @@
      "type": "message.completed",
      "actor": null,
      "data": {
-      "text": "Two questions before I write the templates: whose e-mails to send, and the address they come from."
+      "text": "Two questions before I write the templates: whose e-mails to send, and the address they come from. The page each e-mail links to is in [Draft the billing page layout](/t/cs_3pvsmyj1wb15ymvy?at=6)."
      }
     },
     {

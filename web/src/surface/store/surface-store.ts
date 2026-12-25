@@ -605,11 +605,26 @@ export function createSurface(o: SurfaceOptions) {
     dismissToast,
     // The address of a thread, for a person or an agent. It grants nothing.
     canLink: !!host.link,
+    linkOf(loc: Partial<Pick<Location, 'thread' | 'at' | 'call'>>): string | null {
+      return host.link && loc.thread ? host.link({ ...NOWHERE, ...loc }) : null
+    },
+    // PROTOTYPE (work 194): the address, and for where rich text is pasted, the thread's name linked to it.
     copyLink(loc: Partial<Pick<Location, 'thread' | 'at' | 'call'>>) {
       if (!host.link || !loc.thread) return
-      navigator.clipboard.writeText(host.link({ ...NOWHERE, ...loc })).then(
+      const url = host.link({ ...NOWHERE, ...loc })
+      const name = titleOf(loc.thread)
+      const esc = (t: string) => t.replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`)
+      const rich = () =>
+        navigator.clipboard.write([
+          new ClipboardItem({
+            'text/plain': new Blob([url], { type: 'text/plain' }),
+            'text/html': new Blob([`<a href="${esc(url)}">${esc(name)}</a>`], { type: 'text/html' }),
+          }),
+        ])
+      const done = typeof ClipboardItem === 'undefined' ? navigator.clipboard.writeText(url) : rich().catch(() => navigator.clipboard.writeText(url))
+      done.then(
         () => {
-          toast({ text: 'Link copied' })
+          toast({ text: `Link copied: ${name}` })
           trackLinkCopied('thread', loc.thread ?? undefined)
         },
         () => toast({ text: 'Could not copy the link', tone: 'error' }),

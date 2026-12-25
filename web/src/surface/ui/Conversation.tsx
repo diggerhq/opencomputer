@@ -38,6 +38,7 @@ import { at, following, type Seen } from './follow'
 import { Mk } from './Mark'
 import { MEASURE } from './pane-classes'
 import { PullLink } from './PullLink'
+import { ThreadLink, threadRef } from './links'
 import { Rich } from './Rich'
 import { Tip } from './Tip'
 
@@ -467,12 +468,13 @@ function UserTurn({ item }: { item: Extract<Item, { kind: 'user' }> }) {
   return (
     <div className="bg-foreground/7 dark:bg-muted/60 max-w-180 rounded-lg px-3.5 py-2.5">
       {(item.author || item.via) && (
-        <div className="text-muted-foreground text-meta">
+        // PROTOTYPE (work 194): a click on this line points at the whole message.
+        <div data-msg-line className="text-muted-foreground hover:text-foreground text-meta w-fit cursor-pointer">
           {[item.author, item.via].filter(Boolean).join(' · ')}
         </div>
       )}
       <SentFrom text={item.text} />
-      <div className={cn(pending && 'opacity-60')}>
+      <div data-msg-text className={cn(pending && 'opacity-60')}>
         {item.text && <Rich text={item.text} size="reading" />}
         {item.attachments && (
           <MessageAttachments
@@ -488,16 +490,15 @@ function UserTurn({ item }: { item: Extract<Item, { kind: 'user' }> }) {
   )
 }
 
-// PROTOTYPE: a message sent from another thread's box says which, and opens it.
+// PROTOTYPE: a message sent from another thread's box says which, as a link to it. One that
+// carries its own link back (a quote, Look at this: work 194) already says so in its text.
 function SentFrom({ text }: { text: string }) {
-  const surface = useSurface()
   const from = useS((s) => s.sentFrom[`${s.loc.thread}:${text}`])
-  const title = useS((s) => (from ? s.rows.session.get(from)?.title : null))
-  if (!from) return null
+  if (!from || text.includes(`/t/${from}`)) return null
   return (
-    <button type="button" className="text-muted-foreground hover:text-foreground text-meta mb-0.5 block" onClick={() => surface.openThread(from)}>
-      From <span className="underline underline-offset-2">{title || 'another thread'}</span>
-    </button>
+    <div className="text-muted-foreground text-meta mb-0.5">
+      From <ThreadLink id={from} at={null} />
+    </div>
   )
 }
 
@@ -720,9 +721,11 @@ function DayLine({ at }: { at: string }) {
 }
 
 // A link to one of the reader's pull requests is drawn as that result (work 118).
-const pullLink: MarkdownLink = (href, plain) => (
-  <PullLink href={href} plain={plain} />
-)
+// PROTOTYPE (work 194): a thread's address is drawn as that thread, by its name as it is now.
+const pullLink: MarkdownLink = (href, plain) => {
+  const ref = threadRef(href)
+  return ref ? <ThreadLink id={ref.id} at={ref.at} plain={plain} /> : <PullLink href={href} plain={plain} />
+}
 
 export function Conversation(props: {
   sid: string
@@ -940,6 +943,8 @@ function Transcript(props: {
                     key={it.key}
                     ref={v.measureElement}
                     data-index={it.index}
+                    data-msg={row.item?.kind === 'user' || row.item?.kind === 'agent' ? row.item.kind : undefined}
+                    data-time={row.item?.kind === 'user' || row.item?.kind === 'agent' ? row.item.at : undefined}
                     className={cn(
                       'absolute top-0 left-0 flex w-full flex-col',
                       it.index > 0 && 'pt-4',

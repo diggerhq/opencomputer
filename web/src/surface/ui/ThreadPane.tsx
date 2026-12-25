@@ -19,6 +19,7 @@ import { Tip } from './Tip'
 import { Composer } from './Composer'
 import { Receipts } from './Receipts'
 import { HighlightBar } from './HighlightBar'
+import { LinkMarks } from './LinkMarks'
 import { MenuButton, type MenuItem } from './MenuButton'
 import { BackToList } from './BackToList'
 import { ConnectCard } from './ConnectCard'
@@ -477,6 +478,7 @@ export function ThreadPane({ sid }: { sid: string }) {
           editing={renaming === sid}
           setEditing={(on) => setRenaming(on ? sid : null)}
         />
+        <LinkMarks sid={sid} />
         <span className="text-muted-foreground text-meta truncate select-text max-[700px]:hidden">
           {thread.done ? (
             <span className="inline-flex items-center gap-1">
