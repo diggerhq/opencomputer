@@ -90,7 +90,7 @@ describe("Org's transaction", () => {
 // ------------------------------------------------------------------ the actor, with fakes for the others
 
 import type { FeedFrame, FeedPush, OrgRpc, SummaryPub } from "../src/actors/org/contract.js";
-import type { Summary } from "../src/actors/session-log/contract.js";
+import type { EventsPage, EventsQuery, Summary } from "../src/actors/session-log/contract.js";
 import type { OrgDurableObject, OrgOut } from "../src/actors/org/durable-object.js";
 import type { StoredRepository, TokenMinter } from "../src/actors/org/repository.js";
 import type { Attachments } from "../src/attachments/store.js";
@@ -105,6 +105,8 @@ export type Fakes = {
   fetch?: (url: string, init: RequestInit) => Promise<Response>;
   /** The attachments' store (work 126); absent: none is bound. */
   attachments?: Attachments;
+  /** A session's events; absent: it has no log. */
+  events?: (sessionId: string, query: EventsQuery) => Promise<EventsPage>;
 };
 
 /** Run `fn` on the Org named `name`, every call out replaced by a recorder. */
@@ -113,8 +115,8 @@ export async function withActor<T>(name: string, fn: (org: OrgDurableObject, fak
     const org = instance as unknown as OrgDurableObject;
     const rec = (call: string) => async (...args: unknown[]) => void fakes.calls.push([call, ...args]);
     const out: OrgOut = {
-      computer: () => ({ start: rec("Computer.start"), stop: rec("Computer.stop"), setAccess: rec("Computer.setAccess"), changed: rec("Computer.changed"), accessCarry: async () => fakes.accessCarry ?? { accessDefault: null, apiAccessDefault: null } }),
-      log: () => ({ setAccess: rec("SessionLog.setAccess"), destroy: rec("SessionLog.destroy"), accept: async (p, entry) => (fakes.calls.push(["SessionLog.accept", entry, p]), { ok: true, id: entry.id, duplicate: false, outcome: { state: "waiting" } }) }),
+      computer: () => ({ start: rec("Computer.start"), stop: rec("Computer.stop"), setAccess: rec("Computer.setAccess"), setSurfaces: rec("Computer.setSurfaces"), changed: rec("Computer.changed"), accessCarry: async () => fakes.accessCarry ?? { accessDefault: null, apiAccessDefault: null } }),
+      log: (id) => ({ setAccess: rec("SessionLog.setAccess"), destroy: rec("SessionLog.destroy"), events: async (query) => (fakes.events ? fakes.events(id, query) : ({ ok: false, code: "not_found" } as never)), accept: async (p, entry) => (fakes.calls.push(["SessionLog.accept", entry, p]), { ok: true, id: entry.id, duplicate: false, outcome: { state: "waiting" } }) }),
       slack: () => ({ announce: async (child) => (fakes.calls.push(["Slack.announce", child]), { threadKey: "T1:C1:1.2" }), notify: rec("Slack.notify") }),
       live: () => ({ publish: async (stream, frame) => (fakes.calls.push(["Live.publish", stream, frame]), { head: "" }) }),
       created: rec("usage.created"),
@@ -229,7 +231,7 @@ describe("Org: session access (spec 36.2)", () => {
         expect((await org.access("cs_0000000000000040"))?.writers).toBe("members");
         await org.alarm();
         expect(sql.exec("SELECT purpose FROM _alarm WHERE purpose = 'accessCarry'")).toEqual([]);
-        expect(await org.settings(a)).toEqual({ apiAccessDefault: "org", ci: { enabled: false, overflow: true, overflowCapUsd: 50 } });
+        expect(await org.settings(a)).toEqual({ apiAccessDefault: "org", ci: { enabled: false, overflow: true, overflowCapUsd: 50 }, slackFiles: "copy" });
         await org.createSession(a, { id: "cs_0000000000000041", origin: slackOrigin });
         expect((await org.access("cs_0000000000000041"))?.writers).toEqual(["user:usr_a"]);
         // An explicit list is kept; an API session is unaffected.
@@ -239,7 +241,7 @@ describe("Org: session access (spec 36.2)", () => {
         fakes.accessCarry = { accessDefault: "open", apiAccessDefault: "owner" };
         sql.exec("INSERT INTO _alarm (purpose, at) VALUES ('accessCarry', 0)");
         await org.alarm();
-        expect(await org.settings(a)).toEqual({ apiAccessDefault: "org", ci: { enabled: false, overflow: true, overflowCapUsd: 50 } });
+        expect(await org.settings(a)).toEqual({ apiAccessDefault: "org", ci: { enabled: false, overflow: true, overflowCapUsd: 50 }, slackFiles: "copy" });
         expect(sql.exec("SELECT slack_access_default AS v FROM meta")).toEqual([{ v: "owner" }]);
       },
       fakes,
@@ -299,7 +301,7 @@ describe("Org: session access (spec 36.2)", () => {
       expect(fakes.calls.filter((c) => c[0] === "Computer.changed")).toEqual([]);
       expect(await org.setSettings(admin, { ci: whole })).toEqual({
         ok: true,
-        settings: { apiAccessDefault: "owner", ci: { enabled: true, overflow: false, overflowCapUsd: 120 } },
+        settings: { apiAccessDefault: "owner", ci: { enabled: true, overflow: false, overflowCapUsd: 120 }, slackFiles: "copy" },
       });
       expect(await org.ciSettings()).toEqual({ enabled: true, overflow: false, overflowCapUsd: 120 });
       expect((await org.forHost("ci-settings")).ci).toEqual({ enabled: true, overflow: false, overflowCapUsd: 120 });
@@ -316,10 +318,10 @@ describe("Org: session access (spec 36.2)", () => {
     await withActor("access-default", async (org) => {
       const a = member("usr_a", "access-default");
       const admin = { ...member("usr_boss", "access-default"), admin: true };
-      expect(await org.settings(a)).toEqual({ apiAccessDefault: "owner", ci: { enabled: false, overflow: true, overflowCapUsd: 50 } });
+      expect(await org.settings(a)).toEqual({ apiAccessDefault: "owner", ci: { enabled: false, overflow: true, overflowCapUsd: 50 }, slackFiles: "copy" });
       expect(await org.setSettings(a, { apiAccessDefault: "org" })).toMatchObject({ ok: false, code: "admin_required", status: 403 });
       expect(await org.setSettings(admin, { apiAccessDefault: "everyone" as never })).toMatchObject({ ok: false, code: "invalid_request", field: "apiAccessDefault" });
-      expect(await org.setSettings(admin, { apiAccessDefault: "org" })).toEqual({ ok: true, settings: { apiAccessDefault: "org", ci: { enabled: false, overflow: true, overflowCapUsd: 50 } } });
+      expect(await org.setSettings(admin, { apiAccessDefault: "org" })).toEqual({ ok: true, settings: { apiAccessDefault: "org", ci: { enabled: false, overflow: true, overflowCapUsd: 50 }, slackFiles: "copy" } });
       expect(await org.createSession(a, { id: SID })).toMatchObject({ ok: true, session: { access: { mode: "org", people: [] } } });
       expect(await org.getSession(member("usr_b", "access-default"), SID)).toMatchObject({ ok: true, session: { canManageAccess: false } });
       // A Slack session is its owner's whatever the default, and takes no `access`.
@@ -688,7 +690,7 @@ describe("Org: a thread under another, a pull request and the work reads", () =>
       await org.acceptPull({ url, state: "merged", checks: null, title: "Login PR", at: Date.now() });
       expect(sql.exec("SELECT done_by, outcome, done_at IS NOT NULL AS done FROM session WHERE id = ?", thread)).toEqual([{ done_by: "rule:pr-merged", outcome: "done", done: 1 }]);
       expect(sql.exec("SELECT state FROM result WHERE id = 'res_0001'")).toEqual([{ state: "merged" }]);
-      await org.acceptSummary(pub(thread, 2, { status: "running", lastSeq: 5 }, [{ epoch: 1, seq: 5, kind: "message.received", by: "user:usr_a", at: Date.now() }]));
+      await org.acceptSummary(pub(thread, 2, { status: "running", lastSeq: 5 }, [{ epoch: 1, seq: 5, kind: "message.received", by: "user:usr_a", at: Date.now() + 1 }]));
       expect(sql.exec("SELECT done_at FROM session WHERE id = ?", thread)).toEqual([{ done_at: null }]);
 
       // One wake, as one turn when it is due, saying whose turn ended and that a person wrote since.

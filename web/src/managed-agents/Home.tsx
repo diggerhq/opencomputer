@@ -244,13 +244,14 @@ export default function ProjectsHome({ list = false }: { list?: boolean }) {
   // seen a session or a project. Decided here, before any app shell.
   if (followArrival && usedBefore && !credit.settled && !planReturn.pending)
     return <Navigate to="/computer/work" replace />
-  if (paywalled && !credit.settled) return <WorkSkeleton />
+  if (paywalled && !credit.settled) return <WorkSkeleton wait="home" />
   if (paywalled && (credit.needsPlan || planReturn.pending))
     return <Onboarding />
   if (redirectToAutomations) {
     return <Navigate to="/automations" replace />
   }
-  if (followArrival && arrival === 'loading') return <WorkSkeleton />
+  if (followArrival && arrival === 'loading')
+    return <WorkSkeleton wait="home" />
   if (followArrival && arrival === 'onboarding') return <Onboarding />
   if (followArrival) return <Navigate to="/computer/work" replace />
 

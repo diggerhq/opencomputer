@@ -20,3 +20,14 @@ export function following(was: boolean, from: Seen, to: Seen): boolean {
   if (to.bottom <= 1 || (to.top > from.top && to.bottom < 24)) return true
   return was
 }
+
+/** How much of the view a message may take before its reply starts: a longer one shows its end. */
+const MESSAGE = 0.4
+
+// The still page: a message the person sends goes to the top of the view, and
+// the reply is written into the empty space below it. This is how tall the rows
+// must be, at least, for the end to be there: from the message, one view. While
+// the reply is shorter the end does not move, so following it moves nothing.
+export function stillHeight(message: { start: number; size: number }, view: number): number {
+  return message.start + Math.max(0, message.size - view * MESSAGE) + view
+}

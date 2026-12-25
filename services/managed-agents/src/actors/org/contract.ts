@@ -1,7 +1,8 @@
 // Org's contract (tracks and threads, spec 35 and 36.1): its RPC methods and the values they pass,
 // the session rows and feed rows the edge and other actors hold, and the limits both sides check.
 
-import type { Origin, Session, SessionAccess } from "../../api-objects/objects.js";
+import type { Origin, Session, SessionAccess, SessionSurface } from "../../api-objects/objects.js";
+import type { SurfaceSpec } from "../../ids/surface-ids.js";
 import type { Access, Principal } from "../../auth/principal.js";
 import type { Dead } from "../../durable/outbox.js";
 import type { Reply } from "../../durable/rpc-reply.js";
@@ -42,6 +43,8 @@ export interface SessionRow extends Session {
   thingSince: string | null;
   /** The id of the track this thread was, for the clients from before. */
   wasTrack: string | null;
+  /** What stands above its text box (mutations/page.ts); `at`: when the agent last said the summary holds; `hiddenAt`: since when a person has put it away. */
+  page: { summary: string | null; at: string | null; replies: string[]; hiddenAt: string | null };
 }
 
 /** A feed row: `{ kind, id, version, …the table's fields in camelCase }`. `audience` only between actors. */
@@ -74,7 +77,7 @@ export type DocRev = { trackId: string; sessionId: string; rev: number; by: stri
 
 export type MachineState = PublicComputerState;
 /** No longer written (design 026 6.1): a session is started with `role: null`. */
-export type RoleSpec = { name: "track"; trackId: string } | { name: "start" };
+export type RoleSpec = { name: "track"; trackId: string } | { name: "start" } | { name: "actor" };
 
 export interface CreateSessionBody {
   id?: string;
@@ -143,6 +146,8 @@ export interface SettingsEntry {
 export type SlackAccessDefault = "open" | "owner";
 export interface OrgSettings {
   apiAccessDefault: "owner" | "org";
+  /** People's Slack files (design 022, 5.3): copied into the store when the agent takes their turn (`copy`), or never (`link`). */
+  slackFiles: "copy" | "link";
   /** CI runners (work 168, org/ci-settings.ts). */
   ci: OrgCiSettings;
 }
@@ -155,7 +160,7 @@ export interface OrgCiSettings {
   overflowCapUsd: number;
 }
 /** `PATCH /settings`: any field, and any field of `ci`. */
-export type OrgSettingsPatch = { apiAccessDefault?: OrgSettings["apiAccessDefault"]; ci?: OrgCiSettings };
+export type OrgSettingsPatch = { apiAccessDefault?: OrgSettings["apiAccessDefault"]; slackFiles?: OrgSettings["slackFiles"]; ci?: OrgCiSettings };
 /** `GET /sessions`'s query, as today, plus `slackThread`. */
 export interface ListQuery {
   owner?: string;
@@ -239,6 +244,27 @@ export type MutateReply =
   | { protocol: 1; version: number; value?: unknown; opId?: string }
   | { error: { code: "refused" | "not_found" | "taken" | "conflict" | "idempotency_conflict" | "invalid_request" | "forbidden"; message?: string; reason?: string; [field: string]: unknown } };
 export type Overview = { tracks: unknown[]; threads: unknown[] };
+/** A thread's page, section by section, in the order it shows them. */
+export type Page = { id: string; title: string; sections: { name: "needs" | "threads" | "made"; rows: PageRow[] }[] };
+/** `thread`: the one it is from when that is not the page's own. `setBy`: who last set `visible`; null when nobody has. */
+export type PageRow = {
+  id: string;
+  kind: string;
+  title: string;
+  state: string | null;
+  createdAt: string | null;
+  thread: { id: string; title: string } | null;
+  visible: boolean;
+  setBy: string | null;
+};
+/**
+ * A link between two threads (links.ts). `thread`: the one at the other end, its title null when the caller may not read it.
+ * `fromSeq`: the message it was written in, null for the summary. `toSeq`, `passage`: the message and the words it leads to.
+ * `words`: the line it was written in. `by`: who wrote it; `agent` alone for one whose thread is not known.
+ */
+export type LinkRow = { thread: { id: string; title: string | null }; fromSeq: number | null; toSeq: number | null; passage: string | null; by: string; words: string; at: string };
+/** `out`: the links in the thread; `in`: those to it from threads the caller may read. The latest first. */
+export type ThreadLinks = { id: string; title: string; out: LinkRow[]; in: LinkRow[]; highlights: { seq: number; passage: string; by: string; at: string }[] };
 export type SlackEcho =
   | { kind: "refused"; threadKey: string; person: string; code: string }
   | { kind: "machine"; state: MachineState; threadKeys: string[] };
@@ -304,6 +330,10 @@ export interface OrgRpc {
   /** The merge (of `head`) or revert `p` is about to ask GitHub for, so the webhook of it is theirs and nobody else begins one; null: GitHub refused, it is off. */
   mergeIntent(p: Principal, id: string, intent: { head: string } | "revert" | null): Promise<Reply<object>>;
   overview(p: Principal): Promise<Overview>;
+  /** A thread's page as a person sees it (design 026 4.3); null when `p` may not see the thread. */
+  page(p: Principal, sessionId: string): Promise<Page | null>;
+  /** The links in a thread and to it, and its highlights (links.ts); null when `p` may not see the thread. */
+  links(p: Principal, sessionId: string): Promise<ThreadLinks | null>;
   /** tell_track, for a runner from before: the thread the caller is under. */
   trackAgent(p: Principal): Promise<string | null>;
   /** The `doc` row of the top-level thread above `id` (a `cs_`, or the `trk_` of the track it was); an agent cannot read it from the feed. */
@@ -321,7 +351,9 @@ export interface OrgRpc {
   /** SessionLog only, when it holds none. */
   access(sessionId: string): Promise<Access | null>;
   /** Computer only. */
-  forHost(machine: string): Promise<{ sessions: { sessionId: string; access: Access }[]; admins: string[]; knowledge: string | null; ci: OrgCiSettings }>;
+  forHost(machine: string): Promise<{ sessions: { sessionId: string; access: Access; surfaces: SessionSurface[] }[]; admins: string[]; knowledge: string | null; ci: OrgCiSettings }>;
+  /** SessionLog only: a surface a message was first written from (an API key's, `opc`'s), connected to the session (design 022 3.1). */
+  addSurface(sessionId: string, surface: SurfaceSpec): Promise<void>;
   /** The CI queue (work 168) only: the organization's CI settings. */
   ciSettings(): Promise<OrgCiSettings>;
   /** Computer only: whether a member (`usr_…`) is an admin, as Org last saw them (a session secret's owner rule in Slack). */
@@ -410,3 +442,7 @@ export interface RepositoriesQuery {
   installationId?: string;
   page?: number;
 }
+
+/** The cause of the turn that answers one need from its card: the message it brings answers no other (`rule:reply`). */
+export const answerCause = (needId: string): string => `answer:${needId}`;
+export const answersOne = (cause: string | null | undefined): boolean => cause?.startsWith("answer:") ?? false;

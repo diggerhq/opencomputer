@@ -67,7 +67,7 @@ function rig(o: { have?: ContainerInfo[]; homes?: string[]; fail?: Partial<Recor
         await step(`prepare ${id} ${names.join(',')}`, undefined);
         const record = { ...records.get(id)!, repos: Object.fromEntries(names.map((n) => [n, { branch: 'sp/C1-1-1', from: 'origin/main', base: 'abc' }])) };
         records.write(record);
-        return { record, addMs: 7 };
+        return { record, times: { addMs: 7, stale: 0, fetchFailed: 0, waitMs: 0, late: false, refreshAgeMs: 900 } };
       },
     },
     dial: o.dial ?? (async () => sock),
@@ -292,7 +292,7 @@ describe('sandbox start', () => {
     const ev = await t.events();
     expect(ev.filter((e) => e.event_name === 'runner.launched')).toHaveLength(1);
     expect(ev.find((e) => e.event_name === 'runner.launched')).toMatchObject({ outcome: 'completed', data: { 'container.mount_ms': 4, 'container.add_ms': 7 } });
-    expect(ev.find((e) => e.event_name === 'fork.done')).toMatchObject({ outcome: 'completed', data: { repos: 2 } });
+    expect(ev.find((e) => e.event_name === 'fork.done')).toMatchObject({ outcome: 'completed', data: { repos: 2, add_ms: 7, stale: 0, refresh_wait_ms: 0, refresh_age_ms: 900 } });
     expect(t.tm.dropped).toEqual({});
   });
 

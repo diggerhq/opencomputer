@@ -7,17 +7,16 @@
 
 import type { CreateSession, MergeFacts, OrgRpc, RevertFacts } from "../../actors/org/contract.js";
 import type { Principal } from "../../auth/principal.js";
-import { checksOf, deleteMergedBranch, findRevert, mergePull, openRevert, pullPub, readPull, type Failed, type RevertPull } from "../../edge/github-pull.js";
+import { deleteMergedBranch, findRevert, mergePull, openRevert, pullPub, readPull, type Failed, type RevertPull } from "../../edge/github-pull.js";
 import { pullAccess, type PullEnv } from "./pull-access.js";
 import { refusalOf, Reply } from "./reply.js";
 import { asObject, bodyOf } from "./request-body.js";
-import { timedDo } from "./request-facts.js";
 import { PATH_ID } from "./route-table.js";
 import { mutateReplyOf } from "./work-routes.js";
 
 type Person = CreateSession["person"];
 
-const WRITE = { contents: "write", pull_requests: "write", checks: "read" } as const;
+const WRITE = { contents: "write", pull_requests: "write" } as const;
 const SHA = /^[0-9a-f]{40}$/;
 /** A click older than this is not merged: one queued while offline should not land as a surprise. */
 const STALE_MS = 5 * 60_000;
@@ -52,7 +51,7 @@ type Call = {
 
 /** Org's record of what GitHub did: the mutation's reply. */
 function record(c: Call, name: "result.merge" | "result.revert", args: Record<string, unknown>, facts: { merge: MergeFacts } | { revert: RevertFacts }): Promise<Response> {
-  const done = timedDo(c.out.facts, c.org().mutate(c.p, { name, args, ...facts, ...(c.idem ? { idem: c.idem } : {}), ...(c.trace ? { trace: c.trace } : {}) }));
+  const done = c.org().mutate(c.p, { name, args, ...facts, ...(c.idem ? { idem: c.idem } : {}), ...(c.trace ? { trace: c.trace } : {}) });
   c.waitUntil?.(done.catch(() => undefined));
   return done.then((r) => mutateReplyOf(c.out, r));
 }
@@ -73,7 +72,7 @@ export async function resultMerge(c: Call): Promise<Response> {
   if (at !== undefined && at !== null && !(typeof at === "number" && Number.isFinite(at))) return out.error(400, "invalid_request", "at is a time in milliseconds.", { field: "at" });
   const args = { resultId: c.resultId, ...(typeof head === "string" ? { head } : {}), ...(typeof at === "number" ? { at } : {}) };
 
-  const started = await timedDo(out.facts, c.org().mergeStart(c.p, c.resultId, { name: "result.merge", args, ...(c.idem ? { idem: c.idem } : {}) }));
+  const started = await c.org().mergeStart(c.p, c.resultId, { name: "result.merge", args, ...(c.idem ? { idem: c.idem } : {}) });
   if (!started.ok) return refusalOf(out, started);
   // A retry of a request already answered: its reply, and GitHub is not asked again.
   if (started.replay) return mutateReplyOf(out, started.replay);
@@ -95,17 +94,15 @@ export async function resultMerge(c: Call): Promise<Response> {
   if (pr.draft) return refused(out, "draft", "The pull request is a draft.");
   if (typeof head === "string" && head !== sha) return refused(out, "changed", "The pull request changed since you looked.", { head: sha });
   if (pr.mergeable === false) return refused(out, "conflicts", `The pull request conflicts with ${base}.`);
-  const checks = await checksOf(github, sha);
-  if (checks.state === "failing") return refused(out, "checks_failing", `A check did not pass: ${checks.name}.`, { check: checks.name });
-  if (checks.state === "running") return refused(out, "checks_running", `Checks are still running: ${checks.name}.`, { check: checks.name });
+  // Checks are GitHub's to enforce: a required one refuses the merge below, and the rest never hold it back.
 
-  const intent = await timedDo(out.facts, c.org().mergeIntent(c.p, c.resultId, { head: sha }));
+  const intent = await c.org().mergeIntent(c.p, c.resultId, { head: sha });
   if (!intent.ok) return refusalOf(out, intent);
   const merged = await mergePull(github, number, commitMessage("Merged", c.person), sha);
   if (!merged.ok) {
     // No answer is not a refusal: GitHub may have merged, and then the webhook's merge is this person's.
     if (merged.status >= 500) return pull.unavailable();
-    await timedDo(out.facts, c.org().mergeIntent(c.p, c.resultId, null)).catch(() => undefined);
+    await c.org().mergeIntent(c.p, c.resultId, null).catch(() => undefined);
     if (merged.status === 409) return refused(out, "changed", "The pull request changed since you looked.");
     return refused(out, "blocked", merged.message);
   }
@@ -126,7 +123,7 @@ export async function resultRevert(c: Call): Promise<Response> {
   if (!PATH_ID.resultId!(c.resultId)) return out.error(404, "not_found", "No such result.");
   if (c.p.kind === "agent") return agentsDoNot(out);
   const args = { resultId: c.resultId };
-  const started = await timedDo(out.facts, c.org().mergeStart(c.p, c.resultId, { name: "result.revert", args, ...(c.idem ? { idem: c.idem } : {}) }));
+  const started = await c.org().mergeStart(c.p, c.resultId, { name: "result.revert", args, ...(c.idem ? { idem: c.idem } : {}) });
   if (!started.ok) return refusalOf(out, started);
   if (started.replay) return mutateReplyOf(out, started.replay);
   if (started.result.state !== "merged") return refused(out, "not_merged", "The pull request is not merged.");
@@ -134,10 +131,10 @@ export async function resultRevert(c: Call): Promise<Response> {
   if (pull instanceof Response) return pull;
   const { github } = pull;
 
-  const intent = await timedDo(out.facts, c.org().mergeIntent(c.p, c.resultId, "revert"));
+  const intent = await c.org().mergeIntent(c.p, c.resultId, "revert");
   if (!intent.ok) return refusalOf(out, intent);
   const giveUp = async (response: Response): Promise<Response> => {
-    await timedDo(out.facts, c.org().mergeIntent(c.p, c.resultId, null)).catch(() => undefined);
+    await c.org().mergeIntent(c.p, c.resultId, null).catch(() => undefined);
     return response;
   };
 

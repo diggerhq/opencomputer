@@ -26,9 +26,8 @@
 // session (work 046) arrive as `secrets` before deliveries and on change; see
 // session-secrets.ts for how they reach commands and stay out of Slack.
 // Work 084: with RunnerSpec.api or claim.api it is the session's API writer too (api/attach.ts).
-// SP_FAKE_SLACK=1 renders
-// to a fake client that prints every call; SP_SLACK_API_URL points the real
-// client at another Slack API base URL (a local fake, in dev checks).
+// SP_FAKE_SLACK=1 renders to a fake client that prints every call; SP_SLACK_API_URL points the real client
+// at another Slack API base URL (a local fake, in dev checks).
 
 import net from 'node:net';
 import './clean-env.js'; // first: before any module reads the environment
@@ -67,9 +66,11 @@ import type {
 import { log } from '../log.js';
 import { askKey, cloudApi } from './cloud.js';
 import { anchoredApi } from './anchor.js';
-import type { Work } from './work.js';
+import { redriveSent } from './sent-redrive.js';
+import { copyPersonFiles as copySlackFiles, withPersonFiles } from './slack-files.js';
+import { Page } from './page.js';
+import { type Work, workSession } from './work.js';
 import { endDevices } from './device.js';
-import { fileResult } from './work-tools.js';
 import { createTelemetry } from '../telemetry/emitter.js';
 import type { Dimensions } from '../telemetry/envelope.js';
 import { TIERS, tierOf } from '../tiers.js';
@@ -206,20 +207,24 @@ let exiting = false; // idle exit: new work cancels it
 let restarting = false; // !restart: exits after the turn, whatever arrives
 let quitting = false;
 const tasks = new RunningSubagents(); // reported; no idle exit until they end (work 084)
+let uploads = 0; // a shared file's uploads (design 022 5.1): the same
+const working = () => tasks.size + uploads;
 const out = (m: RunnerToHost) => send(host, m);
+let writes: string | undefined; // the `cs_` id this runner is the API writer of, once it is (`link`): said with every report, for a host that finds it running
 
 const report = (status: SessionReport['status'] = s!.isBusy ? 'busy' : 'idle'): SessionReport => ({
   key: ss!.key,
   status,
   sdkSessionId: s!.info.sdkSessionId,
   forkPath: s!.info.cwd,
-  runnerVersion: spec.version,
+  runnerVersion: spec.version, ...(process.env.SP_RUNNER_WIRE && { runnerWire: process.env.SP_RUNNER_WIRE }), // wire: host/release.ts
   model: s!.info.model,
   effort: s!.info.effort,
   speed: s!.info.speed,
   mode: s!.info.mode,
   ...(ss!.harness === 'codex' && { harness: 'codex' as const }), // absent for Claude: its report is unchanged
   ...(tasks.size > 0 && { subagents: tasks.size }), // absent: none (work 084)
+  ...(uploads > 0 && { uploads }),
 });
 const sendSpare = () => spare && out({ t: 'spare', spare: { id: spec.id!, ready: spare.ready, version: spec.version, kind: spare.kind } });
 
@@ -231,20 +236,23 @@ const previews = servedPreviews(env.SP_PREVIEW_SOCKET, {
 // tool call sends carries that call's anchor (design 026 5.1), from the tap of the session's API writer.
 const work: Work = {
   api: anchoredApi(cloudApi({ key: () => askKey(env.SP_TOKEN_SOCKET!) }), () => api?.api.tap.anchors),
-  session: () => {
-    if (!ss?.sessionId) throw new Error('this session has no id on the API yet');
-    return { id: ss.sessionId, role: ss.role, ...(isSlackSpec(ss) && ss.teamId && ss.threadTs && { slackThread: `${ss.teamId}:${ss.channel}:${ss.threadTs}` }) };
-  },
+  role: () => ss?.role,
+  session: () => workSession(ss),
 };
 const hooks: SessionHooks = {
   busy: (busy) => {
-    out({ t: 'report', report: report() });
+    out({ t: 'report', report: report(), writes });
     if (!busy) flushTelemetry(); // the turn row leaves before an idle exit can
-    if (!busy && ((exiting && !tasks.size) || restarting)) quit();
+    if (!busy && ((exiting && !working()) || restarting)) quit();
     else if (!busy) sub.idle(); // a turn refused its model: retried on the one below (work 077)
   },
   output: () => clearFeedback(),
-  work,
+  uploading: (d) => {
+    uploads += d;
+    out({ t: 'report', report: report(), writes });
+    if (exiting && !working() && !s?.isBusy) setImmediate(quit);
+  },
+  work, page: new Page(work),
   previews,
   ...(workspacesEnabled() && { checkout }),
   ...(depsAvailable() && { depsAdd: (p: string[]) => deps.add(p) }),
@@ -253,9 +261,9 @@ const hooks: SessionHooks = {
     if (!s!.isBusy) setImmediate(quit); // after the reply to this `!restart` goes out
   },
   event: (e) => {
-    if (e.t === 'task' && tasks.seen(e)) out({ t: 'report', report: report() }), exiting && !tasks.size && !s?.isBusy && setImmediate(quit);
+    if (e.t === 'task' && tasks.seen(e)) out({ t: 'report', report: report(), writes }), exiting && !working() && !s?.isBusy && setImmediate(quit);
     if (e.t === 'limit' && e.kind === 'credits') out({ t: 'out-of-credits' });
-    void sub.event(e);
+    void sub.event(e), hooks.page!.event(e);
     if (e.t === 'turn_ended' && e.reason === 'done') void retitle();
   },
   secrets,
@@ -272,7 +280,7 @@ let titled = false;
 let codex: Harness | undefined;
 async function retitle() {
   const sid = s?.info.sdkSessionId;
-  if (titling || titled || !sid || !s || !(s.thread.slack || api) || api?.api.renamed) return;
+  if (ss?.role?.name === 'actor' || titling || titled || !sid || !s || !(s.thread.slack || api) || api?.api.renamed) return;
   titling = true;
   const named = ss?.harness === 'codex' ? codex?.name?.(s.info.title) : nameSession(sid, s.info.cwd, s.info.title);
   const r = await Promise.resolve(named).finally(() => (titling = false));
@@ -331,8 +339,8 @@ function bind(b: Bound, kind?: HarnessKind) {
       speed: b.speed,
       sdkSessionId: b.sdkSessionId,
     },
-    isSlackSpec(b) ? makeClient(botToken) : new NullSurface((f) => fileResult(work, b.forkPath, f)),
-    () => out({ t: 'report', report: report() }),
+    isSlackSpec(b) ? makeClient(botToken) : new NullSurface(),
+    () => out({ t: 'report', report: report(), writes }),
     hooks,
     kind,
   );
@@ -348,7 +356,10 @@ async function link(b: Bound, a: RunnerApi | undefined = spec.api) {
   if (!a?.token || !s || api) return;
   // A suspend ends the session, so its devices stop first (device.ts endDevices). An idle exit or a restart
   // does not: Limrun's inactivity timeout ends an unused device, and the edge stops them when the thread is done.
-  api = await attachApi(a, s, { owner: b.owner, spec: b, redact: (t) => guard.redact(secrets.redact(t)), suspend: () => ((exiting = true), void endDevices(work).finally(quit)), slack: slackMessage, attachments: apiAttachments, refusal: () => sub.refusal(), telemetry });
+  api = await attachApi(a, s, { owner: b.owner, spec: b, redact: (t) => guard.redact(secrets.redact(t)), suspend: () => ((exiting = true), void endDevices(work).finally(quit)), slack: slackMessage, copyPersonFiles: (t) => void copySlackFiles(t, { cwd: () => s!.info.cwd, sessionId: () => ss?.sessionId, api: () => work.api, slackToken: () => botToken, dir: () => attachmentsOf(ss!), uploading: (d) => hooks.uploading?.(d) }), attachments: apiAttachments, refusal: () => sub.refusal(), telemetry });
+  writes = a.sessionId;
+  // Files shared before a stop whose store upload did not finish (design 022 5.1), off the turn.
+  void redriveSent(s.info.cwd, api.api.tap.files, work.api, (d) => hooks.uploading?.(d), (l) => s?.notes.add(l)).catch((e) => log.warn('send_file: re-drive failed:', e?.message ?? e));
   // A resume on a machine without them: the API attachments the conversation named come back at their paths, off the turn.
   if (b.sessionId) void restoreAttachments(b.sessionId, { api: work.api }, attachmentsOf(b)).catch((e) => log.warn('attachments: not restored:', e?.message ?? e));
 }
@@ -368,7 +379,7 @@ const spare = parked && new Spare(parked.prewarm, { changed: sendSpare, died: (w
  * claim is answered within ~40 ms, before any message goes in.
  */
 async function claim(b: Bound, a?: RunnerApi) {
-  if (b.harness === 'codex') return claimForCodex(b, a);
+  if (b.harness === 'codex' || b.role?.name === 'actor') return claimCold(b, a); // neither can use the parked process
   const p = spare?.take();
   if (!p || s) throw new Error(s ? 'already claimed' : 'no spare is parked');
   ensureSkills(b.forkPath); // project skills must be on disk before the claim scans them
@@ -382,23 +393,23 @@ async function claim(b: Bound, a?: RunnerApi) {
   });
   session.claimed(run, c?.parkedMs);
   await link(b, a);
-  out({ t: 'report', report: report() });
+  out({ t: 'report', report: report(), writes });
   // The first message is labelled with these; looked up now, they are cached by then.
   if (b.owner.slackUserId) void session.thread.nameOf(b.owner.slackUserId);
   void session.thread.where();
 }
 
-/** `claim` for a Codex session: the parked Claude Code goes, Codex starts now; the host sends the session's credentials next. */
-async function claimForCodex(b: Bound, a?: RunnerApi) {
+/** `claim` for a Codex session or a person's actor: the parked Claude Code goes, its own harness starts now. */
+async function claimCold(b: Bound, a?: RunnerApi) {
   if (!spare || s) throw new Error(s ? 'already claimed' : 'no spare is parked');
   const kind = await codexFor(b);
   spare.close();
-  sub.reset(); // the session's route comes next; the proxy's endpoint stays
+  if (kind) sub.reset(); // Codex's route comes next; the proxy's endpoint stays. Claude's came before the claim
 
   const session = bind(b, kind);
   session.prewarm();
   await link(b, a);
-  out({ t: 'report', report: report() });
+  out({ t: 'report', report: report(), writes });
   if (b.owner.slackUserId) void session.thread.nameOf(b.owner.slackUserId);
   void session.thread.where();
 }
@@ -460,7 +471,7 @@ async function handle(text: string, m: SlackTurn, from: SentFrom) {
   const files = [...(m.files ?? []), ...linkedFiles(linked)];
   const fetching = fetchAttachments(files, { slack: botToken }, attachmentsOf(ss), lateNotes);
   const atts = files.length ? turns.timed('attachments', fetching, { count: files.length }) : fetching;
-  await s.send(withLinked(text, linked), m.userId, atts, m.mentioned && m.mentionedInline ? 'inline' : m.mentioned, from, owner ? 'owner' : 'driver');
+  await s.send(withLinked(text, linked), m.userId, atts, m.mentioned && m.mentionedInline ? 'inline' : m.mentioned, withPersonFiles(m, from), owner ? 'owner' : 'driver');
   // The Slack actor set the status to `processing` on receipt. A reply that only
   // answered an open prompt starts no turn, and nothing would clear it.
   if (!s.isBusy) void s.setStatus('active');
@@ -544,7 +555,7 @@ async function onHost(m: HostToRunner) {
     case 'exit': // with `ms` (retired): its turn is interrupted, and it quits after `ms` even if busy, ending its own harness (the host may not signal it)
       exiting = true;
       if (m.ms !== undefined) void s?.interrupt().catch(() => {});
-      if (!s?.isBusy && !tasks.size) quit(); else if (m.ms !== undefined) setTimeout(quit, m.ms).unref();
+      if (!s?.isBusy && !working()) quit(); else if (m.ms !== undefined) setTimeout(quit, m.ms).unref();
       return;
   }
 }
@@ -584,7 +595,7 @@ const server = net.createServer((sock) => {
     deps.hostGone();
   });
   lines(sock, onHost);
-  if (s) out({ t: 'report', report: report() });
+  if (s) out({ t: 'report', report: report(), writes });
   else sendSpare();
   flushTelemetry();
 });

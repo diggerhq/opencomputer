@@ -6,7 +6,6 @@ import { computerOf, type ActorEnv } from "../../actors/addresses.js";
 import type { OrgRpc } from "../../actors/org/contract.js";
 import type { Principal } from "../../auth/principal.js";
 import type { Reply } from "./reply.js";
-import { timedDo } from "./request-facts.js";
 import { PATH_ID } from "./route-table.js";
 
 /** A path the relay takes: relative, no `..`, no empty part. */
@@ -29,18 +28,15 @@ export function workspaceRef(ref: string): string | null {
 export async function resultFile(request: Request, env: ActorEnv, p: Principal, resultId: string, org: () => OrgRpc, out: Reply): Promise<Response> {
   if (!PATH_ID.resultId!(resultId)) return out.error(404, "not_found", "No such result.");
   // `result` answers null unless `p` may see the result's session.
-  const row = await timedDo(out.facts, org().result(p, resultId));
+  const row = await org().result(p, resultId);
   if (!row || (row.type !== "file" && row.type !== "document")) {
     return out.error(404, "not_found", "This result is not a file in a workspace.");
   }
   const path = workspaceRef(row.ref);
   if (!path) return out.error(404, "not_found", "This result is not a file in a workspace.");
-  const session = await timedDo(out.facts, org().getSession(p, row.sessionId));
+  const session = await org().getSession(p, row.sessionId);
   if (!session.ok) return out.error(404, "not_found", "No such result.");
-  const r = await timedDo(
-    out.facts,
-    computerOf(env, session.session.machine).workspaceFile({ member: p.subject, sessionId: row.sessionId, path, ifNoneMatch: request.headers.get("if-none-match") }),
-  );
+  const r = await computerOf(env, session.session.machine).workspaceFile({ member: p.subject, sessionId: row.sessionId, path, ifNoneMatch: request.headers.get("if-none-match") });
   if (r.ok || r.status === 304) return r;
   const body = (await r.json().catch(() => null)) as { code?: unknown; message?: unknown; retryAfterMs?: unknown } | null;
   const code = typeof body?.code === "string" ? body.code : "unavailable";

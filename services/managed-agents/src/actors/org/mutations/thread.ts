@@ -4,6 +4,7 @@
 import { byOf, type Principal } from "../../../auth/principal.js";
 import { isPerson } from "../audience.js";
 import { parse } from "../parse-json.js";
+import { hasLink } from "../links.js";
 import { placeRefusal } from "../placement.js";
 import { chainOf, childrenOf, descendantsOf, readSession, threadOfTrack, type SessionRec } from "../records.js";
 import type { Tx } from "../tx.js";
@@ -26,13 +27,13 @@ export function threadOf(tx: Tx, p: Principal, sid: unknown): Thread | MutationR
   return { s };
 }
 
-const isRefusal = (v: unknown): v is MutationRefusal => typeof v === "object" && v !== null && (v as { ok?: unknown }).ok === false;
+export const isRefusal = (v: unknown): v is MutationRefusal => typeof v === "object" && v !== null && (v as { ok?: unknown }).ok === false;
 
 /** 19.2: "They own the session" for a member; the platform (a rule) always; never an agent. */
-const ownerOnly = (p: Principal, s: SessionRec): boolean => p.kind === "platform" || ownsSession(p, s);
+export const ownerOnly = (p: Principal, s: SessionRec): boolean => p.kind === "platform" || ownsSession(p, s);
 
 /** 19.2: "It is the agent's own session" (the platform too); never a member. */
-const ownAgent = (p: Principal, s: SessionRec): boolean => p.kind === "platform" || isOwnSession(p, s.id);
+export const ownAgent = (p: Principal, s: SessionRec): boolean => p.kind === "platform" || isOwnSession(p, s.id);
 
 // ------------------------------------------------------------------ thread.place
 
@@ -63,6 +64,7 @@ const threadPlace: MutationFn = (tx, p, args, edge) => {
   } else if (p.kind !== "platform") {
     if (!ownsSession(p, s) || (parent && !ownsSession(p, parent))) return refuse("not_found");
   }
+  if (parent?.role === "actor" || s.role === "actor") return refuse("not_found");
   const no = placeRefusal(tx.sql, s.id, parent?.id ?? null);
   // A move the copy from tracks carried was offered before there was a cap (proposal.ts).
   if (no && !(no === "too_deep" && edge.carried)) return refuse("refused", no);
@@ -150,14 +152,15 @@ const threadReady: MutationFn = (tx, p, args) => {
   return applied({ noteId });
 };
 
-/** A need's options as stored: at most NEED_OPTIONS_MAX, each a label and optionally what it leads to. Null when malformed. */
+/** A need's options as stored: at most NEED_OPTIONS_MAX, each a label and optionally what it leads to. Null when malformed, or a label holds a link to a thread. */
 function optionsOf(v: unknown): NeedOption[] | null {
   if (!Array.isArray(v) || v.length > NEED_OPTIONS_MAX) return null;
   const out: NeedOption[] = [];
   for (const o of v) {
     if (typeof o !== "object" || o === null) return null;
     const { label, then } = o as { label?: unknown; then?: unknown };
-    if (!isStr(label, 200) || !optStr(then, 500)) return null;
+    // Pressed, the label is the person's message: a link in it would be theirs (links.ts).
+    if (!isStr(label, 200) || !optStr(then, 500) || hasLink(label)) return null;
     out.push({ label, ...(typeof then === "string" && then !== "" ? { then } : {}) });
   }
   return out;

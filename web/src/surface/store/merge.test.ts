@@ -9,7 +9,7 @@ import type { Host } from '../host'
 import { NOWHERE } from '../host'
 import { mergeable, refusalOf, revertOf } from './pulls'
 import { opLines } from './transcript'
-import { resultDetail } from '../ui/result-text'
+import { pullRef, resultDetail } from '../ui/result-text'
 
 let fail: (f: Failure) => void = () => {}
 let feedRows: Row[] = []
@@ -174,5 +174,9 @@ describe('the line in the conversation', () => {
     expect(revertOf(pr({ state: 'merged', pull: { revert: { number: 8, url: 'u', merged: false, by: 'user:usr_me', at: 1, why: 'The revert conflicts with main.' } } }))).toEqual({ number: 8, merged: false, why: 'The revert conflicts with main.' })
     expect(resultDetail(pr({ state: 'merged', pull: { revert: { number: 8, url: 'u', merged: false, by: 'user:usr_me', at: 1, why: 'The revert conflicts with main.' } } }))).toContain('revert #8 open')
     expect(resultDetail(pr({ state: 'merged', pull: { revert: { number: 8, url: 'u', merged: true, by: 'user:usr_me', at: 1, why: null } } }))).toContain('reverted')
+  })
+  it('names the pull request by repository and number', () => {
+    expect(pullRef(pr())).toBe('r #7')
+    expect(pullRef(pr({ type: 'file', ref: 'notes.md' }))).toBeNull()
   })
 })

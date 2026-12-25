@@ -91,6 +91,10 @@ describe('hotPathMeter', () => {
         turn: 'tn_1',
         firstSignMs: 216,
         firstTextMs: 150,
+        // Sent at 100: the first text painted at 650, over at 760.
+        answerMs: 550,
+        doneMs: 660,
+        sent: { newThread: false },
         deltas: 2,
         deltasHidden: 0,
         lagN: 2,
@@ -234,6 +238,40 @@ describe('hotPathMeter', () => {
     expect(t.reports[0]).toMatchObject({ deltas: 1, lagN: 1 })
   })
 
+  it('times the answer of a reply that came whole, not of a subagent’s or an empty one', () => {
+    const t = setup(null)
+    const said = (data: object) => ({ ...event('message.completed'), data }) as unknown as ApiEvent
+    t.m.sent('cs_1', 'tn_1', { newThread: true, typingMs: 900 })
+    t.s.now = 1000
+    t.m.events([said({ text: 'found it', parentCallId: 'c1' }), said({ text: '' })])
+    t.paint(1010)
+    t.m.events([said({ text: 'Done.' })])
+    t.paint(2000)
+    t.m.events([event('turn.completed')])
+    t.paint(2010)
+    expect(t.reports[0]).toMatchObject({ answerMs: 2000, doneMs: 2000, sent: { newThread: true, typingMs: 900 } })
+  })
+
+  it('reports a sent turn with no answer, and gives none to a reply that came while the page was hidden', () => {
+    const t = setup(null)
+    t.m.sent('cs_1', 'tn_1')
+    t.hide(true)
+    t.m.delta('cs_1', delta({ text: 'a' }))
+    t.m.applied()
+    t.hide(false)
+    t.m.delta('cs_1', delta({ text: 'b', offset: 1 }))
+    t.m.applied()
+    t.paint(5000)
+    t.m.events([event('turn.completed')])
+    t.paint(5010)
+    expect(t.reports[0].answerMs).toBeUndefined()
+    expect(t.reports[0].doneMs).toBe(5000)
+    t.m.sent('cs_1', 'tn_2')
+    t.m.events([event('turn.failed', 'tn_2')])
+    t.paint(5020)
+    expect(t.reports[1]).toMatchObject({ turn: 'tn_2', doneMs: 0, deltas: 0 })
+  })
+
   it('keeps each hop to the turn’s latest deltas', () => {
     const t = setup({ offset: 0, rtt: 10 })
     for (let i = 0; i < HOP_SAMPLES + 100; i++) {
@@ -306,6 +344,9 @@ describe('hotPathMeter', () => {
       turn: 'tn_1',
       firstSignMs: 1,
       firstTextMs: 1,
+      answerMs: 1,
+      doneMs: 1,
+      sent: { newThread: true, typingMs: 1, prepareLeadMs: 1, prepareMs: 1, prepareWoke: true },
       deltas: 1,
       deltasHidden: 1,
       lagN: 1,

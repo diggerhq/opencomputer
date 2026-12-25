@@ -9,9 +9,6 @@
 // refusal is told, never worked around; every write carries the tool call's
 // id; each acts on the caller's own thread, never on another.
 
-import { createHash } from 'node:crypto';
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
-import path from 'node:path';
 import { z } from 'zod';
 import reviewJson from '../../schema/review.v1.json' with { type: 'json' };
 import { mintId } from '../session-ids.js';
@@ -45,7 +42,7 @@ export function workTools(w: Work): CalvinTool[] {
       'need_you',
       'Say this thread cannot go on with something until the person decides or does it: `what`, in one line, as they read it on their home. Call it before you end a turn that asks them to ' +
         'approve, choose or answer (a spec or plan to approve, a question): nothing else raises it, and a question left only in your reply goes unseen. ' +
-        `Give up to ${NEED_OPTIONS_MAX} \`options\` when the answer is a choice (each a short label and, optionally, what it leads to), \`recommend\` the one you would pick, and say in \`holds\` what waits on the answer. ` +
+        `Give up to ${NEED_OPTIONS_MAX} \`options\` when the answer is a choice (each a short label, without a link to a thread, and, optionally, what it leads to), \`recommend\` the one you would pick, and say in \`holds\` what waits on the answer. ` +
         'Do not go on with what it holds until they answer. You may have more than one open; each stays open until they answer or you withdraw it (withdraw_need). Returns the need\'s id.',
       {
         what: z.string().min(1).max(500).describe('One line: what you need from the person'),
@@ -94,7 +91,9 @@ export function workTools(w: Work): CalvinTool[] {
     ),
     tool(
       'propose_done',
-      'Say this thread\'s work is finished: it shows as finished, not confirmed, and the person marks it Done or tells you more. `outcome`: what was achieved, in one line. Done is theirs; you never mark it yourself.',
+      'Say this thread\'s work is finished: it shows as finished, not confirmed, and the person marks it Done or tells you more. ' +
+        'Finished is when the person can stop holding it, not when your part is: a pull request still to merge, a rollout to check or a question still open is work left, which the thread should keep showing. ' +
+        '`outcome`: what was achieved, in one line. Done is theirs; you never mark it yourself.',
       { outcome: z.string().min(1).max(500).optional().describe('One line: what was done') },
       ({ outcome }, call) =>
         answer('not proposed', async () => {
@@ -133,27 +132,4 @@ export function workTools(w: Work): CalvinTool[] {
     ),
   ];
   return tools as CalvinTool[];
-}
-
-/**
- * `send_file` on a session with no Slack surface (section 41): the file is a result on the thread,
- * which the dashboard reads from the workspace by its path. A file outside the workspace (the temp
- * directory, where render scripts write) is copied into `.sent/` at the workspace's root, beside
- * the repositories and in none of them, under its content's hash: sending it again is the same result.
- */
-export async function fileResult(w: Work, cwd: string, f: { path: string; title?: string; filename: string }): Promise<void> {
-  const ref = f.path.startsWith(`${cwd}/`) ? f.path.slice(cwd.length + 1) : await keep(cwd, f.path, f.filename);
-  const kind = /\.(md|mdx|txt|pdf|docx?|html?)$/i.test(f.filename) ? 'document' : 'file';
-  await mutate(w, 'result.add', { resultId: mintId('res'), sid: w.session().id, kind, ref, title: f.title ?? f.filename }, { key: `file:${kind}:${ref}` });
-}
-
-/** A copy of `file` in the workspace's `.sent/`; its path there, relative to `cwd`. */
-async function keep(cwd: string, file: string, filename: string): Promise<string> {
-  const data = await readFile(file);
-  const ref = path.join('.sent', createHash('sha256').update(data).digest('hex').slice(0, 16), filename);
-  await mkdir(path.dirname(path.join(cwd, ref)), { recursive: true });
-  // Kept for the dashboard, not the person's repository: git ignores the whole directory.
-  await writeFile(path.join(cwd, '.sent', '.gitignore'), '*\n');
-  await writeFile(path.join(cwd, ref), data);
-  return ref;
 }

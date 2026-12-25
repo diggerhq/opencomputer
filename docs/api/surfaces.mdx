@@ -1,0 +1,32 @@
+---
+title: "Surfaces"
+description: "Where a session is connected: the app, a Slack thread, opc or an API key; each message names the one it was typed on"
+---
+
+A surface is a place a session is connected to and read from. A session lists its surfaces in `surfaces`, oldest first; the app is always one of them.
+
+```json
+"surfaces": [
+  {"id": "sf_0123456789abcdef", "kind": "slack", "link": {"slack": {"team": "T0123", "channel": "C0123", "ts": "1767268800.000100"}, "client": null}, "since": "2026-01-01T12:00:00.000Z"},
+  {"id": "sf_fedcba9876543210", "kind": "app", "link": {"slack": null, "client": null}, "since": "2026-01-01T12:00:00.000Z"}
+]
+```
+
+| `kind` | Connected when | `link` |
+| --- | --- | --- |
+| `app` | Always | none |
+| `slack` | The session is started from a Slack thread, or posted to one | `slack`: the thread's `team`, `channel` and `ts` |
+| `opc` | The session is started from `opc`, or `opc` first writes into it | none |
+| `api` | The session is started with an API key, or the key first writes into it. One row per key | `client`: the API key's id |
+
+`kind` is open: a client must ignore kinds it does not know. A surface stays in the list once connected. `since` is when it was connected; for a session created before surfaces were recorded, it is the session's creation time.
+
+## A message's surface
+
+`message.received` carries `surfaceId`, the `id` of the surface the message was typed on. It is null when no surface sent the message: an agent's message, a schedule, a wake from a parent or a track. A person who wakes a session by giving it what it waited for (a secret, a connection) does so from its Slack thread, so that message carries the thread's id. Older events may lack the field or hold null.
+
+An id is `sf_` followed by 16 characters. It is stable for a session and a surface, so the same Slack thread or API key keeps its id.
+
+## Origin and actor
+
+`origin` says where the session was created and never changes; `surfaces` says where it is connected now. `Origin.type` and `Actor.via` say `app` for the web app. Sessions and events recorded earlier may say `dashboard`, which means the same; the sessions list's `origin` filter matches both.

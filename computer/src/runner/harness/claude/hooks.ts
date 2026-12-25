@@ -1,7 +1,8 @@
 // Claude Code's compaction hooks (work 068 §1): what it is told to keep, and
 // the summary's length on the way out, which the harness reports as a
-// `compaction` record (compaction.ts reads it); and the workspace
-// instructions a subagent gets (workspace-prompt.ts).
+// `compaction` record (compaction.ts reads it); the workspace
+// instructions a subagent gets (workspace-prompt.ts); and, as a turn is about
+// to end, the reminder to keep the summary above the text box (page.ts).
 
 import type { HookCallbackMatcher, HookEvent } from '@anthropic-ai/claude-agent-sdk';
 import { subagentWorkspaceHook } from './workspace-prompt.js';
@@ -22,10 +23,24 @@ export const KEEP_LIST = [
   'Drop tool output that can be read again.',
 ].join('\n');
 
-/** The harness's hooks: the compaction's keep-list in, the summary's length out; a subagent's workspace instructions (workspace-prompt.ts). */
-export function compactionHooks(onSummary: (chars: number) => void): Partial<Record<HookEvent, HookCallbackMatcher[]>> {
+/**
+ * The harness's hooks: the compaction's keep-list in, the summary's length out; a subagent's workspace instructions
+ * (workspace-prompt.ts). `remind` is given a turn's last message and says what to ask before it ends, once a turn.
+ */
+export function harnessHooks(onSummary: (chars: number) => void, remind?: (last?: string) => Promise<string | undefined>): Partial<Record<HookEvent, HookCallbackMatcher[]>> {
   return {
     SubagentStart: [subagentWorkspaceHook()],
+    Stop: [
+      {
+        hooks: [
+          async (input) => {
+            if (input.hook_event_name !== 'Stop' || input.stop_hook_active) return {};
+            const reason = await remind?.(input.last_assistant_message);
+            return reason ? { decision: 'block' as const, reason } : {};
+          },
+        ],
+      },
+    ],
     PreCompact: [{ hooks: [async () => ({ systemMessage: KEEP_LIST })] }],
     PostCompact: [
       {

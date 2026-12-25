@@ -51,6 +51,20 @@ export interface SessionRow extends RowBase<"session">, Omit<Session, "id"> {
   thingSince?: string | null;
   /** The id of the track this thread was made from (`trk_…`), for old links and old callers. */
   wasTrack?: string | null;
+  /** What stands above its text box; absent on a row from a server without it. */
+  page?: ThreadPage;
+}
+
+/** What the thread's agent keeps above the text box (`page.set`). */
+export interface ThreadPage {
+  /** Where the thread stands, in a small subset of markdown. */
+  summary: string | null;
+  /** When the agent last wrote it, or said it still holds. */
+  at: string | null;
+  /** Up to three replies a person can press to send. */
+  replies: string[];
+  /** Since when a person has put it away (`page.dismiss`); null once the agent has something new. */
+  hiddenAt: string | null;
 }
 
 /** Where a need, a note, a result or a proposal was raised (design 026 5.1): written by the runner, never by the model. */
@@ -64,11 +78,15 @@ export interface Anchor {
 
 export type NeedState = "open" | "answered" | "withdrawn" | "void";
 
-/** How a need was answered: `option` an index into its options; `via` a pressed choice (`need.answer`) or a message in the thread. */
+/**
+ * How a need was closed by a person: `option` an index into its options; `via` a pressed choice or words (`need.answer`,
+ * or a message in the thread), or `dismiss` on a `void` one put away unanswered (`told` once the agent heard of it).
+ */
 export interface NeedAnswer {
   option?: number;
   text?: string;
-  via: "choice" | "reply";
+  via: "choice" | "reply" | "dismiss";
+  told?: true;
 }
 
 /** A question that holds something until a person answers it or its thread withdraws it (design 026 5.2). `id` is `nd_…`. */
@@ -94,6 +112,31 @@ export interface NoteRow extends RowBase<"note">, Anchor {
   what: string;
   /** The result it points at. */
   resultId: string | null;
+  createdAt: string;
+}
+
+/**
+ * How one thing sits on a thread's page, where that is not the default (design 026 4.3): no row, visible.
+ * The page's, not the thing's: another page may show it differently. `id` is `<sessionId>:<thing>`.
+ */
+export interface ArrangementRow extends RowBase<"arrangement"> {
+  /** The thread whose page it is. */
+  sessionId: string;
+  /** The thing's id: a result's. */
+  thing: string;
+  visible: boolean;
+  /** Who last set it; null once that is undone. */
+  setBy: By | null;
+}
+
+/** A passage of a thread someone marked (`highlight.set`), which stays marked for everyone who sees the thread. `id` is `hl_…`. */
+export interface HighlightRow extends RowBase<"highlight"> {
+  sessionId: string;
+  /** The event the passage is in. */
+  atSeq: number;
+  /** Its words, or their start and end around `…` when it is long. */
+  passage: string;
+  by: By;
   createdAt: string;
 }
 
@@ -220,7 +263,7 @@ export interface MachineRow extends RowBase<"machine"> {
 export interface OpRow extends RowBase<"op"> {
   at: number;
   by: By;
-  /** A mutation's name, or `route`: where what was said on home went (design 026 5.8). */
+  /** A mutation's name; `route`, where a message sent Elsewhere went (work 182); or `link`, two threads that concern each other. */
   name: MutationName | "route";
   args: Record<string, unknown>;
   inverse: unknown;
@@ -236,8 +279,8 @@ export interface OpRow extends RowBase<"op"> {
   undoneBy: string | null;
 }
 
-export type Row = SessionRow | PlaceRow | TrackRow | NeedRow | NoteRow | ResultRow | ProposalRow | DocRow | ReadRow | PrefRow | MachineRow | OpRow;
+export type Row = SessionRow | PlaceRow | TrackRow | NeedRow | NoteRow | HighlightRow | ArrangementRow | ResultRow | ProposalRow | DocRow | ReadRow | PrefRow | MachineRow | OpRow;
 export type RowKind = Row["kind"];
 export type RowOf<K extends RowKind> = Extract<Row, { kind: K }>;
 
-export const ROW_KINDS = ["session", "place", "track", "need", "note", "result", "proposal", "doc", "read", "pref", "machine", "op"] as const satisfies readonly RowKind[];
+export const ROW_KINDS = ["session", "place", "track", "need", "note", "highlight", "arrangement", "result", "proposal", "doc", "read", "pref", "machine", "op"] as const satisfies readonly RowKind[];
