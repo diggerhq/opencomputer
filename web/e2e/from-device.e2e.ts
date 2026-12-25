@@ -217,8 +217,12 @@ test('the off switch removes the worker and all it held', async ({ page }) => {
   live = { html: live.html, worker: await compiled('worker-off') }
   await open(page)
   await expect.poll(() => gone(page)).toEqual([0, 0])
+  // The page opened from the device registers `/sw.js` once it has started (page.ts):
+  // that brings back the registration just removed, with the off worker already active.
+  await page.waitForTimeout(6000)
   await open(page)
   expect(await from(page)).toBe('network')
+  await expect.poll(() => gone(page)).toEqual([0, 0])
 })
 
 test('a server that has no worker ends it too, as after a rollback', async ({ page }) => {
