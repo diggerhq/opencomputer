@@ -148,6 +148,30 @@ destination must behave identically if it never ran. The moment correctness
 depends on the optimization having happened, it's a bug waiting for a slow
 network.
 
+## Craft: quiet, deliberate, from tokens
+
+The interface should feel made with care, and most of that care is removal.
+Values live in the tokens in `web/src/index.css` and in shared variants, never
+as one-offs.
+
+1. **Removal first.** A refinement says what it takes away before it says what
+   it adds.
+2. **One edge per shape.** Use a fill or a border, never both. Draw a line only
+   where alignment and space cannot do the work.
+3. **Weight follows importance, not the container.** A short message is a
+   small shape; empty width is not emphasis.
+4. **Align to the text edge.** Tables, rows and headings share the left edge of
+   the text they sit in.
+5. **Motion explains a change of place; a change of state is instant.**
+   Toggles, hover-in and selection happen at once. Something that moves, like a
+   sent message, travels from where it was.
+6. **Only transform and opacity animate.** An animation lasts at most 300ms,
+   never delays an action, and has a reduced-motion path.
+7. **Sizes come from tokens, in rem.** One-off pixel sizes break text zoom and
+   drift apart.
+8. **Figures read as figures.** Numbers are tabular and right-aligned in
+   columns.
+
 ## Separate mechanical change from behavioral change
 
 A reskin is not a refactor and a refactor is not a feature. Bundling them hides
