@@ -14,11 +14,13 @@ describe('runnerTokens', () => {
     dir = mkdtempSync(path.join(os.tmpdir(), 'runner-api-'));
     const file = path.join(dir, 'state', 'runner-api.key');
     const a = runnerTokens(file);
+    expect(a.known).toBe(false); // made now: no runner found has a token under it
     expect(statSync(file).mode & 0o777).toBe(0o600);
     expect(statSync(path.dirname(file)).mode & 0o777).toBe(0o700);
     const token = a('beef', S);
     expect(token).toHaveLength(43);
     const b = runnerTokens(file); // the host after it
+    expect(b.known).toBe(true);
     expect(b('beef', S)).toBe(token);
     expect(b('beee', S)).not.toBe(token);
     expect(b('beef', 'cs_0000000000000002')).not.toBe(token);
@@ -30,8 +32,18 @@ describe('runnerTokens', () => {
     const file = path.join(dir, 'runner-api.key');
     const token = runnerTokens(file)('beef', S);
     writeFileSync(file, 'short');
-    expect(runnerTokens(file)('beef', S)).not.toBe(token);
+    const c = runnerTokens(file);
+    expect(c.known).toBe(false);
+    expect(c('beef', S)).not.toBe(token);
     expect(Buffer.from(readFileSync(file, 'utf8'), 'base64url')).toHaveLength(32);
     expect(runnerTokens(file)('beef', S)).toBe(runnerTokens(file)('beef', S));
+  });
+
+  it('a key that cannot be saved is used for this host only, and says so', () => {
+    dir = mkdtempSync(path.join(os.tmpdir(), 'runner-api-'));
+    writeFileSync(path.join(dir, 'file'), '');
+    const t = runnerTokens(path.join(dir, 'file', 'runner-api.key')); // its directory cannot be made (2026-12-25: /data is root's)
+    expect(t.known).toBe(false);
+    expect(t('beef', S)).toBe(t('beef', S));
   });
 });
