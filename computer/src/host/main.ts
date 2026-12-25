@@ -328,7 +328,7 @@ const api = apiHost({ dataDir: HOST_DATA, stateDir: path.join(HOST_DATA, 'host-a
   send: (m) => link.open && (link.send(m), true), buffered: () => link.buffered, start: startSession, retire: retireRunner,
   // A runner of the session the API side does not hold (kept across a restart) is retired too when the session's epoch moves on.
   retireSession: async (sessionId, key, skip) => {
-    const found = [...runners.values()].filter((r) => !skip.has(r.id) && (api.sessionOf(r.id) === sessionId || (!!key && r.key === key)));
+    const found = [...runners.values()].filter((r) => !skip.has(r.id) && (api.sessionOf(r.id) === sessionId || r.key === sessionId || (!!key && r.key === key)));
     await Promise.all(found.map((r) => retireRunner(r.id, r)));
     return found.map((r) => r.id);
   },

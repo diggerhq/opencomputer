@@ -307,6 +307,39 @@ describe('epoch adoption (recovery-fix)', () => {
     await t.a.stop();
   });
 
+  it('a host just restarted, its journal locked by a runner it does not know: the held start names the session, a stop that failed is tried again, and the start runs', async () => {
+    const ref: { t?: Awaited<ReturnType<typeof outage>> } = {};
+    const t = (ref.t = await outage());
+    await t.a.stop(); // the host before; its runner keeps the lock
+    const clock = { now: 1_000_000 };
+    let stops = 0;
+    const starts: string[] = [];
+    const b = apiHost({
+      dataDir: t.dataDir, stateDir: path.join(t.dataDir, '..', 'state'), runDir: path.join(t.dataDir, '..', 'run2'), runnersDir: path.join(t.dataDir, '..', 'runners'),
+      send: () => true, start: async (s) => (starts.push(s.key), 'busy'), dial: t.runner.dial, scan: async () => [], flushMs: 1, now: () => clock.now, lockWaitMs: 20, holdAskMs: 10,
+      retireSession: async () => [],
+      stopSandbox: async () => {
+        if (++stops === 1) throw new Error('podman timed out');
+        await t.runner.j.release();
+        return true;
+      },
+    });
+    b.onGateway(welcome);
+    b.onGateway(t.dO.recover(3));
+    await new Promise((r) => setTimeout(r, 80));
+    expect(stops).toBe(0); // no frame has said whose session it is
+    void b.onGateway({ t: 'start', id: 's2', session: spec, epoch: 2, lastSeq: 7 });
+    clock.now += 60_000;
+    await until(() => stops === 1);
+    await new Promise((r) => setTimeout(r, 30));
+    expect(starts).toEqual([]);
+    clock.now += 60_000;
+    await until(() => starts.length === 1);
+    expect(stops).toBe(2);
+    expect(readJournalFile(t.file, 0).epoch).toBe(2);
+    await b.stop();
+  });
+
   it('a host whose adoption dies mid-tail reports the old epoch at hello, and the resent frame adopts (review r2 P1-2, P2-7)', async () => {
     const ref: { t?: Awaited<ReturnType<typeof outage>> } = {};
     // What the host's meter hears of adoptions, and nothing else of it: an attempt is over when it is told.
