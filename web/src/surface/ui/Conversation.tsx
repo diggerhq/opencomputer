@@ -1300,7 +1300,7 @@ function Transcript(props: {
           <Button
             size="sm"
             variant="outline"
-            className="bg-popover shadow-overlay absolute bottom-3 left-1/2 z-[2] -translate-x-1/2 rounded-full"
+            className="bg-popover hover:bg-panel-2 active:bg-panel-2 shadow-overlay absolute bottom-3 left-1/2 z-[2] -translate-x-1/2 rounded-full"
             onClick={() => {
               const el = ref.current
               if (!el) return

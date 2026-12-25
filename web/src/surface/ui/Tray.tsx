@@ -10,7 +10,6 @@ import { threadView, type ThreadView } from '../store/views'
 import { ago } from './day-label'
 import { I } from './icons'
 import { resultState, threadState, type Tone } from './live-state'
-import { Choice } from './Choice'
 import { Rich } from './Rich'
 import { headline } from '../store/approval'
 import { ApprovalBrief } from './ApprovalDetail'
@@ -184,10 +183,10 @@ const KEY = 'pointer-coarse:hidden'
 function MergeAct({ pull }: { pull: ResultRow }) {
   const surface = useSurface()
   return (
-    <Choice lead onClick={() => surface.merge(pull.id)}>
+    <Button size="choice" variant="secondary" onClick={() => surface.merge(pull.id)}>
       Merge #{pullNumber(pull)}
       <Kbd className={KEY}>⌘⇧M</Kbd>
-    </Choice>
+    </Button>
   )
 }
 
@@ -225,14 +224,15 @@ function Step({ step, thread, onTurn, inset }: { step: NextStep; thread: ThreadV
     acts = (
       <>
         {(need.options ?? []).map((o, i) => (
-          <Choice
+          <Button
             key={`${need.id}:${i}`}
-            lead={need.recommend === i}
+            size="choice"
+            variant={need.recommend === i ? 'secondary' : 'outline'}
             title={o.then ?? undefined}
             onClick={() => surface.answerNeed(need.id, { option: i })}
           >
             {o.label}
-          </Choice>
+          </Button>
         ))}
         <div className="flex items-center empty:hidden">
           {of > 1 && (
@@ -257,28 +257,28 @@ function Step({ step, thread, onTurn, inset }: { step: NextStep; thread: ThreadV
     ask = <Rich text={p.what ?? (p.type === 'move' ? 'This belongs with other work.' : 'A suggestion.')} />
     acts = (
       <>
-        <Choice lead onClick={() => surface.accept(p.id)}>
+        <Button size="choice" variant="secondary" onClick={() => surface.accept(p.id)}>
           {p.type === 'move' ? 'Move' : 'Accept'}
-        </Choice>
-        <Choice onClick={() => surface.dismissProposal(p.id)}>
+        </Button>
+        <Button size="choice" variant="outline" onClick={() => surface.dismissProposal(p.id)}>
           {p.type === 'move' ? 'Leave it' : 'Dismiss'}
-        </Choice>
+        </Button>
       </>
     )
   } else if (step.kind === 'merge') {
     acts = (
       <>
         <MergeAct pull={step.pull} />
-        <Choice onClick={() => surface.openResult(step.pull)}>
+        <Button size="choice" variant="outline" onClick={() => surface.openResult(step.pull)}>
           Review changes<Kbd className={KEY}>Space</Kbd>
-        </Choice>
+        </Button>
       </>
     )
   } else {
     acts = step.replies.map((r) => (
-      <Choice key={r} onClick={() => surface.send(thread.id, r)}>
+      <Button size="choice" variant="outline" key={r} onClick={() => surface.send(thread.id, r)}>
         {r}
-      </Choice>
+      </Button>
     ))
   }
   if (refused) more = `Not merged: ${refused}`

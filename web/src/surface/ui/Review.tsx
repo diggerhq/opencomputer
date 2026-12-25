@@ -952,7 +952,7 @@ function Head({
       <Button
         variant="ghost"
         size="sm"
-        className="text-muted-foreground text-meta -ml-2 min-w-0 gap-1.5 font-normal"
+        className="text-muted-foreground text-meta -ml-2.5 min-w-0 gap-1.5 font-normal"
         onClick={() => surface.closeResult()}
       >
         {I.back}
@@ -1034,11 +1034,11 @@ function Changes({ result }: { result: ResultRow }) {
           </Button>
         )}
         {/* Merging is its own act, not Done: offered first, as in the thread pane. */}
-        <MergeButton result={result} variant="default" size="sm" className={cn(BTN, 'ml-2')} />
+        <MergeButton result={result} variant="secondary" size="sm" className={cn(BTN, 'ml-2')} />
         {thread && !thread.done && (
           <Button
             size="sm"
-            variant={merge ? 'outline' : 'default'}
+            variant={merge ? 'outline' : 'secondary'}
             className={cn(BTN, 'ml-2')}
             onClick={() => {
               // A21: done without leaving the review first; lands on the thread.

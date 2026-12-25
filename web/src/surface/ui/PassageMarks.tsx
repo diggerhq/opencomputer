@@ -219,7 +219,7 @@ function Sent({ r, close }: { r: RouteView; close: () => void }) {
             <ThreadLink id={r.to} plain={<span>a thread</span>} />
           </span>
           {r.state === 'confirm' && (
-            <Button size="sm" className="h-6 px-2 text-xs" onClick={() => surface.confirmRoute(r.id)}>
+            <Button size="xs" variant="secondary" onClick={() => surface.confirmRoute(r.id)}>
               Send
             </Button>
           )}

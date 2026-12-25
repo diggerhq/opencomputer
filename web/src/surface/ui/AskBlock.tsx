@@ -8,7 +8,6 @@ import { ACTS, BLOCK } from './pane-classes'
 import { Rich } from './Rich'
 import { headline } from '../store/approval'
 import { ApprovalDetail } from './ApprovalDetail'
-import { Choice } from './Choice'
 import { ConnectionForm } from './ConnectionForm'
 import { SecretForm } from './SecretForm'
 
@@ -102,29 +101,39 @@ export function ApprovalActs({ ask }: { ask: Ask }) {
   if (plan)
     return (
       <>
-        <Choice lead onClick={() => decide('always')}>
+        <Button
+          size="choice"
+          variant="secondary"
+          onClick={() => decide('always')}
+        >
           Approve, accept edits
-        </Choice>
-        <Choice onClick={() => decide('allow')}>
+        </Button>
+        <Button size="choice" variant="outline" onClick={() => decide('allow')}>
           Approve, ask before edits
-        </Choice>
-        <Choice onClick={() => decide('deny')}>Keep planning</Choice>
+        </Button>
+        <Button size="choice" variant="outline" onClick={() => decide('deny')}>
+          Keep planning
+        </Button>
       </>
     )
   return (
     <>
-      <Choice lead onClick={() => decide('allow')}>
+      <Button size="choice" variant="secondary" onClick={() => decide('allow')}>
         Allow
-      </Choice>
+      </Button>
       {always && (
-        <Choice
+        <Button
+          size="choice"
+          variant="outline"
           title={`Allows ${always} without asking again in this thread`}
           onClick={() => decide('always')}
         >
           Always allow
-        </Choice>
+        </Button>
       )}
-      <Choice onClick={() => decide('deny')}>Don't allow</Choice>
+      <Button size="choice" variant="outline" onClick={() => decide('deny')}>
+        Don't allow
+      </Button>
     </>
   )
 }
@@ -219,7 +228,7 @@ function Questions({ ask }: { ask: Ask }) {
                     size="sm"
                     variant={
                       (picked[q.id] ?? []).includes(o.label)
-                        ? 'default'
+                        ? 'secondary'
                         : 'outline'
                     }
                     title={o.description}

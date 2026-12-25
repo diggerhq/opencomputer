@@ -350,7 +350,7 @@ function NeedsYou({ r }: { r: derive.NeedsYouRow }) {
               <Button
                 key={c.label}
                 size="xs"
-                variant={c.primary ? 'default' : 'outline'}
+                variant={c.primary ? 'secondary' : 'outline'}
                 onClick={() => surface.answer(r.threadId, ask.id, c.answer)}
               >
                 {c.label}
@@ -393,8 +393,7 @@ function NeedRowView(props: { need: NeedRow; text: string; meta: string; onOpen:
     <Button
       key={i}
       size="xs"
-      variant="outline"
-      className={cn(need.recommend === i && 'border-foreground/40')}
+      variant={need.recommend === i ? 'secondary' : 'outline'}
       title={o.then ?? undefined}
       onClick={() => surface.answerNeed(need.id, { option: i })}
     >
@@ -476,7 +475,7 @@ function Suggested({ r }: { r: derive.SuggestedRow }) {
       onOpen={() => surface.openThread(r.raisedIn, { at: p.atSeq ?? null, call: p.atCall ?? null })}
       buttons={
         <>
-          <Button size="xs" variant="outline" className="border-foreground/40" onClick={() => surface.accept(p.id)}>
+          <Button size="xs" variant="secondary" onClick={() => surface.accept(p.id)}>
             {ACCEPT[p.type] ?? 'Accept'}
           </Button>
           <Button size="xs" variant="ghost" onClick={() => surface.dismissProposal(p.id)}>
