@@ -68,8 +68,8 @@ export function ToPicker({
               )}
               <CommandGroup heading="New thread">
                 {canNest && (
-                  <CommandItem value="under" keywords={['New thread under this one']} onSelect={() => pick({ kind: 'new', under: true })}>
-                    Under this one
+                  <CommandItem value="under" keywords={['Fork of this one']} onSelect={() => pick({ kind: 'new', under: true })}>
+                    Fork of this one
                   </CommandItem>
                 )}
                 <CommandItem value="own" keywords={['New thread on its own']} onSelect={() => pick({ kind: 'new', under: false })}>

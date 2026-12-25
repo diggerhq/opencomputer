@@ -34,7 +34,7 @@ import {
   type Step,
   type SubRow,
 } from '../store/transcript'
-import { sentFrom } from '../store/routes'
+import { beganFork, sentFrom } from '../store/routes'
 import { AskBlock } from './AskBlock'
 import { MessageAttachments, SessionScope } from './Attachments'
 import { FileItem } from './FileItem'
@@ -508,6 +508,24 @@ function Reply({
   return (
     <div ref={ref} className={fades ? 'oc-reveal max-w-180' : 'max-w-180'}>
       <Rich text={shown} size="reading" />
+      {RIVAL && !streaming && <RivalBar at={at} />}
+    </div>
+  )
+}
+
+// MOCK ONLY (work 196): the rival, `?rival`: work 194's bar on a message, with Fork as a fourth act.
+const RIVAL = new URLSearchParams(window.location.search).has('rival')
+function RivalBar({ at }: { at: string }) {
+  return (
+    <div className="text-faint text-meta group/bar -mb-1 flex h-8 w-fit items-center gap-2">
+      <span className="tabular-nums">{new Date(at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>
+      <span className="bg-card flex items-center rounded-lg border p-0.5 opacity-0 shadow-raised group-hover/bar:opacity-100">
+        {['Look at this', 'Quote', 'Copy link', 'Fork from here'].map((l) => (
+          <Button key={l} variant="ghost" size="xs" className="text-meta h-6 font-normal">
+            {l}
+          </Button>
+        ))}
+      </span>
     </div>
   )
 }
@@ -605,11 +623,12 @@ function UserTurn({ item }: { item: Extract<Item, { kind: 'user' }> }) {
 function SentFrom({ turn }: { turn: string }) {
   const surface = useSurface()
   const from = useS((s) => sentFrom(s.rows.op.values(), turn))
+  const fork = useS((s) => beganFork(s.rows.op.values(), turn))
   const title = useS((s) => (from ? s.rows.session.get(from)?.title : null))
   if (!from) return null
   return (
     <button type="button" className="text-muted-foreground hover:text-foreground text-meta mb-0.5 block" onClick={() => surface.openThread(from)}>
-      From <span className="underline underline-offset-2">{title || 'another thread'}</span>
+      {fork ? 'Forked from' : 'From'} <span className="underline underline-offset-2">{title || 'another thread'}</span>
     </button>
   )
 }

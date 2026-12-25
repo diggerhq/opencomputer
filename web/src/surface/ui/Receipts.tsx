@@ -21,7 +21,7 @@ export function SentElsewhere({ op }: { op: OpRow }) {
     <div className="bg-foreground/[4.5%] dark:bg-muted/50 w-fit max-w-180 min-w-72 rounded-lg px-3.5 py-2.5">
       <div className={cn('text-reading text-muted-foreground break-words whitespace-pre-wrap', settled && 'line-clamp-6')}>{r.text}</div>
       <div className="text-meta mt-2 flex flex-wrap items-start gap-x-3 gap-y-1 border-t pt-2">
-        <Status r={r} />
+        <Status r={r} sid={r.from} />
         <Actions r={r} sid={r.from} late={settled && now - r.at > LATELY_MS} />
       </div>
     </div>
@@ -42,7 +42,7 @@ export function Receipts({ sid, className = 'mx-[max(1rem,calc(50%-22.5rem))] mt
         <div key={r.id} className="bg-muted/50 text-meta flex flex-wrap items-start gap-x-2 gap-y-1 rounded-lg px-3 py-2">
           <div className="min-w-48 flex-1">
             <div className="text-muted-foreground truncate">“{r.text}”</div>
-            <Status r={r} />
+            <Status r={r} sid={sid} />
           </div>
           <Actions r={r} sid={sid}>
             {r.state !== 'confirm' && (
@@ -59,10 +59,11 @@ export function Receipts({ sid, className = 'mx-[max(1rem,calc(50%-22.5rem))] mt
 
 const useUndone = (r: RouteView): boolean => useS((s) => !!r.edit?.op && !!s.rows.op.get(r.edit.op)?.undoneBy)
 
-function Status({ r }: { r: RouteView }) {
+function Status({ r, sid }: { r: RouteView; sid: string | null }) {
   const surface = useSurface()
   const undone = useUndone(r)
   const to = useThread(r.to)
+  const here = useThread(r.from)
   const asks = r.state === 'confirm'
   return (
     <div className="min-w-48 flex-1" role="status">
@@ -72,7 +73,7 @@ function Status({ r }: { r: RouteView }) {
         <>
           <button type="button" className="block max-w-full truncate text-left" onClick={() => surface.openThread(r.to!)}>
             <span className="text-muted-foreground">
-              {asks ? 'Send to ' : r.started ? (r.from && to?.parent === r.from ? 'New thread under this: ' : 'New thread: ') : 'Went to '}
+              {asks ? 'Send to ' : r.forked ? (sid === r.from ? 'Forked from here: ' : `Forked from ${here?.title || 'a thread'}: `) : r.started ? (r.from && to?.parent === r.from ? 'New thread under this: ' : 'New thread: ') : 'Went to '}
             </span>
             <span className="font-medium underline-offset-2 hover:underline">{to?.title || 'a thread'}</span>
             {asks && <span className="text-muted-foreground">?</span>}

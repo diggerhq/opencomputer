@@ -13,6 +13,8 @@ export interface RouteView {
   state: 'asking' | 'confirm' | 'sent' | 'arranged'
   // A new thread was started for it.
   started: boolean
+  // …that carries on from this conversation, knowing what was said in it (work 196).
+  forked?: boolean
   why: string | null
   turnId: string | null
   // Sent to a thread at work, whose agent has not come to it yet.
@@ -73,6 +75,12 @@ export function receipts(ops: Iterable<OpRow>, sid: string | null, seen: readonl
   }
   const byTime = (a: RouteView, b: RouteView) => a.at - b.at
   return [...waits, ...lost.sort(byTime).slice(-SHOWN)].sort(byTime)
+}
+
+// The message of turn `turn` began a fork of the thread it was sent from (work 196).
+export function beganFork(ops: Iterable<OpRow>, turn: string): boolean {
+  for (const op of ops) if (op.name === 'route' && op.args.turnId === turn) return !!routeView(op).forked
+  return false
 }
 
 // The thread the message of turn `turn` was sent from.
