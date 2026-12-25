@@ -121,14 +121,17 @@ function Open() {
     <div className="bg-popover text-popover-foreground flex size-full flex-col overflow-hidden max-[700px]:min-h-0">
       <div
         ref={box}
-        className={cn(drop.over && 'bg-accent/50')}
+        className={cn('relative', drop.over && 'bg-accent/50')}
         data-dragging={drop.over || undefined}
         {...drop.handlers}
       >
+        {/* On the column of the rows' marks, as the text is on theirs. */}
+        <span className="text-muted-foreground pointer-events-none absolute top-5 left-4 flex size-3.5 items-center justify-center" aria-hidden>
+          {I.search}
+        </span>
         <ChatTextarea
           placeholder="Search, or say what you want done"
           value={text}
-          rows={window.matchMedia('(max-width: 700px)').matches ? 1 : 2}
           role="combobox"
           aria-label="Search or start"
           aria-autocomplete="list"
@@ -156,7 +159,7 @@ function Open() {
             attach(files)
           }}
           onSend={() => (meta.current ? start(true) : enter())}
-          className="min-h-21 border-0 bg-transparent px-4 pt-4 pb-2 text-lg shadow-none focus-visible:ring-0 max-[700px]:min-h-14 max-[700px]:pr-14 md:text-lg dark:bg-transparent"
+          className="min-h-14 border-0 bg-transparent py-3.5 pr-4 pl-10 text-lg shadow-none focus-visible:ring-0 max-[700px]:pr-14 md:text-lg dark:bg-transparent"
         />
         <div className="px-2.5 pb-2 empty:hidden">
           <DraftChips draftKey="new" ids={ids} />

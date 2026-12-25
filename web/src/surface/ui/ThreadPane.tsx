@@ -330,8 +330,8 @@ export function ThreadPane({ sid }: { sid: string }) {
         className={cn(
           HD,
           'h-auto min-h-12 flex-wrap whitespace-normal',
-          // Room for the list's button, which a phone hides (BackToList stands in).
-          'in-data-[list=hidden]:pl-12 max-[700px]:in-data-[list=hidden]:pl-4',
+          // Room for the list's button and search, which a phone has elsewhere (BackToList stands in).
+          'in-data-[list=hidden]:pl-21 max-[700px]:in-data-[list=hidden]:pl-4',
         )}
       >
         <BackToList />

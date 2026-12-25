@@ -46,9 +46,11 @@ export function WorkSkeleton({ wait }: { wait: Wait }) {
       </div>
       <div className="flex min-h-0 flex-1 max-[700px]:flex-col">
         <aside className="bg-sidebar flex w-68 flex-none flex-col border-r max-[700px]:w-full max-[700px]:shrink-0 max-[700px]:border-r-0 max-[700px]:border-b">
-          <div className="h-12 shrink-0" />
-          <Action label="Home" />
-          <Action label="New thread" hint="N" />
+          <div className="h-12 shrink-0 max-[700px]:hidden" />
+          <div className="bg-background text-muted-foreground mx-2 mb-2 flex h-9 shrink-0 rounded-lg border max-[700px]:mt-2 max-[700px]:h-11">
+            <Action label="Home" className="flex-1 border-r" />
+            <Action label="New" />
+          </div>
           <div className="flex flex-col gap-1 px-2 pt-2 pb-2">
             {ROWS.map((row) => (
               <div
@@ -118,12 +120,11 @@ function Circle() {
   )
 }
 
-function Action({ label, hint }: { label: string; hint?: string }) {
+function Action({ label, className = '' }: { label: string; className?: string }) {
   return (
-    <div className="text-muted-foreground mx-2 mb-0.5 flex min-h-11 items-center gap-2 px-2">
-      <span className="oc-shimmer size-4 shrink-0 rounded-sm" aria-hidden />
+    <div className={`flex items-center gap-2 px-3 ${className}`}>
+      <span className="oc-shimmer size-3.5 shrink-0 rounded-sm" aria-hidden />
       <span>{label}</span>
-      {hint ? <span className="ml-auto text-xs">{hint}</span> : null}
     </div>
   )
 }

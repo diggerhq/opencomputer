@@ -85,6 +85,7 @@
   --color-card: var(--card);
   --color-card-foreground: var(--card-foreground);
   --color-popover: var(--popover);
+  --color-scrim: var(--scrim);
   --color-popover-foreground: var(--popover-foreground);
   --color-primary: var(--primary);
   --color-primary-foreground: var(--primary-foreground);
@@ -194,6 +195,10 @@
   --shadow-overlay:
     0 0 0 1px rgb(20 19 17 / 0.03), 0 12px 32px -12px rgb(20 19 17 / 0.12),
     0 2px 6px -2px rgb(20 19 17 / 0.04);
+  /* What takes over the page (dialogs, sheets) stands further off it than a menu does. */
+  --shadow-modal:
+    0 0 0 1px rgb(20 19 17 / 0.06), 0 24px 64px -12px rgb(20 19 17 / 0.35),
+    0 4px 12px -2px rgb(20 19 17 / 0.12);
   /* raised surfaces (composer, cards) and raised controls (outline,
      primary). Two layers: a tight contact shadow and a soft ambient one. */
   --shadow-raised:
@@ -226,6 +231,10 @@
   --popover-foreground: #1c1b16;
   --panel: #fcfaf6;
   --panel-2: #efece4;
+
+  /* Over the page while a dialog or a sheet is open. A mid tone, not black: it fades the page's ink as
+     well as its paper, so what is behind stops competing with what is in front. */
+  --scrim: rgb(104 99 90 / 0.42);
 
   /* Subtle fills (hover, secondary buttons, muted chips) */
   --secondary: #efece4;
@@ -316,6 +325,7 @@
   --popover: hsl(40 5% 11.5%);
   --popover-foreground: hsl(38 13% 84%);
   --panel: hsl(40 6% 10%);
+  --scrim: rgb(10 9 8 / 0.64);
   --panel-2: hsl(40 5% 12.7%);
 
   --secondary: hsl(40 5% 12.7%);
@@ -374,6 +384,9 @@
   --shadow-overlay:
     inset 0 1px 0 rgb(255 255 255 / 0.04), 0 16px 40px -12px rgb(0 0 0 / 0.6),
     0 2px 6px -1px rgb(0 0 0 / 0.3);
+  --shadow-modal:
+    inset 0 1px 0 rgb(255 255 255 / 0.05), 0 0 0 1px rgb(255 255 255 / 0.05),
+    0 24px 64px -8px rgb(0 0 0 / 0.8), 0 4px 12px -2px rgb(0 0 0 / 0.5);
   /* Dark raises with light, not shadow: a 1px top highlight. */
   --shadow-raised:
     inset 0 1px 0 rgb(255 255 255 / 0.025), 0 1px 2px rgb(0 0 0 / 0.3),
