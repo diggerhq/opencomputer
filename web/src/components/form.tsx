@@ -20,6 +20,7 @@ export function Select({
   disabled,
   className,
   onEscapeKeyDown,
+  onCloseAutoFocus,
 }: {
   value: string
   onValueChange: (value: string) => void
@@ -33,6 +34,8 @@ export function Select({
   className?: string
   // For a screen with its own Escape handling, to close only the menu.
   onEscapeKeyDown?: (e: KeyboardEvent) => void
+  // Where the keyboard goes after, when not back to this control.
+  onCloseAutoFocus?: (e: Event) => void
 }) {
   return (
     <SelectPrimitive.Root
@@ -60,6 +63,7 @@ export function Select({
           // Don't let closing this menu dismiss a parent Dialog (floating-layer.ts).
           onPointerDownOutside={markFloatingLayerPointerDismiss}
           onEscapeKeyDown={onEscapeKeyDown}
+          onCloseAutoFocus={onCloseAutoFocus}
           className="bg-popover text-popover-foreground ring-foreground/10 shadow-overlay data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 z-50 max-h-(--radix-select-content-available-height) min-w-(--radix-select-trigger-width) origin-(--radix-select-content-transform-origin) overflow-hidden rounded-lg p-1 ring-1 duration-150"
         >
           <SelectPrimitive.Viewport>

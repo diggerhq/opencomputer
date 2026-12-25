@@ -93,6 +93,7 @@ export function createSurface(o: SurfaceOptions) {
     missing: {},
     unopened: {},
     arrive: here.thread && (here.at !== null || here.call) ? { sid: here.thread, at: here.at, call: here.call, q: here.q, n: 1 } : null,
+    find: null,
     scope: null,
     stale: false,
     device: null,
@@ -300,6 +301,7 @@ export function createSurface(o: SurfaceOptions) {
   function go(loc: Location, opt?: { replace?: boolean; started?: boolean }) {
     const s = get()
     const change: Partial<State> = { loc, ...arriving(loc) }
+    if (s.find && s.find.sid !== loc.thread) change.find = null
     // A device shown in the side column belongs to the page it was opened on.
     if (s.device && s.device.page !== loc.thread) change.device = null
     if (s.doc && s.doc !== loc.thread) change.doc = null
@@ -672,6 +674,16 @@ export function createSurface(o: SurfaceOptions) {
     },
     setPalette(palette: boolean) {
       set({ palette })
+    },
+    // Opens the find bar in the open thread, or puts the caret back in it.
+    openFind(q?: string) {
+      const sid = get().loc.thread
+      if (!sid) return
+      const was = get().find
+      set({ find: { sid, q: q ?? was?.q ?? '', n: (was?.n ?? 0) + 1 } })
+    },
+    closeFind() {
+      set({ find: null })
     },
     setKeysSheet(keysSheet: boolean) {
       set({ keysSheet })

@@ -40,7 +40,9 @@ import { MessageActs } from './Acts'
 import { AskBlock } from './AskBlock'
 import { MessageAttachments, SessionScope } from './Attachments'
 import { FileItem } from './FileItem'
+import { FindBar } from './Find'
 import { I } from './icons'
+import { useFind } from './use-find'
 import { copied, copyFrom } from './copy'
 import { at, following, stillHeight, type Seen } from './follow'
 import { Mk } from './Mark'
@@ -522,7 +524,7 @@ function Reply({
     return () => last?.classList.remove('caret-end')
   }, [shown, streaming])
   return (
-    <div ref={ref} data-msg-text className={cn('max-w-180', HANG.marks, fades && 'oc-reveal')}>
+    <div ref={ref} data-msg-text data-find className={cn('max-w-180', HANG.marks, fades && 'oc-reveal')}>
       <Rich text={shown} size="reading" />
     </div>
   )
@@ -601,7 +603,7 @@ function UserTurn({ item }: { item: Extract<Item, { kind: 'user' }> }) {
       )}
       <SentFrom turn={item.key} text={item.text} />
       <div data-msg-text className={cn(pending && 'opacity-60')}>
-        {item.text && <Rich text={item.text} size="reading" />}
+        {item.text && <div data-find><Rich text={item.text} size="reading" /></div>}
         {item.attachments && (
           <MessageAttachments
             attachments={item.attachments}
@@ -1201,6 +1203,8 @@ function Transcript(props: {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [arrive, events, items, convo.loaded, convo.hasEarlier])
 
+  const find = useFind({ sid, convo, rows, v, ref, unpin: () => pin(false) })
+
   const onScroll = () => {
     const el = ref.current
     if (!el) return
@@ -1211,6 +1215,7 @@ function Transcript(props: {
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
+      {find.on && <FindBar find={find} />}
       <div className="relative flex min-h-0 flex-1 flex-col">
         <div
           className={cn(
@@ -1262,6 +1267,7 @@ function Transcript(props: {
                     key={it.key}
                     ref={v.measureElement}
                     data-index={it.index}
+                    data-row-key={row.key}
                     data-msg={row.item && pointable(row.item) ? row.item.key : undefined}
                     className={cn('absolute top-0 left-0 flex w-full flex-col pt-4', row.item?.kind === 'user' && '@container')}
                     data-arrived={flash === row.key || undefined}
