@@ -224,8 +224,9 @@ work 049.
 Two tools reach other sessions without a link in the message (split
 deployment only), both answered by the backend. `read_thread` takes a session
 id, its web app link or a Slack thread link and returns that session's last 20 turns (60,000
-characters at most) as data; it reads this session, the ones it started and
-the ones around it, and never prompts. `post_thread` posts a reply into a Slack
+characters at most) as data, or the messages around the one a web app link
+leads to; it reads this session, the ones it started, the ones around it and
+the ones a person linked to in a message to it, and never prompts. `post_thread` posts a reply into a Slack
 thread whose session it could read: in the thread, never at the top level,
 with `<!channel>`-style mentions neutralized; the target session is told it
 was posted for its owner from another thread. Only a session started in Slack
@@ -641,7 +642,7 @@ src/
     agents.ts         the subagents panel
     attachments.ts    Slack uploads → model input
     spawn.ts          the start_thread tool
-    threads.ts        the read_thread and post_thread tools
+    threads.ts        the read_thread, links and post_thread tools
     work.ts, work-tools.ts  the work tools on the thread itself (needs, notes, results, done)
     reach-tools.ts, doc-tools.ts  the tools on the threads around it, and on its Doc
     role-notes.ts     the one note every thread is told about the work

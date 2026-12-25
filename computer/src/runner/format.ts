@@ -54,6 +54,8 @@ export function toolTitle(name: string, input: any, cwd: string): string {
       return `New thread: ${one(input.task ?? '', 100)}`;
     case 'mcp__calvin__read_thread':
       return `Read thread ${one(input.thread ?? '', 100)}`;
+    case 'mcp__calvin__links':
+      return input.thread ? `Links of ${one(input.thread, 100)}` : 'Links of this thread';
     case 'mcp__calvin__post_thread':
       return `Post to thread ${one(input.thread ?? '', 100)}`;
     case 'mcp__calvin__request_secret':

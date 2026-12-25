@@ -450,7 +450,7 @@ export function waitedFor(tx: Tx, id: string, summary: LogSummary): void {
  * Whether the agent of `to` may read `from`: `to`'s owner does, and so does everyone who reads what that agent says. That is
  * read by the agents of all the threads above it too, so none of those may be shared either.
  */
-function mayReadSource(sql: Sql, from: SessionRec, to: SessionRec): boolean {
+export function mayReadSource(sql: Sql, from: SessionRec, to: SessionRec): boolean {
   if (from.audience === "org") return true;
   if (from.owner !== to.owner && !sharedWith(from).includes(`user:${to.owner}`)) return false;
   return !chainOf(sql, to).some((up) => isShared(up) || (channelOf(up) !== null && channelOf(up) !== channelOf(from)));
@@ -458,7 +458,7 @@ function mayReadSource(sql: Sql, from: SessionRec, to: SessionRec): boolean {
 
 /**
  * Who reads a thread changed, or where it is: its agent, and those of the threads under it, no longer
- * read where their words came from, if more people now read what they say.
+ * read where their words came from, or what a person linked there, if more people now read what they say.
  */
 export function recheckSources(tx: Tx, id: string): void {
   for (const at of [id, ...descendantsOf(tx.sql, id).map((d) => d.id)]) {
@@ -468,6 +468,13 @@ export function recheckSources(tx: Tx, id: string): void {
       if (to && from && mayReadSource(tx.sql, from, to)) continue;
       tx.sql.exec("DELETE FROM sent_from WHERE session_id = ? AND from_session = ?", row.session_id, row.from_session);
       if (from) tx.sendAccess(from.id);
+    }
+    for (const row of tx.sql.exec<{ reader: string; target: string }>("SELECT DISTINCT from_session AS reader, to_session AS target FROM link WHERE grants = 1 AND (from_session = ? OR to_session = ?)", at, at)) {
+      const reader = readSession(tx.sql, row.reader);
+      const target = readSession(tx.sql, row.target);
+      if (reader && target && mayReadSource(tx.sql, target, reader)) continue;
+      tx.sql.exec("UPDATE link SET grants = 0 WHERE from_session = ? AND to_session = ?", row.reader, row.target);
+      if (target) tx.sendAccess(target.id);
     }
   }
 }
