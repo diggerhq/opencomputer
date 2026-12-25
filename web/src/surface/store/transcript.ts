@@ -66,7 +66,7 @@ export type SubRow = { key: string; sub: Subagent; steps: Step[]; activity: stri
 // its own, and each of a turn's steps and thinking on its own (`entry`), or
 // where the turn started (no `entry`). `key`: the line's, if it begins one.
 type Lone = SubRow & { kind: 'subagent' }
-type Run = { kind: 'run'; key: string; turnId: string; entry?: Entry; at: string }
+type Run = { kind: 'run'; key: string; turnId: string; entry?: Entry; page?: true; at: string }
 type Built = Item | Lone | Run
 
 export type Step = { kind: 'step'; key: string; title: string; status: 'running' | 'done' | 'failed' }
@@ -94,6 +94,9 @@ export function answeredWords(needs: Iterable<NeedRow>): Map<string, string> {
   }
   return out
 }
+
+// `page_edit` and `page_read`, however the harness prefixes them.
+const PAGE_TOOL = /(?:^|_|\.|\/)page_(?:edit|read)$/
 
 const withoutSlackHeader = (text: string | null): string | null =>
   text && text.replace(/^\[Slack: from [^\n]*\]\n?/gm, '').trim()
@@ -188,6 +191,11 @@ export function buildTranscript(events: readonly ApiEvent[], me?: string, open?:
       case 'tool.started':
       case 'tool.completed':
       case 'tool.failed': {
+        // Keeping the summary above the box is not a step of the work: the box shows it (work 189).
+        if (PAGE_TOOL.test(str(d.toolName) ?? '') && !d.subagentId) {
+          if (e.type === 'tool.started') items.push({ kind: 'run', key: `work-${str(d.callId) ?? e.id}`, turnId: e.turnId ?? '', page: true, at: e.createdAt })
+          break
+        }
         // A subagent's steps are its own; other nested calls are not shown.
         const sub = subs.get(str(d.subagentId) ?? '')
         if (!sub && (d.parentCallId || d.subagentId)) break
@@ -336,6 +344,9 @@ function lines(items: Built[], ended: ReadonlyMap<string, string>): (Item | Lone
     const until = [items[i]?.at, end].filter((t) => t !== undefined).sort()[0]
     const entries = run.flatMap((r) => (r.entry ? [r.entry] : []))
     if (!entries.length && until !== undefined) continue
+    // After its answer the agent may think, write the summary and end: the answer stays the last thing said.
+    const opens = run.some((r) => !r.entry && !r.page)
+    if (end !== undefined && !opens && run.some((r) => r.page) && entries.every((en) => en.kind === 'thinking')) continue
     out.push({
       kind: 'work',
       key: first.key,

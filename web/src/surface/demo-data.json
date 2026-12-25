@@ -81,7 +81,15 @@
      "broughtBackAt": null,
      "earlierAt": null,
      "thingSince": "2026-11-26T18:14:49.969Z",
-     "wasTrack": "trk_f4kr1av82qwayd6t"
+     "wasTrack": "trk_f4kr1av82qwayd6t",
+     "page": {
+      "summary": "Building the billing page, so customers can see and pay for what they use. The layout is ready to merge; invoices wait on two answers from you.\n\n- [**Page layout**](cs_3pvsmyj1wb15ymvy) Plan, usage and invoices on one page\n- [**Stripe**](cs_3spt93q49avhm70y) Reads usage every hour\n- [**Invoices**](cs_demo0invoices0) Sent by e-mail on the 1st",
+      "at": "2026-11-26T18:14:48.000Z",
+      "replies": [
+       "What would it take to launch Friday?"
+      ],
+      "hiddenAt": null
+     }
     },
     {
      "kind": "session",
@@ -152,7 +160,13 @@
      "broughtBackAt": null,
      "earlierAt": null,
      "thingSince": null,
-     "wasTrack": null
+     "wasTrack": null,
+     "page": {
+      "summary": "The billing page has its layout: the plan, this month's usage and past invoices, on one page. It is in [**pull request 42**](https://github.com/acme/app/pull/42), which changes nothing customers see yet.",
+      "at": "2026-11-26T18:14:48.000Z",
+      "replies": [],
+      "hiddenAt": null
+     }
     },
     {
      "kind": "session",
@@ -237,7 +251,13 @@
      "broughtBackAt": null,
      "earlierAt": null,
      "thingSince": null,
-     "wasTrack": null
+     "wasTrack": null,
+     "page": {
+      "summary": null,
+      "at": null,
+      "replies": [],
+      "hiddenAt": null
+     }
     },
     {
      "kind": "session",
@@ -308,7 +328,13 @@
      "broughtBackAt": null,
      "earlierAt": null,
      "thingSince": null,
-     "wasTrack": null
+     "wasTrack": null,
+     "page": {
+      "summary": "Sending customers their invoices by e-mail on the 1st of each month. The sending works; what is left is who the e-mails come from and how they look.",
+      "at": "2026-11-26T18:20:47.000Z",
+      "replies": [],
+      "hiddenAt": null
+     }
     },
     {
      "kind": "session",
@@ -371,7 +397,13 @@
      "broughtBackAt": null,
      "earlierAt": null,
      "thingSince": null,
-     "wasTrack": null
+     "wasTrack": null,
+     "page": {
+      "summary": null,
+      "at": null,
+      "replies": [],
+      "hiddenAt": null
+     }
     },
     {
      "kind": "session",
@@ -445,7 +477,16 @@
      "broughtBackAt": null,
      "earlierAt": null,
      "thingSince": null,
-     "wasTrack": null
+     "wasTrack": null,
+     "page": {
+      "summary": "Moving the app to Node 24. Staging runs on it; the production build ran out of disk, so production has not moved.\n\n### Done\n- Staging has run on 24 since Tuesday\n- Two old packages replaced\n\n### Next\n- Move production, one server at a time\n- Keep the old image for a week\n\n### Watch\n- The nightly report runs at 02:00 and must not overlap",
+      "at": "2026-11-26T18:38:47.000Z",
+      "replies": [
+       "Try again with more disk",
+       "Leave it until Sunday"
+      ],
+      "hiddenAt": null
+     }
     },
     {
      "kind": "session",
@@ -516,7 +557,13 @@
      "broughtBackAt": null,
      "earlierAt": null,
      "thingSince": null,
-     "wasTrack": null
+     "wasTrack": null,
+     "page": {
+      "summary": "The staging bucket is now `acme-staging`, and everything that used the old name points to it. The old bucket is empty and can be deleted in a week.",
+      "at": "2026-11-26T18:42:47.000Z",
+      "replies": [],
+      "hiddenAt": null
+     }
     },
     {
      "kind": "session",
@@ -587,7 +634,13 @@
      "broughtBackAt": null,
      "earlierAt": null,
      "thingSince": null,
-     "wasTrack": null
+     "wasTrack": null,
+     "page": {
+      "summary": "Changing the staging database password and everything that reads it. Three of four services use the new one; the worker still has the old.",
+      "at": "2026-11-24T13:24:47.000Z",
+      "replies": [],
+      "hiddenAt": null
+     }
     },
     {
      "kind": "session",
@@ -658,7 +711,13 @@
      "broughtBackAt": null,
      "earlierAt": "2026-11-20T12:14:49.313Z",
      "thingSince": null,
-     "wasTrack": null
+     "wasTrack": null,
+     "page": {
+      "summary": null,
+      "at": null,
+      "replies": [],
+      "hiddenAt": null
+     }
     },
     {
      "kind": "session",
@@ -729,7 +788,15 @@
      "broughtBackAt": null,
      "earlierAt": null,
      "thingSince": null,
-     "wasTrack": null
+     "wasTrack": null,
+     "page": {
+      "summary": "Builds are slow because every run downloads all packages again. Keeping them between runs takes a build from **9 minutes to 3**.\n\n- Packages were **70%** of the time, and they rarely change\n- Types are checked twice; checking once saves another minute\n- The test that fails now and then has a different cause",
+      "at": "2026-11-26T18:15:49.000Z",
+      "replies": [
+       "Fix the type check too"
+      ],
+      "hiddenAt": null
+     }
     },
     {
      "kind": "need",

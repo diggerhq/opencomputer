@@ -777,7 +777,6 @@ const pullLink: MarkdownLink = (href, plain) => (
 
 export function Conversation(props: {
   sid: string
-  children?: ReactNode
   id?: string
   // Short feeds sit on the composer. Long ones scroll upward from there.
   anchor?: 'end'
@@ -794,11 +793,10 @@ export function Conversation(props: {
 
 function Transcript(props: {
   sid: string
-  children?: ReactNode
   id?: string
   anchor?: 'end'
 }) {
-  const { sid, children, id, anchor } = props
+  const { sid, id, anchor } = props
   const surface = useSurface()
   const convo = useConversation(sid)
   // What the agent has not read yet waits by the composer, and joins the
@@ -1061,7 +1059,6 @@ function Transcript(props: {
               })}
             </div>
           )}
-          {children}
         </div>
         {!atEnd && (
           <Button

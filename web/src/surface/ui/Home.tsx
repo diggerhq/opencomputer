@@ -377,7 +377,7 @@ function NeedRowView(props: { need: NeedRow; text: string; meta: string; onOpen:
         <>
           {!inRow && <span className="flex flex-wrap items-center gap-1">{buttons}</span>}
           {need.holds && (
-            <p className="text-muted-foreground">Until it is answered, {need.holds} waits.</p>
+            <p className="text-muted-foreground">Waiting on this: {need.holds}</p>
           )}
           {options.some((o) => o.then) && (
             <ul className="text-muted-foreground flex flex-col gap-0.5">

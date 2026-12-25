@@ -52,6 +52,15 @@ const place = (d: Draft, sid: string, parent: string | null, c: Ctx) => {
 
 const nothing = () => {}
 
+// Puts away the question or suggestion on screen; with none left, the summary and the replies too (work 189).
+const putAway = (d: Draft, a: MutationArgs['page.dismiss'], c: Ctx) => {
+  if (a.needId) d.patch('need', a.needId, { state: 'void', answer: { via: 'dismiss' }, answeredBy: c.me, answeredAt: iso(c) })
+  if (a.proposalId) d.patch('proposal', a.proposalId, { state: 'dismissed' })
+  const left = [...d.all('need')].some((n) => n.sessionId === a.sid && n.state === 'open') || [...d.all('proposal')].some((p) => p.target === a.sid && p.state === 'open')
+  const page = d.get('session', a.sid)?.page
+  if (!left) d.patch('session', a.sid, { page: { summary: null, at: null, ...page, replies: [], hiddenAt: iso(c) } })
+}
+
 const TABLE: { [N in MutationName]: Apply<N> } = {
   'thread.rename': (d, a, c) =>
     d.patch('session', a.sid, { title: a.title, titleBy: c.me }),
@@ -113,6 +122,9 @@ const TABLE: { [N in MutationName]: Apply<N> } = {
     const r = d.get('result', a.resultId)
     if (r) d.patch('result', a.resultId, { pull: { ...r.pull, reverting: { by: `user:${c.me}`, at: Date.now() } } })
   },
+  // An agent's, never the person's.
+  'page.set': nothing,
+  'page.dismiss': putAway,
   'proposal.create': nothing,
   'proposal.accept': (d, a, c) => {
     const p = d.get('proposal', a.proposalId)
@@ -189,6 +201,7 @@ const newSession = (p: Extract<Pending, { kind: 'session' }>, me: string): Sessi
     earlierAt: null,
     thingSince: null,
     wasTrack: null,
+    page: { summary: null, at: null, replies: [], hiddenAt: null },
   }
 }
 
@@ -209,6 +222,8 @@ export function overlay(rows: Rows, pending: Pending[], me: string): Rows {
       if (!s) continue
       if (s.status !== 'running' && s.status !== 'starting') d.patch('session', s.id, { status: 'running' })
       if (s.earlierAt) d.patch('session', s.id, { earlierAt: null })
+      // The suggested replies were for before it.
+      if (s.page?.replies.length) d.patch('session', s.id, { page: { ...s.page, replies: [] } })
       for (const t of derive.reopenedBy(ixOfDraft(d), s.id)) reopen(d, t.id, c)
       // It says "not yet" to the thread's own finish.
       for (const f of [...d.all('proposal')])
