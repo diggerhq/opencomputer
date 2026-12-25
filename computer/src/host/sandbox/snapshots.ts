@@ -79,7 +79,7 @@ const RESTORE_FETCH_TIMEOUT_MS = 180_000;
 const RESTORE_TIMEOUT_MS = 120_000;
 /** As HELPER_SECONDS: a long conversation's transcripts are tens of MB at most. */
 const HISTORY_TIMEOUT_MS = 300_000;
-/** The object's name under `<person>/<thread>/` in the bucket. */
+/** The object's name under `<person>/<thread>/` in the bucket: Claude's and Codex's transcripts (ws-history.sh), named before Codex's were in it. */
 export const HISTORY_OBJECT = 'claude.tar.gz';
 const HOME = '/home/agent';
 
