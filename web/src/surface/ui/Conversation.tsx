@@ -566,7 +566,7 @@ function UserTurn({ item }: { item: Extract<Item, { kind: 'user' }> }) {
     item.state && (item.state !== 'sending' || slow) && PENDING[item.state]
   const arrive = useArrival(item.key)
   return (
-    <div ref={arrive} className="bg-foreground/7 dark:bg-muted/60 max-w-180 rounded-lg px-3.5 py-2.5">
+    <div ref={arrive} className="bg-foreground/[4.5%] dark:bg-muted/50 w-fit max-w-180 rounded-lg px-3.5 py-2.5">
       {(item.author || item.via) && (
         <div className="text-muted-foreground text-meta">
           {[item.author, item.via].filter(Boolean).join(' · ')}

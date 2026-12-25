@@ -61,13 +61,13 @@
      person's messages in a thread, read for long stretches. meta: secondary
      lines, folds and small controls, between xs and sm. mono: code at the
      reading size, a step under it. (Register new names in lib/utils.ts.) */
-  --text-reading: 15px;
-  --text-reading--line-height: 24px;
+  --text-reading: 0.9375rem;
+  --text-reading--line-height: 1.5rem;
   --text-reading--letter-spacing: -0.005em;
-  --text-meta: 13px;
-  --text-meta--line-height: 20px;
-  --text-mono: 13px;
-  --text-mono--line-height: 21px;
+  --text-meta: 0.8125rem;
+  --text-meta--line-height: 1.25rem;
+  --text-mono: 0.8125rem;
+  --text-mono--line-height: 1.3125rem;
 
   /* shadcn semantic colors -> our tokens */
   --color-background: var(--background);

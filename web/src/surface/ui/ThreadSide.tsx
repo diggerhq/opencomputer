@@ -148,7 +148,7 @@ function Sections({ thread, side }: { thread: ThreadView; side: SideOf }) {
   const under = useUnder(thread.id)
   const [doneOpen, setDoneOpen] = useState(false)
   return (
-    <div className="flex-1 overflow-y-auto px-1.5 pb-4">
+    <div className="flex-1 overflow-y-auto pr-3 pb-4 pl-1.5">
       {side.needs.length > 0 && (
         <Section title="Needs you" count={side.needs.length}>
           {side.needs.map((r) => (

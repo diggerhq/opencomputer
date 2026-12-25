@@ -167,7 +167,7 @@ function Shell({
                 {I.home}Home
                 {needsYou > 0 && (
                   <span
-                    className="bg-status-pending-bg text-status-pending ml-auto rounded-full px-1.5 text-xs leading-[18px] font-semibold tabular-nums"
+                    className="bg-status-pending-bg text-status-pending ml-auto rounded-full px-1.5 text-xs leading-[1.125rem] font-semibold tabular-nums"
                     aria-label={`${needsYou} need you`}
                   >
                     {needsYou}
@@ -189,7 +189,7 @@ function Shell({
                 {meSlot ?? (
                   <>
                     {me && (
-                      <span className="bg-secondary text-foreground mr-1.5 flex size-6 items-center justify-center rounded-full text-xs font-medium">
+                      <span className="bg-pressed text-foreground mr-1.5 flex size-6 items-center justify-center rounded-full text-xs font-medium">
                         {me[0].toUpperCase()}
                       </span>
                     )}

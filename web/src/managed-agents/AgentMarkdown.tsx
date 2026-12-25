@@ -31,7 +31,7 @@ const SIZE = {
     prePad: 'px-3.5',
     // As wide as its columns need, not stretched over the measure.
     table: 'text-meta',
-    cell: 'py-1.5',
+    cell: 'py-2',
   },
 }
 
@@ -189,7 +189,7 @@ function markdownComponents(
       const block = (
         <div
           className={cn(
-            'bg-muted my-3 max-w-full min-w-0 rounded-md border',
+            'bg-muted my-3 max-w-full min-w-0 rounded-md',
             s.pre,
           )}
         >
@@ -225,7 +225,7 @@ function markdownComponents(
     },
     hr: (props) => <hr className="my-5" {...props} />,
     table: (props) => (
-      <div className="my-3 w-fit max-w-full overflow-x-auto rounded-md border">
+      <div className="my-4 w-fit max-w-full overflow-x-auto">
         <table
           className={cn(
             'border-collapse text-left tabular-nums [&_tr:last-child>td]:border-b-0',
@@ -238,14 +238,14 @@ function markdownComponents(
     th: (props) => (
       <th
         className={cn(
-          'text-muted-foreground border-b px-3 font-medium',
+          'text-muted-foreground border-b px-3 font-medium first:pl-0 last:pr-0',
           s.cell,
         )}
         {...props}
       />
     ),
     td: (props) => (
-      <td className={cn('border-border/60 border-b px-3', s.cell)} {...props} />
+      <td className={cn('border-border/50 border-b px-3 first:pl-0 last:pr-0', s.cell)} {...props} />
     ),
   }
 }

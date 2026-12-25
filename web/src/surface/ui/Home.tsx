@@ -24,7 +24,7 @@ import { SettingsPickers } from './SettingsPickers'
 
 const ROW =
   'group/row flex min-h-10 w-full items-center gap-2 px-3.5 py-2 text-left outline-none'
-const LIST = 'bg-card divide-y overflow-hidden rounded-lg border'
+const LIST = 'divide-border/50 divide-y'
 
 export function Home() {
   const surface = useSurface()
@@ -94,7 +94,7 @@ export function Home() {
 function Section(props: { title: string; count?: number; children: ReactNode }) {
   return (
     <section className="flex flex-col gap-2">
-      <h2 className="text-muted-foreground px-3.5 text-[13px] font-medium">
+      <h2 className="text-muted-foreground px-3.5 text-meta font-medium">
         {props.title}
         {props.count ? (
           <span className="text-muted-foreground/60 ml-1.5 tabular-nums">
@@ -228,10 +228,10 @@ function Row(props: {
         >
           <Mk mark={props.mark} small />
           <span className="min-w-0 flex-1">
-            <span className="block truncate text-[14.5px] font-medium">
+            <span className="block truncate text-sm font-medium">
               {props.text}
             </span>
-            <span className="text-muted-foreground/80 block truncate text-[12.5px]">
+            <span className="text-muted-foreground block truncate text-meta">
               {props.meta}
             </span>
           </span>

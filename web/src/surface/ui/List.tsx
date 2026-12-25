@@ -127,7 +127,7 @@ function TopRow({ t, open, kids, dim }: { t: ThreadView; open: boolean; kids: bo
           {t.title}
         </span>
         {line && (
-          <span className="text-muted-foreground block truncate text-xs leading-[17px]">
+          <span className="text-muted-foreground block truncate text-xs leading-[1.0625rem]">
             {line}
           </span>
         )}
