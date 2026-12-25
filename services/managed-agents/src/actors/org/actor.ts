@@ -14,6 +14,7 @@ import { mintId } from "../../ids/session-ids.js";
 import type { Principal } from "../../auth/principal.js";
 import { alarms } from "../../durable/alarms.js";
 import { owed } from "../../durable/outbox.js";
+import type { LogSummary } from "../../api-objects/objects.js";
 import type { Sql } from "../../durable/sql.js";
 import { HEARD_DEBOUNCE_MS, NOTICE_RETRY_MS, ROUTE_DEADLINE_MS } from "./limits.js";
 import { placeRefusal } from "./placement.js";
@@ -34,7 +35,7 @@ export type Person = { name: string | null; email: string | null };
 export interface RouteArgs {
   text: string;
   from: { sid: string; seq: number | null } | null;
-  /** `asking`: the actor is choosing. `confirm`: it chose a thread at work, and the person says go. `sent`: delivered. */
+  /** `asking`: the actor is choosing. `confirm`: more people read the thread it chose, and the person says go. `sent`: delivered. */
   state: "asking" | "confirm" | "sent";
   /** The thread it went to, or would (`confirm`). */
   to: string | null;
@@ -42,8 +43,8 @@ export interface RouteArgs {
   started: boolean;
   turnId: string | null;
   why: string | null;
-  /** `confirm`: others can read the thread it would go to. */
-  shared?: boolean;
+  /** `sent` to a thread at work, whose agent has not come to it yet. */
+  waits?: boolean;
 }
 
 export interface Route {
@@ -236,9 +237,9 @@ export function targetOf(sql: Sql, owner: string, id: unknown): SessionRec | nul
   return s && s.owner === owner && s.role === null ? s : null;
 }
 
-/** The chosen thread is at work, or others read it: the person says go before it gets this. */
+/** More people read the chosen thread, which cannot be taken back: the person says go before it gets this. */
 export const holdForConfirm = (tx: Tx, r: Route, to: SessionRec, why: string | null): void =>
-  update(tx, r, { state: "confirm", to: to.id, started: false, why, shared: wider(tx.sql, r, to) });
+  update(tx, r, { state: "confirm", to: to.id, started: false, why });
 
 const ownRows = (owner: string) => accessRows(owner, { mode: "owner", people: [] });
 /** Whether anyone but its owner reads or writes a thread. */
@@ -264,15 +265,20 @@ export function wider(sql: Sql, r: Route, s: SessionRec): boolean {
 export function deliver(tx: Tx, r: Route, where: { to: SessionRec } | { under: SessionRec | null }, why: string | null): void {
   const turnId = crockfordId("tn", 12);
   let to: SessionRec;
+  let waits = false;
   if ("to" in where) {
     to = where.to;
+    waits = working(summaryOf(to));
     tx.accept(to.id, { id: turnId, kind: "turn", body: { input: r.args.text, ifBusy: "queue" } }, r.as);
   } else {
     const under = where.under && !placeRefusal(tx.sql, null, where.under.id) ? where.under : null;
     to = newThread(tx, r, under, turnId);
   }
-  tellSource(tx, r, to);
-  update(tx, r, { state: "sent", to: to.id, started: !("to" in where), turnId, why });
+  const from = letReadSource(tx, r, to);
+  // A thread at work comes to the words later: told then, not in the middle of something else.
+  if (waits) tx.sql.exec("INSERT INTO sent_waiting (turn_id, session_id, op_id, from_session, from_seq) VALUES (?, ?, ?, ?, ?)", turnId, to.id, r.id, from?.id ?? null, r.args.from?.seq ?? null);
+  else if (from) tellSource(tx, to.id, from, r.args.from!.seq);
+  update(tx, r, { state: "sent", to: to.id, started: !("to" in where), turnId, why, waits });
 }
 
 function newThread(tx: Tx, r: Route, under: SessionRec | null, turnId: string): SessionRec {
@@ -305,17 +311,40 @@ function newThread(tx: Tx, r: Route, under: SessionRec | null, turnId: string): 
 }
 
 /**
- * The thread that got the words may read the one they were written in, and is told so. Only when
+ * The thread that got the words may read the one they were written in, which is returned. Only when
  * nobody reads it who does not read that one: else it is told nothing of it.
  */
-function tellSource(tx: Tx, r: Route, to: SessionRec): void {
+function letReadSource(tx: Tx, r: Route, to: SessionRec): SessionRec | null {
   const from = r.args.from ? readSession(tx.sql, r.args.from.sid) : null;
-  if (!from || from.id === to.id) return;
-  if (!mayReadSource(from, to)) return;
+  if (!from || from.id === to.id || !mayReadSource(from, to)) return null;
   tx.sql.exec("INSERT OR REPLACE INTO sent_from (session_id, from_session, from_seq, at) VALUES (?, ?, ?, ?)", to.id, from.id, r.args.from!.seq, tx.now);
   tx.sendAccess(from.id);
-  const input = `The person's last message was written while they were in another thread, ${from.id} ${titled(from)}${r.args.from!.seq === null ? "" : ` (at event ${r.args.from!.seq})`}, and sent here. If it refers to something said there, read it with read_thread.`;
-  tx.accept(to.id, { id: crockfordId("tn", 12), kind: "turn", body: { input, ifBusy: "steer" }, cause: `platform:from:${from.id}` });
+  return from;
+}
+
+function tellSource(tx: Tx, to: string, from: SessionRec, seq: number | null): void {
+  const input = `The person's last message was written while they were in another thread, ${from.id} ${titled(from)}${seq === null ? "" : ` (at event ${seq})`}, and sent here. If it refers to something said there, read it with read_thread.`;
+  tx.accept(to, { id: crockfordId("tn", 12), kind: "turn", body: { input, ifBusy: "steer" }, cause: `platform:from:${from.id}` });
+}
+
+/** A thread's log reports: its agent is told about the words that waited for it, once their turn has begun. */
+export function waitedFor(tx: Tx, id: string, summary: LogSummary): void {
+  type Waiting = { turn_id: string; op_id: string; from_session: string | null; from_seq: number | null; back: string | null };
+  for (const w of tx.sql.exec<Waiting>("SELECT * FROM sent_waiting WHERE session_id = ?", id)) {
+    const ended = summary.lastTurn?.id === w.turn_id ? summary.lastTurn : null;
+    if (summary.activeTurnId !== w.turn_id && !ended) continue;
+    tx.sql.exec("DELETE FROM sent_waiting WHERE turn_id = ?", w.turn_id);
+    const r = readRoute(tx.sql, w.op_id);
+    if (r && r.args.turnId === w.turn_id) update(tx, r, { waits: false });
+    // Cancelled, most likely before it began: there is nothing to tell.
+    if (ended?.status === "cancelled") continue;
+    // It began before its cancel reached it.
+    if (w.back !== null) tellMistake(tx, id, w.back);
+    else if (w.from_session && tx.sql.exec("SELECT 1 FROM sent_from WHERE session_id = ? AND from_session = ?", id, w.from_session).length > 0) {
+      const from = readSession(tx.sql, w.from_session);
+      if (from) tellSource(tx, id, from, w.from_seq);
+    }
+  }
 }
 
 const mayReadSource = (from: SessionRec, to: SessionRec): boolean => from.audience === "org" || !isShared(to);
@@ -341,6 +370,7 @@ export function leaveRoutes(tx: Tx, id: string): void {
     } else tx.sql.exec("DELETE FROM route WHERE op_id = ?", op);
   }
   tx.sql.exec("DELETE FROM sent_from WHERE session_id = ? OR from_session = ?", id, id);
+  tx.sql.exec("DELETE FROM sent_waiting WHERE session_id = ?", id);
 }
 
 /** Its words' turn in `to` is cancelled if it still waits, and `to` no longer reads where they came from. */
@@ -354,8 +384,15 @@ export function withdraw(tx: Tx, r: Route, to: SessionRec): void {
 export function takeBack(tx: Tx, r: Route): void {
   const to = r.args.to ? readSession(tx.sql, r.args.to) : null;
   if (r.args.state !== "sent" || !to || !r.args.turnId) return;
-  // Both: a turn that already began is not stopped by its cancel, and one that did not begin leaves nothing but the note.
   withdraw(tx, r, to);
-  const input = `A message of the person's was sent here by mistake, and is not for this thread:\n"""\n${clip(r.args.text.replaceAll('"""', "'''"), 1_000)}\n"""\nDrop it, undo nothing else, and go on with what you were doing. Do not reply to this.`;
-  tx.accept(to.id, { id: crockfordId("tn", 12), kind: "turn", body: { input, ifBusy: "steer" }, cause: "platform:taken_back" });
+  // Still waiting, as far as is known here: its cancel is enough, unless the turn turns out to have begun (`waitedFor`).
+  const waiting = tx.sql.exec("SELECT 1 FROM sent_waiting WHERE turn_id = ?", r.args.turnId).length > 0;
+  if (waiting) tx.sql.exec("UPDATE sent_waiting SET back = ? WHERE turn_id = ?", r.args.text, r.args.turnId);
+  // A turn that already began is not stopped by its cancel.
+  else tellMistake(tx, to.id, r.args.text);
+}
+
+function tellMistake(tx: Tx, to: string, text: string): void {
+  const input = `A message of the person's was sent here by mistake, and is not for this thread:\n"""\n${clip(text.replaceAll('"""', "'''"), 1_000)}\n"""\nDrop it, undo nothing else, and go on with what you were doing. Do not reply to this.`;
+  tx.accept(to, { id: crockfordId("tn", 12), kind: "turn", body: { input, ifBusy: "steer" }, cause: "platform:taken_back" });
 }

@@ -6,7 +6,6 @@ import { byOf } from "../../../auth/principal.js";
 import { actorOn, actorOwner, ask, deliver, hear, holdForConfirm, readRoute, takeBack, targetOf, wider, withdraw, type Person, type Route } from "../actor.js";
 import { placeRefusal } from "../placement.js";
 import { readSession } from "../records.js";
-import { summaryOf, working } from "../summary.js";
 import type { Tx } from "../tx.js";
 import { isMember, seesSession, writesSession } from "../who-may.js";
 import type { EdgeFacts } from "../contract.js";
@@ -64,7 +63,7 @@ const routeAnswer: MutationFn = (tx, p, args) => {
   const why = (args.why as string | undefined) || null;
   if ("to" in where) {
     if (where.to.id === r.args.from?.sid) return refuse("refused", "same_thread");
-    if (working(summaryOf(where.to)) || wider(tx.sql, r, where.to)) {
+    if (wider(tx.sql, r, where.to)) {
       holdForConfirm(tx, r, where.to, why);
       return applied({ state: r.args.state });
     }

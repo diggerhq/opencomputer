@@ -6,9 +6,12 @@ import type { OpRow, Row, ServerFrame, SessionRow } from '@opencomputer/sdk/comp
 const ME = 'usr_igor'
 const FIRST = 1_000
 const ASKED_MS = 1_400
+// How long the thread at work takes to finish what it is doing.
+const AT_WORK_MS = 8_000
 
-const PLACES: { said: RegExp; to: string; why: string; atWork?: boolean }[] = [
+const PLACES: { said: RegExp; to: string; why: string; atWork?: boolean; shared?: boolean }[] = [
   { said: /tax|vat/i, to: 'cs_demo0taxrules00', why: 'It is working out tax on invoices', atWork: true },
+  { said: /bucket|staging/i, to: 'cs_demo0bucket0000', why: 'It renamed the bucket', shared: true },
   { said: /node|runtime/i, to: 'cs_demo0nodeup0000', why: 'It is upgrading Node, where this goes' },
   { said: /invoice|billing/i, to: 'cs_zt3hr4eb8m5m5zp7', why: 'It holds the billing work' },
 ]
@@ -47,13 +50,19 @@ export function demoActor(o: {
     sessions.set(row.id, row)
     return row
   }
-  const deliver = (id: string, to: string | null, under: string | null, why: string | null) => {
+  const deliver = (id: string, to: string | null, under: string | null, why: string | null, waits = false) => {
     const text = ops.get(id)!.args.text as string
     const made = to ? null : start(text, under)
     const sid = to ?? made!.id
     const turnId = `tn_demo${version}`
-    route(id, { state: 'sent', to: sid, started: !!made, turnId, why }, made ? [made] : [])
-    o.play(sid, turnId, text)
+    route(id, { state: 'sent', to: sid, started: !!made, turnId, why, waits }, made ? [made] : [])
+    if (!waits) return o.play(sid, turnId, text)
+    setTimeout(() => {
+      // Sent elsewhere meanwhile: it never reads it.
+      if (ops.get(id)!.args.turnId !== turnId) return
+      route(id, { waits: false })
+      o.play(sid, turnId, text)
+    }, AT_WORK_MS)
   }
 
   return {
@@ -87,8 +96,8 @@ export function demoActor(o: {
         queueMicrotask(() => push([row]))
         setTimeout(() => {
           const p = PLACES.find((x) => x.said.test(text) && x.to !== from?.sid)
-          if (p?.atWork) route(id, { state: 'confirm', to: p.to, why: p.why })
-          else if (p) deliver(id, p.to, null, p.why)
+          if (p?.shared) route(id, { state: 'confirm', to: p.to, why: p.why })
+          else if (p) deliver(id, p.to, null, p.why, p.atWork)
           else if (from && /test|build/i.test(text)) deliver(id, null, from.sid, 'It follows from this conversation')
           else deliver(id, null, null, 'Nothing open covers it')
         }, ASKED_MS)

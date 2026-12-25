@@ -707,7 +707,7 @@ export function createSurface(o: SurfaceOptions) {
       const seq = get().convos[from]?.events.slice(-1)[0]?.seq ?? get().rows.session.get(from)?.lastSeq
       mutate('say', { text, from: { sid: from, ...(seq ? { seq } : {}) } })
     },
-    // The chosen thread is at work: the person says go.
+    // More people read the chosen thread: the person says go.
     confirmRoute(opId: string) {
       mutate('route.confirm', { opId })
     },

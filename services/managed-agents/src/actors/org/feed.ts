@@ -11,7 +11,7 @@ import { runMutation } from "./mutations/run.js";
 import { FEED_KINDS, FEED_TABLES, type FeedTable } from "./schema.js";
 import { isPerson } from "./audience.js";
 import { crockfordId } from "../../ids/crockford.js";
-import { hear } from "./actor.js";
+import { hear, waitedFor } from "./actor.js";
 import { closeNeeds, replyNotice } from "./needs.js";
 import { forClient, rowOf } from "./feed-rows.js";
 import { LEGACY_KINDS, LEGACY_SESSION_WHERE, legacyCounts, legacyTables, project, projectGone } from "./legacy-projection.js";
@@ -269,6 +269,7 @@ export function acceptSummary(sql: Sql, now: number, pub: SummaryPub): { accepte
     sql.exec("UPDATE session SET summary = ?, revision = ?, last_active_at = ? WHERE id = ?", JSON.stringify(next), pub.revision, Number.isFinite(active) ? active : (s.last_active_at ?? s.created_at), s.id);
     tx.stamp("session", s.id);
 
+    waitedFor(tx, s.id, next);
     let any = false;
     let reply = false;
     let person: string | null = null;

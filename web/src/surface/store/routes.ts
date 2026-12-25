@@ -14,8 +14,8 @@ export interface RouteView {
   started: boolean
   why: string | null
   turnId: string | null
-  // Others can read the thread it waits to go to.
-  shared?: boolean
+  // Sent to a thread at work, whose agent has not come to it yet.
+  waits?: boolean
 }
 
 type RouteArgs = Omit<RouteView, 'id' | 'at' | 'from'> & { from: { sid: string } | null }

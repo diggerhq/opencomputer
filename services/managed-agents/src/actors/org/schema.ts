@@ -255,6 +255,9 @@ function actorTables(sql: Sql): void {
   sql.exec("CREATE TABLE IF NOT EXISTS heard (n INTEGER PRIMARY KEY AUTOINCREMENT, owner TEXT NOT NULL, session_id TEXT, epoch INTEGER, seq INTEGER, note TEXT, at INTEGER NOT NULL)");
   // Where a message sent elsewhere came from: the thread it went to may read that one.
   sql.exec("CREATE TABLE IF NOT EXISTS sent_from (session_id TEXT NOT NULL, from_session TEXT NOT NULL, from_seq INTEGER, at INTEGER NOT NULL, PRIMARY KEY (session_id, from_session))");
+  // Words sent to a thread at work, whose turn has not begun: what its agent is told when it does. `back`: they were taken back since.
+  sql.exec("CREATE TABLE IF NOT EXISTS sent_waiting (turn_id TEXT PRIMARY KEY, session_id TEXT NOT NULL, op_id TEXT NOT NULL, from_session TEXT, from_seq INTEGER, back TEXT)");
+  sql.exec("CREATE INDEX IF NOT EXISTS sent_waiting_session ON sent_waiting (session_id)");
   sql.exec("CREATE INDEX IF NOT EXISTS sent_from_source ON sent_from (from_session)");
 }
 

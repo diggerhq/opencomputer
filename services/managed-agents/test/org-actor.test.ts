@@ -85,6 +85,12 @@ const hears = (sql: Sql, id: string, at: number) => {
   acceptSummary(sql, at, { sessionId: id, revision: rev, summary: { ...emptySummary({}, "First words"), revision: rev } as Summary, occurrences: [{ epoch: 1, seq: rev, kind: "message.received", by: "user:usr_a", at }] });
 };
 
+/** The thread's log says how it is. */
+const reports = (sql: Sql, id: string, summary: Partial<Summary>) => {
+  rev += 1;
+  acceptSummary(sql, Date.now(), { sessionId: id, revision: rev, summary: { ...emptySummary({}, "First words"), ...summary, revision: rev } as Summary, occurrences: [] });
+};
+
 describe("say", () => {
   it("is refused to a person whose actor is off", async () => {
     await withOrg((sql) => {
@@ -159,18 +165,37 @@ describe("route.answer", () => {
     });
   });
 
-  it("waits for the person's go when the thread is at work", async () => {
+  it("sends to a thread at work at once, and tells its agent where the words came from when it comes to them", async () => {
     await withOrg((sql) => {
       on(sql);
       seedThread(sql, T);
       seedThread(sql, U, "usr_a", busy);
       const id = say(sql);
       value(answer(sql, id, { to: U }));
-      expect(route(sql, id)).toMatchObject({ state: "confirm", to: U, turnId: null });
-      expect(turnsOwed(sql).filter((t) => t.sessionId === U)).toEqual([]);
-      expect(refusal(send(sql, B, "route.confirm", { opId: id })).code).toBe("not_found");
-      value(send(sql, A, "route.confirm", { opId: id }));
-      expect(turnsOwed(sql).filter((t) => t.sessionId === U)[0]).toMatchObject({ body: { input: "Also fix the login page" } });
+      const { turnId } = route(sql, id);
+      expect(route(sql, id)).toMatchObject({ state: "sent", to: U, waits: true });
+      const owed = () => turnsOwed(sql).filter((t) => t.sessionId === U);
+      expect(owed()).toEqual([expect.objectContaining({ body: { input: "Also fix the login page", ifBusy: "queue" } })]);
+      reports(sql, U, busy);
+      expect(owed()).toHaveLength(1);
+      reports(sql, U, { activeTurnId: turnId, status: "running" });
+      reports(sql, U, { activeTurnId: turnId, status: "running" });
+      expect(owed()).toHaveLength(2);
+      expect(owed()[1]!.body).toMatchObject({ ifBusy: "steer", input: expect.stringContaining(T) as string });
+      expect(route(sql, id).waits).toBe(false);
+    });
+  });
+
+  it("tells it nothing of a thread it may no longer read by then", async () => {
+    await withOrg((sql) => {
+      on(sql);
+      seedThread(sql, T, "usr_a", {}, "member:usr_a");
+      seedThread(sql, U, "usr_a", busy, "member:usr_a");
+      const id = say(sql);
+      value(answer(sql, id, { to: U }));
+      share(sql, U);
+      reports(sql, U, { activeTurnId: route(sql, id).turnId, status: "running" });
+      expect(turnsOwed(sql).filter((t) => t.sessionId === U)).toHaveLength(1);
     });
   });
 
@@ -230,6 +255,26 @@ describe("route.correct", () => {
     });
   });
 
+  it("only cancels what a thread at work has not come to, and tells its agent if it had after all", async () => {
+    for (const [then, told] of [["cancelled", 0], ["running", 1]] as const) {
+      await withOrg((sql) => {
+        on(sql);
+        for (const s of [T, sid(3)]) seedThread(sql, s);
+        seedThread(sql, U, "usr_a", busy);
+        const id = say(sql);
+        value(answer(sql, id, { to: U }));
+        const { turnId } = route(sql, id);
+        value(send(sql, A, "route.correct", { opId: id, to: sid(3) }));
+        const mistakes = () => turnsOwed(sql).filter((t) => t.sessionId === U && t.cause === "platform:taken_back");
+        expect(turnsOwed(sql)).toContainEqual(expect.objectContaining({ sessionId: U, kind: "cancel", body: { turnId } }));
+        expect(mistakes()).toEqual([]);
+        reports(sql, U, then === "running" ? { activeTurnId: turnId, status: "running" } : ({ ...busy, lastTurn: { id: turnId, status: "cancelled" } } as unknown as Partial<Summary>));
+        expect(mistakes()).toHaveLength(told);
+        expect(turnsOwed(sql).filter((t) => t.sessionId === U && t.cause === `platform:from:${T}`)).toEqual([]);
+      });
+    }
+  });
+
   it("moves a thread it started rather than start another", async () => {
     await withOrg((sql) => {
       on(sql);
@@ -280,8 +325,9 @@ describe("who reads what", () => {
       seedThread(sql, U, "usr_a", {}, "org");
       const id = say(sql);
       value(answer(sql, id, { to: U }));
-      expect(route(sql, id)).toMatchObject({ state: "confirm", to: U, shared: true });
+      expect(route(sql, id)).toMatchObject({ state: "confirm", to: U, turnId: null });
       expect(turnsOwed(sql).filter((t) => t.sessionId === U)).toEqual([]);
+      expect(refusal(send(sql, B, "route.confirm", { opId: id })).code).toBe("not_found");
       // And under one: started on its own, for the person alone.
       const other = say(sql);
       value(answer(sql, other, { under: U }));
@@ -340,10 +386,11 @@ describe("nothing said is lost", () => {
   it("sends what waits for a yes in every snapshot, however old", async () => {
     await withOrg((sql) => {
       on(sql);
-      seedThread(sql, T);
-      seedThread(sql, U, "usr_a", busy);
+      seedThread(sql, T, "usr_a", {}, "member:usr_a");
+      seedThread(sql, U, "usr_a", {}, "org");
       const id = say(sql);
       value(answer(sql, id, { to: U }));
+      expect(route(sql, id).state).toBe("confirm");
       sql.exec("UPDATE op SET at = 1 WHERE id = ?", id);
       expect(JSON.stringify(feed(sql, Date.now(), A, {}))).toContain(id);
     });

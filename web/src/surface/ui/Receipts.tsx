@@ -8,7 +8,7 @@ import { Mk } from './Mark'
 import { ToPicker } from './ToPicker'
 
 // What was sent Elsewhere from this conversation (work 182): where each message went and why, a way
-// there, and Not that. One for a thread that is at work waits here for the person's yes.
+// there, and Not that. One for a thread that more people read waits here for the person's yes.
 export function Receipts({ sid, className = 'mx-[max(1rem,calc(50%-22.5rem))] mt-2' }: { sid: string | null; className?: string }) {
   const ops = useS((s) => s.rows.op)
   const seen = useS((s) => s.routesSeen)
@@ -47,10 +47,13 @@ function Receipt({ r, sid }: { r: RouteView; sid: string | null }) {
             {asks ? (
               <div className="text-muted-foreground">
                 {r.from !== sid && <span className="block truncate">“{r.text}”</span>}
-                {r.shared ? 'Others can read that thread' : 'It is working on something; this will reach it there'}
+                Others can read that thread
               </div>
             ) : (
-              r.why && <div className="text-muted-foreground">{r.why}</div>
+              <div className="text-muted-foreground">
+                {r.why}
+                {r.waits && <span className="block">It reads this when its current work is done</span>}
+              </div>
             )}
           </>
         ) : (
