@@ -3,7 +3,7 @@
 // message about the threads themselves is answered by `work.edit` (edit.ts). How it runs: org/actor.ts.
 
 import { byOf, type Principal } from "../../../auth/principal.js";
-import { actorOn, actorOwner, ask, correction, deliver, holdForConfirm, nameOf, readRoute, takeBack, targetOf, wider, withdraw, type Person, type Route, type RouteEdit } from "../actor.js";
+import { actorOwner, ask, correction, deliver, holdForConfirm, nameOf, readRoute, takeBack, targetOf, wider, withdraw, type Person, type Route, type RouteEdit } from "../actor.js";
 import { placeRefusal } from "../placement.js";
 import { readSession } from "../records.js";
 import type { Tx } from "../tx.js";
@@ -21,7 +21,6 @@ const personOf = (edge: EdgeFacts): Person => ({ name: edge.person?.name ?? null
 const say: MutationFn = (tx, p, args, edge) => {
   if (!isStr(args.text, 100_000) || args.text.trim() === "") return refuse("invalid_request", "text");
   if (!isMember(p)) return refuse("forbidden");
-  if (!actorOn(tx.sql, p.subject)) return refuse("refused", "actor_off");
   let from: Route["args"]["from"] = null;
   if (args.from !== undefined && args.from !== null) {
     const { sid, seq } = args.from as { sid?: unknown; seq?: unknown };

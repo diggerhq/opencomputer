@@ -39,6 +39,8 @@ export type Item =
   // Subagents launched one after another, drawn as one group of rows (work
   // 148), where the first was launched. Its key is the first one's.
   | { kind: 'subagents'; key: string; subs: SubRow[]; at: string }
+  // A message the person sent Elsewhere from here (work 182): it stays, and says where it went (store/routes.ts).
+  | { kind: 'sent'; key: string; op: OpRow; at: string }
   // A line that is not a message: a structural change, "Stopped", a failure.
   | { kind: 'line'; key: string; text: string; tone: 'muted' | 'error'; at: string; undo?: string; undone?: boolean; fix?: Fix; open?: string }
 

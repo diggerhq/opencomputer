@@ -3,7 +3,8 @@
 
 import { describe, expect, it, vi } from "vitest";
 
-import { actorRefusal, ComputerCiLink, agreedProtocol, socketProtocol } from "../src/actors/computer/ci-link.js";
+import { actorRefusal, ComputerCiLink, agreedProtocol, socketProtocol, staleProtocol } from "../src/actors/computer/ci-link.js";
+import { CALVIN_PROTOCOL_VERSION } from "../src/host-protocol/frames.js";
 
 function socket(attachment: Record<string, unknown> | null) {
   const sent: Record<string, unknown>[] = [];
@@ -19,6 +20,17 @@ describe("ComputerCiLink", () => {
     expect(agreedProtocol(9)).toBe(8);
     expect(socketProtocol(socket({ welcomed: true }).ws)).toBe(6);
     expect(socketProtocol(socket({ welcomed: true, protocol: 7 }).ws)).toBe(7);
+  });
+
+  it("works out what is agreed when it is read, so a socket welcomed by an older gateway gains what this one speaks", () => {
+    expect(socketProtocol(socket({ welcomed: true, hostProtocol: 8 }).ws)).toBe(8);
+    expect(socketProtocol(socket({ welcomed: true, hostProtocol: 99 }).ws)).toBe(CALVIN_PROTOCOL_VERSION);
+    expect(staleProtocol(socket({ welcomed: true, hostProtocol: 7 }).ws)).toBe(false);
+    // Only what was agreed then is known: the host is asked again, and the actor's turn waits rather than fails.
+    expect(staleProtocol(socket({ welcomed: true, protocol: 7 }).ws)).toBe(true);
+    expect(actorRefusal({ role: { name: "actor" } }, 7, true)).toMatchObject({ code: "computer_unavailable" });
+    expect(actorRefusal({ role: { name: "actor" } }, 8, true)).toBeUndefined();
+    expect(actorRefusal({ role: null }, 6, true)).toBeUndefined();
   });
 
   it("gives a person's actor only to a host at 8, which knows the role", () => {

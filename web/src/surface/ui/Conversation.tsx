@@ -43,6 +43,7 @@ import { at, following, type Seen } from './follow'
 import { Mk } from './Mark'
 import { MEASURE } from './pane-classes'
 import { PullLink } from './PullLink'
+import { SentElsewhere } from './Receipts'
 import { Rich } from './Rich'
 import { isFresh, useRevealedText } from './reveal'
 import { Tip } from './Tip'
@@ -474,6 +475,7 @@ const ESTIMATE: Partial<Record<Item['kind'], number>> = {
   agent: 40,
   work: 28,
   file: 160,
+  sent: 90,
 }
 
 // A reply, with a caret at the end of its last line while it streams: inside
@@ -823,6 +825,8 @@ const ItemView = memo(function ItemView({ item }: { item: Item }) {
       return <AskBlock ask={item.ask} />
     case 'file':
       return <FileItem file={item.file} run={item.run} at={item.at} />
+    case 'sent':
+      return <SentElsewhere op={item.op} />
     case 'subagents':
       return <SubagentGroup subs={item.subs} />
     case 'line':
@@ -1002,8 +1006,9 @@ function Transcript(props: {
     if (
       last &&
       last.key !== lastKey.current &&
-      last.kind === 'user' &&
-      last.state === 'sending'
+      ((last.kind === 'user' && last.state === 'sending') ||
+        // Its optimistic row's key; the server's own follows in its place.
+        (last.kind === 'sent' && last.key.startsWith('say:')))
     )
       pin(true)
     lastKey.current = last?.key

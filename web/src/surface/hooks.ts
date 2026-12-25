@@ -1,6 +1,7 @@
 import { createContext, useContext, useEffect, useMemo } from 'react'
 import { useStore } from 'zustand'
 import type { derive } from '@opencomputer/sdk/computer'
+import { sentItems } from './store/routes'
 import type { State } from './store/surface-state'
 import type { Surface } from './store/surface-store'
 import { answeredWords, buildTranscript, opLines, unsent, type Item } from './store/transcript'
@@ -78,9 +79,10 @@ export function useConversation(sid: string | null): Conversation {
     const isRefused = (i: Item) => loaded && (i.kind !== 'user' || i.state === 'failed')
     const waiting = outbox.filter((i) => !isRefused(i))
     // One older than the window waits, like a line, for the events it belongs between.
-    const placed = [...held, ...outbox.filter((i) => isRefused(i) && (!from || i.at >= from))]
+    const sent = sentItems(ops.values(), sid)
+    const placed = [...held, ...sent.placed.filter((i) => loaded && (!from || i.at >= from)), ...outbox.filter((i) => isRefused(i) && (!from || i.at >= from))]
     const merged = placed.length ? [...base, ...placed].sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0)) : base
-    return [...merged, ...waiting]
+    return [...merged, ...sent.held, ...waiting]
   }, [surface, sid, events, loaded, hasEarlier, open, pending, attachments, session?.inbox, ops, needs])
   return {
     items,
