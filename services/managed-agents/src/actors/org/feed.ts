@@ -41,6 +41,7 @@ function snapshotWhere(table: FeedTable, now: number, legacy: boolean): { sql: s
     case "result":
     case "need":
     case "note":
+    case "arrangement":
       return { sql: `session_id NOT IN ${earlier}`, args: [] };
     case "proposal":
       return { sql: `target NOT IN ${earlier}`, args: [] };

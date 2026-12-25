@@ -12,7 +12,7 @@ import { attentionRef, emptySummary, statusOf, summaryOf } from "./summary.js";
 import { surfacesOf } from "./surfaces.js";
 
 const TIMES = new Set(["done_at", "brought_back_at", "earlier_at", "stand_at", "state_at", "at", "created_at", "answered_at"]);
-const BOOLS = new Set(["keep", "blocked"]);
+const BOOLS = new Set(["keep", "blocked", "visible"]);
 const JSONS: Partial<Record<FeedTable, string[]>> = {
   result: ["meta", "pull"],
   proposal: ["args"],

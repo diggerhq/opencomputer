@@ -16,7 +16,7 @@ function setup(summary: string | null | 'fails' = null) {
     call: async (method: string, path: string, o?: { body?: unknown }) => {
       sent.push([method, path, o?.body]);
       if (method === 'GET' && summary === 'fails') throw new Error('no answer');
-      return method === 'GET' ? { session: row } : {};
+      return method === 'GET' ? { session: row, page: { sections: [] } } : {};
     },
   };
   const work: Work = { api: api as never, session: () => ({ id: 'cs_1' }), role: () => null };
@@ -29,6 +29,13 @@ const ran = (name: string, parent?: string): HarnessEvent => ({ t: 'tool', id: '
 const ended: HarnessEvent = { t: 'turn_ended', reason: 'done' };
 
 describe('the reminder to keep the summary', () => {
+  it('still asks when only the lists were arranged', async () => {
+    const { page, edit } = setup('Moving the sidebar.');
+    page.event(said);
+    await edit({ items: [{ id: 'res_1', visible: false }] });
+    expect(await page.reminder('Done.')).toContain('Moving the sidebar.');
+  });
+
   it('asks a turn that worked and left it, once, with what it says now', async () => {
     const { page } = setup('Moving the sidebar.');
     page.event(ran('Bash')), page.event(said);
