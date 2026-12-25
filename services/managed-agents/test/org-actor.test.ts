@@ -52,11 +52,12 @@ const B = member("usr_b");
 const sid = (n: number) => `cs_${String(n).padStart(16, "0")}`;
 const T = sid(1);
 
-function seedThread(sql: Sql, id: string, owner = "usr_a", summary: Partial<Summary> = {}, audience?: string): void {
+function seedThread(sql: Sql, id: string, owner = "usr_a", summary: Partial<Summary> = {}, audience?: string, origin: "slack" | "api" | "app" = "api"): void {
   transact(sql, Date.now(), (tx) => {
-    tx.addSession({ id, owner, origin: { type: "api", client: null, slack: null }, machine: "org_t", createdBy: `user:${owner}`, summary: { ...emptySummary({}, "First words"), ...summary }, ...(audience ? { audience } : {}) });
+    tx.addSession({ id, owner, origin: { type: origin, client: null, slack: null }, machine: "org_t", createdBy: `user:${owner}`, summary: { ...emptySummary({}, "First words"), ...summary }, ...(audience ? { audience } : {}) });
   });
 }
+const fromSlack = (sql: Sql, id: string, owner = "usr_a"): void => seedThread(sql, id, owner, {}, undefined, "slack");
 
 let n = 0;
 const send = (sql: Sql, p: Principal, name: string, args: Record<string, unknown>, more: Partial<MutateRequest> = {}): MutateReply => {
@@ -74,7 +75,6 @@ const turnsOwed = (sql: Sql) =>
     .filter((r) => r.call === "SessionLog.accept")
     .map((r) => JSON.parse(r.body) as { sessionId: string; kind: string; body: { input?: string; ifBusy?: string; turnId?: string }; principal?: Principal; cause?: string });
 const session = (sql: Sql, s: string) => sql.exec<Record<string, unknown>>("SELECT * FROM session WHERE id = ?", s)[0]!;
-const on = (sql: Sql, who = "usr_a") => value(send(sql, member(who), "pref.set", { key: "actor", value: true }));
 const actorId = (sql: Sql, who = "usr_a") => sql.exec<{ session_id: string }>("SELECT session_id FROM actor WHERE owner = ?", who)[0]!.session_id;
 const route = (sql: Sql, id: string) => JSON.parse(sql.exec<{ args: string }>("SELECT args FROM op WHERE id = ?", id)[0]!.args) as RouteArgs;
 const busy = { activeTurnId: "tn_9", status: "running" } as unknown as Partial<Summary>;
@@ -108,17 +108,8 @@ const begins = (sql: Sql, id: string, by = "user:usr_a") => {
 };
 
 describe("say", () => {
-  it("is refused to a person whose actor is off", async () => {
-    await withOrg((sql) => {
-      seedThread(sql, T);
-      expect(refusal(send(sql, A, "say", { text: "x" }))).toMatchObject({ code: "refused", reason: "actor_off" });
-      expect(sql.exec("SELECT 1 FROM actor")).toEqual([]);
-    });
-  });
-
   it("asks the person's actor, with the words, the source and their threads only", async () => {
     await withOrg((sql) => {
-      on(sql);
       seedThread(sql, T);
       seedThread(sql, U, "usr_a", { agentTitle: "Login page" });
       seedThread(sql, sid(3), "usr_b", { agentTitle: "Somebody else's" });
@@ -133,7 +124,6 @@ describe("say", () => {
 
   it("does not let a person send from a thread they may not see", async () => {
     await withOrg((sql) => {
-      on(sql, "usr_b");
       seedThread(sql, T, "usr_a", {}, "member:usr_a");
       expect(refusal(send(sql, B, "say", { text: "x", from: { sid: T } })).code).toBe("not_found");
     });
@@ -143,7 +133,6 @@ describe("say", () => {
 describe("the actor is hidden", () => {
   it("is in no list or feed, its own person's included", async () => {
     await withOrg((sql) => {
-      on(sql);
       seedThread(sql, T);
       say(sql);
       const id = actorId(sql);
@@ -156,7 +145,6 @@ describe("the actor is hidden", () => {
 describe("route.answer", () => {
   it("delivers to an idle thread as the person, and tells its agent where the words came from", async () => {
     await withOrg((sql) => {
-      on(sql);
       seedThread(sql, T);
       seedThread(sql, U);
       const id = say(sql);
@@ -171,7 +159,6 @@ describe("route.answer", () => {
 
   it("starts a thread under the one it names", async () => {
     await withOrg((sql) => {
-      on(sql);
       seedThread(sql, T);
       const id = say(sql);
       value(answer(sql, id, { under: T }));
@@ -183,7 +170,6 @@ describe("route.answer", () => {
 
   it("sends to a thread at work at once, and tells its agent where the words came from when it comes to them", async () => {
     await withOrg((sql) => {
-      on(sql);
       seedThread(sql, T);
       seedThread(sql, U, "usr_a", busy);
       const id = say(sql);
@@ -204,7 +190,6 @@ describe("route.answer", () => {
 
   it("tells it nothing of a thread it may no longer read by then", async () => {
     await withOrg((sql) => {
-      on(sql);
       seedThread(sql, T, "usr_a", {}, "member:usr_a");
       seedThread(sql, U, "usr_a", busy, "member:usr_a");
       const id = say(sql);
@@ -217,7 +202,6 @@ describe("route.answer", () => {
 
   it("is only for the person's own actor, and only for their threads", async () => {
     await withOrg((sql) => {
-      on(sql);
       seedThread(sql, T);
       seedThread(sql, sid(3), "usr_b", {}, "org");
       const id = say(sql);
@@ -229,7 +213,6 @@ describe("route.answer", () => {
 
   it("is too late once the deadline sent the words to a new thread, which happens once", async () => {
     await withOrg((sql) => {
-      on(sql);
       seedThread(sql, T);
       const id = say(sql);
       const late = Date.now() + 60_000;
@@ -243,7 +226,6 @@ describe("route.answer", () => {
 
   it("does not show a private thread to the readers of a shared one", async () => {
     await withOrg((sql) => {
-      on(sql);
       seedThread(sql, T, "usr_a", { agentTitle: "Private" }, "member:usr_a");
       seedThread(sql, U, "usr_a", {}, "org");
       const id = say(sql);
@@ -258,7 +240,6 @@ describe("route.answer", () => {
 describe("route.correct", () => {
   it("takes the words back from the wrong thread and delivers them to the right one", async () => {
     await withOrg((sql) => {
-      on(sql);
       for (const s of [T, U, sid(3)]) seedThread(sql, s);
       const id = say(sql);
       value(answer(sql, id, { to: U }));
@@ -274,7 +255,6 @@ describe("route.correct", () => {
   it("only cancels what a thread at work has not come to, and tells its agent if it had after all", async () => {
     for (const [then, told] of [["cancelled", 0], ["running", 1]] as const) {
       await withOrg((sql) => {
-        on(sql);
         for (const s of [T, sid(3)]) seedThread(sql, s);
         seedThread(sql, U, "usr_a", busy);
         const id = say(sql);
@@ -293,7 +273,6 @@ describe("route.correct", () => {
 
   it("moves a thread it started rather than start another", async () => {
     await withOrg((sql) => {
-      on(sql);
       seedThread(sql, T);
       const id = say(sql);
       value(answer(sql, id, {}));
@@ -306,7 +285,6 @@ describe("route.correct", () => {
 
   it("makes the thread it started done when the words go to another", async () => {
     await withOrg((sql) => {
-      on(sql);
       seedThread(sql, T);
       seedThread(sql, U);
       const id = say(sql);
@@ -324,7 +302,6 @@ describe("who reads what", () => {
 
   it("keeps what was sent elsewhere the person's when its thread is shared", async () => {
     await withOrg((sql) => {
-      on(sql);
       seedThread(sql, T, "usr_a", {}, "member:usr_a");
       const id = say(sql);
       share(sql, T);
@@ -336,7 +313,6 @@ describe("who reads what", () => {
 
   it("asks before private words reach a thread others read", async () => {
     await withOrg((sql) => {
-      on(sql);
       seedThread(sql, T, "usr_a", {}, "member:usr_a");
       seedThread(sql, U, "usr_a", {}, "org");
       const id = say(sql);
@@ -353,7 +329,6 @@ describe("who reads what", () => {
 
   it("stops the receiving agent reading the source once more people read that agent", async () => {
     await withOrg((sql) => {
-      on(sql);
       seedThread(sql, T, "usr_a", {}, "member:usr_a");
       seedThread(sql, U, "usr_a", {}, "member:usr_a");
       value(answer(sql, say(sql), { to: U }));
@@ -365,7 +340,6 @@ describe("who reads what", () => {
 
   it("lets nobody put a thread under an actor", async () => {
     await withOrg((sql) => {
-      on(sql);
       seedThread(sql, T);
       say(sql);
       expect(refusal(send(sql, A, "thread.place", { sid: T, parent: actorId(sql) })).code).toBe("not_found");
@@ -377,7 +351,6 @@ describe("who reads what", () => {
 
   it("starts its actor on Claude, the harness that can go without a shell", async () => {
     await withOrg((sql) => {
-      on(sql);
       seedThread(sql, T);
       say(sql);
       const starts = sql.exec<{ body: string }>("SELECT body FROM _owed WHERE call = 'Computer.start'").map((r) => JSON.parse(r.body) as { sessionId: string; harness?: string });
@@ -389,7 +362,6 @@ describe("who reads what", () => {
 describe("nothing said is lost", () => {
   it("keeps what is not delivered when its thread is deleted", async () => {
     await withOrg((sql) => {
-      on(sql);
       seedThread(sql, T);
       const id = say(sql);
       transact(sql, Date.now(), (tx) => removeSession(tx, readSession(sql, T)!));
@@ -401,7 +373,6 @@ describe("nothing said is lost", () => {
 
   it("sends what waits for a yes in every snapshot, however old", async () => {
     await withOrg((sql) => {
-      on(sql);
       seedThread(sql, T, "usr_a", {}, "member:usr_a");
       seedThread(sql, U, "usr_a", {}, "org");
       const id = say(sql);
@@ -416,7 +387,6 @@ describe("nothing said is lost", () => {
 describe("a correction", () => {
   it("stops the thread it started, which its late word does not reopen", async () => {
     await withOrg((sql) => {
-      on(sql);
       seedThread(sql, T);
       seedThread(sql, U);
       const id = say(sql);
@@ -436,7 +406,6 @@ describe("a correction", () => {
 
   it("brings it back to the thread it was written in, another person's they write to", async () => {
     await withOrg((sql) => {
-      on(sql);
       seedThread(sql, T, "usr_b", {}, "org");
       sql.exec("UPDATE session SET writers = ? WHERE id = ?", JSON.stringify("members"), T);
       const id = say(sql);
@@ -449,7 +418,6 @@ describe("a correction", () => {
 
 describe("work.edit, for a message", () => {
   const four = (sql: Sql) => {
-    on(sql);
     for (const i of [1, 2, 3, 4]) seedThread(sql, sid(i), "usr_a", { agentTitle: `Thread ${i}` });
   };
 
@@ -522,7 +490,6 @@ describe("work.edit, for a message", () => {
 
   it("offers a move to where more people read, which an Undo could not take back", async () => {
     await withOrg((sql) => {
-      on(sql);
       seedThread(sql, T, "usr_a", {}, "org");
       seedThread(sql, U, "usr_a", {}, "member:usr_a");
       const id = say(sql, { from: undefined });
@@ -557,7 +524,6 @@ describe("work.edit, for a message", () => {
   it("is for the person's own actor and their own threads", async () => {
     await withOrg((sql) => {
       four(sql);
-      on(sql, "usr_b");
       seedThread(sql, sid(6), "usr_b", {}, "org");
       const id = say(sql);
       const items = [{ thread: U, under: T }];
@@ -644,7 +610,6 @@ describe("who reads what the actor moves", () => {
   const G = sid(7);
   /** P, for its person alone, under G, which others read. */
   const nested = (sql: Sql) => {
-    on(sql);
     seedThread(sql, G, "usr_a", {}, "org");
     seedThread(sql, T, "usr_a", {}, "member:usr_a");
     seedThread(sql, U, "usr_a", {}, "member:usr_a");
@@ -708,8 +673,7 @@ describe("who reads what the actor moves", () => {
 describe("work.edit, unasked", () => {
   it("only puts a thread nobody has placed under another, and not again once undone", async () => {
     await withOrg((sql) => {
-      on(sql);
-      for (const s of [T, U, sid(3), sid(4)]) seedThread(sql, s);
+      for (const s of [T, U, sid(3), sid(4)]) fromSlack(sql, s);
       for (const s of [U, sid(3)]) begins(sql, s);
       const { op, items } = edited(sql, [{ thread: U, under: T, title: "Mine", earlier: true, done: true }]);
       expect(items.map((i) => [i.change, i.result, i.reason])).toEqual([["under", "applied", undefined], ["title", "refused", "not_asked"], ["earlier", "refused", "not_asked"], ["done", "refused", "not_asked"]]);
@@ -727,9 +691,8 @@ describe("work.edit, unasked", () => {
 
   it("leaves one its person was asked to have at the top level", async () => {
     await withOrg((sql) => {
-      on(sql);
       seedThread(sql, T);
-      seedThread(sql, U);
+      fromSlack(sql, U);
       begins(sql, U);
       expect(edited(sql, [{ thread: U, under: null }], say(sql)).items[0]!.reason).toBe("already");
       expect(edited(sql, [{ thread: U, under: T }]).items[0]!.reason).toBe("not_yours_to_place");
@@ -738,9 +701,8 @@ describe("work.edit, unasked", () => {
 
   it("puts nothing where more people read it", async () => {
     await withOrg((sql) => {
-      on(sql);
       seedThread(sql, T, "usr_a", {}, "org");
-      seedThread(sql, U, "usr_a", {}, "member:usr_a");
+      seedThread(sql, U, "usr_a", {}, "member:usr_a", "slack");
       begins(sql, U);
       expect(edited(sql, [{ thread: U, under: T }])).toMatchObject({ op: null, items: [{ reason: "changes_who_reads" }] });
       expect(proposals(sql)).toEqual([]);
@@ -751,7 +713,6 @@ describe("work.edit, unasked", () => {
 describe("what it may touch otherwise", () => {
   it("reads every thread of its person's, and nothing of another's; changes none but by its own tools", async () => {
     await withOrg((sql) => {
-      on(sql);
       seedThread(sql, T, "usr_a", {}, "member:usr_a");
       seedThread(sql, U, "usr_b", {}, "org");
       say(sql);
@@ -773,9 +734,8 @@ describe("a thread that begins elsewhere", () => {
 
   it("is told to the person's actor, once, with its first words", async () => {
     await withOrg((sql) => {
-      on(sql);
-      seedThread(sql, T);
-      seedThread(sql, U);
+      fromSlack(sql, T);
+      fromSlack(sql, U);
       begins(sql, T);
       begins(sql, T);
       const { actor, rows } = begunOf(sql, "usr_a");
@@ -792,12 +752,11 @@ describe("a thread that begins elsewhere", () => {
 
   it("is told in more than one turn when many begin, none of them twice", async () => {
     await withOrg((sql) => {
-      on(sql);
       const all = Array.from({ length: 25 }, (_, i) => sid(i + 10));
       for (const s of all) {
-        seedThread(sql, s);
-        begins(sql, s);
+        fromSlack(sql, s);
       }
+      for (const s of all) begins(sql, s);
       const first = begun(sql);
       expect(first.length).toBeLessThan(25);
       sql.exec("DELETE FROM _owed WHERE call = 'Actor.began'");
@@ -809,20 +768,55 @@ describe("a thread that begins elsewhere", () => {
     });
   });
 
-  it("is nothing to it when it is off, or the thread is an agent's, placed, or not new", async () => {
+  it("is nothing to it when it is alone, a program's, an agent's, placed, a Slack person's with no account, or not new", async () => {
     await withOrg((sql) => {
-      seedThread(sql, T);
-      begins(sql, T);
-      expect(begun(sql)).toEqual([]);
+      fromSlack(sql, T);
+      begins(sql, T); // no other thread it could go under
       expect(sql.exec("SELECT 1 FROM actor")).toEqual([]);
-      on(sql);
+      fromSlack(sql, U);
       begins(sql, T); // it ran before
-      seedThread(sql, U);
       begins(sql, U, `agent:${T}`);
-      seedThread(sql, sid(3));
+      fromSlack(sql, sid(3));
       value(send(sql, A, "thread.place", { sid: sid(3), parent: T }));
       begins(sql, sid(3));
-      expect(begun(sql)).toEqual([]);
+      seedThread(sql, sid(4));
+      begins(sql, sid(4));
+      for (const n of [5, 6]) fromSlack(sql, sid(n), "slack:T1:U1");
+      begins(sql, sid(6), "user:slack:T1:U1");
+      expect(sql.exec("SELECT 1 FROM began")).toEqual([]);
+      expect(sql.exec("SELECT 1 FROM actor")).toEqual([]);
+    });
+  });
+});
+
+describe("an actor that cannot answer", () => {
+  const news = (sql: Sql) => sql.exec("SELECT id FROM session WHERE role IS NULL").length;
+
+  it("sends the words to a new thread at once when its turn is refused, and only those", async () => {
+    await withOrg((sql) => {
+      seedThread(sql, T);
+      const [one, two] = [say(sql), say(sql, { text: "And the logo" })];
+      const entry = { id: route(sql, one).asked, error: "computer_outdated" };
+      reports(sql, actorId(sql), { inbox: [entry] } as unknown as Partial<Summary>);
+      expect(route(sql, one)).toMatchObject({ state: "sent", started: true, why: "Found no thread for it" });
+      expect(route(sql, two).state).toBe("asking");
+      reports(sql, actorId(sql), { inbox: [entry] } as unknown as Partial<Summary>);
+      expect(news(sql)).toBe(2);
+    });
+  });
+
+  it("does so when its turn ended with nothing said, and not when it had answered", async () => {
+    await withOrg((sql) => {
+      seedThread(sql, T);
+      seedThread(sql, U);
+      const [one, two] = [say(sql), say(sql)];
+      value(answer(sql, one, { to: U }));
+      const ended = (id: string) => reports(sql, actorId(sql), { lastTurn: { id: route(sql, id).asked, status: "completed" } } as unknown as Partial<Summary>);
+      ended(one);
+      expect(route(sql, one)).toMatchObject({ to: U, started: false });
+      expect(news(sql)).toBe(2);
+      ended(two);
+      expect(route(sql, two)).toMatchObject({ state: "sent", started: true });
     });
   });
 });
@@ -836,7 +830,6 @@ describe("what a second look found", () => {
 
   it("asks before private words reach a Slack channel, whose thread reads nothing of where they came from; a direct message is the person's own", async () => {
     await withOrg((sql) => {
-      on(sql);
       seedThread(sql, T, "usr_a", {}, priv);
       slack(sql, U, "C1");
       slack(sql, sid(3), "D1");
@@ -854,7 +847,6 @@ describe("what a second look found", () => {
 
   it("does not let a thread read a colleague's once that is private again", async () => {
     await withOrg((sql) => {
-      on(sql);
       seedThread(sql, T, "usr_b", {}, "org");
       seedThread(sql, U, "usr_a", {}, priv);
       value(answer(sql, say(sql), { to: U }));
@@ -866,7 +858,6 @@ describe("what a second look found", () => {
 
   it("stops it too when the thread is given other writers", async () => {
     await withOrg((sql) => {
-      on(sql);
       for (const s of [T, U]) seedThread(sql, s, "usr_a", {}, priv);
       value(answer(sql, say(sql), { to: U }));
       expect(sql.exec("SELECT 1 FROM sent_from")).toHaveLength(1);
@@ -877,7 +868,6 @@ describe("what a second look found", () => {
 
   it("keeps the source readable while other words from there stand", async () => {
     await withOrg((sql) => {
-      on(sql);
       for (const s of [T, U, sid(3)]) seedThread(sql, s);
       const [one, two] = [say(sql), say(sql, { text: "And the logout" })];
       for (const id of [one, two]) value(answer(sql, id, { to: U }));
@@ -890,8 +880,7 @@ describe("what a second look found", () => {
 
   it("is told again of new threads when an asked message cut that turn short", async () => {
     await withOrg((sql) => {
-      on(sql);
-      for (const s of [T, U]) seedThread(sql, s);
+      for (const s of [T, U]) fromSlack(sql, s);
       begins(sql, U);
       const told = begunOf(sql, "usr_a").rows.map((r) => r.sessionId);
       expect(told).toEqual([U]);
@@ -907,7 +896,6 @@ describe("what a second look found", () => {
 
   it("says what went to Earlier with a thread, and why each was left; and is told in words what was undone", async () => {
     await withOrg((sql) => {
-      on(sql);
       for (const s of [T, U, sid(5)]) seedThread(sql, s);
       for (const s of [sid(3), sid(4)]) seedThread(sql, s, "usr_a", busy);
       value(send(sql, A, "thread.place", { sid: U, parent: T }));

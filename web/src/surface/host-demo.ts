@@ -178,7 +178,7 @@ function reply(path: string, empty: boolean): Response {
     return json(
       200,
       after === null
-        ? { ...feed, rows: [...feed.rows, ...actor.rows()] }
+        ? feed
         : { ...feed, from: after, to: after, rows: [], gone: [] },
     )
   }

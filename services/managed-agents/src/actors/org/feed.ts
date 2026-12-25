@@ -11,7 +11,7 @@ import { runMutation } from "./mutations/run.js";
 import { FEED_KINDS, FEED_TABLES, type FeedTable } from "./schema.js";
 import { isPerson } from "./audience.js";
 import { crockfordId } from "../../ids/crockford.js";
-import { began, waitedFor } from "./actor.js";
+import { began, unanswered, waitedFor } from "./actor.js";
 import { closeNeeds, dismissedNotice, replyNotice, takeDismissed } from "./needs.js";
 import { forClient, rowOf } from "./feed-rows.js";
 import { LEGACY_KINDS, LEGACY_SESSION_WHERE, legacyCounts, legacyTables, project, projectGone } from "./legacy-projection.js";
@@ -270,6 +270,7 @@ export function acceptSummary(sql: Sql, now: number, pub: SummaryPub): { accepte
     tx.stamp("session", s.id);
 
     waitedFor(tx, s.id, next);
+    if (s.role === "actor") unanswered(tx, s.owner, next);
     // Before this the thread had run nothing: a message now is its first.
     const first = before.lastTurn === null && before.activeTurnId === null;
     let any = false;
