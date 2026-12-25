@@ -603,6 +603,9 @@ html:has(.surface) * {
 .dark ::highlight(point) {
   background-color: rgb(234 179 8 / 0.24);
 }
+[data-point-open] [data-msg-acts] {
+  display: none;
+}
 /* A whole message pointed at: a thin bar in its margin. */
 [data-pointed]::before {
   content: '';

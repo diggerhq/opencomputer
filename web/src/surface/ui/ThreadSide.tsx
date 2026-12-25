@@ -10,6 +10,7 @@ import type { SideOf } from './side-of'
 import { DeviceLabel, DevicePanel } from './DevicePanel'
 import { DocView } from './DocView'
 import { I } from './icons'
+import { useRefs } from './links'
 import { Mk } from './Mark'
 import { MergeButton } from './MergeButton'
 import { DRAG } from './pane-classes'
@@ -217,7 +218,30 @@ function Sections({ thread, side }: { thread: ThreadView; side: SideOf }) {
           ))}
         </Section>
       )}
+      <Highlights sid={thread.id} />
     </div>
+  )
+}
+
+// PROTOTYPE (work 194): the passages highlighted in this thread, by hand or by a link to them.
+function Highlights({ sid }: { sid: string }) {
+  const surface = useSurface()
+  const refs = useRefs()
+  const list = useMemo(() => {
+    const out = new Map<string, { at: number; q: string }>()
+    for (const r of refs) if (r.to === sid && r.at !== null && r.q) out.set(`${r.at}|${r.q}`, { at: r.at, q: r.q })
+    return [...out.values()].sort((a, b) => a.at - b.at)
+  }, [refs, sid])
+  if (!list.length) return null
+  return (
+    <Section title="Highlights">
+      {list.map((h) => (
+        <button key={`${h.at}|${h.q}`} type="button" data-side-highlight className={ROW} onClick={() => surface.openThread(sid, { at: h.at, call: null, q: h.q })}>
+          <span className="text-muted-foreground flex-none [&_svg]:size-3.5">{I.highlighter}</span>
+          <span className="min-w-0 flex-1 truncate">{h.q}</span>
+        </button>
+      ))}
+    </Section>
   )
 }
 

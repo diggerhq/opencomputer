@@ -14,6 +14,7 @@ import {
   FileDiff,
   FileText,
   Forward,
+  Highlighter,
   GitPullRequest,
   Globe,
   House,
@@ -71,5 +72,6 @@ export const I = {
   // PROTOTYPE (work 194): the three things done with what is pointed at, the same wherever they show.
   link: <Link2 className="size-4" strokeWidth={1.75} />,
   quote: <Quote className="size-4" strokeWidth={1.75} />,
+  highlighter: <Highlighter className="size-4" strokeWidth={1.75} />,
   forward: <Forward className="size-4" strokeWidth={1.75} />,
 }

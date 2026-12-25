@@ -1,4 +1,4 @@
-import { useMemo, type ReactElement } from 'react'
+import { useMemo, useSyncExternalStore, type ReactElement } from 'react'
 import { useS, useSurface, useThread } from '../hooks'
 import { I } from './icons'
 import { Mk } from './Mark'
@@ -15,8 +15,10 @@ export type Ref = {
   to: string
   at: number | null
   q: string | null
-  how: 'look' | 'quote' | 'link' | 'draft'
+  how: 'look' | 'quote' | 'link' | 'draft' | 'mark'
   text: string
+  // A highlight made by hand: when.
+  when?: number
   // The receipt of a passage sent elsewhere from the open thread, by which it is corrected.
   filed?: { origin: string; key: string }
 }
@@ -73,6 +75,43 @@ const SEED: Ref[] = [
   { from: 'cs_demo0invoices0', fromAt: 10, to: 'cs_3pvsmyj1wb15ymvy', at: 6, q: SEED_PASSAGE, how: 'link', text: 'The page each e-mail links to is in Draft the billing page layout.' },
 ]
 
+// PROTOTYPE: a highlight made by hand, kept so it is there later. Here in the browser's storage,
+// with one seeded; the real thing keeps it with the thread.
+export type Mark = { thread: string; at: number; q: string; when: number }
+const MARKS = 'oc.proto.marks.v1'
+const SEED_MARKS: Mark[] = [{ thread: 'cs_3pvsmyj1wb15ymvy', at: 6, q: 'quit it and open it again', when: Date.now() - 2 * 86400e3 }]
+let marks: Mark[] = (() => {
+  try {
+    const raw = localStorage.getItem(MARKS)
+    return raw ? (JSON.parse(raw) as Mark[]) : SEED_MARKS
+  } catch {
+    return SEED_MARKS
+  }
+})()
+const heard = new Set<() => void>()
+function setMarks(next: Mark[]) {
+  marks = next
+  try {
+    localStorage.setItem(MARKS, JSON.stringify(next))
+  } catch {
+    /* kept for this page only */
+  }
+  heard.forEach((f) => f())
+}
+const same = (m: Mark, thread: string, at: number, q: string) => m.thread === thread && m.at === at && m.q === q
+export const addMark = (thread: string, at: number, q: string) =>
+  marks.some((m) => same(m, thread, at, q)) || setMarks([...marks, { thread, at, q, when: Date.now() }])
+export const removeMark = (thread: string, at: number, q: string) => setMarks(marks.filter((m) => !same(m, thread, at, q)))
+export function useMarks(): Mark[] {
+  return useSyncExternalStore(
+    (f) => {
+      heard.add(f)
+      return () => heard.delete(f)
+    },
+    () => marks,
+  )
+}
+
 const MD = /\[([^\]]*)\]\(([^)\s]*)\)/g
 
 // Every address of a thread the client can see written: the seeded ones, those in loaded messages,
@@ -83,17 +122,19 @@ export function useRefs(): Ref[] {
   const sent = useS((s) => s.sentFrom)
   const filed = useS((s) => s.filed)
   const drafts = useS((s) => s.drafts)
+  const byHand = useMarks()
   return useMemo(() => {
     const out = new Map<string, Ref>()
     const put = (r: Ref) => {
       if (!sessions.has(r.to)) return
-      const k = `${r.how === 'draft' ? 'draft' : (r.from ?? '')}|${r.to}|${r.at ?? ''}|${r.q ?? ''}`
+      const k = `${r.how === 'draft' || r.how === 'mark' ? r.how : (r.from ?? '')}|${r.to}|${r.at ?? ''}|${r.q ?? ''}`
       const was = out.get(k)
       // The same link seen twice: the one read from a stored message knows where it was written.
       if (!was) out.set(k, r)
       else out.set(k, { ...was, fromAt: was.fromAt ?? r.fromAt, filed: was.filed ?? r.filed })
     }
     SEED.forEach(put)
+    for (const m of byHand) put({ from: null, fromAt: null, to: m.thread, at: m.at, q: m.q, how: 'mark', text: m.q, when: m.when })
     const scan = (from: string | null, fromAt: number | null, text: string, more?: Partial<Ref>) => {
       if (!text.includes('/t/cs_')) return
       const look = text.startsWith('Look at this, from ')
@@ -132,7 +173,7 @@ export function useRefs(): Ref[] {
     for (const k of Object.keys(sent)) scan(k.slice(0, k.indexOf(':')), null, k.slice(k.indexOf(':') + 1))
     for (const [k, text] of Object.entries(drafts)) scan(k.startsWith('t:') ? k.slice(2) : null, null, text ?? '', { how: 'draft' })
     return [...out.values()]
-  }, [convos, sessions, sent, filed, drafts])
+  }, [convos, sessions, sent, filed, drafts, byHand])
 }
 
 // The links between two different threads, each once.
@@ -142,7 +183,7 @@ export function useEdges(): Edge[] {
   return useMemo(() => {
     const out = new Map<string, Edge>()
     for (const r of refs) {
-      if (r.how === 'draft' || !r.from || r.from === r.to || !sessions.has(r.from)) continue
+      if (r.how === 'draft' || r.how === 'mark' || !r.from || r.from === r.to || !sessions.has(r.from)) continue
       const k = `${r.from}|${r.to}|${r.at ?? ''}|${r.q ?? ''}`
       if (!out.has(k)) out.set(k, r as Edge)
     }

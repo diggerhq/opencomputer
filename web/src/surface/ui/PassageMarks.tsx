@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { THREAD_DEPTH_MAX } from '@opencomputer/sdk/computer'
 import { useS, useSurface, useThread } from '../hooks'
-import { findPassage, ThreadLink, useRefs, type Ref } from './links'
+import { findPassage, removeMark, ThreadLink, useRefs, type Ref } from './links'
+import { ago } from './day-label'
 import { Trio, type Target } from './point'
 import { ToPicker } from './ToPicker'
 
@@ -156,6 +157,15 @@ export function PassageMarks({ sid }: { sid: string }) {
     }
   }, [sid, groups, events, arrive])
 
+  // While the card is open the message's own marks stay away: one set at a time.
+  const open = !!card
+  useEffect(() => {
+    const root = document.querySelector<HTMLElement>(`[data-highlight="${sid}"]`)
+    if (!root || !open) return
+    root.setAttribute('data-point-open', '')
+    return () => root.removeAttribute('data-point-open')
+  }, [sid, open])
+
   const group = card && groups.find((g) => g.key === card.key)
   if (!card || !group) return null
   return (
@@ -185,6 +195,25 @@ const surface = useSurface()
   const thread = useThread(sid)
 const filed = useS((s) => (r.filed ? (s.filed[r.filed.origin] ?? []).find((f) => f.key === r.filed!.key) : undefined))
 const LABEL = 'text-muted-foreground text-meta'
+if (r.how === 'mark')
+  return (
+    <div className="flex items-baseline gap-2">
+      <div className="min-w-0 flex-1">
+        Highlighted <span className={LABEL}>{r.when ? (ago(r.when) === 'now' ? 'just now' : `${ago(r.when)} ago`) : ''}</span>
+      </div>
+      <button
+        type="button"
+        data-act="unmark"
+        className="text-muted-foreground hover:text-foreground text-meta cursor-pointer underline-offset-[3px] hover:underline"
+        onClick={() => {
+          if (r.at !== null && r.q) removeMark(sid, r.at, r.q)
+          close()
+        }}
+      >
+        Remove
+      </button>
+    </div>
+  )
 if (r.how === 'draft')
   return (
     <div>

@@ -113,16 +113,19 @@ export function HighlightBar({ sid }: { sid: string }) {
     const key = (e: KeyboardEvent) => {
       if (e.metaKey || e.ctrlKey || e.altKey) return
       const k = e.key.toLowerCase()
-      if (k !== 'l' && k !== 'q' && k !== 'c' && k !== 'escape') return
+      if (k !== 'l' && k !== 'q' && k !== 'c' && k !== 'escape' && !(k === 'h' && !sel.whole)) return
       if (e.target instanceof Element && e.target.closest('textarea, input, [contenteditable]')) return
       e.preventDefault()
-      if (k === 'l') point.look(target(sel))
+      // With a passage selected the letter is the bar's, not the page's (H is otherwise Home).
+      e.stopPropagation()
+      if (k === 'h') point.mark(target(sel))
+      else if (k === 'l') point.look(target(sel))
       else if (k === 'c') point.copy(target(sel))
       else if (k === 'q') point.quote(target(sel))
       put()
     }
-    document.addEventListener('keydown', key)
-    return () => document.removeEventListener('keydown', key)
+    document.addEventListener('keydown', key, true)
+    return () => document.removeEventListener('keydown', key, true)
   })
 
   if (!sel) return null
@@ -130,7 +133,7 @@ export function HighlightBar({ sid }: { sid: string }) {
   // what was selected. On a phone the system's own menu sits above and its handles hang below.
   const coarse = touch()
   const below = coarse || sel.lines || sel.top < 56
-  const W = surface.canLink ? 94 : 64
+  const W = (surface.canLink ? 94 : 64) + (sel.whole ? 0 : 29)
   const left = Math.min(Math.max(sel.x - W, 8), innerWidth - W - 8)
   return (
     <div
@@ -142,7 +145,7 @@ export function HighlightBar({ sid }: { sid: string }) {
       // Keep the selection while pressing a button.
       onMouseDown={(e) => e.preventDefault()}
     >
-      <Trio sid={sid} target={() => target(sel)} after={put} keys what={sel.whole ? 'message' : 'passage'} side={below ? 'bottom' : 'top'} />
+      <Trio sid={sid} target={() => target(sel)} after={put} keys mark={!sel.whole} what={sel.whole ? 'message' : 'passage'} side={below ? 'bottom' : 'top'} />
     </div>
   )
 }

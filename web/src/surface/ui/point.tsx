@@ -3,7 +3,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip
 import { cn } from '@/lib/utils'
 import { useSurface } from '../hooks'
 import { I } from './icons'
-import { passageKey } from './links'
+import { addMark, passageKey } from './links'
 
 // PROTOTYPE (work 194): one gesture at every level. Point at a passage, a message or a thread, and
 // the same three marks do the same three things with it: its address, a quote of it in the box, or
@@ -38,6 +38,10 @@ export function usePoint(sid: string) {
     return url ? `[${name}](${url})` : name
   }
   return {
+    // A highlight made by hand: it stays in the thread until removed.
+    mark: (t: Target) => {
+      if (t.at !== null && !t.whole) addMark(sid, t.at, passageKey(t.text))
+    },
     copy: (t: Target) => surface.copyLink(place(t)),
     look: (t: Target) =>
       surface.elsewhere(sid, `Look at this, from ${origin(t)}:\n\n${quoted(t.text)}`, { passage: t.text }),
@@ -85,6 +89,7 @@ export function Trio({
   keys,
   what,
   side,
+  mark,
 }: {
   sid: string
   target: () => Target | null
@@ -94,6 +99,8 @@ export function Trio({
   keys?: boolean
   what: 'passage' | 'message'
   side?: 'top' | 'bottom'
+  // Only a passage is highlighted by hand.
+  mark?: boolean
 }) {
   const surface = useSurface()
   const point = usePoint(sid)
@@ -105,6 +112,13 @@ export function Trio({
   const size = cn(ACT, small ? 'size-6 [&_svg]:size-3.5' : 'size-7')
   return (
     <>
+      {mark && (
+        <Hint label="Highlight" k={keys ? 'H' : undefined} side={side}>
+          <button type="button" data-act="mark" aria-label="Highlight" className={size} onClick={run(point.mark)}>
+            {I.highlighter}
+          </button>
+        </Hint>
+      )}
       {surface.canLink && (
         <Hint label={`Copy link to this ${what}`} k={keys ? 'C' : undefined} side={side}>
           <button type="button" data-act="copy" aria-label={`Copy link to this ${what}`} className={size} onClick={run(point.copy)}>
