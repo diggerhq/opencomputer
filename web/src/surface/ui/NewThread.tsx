@@ -6,7 +6,7 @@ import { I } from './icons'
 import { startThread } from './start-thread'
 import { Tip } from './Tip'
 
-// An action, not a place: a labelled button beside Home, and in the thread's bar while the list is hidden.
+// An action, not a place: in the thread's bar while the list, and the New half of HomeAndNew, is hidden.
 export function NewThread({ className }: { className?: string }) {
   const surface = useSurface()
   return (
