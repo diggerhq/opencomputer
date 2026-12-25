@@ -601,6 +601,7 @@ export default defineConfig({
             "test/computer-calvin-contract.test.ts",
             "test/computer-telemetry.test.ts",
             "test/computer-api-telemetry.test.ts",
+            "test/request-facts.test.ts",
             "test/app-telemetry.test.ts",
             "test/opencomputer-key.test.ts",
             "test/telemetry-emitter.test.ts",
