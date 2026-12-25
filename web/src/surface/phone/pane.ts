@@ -8,4 +8,4 @@ export const ON_PANE = 'bg-row-selected'
 export const PANE_WIDTH = 'w-[min(19.5rem,86%)]'
 export const paneMoves = (of: 'threads' | 'side', open: boolean) =>
   cn('transition-[translate]', MOVES, !open && (of === 'threads' ? '-translate-x-full' : 'max-[700px]:translate-x-full'))
-export const scrimMoves = (open: boolean) => cn('absolute inset-0 bg-black/45 transition-opacity', MOVES, !open && 'pointer-events-none opacity-0')
+export const scrimMoves = (open: boolean) => cn('absolute inset-0 bg-scrim transition-opacity', MOVES, !open && 'pointer-events-none opacity-0')

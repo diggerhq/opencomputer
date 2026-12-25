@@ -573,6 +573,9 @@ html:has(.surface) :where(p, li, h1, h2, h3) {
     min-height: 2.5rem;
     padding-inline: 0.75rem;
   }
+  html:has(.surface) :is([data-slot='alert-dialog-action'], [data-slot='alert-dialog-cancel']) {
+    min-height: 2.75rem;
+  }
 }
 /* A phone's screen is the app, not a page in a browser: nothing flashes under the finger, a second
    tap is not a zoom, and the page does not pull away from its edges. */

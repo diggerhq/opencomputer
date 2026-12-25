@@ -10,7 +10,7 @@ import { isInspect, openInspect } from './inspect/route'
 const pathOf = (l: Location) =>
   l.thread ? `/t/${encodeURIComponent(l.thread)}` : l.track ? `/k/${encodeURIComponent(l.track)}` : l.start ? '/new' : ''
 
-const PANES: Pane[] = ['threads', 'side']
+const PANES: Pane[] = ['threads', 'side', 'search']
 
 /** The full address of a thread or track, without this tab's other parameters. */
 export function urlLink(base: string): NonNullable<Host['link']> {

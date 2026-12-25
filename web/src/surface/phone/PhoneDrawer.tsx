@@ -6,13 +6,19 @@ import { useList, useS, useSurface } from '../hooks'
 import { I } from '../ui/icons'
 import { List } from '../ui/List'
 import { startThread } from '../ui/start-thread'
+import type { Surface } from '../store/surface-store'
 import { useKeptScroll } from './context'
 import { atOnce } from './nav'
 import { ON_PANE, PANE_WIDTH, paneMoves, scrimMoves } from './pane'
 
+function search(surface: Surface) {
+  atOnce(() => surface.openPane('search'))
+  document.querySelector<HTMLElement>('[role="dialog"] [role="combobox"]')?.focus()
+}
+
 // The sidebar of the wide layout, tucked away (work 195): it slides in from the left over home or a
-// thread. A tap beside it, a swipe or back puts it away. What is pressed most, Home and New, is at its
-// foot, under the thumb; the account, which hardly ever is, at its head.
+// thread. A tap beside it, a swipe or back puts it away. What is pressed most, Home, Search and New, is at
+// its foot, under the thumb; the account, which hardly ever is, at its head.
 export function PhoneDrawer({ open, me }: { open: boolean; me?: ReactNode }) {
   const surface = useSurface()
   const ready = useS((s) => s.ready)
@@ -65,6 +71,9 @@ export function PhoneDrawer({ open, me }: { open: boolean; me?: ReactNode }) {
                 {needsYou}
               </span>
             )}
+          </Button>
+          <Button variant="ghost" className="text-muted-foreground size-11 flex-none rounded-xl [&_svg]:size-4" aria-label="Search" onClick={() => search(surface)}>
+            {I.search}
           </Button>
           {/* The keyboard comes up only for a focus given within the tap. */}
           <Button variant="secondary" className={cn('h-11 flex-none gap-2 rounded-xl px-4', ON_PANE)} aria-label="New thread" onClick={() => startThread(surface, atOnce)}>

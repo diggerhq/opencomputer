@@ -48,6 +48,8 @@ export function useSwipes(ref: RefObject<HTMLElement | null>) {
     }
     const begin = (target: Element, x: number, right: boolean) => {
       const { loc } = surface.get()
+      // A review is a page over the thread: nothing is beside it.
+      if (loc.result) return null
       const pane = loc.pane ?? (right ? 'threads' : 'side')
       if (loc.pane ? right === (pane === 'threads') : taken(target, root, right)) return null
       const panel = root.querySelector<HTMLElement>(`[data-pane-of="${pane}"]`)

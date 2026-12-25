@@ -1,11 +1,13 @@
 import { useEffect, useRef } from 'react'
 import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
+import { useIsPhone } from '../phone/context'
 import { I } from './icons'
 import { MEASURE } from './pane-classes'
 import type { useFind } from './use-find'
 
 export function FindBar({ find }: { find: ReturnType<typeof useFind> }) {
+  const phone = useIsPhone()
   const input = useRef<HTMLInputElement>(null)
   // Opened, or ⌘F again: the caret is in it with its words picked.
   const opened = useRef(false)
@@ -23,10 +25,14 @@ export function FindBar({ find }: { find: ReturnType<typeof useFind> }) {
       : find.reading
         ? 'Looking…'
         : find.part
-          ? 'Could not read it all'
-          : 'Not in the messages'
+          ? phone
+            ? 'Not all read'
+            : 'Could not read it all'
+          : phone
+            ? 'None'
+            : 'Not in the messages'
   return (
-    <div className={cn('animate-in fade-in-0 slide-in-from-top-1 flex-none border-b py-1.5 duration-150', MEASURE)} data-find-bar role="search">
+    <div className={cn('animate-in fade-in-0 slide-in-from-top-1 flex-none border-b py-1.5 duration-150 max-[700px]:border-0 max-[700px]:py-0', MEASURE)} data-find-bar role="search">
       <div className="flex h-8 items-center gap-1 max-[700px]:h-10">
         <span className="text-muted-foreground mr-1.5">{I.search}</span>
         <input

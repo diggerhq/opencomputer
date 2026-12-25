@@ -3,7 +3,7 @@ import type { Channel, Principal, UploadRequest } from '@opencomputer/sdk/comput
 // What the surface is given by whatever it runs in (spec section 25). The web
 // tab and the Mac app differ only behind this.
 
-export type Pane = 'threads' | 'side'
+export type Pane = 'threads' | 'side' | 'search'
 
 export type Location = {
   thread: string | null
@@ -18,7 +18,7 @@ export type Location = {
   result: string | null
   // Home with its box focused (`/new`).
   start: boolean
-  // On a phone, what is slid in over the place: the list of threads, or what is in the open one (`?pane=`).
+  // On a phone, what is over the place: the list of threads, what is in the open one, or search (`?pane=`).
   pane: Pane | null
 }
 

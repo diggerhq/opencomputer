@@ -66,6 +66,15 @@ export function doneAsk(surface: Surface, thread: ThreadView): Ask | null {
   return null
 }
 
+// Done, asked first where it must be. On a proposed Done this accepts it, as ⌘E does.
+export function markDone(surface: Surface, thread: ThreadView, confirm: (a: Ask) => void) {
+  const proposed = thread.proposals.find((p) => p.type === 'done')
+  if (proposed) return surface.accept(proposed.id)
+  const ask = doneAsk(surface, thread)
+  if (ask) confirm(ask)
+  else surface.done(thread.id)
+}
+
 // Delete: with threads under it, the person chooses whether they go too or move to the top.
 export function deleteAsk(surface: Surface, thread: ThreadView): Ask {
   const kids = derive.descendantsOf(ixOf(surface.get().rows), thread.id).length

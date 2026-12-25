@@ -1,4 +1,4 @@
-import { useRef, type ReactNode, type RefObject } from 'react'
+import { lazy, Suspense, useRef, type ReactNode, type RefObject } from 'react'
 import { X } from 'lucide-react'
 import type { NeedRow } from '@opencomputer/sdk/computer'
 import { Button } from '@/components/ui/button'
@@ -16,8 +16,11 @@ import { Foot } from './kit'
 import { useShown } from './nav'
 import { PhoneDrawer } from './PhoneDrawer'
 import { PhoneHome } from './PhoneHome'
+import { PhoneRowMenu } from './PhoneRowMenu'
 import { useSwipes } from './swipe'
 import { useViewport } from './viewport'
+
+const Review = lazy(() => import('../ui/Review'))
 
 // The surface at phone width (work 195): the wide layout with its sidebar tucked away. Home or a
 // thread has the screen, the box at its foot; the list slides in over it from the left, and what is in
@@ -56,7 +59,14 @@ export function PhoneApp({ me }: { me?: ReactNode }) {
           <Foot>{need ? <AnswerBox need={need} from={from} /> : <NewBox focus={loc.start} />}</Foot>
         </>
       )}
-      <PhoneDrawer open={loc.pane === 'threads'} me={me} />
+      {loc.result && (
+        <Suspense fallback={null}>
+          <Review key={loc.result} resultId={loc.result} />
+        </Suspense>
+      )}
+      {/* Search is opened from it, and back is to it. */}
+      <PhoneDrawer open={loc.pane === 'threads' || loc.pane === 'search'} me={me} />
+      <PhoneRowMenu />
       </div>
     </PhoneContext.Provider>
   )

@@ -4,8 +4,8 @@ import type { Location } from '../host'
 import { useSurface } from '../hooks'
 import type { Surface } from '../store/surface-store'
 
-// Going into a thread and coming back out move as a phone's screens do (work 195): the thread comes
-// in from the right, over what was there, and leaves to the right. What is on screen is the store's
+// Going into a thread, or a change to review, and coming back out move as a phone's screens do (work
+// 195): it comes in from the right, over what was there, and leaves to the right. What is on screen is the store's
 // place, one step behind while the browser takes its picture of the screen being left; nothing else
 // about going places changes.
 
@@ -45,8 +45,11 @@ export function atOnce(change: () => void) {
 const calm = () => !!document.querySelector('.surface[data-keyboard]') || matchMedia('(prefers-reduced-motion: reduce)').matches
 
 // From the list, slid in over the page, the page changes under it: the list going, or coming back, is the move.
-const moveOf = (from: Location, to: Location) =>
-  from.pane === 'threads' || to.pane === 'threads' ? null : to.thread ? (to.thread !== from.thread ? 'push' : null) : from.thread ? 'pop' : null
+const moveOf = (from: Location, to: Location) => {
+  if (from.pane === 'threads' || to.pane === 'threads') return null
+  if (!!to.result !== !!from.result) return to.result ? 'push' : 'pop'
+  return to.thread ? (to.thread !== from.thread ? 'push' : null) : from.thread ? 'pop' : null
+}
 
 function follow(surface: Surface) {
   const store = surface.store
@@ -85,7 +88,8 @@ function follow(surface: Surface) {
         if (!dir || still) return show()
         // The store says where it is before it writes the address; the browser's back and forward
         // change the address first. Its own listeners have all run by the next task, `drawn` with them.
-        if (surface.host.location.get().thread === to.thread) setTimeout(() => move(dir, true))
+        const at = surface.host.location.get()
+        if (at.thread === to.thread && at.result === to.result) setTimeout(() => move(dir, true))
         else move(dir, false)
       })
     },

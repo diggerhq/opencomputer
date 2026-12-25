@@ -11,7 +11,6 @@ import { Receipts } from './Receipts'
 import { useHome, useList, useS, useSurface, useWorkingCount } from '../hooks'
 import { askLine, failureLine, ixOf } from '../store/views'
 import { choices } from './ask-choices'
-import { BackToList } from './BackToList'
 import { Composer } from './Composer'
 import { accepts, LIST, meta, since, suggests, usePath } from './home-row'
 import { I } from './icons'
@@ -47,9 +46,6 @@ export function Home() {
     !list.doneMore
   return (
     <div className={cn(IN, 'bg-background animate-in fade-in-0 absolute inset-0 z-[2] duration-200')}>
-      <div className="absolute top-2 left-2 z-[1]" data-phone-only="">
-        <BackToList />
-      </div>
       <div
         className={cn(
           MEASURE,

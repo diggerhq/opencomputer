@@ -8,6 +8,7 @@ import {
   type RefObject,
 } from 'react'
 import { useQuery } from '@tanstack/react-query'
+import { ChevronLeft } from 'lucide-react'
 import {
   parsePatchFiles,
   type FileDiffMetadata,
@@ -22,6 +23,9 @@ import {
   type ReviewEye,
 } from '@opencomputer/sdk/computer'
 import { useS, useSurface, useThread } from '../hooks'
+import { useIsPhone } from '../phone/context'
+import { goBack } from '../phone/nav'
+import { ACT, LEAD } from '../phone/press'
 import { Button } from '@/components/ui/button'
 import { Kbd } from '@/components/ui/kbd'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
@@ -935,6 +939,7 @@ function Head({
   children?: ReactNode
 }) {
   const surface = useSurface()
+  const phone = useIsPhone()
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
       if (e.key !== 'Escape' || e.defaultPrevented) return
@@ -947,8 +952,17 @@ function Head({
     window.addEventListener('keydown', key)
     return () => window.removeEventListener('keydown', key)
   }, [surface])
+  if (phone)
+    return (
+      <div className="flex h-12 flex-none items-center pr-2 pl-1 whitespace-nowrap select-none">
+        <Button variant="ghost" className="text-muted-foreground size-11" aria-label="Back" onClick={() => goBack(surface)}>
+          <ChevronLeft className="size-5" />
+        </Button>
+        {children}
+      </div>
+    )
   return (
-    <div className={cn(HD, LEFT, 'max-[700px]:gap-1')}>
+    <div className={cn(HD, LEFT)}>
       <Button
         variant="ghost"
         size="sm"
@@ -970,9 +984,27 @@ const isHttp = (ref: string) => /^https?:\/\//.test(ref)
 const SUB =
   'text-muted-foreground min-w-0 overflow-hidden text-meta text-ellipsis select-text max-[700px]:hidden'
 const SEG =
-  'text-muted-foreground h-6 gap-1.5 rounded-sm px-2.5 text-meta font-normal hover:bg-transparent hover:text-foreground data-[state=on]:bg-card data-[state=on]:text-foreground data-[state=on]:shadow-sm'
-// The last button keeps 8px from the edge, but not on a phone.
-const BTN = 'text-meta last:mr-2 max-[700px]:last:mr-0'
+  'relative text-muted-foreground h-6 gap-1.5 rounded-sm px-2.5 text-meta font-normal max-[700px]:after:absolute max-[700px]:after:-inset-y-2.5 max-[700px]:after:inset-x-0 hover:bg-transparent hover:text-foreground data-[state=on]:bg-card data-[state=on]:text-foreground data-[state=on]:shadow-sm'
+// The last button keeps 8px from the edge.
+const BTN = 'text-meta last:mr-2'
+
+// The way to the thing itself, outside the app; on a phone its icon says so.
+function Out({ label, icon = I.out, onClick, ...a }: { label: string; icon?: ReactNode; onClick?: () => void; href?: string; download?: string }) {
+  const phone = useIsPhone()
+  const shown = phone ? icon : label
+  return (
+    <Button
+      variant={phone ? 'ghost' : 'outline'}
+      size="sm"
+      className={phone ? 'text-muted-foreground size-11 [&_svg]:size-4' : cn(BTN, 'ml-3')}
+      aria-label={phone ? label : undefined}
+      onClick={onClick}
+      asChild={!!a.href}
+    >
+      {a.href ? <a {...a}>{shown}</a> : shown}
+    </Button>
+  )
+}
 
 function Changes({ result }: { result: ResultRow }) {
   const surface = useSurface()
@@ -984,6 +1016,8 @@ function Changes({ result }: { result: ResultRow }) {
   const title = resultTitle(result)
   const state = pullState(result)
   const merge = mergeable(result)
+  // A phone has room for the way through it and Merge; the rest is said in the summary.
+  const phone = useIsPhone()
 
   return (
     <>
@@ -1023,19 +1057,15 @@ function Changes({ result }: { result: ResultRow }) {
             <span className="text-status-error">−{nf(h.diff.del)}</span>
           </span>
         )}
-        {isHttp(result.ref) && (
-          <Button
-            variant="outline"
-            size="sm"
-            className={cn(BTN, 'ml-3')}
-            onClick={() => surface.openExternal(result.ref)}
-          >
-            Open on GitHub
-          </Button>
-        )}
+        {isHttp(result.ref) && <Out label="Open on GitHub" onClick={() => surface.openExternal(result.ref)} />}
         {/* Merging is its own act, not Done: offered first, as in the thread pane. */}
-        <MergeButton result={result} variant="default" size="sm" className={cn(BTN, 'ml-2')} />
-        {thread && !thread.done && (
+        <MergeButton
+          result={result}
+          variant={phone ? 'ghost' : 'default'}
+          size="sm"
+          className={phone ? cn(ACT, LEAD, 'mr-1') : cn(BTN, 'ml-2')}
+        />
+        {!phone && thread && !thread.done && (
           <Button
             size="sm"
             variant={merge ? 'outline' : 'default'}
@@ -1097,16 +1127,7 @@ function Site({ result }: { result: ResultRow }) {
           </span>
         </div>
         <span className="flex-1" />
-        {ok && (
-          <Button
-            variant="outline"
-            size="sm"
-            className={cn(BTN, 'ml-3')}
-            onClick={() => surface.openExternal(result.ref)}
-          >
-            Open in browser
-          </Button>
-        )}
+        {ok && <Out label="Open in browser" onClick={() => surface.openExternal(result.ref)} />}
       </Head>
       {ok && surface.host.platform === 'web' && (
         <iframe
@@ -1136,23 +1157,19 @@ function SentFile({ result }: { result: ResultRow }) {
   const html = file.data ? isHtmlFile(result.ref, file.data.text) : false
   const text = file.data?.text ?? null
   const url = file.data?.url ?? null
+  const phone = useIsPhone()
   return (
     <>
       <Head back={thread?.title}>
-        <span className="flex-1" />
-        <span className={cn(SUB, 'shrink-[99]')}>{name}</span>
-        {url && (
-          <Button
-            variant="outline"
-            size="sm"
-            className={cn(BTN, 'ml-3')}
-            asChild
-          >
-            <a href={url} download={result.ref.split('/').pop()}>
-              Download
-            </a>
-          </Button>
+        {phone ? (
+          <h1 className="text-strong text-reading min-w-0 flex-1 truncate font-medium">{name}</h1>
+        ) : (
+          <>
+            <span className="flex-1" />
+            <span className={cn(SUB, 'shrink-[99]')}>{name}</span>
+          </>
         )}
+        {url && <Out label="Download" icon={I.download} href={url} download={result.ref.split('/').pop()} />}
       </Head>
       <div
         className={cn(
@@ -1234,10 +1251,15 @@ function FileMiss({
 
 export default function Review({ resultId }: { resultId: string }) {
   const result = useS((s) => s.rows.result.get(resultId))
+  const phone = useIsPhone()
   return (
     <div
       id="review"
-      className="bg-background animate-in fade-in-0 slide-in-from-bottom-1 absolute inset-0 z-[5] flex flex-col duration-200"
+      className={cn(
+        'bg-background absolute inset-0 flex flex-col',
+        // A phone's screens have their own way in (phone/nav.ts), and there the box lies under it too.
+        phone ? 'z-[15] pt-[env(safe-area-inset-top)]' : 'z-[5] animate-in fade-in-0 slide-in-from-bottom-1 duration-200',
+      )}
       data-pane="review"
     >
       {!result ? (

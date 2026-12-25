@@ -9,7 +9,7 @@ import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import { cn } from '@/lib/utils'
 import { useList, useS, useSurface } from '../hooks'
-import type { Surface } from '../store/surface-store'
+import { useIsPhone } from '../phone/context'
 import { threadView, underView, type ListView, type ThreadView } from '../store/views'
 import type { Rows } from '../store/rows'
 import { linked } from '../store/passage'
@@ -49,17 +49,6 @@ function useRest(sid: string) {
 // A thread dragged in the list, by id: dropped on a row it goes under it, on Loose out to the top.
 const DRAG_TYPE = 'application/x-oc-thread'
 
-// On a phone the list covers the pane. Opening what is already open does not
-// move, so the click itself has to put the pane in front.
-function reveal(surface: Surface, already: boolean, open: () => void) {
-  // In the phone's own layout the list is a pane over it, which goes by itself.
-  if (already && !surface.get().loc.pane && window.matchMedia('(max-width: 700px)').matches) {
-    if (!surface.get().listHidden) surface.toggleList()
-    return
-  }
-  open()
-}
-
 // Where a dragged thread may land, and what dropping it does.
 function useDrop(target: string | null, onDrop: (sid: string) => void) {
   const [over, setOver] = useState(false)
@@ -85,13 +74,17 @@ function useDrop(target: string | null, onDrop: (sid: string) => void) {
   }
 }
 
-const dragProps = (sid: string) => ({
-  draggable: true,
-  onDragStart: (e: React.DragEvent) => {
-    e.dataTransfer.setData(DRAG_TYPE, sid)
-    e.dataTransfer.effectAllowed = 'move'
-  },
-})
+function useDrag(sid: string) {
+  // On a phone a finger that rests on a row holds it (PhoneRowMenu).
+  if (useIsPhone()) return {}
+  return {
+    draggable: true,
+    onDragStart: (e: React.DragEvent) => {
+      e.dataTransfer.setData(DRAG_TYPE, sid)
+      e.dataTransfer.effectAllowed = 'move'
+    },
+  }
+}
 
 // A thread's link from its row (work 194), without opening it: a quiet mark while the pointer is on
 // the row. Not a button element: two of the rows are buttons themselves.
@@ -194,6 +187,7 @@ function TopRow({ t, open, kids, dim }: { t: ThreadView; open: boolean; kids: bo
   const surface = useSurface()
   const sel = useS((s) => s.loc.thread === t.id)
   const rest = useRest(t.id)
+  const drag = useDrag(t.id)
   const drop = useDrop(t.id, (sid) => surface.place(sid, t.id))
   const line = t.thing ? t.under || t.line : t.line
   return (
@@ -205,12 +199,12 @@ function TopRow({ t, open, kids, dim }: { t: ThreadView; open: boolean; kids: bo
       data-sel={sel || undefined}
       data-mark={t.mark ?? ''}
       data-drop={drop.over || undefined}
-      onClick={() => reveal(surface, sel, () => surface.openThread(t.id))}
+      onClick={() => surface.openThread(t.id)}
       onKeyDown={(e) => {
         if (e.key === 'Enter' && e.target === e.currentTarget) surface.openThread(t.id)
       }}
       {...rest}
-      {...dragProps(t.id)}
+      {...drag}
       {...drop.props}
     >
       {line ? <TitleMk mark={t.mark} /> : <Mk mark={t.mark} />}
@@ -260,6 +254,7 @@ function KidRow({ t }: { t: ThreadView }) {
   const surface = useSurface()
   const sel = useS((s) => s.loc.thread === t.id)
   const rest = useRest(t.id)
+  const drag = useDrag(t.id)
   const drop = useDrop(t.id, (sid) => surface.place(sid, t.id))
   return (
     <button
@@ -269,9 +264,9 @@ function KidRow({ t }: { t: ThreadView }) {
       data-sel={sel || undefined}
       data-mark={t.mark ?? ''}
       data-drop={drop.over || undefined}
-      onClick={() => reveal(surface, sel, () => surface.openThread(t.id))}
+      onClick={() => surface.openThread(t.id)}
       {...rest}
-      {...dragProps(t.id)}
+      {...drag}
       {...drop.props}
     >
       <Mk mark={t.mark} small />
@@ -289,6 +284,7 @@ function OldRow({ t, pad = 29 }: { t: ThreadView; pad?: number }) {
   const surface = useSurface()
   const sel = useS((s) => s.loc.thread === t.id)
   const rest = useRest(t.id)
+  const drag = useDrag(t.id)
   const s = t.session
   return (
     <button
@@ -296,9 +292,9 @@ function OldRow({ t, pad = 29 }: { t: ThreadView; pad?: number }) {
       style={{ paddingLeft: pad }}
       data-nav={`thread:${t.id}`}
       data-sel={sel || undefined}
-      onClick={() => reveal(surface, sel, () => surface.openThread(t.id))}
+      onClick={() => surface.openThread(t.id)}
       {...rest}
-      {...dragProps(t.id)}
+      {...drag}
     >
       {t.mark === 'finished' && <Mk mark="finished" small />}
       {/* A done thread's outcome is free text; it is the title's tip, so the title keeps its room. */}
@@ -402,6 +398,7 @@ const SIZE: Partial<Record<Row['kind'], number>> = { sec: 36, loose: 36, top: 44
 
 export function List() {
   const surface = useSurface()
+  const phone = useIsPhone()
   const list = useList()
   const rowsNow = useS((s) => s.rows)
   const shown: Shown = {
@@ -523,7 +520,8 @@ export function List() {
     <>
       <PaintMark of="list" />
       <div className="flex-1 [scrollbar-width:thin] overflow-y-auto px-2" data-slot="surface-list" ref={ref}>
-        <RowMenu />
+        {/* On a phone a row is held instead (PhoneRowMenu). */}
+        {!phone && <RowMenu />}
         <div className="relative" style={{ height: v.getTotalSize() }}>
           {v.getVirtualItems().map((it) => (
             <div

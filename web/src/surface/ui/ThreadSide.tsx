@@ -6,8 +6,8 @@ import { Kbd } from '@/components/ui/kbd'
 import { cn } from '@/lib/utils'
 import { useHighlights, useS, useSurface, useUnder } from '../hooks'
 import { useIsPhone } from '../phone/context'
-import { ON_PANE, paneMoves, scrimMoves } from '../phone/pane'
-import { ACT } from '../phone/press'
+import { paneMoves, scrimMoves } from '../phone/pane'
+import { ACT, LEAD } from '../phone/press'
 import { SIDE_WIDTH } from '../store/surface-state'
 import { askLine, failureLine, type ThreadView } from '../store/views'
 import { foldMade, type SideOf } from './side-of'
@@ -188,8 +188,8 @@ function Sections({ thread, side }: { thread: ThreadView; side: SideOf }) {
                 // A thread under this one says it is finished: confirmed here, which is its Done.
                 <Button
                   size="xs"
-                  variant={phone ? 'secondary' : 'outline'}
-                  className={phone ? cn(ACT, ON_PANE) : undefined}
+                  variant={phone ? 'ghost' : 'outline'}
+                  className={phone ? cn(ACT, LEAD) : undefined}
                   onClick={() => (t.finish ? surface.accept(t.finish.id) : surface.done(t.id, { stay: true }))}
                 >
                   Done
@@ -373,7 +373,7 @@ function Made({ m: { result: r, from, visible }, page }: { m: SideOf['made'][num
           {visible ? I.hide : I.show}
         </Button>
       </Tip>
-      <MergeButton result={r} className={phone ? cn(ACT, ON_PANE) : undefined} />
+      <MergeButton result={r} variant={phone ? 'ghost' : undefined} className={phone ? cn(ACT, LEAD) : undefined} />
     </span>
   )
 }

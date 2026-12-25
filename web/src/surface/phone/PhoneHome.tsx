@@ -5,6 +5,7 @@ import { derive, type NeedRow } from '@opencomputer/sdk/computer'
 import { useHome, useList, useS, useSurface } from '../hooks'
 import { askLine, failureLine, ixOf, underView, type ThreadView } from '../store/views'
 import { choices } from '../ui/ask-choices'
+import { Choice } from '../ui/Choice'
 import { Clear, Examples } from '../ui/Home'
 import { accepts, meta, since, suggests, usePath } from '../ui/home-row'
 import { TitleMk } from '../ui/Mark'
@@ -99,7 +100,8 @@ function Group({ title, count, children }: { title: string; count?: number; chil
   )
 }
 
-type Act = { label: string; variant?: 'default' | 'secondary' | 'ghost'; run: () => void }
+// `lead`: the one most likely wanted. `quiet`: not an answer.
+type Act = { label: string; lead?: boolean; quiet?: boolean; run: () => void }
 
 // One row: what it says, where it is from, and under that what it can be answered with.
 function Row(props: { mark?: 'needs' | 'failed' | 'working'; text: string; whole?: boolean; meta: string; onOpen: () => void; onDown?: () => void; acts?: Act[] }) {
@@ -119,11 +121,17 @@ function Row(props: { mark?: 'needs' | 'failed' | 'working'; text: string; whole
       </button>
       {!!props.acts?.length && (
         <div className={cn(EDGE, 'flex flex-wrap gap-1.5')}>
-          {props.acts.map((a, i) => (
-            <Button key={i} variant={a.variant ?? 'secondary'} className={ACT} onClick={a.run}>
-              {a.label}
-            </Button>
-          ))}
+          {props.acts.map((a, i) =>
+            a.quiet ? (
+              <Button key={i} variant="ghost" className={cn(ACT, 'text-muted-foreground font-normal')} onClick={a.run}>
+                {a.label}
+              </Button>
+            ) : (
+              <Choice key={i} lead={a.lead} onClick={a.run}>
+                {a.label}
+              </Choice>
+            ),
+          )}
         </div>
       )}
     </div>
@@ -136,9 +144,9 @@ function Row(props: { mark?: 'needs' | 'failed' | 'working'; text: string; whole
 function needChoices(need: NeedRow, pick: (i: number) => void, open: () => void, reply: () => void): Act[] {
   const opts = need.options ?? []
   if (!opts.length) return [{ label: 'Answer…', run: reply }]
-  const all = opts.map((o, i) => ({ label: o.label, run: () => pick(i) }))
+  const all = opts.map((o, i) => ({ label: o.label, lead: i === need.recommend, run: () => pick(i) }))
   if (opts.length <= 3 && opts.every((o) => o.label.length <= 60)) return all
-  return [...all.filter((_, i) => i === need.recommend), { label: `All ${opts.length} answers`, variant: 'ghost', run: open }]
+  return [...all.filter((_, i) => i === need.recommend), { label: `All ${opts.length} answers`, quiet: true, run: open }]
 }
 
 function NeedsYou({ r }: { r: derive.NeedsYouRow }) {
@@ -172,7 +180,7 @@ function NeedsYou({ r }: { r: derive.NeedsYouRow }) {
         text={r.what ?? askLine(ask)}
         acts={
           cs.length
-            ? cs.map((c) => ({ label: c.label, variant: c.primary ? ('default' as const) : undefined, run: () => answer(heldKey(r.kind, r.id), c.label, () => surface.answer(r.threadId, ask.id, c.answer)) }))
+            ? cs.map((c) => ({ label: c.label, lead: c.primary, run: () => answer(heldKey(r.kind, r.id), c.label, () => surface.answer(r.threadId, ask.id, c.answer)) }))
             : [{ label: 'Answer…', run: () => write(open, `t:${r.threadId}`) }]
         }
       />
@@ -192,8 +200,8 @@ function Suggested({ r }: { r: derive.SuggestedRow }) {
       meta={path}
       onOpen={() => surface.openThread(r.raisedIn, { at: p.atSeq ?? null, call: p.atCall ?? null })}
       acts={[
-        { label: accepts(p), run: () => surface.accept(p.id) },
-        { label: 'Keep as is', variant: 'ghost', run: () => surface.dismissProposal(p.id) },
+        { label: accepts(p), lead: true, run: () => surface.accept(p.id) },
+        { label: 'Keep as is', quiet: true, run: () => surface.dismissProposal(p.id) },
       ]}
     />
   )

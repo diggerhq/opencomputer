@@ -24,6 +24,7 @@ import type { MenuItem } from './MenuButton'
 import { heldKey, useAnswerNeed, useHeld } from '../phone/held'
 import { useIsPhone } from '../phone/context'
 import { Foot } from '../phone/kit'
+import { atOnce } from '../phone/nav'
 import { PhoneThreadHead } from '../phone/PhoneThreadHead'
 import type { State } from '../store/surface-state'
 import { BackToList } from './BackToList'
@@ -31,7 +32,7 @@ import { ConnectCard } from './ConnectCard'
 import { Conversation } from './Conversation'
 import { LiveStatus } from './LiveStatus'
 import { Delivered } from './Delivered'
-import { deleteAsk, doneAsk, replyTo } from './thread-acts'
+import { deleteAsk, markDone, replyTo } from './thread-acts'
 import { InspectLink } from './InspectLink'
 import { SettingsPickers } from './SettingsPickers'
 import { deviceOf } from './device-meta'
@@ -196,10 +197,17 @@ export function ThreadPane({ sid, sheet = false }: {
   const surface = useSurface()
   const phone = useIsPhone()
   const seen = useThread(sid)
-  // Less the questions whose answer waits to go (a phone's Undo).
+  // Less what has an answer that waits to go (a phone's Undo).
   const held = useHeld((s) => s.held)
   const thread = useMemo(
-    () => (seen && held.length ? { ...seen, needs: seen.needs.filter((n) => !held.includes(heldKey('need', n.id))) } : seen),
+    () =>
+      seen && held.length
+        ? {
+            ...seen,
+            needs: seen.needs.filter((n) => !held.includes(heldKey('need', n.id))),
+            ask: seen.ask && held.includes(heldKey('ask', seen.ask.id)) ? null : seen.ask,
+          }
+        : seen,
     [seen, held],
   )
   const answerNeed = useAnswerNeed()
@@ -298,19 +306,12 @@ export function ThreadPane({ sid, sheet = false }: {
   const side = sideInfo
   const proposed = !thread.done && !working && thread.proposals.some((p) => p.type === 'done')
 
-  // On a proposed Done this accepts it, as ⌘E does.
-  const markDone = () => {
-    const proposed = thread.proposals.find((p) => p.type === 'done')
-    if (proposed) return surface.accept(proposed.id)
-    const ask = doneAsk(surface, thread)
-    if (ask) confirm(ask)
-    else surface.done(sid)
-  }
+  const onDone = () => markDone(surface, thread, confirm)
 
   // The rest of the thread's actions; Done, Bring back and Stop are on the line (ThreadLine).
   const menu = (): MenuItem[] => {
     const items: MenuItem[] = [
-      { label: 'Find in thread', onSelect: () => surface.openFind() },
+      { label: 'Find in thread', onSelect: () => (phone ? atOnce(() => surface.openFind()) : surface.openFind()) },
       { label: 'Rename', onSelect: () => setRenaming(sid) },
     ]
     const targets = surface.targets(sid)
@@ -331,7 +332,7 @@ export function ThreadPane({ sid, sheet = false }: {
       })
     // While it works, Stop is on the line and this stops it too.
     if (!thread.done && working)
-      items.push({ label: 'Mark done', onSelect: markDone })
+      items.push({ label: 'Mark done', onSelect: onDone })
     if (!thread.done && thread.earlier)
       items.push({ label: 'Bring back', onSelect: () => surface.reopen(sid) })
     if (!thread.done)
@@ -388,7 +389,7 @@ export function ThreadPane({ sid, sheet = false }: {
                   ? 'Reply…'
                   : 'Reply in this thread…'
           }
-          above={<Tray key={sid} thread={thread} step={step} onTurn={setTurned} onDone={phone && proposed ? markDone : undefined} />}
+          above={<Tray key={sid} thread={thread} step={step} onTurn={setTurned} onDone={phone && proposed ? onDone : undefined} />}
           onSend={reply}
           onElsewhere={(text) => {
             surface.elsewhere(sid, text)
@@ -411,7 +412,7 @@ export function ThreadPane({ sid, sheet = false }: {
         />
       )}
       {/* A phone has these at its head. */}
-      {!phone && <ThreadLine thread={thread} working={working} menu={menu} onDone={markDone} />}
+      {!phone && <ThreadLine thread={thread} working={working} menu={menu} onDone={onDone} />}
     </>
   )
 
@@ -427,7 +428,7 @@ export function ThreadPane({ sid, sheet = false }: {
           side={!!side}
           onSide={() => surface.openPane('side')}
           menu={menu}
-          onDone={markDone}
+          onDone={onDone}
         />
       ) : (
       <div
@@ -438,7 +439,7 @@ export function ThreadPane({ sid, sheet = false }: {
           'in-data-[list=hidden]:pl-22.5 max-[700px]:in-data-[list=hidden]:pl-4',
         )}
       >
-        <BackToList />
+        {phone && <BackToList />}
         {path.length > 0 && (
           // Part of: the threads above it, each a way back up.
           <nav aria-label="Part of" className="text-muted-foreground text-meta flex min-w-0 flex-none items-center gap-0.5 max-[700px]:hidden">

@@ -1,6 +1,7 @@
 import { create } from 'zustand'
 import type { NeedRow } from '@opencomputer/sdk/computer'
 import { useSurface } from '../hooks'
+import { tick } from './press'
 
 // An answer given on the phone waits a moment before it goes (work 195): the
 // row leaves at once and the toast's Undo takes it back. The server has no undo
@@ -37,6 +38,7 @@ export function useAnswer() {
   const surface = useSurface()
   return (key: string, label: string, send: () => void, undone?: () => void) => {
     if (waits.has(key)) return
+    tick()
     waits.set(key, { send, timer: setTimeout(() => go(key), HOLD_MS) })
     show()
     surface.toast({

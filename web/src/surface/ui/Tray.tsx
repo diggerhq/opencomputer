@@ -6,7 +6,6 @@ import { cn } from '@/lib/utils'
 import { useS, useSurface } from '../hooks'
 import { useIsPhone } from '../phone/context'
 import { useAnswerNeed } from '../phone/held'
-import { ACT } from '../phone/press'
 import { agedSummary, summaryBehind, summaryWaits, type NextStep } from '../store/next-step'
 import { pullAt, pullNumber, refusalOf } from '../store/pulls'
 import { threadView, type ThreadView } from '../store/views'
@@ -328,9 +327,9 @@ export function Tray({ thread, step: next, onTurn, onDone }: {
 }) {
   const surface = useSurface()
   const page = thread.session.page
-  // On a phone a question stands alone and whole: it is what the person is here to answer.
+  // On a phone a question, or a call to allow, stands alone and whole: it is what the person is here to answer.
   const phone = useIsPhone()
-  const alone = phone && next?.kind === 'need'
+  const alone = phone && (next?.kind === 'need' || next?.kind === 'approval')
   const chosen = useS((s) => !!s.summaryFolded[thread.id])
   const [asked, setAsked] = useState(false)
   // The control is another element once pressed; the keyboard stays on it.
@@ -364,7 +363,7 @@ export function Tray({ thread, step: next, onTurn, onDone }: {
   const asks = step?.kind === 'need' ? step.need.what : step?.kind === 'approval' ? headline(step.ask) : null
   const line = asks ?? first ?? (step?.kind === 'proposal' ? step.proposal.what : null)
   // The keyboard leaves room for what is written and what it answers.
-  const frame = cn(TRAY, phone && 'rounded-t-[15px]', !alone && 'in-data-[keyboard]:hidden')
+  const frame = cn(TRAY, phone && 'rounded-t-[15px]', step?.kind !== 'need' && 'in-data-[keyboard]:hidden')
   if (folded && line)
     return (
       <section aria-label="Where it stands" className={frame} data-tray="folded">
@@ -418,9 +417,9 @@ export function Tray({ thread, step: next, onTurn, onDone }: {
         {step && <Step step={step} thread={thread} onTurn={onTurn} inset={!blocks.length && !alone} />}
         {!step && onDone && (
           <div className="flex items-center gap-2.5">
-            <Button className={ACT} onClick={onDone}>
+            <Choice lead onClick={onDone}>
               Done
-            </Button>
+            </Choice>
             <span className="text-faint text-meta">Looks finished</span>
           </div>
         )}

@@ -304,6 +304,8 @@ export function createSurface(o: SurfaceOptions) {
     const s = get()
     // Picked in the list over it, the place is there already.
     if (s.loc.pane === 'threads' && samePlace(loc, { ...s.loc, at: null, call: null, q: null })) return closePane()
+    // What was found takes the place of the search in history.
+    if (s.loc.pane === 'search') opt = { ...opt, replace: true }
     const change: Partial<State> = { loc, ...arriving(loc, opt?.to) }
     if (s.find && s.find.sid !== loc.thread) change.find = null
     // A device shown in the side column belongs to the page it was opened on.
@@ -597,7 +599,7 @@ export function createSurface(o: SurfaceOptions) {
     openStart() {
       go({ ...NOWHERE, start: true })
     },
-    // On a phone, the list or what is in the thread, slid in over the place; back puts it away.
+    // On a phone, the list, what is in the thread, or search, over the place; back puts it away.
     openPane(pane: Pane) {
       const loc = { ...get().loc, pane }
       set({ loc })
@@ -606,7 +608,7 @@ export function createSurface(o: SurfaceOptions) {
     closePane,
     // Back, as the browser's button and the phone's swipe go: the host's history when it has one.
     back() {
-      if (!host.location.back?.()) go(NOWHERE)
+      if (!host.location.back?.()) go({ ...NOWHERE, thread: get().loc.result ? get().loc.thread : null })
     },
     // A thread a link named that could not be read: read it again.
     retryThread(sid: string) {
@@ -697,6 +699,7 @@ export function createSurface(o: SurfaceOptions) {
       set({ previewsHidden })
     },
     setPalette(palette: boolean) {
+      if (!palette && get().loc.pane === 'search') return closePane()
       set({ palette })
     },
     // Opens the find bar in the open thread, or puts the caret back in it.

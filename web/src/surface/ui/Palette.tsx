@@ -26,12 +26,13 @@ const UNDER = 'under'
 // are the start box's (draft `new`): one set of files waits for the next thread, whichever box starts it.
 export function Palette() {
   const surface = useSurface()
-  const on = useS((s) => s.palette)
+  // On a phone it is a place, so that back puts it away.
+  const on = useS((s) => s.palette || s.loc.pane === 'search')
   return (
     <Dialog open={on} onOpenChange={(open) => surface.setPalette(open)}>
       <DialogContent
         showCloseButton={false}
-        className="top-[16vh] translate-y-0 gap-0 overflow-hidden rounded-xl p-0 max-[700px]:inset-0 max-[700px]:h-dvh max-[700px]:max-w-none max-[700px]:translate-x-0 max-[700px]:rounded-none max-[700px]:border-0 sm:max-w-165"
+        className="top-[16vh] translate-y-0 gap-0 overflow-hidden rounded-xl p-0 max-[700px]:inset-0 max-[700px]:h-dvh max-[700px]:pt-[env(safe-area-inset-top)] max-[700px]:max-w-none max-[700px]:translate-x-0 max-[700px]:rounded-none max-[700px]:border-0 sm:max-w-165"
         onEscapeKeyDown={oneLayer}
       >
         <DialogTitle className="sr-only">Search or start</DialogTitle>
@@ -43,7 +44,7 @@ export function Palette() {
           variant="ghost"
           size="icon-sm"
           data-phone-only=""
-          className="text-muted-foreground absolute top-2.5 right-2.5 size-11"
+          className="text-muted-foreground absolute top-[calc(env(safe-area-inset-top)+0.625rem)] right-2.5 size-11"
           aria-label="Close"
           onClick={() => surface.setPalette(false)}
         >
@@ -99,9 +100,9 @@ function Open() {
   const close = () => surface.setPalette(false)
   const go = (h: Hit) => {
     surface.setDraft('pal', '')
-    close()
     if (h.kind === 'thread') surface.openThread(h.id)
     else surface.openResult(h.result)
+    close()
   }
   const start = (open: boolean, under = sel === UNDER) => {
     const input = text.trim()
