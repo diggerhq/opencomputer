@@ -22,12 +22,14 @@ import { Mk, TitleMk } from './Mark'
 
 // A row; `data-sel` marks the open one, which J and K move from.
 const ROW =
-  'group/row relative flex w-full items-center gap-2.5 rounded-md px-2.5 text-left outline-none transition-colors duration-150 hover:duration-0 hover:bg-row-hover focus-visible:bg-row-hover data-sel:bg-row-selected data-[drop]:bg-row-selected data-[drop]:ring-1 data-[drop]:ring-ring/40 max-[700px]:text-reading max-[700px]:active:bg-row-hover'
+  'group/row relative flex w-full items-center gap-2.5 rounded-md px-2.5 text-left outline-none transition-colors duration-150 hover:duration-0 hover:bg-row-hover focus-visible:bg-row-hover data-sel:bg-row-selected data-[drop]:bg-row-selected data-[drop]:ring-1 data-[drop]:ring-ring/40 max-[700px]:text-reading max-[700px]:rounded-[18px] max-[700px]:pl-4.5 max-[700px]:pr-3 max-[700px]:active:bg-fill'
 // A section's label: furniture, quieter than the rows it heads.
-const SEC = 'text-faint px-2.5 pt-4 pb-1 text-xs font-medium max-[700px]:text-muted-foreground max-[700px]:text-meta max-[700px]:pb-1.5'
+const SEC = 'text-faint px-2.5 pt-4 pb-1 text-xs font-medium max-[700px]:text-strong max-[700px]:px-4.5 max-[700px]:pt-6 max-[700px]:pb-1 max-[700px]:text-[1.0625rem] max-[700px]:leading-6 max-[700px]:font-semibold max-[700px]:tracking-tight'
 const FOLD =
-  'text-muted-foreground hover:bg-row-hover hover:text-foreground flex w-full items-center gap-1 rounded-md px-2.5 text-left text-meta outline-none focus-visible:bg-row-hover max-[700px]:min-h-11 max-[700px]:text-reading max-[700px]:active:bg-row-hover'
+  'text-muted-foreground hover:bg-row-hover hover:text-foreground flex w-full items-center gap-1 rounded-md px-2.5 text-left text-meta outline-none focus-visible:bg-row-hover max-[700px]:min-h-12 max-[700px]:gap-2 max-[700px]:rounded-[18px] max-[700px]:px-4.5 max-[700px]:text-reading max-[700px]:active:bg-fill'
 const WH = 'text-faint flex-none text-xs tabular-nums max-[700px]:text-meta'
+
+const MARGIN = 'max-[700px]:absolute max-[700px]:left-1'
 
 // The pointer or the focus resting on a thread's row reads its conversation
 // ahead, so opening it draws at once (work 139, 7.4).
@@ -115,7 +117,8 @@ function TopRow({ t, open, kids, dim }: { t: ThreadView; open: boolean; kids: bo
       {...dragProps(t.id)}
       {...drop.props}
     >
-      {line ? <TitleMk mark={t.mark} /> : <Mk mark={t.mark} />}
+      {/* On a phone it stands in the margin, so names keep the page's edge. */}
+      {line ? <TitleMk mark={t.mark} className={MARGIN} /> : <Mk mark={t.mark} className="max-[700px]:absolute max-[700px]:left-1" />}
       <span className="min-w-0 flex-1">
         <span
           className={cn(

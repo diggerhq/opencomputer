@@ -22,6 +22,7 @@ import type { MenuItem } from './MenuButton'
 import { heldKey, useAnswerNeed, useHeld } from '../phone/held'
 import { useIsPhone } from '../phone/context'
 import { Foot } from '../phone/kit'
+import { PhoneThreadHead } from '../phone/PhoneThreadHead'
 import { slide } from '../phone/nav'
 import type { State } from '../store/surface-state'
 import { BackToList } from './BackToList'
@@ -376,9 +377,11 @@ export function ThreadPane({ sid }: { sid: string }) {
                 : 'Answer in your own words…'
               : working
                 ? phone
-                  ? 'Reply · read at its next step'
+                  ? 'Add to this…'
                   : 'Reply · the agent reads it at its next step'
-                : 'Reply in this thread…'
+                : phone
+                  ? 'Reply…'
+                  : 'Reply in this thread…'
           }
           above={<Tray key={sid} thread={thread} step={step} onTurn={setTurned} />}
           onSend={reply}
@@ -386,6 +389,7 @@ export function ThreadPane({ sid }: { sid: string }) {
             surface.elsewhere(sid, text)
             document.querySelector<HTMLElement>(`[data-draft="t:${sid}"]`)?.focus()
           }}
+          onStop={working ? () => surface.stop(sid) : undefined}
           className={phone ? undefined : cn(COMPOSER, 'mb-0')}
           // A thread from Slack keeps the settings Slack gave it.
           tools={
@@ -401,13 +405,25 @@ export function ThreadPane({ sid }: { sid: string }) {
           }
         />
       )}
-      <ThreadLine thread={thread} working={working} menu={menu} onDone={markDone} />
+      {/* A phone has these at its head. */}
+      {!phone && <ThreadLine thread={thread} working={working} menu={menu} onDone={markDone} />}
     </>
   )
 
   const pane = (
     <div className={cn(IN, side && 'flex-1')} data-pane="thread">
       {dialog}
+      {phone && renaming !== sid ? (
+        <PhoneThreadHead
+          thread={thread}
+          working={working}
+          side={side}
+          parent={path.length ? path[path.length - 1].title : null}
+          onSide={() => slide('push', () => setSheet(true))}
+          menu={menu}
+          onDone={markDone}
+        />
+      ) : (
       <div
         className={cn(
           HD,
@@ -491,7 +507,9 @@ export function ThreadPane({ sid }: { sid: string }) {
         {/* A phone has it in the menu, and New thread on its home. */}
         {!phone && <InspectLink sid={sid} call={arrived?.call} seq={arrived?.at} />}
       </div>
-      {thread.results.length > 0 && (
+      )}
+      {/* On a phone its name opens them. */}
+      {!phone && thread.results.length > 0 && (
         // With the side column open, what it made is listed there.
         <div className={cn(side && !sideHidden && 'min-[701px]:hidden')}>
           <Results key={sid} results={thread.results} ring={thread.finish ? (thread.results[thread.results.length - 1]?.id ?? null) : null} />

@@ -312,7 +312,7 @@ function useHereSince(): number {
 }
 
 // The composer's frame is padded for the input; the tray fills it to the edges.
-export const TRAY = 'bg-[color-mix(in_oklab,var(--card),var(--foreground)_2.5%)] text-reading @container relative -mx-1.5 -mt-1.5 rounded-t-[11px] border-b'
+const TRAY = 'bg-[color-mix(in_oklab,var(--card),var(--foreground)_2.5%)] text-reading @container relative -mx-1.5 -mt-1.5 rounded-t-[11px] border-b'
 
 export function Tray({ thread, step: next, onTurn }: { thread: ThreadView; step: NextStep | null; onTurn: (needId: string) => void }) {
   const surface = useSurface()
@@ -320,16 +320,14 @@ export function Tray({ thread, step: next, onTurn }: { thread: ThreadView; step:
   // On a phone a question stands alone and whole: it is what the person is here to answer.
   const phone = useIsPhone()
   const alone = phone && next?.kind === 'need'
-  const folded = useS((s) => !!s.summaryFolded[thread.id]) && !alone
+  const chosen = useS((s) => !!s.summaryFolded[thread.id])
+  const [asked, setAsked] = useState(false)
   // The control is another element once pressed; the keyboard stays on it.
   const control = useRef<HTMLButtonElement>(null)
   const pressed = useRef(false)
-  useEffect(() => {
-    if (pressed.current) control.current?.focus({ preventScroll: true })
-    pressed.current = false
-  }, [folded])
   const fold = (to: boolean) => (e: React.MouseEvent) => {
     pressed.current = e.detail === 0
+    setAsked(!to)
     surface.foldSummary(thread.id, to)
   }
   const events = useS((s) => (s.convos[thread.id]?.loaded && s.convos[thread.id]?.events) || NO_EVENTS)
@@ -337,6 +335,12 @@ export function Tray({ thread, step: next, onTurn }: { thread: ThreadView; step:
   const behind = summaryBehind(thread.session, events, pending)
   const waits = summaryWaits(thread.session, events, behind, useHereSince())
   const step = behind !== null && next?.kind === 'replies' ? null : next
+  // One from before the last message gives a phone's room to the reply, until asked.
+  const folded = (chosen || (phone && behind !== null && !step && !asked)) && !alone
+  useEffect(() => {
+    if (pressed.current) control.current?.focus({ preventScroll: true })
+    pressed.current = false
+  }, [folded])
   // With little room a long one shows its opening until asked.
   const [all, setAll] = useState(false)
   const id = useId()
@@ -349,7 +353,7 @@ export function Tray({ thread, step: next, onTurn }: { thread: ThreadView; step:
   const asks = step?.kind === 'need' ? step.need.what : null
   const line = asks ?? first ?? (step?.kind === 'proposal' ? step.proposal.what : null)
   // The keyboard leaves room for what is written and what it answers.
-  const frame = cn(TRAY, phone && '-mx-1 -mt-1 mb-1', !alone && 'in-data-[keyboard]:hidden')
+  const frame = cn(phone ? '@container relative text-reading' : TRAY, !alone && 'in-data-[keyboard]:hidden')
   if (folded && line)
     return (
       <section aria-label="Where it stands" className={frame} data-tray="folded">
@@ -371,8 +375,8 @@ export function Tray({ thread, step: next, onTurn }: { thread: ThreadView; step:
     )
 
   return (
-    <section aria-label="Where it stands" className={frame} data-tray="open">
-      <div className={phone ? 'grid gap-4 p-3.5' : 'grid gap-5 px-4 py-4'}>
+    <section aria-label="Where it stands" className={frame} data-tray={alone ? 'asks' : 'open'}>
+      <div className={phone ? 'grid gap-3.5 px-3 pt-2.5 pb-3' : 'grid gap-5 px-4 py-4'}>
         {blocks.length > 0 && (
           <div className="-m-1 max-h-[45dvh] overflow-y-auto overscroll-contain p-1">
             <div id={id} className={cn('grid gap-4 select-text', behind !== null && 'opacity-70')}>

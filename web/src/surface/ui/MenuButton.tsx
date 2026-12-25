@@ -17,7 +17,7 @@ import { Tip } from './Tip'
 // ---- a menu at a button (S6, S7) ----
 
 // A row under a thumb on a phone (work 195).
-const ROW = 'max-[700px]:text-reading max-[700px]:min-h-11 max-[700px]:px-3'
+const ROW = 'max-[700px]:text-reading'
 
 export type MenuItem =
   | { label: string; onSelect?(): void; danger?: boolean; items?: MenuItem[]; className?: string }
@@ -26,9 +26,11 @@ export type MenuItem =
 export function MenuButton({
   items,
   label = 'More',
+  className,
 }: {
   items: () => MenuItem[]
   label?: string
+  className?: string
 }) {
   const render = (list: MenuItem[]) =>
     list.map((it, i) =>
@@ -61,7 +63,7 @@ export function MenuButton({
             size="icon-sm"
             aria-label={label}
             // Pressed at a thumb's size on a phone.
-            className="text-muted-foreground max-[700px]:relative max-[700px]:after:absolute max-[700px]:after:-inset-2"
+            className={cn('text-muted-foreground max-[700px]:relative max-[700px]:after:absolute max-[700px]:after:-inset-2', className)}
           >
             {I.dots}
           </Button>

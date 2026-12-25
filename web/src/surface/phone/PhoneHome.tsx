@@ -1,21 +1,21 @@
-import { useEffect } from 'react'
-import { CornerUpLeft } from 'lucide-react'
+import { useEffect, type ReactNode } from 'react'
 import { cn } from '@/lib/utils'
 import { derive, type NeedRow } from '@opencomputer/sdk/computer'
 import { useHome, useList, useS, useSurface } from '../hooks'
 import { askLine, failureLine, ixOf, underView, type ThreadView } from '../store/views'
 import { choices } from '../ui/ask-choices'
-import { Clear, Examples, Section } from '../ui/Home'
-import { accepts, LIST, since, suggests, usePath } from '../ui/home-row'
-import { TitleMk } from '../ui/Mark'
+import { Clear, Examples } from '../ui/Home'
+import { accepts, since, suggests, usePath } from '../ui/home-row'
+import { Mk } from '../ui/Mark'
 import { Receipts } from '../ui/Receipts'
 import { useKeptScroll } from './context'
 import { heldKey, useAnswer, useAnswerNeed, useHeld, useReply } from './held'
 import { Choices, type Choice } from './kit'
 import { atOnce } from './nav'
+import { PRESS } from './press'
 
-// Home on a phone (work 195): the same home, what waits, in rows; its box is at the foot. A question
-// is whole and its answers stand under it as buttons; what is moving comes after, as there is no list beside it.
+// Home on a phone (work 195): the same home, its box at the foot. What waits is a card, the question
+// whole and its answers in it; what is moving comes after, on the page, as there is no list beside it.
 
 export function PhoneHome() {
   const home = useHome()
@@ -29,47 +29,40 @@ export function PhoneHome() {
   const clear = !needsYou.length && !home.suggested.length && !home.toLookAt.length
   const first = clear && !list.things.length && !list.loose.length && !list.earlier.length && !list.done.length && !list.earlierMore && !list.doneMore
   return (
-    <div ref={ref} data-phone-scroll="" className="absolute inset-0 overflow-y-auto overscroll-contain px-0.5 pt-2 pb-8">
-      <div className="flex flex-col gap-7">
+    <div ref={ref} data-phone-scroll="" className="absolute inset-0 overflow-y-auto overscroll-contain px-2 pt-2 pb-10">
+      <div className="flex flex-col gap-8">
         {first && <h2 className="pt-10 text-center text-xl font-semibold tracking-tight">What are you working on?</h2>}
         <Receipts sid={null} className="w-full" />
         {first && <Examples />}
         {clear && !first && <Clear />}
+        {/* The screen's title says what these are. */}
         {needsYou.length > 0 && (
-          <Section title="Needs you" count={needsYou.length}>
-            <div className={LIST}>
-              {needsYou.map((r) => (
-                <NeedsYou key={`${r.kind}:${r.id}`} r={r} />
-              ))}
-            </div>
-          </Section>
+          <div className="grid gap-2.5">
+            {needsYou.map((r) => (
+              <NeedsYou key={`${r.kind}:${r.id}`} r={r} />
+            ))}
+          </div>
         )}
         {home.suggested.length > 0 && (
-          <Section title="Suggested" count={home.suggested.length}>
-            <div className={LIST}>
-              {home.suggested.map((r) => (
-                <Suggested key={r.proposal.id} r={r} />
-              ))}
-            </div>
-          </Section>
+          <Group title="Suggested" cards>
+            {home.suggested.map((r) => (
+              <Suggested key={r.proposal.id} r={r} />
+            ))}
+          </Group>
         )}
         {working.length > 0 && (
-          <Section title="Working" count={working.length}>
-            <div className={LIST}>
-              {working.map((t) => (
-                <Working key={t.id} t={t} />
-              ))}
-            </div>
-          </Section>
+          <Group title="Working">
+            {working.map((t) => (
+              <Working key={t.id} t={t} />
+            ))}
+          </Group>
         )}
         {home.toLookAt.length > 0 && (
-          <Section title="Since you were last here">
-            <div className={LIST}>
-              {home.toLookAt.map((r) => (
-                <LookAt key={r.topId} r={r} />
-              ))}
-            </div>
-          </Section>
+          <Group title="Since you were last here">
+            {home.toLookAt.map((r) => (
+              <LookAt key={r.topId} r={r} />
+            ))}
+          </Group>
         )}
       </div>
     </div>
@@ -90,30 +83,57 @@ function useWorking(): ThreadView[] {
   return out.sort((a, b) => b.session.lastActiveAt.localeCompare(a.session.lastActiveAt))
 }
 
-// One row, on home's grid: the mark, the whole line, where it came from and when, and the answers
-// on the text's edge. The time stays when the path is cut.
-function Row(props: { mark: ThreadView['mark']; text: string; from: string; at?: string | null; onOpen: () => void; onDown?: () => void; acts?: Choice[]; lit?: boolean }) {
+function Group({ title, cards, children }: { title: string; cards?: boolean; children: ReactNode }) {
   return (
-    <div className={cn('has-[>button:active]:bg-row-hover transition-colors duration-150', props.lit && 'bg-row-hover')}>
+    <section>
+      <h2 className={cn('text-strong px-3.5 text-[1.0625rem] font-semibold tracking-tight', cards ? 'mb-2.5' : 'mb-1')}>{title}</h2>
+      <div className={cn(cards && 'grid gap-2.5')}>{children}</div>
+    </section>
+  )
+}
+
+// What asks for the person: the one thing raised off the page. Where it is from, what it says, whole,
+// and the answers across it.
+function Card(props: { text: string; from: string; at?: string | null; failed?: boolean; onOpen: () => void; acts?: Choice[] }) {
+  return (
+    <article className="bg-lift shadow-lift rounded-[22px]">
       <button
         type="button"
         onClick={props.onOpen}
-        onPointerDown={props.onDown}
-        className="focus-visible:focus-ring text-reading flex min-h-11 w-full items-center gap-2.5 px-3.5 py-2.5 text-left outline-none"
+        className={cn(PRESS, 'block w-full rounded-[22px] px-3.5 pt-3.5 text-left active:scale-100 active:opacity-60', props.acts?.length ? 'pb-3' : 'pb-4')}
       >
-        <TitleMk mark={props.mark} small />
-        <span className="min-w-0 flex-1">
-          <span className="block leading-snug font-medium text-pretty">{props.text}</span>
-          <span className="text-muted-foreground text-meta mt-0.5 flex tracking-normal">
-            <span className="truncate">{props.from}</span>
-            {props.at && <span className="flex-none whitespace-pre"> · {props.at}</span>}
-          </span>
+        <span className="text-muted-foreground text-meta flex">
+          {props.failed && <span className="text-status-error flex-none font-medium whitespace-pre">Stopped · </span>}
+          <span className="min-w-0 flex-1 truncate">{props.from}</span>
+          {props.at && <span className="text-faint flex-none pl-3">{props.at}</span>}
         </span>
+        <span className="text-strong mt-1 block text-[1.0625rem] leading-[1.4] font-medium tracking-[-0.011em] text-pretty">{props.text}</span>
       </button>
-      {props.acts && (
-        <Choices of={props.acts} className="pt-0.5 pr-3.5 pb-3.5 pl-[1.9375rem]" />
-      )}
-    </div>
+      {props.acts && <Choices of={props.acts} className="px-2 pb-2" />}
+    </article>
+  )
+}
+
+// Everything else is on the page itself: a name and a line under it.
+function Row(props: { text: string; line: string; at?: string | null; live?: boolean; onOpen: () => void; onDown?: () => void }) {
+  return (
+    <button
+      type="button"
+      onClick={props.onOpen}
+      onPointerDown={props.onDown}
+      className={cn(PRESS, 'active:bg-fill flex min-h-14 w-full items-center gap-3 rounded-[18px] px-3.5 py-2.5 text-left active:scale-100')}
+    >
+      <span className="min-w-0 flex-1">
+        <span className="flex items-baseline gap-3">
+          <span className="text-reading min-w-0 flex-1 truncate font-medium">{props.text}</span>
+          {props.at && <span className="text-faint text-meta flex-none">{props.at}</span>}
+        </span>
+        <span className="text-muted-foreground text-meta flex items-center gap-2">
+          {props.live && <Mk mark="working" small />}
+          <span className="min-w-0 truncate">{props.line}</span>
+        </span>
+      </span>
+    </button>
   )
 }
 
@@ -122,10 +142,10 @@ function Row(props: { mark: ThreadView['mark']; text: string; from: string; at?:
 // in words, here, in home's box.
 function needChoices(need: NeedRow, pick: (i: number) => void, open: () => void, reply: () => void): Choice[] {
   const opts = need.options ?? []
-  if (!opts.length) return [{ label: 'Reply', icon: <CornerUpLeft className="text-muted-foreground -ml-0.5" />, run: reply }]
+  if (!opts.length) return [{ label: 'Answer…', way: 'write', run: reply }]
   const all = opts.map((o, i) => ({ label: o.label, pick: need.recommend === i, run: () => pick(i) }))
   if (opts.length <= 3 && opts.every((o) => o.label.length <= 60)) return all
-  return [...all.filter((c) => c.pick), { label: `All ${opts.length} answers`, quiet: true, run: open }]
+  return [...all.filter((c) => c.pick), { label: `All ${opts.length} answers`, way: 'all', run: open }]
 }
 
 function NeedsYou({ r }: { r: derive.NeedsYouRow }) {
@@ -135,7 +155,6 @@ function NeedsYou({ r }: { r: derive.NeedsYouRow }) {
   const path = usePath(r.threadId, r.topId)
   const need = useS((s) => (r.kind === 'need' ? s.rows.need.get(r.id) : undefined))
   const session = useS((s) => s.rows.session.get(r.threadId))
-  const replying = useReply((s) => s.need === r.id)
   const ask = r.kind === 'ask' ? session?.asks.find((a) => a.id === r.id) : undefined
   const open = () => surface.openThread(r.threadId, { at: r.atSeq, call: r.atCall }, r.kind === 'need' ? { need: r.id } : undefined)
   // iOS raises the keyboard only for a focus given within the tap: what takes it is drawn at once.
@@ -146,31 +165,28 @@ function NeedsYou({ r }: { r: derive.NeedsYouRow }) {
   const row = { from: path, at: since(r.since), onOpen: open }
   if (need)
     return (
-      <Row
+      <Card
         {...row}
-        mark="needs"
         text={r.what ?? need.what}
-        lit={replying}
         acts={needChoices(need, (i) => answerNeed(need, { option: i }), open, () => write(() => useReply.setState({ need: need.id }), `need:${need.id}`))}
       />
     )
   if (ask) {
     const cs = choices(ask).slice(0, 3)
     return (
-      <Row
+      <Card
         {...row}
-        mark="needs"
         text={r.what ?? askLine(ask)}
         acts={
           cs.length
             ? cs.map((c) => ({ label: c.label, pick: c.primary, run: () => answer(heldKey(r.kind, r.id), c.label, () => surface.answer(r.threadId, ask.id, c.answer)) }))
-            : [{ label: 'Reply', icon: <CornerUpLeft className="text-muted-foreground -ml-0.5" />, run: () => write(open, `t:${r.threadId}`) }]
+            : [{ label: 'Answer…', way: 'write', run: () => write(open, `t:${r.threadId}`) }]
         }
       />
     )
   }
   const failed = r.kind === 'failure'
-  return <Row {...row} mark={failed ? 'failed' : 'needs'} text={r.what ?? (failed ? (session && failureLine(session)) || 'It stopped with an error' : 'Needs you')} />
+  return <Card {...row} failed={failed} text={r.what ?? (failed ? (session && failureLine(session)) || 'It stopped with an error' : 'Needs you')} />
 }
 
 function Suggested({ r }: { r: derive.SuggestedRow }) {
@@ -178,13 +194,12 @@ function Suggested({ r }: { r: derive.SuggestedRow }) {
   const p = r.proposal
   const path = usePath(r.threadId, useS((s) => derive.topOf(ixOf(s.rows), r.threadId)))
   return (
-    <Row
-      mark={null}
+    <Card
       text={suggests(p)}
       from={path}
       onOpen={() => surface.openThread(r.raisedIn, { at: p.atSeq ?? null, call: p.atCall ?? null })}
       acts={[
-        { label: accepts(p), pick: true, run: () => surface.accept(p.id) },
+        { label: accepts(p), run: () => surface.accept(p.id) },
         { label: 'Keep as is', run: () => surface.dismissProposal(p.id) },
       ]}
     />
@@ -196,9 +211,9 @@ function Working({ t }: { t: ThreadView }) {
   const path = usePath(t.id, t.topId)
   return (
     <Row
-      mark="working"
+      live
       text={t.title}
-      from={t.line || (t.topId === t.id ? 'Working' : path)}
+      line={t.line || (t.topId === t.id ? 'Working' : path)}
       onOpen={() => surface.openThread(t.id)}
       onDown={() => void surface.ahead(t.id)}
     />
@@ -210,9 +225,8 @@ function LookAt({ r }: { r: derive.ToLookAtRow }) {
   const title = useS((s) => s.rows.session.get(r.topId)?.title || 'New thread')
   return (
     <Row
-      mark={null}
       text={title}
-      from={r.count > 1 ? `${r.note.what} · ${r.count - 1} more` : r.note.what}
+      line={r.count > 1 ? `${r.note.what} · ${r.count - 1} more` : r.note.what}
       at={since(r.note.createdAt)}
       onOpen={() => surface.openThread(r.note.sessionId, { at: r.note.atSeq, call: r.note.atCall ?? null })}
     />

@@ -1,8 +1,10 @@
 import { useRef, type ReactNode } from 'react'
+import { ArrowUp, Plus } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
 import { useS, useSurface } from '../hooks'
 import { useIsPhone } from '../phone/context'
+import { PRESS } from '../phone/press'
 import { DraftChips } from './Attachments'
 import { useFileDrop } from './file-drop'
 import { I } from './icons'
@@ -31,6 +33,7 @@ export function Composer({
   onElsewhere,
   above,
   noFiles,
+  onStop,
 }: {
   draftKey: string
   placeholder: string
@@ -47,6 +50,8 @@ export function Composer({
   above?: ReactNode
   // What is written here carries no files: an answer to a question.
   noFiles?: boolean
+  // While the agent works: on a phone Stop stands where Send does, until there is something to send.
+  onStop?: () => void
 }) {
   const surface = useSurface()
   const phone = useIsPhone()
@@ -73,7 +78,7 @@ export function Composer({
     <Button
       size="icon-sm"
       variant={ready ? 'default' : 'secondary'}
-      className={cn('rounded-full', phone && 'relative m-1 size-8 after:absolute after:-inset-1.5')}
+      className="rounded-full"
       aria-label="Send"
       title={failed ? 'Remove the failed file to send' : 'Send (Enter)'}
       disabled={!ready}
@@ -85,8 +90,7 @@ export function Composer({
       {I.up}
     </Button>
   )
-  const paperclip = canAttach && (
-    <>
+  const fileField = (
       <input
         ref={fileInput}
         type="file"
@@ -99,8 +103,12 @@ export function Composer({
           e.target.value = ''
         }}
       />
+  )
+  const paperclip = canAttach && (
+    <>
+      {fileField}
       <Tip label="Attach files">
-        <Button variant="ghost" size="icon-sm" className={cn('text-muted-foreground', phone && 'size-10 rounded-lg [&_svg]:size-[1.125rem]')} aria-label="Attach files" onClick={() => fileInput.current?.click()}>
+        <Button variant="ghost" size="icon-sm" className="text-muted-foreground" aria-label="Attach files" onClick={() => fileInput.current?.click()}>
           {I.attach}
         </Button>
       </Tip>
@@ -123,19 +131,48 @@ export function Composer({
       onFiles={canAttach ? attach : undefined}
       // A phone has no Shift for a new line, and a Send under the thumb.
       returns={phone}
-      className={cn(phone && 'flex-1', phone && !canAttach && !noFiles && 'pl-1')}
+      className={cn(phone && 'flex-1', phone && (canAttach ? '-ml-1.5' : 'pl-2'))}
     />
   )
-  // On a phone, one line until there is more to say: the paperclip, the text, Send.
+  // On a phone, one line until there is more to say: what to add, the text, and Send once there is
+  // something to send. With something above the text, that line is a field in the same card.
   if (phone)
     return (
-      <div className={cn(FRAME, 'p-1', className)} data-composer>
+      <div className={cn('group/box bg-lift shadow-lift flex flex-col rounded-[24px] p-1', className)} data-composer>
         {above}
         <DraftChips draftKey={draftKey} ids={ids} />
-        <div className="flex items-end">
-          {paperclip}
+        <div className="group-has-data-tray/box:bg-fill flex min-h-10 items-end rounded-[20px] transition-colors duration-150">
+          {canAttach && (
+            <>
+              {fileField}
+              <button type="button" aria-label="Attach files" className={cn(PRESS, 'text-muted-foreground active:bg-fill flex size-10 flex-none items-center justify-center rounded-full')} onClick={() => fileInput.current?.click()}>
+                <Plus className="size-5" />
+              </button>
+            </>
+          )}
           {input}
-          {button}
+          {ready || failed || !onStop ? (
+            <button
+              type="button"
+              aria-label="Send"
+              disabled={!ready}
+              className={cn(
+                PRESS,
+                'bg-primary text-primary-foreground relative m-1 flex size-8 flex-none items-center justify-center rounded-full after:absolute after:-inset-1.5',
+                !ready && 'scale-50 opacity-0',
+              )}
+              onClick={() => {
+                meta.current = false
+                send()
+              }}
+            >
+              <ArrowUp className="size-[1.125rem]" strokeWidth={2.25} />
+            </button>
+          ) : (
+            <button type="button" aria-label="Stop" className={cn(PRESS, 'bg-fill text-foreground active:bg-fill-press relative m-1 flex size-8 flex-none items-center justify-center rounded-full after:absolute after:-inset-1.5')} onClick={onStop}>
+              <span className="size-2.5 rounded-[3px] bg-current" />
+            </button>
+          )}
         </div>
       </div>
     )

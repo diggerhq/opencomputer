@@ -1,9 +1,14 @@
 import { useRef, type ReactNode } from 'react'
-import { Button } from '@/components/ui/button'
+import { ChevronRight } from 'lucide-react'
 import { cn } from '@/lib/utils'
+import { PRESS } from './press'
 import { useFootSize } from './viewport'
 
-// The panel at the foot of every screen, where the thumb is: the box, always, and what belongs to it.
+// What the phone's screens are made of (work 195): one raised material, `bg-lift`, for what asks for
+// the person and for the box, and one fill, `bg-fill`, for what is pressed on it. No frames, no rules
+// between things: space and fill do that.
+
+// The foot of every screen, where the thumb is. It has no edge: what is above fades out under it.
 export function Foot({ children }: { children: ReactNode }) {
   const ref = useRef<HTMLDivElement>(null)
   useFootSize(ref)
@@ -11,7 +16,7 @@ export function Foot({ children }: { children: ReactNode }) {
     <div
       ref={ref}
       data-foot=""
-      className="bg-sidebar relative z-10 flex flex-none flex-col border-t px-2 pt-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] in-data-[keyboard]:pb-2"
+      className="before:from-background relative z-10 flex flex-none flex-col px-2 pt-1 pb-[max(0.75rem,calc(env(safe-area-inset-bottom)-0.375rem))] before:pointer-events-none before:absolute before:inset-x-0 before:bottom-full before:h-7 before:bg-linear-to-t before:to-transparent in-data-[keyboard]:pb-2"
     >
       {children}
     </div>
@@ -25,36 +30,63 @@ export type Choice = {
   // The one to press: the agent's recommendation, or the step itself.
   pick?: boolean
   // Not an answer but the way to one: write it, see them all.
-  quiet?: boolean
-  icon?: ReactNode
+  way?: 'write' | 'all'
   run: () => void
 }
 
-// What a question can be answered with: the app's buttons at a thumb's size, the one to press filled.
-// Few and short, they stand in a row, each as wide as its words. Longer, they are read one under the
-// other, all as wide as the widest; with what each leads to under it, across the whole width.
-const ACT =
-  'text-reading relative h-auto min-h-10 max-w-full rounded-lg px-3.5 py-2 text-left leading-snug whitespace-normal after:absolute after:-inset-0.5'
-// What a row holds at the narrowest phone, in letters: a button is its words and about four more.
-const ROW_LETTERS = 38
+const ACT = cn(PRESS, 'text-reading bg-fill active:bg-fill-press min-h-12 rounded-[14px] px-4 py-2.5 leading-snug')
+// As many letters as half a card holds.
+const HALF = 17
 
+// What a question can be answered with. Two short ones stand side by side, the one to press filled;
+// more, or longer, are rows across the card, read one under the other.
 export function Choices({ of, className }: { of: Choice[]; className?: string }) {
   if (!of.length) return null
-  const wide = of.some((c) => c.then)
-  const stack = wide || of.reduce((n, c) => n + c.label.length + 4, 0) > ROW_LETTERS
+  if (of.length === 2 && of.every((c) => c.label.length <= HALF && !c.then && !c.way))
+    return (
+      <div className={cn('grid grid-cols-2 gap-2', className)}>
+        {/* The one to press is under the thumb, at the right. */}
+        {[...of].sort((a, b) => Number(!!a.pick) - Number(!!b.pick)).map((c, i) => (
+          <button key={i} type="button" className={cn(ACT, 'text-center font-medium', c.pick && 'bg-primary text-primary-foreground active:bg-primary/85')} onClick={c.run}>
+            {c.label}
+          </button>
+        ))}
+      </div>
+    )
   return (
-    <div className={cn(wide ? 'grid gap-2' : stack ? 'grid w-fit max-w-full gap-2' : 'flex flex-wrap items-center gap-2', className)}>
+    <div className={cn('grid gap-1.5', className)}>
       {of.map((c, i) => (
-        <Button
+        <button
           key={i}
-          variant={c.pick ? 'default' : c.quiet ? 'ghost' : 'outline'}
-          className={cn(ACT, stack && 'justify-start', wide && 'flex-col items-start justify-center', c.quiet && 'text-muted-foreground')}
+          type="button"
+          className={cn(
+            ACT,
+            'flex items-center gap-3 text-left',
+            c.way === 'write' && 'text-muted-foreground rounded-full',
+            c.way === 'all' && 'text-muted-foreground bg-transparent',
+          )}
           onClick={c.run}
         >
-          {c.icon}
+          <span className="min-w-0 flex-1">
+            <span className={cn('block text-pretty', !c.way && 'font-medium')}>{c.label}</span>
+            {c.then && <span className="text-muted-foreground text-meta mt-0.5 block">{c.then}</span>}
+          </span>
+          {c.pick && of.length > 1 && <span className="text-muted-foreground text-xs">Recommended</span>}
+          {c.way === 'all' && <ChevronRight className="size-4 flex-none" />}
+        </button>
+      ))}
+    </div>
+  )
+}
+
+// Replies the agent offers: said in a tap, so they look like something to say.
+export function Chips({ of, className }: { of: Choice[]; className?: string }) {
+  return (
+    <div className={cn('flex flex-wrap gap-1.5', className)}>
+      {of.map((c, i) => (
+        <button key={i} type="button" className={cn(PRESS, 'bg-fill active:bg-fill-press text-reading relative min-h-10 rounded-[20px] px-4 py-2 text-left leading-snug after:absolute after:-inset-y-0.5 after:inset-x-0')} onClick={c.run}>
           {c.label}
-          {c.then && <span className="text-meta font-normal opacity-65">{c.then}</span>}
-        </Button>
+        </button>
       ))}
     </div>
   )
