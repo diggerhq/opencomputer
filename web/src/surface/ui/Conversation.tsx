@@ -7,7 +7,6 @@ import {
   useReducer,
   useRef,
   useState,
-  type ReactNode,
 } from 'react'
 import { useVirtualizer, type VirtualItem } from '@tanstack/react-virtual'
 import { ChevronRight } from 'lucide-react'
@@ -146,7 +145,7 @@ function Fixes({ fix }: { fix: Fix }) {
   )
 }
 
-// ---- a turn's work: one line, open to see its steps, thinking and messages ----
+// ---- a turn's work: one line, open to see its steps and thinking ----
 
 // Inside a fold: a step's arguments read as plain mono, not as chips.
 const FOLD_BODY =
@@ -205,6 +204,13 @@ const seconds = (ms: number) => `${Math.max(1, Math.round(ms / 1000))}s`
 
 function EntryView({ entry }: { entry: Entry }) {
   if (entry.kind === 'step') return <StepLine step={entry} />
+  // A message drawn in the conversation: its first line, to tell which steps led to it.
+  if (entry.kind === 'said')
+    return (
+      <div className="text-foreground text-meta mt-1 truncate first:mt-0">
+        {firstLine(entry.text)}
+      </div>
+    )
   // Thinking the model hid has nothing to show but its length.
   return (
     <div className="text-faint text-meta">
@@ -217,37 +223,23 @@ function EntryView({ entry }: { entry: Entry }) {
   )
 }
 
-// What a running turn is doing: its latest step or thinking.
-const current = (item: Extract<Item, { kind: 'work' }>) =>
-  item.entries[item.entries.length - 1]
+const firstLine = (text: string) =>
+  (text.split('\n').find((l) => l.trim()) ?? '')
+    .replace(/^[#>*\-\s]+/, '')
+    .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')
+    .replace(/[*`]/g, '')
 
-// What the line says: once settled, how long the turn worked; while running,
-// what it is doing now.
-function workLabel(item: Extract<Item, { kind: 'work' }>): ReactNode {
+const failures = (entries: Entry[]) =>
+  entries.filter((en) => en.kind === 'step' && en.status === 'failed').length
+
+// What the line says: how long the turn worked, and in how many steps; "+"
+// when its start is not read yet, so there are more.
+function workLabel(item: Extract<Item, { kind: 'work' }>): string {
   const n = item.entries.filter((en) => en.kind === 'step').length
-  const counted = n > 1 ? ` · ${n} steps` : ''
-  if (item.settled) {
-    if (item.ms !== null && item.ms >= 1000)
-      return `Worked for ${formatDuration(item.ms)}`
-    return n ? `Ran ${n} ${n === 1 ? 'step' : 'steps'}` : 'Thought'
-  }
-  const now = current(item)
-  return (
-    <>
-      <span className="truncate">
-        {now?.kind === 'step' ? (
-          <Rich text={now.title} />
-        ) : now?.kind === 'thinking' && now.ms !== null ? (
-          `Thought for ${seconds(now.ms)}`
-        ) : now ? (
-          'Thought'
-        ) : (
-          'Thinking'
-        )}
-      </span>
-      <span className="flex-none">{counted}</span>
-    </>
-  )
+  const steps = n ? `${n}${item.whole ? '' : '+'} ${n === 1 && item.whole ? 'step' : 'steps'}` : null
+  if (item.ms !== null && item.ms >= 1000)
+    return [`Worked for ${formatDuration(item.ms)}`, steps].filter(Boolean).join(' · ')
+  return steps ? `Ran ${steps}` : 'Worked'
 }
 
 // m:ss, growing to h:mm:ss. Tabular figures keep the header from shifting.
@@ -266,20 +258,20 @@ const LIVE_TAIL = 3
 
 function LiveWork({ item }: { item: Extract<Item, { kind: 'work' }> }) {
   const now = useNow(true)
-  const elapsed = Math.max(0, now - Date.parse(item.at))
-  const failed = item.entries.filter(
-    (en) => en.kind === 'step' && en.status === 'failed',
-  ).length
-  const nowEntry = current(item)
+  const elapsed = item.since && Math.max(0, now - Date.parse(item.since))
+  const failed = failures(item.entries)
+  // Its messages are drawn above it.
+  const entries = item.entries.filter((en) => en.kind !== 'said')
+  const nowEntry = entries[entries.length - 1]
   // Only the latest few stay in view, so a long turn holds its height.
   const [all, setAll] = useState(false)
-  const hidden = all ? 0 : Math.max(0, item.entries.length - LIVE_TAIL)
+  const hidden = all ? 0 : Math.max(0, entries.length - LIVE_TAIL)
   const spoken =
     nowEntry?.kind === 'step'
       ? nowEntry.title
       : nowEntry?.kind === 'thinking'
         ? 'Thinking'
-        : item.entries.length
+        : entries.length
           ? 'Working'
           : 'Starting'
   return (
@@ -293,11 +285,11 @@ function LiveWork({ item }: { item: Extract<Item, { kind: 'work' }> }) {
           <span className="text-status-error flex-none">{failed} failed</span>
         )}
         <span className="text-muted-foreground ml-auto w-12 flex-none text-right tabular-nums">
-          {liveClock(Number.isNaN(elapsed) ? 0 : elapsed)}
+          {elapsed !== null && liveClock(elapsed || 0)}
         </span>
       </div>
       <div className={cn('mt-1.5 flex flex-col gap-1.5', HANG.steps)}>
-        {item.entries.length === 0 ? (
+        {entries.length === 0 ? (
           <div className="text-muted-foreground text-meta">Starting</div>
         ) : (
           <>
@@ -307,10 +299,11 @@ function LiveWork({ item }: { item: Extract<Item, { kind: 'work' }> }) {
                 className={cn(FOLD, 'self-start')}
                 onClick={() => setAll(true)}
               >
-                {hidden} earlier
+                {hidden}
+                {item.whole ? '' : '+'} earlier
               </button>
             )}
-            {item.entries.slice(hidden).map((en) => (
+            {entries.slice(hidden).map((en) => (
               <EntryView key={en.key} entry={en} />
             ))}
           </>
@@ -330,27 +323,29 @@ function Work({ item }: { item: Extract<Item, { kind: 'work' }> }) {
 }
 
 function SettledWork({ item }: { item: Extract<Item, { kind: 'work' }> }) {
-  const failed = item.entries.filter(
-    (en) => en.kind === 'step' && en.status === 'failed',
-  ).length
-  // The working mark is for a step running now, not for a turn that is waiting.
-  const now = current(item)
-  const running =
-    !item.settled && now?.kind === 'step' && now.status === 'running'
+  const failed = failures(item.entries)
+  const said = (
+    <>
+      {workLabel(item)}
+      {failed > 0 && (
+        <span className={cn(WARN, 'flex-none')}>· {failed} failed</span>
+      )}
+    </>
+  )
+  // Its steps were all subagents, which have their own rows, or are not read yet.
+  if (!item.entries.length)
+    return (
+      <div className="text-muted-foreground text-meta -my-1 flex max-w-180 gap-1.5">
+        {said}
+      </div>
+    )
   return (
     <Collapsible className="-my-1 max-w-180">
       <CollapsibleTrigger className={cn(FOLD, HANG.fold)}>
         <span className={SLOT}>
-          {running ? (
-            <Mk mark="working" small />
-          ) : (
-            <ChevronRight className="size-3.5 transition-transform group-data-[state=open]:rotate-90" />
-          )}
+          <ChevronRight className="size-3.5 transition-transform group-data-[state=open]:rotate-90" />
         </span>
-        {workLabel(item)}
-        {failed > 0 && (
-          <span className={cn(WARN, 'flex-none')}>· {failed} failed</span>
-        )}
+        {said}
       </CollapsibleTrigger>
       <CollapsibleContent className={cn(FOLD_BODY, HANG.body)}>
         {item.entries.map((en) => (
@@ -446,9 +441,6 @@ function SubagentRow({ row: r }: { row: SubRow }) {
         {meta.length > 0 && (
           <div className="text-faint tabular-nums">{meta.join(' · ')}</div>
         )}
-        {r.before.map((en) => (
-          <EntryView key={en.key} entry={en} />
-        ))}
         {steps.map((st) => (
           <StepLine key={st.key} step={st} />
         ))}
@@ -942,7 +934,7 @@ function Transcript(props: {
       // A running turn is as tall as its steps, so following the end does not
       // jump when the row is measured.
       if (r.item?.kind === 'work' && !r.item.settled)
-        return 32 + Math.max(1, r.item.entries.length) * 26
+        return 48 + Math.min(LIVE_TAIL + 1, Math.max(1, r.item.entries.length)) * 26
       return (r.item && ESTIMATE[r.item.kind]) || 72
     },
     getItemKey: (i) => rows[i].key,
@@ -1219,7 +1211,13 @@ function Transcript(props: {
                     key={it.key}
                     ref={v.measureElement}
                     data-index={it.index}
-                    className="absolute top-0 left-0 flex w-full flex-col pt-4"
+                    // One message after another reads as one text: closer than two things.
+                    className={cn(
+                      'absolute top-0 left-0 flex w-full flex-col pt-4',
+                      row.item?.kind === 'agent' &&
+                        rows[it.index - 1]?.item?.kind === 'agent' &&
+                        'pt-2',
+                    )}
                     data-arrived={flash === row.key || undefined}
                     style={{ transform: `translateY(${it.start}px)` }}
                   >
