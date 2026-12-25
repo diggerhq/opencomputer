@@ -20,6 +20,20 @@ export const ROUTE_DEADLINE_MS = 25_000;
 /** A thread that began waits this long for others, then the person's actor is told of them in one turn. */
 export const BEGAN_DEBOUNCE_MS = 5_000;
 
+// Links between threads (links.ts).
+/** Links kept of one message or summary. */
+export const LINKS_PER_TEXT_MAX = 50;
+/** The words kept beside a link, and those of the message it names. */
+export const LINK_WORDS_MAX = 400;
+/** How many threads' logs one alarm reads, and how many messages of each. */
+export const LINK_SESSIONS_MAX = 10;
+export const LINK_EVENTS_MAX = 100;
+/** A log that cannot be read is tried again after this, this many times. */
+export const LINK_RETRY_MS = 5_000;
+export const LINK_READ_TRIES = 5;
+/** The links in a thread, those to it and its highlights: this many of each are answered. */
+export const LINKS_SHOWN_MAX = 100;
+
 // Attachments (work 126, section 8): the limits Org owns. The count per message is the edge's and the SDK's.
 /** Bytes of one attachment: well under what a store takes in one PUT (5 GiB). */
 export const ATTACHMENT_BYTES_MAX = 1024 * 1024 * 1024;

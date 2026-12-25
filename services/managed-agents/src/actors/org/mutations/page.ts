@@ -9,6 +9,7 @@
 
 import type { Principal } from "../../../auth/principal.js";
 import { isPerson } from "../audience.js";
+import { hasLink, linkSummary } from "../links.js";
 import { openNeeds, readNeed, settle, type NeedAnswer } from "../needs.js";
 import { arrangementOf, madeOnPage } from "../page.js";
 import { parse } from "../parse-json.js";
@@ -35,10 +36,13 @@ const say: MutationFn = (tx, p, args) => {
   const pressed = replies === undefined ? null : [...new Set((replies as string[]).map((r) => r.replace(/\s+/g, " ").trim()).filter(Boolean))];
   const problem = (typeof summary === "string" ? summaryProblem(summary) : null) ?? (pressed ? repliesProblem(pressed) : null);
   if (problem) return refuse("refused", problem);
+  // Pressed, a reply is the person's message: a link in it would be theirs (links.ts).
+  if (pressed?.some(hasLink)) return refuse("refused", "A suggested reply cannot hold a link to a thread; put it in the summary.");
   if (text === null) return refuse("refused", "This thread has no summary yet; write one.");
 
   const isNew = text !== s.page_summary || (pressed !== null && pressed.length > 0 && JSON.stringify(pressed) !== JSON.stringify(parse<string[]>(s.page_replies, [])));
   tx.sql.exec("UPDATE session SET page_summary = ?, page_summary_at = ?, page_hidden_at = ? WHERE id = ?", text, tx.now, isNew ? null : s.page_hidden_at, s.id);
+  if (text !== s.page_summary) linkSummary(tx, s, text, tx.now);
   if (pressed) tx.sql.exec("UPDATE session SET page_replies = ?, page_replies_at = ? WHERE id = ?", pressed.length ? JSON.stringify(pressed) : null, pressed.length ? tx.now : null, s.id);
   tx.stamp("session", s.id);
   return applied();

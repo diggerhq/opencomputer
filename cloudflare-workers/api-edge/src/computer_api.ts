@@ -121,6 +121,7 @@ const COMPUTER_API_ROUTES: ReadonlyArray<{
   { methods: new Set(["GET"]), pattern: route("/work/threads"), scope: "work:read" },
   { methods: new Set(["GET"]), pattern: route("/work/overview"), scope: "work:read" },
   { methods: new Set(["GET"]), pattern: route(`/work/threads/${SEG}/page`), scope: "work:read" },
+  { methods: new Set(["GET"]), pattern: route(`/work/threads/${SEG}/links`), scope: "work:read" },
   {
     methods: new Set(["GET"]),
     pattern: route(`/work/tracks/${SEG}/doc(?:/revisions(?:/${SEG})?)?`),
