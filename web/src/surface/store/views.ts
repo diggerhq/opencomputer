@@ -296,6 +296,14 @@ export function underView(rows: Rows, me: string, sid: string): UnderView {
   return view
 }
 
+// How many of the person's open threads are working now, at any depth.
+export function workingCount(rows: Rows, me: string): number {
+  const count = (ts: readonly ThreadView[]): number =>
+    ts.reduce((n, t) => n + (derive.isWorking(t.session) ? 1 : 0) + count(underView(rows, me, t.id).open), 0)
+  const l = derive.listOf(ixOf(rows), me)
+  return count(views(rows, me, l.things)) + count(views(rows, me, l.loose))
+}
+
 const homes = new WeakMap<Rows, { me: string; view: derive.HomeView }>()
 
 // Home (design 026 4.2): Needs you, Suggested, Since you were last here.
