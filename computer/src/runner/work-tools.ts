@@ -42,6 +42,7 @@ export function workTools(w: Work): CalvinTool[] {
       'need_you',
       'Say this thread cannot go on with something until the person decides or does it: `what`, in one line, as they read it on their home. Call it before you end a turn that asks them to ' +
         'approve, choose or answer (a spec or plan to approve, a question): nothing else raises it, and a question left only in your reply goes unseen. ' +
+        'The need shows only `what`: what they need to answer or act on (the command to run, the plan, the choices) goes in your reply, never only here. ' +
         `Give up to ${NEED_OPTIONS_MAX} \`options\` when the answer is a choice (each a short label and, optionally, what it leads to), \`recommend\` the one you would pick, and say in \`holds\` what waits on the answer. ` +
         'Do not go on with what it holds until they answer. You may have more than one open; each stays open until they answer or you withdraw it (withdraw_need). Returns the need\'s id.',
       {
