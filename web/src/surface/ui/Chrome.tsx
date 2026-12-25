@@ -36,7 +36,7 @@ export function Toasts() {
                   <>
                     Undo{' '}
                     <Kbd className="bg-transparent text-inherit opacity-60">
-                      Z
+                      ⌘Z
                     </Kbd>
                   </>
                 ),
@@ -66,16 +66,19 @@ export function Toasts() {
 // Spec section 12.
 const KEYS: [string, string[]][] = [
   ['Move in the list', ['J', 'K']],
-  ['Home', ['H']],
-  ['New thread', ['N']],
-  ['Start from anywhere', ['⌘K']],
-  ['Reply', ['R']],
-  ['Done', ['E']],
-  ['Merge the pull request, when a thread suggests done', ['M']],
-  ['Undo', ['Z']],
+  ['Home', ['⌘⇧H']],
+  ['New thread', ['⌘⇧O']],
+  ['Search or start, from anywhere', ['⌘K']],
+  ['Find in the thread', ['⌘F']],
+  ['Reply', ['⌘R']],
+  ['Done', ['⌘E']],
+  ['Merge the pull request, when a thread suggests done', ['⌘⇧M']],
+  ['Undo', ['⌘Z']],
+  ['Copy a link to the open thread', ['⌘⇧L']],
+  ['Selected text: highlight, copy a link, look at this', ['H', 'C', 'L']],
   ['Review changes', ['Space']],
-  ['Summary or full diff, in a review', ['F']],
-  ['Inspect: every thread, raw', ['I']],
+  ['Summary or full diff, in a review', ['⌘⇧F']],
+  ['Inspect: every thread, raw', ['⌘I']],
   ['Hide or show the list', ['[']],
   ['Hide or show the side column, on a thread', [']']],
   ['Close one layer', ['Esc']],

@@ -11,6 +11,7 @@ import { STEPS } from "../src/actors/org/schema.js";
 import { emptySummary } from "../src/actors/org/summary.js";
 import { transact } from "../src/actors/org/tx.js";
 import { doc, search, thread, threads } from "../src/actors/org/work.js";
+import { appSurfaceNow } from "../src/ids/surface-ids.js";
 
 /**
  * What a client from before threads had parents reads and writes after the copy (work 174 section 4,
@@ -333,6 +334,8 @@ describe("the track mutations of a client from before (work 174 section 4)", () 
       const out = ok(run(sql, A, "track.create", { tid: tid(2), agentSessionId: sid(7), name: " Login ", firstInput: "Plan the login work" }));
       expect(out.value).toMatchObject({ trackId: tid(2), op: expect.any(String) });
       expect(row(sql, sid(7))).toMatchObject({ was_track: tid(2), parent_session: null, owner: "usr_a", title: "Login", title_by: null, writers: '["user:usr_a"]' });
+      // Its surfaces are `app` alone, as an agent's thread's (design 022 3.1).
+      expect(sql.exec<{ id: string; kind: string }>("SELECT id, kind FROM surface WHERE session_id = ?", sid(7))).toEqual([{ id: appSurfaceNow(sid(7)).id, kind: "app" }]);
       const owed = sql.exec<{ call: string; body: string }>("SELECT call, body FROM _owed ORDER BY n").map((r) => `${r.call} ${r.body}`);
       expect(owed.some((c) => c.startsWith("Computer.start") && c.includes(sid(7)))).toBe(true);
       expect(owed.some((c) => c.includes("Plan the login work") && c.includes("Do not start threads until the person asks you to."))).toBe(true);

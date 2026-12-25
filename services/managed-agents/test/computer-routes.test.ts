@@ -234,8 +234,20 @@ describe("computer routes", () => {
     expect((await row())?.state).toBe("parked");
 
     await inside((instance) => void (instance.admission = async () => ({ deliver: true })));
+    // A trial with no plan connected, or billing that cannot answer: asleep too, and said so.
+    await inside((instance) => void (instance.needsSubscription = async () => true));
+    expect(await org().wireWake()).toBe("asleep");
+    await inside((instance) => void (instance.needsSubscription = async () => Promise.reject(new Error("billing down"))));
+    expect(await org().wireWake()).toBe("asleep");
+    expect((await row())?.state).toBe("parked");
+
+    await inside((instance) => void (instance.needsSubscription = async () => false));
     expect(await org().wireWake()).toBe("waking");
     expect((await row())?.state).toBe("waking");
+    // On its way up: in use, so it does not park.
+    await inside((instance) => instance.put("lastActivityAt", "0"));
+    expect(await org().wireWake()).toBe("waking");
+    expect(Number(await inside((instance) => instance.setting("lastActivityAt")))).toBeGreaterThan(0);
   });
 
   it("unpaid (work 086): retries a DM that failed, parks despite preview traffic, counts the VM gone only once it is", async () => {

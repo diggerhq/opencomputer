@@ -7,7 +7,8 @@ import {
 } from '@/lib/held-session'
 
 // The start of the work page (work 178). Its code and its first request leave
-// with the entry script, side by side, instead of one after the other.
+// with the entry script, side by side, instead of one after the other. The built
+// HTML asks for the same code sooner still (scripts/first-paint.ts).
 
 export const BASE = '/computer/work'
 // The Computer API takes the dashboard's cookie (spec 37); Live is `${API}/live`.

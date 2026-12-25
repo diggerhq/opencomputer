@@ -24,6 +24,8 @@ export type FakeEdge = {
   /** The access token of a generation, shaped as the edge's: a JWT whose claims name the member. */
   token(generation: number): string
   accessLifeSeconds: number
+  /** What is under /desktop/ui/ (test/ui-publisher.ts). */
+  ui: Map<string, Buffer>
   close(): Promise<void>
 }
 
@@ -49,6 +51,7 @@ export async function startFakeEdge(o: { surface?: Caller } = {}): Promise<FakeE
     down: false,
     frames: [],
     accessLifeSeconds: 900,
+    ui: new Map(),
     token: tokenOf,
     revokeAccess: () => void generation++,
     revokeDevice: () => {
@@ -117,6 +120,11 @@ export async function startFakeEdge(o: { surface?: Caller } = {}): Promise<FakeE
       if (url.pathname.endsWith('/feed')) return json(200, { protocol: 1, rows: [], gone: [], to: 'f1.0', more: false, principal })
       if (url.pathname.endsWith('/echo')) return json(200, { got: await body(req) })
       return json(404, { error: { code: 'not_found' } })
+    }
+    if (url.pathname.startsWith('/desktop/ui/')) {
+      // As the edge: a file that is not there is the dashboard's document.
+      const data = edge.ui.get(url.pathname.slice('/desktop/ui/'.length))
+      return res.writeHead(200, { 'content-type': data ? 'text/plain' : 'text/html' }).end(data ?? '<!doctype html>')
     }
     res.writeHead(404).end()
   })

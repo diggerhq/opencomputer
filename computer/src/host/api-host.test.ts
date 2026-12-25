@@ -9,7 +9,7 @@ import { type CallOutcome, RECORD_METHOD, type SubscribeOptions } from '../api/w
 import type { ApiActor, GatewayToHost, HostToGateway, JournalEvent, SessionSpec } from '../protocol.js';
 import { apiHost, type ApiHostDeps, type StartOptions, type WireHooks, type WireLinkLike } from './api-host.js';
 import { mintId } from '../session-ids.js';
-import { subagentsRunning } from './runner-api.js';
+import { workRunning } from './runner-api.js';
 
 const S = 'cs_0000000000000001';
 const actor: ApiActor = { id: 'usr_1', name: 'Ada', via: 'api', client: null };
@@ -98,7 +98,7 @@ function setup(o: Partial<ApiHostDeps> = {}) {
     close: async () => {},
   };
   const a = apiHost({
-    dataDir: path.join(root, 'data'), stateDir: path.join(root, 'state'), runDir: path.join(root, 'run'), runnersDir: path.join(root, 'runners'),
+    dataDir: path.join(root, 'data'), stateDir: path.join(root, 'state'), runnersDir: path.join(root, 'runners'),
     send: (m) => (sent.push(m), true),
     start: async (s, so) => (started.push({ spec: s, o: so }), 'idle'),
     openHostWriter: async (ho) => (opened.push(ho), host),
@@ -321,6 +321,59 @@ describe('apiHost', () => {
     }
   });
 
+  it('a host whose key is new (the one before was lost or never saved) takes no runner it finds: each would refuse its calls', async () => {
+    const t = setup();
+    await t.a.mint(spec, 'beef');
+    await t.a.stop();
+    const u = setup(); // another state dir: a new key
+    expect(u.a.up('beef', { sessionId: S })).toBe(false); // register stops it; the next call cold-starts
+    expect(u.a.sessionOf('beef')).toBeUndefined();
+    await u.a.stop();
+  });
+
+  it('a restarted host takes a runner it finds as its session\'s writer, with the token it was started with; one that names no session is not taken', async () => {
+    const t = setup();
+    const ra = await t.a.mint(spec, 'beef');
+    await t.a.stop();
+    const u = setup({ stateDir: path.join(t.root, 'state') }); // the host after it: the same key, nothing else of the one before
+    expect(u.a.up('beef')).toBe(false); // not started here, and it names no session
+    expect(u.a.up('beef', { sessionId: 'not-a-session' })).toBe(false);
+    expect(u.a.sessionOf('beef')).toBeUndefined();
+    expect(u.a.up('beef', { sessionId: S })).toBe(true);
+    expect(u.a.sessionOf('beef')).toBe(S);
+    expect(await u.a.hooks.where(S)).toMatchObject({ writer: 'runner', token: ra!.token, socket: path.join(u.root, 'runners', 'beef.api.sock') });
+    u.a.onGateway(welcome(4));
+    u.a.onGateway(api('a1', 'turns.send', { session: spec }));
+    await tick(5);
+    expect(u.started).toHaveLength(1);
+    expect(results(u.sent)).toEqual([{ t: 'api-result', id: 'a1', result: { delivery: 'queued', seq: 1 } }]);
+    await u.a.stop();
+  });
+
+  it('a call that needs the agent and finds a runner that is not the writer stops it and starts once more; with none to stop it is refused', async () => {
+    const stops: string[] = [];
+    let n = 0;
+    const t = setup({
+      // The first start finds a runner the API side does not have (the registries disagree); the second starts a new one.
+      start: async () => (++n > 1 && (await t.a.mint(spec, 'new1'), t.a.up('new1'), t.a.startEnded(spec)), 'idle'),
+      retireSession: async (sessionId, key) => (stops.push(`${sessionId} ${key}`), n === 1 ? ['old1'] : []),
+    });
+    t.a.onGateway(welcome(4));
+    t.a.onGateway(api('a1', 'turns.send', { session: spec }));
+    await tick(10);
+    expect(stops).toEqual([`${S} ${spec.key}`]);
+    expect(n).toBe(2);
+    expect(results(t.sent)).toEqual([{ t: 'api-result', id: 'a1', result: { delivery: 'queued', seq: 1 } }]);
+    const f = setup({ retireSession: async () => [] });
+    f.a.onGateway(welcome(4));
+    f.a.onGateway(api('a2', 'turns.send', { session: spec }));
+    await tick(10);
+    expect(f.started).toHaveLength(1);
+    expect(results(f.sent)).toMatchObject([{ id: 'a2', error: { code: 'unavailable', message: 'The agent could not be started: no runner came', retryable: true } }]);
+    await t.a.stop();
+    await f.a.stop();
+  });
+
   it('mirrors the runner, then the host writer once it exits; forwards access and revocations to the relay', async () => {
     const t = setup();
     t.a.onGateway(welcome(4, { wire: { key: 'k' } }));
@@ -420,12 +473,13 @@ describe('journals from before the directory per session (work 103 C8)', () => {
   });
 });
 
-describe('subagentsRunning', () => {
-  it('keeps a runner awake while its report counts running subagents; an older runner reports none', () => {
+describe('workRunning', () => {
+  it('keeps a runner awake while its report counts running subagents or uploads; an older runner reports none', () => {
     const r = { key: S, status: 'idle' } as const;
-    expect(subagentsRunning(undefined)).toBe(false);
-    expect(subagentsRunning(r)).toBe(false);
-    expect(subagentsRunning({ ...r, subagents: 0 } as typeof r)).toBe(false);
-    expect(subagentsRunning({ ...r, subagents: 2 } as typeof r)).toBe(true);
+    expect(workRunning(undefined)).toBe(false);
+    expect(workRunning(r)).toBe(false);
+    expect(workRunning({ ...r, subagents: 0 } as typeof r)).toBe(false);
+    expect(workRunning({ ...r, subagents: 2 } as typeof r)).toBe(true);
+    expect(workRunning({ ...r, uploads: 1 } as typeof r)).toBe(true);
   });
 });

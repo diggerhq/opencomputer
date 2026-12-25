@@ -53,7 +53,7 @@ async function world(before?: (log: Awaited<ReturnType<typeof openLog>>) => void
   const events = (): JournalEvent[] => log.journal.read(0, 10_000);
   const of = (type: string) => events().filter((e) => e.type === type);
   const sends = () => rec.filter((r) => (r as { harness?: string }).harness === 'send');
-  return { T, t, call, events, of, sends, fetched };
+  return { T, t, api, sessionId, call, events, of, sends, fetched };
 }
 
 const result = (o: { result?: unknown; error?: unknown }) => {
@@ -65,6 +65,14 @@ const result = (o: { result?: unknown; error?: unknown }) => {
 const ids = (a: unknown) => (a as { id: string }[]).map((x) => x.id);
 
 describe('SessionApi with attachments', () => {
+  // The store takes an agent's upload only to the session its key names (`agentCreates`); the gateway mints the
+  // runner's key for its session row's `cs_…` id, the id the API spec carries. send_file and the re-drive name this one.
+  it("send_file's store uploads name the session's public id, the one the runner's key is minted for", async () => {
+    const w = await world();
+    expect(w.sessionId).toMatch(/^cs_/);
+    expect(w.api.tap.files.sessionId).toBe(w.sessionId);
+  });
+
   it("turns.send with attachments: the frame's metadata is recorded on message.received and fetched through the runner's fetcher", async () => {
     const w = await world();
     const atts = [{ id: 'at_1', name: 'shot.png', mimetype: 'image/png', bytes: 11 }];

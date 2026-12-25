@@ -55,7 +55,9 @@ export * from './protocol-workspace.js';
 // welcomes a host with the lower of its own and the host's, and sends the CI frames only to a host at
 // 7; a host takes any welcome from PROTOCOL_MIN to its own (host/release.ts), so neither side has to
 // update first.
-export const PROTOCOL_VERSION = 7;
+// 8 (work 182): a session's role may be `actor`, a person's actor, which this host runs with its own tools
+// only. No frame changed; the gateway starts one only on a host at 8, as an older one would give it a shell.
+export const PROTOCOL_VERSION = 8;
 /** The oldest protocol this release still speaks: the gateway's welcome may say any number from here to PROTOCOL_VERSION. */
 export const PROTOCOL_MIN = 6;
 
@@ -83,6 +85,8 @@ export interface SlackFile {
   size?: number;
   url_private?: string;
   url_private_download?: string;
+  /** The file's page in Slack (design 022 5.3): what the app links a person's file to until its copy can be read. */
+  permalink?: string;
 }
 
 /** A row of the gateway's people table: who may use the instance. */
@@ -135,8 +139,8 @@ export interface SessionSpec {
   role?: RoleSpec | null;
 }
 
-/** A session's role (work 118): a track's own session, or the one a person's start box opened. */
-export type RoleSpec = { name: 'track'; trackId: string } | { name: 'start' };
+/** A session's role (work 118): a track's own session, the one a person's start box opened, or a person's actor (work 182). */
+export type RoleSpec = { name: 'track'; trackId: string } | { name: 'start' } | { name: 'actor' };
 
 /**
  * Telemetry trace context (work 054): minted by the gateway per message and
@@ -178,6 +182,8 @@ export interface SessionReport {
   sdkSessionId?: string;
   forkPath?: string;
   runnerVersion?: string;
+  /** The hash of the host-runner frames of the runner's release (host/release.ts `runnerWire`); absent: unknown. */
+  runnerWire?: string;
   model?: string;
   effort?: EffortLevel;
   speed?: Speed;
@@ -186,6 +192,7 @@ export interface SessionReport {
   /** Work 082: the harness the runner runs; absent = claude (so a Claude runner's report is unchanged). */
   harness?: HarnessName;
   subagents?: number; // work 084: running subagents (absent = 0); the host never idle-exits a runner with any
+  uploads?: number; // design 022 5.1: a shared file's uploads running (absent = 0); the same
 }
 
 export interface WorkspaceStatus {
@@ -385,6 +392,11 @@ export type GatewayToHost =
   | { t: 'connection-granted'; sessionKey: string; service: string }
   /** A push to a repository: fetch it in every workspace that has it (D4). */
   | { t: 'pushed'; repo: string; ref: string }
+  /**
+   * Someone is typing a new thread's first message (work 184): fetch their clones now. `person` is the directory the
+   * thread will run under (`owner.dir`). A hint, answered by nothing; hosts from before it ignore it.
+   */
+  | { t: 'refresh-clones'; person: string }
   | { t: 'token'; id: string; result?: GitHubToken; error?: string }
   /** Answers `preview` and `unpreview`; `error` is a sentence for the model. */
   | { t: 'previewed'; id: string; result?: PreviewResult; error?: string }
@@ -464,7 +476,12 @@ export interface CheckoutResult {
 }
 
 export type RunnerToHost =
-  | { t: 'report'; report: SessionReport }
+  /**
+   * `writes`: the `cs_` id of the session whose API writer this runner is now (its journal's lock held, its API socket served);
+   * absent: none. Never forwarded to the gateway. A host that finds the runner running takes it back as that session's writer
+   * or stops it (host/main.ts `register`); nothing secret is said here (host/runner-api.ts).
+   */
+  | { t: 'report'; report: SessionReport; writes?: string }
   /** Sent by a runner without a session instead of `report`; never forwarded to the gateway. */
   | { t: 'spare'; spare: SpareReport }
   | { t: 'token'; id: string; repos?: string[] }

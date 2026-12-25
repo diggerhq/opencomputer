@@ -1,7 +1,7 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ScriptRunner } from '../../workspaces/script-runner.js';
 import type { AsRunner } from './podman.js';
 import type { SandboxRecord } from './records.js';
@@ -11,7 +11,8 @@ const data = mkdtempSync(path.join(os.tmpdir(), 'sp-wsp-'));
 process.env.SP_DATA = data;
 const definition = path.join(data, 'def', 'acme.json');
 process.env.SP_DEFINITION = definition;
-const { useScripts } = await import('../../workspaces/clones.js');
+const { freshness, useScripts } = await import('../../workspaces/clones.js');
+const { refreshClones } = await import('../../workspaces/refresh.js');
 const { mounts } = await import('./mounts.js');
 const { sandboxRecords } = await import('./records.js');
 const { NO_DEFINITION, sandboxWorkspaces } = await import('./workspace.js');
@@ -66,6 +67,7 @@ function rig(answer: (args: string[]) => string | Error = (args) => args.slice(4
   return { w, log, runs, records, record };
 }
 
+afterEach(() => vi.useRealTimers());
 beforeEach(() => {
   rmSync(ws, { recursive: true, force: true });
   clone('alpha');
@@ -94,7 +96,7 @@ describe('a sandboxed thread\'s workspace (work 103, "Sequences")', () => {
 
   it('prepare: one ws-add.sh for all repositories, then the record\'s copy and the root files by tar, then `repos` in the record', async () => {
     const t = rig();
-    const { record, addMs } = await t.w.prepare(ID, ['alpha', 'beta']);
+    const { record, times: { addMs } } = await t.w.prepare(ID, ['alpha', 'beta']);
     expect(t.log).toEqual(['ws-add.sh 1 alpha beta=trunk', 'ws-add.sh 0 <tar']);
     expect(t.runs[0].args.slice(0, 3)).toEqual(['/clones', '/workspace', 'sp/C1-1-1']);
     expect(t.runs[0].timeoutMs).toBe(60_000);
@@ -114,6 +116,39 @@ describe('a sandboxed thread\'s workspace (work 103, "Sequences")', () => {
     const next = rig();
     await next.w.prepare(ID, ['alpha', 'beta']);
     expect(next.log[0]).toBe('ws-add.sh 0 alpha beta=trunk');
+  });
+
+  it('prepare: waits for the refresh its person\'s typing started and does not fetch again; a clone it could not fetch uses its cached refs and says why', async () => {
+    // Only a fetch that started after the push counts, so the clock is moved on by hand.
+    vi.useFakeTimers({ toFake: ['Date'] });
+    const stale = () => {
+      for (const n of ['alpha', 'beta']) freshness.pushedNow(path.join(ws, n));
+      vi.advanceTimersByTime(2);
+    };
+    let release!: (out: string) => void;
+    useScripts(() => ({ clones: ws, workspace: () => '', run: () => new Promise<string>((r) => (release = r)) }));
+
+    stale();
+    const typed = refreshClones({ dir: 'pat' });
+    const t = rig();
+    const started = t.w.prepare(ID, ['alpha', 'beta']);
+    await new Promise((r) => setImmediate(r)); // both have got to where they wait
+    expect(release).toBeDefined();
+    expect(t.log).toEqual([]);
+    vi.advanceTimersByTime(700);
+    release('alpha\tok\tmain\tfetched\t9\t\nbeta\tok\ttrunk\tfailed\t9\tno access\n');
+    const { record, times } = await started;
+    await typed;
+    expect(t.log[0]).toBe('ws-add.sh 0 alpha beta=trunk');
+    expect(record.repos?.alpha.fetchError).toBeUndefined();
+    expect(record.repos?.beta.fetchError).toBe('no access');
+    expect(times).toMatchObject({ stale: 0, fetchFailed: 1, waitMs: 700, late: false, refreshAgeMs: 700 });
+
+    // Without a refresh, a start fetches for itself as before.
+    stale();
+    const cold = rig();
+    expect((await cold.w.prepare(ID, ['alpha', 'beta'])).times).toMatchObject({ stale: 2, waitMs: 0 });
+    expect(cold.log[0]).toBe('ws-add.sh 1 alpha beta=trunk');
   });
 
   it('prepare: a repository that could not be added is left out; a run that failed whole leaves all out, and the thread still starts', async () => {

@@ -18,7 +18,8 @@
 // content. Adding an event or a key here is the whole schema change: the
 // Tinybird column is the JSON `data` string.
 
-import { APP_TURN_HOPS, APP_TURN_NUMBERS } from './app-turn.js';
+import { APP_MARK_KEYS } from './app-load.js';
+import { APP_OPEN_NUMBERS, APP_TURN_HOPS, APP_TURN_NUMBERS } from './app-turn.js';
 
 // `edge`, `session` and `workerd`: serverless agent sessions (work 073), bluecode only.
 /** calvin api/cli-telemetry.ts CLI_COMMON: keys the host adds to every `cli.*` event. */
@@ -125,14 +126,20 @@ export const CATALOG = {
   'deliver.received': host(),
   'workspace.ensured': host('cloned', 'repos'),
   'fork.repo': host('repo', 'fetch_ms', 'worktree_ms', 'lock_wait_ms', 'fetch_error_type'),
-  'fork.done': host('repos', 'fork_error_type'),
+  // Work 184, the wait for refs on the start's path. `add_ms`: the worktrees made (the fetch included); `stale`: clones
+  // that needed a fetch, none when 0; `fetch_failed`: clones on cached refs as fetching them failed; `refresh_wait_ms`: waited for a refresh asked by
+  // typing, `refresh_late` it did not finish in time; `refresh_age_ms`: since the person's last refresh started.
+  'fork.done': host('repos', 'fork_error_type', 'add_ms', 'stale', 'fetch_failed', 'refresh_wait_ms', 'refresh_late', 'refresh_age_ms'),
+  // The person's clones fetched while they typed (work 184; workspaces/refresh.ts). `result` ran|fresh|joined|empty|failed.
+  // `slowest_ms`: the slowest repository's fetch; `queued_ms`: waited for other people's; `missing`: clones not made yet.
+  'workspace.refreshed': host('result', 'repos', 'fresh', 'fetched', 'failed', 'slowest_ms', 'queued_ms', 'missing'),
   'runner.launched': host('launch_mode', 'attempt'),
   'runner.ready': host('polls'),
   'deliver.forwarded': host('credentials_sent', 'secrets_count'),
   'runner.exited': host('busy', 'exit_reason', 'last_status'),
   'turn.abandoned': host('exit_reason'),
   'token.minted': host('cache_hit', 'repos'),
-  'housekeeping.fetch': host('repo', 'fast_forwarded'),
+  'housekeeping.fetch': host('repo', 'fast_forwarded', 'trigger'),
   'host.sample': host(
     'load1',
     'cpu_pct',
@@ -162,6 +169,10 @@ export const CATALOG = {
   'api.stale_epoch': host('epoch', 'known'),
   // One per `epoch` frame adopted (or failed): from the frame to the commit.
   'api.epoch_adopted': host('epoch', 'start_seq', 'tail_events', 'torn', 'held_frames', 'retired_runner', 'attempt'),
+  // One per runner found running at a host start that is not the API writer of its session, and is stopped for it.
+  'runner.unattached': host('said'),
+  // One per call that needed the agent and found a runner that is not its session's writer; `stopped`: runners stopped for a new start.
+  'api.runner_unattached': host('method', 'stopped'),
   // Per minute on a v4 host, gauges only (Q10).
   'api.sample': host('host_protocol', 'open_journals', 'runner_writers', 'host_writers', 'journal_bytes', 'mirror_spooled_bytes', 'mirror_unacked_max', 'held_frames'),
   // The relay's events, sent the moment they happen and emitted by the host (api/wire-events.ts); surface `cli`.
@@ -193,7 +204,8 @@ export const CATALOG = {
   'delivery.received': runner(),
   'prompt.pushed': runner('steer'),
   // host_protocol 4: this runner writes the session's journal (work 084); api_clients: non-mirror API subscribers then (Q1).
-  'turn.started': runner('turn_seq', 'host_protocol', 'api', 'api_clients'),
+  // public_turn_id: the API's `tn_` id when the sender named one, which `app.turn` carries (work 184).
+  'turn.started': runner('turn_seq', 'host_protocol', 'api', 'api_clients', 'public_turn_id'),
   'names.resolved': runner('count', 'timed_out'),
   'attachments.fetched': runner('count', 'bytes'),
   'intro.posted': runner(),
@@ -292,8 +304,15 @@ export const CATALOG = {
   // awaiting the Computer DO / the SessionLog; events/empty: events.list's page;
   // oldest_age_ms/newest_age_ms: now − createdAt of its first/last event (delivery freshness).
   // The app's hot path, one per turn a page painted (design 022, 8.2; http/api/app-telemetry.ts; the keys are
-  // telemetry/app-turn.ts's); surface `app`. Lag counted per bucket (`lag_le_<ms>`), each hop's median for the turn.
-  'app.turn': gateway(...APP_TURN_NUMBERS, ...APP_TURN_HOPS),
+  // telemetry/app-turn.ts's, and `dropped_keys` how many others the page sent); surface `app`. Lag counted per bucket (`lag_le_<ms>`), each hop's median for the turn.
+  'app.turn': gateway(...APP_TURN_NUMBERS, ...APP_TURN_HOPS, 'dropped_keys'),
+  // One per thread opened in the app (work 184): the click, or the page's load, → its conversation painted.
+  'app.open': gateway(...APP_OPEN_NUMBERS, 'dropped_keys'),
+  // One per moment of a page's load (work 178): what happened and when, by the page's clock (telemetry/app-load.ts).
+  'app.mark': gateway(...APP_MARK_KEYS, 'dropped_keys'),
+  // One per POST /prepare (work 184), sent while a person types a new thread's first message. `result` asked | waking |
+  // starting | asleep | not_set_up | not_member: whether the machine was asked to fetch their clones, or woken to (telemetry/api.ts).
+  'prepare.asked': gateway('result'),
   'httpapi.request': gateway(
     'route', 'op', 'method', 'status', 'do_ms', 'log_ms', 'events', 'empty', 'oldest_age_ms', 'newest_age_ms', 'replayed',
   ),

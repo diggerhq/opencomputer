@@ -1,10 +1,12 @@
 import { createContext, useContext, useEffect, useMemo } from 'react'
 import { useStore } from 'zustand'
-import type { derive } from '@opencomputer/sdk/computer'
+import type { HighlightRow, derive } from '@opencomputer/sdk/computer'
+import { highlightsOf } from './store/passage'
+import { sentItems } from './store/routes'
 import type { State } from './store/surface-state'
 import type { Surface } from './store/surface-store'
 import { answeredWords, buildTranscript, opLines, unsent, type Item } from './store/transcript'
-import { homeView, listView, threadView, underView, type ListView, type ThreadView, type UnderView } from './store/views'
+import { homeView, listView, threadView, underView, workingCount, type ListView, type ThreadView, type UnderView } from './store/views'
 
 // How components read the store: selectors, never a fetch (spec 26.2).
 
@@ -23,6 +25,13 @@ export function useS<T>(select: (s: State) => T): T {
 export const useList = (): ListView => useS((s) => listView(s.rows, s.me, s.counts))
 
 export const useHome = (): derive.HomeView => useS((s) => homeView(s.rows, s.me))
+
+export const useWorkingCount = (): number => useS((s) => workingCount(s.rows, s.me))
+
+export function useHighlights(sid: string): HighlightRow[] {
+  const rows = useS((s) => s.rows.highlight)
+  return useMemo(() => highlightsOf(rows.values(), sid), [rows, sid])
+}
 
 export const useThread = (sid: string | null): ThreadView | undefined =>
   useS((s) => (sid ? threadView(s.rows, s.me, sid) : undefined))
@@ -71,8 +80,17 @@ export function useConversation(sid: string | null): Conversation {
     })
     const base = buildTranscript(events, surface.me, open, answeredWords([...needs.values()].filter((n) => n.sessionId === sid)))
     const held = lines.filter((i) => loaded && (!from || i.at >= from))
-    const merged = held.length ? [...base, ...held].sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0)) : base
-    return [...merged, ...unsent(events, pending, session?.inbox ?? NO_EVENTS, sid, attachments)]
+    // A refused message is history, placed by when it was sent: pinned at the end, the agent's later
+    // replies would be drawn above it. Only what still waits stays at the end.
+    const outbox = unsent(events, pending, session?.inbox ?? NO_EVENTS, sid, attachments)
+    // Before the events load, there is nothing to place it among: at the end, as before.
+    const isRefused = (i: Item) => loaded && (i.kind !== 'user' || i.state === 'failed')
+    const waiting = outbox.filter((i) => !isRefused(i))
+    // One older than the window waits, like a line, for the events it belongs between.
+    const sent = sentItems(ops.values(), sid)
+    const placed = [...held, ...sent.placed.filter((i) => loaded && (!from || i.at >= from)), ...outbox.filter((i) => isRefused(i) && (!from || i.at >= from))]
+    const merged = placed.length ? [...base, ...placed].sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0)) : base
+    return [...merged, ...sent.held, ...waiting]
   }, [surface, sid, events, loaded, hasEarlier, open, pending, attachments, session?.inbox, ops, needs])
   return {
     items,

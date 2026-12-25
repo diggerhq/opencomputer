@@ -1,4 +1,5 @@
 import { expect, test, type Page, type Route } from '@playwright/test'
+import type { PageLoad } from '../src/lib/page-load'
 import recording from '../src/surface/demo-data.json' with { type: 'json' }
 import { demoLog, readLog } from '../src/surface/demo-log'
 
@@ -61,10 +62,26 @@ test('a warm open draws the list and the thread with the API silent, and shows n
   await page.routeWebSocket(/\/live$/, () => {})
   await watchBars(page)
 
+  // Each load as the page sent it (lib/page-load.ts), which leaving the page brings on.
+  const loads: PageLoad[] = []
+  page.on('request', (r) => {
+    if (!r.url().endsWith('/telemetry')) return
+    const fact = r.postDataJSON() as { name: string; data: PageLoad }
+    if (fact.name === 'app.load') loads.push(fact.data)
+  })
+  const leave = () =>
+    page.evaluate(() => {
+      Object.defineProperty(document, 'visibilityState', { value: 'hidden', configurable: true })
+      document.dispatchEvent(new Event('visibilitychange'))
+    })
+
   await page.goto(`${APP}/computer/work/t/${SID}`)
   await expect(page.locator(ROW).last()).toContainText('(1000)')
   // What is kept is written a second after it is read.
   await page.waitForTimeout(2000)
+
+  await leave()
+  await expect.poll(() => loads.length).toBe(1)
 
   silent = true
   await page.reload()
@@ -72,4 +89,21 @@ test('a warm open draws the list and the thread with the API silent, and shows n
   await expect(page.locator(`[data-nav="thread:${SID}"]`).first()).toBeVisible()
   expect(unanswered).toBeGreaterThan(0)
   expect(await page.evaluate(() => window.bars178.includes(true))).toBe(false)
+
+  await leave()
+  await expect.poll(() => loads.length).toBe(2)
+  const [first, warm] = loads
+  const at = (l: PageLoad, mark: string, on?: string) => l.marks.find((m) => m.mark === mark && m.on === on)?.at ?? NaN
+  for (const l of loads) {
+    expect(l.session_id).toBe(SID)
+    expect(at(l, 'started')).toBeGreaterThanOrEqual(at(l, 'navigated', l === first ? 'open' : 'reload'))
+    expect(at(l, 'painted', 'thread')).toBeGreaterThanOrEqual(at(l, 'painted', 'shell'))
+    expect(at(l, 'hidden')).toBeGreaterThan(at(l, 'painted', 'thread'))
+  }
+  // The first visit painted what the server answered; the warm open had no answer, and waited behind no `/me` and no list.
+  expect(at(first, 'painted', 'list')).toBeGreaterThanOrEqual(at(first, 'answered', 'feed'))
+  expect(at(first, 'painted', 'thread')).toBeGreaterThanOrEqual(at(first, 'answered', 'events'))
+  expect(at(first, 'waited', 'me')).toBeGreaterThanOrEqual(at(first, 'waiting', 'me'))
+  expect(warm.marks.filter((m) => m.mark === 'answered' && m.on !== 'script')).toEqual([])
+  expect(warm.marks.filter((m) => m.on === 'me' || (m.mark === 'waiting' && m.on === 'list'))).toEqual([])
 })

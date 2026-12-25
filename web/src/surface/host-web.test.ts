@@ -50,6 +50,16 @@ describe('urlLink', () => {
     expect(link({ ...NOWHERE, thread: 'cs_1', result: 'res_1' })).toBe(`${location.origin}/computer/work/t/cs_1?r=res_1`)
   })
 
+  it('names a passage by its words, and only at a place', () => {
+    const at = { ...NOWHERE, thread: 'cs_1', at: 12, q: 'quit it & open it again…now' }
+    const url = urlLink('/computer/work')(at)
+    history.replaceState(null, '', url)
+    expect(urlLocation('/computer/work').get()).toEqual(at)
+    expect(urlLink('/computer/work')({ ...NOWHERE, thread: 'cs_1', q: 'x' })).toBe(`${location.origin}/computer/work/t/cs_1`)
+    history.replaceState(null, '', '/computer/work/t/cs_1?q=x')
+    expect(urlLocation('/computer/work').get()).toEqual({ ...NOWHERE, thread: 'cs_1' })
+  })
+
   it('reads a place in a thread from the address', () => {
     history.replaceState(null, '', '/computer/work/t/cs_1?at=7&call=call_9')
     expect(urlLocation('/computer/work').get()).toEqual({ ...NOWHERE, thread: 'cs_1', at: 7, call: 'call_9' })
