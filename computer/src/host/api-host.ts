@@ -499,6 +499,7 @@ export function apiHost(d: ApiHostDeps) {
      */
     up(runnerId: string, found?: { sessionId?: string; run?: RunRoot }): boolean {
       let api = apis.get(runnerId);
+      if (!api && found && !tokenOf.known) return false; // started under a key this host does not have: it would refuse every call
       if (!api && isSessionId(found?.sessionId)) apis.set(runnerId, (api = runnerApi(found.sessionId, runnerId, found.run)));
       if (!api) return false;
       const sessionId = api.sessionId;
