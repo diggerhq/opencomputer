@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { useSurface } from '../hooks'
-import { seqOf } from './links'
+import { passageKey, removeMark, seqOf, useSpots } from './links'
 import { Acts, FLOAT, usePoint, type Target } from './point'
 
 // PROTOTYPE (work 185, 194): point at something in a conversation, a passage by selecting it or a
@@ -52,6 +52,7 @@ function read(sid: string): Sel | null {
 export function HighlightBar({ sid }: { sid: string }) {
   const surface = useSurface()
   const point = usePoint(sid)
+  const spots = useSpots(sid)
   const [sel, setSel] = useState<Sel | null>(null)
 
   useEffect(() => {
@@ -102,6 +103,16 @@ export function HighlightBar({ sid }: { sid: string }) {
     text: s.text,
     whole: !!s.whole,
   })
+  // Selecting what is already highlighted offers to take it away.
+  const lit = (s: Sel) => {
+    const t = target(s)
+    return s.whole ? undefined : spots.find((g) => g.q !== null && g.at === t.at && g.q === passageKey(t.text))
+  }
+  const toggle = (s: Sel) => {
+    const g = lit(s)
+    if (g?.q) removeMark(sid, g.at, g.q)
+    else point.mark(target(s))
+  }
   const put = () => {
     getSelection()?.removeAllRanges()
     setSel(null)
@@ -118,7 +129,7 @@ export function HighlightBar({ sid }: { sid: string }) {
       e.preventDefault()
       // With a passage selected the letter is the bar's, not the page's (H is otherwise Home).
       e.stopPropagation()
-      if (k === 'h') point.mark(target(sel))
+      if (k === 'h') toggle(sel)
       else if (k === 'l') point.look(target(sel))
       else if (k === 'c') point.copy(target(sel))
       else if (k === 'q') point.quote(target(sel))
@@ -134,19 +145,19 @@ export function HighlightBar({ sid }: { sid: string }) {
   const coarse = touch()
   const below = coarse || sel.lines || sel.top < 56
   // Centred on what it acts on, and kept on the screen.
-  const W = (coarse ? 208 : 196) - ((surface.canLink ? 0 : 1) + (sel.whole ? 1 : 0)) * (coarse ? 36 : 28)
+  const W = (coarse ? 214 : 208) - ((surface.canLink ? 0 : 1) + (sel.whole ? 1 : 0)) * (coarse ? 40 : 34)
   const left = Math.min(Math.max(sel.x - W / 2, 8), innerWidth - W - 8)
   return (
     <div
       role="toolbar"
       aria-label={sel.whole ? 'Act on this message' : 'Act on the selected text'}
       data-highlight-bar
-      className={`${FLOAT} animate-in fade-in-0 zoom-in-97 ease-snappy fixed z-50 flex items-center p-[3px] duration-150 ${below ? 'origin-top' : 'origin-bottom'}`}
+      className={`${FLOAT} animate-in fade-in-0 zoom-in-97 ease-snappy fixed z-50 flex items-stretch overflow-hidden duration-150 ${below ? 'origin-top' : 'origin-bottom'}`}
       style={below ? { top: sel.bottom + (coarse ? 26 : 8), left } : { bottom: innerHeight - sel.top + 8, left }}
       // Keep the selection while pressing a button.
       onMouseDown={(e) => e.preventDefault()}
     >
-      <Acts sid={sid} target={() => target(sel)} after={put} keys mark={sel.whole ? undefined : { on: false, toggle: () => point.mark(target(sel)) }} what={sel.whole ? 'message' : 'passage'} side={below ? 'bottom' : 'top'} />
+      <Acts sid={sid} target={() => target(sel)} after={put} keys mark={sel.whole ? undefined : { on: !!lit(sel), toggle: () => toggle(sel) }} what={sel.whole ? 'message' : 'passage'} side={below ? 'bottom' : 'top'} />
     </div>
   )
 }

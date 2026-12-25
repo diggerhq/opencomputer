@@ -1,37 +1,25 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { THREAD_DEPTH_MAX } from '@opencomputer/sdk/computer'
 import { useS, useSurface, useThread } from '../hooks'
-import { findPassage, removeMark, ThreadLink, useRefs, type Ref } from './links'
+import { findPassage, removeMark, ThreadLink, useSpots, type Ref, type Spot } from './links'
 import { Acts, FLOAT, type Target } from './point'
 import { ToPicker } from './ToPicker'
 
-// PROTOTYPE (work 194): a highlight is not something kept by hand. A passage is marked while
-// something points at it: it was sent elsewhere, quoted, or linked from another thread. The mark
+// PROTOTYPE (work 194): acting on a passage highlights it. A passage is marked while
+// something points at it or it was marked, until the person takes the mark away. The mark
 // is where the links to a thread are read in place: a click on it says what points here.
 // A whole message pointed at has a thin bar in its margin instead.
 
-type Group = { key: string; at: number; q: string | null; refs: Ref[] }
-type Shown = { group: Group; body: HTMLElement; range: Range | null }
+type Shown = { group: Spot; body: HTMLElement; range: Range | null }
 // `top`, `bottom`: the passage; `x`: its middle.
 type Card = { key: string; top: number; bottom: number; x: number; target: Target }
 
 const inside = (b: DOMRect, x: number, y: number) => x >= b.left - 1 && x <= b.right + 1 && y >= b.top - 1 && y <= b.bottom + 1
 
 export function PassageMarks({ sid }: { sid: string }) {
-  const refs = useRefs()
   const events = useS((s) => s.convos[sid]?.events)
   const arrive = useS((s) => (s.arrive?.sid === sid ? s.arrive : null))
-  const groups = useMemo(() => {
-    const out = new Map<string, Group>()
-    for (const r of refs) {
-      if (r.to !== sid || r.at === null) continue
-      const key = `${r.at}|${r.q ?? ''}`
-      const g = out.get(key) ?? { key, at: r.at, q: r.q, refs: [] }
-      g.refs.push(r)
-      out.set(key, g)
-    }
-    return [...out.values()]
-  }, [refs, sid])
+  const groups = useSpots(sid)
   const shown = useRef<Shown[]>([])
   const pulsed = useRef(0)
   const [card, setCard] = useState<Card | null>(null)
@@ -170,8 +158,7 @@ export function PassageMarks({ sid }: { sid: string }) {
   // The bar a selection has, in the same place, now on a kept passage: its colour is on, and under
   // it is what points here, when anything does. Above the passage, so the text under it stays read.
   const by = group.refs.filter((r) => r.how !== 'mark')
-  const hand = group.refs.find((r) => r.how === 'mark')
-  const W = by.length ? 288 : card.target.whole ? 146 : 172
+  const W = by.length ? 288 : card.target.whole ? 162 : 196
   const left = Math.min(Math.max(card.x - W / 2, 8), innerWidth - W - 8)
   const above = card.top > 60 + by.length * 28
   return (
@@ -179,7 +166,7 @@ export function PassageMarks({ sid }: { sid: string }) {
       data-point-card
       role="dialog"
       aria-label="This highlight"
-      className={`${FLOAT} animate-in fade-in-0 zoom-in-97 ease-snappy fixed z-50 max-w-[calc(100vw-1rem)] text-[13px] leading-5 duration-150 ${above ? 'origin-bottom' : 'origin-top'}`}
+      className={`${FLOAT} animate-in fade-in-0 zoom-in-97 ease-snappy fixed z-50 max-w-[calc(100vw-1rem)] overflow-hidden text-[13px] leading-5 duration-150 ${above ? 'origin-bottom' : 'origin-top'}`}
       style={{ left, width: by.length ? W : undefined, ...(above ? { bottom: innerHeight - card.top + 8 } : { top: card.bottom + 8 }) }}
     >
       {by.length > 0 && (
@@ -189,7 +176,7 @@ export function PassageMarks({ sid }: { sid: string }) {
           ))}
         </div>
       )}
-      <div className="flex items-center p-[3px]">
+      <div className="flex items-stretch">
         <Acts
           sid={sid}
           target={() => card.target}
@@ -199,7 +186,7 @@ export function PassageMarks({ sid }: { sid: string }) {
           mark={
             card.target.whole
               ? undefined
-              : { on: true, kept: !hand || by.length > 0, toggle: () => hand && hand.at !== null && hand.q && removeMark(sid, hand.at, hand.q) }
+              : { on: true, toggle: () => group.q && removeMark(sid, group.at, group.q) }
           }
         />
       </div>

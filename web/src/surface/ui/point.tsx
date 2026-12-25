@@ -37,15 +37,22 @@ export function usePoint(sid: string) {
     const name = surface.store.getState().rows.session.get(sid)?.title || 'this thread'
     return url ? `[${name}](${url})` : name
   }
+  // Acting on a passage highlights it, whatever the act: it is where something was taken from.
+  const mark = (t: Target) => {
+    if (t.at !== null && !t.whole) addMark(sid, t.at, passageKey(t.text))
+  }
   return {
-    // A highlight made by hand: it stays in the thread until removed.
-    mark: (t: Target) => {
-      if (t.at !== null && !t.whole) addMark(sid, t.at, passageKey(t.text))
+    mark,
+    copy: (t: Target) => {
+      mark(t)
+      surface.copyLink(place(t))
     },
-    copy: (t: Target) => surface.copyLink(place(t)),
-    look: (t: Target) =>
-      surface.elsewhere(sid, `Look at this, from ${origin(t)}:\n\n${quoted(t.text)}`, { passage: t.text }),
+    look: (t: Target) => {
+      mark(t)
+      surface.elsewhere(sid, `Look at this, from ${origin(t)}:\n\n${quoted(t.text)}`, { passage: t.text })
+    },
     quote: (t: Target) => {
+      mark(t)
       const key = `t:${sid}`
       const was = surface.store.getState().drafts[key] ?? ''
       surface.setDraft(key, `${quoted(t.whole ? opening(t.text) : t.text)}\n\nFrom ${origin(t)}\n\n${was}`)
@@ -80,6 +87,10 @@ export function Hint({ label, k, children, side = 'top' }: { label: ReactNode; k
 export const ACT =
   'text-muted-foreground hover:text-foreground hover:bg-hover active:bg-pressed focus-visible:focus-ring grid flex-none cursor-pointer place-items-center rounded-md outline-none transition-colors duration-100'
 
+// A part of the bar, filling its height and meeting its neighbours; the bar's own edge clips it.
+const PART =
+  'text-muted-foreground hover:text-foreground hover:bg-foreground/6 active:bg-foreground/10 focus-visible:bg-foreground/8 focus-visible:text-foreground grid h-8 flex-none cursor-pointer place-items-center outline-none transition-colors duration-100 [@media(pointer:coarse)]:h-10'
+
 // What can be done with a place. `target` is read when one is pressed; `after` puts away whatever
 // showed them. Highlight is its colour, the two that carry words are icons, and the one that acts
 // at once says its name: no two of them are told apart by a guess.
@@ -100,8 +111,8 @@ export function Acts({
   keys?: boolean
   what: 'passage' | 'message'
   side?: 'top' | 'bottom'
-  // Only a passage has a highlight. `kept`: it stays while something points here.
-  mark?: { on: boolean; kept?: boolean; toggle: () => void }
+  // Only a passage has a highlight, and any highlight can be taken away.
+  mark?: { on: boolean; toggle: () => void }
   // On a message, where they show under a passing pointer: icons alone.
   icons?: boolean
 }) {
@@ -112,8 +123,9 @@ export function Acts({
     if (t) fn(t)
     after?.()
   }
-  const size = cn(ACT, icons ? 'size-6 [&_svg]:size-3.5' : 'size-7 [@media(pointer:coarse)]:size-9')
-  const swatch = mark && (mark.kept ? 'Highlighted while something points here' : mark.on ? 'Remove highlight' : 'Highlight')
+  // On a message, ink alone. In the bar each is a part of the bar: edge to edge, no box in a box.
+  const size = icons ? cn(ACT, 'size-6 hover:bg-transparent active:bg-transparent [&_svg]:size-3.5') : cn(PART, 'w-[34px] [@media(pointer:coarse)]:w-10')
+  const swatch = mark && (mark.on ? 'Remove highlight' : 'Highlight')
   return (
     <>
       {mark && (
@@ -123,15 +135,20 @@ export function Acts({
             data-act={mark.on ? 'unmark' : 'mark'}
             aria-label={swatch}
             aria-pressed={mark.on}
-            aria-disabled={mark.kept}
-            className={cn(size, mark.kept && 'cursor-default hover:bg-transparent active:bg-transparent')}
+            className={cn(size, 'group/dot')}
             onClick={() => {
-              if (mark.kept) return
               mark.toggle()
               after?.()
             }}
           >
-            <span className={cn('grid place-items-center rounded-full p-[2px]', mark.on && 'ring-foreground/45 ring-1')}>{I.swatch}</span>
+            <span className={cn('relative grid place-items-center rounded-full p-[2px]', mark.on && 'ring-foreground/45 ring-1 group-hover/dot:ring-transparent')}>
+              {I.swatch}
+              {mark.on && (
+                <svg viewBox="0 0 12 12" className="absolute size-3! text-black/70 opacity-0 group-hover/dot:opacity-100 group-focus-visible/dot:opacity-100" fill="none" stroke="currentColor" strokeWidth={1.4} strokeLinecap="round" aria-hidden>
+                  <path d="m4 4 4 4M8 4 4 8" />
+                </svg>
+              )}
+            </span>
           </button>
         </Hint>
       )}
@@ -155,11 +172,11 @@ export function Acts({
         </Hint>
       ) : (
         <>
-          <span className="bg-foreground/10 mx-1 h-4 w-px flex-none" />
+          <span className="bg-foreground/10 w-px flex-none" />
           <button
             type="button"
             data-act="look"
-            className={cn(ACT, 'text-foreground flex h-7 items-center gap-1.5 px-2 [@media(pointer:coarse)]:h-9 text-[13px] font-medium whitespace-nowrap')}
+            className={cn(PART, 'text-foreground flex items-center gap-1.5 px-3 text-[13px] font-medium whitespace-nowrap')}
             onClick={run(point.look)}
           >
             Look at this
@@ -173,4 +190,4 @@ export function Acts({
 
 // The surface they float on: paper lifted off paper by its shadow and a hair of ink, no drawn box.
 export const FLOAT =
-  'bg-popover text-popover-foreground rounded-[10px] shadow-[0_0_0_0.5px_rgb(20_19_17/0.14),0_1px_2px_rgb(20_19_17/0.05),0_8px_24px_-6px_rgb(20_19_17/0.16)] dark:shadow-[0_0_0_0.5px_rgb(255_255_255/0.16),0_8px_24px_-6px_rgb(0_0_0/0.6)]'
+  'bg-popover text-popover-foreground rounded-[9px] shadow-[0_0_0_0.5px_rgb(20_19_17/0.14),0_1px_2px_rgb(20_19_17/0.05),0_8px_24px_-6px_rgb(20_19_17/0.16)] dark:shadow-[0_0_0_0.5px_rgb(255_255_255/0.16),0_8px_24px_-6px_rgb(0_0_0/0.6)]'

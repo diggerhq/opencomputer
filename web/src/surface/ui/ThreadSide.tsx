@@ -10,7 +10,7 @@ import type { SideOf } from './side-of'
 import { DeviceLabel, DevicePanel } from './DevicePanel'
 import { DocView } from './DocView'
 import { I } from './icons'
-import { useRefs } from './links'
+import { useSpots } from './links'
 import { Mk } from './Mark'
 import { MergeButton } from './MergeButton'
 import { DRAG } from './pane-classes'
@@ -226,12 +226,8 @@ function Sections({ thread, side }: { thread: ThreadView; side: SideOf }) {
 // PROTOTYPE (work 194): the passages highlighted in this thread, by hand or by a link to them.
 function Highlights({ sid }: { sid: string }) {
   const surface = useSurface()
-  const refs = useRefs()
-  const list = useMemo(() => {
-    const out = new Map<string, { at: number; q: string }>()
-    for (const r of refs) if (r.to === sid && r.at !== null && r.q) out.set(`${r.at}|${r.q}`, { at: r.at, q: r.q })
-    return [...out.values()].sort((a, b) => a.at - b.at)
-  }, [refs, sid])
+  const spots = useSpots(sid)
+  const list = spots.flatMap((s) => (s.q ? [{ at: s.at, q: s.q }] : [])).sort((a, b) => a.at - b.at)
   if (!list.length) return null
   return (
     <Section title="Highlights">

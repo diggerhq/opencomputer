@@ -77,7 +77,9 @@ const SEED: Ref[] = [
 
 // PROTOTYPE: a highlight made by hand, kept so it is there later. Here in the browser's storage,
 // with one seeded; the real thing keeps it with the thread.
-export type Mark = { thread: string; at: number; q: string; when: number }
+// `off`: taken away by the person, which also holds for a passage something points at: the link
+// stays, its tint goes. Acting on the passage again brings it back.
+export type Mark = { thread: string; at: number; q: string; when: number; off?: boolean }
 const MARKS = 'oc.proto.marks.v1'
 const SEED_MARKS: Mark[] = [{ thread: 'cs_3pvsmyj1wb15ymvy', at: 6, q: 'quit it and open it again', when: Date.now() - 2 * 86400e3 }]
 let marks: Mark[] = (() => {
@@ -100,8 +102,10 @@ function setMarks(next: Mark[]) {
 }
 const same = (m: Mark, thread: string, at: number, q: string) => m.thread === thread && m.at === at && m.q === q
 export const addMark = (thread: string, at: number, q: string) =>
-  marks.some((m) => same(m, thread, at, q)) || setMarks([...marks, { thread, at, q, when: Date.now() }])
-export const removeMark = (thread: string, at: number, q: string) => setMarks(marks.filter((m) => !same(m, thread, at, q)))
+  marks.some((m) => same(m, thread, at, q) && !m.off) ||
+  setMarks([...marks.filter((m) => !same(m, thread, at, q)), { thread, at, q, when: Date.now() }])
+export const removeMark = (thread: string, at: number, q: string) => 
+  setMarks([...marks.filter((m) => !same(m, thread, at, q)), { thread, at, q, when: Date.now(), off: true }])
 export function useMarks(): Mark[] {
   return useSyncExternalStore(
     (f) => {
@@ -134,7 +138,7 @@ export function useRefs(): Ref[] {
       else out.set(k, { ...was, fromAt: was.fromAt ?? r.fromAt, filed: was.filed ?? r.filed })
     }
     SEED.forEach(put)
-    for (const m of byHand) put({ from: null, fromAt: null, to: m.thread, at: m.at, q: m.q, how: 'mark', text: m.q, when: m.when })
+    for (const m of byHand) if (!m.off) put({ from: null, fromAt: null, to: m.thread, at: m.at, q: m.q, how: 'mark', text: m.q, when: m.when })
     const scan = (from: string | null, fromAt: number | null, text: string, more?: Partial<Ref>) => {
       if (!text.includes('/t/cs_')) return
       const look = text.startsWith('Look at this, from ')
@@ -174,6 +178,26 @@ export function useRefs(): Ref[] {
     for (const [k, text] of Object.entries(drafts)) scan(k.startsWith('t:') ? k.slice(2) : null, null, text ?? '', { how: 'draft' })
     return [...out.values()]
   }, [convos, sessions, sent, filed, drafts, byHand])
+}
+
+// What is highlighted in a thread: passages marked or pointed at, less those the person took away,
+// and whole messages pointed at. Each with everything that points there.
+export type Spot = { key: string; at: number; q: string | null; refs: Ref[] }
+export function useSpots(sid: string): Spot[] {
+  const refs = useRefs()
+  const marks = useMarks()
+  return useMemo(() => {
+    const out = new Map<string, Spot>()
+    for (const r of refs) {
+      if (r.to !== sid || r.at === null) continue
+      if (r.q && marks.some((m) => m.off && same(m, sid, r.at!, r.q!))) continue
+      const key = `${r.at}|${r.q ?? ''}`
+      const g = out.get(key) ?? { key, at: r.at, q: r.q, refs: [] }
+      g.refs.push(r)
+      out.set(key, g)
+    }
+    return [...out.values()]
+  }, [refs, marks, sid])
 }
 
 // The links between two different threads, each once.
