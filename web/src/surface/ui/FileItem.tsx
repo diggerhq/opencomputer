@@ -1,7 +1,7 @@
 import { useContext } from 'react'
 import type { AttachmentShared } from '@opencomputer/sdk/computer'
 import { cn } from '@/lib/utils'
-import { MessageFile, MessageImage } from './Attachments'
+import { ImagePlaceholder, MessageFile, MessageImage } from './Attachments'
 import { formatBytes, isImage, SessionContext } from './attachment-rules'
 import { fileView } from './file-state'
 import { useRow } from './use-row'
@@ -20,8 +20,6 @@ const withExt = (title: string, name: string) => {
   return ext && !title.toLowerCase().endsWith(ext.toLowerCase()) ? title + ext : title
 }
 
-const BOX = 'relative flex h-36 w-48 items-center justify-center overflow-hidden rounded-lg border px-2 text-xs'
-
 export function FileItem({ file, run, at }: { file: AttachmentShared; run: string | null; at: string }) {
   const sid = useContext(SessionContext)
   const { row, now } = useRow(sid, file.attachment.id, at)
@@ -33,19 +31,27 @@ export function FileItem({ file, run, at }: { file: AttachmentShared; run: strin
     <div className="max-w-180" data-slot="file-item" data-state={view.state}>
       {run && <div className="text-muted-foreground text-meta mb-1">{run}</div>}
       {view.state === 'shown' ? (
-        image ? <MessageImage a={{ ...a, name }} sending={false} alt={file.alt} /> : <MessageFile a={{ ...a, name }} sending={false} />
+        image ? <MessageImage a={{ ...a, name }} sending={false} alt={file.alt} size="large" /> : <MessageFile a={{ ...a, name }} sending={false} />
+      ) : image ? (
+        <ImagePlaceholder
+          name={name}
+          size="large"
+          busy={view.state === 'placeholder'}
+          tone={view.state === 'failed' ? 'failed' : undefined}
+          title={view.state === 'placeholder' ? `${name}: uploading` : `${name}: ${view.reason}`}
+        />
       ) : (
         <div
           className={cn(
-            image ? BOX : 'bg-background/70 flex h-9 max-w-56 items-center gap-2 rounded-lg border px-2 text-xs',
+            'bg-background/70 flex h-9 max-w-56 items-center gap-2 rounded-lg border px-2 text-xs',
             view.state === 'placeholder' && 'animate-pulse',
             view.state === 'failed' ? 'border-destructive/50 text-destructive' : 'text-muted-foreground',
           )}
           title={view.state === 'placeholder' ? `${name}: uploading` : `${name}: ${view.reason}`}
         >
-          {!image && <span className="flex-none">{I.file}</span>}
+          <span className="flex-none">{I.file}</span>
           <span className="min-w-0 truncate">{name}</span>
-          {!image && <span className="flex-none tabular-nums">{formatBytes(a.bytes)}</span>}
+          <span className="flex-none tabular-nums">{formatBytes(a.bytes)}</span>
         </div>
       )}
       {(view.state === 'failed' || view.state === 'gone') && (

@@ -214,15 +214,16 @@ describe("a message's attachments", () => {
   const big: ItemAttachment = { id: 'at_big', name: 'huge.png', mimetype: 'image/png', bytes: 6 * 1024 * 1024 }
   const doc: ItemAttachment = { id: 'at_doc', name: 'notes.pdf', mimetype: 'application/pdf', bytes: 3 * 1024 * 1024 }
 
-  it("shows a sent image straight from its signed URL, lazily, in a box of a fixed size; a big one and a file are chips", async () => {
+  it("shows a sent image straight from its signed URL, lazily, in its frame at one height; a big one and a file are chips", async () => {
     draw(
       <SessionScope sid="cs_7">
         <MessageAttachments attachments={[image, big, doc]} sending={false} />
       </SessionScope>,
     )
-    // Before the URL: a placeholder of the picture's size.
-    const box = el.querySelector('[title="shot.png"]')!
-    expect(box.className).toContain('h-36 w-48')
+    // Before the URL: a placeholder of the picture's frame.
+    const box = el.querySelector<HTMLElement>('[title="shot.png"]')!
+    expect(box.dataset.slot).toBe('image-placeholder')
+    expect(box.style.aspectRatio).toBe('213 / 160')
     await flush()
     expect(surface.client.attachmentUrl).toHaveBeenCalledWith('cs_7', 'at_img')
     expect(surface.client.attachmentUrl).toHaveBeenCalledTimes(1)
@@ -230,7 +231,7 @@ describe("a message's attachments", () => {
     expect(img.getAttribute('src')).toBe('https://store.test/cs_7/at_img')
     expect(img.getAttribute('loading')).toBe('lazy')
     expect(img.getAttribute('alt')).toBe('shot.png')
-    expect(button('Open shot.png').className).toContain('h-36 w-48')
+    expect(button('Open shot.png').style.aspectRatio).toBe('213 / 160')
     // Nothing was pulled into the page.
     expect(objectUrl).not.toHaveBeenCalled()
     const chips = [...el.querySelectorAll('button')].map((b) => b.textContent)
@@ -259,6 +260,11 @@ describe("a message's attachments", () => {
     await flush()
     click(button('Open shot.png'))
     expect(document.querySelector('[role=dialog] img')?.getAttribute('alt')).toBe('shot.png')
+    expect(document.querySelector('[role=dialog]')?.textContent).toContain('shot.png')
+    // One image: nothing to step to.
+    expect(document.querySelector('[aria-label="Next image"]')).toBeNull()
+    click(document.querySelector<HTMLElement>('[role=dialog] [aria-label=Close]')!)
+    expect(document.querySelector('[role=dialog]')).toBeNull()
 
     const hrefs: string[] = []
     const clicked = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) {
@@ -269,6 +275,31 @@ describe("a message's attachments", () => {
     expect(surface.client.attachmentUrl).toHaveBeenLastCalledWith('cs_7', 'at_doc', { download: true })
     expect(hrefs).toEqual(['https://store.test/cs_7/at_doc?download notes.pdf'])
     expect(objectUrl).not.toHaveBeenCalled()
+    clicked.mockRestore()
+  })
+
+  it("steps through a message's images in the viewer, with the arrows and the keys, and downloads the one shown", async () => {
+    const second: ItemAttachment = { id: 'at_img2', name: 'second.png', mimetype: 'image/png', bytes: 200 }
+    draw(
+      <SessionScope sid="cs_7">
+        <MessageAttachments attachments={[image, doc, second]} sending={false} />
+      </SessionScope>,
+    )
+    await flush()
+    click(button('Open second.png'))
+    const shown = () => document.querySelector('[role=dialog] img')?.getAttribute('alt')
+    expect(shown()).toBe('second.png')
+    expect(document.querySelector('[role=dialog]')?.textContent).toContain('2 of 2')
+    click(document.querySelector<HTMLElement>('[aria-label="Next image"]')!)
+    expect(shown()).toBe('shot.png')
+    act(() => {
+      document.querySelector('[role=dialog]')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true }))
+    })
+    expect(shown()).toBe('second.png')
+    const clicked = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
+    click(document.querySelector<HTMLElement>('[role=dialog] [aria-label="Download second.png"]')!)
+    await flush()
+    expect(surface.client.attachmentUrl).toHaveBeenLastCalledWith('cs_7', 'at_img2', { download: true })
     clicked.mockRestore()
   })
 
@@ -324,7 +355,7 @@ describe("a message's attachments", () => {
     draw(view(true))
     await flush()
     expect(el.querySelector('img')).toBeNull()
-    expect(el.querySelector('[title="shot.png"]')?.className).toContain('h-36 w-48')
+    expect(el.querySelector('[title="shot.png"]')?.getAttribute('data-slot')).toBe('image-placeholder')
     expect(surface.client.attachmentUrl).not.toHaveBeenCalled()
     draw(view(false))
     await flush()
