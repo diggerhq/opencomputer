@@ -577,6 +577,20 @@ export function createSurface(o: SurfaceOptions) {
     openStart() {
       go({ ...NOWHERE, start: true })
     },
+    // The phone's Threads tab.
+    openThreads() {
+      go({ ...NOWHERE, threads: true })
+    },
+    // A question on its own screen (phone), over where the person is.
+    openQuestion(needId: string, opt?: { replace?: boolean }) {
+      go({ ...get().loc, at: null, call: null, question: needId }, opt)
+    },
+    // Back, as the browser's button and the phone's swipe go: the host's history when it has one.
+    back() {
+      if (host.location.back?.()) return
+      const l = get().loc
+      go(l.question ? { ...l, question: null } : NOWHERE)
+    },
     // A thread a link named that could not be read: read it again.
     retryThread(sid: string) {
       set({ unopened: without(get().unopened, sid) })
@@ -699,7 +713,7 @@ export function createSurface(o: SurfaceOptions) {
       setDraftAttachments('new', [])
       set({ startSession: null })
       settle(r)
-      if (opt.open) go({ ...NOWHERE, thread: r.id }, { started: true })
+      if (opt.open) go({ ...NOWHERE, thread: r.id }, { started: true, replace: get().loc.start })
       return r.id
     },
     // Elsewhere (work 182): the person says only that it is not for this thread, and their actor finds

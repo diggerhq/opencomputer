@@ -32,6 +32,8 @@ import { DesktopApp } from './ui/DesktopApp'
 import { Palette } from './ui/Palette'
 import { Home } from './ui/Home'
 import { ThreadPane } from './ui/ThreadPane'
+import { PhoneApp } from './phone/PhoneApp'
+import { usePhone } from './phone/use-phone'
 
 // The surface (spec part one, design 026 4): the list, then home or a thread's
 // page, and what opens over them. The same tree in the web tab and the Mac
@@ -46,12 +48,15 @@ const TOP =
 function Shell({
   account,
   me: meSlot,
+  phoneMe,
   banner,
 }: {
   account?: ReactNode
   me?: ReactNode
+  phoneMe?: ReactNode
   banner?: ReactNode
 }) {
+  const phone = usePhone()
   const surface = useSurface()
   const root = useRef<HTMLDivElement>(null)
   const loc = useS((s) => s.loc)
@@ -131,6 +136,12 @@ function Shell({
         data-list={listHidden ? 'hidden' : 'shown'}
         ref={root}
       >
+        {phone ? (
+          <div className="flex h-full flex-col">
+            {banner}
+            <PhoneApp me={phoneMe} />
+          </div>
+        ) : (
         <div className="flex h-full flex-col">
           {banner}
           <div className="hidden h-14 shrink-0 items-center border-b px-2 max-[700px]:flex">
@@ -285,6 +296,7 @@ function Shell({
           </div>
           {listHidden && <AppUpdatePill className="mb-2 self-center" />}
         </div>
+        )}
         <Palette />
         <KeysSheet />
         <Toasts />
@@ -301,11 +313,14 @@ export function Surface({
   host,
   account,
   me,
+  phoneMe,
   banner,
 }: {
   host: Host
   account?: ReactNode
   me?: ReactNode
+  // `me` as the phone's layout shows it, in the corner of its bar.
+  phoneMe?: ReactNode
   banner?: ReactNode
 }) {
   // Made in an effect: a closed surface is never reused (StrictMode mounts twice).
@@ -330,7 +345,7 @@ export function Surface({
   if (!surface) return <WorkSkeleton wait="surface" />
   return (
     <SurfaceContext.Provider value={surface}>
-      <Shell account={account} me={me} banner={banner} />
+      <Shell account={account} me={me} phoneMe={phoneMe} banner={banner} />
       <PaintMark of="shell" />
     </SurfaceContext.Provider>
   )

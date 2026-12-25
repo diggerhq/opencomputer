@@ -14,6 +14,10 @@ export type Location = {
   result: string | null
   // Home with its box focused (`/new`).
   start: boolean
+  // The phone's Threads tab (`/threads`).
+  threads: boolean
+  // A question opened on its own screen on a phone (`?q=<need>`), over home or a thread.
+  question: string | null
 }
 
 // A newer desktop app than the one running: a restart installs it, or, for an
@@ -105,6 +109,8 @@ export interface Host {
     get(): Location
     set(loc: Location, o?: { replace?: boolean }): void
     onChange(cb: (loc: Location) => void): () => void
+    // One step back in the host's own history, when it keeps one (the browser's): false when there is none.
+    back?(): boolean
   }
 }
 
@@ -115,4 +121,6 @@ export const NOWHERE: Location = {
   call: null,
   result: null,
   start: false,
+  threads: false,
+  question: null,
 }

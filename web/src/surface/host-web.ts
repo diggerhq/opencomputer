@@ -8,7 +8,7 @@ import { isInspect, openInspect } from './inspect/route'
 
 // /<base> (home), /<base>/new, /<base>/t/<thread>?at=<seq>&call=<id>, and old /<base>/k/<track> links; ?r=<result> over any of them.
 const pathOf = (l: Location) =>
-  l.thread ? `/t/${encodeURIComponent(l.thread)}` : l.track ? `/k/${encodeURIComponent(l.track)}` : l.start ? '/new' : ''
+  l.thread ? `/t/${encodeURIComponent(l.thread)}` : l.track ? `/k/${encodeURIComponent(l.track)}` : l.start ? '/new' : l.threads ? '/threads' : ''
 
 /** The full address of a thread or track, without this tab's other parameters. */
 export function urlLink(base: string): NonNullable<Host['link']> {
@@ -23,6 +23,7 @@ const params = (q: URLSearchParams, l: Location) => {
     ['r', l.result],
     ['at', l.at === null ? null : String(l.at)],
     ['call', l.call],
+    ['q', l.question],
   ] as const)
     if (v) q.set(k, v)
     else q.delete(k)
@@ -43,7 +44,9 @@ export function urlLocation(base: string): Host['location'] {
       at: Number.isFinite(at) ? at : null,
       call: thread ? q.get('call') : null,
       start: kind === 'new',
+      threads: kind === 'threads',
       result: q.get('r'),
+      question: q.get('q'),
     }
   }
   const write = (l: Location) => {
@@ -57,8 +60,14 @@ export function urlLocation(base: string): Host['location'] {
     set(l, o) {
       const url = write(l)
       if (url === location.pathname + location.search) return
-      if (o?.replace) history.replaceState(null, '', url)
-      else history.pushState(null, '', url)
+      if (o?.replace) history.replaceState(history.state, '', url)
+      else history.pushState({ oc: ((history.state as { oc?: number } | null)?.oc ?? 0) + 1 }, '', url)
+    },
+    // Only within this app: a first page opened from a link has nothing of ours behind it.
+    back() {
+      if (!(history.state as { oc?: number } | null)?.oc) return false
+      history.back()
+      return true
     },
     onChange(cb) {
       // Inspect's addresses are not the surface's: it is not mounted there.
