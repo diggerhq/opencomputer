@@ -1,8 +1,4 @@
-import { cn } from '@/lib/utils'
-
-// How a control answers a finger.
-export const PRESS =
-  'outline-none select-none focus-visible:focus-ring transition-[background-color,color,scale,opacity] duration-150 ease-snappy active:scale-[0.97]'
-
-// A round control on the page itself, as the box is.
-export const ROUND = cn(PRESS, 'bg-lift shadow-lift text-foreground flex size-11 flex-none items-center justify-center rounded-full active:bg-fill-press [&_svg]:size-5')
+// The app's own small button on a phone (work 195): it hugs its label, wraps a long one, and is
+// pressed at a thumb's size though it is drawn smaller.
+export const ACT =
+  'relative h-auto min-h-8 max-w-full rounded-lg px-3 py-1.5 text-left text-meta leading-5 whitespace-normal after:absolute after:-inset-y-1.5 after:inset-x-0'

@@ -417,8 +417,7 @@ export function ThreadPane({ sid }: { sid: string }) {
         <PhoneThreadHead
           thread={thread}
           working={working}
-          side={side}
-          parent={path.length ? path[path.length - 1].title : null}
+          side={!!side}
           onSide={() => slide('push', () => setSheet(true))}
           menu={menu}
           onDone={markDone}

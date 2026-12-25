@@ -22,14 +22,12 @@ import { Mk, TitleMk } from './Mark'
 
 // A row; `data-sel` marks the open one, which J and K move from.
 const ROW =
-  'group/row relative flex w-full items-center gap-2.5 rounded-md px-2.5 text-left outline-none transition-colors duration-150 hover:duration-0 hover:bg-row-hover focus-visible:bg-row-hover data-sel:bg-row-selected data-[drop]:bg-row-selected data-[drop]:ring-1 data-[drop]:ring-ring/40 max-[700px]:text-reading max-[700px]:rounded-[18px] max-[700px]:pl-4.5 max-[700px]:pr-3 max-[700px]:active:bg-fill'
+  'group/row relative flex w-full items-center gap-2.5 rounded-md px-2.5 text-left outline-none transition-colors duration-150 hover:duration-0 hover:bg-row-hover focus-visible:bg-row-hover data-sel:bg-row-selected data-[drop]:bg-row-selected data-[drop]:ring-1 data-[drop]:ring-ring/40'
 // A section's label: furniture, quieter than the rows it heads.
-const SEC = 'text-faint px-2.5 pt-4 pb-1 text-xs font-medium max-[700px]:text-strong max-[700px]:px-4.5 max-[700px]:pt-6 max-[700px]:pb-1 max-[700px]:text-[1.0625rem] max-[700px]:leading-6 max-[700px]:font-semibold max-[700px]:tracking-tight'
+const SEC = 'text-faint px-2.5 pt-4 pb-1 text-xs font-medium'
 const FOLD =
-  'text-muted-foreground hover:bg-row-hover hover:text-foreground flex w-full items-center gap-1 rounded-md px-2.5 text-left text-meta outline-none focus-visible:bg-row-hover max-[700px]:min-h-12 max-[700px]:gap-2 max-[700px]:rounded-[18px] max-[700px]:px-4.5 max-[700px]:text-reading max-[700px]:active:bg-fill'
-const WH = 'text-faint flex-none text-xs tabular-nums max-[700px]:text-meta'
-
-const MARGIN = 'max-[700px]:absolute max-[700px]:left-1'
+  'text-muted-foreground hover:bg-row-hover hover:text-foreground flex w-full items-center gap-1 rounded-md px-2.5 text-left text-meta outline-none focus-visible:bg-row-hover max-[700px]:min-h-10'
+const WH = 'text-faint flex-none text-xs tabular-nums'
 
 // The pointer or the focus resting on a thread's row reads its conversation
 // ahead, so opening it draws at once (work 139, 7.4).
@@ -102,7 +100,7 @@ function TopRow({ t, open, kids, dim }: { t: ThreadView; open: boolean; kids: bo
   const line = t.thing ? t.under || t.line : t.line
   return (
     <div
-      className={cn(ROW, 'min-h-11 py-1.5 max-[700px]:py-2.5')}
+      className={cn(ROW, 'min-h-11 py-1.5')}
       role="button"
       tabIndex={0}
       data-nav={`thread:${t.id}`}
@@ -117,8 +115,7 @@ function TopRow({ t, open, kids, dim }: { t: ThreadView; open: boolean; kids: bo
       {...dragProps(t.id)}
       {...drop.props}
     >
-      {/* On a phone it stands in the margin, so names keep the page's edge. */}
-      {line ? <TitleMk mark={t.mark} className={MARGIN} /> : <Mk mark={t.mark} className="max-[700px]:absolute max-[700px]:left-1" />}
+      {line ? <TitleMk mark={t.mark} /> : <Mk mark={t.mark} />}
       <span className="min-w-0 flex-1">
         <span
           className={cn(
@@ -130,7 +127,7 @@ function TopRow({ t, open, kids, dim }: { t: ThreadView; open: boolean; kids: bo
           {t.title}
         </span>
         {line && (
-          <span className="text-muted-foreground block truncate text-xs leading-[1.0625rem] max-[700px]:text-meta max-[700px]:mt-0.5 max-[700px]:leading-snug">
+          <span className="text-muted-foreground block truncate text-xs leading-[1.0625rem]">
             {line}
           </span>
         )}
@@ -142,9 +139,7 @@ function TopRow({ t, open, kids, dim }: { t: ThreadView; open: boolean; kids: bo
           className={cn(
             // A phone has no hover to show it by, and a thumb needs more of it.
             'text-faint -mr-1 transition-[opacity,transform] max-[700px]:relative max-[700px]:after:absolute max-[700px]:after:-inset-2.5',
-            open
-              ? 'opacity-0 group-hover/row:opacity-100 focus-visible:opacity-100 max-[700px]:opacity-100 max-[700px]:aria-expanded:bg-transparent max-[700px]:aria-expanded:text-faint'
-              : '-rotate-90',
+            open ? 'opacity-0 group-hover/row:opacity-100 focus-visible:opacity-100 max-[700px]:opacity-100 max-[700px]:aria-expanded:bg-transparent' : '-rotate-90',
           )}
           aria-label={open ? 'Hide its threads' : 'Show its threads'}
           aria-expanded={open}

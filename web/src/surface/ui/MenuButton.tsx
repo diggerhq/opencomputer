@@ -16,9 +16,6 @@ import { Tip } from './Tip'
 
 // ---- a menu at a button (S6, S7) ----
 
-// A row under a thumb on a phone (work 195).
-const ROW = 'max-[700px]:text-reading'
-
 export type MenuItem =
   | { label: string; onSelect?(): void; danger?: boolean; items?: MenuItem[]; className?: string }
   | 'sep'
@@ -38,7 +35,7 @@ export function MenuButton({
         <DropdownMenuSeparator key={i} />
       ) : it.items ? (
         <DropdownMenuSub key={i}>
-          <DropdownMenuSubTrigger className={cn(ROW, it.className)}>{it.label}</DropdownMenuSubTrigger>
+          <DropdownMenuSubTrigger className={it.className}>{it.label}</DropdownMenuSubTrigger>
           <DropdownMenuSubContent onEscapeKeyDown={oneLayer}>
             {render(it.items)}
           </DropdownMenuSubContent>
@@ -47,7 +44,7 @@ export function MenuButton({
         <DropdownMenuItem
           key={i}
           variant={it.danger ? 'destructive' : 'default'}
-          className={cn(ROW, it.className)}
+          className={it.className}
           onSelect={() => it.onSelect?.()}
         >
           {it.label}

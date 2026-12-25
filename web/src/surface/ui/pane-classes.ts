@@ -31,3 +31,6 @@ export const UNDER =
 // A block in a conversation: a proposal or an ask, with its buttons.
 export const BLOCK = 'bg-card max-w-140 rounded-lg border px-4 py-3'
 export const ACTS = 'mt-3 flex flex-wrap items-center gap-2'
+// What stands over the text in the composer's frame. The frame is padded for the input; this fills it to the edges.
+export const TRAY =
+  'bg-[color-mix(in_oklab,var(--card),var(--foreground)_2.5%)] text-reading @container relative -mx-1.5 -mt-1.5 rounded-t-[11px] border-b'

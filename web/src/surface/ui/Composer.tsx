@@ -1,10 +1,9 @@
-import { useRef, type ReactNode } from 'react'
-import { ArrowUp, Plus } from 'lucide-react'
+import { useRef, type MouseEvent, type ReactNode } from 'react'
+import { ArrowUp } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
 import { useS, useSurface } from '../hooks'
 import { useIsPhone } from '../phone/context'
-import { PRESS } from '../phone/press'
 import { DraftChips } from './Attachments'
 import { useFileDrop } from './file-drop'
 import { I } from './icons'
@@ -21,6 +20,9 @@ import { Tip } from './Tip'
 
 const NONE: string[] = []
 const FRAME = 'bg-card focus-within:border-input flex flex-none flex-col rounded-xl border shadow-raised transition-[border-color,box-shadow] duration-150'
+// A phone's button in it, pressed at a thumb's size.
+const HIT = 'relative after:absolute after:-inset-1.5'
+const keepFocus = (e: MouseEvent) => e.preventDefault()
 
 export function Composer({
   draftKey,
@@ -64,6 +66,7 @@ export function Composer({
   const fileInput = useRef<HTMLInputElement>(null)
   const meta = useRef(false)
   const ready = (!!text.trim() || held > 0) && !failed
+  const stops = !!onStop && !ready && !failed && !text.trim()
   const send = () => {
     if (!ready) return
     onSend(text.trim(), { meta: meta.current })
@@ -131,48 +134,47 @@ export function Composer({
       onFiles={canAttach ? attach : undefined}
       // A phone has no Shift for a new line, and a Send under the thumb.
       returns={phone}
-      className={cn(phone && 'flex-1', phone && (canAttach ? '-ml-1.5' : 'pl-2'))}
+      className={phone ? 'order-2 min-w-0 flex-1 group-has-[.cm-focused]/box:order-1 group-has-[.cm-focused]/box:basis-full group-data-written/box:order-1 group-data-written/box:basis-full' : undefined}
     />
   )
-  // On a phone, one line until there is more to say: what to add, the text, and Send once there is
-  // something to send. With something above the text, that line is a field in the same card.
+  // On a phone, one line at rest: the paperclip, the text and Send. Written in, the text has the
+  // width and the rest goes under it, as on the wide layout. The buttons do not take the focus, so
+  // the keyboard and the box's shape stay as they are under the finger.
   if (phone)
     return (
-      <div className={cn('group/box bg-lift shadow-lift flex flex-col rounded-[24px] p-1', className)} data-composer>
+      <div className={cn('group/box', FRAME, 'rounded-2xl p-1.5', className)} data-composer data-written={!!text || undefined}>
         {above}
         <DraftChips draftKey={draftKey} ids={ids} />
-        <div className="group-has-data-tray/box:bg-fill flex min-h-10 items-end rounded-[20px] transition-colors duration-150">
+        <div className="flex flex-wrap items-center">
           {canAttach && (
             <>
               {fileField}
-              <button type="button" aria-label="Attach files" className={cn(PRESS, 'text-muted-foreground active:bg-fill flex size-10 flex-none items-center justify-center rounded-full')} onClick={() => fileInput.current?.click()}>
-                <Plus className="size-5" />
-              </button>
+              <Button
+                variant="ghost"
+                className={cn(HIT, 'text-muted-foreground order-1 size-9 group-has-[.cm-focused]/box:order-2 group-data-written/box:order-2')}
+                aria-label="Attach files"
+                onMouseDown={keepFocus}
+                onClick={() => fileInput.current?.click()}
+              >
+                {I.attach}
+              </Button>
             </>
           )}
           {input}
-          {ready || failed || !onStop ? (
-            <button
-              type="button"
-              aria-label="Send"
-              disabled={!ready}
-              className={cn(
-                PRESS,
-                'bg-primary text-primary-foreground relative m-1 flex size-8 flex-none items-center justify-center rounded-full after:absolute after:-inset-1.5',
-                !ready && 'scale-50 opacity-0',
-              )}
-              onClick={() => {
-                meta.current = false
-                send()
-              }}
-            >
-              <ArrowUp className="size-[1.125rem]" strokeWidth={2.25} />
-            </button>
-          ) : (
-            <button type="button" aria-label="Stop" className={cn(PRESS, 'bg-fill text-foreground active:bg-fill-press relative m-1 flex size-8 flex-none items-center justify-center rounded-full after:absolute after:-inset-1.5')} onClick={onStop}>
-              <span className="size-2.5 rounded-[3px] bg-current" />
-            </button>
-          )}
+          <Button
+            variant={ready ? 'default' : 'secondary'}
+            className={cn(HIT, 'order-3 m-0.5 ml-auto size-8 rounded-full')}
+            aria-label={stops ? 'Stop' : 'Send'}
+            disabled={!ready && !stops}
+            onMouseDown={keepFocus}
+            onClick={() => {
+              meta.current = false
+              if (stops) onStop?.()
+              else send()
+            }}
+          >
+            {stops ? I.stop : <ArrowUp />}
+          </Button>
         </div>
       </div>
     )

@@ -45,12 +45,10 @@ const Review = lazy(() => import('./ui/Review'))
 function Shell({
   account,
   me: meSlot,
-  phoneMe,
   banner,
 }: {
   account?: ReactNode
   me?: ReactNode
-  phoneMe?: ReactNode
   banner?: ReactNode
 }) {
   const phone = usePhone()
@@ -136,7 +134,7 @@ function Shell({
         {phone ? (
           <PhoneFrame root={root}>
             {banner}
-            <PhoneApp me={phoneMe} />
+            <PhoneApp account={account} me={meSlot} />
           </PhoneFrame>
         ) : (
         <div className="flex h-full flex-col">
@@ -288,14 +286,12 @@ export function Surface({
   host,
   account,
   me,
-  phoneMe,
   banner,
 }: {
   host: Host
   account?: ReactNode
   me?: ReactNode
   // `me` as the phone's layout shows it, at its foot.
-  phoneMe?: ReactNode
   banner?: ReactNode
 }) {
   // Made in an effect: a closed surface is never reused (StrictMode mounts twice).
@@ -320,7 +316,7 @@ export function Surface({
   if (!surface) return <WorkSkeleton wait="surface" />
   return (
     <SurfaceContext.Provider value={surface}>
-      <Shell account={account} me={me} phoneMe={phoneMe} banner={banner} />
+      <Shell account={account} me={me} banner={banner} />
       <PaintMark of="shell" />
     </SurfaceContext.Provider>
   )
