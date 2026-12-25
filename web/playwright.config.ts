@@ -12,7 +12,8 @@ export default defineConfig({
   workers: 1,
   retries: 0,
   reporter: process.env.CI ? 'github' : 'list',
-  use: { baseURL: 'http://localhost:5198', viewport: { width: 1280, height: 900 }, trace: 'retain-on-failure' },
+  // Only from-device.e2e.ts wants the worker: the others answer the page's requests themselves.
+  use: { serviceWorkers: 'block', baseURL: 'http://localhost:5198', viewport: { width: 1280, height: 900 }, trace: 'retain-on-failure' },
   projects: [
     { name: 'chromium', use: { ...devices['Desktop Chrome'], viewport: { width: 1280, height: 900 } } },
     { name: 'webkit', use: { ...devices['Desktop Safari'], viewport: { width: 1280, height: 900 } } },

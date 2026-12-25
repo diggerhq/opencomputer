@@ -1,9 +1,10 @@
 import { useQuery } from '@tanstack/react-query'
-import { lazy, Suspense, useSyncExternalStore } from 'react'
+import { lazy, Suspense, useEffect, useSyncExternalStore } from 'react'
 import { BillingWarningBanner, HaltModal } from '@/components/billing-surfaces'
 import { WorkSkeleton } from '@/components/work-skeleton'
 import { Button } from '@/components/ui/button'
 import { useAuth, type AuthUser } from '@/hooks/useAuth'
+import { appStarted } from '@/from-device/page'
 import { sendPageLoad } from '@/lib/page-load'
 import { AccountMenu } from './AccountMenu'
 import type { Host } from './host'
@@ -79,6 +80,10 @@ export default function WebSurface() {
     refetchOnWindowFocus: false,
     refetchOnReconnect: false,
   })
+  // After what it draws has drawn: a page that throws has not started.
+  useEffect(() => {
+    if (host) appStarted()
+  }, [host])
   if (host && inspect)
     return (
       <Suspense fallback={<WorkSkeleton wait="chunk" />}>

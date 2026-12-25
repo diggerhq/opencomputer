@@ -1,6 +1,7 @@
 import { useEffect } from 'react'
 import { Outlet } from 'react-router-dom'
 import { WorkSkeleton } from '@/components/work-skeleton'
+import { releaseWorks } from '@/from-device/page'
 import { useAuth } from '@/hooks/useAuth'
 
 export default function ProtectedRoute() {
@@ -14,6 +15,7 @@ export default function ProtectedRoute() {
   // instead of the dashboard. The edge threads it through the WorkOS `state`.
   useEffect(() => {
     if (!loading && !user) {
+      releaseWorks()
       const returnTo = window.location.pathname + window.location.search
       window.location.replace(
         returnTo === '/'

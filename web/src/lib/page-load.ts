@@ -4,6 +4,8 @@
 // browser already keeps when each request was sent and answered. It all goes
 // in one `POST /telemetry` once the load is over, so that it slows nothing.
 
+import { openedFromDevice } from '@/from-device/page'
+
 /** What a placeholder stands in for. The service drops any other (telemetry/app-load.ts). */
 export type Wait = 'me' | 'home' | 'chunk' | 'host' | 'surface' | 'list'
 export type Painted = 'shell' | 'list' | 'thread'
@@ -112,6 +114,7 @@ export function notePageLoad() {
       },
     ],
   }
+  mark({ mark: 'opened', on: openedFromDevice() ? 'device' : 'network' })
   mark({ mark: 'started' })
   setTimeout(end, OVER_MS)
   // The person left: what there is, is sent, and says so.
