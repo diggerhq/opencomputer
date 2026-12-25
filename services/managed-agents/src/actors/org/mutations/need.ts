@@ -39,7 +39,8 @@ function answerText(option: NeedOption | null, text: string | null): string {
 const needAnswer: MutationFn = (tx, p, args) => {
   const { option, text } = args;
   if (option !== undefined && option !== null && !Number.isInteger(option)) return refuse("invalid_request", "option");
-  if (!optStr(text, 10_000)) return refuse("invalid_request", "text");
+  // As long as a message typed in the box may be (`route.ts`): a typed answer is that message.
+  if (!optStr(text, 100_000)) return refuse("invalid_request", "text");
   const words = typeof text === "string" && text.trim() !== "" ? text.trim() : null;
   if ((option === undefined || option === null) && words === null) return refuse("invalid_request", "text");
   const found = needOf(tx, p, args.needId);

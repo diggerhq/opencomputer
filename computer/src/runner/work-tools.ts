@@ -91,7 +91,9 @@ export function workTools(w: Work): CalvinTool[] {
     ),
     tool(
       'propose_done',
-      'Say this thread\'s work is finished: it shows as finished, not confirmed, and the person marks it Done or tells you more. `outcome`: what was achieved, in one line. Done is theirs; you never mark it yourself.',
+      'Say this thread\'s work is finished: it shows as finished, not confirmed, and the person marks it Done or tells you more. ' +
+        'Finished is when the person can stop holding it, not when your part is: a pull request still to merge, a rollout to check or a question still open is work left, which the thread should keep showing. ' +
+        '`outcome`: what was achieved, in one line. Done is theirs; you never mark it yourself.',
       { outcome: z.string().min(1).max(500).optional().describe('One line: what was done') },
       ({ outcome }, call) =>
         answer('not proposed', async () => {
