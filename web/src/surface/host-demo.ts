@@ -174,7 +174,7 @@ function reply(path: string, empty: boolean): Response {
     version: number
   }
   if (url.pathname === '/feed') {
-    if (empty) return json(200, { ...feed, rows: [], counts: {} })
+    if (empty) return json(200, { ...feed, rows: [], counts: { earlier: 0 } })
     return json(
       200,
       after === null

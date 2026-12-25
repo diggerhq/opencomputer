@@ -1,3 +1,4 @@
+import { startThread } from './start-thread'
 import { EditorView } from '@codemirror/view'
 import { tinykeys } from 'tinykeys'
 import { nextStep } from '../store/next-step'
@@ -104,7 +105,7 @@ export function bindKeys(root: HTMLElement, surface: Surface): () => void {
       },
       j: plain(() => move(1)),
       k: plain(() => move(-1)),
-      '$mod+Shift+o': mod(() => surface.openStart()),
+      '$mod+Shift+o': mod(() => startThread(surface)),
       '$mod+Shift+h': mod(() => surface.openHome()),
       '$mod+k': (e) => {
         e.preventDefault()

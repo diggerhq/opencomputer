@@ -16,6 +16,7 @@ import { ResultIcon } from './ResultIcon'
 import { Mk } from './Mark'
 import { Tip } from './Tip'
 import { Composer } from './Composer'
+import { NewThread } from './NewThread'
 import { Receipts } from './Receipts'
 import { MenuButton, type MenuItem } from './MenuButton'
 import { heldKey, useAnswerNeed, useHeld } from '../phone/held'
@@ -202,6 +203,7 @@ export function ThreadPane({ sid }: { sid: string }) {
   // On a phone the side pane is a sheet over the conversation, open on demand.
   const [sheet, setSheet] = useState(false)
   const missing = useS((s) => s.missing[sid] === true)
+  const listHidden = useS((s) => s.listHidden)
   const sideHidden = useS((s) => s.sideHidden)
   const rows = useS((s) => s.rows)
   const sideInfo = useMemo(
@@ -389,7 +391,7 @@ export function ThreadPane({ sid }: { sid: string }) {
           HD,
           'h-auto min-h-12 flex-wrap whitespace-normal',
           // Room for the list's button, which a phone hides (BackToList stands in).
-          'in-data-[list=hidden]:in-data-[mode=t]:pl-12 max-[960px]:in-data-[list=hidden]:pl-12 max-[700px]:in-data-[list=hidden]:pl-4',
+          'in-data-[list=hidden]:pl-12 max-[700px]:in-data-[list=hidden]:pl-4',
         )}
       >
         <BackToList />
@@ -473,6 +475,7 @@ export function ThreadPane({ sid }: { sid: string }) {
             </Button>
           </Tip>
         )}
+        {listHidden && <NewThread className="max-[700px]:h-9" />}
         <InspectLink sid={sid} call={arrived?.call} seq={arrived?.at} />
         <MenuButton items={menu} />
       </div>

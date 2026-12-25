@@ -18,10 +18,13 @@ import { I } from './icons'
 import { InspectLink } from './InspectLink'
 import { TitleMk } from './Mark'
 import { oneLayer } from './one-layer'
+import { COMPOSER, IN, MEASURE } from './pane-classes'
 import { SettingsPickers } from './SettingsPickers'
 
-// Home (design 026 4.2): the box, then what waits for the person as small rows. A row opens the
-// conversation where it came from; its chevron opens the detail in place, where it can be answered.
+// Home (design 026 4.2): what waits for the person as small rows, and at the foot the box, placed
+// and drawn as a thread's is. A row opens the conversation where it came from; its chevron opens
+// the detail in place, where it can be answered. Home is also where a thread starts: New thread
+// (⌘⇧O, /new) lands here with the box focused.
 
 const ROW =
   'group/row flex min-h-10 w-full items-center gap-2 px-3.5 py-2 text-left outline-none'
@@ -43,22 +46,28 @@ export function Home() {
     !list.earlierMore &&
     !list.doneMore
   return (
-    <div className="bg-background animate-in fade-in-0 absolute inset-0 z-[2] overflow-y-auto px-10 pt-[max(8vh,2rem)] pb-[max(12vh,env(safe-area-inset-bottom))] duration-200 max-[700px]:px-4 max-[700px]:pt-12 max-[700px]:pb-8">
-      <div className="absolute top-2 left-2" data-phone-only="">
+    <div className={cn(IN, 'bg-background animate-in fade-in-0 absolute inset-0 z-[2] duration-200')}>
+      <div className="absolute top-2 left-2 z-[1]" data-phone-only="">
         <BackToList />
       </div>
-      <div className="mx-auto flex w-full max-w-160 flex-col gap-7">
-        {first && (
-          <h2 className="text-center text-xl font-semibold tracking-tight">
-            What are you working on?
-          </h2>
+      <div
+        className={cn(
+          MEASURE,
+          'flex min-h-0 flex-1 flex-col gap-7 overflow-y-auto pt-[max(8vh,2rem)] pb-6 max-[700px]:pt-12',
         )}
-        <Box />
-        <Receipts sid={null} className="w-full" />
+      >
         {first ? (
-          <Examples />
+          // No threads yet: a word and work to start with, just over the box.
+          <div className="mt-auto flex flex-col gap-3">
+            <h2 className="text-center text-xl font-semibold tracking-tight">
+              What are you working on?
+            </h2>
+            <Examples />
+          </div>
         ) : clear ? (
-          <Clear />
+          <div className="mt-auto">
+            <Clear />
+          </div>
         ) : (
           <>
             <Section title="Needs you" count={home.needsYou.length}>
@@ -69,7 +78,7 @@ export function Home() {
                   ))}
                 </div>
               ) : (
-                <p className="text-muted-foreground flex items-center gap-2 px-2 text-sm">
+                <p className="text-muted-foreground flex items-center gap-2 px-3.5 text-sm">
                   <span className="[&_svg]:size-4">{I.check}</span>
                   Nothing needs you.
                 </p>
@@ -93,14 +102,16 @@ export function Home() {
                 </div>
               </Section>
             )}
+            {surface.host.hotkey && (
+              <p className="text-muted-foreground/70 text-center text-xs">
+                From any other app: {surface.host.hotkey}.
+              </p>
+            )}
           </>
         )}
-        {!clear && surface.host.hotkey && (
-          <p className="text-muted-foreground/70 text-center text-xs">
-            From any other app: {surface.host.hotkey}.
-          </p>
-        )}
       </div>
+      <Receipts sid={null} />
+      <Box />
     </div>
   )
 }
@@ -147,8 +158,7 @@ function Box() {
       placeholder={
         target ? `Tell ${target.title || 'it'}…` : 'A question, a fix, or something bigger'
       }
-      rows={2}
-      className="w-full"
+      className={COMPOSER}
       // The start box is its composer: New lands in it.
       // eslint-disable-next-line jsx-a11y/no-autofocus
       autoFocus
@@ -203,7 +213,7 @@ export function Examples() {
     (a) => a.charAt(0).toUpperCase() + a.slice(1),
   )
   return (
-    <div className="-mt-3 flex flex-col gap-2">
+    <div className="flex flex-col gap-2">
       <p className="text-muted-foreground text-center text-sm">
         No need to say what kind of thing it is.
         {surface.host.hotkey && ` From any other app: ${surface.host.hotkey}.`}
