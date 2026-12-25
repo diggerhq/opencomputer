@@ -14,12 +14,15 @@ const record: SandboxRecord = {
 const records = { get: (id: string) => (id === 'r1' ? record : undefined) } as unknown as Records;
 const mounts = { workspace: () => '/data/people/p/sessions/T1-C1-1-1', registry: (_r: unknown, n: string) => `/data/people/p/wt/T1-C1-1-1/${n}` } as unknown as Mounts;
 
-function setup(answer: (call: number) => Promise<string>) {
-  const calls: { args: string[]; binds: unknown[] }[] = [];
+function setup(answer: (call: number, script: string) => Promise<string>) {
+  const calls: { script: string; args: string[]; binds?: unknown[]; in?: string }[] = [];
   const helper = (_person: string, binds: unknown[]): ScriptRunner => ({
-    run: async (_script: string, args: string[]) => (calls.push({ args, binds }), answer(calls.length)),
+    run: async (script: string, args: string[]) => (calls.push({ script, args, binds }), answer(calls.length, script)),
   }) as unknown as ScriptRunner;
-  const s = sandboxSnapshots({ records, mounts, helper, dir: mkdtempSync(path.join(tmpdir(), 'snapshots-')) });
+  const scripts = (id: string): ScriptRunner => ({
+    run: async (script: string, args: string[]) => (calls.push({ script, args, in: id }), answer(calls.length, script)),
+  }) as unknown as ScriptRunner;
+  const s = sandboxSnapshots({ records, mounts, helper, scripts, dir: mkdtempSync(path.join(tmpdir(), 'snapshots-')) });
   return { s, calls };
 }
 
@@ -42,7 +45,7 @@ describe('thread snapshots (work 183)', () => {
       { src: '/data/people/p/wt/T1-C1-1-1/alpha', dst: '/clones/alpha/.git/worktrees', ro: true },
       { src: '/data/people/p/wt/T1-C1-1-1/beta', dst: '/clones/beta/.git/worktrees', ro: true },
     ]);
-    expect(s.last('r1')).toMatchObject({ key: 'T1:C1:1.1', repos: { alpha: { ok: true, snapshot: 'abc' }, beta: { ok: false, error: 'fatal: no' } } });
+    expect(s.last('p', 'T1:C1:1.1')).toMatchObject({ key: 'T1:C1:1.1', repos: { alpha: { ok: true, snapshot: 'abc' }, beta: { ok: false, error: 'fatal: no' } } });
   });
 
   it('runs one at a time per thread, and once more for turns that ended meanwhile', async () => {
@@ -63,7 +66,31 @@ describe('thread snapshots (work 183)', () => {
       throw new ScriptError('ws-snapshot.sh', 1, 'gone', false);
     });
     await expect(s.turnEnded('r1')).resolves.toBeUndefined();
-    expect(s.last('r1')?.repos).toEqual({ alpha: { ok: false, error: expect.any(String) }, beta: { ok: false, error: expect.any(String) } });
+    expect(s.last('p', 'T1:C1:1.1')?.repos).toEqual({ alpha: { ok: false, error: expect.any(String) }, beta: { ok: false, error: expect.any(String) } });
     await expect(s.turnEnded('missing')).resolves.toBeUndefined();
+  });
+
+  it('restores a thread from its last snapshot: fetched in a helper, laid back in its container', async () => {
+    const { s, calls } = setup(async (_n, script) =>
+      script === 'ws-snapshot.sh' ? '1\tok\tabc\tdef\tsp/k\t0\n2\tok\tnone\t-\t-\t0\n'
+      : script === 'ws-restore-fetch.sh' ? 'alpha\tok\n'
+      : 'alpha\tok\tsp/k\tdef\n');
+    await s.turnEnded('r1');
+    const fresh = { ...record, id: 'r2' };
+    expect(await s.restore('r2', fresh, ['alpha', 'beta', 'gamma'])).toEqual(new Map([['alpha', 'restored on sp/k at def']]));
+    expect(calls.slice(1)).toEqual([
+      { script: 'ws-restore-fetch.sh', args: ['/workspace', 'T1-C1-1-1', 'alpha=abc'], binds: [{ src: '/data/people/p/sessions/T1-C1-1-1', dst: '/workspace' }] },
+      { script: 'ws-restore.sh', args: ['/workspace', 'T1-C1-1-1', 'alpha=abc:def:sp/k'], in: 'r2' },
+    ]);
+  });
+
+  it('restores nothing for a thread with no snapshot, and says why a fetch failed', async () => {
+    const { s, calls } = setup(async (_n, script) => (script === 'ws-snapshot.sh' ? '1\tok\tabc\tdef\tsp/k\t0\n2\tok\tabc\tdef\t-\t0\n' : 'alpha\tfailed\tno thread mirror\nbeta\tok\n'));
+    expect(await s.restore('r1', record, ['alpha'])).toEqual(new Map());
+    expect(calls).toEqual([]);
+    await s.turnEnded('r1');
+    const out = await s.restore('r1', record, ['alpha', 'beta']);
+    expect(out.get('alpha')).toBe('not restored: no thread mirror');
+    expect(calls.at(-1)).toMatchObject({ script: 'ws-restore.sh', args: ['/workspace', 'T1-C1-1-1', 'beta=abc:def:-'] });
   });
 });

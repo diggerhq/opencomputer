@@ -3,7 +3,7 @@
 // rewritten to (environment configuration, which the script keeps); its remote comes through the real credential
 // helper and a token socket served as the host serves the helpers'.
 import { execFile, execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
@@ -128,5 +128,49 @@ describe('ws-snapshot.sh', () => {
     expect(await get(['get'], 'threads-acct-acme-widgets-0123456789ab.git')).toBe('');
     expect(await get(['thread-mirror', 'acme/widgets', 'get'], 'memory-acct.git')).toBe('');
     expect(await get(['thread-mirror', 'acme/widgets', 'store'], 'threads-acct-acme-widgets-0123456789ab.git')).toBe('');
+  });
+});
+
+describe('ws-restore-fetch.sh and ws-restore.sh', () => {
+  const fetchScript = path.resolve('bin/ws-restore-fetch.sh');
+  const restoreScript = path.resolve('bin/ws-restore.sh');
+  const renv = { ...env, WS_CLONES: path.join(tmp, 'clones') };
+
+  it('bring a pruned worktree back as it was: branch at HEAD, the rest as changes not staged and untracked files', async () => {
+    rmSync(path.join(wt, '.gitattributes'), { force: true });
+    writeFileSync(path.join(wt, 'a.txt'), 'a\nagain\n');
+    const head = git(wt, 'rev-parse', 'HEAD');
+    const status = git(wt, 'status', '--porcelain');
+    const [repo] = Object.values(parseSnapshot(await snapshot(), ['widgets']));
+    const snap = (repo as { snapshot: string }).snapshot;
+    // The prune: the worktree, its branch and its commits that were never pushed go.
+    git(clone, 'worktree', 'remove', '--force', wt);
+    git(clone, 'branch', '-D', 'sp/k1');
+    git(clone, 'reflog', 'expire', '--expire=now', '--all');
+    git(clone, 'gc', '--quiet', '--prune=now');
+    expect(() => git(clone, 'cat-file', '-e', head)).toThrow();
+    // ws-add.sh: a new branch from the base.
+    git(clone, 'worktree', 'add', '--quiet', '-b', 'sp/k1', wt, 'main');
+
+    const fetched = (await run(fetchScript, [workspace, 'T1-C1-1-1', `widgets=${snap}`], { env: renv })).stdout;
+    expect(fetched).toBe('widgets\tok\n');
+    const restored = (await run(restoreScript, [workspace, 'T1-C1-1-1', `widgets=${snap}:${head}:sp/k1`], { env: base })).stdout;
+    expect(restored).toBe(`widgets\tok\tsp/k1\t${head}\n`);
+    expect(git(wt, 'rev-parse', 'HEAD')).toBe(head);
+    expect(git(wt, 'status', '--porcelain')).toBe(status.split('\n').filter((l) => !/\.env|node_modules|big\.bin|\.gitattributes/.test(l)).join('\n'));
+    expect(readFileSync(path.join(wt, 'a.txt'), 'utf8')).toBe('a\nagain\n');
+    expect(existsSync(path.join(wt, '.env'))).toBe(false);
+    expect(existsSync(path.join(workspace, '.oc-restore'))).toBe(false);
+  });
+
+  it('leave a worktree with changes as it is, and refuse a mirror that holds something else', async () => {
+    const head = git(wt, 'rev-parse', 'HEAD');
+    const snap = inMirror('rev-parse', 'refs/threads/T1-C1-1-1');
+    mkdirSync(path.join(workspace, '.oc-restore', 'widgets.git'), { recursive: true });
+    const out = (await run(restoreScript, [workspace, 'T1-C1-1-1', `widgets=${snap}:${head}:sp/k1`], { env: base })).stdout;
+    expect(out).toBe('widgets\tfailed\tthe worktree has changes; left as it is\n');
+    const wrong = (await run(fetchScript, [workspace, 'T1-C1-1-1', `widgets=${head}`], { env: renv })).stdout;
+    expect(wrong).toMatch(/^widgets\tfailed\tthe mirror has [0-9a-f]+ for this thread, not the snapshot recorded/);
+    expect(existsSync(path.join(workspace, '.oc-restore', 'widgets.git'))).toBe(false);
   });
 });

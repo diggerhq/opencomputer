@@ -5,7 +5,9 @@
 // pushed: that stays the person's call. What it gives the prune that comes
 // next (work 183, PR 4) is `state/snapshots/<id>.json`: when the last one
 // ran and what each repository's ended as, which a thread is never deleted
-// without.
+// without. The file is the thread's, `<person>/<thread>.json`, and outlives its
+// sandbox: a thread that comes back after the prune gets its worktrees back
+// from it (`restore`).
 //
 // Invariants:
 // - The host runs no git and reads no file a session wrote: the script runs in
@@ -51,9 +53,15 @@ export interface SnapshotsDeps {
   mounts: Mounts;
   /** `sandboxScripts.helperScripts`. */
   helper(person: string, binds: Bind[]): ScriptRunner;
-  /** `$SP_DATA/state/snapshots`. */
+  /** `sandboxScripts.sessionScripts`: the scripts in a thread's running container. */
+  scripts(id: string): ScriptRunner;
+  /** `$SP_DATA/state/snapshots`: `<person>/<thread>.json`, kept past the thread's sandbox, as restore needs it. */
   dir: string;
 }
+
+/** The first turn waits on it: the fetch is mostly what the clone lacks (alternates), a whole history at worst. */
+const RESTORE_FETCH_TIMEOUT_MS = 180_000;
+const RESTORE_TIMEOUT_MS = 120_000;
 
 export type SandboxSnapshots = ReturnType<typeof sandboxSnapshots>;
 
@@ -72,21 +80,26 @@ export function parseSnapshot(out: string, names: string[]): Record<string, Repo
 
 export function sandboxSnapshots(d: SnapshotsDeps) {
   mkdirSync(d.dir, { recursive: true, mode: 0o700 });
-  const file = (id: string) => path.join(d.dir, `${id}.json`);
+  const file = (person: string, key: string) => {
+    if (!/^[A-Za-z0-9._-]+$/.test(person) || person.startsWith('.')) throw new Error(`bad person: ${person}`);
+    return path.join(d.dir, person, `${safeKey(key)}.json`);
+  };
   /** Threads with a snapshot running, and whether a turn ended since it started. */
   const running = new Map<string, { again: string | undefined }>();
 
-  function read(id: string): SnapshotState | undefined {
+  function read(person: string, key: string): SnapshotState | undefined {
     try {
-      return JSON.parse(readFileSync(file(id), 'utf8')) as SnapshotState;
+      return JSON.parse(readFileSync(file(person, key), 'utf8')) as SnapshotState;
     } catch {
       return undefined;
     }
   }
 
-  function write(id: string, s: SnapshotState) {
-    writeFileSync(`${file(id)}.tmp`, JSON.stringify(s) + '\n', { mode: 0o600 });
-    renameSync(`${file(id)}.tmp`, file(id));
+  function write(s: SnapshotState) {
+    const f = file(s.person, s.key);
+    mkdirSync(path.dirname(f), { recursive: true, mode: 0o700 });
+    writeFileSync(`${f}.tmp`, JSON.stringify(s) + '\n', { mode: 0o600 });
+    renameSync(`${f}.tmp`, f);
   }
 
   /** One run for the record as it is now. Never rejects. */
@@ -108,15 +121,54 @@ export function sandboxSnapshots(d: SnapshotsDeps) {
       }
     }
     const s: SnapshotState = { key: r.key, person: r.person, turnAt, at: new Date().toISOString(), repos };
-    write(r.id, s);
+    write(s);
     const failed = Object.entries(repos).filter(([, x]) => !x.ok);
     if (failed.length) log.warn(`snapshot of thread ${r.key} (${r.person}): ${failed.map(([n, x]) => `${n}: ${(x as { error: string }).error}`).join('; ')}`);
     return s;
   }
 
+  /**
+   * Bring back what the thread's last snapshot holds into worktrees `names` that ws-add.sh just made (a thread whose
+   * workspace was pruned): the snapshot fetched from the mirror in a helper, then laid over HEAD in the thread's
+   * container (bin/ws-restore-fetch.sh, bin/ws-restore.sh). Resolves with what each repository with a snapshot came
+   * to; never rejects. A worktree with changes of its own is left as it is.
+   */
+  async function restore(id: string, r: SandboxRecord, names: string[]): Promise<Map<string, string>> {
+    const out = new Map<string, string>();
+    const last = read(r.person, r.key);
+    const want = names.flatMap((name) => {
+      const x = last?.repos[name];
+      return x?.ok && x.snapshot !== 'none' ? [{ name, ...x }] : [];
+    });
+    if (!want.length) return out;
+    const thread = safeKey(r.key);
+    try {
+      const binds: Bind[] = [{ src: d.mounts.workspace(r), dst: WORKSPACE }];
+      const fetched = rows(await d.helper(r.person, binds).run('ws-restore-fetch.sh', [WORKSPACE, thread, ...want.map((x) => `${x.name}=${x.snapshot}`)], { timeoutMs: RESTORE_FETCH_TIMEOUT_MS }));
+      for (const x of want) {
+        const [status, why] = fetched.get(x.name) ?? ['failed', 'no result'];
+        if (status !== 'ok') out.set(x.name, `not restored: ${why || 'failed'}`);
+      }
+      const ready = want.filter((x) => !out.has(x.name));
+      if (ready.length) {
+        const args = ready.map((x) => `${x.name}=${x.snapshot}:${x.head}:${x.branch ?? '-'}`);
+        const done = rows(await d.scripts(id).run('ws-restore.sh', [WORKSPACE, thread, ...args], { timeoutMs: RESTORE_TIMEOUT_MS }));
+        for (const x of ready) {
+          const [status, ...f] = done.get(x.name) ?? ['failed', 'no result'];
+          out.set(x.name, status === 'ok' ? `restored on ${f[0] === '-' ? 'a detached HEAD' : f[0]} at ${(f[1] ?? '').slice(0, 8)}` : `not restored: ${f[0] || 'failed'}`);
+        }
+      }
+    } catch (e) {
+      for (const x of want) if (!out.has(x.name)) out.set(x.name, `not restored: ${String((e as Error)?.message ?? e)}`);
+    }
+    for (const [name, what] of out) (what.startsWith('restored') ? log.info : log.warn)(`snapshot of thread ${r.key} (${r.person}), ${name}: ${what}`);
+    return out;
+  }
+
   return {
-    /** The last snapshot of this sandbox, or undefined when none ran. */
+    /** The last snapshot of this person's thread, or undefined when none ran. */
     last: read,
+    restore,
     /**
      * A turn of the thread with this sandbox id ended: snapshot it now, or once the one running is written. Resolves
      * when the runs this call started are written (at once when one was running); never rejects.
