@@ -1,4 +1,4 @@
-import type { NeedRow, ProposalRow, ResultRow, SessionRow } from '@opencomputer/sdk/computer'
+import type { ApiEvent, NeedRow, Pending, ProposalRow, ResultRow, SessionRow } from '@opencomputer/sdk/computer'
 import { mergeable } from './pulls'
 import type { ThreadView } from './views'
 
@@ -48,4 +48,24 @@ export function agedSummary(session: SessionRow, now = Date.now()): boolean {
   if (!(now - at >= HOUR)) return false
   if (session.status === 'running' || session.status === 'starting') return true
   return Date.parse(session.lastTurn?.endedAt ?? '') - at > SAME_TURN
+}
+
+/**
+ * Whether the person has written since the agent last wrote or confirmed the summary: then what it
+ * says is from before their message, and it waits for the agent instead of standing as current.
+ * Counted: a message being sent or waiting in the inbox, and one received after the summary's time.
+ * Not counted: what the platform or another agent passes to the thread, and a message refused.
+ */
+export function summaryBehind(session: SessionRow, events: readonly ApiEvent[], pending: readonly Pending[]): boolean {
+  if (pending.some((p) => (p.kind === 'turn' || p.kind === 'session') && p.sessionId === session.id)) return true
+  if (session.inbox.some((i) => i.kind === 'turn' && !i.error && !i.by.startsWith('agent:') && i.by !== 'platform')) return true
+  const at = session.page?.at
+  if (!at) return false
+  for (let i = events.length - 1; i >= 0; i--) {
+    const e = events[i]
+    if (e.createdAt <= at) break
+    if (e.type !== 'message.received' || e.actor?.via === 'platform' || e.actor?.id === 'platform' || e.actor?.via === 'agent') continue
+    return true
+  }
+  return false
 }

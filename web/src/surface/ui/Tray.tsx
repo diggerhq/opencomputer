@@ -4,7 +4,7 @@ import { Button } from '@/components/ui/button'
 import { Kbd } from '@/components/ui/kbd'
 import { cn } from '@/lib/utils'
 import { useS, useSurface } from '../hooks'
-import { agedSummary, type NextStep } from '../store/next-step'
+import { agedSummary, summaryBehind, type NextStep } from '../store/next-step'
 import { pullAt, pullNumber, refusalOf } from '../store/pulls'
 import { threadView, type ThreadView } from '../store/views'
 import { ago } from './day-label'
@@ -18,8 +18,9 @@ import { Tip } from './Tip'
 // someone who comes back need not ask, and the one next step. The agent writes the summary and the
 // replies; questions, Merge, Done and the state of what is linked come from the records.
 //
-// It shares the input's left edge. While the person types it is one line: the question being
-// answered, or the summary's opening.
+// It shares the input's left edge, and stays whole while the person types: it is what they answer.
+// Once they send, the summary and the suggested replies are from before their message: they wait
+// for the agent to write or confirm the summary again. Questions, Merge and Done stay, from records.
 
 // ---- text ----
 
@@ -286,46 +287,24 @@ function Step({ step, thread, onTurn, inset }: { step: NextStep; thread: ThreadV
 // ---- the tray ----
 
 // The composer's frame is padded for the input; the tray fills it to the edges.
+const NO_EVENTS: never[] = []
 const FRAME = 'bg-[color-mix(in_oklab,var(--card),var(--foreground)_2.5%)] text-reading @container relative -mx-1.5 -mt-1.5 rounded-t-[11px] border-b'
 
-export function Tray({ thread, step, draftKey, onTurn }: { thread: ThreadView; step: NextStep | null; draftKey: string; onTurn: (needId: string) => void }) {
+export function Tray({ thread, step: next, onTurn }: { thread: ThreadView; step: NextStep | null; onTurn: (needId: string) => void }) {
   const surface = useSurface()
   const page = thread.session.page
   const mine = useS((s) => s.me === thread.session.owner.id)
-  const draft = useS((s) => s.drafts[draftKey] ?? '')
-  // A draft from an earlier visit is not typing: whoever comes back sees the whole of it first.
-  const [found] = useState(draft)
-  const typing = !!draft.trim() && draft !== found
-  // Opened again while typing, until the draft is sent or cleared.
-  const [held, setHeld] = useState(false)
-  if (held && !typing) setHeld(false)
+  const events = useS((s) => (s.convos[thread.id]?.loaded && s.convos[thread.id]?.events) || NO_EVENTS)
+  const pending = useS((s) => s.pending)
+  const behind = summaryBehind(thread.session, events, pending)
+  const step = behind && next?.kind === 'replies' ? null : next
   // With little room a long one shows its opening until asked.
   const [all, setAll] = useState(false)
   const id = useId()
 
-  const summary = page && !page.hiddenAt ? page.summary : null
+  const summary = page && !page.hiddenAt && !behind ? page.summary : null
   const blocks = useMemo(() => (summary ? parseSummary(summary) : []), [summary])
   if (!blocks.length && !step) return null
-
-  const first = blocks[0]?.kind === 'text' ? blocks[0].text : null
-  const line = step?.kind === 'need' ? step.need.what : (first ?? (step?.kind === 'proposal' ? step.proposal.what : null))
-  if (typing && !held && line)
-    return (
-      <section aria-label="Where it stands" className={FRAME} data-tray="folded">
-        <button
-          type="button"
-          aria-expanded={false}
-          title="Show all of it"
-          className="text-muted-foreground hover:text-foreground focus-visible:focus-ring flex w-full items-center gap-2 rounded-t-[inherit] px-4 py-2 text-left text-sm leading-6 outline-none pointer-coarse:min-h-11"
-          // The box keeps the focus, and the person their place in it.
-          onPointerDown={(e) => e.preventDefault()}
-          onClick={() => setHeld(true)}
-        >
-          <span className="min-w-0 flex-1 truncate">{plain(line.replace(/\s*\n\s*/g, ' '))}</span>
-          <span aria-hidden className="text-faint rotate-180">{I.chev}</span>
-        </button>
-      </section>
-    )
 
   const putAway = (e: React.MouseEvent) => {
     surface.dismissPage(thread.id, {
