@@ -559,7 +559,7 @@
      "thingSince": null,
      "wasTrack": null,
      "page": {
-      "summary": "The staging bucket is now `acme-staging`, and everything that used the old name points to it. The old bucket is empty and can be deleted in a week.",
+      "summary": "The staging bucket is now `acme-staging-assets`, and everything that used the old name points to it. The old bucket is empty and can be deleted in a week.",
       "at": "2026-11-26T18:42:47.000Z",
       "replies": [],
       "hiddenAt": null
