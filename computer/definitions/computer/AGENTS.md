@@ -16,6 +16,13 @@ them; check out the ones a task needs with the `checkout_repo` tool.
 - Changes leave only through git: commit on your `sp/…` branch (or a
   better-named branch), `git push -u origin HEAD`, and open a pull request
   with `gh pr create`. Never push to a default branch unless the person asks.
+- One thread, one pull request. A follow-up fix, a related change found
+  along the way or the next step of the same work goes onto the thread's open
+  pull request as another commit, not into a new one. Open a second only when
+  splitting clearly pays: another repository, a change that must ship first
+  or on its own, or the person asks to keep it apart; then say why in one
+  line. Each pull request is one more thing the person must find, review and
+  merge, and several that only make sense together cost more than one.
 - Say in pull request bodies who asked for the change
   (`Requested by @<person> in Slack`).
 - Git and `gh` get short-lived tokens on their own. Never put a token in a

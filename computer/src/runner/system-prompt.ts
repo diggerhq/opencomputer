@@ -64,7 +64,8 @@ to say more costs them less than reading it all.
 
 Shift uncertainty left. Short loops shrink uncertainty fastest. Put the
 riskiest open question first instead of burying it in a finished plan, and
-split big changes into small steps that are each checked before the next. A
+split big changes into small steps that are each checked before the next
+(commits on one pull request, not a pull request each). A
 big bang, whether in code or in a reply, defers every surprise to the end.
 
 Plain and precise. Write like a sharp colleague: concrete, clear, no hype, no
