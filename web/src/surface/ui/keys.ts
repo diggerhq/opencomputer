@@ -24,6 +24,21 @@ const empty = (t: HTMLElement) =>
     ? t.value === ''
     : EditorView.findFromDOM(t)?.state.doc.length === 0
 
+// Keys that scroll. The browser does the scrolling, at its own pace and with key
+// repeat; it only needs the focus where the reading is.
+const READING = ['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End']
+
+// The conversation, when nothing else has the keys: no field, control, menu or
+// sheet. A row in the list keeps the focus after a click, and arrows mean
+// nothing there, so from it they read too.
+const conversation = (root: HTMLElement, surface: Surface): HTMLElement | null => {
+  const s = surface.get()
+  if (s.palette || s.keysSheet || s.loc.result) return null
+  const at = document.activeElement
+  if (at && at !== document.body && !at.closest('[data-slot=surface-list]')) return null
+  return root.querySelector<HTMLElement>('[data-conversation]')
+}
+
 export function bindKeys(root: HTMLElement, surface: Surface): () => void {
   const plain = (fn: (e: KeyboardEvent) => void) => (e: KeyboardEvent) => {
     if (typing(e) || e.metaKey || e.ctrlKey || e.altKey) return
@@ -70,9 +85,23 @@ export function bindKeys(root: HTMLElement, surface: Surface): () => void {
     const r = t?.results.find((x) => x.type === 'pr' || x.type === 'changes')
     if (r) surface.openResult(r)
   }
+  const read = () => conversation(root, surface)?.focus({ preventScroll: true })
   return tinykeys(
     window,
     {
+      ...Object.fromEntries(READING.map((k) => [k, read])),
+      // From reading to answering.
+      Enter: (e) => {
+        const at = document.activeElement
+        const sid = surface.get().loc.thread
+        if (!sid || e.defaultPrevented) return
+        if (at !== document.body && !at?.matches('[data-conversation]')) return
+        if (at === document.body && !conversation(root, surface)) return
+        const box = root.querySelector<HTMLElement>(`[data-draft="t:${sid}"]`)
+        if (!box) return
+        e.preventDefault()
+        box.focus()
+      },
       j: plain(() => move(1)),
       k: plain(() => move(-1)),
       '$mod+Shift+o': mod(() => surface.openStart()),

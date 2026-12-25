@@ -16,7 +16,9 @@
 /* Self-hosted brand fonts — latin subset only (the dashboard is latin-only for
    now). Explicit @font-face instead of the full package CSS so the build does
    not bundle the cyrillic / greek / latin-ext / vietnamese subsets or the
-   unused italic / optical-size variants. */
+   unused optical-size variants. Only Inter has its italic: text read in a
+   conversation is set in it, and the browser fetches a face when it first
+   draws a letter in it. */
 @font-face {
   font-family: 'Geist Variable';
   font-style: normal;
@@ -41,6 +43,14 @@
   font-display: swap;
   font-weight: 100 900;
   src: url('@fontsource-variable/inter/files/inter-latin-wght-normal.woff2')
+    format('woff2-variations');
+}
+@font-face {
+  font-family: 'Inter Variable';
+  font-style: italic;
+  font-display: swap;
+  font-weight: 100 900;
+  src: url('@fontsource-variable/inter/files/inter-latin-wght-italic.woff2')
     format('woff2-variations');
 }
 

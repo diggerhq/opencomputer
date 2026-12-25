@@ -8,7 +8,7 @@ import { computerQueryKey, getComputer } from '@/managed-agents/computer-api'
 import { exampleAsks } from '@/managed-agents/computer-state'
 import { trackSuggestionUsed } from '@/managed-agents/computer-analytics'
 import { Receipts } from './Receipts'
-import { useHome, useList, useS, useSurface } from '../hooks'
+import { useHome, useList, useS, useSurface, useWorkingCount } from '../hooks'
 import { askLine, failureLine, ixOf } from '../store/views'
 import { choices } from './ask-choices'
 import { BackToList } from './BackToList'
@@ -16,7 +16,7 @@ import { Composer } from './Composer'
 import { ago } from './day-label'
 import { I } from './icons'
 import { InspectLink } from './InspectLink'
-import { Mk } from './Mark'
+import { TitleMk } from './Mark'
 import { oneLayer } from './one-layer'
 import { SettingsPickers } from './SettingsPickers'
 
@@ -30,23 +30,36 @@ const LIST = 'divide-border/50 divide-y'
 export function Home() {
   const surface = useSurface()
   const home = useHome()
-  const empty =
+  const list = useList()
+  const clear =
     !home.needsYou.length && !home.suggested.length && !home.toLookAt.length
+  // The question and the examples are for a person with no threads yet. For
+  // anyone else, nothing waiting is one line.
+  const first =
+    clear &&
+    !list.things.length &&
+    !list.loose.length &&
+    !list.earlier.length &&
+    !list.done.length &&
+    !list.earlierMore &&
+    !list.doneMore
   return (
     <div className="bg-background animate-in fade-in-0 absolute inset-0 z-[2] overflow-y-auto px-10 pt-[max(8vh,2rem)] pb-[max(12vh,env(safe-area-inset-bottom))] duration-200 max-[700px]:px-4 max-[700px]:pt-12 max-[700px]:pb-8">
       <div className="absolute top-2 left-2" data-phone-only="">
         <BackToList />
       </div>
       <div className="mx-auto flex w-full max-w-160 flex-col gap-7">
-        {empty && (
+        {first && (
           <h2 className="text-center text-xl font-semibold tracking-tight">
             What are you working on?
           </h2>
         )}
         <Box />
         <Receipts sid={null} className="w-full" />
-        {empty ? (
+        {first ? (
           <Examples />
+        ) : clear ? (
+          <Clear />
         ) : (
           <>
             <Section title="Needs you" count={home.needsYou.length}>
@@ -83,13 +96,25 @@ export function Home() {
             )}
           </>
         )}
-        {!empty && surface.host.hotkey && (
+        {!clear && surface.host.hotkey && (
           <p className="text-muted-foreground/70 text-center text-xs">
             From any other app: {surface.host.hotkey}.
           </p>
         )}
       </div>
     </div>
+  )
+}
+
+const COUNT = ['', 'One thread is', 'Two threads are', 'Three threads are', 'Four threads are', 'Five threads are', 'Six threads are', 'Seven threads are', 'Eight threads are', 'Nine threads are']
+
+// A cleared desk: nothing waits, and what goes on without the person.
+function Clear() {
+  const n = useWorkingCount()
+  return (
+    <p className="text-muted-foreground text-center text-sm">
+      Nothing needs you.{n > 0 && ` ${COUNT[n] ?? `${n} threads are`} working.`}
+    </p>
   )
 }
 
@@ -228,7 +253,7 @@ function Row(props: {
           onClick={props.onOpen}
           className="focus-visible:focus-ring flex min-w-0 flex-1 items-center gap-2.5 rounded-sm text-left outline-none"
         >
-          <Mk mark={props.mark} small />
+          <TitleMk mark={props.mark} small />
           <span className="min-w-0 flex-1">
             <span className="block truncate text-sm font-medium">
               {props.text}

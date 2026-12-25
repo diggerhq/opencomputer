@@ -296,6 +296,14 @@ export function underView(rows: Rows, me: string, sid: string): UnderView {
   return view
 }
 
+// How many of the person's open threads are working now, at any depth.
+export function workingCount(rows: Rows, me: string): number {
+  const count = (ts: readonly ThreadView[]): number =>
+    ts.reduce((n, t) => n + (derive.isWorking(t.session) ? 1 : 0) + count(underView(rows, me, t.id).open), 0)
+  const l = derive.listOf(ixOf(rows), me)
+  return count(views(rows, me, l.things)) + count(views(rows, me, l.loose))
+}
+
 // The open threads a message can go to, by last activity, each with the ones under it, but for `but`.
 // `nested`: a thread it is under is listed above it, which `but` is not.
 export function placesView(rows: Rows, me: string, l: ListView, but: string | null): (ThreadView & { nested: boolean })[] {

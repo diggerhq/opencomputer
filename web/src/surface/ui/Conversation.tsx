@@ -39,6 +39,7 @@ import { AskBlock } from './AskBlock'
 import { MessageAttachments, SessionScope } from './Attachments'
 import { FileItem } from './FileItem'
 import { I } from './icons'
+import { copyFrom } from './copy'
 import { at, following, type Seen } from './follow'
 import { Mk } from './Mark'
 import { MEASURE } from './pane-classes'
@@ -149,7 +150,7 @@ function Fixes({ fix }: { fix: Fix }) {
 
 // Inside a fold: a step's arguments read as plain mono, not as chips.
 const FOLD_BODY =
-  'flex flex-col gap-1.5 border-l pl-3.5 [&_code]:bg-transparent [&_code]:p-0 [&_code]:text-foreground'
+  'mt-1.5 ml-1.5 flex flex-col gap-1.5 border-l pl-3.5 [&_code]:bg-transparent [&_code]:p-0 [&_code]:text-foreground'
 
 // One fixed slot for a row's status icon, so the small working dot and the
 // chevron or check that replaces it take the same room and the text holds still.
@@ -157,6 +158,17 @@ const SLOT = 'flex size-3.5 flex-none items-center justify-center'
 
 const FOLD =
   'group text-muted-foreground hover:text-foreground focus-visible:text-foreground flex max-w-full min-w-0 items-center gap-1.5 rounded-sm text-meta outline-none'
+
+// Marks hang in the margin: in a pane with room beside the measure, a bullet, a
+// number, a chevron or a dot sits left of the text's edge, and every line of
+// text starts on it. Without the room they stay inside the text.
+const HANG = {
+  marks: '@min-[49rem]:[--marks:0rem]',
+  fold: '@min-[49rem]:-ml-5',
+  body: '@min-[49rem]:-ml-[0.8125rem] @min-[49rem]:pl-3',
+  live: '@min-[49rem]:-ml-5.5',
+  steps: 'pl-5 @min-[49rem]:pl-0',
+}
 
 function StepLine({ step }: { step: Step }) {
   return (
@@ -272,7 +284,7 @@ function LiveWork({ item }: { item: Extract<Item, { kind: 'work' }> }) {
           : 'Starting'
   return (
     <div className="max-w-180" data-live="running">
-      <div className="text-meta flex h-6 items-center gap-2">
+      <div data-nocopy="" className={cn('text-meta flex h-6 items-center gap-2', HANG.live)}>
         <span className={SLOT}>
           <Mk mark="working" small />
         </span>
@@ -284,7 +296,7 @@ function LiveWork({ item }: { item: Extract<Item, { kind: 'work' }> }) {
           {liveClock(Number.isNaN(elapsed) ? 0 : elapsed)}
         </span>
       </div>
-      <div className="mt-1.5 flex flex-col gap-1.5 pl-5">
+      <div className={cn('mt-1.5 flex flex-col gap-1.5', HANG.steps)}>
         {item.entries.length === 0 ? (
           <div className="text-muted-foreground text-meta">Starting</div>
         ) : (
@@ -327,7 +339,7 @@ function SettledWork({ item }: { item: Extract<Item, { kind: 'work' }> }) {
     !item.settled && now?.kind === 'step' && now.status === 'running'
   return (
     <Collapsible className="-my-1 max-w-180">
-      <CollapsibleTrigger className={FOLD}>
+      <CollapsibleTrigger className={cn(FOLD, HANG.fold)}>
         <span className={SLOT}>
           {running ? (
             <Mk mark="working" small />
@@ -340,7 +352,7 @@ function SettledWork({ item }: { item: Extract<Item, { kind: 'work' }> }) {
           <span className={cn(WARN, 'flex-none')}>· {failed} failed</span>
         )}
       </CollapsibleTrigger>
-      <CollapsibleContent className={cn(FOLD_BODY, 'mt-1.5 ml-1.5')}>
+      <CollapsibleContent className={cn(FOLD_BODY, HANG.body)}>
         {item.entries.map((en) => (
           <EntryView key={en.key} entry={en} />
         ))}
@@ -506,7 +518,7 @@ function Reply({
     return () => last?.classList.remove('caret-end')
   }, [shown, streaming])
   return (
-    <div ref={ref} className={fades ? 'oc-reveal max-w-180' : 'max-w-180'}>
+    <div ref={ref} className={cn('max-w-180', HANG.marks, fades && 'oc-reveal')}>
       <Rich text={shown} size="reading" />
     </div>
   )
@@ -842,6 +854,7 @@ type Row = { key: string; day?: string; item?: Item }
 function DayLine({ at, fresh }: { at: string; fresh?: boolean }) {
   return (
     <div
+      data-nocopy=""
       className={cn(
         'text-faint after:bg-border text-meta flex max-w-180 items-center gap-3 font-medium after:h-px after:flex-1 after:content-[\'\']',
         fresh && 'animate-in fade-in-0 duration-300',
@@ -1077,11 +1090,14 @@ function Transcript(props: {
       <div className="relative flex min-h-0 flex-1 flex-col">
         <div
           className={cn(
-            'scroll-edges flex min-h-0 w-full min-w-0 flex-1 [scrollbar-width:thin] flex-col gap-4 overflow-x-hidden overflow-y-auto pt-6 pb-8 [overflow-anchor:none]',
+            'scroll-edges flex min-h-0 w-full min-w-0 flex-1 outline-none [scrollbar-width:thin] flex-col gap-4 overflow-x-hidden overflow-y-auto pt-6 pb-8 [overflow-anchor:none]',
             MEASURE,
           )}
           id={id}
           data-conversation
+          // Takes the focus from the reading keys (keys.ts), not from Tab.
+          tabIndex={-1}
+          onCopy={copyFrom}
           ref={ref}
           onScroll={onScroll}
         >
@@ -1092,6 +1108,7 @@ function Transcript(props: {
             <div
               className="text-faint text-meta flex-none self-center"
               data-earlier
+              data-nocopy=""
             >
               Earlier messages
             </div>

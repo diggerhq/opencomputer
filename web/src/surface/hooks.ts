@@ -5,7 +5,7 @@ import { sentItems } from './store/routes'
 import type { State } from './store/surface-state'
 import type { Surface } from './store/surface-store'
 import { answeredWords, buildTranscript, opLines, unsent, type Item } from './store/transcript'
-import { homeView, listView, threadView, underView, type ListView, type ThreadView, type UnderView } from './store/views'
+import { homeView, listView, threadView, underView, workingCount, type ListView, type ThreadView, type UnderView } from './store/views'
 
 // How components read the store: selectors, never a fetch (spec 26.2).
 
@@ -24,6 +24,8 @@ export function useS<T>(select: (s: State) => T): T {
 export const useList = (): ListView => useS((s) => listView(s.rows, s.me, s.counts))
 
 export const useHome = (): derive.HomeView => useS((s) => homeView(s.rows, s.me))
+
+export const useWorkingCount = (): number => useS((s) => workingCount(s.rows, s.me))
 
 export const useThread = (sid: string | null): ThreadView | undefined =>
   useS((s) => (sid ? threadView(s.rows, s.me, sid) : undefined))

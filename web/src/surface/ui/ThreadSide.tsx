@@ -10,7 +10,7 @@ import type { SideOf } from './side-of'
 import { DeviceLabel, DevicePanel } from './DevicePanel'
 import { DocView } from './DocView'
 import { I } from './icons'
-import { Mk } from './Mark'
+import { TitleMk } from './Mark'
 import { MergeButton } from './MergeButton'
 import { DRAG } from './pane-classes'
 import { pullRef, resultDetail, resultTitle } from './result-text'
@@ -25,6 +25,8 @@ import { Tip } from './Tip'
 const HEAD = 'text-muted-foreground px-2 pt-3 pb-1 text-xs font-medium'
 const ROW =
   'hover:bg-row-hover focus-visible:bg-row-hover flex min-h-8 w-full min-w-0 items-center gap-2 rounded-md px-2 py-1 text-left text-sm outline-none'
+
+const MARK = 'w-2.5 justify-center'
 
 export function ThreadSide({
   thread,
@@ -238,9 +240,7 @@ function Child({ t, end }: { t: ThreadView; end?: ReactNode }) {
   return (
     <span className="flex min-w-0 items-center gap-1">
       <button type="button" className={cn(ROW, 'flex-1')} onClick={() => surface.openThread(t.id)} data-mark={t.mark ?? ''}>
-        <span className="flex w-2.5 flex-none justify-center">
-          <Mk mark={t.mark} small />
-        </span>
+        <TitleMk mark={t.mark} small className={cn(MARK, !(t.under || t.line) && 'self-center')} />
         <span className="min-w-0 flex-1">
           <span className={cn('block truncate', t.unread && 'font-semibold', t.done && 'text-muted-foreground')}>{t.title}</span>
           {(t.under || t.line) && (
@@ -265,9 +265,11 @@ function Need({ r, here }: { r: derive.NeedsYouRow; here: string }) {
       className={ROW}
       onClick={() => surface.openThread(r.threadId, { at: r.atSeq, call: r.atCall })}
     >
-      <span className="flex w-2.5 flex-none justify-center">
-        <Mk mark={r.kind === 'failure' ? 'failed' : 'needs'} small />
-      </span>
+      <TitleMk
+        mark={r.kind === 'failure' ? 'failed' : 'needs'}
+        small
+        className={cn(MARK, r.threadId === here && 'self-center')}
+      />
       <span className="min-w-0 flex-1">
         <span className="block truncate">{text}</span>
         {r.threadId !== here && (

@@ -26,6 +26,20 @@ export function advance(text: string, shown: number, dt: number): number {
   return next
 }
 
+// Chinese and Japanese set no spaces: a word may end after any character.
+const WORD_END = /[\s\u3000-\u30ff\u3400-\u9fff\uff00-\uffef]/
+/** The longest run held back as one word: a URL or a hash longer than this is shown as it comes. */
+export const LONGEST_WORD = 40
+/** Text that stops for this long is shown to its end, even inside a word. */
+export const PAUSE_MS = 400
+
+/** Where the last whole word at or before `shown` ends, so no word is seen half written. */
+export function wholeWords(text: string, shown: number): number {
+  for (let i = shown; i > 0 && shown - i < LONGEST_WORD; i--)
+    if (WORD_END.test(text[i - 1])) return i
+  return shown < LONGEST_WORD ? 0 : shown
+}
+
 /** Where a reveal starts: a short stream from the start, a long one (opened mid-stream) as it is. */
 export function startAt(text: string, streaming: boolean): number {
   return streaming && text.length <= 240 ? 0 : text.length
@@ -45,6 +59,8 @@ export function useRevealedText(text: string, streaming: boolean): string {
   )
   // Where the frame loop is, between renders (it draws only every STEP_MS).
   const at = useRef(shown)
+  // What a pause has shown to its end already: never taken back.
+  const [paused, setPaused] = useState(0)
 
   const instant =
     !streaming ||
@@ -83,7 +99,14 @@ export function useRevealedText(text: string, streaming: boolean): string {
     return () => cancelAnimationFrame(raf)
   }, [text, instant])
 
-  return instant ? text : text.slice(0, shown)
+  useEffect(() => {
+    if (instant) return
+    const t = setTimeout(() => setPaused(text.length), PAUSE_MS)
+    return () => clearTimeout(t)
+  }, [text, instant])
+
+  if (instant) return text
+  return text.slice(0, Math.max(Math.min(paused, shown), wholeWords(text, shown)))
 }
 
 /** A message this new when first drawn arrived while the thread was open: it fades in. */
