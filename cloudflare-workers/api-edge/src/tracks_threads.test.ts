@@ -579,10 +579,24 @@ describe("the Mac app's sign-in: PKCE, refresh, devices", () => {
     // The refresh rotates.
     const refreshed = await worker.fetch(tokenRequest({ grant_type: "refresh_token", refresh_token: tokens.refresh_token }), env, ctx());
     expect(refreshed.status).toBe(200);
-    const next = (await refreshed.json()) as { access_token: string; refresh_token: string; device_id: string };
-    expect(next.device_id).toBe(tokens.device_id);
-    expect(next.refresh_token).not.toBe(tokens.refresh_token);
-    expect((await worker.fetch(tokenRequest({ grant_type: "refresh_token", refresh_token: tokens.refresh_token }), env, ctx())).status).toBe(400);
+    const lost = (await refreshed.json()) as { access_token: string; refresh_token: string; device_id: string };
+    expect(lost.device_id).toBe(tokens.device_id);
+    expect(lost.refresh_token).not.toBe(tokens.refresh_token);
+
+    // That reply never arrived (the laptop slept): the old token still works,
+    // as often as it takes, and the token that was lost does not.
+    const refresh = (refresh_token: string) => worker.fetch(tokenRequest({ grant_type: "refresh_token", refresh_token }), env, ctx());
+    expect((await refresh(tokens.refresh_token)).status).toBe(200);
+    const retried = await refresh(tokens.refresh_token);
+    expect(retried.status).toBe(200);
+    const received = (await retried.json()) as typeof lost;
+    expect((await refresh(lost.refresh_token)).status).toBe(400);
+
+    // Once the replacement is used, the old one is spent.
+    const used = await refresh(received.refresh_token);
+    expect(used.status).toBe(200);
+    const next = (await used.json()) as typeof lost;
+    expect((await refresh(tokens.refresh_token)).status).toBe(400);
 
     // Live's check knows the device and its token.
     const liveCheck = async (body: { check?: string[]; token?: string }) => {
