@@ -55,6 +55,7 @@ export function Option({
   onPick,
   mark,
   aside,
+  className,
   children,
 }: {
   id: string
@@ -62,6 +63,7 @@ export function Option({
   onPick: () => void
   mark: ReactNode
   aside?: ReactNode
+  className?: string
   children: ReactNode
 }) {
   const ref = useRef<HTMLDivElement>(null)
@@ -83,6 +85,7 @@ export function Option({
       className={cn(
         'flex min-h-10 cursor-default items-center gap-3 rounded-lg px-3 py-2 text-sm select-none max-[700px]:min-h-12',
         on ? 'bg-row-selected text-strong' : 'hover:bg-row-hover',
+        className,
       )}
     >
       <span className="text-muted-foreground flex size-4 flex-none items-center justify-center [&_svg]:size-4">{mark}</span>
