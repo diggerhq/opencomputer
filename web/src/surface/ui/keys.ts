@@ -107,6 +107,10 @@ export function bindKeys(root: HTMLElement, surface: Surface): () => void {
       k: plain(() => move(-1)),
       '$mod+Shift+o': mod(() => startThread(surface)),
       '$mod+Shift+h': mod(() => surface.openHome()),
+      '$mod+Shift+l': mod(() => {
+        const sid = surface.get().loc.thread
+        if (sid) surface.copyLink({ thread: sid })
+      }),
       '$mod+k': (e) => {
         e.preventDefault()
         surface.setPalette(!surface.get().palette)

@@ -3,7 +3,7 @@ import type { derive } from '@opencomputer/sdk/computer'
 import { Button } from '@/components/ui/button'
 import { Kbd } from '@/components/ui/kbd'
 import { cn } from '@/lib/utils'
-import { useS, useSurface, useUnder } from '../hooks'
+import { useHighlights, useS, useSurface, useUnder } from '../hooks'
 import { SIDE_WIDTH } from '../store/surface-state'
 import { askLine, failureLine, type ThreadView } from '../store/views'
 import { foldMade, type SideOf } from './side-of'
@@ -234,7 +234,41 @@ function Sections({ thread, side }: { thread: ThreadView; side: SideOf }) {
           {allOpen && hidden.map((m) => <Made key={m.result.id} m={m} page={thread.id} />)}
         </Section>
       )}
+      <Highlights sid={thread.id} />
     </div>
+  )
+}
+
+// The passages highlighted in this thread (work 194), each a way to its place.
+function Highlights({ sid }: { sid: string }) {
+  const surface = useSurface()
+  const rows = useHighlights(sid)
+  if (!rows.length) return null
+  return (
+    <Section title="Highlights">
+      {rows.map((h) => (
+        <span key={h.id} className="group/hl relative flex min-w-0 items-center">
+          <button
+            type="button"
+            data-side-highlight
+            className={cn(ROW, 'flex-1 group-hover/hl:pr-8')}
+            onClick={() => surface.openThread(sid, { at: h.atSeq, call: null, q: h.passage })}
+          >
+            <span className="grid size-3.5 flex-none place-items-center [&>span]:size-2">{I.swatch}</span>
+            <span className="min-w-0 flex-1 truncate">{h.passage}</span>
+          </button>
+          <button
+            type="button"
+            aria-label="Remove highlight"
+            title="Remove highlight"
+            className="text-faint hover:text-foreground focus-visible:focus-ring absolute right-1.5 grid size-6 place-items-center rounded-md opacity-0 outline-none group-hover/hl:opacity-100 focus-visible:opacity-100"
+            onClick={() => surface.highlight(sid, h.atSeq, h.passage, false)}
+          >
+            {I.x}
+          </button>
+        </span>
+      ))}
+    </Section>
   )
 }
 

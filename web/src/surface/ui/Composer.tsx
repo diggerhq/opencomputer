@@ -5,6 +5,7 @@ import { useS, useSurface } from '../hooks'
 import { AttachButton, DraftChips } from './Attachments'
 import { useFileDrop } from './file-drop'
 import { I } from './icons'
+import { threadRef } from '../store/passage'
 import { MarkdownInput } from './MarkdownInput'
 import { Tip } from './Tip'
 
@@ -105,6 +106,7 @@ export function Composer({
           send()
         }}
         onFiles={canAttach ? attach : undefined}
+        linkName={(url) => surface.get().rows.session.get(threadRef(url)?.id ?? '')?.title ?? null}
       />
       <DraftChips draftKey={draftKey} ids={ids} />
       <div className="flex items-center gap-1">

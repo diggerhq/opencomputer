@@ -74,6 +74,8 @@ const KEYS: [string, string[]][] = [
   ['Done', ['⌘E']],
   ['Merge the pull request, when a thread suggests done', ['⌘⇧M']],
   ['Undo', ['⌘Z']],
+  ['Copy a link to the open thread', ['⌘⇧L']],
+  ['Selected text: highlight, copy a link, look at this', ['H', 'C', 'L']],
   ['Review changes', ['Space']],
   ['Summary or full diff, in a review', ['⌘⇧F']],
   ['Inspect: every thread, raw', ['⌘I']],

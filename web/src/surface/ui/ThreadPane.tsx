@@ -17,6 +17,8 @@ import { Mk } from './Mark'
 import { Tip } from './Tip'
 import { Composer } from './Composer'
 import { NewThread } from './NewThread'
+import { HighlightBar } from './HighlightBar'
+import { PassageMarks } from './PassageMarks'
 import { Receipts } from './Receipts'
 import type { MenuItem } from './MenuButton'
 import { BackToList } from './BackToList'
@@ -331,7 +333,9 @@ export function ThreadPane({ sid }: { sid: string }) {
   }
 
   const pane = (
-    <div className={cn(IN, side && 'flex-1')} data-pane="thread">
+    <div className={cn(IN, side && 'flex-1')} data-pane="thread" data-highlight={sid}>
+      <HighlightBar sid={sid} />
+      <PassageMarks sid={sid} />
       {dialog}
       <div
         className={cn(

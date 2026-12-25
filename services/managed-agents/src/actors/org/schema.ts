@@ -28,6 +28,7 @@ export const FEED_TABLES = {
   need: ["id"],
   note: ["id"],
   arrangement: ["id"],
+  highlight: ["id"],
 } as const satisfies Record<string, readonly string[]>;
 export type FeedTable = keyof typeof FEED_TABLES;
 export const FEED_KINDS = Object.keys(FEED_TABLES) as FeedTable[];
@@ -124,7 +125,18 @@ export const STEPS: ((sql: Sql) => void)[] = [
   actorTables,
   // How a thread's page differs from its default (design 026 4.3, 6.2; work 176).
   addArrangement,
+  // Highlights (work 194): passages of a thread a person marked, which stay marked and which links name.
+  highlightTable,
 ];
+
+/** The highlight table; `IF NOT EXISTS`, so `completeFolded` may run it too. */
+function highlightTable(sql: Sql): void {
+  sql.exec(`CREATE TABLE IF NOT EXISTS highlight (id TEXT PRIMARY KEY, session_id TEXT NOT NULL, at_seq INTEGER NOT NULL, passage TEXT NOT NULL,
+     by TEXT NOT NULL, created_at INTEGER NOT NULL, ${FEED})`);
+  // The same words of the same message are highlighted once, whoever does it again.
+  sql.exec("CREATE UNIQUE INDEX IF NOT EXISTS highlight_passage ON highlight (session_id, at_seq, passage)");
+  sql.exec("CREATE INDEX IF NOT EXISTS highlight_feed ON highlight (version, audience)");
+}
 
 /** The columns of a thread's page on `session`; each only when missing, so `completeFolded` may run it too. */
 function addPage(sql: Sql): void {
@@ -274,6 +286,7 @@ export function completeFolded(sql: Sql): void {
   addPage(sql);
   actorTables(sql);
   addArrangement(sql);
+  highlightTable(sql);
 }
 
 /** The actor's tables (work 182, org/actor.ts), none of them in the feed; `IF NOT EXISTS`, so `completeFolded` may run it too. */
