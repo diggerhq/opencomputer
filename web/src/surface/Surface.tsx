@@ -31,7 +31,7 @@ import { AppUpdatePill } from './ui/AppUpdatePill'
 import { DesktopApp } from './ui/DesktopApp'
 import { Palette } from './ui/Palette'
 import { Home } from './ui/Home'
-import { NewThread } from './ui/NewThread'
+import { HomeAndNew } from './ui/HomeAndNew'
 import { ThreadPane } from './ui/ThreadPane'
 
 // The surface (spec part one, design 026 4): the list, then home or a thread's
@@ -39,10 +39,6 @@ import { ThreadPane } from './ui/ThreadPane'
 // app; `host` is the difference.
 
 const Review = lazy(() => import('./ui/Review'))
-
-// The row at the top of the list: Home, which is also where a thread starts (work 192).
-const TOP =
-  'text-muted-foreground hover:bg-row-hover min-h-9 min-w-0 flex-1 justify-start gap-2.5 px-2.5 font-normal max-[700px]:min-h-11'
 
 // The way into search that is seen (work 193): the box ⌘K opens, and on a phone the only way to it.
 function SearchButton() {
@@ -195,26 +191,7 @@ function Shell({
                 )}
                 {sideButton}
               </div>
-              {/* Home is the place; New, beside it, is what to do there. */}
-              <div className="mx-2 mb-1 flex flex-none items-center gap-1.5">
-                <Button
-                  variant="ghost"
-                  className={cn(TOP, home && 'bg-row-selected text-strong')}
-                  data-nav="home"
-                  onClick={() => surface.openHome()}
-                >
-                  {I.home}Home
-                  {needsYou > 0 && (
-                    <span
-                      className="bg-status-pending-bg text-status-pending ml-auto rounded-full px-1.5 text-xs leading-[1.125rem] font-semibold tabular-nums"
-                      aria-label={`${needsYou} need you`}
-                    >
-                      {needsYou}
-                    </span>
-                  )}
-                </Button>
-                <NewThread className="h-8 max-[700px]:h-11" />
-              </div>
+              <HomeAndNew />
               {ready ? <List /> : <div className="flex-1" />}
               {!listHidden && (
                 <AppUpdatePill className="mx-3 mb-2 self-start" />

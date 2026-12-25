@@ -4,8 +4,10 @@ import {
   CATCH_UP_MS,
   FRESH_MS,
   isFresh,
+  LONGEST_WORD,
   MIN_CPS,
   startAt,
+  wholeWords,
 } from './reveal'
 
 describe('advance', () => {
@@ -42,6 +44,30 @@ describe('advance', () => {
     // 'a' then the two halves of the emoji: one frame from 1 must take both.
     expect(advance(text, 0, 0)).toBe(1)
     expect(advance(text, 1, 0)).toBe(3)
+  })
+})
+
+describe('wholeWords', () => {
+  it('holds a word back until it is whole', () => {
+    expect(wholeWords('Reading the file', 3)).toBe(0)
+    expect(wholeWords('Reading the file', 8)).toBe(8)
+    expect(wholeWords('Reading the file', 10)).toBe(8)
+    expect(wholeWords('Reading the file', 16)).toBe(12)
+  })
+  it('never goes back as the pace moves on', () => {
+    const text = `One two https://example.com/${'x'.repeat(80)} three four`
+    let last = 0
+    for (let i = 0; i <= text.length; i++) {
+      const now = wholeWords(text, i)
+      expect(now).toBeGreaterThanOrEqual(last)
+      last = now
+    }
+  })
+  it('does not hold a long run without spaces', () => {
+    expect(wholeWords('x'.repeat(100), LONGEST_WORD + 5)).toBe(LONGEST_WORD + 5)
+  })
+  it('lets Chinese and Japanese through a character at a time', () => {
+    expect(wholeWords('你好世界', 3)).toBe(3)
   })
 })
 

@@ -441,7 +441,7 @@ export function ThreadPane({ sid }: { sid: string }) {
               ? 'Reply · the agent reads it at its next step'
               : 'Reply in this thread…'
         }
-        above={<Tray key={sid} thread={thread} step={step} draftKey={`t:${sid}`} onTurn={setTurned} />}
+        above={<Tray key={sid} thread={thread} step={step} onTurn={setTurned} />}
         onSend={reply}
         onElsewhere={(text) => {
           surface.elsewhere(sid, text)
