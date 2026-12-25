@@ -284,6 +284,7 @@ export function MarkdownInput({
   draftKey,
   rows = 1,
   focus,
+  returns = false,
   className,
 }: {
   value: string
@@ -297,15 +298,17 @@ export function MarkdownInput({
   rows?: number
   // Take the focus when it opens, and on each new draft.
   focus?: boolean
+  // Enter is a new line, not Send.
+  returns?: boolean
   className?: string
 }) {
   const host = useRef<HTMLDivElement>(null)
   const view = useRef<EditorView | null>(null)
   // The latest props, for handlers made once with the editor.
   const said = useRef(new Compartment())
-  const live = useRef({ onChange, onSend, onFiles })
+  const live = useRef({ onChange, onSend, onFiles, returns })
   useLayoutEffect(() => {
-    live.current = { onChange, onSend, onFiles }
+    live.current = { onChange, onSend, onFiles, returns }
   })
 
   useEffect(() => {
@@ -321,7 +324,7 @@ export function MarkdownInput({
         { key: 'Mod-b', run: wrap('**') },
         { key: 'Mod-i', run: wrap('_') },
         { key: 'Mod-e', run: wrap('`') },
-        { key: 'Enter', run: (v) => (inCodeBlock(v.state) ? insertNewline(v) : send(false)()) },
+        { key: 'Enter', run: (v) => (live.current.returns ? continueList(v) || insertNewline(v) : inCodeBlock(v.state) ? insertNewline(v) : send(false)()) },
         // Either ⌘ or Ctrl, on any platform, as the textarea took it.
         { key: 'Meta-Enter', run: send(true) },
         { key: 'Ctrl-Enter', run: send(true) },

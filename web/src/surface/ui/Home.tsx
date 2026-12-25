@@ -135,7 +135,7 @@ export function Section(props: { title: string; count?: number; children: ReactN
 
 // The box: a new thread, or a message to one of the things (the scope). Sent to a thing, the person
 // stays on home, as the reply lands in its conversation.
-export function Box({ rows = 2, focus = true, pickers = true }: { rows?: number; focus?: boolean; pickers?: boolean }) {
+function Box() {
   const surface = useSurface()
   const scope = useS((s) => s.scope)
   const things = useList().things
@@ -147,11 +147,11 @@ export function Box({ rows = 2, focus = true, pickers = true }: { rows?: number;
       placeholder={
         target ? `Tell ${target.title || 'it'}…` : 'A question, a fix, or something bigger'
       }
-      rows={rows}
+      rows={2}
       className="w-full"
       // The start box is its composer: New lands in it.
       // eslint-disable-next-line jsx-a11y/no-autofocus
-      autoFocus={focus}
+      autoFocus
       onSend={(text) => {
         if (!target) return void surface.start(text, { open: true, draftKey: 'new', settings })
         // The files of the start box were uploaded for a new thread: the send takes them to this one.
@@ -173,7 +173,7 @@ export function Box({ rows = 2, focus = true, pickers = true }: { rows?: number;
               onEscapeKeyDown={oneLayer}
             />
           )}
-          {pickers && !target && (
+          {!target && (
             <SettingsPickers
               value={settings}
               onChange={(p) => setSettings({ ...settings, ...p })}

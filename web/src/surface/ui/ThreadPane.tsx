@@ -18,6 +18,10 @@ import { Tip } from './Tip'
 import { Composer } from './Composer'
 import { Receipts } from './Receipts'
 import { MenuButton, type MenuItem } from './MenuButton'
+import { heldKey, useAnswerNeed, useHeld } from '../phone/held'
+import { useIsPhone } from '../phone/context'
+import { Foot } from '../phone/kit'
+import type { State } from '../store/surface-state'
 import { BackToList } from './BackToList'
 import { ConnectCard } from './ConnectCard'
 import { Conversation } from './Conversation'
@@ -36,6 +40,8 @@ import {
 } from '@/lib/funnel-analytics'
 
 // S3: the thread pane.
+
+const landing = (a: State['arrive'], sid: string) => (a?.sid === sid ? a : null)
 
 function Name({
   thread,
@@ -179,12 +185,20 @@ export function Results({
 
 export function ThreadPane({ sid }: { sid: string }) {
   const surface = useSurface()
-  const thread = useThread(sid)
+  const phone = useIsPhone()
+  const seen = useThread(sid)
+  // Less the questions whose answer waits to go (a phone's Undo).
+  const held = useHeld((s) => s.held)
+  const thread = useMemo(
+    () => (seen && held.length ? { ...seen, needs: seen.needs.filter((n) => !held.includes(heldKey('need', n.id))) } : seen),
+    [seen, held],
+  )
+  const answerNeed = useAnswerNeed()
   // Whose name is being edited, so moving to another thread ends the edit.
   const [renaming, setRenaming] = useState<string | null>(null)
   const [confirm, dialog] = useConfirm()
   // The question turned to above the box, when several are open (an id, so another thread's never matches).
-  const [turned, setTurned] = useState<string | null>(null)
+  const [turned, setTurned] = useState<string | null>(() => landing(surface.get().arrive, sid)?.need ?? null)
   // On a phone the side pane is a sheet over the conversation, open on demand.
   const [sheet, setSheet] = useState(false)
   const missing = useS((s) => s.missing[sid] === true)
@@ -265,7 +279,14 @@ export function ThreadPane({ sid }: { sid: string }) {
   const working = status === 'running' || status === 'starting' || liveTurn
 
   const step = nextStep(thread, turned)
-  const reply = replyTo(surface, thread, step?.kind === 'need' ? step.need.id : null)
+  const reply = replyTo(
+    surface,
+    thread,
+    step?.kind === 'need' ? step.need.id : null,
+    phone && step?.kind === 'need'
+      ? (_, text) => answerNeed(step.need, { text }, () => surface.setDraft(`t:${sid}`, text))
+      : undefined,
+  )
   const side = sideInfo
 
   const menu = (): MenuItem[] => {
@@ -319,6 +340,46 @@ export function ThreadPane({ sid }: { sid: string }) {
     })
     return items
   }
+
+  const foot = (
+    <>
+      <LiveStatus sid={sid} />
+      <Receipts sid={sid} {...(phone && { className: 'mb-2' })} />
+      <Composer
+        draftKey={`t:${sid}`}
+        placeholder={
+          step?.kind === 'need'
+            ? step.need.options?.length
+              ? 'Or answer in your own words…'
+              : 'Answer in your own words…'
+            : working
+              ? 'Reply · the agent reads it at its next step'
+              : 'Reply in this thread…'
+        }
+        above={<Tray key={sid} thread={thread} step={step} onTurn={setTurned} />}
+        onSend={reply}
+        // Sent here to write the answer (a phone's home).
+        autoFocus={arrived?.write}
+        onElsewhere={(text) => {
+          surface.elsewhere(sid, text)
+          document.querySelector<HTMLElement>(`[data-draft="t:${sid}"]`)?.focus()
+        }}
+        className={phone ? undefined : COMPOSER}
+        // A thread from Slack keeps the settings Slack gave it.
+        tools={
+          !slack && (
+            <SettingsPickers
+              value={{
+                model: settings.model ?? undefined,
+                effort: settings.effort ?? undefined,
+              }}
+              onChange={(p) => surface.setSettings(sid, p)}
+            />
+          )
+        }
+      />
+    </>
+  )
 
   const pane = (
     <div className={cn(IN, side && 'flex-1')} data-pane="thread">
@@ -424,39 +485,7 @@ export function ThreadPane({ sid }: { sid: string }) {
       <Delivered results={thread.results} />
       <Conversation sid={sid} />
       <ConnectCard />
-      <LiveStatus sid={sid} />
-      <Receipts sid={sid} />
-      <Composer
-        draftKey={`t:${sid}`}
-        placeholder={
-          step?.kind === 'need'
-            ? step.need.options?.length
-              ? 'Or answer in your own words…'
-              : 'Answer in your own words…'
-            : working
-              ? 'Reply · the agent reads it at its next step'
-              : 'Reply in this thread…'
-        }
-        above={<Tray key={sid} thread={thread} step={step} onTurn={setTurned} />}
-        onSend={reply}
-        onElsewhere={(text) => {
-          surface.elsewhere(sid, text)
-          document.querySelector<HTMLElement>(`[data-draft="t:${sid}"]`)?.focus()
-        }}
-        className={COMPOSER}
-        // A thread from Slack keeps the settings Slack gave it.
-        tools={
-          !slack && (
-            <SettingsPickers
-              value={{
-                model: settings.model ?? undefined,
-                effort: settings.effort ?? undefined,
-              }}
-              onChange={(p) => surface.setSettings(sid, p)}
-            />
-          )
-        }
-      />
+      {phone ? <Foot>{foot}</Foot> : foot}
     </div>
   )
   if (!side) return pane

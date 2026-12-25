@@ -16,8 +16,6 @@ export type Location = {
   start: boolean
   // The phone's Threads tab (`/threads`).
   threads: boolean
-  // A question opened on its own screen on a phone (`?q=<need>`), over home or a thread.
-  question: string | null
 }
 
 // A newer desktop app than the one running: a restart installs it, or, for an
@@ -122,5 +120,4 @@ export const NOWHERE: Location = {
   result: null,
   start: false,
   threads: false,
-  question: null,
 }

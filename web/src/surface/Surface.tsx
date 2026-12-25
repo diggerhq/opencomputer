@@ -32,7 +32,7 @@ import { DesktopApp } from './ui/DesktopApp'
 import { Palette } from './ui/Palette'
 import { Home } from './ui/Home'
 import { ThreadPane } from './ui/ThreadPane'
-import { PhoneApp } from './phone/PhoneApp'
+import { PhoneApp, PhoneFrame } from './phone/PhoneApp'
 import { usePhone } from './phone/use-phone'
 
 // The surface (spec part one, design 026 4): the list, then home or a thread's
@@ -137,10 +137,10 @@ function Shell({
         ref={root}
       >
         {phone ? (
-          <div className="flex h-full flex-col">
+          <PhoneFrame root={root}>
             {banner}
             <PhoneApp me={phoneMe} />
-          </div>
+          </PhoneFrame>
         ) : (
         <div className="flex h-full flex-col">
           {banner}

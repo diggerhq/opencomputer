@@ -23,7 +23,6 @@ const params = (q: URLSearchParams, l: Location) => {
     ['r', l.result],
     ['at', l.at === null ? null : String(l.at)],
     ['call', l.call],
-    ['q', l.question],
   ] as const)
     if (v) q.set(k, v)
     else q.delete(k)
@@ -46,7 +45,6 @@ export function urlLocation(base: string): Host['location'] {
       start: kind === 'new',
       threads: kind === 'threads',
       result: q.get('r'),
-      question: q.get('q'),
     }
   }
   const write = (l: Location) => {

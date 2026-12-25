@@ -68,6 +68,10 @@ export interface Kept {
   routesSeen: string[]
 }
 
+// What stands above the box of the thread the person lands in: this question, of several, and the box
+// itself focused, to write the answer.
+export type Landing = { need?: string; write?: boolean }
+
 export interface State extends Kept {
   me: string
   // Storage has been read: what was seen before is on screen (R43).
@@ -102,7 +106,7 @@ export interface State extends Kept {
   // shown as not opened, with Try again.
   unopened: Record<string, true>
   // The last arrival at a place in a thread: the page scrolls there and marks it, once per `n`.
-  arrive: { sid: string; at: number | null; call: string | null; n: number } | null
+  arrive: ({ sid: string; at: number | null; call: string | null; n: number } & Landing) | null
   // Home's box sends to this thing, not to a new thread.
   scope: string | null
   // The device shown in a thread page's side column, in place of its sections: the page's id and the device's session.

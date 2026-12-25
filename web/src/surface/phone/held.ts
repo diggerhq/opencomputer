@@ -1,4 +1,5 @@
 import { create } from 'zustand'
+import type { NeedRow } from '@opencomputer/sdk/computer'
 import { useSurface } from '../hooks'
 
 // An answer given on the phone waits a moment before it goes (work 195): the
@@ -31,7 +32,7 @@ function go(key: string) {
 // Answers a row by its key, with Undo while it waits.
 export function useAnswer() {
   const surface = useSurface()
-  return (key: string, label: string, send: () => void) => {
+  return (key: string, label: string, send: () => void, undone?: () => void) => {
     if (waits.has(key)) return
     waits.set(key, { send, timer: setTimeout(() => go(key), HOLD_MS) })
     show()
@@ -39,11 +40,26 @@ export function useAnswer() {
       text: `Answered: ${label}`,
       ms: HOLD_MS,
       undo: () => {
-        take(key)
+        // Too late: it went.
+        if (!take(key)) return
         show()
+        undone?.()
       },
     })
   }
+}
+
+// Answers an agent's question, by one of its options or in the person's words.
+export function useAnswerNeed() {
+  const surface = useSurface()
+  const answer = useAnswer()
+  return (need: NeedRow, a: { option: number } | { text: string }, undone?: () => void) =>
+    answer(
+      heldKey('need', need.id),
+      'text' in a ? a.text : (need.options?.[a.option]?.label ?? ''),
+      () => surface.answerNeed(need.id, a),
+      undone,
+    )
 }
 
 if (typeof window !== 'undefined') {
@@ -54,5 +70,5 @@ if (typeof window !== 'undefined') {
   })
 }
 
-// A Needs you row's key: the same for the row on home and the question's screen.
+// A Needs you row's key.
 export const heldKey = (kind: string, id: string) => `${kind}:${id}`

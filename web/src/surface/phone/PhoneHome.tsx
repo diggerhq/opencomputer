@@ -1,20 +1,19 @@
-import type { ReactNode } from 'react'
 import { derive, type NeedRow } from '@opencomputer/sdk/computer'
 import { useHome, useList, useS, useSurface } from '../hooks'
 import { askLine, failureLine, ixOf, underView, type ThreadView } from '../store/views'
 import { choices } from '../ui/ask-choices'
-import { Box, Clear, Examples, Section } from '../ui/Home'
+import { Clear, Examples, Section } from '../ui/Home'
 import { accepts, LIST, since, suggests, usePath } from '../ui/home-row'
 import { TitleMk } from '../ui/Mark'
 import { Receipts } from '../ui/Receipts'
 import { useKeptScroll } from './context'
-import { heldKey, useAnswer, useHeld } from './held'
-import { Act } from './kit'
+import { heldKey, useAnswer, useAnswerNeed, useHeld } from './held'
+import { Choices, type Choice } from './kit'
 
-// Home on a phone (work 195): the same home, the box and then what waits, in rows. A question is
-// whole and its answers stand under it; what is moving comes after, as there is no list beside it.
+// Home on a phone (work 195): the same home, what waits, in rows; its box is at the foot. A question
+// is whole and its answers stand under it; what is moving comes after, as there is no list beside it.
 
-export function PhoneHome({ start }: { start: boolean }) {
+export function PhoneHome() {
   const home = useHome()
   const list = useList()
   const held = useHeld((s) => s.held)
@@ -27,8 +26,6 @@ export function PhoneHome({ start }: { start: boolean }) {
     <div ref={ref} data-phone-scroll="" className="absolute inset-0 overflow-y-auto overscroll-contain px-3 pt-[calc(0.75rem+env(safe-area-inset-top))] pb-8">
       <div className="flex flex-col gap-7">
         {first && <h2 className="pt-10 text-center text-xl font-semibold tracking-tight">What are you working on?</h2>}
-        {/* A phone's keyboard comes up when asked for: by New thread, or a tap on the box. */}
-        <Box rows={1} focus={start} pickers={false} />
         <Receipts sid={null} className="w-full" />
         {first && <Examples />}
         {clear && !first && <Clear />}
@@ -89,7 +86,7 @@ function useWorking(): ThreadView[] {
 
 // One row, on home's grid: the mark, the whole line, where it came from and when, and the answers
 // on the text's edge. The time stays when the path is cut.
-function Row(props: { mark: ThreadView['mark']; text: string; from: string; at?: string | null; onOpen: () => void; onDown?: () => void; acts?: ReactNode }) {
+function Row(props: { mark: ThreadView['mark']; text: string; from: string; at?: string | null; onOpen: () => void; onDown?: () => void; acts?: Choice[] }) {
   return (
     <div className="has-[>button:active]:bg-row-hover">
       <button
@@ -107,89 +104,55 @@ function Row(props: { mark: ThreadView['mark']; text: string; from: string; at?:
           </span>
         </span>
       </button>
-      {props.acts && <div className="flex flex-wrap gap-2 pt-0.5 pr-3.5 pb-3.5 pl-[1.9375rem]">{props.acts}</div>}
+      {props.acts && (
+        <div className="pt-0.5 pr-3.5 pb-4 pl-[1.9375rem]">
+          <Choices of={props.acts} />
+        </div>
+      )}
     </div>
   )
 }
 
-// Which of a need's options stand in its row: all of up to three short ones; else the recommended
-// one, beside More.
-function inRow(need: NeedRow): number[] {
+// What a row's answers are: a need's options where they are few and short enough to read there; else
+// the recommended one beside the way to them all, which is the thread, with this question at its box.
+function needChoices(need: NeedRow, pick: (i: number) => void, open: (write: boolean) => void): Choice[] {
   const opts = need.options ?? []
-  if (opts.length <= 3 && opts.every((o) => o.label.length <= 32)) return opts.map((_, i) => i)
-  const r = need.recommend ?? null
-  return r !== null && opts[r] && opts[r].label.length <= 40 ? [r] : []
+  if (!opts.length) return [{ label: 'Answer…', quiet: true, run: () => open(true) }]
+  const all = opts.map((o, i) => ({ label: o.label, pick: need.recommend === i, run: () => pick(i) }))
+  if (opts.length <= 3 && opts.every((o) => o.label.length <= 60)) return all
+  return [...all.filter((c) => c.pick), { label: `See all ${opts.length} answers`, quiet: true, run: () => open(false) }]
 }
 
 function NeedsYou({ r }: { r: derive.NeedsYouRow }) {
   const surface = useSurface()
   const answer = useAnswer()
+  const answerNeed = useAnswerNeed()
   const path = usePath(r.threadId, r.topId)
   const need = useS((s) => (r.kind === 'need' ? s.rows.need.get(r.id) : undefined))
   const session = useS((s) => s.rows.session.get(r.threadId))
   const ask = r.kind === 'ask' ? session?.asks.find((a) => a.id === r.id) : undefined
-  const key = heldKey(r.kind, r.id)
-  const openThread = () => surface.openThread(r.threadId, { at: r.atSeq, call: r.atCall })
-  const row = { from: path, at: since(r.since) }
-  if (need) {
-    const opts = need.options ?? []
-    const fit = inRow(need)
-    const open = () => surface.openQuestion(need.id)
-    return (
-      <Row
-        {...row}
-        mark="needs"
-        text={r.what ?? need.what}
-        onOpen={open}
-        acts={
-          <>
-            {fit.map((i) => (
-              <Act key={i} pick={need.recommend === i} onClick={() => answer(key, opts[i].label, () => surface.answerNeed(need.id, { option: i }))}>
-                {opts[i].label}
-              </Act>
-            ))}
-            {opts.length > fit.length && (
-              <Act variant="ghost" onClick={open}>
-                More
-              </Act>
-            )}
-            {!opts.length && <Act onClick={open}>Answer</Act>}
-          </>
-        }
-      />
-    )
-  }
+  const open = (write = false) =>
+    surface.openThread(r.threadId, { at: r.atSeq, call: r.atCall }, r.kind === 'need' ? { need: r.id, write } : undefined)
+  const row = { from: path, at: since(r.since), onOpen: () => open() }
+  if (need)
+    return <Row {...row} mark="needs" text={r.what ?? need.what} acts={needChoices(need, (i) => answerNeed(need, { option: i }), open)} />
   if (ask) {
-    const cs = choices(ask)
+    const cs = choices(ask).slice(0, 3)
     return (
       <Row
         {...row}
         mark="needs"
         text={r.what ?? askLine(ask)}
-        onOpen={openThread}
         acts={
-          cs.length ? (
-            cs.slice(0, 3).map((c) => (
-              <Act key={c.label} variant={c.primary ? 'default' : 'outline'} onClick={() => answer(key, c.label, () => surface.answer(r.threadId, ask.id, c.answer))}>
-                {c.label}
-              </Act>
-            ))
-          ) : (
-            <Act onClick={openThread}>Answer</Act>
-          )
+          cs.length
+            ? cs.map((c) => ({ label: c.label, pick: c.primary, run: () => answer(heldKey(r.kind, r.id), c.label, () => surface.answer(r.threadId, ask.id, c.answer)) }))
+            : [{ label: 'Answer…', quiet: true, run: () => open() }]
         }
       />
     )
   }
   const failed = r.kind === 'failure'
-  return (
-    <Row
-      {...row}
-      mark={failed ? 'failed' : 'needs'}
-      text={r.what ?? (failed ? (session && failureLine(session)) || 'It stopped with an error' : 'Needs you')}
-      onOpen={openThread}
-    />
-  )
+  return <Row {...row} mark={failed ? 'failed' : 'needs'} text={r.what ?? (failed ? (session && failureLine(session)) || 'It stopped with an error' : 'Needs you')} />
 }
 
 function Suggested({ r }: { r: derive.SuggestedRow }) {
@@ -202,16 +165,10 @@ function Suggested({ r }: { r: derive.SuggestedRow }) {
       text={suggests(p)}
       from={path}
       onOpen={() => surface.openThread(r.raisedIn, { at: p.atSeq ?? null, call: p.atCall ?? null })}
-      acts={
-        <>
-          <Act pick onClick={() => surface.accept(p.id)}>
-            {accepts(p)}
-          </Act>
-          <Act variant="ghost" onClick={() => surface.dismissProposal(p.id)}>
-            Keep as is
-          </Act>
-        </>
-      }
+      acts={[
+        { label: accepts(p), pick: true, run: () => surface.accept(p.id) },
+        { label: 'Keep as is', run: () => surface.dismissProposal(p.id) },
+      ]}
     />
   )
 }

@@ -34,7 +34,7 @@ import { overlay } from './overlay'
 import { pageWake } from './page-wake'
 import { serverReads } from './server-reads'
 import { readRow, applyFrame, Draft, emptyRows, type Rows } from './rows'
-import { KEPT, NO_COUNTS, type Counts, type Kept, type State, type SurfaceOptions, type Theme, type Toast, SIDE_WIDTH } from './surface-state'
+import { KEPT, NO_COUNTS, type Counts, type Kept, type Landing, type State, type SurfaceOptions, type Theme, type Toast, SIDE_WIDTH } from './surface-state'
 import { homeView, ixOf, listView, placesView, threadView, underView, type ListView, type ThreadView } from './views'
 
 // The surface's one store (spec 26.2): what the server last said, the
@@ -287,15 +287,15 @@ export function createSurface(o: SurfaceOptions) {
   // Arriving at a place in a thread (a row of home, a link with `?at=`): the page scrolls there and
   // marks it, once per arrival. Leaving for a place without one forgets it, so that the thread opened
   // again from the list is at its end.
-  const arriving = (loc: Location): Partial<State> =>
-    loc.thread && (loc.at !== null || loc.call)
-      ? { arrive: { sid: loc.thread, at: loc.at, call: loc.call, n: (get().arrive?.n ?? 0) + 1 } }
+  const arriving = (loc: Location, to?: Landing): Partial<State> =>
+    loc.thread && (loc.at !== null || loc.call || to)
+      ? { arrive: { ...to, sid: loc.thread, at: loc.at, call: loc.call, n: (get().arrive?.n ?? 0) + 1 } }
       : get().arrive
         ? { arrive: null }
         : {}
-  function go(loc: Location, opt?: { replace?: boolean; started?: boolean }) {
+  function go(loc: Location, opt?: { replace?: boolean; started?: boolean; to?: Landing }) {
     const s = get()
-    const change: Partial<State> = { loc, ...arriving(loc) }
+    const change: Partial<State> = { loc, ...arriving(loc, opt?.to) }
     // A device shown in the side column belongs to the page it was opened on.
     if (s.device && s.device.page !== loc.thread) change.device = null
     if (s.doc && s.doc !== loc.thread) change.doc = null
@@ -566,9 +566,9 @@ export function createSurface(o: SurfaceOptions) {
 
   const actions = {
     // -- going places (only ever on the person's click, R22) --
-    // `at`: the place in it to land on (a need's anchor), scrolled to and marked.
-    openThread(sid: string, at?: { at: number | null; call: string | null }) {
-      go({ ...NOWHERE, thread: sid, at: at?.at ?? null, call: at?.call ?? null })
+    // `at`: the place in it to land on (a need's anchor), scrolled to and marked. `to`: what stands above the box there.
+    openThread(sid: string, at?: { at: number | null; call: string | null }, to?: Landing) {
+      go({ ...NOWHERE, thread: sid, at: at?.at ?? null, call: at?.call ?? null }, { to })
     },
     // Home, its box focused when `start`.
     openHome(start = false) {
@@ -581,15 +581,9 @@ export function createSurface(o: SurfaceOptions) {
     openThreads() {
       go({ ...NOWHERE, threads: true })
     },
-    // A question on its own screen (phone), over where the person is.
-    openQuestion(needId: string, opt?: { replace?: boolean }) {
-      go({ ...get().loc, at: null, call: null, question: needId }, opt)
-    },
     // Back, as the browser's button and the phone's swipe go: the host's history when it has one.
     back() {
-      if (host.location.back?.()) return
-      const l = get().loc
-      go(l.question ? { ...l, question: null } : NOWHERE)
+      if (!host.location.back?.()) go(NOWHERE)
     },
     // A thread a link named that could not be read: read it again.
     retryThread(sid: string) {

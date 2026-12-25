@@ -12,13 +12,13 @@ import { Surface } from './Surface'
 // data (host-demo.ts) so the bundle can be looked at on its own.
 
 // The dashboard's theme, before the first paint (index.html does this inline;
-// the app's CSP has no inline scripts).
+// the app's CSP has no inline scripts). A phone is dark until told otherwise.
 const stored = localStorage.getItem('oc.theme')
 document.documentElement.classList.toggle(
   'dark',
   stored
     ? stored === 'dark'
-    : matchMedia('(prefers-color-scheme: dark)').matches,
+    : matchMedia('(prefers-color-scheme: dark), (max-width: 700px) and (pointer: coarse)').matches,
 )
 
 async function host(): Promise<Host> {

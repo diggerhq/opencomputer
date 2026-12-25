@@ -4,6 +4,8 @@ import { Button } from '@/components/ui/button'
 import { Kbd } from '@/components/ui/kbd'
 import { cn } from '@/lib/utils'
 import { useS, useSurface } from '../hooks'
+import { useIsPhone } from '../phone/context'
+import { PhoneStep } from '../phone/PhoneStep'
 import { agedSummary, summaryBehind, summaryWaits, type NextStep } from '../store/next-step'
 import { pullAt, pullNumber, refusalOf } from '../store/pulls'
 import { threadView, type ThreadView } from '../store/views'
@@ -330,7 +332,10 @@ const FRAME = 'bg-[color-mix(in_oklab,var(--card),var(--foreground)_2.5%)] text-
 export function Tray({ thread, step: next, onTurn }: { thread: ThreadView; step: NextStep | null; onTurn: (needId: string) => void }) {
   const surface = useSurface()
   const page = thread.session.page
-  const folded = useS((s) => !!s.summaryFolded[thread.id])
+  // On a phone a question stands alone and whole: it is what the person is here to answer.
+  const phone = useIsPhone()
+  const alone = phone && next?.kind === 'need'
+  const folded = useS((s) => !!s.summaryFolded[thread.id]) && !alone
   // The control is another element once pressed; the keyboard stays on it.
   const control = useRef<HTMLButtonElement>(null)
   const pressed = useRef(false)
@@ -351,16 +356,18 @@ export function Tray({ thread, step: next, onTurn }: { thread: ThreadView; step:
   const [all, setAll] = useState(false)
   const id = useId()
 
-  const summary = page && !waits ? page.summary : null
+  const summary = page && !waits && !alone ? page.summary : null
   const blocks = useMemo(() => (summary ? parseSummary(summary) : []), [summary])
   if (!blocks.length && !step) return null
 
   const first = blocks[0]?.kind === 'text' ? blocks[0].text : null
   const asks = step?.kind === 'need' ? step.need.what : null
   const line = asks ?? first ?? (step?.kind === 'proposal' ? step.proposal.what : null)
+  // The keyboard leaves room for what is written and what it answers.
+  const frame = cn(FRAME, phone && '-mx-1 -mt-1 mb-1', !alone && 'in-data-[keyboard]:hidden')
   if (folded && line)
     return (
-      <section aria-label="Where it stands" className={FRAME} data-tray="folded">
+      <section aria-label="Where it stands" className={frame} data-tray="folded">
         <button
           ref={control}
           type="button"
@@ -379,8 +386,8 @@ export function Tray({ thread, step: next, onTurn }: { thread: ThreadView; step:
     )
 
   return (
-    <section aria-label="Where it stands" className={FRAME} data-tray="open">
-      <div className="grid gap-5 px-4 py-4">
+    <section aria-label="Where it stands" className={frame} data-tray="open">
+      <div className={phone ? 'grid gap-4 p-3.5' : 'grid gap-5 px-4 py-4'}>
         {blocks.length > 0 && (
           <div className="-m-1 max-h-[45dvh] overflow-y-auto overscroll-contain p-1">
             <div id={id} className={cn('grid gap-4 select-text', behind !== null && 'opacity-70')}>
@@ -408,9 +415,9 @@ export function Tray({ thread, step: next, onTurn }: { thread: ThreadView; step:
             )}
           </div>
         )}
-        {step && <Step step={step} thread={thread} onTurn={onTurn} inset={!blocks.length} />}
+        {step && (phone ? <PhoneStep step={step} thread={thread} onTurn={onTurn} /> : <Step step={step} thread={thread} onTurn={onTurn} inset={!blocks.length} />)}
       </div>
-      {line && (
+      {line && !alone && (
         <Tip label="Collapse">
           <Button
             ref={control}

@@ -2,6 +2,7 @@ import { useRef, type ReactNode } from 'react'
 import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
 import { useS, useSurface } from '../hooks'
+import { useIsPhone } from '../phone/context'
 import { DraftChips } from './Attachments'
 import { useFileDrop } from './file-drop'
 import { I } from './icons'
@@ -17,6 +18,7 @@ import { Tip } from './Tip'
 // paperclip, and a dropped or pasted file is ignored.
 
 const NONE: string[] = []
+const FRAME = 'bg-card focus-within:border-input flex flex-none flex-col rounded-xl border shadow-raised transition-[border-color,box-shadow] duration-150'
 
 export function Composer({
   draftKey,
@@ -44,6 +46,7 @@ export function Composer({
   above?: ReactNode
 }) {
   const surface = useSurface()
+  const phone = useIsPhone()
   const text = useS((s) => s.drafts[draftKey] ?? '')
   const ids = useS((s) => s.draftAttachments[draftKey] ?? NONE)
   // Of the draft's files, how many the client still holds, and whether one failed.
@@ -67,7 +70,7 @@ export function Composer({
     <Button
       size="icon-sm"
       variant={ready ? 'default' : 'secondary'}
-      className="rounded-full"
+      className={cn('rounded-full', phone && 'relative m-1 size-8 after:absolute after:-inset-1.5')}
       aria-label="Send"
       title={failed ? 'Remove the failed file to send' : 'Send (Enter)'}
       disabled={!ready}
@@ -79,11 +82,66 @@ export function Composer({
       {I.up}
     </Button>
   )
+  const paperclip = canAttach && (
+    <>
+      <input
+        ref={fileInput}
+        type="file"
+        multiple
+        className="hidden"
+        aria-hidden
+        tabIndex={-1}
+        onChange={(e) => {
+          attach(e.target.files)
+          e.target.value = ''
+        }}
+      />
+      <Tip label="Attach files">
+        <Button variant="ghost" size="icon-sm" className={cn('text-muted-foreground', phone && 'size-10 rounded-lg [&_svg]:size-[1.125rem]')} aria-label="Attach files" onClick={() => fileInput.current?.click()}>
+          {I.attach}
+        </Button>
+      </Tip>
+    </>
+  )
+  const input = (
+    <MarkdownInput
+      draftKey={draftKey}
+      placeholder={placeholder}
+      rows={rows}
+      focus={autoFocus}
+      value={text}
+      onChange={(t) => surface.setDraft(draftKey, t)}
+      // Only the Enter that sends says whether ⌘ was held: a ⌘V before a
+      // click on Send must not interrupt the agent (work 134).
+      onSend={(e) => {
+        meta.current = e.meta
+        send()
+      }}
+      onFiles={canAttach ? attach : undefined}
+      // A phone has no Shift for a new line, and a Send under the thumb.
+      returns={phone}
+      className={cn(phone && 'flex-1', phone && !canAttach && 'pl-1')}
+    />
+  )
+  // On a phone, one line until there is more to say: the paperclip, the text, Send.
+  if (phone)
+    return (
+      <div className={cn(FRAME, 'p-1', className)} data-composer>
+        {above}
+        <DraftChips draftKey={draftKey} ids={ids} />
+        <div className="flex items-end">
+          {paperclip}
+          {input}
+          {button}
+        </div>
+      </div>
+    )
   return (
     <div
       className={cn(
         // Always a column: the paperclip's row is under the text.
-        'bg-card focus-within:border-input flex flex-none flex-col gap-1 rounded-xl border p-1.5 shadow-raised transition-[border-color,box-shadow] duration-150',
+        FRAME,
+        'gap-1 p-1.5',
         drop.over && 'border-ring ring-ring/30 ring-3',
         className,
       )}
@@ -92,44 +150,10 @@ export function Composer({
       {...drop.handlers}
     >
       {above}
-      <MarkdownInput
-        draftKey={draftKey}
-        placeholder={placeholder}
-        rows={rows}
-        focus={autoFocus}
-        value={text}
-        onChange={(t) => surface.setDraft(draftKey, t)}
-        // Only the Enter that sends says whether ⌘ was held: a ⌘V before a
-        // click on Send must not interrupt the agent (work 134).
-        onSend={(e) => {
-          meta.current = e.meta
-          send()
-        }}
-        onFiles={canAttach ? attach : undefined}
-      />
+      {input}
       <DraftChips draftKey={draftKey} ids={ids} />
       <div className="flex items-center gap-1">
-        {canAttach && (
-          <>
-            <input
-              ref={fileInput}
-              type="file"
-              multiple
-              className="hidden"
-              aria-hidden
-              tabIndex={-1}
-              onChange={(e) => {
-                attach(e.target.files)
-                e.target.value = ''
-              }}
-            />
-            <Tip label="Attach files">
-              <Button variant="ghost" size="icon-sm" className="text-muted-foreground" aria-label="Attach files" onClick={() => fileInput.current?.click()}>
-                {I.attach}
-              </Button>
-            </Tip>
-          </>
-        )}
+        {paperclip}
         <div className="min-w-0 flex-1">{tools}</div>
         {onElsewhere && (
           <Tip label={ids.length ? 'Files cannot go elsewhere yet' : 'Not for this thread: a model picks one, or starts one'}>
