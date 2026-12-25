@@ -121,7 +121,7 @@ describe('epoch adoption (recovery-fix)', () => {
     const a = apiHost({
       dataDir,
       stateDir: path.join(root, 'state'),
-      runDir: path.join(root, 'run'),
+     
       runnersDir: path.join(root, 'runners'),
       send: (m) => {
         if (!linked) return false;
@@ -211,7 +211,7 @@ describe('epoch adoption (recovery-fix)', () => {
     const a = apiHost({
       dataDir,
       stateDir: path.join(root, 'state'),
-      runDir: path.join(root, 'run'),
+     
       runnersDir: path.join(root, 'runners'),
       send: (m) => (sent.push(m), m.t === 'journal' && dO.store(m), true),
       start: async () => 'busy',
@@ -315,7 +315,7 @@ describe('epoch adoption (recovery-fix)', () => {
     let stops = 0;
     const starts: string[] = [];
     const b = apiHost({
-      dataDir: t.dataDir, stateDir: path.join(t.dataDir, '..', 'state'), runDir: path.join(t.dataDir, '..', 'run2'), runnersDir: path.join(t.dataDir, '..', 'runners'),
+      dataDir: t.dataDir, stateDir: path.join(t.dataDir, '..', 'state'), runnersDir: path.join(t.dataDir, '..', 'runners'),
       send: () => true, start: async (s) => (starts.push(s.key), 'busy'), dial: t.runner.dial, scan: async () => [], flushMs: 1, now: () => clock.now, lockWaitMs: 20, holdAskMs: 10,
       retireSession: async () => [],
       stopSandbox: async () => {
@@ -491,7 +491,7 @@ describe('epoch adoption (recovery-fix)', () => {
     // The whole tail landed, then the crash: events, no epoch line.
     appendFileSync(file, frame.tail.map((e) => `${JSON.stringify(e)}\n`).join(''));
     const sent: HostToGateway[] = [];
-    const a = apiHost({ dataDir, stateDir: path.join(root, 'state'), runDir: path.join(root, 'run'), runnersDir: root, send: (m) => (sent.push(m), true), start: async () => 'idle', scan: async () => [], flushMs: 1 });
+    const a = apiHost({ dataDir, stateDir: path.join(root, 'state'), runnersDir: root, send: (m) => (sent.push(m), true), start: async () => 'idle', scan: async () => [], flushMs: 1 });
     a.onGateway(welcome);
     expect(a.journals()).toEqual([{ sessionId: S, epoch: 0, startSeq: 0, lastSeq: 7 }]);
     const delivered = a.onGateway({ t: 'start', id: 'd7', session: spec, epoch: 2, lastSeq: 7 });
@@ -511,7 +511,7 @@ describe('epoch adoption (recovery-fix)', () => {
     ensureSessionJournalDir(dataDir, S);
     const ev = (seq: number) => `${JSON.stringify({ id: `ev_${seq}`, seq, createdAt: '2026-10-26T00:00:00.000Z', sessionId: S, turnId: null, type: 'runtime.suspended', actor: null, data: {} })}\n`;
     appendFileSync(file, `${JSON.stringify({ k: 'epoch', sessionId: S, epoch: 1, startSeq: 1, at: 0 })}\n${ev(1)}${ev(2)}`);
-    const a = apiHost({ dataDir, stateDir: path.join(root, 'state'), runDir: path.join(root, 'run'), runnersDir: root, send: () => true, start: async () => 'idle', scan: async () => [], flushMs: 1 });
+    const a = apiHost({ dataDir, stateDir: path.join(root, 'state'), runnersDir: root, send: () => true, start: async () => 'idle', scan: async () => [], flushMs: 1 });
     utimesSync(file, 1e9, 1e9);
     expect(a.journals()).toEqual([{ sessionId: S, epoch: 1, startSeq: 1, lastSeq: 2 }]);
     // Same inode, size and mtime: not read (a file changed behind them all, which no writer does, shows the old report).

@@ -3,7 +3,9 @@
 // runs), the gateway's API frames (`start`, `api`, `watch`, `block`,
 // `journal-ack`, `access`, `revoked`, `welcome.wire`), the mirror
 // (api-bridge.ts), what the relay is told (api-relay.ts), and the RunnerApi of
-// every runner start.
+// every runner: made for a start (`mint`), made again for a runner found
+// running after a restart (`up`), from nothing but its id, its session and
+// the host's key (runner-api.ts).
 // host/main.ts calls it at a few points and keeps everything else.
 //
 // Invariants:
@@ -20,6 +22,12 @@
 //   (`startEnded`, well or not), however long that takes: a start in a
 //   container may wait minutes for the image lock (work 103), and no timer
 //   stands in for its end.
+// - A runner the host has is its session's writer here, or the host does not
+//   have it: `up` says whether it took the runner, and main stops one it
+//   refused (main.ts `register`). A call that needs the agent and still finds
+//   a runner that is not the writer (the two disagree: a bug) stops that
+//   runner, starts the session once more and says `api.runner_unattached`;
+//   it never waits for the runner to idle out (2026-12-25).
 // - Calvin never writes recovery events for a lost runner (the DO does, under
 //   epoch + 1); the boot scan settles only journals no process holds.
 // - Only the gateway's `epoch` frame moves a session's epoch (recovery-fix):
@@ -53,67 +61,13 @@ import { startRetrying } from './start-retry.js';
 import { apiBridge, localPort, type WriterPort } from './api-bridge.js';
 import { mirrorAcks } from './mirror-acks.js';
 import { type Dial, remotePort } from './remote-port.js';
-import { apiSocketFor, mintToken, runnerApis, workRunning } from './runner-api.js';
+import { apiSocketFor, mintToken, runnerTokens, workRunning } from './runner-api.js';
 import { apiRelay, type WireHooks, type WireLinkLike } from './api-relay.js';
 import { type ApiMeter, apiMeter } from './api-meter.js';
-import type { Telemetry } from '../telemetry/emitter.js';
-import type { SandboxPlace } from './sandbox/scripts.js';
+import type { ApiHostDeps, HostWriter } from './api-host-deps.js';
 
-export interface StartOptions {
-  credentials?: HostCredentials;
-  secrets?: SessionSecret[];
-  model?: ModelRoute;
-}
-
+export type { ApiHostDeps, StartOptions } from './api-host-deps.js';
 export type { WireHooks, WireLinkLike };
-
-type HostWriter = Pick<HostSessionWriter, 'sessionId' | 'call' | 'subscribe' | 'handOff'>;
-
-export interface ApiHostDeps {
-  /** HOST_DATA: journals go in `<dataDir>/journals`. */
-  dataDir: string;
-  /** The host's own state (0700): the DO's acks, kept across reboots. */
-  stateDir: string;
-  /** The host's own run state (0700, tmpfs): the live runners' tokens, which die with them. */
-  runDir: string;
-  runnersDir?: string;
-  /** Send to the gateway; false while the link is not open. */
-  send(m: HostToGateway): boolean;
-  /** The gateway socket's unwritten bytes (gateway-link.ts `buffered`). */
-  buffered?(): number;
-  /** Stop runner `runnerId` now (its session's epoch moved on): interrupt it, tell it to exit within 8 s, kill it after 10 s. */
-  retire?(runnerId: string): Promise<unknown>;
-  /** Stop the runners the host has for the session that the API side does not hold as its writer, but `skip`: the ids retired. */
-  retireSession?(sessionId: string, key: string | undefined, skip: Set<string>): Promise<string[]>;
-  /** Stop the session's sandbox if it runs (a podman host): the last resort when an unknown writer keeps its journal locked. */
-  stopSandbox?(spec: SessionSpec): Promise<boolean>;
-  /** Start the session's runner (or find it running), then deliver `msg`; resolves with its status. */
-  start(spec: SessionSpec, o: StartOptions): Promise<SessionStatus | undefined>;
-  /**
-   * A call is about to reach runner `runnerId` without a delivery (the session API, opc): bind it as `deliver` would, so a runner
-   * found after a restart of the host and the model proxy gets its credential again (model-access.ts `called`); settles once bound.
-   */
-  routed?(runnerId: string): Promise<unknown>;
-  /** The fork of the session's runner, if it reported one. */
-  forkPath?(key: string): string | undefined;
-  /** Present where sessions run in containers (work 103): the session's sandbox, undefined when it has none yet. Its terminal and files are reached only there. */
-  sandbox?(spec: SessionSpec): Promise<SandboxPlace | undefined>;
-  /** Serve the relay's local socket (api-wire.ts); absent: no relay on this host. */
-  wire?(hooks: WireHooks): Promise<WireLinkLike>;
-  /** The host's emitter: the API side's telemetry (api-meter.ts: the relay's frames, the mirror's turns, adoptions, api.sample). */
-  telemetry?: Telemetry;
-  meter?: ApiMeter;
-  // Seams for tests.
-  openHostWriter?(o: HostWriterOptions): Promise<HostWriter>;
-  dial?: Dial;
-  scan?: typeof scanJournals;
-  flushMs?: number;
-  now?: () => number;
-  /** How long an adoption waits for the journal's lock (10 s). */
-  lockWaitMs?: number;
-  /** A frame held this long (and every this long after) asks the gateway for the `epoch` frame (10 s). */
-  holdAskMs?: number;
-}
 
 /** A failed adoption is retried no sooner than this, doubling to the max (the gateway resends `epoch` every 5 s). */
 const ADOPT_BACKOFF_MS = 10_000;
@@ -131,7 +85,9 @@ export function apiHost(d: ApiHostDeps) {
   const runnersDir = d.runnersDir ?? runnersDirOf(HOST_RUN);
   const journals = path.join(d.dataDir, 'journals');
   moveFlatJournals(d.dataDir); // before anything below lists or reads a journal (work 103 C8; goes in its step 12)
-  const tokens = runnerApis(path.join(d.runDir, 'runners.json'));
+  const tokenOf = runnerTokens(path.join(d.stateDir, 'runner-api.key'));
+  /** The RunnerApi of every runner started or found by this host, by runner id, until it goes (`down`). */
+  const apis = new Map<string, RunnerApi>();
   const acks = mirrorAcks(path.join(d.stateDir, 'mirror-acks.json'));
   const meter = d.meter ?? (d.telemetry && apiMeter(d.telemetry, { journals }));
   const openHostWriter = d.openHostWriter ?? ((o: HostWriterOptions) => HostSessionWriter.open(o));
@@ -183,6 +139,12 @@ export function apiHost(d: ApiHostDeps) {
   /** A session of this host: seen in a gateway frame, or with a journal here (one suspended before the host restarted). */
   const known = (sessionId: string) => specs.has(sessionId) || (isSessionId(sessionId) && existsSync(journalPath(d.dataDir, sessionId)));
   const logOf = (sessionId: string) => logs.get(sessionId) ?? { epoch: fileEpoch(sessionId) || 1, lastSeq: 0 };
+
+  /** The RunnerApi of runner `runnerId` as `sessionId`'s writer: the same whenever it is asked, but for the log's position. */
+  const runnerApi = (sessionId: string, runnerId: string, run?: RunRoot): RunnerApi => ({
+    sessionId, journal: journalPath(d.dataDir, sessionId), ...logOf(sessionId),
+    socket: apiSocketFor(runnerId, run ? runnersDirOf(run) : runnersDir), token: tokenOf(runnerId, sessionId),
+  });
 
   function starting(sessionId: string) {
     if (pending.has(sessionId)) return;
@@ -443,10 +405,21 @@ export function apiHost(d: ApiHostDeps) {
     const needs = NEEDS_AGENT.has(m.method);
     const spec = needs ? specs.get(m.sessionId) : undefined;
     const refuse = (why: string) => void d.send({ t: 'api-result', id: m.id, error: apiError('unavailable', `The agent could not be started: ${why}`, 503, { retryable: true }) });
+    const started = () => spec && startRetrying(() => d.start(spec, { credentials: m.credentials, secrets: m.secrets, model: m.model }), m.sessionId);
+    const unattached = () => !live.has(m.sessionId) && !pending.has(m.sessionId);
+    /** The start found a runner that is not the session's writer, which `up` and main's `register` rule out: stop it and start once more. */
+    const restart = async () => {
+      if (!spec || !unattached()) return;
+      const stopped = (await d.retireSession?.(m.sessionId, spec.key, new Set())) ?? [];
+      log.warn(`${m.sessionId}: its runner is not its writer (${stopped.join(', ') || 'none found to stop'}); ${stopped.length ? 'stopped, starting it again' : 'refusing the call'}`);
+      meter?.unattached(m.sessionId, m.method, stopped.length);
+      if (stopped.length) await started();
+    };
     const step = (calls.get(m.sessionId) ?? Promise.resolve())
-      .then(() => spec && startRetrying(() => d.start(spec, { credentials: m.credentials, secrets: m.secrets, model: m.model }), m.sessionId))
+      .then(started)
+      .then(restart)
       .then(
-        () => (needs && !live.has(m.sessionId) && !pending.has(m.sessionId) ? refuse(spec ? 'no runner came' : 'the session is not known here') : void bridge.api(m)),
+        () => (needs && unattached() ? refuse(spec ? 'no runner came' : 'the session is not known here') : void bridge.api(m)),
         (e) => refuse(String(e?.message ?? e)),
       );
     calls.set(m.sessionId, step);
@@ -509,33 +482,38 @@ export function apiHost(d: ApiHostDeps) {
       starting(sessionId);
       await handOff(sessionId);
       relay.moved(sessionId);
-      const { epoch, lastSeq } = logOf(sessionId);
       ensureSessionJournalDir(d.dataDir, sessionId); // the runner opens the journal there and cannot make the directory itself
       moveFlatSessionLogged(d.dataDir, sessionId); // what a runner from before the move left flat (goes in step 12 of work 103)
-      const api: RunnerApi = { sessionId, journal: journalPath(d.dataDir, sessionId), epoch, lastSeq, socket: apiSocketFor(runnerId, run ? runnersDirOf(run) : runnersDir), token: mintToken() };
-      tokens.set(runnerId, api);
+      const api = runnerApi(sessionId, runnerId, run);
+      apis.set(runnerId, api);
       return api;
     },
 
     /** The start `mint` was called for is over, with a runner or without: whoever waited for it goes on (to the runner's writer, or the host's). */
     startEnded: (spec: SessionSpec) => void (isSessionId(spec.sessionId) && settle(spec.sessionId)),
 
-    /** A runner now serves its session (launched, claimed, or found after a restart). */
-    up(runnerId: string) {
-      const api = tokens.get(runnerId);
-      if (!api) return;
+    /**
+     * A runner now serves its session (launched, claimed, or found after a restart): it is the session's writer from here. `found`: a
+     * runner this host did not start, the session it writes (the host's word where it has one, main.ts `writerOf`) and its run root.
+     * False when it is no session's writer here: one started off the API, or one found that names no session.
+     */
+    up(runnerId: string, found?: { sessionId?: string; run?: RunRoot }): boolean {
+      let api = apis.get(runnerId);
+      if (!api && isSessionId(found?.sessionId)) apis.set(runnerId, (api = runnerApi(found.sessionId, runnerId, found.run)));
+      if (!api) return false;
       const sessionId = api.sessionId;
       live.get(sessionId)?.port.close();
       live.set(sessionId, { runnerId, api, port: remotePort(api.socket, api.token, { dial: d.dial }) });
       settle(sessionId);
       relay.moved(sessionId);
       void bridge.follow(sessionId);
+      return true;
     },
 
     /** The runner's socket closed (not the host stopping): its session has no writer until one is opened. */
     down(runnerId: string) {
-      const api = tokens.get(runnerId);
-      tokens.delete(runnerId);
+      const api = apis.get(runnerId);
+      apis.delete(runnerId);
       retired.delete(runnerId);
       if (!api) return;
       const sessionId = api.sessionId;
@@ -565,17 +543,12 @@ export function apiHost(d: ApiHostDeps) {
     /** For the gateway hello: every journal on disk, its epoch and last seq (so the gateway sends `epoch` where it is ahead). */
     journals: (): JournalReport[] => reports(),
 
-    /** After rediscovery: forget the tokens of runners that did not come back. */
-    rediscovered(liveRunners: Set<string>) {
-      tokens.retain(liveRunners);
-    },
-
     /** A terminal is open in the session: it is not suspended for idleness. */
     terminalsOpen: (sessionId: string | undefined) => !!sessionId && (terminals.get(sessionId) ?? 0) > 0,
     /** Subagents run in the runner (its report says so): it is not idle, whatever `status` says. */
     workRunning,
     /** The session id of a runner's session, if it is an API writer. */
-    sessionOf: (runnerId: string) => tokens.get(runnerId)?.sessionId,
+    sessionOf: (runnerId: string) => apis.get(runnerId)?.sessionId,
     get spooledBytes() {
       return bridge.spooledBytes;
     },

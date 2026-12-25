@@ -26,6 +26,11 @@ export interface SandboxRecord {
   person: string;
   /** The session key, as `SessionSpec.key`. */
   key: string;
+  /**
+   * The thread's `cs_` id (`SessionSpec.sessionId`), set at every start: the session its runner is the API writer of, by the
+   * host's word (api-host.ts `up`). Absent: a record from before, whose key is the id when it is one.
+   */
+  sessionId?: string;
   /** ISO 8601. */
   createdAt: string;
   /** ISO 8601; set at every start. */
