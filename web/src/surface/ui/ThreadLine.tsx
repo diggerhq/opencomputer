@@ -21,6 +21,9 @@ export const NARROW = 'min-[701px]:hidden'
 const IN_FOOT = 'in-data-[foot]:mx-0 in-data-[foot]:mt-0.5 in-data-[foot]:-mb-1.5 in-data-[foot]:in-data-[keyboard]:hidden'
 
 const ACT = 'text-muted-foreground hover:text-foreground text-meta h-7 gap-1.5 px-2 font-normal pointer-coarse:min-h-11'
+// The line is as tall as its buttons before it has one: Done giving way to Stop must not let the
+// conversation above grow and shrink back, which takes a reader at its end off it.
+const TALL = 'pointer-coarse:min-h-11'
 
 export function ThreadLine({
   thread,
@@ -37,7 +40,7 @@ export function ThreadLine({
   const sid = thread.id
   const proposed = thread.proposals.some((p) => p.type === 'done')
   return (
-    <div role="group" aria-label="This thread" className={cn(UNDER, IN_FOOT)} data-thread-line>
+    <div role="group" aria-label="This thread" className={cn(UNDER, TALL, IN_FOOT)} data-thread-line>
       {thread.done ? (
         <Button key="back" variant="ghost" className={ACT} onClick={() => surface.reopen(sid)}>
           {I.reopen}Bring back
