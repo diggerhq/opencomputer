@@ -235,6 +235,9 @@ function register(r: Runner, found?: { writes?: string }) {
     tm.emit('runner.unattached', { ...traceFields(r.key), data: { said: !!found?.writes } });
     return `it is not the API writer of its session as the host knows it (it says ${found?.writes ?? 'none'})`;
   }
+  const old = runners.get(r.key);
+  if (old && old !== r) exitRunner(old.sock);
+  runners.set(r.key, r);
   subs.registered(r.key, r.id, r.harness, !!found);
   if (!found) api.up(r.id);
 }
