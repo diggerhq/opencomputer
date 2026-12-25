@@ -17,12 +17,11 @@ import { answer, keyOf, mutate, type Work } from './work.js';
 const always = { alwaysLoad: true };
 
 /** What `page_read` says, from the session's row and its open needs. */
-export function pageText(page: { summary?: string | null; at?: string | null; replies?: string[]; hiddenAt?: string | null } | undefined, needs: Array<{ id?: string; what?: string }> = []): string {
+export function pageText(page: { summary?: string | null; at?: string | null; replies?: string[] } | undefined, needs: Array<{ id?: string; what?: string }> = []): string {
   if (!page?.summary) return 'There is no summary above the text box yet.';
   const lines = [`The summary, as of ${page.at ?? 'an unknown time'}:`, '', page.summary];
   if (needs.length) lines.push('', 'Under it, what waits on them:', ...needs.map((n) => `- ${n.id ?? ''} ${n.what ?? ''}`.trimEnd()));
   else if (page.replies?.length) lines.push('', `Under it, replies they can press: ${page.replies.map((r) => JSON.stringify(r)).join(', ')}`);
-  if (page.hiddenAt) lines.push('', 'The person has put this away; it comes back when you write something new.');
   return lines.join('\n');
 }
 

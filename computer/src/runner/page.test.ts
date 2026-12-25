@@ -97,9 +97,8 @@ describe('the page tools', () => {
   it('says what the person sees', async () => {
     expect((await setup('Moving it.').read()).content[0].text).toContain('Moving it.');
     expect(pageText(undefined)).toBe('There is no summary above the text box yet.');
-    const page = { summary: 'S', at: 't', replies: ['Go'], hiddenAt: null };
+    const page = { summary: 'S', at: 't', replies: ['Go'] };
     expect(pageText(page)).toContain('replies they can press: "Go"');
     expect(pageText(page, [{ id: 'nd_1', what: 'Which one?' }])).toMatch(/nd_1 Which one\?$/);
-    expect(pageText({ ...page, hiddenAt: 't' })).toContain('put this away');
   });
 });

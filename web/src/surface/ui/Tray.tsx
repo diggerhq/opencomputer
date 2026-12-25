@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useState, type ReactNode } from 'react'
+import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { ResultRow } from '@opencomputer/sdk/computer'
 import { Button } from '@/components/ui/button'
 import { Kbd } from '@/components/ui/kbd'
@@ -22,6 +22,10 @@ import { Tip } from './Tip'
 // Once they send, the suggested replies go, and the summary waits out of sight until the agent writes
 // or confirms it. If the turn ends without that, or they leave and come back, the old one shows, marked
 // as from before their message. Questions, Merge and Done stay, from records.
+//
+// Two ways to need less of it, kept apart: collapse, which only takes it to one line and loses nothing
+// (it stays current, and shows a question if one waits), and dismiss, which is on a question or a
+// proposed Done, the only things that ask for something.
 
 // ---- text ----
 
@@ -187,6 +191,22 @@ function MergeAct({ pull }: { pull: ResultRow }) {
 
 function Step({ step, thread, onTurn, inset }: { step: NextStep; thread: ThreadView; onTurn: (needId: string) => void; inset: boolean }) {
   const surface = useSurface()
+  const mine = useS((s) => s.me === thread.session.owner.id)
+  const dismiss = (what: string, on: { needId: string } | { proposalId: string }) =>
+    mine && (
+      <Button
+        variant="ghost"
+        className="text-faint hover:text-foreground text-meta h-8 px-2 font-normal pointer-coarse:min-h-11"
+        aria-label={`Dismiss ${what}`}
+        onClick={(e) => {
+          surface.dismissStep(thread.id, on)
+          // From the keyboard, on to the box; a tap must not raise a phone's keyboard.
+          if (e.detail === 0) (e.currentTarget.closest('[data-composer]')?.querySelector('[data-draft]') as HTMLElement | null)?.focus()
+        }}
+      >
+        Dismiss
+      </Button>
+    )
   const pull = step.kind === 'merge' || step.kind === 'proposal' ? step.pull : null
   const refused = useS((s) => (pull ? refusalOf(pull, s.unmerged) : null))
   let ask: ReactNode = null
@@ -210,19 +230,22 @@ function Step({ step, thread, onTurn, inset }: { step: NextStep; thread: ThreadV
             {o.label}
           </Button>
         ))}
-        {of > 1 && (
-          <Tip label="Next question">
-            <Button
-              variant="ghost"
-              className="text-faint text-meta -mr-1 h-8 gap-0.5 px-2 font-normal tabular-nums pointer-coarse:min-h-11"
-              aria-label={`Question ${at + 1} of ${of}. Show the next`}
-              onClick={() => onTurn(thread.needs[(at + 1) % of].id)}
-            >
-              {at + 1} of {of}
-              {I.chevR}
-            </Button>
-          </Tip>
-        )}
+        <div className="flex items-center empty:hidden">
+          {of > 1 && (
+            <Tip label="Next question">
+              <Button
+                variant="ghost"
+                className="text-faint text-meta h-8 gap-0.5 px-2 font-normal tabular-nums pointer-coarse:min-h-11"
+                aria-label={`Question ${at + 1} of ${of}. Show the next`}
+                onClick={() => onTurn(thread.needs[(at + 1) % of].id)}
+              >
+                {at + 1} of {of}
+                {I.chevR}
+              </Button>
+            </Tip>
+          )}
+          {dismiss('question', { needId: need.id })}
+        </div>
       </>
     )
   } else if (step.kind === 'proposal') {
@@ -242,6 +265,7 @@ function Step({ step, thread, onTurn, inset }: { step: NextStep; thread: ThreadV
               Review changes<Kbd className={KEY}>Space</Kbd>
             </Button>
           )}
+          {dismiss('suggestion', { proposalId: p.id })}
         </>
       ) : (
         <>
@@ -306,7 +330,18 @@ const FRAME = 'bg-[color-mix(in_oklab,var(--card),var(--foreground)_2.5%)] text-
 export function Tray({ thread, step: next, onTurn }: { thread: ThreadView; step: NextStep | null; onTurn: (needId: string) => void }) {
   const surface = useSurface()
   const page = thread.session.page
-  const mine = useS((s) => s.me === thread.session.owner.id)
+  const folded = useS((s) => !!s.summaryFolded[thread.id])
+  // The control is another element once pressed; the keyboard stays on it.
+  const control = useRef<HTMLButtonElement>(null)
+  const pressed = useRef(false)
+  useEffect(() => {
+    if (pressed.current) control.current?.focus({ preventScroll: true })
+    pressed.current = false
+  }, [folded])
+  const fold = (to: boolean) => (e: React.MouseEvent) => {
+    pressed.current = e.detail === 0
+    surface.foldSummary(thread.id, to)
+  }
   const events = useS((s) => (s.convos[thread.id]?.loaded && s.convos[thread.id]?.events) || NO_EVENTS)
   const pending = useS((s) => s.pending)
   const behind = summaryBehind(thread.session, events, pending)
@@ -316,18 +351,32 @@ export function Tray({ thread, step: next, onTurn }: { thread: ThreadView; step:
   const [all, setAll] = useState(false)
   const id = useId()
 
-  const summary = page && !page.hiddenAt && !waits ? page.summary : null
+  const summary = page && !waits ? page.summary : null
   const blocks = useMemo(() => (summary ? parseSummary(summary) : []), [summary])
   if (!blocks.length && !step) return null
 
-  const putAway = (e: React.MouseEvent) => {
-    surface.dismissPage(thread.id, {
-      ...(step?.kind === 'need' ? { needId: step.need.id } : {}),
-      ...(step?.kind === 'proposal' ? { proposalId: step.proposal.id } : {}),
-    })
-    // From the keyboard, on to the box; a tap must not raise a phone's keyboard.
-    if (e.detail === 0) (e.currentTarget.closest('[data-composer]')?.querySelector('[data-draft]') as HTMLElement | null)?.focus()
-  }
+  const first = blocks[0]?.kind === 'text' ? blocks[0].text : null
+  const asks = step?.kind === 'need' ? step.need.what : null
+  const line = asks ?? first ?? (step?.kind === 'proposal' ? step.proposal.what : null)
+  if (folded && line)
+    return (
+      <section aria-label="Where it stands" className={FRAME} data-tray="folded">
+        <button
+          ref={control}
+          type="button"
+          aria-expanded={false}
+          title="Expand"
+          className="text-muted-foreground hover:text-foreground focus-visible:focus-ring flex w-full items-center gap-2 rounded-t-[inherit] py-2 pr-4 pl-4 text-left leading-6 outline-none pointer-coarse:min-h-11"
+          onClick={fold(false)}
+        >
+          {asks && <span role="img" aria-label="Needs you" className={cn("size-1.5 flex-none rounded-full", DOT.need)} />}
+          <span className={cn('min-w-0 flex-1 truncate', asks && 'text-foreground', !asks && behind !== null && 'opacity-70')}>
+            {plain(line.replace(/\s*\n\s*/g, ' '))}
+          </span>
+          <span aria-hidden className="text-faint rotate-180">{I.chev}</span>
+        </button>
+      </section>
+    )
 
   return (
     <section aria-label="Where it stands" className={FRAME} data-tray="open">
@@ -336,7 +385,7 @@ export function Tray({ thread, step: next, onTurn }: { thread: ThreadView; step:
           <div className="-m-1 max-h-[45dvh] overflow-y-auto overscroll-contain p-1">
             <div id={id} className={cn('grid gap-4 select-text', behind !== null && 'opacity-70')}>
               {blocks.map((b, i) => (
-                <div key={i} className={cn('min-w-0', i === 0 && mine && 'pr-8', i > 0 && !all && '@max-[480px]:hidden')}>
+                <div key={i} className={cn('min-w-0', i === 0 && 'pr-8', i > 0 && !all && '@max-[480px]:hidden')}>
                   <BlockView block={b} />
                 </div>
               ))}
@@ -359,18 +408,20 @@ export function Tray({ thread, step: next, onTurn }: { thread: ThreadView; step:
             )}
           </div>
         )}
-        {step && <Step step={step} thread={thread} onTurn={onTurn} inset={mine && !blocks.length} />}
+        {step && <Step step={step} thread={thread} onTurn={onTurn} inset={!blocks.length} />}
       </div>
-      {mine && (
-        <Tip label="Put away">
+      {line && (
+        <Tip label="Collapse">
           <Button
+            ref={control}
             variant="ghost"
             size="icon-sm"
-            className="text-faint hover:text-foreground absolute top-3.5 right-2 after:absolute pointer-coarse:after:-inset-2"
-            aria-label="Put away"
-            onClick={putAway}
+            className="text-faint hover:text-foreground absolute top-3.5 right-2 aria-expanded:not-hover:bg-transparent after:absolute pointer-coarse:after:-inset-2"
+            aria-label="Collapse"
+            aria-expanded
+            onClick={fold(true)}
           >
-            {I.x}
+            {I.chev}
           </Button>
         </Tip>
       )}

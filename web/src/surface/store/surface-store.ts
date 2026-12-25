@@ -100,6 +100,7 @@ export function createSurface(o: SurfaceOptions) {
     finishedOpen: {},
     earlierOpen: false,
     doneOpen: false,
+    summaryFolded: {},
     drafts: {},
     draftAttachments: {},
     startSession: null,
@@ -940,11 +941,17 @@ export function createSurface(o: SurfaceOptions) {
       const sent = mutate('proposal.accept', { proposalId })
       toast({ text: 'Marked done', undo: () => undoOf(sent) })
     },
-    // Puts away what stands above the box (work 189): the question or suggestion on screen, and the
-    // summary until the agent has something new. Nothing is sent to the agent. Undo brings it back.
-    dismissPage(sid: string, on: { needId?: string; proposalId?: string }) {
+    // Collapses what stands above the box to one line, on this device, until the person opens it (work 189).
+    foldSummary(sid: string, folded: boolean) {
+      const summaryFolded = { ...get().summaryFolded }
+      if (folded) summaryFolded[sid] = true
+      else delete summaryFolded[sid]
+      set({ summaryFolded })
+    },
+    // Takes away a question or a proposed Done unanswered. Nothing is sent to the agent; the summary stays.
+    dismissStep(sid: string, on: { needId: string } | { proposalId: string }) {
       const sent = mutate('page.dismiss', { sid, ...on })
-      toast({ text: 'Put away until there is something new', undo: () => undoOf(sent) })
+      toast({ text: 'needId' in on ? 'Question dismissed' : 'Suggestion dismissed', undo: () => undoOf(sent) })
     },
     dismissProposal(proposalId: string) {
       mutate('proposal.dismiss', { proposalId })
