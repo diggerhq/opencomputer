@@ -30,6 +30,14 @@ export function useViewport(ref: RefObject<HTMLElement | null>) {
       el.style.top = up ? `${vv.offsetTop}px` : ''
       sayFoot()
     }
+    // The keyboard is on its way down, which iOS says only once it is there: until then the surface, held
+    // where the window was, would ride down with it and jump back.
+    const left = (e: FocusEvent) => {
+      if (e.relatedTarget instanceof Element && e.relatedTarget.matches(FIELD)) return
+      el.removeAttribute('data-keyboard')
+      el.style.height = el.style.top = ''
+      sayFoot()
+    }
     // A drag on what is behind the box puts the keyboard away, as a conversation's does.
     let from: number | null = null
     const down = (e: TouchEvent) => {
@@ -44,11 +52,13 @@ export function useViewport(ref: RefObject<HTMLElement | null>) {
     fit()
     vv.addEventListener('resize', fit)
     vv.addEventListener('scroll', fit)
+    el.addEventListener('focusout', left)
     el.addEventListener('touchstart', down, { passive: true })
     el.addEventListener('touchmove', drag, { passive: true })
     return () => {
       vv.removeEventListener('resize', fit)
       vv.removeEventListener('scroll', fit)
+      el.removeEventListener('focusout', left)
       el.removeEventListener('touchstart', down)
       el.removeEventListener('touchmove', drag)
       el.removeAttribute('data-keyboard')

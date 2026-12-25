@@ -35,7 +35,7 @@ export function Toasts() {
                 label: (
                   <>
                     Undo{' '}
-                    <Kbd className="bg-transparent text-inherit opacity-60 pointer-coarse:hidden">
+                    <Kbd className="bg-transparent text-inherit opacity-60 max-[700px]:hidden pointer-coarse:hidden">
                       ⌘Z
                     </Kbd>
                   </>
