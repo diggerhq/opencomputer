@@ -1,17 +1,18 @@
 import { useEffect, useState } from 'react'
-import { Button } from '@/components/ui/button'
 import { useSurface } from '../hooks'
 import { seqOf } from './links'
-import { Tip } from './Tip'
+import { FLOAT, Trio, usePoint, type Target } from './point'
 
 // PROTOTYPE (work 185, 194): point at something in a conversation, a passage by selecting it or a
-// whole message by a right-click (or a click on its author line), and three actions appear on it.
+// whole message by a right-click (or a click on its author line), and the three marks appear on it,
+// by the end of what was selected: where the eye and the pointer already are.
 // Copy link: the address of that exact place. All three carry it, so each use links two threads.
-// Look at this: the passage goes Elsewhere at once, with where it came from; the person stays here.
 // Quote: the passage goes into this thread's box, for a few words first, then Send or Elsewhere.
+// Look at this: the passage goes Elsewhere at once, with where it came from; the person stays here.
 
 // `time`, `kind`: the message it is in, which names the place. `whole`: the message itself, not a selection.
-type Sel = { text: string; top: number; bottom: number; left: number; kind: string | null; time: string | null; whole?: boolean }
+// `x`, `top`, `bottom`: the end of the selection, or the pointer. `lines`: whether it runs over a line end.
+type Sel = { text: string; top: number; bottom: number; x: number; lines: boolean; kind: string | null; time: string | null; whole?: boolean }
 
 const touch = () => matchMedia('(pointer: coarse)').matches
 
@@ -33,20 +34,24 @@ function read(sid: string): Sel | null {
     return null
   const text = s.toString().replace(/\s+\n/g, '\n').trim()
   if (text.length < 3) return null
-  const b = r.getBoundingClientRect()
+  const rects = [...r.getClientRects()].filter((b) => b.width > 1)
+  const last = rects[rects.length - 1] ?? r.getBoundingClientRect()
+  const first = rects[0] ?? last
   const msg = start.closest<HTMLElement>('[data-msg]')
-  return { text, top: b.top, bottom: b.bottom, left: b.left + b.width / 2, kind: msg?.dataset.msg ?? null, time: msg?.dataset.time ?? null }
-}
-
-function quoted(text: string): string {
-  return text
-    .split('\n')
-    .map((l) => `> ${l}`)
-    .join('\n')
+  return {
+    text,
+    top: last.top,
+    bottom: last.bottom,
+    x: last.right,
+    lines: last.top - first.top > 4,
+    kind: msg?.dataset.msg ?? null,
+    time: msg?.dataset.time ?? null,
+  }
 }
 
 export function HighlightBar({ sid }: { sid: string }) {
   const surface = useSurface()
+  const point = usePoint(sid)
   const [sel, setSel] = useState<Sel | null>(null)
 
   useEffect(() => {
@@ -67,7 +72,7 @@ export function HighlightBar({ sid }: { sid: string }) {
       e.preventDefault()
       const body = msg.querySelector<HTMLElement>('[data-msg-text]') ?? msg
       clearTimeout(t0)
-      setSel({ text: (body.innerText ?? '').trim(), top: e.clientY - 6, bottom: e.clientY + 6, left: e.clientX, kind: msg.dataset.msg ?? null, time: msg.dataset.time ?? null, whole: true })
+      setSel({ text: (body.innerText ?? '').trim(), top: e.clientY - 4, bottom: e.clientY + 4, x: e.clientX + 44, lines: false, kind: msg.dataset.msg ?? null, time: msg.dataset.time ?? null, whole: true })
     }
     let t0: ReturnType<typeof setTimeout> | undefined
     const away = (e: MouseEvent) => {
@@ -91,49 +96,18 @@ export function HighlightBar({ sid }: { sid: string }) {
     }
   }, [sid])
 
-  // The place pointed at: this thread, at the message when its event is known.
-  const place = (s: Sel) => ({
-    thread: sid,
+  // What is pointed at: this thread, at the message when its event is known.
+  const target = (s: Sel): Target => ({
     at: s.kind && s.time ? seqOf(surface.store.getState().convos[sid]?.events, s.kind, s.time) : null,
+    text: s.text,
+    whole: !!s.whole,
   })
-  // Where it came from, as a link: the name is redrawn from the address wherever it is read.
-  const origin = (s: Sel) => {
-    const url = surface.linkOf(place(s))
-    const name = surface.store.getState().rows.session.get(sid)?.title || 'this thread'
-    return url ? `[${name}](${url})` : name
-  }
-  const copy = (s: Sel) => {
-    surface.copyLink(place(s))
+  const put = () => {
     getSelection()?.removeAllRanges()
     setSel(null)
-  }
-  const look = (s: Sel) => {
-    surface.elsewhere(sid, `Look at this, from ${origin(s)}:\n\n${quoted(s.text)}`, {
-      passage: s.text,
-    })
-    getSelection()?.removeAllRanges()
-    setSel(null)
-  }
-  const quote = (s: Sel) => {
-    const key = `t:${sid}`
-    const was = surface.store.getState().drafts[key] ?? ''
-    surface.setDraft(key, `${quoted(s.text)}\n\nFrom ${origin(s)}\n\n${was}`)
-    getSelection()?.removeAllRanges()
-    setSel(null)
-    // After the box has drawn the quote: focus it with the caret at the end, under the quote.
-    setTimeout(() => {
-      const box = document.querySelector<HTMLElement>(`[data-draft="${key}"]`)
-      if (!box) return
-      box.focus()
-      const r = document.createRange()
-      r.selectNodeContents(box)
-      r.collapse(false)
-      getSelection()?.removeAllRanges()
-      getSelection()?.addRange(r)
-    }, 30)
   }
 
-  // Keyboard: with a passage selected, L looks at it and Q quotes it. Bare letters do nothing on read-only text.
+  // Keyboard: with a passage selected, C copies its link, Q quotes it and L sends it. Bare letters do nothing on read-only text.
   useEffect(() => {
     if (!sel) return
     const key = (e: KeyboardEvent) => {
@@ -142,64 +116,33 @@ export function HighlightBar({ sid }: { sid: string }) {
       if (k !== 'l' && k !== 'q' && k !== 'c' && k !== 'escape') return
       if (e.target instanceof Element && e.target.closest('textarea, input, [contenteditable]')) return
       e.preventDefault()
-      if (k === 'l') look(sel)
-      else if (k === 'c') copy(sel)
-      else if (k === 'q') quote(sel)
-      else setSel(null)
+      if (k === 'l') point.look(target(sel))
+      else if (k === 'c') point.copy(target(sel))
+      else if (k === 'q') point.quote(target(sel))
+      put()
     }
     document.addEventListener('keydown', key)
     return () => document.removeEventListener('keydown', key)
   })
 
   if (!sel) return null
-  // On a phone the system's own menu sits above a selection: the bar goes under it.
-  const below = touch() || sel.top < 64
-  const left = Math.min(Math.max(sel.left, 120), innerWidth - 120)
+  // Above the end of a selection on one line; under the end of a longer one, so it never covers
+  // what was selected. On a phone the system's own menu sits above and its handles hang below.
+  const coarse = touch()
+  const below = coarse || sel.lines || sel.top < 56
+  const W = surface.canLink ? 94 : 64
+  const left = Math.min(Math.max(sel.x - W, 8), innerWidth - W - 8)
   return (
     <div
       role="toolbar"
       aria-label={sel.whole ? 'Act on this message' : 'Act on the selected text'}
       data-highlight-bar
-      className="bg-popover text-popover-foreground fixed z-50 flex -translate-x-1/2 items-center gap-0.5 rounded-lg border p-0.5 shadow-md"
-      style={
-        below
-          ? { top: sel.bottom + 8, left }
-          : { top: sel.top - 8, left, transform: 'translate(-50%, -100%)' }
-      }
+      className={`${FLOAT} animate-in fade-in-0 fixed z-50 duration-100`}
+      style={below ? { top: sel.bottom + (coarse ? 26 : 6), left } : { top: sel.top - 6, left, transform: 'translateY(-100%)' }}
       // Keep the selection while pressing a button.
       onMouseDown={(e) => e.preventDefault()}
     >
-      <Tip label="Gets this looked at elsewhere; you stay here · L">
-        <Button
-          size="sm"
-          className="h-7 px-2.5 text-xs"
-          onClick={() => look(sel)}
-        >
-          Look at this
-        </Button>
-      </Tip>
-      <Tip label="Into the box, to add a few words · Q">
-        <Button
-          variant="ghost"
-          size="sm"
-          className="h-7 px-2.5 text-xs font-normal"
-          onClick={() => quote(sel)}
-        >
-          Quote
-        </Button>
-      </Tip>
-      {surface.canLink && (
-        <Tip label="The address of this exact place · C">
-          <Button
-            variant="ghost"
-            size="sm"
-            className="h-7 px-2.5 text-xs font-normal"
-            onClick={() => copy(sel)}
-          >
-            Copy link
-          </Button>
-        </Tip>
-      )}
+      <Trio sid={sid} target={() => target(sel)} after={put} keys what={sel.whole ? 'message' : 'passage'} side={below ? 'bottom' : 'top'} />
     </div>
   )
 }

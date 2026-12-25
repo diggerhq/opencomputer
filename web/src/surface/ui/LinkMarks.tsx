@@ -2,22 +2,17 @@ import { useState } from 'react'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { useS, useSurface } from '../hooks'
 import { useEdges, type Edge } from './links'
+import { I } from './icons'
+import { Hint } from './point'
 import { Tip } from './Tip'
 
 // PROTOTYPE (work 194): beside a thread's title. A quiet mark copies the thread's link in one
 // click; once the thread has links, their count opens the list of them, both ways.
 
-const chain = (
-  <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" aria-hidden className="size-3.5">
-    <path d="M6.8 9.2a2.6 2.6 0 0 0 3.7 0l2.2-2.2a2.6 2.6 0 0 0-3.7-3.7l-.8.8" />
-    <path d="M9.2 6.8a2.6 2.6 0 0 0-3.7 0L3.3 9a2.6 2.6 0 0 0 3.7 3.7l.8-.8" />
-  </svg>
-)
-
 const QUIET =
   'text-faint hover:text-foreground hover:bg-accent focus-visible:focus-ring flex h-6 flex-none items-center rounded-md px-1 text-xs tabular-nums outline-none'
 
-function Rows({ label, edges, other, close }: { label: string; edges: Edge[]; other: (e: Edge) => string; close: () => void }) {
+function Rows({ label, edges, other, close, into }: { label: string; edges: Edge[]; other: (e: Edge) => string; close: () => void; into?: boolean }) {
   const surface = useSurface()
   const sessions = useS((s) => s.rows.session)
   if (!edges.length) return null
@@ -33,11 +28,17 @@ function Rows({ label, edges, other, close }: { label: string; edges: Edge[]; ot
           onClick={() => {
             close()
             // To the other thread; a link to a place in it lands there, and one from it lands on the sentence.
-            surface.openThread(other(e), { at: other(e) === e.to ? e.at : null, call: null })
+            // A link from here opens the other thread at the place; one to here shows the place in this thread.
+            // A link to the thread as a whole has no place here to show: it opens where it was written.
+            if (into && e.at === null) surface.openThread(e.from, { at: e.fromAt, call: null })
+            else surface.openThread(e.to, { at: e.at, call: null, q: e.q })
           }}
         >
           <div className="truncate text-sm">{sessions.get(other(e))?.title || 'A thread'}</div>
           <div className="text-muted-foreground text-meta line-clamp-2">{e.text}</div>
+          {into && e.q && (
+            <div className="text-meta mt-1 line-clamp-2 border-l-2 border-[rgb(234_179_8/0.6)] pl-2">{e.q}</div>
+          )}
         </button>
       ))}
     </div>
@@ -54,11 +55,11 @@ export function LinkMarks({ sid }: { sid: string }) {
   if (!surface.canLink) return null
   return (
     <span className="flex flex-none items-center">
-      <Tip label="Copy a link to this thread">
-        <button type="button" aria-label="Copy a link to this thread" data-copy-thread className={QUIET} onClick={() => surface.copyLink({ thread: sid })}>
-          {chain}
+      <Hint label="Copy link to this thread" k="⌘⇧L" side="bottom">
+        <button type="button" aria-label="Copy link to this thread" data-copy-thread className={`${QUIET} [&_svg]:size-3.5`} onClick={() => surface.copyLink({ thread: sid })}>
+          {I.link}
         </button>
-      </Tip>
+      </Hint>
       {n > 0 && (
         <Popover open={open} onOpenChange={setOpen}>
           <Tip label="Links from and to this thread">
@@ -71,7 +72,7 @@ export function LinkMarks({ sid }: { sid: string }) {
           </Tip>
           <PopoverContent align="start" className="max-h-[60vh] w-80 max-w-[calc(100vw-1.5rem)] overflow-y-auto p-1">
             <Rows label="Links from here" edges={out} other={(e) => e.to} close={() => setOpen(false)} />
-            <Rows label="Links to here" edges={into} other={(e) => e.from} close={() => setOpen(false)} />
+            <Rows label="Links to here" edges={into} other={(e) => e.from} close={() => setOpen(false)} into />
           </PopoverContent>
         </Popover>
       )}

@@ -86,7 +86,7 @@ export function createSurface(o: SurfaceOptions) {
     doneNext: undefined,
     missing: {},
     unopened: {},
-    arrive: here.thread && (here.at !== null || here.call) ? { sid: here.thread, at: here.at, call: here.call, n: 1 } : null,
+    arrive: here.thread && (here.at !== null || here.call) ? { sid: here.thread, at: here.at, call: here.call, q: here.q, n: 1 } : null,
     scope: null,
     stale: false,
     device: null,
@@ -265,7 +265,7 @@ export function createSurface(o: SurfaceOptions) {
   // again from the list is at its end.
   const arriving = (loc: Location): Partial<State> =>
     loc.thread && (loc.at !== null || loc.call)
-      ? { arrive: { sid: loc.thread, at: loc.at, call: loc.call, n: (get().arrive?.n ?? 0) + 1 } }
+      ? { arrive: { sid: loc.thread, at: loc.at, call: loc.call, q: loc.q, n: (get().arrive?.n ?? 0) + 1 } }
       : get().arrive
         ? { arrive: null }
         : {}
@@ -499,8 +499,8 @@ export function createSurface(o: SurfaceOptions) {
   const actions = {
     // -- going places (only ever on the person's click, R22) --
     // `at`: the place in it to land on (a need's anchor), scrolled to and marked.
-    openThread(sid: string, at?: { at: number | null; call: string | null }) {
-      go({ ...NOWHERE, thread: sid, at: at?.at ?? null, call: at?.call ?? null })
+    openThread(sid: string, at?: { at: number | null; call: string | null; q?: string | null }) {
+      go({ ...NOWHERE, thread: sid, at: at?.at ?? null, call: at?.call ?? null, q: at?.q ?? null })
     },
     // Home, its box focused when `start`.
     openHome(start = false) {
@@ -605,11 +605,11 @@ export function createSurface(o: SurfaceOptions) {
     dismissToast,
     // The address of a thread, for a person or an agent. It grants nothing.
     canLink: !!host.link,
-    linkOf(loc: Partial<Pick<Location, 'thread' | 'at' | 'call'>>): string | null {
+    linkOf(loc: Partial<Pick<Location, 'thread' | 'at' | 'call' | 'q'>>): string | null {
       return host.link && loc.thread ? host.link({ ...NOWHERE, ...loc }) : null
     },
     // PROTOTYPE (work 194): the address, and for where rich text is pasted, the thread's name linked to it.
-    copyLink(loc: Partial<Pick<Location, 'thread' | 'at' | 'call'>>) {
+    copyLink(loc: Partial<Pick<Location, 'thread' | 'at' | 'call' | 'q'>>) {
       if (!host.link || !loc.thread) return
       const url = host.link({ ...NOWHERE, ...loc })
       const name = titleOf(loc.thread)

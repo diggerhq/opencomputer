@@ -38,7 +38,8 @@ import { at, following, type Seen } from './follow'
 import { Mk } from './Mark'
 import { MEASURE } from './pane-classes'
 import { PullLink } from './PullLink'
-import { ThreadLink, threadRef } from './links'
+import { seqOf, ThreadLink, threadRef } from './links'
+import { FLOAT, Trio } from './point'
 import { Rich } from './Rich'
 import { Tip } from './Tip'
 
@@ -707,6 +708,40 @@ const ItemView = memo(function ItemView({ item }: { item: Item }) {
   }
 }, sameItem)
 
+// PROTOTYPE (work 194): a message that can be pointed at, and the three marks that show at its
+// corner while the pointer is on it. Nothing shows at rest; a phone has no hover, so there a
+// passage is selected the phone's own way and the same marks come under it.
+const pointable = (item: Item) =>
+  (item.kind === 'agent' && !item.streaming) || (item.kind === 'user' && !item.state)
+
+function MsgActs({ sid }: { sid: string }) {
+  const surface = useSurface()
+  const ref = useRef<HTMLDivElement>(null)
+  const target = () => {
+    const msg = ref.current?.closest<HTMLElement>('[data-msg]')
+    if (!msg) return null
+    const body = msg.querySelector<HTMLElement>('[data-msg-text]') ?? msg
+    const { msg: kind, time } = msg.dataset
+    return {
+      at: kind && time ? seqOf(surface.store.getState().convos[sid]?.events, kind, time) : null,
+      text: (body.innerText ?? '').trim(),
+      whole: true,
+    }
+  }
+  return (
+    <div
+      ref={ref}
+      data-msg-acts
+      className={cn(
+        FLOAT,
+        'invisible absolute -top-3.5 right-2 z-[1] opacity-0 transition-opacity delay-75 duration-100 group-hover/msg:visible group-hover/msg:opacity-100 focus-within:visible focus-within:opacity-100 [@media(hover:none)]:hidden',
+      )}
+    >
+      <Trio sid={sid} small target={target} what="message" />
+    </div>
+  )
+}
+
 // ---- the scroll area ----
 
 // A day's first item, or the item itself: what the virtual list draws.
@@ -724,7 +759,7 @@ function DayLine({ at }: { at: string }) {
 // PROTOTYPE (work 194): a thread's address is drawn as that thread, by its name as it is now.
 const pullLink: MarkdownLink = (href, plain) => {
   const ref = threadRef(href)
-  return ref ? <ThreadLink id={ref.id} at={ref.at} plain={plain} /> : <PullLink href={href} plain={plain} />
+  return ref ? <ThreadLink id={ref.id} at={ref.at} q={ref.q} plain={plain} /> : <PullLink href={href} plain={plain} />
 }
 
 export function Conversation(props: {
@@ -891,7 +926,8 @@ function Transcript(props: {
     handled.current = arrive.n
     pin(false)
     v.scrollToIndex(row, { align: 'center' })
-    setFlash(k)
+    // A link to a passage marks the passage itself (PassageMarks), not the whole message.
+    setFlash(arrive.q ? null : k)
     const t = setTimeout(() => setFlash(null), 1600)
     return () => clearTimeout(t)
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -954,12 +990,15 @@ function Transcript(props: {
                   >
                     {row.item ? (
                       <div
+                        data-msg-body={pointable(row.item) || undefined}
                         className={cn(
+                          pointable(row.item) && 'group/msg relative max-w-180',
                           flash === row.key &&
                             'animate-arrive -mx-2 rounded-md px-2',
                         )}
                       >
                         <ItemView item={row.item} />
+                        {pointable(row.item) && <MsgActs sid={sid} />}
                       </div>
                     ) : (
                       <DayLine at={row.day!} />

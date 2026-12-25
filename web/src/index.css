@@ -594,3 +594,40 @@ html:has(.surface) * {
     animation: none;
   }
 }
+
+/* PROTOTYPE (work 194): a passage something points at (surface PassageMarks.tsx). A highlighter's
+   wash, warm and faint: it is read through, and is not the selection's blue. */
+::highlight(point) {
+  background-color: rgb(250 204 60 / 0.34);
+}
+.dark ::highlight(point) {
+  background-color: rgb(234 179 8 / 0.24);
+}
+/* A whole message pointed at: a thin bar in its margin. */
+[data-pointed]::before {
+  content: '';
+  position: absolute;
+  inset-block: 3px;
+  left: -12px;
+  width: 10px;
+  border-left: 2px solid rgb(234 179 8 / 0.6);
+  border-radius: 1px;
+  cursor: pointer;
+}
+/* Arriving at a passage by a link: it shows itself once, then rests. */
+.point-pulse {
+  position: absolute;
+  pointer-events: none;
+  border-radius: 3px;
+  background-color: rgb(250 190 30 / 0.42);
+  animation: point-pulse 2s ease-out forwards;
+}
+@keyframes point-pulse {
+  0%,
+  25% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+  }
+}

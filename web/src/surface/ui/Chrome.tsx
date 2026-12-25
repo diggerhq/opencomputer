@@ -70,6 +70,8 @@ const KEYS: [string, string[]][] = [
   ['New thread', ['N']],
   ['Start from anywhere', ['⌘K']],
   ['Reply', ['R']],
+  ['Copy a link to the open thread', ['⌘⇧L']],
+  ['On selected text: copy its link, quote it, send it elsewhere', ['C', 'Q', 'L']],
   ['Done', ['E']],
   ['Merge the pull request, when a thread suggests done', ['M']],
   ['Undo', ['Z']],

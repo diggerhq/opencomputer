@@ -2193,7 +2193,7 @@
      "type": "message.completed",
      "actor": null,
      "data": {
-      "text": "Two questions before I write the templates: whose e-mails to send, and the address they come from. The page each e-mail links to is in [Draft the billing page layout](/t/cs_3pvsmyj1wb15ymvy?at=6)."
+      "text": "Two questions before I write the templates: whose e-mails to send, and the address they come from. The page each e-mail links to is in [Draft the billing page layout](/t/cs_3pvsmyj1wb15ymvy?at=6&q=the+desktop+app+only+picks+up+a+new+UI+the+next+time+it+starts)."
      }
     },
     {

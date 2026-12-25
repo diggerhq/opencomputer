@@ -13,9 +13,11 @@ import {
   Ellipsis,
   FileDiff,
   FileText,
+  Forward,
   GitPullRequest,
   Globe,
   House,
+  Link2,
   ListTree,
   LogOut,
   Maximize2,
@@ -28,6 +30,7 @@ import {
   Square,
   SquareTerminal,
   SunMoon,
+  Quote,
   X,
 } from 'lucide-react'
 
@@ -65,4 +68,8 @@ export const I = {
   expand: <Maximize2 className={ic} />,
   file: <File className={ic} />,
   download: <Download className={ic} />,
+  // PROTOTYPE (work 194): the three things done with what is pointed at, the same wherever they show.
+  link: <Link2 className="size-4" strokeWidth={1.75} />,
+  quote: <Quote className="size-4" strokeWidth={1.75} />,
+  forward: <Forward className="size-4" strokeWidth={1.75} />,
 }

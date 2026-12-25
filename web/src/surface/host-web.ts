@@ -23,6 +23,7 @@ const params = (q: URLSearchParams, l: Location) => {
     ['r', l.result],
     ['at', l.at === null ? null : String(l.at)],
     ['call', l.call],
+    ['q', l.at === null ? null : l.q],
   ] as const)
     if (v) q.set(k, v)
     else q.delete(k)
@@ -42,6 +43,7 @@ export function urlLocation(base: string): Host['location'] {
       track: kind === 'k' && id ? decodeURIComponent(id) : null,
       at: Number.isFinite(at) ? at : null,
       call: thread ? q.get('call') : null,
+      q: thread && Number.isFinite(at) ? q.get('q') : null,
       start: kind === 'new',
       result: q.get('r'),
     }

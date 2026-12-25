@@ -69,6 +69,13 @@ export function bindKeys(root: HTMLElement, surface: Surface): () => void {
         e.preventDefault()
         surface.setPalette(!surface.get().palette)
       },
+      // PROTOTYPE (work 194): the open thread's address.
+      '$mod+Shift+l': (e) => {
+        const sid = surface.get().loc.thread
+        if (!sid || !surface.canLink) return
+        e.preventDefault()
+        surface.copyLink({ thread: sid })
+      },
       r: plain(() => {
         const s = surface.get()
         const key = s.loc.thread ? `t:${s.loc.thread}` : 'new'

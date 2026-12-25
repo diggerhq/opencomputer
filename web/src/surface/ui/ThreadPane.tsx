@@ -20,6 +20,7 @@ import { Composer } from './Composer'
 import { Receipts } from './Receipts'
 import { HighlightBar } from './HighlightBar'
 import { LinkMarks } from './LinkMarks'
+import { PassageMarks } from './PassageMarks'
 import { MenuButton, type MenuItem } from './MenuButton'
 import { BackToList } from './BackToList'
 import { ConnectCard } from './ConnectCard'
@@ -446,6 +447,7 @@ export function ThreadPane({ sid }: { sid: string }) {
   const pane = (
     <div className={cn(IN, side && 'flex-1')} data-pane="thread" data-highlight={sid}>
       <HighlightBar sid={sid} />
+      <PassageMarks sid={sid} />
       {dialog}
       <div
         className={cn(

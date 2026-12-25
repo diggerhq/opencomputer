@@ -10,6 +10,8 @@ export type Location = {
   // Where in the thread to land (`?at=<seq>`, and `?call=<id>` when known): scrolled to and marked.
   at: number | null
   call: string | null
+  // PROTOTYPE (work 194): the passage in that message a link points at (`&q=`), its words.
+  q: string | null
   // The result open over the main area (S9, S10).
   result: string | null
   // Home with its box focused (`/new`).
@@ -88,6 +90,7 @@ export const NOWHERE: Location = {
   track: null,
   at: null,
   call: null,
+  q: null,
   result: null,
   start: false,
 }
