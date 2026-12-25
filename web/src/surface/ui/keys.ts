@@ -1,3 +1,4 @@
+import { startThread } from './start-thread'
 import { EditorView } from '@codemirror/view'
 import { tinykeys } from 'tinykeys'
 import { nextStep } from '../store/next-step'
@@ -75,11 +76,7 @@ export function bindKeys(root: HTMLElement, surface: Surface): () => void {
     {
       j: plain(() => move(1)),
       k: plain(() => move(-1)),
-      // New thread is home with its box focused, also when home is already open (work 192).
-      '$mod+Shift+o': mod(() => {
-        surface.openStart()
-        requestAnimationFrame(() => root.querySelector<HTMLElement>('[data-draft="new"]')?.focus())
-      }),
+      '$mod+Shift+o': mod(() => startThread(surface)),
       '$mod+Shift+h': mod(() => surface.openHome()),
       '$mod+k': (e) => {
         e.preventDefault()
