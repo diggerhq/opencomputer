@@ -40,6 +40,11 @@ import { ThreadPane } from './ui/ThreadPane'
 
 const Review = lazy(() => import('./ui/Review'))
 
+// The list's button and search, the two over Home and New, keep to that block's lines: its edges, its corners,
+// Home's icon under the first's, and New's last letter under the end of the second (12px and the border).
+const OVER =
+  'text-muted-foreground hover:bg-row-hover hover:text-foreground h-8 rounded-lg focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-0 focus-visible:ring-inset'
+
 // The way into search that is seen (work 193): it opens the box ⌘K opens. Beside the list's button it says
 // its name while there is room, and stays where it is when the list goes.
 function SearchButton({ short, className }: { short?: boolean; className?: string }) {
@@ -48,7 +53,9 @@ function SearchButton({ short, className }: { short?: boolean; className?: strin
     <button
       type="button"
       className={cn(
-        'text-muted-foreground hover:bg-row-hover hover:text-foreground focus-visible:focus-ring flex h-7 items-center gap-2 rounded-sm px-2 text-left transition-colors outline-none',
+        OVER,
+        'flex items-center gap-2 pl-2 text-left transition-colors outline-none [&_svg]:size-4',
+        short ? 'pr-2' : 'pr-3.25',
         className,
       )}
       aria-label="Search"
@@ -58,7 +65,7 @@ function SearchButton({ short, className }: { short?: boolean; className?: strin
       {!short && (
         <>
           <span className="flex-1">Search</span>
-          <Kbd className="max-[700px]:hidden">⌘K</Kbd>
+          <Kbd className="text-faint min-w-0 bg-transparent px-0 shadow-none max-[700px]:hidden">⌘K</Kbd>
         </>
       )}
     </button>
@@ -132,7 +139,7 @@ function Shell({
       <Button
         variant="ghost"
         size="icon-sm"
-        className="text-muted-foreground"
+        className={cn(OVER, 'w-10.5 border-0')}
         aria-label={listHidden ? 'Show list' : 'Hide list'}
         onClick={() => surface.toggleList()}
       >
@@ -153,7 +160,7 @@ function Shell({
           {banner}
           <div className="hidden h-14 shrink-0 items-center border-b px-2 max-[700px]:flex">
             {meSlot}
-            <SearchButton className="ml-auto h-11 px-3" />
+            <SearchButton className="ml-auto h-11 pl-3" />
           </div>
           <div className="flex min-h-0 flex-1 max-[700px]:flex-col">
             <aside
@@ -164,15 +171,15 @@ function Shell({
             >
               <div
                 className={cn(
-                  'flex h-12 flex-none items-center pr-2 pl-3.5 max-[700px]:hidden',
+                  'flex h-12 flex-none items-center px-2 max-[700px]:hidden',
                   DRAG,
                 )}
               >
                 {/* These two stay where they are when the list goes. */}
                 <div
                   className={cn(
-                    'flex items-center gap-1',
-                    listHidden ? 'fixed top-2.5 left-3.5 z-10' : 'min-w-0 flex-1',
+                    'flex items-center',
+                    listHidden ? 'fixed top-2 left-2 z-10' : 'min-w-0 flex-1',
                   )}
                 >
                   {sideButton}

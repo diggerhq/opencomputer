@@ -48,7 +48,7 @@ export function WorkSkeleton({ wait }: { wait: Wait }) {
         <aside className="bg-sidebar flex w-68 flex-none flex-col border-r max-[700px]:w-full max-[700px]:shrink-0 max-[700px]:border-r-0 max-[700px]:border-b">
           <div className="h-12 shrink-0 max-[700px]:hidden" />
           <div className="bg-background text-muted-foreground mx-2 mb-2 flex h-9 shrink-0 rounded-lg border max-[700px]:mt-2 max-[700px]:h-11">
-            <Action label="Home" className="flex-1 border-r" />
+            <Action label="Home" className="flex-1 border-r [&>:first-child]:size-4" />
             <Action label="New" />
           </div>
           <div className="flex flex-col gap-1 px-2 pt-2 pb-2">

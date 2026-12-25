@@ -13,7 +13,7 @@ export const HD = cn(
   DRAG,
 )
 // The bar at the window's left edge leaves room for the list's button and search while the list is hidden.
-export const LEFT = 'in-data-[list=hidden]:pl-21'
+export const LEFT = 'in-data-[list=hidden]:pl-22.5'
 
 // A pane's column, which keeps its width while the pane animates.
 export const IN =

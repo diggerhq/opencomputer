@@ -331,7 +331,7 @@ export function ThreadPane({ sid }: { sid: string }) {
           HD,
           'h-auto min-h-12 flex-wrap whitespace-normal',
           // Room for the list's button and search, which a phone has elsewhere (BackToList stands in).
-          'in-data-[list=hidden]:pl-21 max-[700px]:in-data-[list=hidden]:pl-4',
+          'in-data-[list=hidden]:pl-22.5 max-[700px]:in-data-[list=hidden]:pl-4',
         )}
       >
         <BackToList />
