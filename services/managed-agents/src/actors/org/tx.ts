@@ -17,7 +17,7 @@
 
 
 import type { Origin } from "../../api-objects/objects.js";
-import type { AttachmentMeta, Row } from "./contract.js";
+import { answersOne, type AttachmentMeta, type Row } from "./contract.js";
 import type { Summary } from "../session-log/contract.js";
 import { byOf, type Principal } from "../../auth/principal.js";
 import { crockfordId } from "../../ids/crockford.js";
@@ -48,7 +48,7 @@ export interface OccurInput {
   by: string | null;
   audience: string;
   at?: number;
-  /** Of a turn's end: why that turn ran (design 026 5.7). A turn a person caused wakes nobody. */
+  /** Of a turn's end: why that turn ran (design 026 5.7). A turn a person caused (`person`, or `answer:<need>` from a need's card) wakes nobody. */
   cause?: string | null;
 }
 
@@ -164,7 +164,7 @@ export class Tx {
       o.at ?? this.now,
       o.audience,
     );
-    if (WAKE_KINDS.has(o.kind) && o.cause !== "person") this.woke.push(n);
+    if (WAKE_KINDS.has(o.kind) && o.cause !== "person" && !answersOne(o.cause)) this.woke.push(n);
     if (ECHO_KINDS.has(o.kind)) owed.add(this.sql, { group: `slack:${o.sessionId ?? "machine"}`, call: "Slack.notify", body: { n }, schedule: NOTICE_RETRY_MS });
     return true;
   }

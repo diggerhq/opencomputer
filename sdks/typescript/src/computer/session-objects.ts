@@ -42,10 +42,10 @@ export interface TurnError {
 }
 
 /**
- * What caused a turn (design 026 5.7): a `person`, a tell from a thread (`agent:cs_…`), the platform's digest of a
+ * What caused a turn (design 026 5.7): a `person`, their answer to one need from its card (`answer:nd_…`), a tell from a thread (`agent:cs_…`), the platform's digest of a
  * child thread (`report:cs_…`), or a rule of the platform (`platform:<rule>`).
  */
-export type TurnCause = "person" | `agent:${string}` | `report:${string}` | `platform:${string}`;
+export type TurnCause = "person" | `answer:${string}` | `agent:${string}` | `report:${string}` | `platform:${string}`;
 
 export interface TurnSummary {
   id: string;

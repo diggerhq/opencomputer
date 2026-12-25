@@ -527,14 +527,55 @@ function useLate(on: boolean, ms: number): boolean {
   return on && late
 }
 
+// A message leaving the dock (work 134) for its place in the conversation:
+// where it was, so it travels there instead of vanishing and reappearing.
+const leftDock = new Map<string, DOMRect>()
+const reduced = () =>
+  typeof matchMedia === 'function' &&
+  matchMedia('(prefers-reduced-motion: reduce)').matches
+
+function useArrival(key: string) {
+  const ref = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    const from = leftDock.get(key)
+    const el = ref.current
+    if (!from || !el || reduced()) {
+      leftDock.delete(key)
+      return
+    }
+    // Measured a frame later, once the list has placed and followed it.
+    el.style.opacity = '0'
+    const raf = requestAnimationFrame(() => {
+      leftDock.delete(key)
+      el.style.opacity = ''
+      const to = el.getBoundingClientRect()
+      const dy = from.top - to.top
+      if (Math.abs(dy) < 2) return
+      el.animate(
+        [
+          { transform: `translateY(${dy}px)`, backgroundColor: 'transparent' },
+          { transform: 'translateY(0)' },
+        ],
+        { duration: 280, easing: 'cubic-bezier(0.2, 0, 0, 1)' },
+      )
+    })
+    return () => {
+      cancelAnimationFrame(raf)
+      el.style.opacity = ''
+    }
+  }, [key])
+  return ref
+}
+
 // On the measure like the agent's text, so the reading edge stays put; a
 // quiet fill says whose turn it is.
 function UserTurn({ item }: { item: Extract<Item, { kind: 'user' }> }) {
   const slow = useLate(item.state === 'sending', SLOW_SEND_MS)
   const pending =
     item.state && (item.state !== 'sending' || slow) && PENDING[item.state]
+  const arrive = useArrival(item.key)
   return (
-    <div className="bg-foreground/7 dark:bg-muted/60 max-w-180 rounded-lg px-3.5 py-2.5">
+    <div ref={arrive} className="bg-foreground/[4.5%] dark:bg-muted/50 w-fit max-w-180 rounded-lg px-3.5 py-2.5">
       {(item.author || item.via) && (
         <div className="text-muted-foreground text-meta">
           {[item.author, item.via].filter(Boolean).join(' · ')}
@@ -686,6 +727,13 @@ function Waiting({
   onSendNow: () => void
 }) {
   const slow = useLate(item.state === 'sending', SLOW_SEND_MS)
+  const box = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    const el = box.current
+    return () => {
+      if (el) leftDock.set(item.key, el.getBoundingClientRect())
+    }
+  }, [item.key])
   // From when it began waiting: the later of the step's start and its own.
   const waited = item.behind
     ? now - Math.max(Date.parse(item.behind.since), Date.parse(item.at))
@@ -705,7 +753,8 @@ function Waiting({
             : 'Read at the next step'
   return (
     <div
-      className="border-border/80 max-w-180 rounded-lg border border-dashed px-3.5 py-2.5"
+      ref={box}
+      className="border-border/80 animate-in fade-in-0 slide-in-from-bottom-1 ease-snappy max-w-180 rounded-lg border border-dashed px-3.5 py-2.5 duration-200"
       data-waiting={item.state}
     >
       {(item.author || item.via) && (
@@ -786,9 +835,14 @@ const ItemView = memo(function ItemView({ item }: { item: Item }) {
 // A day's first item, or the item itself: what the virtual list draws.
 type Row = { key: string; day?: string; item?: Item }
 
-function DayLine({ at }: { at: string }) {
+function DayLine({ at, fresh }: { at: string; fresh?: boolean }) {
   return (
-    <div className="text-faint after:bg-border text-meta flex max-w-180 items-center gap-3 font-medium after:h-px after:flex-1 after:content-['']">
+    <div
+      className={cn(
+        'text-faint after:bg-border text-meta flex max-w-180 items-center gap-3 font-medium after:h-px after:flex-1 after:content-[\'\']',
+        fresh && 'animate-in fade-in-0 duration-300',
+      )}
+    >
       {dayLabel(at)}
     </div>
   )
@@ -801,7 +855,6 @@ const pullLink: MarkdownLink = (href, plain) => (
 
 export function Conversation(props: {
   sid: string
-  children?: ReactNode
   id?: string
   // Short feeds sit on the composer. Long ones scroll upward from there.
   anchor?: 'end'
@@ -818,11 +871,10 @@ export function Conversation(props: {
 
 function Transcript(props: {
   sid: string
-  children?: ReactNode
   id?: string
   anchor?: 'end'
 }) {
-  const { sid, children, id, anchor } = props
+  const { sid, id, anchor } = props
   const surface = useSurface()
   const convo = useConversation(sid)
   // What the agent has not read yet waits by the composer, and joins the
@@ -1020,7 +1072,7 @@ function Transcript(props: {
       <div className="relative flex min-h-0 flex-1 flex-col">
         <div
           className={cn(
-            'flex min-h-0 w-full min-w-0 flex-1 [scrollbar-width:thin] flex-col gap-4 overflow-x-hidden overflow-y-auto pt-6 pb-8 [overflow-anchor:none]',
+            'scroll-edges flex min-h-0 w-full min-w-0 flex-1 [scrollbar-width:thin] flex-col gap-4 overflow-x-hidden overflow-y-auto pt-6 pb-8 [overflow-anchor:none]',
             MEASURE,
           )}
           id={id}
@@ -1050,8 +1102,10 @@ function Transcript(props: {
             </div>
           )}
           {rows.length > 0 && (
+            // Every row has its space above it, the first too (taken back here): a row
+            // that stops being the first when earlier ones land keeps its height.
             <div
-              className="relative flex-none"
+              className="relative -mt-4 flex-none"
               style={{ height: v.getTotalSize() }}
             >
               {v.getVirtualItems().map((it) => {
@@ -1061,10 +1115,7 @@ function Transcript(props: {
                     key={it.key}
                     ref={v.measureElement}
                     data-index={it.index}
-                    className={cn(
-                      'absolute top-0 left-0 flex w-full flex-col',
-                      it.index > 0 && 'pt-4',
-                    )}
+                    className="absolute top-0 left-0 flex w-full flex-col pt-4"
                     data-arrived={flash === row.key || undefined}
                     style={{ transform: `translateY(${it.start}px)` }}
                   >
@@ -1078,14 +1129,13 @@ function Transcript(props: {
                         <ItemView item={row.item} />
                       </div>
                     ) : (
-                      <DayLine at={row.day!} />
+                      <DayLine at={row.day!} fresh={leftDock.has(row.key.slice(4))} />
                     )}
                   </div>
                 )
               })}
             </div>
           )}
-          {children}
         </div>
         {!atEnd && (
           <Button

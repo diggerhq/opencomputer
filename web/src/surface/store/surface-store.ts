@@ -944,6 +944,12 @@ export function createSurface(o: SurfaceOptions) {
       const sent = mutate('proposal.accept', { proposalId })
       toast({ text: 'Marked done', undo: () => undoOf(sent) })
     },
+    // Puts away what stands above the box (work 189): the question or suggestion on screen, and the
+    // summary until the agent has something new. Nothing is sent to the agent. Undo brings it back.
+    dismissPage(sid: string, on: { needId?: string; proposalId?: string }) {
+      const sent = mutate('page.dismiss', { sid, ...on })
+      toast({ text: 'Put away until there is something new', undo: () => undoOf(sent) })
+    },
     dismissProposal(proposalId: string) {
       mutate('proposal.dismiss', { proposalId })
     },

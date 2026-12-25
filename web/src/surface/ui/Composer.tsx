@@ -27,6 +27,7 @@ export function Composer({
   className,
   tools,
   onElsewhere,
+  above,
 }: {
   draftKey: string
   placeholder: string
@@ -39,6 +40,8 @@ export function Composer({
   tools?: ReactNode
   // The other way to send: not to this thread, to wherever it belongs.
   onElsewhere?: (text: string) => void
+  // Over the text, in the same frame: a thread's tray.
+  above?: ReactNode
 }) {
   const surface = useSurface()
   const text = useS((s) => s.drafts[draftKey] ?? '')
@@ -84,9 +87,11 @@ export function Composer({
         drop.over && 'border-ring ring-ring/30 ring-3',
         className,
       )}
+      data-composer
       data-dragging={drop.over || undefined}
       {...drop.handlers}
     >
+      {above}
       <MarkdownInput
         draftKey={draftKey}
         placeholder={placeholder}
