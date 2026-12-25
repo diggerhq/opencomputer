@@ -167,6 +167,12 @@ export const CATALOG = {
   ),
   // One per `epoch` frame adopted (or failed): from the frame to the commit (Q6).
   'api.epoch_adopted': host('epoch', 'start_seq', 'tail_events', 'torn', 'held_frames', 'retired_runner', 'attempt'),
+  // One per runner found running at a host start that is not the API writer of its session as the host knows it, and is
+  // stopped for it; `said`: it named a session (another than the host's, or one the host has none for).
+  'runner.unattached': host('said'),
+  // One per call that needed the agent and found a runner that is not its session's writer: a broken invariant (2026-12-25).
+  // `stopped`: the runners stopped for a new start; 0 and `failed`: none was found, and the call was refused.
+  'api.runner_unattached': host('method', 'stopped'),
   // One per frame held behind an adoption, when it goes; duration_ms is the wait (Q6).
   'api.held': host('asked'),
   // One per session and stale epoch: a runner's frame below the host's epoch, dropped (Q6).

@@ -6,7 +6,7 @@ import { isInspect, openInspect } from './inspect/route'
 // The browser's host (spec 25): the dashboard's cookie, one socket per tab,
 // the URL as the location.
 
-// /<base> (home), /<base>/new, /<base>/t/<thread>?at=<seq>&call=<id>, and old /<base>/k/<track> links; ?r=<result> over any of them.
+// /<base> (home), /<base>/new, /<base>/t/<thread>?at=<seq>&call=<id>&q=<passage>, and old /<base>/k/<track> links; ?r=<result> over any of them.
 const pathOf = (l: Location) =>
   l.thread ? `/t/${encodeURIComponent(l.thread)}` : l.track ? `/k/${encodeURIComponent(l.track)}` : l.start ? '/new' : ''
 
@@ -23,6 +23,8 @@ const params = (q: URLSearchParams, l: Location) => {
     ['r', l.result],
     ['at', l.at === null ? null : String(l.at)],
     ['call', l.call],
+    // Only within a message: words alone name no place.
+    ['q', l.at === null ? null : l.q],
   ] as const)
     if (v) q.set(k, v)
     else q.delete(k)
@@ -42,6 +44,7 @@ export function urlLocation(base: string): Host['location'] {
       track: kind === 'k' && id ? decodeURIComponent(id) : null,
       at: Number.isFinite(at) ? at : null,
       call: thread ? q.get('call') : null,
+      q: Number.isFinite(at) ? q.get('q') : null,
       start: kind === 'new',
       result: q.get('r'),
     }

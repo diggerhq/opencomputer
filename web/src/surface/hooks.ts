@@ -1,6 +1,7 @@
 import { createContext, useContext, useEffect, useMemo } from 'react'
 import { useStore } from 'zustand'
-import type { derive } from '@opencomputer/sdk/computer'
+import type { HighlightRow, derive } from '@opencomputer/sdk/computer'
+import { highlightsOf } from './store/passage'
 import { sentItems } from './store/routes'
 import type { State } from './store/surface-state'
 import type { Surface } from './store/surface-store'
@@ -26,6 +27,11 @@ export const useList = (): ListView => useS((s) => listView(s.rows, s.me, s.coun
 export const useHome = (): derive.HomeView => useS((s) => homeView(s.rows, s.me))
 
 export const useWorkingCount = (): number => useS((s) => workingCount(s.rows, s.me))
+
+export function useHighlights(sid: string): HighlightRow[] {
+  const rows = useS((s) => s.rows.highlight)
+  return useMemo(() => highlightsOf(rows.values(), sid), [rows, sid])
+}
 
 export const useThread = (sid: string | null): ThreadView | undefined =>
   useS((s) => (sid ? threadView(s.rows, s.me, sid) : undefined))

@@ -33,12 +33,16 @@ import {
   type Step,
   type SubRow,
 } from '../store/transcript'
-import { sentFrom } from '../store/routes'
+import { lookOf, seqOf, threadRef } from '../store/passage'
+import { routeView, sentFrom } from '../store/routes'
+import { MessageActs } from './Acts'
 import { AskBlock } from './AskBlock'
 import { MessageAttachments, SessionScope } from './Attachments'
 import { FileItem } from './FileItem'
+import { FindBar } from './Find'
 import { I } from './icons'
-import { copyFrom } from './copy'
+import { useFind } from './use-find'
+import { copied, copyFrom } from './copy'
 import { at, following, stillHeight, type Seen } from './follow'
 import { Mk } from './Mark'
 import { MEASURE } from './pane-classes'
@@ -46,7 +50,9 @@ import { PullLink } from './PullLink'
 import { SentElsewhere } from './Receipts'
 import { Rich } from './Rich'
 import { isFresh, useRevealedText } from './reveal'
+import { ThreadLink } from './ThreadLink'
 import { Tip } from './Tip'
+import type { Target } from './use-point'
 
 // The conversation of a thread or of a track's agent: messages, a turn's
 // steps (open while it runs, one line once it has ended), structural lines
@@ -510,7 +516,7 @@ function Reply({
     return () => last?.classList.remove('caret-end')
   }, [shown, streaming])
   return (
-    <div ref={ref} className={cn('max-w-180', HANG.marks, fades && 'oc-reveal')}>
+    <div ref={ref} data-msg-text data-find className={cn('max-w-180', HANG.marks, fades && 'oc-reveal')}>
       <Rich text={shown} size="reading" />
     </div>
   )
@@ -583,13 +589,13 @@ function UserTurn({ item }: { item: Extract<Item, { kind: 'user' }> }) {
   return (
     <div ref={arrive} className="bg-foreground/[4.5%] dark:bg-muted/50 w-fit max-w-180 rounded-lg px-3.5 py-2.5">
       {(item.author || item.via) && (
-        <div className="text-muted-foreground text-meta">
+        <div data-msg-line className="text-muted-foreground text-meta">
           {[item.author, item.via].filter(Boolean).join(' · ')}
         </div>
       )}
-      <SentFrom turn={item.key} />
-      <div className={cn(pending && 'opacity-60')}>
-        {item.text && <Rich text={item.text} size="reading" />}
+      <SentFrom turn={item.key} text={item.text} />
+      <div data-msg-text className={cn(pending && 'opacity-60')}>
+        {item.text && <div data-find><Rich text={item.text} size="reading" /></div>}
         {item.attachments && (
           <MessageAttachments
             attachments={item.attachments}
@@ -605,12 +611,13 @@ function UserTurn({ item }: { item: Extract<Item, { kind: 'user' }> }) {
   )
 }
 
-// A message the person sent from another thread (work 182) says which, and opens it.
-function SentFrom({ turn }: { turn: string }) {
+// A message the person sent from another thread (work 182) says which, and opens it. One that already
+// links to that thread (Look at this) says so in its own words.
+function SentFrom({ turn, text }: { turn: string; text: string }) {
   const surface = useSurface()
   const from = useS((s) => sentFrom(s.rows.op.values(), turn))
   const title = useS((s) => (from ? s.rows.session.get(from)?.title : null))
-  if (!from) return null
+  if (!from || text.includes(`/t/${from}`)) return null
   return (
     <button type="button" className="text-muted-foreground hover:text-foreground text-meta mb-0.5 block" onClick={() => surface.openThread(from)}>
       From <span className="underline underline-offset-2">{title || 'another thread'}</span>
@@ -768,7 +775,7 @@ function Waiting({
           {[item.author, item.via].filter(Boolean).join(' · ')}
         </div>
       )}
-      <SentFrom turn={item.key} />
+      <SentFrom turn={item.key} text={item.text} />
       <div className="text-foreground/80 line-clamp-3">
         <Rich text={item.text} size="reading" />
       </div>
@@ -838,6 +845,40 @@ const ItemView = memo(function ItemView({ item }: { item: Item }) {
   }
 }, sameItem)
 
+// A message that is written and here: it has an address (work 194).
+const pointable = (item: Item) =>
+  (item.kind === 'agent' && !item.streaming) || (item.kind === 'user' && !item.state)
+
+// What can be done with a whole message, at its corner while the pointer is on it. Nothing shows at
+// rest. A phone has no hover: there a passage is selected.
+function MsgActs({ sid, mine }: { sid: string; mine: boolean }) {
+  const surface = useSurface()
+  const ref = useRef<HTMLDivElement>(null)
+  const target = (): Target | null => {
+    const msg = ref.current?.closest<HTMLElement>('[data-msg]')
+    const text = msg?.querySelector<HTMLElement>('[data-msg-text]')
+    const at = seqOf(surface.store.getState().convos[sid]?.events, msg?.dataset.msg ?? '')
+    if (!text || at === null) return null
+    const all = document.createRange()
+    all.selectNodeContents(text)
+    return { parts: [{ at, q: null }], text: copied(all, text)?.text ?? '' }
+  }
+  return (
+    <div
+      ref={ref}
+      data-msg-acts
+      data-nocopy=""
+      className={cn(
+        // Over the empty end of the first line; beside a message of the person's, or on its end when it fills the width.
+        mine ? 'top-1.5 left-[min(100%+4px,100cqw-54px)]' : '-top-0.5 left-[min(36.5rem,100%-4.75rem)]',
+        'bg-background invisible absolute z-[1] flex items-center rounded-md opacity-0 transition-opacity delay-75 duration-100 group-hover/msg:visible group-hover/msg:opacity-100 has-focus-visible:visible has-focus-visible:opacity-100 [@media(hover:none)]:hidden',
+      )}
+    >
+      <MessageActs sid={sid} target={target} />
+    </div>
+  )
+}
+
 // ---- the scroll area ----
 
 // A day's first item, or the item itself: what the virtual list draws.
@@ -857,10 +898,12 @@ function DayLine({ at, fresh }: { at: string; fresh?: boolean }) {
   )
 }
 
-// A link to one of the reader's pull requests is drawn as that result (work 118).
-const pullLink: MarkdownLink = (href, plain) => (
-  <PullLink href={href} plain={plain} />
-)
+// A link to one of the reader's pull requests is drawn as that result (work 118), and one to a
+// thread as that thread (work 194).
+const messageLink: MarkdownLink = (href, plain) => {
+  const ref = threadRef(href)
+  return ref ? <ThreadLink {...ref} plain={plain} /> : <PullLink href={href} plain={plain} />
+}
 
 export function Conversation(props: {
   sid: string
@@ -871,7 +914,7 @@ export function Conversation(props: {
   // One list per conversation: its measured sizes are its own.
   return (
     <SessionScope sid={props.sid}>
-      <MarkdownLinkContext.Provider value={pullLink}>
+      <MarkdownLinkContext.Provider value={messageLink}>
         <Transcript key={props.sid} {...props} />
       </MarkdownLinkContext.Provider>
     </SessionScope>
@@ -1077,7 +1120,8 @@ function Transcript(props: {
       last.key !== lastKey.current &&
       ((last.kind === 'user' && last.state === 'sending') ||
         // Its optimistic row's key; the server's own follows in its place.
-        (last.kind === 'sent' && last.key.startsWith('say:')))
+        // One pointed at with Look at this is sent from where the person reads, and leaves them there.
+        (last.kind === 'sent' && last.key.startsWith('say:') && !lookOf(routeView(last.op).text)))
     )
       pin(true)
     lastKey.current = last?.key
@@ -1144,11 +1188,14 @@ function Transcript(props: {
     handled.current = arrive.n
     pin(false)
     v.scrollToIndex(row, { align: 'center' })
-    setFlash(k)
+    // A link to a passage marks the passage (PassageMarks), not the message.
+    setFlash(arrive.q ? null : k)
     const t = setTimeout(() => setFlash(null), 1600)
     return () => clearTimeout(t)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [arrive, events, items, convo.loaded, convo.hasEarlier])
+
+  const find = useFind({ sid, convo, rows, v, ref, unpin: () => pin(false) })
 
   const onScroll = () => {
     const el = ref.current
@@ -1160,6 +1207,7 @@ function Transcript(props: {
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
+      {find.on && <FindBar find={find} />}
       <div className="relative flex min-h-0 flex-1 flex-col">
         <div
           className={cn(
@@ -1211,9 +1259,12 @@ function Transcript(props: {
                     key={it.key}
                     ref={v.measureElement}
                     data-index={it.index}
+                    data-row-key={row.key}
+                    data-msg={row.item && pointable(row.item) ? row.item.key : undefined}
                     // One message after another reads as one text: closer than two things.
                     className={cn(
                       'absolute top-0 left-0 flex w-full flex-col pt-4',
+                      row.item?.kind === 'user' && '@container',
                       row.item?.kind === 'agent' &&
                         rows[it.index - 1]?.item?.kind === 'agent' &&
                         'pt-2',
@@ -1223,12 +1274,15 @@ function Transcript(props: {
                   >
                     {row.item ? (
                       <div
+                        data-msg-body={pointable(row.item) || undefined}
                         className={cn(
+                          pointable(row.item) && cn('group/msg relative', row.item.kind === 'user' ? 'w-fit max-w-180' : 'max-w-180'),
                           flash === row.key &&
                             'animate-arrive -mx-2 rounded-md px-2',
                         )}
                       >
                         <ItemView item={row.item} />
+                        {pointable(row.item) && <MsgActs sid={sid} mine={row.item.kind === 'user'} />}
                       </div>
                     ) : (
                       <DayLine at={row.day!} fresh={leftDock.has(row.key.slice(4))} />

@@ -12,6 +12,8 @@ import { useList, useS, useSurface } from '../hooks'
 import type { Surface } from '../store/surface-store'
 import { threadView, underView, type ListView, type ThreadView } from '../store/views'
 import type { Rows } from '../store/rows'
+import { linked } from '../store/passage'
+import { Hint } from './Acts'
 import { I } from './icons'
 import { ago, when } from './day-label'
 import { Mk, TitleMk } from './Mark'
@@ -90,6 +92,101 @@ const dragProps = (sid: string) => ({
   },
 })
 
+// A thread's link from its row (work 194), without opening it: a quiet mark while the pointer is on
+// the row. Not a button element: two of the rows are buttons themselves.
+function RowLink({ id }: { id: string }) {
+  const surface = useSurface()
+  if (!surface.canLink) return null
+  return (
+    <Hint label="Copy link">
+      {/* The keyboard has the thread's own Copy link, ⌘⇧L. */}
+      {/* eslint-disable-next-line jsx-a11y/click-events-have-key-events */}
+      <span
+        role="button"
+        tabIndex={-1}
+        aria-label="Copy link to this thread"
+        data-row-link
+        className="text-faint hover:text-foreground hover:bg-foreground/8 hidden size-5 flex-none cursor-pointer place-items-center rounded-[5px] group-hover/row:grid [&_svg]:size-3.5 [@media(hover:none)]:!hidden"
+        onClick={(e) => {
+          e.stopPropagation()
+          surface.copyLink({ thread: id })
+        }}
+      >
+        {I.link}
+      </span>
+    </Hint>
+  )
+}
+
+// A right-click on a thread's row: its link, to the clipboard or straight into the open thread's box.
+function RowMenu() {
+  const surface = useSurface()
+  const open = useS((s) => s.loc.thread)
+  const [at, setAt] = useState<{ id: string; x: number; y: number } | null>(null)
+  useEffect(() => {
+    const menu = (e: MouseEvent) => {
+      const row = e.target instanceof Element ? e.target.closest<HTMLElement>('[data-slot=surface-list] [data-nav^="thread:"]') : null
+      if (!row || !surface.canLink) return
+      e.preventDefault()
+      setAt({ id: row.dataset.nav!.slice(7), x: e.clientX, y: e.clientY })
+    }
+    const away = (e: Event) => {
+      if (e.target instanceof Element && e.target.closest('[data-row-menu]')) return
+      setAt(null)
+    }
+    const key = (e: KeyboardEvent) => e.key === 'Escape' && setAt(null)
+    document.addEventListener('contextmenu', menu)
+    document.addEventListener('mousedown', away)
+    document.addEventListener('scroll', away, true)
+    document.addEventListener('keydown', key)
+    return () => {
+      document.removeEventListener('contextmenu', menu)
+      document.removeEventListener('mousedown', away)
+      document.removeEventListener('scroll', away, true)
+      document.removeEventListener('keydown', key)
+    }
+  }, [surface])
+  if (!at) return null
+  const ITEM = 'hover:bg-accent focus-visible:bg-accent flex w-full cursor-pointer items-center gap-2 rounded-[5px] px-2 py-1.5 text-left text-sm outline-none [&_svg]:size-3.5'
+  const put = () => {
+    const key = `t:${open}`
+    const st = surface.store.getState()
+    const was = st.drafts[key] ?? ''
+    const url = surface.linkOf({ thread: at.id })
+    const name = st.rows.session.get(at.id)?.title || 'New thread'
+    surface.setDraft(key, `${was}${was && !/\s$/.test(was) ? ' ' : ''}${linked(name, url)} `)
+    setAt(null)
+    setTimeout(() => document.querySelector<HTMLElement>(`[data-draft="${key}"]`)?.focus(), 30)
+  }
+  return (
+    <div
+      data-row-menu
+      role="menu"
+      className="bg-popover text-popover-foreground border-foreground/12 animate-in fade-in-0 fixed z-50 min-w-44 rounded-lg border p-1 shadow-[0_2px_10px_rgb(0_0_0/0.1)] duration-100"
+      style={{ top: Math.min(at.y, innerHeight - 90), left: Math.min(at.x, innerWidth - 200) }}
+    >
+      <button
+        type="button"
+        role="menuitem"
+        className={ITEM}
+        onClick={() => {
+          surface.copyLink({ thread: at.id })
+          setAt(null)
+        }}
+      >
+        <span className="text-muted-foreground">{I.link}</span>
+        Copy link
+      </button>
+      {open && open !== at.id && (
+        <button type="button" role="menuitem" className={ITEM} onClick={put}>
+          <span className="text-muted-foreground">{I.link}</span>
+          Link it in the box
+        </button>
+      )}
+    </div>
+  )
+}
+
 // A top-level thread: its mark, its name, and one line of where it is. A thing
 // with threads under it has a chevron that shows them.
 function TopRow({ t, open, kids, dim }: { t: ThreadView; open: boolean; kids: boolean; dim?: boolean }) {
@@ -132,6 +229,7 @@ function TopRow({ t, open, kids, dim }: { t: ThreadView; open: boolean; kids: bo
           </span>
         )}
       </span>
+      <RowLink id={t.id} />
       {kids && (
         <Button
           variant="ghost"
@@ -179,6 +277,7 @@ function KidRow({ t }: { t: ThreadView }) {
         {t.title}
       </span>
       <span className={cn(WH, 'hidden group-hover/row:inline')}>{ago(t.session.lastActiveAt)}</span>
+      <RowLink id={t.id} />
     </button>
   )
 }
@@ -207,6 +306,7 @@ function OldRow({ t, pad = 29 }: { t: ThreadView; pad?: number }) {
       <span className={WH}>
         {when(t.done ? s.doneAt : (s.earlierAt ?? s.lastActiveAt))}
       </span>
+      <RowLink id={t.id} />
     </button>
   )
 }
@@ -421,6 +521,7 @@ export function List() {
     <>
       <PaintMark of="list" />
       <div className="flex-1 [scrollbar-width:thin] overflow-y-auto px-2" data-slot="surface-list" ref={ref}>
+        <RowMenu />
         <div className="relative" style={{ height: v.getTotalSize() }}>
           {v.getVirtualItems().map((it) => (
             <div

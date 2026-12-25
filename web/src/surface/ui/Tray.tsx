@@ -16,16 +16,17 @@ import { Tip } from './Tip'
 
 // Above the text box, in its frame (design 026 4.3, work 189): where the thread stands, so that
 // someone who comes back need not ask, and the one next step. The agent writes the summary and the
-// replies; questions, Merge, Done and the state of what is linked come from the records.
+// replies; questions, Merge and the state of what is linked come from the records.
 //
 // It shares the input's left edge, and stays whole while the person types: it is what they answer.
 // Once they send, the suggested replies go, and the summary waits out of sight until the agent writes
 // or confirms it. If the turn ends without that, or they leave and come back, the old one shows, marked
-// as from before their message. Questions, Merge and Done stay, from records.
+// as from before their message. Questions and Merge stay, from records. Done is not here
+// but under the box, with the thread's other actions (ThreadLine).
 //
 // Two ways to need less of it, kept apart: collapse, which only takes it to one line and loses nothing
-// (it stays current, and shows a question if one waits), and dismiss, which is on a question or a
-// proposed Done, the only things that ask for something.
+// (it stays current, and shows a question if one waits), and dismiss, which is on a question,
+// the only thing that asks for something.
 
 // ---- text ----
 
@@ -192,14 +193,14 @@ function MergeAct({ pull }: { pull: ResultRow }) {
 function Step({ step, thread, onTurn, inset }: { step: NextStep; thread: ThreadView; onTurn: (needId: string) => void; inset: boolean }) {
   const surface = useSurface()
   const mine = useS((s) => s.me === thread.session.owner.id)
-  const dismiss = (what: string, on: { needId: string } | { proposalId: string }) =>
+  const dismiss = (needId: string) =>
     mine && (
       <Button
         variant="ghost"
         className="text-faint hover:text-foreground text-meta h-8 px-2 font-normal pointer-coarse:min-h-11"
-        aria-label={`Dismiss ${what}`}
+        aria-label="Dismiss question"
         onClick={(e) => {
-          surface.dismissStep(thread.id, on)
+          surface.dismissStep(thread.id, { needId })
           // From the keyboard, on to the box; a tap must not raise a phone's keyboard.
           if (e.detail === 0) (e.currentTarget.closest('[data-composer]')?.querySelector('[data-draft]') as HTMLElement | null)?.focus()
         }}
@@ -207,7 +208,7 @@ function Step({ step, thread, onTurn, inset }: { step: NextStep; thread: ThreadV
         Dismiss
       </Button>
     )
-  const pull = step.kind === 'merge' || step.kind === 'proposal' ? step.pull : null
+  const pull = step.kind === 'merge' ? step.pull : null
   const refused = useS((s) => (pull ? refusalOf(pull, s.unmerged) : null))
   let ask: ReactNode = null
   let more: ReactNode = null
@@ -244,39 +245,23 @@ function Step({ step, thread, onTurn, inset }: { step: NextStep; thread: ThreadV
               </Button>
             </Tip>
           )}
-          {dismiss('question', { needId: need.id })}
+          {dismiss(need.id)}
         </div>
       </>
     )
   } else if (step.kind === 'proposal') {
     const p = step.proposal
-    const change = thread.results.find((r) => r.type === 'pr' || r.type === 'changes')
-    ask = <Rich text={p.what ?? (p.type === 'done' ? 'This looks finished.' : p.type === 'move' ? 'This belongs with other work.' : 'A suggestion.')} />
-    acts =
-      p.type === 'done' ? (
-        <>
-          {pull && <MergeAct pull={pull} />}
-          <Button className={CHOICE} variant={pull ? 'outline' : 'default'} onClick={() => surface.accept(p.id)}>
-            Done
-            <Kbd className={pull ? KEY : KEY_ON}>⌘E</Kbd>
-          </Button>
-          {change && (
-            <Button className={CHOICE} variant="outline" onClick={() => surface.openResult(change)}>
-              Review changes<Kbd className={KEY}>Space</Kbd>
-            </Button>
-          )}
-          {dismiss('suggestion', { proposalId: p.id })}
-        </>
-      ) : (
-        <>
-          <Button className={CHOICE} onClick={() => surface.accept(p.id)}>
-            {p.type === 'move' ? 'Move' : 'Accept'}
-          </Button>
-          <Button className={CHOICE} variant="outline" onClick={() => surface.dismissProposal(p.id)}>
-            {p.type === 'move' ? 'Leave it' : 'Dismiss'}
-          </Button>
-        </>
-      )
+    ask = <Rich text={p.what ?? (p.type === 'move' ? 'This belongs with other work.' : 'A suggestion.')} />
+    acts = (
+      <>
+        <Button className={CHOICE} onClick={() => surface.accept(p.id)}>
+          {p.type === 'move' ? 'Move' : 'Accept'}
+        </Button>
+        <Button className={CHOICE} variant="outline" onClick={() => surface.dismissProposal(p.id)}>
+          {p.type === 'move' ? 'Leave it' : 'Dismiss'}
+        </Button>
+      </>
+    )
   } else if (step.kind === 'merge') {
     acts = (
       <>

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
-import type { ApiEvent, SessionRow } from '@opencomputer/sdk/computer'
-import { summaryBehind, summaryWaits } from './next-step'
+import type { ApiEvent, ProposalRow, ResultRow, SessionRow } from '@opencomputer/sdk/computer'
+import { nextStep, summaryBehind, summaryWaits } from './next-step'
+import type { ThreadView } from './views'
 
 const AT = '2026-12-25T10:00:00.000Z'
 const session = (over: Partial<SessionRow> = {}) =>
@@ -8,6 +9,31 @@ const session = (over: Partial<SessionRow> = {}) =>
 const said = (createdAt: string, actor: ApiEvent['actor'] = { id: 'usr_1' } as ApiEvent['actor']) =>
   ({ type: 'message.received', createdAt, actor, data: { input: 'hi' } }) as unknown as ApiEvent
 const LATER = '2026-12-25T10:05:00.000Z'
+
+describe('nextStep', () => {
+  const page = (over = {}) => ({ summary: 'Where it stands', at: AT, replies: ['Ship it'], hiddenAt: null, ...over })
+  const thread = (over: Partial<ThreadView> = {}) =>
+    ({ needs: [], proposals: [], results: [], done: false, ask: null, session: session({ status: 'idle', page: page() }), ...over }) as unknown as ThreadView
+  const proposal = (type: string) => ({ id: `prp_${type}`, type }) as unknown as ProposalRow
+  const pull = { id: 'res_1', type: 'pr', state: 'open', createdAt: AT, pull: {} } as unknown as ResultRow
+
+  it('leaves a proposed Done to the line under the box, and offers no replies with it', () => {
+    expect(nextStep(thread())?.kind).toBe('replies')
+    expect(nextStep(thread({ proposals: [proposal('done')] }))).toBeNull()
+  })
+
+  it('still offers the merge of a finished thread, also after a dismissed question', () => {
+    const over = { proposals: [proposal('done')], results: [pull] }
+    expect(nextStep(thread(over))).toEqual({ kind: 'merge', pull })
+    const put = session({ status: 'idle', page: page({ hiddenAt: LATER }) })
+    expect(nextStep(thread({ ...over, session: put }))).toEqual({ kind: 'merge', pull })
+    expect(nextStep(thread({ results: [pull], session: put }))).toBeNull()
+  })
+
+  it('offers a proposed move, whatever else is proposed', () => {
+    expect(nextStep(thread({ proposals: [proposal('done'), proposal('move')], results: [pull] }))).toEqual({ kind: 'proposal', proposal: proposal('move') })
+  })
+})
 
 describe('summaryBehind', () => {
   it('is current until the person writes after it', () => {

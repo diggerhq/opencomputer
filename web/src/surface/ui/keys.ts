@@ -107,9 +107,22 @@ export function bindKeys(root: HTMLElement, surface: Surface): () => void {
       k: plain(() => move(-1)),
       '$mod+Shift+o': mod(() => startThread(surface)),
       '$mod+Shift+h': mod(() => surface.openHome()),
+      '$mod+Shift+l': mod(() => {
+        const sid = surface.get().loc.thread
+        if (sid) surface.copyLink({ thread: sid })
+      }),
       '$mod+k': (e) => {
         e.preventDefault()
         surface.setPalette(!surface.get().palette)
+      },
+      // Find in the open thread, also while typing. With no thread or a review open, the browser's own find.
+      '$mod+f': (e) => {
+        const s = surface.get()
+        if (!s.loc.thread || s.loc.result || s.palette || s.keysSheet) return
+        // Asked for again from the bar: the browser's own.
+        if (e.target instanceof Element && e.target.closest('[data-find-bar]')) return
+        e.preventDefault()
+        surface.openFind()
       },
       '$mod+r': mod(() => {
         const s = surface.get()
@@ -121,8 +134,9 @@ export function bindKeys(root: HTMLElement, surface: Surface): () => void {
         const t = openThread()
         if (!t || t.done) return
         const p = t.proposals.find((x) => x.type === 'done')
-        if (p) surface.accept(p.id)
-        else surface.done(t.id, s.loc.result ? { stay: true } : undefined)
+        const opt = s.loc.result ? { stay: true } : undefined
+        if (p) surface.accept(p.id, opt)
+        else surface.done(t.id, opt)
         if (s.loc.result) surface.closeResult()
       }),
       // Done lands in the start box: ⌘Z in an empty box still takes "Undo" while it
@@ -143,7 +157,7 @@ export function bindKeys(root: HTMLElement, surface: Surface): () => void {
       '$mod+Shift+m': mod(() => {
         const t = openThread()
         const step = t && !t.done ? nextStep(t) : null
-        if ((step?.kind === 'merge' || step?.kind === 'proposal') && step.pull) surface.merge(step.pull.id)
+        if (step?.kind === 'merge') surface.merge(step.pull.id)
       }),
       Space: plain(() => {
         if (surface.get().loc.result) surface.closeResult()
@@ -164,6 +178,7 @@ export function bindKeys(root: HTMLElement, surface: Surface): () => void {
         const s = surface.get()
         if (s.keysSheet) return surface.setKeysSheet(false)
         if (s.palette) return surface.setPalette(false)
+        if (s.find) return surface.closeFind()
         if (typing(e)) return (e.target as HTMLElement).blur()
         if (s.loc.result) return surface.closeResult()
       },

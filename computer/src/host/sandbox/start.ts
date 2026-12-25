@@ -140,7 +140,8 @@ export function sandboxStarts(d: SandboxStartDeps) {
       throw new Error(`this thread has files but no sandbox record, and the record ${unread.map((id) => `${id}.json`).join(', ')} did not load; nothing was started. Repair that file in the host's state/sandboxes, or remove it for a new sandbox`);
     found ??= await d.legacy?.(spec); // ONE-TIME systemd->podman migration (work 103): delete in step 11
     const { sdkSessionId, forkPath: _fork, ...fresh } = spec;
-    let record: SandboxRecord = found ? { ...found, usedAt: now } : { id: randomBytes(8).toString('hex'), person: spec.owner.dir, key: spec.key, createdAt: now, usedAt: now };
+    const writes = spec.sessionId ? { sessionId: spec.sessionId } : {}; // whose writer its runner is, for the host that finds it running
+    let record: SandboxRecord = found ? { ...found, ...writes, usedAt: now } : { id: randomBytes(8).toString('hex'), person: spec.owner.dir, key: spec.key, ...writes, createdAt: now, usedAt: now };
     d.records.write(record);
     const { id } = record;
     const run = d.runRoot(id);

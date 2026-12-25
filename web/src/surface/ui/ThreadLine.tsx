@@ -1,0 +1,82 @@
+import { Button } from '@/components/ui/button'
+import { Kbd } from '@/components/ui/kbd'
+import { cn } from '@/lib/utils'
+import { useSurface } from '../hooks'
+import type { ThreadView } from '../store/views'
+import { I } from './icons'
+import { Mk } from './Mark'
+import { MenuButton, type MenuItem } from './MenuButton'
+import { UNDER } from './pane-classes'
+
+// Under the text box: what is done with the thread itself, apart from the next message, whose own
+// controls are in the box (design 026 4.3, work 198). Done is quiet here, also when the agent thinks
+// the thread is finished: then it only turns darker and says so. On a phone Keep in list and Copy link
+// are in the menu (`WIDE`, `NARROW`).
+
+// Shown on the line from here up, and in its menu below.
+const WIDE = 'max-[700px]:hidden'
+export const NARROW = 'min-[701px]:hidden'
+
+const ACT = 'text-muted-foreground hover:text-foreground text-meta h-7 gap-1.5 px-2 font-normal pointer-coarse:min-h-11'
+
+export function ThreadLine({
+  thread,
+  working,
+  menu,
+  onDone,
+}: {
+  thread: ThreadView
+  working: boolean
+  menu: () => MenuItem[]
+  onDone: () => void
+}) {
+  const surface = useSurface()
+  const sid = thread.id
+  const proposed = thread.proposals.some((p) => p.type === 'done')
+  return (
+    <div role="group" aria-label="This thread" className={UNDER} data-thread-line>
+      {thread.done ? (
+        <Button key="back" variant="ghost" className={ACT} onClick={() => surface.reopen(sid)}>
+          {I.reopen}Bring back
+        </Button>
+      ) : working ? (
+        // The word stands where Done was, so a click meant for Done does not stop the agent.
+        <>
+          <span className="flex items-center gap-1.5 pr-1 pl-2">
+            <Mk mark="working" small />
+            Working
+          </span>
+          <Button key="stop" variant="ghost" className={ACT} onClick={() => surface.stop(sid)}>
+            {I.stop}Stop
+          </Button>
+        </>
+      ) : (
+        <>
+          <Button key="done" variant="ghost" className={cn(ACT, proposed && 'text-foreground font-medium')} onClick={onDone}>
+            {I.check}Done
+            <Kbd className="border-0 bg-transparent px-0 text-inherit opacity-60 shadow-none pointer-coarse:hidden @max-[25rem]:hidden">⌘E</Kbd>
+          </Button>
+          {proposed && (
+            <span className="text-faint min-w-0 truncate">
+              <span className={WIDE}>The agent thinks this is finished</span>
+              <span className={NARROW}>looks finished</span>
+            </span>
+          )}
+        </>
+      )}
+      <span className="flex-1" />
+      {!thread.done && (
+        <Button variant="ghost" className={cn(ACT, WIDE)} onClick={() => surface.keep(sid, !thread.keep)}>
+          {I.keep}
+          {thread.keep ? 'Stop keeping' : 'Keep in list'}
+        </Button>
+      )}
+      {surface.canLink && (
+        <Button variant="ghost" className={cn(ACT, WIDE)} onClick={() => surface.copyLink({ thread: sid })}>
+          {I.link}Copy link
+        </Button>
+      )}
+      <MenuButton items={menu} />
+    </div>
+  )
+}

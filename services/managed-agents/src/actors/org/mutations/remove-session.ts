@@ -5,6 +5,7 @@ import { leaveRoutes } from "../actor.js";
 import { removeForSession } from "../attachments.js";
 import { trackLeft } from "../legacy-projection.js";
 import type { SessionRec } from "../records.js";
+import { forgetThing } from "../page.js";
 import type { Tx } from "../tx.js";
 
 /**
@@ -16,12 +17,15 @@ export function removeSession(tx: Tx, s: SessionRec): void {
   for (const r of tx.sql.exec<{ id: string }>("SELECT id FROM result WHERE session_id = ?", s.id)) {
     tx.sql.exec("DELETE FROM review WHERE result_id = ?", r.id);
     tx.remove("result", r.id);
+    forgetThing(tx, r.id);
   }
   for (const r of tx.sql.exec<{ id: string }>("SELECT id FROM proposal WHERE target = ?", s.id)) tx.remove("proposal", r.id);
   leaveRoutes(tx, s.id);
   for (const r of tx.sql.exec<{ id: string }>("SELECT id FROM op WHERE session_id = ?", s.id)) tx.remove("op", r.id);
   for (const r of tx.sql.exec<{ id: string }>("SELECT id FROM need WHERE session_id = ?", s.id)) tx.remove("need", r.id);
   for (const r of tx.sql.exec<{ id: string }>("SELECT id FROM note WHERE session_id = ?", s.id)) tx.remove("note", r.id);
+  for (const r of tx.sql.exec<{ id: string }>("SELECT id FROM arrangement WHERE session_id = ?", s.id)) tx.remove("arrangement", r.id);
+  for (const r of tx.sql.exec<{ id: string }>("SELECT id FROM highlight WHERE session_id = ?", s.id)) tx.remove("highlight", r.id);
   for (const r of tx.sql.exec<{ member: string }>("SELECT member FROM read WHERE session_id = ?", s.id)) tx.remove("read", r.member, s.id);
   // The Doc it owns as a top-level thread, and its revisions.
   for (const r of tx.sql.exec<{ track_id: string }>("SELECT track_id FROM doc WHERE session_id = ?", s.id)) {

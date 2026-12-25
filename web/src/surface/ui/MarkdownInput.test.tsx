@@ -20,7 +20,7 @@ afterEach(() => {
   el.remove()
 })
 
-function draw(value: string, on: { onChange?: (t: string) => void; onSend?: (e: { meta: boolean }) => void } = {}) {
+function draw(value: string, on: { onChange?: (t: string) => void; onSend?: (e: { meta: boolean }) => void; linkName?: (url: string) => string | null } = {}) {
   act(() =>
     root.render(
       <MarkdownInput
@@ -30,6 +30,7 @@ function draw(value: string, on: { onChange?: (t: string) => void; onSend?: (e: 
         onChange={on.onChange ?? (() => {})}
         onSend={on.onSend ?? (() => {})}
         onFiles={() => {}}
+        linkName={on.linkName}
       />,
     ),
   )
@@ -143,6 +144,22 @@ describe('the composer text', () => {
       view.contentDOM.dispatchEvent(paste)
     })
     expect(view.state.doc.toString()).toBe('see the [PR](https://example.com/1)')
+  })
+
+  it("turns a thread's address pasted on its own into its name, and leaves any other", () => {
+    const view = draw('see ', { linkName: (url: string) => (url.includes('/t/cs_1') ? 'Fix [it]' : null) })
+    const paste = (text: string) => {
+      const e = new Event('paste', { bubbles: true, cancelable: true })
+      Object.defineProperty(e, 'clipboardData', { value: { files: [], getData: () => text } })
+      act(() => {
+        view.dispatch({ selection: { anchor: view.state.doc.length } })
+        view.contentDOM.dispatchEvent(e)
+      })
+    }
+    paste('https://example.com/t/cs_1?at=6')
+    expect(view.state.doc.toString()).toBe('see [Fix it](https://example.com/t/cs_1?at=6)')
+    paste(' https://example.com/2')
+    expect(view.state.doc.toString()).not.toContain('](https://example.com/2)')
   })
 
   it('closes a code block when its third backtick is typed', () => {

@@ -41,12 +41,14 @@ function snapshotWhere(table: FeedTable, now: number, legacy: boolean): { sql: s
     case "result":
     case "need":
     case "note":
+    case "arrangement":
       return { sql: `session_id NOT IN ${earlier}`, args: [] };
     case "proposal":
       return { sql: `target NOT IN ${earlier}`, args: [] };
     case "op":
       // A message sent elsewhere that is not delivered yet is always there: its receipt is the only way to it.
       return { sql: `(((session_id IS NULL OR session_id NOT IN ${earlier}) AND at > ?) OR (name = 'route' AND json_extract(args, '$.state') IN ('asking', 'confirm')))`, args: [now - DAY_MS] };
+    // `highlight` too: a thread in Earlier is opened by a query that reads its session and results alone, and what was marked in it must still show.
     default:
       return { sql: "1", args: [] };
   }

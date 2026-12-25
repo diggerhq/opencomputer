@@ -206,6 +206,14 @@ describe("the work reads (spec 37.1)", () => {
     expect((await call("GET", `/work/threads/${SID}`, { identity: key(["sessions:read"]) })).status).toBe(403);
   });
 
+  it("a thread's page: Org's, by the thread's id, or session_not_found", async () => {
+    const page = { id: SID, title: "t", sections: [] };
+    const org = { page: vi.fn(async (_p: unknown, sid: string) => (sid === SID ? page : null)) };
+    const call = setup(org);
+    expect(await call("GET", `/work/threads/${SID}/page`, { identity: agent })).toEqual({ status: 200, body: { protocol: 1, page } });
+    expect((await call("GET", "/work/threads/cs_0123456789abcdee/page")).body.error.code).toBe("session_not_found");
+  });
+
   it("the repository setting is Org's; a session may read it but not change it", async () => {
     const repo = { owner: "o", name: "r" };
     const org = { repository: vi.fn(async () => repo), setRepository: vi.fn(async () => ({ ok: true, repository: repo })) };

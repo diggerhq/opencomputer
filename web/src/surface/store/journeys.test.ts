@@ -285,6 +285,16 @@ describe('journeys', () => {
     expect(loose(sid)).toMatchObject({ done: false })
     expect(s.list().done).toEqual([])
 
+    // Done on the agent's word is the same Done: home, with Undo.
+    s.openThread(sid)
+    s.accept(loose(sid)!.finish!.id)
+    expect(loose(sid)).toBeUndefined()
+    expect(s.get().loc.thread).toBeNull()
+    await wait(() => !s.get().pending.length)
+    expect(s.list().done.map((x) => x.id)).toEqual([sid])
+    expect(s.undoLast()).toBe(true)
+    await wait(() => loose(sid) && !s.get().pending.length)
+
     const seen = marks(sid)
     s.send(sid, 'also handle the empty case')
     await wait(() => seen.has('working'))
