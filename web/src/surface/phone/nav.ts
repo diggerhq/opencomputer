@@ -42,6 +42,18 @@ export function atOnce(change: () => void) {
   }
 }
 
+const calm = () => !!document.querySelector('.surface[data-keyboard]') || matchMedia('(prefers-reduced-motion: reduce)').matches
+
+/** A screen over this one that is not a place of its own (a thread's side column), on and off as a place is. */
+export function slide(dir: 'push' | 'pop', change: () => void) {
+  const doc = document as Moving
+  if (!doc.startViewTransition || calm() || !matchMedia('(max-width: 700px)').matches) return change()
+  const html = document.documentElement
+  html.dataset.nav = dir
+  const t = doc.startViewTransition(() => flushSync(change))
+  void t.finished.finally(() => delete html.dataset.nav)
+}
+
 const moveOf = (from: Location, to: Location) => (to.thread ? (to.thread !== from.thread ? 'push' : null) : from.thread ? 'pop' : null)
 
 function follow(surface: Surface) {
@@ -63,8 +75,7 @@ function follow(surface: Surface) {
         if (
           !doc.startViewTransition ||
           (byBrowser && !mine && (drawn || swipes)) ||
-          document.querySelector('.surface[data-keyboard]') ||
-          matchMedia('(prefers-reduced-motion: reduce)').matches
+          calm()
         )
           return show()
         const html = document.documentElement

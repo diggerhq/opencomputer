@@ -9,11 +9,15 @@ import {
   DropdownMenuSubTrigger,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
+import { cn } from '@/lib/utils'
 import { I } from './icons'
 import { oneLayer } from './one-layer'
 import { Tip } from './Tip'
 
 // ---- a menu at a button (S6, S7) ----
+
+// A row under a thumb on a phone (work 195).
+const ROW = 'max-[700px]:text-reading max-[700px]:min-h-11 max-[700px]:px-3'
 
 export type MenuItem =
   | { label: string; onSelect?(): void; danger?: boolean; items?: MenuItem[]; className?: string }
@@ -32,7 +36,7 @@ export function MenuButton({
         <DropdownMenuSeparator key={i} />
       ) : it.items ? (
         <DropdownMenuSub key={i}>
-          <DropdownMenuSubTrigger>{it.label}</DropdownMenuSubTrigger>
+          <DropdownMenuSubTrigger className={cn(ROW, it.className)}>{it.label}</DropdownMenuSubTrigger>
           <DropdownMenuSubContent onEscapeKeyDown={oneLayer}>
             {render(it.items)}
           </DropdownMenuSubContent>
@@ -41,7 +45,7 @@ export function MenuButton({
         <DropdownMenuItem
           key={i}
           variant={it.danger ? 'destructive' : 'default'}
-          className={it.className}
+          className={cn(ROW, it.className)}
           onSelect={() => it.onSelect?.()}
         >
           {it.label}
@@ -56,7 +60,8 @@ export function MenuButton({
             variant="ghost"
             size="icon-sm"
             aria-label={label}
-            className="text-muted-foreground"
+            // Pressed at a thumb's size on a phone.
+            className="text-muted-foreground max-[700px]:relative max-[700px]:after:absolute max-[700px]:after:-inset-2"
           >
             {I.dots}
           </Button>

@@ -1,9 +1,11 @@
 import { useMemo, useRef, useState, type ReactNode } from 'react'
+import { ChevronLeft } from 'lucide-react'
 import type { derive } from '@opencomputer/sdk/computer'
 import { Button } from '@/components/ui/button'
 import { Kbd } from '@/components/ui/kbd'
 import { cn } from '@/lib/utils'
 import { useS, useSurface, useUnder } from '../hooks'
+import { slide } from '../phone/nav'
 import { SIDE_WIDTH } from '../store/surface-state'
 import { askLine, failureLine, type ThreadView } from '../store/views'
 import type { SideOf } from './side-of'
@@ -104,13 +106,15 @@ export function ThreadSide({
           <Button
             variant="ghost"
             size="icon-sm"
-            className={cn('text-muted-foreground', !back && 'min-[701px]:hidden')}
+            // On a phone, the thread's own back arrow, where that one stands.
+            className={cn('text-muted-foreground max-[700px]:text-foreground max-[700px]:-ml-1.5 max-[700px]:size-11', !back && 'min-[701px]:hidden')}
             aria-label={back ? 'Back' : 'Back to the conversation'}
-            onClick={() => (back ? close() : onSheet(false))}
+            onClick={() => (back ? close() : slide('pop', () => onSheet(false)))}
           >
-            {I.back}
+            <span className="contents max-[700px]:hidden">{I.back}</span>
+            <ChevronLeft className="size-5 min-[701px]:hidden" />
           </Button>
-          <span className="flex min-w-0 flex-1 items-center gap-1.5 truncate px-1 font-medium">
+          <span className="max-[700px]:text-reading flex min-w-0 flex-1 items-center gap-1.5 truncate px-1 font-medium max-[700px]:pl-0 max-[700px]:font-semibold">
             {view === 'device' ? <DeviceLabel /> : view === 'doc' ? 'Doc' : thread.thing ? 'In this thing' : 'In this thread'}
           </span>
           <Tip

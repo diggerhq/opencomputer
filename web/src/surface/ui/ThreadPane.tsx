@@ -22,6 +22,7 @@ import type { MenuItem } from './MenuButton'
 import { heldKey, useAnswerNeed, useHeld } from '../phone/held'
 import { useIsPhone } from '../phone/context'
 import { Foot } from '../phone/kit'
+import { slide } from '../phone/nav'
 import type { State } from '../store/surface-state'
 import { BackToList } from './BackToList'
 import { ConnectCard } from './ConnectCard'
@@ -34,7 +35,7 @@ import { SettingsPickers } from './SettingsPickers'
 import { deviceOf } from './device-meta'
 import { sideOf } from './side-of'
 import { ThreadSide } from './ThreadSide'
-import { NARROW, ThreadLine } from './ThreadLine'
+import { NARROW, ThreadLine, WIDE } from './ThreadLine'
 import { Tray } from './Tray'
 import {
   trackFirstCompletedSessionOnce,
@@ -310,6 +311,8 @@ export function ThreadPane({ sid }: { sid: string }) {
     if (targets.length)
       items.push({
         label: 'Move under',
+        // A menu in a menu has no room on a phone, and moving threads about is desk work.
+        className: WIDE,
         items: targets.map((t) => ({
           label: t.title,
           onSelect: () => surface.place(sid, t.id),
@@ -362,7 +365,9 @@ export function ThreadPane({ sid }: { sid: string }) {
               ? 'Or answer in your own words…'
               : 'Answer in your own words…'
             : working
-              ? 'Reply · the agent reads it at its next step'
+              ? phone
+                ? 'Reply · read at its next step'
+                : 'Reply · the agent reads it at its next step'
               : 'Reply in this thread…'
         }
         above={<Tray key={sid} thread={thread} step={step} onTurn={setTurned} />}
@@ -465,7 +470,7 @@ export function ThreadPane({ sid }: { sid: string }) {
               size="icon-sm"
               className="text-muted-foreground min-[701px]:hidden"
               aria-label="Side column"
-              onClick={() => setSheet(true)}
+              onClick={() => slide('push', () => setSheet(true))}
             >
               {side.device && !side.under && !side.doc ? I.device : I.pane}
             </Button>
