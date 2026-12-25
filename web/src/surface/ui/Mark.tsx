@@ -34,7 +34,7 @@ export function Mk({
       data-mark-dot={mark ?? ''}
       className={cn(
         'relative inline-block flex-none rounded-full',
-        small ? 'size-[7px]' : 'size-[9px]',
+        small ? 'size-[0.4375rem]' : 'size-[0.5625rem]',
         mark && MARK[mark],
         className,
       )}

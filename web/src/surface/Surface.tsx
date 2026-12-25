@@ -139,7 +139,7 @@ function Shell({
           <div className="flex min-h-0 flex-1 max-[700px]:flex-col">
             <aside
               className={cn(
-                'bg-sidebar relative flex w-68 flex-none flex-col border-r transition-[margin] duration-200 ease-out select-none max-[700px]:max-h-[42%] max-[700px]:min-h-0 max-[700px]:w-full max-[700px]:flex-1 max-[700px]:border-r-0 max-[700px]:border-b',
+                'bg-sidebar relative flex w-68 flex-none flex-col border-r select-none max-[700px]:max-h-[42%] max-[700px]:min-h-0 max-[700px]:w-full max-[700px]:flex-1 max-[700px]:border-r-0 max-[700px]:border-b',
                 listHidden && '-ml-68 max-[700px]:ml-0 max-[700px]:hidden',
               )}
             >
@@ -167,7 +167,7 @@ function Shell({
                 {I.home}Home
                 {needsYou > 0 && (
                   <span
-                    className="bg-status-pending-bg text-status-pending ml-auto rounded-full px-1.5 text-xs leading-[18px] font-semibold tabular-nums"
+                    className="bg-status-pending-bg text-status-pending ml-auto rounded-full px-1.5 text-xs leading-[1.125rem] font-semibold tabular-nums"
                     aria-label={`${needsYou} need you`}
                   >
                     {needsYou}
@@ -189,7 +189,7 @@ function Shell({
                 {meSlot ?? (
                   <>
                     {me && (
-                      <span className="bg-secondary text-foreground mr-1.5 flex size-6 items-center justify-center rounded-full text-xs font-medium">
+                      <span className="bg-pressed text-foreground mr-1.5 flex size-6 items-center justify-center rounded-full text-xs font-medium">
                         {me[0].toUpperCase()}
                       </span>
                     )}
