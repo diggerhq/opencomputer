@@ -23,7 +23,7 @@ import { SettingsPickers } from './SettingsPickers'
 // conversation where it came from; its chevron opens the detail in place, where it can be answered.
 
 const ROW =
-  'group/row flex min-h-10 w-full items-center gap-2 px-2 py-1.5 text-left outline-none'
+  'group/row flex min-h-10 w-full items-center gap-2 px-3.5 py-2 text-left outline-none'
 const LIST = 'bg-card divide-y overflow-hidden rounded-lg border'
 
 export function Home() {
@@ -94,7 +94,7 @@ export function Home() {
 function Section(props: { title: string; count?: number; children: ReactNode }) {
   return (
     <section className="flex flex-col gap-2">
-      <h2 className="text-muted-foreground px-2 text-[13px] font-medium">
+      <h2 className="text-muted-foreground px-3.5 text-[13px] font-medium">
         {props.title}
         {props.count ? (
           <span className="text-muted-foreground/60 ml-1.5 tabular-nums">
@@ -219,23 +219,8 @@ function Row(props: {
 }) {
   const [open, setOpen] = useState(false)
   return (
-    <div className="hover:bg-row-hover/50">
+    <div className="hover:bg-row-hover">
       <div className={ROW}>
-        {props.detail ? (
-          <button
-            type="button"
-            aria-label={open ? 'Hide details' : 'Show details'}
-            aria-expanded={open}
-            onClick={() => setOpen(!open)}
-            className="text-muted-foreground hover:text-foreground focus-visible:focus-ring -my-1 flex size-6 flex-none items-center justify-center rounded-sm outline-none [&_svg]:size-3.5"
-          >
-            <span className={cn('transition-transform', open && 'rotate-90')}>
-              {I.chevR}
-            </span>
-          </button>
-        ) : (
-          <span className="size-6 flex-none" />
-        )}
         <button
           type="button"
           onClick={props.onOpen}
@@ -256,9 +241,27 @@ function Row(props: {
             {props.buttons}
           </span>
         )}
+        {props.detail && (
+          <button
+            type="button"
+            aria-label={open ? 'Hide details' : 'Show details'}
+            aria-expanded={open}
+            onClick={() => setOpen(!open)}
+            className="text-muted-foreground hover:bg-hover hover:text-foreground focus-visible:focus-ring -my-1 -mr-1 flex size-7 flex-none items-center justify-center rounded-md outline-none [&_svg]:size-3.5"
+          >
+            <span
+              className={cn(
+                'ease-snappy transition-transform duration-150',
+                open && 'rotate-90',
+              )}
+            >
+              {I.chevR}
+            </span>
+          </button>
+        )}
       </div>
       {open && props.detail && (
-        <div className="flex flex-col gap-2 pr-3.5 pb-3 pl-10 text-sm">
+        <div className="flex flex-col gap-2 pr-3.5 pb-3 pl-[31px] text-sm">
           {props.buttons && (
             <span className="flex flex-wrap items-center gap-1 min-[701px]:hidden">
               {props.buttons}

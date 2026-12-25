@@ -611,3 +611,16 @@ html:has(.surface) * {
 .oc-reveal :is(p, li, h1, h2, h3, h4, h5, h6, pre, blockquote, table, hr) {
   animation: oc-block-in 220ms ease-out both;
 }
+
+/* Work 191: text leaves a scrolled pane by fading, not by being cut at the
+   pane's edge. Inside the pane's own padding, so at rest nothing is faded. */
+@utility scroll-edges {
+  --edge: 20px;
+  mask-image: linear-gradient(
+    to bottom,
+    transparent,
+    #000 var(--edge),
+    #000 calc(100% - var(--edge)),
+    transparent
+  );
+}

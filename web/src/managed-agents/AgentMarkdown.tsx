@@ -71,7 +71,30 @@ export function AgentMarkdown({
   )
 }
 
-const REMARK_PLUGINS = [remarkGfm, remarkFenceClosed]
+// A column of figures (durations, sizes, counts, money) reads down its
+// right edge, as in a ledger, unless the table set its own alignment.
+const FIGURE = /^[~≈<>+\-−]?[$€£]?\d[\d.,:]*\s*(%|[a-zµ]{1,3}|×)?(\s+\d[\d.,]*\s*[a-zµ]{1,3})*$/i
+type MdNode = { type: string; align?: (string | null)[]; children?: MdNode[]; value?: string }
+const textOf = (n: MdNode): string =>
+  n.value ?? (n.children ?? []).map(textOf).join('')
+function remarkFigures() {
+  const walk = (n: MdNode) => {
+    if (n.type === 'table' && n.align && n.children) {
+      const body = n.children.slice(1)
+      n.align = n.align.map((a, i) => {
+        if (a || !body.length) return a
+        const cells = body.map((r) => textOf(r.children?.[i] ?? { type: 'text' }).trim())
+        return cells.every((c) => !c || FIGURE.test(c)) && cells.some(Boolean)
+          ? 'right'
+          : a
+      })
+    }
+    n.children?.forEach(walk)
+  }
+  return walk
+}
+
+const REMARK_PLUGINS = [remarkGfm, remarkFenceClosed, remarkFigures]
 
 // A link, or what the markdown's reader draws in its place (markdown-link.ts).
 function Anchor({ children, ...props }: ComponentProps<'a'>) {
