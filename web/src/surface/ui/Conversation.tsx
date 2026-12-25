@@ -669,8 +669,8 @@ function Scheduled({ run }: { run: string }) {
   )
 }
 
-// A refused message waits in the session's inbox until the person sends it
-// again or lets it go; left alone it would sit at the end for a day.
+// A refused message the person has moved on from: history, where it was sent. One still theirs to
+// act on is by the box instead (the tray's step), with Send again and Edit.
 function NotSent({ item }: { item: Extract<Item, { kind: 'user' }> }) {
   const surface = useSurface()
   const sid = useContext(SessionContext)
@@ -681,27 +681,14 @@ function NotSent({ item }: { item: Extract<Item, { kind: 'user' }> }) {
       </span>
       {item.fix && <Fixes fix={item.fix} />}
       {sid && (
-        <span className="-my-0.5 flex flex-none gap-1">
-          {item.text && (
-            <Button
-              size="xs"
-              variant="secondary"
-              onClick={() => {
-                surface.send(sid, item.text)
-                surface.dismissUnsent(sid, item.key)
-              }}
-            >
-              Send again
-            </Button>
-          )}
-          <Button
-            size="xs"
-            variant="ghost"
-            onClick={() => surface.dismissUnsent(sid, item.key)}
-          >
-            Dismiss
-          </Button>
-        </span>
+        <Button
+          size="xs"
+          variant="ghost"
+          className="-my-0.5 flex-none"
+          onClick={() => surface.dismissUnsent(sid, item.key)}
+        >
+          Dismiss
+        </Button>
       )}
     </div>
   )
