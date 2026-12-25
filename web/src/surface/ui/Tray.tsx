@@ -310,7 +310,7 @@ export function Tray({ thread, step: next, onTurn }: { thread: ThreadView; step:
   const events = useS((s) => (s.convos[thread.id]?.loaded && s.convos[thread.id]?.events) || NO_EVENTS)
   const pending = useS((s) => s.pending)
   const behind = summaryBehind(thread.session, events, pending)
-  const waits = summaryWaits(thread.session, behind, useHereSince())
+  const waits = summaryWaits(thread.session, events, behind, useHereSince())
   const step = behind !== null && next?.kind === 'replies' ? null : next
   // With little room a long one shows its opening until asked.
   const [all, setAll] = useState(false)

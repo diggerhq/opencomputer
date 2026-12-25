@@ -35,16 +35,17 @@ describe('summaryBehind', () => {
 
 describe('summaryWaits', () => {
   const sent = Date.parse(LATER)
-  const ended = (endedAt: string) => session({ lastTurn: { id: 'tn_1', status: 'interrupted', endedAt } as unknown as SessionRow['lastTurn'] })
+  const ended = (type: string, createdAt: string) => ({ type, createdAt }) as unknown as ApiEvent
 
   it('while the agent works on what the person here just sent', () => {
-    expect(summaryWaits(session(), null, 0)).toBe(false)
-    expect(summaryWaits(session(), Infinity, sent)).toBe(true)
-    expect(summaryWaits(ended('2026-12-25T10:01:00.000Z'), sent, sent - 1000)).toBe(true)
+    expect(summaryWaits(session(), [], null, 0)).toBe(false)
+    expect(summaryWaits(session(), [], Infinity, sent)).toBe(true)
+    expect(summaryWaits(session(), [ended('turn.completed', '2026-12-25T10:01:00.000Z')], sent, sent - 1000)).toBe(true)
   })
 
   it('not for someone who came back since, nor once the turn ended without a new one', () => {
-    expect(summaryWaits(session(), sent, sent + 1000)).toBe(false)
-    expect(summaryWaits(ended('2026-12-25T10:09:00.000Z'), sent, sent - 1000)).toBe(false)
+    expect(summaryWaits(session(), [], sent, sent + 1000)).toBe(false)
+    for (const type of ['turn.completed', 'turn.failed', 'turn.cancelled'])
+      expect(summaryWaits(session(), [ended(type, '2026-12-25T10:09:00.000Z')], sent, sent - 1000)).toBe(false)
   })
 })

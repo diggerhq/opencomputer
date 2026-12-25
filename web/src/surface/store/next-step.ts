@@ -71,14 +71,16 @@ export function summaryBehind(session: SessionRow, events: readonly ApiEvent[], 
   return null
 }
 
+const TURN_ENDED = new Set(['turn.completed', 'turn.failed', 'turn.cancelled'])
+
 /**
  * Whether a summary that is behind waits out of sight for the agent: only for who sent the message and
  * is still here, and only while the agent works on it. Whoever comes back meanwhile, or finds a turn
  * that ended without a new one, sees the old one, marked as from before: never nothing.
  * `here`: since when the person has been looking at the thread.
  */
-export function summaryWaits(session: SessionRow, behind: number | null, here: number): boolean {
+export function summaryWaits(session: SessionRow, events: readonly ApiEvent[], behind: number | null, here: number): boolean {
   if (behind === null || behind < here) return false
   if (behind === Infinity || session.inbox.some((i) => i.kind === 'turn' && !i.error)) return true
-  return !(Date.parse(session.lastTurn?.endedAt ?? '') >= behind)
+  return !events.some((e) => TURN_ENDED.has(e.type) && Date.parse(e.createdAt) >= behind)
 }
