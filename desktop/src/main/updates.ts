@@ -37,6 +37,8 @@ export interface UpdateHooks {
   tell(m: { title: string; detail: string; restart?: boolean }): void
   /** Keeps, across launches, the version that installs at the next quit (null: none). */
   remember?(version: string | null): void
+  /** Called just before quitting to install `version`. */
+  restarting?(version: string): void
 }
 
 export type UpdateTimes = { tick: number; check: number }
@@ -174,6 +176,7 @@ export class Updates {
   restart(): void {
     if (this.state.kind !== 'ready' || this.restarting) return
     this.restarting = true
+    this.hooks.restarting?.(this.state.version)
     // Without the installer's window on Windows, and running again after.
     this.updater!.quitAndInstall(true, true)
   }
@@ -189,6 +192,27 @@ export class Updates {
     this.asked = false
     this.hooks.tell(m)
   }
+}
+
+/** How long after "Restart to Update" a launch still counts as landing mid-install. */
+export const INSTALL_WINDOW_MS = 60_000
+
+/**
+ * Whether this launch lands in the middle of the app's own update: a restart
+ * into `pending.version` began moments ago, this is still older, and ShipIt is
+ * at work. Such a launch (someone reopening the app from Spotlight or the Dock
+ * while it installs) makes ShipIt give up, so it should quit at once: ShipIt
+ * opens the new version itself when it is done.
+ */
+export function landsMidInstall(
+  pending: { version?: unknown; restartAt?: unknown } | null,
+  current: string,
+  now: number,
+  shipItRunning: () => boolean,
+): boolean {
+  if (!pending || typeof pending.version !== 'string' || typeof pending.restartAt !== 'number') return false
+  if (now - pending.restartAt < 0 || now - pending.restartAt > INSTALL_WINDOW_MS) return false
+  return newer(pending.version, current) && shipItRunning()
 }
 
 /** Whether `a` is a later version than `b` (x.y.z, then a release after its prereleases). */

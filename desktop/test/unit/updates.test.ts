@@ -1,7 +1,7 @@
 import { EventEmitter } from 'node:events'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import { appUpdate, missed } from '../../src/main/releases'
-import { channelOf, menuLabel, newer, UPDATE_TIMES, Updates, type UpdateHooks, type UpdateState } from '../../src/main/updates'
+import { channelOf, INSTALL_WINDOW_MS, landsMidInstall, menuLabel, newer, UPDATE_TIMES, Updates, type UpdateHooks, type UpdateState } from '../../src/main/updates'
 
 class FakeUpdater extends EventEmitter {
   checks = 0
@@ -134,6 +134,27 @@ describe('an install that did not happen', () => {
     updater.emit('update-downloaded', { version: '0.3.0' })
     expect(remembered).toEqual([null, '0.3.0'])
     expect(told).toEqual([])
+  })
+
+  test('a restart notes when it began, for a launch during the install', () => {
+    const restarts: string[] = []
+    const updater = new FakeUpdater()
+    const updates = new Updates(updater, '0.2.0', { changed: () => {}, tell: () => {}, restarting: (v) => restarts.push(v) })
+    updater.emit('update-downloaded', { version: '0.3.0' })
+    updates.restart()
+    expect(restarts).toEqual(['0.3.0'])
+  })
+
+  test('a launch moments after the restart, still old, with ShipIt at work, steps aside', () => {
+    const at = 1_000_000
+    const yes = () => true
+    expect(landsMidInstall({ version: '0.3.0', restartAt: at }, '0.2.0', at + 3_000, yes)).toBe(true)
+    // ShipIt done or gone, too late, already new, or no restart.
+    expect(landsMidInstall({ version: '0.3.0', restartAt: at }, '0.2.0', at + 3_000, () => false)).toBe(false)
+    expect(landsMidInstall({ version: '0.3.0', restartAt: at }, '0.2.0', at + INSTALL_WINDOW_MS + 1, yes)).toBe(false)
+    expect(landsMidInstall({ version: '0.3.0', restartAt: at }, '0.3.0', at + 3_000, yes)).toBe(false)
+    expect(landsMidInstall({ version: '0.3.0' }, '0.2.0', at, yes)).toBe(false)
+    expect(landsMidInstall(null, '0.2.0', at, yes)).toBe(false)
   })
 
   test('versions compare by number, a release after its prereleases', () => {

@@ -1,6 +1,7 @@
 // The main process of the desktop app (spec section 24). It owns what a page must
 // not: the token, the socket, the windows, the notifications. Everything a
 // page can ask of it arrives as one of the bridge's messages (section 42.3).
+import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { EventEmitter } from 'node:events'
@@ -37,7 +38,7 @@ import { createHandler } from './scheme'
 import { LiveSocket } from './socket'
 import { autoUpdater } from 'electron-updater'
 import { UI_TIMES, UiUpdates } from './ui-updates'
-import { channelOf, menuLabel, UPDATE_TIMES, Updates, type Updater } from './updates'
+import { channelOf, landsMidInstall, menuLabel, UPDATE_TIMES, Updates, type Updater } from './updates'
 
 const APP = `${APP_ORIGIN}/`
 const SIGN_IN = `${APP}__shell/signin.html`
@@ -49,8 +50,31 @@ protocol.registerSchemesAsPrivileged([
   { scheme: 'oc', privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true, codeCache: true } },
 ])
 
+// Opened while ShipIt installs this app's update (from Spotlight or the Dock,
+// in the seconds the app is gone): ShipIt would give up on seeing it running
+// ("App Still Running") and leave the old version, so it steps aside, and
+// ShipIt opens the new version when it is done.
+function midInstall(): boolean {
+  if (process.platform !== 'darwin' || !app.isPackaged) return false
+  try {
+    const pending = JSON.parse(readFileSync(join(app.getPath('userData'), 'update-pending.json'), 'utf8')) as { version?: unknown; restartAt?: unknown }
+    return landsMidInstall(pending, app.getVersion(), Date.now(), () => {
+      try {
+        execFileSync('/usr/bin/pgrep', ['-f', `${app.getAppPath().split('/Contents/')[0]}/Contents/Frameworks/Squirrel.framework/Resources/ShipIt`], { stdio: 'ignore', timeout: 2000 })
+        return true
+      } catch {
+        return false
+      }
+    })
+  } catch {
+    return false
+  }
+}
+
 // One instance: a second launch (a deep link on Windows and Linux) goes to the first.
-if (!app.requestSingleInstanceLock()) {
+if (midInstall()) {
+  app.exit(0)
+} else if (!app.requestSingleInstanceLock()) {
   app.quit()
 } else {
   void main()
@@ -564,6 +588,13 @@ async function main(): Promise<void> {
           else rmSync(pendingUpdateFile, { force: true })
         } catch {
           // Only the warning about a missed install depends on it.
+        }
+      },
+      restarting: (v) => {
+        try {
+          writeFileSync(pendingUpdateFile, JSON.stringify({ version: v, restartAt: Date.now() }))
+        } catch {
+          // Then a launch during the install is not held back.
         }
       },
     },
