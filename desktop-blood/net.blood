@@ -1,0 +1,457 @@
+// The network worker: signs in, keeps the access token fresh, and runs what the window asks
+// (`Req`) against the edge's HTTP API, posting what it learns (`Ev`) back through the hub.
+namespace ocdesk
+
+/// Settings read once at start (the environment is not shareable with workers).
+pub struct Config {
+    edge: str,
+    /// An `osb_` key from `OC_API_KEY`: used as the bearer, with no sign-in and nothing saved.
+    api_key: str = "",
+    /// Where the refresh token is kept (`session.json`), in a 0700 directory.
+    state_dir: str = "",
+    /// `http://` edge: a local fake edge, so cleartext and private addresses are allowed.
+    insecure: bool = false,
+    device_name: str = "OpenComputer (Blood)",
+}
+
+pub fn Config.api(c: Config) -> str { "${c.edge}/api/managed-agents/computer" }
+
+pub fn Config.live_url(c: Config) -> str {
+    let base = if c.edge.starts_with("https://") {
+        "wss://${c.edge[8..]}"
+    } else if c.edge.starts_with("http://") {
+        "ws://${c.edge[7..]}"
+    } else {
+        c.edge.clone()
+    }
+    "$base/api/managed-agents/computer/live"
+}
+
+/// What the window and the workers share. The window drains `evs` on a timer.
+pub struct Hub {
+    reqs: Vec<Req> = [],
+    evs: Vec<Ev> = [],
+    quit: bool = false,
+    /// The current access token ("" while signed out) and how many times it has changed.
+    access: str = "",
+    gen: u64 = 0,
+    /// The thread the window has open, and the cursors the live socket subscribes after.
+    open: str = "",
+    ev_cursor: str = "",
+    feed_cursor: str = "",
+}
+
+
+pub fn post(mut hub: std.sync.Shared<std.sync.Mutex<Hub>>, move ev: Ev) {
+    std.sync.Shared.with_mutex(hub, { mut h => h.evs.push(move ev) })
+}
+
+pub fn ask(mut hub: std.sync.Shared<std.sync.Mutex<Hub>>, move r: Req) {
+    std.sync.Shared.with_mutex(hub, { mut h => h.reqs.push(move r) })
+}
+
+/// Why a call did not work. `SignedOut` ends the session; `Failed` is shown and the app goes on.
+@derive(std.Show)
+pub enum NetFail {
+    SignedOut(str),
+    Failed(str),
+}
+
+struct Auth {
+    access: str = "",
+    /// Clock reading (ns) after which the access token is refreshed.
+    renew_at: u64 = 0,
+    refresh: str = "",
+    device: str = "",
+    /// Using an API key: nothing to refresh.
+    key: bool = false,
+}
+
+fn Auth.signed_in(a: Auth) -> bool { !a.access.is_empty() }
+
+const SEC: u64 = 1_000_000_000u64
+
+pub fn net_worker(move hub: std.sync.Shared<std.sync.Mutex<Hub>>, cfg: Config)
+    needs { http.Client, std.tasks.Tasks, std.sys.Fs, std.sys.Net, std.sys.Process, std.sys.Random, std.sys.Clock, std.sys.Stdio } {
+    let a = Auth {}
+    if !cfg.api_key.is_empty() {
+        a.access = cfg.api_key.clone()
+        a.key = true
+        signed_in(mut hub, cfg, mut a)
+    } else if load_saved(cfg) is .Some(saved) {
+        a.refresh = saved.refresh_token.clone()
+        a.device = saved.device_id.clone()
+        post(mut hub, .Note("Signing in…"))
+        try {
+            renew(cfg, mut a)?
+            signed_in(mut hub, cfg, mut a)
+        } catch {
+            NetFail.SignedOut(why) => signed_out(mut hub, cfg, mut a, why),
+            NetFail.Failed(why) => post(mut hub, .SignedOut("Could not reach OpenComputer: $why")),
+        }
+    }
+    loop {
+        let (reqs, quit) = std.sync.Shared.with_mutex(hub, { mut h => (std.mem.take(mut h.reqs), h.quit) })
+        if quit { break }
+        for r in move reqs { handle(mut hub, cfg, mut a, move r) }
+        if a.signed_in() && !a.key && std.sys.Clock.now() >= a.renew_at {
+            try { renew(cfg, mut a)?; publish(mut hub, a) } catch {
+                NetFail.SignedOut(why) => signed_out(mut hub, cfg, mut a, why),
+                NetFail.Failed(_) => a.renew_at = std.sys.Clock.now() + 10u64 * SEC,
+            }
+        }
+        std.tasks.sleep(std.time.millis(50)) ?? ()
+    }
+    std.sync.Shared.release_mutex(move hub)
+}
+
+fn handle(mut hub: std.sync.Shared<std.sync.Mutex<Hub>>, cfg: Config, mut a: Auth, move r: Req)
+    needs { http.Client, std.tasks.Tasks, std.sys.Fs, std.sys.Net, std.sys.Process, std.sys.Random, std.sys.Clock, std.sys.Stdio } {
+    try {
+        match move r {
+            .SignIn => {
+                sign_in(mut hub, cfg, mut a)?
+                signed_in(mut hub, cfg, mut a)
+            }
+            .SignOut => {
+                if !a.key && !a.device.is_empty() {
+                    let path = "${cfg.edge}/auth/app/devices/${a.device}"
+                    let _ = api_call(cfg, mut a, http.ClientRequest.delete(path)) ?? (0u16, "")
+                }
+                signed_out(mut hub, cfg, mut a, "Signed out.")
+            }
+            .ReloadFeed => load_feed(mut hub, cfg, mut a, true)?,
+            .Open(id) => open_thread(mut hub, cfg, mut a, id)?,
+            .Send { session, text } => {
+                let turn = crockford_id("tn_", random(12)?)
+                let body = std.json.encode(TurnBody { id: turn.clone(), input: text.clone() })
+                let req = header(http.ClientRequest.post("${cfg.api()}/sessions/$session/turns").with_json_body(body), "Idempotency-Key", turn)?
+                let (status, reply) = api_call(cfg, mut a, move req)?
+                if status >= 300 { post(mut hub, .SendFailed { session, text, why: problem(status, reply) }) }
+            }
+            .Create { text } => {
+                let id = crockford_id("cs_", random(16)?)
+                let turn = crockford_id("tn_", random(12)?)
+                let body = std.json.encode(CreateBody { id: id.clone(), input: text.clone(), turn_id: turn.clone() })
+                let req = header(http.ClientRequest.post("${cfg.api()}/sessions").with_json_body(body), "Idempotency-Key", turn)?
+                let (status, reply) = api_call(cfg, mut a, move req)?
+                if status >= 300 {
+                    post(mut hub, .SendFailed { session: NEW, text, why: problem(status, reply) })
+                } else {
+                    post(mut hub, .Created { session: id })
+                    load_feed(mut hub, cfg, mut a, false)?
+                }
+            }
+        }
+    } catch {
+        NetFail.SignedOut(why) => signed_out(mut hub, cfg, mut a, why),
+        NetFail.Failed(why) => post(mut hub, .Note(why)),
+    }
+}
+
+fn signed_in(mut hub: std.sync.Shared<std.sync.Mutex<Hub>>, cfg: Config, mut a: Auth) needs { http.Client, std.sys.Clock, std.sys.Fs } {
+    publish(mut hub, a)
+    post(mut hub, .SignedIn)
+    try { load_feed(mut hub, cfg, mut a, true)? } catch {
+        NetFail.SignedOut(why) => signed_out(mut hub, cfg, mut a, why),
+        NetFail.Failed(why) => post(mut hub, .Note("Could not load threads: $why")),
+    }
+}
+
+fn signed_out(mut hub: std.sync.Shared<std.sync.Mutex<Hub>>, cfg: Config, mut a: Auth, why: str) needs { std.sys.Fs } {
+    a = Auth {}
+    forget_saved(cfg)
+    std.sync.Shared.with_mutex(hub, { mut h =>
+        h.access = ""
+        h.gen += 1
+        h.open = ""
+        h.ev_cursor = ""
+        h.feed_cursor = ""
+    })
+    post(mut hub, .SignedOut(why.clone()))
+}
+
+fn publish(mut hub: std.sync.Shared<std.sync.Mutex<Hub>>, a: Auth) {
+    let token = a.access.clone()
+    std.sync.Shared.with_mutex(hub, { mut h =>
+        if h.access != token {
+            h.access = move token
+            h.gen += 1
+        }
+    })
+}
+
+// ---- HTTP ------------------------------------------------------------------------------------
+
+fn header(move r: http.ClientRequest, name: str, value: str) -> http.ClientRequest fails { NetFail } {
+    try { r.with_header(name, value)? } catch { _ => fail .Failed("bad header $name") }
+}
+
+/// Sends `req`, retrying once on a transport failure. A pooled keep-alive connection the
+/// server has already closed fails this way before the request reaches it; every write
+/// carries an `Idempotency-Key`, so a second try is safe.
+fn execute(move req: http.ClientRequest) -> (u16, str) needs { http.Client } fails { NetFail } {
+    let again = req.clone()
+    let first = try { execute_once(move req)? } catch { NetFail.Failed(_) => return execute_once(move again)?, e => fail e }
+    first
+}
+
+fn execute_once(move req: http.ClientRequest) -> (u16, str) needs { http.Client } fails { NetFail } {
+    let resp = try { http.Client.execute(req)? } catch { e => fail .Failed("network: $e") }
+    let body = try { resp.text()? } catch { e => fail .Failed("network: $e") }
+    (resp.status, body)
+}
+
+/// Sends `req` with the app's headers and bearer; on a 401, refreshes once and retries.
+fn api_call(cfg: Config, mut a: Auth, move req: http.ClientRequest) -> (u16, str)
+    needs { http.Client, std.sys.Clock, std.sys.Fs } fails { NetFail } {
+    let again = req.clone()
+    let (status, body) = execute(authed(move req, a)?)?
+    if status != 401 { return (status, body) }
+    if a.key { fail .SignedOut("The API key was refused.") }
+    renew(cfg, mut a)?
+    let (status2, body2) = execute(authed(move again, a)?)?
+    if status2 == 401 { fail .SignedOut("Your session ended. Sign in again.") }
+    (status2, body2)
+}
+
+fn authed(move req: http.ClientRequest, a: Auth) -> http.ClientRequest fails { NetFail } {
+    let r = try { req.with_bearer(a.access)? } catch { _ => fail .Failed("bad token") }
+    header(move r, "x-oc-app", "1")?
+}
+
+/// GET under the computer API, failing on anything but 2xx.
+fn api_get(cfg: Config, mut a: Auth, path: str) -> (u16, str)
+    needs { http.Client, std.sys.Clock, std.sys.Fs } fails { NetFail } {
+    api_call(cfg, mut a, http.ClientRequest.get("${cfg.api()}$path"))?
+}
+
+/// The message to show for a failed reply.
+fn problem(status: u16, body: str) -> str {
+    let e = std.json.decode<ErrorBody>(body) ?? ErrorBody {}
+    if e.error.message is .Some(m) { return m.clone() }
+    if !e.error.code.is_empty() { return "${e.error.code} ($status)" }
+    "HTTP $status"
+}
+
+fn random(n: u64) -> Vec<u8> needs { std.sys.Random } fails { NetFail } {
+    try { std.sys.Random.bytes(n)? } catch { _ => fail .Failed("no randomness") }
+}
+
+// ---- Feed and events -------------------------------------------------------------------------
+
+/// Reads the feed from the start (`reset`) or from the saved cursor, following `more`, and
+/// restarting where the edge says on a 409 `reset`.
+fn load_feed(mut hub: std.sync.Shared<std.sync.Mutex<Hub>>, cfg: Config, mut a: Auth, reset: bool)
+    needs { http.Client, std.sys.Clock, std.sys.Fs } fails { NetFail } {
+    let cursor = if reset { "" } else { std.sync.Shared.with_mutex(hub, { mut h => h.feed_cursor.clone() }) }
+    let first = reset || cursor.is_empty()
+    let pages = 0u64
+    loop {
+        let path = "/feed?kinds=$FEED_KINDS&things=1"
+        if !cursor.is_empty() {
+            let enc = ""
+            std.url.encode_component(mut enc, cursor)
+            path.push("&after=$enc")
+        }
+        let (status, body) = api_get(cfg, mut a, path)?
+        if status == 409 {
+            let e = std.json.decode<ErrorBody>(body) ?? ErrorBody {}
+            if e.error.code == "reset" {
+                cursor = e.error.cursor ?? ""
+                first = true
+                continue
+            }
+        }
+        if status >= 300 { fail .Failed(problem(status, body)) }
+        let page = try { std.json.decode<FeedPage>(body)? } catch { _ => fail .Failed("unreadable feed page") }
+        let ch = feed_change(page)
+        post(mut hub, .Feed { reset: first, put: ch.put, gone: ch.gone })
+        first = false
+        if page.to is .Some(to) { cursor = to.clone() }
+        pages += 1
+        if !page.more || pages > 50 { break }
+    }
+    let c = cursor.clone()
+    std.sync.Shared.with_mutex(hub, { mut h => h.feed_cursor = move c })
+}
+
+/// Loads the latest page of a thread's events and tells the live worker to follow it.
+fn open_thread(mut hub: std.sync.Shared<std.sync.Mutex<Hub>>, cfg: Config, mut a: Auth, id: str)
+    needs { http.Client, std.sys.Clock, std.sys.Fs } fails { NetFail } {
+    let (status, body) = api_get(cfg, mut a, "/sessions/$id/events?before=9007199254740991&limit=200")?
+    if status >= 300 { fail .Failed(problem(status, body)) }
+    let page = try { std.json.decode<EventPage>(body)? } catch { _ => fail .Failed("unreadable events page") }
+    let lines = lines_of(page.events)
+    let cursor = page.cursor ?? ""
+    let sid = id.clone()
+    std.sync.Shared.with_mutex(hub, { mut h =>
+        h.open = move sid
+        h.ev_cursor = move cursor
+    })
+    post(mut hub, .Lines { session: id.clone(), replace: true, lines })
+}
+
+/// The transcript lines among `events`, oldest first.
+pub fn lines_of(events: [ApiEvent]) -> Vec<Line> {
+    let out: Vec<Line> = []
+    for e in events {
+        if line_of(e) is .Some(l) { out.push(l.clone()) }
+    }
+    out.sort_by { (x: Line, y: Line) -> std.Ordering => x.seq.cmp(y.seq) }
+    out
+}
+
+// ---- Tokens ----------------------------------------------------------------------------------
+
+/// Trades the refresh token for a new access token (the refresh token rotates and is saved).
+fn renew(cfg: Config, mut a: Auth) needs { http.Client, std.sys.Clock, std.sys.Fs } fails { NetFail } {
+    if a.refresh.is_empty() { fail .SignedOut("Sign in to continue.") }
+    let reply = grant(cfg, form([("grant_type", "refresh_token"), ("refresh_token", a.refresh.clone())]), true)?
+    take_reply(cfg, mut a, reply)
+}
+
+fn grant(cfg: Config, body: str, refreshing: bool) -> TokenReply needs { http.Client } fails { NetFail } {
+    let req = header(http.ClientRequest.post("${cfg.edge}/auth/app/token").with_text_body(body),
+        "Content-Type", "application/x-www-form-urlencoded")?
+    let (status, reply) = execute(move req)?
+    if refreshing && (status == 400 || status == 401 || status == 403) {
+        fail .SignedOut("Your session ended. Sign in again.")
+    }
+    if status >= 300 { fail .Failed("Sign-in failed: HTTP $status") }
+    try { std.json.decode<TokenReply>(reply)? } catch { _ => fail .Failed("unreadable token reply") }
+}
+
+fn take_reply(cfg: Config, mut a: Auth, reply: TokenReply) needs { std.sys.Clock, std.sys.Fs } {
+    a.access = reply.access_token.clone()
+    let ttl = if reply.expires_in > 120u64 { reply.expires_in - 60u64 } else { reply.expires_in / 2u64 }
+    a.renew_at = std.sys.Clock.now() + ttl * SEC
+    if !reply.refresh_token.is_empty() { a.refresh = reply.refresh_token.clone() }
+    if !reply.device_id.is_empty() { a.device = reply.device_id.clone() }
+    save(cfg, a)
+}
+
+fn session_file(cfg: Config) -> str { "${cfg.state_dir}/session.json" }
+
+fn load_saved(cfg: Config) -> Option<Saved> needs { std.sys.Fs } {
+    if cfg.state_dir.is_empty() { return .None }
+    let text = std.sys.Fs.read_text(session_file(cfg)) ?? ""
+    if text.is_empty() { return .None }
+    let s = std.json.decode<Saved>(text) ?? Saved { refresh_token: "" }
+    if s.refresh_token.is_empty() || (!s.edge.is_empty() && s.edge != cfg.edge) { return .None }
+    Option<Saved>.Some(s)
+}
+
+/// Keeps only what survives a restart: the refresh token, the device and the edge.
+fn save(cfg: Config, a: Auth) needs { std.sys.Fs } {
+    if cfg.state_dir.is_empty() || a.key { return }
+    if !(std.sys.Fs.exists(cfg.state_dir) ?? false) {
+        std.sys.Fs.create_dir_mode(cfg.state_dir, 0o700u32) ?? ()
+    }
+    let s = Saved { refresh_token: a.refresh.clone(), device_id: a.device.clone(), edge: cfg.edge.clone() }
+    std.sys.write_text(session_file(cfg), std.json.encode(s)) ?? ()
+}
+
+fn forget_saved(cfg: Config) needs { std.sys.Fs } {
+    if cfg.state_dir.is_empty() { return }
+    std.sys.Fs.remove(session_file(cfg)) ?? ()
+}
+
+// ---- Browser sign-in (PKCE, loopback) --------------------------------------------------------
+
+const SIGN_IN_TIMEOUT_S: u64 = 300u64
+
+fn sign_in(mut hub: std.sync.Shared<std.sync.Mutex<Hub>>, cfg: Config, mut a: Auth)
+    needs { http.Client, std.tasks.Tasks, std.sys.Fs, std.sys.Net, std.sys.Process, std.sys.Random, std.sys.Clock, std.sys.Stdio }
+    fails { NetFail } {
+    let verifier = b64url(random(32)?)
+    let state = b64url(random(16)?)
+    let listener = try { std.sys.Net.listen(std.sys.SocketAddr.localhost(0u16), std.sys.ListenOptions {})? } catch {
+        e => fail .Failed("Could not listen for the sign-in callback: $e")
+    }
+    defer std.sys.Net.close_quiet(move listener)
+    let port = try { std.sys.Net.local_port(listener)? } catch { e => fail .Failed("$e") }
+    let redirect = "http://127.0.0.1:$port/callback"
+    let url = authorize_url(cfg.edge, redirect, pkce_challenge(verifier), state, cfg.device_name)
+    std.sys.Stdio.eprintln("ocdesk: sign in at $url")
+    post(mut hub, .SignInStarted { url: url.clone() })
+    open_browser(url)
+
+    let deadline = std.sys.Clock.now() + SIGN_IN_TIMEOUT_S * SEC
+    let code = ""
+    while code.is_empty() {
+        if std.sys.Clock.now() > deadline { fail .Failed("Sign-in timed out.") }
+        if std.sync.Shared.with_mutex(hub, { mut h => h.quit }) { fail .Failed("Quitting.") }
+        let got: Option<std.os.Fd> = try { Option<std.os.Fd>.Some(std.sys.Net.accept_nonblocking(listener)?) } catch {
+            e => {
+                if e.kind != std.sys.IoKind.WouldBlock { fail .Failed("Sign-in callback: $e") }
+                Option<std.os.Fd>.None
+            }
+        }
+        if move got is .Some(conn) {
+            let head = read_head(conn)
+            let outcome = parse_callback(head, state)
+            let (page, done) = match outcome {
+                .Code(c) => {
+                    code = c.clone()
+                    ("Signed in. You can close this tab and return to OpenComputer.", "")
+                }
+                .Refused(why) => ("Sign-in was not completed: $why", why.clone()),
+                .Ignore => ("", ""),
+            }
+            reply_html(conn, page)
+            std.sys.Net.close_quiet(move conn)
+            if !done.is_empty() { fail .Failed("Sign-in was not completed: $done") }
+        } else {
+            std.tasks.sleep(std.time.millis(100)) ?? ()
+        }
+    }
+    let reply = grant(cfg, form([
+        ("grant_type", "authorization_code"),
+        ("code", code),
+        ("code_verifier", verifier),
+        ("redirect_uri", redirect),
+    ]), false)?
+    take_reply(cfg, mut a, reply)
+}
+
+/// Opens `url` in the system browser; the URL is also on stderr and in the window.
+fn open_browser(url: str) needs { std.sys.Process } {
+    for opener in ["xdg-open", "open"] {
+        let ok = try {
+            let out = std.sys.Process.run_status(std.sys.argv_command([opener.clone(), url.clone()]))?
+            out.status is .Code { code: 0u8 }
+        } catch { _ => false }
+        if ok { return }
+    }
+}
+
+/// Reads up to the end of the request head (or 8 KiB, or 2 s) from a non-blocking socket.
+fn read_head(conn: std.os.Fd) -> str needs { std.sys.Net, std.tasks.Tasks, std.sys.Clock } {
+    let buf = std.bytes.Bytes.with_capacity(8192u64)
+    let until = std.sys.Clock.now() + 2u64 * SEC
+    while buf.len() < 8192u64 && std.sys.Clock.now() < until {
+        let n = try { std.sys.Net.recv_upto(conn, mut buf, 8192u64 - buf.len())? } catch {
+            e => if e.kind == std.sys.IoKind.WouldBlock {
+                std.tasks.sleep(std.time.millis(20)) ?? ()
+                continue
+            } else { break }
+        }
+        if n == 0 { break }
+        let text = std.text.from_utf8_lossy(buf.view_of())
+        if text.contains("\r\n\r\n") { break }
+    }
+    std.text.from_utf8_lossy(buf.view_of())
+}
+
+fn reply_html(conn: std.os.Fd, message: str) needs { std.sys.Net } {
+    let status = if message.is_empty() { "404 Not Found" } else { "200 OK" }
+    let html = "<!doctype html><meta charset=utf-8><title>OpenComputer</title><body style=\"font:16px system-ui;padding:48px\">${escape_html(message)}</body>"
+    let head = "HTTP/1.1 $status\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: ${html.len()}\r\nConnection: close\r\n\r\n"
+    let all = "$head$html"
+    std.sys.Net.send(conn, std.bytes.of_str(all).view_of()) ?? ()
+}
+
+fn escape_html(s: str) -> str {
+    s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+}

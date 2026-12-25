@@ -1,0 +1,89 @@
+namespace ocdesk.wire_tests
+
+test "the PKCE challenge is b64url(sha256(verifier)), as Python computes it" {
+    let v = "dBjftJeZ4CVP-mJ92K0zj4LqYk7cHvqXhGNRKkPVw2w"
+    assert ocdesk.pkce_challenge(v) == "ZIbNw21rshimUFsT2jaQObqmOUzQz7xHqjskEs8ozCU"
+}
+
+test "the authorize URL carries every PKCE parameter, encoded" {
+    let u = ocdesk.authorize_url("https://e.test", "http://127.0.0.1:5000/callback", "ch", "st", "my mac")
+    assert u == "https://e.test/auth/app/authorize?response_type=code&redirect_uri=http%3A%2F%2F127.0.0.1%3A5000%2Fcallback&code_challenge=ch&code_challenge_method=S256&state=st&device_name=my%20mac"
+}
+
+test "the loopback callback yields the code only with the right state" {
+    let ok = ocdesk.parse_callback("GET /callback?code=abc%2Bd&state=s1 HTTP/1.1\r\nHost: x\r\n\r\n", "s1")
+    assert ok is .Code(c) && c == "abc+d"
+    assert ocdesk.parse_callback("GET /callback?code=abc&state=s2 HTTP/1.1\r\n", "s1") is .Refused(_)
+    assert ocdesk.parse_callback("GET /callback?error=access_denied&state=s1 HTTP/1.1\r\n", "s1") is .Refused(e) && e == "access_denied"
+    assert ocdesk.parse_callback("GET /favicon.ico HTTP/1.1\r\n", "s1") is .Ignore
+}
+
+test "ids are the prefix and one Crockford letter per byte" {
+    let id = ocdesk.crockford_id("tn_", [0u8, 31u8, 32u8, 255u8])
+    assert id == "tn_0z0z"
+}
+
+test "a feed page yields its sessions and drops other kinds" {
+    let body = r#"{"protocol":1,"from":null,"to":"c2","more":false,"rows":[
+        {"kind":"session","id":"cs_a","version":3,"title":"Fix login","agentTitle":null,"status":"running","archived":false,"lastActiveAt":"2026-12-25T10:00:00Z","lastText":"on it","inbox":[],"page":{"summary":"Half done","at":null,"replies":[],"hiddenAt":null}},
+        {"kind":"need","id":"nd_1","version":4,"what":"approve?"},
+        {"kind":"session","id":"cs_b","version":5,"title":"","status":"idle","archived":true,"lastActiveAt":"2026-12-24T10:00:00Z"}
+    ],"gone":[{"kind":"session","id":"cs_old"},{"kind":"note","id":"n1"}],"version":9}"#
+    let p = std.json.decode<ocdesk.FeedPage>(body) ?? ocdesk.FeedPage {}
+    assert p.to is .Some(t) && t == "c2"
+    let c = ocdesk.feed_change(p)
+    assert c.put.len() == 2u64
+    assert c.put[0].id == "cs_a" && c.put[0].status == "running" && c.put[0].last_text is .Some(_)
+    assert c.put[0].page is .Some(pg) && pg.summary is .Some(s) && s == "Half done"
+    assert c.put[1].archived && c.put[1].agent_title is .None
+    assert c.gone.len() == 1u64 && c.gone[0] == "cs_old"
+}
+
+test "events become lines: people, agents, and nothing else" {
+    let body = r#"{"events":[
+        {"id":"e1","seq":1,"createdAt":"t","sessionId":"cs_a","turnId":"tn_1","type":"message.received","actor":{"id":"usr_x","name":"Ann","via":"app"},"data":{"input":"hello"}},
+        {"id":"e2","seq":2,"createdAt":"t","sessionId":"cs_a","turnId":"tn_1","type":"tool.started","actor":null,"data":{"name":"Bash"}},
+        {"id":"e3","seq":3,"createdAt":"t","sessionId":"cs_a","turnId":"tn_1","type":"message.completed","actor":null,"data":{"text":"hi there"}},
+        {"id":"e4","seq":4,"createdAt":"t","sessionId":"cs_a","turnId":"tn_1","type":"message.completed","actor":null,"data":{"text":"sub","parentCallId":"call_1"}},
+        {"id":"e5","seq":5,"createdAt":"t","sessionId":"cs_a","turnId":"tn_2","type":"message.received","actor":{"via":"platform"},"data":{"input":"wake"}},
+        {"id":"e6","seq":6,"createdAt":"t","sessionId":"cs_a","turnId":"tn_3","type":"message.received","actor":{"via":"agent"},"data":{"input":"from a thread"}}
+    ],"lastSeq":6,"hasMore":false,"cursor":"ev6"}"#
+    let p = std.json.decode<ocdesk.EventPage>(body) ?? ocdesk.EventPage {}
+    assert p.events.len() == 6u64 && p.cursor is .Some(c) && c == "ev6"
+    let lines: Vec<ocdesk.Line> = []
+    for e in p.events {
+        if ocdesk.line_of(e) is .Some(l) { lines.push(l) }
+    }
+    assert lines.len() == 3u64
+    assert lines[0].who == .Person && lines[0].text == "hello"
+    assert lines[1].who == .Agent && lines[1].text == "hi there"
+    assert lines[2].who == .Muted && lines[2].seq == 6u64
+}
+
+test "client frames encode as the socket expects" {
+    assert std.json.encode(ocdesk.Hello {}) == r#"{"t":"hello","protocol":1,"things":true}"#
+    let s = ocdesk.Sub { stream: "events:cs_a", after: .Some("ev6") }
+    assert std.json.encode(s) == r#"{"t":"sub","stream":"events:cs_a","after":"ev6"}"#
+    let f = ocdesk.Sub { stream: "feed", kinds: ["session"] }
+    assert std.json.encode(f) == r#"{"t":"sub","stream":"feed","kinds":["session"]}"#
+}
+
+test "server frames read by their t" {
+    let d = std.json.decode<ocdesk.ServerFrame>(r#"{"t":"delta","session":"cs_a","type":"message.delta","turnId":"tn_1","data":{"blockId":"b1","text":"lo"},"offset":3}"#) ?? ocdesk.ServerFrame {}
+    assert d.t == "delta" && d.session == "cs_a" && d.offset == 3u64
+    let dd = std.json.decode<ocdesk.DeltaData>(d.data) ?? ocdesk.DeltaData {}
+    assert dd.block_id == "b1" && dd.text == "lo"
+    let r = std.json.decode<ocdesk.ServerFrame>(r#"{"t":"ready","connectionId":"c","protocol":1,"org":"o","subject":"usr_1","expiresAt":"x","limits":{"a":1}}"#) ?? ocdesk.ServerFrame {}
+    assert r.t == "ready"
+    let f = std.json.decode<ocdesk.ServerFrame>(r#"{"t":"feed","from":"c1","to":"c2","rows":[{"kind":"session","id":"cs_z","status":"idle"}],"gone":[],"version":2}"#) ?? ocdesk.ServerFrame {}
+    let c = ocdesk.feed_change(ocdesk.frame_feed(move f))
+    assert c.put.len() == 1u64 && c.put[0].id == "cs_z"
+}
+
+test "the saved session round-trips without the access token" {
+    let s = ocdesk.Saved { refresh_token: "ocr_1", device_id: "dev_1", edge: "https://e" }
+    let j = std.json.encode(s)
+    assert j == r#"{"refreshToken":"ocr_1","deviceId":"dev_1","edge":"https://e"}"#
+    let back = std.json.decode<ocdesk.Saved>(j) ?? ocdesk.Saved { refresh_token: "" }
+    assert back.refresh_token == "ocr_1" && back.device_id == "dev_1"
+}

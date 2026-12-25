@@ -1,0 +1,190 @@
+// The window: a sign-in screen, then a thread list beside the open thread and its composer.
+namespace ocdesk
+
+/// How many transcript lines are drawn (newest at the bottom; older ones are clipped above).
+const SHOWN_LINES: u64 = 80u64
+
+fn accent() -> ui.Color { ui.Color.from_rgb(0x3b6cf6u32, 1.0) }
+
+pub fn draw(s: State, mut v: ui.View<Msg>) {
+    let t = ui.Theme.dark()
+    let root = v.style(ui.Style { bg: .Some(t.bg), color: .Some(t.text) })
+    v.col("root", ui.Box { w: .Fill, h: .Fill, style: root }) { mut v =>
+        if s.phase == .Ready { draw_main(s, mut v) } else { draw_sign_in(s, mut v) }
+    }
+}
+
+fn draw_sign_in(s: State, mut v: ui.View<Msg>) {
+    let t = ui.Theme.dark()
+    let title = v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(22.0, ui.FACE_SEMIBOLD) })
+    let body = v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(14.0, ui.FACE_REGULAR) })
+    let mono = v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(11.0, ui.FACE_MONO) })
+    let primary = primary_button(mut v)
+    v.col("signin", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, gap: 14.0 }) { mut v =>
+        v.text("title", "OpenComputer", title)
+        v.text("sub", "Sign in with your browser to see your threads.", body)
+        if s.phase == .SignedOut {
+            v.button_box("go", "Sign in", .Fixed(160.0), .Fixed(36.0), primary, .SignIn)
+        }
+        if !s.note.is_empty() { v.text("note", s.note, body) }
+        if !s.sign_in_url.is_empty() {
+            v.col("url", ui.Box { w: .Fixed(520.0), h: .Hug }) { mut v =>
+                v.text("u", s.sign_in_url, mono)
+            }
+        }
+    }
+}
+
+fn draw_main(s: State, mut v: ui.View<Msg>) {
+    let t = ui.Theme.dark()
+    v.row("main", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        draw_sidebar(s, mut v)
+        let rule = v.style(ui.Style { bg: .Some(t.border) })
+        v.col("rule", ui.Box { w: .Fixed(1.0), h: .Fill, style: rule }) { mut v => () }
+        draw_thread(s, mut v)
+    }
+}
+
+fn draw_sidebar(s: State, mut v: ui.View<Msg>) {
+    let t = ui.Theme.dark()
+    let side = v.style(ui.Style { bg: .Some(t.surface), pad: ui.Insets.all(10.0) })
+    let head = v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(12.0, ui.FACE_MEDIUM) })
+    let small = v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(12.0, ui.FACE_REGULAR) })
+    let item = item_button(mut v, false)
+    let picked = item_button(mut v, true)
+    let quiet = quiet_button(mut v)
+    v.col("side", ui.Box { w: .Fixed(280.0), h: .Fill, gap: 8.0, style: side }) { mut v =>
+        v.row("head", ui.Box { w: .Fill, h: .Fixed(30.0), align: .Center, justify: .SpaceBetween }) { mut v =>
+            v.text("t", "THREADS", head)
+            v.button_box("new", "New thread", .Fixed(96.0), .Fixed(26.0), if s.open == NEW { picked } else { quiet }, .NewThread)
+        }
+        v.scroll("list", ui.Box { w: .Fill, h: .Fill, gap: 2.0 }) { mut v =>
+            let shown = 0u64
+            for i in 0..s.threads.len() {
+                let r = s.threads[i]
+                if r.archived && !s.show_archived { continue }
+                if r.parent_session.is_some() { continue }
+                shown += 1
+                v.col_ix(i, ui.Box { w: .Fill, h: .Hug }) { mut v =>
+                    let style = if r.id == s.open { picked } else { item }
+                    v.button_box("b", thread_title(r), .Fill, .Fixed(34.0), style, .Select(r.id.clone()))
+                }
+            }
+            if shown == 0 { v.text("empty", "No threads yet.", small) }
+        }
+        v.row("foot", ui.Box { w: .Fill, h: .Fixed(28.0), align: .Center, justify: .SpaceBetween }) { mut v =>
+            let dot = if s.live { "● live" } else { "○ connecting" }
+            v.text("live", dot, small)
+            v.button_box("archived", if s.show_archived { "Hide archived" } else { "Archived" }, .Fixed(92.0), .Fixed(24.0), quiet, .ToggleArchived)
+            v.button_box("out", "Sign out", .Fixed(72.0), .Fixed(24.0), quiet, .SignOut)
+        }
+    }
+}
+
+fn draw_thread(s: State, mut v: ui.View<Msg>) {
+    let t = ui.Theme.dark()
+    let pane = v.style(ui.Style { pad: ui.Insets.all(16.0) })
+    let title = v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(16.0, ui.FACE_SEMIBOLD) })
+    let summary = v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(12.0, ui.FACE_REGULAR) })
+    let note = v.style(ui.Style { color: .Some(accent()), font: ui.Font.sized(12.0, ui.FACE_REGULAR) })
+    let clipped = v.style(ui.Style { clip_children: true })
+    v.col("thread", ui.Box { w: .Fill, h: .Fill, gap: 12.0, style: pane }) { mut v =>
+        if s.open.is_empty() {
+            v.col("none", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
+                v.text("t", "Pick a thread, or start a new one.", summary)
+            }
+            return
+        }
+        let row = find_thread(s, s.open)
+        v.col("head", ui.Box { w: .Fill, h: .Hug, gap: 4.0 }) { mut v =>
+            v.text("t", if s.open == NEW { "New thread" } else { row.title_or_default() }, title)
+            if row.page is .Some(p) && p.summary is .Some(sum) && !sum.is_empty() {
+                v.text("sum", clip(sum, 240), summary)
+            } else if !row.status.is_empty() {
+                v.text("sum", row.status, summary)
+            }
+        }
+        v.col("lines", ui.Box { w: .Fill, h: .Fill, gap: 8.0, justify: .End, style: clipped }) { mut v =>
+            let from = if s.lines.len() > SHOWN_LINES { s.lines.len() - SHOWN_LINES } else { 0u64 }
+            for i in from..s.lines.len() { draw_line(mut v, i, s.lines[i]) }
+            if !s.stream_text.is_empty() {
+                draw_line(mut v, 1u64 << 40u64, Line { who: .Agent, text: s.stream_text.clone() })
+            }
+        }
+        if !s.note.is_empty() { v.text("note", s.note, note) }
+        draw_composer(s, mut v)
+    }
+}
+
+fn draw_line(mut v: ui.View<Msg>, ix: u64, l: Line) {
+    let t = ui.Theme.dark()
+    let mine = v.style(ui.Style { bg: .Some(accent()), radius: 12.0, pad: ui.Insets.xy(12.0, 8.0) })
+    let theirs = v.style(ui.Style { bg: .Some(t.surface), border: .Some(t.border), border_w: 1.0, radius: 12.0, pad: ui.Insets.xy(12.0, 8.0) })
+    let ink = v.style(ui.Style { color: .Some(ui.Color.from_rgb(0xffffffu32, 1.0)), font: ui.Font.sized(14.0, ui.FACE_REGULAR) })
+    let text = v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(14.0, ui.FACE_REGULAR) })
+    let muted = v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(12.0, ui.FACE_REGULAR) })
+    match l.who {
+        .Person => v.row_ix(ix, ui.Box { w: .Fill, h: .Hug, justify: .End }) { mut v =>
+            v.col("b", ui.Box { w: .Hug, max_w: 560.0, h: .Hug, style: mine }) { mut v => v.text("t", l.text, ink) }
+        },
+        .Agent => v.row_ix(ix, ui.Box { w: .Fill, h: .Hug, justify: .Start }) { mut v =>
+            v.col("b", ui.Box { w: .Hug, max_w: 640.0, h: .Hug, style: theirs }) { mut v => v.text("t", l.text, text) }
+        },
+        .Muted => v.row_ix(ix, ui.Box { w: .Fill, h: .Hug }) { mut v => v.text("t", l.text, muted) },
+    }
+}
+
+fn draw_composer(s: State, mut v: ui.View<Msg>) {
+    let t = ui.Theme.dark()
+    let box = v.style(ui.Style { bg: .Some(t.surface), border: .Some(t.border), border_w: 1.0, radius: 10.0, pad: ui.Insets.xy(10.0, 6.0) })
+    let field = v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(14.0, ui.FACE_REGULAR), caret_ink: .Some(accent()) })
+    let primary = primary_button(mut v)
+    let hint = if s.open == NEW { "Describe what you want done…" } else { "Message the agent…" }
+    v.row("composer", ui.Box { w: .Fill, h: .Fixed(46.0), gap: 8.0, align: .Center, style: box }) { mut v =>
+        v.field("draft", hint, s.draft, ui.FieldSpec { w: .Fill, h: .Fixed(28.0), style: field }, |move text| .SetDraft(move text))
+        v.on_key(.Enter, ui.Mods {}, .Send)
+        v.button_box("send", "Send", .Fixed(72.0), .Fixed(30.0), primary, .Send)
+    }
+}
+
+fn find_thread(s: State, id: str) -> SessionRow {
+    for r in s.threads { if r.id == id { return r.clone() } }
+    SessionRow { id: id.clone() }
+}
+
+fn SessionRow.title_or_default(r: SessionRow) -> str { thread_title(r) }
+
+fn primary_button(mut v: ui.View<Msg>) -> ui.StyleId {
+    let t = ui.Theme.dark()
+    v.style(ui.Style {
+        bg: .Some(accent()),
+        hover_bg: .Some(ui.Color.from_rgb(0x5b8cffu32, 1.0)),
+        radius: 8.0,
+        color: .Some(ui.Color.from_rgb(0xffffffu32, 1.0)),
+        font: ui.Font.sized(14.0, ui.FACE_MEDIUM),
+    })
+}
+
+fn quiet_button(mut v: ui.View<Msg>) -> ui.StyleId {
+    let t = ui.Theme.dark()
+    v.style(ui.Style {
+        hover_bg: .Some(t.border),
+        border: .Some(t.border),
+        border_w: 1.0,
+        radius: 6.0,
+        color: .Some(t.muted),
+        font: ui.Font.sized(12.0, ui.FACE_REGULAR),
+    })
+}
+
+fn item_button(mut v: ui.View<Msg>, picked: bool) -> ui.StyleId {
+    let t = ui.Theme.dark()
+    v.style(ui.Style {
+        bg: if picked { .Some(t.border) } else { .None },
+        hover_bg: .Some(t.border),
+        radius: 6.0,
+        pad: ui.Insets { left: 10.0, right: 10.0, top: 8.0, bottom: 0.0 },
+        color: .Some(if picked { t.text } else { t.muted }),
+        font: ui.Font.sized(13.0, ui.FACE_REGULAR),
+    })
+}

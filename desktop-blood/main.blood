@@ -1,0 +1,100 @@
+// Entry point: reads the config, starts the network and live workers, and runs the window.
+namespace ocdesk
+
+const DEFAULT_EDGE: str = "https://app.opencomputer.dev"
+
+/// `OC_EDGE` (default prod), `OC_API_KEY` (skips browser sign-in), `OCDESK_STATE_DIR`
+/// (default `$XDG_CONFIG_HOME/ocdesk` or `~/.config/ocdesk`).
+fn read_config() -> Config needs { std.sys.Env } {
+    let edge = std.sys.Env.var("OC_EDGE") ?? DEFAULT_EDGE
+    while edge.ends_with("/") { edge = edge[0..edge.len() - 1].clone() }
+    let state_dir = std.sys.Env.var("OCDESK_STATE_DIR") ?? ""
+    if state_dir.is_empty() {
+        let xdg = std.sys.Env.var("XDG_CONFIG_HOME") ?? ""
+        let home = std.sys.Env.var("HOME") ?? ""
+        state_dir = if !xdg.is_empty() { "$xdg/ocdesk" } else if !home.is_empty() { "$home/.config/ocdesk" } else { "" }
+    }
+    let insecure = edge.starts_with("http://")
+    Config { edge, api_key: std.sys.Env.var("OC_API_KEY") ?? "", state_dir, insecure }
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        let cfg = read_config()
+        if cfg.insecure {
+            std.sys.Stdio.eprintln("ocdesk: ${cfg.edge} is plain http; use this only with a local test edge")
+        }
+        let client = http.ClientReactorConfig { allow_http: cfg.insecure, allow_private_ips: cfg.insecure }
+        provide { std.tasks.PoolTasks, http.DnsLookup, http.Client.Reactor(client), ui.WindowHost } {
+            let hub = std.sync.Shared.new_mutex<Hub>(Hub {})
+            let code = scope {
+                let net = fork { net_worker(hub.share(), cfg) }
+                let live = fork { live_worker(hub.share(), cfg) }
+                run_window(mut hub)
+                std.sync.Shared.with_mutex(hub, { mut h => h.quit = true })
+                let _ = net.join()
+                let _ = live.join()
+                0u8
+            }
+            std.sync.Shared.release_mutex(move hub)
+            code
+        }
+    }
+}
+
+fn run_window(mut hub: std.sync.Shared<std.sync.Mutex<Hub>>) needs { ui.WindowHost } {
+    let r = ui.app.Runner.open<ui.app.Main, Msg>()
+    defer r.close()
+    let s = State {}
+    while !r.should_exit() {
+        r.sh.clear()
+        r.sh.window(ui.app.MAIN, "OpenComputer", 1040.0, 700.0)
+        r.sh.every("drain", std.time.millis(100), .Tick)
+        r.reconcile_windows()
+        let pump = r.begin_pre_shell()
+        loop {
+            match move pump {
+                .Done => {
+                    if r.is_post_route() { break }
+                    if r.check_quit_after_step() { break }
+                    let qp = r.maybe_queue_quit()
+                    if !(qp is .Done) {
+                        pump = move qp
+                        continue
+                    }
+                    r.reconcile_wakes()
+                    r.begin_post_route()
+                    pump = r.poll_and_begin_route()
+                }
+                .Draw { slot } => {
+                    let leased = r.take_slot(slot)
+                    if move leased is .Some(lw) {
+                        defer r.restore_slot(slot, move lw)
+                        draw(s, mut lw.session.scene.draft)
+                    }
+                    pump = r.after_draw()
+                }
+                .On { slot, msg } => {
+                    let sink = r.begin_on_any(slot)
+                    step(mut s, move msg, mut hub)
+                    pump = r.end_on_any(slot, move sink)
+                }
+                .ShellChange { .. } => { pump = .Done }
+            }
+        }
+    }
+}
+
+/// One window message: drain what the workers said, update, and pass requests on.
+fn step(mut s: State, move msg: Msg, mut hub: std.sync.Shared<std.sync.Mutex<Hub>>) {
+    if msg is .Tick {
+        let evs = std.sync.Shared.with_mutex(hub, { mut h => std.mem.take(mut h.evs) })
+        for ev in move evs { apply(mut s, move ev) }
+    }
+    on(mut s, move msg)
+    let out = std.mem.take(mut s.outbox)
+    if !out.is_empty() {
+        std.sync.Shared.with_mutex(hub, { mut h => for r in move out { h.reqs.push(move r) } })
+    }
+}
+
