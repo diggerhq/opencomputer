@@ -102,7 +102,7 @@ function setAccess(tx: Tx, s: SessionRec, wanted: SessionAccess): void {
   tx.sql.exec("UPDATE session SET writers = ? WHERE id = ?", JSON.stringify(rows.writers), s.id);
   tx.stamp("session", s.id);
   if (rows.audience !== s.audience) {
-    const moves: [FeedTable, string][] = [["session", "id"], ["result", "session_id"], ["op", "session_id"], ["proposal", "target"], ["need", "session_id"], ["note", "session_id"]];
+    const moves: [FeedTable, string][] = [["session", "id"], ["result", "session_id"], ["op", "session_id"], ["proposal", "target"], ["need", "session_id"], ["note", "session_id"], ["arrangement", "session_id"]];
     for (const [table, column] of moves) {
       const keys = FEED_TABLES[table] as readonly string[];
       const key = keys[keys.length - 1]!;

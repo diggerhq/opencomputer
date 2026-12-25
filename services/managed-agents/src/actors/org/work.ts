@@ -17,6 +17,7 @@ import { parse } from "./parse-json.js";
 import { descendantsOf, readSession, threadOfTrack, topOf, type SessionRec } from "./records.js";
 import { docOf } from "./mutations/doc.js";
 import { openNeeds } from "./needs.js";
+import { arrangementOf, forgetThing } from "./page.js";
 import { IN_TRACK_WHERE, LEGACY_KINDS, project } from "./legacy-projection.js";
 import { linkActor } from "./actor.js";
 import { statusOf, summaryOf, working } from "./summary.js";
@@ -46,7 +47,11 @@ export function acceptMachine(sql: Sql, now: number, pub: MachinePub): { accepte
       pub.machine,
     );
     const open = new Set(pub.previews.map((v) => `${v.sessionId}\n${v.url}`));
-    for (const row of held) if (!open.has(`${row.session_id}\n${row.ref}`)) tx.remove("result", row.id);
+    for (const row of held) {
+      if (open.has(`${row.session_id}\n${row.ref}`)) continue;
+      tx.remove("result", row.id);
+      forgetThing(tx, row.id);
+    }
     const have = new Set(held.map((row) => `${row.session_id}\n${row.ref}`));
     for (const v of pub.previews) {
       if (have.has(`${v.sessionId}\n${v.url}`)) continue;
@@ -196,6 +201,7 @@ export function threads(sql: Sql, p: Principal, q: { earlier?: boolean; done?: b
   const rows: (Row & { audience: string })[] = [];
   for (const s of found) rows.push(sessionRow(sql, s));
   for (const raw of rawResults(sql, found.map((s) => s.id))) rows.push(feedRow("result", raw));
+  for (const s of found) for (const raw of arrangementOf(sql, s.id)) rows.push(feedRow("arrangement", raw));
   const last = found[found.length - 1];
   return { rows: shaped(sql, rows, q.legacy), next: more && last ? cursor.encode("p", [last.last_active_at ?? last.created_at, last.id]) : null };
 }
@@ -206,6 +212,7 @@ export function thread(sql: Sql, p: Principal, sessionId: string, legacy?: boole
   if (!s || !seesSession(sql, p, s)) return null;
   const rows: (Row & { audience: string })[] = [sessionRow(sql, s)];
   for (const raw of rawResults(sql, [sessionId])) rows.push(feedRow("result", raw));
+  for (const raw of arrangementOf(sql, sessionId)) rows.push(feedRow("arrangement", raw));
   return { rows: shaped(sql, rows, legacy) };
 }
 
@@ -295,7 +302,7 @@ export function stateOf(sql: Sql, s: SessionRec): "done" | "needs_you" | "finish
   if (working(summaryOf(s))) return "working";
   return s.earlier_at !== null ? "earlier" : "idle";
 }
-const nameOf = (s: SessionRec): string => s.title ?? summaryOf(s).agentTitle ?? summaryOf(s).title ?? "Untitled";
+export const nameOf = (s: SessionRec): string => s.title ?? summaryOf(s).agentTitle ?? summaryOf(s).title ?? "Untitled";
 
 /**
  * list_work (design 026 7.3): the threads the caller reaches, each with its parent, state, open needs

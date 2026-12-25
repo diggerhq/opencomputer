@@ -120,7 +120,7 @@ export function createSurface(o: SurfaceOptions) {
   const answered = new Map<string, Extract<Pending, { kind: 'answer' | 'dismiss' }>>()
   const compose = (base: Rows, pending: Pending[]): Rows => {
     const d = new Draft(base)
-    for (const kind of ['session', 'result', 'need', 'note', 'proposal'] as const)
+    for (const kind of ['session', 'result', 'need', 'note', 'arrangement', 'proposal'] as const)
       for (const row of under[kind].values()) {
         const have = d.get(kind, row.id)
         if (!have || have.version < row.version) d.set(row)
@@ -524,7 +524,7 @@ export function createSurface(o: SurfaceOptions) {
     const here = get().loc.thread
     if (here) await recall(here)
     if (closed) return
-    stops.push(client.feed(['session', 'need', 'note', 'result', 'proposal', 'doc', 'read', 'pref', 'machine', 'op']).subscribe(onFrame))
+    stops.push(client.feed(['session', 'need', 'note', 'arrangement', 'result', 'proposal', 'doc', 'read', 'pref', 'machine', 'op']).subscribe(onFrame))
     stops.push(client.pending().subscribe((pending) => recompose({ pending })))
     stops.push(client.attachments().subscribe(onAttachments))
     stops.push(client.failures.subscribe(onFailure))
@@ -863,6 +863,11 @@ export function createSurface(o: SurfaceOptions) {
     },
     rename(sid: string, title: string) {
       if (title.trim()) mutate('thread.rename', { sid, title: title.trim() })
+    },
+    // Shows or hides a thing on a thread's page; the thing itself, and every other page, stay as they are.
+    setVisible(sid: string, thing: string, visible: boolean) {
+      const sent = mutate('page.set', { sid, items: [{ id: thing, visible }] })
+      toast({ text: visible ? 'Shown on this page' : 'Hidden from this page', undo: () => undoOf(sent) })
     },
     // Under another thread, or out to the top (null). What would loop or go too deep is said, not sent.
     place(sid: string, parent: string | null) {
