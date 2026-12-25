@@ -137,8 +137,11 @@ function TopRow({ t, open, kids, dim }: { t: ThreadView; open: boolean; kids: bo
           variant="ghost"
           size="icon-xs"
           className={cn(
-            'text-faint -mr-1 transition-[opacity,transform]',
-            open ? 'opacity-0 group-hover/row:opacity-100 focus-visible:opacity-100' : '-rotate-90',
+            // A phone has no hover to show it by, and a thumb needs more of it.
+            'text-faint -mr-1 transition-[opacity,transform] max-[700px]:relative max-[700px]:after:absolute max-[700px]:after:-inset-2.5',
+            open
+              ? 'opacity-0 group-hover/row:opacity-100 focus-visible:opacity-100 max-[700px]:opacity-100 max-[700px]:aria-expanded:bg-transparent max-[700px]:aria-expanded:text-faint'
+              : '-rotate-90',
           )}
           aria-label={open ? 'Hide its threads' : 'Show its threads'}
           aria-expanded={open}
