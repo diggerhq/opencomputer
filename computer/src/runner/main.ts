@@ -69,7 +69,7 @@ import { anchoredApi } from './anchor.js';
 import { redriveSent } from './sent-redrive.js';
 import { copyPersonFiles as copySlackFiles, withPersonFiles } from './slack-files.js';
 import { Page } from './page.js';
-import type { Work } from './work.js';
+import { type Work, workSession } from './work.js';
 import { endDevices } from './device.js';
 import { createTelemetry } from '../telemetry/emitter.js';
 import type { Dimensions } from '../telemetry/envelope.js';
@@ -233,10 +233,7 @@ const previews = servedPreviews(env.SP_PREVIEW_SOCKET, {
 const work: Work = {
   api: anchoredApi(cloudApi({ key: () => askKey(env.SP_TOKEN_SOCKET!) }), () => api?.api.tap.anchors),
   role: () => ss?.role,
-  session: () => {
-    if (!ss?.sessionId) throw new Error('this session has no id on the API yet');
-    return { id: ss.sessionId, role: ss.role, ...(isSlackSpec(ss) && ss.teamId && ss.threadTs && { slackThread: `${ss.teamId}:${ss.channel}:${ss.threadTs}` }) };
-  },
+  session: () => workSession(ss),
 };
 const hooks: SessionHooks = {
   busy: (busy) => {
