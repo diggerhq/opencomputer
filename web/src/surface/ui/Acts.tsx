@@ -24,13 +24,14 @@ export function Hint({ label, k, children, side = 'top' }: { label: ReactNode; k
 
 // On a message, ink alone.
 const INK =
-  'text-muted-foreground hover:text-foreground focus-visible:focus-ring grid size-6 flex-none cursor-pointer place-items-center rounded-md outline-none transition-colors duration-100 [&_svg]:size-3.5'
+  'text-muted-foreground hover:text-foreground focus-visible:focus-ring grid h-4 w-6 flex-none cursor-pointer place-items-center rounded-sm outline-none transition-colors duration-100 [&_svg]:size-3.5'
 
 // A part of the bar, filling its height and meeting its neighbours; the bar's own edge clips it.
 const PART =
   'text-muted-foreground hover:text-foreground hover:bg-foreground/6 active:bg-foreground/10 focus-visible:bg-foreground/8 focus-visible:text-foreground grid h-8 flex-none cursor-pointer place-items-center outline-none transition-colors duration-100 [@media(pointer:coarse)]:h-10'
 
-// The acts on a whole message: icons, shown under a passing pointer.
+// The acts on a whole message: icons, shown under a passing pointer. They stand under it, and their
+// names open below them, clear of its words.
 export function MessageActs({ sid, target }: { sid: string; target: () => Target | null }) {
   const surface = useSurface()
   const point = usePoint(sid)
@@ -41,13 +42,13 @@ export function MessageActs({ sid, target }: { sid: string; target: () => Target
   return (
     <>
       {surface.canLink && (
-        <Hint label="Copy link to message">
+        <Hint label="Copy link to message" side="bottom">
           <button type="button" data-act="copy" aria-label="Copy link to this message" className={INK} onClick={run(point.copy)}>
             {I.link}
           </button>
         </Hint>
       )}
-      <Hint label="Look at this">
+      <Hint label="Look at this" side="bottom">
         <button type="button" data-act="look" aria-label="Look at this message" className={INK} onClick={run(point.look)}>
           {I.look}
         </button>
