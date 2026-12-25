@@ -14,7 +14,7 @@ import { threadView, underView, type ListView, type ThreadView } from '../store/
 import type { Rows } from '../store/rows'
 import { I } from './icons'
 import { ago, when } from './day-label'
-import { Mk } from './Mark'
+import { Mk, TitleMk } from './Mark'
 
 // S1, design 026 4.1: the list. Things, then Loose, then the Earlier and Done
 // folds, each in `position` order, drawn as one virtual list so a long Earlier
@@ -115,7 +115,7 @@ function TopRow({ t, open, kids, dim }: { t: ThreadView; open: boolean; kids: bo
       {...dragProps(t.id)}
       {...drop.props}
     >
-      <Mk mark={t.mark} />
+      {line ? <TitleMk mark={t.mark} /> : <Mk mark={t.mark} />}
       <span className="min-w-0 flex-1">
         <span
           className={cn(
