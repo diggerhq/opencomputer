@@ -35,7 +35,7 @@ import { pageWake } from './page-wake'
 import { serverReads } from './server-reads'
 import { readRow, applyFrame, Draft, emptyRows, type Rows } from './rows'
 import { KEPT, NO_COUNTS, type Counts, type Kept, type State, type SurfaceOptions, type Theme, type Toast, SIDE_WIDTH } from './surface-state'
-import { homeView, ixOf, listView, threadView, underView, type ListView, type ThreadView } from './views'
+import { homeView, ixOf, listView, placesView, threadView, underView, type ListView, type ThreadView } from './views'
 
 // The surface's one store (spec 26.2): what the server last said, the
 // person's unconfirmed writes replayed on top, and what is open on screen.
@@ -100,6 +100,7 @@ export function createSurface(o: SurfaceOptions) {
     finishedOpen: {},
     earlierOpen: false,
     doneOpen: false,
+    summaryFolded: {},
     drafts: {},
     draftAttachments: {},
     startSession: null,
@@ -719,18 +720,7 @@ export function createSurface(o: SurfaceOptions) {
     dropRoute(opId: string) {
       set({ routesSeen: [...get().routesSeen.slice(-49), opId] })
     },
-    // The open threads a message can go to, by last activity, each with the ones under it.
-    places(but: string | null): ThreadView[] {
-      const rows = get().rows
-      const l = list()
-      const out: ThreadView[] = []
-      const walk = (t: ThreadView) => {
-        if (t.id !== but) out.push(t)
-        for (const k of underView(rows, me, t.id).open) walk(k)
-      }
-      for (const t of [...l.things, ...l.loose].sort((a, b) => b.session.lastActiveAt.localeCompare(a.session.lastActiveAt))) walk(t)
-      return out
-    },
+    places: (but: string | null) => placesView(get().rows, me, list(), but),
     // A2, A3: a reply to a working agent steers it, read at its next step;
     // `now` stops what it is doing so it reads this at once (work 134).
     // `draftKey`: the composer it was typed in, cleared here, whose files go
@@ -940,11 +930,17 @@ export function createSurface(o: SurfaceOptions) {
       const sent = mutate('proposal.accept', { proposalId })
       toast({ text: 'Marked done', undo: () => undoOf(sent) })
     },
-    // Puts away what stands above the box (work 189): the question or suggestion on screen, and the
-    // summary until the agent has something new. Nothing is sent to the agent. Undo brings it back.
-    dismissPage(sid: string, on: { needId?: string; proposalId?: string }) {
+    // Collapses what stands above the box to one line, on this device, until the person opens it (work 189).
+    foldSummary(sid: string, folded: boolean) {
+      const summaryFolded = { ...get().summaryFolded }
+      if (folded) summaryFolded[sid] = true
+      else delete summaryFolded[sid]
+      set({ summaryFolded })
+    },
+    // Takes away a question or a proposed Done unanswered. Nothing is sent to the agent; the summary stays.
+    dismissStep(sid: string, on: { needId: string } | { proposalId: string }) {
       const sent = mutate('page.dismiss', { sid, ...on })
-      toast({ text: 'Put away until there is something new', undo: () => undoOf(sent) })
+      toast({ text: 'needId' in on ? 'Question dismissed' : 'Suggestion dismissed', undo: () => undoOf(sent) })
     },
     dismissProposal(proposalId: string) {
       mutate('proposal.dismiss', { proposalId })

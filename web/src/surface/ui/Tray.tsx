@@ -1,10 +1,10 @@
-import { useId, useMemo, useState, type ReactNode } from 'react'
+import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { ResultRow } from '@opencomputer/sdk/computer'
 import { Button } from '@/components/ui/button'
 import { Kbd } from '@/components/ui/kbd'
 import { cn } from '@/lib/utils'
 import { useS, useSurface } from '../hooks'
-import { agedSummary, type NextStep } from '../store/next-step'
+import { agedSummary, summaryBehind, summaryWaits, type NextStep } from '../store/next-step'
 import { pullAt, pullNumber, refusalOf } from '../store/pulls'
 import { threadView, type ThreadView } from '../store/views'
 import { ago } from './day-label'
@@ -18,8 +18,14 @@ import { Tip } from './Tip'
 // someone who comes back need not ask, and the one next step. The agent writes the summary and the
 // replies; questions, Merge, Done and the state of what is linked come from the records.
 //
-// It shares the input's left edge. While the person types it is one line: the question being
-// answered, or the summary's opening.
+// It shares the input's left edge, and stays whole while the person types: it is what they answer.
+// Once they send, the suggested replies go, and the summary waits out of sight until the agent writes
+// or confirms it. If the turn ends without that, or they leave and come back, the old one shows, marked
+// as from before their message. Questions, Merge and Done stay, from records.
+//
+// Two ways to need less of it, kept apart: collapse, which only takes it to one line and loses nothing
+// (it stays current, and shows a question if one waits), and dismiss, which is on a question or a
+// proposed Done, the only things that ask for something.
 
 // ---- text ----
 
@@ -185,6 +191,22 @@ function MergeAct({ pull }: { pull: ResultRow }) {
 
 function Step({ step, thread, onTurn, inset }: { step: NextStep; thread: ThreadView; onTurn: (needId: string) => void; inset: boolean }) {
   const surface = useSurface()
+  const mine = useS((s) => s.me === thread.session.owner.id)
+  const dismiss = (what: string, on: { needId: string } | { proposalId: string }) =>
+    mine && (
+      <Button
+        variant="ghost"
+        className="text-faint hover:text-foreground text-meta h-8 px-2 font-normal pointer-coarse:min-h-11"
+        aria-label={`Dismiss ${what}`}
+        onClick={(e) => {
+          surface.dismissStep(thread.id, on)
+          // From the keyboard, on to the box; a tap must not raise a phone's keyboard.
+          if (e.detail === 0) (e.currentTarget.closest('[data-composer]')?.querySelector('[data-draft]') as HTMLElement | null)?.focus()
+        }}
+      >
+        Dismiss
+      </Button>
+    )
   const pull = step.kind === 'merge' || step.kind === 'proposal' ? step.pull : null
   const refused = useS((s) => (pull ? refusalOf(pull, s.unmerged) : null))
   let ask: ReactNode = null
@@ -208,19 +230,22 @@ function Step({ step, thread, onTurn, inset }: { step: NextStep; thread: ThreadV
             {o.label}
           </Button>
         ))}
-        {of > 1 && (
-          <Tip label="Next question">
-            <Button
-              variant="ghost"
-              className="text-faint text-meta -mr-1 h-8 gap-0.5 px-2 font-normal tabular-nums pointer-coarse:min-h-11"
-              aria-label={`Question ${at + 1} of ${of}. Show the next`}
-              onClick={() => onTurn(thread.needs[(at + 1) % of].id)}
-            >
-              {at + 1} of {of}
-              {I.chevR}
-            </Button>
-          </Tip>
-        )}
+        <div className="flex items-center empty:hidden">
+          {of > 1 && (
+            <Tip label="Next question">
+              <Button
+                variant="ghost"
+                className="text-faint text-meta h-8 gap-0.5 px-2 font-normal tabular-nums pointer-coarse:min-h-11"
+                aria-label={`Question ${at + 1} of ${of}. Show the next`}
+                onClick={() => onTurn(thread.needs[(at + 1) % of].id)}
+              >
+                {at + 1} of {of}
+                {I.chevR}
+              </Button>
+            </Tip>
+          )}
+          {dismiss('question', { needId: need.id })}
+        </div>
       </>
     )
   } else if (step.kind === 'proposal') {
@@ -240,6 +265,7 @@ function Step({ step, thread, onTurn, inset }: { step: NextStep; thread: ThreadV
               Review changes<Kbd className={KEY}>Space</Kbd>
             </Button>
           )}
+          {dismiss('suggestion', { proposalId: p.id })}
         </>
       ) : (
         <>
@@ -285,65 +311,81 @@ function Step({ step, thread, onTurn, inset }: { step: NextStep; thread: ThreadV
 
 // ---- the tray ----
 
+const NO_EVENTS: never[] = []
+
+/** Since when the person has been looking: from when the thread opened, or its window last came back into view. */
+function useHereSince(): number {
+  const [here, setHere] = useState(() => Date.now())
+  useEffect(() => {
+    const shown = () => document.visibilityState === 'visible' && setHere(Date.now())
+    document.addEventListener('visibilitychange', shown)
+    return () => document.removeEventListener('visibilitychange', shown)
+  }, [])
+  return here
+}
+
 // The composer's frame is padded for the input; the tray fills it to the edges.
 const FRAME = 'bg-[color-mix(in_oklab,var(--card),var(--foreground)_2.5%)] text-reading @container relative -mx-1.5 -mt-1.5 rounded-t-[11px] border-b'
 
-export function Tray({ thread, step, draftKey, onTurn }: { thread: ThreadView; step: NextStep | null; draftKey: string; onTurn: (needId: string) => void }) {
+export function Tray({ thread, step: next, onTurn }: { thread: ThreadView; step: NextStep | null; onTurn: (needId: string) => void }) {
   const surface = useSurface()
   const page = thread.session.page
-  const mine = useS((s) => s.me === thread.session.owner.id)
-  const draft = useS((s) => s.drafts[draftKey] ?? '')
-  // A draft from an earlier visit is not typing: whoever comes back sees the whole of it first.
-  const [found] = useState(draft)
-  const typing = !!draft.trim() && draft !== found
-  // Opened again while typing, until the draft is sent or cleared.
-  const [held, setHeld] = useState(false)
-  if (held && !typing) setHeld(false)
+  const folded = useS((s) => !!s.summaryFolded[thread.id])
+  // The control is another element once pressed; the keyboard stays on it.
+  const control = useRef<HTMLButtonElement>(null)
+  const pressed = useRef(false)
+  useEffect(() => {
+    if (pressed.current) control.current?.focus({ preventScroll: true })
+    pressed.current = false
+  }, [folded])
+  const fold = (to: boolean) => (e: React.MouseEvent) => {
+    pressed.current = e.detail === 0
+    surface.foldSummary(thread.id, to)
+  }
+  const events = useS((s) => (s.convos[thread.id]?.loaded && s.convos[thread.id]?.events) || NO_EVENTS)
+  const pending = useS((s) => s.pending)
+  const behind = summaryBehind(thread.session, events, pending)
+  const waits = summaryWaits(thread.session, events, behind, useHereSince())
+  const step = behind !== null && next?.kind === 'replies' ? null : next
   // With little room a long one shows its opening until asked.
   const [all, setAll] = useState(false)
   const id = useId()
 
-  const summary = page && !page.hiddenAt ? page.summary : null
+  const summary = page && !waits ? page.summary : null
   const blocks = useMemo(() => (summary ? parseSummary(summary) : []), [summary])
   if (!blocks.length && !step) return null
 
   const first = blocks[0]?.kind === 'text' ? blocks[0].text : null
-  const line = step?.kind === 'need' ? step.need.what : (first ?? (step?.kind === 'proposal' ? step.proposal.what : null))
-  if (typing && !held && line)
+  const asks = step?.kind === 'need' ? step.need.what : null
+  const line = asks ?? first ?? (step?.kind === 'proposal' ? step.proposal.what : null)
+  if (folded && line)
     return (
       <section aria-label="Where it stands" className={FRAME} data-tray="folded">
         <button
+          ref={control}
           type="button"
           aria-expanded={false}
-          title="Show all of it"
-          className="text-muted-foreground hover:text-foreground focus-visible:focus-ring flex w-full items-center gap-2 rounded-t-[inherit] px-4 py-2 text-left text-sm leading-6 outline-none pointer-coarse:min-h-11"
-          // The box keeps the focus, and the person their place in it.
-          onPointerDown={(e) => e.preventDefault()}
-          onClick={() => setHeld(true)}
+          title="Expand"
+          className="text-muted-foreground hover:text-foreground focus-visible:focus-ring flex w-full items-center gap-2 rounded-t-[inherit] py-2 pr-4 pl-4 text-left leading-6 outline-none pointer-coarse:min-h-11"
+          onClick={fold(false)}
         >
-          <span className="min-w-0 flex-1 truncate">{plain(line.replace(/\s*\n\s*/g, ' '))}</span>
+          {asks && <span role="img" aria-label="Needs you" className={cn("size-1.5 flex-none rounded-full", DOT.need)} />}
+          <span className={cn('min-w-0 flex-1 truncate', asks && 'text-foreground', !asks && behind !== null && 'opacity-70')}>
+            {plain(line.replace(/\s*\n\s*/g, ' '))}
+          </span>
           <span aria-hidden className="text-faint rotate-180">{I.chev}</span>
         </button>
       </section>
     )
-
-  const putAway = (e: React.MouseEvent) => {
-    surface.dismissPage(thread.id, {
-      ...(step?.kind === 'need' ? { needId: step.need.id } : {}),
-      ...(step?.kind === 'proposal' ? { proposalId: step.proposal.id } : {}),
-    })
-    // From the keyboard, on to the box; a tap must not raise a phone's keyboard.
-    if (e.detail === 0) (e.currentTarget.closest('[data-composer]')?.querySelector('[data-draft]') as HTMLElement | null)?.focus()
-  }
 
   return (
     <section aria-label="Where it stands" className={FRAME} data-tray="open">
       <div className="grid gap-5 px-4 py-4">
         {blocks.length > 0 && (
           <div className="-m-1 max-h-[45dvh] overflow-y-auto overscroll-contain p-1">
-            <div id={id} className="grid gap-4 select-text">
+            <div id={id} className={cn('grid gap-4 select-text', behind !== null && 'opacity-70')}>
               {blocks.map((b, i) => (
-                <div key={i} className={cn('min-w-0', i === 0 && mine && 'pr-8', i > 0 && !all && '@max-[480px]:hidden')}>
+                <div key={i} className={cn('min-w-0', i === 0 && 'pr-8', i > 0 && !all && '@max-[480px]:hidden')}>
                   <BlockView block={b} />
                 </div>
               ))}
@@ -359,21 +401,27 @@ export function Tray({ thread, step, draftKey, onTurn }: { thread: ThreadView; s
                 {all ? 'Show less' : 'Show all'}
               </button>
             )}
-            {agedSummary(thread.session) && <p className="text-faint text-meta mt-2">{asOf(page?.at)}</p>}
+            {(behind !== null || agedSummary(thread.session)) && (
+              <p className="text-faint text-meta mt-2">
+                {behind === null ? asOf(page?.at) : 'From before the last message'}
+              </p>
+            )}
           </div>
         )}
-        {step && <Step step={step} thread={thread} onTurn={onTurn} inset={mine && !blocks.length} />}
+        {step && <Step step={step} thread={thread} onTurn={onTurn} inset={!blocks.length} />}
       </div>
-      {mine && (
-        <Tip label="Put away">
+      {line && (
+        <Tip label="Collapse">
           <Button
+            ref={control}
             variant="ghost"
             size="icon-sm"
-            className="text-faint hover:text-foreground absolute top-3.5 right-2 after:absolute pointer-coarse:after:-inset-2"
-            aria-label="Put away"
-            onClick={putAway}
+            className="text-faint hover:text-foreground absolute top-3.5 right-2 aria-expanded:not-hover:bg-transparent after:absolute pointer-coarse:after:-inset-2"
+            aria-label="Collapse"
+            aria-expanded
+            onClick={fold(true)}
           >
-            {I.x}
+            {I.chev}
           </Button>
         </Tip>
       )}

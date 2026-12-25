@@ -79,7 +79,7 @@ export function ToPicker({
               <CommandGroup heading="Another thread">
                 {surface.places(from).map((t) => (
                   <CommandItem key={t.id} value={t.id} keywords={[t.title]} onSelect={() => pick({ kind: 'thread', id: t.id, title: t.title })}>
-                    <span className={cn('flex w-2.5 flex-none justify-center', t.depth > 1 && 'ml-4')}>
+                    <span className={cn('flex w-2.5 flex-none justify-center', t.nested && 'ml-4')}>
                       <Mk mark={t.mark} small />
                     </span>
                     <span className="min-w-0 truncate">{t.title}</span>
