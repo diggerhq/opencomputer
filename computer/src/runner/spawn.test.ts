@@ -43,4 +43,30 @@ describe('start_thread', () => {
     const r = await t.tool.handler({ task: 'Fix the cookie', name: 'Cookie fix', under: 'top' }, { id: 'toolu_2' });
     expect(r).toMatchObject({ isError: true, content: [{ text: expect.stringContaining('only under the caller') }] });
   });
+
+  it('starts on the model and effort asked for, and on the default when none is given', async () => {
+    const t = rig();
+    expect(text(await t.tool.handler({ task: 'Fix the links', name: 'Links', model: 'claude-fable-5-2' }, { id: 'toolu_1' }))).toBe('Started cs_0000000000000009 on claude-fable-5-2.');
+    expect(text(await t.tool.handler({ task: 'Fix the links', name: 'Links', model: 'claude-sonnet-5-6', effort: 'high' }, { id: 'toolu_2' }))).toBe('Started cs_0000000000000009 on claude-sonnet-5-6 at high effort.');
+    await t.tool.handler({ task: 'Fix the links', name: 'Links' }, { id: 'toolu_3' });
+    expect(t.calls.map((c) => [c.o.body.model, c.o.body.effort])).toEqual([['claude-fable-5-2', undefined], ['claude-sonnet-5-6', 'high'], [undefined, undefined]]);
+    expect('model' in t.calls[2]!.o.body).toBe(false);
+  });
+
+  it('refuses a model or effort the app does not offer, without starting anything', async () => {
+    const t = rig();
+    const bad = await t.tool.handler({ task: 'Fix the links', name: 'Links', model: 'fable' }, { id: 'toolu_1' });
+    expect(bad).toMatchObject({ isError: true, content: [{ text: expect.stringContaining('fable is not a model a thread can run; one of claude-opus-5-5') }] });
+    const effort = await t.tool.handler({ task: 'Fix the links', name: 'Links', model: 'claude-haiku-5-5', effort: 'max' }, { id: 'toolu_2' });
+    expect(effort).toMatchObject({ isError: true, content: [{ text: expect.stringContaining('claude-haiku-5-5 takes effort low, medium, high, not max') }] });
+    expect(t.calls).toEqual([]);
+  });
+
+  it('passes on the server\'s refusal of a model', async () => {
+    const t = rig(() => {
+      throw new CloudError(400, 'unsupported_model', 'model must be one of claude-opus-5-5', undefined, { error: { code: 'unsupported_model', field: 'model' } });
+    });
+    const r = await t.tool.handler({ task: 'Fix the links', name: 'Links', model: 'claude-fable-5-2' }, { id: 'toolu_1' });
+    expect(r).toMatchObject({ isError: true, content: [{ text: expect.stringContaining('model must be one of') }] });
+  });
 });
