@@ -115,6 +115,17 @@ export interface NoteRow extends RowBase<"note">, Anchor {
   createdAt: string;
 }
 
+/** A passage of a thread someone marked (`highlight.set`), which stays marked for everyone who sees the thread. `id` is `hl_…`. */
+export interface HighlightRow extends RowBase<"highlight"> {
+  sessionId: string;
+  /** The event the passage is in. */
+  atSeq: number;
+  /** Its words, or their start and end around `…` when it is long. */
+  passage: string;
+  by: By;
+  createdAt: string;
+}
+
 /** `id` is the session's id. Times are epoch milliseconds. */
 export interface PlaceRow extends RowBase<"place"> {
   sessionId: string;
@@ -254,8 +265,8 @@ export interface OpRow extends RowBase<"op"> {
   undoneBy: string | null;
 }
 
-export type Row = SessionRow | PlaceRow | TrackRow | NeedRow | NoteRow | ResultRow | ProposalRow | DocRow | ReadRow | PrefRow | MachineRow | OpRow;
+export type Row = SessionRow | PlaceRow | TrackRow | NeedRow | NoteRow | HighlightRow | ResultRow | ProposalRow | DocRow | ReadRow | PrefRow | MachineRow | OpRow;
 export type RowKind = Row["kind"];
 export type RowOf<K extends RowKind> = Extract<Row, { kind: K }>;
 
-export const ROW_KINDS = ["session", "place", "track", "need", "note", "result", "proposal", "doc", "read", "pref", "machine", "op"] as const satisfies readonly RowKind[];
+export const ROW_KINDS = ["session", "place", "track", "need", "note", "highlight", "result", "proposal", "doc", "read", "pref", "machine", "op"] as const satisfies readonly RowKind[];
