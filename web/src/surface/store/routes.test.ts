@@ -22,6 +22,8 @@ describe('receipts', () => {
     expect(ids([o], 'cs_a')).toEqual(['op_1'])
     expect(ids([o], 'cs_b')).toEqual([])
     expect(ids([o], null)).toEqual([])
+    // Its thread was deleted: on home.
+    expect(ids([op('op_2', { from: null })], null)).toEqual(['op_2'])
     expect(ids([o], 'cs_a', ['op_1'])).toEqual([])
     expect(ids([{ ...o, at: NOW - 61 * 60_000 }], 'cs_a')).toEqual([])
   })
@@ -63,7 +65,8 @@ describe('in the threads', () => {
     const items = [{ thread: 'cs_a', under: 'cs_b' }, { thread: 'cs_a', title: 'Image' }, { thread: 'cs_c', earlier: true }]
     const edit = { ...op('op_e', {}, { name: 'work.edit', by: 'agent:cs_actor', sessionId: null }), args: { items, why: 'As you asked' } }
     expect(opLines([edit], { sessionId: 'cs_a' }, names)).toMatchObject([{ text: 'Moved under **Node** · Renamed to **Image** · with 1 other thread', undo: 'op_e' }])
-    expect(opLines([edit], { sessionId: 'cs_c' }, names)).toEqual([])
+    expect(JSON.stringify(opLines([edit], { sessionId: 'cs_c' }, names))).toContain('"Put in Earlier')
+    expect(opLines([edit], { sessionId: 'cs_z' }, names)).toEqual([])
     expect(opLines([{ ...edit, undoneBy: 'op_u' }], { sessionId: 'cs_a' }, names)).toMatchObject([{ undo: undefined, undone: true }])
   })
 })

@@ -24,6 +24,8 @@ export interface WorkSession {
 export interface Work {
   api: CloudApi;
   session(): WorkSession;
+  /** The role this runner was bound with, known without an id: it never throws, so what is kept from a role is kept from the start. */
+  role(): RoleSpec | null | undefined;
 }
 
 /**

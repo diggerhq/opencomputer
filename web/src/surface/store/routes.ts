@@ -41,7 +41,7 @@ const routeView = (op: OpRow): RouteView => {
 const SHOWN_MS = 60 * 60_000
 const SHOWN = 3
 
-// The receipts under a conversation (`sid`), or on home (null): what was sent from it lately. One that
+// The receipts under a conversation (`sid`), or on home (null: its thread is deleted): what was sent from it lately. One that
 // waits for the person's yes is shown wherever they are, since it is not delivered until they say.
 export function receipts(ops: Iterable<OpRow>, sid: string | null, seen: readonly string[], now: number): RouteView[] {
   const out: RouteView[] = []
@@ -49,7 +49,7 @@ export function receipts(ops: Iterable<OpRow>, sid: string | null, seen: readonl
     if (op.name !== 'route') continue
     const r = routeView(op)
     if (r.state === 'confirm') out.push(r)
-    else if (r.from === sid && sid && !seen.includes(r.id) && now - r.at < SHOWN_MS) out.push(r)
+    else if (r.from === sid && !seen.includes(r.id) && now - r.at < SHOWN_MS) out.push(r)
   }
   out.sort((a, b) => a.at - b.at)
   const over = (r: RouteView) => r.state === 'sent' || r.state === 'arranged'

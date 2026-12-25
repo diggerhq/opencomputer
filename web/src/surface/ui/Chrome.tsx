@@ -115,7 +115,7 @@ export function KeysSheet() {
           <label htmlFor="file-for-me" className="min-w-0 flex-1">
             <span className="block font-medium">File things for me</span>
             <span className="text-muted-foreground text-meta block">
-              Adds Elsewhere beside Send, for what is not for the thread you are in: a model finds the right thread, starts one, or moves and names your threads as you ask. It also puts threads you start from Slack or the API where they belong.
+              Adds Elsewhere beside Send, for what is not for the thread you are in: a model picks the thread it fits, starts one, or moves and names your threads as you ask. It may also put threads you start from Slack or the API under one they are part of.
             </span>
           </label>
           <Switch id="file-for-me" checked={actor} onCheckedChange={(v) => surface.setActor(v)} />

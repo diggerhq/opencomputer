@@ -69,7 +69,10 @@ export class Changes {
       const s = readSession(tx.sql, key);
       if (s && working(summaryOf(s))) tx.interrupt(key);
     }
-    if (table === "session" && "writers" in values) tx.sendAccess(key);
+    if (table === "session" && "writers" in values) {
+      tx.sendAccess(key);
+      recheckSources(tx, key);
+    }
     // `was_track` is written only for older clients (mutations/track.ts): a track that is no more leaves their feed.
     if (table === "session" && "was_track" in values && typeof row.was_track === "string" && row.was_track !== values.was_track) {
       trackLeft(tx.sql, () => tx.version(), tx.now, row.was_track, String(row.audience));

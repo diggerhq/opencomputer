@@ -34,6 +34,8 @@ const CORRECTIONS_KEPT = 20;
 const CORRECTIONS_SHOWN = 10;
 /** Threads begun that one turn is told of; the next ones wait for the next. */
 const BEGAN_MAX = 20;
+/** A turn about threads begun that is cut short this soon after they were told of may not have come to them: told again. */
+const RETOLD_MS = 60_000;
 
 export type Person = { name: string | null; email: string | null };
 
@@ -160,7 +162,7 @@ function catalogue(sql: Sql, owner: string): string {
       const summary = summaryOf(s);
       const where = s.parent_session ? `, under ${s.parent_session}` : "";
       const last = summary.lastText ? `; its agent last said "${line(summary.lastText, 160).replaceAll('"', "'")}"` : "";
-      return `- ${s.id} ${titled(s)}${where}${s.blocked === 1 ? ", waits on them" : ""}${working(summary) ? ", working now" : ""}${isShared(s) ? ", others read it" : ""}${last}`;
+      return `- ${s.id} ${titled(s)}${where}${s.blocked === 1 ? ", waits on them" : ""}${working(summary) ? ", working now" : ""}${isShared(s) || channelOf(s) ? ", others read it" : ""}${last}`;
     }),
   ].join("\n");
 }
@@ -189,8 +191,13 @@ export function begunOf(sql: Sql, owner: string): { actor: string | null; rows: 
 
 /** The actor has been told of these, and may place them until somebody else does. More than one turn is told of go in the next. */
 export function begunTold(sql: Sql, owner: string, ids: string[], now: number): void {
-  for (const id of ids) sql.exec("UPDATE began SET told = 1 WHERE session_id = ?", id);
+  for (const id of ids) sql.exec("UPDATE began SET told = ? WHERE session_id = ?", now, id);
   if (ids.length > 0 && begunOf(sql, owner).rows.length > 0) tellBegun(sql, owner, now);
+}
+
+/** A turn that told the actor of some was cut short: they are told again, but for those it had placed. */
+function retell(tx: Tx, owner: string): void {
+  if (tx.sql.exec("UPDATE began SET told = 0 WHERE owner = ? AND told > ? RETURNING session_id", owner, tx.now - RETOLD_MS).length > 0) tellBegun(tx.sql, owner, tx.now);
 }
 
 /** One thread that began, as the actor is told of it; null for one that is gone, or has a place by now. */
@@ -247,7 +254,10 @@ export function ask(tx: Tx, as: Principal, person: Person, text: string, from: R
   const actor = ensureActor(tx, owner, person);
   // A turn about new threads gives way to an asked one; an asked one is let finish.
   const asking = tx.sql.exec("SELECT 1 FROM route WHERE owner = ? AND deadline IS NOT NULL LIMIT 1", owner).length > 0;
-  if (!asking && working(summaryOf(actor))) tx.interrupt(actor.id);
+  if (!asking && working(summaryOf(actor))) {
+    tx.interrupt(actor.id);
+    retell(tx, owner);
+  }
 
   const args: RouteArgs = { text, from, state: "asking", to: null, started: false, turnId: null, why: null };
   const id = tx.op({ by: `user:${owner}`, name: "route", args, inverse: null, fields: {}, sessionId: from?.sid ?? null, audience: `member:${owner}` });
@@ -287,6 +297,12 @@ const ownRows = (owner: string) => accessRows(owner, { mode: "owner", people: []
 /** Whether anyone but its owner reads or writes a thread. */
 export const isShared = (s: SessionRec): boolean => s.audience !== ownRows(s.owner).audience || sharedWith(s).length > 0;
 
+/** The Slack channel a thread answers in, whose members read it there whatever its rows say; null for none, or a direct message. */
+function channelOf(s: SessionRec): string | null {
+  const [team, channel] = s.slack_thread_key?.split(":") ?? [];
+  return channel && !channel.startsWith("D") ? `${team}:${channel}` : null;
+}
+
 /** Who a new thread of its own is for: the person alone when the words were written where nobody else reads, else as any new thread of theirs. */
 function newRows(sql: Sql, r: Route) {
   const from = r.args.from ? readSession(sql, r.args.from.sid) : null;
@@ -305,9 +321,11 @@ export function wider(sql: Sql, r: Route, s: SessionRec): boolean {
   const from = r.args.from ? readSession(sql, r.args.from.sid) : null;
   const known = from ? chainOf(sql, from) : [];
   const rows = newRows(sql, r);
-  return chainOf(sql, s).some(
-    (up) => othersRead(up, r.owner) && !known.some((k) => sameReaders(k, up)) && !(rows.audience === up.audience && JSON.stringify(rows.writers) === up.writers),
-  );
+  return chainOf(sql, s).some((up) => {
+    const channel = channelOf(up);
+    if (channel) return !known.some((k) => channelOf(k) === channel && sameReaders(k, up));
+    return othersRead(up, r.owner) && !known.some((k) => sameReaders(k, up)) && !(rows.audience === up.audience && JSON.stringify(rows.writers) === up.writers);
+  });
 }
 
 /**
@@ -406,8 +424,15 @@ export function waitedFor(tx: Tx, id: string, summary: LogSummary): void {
   }
 }
 
-/** What a thread says is read by the agents of all the threads above it too, so none of those may be shared either. */
-const mayReadSource = (sql: Sql, from: SessionRec, to: SessionRec): boolean => from.audience === "org" || !chainOf(sql, to).some(isShared);
+/**
+ * Whether the agent of `to` may read `from`: `to`'s owner does, and so does everyone who reads what that agent says. That is
+ * read by the agents of all the threads above it too, so none of those may be shared either.
+ */
+function mayReadSource(sql: Sql, from: SessionRec, to: SessionRec): boolean {
+  if (from.audience === "org") return true;
+  if (from.owner !== to.owner && !sharedWith(from).includes(`user:${to.owner}`)) return false;
+  return !chainOf(sql, to).some((up) => isShared(up) || (channelOf(up) !== null && channelOf(up) !== channelOf(from)));
+}
 
 /**
  * Who reads a thread changed, or where it is: its agent, and those of the threads under it, no longer
@@ -441,8 +466,13 @@ export function leaveRoutes(tx: Tx, id: string): void {
 
 /** Its words' turn in `to` is cancelled if it still waits, and `to` no longer reads where they came from. */
 export function withdraw(tx: Tx, r: Route, to: SessionRec): void {
-  tx.sql.exec("DELETE FROM sent_from WHERE session_id = ? AND from_session = ?", to.id, r.args.from?.sid ?? "");
-  if (r.args.from) tx.sendAccess(r.args.from.sid);
+  const from = r.args.from?.sid;
+  // Unless others of the person's words came from there too.
+  const others = "SELECT 1 FROM route r JOIN op o ON o.id = r.op_id WHERE r.op_id != ? AND json_extract(o.args, '$.state') = 'sent' AND json_extract(o.args, '$.to') = ? AND json_extract(o.args, '$.from.sid') = ? LIMIT 1";
+  if (from && tx.sql.exec(others, r.id, to.id, from).length === 0) {
+    tx.sql.exec("DELETE FROM sent_from WHERE session_id = ? AND from_session = ?", to.id, from);
+    tx.sendAccess(from);
+  }
   if (r.args.turnId) tx.accept(to.id, { id: crockfordId("in", 12), kind: "cancel", body: { turnId: r.args.turnId } });
 }
 
@@ -454,8 +484,8 @@ export function takeBack(tx: Tx, r: Route): void {
   // Still waiting, as far as is known here: its cancel is enough, unless the turn turns out to have begun (`waitedFor`).
   const waiting = tx.sql.exec("SELECT 1 FROM sent_waiting WHERE turn_id = ?", r.args.turnId).length > 0;
   if (waiting) tx.sql.exec("UPDATE sent_waiting SET back = ? WHERE turn_id = ?", r.args.text, r.args.turnId);
-  // A turn that already began is not stopped by its cancel.
-  else tellMistake(tx, to.id, r.args.text);
+  // A turn that already began is not stopped by its cancel; a thread done since is not woken for it.
+  else if (to.done_at === null) tellMistake(tx, to.id, r.args.text);
 }
 
 function tellMistake(tx: Tx, to: string, text: string): void {

@@ -15,7 +15,7 @@ const SID = 'cs_0000000000000001';
 function rig(anchors: () => Anchors | undefined) {
   const calls: Array<{ method: string; path: string; headers?: Record<string, string> }> = [];
   const raw: CloudApi = { call: async (method, path, o?: CloudCall) => (calls.push({ method, path, headers: o?.headers }), {}) };
-  const work: Work = { api: anchoredApi(raw, anchors), session: () => ({ id: SID }) };
+  const work: Work = { api: anchoredApi(raw, anchors), session: () => ({ id: SID }), role: () => null };
   return { calls, work };
 }
 

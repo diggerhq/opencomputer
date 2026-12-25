@@ -5,7 +5,7 @@
 // `resolution: 'force'` does it anyway, and `'rest'` leaves the rows changed since as they are and puts the others back. The reversal is itself an op, named `undo`. An op from
 // before threads had parents (work 174 5.1 rule 23) has no inverse over today's rows: `no_inverse`.
 
-import { actorOwner, correction } from "../actor.js";
+import { actorOwner, correction, nameOf } from "../actor.js";
 import { parse } from "../parse-json.js";
 import { placeRefusal } from "../placement.js";
 import { readSession } from "../records.js";
@@ -61,6 +61,22 @@ function drift(tx: Tx, plan: Plan): Values[] {
   return out;
 }
 
+type Undone = { items?: { thread: string; under?: string | null; title?: string; earlier?: boolean; done?: boolean }[] };
+/** A `work.edit` as its actor is told that it was undone. */
+function undone(tx: Tx, { items = [] }: Undone): string {
+  const named = (id: string) => {
+    const s = readSession(tx.sql, id);
+    return s ? `${id} "${nameOf(s).slice(0, 60)}"` : id;
+  };
+  const said = items.map((i) => {
+    if (i.under !== undefined) return `${named(i.thread)} moved ${i.under === null ? "to the top level" : `under ${named(i.under)}`}`;
+    if (i.title !== undefined) return `${i.thread} renamed to "${i.title.slice(0, 60)}"`;
+    if (i.earlier !== undefined) return `${named(i.thread)} ${i.earlier ? "put in" : "brought back from"} Earlier`;
+    return `${named(i.thread)} opened again`;
+  });
+  return said.join("; ");
+}
+
 const undo: MutationFn = (tx, p: Principal, args) => {
   const { opId, resolution } = args;
   if (typeof opId !== "string" || !/^op_[0-9A-Za-z]{4,40}$/.test(opId)) return refuse("invalid_request", "opId");
@@ -106,7 +122,7 @@ const undo: MutationFn = (tx, p: Principal, args) => {
   }
   const sessionId = op.session_id && readSession(tx.sql, op.session_id) ? op.session_id : null;
   const actor = op.by.startsWith("agent:") && isMember(p) ? actorOwner(tx.sql, { ...p, kind: "agent", session: op.by.slice(6) }) : null;
-  if (actor) correction(tx, actor, `They undid this change of yours: ${op.args.slice(0, 600)}`);
+  if (actor) correction(tx, actor, `They undid this change of yours: ${undone(tx, parse<Undone>(op.args, {}))}`);
   const id = ch.op({ name: "undo", args: { opId: op.id, resolution: resolution ?? null }, sessionId, audience: op.audience });
   return applied({ op: id });
 };

@@ -19,6 +19,7 @@ const rig = (role: 'actor' | null, replies: Record<string, unknown> = {}) => {
     work: {
       api: { call: async (method: string, path: string, o?: CloudCall) => (calls.push({ method, path, body: o?.body, key: o?.key }), replies[`${method} ${path}${o?.query ? `?${new URLSearchParams(o.query as Record<string, string>)}` : ''}`] ?? {}) },
       session: () => ({ id: 'cs_0000000000000001', role: role && { name: role } }),
+      role: () => role && { name: role },
     },
   } as unknown as SessionHooks;
   return { calls, hooks, tools: calvinTools(() => '/w', hooks, (async () => {}) as never, (async () => {}) as never) };
@@ -36,8 +37,12 @@ describe("a person's actor", () => {
     expect(start).not.toHaveBeenCalled();
   });
 
-  it('is no actor before a spare has its session', () => {
-    expect(actorWork({ work: { session: () => { throw new Error('no session'); } } } as never)).toBeUndefined();
+  it('is no actor before a spare has its session, and never starts as a thread for want of one', () => {
+    const session = () => { throw new Error('no session'); };
+    expect(actorWork({ work: { session, role: () => undefined } } as never)).toBeUndefined();
+    const hooks = { work: { session, role: () => ({ name: 'actor' }) } } as never;
+    expect(() => actorWork(hooks)).toThrow('no session');
+    expect(() => calvinTools(() => '/w', hooks, (async () => {}) as never, (async () => {}) as never)).toThrow('no session');
   });
 
   const T = 'cs_0000000000000002';

@@ -826,3 +826,98 @@ describe("a thread that begins elsewhere", () => {
     });
   });
 });
+
+describe("what a second look found", () => {
+  const priv = "member:usr_a";
+  const slack = (sql: Sql, id: string, channel: string) => {
+    seedThread(sql, id, "usr_a", {}, priv);
+    sql.exec("UPDATE session SET slack_thread_key = ?, writers = '\"members\"' WHERE id = ?", `T1:${channel}:1.2`, id);
+  };
+
+  it("asks before private words reach a Slack channel, whose thread reads nothing of where they came from; a direct message is the person's own", async () => {
+    await withOrg((sql) => {
+      on(sql);
+      seedThread(sql, T, "usr_a", {}, priv);
+      slack(sql, U, "C1");
+      slack(sql, sid(3), "D1");
+      const id = say(sql);
+      value(answer(sql, id, { to: U }));
+      expect(route(sql, id)).toMatchObject({ state: "confirm", to: U });
+      value(send(sql, A, "route.confirm", { opId: id }));
+      expect(sql.exec("SELECT 1 FROM sent_from")).toEqual([]);
+      const dm = say(sql);
+      value(answer(sql, dm, { to: sid(3) }));
+      expect(route(sql, dm).state).toBe("sent");
+      expect(sql.exec("SELECT session_id FROM sent_from")).toEqual([{ session_id: sid(3) }]);
+    });
+  });
+
+  it("does not let a thread read a colleague's once that is private again", async () => {
+    await withOrg((sql) => {
+      on(sql);
+      seedThread(sql, T, "usr_b", {}, "org");
+      seedThread(sql, U, "usr_a", {}, priv);
+      value(answer(sql, say(sql), { to: U }));
+      expect(sql.exec("SELECT 1 FROM sent_from")).toHaveLength(1);
+      expect(patchSession(sql, Date.now(), B, T, { access: { mode: "owner", people: [] } })).not.toHaveProperty("error");
+      expect(sql.exec("SELECT 1 FROM sent_from")).toEqual([]);
+    });
+  });
+
+  it("stops it too when the thread is given other writers", async () => {
+    await withOrg((sql) => {
+      on(sql);
+      for (const s of [T, U]) seedThread(sql, s, "usr_a", {}, priv);
+      value(answer(sql, say(sql), { to: U }));
+      expect(sql.exec("SELECT 1 FROM sent_from")).toHaveLength(1);
+      value(send(sql, A, "thread.writers", { sid: U, writers: ["user:usr_a", "user:usr_b"] }));
+      expect(sql.exec("SELECT 1 FROM sent_from")).toEqual([]);
+    });
+  });
+
+  it("keeps the source readable while other words from there stand", async () => {
+    await withOrg((sql) => {
+      on(sql);
+      for (const s of [T, U, sid(3)]) seedThread(sql, s);
+      const [one, two] = [say(sql), say(sql, { text: "And the logout" })];
+      for (const id of [one, two]) value(answer(sql, id, { to: U }));
+      value(send(sql, A, "route.correct", { opId: one, to: sid(3) }));
+      expect(sql.exec("SELECT 1 FROM sent_from WHERE session_id = ?", U)).toHaveLength(1);
+      value(send(sql, A, "route.correct", { opId: two, to: sid(3) }));
+      expect(sql.exec("SELECT 1 FROM sent_from WHERE session_id = ?", U)).toEqual([]);
+    });
+  });
+
+  it("is told again of new threads when an asked message cut that turn short", async () => {
+    await withOrg((sql) => {
+      on(sql);
+      for (const s of [T, U]) seedThread(sql, s);
+      begins(sql, U);
+      const told = begunOf(sql, "usr_a").rows.map((r) => r.sessionId);
+      expect(told).toEqual([U]);
+      sql.exec("DELETE FROM _owed WHERE call = 'Actor.began'");
+      transact(sql, Date.now(), () => begunTold(sql, "usr_a", told, Date.now()));
+      reports(sql, actorId(sql), busy);
+      say(sql);
+      expect(turnsOwed(sql)).toContainEqual(expect.objectContaining({ sessionId: actorId(sql), kind: "interrupt" }));
+      expect(begunOf(sql, "usr_a").rows.map((r) => r.sessionId)).toEqual([U]);
+      expect(sql.exec("SELECT 1 FROM _owed WHERE call = 'Actor.began'")).toHaveLength(1);
+    });
+  });
+
+  it("says what went to Earlier with a thread, and why each was left; and is told in words what was undone", async () => {
+    await withOrg((sql) => {
+      on(sql);
+      for (const s of [T, U, sid(5)]) seedThread(sql, s);
+      for (const s of [sid(3), sid(4)]) seedThread(sql, s, "usr_a", busy);
+      value(send(sql, A, "thread.place", { sid: U, parent: T }));
+      const id = say(sql);
+      const { op } = edited(sql, [T, sid(3), sid(4)].map((thread) => ({ thread, earlier: true })), id);
+      const { did, left } = route(sql, id).edit!;
+      expect(did).toMatch(/^Put “.*” in Earlier with the thread under it$/);
+      expect(left).toMatch(/^Left as they were: “.*” \(it is working\), “.*” \(it is working\)$/);
+      value(send(sql, A, "undo", { opId: op }));
+      expect(corrected(sql).at(-1)).toMatch(new RegExp(`They undid this change of yours: ${T} ".*" put in Earlier$`));
+    });
+  });
+});

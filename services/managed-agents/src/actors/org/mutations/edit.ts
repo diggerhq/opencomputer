@@ -146,13 +146,14 @@ const workEdit: MutationFn = (tx, p, args) => {
 
   const did = results.filter((x) => x.result === "applied");
   const why = args.why as string;
+  const putAway = Object.values(ch.after).filter((row) => typeof row.earlier_at === "number").length;
   const op =
     did.length === 0
       ? null
       : ch.op({ name: "work.edit", args: { items: did.map((x) => ({ thread: x.thread, [x.change]: x.item[x.change] ?? null })), why }, audience: `member:${owner}` });
   // Else nothing came of it: the message is still to be answered, and may yet be delivered. That all of it was so already is an answer.
   const answered = results.some((x) => x.result !== "refused") || (results.length > 0 && results.every((x) => x.reason === "already"));
-  if (r && answered) arranged(tx, r, inWords(tx, op, results), why);
+  if (r && answered) arranged(tx, r, inWords(tx, op, results, putAway - did.filter((x) => x.change === "earlier" && x.item.earlier === true).length), why);
   return applied({ op, answered, items: results.map(({ thread, change, result, reason }) => ({ thread, change, result, ...(reason ? { reason } : {}) })) });
 };
 
@@ -169,10 +170,23 @@ const LEFT: Record<string, string> = {
   too_deep: "threads go three deep",
   cycle: "it would be under itself",
   under_done: "that thread is done",
+  not_found: "it is not one of your threads",
+  under_not_found: "there is no such thread to put it under",
 };
 
-/** What a `work.edit` came to, as its person reads it. */
-function inWords(tx: Tx, op: string | null, results: Told[]): RouteEdit {
+const LEFT_SHOWN = 3;
+function leftInWords(left: Told[]): string | null {
+  // A thread that was not found has no name to show, only its id.
+  const name = (x: Told) => (x.reason === "not_found" ? "one" : title(x.name));
+  const why = (x: Told) => LEFT[x.reason ?? ""];
+  if (left.length === 0) return null;
+  if (left.length === 1) return `Left ${name(left[0]!)} as it was${why(left[0]!) ? `: ${why(left[0]!)}` : ""}`;
+  const more = left.length - LEFT_SHOWN;
+  return `Left as they were: ${left.slice(0, LEFT_SHOWN).map((x) => `${name(x)}${why(x) ? ` (${why(x)})` : ""}`).join(", ")}${more > 0 ? ` and ${more} more` : ""}`;
+}
+
+/** What a `work.edit` came to, as its person reads it. `also`: threads put in Earlier with the ones named. */
+function inWords(tx: Tx, op: string | null, results: Told[], also: number): RouteEdit {
   const of = (change: Change, value?: unknown) => results.filter((x) => x.result === "applied" && x.change === change && (value === undefined || (x.item[change] ?? null) === value));
   const parts: string[] = [];
   for (const under of new Set(of("under").map((x) => x.item.under ?? null))) {
@@ -181,12 +195,14 @@ function inWords(tx: Tx, op: string | null, results: Told[]): RouteEdit {
   }
   const named = of("title");
   if (named.length > 0) parts.push(named.length === 1 ? `renamed ${title(named[0]!.name)} to ${title(named[0]!.item.title!.trim())}` : `renamed ${named.length} threads`);
-  if (of("earlier", true).length > 0) parts.push(`put ${threads(of("earlier", true))} in Earlier`);
+  const away = of("earlier", true);
+  if (away.length > 0) parts.push(`put ${threads(away)} in Earlier${also > 0 ? ` with the ${also === 1 ? "thread" : `${also} threads`} under ${away.length === 1 ? "it" : "them"}` : ""}`);
   if (of("earlier", false).length > 0) parts.push(`brought back ${threads(of("earlier", false))}`);
   if (of("done", false).length > 0) parts.push(`reopened ${threads(of("done", false))}`);
   const did = parts.join(", ");
-  const left = results.filter((x) => x.result === "refused");
-  const reason = left.length > 0 && left.every((x) => x.reason === left[0]!.reason) ? LEFT[left[0]!.reason ?? ""] : undefined;
+  // What was so already is worth a word only when nothing else came of it.
+  const refused = results.filter((x) => x.result === "refused");
+  const left = refused.filter((x) => x.reason !== "already" || refused.length === results.length);
   return {
     op,
     did: did === "" ? null : did[0]!.toUpperCase() + did.slice(1),
@@ -199,7 +215,7 @@ function inWords(tx: Tx, op: string | null, results: Told[]): RouteEdit {
           : { proposalId: x.proposalId, kind: "done" as const, what: `Mark ${title(x.name)} done`, ...(x.held ? { held: true } : {}) },
       ];
     }),
-    left: left.length === 0 ? null : `Left ${threads(left)} as ${left.length === 1 ? "it was" : "they were"}${reason && left.length === 1 ? `: ${reason}` : ""}`,
+    left: leftInWords(left),
   };
 }
 

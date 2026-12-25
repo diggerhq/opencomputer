@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { NOTE, noteText, prefaced } from './role-notes.js';
 import type { Work, WorkSession } from './work.js';
 
-const work = (s: WorkSession): Work => ({ api: { call: async () => ({}) } as never, session: () => s });
+const work = (s: WorkSession): Work => ({ api: { call: async () => ({}) } as never, session: () => s, role: () => s.role ?? null });
 
 describe('prefaced', () => {
   it('leaves a runner with no cloud as it is', () => {

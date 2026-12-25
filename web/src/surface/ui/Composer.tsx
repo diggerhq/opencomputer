@@ -132,7 +132,7 @@ export function Composer({
         )}
         <div className="min-w-0 flex-1">{tools}</div>
         {onElsewhere && (
-          <Tip label={ids.length ? 'Files cannot go elsewhere yet' : 'Not for this thread: it goes where it belongs'}>
+          <Tip label={ids.length ? 'Files cannot go elsewhere yet' : 'Not for this thread: a model picks one, or starts one'}>
             <Button
               variant="ghost"
               size="sm"

@@ -485,10 +485,12 @@ export function opLines(
   for (const op of ops) {
     // The person's actor changed several threads at once (work 182): said in each, and undone together.
     if (op.name === 'work.edit') {
-      const { items } = op.args as { items: { thread: string; under?: string | null; title?: string }[] }
+      const { items } = op.args as { items: { thread: string; under?: string | null; title?: string; earlier?: boolean; done?: boolean }[] }
       const said = items.flatMap((i) => {
         if (i.thread !== where.sessionId) return []
         if (i.under !== undefined) return [i.under ? `Moved under **${names.thread(i.under)}**` : 'Moved out to the top']
+        if (i.earlier !== undefined) return [i.earlier ? 'Put in Earlier' : 'Brought back from Earlier']
+        if (i.done === false) return ['Opened again']
         return i.title ? [`Renamed to **${i.title}**`] : []
       })
       const others = new Set(items.map((i) => i.thread)).size - 1

@@ -232,6 +232,7 @@ const previews = servedPreviews(env.SP_PREVIEW_SOCKET, {
 // tool call sends carries that call's anchor (design 026 5.1), from the tap of the session's API writer.
 const work: Work = {
   api: anchoredApi(cloudApi({ key: () => askKey(env.SP_TOKEN_SOCKET!) }), () => api?.api.tap.anchors),
+  role: () => ss?.role,
   session: () => {
     if (!ss?.sessionId) throw new Error('this session has no id on the API yet');
     return { id: ss.sessionId, role: ss.role, ...(isSlackSpec(ss) && ss.teamId && ss.threadTs && { slackThread: `${ss.teamId}:${ss.channel}:${ss.threadTs}` }) };

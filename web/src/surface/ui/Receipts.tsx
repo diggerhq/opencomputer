@@ -17,7 +17,7 @@ export function Receipts({ sid, className = 'mx-[max(1rem,calc(50%-22.5rem))] mt
   const shown = useMemo(() => receipts(ops.values(), sid, seen, now), [ops, sid, seen, now])
   if (!shown.length) return null
   return (
-    <div className={`${className} flex flex-none flex-col gap-1`} role="status">
+    <div className={`${className} flex flex-none flex-col gap-1`}>
       {shown.map((r) => (
         <Receipt key={r.id} r={r} sid={sid} />
       ))}
@@ -36,7 +36,7 @@ function Receipt({ r, sid }: { r: RouteView; sid: string | null }) {
   return (
     <div className="bg-muted/50 text-meta flex flex-wrap items-start gap-x-2 gap-y-1 rounded-lg px-3 py-2">
       <Mk mark="working" small className="mt-1.5" />
-      <div className="min-w-48 flex-1">
+      <div className="min-w-48 flex-1" role="status">
         {r.state === 'arranged' && r.edit ? (
           <Arranged edit={r.edit} undone={undone} />
         ) : r.to && r.state !== 'asking' ? (
