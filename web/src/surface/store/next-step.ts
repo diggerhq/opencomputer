@@ -1,4 +1,4 @@
-import type { NeedRow, ProposalRow, ResultRow, SessionRow } from '@opencomputer/sdk/computer'
+import type { ApiEvent, NeedRow, Pending, ProposalRow, ResultRow, SessionRow } from '@opencomputer/sdk/computer'
 import { mergeable } from './pulls'
 import type { ThreadView } from './views'
 
@@ -31,7 +31,7 @@ export function nextStep(thread: ThreadView, shown?: string | null): NextStep | 
   // While it works, or once it is done, neither a merge nor a reply is the next thing to do.
   if (thread.done || session.status === 'running' || session.status === 'starting') return null
   const hidden = session.page?.hiddenAt
-  // Put away with the rest, unless it came after.
+  // Dismissed with the last question or suggestion, unless it came after.
   if (pull && !(hidden && (pull.createdAt ?? '') <= hidden)) return { kind: 'merge', pull }
   // A tool's own question is on screen in the conversation: a reply would not answer it.
   if (session.page?.replies.length && !hidden && !thread.ask) return { kind: 'replies', replies: session.page.replies }
@@ -48,4 +48,39 @@ export function agedSummary(session: SessionRow, now = Date.now()): boolean {
   if (!(now - at >= HOUR)) return false
   if (session.status === 'running' || session.status === 'starting') return true
   return Date.parse(session.lastTurn?.endedAt ?? '') - at > SAME_TURN
+}
+
+/**
+ * When the person last wrote, if that is after the agent wrote or confirmed the summary: what it says
+ * is then from before their message. `Infinity` for a message still being sent. Null when it is current.
+ * Counted: a message being sent or waiting in the inbox, and one received after the summary's time.
+ * Not counted: what the platform or another agent passes to the thread, and a message refused.
+ */
+export function summaryBehind(session: SessionRow, events: readonly ApiEvent[], pending: readonly Pending[]): number | null {
+  if (pending.some((p) => (p.kind === 'turn' || p.kind === 'session') && p.sessionId === session.id)) return Infinity
+  const waiting = session.inbox.filter((i) => i.kind === 'turn' && !i.error && !i.by.startsWith('agent:') && i.by !== 'platform')
+  if (waiting.length) return Date.parse(waiting[waiting.length - 1].at)
+  const at = session.page?.at
+  if (!at) return null
+  for (let i = events.length - 1; i >= 0; i--) {
+    const e = events[i]
+    if (e.createdAt <= at) break
+    if (e.type !== 'message.received' || e.actor?.via === 'platform' || e.actor?.id === 'platform' || e.actor?.via === 'agent') continue
+    return Date.parse(e.createdAt)
+  }
+  return null
+}
+
+const TURN_ENDED = new Set(['turn.completed', 'turn.failed', 'turn.cancelled'])
+
+/**
+ * Whether a summary that is behind waits out of sight for the agent: only for who sent the message and
+ * is still here, and only while the agent works on it. Whoever comes back meanwhile, or finds a turn
+ * that ended without a new one, sees the old one, marked as from before: never nothing.
+ * `here`: since when the person has been looking at the thread.
+ */
+export function summaryWaits(session: SessionRow, events: readonly ApiEvent[], behind: number | null, here: number): boolean {
+  if (behind === null || behind < here) return false
+  if (behind === Infinity || session.inbox.some((i) => i.kind === 'turn' && !i.error)) return true
+  return !events.some((e) => TURN_ENDED.has(e.type) && Date.parse(e.createdAt) >= behind)
 }
