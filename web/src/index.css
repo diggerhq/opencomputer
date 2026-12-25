@@ -576,11 +576,11 @@ html:has(.surface) * {
 [data-slot='work-skeleton'] {
   .oc-shimmer {
     animation:
-      oc-late 160ms ease-out 240ms backwards,
-      oc-shimmer 1.6s ease-in-out infinite;
+      oc-late 160ms ease-out calc(240ms + var(--waited, 0ms)) backwards,
+      oc-shimmer 1.6s ease-in-out var(--waited, 0ms) infinite;
   }
   [data-placeholder] {
-    animation: oc-late 160ms ease-out 240ms backwards;
+    animation: oc-late 160ms ease-out calc(240ms + var(--waited, 0ms)) backwards;
   }
 }
 @keyframes oc-late {
