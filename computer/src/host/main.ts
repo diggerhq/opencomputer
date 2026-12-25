@@ -346,7 +346,7 @@ function toGateway(m: HostToGateway) {
   link.send(m);
 }
 const ci = ciLink({ ask: (req) => askCi(req), send: toGateway, want: (state) => writeFileSync(path.join(HOST_RUN, 'ci-want'), `${state}\n`), warn: (m) => log.warn(m) });
-const api = apiHost({ dataDir: HOST_DATA, stateDir: path.join(HOST_DATA, 'host-api'),
+const api = apiHost({ dataDir: HOST_DATA, stateDir: path.join(HOST_DATA, 'state', 'host-api'), // the host's own (`/data` is root's)
   send: (m) => link.open && (link.send(m), true), buffered: () => link.buffered, start: startSession, retire: retireRunner,
   // A runner of the session the API side does not hold (kept across a restart) is retired too when the session's epoch moves on.
   retireSession: async (sessionId, key, skip) => {

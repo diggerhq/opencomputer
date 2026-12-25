@@ -18,7 +18,10 @@
 // - The host's key is 32 random bytes in a 0600 file in a 0700 directory of
 //   the host's own, made once and kept. A key that cannot be read or written
 //   is made anew: the runners of the key before are then unreachable, and are
-//   stopped as they are found (main.ts `register`), never kept.
+//   stopped as they are found (api-host.ts `up` refuses them, main.ts
+//   `register` stops them), never kept. 2026-12-25: the key's directory was
+//   not the host's (`/data` is root's), every boot made a new key, and every
+//   kept runner refused the host's hello until it idled out.
 // - The host's own session-writer has a random token (`mintToken`): it dies
 //   with the host.
 // - A runner reporting running subagents or uploads is not idle (workRunning).
@@ -36,8 +39,14 @@ export const mintToken = () => randomBytes(32).toString('base64url');
 
 const KEY_BYTES = 32;
 
+/**
+ * A runner's token under the host's key. `known`: the key was read, so a runner found running was given its token under this key;
+ * false when it was made now, and no runner found running can be reached (api-host.ts `up` refuses them, so they are stopped).
+ */
+export type RunnerTokens = ((runnerId: string, sessionId: string) => string) & { readonly known: boolean };
+
 /** The token of runner `runnerId` as session `sessionId`'s writer, under the host's key in `file` (made if it is not there). */
-export function runnerTokens(file: string): (runnerId: string, sessionId: string) => string {
+export function runnerTokens(file: string): RunnerTokens {
   let key: Buffer | undefined;
   try {
     const k = Buffer.from(readFileSync(file, 'utf8').trim(), 'base64url');
@@ -46,6 +55,7 @@ export function runnerTokens(file: string): (runnerId: string, sessionId: string
   } catch (e) {
     if ((e as NodeJS.ErrnoException)?.code !== 'ENOENT') log.warn(`runner token key ${file} not read: ${(e as Error)?.message ?? e}; a new one is made`);
   }
+  const read = !!key;
   if (!key) {
     key = randomBytes(KEY_BYTES);
     try {
@@ -57,7 +67,8 @@ export function runnerTokens(file: string): (runnerId: string, sessionId: string
     }
   }
   const k = key;
-  return (runnerId, sessionId) => createHmac('sha256', k).update(`${runnerId}\0${sessionId}`).digest('base64url');
+  const tokens = (runnerId: string, sessionId: string) => createHmac('sha256', k).update(`${runnerId}\0${sessionId}`).digest('base64url');
+  return Object.assign(tokens, { known: read });
 }
 
 /**

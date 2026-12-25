@@ -321,6 +321,16 @@ describe('apiHost', () => {
     }
   });
 
+  it('a host whose key is new (the one before was lost or never saved) takes no runner it finds: each would refuse its calls', async () => {
+    const t = setup();
+    await t.a.mint(spec, 'beef');
+    await t.a.stop();
+    const u = setup(); // another state dir: a new key
+    expect(u.a.up('beef', { sessionId: S })).toBe(false); // register stops it; the next call cold-starts
+    expect(u.a.sessionOf('beef')).toBeUndefined();
+    await u.a.stop();
+  });
+
   it('a restarted host takes a runner it finds as its session\'s writer, with the token it was started with; one that names no session is not taken', async () => {
     const t = setup();
     const ra = await t.a.mint(spec, 'beef');
