@@ -43,19 +43,19 @@ export function demoActor(o: {
     ops.set(id, row)
     push([...more, row])
   }
-  const start = (text: string, parent: string | null): SessionRow => {
+  const start = (text: string, parent: string | null, title = text.slice(0, 60)): SessionRow => {
     const like = sessions.get('cs_demo0nodeup0000')!
     const now = new Date().toISOString()
-    const row: SessionRow = { ...like, id: `cs_demo${version}`, version: next(), title: text.slice(0, 60), agentTitle: null, lastTurn: null, lastText: null, lastSeq: 0, lastAgentSeq: 0, blocked: false, status: 'running', parentSession: parent, position: Date.now(), createdAt: now, lastActiveAt: now }
+    const row: SessionRow = { ...like, id: `cs_demo${version}`, version: next(), title, agentTitle: null, lastTurn: null, lastText: null, lastSeq: 0, lastAgentSeq: 0, blocked: false, status: 'running', parentSession: parent, page: { summary: null, at: null, replies: [], hiddenAt: null }, position: Date.now(), createdAt: now, lastActiveAt: now }
     sessions.set(row.id, row)
     return row
   }
   const deliver = (id: string, to: string | null, under: string | null, why: string | null, waits = false) => {
     const text = ops.get(id)!.args.text as string
-    const made = to ? null : start(text, under)
+    const made = to ? null : start(text, under, under && /image/i.test(text) ? 'Prebuilt CI image' : undefined)
     const sid = to ?? made!.id
     const turnId = `tn_demo${version}`
-    route(id, { state: 'sent', to: sid, started: !!made, turnId, why, waits }, made ? [made] : [])
+    route(id, { state: 'sent', to: sid, started: !!made, forked: !!made && !!under, turnId, why, waits }, made ? [made] : [])
     if (!waits) return o.play(sid, turnId, text)
     setTimeout(() => {
       // Sent elsewhere meanwhile: it never reads it.
@@ -121,7 +121,7 @@ export function demoActor(o: {
           const p = PLACES.find((x) => x.said.test(text) && x.to !== from?.sid)
           if (p?.shared) route(id, { state: 'confirm', to: p.to, why: p.why })
           else if (p) deliver(id, p.to, null, p.why, p.atWork)
-          else if (from && /test|build/i.test(text)) deliver(id, null, from.sid, 'It follows from this conversation')
+          else if (from && /test|build|instead|fork/i.test(text)) deliver(id, null, from.sid, 'It knows what was said here; this thread stays as it is')
           else deliver(id, null, null, 'Nothing open covers it')
         }, ASKED_MS)
         return { opId: id, version: v }
@@ -145,7 +145,7 @@ export function demoActor(o: {
       const edit = was.args.edit as { op: string } | undefined
       if (edit && inverse.has(edit.op)) putBack(edit.op)
       if (m[2] === 'confirm') deliver(was.id, was.args.to as string, null, was.args.why as string)
-      else deliver(was.id, (body.to as string | undefined) ?? null, (body.under as string | undefined) ?? null, null)
+      else deliver(was.id, (body.to as string | undefined) ?? null, ((body.fork ?? body.under) as string | undefined) ?? null, null)
       return { version }
     },
   }

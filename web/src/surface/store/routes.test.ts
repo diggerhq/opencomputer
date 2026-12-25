@@ -3,7 +3,7 @@
 import { describe, expect, it } from 'vitest'
 import type { OpRow, Pending } from '@opencomputer/sdk/computer'
 import { overlay } from './overlay'
-import { receipts, routeView, sentFrom, sentItems } from './routes'
+import { beganFork, receipts, routeView, sentFrom, sentItems } from './routes'
 import { emptyRows, type Rows } from './rows'
 import { opLines, type Item } from './transcript'
 
@@ -67,6 +67,12 @@ describe('sent elsewhere', () => {
 })
 
 describe('in the threads', () => {
+  it('a message that began a fork says so', () => {
+    expect(beganFork([op('op_1', { forked: true })], 'tn_1')).toBe(true)
+    expect(beganFork([op('op_1', {})], 'tn_1')).toBe(false)
+    expect(beganFork([op('op_1', { forked: true })], 'tn_2')).toBe(false)
+  })
+
   it('a message says which thread it was sent from, unless it is this one', () => {
     expect(sentFrom([op('op_1', {})], 'tn_1')).toBe('cs_a')
     expect(sentFrom([op('op_1', {})], 'tn_2')).toBeNull()

@@ -8,7 +8,7 @@ import { Mk } from './Mark'
 import { oneLayer } from './one-layer'
 
 // Where a message sent Elsewhere goes after all (work 182), said by the person.
-export type To = { kind: 'new'; under: boolean } | { kind: 'thread'; id: string; title: string }
+export type To = { kind: 'new'; how: 'fork' | 'under' | 'own' } | { kind: 'thread'; id: string; title: string }
 
 const keep = (e: KeyboardEvent) => e.stopPropagation()
 
@@ -16,6 +16,7 @@ export function ToPicker({
   from,
   onPick,
   onPicked,
+  canFork,
   canNest,
   label = 'Not that',
 }: {
@@ -24,7 +25,8 @@ export function ToPicker({
   // Null: that thread.
   onPick: (to: To | null) => void
   onPicked: () => void
-  // A thread may go under that one (the depth allows it).
+  // A new thread can start with that one's conversation. Else one may still go under it, where the depth allows.
+  canFork: boolean
   canNest: boolean
   label?: string
 }) {
@@ -67,12 +69,18 @@ export function ToPicker({
                 </CommandGroup>
               )}
               <CommandGroup heading="New thread">
-                {canNest && (
-                  <CommandItem value="under" keywords={['New thread under this one']} onSelect={() => pick({ kind: 'new', under: true })}>
-                    Under this one
+                {canFork ? (
+                  <CommandItem value="fork" keywords={['Fork of this one']} onSelect={() => pick({ kind: 'new', how: 'fork' })}>
+                    Fork of this one
                   </CommandItem>
+                ) : (
+                  canNest && (
+                    <CommandItem value="under" keywords={['New thread under this one']} onSelect={() => pick({ kind: 'new', how: 'under' })}>
+                      Under this one
+                    </CommandItem>
+                  )
                 )}
-                <CommandItem value="own" keywords={['New thread on its own']} onSelect={() => pick({ kind: 'new', under: false })}>
+                <CommandItem value="own" keywords={['New thread on its own']} onSelect={() => pick({ kind: 'new', how: 'own' })}>
                   On its own
                 </CommandItem>
               </CommandGroup>

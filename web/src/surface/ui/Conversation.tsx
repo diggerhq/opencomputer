@@ -34,7 +34,7 @@ import {
   type Step,
   type SubRow,
 } from '../store/transcript'
-import { sentFrom } from '../store/routes'
+import { beganFork, sentFrom } from '../store/routes'
 import { AskBlock } from './AskBlock'
 import { MessageAttachments, SessionScope } from './Attachments'
 import { FileItem } from './FileItem'
@@ -617,11 +617,12 @@ function UserTurn({ item }: { item: Extract<Item, { kind: 'user' }> }) {
 function SentFrom({ turn }: { turn: string }) {
   const surface = useSurface()
   const from = useS((s) => sentFrom(s.rows.op.values(), turn))
+  const fork = useS((s) => beganFork(s.rows.op.values(), turn))
   const title = useS((s) => (from ? s.rows.session.get(from)?.title : null))
   if (!from) return null
   return (
     <button type="button" className="text-muted-foreground hover:text-foreground text-meta mb-0.5 block" onClick={() => surface.openThread(from)}>
-      From <span className="underline underline-offset-2">{title || 'another thread'}</span>
+      {fork ? 'Forked from' : 'From'} <span className="underline underline-offset-2">{title || 'another thread'}</span>
     </button>
   )
 }

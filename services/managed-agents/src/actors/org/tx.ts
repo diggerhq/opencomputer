@@ -298,14 +298,15 @@ export class Tx {
   /**
    * `Computer.start` for a session, its spec built from the rows when sent. `firstInput`: a turn accepted
    * before it (spec 40.7 step 3), as `turnId` (else the session's first turn id) from `as` (else the platform).
+   * `forkFrom`: the session it is a fork of, on the same machine.
    */
-  start(sessionId: string, extra: { harness?: string; trace?: string; firstInput?: string; turnId?: string; as?: Principal; attachments?: AttachmentMeta[] } = {}): void {
+  start(sessionId: string, extra: { harness?: string; trace?: string; firstInput?: string; turnId?: string; as?: Principal; attachments?: AttachmentMeta[]; forkFrom?: string } = {}): void {
     if (extra.firstInput !== undefined) {
       // The same body the edge's own `accept` of this turn sends (http/api/session-routes.ts), so a duplicate's hash matches.
       const turn = { input: extra.firstInput, ifBusy: "queue", ...(extra.attachments?.length ? { attachments: extra.attachments } : {}) };
       this.accept(sessionId, { id: extra.turnId ?? firstTurnId(sessionId), kind: "turn", body: turn, trace: extra.trace }, extra.as);
     }
-    this.owe({ group: sessionId, key: `start:${sessionId}`, call: "Computer.start", body: { sessionId, harness: extra.harness, trace: extra.trace } });
+    this.owe({ group: sessionId, key: `start:${sessionId}`, call: "Computer.start", body: { sessionId, harness: extra.harness, trace: extra.trace, forkFrom: extra.forkFrom } });
   }
 
   /**

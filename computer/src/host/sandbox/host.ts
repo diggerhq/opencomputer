@@ -50,6 +50,7 @@ import { terminalHangUpArgs } from './podman-args.js';
 import { previewPorts } from './preview-ports.js';
 import { type SandboxRecord, sandboxRecords } from './records.js';
 import { type SandboxPlace, sandboxScripts } from './scripts.js';
+import { threadForks } from './fork-thread.js';
 import { type SpareDeps, sandboxSpares } from './spares.js';
 import { sandboxPrune } from './prune.js';
 import { sandboxStarts } from './start.js';
@@ -147,6 +148,7 @@ export function sandboxHost(d: SandboxHostDeps) {
     stop: all.stop,
     spares,
     starts: sandboxStarts({ tm: d.tm, during: startGate.during, records, locks, containers: all, runRoot, image, abi, version: d.version, mint: d.mint, workspace, workspaces: workspacesEnabled, dial,
+      fork: threadForks({ as, records, locks, mounts: mnt, helper: scripts.helperScripts, dirs: workspace.dirs, runRoot }),
       legacy: legacyMigration({ as, records, mounts: mnt, root: d.root, image, helperRun, runRoot, agentHome: user.env.HOME, there: workspace.there }) }), // ONE-TIME systemd->podman migration (work 103): delete in step 11
     /** Host restart: the running containers taken back, by id (sweep.ts). */
     reconcile: sweep.reconcile,

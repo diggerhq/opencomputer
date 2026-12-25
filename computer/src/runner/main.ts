@@ -90,7 +90,7 @@ import { effortOf, speedOf } from './model-switch.js';
 import { ensureSkills } from './skills.js';
 import { runnerModelAccess } from './model-access.js';
 import type { Harness, HarnessKind } from './harness/types.js';
-import { resumable } from './harness/claude/resume.js';
+import { forked, resumable } from './harness/claude/resume.js';
 import { nameSession } from './harness/claude/title.js';
 
 const env = process.env;
@@ -409,8 +409,9 @@ async function claimCold(b: Bound, a?: RunnerApi) {
 }
 
 // A cold start: Codex answers a thread it cannot resume by starting one; Claude Code is asked first (harness/claude/resume.ts).
-if (ss?.harness === 'codex') bind(ss, await codexFor(ss)), await link(ss);
-else if (ss) bind({ ...ss, sdkSessionId: await resumable(ss.sdkSessionId, ss.forkPath) }), await link(ss);
+// A fork's first start continues a copy of its source's conversation, which the host put in this home (work 196).
+if (ss?.harness === 'codex') bind({ ...ss, sdkSessionId: ss.sdkSessionId ?? ss.forkFrom?.sdkSessionId }, await codexFor(ss)), await link(ss);
+else if (ss) bind({ ...ss, sdkSessionId: ss.sdkSessionId || !ss.forkFrom ? await resumable(ss.sdkSessionId, ss.forkPath) : await forked(ss.forkFrom.sdkSessionId, ss.forkPath) }), await link(ss);
 
 // The gateway acknowledges a message on receipt with 👀 (or the assistant
 // thread status, which Slack clears when we post). Once output starts, the 👀

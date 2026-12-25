@@ -18,6 +18,7 @@
 
 import { getSessionInfo, getSessionMessages, query, renameSession, type SessionMessage, tagSession } from '@anthropic-ai/claude-agent-sdk';
 import { log } from '../../../log.js';
+import { FORKED } from './resume.js';
 import { askFor, cleanTitle, conversation, type Naming, TITLE_AFTER, TITLE_PROMPT } from '../title.js';
 
 const MODEL = 'haiku';
@@ -69,8 +70,11 @@ export async function nameSession(sdkSessionId: string, cwd: string, current?: s
     const info = await getSessionInfo(sdkSessionId, { dir: cwd });
     if (!info) return undefined;
     if (info.tag === TITLED) return { done: true };
-    const own = info.customTitle?.trim() || undefined;
-    const { said, text } = transcript(await getSessionMessages(sdkSessionId, { dir: cwd }));
+    // A fork is named by what was said since: its source's words would give it its source's name, which it also carries.
+    const fork = info.tag?.startsWith(FORKED) ? info.tag.slice(FORKED.length) : undefined;
+    const own = (!fork && info.customTitle?.trim()) || undefined;
+    const messages = await getSessionMessages(sdkSessionId, { dir: cwd });
+    const { said, text } = transcript(fork ? messages.slice(messages.findIndex((m) => m.uuid === fork) + 1) : messages);
     // The first name once, after the first turn; between then and the last, the one it has stays.
     if (said < TITLE_AFTER) return { title: said === 1 ? cleanTitle(await ask(text)) || own : undefined, done: false };
     const title = cleanTitle(await ask(askFor(text, current)));

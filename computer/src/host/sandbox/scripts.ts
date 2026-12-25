@@ -58,7 +58,7 @@ import { type Bind, execArgs, filesEndArgs, filesTagged, HELPER_SCOPE, helperArg
  * caller names no limit. A clone's is the second only: its caller's limit (30 min for the clone and for each setup
  * command, src/workspaces/clones.ts) applies whole.
  */
-export const HELPER_SECONDS: Record<string, number> = { 'ws-clone.sh': 1800, 'ws-sync.sh': 120, 'ws-syncall.sh': 3600, 'ws-fetch.sh': 120, 'ws-inspect.sh': 60, 'ws-forget.sh': 30 };
+export const HELPER_SECONDS: Record<string, number> = { 'ws-clone.sh': 1800, 'ws-sync.sh': 120, 'ws-syncall.sh': 3600, 'ws-fetch.sh': 120, 'ws-inspect.sh': 60, 'ws-forget.sh': 30, 'ws-fork.sh': 60 };
 /** The scripts whose caller's limit is not capped. */
 const UNCAPPED = new Set(['ws-clone.sh']);
 /** The scripts that reach a remote. */

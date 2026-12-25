@@ -168,6 +168,7 @@ export class OrgDurableObject extends DurableObject<OrgEnv> implements OrgRpc {
           role: s.role === "actor" ? { name: "actor" } : null,
           ...(body.harness ? { harness: body.harness as string } : {}),
           ...(body.trace ? { trace: body.trace as string } : {}),
+          ...(body.forkFrom ? { forkFrom: body.forkFrom as string } : {}),
         };
         return this.out.computer(s.machine).start(spec);
       }

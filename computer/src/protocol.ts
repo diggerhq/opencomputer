@@ -131,12 +131,25 @@ export interface SessionSpec {
   speed?: Speed;
   /** Set once the runner reported it; present means resume. */
   sdkSessionId?: string;
+  /**
+   * Work 196: the thread this one is a fork of, sent until this one has a conversation of its own (`sdkSessionId`). Its first
+   * start copies that thread's conversation and files where it can (host/sandbox/fork-thread.ts); the runner is sent it only
+   * when they were copied.
+   */
+  forkFrom?: ForkFrom;
   /** Set once the host forked; present means the fork exists. */
   forkPath?: string;
   /** Work 082: the agent that runs its turns; absent = claude. `codex` needs a route whose profile serves Codex. */
   harness?: HarnessName;
   /** Work 118: what the session is in the work it belongs to (the `start` frame's); absent or null: a thread like any other. */
   role?: RoleSpec | null;
+}
+
+/** The source of a fork: the same person's thread, by its `SessionSpec.key`, with its conversation and the agent that had it. */
+export interface ForkFrom {
+  key: string;
+  sdkSessionId: string;
+  harness?: HarnessName;
 }
 
 /** A session's role (work 118): a track's own session, the one a person's start box opened, or a person's actor (work 182). */

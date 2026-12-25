@@ -21,7 +21,7 @@ import { z } from 'zod';
 import { log } from '../log.js';
 import { mintId } from '../session-ids.js';
 import type { FileLog, SharedData } from './api/files.js';
-import { attachmentsRoot } from './attachment-dir.js';
+import { attachmentsRoot } from '../attachment-path.js';
 import type { CloudApi } from './cloud.js';
 import { deliver, slackClause, storeClause, type SurfaceUpload } from './send-file-deliver.js';
 import { checkAndCopy, dropCopy, type Leaks, type SentMeta, writeMeta } from './sent-copy.js';

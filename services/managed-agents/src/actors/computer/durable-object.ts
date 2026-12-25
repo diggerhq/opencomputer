@@ -713,6 +713,7 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
       telemetry: this.apiTelemetry,
       log: (sessionId) => this.actors.log(sessionId),
       live: () => this.actors.live(),
+      harnessOf: (key) => (this.access.models.harness(key) === "codex" ? "codex" : "claude"),
       chooseHarness: (row, harness) => this.chooseHarness(row.key, row.ownerId ?? row.ownerUserId ?? "", harness),
       slackOfMember: (member) => this.slackOfMember(member),
       transaction: (fn) => ctx.storage.transactionSync(fn),

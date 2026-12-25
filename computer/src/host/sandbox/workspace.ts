@@ -109,9 +109,10 @@ export function sandboxWorkspaces(d: WorkspaceDeps) {
     }
   };
 
-  /** The repositories a start mounts: the record's once it has any, else the definition's; only those whose clone is there. */
+  /** The repositories a start mounts: the record's once it has any, else the definition's and those of the thread it is a fork of; only those whose clone is there. */
   function repos(r: SandboxRecord): string[] {
     const names = r.repos ? Object.keys(r.repos) : workspacesEnabled() ? loadDefinition().repos.filter((x) => !x.unpublished).map((x) => x.name) : [];
+    for (const name of (!r.repos && r.fork?.repos) || []) if (!names.includes(name)) names.push(name);
     return names.filter((name) => cloned(r.person, name));
   }
 

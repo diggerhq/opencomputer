@@ -45,7 +45,7 @@ import { CloudError, type CloudApi } from './cloud.js';
 import { fmtBytes } from './format.js';
 
 export type { SlackFile, Limits };
-export { attachmentsDir } from './attachment-dir.js';
+export { attachmentsDir } from '../attachment-path.js';
 export { interruptDownloads } from './attachment-download.js';
 
 export interface Attachment {

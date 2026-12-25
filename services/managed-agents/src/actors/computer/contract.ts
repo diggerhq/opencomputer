@@ -13,7 +13,8 @@ export type { OrgFallbackKind, OrgKeyProvider };
 
 // ------------------------------------------------------------------ Computer (36.3)
 
-export type StartSpec = { session: SessionRow; settings: SessionSettings; role: RoleSpec | null; harness?: string; trace?: string };
+/** `forkFrom`: the session it is a fork of (work 196), the same owner's on this machine. */
+export type StartSpec = { session: SessionRow; settings: SessionSettings; role: RoleSpec | null; harness?: string; trace?: string; forkFrom?: string };
 /**
  * What the Slack actor carries over from Computer at cutover (spec 43.1): the install's settings (the bot token
  * sealed, as stored), the people the machine knows and their links to members. Nothing of a thread or a session.

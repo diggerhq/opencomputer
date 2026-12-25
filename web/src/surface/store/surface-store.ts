@@ -714,7 +714,7 @@ export function createSurface(o: SurfaceOptions) {
     },
     // Not that: the person says where after all. Null: the thread it was written in.
     correctRoute(r: RouteView, to: To | null) {
-      const where = !to ? (r.from ? { to: r.from } : {}) : to.kind === 'thread' ? { to: to.id } : to.under && r.from ? { under: r.from } : {}
+      const where = !to ? (r.from ? { to: r.from } : {}) : to.kind === 'thread' ? { to: to.id } : to.how !== 'own' && r.from ? { [to.how]: r.from } : {}
       mutate('route.correct', { opId: r.id, ...where })
     },
     dropRoute(opId: string) {
