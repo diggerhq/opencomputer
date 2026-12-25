@@ -19,6 +19,7 @@ import { InspectLink } from './InspectLink'
 import { Mk } from './Mark'
 import { oneLayer } from './one-layer'
 import { SettingsPickers } from './SettingsPickers'
+import { Brief } from './Tray'
 
 // Home (design 026 4.2): the box, then what waits for the person as small rows. A row opens the
 // conversation where it came from; its chevron opens the detail in place, where it can be answered.
@@ -381,10 +382,12 @@ function NeedRowView(props: { need: NeedRow; text: string; meta: string; onOpen:
       detail={
         <>
           {!inRow && <span className="flex flex-wrap items-center gap-1">{buttons}</span>}
-          {need.holds && (
+          {(need as { detail?: string }).detail ? (
+            <div className="text-reading @container max-w-[36rem]"><Brief text={(need as { detail?: string }).detail!} /></div>
+          ) : need.holds && (
             <p className="text-muted-foreground">Waiting on this: {need.holds}</p>
           )}
-          {options.some((o) => o.then) && (
+          {!(need as { detail?: string }).detail && options.some((o) => o.then) && (
             <ul className="text-muted-foreground flex flex-col gap-0.5">
               {options.map((o, i) => (
                 <li key={i}>
@@ -456,6 +459,8 @@ function Suggested({ r }: { r: derive.SuggestedRow }) {
 function LookAt({ r }: { r: derive.ToLookAtRow }) {
   const surface = useSurface()
   const title = useS((s) => s.rows.session.get(r.topId)?.title || 'New thread')
+  // Work 197, mock: the row opens to the thread's own summary, the same tree one depth further.
+  const summary = useS((s) => s.rows.session.get(r.note.sessionId)?.page?.summary ?? null)
   return (
     <Row
       mark={null}
@@ -464,6 +469,7 @@ function LookAt({ r }: { r: derive.ToLookAtRow }) {
       onOpen={() =>
         surface.openThread(r.note.sessionId, { at: r.note.atSeq, call: r.note.atCall ?? null })
       }
+      detail={summary ? <div className="text-reading @container max-w-[36rem]"><Brief text={summary} /></div> : undefined}
     />
   )
 }

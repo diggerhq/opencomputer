@@ -297,7 +297,7 @@
       "reason": null,
       "forced": null
      },
-     "lastText": "Two questions before I write the templates.",
+     "lastText": "Five choices before I write the templates; my pick is under each.",
      "context": {
       "usedTokens": null,
       "windowTokens": null
@@ -330,7 +330,7 @@
      "thingSince": null,
      "wasTrack": null,
      "page": {
-      "summary": "Sending customers their invoices by e-mail on the 1st of each month. The sending works; what is left is who the e-mails come from and how they look.",
+      "summary": "Sending customers their invoices by e-mail on the 1st of each month. The sending works; what they look like waits on five picks.",
       "at": "2026-11-26T18:20:47.000Z",
       "replies": [],
       "hiddenAt": null
@@ -808,38 +808,19 @@
      "turnId": "tn_demo0invoice",
      "id": "nd_demo0which",
      "sessionId": "cs_demo0invoices0",
-     "what": "Which e-mails should customers get for an invoice?",
+     "what": "Go with my picks for the invoice e-mails?",
      "options": [
       {
-       "label": "Stripe's own e-mails"
-      },
-      {
-       "label": "Our templates, through Postmark"
+       "label": "Go with these",
+       "then": "Writes the templates with these five choices"
       }
      ],
-     "recommend": 1,
-     "holds": "the invoice e-mails",
+     "recommend": 0,
+     "holds": "the invoice templates",
      "atSeq": 6,
      "atCall": "call_inv_need1",
-     "createdAt": "2026-11-26T18:19:49.313Z"
-    },
-    {
-     "kind": "need",
-     "version": 40,
-     "answer": null,
-     "answeredBy": null,
-     "answeredAt": null,
-     "state": "open",
-     "turnId": "tn_demo0invoice",
-     "id": "nd_demo0from00",
-     "sessionId": "cs_demo0invoices0",
-     "what": "What address should invoices come from?",
-     "options": null,
-     "recommend": null,
-     "holds": null,
-     "atSeq": 8,
-     "atCall": "call_inv_need2",
-     "createdAt": "2026-11-26T18:19:49.313Z"
+     "createdAt": "2026-11-26T18:19:49.313Z",
+     "detail": "- **Sent by** Our templates, through Postmark, so they match the app\n- **From** billing@acme.com, replies to support@acme.com\n- **When** The 1st of the month, 9:00 in the customer's time zone\n- **Failed card** One reminder after 3 days, then the account owner\n- **Attachment** The PDF invoice, plus a link to the billing page"
     },
     {
      "kind": "note",
@@ -2260,7 +2241,7 @@
      "type": "message.completed",
      "actor": null,
      "data": {
-      "text": "Two questions before I write the templates: whose e-mails to send, and the address they come from."
+      "text": "Five choices before I write the templates. I picked each one; say Go with these, or change any you would do differently."
      }
     },
     {

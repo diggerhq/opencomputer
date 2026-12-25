@@ -1,5 +1,6 @@
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { ResultRow } from '@opencomputer/sdk/computer'
+import { EditorView } from '@codemirror/view'
 import { Button } from '@/components/ui/button'
 import { Kbd } from '@/components/ui/kbd'
 import { cn } from '@/lib/utils'
@@ -172,6 +173,69 @@ function BlockView({ block }: { block: Block }) {
   )
 }
 
+/** A small tree in the summary's grammar (work 197): the point, its parts, links to the evidence. */
+export function Brief({ text, from = 0 }: { text: string; from?: number }) {
+  const blocks = useMemo(() => parseSummary(text).slice(from), [text, from])
+  return (
+    <div className="grid gap-4">
+      {blocks.map((b, i) => (
+        <BlockView key={i} block={b} />
+      ))}
+    </div>
+  )
+}
+
+// A need's picks (work 197, mock): one bold name and the agent's guess per row. Pressing a row puts
+// "Name: " in the box, so the person overrides that one in their own words; the top button takes all.
+function Picks({ text, threadId }: { text: string; threadId: string }) {
+  const surface = useSurface()
+  const rows = useMemo(() => parseSummary(text).flatMap((b) => (b.kind === 'rows' ? b.rows : [])), [text])
+  const change = (name: string) => {
+    surface.setDraft(`t:${threadId}`, `${name}: `)
+    requestAnimationFrame(() => {
+      const el = document.querySelector<HTMLElement>(`[data-draft="t:${threadId}"]`)
+      const view = el && EditorView.findFromDOM(el)
+      if (!view) return el?.focus()
+      view.focus()
+      view.dispatch({ selection: { anchor: view.state.doc.length } })
+    })
+  }
+  // Narrow, the picks wait behind one line: the question and its one answer are the top of the tree.
+  const [open, setOpen] = useState(false)
+  return (
+    <>
+    <button
+      type="button"
+      aria-expanded={open}
+      onClick={() => setOpen(!open)}
+      className="text-muted-foreground hover:text-foreground focus-visible:focus-ring mt-1 flex items-center gap-1 rounded-sm outline-none pointer-coarse:min-h-11 @min-[481px]:hidden"
+    >
+      {open ? 'Hide' : 'See'} the {rows.length} picks
+      <span aria-hidden className={cn('[&_svg]:size-3.5', open && 'rotate-90')}>{I.chevR}</span>
+    </button>
+    <ul className={cn('-mx-2 mt-3 grid @max-[480px]:mt-0', !open && '@max-[480px]:hidden')}>
+      {rows.map((r, i) => (
+        <li key={i}>
+          <button
+            type="button"
+            onClick={() => change(plain(r.name ?? ''))}
+            className="group hover:bg-row-hover focus-visible:focus-ring grid w-full grid-cols-[minmax(0,1fr)_auto] items-baseline gap-x-4 rounded-md px-2 py-1 text-left outline-none pointer-coarse:py-2 @min-[481px]:grid-cols-[8.5rem_minmax(0,1fr)_auto] @min-[481px]:gap-x-6"
+          >
+            <span className="text-muted-foreground min-w-0 break-words">{plain(r.name ?? '')}</span>
+            <span className="text-foreground col-span-2 row-start-2 min-w-0 font-normal break-words @min-[481px]:col-span-1 @min-[481px]:row-start-auto">
+              <Text text={r.text} />
+            </span>
+            <span className="text-faint text-meta col-start-2 row-start-1 opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100 @min-[481px]:col-start-3">
+              Change
+            </span>
+          </button>
+        </li>
+      ))}
+    </ul>
+    </>
+  )
+}
+
 // ---- the next step ----
 
 // A choice can be a sentence: it wraps rather than run out of the frame.
@@ -215,8 +279,14 @@ function Step({ step, thread, onTurn, inset }: { step: NextStep; thread: ThreadV
 
   if (step.kind === 'need') {
     const { need, at, of } = step
-    ask = <Rich text={need.what} />
-    if (need.holds) more = `Waiting on this: ${need.holds}`
+    const picks = (need as { detail?: string }).detail
+    ask = (
+      <>
+        <Rich text={need.what} />
+        {picks && <Picks text={picks} threadId={thread.id} />}
+      </>
+    )
+    if (need.holds && !picks) more = `Waiting on this: ${need.holds}`
     acts = (
       <>
         {(need.options ?? []).map((o, i) => (
@@ -299,7 +369,7 @@ function Step({ step, thread, onTurn, inset }: { step: NextStep; thread: ThreadV
     <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3" data-next={step.kind} data-need={step.kind === 'need' ? step.need.id : undefined}>
       {(ask || more) && (
         // Said when it changes: a question can come while the person is in the box.
-        <div aria-live="polite" className={cn('min-w-0 break-words', inset && 'pr-8')}>
+        <div aria-live="polite" className={cn('min-w-0 break-words', inset && 'pr-8', step.kind === 'need' && (step.need as { detail?: string }).detail && 'basis-full')}>
           {ask && <div className="text-reading font-medium text-pretty">{ask}</div>}
           {more && <p className="text-muted-foreground text-meta mt-0.5">{more}</p>}
         </div>
