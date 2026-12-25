@@ -417,3 +417,7 @@ export interface RepositoriesQuery {
   installationId?: string;
   page?: number;
 }
+
+/** The cause of the turn that answers one need from its card: the message it brings answers no other (`rule:reply`). */
+export const answerCause = (needId: string): string => `answer:${needId}`;
+export const answersOne = (cause: string | null | undefined): boolean => cause?.startsWith("answer:") ?? false;

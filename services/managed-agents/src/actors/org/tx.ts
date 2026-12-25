@@ -17,7 +17,7 @@
 
 
 import type { Origin } from "../../api-objects/objects.js";
-import type { AttachmentMeta, Row } from "./contract.js";
+import { answersOne, type AttachmentMeta, type Row } from "./contract.js";
 import type { Summary } from "../session-log/contract.js";
 import { byOf, type Principal } from "../../auth/principal.js";
 import { crockfordId } from "../../ids/crockford.js";
@@ -27,7 +27,6 @@ import { owed, type Owed } from "../../durable/outbox.js";
 import { FEED_TABLES, type FeedTable } from "./schema.js";
 import { NOTICE_RETRY_MS, WAKE_DEBOUNCE_MS } from "./limits.js";
 import { readSession, type Raw, type SessionRec } from "./records.js";
-import { answersOne } from "./needs.js";
 import { audienceOf } from "./audience.js";
 import { summaryOf } from "./summary.js";
 import { rowOf } from "./feed-rows.js";

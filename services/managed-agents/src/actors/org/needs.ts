@@ -30,10 +30,6 @@ export interface NeedRec extends Raw {
 
 export type NeedAnswer = { option?: number; text?: string; via: "choice" | "reply" | "dismiss"; told?: true };
 
-/** The cause of the turn that answers one need from its card: the message it brings answers no other (`rule:reply`). */
-export const answerCause = (needId: string): string => `answer:${needId}`;
-export const answersOne = (cause: string | null | undefined): boolean => cause?.startsWith("answer:") ?? false;
-
 export const readNeed = (sql: Sql, id: string): NeedRec | null => sql.exec<NeedRec>("SELECT * FROM need WHERE id = ?", id)[0] ?? null;
 
 /** A thread's open needs, oldest first. */

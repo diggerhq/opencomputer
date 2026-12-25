@@ -1,7 +1,7 @@
 // Org's feed, occurrence stream, mutation envelope and summary slot (spec 37.1, 37.3, 40.3, 40.4).
 // Pure functions over `Sql`.
 
-import type { FeedFrame, FeedPush, MutateReply, MutateRequest, Occurrence, Row, SummaryPub } from "./contract.js";
+import { answersOne, type FeedFrame, type FeedPush, type MutateReply, type MutateRequest, type Occurrence, type Row, type SummaryPub } from "./contract.js";
 import type { Summary } from "../session-log/contract.js";
 import { cursor } from "../../durable/cursor.js";
 import { platformPrincipal, type Principal } from "../../auth/principal.js";
@@ -11,7 +11,7 @@ import { runMutation } from "./mutations/run.js";
 import { FEED_KINDS, FEED_TABLES, type FeedTable } from "./schema.js";
 import { isPerson } from "./audience.js";
 import { crockfordId } from "../../ids/crockford.js";
-import { answersOne, closeNeeds, dismissedNotice, replyNotice, takeDismissed } from "./needs.js";
+import { closeNeeds, dismissedNotice, replyNotice, takeDismissed } from "./needs.js";
 import { forClient, rowOf } from "./feed-rows.js";
 import { LEGACY_KINDS, LEGACY_SESSION_WHERE, legacyCounts, legacyTables, project, projectGone } from "./legacy-projection.js";
 import { iso } from "./iso.js";

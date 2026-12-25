@@ -4,7 +4,8 @@
 import { crockfordId } from "../../../ids/crockford.js";
 import { byOf } from "../../../auth/principal.js";
 import { parse } from "../parse-json.js";
-import { answerCause, answerNotice, closeNeed, openNeeds, readNeed, settle, type NeedAnswer, type NeedRec } from "../needs.js";
+import { answerCause } from "../contract.js";
+import { answerNotice, closeNeed, openNeeds, readNeed, settle, type NeedAnswer, type NeedRec } from "../needs.js";
 import { readSession, type SessionRec } from "../records.js";
 import type { Tx } from "../tx.js";
 import { isOwnSession, seesSession, writesSession } from "../who-may.js";
