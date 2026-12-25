@@ -10,6 +10,7 @@ import {
 } from '@/components/ui/dialog'
 import { cn } from '@/lib/utils'
 import { useS, useSurface, useThread } from '../hooks'
+import { usePhone } from '../phone/use-phone'
 import { AttachButton, DraftChips } from './Attachments'
 import { useFileDrop } from './file-drop'
 import { FoundList, Option } from './Found'
@@ -62,6 +63,7 @@ const isTask = (text: string, held: boolean) => held || text.trim().includes('\n
 function Open() {
   const surface = useSurface()
   const listId = useId()
+  const phone = usePhone()
   const text = useS((s) => s.drafts.pal ?? '')
   // The row an arrow went to, by id, so it stays picked when the server's come in among them.
   const [picked, setPicked] = useState<string | null>(null)
@@ -170,7 +172,7 @@ function Open() {
           {I.search}
         </span>
         <ChatTextarea
-          placeholder="Search, or say what you want done"
+          placeholder={phone ? 'Search or start a thread' : 'Search, or say what you want done'}
           value={text}
           role="combobox"
           aria-label="Search or start"

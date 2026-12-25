@@ -56,7 +56,7 @@ export function PhoneApp({ me }: { me?: ReactNode }) {
           <div className="relative min-h-0 flex-1">{ready && <PhoneHome />}</div>
           {/* Being answered, a question has the screen: the rest steps back, and a tap on it leaves. */}
           {need && <button type="button" aria-label="Not now" className="bg-background/70 animate-in fade-in-0 absolute inset-0 z-[6] duration-200" onClick={leave} />}
-          <Foot>{need ? <AnswerBox need={need} from={from} /> : <NewBox focus={loc.start} />}</Foot>
+          <Foot fade>{need ? <AnswerBox need={need} from={from} /> : <NewBox focus={loc.start} />}</Foot>
         </>
       )}
       {loc.result && (
