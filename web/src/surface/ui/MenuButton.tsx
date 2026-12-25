@@ -1,3 +1,4 @@
+import { useState, type ReactNode } from 'react'
 import { Button } from '@/components/ui/button'
 import {
   DropdownMenu,
@@ -17,6 +18,8 @@ import { Tip } from './Tip'
 
 export type MenuItem =
   | { label: string; onSelect?(): void; danger?: boolean; items?: MenuItem[] }
+  // A submenu of its own making (Move under's box); `close` closes the whole menu.
+  | { label: string; pick: (close: () => void) => ReactNode }
   | 'sep'
 
 export function MenuButton({
@@ -26,10 +29,18 @@ export function MenuButton({
   items: () => MenuItem[]
   label?: string
 }) {
+  const [open, setOpen] = useState(false)
   const render = (list: MenuItem[]) =>
     list.map((it, i) =>
       it === 'sep' ? (
         <DropdownMenuSeparator key={i} />
+      ) : 'pick' in it ? (
+        <DropdownMenuSub key={i}>
+          <DropdownMenuSubTrigger>{it.label}</DropdownMenuSubTrigger>
+          <DropdownMenuSubContent className="p-0" onEscapeKeyDown={oneLayer}>
+            {it.pick(() => setOpen(false))}
+          </DropdownMenuSubContent>
+        </DropdownMenuSub>
       ) : it.items ? (
         <DropdownMenuSub key={i}>
           <DropdownMenuSubTrigger>{it.label}</DropdownMenuSubTrigger>
@@ -48,7 +59,7 @@ export function MenuButton({
       ),
     )
   return (
-    <DropdownMenu modal={false}>
+    <DropdownMenu modal={false} open={open} onOpenChange={setOpen}>
       <Tip label={label}>
         <DropdownMenuTrigger asChild>
           <Button

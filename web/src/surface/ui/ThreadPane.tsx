@@ -4,6 +4,7 @@ import { Button } from '@/components/ui/button'
 import { SlackMark } from '@/components/slack-mark'
 import { cn } from '@/lib/utils'
 import { useConversation, useS, useSurface, useThread } from '../hooks'
+import { MoveUnder } from './MoveUnder'
 import { ixOf, type ThreadView } from '../store/views'
 import { I } from './icons'
 import { COMPOSER, HD, IN } from './pane-classes'
@@ -272,14 +273,10 @@ export function ThreadPane({ sid }: { sid: string }) {
     const items: MenuItem[] = [
       { label: 'Rename', onSelect: () => setRenaming(sid) },
     ]
-    const targets = surface.targets(sid)
-    if (targets.length)
+    if (surface.targets(sid).length)
       items.push({
         label: 'Move under',
-        items: targets.map((t) => ({
-          label: t.title,
-          onSelect: () => surface.place(sid, t.id),
-        })),
+        pick: (close) => <MoveUnder sid={sid} close={close} />,
       })
     if (thread.parent)
       items.push({
