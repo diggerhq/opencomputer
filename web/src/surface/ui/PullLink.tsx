@@ -40,7 +40,7 @@ export function PullLink({ href, plain }: { href: string | undefined; plain: Rea
     </Button>
   )
   return (
-    <span data-pull-link className="inline-flex max-w-full align-middle">
+    <span data-pull-link data-href={href} data-title={[resultTitle(r), n && `#${n}`].filter(Boolean).join(' ')} className="inline-flex max-w-full align-middle">
       {why ? <Tip label={`Not merged: ${why}`}>{chip}</Tip> : chip}
       <MergeButton result={r} className="border-background rounded-l-none border-l" />
     </span>

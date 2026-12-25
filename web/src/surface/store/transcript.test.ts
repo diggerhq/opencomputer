@@ -1,0 +1,107 @@
+import { describe, expect, it } from 'vitest'
+import type { ApiEvent } from '@opencomputer/sdk/computer'
+import { buildTranscript, type Item } from './transcript'
+
+// The settled pattern: every message stays in view; the steps and thinking
+// between messages are one line per run.
+
+let seq = 0
+const ev = (type: string, turnId: string, data: Record<string, unknown> = {}): ApiEvent =>
+  ({ id: `ev${++seq}`, seq, type, turnId, sessionId: 'cs_1', createdAt: new Date(seq * 1000).toISOString(), data, actor: null })
+
+// The person's messages the agent has not read yet (work 134).
+describe('delivery', () => {
+  type User = Extract<Item, { kind: 'user' }>
+  const users = (items: Item[]) => items.filter((i): i is User => i.kind === 'user')
+  const start = () => [ev('message.received', 't1', { input: 'Fix it' }), ev('turn.started', 't1')]
+  const steer = (input: string, turnId = 't1') => ev('message.received', turnId, { input, delivery: 'steered' })
+
+  it('of two steers, the one read moves and the other still waits, in order', () => {
+    const a = steer('First')
+    const items = buildTranscript([...start(), a, steer('Second'), ev('turn.steered', 't1', { messageSeq: a.seq })])
+    expect(users(items).map((u) => [u.text, u.state])).toEqual([
+      ['Fix it', undefined],
+      ['First', undefined],
+      ['Second', 'waiting'],
+    ])
+  })
+
+  it('steers not taken are read when their own turn ends, not another', () => {
+    const waiting = (end: string) =>
+      buildTranscript([...start(), steer('Use pnpm'), ev('message.received', 't2', { input: 'Other', delivery: 'queued' }), ev(end, 't2')])
+    expect(users(waiting('turn.completed')).find((u) => u.text === 'Use pnpm')).toMatchObject({ state: 'waiting' })
+    for (const end of ['turn.completed', 'turn.failed']) {
+      const items = buildTranscript([...start(), steer('Use pnpm'), ev(end, 't1')])
+      expect(users(items)[1]).not.toHaveProperty('state')
+    }
+  })
+
+  it('a queued message is read when its own turn starts, or comes before Stopped when withdrawn', () => {
+    const queued = ev('message.received', 't2', { input: 'Next', delivery: 'queued' })
+    expect(buildTranscript([...start(), queued]).slice(-1)[0]).toMatchObject({ text: 'Next', state: 'next' })
+    const started = buildTranscript([...start(), queued, ev('turn.completed', 't1'), ev('turn.started', 't2')])
+    expect(users(started)[1]).not.toHaveProperty('state')
+    const withdrawn = buildTranscript([...start(), queued, ev('turn.cancelled', 't2')])
+    expect(withdrawn.slice(-2).map((i) => (i.kind === 'line' ? i.text : i.kind))).toEqual(['user', 'Stopped'])
+  })
+})
+
+// A conversation is read from its end (work 139), so the events may start
+// anywhere. What they build is the end of what the whole log builds: only the
+// item at the cut may differ, and the events before it add items above.
+describe('a log read from its end', () => {
+  const sa = (id: string, status: string) => ({ id, sessionId: 'cs_1', turnId: 'w2', callId: 'k2', name: 'Find', agentType: 'Explore', background: false, status, activity: null, toolCalls: 0, tokens: 0 })
+  const log = (): ApiEvent[] => [
+    ev('message.received', 'w1', { input: 'Why is it slow?', messageId: 'm1' }),
+    ev('turn.started', 'w1'),
+    ev('reasoning.completed', 'w1', { text: 'Look at CI.' }),
+    ev('tool.started', 'w1', { callId: 'k1', title: 'Read ci.yml' }),
+    ev('tool.completed', 'w1', { callId: 'k1' }),
+    ev('message.completed', 'w1', { text: 'Looking.', blockId: 'b1' }),
+    ev('message.received', 'w1', { input: 'Check the cache too', delivery: 'steered', messageId: 'm2' }),
+    ev('turn.steered', 'w1', { messageSeq: seq }),
+    ev('tool.started', 'w1', { callId: 'k1b', title: 'Read cache' }),
+    ev('tool.failed', 'w1', { callId: 'k1b' }),
+    ev('message.completed', 'w1', { text: 'The cache never hits.', blockId: 'b2' }),
+    ev('turn.completed', 'w1'),
+    ev('session.compacted', ''),
+    ev('message.received', 'w2', { input: 'Who calls it?', messageId: 'm3' }),
+    ev('turn.started', 'w2'),
+    ev('tool.started', 'w2', { callId: 'k2', title: 'Task: Find' }),
+    ev('subagent.started', 'w2', { subagent: sa('sa_9', 'running') }),
+    ev('tool.started', 'w2', { callId: 'k3', parentCallId: 'k2', subagentId: 'sa_9', title: 'Grep' }),
+    ev('tool.completed', 'w2', { callId: 'k3', parentCallId: 'k2', subagentId: 'sa_9' }),
+    ev('subagent.ended', 'w2', { subagent: sa('sa_9', 'completed') }),
+    ev('tool.completed', 'w2', { callId: 'k2' }),
+    ev('message.completed', 'w2', { text: 'May I push?', blockId: 'b3' }),
+    ev('ask.opened', 'w2', { ask: { id: 'a9', kind: 'question' } }),
+    ev('ask.closed', 'w2', { ask: { id: 'a9', kind: 'question', answer: 'yes' } }),
+    ev('tool.started', 'w2', { callId: 'k4', title: 'Push' }),
+    ev('tool.completed', 'w2', { callId: 'k4' }),
+    ev('message.completed', 'w2', { text: 'Pushed.', blockId: 'b4' }),
+    ev('turn.completed', 'w2'),
+    ev('message.received', 'w3', { input: 'And the nightly?', messageId: 'm4' }),
+    ev('turn.started', 'w3'),
+    ev('tool.started', 'w3', { callId: 'k5', title: 'Run it' }),
+    ev('turn.cancelled', 'w3'),
+    ev('message.received', 'w4', { input: 'Again', delivery: 'queued', messageId: 'm5' }),
+    ev('turn.started', 'w4'),
+    ev('tool.started', 'w4', { callId: 'k6', title: 'Run it again' }),
+    ev('tool.completed', 'w4', { callId: 'k6' }),
+    ev('message.completed', 'w4', { text: 'Still going.', blockId: 'b5' }),
+    ev('tool.started', 'w4', { callId: 'k7', title: 'Wait' }),
+  ]
+  const keys = (items: Item[]) => items.map((i) => i.key)
+
+  it('cut at any event, it builds the end of the whole conversation', () => {
+    const all = log()
+    // Whole, and stopped at each event: a conversation is read while it runs too.
+    for (let end = 1; end <= all.length; end++) {
+      const whole = keys(buildTranscript(all.slice(0, end)))
+      for (let cut = 0; cut < end; cut++) {
+        const tail = keys(buildTranscript(all.slice(cut, end))).slice(1)
+        expect(tail, `events ${cut} to ${end}`).toEqual(tail.length ? whole.slice(-tail.length) : [])
+      }
+    }
+  })
+})

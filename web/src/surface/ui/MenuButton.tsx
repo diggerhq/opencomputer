@@ -16,7 +16,7 @@ import { Tip } from './Tip'
 // ---- a menu at a button (S6, S7) ----
 
 export type MenuItem =
-  | { label: string; onSelect?(): void; danger?: boolean; items?: MenuItem[] }
+  | { label: string; onSelect?(): void; danger?: boolean; items?: MenuItem[]; className?: string }
   | 'sep'
 
 export function MenuButton({
@@ -41,6 +41,7 @@ export function MenuButton({
         <DropdownMenuItem
           key={i}
           variant={it.danger ? 'destructive' : 'default'}
+          className={it.className}
           onSelect={() => it.onSelect?.()}
         >
           {it.label}

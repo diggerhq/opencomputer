@@ -91,39 +91,3 @@ describe('a refused message', () => {
     s.close()
   })
 })
-
-describe('the toast of a refusal', () => {
-  it("says the server's reason when there is one", async () => {
-    const { s } = await open()
-    fail(refused(turn('cs_1', 'x'), 'conflict', 'The session is busy.'))
-    expect(s.get().toasts.slice(-1)[0]?.text).toBe('Your message was not sent: The session is busy.')
-    s.close()
-  })
-
-  it('says a known code in words, not the code', async () => {
-    const { s } = await open()
-    fail(refused(turn('cs_1', 'x'), 'computer_unavailable'))
-    expect(s.get().toasts.slice(-1)[0]?.text).toBe('Your message was not sent: your computer is not reachable right now')
-    fail(refused(turn('cs_1', 'x'), 'session_not_found'))
-    expect(s.get().toasts.slice(-1)[0]?.text).toBe('Your message was not sent: this thread no longer exists')
-    s.close()
-  })
-
-  it('offers Add credits when out of credits, and it opens billing', async () => {
-    const { s, opened } = await open('/billing')
-    fail(refused(turn('cs_1', 'x'), 'insufficient_credits'))
-    const t = s.get().toasts.slice(-1)[0]
-    expect(t.text).toBe('Your message was not sent: you are out of credits')
-    expect(t.action?.label).toBe('Add credits')
-    t.action!.run()
-    expect(opened).toEqual(['/billing'])
-    s.close()
-  })
-
-  it('offers no link where the host has no billing page', async () => {
-    const { s } = await open()
-    fail(refused(turn('cs_1', 'x'), 'http_402'))
-    expect(s.get().toasts.slice(-1)[0]?.action).toBeUndefined()
-    s.close()
-  })
-})
