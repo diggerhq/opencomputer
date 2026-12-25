@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { MachineRow, SessionRow } from '@opencomputer/sdk/computer'
 import { Draft, emptyRows, type Rows } from './rows'
-import { threadView } from './views'
+import { listView, placesView, threadView } from './views'
 
 // A brand-new organization's first message waits minutes for its machine to be made; the thread
 // must say so rather than show "working" with nothing under it.
@@ -66,5 +66,20 @@ describe('threadView: a thread waiting on its machine', () => {
     const after = threadView(d.done(), 'usr_me', SID)!
     expect(before.waiting).not.toBeNull()
     expect(after.waiting).toBeNull()
+  })
+})
+
+describe('placesView: the threads a message can go to', () => {
+  const at = (id: string, parentSession: string | null, minute: number) =>
+    session({ id, title: id, parentSession, status: 'idle', lastActiveAt: `2026-12-25T10:0${minute}:00.000Z`, position: minute, owner: { id: 'usr_me', name: 'Me', email: null } })
+  const rows = rowsOf(at('cs_other', null, 9), at('cs_here', null, 5), at('cs_child', 'cs_here', 4), at('cs_grandchild', 'cs_child', 3))
+  const places = (but: string | null) => placesView(rows, 'usr_me', listView(rows, 'usr_me', { earlier: 0, done: 0 }), but).map((t) => [t.id, t.nested])
+
+  it('sets a thread in under the one it belongs to', () => {
+    expect(places(null)).toEqual([['cs_other', false], ['cs_here', false], ['cs_child', true], ['cs_grandchild', true]])
+  })
+
+  it('does not set the threads of the one left out in under the thread listed before it', () => {
+    expect(places('cs_here')).toEqual([['cs_other', false], ['cs_child', false], ['cs_grandchild', true]])
   })
 })
