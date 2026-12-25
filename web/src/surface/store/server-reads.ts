@@ -1,9 +1,10 @@
 import type { StoreApi } from 'zustand/vanilla'
-import type { Capabilities, Client, Review, Row, SearchReply, ThreadsPage } from '@opencomputer/sdk/computer'
+import type { Attachment, Capabilities, Client, Review, Row, SearchReply, ThreadsPage } from '@opencomputer/sdk/computer'
 import type { State } from './surface-state'
 
 // The surface's reads that are not streams: Earlier's pages, search, a
-// result's review, diff and file, and what a session may be started with.
+// result's review, diff and file, what a session may be started with, and the
+// store's row of a file the agent sent.
 // And one write that is not a queued mutation: stopping a device.
 export function serverReads({
   client,
@@ -89,6 +90,14 @@ export function serverReads({
         throw error
       }
       return reply.blob()
+    },
+    // The store's row of a file (design 022 5.1): null while there is none (the
+    // agent's upload has not made it yet). Read by refetch until piece 7 pushes it.
+    async attachment(sid: string, id: string): Promise<Attachment | null> {
+      const reply = await fetch(`/sessions/${sid}/attachments/${id}`)
+      if (reply.status === 404) return null
+      if (!reply.ok) throw new Error(`attachment ${id}: HTTP ${reply.status}`)
+      return ((await reply.json()) as { attachment: Attachment }).attachment
     },
     // The Device tab's Stop: the edge deletes the device and marks its result
     // ended, which the feed brings back. Not queued: a stop sent later is no use.

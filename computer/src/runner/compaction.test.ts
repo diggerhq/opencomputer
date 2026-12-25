@@ -1,7 +1,7 @@
 import type { HookInput, SDKMessage } from '@anthropic-ai/claude-agent-sdk';
 import { describe, expect, it } from 'vitest';
 import { Compaction, type CompactionFact } from './compaction.js';
-import { KEEP_LIST, compactionHooks } from './harness/claude/hooks.js';
+import { KEEP_LIST, harnessHooks } from './harness/claude/hooks.js';
 import { Translator } from './harness/claude/translate.js';
 import type { Task } from './segment.js';
 
@@ -42,7 +42,7 @@ function setup(busy = true) {
   const observe = (m: SDKMessage) => {
     for (const e of t.translate(m)) c.observe(e);
   };
-  const hooks = compactionHooks((chars) => c.observe({ t: 'compaction', phase: 'summary', summaryChars: chars }));
+  const hooks = harnessHooks((chars) => c.observe({ t: 'compaction', phase: 'summary', summaryChars: chars }));
   return { c, observe, hooks, tasks, facts, closed: () => closed, advance: (ms: number) => void (now += ms) };
 }
 
@@ -125,9 +125,9 @@ describe('Compaction', () => {
   });
 });
 
-describe('compactionHooks', () => {
+describe('harnessHooks', () => {
   it('hands Claude Code the keep-list as PreCompact output', async () => {
-    const h = compactionHooks(() => {});
+    const h = harnessHooks(() => {});
     const out = await h.PreCompact![0].hooks[0](
       { hook_event_name: 'PreCompact', trigger: 'auto', custom_instructions: null } as HookInput,
       undefined,

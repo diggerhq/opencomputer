@@ -67,6 +67,7 @@ import {
   configureAsRunner,
   fetchRepo,
   prepareInBackground,
+  refreshClones,
   observeWorkspaces,
   oldestFetchAgeS,
   startHousekeeping,
@@ -85,6 +86,7 @@ import { hostPreviews } from './previews.js';
 import { startHostTelemetry, workspaceTelemetry } from './telemetry.js';
 import { diskReport, hostSampler } from './sample.js';
 import { runnerGone, traceFields } from './trace.js';
+import { isSessionId } from '../session-ids.js';
 import type { Dimensions } from '../telemetry/envelope.js';
 import { assignedIdentity, codeVersion, identityFile, loadIdentity, saveIdentity } from './identity.js';
 import { hostModelAccess } from './model-access.js';
@@ -92,7 +94,7 @@ import { unitExists } from './launch.js';
 import { loadHostConfig } from './host-config.js';
 import { runnerUser } from './runner-user.js';
 import { gatewayLink } from './gateway-link.js';
-import { ofAnotherRelease, updateOnClose, updateOnWelcome } from './release.js';
+import { OLD_RELEASE_IDLE_MS, OLD_RELEASE_JITTER_MS, ofAnotherRelease, runnerWire, speaksThisRelease, updateOnClose, updateOnWelcome } from './release.js';
 import { gatewayUpdates } from './gateway-updates.js';
 import { callRunner as call } from './runner-call.js';
 import { relayed } from './spare-frames.js';
@@ -113,6 +115,13 @@ const POOL_SIZE = config.poolSize;
 const LAUNCH = config.launch;
 const ROOT = path.resolve(import.meta.dirname, '..', '..');
 const VERSION = codeVersion(config.version, ROOT);
+/** This release's host-runner frames (release.ts); the runners it starts report it back, so the next release can keep them. */
+const WIRE = runnerWire(ROOT);
+if (WIRE) env.SP_RUNNER_WIRE = WIRE;
+else delete env.SP_RUNNER_WIRE;
+const HOST_STARTED = Date.now();
+/** Runners of another release kept at start (release.ts), by id: the idle time after which each is asked to exit. */
+const keptIdleMs = new Map<string, number>();
 const RUNNER_USER = { SP_RUNNER_USER: config.runnerUser, SP_RUNNER_PATH: config.runnerPath };
 
 // Workspace writes as the runners' user (077): `people` stays theirs on a computer whose host is sp-host.
@@ -203,16 +212,38 @@ const starts = runnerStarts({
   register, closed: runnerClosed, message: onRunner, exit: exitRunner, toGateway,
 });
 
-/** The runner serves its session from now on; one already there for it (found twice after a restart) is told to go. */
-function register(r: Runner, found = false) {
+/**
+ * The session a runner found running is the API writer of: its record's word in a container (records.ts, trust rule 2), which the
+ * runner must say too; else its own. Undefined: neither names one (a session off the API). False: they disagree.
+ */
+function writerOf(r: Runner, writes: string | undefined) {
+  if (!r.sandbox) return writes;
+  const { sessionId, key } = r.sandbox.record;
+  const own = sessionId ?? (isSessionId(key) ? key : undefined);
+  return own === writes ? own : false;
+}
+
+/**
+ * The runner serves its session from now on; one already there for it (found twice after a restart) is told to go.
+ * One registry, in effect: a runner of an API session is in `runners` only if the API side has it as the session's writer
+ * (api-host.ts `up`), so "a runner is there" and "a call reaches it" cannot disagree. A runner found running that cannot be
+ * the writer is refused, with why, and start-runner.ts stops it; the session's next call cold-starts.
+ */
+function register(r: Runner, found?: { writes?: string }) {
+  const writer = found && writerOf(r, found.writes);
+  if (writer === false || (writer && !api.up(r.id, { sessionId: writer, run: r.sandbox?.run }))) {
+    tm.emit('runner.unattached', { ...traceFields(r.key), data: { said: !!found?.writes } });
+    return `it is not the API writer of its session as the host knows it (it says ${found?.writes ?? 'none'})`;
+  }
   const old = runners.get(r.key);
   if (old && old !== r) exitRunner(old.sock);
   runners.set(r.key, r);
-  subs.registered(r.key, r.id, r.harness, found);
-  api.up(r.id);
+  subs.registered(r.key, r.id, r.harness, !!found);
+  if (!found) api.up(r.id);
 }
 
 function runnerClosed(r: Runner) {
+  keptIdleMs.delete(r.id);
   for (const c of r.calls.values()) c({ ok: false, error: 'runner gone' });
   if (!stopping) api.down(r.id), subs.closed(r.key, r.id);
   if (!r.key) {
@@ -291,9 +322,12 @@ function ensureRunner(spec: SessionSpec, f: Fields, first?: HostCredentials): Pr
 
 setInterval(() => {
   for (const r of runners.values()) {
-    if (api.subagentsRunning(r.report)) r.lastDelivery = Date.now(); // idle counts from the last subagent's end
-    if (!r.exiting && r.report?.status !== 'busy' && Date.now() - r.lastDelivery > IDLE_MS && !api.terminalsOpen(api.sessionOf(r.id))) {
-      log.info('idle, asking runner to exit', r.key);
+    if (api.workRunning(r.report)) r.lastDelivery = Date.now(); // idle counts from the end of the last subagent or upload
+    // A kept runner of another release (release.ts) goes sooner, idle counted from this host's start at the earliest.
+    const kept = keptIdleMs.get(r.id);
+    const idleFor = Date.now() - (kept === undefined ? r.lastDelivery : Math.max(r.lastDelivery, HOST_STARTED));
+    if (!r.exiting && r.report?.status !== 'busy' && idleFor > (kept ?? IDLE_MS) && !api.terminalsOpen(api.sessionOf(r.id))) {
+      log.info(kept === undefined ? 'idle, asking runner to exit' : 'idle runner of the release before, asking it to exit', r.key);
       r.exiting = true;
       send(r.sock, { t: 'exit' } satisfies HostToRunner);
     }
@@ -314,8 +348,20 @@ function toGateway(m: HostToGateway) {
   link.send(m);
 }
 const ci = ciLink({ ask: (req) => askCi(req), send: toGateway, want: (state) => writeFileSync(path.join(HOST_RUN, 'ci-want'), `${state}\n`), warn: (m) => log.warn(m) });
-const api = apiHost({ dataDir: HOST_DATA, stateDir: path.join(HOST_DATA, 'host-api'), runDir: path.join(HOST_RUN, 'host-api'),
+const api = apiHost({ dataDir: HOST_DATA, stateDir: path.join(HOST_DATA, 'state', 'host-api'), // the host's own (`/data` is root's)
   send: (m) => link.open && (link.send(m), true), buffered: () => link.buffered, start: startSession, retire: retireRunner,
+  // A runner of the session the API side does not hold (kept across a restart) is retired too when the session's epoch moves on.
+  retireSession: async (sessionId, key, skip) => {
+    const found = [...runners.values()].filter((r) => !skip.has(r.id) && (api.sessionOf(r.id) === sessionId || r.key === sessionId || (!!key && r.key === key)));
+    await Promise.all(found.map((r) => retireRunner(r.id, r)));
+    return found.map((r) => r.id);
+  },
+  stopSandbox: async (spec) => {
+    const place = await sandbox?.place(spec);
+    if (!place?.running) return false;
+    await sandbox!.stop(place.id, 0);
+    return true;
+  },
   dial: LAUNCH === 'podman' ? checkedDial({ uid: runnerUser(RUNNER_USER)?.uid }) : undefined, // a container's sockets are its user's (checked-socket.ts)
   forkPath: (key) => runners.get(key)?.report?.forkPath,
   routed: async (id) => { const r = [...runners.values()].find((x) => x.id === id); if (r) await subs.called(r.key); }, // model-access.ts `called`
@@ -372,6 +418,10 @@ async function onGateway(m: GatewayToHost) {
         (n) => n && log.info(`pushed ${m.repo} ${m.ref}: fetched ${n} clone(s)`),
         (e) => log.warn(`fetch ${m.repo}:`, e?.message ?? e),
       );
+    case 'refresh-clones':
+      // Someone is typing a new thread's first message: their clones are fetched now, not once it is sent.
+      if (!workspacesEnabled()) return;
+      return void refreshClones({ dir: m.person }).catch((e) => log.warn('refresh-clones:', e?.message ?? e));
     case 'token':
       return tokens.answer(m);
     case 'secret-asked':
@@ -449,11 +499,21 @@ const tokenServer = tokens.serve(path.join(HOST_RUN, HOST_TOKEN_SOCKET));
 const helperTokens = sandbox?.serveHelpers(); // workspace scripts in helper containers (sandbox/scripts.ts)
 await api.boot(); // settles the journals no runner holds (work 084); none on a host that never had a v4 gateway
 // A `podman` host never scans `runners/`, which its sessions' user can write: it takes back the running containers of its records.
-api.rediscovered(sandbox ? await sandbox.reconcile()
-  : await rediscover(HOST_RUN, (id, sock) => starts.adopt(id, sock, { verify: true }).then((r) => log.info('rediscovered runner', id, r.key || 'spare'))));
+if (sandbox) await sandbox.reconcile();
+else await rediscover(HOST_RUN, (id, sock) => starts.adopt(id, sock, { verify: true }).then((r) => log.info('rediscovered runner', id, r.key || 'spare')));
 sandbox?.sweeping();
-// A runner another release started is stopped (release.ts): its turn ends interrupted, its next delivery cold-starts it on this one.
-for (const r of ofAnotherRelease(runners.values(), VERSION)) (log.info(`runner ${r.id} (${r.key}) is of release ${r.report?.runnerVersion ?? 'unknown'}; stopping it`), void retireRunner(r.id));
+// A runner another release started (release.ts): kept when it speaks this release's frames, its turn running to its end and
+// the runner asked to exit once idle (the interval above); else stopped, its turn ends interrupted, its next delivery cold-starts it on this one.
+for (const r of ofAnotherRelease(runners.values(), VERSION)) {
+  if (speaksThisRelease(r, WIRE)) {
+    keptIdleMs.set(r.id, OLD_RELEASE_IDLE_MS + Math.floor(Math.random() * OLD_RELEASE_JITTER_MS));
+    log.info(`runner ${r.id} (${r.key}) is of release ${r.report?.runnerVersion}, same frames; keeping it until idle`);
+  } else {
+    log.info(`runner ${r.id} (${r.key}) is of release ${r.report?.runnerVersion ?? 'unknown'}; stopping it`);
+    void retireRunner(r.id);
+  }
+}
+tm.emit('host.release_runners', { data: { kept: keptIdleMs.size, stopped: ofAnotherRelease(runners.values(), VERSION).length - keptIdleMs.size, wire: WIRE ?? '' } });
 log.info(`host ${identity.hostId} (${VERSION}) run=${HOST_RUN} launch=${LAUNCH} ${workspacesEnabled() ? 'workspaces' : 'laptop'} mode, ${runners.size} live runner(s), pool ${POOL_SIZE}`);
 link.dial();
 setInterval(fillPool, 30_000).unref();

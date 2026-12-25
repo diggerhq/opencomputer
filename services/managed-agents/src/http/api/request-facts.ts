@@ -4,7 +4,6 @@
 import type { RequestIdentity } from "../../edge/auth.js";
 import { isSessionId } from "../../ids/session-ids.js";
 import { gatewayTelemetry, type TelemetryEnv } from "../../telemetry/gateway.js";
-import type { ComputerApiStub } from "./dispatch.js";
 import type { Reply } from "./reply.js";
 
 /** What one request's `httpapi.request` reports, filled on the way. */
@@ -13,7 +12,7 @@ export interface RequestFacts {
   via?: string;
   member?: string;
   sessionId?: string;
-  /** Time awaiting the Computer DO / the SessionLog, ms. */
+  /** Time awaiting actors other than the SessionLog / the SessionLog, ms (`timedActors`). */
   doMs: number;
   logMs: number;
   /** events.list: events returned, and now − createdAt of the first and last. */
@@ -42,13 +41,13 @@ export function routeFamily(op: string): string {
 }
 
 const OPS = new Set([
-  "me", "ticket", "settings.get", "settings.patch", "ci.get", "secrets", "secrets.list", "secrets.events", "secrets.put", "secrets.delete", "secrets.session.put", "secrets.session.list", "secrets.session.delete", "connections.session.get", "connections.session.grant", "list", "create", "get", "patch", "capabilities",
+  "me", "prepare", "ticket", "settings.get", "settings.patch", "ci.get", "secrets", "secrets.list", "secrets.events", "secrets.put", "secrets.delete", "secrets.session.put", "secrets.session.list", "secrets.session.delete", "connections.session.get", "connections.session.grant", "list", "create", "get", "patch", "capabilities",
   "aside.set", "aside.clear",
   "sessions.interrupt", "sessions.compact", "sessions.suspend", "sessions.resume",
   "turns.send", "turns.list", "turns.get", "turns.cancel", "events.list",
   "asks.list", "asks.get", "asks.answer", "asks.dismiss", "subagents.list", "subagents.get", "subagents.stop",
   "work.repository.get", "work.repository.put", "work.repositories",
-  "feed", "occurrences", "telemetry", "mutate", "work.threads", "work.thread", "work.overview", "work.doc", "work.doc.revisions", "work.review", "work.search",
+  "feed", "occurrences", "telemetry", "mutate", "work.threads", "work.thread", "work.overview", "work.page", "work.links", "work.doc", "work.doc.revisions", "work.review", "work.search",
   "attachments.list", "attachments.get", "attachments.delete", "attachments.put", "attachments.complete", "attachments.fail", "attachments.url",
 ]);
 
@@ -87,28 +86,51 @@ export function requestFact(env: TelemetryEnv, identity: RequestIdentity, method
   }
 }
 
-/** The DO stub, timed into the request's facts. */
-export function timedStub(computer: ComputerApiStub, facts: RequestFacts): ComputerApiStub {
-  return {
-    async computerApi(accountId, caller, op) {
-      const began = performance.now();
-      try {
-        return await computer.computerApi(accountId, caller, op);
-      } finally {
-        facts.doMs += performance.now() - began;
-      }
-    },
+/**
+ * A request's bindings and Computer stub, with the time each actor's calls take in the request's facts: the
+ * SessionLog's as `logMs`, any other's as `doMs`, calls that overlap counted once. Applied where a request enters
+ * (dispatch.ts), so a handler calls an actor and says nothing of time. LIVE is left as it is: a socket's upgrade is
+ * no wait.
+ */
+export function timedActors<E extends object, C extends object>(bindings: E, computer: C, facts: RequestFacts): { env: E; computer: C } {
+  const actor = waitClock(facts, "doMs");
+  const log = waitClock(facts, "logMs");
+  const env = { ...bindings } as Record<string, unknown>;
+  for (const [key, clock] of [["ORGS", actor], ["COMPUTERS", actor], ["SLACK", actor], ["ACCOUNTS", actor], ["CI_QUEUE", actor], ["SESSION_LOG", log]] as const) {
+    const namespace = env[key] as DurableObjectNamespace | undefined;
+    if (namespace) env[key] = { getByName: (name: string) => timedStub(namespace.getByName(name), clock) };
+  }
+  return { env: env as E, computer: timedStub(computer, actor) };
+}
+
+type WaitClock = (call: PromiseLike<unknown>) => void;
+
+/** Adds to the facts the time with at least one of its calls open. */
+function waitClock(facts: RequestFacts, into: "doMs" | "logMs"): WaitClock {
+  let open = 0;
+  let began = 0;
+  return (call) => {
+    if (open++ === 0) began = performance.now();
+    const settled = () => {
+      if (--open === 0) facts[into] += performance.now() - began;
+    };
+    call.then(settled, settled);
   };
 }
 
-/** A SessionLog read, timed into the request's facts. */
-export async function timedLog<T>(facts: RequestFacts, read: Promise<T>): Promise<T> {
-  const began = performance.now();
-  try {
-    return await read;
-  } finally {
-    facts.logMs += performance.now() - began;
-  }
+function timedStub<T extends object>(stub: T, clock: WaitClock): T {
+  return new Proxy(stub, {
+    get(target, key) {
+      const methods = target as Record<PropertyKey, unknown>;
+      if (typeof methods[key] !== "function") return methods[key];
+      return (...args: unknown[]) => {
+        // Called on the stub itself, which an RPC method needs.
+        const call = (methods as Record<PropertyKey, (...a: unknown[]) => unknown>)[key]!(...args);
+        if (typeof (call as PromiseLike<unknown> | undefined)?.then === "function") clock(call as PromiseLike<unknown>);
+        return call;
+      };
+    },
+  });
 }
 
 /** events.list's delivered events and their age (now − createdAt), for `httpapi.request`. */
@@ -124,14 +146,4 @@ export function delivered(facts: RequestFacts, events: ReadonlyArray<{ createdAt
   const newest = age(events[events.length - 1]!.createdAt);
   if (oldest !== undefined) facts.oldestAgeMs = oldest;
   if (newest !== undefined) facts.newestAgeMs = newest;
-}
-
-/** Time awaiting an actor other than the SessionLog, into the request's facts. */
-export async function timedDo<T>(facts: RequestFacts, call: Promise<T>): Promise<T> {
-  const began = performance.now();
-  try {
-    return await call;
-  } finally {
-    facts.doMs += performance.now() - began;
-  }
 }

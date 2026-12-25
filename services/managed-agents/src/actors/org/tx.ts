@@ -17,7 +17,7 @@
 
 
 import type { Origin } from "../../api-objects/objects.js";
-import type { AttachmentMeta, Row } from "./contract.js";
+import { answersOne, type AttachmentMeta, type Row } from "./contract.js";
 import type { Summary } from "../session-log/contract.js";
 import { byOf, type Principal } from "../../auth/principal.js";
 import { crockfordId } from "../../ids/crockford.js";
@@ -48,7 +48,7 @@ export interface OccurInput {
   by: string | null;
   audience: string;
   at?: number;
-  /** Of a turn's end: why that turn ran (design 026 5.7). A turn a person caused wakes nobody. */
+  /** Of a turn's end: why that turn ran (design 026 5.7). A turn a person caused (`person`, or `answer:<need>` from a need's card) wakes nobody. */
   cause?: string | null;
 }
 
@@ -93,6 +93,8 @@ export interface NewSession {
   placedBy?: string | null;
   position?: number;
   doneAt?: number | null;
+  /** `actor` for a person's actor (org/actor.ts); none for a thread. */
+  role?: "actor" | null;
 }
 
 /** The body of the owed `Live.publish`: the range of feed versions. */
@@ -162,7 +164,7 @@ export class Tx {
       o.at ?? this.now,
       o.audience,
     );
-    if (WAKE_KINDS.has(o.kind) && o.cause !== "person") this.woke.push(n);
+    if (WAKE_KINDS.has(o.kind) && o.cause !== "person" && !answersOne(o.cause)) this.woke.push(n);
     if (ECHO_KINDS.has(o.kind)) owed.add(this.sql, { group: `slack:${o.sessionId ?? "machine"}`, call: "Slack.notify", body: { n }, schedule: NOTICE_RETRY_MS });
     return true;
   }
@@ -218,7 +220,7 @@ export class Tx {
       `INSERT INTO session (id, owner, owner_name, owner_email, origin, slack_thread_key, machine, role, created_at, created_by, title, title_by,
          writers, aside, metadata, blocked, revision, summary, create_hash, last_active_at, version, audience,
          parent_session, position, placed_by, done_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       n.id,
       n.owner,
       n.ownerName ?? null,
@@ -226,6 +228,7 @@ export class Tx {
       JSON.stringify(n.origin),
       n.slackThreadKey ?? null,
       n.machine,
+      n.role ?? null,
       n.createdAt ?? this.now,
       n.createdBy,
       n.title ?? null,

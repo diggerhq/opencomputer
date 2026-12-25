@@ -8,6 +8,7 @@ import { DurableObject } from "cloudflare:workers";
 import { type AcceptResult } from "../session-log/contract.js";
 import { type SlackEcho } from "../org/contract.js";
 import { type BillingNotice, type BillingNoticeResult, type SlackGrant, type SlackRpc } from "./contract.js";
+import { POSTED_BY, POSTED_FOR } from "../../slack-api/posted-for.js";
 import { type Reply } from "../../durable/rpc-reply.js";
 import { type ActorEnv, logOf, orgOf, slackOf, computerOf } from "../addresses.js";
 import { alarms } from "../../durable/alarms.js";
@@ -70,9 +71,11 @@ import {
   STARTING_NOTICE,
   WAKING_NOTICE,
 } from "../../slack-api/web-api.js";
+import type { CalvinSlackFile } from "../../host-protocol/slack-file.js";
 import { findThreadLinks, forwardedLinked, LINK_TIMEOUT_MS, type Linked, MAX_POST_CHARS, neutralizeBroadcasts, ThreadAccess } from "../../slack-api/threads.js";
 import { entryIdFor, sessionIdFor, turnIdFor } from "../../ids/slack-ids.js";
 import { isMemberId, memberId } from "../../ids/session-ids.js";
+import { surfaceIdFor } from "../../ids/surface-ids.js";
 import { links, settings, threads } from "./tables.js";
 import { owePost, oweProcess, postGroup, processGroup } from "./outbox.js";
 import { STEPS } from "./schema.js";
@@ -108,6 +111,18 @@ type OtherJob = { item: "stop"; eventId: string; teamId: string; channelId: stri
 type Job = MessageJob | OtherJob;
 
 const isOther = (job: Job): job is OtherJob => "item" in job;
+
+/**
+ * A held message's files, as `session_context.files` keeps them: the file objects the gateway gave (design 022, 5.3),
+ * or, in a row held before that, only their names. Names for the model's text; objects for the runner's entries.
+ */
+function heldFiles(column: string | null): { names: string[]; objects: CalvinSlackFile[] } {
+  const kept: unknown = column ? JSON.parse(column) : [];
+  if (!Array.isArray(kept)) return { names: [], objects: [] };
+  const objects = kept.filter((f): f is CalvinSlackFile => typeof f === "object" && f !== null && typeof (f as CalvinSlackFile).id === "string");
+  const names = kept.map((f) => (typeof f === "string" ? f : typeof f === "object" && f !== null ? ((f as CalvinSlackFile).name ?? (f as CalvinSlackFile).id) : "")).filter(Boolean) as string[];
+  return { names, objects };
+}
 
 /** A person as Org names them: a member id as is, a dashboard user id (`user_…`) as its member id. */
 const asMember = async (id: string): Promise<string> => (isMemberId(id) ? id : memberId(id));
@@ -401,7 +416,7 @@ export class SlackDurableObject extends DurableObject<SlackEnv> implements Slack
         linked,
       },
     };
-    const result = await logOf(this.env, sid).accept(p, { id, kind: "turn", body });
+    const result = await logOf(this.env, sid).accept(p, { id, kind: "turn", body, surfaceId: await surfaceIdFor(sid, "slack", key) });
     await this.afterTurn(job, key, result, upTo);
     return result.ok;
   }
@@ -420,7 +435,7 @@ export class SlackDurableObject extends DurableObject<SlackEnv> implements Slack
     const args = commandArgs(text);
     if (c === "stop") {
       if (!sid) return;
-      const r = await logOf(this.env, sid).accept(p, { id: await entryIdFor("in", `${key}\0${job.messageTs}`), kind: "interrupt", body: {} });
+      const r = await logOf(this.env, sid).accept(p, { id: await entryIdFor("in", `${key}\0${job.messageTs}`), kind: "interrupt", body: {}, surfaceId: await surfaceIdFor(sid, "slack", key) });
       if (!r.ok) console.warn(JSON.stringify({ level: "warn", event: "slack.interrupt_refused", code: r.code }));
       return;
     }
@@ -516,7 +531,7 @@ export class SlackDurableObject extends DurableObject<SlackEnv> implements Slack
       job.userId,
       job.messageTs,
       job.text.slice(0, CONTEXT_MAX_CHARS),
-      job.files?.length ? JSON.stringify(job.files.map((f) => f.name ?? f.id)) : null,
+      job.files?.length ? JSON.stringify(job.files) : null,
       now,
     );
     if (!job.mentioned && job.channelType !== "im") return;
@@ -548,8 +563,9 @@ export class SlackDurableObject extends DurableObject<SlackEnv> implements Slack
     if (!rows.length) return { context: [], upTo: 0 };
     const skipped = total - rows.length;
     const messages = rows.map((r, i) => {
-      const files = r.files ? (JSON.parse(r.files) as string[]) : [];
-      return { name: `<@${r.userId}>`, ts: r.ts, text: r.text, ...(files.length ? { files } : {}), ...(i === 0 && skipped > 0 ? { skipped } : {}) };
+      const { names, objects } = heldFiles(r.files);
+      const files = names.length ? { files: names, ...(objects.length ? { slackFiles: objects, by: this.byOfSlack(r.userId) } : {}) } : {};
+      return { name: `<@${r.userId}>`, ts: r.ts, text: r.text, ...files, ...(i === 0 && skipped > 0 ? { skipped } : {}) };
     });
     return { context: [{ url: "", ok: true, where: "", context: true, messages }], upTo: rows[rows.length - 1]!.seq };
   }
@@ -572,11 +588,12 @@ export class SlackDurableObject extends DurableObject<SlackEnv> implements Slack
   private async stopPressed(job: Extract<OtherJob, { item: "stop" }>): Promise<void> {
     const teamId = settings.get(this.sql, "slackTeamId");
     if (!teamId || teamId !== job.teamId || !job.threadTs) return;
-    const sid = threads.sessionOf(this.sql, sessionKey(teamId, job.channelId, job.threadTs));
+    const key = sessionKey(teamId, job.channelId, job.threadTs);
+    const sid = threads.sessionOf(this.sql, key);
     if (!sid) return;
     const p = job.userId ? await this.principal(job.userId) : platformPrincipal(this.org());
     if (!p) return;
-    const r = await logOf(this.env, sid).accept(p, { id: await entryIdFor("in", job.eventId), kind: "interrupt", body: {} });
+    const r = await logOf(this.env, sid).accept(p, { id: await entryIdFor("in", job.eventId), kind: "interrupt", body: {}, surfaceId: await surfaceIdFor(sid, "slack", key) });
     if (!r.ok) console.warn(JSON.stringify({ level: "warn", event: "slack.interrupt_refused", code: r.code }));
   }
 
@@ -591,7 +608,7 @@ export class SlackDurableObject extends DurableObject<SlackEnv> implements Slack
       prompt.value === "dismiss"
         ? { id: await entryIdFor("ds", id), kind: "dismiss" as const, body: { askId: prompt.promptId } }
         : { id: await entryIdFor("an", id), kind: "answer" as const, body: { askId: prompt.promptId, slack: { userId, value: prompt.value } } };
-    const r = await logOf(this.env, sid).accept(p, entry);
+    const r = await logOf(this.env, sid).accept(p, { ...entry, surfaceId: await surfaceIdFor(sid, "slack", prompt.sessionKey) });
     if (r.ok) return;
     if (r.code === "forbidden") return this.ephemeral(where, notAskedText());
     if (r.code === "inbox_full") return this.ephemeral(where, INBOX_FULL_TEXT);
@@ -1006,7 +1023,7 @@ export class SlackDurableObject extends DurableObject<SlackEnv> implements Slack
       threadTs: where.threadTs,
       messageTs: ts,
       userId: owner,
-      text: `Posted here for <@${owner}> by the session in ${source ? `<${source}|another thread>` : "another thread"}:\n${body}`,
+      text: `${POSTED_FOR} <@${owner}>${POSTED_BY}${source ? `<${source}|another thread>` : "another thread"}:\n${body}`,
       mentioned: false,
       channelType: "channel",
       receivedAt: Date.now(),

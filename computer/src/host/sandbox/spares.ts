@@ -76,6 +76,7 @@ import { log } from '../../log.js';
 import type { Telemetry } from '../../telemetry/emitter.js';
 import type { Dimensions } from '../../telemetry/envelope.js';
 import { awaitRunner, dialSocket } from '../runner-sockets.js';
+import { forkData } from '../telemetry.js';
 import type { Containers } from './containers.js';
 import type { Records, SandboxRecord } from './records.js';
 import type { ThreadLocks } from './thread-lock.js';
@@ -268,7 +269,7 @@ export function sandboxSpares(d: SpareDeps) {
     wake(); // the pool has one fewer: a refill that waited for the settle may not have to
     const { sdkSessionId: _transcript, forkPath: _fork, ...session } = spec; // a new home has no transcript; the runner's fork is /workspace
     const now = new Date().toISOString();
-    const record: SandboxRecord = { id, person: spec.owner.dir, key: spec.key, createdAt: now, usedAt: now, unclaimed: true };
+    const record: SandboxRecord = { id, person: spec.owner.dir, key: spec.key, ...(spec.sessionId && { sessionId: spec.sessionId }), createdAt: now, usedAt: now, unclaimed: true };
     const t00 = Date.now();
     d.records.write(record);
     const run = d.runRoot(id);
@@ -282,8 +283,8 @@ export function sandboxSpares(d: SpareDeps) {
     const done = tm.start('fork.done', f);
     try {
       const p = await d.workspace.prepare(id, names);
-      done.end({ outcome: 'completed', data: { repos: Object.keys(p.record.repos ?? {}).length } });
-      return { record: p.record, run, session, api, readyMs, mountMs, addMs: p.addMs };
+      done.end({ outcome: 'completed', data: forkData(p) });
+      return { record: p.record, run, session, api, readyMs, mountMs, addMs: p.times.addMs };
     } catch (e) {
       done.end({ outcome: 'failed', error_type: 'git_worktree', data: { fork_error_type: 'git_worktree' } });
       throw e;

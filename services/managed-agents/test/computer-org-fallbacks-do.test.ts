@@ -1,10 +1,10 @@
 import { env, runInDurableObject, SELF } from "cloudflare:test";
 import { SignJWT } from "jose";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import type { ComputerDurableObject } from "../src/actors/computer/durable-object.js";
 import { hostToken } from "../src/actors/computer/host-link/host-token.js";
-import { modelKey } from "../src/actors/computer/held-for-org/model-access/model-key.js";
+import { chatgptFallbackKey, modelKey } from "../src/actors/computer/held-for-org/model-access/model-key.js";
 import { seal } from "../src/crypto/seal.js";
 import { CALVIN_PROTOCOL_VERSION } from "../src/host-protocol/frames.js";
 import { linkSlack } from "./fixtures/computer-link.js";
@@ -61,6 +61,8 @@ async function setUp(org: string, team: string): Promise<{ stub: Stub; socket: W
   const stub = computers().getByName(org);
   await linkSlack(stub, org, { teamId: team, teamName: "Fallbacks", botUserId: `UBOT${team}`, botToken: `xoxb-${team}`, installerUserId: "U0OWNER" });
   await inside(stub, (instance) => {
+    // The provider's check (verify-fallback.ts) has no verdict unless a test gives one.
+    instance.verifyFallback = async () => "unknown";
     instance.env = {
       ...instance.env,
       OPENCOMPUTER_BILLING: {
@@ -74,7 +76,7 @@ async function setUp(org: string, team: string): Promise<{ stub: Stub; socket: W
   const socket = upgraded.webSocket!;
   socket.accept();
   const welcomed = nextMessage(socket, "welcome");
-  const profile = (name: string, harness: Record<string, object> = { claude: {} }) => ({ name, vars: ["token"], harness });
+  const profile = (name: string, harness: Record<string, object> = { claude: {} }, vars = ["token"]) => ({ name, vars, harness });
   socket.send(
     JSON.stringify({
       t: "hello",
@@ -83,7 +85,7 @@ async function setUp(org: string, team: string): Promise<{ stub: Stub; socket: W
       version: "test",
       sessions: [],
       journals: [],
-      profiles: [profile("anthropic-key"), profile("claude-oauth"), profile("openai-key", { codex: {} })],
+      profiles: [profile("anthropic-key"), profile("claude-oauth"), profile("openai-key", { codex: {} }), profile("chatgpt", { codex: {} }, ["token", "accountId"])],
     }),
   );
   await welcomed;
@@ -96,10 +98,10 @@ describe("the organization's model fallbacks", () => {
     const { socket } = await setUp(org, "T0FBLIST");
     const call = as(org);
 
-    expect(await (await call("member", "GET")).json<any>()).toEqual({ fallbacks: { anthropic: [], openai: [] }, canManage: false });
+    expect(await (await call("member", "GET")).json<any>()).toEqual({ fallbacks: { anthropic: [], openai: [] }, canManage: false, connect: false });
     expect((await (await call("admin", "GET")).json<any>()).canManage).toBe(true);
 
-    // Admins only, and each kind checked: a subscription is a setup token, and Codex takes none.
+    // Admins only, and each kind checked: a subscription is a setup token, and a ChatGPT one is never pasted.
     expect((await call("member", "POST", "/anthropic", { kind: "api_key", key: KEY })).status).toBe(403);
     expect((await call("admin", "POST", "/anthropic", { kind: "api_key", key: SUB })).status).toBe(422);
     expect((await call("admin", "POST", "/anthropic", { kind: "subscription", key: KEY })).status).toBe(422);
@@ -187,6 +189,57 @@ describe("the organization's model fallbacks", () => {
     socket.close();
   }, 30_000);
 
+  it("refuses a key the provider rejects, and keeps a key in on a 401 its own check does not confirm", async () => {
+    const org = "org_fallbacks_verify";
+    const { stub, socket } = await setUp(org, "T0FBVRFY");
+    const call = as(org);
+    const answer = (verdict: string) => inside(stub, (instance) => (instance.verifyFallback = async () => verdict));
+
+    await answer("rejected");
+    const refused = await call("admin", "POST", "/anthropic", { kind: "api_key", key: KEY });
+    expect(refused.status).toBe(422);
+    expect((await refused.json<any>()).error.code).toBe("computer_org_fallback_rejected");
+    expect((await (await call("member", "GET")).json<any>()).fallbacks.anthropic).toEqual([]);
+
+    await answer("ok");
+    expect((await call("admin", "POST", "/anthropic", { kind: "api_key", key: KEY })).status).toBe(201);
+    const health = async () => (await (await call("member", "GET")).json<any>()).fallbacks.anthropic.map((f: { health: string }) => f.health);
+    const observe = (frame: object) => inside(stub, (instance) => instance.fallbackObserved(frame));
+    const keyOf = await modelKey("anthropic-key", { token: KEY });
+
+    // The provider still takes the key: the 401 was not its, and it keeps serving.
+    await observe({ key: keyOf, status: 401, body: '{"type":"error","error":{"type":"authentication_error","message":"x"}}' });
+    expect(await health()).toEqual(["serving"]);
+
+    // Now the provider rejects it too: invalid (once the minute since it passed is over).
+    await answer("rejected");
+    await inside(stub, (instance) => instance.fallbacks.passed.clear());
+    await observe({ key: keyOf, status: 401 });
+    expect(await health()).toEqual(["invalid"]);
+    socket.close();
+  }, 30_000);
+
+  it("runs an organization out of credits on its healthy fallback, and refuses it without one", async () => {
+    const org = "org_fallbacks_halted";
+    const { stub, socket } = await setUp(org, "T0FBHALT");
+    const call = as(org);
+    const admit = () =>
+      inside(stub, async (instance) => {
+        instance.admission = async () => ({ deliver: false, onPro: true, haltReason: null });
+        return instance.admitSpend({ sessionId: "cs_halted", originType: "api" });
+      });
+
+    expect(await admit()).toEqual({ refused: "You've used this month's Pro credits." });
+    expect((await call("admin", "POST", "/anthropic", { kind: "api_key", key: KEY })).status).toBe(201);
+    expect(await admit()).toBe(true);
+
+    // Its only fallback goes invalid: refused again.
+    await inside(stub, (instance) => (instance.verifyFallback = async () => "rejected"));
+    await inside(stub, async (instance) => instance.fallbackObserved({ key: await modelKey("anthropic-key", { token: KEY }), status: 401 }));
+    expect(await admit()).toEqual({ refused: "You've used this month's Pro credits." });
+    socket.close();
+  }, 30_000);
+
   it("moves an organization's single key from before work 164 to the top of the list", async () => {
     const org = "org_fallbacks_legacy";
     const { stub } = await setUp(org, "T0FBLEGACY");
@@ -205,5 +258,87 @@ describe("the organization's model fallbacks", () => {
       expect.objectContaining({ kind: "api_key", last4: "AAAA", health: "serving" }),
     ]);
     expect(await inside(stub, (instance) => instance.setting("orgModelKeySealed") ?? null)).toBeNull();
+  }, 30_000);
+
+  it("a subscription by a connect code: admins only, refused where codes can't add one, minted with its label where they can", async () => {
+    const org = "org_fallbacks_code";
+    const { stub, socket } = await setUp(org, "T0FBCODE");
+    const call = as(org);
+
+    expect((await call("member", "POST", "/openai/connect-code", {})).status).toBe(403);
+    // The public build mints no such code: the admin pastes a Claude setup token instead.
+    const unavailable = await call("admin", "POST", "/anthropic/connect-code", {});
+    expect(unavailable.status).toBe(404);
+    expect((await unavailable.json<any>()).error.code).toBe("not_available");
+
+    // Where the implementation can (the hosted overlay), the label is checked and the target handed over.
+    const mint = vi.fn(async () => ({ ok: true as const, code: "oc_ABCDEFGHJKMNPQRS", expiresAt: Date.now() + 600_000 }));
+    await inside(stub, (instance) => {
+      instance.access.codes.mintOrgFallback = mint;
+    });
+    expect((await (await call("member", "GET")).json<any>()).connect).toBe(true);
+    expect((await call("admin", "POST", "/openai/connect-code", { label: "x".repeat(61) })).status).toBe(422);
+    const minted = await call("admin", "POST", "/openai/connect-code", { label: "Team ChatGPT" });
+    expect(minted.status).toBe(200);
+    expect(await minted.json<any>()).toEqual({ code: "oc_ABCDEFGHJKMNPQRS", expiresAt: expect.any(String) });
+    expect(mint).toHaveBeenLastCalledWith("user_admin", { provider: "openai", label: "Team ChatGPT", addedBy: "admin person" });
+    await call("admin", "POST", "/anthropic/connect-code", {});
+    expect(mint).toHaveBeenLastCalledWith("user_admin", { provider: "anthropic", label: "Subscription 1", addedBy: "admin person" });
+    socket.close();
+  }, 30_000);
+
+  it("a ChatGPT login serves Codex threads on the chatgpt profile; a 401 asks for a refresh, a refused one fails over", async () => {
+    const org = "org_fallbacks_chatgpt";
+    const { stub, socket } = await setUp(org, "T0FBGPT");
+    const call = as(org);
+    const tokens = { accessToken: "chatgpt-access-1", refreshToken: "chatgpt-refresh-1", accountId: "acct_team", expiresAt: Date.now() + 3_600_000 };
+
+    // As the overlay's redeem adds it: through the object, which tells the sessions.
+    const added = await inside(stub, (instance) => instance.fallbackConnected("openai", () => instance.fallbacks.addChatgpt("Team ChatGPT", tokens, "admin person")));
+    expect(added).toMatchObject({ ok: true, fallback: { kind: "subscription", label: "Team ChatGPT", last4: "team", health: "serving", addedBy: "admin person" } });
+    const id = added.fallback.id;
+    expect((await call("admin", "POST", "/openai", { kind: "api_key", key: OPENAI })).status).toBe(201);
+
+    const route = () => inside(stub, (instance) => instance.orgCodexRoute());
+    const key = await chatgptFallbackKey(id);
+    expect(await route()).toEqual({ mode: "profile", profile: "chatgpt", vars: { token: "chatgpt-access-1", accountId: "acct_team" }, key });
+    const read = await (await call("member", "GET")).text();
+    for (const secret of [tokens.accessToken, tokens.refreshToken]) expect(read).not.toContain(secret);
+
+    // A refresh replaces the tokens under the same row and key.
+    expect(await inside(stub, (instance) => instance.fallbacks.updateChatgpt(id, { ...tokens, accessToken: "chatgpt-access-2", refreshToken: "chatgpt-refresh-2" }))).toBe(true);
+    expect(await route()).toMatchObject({ vars: { token: "chatgpt-access-2" }, key });
+    expect(await inside(stub, (instance) => instance.fallbacks.chatgptLogins())).toEqual([{ id, tokens: { ...tokens, accessToken: "chatgpt-access-2", refreshToken: "chatgpt-refresh-2" } }]);
+
+    const observe = (frame: object) => inside(stub, (instance) => instance.fallbackObserved(frame));
+    const health = async () => (await (await call("member", "GET")).json<any>()).fallbacks.openai.map((f: { health: string }) => f.health);
+
+    // With a refresher (hosted): a 401 goes to it, and nothing changes yet.
+    const unauthorized = vi.fn(async () => undefined);
+    await inside(stub, (instance) => {
+      instance.access.orgCodex = { expire: async () => undefined, unauthorized };
+    });
+    await observe({ key, status: 401 });
+    expect(unauthorized).toHaveBeenCalledWith(id);
+    expect(await health()).toEqual(["serving", "standby"]);
+
+    // A 429 limits it: the OpenAI key serves.
+    await observe({ key, status: 429, headers: { "retry-after": "120" } });
+    expect(await health()).toEqual(["limited", "serving"]);
+    expect(await route()).toMatchObject({ profile: "openai-key", vars: { token: OPENAI } });
+    await inside(stub, (instance) => instance.ctx.storage.sql.exec("UPDATE org_model_fallbacks SET limited_until = NULL WHERE id = ?", id));
+
+    // Without a refresher (the public build), or when the refresh is refused, it is invalid.
+    await inside(stub, (instance) => {
+      instance.access.orgCodex = undefined;
+    });
+    await observe({ key, status: 401 });
+    expect(await health()).toEqual(["invalid", "serving"]);
+    expect(await inside(stub, (instance) => instance.fallbacks.chatgptLogins())).toEqual([]);
+
+    // Removed while a refresh was out: the refresh finds nothing to update.
+    expect((await call("admin", "DELETE", `/${id}`)).status).toBe(204);
+    expect(await inside(stub, (instance) => instance.fallbacks.updateChatgpt(id, tokens))).toBe(false);
+    socket.close();
   }, 30_000);
 });

@@ -96,7 +96,9 @@ Two fields on the session say where you stand:
 
 ### Organization default
 
-`GET /settings` returns `{"settings":{"apiAccessDefault":"owner"}}`. `apiAccessDefault` is the access of new sessions started from the dashboard, opc or the API without `access`: `owner` (the default) or `org`. A session an agent starts takes the access of the session that started it. An organization admin changes it with `PATCH /settings` and `{"apiAccessDefault":"org"}`. Anyone else gets `403 admin_required`. Slack sessions keep their own default, set in Slack.
+`GET /settings` returns `{"settings":{"apiAccessDefault":"owner","slackFiles":"copy"}}`. `apiAccessDefault` is the access of new sessions started from the dashboard, opc or the API without `access`: `owner` (the default) or `org`. A session an agent starts takes the access of the session that started it. An organization admin changes it with `PATCH /settings` and `{"apiAccessDefault":"org"}`. Anyone else gets `403 admin_required`. Slack sessions keep their own default, set in Slack.
+
+`slackFiles` says what becomes of a file a person posts in Slack: `copy` (the default) or `link`. Under `copy`, when the agent takes the turn the file came with (it replies or calls a tool), the file is copied into the session's attachments and shows in the app; until then, and on a turn it lets pass, the app shows a link to the file in Slack. Under `link`, no file is copied and the link stays. A file of a message linked from elsewhere is never copied. An admin changes it with `PATCH /settings` and `{"slackFiles":"link"}`.
 
 ## Set aside
 

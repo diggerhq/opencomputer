@@ -5,10 +5,12 @@
 // writes the thread's `stand`, which only such a client reads. They go with legacy-projection.ts, on the date it names.
 
 import type { Origin } from "../../../api-objects/objects.js";
+import { appSurfaceNow } from "../../../ids/surface-ids.js";
 import { isPerson } from "../audience.js";
 import { parse } from "../parse-json.js";
 import { childrenOf, readSession, threadOfTrack, type SessionRec } from "../records.js";
 import { emptySummary, summaryOf, working } from "../summary.js";
+import { connectNew } from "../surfaces.js";
 import { isOwnSession, ownsSession, seesSession } from "../who-may.js";
 import { byFor, isSid, isStr, isTid, optStr } from "./args.js";
 import { Changes } from "./changes.js";
@@ -85,6 +87,8 @@ const trackCreate: MutationFn = (tx, p, args, { person }) => {
     summary: emptySummary({}, null),
     ...(w ? { audience: w.audience } : {}),
   });
+  // Its surfaces are `app` alone, as an agent's thread's are (surfaces.ts `newSurfaces`): its id is given here, so its row too.
+  connectNew(tx, made.id, [appSurfaceNow(made.id)]);
   tx.start(made.id, { firstInput: lines.join("\n\n") });
   tx.sendAccess(made.id);
   tx.owe({ group: `usage:${made.id}`, call: "usage.created", body: { sessionId: made.id, createdAt: tx.now } });
