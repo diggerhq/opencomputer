@@ -562,6 +562,7 @@ export default defineConfig({
           "test/git-deploy.test.ts",
             "test/automation-repository.test.ts",
             "test/computer-memory-repository.test.ts",
+            "test/thread-history.test.ts",
             "test/github-credential.test.ts",
             "test/slack-progress.test.ts",
             "test/slack-manifest.test.ts",

@@ -1,4 +1,4 @@
-import type { OpRow, ProposalRow, Row, ServerFrame, SessionRow } from '@opencomputer/sdk/computer'
+import type { HighlightRow, OpRow, ProposalRow, Row, ServerFrame, SessionRow } from '@opencomputer/sdk/computer'
 
 // The person's actor in the demo host (work 182): what is sent Elsewhere is placed by a word or two of
 // it, and the feed says where, as the server's `route` op does. Nothing here is a rule of the server.
@@ -30,10 +30,11 @@ export function demoActor(o: {
   let version = FIRST
   let at = o.feed.to
   const ops = new Map<string, OpRow>()
+  const marks = new Map((o.feed.rows as Row[]).filter((r): r is HighlightRow => r.kind === 'highlight').map((r) => [r.id, r]))
   const sessions = new Map((o.feed.rows as Row[]).filter((r): r is SessionRow => r.kind === 'session').map((r) => [r.id, r]))
-  const push = (rows: Row[]) => {
+  const push = (rows: Row[], gone: { kind: Row['kind']; id: string }[] = []) => {
     const to = `f1.${version}`
-    o.emit({ t: 'feed', from: at, to, rows, gone: [], version })
+    o.emit({ t: 'feed', from: at, to, rows, gone, version })
     at = to
   }
   const next = () => ++version
@@ -106,6 +107,22 @@ export function demoActor(o: {
       if (read && method === 'PUT') {
         const v = next()
         queueMicrotask(() => push([{ kind: 'read', id: read[1], version: v, member: ME, sessionId: read[1], readSeq: Number(body.seq) }]))
+        return { version: v }
+      }
+      const mark = /^\/work\/highlights\/(.+)$/.exec(path)
+      if (mark && method === 'PUT') {
+        const v = next()
+        const { sid, seq, passage, on } = body as { sid: string; seq: number; passage: string; on: boolean }
+        const have = [...marks.values()].find((h) => h.sessionId === sid && h.atSeq === seq && h.passage === passage)
+        if (!on && have) {
+          marks.delete(have.id)
+          queueMicrotask(() => push([], [{ kind: 'highlight', id: have.id }]))
+        }
+        if (on && !have) {
+          const row: HighlightRow = { kind: 'highlight', id: mark[1], version: v, sessionId: sid, atSeq: seq, passage, by: `user:${ME}`, createdAt: new Date().toISOString() }
+          marks.set(row.id, row)
+          queueMicrotask(() => push([row]))
+        }
         return { version: v }
       }
       if (path === '/work/say') {

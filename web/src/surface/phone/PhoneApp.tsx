@@ -29,7 +29,7 @@ export function PhoneFrame({ root, children }: { root: RefObject<HTMLElement | n
   return <div className="relative flex h-full flex-col">{children}</div>
 }
 
-export function PhoneApp({ account, me }: { account?: ReactNode; me?: ReactNode }) {
+export function PhoneApp({ me }: { me?: ReactNode }) {
   const surface = useSurface()
   const loc = useShown()
   const ready = useS((s) => s.ready)
@@ -56,7 +56,7 @@ export function PhoneApp({ account, me }: { account?: ReactNode; me?: ReactNode 
           <Foot>{need ? <AnswerBox need={need} from={from} /> : <NewBox focus={loc.start} />}</Foot>
         </>
       )}
-      <PhoneDrawer open={loc.pane === 'threads'} account={account} me={me} />
+      <PhoneDrawer open={loc.pane === 'threads'} me={me} />
       </div>
     </PhoneContext.Provider>
   )

@@ -47,6 +47,10 @@ function without<T>(r: Record<string, T>, key: string): Record<string, T> {
   return next
 }
 
+// A thread, or a place in it, as a link names it.
+type Place = Partial<Pick<Location, 'thread' | 'at' | 'call' | 'q'>>
+const escaped = (t: string) => t.replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`)
+
 export type Surface = ReturnType<typeof createSurface>
 
 const samePlace = (a: Location, b: Location) => (Object.keys(NOWHERE) as (keyof Location)[]).every((k) => k === 'pane' || a[k] === b[k])
@@ -62,7 +66,7 @@ export function createSurface(o: SurfaceOptions) {
     // Only what is kept now: what a release with tracks kept (layouts, track tabs) is dropped.
     kept = Object.fromEntries(KEPT.filter((k) => k in all).map((k) => [k, all[k]]))
     // A place kept before threads had anchors has none.
-    if (kept.loc) kept.loc = { ...NOWHERE, ...kept.loc, at: null, call: null }
+    if (kept.loc) kept.loc = { ...NOWHERE, ...kept.loc, at: null, call: null, q: null }
   } catch {
     // A cache that does not parse is dropped.
   }
@@ -90,7 +94,8 @@ export function createSurface(o: SurfaceOptions) {
     doneNext: undefined,
     missing: {},
     unopened: {},
-    arrive: here.thread && (here.at !== null || here.call) ? { sid: here.thread, at: here.at, call: here.call, n: 1 } : null,
+    arrive: here.thread && (here.at !== null || here.call) ? { sid: here.thread, at: here.at, call: here.call, q: here.q, n: 1 } : null,
+    find: null,
     scope: null,
     stale: false,
     device: null,
@@ -291,15 +296,16 @@ export function createSurface(o: SurfaceOptions) {
   // again from the list is at its end.
   const arriving = (loc: Location, to?: Landing): Partial<State> =>
     loc.thread && (loc.at !== null || loc.call || to)
-      ? { arrive: { ...to, sid: loc.thread, at: loc.at, call: loc.call, n: (get().arrive?.n ?? 0) + 1 } }
+      ? { arrive: { ...to, sid: loc.thread, at: loc.at, call: loc.call, q: loc.q, n: (get().arrive?.n ?? 0) + 1 } }
       : get().arrive
         ? { arrive: null }
         : {}
   function go(loc: Location, opt?: { replace?: boolean; started?: boolean; to?: Landing }) {
     const s = get()
     // Picked in the list over it, the place is there already.
-    if (s.loc.pane === 'threads' && samePlace(loc, { ...s.loc, at: null, call: null })) return closePane()
+    if (s.loc.pane === 'threads' && samePlace(loc, { ...s.loc, at: null, call: null, q: null })) return closePane()
     const change: Partial<State> = { loc, ...arriving(loc, opt?.to) }
+    if (s.find && s.find.sid !== loc.thread) change.find = null
     // A device shown in the side column belongs to the page it was opened on.
     if (s.device && s.device.page !== loc.thread) change.device = null
     if (s.doc && s.doc !== loc.thread) change.doc = null
@@ -530,7 +536,7 @@ export function createSurface(o: SurfaceOptions) {
     const here = get().loc.thread
     if (here) await recall(here)
     if (closed) return
-    stops.push(client.feed(['session', 'need', 'note', 'arrangement', 'result', 'proposal', 'doc', 'read', 'pref', 'machine', 'op']).subscribe(onFrame))
+    stops.push(client.feed(['session', 'need', 'note', 'highlight', 'arrangement', 'result', 'proposal', 'doc', 'read', 'pref', 'machine', 'op']).subscribe(onFrame))
     stops.push(client.pending().subscribe((pending) => recompose({ pending })))
     stops.push(client.attachments().subscribe(onAttachments))
     stops.push(client.failures.subscribe(onFailure))
@@ -571,6 +577,7 @@ export function createSurface(o: SurfaceOptions) {
     set({ loc })
     if (!host.location.back?.()) host.location.set(loc, { replace: true })
   }
+  const linkOf = (loc: Place): string | null => (host.link && loc.thread ? host.link({ ...NOWHERE, ...loc }) : null)
   const titleOf = (sid: string) => get().rows.session.get(sid)?.title || 'the thread'
 
   // A message typed in this composer starts a thread: home's box unless it is sent to a thing, and the palette's.
@@ -578,9 +585,10 @@ export function createSurface(o: SurfaceOptions) {
 
   const actions = {
     // -- going places (only ever on the person's click, R22) --
-    // `at`: the place in it to land on (a need's anchor), scrolled to and marked. `to`: what stands above the box there.
-    openThread(sid: string, at?: { at: number | null; call: string | null }, to?: Landing) {
-      go({ ...NOWHERE, thread: sid, at: at?.at ?? null, call: at?.call ?? null }, { to })
+    // `at`: the place in it to land on (a need's anchor, a passage), scrolled to and marked. `to`: what stands
+    // above the box there.
+    openThread(sid: string, at?: { at: number | null; call: string | null; q?: string | null }, to?: Landing) {
+      go({ ...NOWHERE, thread: sid, at: at?.at ?? null, call: at?.call ?? null, q: at?.q ?? null }, { to })
     },
     // Home, its box focused when `start`.
     openHome(start = false) {
@@ -628,7 +636,7 @@ export function createSurface(o: SurfaceOptions) {
     },
     closeResult() {
       const s = get()
-      if (s.loc.result) go({ ...s.loc, at: null, call: null, result: null })
+      if (s.loc.result) go({ ...s.loc, at: null, call: null, q: null, result: null })
     },
     closeDevice() {
       set({ device: null })
@@ -691,22 +699,50 @@ export function createSurface(o: SurfaceOptions) {
     setPalette(palette: boolean) {
       set({ palette })
     },
+    // Opens the find bar in the open thread, or puts the caret back in it.
+    openFind(q?: string) {
+      const sid = get().loc.thread
+      if (!sid) return
+      const was = get().find
+      set({ find: { sid, q: q ?? was?.q ?? '', n: (was?.n ?? 0) + 1 } })
+    },
+    closeFind() {
+      set({ find: null })
+    },
     setKeysSheet(keysSheet: boolean) {
       set({ keysSheet })
     },
     toast,
     dismissToast,
-    // The address of a thread, for a person or an agent. It grants nothing.
+    // The address of a thread or a place in it, for a person or an agent. It grants nothing.
     canLink: !!host.link,
-    copyLink(loc: Partial<Pick<Location, 'thread' | 'at' | 'call'>>) {
-      if (!host.link || !loc.thread) return
-      navigator.clipboard.writeText(host.link({ ...NOWHERE, ...loc })).then(
+    linkOf,
+    // The clipboard has the address, and, for a box that takes rich text, the thread's name linked to it.
+    copyLink(loc: Place) {
+      const url = linkOf(loc)
+      if (!url || !loc.thread) return
+      const name = titleOf(loc.thread)
+      const plain = () => navigator.clipboard.writeText(url)
+      const rich = () =>
+        navigator.clipboard.write([
+          new ClipboardItem({
+            'text/plain': new Blob([url], { type: 'text/plain' }),
+            'text/html': new Blob([`<a href="${escaped(url)}">${escaped(name)}</a>`], { type: 'text/html' }),
+          }),
+        ])
+      const copied = typeof ClipboardItem === 'undefined' ? plain() : rich().catch(plain)
+      copied.then(
         () => {
-          toast({ text: 'Link copied' })
+          toast({ text: `Link copied: ${name}` })
           trackLinkCopied('thread', loc.thread ?? undefined)
         },
         () => toast({ text: 'Could not copy the link', tone: 'error' }),
       )
+    },
+
+    // A passage of a message, marked or no longer (work 194): the thread keeps it, for everyone who reads it.
+    highlight(sid: string, seq: number, passage: string, on: boolean) {
+      mutate('highlight.set', { highlightId: makeId('hl'), sid, seq, passage, on })
     },
 
     // -- talking --

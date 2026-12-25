@@ -12,6 +12,7 @@ import { FEED_KINDS, FEED_TABLES, type FeedTable } from "./schema.js";
 import { isPerson } from "./audience.js";
 import { crockfordId } from "../../ids/crockford.js";
 import { began, unanswered, waitedFor } from "./actor.js";
+import { linksOwed } from "./links.js";
 import { closeNeeds, dismissedNotice, replyNotice, takeDismissed } from "./needs.js";
 import { forClient, rowOf } from "./feed-rows.js";
 import { LEGACY_KINDS, LEGACY_SESSION_WHERE, legacyCounts, legacyTables, project, projectGone } from "./legacy-projection.js";
@@ -48,6 +49,7 @@ function snapshotWhere(table: FeedTable, now: number, legacy: boolean): { sql: s
     case "op":
       // A message sent elsewhere that is not delivered yet is always there: its receipt is the only way to it.
       return { sql: `(((session_id IS NULL OR session_id NOT IN ${earlier}) AND at > ?) OR (name = 'route' AND json_extract(args, '$.state') IN ('asking', 'confirm')))`, args: [now - DAY_MS] };
+    // `highlight` too: a thread in Earlier is opened by a query that reads its session and results alone, and what was marked in it must still show.
     default:
       return { sql: "1", args: [] };
   }
@@ -324,6 +326,7 @@ export function acceptSummary(sql: Sql, now: number, pub: SummaryPub): { accepte
     }
     // rule:activity: what happens in a thread brings it, and the open threads above it, back from Earlier (5.9).
     if (any) {
+      linksOwed(tx, s.id);
       for (const t of chainOf(sql, readSession(sql, s.id)!)) {
         if (t.earlier_at === null || (t.id !== s.id && t.done_at !== null)) continue;
         sql.exec("UPDATE session SET earlier_at = NULL WHERE id = ?", t.id);

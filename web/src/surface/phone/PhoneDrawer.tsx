@@ -13,7 +13,7 @@ import { ON_PANE, PANE_WIDTH, paneMoves, scrimMoves } from './pane'
 // The sidebar of the wide layout, tucked away (work 195): it slides in from the left over home or a
 // thread. A tap beside it, a swipe or back puts it away. What is pressed most, Home and New, is at its
 // foot, under the thumb; the account, which hardly ever is, at its head.
-export function PhoneDrawer({ open, account, me }: { open: boolean; account?: ReactNode; me?: ReactNode }) {
+export function PhoneDrawer({ open, me }: { open: boolean; me?: ReactNode }) {
   const surface = useSurface()
   const ready = useS((s) => s.ready)
   const offline = useS((s) => s.status === 'offline')
@@ -31,7 +31,6 @@ export function PhoneDrawer({ open, account, me }: { open: boolean; account?: Re
         className={cn('bg-sidebar absolute inset-y-0 left-0 z-20 flex flex-col pt-[env(safe-area-inset-top)] select-none', PANE_WIDTH, paneMoves('threads', open))}
       >
         <div className="text-muted-foreground text-meta flex h-12 flex-none items-center gap-1 pr-1 pl-3">
-          {account}
           {me ??
             (name && (
               <span className="flex min-w-0 items-center gap-2">

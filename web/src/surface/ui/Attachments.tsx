@@ -1,4 +1,4 @@
-import { useContext, useEffect, useState, type ReactNode } from 'react'
+import { useContext, useEffect, useRef, useState, type MouseEventHandler, type ReactNode } from 'react'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog'
 import { cn } from '@/lib/utils'
@@ -7,6 +7,7 @@ import type { ItemAttachment } from '../store/transcript'
 import { formatBytes, isImage, SessionContext } from './attachment-rules'
 import { fileView } from './file-state'
 import { I } from './icons'
+import { Tip } from './Tip'
 import { useRow } from './use-row'
 
 // Files on messages (work 126): the chips under a composer while they upload,
@@ -88,6 +89,36 @@ export function DraftChip({ id, draftKey }: { id: string; draftKey: string }) {
 
 // `ids`: the draft's, of which only those the client still holds are drawn
 // (one sent or dropped elsewhere leaves an id behind).
+// The paperclip under a composer.
+export function AttachButton({ onFiles, className, onMouseDown }: {
+  onFiles: (files: FileList | null) => void
+  className?: string
+  onMouseDown?: MouseEventHandler
+}) {
+  const input = useRef<HTMLInputElement>(null)
+  return (
+    <>
+      <input
+        ref={input}
+        type="file"
+        multiple
+        className="hidden"
+        aria-hidden
+        tabIndex={-1}
+        onChange={(e) => {
+          onFiles(e.target.files)
+          e.target.value = ''
+        }}
+      />
+      <Tip label="Attach files">
+        <Button variant="ghost" size="icon-sm" className={cn('text-muted-foreground', className)} aria-label="Attach files" onMouseDown={onMouseDown} onClick={() => input.current?.click()}>
+          {I.attach}
+        </Button>
+      </Tip>
+    </>
+  )
+}
+
 export function DraftChips({ draftKey, ids }: { draftKey: string; ids: string[] }) {
   const held = useS((s) => s.attachments)
   const shown = ids.filter((id) => held.some((a) => a.id === id))

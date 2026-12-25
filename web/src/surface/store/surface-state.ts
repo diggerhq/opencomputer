@@ -105,7 +105,9 @@ export interface State extends Kept {
   // shown as not opened, with Try again.
   unopened: Record<string, true>
   // The last arrival at a place in a thread: the page scrolls there and marks it, once per `n`.
-  arrive: ({ sid: string; at: number | null; call: string | null; n: number } & Landing) | null
+  arrive: ({ sid: string; at: number | null; call: string | null; q: string | null; n: number } & Landing) | null
+  // Finding in the open thread (work 193): the words; `n` moves when ⌘F asks for the bar again.
+  find: { sid: string; q: string; n: number } | null
   // Home's box sends to this thing, not to a new thread.
   scope: string | null
   // The device shown in a thread page's side column, in place of its sections: the page's id and the device's session.
