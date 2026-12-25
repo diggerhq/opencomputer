@@ -16,7 +16,7 @@ function setup(summary: string | null | 'fails' = null) {
     call: async (method: string, path: string, o?: { body?: unknown }) => {
       sent.push([method, path, o?.body]);
       if (method === 'GET' && summary === 'fails') throw new Error('no answer');
-      return method === 'GET' ? row : {};
+      return method === 'GET' ? { session: row } : {};
     },
   };
   const work: Work = { api: api as never, session: () => ({ id: 'cs_1' }), role: () => null };
@@ -44,12 +44,22 @@ describe('the reminder to keep the summary', () => {
     expect(await page.reminder('Hello.')).toContain('no summary');
   });
 
-  it('lets a turn end that only talked, that kept it, or whose work was a subagent’s or finding a tool', async () => {
+  it('asks a turn that only talked: a decision changes where the thread stands too', async () => {
+    const { page } = setup('Moving the sidebar.');
+    page.event(said);
+    expect(await page.reminder('Then we drop it.')).toContain('Moving the sidebar.');
+  });
+
+  it('lets a turn end that kept it after its work, whatever it then said of the work', async () => {
     const { page, edit } = setup('Moving the sidebar.');
-    page.event(said), page.event(ran('ToolSearch')), page.event(ran('mcp__calvin__page_read')), page.event(ran('Bash', 'p1'));
-    expect(await page.reminder('Yes.')).toBeUndefined();
-    page.event(ran('Bash')), await edit({});
+    page.event(ran('Bash')), await edit({}), page.event(ran('mcp__calvin__mark_ready')), page.event(ran('Bash', 'p1')), page.event(said);
     expect(await page.reminder('Done.')).toBeUndefined();
+  });
+
+  it('asks a turn that wrote it first and then worked', async () => {
+    const { page, edit } = setup('Moving the sidebar.');
+    await edit({ summary: 'Now the export.' }), page.event(ran('Bash')), page.event(said);
+    expect(await page.reminder('Done.')).toContain('Now the export.');
   });
 
   it('never asks about a message that was not for the agent, or when it cannot tell', async () => {
