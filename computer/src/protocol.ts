@@ -317,6 +317,9 @@ export interface GitHubToken {
   /** The automations or memory repository's git remote, without credentials, and its basic-auth user (kind 'automation-repo', 'memory-repo'). */
   remoteUrl?: string;
   username?: string;
+  /** A thread's history object in the organization's Tigris bucket, presigned (kind 'thread-history', work 183); `token` is empty. */
+  putUrl?: string;
+  getUrl?: string;
 }
 
 /**
@@ -324,7 +327,7 @@ export interface GitHubToken {
  * key), or pushing to the organization's automations repository (work 067)
  * or its memory repository (Agent Memory Repo, work 170).
  */
-export type TokenKind = 'github' | 'opencomputer' | 'automation-repo' | 'memory-repo';
+export type TokenKind = 'github' | 'opencomputer' | 'automation-repo' | 'memory-repo' | 'thread-mirror' | 'thread-history';
 
 // ---------------------------------------------------------------- gateway ⇄ host
 
@@ -340,7 +343,7 @@ export type HostToGateway =
    */
   | { t: 'disk'; totalBytes: number; freeBytes: number }
   /** A GitHub token for git/gh inside a session (credential helper → host → gateway). */
-  | { t: 'token'; id: string; sessionKey?: string; repos?: string[]; kind?: TokenKind }
+  | { t: 'token'; id: string; sessionKey?: string; repos?: string[]; kind?: TokenKind; history?: string }
   /** Session `from` asks its person for a secret; answered by `secret-asked`. */
   | { t: 'secret-request'; id: string; from: string; req: SecretRequest }
   /** Session `from` asks its person to grant it a connection (work 080); answered by `connection-asked`. */

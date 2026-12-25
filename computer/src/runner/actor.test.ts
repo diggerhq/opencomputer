@@ -27,7 +27,7 @@ const rig = (role: 'actor' | null, replies: Record<string, unknown> = {}) => {
 
 describe("a person's actor", () => {
   it('has its own tools and no other; a thread has none of them', () => {
-    expect(rig('actor').tools.map((t) => t.name)).toEqual(['send', 'work_edit', 'list_work', 'read_thread']);
+    expect(rig('actor').tools.map((t) => t.name)).toEqual(['send', 'work_edit', 'list_work', 'read_thread', 'links']);
     expect(rig(null).tools.map((t) => t.name)).not.toContain('work_edit');
   });
 

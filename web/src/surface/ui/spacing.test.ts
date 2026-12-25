@@ -27,4 +27,10 @@ describe('the space above a row', () => {
     for (const prev of ['agent', 'work', 'line'] as const)
       expect(gapAbove(undefined, 'user')).toBe(gapAbove(prev, 'user'))
   })
+
+  it('leaves room under a message for the icons that show there (MsgActs, 12px)', () => {
+    for (const prev of ['agent', 'user'] as const)
+      for (const row of KINDS)
+        expect(gapAbove(prev, row)).toBeGreaterThanOrEqual(12)
+  })
 })

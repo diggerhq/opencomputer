@@ -12,6 +12,7 @@ import { FEED_KINDS, FEED_TABLES, type FeedTable } from "./schema.js";
 import { isPerson } from "./audience.js";
 import { crockfordId } from "../../ids/crockford.js";
 import { began, unanswered, waitedFor } from "./actor.js";
+import { linksOwed } from "./links.js";
 import { closeNeeds, dismissedNotice, replyNotice, takeDismissed } from "./needs.js";
 import { forClient, rowOf } from "./feed-rows.js";
 import { LEGACY_KINDS, LEGACY_SESSION_WHERE, legacyCounts, legacyTables, project, projectGone } from "./legacy-projection.js";
@@ -325,6 +326,7 @@ export function acceptSummary(sql: Sql, now: number, pub: SummaryPub): { accepte
     }
     // rule:activity: what happens in a thread brings it, and the open threads above it, back from Earlier (5.9).
     if (any) {
+      linksOwed(tx, s.id);
       for (const t of chainOf(sql, readSession(sql, s.id)!)) {
         if (t.earlier_at === null || (t.id !== s.id && t.done_at !== null)) continue;
         sql.exec("UPDATE session SET earlier_at = NULL WHERE id = ?", t.id);

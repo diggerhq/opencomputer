@@ -865,9 +865,10 @@ const ItemView = memo(function ItemView({ item }: { item: Item }) {
 const pointable = (item: Item) =>
   (item.kind === 'agent' && !item.streaming) || (item.kind === 'user' && !item.state)
 
-// What can be done with a whole message, at its corner while the pointer is on it. Nothing shows at
-// rest. A phone has no hover: there a passage is selected.
-function MsgActs({ sid, mine }: { sid: string; mine: boolean }) {
+// What can be done with a whole message, under its end while the pointer is on it: in the space before
+// the next one, the only place no line of text can reach. Nothing shows at rest. A phone has no hover:
+// there a passage is selected.
+function MsgActs({ sid }: { sid: string }) {
   const surface = useSurface()
   const ref = useRef<HTMLDivElement>(null)
   const target = (): Target | null => {
@@ -885,9 +886,9 @@ function MsgActs({ sid, mine }: { sid: string; mine: boolean }) {
       data-msg-acts
       data-nocopy=""
       className={cn(
-        // Over the empty end of the first line; beside a message of the person's, or on its end when it fills the width.
-        mine ? 'top-1.5 left-[min(100%+4px,100cqw-54px)]' : '-top-0.5 left-[min(36.5rem,100%-4.75rem)]',
-        'bg-background invisible absolute z-[1] flex items-center rounded-md opacity-0 transition-opacity delay-75 duration-100 group-hover/msg:visible group-hover/msg:opacity-100 has-focus-visible:visible has-focus-visible:opacity-100 [@media(hover:none)]:hidden',
+        // As high as the least space under a message (see gapAbove); the first icon's ink stands under the text's edge.
+        // As wide as the message, so a pointer on its way there from anywhere in it does not lose them.
+        'invisible absolute top-full right-0 -left-[5px] flex h-3 items-center opacity-0 transition-opacity delay-75 duration-100 group-hover/msg:visible group-hover/msg:opacity-100 has-focus-visible:visible has-focus-visible:opacity-100 [@media(hover:none)]:hidden',
       )}
     >
       <MessageActs sid={sid} target={target} />
@@ -1296,10 +1297,8 @@ function Transcript(props: {
                     data-index={it.index}
                     data-row-key={row.key}
                     data-msg={row.item && pointable(row.item) ? row.item.key : undefined}
-                    className={cn(
-                      'absolute top-0 left-0 flex w-full flex-col',
-                      row.item?.kind === 'user' && '@container',
-                    )}
+                    // Over the next row while pointed at: its acts stand in that row's space.
+                    className="absolute top-0 left-0 flex w-full flex-col hover:z-[1] has-focus-visible:z-[1]"
                     data-arrived={flash === row.key || undefined}
                     style={{ paddingTop: row.gap, transform: `translateY(${it.start}px)` }}
                   >
@@ -1313,7 +1312,7 @@ function Transcript(props: {
                         )}
                       >
                         <ItemView item={row.item} />
-                        {pointable(row.item) && <MsgActs sid={sid} mine={row.item.kind === 'user'} />}
+                        {pointable(row.item) && <MsgActs sid={sid} />}
                       </div>
                     ) : (
                       <DayLine at={row.day!} fresh={leftDock.has(row.key.slice(4))} />
