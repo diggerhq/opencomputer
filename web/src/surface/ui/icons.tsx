@@ -36,6 +36,13 @@ import {
 // The surface's icons, at the sizes it shows them.
 
 const ic = 'size-3.5'
+
+// What is done with a passage, a message or a thread (work 194), drawn as one set: one light line.
+const act = (d: string) => (
+  <svg viewBox="0 0 16 16" className="size-4" fill="none" stroke="currentColor" strokeWidth={1.3} strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+    <path d={d} />
+  </svg>
+)
 export const I = {
   pr: <GitPullRequest className={ic} />,
   files: <FileDiff className={ic} />,
@@ -69,4 +76,8 @@ export const I = {
   expand: <Maximize2 className={ic} />,
   file: <File className={ic} />,
   download: <Download className={ic} />,
+  link: act('M6.7 9.3a2.6 2.6 0 0 0 3.7 0l2.3-2.3a2.6 2.6 0 0 0-3.7-3.7l-.9.9M9.3 6.7a2.6 2.6 0 0 0-3.7 0L3.3 9a2.6 2.6 0 0 0 3.7 3.7l.9-.9'),
+  look: act('M13.5 2.5 7.25 8.75M13.5 2.5 9.6 13.4 7.25 8.75 2.6 6.4z'),
+  // A highlight is its colour.
+  swatch: <span className="bg-mark ring-mark-edge block size-3 rounded-full ring-1 ring-inset" />,
 }

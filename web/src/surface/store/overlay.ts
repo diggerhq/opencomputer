@@ -86,6 +86,14 @@ const TABLE: { [N in MutationName]: Apply<N> } = {
     for (const n of [...d.all('need')]) if (set.has(n.sessionId)) d.delete('need', n.id)
     for (const n of [...d.all('note')]) if (set.has(n.sessionId)) d.delete('note', n.id)
     for (const p of [...d.all('proposal')]) if (set.has(p.target)) d.delete('proposal', p.id)
+    for (const h of [...d.all('highlight')]) if (set.has(h.sessionId)) d.delete('highlight', h.id)
+  },
+  // One row per passage, found by its place and words, as the server finds it.
+  'highlight.set': (d, a, c) => {
+    const have = [...d.all('highlight')].find((h) => h.sessionId === a.sid && h.atSeq === a.seq && h.passage === a.passage)
+    if (!a.on) return have && d.delete('highlight', have.id)
+    if (!have)
+      d.set({ kind: 'highlight', id: a.highlightId, version: 0, sessionId: a.sid, atSeq: a.seq, passage: a.passage, by: `user:${c.me}`, createdAt: iso(c) })
   },
   // Tracks are gone (design 026): nothing here sends these.
   'track.create': nothing,

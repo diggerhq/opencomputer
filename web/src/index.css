@@ -121,6 +121,8 @@
   --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
 
   /* Session lifecycle status (solid = dot/icon/text; -bg = badge tint) */
+  --color-mark: var(--mark);
+  --color-mark-edge: var(--mark-edge);
   --color-status-running: var(--status-running);
   --color-status-running-bg: var(--status-running-bg);
   --color-status-stopped: var(--status-stopped);
@@ -623,4 +625,41 @@ html:has(.surface) * {
     #000 calc(100% - var(--edge)),
     transparent
   );
+}
+
+/* A highlighted passage (work 194, surface PassageMarks.tsx): a highlighter's wash, warm and faint.
+   It is read through, and is not the selection's blue. */
+:root {
+  --mark: #f3d277;
+  --mark-edge: rgb(120 84 0 / 0.22);
+}
+.dark {
+  --mark: #cf9f2e;
+  --mark-edge: rgb(255 255 255 / 0.16);
+}
+::highlight(point) {
+  background-color: rgb(244 200 74 / 0.3);
+}
+.dark ::highlight(point) {
+  background-color: rgb(234 179 8 / 0.24);
+}
+[data-point-open] [data-msg-acts] {
+  display: none;
+}
+/* Arriving at a passage by a link: it shows itself once, then rests. */
+.point-pulse {
+  position: absolute;
+  pointer-events: none;
+  border-radius: 3px;
+  background-color: rgb(250 190 30 / 0.42);
+  animation: point-pulse 2s ease-out forwards;
+}
+@keyframes point-pulse {
+  0%,
+  25% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+  }
 }

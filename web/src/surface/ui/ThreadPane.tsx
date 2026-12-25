@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { derive, type ResultRow } from '@opencomputer/sdk/computer'
 import { Button } from '@/components/ui/button'
+import { Kbd } from '@/components/ui/kbd'
 import { SlackMark } from '@/components/slack-mark'
 import { cn } from '@/lib/utils'
 import { useConversation, useS, useSurface, useThread } from '../hooks'
@@ -17,6 +18,8 @@ import { Mk } from './Mark'
 import { Tip } from './Tip'
 import { Composer } from './Composer'
 import { NewThread } from './NewThread'
+import { HighlightBar } from './HighlightBar'
+import { PassageMarks } from './PassageMarks'
 import { Receipts } from './Receipts'
 import type { MenuItem } from './MenuButton'
 import { BackToList } from './BackToList'
@@ -330,7 +333,9 @@ export function ThreadPane({ sid }: { sid: string }) {
   }
 
   const pane = (
-    <div className={cn(IN, side && 'flex-1')} data-pane="thread">
+    <div className={cn(IN, side && 'flex-1')} data-pane="thread" data-highlight={sid}>
+      <HighlightBar sid={sid} />
+      <PassageMarks sid={sid} />
       {dialog}
       <div
         className={cn(
@@ -412,6 +417,26 @@ export function ThreadPane({ sid }: { sid: string }) {
           </Tip>
         )}
         {listHidden && <NewThread className="max-[700px]:h-9" />}
+        {surface.canLink && (
+          <Tip
+            label={
+              <>
+                Copy link<Kbd>⌘⇧L</Kbd>
+              </>
+            }
+          >
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              // On a phone the ⋯ menu has it: the title needs the room.
+              className="text-muted-foreground max-[700px]:hidden"
+              aria-label="Copy link to this thread"
+              onClick={() => surface.copyLink({ thread: sid })}
+            >
+              {I.link}
+            </Button>
+          </Tip>
+        )}
         <InspectLink sid={sid} call={arrived?.call} seq={arrived?.at} />
       </div>
       {thread.results.length > 0 && (

@@ -34,6 +34,7 @@ const CODES: Record<string, string> = {
   attachment_not_ready: 'a file had not finished uploading',
   attachment_not_found: 'a file is no longer here',
   attachment_lost: 'the upload of a file was interrupted',
+  too_many_highlights: 'this thread has as many highlights as it can hold',
   too_many_attachments: 'a message can carry at most 10 files',
 }
 
@@ -73,6 +74,7 @@ const SAID: Partial<Record<string, string>> = {
   'thread.rename': 'Could not rename it',
   'track.create': 'Could not make the track',
   'doc.save': 'Could not save the Doc',
+  'highlight.set': 'Could not change the highlight',
   undo: 'Could not undo that',
   say: 'Your message was not sent',
   'route.confirm': 'Your message was not sent',

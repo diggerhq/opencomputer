@@ -411,6 +411,13 @@ const messageKey = (e: ApiEvent): string => {
   return typeof id === 'string' ? id : (e.turnId ?? e.id)
 }
 
+/** The key the message of event `e` is drawn under; null for an event that is not a message. */
+export function messageKeyOf(e: ApiEvent): string | null {
+  if (e.type === 'message.received') return messageKey(e)
+  if (e.type === 'message.completed') return str((e.data as Record<string, unknown> | undefined)?.blockId) ?? e.id
+  return null
+}
+
 // The person's own messages that no event shows yet: queued here, waiting in
 // the session's inbox, or refused by the host (spec 40.2, steps 6 and 7).
 // `attachments`: the client's pending files, for how far a message's uploads are.
@@ -570,6 +577,9 @@ export function anchorKey(items: readonly Item[], events: readonly ApiEvent[], a
         ? events.find((x) => str((x.data as Record<string, unknown> | undefined)?.callId) === call)
         : undefined
   if (!e) return null
+  // A message is itself, wherever it is drawn: one the agent read later is not where it was sent.
+  const said = messageKeyOf(e)
+  if (said && e.seq === at && items.some((i) => i.key === said)) return said
   const c = str((e.data as Record<string, unknown> | undefined)?.callId)
   const k = c ? holding(c) : null
   if (k) return k

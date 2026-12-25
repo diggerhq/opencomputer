@@ -27,4 +27,18 @@ describe('overlay', () => {
     expect(both.session.get(SID)?.page).toMatchObject({ summary: 'Where it stands.', replies: [] })
     expect(both.session.get(SID)?.page?.hiddenAt).toBeTruthy()
   })
+
+  it('highlights a passage once, and takes it away by its words', () => {
+    const set = (highlightId: string, on: boolean) => ({
+      key: `${highlightId}${on}`,
+      kind: 'mutation' as const,
+      name: 'highlight.set' as const,
+      args: { highlightId, sid: SID, seq: 6, passage: 'open it again', on },
+      at: 0,
+    })
+    const rows = { ...emptyRows(), session: new Map([[SID, session]]) }
+    const marked = overlay(rows, [set('hl_1', true), set('hl_2', true)], 'usr_me')
+    expect([...marked.highlight.values()]).toMatchObject([{ id: 'hl_1', sessionId: SID, atSeq: 6, passage: 'open it again' }])
+    expect(overlay(rows, [set('hl_1', true), set('hl_3', false)], 'usr_me').highlight.size).toBe(0)
+  })
 })
