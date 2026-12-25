@@ -445,26 +445,16 @@
 }
 
 /* The caret at the end of a reply that is still streaming (surface Conversation.tsx).
-   A short pulse in the live color, ending visible so reduced motion keeps it. */
+   A steady 2px bar in the live color: the text arriving is the motion. */
 .caret-end::after {
   content: '';
   display: inline-block;
-  width: 7px;
-  height: 0.875rem;
-  margin-left: 2px;
-  vertical-align: -2px;
+  width: 0.125rem;
+  height: 1em;
+  margin-left: 0.125rem;
+  vertical-align: -0.15em;
   border-radius: 1px;
   background: var(--live, var(--foreground));
-  animation: caret-pulse 1.1s ease-in-out infinite;
-}
-@keyframes caret-pulse {
-  0%,
-  100% {
-    opacity: 1;
-  }
-  50% {
-    opacity: 0.25;
-  }
 }
 
 /* The work surface (/computer/work) is its own full-screen page. Tokens live
