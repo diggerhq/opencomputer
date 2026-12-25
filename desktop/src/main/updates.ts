@@ -35,6 +35,8 @@ export interface UpdateHooks {
   changed(state: UpdateState): void
   /** Answers "Check for Updates…". */
   tell(m: { title: string; detail: string; restart?: boolean }): void
+  /** Keeps, across launches, the version that installs at the next quit (null: none). */
+  remember?(version: string | null): void
 }
 
 export type UpdateTimes = { tick: number; check: number }
@@ -62,12 +64,25 @@ export function menuLabel(state: UpdateState): { label: string; enabled: boolean
 
 const LATER = 'Restart now to update. Otherwise it installs the next time you quit.'
 
+// On the Mac, ShipIt installs only once every copy of the app has quit, and
+// gives up if one is open again before it starts ("App Still Running"):
+// someone who clicks the Dock icon while it installs keeps the old version,
+// with nothing to say so. The version a quit should have installed is kept,
+// so the next launch can tell (work 186).
+const MISSED = (v: string) => ({
+  title: `OpenComputer ${v} didn’t install`,
+  detail: 'It installs while the app is closed, and the app was opened again before it finished. Restart now; it opens again by itself once the update is in.',
+  restart: true,
+})
+
 export class Updates {
   state: UpdateState
   /** Set by "Check for Updates…" until the check's outcome is told. */
   private asked = false
   private checkedAt = 0
   private restarting = false
+  /** A version an earlier quit should have installed and did not. */
+  private missed: string | null = null
 
   constructor(
     private readonly updater: Updater | null,
@@ -89,6 +104,14 @@ export class Updates {
     })
     updater.on('update-downloaded', (info) => {
       this.set({ kind: 'ready', version: info.version })
+      this.hooks.remember?.(info.version)
+      if (this.missed) {
+        // Said once, whether or not a check was asked for.
+        this.missed = null
+        this.asked = false
+        this.hooks.tell(MISSED(info.version))
+        return
+      }
       this.answer({ title: `OpenComputer ${info.version} is ready`, detail: LATER, restart: true })
     })
     updater.on('error', (err) => {
@@ -125,6 +148,17 @@ export class Updates {
     })
   }
 
+  /**
+   * At launch, with the version the last run left to install at quit: if this
+   * is still older, the install did not happen, and the update, once
+   * downloaded again, says so.
+   */
+  lastPending(version: string | null): void {
+    if (this.state.kind === 'unsupported' || !version) return
+    if (newer(version, this.current)) this.missed = version
+    else this.hooks.remember?.(null)
+  }
+
   start(): void {
     if (this.state.kind === 'unsupported') return
     this.check()
@@ -155,6 +189,21 @@ export class Updates {
     this.asked = false
     this.hooks.tell(m)
   }
+}
+
+/** Whether `a` is a later version than `b` (x.y.z, then a release after its prereleases). */
+export function newer(a: string, b: string): boolean {
+  const parse = (v: string) => {
+    const [core, pre] = v.split('-', 2)
+    return { n: core.split('.').map((x) => Number(x) || 0), pre: pre ?? null }
+  }
+  const x = parse(a)
+  const y = parse(b)
+  for (let i = 0; i < 3; i++) if ((x.n[i] ?? 0) !== (y.n[i] ?? 0)) return (x.n[i] ?? 0) > (y.n[i] ?? 0)
+  if (x.pre === y.pre) return false
+  if (x.pre === null) return true
+  if (y.pre === null) return false
+  return x.pre.localeCompare(y.pre, undefined, { numeric: true }) > 0
 }
 
 function firstLine(s: string): string {

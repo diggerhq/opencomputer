@@ -92,6 +92,7 @@ async function main(): Promise<void> {
   const userData = app.getPath('userData')
   const credentialFile = join(userData, 'credential.bin')
   const stateFile = join(userData, 'window-state.json')
+  const pendingUpdateFile = join(userData, 'update-pending.json')
   const backupRoot = join(userData, 'backup')
 
   const auth = new Auth({
@@ -557,6 +558,14 @@ async function main(): Promise<void> {
         tellPage()
       },
       tell: (m) => void tellUpdate(m),
+      remember: (v) => {
+        try {
+          if (v) writeFileSync(pendingUpdateFile, JSON.stringify({ version: v }))
+          else rmSync(pendingUpdateFile, { force: true })
+        } catch {
+          // Only the warning about a missed install depends on it.
+        }
+      },
     },
     testUpdater
       ? undefined
@@ -664,6 +673,13 @@ async function main(): Promise<void> {
     if (!testUpdater) autoUpdater.setFeedURL({ provider: 'generic', url: UPDATE_URL, channel: channelOf(version), useMultipleRangeRequest: false })
     autoUpdater.autoDownload = true
     autoUpdater.autoInstallOnAppQuit = true
+    let pending: string | null = null
+    try {
+      pending = (JSON.parse(readFileSync(pendingUpdateFile, 'utf8')) as { version?: string }).version ?? null
+    } catch {
+      // None left by the last run.
+    }
+    updates.lastPending(pending)
     updates.start()
   }
   if (updates.state.kind !== 'unsupported' || manual) {
