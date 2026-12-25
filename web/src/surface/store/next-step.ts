@@ -31,7 +31,7 @@ export function nextStep(thread: ThreadView, shown?: string | null): NextStep | 
   // While it works, or once it is done, neither a merge nor a reply is the next thing to do.
   if (thread.done || session.status === 'running' || session.status === 'starting') return null
   const hidden = session.page?.hiddenAt
-  // Put away with the rest, unless it came after.
+  // Dismissed with the last question or suggestion, unless it came after.
   if (pull && !(hidden && (pull.createdAt ?? '') <= hidden)) return { kind: 'merge', pull }
   // A tool's own question is on screen in the conversation: a reply would not answer it.
   if (session.page?.replies.length && !hidden && !thread.ask) return { kind: 'replies', replies: session.page.replies }
