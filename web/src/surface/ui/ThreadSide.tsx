@@ -320,7 +320,8 @@ function Made({ m: { result: r, from, visible }, page }: { m: SideOf['made'][num
         <Button
           variant="ghost"
           size="icon-xs"
-          className={cn('text-faint', visible && 'opacity-0 group-hover/row:opacity-100 focus-visible:opacity-100')}
+          // A phone has no hover to show it, and a button no one sees is one tapped by mistake.
+          className={cn('text-faint', visible && 'opacity-0 group-hover/row:opacity-100 focus-visible:opacity-100 max-[700px]:hidden')}
           aria-label={label}
           onClick={() => surface.setVisible(page, r.id, !visible)}
         >
