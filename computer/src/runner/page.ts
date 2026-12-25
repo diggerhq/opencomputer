@@ -46,6 +46,8 @@ export class Page {
   async reminder(last = ''): Promise<string | undefined> {
     const t = this.turn;
     if (t.asked || t.kept || !(t.spoke || t.worked) || last.trim().startsWith(SILENT)) return undefined;
+    // A person's actor (actor.ts) has no page, nor the tool to write one.
+    if (this.work.session().role?.name === 'actor') return undefined;
     if (this.summary === undefined) await Promise.race([this.read(), new Promise((r) => setTimeout(r, LOAD_MS).unref())]);
     if (this.summary === undefined || (this.summary !== null && !t.worked) || t.kept) return undefined;
     t.asked = true;

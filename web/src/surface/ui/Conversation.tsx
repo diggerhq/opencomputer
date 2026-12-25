@@ -34,6 +34,7 @@ import {
   type Step,
   type SubRow,
 } from '../store/transcript'
+import { sentFrom } from '../store/routes'
 import { AskBlock } from './AskBlock'
 import { MessageAttachments, SessionScope } from './Attachments'
 import { FileItem } from './FileItem'
@@ -92,6 +93,14 @@ function Line({ item }: { item: Extract<Item, { kind: 'line' }> }) {
     >
       <span className="min-w-0">
         <Rich text={item.text} />
+        {item.open && (
+          <>
+            {' · '}
+            <button className={LINK} onClick={() => surface.openThread(item.open!)}>
+              Open
+            </button>
+          </>
+        )}
         {item.undo && (
           <>
             {' · '}
@@ -572,6 +581,7 @@ function UserTurn({ item }: { item: Extract<Item, { kind: 'user' }> }) {
           {[item.author, item.via].filter(Boolean).join(' · ')}
         </div>
       )}
+      <SentFrom turn={item.key} />
       <div className={cn(pending && 'opacity-60')}>
         {item.text && <Rich text={item.text} size="reading" />}
         {item.attachments && (
@@ -586,6 +596,19 @@ function UserTurn({ item }: { item: Extract<Item, { kind: 'user' }> }) {
       {pending && <div className="text-faint text-meta mt-1">{pending}</div>}
       {item.state === 'failed' && <NotSent item={item} />}
     </div>
+  )
+}
+
+// A message the person sent from another thread (work 182) says which, and opens it.
+function SentFrom({ turn }: { turn: string }) {
+  const surface = useSurface()
+  const from = useS((s) => sentFrom(s.rows.op.values(), turn))
+  const title = useS((s) => (from ? s.rows.session.get(from)?.title : null))
+  if (!from) return null
+  return (
+    <button type="button" className="text-muted-foreground hover:text-foreground text-meta mb-0.5 block" onClick={() => surface.openThread(from)}>
+      From <span className="underline underline-offset-2">{title || 'another thread'}</span>
+    </button>
   )
 }
 
@@ -739,6 +762,7 @@ function Waiting({
           {[item.author, item.via].filter(Boolean).join(' · ')}
         </div>
       )}
+      <SentFrom turn={item.key} />
       <div className="text-foreground/80 line-clamp-3">
         <Rich text={item.text} size="reading" />
       </div>

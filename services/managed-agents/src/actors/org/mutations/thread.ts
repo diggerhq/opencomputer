@@ -63,6 +63,7 @@ const threadPlace: MutationFn = (tx, p, args, edge) => {
   } else if (p.kind !== "platform") {
     if (!ownsSession(p, s) || (parent && !ownsSession(p, parent))) return refuse("not_found");
   }
+  if (parent?.role === "actor" || s.role === "actor") return refuse("not_found");
   const no = placeRefusal(tx.sql, s.id, parent?.id ?? null);
   // A move the copy from tracks carried was offered before there was a cap (proposal.ts).
   if (no && !(no === "too_deep" && edge.carried)) return refuse("refused", no);

@@ -67,8 +67,9 @@ export function transcript(events: Array<{ type?: string; data?: any; at?: strin
   return lines;
 }
 
-export function threadTools(w: Work) {
-  const read = tool(
+/** read_thread: a thread's own tool, and its person's actor's (actor.ts). */
+export function readThreadTool(w: Work) {
+  return tool(
     'read_thread',
     'Read another thread: what was sent to it and what its agent said over its last 20 turns, text only. Give its session id (cs_…), ' +
       'as start_thread and list_work return, its link from the web app, or the link of the Slack thread it runs on. Use it for a thread named in a file, a brief or ' +
@@ -94,6 +95,9 @@ export function threadTools(w: Work) {
     },
     { alwaysLoad: true },
   );
+}
+
+export function threadTools(w: Work) {
   const post = tool(
     'post_thread',
     'Post a reply into another Slack thread, for the person you work for, when they ask you to. Give the thread\'s link and the text ' +
@@ -120,5 +124,5 @@ export function threadTools(w: Work) {
     },
     { alwaysLoad: true },
   );
-  return [read, post] as const;
+  return [readThreadTool(w), post] as const;
 }

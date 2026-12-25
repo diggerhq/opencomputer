@@ -16,6 +16,8 @@ import {
   THREAD_DEPTH_MAX,
   derive,
 } from '@opencomputer/sdk/computer'
+import type { To } from '../ui/ToPicker'
+import type { RouteView } from './routes'
 import type { Location } from '../host'
 import { NOWHERE } from '../host'
 import { trackLinkCopied } from '@/lib/funnel-analytics'
@@ -80,6 +82,7 @@ export function createSurface(o: SurfaceOptions) {
     toasts: [],
     unmerged: {},
     palette: false,
+    routesSeen: [],
     keysSheet: false,
     earlierNext: undefined,
     doneNext: undefined,
@@ -361,6 +364,11 @@ export function createSurface(o: SurfaceOptions) {
       const id = (e.args as { resultId: string }).resultId
       if (e.name === 'result.merge') set({ unmerged: { ...get().unmerged, [id]: { why, head: get().base.result.get(id)?.pull?.head ?? null } } })
       return toast({ text: `${what}: ${why}`, tone: 'error' })
+    }
+    if (e.kind === 'mutation' && e.name === 'say') {
+      const { text, from } = e.args as MutationArgs['say']
+      const key = from ? draftKeyOf(from.sid) : 'new'
+      if (!get().drafts[key]) actions.setDraft(key, text)
     }
     // What the person typed is not lost: it goes back in its box, unless
     // something new was typed there meanwhile.
@@ -692,6 +700,40 @@ export function createSurface(o: SurfaceOptions) {
       settle(r)
       if (opt.open) go({ ...NOWHERE, thread: r.id }, { started: true })
       return r.id
+    },
+    // Elsewhere (work 182): the person says only that it is not for this thread, and their actor finds
+    // where it goes. They stay where they are; the receipt is the `route` op (store/routes.ts).
+    elsewhere(from: string, text: string) {
+      const seq = get().convos[from]?.events.slice(-1)[0]?.seq ?? get().rows.session.get(from)?.lastSeq
+      mutate('say', { text, from: { sid: from, ...(seq ? { seq } : {}) } })
+    },
+    // More people read the chosen thread: the person says go.
+    confirmRoute(opId: string) {
+      mutate('route.confirm', { opId })
+    },
+    // Not that: the person says where after all. Null: the thread it was written in.
+    correctRoute(r: RouteView, to: To | null) {
+      const where = !to ? (r.from ? { to: r.from } : {}) : to.kind === 'thread' ? { to: to.id } : to.under && r.from ? { under: r.from } : {}
+      mutate('route.correct', { opId: r.id, ...where })
+    },
+    dropRoute(opId: string) {
+      set({ routesSeen: [...get().routesSeen.slice(-49), opId] })
+    },
+    // Turns the person's actor on or off: Elsewhere is offered while it is on. Off until they turn it on.
+    setActor(on: boolean) {
+      mutate('pref.set', { key: 'actor', value: on })
+    },
+    // The open threads a message can go to, by last activity, each with the ones under it.
+    places(but: string | null): ThreadView[] {
+      const rows = get().rows
+      const l = list()
+      const out: ThreadView[] = []
+      const walk = (t: ThreadView) => {
+        if (t.id !== but) out.push(t)
+        for (const k of underView(rows, me, t.id).open) walk(k)
+      }
+      for (const t of [...l.things, ...l.loose].sort((a, b) => b.session.lastActiveAt.localeCompare(a.session.lastActiveAt))) walk(t)
+      return out
     },
     // A2, A3: a reply to a working agent steers it, read at its next step;
     // `now` stops what it is doing so it reads this at once (work 134).

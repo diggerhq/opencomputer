@@ -77,7 +77,7 @@ export type DocRev = { trackId: string; sessionId: string; rev: number; by: stri
 
 export type MachineState = PublicComputerState;
 /** No longer written (design 026 6.1): a session is started with `role: null`. */
-export type RoleSpec = { name: "track"; trackId: string } | { name: "start" };
+export type RoleSpec = { name: "track"; trackId: string } | { name: "start" } | { name: "actor" };
 
 export interface CreateSessionBody {
   id?: string;

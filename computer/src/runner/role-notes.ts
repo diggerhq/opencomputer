@@ -39,7 +39,10 @@ export const noteText = (slack: boolean): string => `${slack ? NOTE : `${NOTE}\n
 /** Every note a harness may have been sent, the longest first: what the title model is not shown (harness/title.ts). */
 export const NOTES = [noteText(false), noteText(true)];
 
-/** `text` as a harness's first message: behind the note, and the summary the agent keeps (page.ts) where it is known; as it is on a runner with no cloud, which has no work to tell of. */
+/**
+ * `text` as a harness's first message: behind the note, and the summary the agent keeps (page.ts) where it is known; as it
+ * is on a runner with no cloud, which has no work to tell of, and for a person's actor, which is told its own (actor.ts).
+ */
 export function prefaced(w: Work | undefined, text: string, summary = ''): string {
-  return w ? `${noteText(!!w.session().slackThread)}${summary}\n\n${text}` : text;
+  return w && w.session().role?.name !== 'actor' ? `${noteText(!!w.session().slackThread)}${summary}\n\n${text}` : text;
 }

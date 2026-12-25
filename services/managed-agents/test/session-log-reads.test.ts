@@ -48,6 +48,20 @@ describe("a principal's reads", () => {
     expect(await log.stub.accept(member("usr_stranger"), { id: "in_stranger", kind: "interrupt", body: {} })).toEqual({ ok: false, code: "not_found" });
   });
 
+  it("judge an agent the held access refuses once more by Org's rows as they are now, and keep them", async () => {
+    // A person's actor may read their threads, and a log from before it was made was not told.
+    const log = await openLog();
+    await log.stub.append(log.identity, 1, fill(log, 1, 2));
+    expect((await log.stub.events({}, member())).ok).toBe(true);
+    log.fakes.access = accessOf({ ...log.fakes.access, readers: ["agent:cs_actor"] });
+    const before = log.fakes.accessReads;
+    expect((await log.stub.events({}, agent("cs_actor"))).ok).toBe(true);
+    expect((await log.stub.events({}, agent("cs_actor"))).ok).toBe(true);
+    expect(log.fakes.accessReads).toBe(before + 1);
+    expect(await log.stub.events({}, agent("cs_stranger"))).toEqual({ ok: false, error: "not_found" });
+    expect(await log.stub.events({}, member("usr_stranger", { org: "org_other" }))).toEqual({ ok: false, error: "not_found" });
+  });
+
   it("answer not_found for a session Org does not have", async () => {
     const log = await openLog({ access: null });
     expect(await log.stub.events({}, member())).toEqual({ ok: false, error: "not_found" });

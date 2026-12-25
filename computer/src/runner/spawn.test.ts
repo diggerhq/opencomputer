@@ -11,7 +11,7 @@ type Body = Record<string, unknown>;
 
 function rig(answer: (body: Body) => unknown = () => ({ session: { id: 'cs_0000000000000009' } })) {
   const calls: Array<{ path: string; o: CloudCall & { body: Body } }> = [];
-  const w: Work = { api: { call: async (_m, path, o) => (calls.push({ path, o: o as CloudCall & { body: Body } }), answer((o?.body ?? {}) as Body)) }, session: () => ({ id: ME }) };
+  const w: Work = { api: { call: async (_m, path, o) => (calls.push({ path, o: o as CloudCall & { body: Body } }), answer((o?.body ?? {}) as Body)) }, session: () => ({ id: ME }), role: () => null };
   return { tool: startThreadTool(() => '/w', w), calls };
 }
 const text = (r: { content: Array<{ text: string }> }) => r.content[0]!.text;

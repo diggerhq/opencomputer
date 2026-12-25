@@ -60,6 +60,8 @@ export interface Kept {
   reviewMode: 'summary' | 'full'
   // The thread's strip of image and page previews is folded away.
   previewsHidden: boolean
+  // Receipts of messages sent elsewhere that the person dismissed, by op id.
+  routesSeen: string[]
 }
 
 export interface State extends Kept {
@@ -122,6 +124,7 @@ export const KEPT: (keyof Kept)[] = [
   'theme',
   'reviewMode',
   'previewsHidden',
+  'routesSeen',
 ]
 
 export const NO_COUNTS: Counts = { earlier: 0, done: 0 }

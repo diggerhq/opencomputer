@@ -238,7 +238,7 @@ export interface MachineRow extends RowBase<"machine"> {
 export interface OpRow extends RowBase<"op"> {
   at: number;
   by: By;
-  /** A mutation's name, or `route`: where what was said on home went (design 026 5.8). */
+  /** A mutation's name; `route`, where a message sent Elsewhere went (work 182); or `link`, two threads that concern each other. */
   name: MutationName | "route";
   args: Record<string, unknown>;
   inverse: unknown;

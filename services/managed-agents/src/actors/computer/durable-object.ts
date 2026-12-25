@@ -63,7 +63,7 @@
 
 import { isSessionId, memberId, workOsUserOf } from "../../ids/session-ids.js";
 import type { AccessCarry, CiAnswer, CiAsk, CiReadiness, ComputerRpc, SlackCarry, SlackModalReply, StartSpec } from "./contract.js";
-import { ComputerCiLink, agreedProtocol, socketProtocol } from "./ci-link.js";
+import { actorRefusal, ComputerCiLink, agreedProtocol, socketProtocol } from "./ci-link.js";
 import type { OrgCiSettings } from "../org/contract.js";
 import type { SessionSurface } from "../../api-objects/objects.js";
 import type { BillingNotice, SlackRpc } from "../slack/contract.js";
@@ -682,6 +682,8 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
       host: () => this.apiHost(),
       send: (frame) => this.send(frame),
       routeSession: async (session, member, slackUser) => {
+        const old = actorRefusal(session, this.ci.hostProtocol());
+        if (old) return { session, error: old };
         const routed = await routeApiSession({ access: this.access, profiles: () => this.liveHost()?.profiles, send: (frame) => this.send(frame), userOf: this.userOf }, session, member, slackUser);
         this.routeResolved(session.key, routed);
         return routed;

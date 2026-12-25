@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import worker, { type Env, LiveCredentials } from "./index";
 import { hashAPIKey } from "./api_keys";
 import { isComputerApiRoute } from "./computer_api";
+import { MUTATION_TABLE } from "../../../sdks/typescript/src/computer/mutation-table";
 import { memberId } from "./principal";
 import { d1Of, schemaDB, type DatabaseSync } from "./test_sqlite_d1";
 
@@ -233,7 +234,13 @@ describe("the allowlist of tracks and threads", () => {
     expect(isComputerApiRoute(method, `/computer${path}`)).toBe(true);
   });
 
+  it.each(MUTATION_TABLE.map(({ name, method, path }) => [name, method, path.replace(/\{\w+\}/g, "x_1")]))("lets the mutation %s through (%s %s)", (_name, method, path) => {
+    expect(isComputerApiRoute(method, `/computer${path}`)).toBe(true);
+  });
+
   it.each([
+    ["POST", "/work/routes/op_1/undo"],
+    ["GET", "/work/edits"],
     ["GET", "/work/tracks"],
     ["POST", "/work/threads/cs_1/title"],
     ["PUT", "/work/threads/cs_1/rename"],

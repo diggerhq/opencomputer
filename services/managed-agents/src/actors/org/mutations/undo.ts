@@ -2,9 +2,10 @@
 //
 // It applies the op's inverse if every field in the op's `fields` still has the value the op gave
 // it, or already the value the inverse gives it; otherwise it is `refused` `changed` with `would` (what a reversal would now do), and
-// `resolution: 'force'` does it anyway. The reversal is itself an op, named `undo`. An op from
+// `resolution: 'force'` does it anyway, and `'rest'` leaves the rows changed since as they are and puts the others back. The reversal is itself an op, named `undo`. An op from
 // before threads had parents (work 174 5.1 rule 23) has no inverse over today's rows: `no_inverse`.
 
+import { actorOwner, correction, nameOf } from "../actor.js";
 import { parse } from "../parse-json.js";
 import { placeRefusal } from "../placement.js";
 import { readSession } from "../records.js";
@@ -16,7 +17,7 @@ import { Changes, TABLES, type OpFields, type OpInverse, type Table, type Values
 import { applied, refuse, type MutationFn } from "./outcome.js";
 import type { MutationName } from "./table.js";
 
-type OpRec = { id: string; name: string; args: string; inverse: string | null; fields: string; session_id: string | null; undone_by: string | null; version: number; audience: string };
+type OpRec = { id: string; by: string; name: string; args: string; inverse: string | null; fields: string; session_id: string | null; undone_by: string | null; version: number; audience: string };
 type Plan = { fields: OpFields; inverse: OpInverse };
 
 /** The op's fields and inverse in the one shape; `thread.rename` writes its own two-field form. */
@@ -60,10 +61,26 @@ function drift(tx: Tx, plan: Plan): Values[] {
   return out;
 }
 
+type Undone = { items?: { thread: string; under?: string | null; title?: string; earlier?: boolean; done?: boolean }[] };
+/** A `work.edit` as its actor is told that it was undone. */
+function undone(tx: Tx, { items = [] }: Undone): string {
+  const named = (id: string) => {
+    const s = readSession(tx.sql, id);
+    return s ? `${id} "${nameOf(s).slice(0, 60)}"` : id;
+  };
+  const said = items.map((i) => {
+    if (i.under !== undefined) return `${named(i.thread)} moved ${i.under === null ? "to the top level" : `under ${named(i.under)}`}`;
+    if (i.title !== undefined) return `${i.thread} renamed to "${i.title.slice(0, 60)}"`;
+    if (i.earlier !== undefined) return `${named(i.thread)} ${i.earlier ? "put in" : "brought back from"} Earlier`;
+    return `${named(i.thread)} opened again`;
+  });
+  return said.join("; ");
+}
+
 const undo: MutationFn = (tx, p: Principal, args) => {
   const { opId, resolution } = args;
   if (typeof opId !== "string" || !/^op_[0-9A-Za-z]{4,40}$/.test(opId)) return refuse("invalid_request", "opId");
-  if (resolution !== undefined && resolution !== null && resolution !== "force") return refuse("invalid_request", "resolution");
+  if (resolution !== undefined && resolution !== null && resolution !== "force" && resolution !== "rest") return refuse("invalid_request", "resolution");
   const op = tx.sql.exec<OpRec>("SELECT * FROM op WHERE id = ?", opId)[0];
   if (!op) return refuse("not_found");
   if (p.kind !== "platform" && !(isMember(p) && ownerOf(tx, op) === p.subject)) return refuse("not_found");
@@ -71,17 +88,24 @@ const undo: MutationFn = (tx, p: Principal, args) => {
   // A merge is undone on GitHub, by `result.revert`.
   if (op.name === "result.merge" || op.name === "result.revert") return refuse("refused", "on_github");
 
+  // Where a message went is corrected by `route.correct`: what was delivered has no inverse over the rows.
+  if (op.name === "route") return refuse("refused", "no_inverse");
+
   const things = tx.sql.exec<{ things: number | null }>("SELECT things FROM meta WHERE k = 1")[0]?.things ?? 0;
   const plan = planOf(op);
   const rows = [...Object.keys(plan.fields.rows), ...Object.keys(plan.inverse.rows)];
   if (op.version <= things || rows.some((rk) => !TABLES.has(split(rk)[0]))) return refuse("refused", "no_inverse");
 
   const changed = drift(tx, plan);
-  if (changed.length > 0 && resolution !== "force") return refuse("refused", "changed", { would: changed });
+  const theirs = new Set(resolution === "rest" ? changed.map((c) => c.row as string) : []);
+  const inverse = Object.entries(plan.inverse.rows).filter(([rk]) => !theirs.has(rk));
+  if (changed.length > 0 && resolution !== "force" && !(resolution === "rest" && inverse.length > 0)) return refuse("refused", "changed", { would: changed });
 
   const by = byFor(p, args);
   const ch = new Changes(tx, by);
-  for (const [rk, values] of Object.entries(plan.inverse.rows)) {
+  // Every thread that goes back under another leaves its place first: two that had changed places would else be under each other on the way.
+  for (const [rk, values] of inverse) if (split(rk)[0] === "session" && typeof values.parent_session === "string") ch.set("session", split(rk)[1], { parent_session: null });
+  for (const [rk, values] of inverse) {
     const [table, key] = split(rk);
     const back = { ...values };
     // Where it was may be gone, or under it by now: then it goes to the top level.
@@ -97,6 +121,8 @@ const undo: MutationFn = (tx, p: Principal, args) => {
     if (first && tx.sql.exec("UPDATE op SET undone_by = NULL WHERE id = ? RETURNING id", first).length > 0) tx.stamp("op", first);
   }
   const sessionId = op.session_id && readSession(tx.sql, op.session_id) ? op.session_id : null;
+  const actor = op.by.startsWith("agent:") && isMember(p) ? actorOwner(tx.sql, { ...p, kind: "agent", session: op.by.slice(6) }) : null;
+  if (actor) correction(tx, actor, `They undid this change of yours: ${undone(tx, parse<Undone>(op.args, {}))}`);
   const id = ch.op({ name: "undo", args: { opId: op.id, resolution: resolution ?? null }, sessionId, audience: op.audience });
   return applied({ op: id });
 };

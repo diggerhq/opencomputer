@@ -8,7 +8,9 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog'
 import { Kbd, KbdGroup } from '@/components/ui/kbd'
+import { Switch } from '@/components/ui/switch'
 import { useS, useSurface } from '../hooks'
+import { actorOn } from '../store/routes'
 import { oneLayer } from './one-layer'
 
 // What the surface says, through sonner: the store decides when a toast comes
@@ -85,6 +87,7 @@ const KEYS: [string, string[]][] = [
 export function KeysSheet() {
   const surface = useSurface()
   const on = useS((s) => s.keysSheet)
+  const actor = useS((s) => actorOn(s.rows, s.me))
   return (
     <Dialog open={on} onOpenChange={(open) => surface.setKeysSheet(open)}>
       <DialogContent className="sm:max-w-130" onEscapeKeyDown={oneLayer}>
@@ -108,6 +111,15 @@ export function KeysSheet() {
             </div>
           ))}
         </dl>
+        <div className="flex items-start gap-3 border-t pt-4">
+          <label htmlFor="file-for-me" className="min-w-0 flex-1">
+            <span className="block font-medium">File things for me</span>
+            <span className="text-muted-foreground text-meta block">
+              Adds Elsewhere beside Send, for what is not for the thread you are in: a model picks the thread it fits, starts one, or moves and names your threads as you ask. It may also put threads you start from Slack or the API under one they are part of.
+            </span>
+          </label>
+          <Switch id="file-for-me" checked={actor} onCheckedChange={(v) => surface.setActor(v)} />
+        </div>
       </DialogContent>
     </Dialog>
   )

@@ -19,7 +19,7 @@ function setup(summary: string | null | 'fails' = null) {
       return method === 'GET' ? row : {};
     },
   };
-  const work: Work = { api: api as never, session: () => ({ id: 'cs_1' }) };
+  const work: Work = { api: api as never, session: () => ({ id: 'cs_1' }), role: () => null };
   const page = new Page(work);
   const tools = pageTools(work, page);
   return { page, work, sent, edit: (a: unknown) => invoke(tools[0], a, { id: 'c1' }), read: () => invoke(tools[1], {}, { id: 'c2' }) };
@@ -59,6 +59,13 @@ describe('the reminder to keep the summary', () => {
     const lost = setup('fails').page;
     lost.event(ran('Bash'));
     expect(await lost.reminder('Done.')).toBeUndefined();
+  });
+
+  it('never asks a person’s actor, which has no page', async () => {
+    const { page, work } = setup(null);
+    work.session = () => ({ id: 'cs_1', role: { name: 'actor' } });
+    page.event(ran('mcp__calvin__send'));
+    expect(await page.reminder('')).toBeUndefined();
   });
 
   it('is the Stop hook’s reason, never twice in a row', async () => {

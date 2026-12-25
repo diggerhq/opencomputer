@@ -16,11 +16,14 @@
 import {
   CALVIN_CI_PROTOCOL,
   CALVIN_PROTOCOL_MIN,
+  CALVIN_ACTOR_PROTOCOL,
   CALVIN_PROTOCOL_VERSION,
   type CalvinGatewayToHost,
   type CalvinGatewayToHostCi,
   type CalvinHostToGatewayCi,
 } from "../../host-protocol/frames.js";
+import type { CalvinApiError } from "../../host-protocol/api-shapes.js";
+import type { CalvinSessionSpec } from "../../host-protocol/session.js";
 import type { HostAttachment } from "./telemetry/computer.js";
 import type { CiAnswer, CiAsk } from "./contract.js";
 
@@ -30,6 +33,12 @@ export const CI_ASK_TIMEOUT_MS = 60_000;
 /** The protocol a host saying `hello.protocol` is welcomed with. */
 export function agreedProtocol(hostSaid: number): number {
   return Math.min(hostSaid, CALVIN_PROTOCOL_VERSION);
+}
+
+/** Why a connected host at `protocol` does not get this session: a person's actor needs one that knows the role. */
+export function actorRefusal(session: Pick<CalvinSessionSpec, "role">, protocol: number | undefined): CalvinApiError | undefined {
+  if (session.role?.name !== "actor" || protocol === undefined || protocol >= CALVIN_ACTOR_PROTOCOL) return undefined;
+  return { code: "computer_outdated", message: "This computer's host is too old to run a person's actor. It updates itself.", status: 503, retryable: true };
 }
 
 /** The protocol agreed with the host on `ws` (CALVIN_PROTOCOL_MIN for an attachment from before 7). */
