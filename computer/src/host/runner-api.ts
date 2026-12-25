@@ -1,107 +1,64 @@
 // A runner's API (work 084): what makes a runner the session's writer. The
-// host mints a `RunnerApi` for each launch and claim of a session with a `cs_`
+// host makes a `RunnerApi` for each launch and claim of a session with a `cs_`
 // id (its journal, epoch, lastSeq, an API socket next to the runner's control
-// socket, a random token), and keeps it, so a restarted host can dial the
-// runners it rediscovers.
+// socket, a token).
 //
 // Invariants:
 // - A runner's API socket is `<runners>/<runner id>.api.sock`; the host's own
 //   session-writer listens on `<runners>/<cs_ id>.api.sock` (a `cs_` id never
 //   looks like a runner's hex id). rediscover (runner-sockets.ts) skips both.
-// - The token is 32 random bytes, one per launch or claim; it is kept in a
-//   0600 file in a 0700 directory of the host's own (never the runners'), and
-//   forgotten when its runner exits.
+// - A runner's token is derived, never remembered: HMAC-SHA256 of its runner
+//   id and session id under the host's key (`runnerTokens`). A restarted host
+//   computes the token of every runner it finds again, so there is no list of
+//   live runners' tokens that could differ from the runners that live
+//   (2026-12-25: that list came back empty after a restart, and every kept
+//   runner was unreachable until it idled out). Nothing secret comes back
+//   from a runner: its control socket is in a directory its session can
+//   write, and whoever connects there reads what the runner says.
+// - The host's key is 32 random bytes in a 0600 file in a 0700 directory of
+//   the host's own, made once and kept. A key that cannot be read or written
+//   is made anew: the runners of the key before are then unreachable, and are
+//   stopped as they are found (main.ts `register`), never kept.
+// - The host's own session-writer has a random token (`mintToken`): it dies
+//   with the host.
 // - A runner reporting running subagents or uploads is not idle (workRunning).
-// - runners.json (run state, read back once when a restarted host builds this)
-//   is written off the host loop: one async tmp-write-and-rename at a time,
-//   sets and deletes meanwhile coalesce into the next one. A write still due
-//   when the process exits is done synchronously in its `exit` handler, so
-//   only a kill or a power loss in the few ms of a write loses the latest
-//   change (that runner is then not re-dialed by the next host, as for a
-//   runner that died with it).
 
-import { randomBytes } from 'node:crypto';
+import { createHmac, randomBytes } from 'node:crypto';
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
-import { mkdir, rename, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import type { RunnerApi, SessionReport } from '../protocol.js';
+import type { SessionReport } from '../protocol.js';
+import { log } from '../log.js';
 
 /** The suffix of every API socket; rediscover skips these. */
 export const API_SOCK = '.api.sock';
 export const apiSocketFor = (name: string, dir: string) => path.join(dir, `${name}${API_SOCK}`);
 export const mintToken = () => randomBytes(32).toString('base64url');
 
-/** Stores with a write still due, flushed synchronously when the process exits. */
-const unsaved = new Set<() => void>();
-let exitHooked = false;
+const KEY_BYTES = 32;
 
-/** Every live runner's RunnerApi by runner id, on disk. */
-export function runnerApis(file: string) {
-  let all: Record<string, RunnerApi> = {};
+/** The token of runner `runnerId` as session `sessionId`'s writer, under the host's key in `file` (made if it is not there). */
+export function runnerTokens(file: string): (runnerId: string, sessionId: string) => string {
+  let key: Buffer | undefined;
   try {
-    all = JSON.parse(readFileSync(file, 'utf8'));
-  } catch {}
-  /** A change not yet on its way to disk; a write in flight. */
-  let dirty = false;
-  let writing: Promise<void> | undefined;
-  const flushSync = () => {
-    unsaved.delete(flushSync);
-    dirty = false;
+    const k = Buffer.from(readFileSync(file, 'utf8').trim(), 'base64url');
+    if (k.length === KEY_BYTES) key = k;
+    else log.warn(`runner token key ${file}: not a key; a new one is made, and runners of the one before are stopped as they are found`);
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException)?.code !== 'ENOENT') log.warn(`runner token key ${file} not read: ${(e as Error)?.message ?? e}; a new one is made`);
+  }
+  if (!key) {
+    key = randomBytes(KEY_BYTES);
     try {
       mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
-      writeFileSync(`${file}.sync.tmp`, JSON.stringify(all), { mode: 0o600 });
-      renameSync(`${file}.sync.tmp`, file);
-    } catch {}
-  };
-  const write = async () => {
-    while (dirty) {
-      dirty = false;
-      const text = JSON.stringify(all);
-      try {
-        await mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
-        await writeFile(`${file}.tmp`, text, { mode: 0o600 });
-        await rename(`${file}.tmp`, file);
-      } catch {}
+      writeFileSync(`${file}.tmp`, key.toString('base64url'), { mode: 0o600 });
+      renameSync(`${file}.tmp`, file);
+    } catch (e) {
+      log.warn(`runner token key ${file} not written: ${(e as Error)?.message ?? e}; the next host will not reach this one's runners and stops them`);
     }
-    unsaved.delete(flushSync);
-    writing = undefined;
-  };
-  const save = () => {
-    dirty = true;
-    unsaved.add(flushSync);
-    if (!exitHooked) {
-      exitHooked = true;
-      process.once('exit', () => {
-        for (const f of [...unsaved]) f();
-      });
-    }
-    writing ??= write();
-  };
-  return {
-    /** Resolves when what was set so far is on disk (tests). */
-    settled: async () => {
-      while (writing) await writing;
-    },
-    get: (runnerId: string): RunnerApi | undefined => all[runnerId],
-    set(runnerId: string, api: RunnerApi) {
-      all[runnerId] = api;
-      save();
-    },
-    delete(runnerId: string) {
-      if (!(runnerId in all)) return;
-      delete all[runnerId];
-      save();
-    },
-    /** Keep only these runners' (after rediscovery: the others died with the previous host's runs). */
-    retain(live: Set<string>) {
-      const before = Object.keys(all).length;
-      all = Object.fromEntries(Object.entries(all).filter(([id]) => live.has(id)));
-      if (Object.keys(all).length !== before) save();
-    },
-  };
+  }
+  const k = key;
+  return (runnerId, sessionId) => createHmac('sha256', k).update(`${runnerId}\0${sessionId}`).digest('base64url');
 }
-
-export type RunnerApis = ReturnType<typeof runnerApis>;
 
 /**
  * Whether a runner reports running subagents or file uploads, which keep it from idle exit

@@ -476,7 +476,12 @@ export interface CheckoutResult {
 }
 
 export type RunnerToHost =
-  | { t: 'report'; report: SessionReport }
+  /**
+   * `writes`: the `cs_` id of the session whose API writer this runner is now (its journal's lock held, its API socket served);
+   * absent: none. Never forwarded to the gateway. A host that finds the runner running takes it back as that session's writer
+   * or stops it (host/main.ts `register`); nothing secret is said here (host/runner-api.ts).
+   */
+  | { t: 'report'; report: SessionReport; writes?: string }
   /** Sent by a runner without a session instead of `report`; never forwarded to the gateway. */
   | { t: 'spare'; spare: SpareReport }
   | { t: 'token'; id: string; repos?: string[] }
