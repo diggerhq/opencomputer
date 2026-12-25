@@ -165,7 +165,68 @@ export function sandboxSnapshots(d: SnapshotsDeps) {
     return out;
   }
 
+  /**
+   * Why the thread's worktrees are not known to be in the mirror as they are now; undefined when they are. The last
+   * snapshot must be newer than `since` (else one runs now), ok for every repository of the record, and read back:
+   * the mirror's ref fetched in a helper (into its own /tmp, nothing written to the workspace) must be that snapshot.
+   */
+  async function verify(r: SandboxRecord, since: number): Promise<string | undefined> {
+    const names = Object.keys(r.repos ?? {});
+    let s = read(r.person, r.key);
+    if (!s || Date.parse(s.at) < since) {
+      await turnEnded(r.id);
+      s = read(r.person, r.key);
+    }
+    if (!s || Date.parse(s.at) < since) return 'no snapshot since its last use';
+    const not: string[] = [];
+    const want: string[] = [];
+    for (const name of names) {
+      const x = s.repos[name];
+      if (!x) not.push(`${name} has no snapshot`);
+      else if (!x.ok) not.push(`${name}'s snapshot failed: ${x.error}`);
+      else if (x.snapshot === 'none') not.push(`${name} has no GitHub origin to mirror`);
+      else want.push(`${name}=${x.snapshot}`);
+    }
+    if (not.length || !want.length) return not.join(', ') || undefined;
+    try {
+      const out = rows(await d.helper(r.person, []).run('ws-restore-fetch.sh', ['/tmp/verify', safeKey(r.key), ...want], { timeoutMs: RESTORE_FETCH_TIMEOUT_MS }));
+      for (const w of want) {
+        const name = w.slice(0, w.indexOf('='));
+        const [status, why] = out.get(name) ?? ['failed', 'no result'];
+        if (status !== 'ok') not.push(`${name}'s snapshot not read back: ${why || 'failed'}`);
+      }
+    } catch (e) {
+      not.push(`snapshot not read back: ${String((e as Error)?.message ?? e)}`);
+    }
+    return not.join(', ') || undefined;
+  }
+
+  /** A turn of the thread with this sandbox id ended (see the returned `turnEnded`). */
+  function turnEnded(id: string): Promise<void> {
+    const turnAt = new Date().toISOString();
+    const busy = running.get(id);
+    if (busy) return void (busy.again = turnAt), Promise.resolve();
+    const state = { again: undefined as string | undefined };
+    running.set(id, state);
+    return (async () => {
+      try {
+        for (let at: string | undefined = turnAt; at; ) {
+          state.again = undefined;
+          const r = d.records.get(id);
+          if (!r) return;
+          await run(r, at);
+          at = state.again;
+        }
+      } catch (e) {
+        log.warn(`snapshot of sandbox ${id}: ${(e as Error)?.message ?? e}`);
+      } finally {
+        running.delete(id);
+      }
+    })();
+  }
+
   return {
+    verify,
     /** The last snapshot of this person's thread, or undefined when none ran. */
     last: read,
     restore,
@@ -173,27 +234,6 @@ export function sandboxSnapshots(d: SnapshotsDeps) {
      * A turn of the thread with this sandbox id ended: snapshot it now, or once the one running is written. Resolves
      * when the runs this call started are written (at once when one was running); never rejects.
      */
-    turnEnded(id: string): Promise<void> {
-      const turnAt = new Date().toISOString();
-      const busy = running.get(id);
-      if (busy) return void (busy.again = turnAt), Promise.resolve();
-      const state = { again: undefined as string | undefined };
-      running.set(id, state);
-      return (async () => {
-        try {
-          for (let at: string | undefined = turnAt; at; ) {
-            state.again = undefined;
-            const r = d.records.get(id);
-            if (!r) return;
-            await run(r, at);
-            at = state.again;
-          }
-        } catch (e) {
-          log.warn(`snapshot of sandbox ${id}: ${(e as Error)?.message ?? e}`);
-        } finally {
-          running.delete(id);
-        }
-      })();
-    },
+    turnEnded,
   };
 }
