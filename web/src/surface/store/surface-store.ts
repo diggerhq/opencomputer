@@ -702,7 +702,7 @@ export function createSurface(o: SurfaceOptions) {
       return r.id
     },
     // Elsewhere (work 182): the person says only that it is not for this thread, and their actor finds
-    // where it goes. They stay where they are; the receipt is the `route` op (store/routes.ts).
+    // where it goes. They stay where they are, and so does what they wrote, saying where it went: the `route` op (store/routes.ts).
     elsewhere(from: string, text: string) {
       const seq = get().convos[from]?.events.slice(-1)[0]?.seq ?? get().rows.session.get(from)?.lastSeq
       mutate('say', { text, from: { sid: from, ...(seq ? { seq } : {}) } })
@@ -718,10 +718,6 @@ export function createSurface(o: SurfaceOptions) {
     },
     dropRoute(opId: string) {
       set({ routesSeen: [...get().routesSeen.slice(-49), opId] })
-    },
-    // Turns the person's actor on or off: Elsewhere is offered while it is on. Off until they turn it on.
-    setActor(on: boolean) {
-      mutate('pref.set', { key: 'actor', value: on })
     },
     // The open threads a message can go to, by last activity, each with the ones under it.
     places(but: string | null): ThreadView[] {

@@ -100,7 +100,7 @@ export interface MutationArgs {
   /**
    * What a person said and sent elsewhere (026 5.8, work 182): their actor picks the thread, or a new one. `from`: the
    * thread they were in, and the last event they had read there. Answered at once; the `route` op (the reply's `opId`)
-   * then says where it went. `refused` `actor_off` for a person who has none.
+   * then says where it went.
    */
   say: { text: string; from?: { sid: string; seq?: number } };
   /** The actor's answer: `to` a thread, or a new one `under` one, or neither for a new top-level one. `refused` `too_late` past the deadline. */

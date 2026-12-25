@@ -63,7 +63,7 @@
 
 import { isSessionId, memberId, workOsUserOf } from "../../ids/session-ids.js";
 import type { AccessCarry, CiAnswer, CiAsk, CiReadiness, ComputerRpc, SlackCarry, SlackModalReply, StartSpec } from "./contract.js";
-import { actorRefusal, ComputerCiLink, agreedProtocol, socketProtocol } from "./ci-link.js";
+import { actorRefusal, ComputerCiLink, socketProtocol, staleProtocol, HOST_AGAIN } from "./ci-link.js";
 import type { OrgCiSettings } from "../org/contract.js";
 import type { SessionSurface } from "../../api-objects/objects.js";
 import type { BillingNotice, SlackRpc } from "../slack/contract.js";
@@ -682,7 +682,11 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
       host: () => this.apiHost(),
       send: (frame) => this.send(frame),
       routeSession: async (session, member, slackUser) => {
-        const old = actorRefusal(session, this.ci.hostProtocol());
+        const socket = this.socket();
+        const stale = socket !== undefined && staleProtocol(socket);
+        const old = actorRefusal(session, this.ci.hostProtocol(), stale);
+        // The host dials again within seconds, and its hello makes what waits due.
+        if (old && stale) socket.close(HOST_AGAIN, "say hello again");
         if (old) return { session, error: old };
         const routed = await routeApiSession({ access: this.access, profiles: () => this.liveHost()?.profiles, send: (frame) => this.send(frame), userOf: this.userOf }, session, member, slackUser);
         this.routeResolved(session.key, routed);
@@ -2798,7 +2802,7 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
       hostId: event.hostId,
       version: event.version,
       connectedAt: Date.now(),
-      protocol: agreedProtocol(event.protocol),
+      hostProtocol: event.protocol,
       ...(features ? { features } : {}),
       welcomed: false,
     } satisfies HostAttachment);

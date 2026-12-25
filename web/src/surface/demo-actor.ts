@@ -93,10 +93,6 @@ export function demoActor(o: {
   }
 
   return {
-    // Rows the recording does not have: it is on.
-    rows: (): Row[] => [
-      { kind: 'pref', id: 'actor', version: 1, member: ME, key: 'actor', value: true },
-    ],
     // The reply to a write it knows; null for another.
     write(method: string, path: string, body: Record<string, unknown>): Record<string, unknown> | null {
       const pref = /^\/work\/prefs\/(.+)$/.exec(path)

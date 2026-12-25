@@ -3,9 +3,9 @@
 import { describe, expect, it } from 'vitest'
 import type { OpRow, Pending } from '@opencomputer/sdk/computer'
 import { overlay } from './overlay'
-import { receipts, sentFrom } from './routes'
+import { receipts, routeView, sentFrom, sentItems } from './routes'
 import { emptyRows, type Rows } from './rows'
-import { opLines } from './transcript'
+import { opLines, type Item } from './transcript'
 
 const NOW = 10_000_000
 const op = (id: string, args: object, over: Partial<OpRow> = {}): OpRow =>
@@ -14,38 +14,51 @@ const op = (id: string, args: object, over: Partial<OpRow> = {}): OpRow =>
 const ids = (ops: OpRow[], sid: string | null, seen: string[] = []) => receipts(ops, sid, seen, NOW).map((r) => r.id)
 const rowsOf = (...ops: OpRow[]): Rows => ({ ...emptyRows(), op: new Map(ops.map((o) => [o.id, o])) })
 const wrote = (name: string, args: object) => ({ kind: 'mutation', key: 'k', at: NOW, name, args }) as unknown as Pending
-const shown = (rows: Rows, p: Pending) => receipts(overlay(rows, [p], 'usr_me').op.values(), 'cs_a', [], NOW)
+const shown = (rows: Rows, p: Pending) => {
+  const { placed, held } = sentItems(overlay(rows, [p], 'usr_me').op.values(), 'cs_a')
+  return [...placed, ...held].map((i) => routeView((i as Extract<Item, { kind: 'sent' }>).op))
+}
 
-describe('receipts', () => {
-  it('are shown in the thread it was sent from, until dismissed or an hour old', () => {
-    const o = op('op_1', {})
-    expect(ids([o], 'cs_a')).toEqual(['op_1'])
-    expect(ids([o], 'cs_b')).toEqual([])
-    expect(ids([o], null)).toEqual([])
-    // Its thread was deleted: on home.
-    expect(ids([op('op_2', { from: null })], null)).toEqual(['op_2'])
-    expect(ids([o], 'cs_a', ['op_1'])).toEqual([])
-    expect(ids([{ ...o, at: NOW - 61 * 60_000 }], 'cs_a')).toEqual([])
+describe('sent elsewhere', () => {
+  const inThread = (ops: OpRow[], sid = 'cs_a') => {
+    const { placed, held } = sentItems(ops, sid)
+    return [placed.map((i) => i.key), held.map((i) => i.key)]
+  }
+
+  it('stays in the conversation it was written in, whatever its age; one that waits for a yes is at its end', () => {
+    const old = op('op_1', {}, { at: 1 })
+    const waits = op('op_w', { state: 'confirm', turnId: null })
+    expect(inThread([old, waits, op('op_2', { state: 'asking', to: null })])).toEqual([['op_1', 'op_2'], ['op_w']])
+    expect(inThread([old, waits], 'cs_b')).toEqual([[], []])
   })
 
-  it('one that waits for a yes is shown everywhere, whatever its age, and beside any number sent', () => {
+  it('is not there twice when the person sent it back to the thread', () => {
+    expect(inThread([op('op_1', { to: 'cs_a', why: null })])).toEqual([[], []])
+  })
+
+  it('is above the box only where its conversation is not: waiting for a yes, or its thread deleted', () => {
     const waits = op('op_w', { state: 'confirm', turnId: null }, { at: 1 })
-    for (const sid of ['cs_a', 'cs_z', null]) expect(ids([waits], sid)).toEqual(['op_w'])
-    const sent = [1, 2, 3, 4].map((n) => op(`op_${n}`, {}, { at: NOW - 100 + n }))
-    expect(ids([waits, ...sent], 'cs_a')).toEqual(['op_w', 'op_2', 'op_3', 'op_4'])
+    expect(ids([waits], 'cs_a')).toEqual([])
+    for (const sid of ['cs_z', null]) expect(ids([waits], sid)).toEqual(['op_w'])
+    for (const sid of ['cs_a', 'cs_b', null]) expect(ids([op('op_1', {})], sid)).toEqual([])
+    const lost = op('op_2', { from: null })
+    expect(ids([lost], null)).toEqual(['op_2'])
+    expect(ids([lost], 'cs_a')).toEqual([])
+    expect(ids([lost], null, ['op_2'])).toEqual([])
+    expect(ids([{ ...lost, at: NOW - 61 * 60_000 }], null)).toEqual([])
+    expect(ids([op('op_x', { from: null, state: 'confirm' })], null)).toEqual(['op_x'])
   })
 
-  it('one about their threads is history like one sent, until Not that sends it on', () => {
+  it('one about their threads becomes one sent when Not that sends it on', () => {
     const edit = { op: 'op_e', did: 'Moved 2 threads', offers: [], left: null }
     const o = op('op_1', { state: 'arranged', to: null, turnId: null, edit })
-    expect(ids([o], 'cs_a')).toEqual(['op_1'])
-    expect(ids([{ ...o, at: NOW - 61 * 60_000 }], 'cs_a')).toEqual([])
+    expect(inThread([o])).toEqual([['op_1'], []])
     const [after] = shown(rowsOf(o), wrote('route.correct', { opId: 'op_1', to: 'cs_c' }))
     expect(after).toMatchObject({ state: 'sent', to: 'cs_c' })
     expect(after.edit).toBeUndefined()
   })
 
-  it('follow the person at once: looking, sent, sent elsewhere', () => {
+  it('follows the person at once: looking, sent, sent elsewhere', () => {
     expect(shown(emptyRows(), wrote('say', { text: 'hi', from: { sid: 'cs_a', seq: 4 } }))).toMatchObject([{ text: 'hi', state: 'asking', from: 'cs_a' }])
     expect(shown(rowsOf(op('op_1', { state: 'confirm' })), wrote('route.confirm', { opId: 'op_1' }))).toMatchObject([{ state: 'sent', to: 'cs_b' }])
     expect(shown(rowsOf(op('op_1', {})), wrote('route.correct', { opId: 'op_1', to: 'cs_c' }))).toMatchObject([{ state: 'sent', to: 'cs_c', why: null }])

@@ -5,14 +5,14 @@
 // thread begins outside the app with no place.
 //
 // It is a `session` row with `role = 'actor'` whose audience is nobody's (`actor:<owner>`), so no
-// feed, list, count or occurrence stream carries it; its person reads it by its id. It exists only
-// for a person whose `actor` pref is true.
+// feed, list, count or occurrence stream carries it; its person reads it by its id. Everyone has one,
+// made when there is first something for it to do.
 
 import { fromJson, type Json } from "./actor-json.js";
 import { accessRows, audienceOf, sharedWith } from "./audience.js";
 import { appSurfaceNow } from "../../ids/surface-ids.js";
 import { crockfordId } from "../../ids/crockford.js";
-import { mintId } from "../../ids/session-ids.js";
+import { isMemberId, mintId } from "../../ids/session-ids.js";
 import type { Principal } from "../../auth/principal.js";
 import { alarms } from "../../durable/alarms.js";
 import { owed } from "../../durable/outbox.js";
@@ -21,6 +21,7 @@ import type { Sql } from "../../durable/sql.js";
 import { BEGAN_DEBOUNCE_MS, NOTICE_RETRY_MS, ROUTE_DEADLINE_MS } from "./limits.js";
 import { placeRefusal } from "./placement.js";
 import { chainOf, descendantsOf, readSession, type SessionRec } from "./records.js";
+import type { Summary } from "../session-log/contract.js";
 import { emptySummary, summaryOf, working } from "./summary.js";
 import { connectNew } from "./surfaces.js";
 import type { Tx } from "./tx.js";
@@ -54,6 +55,8 @@ export interface RouteArgs {
   started: boolean;
   turnId: string | null;
   why: string | null;
+  /** The actor's turn that was asked. */
+  asked?: string;
   /** `sent` to a thread at work, whose agent has not come to it yet. */
   waits?: boolean;
   edit?: RouteEdit;
@@ -79,10 +82,6 @@ export interface Route {
 }
 
 // ------------------------------------------------------------------ who it is
-
-export function actorOn(sql: Sql, owner: string): boolean {
-  return sql.exec<{ value: string }>("SELECT value FROM pref WHERE member = ? AND key = 'actor'", owner)[0]?.value === "true";
-}
 
 export const actorOf = (sql: Sql, owner: string): string | null => sql.exec<{ session_id: string }>("SELECT session_id FROM actor WHERE owner = ?", owner)[0]?.session_id ?? null;
 
@@ -183,10 +182,10 @@ function askedTurn(sql: Sql, r: Route): string {
 
 export type Begun = { sessionId: string; epoch: number; seq: number };
 
-/** The threads that began since the person's actor was last told. `actor` is null when it is off by now: they are left where they are. */
+/** The threads that began since the person's actor was last told. `actor` is null when there is none: they are left where they are. */
 export function begunOf(sql: Sql, owner: string): { actor: string | null; rows: Begun[] } {
   const rows = sql.exec<Begun>("SELECT session_id AS sessionId, epoch, seq FROM began WHERE owner = ? AND told = 0 ORDER BY at LIMIT ?", owner, BEGAN_MAX);
-  return { actor: actorOn(sql, owner) ? actorOf(sql, owner) : null, rows };
+  return { actor: actorOf(sql, owner), rows };
 }
 
 /** The actor has been told of these, and may place them until somebody else does. More than one turn is told of go in the next. */
@@ -220,10 +219,16 @@ export const unplaced = (sql: Sql, s: SessionRec): boolean => s.parent_session =
 const tellBegun = (sql: Sql, owner: string, now: number): void =>
   owed.debounce(sql, { group: `began:${owner}`, call: "Actor.began", body: { owner, id: crockfordId("tn", 12) }, at: now + BEGAN_DEBOUNCE_MS, schedule: NOTICE_RETRY_MS }, (pending) => pending);
 
-/** A thread ran its first message. One the person began outside the app, with no place, is their actor's to place. */
+/**
+ * A thread ran its first message. One the person began outside the app, with no place, is their actor's to place. Not one
+ * a program started through the API, nor a Slack person's who has no account to see it placed, nor when there is no other
+ * open thread it could go under: each costs a turn that could help nobody.
+ */
 export function began(tx: Tx, s: SessionRec, at: { epoch: number; seq: number }): void {
-  if (s.role !== null || s.created_by !== `user:${s.owner}` || fromJson(s.origin as Json<{ type: string }>).type === "app") return;
-  if (s.parent_session !== null || !actorOn(tx.sql, s.owner)) return;
+  if (s.role !== null || s.created_by !== `user:${s.owner}` || s.parent_session !== null || !isMemberId(s.owner)) return;
+  const { type } = fromJson(s.origin as Json<{ type: string }>);
+  if (type === "app" || type === "api") return;
+  if (tx.sql.exec("SELECT 1 FROM session WHERE owner = ? AND id != ? AND role IS NULL AND done_at IS NULL AND earlier_at IS NULL LIMIT 1", s.owner, s.id).length === 0) return;
   if (tx.sql.exec("SELECT 1 FROM op WHERE session_id = ? AND name = 'thread.place' LIMIT 1", s.id).length > 0) return;
   ensureActor(tx, s.owner, { name: s.owner_name, email: s.owner_email });
   tx.sql.exec("INSERT OR IGNORE INTO began (session_id, owner, epoch, seq, at) VALUES (?, ?, ?, ?, ?)", s.id, s.owner, at.epoch, at.seq, tx.now);
@@ -259,21 +264,38 @@ export function ask(tx: Tx, as: Principal, person: Person, text: string, from: R
     retell(tx, owner);
   }
 
-  const args: RouteArgs = { text, from, state: "asking", to: null, started: false, turnId: null, why: null };
+  const asked = crockfordId("tn", 12);
+  const args: RouteArgs = { text, from, state: "asking", to: null, started: false, turnId: null, why: null, asked };
   const id = tx.op({ by: `user:${owner}`, name: "route", args, inverse: null, fields: {}, sessionId: from?.sid ?? null, audience: `member:${owner}` });
   const deadline = tx.now + ROUTE_DEADLINE_MS;
   tx.sql.exec("INSERT INTO route (op_id, owner, principal, person, deadline, at) VALUES (?, ?, ?, ?, ?, ?)", id, owner, JSON.stringify(as), JSON.stringify(person), deadline, tx.now);
   alarms.set(tx.sql, ROUTE_DUE, deadline);
   const r: Route = { id, owner, args, as, person };
-  tx.accept(actor.id, { id: crockfordId("tn", 12), kind: "turn", body: { input: askedTurn(tx.sql, r), ifBusy: "queue" }, cause: "platform:asked" });
+  tx.accept(actor.id, { id: asked, kind: "turn", body: { input: askedTurn(tx.sql, r), ifBusy: "queue" }, cause: "platform:asked" });
   return r;
+}
+
+/** What a message says that went to a new thread because the actor chose none. */
+const NO_ANSWER = "Found no thread for it";
+
+/**
+ * The actor's log reports: a message whose turn was refused (no credits, no model, a host too old) or ended without
+ * a word on it goes to a new thread at once. Waiting for the deadline could change nothing.
+ */
+export function unanswered(tx: Tx, owner: string, summary: Summary): void {
+  for (const { op_id } of tx.sql.exec<{ op_id: string }>("SELECT op_id FROM route WHERE owner = ? AND deadline IS NOT NULL ORDER BY at", owner)) {
+    const r = readRoute(tx.sql, op_id);
+    if (!r?.args.asked) continue;
+    const refused = summary.inbox.some((e) => e.id === r.args.asked && e.error !== null);
+    if (refused || summary.lastTurn?.id === r.args.asked) deliver(tx, r, { under: null }, NO_ANSWER);
+  }
 }
 
 /** Every route past its deadline goes to a new thread; the alarm is set for the next. */
 export function routesDue(tx: Tx): void {
   for (const { op_id } of tx.sql.exec<{ op_id: string }>("SELECT op_id FROM route WHERE deadline <= ? ORDER BY at", tx.now)) {
     const r = readRoute(tx.sql, op_id);
-    if (r) deliver(tx, r, { under: null }, null);
+    if (r) deliver(tx, r, { under: null }, NO_ANSWER);
     else tx.sql.exec("DELETE FROM route WHERE op_id = ?", op_id);
   }
   const next = tx.sql.exec<{ at: number | null }>("SELECT MIN(deadline) AS at FROM route WHERE deadline IS NOT NULL")[0]?.at;
