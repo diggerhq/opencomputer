@@ -31,7 +31,7 @@ export function ImageView({
   const img = useRef<HTMLImageElement>(null)
   const [full, setFull] = useState(false)
   const [shrunk, setShrunk] = useState(false)
-  // Where the click was: the point of the image (0..1) and of the box (px).
+  // Where the click was: the point of the image (0..1) and of the window (px).
   const aim = useRef<{ fx: number; fy: number; x: number; y: number } | null>(
     null,
   )
@@ -45,19 +45,20 @@ export function ImageView({
 
   const measure = () => {
     const i = img.current
-    if (!i || full) return
+    if (!i) return
     setShrunk(
       i.naturalWidth > i.clientWidth + 1 ||
         i.naturalHeight > i.clientHeight + 1,
     )
   }
+  // At its real size it is not shrunk: only the fitted image is measured.
   useLayoutEffect(() => {
     const i = img.current
-    if (!i || typeof ResizeObserver === 'undefined') return
+    if (full || !i || typeof ResizeObserver === 'undefined') return
     const ro = new ResizeObserver(measure)
     ro.observe(i)
     return () => ro.disconnect()
-  })
+  }, [full])
 
   useLayoutEffect(() => {
     const b = box.current
@@ -65,8 +66,9 @@ export function ImageView({
     const a = aim.current
     if (!b || !i) return
     if (full && a) {
-      b.scrollLeft = a.fx * i.naturalWidth - a.x
-      b.scrollTop = a.fy * i.naturalHeight - a.y
+      const r = i.getBoundingClientRect()
+      b.scrollLeft += r.left + a.fx * r.width - a.x
+      b.scrollTop += r.top + a.fy * r.height - a.y
     }
     aim.current = null
   }, [full])
@@ -74,14 +76,13 @@ export function ImageView({
   const toggle = (e: MouseEvent) => {
     if (drag.current?.moved) return
     if (full) return setFull(false)
-    if (!shrunk || !img.current || !box.current) return
+    if (!shrunk || !img.current) return
     const r = img.current.getBoundingClientRect()
-    const br = box.current.getBoundingClientRect()
     aim.current = {
       fx: clamp((e.clientX - r.left) / r.width),
       fy: clamp((e.clientY - r.top) / r.height),
-      x: e.clientX - br.left,
-      y: e.clientY - br.top,
+      x: e.clientX,
+      y: e.clientY,
     }
     setFull(true)
   }
@@ -90,6 +91,13 @@ export function ImageView({
   const down = (e: PointerEvent) => {
     drag.current = null
     if (!full || e.pointerType !== 'mouse' || e.button !== 0 || !box.current)
+      return
+    // On a scrollbar: the browser's to drag.
+    const br = box.current.getBoundingClientRect()
+    if (
+      e.clientX - br.left >= box.current.clientWidth ||
+      e.clientY - br.top >= box.current.clientHeight
+    )
       return
     e.preventDefault()
     drag.current = {
@@ -134,6 +142,8 @@ export function ImageView({
         onKeyDown: (e: KeyboardEvent) => {
           if (e.key !== 'Enter' && e.key !== ' ') return
           e.preventDefault()
+          // Space is also the app's key for closing the result (keys.ts).
+          e.stopPropagation()
           setFull(!full)
         },
       })}
@@ -144,7 +154,7 @@ export function ImageView({
         src={src}
         alt={alt}
         draggable={false}
-        onLoad={measure}
+        onLoad={full ? undefined : measure}
         className={cn(
           'm-auto flex-none select-none',
           full ? 'max-w-none' : cn(fitClassName, 'object-contain'),

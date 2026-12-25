@@ -151,7 +151,7 @@ export function MessageImage({ a, sending, alt }: { a: ItemAttachment; sending: 
         {sending && a.upload !== 'ready' && <Progress a={a} />}
       </button>
       <Dialog open={open} onOpenChange={setOpen}>
-        <DialogContent className="flex max-h-[90vh] max-w-[90vw] items-center justify-center bg-transparent p-0 shadow-none sm:max-w-[90vw]" showCloseButton={false}>
+        <DialogContent className="flex max-h-[90vh] w-max max-w-[90vw] items-center justify-center border-0 bg-transparent p-0 shadow-none sm:max-w-[90vw]" showCloseButton={false}>
           <DialogTitle className="sr-only">{a.name}</DialogTitle>
           <ImageView src={url} alt={alt ?? a.name} className="max-h-[90vh] max-w-[90vw] rounded-lg" fitClassName="max-h-[90vh] max-w-[90vw]" />
         </DialogContent>
