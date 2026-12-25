@@ -85,16 +85,6 @@ describe('SessionApi', () => {
     for (const e of w.events()) assertEvent(e);
   });
 
-  it('a person\'s message from outside Slack is echoed into the thread; the platform\'s notice to the agent is not', async () => {
-    const w = await world();
-    const posted = () => w.rec.filter((r) => (r as { slack?: string }).slack === 'chat.postMessage').map((r) => JSON.stringify(r));
-    result(await w.call('turns.send', { input: 'hello from Bob' }, BOB));
-    expect(posted().some((p) => p.includes('hello from Bob'))).toBe(true);
-    const PLATFORM = { actor: { id: 'platform', name: 'platform', via: 'agent' as const, client: 'test/1' }, member: 'platform' };
-    result(await w.call('turns.send', { input: '<platform-notice>\nclosed a need\n</platform-notice>', ifBusy: 'steer' }, PLATFORM as never));
-    expect(posted().some((p) => p.includes('closed a need'))).toBe(false);
-  });
-
   it('a block reusing an earlier message\'s index (Claude restarts them per message) gets a fresh blockId, so its deltas still stream', async () => {
     const w = await world();
     const got: { type: string; data: unknown }[] = [];

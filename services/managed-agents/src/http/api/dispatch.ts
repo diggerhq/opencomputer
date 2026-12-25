@@ -18,18 +18,18 @@ import { attachmentsOf } from "../../attachments/store.js";
 import type { ComputerEdgeEnv } from "../../actors/computer/config.js";
 import { isSessionId } from "../../ids/session-ids.js";
 import { TICKET_MAX_SESSIONS } from "../../wire/ticket.js";
-import type { ApiOp, ApiReply, ApiRequest, SessionComputerOp } from "../../actors/computer/contract.js";
+import type { ApiOp, ApiReply, ApiRequest, ConnectionsApiOp, SessionComputerOp } from "../../actors/computer/contract.js";
 import type { SecretsApiOp } from "../../actors/computer/held-for-org/secrets/secrets-store.js";
 import { Reply } from "./reply.js";
 import { bodyOf } from "./request-body.js";
-import { requestFact, timedDo, timedStub } from "./request-facts.js";
+import { requestFact, timedActors } from "./request-facts.js";
 import { ACTOR_OPS, matchApiRoute, scopeOf } from "./route-table.js";
-import { appTurnData, emitAppTurn } from "./app-telemetry.js";
+import { appFact, emitAppFact } from "./app-telemetry.js";
 import { actorRoute } from "./session-routes.js";
 
 /** What api-http needs of the Computer DO stub. */
 export interface ComputerApiStub {
-  computerApi(accountId: string, caller: ApiRequest, op: ApiOp | SecretsApiOp | SessionComputerOp): Promise<ApiReply>;
+  computerApi(accountId: string, caller: ApiRequest, op: ApiOp | SecretsApiOp | SessionComputerOp | ConnectionsApiOp): Promise<ApiReply>;
 }
 
 const REQUEST_ID = /^req_[0-9A-Za-z_-]{4,60}$/;
@@ -66,7 +66,7 @@ export async function routeComputerApi(
 
 async function routeApi(
   request: Request,
-  env: ComputerEdgeEnv,
+  bindings: ComputerEdgeEnv,
   identity: RequestIdentity,
   accountId: string,
   stub: ComputerApiStub,
@@ -74,7 +74,7 @@ async function routeApi(
   out: Reply,
   waitUntil?: (promise: Promise<unknown>) => void,
 ): Promise<Response> {
-  const computer = timedStub(stub, out.facts);
+  const { env, computer } = timedActors(bindings, stub, out.facts);
   const route = matchApiRoute(request.method, suffix);
   if (!route) return out.error(404, "not_found", "No such route.");
   out.facts.op = route.op;
@@ -90,6 +90,10 @@ async function routeApi(
   // Only people set secrets (work 095): a session's own key, whatever it names, is refused.
   if ((route.op === "secrets" || route.op.startsWith("secrets.")) && p.kind === "agent") {
     return out.error(403, "forbidden", "Sessions cannot read or set secrets over this API.", { reason: "computer_principal" });
+  }
+  // Nor grant themselves connections (work 080): only the person does, from the app.
+  if (route.op.startsWith("connections.") && p.kind !== "member") {
+    return out.error(403, "forbidden", "Only a signed-in person grants connections.", { reason: "not_a_person" });
   }
   const scope = scopeOf(route.op);
   if (scope && !p.scopes.includes(scope)) {
@@ -114,20 +118,28 @@ async function routeApi(
     requestId: out.requestId,
     userAgent: ua,
   };
-  const call = (op: ApiOp | SecretsApiOp | SessionComputerOp) => computer.computerApi(accountId, caller, op).then((reply) => out.of(reply));
+  const call = (op: ApiOp | SecretsApiOp | SessionComputerOp | ConnectionsApiOp) => computer.computerApi(accountId, caller, op).then((reply) => out.of(reply));
 
   if (route.op === "secrets") return out.error(409, "feature_unavailable", "Only organization secrets can be set over this API for now.", { feature: "secrets" });
   if (route.op === "secrets.list") return call({ op: "secrets.list" });
   if (route.op === "computer.get") {
     // Inspect's computer read: Org judges who may see the session (else 404); the Computer answers without waking.
     const sessionId = route.sessionId!;
-    if (!isSessionId(sessionId) || !(await timedDo(out.facts, orgOf(env, p.org).getSession(p, sessionId))).ok) return out.error(404, "session_not_found", "No such session.");
+    if (!isSessionId(sessionId) || !(await orgOf(env, p.org).getSession(p, sessionId)).ok) return out.error(404, "session_not_found", "No such session.");
     return call({ op: "session.computer", sessionId });
+  }
+  if (route.op.startsWith("connections.session.")) {
+    const sessionId = route.sessionId!;
+    if (!isSessionId(sessionId) || !(await orgOf(env, p.org).getSession(p, sessionId)).ok) return out.error(404, "session_not_found", "No such session.");
+    if (route.op === "connections.session.get") return call({ op: "connections.session.get", sessionId, service: route.sub! });
+    const parsed = await bodyOf(request);
+    if ("error" in parsed) return out.error(...parsed.error);
+    return call({ op: "connections.session.grant", sessionId, service: route.sub!, body: parsed.value });
   }
   if (route.op.startsWith("secrets.session.")) {
     // A session's own layer: Org judges who may see the session (else 404); the Computer holds its runner.
     const sessionId = route.sessionId!;
-    if (!isSessionId(sessionId) || !(await timedDo(out.facts, orgOf(env, p.org).getSession(p, sessionId))).ok) return out.error(404, "session_not_found", "No such session.");
+    if (!isSessionId(sessionId) || !(await orgOf(env, p.org).getSession(p, sessionId)).ok) return out.error(404, "session_not_found", "No such session.");
     if (route.op === "secrets.session.list") return call({ op: "secrets.session.list", sessionId });
   }
   if (route.op.startsWith("secrets.")) {
@@ -146,6 +158,8 @@ async function routeApi(
       : { op: "secrets.put", name, body: parsed.value });
   }
   if (route.op === "me") return call({ op: "me" });
+  // The person is typing a new thread's first message (work 184): no body, and nothing waits for the answer.
+  if (route.op === "prepare") return call({ op: "prepare" });
   if (route.op === "capabilities" && !route.sessionId) return out.send(200, { capabilities: capabilities(attachmentsOf(env) !== null) });
 
   const needsBody = request.method === "POST" || request.method === "PATCH" || request.method === "PUT";
@@ -156,11 +170,11 @@ async function routeApi(
     body = parsed.value;
   }
   if (route.op === "telemetry") {
-    const fact = appTurnData(body);
+    const fact = appFact(body);
     if ("error" in fact) return out.error(400, "invalid_request", fact.error);
-    // Only a session the caller may see: Org judges, as for every per-session route.
-    if (!(await timedDo(out.facts, orgOf(env, p.org).getSession(p, String(fact.data.session_id)))).ok) return out.error(404, "session_not_found", "No such session.");
-    const sent = emitAppTurn(env, p, fact.data);
+    // Only a session the caller may see: Org judges, as for every per-session route. A page's load may name none.
+    if (fact.data.session_id !== undefined && !(await orgOf(env, p.org).getSession(p, String(fact.data.session_id))).ok) return out.error(404, "session_not_found", "No such session.");
+    const sent = emitAppFact(env, p, fact);
     if (waitUntil) waitUntil(sent);
     return out.send(202, { accepted: true });
   }
@@ -171,7 +185,7 @@ async function routeApi(
     const mints = identity.apiKey && identity.apiKey.kind !== "project" && p.kind !== "agent";
     if (mints && Array.isArray(named) && named.length <= TICKET_MAX_SESSIONS && named.every((id) => typeof id === "string" && isSessionId(id))) {
       const org = orgOf(env, p.org);
-      const seen = await timedDo(out.facts, Promise.all([...new Set(named as string[])].map((id) => org.getSession(p, id))));
+      const seen = await Promise.all([...new Set(named as string[])].map((id) => org.getSession(p, id)));
       if (seen.some((r) => !r.ok)) return out.error(404, "session_not_found", "No such session.");
     }
     return call({ op: "ticket", body });
@@ -179,6 +193,6 @@ async function routeApi(
 
   // Per-session capabilities: the same for every session, once Org says the principal may see it.
   const sessionId = route.sessionId!;
-  if (!isSessionId(sessionId) || !(await timedDo(out.facts, orgOf(env, p.org).getSession(p, sessionId))).ok) return out.error(404, "session_not_found", "No such session.");
+  if (!isSessionId(sessionId) || !(await orgOf(env, p.org).getSession(p, sessionId)).ok) return out.error(404, "session_not_found", "No such session.");
   return out.send(200, { capabilities: capabilities(attachmentsOf(env) !== null) });
 }

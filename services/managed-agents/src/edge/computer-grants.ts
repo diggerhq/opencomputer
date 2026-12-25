@@ -2,7 +2,7 @@
  * What a computer call may use (work 080): only the
  * connections people granted to the organization's computer, never anyone's
  * personal connections. A grant is for one thread (the session the key was
- * minted for), for the Slack user who owns that thread, or for everyone; the
+ * minted for), for the person who owns that thread, or for everyone; the
  * narrowest that has a match wins, as for secrets.
  */
 
@@ -11,10 +11,15 @@ import type { RequestIdentity } from "./auth.js";
 import type { AccountDurableObject } from "./account-do.js";
 import type { ComputerDurableObject } from "../actors/computer/durable-object.js";
 
-/** Whom a computer key acts for: its live session and that session's owner, as the gateway has them. */
+/**
+ * Whom a computer key acts for: its live session and that session's owner, as the gateway has them.
+ * `ownerIds`: the same person's other identities (their Slack user and their dashboard user, once
+ * `!link`ed), so a grant for all their threads made in Slack or in the app reaches both.
+ */
 export interface ComputerGrantAudience {
   sessionKey: string;
   ownerId: string;
+  ownerIds?: string[];
 }
 
 interface Env {
@@ -30,7 +35,7 @@ export function narrowestGrantedConnections(
 ): Connection[] {
   const tiers: Array<(a: ComputerServiceAttachment) => boolean> = [
     (a) => !!audience && a.scope === "session" && a.subject === audience.sessionKey,
-    (a) => !!audience && a.scope === "user" && a.subject === audience.ownerId,
+    (a) => !!audience && a.scope === "user" && (a.subject === audience.ownerId || !!audience.ownerIds?.includes(a.subject)),
     (a) => a.scope === "everyone",
   ];
   const candidates = label ? attachments.filter((a) => a.label === label) : attachments;

@@ -9,6 +9,7 @@
 
 import type { Sql } from "../../durable/sql.js";
 import { alarms } from "../../durable/alarms.js";
+import { surfaceTable } from "./surfaces.js";
 
 /**
  * The tables whose rows are in the feed, each with its key columns. `id` in a feed row is the last of them.
@@ -112,9 +113,24 @@ export const STEPS: ((sql: Sql) => void)[] = [
   // The usage row of a created session was owed in the session's own group, ahead of its first turn; a
   // store where that call fails held every later delivery to the session behind it. It has its own group now.
   regroupUsage,
+  // Surfaces (design 022 3.1): a row per surface connected to a session. Those of the sessions there already are
+  // made by the `surfaceCarry` alarm, as their ids are hashes (surfaces.ts `carry`).
+  surfaces,
+  // People's Slack files (design 022, 5.3): `meta.slack_files`, the organization's `slackFiles` setting; NULL is `copy`.
+  addSlackFiles,
   // How a thread's page differs from its default (design 026 4.3, 6.2; work 176).
   addArrangement,
 ];
+
+/** `meta.slack_files`; only when missing, so `completeFolded` may run it too. */
+function addSlackFiles(sql: Sql): void {
+  if (!columnsOf(sql, "meta").has("slack_files")) sql.exec("ALTER TABLE meta ADD COLUMN slack_files TEXT");
+}
+
+function surfaces(sql: Sql): void {
+  surfaceTable(sql);
+  alarms.set(sql, "surfaceCarry", 0);
+}
 
 /** Owed `usage.created` calls written before they had a group of their own leave their session's group. */
 export function regroupUsage(sql: Sql): void {
@@ -223,7 +239,8 @@ function addAgentFiles(sql: Sql): void {
  * A store whose steps ran before they were folded into one (a development stack deployed between the
  * two): its count (6 or 8) says nothing is left to apply, so it is given what it lacks: the
  * `meta.slack_access_default` column and the carry-over the last folded steps held, when it stopped
- * before them, and the attachment table and its columns (steps 3 and 4, added after the fold). A no-op on every other store.
+ * before them, the attachment table and its columns (steps 3 and 4, added after the fold), and the surface table (step 10).
+ * A no-op on every other store.
  */
 export function completeFolded(sql: Sql): void {
   // Such a store counts more steps applied than there are now, so a step added since the fold is not run for it.
@@ -240,6 +257,8 @@ export function completeFolded(sql: Sql): void {
   addAnchors(sql);
   addNeeds(sql);
   addThings(sql);
+  if (!sql.exec("PRAGMA table_info(surface)").length) surfaces(sql);
+  addSlackFiles(sql);
   addArrangement(sql);
 }
 

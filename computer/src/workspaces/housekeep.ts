@@ -15,17 +15,22 @@
 // - At most HOUSEKEEPING_FETCHES passes fetch at once on the host, and at most
 //   as many fetches after a push, each in its clone's fetch lane.
 // - One pass per person at a time.
+// - Every person with a directory on the host has their forks kept (pruned),
+//   not only the people the gateway names: those are Slack's, and a member
+//   with no Slack identity (work 084, `user-<id>`) or a directory whose person
+//   is gone would otherwise keep every thread forever (work 180). Such a
+//   directory gets the fork keeper alone: no clone, fetch or report.
 // - A clone's checkout is only ever fast-forwarded: never when it is on another
 //   branch, has local changes or has diverged.
 
 import { readdir } from 'node:fs/promises';
 import path from 'node:path';
 import { log } from '../log.js';
-import type { Person, WorkspaceStatus } from '../protocol.js';
+import { HOST_DATA, type Person, type WorkspaceStatus } from '../protocol.js';
 import { isLazy, loadDefinition, type RepoDef, repoSlug, workspacesEnabled } from './definition.js';
 import { mkdir } from './as-runner.js';
 import {
-  cloneRepo, copyRootFiles, defaultBranch, errText, type FetchTrigger, fetchedAt, fetchErrorType, fetchInterval, fetchLane, fetchTimeout, freshness,
+  cloneRepo, copyRootFiles, defaultBranch, errText, type FetchTrigger, fetchedAt, fetchErrorOf, fetchErrorType, fetchInterval, fetchLane, fetchSucceeded, fetchTimeout, freshness,
   HOUSEKEEPING_FETCHES, holding, isClone, knownBranch, observe, observed, personRoot, rememberBranch, scriptsFor, scriptsIn, serial, workspaceDir,
 } from './clones.js';
 import { limit } from './fetch-schedule.js';
@@ -33,6 +38,7 @@ import { syncKnowledgeHooks } from './knowledge-hooks.js';
 import { pruneIdleArtifacts } from './idle.js';
 import { pruneForks } from './prune.js';
 import { row, rows } from './script-runner.js';
+import { starts } from './start-gate.js';
 
 type RepoStatus = WorkspaceStatus['repos'][number];
 
@@ -74,7 +80,7 @@ async function syncRepo(person: Person, repo: RepoDef, trigger: FetchTrigger): P
         const started = Date.now();
         const { s, repo: name } = scriptsFor(clone);
         await s.run('ws-sync.sh', ['--only=fetch', s.clones, name], { timeoutMs: fetchTimeout() }).then((out) => row(out, name)).then(
-          () => (fetchedAt.set(clone, new Date().toISOString()), freshness.fetchedFrom(clone, started)),
+          () => fetchSucceeded(clone, started),
           (e) => (problems.push(`fetch: ${errText(e)}`), (fetchError = fetchErrorType(e))),
         );
         ms = Date.now() - started;
@@ -146,9 +152,9 @@ async function syncAll(person: Person, defs: RepoDef[]): Promise<RepoStatus[]> {
     }
     const [base, fetch, ms, state, head, why] = f;
     rememberBranch(r.clone, base);
-    if (fetch === 'fetched') fetchedAt.set(r.clone, new Date().toISOString()), freshness.fetchedFrom(r.clone, started);
+    if (fetch === 'fetched') fetchSucceeded(r.clone, started);
     if (why) r.problems.push(why);
-    const fetchError = fetch === 'timeout' ? 'timeout' : fetch === 'failed' ? 'git_fetch' : undefined;
+    const fetchError = fetchErrorOf(fetch);
     if (state === 'behind') {
       behind.push({ ...r, base, ms: Number(ms) || 0, fetchError, head });
       continue;
@@ -221,10 +227,30 @@ const running = new Map<string, Promise<void>>();
 let reporter: ((s: WorkspaceStatus) => void) | undefined;
 let activeForks: () => Set<string> = () => new Set();
 
+/** The person directories on the host (`<SP_DATA>/people/*`) that `named` does not hold. */
+export async function unnamedPeople(named: Person[], root = path.join(HOST_DATA, 'people')): Promise<Person[]> {
+  const known = new Set(named.map((p) => p.dir));
+  const dirs = await readdir(root, { withFileTypes: true }).catch(() => []);
+  return dirs
+    .filter((d) => d.isDirectory() && !known.has(d.name) && /^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(d.name))
+    .map((d) => ({ slackUserId: '', dir: d.name, gitName: '', gitEmail: '' }));
+}
+
+/** The fork keeper alone, for a directory the gateway names no person for. */
+function keepOnly(person: Person) {
+  if (running.has(person.dir)) return running.get(person.dir);
+  const run = starts.quiet().then(() => keepForks(person, activeForks()))
+    .then(() => undefined)
+    .catch((e) => log.warn(`workspaces: keeping the forks of ${person.dir}: ${errText(e)}`))
+    .finally(() => running.delete(person.dir));
+  running.set(person.dir, run);
+  return run;
+}
+
 function cycle(person: Person) {
   const busy = running.get(person.dir);
   if (busy) return busy;
-  const run = housekeep(person, activeForks())
+  const run = starts.quiet().then(() => housekeep(person, activeForks()))
     .then((s) => reporter?.(s))
     .catch((e) => log.warn(`workspaces: housekeeping ${person.dir}: ${errText(e)}`))
     .finally(() => running.delete(person.dir));
@@ -244,7 +270,10 @@ export function startHousekeeping(
   reporter = report;
   activeForks = active;
   const tick = () => {
-    if (workspacesEnabled()) for (const p of people()) void cycle(p);
+    if (!workspacesEnabled()) return;
+    const named = people();
+    for (const p of named) void cycle(p);
+    void unnamedPeople(named).then((rest) => rest.forEach((p) => void keepOnly(p)));
   };
   tick();
   const timer = setInterval(tick, fetchInterval());

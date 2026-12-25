@@ -13,7 +13,7 @@ import { I } from './icons'
 import { Mk } from './Mark'
 import { MergeButton } from './MergeButton'
 import { DRAG } from './pane-classes'
-import { resultDetail, resultTitle } from './result-text'
+import { pullRef, resultDetail, resultTitle } from './result-text'
 import { ResultIcon } from './ResultIcon'
 import { sideDrag } from './side-drag'
 import { Tip } from './Tip'
@@ -297,6 +297,8 @@ function Need({ r, here }: { r: derive.NeedsYouRow; here: string }) {
 // (merged, closed) or hidden from this page is dimmed, so what is still open reads first.
 function Made({ m: { result: r, from, visible }, page }: { m: SideOf['made'][number]; page: string }) {
   const surface = useSurface()
+  // Which pull request it is, "opencomputer #1490", unless the title already says so.
+  const detail = [from, r.title ? pullRef(r) : null, resultDetail(r)].filter(Boolean).join(' · ')
   const label = visible ? 'Hide from this page' : 'Show on this page'
   const over = !visible || (r.type === 'pr' && (r.state === 'merged' || r.state === 'closed'))
   return (
@@ -305,11 +307,7 @@ function Made({ m: { result: r, from, visible }, page }: { m: SideOf['made'][num
         <ResultIcon result={r} />
         <span className="min-w-0 flex-1">
           <span className={cn('block truncate', over && 'text-muted-foreground')}>{resultTitle(r)}</span>
-          {(from || resultDetail(r)) && (
-            <span className="text-muted-foreground block truncate text-xs">
-              {[from, resultDetail(r)].filter(Boolean).join(' · ')}
-            </span>
-          )}
+          {detail && <span className="text-muted-foreground block truncate text-xs">{detail}</span>}
         </span>
       </button>
       <Tip label={label}>

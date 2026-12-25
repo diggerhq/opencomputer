@@ -6,6 +6,7 @@ import {
   useState,
   type ReactNode,
 } from 'react'
+import { PaintMark } from '@/components/page-marks'
 import { Button } from '@/components/ui/button'
 import { Kbd } from '@/components/ui/kbd'
 import { TooltipProvider } from '@/components/ui/tooltip'
@@ -26,6 +27,7 @@ import { Tip } from './ui/Tip'
 import { KeysSheet, Toasts } from './ui/Chrome'
 import { bindKeys } from './ui/keys'
 import { List } from './ui/List'
+import { AppUpdatePill } from './ui/AppUpdatePill'
 import { DesktopApp } from './ui/DesktopApp'
 import { Palette } from './ui/Palette'
 import { Home } from './ui/Home'
@@ -57,6 +59,9 @@ function Shell({
   const listHidden = useS((s) => s.listHidden)
   const status = useS((s) => s.status)
   const needsYou = useList().needsYou
+  useEffect(() => {
+    if (ready) surface.host.ready?.()
+  }, [ready, surface])
   // The dashboard's theme (`.dark` on <html>), so the two toggles agree.
   const { dark, setDark } = useTheme()
 
@@ -174,9 +179,12 @@ function Shell({
                 className={cn(TOP, 'mb-1')}
                 onClick={() => surface.openStart()}
               >
-                {I.compose}New thread<Kbd className="ml-auto">N</Kbd>
+                {I.compose}New thread<Kbd className="ml-auto">⌘⇧O</Kbd>
               </Button>
               {ready ? <List /> : <div className="flex-1" />}
+              {!listHidden && (
+                <AppUpdatePill className="mx-3 mb-2 self-start" />
+              )}
               <div className="text-muted-foreground text-meta flex items-center gap-1 border-t px-2 py-2 max-[700px]:hidden">
                 {meSlot ?? (
                   <>
@@ -197,7 +205,7 @@ function Shell({
                   <Tip
                     label={
                       <>
-                        Inspect <Kbd>I</Kbd>
+                        Inspect <Kbd>⌘I</Kbd>
                       </>
                     }
                   >
@@ -275,6 +283,7 @@ function Shell({
               )}
             </main>
           </div>
+          {listHidden && <AppUpdatePill className="mb-2 self-center" />}
         </div>
         <Palette />
         <KeysSheet />
@@ -318,10 +327,11 @@ export function Surface({
     setSurface(made)
     return () => made.close()
   }, [host])
-  if (!surface) return <WorkSkeleton />
+  if (!surface) return <WorkSkeleton wait="surface" />
   return (
     <SurfaceContext.Provider value={surface}>
       <Shell account={account} me={me} banner={banner} />
+      <PaintMark of="shell" />
     </SurfaceContext.Provider>
   )
 }

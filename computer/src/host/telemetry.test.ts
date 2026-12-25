@@ -103,14 +103,21 @@ describe('host telemetry', () => {
     w.repoForked?.({ repo: 'calvin', ms: 40, fetchMs: 0, worktreeMs: 40, lockWaitMs: 0, fetchSkipped: true });
     w.repoFetched?.({ repo: 'calvin', ms: 300, fastForwarded: true, trigger: 'periodic' });
     w.repoFetched?.({ repo: 'calvin', ms: 300, fastForwarded: false, trigger: 'pushed', fetchError: 'git_fetch' });
+    const refresh = { person: 'pat', ms: 420, repos: 3, fresh: 1, fetched: 1, failed: 1, slowestMs: 300, queuedMs: 5, missing: 0 };
+    w.clonesRefreshed?.({ ...refresh, result: 'ran' });
+    w.clonesRefreshed?.({ ...refresh, result: 'failed' });
     await t.flush();
     expect(t.dropped).toEqual({});
-    expect(sent[0].events.map((e) => [e.event_name, e.outcome, e.error_type, e.data.fetch_error_type, e.data.fetch_skipped ?? e.data.trigger])).toEqual([
+    expect(sent[0].events.slice(0, 5).map((e) => [e.event_name, e.outcome, e.error_type, e.data.fetch_error_type, e.data.fetch_skipped ?? e.data.trigger])).toEqual([
       ['fork.repo', 'completed', undefined, undefined, false],
       ['fork.repo', 'completed', undefined, 'timeout', false],
       ['fork.repo', 'completed', undefined, undefined, true],
       ['housekeeping.fetch', 'completed', undefined, undefined, 'periodic'],
       ['housekeeping.fetch', 'failed', 'git_fetch', undefined, 'pushed'],
+    ]);
+    expect(sent[0].events.slice(5)).toMatchObject([
+      { event_name: 'workspace.refreshed', person_id: 'pat', outcome: 'completed', duration_ms: 420, data: { result: 'ran', repos: 3, fresh: 1, fetched: 1, failed: 1, slowest_ms: 300, queued_ms: 5, missing: 0 } },
+      { event_name: 'workspace.refreshed', outcome: 'failed', error_type: 'git_fetch' },
     ]);
   });
 });

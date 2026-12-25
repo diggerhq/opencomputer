@@ -23,7 +23,8 @@
 //
 // Split by concept (work 103): clones.ts (layout, git, locks, cloning),
 // fork.ts (a session's fork), housekeep.ts (the periodic pass and fetches
-// after a push), prune.ts (idle forks). This file is what others import.
+// after a push), refresh.ts (fetches while a person types a new thread's first
+// message), prune.ts (idle forks). This file is what others import.
 // The git sequences themselves are the scripts bin/ws-*.sh (script-runner.ts).
 
 export * from './definition.js';
@@ -35,3 +36,5 @@ export {
 export { checkoutRepos, type ForkInfo, forkInfo, forkSession, touchFork } from './fork.js';
 export { fetchRepo, type ForkKeeper, housekeep, markPushed, oldestFetchAgeS, startHousekeeping, useForkKeeper } from './housekeep.js';
 export { pruneFork } from './prune.js';
+export { type StartGate, startGate, starts } from './start-gate.js';
+export { refreshClones } from './refresh.js';

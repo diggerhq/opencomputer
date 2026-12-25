@@ -124,6 +124,7 @@ export function fakeSession(rec: Rec, o: SetupOptions = {}) {
   const step = (label: string) => rec.push({ step: label });
   const t = {
     sess,
+    rec,
     prompts,
     step,
     settle,

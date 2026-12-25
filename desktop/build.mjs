@@ -5,6 +5,7 @@ import { build } from 'esbuild'
 import { cpSync, existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { layOut } from './scripts/ui-bundle.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const at = (...p) => join(here, ...p)
@@ -36,8 +37,5 @@ for (const f of ['index.html', 'placeholder.css']) cpSync(at('src/placeholder', 
 rmSync(at('ui'), { recursive: true, force: true })
 // The surface's desktop build (`npm run build:desktop` in web): its document is desktop.html.
 const surface = [process.env.OC_UI_DIR, at('../web/dist-desktop')].find((d) => d && existsSync(join(d, 'desktop.html')))
-if (surface) {
-  cpSync(surface, at('ui'), { recursive: true })
-  cpSync(at('ui/desktop.html'), at('ui/index.html'))
-}
+if (surface) layOut(surface, at('ui'))
 console.log(`built for ${edge}; UI: ${surface ?? 'placeholder'}`)

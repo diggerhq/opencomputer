@@ -11,6 +11,7 @@ import {
 } from 'react'
 import { useVirtualizer, type VirtualItem } from '@tanstack/react-virtual'
 import { ChevronRight } from 'lucide-react'
+import { PaintMark } from '@/components/page-marks'
 import { Button } from '@/components/ui/button'
 import {
   Collapsible,
@@ -28,18 +29,21 @@ import {
   anchorKey,
   formatDuration,
   type Entry,
+  type Fix,
   type Item,
   type Step,
   type SubRow,
 } from '../store/transcript'
 import { AskBlock } from './AskBlock'
 import { MessageAttachments, SessionScope } from './Attachments'
+import { FileItem } from './FileItem'
 import { I } from './icons'
 import { at, following, type Seen } from './follow'
 import { Mk } from './Mark'
 import { MEASURE } from './pane-classes'
 import { PullLink } from './PullLink'
 import { Rich } from './Rich'
+import { isFresh, useRevealedText } from './reveal'
 import { Tip } from './Tip'
 
 // The conversation of a thread or of a track's agent: messages, a turn's
@@ -103,7 +107,31 @@ function Line({ item }: { item: Extract<Item, { kind: 'line' }> }) {
           </>
         )}
       </span>
+      {item.fix && <Fixes fix={item.fix} />}
     </div>
+  )
+}
+
+// The ways out of a failure, where the host has the pages: add credits, or
+// connect the organization's own key or subscription (work 164).
+function Fixes({ fix }: { fix: Fix }) {
+  const surface = useSurface()
+  const connections = surface.host.connections
+  const billing = fix === 'credits' ? surface.host.billing : undefined
+  if (!billing && !connections) return null
+  return (
+    <span className="-my-0.5 flex flex-none gap-1">
+      {billing && (
+        <Button size="xs" variant="secondary" className="text-meta h-6" onClick={() => surface.openExternal(billing)}>
+          Add credits
+        </Button>
+      )}
+      {connections && (
+        <Button size="xs" variant="ghost" className="text-meta h-6" onClick={() => surface.openExternal(connections)}>
+          {fix === 'credits' ? 'Use your own key' : 'Check connected keys'}
+        </Button>
+      )}
+    </span>
   )
 }
 
@@ -436,12 +464,26 @@ const ESTIMATE: Partial<Record<Item['kind'], number>> = {
   user: 60,
   agent: 40,
   work: 28,
+  file: 160,
 }
 
 // A reply, with a caret at the end of its last line while it streams: inside
-// the text, so the reply is as tall streaming as it is when complete.
-function Reply({ text, streaming }: { text: string; streaming: boolean }) {
+// the text, so the reply is as tall streaming as it is when complete. Streamed
+// text is revealed at a steady pace (reveal.ts), and a reply that arrives
+// while the thread is open fades in, block by block as they appear; one drawn
+// from history does not.
+function Reply({
+  text,
+  streaming,
+  at,
+}: {
+  text: string
+  streaming: boolean
+  at: string
+}) {
   const ref = useRef<HTMLDivElement>(null)
+  const shown = useRevealedText(text, streaming)
+  const [fades] = useState(() => streaming || isFresh(at))
   useLayoutEffect(() => {
     if (!streaming) return
     const last = [
@@ -451,10 +493,10 @@ function Reply({ text, streaming }: { text: string; streaming: boolean }) {
     ].pop()
     last?.classList.add('caret-end')
     return () => last?.classList.remove('caret-end')
-  }, [text, streaming])
+  }, [shown, streaming])
   return (
-    <div ref={ref} className="max-w-180">
-      <Rich text={text} size="reading" />
+    <div ref={ref} className={fades ? 'oc-reveal max-w-180' : 'max-w-180'}>
+      <Rich text={shown} size="reading" />
     </div>
   )
 }
@@ -495,6 +537,7 @@ function UserTurn({ item }: { item: Extract<Item, { kind: 'user' }> }) {
           <MessageAttachments
             attachments={item.attachments}
             sending={item.state === 'sending'}
+            at={item.at}
             className={cn(item.text && 'mt-2')}
           />
         )}
@@ -515,6 +558,7 @@ function NotSent({ item }: { item: Extract<Item, { kind: 'user' }> }) {
       <span className={cn(WARN, 'min-w-0 flex-1')}>
         Not sent{item.reason ? ` · ${item.reason}` : ''}
       </span>
+      {item.fix && <Fixes fix={item.fix} />}
       {sid && (
         <span className="-my-0.5 flex flex-none gap-1">
           {item.text && (
@@ -697,11 +741,15 @@ const ItemView = memo(function ItemView({ item }: { item: Item }) {
     case 'user':
       return <UserTurn item={item} />
     case 'agent':
-      return <Reply text={item.text} streaming={!!item.streaming} />
+      return (
+        <Reply text={item.text} streaming={!!item.streaming} at={item.at} />
+      )
     case 'work':
       return <Work item={item} />
     case 'ask':
       return <AskBlock ask={item.ask} />
+    case 'file':
+      return <FileItem file={item.file} run={item.run} at={item.at} />
     case 'subagents':
       return <SubagentGroup subs={item.subs} />
     case 'line':
@@ -852,7 +900,12 @@ function Transcript(props: {
   // read through just by being open; content shorter than the pane cannot be
   // scrolled, so it is read until it fills.
   const earlier = (el: HTMLDivElement) => {
-    if (!convo.loaded || !convo.hasEarlier || el.scrollTop >= 2 * el.clientHeight) return
+    if (
+      !convo.loaded ||
+      !convo.hasEarlier ||
+      el.scrollTop >= 2 * el.clientHeight
+    )
+      return
     if (pinned.current && el.scrollHeight > el.clientHeight) return
     void surface.earlier(sid)
   }
@@ -908,7 +961,8 @@ function Transcript(props: {
   const handled = useRef(0)
   const [flash, setFlash] = useState<string | null>(null)
   useEffect(() => {
-    if (!arrive || handled.current === arrive.n || !events || !convo.loaded) return
+    if (!arrive || handled.current === arrive.n || !events || !convo.loaded)
+      return
     // A place before the window is read back to first: each page runs this again.
     const from = events[0]?.seq
     const before =
@@ -950,6 +1004,7 @@ function Transcript(props: {
           ref={ref}
           onScroll={onScroll}
         >
+          {convo.loaded && <PaintMark of="thread" session={sid} key={sid} />}
           {fromEnd && <div className="min-h-0 flex-1" aria-hidden />}
           {/* Seen only by a reader who reaches the top before a page lands. */}
           {convo.loaded && convo.hasEarlier && (

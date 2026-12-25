@@ -1010,7 +1010,7 @@ function Changes({ result }: { result: ResultRow }) {
             onClick={() => surface.setReviewMode('full')}
           >
             Full diff
-            <Kbd className="bg-transparent max-[700px]:hidden">F</Kbd>
+            <Kbd className="bg-transparent max-[700px]:hidden">⌘⇧F</Kbd>
           </ToggleGroupItem>
         </ToggleGroup>
         <span className="flex-1" />
@@ -1048,7 +1048,7 @@ function Changes({ result }: { result: ResultRow }) {
           >
             Done
             <Kbd className="bg-primary-foreground/20 text-primary-foreground/80 ml-0.5 max-[1100px]:hidden">
-              E
+              ⌘E
             </Kbd>
           </Button>
         )}

@@ -55,6 +55,13 @@ export type CalvinGatewayToHost =
   /** `models` replaces the whole map of the `welcome`. */
   | { t: "credentials"; credentials: CalvinHostCredentials; models?: Partial<Record<CalvinHarness, ModelRoute>> }
   | { t: "secrets"; sessionKey: string; secrets: SessionSecret[] }
+  /** Work 080: a connection was granted to a session from the app; its runner closes the matching connection ask. */
+  | { t: "connection-granted"; sessionKey: string; service: string }
+  /**
+   * Work 184: someone is typing a new thread's first message; the host fetches the clones of `person` (a person's
+   * `dir`) so the thread's start need not. A hint: a host that does not know it ignores it, and nothing answers.
+   */
+  | { t: "refresh-clones"; person: string }
   /** Work 077: a live session's model route changed. The host ignores sessions it does not run. */
   | { t: "model"; sessionKey: string; model: ModelRoute }
   /**
@@ -152,6 +159,14 @@ export interface CalvinApiAttachment {
   bytes: number;
 }
 
+/** One of a session's surfaces (design 022 3.1), as the API's `SessionSurface`: the runner's `ApiSurface`. */
+export interface CalvinApiSurface {
+  id: string;
+  kind: string;
+  link: { slack: { team: string; channel: string; ts: string } | null; client: string | null };
+  since: string;
+}
+
 export type CalvinGatewayToHostV4 =
   /** Claim and fork for `session` with no input; answered by `started`. */
   | {
@@ -184,6 +199,10 @@ export type CalvinGatewayToHostV4 =
       credentials?: CalvinHostCredentials;
       secrets?: SessionSecret[];
       model?: ModelRoute;
+      /** Design 022 3.1: the surface the message came from; absent when none did (the runner writes null). */
+      surfaceId?: string;
+      /** Design 022 3.1: the session's surfaces, as Org last gave them. */
+      surfaces?: CalvinApiSurface[];
     }
   /** Protocol 6: someone watches the session until `until` (ms): its deltas come up as `delta` frames until then. */
   | { t: "watch"; sessionId: string; until: number }

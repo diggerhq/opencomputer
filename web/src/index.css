@@ -233,7 +233,7 @@
   /* Lines + focus */
   --border: #e3ddd2;
   --input: #d8d1c4;
-  --ring: #1264a3; /* brand blue, focus only */
+  --ring: #1264a3; /* brand blue: focus, and the update pill */
 
   /* Table rows */
   /* ink washes, so hover is half of selected on any surface (paper,
@@ -593,4 +593,21 @@ html:has(.surface) * {
   [data-slot='work-skeleton'] .oc-shimmer {
     animation: none;
   }
+}
+
+/* A reply arriving while the thread is open (surface Conversation.tsx): each
+   block fades in as it is first drawn. Blocks keep their elements as the text
+   grows, so only new ones animate; history is drawn without the class. */
+@keyframes oc-block-in {
+  from {
+    opacity: 0;
+    transform: translateY(3px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+.oc-reveal :is(p, li, h1, h2, h3, h4, h5, h6, pre, blockquote, table, hr) {
+  animation: oc-block-in 220ms ease-out both;
 }
