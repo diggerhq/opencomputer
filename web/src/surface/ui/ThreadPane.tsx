@@ -117,7 +117,7 @@ export function Proposal({
               <Button size="sm" onClick={() => surface.merge(pull.id)}>
                 Merge #{pullNumber(pull)}
                 <Kbd className="bg-primary-foreground/15 text-primary-foreground">
-                  M
+                  ⌘⇧M
                 </Kbd>
               </Button>
             )}
@@ -128,10 +128,10 @@ export function Proposal({
             >
               Done
               {pull ? (
-                <Kbd>E</Kbd>
+                <Kbd>⌘E</Kbd>
               ) : (
                 <Kbd className="bg-primary-foreground/15 text-primary-foreground">
-                  E
+                  ⌘E
                 </Kbd>
               )}
             </Button>

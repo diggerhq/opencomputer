@@ -3,8 +3,12 @@ import { tinykeys } from 'tinykeys'
 import { mergeable } from '../store/pulls'
 import type { Surface } from '../store/surface-store'
 
-// Spec section 12: one key per frequent action. Letters act only while the
-// person is not typing; Escape always closes one layer.
+// Spec section 12: one key per frequent action. Actions that change something
+// take ⌘ (Ctrl off Mac), so a stray letter typed outside the box does nothing;
+// moving around stays on bare keys. Shortcuts act only while the person is not
+// typing (in the box ⌘E and ⌘I format text); Escape always closes one layer.
+// ⌘M, ⌘H and ⌘N never reach a browser tab (the OS or browser takes them), hence
+// ⌘⇧M, ⌘⇧H and ⌘⇧O.
 
 const typing = (e: KeyboardEvent) => {
   const t = e.target as HTMLElement | null
@@ -23,6 +27,14 @@ const empty = (t: HTMLElement) =>
 export function bindKeys(root: HTMLElement, surface: Surface): () => void {
   const plain = (fn: (e: KeyboardEvent) => void) => (e: KeyboardEvent) => {
     if (typing(e) || e.metaKey || e.ctrlKey || e.altKey) return
+    const s = surface.get()
+    if (s.palette || s.keysSheet) return
+    e.preventDefault()
+    fn(e)
+  }
+  // With ⌘ (tinykeys matches the modifiers): not while typing, nor under a sheet.
+  const mod = (fn: (e: KeyboardEvent) => void) => (e: KeyboardEvent) => {
+    if (typing(e) || e.altKey) return
     const s = surface.get()
     if (s.palette || s.keysSheet) return
     e.preventDefault()
@@ -63,18 +75,18 @@ export function bindKeys(root: HTMLElement, surface: Surface): () => void {
     {
       j: plain(() => move(1)),
       k: plain(() => move(-1)),
-      n: plain(() => surface.openStart()),
-      h: plain(() => surface.openHome()),
+      '$mod+Shift+o': mod(() => surface.openStart()),
+      '$mod+Shift+h': mod(() => surface.openHome()),
       '$mod+k': (e) => {
         e.preventDefault()
         surface.setPalette(!surface.get().palette)
       },
-      r: plain(() => {
+      '$mod+r': mod(() => {
         const s = surface.get()
         const key = s.loc.thread ? `t:${s.loc.thread}` : 'new'
         root.querySelector<HTMLElement>(`[data-draft="${key}"]`)?.focus()
       }),
-      e: plain(() => {
+      '$mod+e': mod(() => {
         const s = surface.get()
         const t = openThread()
         if (!t || t.done) return
@@ -83,23 +95,22 @@ export function bindKeys(root: HTMLElement, surface: Surface): () => void {
         else surface.done(t.id, s.loc.result ? { stay: true } : undefined)
         if (s.loc.result) surface.closeResult()
       }),
-      // Done lands in the start box: Z in an empty box still takes "Undo Z" while it is offered.
-      z: (e) => {
+      // Done lands in the start box: ⌘Z in an empty box still takes "Undo" while it
+      // is offered; in a box with text it stays the box's own undo.
+      '$mod+z': (e) => {
         const box = e.target as HTMLElement
         if (
           typing(e) &&
-          !e.metaKey &&
-          !e.ctrlKey &&
           !e.altKey &&
           empty(box) &&
           surface.get().toasts.some((t) => t.undo)
         ) {
           e.preventDefault()
           void surface.undoLast()
-        } else plain(() => void surface.undoLast())(e)
+        } else mod(() => void surface.undoLast())(e)
       },
       // Merge, where the thread offers it: on its done suggestion (work 118).
-      m: plain(() => {
+      '$mod+Shift+m': mod(() => {
         const t = openThread()
         if (!t || t.done || !t.proposals.some((x) => x.type === 'done')) return
         const pulls = t.results.filter(mergeable)
@@ -109,13 +120,13 @@ export function bindKeys(root: HTMLElement, surface: Surface): () => void {
         if (surface.get().loc.result) surface.closeResult()
         else review()
       }),
-      f: plain(() => {
+      '$mod+Shift+f': mod(() => {
         const s = surface.get()
         if (s.loc.result)
           surface.setReviewMode(s.reviewMode === 'full' ? 'summary' : 'full')
       }),
       // Inspect (work 026, 4.4): every thread, raw, on the open one.
-      i: plain(() => surface.host.inspect?.(surface.get().loc.thread)),
+      '$mod+i': mod(() => surface.host.inspect?.(surface.get().loc.thread)),
       '[': plain(() => surface.toggleList()),
       // The thread page's side column.
       ']': plain(() => surface.toggleSide()),

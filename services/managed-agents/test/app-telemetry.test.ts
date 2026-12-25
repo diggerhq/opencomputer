@@ -5,6 +5,7 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { appFact } from "../src/http/api/app-telemetry.js";
+import { APP_MARKS, APP_MARKS_MAX } from "../src/telemetry/app-load.js";
 import { APP_OPEN_KEYS, APP_OPEN_NUMBERS, APP_TURN_HOPS, APP_TURN_LAG_EDGES, APP_TURN_NUMBERS } from "../src/telemetry/app-turn.js";
 import { routeComputerApi, type ComputerApiStub } from "../src/http/api/dispatch.js";
 import { matchApiRoute, scopeOf } from "../src/http/api/route-table.js";
@@ -110,6 +111,47 @@ describe("POST /telemetry", () => {
     // Only its own keys: not a turn's, and nothing a person wrote.
     expect(appFact({ name: "app.open", data: { ...data, turn_id: "tn_000000000001", title: "x" } })).toEqual({ name: "app.open", data: { ...data, dropped_keys: 2 } });
     expect(appFact({ name: "app.open", data: { shown_ms: 1 } })).toHaveProperty("error");
+  });
+
+  const LOAD = "0b9f3a52-6c1d-4e7a-9f20-1a2b3c4d5e6f";
+  const T = 1_792_000_000_000;
+  const load = (marks: unknown, rest: object = { session_id: SID }) => ({ name: "app.load", data: { load_id: LOAD, marks, ...rest } });
+
+  it("emits a page's load as one app.mark per moment, each with the page's own time", async () => {
+    const c = capture();
+    const marks = [{ mark: "navigated", on: "reload", at: T }, { mark: "painted", on: "list", at: T + 210.4 }, { mark: "answered", on: "script", at: T + 40, cached: 1 }];
+    expect((await post(load(marks), member, c.waitUntil)).status).toBe(202);
+    await c.settle();
+    const sent = c.lines.filter((l) => l.event_name === "app.mark");
+    expect(sent.map((l) => JSON.parse(l.data))).toEqual([
+      { load_id: LOAD, mark: "navigated", on: "reload", at: T },
+      { load_id: LOAD, mark: "painted", on: "list", at: T + 210 },
+      { load_id: LOAD, mark: "answered", on: "script", at: T + 40, cached: 1 },
+    ]);
+    expect(sent[0]).toMatchObject({ org_id: "org_1", surface: "app", person_id: member.ocPrincipal!.subject, conversation_id: SID });
+  });
+
+  it("takes a load of no thread, and not one of a session the caller may not see", async () => {
+    const c = capture();
+    expect((await post(load([{ mark: "started", at: T }], {}), member, c.waitUntil)).status).toBe(202);
+    await c.settle();
+    expect(c.lines.find((l) => l.event_name === "app.mark")!.conversation_id ?? "").toBe("");
+    expect((await post(load([{ mark: "started", at: T }], { session_id: OTHER }))).status).toBe(404);
+  });
+
+  it("drops a mark or word it does not know, counted, and refuses a malformed load", () => {
+    const odd = [{ mark: "started", at: T, text: "hello" }, { mark: "painted", on: "secret title", at: T }, { mark: "constructor", at: T }, { mark: "hidden", on: "list", at: T }];
+    expect(appFact(load(odd))).toEqual({ name: "app.load", data: { load_id: LOAD, session_id: SID, marks: [{ mark: "started", at: T }], dropped_keys: 3 } });
+    for (const bad of [[], "x", [null], [{ mark: "started" }], [{ mark: "started", at: -1 }], [{ mark: "started", at: T, cached: 2 }], [{ mark: "started", at: T }, { mark: "hidden", at: T + 86_400_001 }], Array(APP_MARKS_MAX + 1).fill({ mark: "started", at: T })])
+      expect(appFact(load(bad))).toHaveProperty("error");
+    expect(appFact(load([{ mark: "started", at: T }], { load_id: "someone@example.com" }))).toHaveProperty("error");
+  });
+
+  it("keeps the page's words equal to the service's", () => {
+    const page = readFileSync(resolve(dirname(fileURLToPath(import.meta.url)), "../../../web/src/lib/page-load.ts"), "utf8");
+    const union = (name: string) => [...new RegExp(`export type ${name} =([^\\n]*)`).exec(page)![1]!.matchAll(/'(\w+)'/g)].map((m) => m[1]);
+    expect(union("Wait")).toEqual(APP_MARKS.waiting);
+    expect(union("Painted")).toEqual(APP_MARKS.painted);
   });
 
   it("keeps the catalog's keys equal to the table's", () => {

@@ -66,6 +66,8 @@ export interface PruneDeps {
   remove(id: string): Promise<boolean>;
   /** Delete the thread's run directory (sweep.ts); true when it is gone. */
   deleteRun(id: string): Promise<boolean>;
+  /** Resolves once no thread is starting (workspaces/start-gate.ts): each prune waits for it. */
+  quiet?: () => Promise<unknown>;
   now?: () => number;
 }
 
@@ -151,6 +153,7 @@ export function sandboxPrune(d: PruneDeps) {
       let why = before && before.used === used && now() - before.at < ASK_AGAIN_MS ? before.why : undefined;
       if (!why) {
         kept.delete(r.id);
+        await d.quiet?.();
         try {
           why = await prune(r);
           if (why) kept.set(r.id, { used, why, at: now() });

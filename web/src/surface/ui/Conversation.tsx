@@ -11,6 +11,7 @@ import {
 } from 'react'
 import { useVirtualizer, type VirtualItem } from '@tanstack/react-virtual'
 import { ChevronRight } from 'lucide-react'
+import { PaintMark } from '@/components/page-marks'
 import { Button } from '@/components/ui/button'
 import {
   Collapsible,
@@ -1027,6 +1028,7 @@ function Transcript(props: {
           ref={ref}
           onScroll={onScroll}
         >
+          {convo.loaded && <PaintMark of="thread" session={sid} key={sid} />}
           {fromEnd && <div className="min-h-0 flex-1" aria-hidden />}
           {/* Seen only by a reader who reaches the top before a page lands. */}
           {convo.loaded && convo.hasEarlier && (

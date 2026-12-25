@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import type { ScriptRunner } from '../../workspaces/script-runner.js';
-import { sandboxArtifacts } from './artifacts.js';
+import { loadPruned, sandboxArtifacts, savePruned } from './artifacts.js';
 import { mounts } from './mounts.js';
 import type { AsRunner } from './podman.js';
 import type { Bind } from './podman-args.js';
@@ -186,5 +186,24 @@ describe('artifacts of a sandboxed thread (work 103, without host git)', () => {
     started.records.write({ ...started.record, usedAt: new Date().toISOString() });
     expect(await started.a.dropContainer(started.record)).toBe(false);
     expect([reading.log, started.log]).toEqual([[], []]);
+  });
+});
+
+describe('threads already pruned, across host restarts', () => {
+  it('reads back what was saved, so a restart does not ask about every idle thread again', () => {
+    const dir = mkdtempSync(path.join(os.tmpdir(), 'pruned-'));
+    const file = path.join(dir, 'artifacts-pruned.json');
+    savePruned(file, new Map([['aaaa', 1700000000000], ['bbbb', 1700000001000]]));
+    expect(new Map(loadPruned(file))).toEqual(new Map([['aaaa', 1700000000000], ['bbbb', 1700000001000]]));
+  });
+
+  it('starts empty from a missing or unreadable file, and keeps only numbers', () => {
+    const dir = mkdtempSync(path.join(os.tmpdir(), 'pruned-'));
+    expect(loadPruned(path.join(dir, 'none.json'))).toEqual([]);
+    expect(loadPruned(undefined)).toEqual([]);
+    writeFileSync(path.join(dir, 'bad.json'), '{not json');
+    expect(loadPruned(path.join(dir, 'bad.json'))).toEqual([]);
+    writeFileSync(path.join(dir, 'mixed.json'), JSON.stringify({ a: 1, b: 'x' }));
+    expect(loadPruned(path.join(dir, 'mixed.json'))).toEqual([['a', 1]]);
   });
 });

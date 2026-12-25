@@ -69,6 +69,8 @@ export { WORKSPACE };
 
 export interface SandboxStartDeps {
   tm: Telemetry;
+  /** Marks each start in flight, so background disk work waits for it (workspaces/start-gate.ts). */
+  during?: <T>(start: () => Promise<T>) => Promise<T>;
   records: Records;
   /** The threads' turns, shared with prune and the sweep. */
   locks: ThreadLocks;
@@ -125,7 +127,10 @@ export function sandboxStarts(d: SandboxStartDeps) {
   }
 
   /** Start the runner of `spec`'s thread and connect to it, in the thread's turn. `f`: the delivery's trace. */
-  const start = (spec: SessionSpec, f: Dimensions): Promise<Started> => d.locks.run(spec.owner.dir, spec.key, () => startNow(spec, f));
+  const start = (spec: SessionSpec, f: Dimensions): Promise<Started> => {
+    const go = () => d.locks.run(spec.owner.dir, spec.key, () => startNow(spec, f));
+    return d.during ? d.during(go) : go();
+  };
 
   async function startNow(spec: SessionSpec, f: Dimensions): Promise<Started> {
     const now = new Date().toISOString();
