@@ -14,9 +14,11 @@ const PICKER =
 export function SettingsPickers({
   value,
   onChange,
+  onCloseAutoFocus,
 }: {
   value: SettingsPatch
   onChange: (patch: SettingsPatch) => void
+  onCloseAutoFocus?: (e: Event) => void
 }) {
   const surface = useSurface()
   const { data: caps, isError } = useQuery({
@@ -44,6 +46,7 @@ export function SettingsPickers({
           options={caps.models.map((m) => ({ value: m.id, label: m.name }))}
           className={PICKER}
           onEscapeKeyDown={oneLayer}
+          onCloseAutoFocus={onCloseAutoFocus}
         />
       )}
       {model && model.efforts.length > 1 && (
@@ -57,6 +60,7 @@ export function SettingsPickers({
           options={model.efforts.map((e) => ({ value: e, label: e }))}
           className={`${PICKER} capitalize`}
           onEscapeKeyDown={oneLayer}
+          onCloseAutoFocus={onCloseAutoFocus}
         />
       )}
     </div>
