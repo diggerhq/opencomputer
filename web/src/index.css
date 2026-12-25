@@ -85,6 +85,7 @@
   --color-card: var(--card);
   --color-card-foreground: var(--card-foreground);
   --color-popover: var(--popover);
+  --color-scrim: var(--scrim);
   --color-popover-foreground: var(--popover-foreground);
   --color-primary: var(--primary);
   --color-primary-foreground: var(--primary-foreground);
@@ -121,6 +122,8 @@
   --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
 
   /* Session lifecycle status (solid = dot/icon/text; -bg = badge tint) */
+  --color-mark: var(--mark);
+  --color-mark-edge: var(--mark-edge);
   --color-status-running: var(--status-running);
   --color-status-running-bg: var(--status-running-bg);
   --color-status-stopped: var(--status-stopped);
@@ -194,6 +197,10 @@
   --shadow-overlay:
     0 0 0 1px rgb(20 19 17 / 0.03), 0 12px 32px -12px rgb(20 19 17 / 0.12),
     0 2px 6px -2px rgb(20 19 17 / 0.04);
+  /* What takes over the page (dialogs, sheets) stands further off it than a menu does. */
+  --shadow-modal:
+    0 0 0 1px rgb(20 19 17 / 0.06), 0 24px 64px -12px rgb(20 19 17 / 0.35),
+    0 4px 12px -2px rgb(20 19 17 / 0.12);
   /* raised surfaces (composer, cards) and raised controls (outline,
      primary). Two layers: a tight contact shadow and a soft ambient one. */
   --shadow-raised:
@@ -226,6 +233,10 @@
   --popover-foreground: #1c1b16;
   --panel: #fcfaf6;
   --panel-2: #efece4;
+
+  /* Over the page while a dialog or a sheet is open. A mid tone, not black: it fades the page's ink as
+     well as its paper, so what is behind stops competing with what is in front. */
+  --scrim: rgb(104 99 90 / 0.42);
 
   /* Subtle fills (hover, secondary buttons, muted chips) */
   --secondary: #efece4;
@@ -316,6 +327,7 @@
   --popover: hsl(40 5% 11.5%);
   --popover-foreground: hsl(38 13% 84%);
   --panel: hsl(40 6% 10%);
+  --scrim: rgb(10 9 8 / 0.64);
   --panel-2: hsl(40 5% 12.7%);
 
   --secondary: hsl(40 5% 12.7%);
@@ -374,6 +386,9 @@
   --shadow-overlay:
     inset 0 1px 0 rgb(255 255 255 / 0.04), 0 16px 40px -12px rgb(0 0 0 / 0.6),
     0 2px 6px -1px rgb(0 0 0 / 0.3);
+  --shadow-modal:
+    inset 0 1px 0 rgb(255 255 255 / 0.05), 0 0 0 1px rgb(255 255 255 / 0.05),
+    0 24px 64px -8px rgb(0 0 0 / 0.8), 0 4px 12px -2px rgb(0 0 0 / 0.5);
   /* Dark raises with light, not shadow: a 1px top highlight. */
   --shadow-raised:
     inset 0 1px 0 rgb(255 255 255 / 0.025), 0 1px 2px rgb(0 0 0 / 0.3),
@@ -623,4 +638,49 @@ html:has(.surface) * {
     #000 calc(100% - var(--edge)),
     transparent
   );
+}
+
+/* A highlighted passage (work 194, surface PassageMarks.tsx): a highlighter's wash, warm and faint.
+   It is read through, and is not the selection's blue. */
+:root {
+  --mark: #f3d277;
+  --mark-edge: rgb(120 84 0 / 0.22);
+}
+.dark {
+  --mark: #cf9f2e;
+  --mark-edge: rgb(255 255 255 / 0.16);
+}
+::highlight(point) {
+  background-color: rgb(244 200 74 / 0.3);
+}
+.dark ::highlight(point) {
+  background-color: rgb(234 179 8 / 0.24);
+}
+[data-point-open] [data-msg-acts] {
+  display: none;
+}
+/* Arriving at a passage by a link: it shows itself once, then rests. */
+.point-pulse {
+  position: absolute;
+  pointer-events: none;
+  border-radius: 3px;
+  background-color: rgb(250 190 30 / 0.42);
+  animation: point-pulse 2s ease-out forwards;
+}
+@keyframes point-pulse {
+  0%,
+  25% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+/* Finding in a thread (work 193, surface Find.tsx): every match, and the one the reader is at. */
+::highlight(find) {
+  background-color: color-mix(in oklab, var(--live) 20%, transparent);
+}
+::highlight(find-now) {
+  background-color: var(--live);
+  color: var(--background);
 }

@@ -86,6 +86,7 @@ import { hostPreviews } from './previews.js';
 import { startHostTelemetry, workspaceTelemetry } from './telemetry.js';
 import { diskReport, hostSampler } from './sample.js';
 import { runnerGone, traceFields } from './trace.js';
+import { isSessionId } from '../session-ids.js';
 import type { Dimensions } from '../telemetry/envelope.js';
 import { assignedIdentity, codeVersion, identityFile, loadIdentity, saveIdentity } from './identity.js';
 import { hostModelAccess } from './model-access.js';
@@ -196,7 +197,7 @@ const sandbox = LAUNCH === 'podman'
   ? sandboxHost({ env, image: config.image, abi: config.imageAbi, systemdRun: config.systemdRun, run: HOST_RUN, data: HOST_DATA, root: ROOT, version: VERSION, tm,
       modelSocket: config.modelSocket ?? MODEL_SOCKET, models: subs,
       mint: (spec, id, run) => api.mint(spec, id, run), serveTokens: runnerSockets,
-      serveHelper: (socket, allowed, memory) => tokens.serveHelper(socket, allowed, memory), running: (id) => allRunners().some((r) => r.id === id),
+      serveHelper: (socket, allowed, memory) => tokens.serveHelper(socket, allowed, memory), historyUrls: (object) => tokens.request(undefined, undefined, 'thread-history', object), running: (id) => allRunners().some((r) => r.id === id),
       adopt: (record, run, sock) => starts.adopt(record.id, sock, { verify: true, sandbox: { record, run } }),
       unpreview: (name, from) => previews.forget(name, from), sweepAgeMs: config.sweepAgeMs })
   : undefined;
@@ -211,13 +212,34 @@ const starts = runnerStarts({
   register, closed: runnerClosed, message: onRunner, exit: exitRunner, toGateway,
 });
 
-/** The runner serves its session from now on; one already there for it (found twice after a restart) is told to go. */
-function register(r: Runner, found = false) {
+/**
+ * The session a runner found running is the API writer of: its record's word in a container (records.ts, trust rule 2), which the
+ * runner must say too; else its own. Undefined: neither names one (a session off the API). False: they disagree.
+ */
+function writerOf(r: Runner, writes: string | undefined) {
+  if (!r.sandbox) return writes;
+  const { sessionId, key } = r.sandbox.record;
+  const own = sessionId ?? (isSessionId(key) ? key : undefined);
+  return own === writes ? own : false;
+}
+
+/**
+ * The runner serves its session from now on; one already there for it (found twice after a restart) is told to go.
+ * One registry, in effect: a runner of an API session is in `runners` only if the API side has it as the session's writer
+ * (api-host.ts `up`), so "a runner is there" and "a call reaches it" cannot disagree. A runner found running that cannot be
+ * the writer is refused, with why, and start-runner.ts stops it; the session's next call cold-starts.
+ */
+function register(r: Runner, found?: { writes?: string }) {
+  const writer = found && writerOf(r, found.writes);
+  if (writer === false || (writer && !api.up(r.id, { sessionId: writer, run: r.sandbox?.run }))) {
+    tm.emit('runner.unattached', { ...traceFields(r.key), data: { said: !!found?.writes } });
+    return `it is not the API writer of its session as the host knows it (it says ${found?.writes ?? 'none'})`;
+  }
   const old = runners.get(r.key);
   if (old && old !== r) exitRunner(old.sock);
   runners.set(r.key, r);
-  subs.registered(r.key, r.id, r.harness, found);
-  api.up(r.id);
+  subs.registered(r.key, r.id, r.harness, !!found);
+  if (!found) api.up(r.id);
 }
 
 function runnerClosed(r: Runner) {
@@ -243,6 +265,8 @@ async function onRunner(r: Runner, m: RunnerToHost) {
       return telemetry.relay(m.batch);
     case 'report':
       if (r.sandbox) m.report.forkPath = sandboxWorkspace(r.sandbox.record); // the runner says /workspace; the gateway keeps seeing host paths
+      // Work 183: busy, then not: a turn ended, and what it left in the worktrees goes to the thread mirror.
+      if (r.sandbox && r.key && r.report?.status === 'busy' && m.report.status !== 'busy') sandbox?.turnEnded(r.id);
       r.report = m.report;
       // A spare reports as it is claimed, before the host has it as the session's runner (startRunner forwards it then).
       return runners.get(r.key) === r && toGateway({ t: 'session', report: m.report });
@@ -324,8 +348,20 @@ function toGateway(m: HostToGateway) {
   link.send(m);
 }
 const ci = ciLink({ ask: (req) => askCi(req), send: toGateway, want: (state) => writeFileSync(path.join(HOST_RUN, 'ci-want'), `${state}\n`), warn: (m) => log.warn(m) });
-const api = apiHost({ dataDir: HOST_DATA, stateDir: path.join(HOST_DATA, 'host-api'), runDir: path.join(HOST_RUN, 'host-api'),
+const api = apiHost({ dataDir: HOST_DATA, stateDir: path.join(HOST_DATA, 'state', 'host-api'), // the host's own (`/data` is root's)
   send: (m) => link.open && (link.send(m), true), buffered: () => link.buffered, start: startSession, retire: retireRunner,
+  // A runner of the session the API side does not hold (kept across a restart) is retired too when the session's epoch moves on.
+  retireSession: async (sessionId, key, skip) => {
+    const found = [...runners.values()].filter((r) => !skip.has(r.id) && (api.sessionOf(r.id) === sessionId || r.key === sessionId || (!!key && r.key === key)));
+    await Promise.all(found.map((r) => retireRunner(r.id, r)));
+    return found.map((r) => r.id);
+  },
+  stopSandbox: async (spec) => {
+    const place = await sandbox?.place(spec);
+    if (!place?.running) return false;
+    await sandbox!.stop(place.id, 0);
+    return true;
+  },
   dial: LAUNCH === 'podman' ? checkedDial({ uid: runnerUser(RUNNER_USER)?.uid }) : undefined, // a container's sockets are its user's (checked-socket.ts)
   forkPath: (key) => runners.get(key)?.report?.forkPath,
   routed: async (id) => { const r = [...runners.values()].find((x) => x.id === id); if (r) await subs.called(r.key); }, // model-access.ts `called`
@@ -463,8 +499,8 @@ const tokenServer = tokens.serve(path.join(HOST_RUN, HOST_TOKEN_SOCKET));
 const helperTokens = sandbox?.serveHelpers(); // workspace scripts in helper containers (sandbox/scripts.ts)
 await api.boot(); // settles the journals no runner holds (work 084); none on a host that never had a v4 gateway
 // A `podman` host never scans `runners/`, which its sessions' user can write: it takes back the running containers of its records.
-api.rediscovered(sandbox ? await sandbox.reconcile()
-  : await rediscover(HOST_RUN, (id, sock) => starts.adopt(id, sock, { verify: true }).then((r) => log.info('rediscovered runner', id, r.key || 'spare'))));
+if (sandbox) await sandbox.reconcile();
+else await rediscover(HOST_RUN, (id, sock) => starts.adopt(id, sock, { verify: true }).then((r) => log.info('rediscovered runner', id, r.key || 'spare')));
 sandbox?.sweeping();
 // A runner another release started (release.ts): kept when it speaks this release's frames, its turn running to its end and
 // the runner asked to exit once idle (the interval above); else stopped, its turn ends interrupted, its next delivery cold-starts it on this one.

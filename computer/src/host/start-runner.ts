@@ -18,6 +18,12 @@
 //   after it was taken on. It is not asked to go, which it could ignore: its
 //   socket is destroyed, so nothing it sends is read again, and its container
 //   is stopped.
+// - A runner found running is taken back as its session's API writer or not
+//   at all: one the host cannot reach as the writer (`register` says why) is
+//   stopped like one whose fork is incomplete, and the session's next call
+//   cold-starts. It is never registered without being the writer: it would
+//   hold the journal's lock, and every call would find a runner and no way
+//   to it.
 // - A sandboxed runner that started and was not adopted (it exited meanwhile,
 //   or adoption refused it) leaves no container running and no token socket.
 // - On a `podman` host a spare is a container (step 10, sandbox/spares.ts). It
@@ -125,8 +131,12 @@ export interface StartDeps {
   fillPool(): void;
   /** Run a fork so its workspace events join the delivery's trace. */
   inFork<T>(f: Dimensions, fn: () => Promise<T>): Promise<T>;
-  /** The runner serves its session from now on; `found`: it was running already when the host started. */
-  register(r: Runner, found?: boolean): void;
+  /**
+   * The runner serves its session from now on. `found`: it was running already when the host started, and `writes` is the
+   * session it says it is the API writer of. Answers why when the host does not take it (a found runner that is not its
+   * session's writer here): it is then stopped, never kept.
+   */
+  register(r: Runner, found?: { writes?: string }): string | void;
   /** Its socket closed. */
   closed(r: Runner): void;
   /** A message from an adopted runner. */
@@ -157,8 +167,14 @@ export function runnerStarts(d: StartDeps) {
       const take = (m?: First) => {
         if (m?.t === 'report') (r.key = m.report.key), (r.harness ??= m.report.harness);
         if (m?.t === 'spare') r.spare = m.spare;
-        if (r.key) d.register(r, !!o.verify);
-        else {
+        // All or nothing: a runner the host cannot have as its session's writer is not its runner either (2026-12-25).
+        const no = r.key ? d.register(r, o.verify ? { writes: m?.t === 'report' ? m.writes : undefined } : undefined) : undefined;
+        if (no) {
+          // It holds its session's journal: its turn is interrupted and it goes within 8 s, busy or not (a container is stopped outright).
+          if (!d.sandbox) send(sock, { t: 'exit', ms: 8000 } satisfies HostToRunner);
+          return stop(no);
+        }
+        if (!r.key) {
           d.pool.add(r);
           d.pool.changed(r);
         }
@@ -167,12 +183,12 @@ export function runnerStarts(d: StartDeps) {
         if (c) send(sock, { t: 'credentials', credentials: c } satisfies HostToRunner);
         resolve(r);
       };
-      /** Set when a sandboxed runner was stopped: what it had already sent is not read either. */
+      /** Set when the runner was stopped: what it had already sent is not read either. */
       let refused = false;
       const stopped = (why: string) => {
         log.warn(`runner ${id}: ${why}; stopping it`);
-        if (!d.sandbox) return d.exit(sock);
         refused = true;
+        if (!d.sandbox) return d.exit(sock);
         sock.destroy();
         void d.stopSandbox?.(id).catch((e) => log.warn(`sandbox ${id} not stopped: ${e?.message ?? e}`));
       };

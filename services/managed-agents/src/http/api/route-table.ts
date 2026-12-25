@@ -26,6 +26,10 @@ function workRoute(method: string, s: string[]): Route | null {
     case "threads":
       if (is("GET", 1)) return { op: "work.threads" };
       if (is("GET", 2)) return { op: "work.thread", args: { sid: b! } };
+      // The page as a person sees it (design 026 4.3).
+      if (is("GET", 3) && c === "page") return { op: "work.page", args: { sid: b! } };
+      // The links in it and to it, and its highlights (work 194).
+      if (is("GET", 3) && c === "links") return { op: "work.links", args: { sid: b! } };
       // The Doc of the top-level thread above it (design 026 6.3).
       if (is("GET", 3) && c === "doc") return { op: "work.doc", sub: b! };
       if (method === "GET" && c === "doc" && d === "revisions" && (n === 4 || n === 5)) return { op: "work.doc.revisions", sub: b!, ...(n === 5 ? { args: { rev: s[4]! } } : {}) };
@@ -177,7 +181,7 @@ export const ACTOR_OPS = new Set([
   "sessions.compact", "sessions.suspend", "sessions.resume", "turns.cancel", "subagents.stop",
   "events.list", "usage.get", "turns.list", "turns.get", "asks.list", "asks.get", "subagents.list", "subagents.get",
   "feed", "occurrences", "mutate",
-  "work.threads", "work.thread", "work.overview", "work.doc", "work.doc.revisions", "work.review", "work.search", "work.repository.get", "work.repository.put", "work.repositories",
+  "work.threads", "work.thread", "work.overview", "work.page", "work.links", "work.doc", "work.doc.revisions", "work.review", "work.search", "work.repository.get", "work.repository.put", "work.repositories",
   "live", "work.tell", "work.device.start", "work.device.stop", "work.device.stop_all", "work.device.halt", "work.diff", "work.merge", "work.revert", "work.file", "slack.post", "settings.get", "settings.patch", "ci.get",
   "attachments.list", "attachments.get", "attachments.delete", "attachments.put", "attachments.complete", "attachments.fail", "attachments.url",
 ]);

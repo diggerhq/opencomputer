@@ -1,4 +1,4 @@
-import type { ApiEvent, Ask, AttachmentRef, AttachmentShared, InboxEntry, NeedRow, OpRow, Pending, PendingAttachment, Subagent } from '@opencomputer/sdk/computer'
+import type { ApiEvent, Ask, AttachmentRef, AttachmentShared, InboxEntry, MutationArgs, NeedRow, OpRow, Pending, PendingAttachment, Subagent } from '@opencomputer/sdk/computer'
 import { OUT_OF_CREDITS, sayFailure } from './failure-text'
 
 // Folds a session's events into what a conversation shows: people's messages,
@@ -411,6 +411,13 @@ const messageKey = (e: ApiEvent): string => {
   return typeof id === 'string' ? id : (e.turnId ?? e.id)
 }
 
+/** The key the message of event `e` is drawn under; null for an event that is not a message. */
+export function messageKeyOf(e: ApiEvent): string | null {
+  if (e.type === 'message.received') return messageKey(e)
+  if (e.type === 'message.completed') return str((e.data as Record<string, unknown> | undefined)?.blockId) ?? e.id
+  return null
+}
+
 // The person's own messages that no event shows yet: queued here, waiting in
 // the session's inbox, or refused by the host (spec 40.2, steps 6 and 7).
 // `attachments`: the client's pending files, for how far a message's uploads are.
@@ -476,6 +483,16 @@ export function formatDuration(ms: number): string {
   return m % 60 ? `${h}h ${m % 60}m` : `${h}h`
 }
 
+// "Hid 5 things from this page", "Showed 1 thing on this page", or both.
+function pageLine(args: OpRow['args']): string | null {
+  const items = (args as Partial<MutationArgs['page.set']>).items ?? []
+  const things = (n: number) => `${n} thing${n === 1 ? '' : 's'}`
+  const hid = items.filter((i) => i.visible === false).length
+  const showed = items.filter((i) => i.visible === true).length
+  if (hid && showed) return `Hid ${things(hid)} from this page and showed ${showed}`
+  return hid ? `Hid ${things(hid)} from this page` : showed ? `Showed ${things(showed)} on this page` : null
+}
+
 // One line per structural change an agent made, with its Undo (A18, R15):
 // "Moved under X · Undo", "Renamed from X · Undo".
 export function opLines(
@@ -534,6 +551,7 @@ export function opLines(
     let text: string | null = null
     if (op.name === 'thread.place' && 'parent' in a) text = a.parent ? `Moved under **${names.thread(a.parent)}**` : 'Moved out to the top'
     else if (op.name === 'thread.rename' && before?.title) text = `Renamed from **${before.title}**`
+    else if (op.name === 'page.set') text = pageLine(op.args)
     if (!text) continue
     out.push({
       kind: 'line',
@@ -570,6 +588,9 @@ export function anchorKey(items: readonly Item[], events: readonly ApiEvent[], a
         ? events.find((x) => str((x.data as Record<string, unknown> | undefined)?.callId) === call)
         : undefined
   if (!e) return null
+  // A message is itself, wherever it is drawn: one the agent read later is not where it was sent.
+  const said = messageKeyOf(e)
+  if (said && e.seq === at && items.some((i) => i.key === said)) return said
   const c = str((e.data as Record<string, unknown> | undefined)?.callId)
   const k = c ? holding(c) : null
   if (k) return k

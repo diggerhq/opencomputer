@@ -207,6 +207,7 @@ const tasks = new RunningSubagents(); // reported; no idle exit until they end (
 let uploads = 0; // a shared file's uploads (design 022 5.1): the same
 const working = () => tasks.size + uploads;
 const out = (m: RunnerToHost) => send(host, m);
+let writes: string | undefined; // the `cs_` id this runner is the API writer of, once it is (`link`): said with every report, for a host that finds it running
 
 const report = (status: SessionReport['status'] = s!.isBusy ? 'busy' : 'idle'): SessionReport => ({
   key: ss!.key,
@@ -237,7 +238,7 @@ const work: Work = {
 };
 const hooks: SessionHooks = {
   busy: (busy) => {
-    out({ t: 'report', report: report() });
+    out({ t: 'report', report: report(), writes });
     if (!busy) flushTelemetry(); // the turn row leaves before an idle exit can
     if (!busy && ((exiting && !working()) || restarting)) quit();
     else if (!busy) sub.idle(); // a turn refused its model: retried on the one below (work 077)
@@ -245,7 +246,7 @@ const hooks: SessionHooks = {
   output: () => clearFeedback(),
   uploading: (d) => {
     uploads += d;
-    out({ t: 'report', report: report() });
+    out({ t: 'report', report: report(), writes });
     if (exiting && !working() && !s?.isBusy) setImmediate(quit);
   },
   work, page: new Page(work),
@@ -256,7 +257,7 @@ const hooks: SessionHooks = {
     if (!s!.isBusy) setImmediate(quit); // after the reply to this `!restart` goes out
   },
   event: (e) => {
-    if (e.t === 'task' && tasks.seen(e)) out({ t: 'report', report: report() }), exiting && !working() && !s?.isBusy && setImmediate(quit);
+    if (e.t === 'task' && tasks.seen(e)) out({ t: 'report', report: report(), writes }), exiting && !working() && !s?.isBusy && setImmediate(quit);
     if (e.t === 'limit' && e.kind === 'credits') out({ t: 'out-of-credits' });
     void sub.event(e), hooks.page!.event(e);
     if (e.t === 'turn_ended' && e.reason === 'done') void retitle();
@@ -335,7 +336,7 @@ function bind(b: Bound, kind?: HarnessKind) {
       sdkSessionId: b.sdkSessionId,
     },
     isSlackSpec(b) ? makeClient(botToken) : new NullSurface(),
-    () => out({ t: 'report', report: report() }),
+    () => out({ t: 'report', report: report(), writes }),
     hooks,
     kind,
   );
@@ -352,6 +353,7 @@ async function link(b: Bound, a: RunnerApi | undefined = spec.api) {
   // A suspend ends the session, so its devices stop first (device.ts endDevices). An idle exit or a restart
   // does not: Limrun's inactivity timeout ends an unused device, and the edge stops them when the thread is done.
   api = await attachApi(a, s, { owner: b.owner, spec: b, redact: (t) => guard.redact(secrets.redact(t)), suspend: () => ((exiting = true), void endDevices(work).finally(quit)), slack: slackMessage, copyPersonFiles: (t) => void copySlackFiles(t, { cwd: () => s!.info.cwd, sessionId: () => ss?.sessionId, api: () => work.api, slackToken: () => botToken, dir: () => attachmentsOf(ss!), uploading: (d) => hooks.uploading?.(d) }), attachments: apiAttachments, refusal: () => sub.refusal(), telemetry });
+  writes = a.sessionId;
   // Files shared before a stop whose store upload did not finish (design 022 5.1), off the turn.
   void redriveSent(s.info.cwd, api.api.tap.files, work.api, (d) => hooks.uploading?.(d), (l) => s?.notes.add(l)).catch((e) => log.warn('send_file: re-drive failed:', e?.message ?? e));
   // A resume on a machine without them: the API attachments the conversation named come back at their paths, off the turn.
@@ -387,7 +389,7 @@ async function claim(b: Bound, a?: RunnerApi) {
   });
   session.claimed(run, c?.parkedMs);
   await link(b, a);
-  out({ t: 'report', report: report() });
+  out({ t: 'report', report: report(), writes });
   // The first message is labelled with these; looked up now, they are cached by then.
   if (b.owner.slackUserId) void session.thread.nameOf(b.owner.slackUserId);
   void session.thread.where();
@@ -403,7 +405,7 @@ async function claimCold(b: Bound, a?: RunnerApi) {
   const session = bind(b, kind);
   session.prewarm();
   await link(b, a);
-  out({ t: 'report', report: report() });
+  out({ t: 'report', report: report(), writes });
   if (b.owner.slackUserId) void session.thread.nameOf(b.owner.slackUserId);
   void session.thread.where();
 }
@@ -584,7 +586,7 @@ const server = net.createServer((sock) => {
     checkouts.answerAll({ error: 'the host restarted during the checkout; check out again' });
   });
   lines(sock, onHost);
-  if (s) out({ t: 'report', report: report() });
+  if (s) out({ t: 'report', report: report(), writes });
   else sendSpare();
   flushTelemetry();
 });

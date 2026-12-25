@@ -15,7 +15,7 @@ export function HomeAndNew() {
   const home = useS((s) => !s.loc.thread)
   const needsYou = useList().needsYou
   return (
-    <div className="bg-background mx-2 mb-2 flex h-9 flex-none overflow-hidden rounded-lg border max-[700px]:h-11">
+    <div className="bg-background mx-2 mb-2 flex h-9 max-[700px]:mt-2 flex-none overflow-hidden rounded-lg border max-[700px]:h-11">
       <button
         type="button"
         className={cn(

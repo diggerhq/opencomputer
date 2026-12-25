@@ -317,6 +317,9 @@ export interface GitHubToken {
   /** The automations or memory repository's git remote, without credentials, and its basic-auth user (kind 'automation-repo', 'memory-repo'). */
   remoteUrl?: string;
   username?: string;
+  /** A thread's history object in the organization's Tigris bucket, presigned (kind 'thread-history', work 183); `token` is empty. */
+  putUrl?: string;
+  getUrl?: string;
 }
 
 /**
@@ -324,7 +327,7 @@ export interface GitHubToken {
  * key), or pushing to the organization's automations repository (work 067)
  * or its memory repository (Agent Memory Repo, work 170).
  */
-export type TokenKind = 'github' | 'opencomputer' | 'automation-repo' | 'memory-repo';
+export type TokenKind = 'github' | 'opencomputer' | 'automation-repo' | 'memory-repo' | 'thread-mirror' | 'thread-history';
 
 // ---------------------------------------------------------------- gateway ⇄ host
 
@@ -340,7 +343,7 @@ export type HostToGateway =
    */
   | { t: 'disk'; totalBytes: number; freeBytes: number }
   /** A GitHub token for git/gh inside a session (credential helper → host → gateway). */
-  | { t: 'token'; id: string; sessionKey?: string; repos?: string[]; kind?: TokenKind }
+  | { t: 'token'; id: string; sessionKey?: string; repos?: string[]; kind?: TokenKind; history?: string }
   /** Session `from` asks its person for a secret; answered by `secret-asked`. */
   | { t: 'secret-request'; id: string; from: string; req: SecretRequest }
   /** Session `from` asks its person to grant it a connection (work 080); answered by `connection-asked`. */
@@ -476,7 +479,12 @@ export interface CheckoutResult {
 }
 
 export type RunnerToHost =
-  | { t: 'report'; report: SessionReport }
+  /**
+   * `writes`: the `cs_` id of the session whose API writer this runner is now (its journal's lock held, its API socket served);
+   * absent: none. Never forwarded to the gateway. A host that finds the runner running takes it back as that session's writer
+   * or stops it (host/main.ts `register`); nothing secret is said here (host/runner-api.ts).
+   */
+  | { t: 'report'; report: SessionReport; writes?: string }
   /** Sent by a runner without a session instead of `report`; never forwarded to the gateway. */
   | { t: 'spare'; spare: SpareReport }
   | { t: 'token'; id: string; repos?: string[] }
