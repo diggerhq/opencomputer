@@ -23,11 +23,13 @@ import type { SecretRequest, SessionSecret } from "./secrets.js";
 import type { CalvinApiSessionStatus, CalvinHarness, CalvinRoleSpec, CalvinSessionAccess, CalvinSessionReport, CalvinSessionSpec } from "./session.js";
 import type { WorkspaceDefinition } from "./workspace.js";
 
-export const CALVIN_PROTOCOL_VERSION = 7;
+export const CALVIN_PROTOCOL_VERSION = 8;
 /** The oldest protocol a host may say in its hello; welcomed with min(its number, CALVIN_PROTOCOL_VERSION). */
 export const CALVIN_PROTOCOL_MIN = 6;
 /** The first protocol with the `ci-*` frames. */
 export const CALVIN_CI_PROTOCOL = 7;
+/** The first protocol whose host runs a person's actor (role `actor`, work 182): an older one would run it as a thread, with a shell. */
+export const CALVIN_ACTOR_PROTOCOL = 8;
 /** The close code of a host below CALVIN_PROTOCOL_MIN: it runs its self-update at once. */
 export const UPGRADE_REQUIRED = 4426;
 
@@ -108,14 +110,19 @@ export type CalvinHostToGateway =
    * `kind` "opencomputer" asks for a one-hour OpenComputer key, "automation-repo"
    * for a one-hour push credential to the organization's automations
    * repository (work 067), "memory-repo" for one to its memory repository
-   * (work 170); GitHub otherwise.
+   * (work 170), "thread-mirror" for one to the organization's private mirror
+   * of the one repository `repos` names (work 183), "thread-history" for
+   * presigned URLs of one object of a thread's history, `history` =
+   * `<person>/<thread>/<name>`, in the organization's Tigris bucket (work 183);
+   * GitHub otherwise.
    */
   | {
       t: "token";
       id: string;
       sessionKey?: string;
       repos?: string[];
-      kind?: "github" | "opencomputer" | "automation-repo" | "memory-repo";
+      history?: string;
+      kind?: "github" | "opencomputer" | "automation-repo" | "memory-repo" | "thread-mirror" | "thread-history";
     }
   /** Work 074: register a port's public URL (`preview` tool), or release a name (`unpreview`). */
   | { t: "preview"; id: string; from: string; req: CalvinPreviewRequest }

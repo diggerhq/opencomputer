@@ -7,7 +7,7 @@
 
 import type { CreateSession, MergeFacts, OrgRpc, RevertFacts } from "../../actors/org/contract.js";
 import type { Principal } from "../../auth/principal.js";
-import { checksOf, deleteMergedBranch, findRevert, mergePull, openRevert, pullPub, readPull, type Failed, type RevertPull } from "../../edge/github-pull.js";
+import { deleteMergedBranch, findRevert, mergePull, openRevert, pullPub, readPull, type Failed, type RevertPull } from "../../edge/github-pull.js";
 import { pullAccess, type PullEnv } from "./pull-access.js";
 import { refusalOf, Reply } from "./reply.js";
 import { asObject, bodyOf } from "./request-body.js";
@@ -16,7 +16,7 @@ import { mutateReplyOf } from "./work-routes.js";
 
 type Person = CreateSession["person"];
 
-const WRITE = { contents: "write", pull_requests: "write", checks: "read" } as const;
+const WRITE = { contents: "write", pull_requests: "write" } as const;
 const SHA = /^[0-9a-f]{40}$/;
 /** A click older than this is not merged: one queued while offline should not land as a surprise. */
 const STALE_MS = 5 * 60_000;
@@ -94,9 +94,7 @@ export async function resultMerge(c: Call): Promise<Response> {
   if (pr.draft) return refused(out, "draft", "The pull request is a draft.");
   if (typeof head === "string" && head !== sha) return refused(out, "changed", "The pull request changed since you looked.", { head: sha });
   if (pr.mergeable === false) return refused(out, "conflicts", `The pull request conflicts with ${base}.`);
-  const checks = await checksOf(github, sha);
-  if (checks.state === "failing") return refused(out, "checks_failing", `A check did not pass: ${checks.name}.`, { check: checks.name });
-  if (checks.state === "running") return refused(out, "checks_running", `Checks are still running: ${checks.name}.`, { check: checks.name });
+  // Checks are GitHub's to enforce: a required one refuses the merge below, and the rest never hold it back.
 
   const intent = await c.org().mergeIntent(c.p, c.resultId, { head: sha });
   if (!intent.ok) return refusalOf(out, intent);

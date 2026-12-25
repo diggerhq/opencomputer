@@ -120,6 +120,8 @@ const COMPUTER_API_ROUTES: ReadonlyArray<{
   { methods: new Set(["POST"]), pattern: route("/prepare"), scope: "sessions:write" },
   { methods: new Set(["GET"]), pattern: route("/work/threads"), scope: "work:read" },
   { methods: new Set(["GET"]), pattern: route("/work/overview"), scope: "work:read" },
+  { methods: new Set(["GET"]), pattern: route(`/work/threads/${SEG}/page`), scope: "work:read" },
+  { methods: new Set(["GET"]), pattern: route(`/work/threads/${SEG}/links`), scope: "work:read" },
   {
     methods: new Set(["GET"]),
     pattern: route(`/work/tracks/${SEG}/doc(?:/revisions(?:/${SEG})?)?`),
@@ -176,7 +178,12 @@ const COMPUTER_API_ROUTES: ReadonlyArray<{
   // Design 026, 7.2: a thread's own document, a need's answer, and a line to the organisation.
   { methods: new Set(["PUT"]), pattern: route(`/work/threads/${SEG}/doc`), scope: "work:write" },
   { methods: new Set(["POST"]), pattern: route(`/work/needs/${SEG}/(?:answer|withdraw)`), scope: "work:write" },
+  // A passage marked in a thread, or unmarked (work 194).
+  { methods: new Set(["PUT"]), pattern: route(`/work/highlights/${SEG}`), scope: "work:write" },
   { methods: new Set(["POST"]), pattern: route("/work/say"), scope: "work:write" },
+  // A message sent elsewhere, and what a person's actor arranges (work 182).
+  { methods: new Set(["POST"]), pattern: route(`/work/routes/${SEG}/(?:answer|confirm|correct)`), scope: "work:write" },
+  { methods: new Set(["POST"]), pattern: route("/work/edits"), scope: "work:write" },
 ];
 
 /** The socket of tracks and threads (spec 38), relative to the mount. */

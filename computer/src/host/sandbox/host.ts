@@ -43,10 +43,11 @@ import { legacyMigration } from '../legacy-migration/migrate.js'; // ONE-TIME sy
 import { dialSocket } from '../runner-sockets.js';
 import { runnerUser } from '../runner-user.js';
 import { sandboxArtifacts } from './artifacts.js';
+import { HISTORY_OBJECT, sandboxSnapshots } from './snapshots.js';
 import { containers } from './containers.js';
 import { mounts } from './mounts.js';
 import { asRunner } from './podman.js';
-import { terminalHangUpArgs } from './podman-args.js';
+import { terminalHangUpArgs, volumeName } from './podman-args.js';
 import { previewPorts } from './preview-ports.js';
 import { type SandboxRecord, sandboxRecords } from './records.js';
 import { type SandboxPlace, sandboxScripts } from './scripts.js';
@@ -83,6 +84,8 @@ export interface SandboxHostDeps {
   serveTokens(run: RunRoot, id: string, session: () => string | undefined): { close(): void; offload?: string };
   /** `tokens.serveHelper`. */
   serveHelper(socket: string, allowed: () => string[], memory: () => boolean): net.Server;
+  /** `tokens.request` of kind 'thread-history' (work 183): presigned URLs of `<person>/<thread>/<object>` in the organization's bucket. */
+  historyUrls?(object: string): Promise<{ putUrl?: string; getUrl?: string }>;
   /** True while the runner with this id is connected. */
   running(id: string): boolean;
   /** Take a runner found running at the host's start on as its record's (start-runner.ts `adopt`, verified). */
@@ -128,9 +131,11 @@ export function sandboxHost(d: SandboxHostDeps) {
   const mnt = mounts({ as, root: d.root, dataDir: d.data });
   const uses = sandboxUses({ as, records, workspace: mnt.workspace, unitActive: all.unitActive });
   const scripts = sandboxScripts({ as, sudo: user.sudo, tm: d.tm, root: d.root, dataDir: d.data, helperRun, image, execIn: all.execIn, enter: uses.enter, running: all.unitActive });
-  const workspace = sandboxWorkspaces({ as, records, mounts: mnt, scripts: scripts.sessionScripts, pid: all.pid });
+  const workspace = sandboxWorkspaces({ as, records, mounts: mnt, scripts: scripts.sessionScripts, pid: all.pid, restore: (id, r, names) => snapshots.restore(id, r, names) });
   const artifacts = sandboxArtifacts({ as, records, locks, mounts: mnt, helper: scripts.helperScripts, running: d.running, claim: uses.claim, quiet: startGate.quiet,
     prunedFile: path.join(d.data, 'state', 'artifacts-pruned.json') });
+  const snapshots = sandboxSnapshots({ records, mounts: mnt, helper: scripts.helperScripts, scripts: scripts.sessionScripts, dir: path.join(d.data, 'state', 'snapshots'),
+    home: volumeName, history: d.historyUrls && ((person, thread) => d.historyUrls!(`${person}/${thread}/${HISTORY_OBJECT}`)) });
   // A clones directory is `<people>/<person>/ws`: the helper is that person's.
   useScripts((clonesDir) => scripts.helperScripts(path.basename(path.dirname(clonesDir))));
   const dial = (socket: string) => dialSocket(socket, { uid: user.uid });
@@ -139,14 +144,14 @@ export function sandboxHost(d: SandboxHostDeps) {
     // A spare is this host's from before its Create, though its runner connects only seconds later: never swept meanwhile.
     running: (id) => d.running(id) || spares.has(id) });
   /** Step 10: spares are containers too (spares.ts); pool.ts decides how many. */
-  const spares = sandboxSpares({ tm: d.tm, records, locks, containers: all, models: d.models, runRoot, version: d.version, mint: d.mint, workspace, dial, deleteRun: sweep.deleteRun });
+  const spares = sandboxSpares({ tm: d.tm, records, locks, containers: all, models: d.models, runRoot, version: d.version, mint: d.mint, workspace, dial, deleteRun: sweep.deleteRun, saved: (p, k) => !!snapshots.last(p, k) });
   const prune = sandboxPrune({ as, records, locks, mounts: mnt, helper: scripts.helperScripts, running: d.running, claim: uses.claim, lastUsed: artifacts.lastUsed,
-    remove: all.remove, deleteRun: sweep.deleteRun, quiet: startGate.quiet });
+    remove: all.remove, deleteRun: sweep.deleteRun, captured: (r, since) => snapshots.verify(r, since), quiet: startGate.quiet });
   useForkKeeper(async (person) => (await artifacts.pruneIdle(person.dir), prune.pruneIdle(person.dir)));
   return {
     stop: all.stop,
     spares,
-    starts: sandboxStarts({ tm: d.tm, during: startGate.during, records, locks, containers: all, runRoot, image, abi, version: d.version, mint: d.mint, workspace, workspaces: workspacesEnabled, dial,
+    starts: sandboxStarts({ tm: d.tm, during: startGate.during, records, locks, containers: all, runRoot, image, abi, version: d.version, mint: d.mint, pullHistory: (r) => snapshots.pullHistory(r), workspace, workspaces: workspacesEnabled, dial,
       legacy: legacyMigration({ as, records, mounts: mnt, root: d.root, image, helperRun, runRoot, agentHome: user.env.HOME, there: workspace.there }) }), // ONE-TIME systemd->podman migration (work 103): delete in step 11
     /** Host restart: the running containers taken back, by id (sweep.ts). */
     reconcile: sweep.reconcile,
@@ -177,6 +182,8 @@ export function sandboxHost(d: SandboxHostDeps) {
     previews: { ports, run: runRoot, uid: user.uid },
     /** `checkout_repo` of a sandboxed session, by its runner id. */
     checkout: workspace.checkout,
+    /** Work 183: a sandboxed thread's turn ended (its runner reported busy, then not); its worktrees go to the thread mirror. */
+    turnEnded: (id: string) => void snapshots.turnEnded(id),
     /** A delivery to a sandboxed session: its record is used now. */
     touch: workspace.touch,
     /** The definition in effect changed: every running container reads the new one. `ids`: the runners connected. */

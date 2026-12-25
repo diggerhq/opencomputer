@@ -61,9 +61,10 @@
 // For the Slack queue it is the fallback: an accept drains the queue inline
 // (work 068 §3), and the alarm runs it first, before any other purpose.
 
+import { threadHistoryUrls, type ThreadHistoryEnv } from "../../edge/thread-history.js";
 import { isSessionId, memberId, workOsUserOf } from "../../ids/session-ids.js";
 import type { AccessCarry, CiAnswer, CiAsk, CiReadiness, ComputerRpc, SlackCarry, SlackModalReply, StartSpec } from "./contract.js";
-import { ComputerCiLink, agreedProtocol, socketProtocol } from "./ci-link.js";
+import { actorRefusal, ComputerCiLink, socketProtocol, staleProtocol, HOST_AGAIN } from "./ci-link.js";
 import type { OrgCiSettings } from "../org/contract.js";
 import type { SessionSurface } from "../../api-objects/objects.js";
 import type { BillingNotice, SlackRpc } from "../slack/contract.js";
@@ -126,7 +127,7 @@ import {
   type AutomationRepositoryEnv,
   automationRepositoryCredential,
 } from "../../edge/automation-repository.js";
-import { memoryRepositoryCredential } from "../../edge/memory-repository.js";
+import { memoryRepositoryCredential, threadMirrorCredential } from "../../edge/memory-repository.js";
 import { codeStorageConfigurationFromEnv } from "../../edge/template-service.js";
 import { daysUnpaid, idleParkMs, parkingDecision, unpaidStage, unpaidWarning, unpaidWarningGiven } from "./machine/parking.js";
 import { type ComputerPlan, type ResolvedPlan, type UsagePlan, resolvePlan, sizeTier } from "./machine/plan.js";
@@ -682,6 +683,12 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
       host: () => this.apiHost(),
       send: (frame) => this.send(frame),
       routeSession: async (session, member, slackUser) => {
+        const socket = this.socket();
+        const stale = socket !== undefined && staleProtocol(socket);
+        const old = actorRefusal(session, this.ci.hostProtocol(), stale);
+        // The host dials again within seconds, and its hello makes what waits due.
+        if (old && stale) socket.close(HOST_AGAIN, "say hello again");
+        if (old) return { session, error: old };
         const routed = await routeApiSession({ access: this.access, profiles: () => this.liveHost()?.profiles, send: (frame) => this.send(frame), userOf: this.userOf }, session, member, slackUser);
         this.routeResolved(session.key, routed);
         return routed;
@@ -2295,6 +2302,25 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
     return { token: credential.password, expiresAt: credential.expiresAt, remoteUrl: credential.remoteUrl, username: credential.username };
   }
 
+  /** Work 183: presigned URLs of `<person>/<thread>/<name>` in the organization's threads bucket on Tigris. */
+  private async threadHistoryCredential(history: string | undefined): Promise<CalvinGitHubToken> {
+    const [person, thread, name, ...rest] = (history ?? "").split("/");
+    if (!this.env.SERVERLESS_AGENTS_DB) throw new Error("Thread history is not configured on this gateway");
+    if (!person || !thread || !name || rest.length) throw new Error("Thread history is asked for as <person>/<thread>/<name>");
+    const env = { ...this.env, SERVERLESS_AGENTS_DB: this.env.SERVERLESS_AGENTS_DB } as ThreadHistoryEnv;
+    const urls = await threadHistoryUrls(env, { accountId: this.accountId(), person, thread, name });
+    return { token: "", expiresAt: urls.expiresAt, putUrl: urls.putUrl, getUrl: urls.getUrl };
+  }
+
+  /** Work 183: the push credential for the private mirror of the one repository `repos` names. */
+  private async threadMirrorPushCredential(repos: string[] | undefined): Promise<CalvinGitHubToken> {
+    if (!this.env.SERVERLESS_AGENTS_DB) throw new Error("Organization repositories are not configured on this gateway");
+    if (repos?.length !== 1) throw new Error("A thread mirror is for one repository");
+    const env = { ...this.env, SERVERLESS_AGENTS_DB: this.env.SERVERLESS_AGENTS_DB } as AutomationRepositoryEnv;
+    const credential = await threadMirrorCredential(env, { accountId: this.accountId(), fullName: repos[0]! });
+    return { token: credential.password, expiresAt: credential.expiresAt, remoteUrl: credential.remoteUrl, username: credential.username };
+  }
+
   growComputerDisk(accountId: string, diskGiB: number): Promise<LifecycleReply> {
     this.bind(accountId);
     return this.lifecycle.growDisk(diskGiB);
@@ -2694,7 +2720,11 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
               ? await mintOpenComputerKey(this.env, this.accountId(), this.keySession(event.sessionKey))
               : event.kind === "automation-repo" || event.kind === "memory-repo"
                 ? await this.repositoryPushCredential(event.kind)
-                : await this.mintToken(event.repos);
+                : event.kind === "thread-mirror"
+                  ? await this.threadMirrorPushCredential(event.repos)
+                  : event.kind === "thread-history"
+                    ? await this.threadHistoryCredential(event.history)
+                    : await this.mintToken(event.repos);
           this.send({ t: "token", id: event.id, result });
         } catch (error) {
           this.send({ t: "token", id: event.id, error: errorText(error) });
@@ -2796,7 +2826,7 @@ export class ComputerDurableObject extends DurableObject<ComputerEdgeEnv> implem
       hostId: event.hostId,
       version: event.version,
       connectedAt: Date.now(),
-      protocol: agreedProtocol(event.protocol),
+      hostProtocol: event.protocol,
       ...(features ? { features } : {}),
       welcomed: false,
     } satisfies HostAttachment);

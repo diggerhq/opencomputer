@@ -16,7 +16,11 @@ import { ResultIcon } from './ResultIcon'
 import { Mk } from './Mark'
 import { Tip } from './Tip'
 import { Composer } from './Composer'
-import { MenuButton, type MenuItem } from './MenuButton'
+import { NewThread } from './NewThread'
+import { HighlightBar } from './HighlightBar'
+import { PassageMarks } from './PassageMarks'
+import { Receipts } from './Receipts'
+import type { MenuItem } from './MenuButton'
 import { BackToList } from './BackToList'
 import { ConnectCard } from './ConnectCard'
 import { Conversation } from './Conversation'
@@ -28,6 +32,7 @@ import { SettingsPickers } from './SettingsPickers'
 import { deviceOf } from './device-meta'
 import { sideOf } from './side-of'
 import { ThreadSide } from './ThreadSide'
+import { NARROW, ThreadLine } from './ThreadLine'
 import { Tray } from './Tray'
 import {
   trackFirstCompletedSessionOnce,
@@ -187,6 +192,7 @@ export function ThreadPane({ sid }: { sid: string }) {
   // On a phone the side pane is a sheet over the conversation, open on demand.
   const [sheet, setSheet] = useState(false)
   const missing = useS((s) => s.missing[sid] === true)
+  const listHidden = useS((s) => s.listHidden)
   const sideHidden = useS((s) => s.sideHidden)
   const rows = useS((s) => s.rows)
   const sideInfo = useMemo(
@@ -267,8 +273,19 @@ export function ThreadPane({ sid }: { sid: string }) {
   const reply = replyTo(surface, thread, step?.kind === 'need' ? step.need.id : null)
   const side = sideInfo
 
+  // On a proposed Done this accepts it, as ⌘E does.
+  const markDone = () => {
+    const proposed = thread.proposals.find((p) => p.type === 'done')
+    if (proposed) return surface.accept(proposed.id)
+    const ask = doneAsk(surface, thread)
+    if (ask) confirm(ask)
+    else surface.done(sid)
+  }
+
+  // The rest of the thread's actions; Done, Bring back and Stop are on the line (ThreadLine).
   const menu = (): MenuItem[] => {
     const items: MenuItem[] = [
+      { label: 'Find in thread', onSelect: () => surface.openFind() },
       { label: 'Rename', onSelect: () => setRenaming(sid) },
     ]
     const targets = surface.targets(sid)
@@ -285,25 +302,21 @@ export function ThreadPane({ sid }: { sid: string }) {
         label: 'Move out',
         onSelect: () => surface.place(sid, null),
       })
-    if (!thread.done)
-      items.push({
-        label: 'Mark done',
-        onSelect: () => {
-          const ask = doneAsk(surface, thread)
-          if (ask) confirm(ask)
-          else surface.done(sid)
-        },
-      })
-    if (thread.done || thread.earlier)
+    // While it works, Stop is on the line and this stops it too.
+    if (!thread.done && working)
+      items.push({ label: 'Mark done', onSelect: markDone })
+    if (!thread.done && thread.earlier)
       items.push({ label: 'Bring back', onSelect: () => surface.reopen(sid) })
     if (!thread.done)
       items.push({
         label: thread.keep ? 'Stop keeping' : 'Keep in list',
+        className: NARROW,
         onSelect: () => surface.keep(sid, !thread.keep),
       })
     if (surface.canLink)
       items.push({
         label: 'Copy link',
+        className: NARROW,
         onSelect: () => surface.copyLink({ thread: sid }),
       })
     if (surface.host.inspect)
@@ -320,14 +333,16 @@ export function ThreadPane({ sid }: { sid: string }) {
   }
 
   const pane = (
-    <div className={cn(IN, side && 'flex-1')} data-pane="thread">
+    <div className={cn(IN, side && 'flex-1')} data-pane="thread" data-highlight={sid}>
+      <HighlightBar sid={sid} />
+      <PassageMarks sid={sid} />
       {dialog}
       <div
         className={cn(
           HD,
           'h-auto min-h-12 flex-wrap whitespace-normal',
-          // Room for the list's button, which a phone hides (BackToList stands in).
-          'in-data-[list=hidden]:in-data-[mode=t]:pl-12 max-[960px]:in-data-[list=hidden]:pl-12 max-[700px]:in-data-[list=hidden]:pl-4',
+          // Room for the list's button and search, which a phone has elsewhere (BackToList stands in).
+          'in-data-[list=hidden]:pl-22.5 max-[700px]:in-data-[list=hidden]:pl-4',
         )}
       >
         <BackToList />
@@ -388,16 +403,6 @@ export function ThreadPane({ sid }: { sid: string }) {
             Open in Slack
           </Button>
         )}
-        {working && (
-          <Button
-            variant="ghost"
-            size="sm"
-            className="text-muted-foreground min-h-11 shrink-0"
-            onClick={() => surface.stop(sid)}
-          >
-            {I.stop}Stop
-          </Button>
-        )}
         {side && (
           <Tip label={side.device && !side.under && !side.doc ? 'Device' : 'Side column'}>
             <Button
@@ -411,8 +416,8 @@ export function ThreadPane({ sid }: { sid: string }) {
             </Button>
           </Tip>
         )}
+        {listHidden && <NewThread className="max-[700px]:h-9" />}
         <InspectLink sid={sid} call={arrived?.call} seq={arrived?.at} />
-        <MenuButton items={menu} />
       </div>
       {thread.results.length > 0 && (
         // With the side column open, what it made is listed there.
@@ -424,33 +429,50 @@ export function ThreadPane({ sid }: { sid: string }) {
       <Conversation sid={sid} />
       <ConnectCard />
       <LiveStatus sid={sid} />
-      <Composer
-        draftKey={`t:${sid}`}
-        placeholder={
-          step?.kind === 'need'
-            ? step.need.options?.length
-              ? 'Or answer in your own words…'
-              : 'Answer in your own words…'
-            : working
-              ? 'Reply · the agent reads it at its next step'
-              : 'Reply in this thread…'
-        }
-        above={<Tray key={sid} thread={thread} step={step} draftKey={`t:${sid}`} onTurn={setTurned} />}
-        onSend={reply}
-        className={COMPOSER}
-        // A thread from Slack keeps the settings Slack gave it.
-        tools={
-          !slack && (
-            <SettingsPickers
-              value={{
-                model: settings.model ?? undefined,
-                effort: settings.effort ?? undefined,
-              }}
-              onChange={(p) => surface.setSettings(sid, p)}
-            />
-          )
-        }
-      />
+      <Receipts sid={sid} />
+      {thread.standIn ? (
+        // Nothing runs it: a message here would have no one to read it. What waits on the person still shows.
+        <div className={cn(COMPOSER, 'mb-0 rounded-xl border p-1.5')} data-slot="stand-in">
+          <Tray key={sid} thread={thread} step={step} onTurn={setTurned} />
+          <p className="text-muted-foreground text-meta px-2.5 py-2">
+            This groups the threads of a track whose agent no longer exists. Nothing answers here; open a thread under it, or
+            start a new one.
+          </p>
+        </div>
+      ) : (
+        <Composer
+          draftKey={`t:${sid}`}
+          placeholder={
+            step?.kind === 'need'
+              ? step.need.options?.length
+                ? 'Or answer in your own words…'
+                : 'Answer in your own words…'
+              : working
+                ? 'Reply · the agent reads it at its next step'
+                : 'Reply in this thread…'
+          }
+          above={<Tray key={sid} thread={thread} step={step} onTurn={setTurned} />}
+          onSend={reply}
+          onElsewhere={(text) => {
+            surface.elsewhere(sid, text)
+            document.querySelector<HTMLElement>(`[data-draft="t:${sid}"]`)?.focus()
+          }}
+          className={cn(COMPOSER, 'mb-0')}
+          // A thread from Slack keeps the settings Slack gave it.
+          tools={
+            !slack && (
+              <SettingsPickers
+                value={{
+                  model: settings.model ?? undefined,
+                  effort: settings.effort ?? undefined,
+                }}
+                onChange={(p) => surface.setSettings(sid, p)}
+              />
+            )
+          }
+        />
+      )}
+      <ThreadLine thread={thread} working={working} menu={menu} onDone={markDone} />
     </div>
   )
   if (!side) return pane

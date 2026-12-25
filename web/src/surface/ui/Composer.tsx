@@ -2,9 +2,10 @@ import { useRef, type ReactNode } from 'react'
 import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
 import { useS, useSurface } from '../hooks'
-import { DraftChips } from './Attachments'
+import { AttachButton, DraftChips } from './Attachments'
 import { useFileDrop } from './file-drop'
 import { I } from './icons'
+import { threadRef } from '../store/passage'
 import { MarkdownInput } from './MarkdownInput'
 import { Tip } from './Tip'
 
@@ -26,6 +27,7 @@ export function Composer({
   rows = 1,
   className,
   tools,
+  onElsewhere,
   above,
 }: {
   draftKey: string
@@ -37,6 +39,8 @@ export function Composer({
   className?: string
   // Beside the send button, under the text: the settings pickers.
   tools?: ReactNode
+  // The other way to send: not to this thread, to wherever it belongs.
+  onElsewhere?: (text: string) => void
   // Over the text, in the same frame: a thread's tray.
   above?: ReactNode
 }) {
@@ -47,7 +51,6 @@ export function Composer({
   const held = useS((s) => s.attachments.filter((a) => ids.includes(a.id)).length)
   const failed = useS((s) => s.attachments.some((a) => a.state === 'failed' && ids.includes(a.id)))
   const canAttach = useS((s) => s.canAttach !== false)
-  const fileInput = useRef<HTMLInputElement>(null)
   const meta = useRef(false)
   const ready = (!!text.trim() || held > 0) && !failed
   const send = () => {
@@ -103,31 +106,28 @@ export function Composer({
           send()
         }}
         onFiles={canAttach ? attach : undefined}
+        linkName={(url) => surface.get().rows.session.get(threadRef(url)?.id ?? '')?.title ?? null}
       />
       <DraftChips draftKey={draftKey} ids={ids} />
       <div className="flex items-center gap-1">
-        {canAttach && (
-          <>
-            <input
-              ref={fileInput}
-              type="file"
-              multiple
-              className="hidden"
-              aria-hidden
-              tabIndex={-1}
-              onChange={(e) => {
-                attach(e.target.files)
-                e.target.value = ''
-              }}
-            />
-            <Tip label="Attach files">
-              <Button variant="ghost" size="icon-sm" className="text-muted-foreground" aria-label="Attach files" onClick={() => fileInput.current?.click()}>
-                {I.attach}
-              </Button>
-            </Tip>
-          </>
-        )}
+        {canAttach && <AttachButton onFiles={attach} />}
         <div className="min-w-0 flex-1">{tools}</div>
+        {onElsewhere && (
+          <Tip label={ids.length ? 'Files cannot go elsewhere yet' : 'Not for this thread: a model picks one, or starts one'}>
+            <Button
+              variant="ghost"
+              size="sm"
+              className="text-muted-foreground h-7 px-2 text-xs font-normal"
+              disabled={!ready || ids.length > 0}
+              onClick={() => {
+                surface.setDraft(draftKey, '')
+                onElsewhere(text.trim())
+              }}
+            >
+              Elsewhere
+            </Button>
+          </Tip>
+        )}
         {button}
       </div>
     </div>

@@ -14,11 +14,11 @@
 // - `account/chatgptAuthTokens/refresh` is refused: Calvin never holds a
 //   ChatGPT token (the proxy does, work 082);
 // - Calvin's tools run only after the gate allows them where Claude Code's
-//   would ask (default mode, everything but read_thread), and always through
+//   would ask (default mode, everything but read_thread and links), and always through
 //   `invoke` (schema-checked).
 
 import { log } from '../../../log.js';
-import { READ_THREAD_TOOL } from '../../threads.js';
+import { READ_TOOLS } from '../../threads.js';
 import { type CalvinTool, invoke, jsonSchema } from '../../tool.js';
 import { calvinTools } from '../../tools.js';
 import type { CalvinTools, Gate, GateDecision, GateKind, Mode } from '../types.js';
@@ -133,7 +133,7 @@ export class Served {
     if (!t || p.namespace) return fail(`No such tool: ${p.tool}`);
     const name = CALVIN_TOOL_PREFIX + t.name;
     const args = (p.arguments && typeof p.arguments === 'object' ? p.arguments : {}) as Record<string, unknown>;
-    if (this.host.mode !== 'bypassPermissions' && name !== READ_THREAD_TOOL && !this.remembered.has(name)) {
+    if (this.host.mode !== 'bypassPermissions' && !READ_TOOLS.includes(name) && !this.remembered.has(name)) {
       const d = await this.ask(id, name, 'tool', args, { callId: p.callId });
       if (d.behavior === 'deny') return fail(d.message);
       if (d.remember) this.remembered.add(name);

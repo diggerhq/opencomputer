@@ -160,3 +160,15 @@ describe('a refused read mark', () => {
     s.close()
   })
 })
+
+describe('the summary above the box', () => {
+  it('stays collapsed for its thread only, until it is opened', async () => {
+    feedRows = []
+    const { s } = await open()
+    s.foldSummary('cs_1', true)
+    expect(s.get().summaryFolded).toEqual({ cs_1: true })
+    s.foldSummary('cs_1', false)
+    expect(s.get().summaryFolded).toEqual({})
+    s.close()
+  })
+})

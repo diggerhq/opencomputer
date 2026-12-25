@@ -13,6 +13,7 @@ function rig(answers: (method: string, path: string, o?: CloudCall) => unknown =
   const w: Work = {
     api: { call: async (method, path, o) => (calls.push({ method, path, o }), answers(method, path, o)) },
     session: () => ({ id: ME }),
+    role: () => null,
   };
   const tools = Object.fromEntries(reachTools(w).map((t) => [t.name, t]));
   return { tools, calls };

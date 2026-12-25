@@ -27,6 +27,7 @@ function rig() {
   const w: Work = {
     api: { call: async (method, path, o) => (calls.push({ method, path, o }), { protocol: 1 }) },
     session: () => ({ id: 'cs_0000000000000001' }) as never,
+    role: () => null,
   };
   const tool = workTools(w).find((t) => t.name === 'review_summary')!;
   return { tool, calls };
@@ -70,7 +71,7 @@ describe('review_summary', () => {
 describe('the marks a thread makes on itself', () => {
   function marks(answer: (method: string, path: string) => unknown = () => ({ protocol: 1 })) {
     const calls: Array<{ method: string; path: string; o?: CloudCall }> = [];
-    const w: Work = { api: { call: async (method, path, o) => (calls.push({ method, path, o }), answer(method, path)) }, session: () => ({ id: 'cs_0000000000000001' }) };
+    const w: Work = { api: { call: async (method, path, o) => (calls.push({ method, path, o }), answer(method, path)) }, session: () => ({ id: 'cs_0000000000000001' }), role: () => null };
     return { tools: Object.fromEntries(workTools(w).map((t) => [t.name, t])), calls };
   }
 

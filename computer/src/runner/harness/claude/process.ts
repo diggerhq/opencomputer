@@ -15,7 +15,7 @@ import { type CanUseTool, type EffortLevel, type HookCallbackMatcher, type HookE
 import type { Inbox } from './inbox.js';
 import { DEFAULT_EFFORT } from '../../../tiers.js';
 import { SYSTEM_APPEND } from '../../system-prompt.js';
-import { READ_THREAD_TOOL } from '../../threads.js';
+import { READ_TOOLS } from '../../threads.js';
 import { workspacePrompt } from './workspace-prompt.js';
 
 export interface HarnessSpec {
@@ -36,6 +36,8 @@ export interface HarnessSpec {
   forkTo?: string;
   /** While true, every permission is denied without asking (a fork nobody watches). */
   deny?: () => boolean;
+  /** Its whole system prompt, with no tool but `calvin`'s and no project settings: a person's actor (../../actor.ts). */
+  only?: string;
 }
 
 const DENIED = { behavior: 'deny', message: 'Not now: this conversation is being compacted.' } as const;
@@ -85,14 +87,20 @@ function shared(h: SpareSpec, fast = true): Options {
     },
     hooks: h.hooks,
     mcpServers: { calvin: h.calvin },
-    // Reading a thread the gateway already checked never asks (021 D9); posting does, outside bypass.
-    allowedTools: [READ_THREAD_TOOL],
+    // Reading a thread or its links, which the gateway already checked, never asks (021 D9); posting does, outside bypass.
+    allowedTools: [...READ_TOOLS],
   };
 }
 
 export function startHarness(inbox: Inbox, h: HarnessSpec): Query {
   const canUseTool: CanUseTool = h.deny ? async (name, input, opts) => (h.deny!() ? DENIED : h.canUseTool(name, input, opts)) : h.canUseTool;
   const base = shared({ ...h, canUseTool }, h.fast);
+  if (h.only) {
+    return query({
+      prompt: inbox,
+      options: { ...base, systemPrompt: h.only, tools: [], settingSources: [], allowedTools: ['mcp__calvin'], cwd: h.cwd, resume: h.sdkSessionId, ...(h.forkTo ? { forkSession: true, sessionId: h.forkTo } : {}), permissionMode: h.mode, model: h.model, effort: h.effort },
+    });
+  }
   // The fork's AGENTS.md in the system prompt, where its cache is shared across sessions (workspace-prompt.ts).
   const ws = workspacePrompt(h.cwd);
   return query({

@@ -90,7 +90,7 @@ describe("Org's transaction", () => {
 // ------------------------------------------------------------------ the actor, with fakes for the others
 
 import type { FeedFrame, FeedPush, OrgRpc, SummaryPub } from "../src/actors/org/contract.js";
-import type { Summary } from "../src/actors/session-log/contract.js";
+import type { EventsPage, EventsQuery, Summary } from "../src/actors/session-log/contract.js";
 import type { OrgDurableObject, OrgOut } from "../src/actors/org/durable-object.js";
 import type { StoredRepository, TokenMinter } from "../src/actors/org/repository.js";
 import type { Attachments } from "../src/attachments/store.js";
@@ -105,6 +105,8 @@ export type Fakes = {
   fetch?: (url: string, init: RequestInit) => Promise<Response>;
   /** The attachments' store (work 126); absent: none is bound. */
   attachments?: Attachments;
+  /** A session's events; absent: it has no log. */
+  events?: (sessionId: string, query: EventsQuery) => Promise<EventsPage>;
 };
 
 /** Run `fn` on the Org named `name`, every call out replaced by a recorder. */
@@ -114,7 +116,7 @@ export async function withActor<T>(name: string, fn: (org: OrgDurableObject, fak
     const rec = (call: string) => async (...args: unknown[]) => void fakes.calls.push([call, ...args]);
     const out: OrgOut = {
       computer: () => ({ start: rec("Computer.start"), stop: rec("Computer.stop"), setAccess: rec("Computer.setAccess"), setSurfaces: rec("Computer.setSurfaces"), changed: rec("Computer.changed"), accessCarry: async () => fakes.accessCarry ?? { accessDefault: null, apiAccessDefault: null } }),
-      log: () => ({ setAccess: rec("SessionLog.setAccess"), destroy: rec("SessionLog.destroy"), accept: async (p, entry) => (fakes.calls.push(["SessionLog.accept", entry, p]), { ok: true, id: entry.id, duplicate: false, outcome: { state: "waiting" } }) }),
+      log: (id) => ({ setAccess: rec("SessionLog.setAccess"), destroy: rec("SessionLog.destroy"), events: async (query) => (fakes.events ? fakes.events(id, query) : ({ ok: false, code: "not_found" } as never)), accept: async (p, entry) => (fakes.calls.push(["SessionLog.accept", entry, p]), { ok: true, id: entry.id, duplicate: false, outcome: { state: "waiting" } }) }),
       slack: () => ({ announce: async (child) => (fakes.calls.push(["Slack.announce", child]), { threadKey: "T1:C1:1.2" }), notify: rec("Slack.notify") }),
       live: () => ({ publish: async (stream, frame) => (fakes.calls.push(["Live.publish", stream, frame]), { head: "" }) }),
       created: rec("usage.created"),
@@ -688,7 +690,7 @@ describe("Org: a thread under another, a pull request and the work reads", () =>
       await org.acceptPull({ url, state: "merged", checks: null, title: "Login PR", at: Date.now() });
       expect(sql.exec("SELECT done_by, outcome, done_at IS NOT NULL AS done FROM session WHERE id = ?", thread)).toEqual([{ done_by: "rule:pr-merged", outcome: "done", done: 1 }]);
       expect(sql.exec("SELECT state FROM result WHERE id = 'res_0001'")).toEqual([{ state: "merged" }]);
-      await org.acceptSummary(pub(thread, 2, { status: "running", lastSeq: 5 }, [{ epoch: 1, seq: 5, kind: "message.received", by: "user:usr_a", at: Date.now() }]));
+      await org.acceptSummary(pub(thread, 2, { status: "running", lastSeq: 5 }, [{ epoch: 1, seq: 5, kind: "message.received", by: "user:usr_a", at: Date.now() + 1 }]));
       expect(sql.exec("SELECT done_at FROM session WHERE id = ?", thread)).toEqual([{ done_at: null }]);
 
       // One wake, as one turn when it is due, saying whose turn ended and that a person wrote since.

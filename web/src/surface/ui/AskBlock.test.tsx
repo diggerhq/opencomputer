@@ -9,7 +9,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Ask } from '@opencomputer/sdk/computer'
 import { SurfaceContext } from '../hooks'
 import type { Surface } from '../store/surface-store'
-import { AskBlock } from './AskBlock'
+import { ApprovalBrief } from './ApprovalDetail'
+import { ApprovalActs, AskBlock } from './AskBlock'
 
 const ask = (over: Partial<Ask>): Ask => ({
   id: 'ask_1',
@@ -56,12 +57,19 @@ afterEach(() => {
   el.remove()
 })
 
-function draw(a: Ask) {
+function draw(a: Ask, as: 'block' | 'step' = 'block') {
   act(() =>
     root.render(
       <QueryClientProvider client={new QueryClient()}>
         <SurfaceContext.Provider value={surface as unknown as Surface}>
-          <AskBlock ask={a} />
+          {as === 'step' ? (
+            <>
+              <ApprovalBrief ask={a} />
+              <ApprovalActs ask={a} />
+            </>
+          ) : (
+            <AskBlock ask={a} />
+          )}
         </SurfaceContext.Provider>
       </QueryClientProvider>,
     ),
@@ -95,9 +103,10 @@ describe('approval', () => {
       ask({
         approval: { toolName: 'Bash', command: 'ls', alwaysAllows: 'ls' },
       }),
+      'step',
     )
-    const always = button('Always allow for this session')
-    expect(always.title).toBe('Allows ls without asking again in this session')
+    const always = button('Always allow')
+    expect(always.title).toBe('Allows ls without asking again in this thread')
     act(() => always.click())
     expect(surface.answer).toHaveBeenCalledWith('cs_1', 'ask_1', {
       decision: 'always',
@@ -109,6 +118,7 @@ describe('approval', () => {
       ask({
         approval: { toolName: 'ExitPlanMode', input: { plan: 'Step one' } },
       }),
+      'step',
     )
     expect(el.textContent).toContain('Step one')
     expect(el.textContent).not.toContain('Always allow')
@@ -116,6 +126,41 @@ describe('approval', () => {
     expect(surface.answer).toHaveBeenCalledWith('cs_1', 'ask_1', {
       decision: 'always',
     })
+  })
+
+  it('folds a long command to one line until asked', () => {
+    const command =
+      'cd /repo && \\\n  psql "$DATABASE_URL" -c "select 1"\necho done'
+    draw(
+      ask({
+        approval: {
+          toolName: 'Bash',
+          input: { command, description: 'Check the database' },
+        },
+      }),
+      'step',
+    )
+    expect(el.textContent).toContain('Check the database')
+    expect(el.querySelector('pre')).toBeNull()
+    expect(el.textContent).toContain('echo done')
+    act(() => el.querySelector<HTMLElement>('[aria-expanded=false]')!.click())
+    expect(el.querySelector('pre')?.textContent).toBe(command)
+  })
+
+  it('stays one line in the conversation, pointing to the box', () => {
+    draw(
+      ask({
+        approval: {
+          toolName: 'Bash',
+          input: { command: 'git push', description: 'Push the branch' },
+        },
+      }),
+    )
+    expect(el.textContent).toContain('Push the branch')
+    expect(el.textContent).toContain('Waiting on your OK, above the box')
+    expect(
+      [...el.querySelectorAll('button')].map((b) => b.textContent),
+    ).toEqual(['Details'])
   })
 
   it('says a plan approved with edits was so', () => {

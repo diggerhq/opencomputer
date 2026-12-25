@@ -13,6 +13,16 @@
    "more": false,
    "rows": [
     {
+     "kind": "highlight",
+     "version": 41,
+     "id": "hl_demo0billing0pr",
+     "sessionId": "cs_3pvsmyj1wb15ymvy",
+     "atSeq": 6,
+     "passage": "quit it and open it again",
+     "by": "usr_igor",
+     "createdAt": "2026-11-26T18:20:00.000Z"
+    },
+    {
      "kind": "session",
      "version": 31,
      "id": "cs_zt3hr4eb8m5m5zp7",
@@ -84,7 +94,7 @@
      "wasTrack": "trk_f4kr1av82qwayd6t",
      "page": {
       "summary": "Building the billing page, so customers can see and pay for what they use. The layout is ready to merge; invoices wait on two answers from you.\n\n- [**Page layout**](cs_3pvsmyj1wb15ymvy) Plan, usage and invoices on one page\n- [**Stripe**](cs_3spt93q49avhm70y) Reads usage every hour\n- [**Invoices**](cs_demo0invoices0) Sent by e-mail on the 1st",
-      "at": "2026-11-26T18:14:48.000Z",
+      "at": "2026-11-26T18:14:50.308Z",
       "replies": [
        "What would it take to launch Friday?"
       ],
@@ -129,7 +139,7 @@
       "reason": null,
       "forced": null
      },
-     "lastText": "The layout is in PR #42: plan card, invoice table and the card form.",
+     "lastText": "The layout is in PR #42: plan card, invoice table and the card form. To see it in the desktop app, quit it and open it again: the desktop app only picks up a new UI the next time it starts.",
      "context": {
       "usedTokens": null,
       "windowTokens": null
@@ -1638,7 +1648,7 @@
      "type": "message.completed",
      "actor": null,
      "data": {
-      "text": "Three threads are on it: the layout, the Stripe wiring, and the invoice e-mails."
+      "text": "Three threads are on it: [Draft the billing page layout](/t/cs_3pvsmyj1wb15ymvy), [Wire the billing API to Stripe](/t/cs_3spt93q49avhm70y) and [Send invoices by e-mail](/t/cs_demo0invoices0)."
      }
     },
     {
@@ -1758,7 +1768,7 @@
      "type": "message.completed",
      "actor": null,
      "data": {
-      "text": "The layout is in PR #42: plan card, invoice table and the card form."
+      "text": "The layout is in PR #42: plan card, invoice table and the card form. To see it in the desktop app, quit it and open it again: the desktop app only picks up a new UI the next time it starts."
      }
     },
     {
@@ -2260,7 +2270,7 @@
      "type": "message.completed",
      "actor": null,
      "data": {
-      "text": "Two questions before I write the templates: whose e-mails to send, and the address they come from."
+      "text": "Two questions before I write the templates: whose e-mails to send, and the address they come from. The page each e-mail links to is in [Draft the billing page layout](/t/cs_3pvsmyj1wb15ymvy?at=6&q=the+desktop+app+only+picks+up+a+new+UI+the+next+time+it+starts)."
      }
     },
     {

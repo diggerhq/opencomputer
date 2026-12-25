@@ -14,7 +14,11 @@
   ],
   // Work 126: the attachments' store is any S3 endpoint (R2's here). The key pair is two secrets,
   // ATTACHMENTS_S3_ACCESS_KEY_ID and ATTACHMENTS_S3_SECRET_ACCESS_KEY; without all four there are no attachments.
+  // Work 183: threads' history in one Tigris bucket per organization. The admin key pair is two secrets,
+  // TIGRIS_ACCESS_KEY_ID and TIGRIS_SECRET_ACCESS_KEY; without them no history is kept, so no thread with
+  // work on no remote is pruned.
   "vars": {
+    "TIGRIS_ENDPOINT": "https://t3.storage.dev",
     "ATTACHMENTS_S3_ENDPOINT": "https://example.r2.cloudflarestorage.com",
     "ATTACHMENTS_S3_BUCKET": "managed-agents-attachments",
     "BLUE_AWS_REGION": "us-east-1",

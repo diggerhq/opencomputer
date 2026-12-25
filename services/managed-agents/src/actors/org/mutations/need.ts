@@ -1,5 +1,4 @@
-// `need.answer`, `need.withdraw` (design 026 5.2), and `say` (5.8), which is in the table (table.ts) so that
-// every client sends by one route but is not built yet (work 174, stage 4): it answers as an unknown name does.
+// `need.answer`, `need.withdraw` (design 026 5.2).
 
 import { crockfordId } from "../../../ids/crockford.js";
 import { byOf } from "../../../auth/principal.js";
@@ -13,8 +12,6 @@ import type { Principal } from "../../../auth/principal.js";
 import { optStr } from "./args.js";
 import { applied, refuse, type MutationFn, type MutationRefusal } from "./outcome.js";
 import type { MutationName, NeedOption } from "./table.js";
-
-const notYet: MutationFn = () => refuse("invalid_request", "unknown_mutation");
 
 /** The need `needId` names and its thread, if `p` may see the thread. */
 function needOf(tx: Tx, p: Principal, needId: unknown): { need: NeedRec; s: SessionRec } | MutationRefusal {
@@ -42,7 +39,8 @@ function answerText(option: NeedOption | null, text: string | null): string {
 const needAnswer: MutationFn = (tx, p, args) => {
   const { option, text } = args;
   if (option !== undefined && option !== null && !Number.isInteger(option)) return refuse("invalid_request", "option");
-  if (!optStr(text, 10_000)) return refuse("invalid_request", "text");
+  // As long as a message typed in the box may be (`route.ts`): a typed answer is that message.
+  if (!optStr(text, 100_000)) return refuse("invalid_request", "text");
   const words = typeof text === "string" && text.trim() !== "" ? text.trim() : null;
   if ((option === undefined || option === null) && words === null) return refuse("invalid_request", "text");
   const found = needOf(tx, p, args.needId);
@@ -81,5 +79,4 @@ const needWithdraw: MutationFn = (tx, p, args) => {
 export const NEED_MUTATIONS = {
   "need.answer": needAnswer,
   "need.withdraw": needWithdraw,
-  say: notYet,
 } satisfies Partial<Record<MutationName, MutationFn>>;
