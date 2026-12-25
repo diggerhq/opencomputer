@@ -75,7 +75,11 @@ export function bindKeys(root: HTMLElement, surface: Surface): () => void {
     {
       j: plain(() => move(1)),
       k: plain(() => move(-1)),
-      '$mod+Shift+o': mod(() => surface.openStart()),
+      // New thread is home with its box focused, also when home is already open (work 192).
+      '$mod+Shift+o': mod(() => {
+        surface.openStart()
+        requestAnimationFrame(() => root.querySelector<HTMLElement>('[data-draft="new"]')?.focus())
+      }),
       '$mod+Shift+h': mod(() => surface.openHome()),
       '$mod+k': (e) => {
         e.preventDefault()

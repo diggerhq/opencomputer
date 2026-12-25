@@ -39,7 +39,7 @@ import { ThreadPane } from './ui/ThreadPane'
 
 const Review = lazy(() => import('./ui/Review'))
 
-// A row at the top of the list: Home, New thread.
+// The row at the top of the list: Home, which is also where a thread starts (work 192).
 const TOP =
   'text-muted-foreground hover:bg-row-hover mx-2 min-h-9 justify-start gap-2.5 px-2.5 font-normal max-[700px]:min-h-11'
 
@@ -160,7 +160,7 @@ function Shell({
               </div>
               <Button
                 variant="ghost"
-                className={cn(TOP, home && 'bg-row-selected text-strong')}
+                className={cn(TOP, 'mb-1', home && 'bg-row-selected text-strong')}
                 data-nav="home"
                 onClick={() => surface.openHome()}
               >
@@ -173,13 +173,6 @@ function Shell({
                     {needsYou}
                   </span>
                 )}
-              </Button>
-              <Button
-                variant="ghost"
-                className={cn(TOP, 'mb-1')}
-                onClick={() => surface.openStart()}
-              >
-                {I.compose}New thread<Kbd className="ml-auto">⌘⇧O</Kbd>
               </Button>
               {ready ? <List /> : <div className="flex-1" />}
               {!listHidden && (
