@@ -35,6 +35,8 @@ import {
 } from '../store/transcript'
 import { lookOf, seqOf, threadRef } from '../store/passage'
 import { routeView, sentFrom } from '../store/routes'
+import { whenInWords } from '../store/schedule-words'
+import { useIsPhone } from '../phone/context'
 import { MessageActs } from './Acts'
 import { AskBlock } from './AskBlock'
 import { MessageAttachments, SessionScope } from './Attachments'
@@ -609,7 +611,7 @@ function UserTurn({ item }: { item: Extract<Item, { kind: 'user' }> }) {
           {[item.author, item.via].filter(Boolean).join(' · ')}
         </div>
       )}
-      <SentFrom turn={item.key} text={item.text} />
+      {item.run ? <Scheduled /> : <SentFrom turn={item.key} text={item.text} />}
       <div data-msg-text className={cn(pending && 'opacity-60')}>
         {item.text && <div data-find><Rich text={item.text} size="reading" /></div>}
         {item.attachments && (
@@ -637,6 +639,24 @@ function SentFrom({ turn, text }: { turn: string; text: string }) {
   return (
     <button type="button" className="text-muted-foreground hover:text-foreground text-meta mb-0.5 block" onClick={() => surface.openThread(from)}>
       From <span className="underline underline-offset-2">{title || 'another thread'}</span>
+    </button>
+  )
+}
+
+// What a run began with (design 027): the schedule's instruction, under when it runs. The schedule opens
+// in the thread it is on; one that has ended is only named.
+function Scheduled() {
+  const surface = useSurface()
+  const phone = useIsPhone()
+  const sid = useContext(SessionContext)
+  const s = useS((st) => {
+    const of = sid ? st.rows.session.get(sid)?.runOf : null
+    return of ? st.rows.schedule.get(of.scheduleId) : undefined
+  })
+  if (!s) return <div className="text-muted-foreground text-meta mb-0.5">Schedule</div>
+  return (
+    <button type="button" className="text-muted-foreground hover:text-foreground text-meta mb-0.5 block" onClick={() => surface.openSchedule(s, phone)}>
+      Schedule · {whenInWords(s.when)}
     </button>
   )
 }
@@ -791,7 +811,7 @@ function Waiting({
           {[item.author, item.via].filter(Boolean).join(' · ')}
         </div>
       )}
-      <SentFrom turn={item.key} text={item.text} />
+      {item.run ? <Scheduled /> : <SentFrom turn={item.key} text={item.text} />}
       <div className="text-foreground/80 line-clamp-3">
         <Rich text={item.text} size="reading" />
       </div>

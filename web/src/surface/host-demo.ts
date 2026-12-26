@@ -1,10 +1,11 @@
-import type { ApiEvent, AttachmentRef, Channel, Row, ServerFrame, UploadRequest } from '@opencomputer/sdk/computer'
+import type { ApiEvent, AttachmentRef, Channel, Row, ServerFrame, SessionRow, UploadRequest } from '@opencomputer/sdk/computer'
 import type { Host } from './host'
 import { browserParts, urlLink, urlLocation } from './host-web'
 import { openInspect } from './inspect/route'
 import recording from './demo-data.json'
 import { demoLog, readLog, type DemoShape } from './demo-log'
 import { demoActor } from './demo-actor'
+import { demoSchedules, type DemoSchedules } from './demo-schedules'
 import { playTurn, type DemoTurn } from './demo-turn'
 import { rank, wordsOf } from './ui/find-text'
 import { inspectReply, withToolIO } from './demo-inspect'
@@ -18,7 +19,8 @@ import { inspectReply, withToolIO } from './demo-inspect'
 // turn (demo-turn.ts) over the socket, so sending and streaming can be watched.
 // `?fake=empty` is the same organization with nothing in it. `?fake=long` and
 // `?fake=tools` make one thread (LONG) a long one (demo-log.ts), read in pages
-// the way the server answers them, each after a network's delay.
+// the way the server answers them, each after a network's delay. `?fake=schedules` adds threads with
+// schedules, whose times are taken from now (demo-schedules.ts).
 //
 // Attachments (work 126) are the one thing the fake plays: a message of the
 // recording carries files so their chips can be seen, their bytes are drawn
@@ -166,6 +168,9 @@ function withFiles(recorded: unknown): unknown {
   return { ...r, events: [...events, ...more], lastSeq, cursor: `e1.1.${lastSeq}` }
 }
 
+// What `?fake=schedules` adds to the recording.
+let schedules: DemoSchedules | null = null
+
 function reply(path: string, empty: boolean): Response {
   const url = new URL(path, 'http://demo')
   const after = url.searchParams.get('after')
@@ -180,10 +185,12 @@ function reply(path: string, empty: boolean): Response {
     return json(
       200,
       after === null
-        ? feed
+        ? { ...feed, rows: [...feed.rows, ...(schedules?.rows ?? [])] }
         : { ...feed, from: after, to: after, rows: [], gone: [] },
     )
   }
+  const added = after === null ? schedules?.read(url.pathname) : undefined
+  if (added) return json(200, added)
   // Inspect's reads (demo-inspect.ts).
   if (empty && url.pathname === '/sessions') return json(200, { sessions: [], nextCursor: null })
   const inspected = empty ? undefined : inspectReply(url, replies)
@@ -288,7 +295,7 @@ const play = (sid: string, turnId: string, input: string, held = false) => {
   playing.set(sid, t)
 }
 
-const actor = demoActor({ feed: replies['/feed'] as { to: string; rows: unknown[] }, emit: (f) => toSocket(f), play })
+const actor = demoActor({ feed: replies['/feed'] as { to: string; rows: unknown[] }, emit: (f) => toSocket(f), play, schedules: () => schedules })
 
 function write(path: string, init?: RequestInit): Promise<Response> {
   const heard = actor.write(init?.method ?? 'POST', path, JSON.parse(typeof init?.body === 'string' ? init.body : '{}') as Record<string, unknown>)
@@ -350,10 +357,20 @@ export function demoHost(o: {
   base: string
   empty?: boolean
   long?: DemoShape
+  schedules?: boolean
   platform?: Host['platform']
 }): Host {
   long = o.long
     ? { sid: LONG, events: demoLog(LONG, o.long, recording.principal.subject) }
+    : null
+  const recorded = (replies['/feed'] as { rows: Row[]; version: number })
+  const pull = recorded.rows.find((r) => r.kind === 'result')!
+  schedules = o.schedules
+    ? demoSchedules({
+        like: recorded.rows.find((r): r is SessionRow => r.kind === 'session' && r.id === 'cs_demo0nodeup0000')!,
+        pull: { sessionId: pull.sessionId, resultId: pull.id },
+        version: recorded.version,
+      })
     : null
   return {
     platform: o.platform ?? 'web',

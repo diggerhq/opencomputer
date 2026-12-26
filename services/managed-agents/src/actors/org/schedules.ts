@@ -193,15 +193,12 @@ function threadInput(tx: Tx, s: ScheduleRec, run: RunRec, at: SessionRec): strin
   ])}`;
 }
 
-/** A `turn` run's input: nobody just typed it, and it says so. */
+/** A `turn` run's input, in the same two parts: nobody just typed the instruction, and it says so. */
 const turnInput = (s: ScheduleRec, run: RunRec): string =>
-  block([
-    `Schedule ${s.id}, set in this thread on ${instant(s, s.created_at)}, is due. ${whyNow(s, run, run.created_at)}`,
-    "Its instruction:",
-    s.input,
-    "",
+  `${s.input}\n\n${block([
+    `Nobody just wrote the words above: they are the instruction of schedule ${s.id}, set in this thread on ${instant(s, s.created_at)}, which is due. ${whyNow(s, run, run.created_at)}`,
     "If there is something for the person, call mark_ready or need_you; if not, end your turn. If the schedule has done its job, end it with schedule_edit.",
-  ]);
+  ])}`;
 
 // ------------------------------------------------------------------ events
 

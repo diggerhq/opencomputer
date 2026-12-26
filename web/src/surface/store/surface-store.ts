@@ -12,6 +12,7 @@ import {
   type PendingAttachment,
   type ResultRow,
   type Row,
+  type ScheduleRow,
   type SettingsPatch,
   THREAD_DEPTH_MAX,
   derive,
@@ -21,7 +22,7 @@ import type { RouteView } from './routes'
 import type { Location, Pane } from '../host'
 import { NOWHERE } from '../host'
 import { trackLinkCopied } from '@/lib/funnel-analytics'
-import { blockedIn } from './blocked'
+import { blockedIn, runNotes } from './blocked'
 import { watchConversations } from './conversations'
 import { hotPathMeter, appTurnFact } from './hot-path'
 import { saveMerged } from './doc-save'
@@ -100,6 +101,7 @@ export function createSurface(o: SurfaceOptions) {
     stale: false,
     device: null,
     doc: null,
+    schedule: null,
     listHidden: false,
     sideHidden: false,
     sideWidth: SIDE_WIDTH,
@@ -128,7 +130,7 @@ export function createSurface(o: SurfaceOptions) {
   const answered = new Map<string, Extract<Pending, { kind: 'answer' | 'dismiss' }>>()
   const compose = (base: Rows, pending: Pending[]): Rows => {
     const d = new Draft(base)
-    for (const kind of ['session', 'result', 'need', 'note', 'arrangement', 'proposal'] as const)
+    for (const kind of ['session', 'schedule', 'result', 'need', 'note', 'arrangement', 'proposal'] as const)
       for (const row of under[kind].values()) {
         const have = d.get(kind, row.id)
         if (!have || have.version < row.version) d.set(row)
@@ -220,6 +222,7 @@ export function createSurface(o: SurfaceOptions) {
   // ---- what follows a change: reading, notifying, staying somewhere real ----
 
   let blockedBefore: Set<string> | null = null
+  let toldBefore: Set<string> | null = null
   const list = (): ListView => {
     const s = get()
     return listView(s.rows, me, s.counts)
@@ -268,6 +271,10 @@ export function createSurface(o: SurfaceOptions) {
           })
     if (!blockedBefore || blockedBefore.size !== now.size) host.badge(now.size)
     blockedBefore = new Set(now.keys())
+    // What a run reported is announced the same way, and is not counted: nothing waits (design 027 4.4).
+    const told = runNotes(s.rows, me)
+    if (toldBefore && s.synced) for (const [id, n] of told) if (!toldBefore.has(id)) host.notify(n)
+    toldBefore = new Set(told.keys())
   }
 
   // Threads that were on screen, and threads read by themselves (once each).
@@ -312,6 +319,7 @@ export function createSurface(o: SurfaceOptions) {
     // A device shown in the side column belongs to the page it was opened on.
     if (s.device && s.device.page !== loc.thread) change.device = null
     if (s.doc && s.doc !== loc.thread) change.doc = null
+    if (s.schedule && s.schedule.page !== loc.thread) change.schedule = null
     opens.at(loc.thread, { started: opt?.started })
     set(change)
     host.location.set(loc, opt)
@@ -548,7 +556,7 @@ export function createSurface(o: SurfaceOptions) {
     const here = get().loc.thread
     if (here) await recall(here)
     if (closed) return
-    stops.push(client.feed(['session', 'need', 'note', 'highlight', 'arrangement', 'result', 'proposal', 'doc', 'read', 'pref', 'machine', 'op']).subscribe(onFrame))
+    stops.push(client.feed(['session', 'schedule', 'need', 'note', 'highlight', 'arrangement', 'result', 'proposal', 'doc', 'read', 'pref', 'machine', 'op']).subscribe(onFrame))
     stops.push(client.pending().subscribe((pending) => recompose({ pending })))
     stops.push(client.attachments().subscribe(onAttachments))
     stops.push(client.failures.subscribe(onFailure))
@@ -638,11 +646,11 @@ export function createSurface(o: SurfaceOptions) {
         const ix = ixOf(s.rows)
         const here = page && (page === r.sessionId || derive.ancestorsOf(ix, r.sessionId).some((a) => a.id === page))
         if (here && !s.loc.result) {
-          set({ device: { page, sid: r.sessionId }, doc: null, sideHidden: false })
+          set({ device: { page, sid: r.sessionId }, doc: null, schedule: null, sideHidden: false })
           return after()
         }
         go({ ...NOWHERE, thread: r.sessionId })
-        return set({ device: { page: r.sessionId, sid: r.sessionId }, doc: null, sideHidden: false })
+        return set({ device: { page: r.sessionId, sid: r.sessionId }, doc: null, schedule: null, sideHidden: false })
       }
       go({ ...NOWHERE, thread: s.loc.thread, result: r.id })
     },
@@ -656,11 +664,39 @@ export function createSurface(o: SurfaceOptions) {
     // The thing's Doc, in the side column of the page it is opened from.
     openDoc() {
       const page = get().loc.thread
-      if (page) set({ doc: page, device: null, sideHidden: false })
+      if (page) set({ doc: page, device: null, schedule: null, sideHidden: false })
     },
     closeDoc() {
       set({ doc: null })
     },
+    // -- schedules (design 027 4.2, 4.3) --
+    // One schedule, in the side column of its thread's page, which is opened when it is not there already.
+    // `pane`: on a phone, where the column is a pane over the thread.
+    openSchedule(s: ScheduleRow, pane = false) {
+      if (get().loc.thread !== s.sessionId || get().loc.result) go({ ...NOWHERE, thread: s.sessionId })
+      set({ schedule: { page: s.sessionId, id: s.id }, device: null, doc: null, sideHidden: false })
+      if (pane && get().loc.pane !== 'side') actions.openPane('side')
+    },
+    closeSchedule() {
+      set({ schedule: null })
+    },
+    openScheduled() {
+      go({ ...NOWHERE, scheduled: true })
+    },
+    changeSchedule(s: ScheduleRow, change: Omit<MutationArgs['schedule.change'], 'sid' | 'scheduleId'>) {
+      const sent = mutate('schedule.change', { sid: s.sessionId, scheduleId: s.id, ...change })
+      if (change.status) toast({ text: change.status === 'paused' ? 'Schedule paused' : 'Schedule resumed', undo: () => undoOf(sent) })
+    },
+    stopSchedule(s: ScheduleRow) {
+      const sent = mutate('schedule.end', { sid: s.sessionId, scheduleId: s.id })
+      if (get().schedule?.id === s.id) set({ schedule: null })
+      toast({ text: 'Schedule stopped', undo: () => undoOf(sent) })
+    },
+    runSchedule(s: ScheduleRow) {
+      mutate('schedule.fire', { sid: s.sessionId, scheduleId: s.id })
+    },
+    // Its runs, newest first: read when shown, as the feed carries only the last (design 027 7.3).
+    scheduleRuns: (s: ScheduleRow, cursor?: string | null) => client.schedules.runs.list(s.sessionId, s.id, { limit: 50, ...(cursor ? { cursor } : {}) }),
     toggleSide() {
       set({ sideHidden: !get().sideHidden })
       after()

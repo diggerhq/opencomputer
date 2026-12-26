@@ -35,6 +35,12 @@ const CODES: Record<string, string> = {
   attachment_not_found: 'a file is no longer here',
   attachment_lost: 'the upload of a file was interrupted',
   too_many_highlights: 'this thread has as many highlights as it can hold',
+  // Schedules (design 027 8.6).
+  too_frequent: 'a schedule runs at most every 15 minutes',
+  schedule_limit: 'there are as many schedules as there can be',
+  too_deep: 'this thread is too far under others for a run to start a thread',
+  schedule_ended: 'the schedule has ended',
+  session_done: 'the thread is done',
   too_many_attachments: 'a message can carry at most 10 files',
 }
 
@@ -81,6 +87,9 @@ const SAID: Partial<Record<string, string>> = {
   say: 'Your message was not sent',
   'route.confirm': 'Your message was not sent',
   'route.correct': 'Could not move it',
+  'schedule.change': 'Could not change the schedule',
+  'schedule.end': 'Could not stop the schedule',
+  'schedule.fire': 'Could not run it now',
   'result.merge': 'Not merged',
   'result.revert': 'Could not revert the merge',
 }

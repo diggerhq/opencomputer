@@ -32,9 +32,15 @@ export function sayRun(turn: Turn): Turn {
   return runId === null ? turn : { ...turn, trigger: "schedule", runId, author: null };
 }
 
-/** The same on the events that begin a turn. What the host journalled is stored as it came; this is for readers. */
+/** The same on the events that begin a turn, and on its message, which then names its run. What the host journalled is stored as it came; this is for readers. */
 export function sayRuns(events: ApiEvent[], cause: (turnId: string) => string | null | undefined): ApiEvent[] {
   return events.map((e) => {
+    if (e.type === "message.received") {
+      const id = (e.data as { messageId?: unknown } | undefined)?.messageId;
+      const sent = typeof id === "string" ? id : e.turnId;
+      const runId = sent ? runOfCause(cause(sent)) : null;
+      return runId === null ? e : { ...e, data: { ...(e.data as object), runId } };
+    }
     if ((e.type !== "turn.queued" && e.type !== "turn.started") || !e.turnId) return e;
     const runId = runOfCause(cause(e.turnId));
     return runId === null ? e : { ...e, data: { ...(e.data as object), trigger: "schedule", runId } };

@@ -31,6 +31,7 @@ import { AppUpdatePill } from './ui/AppUpdatePill'
 import { DesktopApp } from './ui/DesktopApp'
 import { Palette } from './ui/Palette'
 import { Home } from './ui/Home'
+import { Scheduled } from './ui/Scheduled'
 import { HomeAndNew } from './ui/HomeAndNew'
 import { ThreadPane } from './ui/ThreadPane'
 import { PhoneApp, PhoneFrame } from './phone/PhoneApp'
@@ -105,7 +106,7 @@ function Shell({
     document.title = `${needsYou ? '● ' : ''}OpenComputer`
   }, [needsYou])
 
-  const home = !loc.thread
+  const home = !loc.thread && !loc.scheduled
   const me = surface.host.name ?? ''
   const web = surface.host.platform === 'web'
 
@@ -259,7 +260,7 @@ function Shell({
             </aside>
             <main
               className="relative flex min-w-0 flex-1"
-              data-mode={home ? 'home' : 'thread'}
+              data-mode={home ? 'home' : loc.thread ? 'thread' : 'scheduled'}
             >
               <section
                 className="@container flex min-w-0 flex-1 flex-col overflow-hidden"
@@ -269,6 +270,7 @@ function Shell({
                   <ThreadPane key={loc.thread} sid={loc.thread} />
                 )}
                 {ready && home && <Home />}
+                {ready && !loc.thread && loc.scheduled && <Scheduled />}
               </section>
               {loc.result && (
                 <Suspense fallback={null}>
