@@ -3,7 +3,7 @@ import {
   useVirtualizer,
   type Range,
 } from '@tanstack/react-virtual'
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { PaintMark, WaitMark } from '@/components/page-marks'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
@@ -15,7 +15,7 @@ import type { Rows } from '../store/rows'
 import { linked } from '../store/passage'
 import { Hint } from './Acts'
 import { I } from './icons'
-import { ago, when } from './day-label'
+import { when } from './day-label'
 import { Mk, TitleMk } from './Mark'
 
 // S1, design 026 4.1: the list. Things, then Loose, then the Earlier and Done
@@ -28,8 +28,50 @@ const ROW =
 // A section's label: furniture, quieter than the rows it heads.
 const SEC = 'text-faint px-2.5 pt-4 pb-1 text-xs font-medium'
 const FOLD =
-  'text-muted-foreground hover:bg-row-hover hover:text-foreground flex w-full items-center gap-1 rounded-md px-2.5 text-left text-meta outline-none focus-visible:bg-row-hover max-[700px]:min-h-11'
+  'text-muted-foreground hover:bg-row-hover hover:text-foreground flex w-full items-center gap-2 rounded-md px-2.5 text-left text-meta outline-none focus-visible:bg-row-hover max-[700px]:min-h-11'
 const WH = 'text-faint flex-none text-xs tabular-nums'
+
+// The list's geometry, from one dot. Every row's mark is the same size, whatever
+// its depth; a level is a dot and the gap after it, so a child's mark stands
+// under its parent's title, and a fold's chevron is centred on the column of
+// the marks it holds, its label on the column of their titles.
+const DOT = 8
+const GAP = 10 // the row's gap-2.5
+const PAD = 10 // the row's px-2.5
+const STEP = DOT + GAP
+const CHEV = 12 // I.chev
+const markAt = (depth: number) => PAD + (depth - 1) * STEP // depth 1 is the top
+const titleAt = (depth: number) => markAt(depth) + STEP
+const chevAt = (depth: number) => markAt(depth) + DOT / 2 - CHEV / 2
+const DOT_CLASS = 'size-2'
+
+// A barely visible dashed line down the column of each level above a row, the
+// way an editor draws indent guides: which thread a row is under, without
+// reading the indent. Rows under a thing are drawn edge to edge and their
+// heights are multiples of the 4px dash, so the dashes run on from row to row.
+const DASH = 'repeating-linear-gradient(to bottom, var(--guide) 0 2px, transparent 2px 4px)'
+function Guides({ n }: { n: number }) {
+  if (n < 1) return null
+  return (
+    <span aria-hidden className="pointer-events-none absolute inset-y-0 left-0">
+      {Array.from({ length: n }, (_, i) => (
+        <span
+          key={i}
+          className="absolute inset-y-0 w-px"
+          style={{ left: markAt(i + 1) + DOT / 2 - 0.5, backgroundImage: DASH }}
+        />
+      ))}
+    </span>
+  )
+}
+
+// What a row offers under the pointer lies over its right end and never takes
+// room from its words: they fade out beneath it, and stay where they are.
+const LINK = 20
+const FOLDER = 24 // the chevron of a thing
+const UNDER =
+  'group-hover/row:[mask-image:linear-gradient(to_left,transparent_var(--over),black_calc(var(--over)+1rem))] group-has-[button:focus-visible]/row:[mask-image:linear-gradient(to_left,transparent_var(--over),black_calc(var(--over)+1rem))]'
+const over = (px: number) => ({ '--over': `${px}px` }) as CSSProperties
 
 // The pointer or the focus resting on a thread's row reads its conversation
 // ahead, so opening it draws at once (work 139, 7.4).
@@ -94,7 +136,7 @@ const dragProps = (sid: string) => ({
 
 // A thread's link from its row (work 194), without opening it: a quiet mark while the pointer is on
 // the row. Not a button element: two of the rows are buttons themselves.
-function RowLink({ id }: { id: string }) {
+function RowLink({ id, className }: { id: string; className?: string }) {
   const surface = useSurface()
   if (!surface.canLink) return null
   return (
@@ -106,7 +148,10 @@ function RowLink({ id }: { id: string }) {
         tabIndex={-1}
         aria-label="Copy link to this thread"
         data-row-link
-        className="text-faint hover:text-foreground hover:bg-foreground/8 hidden size-5 flex-none cursor-pointer place-items-center rounded-[5px] group-hover/row:grid [&_svg]:size-3.5 [@media(hover:none)]:!hidden"
+        className={cn(
+          'text-faint hover:text-foreground hover:bg-foreground/8 pointer-events-none absolute top-1/2 right-2.5 grid size-5 -translate-y-1/2 cursor-pointer place-items-center rounded-[5px] opacity-0 transition-opacity duration-100 group-hover/row:pointer-events-auto group-hover/row:opacity-100 [&_svg]:size-3.5 [@media(hover:none)]:!hidden',
+          className,
+        )}
         onClick={(e) => {
           e.stopPropagation()
           surface.copyLink({ thread: id })
@@ -212,8 +257,12 @@ function TopRow({ t, open, kids, dim }: { t: ThreadView; open: boolean; kids: bo
       {...dragProps(t.id)}
       {...drop.props}
     >
-      {line ? <TitleMk mark={t.mark} /> : <Mk mark={t.mark} />}
-      <span className="min-w-0 flex-1">
+      {line ? <TitleMk mark={t.mark} className="[&>span]:size-2" /> : <Mk mark={t.mark} className={DOT_CLASS} />}
+      {/* A closed thing's chevron always shows, so it has its own room; an open one's comes with the pointer. */}
+      <span
+        className={cn('min-w-0 flex-1', UNDER, kids && !open && 'pr-7.5')}
+        style={over((surface.canLink ? LINK : 0) + (kids ? FOLDER : 0))}
+      >
         <span
           className={cn(
             'block truncate',
@@ -229,13 +278,13 @@ function TopRow({ t, open, kids, dim }: { t: ThreadView; open: boolean; kids: bo
           </span>
         )}
       </span>
-      <RowLink id={t.id} />
+      <RowLink id={t.id} className={cn(kids && 'right-8.5')} />
       {kids && (
         <Button
           variant="ghost"
           size="icon-xs"
           className={cn(
-            'text-faint -mr-1 transition-[opacity,transform]',
+            'text-faint absolute top-1/2 right-1.5 -translate-y-1/2 transition-[opacity,rotate]',
             open ? 'opacity-0 group-hover/row:opacity-100 focus-visible:opacity-100' : '-rotate-90',
           )}
           aria-label={open ? 'Hide its threads' : 'Show its threads'}
@@ -262,7 +311,7 @@ function KidRow({ t }: { t: ThreadView }) {
   return (
     <button
       className={cn(ROW, 'h-7 max-[700px]:h-11')}
-      style={{ paddingLeft: 10 + (t.depth - 1) * 19 }}
+      style={{ paddingLeft: markAt(t.depth) }}
       data-nav={`thread:${t.id}`}
       data-sel={sel || undefined}
       data-mark={t.mark ?? ''}
@@ -272,18 +321,23 @@ function KidRow({ t }: { t: ThreadView }) {
       {...dragProps(t.id)}
       {...drop.props}
     >
-      <Mk mark={t.mark} small />
-      <span className={cn('min-w-0 flex-1 truncate', t.unread && 'text-strong font-semibold')}>
+      <Guides n={t.depth - 1} />
+      <Mk mark={t.mark} className={DOT_CLASS} />
+      <span
+        className={cn('min-w-0 flex-1 truncate', UNDER, t.unread && 'text-strong font-semibold')}
+        style={over(surface.canLink ? LINK : 0)}
+      >
         {t.title}
       </span>
-      <span className={cn(WH, 'hidden group-hover/row:inline')}>{ago(t.session.lastActiveAt)}</span>
       <RowLink id={t.id} />
     </button>
   )
 }
 
-// A thread in a fold (Earlier, Done, finished): its name and when.
-function OldRow({ t, pad = 29 }: { t: ThreadView; pad?: number }) {
+// A thread in a fold (Earlier, Done, finished): its name and when. Its title
+// stands on the column of the fold's label; a mark, when it has one, goes in
+// the column before it, so the titles stay in line.
+function OldRow({ t, depth = 1, guides = 0 }: { t: ThreadView; depth?: number; guides?: number }) {
   const surface = useSurface()
   const sel = useS((s) => s.loc.thread === t.id)
   const rest = useRest(t.id)
@@ -291,19 +345,21 @@ function OldRow({ t, pad = 29 }: { t: ThreadView; pad?: number }) {
   return (
     <button
       className={cn(ROW, 'text-muted-foreground h-7 max-[700px]:h-11')}
-      style={{ paddingLeft: pad }}
+      style={{ paddingLeft: t.mark === 'finished' ? markAt(depth) : titleAt(depth) }}
       data-nav={`thread:${t.id}`}
       data-sel={sel || undefined}
       onClick={() => reveal(surface, sel, () => surface.openThread(t.id))}
       {...rest}
       {...dragProps(t.id)}
     >
-      {t.mark === 'finished' && <Mk mark="finished" small />}
+      <Guides n={guides} />
+      {t.mark === 'finished' && <Mk mark="finished" className={DOT_CLASS} />}
       {/* A done thread's outcome is free text; it is the title's tip, so the title keeps its room. */}
       <span className="min-w-0 flex-1 truncate" title={t.done && t.outcome !== 'done' ? (t.outcome ?? undefined) : undefined}>
         {t.title}
       </span>
-      <span className={WH}>
+      {/* The link takes the date's place under the pointer. */}
+      <span className={cn(WH, surface.canLink && 'transition-opacity duration-100 group-hover/row:opacity-0')}>
         {when(t.done ? s.doneAt : (s.earlierAt ?? s.lastActiveAt))}
       </span>
       <RowLink id={t.id} />
@@ -329,7 +385,7 @@ type Row =
   | { kind: 'top'; key: string; t: ThreadView; open: boolean; kids: boolean; dim?: boolean }
   | { kind: 'kid'; key: string; t: ThreadView }
   | { kind: 'finished'; key: string; parent: string; n: number; depth: number; open: boolean }
-  | { kind: 'old'; key: string; t: ThreadView; pad?: number }
+  | { kind: 'old'; key: string; t: ThreadView; depth?: number; guides?: number }
   | { kind: 'fold'; key: string; what: 'earlier' | 'done'; n: number; open: boolean }
   | { kind: 'more'; key: string; n: number; what: 'earlier' | 'done' }
   | { kind: 'gap'; key: string }
@@ -358,7 +414,7 @@ function rowsOf(list: ListView, s: Shown): Row[] {
     if (u.finished.length) {
       const open = !!s.finishedOpen[sid] || u.finished.some((f) => f.id === s.open)
       rows.push({ kind: 'finished', key: `f:${sid}`, parent: sid, n: u.finished.length, depth, open })
-      if (open) for (const f of u.finished) rows.push({ kind: 'old', key: `t:${f.id}`, t: f, pad: 10 + depth * 19 + 19 })
+      if (open) for (const f of u.finished) rows.push({ kind: 'old', key: `t:${f.id}`, t: f, depth: depth + 1, guides: depth })
     }
   }
   const top = (t: ThreadView, dim?: boolean) => {
@@ -396,7 +452,59 @@ function rowsOf(list: ListView, s: Shown): Row[] {
 // What the "below" count looks for: a row that needs the person.
 const needs = (r: Row) => (r.kind === 'top' || r.kind === 'kid') && (r.t.mark === 'needs' || r.t.mark === 'failed')
 
-const SIZE: Partial<Record<Row['kind'], number>> = { sec: 36, loose: 36, top: 44, gap: 10 }
+// What a row measures, known before it is drawn, so nothing moves when it is.
+function sizeOf(r: Row): number {
+  const phone = window.matchMedia('(max-width: 700px)').matches
+  switch (r.kind) {
+    case 'sec':
+    case 'loose':
+      return 36
+    case 'gap':
+      return 10
+    case 'top':
+      return (r.t.thing && r.t.under) || r.t.line ? 49 : 44
+    case 'fold':
+      return phone ? 44 : 32
+    default:
+      return phone ? 44 : 28
+  }
+}
+
+// Opening or closing a fold: the rows below move to their places, and the new
+// ones fade in once those are out of the way. Only then; a row that moves for
+// any other reason is simply where it now belongs.
+const EASE = 120
+
+// A row's place in the list. One drawn because a fold opened fades in.
+function Slot({
+  easing,
+  start,
+  index,
+  measure,
+  children,
+}: {
+  easing: boolean
+  start: number
+  index: number
+  measure: (el: Element | null) => void
+  children: ReactNode
+}) {
+  const [arrives] = useState(easing)
+  return (
+    <div
+      ref={measure}
+      data-index={index}
+      className={cn(
+        'absolute top-0 left-0 w-full',
+        easing && 'transition-transform duration-[120ms] ease-out motion-reduce:transition-none',
+        arrives && 'animate-in fade-in-0 fill-mode-backwards delay-[40ms] duration-[80ms] motion-reduce:animate-none',
+      )}
+      style={{ transform: `translateY(${start}px)` }}
+    >
+      {children}
+    </div>
+  )
+}
 
 export function List() {
   const surface = useSurface()
@@ -417,6 +525,16 @@ export function List() {
   const ref = useRef<HTMLDivElement>(null)
   const rows = rowsOf(list, shown)
 
+  const folds = rows.flatMap((r) => ('open' in r && r.open ? [r.key] : [])).join(' ')
+  const [ease, setEase] = useState({ folds, on: false, drawn: rows.length > 0 })
+  if (ease.folds !== folds || ease.drawn !== rows.length > 0)
+    setEase({ folds, on: ease.drawn && rows.length > 0, drawn: rows.length > 0 })
+  useEffect(() => {
+    if (!ease.on) return
+    const id = setTimeout(() => setEase((e) => ({ ...e, on: false })), EASE + 40)
+    return () => clearTimeout(id)
+  }, [ease.on, ease.folds])
+
   // J and K move from the open row to its neighbours by what is drawn, so the
   // open row and the rows either side of it are drawn even when out of sight.
   const sel = rows.findIndex((r) => r.key === `t:${shown.open}`)
@@ -433,7 +551,7 @@ export function List() {
   const v = useVirtualizer({
     count: rows.length,
     getScrollElement: () => ref.current,
-    estimateSize: (i) => SIZE[rows[i].kind] ?? 28,
+    estimateSize: (i) => sizeOf(rows[i]),
     getItemKey: (i) => rows[i].key,
     rangeExtractor,
     paddingStart: 0,
@@ -464,15 +582,16 @@ export function List() {
       case 'kid':
         return <KidRow t={r.t} />
       case 'old':
-        return <OldRow t={r.t} pad={r.pad} />
+        return <OldRow t={r.t} depth={r.depth} guides={r.guides} />
       case 'finished':
         return (
           <button
-            className={cn(FOLD, 'h-7')}
-            style={{ paddingLeft: 10 + r.depth * 19 }}
+            className={cn(FOLD, 'relative h-7')}
+            style={{ paddingLeft: chevAt(r.depth + 1) }}
             aria-expanded={r.open}
             onClick={() => surface.toggleFinished(r.parent)}
           >
+            <Guides n={r.depth} />
             <span className={cn('flex transition-transform', !r.open && '-rotate-90')}>{I.chev}</span>
             {r.n} finished
           </button>
@@ -481,6 +600,7 @@ export function List() {
         return (
           <button
             className={cn(FOLD, 'h-8')}
+            style={{ paddingLeft: chevAt(1) }}
             aria-expanded={r.open}
             onClick={() => (r.what === 'earlier' ? surface.toggleEarlier() : surface.toggleDone())}
           >
@@ -490,7 +610,7 @@ export function List() {
         )
       case 'more':
         return (
-          <button className={cn(FOLD, 'h-7 pl-[29px]')} onClick={() => void (r.what === 'earlier' ? surface.loadEarlier() : surface.loadDone())}>
+          <button className={cn(FOLD, 'h-7')} style={{ paddingLeft: titleAt(1) }} onClick={() => void (r.what === 'earlier' ? surface.loadEarlier() : surface.loadDone())}>
             {r.n} more
           </button>
         )
@@ -524,15 +644,9 @@ export function List() {
         <RowMenu />
         <div className="relative" style={{ height: v.getTotalSize() }}>
           {v.getVirtualItems().map((it) => (
-            <div
-              key={it.key}
-              ref={v.measureElement}
-              data-index={it.index}
-              className="absolute top-0 left-0 w-full"
-              style={{ transform: `translateY(${it.start}px)` }}
-            >
+            <Slot key={it.key} easing={ease.on} start={it.start} index={it.index} measure={v.measureElement}>
               {draw(rows[it.index])}
-            </div>
+            </Slot>
           ))}
         </div>
       </div>
@@ -543,7 +657,7 @@ export function List() {
           className="bg-popover shadow-overlay absolute bottom-13 left-1/2 z-[4] -translate-x-1/2 rounded-full px-2.5"
           onClick={() => v.scrollToIndex(below[0], { align: 'center', behavior: 'smooth' })}
         >
-          <Mk mark="needs" />
+          <Mk mark="needs" className={DOT_CLASS} />
           {below.length} below
         </Button>
       )}
