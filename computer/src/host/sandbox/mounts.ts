@@ -53,6 +53,15 @@ export function mounts(d: MountsDeps) {
   /** The thread's own worktree registry for one clone. */
   const registry = (r: Pick<SandboxRecord, 'person' | 'key'>, repo: string) => path.join(personDir(r.person), 'wt', safeKey(r.key), named('repository', repo));
 
+  /**
+   * The person's standby workspace (standby.ts), beside `sessions` and `wt`, so that a start moves it into a thread's place:
+   * `ws`, what its helper mounts at `/workspace`, and `wt/<repo>`, its registry of each clone.
+   */
+  const standby = (person: string) => {
+    const root = path.join(personDir(person), 'standby');
+    return { root, workspace: path.join(root, 'ws'), registries: path.join(root, 'wt'), registry: (repo: string) => path.join(root, 'wt', named('repository', repo)) };
+  };
+
   /** The clone and the registry of each repository, clones first: what `checkout` adds to a running container. */
   const repoBinds = (r: Pick<SandboxRecord, 'person' | 'key'>, repos: string[]): Bind[] => [
     ...repos.map((name) => ({ src: clone(r.person, name), dst: `${CLONES}/${name}` })),
@@ -72,5 +81,5 @@ export function mounts(d: MountsDeps) {
     await d.as.podman(mountArgs(d.root, pid, id, named('person', person), binds), { timeoutMs: MOUNT_TIMEOUT_MS, env: { SP_DATA: d.dataDir } });
   }
 
-  return { people, clones, clone, workspace, registry, repoBinds, bindsFor, applyMounts };
+  return { people, clones, clone, workspace, registry, standby, repoBinds, bindsFor, applyMounts };
 }

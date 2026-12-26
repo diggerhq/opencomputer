@@ -8,7 +8,8 @@
 // scripts that work on a person's clones with no session run in a helper
 // container (scripts.ts), and housekeeping prunes a thread's build
 // directories without host git (artifacts.ts), then prunes the threads idle
-// beyond retention (prune.ts).
+// beyond retention (prune.ts); and a refresh asked by typing is followed by
+// the person's standby workspace, which housekeeping sweeps (standby.ts).
 //
 // Invariant: a sandbox whose container was removed, by whichever path, has
 // its named previews unpreviewed at the gateway before its virtual ports are
@@ -37,7 +38,7 @@ import { type RunRoot, sandboxRunFor, socketFor } from '../../ipc.js';
 import { log } from '../../log.js';
 import { runnerVars } from '../../runner-env.js';
 import type { Telemetry } from '../../telemetry/emitter.js';
-import { definitionFile, forkDir, isMemory, loadDefinition, repoSlug, starts as startGate, useForkKeeper, useScripts, workspacesEnabled } from '../../workspaces/index.js';
+import { definitionFile, forkDir, isMemory, loadDefinition, repoSlug, starts as startGate, useForkKeeper, useScripts, useStandby, workspacesEnabled } from '../../workspaces/index.js';
 import { launch } from '../launch.js';
 import { legacyMigration } from '../legacy-migration/migrate.js'; // ONE-TIME systemd->podman migration (work 103): delete in step 11
 import { dialSocket } from '../runner-sockets.js';
@@ -53,6 +54,7 @@ import { type SandboxRecord, sandboxRecords } from './records.js';
 import { type SandboxPlace, sandboxScripts } from './scripts.js';
 import { type SpareDeps, sandboxSpares } from './spares.js';
 import { sandboxPrune } from './prune.js';
+import { sandboxStandby } from './standby.js';
 import { sandboxStarts } from './start.js';
 import { SWEEP_AGE_MS, sandboxSweep } from './sweep.js';
 import { threadLocks } from './thread-lock.js';
@@ -135,7 +137,10 @@ export function sandboxHost(d: SandboxHostDeps) {
   const mnt = mounts({ as, root: d.root, dataDir: d.data });
   const uses = sandboxUses({ as, records, workspace: mnt.workspace, unitActive: all.unitActive });
   const scripts = sandboxScripts({ as, sudo: user.sudo, tm: d.tm, root: d.root, dataDir: d.data, helperRun, image, execIn: all.execIn, enter: uses.enter, running: all.unitActive });
-  const workspace = sandboxWorkspaces({ as, records, mounts: mnt, scripts: scripts.sessionScripts, pid: all.pid, restore: (id, r, names) => snapshots.restore(id, r, names) });
+  // The person's standby workspace: made after the refresh their typing asks for, taken by a new thread's start.
+  const standby = sandboxStandby({ as, mounts: mnt, helper: scripts.helperScripts });
+  useStandby((person, heads) => standby.make(person.dir, heads));
+  const workspace = sandboxWorkspaces({ as, records, mounts: mnt, scripts: scripts.sessionScripts, pid: all.pid, restore: (id, r, names) => snapshots.restore(id, r, names), standby });
   const artifacts = sandboxArtifacts({ as, records, locks, mounts: mnt, helper: scripts.helperScripts, running: d.running, claim: uses.claim, quiet: startGate.quiet,
     prunedFile: path.join(d.data, 'state', 'artifacts-pruned.json') });
   const snapshots = sandboxSnapshots({ records, mounts: mnt, helper: scripts.helperScripts, scripts: scripts.sessionScripts, dir: path.join(d.data, 'state', 'snapshots'),
@@ -152,7 +157,7 @@ export function sandboxHost(d: SandboxHostDeps) {
   const spares = sandboxSpares({ tm: d.tm, records, locks, containers: all, models: d.models, runRoot, version: d.version, mint: d.mint, workspace, dial, deleteRun: sweep.deleteRun, saved: (p, k) => !!snapshots.last(p, k) });
   const prune = sandboxPrune({ as, records, locks, mounts: mnt, helper: scripts.helperScripts, running: d.running, claim: uses.claim, lastUsed: artifacts.lastUsed,
     remove: all.remove, deleteRun: sweep.deleteRun, captured: async (r, since) => (await snapshots.verify(r, since)) ?? toolchains.verify(r), quiet: startGate.quiet });
-  useForkKeeper(async (person) => (await artifacts.pruneIdle(person.dir), prune.pruneIdle(person.dir)));
+  useForkKeeper(async (person) => (await standby.sweep(person.dir), await artifacts.pruneIdle(person.dir), prune.pruneIdle(person.dir)));
   return {
     stop: all.stop,
     spares,

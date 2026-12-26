@@ -103,3 +103,13 @@ ws_base() {
   }
   ws_b=${ws_b#origin/}
 }
+
+# ws_worktree_of <dir> <clone>: true when <dir> is a worktree of the clone:
+# both name the same git directory.
+ws_worktree_of() {
+  ws_common=$(ws_q "$1" git rev-parse --git-common-dir) || return 1
+  [ -n "$ws_common" ] || return 1
+  ws_a=$(cd "$1" && cd "$ws_common" && pwd -P) || return 1
+  ws_c=$(cd "$2/.git" && pwd -P) || return 1
+  [ "$ws_a" = "$ws_c" ]
+}

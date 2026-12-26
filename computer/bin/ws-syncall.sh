@@ -25,7 +25,9 @@
 #            fetch <base> of every clone at the same time, only that branch and
 #            no prune, as ws-add.sh would have. One that fails is tried once
 #            more (another fetch may have held the ref's lock), within the same
-#            <seconds>: `<repo> ok <base> <fetched|failed|timeout> <fetch ms> <why>`.
+#            <seconds>: `<repo> ok <base> <fetched|failed|timeout> <fetch ms> <why> <origin/base>`,
+#            the last the commit origin/<base> is at after it (the standby,
+#            src/host/sandbox/standby.ts, is moved only when that changed).
 #            Lines in the order of the input.
 set -eu
 bin=$(cd "$(dirname "$0")" && pwd)
@@ -61,7 +63,9 @@ refresh_one() {
     124 | 137) fetch=timeout why='timed out' ;;
     *) fetch=failed why=$(ws_why "Command failed: git fetch --quiet --no-tags origin $b") ;;
   esac
-  ws_ok "$repo" "$b" "$fetch" "$(($(ms) - t0))" "$why"
+  took=$(($(ms) - t0))
+  at=$(ws_q "$clone" git rev-parse --verify --quiet "origin/$b^{commit}") || at=
+  ws_ok "$repo" "$b" "$fetch" "$took" "$why" "$at"
 }
 
 if [ "$mode" = refresh ]; then

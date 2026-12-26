@@ -21,6 +21,10 @@
 // - One clone, one worktree operation at a time (clones.ts `serial`), all of
 //   a thread's clones held for the one run that adds its worktrees.
 // - A repository that cannot be added is left out with a warning, not fatal.
+// - A new thread may take its person's standby workspace (standby.ts) in
+//   `dirs`, after its record was written and before anything is mounted; its
+//   ws-add.sh then switches those worktrees onto the thread's branch. Nothing
+//   depends on it: without one, every worktree is added as before.
 
 import { lstatSync, readFileSync } from 'node:fs';
 import { log } from '../../log.js';
@@ -39,6 +43,7 @@ import { CLONES, type Mounts, WORKSPACE } from './mounts.js';
 import type { AsRunner } from './podman.js';
 import type { Bind } from './podman-args.js';
 import type { Records, SandboxRecord } from './records.js';
+import type { SandboxStandby, StandbyTake } from './standby.js';
 import { type TarFile, tarOf } from './tar.js';
 
 /** ws-add.sh in a session, in all (the spec's "Exec `ws-add.sh`"); each of its fetches has 5 s inside the script. */
@@ -59,6 +64,9 @@ export interface AddTimes {
   waitMs: number;
   late: boolean;
   refreshAgeMs?: number;
+  /** What came of the person's standby workspace: taken (every worktree of it switched onto the branch), or why not, `failed` when a worktree of it had to be added after all; and how many it moved to a newer base. */
+  standby: StandbyTake;
+  standbyMoved: number;
 }
 
 export interface WorkspaceDeps {
@@ -71,6 +79,8 @@ export interface WorkspaceDeps {
   pid(id: string): Promise<number>;
   /** `snapshots.restore` (work 183): the last snapshot of the thread laid back into the worktrees just added. Never rejects. */
   restore?(id: string, r: SandboxRecord, names: string[]): Promise<Map<string, string>>;
+  /** The persons' standby workspaces (standby.ts); none: every workspace is made at its start. */
+  standby?: Pick<SandboxStandby, 'take'>;
 }
 
 export type SandboxWorkspace = ReturnType<typeof sandboxWorkspaces>;
@@ -126,12 +136,16 @@ export function sandboxWorkspaces(d: WorkspaceDeps) {
     }
   };
 
+  /** What the take in `dirs` came to, by sandbox id, until `prepare` reports it. */
+  const takes = new Map<string, StandbyTake>();
+
   /**
    * The thread's workspace, the person's clones (which every helper container mounts, also one that only reads the
    * workspace of a thread with no repository) and the thread's registry for each of these repositories, made as the
-   * runners' user. Safe to repeat.
+   * runners' user. A new thread's first takes the person's standby, when it holds these repositories. Safe to repeat.
    */
   async function dirs(r: SandboxRecord, names: string[]): Promise<void> {
+    if (d.standby && !r.repos && names.length && !takes.has(r.id)) takes.set(r.id, await d.standby.take(r, names));
     await d.as.run(['/bin/mkdir', '-p', '--', m.workspace(r), m.clones(r.person), ...names.map((name) => m.registry(r, name))], { timeoutMs: MKDIR_TIMEOUT_MS });
   }
 
@@ -139,11 +153,15 @@ export function sandboxWorkspaces(d: WorkspaceDeps) {
   const binds = (r: SandboxRecord, names: string[], journalDir?: string): Bind[] => m.bindsFor(r, names, journalDir);
   const mount = (id: string, pid: number, person: string, b: Bind[]) => m.applyMounts(id, pid, person, b);
 
-  /** One run of ws-add.sh in the thread's container for all of `names`: what was added, why the rest was not, and the refs it was made from. Never rejects. */
-  async function add(r: SandboxRecord, id: string, names: string[], def: Definition): Promise<{ added: Repos; failed: Map<string, string>; refs?: StartRefs }> {
+  /**
+   * One run of ws-add.sh in the thread's container for all of `names`: what was added, why the rest was not, the refs it
+   * was made from, and what came of a standby's worktree of each (`take`: any detached worktree there is one). Never rejects.
+   */
+  async function add(r: SandboxRecord, id: string, names: string[], def: Definition, take = false): Promise<{ added: Repos; failed: Map<string, string>; refs?: StartRefs; standby: Map<string, string> }> {
     const added: Repos = {};
     const failed = new Map<string, string>();
-    if (!names.length) return { added, failed };
+    const standby = new Map<string, string>();
+    if (!names.length) return { added, failed, standby };
     const clones = new Map(names.map((name) => [name, m.clone(r.person, name)] as const));
     return holding([...clones.values()], async () => {
       const refs = await refsForStart(m.clones(r.person), [...clones.values()]);
@@ -153,14 +171,14 @@ export function sandboxWorkspaces(d: WorkspaceDeps) {
       // The branch forks start from, when the definition names it; the script finds origin/HEAD otherwise.
       const args = names.map((name) => {
         const b = def.repos.find((x) => x.name === name)?.branch;
-        return b ? `${name}=${b}` : name;
+        return `${take ? '+' : ''}${b ? `${name}=${b}` : name}`;
       });
       let out: Map<string, string[]>;
       try {
         out = rows(await d.scripts(id).run('ws-add.sh', [CLONES, WORKSPACE, branchOf(r), fetch ? '1' : '0', ...args], { timeoutMs: ADD_TIMEOUT_MS }));
       } catch (e) {
         for (const name of names) failed.set(name, errText(e));
-        return { added, failed, refs };
+        return { added, failed, refs, standby };
       }
       for (const [name, clone] of clones) {
         const [status, ...f] = out.get(name) ?? [];
@@ -168,12 +186,13 @@ export function sandboxWorkspaces(d: WorkspaceDeps) {
           failed.set(name, status === 'failed' ? f[0] || 'failed' : `no result for ${name}`);
           continue;
         }
-        const [branch, base, head, why] = f;
+        const [branch, base, head, why, taken] = f;
+        if (take) standby.set(name, taken ?? '');
         const fetchError = why || (fetch ? undefined : refs.cached.get(clone));
         added[name] = { branch, from: `origin/${base}`, base: head, ...(fetchError && { fetchError }) };
         if (fetch && !fetchError) fetchSucceeded(clone, started);
       }
-      return { added, failed, refs };
+      return { added, failed, refs, standby };
     });
   }
 
@@ -199,20 +218,28 @@ export function sandboxWorkspaces(d: WorkspaceDeps) {
       // Nothing here waits on a clone (work 056): eager repositories still missing are cloned in the background.
       if (!workspacePrepared(person) || def.repos.some((x) => !x.unpublished && !isLazy(x) && !cloned(r.person, x.name))) prepareInBackground(person);
       const t0 = Date.now();
-      const { added, failed, refs } = await add(r, id, names, def);
+      // Every worktree already there is a standby's (`take`): a workspace with no `repos` was never a session's.
+      const { added, failed, refs, standby } = await add(r, id, names, def, true);
       const addMs = Date.now() - t0;
+      const took = takes.get(id) ?? 'none';
+      const ways = [...standby.values()];
+      // Taken only when every worktree came from it; a start after one that failed finds them there with no take of its own.
+      const from = names.filter((n) => standby.get(n) === 'taken' || standby.get(n) === 'moved').length;
+      const outcome: StandbyTake = took !== 'taken' && !from ? took : from === names.length ? 'taken' : 'failed';
       for (const [name, why] of failed) log.warn(`workspaces: ${name} left out of ${r.key}: ${why}`);
       // A thread whose workspace was pruned (work 183): its worktrees as they were after its last turn.
       if (d.restore && Object.keys(added).length) await d.restore(id, r, Object.keys(added));
       await unpack(id, r, [forkFile(r, added, addMs), ...rootFiles(def, Object.keys(added))]);
       const record = { ...need(id), repos: added };
       d.records.write(record);
-      log.info(`workspaces: ${Object.keys(added).length} repos in the container of ${r.key} (${r.person}) in ${addMs} ms`);
+      takes.delete(id);
+      log.info(`workspaces: ${Object.keys(added).length} repos in the container of ${r.key} (${r.person}) in ${addMs} ms, standby ${outcome}`);
       const cached = Object.entries(added).filter(([, x]) => x.fetchError);
       for (const [name, x] of cached) log.warn(`workspaces: ${name} from cached ${x.from} (${x.base.slice(0, 8)}); fetch failed: ${x.fetchError}`);
       return {
         record,
-        times: { addMs, stale: refs?.stale.length ?? 0, fetchFailed: cached.length, waitMs: refs?.waitMs ?? 0, late: refs?.late ?? false, refreshAgeMs: refs?.refreshAgeMs },
+        times: { addMs, stale: refs?.stale.length ?? 0, fetchFailed: cached.length, waitMs: refs?.waitMs ?? 0, late: refs?.late ?? false, refreshAgeMs: refs?.refreshAgeMs,
+          standby: outcome, standbyMoved: ways.filter((w) => w === 'moved').length },
       };
     });
   }

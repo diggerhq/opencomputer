@@ -93,4 +93,35 @@ describe('workspace scripts', () => {
       git(clone, 'config', '--local', '--unset', 'core.fsmonitor');
     }
   });
+
+  it('ws-standby.sh makes a detached worktree at origin/<base>, moves it forward; ws-add.sh `+` switches it onto the branch', async () => {
+    const clone = path.join(clones, 'alpha');
+    const standby = path.join(tmp, 'sessions', 'k2'); // where a take renames it to; made there, its pointers hold
+    mkdirSync(standby, { recursive: true });
+    const at = () => git(clone, 'rev-parse', 'origin/main');
+    const first = at();
+    expect(await run('ws-standby.sh', [clones, standby, 'alpha'])).toBe(`alpha\tok\tmain\t${first}\tmade\n`);
+    expect(await run('ws-standby.sh', [clones, standby, 'alpha=main'])).toBe(`alpha\tok\tmain\t${first}\tcurrent\n`);
+    // origin moves: moved forward while clean
+    const seed = mkdtempSync(path.join(tmp, 'seed-'));
+    git(seed, 'clone', '--quiet', remote, '.');
+    writeFileSync(path.join(seed, 'two.txt'), '2');
+    git(seed, 'add', '-A');
+    git(seed, 'commit', '--quiet', '-m', 'second');
+    git(seed, 'push', '--quiet', 'origin', 'HEAD:main');
+    await run('ws-sync.sh', ['--only=fetch', clones, 'alpha']);
+    const second = at();
+    expect(await run('ws-standby.sh', [clones, standby, 'alpha'])).toBe(`alpha\tok\tmain\t${second}\tmoved\n`);
+    // left as it is when something in it changed
+    git(path.join(standby, 'alpha'), 'checkout', '--quiet', '--detach', first);
+    writeFileSync(path.join(standby, 'alpha', 'dirty.txt'), 'x');
+    expect(await run('ws-standby.sh', [clones, standby, 'alpha'])).toMatch(/^alpha\tfailed\t/);
+    execFileSync('rm', [path.join(standby, 'alpha', 'dirty.txt')]);
+    // The take: onto sp/k2 from origin/main, `moved` when the standby was behind it
+    expect(await run('ws-add.sh', [clones, standby, 'sp/k2', '0', '+alpha'])).toBe(`alpha\tok\tsp/k2\tmain\t${second}\t\tmoved\n`);
+    expect(git(path.join(standby, 'alpha'), 'symbolic-ref', '--short', 'HEAD')).toBe('sp/k2');
+    expect(git(path.join(standby, 'alpha'), 'for-each-ref', '--format=%(upstream)', 'refs/heads/sp/k2')).toBe('');
+    // A worktree on its branch already is no standby's: the line as without `+`
+    expect(await run('ws-add.sh', [clones, standby, 'sp/k2', '0', '+alpha'])).toBe(`alpha\tok\tsp/k2\tmain\t${second}\t\t\n`);
+  });
 });

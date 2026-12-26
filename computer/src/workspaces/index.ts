@@ -37,4 +37,4 @@ export { checkoutRepos, type ForkInfo, forkInfo, forkSession, touchFork } from '
 export { fetchRepo, type ForkKeeper, housekeep, markPushed, oldestFetchAgeS, startHousekeeping, useForkKeeper } from './housekeep.js';
 export { pruneFork } from './prune.js';
 export { type StartGate, startGate, starts } from './start-gate.js';
-export { refreshClones } from './refresh.js';
+export { refreshClones, useStandby } from './refresh.js';
