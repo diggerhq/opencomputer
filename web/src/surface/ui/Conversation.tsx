@@ -892,6 +892,10 @@ const ItemView = memo(function ItemView({ item }: { item: Item }) {
 
 const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`
 
+// Where the line that marks a turn's extent stands: under its chevron.
+const RAIL = 'pointer-events-none -left-2 @min-[49rem]:-left-[0.8125rem]'
+const RAIL_ROW = "before:pointer-events-none before:absolute before:inset-y-0 before:-left-2 before:w-px before:transition-colors before:content-[''] @min-[49rem]:before:-left-[0.8125rem]"
+
 // An older turn in the agent's summary of it (work 204, store/summaries.ts). It is a view: the line above it says
 // so and turns it to the turn as written, and back. The line stands in the space above the row and takes none; at
 // rest it is a faint chevron, with its words once the pointer is on the summary. An opened turn keeps the words,
@@ -902,9 +906,10 @@ function TurnSummary({ item }: { item: SummaryItem }) {
   const what = [plural(item.messages, 'message'), ...(item.steps ? [plural(item.steps, 'step')] : []), ...(item.failed ? [`${item.failed} failed`] : [])].join(', ')
   return (
     <div className="group/turn relative">
-      <div className="absolute -top-6 left-0 w-max max-w-[calc(100cqw-2rem)]">
+      <div className="peer absolute -top-6 left-0 w-max max-w-[calc(100cqw-2rem)]">
         <Pressable
           data-turn-view
+          data-turn-key={item.turn}
           data-nocopy=""
           aria-expanded={item.open}
           data-state={item.open ? 'open' : 'closed'}
@@ -927,6 +932,8 @@ function TurnSummary({ item }: { item: SummaryItem }) {
       </div>
       {!item.open && (
         <>
+          {/* What the press takes away, marked while the pointer is on it; an opened turn has the same line down its messages. */}
+          <span aria-hidden className={cn(RAIL, 'bg-muted-foreground/60 absolute inset-y-0 w-px opacity-0 transition-opacity peer-hover:opacity-100 peer-has-focus-visible:opacity-100')} />
           <div data-find className="text-reading max-w-180 text-pretty">
             <Rich text={item.text} size="reading" />
           </div>
@@ -1045,6 +1052,8 @@ function Transcript(props: {
   // opens: the turns before the last message the person had sent by then, so none closes under a reader.
   const view = useSyncExternalStore(turnView.subscribe, () => turnView.get(sid))
   // Settled once for each thread, when its conversation is first here: this pane outlives the thread it shows.
+  // The turn whose toggle the pointer is on: its extent is marked stronger.
+  const [hot, setHot] = useState<string | null>(null)
   const [settled, setSettled] = useState<{ sid: string; key: string } | null>(null)
   const edge = settled?.sid === sid ? settled.key : null
   if (convo.loaded && edge === null && whole.length > 0) setSettled({ sid, key: whole.filter((i) => i.kind === 'user' && !i.state).pop()?.key ?? '' })
@@ -1360,6 +1369,8 @@ function Transcript(props: {
             if ((e.target as Element).closest('[data-fold][aria-expanded=false], [data-turn-view][aria-expanded=false]'))
               opened.current = v.getTotalSize()
           }}
+          onPointerOver={(e) => setHot((e.target as Element).closest<HTMLElement>('[data-turn-view]')?.dataset.turnKey ?? null)}
+          onPointerLeave={() => setHot(null)}
           ref={ref}
           onScroll={onScroll}
         >
@@ -1402,7 +1413,12 @@ function Transcript(props: {
                     data-index={it.index}
                     data-row-key={row.key}
                     data-msg={row.item && pointable(row.item) ? row.item.key : undefined}
-                    className="absolute left-0 flex w-full flex-col"
+                    // The messages of an opened older turn have a line down their side: how much "Show summary" folds away.
+                    className={cn(
+                      'absolute left-0 flex w-full flex-col',
+                      row.item && turns.inside.has(row.item.key) && RAIL_ROW,
+                      row.item && turns.inside.has(row.item.key) && (turns.inside.get(row.item.key) === hot ? 'before:bg-muted-foreground/60' : 'before:bg-border'),
+                    )}
                     data-arrived={flash === row.key || undefined}
                     // By top, not a transform: what sticks to the view inside a row (MsgActs) does not see a transform.
                     style={{ paddingTop: row.gap, top: it.start }}
