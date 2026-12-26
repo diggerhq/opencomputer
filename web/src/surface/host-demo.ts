@@ -1,3 +1,4 @@
+import { STORIES, STORY_NAME } from './demo-story'
 import type { ApiEvent, AttachmentRef, Channel, Row, ServerFrame, UploadRequest } from '@opencomputer/sdk/computer'
 import type { Host } from './host'
 import { browserParts, urlLink, urlLocation } from './host-web'
@@ -360,9 +361,9 @@ export function demoHost(o: {
     for (const from of ['/work/threads', '/feed'])
       for (const r of (replies[from] as { rows?: Row[] })?.rows ?? [])
         if (r.kind === 'session' && r.id === LONG) Object.assign(r, {
-            title: 'Quiet transcript',
-            lastText: 'Two small things, neither blocking.',
-            page: { ...((r as { page?: object }).page ?? {}), summary: 'One line per turn is **live on the web** (#1571); compaction and lone thoughts are off the page.\n\n- **Desktop app** Ships with its next release\n- **Safari, phone** Not tried yet', replies: ['Check it on a phone'] },
+            title: STORIES[STORY_NAME].title,
+            lastText: STORIES[STORY_NAME].last,
+            page: { ...((r as { page?: object }).page ?? {}), summary: STORIES[STORY_NAME].summary, replies: [] },
           })
   return {
     platform: o.platform ?? 'web',

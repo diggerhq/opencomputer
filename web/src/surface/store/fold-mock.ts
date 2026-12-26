@@ -2,13 +2,13 @@
 // `?fold=a` turn briefs the agent wrote; `?fold=b` episodes, opening to turn
 // briefs; `?fold=d` each turn's answer cut to its first paragraph, nothing new written.
 import type { Item } from './transcript'
-import { CHAPTERS, STORY } from '../demo-story'
+import { CHAPTERS, STORY, STORY_NAME } from '../demo-story'
 
 export type FoldMode = 'a' | 'b' | 'd' | 'v'
 type User = Extract<Item, { kind: 'user' }>
 export type FoldData =
   | { mode: 'edge'; turns: number }
-  | { mode: 'a' | 'd' | 'v'; turn: number; user: User; text: string; kept: Item[]; originals: Item[]; messages: number; steps: number }
+  | { mode: 'a' | 'd' | 'v'; mark?: string; later?: string; failed?: number; turn: number; user: User; text: string; kept: Item[]; originals: Item[]; messages: number; steps: number }
   | { mode: 'b'; turns: number; text: string; from: string; to: string; inner: Item[] }
 
 export const foldMode = (): FoldMode | null => {
@@ -19,6 +19,8 @@ export const foldMode = (): FoldMode | null => {
 const lede = (text: string) => text.split(/\n\s*\n/)[0]
 
 export function foldMock(items: Item[], mode: FoldMode | null): Item[] {
+  where.clear()
+  sums.length = 0
   if (!mode) return items
   // Turns, each from the person's message.
   const turns: Item[][] = []
@@ -39,10 +41,14 @@ export function foldMock(items: Item[], mode: FoldMode | null): Item[] {
     const work = rest.find((x) => x.kind === 'work')
     const steps = work && work.kind === 'work' ? work.entries.filter((e) => e.kind === 'step').length : 0
     const last = said[said.length - 1]
-    // Round 2: an answer that is already short is its own brief.
-    if (as === 'v' && said.length === 1 && last.kind === 'agent' && last.text.length < 320 && !rest.some((x) => x.kind === 'file')) return t
-    const text = as === 'v' ? VIEW[i] ?? '' : as === 'a' ? STORY[i].brief : last && last.kind === 'agent' ? lede(last.text) : ''
-    const data: FoldData = { mode: as, turn: i, user, text, kept: rest.filter((x) => x.kind === 'file' || x.kind === 'ask'), originals: rest, messages: said.length, steps }
+    // A turn with no summary is already short, or broke: it stays as written.
+    if (as === 'v' && !STORY[i].sum) return t
+    const text = as === 'v' ? STORY[i].sum ?? '' : as === 'a' ? STORY[i].brief : last && last.kind === 'agent' ? lede(last.text) : ''
+    if (as === 'v') {
+      for (const x of rest) where.set(x.key, { row: `fold-${user.key}`, turn: user.key })
+      sums.push({ key: `sum-${user.key}`, row: `fold-${user.key}`, text, of: rest.map((x) => x.key) })
+    }
+    const data: FoldData = { mode: as, mark: STORY[i].mark, later: STORY[i].later, failed: STORY[i].failed, turn: i, user, text, kept: rest.filter((x) => x.kind === 'file' || x.kind === 'ask'), originals: rest, messages: said.length, steps }
     return { kind: 'fold', key: `fold-${user.key}`, at: user.at, data } as unknown as Item
   }
   const keep = 1
@@ -54,7 +60,7 @@ export function foldMock(items: Item[], mode: FoldMode | null): Item[] {
   }
   if (mode !== 'b') return [...old.flatMap((t) => briefOf(t, mode)), ...recent]
   const out: Item[] = []
-  for (const ch of CHAPTERS) {
+  for (const ch of STORY_NAME === 'quiet' ? CHAPTERS : []) {
     const ts = old.filter((t) => index(t) >= ch.turns[0] && index(t) <= ch.turns[1])
     if (!ts.length) continue
     const inner = ts.flatMap((t) => briefOf(t, 'a'))
@@ -64,18 +70,12 @@ export function foldMock(items: Item[], mode: FoldMode | null): Item[] {
   return [...out, ...recent]
 }
 
-// Round 2 (`?fold=v`): a brief in the agent's own words, shaped by what the turn was.
-const VIEW: string[] = [
-  `Sketched five ways to fold a finished turn's work, after looking at how Codex, ChatGPT and Cursor do it.
-
-Recommended **0 + C**: one line per turn at its end, opening to every step. About half the height. Folding the messages too (D) can wait.`,
-  `Redrawn on the current app. **0 + C** still saves about half: −51% on desktop, −44% on a phone. Margin dots (A) are weaker now that the margin holds chevrons.`,
-  `Built as [opencomputer #1571](https://github.com/diggerhq/opencomputer/pull/1571): one line per turn, above the answer. "Context compacted" and the lone "Thought" are off the page. Not tested in WebKit.`,
-  `Pushed to #1571: one rule for the gap above every row (\`spacing.ts\`), the running line shaped like the finished one, and an opened fold holds its place. Safari and a real phone untested.`,
-]
+// For find: which summarised turn holds an original message, and each summary's own words.
+export const where = new Map<string, { row: string; turn: string }>()
+export const sums: { key: string; row: string; text: string; of: string[] }[] = []
 
 // The view of the thread: older turns in brief or in full, and what the person opened or closed by hand.
-let state: { all: 'brief' | 'full'; turn: Record<string, boolean> } = { all: 'brief', turn: {} }
+let state: { all: 'brief' | 'full'; turn: Record<string, boolean>; found: string | null } = { all: 'brief', turn: {}, found: null }
 const subs = new Set<() => void>()
 const set = (next: typeof state) => {
   state = next
@@ -84,6 +84,8 @@ const set = (next: typeof state) => {
 export const view = {
   subscribe: (f: () => void) => (subs.add(f), () => void subs.delete(f)),
   get: () => state,
-  all: (all: 'brief' | 'full') => set({ all, turn: {} }),
+  all: (all: 'brief' | 'full') => set({ all, turn: {}, found: null }),
+  // The turn find is at: open while it is, and as it was after.
+  found: (found: string | null) => state.found !== found && set({ ...state, found }),
   turn: (key: string, open: boolean) => set({ ...state, turn: { ...state.turn, [key]: open } }),
 }

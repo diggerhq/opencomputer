@@ -49,10 +49,11 @@ export function demoLog(sid: string, shape: DemoShape, me: string): ApiEvent[] {
       data,
     })
   }
-  const tool = (turnId: string, n: number) => {
-    const call = { callId: `${turnId}_c${n}`, toolName: 'Bash', title: STEPS[n % STEPS.length] }
+  let calls = 0
+  const tool = (turnId: string, n: number, fails = false) => {
+    const call = { callId: `${turnId}_c${calls++}`, toolName: 'Bash', title: STEPS[n % STEPS.length] }
     add(turnId, 'tool.started', call)
-    add(turnId, 'tool.completed', call)
+    add(turnId, fails ? 'tool.failed' : 'tool.completed', call)
   }
   const turn = (i: number, calls: number) => {
     const id = `tn_long_${i}`
@@ -79,14 +80,16 @@ export function demoLog(sid: string, shape: DemoShape, me: string): ApiEvent[] {
       add(id, 'message.received', { input: t.ask, ifBusy: 'queue', delivery: 'queued', interruptedTurnIds: [], declinedAskIds: [] }, { id: me, name: null, via: 'app', client: null })
       add(id, 'turn.started', { turn: { trigger: 'message' } })
       const per = Math.ceil(t.steps / t.said.length)
+      let failed = t.failed ?? 0
       t.said.forEach((text) => {
-        for (let n = 0; n < per; n++) tool(id, n)
+        for (let n = 0; n < per; n++) tool(id, n, n % 3 === 1 && failed-- > 0)
         at += 60_000
         add(id, 'message.completed', { text })
       })
       for (const [k, name] of (t.files ?? []).entries())
         add(id, 'attachment.shared', { attachment: { id: `at_story_${i}_${k}`, name, mimetype: 'image/png', bytes: 210_000 + k * 7_000 } })
-      add(id, 'turn.completed', {})
+      if (t.broke) add(id, 'turn.failed', { error: { message: t.broke } })
+      else add(id, 'turn.completed', {})
     })
     return events
   }

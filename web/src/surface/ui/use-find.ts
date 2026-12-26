@@ -3,6 +3,7 @@ import type { Virtualizer } from '@tanstack/react-virtual'
 import { useS, useSurface } from '../hooks'
 import type { Item } from '../store/transcript'
 import { fold, plain, spansOf } from './find-text'
+import { sums, view, where } from '../store/fold-mock'
 
 // Work 193: ⌘F in a thread. The browser's own find sees only the messages drawn, a screen or two;
 // this one reads the thread back to its start and goes from message to message. The words are painted
@@ -37,6 +38,12 @@ export function useFind(o: {
       let t = texts.get(i.key)
       if (t?.text !== i.text) texts.set(i.key, (t = { text: i.text, words: fold(plain(i.text)).replace(/[^\S\n]+|(?<!\n)\n(?!\n)/g, ' ') }))
       if (t.words.includes(words)) keys.push(i.key)
+      // MOCK 204: a summary is a hit only when its turn's originals have none; it comes where the turn is.
+      if (i.kind === 'user') {
+        const sum = sums.find((x) => x.row === `fold-${i.key}`)
+        const has = (text: string) => fold(plain(text)).replace(/\s+/g, ' ').includes(words)
+        if (sum && has(sum.text) && !convo.items.some((o) => sum.of.includes(o.key) && (o.kind === 'agent' || o.kind === 'user') && has(o.text))) keys.push(sum.key)
+      }
     }
     return keys
   }, [convo.items, words, texts])
@@ -57,7 +64,11 @@ export function useFind(o: {
   const go = (key: string) => {
     setNow(key)
     unpin()
-    const row = rows.findIndex((r) => r.key === key)
+    // MOCK 204: a hit inside a summarised turn opens it while find is there.
+    const inside = where.get(key)
+    view.found(inside?.turn ?? null)
+    const held = inside?.row ?? sums.find((x) => x.key === key)?.row ?? (rows.some((r) => r.key === key) ? key : `fold-${key}`)
+    const row = rows.findIndex((r) => r.key === held)
     if (row >= 0) v.scrollToIndex(row, { align: 'center' })
     // A long message: its first match comes to the middle once the row is drawn.
     let tries = 0
@@ -77,6 +88,7 @@ export function useFind(o: {
   const begun = useRef('')
   useEffect(() => {
     if (!words) begun.current = ''
+    if (!words) view.found(null)
     if (!words || !found.length || !convo.loaded || begun.current === words) return
     begun.current = words
     const top = v.getVirtualItems().find((i) => i.end > (v.scrollOffset ?? 0))?.index ?? 0

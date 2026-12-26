@@ -8,7 +8,7 @@ import {
   useRef,
   useState, useSyncExternalStore } from 'react'
 import { useVirtualizer, type VirtualItem } from '@tanstack/react-virtual'
-import { ChevronRight, Paperclip } from 'lucide-react'
+import { ChevronRight, CornerDownRight, Paperclip } from 'lucide-react'
 import { PaintMark } from '@/components/page-marks'
 import { Button } from '@/components/ui/button'
 import {
@@ -1379,7 +1379,7 @@ function Run({ items }: { items: Item[] }) {
         const gap = prev === undefined ? 0 : gapAbove(prev, it.kind)
         prev = it.kind
         return (
-          <div key={it.key} style={{ paddingTop: gap }} className={cn((it.kind === 'agent' || it.kind === 'user') && BESIDE)}>
+          <div key={it.key} data-row-key={it.key} style={{ paddingTop: gap }} className={cn((it.kind === 'agent' || it.kind === 'user') && BESIDE)}>
             <ItemView item={it} />
           </div>
         )
@@ -1449,8 +1449,8 @@ function FoldView({ data }: { data: FoldData }) {
     )
   }
   if (data.mode === 'v') {
-    const open = v.turn[data.user.key] ?? v.all === 'full'
-    const what = `${plural(data.messages, 'message')}${data.steps ? `, ${data.steps} steps` : ''}`
+    const open = v.found === data.user.key || (v.turn[data.user.key] ?? v.all === 'full')
+    const what = `${plural(data.messages, 'message')}${data.steps ? `, ${data.steps} steps` : ''}${data.failed ? `, ${data.failed} failed` : ''}`
     return (
       <div className="group/turn flex flex-col">
         {open ? <div className={BESIDE}><UserTurn item={data.user} /></div> : <Clamped item={data.user} lines={2} />}
@@ -1464,9 +1464,23 @@ function FoldView({ data }: { data: FoldData }) {
           </div>
         ) : (
           <>
-            <div className="text-reading grid max-w-180 gap-2 text-pretty [&_strong]:font-medium">
-              <Rich text={data.text} size="reading" />
+            <div data-row-key={`sum-${data.user.key}`} className="text-reading max-w-180 text-pretty [&_strong]:font-medium">
+              <div data-find className="grid gap-2">
+                <Rich text={data.text} size="reading" />
+              </div>
             </div>
+            {data.mark && (
+              <div className="text-reading mt-3 flex max-w-180 flex-col gap-1">
+                <span className="text-faint text-meta">You highlighted</span>
+                <span><span className="bg-mark/45 box-decoration-clone rounded-[3px] px-0.5 py-px">{data.mark}</span></span>
+              </div>
+            )}
+            {data.later && (
+              <div className="text-muted-foreground text-meta mt-3 flex max-w-180 items-baseline gap-1.5">
+                <CornerDownRight className="text-faint size-3.5 flex-none translate-y-0.5" />
+                {data.later}
+              </div>
+            )}
             {data.kept.length > 0 && (
               <div className="text-muted-foreground text-meta mt-2 flex max-w-180 flex-wrap items-center gap-x-3 gap-y-1">
                 {data.kept.map((k) =>
