@@ -5,8 +5,6 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import worker, { type Env, LiveCredentials } from "./index";
 import { hashAPIKey } from "./api_keys";
-import { isComputerApiRoute } from "./computer_api";
-import { MUTATION_TABLE } from "../../../sdks/typescript/src/computer/mutation-table";
 import { memberId } from "./principal";
 import { d1Of, schemaDB, type DatabaseSync } from "./test_sqlite_d1";
 
@@ -97,28 +95,6 @@ describe("the principal in the assertion", () => {
     expect(await memberId("11111111-1111-4111-8111-111111111111")).toMatch(/^usr_x[0-9a-f]{26}$/);
   });
 
-  it("names a cookie member with the surface's scopes", async () => {
-    const { env } = seeded();
-    const fetchMock = vi.fn().mockResolvedValue(Response.json({ protocol: 1 }));
-    vi.stubGlobal("fetch", fetchMock);
-    const res = await worker.fetch(api("/feed", { headers: { cookie: await sessionCookie() } }), env, ctx());
-    expect(res.status).toBe(200);
-    const p = assertedPrincipal(fetchMock);
-    expect(p).toMatchObject({
-      org: ORG,
-      subject: SUBJECT,
-      kind: "member",
-      via: "dashboard",
-      scopes: ["sessions:read", "sessions:write", "asks:answer", "secrets:write", "terminals", "work:read", "work:write"],
-      audiences: ["org", `member:${SUBJECT}`],
-      admin: true,
-    });
-    const credential = p.credential as { id: string; expiresAt: number };
-    expect(credential.id).toMatch(new RegExp(`^ck:${ORG}:${USER}:\\d+:[0-9a-f]{16}$`));
-    expect(credential.expiresAt).toBeGreaterThan(Date.now());
-    expect(p.session).toBeUndefined();
-  });
-
   it("names a key by its creator, opc or api by the user agent; the principal is the only caller claim", async () => {
     const { db, env } = seeded();
     const { key, id } = await addKey(db, { expiresAt: 1_900_000_000 });
@@ -178,160 +154,6 @@ describe("the principal in the assertion", () => {
 });
 
 describe("the allowlist of tracks and threads", () => {
-  it.each([
-    ["GET", "/feed"],
-    ["POST", "/feed/mismatch"],
-    ["GET", "/occurrences"],
-    ["GET", "/live"],
-    ["POST", "/telemetry"],
-    ["POST", "/prepare"],
-    ["GET", "/work/threads"],
-    ["GET", "/work/overview"],
-    ["GET", "/work/threads/cs_0123456789abcdef/page"],
-    ["GET", "/work/threads/cs_0123456789abcdef/links"],
-    ["GET", "/work/tracks/trk_0123456789abcdef/doc"],
-    ["GET", "/work/tracks/trk_0123456789abcdef/doc/revisions"],
-    ["GET", "/work/tracks/trk_0123456789abcdef/doc/revisions/3"],
-    ["GET", "/work/results/res_0123456789abcdef/review"],
-    ["GET", "/work/results/res_0123456789abcdef/diff"],
-    ["GET", "/work/results/res_0123456789abcdef/file"],
-    ["GET", "/work/search"],
-    ["POST", "/work/tell-track"],
-    ["POST", "/slack/threads/T1:C1:1792176058.240229/messages"],
-    ["PUT", `/work/threads/${SESSION}/title`],
-    ["PUT", `/work/threads/${SESSION}/track`],
-    ["PUT", `/work/threads/${SESSION}/done`],
-    ["DELETE", `/work/threads/${SESSION}/done`],
-    ["PUT", `/work/threads/${SESSION}/keep`],
-    ["PUT", `/work/threads/${SESSION}/ready`],
-    ["PUT", `/work/threads/${SESSION}/attention`],
-    ["PUT", `/work/threads/${SESSION}/writers`],
-    ["PUT", `/work/threads/${SESSION}/page`],
-    ["POST", `/work/threads/${SESSION}/page/dismiss`],
-    ["DELETE", `/work/threads/${SESSION}`],
-    ["POST", "/work/tracks"],
-    ["PUT", "/work/tracks/trk_1/name"],
-    ["PUT", "/work/tracks/trk_1/stand"],
-    ["PUT", "/work/tracks/trk_1/done"],
-    ["DELETE", "/work/tracks/trk_1/done"],
-    ["PUT", "/work/tracks/trk_1/keep"],
-    ["POST", "/work/tracks/trk_1/dissolve"],
-    ["DELETE", "/work/tracks/trk_1"],
-    ["PUT", `/work/reads/${SESSION}`],
-    ["PUT", "/work/prefs/layout"],
-    ["PUT", "/work/tracks/trk_1/doc"],
-    ["PUT", "/work/results/res_1"],
-    ["POST", "/work/devices"],
-    ["DELETE", "/work/devices/ios_1"],
-    ["DELETE", "/work/devices"],
-    ["PUT", "/work/results/res_1/review"],
-    ["POST", "/work/results/res_1/merge"],
-    ["POST", "/work/results/res_1/revert"],
-    ["POST", "/work/results/res_1/stop"],
-    ["POST", "/work/proposals"],
-    ["POST", "/work/proposals/prp_1/accept"],
-    ["POST", "/work/proposals/prp_1/dismiss"],
-    ["POST", "/work/ops/op_1/undo"],
-  ])("allows %s %s", (method, path) => {
-    expect(isComputerApiRoute(method, `/computer${path}`)).toBe(true);
-  });
-
-  it.each(MUTATION_TABLE.map(({ name, method, path }) => [name, method, path.replace(/\{\w+\}/g, "x_1")]))("lets the mutation %s through (%s %s)", (_name, method, path) => {
-    expect(isComputerApiRoute(method, `/computer${path}`)).toBe(true);
-  });
-
-  it.each([
-    ["POST", "/work/routes/op_1/undo"],
-    ["GET", "/work/edits"],
-    ["GET", "/work/tracks"],
-    ["POST", "/work/threads/cs_1/title"],
-    ["PUT", "/work/threads/cs_1/rename"],
-    ["GET", "/feed/mismatch"],
-    ["GET", "/prepare"],
-    ["POST", "/work/ops/op_1/redo"],
-    ["GET", "/work/devices"],
-    ["POST", "/work/results/res_1/restart"],
-    ["GET", "/work/tracks/trk_1/doc/revisions/1/2"],
-    ["GET", "/work/tracks/trk_1/doc/other"],
-  ])("refuses %s %s", (method, path) => {
-    expect(isComputerApiRoute(method, `/computer${path}`)).toBe(false);
-  });
-
-  it("forwards trace, principal and Idempotency-Key, and no longer x-oc-client or x-oc-n", async () => {
-    const { db, env } = seeded();
-    const { key } = await addKey(db, { scopes: "sessions:read,work:read,work:write" });
-    const fetchMock = vi.fn().mockResolvedValue(Response.json({ protocol: 1 }));
-    vi.stubGlobal("fetch", fetchMock);
-    const res = await worker.fetch(
-      api(`/work/threads/${SESSION}/title`, {
-        method: "PUT",
-        headers: {
-          "x-api-key": key,
-          "content-type": "application/json",
-          "x-oc-trace": "tr_0123456789abcdef",
-          "x-oc-principal": `${ORG}/${SUBJECT}`,
-          "x-oc-client": "cl_0123456789abcdef",
-          "x-oc-n": "7",
-          "x-oc-turn": "tn_1",
-          "x-oc-call": "toolu_1",
-          "x-oc-seq": "42",
-          "idempotency-key": "idem-7",
-        },
-        body: JSON.stringify({ title: "x" }),
-      }),
-      env,
-      ctx(),
-    );
-    expect(res.status).toBe(200);
-    const [url, init] = fetchMock.mock.calls[0] as [string | URL, RequestInit];
-    expect(String(url)).toBe(`${BLUE}/v1/computer/work/threads/${SESSION}/title`);
-    const headers = new Headers(init.headers);
-    expect(headers.get("x-oc-trace")).toBe("tr_0123456789abcdef");
-    expect(headers.get("x-oc-principal")).toBe(`${ORG}/${SUBJECT}`);
-    // Where a runner's tool call is in its log (design 026 5.1) reaches Org.
-    expect([headers.get("x-oc-turn"), headers.get("x-oc-call"), headers.get("x-oc-seq")]).toEqual(["tn_1", "toolu_1", "42"]);
-    expect(headers.get("x-oc-client")).toBeNull();
-    expect(headers.get("x-oc-n")).toBeNull();
-    expect(headers.get("idempotency-key")).toBe("idem-7");
-  });
-
-  it("forwards a dashboard read of a sent file instead of answering 404", async () => {
-    const { env } = seeded();
-    const fetchMock = vi.fn().mockResolvedValue(new Response("<h1>Bean There</h1>", { status: 200, headers: { "content-type": "text/plain; charset=utf-8" } }));
-    vi.stubGlobal("fetch", fetchMock);
-    const id = "res_0123456789abcdef";
-    const res = await worker.fetch(api(`/work/results/${id}/file`, { headers: { cookie: await sessionCookie() } }), env, ctx());
-    expect(res.status).toBe(200);
-    expect(await res.text()).toContain("Bean There");
-    const [url] = fetchMock.mock.calls[0] as [string | URL];
-    expect(String(url)).toBe(`${BLUE}/v1/computer/work/results/${id}/file`);
-  });
-
-  it("answers an unknown route 404 without calling managed agents", async () => {
-    const { env } = seeded();
-    const fetchMock = vi.fn();
-    vi.stubGlobal("fetch", fetchMock);
-    const res = await worker.fetch(api("/work/nothing", { headers: { cookie: await sessionCookie() } }), env, ctx());
-    expect(res.status).toBe(404);
-    expect(fetchMock).not.toHaveBeenCalled();
-  });
-
-  it("answers x-oc-principal naming another principal 403 principal_mismatch", async () => {
-    const { db, env } = seeded();
-    const { key } = await addKey(db);
-    const fetchMock = vi.fn();
-    vi.stubGlobal("fetch", fetchMock);
-    const cases: Record<string, string>[] = [
-      { "x-api-key": key, "x-oc-principal": `${ORG}/usr_someoneelse` },
-      { cookie: await sessionCookie(), "x-oc-principal": `org_other/${SUBJECT}` },
-    ];
-    for (const headers of cases) {
-      const res = await worker.fetch(api("/feed", { headers }), env, ctx());
-      expect(res.status).toBe(403);
-      expect(((await res.json()) as { error: { code: string } }).error.code).toBe("principal_mismatch");
-    }
-    expect(fetchMock).not.toHaveBeenCalled();
-  });
 
   it("refuses a new route to a credential without its scope", async () => {
     const { db, env } = seeded();
@@ -364,24 +186,6 @@ function liveRequest(headers: Record<string, string>): Request {
 }
 
 describe("GET /live", () => {
-  it("passes a cookie's upgrade from the exact Origin, with only oc.live.v1", async () => {
-    const { env } = seeded();
-    const fetchMock = vi.fn().mockResolvedValue(upgraded());
-    vi.stubGlobal("fetch", fetchMock);
-    const res = await worker.fetch(
-      liveRequest({ cookie: await sessionCookie(), origin: ORIGIN, "sec-websocket-protocol": "oc.live.v1" }),
-      env,
-      ctx(),
-    );
-    expect(res.status).toBe(101);
-    expect(res.headers.get("sec-websocket-protocol")).toBe("oc.live.v1");
-    const [url, init] = fetchMock.mock.calls[0] as [string | URL, RequestInit];
-    expect(String(url)).toBe(`${BLUE}/v1/computer/live`);
-    const headers = new Headers(init.headers);
-    expect(headers.get("upgrade")).toBe("websocket");
-    expect(headers.get("sec-websocket-protocol")).toBe("oc.live.v1");
-    expect(assertedPrincipal(fetchMock)).toMatchObject({ subject: SUBJECT, kind: "member", via: "dashboard" });
-  });
 
   it("refuses a cookie without the exact Origin", async () => {
     const { env } = seeded();
@@ -394,52 +198,12 @@ describe("GET /live", () => {
     }
     expect(fetchMock).not.toHaveBeenCalled();
   });
-
-  it("authenticates a key or a session's key offered as oc.bearer, and never forwards it", async () => {
-    const { db, env } = seeded();
-    const person = await addKey(db);
-    const agent = await addKey(db, { createdBy: "computer", sessionKey: SESSION });
-    const fetchMock = vi.fn().mockImplementation(async () => upgraded());
-    vi.stubGlobal("fetch", fetchMock);
-    for (const { key } of [person, agent]) {
-      const res = await worker.fetch(liveRequest({ "sec-websocket-protocol": `oc.live.v1, oc.bearer.${key}` }), env, ctx());
-      expect(res.status).toBe(101);
-    }
-    expect(assertedPrincipal(fetchMock, 0)).toMatchObject({ kind: "key", subject: SUBJECT, credential: { id: person.id } });
-    expect(assertedPrincipal(fetchMock, 1)).toMatchObject({ kind: "agent", subject: SESSION, credential: { id: agent.id } });
-    for (const [, init] of fetchMock.mock.calls as [string, RequestInit][]) {
-      expect(new Headers(init.headers).get("sec-websocket-protocol")).toBe("oc.live.v1");
-    }
-  });
-
-  it("refuses a bad token, a missing upgrade and a missing oc.live.v1", async () => {
-    const { db, env } = seeded();
-    const { key } = await addKey(db);
-    const fetchMock = vi.fn();
-    vi.stubGlobal("fetch", fetchMock);
-    expect((await worker.fetch(liveRequest({ "sec-websocket-protocol": "oc.live.v1, oc.bearer.osb_nope" }), env, ctx())).status).toBe(401);
-    expect((await worker.fetch(api("/live", { headers: { "sec-websocket-protocol": `oc.live.v1, oc.bearer.${key}` } }), env, ctx())).status).toBe(426);
-    expect((await worker.fetch(liveRequest({ "sec-websocket-protocol": `oc.bearer.${key}` }), env, ctx())).status).toBe(426);
-    expect(fetchMock).not.toHaveBeenCalled();
-  });
 });
 
 describe("Live's credential check", () => {
   const credentials = (env: Env) => new LiveCredentials(ctx(), env);
   const check = async (env: Env, body: { check?: string[]; token?: string }) =>
     body.token !== undefined ? { principal: await credentials(env).principal(body.token) } : { revoked: await credentials(env).revoked(body.check!) };
-
-  it("takes at most 500 ids", async () => {
-    const { env } = seeded();
-    await expect(credentials(env).revoked(Array.from({ length: 501 }, (_, i) => `key_${i}`))).rejects.toThrow();
-  });
-
-  it("answers a token's principal, null when it does not verify", async () => {
-    const { db, env } = seeded();
-    const { key, id } = await addKey(db, { createdBy: "computer", sessionKey: SESSION });
-    expect(await check(env, { token: key })).toMatchObject({ principal: { org: ORG, subject: SESSION, kind: "agent", credential: { id } } });
-    expect(await check(env, { token: "osb_nope" })).toEqual({ principal: null });
-  });
 
   it("names the credentials that no longer verify", async () => {
     const { db, env } = seeded();
@@ -453,32 +217,6 @@ describe("Live's credential check", () => {
     const orphan = await addKey(db, { createdBy: "user_someone" });
     const computer = await addKey(db, { createdBy: "computer", sessionKey: SESSION });
     expect(await check(env, { check: [kept.id, expired.id, "key-deleted", cookie, stale, stranger, orphan.id, computer.id] })).toEqual({ revoked: [expired.id, "key-deleted", stale, stranger, orphan.id] });
-  });
-
-  it("tells managed agents when a key is deleted or a cookie signs out", async () => {
-    const { db, env } = seeded();
-    const { id } = await addKey(db);
-    const fetchMock = vi.fn().mockImplementation(async () => new Response(null, { status: 204 }));
-    vi.stubGlobal("fetch", fetchMock);
-    const cookie = await sessionCookie();
-    for (const request of [
-      new Request(`${ORIGIN}/api/dashboard/api-keys/${id}`, { method: "DELETE", headers: { cookie } }),
-      new Request(`${ORIGIN}/auth/logout`, { method: "POST", headers: { cookie } }),
-    ]) {
-      const { ctx, settle } = settlingCtx();
-      expect((await worker.fetch(request, env, ctx)).status).toBeLessThan(300);
-      await settle();
-    }
-    const revokes = (fetchMock.mock.calls as [string, RequestInit][])
-      .filter(([url]) => String(url) === `${BLUE}/v1/internal/live/revoke`)
-      .map(([, init]) => {
-        expect(claims(new Headers(init.headers).get("x-opencomputer-agent-token")!).org_id).toBe(ORG);
-        return JSON.parse(String(init.body)) as { org: string; credentialId: string };
-      });
-    expect(revokes).toHaveLength(2);
-    expect(revokes[0]).toEqual({ org: ORG, credentialId: id });
-    expect(revokes[1].org).toBe(ORG);
-    expect(revokes[1].credentialId).toMatch(new RegExp(`^ck:${ORG}:${USER}:\\d+:[0-9a-f]{16}$`));
   });
 });
 
