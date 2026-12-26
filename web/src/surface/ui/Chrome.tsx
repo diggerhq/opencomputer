@@ -35,7 +35,7 @@ export function Toasts() {
                 label: (
                   <>
                     Undo{' '}
-                    <Kbd className="bg-transparent text-inherit opacity-60">
+                    <Kbd className="bg-transparent text-inherit opacity-60 phone:hidden pointer-coarse:hidden">
                       ⌘Z
                     </Kbd>
                   </>
@@ -97,7 +97,7 @@ export function KeysSheet() {
             Keys for the frequent actions
           </DialogDescription>
         </DialogHeader>
-        <dl className="grid grid-cols-2 gap-x-6 gap-y-2 max-[700px]:grid-cols-1">
+        <dl className="grid grid-cols-2 gap-x-6 gap-y-2 phone:grid-cols-1">
           {KEYS.map(([what, keys]) => (
             <div key={what} className="flex items-center gap-2">
               <dt className="text-muted-foreground">{what}</dt>

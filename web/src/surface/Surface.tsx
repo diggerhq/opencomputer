@@ -33,6 +33,8 @@ import { Palette } from './ui/Palette'
 import { Home } from './ui/Home'
 import { HomeAndNew } from './ui/HomeAndNew'
 import { ThreadPane } from './ui/ThreadPane'
+import { PhoneApp, PhoneFrame } from './phone/PhoneApp'
+import { usePhone } from './phone/use-phone'
 
 // The surface (spec part one, design 026 4): the list, then home or a thread's
 // page, and what opens over them. The same tree in the web tab and the Mac
@@ -65,7 +67,7 @@ function SearchButton({ short, className }: { short?: boolean; className?: strin
       {!short && (
         <>
           <span className="flex-1">Search</span>
-          <Kbd className="text-faint min-w-0 bg-transparent px-0 shadow-none max-[700px]:hidden">⌘K</Kbd>
+          <Kbd className="text-faint min-w-0 bg-transparent px-0 shadow-none">⌘K</Kbd>
         </>
       )}
     </button>
@@ -80,6 +82,7 @@ function Shell({
   me?: ReactNode
   banner?: ReactNode
 }) {
+  const phone = usePhone()
   const surface = useSurface()
   const root = useRef<HTMLDivElement>(null)
   const loc = useS((s) => s.loc)
@@ -97,26 +100,6 @@ function Shell({
     () => (root.current ? bindKeys(root.current, surface) : undefined),
     [surface],
   )
-  // On a phone the list and the composer stack, so the composer is never
-  // covered. A thread steps the list aside; a deep link that is
-  // already open does that on the first paint too. The start box keeps the
-  // list, the same shape as the loading skeleton.
-  const where = `${loc.thread}|${loc.result}|${loc.start}`
-  const lastWhere = useRef(where)
-  const phoneSeen = useRef(false)
-  useEffect(() => {
-    const phone = window.matchMedia('(max-width: 700px)').matches
-    if (!phone) return
-    const open = Boolean(loc.thread)
-    if (!phoneSeen.current) {
-      phoneSeen.current = true
-      if (open && !listHidden) surface.toggleList()
-      return
-    }
-    if (lastWhere.current === where) return
-    lastWhere.current = where
-    if (open && !listHidden) surface.toggleList()
-  }, [where, listHidden, surface, loc.thread])
   // The tab says when something needs the person (R27).
   useEffect(() => {
     document.title = `${needsYou ? '● ' : ''}OpenComputer`
@@ -156,22 +139,24 @@ function Shell({
         data-list={listHidden ? 'hidden' : 'shown'}
         ref={root}
       >
+        {phone ? (
+          <PhoneFrame root={root}>
+            {banner}
+            <PhoneApp me={meSlot} />
+          </PhoneFrame>
+        ) : (
         <div className="flex h-full flex-col">
           {banner}
-          <div className="hidden h-14 shrink-0 items-center border-b px-2 max-[700px]:flex">
-            {meSlot}
-            <SearchButton className="ml-auto h-11 pl-3" />
-          </div>
-          <div className="flex min-h-0 flex-1 max-[700px]:flex-col">
+          <div className="flex min-h-0 flex-1">
             <aside
               className={cn(
-                'bg-sidebar relative flex w-68 flex-none flex-col border-r select-none max-[700px]:max-h-[42%] max-[700px]:min-h-0 max-[700px]:w-full max-[700px]:flex-1 max-[700px]:border-r-0 max-[700px]:border-b',
-                listHidden && '-ml-68 max-[700px]:ml-0 max-[700px]:hidden',
+                'bg-sidebar relative flex w-68 flex-none flex-col border-r select-none',
+                listHidden && '-ml-68',
               )}
             >
               <div
                 className={cn(
-                  'flex h-12 flex-none items-center px-2 max-[700px]:hidden',
+                  'flex h-12 flex-none items-center px-2',
                   DRAG,
                 )}
               >
@@ -194,7 +179,7 @@ function Shell({
               {!listHidden && (
                 <AppUpdatePill className="mx-3 mb-2 self-start" />
               )}
-              <div className="text-muted-foreground text-meta flex items-center gap-1 border-t px-2 py-2 max-[700px]:hidden">
+              <div className="text-muted-foreground text-meta flex items-center gap-1 border-t px-2 py-2">
                 {meSlot ?? (
                   <>
                     {me && (
@@ -273,7 +258,7 @@ function Shell({
               </div>
             </aside>
             <main
-              className="relative flex min-w-0 flex-1 max-[700px]:min-h-0 max-[700px]:overflow-clip"
+              className="relative flex min-w-0 flex-1"
               data-mode={home ? 'home' : 'thread'}
             >
               <section
@@ -294,6 +279,7 @@ function Shell({
           </div>
           {listHidden && <AppUpdatePill className="mb-2 self-center" />}
         </div>
+        )}
         <Palette />
         <KeysSheet />
         <Toasts />
