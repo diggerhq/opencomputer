@@ -98,7 +98,7 @@ export const STEPS: ((sql: Sql) => void)[] = [
   // `result.pull` (work 118).
   addPull,
   // Attachments (work 126, section 5): the rows of what people upload for a message. Not in the feed;
-  // the objects are in the attachments' store (attachments/store.ts), keyed `<org>/<session>/<id>` (org/attachments.ts).
+  // the objects are in the attachments' store (attachments/store.ts), where `object_key` says (`addObjectKey`).
   attachmentTable,
   // An agent's files (design 022, 5.1, 5.3): the event a row is tied to, its author and `external`, a failed row's
   // `note`, and the private Slack ids a deletion there names, each indexed.
@@ -129,15 +129,21 @@ export const STEPS: ((sql: Sql) => void)[] = [
   highlightTable,
   // Links between threads (work 194, links.ts); the threads there already are read by the `links` alarm.
   linkTables,
-  // Files sent elsewhere (work 182): a row moved to the thread its message went to keeps its bytes where they were uploaded.
-  addObjectSession,
+  // Where an attachment's object is, kept on its row: a file can go to another thread (work 182) and its bytes stay put.
+  addObjectKey,
 ];
 
-/** `attachment.object_session`: the session whose prefix holds a moved row's object; NULL is its own. Only when missing, so `completeFolded` may run it too. */
-function addObjectSession(sql: Sql): void {
-  // A folded store may have no attachment table yet: `completeFolded` makes it, then runs this again.
+/**
+ * `attachment.object_key`: where the row's object is in the store, below the organization's prefix. A row made before
+ * the column has its object under its session, and is given that key; no object moves. `completeFolded` runs it too,
+ * so it does each part only where missing.
+ */
+function addObjectKey(sql: Sql): void {
   const have = columnsOf(sql, "attachment");
-  if (have.size > 0 && !have.has("object_session")) sql.exec("ALTER TABLE attachment ADD COLUMN object_session TEXT");
+  // A folded store may have no attachment table yet: `completeFolded` makes it, then runs this again.
+  if (!have.size) return;
+  if (!have.has("object_key")) sql.exec("ALTER TABLE attachment ADD COLUMN object_key TEXT");
+  sql.exec("UPDATE attachment SET object_key = session_id || '/' || id WHERE object_key IS NULL");
 }
 
 /** The links' tables, none of them in the feed; `IF NOT EXISTS`, so `completeFolded` may run it too. */
@@ -313,7 +319,7 @@ export function completeFolded(sql: Sql): void {
   addArrangement(sql);
   highlightTable(sql);
   linkTables(sql);
-  addObjectSession(sql);
+  addObjectKey(sql);
 }
 
 /** The actor's tables (work 182, org/actor.ts), none of them in the feed; `IF NOT EXISTS`, so `completeFolded` may run it too. */

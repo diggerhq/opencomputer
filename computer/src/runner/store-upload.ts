@@ -48,15 +48,17 @@ type Sleep = (ms: number) => Promise<void>;
 const nap: Sleep = (ms) => new Promise<void>((r) => setTimeout(r, ms));
 export const enc = encodeURIComponent;
 const since = (t: number) => Math.round(performance.now() - t);
+/** The service does not have the route yet: a deploy may start this runner before the service that has it. A missing file or session has its own code. */
+const noRoute = (e: CloudError) => e.status === 404 && e.code === 'not_found';
 /**
  * A refusal another try cannot change: the request itself, who may. A 429 is busy (`queue_full`, a rate limit), so it
  * is tried again; `attachment_quota`, the one final 429, is handled before this.
  */
-const final = (e: unknown) => e instanceof CloudError && e.status >= 400 && e.status < 500 && ![408, 409, 429].includes(e.status);
+const final = (e: unknown) => e instanceof CloudError && !noRoute(e) && e.status >= 400 && e.status < 500 && ![408, 409, 429].includes(e.status);
 
 /** One try: row, bytes, complete (or `complete` first when `at.bytesDone`). Throws why it did not land. */
 async function once(api: CloudApi, sessionId: string, m: SentMeta, copy: string, put: typeof fetch, at: { bytesDone: boolean; created?: boolean }): Promise<StoreOutcome & { ok: true }> {
-  const route = `/sessions/${enc(sessionId)}/attachments/${enc(m.attachmentId)}`;
+  const route = `/attachments/${enc(m.attachmentId)}`;
   let t = performance.now();
   if (at.bytesDone) {
     const done = await api.call('POST', `${route}/complete`).then(
@@ -68,7 +70,7 @@ async function once(api: CloudApi, sessionId: string, m: SentMeta, copy: string,
     t = performance.now();
   }
   const person = m.external ? { author: m.author ?? null, external: m.external, ...(m.slack ? { slack: m.slack } : {}) } : {};
-  const made = await api.call('PUT', route, { body: { name: m.name, mimetype: m.mimetype, bytes: m.bytes, eventId: m.eventId, turnId: m.turnId, ...person } });
+  const made = await api.call('PUT', route, { body: { sessionId, name: m.name, mimetype: m.mimetype, bytes: m.bytes, eventId: m.eventId, turnId: m.turnId, ...person } });
   at.created = true;
   const create = since(t);
   // The creator's PUT of a `failed` row reopens it as `uploading`, and a `deleted` one is refused (`create` in the
@@ -95,16 +97,16 @@ const why = (e: any): string => String(e?.message ?? e).slice(0, REASON_MAX);
 
 /**
  * The row failed with `reason` (the call is allowed over a limit), up to three tries with a backoff. Resolves what is
- * left: `failed` when the row is failed, or `fail` was refused for good (403, 404: a service without the route, a key
- * without the scope), when keeping the copy would only grow `.sent/`; `settled` when the store answers the row is not
+ * left: `failed` when the row is failed, or `fail` was refused for good (403: a key without the scope; 404: no such
+ * session), when keeping the copy would only grow `.sent/`; `settled` when the store answers the row is not
  * uploading (409: ready or attached), so the file is not to be reported unstored; `deleted` when the 409 names a row
  * a person removed while it uploaded; false only when every try
- * failed in a way a later try could change (network, 5xx, 429), and the copy is still needed.
+ * failed in a way a later try could change (network, 5xx, 429, a service without the route), and the copy is still needed.
  */
 export type FailOutcome = 'failed' | 'settled' | 'deleted' | false;
 export async function failRow(api: CloudApi, sessionId: string, m: SentMeta, reason: string, sleep: Sleep = nap): Promise<FailOutcome> {
-  const body = { reason: reason.slice(0, REASON_MAX), name: m.name, mimetype: m.mimetype, bytes: m.bytes, eventId: m.eventId, turnId: m.turnId };
-  const route = `/sessions/${enc(sessionId)}/attachments/${enc(m.attachmentId)}/fail`;
+  const body = { sessionId, reason: reason.slice(0, REASON_MAX), name: m.name, mimetype: m.mimetype, bytes: m.bytes, eventId: m.eventId, turnId: m.turnId };
+  const route = `/attachments/${enc(m.attachmentId)}/fail`;
   for (let i = 0; ; i++) {
     try {
       await api.call('POST', route, { body });

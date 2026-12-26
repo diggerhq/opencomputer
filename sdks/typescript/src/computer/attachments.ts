@@ -3,7 +3,7 @@
 // (queue.ts). Our API never carries the bytes: they go straight to the store by a signed URL.
 //
 // Uploading, at most `UPLOADS_AT_ONCE` at a time, in three steps:
-//   1. `PUT /sessions/{sid}/attachments/{id}` with `{ name, mimetype, bytes }` makes the row and
+//   1. `PUT /attachments/{id}` with `{ sessionId, name, mimetype, bytes }` makes the row and
 //      answers `upload: { url, headers }` (nothing to upload when the row is already `ready`);
 //   2. `PUT upload.url` with the file and exactly those headers, without credentials, through
 //      `uploadTo` (XMLHttpRequest in a browser, for progress) or `fetch`;
@@ -80,7 +80,7 @@ export interface Attachments {
 }
 
 const key = (id: string) => `att/${id}`;
-const path = (sessionId: string, id: string) => `/sessions/${encodeURIComponent(sessionId)}/attachments/${encodeURIComponent(id)}`;
+const path = (id: string) => `/attachments/${encodeURIComponent(id)}`;
 
 /** The default `uploadTo`: no progress, and never a credential (the URL is its own authority). */
 const plainUpload = (url: string, req: UploadRequest) =>
@@ -177,11 +177,11 @@ export function createAttachments(ctx: Ctx): Attachments {
           if (restarts > 1) await again();
           return true;
         };
-        const json = { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ name: a.name, mimetype: a.mimetype, bytes: a.bytes }), signal: ac.signal };
+        const json = { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ sessionId: a.sessionId, name: a.name, mimetype: a.mimetype, bytes: a.bytes }), signal: ac.signal };
 
         let reply: Reply | null = null;
         if (!sent) {
-          reply = await ctx.request(path(a.sessionId, id), json).catch(() => null);
+          reply = await ctx.request(path(id), json).catch(() => null);
           if (!here()) return;
           const to = reply?.body?.upload as { url: string; headers?: Record<string, string> } | undefined;
           if (reply && reply.status < 300 && to) {
@@ -204,7 +204,7 @@ export function createAttachments(ctx: Ctx): Attachments {
           }
         }
         if (sent) {
-          reply = await ctx.request(`${path(a.sessionId, id)}/complete`, { method: "POST", signal: ac.signal }).catch(() => null);
+          reply = await ctx.request(`${path(id)}/complete`, { method: "POST", signal: ac.signal }).catch(() => null);
           if (!here()) return;
           if (reply && reply.status < 300) return set(id, { state: "ready", progress: 1 });
           const code = reply?.body?.error?.code as string | undefined;
@@ -285,7 +285,7 @@ export function createAttachments(ctx: Ctx): Attachments {
       const onServer = a.state !== "failed" || a.error?.code === LOST.code;
       drop(id);
       changed.emit();
-      if (onServer) await ctx.o.fetch(path(a.sessionId, id), { method: "DELETE" }).catch(() => {});
+      if (onServer) await ctx.o.fetch(path(id), { method: "DELETE" }).catch(() => {});
     },
     url(sessionId, id, download) {
       const k = `${sessionId}/${id}/${download ? "attachment" : "inline"}`;
@@ -293,7 +293,7 @@ export function createAttachments(ctx: Ctx): Attachments {
       if (held && held.until > ctx.now()) return held.url;
       // Asked once however many ask together; kept from the reply until shortly before `expiresAt`.
       const entry = { url: Promise.resolve(""), until: Infinity };
-      entry.url = ctx.request(`${path(sessionId, id)}/url${download ? "?disposition=attachment" : ""}`).then((reply) => {
+      entry.url = ctx.request(`${path(id)}/url${download ? "?disposition=attachment" : ""}`).then((reply) => {
         if (reply.status >= 300) throw refusal(reply);
         const { url, expiresAt } = reply.body as { url: string; expiresAt: string };
         const ends = Date.parse(expiresAt);

@@ -256,6 +256,12 @@ describe("computer API allowlist", () => {
     ["POST", "/computer/sessions/cs_01h/attachments/at_01h/complete"],
     ["POST", "/computer/sessions/cs_01h/attachments/at_01h/fail"],
     ["GET", "/computer/sessions/cs_01h/attachments/at_01h/url"],
+    ["GET", "/computer/attachments/at_01h"],
+    ["DELETE", "/computer/attachments/at_01h"],
+    ["PUT", "/computer/attachments/at_01h"],
+    ["POST", "/computer/attachments/at_01h/complete"],
+    ["POST", "/computer/attachments/at_01h/fail"],
+    ["GET", "/computer/attachments/at_01h/url"],
     ["GET", "/computer/sessions/cs_01h/subagents"],
     ["GET", "/computer/sessions/cs_01h/subagents/sa_01h"],
     ["POST", "/computer/sessions/cs_01h/subagents/sa_01h/stop"],
@@ -291,11 +297,12 @@ describe("computer API allowlist", () => {
     ["POST", "/computer/sessions/cs_01h/turns/tn_1"],
     // Attachments: the row is made by the PUT of its id, there is no POST; the bytes never come here.
     ["POST", "/computer/sessions/cs_01h/attachments"],
-    ["GET", "/computer/sessions/cs_01h/attachments/at_01h/content"],
-    ["PUT", "/computer/sessions/cs_01h/attachments/at_01h/content"],
-    ["GET", "/computer/sessions/cs_01h/attachments/at_01h/complete"],
-    ["GET", "/computer/sessions/cs_01h/attachments/at_01h/fail"],
-    ["PUT", "/computer/sessions/cs_01h/attachments/at_01h/url"],
+    ["GET", "/computer/attachments"],
+    ["GET", "/computer/attachments/at_01h/content"],
+    ["PUT", "/computer/attachments/at_01h/content"],
+    ["GET", "/computer/attachments/at_01h/complete"],
+    ["GET", "/computer/attachments/at_01h/fail"],
+    ["PUT", "/computer/attachments/at_01h/url"],
     ["GET", "/computer/sessions/../me"],
     ["GET", "/computer/sessions/.hidden"],
     ["GET", "/computer/sessions/a%2Fb"],
@@ -689,10 +696,10 @@ describe("attachments go to blue without their bytes", () => {
     const fetchMock = vi.fn().mockResolvedValue(Response.json({ attachment: { id: "at_1", state: "uploading" }, upload }, { status: 201 }));
     vi.stubGlobal("fetch", fetchMock);
     const res = await worker.fetch(
-      api("/sessions/cs_1/attachments/at_1", {
+      api("/attachments/at_1", {
         method: "PUT",
         headers: { cookie: await sessionCookie(), origin: ORIGIN, "content-type": "application/json", "x-opencomputer-public-origin": "https://evil.test" },
-        body: JSON.stringify({ name: "a.png", mimetype: "image/png", bytes: 2 }),
+        body: JSON.stringify({ sessionId: "cs_1", name: "a.png", mimetype: "image/png", bytes: 2 }),
       }),
       testEnv(new FakeDB()),
       testCtx().ctx,
@@ -700,7 +707,7 @@ describe("attachments go to blue without their bytes", () => {
     expect(res.status).toBe(201);
     expect(await res.json()).toMatchObject({ upload });
     const { url, init, headers } = sent(fetchMock);
-    expect(url).toBe(`${BLUE}/v1/computer/sessions/cs_1/attachments/at_1`);
+    expect(url).toBe(`${BLUE}/v1/computer/attachments/at_1`);
     expect(init.method).toBe("PUT");
     // Ours, never the caller's own header.
     expect(headers.get("x-opencomputer-public-origin")).toBe(ORIGIN);
@@ -712,13 +719,13 @@ describe("attachments go to blue without their bytes", () => {
     const key = await addKey(db);
     const fetchMock = vi.fn(async () => Response.json({ url: "https://store.test/x?sig=s", expiresAt: "2030-01-01T00:00:00.000Z" }));
     vi.stubGlobal("fetch", fetchMock);
-    const done = await worker.fetch(api("/sessions/cs_1/attachments/at_1/complete", { method: "POST", headers: { authorization: `Bearer ${key}` } }), testEnv(db), testCtx().ctx);
+    const done = await worker.fetch(api("/attachments/at_1/complete", { method: "POST", headers: { authorization: `Bearer ${key}` } }), testEnv(db), testCtx().ctx);
     expect(done.status).toBe(200);
-    expect(sent(fetchMock).url).toBe(`${BLUE}/v1/computer/sessions/cs_1/attachments/at_1/complete`);
-    const res = await worker.fetch(api("/sessions/cs_1/attachments/at_1/url?disposition=attachment", { headers: { authorization: `Bearer ${key}` } }), testEnv(db), testCtx().ctx);
+    expect(sent(fetchMock).url).toBe(`${BLUE}/v1/computer/attachments/at_1/complete`);
+    const res = await worker.fetch(api("/attachments/at_1/url?disposition=attachment", { headers: { authorization: `Bearer ${key}` } }), testEnv(db), testCtx().ctx);
     expect(await res.json()).toMatchObject({ url: "https://store.test/x?sig=s" });
     const { url, headers } = sent(fetchMock, 1);
-    expect(url).toBe(`${BLUE}/v1/computer/sessions/cs_1/attachments/at_1/url?disposition=attachment`);
+    expect(url).toBe(`${BLUE}/v1/computer/attachments/at_1/url?disposition=attachment`);
     expect(headers.get("x-opencomputer-public-origin")).toBe(ORIGIN);
   });
 });
@@ -1176,7 +1183,7 @@ describe("computer API telemetry: one edge.request per call", () => {
         `/computer/sessions/${SID}/usage`,
         `/computer/sessions/${SID}/asks/toolu_1/answer`,
         `/computer/sessions/${SID}/subagents`,
-        `/computer/sessions/${SID}/attachments/at_1/url`,
+        "/computer/attachments/at_1/url",
         "/computer/secrets",
         "/computer/me/secrets/X",
         "/computer/organization/secrets/X",

@@ -93,15 +93,15 @@ describe("attach", () => {
     expect(calls.map((c) => c.step)).toEqual(["create", "bytes", "complete"]);
 
     const [create, bytes, complete] = calls;
-    expect(create.path).toBe(`/sessions/cs_1/attachments/${id}`);
+    expect(create.path).toBe(`/attachments/${id}`);
     expect(create.init.method).toBe("PUT");
-    expect(JSON.parse(String(create.init.body))).toEqual({ name: "my photo.png", mimetype: "image/png", bytes: 5 });
+    expect(JSON.parse(String(create.init.body))).toEqual({ sessionId: "cs_1", name: "my photo.png", mimetype: "image/png", bytes: 5 });
     // The bytes: to the URL as given, with exactly the headers given.
     expect(bytes.path).toBe(`${STORE}${id}?sig=1`);
     expect(bytes.init.method).toBe("PUT");
     expect(bytes.init.headers).toEqual({ "content-type": "image/png" });
     expect(bytes.init.body).toBeInstanceOf(Blob);
-    expect(complete).toMatchObject({ path: `/sessions/cs_1/attachments/${id}/complete`, init: { method: "POST" } });
+    expect(complete).toMatchObject({ path: `/attachments/${id}/complete`, init: { method: "POST" } });
 
     const { settled } = client.send("cs_1", "look", { attachments: [id] });
     expect(client.pending().get()).toMatchObject([{ kind: "turn", attachments: [id] }]);
@@ -191,7 +191,7 @@ describe("trying again", () => {
     const { id, state } = client.attach("cs_1", file());
     await until(() => state.get().state === "ready");
     expect(calls.map((c) => c.step)).toEqual(["create", "bytes", "create", "bytes", "complete"]);
-    expect(step("create")[1].path).toBe(`/sessions/cs_1/attachments/${id}`);
+    expect(step("create")[1].path).toBe(`/attachments/${id}`);
     client.close();
   });
 
@@ -350,7 +350,7 @@ describe("refusals", () => {
     expect(calls[1].init.signal?.aborted).toBe(false);
     await client.removeAttachment(id);
     expect(calls[1].init.signal?.aborted).toBe(true);
-    expect(calls[2]).toMatchObject({ path: `/sessions/cs_1/attachments/${id}`, init: { method: "DELETE" } });
+    expect(calls[2]).toMatchObject({ path: `/attachments/${id}`, init: { method: "DELETE" } });
     expect(client.attachments().get()).toEqual([]);
     expect(await storage.list("att/")).toEqual([]);
     client.close();
@@ -368,13 +368,13 @@ describe("attachmentUrl", () => {
     await client.ready;
     const both = await Promise.all([client.attachmentUrl("cs_1", "at_ok"), client.attachmentUrl("cs_1", "at_ok")]);
     expect(both).toEqual([`${STORE}at_ok?sig=1`, `${STORE}at_ok?sig=1`]);
-    expect(step("url").map((c) => c.path)).toEqual(["/sessions/cs_1/attachments/at_ok/url"]);
+    expect(step("url").map((c) => c.path)).toEqual(["/attachments/at_ok/url"]);
     now += 200_000;
     expect(await client.attachmentUrl("cs_1", "at_ok")).toBe(`${STORE}at_ok?sig=1`);
     expect(step("url")).toHaveLength(1);
     // A download is another URL.
     expect(await client.attachmentUrl("cs_1", "at_ok", { download: true })).toBe(`${STORE}at_ok?sig=2`);
-    expect(step("url")[1].path).toBe("/sessions/cs_1/attachments/at_ok/url?disposition=attachment");
+    expect(step("url")[1].path).toBe("/attachments/at_ok/url?disposition=attachment");
     // Near its end: asked again.
     now += 90_000;
     expect(await client.attachmentUrl("cs_1", "at_ok")).toBe(`${STORE}at_ok?sig=3`);

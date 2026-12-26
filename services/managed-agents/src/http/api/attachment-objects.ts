@@ -2,8 +2,8 @@
 // deployment without an S3 endpoint (the self-host under Miniflare) takes and serves an
 // attachment's bytes, as the store's own bucket does on hosted.
 //
-//   PUT     /v1/computer/attachment-objects/<org>/<session>/<id>?op=put&…&sig=…   the file, once
-//   GET     /v1/computer/attachment-objects/<org>/<session>/<id>?op=get&…&sig=…   the bytes, one Range
+//   PUT     /v1/computer/attachment-objects/<org>/<object key>?op=put&…&sig=…   the file, once
+//   GET     /v1/computer/attachment-objects/<org>/<object key>?op=get&…&sig=…   the bytes, one Range
 //   HEAD    the same URL as GET
 //   OPTIONS the preflight
 //

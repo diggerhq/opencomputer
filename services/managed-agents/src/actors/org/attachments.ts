@@ -1,6 +1,9 @@
 // Attachments (work 126): the rows of what people upload for a message, over Org's `attachment`
 // table. Pure functions over `Sql`; a refusal is a value. The bytes are the store's
-// (attachments/store.ts); Org owes `Attachments.delete` and `Attachments.removeAll` to it.
+// (attachments/store.ts); Org owes `Attachments.delete` to it.
+//
+// A row says where its object is: `object_key`, set when the row is made and never changed, whatever
+// session the row is of then or later (`move`). Every URL and delete is of that key; none is worked out.
 //
 // A row's life (section 3): `uploading` (the row made, the uploader holds a signed URL) → `ready`
 // (the object is stored, `etag` set) → `attached` (a turn named it; more may) ; any of the first
@@ -58,12 +61,12 @@ export interface AttachmentRec {
   note: string | null;
   slack_file_id: string | null;
   slack_message_ts: string | null;
-  /** A row moved to another session (sent elsewhere, `move`): the session whose prefix holds its object. Null: its own. */
-  object_session: string | null;
+  /** The object's key in the store, below the organization's: `<id>`, or `<session>/<id>` for a row from before keys were kept (schema.ts `addObjectKey`). */
+  object_key: string | null;
 }
 
-/** The session whose prefix in the store holds the row's object (`<org>/<session>/<id>`). */
-export const objectSessionOf = (r: Pick<AttachmentRec, "session_id" | "object_session">): string => r.object_session ?? r.session_id;
+/** The row's object key. Null only on a row a build from before the column made (a rollback), until the store next starts. */
+export const objectKeyOf = (r: Pick<AttachmentRec, "id" | "session_id" | "object_key">): string => r.object_key ?? `${r.session_id}/${r.id}`;
 
 /** Where a person's Slack file came from (design 022, 5.3), as on `AttachmentRef`. */
 export interface AttachmentExternal {
@@ -227,15 +230,15 @@ function arm(sql: Sql): void {
   else alarms.set(sql, SWEEP_PURPOSE, at);
 }
 
-function oweDelete(sql: Sql, r: Pick<AttachmentRec, "id" | "session_id" | "object_session">): void {
-  owed.add(sql, { group: `attachments:${r.session_id}`, key: `attachment:${r.id}`, call: "Attachments.delete", body: { sessionId: objectSessionOf(r), id: r.id } });
+function oweDelete(sql: Sql, r: Pick<AttachmentRec, "id" | "session_id" | "object_key">): void {
+  owed.add(sql, { group: `attachments:${r.session_id}`, key: `attachment:${r.id}`, call: "Attachments.delete", body: { sessionId: r.session_id, id: r.id, key: objectKeyOf(r) } });
 }
 
 /**
  * The row becomes `deleted`: its object's delete is owed now, and once more when an upload can no longer land.
  * A row tied to an event keeps what it is attached to, so "removed" stays readable in its place (design 022, 5.1).
  */
-function markDeleted(sql: Sql, now: number, r: Pick<AttachmentRec, "id" | "session_id" | "object_session">): void {
+function markDeleted(sql: Sql, now: number, r: Pick<AttachmentRec, "id" | "session_id" | "object_key">): void {
   sql.exec(
     "UPDATE attachment SET state = 'deleted', state_at = ?, turn_id = CASE WHEN event_id IS NULL THEN NULL ELSE turn_id END, message_id = NULL, purge_at = ? WHERE id = ?",
     now,
@@ -328,7 +331,7 @@ export function slackFilesSetting(sql: Sql): "copy" | "link" {
  * (a create naming another turn, author, `external` or Slack ids is refused), and what it lacks taken
  * from the create (a row the runner failed before it had one has none of it). The quota is taken now.
  */
-export function create(sql: Sql, now: number, p: Principal, sessionId: string, id: string, spec: AttachmentSpec): Reply<{ attachment: Attachment; created: boolean }> {
+export function create(sql: Sql, now: number, p: Principal, sessionId: string, id: string, spec: AttachmentSpec): Reply<{ attachment: Attachment; key: string; created: boolean }> {
   if (p.kind === "agent") {
     const refused = agentCreates(sql, p, sessionId);
     if (refused) return refused;
@@ -378,19 +381,19 @@ export function create(sql: Sql, now: number, p: Principal, sessionId: string, i
           id,
         );
         arm(sql);
-        return { ok: true, attachment: apiAttachment(readAttachment(sql, id)!), created: false };
+        return { ok: true, attachment: apiAttachment(readAttachment(sql, id)!), key: objectKeyOf(existing), created: false };
       }
       if (existing.name !== spec.name || existing.mimetype !== spec.mimetype || existing.bytes !== spec.bytes || (existing.event_id && AGENT_COLUMNS.some((c) => existing[c] !== given[c]))) {
         return refusal("content_mismatch", 400, "The attachment was created with another name, type, size, turn, author, external or Slack ids.");
       }
-      return { ok: true, attachment: apiAttachment(existing), created: false };
+      return { ok: true, attachment: apiAttachment(existing), key: objectKeyOf(existing), created: false };
     }
     const over = quotaRefused(sql, sessionId, spec.bytes);
     if (over) return over;
     const c = agentColumns(spec);
     sql.exec(
       `INSERT INTO attachment (id, session_id, by, name, mimetype, bytes, state, etag, turn_id, message_id, created_at, state_at,
-         author, external, event_id, note, slack_file_id, slack_message_ts) VALUES (?, ?, ?, ?, ?, ?, 'uploading', NULL, ?, NULL, ?, ?, ?, ?, ?, NULL, ?, ?)`,
+         author, external, event_id, note, slack_file_id, slack_message_ts, object_key) VALUES (?, ?, ?, ?, ?, ?, 'uploading', NULL, ?, NULL, ?, ?, ?, ?, ?, NULL, ?, ?, ?)`,
       id,
       sessionId,
       byOf(p),
@@ -405,9 +408,10 @@ export function create(sql: Sql, now: number, p: Principal, sessionId: string, i
       spec.eventId ?? null,
       c.slack_file_id,
       c.slack_message_ts,
+      id,
     );
     arm(sql);
-    return { ok: true, attachment: apiAttachment(readAttachment(sql, id)!), created: true };
+    return { ok: true, attachment: apiAttachment(readAttachment(sql, id)!), key: id, created: true };
   });
 }
 
@@ -454,8 +458,8 @@ export function fail(sql: Sql, now: number, p: Principal, sessionId: string, id:
       oweDelete(sql, r);
     } else {
       sql.exec(
-        `INSERT INTO attachment (id, session_id, by, name, mimetype, bytes, state, etag, turn_id, message_id, created_at, state_at, event_id, note)
-           VALUES (?, ?, ?, ?, ?, ?, 'failed', NULL, ?, NULL, ?, ?, ?, ?)`,
+        `INSERT INTO attachment (id, session_id, by, name, mimetype, bytes, state, etag, turn_id, message_id, created_at, state_at, event_id, note, object_key)
+           VALUES (?, ?, ?, ?, ?, ?, 'failed', NULL, ?, NULL, ?, ?, ?, ?, ?)`,
         id,
         sessionId,
         byOf(p),
@@ -467,6 +471,7 @@ export function fail(sql: Sql, now: number, p: Principal, sessionId: string, id:
         now,
         f.eventId,
         note,
+        id,
       );
     }
     arm(sql);
@@ -477,15 +482,15 @@ export function fail(sql: Sql, now: number, p: Principal, sessionId: string, id:
 // ------------------------------------------------------------------ read, list, delete
 
 /**
- * One attachment of the session, to its uploader or one who may read the session; anyone else gets
+ * One attachment and its object's key, to its uploader or one who may read its session; anyone else gets
  * `attachment_not_found`. A deleted row is `attachment_deleted`, but for one tied to an event, which
  * stays readable as removed (design 022, 5.1).
  */
-export function read(sql: Sql, p: Principal, sessionId: string, id: string): Reply<{ attachment: Attachment; objectSession: string }> {
+export function read(sql: Sql, p: Principal, id: string): Reply<{ attachment: Attachment; key: string }> {
   const r = readAttachment(sql, id);
-  if (!r || r.session_id !== sessionId || !visibleTo(sql, p, r)) return notFound();
+  if (!r || !visibleTo(sql, p, r)) return notFound();
   if (r.state === "deleted" && !r.event_id) return deleted();
-  return { ok: true, attachment: apiAttachment(r), objectSession: objectSessionOf(r) };
+  return { ok: true, attachment: apiAttachment(r), key: objectKeyOf(r) };
 }
 
 /**
@@ -506,12 +511,12 @@ export function list(sql: Sql, p: Principal, sessionId: string): Reply<{ attachm
  * A row tied to an event is retracted instead (design 022, 5.1, 9): in any state, by a person who writes to
  * the session or by the platform (a deletion in Slack); it stays as a deleted row, and a second retract answers it.
  */
-export function remove(sql: Sql, now: number, p: Principal, sessionId: string, id: string): Reply<Record<never, never>> {
+export function remove(sql: Sql, now: number, p: Principal, id: string): Reply<Record<never, never>> {
   const r = readAttachment(sql, id);
-  if (!r || r.session_id !== sessionId || !visibleTo(sql, p, r)) return notFound();
+  if (!r || !visibleTo(sql, p, r)) return notFound();
   if (r.event_id) return retract(sql, now, p, r);
   if (r.state === "deleted") return deleted();
-  if (r.by !== byOf(p) && writesSession(sql, p, sessionId) !== "ok") return refusal("forbidden", 403, "Only its uploader or a writer of the session deletes an attachment.", { reason: "not_a_writer" });
+  if (r.by !== byOf(p) && writesSession(sql, p, r.session_id) !== "ok") return refusal("forbidden", 403, "Only its uploader or a writer of the session deletes an attachment.", { reason: "not_a_writer" });
   if (r.state === "attached") return inUse();
   return sql.transaction(() => {
     markDeleted(sql, now, r);
@@ -607,7 +612,7 @@ export function claim(sql: Sql, now: number, p: Principal, sessionId: string, id
 
 /**
  * The files of a message sent elsewhere go with it to the session it was delivered to, as attached to
- * `turnId` there: the rows move, their objects stay where they were uploaded (`object_session`). Those
+ * `turnId` there: only the rows change, the objects stay under their keys. Those
  * gone meanwhile (their session removed) are left out. Answers what the turn carries, in the order given.
  */
 export function move(sql: Sql, now: number, ids: string[], toSession: string, turnId: string): AttachmentMeta[] {
@@ -615,13 +620,7 @@ export function move(sql: Sql, now: number, ids: string[], toSession: string, tu
   for (const id of ids) {
     const r = readAttachment(sql, id);
     if (!r || r.state !== "attached" || r.event_id) continue;
-    sql.exec(
-      "UPDATE attachment SET object_session = COALESCE(object_session, session_id), session_id = ?, turn_id = ?, message_id = NULL, state_at = ? WHERE id = ?",
-      toSession,
-      turnId,
-      now,
-      id,
-    );
+    sql.exec("UPDATE attachment SET object_key = ?, session_id = ?, turn_id = ?, message_id = NULL, state_at = ? WHERE id = ?", objectKeyOf(r), toSession, turnId, now, id);
     out.push(metaOf(r));
   }
   arm(sql);
@@ -662,31 +661,26 @@ export function sweep(sql: Sql, now: number): { swept: number; dropped: number }
 }
 
 /**
- * The session is being removed: its objects go as one owed call, and its rows with it (a later
- * reference is `attachment_not_found`, as the session is), but for one an upload may still land
+ * The session is being removed: each of its files' objects is owed its delete, and its rows go with it (a
+ * later reference is `attachment_not_found`, as the session is), but for one an upload may still land
  * for (`uploading`, a recent `ready`, `attached` or `failed` row, or one whose second delete is
  * still owed), which stays as a deleted row until its second delete and is then dropped past its
  * keep, tied to an event or not (the sweep's DROPPABLE).
  */
 export function removeForSession(sql: Sql, now: number, sessionId: string): void {
-  const late = now - ATTACHMENT_LATE_UPLOAD_MS;
-  // Files sent elsewhere (`move`): those moved in have their objects under another prefix, deleted one by one;
-  // while one moved out still lives, this prefix holds its object, so this session's own are deleted one by one too.
-  const movedIn = sql.exec<AttachmentRec>("SELECT * FROM attachment WHERE session_id = ? AND object_session IS NOT NULL AND object_session != session_id AND state != 'deleted'", sessionId);
-  const movedOut = sql.exec("SELECT 1 FROM attachment WHERE object_session = ? AND session_id != ? AND state != 'deleted' LIMIT 1", sessionId, sessionId).length > 0;
-  const rows = sql.exec<AttachmentRec>(
-    "DELETE FROM attachment WHERE session_id = ? AND NOT (state = 'uploading' OR (state != 'deleted' AND state_at > ?) OR purge_at IS NOT NULL) RETURNING *",
+  // A `deleted` row owed its object's delete when it became so.
+  for (const r of sql.exec<AttachmentRec>("SELECT * FROM attachment WHERE session_id = ? AND state != 'deleted'", sessionId)) oweDelete(sql, r);
+  sql.exec(
+    "DELETE FROM attachment WHERE session_id = ? AND NOT (state = 'uploading' OR (state != 'deleted' AND state_at > ?) OR purge_at IS NOT NULL)",
     sessionId,
-    late,
+    now - ATTACHMENT_LATE_UPLOAD_MS,
   );
-  for (const r of rows) owed.drop(sql, { key: `attachment:${r.id}` });
-  for (const r of movedIn) oweDelete(sql, r);
-  if (movedOut) for (const r of rows) if (objectSessionOf(r) === sessionId && r.state !== "deleted") oweDelete(sql, r);
-  for (const r of sql.exec<AttachmentRec>("SELECT * FROM attachment WHERE session_id = ? AND state != 'deleted'", sessionId)) {
-    sql.exec("UPDATE attachment SET state = 'deleted', state_at = ?, turn_id = NULL, message_id = NULL, purge_at = ? WHERE id = ?", now, now + ATTACHMENT_LATE_UPLOAD_MS, r.id);
-    if (movedOut && objectSessionOf(r) === sessionId) oweDelete(sql, r);
-  }
-  if (!movedOut) owed.add(sql, { group: `attachments:${sessionId}`, key: `attachments:${sessionId}`, call: "Attachments.removeAll", body: { sessionId } });
+  sql.exec(
+    "UPDATE attachment SET state = 'deleted', state_at = ?, turn_id = NULL, message_id = NULL, purge_at = ? WHERE session_id = ? AND state != 'deleted'",
+    now,
+    now + ATTACHMENT_LATE_UPLOAD_MS,
+    sessionId,
+  );
   arm(sql);
 }
 

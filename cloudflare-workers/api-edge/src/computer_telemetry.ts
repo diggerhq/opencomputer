@@ -66,6 +66,7 @@ export function computerApiRouteFamily(suffix: string): string {
   if (first === "tickets") return "tickets";
   if (first === "secrets" || first === "organization") return "secrets";
   if (first === "work") return "work";
+  if (first === "attachments") return "attachments";
   if (first !== "sessions") return "other";
   if (parts.length <= 3) return "sessions";
   switch (third) {

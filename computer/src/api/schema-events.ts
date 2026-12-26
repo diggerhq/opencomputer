@@ -26,7 +26,7 @@ export const FileChange = Schema.Struct({
 
 /**
  * A file on a message or shared by the agent (work 126, design 022 7.1): metadata only; the bytes are at the signed URL
- * `GET /sessions/{id}/attachments/{attachmentId}/url` answers, once the store's row is readable.
+ * `GET /attachments/{id}/url` answers, once the store's row is readable.
  */
 export const AttachmentRef = Schema.Struct({
   id: Schema.String,

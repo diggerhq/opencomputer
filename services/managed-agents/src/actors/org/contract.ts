@@ -368,16 +368,16 @@ export interface OrgRpc {
   dead(): Promise<Dead[]>;
 
   // attachments (work 126, org/attachments.ts)
-  /** `PUT …/attachments/{id}`, before any byte is sent: the row, `uploading`. `created: false`: the same row again. */
-  attachmentCreate(p: Principal, sessionId: string, id: string, spec: AttachmentSpec): Promise<Reply<{ attachment: Attachment; created: boolean }>>;
+  /** `PUT …/attachments/{id}`, before any byte is sent: the row, `uploading`, and its object's key (`attachmentKey`). `created: false`: the same row again. */
+  attachmentCreate(p: Principal, sessionId: string, id: string, spec: AttachmentSpec): Promise<Reply<{ attachment: Attachment; key: string; created: boolean }>>;
   /** `POST …/complete` saw the object in the store: the row is `ready`, or `attached` when tied to an event (design 022), by its creator only. */
   attachmentReady(p: Principal, id: string, etag: string): Promise<Reply<{ attachment: Attachment }>>;
   /** `POST …/fail`, the session's own agent's (design 022, 5.1): the row is `failed`, made from the body when there is none. */
   attachmentFail(p: Principal, sessionId: string, id: string, failure: AttachmentFailure): Promise<Reply<{ attachment: Attachment }>>;
-  /** `objectSession`: whose prefix holds the object, another session's for a file sent elsewhere (work 182); absent, the session's own. */
-  attachmentRead(p: Principal, sessionId: string, id: string): Promise<Reply<{ attachment: Attachment; objectSession?: string }>>;
+  /** One attachment, whatever session it is of, to one who may see it; and its object's key (`attachmentKey`). */
+  attachmentRead(p: Principal, id: string): Promise<Reply<{ attachment: Attachment; key: string }>>;
   attachmentList(p: Principal, sessionId: string): Promise<Reply<{ attachments: Attachment[] }>>;
-  attachmentDelete(p: Principal, sessionId: string, id: string): Promise<Reply<Record<never, never>>>;
+  attachmentDelete(p: Principal, id: string): Promise<Reply<Record<never, never>>>;
   /** Before `SessionLog.accept` of a turn naming attachments: all or none are `attached`; what the turn carries. */
   attachmentReserve(p: Principal, sessionId: string, turnId: string, messageId: string | null, ids: string[]): Promise<Reply<{ attachments: AttachmentMeta[] }>>;
 }

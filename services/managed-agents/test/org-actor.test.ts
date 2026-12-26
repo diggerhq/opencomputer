@@ -138,10 +138,10 @@ describe("files sent elsewhere", () => {
     expect(attachmentCreate(sql, Date.now(), p, T, id, { name: "spec.pdf", mimetype: "application/pdf", bytes: 10 })).toMatchObject({ ok: true });
     if (done) expect(attachmentReady(sql, Date.now(), p, id, '"e"')).toMatchObject({ ok: true });
   };
-  const row = (sql: Sql, id: string) => sql.exec<{ session_id: string; object_session: string | null; state: string; turn_id: string | null }>("SELECT session_id, object_session, state, turn_id FROM attachment WHERE id = ?", id)[0]!;
+  const row = (sql: Sql, id: string) => sql.exec<{ session_id: string; object_key: string | null; state: string; turn_id: string | null }>("SELECT session_id, object_key, state, turn_id FROM attachment WHERE id = ?", id)[0]!;
   const deletes = (sql: Sql) => sql.exec<{ call: string; body: string }>("SELECT call, body FROM _owed WHERE call LIKE 'Attachments.%' ORDER BY n").map((r) => ({ call: r.call, ...JSON.parse(r.body) }));
 
-  it("go with the words to the thread they are delivered to, their bytes where they were uploaded", async () => {
+  it("go with the words to the thread they are delivered to, their bytes where they were", async () => {
     await withOrg((sql) => {
       seedThread(sql, T);
       seedThread(sql, U);
@@ -153,9 +153,8 @@ describe("files sent elsewhere", () => {
       const { turnId } = route(sql, id);
       const [words] = turnsOwed(sql).filter((t) => t.sessionId === U);
       expect(words!.body).toMatchObject({ input: "Also fix the login page", attachments: [{ id: AT, name: "spec.pdf", mimetype: "application/pdf", bytes: 10 }] });
-      expect(row(sql, AT)).toEqual({ session_id: U, object_session: T, state: "attached", turn_id: turnId });
-      expect(attachmentRead(sql, A, U, AT)).toMatchObject({ ok: true, objectSession: T });
-      expect(attachmentRead(sql, A, T, AT)).toMatchObject({ ok: false, code: "attachment_not_found" });
+      expect(row(sql, AT)).toEqual({ session_id: U, object_key: AT, state: "attached", turn_id: turnId });
+      expect(attachmentRead(sql, A, AT)).toMatchObject({ ok: true, key: AT, attachment: { sessionId: U } });
     });
   });
 
@@ -168,10 +167,10 @@ describe("files sent elsewhere", () => {
       value(answer(sql, id, { under: null }));
       const started = route(sql, id).to!;
       expect(turnsOwed(sql).find((t) => t.sessionId === started)!.body).toMatchObject({ attachments: [{ id: AT }] });
-      expect(row(sql, AT)).toMatchObject({ session_id: started, object_session: T });
+      expect(row(sql, AT)).toMatchObject({ session_id: started, object_key: AT });
       value(send(sql, A, "route.correct", { opId: id, to: U }));
       expect(turnsOwed(sql).filter((t) => t.sessionId === U)[0]!.body).toMatchObject({ attachments: [{ id: AT }] });
-      expect(row(sql, AT)).toMatchObject({ session_id: U, object_session: T });
+      expect(row(sql, AT)).toMatchObject({ session_id: U, object_key: AT });
     });
   });
 
@@ -190,18 +189,18 @@ describe("files sent elsewhere", () => {
     });
   });
 
-  it("keep their bytes when either thread is deleted, and lose them with the one that holds them", async () => {
+  it("keep their bytes when the thread they were written in is deleted, and lose them with the one that holds them", async () => {
     await withOrg((sql) => {
       seedThread(sql, T);
       seedThread(sql, U);
       upload(sql, AT);
       value(answer(sql, say(sql, { attachments: [AT] }), { to: U }));
       sql.exec("DELETE FROM _owed WHERE call LIKE 'Attachments.%'");
-      // The thread it was written in: its prefix still holds the moved file's object, so it is not removed whole.
+      // The thread it was written in has no row of it any more.
       removeForSession(sql, Date.now(), T);
       expect(deletes(sql)).toEqual([]);
       removeForSession(sql, Date.now(), U);
-      expect(deletes(sql)).toContainEqual({ call: "Attachments.delete", sessionId: T, id: AT });
+      expect(deletes(sql)).toEqual([{ call: "Attachments.delete", sessionId: U, id: AT, key: AT }]);
     });
   });
 });

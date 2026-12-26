@@ -80,7 +80,7 @@ function picture(name: string): Promise<Blob> {
 // The "signed URL" of a recorded file: an object URL of bytes drawn here, made once.
 const urls = new Map<string, Promise<string>>()
 function signedUrl(path: string): Promise<Response> | null {
-  const m = /^\/sessions\/[^/]+\/attachments\/([^/]+)\/url$/.exec(new URL(path, 'http://demo').pathname)
+  const m = /^\/attachments\/([^/]+)\/url$/.exec(new URL(path, 'http://demo').pathname)
   if (!m) return null
   const file = FILES.find((f) => f.id === m[1]) ?? shared.get(m[1])?.file
   if (!file) return Promise.resolve(json(404, { error: { code: 'attachment_not_found', message: 'Not recorded.' } }))
@@ -94,7 +94,7 @@ function signedUrl(path: string): Promise<Response> | null {
 // "large", else it answers where the bytes go.
 const UPLOAD = 'https://demo.invalid/upload/'
 function attachment(path: string, init?: RequestInit): Response | null {
-  const m = /^\/sessions\/[^/]+\/attachments\/([^/]+)(\/complete)?$/.exec(path)
+  const m = /^\/attachments\/([^/]+)(\/complete)?$/.exec(path)
   if (!m) return null
   if (init?.method === 'DELETE') return new Response(null, { status: 204 })
   if (m[2]) return json(200, { attachment: { id: m[1], state: 'ready' } })
@@ -220,7 +220,7 @@ const LAG = 60
 
 // The store's row of a file a demo turn sent.
 function sharedRead(path: string): Promise<Response> | null {
-  const m = /^\/sessions\/[^/]+\/attachments\/([^/]+)$/.exec(new URL(path, 'http://demo').pathname)
+  const m = /^\/attachments\/([^/]+)$/.exec(new URL(path, 'http://demo').pathname)
   const r = m && sharedRow(m[1])
   return r ? Promise.resolve(r) : null
 }

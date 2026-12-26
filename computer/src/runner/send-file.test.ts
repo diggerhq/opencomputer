@@ -105,7 +105,7 @@ describe('calvin-send-file', () => {
       expect(order[0]).toBe('recorded');
       expect(recorded[0].data).toMatchObject({ attachment: { name: 'chart.png', mimetype: 'image/png', bytes: 4, external: null }, caption: 'The chart.', callId: 'tc_1' });
       await vi.waitFor(() => expect(running).toBe(0));
-      expect(calls).toEqual(['PUT /sessions/cs_x/attachments/at_*', 'POST /sessions/cs_x/attachments/at_*/complete']);
+      expect(calls).toEqual(['PUT /attachments/at_*', 'POST /attachments/at_*/complete']);
       expect(fetched).toHaveBeenCalledTimes(1);
       // A retried call shares nothing new.
       expect(await send({ path: 'chart.png' }, dir, 'tool', 'tc_1')).toEqual({ ok: true, text: 'Sent chart.png; this call shared it already.' });

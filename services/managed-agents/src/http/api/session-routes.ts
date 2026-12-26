@@ -149,6 +149,11 @@ export async function actorRoute(request: Request, env: ResultDiffEnv & Attachme
       return r.ok ? out.send(200, { settings: r.settings }) : refusalOf(out, r);
     }
   }
+  // One attachment (work 126): Org's row and the object store, by the file's id.
+  if (route.op.startsWith("attachments.") && route.sub !== undefined) {
+    if (!ID.test(route.sub)) return out.error(404, "attachment_not_found", "No such attachment.");
+    return attachmentRoute(request, env, p, route, org, out);
+  }
   if (!route.sessionId) {
     const response = await orgRoute(request, p, person, route, query, idem, trace, org, out);
     // A pull request just added is read from GitHub once (result-merge.ts), after the reply.
@@ -192,8 +197,7 @@ export async function actorRoute(request: Request, env: ResultDiffEnv & Attachme
     return r.ok ? out.send(200, { session: r.session }) : refusalOf(out, r);
   }
 
-  // Attachments (work 126): Org's rows and the object store.
-  if (route.op.startsWith("attachments.")) return attachmentRoute(request, env, p, route, org, out);
+  if (route.op === "attachments.list") return attachmentRoute(request, env, p, route, org, out);
 
   // Every write, through the session's inbox (spec 37.2, 40.2).
   if (route.op in ENTRY_KINDS) {

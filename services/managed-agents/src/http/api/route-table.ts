@@ -11,6 +11,16 @@ export interface Route {
   /** `mutate`: the mutation (spec 39) and its arguments from the path. */
   name?: string;
   args?: Record<string, string>;
+  /** An attachment addressed under a session, as before it had an address of its own: for telemetry only. */
+  oldPath?: true;
+}
+
+/** One attachment (work 126, section 4): `/attachments/{id}…`, `s` being what follows `attachments`. */
+function attachmentRoute(method: string, s: string[]): Route | null {
+  const [id, action] = s;
+  const ops: Record<string, string> = { "GET ": "get", "PUT ": "put", "DELETE ": "delete", "POST complete": "complete", "POST fail": "fail", "GET url": "url" };
+  const op = s.length === 1 || s.length === 2 ? ops[`${method} ${action ?? ""}`] : undefined;
+  return op ? { op: `attachments.${op}`, sub: id } : null;
 }
 
 /** The work routes of tracks and threads (spec 37.1, 37.3): a mutation's, from the table, or a read. */
@@ -109,6 +119,7 @@ export function matchApiRoute(method: string, suffix: string): Route | null {
     if (p[1] === "repositories") return is("GET", 2) ? { op: "work.repositories" } : null;
     return null;
   }
+  if (p[0] === "attachments") return attachmentRoute(method, p.slice(1));
   if (p[0] !== "sessions") return null;
   if (p.length === 1) return method === "GET" ? { op: "list" } : method === "POST" ? { op: "create" } : null;
   const sessionId = p[1]!;
@@ -140,16 +151,13 @@ export function matchApiRoute(method: string, suffix: string): Route | null {
     if (is("GET", 4)) return { op: "subagents.get", sessionId, sub: p[3] };
     if (is("POST", 5) && p[4] === "stop") return { op: "subagents.stop", sessionId, sub: p[3] };
   }
-  // Attachments (work 126, section 4): Org's rows and the object store, served by http/api/attachment-routes.ts.
+  // The session's attachments; each is its own resource, above.
+  if (is("GET", 3) && r === "attachments") return { op: "attachments.list", sessionId };
+  // One attachment's address before it had its own: a runner or a page from before the deploy, an SDK before 3.8.
+  // Undocumented; to be deleted, with api-edge's three lines, once `httpapi.request` shows no `old_path`.
   if (r === "attachments") {
-    if (is("GET", 3)) return { op: "attachments.list", sessionId };
-    if (is("GET", 4)) return { op: "attachments.get", sessionId, sub: p[3] };
-    if (is("DELETE", 4)) return { op: "attachments.delete", sessionId, sub: p[3] };
-    if (is("PUT", 4)) return { op: "attachments.put", sessionId, sub: p[3] };
-    if (is("POST", 5) && p[4] === "complete") return { op: "attachments.complete", sessionId, sub: p[3] };
-    if (is("POST", 5) && p[4] === "fail") return { op: "attachments.fail", sessionId, sub: p[3] };
-    if (is("GET", 5) && p[4] === "url") return { op: "attachments.url", sessionId, sub: p[3] };
-    return null;
+    const route = attachmentRoute(method, p.slice(3));
+    return route && { ...route, sessionId, oldPath: true };
   }
   // A connection ask in the app (work 080): the caller's connections for a service, and a grant of one.
   if (r === "connections" && is("GET", 4)) return { op: "connections.session.get", sessionId, sub: p[3] };

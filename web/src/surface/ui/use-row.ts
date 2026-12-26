@@ -28,7 +28,7 @@ export function useRow(sid: string, id: string, at: string, external = false): R
     let row: Attachment | null | undefined
     let misses = 0
     const again = async () => {
-      const next = await surface.attachment(sid, id).then(
+      const next = await surface.attachment(id).then(
         (r) => r,
         () => undefined,
       )

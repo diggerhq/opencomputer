@@ -286,8 +286,8 @@ describe("end to end through the API's routes: create, PUT, complete, url, GET",
     const b = bucket();
     let row = { id: AT, sessionId: SID, by: `user:${MEMBER}`, name: "notes.txt", mimetype: "text/plain", bytes: 5, state: "uploading", etag: null as string | null, createdAt: "2026-01-01T00:00:00.000Z", attachedTo: null };
     const org = {
-      attachmentCreate: vi.fn(async () => ({ ok: true, created: true, attachment: row })),
-      attachmentRead: vi.fn(async () => ({ ok: true, attachment: row })),
+      attachmentCreate: vi.fn(async () => ({ ok: true, key: AT, created: true, attachment: row })),
+      attachmentRead: vi.fn(async () => ({ ok: true, key: AT, attachment: row })),
       attachmentReady: vi.fn(async (_p: unknown, _id: string, etag: string) => ({ ok: true, attachment: (row = { ...row, state: "ready", etag }) })),
     };
     const ns = (make: () => unknown) => ({ getByName: () => make() });
@@ -299,12 +299,12 @@ describe("end to end through the API's routes: create, PUT, complete, url, GET",
       const r = await routeComputerApi(request, env, identity, ORG, { computerApi: vi.fn() }, url.pathname.slice("/v1/computer".length));
       return { status: r.status, body: (await r.json()) as Record<string, any> };
     };
-    const path = `/sessions/${SID}/attachments/${AT}`;
+    const path = `/attachments/${AT}`;
 
-    const made = await api("PUT", path, { name: "notes.txt", mimetype: "text/plain", bytes: 5 });
+    const made = await api("PUT", path, { sessionId: SID, name: "notes.txt", mimetype: "text/plain", bytes: 5 });
     expect(made.status).toBe(201);
     const { url, method, headers } = made.body.upload;
-    expect(url.split("?")[0]).toBe(`${ORIGIN}${OBJECT_ROUTE}/${ORG}/${SID}/${AT}`);
+    expect(url.split("?")[0]).toBe(`${ORIGIN}${OBJECT_ROUTE}/${ORG}/${AT}`);
 
     expect((await api("POST", `${path}/complete`)).status).toBe(409);
     const sent = await routeAttachmentObject(new Request(url, { method, headers, body: TEXT }), env);
