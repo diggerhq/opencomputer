@@ -51,6 +51,12 @@ export interface SnapshotState {
   repos: Record<string, RepoSnapshot>;
   /** The conversation's transcripts in the organization's Tigris bucket (bin/ws-history.sh); absent where history is not set up. */
   history?: HistoryResult;
+  /** The thread's count of runs (turns saved), this one's: its code at `refs/thread-turns/<thread>/<n>`, its own object `turn-<n>.tar.gz`. */
+  turn?: number;
+  /** This turn's object (what the transcripts gained, and its index); absent where history is not set up. */
+  turnObject?: HistoryResult;
+  /** ws-history.sh's manifest after the last turn object saved (base64): what the next one leaves out. */
+  manifest?: string;
 }
 
 /** `none`: the home had no transcript yet. */
@@ -67,7 +73,9 @@ export interface SnapshotsDeps {
    * The presigned URLs of the thread's history object (the gateway's, kind 'thread-history'); absent: history is not
    * kept on this computer. Rejects when the gateway cannot sign them.
    */
-  history?(person: string, thread: string): Promise<{ putUrl?: string; getUrl?: string }>;
+  history?(person: string, thread: string, object?: string): Promise<{ putUrl?: string; getUrl?: string }>;
+  /** The thread's toolchain (packages and nixpkgs lock), for the turn's index; undefined: none. */
+  toolchain?(person: string, key: string): { packages: string[]; lock?: string } | undefined;
   /** The thread's home volume (`sp-home-<id>`), a helper's bind source. */
   home(id: string): string;
   /** `$SP_DATA/state/snapshots`: `<person>/<thread>.json`, kept past the thread's sandbox, as restore needs it. */
@@ -81,6 +89,8 @@ const RESTORE_TIMEOUT_MS = 120_000;
 const HISTORY_TIMEOUT_MS = 300_000;
 /** The object's name under `<person>/<thread>/` in the bucket: Claude's and Codex's transcripts (ws-history.sh), named before Codex's were in it. */
 export const HISTORY_OBJECT = 'claude.tar.gz';
+/** One turn's object beside it: what the transcripts gained in that turn, and the turn's index (code, toolchain). */
+export const turnObject = (n: number) => `turn-${String(n).padStart(6, '0')}.tar.gz`;
 const HOME = '/home/agent';
 
 export type SandboxSnapshots = ReturnType<typeof sandboxSnapshots>;
@@ -131,16 +141,37 @@ export function sandboxSnapshots(d: SnapshotsDeps) {
     return { ok: false, error: f || 'failed' };
   }
 
-  /** The home's transcripts to the bucket; undefined where history is not kept. Never rejects. */
-  async function pushHistory(r: SandboxRecord): Promise<HistoryResult | undefined> {
+  /**
+   * The home's transcripts to the bucket, the latest copy and turn `n`'s object (`index`, and what changed since
+   * `manifest`); undefined where history is not kept. Never rejects.
+   */
+  async function pushHistory(r: SandboxRecord, n: number, index: object, manifest: string | undefined):
+    Promise<{ history: HistoryResult; turnObject?: HistoryResult; manifest?: string } | undefined> {
     if (!d.history) return undefined;
+    const thread = safeKey(r.key);
     try {
-      const { putUrl } = await d.history(r.person, safeKey(r.key));
-      if (!putUrl) return { ok: false, error: 'the gateway gave no upload URL' };
+      const { putUrl } = await d.history(r.person, thread);
+      if (!putUrl) return { history: { ok: false, error: 'the gateway gave no upload URL' } };
+      let turnUrl = '';
+      let turnError: string | undefined;
+      try {
+        turnUrl = (await d.history(r.person, thread, turnObject(n))).putUrl ?? '';
+        if (!turnUrl) turnError = 'the gateway gave no upload URL';
+      } catch (e) {
+        turnError = String((e as Error)?.message ?? e);
+      }
+      const old = manifest ? Buffer.from(manifest, 'base64').toString('utf8') : '';
+      const stdin = `${putUrl}\n${turnUrl}\n${JSON.stringify(index)}\n${old}`;
       const binds: Bind[] = [{ src: d.home(r.id), dst: HOME, ro: true }];
-      return historyLine(await d.helper(r.person, binds).run('ws-history.sh', ['push', HOME], { timeoutMs: HISTORY_TIMEOUT_MS, stdin: `${putUrl}\n` }));
+      const out = await d.helper(r.person, binds).run('ws-history.sh', ['push', HOME], { timeoutMs: HISTORY_TIMEOUT_MS, stdin });
+      const history = historyLine(out);
+      if (turnError) return { history, turnObject: { ok: false, error: turnError } };
+      const [status, f, m] = rows(out).get('turn') ?? (history.ok && history.bytes === 'none' ? ['none'] : ['failed', 'no result']);
+      if (status === 'none') return { history };
+      if (status !== 'ok') return { history, turnObject: { ok: false, error: f || 'failed' } };
+      return { history, turnObject: { ok: true, bytes: Number(f) || 0 }, manifest: m ?? '' };
     } catch (e) {
-      return { ok: false, error: String((e as Error)?.message ?? e) };
+      return { history: { ok: false, error: String((e as Error)?.message ?? e) } };
     }
   }
 
@@ -167,6 +198,8 @@ export function sandboxSnapshots(d: SnapshotsDeps) {
   /** One run for the record as it is now. Never rejects. */
   async function run(r: SandboxRecord, turnAt: string): Promise<SnapshotState> {
     const names = Object.keys(r.repos ?? {});
+    const prev = read(r.person, r.key);
+    const turn = (prev?.turn ?? 0) + 1;
     let repos: Record<string, RepoSnapshot>;
     if (!names.length) repos = {};
     else {
@@ -175,16 +208,28 @@ export function sandboxSnapshots(d: SnapshotsDeps) {
         ...names.map((name) => ({ src: d.mounts.registry(r, name), dst: `${CLONES}/${name}/.git/worktrees`, ro: true })),
       ];
       try {
-        const out = await d.helper(r.person, binds).run('ws-snapshot.sh', [WORKSPACE, safeKey(r.key), ...names], { timeoutMs: SNAPSHOT_TIMEOUT_MS });
+        const out = await d.helper(r.person, binds).run('ws-snapshot.sh', [`--turn=${turn}`, WORKSPACE, safeKey(r.key), ...names], { timeoutMs: SNAPSHOT_TIMEOUT_MS });
         repos = parseSnapshot(out, names);
       } catch (e) {
         const error = String((e as Error)?.message ?? e);
         repos = Object.fromEntries(names.map((n) => [n, { ok: false as const, error }]));
       }
     }
-    const history = await pushHistory(r);
-    const s: SnapshotState = { key: r.key, person: r.person, turnAt, at: new Date().toISOString(), repos, ...(history && { history }) };
+    const at = new Date().toISOString();
+    const tc = d.toolchain?.(r.person, r.key);
+    const index = {
+      turn, at, turnAt,
+      repos: Object.fromEntries(Object.entries(repos).map(([n, x]) => [n, x.ok && x.snapshot !== 'none' ? x.snapshot : null])),
+      toolchain: tc ? { packages: tc.packages, lock: tc.lock ?? null } : null,
+    };
+    const h = await pushHistory(r, turn, index, prev?.manifest);
+    const history = h?.history;
+    // The manifest moves on only with a turn object saved: a failed one's changes go in the next.
+    const manifest = h?.turnObject?.ok ? h.manifest : prev?.manifest;
+    const s: SnapshotState = { key: r.key, person: r.person, turnAt, at, repos, turn, ...(history && { history }),
+      ...(h?.turnObject && { turnObject: h.turnObject }), ...(manifest !== undefined && { manifest }) };
     write(s);
+    if (h?.turnObject && !h.turnObject.ok) log.warn(`turn ${turn} of thread ${r.key} (${r.person}) not saved: ${h.turnObject.error}`);
     const failed = Object.entries(repos).filter(([, x]) => !x.ok);
     if (history && !history.ok) log.warn(`history of thread ${r.key} (${r.person}): ${history.error}`);
     if (failed.length) log.warn(`snapshot of thread ${r.key} (${r.person}): ${failed.map(([n, x]) => `${n}: ${(x as { error: string }).error}`).join('; ')}`);

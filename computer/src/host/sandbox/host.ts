@@ -139,7 +139,8 @@ export function sandboxHost(d: SandboxHostDeps) {
   const artifacts = sandboxArtifacts({ as, records, locks, mounts: mnt, helper: scripts.helperScripts, running: d.running, claim: uses.claim, quiet: startGate.quiet,
     prunedFile: path.join(d.data, 'state', 'artifacts-pruned.json') });
   const snapshots = sandboxSnapshots({ records, mounts: mnt, helper: scripts.helperScripts, scripts: scripts.sessionScripts, dir: path.join(d.data, 'state', 'snapshots'),
-    home: volumeName, history: d.historyUrls && ((person, thread) => d.historyUrls!(`${person}/${thread}/${HISTORY_OBJECT}`)) });
+    home: volumeName, history: d.historyUrls && ((person, thread, object = HISTORY_OBJECT) => d.historyUrls!(`${person}/${thread}/${object}`)),
+    toolchain: (person, key) => toolchains.last(person, key) });
   // A clones directory is `<people>/<person>/ws`: the helper is that person's.
   useScripts((clonesDir) => scripts.helperScripts(path.basename(path.dirname(clonesDir))));
   const dial = (socket: string) => dialSocket(socket, { uid: user.uid });

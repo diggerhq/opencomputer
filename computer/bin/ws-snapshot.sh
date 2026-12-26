@@ -1,5 +1,5 @@
 #!/bin/sh
-# ws-snapshot.sh <workspace> <thread> <worktree>…
+# ws-snapshot.sh [--turn=<n>] <workspace> <thread> <worktree>…
 #
 # Work 183: after a turn, push what each worktree holds that its remote may
 # not, to the organization's private mirror of that repository on
@@ -22,15 +22,22 @@
 #
 # A new file over SNAP_MAX_FILE_KB (default 5120) is left out and counted.
 #
+# With --turn=<n> (the thread's turn count; or SNAP_TURN=<n>), the same commit also goes to
+# `refs/thread-turns/<thread>/<n, 6 digits>`, in the same push: every turn's
+# commit stays reachable in the mirror, so any turn can be brought back.
+#
 # Prints `<n> ok <snapshot sha|none> <head sha> <branch> <left out>` (branch
 # `-` when detached) or `<n> failed <message>`, <n> the worktree's position.
 set -eu
 . "$(dirname "$0")/ws-lib.sh"
-[ $# -ge 3 ] || { echo "usage: ws-snapshot.sh <workspace> <thread> <worktree>…" >&2; exit 2; }
+turn=${SNAP_TURN:-}
+case ${1:-} in --turn=*) turn=${1#--turn=}; shift ;; esac
+[ $# -ge 3 ] || { echo "usage: ws-snapshot.sh [--turn=<n>] <workspace> <thread> <worktree>…" >&2; exit 2; }
 workspace=$1 thread=$2
 shift 2
 case $thread in *[!A-Za-z0-9._-]* | '' | .*) echo "ws-snapshot.sh: bad thread key" >&2; exit 2 ;; esac
 max_kb=${SNAP_MAX_FILE_KB:-5120}
+case $turn in '') ;; *[!0-9]*) echo "ws-snapshot.sh: bad SNAP_TURN" >&2; exit 2 ;; *) turn=$(printf '%06d' "$turn") ;; esac
 helper=$(dirname "$0")/git-credential-slack-presence
 wtgit='git -c core.fsmonitor=false -c core.hooksPath=/dev/null --no-optional-locks'
 # Only this configuration: no system or global file, the repository's own is ours.
@@ -88,7 +95,7 @@ for repo in "$@"; do
   remote=$(SP_TOKEN_SOCKET=${SP_TOKEN_SOCKET:-} "$helper" thread-mirror-remote "$full") || remote=
   case $remote in https://*.code.storage/threads-*.git) ;; *) ws_failed "$n" "no thread mirror for $full"; continue ;; esac
   if ws_in "$bare" git -c credential.helper= -c "credential.helper=$helper thread-mirror $full" -c credential.useHttpPath=true \
-    push --quiet --force --no-verify "$remote" "$snap:refs/threads/$thread"; then
+    push --quiet --force --no-verify "$remote" "$snap:refs/threads/$thread" ${turn:+"$snap:refs/thread-turns/$thread/$turn"}; then
     ws_ok "$n" "$snap" "$head" "$branch" "$left"
   else
     ws_failed "$n" "$(ws_why "Command failed: git push to the thread mirror of $full")"

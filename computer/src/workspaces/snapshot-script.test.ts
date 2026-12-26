@@ -83,6 +83,10 @@ describe('ws-snapshot.sh', () => {
     expect(snap).not.toBe(head);
     expect(inMirror('rev-parse', 'refs/threads/T1-C1-1-1')).toBe(snap);
     expect(inMirror('rev-parse', `${snap}^`)).toBe(head);
+    // With SNAP_TURN, the same commit is kept at the turn's own ref too.
+    await run(script, ['--turn=7', workspace, 'T1-C1-1-1', 'widgets'], { env });
+    expect(inMirror('rev-parse', 'refs/thread-turns/T1-C1-1-1/000007')).toBe(snap);
+    expect(inMirror('rev-parse', 'refs/threads/T1-C1-1-1')).toBe(snap);
     expect(inMirror('ls-tree', '-r', '--name-only', snap).split('\n')).toEqual(['.gitignore', 'a.txt', 'link', 'new file.txt', 'sub/s.txt']);
     expect(inMirror('show', `${snap}:a.txt`)).toBe('a\nchanged');
     // The worktree, its index and its branch are as they were.
