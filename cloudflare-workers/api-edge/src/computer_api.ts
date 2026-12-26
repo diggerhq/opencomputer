@@ -311,6 +311,8 @@ const API_REQUEST_HEADERS = [
   // built for.
   "x-oc-trace",
   "x-oc-principal",
+  // `respond-async`: a turn is answered once stored, not once the machine has it (spec 40.2).
+  "prefer",
   // Where a runner's tool call is in its log (design 026 5.1). Org believes them only of an agent, about its own session.
   "x-oc-turn",
   "x-oc-call",
@@ -484,7 +486,7 @@ export async function proxyComputerWorkspace(
 // ── CORS ─────────────────────────────────────────────────────────────────
 
 const CORS_ALLOW_HEADERS =
-  "authorization, content-type, idempotency-key, x-request-id, if-none-match, x-oc-trace, x-oc-principal";
+  "authorization, content-type, idempotency-key, x-request-id, if-none-match, x-oc-trace, x-oc-principal, prefer";
 const CORS_ALLOW_METHODS = "GET, POST, PATCH, PUT, DELETE";
 const CORS_EXPOSE_HEADERS =
   "server-timing, x-request-id, x-opc-latest, retry-after, etag, work-as-of";

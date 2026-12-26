@@ -13,7 +13,9 @@
 // When the server refuses the entry for one of its files (it expired, it is not there), that file
 // is marked `failed` too.
 //
-// Replies. 2xx: answered. 429, 5xx and a network error: again after 1 s doubling to 60 s, or at
+// Replies. A session (with its first turn) and a turn are sent with `Prefer: respond-async`: the
+// server answers once it has stored them, not once the machine has them (spec 40.2), and the entry
+// is marked `stored`. 2xx: answered. 429, 5xx and a network error: again after 1 s doubling to 60 s, or at
 // once when the socket comes online. Any other 4xx: the entry fails.
 //
 // Failing. The entry leaves the list, `settled` rejects with `Refused`, and `failures` emits. The
@@ -118,16 +120,18 @@ function request(e: Stored): [path: string, init: RequestInit] {
   const refs = ids.length ? ids : undefined;
   const headers: Record<string, string> = { "content-type": "application/json", "x-oc-trace": e.trace, "Idempotency-Key": e.idem };
   const write = (method: string, path: string, body: unknown): [string, RequestInit] => [path, { method, headers, body: JSON.stringify(body) }];
-  const post = (path: string, body: unknown) => write("POST", path, body);
+  // `async`: answered once stored (spec 40.2); the rest comes from the session's row and events.
+  const post = (path: string, body: unknown, async = false): [string, RequestInit] =>
+    async ? [path, { method: "POST", headers: { ...headers, Prefer: "respond-async" }, body: JSON.stringify(body) }] : write("POST", path, body);
   switch (p.kind) {
     case "mutation": {
       const { method, path, body } = mutationRequest(p.name, p.args);
       return [path, { method, headers, body: JSON.stringify(body) }];
     }
     case "session":
-      return post("/sessions", refs ? { ...p.body, attachments: refs } : p.body);
+      return post("/sessions", refs ? { ...p.body, attachments: refs } : p.body, true);
     case "turn":
-      return post(`/sessions/${p.sessionId}/turns`, { id: p.turnId, input: p.input, ifBusy: p.ifBusy, attachments: refs });
+      return post(`/sessions/${p.sessionId}/turns`, { id: p.turnId, input: p.input, ifBusy: p.ifBusy, attachments: refs }, true);
     case "answer":
       return post(`/sessions/${p.sessionId}/asks/${p.askId}/answer`, p.answer);
     case "dismiss":
@@ -294,10 +298,19 @@ export function createQueue(ctx: Ctx, feed: FeedView, attachments: Attachments):
     const row = feed.row("session", p.sessionId) as SessionRow | undefined;
     if (p.kind === "session") {
       if (row || !feed.active()) done(e);
+      else markStored(e);
     } else if (p.kind === "turn") {
       const inbox = row?.inbox?.some((i) => i.id === p.turnId);
       if (!feed.active() || (row && row.version !== e.sentVersion && !inbox)) done(e);
+      else markStored(e);
     } else done(e);
+  }
+
+  /** Answered but still pending: the server holds it. */
+  function markStored(e: Entry): void {
+    if (e.p.kind !== "session" && e.p.kind !== "turn") return;
+    e.p = { ...e.p, stored: true };
+    pending.set(entries.map((x) => x.p));
   }
 
   return {

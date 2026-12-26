@@ -24,6 +24,8 @@ export type Item =
       run?: string
       at: string
       state?: Delivery
+      // `sending` and the server has it (spec 40.2): sent, waiting only for the machine.
+      stored?: boolean
       reason?: string
       fix?: Fix
       behind?: Behind
@@ -497,11 +499,11 @@ export function unsent(
       if (!p.body.turnId || p.body.input === undefined) continue
       mine.add(p.body.turnId)
       if (!seen.has(p.body.turnId))
-        out.push({ kind: 'user', key: p.body.turnId, text: p.body.input, author: null, at: new Date(p.at).toISOString(), state: 'sending', ...files(p.body.attachments) })
+        out.push({ kind: 'user', key: p.body.turnId, text: p.body.input, author: null, at: new Date(p.at).toISOString(), state: 'sending', ...(p.stored ? { stored: true } : {}), ...files(p.body.attachments) })
     } else if (p.kind === 'turn' && p.sessionId === sid) {
       mine.add(p.turnId)
       if (!seen.has(p.turnId))
-        out.push({ kind: 'user', key: p.turnId, text: p.input, author: null, at: new Date(p.at).toISOString(), state: 'sending', ...files(p.attachments) })
+        out.push({ kind: 'user', key: p.turnId, text: p.input, author: null, at: new Date(p.at).toISOString(), state: 'sending', ...(p.stored ? { stored: true } : {}), ...files(p.attachments) })
     }
   }
   for (const i of inbox) {
