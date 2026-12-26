@@ -4,7 +4,7 @@
 import type { Principal } from "../../auth/principal.js";
 import type { Reply } from "../../durable/rpc-reply.js";
 import type { CalvinPerson } from "../../host-protocol/person.js";
-import type { SlackResult } from "../../slack-api/web-api.js";
+import type { InstallReturn, SlackResult } from "../../slack-api/web-api.js";
 import type { SlackModalReply } from "../computer/contract.js";
 import type { SlackEcho } from "../org/contract.js";
 
@@ -65,10 +65,10 @@ export interface SlackRpc {
   post(p: Principal, threadKey: string, text: string): Promise<Reply<{ ts: string }>>;
 
   // The install's edges, moved from Computer with the install (the edge's Slack routes call them).
-  /** A nonce for the install's OAuth state, bound to the person starting it; ten minutes. */
-  startInstall(p: Principal, nonce: string): Promise<void>;
-  /** Spends an install nonce, once: the subject that started it. */
-  consumeInstall(nonce: string): Promise<{ ok: true; subject: string } | { ok: false; reason: "invalid_state" | "state_expired" }>;
+  /** A nonce for the install's OAuth state, bound to the person starting it and the page to return to; ten minutes. */
+  startInstall(p: Principal, nonce: string, returnTo?: InstallReturn): Promise<void>;
+  /** Spends an install nonce, once: the subject that started it and where it started. */
+  consumeInstall(nonce: string): Promise<{ ok: true; subject: string; returnTo?: InstallReturn } | { ok: false; reason: "invalid_state" | "state_expired" }>;
   /** Unlinks when Slack says the bot token is dead (asked with the token itself). Whether it did. */
   unlinkRevoked(teamId: string): Promise<{ unlinked: boolean }>;
   /** Someone in this workspace tried to link it to another organization: they and the installer are told. */
