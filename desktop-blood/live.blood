@@ -1,0 +1,240 @@
+// The live worker: one WebSocket to the edge's `/live`, following the feed and the open thread
+// (its events and streaming deltas), and reconnecting with backoff when it drops.
+namespace ocdesk
+
+const LIVE_POLL_MS: u64 = 300u64
+const LIVE_PING_S: u64 = 25u64
+
+/// Why a socket session ended.
+@derive(Copy, Eq)
+enum Ended { Quit, SignedOut, Dropped, NeverReady }
+
+pub fn live_worker(move hub: std.sync.Shared<std.sync.Mutex<Hub>>, cfg: Config)
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, std.tasks.Tasks, std.sys.Stdio } {
+    let failures = 0u64
+    loop {
+        let (quit, token, cursor) = std.sync.Shared.with_mutex(hub, { mut h => (h.quit, h.access.clone(), h.feed_cursor.clone()) })
+        if quit { break }
+        // Connect once signed in and the feed has been read over HTTP (the socket follows after it).
+        if token.is_empty() || cursor.is_empty() {
+            std.tasks.sleep(std.time.millis(200)) ?? ()
+            continue
+        }
+        let ended = connect_and_follow(mut hub, cfg, token)
+        post(mut hub, .Live(false))
+        match ended {
+            .Quit => break,
+            .SignedOut => { failures = 0; continue },
+            .Dropped => failures = 0,
+            .NeverReady => failures += 1,
+        }
+        if !wait_backoff(mut hub, failures) { break }
+    }
+    std.sync.Shared.release_mutex(move hub)
+}
+
+/// Sleeps `min(60 s, rand(1..5 s) · 2^failures)` in short slices; false when quitting.
+fn wait_backoff(mut hub: std.sync.Shared<std.sync.Mutex<Hub>>, failures: u64) -> bool needs { std.sys.Random, std.tasks.Tasks } {
+    let r = std.sys.Random.bytes(1u64) ?? [0u8]
+    let base_ms = 1000u64 + r[0].to_u64() * 4000u64 / 255u64
+    let shift = if failures > 6u64 { 6u64 } else { failures }
+    let ms = base_ms << shift
+    if ms > 60_000u64 { ms = 60_000u64 }
+    let slept = 0u64
+    while slept < ms {
+        if std.sync.Shared.with_mutex(hub, { mut h => h.quit }) { return false }
+        std.tasks.sleep(std.time.millis(200)) ?? ()
+        slept += 200u64
+    }
+    true
+}
+
+fn connect_and_follow(mut hub: std.sync.Shared<std.sync.Mutex<Hub>>, cfg: Config, token: str) -> Ended
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, std.tasks.Tasks, std.sys.Stdio } {
+    let dial = http.WsDialConfig { allow_insecure: cfg.insecure, allow_private_ips: cfg.insecure }
+    let headers = [("Authorization", "Bearer $token"), ("x-oc-app", "1")]
+    let c = try { http.WsConn.connect(cfg.live_url(), headers, Option<str>.Some("oc.live.v1"), dial)? } catch {
+        e => {
+            std.sys.Stdio.eprintln("ocdesk: live: $e")
+            return .NeverReady
+        }
+    }
+    let ended = follow(mut hub, mut c)
+    if ended == .Quit || ended == .SignedOut {
+        http.WsConn.close(move c, http.WsClose.normal(), 1000u64)
+    } else {
+        http.WsConn.abort(move c)
+    }
+    ended
+}
+
+/// What the socket is following now.
+struct Following {
+    ready: bool = false,
+    gen: u64 = 0,
+    thread: str = "",
+    last_send: u64 = 0,
+    /// The block being streamed, how much of it (UTF-16 units) this client holds, and
+    /// whether it has asked for the block so far after missing part of it.
+    block: str = "",
+    units: u64 = 0,
+    asked: bool = false,
+}
+
+fn send_frame(mut c: http.WsConn, mut f: Following, text: str) -> bool
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } {
+    let ok = try {
+        c.send_text(text, http.read_deadline(std.sys.Clock.now(), 5_000u64))?
+        true
+    } catch { _ => false }
+    f.last_send = std.sys.Clock.now()
+    ok
+}
+
+fn follow(mut hub: std.sync.Shared<std.sync.Mutex<Hub>>, mut c: http.WsConn) -> Ended
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.tasks.Tasks, std.sys.Stdio } {
+    let f = Following {}
+    f.gen = std.sync.Shared.with_mutex(hub, { mut h => h.gen })
+    if !send_frame(mut c, mut f, std.json.encode(Hello {})) { return .NeverReady }
+    loop {
+        let (quit, token, gen, open, ev_cursor) = std.sync.Shared.with_mutex(hub, { mut h =>
+            (h.quit, h.access.clone(), h.gen, h.open.clone(), h.ev_cursor.clone())
+        })
+        if quit { return .Quit }
+        if token.is_empty() { return .SignedOut }
+        if gen != f.gen {
+            f.gen = gen
+            if !send_frame(mut c, mut f, std.json.encode(AuthFrame { token: token.clone() })) { return .Dropped }
+        }
+        if f.ready && open != f.thread {
+            if !f.thread.is_empty() {
+                send_frame(mut c, mut f, std.json.encode(Unsub { stream: "events:${f.thread}" }))
+                send_frame(mut c, mut f, std.json.encode(Unsub { stream: "deltas:${f.thread}" }))
+            }
+            if !open.is_empty() && open != NEW {
+                let after = if ev_cursor.is_empty() { Option<str>.None } else { Option<str>.Some(ev_cursor.clone()) }
+                send_frame(mut c, mut f, std.json.encode(Sub { stream: "events:$open", after }))
+                send_frame(mut c, mut f, std.json.encode(Sub { stream: "deltas:$open" }))
+            }
+            f.thread = open.clone()
+            f.block = ""
+            f.asked = false
+        }
+        if f.ready && std.sys.Clock.now() - f.last_send > LIVE_PING_S * SEC {
+            if !send_frame(mut c, mut f, r#"{"t":"ping"}"#) { return .Dropped }
+        }
+
+        let text = match poll(mut c) {
+            .Idle => continue,
+            .Text(t) => t.clone(),
+            .Closed(why) => {
+                std.sys.Stdio.eprintln("ocdesk: live: $why")
+                return if f.ready { .Dropped } else { .NeverReady }
+            }
+        }
+        let frame = std.json.decode<ServerFrame>(text) ?? ServerFrame { t: "?" }
+        if !take_frame(mut hub, mut c, mut f, frame) { return .Dropped }
+    }
+}
+
+/// Applies one server frame; false when the socket should be dropped.
+fn take_frame(mut hub: std.sync.Shared<std.sync.Mutex<Hub>>, mut c: http.WsConn, mut f: Following, frame: ServerFrame) -> bool
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.Stdio } {
+    match frame.t.clone() {
+        "ready" => {
+            f.ready = true
+            f.thread = ""
+            f.block = ""
+            post(mut hub, .Live(true))
+            let cursor = std.sync.Shared.with_mutex(hub, { mut h => h.feed_cursor.clone() })
+            send_frame(mut c, mut f, std.json.encode(Sub { stream: "feed", after: Option<str>.Some(cursor) }))
+        }
+        "feed" => {
+            // Apply only frames that continue from what has been read; otherwise re-read.
+            let from = frame.from.clone() ?? ""
+            let to = frame.to.clone() ?? ""
+            let fits = std.sync.Shared.with_mutex(hub, { mut h =>
+                if h.feed_cursor == from {
+                    if !to.is_empty() { h.feed_cursor = to.clone() }
+                    true
+                } else { false }
+            })
+            if fits {
+                let ch = feed_change(frame_feed(frame.clone()))
+                post(mut hub, .Feed { reset: false, put: ch.put, gone: ch.gone })
+            } else {
+                ask(mut hub, .ReloadFeed)
+            }
+            true
+        }
+        "events" => {
+            if frame.session != f.thread { return true }
+            let to = frame.to.clone() ?? ""
+            if !to.is_empty() {
+                std.sync.Shared.with_mutex(hub, { mut h => h.ev_cursor = move to })
+            }
+            post(mut hub, .Lines { session: frame.session.clone(), replace: false, lines: lines_of(frame.events) })
+            true
+        }
+        "delta" => {
+            if frame.session != f.thread || frame.kind != "message.delta" { return true }
+            let d = std.json.decode<DeltaData>(frame.data) ?? DeltaData {}
+            if frame.whole || frame.offset == 0 {
+                f.block = d.block_id.clone()
+                f.units = utf16_len(d.text)
+                f.asked = false
+            } else if d.block_id == f.block && frame.offset == f.units {
+                f.units += utf16_len(d.text)
+            } else {
+                // Missed part of the block (say, the thread opened mid-reply): ask for it whole.
+                if !f.asked || d.block_id != f.block {
+                    f.block = d.block_id.clone()
+                    f.units = 0
+                    f.asked = true
+                    let ask = std.json.encode(BlockAsk { session: frame.session.clone(), block_id: d.block_id.clone() })
+                    if !send_frame(mut c, mut f, ask) { return false }
+                }
+                return true
+            }
+            post(mut hub, .Delta { session: frame.session.clone(), block: d.block_id, text: d.text, offset: frame.offset, whole: frame.whole || frame.offset == 0 })
+            true
+        }
+        "behind" | "reset" => {
+            if frame.stream == "feed" {
+                ask(mut hub, .ReloadFeed)
+            } else if frame.stream.starts_with("events:") {
+                ask(mut hub, .Open(frame.stream[7..].clone()))
+            }
+            true
+        }
+        "detached" => false,
+        "error" => {
+            std.sys.Stdio.eprintln("ocdesk: live error ${frame.code}: ${frame.message}")
+            true
+        }
+        _ => true,
+    }
+}
+
+enum Polled { Idle, Text(str), Closed(str) }
+
+/// Waits a moment for the next socket event.
+fn poll(mut c: http.WsConn) -> Polled needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } {
+    let r = try c.next_event(http.read_deadline(std.sys.Clock.now(), LIVE_POLL_MS))
+    match move r {
+        .Err(e) => if e is http.WsConnError.Transport(http.FetchError.Timeout { .. }) { Polled.Idle } else { Polled.Closed("$e") },
+        .Ok(got) => match move got {
+            .None => Polled.Closed("socket closed"),
+            .Some(ev) => match move ev {
+                .Message(m) => match move m {
+                    .Text(t) => Polled.Text(t),
+                    .Binary(_) => Polled.Idle,
+                },
+                .Closed(how) => Polled.Closed("closed: $how"),
+                .Opened { .. } => Polled.Idle,
+                .Ping(_) => Polled.Idle,
+                .Pong(_) => Polled.Idle,
+            },
+        },
+    }
+}

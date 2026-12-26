@@ -1,0 +1,396 @@
+// The edge's wire: JSON bodies, ids, PKCE and URL encoding (desktop/AGENTS.md, spec 18, 35, 38).
+// Pure: no I/O here, so every function is testable on its own.
+namespace ocdesk
+
+// ---------------------------------------------------------------------------------------------
+// Auth (desktop/src/main/auth.ts)
+// ---------------------------------------------------------------------------------------------
+
+/// `POST /auth/app/token`'s answer. The refresh token rotates on every use.
+@derive(std.Json)
+pub struct TokenReply {
+    access_token: str,
+    expires_in: u64 = 900,
+    refresh_token: str = "",
+    device_id: str = "",
+}
+
+/// What is kept on disk between runs: never the access token.
+@derive(std.Json)
+pub struct Saved {
+    @std.Json(rename_all: "camelCase") refresh_token: str,
+    device_id: str = "",
+    edge: str = "",
+}
+
+/// URL-safe base64 without padding, as PKCE wants it.
+pub fn b64url(bs: [u8]) -> str {
+    std.enc.base64_str(bs, std.enc.Base64.UrlNoPad)
+}
+
+/// The S256 challenge of a verifier: b64url(sha256(verifier)).
+pub fn pkce_challenge(verifier: str) -> str {
+    let h = std.crypto.Sha256.new()
+    h.update(std.bytes.of_str(verifier))
+    b64url(h.finish())
+}
+
+/// `a=b&c=d`, each value encoded for a query or a form body.
+pub fn form(pairs: [(str, str)]) -> str {
+    let s = ""
+    for i in 0..pairs.len {
+        if i > 0 { s.push("&") }
+        s.push(pairs[i].0)
+        s.push("=")
+        std.url.encode_component(mut s, pairs[i].1)
+    }
+    s
+}
+
+/// The browser's sign-in page.
+pub fn authorize_url(edge: str, redirect: str, challenge: str, state: str, device: str) -> str {
+    let q = form([
+        ("response_type", "code"),
+        ("redirect_uri", redirect.clone()),
+        ("code_challenge", challenge.clone()),
+        ("code_challenge_method", "S256"),
+        ("state", state.clone()),
+        ("device_name", device.clone()),
+    ])
+    "$edge/auth/app/authorize?$q"
+}
+
+/// What the loopback listener heard: the code, or why there is none.
+pub enum Callback {
+    Code(str),
+    Refused(str),
+    Ignore,
+}
+
+/// Reads the request line of a loopback hit, `GET /callback?code=…&state=… HTTP/1.1`.
+/// A request for anything but `/callback` (a favicon) is ignored; a wrong `state` is refused.
+pub fn parse_callback(head: str, state: str) -> Callback {
+    let line = first_line(head)
+    let parts = line.split(" ")
+    if parts.len() < 2 || parts[0] != "GET" { return .Ignore }
+    let target = parts[1]
+    let path_end = target.find("?") ?? target.len()
+    if target[0..path_end] != "/callback" { return .Ignore }
+    let query = if path_end < target.len() { target[path_end + 1..target.len()] } else { "" }
+    let code = query_param(query, "code")
+    let got_state = query_param(query, "state")
+    let error = query_param(query, "error")
+    if error is .Some(e) { return .Refused(e) }
+    if !(got_state is .Some(s) && s == state) { return .Refused("state mismatch") }
+    match code {
+        .Some(c) if !c.is_empty() => .Code(c),
+        _ => .Refused("no code"),
+    }
+}
+
+priv fn first_line(s: str) -> str {
+    let end = s.find("\r\n") ?? (s.find("\n") ?? s.len())
+    s[0..end].clone()
+}
+
+/// The decoded value of `key` in a query string, if present.
+pub fn query_param(query: str, key: str) -> Option<str> {
+    for kv in query.split("&") {
+        let eq = kv.find("=") ?? kv.len()
+        if kv[0..eq] == key {
+            let raw = if eq < kv.len() { kv[eq + 1..kv.len()] } else { "" }
+            let out = ""
+            let ok = try { std.url.decode_component(raw, mut out)?; true } catch { std.Malformed { .. } => false }
+            if ok { return .Some(out) }
+            return .None
+        }
+    }
+    .None
+}
+
+// ---------------------------------------------------------------------------------------------
+// Ids (sdks/typescript/src/computer/ids.ts): Crockford base32, lowercase.
+// ---------------------------------------------------------------------------------------------
+
+pub const CROCKFORD: str = "0123456789abcdefghjkmnpqrstvwxyz"
+
+/// `prefix` then one Crockford letter per random byte (the low five bits of each).
+pub fn crockford_id(prefix: str, bytes: [u8]) -> str {
+    let s = prefix.clone()
+    for b in bytes {
+        let i = (b % 32u8).to_u64()
+        s.push(CROCKFORD[i..i + 1])
+    }
+    s
+}
+
+// ---------------------------------------------------------------------------------------------
+// Feed (GET /feed, the `feed` socket stream)
+// ---------------------------------------------------------------------------------------------
+
+/// One row of any kind, kept as its JSON until its kind is known.
+@derive(std.Json)
+@std.Json(transparent)
+pub struct RawJson {
+    @std.Json(raw) text: str,
+}
+
+@derive(std.Json)
+pub struct RowHead {
+    kind: str = "",
+    id: str = "",
+}
+
+@derive(std.Json)
+pub struct PageInfo {
+    summary: Option<str> = .None,
+}
+
+/// The fields of a session row this client shows.
+@derive(std.Json)
+pub struct SessionRow {
+    @std.Json(rename_all: "camelCase") id: str,
+    title: str = "",
+    agent_title: Option<str> = .None,
+    status: str = "",
+    archived: bool = false,
+    last_active_at: str = "",
+    last_text: Option<str> = .None,
+    parent_session: Option<str> = .None,
+    done_at: Option<str> = .None,
+    page: Option<PageInfo> = .None,
+}
+
+@derive(std.Json)
+pub struct Gone {
+    kind: str = "",
+    id: str = "",
+}
+
+/// A page of `GET /feed` or a `{t:"feed"}` frame (the frame has no `more`).
+@derive(std.Json)
+pub struct FeedPage {
+    from: Option<str> = .None,
+    to: Option<str> = .None,
+    more: bool = false,
+    rows: Vec<RawJson> = [],
+    gone: Vec<Gone> = [],
+}
+
+/// The edge's error body, `{error:{code,cursor?,message?}}`.
+@derive(std.Json)
+pub struct ErrorBody {
+    error: ErrorInfo = ErrorInfo {},
+}
+
+@derive(std.Json)
+pub struct ErrorInfo {
+    code: str = "",
+    message: Option<str> = .None,
+    cursor: Option<str> = .None,
+}
+
+/// What a feed page changes: sessions put, sessions gone.
+pub struct FeedChange {
+    put: Vec<SessionRow> = [],
+    gone: Vec<str> = [],
+}
+
+/// The sessions of a feed page; rows of other kinds and rows that fail to read are skipped.
+pub fn feed_change(p: FeedPage) -> FeedChange {
+    let c = FeedChange {}
+    for r in p.rows {
+        let head = try { std.json.decode<RowHead>(r.text)? } catch { std.json.Bad { .. } => RowHead {} }
+        if head.kind != "session" { continue }
+        let row = try { Option<SessionRow>.Some(std.json.decode<SessionRow>(r.text)?) } catch { std.json.Bad { .. } => Option<SessionRow>.None }
+        if move row is .Some(s) { c.put.push(move s) }
+    }
+    for g in p.gone {
+        if g.kind == "session" { c.gone.push(g.id.clone()) }
+    }
+    c
+}
+
+pub const FEED_KINDS: str = "session,need,note,result,proposal,doc,read,pref,machine,op"
+
+// ---------------------------------------------------------------------------------------------
+// Events (GET /sessions/{id}/events, the `events:<cs>` stream)
+// ---------------------------------------------------------------------------------------------
+
+@derive(std.Json)
+pub struct Actor {
+    via: Option<str> = .None,
+    name: Option<str> = .None,
+}
+
+@derive(std.Json)
+pub struct ApiEvent {
+    @std.Json(rename_all: "camelCase") id: str = "",
+    seq: u64 = 0,
+    created_at: str = "",
+    turn_id: Option<str> = .None,
+    @std.Json(rename: "type") kind: str = "",
+    actor: Option<Actor> = .None,
+    @std.Json(raw) data: str = "null",
+}
+
+@derive(std.Json)
+pub struct EventPage {
+    @std.Json(rename_all: "camelCase") events: Vec<ApiEvent> = [],
+    has_more: bool = false,
+    cursor: Option<str> = .None,
+}
+
+@derive(std.Json)
+pub struct ReceivedData {
+    @std.Json(raw) input: str = "null",
+}
+
+@derive(std.Json)
+pub struct CompletedData {
+    @std.Json(rename_all: "camelCase") text: Option<str> = .None,
+    parent_call_id: Option<str> = .None,
+}
+
+@derive(Copy, Eq) pub enum Who { Person, Agent, Muted }
+
+/// One line of a thread as this client shows it.
+pub struct Line {
+    seq: u64 = 0,
+    who: Who = .Agent,
+    text: str = "",
+}
+
+/// The line an event shows, if it shows one: what a person sent and what the agent said.
+pub fn line_of(e: ApiEvent) -> Option<Line> {
+    if e.kind == "message.received" {
+        let via = match e.actor { .Some(a) => a.via ?? "", .None => "" }
+        if via == "platform" { return .None }
+        let d = try { std.json.decode<ReceivedData>(e.data)? } catch { std.json.Bad { .. } => ReceivedData {} }
+        let text = show_json_text(d.input)
+        if text.is_empty() { return .None }
+        let who: Who = if via == "agent" { .Muted } else { .Person }
+        return .Some(Line { seq: e.seq, who, text })
+    }
+    if e.kind == "message.completed" {
+        let d = try { std.json.decode<CompletedData>(e.data)? } catch { std.json.Bad { .. } => CompletedData {} }
+        if d.parent_call_id is .Some(_) { return .None }
+        let text = d.text ?? ""
+        if text.is_empty() { return .None }
+        return .Some(Line { seq: e.seq, who: .Agent, text })
+    }
+    .None
+}
+
+/// A JSON string's text; any other JSON value as written; `null` as nothing.
+pub fn show_json_text(raw: str) -> str {
+    if raw == "null" { return "" }
+    try { std.json.decode<str>(raw)? } catch { std.json.Bad { .. } => raw.clone() }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Writes
+// ---------------------------------------------------------------------------------------------
+
+@derive(std.Json)
+pub struct TurnBody {
+    id: str,
+    input: str,
+}
+
+@derive(std.Json)
+pub struct CreateBody {
+    @std.Json(rename_all: "camelCase") id: str,
+    input: str,
+    turn_id: str,
+}
+
+// ---------------------------------------------------------------------------------------------
+// The socket (sdks/typescript/src/computer/socket-frames.ts)
+// ---------------------------------------------------------------------------------------------
+
+@derive(std.Json)
+pub struct Hello {
+    t: str = "hello",
+    protocol: u64 = 1,
+    things: bool = true,
+}
+
+@derive(std.Json)
+pub struct Sub {
+    t: str = "sub",
+    stream: str,
+    @std.Json(omit_empty) after: Option<str> = .None,
+    @std.Json(omit_empty) kinds: Vec<str> = [],
+}
+
+/// Asks for a block's text so far, when a delta's `offset` is not what this client holds.
+@derive(std.Json)
+pub struct BlockAsk {
+    t: str = "block",
+    session: str,
+    @std.Json(rename: "blockId") block_id: str,
+}
+
+/// The length of `s` in UTF-16 code units (a JavaScript string's `length`), which is how a
+/// delta's `offset` counts.
+pub fn utf16_len(s: str) -> u64 {
+    let b = std.bytes.of_str(s)
+    let v = b.view_of()
+    let n = 0u64
+    for i in 0..v.len {
+        let c = v[i]
+        if (c & 0xC0u8) != 0x80u8 { n += 1u64 }
+        if c >= 0xF0u8 { n += 1u64 }
+    }
+    n
+}
+
+@derive(std.Json)
+pub struct Unsub {
+    t: str = "unsub",
+    stream: str,
+}
+
+@derive(std.Json)
+pub struct AuthFrame {
+    t: str = "auth",
+    token: str,
+}
+
+/// Every server frame's fields this client reads, flat: which ones are set depends on `t`.
+@derive(std.Json)
+pub struct ServerFrame {
+    t: str = "",
+    // feed
+    from: Option<str> = .None,
+    to: Option<str> = .None,
+    rows: Vec<RawJson> = [],
+    gone: Vec<Gone> = [],
+    // events, delta
+    session: str = "",
+    events: Vec<ApiEvent> = [],
+    @std.Json(rename: "type") kind: str = "",
+    @std.Json(rename: "turnId") turn_id: str = "",
+    @std.Json(raw) data: str = "null",
+    offset: u64 = 0,
+    whole: bool = false,
+    // behind, reset, detached, error
+    stream: str = "",
+    head: Option<str> = .None,
+    cursor: Option<str> = .None,
+    code: str = "",
+    message: str = "",
+}
+
+@derive(std.Json)
+pub struct DeltaData {
+    @std.Json(rename_all: "camelCase") block_id: str = "",
+    text: str = "",
+}
+
+/// A feed frame as a feed page, for `feed_change`.
+pub fn frame_feed(move f: ServerFrame) -> FeedPage {
+    let ServerFrame { from, to, rows, gone, .. } = move f
+    FeedPage { from, to, more: false, rows, gone }
+}
