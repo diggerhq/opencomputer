@@ -147,6 +147,13 @@ describe("one run for one slot", () => {
       expect(w.turns()).toHaveLength(1);
     }));
 
+  it("records every slot it was down for, however many", () =>
+    world((w) => {
+      const s = w.set();
+      w.tick(NINE + 70 * HOUR);
+      expect(w.sql.exec("SELECT id FROM schedule_run WHERE schedule_id = ? AND status = 'missed'", s.id)).toHaveLength(70);
+    }));
+
   it("skips a slot while the last run is under way", () =>
     world((w) => {
       const s = w.set();
@@ -383,13 +390,19 @@ describe("runs that fail, or never end", () => {
   it("pauses what fills a thread nobody writes in, and a person's Resume counts as one attending", () =>
     world((w) => {
       const s = w.set();
+      const attended = () => w.sql.exec("SELECT call FROM _owed WHERE call = 'SessionLog.attended'").length;
+      const before = attended();
       transact(w.sql, w.now, (tx) => expect(unattended(tx, T)).toBe(true));
       expect(w.schedule(s.id)).toMatchObject({ status: "paused", statusReason: "unattended" });
       w.ok(A, "schedule.change", { sid: T, scheduleId: s.id, status: "active" });
-      expect(w.sql.exec("SELECT call FROM _owed WHERE call = 'SessionLog.attended'")).toHaveLength(1);
+      expect(attended()).toBe(before + 1);
       // So does Run now, though the run is another thread's.
       w.ok(A, "schedule.fire", { sid: T, scheduleId: s.id });
-      expect(w.sql.exec("SELECT call FROM _owed WHERE call = 'SessionLog.attended'")).toHaveLength(2);
+      expect(attended()).toBe(before + 2);
+      // And Resume of one that was paused for something else.
+      w.ok(A, "schedule.change", { sid: T, scheduleId: s.id, status: "paused" });
+      w.ok(A, "schedule.change", { sid: T, scheduleId: s.id, status: "active" });
+      expect(attended()).toBe(before + 3);
     }));
 
   it("runs nothing as someone who left, whatever makes it active, until they are back", () =>
@@ -425,6 +438,34 @@ describe("who changes a schedule, and what a thread's Done does to it", () => {
       expect(reason(w.send(A, "schedule.set", { sid: T, when: { type: "cron", cron: "0 9 * * *", timezone: "UTC" }, input: "x", action: { type: "turn" } }))).toBe("done");
       w.ok(A, "undo", { opId: done.opId });
       expect(w.schedule(s.id)).toMatchObject({ status: "active", nextAt: new Date(NINE).toISOString() });
+    }));
+
+  it("stays ended when its Undo comes to a thread that is Done since", () =>
+    world((w) => {
+      const s = w.set();
+      const ended = w.send(A, "schedule.end", { sid: T, scheduleId: s.id }) as { opId: string };
+      w.ok(A, "thread.done", { sid: T });
+      w.ok(A, "undo", { opId: ended.opId });
+      expect(w.schedule(s.id)).toMatchObject({ status: "ended", nextAt: null });
+    }));
+
+  it("is not back by Undo where its thread has as many as it may", () =>
+    world((w) => {
+      const s = w.set();
+      const ended = w.send(A, "schedule.end", { sid: T, scheduleId: s.id }) as { opId: string };
+      for (let i = 0; i < SCHEDULES_MAX; i++) w.set({ input: `n${i}` });
+      expect(reason(w.send(A, "undo", { opId: ended.opId }))).toBe("schedule_limit");
+      expect(w.schedule(s.id).status).toBe("ended");
+    }));
+
+  it("runs at most three at once, asked for or not, and not for an agent once a person paused it", () =>
+    world((w) => {
+      const s = w.set();
+      const fire = (p = A) => reason(w.send(p, "schedule.fire", { sid: T, scheduleId: s.id }));
+      w.ok(A, "schedule.change", { sid: T, scheduleId: s.id, status: "paused" });
+      expect(fire(agent(T))).toBe("user_set");
+      expect([fire(), fire(), fire()]).toEqual([undefined, undefined, undefined]);
+      expect(fire()).toBe("too_many_runs");
     }));
 
   it("keeps a person's words from an agent, which may still pause it; a run may stop it and set none", () =>

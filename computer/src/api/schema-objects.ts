@@ -399,7 +399,7 @@ export const ApiError = Schema.Struct({
     'queue_full', 'path_exists', 'feature_unavailable', 'computer_not_set_up', 'too_large',
     'upgrade_required', 'rate_limited', 'internal', 'computer_unavailable', 'unavailable', 'terminal_not_found',
     'too_far_behind', 'too_many_terminals', 'subagent_not_found', 'subagent_ended',
-    'schedule_not_found', 'run_not_found', 'schedule_ended', 'schedule_limit', 'too_frequent', 'too_deep', 'session_done', 'user_set', 'in_run',
+    'schedule_not_found', 'run_not_found', 'schedule_ended', 'schedule_limit', 'too_frequent', 'too_deep', 'session_done', 'user_set', 'in_run', 'too_many_runs',
   ]),
   message: Schema.String,
   status: Schema.optionalKey(Schema.Int),

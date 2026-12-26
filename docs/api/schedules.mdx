@@ -58,7 +58,7 @@ It is `null` when a person or an agent paused or ended it; `statusBy` says who.
 
 ## Runs
 
-`schedules.runs.create` (`POST /sessions/{id}/schedules/{scheduleId}/runs`) runs a schedule now, also when it is paused, and does not move its next time. `schedules.runs.list` lists runs, newest first; `schedules.runs.get` reads one.
+`schedules.runs.create` (`POST /sessions/{id}/schedules/{scheduleId}/runs`) runs a schedule now, also when it is paused, and does not move its next time. At most 3 runs of a schedule are under way at once. `schedules.runs.list` lists runs, newest first; `schedules.runs.get` reads one.
 
 | `status` | Meaning |
 | --- | --- |
@@ -86,8 +86,9 @@ Whoever can see the session reads its schedules with `sessions:read`; whoever ma
 | `409 too_deep` | `action` is `session` and the session is already as deep under others as sessions go |
 | `409 session_done` | The session is done |
 | `409 schedule_ended` | The schedule has ended |
-| `409 user_set` | An agent changing what a person set |
+| `409 user_set` | An agent changing what a person set, or running or resuming what a person paused |
 | `409 in_run` | The agent of a run setting a schedule |
+| `409 too_many_runs` | Running it now while 3 of its runs have not ended |
 
 ## Follow
 

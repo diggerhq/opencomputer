@@ -5,11 +5,13 @@ import { Select } from '@/components/form'
 import { cn } from '@/lib/utils'
 import { useLast, usePull, useS, useSurface } from '../hooks'
 import { useIsPhone } from '../phone/context'
-import { broken, daysInRange, foldQuiet, localZone, moment, nextInWords, nextTimes, runAt, runInWords, tooOften, whenFromWords, whenInWords } from '../store/schedule-words'
+import { broken, daysInRange, END_EXAMPLES, endFromWords, endInWords, foldQuiet, localZone, moment, nextInWords, nextTimes, over, runAt, runInWords, tooOften, WHEN_EXAMPLES, whenFromWords, whenInWords } from '../store/schedule-words'
 import { reportOf } from '../store/views'
 import { I } from './icons'
 import { TitleMk } from './Mark'
 import { oneLayer } from './one-layer'
+import { usePress } from './press'
+import { Tip } from './Tip'
 
 // A thread's schedules in its side column (design 027 4.2): a row for each, and one opened, whose
 // fields are edited where they stand.
@@ -31,44 +33,100 @@ export function ScheduleLine({ s, className }: { s: ScheduleRow; className: stri
   )
 }
 
-const FIELD = 'flex w-full items-baseline gap-3 rounded-md px-2 py-1.5 text-left text-sm phone:min-h-11'
-const INPUT = 'bg-background focus-visible:focus-ring -mx-1.5 -my-0.5 w-full min-w-0 rounded-md border px-1.5 py-0.5 text-sm outline-none'
+// Label and value on one line, the value's text on one edge down the panel, edited or not.
+const FIELD = 'flex w-full items-baseline gap-3 rounded-md px-2 py-2 text-left text-sm phone:min-h-11 phone:py-2.5'
+const PRESSED = 'hover:bg-row-hover has-[[data-edit]:focus-visible]:bg-row-hover'
+// Its frame stands around that text, so nothing moves when it opens.
+const INPUT = 'bg-background focus-visible:focus-ring -mx-2 -my-1.5 w-[calc(100%+1rem)] min-w-0 rounded-md border px-[calc(0.5rem-1px)] py-[calc(0.375rem-1px)] text-sm outline-none'
 
-const Label = ({ children }: { children: ReactNode }) => <span className="text-muted-foreground w-14 flex-none text-xs">{children}</span>
+const Label = ({ children }: { children: ReactNode }) => <span className="text-muted-foreground w-13 flex-none text-xs">{children}</span>
+const Under = ({ children, bad }: { children: ReactNode; bad?: boolean }) => (
+  <span className={cn('mt-1 block text-xs', bad ? 'text-status-error' : 'text-muted-foreground')}>{children}</span>
+)
+
+// What can be written in a field, to be read or pressed. The keyboard stays in the field: leaving it would save.
+function Examples({ of, note, pick }: { of: string[]; note?: string; pick: (text: string) => void }) {
+  return (
+    <div className="mt-2.5 text-xs">
+      <p className="text-muted-foreground mb-0.5">You can write</p>
+      {of.map((x) => (
+        <button
+          key={x}
+          type="button"
+          tabIndex={-1}
+          className="hover:bg-hover -mx-2 block w-[calc(100%+1rem)] rounded-md px-2 py-1 text-left phone:py-2.5"
+          onMouseDown={(e) => e.preventDefault()}
+          onClick={() => pick(x)}
+        >
+          {x}
+        </button>
+      ))}
+      {note && <p className="text-muted-foreground mt-1 leading-relaxed text-pretty">{note}</p>}
+    </div>
+  )
+}
+
+type Help = {
+  examples: string[]
+  note?: string
+  /** What the words come to, or why they are not taken. */
+  read: (text: string) => { ok: boolean; says: ReactNode }
+}
 
 // A field that is text until it is pressed. Enter or leaving it saves, Escape does not; what `save`
-// refuses stays open to be put right, or is dropped on leaving.
-function TextField(props: { label: string; value: string; long?: boolean; max?: number; save: (text: string) => boolean; under?: (text: string) => ReactNode }) {
+// refuses stays open to be put right, or is dropped on leaving. `help`: one whose words are read,
+// which says what it can read to who presses it, or the mark at its end.
+function TextField(props: { label: string; value: string; long?: boolean; max?: number; save: (text: string) => boolean; under?: ReactNode; help?: Help }) {
   const [text, setText] = useState<string | null>(null)
+  // Enter was pressed on words that are not taken: until then they may just not be finished.
+  const [refused, setRefused] = useState(false)
   const dropped = useRef(false)
   const close = () => setText(null)
+  const write = (to: string) => {
+    setRefused(false)
+    setText(to)
+  }
+  const open = () => {
+    dropped.current = false
+    write(props.value)
+  }
   if (text === null)
     return (
-      <button
-        type="button"
-        className={cn(FIELD, 'hover:bg-row-hover focus-visible:bg-row-hover outline-none')}
-        onClick={() => {
-          dropped.current = false
-          setText(props.value)
-        }}
-      >
+      <div className={cn(FIELD, PRESSED, 'relative')}>
         <Label>{props.label}</Label>
-        <span className={cn('min-w-0 flex-1', props.long && 'leading-relaxed break-words whitespace-pre-wrap')}>{props.value}</span>
-      </button>
+        <span className="min-w-0 flex-1">
+          {/* All of the row opens it. */}
+          <button type="button" data-edit="" aria-label={`${props.label}: ${props.value}`} className={cn('block w-full text-left outline-none after:absolute after:inset-0', props.long && 'leading-relaxed')} onClick={open}>
+            <span className={cn(props.long && 'line-clamp-6 break-words whitespace-pre-wrap')}>{props.value}</span>
+          </button>
+          {props.under}
+        </span>
+        {props.help && (
+          <Tip label="What you can write">
+            <button type="button" aria-label={`${props.label}: what you can write`} className="text-faint hover:text-foreground focus-visible:focus-ring relative flex h-lh flex-none items-center self-start rounded-sm outline-none after:absolute after:-inset-2 phone:after:-inset-3.5 [&_svg]:size-3.5" onClick={open}>
+              {I.help}
+            </button>
+          </Tip>
+        )}
+      </div>
     )
-  const done = () => text === props.value || text.trim() === props.value || props.save(text.trim())
+  const same = text === props.value || text.trim() === props.value
+  const done = () => same || props.save(text.trim())
+  const read = props.help && !same && text.trim() ? props.help.read(text) : null
   const field = {
     className: cn(INPUT, props.long && 'field-sizing-content min-h-20 resize-none leading-relaxed'),
     'aria-label': props.label,
-    // Pressed to be edited: the keyboard goes where the person looked.
+    // Pressed to be edited: the keyboard goes where the person looked, and words that are read are written anew.
     autoFocus: true,
+    onFocus: (e: { target: { select: () => void } }) => props.help && e.target.select(),
     value: text,
     maxLength: props.max,
-    onChange: (e: { target: { value: string } }) => setText(e.target.value),
+    onChange: (e: { target: { value: string } }) => write(e.target.value),
     onKeyDown: (e: KeyboardEvent) => {
       if (e.key !== 'Enter' || e.shiftKey || e.nativeEvent.isComposing) return
       e.preventDefault()
       if (done()) close()
+      else setRefused(true)
     },
     // On the way down: the surface's own Escape leaves the field, which would save it.
     onKeyDownCapture: (e: KeyboardEvent) => {
@@ -82,120 +140,118 @@ function TextField(props: { label: string; value: string; long?: boolean; max?: 
   return (
     <div className={FIELD}>
       <Label>{props.label}</Label>
-      <span className="min-w-0 flex-1">
+      <div className="min-w-0 flex-1">
         {props.long ? <textarea {...field} /> : <input type="text" {...field} />}
-        {props.under?.(text)}
-      </span>
+        {props.help && (
+          <>
+            <div role="status" className="mt-3">
+              {read ? <Under bad={!read.ok && refused}>{read.says}</Under> : props.under}
+            </div>
+            <Examples of={props.help.examples} note={props.help.note} pick={write} />
+          </>
+        )}
+      </div>
     </div>
   )
 }
 
-function Times({ text, was, zone }: { text: string; was: string; zone: string }) {
-  if (text.trim() === was) return null
-  const when = whenFromWords(text, zone)
-  const often = !!when && tooOften(when)
-  return (
-    <span className={cn('mt-1.5 block text-xs', when && !often ? 'text-muted-foreground' : 'text-status-error')} role="status">
-      {when?.type === 'cron' && !often && when.timezone !== localZone() && <span className="block">In {when.timezone}. In your time:</span>}
-      {often
-        ? 'It can run at most every 15 minutes.'
-        : when
-        ? nextTimes(when, 3).map((t) => (
-            <span key={t} className="block tabular-nums">
-              {moment(t)}
-            </span>
-          ))
-        : 'Not a time I can read. Try “weekdays at 9:00”.'}
+const Still = ({ label, value, under }: { label: string; value: string; under?: ReactNode }) => (
+  <div className={FIELD}>
+    <Label>{label}</Label>
+    <span className="min-w-0 flex-1">
+      {value}
+      {under}
     </span>
+  </div>
+)
+
+function When({ s }: { s: ScheduleRow }) {
+  const surface = useSurface()
+  const words = whenInWords(s.when, usePull(s))
+  const next = nextInWords(s, surface.me)
+  const waits = s.status === 'active' && s.nextAt
+  // One moment says it all already.
+  const under = waits && s.when.type === 'at' ? null : <Under bad={broken(s) && s.status === 'paused'}>{waits ? `Next: ${next}` : next}</Under>
+  // Its own zone, which its words name when it is not the reader's.
+  const zone = s.when.type === 'cron' ? s.when.timezone : localZone()
+  if (s.when.type === 'event') return <Still label="When" value={words} under={under} />
+  return (
+    <TextField
+      label="When"
+      value={words}
+      under={under}
+      help={{
+        examples: WHEN_EXAMPLES,
+        note: 'Also a cron line, and a time zone at the end: (Europe/London).',
+        read: (text) => {
+          const when = whenFromWords(text, zone)
+          if (!when) return { ok: false, says: 'Not a time I can read' }
+          if (tooOften(when)) return { ok: false, says: 'It can run at most every 15 minutes' }
+          return {
+            ok: true,
+            says: (
+              <>
+                {when.type === 'cron' && when.timezone !== localZone() && <span className="block">In {when.timezone}. In your time:</span>}
+                {nextTimes(when, 3).map((t, i) => (
+                  <span key={t} className="block tabular-nums">
+                    {i ? 'Then' : 'Next'}: {moment(t)}
+                  </span>
+                ))}
+              </>
+            ),
+          }
+        },
+      }}
+      save={(text) => {
+        const when = whenFromWords(text, zone)
+        if (!when || tooOften(when)) return false
+        surface.changeSchedule(s, { when })
+        return true
+      }}
+    />
   )
 }
 
 // Until when it repeats: a day, or never.
 function Ends({ s }: { s: ScheduleRow }) {
   const surface = useSurface()
-  const [open, setOpen] = useState(false)
-  if (s.when.type !== 'cron')
-    return (
-      <div className={FIELD}>
-        <Label>Ends</Label>
-        <span>After it runs</span>
-      </div>
-    )
-  const day = s.endsAt ? new Date(s.endsAt) : null
-  const iso = day ? `${day.getFullYear()}-${String(day.getMonth() + 1).padStart(2, '0')}-${String(day.getDate()).padStart(2, '0')}` : ''
-  const set = (endsAt: string | null) => {
-    if (endsAt !== s.endsAt) surface.changeSchedule(s, { endsAt })
-    setOpen(false)
-  }
-  if (!open)
-    return (
-      <button type="button" className={cn(FIELD, 'hover:bg-row-hover focus-visible:bg-row-hover outline-none')} onClick={() => setOpen(true)}>
-        <Label>Ends</Label>
-        <span>{s.endsAt ? moment(s.endsAt) : 'Never'}</span>
-      </button>
-    )
+  if (s.when.type !== 'cron') return <Still label="Ends" value="After it runs" />
+  const tooSoon = (endsAt: string | null) => over({ when: s.when, endsAt }, null)
   return (
-    <div className={cn(FIELD, 'items-center')}>
-      <Label>Ends</Label>
-      <input
-        type="date"
-        aria-label="Ends"
-        // eslint-disable-next-line jsx-a11y/no-autofocus
-        autoFocus
-        className={cn(INPUT, 'w-auto')}
-        defaultValue={iso}
-        onKeyDown={(e) => {
-          if (e.key === 'Enter') e.currentTarget.blur()
-        }}
-        onBlur={(e) => {
-          // "Never" is pressed: it says what to do.
-          if (e.relatedTarget instanceof HTMLElement && e.relatedTarget.dataset.never !== undefined) return
-          const v = e.currentTarget.value
-          // The whole of that day is in it.
-          set(v && v !== iso ? new Date(`${v}T23:59:59`).toISOString() : s.endsAt)
-        }}
-      />
-      {s.endsAt && (
-        // Safari does not focus a pressed button, and the date would be saved first.
-        <Button size="xs" variant="ghost" data-never="" onMouseDown={(e) => e.preventDefault()} onClick={() => set(null)}>
-          Never
-        </Button>
-      )}
-    </div>
+    <TextField
+      label="Ends"
+      value={endInWords(s.endsAt)}
+      help={{
+        examples: END_EXAMPLES,
+        read: (text) => {
+          const at = endFromWords(text)
+          if (at === undefined) return { ok: false, says: 'Not a day I can read' }
+          return tooSoon(at) ? { ok: false, says: 'It would end before it runs' } : { ok: true, says: at ? `The last day: ${endInWords(at)}` : 'It goes on until it is stopped' }
+        },
+      }}
+      save={(text) => {
+        const endsAt = endFromWords(text)
+        if (endsAt === undefined || tooSoon(endsAt)) return false
+        if (endsAt !== s.endsAt) surface.changeSchedule(s, { endsAt })
+        return true
+      }}
+    />
   )
 }
 
 export function SchedulePanel({ s }: { s: ScheduleRow }) {
   const surface = useSurface()
-  const phone = useIsPhone()
-  const pull = usePull(s)
-  const words = whenInWords(s.when, pull)
+  const press = usePress()
   const paused = s.status === 'paused'
-  const size = phone ? 'default' : 'xs'
   const [starting, setStarting] = useState(false)
-  // Its own zone, which its words name when it is not the reader's.
-  const zone = s.when.type === 'cron' ? s.when.timezone : localZone()
+  const run = () => {
+    setStarting(true)
+    void surface.runSchedule(s).then(() => setStarting(false))
+  }
   return (
     <div className="flex-1 overflow-y-auto px-2.5 pb-4">
       <div className="flex flex-col pt-1">
-        {s.when.type === 'event' ? (
-          <div className={FIELD}>
-            <Label>When</Label>
-            <span>{words}</span>
-          </div>
-        ) : (
-          <TextField
-            label="When"
-            value={words}
-            under={(text) => <Times text={text} was={words} zone={zone} />}
-            save={(text) => {
-              const when = whenFromWords(text, zone)
-              if (!when || tooOften(when)) return false
-              surface.changeSchedule(s, { when })
-              return true
-            }}
-          />
-        )}
+        <When s={s} />
         <TextField
           label="Do"
           long
@@ -206,7 +262,7 @@ export function SchedulePanel({ s }: { s: ScheduleRow }) {
             return !!input
           }}
         />
-        <div className={cn(FIELD, 'items-center')}>
+        <div className={cn(FIELD, PRESSED)}>
           <Label>Runs in</Label>
           <Select
             value={s.action.type}
@@ -215,27 +271,28 @@ export function SchedulePanel({ s }: { s: ScheduleRow }) {
               { value: 'session', label: 'A new thread each time' },
               { value: 'turn', label: 'This thread' },
             ]}
-            className="hover:bg-hover -mx-1.5 -my-0.5 h-7 w-auto border-transparent px-1.5"
+            className="h-auto min-w-0 flex-1 rounded-sm border-0 p-0"
             onEscapeKeyDown={oneLayer}
           />
         </div>
         <Ends s={s} />
-        <div className={FIELD}>
-          <Label>Next</Label>
-          <span className={cn(broken(s) && paused && 'text-status-error')}>{nextInWords(s, surface.me)}</span>
-        </div>
       </div>
-      <div className="flex items-center gap-1.5 px-2 pt-3 pb-1">
-        <Button size={size} variant="outline" disabled={starting} onClick={() => {
-          setStarting(true)
-          void surface.runSchedule(s).then(() => setStarting(false))
-        }}>
+      {/* As under a question: the one most likely wanted is tinted, and ending it stands apart. */}
+      <div className="flex items-center gap-2 px-2 pt-4 pb-2">
+        {paused && (
+          <Button size="choice" variant="secondary" onClick={() => press(() => surface.changeSchedule(s, { status: 'active' }))}>
+            Resume
+          </Button>
+        )}
+        <Button size="choice" variant="outline" disabled={starting} onClick={() => press(run)}>
           Run now
         </Button>
-        <Button size={size} variant="outline" onClick={() => surface.changeSchedule(s, { status: paused ? 'active' : 'paused' })}>
-          {paused ? 'Resume' : 'Pause'}
-        </Button>
-        <Button size={size} variant="ghost" className="text-muted-foreground" onClick={() => surface.stopSchedule(s)}>
+        {!paused && (
+          <Button size="choice" variant="outline" onClick={() => press(() => surface.changeSchedule(s, { status: 'paused' }))}>
+            Pause
+          </Button>
+        )}
+        <Button size="choice" variant="ghost" className="-mr-3.5 ml-auto" onClick={() => press(() => surface.stopSchedule(s))}>
           Stop
         </Button>
       </div>
@@ -249,20 +306,22 @@ const RUN =
 
 function Runs({ s }: { s: ScheduleRow }) {
   const surface = useSurface()
-  const [runs, setRuns] = useState<ScheduleRun[] | null>(null)
-  const [cursor, setCursor] = useState<string | null>(null)
+  const [{ runs, cursor }, setRead] = useState<{ runs: ScheduleRun[] | null; cursor: string | null }>({ runs: null, cursor: null })
   // Which read failed, to be tried again: the first page, or an earlier one.
   const [failed, setFailed] = useState<'first' | 'more' | null>(null)
-  // Read again when the last run is another, or came to something.
-  const last = s.lastRun ? `${s.lastRun.id}:${s.lastRun.status}` : ''
+  // Read again when the last run is another, or came to something, or a time went by, which may have been skipped.
+  const last = `${s.lastRun?.id}:${s.lastRun?.status}:${s.nextAt}`
   const [tries, setTries] = useState(0)
   useEffect(() => {
     let gone = false
     surface.scheduleRuns(s).then(
       (page) => {
         if (gone) return
-        setRuns(page.runs)
-        setCursor(page.nextCursor)
+        // Earlier ones that were asked for stay, unless there is a gap to them.
+        setRead((have) => {
+          const met = have.runs?.some((h) => page.runs.some((r) => r.id === h.id))
+          return met ? { runs: [...page.runs, ...have.runs!.filter((h) => !page.runs.some((r) => r.id === h.id))], cursor: have.cursor } : { runs: page.runs, cursor: page.nextCursor }
+        })
         setFailed(null)
       },
       () => !gone && setFailed('first'),
@@ -276,8 +335,7 @@ function Runs({ s }: { s: ScheduleRow }) {
   const more = async () => {
     try {
       const page = await surface.scheduleRuns(s, cursor)
-      setRuns((have) => [...(have ?? []), ...page.runs.filter((r) => !have?.some((h) => h.id === r.id))])
-      setCursor(page.nextCursor)
+      setRead((have) => ({ runs: [...(have.runs ?? []), ...page.runs.filter((r) => !have.runs?.some((h) => h.id === r.id))], cursor: page.nextCursor }))
       setFailed(null)
     } catch {
       setFailed('more')

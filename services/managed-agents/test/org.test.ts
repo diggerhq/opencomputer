@@ -907,7 +907,7 @@ describe("Org: wakes and the Slack echo (spec 40.6)", () => {
       expect(wakeRows()).toEqual([]);
       await org.acceptSummary(pub(thread, 2, { status: "idle", lastSeq: 2, lastText: "Opened it." }, occ(2, "turn.completed", `agent:${agentSession}`)));
       const [first] = wakeRows();
-      expect(first).toMatchObject({ sessionId: agentSession, fromN: expect.any(Number), tries: 0 });
+      expect(first).toMatchObject({ sessionId: agentSession, ns: [expect.any(Number)], tries: 0 });
       expect(first!.id).toMatch(/^tn_[0-9a-z]{12}$/);
       expect(first!.at).toBeGreaterThan(Date.now() + 15_000);
       // A message is not a turn's end, and the parent's own act wakes nobody.
@@ -915,7 +915,7 @@ describe("Org: wakes and the Slack echo (spec 40.6)", () => {
       await org.acceptSummary(pub(thread, 4, { status: "idle", lastSeq: 4 }, occ(4, "ask.opened", "platform:reply")));
       const [merged, ...more] = wakeRows();
       expect(more).toEqual([]);
-      expect(merged).toMatchObject({ id: first!.id, fromN: first!.fromN, toN: first!.fromN + 2, at: first!.at });
+      expect(merged).toMatchObject({ id: first!.id, ns: [first!.ns[0], first!.ns[0] + 2], at: first!.at });
       // The parent's own turns wake nobody: it is at the top level.
       await org.acceptSummary(pub(agentSession, 1, { status: "idle", lastSeq: 1 }, occ(1, "turn.completed", `report:${thread}`)));
       expect(wakeRows()).toHaveLength(1);
@@ -945,7 +945,7 @@ describe("Org: wakes and the Slack echo (spec 40.6)", () => {
 
       // What comes after it is a new wake; a Done parent is not woken.
       await org.acceptSummary(pub(thread, 5, { status: "idle", lastSeq: 5 }, occ(5, "turn.failed", null)));
-      expect(wakeRows()).toMatchObject([{ fromN: first!.fromN + 4, toN: first!.fromN + 4 }]);
+      expect(wakeRows()).toMatchObject([{ ns: [first!.ns[0] + 4] }]);
       sql.exec("DELETE FROM _owed WHERE call = 'SessionLog.wake'");
       await org.mutate(a, { name: "thread.done", args: { sid: agentSession } });
       await org.mutate(a, { name: "thread.reopen", args: { sid: thread } });

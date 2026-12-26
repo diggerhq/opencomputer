@@ -5,6 +5,10 @@ import type { ScheduleRow, ScheduleRun, ScheduleWhen } from '@opencomputer/sdk/c
 // here and stored nowhere. What is read back is what is written here, the short ways to type the same,
 // and a plain five-field cron; anything else is null, and the page says it cannot be read.
 
+/** What the page offers to write, for who has not seen it done: each is read by what follows here. */
+export const WHEN_EXAMPLES = ['weekdays at 9', 'every mon and thu at 14:30', 'every 2 hours', 'the 1st of every month at 9', 'tomorrow at 9']
+export const END_EXAMPLES = ['31 jan', 'in 2 weeks', 'never']
+
 const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday']
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
 
@@ -97,26 +101,43 @@ function daysFrom(s: string): string | null {
   return days.length && days.every((d) => d >= 0) ? [...new Set(days)].sort().join() : null
 }
 
-function onceFrom(s: string, now: number): ScheduleWhen | null {
-  const m = new RegExp(`^(?:once,?\\s+)?(?:(today|tomorrow)|(?:([a-z]{3,9})\\s+)?(\\d{1,2})\\s+([a-z]{3})[a-z]*(?:\\s+(\\d{4}))?),?\\s+(?:at\\s+)?${TIME}$`).exec(s)
-  if (!m) return null
-  const time = timeIn(m[6], m[7], m[8])
-  if (!time) return null
+// "tomorrow", "in 2 weeks", "14 jan", "jan 14 2027", "Thu 14 Jan": that day at this time, the next one there is when no year is said.
+function dayFrom(s: string, now: number, [h, m, sec]: [number, number, number]): Date | null {
   const d = new Date(now)
-  d.setHours(time[0], time[1], 0, 0)
-  if (m[1]) d.setDate(d.getDate() + (m[1] === 'tomorrow' ? 1 : 0))
-  else {
-    const month = MONTHS.findIndex((x) => x.toLowerCase() === m[4])
-    const year = m[5] ? Number(m[5]) : d.getFullYear()
-    if (month < 0) return null
-    d.setFullYear(year, month, Number(m[3]))
-    // The 31st of a month without one.
-    if (d.getMonth() !== month) return null
-    if (!m[5] && d.getTime() <= now) d.setFullYear(year + 1)
-    // A word before the date is its day, and the right one.
-    if (m[2] && dayNamed(m[2]) !== d.getDay()) return null
+  d.setHours(h, m, sec, 0)
+  if (s === 'today' || s === 'tomorrow') {
+    d.setDate(d.getDate() + (s === 'tomorrow' ? 1 : 0))
+    return d
   }
-  return d.getTime() > now ? { type: 'at', at: d.toISOString() } : null
+  const away = /^in (\d{1,3}|an?) (day|week|month)s?$/.exec(s)
+  if (away) {
+    const n = Number(away[1]) || 1
+    const date = d.getDate()
+    if (away[2] === 'month') {
+      d.setMonth(d.getMonth() + n)
+      // A month without that day: its last.
+      if (d.getDate() !== date) d.setDate(0)
+    } else d.setDate(date + n * (away[2] === 'week' ? 7 : 1))
+    return d
+  }
+  const said = /^(?:([a-z]{3,9}),? )?(?:(\d{1,2})(?:st|nd|rd|th)? ([a-z]{3})[a-z]*|([a-z]{3})[a-z]* (\d{1,2})(?:st|nd|rd|th)?)(?:,? (\d{4}))?$/.exec(s)
+  if (!said) return null
+  const month = MONTHS.findIndex((x) => x.toLowerCase() === (said[3] ?? said[4]))
+  const year = said[6] ? Number(said[6]) : d.getFullYear()
+  if (month < 0) return null
+  d.setFullYear(year, month, Number(said[2] ?? said[5]))
+  // The 31st of a month without one.
+  if (d.getMonth() !== month) return null
+  if (!said[6] && d.getTime() <= now) d.setFullYear(year + 1)
+  // A word before the date is its day, and the right one.
+  return said[1] && dayNamed(said[1]) !== d.getDay() ? null : d
+}
+
+function onceFrom(s: string, now: number): ScheduleWhen | null {
+  const m = new RegExp(`^(?:once,?\\s+)?(.+?),?\\s+(?:at\\s+)?${TIME}$`).exec(s)
+  const time = m && timeIn(m[2], m[3], m[4])
+  const d = time && dayFrom(m[1], now, [...time, 0])
+  return d && d.getTime() > now ? { type: 'at', at: d.toISOString() } : null
 }
 
 function cronFrom(s: string): string | null {
@@ -157,6 +178,25 @@ export function whenFromWords(text: string, zone = localZone(), now = Date.now()
   return nextTimes(when, 1, now).length ? when : null
 }
 
+// The whole of the day a schedule ends on is in it.
+const DAY_END: [number, number, number] = [23, 59, 59]
+
+/** Until when these words say: the end of a day, `null` for never, or undefined when they cannot be read. */
+export function endFromWords(text: string, now = Date.now()): string | null | undefined {
+  const words = text.trim().toLowerCase().replace(/\s+/g, ' ')
+  if (words === 'never') return null
+  const d = dayFrom(words, now, DAY_END)
+  return d && d.getTime() > now ? d.toISOString() : undefined
+}
+
+/** "Sun 31 Jan 2027", or with its time when it is not the end of that day. */
+export function endInWords(endsAt: string | null, now = Date.now()): string {
+  if (!endsAt) return 'Never'
+  const d = new Date(endsAt)
+  const day = `${dayOf(d)}${d.getFullYear() === new Date(now).getFullYear() ? '' : ` ${d.getFullYear()}`}`
+  return d.getHours() === 23 && d.getMinutes() === 59 ? day : `${day}, ${clock(d.getHours(), d.getMinutes())}`
+}
+
 /** The next times a trigger runs, at most `n`; none when it is not one that can run. */
 export function nextTimes(when: ScheduleWhen, n: number, now = Date.now()): number[] {
   if (when.type === 'at') return Date.parse(when.at) > now ? [Date.parse(when.at)] : []
@@ -176,7 +216,7 @@ export const tooOften = (when: ScheduleWhen): boolean => nextTimes(when, 6).some
 /** Whether nothing is left for it to do, so that it ends when it is resumed. `pull`: the state of the pull request an event waits on. */
 export function over(s: Pick<ScheduleRow, 'when' | 'endsAt'>, pull: string | null | undefined, now = Date.now()): boolean {
   const ends = s.endsAt ? Date.parse(s.endsAt) : Infinity
-  if (s.when.type === 'event') return ends <= now || pull === undefined || pull === 'merged' || (pull === 'closed' && s.when.event === 'pull_request.closed')
+  if (s.when.type === 'event') return ends <= now || pull === 'merged' || (pull === 'closed' && s.when.event === 'pull_request.closed')
   return !(nextTimes(s.when, 1, now)[0] < ends)
 }
 

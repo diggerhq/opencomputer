@@ -12,6 +12,7 @@ import { LIST } from './home-row'
 import { I } from './icons'
 import { TitleMk } from './Mark'
 import { IN, MEASURE } from './pane-classes'
+import { usePress } from './press'
 
 // Scheduled (design 027 4.3): every schedule the person owns, the ones to look at first, then the
 // code-defined ones of the organization's agent projects. A row is a schedule and opens its thread there.
@@ -75,6 +76,7 @@ function Line(props: { does: string; where: string; next: string; last: string |
 function Mine({ s }: { s: ScheduleRow }) {
   const surface = useSurface()
   const phone = useIsPhone()
+  const press = usePress()
   const title = useS((st) => st.rows.session.get(s.sessionId)?.title || 'New thread')
   // What it last reported is new to the person until they open the thread it is in.
   const unread = useS((st) => {
@@ -97,7 +99,7 @@ function Mine({ s }: { s: ScheduleRow }) {
         />
       </button>
       <span className="flex w-24 flex-none justify-end phone:w-auto">
-        <Button size={phone ? 'default' : 'xs'} variant="outline" onClick={() => surface.changeSchedule(s, { status: paused ? 'active' : 'paused' })}>
+        <Button size="choice" variant={paused ? 'outline' : 'ghost'} onClick={() => press(() => surface.changeSchedule(s, { status: paused ? 'active' : 'paused' }))}>
           {paused ? 'Resume' : 'Pause'}
         </Button>
       </span>

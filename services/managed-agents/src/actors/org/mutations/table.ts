@@ -144,7 +144,7 @@ export interface MutationArgs {
   /** Changes what is given; `status` pauses or resumes. `refused`: `ended`, and to an agent `user_set`, where a person set or paused it. */
   "schedule.change": { sid: string; scheduleId: string; when?: WhenInput; input?: string; action?: ActionInput; overlap?: "skip" | "allow"; endsAt?: string | null; status?: "active" | "paused" };
   "schedule.end": { sid: string; scheduleId: string };
-  /** Runs it now, beside its slots. No Undo. */
+  /** Runs it now, beside its slots. `refused`: `ended`, `too_many_runs`, and to an agent `user_set`, where a person paused it. No Undo. */
   "schedule.fire": { sid: string; scheduleId: string };
 }
 

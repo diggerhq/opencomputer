@@ -94,13 +94,22 @@ export function demoSchedules(o: { like: SessionRow; pull: { sessionId: string; 
     [`/sessions/${DEPS}/events`]: log(DEPS, 'tn_demo0deps01', now - 20 * DAY, { actor: me }, 'Every night at 2, update the dependencies that have a patch release and open a pull request.', ['Run `npm outdated`'], 'Done: it runs every night at 2:00. You’ll see a pull request when there is one.'),
   }
 
+  const before = new Map<string, ScheduleRow>()
   /** The reply to a write on a schedule, and what the feed then says; null for another path. */
   const write = (path: string, body: Record<string, unknown>, next: () => number): { reply: Record<string, unknown>; rows: Row[]; gone: { kind: Row['kind']; id: string }[] } | null => {
+    const back = /^\/work\/ops\/([^/]+)\/undo$/.exec(path)
+    const was = back && before.get(back[1])
+    if (was) {
+      const version = next()
+      const s = Object.assign(schedules.find((x) => x.id === was.id)!, was, { version })
+      return { reply: { version }, rows: [{ ...s }], gone: [] }
+    }
     const m = /^\/work\/threads\/[^/]+\/schedules\/([^/]+)(?:\/(end|runs))?$/.exec(path)
     const s = m && schedules.find((x) => x.id === m[1])
     if (!m || !s) return null
     const version = next()
     const reply = { version, opId: `op_demo${version}`, value: s }
+    before.set(reply.opId, { ...s })
     if (m[2] === 'end') return { reply, rows: [], gone: [{ kind: 'schedule', id: s.id }] }
     if (m[2] === 'runs') {
       const r = run(s, Date.now(), 'running', { manual: true, scheduledAt: null })

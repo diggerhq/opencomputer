@@ -614,7 +614,7 @@ function UserTurn({ item }: { item: Extract<Item, { kind: 'user' }> }) {
           {[item.author, item.via].filter(Boolean).join(' · ')}
         </div>
       )}
-      {item.run ? <Scheduled /> : <SentFrom turn={item.key} text={item.text} />}
+      {item.run ? <Scheduled run={item.run} /> : <SentFrom turn={item.key} text={item.text} />}
       <div data-msg-text className={cn(pending && 'opacity-60')}>
         {item.text && <div data-find><Rich text={item.text} size="reading" /></div>}
         {item.attachments && (
@@ -648,13 +648,16 @@ function SentFrom({ turn, text }: { turn: string; text: string }) {
 
 // What a run began with (design 027): the schedule's instruction, under when it runs. The schedule opens
 // in the thread it is on; one that has ended is only named.
-function Scheduled() {
+function Scheduled({ run }: { run: string }) {
   const surface = useSurface()
   const phone = useIsPhone()
   const sid = useContext(SessionContext)
   const s = useS((st) => {
     const of = sid ? st.rows.session.get(sid)?.runOf : null
-    return of ? st.rows.schedule.get(of.scheduleId) : undefined
+    if (of) return st.rows.schedule.get(of.scheduleId)
+    // A turn in the schedule's own thread: the one whose last run it is, or the only one there.
+    const here = [...st.rows.schedule.values()].filter((x) => x.sessionId === sid)
+    return here.find((x) => x.lastRun?.id === run) ?? (here.length === 1 ? here[0] : undefined)
   })
   if (!s) return <div className="text-muted-foreground text-meta mb-0.5">Schedule</div>
   return (
@@ -814,7 +817,7 @@ function Waiting({
           {[item.author, item.via].filter(Boolean).join(' · ')}
         </div>
       )}
-      {item.run ? <Scheduled /> : <SentFrom turn={item.key} text={item.text} />}
+      {item.run ? <Scheduled run={item.run} /> : <SentFrom turn={item.key} text={item.text} />}
       <div className="text-foreground/80 line-clamp-3">
         <Rich text={item.text} size="reading" />
       </div>
