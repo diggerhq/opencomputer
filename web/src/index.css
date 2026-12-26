@@ -118,6 +118,18 @@
   /* hover and pressed as an ink wash, so one class reads on any surface */
   --color-hover: color-mix(in oklab, var(--foreground) 4%, transparent);
   --color-pressed: color-mix(in oklab, var(--foreground) 7%, transparent);
+  /* components/ui/button.tsx. Values under "Buttons" below, one set per look. */
+  --radius-button: var(--button-radius);
+  --radius-button-sm: var(--button-radius-sm);
+  --color-button-quiet: var(--button-quiet);
+  --color-button-edge: var(--button-edge);
+  --color-button-edge-hover: var(--button-edge-hover);
+  --color-button-outline: var(--button-outline);
+  --color-button-outline-hover: var(--button-outline-hover);
+  --color-button-outline-pressed: var(--button-outline-pressed);
+  --color-button-tint: var(--button-tint);
+  --color-button-tint-hover: var(--button-tint-hover);
+  --color-button-tint-pressed: var(--button-tint-pressed);
   --ease-snappy: cubic-bezier(0.2, 0, 0, 1);
 
   /* Sidebar */
@@ -406,6 +418,33 @@
   --shadow-primary: 0 1px 1.5px rgb(0 0 0 / 0.3);
 }
 
+/* Buttons. One set of variants (shadcn's names), two looks: the dashboard's here, and the
+   work app's soft one under `html:has(.surface)` below. A screen picks a variant and a size,
+   never a look. web/gallery.html shows both. */
+:root {
+  --button-radius: var(--radius);
+  --button-radius-sm: calc(var(--radius) - 1px);
+  /* Of their own, not --shadow-control: Tailwind writes a theme shadow's value into its class, so
+     setting it again further down changes nothing. */
+  --button-shadow: 0 1px 1px rgb(20 19 17 / 0.04);
+  --button-shadow-solid:
+    inset 0 1px 0 rgb(255 255 255 / 0.08), 0 1px 1.5px rgb(20 19 17 / 0.14);
+  --button-pad: 0px; /* added to each side: a round end needs more room */
+  --button-quiet: currentcolor; /* the label of outline and ghost */
+  --button-quiet-weight: 500;
+  --button-edge: var(--border);
+  --button-edge-hover: var(--button-edge);
+  --button-outline: var(--card);
+  --button-outline-hover: color-mix(in oklab, var(--card), var(--foreground) 3%);
+  --button-outline-pressed: color-mix(in oklab, var(--card), var(--foreground) 6%);
+  --button-tint: var(--secondary);
+  --button-tint-hover: color-mix(in oklch, var(--secondary), var(--foreground) 5%);
+  --button-tint-pressed: color-mix(in oklch, var(--secondary), var(--foreground) 8%);
+}
+.dark {
+  --button-edge: var(--input);
+}
+
 /* the one focus ring for controls (fields change border instead).
    1px with a 2px gap: visible on any surface, never a halo. */
 @utility focus-ring {
@@ -519,6 +558,25 @@ html:not(.dark):has(.surface) {
 html.dark:has(.surface) {
   --live: #8ec6ef;
   --ring: #8ec6ef;
+}
+/* The soft look: tints and hairlines of the ink, no shadows. The radius is half a line's
+   height, so a label that wraps is a soft block, not a pill. */
+html:has(.surface) {
+  --button-radius: 0.9375rem;
+  --button-radius-sm: 0.9375rem;
+  --button-pad: 0.125rem;
+  --button-quiet: var(--muted-foreground);
+  --button-quiet-weight: 400;
+  --button-edge: color-mix(in oklab, var(--foreground) 12%, transparent);
+  --button-edge-hover: color-mix(in oklab, var(--foreground) 20%, transparent);
+  --button-outline: transparent;
+  --button-outline-hover: color-mix(in oklab, var(--foreground) 4%, transparent);
+  --button-outline-pressed: color-mix(in oklab, var(--foreground) 7%, transparent);
+  --button-tint: color-mix(in oklab, var(--foreground) 10%, transparent);
+  --button-tint-hover: color-mix(in oklab, var(--foreground) 15%, transparent);
+  --button-tint-pressed: color-mix(in oklab, var(--foreground) 20%, transparent);
+  --button-shadow: 0 0 #0000;
+  --button-shadow-solid: 0 0 #0000;
 }
 /* Inspect (work 026, 4.5): always the warm dark, mono and dense, whatever
    the app's theme; the live blue a step softer on its near-black. */

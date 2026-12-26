@@ -109,7 +109,7 @@ function Actions({ r, sid, late, children }: { r: RouteView; sid: string | null;
   return (
     <div className="-my-0.5 ml-auto flex items-center gap-1">
       {r.state === 'confirm' && (
-        <Button size="sm" className="h-7 px-2.5 text-xs" onClick={() => surface.confirmRoute(r.id)}>
+        <Button size="sm" variant="secondary" onClick={() => surface.confirmRoute(r.id)}>
           Send
         </Button>
       )}
@@ -159,7 +159,7 @@ function Offer({ proposalId, kind, what }: RouteEdit['offers'][number]) {
         {state === 'open' && '?'}
       </span>
       {state === 'open' && (
-        <Button size="sm" className="h-6 px-2 text-xs" onClick={() => surface.accept(proposalId)}>
+        <Button size="xs" variant="secondary" onClick={() => surface.accept(proposalId)}>
           {kind === 'done' ? 'Mark done' : 'Move'}
         </Button>
       )}

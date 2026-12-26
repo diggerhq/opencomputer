@@ -709,7 +709,7 @@ export function List() {
         <Button
           variant="outline"
           size="xs"
-          className="bg-popover shadow-overlay absolute bottom-13 left-1/2 z-[4] -translate-x-1/2 rounded-full px-2.5"
+          className="bg-popover hover:bg-panel-2 active:bg-panel-2 shadow-overlay absolute bottom-13 left-1/2 z-[4] -translate-x-1/2 rounded-full px-2.5"
           onClick={() => v.scrollToIndex(below[0], { align: 'center', behavior: 'smooth' })}
         >
           <Mk mark="needs" className={DOT_CLASS} />

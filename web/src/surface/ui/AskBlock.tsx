@@ -5,13 +5,12 @@ import { Input } from '@/components/ui/input'
 import { cn } from '@/lib/utils'
 import { useSurface } from '../hooks'
 import { useIsPhone } from '../phone/context'
-import { ACT, LEAD, REST } from './press'
+import { ACT, LEAD, REST, usePress } from './press'
 import { heldKey, useAnswer, useHeld } from '../held'
 import { ACTS, BLOCK } from './pane-classes'
 import { Rich } from './Rich'
 import { headline } from '../store/approval'
 import { ApprovalDetail } from './ApprovalDetail'
-import { Choice } from './Choice'
 import { ConnectionForm } from './ConnectionForm'
 import { SecretForm } from './SecretForm'
 
@@ -104,40 +103,66 @@ export function ApprovalActs({ ask }: { ask: Ask }) {
   const phone = useIsPhone()
   // A phone's answer waits a moment for its Undo.
   const answer = useAnswer()
+  const press = usePress()
   const decide = (decision: 'allow' | 'deny' | 'always', label: string) => {
     const send = () => surface.answer(ask.sessionId, ask.id, { decision })
-    if (phone) answer(heldKey('ask', ask.id), label, send)
-    else send()
+    press(() => (phone ? answer(heldKey('ask', ask.id), label, send) : send()))
   }
   if (plan)
     return (
       <>
         {/* Without `alwaysAllows` the thread goes back to not asking, so there is one way to approve. */}
         {always && (
-          <Choice lead onClick={() => decide('always', 'Approve')}>
+          <Button
+            size="choice"
+            variant="secondary"
+            onClick={() => decide('always', 'Approve')}
+          >
             Approve, accept edits
-          </Choice>
+          </Button>
         )}
-        <Choice lead={!always} onClick={() => decide('allow', 'Approve')}>
+        <Button
+          size="choice"
+          variant={always ? 'outline' : 'secondary'}
+          onClick={() => decide('allow', 'Approve')}
+        >
           {always ? 'Approve, ask before edits' : 'Approve'}
-        </Choice>
-        <Choice onClick={() => decide('deny', 'Keep planning')}>Keep planning</Choice>
+        </Button>
+        <Button
+          size="choice"
+          variant="outline"
+          onClick={() => decide('deny', 'Keep planning')}
+        >
+          Keep planning
+        </Button>
       </>
     )
   return (
     <>
-      <Choice lead onClick={() => decide('allow', 'Allow')}>
+      <Button
+        size="choice"
+        variant="secondary"
+        onClick={() => decide('allow', 'Allow')}
+      >
         Allow
-      </Choice>
+      </Button>
       {always && (
-        <Choice
+        <Button
+          size="choice"
+          variant="outline"
           title={`Allows ${always} without asking again in this thread`}
           onClick={() => decide('always', 'Always allow')}
         >
           Always allow
-        </Choice>
+        </Button>
       )}
-      <Choice onClick={() => decide('deny', "Don't allow")}>Don't allow</Choice>
+      <Button
+        size="choice"
+        variant="outline"
+        onClick={() => decide('deny', "Don't allow")}
+      >
+        Don't allow
+      </Button>
     </>
   )
 }
@@ -236,7 +261,15 @@ function Questions({ ask }: { ask: Ask }) {
                     <Button
                       key={o.label}
                       size="sm"
-                      variant={on ? 'default' : phone ? 'ghost' : 'outline'}
+                      variant={
+                        phone
+                          ? on
+                            ? 'default'
+                            : 'ghost'
+                          : on
+                            ? 'secondary'
+                            : 'outline'
+                      }
                       className={phone ? cn(ACT, on ? 'rounded-2xl' : REST) : undefined}
                       title={o.description}
                       onClick={() => pick(q, o.label)}

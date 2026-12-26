@@ -67,7 +67,7 @@ export function PhoneDrawer({ open, me }: { open: boolean; me?: ReactNode }) {
         <div className="flex flex-none gap-1.5 px-2 pt-2 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
           <Button
             variant="ghost"
-            className={cn('h-11 min-w-0 flex-1 justify-start gap-2 rounded-xl px-3', home && 'bg-row-selected text-strong')}
+            className={cn('text-foreground h-11 min-w-0 flex-1 justify-start gap-2 rounded-xl px-3 font-medium', home && 'bg-row-selected text-strong')}
             aria-current={home ? 'page' : undefined}
             onClick={() => surface.openHome()}
           >

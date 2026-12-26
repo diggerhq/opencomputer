@@ -176,10 +176,10 @@ export function Results({
       </div>
       {!all && hidden > 0 && (
         <Button
-          variant="secondary"
+          variant="outline"
           size="xs"
           data-more
-          className="absolute right-4 bottom-2 font-normal shadow-sm"
+          className="bg-popover hover:bg-panel-2 active:bg-panel-2 absolute right-4 bottom-2 shadow-sm"
           onClick={() => setAll(true)}
         >
           +{hidden} more

@@ -1344,7 +1344,7 @@ function Transcript(props: {
             size="sm"
             variant="outline"
             // Not over the few lines a phone's keyboard leaves: it is back once the keyboard is down.
-            className="bg-popover shadow-overlay absolute bottom-3 left-1/2 z-[2] -translate-x-1/2 rounded-full in-data-[keyboard]:hidden"
+            className="bg-popover hover:bg-panel-2 active:bg-panel-2 shadow-overlay absolute bottom-3 left-1/2 z-[2] -translate-x-1/2 rounded-full in-data-[keyboard]:hidden"
             onClick={() => {
               const el = ref.current
               if (!el) return
