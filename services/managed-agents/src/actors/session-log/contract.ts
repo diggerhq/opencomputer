@@ -206,8 +206,11 @@ export interface InboxEntry {
 }
 export type Inbox = { entries: InboxEntry[]; epoch: number; lastSeq: number };
 export type AcceptResult =
-  /** `outcome`: the entry's as `accept` returned (`waiting` unless it waited and the drain was done). */
-  | { ok: true; id: string; duplicate: boolean; outcome: EntryOutcome }
+  /**
+   * `outcome`: the entry's as `accept` returned (`waiting` unless it waited and the drain was done). `revision`: the
+   * summary's then; one of this revision or later without the entry in its `inbox` tells that it was delivered.
+   */
+  | { ok: true; id: string; duplicate: boolean; outcome: EntryOutcome; revision: number }
   | { ok: false; code: "not_found" | "forbidden" | "idempotency_conflict" | "inbox_full" | "agent_turns" };
 /** A refused entry's error as the host (or the drain) gave it: its HTTP `status` when it has one, and its other fields (`turn`, `feature`, …). */
 export type EntryError = { code: string; message: string; status?: number; [field: string]: unknown };

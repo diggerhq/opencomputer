@@ -546,7 +546,8 @@ function Reply({
 }
 
 // A message is drawn as sent at once (B2): "Sending…" only once sending is
-// slow, so the usual echo, a moment later, changes nothing drawn.
+// slow, so the usual echo, a moment later, changes nothing drawn. Once the
+// server has stored it, it is sent: only the machine is still to take it.
 const SLOW_SEND_MS = 1500
 
 function useLate(on: boolean, ms: number): boolean {
@@ -605,7 +606,7 @@ function useArrival(key: string) {
 // On the measure like the agent's text, so the reading edge stays put; a
 // quiet fill says whose turn it is.
 function UserTurn({ item }: { item: Extract<Item, { kind: 'user' }> }) {
-  const slow = useLate(item.state === 'sending', SLOW_SEND_MS)
+  const slow = useLate(item.state === 'sending' && !item.stored, SLOW_SEND_MS)
   const pending =
     item.state && (item.state !== 'sending' || slow) && PENDING[item.state]
   const arrive = useArrival(item.key)
@@ -795,7 +796,7 @@ function Waiting({
     setTaking(true)
     void onWithdraw(edit).finally(() => setTaking(false))
   }
-  const slow = useLate(item.state === 'sending', SLOW_SEND_MS)
+  const slow = useLate(item.state === 'sending' && !item.stored, SLOW_SEND_MS)
   const box = useRef<HTMLDivElement>(null)
   useLayoutEffect(() => {
     const el = box.current

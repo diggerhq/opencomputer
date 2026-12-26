@@ -159,6 +159,8 @@ async function thread(w: World, input = "Look into the slow request"): Promise<s
   const s = w.client.createSession({ input });
   await s.settled;
   await w.host.turn(s.id);
+  // Settled is stored (spec 40.2): the host records the message a moment after it has the turn.
+  await until(async () => (await eventsOf(w.me, s.id)).some((e) => e.type === "message.received"));
   return s.id;
 }
 
@@ -443,7 +445,8 @@ describe("a session", () => {
     expect(w.client.pending().get()).toMatchObject([{ kind: "turn", sessionId: sid, turnId: t.turnId, input: "And another thing" }]);
     await t.settled;
     await until(() => w.client.pending().get().length === 0);
-    expect(events.held.find((e) => e.type === "message.received" && e.turnId === t.turnId)).toBeDefined();
+    // It leaves pending on its event, or on the row whose inbox no longer holds it, which can come first.
+    await until(() => events.held.some((e) => e.type === "message.received" && e.turnId === t.turnId));
     await converged(w.me, feed);
     expect(feed.session(sid)).toMatchObject({ status: "running", activeTurnId: t.turnId });
   });

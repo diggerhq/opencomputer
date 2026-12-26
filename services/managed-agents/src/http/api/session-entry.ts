@@ -13,14 +13,24 @@ export async function entryId(prefix: string, length: number, seed?: unknown): P
   return crockfordId(prefix, length, seed === undefined ? undefined : base64url.decode(await hashOf(seed))!);
 }
 
-type Sent = { delivered: unknown } | { waking: true } | { response: Response };
+type Sent = { delivered: unknown } | { waking: true; revision: number } | { response: Response };
 
 /**
- * One inbox entry, as spec 40.2: `SessionLog.accept` with `wait`, the one path to the machine (the log's
- * own drain delivers it). Delivered: the host's result (or its refusal); still waiting: waking.
+ * A turn whose sender asked `Prefer: respond-async` (RFC 7240) is answered once stored, without waiting
+ * for the machine (spec 40.2): the app's write queue asks, as it learns the rest from the session's row
+ * and events; a caller that reads the turn from the reply (opc) does not.
  */
-export async function sendEntry(env: ActorEnv, p: Principal, sessionId: string, entry: { id: string; kind: InboxKind; body: unknown }, trace: string | undefined, out: Reply): Promise<Sent> {
-  const accepted = await logOf(env, sessionId).accept(p, { ...entry, ...(trace ? { trace } : {}) }, { wait: true });
+export function storedIsEnough(request: Request, kind: InboxKind): boolean {
+  return kind === "turn" && /(^|[\s,;])respond-async($|[\s,;=])/i.test(request.headers.get("prefer") ?? "");
+}
+
+/**
+ * One inbox entry, as spec 40.2: `SessionLog.accept`, the one path to the machine (the log's own drain
+ * delivers it). With `wait` (all but `storedIsEnough`): delivered, the host's result (or its refusal);
+ * still waiting, or not waited for: waking.
+ */
+export async function sendEntry(env: ActorEnv, p: Principal, sessionId: string, entry: { id: string; kind: InboxKind; body: unknown }, trace: string | undefined, out: Reply, wait = true): Promise<Sent> {
+  const accepted = await logOf(env, sessionId).accept(p, { ...entry, ...(trace ? { trace } : {}) }, { wait });
   if (!accepted.ok) {
     const code = accepted.code === "forbidden" || accepted.code === "not_found" ? "session_not_found" : accepted.code;
     return { response: refusalOf(out, { ok: false, code, message: code === "session_not_found" ? "No such session." : `Refused: ${code}.` }) };
@@ -29,5 +39,5 @@ export async function sendEntry(env: ActorEnv, p: Principal, sessionId: string, 
   const { outcome } = accepted;
   if (outcome.state === "delivered") return { delivered: outcome.result ?? null };
   if (outcome.state === "refused") return { response: hostErrorOf(out, outcome.error) };
-  return { waking: true };
+  return { waking: true, revision: accepted.revision };
 }

@@ -1,5 +1,5 @@
 #!/bin/sh
-# ws-add.sh <clones> <workspace> <branch> <fetch 0/1> [<repo[=base]>…]
+# ws-add.sh <clones> <workspace> <branch> <fetch 0/1> [[+]<repo[=base]>…]
 #
 # Give the workspace a git worktree of each repository, <workspace>/<repo>, on
 # <branch> (forkRepo in src/workspaces/fork.ts; a thread's container, work 103):
@@ -16,15 +16,25 @@
 # that is anything else is an error and is not touched. A worktree that could
 # not be made completely is removed.
 #
+# A repository given as `+<repo>` may find the standby's worktree at its
+# destination (a person's standby workspace, src/host/sandbox/standby.ts,
+# moved into place before the container got its mounts): a worktree of this
+# clone on a detached HEAD. It is taken: switched onto <branch> (the branch if
+# the clone has it, else a new one from origin/<base>, after the fetch), which
+# moves only the files that differ. One that cannot be switched is removed
+# and the worktree is added as any other. Its line gets one more field:
+# `taken` (it was at that commit already), `moved` or `failed`.
+#
 # Stdin, when it is not empty, is a tar stream of files for the workspace's
 # root (.fork.json, AGENTS.md): unpacked last, over what is there. With no
 # repository that is all the script does.
 #
-# Prints `<repo> ok <branch> <base> <HEAD> <fetch error>` (the last field empty
-# unless a fetch failed), or `<repo> failed <message>`.
+# Prints `<repo> ok <branch> <base> <HEAD> <fetch error>` (that field empty
+# unless a fetch failed; a `+` repository's line adds what came of the
+# standby, empty when there was none), or `<repo> failed <message>`.
 set -eu
 . "$(dirname "$0")/ws-lib.sh"
-[ $# -ge 4 ] || { echo "usage: ws-add.sh <clones> <workspace> <branch> <fetch 0/1> [<repo[=base]>…]" >&2; exit 2; }
+[ $# -ge 4 ] || { echo "usage: ws-add.sh <clones> <workspace> <branch> <fetch 0/1> [[+]<repo[=base]>…]" >&2; exit 2; }
 clones=$1 workspace=$2 branch=$3 fetch=$4
 shift 4
 FETCH_SECONDS=5
@@ -38,19 +48,25 @@ add_cleanup() {
   (cd "$clone" && git worktree prune) >/dev/null 2>&1 || :
 }
 
-# True when <dir> is a worktree of the clone: both name the same git directory.
-is_worktree_of() {
-  common=$(ws_q "$1" git rev-parse --git-common-dir) || return 1
-  [ -n "$common" ] || return 1
-  a=$(cd "$1" && cd "$common" && pwd -P) || return 1
-  b2=$(cd "$2/.git" && pwd -P) || return 1
-  [ "$a" = "$b2" ]
+# take_standby: the standby's worktree at $dest onto $branch; sets standby.
+take_standby() {
+  was=$(ws_q "$dest" git rev-parse HEAD) || return 1
+  if ws_q "$clone" git rev-parse --verify --quiet "refs/heads/$branch" >/dev/null; then
+    ws_in "$dest" git switch --quiet "$branch" >/dev/null || return 1
+  else
+    ws_in "$dest" git switch --quiet --no-track -c "$branch" "origin/$base" >/dev/null || return 1
+  fi
+  now=$(ws_q "$dest" git rev-parse HEAD) || return 1
+  if [ "$now" = "$was" ]; then standby=taken; else standby=moved; fi
 }
 
 add() {
-  repo=${1%%=*}
+  take=0
+  case $1 in +*) take=1 ;; esac
+  arg=${1#+}
+  repo=${arg%%=*}
   base=
-  case $1 in *=*) base=${1#*=} ;; esac
+  case $arg in *=*) base=${arg#*=} ;; esac
   clone=$clones/$repo
   dest=$workspace/$repo
   if [ -z "$base" ]; then
@@ -63,6 +79,13 @@ add() {
     ws_in "$clone" timeout "$FETCH_SECONDS" git fetch --quiet --no-tags origin "$base" >/dev/null || rc=$?
     if [ "$rc" = 124 ]; then fetch_error='timed out'
     elif [ "$rc" != 0 ]; then fetch_error=$(ws_why "Command failed: git fetch --quiet --no-tags origin $base"); fi
+  fi
+  standby=
+  if [ "$take" = 1 ] && [ -e "$dest" ] && ws_worktree_of "$dest" "$clone" && ! ws_q "$dest" git symbolic-ref --quiet HEAD >/dev/null; then
+    if ! take_standby; then
+      standby=failed
+      rm -rf -- "$dest"
+    fi
   fi
   if [ ! -e "$dest" ]; then
     # A worktree whose directory the session deleted is still registered; forget it so it can be added again.
@@ -82,12 +105,16 @@ add() {
       return 0
     fi
     adding=
-  elif ! is_worktree_of "$dest" "$clone"; then
+  elif ! ws_worktree_of "$dest" "$clone"; then
     ws_failed "$repo" "./$(basename "$dest") exists but is not a worktree of this workspace's $repo; move it away and check out again"
     return 0
   fi
   head=$(ws_q "$dest" git rev-parse HEAD) || { ws_failed "$repo" "$(ws_why 'Command failed: git rev-parse HEAD')"; return 0; }
-  ws_ok "$repo" "$branch" "$base" "$head" "$fetch_error"
+  if [ "$take" = 1 ]; then
+    ws_ok "$repo" "$branch" "$base" "$head" "$fetch_error" "$standby"
+  else
+    ws_ok "$repo" "$branch" "$base" "$head" "$fetch_error"
+  fi
 }
 
 # Each repository in its own subshell, with its own stderr file and its own

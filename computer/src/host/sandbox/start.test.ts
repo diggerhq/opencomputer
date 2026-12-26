@@ -66,7 +66,7 @@ function rig(o: { have?: ContainerInfo[]; homes?: string[]; fail?: Partial<Recor
         await step(`prepare ${id} ${names.join(',')}`, undefined);
         const record = { ...records.get(id)!, repos: Object.fromEntries(names.map((n) => [n, { branch: 'sp/C1-1-1', from: 'origin/main', base: 'abc' }])) };
         records.write(record);
-        return { record, times: { addMs: 7, stale: 0, fetchFailed: 0, waitMs: 0, late: false, refreshAgeMs: 900 } };
+        return { record, times: { addMs: 7, stale: 0, fetchFailed: 0, waitMs: 0, late: false, refreshAgeMs: 900, standby: "none" as const, standbyMoved: 0 } };
       },
     },
     dial: o.dial ?? (async () => sock),

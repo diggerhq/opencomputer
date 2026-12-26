@@ -148,7 +148,7 @@ export function startHostTelemetry(o: HostTelemetryOptions): HostTelemetry {
 /** `fork.done`'s data for a thread whose worktrees were made in its container (sandbox/workspace.ts `prepare`). */
 export const forkData = ({ record, times: t }: { record: Pick<SandboxRecord, 'repos'>; times: AddTimes }) => ({
   repos: Object.keys(record.repos ?? {}).length, add_ms: t.addMs, stale: t.stale, fetch_failed: t.fetchFailed,
-  refresh_wait_ms: t.waitMs, refresh_late: t.late, refresh_age_ms: t.refreshAgeMs,
+  refresh_wait_ms: t.waitMs, refresh_late: t.late, refresh_age_ms: t.refreshAgeMs, standby: t.standby, standby_moved: t.standbyMoved,
 });
 
 /** Workspace timings as `fork.repo`, `housekeeping.fetch` and `workspace.refreshed`; `context` gives the fields of the delivery a fork is for. */
@@ -164,7 +164,8 @@ export function workspaceTelemetry(tm: Telemetry, context: () => Dimensions | un
     clonesRefreshed: (x) =>
       tm.emit('workspace.refreshed', { person_id: x.person, duration_ms: x.ms, outcome: x.result === 'failed' ? 'failed' : 'completed',
         error_type: x.result === 'failed' ? 'git_fetch' : undefined,
-        data: { result: x.result, repos: x.repos, fresh: x.fresh, fetched: x.fetched, failed: x.failed, slowest_ms: x.slowestMs, queued_ms: x.queuedMs, missing: x.missing } }),
+        data: { result: x.result, repos: x.repos, fresh: x.fresh, fetched: x.fetched, failed: x.failed, slowest_ms: x.slowestMs, queued_ms: x.queuedMs, missing: x.missing,
+          standby: x.standby, standby_ms: x.standbyMs } }),
   };
 }
 

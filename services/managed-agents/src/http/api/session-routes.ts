@@ -19,7 +19,7 @@ import { delivered } from "./request-facts.js";
 import { resultDiff, type ResultDiffEnv } from "./result-diff.js";
 import { resultFile } from "./result-file.js";
 import type { Route } from "./route-table.js";
-import { entryId, sendEntry } from "./session-entry.js";
+import { entryId, sendEntry, storedIsEnough } from "./session-entry.js";
 import { attachmentRoute, type AttachmentsEnv } from "./attachment-routes.js";
 import { checkAttachments, createInput, listQuery, writeParams } from "./session-input.js";
 import { patchSession } from "./session-patch.js";
@@ -107,9 +107,9 @@ export async function actorRoute(request: Request, env: ResultDiffEnv & Attachme
       return out.send(made.duplicate ? 200 : 201, { session, turn: null, delivery: null, duplicate: made.duplicate, seq: session.lastSeq });
     }
     // Org owed the first turn with the session; accepting it again (the same id and body, so a duplicate) waits for it.
-    const sent = await sendEntry(env, p, session.id, { id: create.turnId ?? firstTurnId(session.id), kind: "turn", body: { input: create.input, ifBusy: "queue", ...(attachments ? { attachments } : {}) } }, trace, out);
+    const sent = await sendEntry(env, p, session.id, { id: create.turnId ?? firstTurnId(session.id), kind: "turn", body: { input: create.input, ifBusy: "queue", ...(attachments ? { attachments } : {}) } }, trace, out, !storedIsEnough(request, "turn"));
     if ("response" in sent) return sent.response;
-    if ("waking" in sent) return out.send(202, { accepted: true, id: create.turnId ?? firstTurnId(session.id), session });
+    if ("waking" in sent) return out.send(202, { accepted: true, id: create.turnId ?? firstTurnId(session.id), revision: sent.revision, session });
     const result = (asObject(sent.delivered) ?? {}) as { turn?: unknown; delivery?: unknown; seq?: number; duplicate?: boolean };
     const duplicate = made.duplicate && result.duplicate !== false;
     return out.send(duplicate ? 200 : 201, { session, turn: result.turn ?? null, delivery: result.delivery ?? null, duplicate, seq: result.seq ?? session.lastSeq });
@@ -219,9 +219,9 @@ export async function actorRoute(request: Request, env: ResultDiffEnv & Attachme
       if (!reserved.ok) return refusalOf(out, reserved);
       body.attachments = reserved.attachments;
     }
-    const sent = await sendEntry(env, p, sessionId, { id, kind, body }, trace, out);
+    const sent = await sendEntry(env, p, sessionId, { id, kind, body }, trace, out, !storedIsEnough(request, kind));
     if ("response" in sent) return sent.response;
-    if ("waking" in sent) return out.send(202, { accepted: true, id });
+    if ("waking" in sent) return out.send(202, { accepted: true, id, revision: sent.revision });
     return out.send(200, sent.delivered);
   }
 

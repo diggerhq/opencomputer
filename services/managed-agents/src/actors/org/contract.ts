@@ -27,6 +27,8 @@ export interface SessionRow extends Session {
   lastAgentSeq: number;
   blocked: boolean;
   inbox: Summary["inbox"];
+  /** The revision of the log's summary that `inbox` is from: what a write's 202 names (spec 40.2). */
+  revision: number;
   machine: string;
   /** No longer written (design 026 6.1): null, but `start` on a start session nothing was sent to, until it is removed. */
   role: "start" | null;

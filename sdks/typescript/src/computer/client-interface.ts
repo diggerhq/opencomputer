@@ -75,11 +75,15 @@ export interface Principal {
   subject: string;
 }
 
+/**
+ * `stored` (a session or a turn): the server has it (its 2xx reply came), and it stays here only
+ * until the machine has it; sending it again is the server's work now, not the client's.
+ */
 export type Pending =
   | { key: string; kind: "mutation"; name: MutationName; args: Record<string, unknown>; at: number }
-  | { key: string; kind: "session"; sessionId: string; body: CreateSessionBody & { id: string; turnId?: string }; at: number }
+  | { key: string; kind: "session"; sessionId: string; body: CreateSessionBody & { id: string; turnId?: string }; at: number; stored?: true }
   /** `attachments`: ids the entry waits for before it goes (work 126, D2). */
-  | { key: string; kind: "turn"; sessionId: string; turnId: string; input: string; ifBusy?: IfBusy; attachments?: string[]; at: number }
+  | { key: string; kind: "turn"; sessionId: string; turnId: string; input: string; ifBusy?: IfBusy; attachments?: string[]; at: number; stored?: true }
   | { key: string; kind: "answer"; sessionId: string; askId: string; answer: Answer; at: number }
   | { key: string; kind: "dismiss"; sessionId: string; askId: string; at: number }
   | { key: string; kind: "interrupt"; sessionId: string; at: number }

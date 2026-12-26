@@ -79,10 +79,15 @@ export const CATALOG = {
   // Work 184, the wait for refs on the start's path. `add_ms`: the worktrees made (the fetch included); `stale`: clones
   // that needed a fetch, none when 0; `fetch_failed`: clones on cached refs as fetching them failed; `refresh_wait_ms`: waited for a refresh asked by
   // typing, `refresh_late` it did not finish in time; `refresh_age_ms`: since the person's last refresh started.
-  'fork.done': host('repos', 'fork_error_type', 'add_ms', 'stale', 'fetch_failed', 'refresh_wait_ms', 'refresh_late', 'refresh_age_ms'),
+  // `standby` taken|none|stale|failed: the person's standby workspace (host/sandbox/standby.ts) became the thread's, there
+  // was none, it held other repositories, or taking it failed and worktrees were added after all; `standby_moved`: its
+  // worktrees switched to a newer base at the start.
+  'fork.done': host('repos', 'fork_error_type', 'add_ms', 'stale', 'fetch_failed', 'refresh_wait_ms', 'refresh_late', 'refresh_age_ms', 'standby', 'standby_moved'),
   // The person's clones fetched while they typed (work 184; workspaces/refresh.ts). `result` ran|fresh|joined|empty|failed.
   // `slowest_ms`: the slowest repository's fetch; `queued_ms`: waited for other people's; `missing`: clones not made yet.
-  'workspace.refreshed': host('result', 'repos', 'fresh', 'fetched', 'failed', 'slowest_ms', 'queued_ms', 'missing'),
+  // `standby` made|moved|current|failed|none: the person's standby workspace after the fetch (a `podman` host), and
+  // `standby_ms` what making or moving it took (0: nothing ran).
+  'workspace.refreshed': host('result', 'repos', 'fresh', 'fetched', 'failed', 'slowest_ms', 'queued_ms', 'missing', 'standby', 'standby_ms'),
   'runner.launched': host('launch_mode', 'attempt', 'image', 'container.create_ms', 'container.start_ms', 'container.recreated', 'container.mount_ms', 'container.add_ms'),
   // One script in a helper container (work 103): `script` is a workspace script's file name, or `files` for a `/files` script on a stopped thread.
   'sandbox.helper': host('script'),

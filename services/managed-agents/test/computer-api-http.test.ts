@@ -138,6 +138,28 @@ describe("one turn id, and the result to the caller that accepted the entry (spe
     expect(waits).toEqual({ status: 202, body: { accepted: true, id: "tn_zzzzzzzzzzzz" } });
   });
 
+  it("Prefer: respond-async: a turn, and a create's first, is answered once stored; an answer still waits", async () => {
+    const up = ownDrain();
+    up.log.accept.mockImplementation(async (_p, entry, opts) => {
+      up.entries.push(entry);
+      const waited = (opts as { wait?: boolean }).wait;
+      return { ok: true, id: entry.id, duplicate: false, outcome: waited ? { state: "delivered", result: { delivery: "started" } } : { state: "waiting" } };
+    });
+    const { call } = setup({ org, ...up });
+    const headers = { prefer: "respond-async" };
+    const turn = await call("POST", `/sessions/${SID}/turns`, { body: { id: "tn_zzzzzzzzzzzz", input: "go" }, headers });
+    expect(turn).toEqual({ status: 202, body: { accepted: true, id: "tn_zzzzzzzzzzzz" } });
+    expect(up.log.accept).toHaveBeenLastCalledWith(expect.anything(), expect.objectContaining({ kind: "turn" }), { wait: false });
+    const created = await call("POST", "/sessions", { body: { id: SID, input: "hello", turnId: "tn_0123456789ab" }, headers });
+    expect(created).toEqual({ status: 202, body: { accepted: true, id: "tn_0123456789ab", session: row() } });
+    expect(up.log.accept).toHaveBeenLastCalledWith(expect.anything(), expect.objectContaining({ id: "tn_0123456789ab" }), { wait: false });
+    // An answer is not a turn: the app shows only a turn's refusal from the inbox, so it waits.
+    await call("POST", `/sessions/${SID}/asks/ak_0123456789ab/answer`, { body: { approve: true }, headers });
+    expect(up.log.accept).toHaveBeenLastCalledWith(expect.anything(), expect.objectContaining({ kind: "answer" }), { wait: true });
+    // Without the header, a turn waits as before.
+    expect(await call("POST", `/sessions/${SID}/turns`, { body: { input: "go" } })).toMatchObject({ status: 200 });
+  });
+
   it("a caller's turnId is the entry's id and the turn's, on a create and on a turn (as `turnId` or `id`)", async () => {
     const up = ownDrain();
     const { call } = setup({ org, ...up });

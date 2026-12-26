@@ -112,6 +112,14 @@ export interface RefreshTimes {
   queuedMs: number;
   /** Eager clones the person did not have, now being made in the background. */
   missing: number;
+  /** What came of the person's standby workspace after the fetch, and what it took; absent on a host that makes none. */
+  standby?: StandbyMade['result'];
+  standbyMs?: number;
+}
+/** A standby workspace made, moved to the fetched commits, left as it was, not made, or not needed (no repository); `ms` 0 when nothing ran (host/sandbox/standby.ts). */
+export interface StandbyMade {
+  result: 'made' | 'moved' | 'current' | 'failed' | 'none';
+  ms: number;
 }
 /** Why a clone was fetched ahead of a fork: housekeeping's periodic pass, a push to the branch it forks from, or its person typing (refresh.ts). */
 export type FetchTrigger = 'periodic' | 'pushed' | 'typing';

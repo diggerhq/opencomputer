@@ -89,6 +89,7 @@ export function sessionRow(sql: Sql, s: SessionRec): SessionRow & Row & { audien
     lastAgentSeq: summary.lastAgentSeq ?? 0,
     blocked: s.blocked === 1,
     inbox: summary.inbox ?? [],
+    revision: s.revision,
     machine: s.machine,
     // `role` is no longer written (design 026 6.1): null, but for a start session nothing was sent to,
     // which is no thread and which the alarm of the step removes (work 174 5.1, rule 9).

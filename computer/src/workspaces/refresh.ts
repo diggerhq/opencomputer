@@ -10,7 +10,11 @@
 //   script run each (a `podman` host makes a helper container per run), with
 //   its clones fetched in parallel.
 // - It only fetches. Checkouts, forks and worktrees are not touched, and git's
-//   own ref locks keep it safe beside housekeeping's fetches.
+//   own ref locks keep it safe beside housekeeping's fetches. After the fetch
+//   (and once a start no longer waits for it) a `podman` host makes or moves
+//   forward the person's standby workspace (`useStandby`,
+//   host/sandbox/standby.ts), which a start may take; it is reported with the
+//   refresh.
 // - What a start does about its clones is decided here alone (`refsForStart`):
 //   it waits for a refresh that is running rather than fetching the same refs
 //   beside it, for no longer than a start's own fetch may take, and it takes
@@ -23,7 +27,7 @@ import path from 'node:path';
 import { log } from '../log.js';
 import {
   errText, fetchErrorOf, fetchErrorType, fetchSucceeded, forkFetchFresh, forkFetchTimeout, freshness, isClone, knownBranch, observe, observed, type Owner,
-  prepareInBackground, type RefreshTimes, rememberBranch, scriptsIn, workspaceDir, workspacePrepared,
+  prepareInBackground, type RefreshTimes, rememberBranch, scriptsIn, type StandbyMade, workspaceDir, workspacePrepared,
 } from './clones.js';
 import { isLazy, loadDefinition } from './definition.js';
 import { limit } from './fetch-schedule.js';
@@ -78,6 +82,10 @@ async function within(run: Promise<void>, ms: number): Promise<boolean> {
   return Promise.race([run.then(() => true), late]).finally(() => clearTimeout(timer));
 }
 
+/** Who makes a person's standby workspace after a refresh: nobody unless told (a `podman` host: host/sandbox/standby.ts). `heads`: origin/<base> of each clone fetched, by repository. */
+let standby: ((person: Owner, heads: Map<string, string>) => Promise<StandbyMade>) | undefined;
+export const useStandby = (f: typeof standby) => void (standby = f);
+
 const NOTHING = { ms: 0, repos: 0, fresh: 0, fetched: 0, failed: 0, slowestMs: 0, queuedMs: 0, missing: 0 };
 
 /** Fetch the person's clones whose refs would not stay fresh for long; resolves when done. Rejects only for a directory that is no person's. */
@@ -90,20 +98,27 @@ export async function refreshClones(person: Owner): Promise<void> {
     return busy;
   }
   const asked = Date.now();
-  const run = refresh(person, ws)
-    .catch((e): RefreshTimes => {
-      // No clone is marked, so a start fetches for itself.
-      log.warn(`workspaces: refreshing the clones of ${person.dir} (${fetchErrorType(e)}): ${errText(e)}`);
-      return { ...NOTHING, result: 'failed', ms: Date.now() - asked };
-    })
-    .then(report)
-    .finally(() => running.delete(ws));
+  const heads = new Map<string, string>();
+  const fetched = refresh(person, ws, heads).catch((e): RefreshTimes => {
+    // No clone is marked, so a start fetches for itself.
+    log.warn(`workspaces: refreshing the clones of ${person.dir} (${fetchErrorType(e)}): ${errText(e)}`);
+    return { ...NOTHING, result: 'failed', ms: Date.now() - asked };
+  });
+  // What a start waits for is the fetch; the standby after it is not on a start's path here (a take waits for it in its own lane).
+  const run = fetched.then(() => {}).finally(() => running.delete(ws));
   running.set(ws, run);
-  return run;
+  const make = standby;
+  return fetched
+    .then(async (t): Promise<RefreshTimes> => {
+      if (!make || t.result === 'failed') return t;
+      const s = await make(person, heads).catch((): StandbyMade => ({ result: 'failed', ms: 0 }));
+      return { ...t, standby: s.result, standbyMs: s.ms };
+    })
+    .then(report);
 }
 
-/** One refresh: which clones need it, the script's run, and what came of each clone. */
-async function refresh(person: Owner, ws: string): Promise<RefreshTimes> {
+/** One refresh: which clones need it, the script's run, and what came of each clone; `heads` gets origin/<base> of each clone fetched. */
+async function refresh(person: Owner, ws: string, heads: Map<string, string>): Promise<RefreshTimes> {
   const defs = loadDefinition().repos.filter((r) => !r.unpublished);
   const clones = defs.map((repo) => ({ repo, clone: path.join(ws, repo.name) })).filter((c) => isClone(c.clone));
   const missing = defs.filter((r) => !isLazy(r) && !clones.some((c) => c.repo === r)).length;
@@ -123,9 +138,10 @@ async function refresh(person: Owner, ws: string): Promise<RefreshTimes> {
     const out = rows(await s.run('ws-syncall.sh', ['refresh', s.clones, String(FETCH_SECONDS)], { stdin, timeoutMs: (FETCH_SECONDS + 20) * 1000 }));
     for (const { repo, clone } of stale) {
       const [status, ...f] = out.get(repo.name) ?? [];
-      const [branch, fetch, took, why] = status === 'ok' ? f : ['', 'failed', '0', f[0] || 'no result'];
+      const [branch, fetch, took, why, at] = status === 'ok' ? f : ['', 'failed', '0', f[0] || 'no result'];
       const ms = Number(took) || 0;
       rememberBranch(clone, branch);
+      if (at) heads.set(repo.name, at);
       if (fetch === 'fetched') {
         t.fetched++;
         fetchSucceeded(clone, started);
