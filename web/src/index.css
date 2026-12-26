@@ -110,6 +110,7 @@
   --color-row-hover: var(--row-hover);
   --color-row-selected: var(--row-selected);
   --color-guide: var(--guide);
+  --color-guide-open: var(--guide-open);
   /* hover and pressed as an ink wash, so one class reads on any surface */
   --color-hover: color-mix(in oklab, var(--foreground) 4%, transparent);
   --color-pressed: color-mix(in oklab, var(--foreground) 7%, transparent);
@@ -264,6 +265,7 @@
   --row-selected: color-mix(in oklab, var(--foreground) 7%, transparent);
   /* The list's indent guides: there when looked for, never read first. */
   --guide: color-mix(in oklab, var(--foreground) 9%, transparent);
+  --guide-open: color-mix(in oklab, var(--foreground) 26%, transparent);
 
   /* Destructive (solid button bg; darker than site 60% for AA white text) */
   --destructive: hsl(0 70% 45%);

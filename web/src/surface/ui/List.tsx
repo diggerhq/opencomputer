@@ -3,7 +3,7 @@ import {
   useVirtualizer,
   type Range,
 } from '@tanstack/react-virtual'
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { PaintMark, WaitMark } from '@/components/page-marks'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
@@ -15,7 +15,7 @@ import type { Rows } from '../store/rows'
 import { linked } from '../store/passage'
 import { Hint } from './Acts'
 import { I } from './icons'
-import { ago, when } from './day-label'
+import { when } from './day-label'
 import { Mk, TitleMk } from './Mark'
 
 // S1, design 026 4.1: the list. Things, then Loose, then the Earlier and Done
@@ -45,23 +45,43 @@ const titleAt = (depth: number) => markAt(depth) + STEP
 const chevAt = (depth: number) => markAt(depth) + DOT / 2 - CHEV / 2
 const DOT_CLASS = 'size-2'
 
+// The way down to the open thread, by level: the line runs through a row, or
+// ends in it, beside the mark of the thread it leads to.
+type Trail = Record<number, 'through' | 'end'>
+
 // A faint line down the column of each level above a row, the way an editor
 // draws indent guides: which thread a row is under, without reading the indent.
-// Rows under a thing are drawn edge to edge, so the lines meet.
-function Guides({ n }: { n: number }) {
+// Rows under a thing are drawn edge to edge, so the lines meet. The ones that
+// lead to the open thread are a little stronger.
+function Guides({ n, trail }: { n: number; trail?: Trail }) {
   if (n < 1) return null
   return (
     <span aria-hidden className="pointer-events-none absolute inset-y-0 left-0">
-      {Array.from({ length: n }, (_, i) => (
-        <span
-          key={i}
-          className="bg-guide absolute inset-y-0 w-px"
-          style={{ left: markAt(i + 1) + DOT / 2 - 0.5 }}
-        />
-      ))}
+      {Array.from({ length: n }, (_, i) => {
+        const to = trail?.[i + 1]
+        return (
+          <span
+            key={i}
+            className={cn(
+              'absolute inset-y-0 w-px',
+              to === 'through' ? 'bg-guide-open' : 'bg-guide',
+              to === 'end' && 'from-guide-open to-guide bg-transparent bg-linear-to-b from-50% to-50%',
+            )}
+            style={{ left: markAt(i + 1) + DOT / 2 - 0.5 }}
+          />
+        )
+      })}
     </span>
   )
 }
+
+// What a row offers under the pointer lies over its right end and never takes
+// room from its words: they fade out beneath it, and stay where they are.
+const LINK = 20
+const FOLDER = 24 // the chevron of a thing
+const UNDER =
+  'group-hover/row:[mask-image:linear-gradient(to_left,transparent_var(--over),black_calc(var(--over)+1rem))] group-has-[button:focus-visible]/row:[mask-image:linear-gradient(to_left,transparent_var(--over),black_calc(var(--over)+1rem))]'
+const over = (px: number) => ({ '--over': `${px}px` }) as CSSProperties
 
 // The pointer or the focus resting on a thread's row reads its conversation
 // ahead, so opening it draws at once (work 139, 7.4).
@@ -126,7 +146,7 @@ const dragProps = (sid: string) => ({
 
 // A thread's link from its row (work 194), without opening it: a quiet mark while the pointer is on
 // the row. Not a button element: two of the rows are buttons themselves.
-function RowLink({ id }: { id: string }) {
+function RowLink({ id, className }: { id: string; className?: string }) {
   const surface = useSurface()
   if (!surface.canLink) return null
   return (
@@ -138,7 +158,10 @@ function RowLink({ id }: { id: string }) {
         tabIndex={-1}
         aria-label="Copy link to this thread"
         data-row-link
-        className="text-faint hover:text-foreground hover:bg-foreground/8 hidden size-5 flex-none cursor-pointer place-items-center rounded-[5px] group-hover/row:grid [&_svg]:size-3.5 [@media(hover:none)]:!hidden"
+        className={cn(
+          'text-faint hover:text-foreground hover:bg-foreground/8 pointer-events-none absolute top-1/2 right-2.5 grid size-5 -translate-y-1/2 cursor-pointer place-items-center rounded-[5px] opacity-0 transition-opacity duration-100 group-hover/row:pointer-events-auto group-hover/row:opacity-100 [&_svg]:size-3.5 [@media(hover:none)]:!hidden',
+          className,
+        )}
         onClick={(e) => {
           e.stopPropagation()
           surface.copyLink({ thread: id })
@@ -245,7 +268,11 @@ function TopRow({ t, open, kids, dim }: { t: ThreadView; open: boolean; kids: bo
       {...drop.props}
     >
       {line ? <TitleMk mark={t.mark} className="[&>span]:size-2" /> : <Mk mark={t.mark} className={DOT_CLASS} />}
-      <span className="min-w-0 flex-1">
+      {/* A closed thing's chevron always shows, so it has its own room; an open one's comes with the pointer. */}
+      <span
+        className={cn('min-w-0 flex-1', UNDER, kids && !open && 'pr-7.5')}
+        style={over((surface.canLink ? LINK : 0) + (kids ? FOLDER : 0))}
+      >
         <span
           className={cn(
             'block truncate',
@@ -261,13 +288,13 @@ function TopRow({ t, open, kids, dim }: { t: ThreadView; open: boolean; kids: bo
           </span>
         )}
       </span>
-      <RowLink id={t.id} />
+      <RowLink id={t.id} className={cn(kids && 'right-8.5')} />
       {kids && (
         <Button
           variant="ghost"
           size="icon-xs"
           className={cn(
-            'text-faint -mr-1 transition-[opacity,transform]',
+            'text-faint absolute top-1/2 right-1.5 -translate-y-1/2 transition-[opacity,rotate]',
             open ? 'opacity-0 group-hover/row:opacity-100 focus-visible:opacity-100' : '-rotate-90',
           )}
           aria-label={open ? 'Hide its threads' : 'Show its threads'}
@@ -286,7 +313,7 @@ function TopRow({ t, open, kids, dim }: { t: ThreadView; open: boolean; kids: bo
 }
 
 // A thread under a thing, one line, indented by how deep it is.
-function KidRow({ t }: { t: ThreadView }) {
+function KidRow({ t, trail }: { t: ThreadView; trail?: Trail }) {
   const surface = useSurface()
   const sel = useS((s) => s.loc.thread === t.id)
   const rest = useRest(t.id)
@@ -304,12 +331,14 @@ function KidRow({ t }: { t: ThreadView }) {
       {...dragProps(t.id)}
       {...drop.props}
     >
-      <Guides n={t.depth - 1} />
+      <Guides n={t.depth - 1} trail={trail} />
       <Mk mark={t.mark} className={DOT_CLASS} />
-      <span className={cn('min-w-0 flex-1 truncate', t.unread && 'text-strong font-semibold')}>
+      <span
+        className={cn('min-w-0 flex-1 truncate', UNDER, t.unread && 'text-strong font-semibold')}
+        style={over(surface.canLink ? LINK : 0)}
+      >
         {t.title}
       </span>
-      <span className={cn(WH, 'hidden group-hover/row:inline')}>{ago(t.session.lastActiveAt)}</span>
       <RowLink id={t.id} />
     </button>
   )
@@ -318,7 +347,7 @@ function KidRow({ t }: { t: ThreadView }) {
 // A thread in a fold (Earlier, Done, finished): its name and when. Its title
 // stands on the column of the fold's label; a mark, when it has one, goes in
 // the column before it, so the titles stay in line.
-function OldRow({ t, depth = 1, guides = 0 }: { t: ThreadView; depth?: number; guides?: number }) {
+function OldRow({ t, depth = 1, guides = 0, trail }: { t: ThreadView; depth?: number; guides?: number; trail?: Trail }) {
   const surface = useSurface()
   const sel = useS((s) => s.loc.thread === t.id)
   const rest = useRest(t.id)
@@ -333,13 +362,14 @@ function OldRow({ t, depth = 1, guides = 0 }: { t: ThreadView; depth?: number; g
       {...rest}
       {...dragProps(t.id)}
     >
-      <Guides n={guides} />
+      <Guides n={guides} trail={trail} />
       {t.mark === 'finished' && <Mk mark="finished" className={DOT_CLASS} />}
       {/* A done thread's outcome is free text; it is the title's tip, so the title keeps its room. */}
       <span className="min-w-0 flex-1 truncate" title={t.done && t.outcome !== 'done' ? (t.outcome ?? undefined) : undefined}>
         {t.title}
       </span>
-      <span className={WH}>
+      {/* The link takes the date's place under the pointer. */}
+      <span className={cn(WH, surface.canLink && 'transition-opacity duration-100 group-hover/row:opacity-0')}>
         {when(t.done ? s.doneAt : (s.earlierAt ?? s.lastActiveAt))}
       </span>
       <RowLink id={t.id} />
@@ -429,10 +459,81 @@ function rowsOf(list: ListView, s: Shown): Row[] {
   return rows
 }
 
+// The rows between each thread above the open one and the next on the way down to it.
+function trailOf(rows: Row[], s: Shown): Map<number, Trail> {
+  const out = new Map<number, Trail>()
+  const path: string[] = []
+  for (let id = s.open; id && !path.includes(id); id = threadView(s.rows, s.me, id)?.parent ?? null) path.unshift(id)
+  const put = (i: number, level: number, to: Trail[number]) => out.set(i, { ...out.get(i), [level]: to })
+  for (let level = 1; level < path.length; level++) {
+    const from = rows.findIndex((r) => r.key === `t:${path[level - 1]}`)
+    const to = rows.findIndex((r) => r.key === `t:${path[level]}`)
+    // A thread under one may be drawn elsewhere, in the Done fold: no line leads there.
+    const end = rows[to]
+    const under = end?.kind === 'kid' ? end.t.depth - 1 : end?.kind === 'old' ? end.guides : 0
+    if (from < 0 || to < from || under !== level) break
+    for (let i = from + 1; i < to; i++) put(i, level, 'through')
+    put(to, level, 'end')
+  }
+  return out
+}
+
 // What the "below" count looks for: a row that needs the person.
 const needs = (r: Row) => (r.kind === 'top' || r.kind === 'kid') && (r.t.mark === 'needs' || r.t.mark === 'failed')
 
-const SIZE: Partial<Record<Row['kind'], number>> = { sec: 36, loose: 36, top: 44, gap: 10 }
+// What a row measures, known before it is drawn, so nothing moves when it is.
+function sizeOf(r: Row): number {
+  const phone = window.matchMedia('(max-width: 700px)').matches
+  switch (r.kind) {
+    case 'sec':
+    case 'loose':
+      return 36
+    case 'gap':
+      return 10
+    case 'top':
+      return (r.t.thing && r.t.under) || r.t.line ? 49 : 44
+    case 'fold':
+      return phone ? 44 : 32
+    default:
+      return phone ? 44 : 28
+  }
+}
+
+// Opening or closing a fold: the rows below move to their places, and the new
+// ones fade in once those are out of the way. Only then; a row that moves for
+// any other reason is simply where it now belongs.
+const EASE = 120
+
+// A row's place in the list. One drawn because a fold opened fades in.
+function Slot({
+  easing,
+  start,
+  index,
+  measure,
+  children,
+}: {
+  easing: boolean
+  start: number
+  index: number
+  measure: (el: Element | null) => void
+  children: ReactNode
+}) {
+  const [arrives] = useState(easing)
+  return (
+    <div
+      ref={measure}
+      data-index={index}
+      className={cn(
+        'absolute top-0 left-0 w-full',
+        easing && 'transition-transform duration-[120ms] ease-out motion-reduce:transition-none',
+        arrives && 'animate-in fade-in-0 fill-mode-backwards delay-[40ms] duration-[80ms] motion-reduce:animate-none',
+      )}
+      style={{ transform: `translateY(${start}px)` }}
+    >
+      {children}
+    </div>
+  )
+}
 
 export function List() {
   const surface = useSurface()
@@ -452,6 +553,17 @@ export function List() {
   const synced = useS((s) => s.synced)
   const ref = useRef<HTMLDivElement>(null)
   const rows = rowsOf(list, shown)
+  const trail = trailOf(rows, shown)
+
+  const folds = rows.flatMap((r) => ('open' in r && r.open ? [r.key] : [])).join(' ')
+  const [ease, setEase] = useState({ folds, on: false, drawn: rows.length > 0 })
+  if (ease.folds !== folds || ease.drawn !== rows.length > 0)
+    setEase({ folds, on: ease.drawn && rows.length > 0, drawn: rows.length > 0 })
+  useEffect(() => {
+    if (!ease.on) return
+    const id = setTimeout(() => setEase((e) => ({ ...e, on: false })), EASE + 40)
+    return () => clearTimeout(id)
+  }, [ease.on, ease.folds])
 
   // J and K move from the open row to its neighbours by what is drawn, so the
   // open row and the rows either side of it are drawn even when out of sight.
@@ -469,7 +581,7 @@ export function List() {
   const v = useVirtualizer({
     count: rows.length,
     getScrollElement: () => ref.current,
-    estimateSize: (i) => SIZE[rows[i].kind] ?? 28,
+    estimateSize: (i) => sizeOf(rows[i]),
     getItemKey: (i) => rows[i].key,
     rangeExtractor,
     paddingStart: 0,
@@ -487,7 +599,7 @@ export function List() {
       if (needs(r) && (measured[i]?.start ?? 0) >= bottom) below.push(i)
     })
 
-  const draw = (r: Row): ReactNode => {
+  const draw = (r: Row, i: number): ReactNode => {
     switch (r.kind) {
       case 'sec':
         return <div className={SEC}>{r.label}</div>
@@ -498,9 +610,9 @@ export function List() {
       case 'top':
         return <TopRow t={r.t} open={r.open} kids={r.kids} dim={r.dim} />
       case 'kid':
-        return <KidRow t={r.t} />
+        return <KidRow t={r.t} trail={trail.get(i)} />
       case 'old':
-        return <OldRow t={r.t} depth={r.depth} guides={r.guides} />
+        return <OldRow t={r.t} depth={r.depth} guides={r.guides} trail={trail.get(i)} />
       case 'finished':
         return (
           <button
@@ -509,7 +621,7 @@ export function List() {
             aria-expanded={r.open}
             onClick={() => surface.toggleFinished(r.parent)}
           >
-            <Guides n={r.depth} />
+            <Guides n={r.depth} trail={trail.get(i)} />
             <span className={cn('flex transition-transform', !r.open && '-rotate-90')}>{I.chev}</span>
             {r.n} finished
           </button>
@@ -562,15 +674,9 @@ export function List() {
         <RowMenu />
         <div className="relative" style={{ height: v.getTotalSize() }}>
           {v.getVirtualItems().map((it) => (
-            <div
-              key={it.key}
-              ref={v.measureElement}
-              data-index={it.index}
-              className="absolute top-0 left-0 w-full"
-              style={{ transform: `translateY(${it.start}px)` }}
-            >
-              {draw(rows[it.index])}
-            </div>
+            <Slot key={it.key} easing={ease.on} start={it.start} index={it.index} measure={v.measureElement}>
+              {draw(rows[it.index], it.index)}
+            </Slot>
           ))}
         </div>
       </div>
