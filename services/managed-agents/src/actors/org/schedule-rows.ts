@@ -143,3 +143,9 @@ export function runOf(sql: Sql, runId: string | null): { scheduleId: string; run
   const run = readRun(sql, runId);
   return run ? { scheduleId: run.schedule_id, runId: run.id } : null;
 }
+
+/** The thread whose schedule a run thread is a run of, or null for any other thread. */
+export function scheduledThread(sql: Sql, runId: string | null): string | null {
+  const run = readRun(sql, runId);
+  return run ? (readSchedule(sql, run.schedule_id)?.session_id ?? null) : null;
+}

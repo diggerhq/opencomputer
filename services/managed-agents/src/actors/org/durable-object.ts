@@ -25,6 +25,7 @@ import * as repositories from "./repository.js";
 import { orgOut, type OrgOut } from "./out.js";
 import { SCHEDULE_DUE } from "./schedule-active.js";
 import * as reads from "./schedule-reads.js";
+import { scheduledThread } from "./schedule-rows.js";
 import { ownerGone, runAccepted, unattended } from "./schedule-turns.js";
 import { runSchedules } from "./schedules.js";
 import { completeFolded, START_PURGE, STEPS, turnless } from "./schema.js";
@@ -117,11 +118,13 @@ export class OrgDurableObject extends DurableObject<OrgEnv> implements OrgRpc {
         const s = readSession(sql, sessionId);
         if (!s) return;
         const session = sessions.apiSession(sql, s);
+        const scheduledBy = scheduledThread(sql, s.run_of);
         const spec: StartSpec = {
           session,
           settings: session.settings,
           // The only role left (design 026) is a person's actor's, whose runner gives it its own tools (org/actor.ts).
           role: s.role === "actor" ? { name: "actor" } : null,
+          ...(scheduledBy ? { scheduledBy } : {}),
           ...(body.harness ? { harness: body.harness as string } : {}),
           ...(body.trace ? { trace: body.trace as string } : {}),
         };
