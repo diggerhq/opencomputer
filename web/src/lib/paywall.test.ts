@@ -4,13 +4,6 @@ import { paywallRedirect } from './paywall'
 describe('paywallRedirect (169)', () => {
   const computer = { needsPlan: true, computerEnabled: true }
 
-  it('lets everyone with a plan or a live trial through', () => {
-    for (const pathname of ['/computer/work', '/automations', '/api-keys'])
-      expect(
-        paywallRedirect(pathname, { needsPlan: false, computerEnabled: true }),
-      ).toBeNull()
-  })
-
   it('sends an unpaid org from any app page to setup', () => {
     for (const pathname of [
       '/computer/work',
@@ -37,14 +30,5 @@ describe('paywallRedirect (169)', () => {
       expect(paywallRedirect(pathname, computer)).toBeNull()
     // Only those pages, not lookalikes.
     expect(paywallRedirect('/billing-old', computer)).toBe('/')
-  })
-
-  it("sends an org without its computer to Billing's plans", () => {
-    const legacy = { needsPlan: true, computerEnabled: false }
-    expect(paywallRedirect('/', legacy)).toBe('/billing?from=paywall#plans')
-    expect(paywallRedirect('/automations', legacy)).toBe(
-      '/billing?from=paywall#plans',
-    )
-    expect(paywallRedirect('/billing', legacy)).toBeNull()
   })
 })

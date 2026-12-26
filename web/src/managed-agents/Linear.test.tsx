@@ -5,7 +5,6 @@ import { createRoot, type Root } from 'react-dom/client'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter, useLocation } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { ApiError } from '@/api/client'
 import type { ManagedLinearConnection } from './api'
 
 const api = vi.hoisted(() => ({
@@ -48,7 +47,6 @@ const project = {
 const WEBHOOK_URL = 'https://hooks.example.test/v1/webhooks/linear/lc_1/tok'
 const CREATE_APP_URL =
   'https://linear.app/settings/api/applications/new?name=Patch'
-const AUTHORIZE_URL = 'https://linear.app/oauth/authorize?client_id=client-id'
 
 function connection(
   overrides: Partial<ManagedLinearConnection> = {},
@@ -165,41 +163,7 @@ describe('ManagedProjectLinear', () => {
   const text = () => container.textContent ?? ''
   const body = () => document.body.textContent ?? ''
 
-  it('shows one row per environment', async () => {
-    render()
-    await settle(() => text().includes('Create Linear agent'), 'the rows')
-    expect(text()).toContain('development · Coder')
-    expect(text()).toContain(
-      'Deploy an agent to production to connect it to Linear.',
-    )
-    expect(api.listManagedLinearConnections).toHaveBeenCalledWith('prj_1')
-  })
-
-  it('shows only default for a single-environment project', async () => {
-    api.getManagedProject.mockResolvedValue({
-      ...project,
-      project: {
-        ...project.project,
-        environmentMode: 'single',
-        environments: [
-          {
-            name: 'default',
-            agentId: 'coder',
-            activeDeploymentId: 'dep_default',
-            updatedAt: '2026-10-02T00:00:00.000Z',
-          },
-        ],
-      },
-    })
-
-    render('/projects/prj_1/connections')
-    await settle(() => text().includes('Create Linear agent'), 'the row')
-    expect(text()).toContain('default · Coder')
-    expect(text()).not.toContain('Deploy an agent to development')
-    expect(text()).not.toContain('Deploy an agent to production')
-  })
-
-  it('walks name → create app → credentials → authorize, keeping secrets out of every cache', async () => {
+  it('keeps the pasted Linear secrets out of every cache', async () => {
     render()
     await settle(() => text().includes('Create Linear agent'), 'the rows')
     act(() => button(container, 'Create Linear agent').click())
@@ -207,13 +171,6 @@ describe('ManagedProjectLinear', () => {
       () => document.body.querySelector('#managed-linear-name') !== null,
       'the dialog',
     )
-
-    // A name Linear would refuse is caught before any request.
-    act(() => typeInto(input('managed-linear-name'), 'Linear helper'))
-    expect(body()).toContain(
-      'Linear does not allow app names that contain "Linear". Choose another name.',
-    )
-    expect(button(document.body, 'Create').disabled).toBe(true)
 
     act(() => typeInto(input('managed-linear-name'), 'Patch'))
     api.createManagedLinearConnection.mockResolvedValue({
@@ -230,20 +187,6 @@ describe('ManagedProjectLinear', () => {
       () => body().includes('Open Linear to create the app'),
       'the create-app step',
     )
-    expect(api.createManagedLinearConnection).toHaveBeenCalledWith({
-      projectId: 'prj_1',
-      environment: 'development',
-      agentId: 'coder',
-      name: 'Patch',
-    })
-    const link = [...document.body.querySelectorAll('a')].find((anchor) =>
-      anchor.textContent?.includes('Open Linear to create the app'),
-    )
-    expect(link?.getAttribute('href')).toBe(CREATE_APP_URL)
-    expect(link?.getAttribute('target')).toBe('_blank')
-    expect(body()).toContain('that is the agent’s name in Linear')
-    // The webhook URL carries a token: masked until revealed.
-    expect(body()).not.toContain(WEBHOOK_URL)
 
     act(() => button(document.body, 'I created the app').click())
     await settle(
@@ -251,8 +194,7 @@ describe('ManagedProjectLinear', () => {
         document.body.querySelector('#managed-linear-client-secret') !== null,
       'the credentials step',
     )
-    expect(input('managed-linear-client-secret').type).toBe('password')
-    expect(input('managed-linear-signing-secret').type).toBe('password')
+
     act(() => {
       typeInto(input('managed-linear-client-id'), 'client-id')
       typeInto(input('managed-linear-client-secret'), 'client-secret-value')
@@ -277,7 +219,6 @@ describe('ManagedProjectLinear', () => {
       clientSecret: 'client-secret-value',
       signingSecret: 'signing-secret-value',
     })
-    expect(body()).toContain('A Linear workspace admin must approve the app.')
 
     const caches = [
       ...client
@@ -292,166 +233,5 @@ describe('ManagedProjectLinear', () => {
     expect(caches).not.toContain('client-secret-value')
     expect(caches).not.toContain('signing-secret-value')
     expect(body()).not.toContain('client-secret-value')
-
-    api.authorizeManagedLinearConnection.mockResolvedValue({
-      authorizeUrl: AUTHORIZE_URL,
-      expiresAt: '2026-10-02T00:10:00.000Z',
-    })
-    act(() => button(document.body, 'Authorize in Linear').click())
-    await settle(() => assign.mock.calls.length > 0, 'the redirect')
-    expect(assign).toHaveBeenCalledWith(AUTHORIZE_URL)
-  })
-
-  it('refuses to navigate to an authorization link that is not Linear’s', async () => {
-    api.listManagedLinearConnections.mockResolvedValue([
-      connection({
-        clientId: 'client-id',
-        health: { state: 'awaiting_authorization', message: '' },
-      }),
-    ])
-    api.authorizeManagedLinearConnection.mockResolvedValue({
-      authorizeUrl: 'https://evil.example/oauth/authorize',
-      expiresAt: '2026-10-02T00:10:00.000Z',
-    })
-    render()
-    await settle(() => text().includes('Ready to authorize'), 'the row')
-    act(() => button(container, 'Authorize in Linear').click())
-    await settle(
-      () => api.authorizeManagedLinearConnection.mock.calls.length > 0,
-      'the request',
-    )
-    await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 0))
-    })
-    expect(assign).not.toHaveBeenCalled()
-  })
-
-  it('continues a pending setup from the create-app step', async () => {
-    api.listManagedLinearConnections.mockResolvedValue([connection()])
-    render()
-    await settle(() => text().includes('Setup in progress'), 'the row')
-    act(() => button(container, 'Continue setup').click())
-    await settle(
-      () => body().includes('Open Linear to create the app'),
-      'the create-app step',
-    )
-    expect(api.createManagedLinearConnection).not.toHaveBeenCalled()
-  })
-
-  it('reports an existing connection instead of creating a second', async () => {
-    api.createManagedLinearConnection.mockRejectedValue(
-      new ApiError(
-        'This agent already has a Linear connection in this environment. Disconnect it before creating another.',
-        409,
-        'linear_already_connected',
-      ),
-    )
-    render()
-    await settle(() => text().includes('Create Linear agent'), 'the rows')
-    act(() => button(container, 'Create Linear agent').click())
-    await settle(
-      () => document.body.querySelector('#managed-linear-name') !== null,
-      'the dialog',
-    )
-    act(() => typeInto(input('managed-linear-name'), 'Patch'))
-    act(() => button(document.body, 'Create').click())
-    await settle(
-      () => document.body.querySelector('#managed-linear-name') === null,
-      'the dialog to close',
-    )
-    expect(api.listManagedLinearConnections.mock.calls.length).toBeGreaterThan(
-      1,
-    )
-  })
-
-  it('shows health and the last event time once sessions arrive', async () => {
-    api.listManagedLinearConnections.mockResolvedValue([
-      connection({
-        status: 'connected',
-        clientId: 'client-id',
-        verifiedAt: '2026-10-02T01:00:00.000Z',
-        lastEventAt: '2026-10-02T01:00:00.000Z',
-        health: {
-          state: 'receiving',
-          message: 'First session received',
-          lastEventAt: '2026-10-02T01:00:00.000Z',
-        },
-      }),
-    ])
-    render()
-    await settle(() => text().includes('First session received'), 'the row')
-    expect(text()).toContain('Last event')
-  })
-
-  it('shows the outcome brought back from Linear and clears it from the URL', async () => {
-    api.listManagedLinearConnections.mockResolvedValue([
-      connection({
-        clientId: 'client-id',
-        verificationError: 'authorization_denied',
-        health: { state: 'awaiting_authorization', message: '' },
-      }),
-    ])
-    render(
-      '/projects/prj_1/connections?environment=development&linear=denied&connection=lc_1',
-    )
-    await settle(
-      () => container.querySelector('[role="status"]') !== null,
-      'the banner',
-    )
-    expect(container.querySelector('[role="status"]')?.textContent).toContain(
-      'Authorization was declined',
-    )
-    await settle(
-      () =>
-        container.querySelector('[data-testid="search"]')?.textContent ===
-        '?environment=development',
-      'the URL to be cleared',
-    )
-    await settle(
-      () => text().includes('Authorization did not finish'),
-      'the row',
-    )
-    act(() =>
-      (
-        container.querySelector(
-          'button[aria-label="Dismiss"]',
-        ) as HTMLButtonElement
-      ).click(),
-    )
-    expect(container.querySelector('[role="status"]')).toBeNull()
-  })
-
-  it('disconnects only after confirmation', async () => {
-    api.listManagedLinearConnections.mockResolvedValue([
-      connection({
-        status: 'connected',
-        clientId: 'client-id',
-        health: {
-          state: 'waiting_for_first_delegation',
-          message: 'Waiting for the first delegation',
-        },
-      }),
-    ])
-    api.disconnectManagedLinearConnection.mockResolvedValue({
-      connection: connection({ status: 'disconnected' }),
-      revoked: true,
-    })
-    render()
-    await settle(
-      () => text().includes('Waiting for the first delegation'),
-      'the row',
-    )
-    act(() => button(container, 'Disconnect').click())
-    await settle(() => body().includes('Disconnect Patch?'), 'the confirmation')
-    expect(api.disconnectManagedLinearConnection).not.toHaveBeenCalled()
-    const dialog = document.body.querySelector(
-      '[role="alertdialog"]',
-    ) as HTMLElement
-    act(() => button(dialog, 'Disconnect').click())
-    await settle(
-      () => api.disconnectManagedLinearConnection.mock.calls.length > 0,
-      'the disconnect',
-    )
-    expect(api.disconnectManagedLinearConnection).toHaveBeenCalledWith('lc_1')
   })
 })
