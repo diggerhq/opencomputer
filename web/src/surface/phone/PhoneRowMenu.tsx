@@ -4,7 +4,6 @@ import { useSurface, useThread } from '../hooks'
 import { MenuItems, type MenuItem } from '../ui/MenuButton'
 import { deleteAsk, markDone } from '../ui/thread-acts'
 import { useConfirm } from '../ui/use-confirm'
-import { tick } from './press'
 
 // A thread's row held under the finger (work 195): what is done with it, without opening it. A finger
 // has no hover and no right-click, so this is where a row's actions are.
@@ -41,7 +40,7 @@ export function PhoneRowMenu() {
       timer = setTimeout(() => {
         const { top, left, width, height } = row.getBoundingClientRect()
         fired = true
-        tick()
+        surface.host.tick?.()
         setAt({ id: row.dataset.nav!.slice('thread:'.length), top, left, width, height })
         setOpen(true)
       }, HOLD_MS)
@@ -82,7 +81,7 @@ export function PhoneRowMenu() {
       document.removeEventListener('touchcancel', cancel, { capture: true })
       document.removeEventListener('contextmenu', menu)
     }
-  }, [])
+  }, [surface])
 
   const items = (): MenuItem[] => {
     if (!thread) return []

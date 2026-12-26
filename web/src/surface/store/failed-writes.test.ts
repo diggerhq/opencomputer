@@ -92,6 +92,31 @@ describe('a refused message', () => {
   })
 })
 
+describe('a refused answer', () => {
+  const need = { kind: 'need', id: 'need_1', version: 1, sessionId: 'cs_1', options: null } as unknown as Row
+  const entry: Pending = { key: 'k3', kind: 'mutation', name: 'need.answer', args: { needId: 'need_1', text: 'Not before Monday' }, at: 0 }
+
+  it("goes back in its thread's box, and says so", async () => {
+    feedRows = [need]
+    const { s } = await open()
+    s.answerNeed('need_1', { text: 'Not before Monday' })
+    fail(refused(entry, 'conflict'))
+    expect(s.get().drafts['t:cs_1']).toBe('Not before Monday')
+    expect(s.get().toasts.slice(-1)[0]?.text).toMatch(/^Your answer was not sent/)
+    s.close()
+  })
+
+  it('goes back in the box it was typed in', async () => {
+    feedRows = [need]
+    const { s } = await open()
+    s.answerNeed('need_1', { text: 'Not before Monday' }, 'need:need_1')
+    fail(refused(entry, 'conflict'))
+    expect(s.get().drafts['need:need_1']).toBe('Not before Monday')
+    expect(s.get().drafts['t:cs_1']).toBeUndefined()
+    s.close()
+  })
+})
+
 describe('the toast of a refusal', () => {
   it("says the server's reason when there is one", async () => {
     const { s } = await open()

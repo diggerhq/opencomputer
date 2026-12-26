@@ -9,6 +9,7 @@ import { useFileDrop } from './file-drop'
 import { I } from './icons'
 import { threadRef } from '../store/passage'
 import { MarkdownInput } from './MarkdownInput'
+import { once } from './press'
 import { Tip } from './Tip'
 
 // ---- the composer: the dashboard's chat box, whose draft is kept (R44) ----
@@ -143,11 +144,13 @@ export function Composer({
             aria-label={stops ? 'Stop' : 'Send'}
             disabled={!ready && !stops}
             onMouseDown={keepFocus}
-            onClick={() => {
-              meta.current = false
-              if (stops) onStop?.()
-              else send()
-            }}
+            onClick={() =>
+              once(() => {
+                meta.current = false
+                if (stops) onStop?.()
+                else send()
+              })
+            }
           >
             {stops ? I.stop : <ArrowUp />}
           </Button>

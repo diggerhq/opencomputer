@@ -9,5 +9,17 @@ export const LEAD = 'rounded-2xl bg-foreground/10 text-strong font-medium shadow
 /** The others beside it. */
 export const REST = 'rounded-2xl bg-foreground/5 text-foreground font-normal shadow-none active:bg-foreground/12'
 
-/** The small knock a phone gives when something was taken: where the browser has it. */
-export const tick = () => void navigator.vibrate?.(8)
+const BOUNCE_MS = 500
+let last = -Infinity
+
+/**
+ * For what a phone's button does at once: of two taps as close as a thumb's bounce, only the first counts.
+ * The first often puts something else under the second: Send becomes Stop, Merge becomes Done, and an
+ * answered question the next one.
+ */
+export function once(run: () => void) {
+  const now = performance.now()
+  if (now - last < BOUNCE_MS) return
+  last = now
+  run()
+}

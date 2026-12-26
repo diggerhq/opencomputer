@@ -5,8 +5,8 @@ import { Input } from '@/components/ui/input'
 import { cn } from '@/lib/utils'
 import { useSurface } from '../hooks'
 import { useIsPhone } from '../phone/context'
-import { ACT, LEAD, REST } from '../phone/press'
-import { heldKey, useAnswer, useHeld } from '../phone/held'
+import { ACT, LEAD, REST } from './press'
+import { heldKey, useAnswer, useHeld } from '../held'
 import { ACTS, BLOCK } from './pane-classes'
 import { Rich } from './Rich'
 import { headline } from '../store/approval'
@@ -24,7 +24,7 @@ const askCls = (open: boolean) =>
   cn(
     BLOCK,
     // On a phone in the frame of the box, where a question of the thread stands too.
-    open ? 'bg-status-pending-bg border-status-pending/25 max-[700px]:bg-card max-[700px]:border-border max-[700px]:rounded-2xl' : 'opacity-70',
+    open ? 'bg-status-pending-bg border-status-pending/25 phone:bg-card phone:border-border phone:rounded-2xl' : 'opacity-70',
   )
 
 type Question = {
@@ -246,7 +246,7 @@ function Questions({ ask }: { ask: Ask }) {
               <Input
                 aria-label={`Answer: ${q.text}`}
                 placeholder="Or type an answer"
-                className="bg-card mt-2 h-8 max-[700px]:h-11 max-[700px]:rounded-xl"
+                className="bg-card mt-2 h-8 phone:h-11 phone:rounded-xl"
                 value={typed[q.id] ?? ''}
                 onChange={(e) => setTyped({ ...typed, [q.id]: e.target.value })}
                 onKeyDown={(e) => {

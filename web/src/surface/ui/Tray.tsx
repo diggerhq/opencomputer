@@ -5,7 +5,7 @@ import { Kbd } from '@/components/ui/kbd'
 import { cn } from '@/lib/utils'
 import { useS, useSurface } from '../hooks'
 import { useIsPhone } from '../phone/context'
-import { useAnswerNeed } from '../phone/held'
+import { useAnswerNeed, useMerge } from '../held'
 import { agedSummary, summaryBehind, summaryWaits, type NextStep } from '../store/next-step'
 import { pullAt, pullNumber, refusalOf } from '../store/pulls'
 import { threadView, type ThreadView } from '../store/views'
@@ -14,6 +14,7 @@ import { I } from './icons'
 import { resultState, threadState, type Tone } from './live-state'
 import { Choice } from './Choice'
 import { TRAY } from './pane-classes'
+import { once } from './press'
 import { Rich } from './Rich'
 import { headline } from '../store/approval'
 import { ApprovalBrief } from './ApprovalDetail'
@@ -185,9 +186,9 @@ function BlockView({ block }: { block: Block }) {
 const KEY = 'pointer-coarse:hidden'
 
 function MergeAct({ pull }: { pull: ResultRow }) {
-  const surface = useSurface()
+  const merge = useMerge()
   return (
-    <Choice lead onClick={() => surface.merge(pull.id)}>
+    <Choice lead onClick={() => merge(pull)}>
       Merge #{pullNumber(pull)}
       <Kbd className={KEY}>⌘⇧M</Kbd>
     </Choice>
@@ -200,21 +201,23 @@ function Step({ step, thread, onTurn, inset }: { step: NextStep; thread: ThreadV
   // A phone's answer waits a moment for its Undo.
   const answer = useAnswerNeed()
   const mine = useS((s) => s.me === thread.session.owner.id)
-  const dismiss = (needId: string) =>
-    mine && (
+  const dismiss = (needId: string) => {
+    const go = (e: React.MouseEvent) => {
+      surface.dismissStep(thread.id, { needId })
+      // From the keyboard, on to the box; a tap must not raise a phone's keyboard.
+      if (e.detail === 0) (e.currentTarget.closest('[data-composer]')?.querySelector('[data-draft]') as HTMLElement | null)?.focus()
+    }
+    return mine && (
       <Button
         variant="ghost"
         className="text-faint hover:text-foreground text-meta h-8 px-2 font-normal pointer-coarse:min-h-11"
         aria-label="Dismiss question"
-        onClick={(e) => {
-          surface.dismissStep(thread.id, { needId })
-          // From the keyboard, on to the box; a tap must not raise a phone's keyboard.
-          if (e.detail === 0) (e.currentTarget.closest('[data-composer]')?.querySelector('[data-draft]') as HTMLElement | null)?.focus()
-        }}
+        onClick={phone ? (e) => once(() => go(e)) : go}
       >
         Dismiss
       </Button>
     )
+  }
   const pull = step.kind === 'merge' ? step.pull : null
   const refused = useS((s) => (pull ? refusalOf(pull, s.unmerged) : null))
   let ask: ReactNode = null

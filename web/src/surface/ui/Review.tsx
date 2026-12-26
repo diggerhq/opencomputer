@@ -25,7 +25,7 @@ import {
 import { useS, useSurface, useThread } from '../hooks'
 import { useIsPhone } from '../phone/context'
 import { goBack } from '../phone/nav'
-import { ACT, LEAD } from '../phone/press'
+import { ACT, LEAD } from './press'
 import { Button } from '@/components/ui/button'
 import { Kbd } from '@/components/ui/kbd'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
@@ -612,7 +612,7 @@ function Summary({
   return (
     <div className="flex min-h-0 flex-1">
       {named && (
-        <div className="bg-sidebar w-[320px] flex-none cursor-default overflow-y-auto border-r px-2 py-4 select-none max-[1100px]:w-[240px] max-[700px]:hidden">
+        <div className="bg-sidebar w-[320px] flex-none cursor-default overflow-y-auto border-r px-2 py-4 select-none max-[1100px]:w-[240px] phone:hidden">
           {parts.map((p, i) => (
             <button
               className={cn(
@@ -653,7 +653,7 @@ function Summary({
         </div>
       )}
       <Pane scrollerRef={scroller} onScroll={act}>
-        <article className="mx-auto max-w-[860px] px-8 pt-10 pb-[40vh] max-[700px]:px-4 max-[700px]:pt-6">
+        <article className="mx-auto max-w-[860px] px-8 pt-10 pb-[40vh] phone:px-4 phone:pt-6">
           {review ? (
             <h2 className="mb-3 text-2xl leading-snug font-semibold tracking-tight text-balance">
               <Rich text={heading} />
@@ -853,7 +853,7 @@ function Full({ parts, resultId }: { parts: Part[]; resultId: string }) {
   return (
     <div className="flex min-h-0 flex-1">
       <div
-        className="bg-sidebar relative w-[320px] flex-none cursor-default [scrollbar-width:none] overflow-y-auto border-r px-2 pb-[60vh] select-none max-[1100px]:w-[260px] max-[700px]:hidden"
+        className="bg-sidebar relative w-[320px] flex-none cursor-default [scrollbar-width:none] overflow-y-auto border-r px-2 pb-[60vh] select-none max-[1100px]:w-[260px] phone:hidden"
         ref={list}
       >
         {parts.map((p, i) => (
@@ -894,7 +894,7 @@ function Full({ parts, resultId }: { parts: Part[]; resultId: string }) {
         ))}
       </div>
       <Pane scrollerRef={code} onScroll={act}>
-        <div className="px-6 pt-4 pb-[60vh] max-[700px]:px-4">
+        <div className="px-6 pt-4 pb-[60vh] phone:px-4">
           {parts.map((p, i) => [
             p.title && (
               <div
@@ -982,9 +982,9 @@ const isHttp = (ref: string) => /^https?:\/\//.test(ref)
 
 // The header's pieces.
 const SUB =
-  'text-muted-foreground min-w-0 overflow-hidden text-meta text-ellipsis select-text max-[700px]:hidden'
+  'text-muted-foreground min-w-0 overflow-hidden text-meta text-ellipsis select-text phone:hidden'
 const SEG =
-  'relative text-muted-foreground h-6 gap-1.5 rounded-sm px-2.5 text-meta font-normal max-[700px]:after:absolute max-[700px]:after:-inset-y-2.5 max-[700px]:after:inset-x-0 hover:bg-transparent hover:text-foreground data-[state=on]:bg-card data-[state=on]:text-foreground data-[state=on]:shadow-sm'
+  'relative text-muted-foreground h-6 gap-1.5 rounded-sm px-2.5 text-meta font-normal phone:after:absolute phone:after:-inset-y-2.5 phone:after:inset-x-0 hover:bg-transparent hover:text-foreground data-[state=on]:bg-card data-[state=on]:text-foreground data-[state=on]:shadow-sm'
 // The last button keeps 8px from the edge.
 const BTN = 'text-meta last:mr-2'
 
@@ -1044,7 +1044,7 @@ function Changes({ result }: { result: ResultRow }) {
             onClick={() => surface.setReviewMode('full')}
           >
             Full diff
-            <Kbd className="max-[700px]:hidden">⌘⇧F</Kbd>
+            <Kbd className="phone:hidden">⌘⇧F</Kbd>
           </ToggleGroupItem>
         </ToggleGroup>
         <span className="flex-1" />

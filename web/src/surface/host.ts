@@ -94,6 +94,10 @@ export interface Host {
     read(what: 'queue' | 'drafts'): Promise<Uint8Array | null>
     write(what: 'queue' | 'drafts', v: Uint8Array): Promise<void>
   }
+  // The small knock a phone gives when something was taken, where it can.
+  tick?(): void
+  // Whether the system goes back itself when a finger is drawn from the screen's edge, and draws that move.
+  backSwipe?: boolean
   // The address of a thread or track to paste elsewhere: the web tab's URL,
   // which opens only for someone who could open it anyway. None in the Mac
   // app, whose addresses are its own.

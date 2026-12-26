@@ -67,3 +67,25 @@ describe('urlLink', () => {
     expect(urlLocation('/computer/work').get()).toEqual({ ...NOWHERE, track: 'trk_1' })
   })
 })
+
+describe('back', () => {
+  it('is the browser history while a page of the app is behind this one, and false on the first', () => {
+    history.replaceState(null, '', '/computer/work/t/cs_1')
+    const back = vi.spyOn(history, 'back').mockImplementation(() => {})
+    const at = urlLocation('/computer/work')
+    expect(at.back!()).toBe(false)
+    at.set({ ...NOWHERE, thread: 'cs_1', pane: 'side' })
+    expect(location.search).toBe('?pane=side')
+    expect(at.back!()).toBe(true)
+    expect(back).toHaveBeenCalledOnce()
+    back.mockRestore()
+  })
+
+  it('still knows how far in it is after a place was replaced', () => {
+    history.replaceState(null, '', '/computer/work/t/cs_1')
+    const at = urlLocation('/computer/work')
+    at.set({ ...NOWHERE, thread: 'cs_2' })
+    at.set({ ...NOWHERE, thread: 'cs_3' }, { replace: true })
+    expect(history.state).toEqual({ oc: 1 })
+  })
+})

@@ -21,7 +21,7 @@ import { HighlightBar } from './HighlightBar'
 import { PassageMarks } from './PassageMarks'
 import { Receipts } from './Receipts'
 import type { MenuItem } from './MenuButton'
-import { heldKey, useAnswerNeed, useHeld } from '../phone/held'
+import { heldKey, useAnswerNeed, useHeld } from '../held'
 import { useIsPhone } from '../phone/context'
 import { Foot } from '../phone/kit'
 import { atOnce } from '../phone/nav'
@@ -197,7 +197,7 @@ export function ThreadPane({ sid, sheet = false }: {
   const surface = useSurface()
   const phone = useIsPhone()
   const seen = useThread(sid)
-  // Less what has an answer that waits to go (a phone's Undo).
+  // Less what has an answer, or a merge, that waits to go (a phone's Undo).
   const held = useHeld((s) => s.held)
   const thread = useMemo(
     () =>
@@ -294,13 +294,14 @@ export function ThreadPane({ sid, sheet = false }: {
   const settings = thread.session.settings
   const working = status === 'running' || status === 'starting' || liveTurn
 
-  const step = nextStep(thread, turned)
+  const next = nextStep(thread, turned)
+  const step = next?.kind === 'merge' && held.includes(heldKey('merge', next.pull.id)) ? null : next
   const reply = replyTo(
     surface,
     thread,
     step?.kind === 'need' ? step.need.id : null,
     phone && step?.kind === 'need'
-      ? (_, text) => answerNeed(step.need, { text }, () => surface.setDraft(`t:${sid}`, text))
+      ? (_, text) => answerNeed(step.need, { text, box: `t:${sid}` })
       : undefined,
   )
   const side = sideInfo
@@ -417,7 +418,7 @@ export function ThreadPane({ sid, sheet = false }: {
   )
 
   const pane = (
-    <div className={cn(IN, side && 'flex-1')} data-pane="thread" data-highlight={sid}>
+    <div className={cn(IN, side && 'flex-1')} data-pane="thread" data-highlight={sid} inert={sheet}>
       <HighlightBar sid={sid} />
       <PassageMarks sid={sid} />
       {dialog}
@@ -436,13 +437,13 @@ export function ThreadPane({ sid, sheet = false }: {
           HD,
           'h-auto min-h-12 flex-wrap whitespace-normal',
           // Room for the list's button and search, which a phone has elsewhere (BackToList stands in).
-          'in-data-[list=hidden]:pl-22.5 max-[700px]:in-data-[list=hidden]:pl-4',
+          'in-data-[list=hidden]:pl-22.5 phone:in-data-[list=hidden]:pl-4',
         )}
       >
         {phone && <BackToList />}
         {path.length > 0 && (
           // Part of: the threads above it, each a way back up.
-          <nav aria-label="Part of" className="text-muted-foreground text-meta flex min-w-0 flex-none items-center gap-0.5 max-[700px]:hidden">
+          <nav aria-label="Part of" className="text-muted-foreground text-meta flex min-w-0 flex-none items-center gap-0.5 phone:hidden">
             {path.map((a) => (
               <span key={a.id} className="flex min-w-0 items-center gap-0.5">
                 <button
@@ -462,7 +463,7 @@ export function ThreadPane({ sid, sheet = false }: {
           editing={renaming === sid}
           setEditing={(on) => setRenaming(on ? sid : null)}
         />
-        <span className="text-muted-foreground text-meta truncate select-text max-[700px]:hidden">
+        <span className="text-muted-foreground text-meta truncate select-text phone:hidden">
           {thread.done ? (
             <span className="inline-flex items-center gap-1">
               {I.check}
@@ -485,7 +486,7 @@ export function ThreadPane({ sid, sheet = false }: {
               ? ` · ${owner}`
               : owner)}
         </span>
-        <span className="flex-1 max-[700px]:hidden" />
+        <span className="flex-1 phone:hidden" />
         {slack?.url && (
           <Button
             variant="ghost"
@@ -502,7 +503,7 @@ export function ThreadPane({ sid, sheet = false }: {
             <Button
               variant="ghost"
               size="icon-sm"
-              className="text-muted-foreground min-[701px]:hidden"
+              className="text-muted-foreground wide:hidden"
               aria-label="Side column"
               onClick={() => surface.openPane('side')}
             >
@@ -510,7 +511,7 @@ export function ThreadPane({ sid, sheet = false }: {
             </Button>
           </Tip>
         )}
-        {listHidden && !phone && <NewThread className="max-[700px]:h-9" />}
+        {listHidden && !phone && <NewThread className="phone:h-9" />}
         {/* A phone has it in the menu, and New thread on its home. */}
         {!phone && <InspectLink sid={sid} call={arrived?.call} seq={arrived?.at} />}
       </div>
@@ -518,7 +519,7 @@ export function ThreadPane({ sid, sheet = false }: {
       {/* On a phone its name opens them. */}
       {!phone && thread.results.length > 0 && (
         // With the side column open, what it made is listed there.
-        <div className={cn(side && !sideHidden && 'min-[701px]:hidden')}>
+        <div className={cn(side && !sideHidden && 'wide:hidden')}>
           <Results key={sid} results={thread.results} ring={thread.finish ? (thread.results[thread.results.length - 1]?.id ?? null) : null} />
         </div>
       )}

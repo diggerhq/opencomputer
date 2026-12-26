@@ -6,8 +6,8 @@ import { Kbd } from '@/components/ui/kbd'
 import { cn } from '@/lib/utils'
 import { useHighlights, useS, useSurface, useUnder } from '../hooks'
 import { useIsPhone } from '../phone/context'
-import { paneMoves, scrimMoves } from '../phone/pane'
-import { ACT, LEAD } from '../phone/press'
+import { paneMoves, paneRole, scrimMoves, usePaneFocus } from '../phone/pane'
+import { ACT, LEAD } from './press'
 import { SIDE_WIDTH } from '../store/surface-state'
 import { askLine, failureLine, type ThreadView } from '../store/views'
 import { foldMade, type SideOf } from './side-of'
@@ -27,9 +27,9 @@ import { Tip } from './Tip'
 // opened, shows in its place. On a phone it slides in from the right over the conversation, as the
 // list does from the left (phone/swipe.ts).
 
-const HEAD = 'text-muted-foreground px-2 pt-3 pb-1 text-xs font-medium max-[700px]:text-meta'
+const HEAD = 'text-muted-foreground px-2 pt-3 pb-1 text-xs font-medium phone:text-meta'
 const ROW =
-  'hover:bg-row-hover focus-visible:bg-row-hover flex min-h-8 w-full min-w-0 items-center gap-2 rounded-md px-2 py-1 text-left text-sm outline-none max-[700px]:min-h-11 max-[700px]:active:bg-row-hover'
+  'hover:bg-row-hover focus-visible:bg-row-hover flex min-h-8 w-full min-w-0 items-center gap-2 rounded-md px-2 py-1 text-left text-sm outline-none phone:min-h-11 phone:active:bg-row-hover'
 
 const MARK = 'w-2.5 justify-center'
 
@@ -50,19 +50,22 @@ export function ThreadSide({
   const docOpen = useS((s) => s.doc === thread.id)
   const all = useS((s) => s.rows.result)
   const deviceOf = useMemo(() => (shown ? [...all.values()].filter((r) => r.sessionId === shown) : null), [all, shown])
-  const pane = useRef<HTMLElement>(null)
+  const pane = useRef<HTMLDivElement>(null)
+  usePaneFocus(pane, sheet)
   const openDevice = shown ? deviceOf?.filter((r) => r.type === 'device').pop() : undefined
   // A thread whose only side is its device shows the device, as before there were sections.
   const alone = !side.needs.length && !side.under && !side.doc && side.made.every((m) => m.result.type === 'device')
   const device = openDevice ?? (alone ? side.device : null)
   const view: 'device' | 'doc' | 'sections' = device ? 'device' : docOpen ? 'doc' : 'sections'
   const back = view !== 'sections' && !alone
+  // On a phone it is a dialog, which an `aside` cannot be.
+  const Pane = phone ? 'div' : 'aside'
   const close = () => (view === 'doc' ? surface.closeDoc() : surface.closeDevice())
 
   return (
     <>
       {hidden && (
-        <div className="bg-sidebar/50 flex w-11 flex-none flex-col items-center gap-1 border-l pt-2.5 max-[700px]:hidden">
+        <div className="bg-sidebar/50 flex w-11 flex-none flex-col items-center gap-1 border-l pt-2.5 phone:hidden">
           <Tip
             label={
               <>
@@ -86,24 +89,25 @@ export function ThreadSide({
       {phone && (
         <button type="button" aria-label="Close" data-scrim-of="side" inert={!sheet} className={cn(scrimMoves(sheet), 'z-10')} onClick={() => surface.closePane()} />
       )}
-      <aside
+      <Pane
         ref={pane}
+        {...paneRole(sheet)}
         data-pane-of="side"
         inert={phone && !sheet}
         style={{ width }}
         className={cn(
-          'bg-background relative flex max-w-[min(60%,calc(100%-22rem))] min-w-0 flex-none flex-col border-l',
-          'max-[700px]:bg-sidebar max-[700px]:absolute max-[700px]:inset-y-0 max-[700px]:right-0 max-[700px]:z-10 max-[700px]:border-l-0',
+          'bg-background relative flex outline-none max-w-[min(60%,calc(100%-22rem))] min-w-0 flex-none flex-col border-l',
+          'phone:bg-sidebar phone:absolute phone:inset-y-0 phone:right-0 phone:z-10 phone:border-l-0',
           // What it opens in its place needs the whole screen.
-          view === 'sections' ? 'max-[700px]:w-[min(19.5rem,86%)]! max-[700px]:max-w-full' : 'max-[700px]:w-full! max-[700px]:max-w-full',
-          phone ? paneMoves('side', sheet) : 'max-[700px]:hidden',
-          hidden && 'min-[701px]:hidden',
+          view === 'sections' ? 'phone:w-[min(19.5rem,86%)]! phone:max-w-full' : 'phone:w-full! phone:max-w-full',
+          phone ? paneMoves('side', sheet) : 'phone:hidden',
+          hidden && 'wide:hidden',
         )}
         aria-label="Side column"
         data-side={view}
       >
         <div
-          className="hover:bg-ring/40 active:bg-ring/60 absolute inset-y-0 -left-0.75 z-10 w-1.5 cursor-col-resize transition-colors max-[700px]:hidden"
+          className="hover:bg-ring/40 active:bg-ring/60 absolute inset-y-0 -left-0.75 z-10 w-1.5 cursor-col-resize transition-colors phone:hidden"
           role="separator"
           aria-orientation="vertical"
           aria-label="Resize the side column"
@@ -115,14 +119,14 @@ export function ThreadSide({
           <Button
             variant="ghost"
             size="icon-sm"
-            className={cn('text-muted-foreground max-[700px]:-ml-1.5 max-[700px]:size-11', !back && 'hidden')}
+            className={cn('text-muted-foreground phone:-ml-1.5 phone:size-11', !back && 'hidden')}
             aria-label="Back"
             onClick={close}
           >
-            <span className="contents max-[700px]:hidden">{I.back}</span>
-            <ChevronLeft className="size-5 min-[701px]:hidden" />
+            <span className="contents phone:hidden">{I.back}</span>
+            <ChevronLeft className="size-5 wide:hidden" />
           </Button>
-          <span className={cn('flex min-w-0 flex-1 items-center gap-1.5 truncate px-1 font-medium', back && 'max-[700px]:pl-0')}>
+          <span className={cn('flex min-w-0 flex-1 items-center gap-1.5 truncate px-1 font-medium', back && 'phone:pl-0')}>
             {view === 'device' ? <DeviceLabel /> : view === 'doc' ? 'Doc' : thread.thing ? 'In this thing' : 'In this thread'}
           </span>
           <Tip
@@ -135,7 +139,7 @@ export function ThreadSide({
             <Button
               variant="ghost"
               size="icon-sm"
-              className="text-muted-foreground max-[700px]:hidden"
+              className="text-muted-foreground phone:hidden"
               aria-label="Hide side column"
               onClick={() => surface.toggleSide()}
             >
@@ -152,7 +156,7 @@ export function ThreadSide({
         ) : (
           <Sections thread={thread} side={side} />
         )}
-      </aside>
+      </Pane>
     </>
   )
 }
@@ -366,7 +370,7 @@ function Made({ m: { result: r, from, visible }, page }: { m: SideOf['made'][num
           variant="ghost"
           size="icon-xs"
           // A phone has no hover to show it, and a button no one sees is one tapped by mistake.
-          className={cn('text-faint', visible && 'opacity-0 group-hover/row:opacity-100 focus-visible:opacity-100 max-[700px]:hidden')}
+          className={cn('text-faint', visible && 'opacity-0 group-hover/row:opacity-100 focus-visible:opacity-100 phone:hidden')}
           aria-label={label}
           onClick={() => surface.setVisible(page, r.id, !visible)}
         >

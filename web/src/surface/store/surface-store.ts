@@ -366,6 +366,9 @@ export function createSurface(o: SurfaceOptions) {
     sync()
   }
 
+  // The box a need's answer was typed in, where that was not its thread's.
+  const answeredIn = new Map<string, string>()
+
   const onFailure = (f: Failure) => {
     answered.delete(f.entry.key)
     sync()
@@ -387,6 +390,12 @@ export function createSurface(o: SurfaceOptions) {
     }
     // What the person typed is not lost: it goes back in its box, unless
     // something new was typed there meanwhile.
+    if (e.kind === 'mutation' && e.name === 'need.answer') {
+      const { needId, text } = e.args as MutationArgs['need.answer']
+      const sid = get().rows.need.get(needId)?.sessionId
+      const key = answeredIn.get(needId) ?? (sid && draftKeyOf(sid))
+      if (text && key && !get().drafts[key]) actions.setDraft(key, text)
+    }
     if (e.kind === 'turn' || e.kind === 'session') {
       const input = e.kind === 'turn' ? e.input : e.body.input
       const key = e.kind === 'session' ? 'new' : draftKeyOf(e.sessionId)
@@ -977,8 +986,11 @@ export function createSurface(o: SurfaceOptions) {
       const kids = derive.childrenOf(ix, sid).length
       mutate('thread.delete', kids ? { sid, threads: threads ?? 'keep' } : { sid })
     },
-    // A need answered by one of its options (an index into them) or by words (026 5.2).
-    answerNeed(needId: string, answer: { option: number } | { text: string }) {
+    // A need answered by one of its options (an index into them) or by words (026 5.2). `box`: the draft
+    // the words were typed as, where that is not the thread's own box.
+    answerNeed(needId: string, answer: { option: number } | { text: string }, box?: string) {
+      if (box) answeredIn.set(needId, box)
+      else answeredIn.delete(needId)
       mutate('need.answer', { needId, ...answer })
     },
     // Merged three ways when the Doc moved meanwhile (spec 22.3). `sid`: the thread whose Doc it is.
@@ -1021,14 +1033,14 @@ export function createSurface(o: SurfaceOptions) {
       mutate('undo', { opId })
     },
     // Work 118: one click merges the pull request as the person saw it. Nothing is asked first; Undo reverts it.
-    merge(resultId: string) {
+    // `head`: the commit they saw, where it was pressed a moment ago (a phone's Undo).
+    merge(resultId: string, head = get().rows.result.get(resultId)?.pull?.head) {
       const r = get().rows.result.get(resultId)
       if (!r || !mergeable(r)) return
       const unmerged = { ...get().unmerged }
       delete unmerged[resultId]
       set({ unmerged })
-      // `head`: what they saw; `at`: when they clicked, so one queued offline does not land much later.
-      const head = r.pull?.head
+      // `at`: when they clicked, so one queued offline does not land much later.
       const sent = mutate('result.merge', { resultId, ...(head ? { head } : {}), at: Date.now() })
       const n = pullNumber(r) ?? ''
       sent.settled.then(

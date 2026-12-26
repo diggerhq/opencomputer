@@ -49,7 +49,7 @@ export function Home() {
       <div
         className={cn(
           MEASURE,
-          'flex min-h-0 flex-1 flex-col gap-7 overflow-y-auto pt-[max(8vh,2rem)] pb-6 max-[700px]:pt-12',
+          'flex min-h-0 flex-1 flex-col gap-7 overflow-y-auto pt-[max(8vh,2rem)] pb-6',
         )}
       >
         {first ? (
@@ -261,7 +261,7 @@ function Row(props: {
           </span>
         </button>
         {props.buttons && (
-          <span className="flex flex-none items-center gap-1 max-[700px]:hidden">
+          <span className="flex flex-none items-center gap-1">
             {props.buttons}
           </span>
         )}
@@ -286,11 +286,6 @@ function Row(props: {
       </div>
       {open && props.detail && (
         <div className="flex flex-col gap-2 pr-3.5 pb-3 pl-[31px] text-sm">
-          {props.buttons && (
-            <span className="flex flex-wrap items-center gap-1 min-[701px]:hidden">
-              {props.buttons}
-            </span>
-          )}
           {props.detail}
         </div>
       )}

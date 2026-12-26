@@ -11,9 +11,9 @@ import { accepts, meta, since, suggests, usePath } from '../ui/home-row'
 import { TitleMk } from '../ui/Mark'
 import { Receipts } from '../ui/Receipts'
 import { useKeptScroll } from './context'
-import { heldKey, useAnswer, useAnswerNeed, useNeedsYou, useReply } from './held'
+import { heldKey, useAnswer, useAnswerNeed, useNeedsYou, useReply } from '../held'
 import { atOnce } from './nav'
-import { ACT } from './press'
+import { ACT, once } from '../ui/press'
 
 // Home on a phone (work 195): the same home and the same rows, but a question is there whole with its
 // answers under it, as a row has no room beside it. What is moving is here too, as the list is away.
@@ -92,7 +92,7 @@ function Group({ title, count, children }: { title: string; count?: number; chil
     <section>
       <h2 className={cn(EDGE, 'text-muted-foreground text-meta mb-0.5 font-medium')}>
         {title}
-        {count ? <span className="text-muted-foreground/60 ml-1.5 tabular-nums">{count}</span> : null}
+        {count ? <span className="ml-1.5 font-normal tabular-nums">{count}</span> : null}
       </h2>
       {children}
     </section>
@@ -108,7 +108,7 @@ function Row(props: { mark?: 'needs' | 'failed' | 'working'; text: string; whole
     <div className={cn(props.acts?.length && 'pb-2')}>
       <button
         type="button"
-        onClick={props.onOpen}
+        onClick={() => once(props.onOpen)}
         onPointerDown={props.onDown}
         className={cn(EDGE, 'focus-visible:focus-ring active:bg-row-hover relative block w-full py-2 text-left outline-none')}
       >
@@ -122,7 +122,7 @@ function Row(props: { mark?: 'needs' | 'failed' | 'working'; text: string; whole
         <div className={cn(EDGE, 'flex flex-wrap gap-1.5')}>
           {props.acts.map((a, i) =>
             a.quiet ? (
-              <Button key={i} variant="ghost" className={cn(ACT, 'text-muted-foreground font-normal')} onClick={a.run}>
+              <Button key={i} variant="ghost" className={cn(ACT, 'text-muted-foreground font-normal')} onClick={() => once(a.run)}>
                 {a.label}
               </Button>
             ) : (

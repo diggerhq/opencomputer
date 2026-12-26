@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react'
+import { useRef, type ReactNode } from 'react'
 import { Button } from '@/components/ui/button'
 import { useTheme } from '@/hooks/useTheme'
 import { cn } from '@/lib/utils'
@@ -8,9 +8,9 @@ import { List } from '../ui/List'
 import { startThread } from '../ui/start-thread'
 import type { Surface } from '../store/surface-store'
 import { useKeptScroll } from './context'
-import { useNeedsYou } from './held'
+import { useNeedsYou } from '../held'
 import { atOnce } from './nav'
-import { ON_PANE, PANE_WIDTH, paneMoves, scrimMoves } from './pane'
+import { ON_PANE, PANE_WIDTH, paneMoves, paneRole, scrimMoves, usePaneFocus } from './pane'
 
 function search(surface: Surface) {
   atOnce(() => surface.openPane('search'))
@@ -29,13 +29,18 @@ export function PhoneDrawer({ open, me }: { open: boolean; me?: ReactNode }) {
   const { dark, setDark } = useTheme()
   const list = useKeptScroll('threads', (el) => el.querySelector('[data-slot="surface-list"]'))
   const name = surface.host.name ?? ''
+  const pane = useRef<HTMLDivElement>(null)
+  // Search, opened from it, has the focus while it is there.
+  usePaneFocus(pane, useS((s) => s.loc.pane === 'threads'))
   return (
     <div className="contents" inert={!open}>
       <button type="button" aria-label="Close" data-scrim-of="threads" className={cn(scrimMoves(open), 'z-20')} onClick={() => surface.closePane()} />
-      <aside
+      <div
+        ref={pane}
+        {...paneRole(open)}
         aria-label="Threads"
         data-pane-of="threads"
-        className={cn('bg-sidebar absolute inset-y-0 left-0 z-20 flex flex-col pt-[env(safe-area-inset-top)] select-none', PANE_WIDTH, paneMoves('threads', open))}
+        className={cn('bg-sidebar absolute inset-y-0 left-0 z-20 flex flex-col pt-[env(safe-area-inset-top)] outline-none select-none', PANE_WIDTH, paneMoves('threads', open))}
       >
         <div className="text-muted-foreground text-meta flex h-12 flex-none items-center gap-1 pr-1 pl-3">
           {me ??
@@ -81,7 +86,7 @@ export function PhoneDrawer({ open, me }: { open: boolean; me?: ReactNode }) {
             {I.plus}New
           </Button>
         </div>
-      </aside>
+      </div>
     </div>
   )
 }

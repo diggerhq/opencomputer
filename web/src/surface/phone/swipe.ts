@@ -17,8 +17,6 @@ const SLOP = 6
 const FLICK = 0.3
 const MS = 250
 
-const iOS = typeof CSS !== 'undefined' && CSS.supports('-webkit-touch-callout', 'none')
-
 /** Whether something under the finger moves sideways itself: wide code, a table, text being selected. */
 function taken(target: Element, root: Element, right: boolean): boolean {
   if (getSelection()?.type === 'Range') return true
@@ -74,7 +72,7 @@ export function useSwipes(ref: RefObject<HTMLElement | null>) {
       if (drag) return end()
       const t = e.touches[0]
       const edge = t.clientX < EDGE || t.clientX > innerWidth - EDGE
-      touch = e.touches.length > 1 || (edge && iOS) ? null : { x: t.clientX, y: t.clientY, t: e.timeStamp, edge }
+      touch = e.touches.length > 1 || (edge && surface.host.backSwipe) ? null : { x: t.clientX, y: t.clientY, t: e.timeStamp, edge }
     }
     const move = (e: TouchEvent) => {
       const t = e.touches[0]

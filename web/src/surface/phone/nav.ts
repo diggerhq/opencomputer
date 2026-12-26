@@ -23,9 +23,6 @@ if (typeof window !== 'undefined')
     drawn = (e as PopStateEvent & { hasUAVisualTransition?: boolean }).hasUAVisualTransition === true
   })
 
-// iOS draws the swipe back itself, in every browser on it, and does not always say so.
-const swipes = typeof CSS !== 'undefined' && CSS.supports('-webkit-touch-callout', 'none')
-
 /** Back, by the app's own arrow. */
 export function goBack(surface: Surface) {
   asked = Date.now()
@@ -69,7 +66,8 @@ function follow(surface: Surface) {
         asked = 0
         if (
           !doc.startViewTransition ||
-          (byBrowser && !mine && (drawn || swipes)) ||
+          // Where the system draws the swipe back, the browser does not always say so.
+          (byBrowser && !mine && (drawn || surface.host.backSwipe)) ||
           calm()
         )
           return show()

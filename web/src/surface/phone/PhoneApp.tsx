@@ -11,7 +11,7 @@ import { TRAY } from '../ui/pane-classes'
 import { Rich } from '../ui/Rich'
 import { ThreadPane } from '../ui/ThreadPane'
 import { PhoneContext } from './context'
-import { heldKey, useAnswerNeed, useHeld, useReply } from './held'
+import { heldKey, useAnswerNeed, useHeld, useReply } from '../held'
 import { Foot } from './kit'
 import { useShown } from './nav'
 import { PhoneDrawer } from './PhoneDrawer'
@@ -38,16 +38,18 @@ export function PhoneApp({ me }: { me?: ReactNode }) {
   const ready = useS((s) => s.ready)
   const { need, from } = useAnswering()
   const root = useRef<HTMLDivElement>(null)
+  // Search is opened from the list, and back is to it.
+  const list = loc.pane === 'threads' || loc.pane === 'search'
   useSwipes(root)
   return (
     <PhoneContext.Provider value={true}>
       <div ref={root} className="relative flex min-h-0 flex-1 flex-col overflow-clip">
       {loc.thread ? (
-        <section className="@container flex min-h-0 flex-1 flex-col overflow-hidden pt-[env(safe-area-inset-top)]" id="thread">
+        <section className="@container flex min-h-0 flex-1 flex-col overflow-hidden pt-[env(safe-area-inset-top)]" id="thread" inert={list}>
           {ready && <ThreadPane key={loc.thread} sid={loc.thread} sheet={loc.pane === 'side'} />}
         </section>
       ) : (
-        <>
+        <div className="contents" inert={list}>
           <header className="relative z-[5] mt-[env(safe-area-inset-top)] flex h-12 flex-none items-center px-1">
             <Button variant="ghost" className="text-muted-foreground size-11 [&_svg]:size-[1.125rem]" aria-label="Threads" onClick={() => surface.openPane('threads')}>
               {I.side}
@@ -57,15 +59,14 @@ export function PhoneApp({ me }: { me?: ReactNode }) {
           {/* Being answered, a question has the screen: the rest steps back, and a tap on it leaves. */}
           {need && <button type="button" aria-label="Not now" className="bg-background/70 animate-in fade-in-0 absolute inset-0 z-[6] duration-200" onClick={leave} />}
           <Foot fade>{need ? <AnswerBox need={need} from={from} /> : <NewBox focus={loc.start} />}</Foot>
-        </>
+        </div>
       )}
       {loc.result && (
         <Suspense fallback={null}>
           <Review key={loc.result} resultId={loc.result} />
         </Suspense>
       )}
-      {/* Search is opened from it, and back is to it. */}
-      <PhoneDrawer open={loc.pane === 'threads' || loc.pane === 'search'} me={me} />
+      <PhoneDrawer open={list} me={me} />
       <PhoneRowMenu />
       </div>
     </PhoneContext.Provider>
@@ -124,10 +125,7 @@ function AnswerBox({ need, from }: { need: NeedRow; from: string }) {
       }
       onSend={(text) => {
         // Undone, it is being written again.
-        answer(need, { text }, () => {
-          surface.setDraft(key, text)
-          useReply.setState({ need: need.id })
-        })
+        answer(need, { text, box: key }, () => useReply.setState({ need: need.id }))
         surface.setDraft(key, '')
         leave()
       }}
