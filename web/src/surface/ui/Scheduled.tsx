@@ -15,7 +15,7 @@ import { I } from './icons'
 import { TitleMk } from './Mark'
 import { IN, MEASURE } from './pane-classes'
 import { usePress } from './press'
-import { startWith } from './start-thread'
+import { NEW_SCHEDULE, startWith } from './start-thread'
 
 // Said in a thread, never a form: each is put in the box of a new thread, to edit and send.
 const EXAMPLES = [
@@ -24,8 +24,7 @@ const EXAMPLES = [
   'Every hour until Friday, check that our status page is green. Tell me when it isn’t.',
   'Tomorrow at 10, remind me to follow up on the proposal.',
 ]
-const NEW = 'Set a schedule: '
-const OURS = [...EXAMPLES, NEW]
+const OURS = [...EXAMPLES, NEW_SCHEDULE]
 
 // Scheduled (design 027 4.3): every schedule the person owns, the ones to look at first, then the
 // code-defined ones of the organization's agent projects. A row is a schedule and opens its thread there.
@@ -51,7 +50,7 @@ export function Scheduled() {
             Scheduled
             {mine.length > 0 && <span className="text-muted-foreground/60 ml-1.5 tabular-nums">{mine.length}</span>}
           </h2>
-          <Button variant="outline" size={phone ? 'default' : 'sm'} onClick={() => start(NEW)}>
+          <Button variant="outline" size={phone ? 'default' : 'sm'} onClick={() => start(NEW_SCHEDULE)}>
             {I.plus}New schedule
           </Button>
         </div>

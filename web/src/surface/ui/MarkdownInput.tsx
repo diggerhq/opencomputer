@@ -392,7 +392,8 @@ export function MarkdownInput({
     view.current?.dispatch({ effects: said.current.reconfigure(prompt(placeholder)) })
   }, [placeholder])
 
-  // The draft changed from outside (sent, or set by another view): follow it.
+  // The draft changed from outside (sent, or set by another view): follow it. The caret
+  // stays, but goes after text added at the end (a prompt put in the box), to type on from there.
   useEffect(() => {
     const v = view.current
     if (!v) return
@@ -400,7 +401,7 @@ export function MarkdownInput({
     if (doc === value) return
     v.dispatch({
       changes: { from: 0, to: doc.length, insert: value },
-      selection: { anchor: Math.min(v.state.selection.main.head, value.length) },
+      selection: { anchor: value.startsWith(doc) ? value.length : Math.min(v.state.selection.main.head, value.length) },
       annotations: [external.of(true), Transaction.addToHistory.of(false)],
     })
   }, [value])
