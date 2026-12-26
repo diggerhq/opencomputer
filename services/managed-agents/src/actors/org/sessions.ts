@@ -24,8 +24,9 @@ import { placeRefusal } from "./placement.js";
 import { readSession, threadOfTrack, type SessionRec } from "./records.js";
 import { emptySummary } from "./summary.js";
 import { titleFrom } from "./title.js";
-import { transact, type Tx } from "./tx.js";
-import { connect, connectNew, surfacesOf } from "./surfaces.js";
+import { transact, type NewSession, type Tx } from "./tx.js";
+import { startThread } from "./start-thread.js";
+import { connect, surfacesOf } from "./surfaces.js";
 import type { SurfaceSpec } from "../../ids/surface-ids.js";
 import { isMember, ownsSession, reach, seesSession, visible } from "./who-may.js";
 
@@ -248,7 +249,7 @@ export function createSession(
       rows = accessRows(owner, { mode: wanted.mode, people: wanted.people.filter((m) => m !== owner) });
     }
     const summary = emptySummary({ model: body.model, effort: body.effort, mode: body.mode, speed: body.speed }, body.title === undefined && body.input ? titleFrom(body.input) : null);
-    tx.addSession({
+    const made: NewSession = {
       id,
       owner,
       ownerName: person.name,
@@ -265,17 +266,8 @@ export function createSession(
       createHash: hash,
       audience: rows.audience,
       parentSession: parent?.id ?? null,
-    });
-    connectNew(tx, id, surfaces);
-
-    // The first turn, owed with the session and from its creator: one turn whoever retries (spec 40.1).
-    tx.start(id, { harness: body.harness, trace: body.trace, firstInput: body.input, turnId: body.turnId, as: p, attachments: body.attachments });
-    tx.sendAccess(id);
-    // Its own group: a usage report that keeps failing must not hold the session's later owed calls (an
-    // answer's turn, an interrupt), which run in order within the session's group.
-    tx.owe({ group: `usage:${id}`, call: "usage.created", body: { sessionId: id, createdAt: now } });
-    // The thread it is under may now be told by this one (design 026 5.6).
-    if (parent) tx.sendAccess(parent.id);
+    };
+    startThread(tx, made, { harness: body.harness, trace: body.trace, firstInput: body.input, turnId: body.turnId, as: p, attachments: body.attachments }, surfaces);
     if (starter?.slack_thread_key) tx.owe({ group: id, call: "Slack.announce", body: { sessionId: id, parent: starter.id, brief: (body.input ?? "").slice(0, 280) } });
     return { ok: true, session: apiSession(sql, readSession(sql, id)!, p), place: null, duplicate: false };
   });

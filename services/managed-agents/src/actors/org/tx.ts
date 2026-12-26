@@ -67,6 +67,18 @@ export interface OpInput {
   audience: string;
 }
 
+/** What a thread is started with. */
+export interface StartInput {
+  harness?: string;
+  trace?: string;
+  firstInput?: string;
+  /** Default: the session's first turn id. */
+  turnId?: string;
+  /** Whose words the first input is. Default: the platform. */
+  as?: Principal;
+  attachments?: AttachmentMeta[];
+}
+
 export interface NewSession {
   id: string;
   owner: string;
@@ -299,7 +311,7 @@ export class Tx {
    * `Computer.start` for a session, its spec built from the rows when sent. `firstInput`: a turn accepted
    * before it (spec 40.7 step 3), as `turnId` (else the session's first turn id) from `as` (else the platform).
    */
-  start(sessionId: string, extra: { harness?: string; trace?: string; firstInput?: string; turnId?: string; as?: Principal; attachments?: AttachmentMeta[] } = {}): void {
+  start(sessionId: string, extra: StartInput = {}): void {
     if (extra.firstInput !== undefined) {
       // The same body the edge's own `accept` of this turn sends (http/api/session-routes.ts), so a duplicate's hash matches.
       const turn = { input: extra.firstInput, ifBusy: "queue", ...(extra.attachments?.length ? { attachments: extra.attachments } : {}) };
