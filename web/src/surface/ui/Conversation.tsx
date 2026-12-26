@@ -856,7 +856,7 @@ function Waiting({
               <Button
                 size="xs"
                 variant="ghost"
-                className="text-meta h-6 flex-none"
+                className="flex-none"
                 disabled={taking}
                 onClick={() => takeBack(true)}
               >
@@ -867,7 +867,7 @@ function Waiting({
               <Button
                 size="xs"
                 variant="ghost"
-                className="text-meta h-6 flex-none"
+                className="flex-none"
                 disabled={taking}
                 onClick={() => takeBack(false)}
               >
