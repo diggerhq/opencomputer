@@ -551,7 +551,7 @@ function PlaygroundChat({
                     onChange={(event) =>
                       setInputMode(event.target.value as ManagedAgentInputMode)
                     }
-                    size="xs"
+                    size="sm"
                   >
                     <option value="queue">Queue after current</option>
                     <option value="steer">Steer active work</option>
@@ -607,7 +607,6 @@ function AgentNameSourceDialog({
         <Button
           variant="ghost"
           size="icon"
-          tone="muted"
           aria-label={`Rename ${displayManagedAgentName(agent)}`}
         >
           <Pencil className="size-3.5" aria-hidden />

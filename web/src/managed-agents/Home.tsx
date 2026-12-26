@@ -466,7 +466,6 @@ export default function ProjectsHome({ list = false }: { list?: boolean }) {
                     variant="ghost"
                     size="icon"
                     aria-label={`Archive ${project.name}`}
-                    tone="muted"
                     onClick={(event) => {
                       // The whole card is a link; archiving must not navigate.
                       event.preventDefault()

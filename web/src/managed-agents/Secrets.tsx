@@ -127,7 +127,6 @@ export function ManagedProjectSecrets({
                 id="secret-scope"
                 value={agentId}
                 onChange={(event) => setAgentId(event.target.value)}
-                size="sm"
                 className="w-full"
               >
                 <option value="">Entire project</option>
@@ -376,7 +375,6 @@ function AgentRuntimeVariables({
                 id="runtime-variable-scope"
                 value={agentId}
                 onChange={(event) => setAgentId(event.target.value)}
-                size="sm"
                 className="w-full"
               >
                 <option value="">Entire project</option>

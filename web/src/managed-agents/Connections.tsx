@@ -248,7 +248,7 @@ function SlackConnection() {
             trailing={
               <>
                 {web ? (
-                  <Button variant="ghost" size="sm" tone="muted" asChild>
+                  <Button variant="ghost" size="sm" asChild>
                     <a href={web} target="_blank" rel="noreferrer">
                       Open
                       <ExternalLink className="size-3.5" aria-hidden />
@@ -489,7 +489,6 @@ function OtherConnections() {
                       <Button
                         variant="ghost"
                         size="sm"
-                        tone="muted"
                         disabled={connections.isLoading || Boolean(connecting)}
                         onClick={() => connect(service)}
                       >

@@ -670,7 +670,6 @@ function AlreadyLinked({
       <Button
         variant="ghost"
         size="icon"
-        tone="muted"
         className="absolute top-3 right-3"
         aria-label="Dismiss"
         onClick={onDismiss}
@@ -729,7 +728,6 @@ function FirstTask({
         <Button
           variant="ghost"
           size="icon"
-          tone="muted"
           className="absolute top-3 right-3"
           aria-label="Dismiss"
           onClick={onDismiss}
@@ -810,7 +808,6 @@ function SlackInstallFailed({
       <Button
         variant="ghost"
         size="icon"
-        tone="muted"
         className="absolute top-3 right-3"
         aria-label="Dismiss"
         onClick={onDismiss}
@@ -1571,7 +1568,6 @@ function ConnectionsMenu({
           <Button
             variant="ghost"
             size="icon-sm"
-            tone="muted"
             aria-label="Connection options"
           >
             <Ellipsis className="size-4" aria-hidden />
@@ -1682,7 +1678,7 @@ function sessionColumns(now: number): Column<ComputerSession>[] {
       align: 'right',
       cell: (session) =>
         session.slackUrl ? (
-          <Button variant="ghost" size="icon-sm" tone="muted" asChild>
+          <Button variant="ghost" size="icon-sm" asChild>
             <a
               href={session.slackUrl}
               target="_blank"

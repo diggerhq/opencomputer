@@ -205,7 +205,7 @@ that is only an icon; `touch` and `icon-touch` are the ones under a thumb on a
 phone, and `meta` is the small act at the end of a line of a list.
 
 Fields: `Input`, `Textarea` (with `bare` when what holds it draws the box),
-`NativeSelect` for the browser's own select, `Radio`, `Checkbox`, `Switch`; and
+`NativeSelect` for the browser's own select, `RadioGroup`, `Checkbox`, `Switch`; and
 `components/form.tsx` for a labelled field and the styled `Select`.
 
 `Pressable` (`components/ui/pressable.tsx`) is for what is pressed and is not a
@@ -221,14 +221,17 @@ the gallery. Classes where a button is used are for where it sits. A one-off
 value fails too: a text size or a radius in px or rem (`text-[13px]`,
 `rounded-[5px]`) or a hex colour in a class; use a step of the scale in
 `index.css` (text runs `3xs`, `2xs`, `xs`, `meta`, `sm`, `reading`), or add the
-step there. What broke a rule before it existed is counted per file in
+step there; so does a class that is misspelt or unknown, and two classes that
+set the same property (these three are `eslint-plugin-better-tailwindcss`, set
+up in `eslint.config.js`). What broke a rule before it existed is counted per file in
 `web/eslint-suppressions.json`; that file only shrinks. After fixing some, run `npx eslint . --prune-suppressions`.
 Never add to it to get a new control past the checks.
 
-The work app and the dashboard share the parts and differ in values only: the
-`--button-*` variables in `web/src/index.css`, set in `:root` for the dashboard
-and under `html:has(.surface)` for the work app. To change how buttons look in
-one of them, change the values there, not the classes where a button is used.
+The work app and the dashboard share the parts and one look for them: the
+`--button-*` variables in `:root` of `web/src/index.css`. To change how buttons
+look, change the values there, not the classes where a button is used. What
+still differs under `html:has(.surface)` is the work app's own type and accent
+(Inter, the blue of `--live`), not its controls.
 
 On a pull request that touches `web/`, the Gallery job pictures the gallery
 before and after the change, and says in its summary whether any pixel moved,

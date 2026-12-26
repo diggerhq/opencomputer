@@ -108,8 +108,7 @@ function ManagedProjectContext({
           onChange={(event) =>
             onChange(event.target.value as ProjectEnvironment)
           }
-          variant="bare"
-          size="none"
+          bare
           className="max-w-[min(70vw,28rem)] font-medium"
         >
           {(['development', 'production'] as const).map((candidate) => (

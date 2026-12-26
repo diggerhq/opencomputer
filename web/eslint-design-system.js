@@ -6,10 +6,6 @@
 const LOOK =
   /(^|\s)([a-z-]+:)*(bg-|text-(?!left|center|right|start|end)|rounded|h-|min-h-|px-|py-|font-|shadow|border|size-)/
 
-// A size, a corner or a colour written out where it is used, in place of a step of the scale.
-const ONE_OFF =
-  /(^|\s)(\S+:)*(text-\[[\d.]+(px|rem)\]|rounded(-[a-z]+)?-\[[\d.]+(px|rem|em)\]|(bg|text|border|fill|stroke|ring|outline|decoration)-\[#[0-9a-fA-F]{3,8}\])/
-
 /** Every string written in an expression, and in what a name used in it was set to in this file. */
 function strings(node, scope, seen = new Set()) {
   const out = []
@@ -73,35 +69,6 @@ export default {
                 return
               }
             }
-          },
-        }
-      },
-    },
-    'scale-values': {
-      meta: {
-        type: 'problem',
-        schema: [],
-        messages: {
-          oneOff:
-            '"{{cls}}" is a one-off: use a step of the scale (text-3xs, text-2xs, text-xs, text-meta, text-sm; rounded-sm, rounded-md; a colour from src/index.css), or add the step there if one is missing.',
-        },
-      },
-      create(context) {
-        const check = (node, s) => {
-          const m = ONE_OFF.exec(s)
-          if (m)
-            context.report({
-              node,
-              messageId: 'oneOff',
-              data: { cls: s.slice(m.index).trim().split(/\s+/)[0] },
-            })
-        }
-        return {
-          Literal(node) {
-            if (typeof node.value === 'string') check(node, node.value)
-          },
-          TemplateElement(node) {
-            check(node, node.value.cooked ?? '')
           },
         }
       },
