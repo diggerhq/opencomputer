@@ -12,6 +12,14 @@
 // (bin/ws-history.sh, a URL the gateway presigned), brought back into the
 // new home of a thread whose sandbox was pruned (`pullHistory`).
 //
+// Each run is one numbered turn: its code at `refs/thread-turns/<thread>/<n>`
+// in the mirror and its own object `turn-<n>.tar.gz` in the bucket. The count
+// and the manifest of what was last saved live in the bucket (`turns.json`),
+// not on this host alone, as a thread's next turn may run on another
+// computer: a run claims `n` there before anything of turn `n` is written,
+// and a run that cannot read or claim it numbers no turn (the latest copy
+// still goes), so no turn is ever written twice.
+//
 // Invariants:
 // - The host runs no git and reads no file a session wrote: the script runs in
 //   a helper with the workspace and the thread's registries read-only, and a
@@ -74,6 +82,8 @@ export interface SnapshotsDeps {
    * kept on this computer. Rejects when the gateway cannot sign them.
    */
   history?(person: string, thread: string, object?: string): Promise<{ putUrl?: string; getUrl?: string }>;
+  /** For the bucket's `turns.json` (presigned URLs, as `history`); tests replace it. */
+  fetch?: typeof fetch;
   /** The thread's toolchain (packages and nixpkgs lock), for the turn's index; undefined: none. */
   toolchain?(person: string, key: string): { packages: string[]; lock?: string } | undefined;
   /** The thread's home volume (`sp-home-<id>`), a helper's bind source. */
@@ -91,6 +101,9 @@ const HISTORY_TIMEOUT_MS = 300_000;
 export const HISTORY_OBJECT = 'claude.tar.gz';
 /** One turn's object beside it: what the transcripts gained in that turn, and the turn's index (code, toolchain). */
 export const turnObject = (n: number) => `turn-${String(n).padStart(6, '0')}.tar.gz`;
+/** The thread's turn count and last saved manifest, in the bucket beside them: what any computer numbers the next turn from. */
+export const TURNS_OBJECT = 'turns.json';
+const TURNS_TIMEOUT_MS = 60_000;
 const HOME = '/home/agent';
 
 export type SandboxSnapshots = ReturnType<typeof sandboxSnapshots>;
@@ -132,6 +145,49 @@ export function sandboxSnapshots(d: SnapshotsDeps) {
     renameSync(`${f}.tmp`, f);
   }
 
+  const doFetch = d.fetch ?? fetch;
+
+  /** The bucket's `turns.json`: `{ turn: 0 }` when there is none yet. Rejects when it cannot be read. */
+  async function readTurns(person: string, thread: string): Promise<{ turn: number; manifest?: string }> {
+    const { getUrl } = await d.history!(person, thread, TURNS_OBJECT);
+    if (!getUrl) throw new Error('the gateway gave no download URL');
+    const res = await doFetch(getUrl, { signal: AbortSignal.timeout(TURNS_TIMEOUT_MS) });
+    if (res.status === 404) return { turn: 0 };
+    if (!res.ok) throw new Error(`download: HTTP ${res.status}`);
+    const j = (await res.json()) as { turn?: unknown; manifest?: unknown };
+    if (typeof j.turn !== 'number' || !Number.isSafeInteger(j.turn) || j.turn < 0) throw new Error('turns.json has no turn');
+    const manifest = typeof j.manifest === 'string' && /^[A-Za-z0-9+/=]*$/.test(j.manifest) ? j.manifest : undefined;
+    return { turn: j.turn, ...(manifest !== undefined && { manifest }) };
+  }
+
+  /** `turns.json` in the bucket; rejects when it was not written. */
+  async function writeTurns(person: string, thread: string, t: { turn: number; manifest?: string }): Promise<void> {
+    const { putUrl } = await d.history!(person, thread, TURNS_OBJECT);
+    if (!putUrl) throw new Error('the gateway gave no upload URL');
+    const res = await doFetch(putUrl, { method: 'PUT', body: JSON.stringify(t), headers: { 'content-type': 'application/json' }, signal: AbortSignal.timeout(TURNS_TIMEOUT_MS) });
+    if (!res.ok) throw new Error(`upload: HTTP ${res.status}`);
+  }
+
+  /**
+   * This run's turn number, claimed in the bucket before anything of it is written, and the manifest to diff from:
+   * the higher of the bucket's count and this host's (the bucket's manifest when it is at least as far). An error
+   * when it cannot be read or claimed: then this run numbers no turn. Undefined where history is not kept.
+   */
+  async function claimTurn(r: SandboxRecord, prev: SnapshotState | undefined): Promise<{ turn: number; manifest?: string } | { error: string } | undefined> {
+    if (!d.history) return undefined;
+    const thread = safeKey(r.key);
+    try {
+      const there = await readTurns(r.person, thread);
+      const here = prev?.turn ?? 0;
+      const turn = Math.max(there.turn, here) + 1;
+      const manifest = there.turn >= here ? there.manifest : prev?.manifest;
+      await writeTurns(r.person, thread, { turn, ...(manifest !== undefined && { manifest }) });
+      return { turn, ...(manifest !== undefined && { manifest }) };
+    } catch (e) {
+      return { error: `turn not numbered: ${String((e as Error)?.message ?? e)}` };
+    }
+  }
+
   /** Parse ws-history.sh's line. */
   function historyLine(out: string): HistoryResult & { kept?: boolean } {
     const [status, f] = rows(out).get('history') ?? ['failed', 'no result'];
@@ -145,7 +201,7 @@ export function sandboxSnapshots(d: SnapshotsDeps) {
    * The home's transcripts to the bucket, the latest copy and turn `n`'s object (`index`, and what changed since
    * `manifest`); undefined where history is not kept. Never rejects.
    */
-  async function pushHistory(r: SandboxRecord, n: number, index: object, manifest: string | undefined):
+  async function pushHistory(r: SandboxRecord, n: number | undefined, index: object, manifest: string | undefined):
     Promise<{ history: HistoryResult; turnObject?: HistoryResult; manifest?: string } | undefined> {
     if (!d.history) return undefined;
     const thread = safeKey(r.key);
@@ -154,7 +210,7 @@ export function sandboxSnapshots(d: SnapshotsDeps) {
       if (!putUrl) return { history: { ok: false, error: 'the gateway gave no upload URL' } };
       let turnUrl = '';
       let turnError: string | undefined;
-      try {
+      if (n !== undefined) try {
         turnUrl = (await d.history(r.person, thread, turnObject(n))).putUrl ?? '';
         if (!turnUrl) turnError = 'the gateway gave no upload URL';
       } catch (e) {
@@ -166,6 +222,7 @@ export function sandboxSnapshots(d: SnapshotsDeps) {
       const out = await d.helper(r.person, binds).run('ws-history.sh', ['push', HOME], { timeoutMs: HISTORY_TIMEOUT_MS, stdin });
       const history = historyLine(out);
       if (turnError) return { history, turnObject: { ok: false, error: turnError } };
+      if (n === undefined) return { history };
       const [status, f, m] = rows(out).get('turn') ?? (history.ok && history.bytes === 'none' ? ['none'] : ['failed', 'no result']);
       if (status === 'none') return { history };
       if (status !== 'ok') return { history, turnObject: { ok: false, error: f || 'failed' } };
@@ -199,7 +256,8 @@ export function sandboxSnapshots(d: SnapshotsDeps) {
   async function run(r: SandboxRecord, turnAt: string): Promise<SnapshotState> {
     const names = Object.keys(r.repos ?? {});
     const prev = read(r.person, r.key);
-    const turn = (prev?.turn ?? 0) + 1;
+    const claim = await claimTurn(r, prev);
+    const turn = claim && 'turn' in claim ? claim.turn : undefined;
     let repos: Record<string, RepoSnapshot>;
     if (!names.length) repos = {};
     else {
@@ -208,7 +266,7 @@ export function sandboxSnapshots(d: SnapshotsDeps) {
         ...names.map((name) => ({ src: d.mounts.registry(r, name), dst: `${CLONES}/${name}/.git/worktrees`, ro: true })),
       ];
       try {
-        const out = await d.helper(r.person, binds).run('ws-snapshot.sh', [`--turn=${turn}`, WORKSPACE, safeKey(r.key), ...names], { timeoutMs: SNAPSHOT_TIMEOUT_MS });
+        const out = await d.helper(r.person, binds).run('ws-snapshot.sh', [...(turn ? [`--turn=${turn}`] : []), WORKSPACE, safeKey(r.key), ...names], { timeoutMs: SNAPSHOT_TIMEOUT_MS });
         repos = parseSnapshot(out, names);
       } catch (e) {
         const error = String((e as Error)?.message ?? e);
@@ -222,14 +280,21 @@ export function sandboxSnapshots(d: SnapshotsDeps) {
       repos: Object.fromEntries(Object.entries(repos).map(([n, x]) => [n, x.ok && x.snapshot !== 'none' ? x.snapshot : null])),
       toolchain: tc ? { packages: tc.packages, lock: tc.lock ?? null } : null,
     };
-    const h = await pushHistory(r, turn, index, prev?.manifest);
+    const from = claim && 'turn' in claim ? claim.manifest : prev?.manifest;
+    const h = await pushHistory(r, turn, index, from);
     const history = h?.history;
     // The manifest moves on only with a turn object saved: a failed one's changes go in the next.
-    const manifest = h?.turnObject?.ok ? h.manifest : prev?.manifest;
-    const s: SnapshotState = { key: r.key, person: r.person, turnAt, at, repos, turn, ...(history && { history }),
-      ...(h?.turnObject && { turnObject: h.turnObject }), ...(manifest !== undefined && { manifest }) };
+    const manifest = h?.turnObject?.ok ? h.manifest : from;
+    if (turn && h?.turnObject?.ok) {
+      await writeTurns(r.person, safeKey(r.key), { turn, ...(manifest !== undefined && { manifest }) })
+        .catch((e) => log.warn(`turn ${turn} of thread ${r.key} (${r.person}): its manifest not saved, the next turn holds more: ${(e as Error)?.message ?? e}`));
+    }
+    const turnObj = claim && 'error' in claim ? { ok: false as const, error: claim.error } : h?.turnObject;
+    const s: SnapshotState = { key: r.key, person: r.person, turnAt, at, repos, ...((turn ?? prev?.turn) !== undefined && { turn: turn ?? prev?.turn }),
+      ...(history && { history }), ...(turnObj && { turnObject: turnObj }), ...(manifest !== undefined && { manifest }) };
     write(s);
-    if (h?.turnObject && !h.turnObject.ok) log.warn(`turn ${turn} of thread ${r.key} (${r.person}) not saved: ${h.turnObject.error}`);
+    if (claim && 'error' in claim) log.warn(`thread ${r.key} (${r.person}): ${claim.error}; its latest copy still saved`);
+    if (turn && h?.turnObject && !h.turnObject.ok) log.warn(`turn ${turn} of thread ${r.key} (${r.person}) not saved: ${h.turnObject.error}`);
     const failed = Object.entries(repos).filter(([, x]) => !x.ok);
     if (history && !history.ok) log.warn(`history of thread ${r.key} (${r.person}): ${history.error}`);
     if (failed.length) log.warn(`snapshot of thread ${r.key} (${r.person}): ${failed.map(([n, x]) => `${n}: ${(x as { error: string }).error}`).join('; ')}`);
