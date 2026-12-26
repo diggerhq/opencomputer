@@ -14,7 +14,18 @@ const me = { id: ME, name: 'Igor', via: 'app', client: null } as const
 const agent = (sid: string) => ({ id: sid, name: null, via: 'agent', client: null }) as const
 const system = { id: 'platform', name: null, via: 'platform', client: null } as const
 
-const WATCH = 'Read the pricing pages of Acme, Borealis and Cinder. Compare with what you saw last time, kept in the Doc. If a price, a plan or a limit changed, say what changed and link the page. If nothing did, end quietly.'
+const WATCH = `Read the pricing pages of Acme, Borealis and Cinder. Compare with what you saw last time, kept in the Doc. If a price, a plan or a limit changed, say what changed and link the page. If nothing did, end quietly.
+
+Look at these, in this order:
+- The monthly and the yearly price of each plan, in dollars.
+- What each plan includes: seats, storage, build minutes and support.
+- Limits in the small print, and anything marked as new, beta or going away.
+
+When a page does not load, try it once more after a minute. If it still does not, say which one, and go on with the others. Do not guess a price from another page or from a search result.
+
+Then update the table in the Doc: one row for each plan, the date it was last checked, and the old price beside the new one when it changed. Keep the rows of plans that are gone, marked as gone.
+
+Tell me in two or three lines, the largest change first. Leave out wording and layout.`
 
 export function demoSchedules(o: { like: SessionRow; pull: { sessionId: string; resultId: string }; version: number }) {
   const now = Date.now()

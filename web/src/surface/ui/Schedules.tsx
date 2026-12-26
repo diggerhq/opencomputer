@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import type { ScheduleRow, ScheduleRun } from '@opencomputer/sdk/computer'
 import { Button } from '@/components/ui/button'
+import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { Pressable } from '@/components/ui/pressable'
 import { Textarea } from '@/components/ui/textarea'
@@ -15,6 +16,7 @@ import { TitleMk } from './Mark'
 import { oneLayer } from './one-layer'
 import { usePress } from './press'
 import { Tip } from './Tip'
+import { useConfirm } from './use-confirm'
 
 // A thread's schedules in its side column (design 027 4.2): a row for each, and one opened, whose
 // fields are edited where they stand.
@@ -75,10 +77,61 @@ type Help = {
   read: (text: string) => { ok: boolean; says: ReactNode }
 }
 
+// A long text on its own, as wide as the conversation. It is written in for a while, so only Save and Cancel are
+// taken at their word: Escape, or a press beside it, asks before it drops what was changed.
+function WideEditor(props: { title: string; value: string; max?: number; save: (text: string) => boolean; close: () => void }) {
+  const [text, setText] = useState(props.value)
+  const [confirm, asking] = useConfirm()
+  const changed = text.trim() !== props.value.trim()
+  const save = () => {
+    if (!changed || props.save(text.trim())) props.close()
+  }
+  const leave = () => (changed ? confirm({ title: 'Discard your changes?', confirmLabel: 'Discard', destructive: true, onConfirm: props.close }) : props.close())
+  return (
+    <Dialog open onOpenChange={(open) => !open && leave()}>
+      <DialogContent
+        showCloseButton={false}
+        aria-describedby={undefined}
+        className="flex max-h-[80vh] flex-col gap-0 overflow-hidden rounded-xl p-0 sm:max-w-180 phone:inset-0 phone:h-dvh phone:max-h-none phone:max-w-none phone:translate-x-0 phone:translate-y-0 phone:rounded-none phone:border-0 phone:pt-[env(safe-area-inset-top)]"
+        onEscapeKeyDown={oneLayer}
+      >
+        {/* The buttons are at the top, where a phone's keyboard does not cover them. */}
+        <div className="flex flex-none items-center gap-2 border-b py-2.5 pr-3 pl-5">
+          <DialogTitle className="mr-auto text-sm">{props.title}</DialogTitle>
+          <Button size="choice" variant="ghost" onClick={props.close}>
+            Cancel
+          </Button>
+          <Button size="choice" variant="secondary" disabled={!text.trim()} onClick={save}>
+            Save
+          </Button>
+        </div>
+        <Textarea
+          // Opened to be written in.
+          // eslint-disable-next-line jsx-a11y/no-autofocus
+          autoFocus
+          aria-label={props.title}
+          className="text-reading min-h-60 flex-1 resize-none overflow-y-auto rounded-none border-0 bg-transparent px-5 py-4 leading-relaxed dark:bg-transparent"
+          value={text}
+          maxLength={props.max}
+          onChange={(e) => setText(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key !== 'Enter' || !(e.metaKey || e.ctrlKey) || e.nativeEvent.isComposing || !text.trim()) return
+            e.preventDefault()
+            e.stopPropagation()
+            save()
+          }}
+        />
+        {asking}
+      </DialogContent>
+    </Dialog>
+  )
+}
+
 // A field that is text until it is pressed. Enter or leaving it saves, Escape does not; what `save`
 // refuses stays open to be put right, or is dropped on leaving. `help`: one whose words are read,
-// which says what it can read to who presses it, or the mark at its end.
-function TextField(props: { label: string; value: string; long?: boolean; max?: number; save: (text: string) => boolean; under?: ReactNode; help?: Help }) {
+// which says what it can read to who presses it, or the mark at its end. `long`, its name when it is
+// opened wide: a text of many lines, whose first few stand here; one with more than those opens wide.
+function TextField(props: { label: string; value: string; long?: string; max?: number; save: (text: string) => boolean; under?: ReactNode; help?: Help }) {
   const [text, setText] = useState<string | null>(null)
   // Enter was pressed on words that are not taken: until then they may just not be finished.
   const [refused, setRefused] = useState(false)
@@ -88,7 +141,10 @@ function TextField(props: { label: string; value: string; long?: boolean; max?: 
     setRefused(false)
     setText(to)
   }
+  const shown = useRef<HTMLSpanElement>(null)
+  const [wide, setWide] = useState(false)
   const open = () => {
+    if (props.long && shown.current && shown.current.scrollHeight > shown.current.clientHeight + 1) return setWide(true)
     dropped.current = false
     write(props.value)
   }
@@ -99,10 +155,11 @@ function TextField(props: { label: string; value: string; long?: boolean; max?: 
         <span className="min-w-0 flex-1">
           {/* All of the row opens it. */}
           <Pressable data-edit="" aria-label={`${props.label}: ${props.value}`} className={cn('block w-full rounded-sm text-left after:absolute after:inset-0', props.long && 'leading-relaxed')} onClick={open}>
-            <span className={cn(props.long && 'line-clamp-6 break-words whitespace-pre-wrap')}>{props.value}</span>
+            <span ref={shown} className={cn(props.long && 'line-clamp-4 break-words whitespace-pre-wrap')}>{props.value}</span>
           </Pressable>
           {props.under}
         </span>
+        {props.long && wide && <WideEditor title={props.long} value={props.value} max={props.max} save={props.save} close={() => setWide(false)} />}
         {props.help && (
           <Tip label="What you can write">
             <Pressable aria-label={`${props.label}: what you can write`} className="text-faint hover:text-foreground relative flex h-lh flex-none items-center self-start rounded-sm after:absolute after:-inset-2 phone:after:-inset-3.5 [&_svg]:size-3.5" onClick={open}>
@@ -116,7 +173,7 @@ function TextField(props: { label: string; value: string; long?: boolean; max?: 
   const done = () => same || props.save(text.trim())
   const read = props.help && !same && text.trim() ? props.help.read(text) : null
   const field = {
-    className: cn(INPUT, props.long && 'min-h-20 resize-none leading-relaxed'),
+    className: cn(INPUT, props.long && 'max-h-72 min-h-20 resize-none leading-relaxed'),
     'aria-label': props.label,
     // Pressed to be edited: the keyboard goes where the person looked, and words that are read are written anew.
     autoFocus: true,
@@ -256,7 +313,7 @@ export function SchedulePanel({ s }: { s: ScheduleRow }) {
         <When s={s} />
         <TextField
           label="Do"
-          long
+          long="What to do"
           max={10_000}
           value={s.input}
           save={(input) => {
