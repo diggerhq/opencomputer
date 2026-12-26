@@ -6,6 +6,9 @@
   `/attachments/{id}`, not under its session. `attach`, `attachmentUrl` and
   removing a file are called as before.
 - Needs a server that serves `/attachments/{id}`.
+
+## 3.7.1
+
 - `@opencomputer/sdk/computer`: a new feed kind, `highlight` (`HighlightRow`):
   a passage of a message kept marked in its thread, by the message's `seq` and
   its words. The mutation `highlight.set` marks one and takes it away.
