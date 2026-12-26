@@ -86,17 +86,17 @@ describe('the marks a thread makes on itself', () => {
     const r = await invoke(
       t.tools.need_you!,
       // biome-ignore lint/suspicious/noThenProperty: a need option's `then` is the mutation table's field
-      { what: 'Which domain?', options: [{ label: 'example.com' }, { label: 'example.org', then: 'I move the cookie' }], recommend: 'example.org', holds: 'The deploy', detail: '  Run this:\n\n```sh\nlog show --last 1h\n```  ' },
+      { what: 'Which domain?', options: [{ label: 'example.com' }, { label: 'example.org', then: 'I move the cookie' }], recommend: 'example.org', holds: 'The deploy' },
       { id: 'toolu_1' },
     );
     expect(r.content[0].text).toMatch(/^Raised the need nd_0000000000000001/);
-    expect(r.content[0].text).toContain('may not have reached them');
+    expect(r.content[0].text).toContain('write your full reply as your last message');
     expect(t.calls).toEqual([
       {
         method: 'PUT',
         path: '/work/threads/cs_0000000000000001/attention',
         // biome-ignore lint/suspicious/noThenProperty: a need option's `then` is the mutation table's field
-        o: { body: { what: 'Which domain?', options: [{ label: 'example.com' }, { label: 'example.org', then: 'I move the cookie' }], recommend: 1, holds: 'The deploy', detail: 'Run this:\n\n```sh\nlog show --last 1h\n```' }, key: 'toolu_1' },
+        o: { body: { what: 'Which domain?', options: [{ label: 'example.com' }, { label: 'example.org', then: 'I move the cookie' }], recommend: 1, holds: 'The deploy' }, key: 'toolu_1' },
       },
     ]);
   });
@@ -106,13 +106,9 @@ describe('the marks a thread makes on itself', () => {
     const five = Array.from({ length: 5 }, (_, i) => ({ label: `o${i}` }));
     expect((await invoke(t.tools.need_you!, { what: 'Pick', options: five })).isError).toBe(true);
     expect((await invoke(t.tools.need_you!, { what: 'Pick', options: [{ label: 'a' }], recommend: 'b' })).isError).toBe(true);
-    expect((await invoke(t.tools.need_you!, { what: 'Pick', detail: 'x'.repeat(4001) })).isError).toBe(true);
     expect(t.calls).toEqual([]);
-    // An empty detail is not sent.
-    expect((await invoke(t.tools.need_you!, { what: 'Approve the plan?', detail: '  ' })).content[0].text).toMatch(/^Marked as needing the person\. Text you wrote before this call may not have reached them/);
+    expect((await invoke(t.tools.need_you!, { what: 'Approve the plan?' })).content[0].text).toMatch(/^Marked as needing the person\. When your other tool calls are done, write your full reply/);
     expect(t.calls[0]!.o?.body).toEqual({ what: 'Approve the plan?' });
-    expect(t.tools.need_you!.description).toContain('`detail`');
-    expect(t.tools.need_you!.description).not.toContain('goes in your reply');
   });
 
   it('withdraw_need and propose_done act on the caller', async () => {
