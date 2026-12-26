@@ -21,7 +21,7 @@ export interface ThreadIn {
   /** Its running subagents: background ones keep it working after its turn ends. */
   subagents?: readonly unknown[];
   lastTurn: { id: string; status: string; endedAt?: string; error?: unknown } | null;
-  inbox?: readonly { id: string; kind: string; at: string; error: string | null; message?: string | null }[];
+  inbox?: readonly { id: string; kind: string; by?: string; at: string; error: string | null; message?: string | null }[];
   lastAgentSeq?: number;
   parentSession?: string | null;
   position?: number;
@@ -280,10 +280,23 @@ export function failed(t: ThreadIn): boolean {
   return t.lastTurn?.status === "failed";
 }
 
-/** The thread's newest input, when the host refused it (credits, the agent-turn limit): the entry, else null. */
+/** The refusals of an agent's or the platform's turn that are the person's to fix: credits. */
+export const REFUSED_THEIRS = new Set(["insufficient_credits", "http_402"]);
+
+/**
+ * Whether a refused inbox entry is the person's to act on (work 207): their own message, or one of an
+ * agent or the platform refused for a cause only they can fix. Any other refusal of an agent's or the
+ * platform's turn (the computer did not start, no runner came) is the platform's, and the next turn
+ * delivered clears it (session-log `delivered`).
+ */
+export function refusalIsTheirs(e: { by?: string; error: string | null }): boolean {
+  return e.error !== null && (e.by === undefined || e.by.startsWith("user:") || REFUSED_THEIRS.has(e.error));
+}
+
+/** The thread's newest input that waits or was refused for the person to act on, when it was refused: the entry, else null. */
 export function refusedInput<T extends ThreadIn>(t: T): NonNullable<T["inbox"]>[number] | null {
   let newest: NonNullable<T["inbox"]>[number] | null = null;
-  for (const e of t.inbox ?? NONE) if (e.kind === "turn" && (newest === null || e.at >= newest.at)) newest = e;
+  for (const e of t.inbox ?? NONE) if (e.kind === "turn" && (e.error === null || refusalIsTheirs(e)) && (newest === null || e.at >= newest.at)) newest = e;
   return newest !== null && newest.error !== null ? newest : null;
 }
 

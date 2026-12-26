@@ -11,6 +11,7 @@ import type { Sql } from "../../durable/sql.js";
 import { alarms } from "../../durable/alarms.js";
 import { scheduleTables } from "./schedule-rows.js";
 import { surfaceTable } from "./surfaces.js";
+import { refusedInput, type ThreadIn } from "./derive.js";
 
 /**
  * The tables whose rows are in the feed, each with its key columns. `id` in a feed row is the last of them.
@@ -132,7 +133,31 @@ export const STEPS: ((sql: Sql) => void)[] = [
   // Links between threads (work 194, links.ts); the threads there already are read by the `links` alarm.
   linkTables,
   scheduleTables,
+  // Work 207: `blocked` again by the rule that leaves out an agent's or the platform's refused turn, so a thread red for one clears now.
+  reblockRefused,
 ];
+
+/**
+ * `blocked` recomputed (`Tx.reblock`) for every blocked session with no open need: a refused turn of an
+ * agent or the platform made one blocked, and only a later summary would have cleared it. Every row it
+ * clears takes one new version, so the feed carries them.
+ */
+export function reblockRefused(sql: Sql): void {
+  let version: number | null = null;
+  for (const s of sql.exec<{ id: string; summary: string }>("SELECT id, summary FROM session WHERE blocked = 1")) {
+    if (sql.exec("SELECT 1 FROM need WHERE session_id = ? AND state = 'open' LIMIT 1", s.id).length > 0) continue;
+    let summary: { asks?: { status: string }[]; lastTurn?: { status: string } | null; inbox?: ThreadIn["inbox"] };
+    try {
+      summary = (JSON.parse(s.summary) as typeof summary | null) ?? {};
+    } catch {
+      continue;
+    }
+    if ((summary.asks ?? []).some((a) => a.status === "open") || summary.lastTurn?.status === "failed") continue;
+    if (refusedInput({ inbox: summary.inbox ?? [] } as ThreadIn) !== null) continue;
+    version ??= sql.exec<{ version: number }>("UPDATE meta SET version = version + 1 WHERE k = 1 RETURNING version")[0]!.version;
+    sql.exec("UPDATE session SET blocked = 0, version = ? WHERE id = ?", version, s.id);
+  }
+}
 
 /** The links' tables, none of them in the feed; `IF NOT EXISTS`, so `completeFolded` may run it too. */
 function linkTables(sql: Sql): void {

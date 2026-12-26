@@ -506,9 +506,14 @@ export function unsent(
   }
   for (const i of inbox) {
     if (i.kind !== 'turn' || mine.has(i.id) || !i.text) continue
-    if (i.by.startsWith('agent:') || i.by === 'platform') continue
     const reason = i.error ? sayFailure({ code: i.error, reason: i.message ?? '' }) : undefined
     const fix: Fix | undefined = i.error && OUT_OF_CREDITS.has(i.error) ? 'credits' : undefined
+    if (i.by.startsWith('agent:') || i.by === 'platform') {
+      // An agent's or the platform's turn refused is not sent again, so it says so here. Only one refused
+      // for credits also makes the thread need the person (derive.ts `refusalIsTheirs`, work 207).
+      if (i.error) out.push({ kind: 'line', key: `${i.id}:refused`, text: `A message from ${i.by === 'platform' ? 'OpenComputer' : 'an agent'} was not taken on · ${reason}`, tone: 'error', at: i.at, fix })
+      continue
+    }
     // Already drawn as received (a Slack message is, before admission): say
     // under it that the agent never took it on, or nothing would (work 164).
     if (seen.has(i.id)) {
