@@ -389,7 +389,7 @@ export function lineUnder(ix: Index, id: string): UnderLine {
 export function lineText(line: UnderLine): string {
   const parts: string[] = [];
   if (line.working) parts.push(`${line.working} working`);
-  if (line.needsYou) parts.push(`${line.needsYou} needs you`);
+  if (line.needsYou) parts.push(`${line.needsYou} ${line.needsYou === 1 ? "needs" : "need"} you`);
   if (line.finished) parts.push(`${line.finished} finished`);
   return parts.join(" · ");
 }

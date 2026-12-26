@@ -14,10 +14,16 @@ import { UNDER } from './pane-classes'
 // are in the menu (`WIDE`, `NARROW`).
 
 // Shown on the line from here up, and in its menu below.
-const WIDE = 'max-[700px]:hidden'
-export const NARROW = 'min-[701px]:hidden'
+export const WIDE = 'phone:hidden'
+export const NARROW = 'wide:hidden'
+
+// In a phone's foot (work 195): on the box's edges, the foot's own space under it, and out of the way of the keyboard.
+const IN_FOOT = 'in-data-[foot]:mx-0 in-data-[foot]:mt-0.5 in-data-[foot]:-mb-1.5 in-data-[foot]:in-data-[keyboard]:hidden'
 
 const ACT = 'text-muted-foreground hover:text-foreground text-meta h-7 gap-1.5 px-2 font-normal pointer-coarse:min-h-11'
+// The line is as tall as its buttons before it has one: Done giving way to Stop must not let the
+// conversation above grow and shrink back, which takes a reader at its end off it.
+const TALL = 'pointer-coarse:min-h-11'
 
 export function ThreadLine({
   thread,
@@ -34,7 +40,7 @@ export function ThreadLine({
   const sid = thread.id
   const proposed = thread.proposals.some((p) => p.type === 'done')
   return (
-    <div role="group" aria-label="This thread" className={UNDER} data-thread-line>
+    <div role="group" aria-label="This thread" className={cn(UNDER, TALL, IN_FOOT)} data-thread-line>
       {thread.done ? (
         <Button key="back" variant="ghost" className={ACT} onClick={() => surface.reopen(sid)}>
           {I.reopen}Bring back
@@ -54,7 +60,7 @@ export function ThreadLine({
         <>
           <Button key="done" variant="ghost" className={cn(ACT, proposed && 'text-foreground font-medium')} onClick={onDone}>
             {I.check}Done
-            <Kbd className="pointer-coarse:hidden @max-[25rem]:hidden">⌘E</Kbd>
+            <Kbd className="phone:hidden pointer-coarse:hidden @max-[25rem]:hidden">⌘E</Kbd>
           </Button>
           {proposed && (
             <span className="text-faint min-w-0 truncate">

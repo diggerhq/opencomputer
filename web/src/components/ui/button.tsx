@@ -17,9 +17,9 @@ const buttonVariants = cva(
     variants: {
       variant: {
         default:
-          'bg-primary text-primary-foreground shadow-primary hover:bg-primary/90 disabled:shadow-none disabled:border-border disabled:bg-muted disabled:text-muted-foreground disabled:opacity-100',
+          'bg-primary text-primary-foreground shadow-(--button-shadow-solid) hover:bg-primary/90 disabled:shadow-none disabled:border-border disabled:bg-muted disabled:text-muted-foreground disabled:opacity-100',
         outline:
-          'border-button-edge bg-button-outline text-button-quiet font-(number:--button-quiet-weight) shadow-control hover:border-button-edge-hover hover:bg-button-outline-hover hover:text-foreground active:bg-button-outline-pressed aria-expanded:bg-button-outline-hover aria-expanded:text-foreground',
+          'border-button-edge bg-button-outline text-button-quiet font-(number:--button-quiet-weight) shadow-(--button-shadow) hover:border-button-edge-hover hover:bg-button-outline-hover hover:text-foreground active:bg-button-outline-pressed aria-expanded:bg-button-outline-hover aria-expanded:text-foreground',
         secondary:
           'bg-button-tint text-secondary-foreground hover:bg-button-tint-hover active:bg-button-tint-pressed aria-expanded:bg-button-tint aria-expanded:text-secondary-foreground',
         ghost:
@@ -35,15 +35,27 @@ const buttonVariants = cva(
         sm: "h-7 gap-1 rounded-button-sm px-[calc(--spacing(2.5)+var(--button-pad))] text-[0.8rem] in-data-[slot=button-group]:rounded-lg has-data-[icon=inline-end]:pr-1.5 has-data-[icon=inline-start]:pl-1.5 [&_svg:not([class*='size-'])]:size-3.5",
         lg: 'h-9 gap-1.5 px-[calc(--spacing(2.5)+var(--button-pad))] has-data-[icon=inline-end]:pr-2 has-data-[icon=inline-start]:pl-2',
         // An answer the person picks: a sentence wraps, so it grows down rather than out.
+        // On a phone it is drawn small and pressed at a thumb's size (its ::after), as ACT in surface/ui/press.ts.
         choice:
-          'h-auto min-h-7.5 max-w-full gap-2 px-3.5 py-1 text-left text-meta whitespace-normal pointer-coarse:min-h-11 pointer-coarse:rounded-[1.375rem] pointer-coarse:px-4',
+          'h-auto min-h-7.5 max-w-full gap-2 px-3.5 py-1 text-left text-meta whitespace-normal wide:pointer-coarse:min-h-11 wide:pointer-coarse:rounded-[1.375rem] wide:pointer-coarse:px-4 phone:relative phone:min-h-8 phone:gap-1.5 phone:rounded-2xl phone:px-3 phone:py-1.5 phone:leading-5 phone:after:absolute phone:after:inset-x-0 phone:after:-inset-y-1.5',
         icon: 'size-8',
         'icon-xs':
           "size-6 rounded-button-sm in-data-[slot=button-group]:rounded-lg [&_svg:not([class*='size-'])]:size-3",
-        'icon-sm': 'size-7 rounded-button-sm in-data-[slot=button-group]:rounded-lg',
+        'icon-sm':
+          'size-7 rounded-button-sm in-data-[slot=button-group]:rounded-lg',
         'icon-lg': 'size-9',
       },
     },
+    compoundVariants: [
+      { variant: 'secondary', size: 'choice', className: 'text-strong' },
+      // A phone's answers have no edge: the others are a fainter tint than the recommended one.
+      {
+        variant: 'outline',
+        size: 'choice',
+        className:
+          'phone:border-transparent phone:bg-foreground/5 phone:text-foreground phone:hover:bg-foreground/5 phone:active:bg-foreground/12',
+      },
+    ],
     defaultVariants: {
       variant: 'default',
       size: 'default',

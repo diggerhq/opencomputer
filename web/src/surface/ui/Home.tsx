@@ -11,9 +11,8 @@ import { Receipts } from './Receipts'
 import { useHome, useList, useS, useSurface, useWorkingCount } from '../hooks'
 import { askLine, failureLine, ixOf } from '../store/views'
 import { choices } from './ask-choices'
-import { BackToList } from './BackToList'
 import { Composer } from './Composer'
-import { ago } from './day-label'
+import { accepts, LIST, meta, since, suggests, usePath } from './home-row'
 import { I } from './icons'
 import { InspectLink } from './InspectLink'
 import { TitleMk } from './Mark'
@@ -28,7 +27,6 @@ import { SettingsPickers } from './SettingsPickers'
 
 const ROW =
   'group/row flex min-h-10 w-full items-center gap-2 px-3.5 py-2 text-left outline-none'
-const LIST = 'divide-border/50 divide-y'
 
 export function Home() {
   const surface = useSurface()
@@ -48,13 +46,10 @@ export function Home() {
     !list.doneMore
   return (
     <div className={cn(IN, 'bg-background animate-in fade-in-0 absolute inset-0 z-[2] duration-200')}>
-      <div className="absolute top-2 left-2 z-[1]" data-phone-only="">
-        <BackToList />
-      </div>
       <div
         className={cn(
           MEASURE,
-          'flex min-h-0 flex-1 flex-col gap-7 overflow-y-auto pt-[max(8vh,2rem)] pb-6 max-[700px]:pt-12',
+          'flex min-h-0 flex-1 flex-col gap-7 overflow-y-auto pt-[max(8vh,2rem)] pb-6',
         )}
       >
         {first ? (
@@ -120,7 +115,7 @@ export function Home() {
 const COUNT = ['', 'One thread is', 'Two threads are', 'Three threads are', 'Four threads are', 'Five threads are', 'Six threads are', 'Seven threads are', 'Eight threads are', 'Nine threads are']
 
 // A cleared desk: nothing waits, and what goes on without the person.
-function Clear() {
+export function Clear() {
   const n = useWorkingCount()
   return (
     <p className="text-muted-foreground text-center text-sm">
@@ -129,7 +124,7 @@ function Clear() {
   )
 }
 
-function Section(props: { title: string; count?: number; children: ReactNode }) {
+export function Section(props: { title: string; count?: number; children: ReactNode }) {
   return (
     <section className="flex flex-col gap-2">
       <h2 className="text-muted-foreground px-3.5 text-meta font-medium">
@@ -197,7 +192,7 @@ function Box() {
 }
 
 // With nothing waiting: work to start with.
-function Examples() {
+export function Examples() {
   const surface = useSurface()
   // The dashboard's computer status says whether GitHub is connected. The desktop shell does not
   // serve that route, and a 404 there is a console error, so this query stays on the web. Until it
@@ -236,14 +231,6 @@ function Examples() {
   )
 }
 
-// Where a row came from: its thing, then the thread in it when that is another.
-function usePath(threadId: string, topId: string): string {
-  return useS((s) => {
-    const title = (id: string) => s.rows.session.get(id)?.title || 'New thread'
-    return threadId === topId ? title(topId) : `${title(topId)} › ${title(threadId)}`
-  })
-}
-
 // One row: the chevron, the mark, the line (a click opens the conversation there), the faint meta,
 // the buttons; under it, when open, the detail.
 function Row(props: {
@@ -274,7 +261,7 @@ function Row(props: {
           </span>
         </button>
         {props.buttons && (
-          <span className="flex flex-none items-center gap-1 max-[700px]:hidden">
+          <span className="flex flex-none items-center gap-1">
             {props.buttons}
           </span>
         )}
@@ -299,26 +286,12 @@ function Row(props: {
       </div>
       {open && props.detail && (
         <div className="flex flex-col gap-2 pr-3.5 pb-3 pl-[31px] text-sm">
-          {props.buttons && (
-            <span className="flex flex-wrap items-center gap-1 min-[701px]:hidden">
-              {props.buttons}
-            </span>
-          )}
           {props.detail}
         </div>
       )}
     </div>
   )
 }
-
-// When it was asked or written: "5m ago", then the day.
-const since = (at: string | number | null | undefined) => {
-  const a = ago(at)
-  return !a ? null : a === 'now' ? 'just now' : /^\d+[mhd]$/.test(a) ? `${a} ago` : a
-}
-
-const meta = (...parts: (string | null | undefined)[]) =>
-  parts.filter(Boolean).join(' · ')
 
 function NeedsYou({ r }: { r: derive.NeedsYouRow }) {
   const surface = useSurface()
@@ -455,14 +428,6 @@ function NeedRowView(props: { need: NeedRow; text: string; meta: string; onOpen:
   )
 }
 
-const ACCEPT: Record<string, string> = { done: 'Mark done', wrap: 'Wrap up', move: 'Move', edit: 'Apply' }
-const SAYS: Record<string, string> = {
-  done: 'This looks finished',
-  wrap: 'Ready to wrap up',
-  move: 'Move this',
-  edit: 'A change to this',
-}
-
 function Suggested({ r }: { r: derive.SuggestedRow }) {
   const surface = useSurface()
   const p = r.proposal
@@ -470,13 +435,13 @@ function Suggested({ r }: { r: derive.SuggestedRow }) {
   return (
     <Row
       mark={null}
-      text={p.what || SAYS[p.type] || 'A suggestion'}
+      text={suggests(p)}
       meta={path}
       onOpen={() => surface.openThread(r.raisedIn, { at: p.atSeq ?? null, call: p.atCall ?? null })}
       buttons={
         <>
           <Button size="xs" variant="secondary" onClick={() => surface.accept(p.id)}>
-            {ACCEPT[p.type] ?? 'Accept'}
+            {accepts(p)}
           </Button>
           <Button size="xs" variant="ghost" onClick={() => surface.dismissProposal(p.id)}>
             Keep as is

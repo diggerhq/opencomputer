@@ -190,6 +190,8 @@ part there when you add one. It is not in the production build.
 | `link` | It goes somewhere, inside text |
 
 `size="choice"` is for an answer that may be a sentence, and wraps.
+Pass its act through `usePress()` (`surface/ui/press.ts`), so a thumb's bounce on a
+phone is not a second answer.
 
 The work app and the dashboard share the parts and differ in values only: the
 `--button-*` variables in `web/src/index.css`, set in `:root` for the dashboard

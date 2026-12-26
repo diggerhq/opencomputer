@@ -1085,6 +1085,9 @@ function Transcript(props: {
         take.current = true
       }
     }
+    // The view growing back gives the room back (a phone's keyboard going down, a waiting message
+    // read): the page left the end for a reader who has not moved since, so it follows again.
+    if (!over && still.current.over && take.current && !pinned.current) pin(true)
     // Steps folding to one line can bring the end back into view.
     if (!over && pinned.current) still.current.over = false
     return fresh
@@ -1337,7 +1340,8 @@ function Transcript(props: {
           <Button
             size="sm"
             variant="outline"
-            className="bg-popover hover:bg-panel-2 active:bg-panel-2 shadow-overlay absolute bottom-3 left-1/2 z-[2] -translate-x-1/2 rounded-full"
+            // Not over the few lines a phone's keyboard leaves: it is back once the keyboard is down.
+            className="bg-popover hover:bg-panel-2 active:bg-panel-2 shadow-overlay absolute bottom-3 left-1/2 z-[2] -translate-x-1/2 rounded-full in-data-[keyboard]:hidden"
             onClick={() => {
               const el = ref.current
               if (!el) return

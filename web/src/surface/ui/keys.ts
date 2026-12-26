@@ -180,6 +180,8 @@ export function bindKeys(root: HTMLElement, surface: Surface): () => void {
         if (s.palette) return surface.setPalette(false)
         if (s.find) return surface.closeFind()
         if (typing(e)) return (e.target as HTMLElement).blur()
+        // A phone's pane, unless a dialog over it was what closed.
+        if (s.loc.pane) return e.defaultPrevented ? undefined : surface.closePane()
         if (s.loc.result) return surface.closeResult()
       },
       // Each handler decides about fields itself: ⌘K and Escape work while typing.

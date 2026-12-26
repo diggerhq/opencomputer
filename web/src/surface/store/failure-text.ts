@@ -76,6 +76,7 @@ const SAID: Partial<Record<string, string>> = {
   'track.create': 'Could not make the track',
   'doc.save': 'Could not save the Doc',
   'highlight.set': 'Could not change the highlight',
+  'need.answer': 'Your answer was not sent',
   undo: 'Could not undo that',
   say: 'Your message was not sent',
   'route.confirm': 'Your message was not sent',

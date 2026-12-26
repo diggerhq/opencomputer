@@ -81,5 +81,6 @@ test('the next launch starts with the last that worked, offline', async () => {
   await app.close()
   edge.ui = new Map()
   await launch()
-  await expect.poll(shows).toBe('6')
+  // A cold start on a busy runner takes longer than poll's default second.
+  await expect.poll(shows, { timeout: 10_000 }).toBe('6')
 })

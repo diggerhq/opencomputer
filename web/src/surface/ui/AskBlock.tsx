@@ -4,6 +4,9 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { cn } from '@/lib/utils'
 import { useSurface } from '../hooks'
+import { useIsPhone } from '../phone/context'
+import { ACT, LEAD, REST, usePress } from './press'
+import { heldKey, useAnswer, useHeld } from '../held'
 import { ACTS, BLOCK } from './pane-classes'
 import { Rich } from './Rich'
 import { headline } from '../store/approval'
@@ -19,7 +22,8 @@ const ASIDE = 'text-muted-foreground text-meta'
 const askCls = (open: boolean) =>
   cn(
     BLOCK,
-    open ? 'bg-status-pending-bg border-status-pending/25' : 'opacity-70',
+    // On a phone in the frame of the box, where a question of the thread stands too.
+    open ? 'bg-status-pending-bg border-status-pending/25 phone:bg-card phone:border-border phone:rounded-2xl' : 'opacity-70',
   )
 
 type Question = {
@@ -96,8 +100,14 @@ export function ApprovalActs({ ask }: { ask: Ask }) {
   const plan = isPlan(ask)
   const a = ask.approval?.alwaysAllows
   const always = typeof a === 'string' && a ? a : null
-  const decide = (decision: 'allow' | 'deny' | 'always') =>
-    surface.answer(ask.sessionId, ask.id, { decision })
+  const phone = useIsPhone()
+  // A phone's answer waits a moment for its Undo.
+  const answer = useAnswer()
+  const press = usePress()
+  const decide = (decision: 'allow' | 'deny' | 'always', label: string) => {
+    const send = () => surface.answer(ask.sessionId, ask.id, { decision })
+    press(() => (phone ? answer(heldKey('ask', ask.id), label, send) : send()))
+  }
   if (plan)
     return (
       <>
@@ -106,7 +116,7 @@ export function ApprovalActs({ ask }: { ask: Ask }) {
           <Button
             size="choice"
             variant="secondary"
-            onClick={() => decide('always')}
+            onClick={() => decide('always', 'Approve')}
           >
             Approve, accept edits
           </Button>
@@ -114,18 +124,26 @@ export function ApprovalActs({ ask }: { ask: Ask }) {
         <Button
           size="choice"
           variant={always ? 'outline' : 'secondary'}
-          onClick={() => decide('allow')}
+          onClick={() => decide('allow', 'Approve')}
         >
           {always ? 'Approve, ask before edits' : 'Approve'}
         </Button>
-        <Button size="choice" variant="outline" onClick={() => decide('deny')}>
+        <Button
+          size="choice"
+          variant="outline"
+          onClick={() => decide('deny', 'Keep planning')}
+        >
           Keep planning
         </Button>
       </>
     )
   return (
     <>
-      <Button size="choice" variant="secondary" onClick={() => decide('allow')}>
+      <Button
+        size="choice"
+        variant="secondary"
+        onClick={() => decide('allow', 'Allow')}
+      >
         Allow
       </Button>
       {always && (
@@ -133,12 +151,16 @@ export function ApprovalActs({ ask }: { ask: Ask }) {
           size="choice"
           variant="outline"
           title={`Allows ${always} without asking again in this thread`}
-          onClick={() => decide('always')}
+          onClick={() => decide('always', 'Always allow')}
         >
           Always allow
         </Button>
       )}
-      <Button size="choice" variant="outline" onClick={() => decide('deny')}>
+      <Button
+        size="choice"
+        variant="outline"
+        onClick={() => decide('deny', "Don't allow")}
+      >
         Don't allow
       </Button>
     </>
@@ -151,7 +173,10 @@ export function ApprovalActs({ ask }: { ask: Ask }) {
 function ApprovalLine({ ask }: { ask: Ask }) {
   const [shown, setShown] = useState(false)
   const id = useId()
-  const open = ask.status === 'open'
+  const phone = useIsPhone()
+  // Answered a moment ago on a phone, it waits for its Undo and no longer on the person.
+  const held = useHeld((s) => s.held.includes(heldKey('ask', ask.id)))
+  const open = ask.status === 'open' && !held
   return (
     <div className="max-w-140">
       <div className="text-meta flex min-w-0 items-baseline gap-2">
@@ -171,7 +196,7 @@ function ApprovalLine({ ask }: { ask: Ask }) {
           {headline(ask)}
         </span>
         <span className="text-faint shrink-0">
-          {open ? 'Waiting on your OK, above the box' : answered(ask)}
+          {held ? 'Answered' : open ? (phone ? 'Waiting on you' : 'Waiting on your OK, above the box') : answered(ask)}
         </span>
         <button
           type="button"
@@ -194,6 +219,7 @@ function ApprovalLine({ ask }: { ask: Ask }) {
 
 function Questions({ ask }: { ask: Ask }) {
   const surface = useSurface()
+  const phone = useIsPhone()
   const [picked, setPicked] = useState<Record<string, string[]>>({})
   const [typed, setTyped] = useState<Record<string, string>>({})
   const open = ask.status === 'open'
@@ -229,26 +255,34 @@ function Questions({ ask }: { ask: Ask }) {
           {open && (
             <>
               <div className={ACTS}>
-                {q.options.map((o) => (
-                  <Button
-                    key={o.label}
-                    size="sm"
-                    variant={
-                      (picked[q.id] ?? []).includes(o.label)
-                        ? 'secondary'
-                        : 'outline'
-                    }
-                    title={o.description}
-                    onClick={() => pick(q, o.label)}
-                  >
-                    {o.label}
-                  </Button>
-                ))}
+                {q.options.map((o) => {
+                  const on = (picked[q.id] ?? []).includes(o.label)
+                  return (
+                    <Button
+                      key={o.label}
+                      size="sm"
+                      variant={
+                        phone
+                          ? on
+                            ? 'default'
+                            : 'ghost'
+                          : on
+                            ? 'secondary'
+                            : 'outline'
+                      }
+                      className={phone ? cn(ACT, on ? 'rounded-2xl' : REST) : undefined}
+                      title={o.description}
+                      onClick={() => pick(q, o.label)}
+                    >
+                      {o.label}
+                    </Button>
+                  )
+                })}
               </div>
               <Input
                 aria-label={`Answer: ${q.text}`}
                 placeholder="Or type an answer"
-                className="bg-card mt-2 h-8"
+                className="bg-card mt-2 h-8 phone:h-11 phone:rounded-xl"
                 value={typed[q.id] ?? ''}
                 onChange={(e) => setTyped({ ...typed, [q.id]: e.target.value })}
                 onKeyDown={(e) => {
@@ -269,6 +303,8 @@ function Questions({ ask }: { ask: Ask }) {
           {(!direct || anyTyped) && (
             <Button
               size="sm"
+              variant={phone ? 'ghost' : 'default'}
+              className={phone ? cn(ACT, LEAD) : undefined}
               disabled={!qs.every(said)}
               onClick={() => send(picked)}
             >
@@ -278,7 +314,7 @@ function Questions({ ask }: { ask: Ask }) {
           <Button
             size="sm"
             variant="ghost"
-            className="text-muted-foreground"
+            className={cn('text-muted-foreground', phone && ACT)}
             onClick={() => surface.dismissAsk(ask.sessionId, ask.id)}
           >
             Skip
