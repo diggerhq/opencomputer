@@ -66,7 +66,7 @@ export function demoSchedules(o: { like: SessionRow; pull: { sessionId: string; 
     thread(RUN, 'Acme raised Pro', { parentSession: PRICING, runOf: { scheduleId: watch.id, runId: watch.lastRun!.id }, createdAt: iso(nines[0]) }),
     thread(DEPS, 'Dependency updates', { blocked: true, position: now - 1 }),
     { kind: 'note', ...base, id: 'nt_demo0acme00', sessionId: RUN, what: 'Acme raised Pro from $39 to $49', resultId: null, atSeq: 4, atCall: 'call_acme_note', turnId: 'tn_demo0acme1', createdAt: iso(nines[0] + 45_000) } as unknown as Row,
-    { kind: 'need', ...base, id: 'nd_demo0depsnight', sessionId: DEPS, state: 'open', turnId: null, atSeq: null, atCall: null, what: 'A schedule here failed 3 times and is paused: “Update the dependencies that have a patch release…”. Last error: the agent stopped with an error.', options: [{ label: 'Resume' }, { label: 'Stop it' }], recommend: 1, holds: null, answer: null, answeredBy: null, answeredAt: null, createdAt: iso(night(1) + 60_000) } as unknown as Row,
+    { kind: 'need', ...base, id: 'nd_demo0depsnight', sessionId: DEPS, state: 'open', turnId: null, atSeq: null, atCall: null, what: 'Paused after 3 failed runs in a row: "Update the dependencies that have a patch release…". The agent stopped with an error.', options: [{ label: 'Resume' }, { label: 'Stop it' }], recommend: null, holds: null, answer: null, answeredBy: null, answeredAt: null, createdAt: iso(night(1) + 60_000) } as unknown as Row,
     { kind: 'read', ...base, id: `${ME}:${PRICING}`, member: ME, sessionId: PRICING, readSeq: 6 },
     { kind: 'read', ...base, id: `${ME}:${DEPS}`, member: ME, sessionId: DEPS, readSeq: 6 },
     ...schedules,
