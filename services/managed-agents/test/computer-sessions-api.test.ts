@@ -282,7 +282,7 @@ function fixture(options: { protocol?: number | null; status?: "ready" | "asleep
 }
 
 /** A session started here by Org (a `start`), owned by `member`. */
-async function created(f: ReturnType<typeof fixture>, id = SID, member = OWNER) {
+async function created(f: ReturnType<typeof fixture>, id = SID, member = OWNER, more: { forkFrom?: string } = {}) {
   const at = new Date(f.now()).toISOString();
   const settings = { model: null, effort: null, mode: "auto", speed: null };
   await f.api.start({
@@ -294,6 +294,7 @@ async function created(f: ReturnType<typeof fixture>, id = SID, member = OWNER) 
     },
     settings,
     role: null,
+    ...more,
   } as never);
 }
 
@@ -447,6 +448,21 @@ describe("writes: every one through the inbox and the drain (spec 36.2, 36.3)", 
     await created(f);
     await Promise.all(f.pending());
     expect(f.frames("start").at(-1)!.session).toMatchObject({ sdkSessionId: "sdk-1" });
+  });
+
+  it("a fork's source rides on the frame's session until the fork has a conversation of its own", async () => {
+    const f = fixture();
+    await created(f);
+    f.sql.exec("UPDATE sessions SET sdk_session_id = 'sdk-1', model = 'claude-opus-5-5' WHERE session_id = ?", SID);
+    const FORK = `${SID.slice(0, -1)}${SID.endsWith("9") ? "8" : "9"}`;
+    await created(f, FORK, OWNER, { forkFrom: SID });
+    await Promise.all(f.pending());
+    expect(f.frames("start").at(-1)!.session).toMatchObject({ sessionId: FORK, model: "claude-opus-5-5", forkFrom: { key: SID, sdkSessionId: "sdk-1", harness: "claude" } });
+    f.sql.exec("UPDATE sessions SET sdk_session_id = 'sdk-2' WHERE session_id = ?", FORK);
+    await created(f, FORK, OWNER, { forkFrom: SID });
+    await Promise.all(f.pending());
+    expect(f.frames("start").at(-1)!.session).toMatchObject({ sdkSessionId: "sdk-2" });
+    expect(f.frames("start").at(-1)!.session).not.toHaveProperty("forkFrom");
   });
 
   it("a host's error keeps its code, status and fields through the drain and the inbox", async () => {

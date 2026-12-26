@@ -16,6 +16,10 @@
 # that is anything else is an error and is not touched. A worktree that could
 # not be made completely is removed.
 #
+# A thread that is a fork of another (ws-fork.sh) finds <branch> made, and at
+# refs/opencomputer/fork/<branch> what its source had not committed: the files
+# are laid over the worktree, uncommitted here too, and the ref is removed.
+#
 # Stdin, when it is not empty, is a tar stream of files for the workspace's
 # root (.fork.json, AGENTS.md): unpacked last, over what is there. With no
 # repository that is all the script does.
@@ -85,6 +89,12 @@ add() {
   elif ! is_worktree_of "$dest" "$clone"; then
     ws_failed "$repo" "./$(basename "$dest") exists but is not a worktree of this workspace's $repo; move it away and check out again"
     return 0
+  fi
+  fork=refs/opencomputer/fork/$branch
+  if ws_q "$clone" git rev-parse --verify --quiet "$fork" >/dev/null; then
+    ws_in "$dest" git restore --source="$fork" --worktree -- . >/dev/null &&
+      ws_q "$clone" git update-ref -d "$fork" >/dev/null ||
+      { ws_failed "$repo" "$(ws_why 'the uncommitted changes of the thread it is a fork of could not be laid over it')"; return 0; }
   fi
   head=$(ws_q "$dest" git rev-parse HEAD) || { ws_failed "$repo" "$(ws_why 'Command failed: git rev-parse HEAD')"; return 0; }
   ws_ok "$repo" "$branch" "$base" "$head" "$fetch_error"

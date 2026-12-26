@@ -1,5 +1,5 @@
-// Where a session's attachments live, and the bound on it. The directory is
-// `~/attachments/<session-key>`: on the home volume, which is all of a sandbox
+// The bound on a session's attachments, and what holds them to it. The directory is
+// `~/attachments/<session-key>` (../attachment-path.ts): on the home volume, which is all of a sandbox
 // that outlives its container (host/sandbox/podman-args.ts mounts it at
 // /home/agent; /tmp is the container's own and goes with it), so a path the
 // conversation named still holds the file after the container is recreated.
@@ -15,15 +15,8 @@
 // lands later is counted at the next one.
 
 import { readdir, rm, stat, utimes } from 'node:fs/promises';
-import os from 'node:os';
 import path from 'node:path';
 import { log } from '../log.js';
-
-/** Every session's attachments on this machine. */
-export const attachmentsRoot = (home = os.homedir()) => path.join(home, 'attachments');
-
-/** One session's attachments. */
-export const attachmentsDir = (sessionKey: string, home?: string) => path.join(attachmentsRoot(home), sessionKey.replace(/[^a-zA-Z0-9]+/g, '-'));
 
 /** A message named `file` again: it is the most recently used. */
 export const touch = (file: string) => {

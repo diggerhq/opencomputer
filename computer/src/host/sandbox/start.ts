@@ -24,6 +24,10 @@
 // - A transcript lives in the thread's home: `sdkSessionId` goes in only when
 //   the home volume was there before this start. A record alone (a first
 //   start whose Create failed, a volume removed) is a new home.
+// - A fork's first start copies its source's conversation and files (fork-thread.ts)
+//   before its container is created, once: the record then says `fork`, and only
+//   then does the runner get `forkFrom`. Not copied, it is a new thread like any
+//   other: a message is never lost to a copy that failed.
 // - A record that says `unclaimed` (spares.ts) is of a spare bound to the
 //   thread whose claim failed, or was cut short by the host's end. Whatever
 //   Podman has under its id is never started: container and home are removed
@@ -49,7 +53,7 @@
 import type net from 'node:net';
 import path from 'node:path';
 import { randomBytes } from 'node:crypto';
-import type { RunnerSpec, SessionSpec } from '../../protocol.js';
+import type { ForkFrom, RunnerSpec, SessionSpec } from '../../protocol.js';
 import type { RunnerApi } from '../../protocol-api.js';
 import { type RunRoot, socketFor } from '../../ipc.js';
 import { log } from '../../log.js';
@@ -88,6 +92,8 @@ export interface SandboxStartDeps {
   toolchain?(id: string, r: SandboxRecord): void;
   /** The thread's files: directories, mounts, worktrees (workspace.ts). */
   workspace: Pick<SandboxWorkspace, 'repos' | 'there' | 'dirs' | 'binds' | 'mount' | 'prepare'>;
+  /** Copy what a fork takes from its source (fork-thread.ts); the record, with `fork` when it was copied. Never rejects. */
+  fork?: (record: SandboxRecord, from: ForkFrom) => Promise<SandboxRecord>;
   /** True when a workspace definition is in effect (`workspacesEnabled`). */
   workspaces(): boolean;
   /** Connect to a runner's socket; undefined when nothing answers. */
@@ -143,7 +149,7 @@ export function sandboxStarts(d: SandboxStartDeps) {
     if (unread.length && d.workspace.there(spec.owner.dir, spec.key))
       throw new Error(`this thread has files but no sandbox record, and the record ${unread.map((id) => `${id}.json`).join(', ')} did not load; nothing was started. Repair that file in the host's state/sandboxes, or remove it for a new sandbox`);
     found ??= await d.legacy?.(spec); // ONE-TIME systemd->podman migration (work 103): delete in step 11
-    const { sdkSessionId, forkPath: _fork, ...fresh } = spec;
+    const { sdkSessionId, forkFrom, forkPath: _fork, ...fresh } = spec;
     const writes = spec.sessionId ? { sessionId: spec.sessionId } : {}; // whose writer its runner is, for the host that finds it running
     let record: SandboxRecord = found ? { ...found, ...writes, usedAt: now } : { id: randomBytes(8).toString('hex'), person: spec.owner.dir, key: spec.key, ...writes, createdAt: now, usedAt: now };
     d.records.write(record);
@@ -172,6 +178,11 @@ export function sandboxStarts(d: SandboxStartDeps) {
       up: async () => {
         const began = Date.now();
         try {
+          if (forkFrom && !sdkSessionId) {
+            // Prepared already: what it has is its own work by now.
+            if (d.fork && !record.repos && !record.fork) record = await d.fork(record, forkFrom);
+            if (record.fork) session = { ...fresh, forkFrom };
+          }
           names = d.workspace.repos(record);
           await d.workspace.dirs(record, names);
           const inventory = found && !found.unclaimed && (await c.inventory());
@@ -190,6 +201,10 @@ export function sandboxStarts(d: SandboxStartDeps) {
             }
             data['container.create_ms'] = await c.create(id).catch(async (e) => {
               await c.remove(id); // whatever a failed Create left; the record stays
+              if (record.fork) {
+                const { fork: _, ...bare } = record; // the home it was copied into went too: copied again by the next start
+                d.records.write((record = bare));
+              }
               throw e;
             });
             // A new home: the conversation's transcripts back from the bucket when they were saved (a pruned thread).

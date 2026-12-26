@@ -224,6 +224,7 @@ export function runnerStarts(d: StartDeps) {
    */
   async function claimSandboxed(spares: SandboxSpares, spec: SessionSpec, f: Dimensions, first?: HostCredentials): Promise<Runner | undefined> {
     const codex = spec.harness === 'codex';
+    if (spec.forkFrom) return; // a fork's home is filled before its container is made (sandbox/start.ts)
     if (!d.pool.enabled || spares.known(spec) || !workspacesEnabled() || !workspacePrepared(spec.owner)) return;
     if (!d.models.canSpare()) return;
     const t0 = Date.now();

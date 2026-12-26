@@ -28,7 +28,7 @@ export function SentElsewhere({ op }: { op: OpRow }) {
     <div className="bg-foreground/[4.5%] dark:bg-muted/50 w-fit max-w-180 min-w-72 rounded-lg px-3.5 py-2.5">
       <div className={cn('text-reading text-muted-foreground break-words whitespace-pre-wrap', settled && 'line-clamp-6')}>{said(r.text)}</div>
       <div className="text-meta mt-2 flex flex-wrap items-start gap-x-3 gap-y-1 border-t pt-2">
-        <Status r={r} />
+        <Status r={r} sid={r.from} />
         <Actions r={r} sid={r.from} late={settled && now - r.at > LATELY_MS} />
       </div>
     </div>
@@ -49,7 +49,7 @@ export function Receipts({ sid, className = 'mx-[max(1rem,calc(50%-22.5rem))] mt
         <div key={r.id} className="bg-muted/50 text-meta flex flex-wrap items-start gap-x-2 gap-y-1 rounded-lg px-3 py-2">
           <div className="min-w-48 flex-1">
             <div className="text-muted-foreground truncate">“{said(r.text)}”</div>
-            <Status r={r} />
+            <Status r={r} sid={sid} />
           </div>
           <Actions r={r} sid={sid}>
             {r.state !== 'confirm' && (
@@ -66,10 +66,18 @@ export function Receipts({ sid, className = 'mx-[max(1rem,calc(50%-22.5rem))] mt
 
 const useUndone = (r: RouteView): boolean => useS((s) => !!r.edit?.op && !!s.rows.op.get(r.edit.op)?.undoneBy)
 
-function Status({ r }: { r: RouteView }) {
+// What stands before the name of the thread it went to. `parent`: what that one is under. `source`: the name of the one it was written in.
+function wentTo(r: RouteView, sid: string | null, parent: string | null, source: string | undefined): string {
+  if (r.forked) return sid === r.from ? 'Forked from here: ' : `Forked from ${source || 'a thread'}: `
+  if (!r.started) return 'Went to '
+  return r.from && parent === r.from ? 'New thread under this: ' : 'New thread: '
+}
+
+function Status({ r, sid }: { r: RouteView; sid: string | null }) {
   const surface = useSurface()
   const undone = useUndone(r)
   const to = useThread(r.to)
+  const here = useThread(r.from)
   const asks = r.state === 'confirm'
   return (
     <div className="min-w-48 flex-1" role="status">
@@ -79,7 +87,7 @@ function Status({ r }: { r: RouteView }) {
         <>
           <button type="button" className="block max-w-full truncate text-left" onClick={() => surface.openThread(r.to!)}>
             <span className="text-muted-foreground">
-              {asks ? 'Send to ' : r.started ? (r.from && to?.parent === r.from ? 'New thread under this: ' : 'New thread: ') : 'Went to '}
+              {asks ? 'Send to ' : wentTo(r, sid, to?.parent ?? null, here?.title)}
             </span>
             <span className="font-medium underline-offset-2 hover:underline">{to?.title || 'a thread'}</span>
             {asks && <span className="text-muted-foreground">?</span>}
@@ -105,6 +113,8 @@ function Actions({ r, sid, late, children }: { r: RouteView; sid: string | null;
   const undone = useUndone(r)
   const from = useThread(r.from)
   const own = useS((s) => !!r.from && s.rows.session.get(r.from)?.owner.id === s.me)
+  // Its files are not where a thread of the app could have a copy (org/actor.ts `forkable`).
+  const inSlack = useS((s) => !!r.from && s.rows.session.get(r.from)?.origin.type === 'slack')
   if (r.state === 'asking' || late) return null
   return (
     <div className="-my-0.5 ml-auto flex items-center gap-1">
@@ -123,6 +133,7 @@ function Actions({ r, sid, late, children }: { r: RouteView; sid: string | null;
         from={r.from}
         onPick={(where) => surface.correctRoute(r, where)}
         onPicked={() => sid && document.querySelector<HTMLElement>(`[data-draft="t:${sid}"]`)?.focus()}
+        canFork={!!from && !!own && !inSlack}
         canNest={!!from && !!own && from.depth < THREAD_DEPTH_MAX}
       />
       {children}

@@ -53,6 +53,8 @@ export interface RouteArgs {
   to: string | null;
   /** Whether that thread was started for it. */
   started: boolean;
+  /** Started as a fork of `from`: it begins with that conversation and a copy of its files (work 196). */
+  forked?: boolean;
   turnId: string | null;
   why: string | null;
   /** The actor's turn that was asked. */
@@ -361,26 +363,39 @@ export function changesReaders(sql: Sql, s: SessionRec, parent: SessionRec): boo
 }
 
 /** Deliver a route's words, as the person, to a thread or to a new one; and tell its agent where they came from. */
-export function deliver(tx: Tx, r: Route, where: { to: SessionRec } | { under: SessionRec | null }, why: string | null): void {
+export function deliver(tx: Tx, r: Route, where: { to: SessionRec } | { under: SessionRec | null; fork?: boolean }, why: string | null): void {
   const turnId = crockfordId("tn", 12);
   let to: SessionRec;
   let waits = false;
+  let forked = false;
   if ("to" in where) {
     to = where.to;
     waits = working(summaryOf(to));
     tx.accept(to.id, { id: turnId, kind: "turn", body: { input: r.args.text, ifBusy: "queue" } }, r.as);
   } else {
     const under = where.under && !placeRefusal(tx.sql, null, where.under.id) ? where.under : null;
-    to = newThread(tx, r, under, turnId);
+    ({ to, forked } = newThread(tx, r, under, turnId, where.fork === true));
   }
   const from = letReadSource(tx, r, to);
   // A thread at work comes to the words later: told then, not in the middle of something else.
   if (waits) tx.sql.exec("INSERT INTO sent_waiting (turn_id, session_id, op_id, from_session, from_seq) VALUES (?, ?, ?, ?, ?)", turnId, to.id, r.id, from?.id ?? null, r.args.from?.seq ?? null);
+  else if (from && forked) tellFork(tx, to.id, from);
   else if (from) tellSource(tx, to.id, from, r.args.from!.seq);
-  update(tx, r, { state: "sent", to: to.id, started: !("to" in where), turnId, why, waits, edit: undefined });
+  update(tx, r, { state: "sent", to: to.id, started: !("to" in where), forked, turnId, why, waits, edit: undefined });
 }
 
-function newThread(tx: Tx, r: Route, under: SessionRec | null, turnId: string): SessionRec {
+/**
+ * The thread a route's words were written in, when a new one can start as its fork: the person's own, on a machine, and
+ * not begun in Slack, where the machine keeps a person's files apart from those of their threads in the app.
+ */
+export function forkable(sql: Sql, r: Route): SessionRec | null {
+  const from = r.args.from ? readSession(sql, r.args.from.sid) : null;
+  return from && from.owner === r.owner && from.role === null && from.machine !== "" && fromJson(from.origin as Json<{ type: string }>).type !== "slack" ? from : null;
+}
+
+/** A new thread for a route's words. `fork`: with the conversation they were written in, if whoever will read it may read that. */
+function newThread(tx: Tx, r: Route, under: SessionRec | null, turnId: string, fork: boolean): { to: SessionRec; forked: boolean } {
+  const source = fork ? forkable(tx.sql, r) : null;
   const origin = { type: "app", client: null, slack: null } as const;
   const rows = under
     ? { audience: under.audience ?? audienceOf(r.owner, origin), writers: fromJson(under.writers as Json<"members" | string[]>) }
@@ -392,7 +407,7 @@ function newThread(tx: Tx, r: Route, under: SessionRec | null, turnId: string): 
     ownerName: r.person.name,
     ownerEmail: r.person.email,
     origin,
-    machine: under?.machine || orgOf(tx.sql),
+    machine: source?.machine || under?.machine || orgOf(tx.sql),
     createdBy: `user:${r.owner}`,
     writers: rows.writers,
     audience: rows.audience,
@@ -402,11 +417,12 @@ function newThread(tx: Tx, r: Route, under: SessionRec | null, turnId: string): 
     placedBy: null,
   });
   connectNew(tx, s.id, [appSurfaceNow(s.id)]);
-  tx.start(s.id, { firstInput: r.args.text, turnId, as: r.as });
+  const forked = source !== null && mayReadSource(tx.sql, source, s);
+  tx.start(s.id, { firstInput: r.args.text, turnId, as: r.as, ...(forked ? { forkFrom: source.id } : {}) });
   tx.sendAccess(s.id);
   if (under) tx.sendAccess(under.id);
   tx.owe({ group: `usage:${s.id}`, call: "usage.created", body: { sessionId: s.id, createdAt: tx.now } });
-  return s;
+  return { to: s, forked };
 }
 
 /**
@@ -423,6 +439,15 @@ function letReadSource(tx: Tx, r: Route, to: SessionRec): SessionRec | null {
 
 function tellSource(tx: Tx, to: string, from: SessionRec, seq: number | null): void {
   const input = `The person's last message was written while they were in another thread, ${from.id} ${titled(from)}${seq === null ? "" : ` (at event ${seq})`}, and sent here. If it refers to something said there, read it with read_thread.`;
+  tx.accept(to, { id: crockfordId("tn", 12), kind: "turn", body: { input, ifBusy: "steer" }, cause: `platform:from:${from.id}` });
+}
+
+/** A fork is told that it is one, whether or not its machine could copy the source (computer/src/host/sandbox/fork-thread.ts). */
+function tellFork(tx: Tx, to: string, from: SessionRec): void {
+  const input =
+    `This thread is a fork of ${from.id} ${titled(from)}, started for the person's last message. That thread's conversation is above, and its branches with their uncommitted changes ` +
+    `are in this workspace, on a branch of this thread's own; files git ignores, such as installed packages, are not. If its conversation is not above, it could not be copied: read it with read_thread. ` +
+    `That thread goes on by itself: leave to it what it was doing, and its questions, results and pull requests. Do only what the last message asks.`;
   tx.accept(to, { id: crockfordId("tn", 12), kind: "turn", body: { input, ifBusy: "steer" }, cause: `platform:from:${from.id}` });
 }
 
@@ -448,11 +473,13 @@ export function waitedFor(tx: Tx, id: string, summary: LogSummary): void {
 
 /**
  * Whether the agent of `to` may read `from`: `to`'s owner does, and so does everyone who reads what that agent says. That is
- * read by the agents of all the threads above it too, so none of those may be shared either.
+ * read by the agents of all the threads above it too, so none of those may be shared either. But right under `from`, with the
+ * readers `from` has, `to` says nothing to anyone who does not read `from` already.
  */
 export function mayReadSource(sql: Sql, from: SessionRec, to: SessionRec): boolean {
   if (from.audience === "org") return true;
   if (from.owner !== to.owner && !sharedWith(from).includes(`user:${to.owner}`)) return false;
+  if (to.parent_session === from.id && sameReaders(from, to)) return true;
   return !chainOf(sql, to).some((up) => isShared(up) || (channelOf(up) !== null && channelOf(up) !== channelOf(from)));
 }
 

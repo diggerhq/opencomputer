@@ -19,7 +19,7 @@ const spec: SessionSpec = { key: 'C1:1.1', kind: 'thread', owner, title: 't', mo
 const sock = { destroyed: false } as net.Socket;
 
 function rig(o: { have?: ContainerInfo[]; homes?: string[]; fail?: Partial<Record<'create' | 'up' | 'inventory' | 'mount' | 'prepare', Error>>; stale?: boolean;
-  dial?: () => Promise<net.Socket | undefined>; definition?: boolean; clones?: string[]; api?: boolean; unread?: string; there?: boolean; stays?: boolean; history?: string;
+  dial?: () => Promise<net.Socket | undefined>; definition?: boolean; clones?: string[]; api?: boolean; fork?: boolean; unread?: string; there?: boolean; stays?: boolean; history?: string;
   legacy?: (records: ReturnType<typeof sandboxRecords>) => SandboxStartDeps['legacy'] } = {}) { // legacy: ONE-TIME systemd->podman migration (work 103)
   const log: string[] = [];
   const ups: RunnerSpec[] = [];
@@ -71,6 +71,13 @@ function rig(o: { have?: ContainerInfo[]; homes?: string[]; fail?: Partial<Recor
       },
     },
     dial: o.dial ?? (async () => sock),
+    fork: async (record, from) => {
+      log.push(`fork ${from.key}`);
+      if (!o.fork) return record;
+      const copied = { ...record, fork: { repos: ['lazy'] } };
+      records.write(copied);
+      return copied;
+    },
     legacy: o.legacy?.(records), // ONE-TIME systemd->podman migration (work 103): delete in step 11
   };
   const events = async () => (await tm.flush(), sent);
@@ -112,6 +119,34 @@ describe('sandbox start', () => {
     });
     expect(ev.some((e) => e.event_name === 'runner.ready')).toBe(true);
     expect(t.tm.dropped).toEqual({}); // every key is in the catalog
+  });
+
+  const forkFrom = { key: 'cs_a', sdkSessionId: 'sdk-a', harness: 'claude' as const };
+
+  it('a fork copies its source before its container is made, once, and only then is its runner told of it', async () => {
+    const t = rig({ definition: true, fork: true, fail: { prepare: new Error('disk full') } });
+    await t.start({ ...spec, forkFrom }, {}).catch(() => {});
+    expect(t.log.indexOf('fork cs_a')).toBeGreaterThanOrEqual(0);
+    expect(t.log.indexOf('fork cs_a')).toBeLessThan(t.log.findIndex((l) => l.startsWith('create ')));
+    expect(t.ups[0].session).toMatchObject({ forkFrom });
+    await t.start({ ...spec, forkFrom }, {}).catch(() => {});
+    expect(t.log.filter((l) => l === 'fork cs_a')).toHaveLength(1);
+    expect(t.ups[1].session).toMatchObject({ forkFrom });
+  });
+
+  it('a fork that could not be copied starts as a new thread', async () => {
+    const t = rig({ definition: true });
+    await t.start({ ...spec, forkFrom }, {});
+    expect(t.log).toContain('fork cs_a');
+    expect(t.ups[0].session).not.toHaveProperty('forkFrom');
+  });
+
+  it('a fork whose container could not be made is copied again by its next start: the home went with it', async () => {
+    const t = rig({ definition: true, fork: true, fail: { create: new Error('no') } });
+    await expect(t.start({ ...spec, forkFrom }, {})).rejects.toThrow('no');
+    expect(t.records.find('pat', spec.key)).not.toHaveProperty('fork');
+    await t.start({ ...spec, forkFrom }, {}).catch(() => {});
+    expect(t.log.filter((l) => l === 'fork cs_a')).toHaveLength(2);
   });
 
   // ONE-TIME systemd->podman migration (work 103): delete in step 11.

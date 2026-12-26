@@ -2,7 +2,7 @@
 // A message sent Elsewhere (work 182): its receipt, where it is shown, and the lines threads carry.
 import { describe, expect, it } from 'vitest'
 import type { OpRow } from '@opencomputer/sdk/computer'
-import { receipts } from './routes'
+import { beganFork, receipts } from './routes'
 
 const NOW = 10_000_000
 const op = (id: string, args: object, over: Partial<OpRow> = {}): OpRow =>
@@ -23,5 +23,11 @@ describe('sent elsewhere', () => {
     expect(ids([lost], null, ['op_2'])).toEqual([])
     expect(ids([{ ...lost, at: NOW - 61 * 60_000 }], null)).toEqual([])
     expect(ids([op('op_x', { from: null, state: 'confirm' })], null)).toEqual(['op_x'])
+  })
+
+  it('a message that began a fork says so', () => {
+    expect(beganFork([op('op_1', { forked: true })], 'tn_1')).toBe(true)
+    expect(beganFork([op('op_1', {})], 'tn_1')).toBe(false)
+    expect(beganFork([op('op_1', { forked: true })], 'tn_2')).toBe(false)
   })
 })

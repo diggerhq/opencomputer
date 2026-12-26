@@ -52,6 +52,12 @@ describe("a person's actor", () => {
     return (out.content[0] as { text: string }).text;
   };
 
+  it('delivers a message to a fork of the thread it was written in', async () => {
+    const r = rig('actor');
+    await run(r, 'send', { message: 'op_1', fork: T, why: 'It follows from this' });
+    expect(r.calls[0]).toMatchObject({ path: '/work/routes/op_1/answer', body: { fork: T, why: 'It follows from this' } });
+  });
+
   it('delivers a message by its id, once per call, with no words of its own', async () => {
     const r = rig('actor');
     await run(r, 'send', { message: 'op_1', to: T, why: 'The same bug' });

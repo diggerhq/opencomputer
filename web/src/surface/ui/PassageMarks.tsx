@@ -208,6 +208,7 @@ function Sent({ r, close }: { r: RouteView; close: () => void }) {
   const surface = useSurface()
   const from = useThread(r.from)
   const own = useS((s) => !!r.from && s.rows.session.get(r.from)?.owner.id === s.me)
+  const inSlack = useS((s) => !!r.from && s.rows.session.get(r.from)?.origin.type === 'slack')
   return (
     <div className="flex h-7 items-center gap-1.5">
       {r.state === 'asking' || !r.to ? (
@@ -230,6 +231,7 @@ function Sent({ r, close }: { r: RouteView; close: () => void }) {
               close()
             }}
             onPicked={() => {}}
+            canFork={!!from && !!own && !inSlack}
             canNest={!!from && !!own && from.depth < THREAD_DEPTH_MAX}
           />
         </>

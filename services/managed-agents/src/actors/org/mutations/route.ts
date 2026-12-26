@@ -3,7 +3,7 @@
 // message about the threads themselves is answered by `work.edit` (edit.ts). How it runs: org/actor.ts.
 
 import { byOf, type Principal } from "../../../auth/principal.js";
-import { actorOwner, ask, correction, deliver, holdForConfirm, nameOf, readRoute, takeBack, targetOf, wider, withdraw, type Person, type Route, type RouteEdit } from "../actor.js";
+import { actorOwner, ask, correction, deliver, forkable, holdForConfirm, nameOf, readRoute, takeBack, targetOf, wider, withdraw, type Person, type Route, type RouteEdit } from "../actor.js";
 import { placeRefusal } from "../placement.js";
 import { readSession } from "../records.js";
 import type { Tx } from "../tx.js";
@@ -39,11 +39,19 @@ function routeOf(tx: Tx, owner: string | null, opId: unknown): Route | MutationR
 }
 
 type Where = Parameters<typeof deliver>[2];
-/** Where `args` says: `to` a thread, else a new one `under` one, else a new one at the top level. */
-function whereOf(tx: Tx, owner: string, args: Record<string, unknown>): Where | MutationRefusal {
+/** Where `args` says: `to` a thread, else a `fork` of the one it was written in, else a new one `under` one, else a new one at the top level. */
+function whereOf(tx: Tx, r: Route, args: Record<string, unknown>): Where | MutationRefusal {
+  const owner = r.owner;
   if (args.to !== undefined && args.to !== null) {
     const to = targetOf(tx.sql, owner, args.to);
     return to ? { to } : refuse("not_found", "to");
+  }
+  if (args.fork !== undefined && args.fork !== null) {
+    if (args.fork !== r.args.from?.sid) return refuse("invalid_request", "fork");
+    const source = targetOf(tx.sql, owner, args.fork);
+    // Under its source; beside it when nothing goes under that.
+    const under = source && placeRefusal(tx.sql, null, source.id) ? targetOf(tx.sql, owner, source.parent_session) : source;
+    return { under, fork: true };
   }
   if (args.under === undefined || args.under === null) return { under: null };
   const under = targetOf(tx.sql, owner, args.under);
@@ -58,7 +66,7 @@ const routeAnswer: MutationFn = (tx, p, args) => {
   const r = routeOf(tx, owner, args.opId);
   if ("ok" in r) return r;
   if (r.args.state !== "asking") return refuse("refused", "too_late");
-  const where = whereOf(tx, r.owner, args);
+  const where = whereOf(tx, r, args);
   if ("ok" in where) return where;
   const why = (args.why as string | undefined) || null;
   if ("to" in where) {
@@ -69,7 +77,7 @@ const routeAnswer: MutationFn = (tx, p, args) => {
     }
   }
   // Under a thread more people read: started on its own instead, and the person may move it.
-  deliver(tx, r, "under" in where && where.under && wider(tx.sql, r, where.under) ? { under: null } : where, why);
+  deliver(tx, r, "under" in where && where.under && wider(tx.sql, r, where.under) ? { ...where, under: null } : where, why);
   return applied({ state: r.args.state, sid: r.args.to });
 };
 
@@ -95,14 +103,16 @@ const routeCorrect: MutationFn = (tx, p, args) => {
   if ("ok" in r) return r;
   // Back to the thread it was written in, which may be another person's that they write to.
   const source = args.to && args.to === r.args.from?.sid ? readSession(tx.sql, r.args.from.sid) : null;
-  const where = source && source.role === null && writesSession(tx.sql, p, source) ? { to: source } : whereOf(tx, r.owner, args);
+  const where = source && source.role === null && writesSession(tx.sql, p, source) ? { to: source } : whereOf(tx, r, args);
   if ("ok" in where) return where;
-  const { to: was, started, state, edit } = r.args;
+  const { to: was, started, forked, state, edit } = r.args;
   const old = was ? readSession(tx.sql, was) : null;
   const by = byOf(p);
   if ("to" in where && where.to.id === was && state === "sent") return applied({ sid: was, turnId: r.args.turnId });
 
-  if (state === "sent" && started && old && !("to" in where)) {
+  // What a thread knows is settled as it starts: to become a fork, or a thing of its own after being one, it starts again.
+  const again = !("to" in where) && (where.fork ? !forked && forkable(tx.sql, r) !== null : !!forked && !where.under);
+  if (state === "sent" && started && old && !("to" in where) && !again) {
     // The thread it started is right, its place is not: moved, with all it has done.
     const no = placeRefusal(tx.sql, old.id, where.under?.id ?? null);
     if (no) return refuse("refused", no);
@@ -126,8 +136,8 @@ const routeCorrect: MutationFn = (tx, p, args) => {
     const s = readSession(tx.sql, id);
     return s ? `${id} "${nameOf(s).slice(0, 80)}"` : id;
   };
-  const now = "to" in where ? `to ${named(where.to.id)}` : where.under ? `to a new thread under ${named(where.under.id)}` : "to a new thread at the top level";
-  const had = state === "arranged" ? `you took it as about their threads (${edit?.did ?? "nothing done yet"})` : was ? `it had gone to ${named(was)}` : "it had gone nowhere yet";
+  const now = "to" in where ? `to ${named(where.to.id)}` : where.fork ? `to a fork of ${named(r.args.from!.sid)}` : where.under ? `to a new thread under ${named(where.under.id)}` : "to a new thread at the top level";
+  const had = state === "arranged" ? `you took it as about their threads (${edit?.did ?? "nothing done yet"})` : was ? `it had gone to ${named(was)}${forked ? ", a fork" : ""}` : "it had gone nowhere yet";
   correction(tx, r.owner, `The message "${r.args.text.slice(0, 200)}": ${had}, and they sent it ${now}.`);
   return applied({ sid: r.args.to, turnId: r.args.turnId });
 };

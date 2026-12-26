@@ -28,6 +28,11 @@ export interface CalvinSessionSpec {
   speed?: "fast" | "standard";
   /** The agent's conversation, as the runner last reported it: the runner resumes it, and starts a new one without. */
   sdkSessionId?: string;
+  /**
+   * Work 196: the thread this one is a fork of, by its `key`, with its conversation and the agent that had it. Sent until
+   * this one has a conversation of its own; a host that cannot copy starts it as a new one.
+   */
+  forkFrom?: { key: string; sdkSessionId: string; harness: CalvinHarness };
   /** Not sent: the host chooses the runner's directory. */
   forkPath?: string;
   /**

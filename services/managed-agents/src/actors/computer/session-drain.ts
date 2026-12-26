@@ -110,6 +110,8 @@ export interface ApiRow {
   role: string | null;
   /** The agent's conversation id, as the runner last reported it: a runner started without it begins a new, empty conversation. */
   sdkSessionId: string | null;
+  /** The session it is a fork of (work 196), from `start`. */
+  forkFrom: string | null;
   /** The session's surfaces (`SessionSurface[]` as JSON), as Org last gave them; null before it has. */
   surfaces: string | null;
 }
@@ -118,7 +120,7 @@ const ROW_SELECT = `SELECT runner_key AS key, session_id AS sessionId, team_id A
   thread_ts AS threadTs, owner_id AS ownerId, owner_user_id AS ownerUserId, owner_name AS ownerName,
   owner_email AS ownerEmail, title, mode, model, effort, speed, status, origin_type AS originType,
   origin_client AS originClient, metadata, created_at AS createdAt, updated_at AS updatedAt,
-  active_turn_id AS activeTurnId, role, sdk_session_id AS sdkSessionId, surfaces FROM sessions`;
+  active_turn_id AS activeTurnId, role, sdk_session_id AS sdkSessionId, fork_from AS forkFrom, surfaces FROM sessions`;
 
 /**
  * Columns work 084 adds to `sessions` (lifecycle.ts's pattern: added when missing). Objects from before
@@ -138,6 +140,7 @@ const COLUMNS: Array<[string, string]> = [
   ["subagents", "INTEGER NOT NULL DEFAULT 0"],
   ["active_turn_id", "TEXT"],
   ["role", "TEXT"],
+  ["fork_from", "TEXT"],
   // The session's surfaces (design 022 3.1), as JSON: from `start`, Org's `setSurfaces` and `forHost`; sent on each `api` frame.
   ["surfaces", "TEXT"],
 ];
@@ -185,7 +188,9 @@ export interface SessionsApiDeps {
   log?: (sessionId: string) => SessionLogRpc;
   /** The organization's Live (actors/addresses.ts `liveOf`). */
   live: () => LiveRpc;
-  /** `start`: the session's harness, the spec's or its owner's (model access's `harnessFor`). */
+  /** The agent a session runs, by its runner key. */
+  harnessOf?: (key: string) => CalvinHarness;
+  /** `start`: the session's harness, the spec's, its source's for a fork, or its owner's (model access's `harnessFor`). */
   chooseHarness?: (row: Pick<ApiRow, "key" | "ownerId" | "ownerUserId">, harness?: CalvinHarness) => void;
   /** The Slack user a member linked, for a Slack thread started by one. */
   slackOfMember?: (member: string) => string | undefined | Promise<string | undefined>;
@@ -257,6 +262,13 @@ export class ComputerSessionsApi {
     return logOf(this.deps.env, sessionId);
   }
 
+  /** What a fork's first start copies: nothing when its source is gone, another's, or never had a conversation. */
+  private forkFrom(row: ApiRow): Pick<CalvinSessionSpec, "forkFrom"> {
+    const from = row.forkFrom ? this.row(row.forkFrom) : undefined;
+    if (!from?.sdkSessionId || from.ownerUserId !== row.ownerUserId) return {};
+    return { forkFrom: { key: from.key, sdkSessionId: from.sdkSessionId, harness: this.deps.harnessOf?.(from.key) ?? "claude" } };
+  }
+
   /** The runner's spec for a session: an API one (`kind: "api"`) or a Slack thread. */
   private spec(row: ApiRow): CalvinSessionSpec {
     const common = {
@@ -268,7 +280,7 @@ export class ComputerSessionsApi {
       ...(isSpeed(row.speed) ? { speed: row.speed } : {}),
       metadata: parseMetadata(row.metadata),
       ...(row.role ? { role: JSON.parse(row.role) as CalvinRoleSpec } : {}),
-      ...(row.sdkSessionId ? { sdkSessionId: row.sdkSessionId } : {}),
+      ...(row.sdkSessionId ? { sdkSessionId: row.sdkSessionId } : this.forkFrom(row)),
     };
     if (row.originType !== "slack") {
       return {
@@ -415,7 +427,10 @@ export class ComputerSessionsApi {
     const now = this.now();
     const role = spec.role ? JSON.stringify(spec.role) : null;
     const metadata = Object.keys(s.metadata ?? {}).length ? JSON.stringify(s.metadata) : null;
-    const set = [s.title, spec.settings.mode, spec.settings.model, spec.settings.effort, spec.settings.speed, metadata, role];
+    // A fork goes on as its source does: its agent, which alone can read the conversation, and its settings.
+    const from = spec.forkFrom ? this.row(spec.forkFrom) : undefined;
+    const { mode, model, effort, speed } = spec.settings;
+    const set = [s.title, mode ?? from?.mode ?? null, model ?? from?.model ?? null, effort ?? from?.effort ?? null, speed ?? from?.speed ?? null, metadata, role];
     if (this.row(s.id)) {
       this.deps.sql.exec("UPDATE sessions SET title = ?, mode = ?, model = ?, effort = ?, speed = ?, metadata = ?, role = ? WHERE session_id = ?", ...set, s.id);
     } else if (this.rowByKey(key)) {
@@ -433,9 +448,11 @@ export class ComputerSessionsApi {
         ...set, now, now, s.id, s.origin.type, s.origin.client, member, s.owner.name || null, s.owner.email,
       );
     }
+    if (from) this.deps.sql.exec("UPDATE sessions SET fork_from = ? WHERE session_id = ?", from.sessionId, s.id);
     if (s.surfaces) this.setSurfaces(s.id, s.surfaces);
     const row = this.row(s.id)!;
-    this.deps.chooseHarness?.(row, spec.harness === "claude" || spec.harness === "codex" ? spec.harness : undefined);
+    const harness = spec.harness ?? (from && this.deps.harnessOf?.(from.key));
+    this.deps.chooseHarness?.(row, harness === "claude" || harness === "codex" ? harness : undefined);
     this.owe(s.id, { start: true });
     this.deps.waitUntil(this.runOwed(s.id).catch((error: unknown) => console.warn(JSON.stringify({ level: "warn", event: "computer.start_failed", sessionId: s.id, message: String(error) }))));
   }

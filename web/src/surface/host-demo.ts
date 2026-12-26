@@ -227,6 +227,9 @@ function sharedRead(path: string): Promise<Response> | null {
 
 function read(path: string, empty: boolean): Promise<Response> {
   const url = new URL(path, 'http://demo')
+  const id = /^\/sessions\/([^/]+)\/events$/.exec(url.pathname)?.[1]
+  const events = id && began.get(id)
+  if (events) return Promise.resolve(json(200, readLog(events, url.searchParams)))
   const log = long
   if (!log || url.pathname !== `/sessions/${log.sid}/events`)
     return Promise.resolve(reply(path, empty))
@@ -264,6 +267,9 @@ const share = (turnId: string): AttachmentRef => {
   return file
 }
 
+// The log of a thread begun in the demo, read when it is opened.
+const began = new Map<string, ApiEvent[]>()
+
 // Each session's demo turn while it runs: a message sent to it steers it.
 const playing = new Map<string, DemoTurn>()
 
@@ -274,8 +280,12 @@ const play = (sid: string, turnId: string, input: string, held = false) => {
     input,
     me: recording.principal.subject,
     log: logOf(sid),
-    emit: (f) => toSocket(f),
+    emit: (f) => {
+      if (f.t === 'events' && !replies[`/sessions/${sid}/events`]) began.set(sid, [...(began.get(sid) ?? []), ...(f.events)])
+      toSocket(f)
+    },
     slow: /wait|slow/i.test(input),
+    fork: /image/i.test(input),
     file: /chart/i.test(input) ? share(turnId) : undefined,
     held,
     // Steers a turn did not take start the next one, as the runner's harness does.

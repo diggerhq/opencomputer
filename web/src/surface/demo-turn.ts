@@ -19,6 +19,13 @@ Two things to decide:
 - Whether to also cache \`~/.cache/ms-playwright\`, which is the next slowest step.
 - Whether the nightly job should keep a cold install, to catch lockfile drift.`
 
+const FORK_NOTE = 'Leaving the cache fix on its own branch and trying an image with the dependencies already in it.'
+const FORK_ANSWER = `The image works, but it saves little on top of the cache fix: install goes from twenty seconds to about five.
+
+It costs a rebuild whenever \`package-lock.json\` changes, around three minutes each time. On the last 20 runs that would have been 6 rebuilds.
+
+I would keep the cache fix and drop this. The branch is there if you want it: \`ci/prebuilt-image\`.`
+
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
 
 // A demo turn still running: what a message sent to it meanwhile steers, or
@@ -41,6 +48,8 @@ export function playTurn(o: {
   emit: Emit
   // The step that runs long, so a message sent meanwhile waits on it.
   slow?: boolean
+  // A fork's first turn: it answers from what was said in the thread it came from.
+  fork?: boolean
   // A turn started by steers its predecessor left: their messages are already recorded.
   held?: boolean
   // Sends this file after its steps, as `send_file` does: the event first, the bytes after.
@@ -121,10 +130,10 @@ export function playTurn(o: {
     )
     await sleep(700)
     send(ev('reasoning.completed', { text: '', redacted: true, durationMs: 700 }))
-    await stream(NOTE)
+    await stream(o.fork ? FORK_NOTE : NOTE)
     await sleep(80)
-    await step(`${o.turnId}_1`, 'Read `.github/workflows/ci.yml`', 600)
-    await step(`${o.turnId}_2`, 'Run `act -j build --dryrun`', o.slow ? 30_000 : 900)
+    await step(`${o.turnId}_1`, o.fork ? 'Read `Dockerfile.ci`' : 'Read `.github/workflows/ci.yml`', 600)
+    await step(`${o.turnId}_2`, o.fork ? 'Run `docker build -f Dockerfile.ci .`' : 'Run `act -j build --dryrun`', o.slow ? 30_000 : 900)
     if (stopped) return
     if (o.file) {
       const callId = `${o.turnId}_f`
@@ -137,7 +146,7 @@ export function playTurn(o: {
     if (stopped) return
     take()
     send(ev('reasoning.completed', { text: '', redacted: true, durationMs: 400 }))
-    await stream(ANSWER)
+    await stream(o.fork ? FORK_ANSWER : ANSWER)
     await sleep(80)
     await step(`${o.turnId}_3`, 'Mark ready', 300)
     if (stopped) return

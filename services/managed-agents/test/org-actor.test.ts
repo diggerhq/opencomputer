@@ -297,6 +297,88 @@ describe("route.correct", () => {
   });
 });
 
+describe("a fork", () => {
+  const starts = (sql: Sql) => sql.exec<{ body: string }>("SELECT body FROM _owed WHERE call = 'Computer.start' ORDER BY n").map((r) => JSON.parse(r.body) as { sessionId: string; forkFrom?: string });
+  const told = (sql: Sql, id: string) => turnsOwed(sql).filter((t) => t.sessionId === id && t.cause === `platform:from:${T}`).map((t) => t.body.input);
+
+  it("starts under its source from that one's conversation, on its machine, and its agent is told so once", async () => {
+    await withOrg((sql) => {
+      seedThread(sql, T);
+      const id = say(sql);
+      value(answer(sql, id, { fork: T, why: "It follows from this" }));
+      const { to } = route(sql, id);
+      expect(route(sql, id)).toMatchObject({ state: "sent", started: true, forked: true });
+      expect(session(sql, to!)).toMatchObject({ parent_session: T, machine: "org_t" });
+      expect(starts(sql)).toContainEqual(expect.objectContaining({ sessionId: to, forkFrom: T }));
+      expect(told(sql, to!)).toEqual([expect.stringContaining(`a fork of ${T}`)]);
+    });
+  });
+
+  it("is only of the thread the words were written in", async () => {
+    await withOrg((sql) => {
+      seedThread(sql, T);
+      seedThread(sql, U);
+      expect(refusal(answer(sql, say(sql), { fork: U }))).toMatchObject({ code: "invalid_request" });
+    });
+  });
+
+  it("stands beside its source where nothing goes under that", async () => {
+    await withOrg((sql) => {
+      for (const s of [U, sid(3), T]) seedThread(sql, s);
+      value(send(sql, A, "thread.place", { sid: sid(3), parent: U }));
+      value(send(sql, A, "thread.place", { sid: T, parent: sid(3) }));
+      const id = say(sql);
+      value(answer(sql, id, { fork: T }));
+      expect(route(sql, id).forked).toBe(true);
+      expect(session(sql, route(sql, id).to!).parent_session).toBe(sid(3));
+    });
+  });
+
+  it("of a thread begun in Slack is a new thread under it", async () => {
+    await withOrg((sql) => {
+      fromSlack(sql, T);
+      const id = say(sql);
+      value(answer(sql, id, { fork: T }));
+      expect(route(sql, id)).toMatchObject({ started: true, forked: false });
+      expect(starts(sql).at(-1)).not.toHaveProperty("forkFrom");
+    });
+  });
+
+  it("of a colleague's thread, which the person only writes to, is a new thread without its conversation", async () => {
+    await withOrg((sql) => {
+      seedThread(sql, T, "usr_b");
+      expect(patchSession(sql, Date.now(), B, T, { access: { mode: "org", people: [] } })).not.toHaveProperty("error");
+      const id = say(sql);
+      value(answer(sql, id, { fork: T }));
+      expect(route(sql, id)).toMatchObject({ started: true, forked: false });
+      expect(session(sql, route(sql, id).to!)).toMatchObject({ owner: "usr_a", parent_session: null });
+      expect(starts(sql).at(-1)).not.toHaveProperty("forkFrom");
+    });
+  });
+
+  it("is chosen by “Not that”, and left by it: the thread starts again, since what it knows is settled as it starts", async () => {
+    await withOrg((sql) => {
+      seedThread(sql, T);
+      const id = say(sql);
+      value(answer(sql, id, {}));
+      const own = route(sql, id).to!;
+      value(send(sql, A, "route.correct", { opId: id, fork: T }));
+      const fork = route(sql, id).to!;
+      expect(route(sql, id).forked).toBe(true);
+      expect(fork).not.toBe(own);
+      expect(session(sql, own).done_at).not.toBeNull();
+      // Said twice: as it is.
+      value(send(sql, A, "route.correct", { opId: id, fork: T }));
+      expect(route(sql, id).to).toBe(fork);
+      value(send(sql, A, "route.correct", { opId: id }));
+      expect(route(sql, id).forked).toBe(false);
+      expect(route(sql, id).to).not.toBe(fork);
+      expect(session(sql, fork).done_at).not.toBeNull();
+      expect(corrected(sql)[0]).toContain(`to a fork of ${T}`);
+    });
+  });
+});
+
 describe("who reads what", () => {
   const audience = (sql: Sql, id: string) => sql.exec<{ audience: string }>("SELECT audience FROM op WHERE id = ?", id)[0]!.audience;
 

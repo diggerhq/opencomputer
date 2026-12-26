@@ -85,6 +85,7 @@ describe('a sandboxed thread\'s workspace (work 103, "Sequences")', () => {
     expect(t.w.repos(t.record)).toEqual(['alpha', 'beta']); // lazy is not cloned
     expect(t.w.repos({ ...t.record, repos: {} })).toEqual([]);
     clone('lazy');
+    expect(t.w.repos({ ...t.record, fork: { repos: ['lazy', 'alpha', 'gone'] } })).toEqual(['alpha', 'beta', 'lazy']); // a fork's source had it
     expect(t.w.repos({ ...t.record, repos: { lazy: { branch: 'b', from: 'origin/main', base: 'x' }, gone: { branch: 'b', from: 'origin/main', base: 'x' } } })).toEqual(['lazy']);
   });
 

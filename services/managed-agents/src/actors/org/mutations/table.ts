@@ -124,12 +124,12 @@ export interface MutationArgs {
    * then says where it went.
    */
   say: { text: string; from?: { sid: string; seq?: number } };
-  /** The actor's answer: `to` a thread, or a new one `under` one, or neither for a new top-level one. `refused` `too_late` past the deadline. */
-  "route.answer": { opId: string; to?: string; under?: string; why?: string };
+  /** The actor's answer: `to` a thread, or a `fork` of the one it was written in (its id), or a new one `under` one, or neither for a new top-level one. `refused` `too_late` past the deadline. */
+  "route.answer": { opId: string; to?: string; fork?: string; under?: string; why?: string };
   /** The person's go for a message to a thread more people read (the op's `state` is `confirm`). */
   "route.confirm": { opId: string };
   /** The person's "not that": as `route.answer` says where, over what was chosen. */
-  "route.correct": { opId: string; to?: string; under?: string };
+  "route.correct": { opId: string; to?: string; fork?: string; under?: string };
   /**
    * Arrange a person's threads, all of `items` as one op with one Undo. By their actor alone. `opId`: the `route` op
    * whose message asked for it; without it nobody asked, and only a thread that just began outside the app, and nobody has placed, is put under another.

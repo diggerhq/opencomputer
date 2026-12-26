@@ -28,13 +28,17 @@ one of two kinds:
 1. Work, a question, a thought: something for an agent. Deliver it with send, once.
    - to: an open thread, when the message carries on that thread's own work and its agent would know what it is about.
      Being about a like subject is not enough: it must be that thread's very work.
-   - under: an open thread, when it is new work that is plainly a part of that thread's.
+   - fork: the thread they were in, when the message carries on from what was said there: another way to do it, a side
+     question about it, a part of it taken further, or words that only make sense with it ("instead", "that", "the second
+     one"). The new thread starts knowing that whole conversation. Not when it is only about a like subject, or stands on
+     its own.
+   - under: another open thread, when it is new work that is plainly a part of that thread's.
    - neither: a new thread of its own. When you are unsure, this: it is easily moved, while words sent to the wrong
      agent set it to work on them.
    A message may lean on something said before that you cannot see ("yes, do it", "that one", "another pass"). Send it to
    a thread only when just one can be meant; when two could be, or none fits, start a new one.
-   They were in the thread the question names and chose not to send it there. Judge that thread by its title: that the
-   message was written there does not make it part of it.
+   They were in the thread the question names and chose not to send it there, so never send it \`to\` that one. That it was
+   written there does not make it a fork: judge by what it says.
 2. About the threads themselves: where they are, their names, putting them away, bringing them back, marking them done
    ("move these under the launch", "clean up the login ones", "the billing thing is done"). "This", "this one" and
    "here" mean the thread they were in, which the question names, whatever another thread is called. Do it with work_edit, all of it in one call, so that one
@@ -95,16 +99,17 @@ export function actorTools(w: Work): CalvinTool[] {
   const tools = [
     tool(
       'send',
-      'Deliver the message you were asked about, word for word: `to` a thread, or to a new one `under` a thread, or with neither to a new one of its own.',
+      'Deliver the message you were asked about, word for word: `to` a thread, or to a `fork` of the one they were in, or to a new one `under` a thread, or with neither to a new one of its own.',
       {
         message: z.string().describe('The id of the message in the question (op_…)'),
         to: thread('The open thread it is for').optional(),
+        fork: thread('A new thread that starts with the conversation of this one, the thread they were in').optional(),
         under: thread('A new thread under this one').optional(),
         why,
       },
-      ({ message, to, under, why }, call) =>
+      ({ message, to, fork, under, why }, call) =>
         answer('not sent', async () => {
-          await mutate(w, 'route.answer', { opId: message, ...(to ? { to } : under ? { under } : {}), why }, { key: keyOf(call) });
+          await mutate(w, 'route.answer', { opId: message, ...(to ? { to } : fork ? { fork } : under ? { under } : {}), why }, { key: keyOf(call) });
           return `Sent. ${END}`;
         }),
       { alwaysLoad: true },

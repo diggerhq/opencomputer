@@ -180,7 +180,7 @@ const TABLE: { [N in MutationName]: Apply<N> } = {
   },
   'route.correct': (d, a) => {
     const op = d.get('op', a.opId)
-    if (op) d.patch('op', op.id, { args: { ...op.args, state: a.to ? 'sent' : 'asking', to: a.to ?? null, started: false, why: null, waits: false, edit: undefined } })
+    if (op) d.patch('op', op.id, { args: { ...op.args, state: a.to ? 'sent' : 'asking', to: a.to ?? null, started: false, forked: false, why: null, waits: false, edit: undefined } })
   },
   // The actor's, never the person's.
   'route.answer': nothing,
