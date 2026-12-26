@@ -1,0 +1,89 @@
+---
+title: "GitHub Actions on your computer"
+description: "OpenComputer CI runs your GitHub Actions jobs in fresh microVMs on your OpenComputer computer, with optional overflow runners billed from credits"
+---
+
+<Note>Hosted service only, on the Max plan. The self-hosted web app has no CI page.</Note>
+
+OpenComputer CI registers self-hosted GitHub Actions runners on your computer. A job whose `runs-on` names an OpenComputer label runs in its own fresh microVM, next to your agents. When the computer is busy, the job can overflow to an on-demand runner.
+
+## Before you start
+
+- The Max plan.
+- The OpenComputer GitHub App installed on a GitHub organization. Personal accounts are not supported.
+- An organization admin in OpenComputer, to change the CI settings.
+- Private repositories. Jobs from public repositories fail, because a public repository's pull requests would run other people's code on your computer.
+
+## Turn it on
+
+<Steps>
+  <Step title="Open the CI page">
+    In the web app, open **CI** from the account menu. You can also sign up at `app.opencomputer.dev/?ci=1`, which lands on the same page.
+  </Step>
+  <Step title="Connect a GitHub organization">
+    Select **Connect GitHub** and install the OpenComputer app on an organization.
+  </Step>
+  <Step title="Subscribe to Max">
+    Without Max, the page offers the subscription. When checkout returns to the CI page, OpenComputer turns CI on with overflow on and a $50 monthly cap.
+  </Step>
+  <Step title="Approve the runner permission">
+    The GitHub App needs the self-hosted runners permission. Under **GitHub**, an installation that lacks it shows **Approve on GitHub**. A GitHub organization admin approves it once.
+  </Step>
+  <Step title="Change runs-on">
+    Point each job at an OpenComputer label:
+
+    ```yaml .github/workflows/test.yml
+    jobs:
+      test:
+        runs-on: opencomputer   # was: ubuntu-latest
+        steps:
+          - uses: actions/checkout@v4
+          - run: npm ci && npm test
+    ```
+  </Step>
+</Steps>
+
+On a Max organization, **Use my computer for CI** on the CI page turns CI on and off.
+
+### Switch workflows with your coding agent
+
+Under **Switch your workflows**, the CI page has a prompt to copy into your own coding agent, in each repository you want on OpenComputer CI. The agent opens one pull request titled "Run CI on OpenComputer". It changes GitHub-hosted Ubuntu x64 labels (`ubuntu-latest`, `ubuntu-24.04`, `ubuntu-22.04`, `ubuntu-20.04`) to `opencomputer`, picks a larger label for heavy jobs, and leaves macOS, Windows, ARM, self-hosted and expression-based `runs-on` values alone.
+
+## Labels
+
+| Label | vCPU | Memory | Slot units |
+| --- | --- | --- | --- |
+| `opencomputer` | 2 | 8 GB | 1 |
+| `opencomputer-4cpu` | 4 | 16 GB | 2 |
+| `opencomputer-8cpu` | 8 | 32 GB | 4 |
+
+Jobs run on an image built from GitHub's `ubuntu-24.04` runner image (`actions/runner-images`), so the tools preinstalled on `ubuntu-latest` are there. Only Ubuntu x64 jobs are supported.
+
+## Capacity and overflow
+
+| Property | Value |
+| --- | --- |
+| Guaranteed | 4 slot units at once |
+| Burst | Up to 8 slot units, while the computer has free memory |
+| Overflow | Jobs that do not fit start on an on-demand runner, when overflow is on |
+| Wait without overflow | A job waits up to 10 minutes for a slot, then fails |
+| Overflow price | $0.0012 per minute per 2 vCPU, whole minutes rounded up per job |
+| Overflow billing | Drawn from prepaid credits |
+| Monthly cap | $1 to $10,000 of overflow a month; $50 by default. Past it, overflow jobs fail |
+
+Jobs on the computer have no per-minute charge. Overflow needs credits above zero. While overflow is on and auto top-up is off, the CI page suggests turning on auto top-up so overflow does not stop when credits run out.
+
+## Failed jobs
+
+When OpenComputer cannot run a job, it fails the job before its first step with a check run that says why. The CI page shows the same reason in **Recent jobs**.
+
+| Check run title | Fix |
+| --- | --- |
+| OpenComputer CI needs the Max plan | Subscribe to Max. |
+| OpenComputer CI is off | An admin turns on **Use my computer for CI**. |
+| OpenComputer CI needs a GitHub organization | Install the GitHub App on an organization. |
+| OpenComputer CI runs private repositories only | Keep the public repository on GitHub-hosted runners. |
+| No OpenComputer CI slot was free for 10 minutes | Turn on overflow, add credits, or raise the monthly cap. |
+| OpenComputer could not confirm your plan | Re-run the job. |
+
+{/* Sources: web/src/pages/CI.tsx; web/src/lib/ci.ts (CI_LABELS, CI_GUARANTEED_SLOTS, CI_BURST_SLOTS, CI_WAIT_MINUTES, CI_OVERFLOW_USD_PER_MINUTE, parseCap, SWITCH_WORKFLOWS_PROMPT); web/src/managed-agents/ci-api.ts (CI_DEFAULTS); web/src/App.tsx (?ci=1); web/src/surface/AccountMenu.tsx (SELFHOST); services/managed-agents/src/actors/ci-queue/route.ts (WAIT_MS, SIZE_UNITS, failMessage); services/managed-agents/src/actors/ci-queue/router.ts (public_repository); computer/src/ci/slots.ts; cloudflare-workers/api-edge/src/ci_usage.ts; computer/deploy/vm/ci-golden/base/base.env */}
