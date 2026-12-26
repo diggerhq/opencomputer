@@ -28,9 +28,12 @@ export type Item =
       fix?: Fix
       behind?: Behind
       attachments?: ItemAttachment[]
+      // Its turn is drawn in short (store/summaries.ts): so is a long message of the person's.
+      brief?: boolean
     }
   // `streaming`: still being written; its key is the one it keeps once whole.
-  | { kind: 'agent'; key: string; text: string; at: string; streaming?: boolean }
+  // `sum`: what its turn came to, as the agent said with `turn` on page_edit (work 204); on the turn's last message.
+  | { kind: 'agent'; key: string; text: string; at: string; streaming?: boolean; sum?: string }
   // All of a turn's work, its steps and thinking in order, drawn as one line
   // (see placed). `since`: when it began, moved on by what it waited for the
   // person; `ms`: how long it worked, once settled. Either is null when that
@@ -45,6 +48,9 @@ export type Item =
   | { kind: 'subagents'; key: string; subs: SubRow[]; at: string }
   // A message the person sent Elsewhere from here (work 182): it stays, and says where it went (store/routes.ts).
   | { kind: 'sent'; key: string; op: OpRow; at: string }
+  // An older turn in the agent's summary of it (work 204, store/summaries.ts): in place of the turn's messages, or
+  // above them when `open`. `turn`: the key of the person's message it answers.
+  | { kind: 'summary'; key: string; at: string; turn: string; text: string; open: boolean; messages: number; steps: number; failed: number; files: string[] }
   // A line that is not a message: a structural change, "Stopped", a failure.
   | { kind: 'line'; key: string; text: string; tone: 'muted' | 'error'; at: string; undo?: string; undone?: boolean; fix?: Fix; open?: string }
 
@@ -85,6 +91,8 @@ type Turn = {
   waited: number
   asks: Set<string>
   asking: string | null
+  // What the agent said the turn came to (work 204).
+  sum?: string
 }
 
 export type Step = { kind: 'step'; key: string; title: string; status: 'running' | 'done' | 'failed' }
@@ -242,7 +250,10 @@ export function buildTranscript(events: readonly ApiEvent[], me?: string, open?:
       case 'tool.failed': {
         // Keeping the summary above the box is not a step of the work: the box shows it (work 189).
         if (PAGE_TOOL.test(str(d.toolName) ?? '') && !d.subagentId) {
-          turnOf(e)
+          const turn = turnOf(e)
+          // What the turn came to rides on the same call (work 204): the last one said holds.
+          const sum = e.type === 'tool.started' ? str((d.input as { turn?: unknown } | null)?.turn)?.trim() : undefined
+          if (sum) turn.sum = sum
           break
         }
         // A subagent's steps are its own; other nested calls are not shown.
@@ -368,6 +379,11 @@ export function buildTranscript(events: readonly ApiEvent[], me?: string, open?:
   if (open?.text && !ended.has(open.turnId) && !items.some((i) => i.key === open.blockId)) {
     const last = events[events.length - 1]
     items.push({ kind: 'agent', key: open.blockId, text: open.text, at: last?.createdAt ?? new Date(0).toISOString(), streaming: true })
+  }
+  // A finished turn's summary is on its last message; a turn that failed or was stopped has none.
+  for (const t of turns.values()) {
+    const said = t.sum && t.end?.completed && t.answer !== null ? items[t.answer] : undefined
+    if (said?.kind === 'agent') said.sum = t.sum
   }
   const launches = new Set([...subs.values()].map((s) => `step-${s.sub.callId}`))
   const out = placed(items, [...turns.values()], launches, events[events.length - 1]?.createdAt ?? '')

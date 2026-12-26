@@ -7,9 +7,10 @@ import {
   useReducer,
   useRef,
   useState,
+  useSyncExternalStore,
 } from 'react'
 import { useVirtualizer, type VirtualItem } from '@tanstack/react-virtual'
-import { ChevronRight } from 'lucide-react'
+import { ChevronRight, Paperclip } from 'lucide-react'
 import { PaintMark } from '@/components/page-marks'
 import { Button } from '@/components/ui/button'
 import { Pressable } from '@/components/ui/pressable'
@@ -36,6 +37,7 @@ import {
 } from '../store/transcript'
 import { lookOf, seqOf, threadRef } from '../store/passage'
 import { routeView, sentFrom } from '../store/routes'
+import { summarised, turnView, type SummaryItem } from '../store/summaries'
 import { whenInWords } from '../store/schedule-words'
 import { useIsPhone } from '../phone/context'
 import { MessageActs } from './Acts'
@@ -883,8 +885,61 @@ const ItemView = memo(function ItemView({ item }: { item: Item }) {
       return <SubagentGroup subs={item.subs} />
     case 'line':
       return <Line item={item} />
+    case 'summary':
+      return <TurnSummary item={item} />
   }
 }, sameItem)
+
+const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`
+
+// An older turn in the agent's summary of it (work 204, store/summaries.ts). It is a view: the line above it says
+// so and turns it to the turn as written, and back. The line stands in the space above the row and takes none; at
+// rest it is a faint chevron, with its words once the pointer is on the summary. An opened turn keeps the words,
+// faint, as there is no summary under them to point at.
+function TurnSummary({ item }: { item: SummaryItem }) {
+  const sid = useContext(SessionContext)
+  const what = [plural(item.messages, 'message'), ...(item.steps ? [plural(item.steps, 'step')] : []), ...(item.failed ? [`${item.failed} failed`] : [])].join(', ')
+  return (
+    <div className="group/turn relative">
+      <div className="absolute -top-6 left-0 w-max max-w-[calc(100cqw-2rem)]">
+        <Pressable
+          data-turn-view
+          data-nocopy=""
+          aria-expanded={item.open}
+          data-state={item.open ? 'open' : 'closed'}
+          onClick={() => turnView.turn(sid, item.turn, !item.open)}
+          className={cn(FOLD, HANG.fold, "relative pointer-coarse:before:absolute pointer-coarse:before:inset-x-0 pointer-coarse:before:-top-3 pointer-coarse:before:-bottom-2 pointer-coarse:before:content-['']")}
+        >
+          <span className={cn(SLOT, 'text-faint group-hover/turn:text-muted-foreground group-hover:text-foreground opacity-60 group-hover/turn:opacity-100 group-hover:opacity-100 group-focus-visible:opacity-100')}>
+            <ChevronRight className="size-3 transition-transform group-data-[state=open]:rotate-90" />
+          </span>
+          <span
+            className={cn(
+              'min-w-0 truncate text-left transition-opacity group-hover/turn:opacity-100 group-hover:opacity-100 group-focus-visible:opacity-100 pointer-coarse:opacity-100',
+              item.open ? 'opacity-60' : 'opacity-0',
+            )}
+          >
+            {item.open ? 'Original' : `Summarised · ${what}`}
+            <span className="text-faint group-hover:text-foreground"> · {item.open ? 'Show summary' : 'Show original'}</span>
+          </span>
+        </Pressable>
+      </div>
+      {!item.open && (
+        <>
+          <div data-find className="text-reading max-w-180 text-pretty">
+            <Rich text={item.text} size="reading" />
+          </div>
+          {item.files.length > 0 && (
+            <div className="text-muted-foreground text-meta mt-2 flex max-w-180 items-center gap-1.5">
+              <Paperclip className="size-3.5 flex-none" />
+              <span className="min-w-0 truncate">{item.files.join(', ')}</span>
+            </div>
+          )}
+        </>
+      )}
+    </div>
+  )
+}
 
 // A message that is written and here: it has an address (work 194).
 const pointable = (item: Item) =>
@@ -981,10 +1036,19 @@ function Transcript(props: {
   const convo = useConversation(sid)
   // What the agent has not read yet waits by the composer, and joins the
   // conversation where the agent reads it (work 134).
-  const { items, waiting } = useMemo(
+  const { items: whole, waiting } = useMemo(
     () => dock(convo.items, convo.working),
     [convo.items, convo.working],
   )
+  // Older turns are drawn in the agent's summary of them (work 204). Which are older is settled as the thread
+  // opens: the turns before the last message the person had sent by then, so none closes under a reader.
+  const view = useSyncExternalStore(turnView.subscribe, () => turnView.get(sid))
+  const [edge, setEdge] = useState<string | null>(null)
+  if (convo.loaded && edge === null) setEdge(whole.filter((i) => i.kind === 'user' && !i.state).pop()?.key ?? '')
+  const turns = useMemo(() => summarised(whole, edge, view), [whole, edge, view])
+  const items = turns.items
+  const some = turns.inside.size > 0
+  useEffect(() => void turnView.some(sid, some), [sid, some])
   const ref = useRef<HTMLDivElement>(null)
   const pinned = useRef(true)
   const [atEnd, setAtEnd] = useState(true)
@@ -1247,11 +1311,13 @@ function Transcript(props: {
     const before =
       arrive.at !== null
         ? from !== undefined && arrive.at < from
-        : !!arrive.call && !anchorKey(items, events, null, arrive.call)
+        : !!arrive.call && !anchorKey(whole, events, null, arrive.call)
     if (before && convo.hasEarlier) return void surface.earlier(sid)
-    const k = anchorKey(items, events, arrive.at, arrive.call)
+    const k = anchorKey(whole, events, arrive.at, arrive.call)
     if (!k) return
     const row = rows.findIndex((r) => r.key === k)
+    // In a turn drawn in short: the turn is opened, and this runs again with its messages drawn.
+    if (row < 0 && turns.inside.has(k)) return void turnView.turn(sid, turns.inside.get(k)!, true)
     if (row < 0) return
     handled.current = arrive.n
     pin(false)
@@ -1263,7 +1329,7 @@ function Transcript(props: {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [arrive, events, items, convo.loaded, convo.hasEarlier])
 
-  const find = useFind({ sid, convo, rows, v, ref, unpin: () => pin(false) })
+  const find = useFind({ sid, convo, rows, turns, v, ref, unpin: () => pin(false) })
 
   const onScroll = () => {
     const el = ref.current
@@ -1288,7 +1354,7 @@ function Transcript(props: {
           tabIndex={-1}
           onCopy={copyFrom}
           onClickCapture={(e) => {
-            if ((e.target as Element).closest('[data-fold][aria-expanded=false]'))
+            if ((e.target as Element).closest('[data-fold][aria-expanded=false], [data-turn-view][aria-expanded=false]'))
               opened.current = v.getTotalSize()
           }}
           ref={ref}
@@ -1343,6 +1409,8 @@ function Transcript(props: {
                         data-msg-body={pointable(row.item) || undefined}
                         className={cn(
                           (row.item.kind === 'agent' || row.item.kind === 'user') && BESIDE,
+                          // The person's message above a summary is as short: its first lines.
+                          row.item.kind === 'user' && row.item.brief && '[&_[data-find]]:line-clamp-2 [&_[data-find]_p+p]:hidden',
                           // As wide as its words, so its acts stand near them; a block that fills the measure still does.
                           pointable(row.item) && 'group/msg relative w-fit has-[pre,table,hr]:w-full',
                           flash === row.key &&

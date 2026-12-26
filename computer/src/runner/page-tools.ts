@@ -17,6 +17,8 @@ import { type CalvinTool, tool } from './tool.js';
 import { answer, keyOf, mutate, type Work } from './work.js';
 
 const always = { alwaysLoad: true };
+/** How long a turn's summary may be (work 204). */
+const TURN_MAX = 700;
 
 /** What `page_read` says, from the session's row and its open needs. */
 export function pageText(page: { summary?: string | null; at?: string | null; replies?: string[] } | undefined, needs: Array<{ id?: string; what?: string }> = []): string {
@@ -92,8 +94,11 @@ export function pageTools(w: Work, page?: Page): CalvinTool[] {
         `\`replies\`: when there is none of those and you can tell what they would likely say next, up to ${REPLIES_MAX.count} short replies in their words (at most ${REPLIES_MAX.characters} characters each); pressing one sends it to you. ` +
         'They go once the person writes.\n' +
         '`items` hides or shows results listed beside the conversation, any number at once, by the ids page_read gives: use it when the person asks to clean up or bring back what they see there. ' +
-        'A hidden one is kept, stays on other pages, and the person can still show it. What a person set stays as they set it.',
+        'A hidden one is kept, stays on other pages, and the person can still show it. What a person set stays as they set it.\n' +
+        `\`turn\`: what this turn came to, when your messages in it are long (a report, findings, a walk through options). Once the turn is an older one, the person reads this in place of its messages, the originals one press away; ` +
+        `so say what was found, decided or made, with the names and numbers that matter, in plain sentences (at most ${TURN_MAX} characters; bold, \`code\` and links work). Not for a short turn, or one that failed. It can be given alone.`,
       {
+        turn: z.string().max(TURN_MAX).optional().describe('What this turn came to, for reading back later; only for a turn that said a lot'),
         summary: z.string().optional().describe('The whole summary; omit to leave it as it is'),
         replies: z.array(z.string()).optional().describe('What they would likely answer, in their words; [] takes them away'),
         items: z
@@ -103,13 +108,19 @@ export function pageTools(w: Work, page?: Page): CalvinTool[] {
           .optional()
           .describe('`visible: false` takes a result out of the list, `true` puts it back'),
       },
-      ({ summary, replies, items }, call) =>
+      ({ summary, replies, items, turn }, call) =>
         answer('not saved', async () => {
+          // The turn's summary lives in this call's own record, which the app reads (work 204): nothing to save for it alone.
+          if (turn !== undefined && summary === undefined && replies === undefined && !items) {
+            page?.summed(turn);
+            return 'Kept for when this turn is an older one.';
+          }
           await mutate(w, 'page.set', { sid: own(), ...(summary !== undefined ? { summary } : {}), ...(replies !== undefined ? { replies } : {}), ...(items ? { items } : {}) }, { key: keyOf(call) }).catch((e) => {
             throw explained(e);
           });
           // Items alone say nothing of whether the summary holds.
           if (!items || summary !== undefined || replies !== undefined) page?.wrote(summary);
+          if (turn !== undefined) page?.summed(turn);
           // The edit is in: lists that cannot be read back are not a failed edit.
           if (items) return lists().catch(() => 'Done. The lists could not be read back; page_read shows them.');
           return summary === undefined && replies === undefined ? 'Kept: the summary still holds.' : 'Saved above the text box.';

@@ -1,4 +1,5 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { FoldVertical, UnfoldVertical } from 'lucide-react'
 import { derive, type ResultRow } from '@opencomputer/sdk/computer'
 import { Button } from '@/components/ui/button'
 import { Pressable } from '@/components/ui/pressable'
@@ -6,6 +7,7 @@ import { Input } from '@/components/ui/input'
 import { SlackMark } from '@/components/slack-mark'
 import { cn } from '@/lib/utils'
 import { useConversation, useS, useSurface, useThread } from '../hooks'
+import { turnView } from '../store/summaries'
 import { ixOf, type ThreadView } from '../store/views'
 import { I } from './icons'
 import { COMPOSER, HD, IN } from './pane-classes'
@@ -514,6 +516,7 @@ export function ThreadPane({ sid, sheet = false }: {
         )}
         {listHidden && !phone && <NewThread className="phone:h-9" />}
         {/* A phone has it in the menu, and New thread on its home. */}
+        {!phone && <TurnsSwitch sid={sid} />}
         {!phone && <InspectLink sid={sid} call={arrived?.call} seq={arrived?.at} />}
       </div>
       )}
@@ -536,5 +539,19 @@ export function ThreadPane({ sid, sheet = false }: {
       {pane}
       <ThreadSide thread={thread} side={side} sheet={sheet} />
     </div>
+  )
+}
+
+// Work 204: every older turn of the thread as it was written, or back in summary. Each turn has its own
+// line for that; this is the same for all of them, and is here only when the thread has a summarised turn.
+function TurnsSwitch({ sid }: { sid: string }) {
+  const v = useSyncExternalStore(turnView.subscribe, () => turnView.get(sid))
+  if (!v.some) return null
+  return (
+    <Tip label={v.all ? 'Show summaries of older turns' : 'Show older turns as written'}>
+      <Button variant="ghost" size="icon-sm" className="text-muted-foreground" aria-label="Older turns" aria-pressed={v.all} onClick={() => turnView.all(sid, !v.all)}>
+        {v.all ? <FoldVertical className="size-4" /> : <UnfoldVertical className="size-4" />}
+      </Button>
+    </Tip>
   )
 }
