@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Parts · OpenComputer</title>
+    <script>
+      document.documentElement.classList.toggle(
+        'dark',
+        new URLSearchParams(location.search).has('dark'),
+      )
+    </script>
+  </head>
+  <body>
+    <div id="root"></div>
+    <!-- Dev only: `npm run dev`, then /gallery.html. The build's only entry is index.html. -->
+    <script type="module" src="/src/gallery/main.tsx"></script>
+  </body>
+</html>

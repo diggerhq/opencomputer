@@ -12,9 +12,8 @@ import { threadView, type ThreadView } from '../store/views'
 import { ago } from './day-label'
 import { I } from './icons'
 import { resultState, threadState, type Tone } from './live-state'
-import { Choice } from './Choice'
 import { TRAY } from './pane-classes'
-import { once } from './press'
+import { once, usePress } from './press'
 import { Rich } from './Rich'
 import { headline } from '../store/approval'
 import { ApprovalBrief } from './ApprovalDetail'
@@ -187,11 +186,12 @@ const KEY = 'phone:hidden pointer-coarse:hidden'
 
 function MergeAct({ pull }: { pull: ResultRow }) {
   const merge = useMerge()
+  const press = usePress()
   return (
-    <Choice lead onClick={() => merge(pull)}>
+    <Button size="choice" variant="secondary" onClick={() => press(() => merge(pull))}>
       Merge #{pullNumber(pull)}
       <Kbd className={KEY}>⌘⇧M</Kbd>
-    </Choice>
+    </Button>
   )
 }
 
@@ -200,6 +200,7 @@ function Step({ step, thread, onTurn, inset }: { step: NextStep; thread: ThreadV
   const phone = useIsPhone()
   // A phone's answer waits a moment for its Undo.
   const answer = useAnswerNeed()
+  const press = usePress()
   const mine = useS((s) => s.me === thread.session.owner.id)
   const dismiss = (needId: string) => {
     const go = (e: React.MouseEvent) => {
@@ -234,14 +235,15 @@ function Step({ step, thread, onTurn, inset }: { step: NextStep; thread: ThreadV
     acts = (
       <>
         {(need.options ?? []).map((o, i) => (
-          <Choice
+          <Button
             key={`${need.id}:${i}`}
-            lead={need.recommend === i}
+            size="choice"
+            variant={need.recommend === i ? 'secondary' : 'outline'}
             title={o.then ?? undefined}
-            onClick={() => (phone ? answer(need, { option: i }) : surface.answerNeed(need.id, { option: i }))}
+            onClick={() => press(() => (phone ? answer(need, { option: i }) : surface.answerNeed(need.id, { option: i })))}
           >
             {o.label}
-          </Choice>
+          </Button>
         ))}
         <div className="flex items-center empty:hidden">
           {of > 1 && (
@@ -266,28 +268,28 @@ function Step({ step, thread, onTurn, inset }: { step: NextStep; thread: ThreadV
     ask = <Rich text={p.what ?? (p.type === 'move' ? 'This belongs with other work.' : 'A suggestion.')} />
     acts = (
       <>
-        <Choice lead onClick={() => surface.accept(p.id)}>
+        <Button size="choice" variant="secondary" onClick={() => press(() => surface.accept(p.id))}>
           {p.type === 'move' ? 'Move' : 'Accept'}
-        </Choice>
-        <Choice onClick={() => surface.dismissProposal(p.id)}>
+        </Button>
+        <Button size="choice" variant="outline" onClick={() => press(() => surface.dismissProposal(p.id))}>
           {p.type === 'move' ? 'Leave it' : 'Dismiss'}
-        </Choice>
+        </Button>
       </>
     )
   } else if (step.kind === 'merge') {
     acts = (
       <>
         <MergeAct pull={step.pull} />
-        <Choice onClick={() => surface.openResult(step.pull)}>
+        <Button size="choice" variant="outline" onClick={() => press(() => surface.openResult(step.pull))}>
           Review changes<Kbd className={KEY}>Space</Kbd>
-        </Choice>
+        </Button>
       </>
     )
   } else {
     acts = step.replies.map((r) => (
-      <Choice key={r} onClick={() => surface.send(thread.id, r)}>
+      <Button size="choice" variant="outline" key={r} onClick={() => press(() => surface.send(thread.id, r))}>
         {r}
-      </Choice>
+      </Button>
     ))
   }
   if (refused) more = `Not merged: ${refused}`
@@ -332,6 +334,7 @@ export function Tray({ thread, step: next, onTurn, onDone }: {
   const page = thread.session.page
   // On a phone a question, or a call to allow, stands alone and whole: it is what the person is here to answer.
   const phone = useIsPhone()
+  const press = usePress()
   const alone = phone && (next?.kind === 'need' || next?.kind === 'approval')
   const chosen = useS((s) => !!s.summaryFolded[thread.id])
   const [asked, setAsked] = useState(false)
@@ -421,9 +424,9 @@ export function Tray({ thread, step: next, onTurn, onDone }: {
         {step && <Step step={step} thread={thread} onTurn={onTurn} inset={!blocks.length && !alone} />}
         {!step && onDone && (
           <div className="flex items-center gap-2.5">
-            <Choice lead onClick={onDone}>
+            <Button size="choice" variant="secondary" onClick={() => press(onDone)}>
               Done
-            </Choice>
+            </Button>
             <span className="text-faint text-meta">Looks finished</span>
           </div>
         )}

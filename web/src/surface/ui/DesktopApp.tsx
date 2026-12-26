@@ -101,7 +101,7 @@ export function DesktopApp() {
           {os.hotkey}) to start one from anywhere.
         </p>
         <div className="mt-3 flex items-center gap-2">
-          <Button asChild size="sm">
+          <Button asChild variant="secondary" size="sm">
             <a href={href(os.download.target)} onClick={() => setOpen(false)}>
               {I.download}
               {os.download.label}

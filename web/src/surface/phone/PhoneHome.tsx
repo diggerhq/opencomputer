@@ -5,7 +5,6 @@ import { derive, type NeedRow } from '@opencomputer/sdk/computer'
 import { useHome, useList, useS, useSurface } from '../hooks'
 import { askLine, failureLine, ixOf, underView, type ThreadView } from '../store/views'
 import { choices } from '../ui/ask-choices'
-import { Choice } from '../ui/Choice'
 import { Clear, Examples } from '../ui/Home'
 import { accepts, meta, since, suggests, usePath } from '../ui/home-row'
 import { TitleMk } from '../ui/Mark'
@@ -126,9 +125,9 @@ function Row(props: { mark?: 'needs' | 'failed' | 'working'; text: string; whole
                 {a.label}
               </Button>
             ) : (
-              <Choice key={i} lead={a.lead} onClick={a.run}>
+              <Button key={i} size="choice" variant={a.lead ? 'secondary' : 'outline'} onClick={() => once(a.run)}>
                 {a.label}
-              </Choice>
+              </Button>
             ),
           )}
         </div>
