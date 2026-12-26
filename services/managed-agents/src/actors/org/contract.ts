@@ -374,7 +374,8 @@ export interface OrgRpc {
   attachmentReady(p: Principal, id: string, etag: string): Promise<Reply<{ attachment: Attachment }>>;
   /** `POST …/fail`, the session's own agent's (design 022, 5.1): the row is `failed`, made from the body when there is none. */
   attachmentFail(p: Principal, sessionId: string, id: string, failure: AttachmentFailure): Promise<Reply<{ attachment: Attachment }>>;
-  attachmentRead(p: Principal, sessionId: string, id: string): Promise<Reply<{ attachment: Attachment }>>;
+  /** `objectSession`: whose prefix holds the object, another session's for a file sent elsewhere (work 182); absent, the session's own. */
+  attachmentRead(p: Principal, sessionId: string, id: string): Promise<Reply<{ attachment: Attachment; objectSession?: string }>>;
   attachmentList(p: Principal, sessionId: string): Promise<Reply<{ attachments: Attachment[] }>>;
   attachmentDelete(p: Principal, sessionId: string, id: string): Promise<Reply<Record<never, never>>>;
   /** Before `SessionLog.accept` of a turn naming attachments: all or none are `attached`; what the turn carries. */

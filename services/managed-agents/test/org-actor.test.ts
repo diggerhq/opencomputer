@@ -16,6 +16,7 @@ import { overview } from "../src/actors/org/work.js";
 import { accessOf } from "../src/actors/org/access.js";
 import { reach } from "../src/actors/org/who-may.js";
 import type { WorkEditItem, WorkEditResult } from "../src/actors/org/mutations/table.js";
+import { create as attachmentCreate, ready as attachmentReady, read as attachmentRead, removeForSession } from "../src/actors/org/attachments.js";
 import { begunOf, begunText, begunTold, begunTurn, routesDue, type RouteArgs } from "../src/actors/org/actor.js";
 
 /** A person's actor and what is sent elsewhere (work 182), on a real Durable Object's storage. */
@@ -126,6 +127,81 @@ describe("say", () => {
     await withOrg((sql) => {
       seedThread(sql, T, "usr_a", {}, "member:usr_a");
       expect(refusal(send(sql, B, "say", { text: "x", from: { sid: T } })).code).toBe("not_found");
+    });
+  });
+});
+
+describe("files sent elsewhere", () => {
+  const AT = "at_0000000000000001";
+  const AT2 = "at_0000000000000002";
+  const upload = (sql: Sql, id: string, p: Principal = A, done = true) => {
+    expect(attachmentCreate(sql, Date.now(), p, T, id, { name: "spec.pdf", mimetype: "application/pdf", bytes: 10 })).toMatchObject({ ok: true });
+    if (done) expect(attachmentReady(sql, Date.now(), p, id, '"e"')).toMatchObject({ ok: true });
+  };
+  const row = (sql: Sql, id: string) => sql.exec<{ session_id: string; object_session: string | null; state: string; turn_id: string | null }>("SELECT session_id, object_session, state, turn_id FROM attachment WHERE id = ?", id)[0]!;
+  const deletes = (sql: Sql) => sql.exec<{ call: string; body: string }>("SELECT call, body FROM _owed WHERE call LIKE 'Attachments.%' ORDER BY n").map((r) => ({ call: r.call, ...JSON.parse(r.body) }));
+
+  it("go with the words to the thread they are delivered to, their bytes where they were uploaded", async () => {
+    await withOrg((sql) => {
+      seedThread(sql, T);
+      seedThread(sql, U);
+      upload(sql, AT);
+      const id = say(sql, { attachments: [AT] });
+      expect(row(sql, AT)).toMatchObject({ session_id: T, state: "attached", turn_id: null });
+      expect(turnsOwed(sql)[0]!.body.input).toContain('"spec.pdf"');
+      value(answer(sql, id, { to: U }));
+      const { turnId } = route(sql, id);
+      const [words] = turnsOwed(sql).filter((t) => t.sessionId === U);
+      expect(words!.body).toMatchObject({ input: "Also fix the login page", attachments: [{ id: AT, name: "spec.pdf", mimetype: "application/pdf", bytes: 10 }] });
+      expect(row(sql, AT)).toEqual({ session_id: U, object_session: T, state: "attached", turn_id: turnId });
+      expect(attachmentRead(sql, A, U, AT)).toMatchObject({ ok: true, objectSession: T });
+      expect(attachmentRead(sql, A, T, AT)).toMatchObject({ ok: false, code: "attachment_not_found" });
+    });
+  });
+
+  it("go with the words to a thread started for them, and again to the right one after a correction", async () => {
+    await withOrg((sql) => {
+      seedThread(sql, T);
+      seedThread(sql, U);
+      upload(sql, AT);
+      const id = say(sql, { attachments: [AT] });
+      value(answer(sql, id, { under: null }));
+      const started = route(sql, id).to!;
+      expect(turnsOwed(sql).find((t) => t.sessionId === started)!.body).toMatchObject({ attachments: [{ id: AT }] });
+      expect(row(sql, AT)).toMatchObject({ session_id: started, object_session: T });
+      value(send(sql, A, "route.correct", { opId: id, to: U }));
+      expect(turnsOwed(sql).filter((t) => t.sessionId === U)[0]!.body).toMatchObject({ attachments: [{ id: AT }] });
+      expect(row(sql, AT)).toMatchObject({ session_id: U, object_session: T });
+    });
+  });
+
+  it("are only the person's own, stored and unsent, of the thread they wrote in", async () => {
+    await withOrg((sql) => {
+      seedThread(sql, T);
+      upload(sql, AT, A, false);
+      expect(refusal(send(sql, A, "say", { text: "x", from: { sid: T }, attachments: [AT] })).code).toBe("refused");
+      expect(attachmentReady(sql, Date.now(), A, AT, '"e"')).toMatchObject({ ok: true });
+      expect(refusal(send(sql, A, "say", { text: "x", attachments: [AT] })).code).toBe("invalid_request");
+      expect(refusal(send(sql, A, "say", { text: "x", from: { sid: T }, attachments: ["nope"] })).code).toBe("invalid_request");
+      expect(refusal(send(sql, A, "say", { text: "x", from: { sid: T }, attachments: [AT2] })).code).toBe("not_found");
+      say(sql, { attachments: [AT] });
+      // Claimed: not sent a second time.
+      expect(refusal(send(sql, A, "say", { text: "y", from: { sid: T }, attachments: [AT] })).code).toBe("refused");
+    });
+  });
+
+  it("keep their bytes when either thread is deleted, and lose them with the one that holds them", async () => {
+    await withOrg((sql) => {
+      seedThread(sql, T);
+      seedThread(sql, U);
+      upload(sql, AT);
+      value(answer(sql, say(sql, { attachments: [AT] }), { to: U }));
+      sql.exec("DELETE FROM _owed WHERE call LIKE 'Attachments.%'");
+      // The thread it was written in: its prefix still holds the moved file's object, so it is not removed whole.
+      removeForSession(sql, Date.now(), T);
+      expect(deletes(sql)).toEqual([]);
+      removeForSession(sql, Date.now(), U);
+      expect(deletes(sql)).toContainEqual({ call: "Attachments.delete", sessionId: T, id: AT });
     });
   });
 });

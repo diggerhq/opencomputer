@@ -205,7 +205,7 @@ async function url(request: Request, env: AttachmentsEnv, p: Principal, sessionI
   const store = storeOf(env, request);
   if (!store) return noStore(out);
   const download = new URL(request.url).searchParams.get("disposition") === "attachment";
-  const signed = await store.downloadUrl(attachmentKey(p.org, sessionId, id), { contentType: a.mimetype, disposition: dispositionOf(a, download) }, DOWNLOAD_URL_S);
+  const signed = await store.downloadUrl(attachmentKey(p.org, r.objectSession ?? sessionId, id), { contentType: a.mimetype, disposition: dispositionOf(a, download) }, DOWNLOAD_URL_S);
   return out.send(200, { url: signed, expiresAt: expiresAt(DOWNLOAD_URL_S) });
 }
 

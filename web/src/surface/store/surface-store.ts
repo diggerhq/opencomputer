@@ -739,9 +739,12 @@ export function createSurface(o: SurfaceOptions) {
     },
     // Elsewhere (work 182): the person says only that it is not for this thread, and their actor finds
     // where it goes. They stay where they are, and so does what they wrote, saying where it went: the `route` op (store/routes.ts).
-    elsewhere(from: string, text: string) {
+    // `draftKey`: the composer it was typed in, whose files (uploaded for `from`) go with it.
+    elsewhere(from: string, text: string, draftKey?: string) {
       const seq = get().convos[from]?.events.slice(-1)[0]?.seq ?? get().rows.session.get(from)?.lastSeq
-      mutate('say', { text, from: { sid: from, ...(seq ? { seq } : {}) } })
+      const attachments = draftKey && sessionOf(draftKey) === from ? attachmentsOf(draftKey) : undefined
+      if (draftKey && attachments) setDraftAttachments(draftKey, [])
+      mutate('say', { text, from: { sid: from, ...(seq ? { seq } : {}) }, ...(attachments ? { attachments } : {}) })
     },
     // More people read the chosen thread: the person says go.
     confirmRoute(opId: string) {

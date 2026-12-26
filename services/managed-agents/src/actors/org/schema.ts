@@ -129,7 +129,16 @@ export const STEPS: ((sql: Sql) => void)[] = [
   highlightTable,
   // Links between threads (work 194, links.ts); the threads there already are read by the `links` alarm.
   linkTables,
+  // Files sent elsewhere (work 182): a row moved to the thread its message went to keeps its bytes where they were uploaded.
+  addObjectSession,
 ];
+
+/** `attachment.object_session`: the session whose prefix holds a moved row's object; NULL is its own. Only when missing, so `completeFolded` may run it too. */
+function addObjectSession(sql: Sql): void {
+  // A folded store may have no attachment table yet: `completeFolded` makes it, then runs this again.
+  const have = columnsOf(sql, "attachment");
+  if (have.size > 0 && !have.has("object_session")) sql.exec("ALTER TABLE attachment ADD COLUMN object_session TEXT");
+}
 
 /** The links' tables, none of them in the feed; `IF NOT EXISTS`, so `completeFolded` may run it too. */
 function linkTables(sql: Sql): void {
@@ -304,6 +313,7 @@ export function completeFolded(sql: Sql): void {
   addArrangement(sql);
   highlightTable(sql);
   linkTables(sql);
+  addObjectSession(sql);
 }
 
 /** The actor's tables (work 182, org/actor.ts), none of them in the feed; `IF NOT EXISTS`, so `completeFolded` may run it too. */
