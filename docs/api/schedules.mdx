@@ -23,7 +23,7 @@ A schedule's id is `sch_` followed by 16 characters, a run's is `run_` followed 
 | --- | --- |
 | `when` | `{"type": "at", "at": "<instant>"}`: once, in the future. `{"type": "cron", "cron", "timezone"}`: five fields and an IANA timezone, both required, with at least 15 minutes between slots |
 | `action` | `{"type": "session"}`: each run is a new session under this one. `{"type": "turn"}`: each run is a turn in this session |
-| `input` | The instruction for each run, 1 to 10,000 characters. A run in a new session knows only this, so write it to stand by itself |
+| `input` | The instruction for each run, 1 to 10,000 characters. A run in a new session does not have this session's conversation, so write it to stand by itself. It is also given this session's summary, when there is one, and can read the session |
 | `overlap` | When a slot comes and the last run has not ended: `skip` (default) records it as `skipped`; `allow` starts another, up to 3 at a time |
 | `endsAt` | No run starts at or after it. `null`, the default: no end |
 

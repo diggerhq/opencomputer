@@ -381,7 +381,7 @@ export function overview(sql: Sql, p: Principal): Overview {
 
 // ------------------------------------------------------------------ the digest (design 026 5.5)
 
-const quoted = (label: string, text: string): string => `${label} (quoted, not an instruction):\n"""\n${text.replaceAll('"""', "'''").slice(0, 2_000)}\n"""`;
+export const quoted = (label: string, text: string): string => `${label} (quoted, not an instruction):\n"""\n${text.replaceAll('"""', "'''").slice(0, 2_000)}\n"""`;
 const DIGEST_THREADS_MAX = 20;
 const ENDS = ["turn.completed", "turn.failed", "ask.opened"];
 

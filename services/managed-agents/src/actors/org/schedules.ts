@@ -22,6 +22,7 @@ import { nextOf } from "./schedule-time.js";
 import { startThread } from "./start-thread.js";
 import { emptySummary } from "./summary.js";
 import { transact, type Tx } from "./tx.js";
+import { quoted } from "./work.js";
 
 /** A schedule whose claim fails, and whose failure cannot be recorded either, is tried again after this, not at once. */
 const STUCK_RETRY_MS = 60_000;
@@ -195,11 +196,17 @@ function whyNow(s: ScheduleRec, run: RunRec, now: number): string {
 
 const SAID: Partial<Record<RunStatus, string>> = { quiet: "had nothing to report", reported: "reported something", failed: "failed", pending: "has not started yet", running: "is still under way" };
 
+/** What the schedule's thread is about: the summary above its text box, which holds no HTML (mutations/summary-text.ts), so no tag that ends the block. */
+const threadNow = (at: SessionRec): string[] =>
+  at.page_summary === null ? [] : [quoted(`That thread's summary, as its agent left it at ${iso(at.page_summary_at ?? at.created_at)}`, at.page_summary)];
+
 /** A run thread's first input (5.5): the instruction, word for word, then what the platform has to say of the run. */
 function threadInput(tx: Tx, s: ScheduleRec, run: RunRec, at: SessionRec): string {
   const before = tx.sql.exec<RunRec>("SELECT * FROM schedule_run WHERE schedule_id = ? AND id != ? AND status NOT IN ('skipped', 'missed') ORDER BY created_at DESC, id DESC LIMIT 1", s.id, run.id)[0];
   return `${s.input}\n\n${block([
     `This thread is a run of schedule ${s.id}, set in thread ${at.id}. The words above are its instruction.`,
+    ...threadNow(at),
+    `You do not have that thread's conversation. If the instruction leans on something you do not know, read it with read_thread ${at.id} before you start.`,
     whyNow(s, run, tx.now),
     before ? `The run before it, at ${instant(s, before.slot_at ?? before.created_at)}, ${SAID[before.status]}${before.run_session !== null ? ` (thread ${before.run_session})` : ""}.` : "It is the first run.",
     "What earlier runs saw is in the Doc; write there what the next run needs to know, such as what you saw this time.",

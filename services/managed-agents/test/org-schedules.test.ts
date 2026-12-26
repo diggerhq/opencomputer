@@ -119,6 +119,7 @@ const reason = (r: MutateReply) => (r as { error?: { reason?: string; code: stri
 describe("one run for one slot", () => {
   it("starts one, whatever fires twice, and moves on from the slot it took", () =>
     world((w) => {
+      w.ok(agent(T), "page.set", { sid: T, summary: "Watching the deploys." });
       const s = w.set();
       expect(s).toMatchObject({ status: "active", nextAt: new Date(NINE).toISOString() });
       w.tick(NINE - 1);
@@ -133,7 +134,7 @@ describe("one run for one slot", () => {
       expect(runs[0]).toMatchObject({ status: "pending", scheduledAt: new Date(NINE).toISOString(), manual: false });
       expect(w.turns()).toHaveLength(1);
       expect(w.turns()[0]).toMatchObject({ sessionId: runs[0]!.started!.sessionId, id: runs[0]!.started!.turnId, runId: runs[0]!.id });
-      expect(w.turns()[0]!.body.input).toMatch(/^Check the deploys\n/);
+      expect(w.turns()[0]!.body.input).toMatch(/^Check the deploys\n\n<platform-notice>\n[^]*\nWatching the deploys\.\n[^]*<\/platform-notice>$/);
       expect(w.session(runs[0]!.started!.sessionId!)).toMatchObject({ parent_session: T, run_of: runs[0]!.id, owner: "usr_a" });
       expect(w.schedule(s.id).nextAt).toBe(new Date(NINE + HOUR).toISOString());
     }));
