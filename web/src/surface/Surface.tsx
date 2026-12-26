@@ -8,6 +8,7 @@ import {
 } from 'react'
 import { PaintMark } from '@/components/page-marks'
 import { Button } from '@/components/ui/button'
+import { Pressable } from '@/components/ui/pressable'
 import { Kbd } from '@/components/ui/kbd'
 import { TooltipProvider } from '@/components/ui/tooltip'
 import { useTheme } from '@/hooks/useTheme'
@@ -52,7 +53,7 @@ const OVER =
 function SearchButton({ short, className }: { short?: boolean; className?: string }) {
   const surface = useSurface()
   const button = (
-    <button
+    <Pressable
       type="button"
       className={cn(
         OVER,
@@ -70,7 +71,7 @@ function SearchButton({ short, className }: { short?: boolean; className?: strin
           <Kbd className="text-faint min-w-0 bg-transparent px-0 shadow-none">⌘K</Kbd>
         </>
       )}
-    </button>
+    </Pressable>
   )
   return short ? <Tip label={<>Search <Kbd>⌘K</Kbd></>}>{button}</Tip> : button
 }

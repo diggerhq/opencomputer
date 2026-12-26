@@ -42,6 +42,7 @@ import {
 import { ResourceTable, type Column } from '@/components/resource-table'
 import { StatusBadge } from '@/components/status-badge'
 import { Button } from '@/components/ui/button'
+import { Pressable } from '@/components/ui/pressable'
 import {
   Dialog,
   DialogContent,
@@ -1104,7 +1105,7 @@ export default function ManagedAgentDetail({
         <div className="flex shrink-0 items-end justify-between gap-6 border-b">
           <nav className="flex gap-5" aria-label="Agent details">
             {tabs.map((tab) => (
-              <button
+              <Pressable
                 key={tab.id}
                 type="button"
                 onClick={() => setStandaloneTab(tab.id)}
@@ -1116,7 +1117,7 @@ export default function ManagedAgentDetail({
                 )}
               >
                 {tab.label}
-              </button>
+              </Pressable>
             ))}
           </nav>
           <div className="text-muted-foreground hidden gap-5 pb-3 text-xs lg:flex">
@@ -1200,7 +1201,7 @@ export default function ManagedAgentDetail({
               </div>
               <div className="max-h-48 min-h-0 overflow-y-auto overscroll-contain p-2 lg:max-h-none lg:flex-1">
                 {!selectedPlaygroundId ? (
-                  <button
+                  <Pressable
                     type="button"
                     className="bg-muted text-foreground mb-1 w-full rounded-md px-3 py-2 text-left"
                   >
@@ -1210,10 +1211,10 @@ export default function ManagedAgentDetail({
                     <span className="text-muted-foreground mt-0.5 block text-[10px]">
                       Playground
                     </span>
-                  </button>
+                  </Pressable>
                 ) : null}
                 {playgroundSessions.map((session) => (
-                  <button
+                  <Pressable
                     key={session.id}
                     type="button"
                     onClick={() => selectPlaygroundSession(session.id)}
@@ -1232,7 +1233,7 @@ export default function ManagedAgentDetail({
                     <span className="text-muted-foreground mt-0.5 block truncate font-mono text-[10px]">
                       deployment {session.deploymentId.slice(0, 12)}
                     </span>
-                  </button>
+                  </Pressable>
                 ))}
               </div>
             </aside>

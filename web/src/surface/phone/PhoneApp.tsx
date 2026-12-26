@@ -2,6 +2,7 @@ import { lazy, Suspense, useRef, type ReactNode, type RefObject } from 'react'
 import { X } from 'lucide-react'
 import type { NeedRow } from '@opencomputer/sdk/computer'
 import { Button } from '@/components/ui/button'
+import { Pressable } from '@/components/ui/pressable'
 import { cn } from '@/lib/utils'
 import { useHome, useS, useSurface } from '../hooks'
 import { Composer } from '../ui/Composer'
@@ -52,13 +53,13 @@ export function PhoneApp({ me }: { me?: ReactNode }) {
       ) : (
         <div className="contents" inert={list}>
           <header className="relative z-[5] mt-[env(safe-area-inset-top)] flex h-12 flex-none items-center px-1">
-            <Button variant="ghost" className="text-muted-foreground size-11 [&_svg]:size-[1.125rem]" aria-label="Threads" onClick={() => surface.openPane('threads')}>
+            <Button variant="ghost" size="icon-touch" className="[&_svg]:size-[1.125rem]" aria-label="Threads" onClick={() => surface.openPane('threads')}>
               {I.side}
             </Button>
           </header>
           <div className="relative min-h-0 flex-1">{ready && <PhoneHome />}</div>
           {/* Being answered, a question has the screen: the rest steps back, and a tap on it leaves. */}
-          {need && <button type="button" aria-label="Not now" className="bg-background/70 animate-in fade-in-0 absolute inset-0 z-[6] duration-200" onClick={leave} />}
+          {need && <Pressable type="button" aria-label="Not now" className="bg-background/70 animate-in fade-in-0 absolute inset-0 z-[6] duration-200" onClick={leave} />}
           <Foot fade>{need ? <AnswerBox need={need} from={from} /> : <NewBox focus={loc.start} />}</Foot>
         </div>
       )}
@@ -121,7 +122,7 @@ function AnswerBox({ need, from }: { need: NeedRow; from: string }) {
           <div className="text-pretty break-words font-medium">
             <Rich text={need.what} />
           </div>
-          <Button variant="ghost" className="text-muted-foreground absolute top-0 right-0 size-11" aria-label="Not now" onClick={leave}>
+          <Button variant="ghost" size="icon-touch" className="absolute top-0 right-0" aria-label="Not now" onClick={leave}>
             <X />
           </Button>
         </section>

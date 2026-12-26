@@ -193,6 +193,22 @@ part there when you add one. It is not in the production build.
 Pass its act through `usePress()` (`surface/ui/press.ts`), so a thumb's bounce on a
 phone is not a second answer.
 
+Sizes run `xs`, `sm`, `default`, `lg`, and the same with `icon-` for a button
+that is only an icon; `icon-touch` is the one under a thumb on a phone.
+
+`Pressable` (`components/ui/pressable.tsx`) is for what is pressed and is not a
+button in look: a row, a chip, a fold's head, words in a line. It has no look of
+its own, never submits a form, and shows the keyboard's focus.
+
+**Lint holds this.** A bare `<button>`, `<input>`, `<textarea>` or `<select>`
+outside `components/ui` fails, and so does a `Button` whose `className` sets its
+look (colour, fill, radius, height, padding, weight, shadow, edge): pick a
+variant and a size, or add the missing one to `button.tsx` and the gallery.
+Classes where a button is used are for where it sits. What broke the rule
+before it existed is counted per file in `web/eslint-suppressions.json`; that
+file only shrinks. After fixing some, run `npx eslint . --prune-suppressions`.
+Never add to it to get a new control past the checks.
+
 The work app and the dashboard share the parts and differ in values only: the
 `--button-*` variables in `web/src/index.css`, set in `:root` for the dashboard
 and under `html:has(.surface)` for the work app. To change how buttons look in

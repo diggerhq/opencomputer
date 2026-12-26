@@ -44,6 +44,8 @@ const buttonVariants = cva(
         'icon-sm':
           'size-7 rounded-button-sm in-data-[slot=button-group]:rounded-lg',
         'icon-lg': 'size-9',
+        // An icon under a thumb: the size a phone's own controls are pressed at.
+        'icon-touch': 'size-11',
       },
     },
     compoundVariants: [

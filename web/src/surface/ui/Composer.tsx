@@ -160,7 +160,7 @@ export function Composer({
             <Button
               variant="ghost"
               size="sm"
-              className="text-muted-foreground h-7 px-2 text-xs font-normal"
+              className="h-7 px-2 text-xs font-normal"
               disabled={!ready || ids.length > 0}
               onClick={goElsewhere}
             >

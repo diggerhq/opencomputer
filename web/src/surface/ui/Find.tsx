@@ -72,7 +72,7 @@ export function FindBar({ find }: { find: ReturnType<typeof useFind> }) {
             key={label}
             variant="ghost"
             size="icon-sm"
-            className="text-muted-foreground phone:size-10"
+            className="phone:size-10"
             aria-label={label}
             disabled={off}
             onClick={act}

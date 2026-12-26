@@ -2,6 +2,7 @@ import { useState, type ReactNode } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { derive, type NeedRow } from '@opencomputer/sdk/computer'
 import { Button } from '@/components/ui/button'
+import { Pressable } from '@/components/ui/pressable'
 import { Select } from '@/components/form'
 import { cn } from '@/lib/utils'
 import { computerQueryKey, getComputer } from '@/managed-agents/computer-api'
@@ -212,7 +213,7 @@ export function Examples() {
         {surface.host.hotkey && ` From any other app: ${surface.host.hotkey}.`}
       </p>
       {asks.map((ask) => (
-        <button
+        <Pressable
           key={ask}
           type="button"
           className="border-border bg-card text-foreground hover:bg-muted focus-visible:ring-ring/50 rounded-lg border px-3 py-2.5 text-left text-sm transition-colors outline-none focus-visible:ring-3"
@@ -222,7 +223,7 @@ export function Examples() {
           }}
         >
           {ask}
-        </button>
+        </Pressable>
       ))}
     </div>
   )
@@ -242,7 +243,7 @@ function Row(props: {
   return (
     <div className="hover:bg-row-hover">
       <div className={ROW}>
-        <button
+        <Pressable
           type="button"
           onClick={props.onOpen}
           className="focus-visible:focus-ring flex min-w-0 flex-1 items-center gap-2.5 rounded-sm text-left outline-none"
@@ -256,14 +257,14 @@ function Row(props: {
               {props.meta}
             </span>
           </span>
-        </button>
+        </Pressable>
         {props.buttons && (
           <span className="flex flex-none items-center gap-1">
             {props.buttons}
           </span>
         )}
         {props.detail && (
-          <button
+          <Pressable
             type="button"
             aria-label={open ? 'Hide details' : 'Show details'}
             aria-expanded={open}
@@ -278,7 +279,7 @@ function Row(props: {
             >
               {I.chevR}
             </span>
-          </button>
+          </Pressable>
         )}
       </div>
       {open && props.detail && (
