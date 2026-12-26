@@ -112,7 +112,11 @@ export function turnOver(tx: Tx, turnId: string, kind: "completed" | "failed" | 
   else endRun(tx, run, "failed", error ?? { code: "forbidden", message: "Its turn was refused." });
 }
 
-/** The endings a thread's log reported, newly written: each may be a run's. After them, a quiet run's thread is closed. */
+/**
+ * What a thread's log reported: the endings newly written, each of which may be a run's, then whether a quiet run's
+ * thread can be closed. Asked at every report, not only at an ending: the log says a turn ended before it says the
+ * thread is idle.
+ */
 export function turnsOver(tx: Tx, s: SessionRec, ended: { kind: string; turnId: string }[], summary: Summary): void {
   for (const o of ended) {
     const entry = o.kind === "turn.refused" ? summary.inbox.find((e) => e.id === o.turnId) : undefined;
@@ -120,22 +124,22 @@ export function turnsOver(tx: Tx, s: SessionRec, ended: { kind: string; turnId: 
     const failed = o.kind === "turn.failed" && summary.lastTurn?.id === o.turnId ? (summary.lastTurn as { error?: RunError | null }).error : null;
     turnOver(tx, o.turnId, o.kind.slice(5) as "completed", refused ?? failed ?? null);
   }
-  if (s.run_of !== null) closeRun(tx, s.id);
+  if (s.run_of !== null && s.done_at === null) closeRun(tx, s.id);
 }
 
 /**
  * Mark a run's thread Done if nobody is to look at it: the run was quiet, or its turn never began. Not while it is
- * working, nor once a person wrote in it: it is an ordinary thread from then on.
+ * working, nor once a person wrote in it: it is an ordinary thread from then on. Nor twice: one opened again stays open.
  */
 function closeRun(tx: Tx, sessionId: string): void {
   const s = readSession(tx.sql, sessionId);
   const run = s && readRun(tx.sql, s.run_of);
-  if (!s || !run || s.done_at !== null) return;
+  if (!s || !run || s.done_at !== null || s.brought_back_at !== null) return;
   const empty = run.status === "failed" && run.started_at === null;
   if (run.status !== "quiet" && !empty) return;
   // Its first turn never came: its status is still `starting`, and there is nothing to wait for.
   if (!empty && working(summaryOf(s))) return;
-  if (any(tx, "SELECT 1 FROM occurrence WHERE session_id = ? AND kind = 'message.received' AND by LIKE 'user:%'", s.id)) return;
+  if (any(tx, "SELECT 1 FROM occurrence WHERE session_id = ? AND (kind = 'thread.done' OR (kind = 'message.received' AND by LIKE 'user:%'))", s.id)) return;
   const ch = new Changes(tx, QUIET_RULE);
   markDone(ch, s, empty ? "did not start" : "nothing to report");
   tx.occurFor("thread.done", s, QUIET_RULE);

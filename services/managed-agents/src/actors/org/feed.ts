@@ -345,7 +345,7 @@ export function acceptSummary(sql: Sql, now: number, pub: SummaryPub): { accepte
       }
     }
     // A run's turn may be among them (design 027 5.3). After the above, so what this message said and brought back is in the rows.
-    if (ended.length > 0) turnsOver(tx, readSession(sql, s.id)!, ended, next);
+    if (ended.length > 0 || s.run_of !== null) turnsOver(tx, readSession(sql, s.id)!, ended, next);
     tx.reblock(s.id);
     return { accepted: true, revision: pub.revision };
   });

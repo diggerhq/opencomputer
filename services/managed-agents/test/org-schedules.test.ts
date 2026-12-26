@@ -75,19 +75,17 @@ class World {
   taken(run: ScheduleRun): void {
     transact(this.sql, this.now, (tx) => runAccepted(tx, run.id, { ok: true } as never));
   }
+  /** What a thread's log says of itself: `idle` unless told otherwise, and what happened in it. */
+  reports(sessionId: string, summary: Partial<Summary> = {}, occurrences: SummaryPub["occurrences"] = []): void {
+    this.revision += 1;
+    this.now += 1;
+    const pub: SummaryPub = { sessionId, revision: this.revision, summary: { ...emptySummary({}, null), revision: this.revision, lastSeq: this.seq, ...summary }, occurrences };
+    expect(acceptSummary(this.sql, this.now, pub).accepted).toBe(true);
+  }
   /** The run's turn ends, as its thread's log says. */
   end(run: ScheduleRun, kind = "completed", summary: Partial<Summary> = {}): void {
-    this.revision += 1;
     this.seq += 1;
-    this.now += 1;
-    const sessionId = run.started!.sessionId!;
-    const pub: SummaryPub = {
-      sessionId,
-      revision: this.revision,
-      summary: { ...emptySummary({}, null), revision: this.revision, lastSeq: this.seq, ...summary },
-      occurrences: [{ epoch: 1, seq: this.seq, kind: `turn.${kind}`, by: "platform", at: this.now, cause: `run:${run.id}`, turnId: run.started!.turnId }],
-    };
-    expect(acceptSummary(this.sql, this.now, pub).accepted).toBe(true);
+    this.reports(run.started!.sessionId!, summary, [{ epoch: 1, seq: this.seq, kind: `turn.${kind}`, by: "platform", at: this.now + 1, cause: `run:${run.id}`, turnId: run.started!.turnId }]);
   }
   needs(): { what: string; options: string | null; state: string; id: string }[] {
     return this.sql.exec("SELECT id, what, options, state FROM need WHERE session_id = ? AND state = 'open'", T);
@@ -184,6 +182,18 @@ describe("quiet, or reported", () => {
       expect(w.runs(s.id)[0]).toMatchObject({ status: "quiet" });
       expect(w.session(at).done_at).not.toBeNull();
       expect(w.needs()).toEqual([]);
+    }));
+
+  it("closes it when the log says it is idle, which is after it says the turn ended, and only once", () =>
+    world((w) => {
+      const { run, at } = running(w);
+      w.end(run, "completed", { status: "running" });
+      expect(w.session(at).done_at).toBeNull();
+      w.reports(at);
+      expect(w.session(at).done_at).not.toBeNull();
+      w.ok(A, "thread.reopen", { sid: at });
+      w.reports(at);
+      expect(w.session(at).done_at).toBeNull();
     }));
 
   const raises: [string, (w: World, at: string) => void][] = [
