@@ -9,6 +9,7 @@ import { usePath } from '../ui/home-row'
 import { I } from '../ui/icons'
 import { TRAY } from '../ui/pane-classes'
 import { Rich } from '../ui/Rich'
+import { SettingsPickers } from '../ui/SettingsPickers'
 import { ThreadPane } from '../ui/ThreadPane'
 import { PhoneContext } from './context'
 import { heldKey, useAnswerNeed, useHeld, useReply } from '../held'
@@ -89,6 +90,7 @@ const leave = () => {
 
 function NewBox({ focus }: { focus: boolean }) {
   const surface = useSurface()
+  const settings = useS((s) => s.startSettings)
   return (
     <Composer
       draftKey="new"
@@ -96,7 +98,8 @@ function NewBox({ focus }: { focus: boolean }) {
       // eslint-disable-next-line jsx-a11y/no-autofocus
       autoFocus={focus}
       // Started from New, the thread takes its place: back is where the person was before.
-      onSend={(text) => void surface.start(text, { open: true, draftKey: 'new', settings: {}, replace: focus })}
+      onSend={(text) => void surface.start(text, { open: true, draftKey: 'new', settings, replace: focus })}
+      tools={<SettingsPickers value={settings} onChange={(p) => surface.setStartSettings(p)} />}
     />
   )
 }
