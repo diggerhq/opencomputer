@@ -90,26 +90,33 @@ export function AskBlock({ ask }: { ask: Ask }) {
   )
 }
 
-/** An approval's answers: Allow, Always allow when the call can be remembered, Don't allow; a plan's own three. */
+/** An approval's answers: Allow, Always allow when the call can be remembered, Don't allow; a plan's own. */
 export function ApprovalActs({ ask }: { ask: Ask }) {
   const surface = useSurface()
   const plan = isPlan(ask)
   const a = ask.approval?.alwaysAllows
-  const always = !plan && typeof a === 'string' && a ? a : null
+  const always = typeof a === 'string' && a ? a : null
   const decide = (decision: 'allow' | 'deny' | 'always') =>
     surface.answer(ask.sessionId, ask.id, { decision })
   if (plan)
     return (
       <>
+        {/* Without `alwaysAllows` the thread goes back to not asking, so there is one way to approve. */}
+        {always && (
+          <Button
+            size="choice"
+            variant="secondary"
+            onClick={() => decide('always')}
+          >
+            Approve, accept edits
+          </Button>
+        )}
         <Button
           size="choice"
-          variant="secondary"
-          onClick={() => decide('always')}
+          variant={always ? 'outline' : 'secondary'}
+          onClick={() => decide('allow')}
         >
-          Approve, accept edits
-        </Button>
-        <Button size="choice" variant="outline" onClick={() => decide('allow')}>
-          Approve, ask before edits
+          {always ? 'Approve, ask before edits' : 'Approve'}
         </Button>
         <Button size="choice" variant="outline" onClick={() => decide('deny')}>
           Keep planning
