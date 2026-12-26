@@ -1,6 +1,6 @@
 # The phone app
 
-A Capacitor shell for iOS and Android around the work surface. It runs the desktop bundle (`web/dist-desktop`); what differs on a phone is in `web/src/surface/host-mobile.ts`.
+A Capacitor shell for iOS and Android around the work surface. It runs the desktop bundle (`web/dist-desktop`); what differs on a phone is in `web/src/surface/host-mobile.ts`. Capacitor's CLI needs Node 24.
 
 ```sh
 (cd web && npm ci && npm run build:desktop)   # VITE_OC_DEMO=1 shows recorded data, without an account
