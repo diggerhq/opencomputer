@@ -109,8 +109,12 @@ describe('a log read from its end', () => {
 
 describe('refused turns of agents and the platform (work 207)', () => {
   const entry = (id: string, by: string, error: string) => ({ id, kind: 'turn', by, at: '2026-01-01T00:00:01Z', text: 'x', error, message: null })
-  it('shows one refused for credits, as what makes the thread need you, and no other', () => {
-    const out = unsent([], [], [entry('tn_a', 'agent:cs_x', 'insufficient_credits'), entry('tn_b', 'platform', 'unavailable')], 'cs_t')
-    expect(out).toEqual([expect.objectContaining({ kind: 'line', key: 'tn_a:refused', tone: 'error', fix: 'credits' })])
+  it('says each was not taken on, with the fix when it is credits, and nothing of one still waiting', () => {
+    const waiting = { ...entry('tn_c', 'agent:cs_x', ''), error: null }
+    const out = unsent([], [], [entry('tn_a', 'agent:cs_x', 'insufficient_credits'), entry('tn_b', 'platform', 'unavailable'), waiting], 'cs_t')
+    expect(out).toEqual([
+      expect.objectContaining({ kind: 'line', key: 'tn_a:refused', tone: 'error', fix: 'credits' }),
+      expect.objectContaining({ kind: 'line', key: 'tn_b:refused', tone: 'error', fix: undefined, text: 'A message from OpenComputer was not taken on · the service is not reachable right now' }),
+    ])
   })
 })
