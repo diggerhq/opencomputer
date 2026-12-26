@@ -892,9 +892,9 @@ const ItemView = memo(function ItemView({ item }: { item: Item }) {
 
 const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`
 
-// Where the line that marks a turn's extent stands: under its chevron.
-const RAIL = 'pointer-events-none -left-2 @min-[49rem]:-left-[0.8125rem]'
-const RAIL_ROW = "before:pointer-events-none before:absolute before:inset-y-0 before:-left-2 before:w-px before:transition-colors before:content-[''] @min-[49rem]:before:-left-[0.8125rem]"
+// Where the line that marks a turn's extent stands: in the margin, left of the column where chevrons and bullets hang.
+const RAIL = 'pointer-events-none -left-2 @min-[49rem]:-left-[1.625rem]'
+const RAIL_ROW = "before:pointer-events-none before:absolute before:inset-y-0 before:-left-2 before:w-px before:transition-colors before:content-[''] @min-[49rem]:before:-left-[1.625rem]"
 
 // An older turn in the agent's summary of it (work 204, store/summaries.ts). It is a view: the line above it says
 // so and turns it to the turn as written, and back. The line stands in the space above the row and takes none; at
