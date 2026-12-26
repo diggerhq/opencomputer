@@ -28,8 +28,40 @@ const ROW =
 // A section's label: furniture, quieter than the rows it heads.
 const SEC = 'text-faint px-2.5 pt-4 pb-1 text-xs font-medium'
 const FOLD =
-  'text-muted-foreground hover:bg-row-hover hover:text-foreground flex w-full items-center gap-1 rounded-md px-2.5 text-left text-meta outline-none focus-visible:bg-row-hover max-[700px]:min-h-11'
+  'text-muted-foreground hover:bg-row-hover hover:text-foreground flex w-full items-center gap-2 rounded-md px-2.5 text-left text-meta outline-none focus-visible:bg-row-hover max-[700px]:min-h-11'
 const WH = 'text-faint flex-none text-xs tabular-nums'
+
+// The list's geometry, from one dot. Every row's mark is the same size, whatever
+// its depth; a level is a dot and the gap after it, so a child's mark stands
+// under its parent's title, and a fold's chevron is centred on the column of
+// the marks it holds, its label on the column of their titles.
+const DOT = 8
+const GAP = 10 // the row's gap-2.5
+const PAD = 10 // the row's px-2.5
+const STEP = DOT + GAP
+const CHEV = 12 // I.chev
+const markAt = (depth: number) => PAD + (depth - 1) * STEP // depth 1 is the top
+const titleAt = (depth: number) => markAt(depth) + STEP
+const chevAt = (depth: number) => markAt(depth) + DOT / 2 - CHEV / 2
+const DOT_CLASS = 'size-2'
+
+// A faint line down the column of each level above a row, the way an editor
+// draws indent guides: which thread a row is under, without reading the indent.
+// Rows under a thing are drawn edge to edge, so the lines meet.
+function Guides({ n }: { n: number }) {
+  if (n < 1) return null
+  return (
+    <span aria-hidden className="pointer-events-none absolute inset-y-0 left-0">
+      {Array.from({ length: n }, (_, i) => (
+        <span
+          key={i}
+          className="bg-guide absolute inset-y-0 w-px"
+          style={{ left: markAt(i + 1) + DOT / 2 - 0.5 }}
+        />
+      ))}
+    </span>
+  )
+}
 
 // The pointer or the focus resting on a thread's row reads its conversation
 // ahead, so opening it draws at once (work 139, 7.4).
@@ -212,7 +244,7 @@ function TopRow({ t, open, kids, dim }: { t: ThreadView; open: boolean; kids: bo
       {...dragProps(t.id)}
       {...drop.props}
     >
-      {line ? <TitleMk mark={t.mark} /> : <Mk mark={t.mark} />}
+      {line ? <TitleMk mark={t.mark} className="[&>span]:size-2" /> : <Mk mark={t.mark} className={DOT_CLASS} />}
       <span className="min-w-0 flex-1">
         <span
           className={cn(
@@ -262,7 +294,7 @@ function KidRow({ t }: { t: ThreadView }) {
   return (
     <button
       className={cn(ROW, 'h-7 max-[700px]:h-11')}
-      style={{ paddingLeft: 10 + (t.depth - 1) * 19 }}
+      style={{ paddingLeft: markAt(t.depth) }}
       data-nav={`thread:${t.id}`}
       data-sel={sel || undefined}
       data-mark={t.mark ?? ''}
@@ -272,7 +304,8 @@ function KidRow({ t }: { t: ThreadView }) {
       {...dragProps(t.id)}
       {...drop.props}
     >
-      <Mk mark={t.mark} small />
+      <Guides n={t.depth - 1} />
+      <Mk mark={t.mark} className={DOT_CLASS} />
       <span className={cn('min-w-0 flex-1 truncate', t.unread && 'text-strong font-semibold')}>
         {t.title}
       </span>
@@ -282,8 +315,10 @@ function KidRow({ t }: { t: ThreadView }) {
   )
 }
 
-// A thread in a fold (Earlier, Done, finished): its name and when.
-function OldRow({ t, pad = 29 }: { t: ThreadView; pad?: number }) {
+// A thread in a fold (Earlier, Done, finished): its name and when. Its title
+// stands on the column of the fold's label; a mark, when it has one, goes in
+// the column before it, so the titles stay in line.
+function OldRow({ t, depth = 1, guides = 0 }: { t: ThreadView; depth?: number; guides?: number }) {
   const surface = useSurface()
   const sel = useS((s) => s.loc.thread === t.id)
   const rest = useRest(t.id)
@@ -291,14 +326,15 @@ function OldRow({ t, pad = 29 }: { t: ThreadView; pad?: number }) {
   return (
     <button
       className={cn(ROW, 'text-muted-foreground h-7 max-[700px]:h-11')}
-      style={{ paddingLeft: pad }}
+      style={{ paddingLeft: t.mark === 'finished' ? markAt(depth) : titleAt(depth) }}
       data-nav={`thread:${t.id}`}
       data-sel={sel || undefined}
       onClick={() => reveal(surface, sel, () => surface.openThread(t.id))}
       {...rest}
       {...dragProps(t.id)}
     >
-      {t.mark === 'finished' && <Mk mark="finished" small />}
+      <Guides n={guides} />
+      {t.mark === 'finished' && <Mk mark="finished" className={DOT_CLASS} />}
       {/* A done thread's outcome is free text; it is the title's tip, so the title keeps its room. */}
       <span className="min-w-0 flex-1 truncate" title={t.done && t.outcome !== 'done' ? (t.outcome ?? undefined) : undefined}>
         {t.title}
@@ -329,7 +365,7 @@ type Row =
   | { kind: 'top'; key: string; t: ThreadView; open: boolean; kids: boolean; dim?: boolean }
   | { kind: 'kid'; key: string; t: ThreadView }
   | { kind: 'finished'; key: string; parent: string; n: number; depth: number; open: boolean }
-  | { kind: 'old'; key: string; t: ThreadView; pad?: number }
+  | { kind: 'old'; key: string; t: ThreadView; depth?: number; guides?: number }
   | { kind: 'fold'; key: string; what: 'earlier' | 'done'; n: number; open: boolean }
   | { kind: 'more'; key: string; n: number; what: 'earlier' | 'done' }
   | { kind: 'gap'; key: string }
@@ -358,7 +394,7 @@ function rowsOf(list: ListView, s: Shown): Row[] {
     if (u.finished.length) {
       const open = !!s.finishedOpen[sid] || u.finished.some((f) => f.id === s.open)
       rows.push({ kind: 'finished', key: `f:${sid}`, parent: sid, n: u.finished.length, depth, open })
-      if (open) for (const f of u.finished) rows.push({ kind: 'old', key: `t:${f.id}`, t: f, pad: 10 + depth * 19 + 19 })
+      if (open) for (const f of u.finished) rows.push({ kind: 'old', key: `t:${f.id}`, t: f, depth: depth + 1, guides: depth })
     }
   }
   const top = (t: ThreadView, dim?: boolean) => {
@@ -464,15 +500,16 @@ export function List() {
       case 'kid':
         return <KidRow t={r.t} />
       case 'old':
-        return <OldRow t={r.t} pad={r.pad} />
+        return <OldRow t={r.t} depth={r.depth} guides={r.guides} />
       case 'finished':
         return (
           <button
-            className={cn(FOLD, 'h-7')}
-            style={{ paddingLeft: 10 + r.depth * 19 }}
+            className={cn(FOLD, 'relative h-7')}
+            style={{ paddingLeft: chevAt(r.depth + 1) }}
             aria-expanded={r.open}
             onClick={() => surface.toggleFinished(r.parent)}
           >
+            <Guides n={r.depth} />
             <span className={cn('flex transition-transform', !r.open && '-rotate-90')}>{I.chev}</span>
             {r.n} finished
           </button>
@@ -481,6 +518,7 @@ export function List() {
         return (
           <button
             className={cn(FOLD, 'h-8')}
+            style={{ paddingLeft: chevAt(1) }}
             aria-expanded={r.open}
             onClick={() => (r.what === 'earlier' ? surface.toggleEarlier() : surface.toggleDone())}
           >
@@ -490,7 +528,7 @@ export function List() {
         )
       case 'more':
         return (
-          <button className={cn(FOLD, 'h-7 pl-[29px]')} onClick={() => void (r.what === 'earlier' ? surface.loadEarlier() : surface.loadDone())}>
+          <button className={cn(FOLD, 'h-7')} style={{ paddingLeft: titleAt(1) }} onClick={() => void (r.what === 'earlier' ? surface.loadEarlier() : surface.loadDone())}>
             {r.n} more
           </button>
         )
