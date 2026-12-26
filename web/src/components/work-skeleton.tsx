@@ -41,13 +41,13 @@ export function WorkSkeleton({ wait }: { wait: Wait }) {
       aria-label="Loading work"
     >
       <WaitMark on={wait} />
-      <div className="hidden h-14 shrink-0 items-center border-b px-2 max-[700px]:flex">
+      <div className="hidden h-14 shrink-0 items-center border-b px-2 phone:flex">
         <Circle />
       </div>
-      <div className="flex min-h-0 flex-1 max-[700px]:flex-col">
-        <aside className="bg-sidebar flex w-68 flex-none flex-col border-r max-[700px]:w-full max-[700px]:shrink-0 max-[700px]:border-r-0 max-[700px]:border-b">
-          <div className="h-12 shrink-0 max-[700px]:hidden" />
-          <div className="bg-background text-muted-foreground mx-2 mb-2 flex h-9 shrink-0 rounded-lg border max-[700px]:mt-2 max-[700px]:h-11">
+      <div className="flex min-h-0 flex-1 phone:flex-col">
+        <aside className="bg-sidebar flex w-68 flex-none flex-col border-r phone:w-full phone:shrink-0 phone:border-r-0 phone:border-b">
+          <div className="h-12 shrink-0 phone:hidden" />
+          <div className="bg-background text-muted-foreground mx-2 mb-2 flex h-9 shrink-0 rounded-lg border phone:mt-2 phone:h-11">
             <Action label="Home" className="flex-1 border-r [&>:first-child]:size-4" />
             <Action label="New" />
           </div>
@@ -69,8 +69,8 @@ export function WorkSkeleton({ wait }: { wait: Wait }) {
               </div>
             ))}
           </div>
-          <div className="flex-1 max-[700px]:hidden" />
-          <div className="flex items-center border-t px-2 py-2 max-[700px]:hidden">
+          <div className="flex-1 phone:hidden" />
+          <div className="flex items-center border-t px-2 py-2 phone:hidden">
             <Circle />
           </div>
         </aside>

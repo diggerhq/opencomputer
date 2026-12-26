@@ -21,7 +21,8 @@
     <title>OpenComputer</title>
     <script>
       // Apply the saved theme before first paint; when the user has never
-      // toggled, dark on a phone and the OS preference elsewhere.
+      // toggled, dark on a phone (PHONE_TOUCH in use-phone.ts) and the OS
+      // preference elsewhere.
       var stored = localStorage.getItem('oc.theme')
       var dark = stored
         ? stored === 'dark'

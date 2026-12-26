@@ -55,6 +55,10 @@
 }
 
 @custom-variant dark (&:is(.dark *));
+/* The work surface's phone layout, and all the rest. The width is `PHONE` in surface/phone/use-phone.ts:
+   what is written here, below and in index.html is a copy of it (use-phone.test.ts). */
+@custom-variant phone (@media (max-width: 700px));
+@custom-variant wide (@media not all and (max-width: 700px));
 
 @theme inline {
   /* Type */
@@ -520,11 +524,6 @@ html.dark:has(.surface) {
   color-scheme: dark;
   caret-color: var(--live);
   font-family: var(--font-mono);
-}
-@media (min-width: 701px) {
-  [data-phone-only] {
-    display: none !important;
-  }
 }
 html:has(.surface) :where(p, li, h1, h2, h3) {
   overflow-wrap: anywhere;

@@ -28,7 +28,7 @@ const ROW =
 // A section's label: furniture, quieter than the rows it heads.
 const SEC = 'text-faint px-2.5 pt-4 pb-1 text-xs font-medium'
 const FOLD =
-  'text-muted-foreground hover:bg-row-hover hover:text-foreground flex w-full items-center gap-1 rounded-md px-2.5 text-left text-meta outline-none focus-visible:bg-row-hover max-[700px]:min-h-10'
+  'text-muted-foreground hover:bg-row-hover hover:text-foreground flex w-full items-center gap-1 rounded-md px-2.5 text-left text-meta outline-none focus-visible:bg-row-hover phone:min-h-10'
 const WH = 'text-faint flex-none text-xs tabular-nums'
 
 // The pointer or the focus resting on a thread's row reads its conversation
@@ -231,8 +231,8 @@ function TopRow({ t, open, kids, dim }: { t: ThreadView; open: boolean; kids: bo
           size="icon-xs"
           className={cn(
             // A phone has no hover to show it by, and a thumb needs more of it.
-            'text-faint -mr-1 transition-[opacity,transform] max-[700px]:relative max-[700px]:after:absolute max-[700px]:after:-inset-2.5',
-            open ? 'opacity-0 group-hover/row:opacity-100 focus-visible:opacity-100 max-[700px]:opacity-100 max-[700px]:aria-expanded:bg-transparent' : '-rotate-90',
+            'text-faint -mr-1 transition-[opacity,transform] phone:relative phone:after:absolute phone:after:-inset-2.5',
+            open ? 'opacity-0 group-hover/row:opacity-100 focus-visible:opacity-100 phone:opacity-100 phone:aria-expanded:bg-transparent' : '-rotate-90',
           )}
           aria-label={open ? 'Hide its threads' : 'Show its threads'}
           aria-expanded={open}
@@ -258,7 +258,7 @@ function KidRow({ t }: { t: ThreadView }) {
   const drop = useDrop(t.id, (sid) => surface.place(sid, t.id))
   return (
     <button
-      className={cn(ROW, 'h-7 max-[700px]:h-11')}
+      className={cn(ROW, 'h-7 phone:h-11')}
       style={{ paddingLeft: 10 + (t.depth - 1) * 19 }}
       data-nav={`thread:${t.id}`}
       data-sel={sel || undefined}
@@ -288,7 +288,7 @@ function OldRow({ t, pad = 29 }: { t: ThreadView; pad?: number }) {
   const s = t.session
   return (
     <button
-      className={cn(ROW, 'text-muted-foreground h-7 max-[700px]:h-11')}
+      className={cn(ROW, 'text-muted-foreground h-7 phone:h-11')}
       style={{ paddingLeft: pad }}
       data-nav={`thread:${t.id}`}
       data-sel={sel || undefined}

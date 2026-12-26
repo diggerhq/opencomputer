@@ -72,7 +72,7 @@ export function MenuButton({
             size="icon-sm"
             aria-label={label}
             // Pressed at a thumb's size on a phone.
-            className={cn('text-muted-foreground max-[700px]:relative max-[700px]:after:absolute max-[700px]:after:-inset-2', className)}
+            className={cn('text-muted-foreground phone:relative phone:after:absolute phone:after:-inset-2', className)}
           >
             {I.dots}
           </Button>

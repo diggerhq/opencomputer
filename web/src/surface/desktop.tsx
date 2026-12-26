@@ -5,6 +5,7 @@ import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { Toaster } from '@/components/ui/sonner'
 import type { Host } from './host'
+import { PHONE_TOUCH } from './phone/use-phone'
 import { Surface } from './Surface'
 
 // The desktop bundle's entry (spec 25): the same surface, given the shell's
@@ -18,7 +19,7 @@ document.documentElement.classList.toggle(
   'dark',
   stored
     ? stored === 'dark'
-    : matchMedia('(prefers-color-scheme: dark), (max-width: 700px) and (hover: none)').matches,
+    : matchMedia(`(prefers-color-scheme: dark), ${PHONE_TOUCH}`).matches,
 )
 
 async function host(): Promise<Host> {
