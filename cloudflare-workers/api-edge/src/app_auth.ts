@@ -20,6 +20,7 @@ import { authDashboard, type DashboardEnv } from "./dashboard";
 import type { ManagedAgentsEnv } from "./managed_agents";
 import { memberPrincipal, type Principal } from "./principal";
 import { signJWT, verifyJWT } from "./jwt";
+import { LOGO_SVG, STYLE } from "./selfhost_style";
 
 export type AppAuthEnv = Pick<DashboardEnv, "OPENCOMPUTER_DB" | "SESSION_JWT_SECRET"> &
   Pick<ManagedAgentsEnv, "MANAGED_AGENTS_API_URL" | "OC_MANAGED_AGENTS_SECRET">;
@@ -173,8 +174,25 @@ async function authorize(req: Request, env: AppAuthEnv): Promise<Response> {
     login.searchParams.set("returnTo", `${url.pathname}${url.search}`);
     return new Response(null, { status: 302, headers: { location: login.toString(), "cache-control": "no-store" } });
   }
-  if ((await memberRole(env.OPENCOMPUTER_DB, session.orgID, session.userID)) === null) {
-    return back({ error: "access_denied" });
+  // The app signs in to one org. A member of several picks it here; `org`
+  // carries the pick back to this same URL.
+  const { results: orgs } = await env.OPENCOMPUTER_DB.prepare(
+    `SELECT o.id, o.name, o.is_personal FROM orgs o
+       JOIN org_memberships m ON m.org_id = o.id
+      WHERE m.user_id = ?1
+      ORDER BY o.is_personal DESC, o.name ASC`,
+  ).bind(session.userID).all<OrgChoice>();
+  const choices = orgs ?? [];
+  if (choices.length === 0) return back({ error: "access_denied" });
+  const picked = q.get("org");
+  let orgID: string;
+  if (picked !== null) {
+    if (!choices.some((o) => o.id === picked)) return back({ error: "access_denied" });
+    orgID = picked;
+  } else if (choices.length === 1) {
+    orgID = choices[0]!.id;
+  } else {
+    return orgPicker(url, choices, session.orgID);
   }
   const code = randomToken();
   const now = Math.floor(Date.now() / 1000);
@@ -184,9 +202,47 @@ async function authorize(req: Request, env: AppAuthEnv): Promise<Response> {
     env.OPENCOMPUTER_DB.prepare(
       `INSERT INTO app_auth_codes (code_hash, org_id, user_id, code_challenge, redirect_uri, device_name, expires_at)
        VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)`,
-    ).bind(await sha256Hex(code), session.orgID, session.userID, challenge, redirectURI, name, now + CODE_TTL_SEC),
+    ).bind(await sha256Hex(code), orgID, session.userID, challenge, redirectURI, name, now + CODE_TTL_SEC),
   ]);
   return back({ code });
+}
+
+interface OrgChoice {
+  id: string;
+  name: string;
+  is_personal: number;
+}
+
+const escapeHTML = (value: string): string =>
+  value.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
+
+/** Which org the app signs in to: each choice is this authorize URL with `org` set. */
+function orgPicker(url: URL, orgs: OrgChoice[], current: string): Response {
+  const items = orgs
+    .map((org) => {
+      const target = new URL(url);
+      target.searchParams.set("org", org.id);
+      const label = org.is_personal ? `${org.name} (personal)` : org.name;
+      const kind = org.id === current ? "button" : "button outline";
+      return `<li><a class="${kind}" href="${escapeHTML(`${target.pathname}${target.search}`)}">${escapeHTML(label)}</a></li>`;
+    })
+    .join("");
+  const html = `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Choose an organization · OpenComputer</title><style>${STYLE}
+.orgs{list-style:none;margin:1rem 0 0;padding:0;display:grid;gap:.5rem}.orgs .button{width:100%;justify-content:flex-start}</style>
+<body><main class="wrap"><div class="top">${LOGO_SVG}<span class="wordmark">opencomputer</span></div>
+<div class="card"><h1>Sign in to the app</h1>
+<p class="muted">Choose the organization the app should use.</p>
+<ul class="orgs">${items}</ul></div></main></body></html>`;
+  return new Response(html, {
+    status: 200,
+    headers: {
+      "content-type": "text/html; charset=utf-8",
+      "cache-control": "no-store",
+      "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'",
+      "referrer-policy": "no-referrer",
+    },
+  });
 }
 
 async function token(req: Request, env: AppAuthEnv): Promise<Response> {

@@ -534,6 +534,41 @@ describe("the Mac app's sign-in: PKCE, refresh, devices", () => {
     }
   });
 
+  it("lets a member of several orgs choose the one the app signs in to", async () => {
+    const { db, env } = seeded();
+    const now = 1_790_000_000;
+    db.prepare(
+      "INSERT INTO orgs (id, name, slug, plan, home_cell, created_at, updated_at) VALUES ('org_two', 'Beta <Co>', 'beta', 'pro', 'c', ?, ?)",
+    ).run(now, now);
+    db.prepare("INSERT INTO org_memberships (org_id, user_id, role, created_at) VALUES ('org_two', ?, 'member', ?)").run(USER, now);
+    db.prepare(
+      "INSERT INTO orgs (id, name, slug, plan, home_cell, created_at, updated_at) VALUES ('org_other', 'Other', 'other', 'pro', 'c', ?, ?)",
+    ).run(now, now);
+    const { verifier, challenge } = await pkce();
+    const cookie = await sessionCookie();
+
+    const page = await worker.fetch(new Request(authorizeURL(challenge), { headers: { cookie } }), env, ctx());
+    expect(page.status).toBe(200);
+    expect(page.headers.get("content-type")).toContain("text/html");
+    const html = await page.text();
+    expect(html).toContain("Acme");
+    expect(html).toContain("Beta &lt;Co&gt;");
+    expect(html).not.toContain("Other");
+    const href = /href="([^"]*org=org_two[^"]*)"/.exec(html)![1]!.replace(/&amp;/g, "&");
+
+    const res = await worker.fetch(new Request(`${ORIGIN}${href}`, { headers: { cookie } }), env, ctx());
+    expect(res.status).toBe(302);
+    const back = new URL(res.headers.get("location")!);
+    expect(back.searchParams.get("state")).toBe("st-1");
+    const exchange = { grant_type: "authorization_code", code: back.searchParams.get("code")!, code_verifier: verifier, redirect_uri: REDIRECT };
+    const tokens = (await (await worker.fetch(tokenRequest(exchange), env, ctx())).json()) as { access_token: string };
+    expect(claims(tokens.access_token)).toMatchObject({ org_id: "org_two", user_id: USER });
+
+    // An org they are not a member of goes back to the app refused.
+    const refused = await worker.fetch(new Request(`${authorizeURL(challenge)}&org=org_other`, { headers: { cookie } }), env, ctx());
+    expect(new URL(refused.headers.get("location")!).searchParams.get("error")).toBe("access_denied");
+  });
+
   it("runs code, token, refresh and revoke end to end", async () => {
     const { db, env } = seeded();
     const fetchMock = vi.fn().mockImplementation(async (url: string | URL) =>
