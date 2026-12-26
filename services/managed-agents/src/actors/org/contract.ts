@@ -244,6 +244,27 @@ export type MutateReply =
   | { protocol: 1; version: number; value?: unknown; opId?: string }
   | { error: { code: "refused" | "not_found" | "taken" | "conflict" | "idempotency_conflict" | "invalid_request" | "forbidden"; message?: string; reason?: string; [field: string]: unknown } };
 export type Overview = { tracks: unknown[]; threads: unknown[] };
+/** A thread's page, section by section, in the order it shows them. */
+export type Page = { id: string; title: string; sections: { name: "needs" | "threads" | "made"; rows: PageRow[] }[] };
+/** `thread`: the one it is from when that is not the page's own. `setBy`: who last set `visible`; null when nobody has. */
+export type PageRow = {
+  id: string;
+  kind: string;
+  title: string;
+  state: string | null;
+  createdAt: string | null;
+  thread: { id: string; title: string } | null;
+  visible: boolean;
+  setBy: string | null;
+};
+/**
+ * A link between two threads (links.ts). `thread`: the one at the other end, its title null when the caller may not read it.
+ * `fromSeq`: the message it was written in, null for the summary. `toSeq`, `passage`: the message and the words it leads to.
+ * `words`: the line it was written in. `by`: who wrote it; `agent` alone for one whose thread is not known.
+ */
+export type LinkRow = { thread: { id: string; title: string | null }; fromSeq: number | null; toSeq: number | null; passage: string | null; by: string; words: string; at: string };
+/** `out`: the links in the thread; `in`: those to it from threads the caller may read. The latest first. */
+export type ThreadLinks = { id: string; title: string; out: LinkRow[]; in: LinkRow[]; highlights: { seq: number; passage: string; by: string; at: string }[] };
 export type SlackEcho =
   | { kind: "refused"; threadKey: string; person: string; code: string }
   | { kind: "machine"; state: MachineState; threadKeys: string[] };
@@ -309,6 +330,10 @@ export interface OrgRpc {
   /** The merge (of `head`) or revert `p` is about to ask GitHub for, so the webhook of it is theirs and nobody else begins one; null: GitHub refused, it is off. */
   mergeIntent(p: Principal, id: string, intent: { head: string } | "revert" | null): Promise<Reply<object>>;
   overview(p: Principal): Promise<Overview>;
+  /** A thread's page as a person sees it (design 026 4.3); null when `p` may not see the thread. */
+  page(p: Principal, sessionId: string): Promise<Page | null>;
+  /** The links in a thread and to it, and its highlights (links.ts); null when `p` may not see the thread. */
+  links(p: Principal, sessionId: string): Promise<ThreadLinks | null>;
   /** tell_track, for a runner from before: the thread the caller is under. */
   trackAgent(p: Principal): Promise<string | null>;
   /** The `doc` row of the top-level thread above `id` (a `cs_`, or the `trk_` of the track it was); an agent cannot read it from the feed. */

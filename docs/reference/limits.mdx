@@ -51,7 +51,8 @@ title: "Limits and defaults"
 | Agent tools | Open threads started by one session | 10 | `services/managed-agents/src/actors/org/limits.ts` | No |
 | Agent tools | Text posted with `post_thread` | 4,000 characters | `src/runner/threads.ts` | No |
 | Agent tools | Secrets asked for with `request_secret` | 10 per runner | `src/runner/session-secrets.ts` | No |
-| Agent tools | Text returned by `read_thread` | the last 20 turns, 60,000 characters | `src/runner/threads.ts` | No |
+| Agent tools | Text returned by `read_thread` | the last 20 turns, or 15 messages either side of a linked one; 60,000 characters | `src/runner/threads.ts` | No |
+| Agent tools | Links returned by `links` | the latest 100 each way, and 100 highlights | `services/managed-agents/src/actors/org/limits.ts` | No |
 | Agent tools | Files posted with `send_file` | 50 per runner, 1 GiB each, not empty | `src/runner/send-file.ts` | No |
 | Agent tools | Cards posted with `post_card` | 50 per runner | `src/runner/post-card.ts` | No |
 | Secrets | Secret or variable value | 64 KiB | `services/managed-agents/src/actors/computer/held-for-org/secrets/secrets-store.ts` | No |

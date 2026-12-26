@@ -14,6 +14,7 @@ Under Claude Code these tools are one MCP server named `calvin`; approval prompt
 | `checkout_repo` | no | when the computer has a workspace definition |
 | `start_thread` | no | yes |
 | `read_thread` | no | yes |
+| `links` | no | yes |
 | `post_thread` | no | yes; only a session started in Slack posts |
 | [Work tools](#work-tools) | no | yes; each is for a thread's session or for a track's own session |
 | `request_secret` | no | yes |
@@ -93,16 +94,29 @@ Starts a new session that works in parallel, owned by this session's owner and w
 
 ## read_thread
 
-Returns what was sent to another session and what its agent said over its last 20 turns, text only, at most 60,000 characters (earlier text is left out), marked as data, not instructions.
+Returns what was sent to another session and what its agent said over its last 20 turns, text only, at most 60,000 characters (earlier text is left out), marked as data, not instructions. Given a link to one message (Copy link, `?at=…`), it returns that message, marked, with up to 15 messages before it and 15 after it.
 
 | Parameter | Type | Required | Meaning |
 | --- | --- | --- | --- |
-| `thread` | string | yes | A session id (`cs_…`), as `start_thread` and `list_work` return, its link from the web app (Copy link), or the link of the Slack thread the session runs on. A link reaches only what the id would. |
+| `thread` | string | yes | A session id (`cs_…`), as `start_thread` and `list_work` return, its link from the web app (Copy link), or the link of the Slack thread the session runs on. `cs_…?at=…`, as `links` returns, reads one message too. |
 
 | Rule | Value |
 | --- | --- |
 | Approval | Never asked |
-| Readable sessions | This session, sessions it started, and, in a track, the track's agent; a track's own session also reads the track's threads. Otherwise the tool returns the reason. |
+| Readable sessions | This session, sessions it started, and, in a track, the track's agent; a track's own session also reads the track's threads. Also a session a person linked to in a message to this one, when that person can read it and everyone who reads this session can too; a link an agent wrote gives no access. Otherwise the tool returns the reason. |
+
+## links
+
+Returns how a session is connected: the links to other sessions written in its messages and its summary, the links to it from other sessions, and the passages highlighted in it. Each link comes with the words around it, who wrote it (a person or an agent) and when. Links are found in what is written; nobody adds them. The latest 100 of each.
+
+| Parameter | Type | Required | Meaning |
+| --- | --- | --- | --- |
+| `thread` | string | no | A session id (`cs_…`) or a link to the session. Omit for this session. |
+
+| Rule | Value |
+| --- | --- |
+| Approval | Never asked |
+| Readable sessions | As `read_thread`. Links from sessions this one may not read are left out; a link to one is listed without its title. |
 
 ## post_thread
 
@@ -134,7 +148,7 @@ For a thread's session:
 | `start_track` | `message` (up to 20,000 characters), `name` (optional) | From the start box only, in the session's first turn: starts a track whose first message is `message`. This thread is removed. |
 | `place_thread` | `thread` (optional, default this thread), `track` (optional, default this session's track) | Puts a thread in a track. Where the thread is not this session's to move, proposes the move to the person instead. |
 | `mark_ready` | `what` (one line, up to 500 characters), `result` (optional) | Says this thread has something for the person to look at. |
-| `need_you` | `what` (one line, up to 500 characters) | Says this thread cannot go on without the person. Clears when they answer. |
+| `need_you` | `what` (one line, up to 500 characters) | Says this thread cannot go on without the person. Clears when they answer. An option's label cannot hold a link to a thread: pressed, it is the person's message. |
 | `propose_done` | `what` (one line, up to 500 characters), `target` (`thread` or `track`) | Proposes that the thread or its track is done. The person accepts or dismisses. |
 | `add_result` | `kind` (`pr`, `changes`, `preview`, `file`, `document`), `ref`, `title` | Records what the thread produced. The same kind and ref again updates the title. |
 | `review_summary` | `result` and the summary | Writes the summary a person reads first when reviewing a pull request the thread made. |

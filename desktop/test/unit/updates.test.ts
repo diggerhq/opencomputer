@@ -1,7 +1,7 @@
 import { EventEmitter } from 'node:events'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import { appUpdate, missed } from '../../src/main/releases'
-import { channelOf, menuLabel, UPDATE_TIMES, Updates, type UpdateHooks, type UpdateState } from '../../src/main/updates'
+import { channelOf, INSTALL_WINDOW_MS, landsMidInstall, menuLabel, newer, UPDATE_TIMES, Updates, type UpdateHooks, type UpdateState } from '../../src/main/updates'
 
 class FakeUpdater extends EventEmitter {
   checks = 0
@@ -18,8 +18,13 @@ function setup(unsupported?: string) {
   const updater = new FakeUpdater()
   const told: { title: string; restart?: boolean }[] = []
   const states: UpdateState['kind'][] = []
-  const hooks: UpdateHooks = { changed: (s) => states.push(s.kind), tell: (m) => told.push({ title: m.title, restart: m.restart }) }
-  return { updater, told, states, updates: new Updates(updater, '0.2.0', hooks, unsupported) }
+  const remembered: (string | null)[] = []
+  const hooks: UpdateHooks = {
+    changed: (s) => states.push(s.kind),
+    tell: (m) => told.push({ title: m.title, restart: m.restart }),
+    remember: (v) => remembered.push(v),
+  }
+  return { updater, told, states, remembered, updates: new Updates(updater, '0.2.0', hooks, unsupported) }
 }
 
 describe('the update channel follows the version', () => {
@@ -101,6 +106,64 @@ describe('updates', () => {
     expect(updater.checks).toBe(0)
     expect(told.map((t) => t.title)).toEqual(['Updates'])
     expect(menuLabel(updates.state).enabled).toBe(true)
+  })
+})
+
+describe('an install that did not happen', () => {
+  test('a downloaded update is kept for the next launch', () => {
+    const { updater, remembered, updates } = setup()
+    updates.check()
+    updater.emit('update-downloaded', { version: '0.3.0' })
+    expect(remembered).toEqual(['0.3.0'])
+  })
+
+  test('a launch still on an older version says so once the update is back, with the restart', () => {
+    const { updater, told, updates } = setup()
+    updates.lastPending('0.3.0')
+    updates.check()
+    expect(told).toEqual([])
+    updater.emit('update-downloaded', { version: '0.3.0' })
+    updater.emit('update-downloaded', { version: '0.3.0' })
+    expect(told).toEqual([{ title: 'OpenComputer 0.3.0 didn’t install', restart: true }])
+  })
+
+  test('a launch on the new version forgets it, and says nothing', () => {
+    const { updater, told, remembered, updates } = setup()
+    updates.lastPending('0.2.0')
+    updates.check()
+    updater.emit('update-downloaded', { version: '0.3.0' })
+    expect(remembered).toEqual([null, '0.3.0'])
+    expect(told).toEqual([])
+  })
+
+  test('a restart notes when it began, for a launch during the install', () => {
+    const restarts: string[] = []
+    const updater = new FakeUpdater()
+    const updates = new Updates(updater, '0.2.0', { changed: () => {}, tell: () => {}, restarting: (v) => restarts.push(v) })
+    updater.emit('update-downloaded', { version: '0.3.0' })
+    updates.restart()
+    expect(restarts).toEqual(['0.3.0'])
+  })
+
+  test('a launch moments after the restart, still old, with ShipIt at work, steps aside', () => {
+    const at = 1_000_000
+    const yes = () => true
+    expect(landsMidInstall({ version: '0.3.0', restartAt: at }, '0.2.0', at + 3_000, yes)).toBe(true)
+    // ShipIt done or gone, too late, already new, or no restart.
+    expect(landsMidInstall({ version: '0.3.0', restartAt: at }, '0.2.0', at + 3_000, () => false)).toBe(false)
+    expect(landsMidInstall({ version: '0.3.0', restartAt: at }, '0.2.0', at + INSTALL_WINDOW_MS + 1, yes)).toBe(false)
+    expect(landsMidInstall({ version: '0.3.0', restartAt: at }, '0.3.0', at + 3_000, yes)).toBe(false)
+    expect(landsMidInstall({ version: '0.3.0' }, '0.2.0', at, yes)).toBe(false)
+    expect(landsMidInstall(null, '0.2.0', at, yes)).toBe(false)
+  })
+
+  test('versions compare by number, a release after its prereleases', () => {
+    expect(newer('0.10.0', '0.9.1')).toBe(true)
+    expect(newer('0.5.0', '0.4.1')).toBe(true)
+    expect(newer('0.4.1', '0.4.1')).toBe(false)
+    expect(newer('0.3.0', '0.3.0-beta.2')).toBe(true)
+    expect(newer('0.3.0-beta.10', '0.3.0-beta.2')).toBe(true)
+    expect(newer('0.3.0-beta.1', '0.3.0')).toBe(false)
   })
 })
 

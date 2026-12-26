@@ -187,6 +187,8 @@ describe("the allowlist of tracks and threads", () => {
     ["POST", "/prepare"],
     ["GET", "/work/threads"],
     ["GET", "/work/overview"],
+    ["GET", "/work/threads/cs_0123456789abcdef/page"],
+    ["GET", "/work/threads/cs_0123456789abcdef/links"],
     ["GET", "/work/tracks/trk_0123456789abcdef/doc"],
     ["GET", "/work/tracks/trk_0123456789abcdef/doc/revisions"],
     ["GET", "/work/tracks/trk_0123456789abcdef/doc/revisions/3"],

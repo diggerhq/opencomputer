@@ -187,12 +187,47 @@ describe('token relay', () => {
       expect(await ask({ repos: ['acme/widgets', 'acme/other'] })).toEqual({ error: 'not a repository of this workspace' });
       expect(await ask({})).toEqual({ error: 'not a repository of this workspace' });
       expect(await ask({ repos: 'acme/widgets' })).toEqual({ error: 'not a repository of this workspace' });
-      expect(await ask({ kind: 'opencomputer' })).toEqual({ error: "this socket gives GitHub tokens and the organization memory's credential only" });
-      expect(await ask({ kind: 'automation-repo', repos: ['acme/widgets'] })).toEqual({ error: "this socket gives GitHub tokens and the organization memory's credential only" });
-      expect(await ask({ kind: 'memory-repo' })).toEqual({ error: "this socket gives GitHub tokens and the organization memory's credential only" });
+      expect(await ask({ kind: 'opencomputer' })).toEqual({ error: "this socket gives GitHub tokens, thread mirrors' and the organization memory's credential only" });
+      expect(await ask({ kind: 'automation-repo', repos: ['acme/widgets'] })).toEqual({ error: "this socket gives GitHub tokens, thread mirrors' and the organization memory's credential only" });
+      expect(await ask({ kind: 'memory-repo' })).toEqual({ error: "this socket gives GitHub tokens, thread mirrors' and the organization memory's credential only" });
       expect(asked.length).toBe(1);
     } finally {
       server.close();
+    }
+  });
+
+  it("the helpers' socket gives a thread mirror's credential for one repository of the definition; a session's socket never does", async () => {
+    const asked: Extract<HostToGateway, { t: 'token' }>[] = [];
+    const tm = createTelemetry({ service: 'host', version: 'v', region: 'r', send: () => {} });
+    const relay = tokenRelay((m) => {
+      asked.push(m);
+      queueMicrotask(() => relay.answer({ id: m.id, result: { token: `t_${m.kind ?? 'github'}`, expiresAt: new Date(Date.now() + 3600_000).toISOString() } }));
+      return true;
+    }, tm);
+    const dir = mkdtempSync(path.join(tmpdir(), 'tokens-'));
+    const socket = path.join(dir, 'token.sock');
+    const shared = path.join(dir, 'shared.sock');
+    const server = relay.serveHelper(socket, () => ['Acme/Widgets']);
+    const session = relay.serve(shared, () => 'T1:C1:1.1');
+    await Promise.all([new Promise((r) => server.once('listening', r)), new Promise((r) => session.once('listening', r))]);
+    const ask = (sock: string, req: unknown) =>
+      new Promise<{ token?: string; error?: string }>((resolve, reject) => {
+        const c = net.connect(sock, () => c.write(JSON.stringify(req) + '\n'));
+        let got = '';
+        c.on('data', (d) => (got += d)).on('end', () => resolve(JSON.parse(got))).on('error', reject);
+      });
+    try {
+      expect(await ask(socket, { kind: 'thread-mirror', repos: ['Acme/Widgets'] })).toMatchObject({ token: 't_thread-mirror' });
+      expect(asked).toEqual([expect.objectContaining({ kind: 'thread-mirror', repos: ['acme/widgets'], sessionKey: undefined })]);
+      expect(await ask(socket, { kind: 'thread-mirror', repos: ['acme/other'] })).toEqual({ error: 'not a repository of this workspace' });
+      expect(await ask(socket, { kind: 'thread-mirror' })).toEqual({ error: 'not a repository of this workspace' });
+      expect(await ask(socket, { kind: 'thread-mirror', repos: ['acme/widgets', 'acme/widgets'] })).toEqual({ error: 'a thread mirror is for one repository' });
+      // A session asking for it gets a GitHub token, which Code.Storage refuses.
+      expect(await ask(shared, { kind: 'thread-mirror', repos: ['acme/widgets'] })).toMatchObject({ token: 't_github' });
+      expect(asked.map((m) => m.kind)).toEqual(['thread-mirror', undefined]);
+    } finally {
+      server.close();
+      session.close();
     }
   });
 

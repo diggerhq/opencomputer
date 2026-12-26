@@ -5,7 +5,8 @@ import { ixOf, type ThreadView } from '../store/views'
 // What the column holds for a page, or null when it has nothing and is not drawn.
 export interface SideOf {
   needs: derive.NeedsYouRow[]
-  made: { result: ResultRow; from: string | null }[]
+  // `visible`: whether this page shows it, which its arrangement says; else it is behind "Show all".
+  made: { result: ResultRow; from: string | null; visible: boolean }[]
   doc: boolean
   under: boolean
   // The page's own live device, shown when there is nothing else to show.
@@ -16,6 +17,7 @@ export function sideOf(rows: Rows, thread: ThreadView, device: ResultRow | null)
   const ix = ixOf(rows)
   const below = derive.descendantsOf(ix, thread.id).filter((t) => !derive.isDone(t))
   const needs = [thread.id, ...below.map((t) => t.id)].flatMap((id) => derive.needsYouRows(ix, id))
+  const visible = (r: ResultRow) => rows.arrangement.get(`${thread.id}:${r.id}`)?.visible ?? true
   const made = [
     ...thread.results.map((result) => ({ result, from: null })),
     ...below.flatMap((t) =>
@@ -23,7 +25,7 @@ export function sideOf(rows: Rows, thread: ThreadView, device: ResultRow | null)
         .filter((r) => r.sessionId === t.id && r.type !== 'device')
         .map((result) => ({ result, from: rows.session.get(t.id)?.title || 'New thread' })),
     ),
-  ]
+  ].map((m) => ({ ...m, visible: visible(m.result) }))
   const under = derive.childrenOf(ix, thread.id).length > 0
   // A thing's Doc: one written, or room to write one on a top-level thread with threads under it.
   const doc = rows.doc.has(thread.id) || (!thread.parent && (thread.thing || under))
@@ -31,4 +33,14 @@ export function sideOf(rows: Rows, thread: ThreadView, device: ResultRow | null)
   const others = needs.some((n) => n.threadId !== thread.id)
   if (!others && !made.length && !doc && !under && !device) return null
   return { needs: others ? needs : [], made, doc, under, device }
+}
+
+// More files than this fold into one "12 files" row: screenshots along the way must not bury a pull request.
+const FILES_SHOWN = 3
+
+/** Made, as the column lists it: everything that is not a file first, then the files, folded when they are many. */
+export function foldMade(made: SideOf['made']): { kept: SideOf['made']; folded: SideOf['made'] } {
+  const files = made.filter((m) => m.result.type === 'file')
+  const rest = made.filter((m) => m.result.type !== 'file')
+  return files.length > FILES_SHOWN ? { kept: rest, folded: files } : { kept: [...rest, ...files], folded: [] }
 }

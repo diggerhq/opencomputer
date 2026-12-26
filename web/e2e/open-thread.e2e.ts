@@ -119,6 +119,17 @@ test('a thread ending in a very long turn opens at its end and stays there', asy
   }
 })
 
+test('opening a turn’s work at the end of a thread keeps its line where it is', async ({ page }) => {
+  await open(page, 'tools')
+  const line = page.locator('[data-conversation] [data-fold]').last()
+  const top = async () => (await line.boundingBox())!.y
+  const was = await top()
+  await line.click()
+  await expect(line).toHaveAttribute('aria-expanded', 'true')
+  await page.waitForTimeout(300)
+  expect(Math.abs((await top()) - was)).toBeLessThanOrEqual(1)
+})
+
 // What is new may be asked for; the window is not read again.
 async function toppedUp(page: Page, windows: string[]) {
   const all = await reads(page)

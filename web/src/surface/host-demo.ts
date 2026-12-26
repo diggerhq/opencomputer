@@ -1,4 +1,4 @@
-import type { ApiEvent, AttachmentRef, Channel, ServerFrame, UploadRequest } from '@opencomputer/sdk/computer'
+import type { ApiEvent, AttachmentRef, Channel, Row, ServerFrame, UploadRequest } from '@opencomputer/sdk/computer'
 import type { Host } from './host'
 import { browserParts, urlLink, urlLocation } from './host-web'
 import { openInspect } from './inspect/route'
@@ -6,6 +6,7 @@ import recording from './demo-data.json'
 import { demoLog, readLog, type DemoShape } from './demo-log'
 import { demoActor } from './demo-actor'
 import { playTurn, type DemoTurn } from './demo-turn'
+import { rank, wordsOf } from './ui/find-text'
 import { inspectReply, withToolIO } from './demo-inspect'
 
 // The surface over recorded data, to look at without a backend: `?fake` in
@@ -173,8 +174,9 @@ function reply(path: string, empty: boolean): Response {
     to: string
     version: number
   }
+  if (url.pathname === '/work/search') return empty ? json(200, { rows: [] }) : json(200, demoSearch(url.searchParams.get('q') ?? ''))
   if (url.pathname === '/feed') {
-    if (empty) return json(200, { ...feed, rows: [], counts: {} })
+    if (empty) return json(200, { ...feed, rows: [], counts: { earlier: 0 } })
     return json(
       200,
       after === null
@@ -195,6 +197,18 @@ function reply(path: string, empty: boolean): Response {
   return recorded === undefined
     ? json(404, { error: { code: 'not_found', message: 'Not recorded.' } })
     : json(200, withToolIO(withFiles(recorded)))
+}
+
+// Search over the recording (work 193): thread names and results' titles, best match first.
+function demoSearch(q: string) {
+  const all = new Map<string, { row: Row; by: number }>()
+  for (const from of ['/work/threads', '/feed'])
+    for (const r of (replies[from] as { rows?: Row[] })?.rows ?? []) {
+      if (r.kind !== 'session' && r.kind !== 'result') continue
+      const by = rank(wordsOf(q), r.title ?? '', r.kind === 'result' ? r.ref.replace(/.*\/([^/]+)\/pull\/(\d+)$/, '$1 #$2') : '')
+      if (by !== null) all.set(r.id, { row: r, by })
+    }
+  return { rows: [...all.values()].sort((a, b) => a.by - b.by).map((x) => x.row) }
 }
 
 // "Why is the build slow?", by id: the recording's order may change.
