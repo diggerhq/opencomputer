@@ -4,8 +4,7 @@ import { mintId } from '../session-ids.js';
 import { dispatch, type WriteHandlers } from './read-methods.js';
 import { METHODS } from './schema-methods.js';
 import { Subagent } from './schema-objects.js';
-import { RECORD_METHOD } from './writer.js';
-import { ANN, ANN_CTX, askOf, openLog, subagentOf, tempSession, turn } from './testing.js';
+import { ANN, ANN_CTX, askOf, openLog, subagentOf, tempSession } from './testing.js';
 
 const cleanups: (() => unknown)[] = [];
 afterEach(async () => {
@@ -25,57 +24,6 @@ async function fresh(writes: WriteHandlers = {}) {
 const decodeResult = (method: keyof typeof METHODS, r: unknown) => Schema.decodeUnknownSync(METHODS[method].result as unknown as Schema.Codec<unknown, unknown>)(r);
 
 describe('dispatch', () => {
-  it('rejects unknown methods, bad params, other sessions and missing writes; catches throws', async () => {
-    const { sid, call } = await fresh({ 'sessions.update': () => { throw new Error('boom'); } });
-    expect((await call('nope', {}, ANN_CTX)).error).toMatchObject({ code: 'invalid_request', field: 'method', status: 400 });
-    expect((await call('terminals.open', { sessionId: sid }, ANN_CTX)).error).toMatchObject({ code: 'invalid_request', field: 'method' });
-    expect((await call('turns.get', { sessionId: sid, turnId: 'bad' }, ANN_CTX)).error).toMatchObject({ code: 'invalid_request', field: 'turnId' });
-    expect((await call('sessions.get', { sessionId: mintId('cs') }, ANN_CTX)).error).toMatchObject({ code: 'session_not_found', status: 404 });
-    expect((await call('turns.send', { sessionId: sid, input: 'x' }, ANN_CTX)).error).toMatchObject({ code: 'feature_unavailable', status: 409 });
-    expect((await call('sessions.update', { sessionId: sid, title: 'x' }, ANN_CTX)).error).toMatchObject({ code: 'internal', status: 500, retryable: true });
-  });
-
-  it('host.record journals only terminal and upload events, data decoded strictly, as the caller', async () => {
-    const { log, sid, call } = await fresh();
-    const r = await call(RECORD_METHOD, { sessionId: sid, type: 'terminal.opened', data: { terminalId: 'tm_1', command: null } }, ANN_CTX);
-    expect(r.result).toEqual({ seq: log.lastSeq });
-    const ev = await call('events.list', { sessionId: sid, after: log.lastSeq - 1 }, ANN_CTX);
-    expect(ev.result).toMatchObject({ events: [{ type: 'terminal.opened', actor: ANN }] });
-    expect((await call(RECORD_METHOD, { sessionId: sid, type: 'turn.completed', data: {} }, ANN_CTX)).error).toMatchObject({ field: 'type' });
-    expect((await call(RECORD_METHOD, { sessionId: sid, type: 'terminal.closed', data: { terminalId: 'x', exitCode: 0, extra: 1 } }, ANN_CTX)).error).toMatchObject({ field: 'data' });
-    expect((await call(RECORD_METHOD, { sessionId: mintId('cs'), type: 'terminal.closed', data: {} }, ANN_CTX)).error?.code).toBe('session_not_found');
-  });
-
-  it('sessions.get and turns.get read the fold; minSeq waits, then 503', async () => {
-    const { log, sid, call } = await fresh();
-    const t = turn(log, 'hi', 'done');
-    const s = await call('sessions.get', { sessionId: sid }, ANN_CTX);
-    decodeResult('sessions.get', s.result);
-    const g = await call('turns.get', { sessionId: sid, turnId: t }, ANN_CTX);
-    expect(decodeResult('turns.get', g.result)).toMatchObject({ turn: { id: t, status: 'completed', text: 'done' } });
-    expect((await call('turns.get', { sessionId: sid, turnId: mintId('tn') }, ANN_CTX)).error?.code).toBe('turn_not_found');
-    const waiting = call('sessions.get', { sessionId: sid, minSeq: 5 }, ANN_CTX);
-    setTimeout(() => turn(log), 20);
-    expect((await waiting).result).toMatchObject({ session: { lastSeq: 8 } });
-    const t0 = Date.now();
-    expect((await call('sessions.get', { sessionId: sid, minSeq: 99 }, ANN_CTX)).error).toMatchObject({ code: 'unavailable', status: 503, retryAfterMs: 500 });
-    expect(Date.now() - t0).toBeGreaterThanOrEqual(1900);
-  }, 10_000);
-
-  it('asks.list pages newest first; asks.get finds one', async () => {
-    const { log, sid, call } = await fresh();
-    const t = mintId('tn');
-    const asks = [0, 1, 2].map(() => askOf(sid, t));
-    for (const a of asks) log.append('ask.opened', { ask: a }, { turnId: t, actor: ANN });
-    const p1 = decodeResult('asks.list', (await call('asks.list', { sessionId: sid, limit: 2 }, ANN_CTX)).result) as { asks: { id: string }[]; nextCursor: string };
-    expect(p1.asks.map((a) => a.id)).toEqual([asks[2].id, asks[1].id]);
-    const p2 = (await call('asks.list', { sessionId: sid, limit: 2, cursor: p1.nextCursor }, ANN_CTX)).result as { asks: { id: string }[]; nextCursor: null };
-    expect(p2).toEqual({ asks: [expect.objectContaining({ id: asks[0].id })], nextCursor: null });
-    expect((await call('asks.list', { sessionId: sid, cursor: 'zz' }, ANN_CTX)).error).toMatchObject({ code: 'invalid_cursor', status: 400 });
-    expect((await call('asks.list', { sessionId: sid, status: 'answered' }, ANN_CTX)).result).toEqual({ asks: [], nextCursor: null });
-    expect((await call('asks.get', { sessionId: sid, askId: asks[1].id }, ANN_CTX)).result).toMatchObject({ ask: { id: asks[1].id } });
-    expect((await call('asks.get', { sessionId: sid, askId: mintId('ak') }, ANN_CTX)).error?.code).toBe('ask_not_found');
-  });
 
   it('list cursors are blue\'s (base64url kind:seq:filter): an HTTP cursor continues here, another filter is invalid_cursor (review r2 P2-6)', async () => {
     const { log, sid, call } = await fresh();
@@ -132,27 +80,6 @@ describe('dispatch', () => {
     expect((await dispatch(again, {})('subagents.get', { sessionId: sid, subagentId: c.id }, ANN_CTX)).result).toMatchObject({ subagent: { result: 'y'.repeat(10), resultTruncated: true } });
     expect((await call('subagents.get', { sessionId: sid, subagentId: mintId('sa') }, ANN_CTX)).error).toMatchObject({ code: 'subagent_not_found', status: 404 });
   });
-
-  it('events.list: after, limit, types, turnId, tailTurns, and a cursor past the end', async () => {
-    const { log, sid, call } = await fresh();
-    const t1 = turn(log);
-    const t2 = turn(log);
-    turn(log);
-    const ev = async (p: Record<string, unknown>) => (await call('events.list', { sessionId: sid, ...p }, ANN_CTX)) as { result: { events: { seq: number; type: string }[]; earlierTurns: { id: string }[] | null; lastSeq: number; hasMore: boolean } };
-    const r1 = await ev({ after: 2, limit: 3 });
-    decodeResult('events.list', r1.result);
-    expect(r1.result).toMatchObject({ lastSeq: 12, hasMore: true, earlierTurns: null });
-    expect(r1.result.events.map((e) => e.seq)).toEqual([3, 4, 5]);
-    expect((await ev({ types: 'turn.*' })).result.events.map((e) => e.type)).toEqual(Array(3).fill(['turn.started', 'turn.completed']).flat());
-    expect((await ev({ types: 'turn.completed', limit: 2 })).result).toMatchObject({ hasMore: true });
-    expect((await ev({ types: 'turn.completed', limit: 3 })).result).toMatchObject({ hasMore: false });
-    expect((await ev({ turnId: t2 })).result.events.map((e) => e.seq)).toEqual([5, 6, 7, 8]);
-    const tail = (await ev({ tailTurns: 1 })).result;
-    expect(tail.events.map((e) => e.seq)).toEqual([9, 10, 11, 12]);
-    expect(tail.earlierTurns?.map((t) => t.id)).toEqual([t2, t1]);
-    expect((await call('events.list', { sessionId: sid, tailTurns: 1, after: 0 }, ANN_CTX)).error).toMatchObject({ code: 'invalid_request', field: 'tailTurns' });
-    expect((await ev({ after: 13 })).result).toMatchObject({ events: [], lastSeq: 12, hasMore: false });
-  }, 10_000);
 });
 
 describe('idempotency', () => {

@@ -1,11 +1,13 @@
 import { useEffect, useRef } from 'react'
 import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
+import { useIsPhone } from '../phone/context'
 import { I } from './icons'
 import { MEASURE } from './pane-classes'
 import type { useFind } from './use-find'
 
 export function FindBar({ find }: { find: ReturnType<typeof useFind> }) {
+  const phone = useIsPhone()
   const input = useRef<HTMLInputElement>(null)
   // Opened, or ⌘F again: the caret is in it with its words picked.
   const opened = useRef(false)
@@ -23,11 +25,15 @@ export function FindBar({ find }: { find: ReturnType<typeof useFind> }) {
       : find.reading
         ? 'Looking…'
         : find.part
-          ? 'Could not read it all'
-          : 'Not in the messages'
+          ? phone
+            ? 'Not all read'
+            : 'Could not read it all'
+          : phone
+            ? 'None'
+            : 'Not in the messages'
   return (
-    <div className={cn('animate-in fade-in-0 slide-in-from-top-1 flex-none border-b py-1.5 duration-150', MEASURE)} data-find-bar role="search">
-      <div className="flex h-8 items-center gap-1 max-[700px]:h-10">
+    <div className={cn('animate-in fade-in-0 slide-in-from-top-1 flex-none border-b py-1.5 duration-150 phone:border-0 phone:py-0', MEASURE)} data-find-bar role="search">
+      <div className="flex h-8 items-center gap-1 phone:h-10">
         <span className="text-muted-foreground mr-1.5">{I.search}</span>
         <input
           ref={input}
@@ -36,7 +42,7 @@ export function FindBar({ find }: { find: ReturnType<typeof useFind> }) {
           enterKeyHint="search"
           autoComplete="off"
           spellCheck={false}
-          className="placeholder:text-faint min-w-0 flex-1 bg-transparent text-sm outline-none max-[700px]:text-base"
+          className="placeholder:text-faint min-w-0 flex-1 bg-transparent text-sm outline-none phone:text-base"
           value={find.q}
           onChange={(e) => find.set(e.target.value)}
           onKeyDown={(e) => {
@@ -53,7 +59,7 @@ export function FindBar({ find }: { find: ReturnType<typeof useFind> }) {
         />
         <span className="text-muted-foreground text-meta px-2 whitespace-nowrap tabular-nums" aria-live="polite">
           {says}
-          {find.count > 0 && <span className="max-[700px]:sr-only">{find.part ? ', not all read' : find.count === 1 ? ' message' : ' messages'}</span>}
+          {find.count > 0 && <span className="phone:sr-only">{find.part ? ', not all read' : find.count === 1 ? ' message' : ' messages'}</span>}
         </span>
         {(
           [
@@ -66,7 +72,7 @@ export function FindBar({ find }: { find: ReturnType<typeof useFind> }) {
             key={label}
             variant="ghost"
             size="icon-sm"
-            className="text-muted-foreground max-[700px]:size-10"
+            className="text-muted-foreground phone:size-10"
             aria-label={label}
             disabled={off}
             onClick={act}

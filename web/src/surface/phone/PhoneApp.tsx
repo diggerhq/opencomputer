@@ -1,0 +1,137 @@
+import { lazy, Suspense, useRef, type ReactNode, type RefObject } from 'react'
+import { X } from 'lucide-react'
+import type { NeedRow } from '@opencomputer/sdk/computer'
+import { Button } from '@/components/ui/button'
+import { cn } from '@/lib/utils'
+import { useHome, useS, useSurface } from '../hooks'
+import { Composer } from '../ui/Composer'
+import { usePath } from '../ui/home-row'
+import { I } from '../ui/icons'
+import { TRAY } from '../ui/pane-classes'
+import { Rich } from '../ui/Rich'
+import { SettingsPickers } from '../ui/SettingsPickers'
+import { ThreadPane } from '../ui/ThreadPane'
+import { PhoneContext } from './context'
+import { heldKey, useAnswerNeed, useHeld, useReply } from '../held'
+import { Foot } from './kit'
+import { useShown } from './nav'
+import { PhoneDrawer } from './PhoneDrawer'
+import { PhoneHome } from './PhoneHome'
+import { PhoneRowMenu } from './PhoneRowMenu'
+import { useSwipes } from './swipe'
+import { useViewport } from './viewport'
+
+const Review = lazy(() => import('../ui/Review'))
+
+// The surface at phone width (work 195): the wide layout with its sidebar tucked away. Home or a
+// thread has the screen, the box at its foot; the list slides in over it from the left, and what is in
+// a thread from the right. The same store, home, list and thread page; only the frame differs.
+
+// The part of the window a keyboard leaves, in `root`, the surface's own element.
+export function PhoneFrame({ root, children }: { root: RefObject<HTMLElement | null>; children: ReactNode }) {
+  useViewport(root)
+  return <div className="relative flex h-full flex-col">{children}</div>
+}
+
+export function PhoneApp({ me }: { me?: ReactNode }) {
+  const surface = useSurface()
+  const loc = useShown()
+  const ready = useS((s) => s.ready)
+  const { need, from } = useAnswering()
+  const root = useRef<HTMLDivElement>(null)
+  // Search is opened from the list, and back is to it.
+  const list = loc.pane === 'threads' || loc.pane === 'search'
+  useSwipes(root)
+  return (
+    <PhoneContext.Provider value={true}>
+      <div ref={root} className="relative flex min-h-0 flex-1 flex-col overflow-clip">
+      {loc.thread ? (
+        <section className="@container flex min-h-0 flex-1 flex-col overflow-hidden pt-[env(safe-area-inset-top)]" id="thread" inert={list}>
+          {ready && <ThreadPane key={loc.thread} sid={loc.thread} sheet={loc.pane === 'side'} />}
+        </section>
+      ) : (
+        <div className="contents" inert={list}>
+          <header className="relative z-[5] mt-[env(safe-area-inset-top)] flex h-12 flex-none items-center px-1">
+            <Button variant="ghost" className="text-muted-foreground size-11 [&_svg]:size-[1.125rem]" aria-label="Threads" onClick={() => surface.openPane('threads')}>
+              {I.side}
+            </Button>
+          </header>
+          <div className="relative min-h-0 flex-1">{ready && <PhoneHome />}</div>
+          {/* Being answered, a question has the screen: the rest steps back, and a tap on it leaves. */}
+          {need && <button type="button" aria-label="Not now" className="bg-background/70 animate-in fade-in-0 absolute inset-0 z-[6] duration-200" onClick={leave} />}
+          <Foot fade>{need ? <AnswerBox need={need} from={from} /> : <NewBox focus={loc.start} />}</Foot>
+        </div>
+      )}
+      {loc.result && (
+        <Suspense fallback={null}>
+          <Review key={loc.result} resultId={loc.result} />
+        </Suspense>
+      )}
+      <PhoneDrawer open={list} me={me} />
+      <PhoneRowMenu />
+      </div>
+    </PhoneContext.Provider>
+  )
+}
+
+// The question of home taken up in the box, while it is still open and not answered a moment ago.
+function useAnswering() {
+  const id = useReply((s) => s.need)
+  const held = useHeld((s) => s.held)
+  const row = useHome().needsYou.find((r) => r.kind === 'need' && r.id === id && !held.includes(heldKey('need', r.id)))
+  const need = useS((s) => (row ? s.rows.need.get(row.id) : undefined))
+  return { need, from: usePath(row?.threadId ?? '', row?.topId ?? '') }
+}
+
+const leave = () => {
+  useReply.setState({ need: null })
+  ;(document.activeElement as HTMLElement | null)?.blur()
+}
+
+function NewBox({ focus }: { focus: boolean }) {
+  const surface = useSurface()
+  const settings = useS((s) => s.startSettings)
+  return (
+    <Composer
+      draftKey="new"
+      placeholder="A question or a fix…"
+      // eslint-disable-next-line jsx-a11y/no-autofocus
+      autoFocus={focus}
+      // Started from New, the thread takes its place: back is where the person was before.
+      onSend={(text) => void surface.start(text, { open: true, draftKey: 'new', settings, replace: focus })}
+      tools={<SettingsPickers value={settings} onChange={(p) => surface.setStartSettings(p)} />}
+    />
+  )
+}
+
+// The box with a question over it, which it answers.
+function AnswerBox({ need, from }: { need: NeedRow; from: string }) {
+  const surface = useSurface()
+  const answer = useAnswerNeed()
+  const key = `need:${need.id}`
+  return (
+    <Composer
+      key={key}
+      draftKey={key}
+      placeholder="Answer…"
+      noFiles
+      above={
+        <section aria-label="Answering" data-tray="asks" className={cn(TRAY, 'max-h-[40dvh] overflow-y-auto overscroll-contain rounded-t-[15px] py-2.5 pr-12 pl-3.5')}>
+          <p className="text-muted-foreground text-meta truncate">{from}</p>
+          <div className="text-pretty break-words font-medium">
+            <Rich text={need.what} />
+          </div>
+          <Button variant="ghost" className="text-muted-foreground absolute top-0 right-0 size-11" aria-label="Not now" onClick={leave}>
+            <X />
+          </Button>
+        </section>
+      }
+      onSend={(text) => {
+        // Undone, it is being written again.
+        answer(need, { text, box: key }, () => useReply.setState({ need: need.id }))
+        surface.setDraft(key, '')
+        leave()
+      }}
+    />
+  )
+}
