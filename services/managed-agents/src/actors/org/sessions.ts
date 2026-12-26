@@ -33,9 +33,14 @@ import { isMember, ownsSession, reach, seesSession, visible } from "./who-may.js
 export const refusal = (code: string, status: number, message?: string, more: Record<string, unknown> = {}): Refusal => ({ ...more, ok: false, code, status, ...(message ? { message } : {}) });
 const notFound = (): Refusal => refusal("session_not_found", 404, "No such session.");
 
-/** The API's `Session` of a stored row: the feed's row less what only the feed carries; with `p`, whether it may change `access`. */
+/**
+ * The API's `Session` of a stored row: the feed's row less what only the feed carries, its thread as `parent` and
+ * the schedule's run it is as `run`; with `p`, whether it may change `access`. `parentSession` stays, for a runner
+ * that reads it.
+ */
 export function apiSession(sql: Sql, s: SessionRec, p?: Principal): SessionRow {
-  const { kind: _kind, version: _version, audience: _audience, ...session } = sessionRow(sql, s);
+  const { kind: _kind, version: _version, audience: _audience, runOf, ...row } = sessionRow(sql, s);
+  const session = { ...row, parent: s.parent_session, run: runOf };
   return (p ? { ...session, canManageAccess: managesAccess(p, s) } : session) as unknown as SessionRow;
 }
 
@@ -45,6 +50,8 @@ export function seen(sql: Sql, p: Principal): void {
   if (meta.org === null && p.org) sql.exec("UPDATE meta SET org = ? WHERE k = 1", p.org);
   // A Slack principal never says whether its member is an admin: it neither makes nor unmakes one.
   if (p.kind !== "member" || !p.subject.startsWith("usr_") || p.via === "slack") return;
+  // Back in the organization: what they own may run again (schedule-turns.ts).
+  sql.exec("DELETE FROM departed WHERE member = ?", p.subject);
   const admins = parse<string[]>(meta.admins, []);
   if (p.admin === admins.includes(p.subject)) return;
   const next = p.admin ? [...admins, p.subject] : admins.filter((a) => a !== p.subject);
@@ -103,7 +110,7 @@ function setAccess(tx: Tx, s: SessionRec, wanted: SessionAccess): void {
   tx.sql.exec("UPDATE session SET writers = ? WHERE id = ?", JSON.stringify(rows.writers), s.id);
   tx.stamp("session", s.id);
   if (rows.audience !== s.audience) {
-    const moves: [FeedTable, string][] = [["session", "id"], ["result", "session_id"], ["op", "session_id"], ["proposal", "target"], ["need", "session_id"], ["note", "session_id"], ["highlight", "session_id"], ["arrangement", "session_id"]];
+    const moves: [FeedTable, string][] = [["session", "id"], ["result", "session_id"], ["op", "session_id"], ["proposal", "target"], ["need", "session_id"], ["note", "session_id"], ["highlight", "session_id"], ["arrangement", "session_id"], ["schedule", "session_id"]];
     for (const [table, column] of moves) {
       const keys = FEED_TABLES[table] as readonly string[];
       const key = keys[keys.length - 1]!;

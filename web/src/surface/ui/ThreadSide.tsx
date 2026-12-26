@@ -19,13 +19,14 @@ import { TitleMk } from './Mark'
 import { MergeButton } from './MergeButton'
 import { DRAG } from './pane-classes'
 import { pullRef, resultDetail, resultTitle } from './result-text'
+import { ScheduleLine, SchedulePanel } from './Schedules'
 import { ResultIcon } from './ResultIcon'
 import { sideDrag } from './side-drag'
 import { Tip } from './Tip'
 
 // A thread page's side column (design 026 4.3): what waits on the person here and under it, the
-// threads under it with their state, and what it made, with its thing's Doc. A device or the Doc,
-// opened, shows in its place. On a phone it slides in from the right over the conversation, as the
+// threads under it with their state, its schedules, and what it made, with its thing's Doc. A device,
+// a schedule or the Doc, opened, shows in its place. On a phone it slides in from the right over the conversation, as the
 // list does from the left (phone/swipe.ts).
 
 const HEAD = 'text-muted-foreground px-2 pt-3 pb-1 text-xs font-medium phone:text-meta'
@@ -49,19 +50,21 @@ export function ThreadSide({
   const width = useS((s) => s.sideWidth)
   const shown = useS((s) => (s.device?.page === thread.id ? s.device.sid : null))
   const docOpen = useS((s) => s.doc === thread.id)
+  const openId = useS((s) => (s.schedule?.page === thread.id ? s.schedule.id : null))
+  const schedule = side.schedules.find((s) => s.id === openId)
   const all = useS((s) => s.rows.result)
   const deviceOf = useMemo(() => (shown ? [...all.values()].filter((r) => r.sessionId === shown) : null), [all, shown])
   const pane = useRef<HTMLDivElement>(null)
   usePaneFocus(pane, sheet)
   const openDevice = shown ? deviceOf?.filter((r) => r.type === 'device').pop() : undefined
   // A thread whose only side is its device shows the device, as before there were sections.
-  const alone = !side.needs.length && !side.under && !side.doc && side.made.every((m) => m.result.type === 'device')
+  const alone = !side.needs.length && !side.under && !side.doc && !side.schedules.length && side.made.every((m) => m.result.type === 'device')
   const device = openDevice ?? (alone ? side.device : null)
-  const view: 'device' | 'doc' | 'sections' = device ? 'device' : docOpen ? 'doc' : 'sections'
+  const view: 'device' | 'doc' | 'schedule' | 'sections' = device ? 'device' : docOpen ? 'doc' : schedule ? 'schedule' : 'sections'
   const back = view !== 'sections' && !alone
   // On a phone it is a dialog, which an `aside` cannot be.
   const Pane = phone ? 'div' : 'aside'
-  const close = () => (view === 'doc' ? surface.closeDoc() : surface.closeDevice())
+  const close = () => (view === 'doc' ? surface.closeDoc() : view === 'schedule' ? surface.closeSchedule() : surface.closeDevice())
 
   return (
     <>
@@ -127,7 +130,7 @@ export function ThreadSide({
             <ChevronLeft className="size-5 wide:hidden" />
           </Button>
           <span className={cn('flex min-w-0 flex-1 items-center gap-1.5 truncate px-1 font-medium', back && 'phone:pl-0')}>
-            {view === 'device' ? <DeviceLabel /> : view === 'doc' ? 'Doc' : thread.thing ? 'In this thing' : 'In this thread'}
+            {view === 'device' ? <DeviceLabel /> : view === 'doc' ? 'Doc' : view === 'schedule' ? 'Schedule' : thread.thing ? 'In this thing' : 'In this thread'}
           </span>
           <Tip
             label={
@@ -153,6 +156,8 @@ export function ThreadSide({
           <div className="flex min-h-0 flex-1 flex-col px-4">
             <DocView thread={thread} />
           </div>
+        ) : view === 'schedule' && schedule ? (
+          <SchedulePanel key={schedule.id} s={schedule} />
         ) : (
           <Sections thread={thread} side={side} />
         )}
@@ -213,6 +218,13 @@ function Sections({ thread, side }: { thread: ThreadView; side: SideOf }) {
             </Pressable>
           )}
           {doneOpen && under.done.map((t) => <Child key={t.id} t={t} />)}
+        </Section>
+      )}
+      {side.schedules.length > 0 && (
+        <Section title="Schedules">
+          {side.schedules.map((s) => (
+            <ScheduleLine key={s.id} s={s} className={ROW} />
+          ))}
         </Section>
       )}
       {(side.made.length > 0 || side.doc) && (

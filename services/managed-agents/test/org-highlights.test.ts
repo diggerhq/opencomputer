@@ -154,11 +154,11 @@ describe("a highlight follows its thread", () => {
 describe("the step that adds the table", () => {
   it("runs on a store from before it, and again by completeFolded, keeping what is there", async () => {
     await withOrg((sql) => {
-      seedThread(sql);
       migrate(sql, STEPS);
+      seedThread(sql);
       ok(send(sql, A, "highlight.set", mark(1)));
       completeFolded(sql);
       expect(marks(read(sql, A))).toHaveLength(1);
-    }, STEPS.slice(0, -1));
+    }, STEPS.slice(0, STEPS.findIndex((step) => step.name === "highlightTable")));
   });
 });

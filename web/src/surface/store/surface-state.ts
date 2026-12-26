@@ -116,6 +116,8 @@ export interface State extends Kept {
   device: { page: string; sid: string } | null
   // The page whose side column shows its thing's Doc, in place of its sections.
   doc: string | null
+  // The schedule shown in a thread page's side column, in place of its sections: the page's id and the schedule's.
+  schedule: { page: string; id: string } | null
   // A build newer than this page's is on the server: the shell reloads at the next quiet moment.
   stale: boolean
 }

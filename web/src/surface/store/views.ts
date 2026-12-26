@@ -6,6 +6,8 @@ import {
   type NoteRow,
   type ProposalRow,
   type ResultRow,
+  type ScheduleRow,
+  type ScheduleRun,
   type SessionRow,
 } from '@opencomputer/sdk/computer'
 import { headline } from './approval'
@@ -136,6 +138,7 @@ export function ixOf(rows: Rows): Ix {
     threads: rows.session.values(),
     needs: rows.need.values(),
     notes: rows.note.values(),
+    schedules: rows.schedule.values(),
     proposals: rows.proposal.values(),
     reads: rows.read.values(),
   })
@@ -322,6 +325,34 @@ export function placesView(rows: Rows, me: string, l: ListView, but: string | nu
   }
   for (const t of [...l.things, ...l.loose].sort((a, b) => b.session.lastActiveAt.localeCompare(a.session.lastActiveAt))) walk(t, false)
   return out
+}
+
+/** The schedules of one thread that are not ended, oldest first. */
+export const schedulesOf = (rows: Rows, sid: string): readonly ScheduleRow[] => (ixOf(rows).schedules.get(sid) ?? NONE) as unknown as readonly ScheduleRow[]
+
+const scheduled = new WeakMap<Rows, { me: string; view: ScheduleRow[] }>()
+
+// Scheduled (design 027 4.3): the person's schedules, the ones to look at first.
+export function scheduledView(rows: Rows, me: string): ScheduleRow[] {
+  const hit = scheduled.get(rows)
+  if (hit && hit.me === me) return hit.view
+  const view = derive.scheduledOf(ixOf(rows), me) as unknown as ScheduleRow[]
+  scheduled.set(rows, { me, view })
+  return view
+}
+
+// What a run reported, as its row says it: its thread's last note, else that thread's title.
+export function reportOf(rows: Rows, run: ScheduleRun | null): string | null {
+  const sid = run?.started?.sessionId
+  if (!run || !sid) return null
+  const from = Date.parse(run.createdAt)
+  const to = run.endedAt ? Date.parse(run.endedAt) : Infinity
+  let last: { what: string; at: number } | null = null
+  for (const n of rows.note.values()) {
+    const at = new Date(n.createdAt).getTime()
+    if (n.sessionId === sid && at >= from && at <= to && (!last || at >= last.at)) last = { what: n.what, at }
+  }
+  return last?.what ?? (sid === run.sessionId ? null : (rows.session.get(sid)?.title ?? null))
 }
 
 const homes = new WeakMap<Rows, { me: string; view: derive.HomeView }>()

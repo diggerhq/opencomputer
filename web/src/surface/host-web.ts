@@ -9,7 +9,7 @@ import { onPhone } from './phone/use-phone'
 
 // /<base> (home), /<base>/new, /<base>/t/<thread>?at=<seq>&call=<id>&q=<passage>, and old /<base>/k/<track> links; ?r=<result> over any of them.
 const pathOf = (l: Location) =>
-  l.thread ? `/t/${encodeURIComponent(l.thread)}` : l.track ? `/k/${encodeURIComponent(l.track)}` : l.start ? '/new' : ''
+  l.thread ? `/t/${encodeURIComponent(l.thread)}` : l.track ? `/k/${encodeURIComponent(l.track)}` : l.start ? '/new' : l.scheduled ? '/scheduled' : ''
 
 const PANES: Pane[] = ['threads', 'side', 'search']
 
@@ -50,6 +50,7 @@ export function urlLocation(base: string): Host['location'] {
       call: thread ? q.get('call') : null,
       q: Number.isFinite(at) ? q.get('q') : null,
       start: kind === 'new',
+      scheduled: kind === 'scheduled',
       result: q.get('r'),
       pane: PANES.find((p) => p === q.get('pane')) ?? null,
     }

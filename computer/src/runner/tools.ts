@@ -26,6 +26,7 @@ import type { CalvinTool } from './tool.js';
 import { docTools } from './doc-tools.js';
 import { pageTools } from './page-tools.js';
 import { reachTools } from './reach-tools.js';
+import { scheduleTools } from './schedule-tools.js';
 import { workTools } from './work-tools.js';
 
 export function calvinTools(cwd: () => string, hooks: SessionHooks, send: FileSender, card: CardSender): CalvinTool[] {
@@ -38,7 +39,7 @@ function listed(cwd: () => string, hooks: SessionHooks, send: FileSender, card: 
   return [
     sendFileTool(send),
     postCardTool(card),
-    ...(hooks.work ? [startThreadTool(cwd, hooks.work), ...threadTools(hooks.work), ...workTools(hooks.work), ...pageTools(hooks.work, hooks.page), ...reachTools(hooks.work), ...docTools(hooks.work)] : []),
+    ...(hooks.work ? [startThreadTool(cwd, hooks.work), ...threadTools(hooks.work), ...workTools(hooks.work), ...pageTools(hooks.work, hooks.page), ...reachTools(hooks.work), ...scheduleTools(hooks.work), ...docTools(hooks.work)] : []),
     ...(hooks.work ? [deviceTool(hooks.work, hooks.secrets && ((layer, vars) => hooks.secrets!.layer(layer, vars)))] : []),
     ...(hooks.checkout ? [checkoutTool(hooks.checkout, () => linkRepoSkills(cwd()))] : []),
     ...(hooks.depsAdd ? [depsAddTool(hooks.depsAdd)] : []),

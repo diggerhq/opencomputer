@@ -22,7 +22,7 @@
 import type { ApiEvent, Ask, SessionStatus, Steering, Subagent, SubagentStatus, Turn, TurnError, TurnStatus } from "../../api-objects/objects.js";
 import { actorOf, bool, int, normalizeAsk, normalizeSubagent, obj, personOf, str } from "./event-data.js";
 import type { FoldState, FoldStore, TurnRecord } from "./fold-state.js";
-import { SYSTEM_ACTOR } from "./system-actor.js";
+import { SYSTEM_ACTOR } from "../../api-objects/system-actor.js";
 import { addUsage, newTurn, publicTurn, turnSummary } from "./turns.js";
 import { truncateUtf8 } from "./utf8.js";
 

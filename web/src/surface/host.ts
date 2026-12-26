@@ -18,6 +18,8 @@ export type Location = {
   result: string | null
   // Home with its box focused (`/new`).
   start: boolean
+  // The person's schedules (`/scheduled`, design 027 4.3), in home's place.
+  scheduled: boolean
   // On a phone, what is over the place: the list of threads, what is in the open one, or search (`?pane=`).
   pane: Pane | null
 }
@@ -128,5 +130,6 @@ export const NOWHERE: Location = {
   q: null,
   result: null,
   start: false,
+  scheduled: false,
   pane: null,
 }

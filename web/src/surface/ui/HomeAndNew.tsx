@@ -13,7 +13,7 @@ const HALF =
 // open and holding the count of what waits; New is what to do there, so it never lights.
 export function HomeAndNew() {
   const surface = useSurface()
-  const home = useS((s) => !s.loc.thread)
+  const home = useS((s) => !s.loc.thread && !s.loc.scheduled)
   const needsYou = useList().needsYou
   return (
     <div className="bg-background mx-2 mb-2 flex h-9 flex-none overflow-hidden rounded-lg border">

@@ -28,6 +28,9 @@ export const EventId = Id('ev', 16);
 /** A session's surface (design 022 3.1): derived from the session, the kind and its key, so whoever accepts a message can name it. */
 export const SurfaceId = Id('sf', 16);
 export const CardId = Id('cd', 16);
+/** A schedule on a thread, and one run of it (design 027). */
+export const ScheduleId = Id('sch', 16);
+export const ScheduleRunId = Id('run', 16);
 export const Time = Schema.String.annotate({ description: 'ISO 8601, UTC, milliseconds', format: 'date-time' } as never);
 export const Seq = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
 export const Count = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
@@ -68,13 +71,15 @@ export const Turn = Schema.Struct({
   id: TurnId,
   sessionId: SessionId,
   status: TurnStatus,
-  /** `message`: a person's input; `subagent`: the harness started it on its own when a background subagent ended. */
-  trigger: open(['message', 'subagent']),
+  /** `message`: a person's input; `subagent`: the harness started it on its own when a background subagent ended; `schedule`: a schedule's run. */
+  trigger: open(['message', 'subagent', 'schedule']),
   /** Set when `trigger` is `subagent`. */
   subagentId: Schema.NullOr(SubagentId),
+  /** The run this turn is, when `trigger` is `schedule`; absent otherwise. */
+  runId: Schema.optionalKey(ScheduleRunId),
   ifBusy: open(['queue', 'steer', 'interrupt']),
-  input: NullString.annotate({ description: 'null when the turn was not started by a message (`trigger` other than `message`)' }),
-  author: Schema.NullOr(Actor).annotate({ description: 'null when `trigger` is `subagent`' }),
+  input: NullString.annotate({ description: 'null when nothing was sent (`trigger` `subagent`); a schedule\'s instruction when `trigger` is `schedule`' }),
+  author: Schema.NullOr(Actor).annotate({ description: 'null when no one sent it: `trigger` is `subagent` or `schedule`' }),
   steering: Schema.Array(Schema.Struct({ input: Schema.String, author: Actor, createdAt: Time })),
   createdAt: Time,
   startedAt: Schema.NullOr(Time),
@@ -258,6 +263,10 @@ export const Session = Schema.Struct({
   canManageAccess: Schema.optionalKey(Schema.Boolean),
   /** The surfaces connected to it, oldest first; `app` is always one. The hosted API's: it always sends it; absent (a computer's own answer) says nothing. */
   surfaces: Schema.optionalKey(Schema.Array(SessionSurface)),
+  /** The thread it is under, or null. The hosted API's: it always sends it; absent (a computer's own answer) says nothing. */
+  parent: Schema.optionalKey(Schema.NullOr(SessionId)),
+  /** The schedule's run it was started as, or null. Sent as `parent` is. */
+  run: Schema.optionalKey(Schema.NullOr(Schema.Struct({ scheduleId: ScheduleId, runId: ScheduleRunId }))),
   owner: Person,
   origin: Origin,
   settings: Settings,
@@ -325,6 +334,61 @@ export const Result = Schema.Struct({
   turn: Turn,
 }).annotate({ identifier: 'Result' });
 
+/** Exactly five fields; the timezone is said, never assumed. */
+const Cron = Schema.String.annotate({ description: 'A cron expression of exactly five fields' });
+const Timezone = Schema.String.annotate({ description: 'An IANA timezone, such as `Europe/London`' });
+export const ScheduleAt = Schema.Struct({ type: Schema.Literal('at'), at: Time }).annotate({ identifier: 'ScheduleAt' });
+export const ScheduleCron = Schema.Struct({ type: Schema.Literal('cron'), cron: Cron, timezone: Timezone }).annotate({ identifier: 'ScheduleCron' });
+
+/** When a schedule runs. `event` is read here and set in the app; readers ignore types they do not know. */
+export const ScheduleWhen = Schema.Union([
+  ScheduleAt,
+  ScheduleCron,
+  Schema.Struct({ type: open(['event']), event: open(['pull_request.merged', 'pull_request.closed']), resultId: Schema.String }),
+]).annotate({ identifier: 'ScheduleWhen' });
+
+/** `session`: each run is a new thread under the schedule's. `turn`: each run is a turn in the schedule's own thread. */
+export const ScheduleAction = Schema.Struct({ type: open(['session', 'turn']) }).annotate({ identifier: 'ScheduleAction' });
+
+/** One run of a schedule (design 027 8.1). `quiet`: it had nothing to say; `skipped` and `missed` never started. */
+export const ScheduleRun = Schema.Struct({
+  id: ScheduleRunId,
+  scheduleId: ScheduleId,
+  /** The schedule's thread; the run's own is `started.sessionId`. */
+  sessionId: SessionId,
+  status: open(['pending', 'running', 'quiet', 'reported', 'failed', 'skipped', 'missed']),
+  error: Schema.NullOr(Schema.Struct({ code: Schema.String, message: Schema.String })),
+  /** What it started; null when nothing was. `sessionId` null: that thread was deleted. */
+  started: Schema.NullOr(Schema.Struct({ sessionId: Schema.NullOr(SessionId), turnId: TurnId })),
+  scheduledAt: Schema.NullOr(Time).annotate({ description: 'The instant it was for; null when asked for by hand, or for an event' }),
+  manual: Schema.Boolean,
+  createdAt: Time,
+  startedAt: Schema.NullOr(Time),
+  endedAt: Schema.NullOr(Time),
+}).annotate({ identifier: 'ScheduleRun' });
+
+/** A thread's schedule (design 027 8.1): an instruction, when it runs, and what a run is. */
+export const Schedule = Schema.Struct({
+  id: ScheduleId,
+  sessionId: SessionId,
+  when: ScheduleWhen,
+  action: ScheduleAction,
+  /** The instruction, word for word. */
+  input: Schema.String,
+  /** `skip`: a slot that comes while a run is still going starts nothing. */
+  overlap: open(['skip', 'allow']),
+  endsAt: Schema.NullOr(Time).annotate({ description: 'No run is started at or after it' }),
+  status: open(['active', 'paused', 'ended']),
+  statusBy: Schema.NullOr(Actor),
+  statusReason: Schema.NullOr(open(['failures', 'unattended', 'owner_gone', 'done', 'fired', 'passed', 'undone'])).annotate({ description: 'Why the platform or a rule paused or ended it; null when a person or an agent did' }),
+  nextAt: Schema.NullOr(Time).annotate({ description: 'null when not active, and for an event' }),
+  lastRun: Schema.NullOr(ScheduleRun),
+  createdBy: Actor,
+  createdAt: Time,
+  updatedAt: Time,
+  endedAt: Schema.NullOr(Time),
+}).annotate({ identifier: 'Schedule' });
+
 /** The `error` of every failed response (errors.mdx); code-specific fields beside these. */
 export const ApiError = Schema.Struct({
   code: open([
@@ -335,6 +399,7 @@ export const ApiError = Schema.Struct({
     'queue_full', 'path_exists', 'feature_unavailable', 'computer_not_set_up', 'too_large',
     'upgrade_required', 'rate_limited', 'internal', 'computer_unavailable', 'unavailable', 'terminal_not_found',
     'too_far_behind', 'too_many_terminals', 'subagent_not_found', 'subagent_ended',
+    'schedule_not_found', 'run_not_found', 'schedule_ended', 'schedule_limit', 'too_frequent', 'too_deep', 'session_done', 'user_set', 'in_run', 'too_many_runs',
   ]),
   message: Schema.String,
   status: Schema.optionalKey(Schema.Int),

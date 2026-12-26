@@ -38,6 +38,7 @@ async function makeHost(fake: string | null, user: AuthUser): Promise<Host> {
     return demoHost({
       base: BASE,
       empty: fake === 'empty',
+      schedules: fake === 'schedules',
       long: fake === 'long' || fake === 'tools' ? fake : undefined,
     })
   }

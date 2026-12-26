@@ -105,4 +105,6 @@ export const MIGRATIONS: ((sql: Sql) => void)[] = [
     addColumn(sql, "inbox", "surface_id", "TEXT");
     sql.exec("CREATE TABLE IF NOT EXISTS surface (id TEXT PRIMARY KEY)");
   },
+  // Design 027 5.3: the turn an occurrence is of, so Org knows a schedule's run by its end.
+  (sql) => addColumn(sql, "occ_pending", "turn_id", "TEXT"),
 ];

@@ -45,7 +45,7 @@ const calm = () => !!document.querySelector('.surface[data-keyboard]') || matchM
 const moveOf = (from: Location, to: Location) => {
   if (from.pane === 'threads' || to.pane === 'threads') return null
   if (!!to.result !== !!from.result) return to.result ? 'push' : 'pop'
-  return to.thread ? (to.thread !== from.thread ? 'push' : null) : from.thread ? 'pop' : null
+  return to.thread ? (to.thread !== from.thread ? 'push' : null) : from.thread ? 'pop' : to.scheduled !== from.scheduled ? (to.scheduled ? 'push' : 'pop') : null
 }
 
 function follow(surface: Surface) {

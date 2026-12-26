@@ -12,7 +12,7 @@ import { cn } from '@/lib/utils'
 import { useList, useS, useSurface } from '../hooks'
 import { useIsPhone } from '../phone/context'
 import { PHONE } from '../phone/use-phone'
-import { threadView, underView, type ListView, type ThreadView } from '../store/views'
+import { scheduledView, threadView, underView, type ListView, type ThreadView } from '../store/views'
 import type { Rows } from '../store/rows'
 import { linked } from '../store/passage'
 import { Hint } from './Acts'
@@ -419,6 +419,24 @@ function LooseLabel() {
   )
 }
 
+// The way to Scheduled (design 027 4.3): a place, lit while it is open.
+function Scheduled({ n }: { n: number }) {
+  const surface = useSurface()
+  const on = useS((s) => s.loc.scheduled)
+  return (
+    <Pressable
+      data-nav="scheduled"
+      aria-current={on ? 'page' : undefined}
+      className={cn(FOLD, 'h-8 phone:h-11', on && 'bg-row-selected text-strong')}
+      style={{ paddingLeft: chevAt(1) }}
+      onClick={() => surface.openScheduled()}
+    >
+      <span className="-ml-0.5 flex [&_svg]:size-3.5">{I.clock}</span>
+      Scheduled <span className="text-faint tabular-nums">{n}</span>
+    </Pressable>
+  )
+}
+
 // The list as rows, in the order they are drawn.
 type Row =
   | { kind: 'sec'; key: string; label: string }
@@ -430,6 +448,7 @@ type Row =
   | { kind: 'fold'; key: string; what: 'earlier' | 'done'; n: number; open: boolean }
   | { kind: 'more'; key: string; n: number; what: 'earlier' | 'done' }
   | { kind: 'gap'; key: string }
+  | { kind: 'scheduled'; key: string; n: number }
 
 type Shown = {
   rows: Rows
@@ -472,6 +491,8 @@ function rowsOf(list: ListView, s: Shown): Row[] {
   for (const t of list.things) top(t)
   if (list.loose.length) rows.push({ kind: 'loose', key: 'sec:loose' })
   for (const t of list.loose) top(t, true)
+  const scheduled = scheduledView(s.rows, s.me).length
+  if (scheduled) rows.push({ kind: 'gap', key: 'gap:scheduled' }, { kind: 'scheduled', key: 'scheduled', n: scheduled })
   if (list.earlier.length + list.earlierMore + list.done.length + list.doneMore) rows.push({ kind: 'gap', key: 'gap' })
   const earlier = list.earlier.length + list.earlierMore
   if (earlier > 0) {
@@ -514,6 +535,7 @@ function sizeOf(r: Row): number {
     case 'top':
       return ((r.t.thing && r.t.under) || r.t.line ? 49 : phone ? 44 : 32) + (r.apart ? APART[phone ? 'phone' : 'wide'] : 0)
     case 'fold':
+    case 'scheduled':
       return phone ? 44 : 32
     default:
       return phone ? 44 : 28
@@ -663,6 +685,8 @@ export function List() {
             {r.what === 'earlier' ? 'Earlier' : 'Done'} · {r.n}
           </Pressable>
         )
+      case 'scheduled':
+        return <Scheduled n={r.n} />
       case 'more':
         return (
           <Pressable className={cn(FOLD, 'h-7')} style={{ paddingLeft: titleAt(1) }} onClick={() => void (r.what === 'earlier' ? surface.loadEarlier() : surface.loadDone())}>

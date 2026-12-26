@@ -110,10 +110,11 @@ The short form of a turn that ended, as a session's `lastTurn`. Read the full [T
 | `sessionId` | string | The session |
 | `status` | string | `queued`, `running`, `cancelling`, `completed`, `failed` or `cancelled`. `cancelling` is a running turn that has been [interrupted](/api/http/control#interrupt) and has not stopped yet. |
 | `ifBusy` | string | How it was sent: `queue`, `steer` or `interrupt` |
-| `trigger` | string | What started it: `message`, a message someone sent, or `subagent`, a background [subagent](#subagent) that ended. Claude Code starts a turn on its own to read the result. |
+| `trigger` | string | What started it: `message`, a message someone sent, `subagent`, a background [subagent](#subagent) that ended (Claude Code starts a turn on its own to read the result), or `schedule`, a run of a schedule on the session. |
+| `runId` | string | The schedule's run, when `trigger` is `schedule`. Absent otherwise |
 | `subagentId` | string or null | The subagent, when `trigger` is `subagent` |
-| `input` | string or null | The message, exactly as sent. `null` when `trigger` is not `message`. |
-| `author` | [Actor](#actor) or null | Who sent it. `null` when `trigger` is `subagent`. |
+| `input` | string or null | The message, exactly as sent. The instruction when `trigger` is `schedule`; `null` when it is `subagent`. |
+| `author` | [Actor](#actor) or null | Who sent it. `null` when `trigger` is not `message`. |
 | `steering` | array | Messages steered into this turn while it ran: `{ input, author, createdAt }` |
 | `createdAt` | string | When its message was accepted |
 | `startedAt` | string or null | When the agent began it. `null` while `queued`, and for a queued turn that was cancelled. |

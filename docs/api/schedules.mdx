@@ -1,0 +1,97 @@
+---
+title: "Schedules"
+description: "A schedule on a session runs an instruction once or repeatedly, in a new session under it or as a turn in it, whether or not anyone is connected"
+---
+
+In a thread, ask for it: "check this every weekday at 9, only tell me if something changed". The agent sets the schedule with its [`schedule`](/reference/agent-tools#work-tools) tool. In the app it shows under **Schedules** beside the thread, where a person can change it, pause it, run it now or stop it, and all of them are under **Scheduled**.
+
+A schedule's id is `sch_` followed by 16 characters, a run's is `run_` followed by 16. Fields of the `Schedule` and `ScheduleRun` objects: [API schema](/reference/api-schema#objects). For schedules defined in an agent project's code, see [Serverless Agents: Schedules](/agents/schedules).
+
+## Create
+
+`schedules.create` (`POST /sessions/{id}/schedules`):
+
+```json
+{
+  "when": {"type": "cron", "cron": "0 9 * * 1-5", "timezone": "Europe/London"},
+  "action": {"type": "session"},
+  "input": "Read the pricing page. Compare it with the Doc. Tell me only if a price or a plan changed."
+}
+```
+
+| Field | Values |
+| --- | --- |
+| `when` | `{"type": "at", "at": "<instant>"}`: once, in the future. `{"type": "cron", "cron", "timezone"}`: five fields and an IANA timezone, both required, with at least 15 minutes between slots |
+| `action` | `{"type": "session"}`: each run is a new session under this one. `{"type": "turn"}`: each run is a turn in this session |
+| `input` | The instruction for each run, 1 to 10,000 characters. A run in a new session knows only this, so write it to stand by itself |
+| `overlap` | When a slot comes and the last run has not ended: `skip` (default) records it as `skipped`; `allow` starts another, up to 3 at a time |
+| `endsAt` | No run starts at or after it. `null`, the default: no end |
+
+The result is the `schedule`, with `nextAt`, its next time. A schedule set by the agent in the app may also have `when.type` of `event`: once, when a pull request the session made is merged or closed. It can be read here, not created.
+
+A clock change moves no slot: 9:00 stays 9:00 in the schedule's timezone. A time that the change skips runs an hour later that day.
+
+## Read, change and end
+
+| Method | What it does |
+| --- | --- |
+| `schedules.list` (`GET /sessions/{id}/schedules`) | A session's schedules, the next to run first |
+| `schedules.listAll` (`GET /schedules`) | The schedules of every session you can see. `owner` keeps one person's |
+| `schedules.get` (`GET /sessions/{id}/schedules/{scheduleId}`) | One schedule |
+| `schedules.update` (`PATCH /sessions/{id}/schedules/{scheduleId}`) | Changes any field above, or `status`: `paused` or `active` |
+| `schedules.end` (`POST /sessions/{id}/schedules/{scheduleId}/end`) | Ends it for good. Its runs stay readable |
+
+Both lists leave out ended schedules unless `status` asks for them (`status=active,paused,ended`). `limit` is 1 to 100, default 50; pass `nextCursor` back as `cursor`.
+
+A schedule made active again takes its next time from now. Slots that passed while it was paused are not made up.
+
+| `statusReason` | The schedule was paused or ended because |
+| --- | --- |
+| `failures` | Its last 3 runs failed. The session asks the person what to do |
+| `unattended` | It had taken 30 turns in the session with no person writing there |
+| `owner_gone` | The session's owner left the organization |
+| `done` | The session was marked done |
+| `fired`, `passed` | Its one time came, or its end or its time passed |
+| `undone` | Setting it was undone |
+
+It is `null` when a person or an agent paused or ended it; `statusBy` says who.
+
+## Runs
+
+`schedules.runs.create` (`POST /sessions/{id}/schedules/{scheduleId}/runs`) runs a schedule now, also when it is paused, and does not move its next time. At most 3 runs of a schedule are under way at once. `schedules.runs.list` lists runs, newest first; `schedules.runs.get` reads one.
+
+| `status` | Meaning |
+| --- | --- |
+| `pending`, `running` | Not ended yet |
+| `quiet` | Ended with nothing to report. A session it started is closed, and nobody is told |
+| `reported` | Ended with something for a person: a result, a question or a note |
+| `failed` | Did not finish. `error` has a `code` and a `message` |
+| `skipped` | Not started, since the run before had not ended, or 3 were running with `allow` |
+| `missed` | Not started: several times had come before the platform could act on them, and only the latest was run |
+
+`started` names what the run started: the `sessionId` and the `turnId`. The turn has `trigger: "schedule"`, the `runId` and no `author`, and its `input` is the instruction. A session started by a run has `run` (`scheduleId`, `runId`) and `parent`, the schedule's session. It has the same owner, access and secrets as the schedule's session.
+
+A run stops counting as running after 24 hours and ends as `failed`.
+
+## Who may do what
+
+Whoever can see the session reads its schedules with `sessions:read`; whoever may write to it changes them with `sessions:write`. The session's agent may set schedules on its own session. It may pause or end one that a person set or changed, but not change it. The agent of a run cannot set schedules; it can pause or end the one that started it.
+
+| Error | Cause |
+| --- | --- |
+| `400 invalid_request` | `field` names it: a cron expression that is not five fields, an unknown timezone, a time in the past |
+| `400 too_frequent` | Less than 15 minutes between slots |
+| `404 schedule_not_found`, `run_not_found` | No such schedule or run on this session |
+| `409 schedule_limit` | The session has 10 schedules that have not ended, or its owner 50 |
+| `409 too_deep` | `action` is `session` and the session is already as deep under others as sessions go |
+| `409 session_done` | The session is done |
+| `409 schedule_ended` | The schedule has ended |
+| `409 user_set` | An agent changing what a person set, or running or resuming what a person paused |
+| `409 in_run` | The agent of a run setting a schedule |
+| `409 too_many_runs` | Running it now while 3 of its runs have not ended |
+
+## Follow
+
+On [Live](/api/live), `feed` with the kind `schedule` pushes a `Schedule` each time it changes. A run that starts or ends changes `lastRun`; read `schedules.runs.list` for the rest.
+
+{/* Sources: computer/schema/computer-api.v1.json (Schedule, ScheduleRun, schedules.*); services/managed-agents/src/actors/org/schedules.ts, schedule-result.ts, mutations/schedule.ts and limits.ts; services/managed-agents/src/http/api (schedule routes); computer/src/runner/schedule-tools.ts */}
