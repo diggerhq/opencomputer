@@ -95,12 +95,12 @@ export function AskBlock({ ask }: { ask: Ask }) {
   )
 }
 
-/** An approval's answers: Allow, Always allow when the call can be remembered, Don't allow; a plan's own three. */
+/** An approval's answers: Allow, Always allow when the call can be remembered, Don't allow; a plan's own. */
 export function ApprovalActs({ ask }: { ask: Ask }) {
   const surface = useSurface()
   const plan = isPlan(ask)
   const a = ask.approval?.alwaysAllows
-  const always = !plan && typeof a === 'string' && a ? a : null
+  const always = typeof a === 'string' && a ? a : null
   const phone = useIsPhone()
   // A phone's answer waits a moment for its Undo.
   const answer = useAnswer()
@@ -112,11 +112,14 @@ export function ApprovalActs({ ask }: { ask: Ask }) {
   if (plan)
     return (
       <>
-        <Choice lead onClick={() => decide('always', 'Approve')}>
-          Approve, accept edits
-        </Choice>
-        <Choice onClick={() => decide('allow', 'Approve')}>
-          Approve, ask before edits
+        {/* Without `alwaysAllows` the thread goes back to not asking, so there is one way to approve. */}
+        {always && (
+          <Choice lead onClick={() => decide('always', 'Approve')}>
+            Approve, accept edits
+          </Choice>
+        )}
+        <Choice lead={!always} onClick={() => decide('allow', 'Approve')}>
+          {always ? 'Approve, ask before edits' : 'Approve'}
         </Choice>
         <Choice onClick={() => decide('deny', 'Keep planning')}>Keep planning</Choice>
       </>

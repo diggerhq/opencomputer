@@ -60,9 +60,12 @@ The Codex harness turns Codex's own sandbox off (`danger-full-access`) in both o
 | Set by | Mode |
 | --- | --- |
 | `!mode <argument>` | The named mode. Applies at once, including to a running turn. |
+| "Approve" on a plan | `bypassPermissions`, the mode before the plan |
 | "Approve · auto-accept edits" on a plan | `acceptEdits` |
+| "Approve · ask before edits" on a plan | `default` |
 
-- The mode survives a runner restart and idle exit.
+- The mode survives a runner restart and idle exit. The mode before a plan does not: a plan approved after one offers the two "Approve ·" answers.
+- The agent cannot change its own mode.
 - Anyone whose messages are delivered to the session can change it (see [Shared threads](/slack/shared-threads#who-can-steer)).
 - The turn footer and `!status` show the mode only when it is not `bypassPermissions`.
 

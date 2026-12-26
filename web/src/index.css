@@ -55,8 +55,8 @@
 }
 
 @custom-variant dark (&:is(.dark *));
-/* The work surface's phone layout, and all the rest. The width is `PHONE` in surface/phone/use-phone.ts:
-   what is written here, below and in index.html is a copy of it (use-phone.test.ts). */
+/* The work surface's phone layout, and all the rest. The width is `PHONE` in surface/phone/use-phone.ts;
+   what is written here, below and in index.html is a copy of it, to be changed with it. */
 @custom-variant phone (@media (max-width: 700px));
 @custom-variant wide (@media not all and (max-width: 700px));
 

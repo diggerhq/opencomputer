@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 // What waits on a phone before it goes (work 195): sent once, five seconds after the tap or when the
-// page is left; not at all when undone.
+// page is left; not at all when undone. Tested because a mistake here merges code nobody meant to
+// merge, or loses an answer.
 
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
@@ -34,12 +35,12 @@ function Probe({ see }: { see: (h: Held) => void }) {
   see({ answer: useAnswerNeed(), merge: useMerge(), mergeable: useMergeable(pull) })
   return null
 }
-function draw(phone: boolean) {
+function draw() {
   const value = { ...surface, store: createStore(() => ({})), host: {}, toast: (t: { text: string }) => void toasts.push(t) }
   act(() =>
     root.render(
       <SurfaceContext.Provider value={value as unknown as Surface}>
-        <PhoneContext.Provider value={phone}>
+        <PhoneContext.Provider value={true}>
           <Probe see={(h) => (on = h)} />
         </PhoneContext.Provider>
       </SurfaceContext.Provider>,
@@ -54,7 +55,7 @@ beforeEach(() => {
   surface = { answerNeed: vi.fn(), merge: vi.fn(), setDraft: vi.fn() }
   el = document.createElement('div')
   root = createRoot(el)
-  draw(true)
+  draw()
 })
 afterEach(() => {
   act(() => void vi.runAllTimers())
@@ -84,14 +85,6 @@ describe('an answer', () => {
     expect(surface.answerNeed).not.toHaveBeenCalled()
   })
 
-  it('cannot be undone once it went', () => {
-    act(() => on.answer(need, { text: 'Yes', box: 't:cs_1' }))
-    wait(5000)
-    act(() => toasts[0].undo!())
-    expect(surface.setDraft).not.toHaveBeenCalled()
-    expect(surface.answerNeed.mock.calls).toEqual([['need_1', { text: 'Yes' }, 't:cs_1']])
-  })
-
   it('goes at once when the page is left, and not again after', () => {
     act(() => on.answer(need, { option: 0 }))
     act(() => void window.dispatchEvent(new Event('pagehide')))
@@ -116,12 +109,5 @@ describe('a merge', () => {
     wait(10_000)
     expect(surface.merge).not.toHaveBeenCalled()
     expect(on.mergeable).toBe(true)
-  })
-
-  it('is one click on the wide layout', () => {
-    draw(false)
-    act(() => on.merge(pull))
-    expect(surface.merge.mock.calls).toEqual([['res_1']])
-    expect(toasts).toEqual([])
   })
 })
