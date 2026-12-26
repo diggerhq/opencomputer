@@ -8,6 +8,7 @@ import {
   type RefObject,
 } from 'react'
 import { useQuery } from '@tanstack/react-query'
+import { ChevronLeft } from 'lucide-react'
 import {
   parsePatchFiles,
   type FileDiffMetadata,
@@ -22,11 +23,15 @@ import {
   type ReviewEye,
 } from '@opencomputer/sdk/computer'
 import { useS, useSurface, useThread } from '../hooks'
+import { useIsPhone } from '../phone/context'
+import { goBack } from '../phone/nav'
 import { Button } from '@/components/ui/button'
+import { Pressable } from '@/components/ui/pressable'
 import { Kbd } from '@/components/ui/kbd'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import { useTheme } from '@/hooks/useTheme'
 import { cn } from '@/lib/utils'
+import { ImageStage } from './Attachments'
 import { I } from './icons'
 import { HD, LEFT } from './pane-classes'
 import { mergeable } from '../store/pulls'
@@ -40,7 +45,6 @@ import {
 } from './sent-file'
 import { Mk } from './Mark'
 import { Rich } from './Rich'
-import { ImageView } from './ImageView'
 
 // ---- the diff as GitHub sends it, parsed and drawn by @pierre/diffs ----
 
@@ -358,7 +362,7 @@ function FileSnip({
       className="bg-card ring-border mb-3 overflow-clip rounded-xl ring-1"
       data-path={file.path}
     >
-      <button
+      <Pressable
         className="bg-sidebar text-muted-foreground hover:text-foreground border-border/60 flex w-full gap-2.5 border-b px-3 py-2 text-left font-mono text-xs tabular-nums transition-colors"
         title="Open in the full diff"
         onClick={() => toFull(file.path)}
@@ -369,7 +373,7 @@ function FileSnip({
         </span>
         {file.tag && <span className="text-faint flex-none">{file.tag}</span>}
         <Pm add={file.add} del={file.del} a="ml-auto" />
-      </button>
+      </Pressable>
       {file.meta.hunks.length > 0 ? (
         <Diff meta={shown} />
       ) : (
@@ -378,20 +382,21 @@ function FileSnip({
         </p>
       )}
       {head && (
-        <Button
-          variant="ghost"
-          size="sm"
-          className={cn(
-            'text-muted-foreground text-meta w-full justify-start gap-2 rounded-none border-t px-3 font-normal [&_svg]:transition-transform',
-            !all && '[&_svg]:-rotate-90',
-          )}
-          onClick={() => setAll(!all)}
-        >
-          {I.chev}
-          {all
-            ? 'Show the opening only'
-            : `Show the rest of this file · ${nf(more)} more ${more === 1 ? 'line' : 'lines'}`}
-        </Button>
+        <div className="border-t">
+          <Button
+            variant="ghost"
+            size="sm"
+            tone="muted"
+            shape="flush"
+            className={cn('w-full justify-start gap-2 [&_svg]:transition-transform', !all && '[&_svg]:-rotate-90')}
+            onClick={() => setAll(!all)}
+          >
+            {I.chev}
+            {all
+              ? 'Show the opening only'
+              : `Show the rest of this file · ${nf(more)} more ${more === 1 ? 'line' : 'lines'}`}
+          </Button>
+        </div>
       )}
     </div>
   )
@@ -417,7 +422,7 @@ function PartFiles({
         <Button
           variant="ghost"
           size="sm"
-          className="text-muted-foreground text-meta gap-2 px-2 font-normal [&_svg]:-rotate-90"
+          className="gap-2 [&_svg]:-rotate-90"
           onClick={() => setAll(true)}
         >
           {I.chev}
@@ -465,7 +470,7 @@ function ExcerptCard({
       className="bg-card ring-border mb-3 overflow-clip rounded-xl ring-1"
       data-excerpt={x.path}
     >
-      <button
+      <Pressable
         className="bg-sidebar text-muted-foreground hover:text-foreground border-border/60 flex w-full flex-col gap-0.5 border-b px-3 py-2 text-left text-xs transition-colors"
         title="Open in the full diff"
         onClick={() => toFull(x.path)}
@@ -481,7 +486,7 @@ function ExcerptCard({
             <Rich text={x.why} />
           </span>
         )}
-      </button>
+      </Pressable>
       {meta ? (
         <Diff meta={meta} lines={lines} />
       ) : (
@@ -511,7 +516,7 @@ function FileList({
       {shown.map((f) => {
         const note = part.notes.get(f.path)
         return (
-          <button
+          <Pressable
             className="hover:bg-accent border-border/60 flex w-full flex-col gap-0.5 border-b px-3 py-1.5 text-left transition-colors last:border-b-0"
             data-path={f.path}
             key={f.path}
@@ -528,14 +533,15 @@ function FileList({
                 <Rich text={note} />
               </span>
             )}
-          </button>
+          </Pressable>
         )
       })}
       {part.files.length > shown.length && (
         <Button
           variant="ghost"
           size="sm"
-          className="text-muted-foreground text-meta w-full justify-start gap-2 rounded-none px-3 font-normal [&_svg]:-rotate-90"
+          shape="flush"
+          className="w-full justify-start gap-2 [&_svg]:-rotate-90"
           onClick={() => setAll(true)}
         >
           {I.chev}
@@ -609,9 +615,9 @@ function Summary({
   return (
     <div className="flex min-h-0 flex-1">
       {named && (
-        <div className="bg-sidebar w-[320px] flex-none cursor-default overflow-y-auto border-r px-2 py-4 select-none max-[1100px]:w-[240px] max-[700px]:hidden">
+        <div className="bg-sidebar w-[320px] flex-none cursor-default overflow-y-auto border-r px-2 py-4 select-none max-[1100px]:w-[240px] phone:hidden">
           {parts.map((p, i) => (
-            <button
+            <Pressable
               className={cn(
                 'focus-visible:bg-accent active:bg-row-selected flex w-full gap-2 rounded-md p-2 text-left leading-snug transition-colors outline-none',
                 i === cur
@@ -633,24 +639,24 @@ function Summary({
                 <span className="mt-1.5 flex h-[3px] w-full gap-0.5">
                   {p.add > 0 && (
                     <i
-                      className="bg-status-running rounded-[2px] opacity-70"
+                      className="bg-status-running rounded-xs opacity-70"
                       style={{ width: `${Math.max(3, (p.add / max) * 100)}%` }}
                     />
                   )}
                   {p.del > 0 && (
                     <b
-                      className="bg-status-error rounded-[2px] opacity-70"
+                      className="bg-status-error rounded-xs opacity-70"
                       style={{ width: `${Math.max(3, (p.del / max) * 100)}%` }}
                     />
                   )}
                 </span>
               </span>
-            </button>
+            </Pressable>
           ))}
         </div>
       )}
       <Pane scrollerRef={scroller} onScroll={act}>
-        <article className="mx-auto max-w-[860px] px-8 pt-10 pb-[40vh] max-[700px]:px-4 max-[700px]:pt-6">
+        <article className="mx-auto max-w-[860px] px-8 pt-10 pb-[40vh] phone:px-4 phone:pt-6">
           {review ? (
             <h2 className="mb-3 text-2xl leading-snug font-semibold tracking-tight text-balance">
               <Rich text={heading} />
@@ -669,7 +675,7 @@ function Summary({
                 worth your eye
               </b>
               {eyes.map(({ e, i }, k) => (
-                <button
+                <Pressable
                   className="hover:bg-accent focus-visible:bg-accent active:bg-row-selected mt-2 -ml-1 flex w-full items-baseline gap-2.5 rounded-md px-1 py-0.5 text-left transition-colors outline-none"
                   key={k}
                   title={e.path ? 'Open in the full diff' : undefined}
@@ -690,7 +696,7 @@ function Summary({
                       {i + 1}
                     </span>
                   )}
-                </button>
+                </Pressable>
               ))}
             </div>
           )}
@@ -768,12 +774,12 @@ function Summary({
           {parts.some((p) => p.files.length > 0) && (
             <p className="text-muted-foreground mt-14 ml-6">
               That is everything in {title}.{' '}
-              <button
+              <Pressable
                 className="text-foreground hover:decoration-muted-foreground/70 underline underline-offset-2"
                 onClick={() => toFull()}
               >
                 Read the full diff
-              </button>{' '}
+              </Pressable>{' '}
               if you want every line.
             </p>
           )}
@@ -850,7 +856,7 @@ function Full({ parts, resultId }: { parts: Part[]; resultId: string }) {
   return (
     <div className="flex min-h-0 flex-1">
       <div
-        className="bg-sidebar relative w-[320px] flex-none cursor-default [scrollbar-width:none] overflow-y-auto border-r px-2 pb-[60vh] select-none max-[1100px]:w-[260px] max-[700px]:hidden"
+        className="bg-sidebar relative w-[320px] flex-none cursor-default [scrollbar-width:none] overflow-y-auto border-r px-2 pb-[60vh] select-none max-[1100px]:w-[260px] phone:hidden"
         ref={list}
       >
         {parts.map((p, i) => (
@@ -862,7 +868,7 @@ function Full({ parts, resultId }: { parts: Part[]; resultId: string }) {
               </div>
             )}
             {p.files.map((f) => (
-              <button
+              <Pressable
                 className={cn(
                   'focus-visible:bg-accent block w-full rounded-md px-2 py-[5px] text-left transition-[opacity,background-color] outline-none',
                   f.path === cur
@@ -885,13 +891,13 @@ function Full({ parts, resultId }: { parts: Part[]; resultId: string }) {
                     d="min-w-[4ch] text-right"
                   />
                 </span>
-              </button>
+              </Pressable>
             ))}
           </div>
         ))}
       </div>
       <Pane scrollerRef={code} onScroll={act}>
-        <div className="px-6 pt-4 pb-[60vh] max-[700px]:px-4">
+        <div className="px-6 pt-4 pb-[60vh] phone:px-4">
           {parts.map((p, i) => [
             p.title && (
               <div
@@ -936,6 +942,7 @@ function Head({
   children?: ReactNode
 }) {
   const surface = useSurface()
+  const phone = useIsPhone()
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
       if (e.key !== 'Escape' || e.defaultPrevented) return
@@ -948,12 +955,21 @@ function Head({
     window.addEventListener('keydown', key)
     return () => window.removeEventListener('keydown', key)
   }, [surface])
+  if (phone)
+    return (
+      <div className="flex h-12 flex-none items-center pr-2 pl-1 whitespace-nowrap select-none">
+        <Button variant="ghost" size="icon-touch" aria-label="Back" onClick={() => goBack(surface)}>
+          <ChevronLeft className="size-5" />
+        </Button>
+        {children}
+      </div>
+    )
   return (
-    <div className={cn(HD, LEFT, 'max-[700px]:gap-1')}>
+    <div className={cn(HD, LEFT)}>
       <Button
         variant="ghost"
         size="sm"
-        className="text-muted-foreground text-meta -ml-2 min-w-0 gap-1.5 font-normal"
+        className="-ml-2.5 min-w-0 gap-1.5"
         onClick={() => surface.closeResult()}
       >
         {I.back}
@@ -969,11 +985,31 @@ const isHttp = (ref: string) => /^https?:\/\//.test(ref)
 
 // The header's pieces.
 const SUB =
-  'text-muted-foreground min-w-0 overflow-hidden text-meta text-ellipsis select-text max-[700px]:hidden'
+  'text-muted-foreground min-w-0 overflow-hidden text-meta text-ellipsis select-text phone:hidden'
 const SEG =
-  'text-muted-foreground h-6 gap-1.5 rounded-sm px-2.5 text-meta font-normal hover:bg-transparent hover:text-foreground data-[state=on]:bg-card data-[state=on]:text-foreground data-[state=on]:shadow-sm'
-// The last button keeps 8px from the edge, but not on a phone.
-const BTN = 'text-meta last:mr-2 max-[700px]:last:mr-0'
+  'relative text-muted-foreground h-6 gap-1.5 rounded-sm px-2.5 text-meta font-normal phone:after:absolute phone:after:-inset-y-2.5 phone:after:inset-x-0 hover:bg-transparent hover:text-foreground data-[state=on]:bg-card data-[state=on]:text-foreground data-[state=on]:shadow-control'
+// The last button keeps 8px from the edge.
+const BTN = 'last:mr-2'
+
+// The way to the thing itself, outside the app; on a phone its icon says so.
+function Out({ label, icon = I.out, onClick, ...a }: { label: string; icon?: ReactNode; onClick?: () => void; href?: string; download?: string }) {
+  const phone = useIsPhone()
+  const shown = phone ? icon : label
+  return (
+    <Button
+      variant={phone ? 'ghost' : 'outline'}
+      size={phone ? 'icon-touch' : 'sm'}
+      className={phone ? '[&_svg]:size-4' : cn(BTN, 'ml-3')}
+      aria-label={phone ? label : undefined}
+      onClick={onClick}
+      // Space presses the button; to the page it would close the result (keys.ts).
+      onKeyDown={onClick && ((e) => e.key === ' ' && e.stopPropagation())}
+      asChild={!!a.href}
+    >
+      {a.href ? <a {...a}>{shown}</a> : shown}
+    </Button>
+  )
+}
 
 function Changes({ result }: { result: ResultRow }) {
   const surface = useSurface()
@@ -985,6 +1021,8 @@ function Changes({ result }: { result: ResultRow }) {
   const title = resultTitle(result)
   const state = pullState(result)
   const merge = mergeable(result)
+  // A phone has room for the way through it and Merge; the rest is said in the summary.
+  const phone = useIsPhone()
 
   return (
     <>
@@ -1011,7 +1049,7 @@ function Changes({ result }: { result: ResultRow }) {
             onClick={() => surface.setReviewMode('full')}
           >
             Full diff
-            <Kbd className="bg-transparent max-[700px]:hidden">⌘⇧F</Kbd>
+            <Kbd className="phone:hidden">⌘⇧F</Kbd>
           </ToggleGroupItem>
         </ToggleGroup>
         <span className="flex-1" />
@@ -1024,22 +1062,19 @@ function Changes({ result }: { result: ResultRow }) {
             <span className="text-status-error">−{nf(h.diff.del)}</span>
           </span>
         )}
-        {isHttp(result.ref) && (
-          <Button
-            variant="outline"
-            size="sm"
-            className={cn(BTN, 'ml-3')}
-            onClick={() => surface.openExternal(result.ref)}
-          >
-            Open on GitHub
-          </Button>
-        )}
+        {isHttp(result.ref) && <Out label="Open on GitHub" onClick={() => surface.openExternal(result.ref)} />}
         {/* Merging is its own act, not Done: offered first, as in the thread pane. */}
-        <MergeButton result={result} variant="default" size="sm" className={cn(BTN, 'ml-2')} />
-        {thread && !thread.done && (
+        <MergeButton
+          result={result}
+          variant="secondary"
+          size="sm"
+          phone="act"
+          className={phone ? 'mr-1' : cn(BTN, 'ml-2')}
+        />
+        {!phone && thread && !thread.done && (
           <Button
             size="sm"
-            variant={merge ? 'outline' : 'default'}
+            variant={merge ? 'outline' : 'secondary'}
             className={cn(BTN, 'ml-2')}
             onClick={() => {
               // A21: done without leaving the review first; lands on the thread.
@@ -1048,7 +1083,7 @@ function Changes({ result }: { result: ResultRow }) {
             }}
           >
             Done
-            <Kbd className="bg-primary-foreground/20 text-primary-foreground/80 ml-0.5 max-[1100px]:hidden">
+            <Kbd className="ml-0.5 max-[1100px]:hidden">
               ⌘E
             </Kbd>
           </Button>
@@ -1098,16 +1133,7 @@ function Site({ result }: { result: ResultRow }) {
           </span>
         </div>
         <span className="flex-1" />
-        {ok && (
-          <Button
-            variant="outline"
-            size="sm"
-            className={cn(BTN, 'ml-3')}
-            onClick={() => surface.openExternal(result.ref)}
-          >
-            Open in browser
-          </Button>
-        )}
+        {ok && <Out label="Open in browser" onClick={() => surface.openExternal(result.ref)} />}
       </Head>
       {ok && surface.host.platform === 'web' && (
         <iframe
@@ -1137,34 +1163,31 @@ function SentFile({ result }: { result: ResultRow }) {
   const html = file.data ? isHtmlFile(result.ref, file.data.text) : false
   const text = file.data?.text ?? null
   const url = file.data?.url ?? null
-  const image =
-    !file.isError && !!url && !!file.data?.blob.type.startsWith('image/')
+  const image = !file.isError && !!url && !!file.data?.blob.type.startsWith('image/')
+  // At its actual size, and whether it can be: one drawn smaller than it is.
+  const [zoom, setZoom] = useState(false)
+  const [larger, setLarger] = useState(false)
+  const phone = useIsPhone()
   return (
     <>
       <Head back={thread?.title}>
-        <span className="flex-1" />
-        <span className={cn(SUB, 'shrink-[99]')}>{name}</span>
-        {url && (
-          <Button
-            variant="outline"
-            size="sm"
-            className={cn(BTN, 'ml-3')}
-            asChild
-          >
-            <a href={url} download={result.ref.split('/').pop()}>
-              Download
-            </a>
-          </Button>
+        {phone ? (
+          <h1 className="text-strong text-reading min-w-0 flex-1 truncate font-medium">{name}</h1>
+        ) : (
+          <>
+            <span className="flex-1" />
+            <span className={cn(SUB, 'shrink-[99]')}>{name}</span>
+          </>
         )}
+        {image && (zoom || larger) && (
+          <Out label={zoom ? 'Fit to window' : 'Actual size'} icon={zoom ? I.zoomOut : I.zoomIn} onClick={() => setZoom(!zoom)} />
+        )}
+        {url && <Out label="Download" icon={I.download} href={url} download={result.ref.split('/').pop()} />}
       </Head>
       <div
         className={cn(
           'flex min-h-0 flex-1',
-          html
-            ? 'flex-col'
-            : image
-              ? ''
-              : 'items-center justify-center overflow-auto p-6',
+          html ? 'flex-col' : !image && 'items-center justify-center overflow-auto p-6',
         )}
       >
         {file.isError ? (
@@ -1174,10 +1197,8 @@ function SentFile({ result }: { result: ResultRow }) {
             error={file.error}
             onRetry={() => void file.refetch()}
           />
-        ) : !file.data || !url ? null : file.data.blob.type.startsWith(
-            'image/',
-          ) ? (
-          <ImageView src={url} alt={name} className="min-w-0 flex-1 p-4" />
+        ) : !file.data || !url ? null : image ? (
+          <ImageStage src={url} alt={name} className="p-6" zoom={zoom} onZoom={setZoom} onLarger={setLarger} />
         ) : html && text !== null ? (
           // A document of its own, with no scripts and no access to this page.
           <iframe
@@ -1237,10 +1258,15 @@ function FileMiss({
 
 export default function Review({ resultId }: { resultId: string }) {
   const result = useS((s) => s.rows.result.get(resultId))
+  const phone = useIsPhone()
   return (
     <div
       id="review"
-      className="bg-background animate-in fade-in-0 slide-in-from-bottom-1 absolute inset-0 z-[5] flex flex-col duration-200"
+      className={cn(
+        'bg-background absolute inset-0 flex flex-col',
+        // A phone's screens have their own way in (phone/nav.ts), and there the box lies under it too.
+        phone ? 'z-15 pt-[env(safe-area-inset-top)]' : 'z-5 animate-in fade-in-0 slide-in-from-bottom-1 duration-200',
+      )}
       data-pane="review"
     >
       {!result ? (

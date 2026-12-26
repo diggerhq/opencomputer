@@ -49,9 +49,15 @@ title: "Limits and defaults"
 | Slack input | Wait for linked threads before the message is delivered without them | 10 s | `services/managed-agents/src/slack-api/threads.ts` | No |
 | Agent tools | Threads started with `start_thread` | 8 per runner | `src/runner/spawn.ts` | No |
 | Agent tools | Open threads started by one session | 10 | `services/managed-agents/src/actors/org/limits.ts` | No |
+| Schedules | Schedules on one thread that have not ended | 10 | `services/managed-agents/src/actors/org/limits.ts` | No |
+| Schedules | Schedules of one person that have not ended | 50 | `services/managed-agents/src/actors/org/limits.ts` | No |
+| Schedules | Time between two runs | at least 15 min | `services/managed-agents/src/actors/org/limits.ts` | No |
+| Schedules | Failed runs in a row before a schedule is paused | 3 | `services/managed-agents/src/actors/org/limits.ts` | No |
+| Schedules | Time a run may take | 24 hours | `services/managed-agents/src/actors/org/limits.ts` | No |
 | Agent tools | Text posted with `post_thread` | 4,000 characters | `src/runner/threads.ts` | No |
 | Agent tools | Secrets asked for with `request_secret` | 10 per runner | `src/runner/session-secrets.ts` | No |
-| Agent tools | Text returned by `read_thread` | the last 20 turns, 60,000 characters | `src/runner/threads.ts` | No |
+| Agent tools | Text returned by `read_thread` | the last 20 turns, or 15 messages either side of a linked one; 60,000 characters | `src/runner/threads.ts` | No |
+| Agent tools | Links returned by `links` | the latest 100 each way, and 100 highlights | `services/managed-agents/src/actors/org/limits.ts` | No |
 | Agent tools | Files posted with `send_file` | 50 per runner, 100 MiB each, not empty | `src/runner/send-file.ts` | No |
 | Agent tools | Cards posted with `post_card` | 50 per runner | `src/runner/post-card.ts` | No |
 | Secrets | Secret or variable value | 64 KiB | `services/managed-agents/src/actors/computer/held-for-org/secrets/secrets-store.ts` | No |

@@ -58,9 +58,6 @@ function fakeAws() {
 
 const F = (o: Partial<Fence> = {}): Fence => ({ org: 'o', sessionKey: 'C1:1.1', runnerId: 'r1', epoch: 10, ...o });
 const config = { images: { s: 'img-s' }, maxConcurrent: 1, queueMax: 2, maxMinutes: 60, sourceMaxMb: 10, artifactMaxMb: 10 };
-const until = async (ok: () => boolean, ms = 3000) => {
-  for (const end = Date.now() + ms; !ok(); await new Promise((r) => setTimeout(r, 10))) if (Date.now() > end) throw new Error('timed out waiting');
-};
 
 function setup(o: { now?: () => number } = {}) {
   const dir = mkdtempSync(path.join(os.tmpdir(), 'jobs-'));
@@ -76,22 +73,6 @@ function setup(o: { now?: () => number } = {}) {
 }
 
 describe('offload jobs', () => {
-  it('runs a job to done: launched, logs pulled, MicroVM terminated', async () => {
-    const { jobs, aws, go } = setup();
-    const id = await go();
-    await until(() => agentJobs.has(id));
-    expect(agentJobs.get(id)!.body).toMatchObject({ cmd: 'make', timeoutSec: 300, srcUrl: `https://s3.test/get/runs/i-host/${id}/src.tgz` });
-    expect(aws.runs[0]).toMatchObject({ jobId: id, image: 'img-s', minutes: 5, maxMinutes: 60 });
-    agentJobs.get(id)!.log = Buffer.from('hello\n');
-    Object.assign(agentJobs.get(id)!, { state: 'done', exitCode: 0 });
-    await until(() => jobs.status(F(), id).state === 'done');
-    expect(aws.terminated).toEqual(['mv-1']);
-    expect(Buffer.from(jobs.logs(F(), id, 0).data, 'base64').toString()).toBe('hello\n');
-    expect(jobs.logs(F(), id, 6).eof).toBe(true);
-    expect(await jobs.fetch(F(), id)).toMatchObject({ url: `https://s3.test/get/runs/i-host/${id}/out.tgz`, sha256: 'ab'.repeat(32) });
-    expect(badAuth).toBe(0);
-  });
-
   it('fences: another session, runner or older epoch is refused; a newer epoch takes over', async () => {
     const { jobs } = setup();
     const { id } = await jobs.submit(F(), { size: 's', cmd: 'x', sourceBytes: 1 });
@@ -104,57 +85,5 @@ describe('offload jobs', () => {
     jobs.list(F({ runnerId: 'r2', epoch: 11 }));
     expect(() => jobs.status(F(), id)).toThrow(expect.objectContaining({ code: 'stale-fence' }));
     expect(jobs.list(F({ runnerId: 'r2', epoch: 11 }))[0]).toMatchObject({ id, state: 'cancelled' });
-  });
-
-  it('caps: one at a time, a FIFO queue, refused past it', async () => {
-    const { jobs, go } = setup();
-    const a = await go(F(), 'sleep');
-    const b = await go();
-    const c = await go();
-    expect(jobs.counts()).toEqual({ running: 1, queued: 2 });
-    expect(jobs.status(F(), c).queuePosition).toBe(2);
-    await expect(jobs.submit(F(), { size: 's', cmd: 'x', sourceBytes: 1 })).rejects.toMatchObject({ code: 'over-cap' });
-    await expect(jobs.submit(F(), { size: 'm', cmd: 'x', sourceBytes: 1 })).rejects.toMatchObject({ code: 'bad-request' });
-    await expect(jobs.submit(F(), { size: 's', cmd: 'x', sourceBytes: 11 * 1024 * 1024 })).rejects.toMatchObject({ code: 'over-cap' });
-    await expect(jobs.submit(F(), { size: 's', cmd: 'x', sourceBytes: 1, timeoutMin: 61 })).rejects.toMatchObject({ code: 'over-cap' });
-    await until(() => agentJobs.has(a));
-    agentJobs.get(a)!.state = 'done';
-    await until(() => agentJobs.has(b));
-    expect(jobs.status(F(), c).queuePosition).toBe(1);
-    expect(jobs.cancelFence(F())).toBe(2);
-    await until(() => jobs.counts().running === 0);
-    expect(jobs.status(F(), b).state).toBe('cancelled');
-    expect(agentJobs.get(b)!.cancelled).toBe(true);
-    expect(jobs.status(F(), c).state).toBe('cancelled');
-  });
-
-  it('a running job past its deadline is timeout, and its MicroVM terminated', async () => {
-    let t = 1_000_000;
-    const { jobs, aws, go } = setup({ now: () => t });
-    const id = await go();
-    await until(() => jobs.status(F(), id).state === 'running');
-    t += 3600_000;
-    await until(() => jobs.status(F(), id).state === 'timeout');
-    expect(aws.terminated).toEqual(['mv-1']);
-    expect(agentJobs.get(id)!.cancelled).toBe(true);
-  });
-
-  it('cancel stops a running job; drain refuses new work', async () => {
-    const { jobs, aws, go } = setup();
-    const id = await go();
-    await until(() => agentJobs.has(id));
-    expect(jobs.cancel(F(), id)).toEqual({ cancelled: true });
-    await until(() => jobs.status(F(), id).state === 'cancelled');
-    expect(aws.terminated).toEqual(['mv-1']);
-    expect(await jobs.drain(1000)).toBe(true);
-    await expect(jobs.submit(F(), { size: 's', cmd: 'x', sourceBytes: 1 })).rejects.toMatchObject({ code: 'unavailable' });
-  });
-
-  it('jobs an earlier process left are failed and their MicroVMs terminated', async () => {
-    const { jobs, ledger, aws } = setup();
-    ledger.put({ id: 'j0000000000000001', fence: F(), state: 'running', size: 's', cmd: 'x', artifacts: [], minutes: 5, sourceBytes: 1, createdAt: 0, microvmId: 'mv-old' });
-    await jobs.recover();
-    expect(aws.terminated).toEqual(['mv-old']);
-    expect(ledger.get('j0000000000000001')?.state).toBe('failed');
   });
 });

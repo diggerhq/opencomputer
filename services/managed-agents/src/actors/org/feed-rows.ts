@@ -10,9 +10,10 @@ import { parse } from "./parse-json.js";
 import { accessView } from "./audience.js";
 import { attentionRef, emptySummary, statusOf, summaryOf } from "./summary.js";
 import { surfacesOf } from "./surfaces.js";
+import { runOf, scheduleRow, type ScheduleRec } from "./schedule-rows.js";
 
 const TIMES = new Set(["done_at", "brought_back_at", "earlier_at", "stand_at", "state_at", "at", "created_at", "answered_at"]);
-const BOOLS = new Set(["keep", "blocked"]);
+const BOOLS = new Set(["keep", "blocked", "visible"]);
 const JSONS: Partial<Record<FeedTable, string[]>> = {
   result: ["meta", "pull"],
   proposal: ["args"],
@@ -26,9 +27,9 @@ const camel = (column: string): string => column.replace(/_([a-z])/g, (_, c: str
 /**
  * A table's row as the feed sends it: `{ kind, id, version, audience, …fields in camelCase }`.
  * `kind` is the table; `id` the last key column; times are ISO strings; JSON columns are parsed;
- * `result`'s and `proposal`'s own `kind` column is sent as `type`. For `session` use `sessionRow`.
+ * `result`'s and `proposal`'s own `kind` column is sent as `type`. For `session` use `sessionRow`, for `schedule` `scheduleRow`.
  */
-export function feedRow(table: Exclude<FeedTable, "session">, raw: Raw): Row & { audience: string } {
+export function feedRow(table: Exclude<FeedTable, "session" | "schedule">, raw: Raw): Row & { audience: string } {
   const keys = FEED_TABLES[table] as readonly string[];
   const out: Row & { audience: string } = { kind: table, id: String(raw[keys[keys.length - 1]!]), version: raw.version, audience: raw.audience };
   const jsons = JSONS[table] ?? [];
@@ -104,12 +105,14 @@ export function sessionRow(sql: Sql, s: SessionRec): SessionRow & Row & { audien
     thingSince: isoOrNull(s.thing_since),
     wasTrack: s.was_track,
     page: { summary: s.page_summary, at: isoOrNull(s.page_summary_at), replies: parse<string[]>(s.page_replies, []), hiddenAt: isoOrNull(s.page_hidden_at) },
+    runOf: runOf(sql, s.run_of),
   };
 }
 
 /** The row of any feed table, by its stored record. */
 export function rowOf(sql: Sql, table: FeedTable, raw: Raw): Row & { audience: string } {
-  return table === "session" ? sessionRow(sql, raw as unknown as SessionRec) : feedRow(table, raw);
+  if (table === "session") return sessionRow(sql, raw as unknown as SessionRec);
+  return table === "schedule" ? scheduleRow(sql, raw as unknown as ScheduleRec) : feedRow(table, raw);
 }
 
 /** A row for a client: without `audience` (spec 35.1). */

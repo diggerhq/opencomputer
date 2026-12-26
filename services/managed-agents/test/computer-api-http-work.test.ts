@@ -66,7 +66,7 @@ describe("the feed (spec 37.1)", () => {
     const org = { feed: vi.fn(async () => frame) };
     const call = setup(org);
     expect((await call("GET", "/feed?things=1", { identity: key(["sessions:read"]) })).status).toBe(200);
-    expect(org.feed).toHaveBeenLastCalledWith(expect.anything(), { kinds: ["session", "machine"] });
+    expect(org.feed).toHaveBeenLastCalledWith(expect.anything(), { kinds: ["session", "machine", "schedule"] });
     expect((await call("GET", "/feed?kinds=thread", { identity: key(["sessions:read"]) })).status).toBe(403);
     expect((await call("GET", "/feed", { identity: key(["work:read"]) })).status).toBe(403);
   });
@@ -204,6 +204,21 @@ describe("the work reads (spec 37.1)", () => {
     expect(missing.body.error.code).toBe("session_not_found");
     expect((await call("GET", "/work/threads/nope")).status).toBe(404);
     expect((await call("GET", `/work/threads/${SID}`, { identity: key(["sessions:read"]) })).status).toBe(403);
+  });
+
+  it("a thread's page: Org's, by the thread's id, or session_not_found", async () => {
+    const page = { id: SID, title: "t", sections: [] };
+    const org = { page: vi.fn(async (_p: unknown, sid: string) => (sid === SID ? page : null)) };
+    const call = setup(org);
+    expect(await call("GET", `/work/threads/${SID}/page`, { identity: agent })).toEqual({ status: 200, body: { protocol: 1, page } });
+    expect((await call("GET", "/work/threads/cs_0123456789abcdee/page")).body.error.code).toBe("session_not_found");
+  });
+
+  it("a thread's links: Org's, by the thread's id, or session_not_found", async () => {
+    const links = { id: SID, title: "t", out: [], in: [], highlights: [] };
+    const call = setup({ links: vi.fn(async (_p: unknown, sid: string) => (sid === SID ? links : null)) });
+    expect(await call("GET", `/work/threads/${SID}/links`, { identity: agent })).toEqual({ status: 200, body: { protocol: 1, links } });
+    expect((await call("GET", "/work/threads/cs_0123456789abcdee/links")).body.error.code).toBe("session_not_found");
   });
 
   it("the repository setting is Org's; a session may read it but not change it", async () => {

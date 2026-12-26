@@ -26,6 +26,10 @@ function workRoute(method: string, s: string[]): Route | null {
     case "threads":
       if (is("GET", 1)) return { op: "work.threads" };
       if (is("GET", 2)) return { op: "work.thread", args: { sid: b! } };
+      // The page as a person sees it (design 026 4.3).
+      if (is("GET", 3) && c === "page") return { op: "work.page", args: { sid: b! } };
+      // The links in it and to it, and its highlights (work 194).
+      if (is("GET", 3) && c === "links") return { op: "work.links", args: { sid: b! } };
       // The Doc of the top-level thread above it (design 026 6.3).
       if (is("GET", 3) && c === "doc") return { op: "work.doc", sub: b! };
       if (method === "GET" && c === "doc" && d === "revisions" && (n === 4 || n === 5)) return { op: "work.doc.revisions", sub: b!, ...(n === 5 ? { args: { rev: s[4]! } } : {}) };
@@ -66,6 +70,8 @@ export const PATH_ID: Record<string, (value: string) => boolean> = {
   proposalId: (v) => isId("prp", v),
   opId: (v) => isId("op", v),
   needId: (v) => isId("nd", v),
+  scheduleId: (v) => isId("sch", v),
+  runId: (v) => isId("run", v),
   key: (v) => /^[A-Za-z0-9_.:-]{1,64}$/.test(v),
   rev: (v) => /^(0|[1-9]\d{0,8})$/.test(v),
 };
@@ -105,6 +111,7 @@ export function matchApiRoute(method: string, suffix: string): Route | null {
     if (p[1] === "repositories") return is("GET", 2) ? { op: "work.repositories" } : null;
     return null;
   }
+  if (is("GET", 1) && p[0] === "schedules") return { op: "schedules.listAll" };
   if (p[0] !== "sessions") return null;
   if (p.length === 1) return method === "GET" ? { op: "list" } : method === "POST" ? { op: "create" } : null;
   const sessionId = p[1]!;
@@ -136,6 +143,19 @@ export function matchApiRoute(method: string, suffix: string): Route | null {
     if (is("GET", 4)) return { op: "subagents.get", sessionId, sub: p[3] };
     if (is("POST", 5) && p[4] === "stop") return { op: "subagents.stop", sessionId, sub: p[3] };
   }
+  // Schedules (design 027 8.2): Org's, served by http/api/schedule-routes.ts.
+  if (r === "schedules") {
+    if (is("GET", 3)) return { op: "schedules.list", sessionId };
+    if (is("POST", 3)) return { op: "schedules.create", sessionId };
+    const args = { scheduleId: p[3]! };
+    if (is("GET", 4)) return { op: "schedules.get", sessionId, args };
+    if (is("PATCH", 4)) return { op: "schedules.update", sessionId, args };
+    if (is("POST", 5) && p[4] === "end") return { op: "schedules.end", sessionId, args };
+    if (is("GET", 5) && p[4] === "runs") return { op: "schedules.runs.list", sessionId, args };
+    if (is("POST", 5) && p[4] === "runs") return { op: "schedules.runs.create", sessionId, args };
+    if (is("GET", 6) && p[4] === "runs") return { op: "schedules.runs.get", sessionId, args: { ...args, runId: p[5]! } };
+    return null;
+  }
   // Attachments (work 126, section 4): Org's rows and the object store, served by http/api/attachment-routes.ts.
   if (r === "attachments") {
     if (is("GET", 3)) return { op: "attachments.list", sessionId };
@@ -163,7 +183,7 @@ export function scopeOf(op: string): ApiScope | null {
   if (op === "secrets" || op === "secrets.put" || op === "secrets.delete" || op === "secrets.session.put" || op === "secrets.session.delete") return "secrets:write";
   if (op === "secrets.events" || op === "secrets.session.list" || op === "connections.session.get") return "sessions:read";
   if (op === "work.repository.put" || op === "mutate" || op === "work.tell" || op === "work.merge" || op === "work.revert" || op.startsWith("work.device.")) return "work:write";
-  if (op === "live" || op === "attachments.url") return "sessions:read";
+  if (op === "live" || op === "attachments.url" || op === "schedules.listAll") return "sessions:read";
   if (op === "feed" || op === "occurrences" || op === "telemetry") return "sessions:read";
   if (op.startsWith("work.")) return "work:read";
   if (op === "list" || op === "get" || op === "capabilities" || op.endsWith(".list") || op.endsWith(".get")) return "sessions:read";
@@ -177,7 +197,8 @@ export const ACTOR_OPS = new Set([
   "sessions.compact", "sessions.suspend", "sessions.resume", "turns.cancel", "subagents.stop",
   "events.list", "usage.get", "turns.list", "turns.get", "asks.list", "asks.get", "subagents.list", "subagents.get",
   "feed", "occurrences", "mutate",
-  "work.threads", "work.thread", "work.overview", "work.doc", "work.doc.revisions", "work.review", "work.search", "work.repository.get", "work.repository.put", "work.repositories",
+  "work.threads", "work.thread", "work.overview", "work.page", "work.links", "work.doc", "work.doc.revisions", "work.review", "work.search", "work.repository.get", "work.repository.put", "work.repositories",
   "live", "work.tell", "work.device.start", "work.device.stop", "work.device.stop_all", "work.device.halt", "work.diff", "work.merge", "work.revert", "work.file", "slack.post", "settings.get", "settings.patch", "ci.get",
   "attachments.list", "attachments.get", "attachments.delete", "attachments.put", "attachments.complete", "attachments.fail", "attachments.url",
+  "schedules.create", "schedules.list", "schedules.listAll", "schedules.get", "schedules.update", "schedules.end", "schedules.runs.create", "schedules.runs.list", "schedules.runs.get",
 ]);

@@ -5,10 +5,11 @@ import {
   Bot,
   Clock3,
   FolderDown,
-  Loader2,
   TerminalSquare,
 } from 'lucide-react'
 import { Link, useParams, useSearchParams } from 'react-router-dom'
+import { Loading } from '@/components/loading'
+import { Spinner } from '@/components/ui/spinner'
 import { EmptyState } from '@/components/empty-state'
 import { PageHeader } from '@/components/page-header'
 import { PostSessionUpsell } from '@/components/post-session-upsell'
@@ -76,11 +77,7 @@ export default function ManagedSessionDetail() {
   })
 
   if (project.isLoading || session.isLoading) {
-    return (
-      <div className="flex min-h-64 items-center justify-center">
-        <Loader2 className="text-muted-foreground size-5 animate-spin" />
-      </div>
-    )
+    return <Loading center className="min-h-64" />
   }
 
   const agent = project.data?.project.agents.find(
@@ -221,7 +218,7 @@ export default function ManagedSessionDetail() {
           onClick={() => setActiveTab('events')}
         >
           Events
-          <span className="text-[10px] opacity-70">
+          <span className="text-3xs opacity-70">
             {events.data?.length ?? 0}
           </span>
         </Button>
@@ -264,7 +261,7 @@ export default function ManagedSessionDetail() {
                 return (
                   <div key={turn.id} className="space-y-6">
                     <div>
-                      <p className="text-muted-foreground mb-1.5 text-[10px] font-semibold tracking-wider uppercase">
+                      <p className="text-muted-foreground text-3xs mb-1.5 font-semibold tracking-wider uppercase">
                         You
                       </p>
                       <p className="bg-muted ml-auto max-w-2xl rounded-xl rounded-br-sm px-3.5 py-2.5 text-sm leading-6 whitespace-pre-wrap">
@@ -282,7 +279,7 @@ export default function ManagedSessionDetail() {
                       ) : null}
                     </div>
                     <div className="max-w-3xl">
-                      <p className="text-muted-foreground mb-1.5 flex items-center gap-1.5 text-[10px] font-semibold tracking-wider uppercase">
+                      <p className="text-muted-foreground text-3xs mb-1.5 flex items-center gap-1.5 font-semibold tracking-wider uppercase">
                         <Bot className="size-3" /> Agent
                       </p>
                       {responseText ? (
@@ -290,10 +287,7 @@ export default function ManagedSessionDetail() {
                           <AgentMarkdown>{responseText}</AgentMarkdown>
                           {running ? (
                             <p className="text-muted-foreground mt-3 flex items-center gap-1.5 text-xs">
-                              <Loader2
-                                className="size-3 animate-spin"
-                                aria-hidden
-                              />
+                              <Spinner size={12} />
                               Streaming response…
                             </p>
                           ) : null}

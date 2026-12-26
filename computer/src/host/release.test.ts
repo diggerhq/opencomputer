@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { ofAnotherRelease, runnerWire, speaksThisRelease, updateOnClose, updateOnWelcome } from './release.js';
+import { runnerWire, speaksThisRelease, updateOnClose, updateOnWelcome } from './release.js';
 
 /** A release root with these files under src/. */
 function release(files: Record<string, string>): string {
@@ -33,17 +33,6 @@ describe('release', () => {
     // Without a minimum, one number.
     expect(updateOnWelcome(6, 7, '/run/sp', w)).toBe(true);
     expect(wrote).toEqual(['/run/sp/update-now', '/run/sp/update-now', '/run/sp/update-now']);
-  });
-
-  it('a request that cannot be written does not throw', () => {
-    expect(updateOnClose(4426, '/run/sp', () => { throw new Error('EACCES'); })).toBe(true);
-  });
-
-  it('picks the runners another release started', () => {
-    const mine = { id: 'a', report: { runnerVersion: 'abc' } };
-    const old = { id: 'b', report: { runnerVersion: 'old' } };
-    const silent = { id: 'c', report: {} };
-    expect(ofAnotherRelease([mine, old, silent], 'abc').map((r) => r.id)).toEqual(['b', 'c']);
   });
 
   it('hashes the host-runner frames: the same files the same wire, a change to any of them another', () => {

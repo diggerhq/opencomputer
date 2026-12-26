@@ -1,7 +1,9 @@
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Loader2, Plug, Unplug } from 'lucide-react'
+import { Plug, Unplug } from 'lucide-react'
 import { Link } from 'react-router-dom'
+import { Loading } from '@/components/loading'
+import { Spinner } from '@/components/ui/spinner'
 import { ConfirmDialog } from '@/components/confirm-dialog'
 import { GithubMark } from '@/components/github-mark'
 import {
@@ -156,9 +158,10 @@ export function ManagedProjectServiceConnections({
         </Button>
       </PanelHeader>
       {isLoading ? (
-        <PanelContent className="text-muted-foreground flex min-h-20 items-center justify-center gap-2 text-sm">
-          <Loader2 className="size-4 animate-spin" aria-hidden /> Loading
-          service connections…
+        <PanelContent>
+          <Loading center className="min-h-20">
+            Loading service connections…
+          </Loading>
         </PanelContent>
       ) : isError ? (
         <PanelContent className="flex min-h-20 items-center justify-between gap-4">
@@ -233,7 +236,7 @@ export function ManagedProjectServiceConnections({
                     }
                   >
                     {pending ? (
-                      <Loader2 className="size-4 animate-spin" aria-hidden />
+                      <Spinner />
                     ) : (
                       <Unplug className="size-4" aria-hidden />
                     )}
@@ -266,7 +269,7 @@ export function ManagedProjectServiceConnections({
                     }
                   >
                     {pending ? (
-                      <Loader2 className="size-4 animate-spin" aria-hidden />
+                      <Spinner />
                     ) : (
                       <Plug className="size-4" aria-hidden />
                     )}

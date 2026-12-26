@@ -11,19 +11,21 @@ import {
   Check,
   ChevronsUpDown,
   ExternalLink,
-  Loader2,
   Lock,
   RefreshCw,
   Search,
 } from 'lucide-react'
+import { Spinner } from '@/components/ui/spinner'
 import { ConfirmDialog } from '@/components/confirm-dialog'
 import { GithubMark } from '@/components/github-mark'
 import { Button } from '@/components/ui/button'
+import { Pressable } from '@/components/ui/pressable'
 import {
   Popover,
   PopoverContent,
   PopoverTrigger,
 } from '@/components/ui/popover'
+import { Input } from '@/components/ui/input'
 import { notifyError, notifySuccess } from '@/lib/errors'
 import { cn } from '@/lib/utils'
 import { addManagedGitHubConnection } from '../api'
@@ -78,11 +80,7 @@ export function ConnectGitHubButton({
           .finally(() => setStarting(false))
       }}
     >
-      {starting ? (
-        <Loader2 className="animate-spin" aria-hidden />
-      ) : (
-        <GithubMark className="size-3.5" />
-      )}
+      {starting ? <Spinner /> : <GithubMark className="size-3.5" />}
       {label}
     </Button>
   )
@@ -200,17 +198,12 @@ export function RepositoryCombobox({
         <PopoverTrigger asChild>
           <Button
             type="button"
-            variant="outline"
+            variant="field"
             aria-haspopup="listbox"
             disabled={save.isPending}
             onPointerEnter={() => setWanted(true)}
             onFocus={() => setWanted(true)}
-            // Dressed as the Input beside it: same height, border and
-            // (transparent) background.
-            className={cn(
-              'border-input h-8 w-full justify-between gap-2 bg-transparent px-2.5 font-normal hover:bg-transparent aria-expanded:bg-transparent',
-              !prominent && 'max-w-80',
-            )}
+            className={cn('w-full', !prominent && 'max-w-80')}
           >
             <span className="flex min-w-0 items-center gap-2">
               <GithubMark className="text-muted-foreground size-3.5 shrink-0" />
@@ -229,10 +222,7 @@ export function RepositoryCombobox({
               ) : null}
             </span>
             {save.isPending ? (
-              <Loader2
-                className="text-muted-foreground size-3.5 animate-spin"
-                aria-label="Saving"
-              />
+              <Spinner className="text-muted-foreground" />
             ) : (
               <ChevronsUpDown
                 className="text-muted-foreground size-3.5"
@@ -242,7 +232,7 @@ export function RepositoryCombobox({
           </Button>
         </PopoverTrigger>
         <PopoverContent
-          className="w-(--radix-popover-trigger-width) rounded-lg border p-0 shadow-md ring-0"
+          className="w-(--radix-popover-trigger-width) rounded-lg border p-0 ring-0"
           // The search takes focus, not the first link.
           onOpenAutoFocus={(e) => e.preventDefault()}
         >
@@ -365,7 +355,7 @@ function RepositoryList({
         role="status"
         className="text-muted-foreground flex items-center justify-center gap-2 px-3 py-8 text-sm"
       >
-        <Loader2 className="size-4 animate-spin" aria-hidden />
+        <Spinner />
         Loading repositories…
       </p>
     )
@@ -373,13 +363,13 @@ function RepositoryList({
     body = (
       <p className="text-muted-foreground px-3 py-8 text-center text-sm">
         Could not load repositories ·{' '}
-        <button
+        <Pressable
           type="button"
           onClick={onRefresh}
           className="text-foreground underline underline-offset-4"
         >
           Try again
-        </button>
+        </Pressable>
       </p>
     )
   } else {
@@ -483,7 +473,8 @@ function RepositoryList({
           className="text-muted-foreground size-3.5 shrink-0"
           aria-hidden
         />
-        <input
+        <Input
+          bare
           ref={searchRef}
           value={q}
           onChange={(e) => {
@@ -500,7 +491,7 @@ function RepositoryList({
           aria-activedescendant={activeId}
           autoComplete="off"
           spellCheck={false}
-          className="placeholder:text-muted-foreground h-9 min-w-0 flex-1 bg-transparent text-sm outline-none"
+          className="h-9 flex-1 text-sm"
         />
       </div>
       <div className="max-h-[260px] overflow-y-auto p-1">{body}</div>
@@ -522,13 +513,12 @@ function RepositoryList({
             type="button"
             size="xs"
             variant="ghost"
-            className="text-muted-foreground hover:text-foreground"
             onClick={onRefresh}
             disabled={fetching}
             aria-label={grouped ? undefined : 'Refresh the list'}
             title="Refresh the list"
           >
-            <RefreshCw className={cn(fetching && 'animate-spin')} aria-hidden />
+            <Spinner icon={RefreshCw} active={fetching} />
             {grouped ? 'Refresh' : null}
           </Button>
         </div>

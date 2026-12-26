@@ -3,21 +3,25 @@
 // row's `fields` and `inverse` follow from what was written and `undo` replays them the same way.
 //
 // An op written here has `fields: { rows }` and `inverse: { rows }`: `"<table>:<id>" → { column:
-// value }` for `session`, `need` and `proposal` rows; in `fields` the values the op gave, in
+// value }` for `session`, `need`, `proposal`, `arrangement` and `schedule` rows; in `fields` the values the op gave, in
 // `inverse` the values before it. So the Undo of a Done restores exactly what that Done closed.
 
 import { recheckSources } from "../actor.js";
 import { trackLeft } from "../legacy-projection.js";
 import { descendantsOf, readSession } from "../records.js";
+import { scheduleChanged } from "../schedule-active.js";
+import type { ScheduleRec } from "../schedule-rows.js";
 import { summaryOf, working } from "../summary.js";
 import type { Tx } from "../tx.js";
 
-export type Table = "session" | "need" | "proposal";
-export const TABLES: ReadonlySet<string> = new Set(["session", "need", "proposal"]);
+export type Table = "session" | "need" | "proposal" | "arrangement" | "schedule";
+export const TABLES: ReadonlySet<string> = new Set(["session", "need", "proposal", "arrangement", "schedule"]);
 const COLUMNS: Record<Table, Set<string>> = {
   session: new Set(["parent_session", "position", "placed_by", "done_at", "outcome", "done_by", "keep", "brought_back_at", "earlier_at", "title", "title_by", "writers", "was_track", "page_replies", "page_hidden_at"]),
   need: new Set(["state", "answer", "answered_by", "answered_at"]),
   proposal: new Set(["state"]),
+  arrangement: new Set(["visible", "set_by"]),
+  schedule: new Set(["when_json", "action", "input", "overlap", "ends_at", "status", "status_by", "status_reason", "user_set"]),
 };
 
 export type Values = Record<string, unknown>;
@@ -78,6 +82,7 @@ export class Changes {
       trackLeft(tx.sql, () => tx.version(), tx.now, row.was_track, String(row.audience));
       this.untracked.add(key);
     }
+    if (table === "schedule") scheduleChanged(this, key, row as unknown as ScheduleRec);
     if (table === "need" && "state" in values && typeof row.session_id === "string") tx.reblock(row.session_id);
     return true;
   }

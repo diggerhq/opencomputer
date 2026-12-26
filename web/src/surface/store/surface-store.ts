@@ -12,20 +12,22 @@ import {
   type PendingAttachment,
   type ResultRow,
   type Row,
+  type ScheduleRow,
   type SettingsPatch,
   THREAD_DEPTH_MAX,
   derive,
 } from '@opencomputer/sdk/computer'
 import type { To } from '../ui/ToPicker'
 import type { RouteView } from './routes'
-import type { Location } from '../host'
+import type { Location, Pane } from '../host'
 import { NOWHERE } from '../host'
 import { trackLinkCopied } from '@/lib/funnel-analytics'
-import { blockedIn } from './blocked'
+import { blockedIn, runNotes } from './blocked'
 import { watchConversations } from './conversations'
 import { hotPathMeter, appTurnFact } from './hot-path'
 import { saveMerged } from './doc-save'
 import { OUT_OF_CREDITS, sayFailure, sayMergeFailure, whatFailed } from './failure-text'
+import { over } from './schedule-words'
 import { appOpenFact, navigationStart, openMeter } from './open-meter'
 import { preparer, typingMeter, type ComputerAhead } from './prepare'
 import { mergeable, pullNumber, revertOf, underWay } from './pulls'
@@ -34,7 +36,7 @@ import { overlay } from './overlay'
 import { pageWake } from './page-wake'
 import { serverReads } from './server-reads'
 import { readRow, applyFrame, Draft, emptyRows, type Rows } from './rows'
-import { KEPT, NO_COUNTS, type Counts, type Kept, type State, type SurfaceOptions, type Theme, type Toast, SIDE_WIDTH } from './surface-state'
+import { KEPT, NO_COUNTS, type Counts, type Kept, type Landing, type State, type SurfaceOptions, type Theme, type Toast, SIDE_WIDTH } from './surface-state'
 import { homeView, ixOf, listView, placesView, threadView, underView, type ListView, type ThreadView } from './views'
 
 // The surface's one store (spec 26.2): what the server last said, the
@@ -47,7 +49,13 @@ function without<T>(r: Record<string, T>, key: string): Record<string, T> {
   return next
 }
 
+// A thread, or a place in it, as a link names it.
+type Place = Partial<Pick<Location, 'thread' | 'at' | 'call' | 'q'>>
+const escaped = (t: string) => t.replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`)
+
 export type Surface = ReturnType<typeof createSurface>
+
+const samePlace = (a: Location, b: Location) => (Object.keys(NOWHERE) as (keyof Location)[]).every((k) => k === 'pane' || a[k] === b[k])
 
 export function createSurface(o: SurfaceOptions) {
   const { host } = o
@@ -60,12 +68,12 @@ export function createSurface(o: SurfaceOptions) {
     // Only what is kept now: what a release with tracks kept (layouts, track tabs) is dropped.
     kept = Object.fromEntries(KEPT.filter((k) => k in all).map((k) => [k, all[k]]))
     // A place kept before threads had anchors has none.
-    if (kept.loc) kept.loc = { ...NOWHERE, ...kept.loc, at: null, call: null }
+    if (kept.loc) kept.loc = { ...NOWHERE, ...kept.loc, at: null, call: null, q: null }
   } catch {
     // A cache that does not parse is dropped.
   }
   const here = host.location.get()
-  const somewhere = here.thread || here.track || here.start
+  const somewhere = here.thread || here.track || here.start || here.scheduled
 
   const store: StoreApi<State> = createStore<State>(() => ({
     me,
@@ -88,11 +96,13 @@ export function createSurface(o: SurfaceOptions) {
     doneNext: undefined,
     missing: {},
     unopened: {},
-    arrive: here.thread && (here.at !== null || here.call) ? { sid: here.thread, at: here.at, call: here.call, n: 1 } : null,
+    arrive: here.thread && (here.at !== null || here.call) ? { sid: here.thread, at: here.at, call: here.call, q: here.q, n: 1 } : null,
+    find: null,
     scope: null,
     stale: false,
     device: null,
     doc: null,
+    schedule: null,
     listHidden: false,
     sideHidden: false,
     sideWidth: SIDE_WIDTH,
@@ -104,6 +114,7 @@ export function createSurface(o: SurfaceOptions) {
     drafts: {},
     draftAttachments: {},
     startSession: null,
+    startSettings: {},
     theme: 'system',
     reviewMode: 'summary',
     previewsHidden: false,
@@ -120,7 +131,7 @@ export function createSurface(o: SurfaceOptions) {
   const answered = new Map<string, Extract<Pending, { kind: 'answer' | 'dismiss' }>>()
   const compose = (base: Rows, pending: Pending[]): Rows => {
     const d = new Draft(base)
-    for (const kind of ['session', 'result', 'need', 'note', 'proposal'] as const)
+    for (const kind of ['session', 'schedule', 'result', 'need', 'note', 'arrangement', 'proposal'] as const)
       for (const row of under[kind].values()) {
         const have = d.get(kind, row.id)
         if (!have || have.version < row.version) d.set(row)
@@ -212,6 +223,7 @@ export function createSurface(o: SurfaceOptions) {
   // ---- what follows a change: reading, notifying, staying somewhere real ----
 
   let blockedBefore: Set<string> | null = null
+  let toldBefore: Set<string> | null = null
   const list = (): ListView => {
     const s = get()
     return listView(s.rows, me, s.counts)
@@ -226,7 +238,7 @@ export function createSurface(o: SurfaceOptions) {
     if (sid && visible() && !s.loc.result) {
       const row = s.rows.session.get(sid)
       const read = readRow((id) => s.rows.read.get(id), me, sid)?.readSeq ?? 0
-      if (row && row.lastSeq > read && onServer(sid)) mutate('read.set', { sid, seq: row.lastSeq })
+      if (row && row.lastSeq > Math.max(read, unmarked.get(sid) ?? 0) && onServer(sid)) mutate('read.set', { sid, seq: row.lastSeq })
     }
     if (sid && s.rows.session.has(sid)) shown.add(sid)
     // The thread that was open is gone (deleted, here or elsewhere): home. One a link named and the
@@ -260,8 +272,15 @@ export function createSurface(o: SurfaceOptions) {
           })
     if (!blockedBefore || blockedBefore.size !== now.size) host.badge(now.size)
     blockedBefore = new Set(now.keys())
+    // What a run reported is announced the same way, and is not counted: nothing waits (design 027 4.4).
+    const told = runNotes(s.rows, me)
+    if (toldBefore && s.synced) for (const [id, n] of told) if (!toldBefore.has(id)) host.notify(n)
+    toldBefore = new Set(told.keys())
   }
 
+  // The read marks the server refused, each thread's last. Sent again only once the thread has
+  // something new: the refusal takes the mark back, so the thread is unread again at once.
+  const unmarked = new Map<string, number>()
   // Threads that were on screen, and threads read by themselves (once each).
   const shown = new Set<string>()
   const looked = new Set<string>()
@@ -287,18 +306,24 @@ export function createSurface(o: SurfaceOptions) {
   // Arriving at a place in a thread (a row of home, a link with `?at=`): the page scrolls there and
   // marks it, once per arrival. Leaving for a place without one forgets it, so that the thread opened
   // again from the list is at its end.
-  const arriving = (loc: Location): Partial<State> =>
-    loc.thread && (loc.at !== null || loc.call)
-      ? { arrive: { sid: loc.thread, at: loc.at, call: loc.call, n: (get().arrive?.n ?? 0) + 1 } }
+  const arriving = (loc: Location, to?: Landing): Partial<State> =>
+    loc.thread && (loc.at !== null || loc.call || to)
+      ? { arrive: { ...to, sid: loc.thread, at: loc.at, call: loc.call, q: loc.q, n: (get().arrive?.n ?? 0) + 1 } }
       : get().arrive
         ? { arrive: null }
         : {}
-  function go(loc: Location, opt?: { replace?: boolean; started?: boolean }) {
+  function go(loc: Location, opt?: { replace?: boolean; started?: boolean; to?: Landing }) {
     const s = get()
-    const change: Partial<State> = { loc, ...arriving(loc) }
+    // Picked in the list over it, the place is there already.
+    if (s.loc.pane === 'threads' && samePlace(loc, { ...s.loc, at: null, call: null, q: null })) return closePane()
+    // What was found takes the place of the search in history.
+    if (s.loc.pane === 'search') opt = { ...opt, replace: true }
+    const change: Partial<State> = { loc, ...arriving(loc, opt?.to) }
+    if (s.find && s.find.sid !== loc.thread) change.find = null
     // A device shown in the side column belongs to the page it was opened on.
     if (s.device && s.device.page !== loc.thread) change.device = null
     if (s.doc && s.doc !== loc.thread) change.doc = null
+    if (s.schedule && s.schedule.page !== loc.thread) change.schedule = null
     opens.at(loc.thread, { started: opt?.started })
     set(change)
     host.location.set(loc, opt)
@@ -307,6 +332,8 @@ export function createSurface(o: SurfaceOptions) {
   }
   stops.push(
     host.location.onChange((loc) => {
+      // Only a pane over the place: the person has not gone anywhere.
+      if (loc.pane !== get().loc.pane && samePlace(loc, get().loc)) return set({ loc })
       opens.at(loc.thread)
       set({ loc, ...arriving(loc) })
       after()
@@ -328,7 +355,7 @@ export function createSurface(o: SurfaceOptions) {
   const toast = (t: Omit<Toast, 'id'>) => {
     const id = makeId('op')
     set({ toasts: [...get().toasts.slice(-2), { ...t, id }] })
-    setTimeout(() => dismissToast(id), t.undo ? 8000 : 5000)
+    setTimeout(() => dismissToast(id), t.ms ?? (t.undo ? 8000 : 5000))
   }
   const dismissToast = (id: string) => set({ toasts: get().toasts.filter((t) => t.id !== id) })
 
@@ -352,11 +379,16 @@ export function createSurface(o: SurfaceOptions) {
     sync()
   }
 
+  // The box a need's answer was typed in, where that was not its thread's.
+  const answeredIn = new Map<string, string>()
+
   const onFailure = (f: Failure) => {
     answered.delete(f.entry.key)
-    sync()
     const e = f.entry
-    if (e.kind === 'mutation' && e.name === 'read.set') return
+    const mark = e.kind === 'mutation' && e.name === 'read.set' ? (e.args as { sid: string; seq: number }) : null
+    if (mark) unmarked.set(mark.sid, mark.seq)
+    sync()
+    if (mark) return
     // saveDoc merges and saves again.
     if (e.kind === 'mutation' && e.name === 'doc.save' && f.code === 'conflict') return
     const what = whatFailed(e)
@@ -373,6 +405,12 @@ export function createSurface(o: SurfaceOptions) {
     }
     // What the person typed is not lost: it goes back in its box, unless
     // something new was typed there meanwhile.
+    if (e.kind === 'mutation' && e.name === 'need.answer') {
+      const { needId, text } = e.args as MutationArgs['need.answer']
+      const sid = get().rows.need.get(needId)?.sessionId
+      const key = answeredIn.get(needId) ?? (sid && draftKeyOf(sid))
+      if (text && key && !get().drafts[key]) actions.setDraft(key, text)
+    }
     if (e.kind === 'turn' || e.kind === 'session') {
       const input = e.kind === 'turn' ? e.input : e.body.input
       const key = e.kind === 'session' ? 'new' : draftKeyOf(e.sessionId)
@@ -524,7 +562,7 @@ export function createSurface(o: SurfaceOptions) {
     const here = get().loc.thread
     if (here) await recall(here)
     if (closed) return
-    stops.push(client.feed(['session', 'need', 'note', 'result', 'proposal', 'doc', 'read', 'pref', 'machine', 'op']).subscribe(onFrame))
+    stops.push(client.feed(['session', 'schedule', 'need', 'note', 'highlight', 'arrangement', 'result', 'proposal', 'doc', 'read', 'pref', 'machine', 'op']).subscribe(onFrame))
     stops.push(client.pending().subscribe((pending) => recompose({ pending })))
     stops.push(client.attachments().subscribe(onAttachments))
     stops.push(client.failures.subscribe(onFailure))
@@ -559,6 +597,13 @@ export function createSurface(o: SurfaceOptions) {
     const up = derive.ancestorsOf(ix, sid).find((a) => !gone.has(a.id))
     go(up ? { ...NOWHERE, thread: up.id } : NOWHERE)
   }
+  function closePane() {
+    const loc = { ...get().loc, pane: null }
+    if (!get().loc.pane) return
+    set({ loc })
+    if (!host.location.back?.()) host.location.set(loc, { replace: true })
+  }
+  const linkOf = (loc: Place): string | null => (host.link && loc.thread ? host.link({ ...NOWHERE, ...loc }) : null)
   const titleOf = (sid: string) => get().rows.session.get(sid)?.title || 'the thread'
 
   // A message typed in this composer starts a thread: home's box unless it is sent to a thing, and the palette's.
@@ -566,9 +611,10 @@ export function createSurface(o: SurfaceOptions) {
 
   const actions = {
     // -- going places (only ever on the person's click, R22) --
-    // `at`: the place in it to land on (a need's anchor), scrolled to and marked.
-    openThread(sid: string, at?: { at: number | null; call: string | null }) {
-      go({ ...NOWHERE, thread: sid, at: at?.at ?? null, call: at?.call ?? null })
+    // `at`: the place in it to land on (a need's anchor, a passage), scrolled to and marked. `to`: what stands
+    // above the box there.
+    openThread(sid: string, at?: { at: number | null; call: string | null; q?: string | null }, to?: Landing) {
+      go({ ...NOWHERE, thread: sid, at: at?.at ?? null, call: at?.call ?? null, q: at?.q ?? null }, { to })
     },
     // Home, its box focused when `start`.
     openHome(start = false) {
@@ -576,6 +622,17 @@ export function createSurface(o: SurfaceOptions) {
     },
     openStart() {
       go({ ...NOWHERE, start: true })
+    },
+    // On a phone, the list, what is in the thread, or search, over the place; back puts it away.
+    openPane(pane: Pane) {
+      const loc = { ...get().loc, pane }
+      set({ loc })
+      host.location.set(loc)
+    },
+    closePane,
+    // Back, as the browser's button and the phone's swipe go: the host's history when it has one.
+    back() {
+      if (!host.location.back?.()) go({ ...NOWHERE, thread: get().loc.result ? get().loc.thread : null })
     },
     // A thread a link named that could not be read: read it again.
     retryThread(sid: string) {
@@ -595,17 +652,17 @@ export function createSurface(o: SurfaceOptions) {
         const ix = ixOf(s.rows)
         const here = page && (page === r.sessionId || derive.ancestorsOf(ix, r.sessionId).some((a) => a.id === page))
         if (here && !s.loc.result) {
-          set({ device: { page, sid: r.sessionId }, doc: null, sideHidden: false })
+          set({ device: { page, sid: r.sessionId }, doc: null, schedule: null, sideHidden: false })
           return after()
         }
         go({ ...NOWHERE, thread: r.sessionId })
-        return set({ device: { page: r.sessionId, sid: r.sessionId }, doc: null, sideHidden: false })
+        return set({ device: { page: r.sessionId, sid: r.sessionId }, doc: null, schedule: null, sideHidden: false })
       }
       go({ ...NOWHERE, thread: s.loc.thread, result: r.id })
     },
     closeResult() {
       const s = get()
-      if (s.loc.result) go({ ...s.loc, at: null, call: null, result: null })
+      if (s.loc.result) go({ ...s.loc, at: null, call: null, q: null, result: null })
     },
     closeDevice() {
       set({ device: null })
@@ -613,11 +670,46 @@ export function createSurface(o: SurfaceOptions) {
     // The thing's Doc, in the side column of the page it is opened from.
     openDoc() {
       const page = get().loc.thread
-      if (page) set({ doc: page, device: null, sideHidden: false })
+      if (page) set({ doc: page, device: null, schedule: null, sideHidden: false })
     },
     closeDoc() {
       set({ doc: null })
     },
+    // -- schedules (design 027 4.2, 4.3) --
+    // One schedule, in the side column of its thread's page, which is opened when it is not there already.
+    // `pane`: on a phone, where the column is a pane over the thread.
+    openSchedule(s: ScheduleRow, pane = false) {
+      if (get().loc.thread !== s.sessionId || get().loc.result) go({ ...NOWHERE, thread: s.sessionId })
+      set({ schedule: { page: s.sessionId, id: s.id }, device: null, doc: null, sideHidden: false })
+      if (pane && get().loc.pane !== 'side') actions.openPane('side')
+    },
+    closeSchedule() {
+      set({ schedule: null })
+    },
+    openScheduled() {
+      go({ ...NOWHERE, scheduled: true })
+    },
+    changeSchedule(s: ScheduleRow, change: Omit<MutationArgs['schedule.change'], 'sid' | 'scheduleId'>) {
+      const sent = mutate('schedule.change', { sid: s.sessionId, scheduleId: s.id, ...change })
+      const ended = change.status === 'active' && over(s, s.when.type === 'event' ? get().rows.result.get(s.when.resultId)?.state : null)
+      if (change.status) toast({ text: change.status === 'paused' ? 'Schedule paused' : ended ? 'Its time has passed, so the schedule ended' : 'Schedule resumed', undo: () => undoOf(sent) })
+    },
+    stopSchedule(s: ScheduleRow) {
+      const sent = mutate('schedule.end', { sid: s.sessionId, scheduleId: s.id })
+      if (get().schedule?.id === s.id) set({ schedule: null })
+      toast({ text: 'Schedule stopped', undo: () => undoOf(sent) })
+    },
+    // Resolved when it has started, or was refused, which is said.
+    async runSchedule(s: ScheduleRow) {
+      try {
+        await mutate('schedule.fire', { sid: s.sessionId, scheduleId: s.id }).settled
+        toast({ text: 'Run started' })
+      } catch {
+        // onFailure
+      }
+    },
+    // Its runs, newest first: read when shown, as the feed carries only the last (design 027 7.3).
+    scheduleRuns: (s: ScheduleRow, cursor?: string | null) => client.schedules.runs.list(s.sessionId, s.id, { limit: 50, ...(cursor ? { cursor } : {}) }),
     toggleSide() {
       set({ sideHidden: !get().sideHidden })
       after()
@@ -648,6 +740,9 @@ export function createSurface(o: SurfaceOptions) {
     setScope(scope: string | null) {
       set({ scope })
     },
+    setStartSettings(patch: SettingsPatch) {
+      set({ startSettings: { ...get().startSettings, ...patch } })
+    },
     setDraft(key: string, text: string) {
       typing.changed(key, get().drafts[key] ?? '', text)
       if (text && startsThread(key)) prepare.ask()
@@ -666,40 +761,69 @@ export function createSurface(o: SurfaceOptions) {
       set({ previewsHidden })
     },
     setPalette(palette: boolean) {
+      if (!palette && get().loc.pane === 'search') return closePane()
       set({ palette })
+    },
+    // Opens the find bar in the open thread, or puts the caret back in it.
+    openFind(q?: string) {
+      const sid = get().loc.thread
+      if (!sid) return
+      const was = get().find
+      set({ find: { sid, q: q ?? was?.q ?? '', n: (was?.n ?? 0) + 1 } })
+    },
+    closeFind() {
+      set({ find: null })
     },
     setKeysSheet(keysSheet: boolean) {
       set({ keysSheet })
     },
     toast,
     dismissToast,
-    // The address of a thread, for a person or an agent. It grants nothing.
+    // The address of a thread or a place in it, for a person or an agent. It grants nothing.
     canLink: !!host.link,
-    copyLink(loc: Partial<Pick<Location, 'thread' | 'at' | 'call'>>) {
-      if (!host.link || !loc.thread) return
-      navigator.clipboard.writeText(host.link({ ...NOWHERE, ...loc })).then(
+    linkOf,
+    // The clipboard has the address, and, for a box that takes rich text, the thread's name linked to it.
+    copyLink(loc: Place) {
+      const url = linkOf(loc)
+      if (!url || !loc.thread) return
+      const name = titleOf(loc.thread)
+      const plain = () => navigator.clipboard.writeText(url)
+      const rich = () =>
+        navigator.clipboard.write([
+          new ClipboardItem({
+            'text/plain': new Blob([url], { type: 'text/plain' }),
+            'text/html': new Blob([`<a href="${escaped(url)}">${escaped(name)}</a>`], { type: 'text/html' }),
+          }),
+        ])
+      const copied = typeof ClipboardItem === 'undefined' ? plain() : rich().catch(plain)
+      copied.then(
         () => {
-          toast({ text: 'Link copied' })
+          toast({ text: `Link copied: ${name}` })
           trackLinkCopied('thread', loc.thread ?? undefined)
         },
         () => toast({ text: 'Could not copy the link', tone: 'error' }),
       )
     },
 
+    // A passage of a message, marked or no longer (work 194): the thread keeps it, for everyone who reads it.
+    highlight(sid: string, seq: number, passage: string, on: boolean) {
+      mutate('highlight.set', { highlightId: makeId('hl'), sid, seq, passage, on })
+    },
+
     // -- talking --
     // A1, A22: the agent decides what this becomes; `open` lands on it. The
     // start box's files were uploaded to `startSession` (D8): that is the id.
     // `draftKey`: the composer it was typed in, cleared here. `parent`: the thread it starts under,
-    // named on its create.
-    start(input: string, opt: { open: boolean; draftKey?: string; parent?: string | null; settings?: SettingsPatch }) {
+    // named on its create. `replace`: it takes the place it was started from, in the host's history.
+    start(input: string, opt: { open: boolean; draftKey?: string; parent?: string | null; settings?: SettingsPatch; replace?: boolean }) {
       const attachments = attachmentsOf('new')
       const id = attachments ? (get().startSession ?? undefined) : undefined
       const r = client.createSession({ id, input, ...(opt.parent ? { parent: opt.parent } : {}), ...opt.settings, attachments })
       meter.sent(r.id, r.turnId, { newThread: true, typingMs: opt.draftKey ? takeDraft(opt.draftKey) : undefined, ...prepare.started() })
       setDraftAttachments('new', [])
-      set({ startSession: null })
+      set({ startSession: null, ...(opt.draftKey === 'new' && { startSettings: {} }) })
       settle(r)
-      if (opt.open) go({ ...NOWHERE, thread: r.id }, { started: true })
+      if (opt.open) go({ ...NOWHERE, thread: r.id }, { started: true, replace: opt.replace })
       return r.id
     },
     // Elsewhere (work 182): the person says only that it is not for this thread, and their actor finds
@@ -864,6 +988,11 @@ export function createSurface(o: SurfaceOptions) {
     rename(sid: string, title: string) {
       if (title.trim()) mutate('thread.rename', { sid, title: title.trim() })
     },
+    // Shows or hides a thing on a thread's page; the thing itself, and every other page, stay as they are.
+    setVisible(sid: string, thing: string, visible: boolean) {
+      const sent = mutate('page.set', { sid, items: [{ id: thing, visible }] })
+      toast({ text: visible ? 'Shown on this page' : 'Hidden from this page', undo: () => undoOf(sent) })
+    },
     // Under another thread, or out to the top (null). What would loop or go too deep is said, not sent.
     place(sid: string, parent: string | null) {
       const ix = ixOf(get().rows)
@@ -910,8 +1039,11 @@ export function createSurface(o: SurfaceOptions) {
       const kids = derive.childrenOf(ix, sid).length
       mutate('thread.delete', kids ? { sid, threads: threads ?? 'keep' } : { sid })
     },
-    // A need answered by one of its options (an index into them) or by words (026 5.2).
-    answerNeed(needId: string, answer: { option: number } | { text: string }) {
+    // A need answered by one of its options (an index into them) or by words (026 5.2). `box`: the draft
+    // the words were typed as, where that is not the thread's own box.
+    answerNeed(needId: string, answer: { option: number } | { text: string }, box?: string) {
+      if (box) answeredIn.set(needId, box)
+      else answeredIn.delete(needId)
       mutate('need.answer', { needId, ...answer })
     },
     // Merged three ways when the Doc moved meanwhile (spec 22.3). `sid`: the thread whose Doc it is.
@@ -920,7 +1052,8 @@ export function createSurface(o: SurfaceOptions) {
     },
 
     // -- suggestions and undo --
-    accept(proposalId: string) {
+    // `stay`: as for `done`.
+    accept(proposalId: string, opt?: { stay?: boolean }) {
       const p = get().rows.proposal.get(proposalId)
       if (p?.type !== 'done' && p?.type !== 'wrap') return void mutate('proposal.accept', { proposalId })
       // Accepting a finish is Done, cascade and all.
@@ -928,6 +1061,7 @@ export function createSurface(o: SurfaceOptions) {
       const closed = [p.target, ...derive.closedByDone(ix, p.target).threads.map((t) => t.id)]
       for (const id of closed) stopIfWorking(id)
       const sent = mutate('proposal.accept', { proposalId })
+      if (!opt?.stay) leave(p.target, new Set(closed))
       toast({ text: 'Marked done', undo: () => undoOf(sent) })
     },
     // Collapses what stands above the box to one line, on this device, until the person opens it (work 189).
@@ -952,14 +1086,14 @@ export function createSurface(o: SurfaceOptions) {
       mutate('undo', { opId })
     },
     // Work 118: one click merges the pull request as the person saw it. Nothing is asked first; Undo reverts it.
-    merge(resultId: string) {
+    // `head`: the commit they saw, where it was pressed a moment ago (a phone's Undo).
+    merge(resultId: string, head = get().rows.result.get(resultId)?.pull?.head) {
       const r = get().rows.result.get(resultId)
       if (!r || !mergeable(r)) return
       const unmerged = { ...get().unmerged }
       delete unmerged[resultId]
       set({ unmerged })
-      // `head`: what they saw; `at`: when they clicked, so one queued offline does not land much later.
-      const head = r.pull?.head
+      // `at`: when they clicked, so one queued offline does not land much later.
       const sent = mutate('result.merge', { resultId, ...(head ? { head } : {}), at: Date.now() })
       const n = pullNumber(r) ?? ''
       sent.settled.then(

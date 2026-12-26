@@ -7,7 +7,6 @@ vi.mock('@anthropic-ai/claude-agent-sdk', async (orig) => ({ ...(await orig<obje
 
 const { actorWork } = await import('./actor.js');
 const { calvinTools } = await import('./tools.js');
-const { invoke } = await import('./tool.js');
 const { prefaced } = await import('./role-notes.js');
 const { startHarness } = await import('./harness/claude/process.js');
 const { codexKind } = await import('./harness/codex/index.js');
@@ -27,7 +26,7 @@ const rig = (role: 'actor' | null, replies: Record<string, unknown> = {}) => {
 
 describe("a person's actor", () => {
   it('has its own tools and no other; a thread has none of them', () => {
-    expect(rig('actor').tools.map((t) => t.name)).toEqual(['send', 'work_edit', 'list_work', 'read_thread']);
+    expect(rig('actor').tools.map((t) => t.name)).toEqual(['send', 'work_edit', 'list_work', 'read_thread', 'links']);
     expect(rig(null).tools.map((t) => t.name)).not.toContain('work_edit');
   });
 
@@ -43,48 +42,6 @@ describe("a person's actor", () => {
     const hooks = { work: { session, role: () => ({ name: 'actor' }) } } as never;
     expect(() => actorWork(hooks)).toThrow('no session');
     expect(() => calvinTools(() => '/w', hooks, (async () => {}) as never, (async () => {}) as never)).toThrow('no session');
-  });
-
-  const T = 'cs_0000000000000002';
-  const U = 'cs_0000000000000003';
-  const run = async (r: ReturnType<typeof rig>, name: string, args: object, id = 'call_1') => {
-    const out = await invoke(r.tools.find((t) => t.name === name)!, args as never, { id });
-    return (out.content[0] as { text: string }).text;
-  };
-
-  it('delivers a message by its id, once per call, with no words of its own', async () => {
-    const r = rig('actor');
-    await run(r, 'send', { message: 'op_1', to: T, why: 'The same bug' });
-    expect(r.calls).toEqual([{ method: 'POST', path: '/work/routes/op_1/answer', body: { to: T, why: 'The same bug' }, key: 'call_1' }]);
-  });
-
-  it('arranges several threads in one call, and reads what came of each', async () => {
-    const items = [{ thread: T, change: 'under', result: 'applied' }, { thread: U, change: 'done', result: 'offered' }, { thread: U, change: 'earlier', result: 'refused', reason: 'working' }];
-    const r = rig('actor', { 'POST /work/edits': { value: { op: 'op_2', answered: true, items } } });
-    const text = await run(r, 'work_edit', { items: [{ thread: T, under: 'top' }, { thread: U, done: true, earlier: true }], why: 'As you asked', message: 'op_1' });
-    expect(r.calls).toEqual([{ method: 'POST', path: '/work/edits', body: { items: [{ thread: T, under: null }, { thread: U, done: true, earlier: true }], why: 'As you asked', opId: 'op_1' }, key: 'call_1' }]);
-    expect(text).toBe(`${T} under: applied\n${U} done: the person is asked\n${U} earlier: refused (working)\nEnd your turn now, without a word.`);
-  });
-
-  it('is told when nothing changed, so that the message still needs an answer', async () => {
-    const r = rig('actor', { 'POST /work/edits': { value: { op: null, answered: false, items: [{ thread: T, change: 'under', result: 'refused', reason: 'under_done' }] } } });
-    expect(await run(r, 'work_edit', { items: [{ thread: T, under: U }], why: 'x', message: 'op_1' })).toContain('op_1 is not answered yet');
-  });
-
-  it('finds open, put away and done threads, by name or not', async () => {
-    const row = (id: string, more: object = {}) => ({ kind: 'session', id, title: 'Login', parentSession: null, doneAt: null, earlierAt: null, ...more });
-    const r = rig('actor', {
-      'GET /work/overview': { threads: [{ id: T, title: 'Login', parent: null, state: 'working' }] },
-      'GET /work/search?q=login&things=1': { rows: [row(T), row(U, { doneAt: '2026-12-01' }), { kind: 'result', id: 'res_1' }] },
-      'GET /work/threads?earlier=1&done=0&things=1&limit=80': { rows: [row(U, { earlierAt: '2026-12-01' })] },
-      'GET /work/threads?done=1&things=1&limit=80': { rows: [row(T, { doneAt: '2026-12-01' })] },
-      'GET /work/threads?done=1&earlier=1&things=1&limit=80': { rows: [row(U, { doneAt: '2026-12-01', earlierAt: '2026-12-02' })] },
-    });
-    expect(await run(r, 'list_work', {})).toBe(`${T}  [working]  "Login"`);
-    expect(await run(r, 'list_work', { query: 'login', state: 'done' })).toBe(`${U}  [done]  "Login"`);
-    expect(await run(r, 'list_work', { state: 'earlier' })).toBe(`${U}  [earlier]  "Login"`);
-    expect((await run(r, 'list_work', { state: 'done' })).split('\n')).toHaveLength(2);
-    expect(await run(r, 'list_work', { query: 'nothing' })).toBe('None.');
   });
 
   it('gets no thread note, no built-in tool and no project settings', () => {

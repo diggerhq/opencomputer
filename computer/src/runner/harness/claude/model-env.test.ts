@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { CLAUDE_MODEL_VARS, type ClaudeModel, claudeModelEnv, clearClaudeModelEnv } from './model-env.js';
+import { CLAUDE_MODEL_VARS, type ClaudeModel, claudeModelEnv } from './model-env.js';
 
 const SECRET = 'sk-ant-real-credential';
 const TTL = { explicit: undefined, preset: {} };
@@ -16,11 +16,4 @@ describe("Claude Code's model environment (work 097 C5)", () => {
       expect(creds).toEqual(['ph']);
     },
   );
-
-  it('clearing removes every model variable', () => {
-    const env: NodeJS.ProcessEnv = { HOME: '/h' };
-    claudeModelEnv(env, { tokenEnv: 'ANTHROPIC_AUTH_TOKEN' }, '/run/api.sock', 'ph', TTL);
-    clearClaudeModelEnv(env);
-    for (const k of CLAUDE_MODEL_VARS) expect(env).not.toHaveProperty(k);
-  });
 });

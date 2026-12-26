@@ -1,6 +1,7 @@
 import { derive } from '@opencomputer/sdk/computer'
 import type { Surface } from '../store/surface-store'
-import { ixOf, type ThreadView } from '../store/views'
+import { whenInWords } from '../store/schedule-words'
+import { ixOf, schedulesOf, type ThreadView } from '../store/views'
 import type { Ask } from './use-confirm'
 
 // What a thread's rows and panes do on the person's click or reply.
@@ -8,13 +9,19 @@ import type { Ask } from './use-confirm'
 // A typed reply answers the question on screen above the box, `needId`, and no other (design 026 5.2);
 // else, to a single open question of a tool, it is its answer (T3). One with files is a message, since an
 // answer carries none.
-export function replyTo(surface: Surface, thread: ThreadView, needId: string | null) {
+// `answerNeed`: how it goes, when not at once (a phone waits, for its Undo).
+export function replyTo(
+  surface: Surface,
+  thread: ThreadView,
+  needId: string | null,
+  answerNeed: (needId: string, text: string) => void = (id, text) => surface.answerNeed(id, { text }),
+) {
   const sid = thread.id
   const draftKey = `t:${sid}`
   return (text: string, e: { meta: boolean }) => {
     const files = surface.get().draftAttachments[draftKey]?.length
     if (needId && !files) {
-      surface.answerNeed(needId, { text })
+      answerNeed(needId, text)
       surface.setDraft(draftKey, '')
       return
     }
@@ -37,17 +44,26 @@ const listed = (titles: string[]) =>
     ? titles.join(', ')
     : `${titles.slice(0, 3).join(', ')} and ${titles.length - 3} more`
 
-// Done, said first when it closes more than this thread (design 026 5.4) or it waits on the person.
-// Returns the question to ask, or null when it can be done at once.
+// Done, said first when it closes more than this thread (design 026 5.4), ends a schedule (027 5.6), or
+// it waits on the person. Returns the question to ask, or null when it can be done at once.
 export function doneAsk(surface: Surface, thread: ThreadView): Ask | null {
   const rows = surface.get().rows
   const under = derive.closedByDone(ixOf(rows), thread.id).threads
+  const ending = [thread.id, ...under.map((t) => t.id)].flatMap((sid) => schedulesOf(rows, sid)).map((s) => `“${whenInWords(s.when)}”`)
+  const ends = ending.length ? `This ends the ${ending.length === 1 ? 'schedule' : 'schedules'} ${listed(ending)}.` : ''
   const done = () => surface.done(thread.id)
   if (under.length)
     return {
       title: `Mark "${thread.title}" done, with ${under.length} under it?`,
-      description: `${listed(under.map((t) => rows.session.get(t.id)?.title || 'New thread'))} ${under.length === 1 ? 'is' : 'are'} closed with it. Anything still working stops. Undo opens them again.`,
+      description: `${listed(under.map((t) => rows.session.get(t.id)?.title || 'New thread'))} ${under.length === 1 ? 'is' : 'are'} closed with it. ${ends && `${ends} `}Anything still working stops. Undo opens them again.`,
       confirmLabel: 'Mark all done',
+      onConfirm: done,
+    }
+  if (ending.length)
+    return {
+      title: `Mark "${thread.title}" done?`,
+      description: `${ends} Undo brings ${ending.length === 1 ? 'it' : 'them'} back.`,
+      confirmLabel: 'Mark done',
       onConfirm: done,
     }
   if (thread.mark === 'needs')
@@ -58,6 +74,15 @@ export function doneAsk(surface: Surface, thread: ThreadView): Ask | null {
       onConfirm: done,
     }
   return null
+}
+
+// Done, asked first where it must be. On a proposed Done this accepts it, as ⌘E does.
+export function markDone(surface: Surface, thread: ThreadView, confirm: (a: Ask) => void) {
+  const proposed = thread.proposals.find((p) => p.type === 'done')
+  if (proposed) return surface.accept(proposed.id)
+  const ask = doneAsk(surface, thread)
+  if (ask) confirm(ask)
+  else surface.done(thread.id)
 }
 
 // Delete: with threads under it, the person chooses whether they go too or move to the top.

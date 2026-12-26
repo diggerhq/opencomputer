@@ -13,7 +13,15 @@ export type { OrgFallbackKind, OrgKeyProvider };
 
 // ------------------------------------------------------------------ Computer (36.3)
 
-export type StartSpec = { session: SessionRow; settings: SessionSettings; role: RoleSpec | null; harness?: string; trace?: string };
+export type StartSpec = {
+  session: SessionRow;
+  settings: SessionSettings;
+  role: RoleSpec | null;
+  /** For a scheduled run's thread: the thread its schedule is on, whose connections and secrets it also gets (design 027 5.6). */
+  scheduledBy?: string;
+  harness?: string;
+  trace?: string;
+};
 /**
  * What the Slack actor carries over from Computer at cutover (spec 43.1): the install's settings (the bot token
  * sealed, as stored), the people the machine knows and their links to members. Nothing of a thread or a session.

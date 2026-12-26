@@ -27,7 +27,7 @@
 #      copied to /ci the first time (/data/ci is left as it is), the line is
 #      written, and oc-ci started again.
 #
-# Test hooks (src/ci/vm-ci-disk.test.ts): OC_CI_DISK_DEVICES (space separated
+# Overrides, to run it against stand-ins: OC_CI_DISK_DEVICES (space separated
 # candidates), OC_CI_DISK_MNT, OC_CI_DISK_DATA, OC_CI_DISK_ENV, OC_CI_DISK_FSTAB;
 # OC_CI_DISK_TEST=1 accepts regular files as devices.
 set -euo pipefail

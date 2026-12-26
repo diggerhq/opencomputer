@@ -1,6 +1,7 @@
+import { Spinner } from '@/components/ui/spinner'
 import { SELFHOST } from '@/lib/selfhost'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Loader2, Star } from 'lucide-react'
+import { Star } from 'lucide-react'
 import { ApiError } from '@/api/errors'
 import {
   claimGitHubStar,
@@ -47,9 +48,9 @@ function GitHubStarBonusImpl() {
   const data = star.data
   if (!data?.eligible) return null
   return (
-    <div className="bg-panel rounded-xl border p-5 text-sm shadow-sm">
+    <div className="bg-panel rounded-xl border p-5 text-sm shadow-raised">
       <h2 className="flex items-center gap-2 font-semibold">
-        <Star className="size-4 fill-amber-400 text-amber-400" aria-hidden />
+        <Star className="size-4 fill-mark text-mark" aria-hidden />
         Get ${data.bonusUsd} in credits
       </h2>
       <p className="text-muted-foreground mt-2">
@@ -77,7 +78,7 @@ function GitHubStarBonusImpl() {
             onClick={() => claim.mutate()}
           >
             {claim.isPending ? (
-              <Loader2 className="size-4 animate-spin" aria-hidden />
+              <Spinner />
             ) : null}
             I starred it
           </Button>

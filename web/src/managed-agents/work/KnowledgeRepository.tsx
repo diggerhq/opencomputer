@@ -92,7 +92,7 @@ export function KnowledgeRepositorySection({ id }: { id?: string }) {
           />
         </SettingsRow>
         <SettingsRow label="Branch">
-          <span className="font-mono text-[13px]">{r.branch}</span>
+          <span className="text-mono font-mono">{r.branch}</span>
         </SettingsRow>
         {problem ? (
           <>

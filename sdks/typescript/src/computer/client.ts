@@ -1,7 +1,7 @@
 // `createClient` (section 42.1): the socket of section 38.3, the three streams, the write queue.
 //
 // Storage keys: `meta` (the client id), `queue/<ms>-<key>`, `att/<id>` (a pending attachment),
-// `feed/cursor`, `feed/row/<kind>/<id>`, and with `keepEvents` `ev/<session>` (the end
+// `feed/cursor`, `feed/kinds` (those it is for), `feed/row/<kind>/<id>`, and with `keepEvents` `ev/<session>` (the end
 // of its window) and `ev/recent` (the sessions kept). The bytes of a pending attachment are in memory only.
 //
 // Nothing starts before `ready`: a stream subscribed earlier starts then, and a write made earlier
@@ -14,6 +14,7 @@ import { createEvents } from "./events.js";
 import { createFeed } from "./feed.js";
 import { makeId } from "./ids.js";
 import { createQueue } from "./queue.js";
+import { createSchedules } from "./schedules.js";
 import { emitter, signal, type Emitter } from "./signal.js";
 import { Refused, type Channel, type Client, type ClientOptions, type Stream } from "./client-interface.js";
 import type { Row } from "./feed-rows.js";
@@ -139,9 +140,10 @@ export function createClient(o: ClientOptions): Client {
 
   const ready = (async () => {
     const s = o.storage;
-    const [meta, cursor, rows, queued, attached] = await Promise.all([
+    const [meta, cursor, kinds, rows, queued, attached] = await Promise.all([
       s.get("meta"),
       s.get("feed/cursor"),
+      s.get("feed/kinds"),
       s.list("feed/row/"),
       s.list("queue/"),
       s.list("att/"),
@@ -150,7 +152,7 @@ export function createClient(o: ClientOptions): Client {
     const m = (meta as { clientId: string } | undefined) ?? { clientId: makeId("cl", ctx.random) };
     if (!meta) ctx.write([{ put: "meta", value: m }]);
     ctx.clientId = m.clientId;
-    feed.load((cursor as string | null | undefined) ?? null, rows.map(([, r]) => r as Row));
+    feed.load((cursor as string | null | undefined) ?? null, rows.map(([, r]) => r as Row), kinds as string[] | undefined);
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     queue.load(queued.map(([, v]) => v as any));
     attachments.load(attached.map(([, v]) => v as StoredAttachment));
@@ -257,6 +259,7 @@ export function createClient(o: ClientOptions): Client {
       if (reply.status >= 300) throw refusal(reply);
       return reply.body as UploadReply;
     },
+    schedules: createSchedules(ctx),
     pending: () => queue.pending,
     failures: {
       subscribe(cb) {

@@ -1,11 +1,13 @@
 import { createContext, useContext, useEffect, useMemo } from 'react'
 import { useStore } from 'zustand'
-import type { derive } from '@opencomputer/sdk/computer'
+import type { HighlightRow, ScheduleRow, derive } from '@opencomputer/sdk/computer'
+import { highlightsOf } from './store/passage'
 import { sentItems } from './store/routes'
+import { runInWords } from './store/schedule-words'
 import type { State } from './store/surface-state'
 import type { Surface } from './store/surface-store'
 import { answeredWords, buildTranscript, opLines, unsent, type Item } from './store/transcript'
-import { homeView, listView, threadView, underView, workingCount, type ListView, type ThreadView, type UnderView } from './store/views'
+import { homeView, listView, reportOf, scheduledView, schedulesOf, threadView, underView, workingCount, type ListView, type ThreadView, type UnderView } from './store/views'
 
 // How components read the store: selectors, never a fetch (spec 26.2).
 
@@ -25,7 +27,17 @@ export const useList = (): ListView => useS((s) => listView(s.rows, s.me, s.coun
 
 export const useHome = (): derive.HomeView => useS((s) => homeView(s.rows, s.me))
 
+export const useSchedules = (sid: string): readonly ScheduleRow[] => useS((s) => schedulesOf(s.rows, sid))
+
+/** The person's schedules, the ones to look at first. */
+export const useScheduled = (): ScheduleRow[] => useS((s) => scheduledView(s.rows, s.me))
+
 export const useWorkingCount = (): number => useS((s) => workingCount(s.rows, s.me))
+
+export function useHighlights(sid: string): HighlightRow[] {
+  const rows = useS((s) => s.rows.highlight)
+  return useMemo(() => highlightsOf(rows.values(), sid), [rows, sid])
+}
 
 export const useThread = (sid: string | null): ThreadView | undefined =>
   useS((s) => (sid ? threadView(s.rows, s.me, sid) : undefined))
@@ -93,4 +105,20 @@ export function useConversation(sid: string | null): Conversation {
     known: !!session,
     working: session?.status === 'running' || session?.status === 'starting',
   }
+}
+
+/** The pull request a schedule waits on, "PR #412". */
+export function usePull(s: ScheduleRow): string | null {
+  const ref = useS((st) => (s.when.type === 'event' ? st.rows.result.get(s.when.resultId)?.ref : undefined))
+  const n = ref && /\/pull\/(\d+)/.exec(ref)?.[1]
+  return n ? `PR #${n}` : null
+}
+
+/** "Last: Acme raised Pro", or null before its first run. */
+export function useLast(s: ScheduleRow): string | null {
+  return useS((st) => {
+    if (!s.lastRun) return null
+    const words = runInWords(s.lastRun, reportOf(st.rows, s.lastRun))
+    return s.lastRun.status === 'reported' ? words : words[0].toLowerCase() + words.slice(1)
+  })
 }

@@ -85,7 +85,6 @@ export function DesktopApp() {
           <Button
             variant="ghost"
             size="icon-sm"
-            className="text-muted-foreground"
             aria-label={`OpenComputer for ${os.name}`}
           >
             {os.mark}
@@ -101,7 +100,7 @@ export function DesktopApp() {
           {os.hotkey}) to start one from anywhere.
         </p>
         <div className="mt-3 flex items-center gap-2">
-          <Button asChild size="sm">
+          <Button asChild variant="secondary" size="sm">
             <a href={href(os.download.target)} onClick={() => setOpen(false)}>
               {I.download}
               {os.download.label}
@@ -118,7 +117,8 @@ export function DesktopApp() {
         <Button
           variant="link"
           size="sm"
-          className="text-muted-foreground mt-1 h-auto px-0"
+          tone="muted"
+          className="mt-1"
           onClick={() => {
             localStorage.setItem(KEY, 'hidden')
             setHidden(true)

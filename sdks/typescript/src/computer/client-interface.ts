@@ -1,8 +1,8 @@
 // What a caller gives the client and what the client gives back (spec section 42.1).
 
 import type { MutationArgs, MutationName } from "./mutation-table.js";
-import type { CreateSessionBody, FeedFrame, SettingsPatch, UploadReply } from "./http-bodies.js";
-import type { Answer, ApiEvent, ConnectionOptions, IfBusy } from "./session-objects.js";
+import type { CreateScheduleBody, CreateSessionBody, FeedFrame, ScheduleChange, ScheduleRunMade, ScheduleRunsQuery, SchedulesQuery, SettingsPatch, UpdateScheduleBody, UploadReply } from "./http-bodies.js";
+import type { Answer, ApiEvent, ConnectionOptions, IfBusy, Schedule, ScheduleRun } from "./session-objects.js";
 import type { ClientFrame, Delta, ServerFrame } from "./socket-frames.js";
 
 /**
@@ -222,6 +222,8 @@ export interface Client {
    * never queued, so the bytes are never stored; throws `Refused` on an error reply.
    */
   upload(sessionId: string, name: string, tar: Blob): Promise<UploadReply>;
+  /** The schedules of sessions and their runs (`/sessions/{id}/schedules`). Sent at once and never queued. */
+  schedules: SchedulesClient;
   pending(): Signal<Pending[]>;
   failures: Stream<Failure>;
   /** A read that is not a stream (`/work/threads`, `/work/search`, a review, a diff). Throws `Refused` on an error body. */
@@ -232,4 +234,28 @@ export interface Client {
   close(): void;
   /** Removes everything this client stored. */
   wipe(): Promise<void>;
+}
+
+export interface WriteOptions {
+  /** The same key again gets the first reply again, and changes nothing. */
+  idempotencyKey?: string;
+}
+
+/** Each throws `Refused` on an error reply, with its `code` (`too_frequent`, `schedule_ended`, …). */
+export interface SchedulesClient {
+  create(sessionId: string, body: CreateScheduleBody, o?: WriteOptions): Promise<ScheduleChange>;
+  /** A session's, the next to run first. */
+  list(sessionId: string, q?: SchedulesQuery): Promise<{ schedules: Schedule[]; nextCursor: string | null }>;
+  /** Of every session the caller may read, or one `owner`'s. */
+  listAll(q?: SchedulesQuery & { owner?: string }): Promise<{ schedules: Schedule[]; nextCursor: string | null }>;
+  get(sessionId: string, scheduleId: string): Promise<Schedule>;
+  update(sessionId: string, scheduleId: string, body: UpdateScheduleBody, o?: WriteOptions): Promise<ScheduleChange>;
+  end(sessionId: string, scheduleId: string, o?: WriteOptions): Promise<ScheduleChange>;
+  runs: {
+    /** Runs it now, beside its times. */
+    create(sessionId: string, scheduleId: string, o?: WriteOptions): Promise<ScheduleRunMade>;
+    /** Newest first. */
+    list(sessionId: string, scheduleId: string, q?: ScheduleRunsQuery): Promise<{ runs: ScheduleRun[]; nextCursor: string | null }>;
+    get(sessionId: string, scheduleId: string, runId: string): Promise<ScheduleRun>;
+  };
 }

@@ -43,9 +43,9 @@ export interface TurnError {
 
 /**
  * What caused a turn (design 026 5.7): a `person`, their answer to one need from its card (`answer:nd_…`), a tell from a thread (`agent:cs_…`), the platform's digest of a
- * child thread (`report:cs_…`), or a rule of the platform (`platform:<rule>`).
+ * child thread (`report:cs_…`), a run of a schedule (`run:run_…`), or a rule of the platform (`platform:<rule>`).
  */
-export type TurnCause = "person" | `answer:${string}` | `agent:${string}` | `report:${string}` | `platform:${string}`;
+export type TurnCause = "person" | `answer:${string}` | `agent:${string}` | `report:${string}` | `run:${string}` | `platform:${string}`;
 
 export interface TurnSummary {
   id: string;
@@ -244,4 +244,76 @@ export interface Session {
   lastActiveAt: string;
   syncedAt: string | null;
   urls: { dashboard: string | null };
+  /** The session it is under; null at the top level. Absent from a computer's own answer and on a feed row, where it is `parentSession`. */
+  parent?: string | null;
+  /** The schedule run it was started for; null for any other. Absent from a computer's own answer and on a feed row, where it is `runOf`. */
+  run?: RunOf | null;
+}
+
+export interface RunOf {
+  scheduleId: string;
+  runId: string;
+}
+
+/**
+ * When a schedule runs: once at `at`; at each instant a five-field `cron` names in `timezone`; or once when a pull
+ * request of its session is merged or closed (`event`), which is read here and not set.
+ */
+export type ScheduleWhen =
+  | { type: "at"; at: string }
+  | { type: "cron"; cron: string; timezone: string }
+  | { type: "event"; event: "pull_request.merged" | "pull_request.closed"; resultId: string };
+
+/** `session`: each run is a new session under the schedule's. `turn`: each run is a turn in the schedule's own session. */
+export interface ScheduleAction {
+  type: "session" | "turn";
+}
+
+export type ScheduleStatus = "active" | "paused" | "ended";
+export type ScheduleRunStatus = "pending" | "running" | "quiet" | "reported" | "failed" | "skipped" | "missed";
+
+/** One run of a schedule. `quiet`: it had nothing to say. `skipped`, `missed`: it never started. */
+export interface ScheduleRun {
+  id: string;
+  scheduleId: string;
+  /** The schedule's session; the run's own is `started.sessionId`. */
+  sessionId: string;
+  status: ScheduleRunStatus;
+  error: { code: string; message: string } | null;
+  /** What it started; null when nothing was. `sessionId` is null once that session is deleted. */
+  started: { sessionId: string | null; turnId: string } | null;
+  /** The instant it was for; null for one asked for by hand, or an event's. */
+  scheduledAt: string | null;
+  /** Asked for by hand (`schedules.runs.create`). */
+  manual: boolean;
+  createdAt: string;
+  startedAt: string | null;
+  endedAt: string | null;
+}
+
+/** A schedule of a session: an instruction, and when to run it. `id` is `sch_…`. */
+export interface Schedule {
+  id: string;
+  sessionId: string;
+  when: ScheduleWhen;
+  action: ScheduleAction;
+  /** The instruction, word for word. */
+  input: string;
+  /** Whether a run starts while the one before still runs. */
+  overlap: "skip" | "allow";
+  /** It does not run at or after this. */
+  endsAt: string | null;
+  status: ScheduleStatus;
+  /** Who paused or ended it. */
+  statusBy: Actor | null;
+  /** Why, when it was not a person or an agent that did. */
+  statusReason: "failures" | "unattended" | "owner_gone" | "done" | "fired" | "passed" | "undone" | (string & {}) | null;
+  /** Null when it is not active, and for `event`. */
+  nextAt: string | null;
+  /** The last that was to run, not one skipped or missed. */
+  lastRun: ScheduleRun | null;
+  createdBy: Actor;
+  createdAt: string;
+  updatedAt: string;
+  endedAt: string | null;
 }

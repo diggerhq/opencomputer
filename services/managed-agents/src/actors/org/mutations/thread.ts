@@ -4,13 +4,14 @@
 import { byOf, type Principal } from "../../../auth/principal.js";
 import { isPerson } from "../audience.js";
 import { parse } from "../parse-json.js";
+import { hasLink } from "../links.js";
 import { placeRefusal } from "../placement.js";
-import { chainOf, childrenOf, descendantsOf, readSession, threadOfTrack, type SessionRec } from "../records.js";
+import { childrenOf, descendantsOf, readSession, threadOfTrack, type SessionRec } from "../records.js";
 import type { Tx } from "../tx.js";
 import { isMember, isOwnSession, ownsSession, reach, seesSession } from "../who-may.js";
 import { byFor, isSid, isStr, isTid, optStr } from "./args.js";
 import { Changes } from "./changes.js";
-import { finishOf, markDone } from "./done.js";
+import { finishOf, markDone, reopenChain } from "./done.js";
 import { removeSession } from "./remove-session.js";
 import { applied, refuse, type MutationFn, type MutationRefusal } from "./outcome.js";
 import { NEED_OPTIONS_MAX, NEEDS_OPEN_MAX, type MutationName, type NeedOption } from "./table.js";
@@ -106,15 +107,6 @@ const threadDone: MutationFn = (tx, p, args) => {
   return applied({ op });
 };
 
-/** The fields of a thread that is open again. */
-const OPEN = { done_at: null, outcome: null, done_by: null, earlier_at: null } as const;
-
-/** Reopen a thread and every Done thread above it (design 026 5.4), in `ch`. */
-export function reopenChain(ch: Changes, s: SessionRec): void {
-  ch.set("session", s.id, { ...OPEN, brought_back_at: ch.tx.now });
-  for (const up of chainOf(ch.tx.sql, s).slice(1)) if (up.done_at !== null) ch.set("session", up.id, { ...OPEN, brought_back_at: ch.tx.now });
-}
-
 const threadReopen: MutationFn = (tx, p, args) => {
   const t = threadOf(tx, p, args.sid);
   if (isRefusal(t)) return t;
@@ -151,14 +143,15 @@ const threadReady: MutationFn = (tx, p, args) => {
   return applied({ noteId });
 };
 
-/** A need's options as stored: at most NEED_OPTIONS_MAX, each a label and optionally what it leads to. Null when malformed. */
+/** A need's options as stored: at most NEED_OPTIONS_MAX, each a label and optionally what it leads to. Null when malformed, or a label holds a link to a thread. */
 function optionsOf(v: unknown): NeedOption[] | null {
   if (!Array.isArray(v) || v.length > NEED_OPTIONS_MAX) return null;
   const out: NeedOption[] = [];
   for (const o of v) {
     if (typeof o !== "object" || o === null) return null;
     const { label, then } = o as { label?: unknown; then?: unknown };
-    if (!isStr(label, 200) || !optStr(then, 500)) return null;
+    // Pressed, the label is the person's message: a link in it would be theirs (links.ts).
+    if (!isStr(label, 200) || !optStr(then, 500) || hasLink(label)) return null;
     out.push({ label, ...(typeof then === "string" && then !== "" ? { then } : {}) });
   }
   return out;

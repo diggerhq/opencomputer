@@ -1,6 +1,13 @@
-import { useContext, useMemo, type ComponentProps, type MouseEvent } from 'react'
+import {
+  useContext,
+  useMemo,
+  type ComponentProps,
+  type MouseEvent,
+  type ReactNode,
+} from 'react'
 import ReactMarkdown, { defaultUrlTransform } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
+import { CopyOver } from '@/components/copy-row'
 import { cn } from '@/lib/utils'
 import { MarkdownLinkContext } from './markdown-link'
 import { MermaidBlock } from './MermaidBlock'
@@ -143,6 +150,24 @@ function takeWhole(e: MouseEvent<HTMLElement>) {
   window.getSelection()?.selectAllChildren(e.currentTarget)
 }
 
+// A code block with Copy in its top right corner, shown on hover, the same as a
+// diagram's. A touch screen has no hover, and a button always shown there would
+// sit on the first line, so it goes under the block's right corner instead.
+function CopyableBlock({
+  source,
+  children,
+}: {
+  source: string
+  children: ReactNode
+}) {
+  return (
+    <div className="group/copy relative my-3 flex flex-col [&>div:first-child]:my-0">
+      {children}
+      <CopyOver value={source.replace(/\n$/, '')} label="Copy code" below />
+    </div>
+  )
+}
+
 // Made once per size, not per render: a component made anew each render is a
 // new type to React, which would remount every block, and a diagram with it,
 // on each token of a streaming reply.
@@ -237,17 +262,17 @@ function markdownComponents(
         </div>
       )
       const code = node?.children[0]
+      if (code?.type !== 'element') return block
+      const source = code.children
+        .map((c) => (c.type === 'text' ? c.value : ''))
+        .join('')
       if (
-        code?.type !== 'element' ||
         !String(code.properties.className ?? '')
           .split(/[\s,]+/)
           .includes('language-mermaid')
       ) {
-        return block
+        return <CopyableBlock source={source}>{block}</CopyableBlock>
       }
-      const source = code.children
-        .map((c) => (c.type === 'text' ? c.value : ''))
-        .join('')
       return (
         <MermaidBlock
           source={source}

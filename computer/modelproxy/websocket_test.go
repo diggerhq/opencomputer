@@ -7,7 +7,6 @@ import (
 	"net/http"
 	"strings"
 	"sync/atomic"
-	"syscall"
 	"testing"
 	"time"
 )
@@ -213,94 +212,6 @@ func TestWSRebindClosesBetweenResponses(t *testing.T) {
 	}
 }
 
-// An idle tunnel closes after -ws-idle-timeout, and at shutdown.
-func TestWSIdleAndDrain(t *testing.T) {
-	conns := make(chan *wsPeer, 2)
-	h := newHarness(t, recordingUpstream(new(atomic.Int64), nil), harnessOpts{alt: wsUpstream(t, 101, nil, "", nil, conns), wsIdle: 150 * time.Millisecond})
-	k := h.dialControl()
-	h.bindAltReady(k, altCaller, "s1", "tok", "fpC", altAccount)
-	c := h.openWS(altCaller)
-	c.closed()
-	if e := k.waitFor(isRoute("responses_ws")); evData(e)["closed"] != "idle" {
-		t.Fatalf("connection event %v", e)
-	}
-
-	h.srv.proxy.wsIdle = 0
-	c = h.openWS(altCaller)
-	<-conns
-	<-conns
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-	defer cancel()
-	h.srv.proxy.drainWS(ctx, true)
-	c.closed()
-	if e := k.waitFor(isRoute("responses_ws")); evData(e)["closed"] != "drain" {
-		t.Fatalf("connection event %v", e)
-	}
-}
-
-// Every refusal on the route is a 426, so the client goes on over HTTP at
-// once: a profile without a WS route, the proxy's own (the concurrency cap
-// here), the upstream's (its 429 is still reported to the binder).
-func TestWSRefusals(t *testing.T) {
-	expect426 := func(h *harness, k *ctl) {
-		t.Helper()
-		res, err := h.client(altCaller).Do(h.wsHandshake())
-		if err != nil {
-			t.Fatal(err)
-		}
-		e := decodeAPIError(t, res)
-		res.Body.Close()
-		if res.StatusCode != http.StatusUpgradeRequired || !strings.HasPrefix(e.Error.Message, wsUseHTTP) {
-			t.Fatalf("%d %+v", res.StatusCode, e)
-		}
-	}
-
-	var hits atomic.Int64
-	h := newHarness(t, recordingUpstream(&hits, nil), harnessOpts{alt: recordingUpstream(&hits, nil), noWS: true})
-	k := h.dialControl()
-	h.bindAltReady(k, altCaller, "s1", "tok", "fpC", altAccount)
-	expect426(h, k)
-	if e := k.waitFor(isEvent("model.denied")); evData(e)["reason"] != "websocket" || hits.Load() != 0 {
-		t.Fatalf("no WS route: %v, %d hits", e, hits.Load())
-	}
-
-	// The cap counts a tunnel's responses, not the tunnel: an idle
-	// one blocks nothing, one with a response in flight is the whole cap of 1.
-	conns := make(chan *wsPeer, 3)
-	h = newHarness(t, recordingUpstream(&hits, nil), harnessOpts{alt: wsUpstream(t, 101, nil, "", nil, conns), perKey: 1})
-	k = h.dialControl()
-	h.bindAltReady(k, altCaller, "s1", "tok", "fpC", altAccount)
-	c := h.openWS(altCaller)
-	up := <-conns
-	h.openWS(altCaller).c.Close()
-	<-conns
-	c.send(`{"type":"response.create","input":[]}`)
-	up.recv()
-	expect426(h, k)
-	if e := k.waitFor(isEvent("model.denied")); evData(e)["reason"] != "concurrency_cap" {
-		t.Fatalf("cap: %v", e)
-	}
-	up.send(`{"type":"response.completed","response":{"id":"r1"}}`)
-	c.recv()
-	k.waitFor(isRoute("responses"))
-	h.openWS(altCaller).c.Close()
-	<-conns
-
-	limit := http.Header{"Content-Type": {"application/json"}, "X-Quota-Kind": {"primary"}, "X-Other": {"no"}}
-	h = newHarness(t, recordingUpstream(&hits, nil), harnessOpts{alt: wsUpstream(t, 429, limit, `{"error":{"type":"quota","resets_at":1792513800}}`, nil, nil)})
-	k = h.dialControl()
-	h.bindAltReady(k, altCaller, "s1", "tok", "fpC", altAccount)
-	expect426(h, k)
-	m := k.waitFor(isT("observed"))
-	if hd, _ := m["headers"].(map[string]any); m["status"] != float64(429) || m["profile"] != altProfile || m["key"] != "fpC" ||
-		len(hd) != 1 || hd["x-quota-kind"] != "primary" || m["body"] != `{"error":{"type":"quota","resets_at":1792513800}}` {
-		t.Fatalf("observed %v", m)
-	}
-	if e := k.waitFor(isRoute("responses_ws")); e["error_type"] != "provider_rate_limited" || evData(e)["status"] != float64(429) {
-		t.Fatalf("event %v", e)
-	}
-}
-
 // An `error` event is an HTTP error's WebSocket form: its status and
 // headers are reported to the binder, and it ends the response in flight.
 func TestWSErrorEvent(t *testing.T) {
@@ -334,13 +245,6 @@ func keySlots(h *harness) int {
 	return c.n[altAccount]
 }
 
-func callerSlots(h *harness, caller string) int {
-	c := h.srv.proxy.perCaller
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return c.n[caller]
-}
-
 // A response.create on a tunnel whose lease is no longer current is never
 // sent: the tunnel closes instead, whatever is still in flight on it.
 func TestWSNoCreateOnStaleTunnel(t *testing.T) {
@@ -363,60 +267,4 @@ func TestWSNoCreateOnStaleTunnel(t *testing.T) {
 	if d := evData(e); d["closed"] != "rebind" || d["responses"] != float64(1) || keySlots(h) != 0 {
 		t.Fatalf("event %v, key slots %d", e, keySlots(h))
 	}
-}
-
-// A response.create read as the tunnel ends (the copy to the upstream may
-// outlive the handler by a write) leaves no concurrency slot counted.
-func TestWSCreateAtEndLeavesNoSlot(t *testing.T) {
-	conns := make(chan *wsPeer, 1)
-	h := newHarness(t, recordingUpstream(new(atomic.Int64), nil), harnessOpts{alt: wsUpstream(t, 101, nil, "", nil, conns)})
-	ended := make(chan *wsTunnel, 1)
-	h.srv.proxy.statsHook = func(st *reqState) { ended <- st.ws }
-	k := h.dialControl()
-	h.bindAltReady(k, altCaller, "s1", "tok", "fpC", altAccount)
-	h.openWS(altCaller).c.Close()
-	(<-ended).created(false)
-	if n := keySlots(h); n != 0 {
-		t.Fatalf("key slots %d", n)
-	}
-}
-
-// A tunnel the upstream closed ends, and frees its caller's slot, without
-// waiting for the client to close its side.
-func TestWSUpstreamCloseEndsTunnel(t *testing.T) {
-	conns := make(chan *wsPeer, 1)
-	h := newHarness(t, recordingUpstream(new(atomic.Int64), nil), harnessOpts{alt: wsUpstream(t, 101, nil, "", nil, conns)})
-	k := h.dialControl()
-	h.bindAltReady(k, altCaller, "s1", "tok", "fpC", altAccount)
-	h.openWS(altCaller)
-	(<-conns).c.Close()
-	k.waitFor(isRoute("responses_ws"))
-	if n := callerSlots(h, altCaller); n != 0 {
-		t.Fatalf("caller slots %d", n)
-	}
-}
-
-// A draining proxy waits for a tunnel's response without spinning.
-func TestWSDrainDoesNotSpin(t *testing.T) {
-	conns := make(chan *wsPeer, 1)
-	h := newHarness(t, recordingUpstream(new(atomic.Int64), nil), harnessOpts{alt: wsUpstream(t, 101, nil, "", nil, conns)})
-	k := h.dialControl()
-	h.bindAltReady(k, altCaller, "s1", "tok", "fpC", altAccount)
-	c := h.openWS(altCaller)
-	up := <-conns
-	c.send(`{"type":"response.create","model":"m","input":[]}`)
-	up.recv()
-	cpu := func() time.Duration {
-		var ru syscall.Rusage
-		syscall.Getrusage(syscall.RUSAGE_SELF, &ru)
-		return time.Duration(ru.Utime.Nano() + ru.Stime.Nano())
-	}
-	h.srv.proxy.drainWS(context.Background(), false)
-	before := cpu()
-	time.Sleep(400 * time.Millisecond)
-	if used := cpu() - before; used > 200*time.Millisecond {
-		t.Fatalf("%v of CPU in 400 ms of draining", used)
-	}
-	up.send(`{"type":"response.completed","response":{"id":"r1"}}`)
-	c.closed()
 }

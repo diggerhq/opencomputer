@@ -2,6 +2,7 @@ import { lazy, Suspense, useState } from 'react'
 import type { ResultRow } from '@opencomputer/sdk/computer'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+import { Pressable } from '@/components/ui/pressable'
 import { cn } from '@/lib/utils'
 import { useSurface } from '../hooks'
 import { resultTitle } from './result-text'
@@ -172,14 +173,14 @@ export function DevicePanel({
           <div className="flex flex-col gap-1">
             <span className="text-muted-foreground">Captures</span>
             {captures.map((r) => (
-              <button
+              <Pressable
                 key={r.id}
                 type="button"
                 className="hover:text-foreground text-muted-foreground truncate text-left underline-offset-2 hover:underline"
                 onClick={() => void surface.openResult(r)}
               >
                 {resultTitle(r)}
-              </button>
+              </Pressable>
             ))}
           </div>
         )}
@@ -195,7 +196,7 @@ export function DeviceLabel() {
       Device
       <Badge
         variant="outline"
-        className="text-muted-foreground h-4 px-1.5 text-[10px] font-normal"
+        className="text-muted-foreground text-3xs h-4 px-1.5 font-normal"
       >
         Beta
       </Badge>

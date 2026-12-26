@@ -35,7 +35,7 @@ export function Toasts() {
                 label: (
                   <>
                     Undo{' '}
-                    <Kbd className="bg-transparent text-inherit opacity-60">
+                    <Kbd className="bg-transparent text-inherit opacity-60 phone:hidden pointer-coarse:hidden">
                       ⌘Z
                     </Kbd>
                   </>
@@ -68,11 +68,14 @@ const KEYS: [string, string[]][] = [
   ['Move in the list', ['J', 'K']],
   ['Home', ['⌘⇧H']],
   ['New thread', ['⌘⇧O']],
-  ['Start from anywhere', ['⌘K']],
+  ['Search or start, from anywhere', ['⌘K']],
+  ['Find in the thread', ['⌘F']],
   ['Reply', ['⌘R']],
   ['Done', ['⌘E']],
   ['Merge the pull request, when a thread suggests done', ['⌘⇧M']],
   ['Undo', ['⌘Z']],
+  ['Copy a link to the open thread', ['⌘⇧L']],
+  ['Selected text: highlight, copy a link, look at this', ['H', 'C', 'L']],
   ['Review changes', ['Space']],
   ['Summary or full diff, in a review', ['⌘⇧F']],
   ['Inspect: every thread, raw', ['⌘I']],
@@ -94,7 +97,7 @@ export function KeysSheet() {
             Keys for the frequent actions
           </DialogDescription>
         </DialogHeader>
-        <dl className="grid grid-cols-2 gap-x-6 gap-y-2 max-[700px]:grid-cols-1">
+        <dl className="grid grid-cols-2 gap-x-6 gap-y-2 phone:grid-cols-1">
           {KEYS.map(([what, keys]) => (
             <div key={what} className="flex items-center gap-2">
               <dt className="text-muted-foreground">{what}</dt>

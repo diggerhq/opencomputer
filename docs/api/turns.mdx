@@ -55,7 +55,7 @@ stateDiagram-v2
 | `failed` | Ended with an `error` (`code`, `message`) | `turn.failed` |
 | `cancelled` | Interrupted or withdrawn. `reason` says which | `turn.cancelled` |
 
-A turn with `trigger: "subagent"` was started by the harness, not by a message; see [Subagents](/api/subagents).
+A turn with `trigger: "subagent"` was started by the harness, not by a message; see [Subagents](/api/subagents). One with `trigger: "schedule"` was started by a [schedule](/api/schedules): it has the `runId`, its `input` is the schedule's instruction, and its `author` is null.
 
 ## Wait for the result
 

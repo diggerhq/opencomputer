@@ -140,7 +140,6 @@ export default function APIKeys() {
           <Button
             variant="ghost"
             size="sm"
-            className="underline-offset-2 hover:bg-transparent hover:underline"
             onClick={() => {
               setToRename(k)
               setRenameValue(k.name)
@@ -151,7 +150,7 @@ export default function APIKeys() {
           <Button
             variant="ghost"
             size="sm"
-            className="text-status-error hover:text-destructive underline-offset-2 hover:bg-transparent hover:underline"
+            tone="destructive"
             onClick={() => setToRevoke(k)}
           >
             Revoke

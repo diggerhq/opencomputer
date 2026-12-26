@@ -4,28 +4,13 @@ import type { CreateSession, MutateReply, OrgRpc } from "../../actors/org/contra
 import { CORE_KINDS, LIVE_PROTOCOL } from "../../actors/live/contract.js";
 import type { Principal } from "../../auth/principal.js";
 import { cursor } from "../../durable/cursor.js";
+import { anchorOf } from "./anchor.js";
 import { refusalOf, statusOf, type Reply } from "./reply.js";
 import { asObject, bodyOf, intParam } from "./request-body.js";
 import { repositoriesQuery, repositoryChoice } from "./repository-request.js";
 import { PATH_ID, type Route } from "./route-table.js";
 
 const reset = (out: Reply, message: string) => out.error(409, "reset", message, { cursor: null });
-
-/** Where the agent's tool call is in its log (design 026 5.1): the runner's headers. Org believes them only of an agent, about its own session. */
-function anchorOf(request: Request): { anchor: { turn?: string; call?: string; seq?: number } } | null {
-  const text = (name: string) => {
-    const v = request.headers.get(name)?.trim();
-    return v && v.length <= 128 ? v : undefined;
-  };
-  const turn = text("x-oc-turn");
-  const call = text("x-oc-call");
-  // An empty header is an absent one: Number("") is 0, and seq 0 is a place in the log.
-  const raw = request.headers.get("x-oc-seq")?.trim();
-  const n = raw && /^\d+$/.test(raw) ? Number(raw) : NaN;
-  const seq = Number.isSafeInteger(n) && n >= 0 ? n : undefined;
-  if (turn === undefined && call === undefined && seq === undefined) return null;
-  return { anchor: { ...(turn !== undefined ? { turn } : {}), ...(call !== undefined ? { call } : {}), ...(seq !== undefined ? { seq } : {}) } };
-}
 
 /** A mutation's reply (spec 37.3): 200 with `protocol`, or its error with the status of spec 34.2. */
 export function mutateReplyOf(out: Reply, r: MutateReply): Response {
@@ -131,6 +116,14 @@ export async function orgRoute(
     }
     case "work.overview":
       return out.send(200, { protocol: LIVE_PROTOCOL, ...(await org().overview(p)) });
+    case "work.links": {
+      const links = await org().links(p, route.args!.sid!);
+      return links ? out.send(200, { protocol: LIVE_PROTOCOL, links }) : out.error(404, "session_not_found", "No such session.");
+    }
+    case "work.page": {
+      const page = await org().page(p, route.args!.sid!);
+      return page ? out.send(200, { protocol: LIVE_PROTOCOL, page }) : out.error(404, "session_not_found", "No such session.");
+    }
     case "work.doc": {
       const doc = await org().doc(p, route.sub!);
       return doc ? out.send(200, { protocol: LIVE_PROTOCOL, doc }) : out.error(404, "not_found", "No such thread.");

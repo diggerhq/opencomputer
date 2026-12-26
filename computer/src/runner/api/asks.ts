@@ -191,7 +191,8 @@ export const PLAN_EXIT_MODES = ['default', 'acceptEdits', 'auto', 'bypassPermiss
 export function invalid(ask: Ask, answer: AskAnswer): { field: string; message: string } | undefined {
   if (ask.kind === 'approval') {
     if (!('decision' in answer)) return { field: 'decision', message: 'an approval is answered with a decision' };
-    if (answer.decision === 'always' && !ask.approval?.alwaysAllows) return { field: 'decision', message: '`always` needs an ask whose alwaysAllows is set' };
+    // A plan always takes it: a client from before `alwaysAllows` could be null on a plan offers nothing else first.
+    if (answer.decision === 'always' && !ask.approval?.alwaysAllows && ask.approval?.toolName !== 'ExitPlanMode') return { field: 'decision', message: '`always` needs an ask whose alwaysAllows is set' };
     if (answer.mode !== undefined) {
       if (ask.approval?.toolName !== 'ExitPlanMode') return { field: 'mode', message: '`mode` answers a plan approval only' };
       if (answer.decision !== 'allow') return { field: 'mode', message: '`mode` goes with `allow`' };

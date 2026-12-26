@@ -12,6 +12,7 @@ import { FEED_KINDS, FEED_TABLES, type FeedTable } from "./schema.js";
 import { isPerson } from "./audience.js";
 import { crockfordId } from "../../ids/crockford.js";
 import { began, unanswered, waitedFor } from "./actor.js";
+import { linksOwed } from "./links.js";
 import { closeNeeds, dismissedNotice, replyNotice, takeDismissed } from "./needs.js";
 import { forClient, rowOf } from "./feed-rows.js";
 import { LEGACY_KINDS, LEGACY_SESSION_WHERE, legacyCounts, legacyTables, project, projectGone } from "./legacy-projection.js";
@@ -19,6 +20,8 @@ import { iso } from "./iso.js";
 import { DAY_MS, FEED_ROWS_MAX, IDEM_TTL_MS, PUSH_BYTES_MAX } from "./limits.js";
 import { chainOf, readSession } from "./records.js";
 import { summaryOf } from "./summary.js";
+import { QUIET_RULE, turnsOver } from "./schedule-result.js";
+import { CORE_KINDS as CORE } from "../live/contract.js";
 import { changesAt, transact, type PublishOwed, type Tx } from "./tx.js";
 import { audiencesOf, readsWork } from "./who-may.js";
 
@@ -26,7 +29,7 @@ type Meta = { version: number; occ: number; floor: number; org: string | null };
 export const metaOf = (sql: Sql): Meta => sql.exec<Meta>("SELECT version, occ, floor, org FROM meta WHERE k = 1")[0]!;
 
 /** The kinds a key without `work:read` reads (`readsWork`): the session API's, of every audience it reads. */
-const CORE_KINDS: FeedTable[] = ["session", "machine"];
+const CORE_KINDS = CORE as FeedTable[];
 
 // ------------------------------------------------------------------ the feed read (spec 37.1)
 
@@ -41,12 +44,16 @@ function snapshotWhere(table: FeedTable, now: number, legacy: boolean): { sql: s
     case "result":
     case "need":
     case "note":
+    case "arrangement":
       return { sql: `session_id NOT IN ${earlier}`, args: [] };
+    case "schedule":
+      return { sql: `status != 'ended' AND session_id NOT IN ${earlier}`, args: [] };
     case "proposal":
       return { sql: `target NOT IN ${earlier}`, args: [] };
     case "op":
       // A message sent elsewhere that is not delivered yet is always there: its receipt is the only way to it.
       return { sql: `(((session_id IS NULL OR session_id NOT IN ${earlier}) AND at > ?) OR (name = 'route' AND json_extract(args, '$.state') IN ('asking', 'confirm')))`, args: [now - DAY_MS] };
+    // `highlight` too: a thread in Earlier is opened by a query that reads its session and results alone, and what was marked in it must still show.
     default:
       return { sql: "1", args: [] };
   }
@@ -222,11 +229,13 @@ function idemKey(p: Principal, key: string): string | null {
   return null;
 }
 
+const replayed = (reply: MutateReply): MutateReply => ("error" in reply ? reply : { ...reply, replayed: true });
+
 /** The reply a request with this `Idempotency-Key` and `hash` already got, if it got one: what `mutate` would answer without running anything. */
 export function replayOf(sql: Sql, p: Principal, key: string, hash: string): MutateReply | null {
   const k = idemKey(p, key);
   const stored = k === null ? null : idem.get(sql, k, hash);
-  return stored && "result" in stored ? (stored.result as MutateReply) : null;
+  return stored && "result" in stored ? replayed(stored.result as MutateReply) : null;
 }
 
 /** `hash`: the request's (name and args). With an `Idempotency-Key`, a retry gets the first reply, `version` included. */
@@ -242,7 +251,7 @@ export function mutate(sql: Sql, now: number, p: Principal, m: MutateRequest, ha
     if (key === null) return run();
     const stored = idem.get(sql, key, hash);
     if (stored && "conflict" in stored) return { error: { code: "idempotency_conflict" } };
-    if (stored) return stored.result as MutateReply;
+    if (stored) return replayed(stored.result as MutateReply);
     const reply = run();
     idem.put(sql, key, hash, reply, IDEM_TTL_MS);
     return reply;
@@ -250,6 +259,8 @@ export function mutate(sql: Sql, now: number, p: Principal, m: MutateRequest, ha
 }
 
 // ------------------------------------------------------------------ the summary slot (spec 40.3, 39)
+
+const TURN_ENDS: ReadonlySet<string> = new Set(["turn.completed", "turn.failed", "turn.cancelled"]);
 
 /** Reopen a done thread, and the done threads above it, because a person replied (design 026 5.4, `rule:reply`). */
 function reopen(tx: Tx, sessionId: string): void {
@@ -279,9 +290,11 @@ export function acceptSummary(sql: Sql, now: number, pub: SummaryPub): { accepte
     // When they last wrote, and when they last wrote a message that is not one need's answer from its card.
     let saidAt = 0;
     let openAt: number | null = null;
+    const ended: { kind: string; turnId: string }[] = [];
     for (const o of pub.occurrences) {
       const written = tx.occur({ key: `${s.id}:${o.epoch}:${o.seq}`, kind: o.kind, sessionId: s.id, by: o.by, audience: s.audience, at: o.at, cause: o.cause ?? null });
       any ||= written;
+      if (written && o.turnId && TURN_ENDS.has(o.kind)) ended.push({ kind: o.kind, turnId: o.turnId });
       const said = written && o.kind === "message.received" && isPerson(o.by);
       reply ||= said;
       if (said && first && o.by === `user:${s.owner}`) began(tx, s, o);
@@ -293,7 +306,8 @@ export function acceptSummary(sql: Sql, now: number, pub: SummaryPub): { accepte
     }
     // A refused entry not seen before (spec 39): `turn.refused`, idempotent by its key.
     for (const entry of next.inbox ?? []) {
-      if (entry.error !== null) tx.occur({ key: `${s.id}:inbox:${entry.id}`, kind: "turn.refused", sessionId: s.id, by: "platform", audience: s.audience });
+      if (entry.error === null) continue;
+      if (tx.occur({ key: `${s.id}:inbox:${entry.id}`, kind: "turn.refused", sessionId: s.id, by: "platform", audience: s.audience })) ended.push({ kind: "turn.refused", turnId: entry.id });
     }
     if (reply) {
       // rule:reply (design 026 5.2): a person's message in the thread answers its every open need, and the
@@ -319,16 +333,20 @@ export function acceptSummary(sql: Sql, now: number, pub: SummaryPub): { accepte
       }
       // A person's message to a Done thread reopens it and the threads above it (5.4).
       // One written before it was marked done does not: it is what was sent elsewhere and corrected since.
-      if (chainOf(sql, s).some((t) => t.done_at !== null && saidAt > t.done_at)) reopen(tx, s.id);
+      // But a quiet run closed its thread by itself, not knowing of these words (design 027 5.3).
+      if (chainOf(sql, s).some((t) => t.done_at !== null && (saidAt > t.done_at || t.done_by === QUIET_RULE))) reopen(tx, s.id);
     }
     // rule:activity: what happens in a thread brings it, and the open threads above it, back from Earlier (5.9).
     if (any) {
+      linksOwed(tx, s.id);
       for (const t of chainOf(sql, readSession(sql, s.id)!)) {
         if (t.earlier_at === null || (t.id !== s.id && t.done_at !== null)) continue;
         sql.exec("UPDATE session SET earlier_at = NULL WHERE id = ?", t.id);
         tx.stamp("session", t.id);
       }
     }
+    // A run's turn may be among them (design 027 5.3). After the above, so what this message said and brought back is in the rows.
+    if (ended.length > 0 || s.run_of !== null) turnsOver(tx, readSession(sql, s.id)!, ended, next);
     tx.reblock(s.id);
     return { accepted: true, revision: pub.revision };
   });

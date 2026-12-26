@@ -1,3 +1,4 @@
+import { plain } from '../ui/find-text'
 import {
   derive,
   type Ask,
@@ -5,8 +6,11 @@ import {
   type NoteRow,
   type ProposalRow,
   type ResultRow,
+  type ScheduleRow,
+  type ScheduleRun,
   type SessionRow,
 } from '@opencomputer/sdk/computer'
+import { headline } from './approval'
 import type { Rows } from './rows'
 
 // What the screen reads, derived from the rows by `derive` (design 026 3.2), the one derivation the
@@ -39,6 +43,8 @@ export interface ThreadView {
   depth: number
   // A top-level thread with threads under it or results: listed under Things.
   thing: boolean
+  // A track whose agent was gone when tracks became threads: it groups its threads and has no agent to answer.
+  standIn: boolean
   // For a thing: "2 working · 1 needs you", over its open threads.
   under: string
   done: boolean
@@ -98,12 +104,13 @@ export function machineLine(rows: Rows, session: SessionRow): string | null {
 
 export const firstLine = (s: string | null | undefined) => (s ? (s.split('\n').find((l) => l.trim()) ?? null) : null)
 
+// The first line as it reads, without its markdown. The last text is a prefix of
+// the message, so a link at its end may be cut before it closes.
+const readLine = (s: string | null | undefined) =>
+  s ? (firstLine(plain(s.replace(/!?\[([^\]\n]*)\]\([^)\s]*$/, '$1')))?.trim() ?? null) : null
+
 export const askLine = (ask: Ask): string => {
-  if (ask.kind === 'approval') {
-    const a = ask.approval ?? {}
-    const line = [a.title, a.command, a.toolName].find((v) => typeof v === 'string')
-    return typeof line === 'string' ? line : 'Needs your OK'
-  }
+  if (ask.kind === 'approval') return headline(ask)
   if (ask.kind === 'question') {
     const qs = (ask.question?.questions ?? []) as { text?: string }[]
     return qs[0]?.text ?? 'Has a question'
@@ -131,6 +138,7 @@ export function ixOf(rows: Rows): Ix {
     threads: rows.session.values(),
     needs: rows.need.values(),
     notes: rows.note.values(),
+    schedules: rows.schedule.values(),
     proposals: rows.proposal.values(),
     reads: rows.read.values(),
   })
@@ -222,7 +230,7 @@ export function threadView(rows: Rows, me: string, sid: string): ThreadView | un
     state,
     mark,
     unread: (session.lastAgentSeq ?? 0) > derive.readSeq(ix, me, sid),
-    line:
+    line: readLine(
       needs[0]?.what ??
       (ask ? askLine(ask) : null) ??
       failure ??
@@ -230,13 +238,15 @@ export function threadView(rows: Rows, me: string, sid: string): ThreadView | un
       notes[notes.length - 1]?.what ??
       waiting ??
       (subagents && session.status !== 'running' ? `${subagents} ${subagents === 1 ? 'subagent' : 'subagents'} running` : null) ??
-      firstLine(session.lastText),
+      session.lastText,
+    ),
     waiting,
     subagents,
     parent,
     topId: derive.topOf(ix, sid),
     depth: derive.depthOf(ix, sid),
     thing,
+    standIn: session.wasTrack != null && session.machine === '',
     under,
     done,
     outcome: done ? (session.outcome ?? 'done') : null,
@@ -315,6 +325,34 @@ export function placesView(rows: Rows, me: string, l: ListView, but: string | nu
   }
   for (const t of [...l.things, ...l.loose].sort((a, b) => b.session.lastActiveAt.localeCompare(a.session.lastActiveAt))) walk(t, false)
   return out
+}
+
+/** The schedules of one thread that are not ended, oldest first. */
+export const schedulesOf = (rows: Rows, sid: string): readonly ScheduleRow[] => (ixOf(rows).schedules.get(sid) ?? NONE) as unknown as readonly ScheduleRow[]
+
+const scheduled = new WeakMap<Rows, { me: string; view: ScheduleRow[] }>()
+
+// Scheduled (design 027 4.3): the person's schedules, the ones to look at first.
+export function scheduledView(rows: Rows, me: string): ScheduleRow[] {
+  const hit = scheduled.get(rows)
+  if (hit && hit.me === me) return hit.view
+  const view = derive.scheduledOf(ixOf(rows), me) as unknown as ScheduleRow[]
+  scheduled.set(rows, { me, view })
+  return view
+}
+
+// What a run reported, as its row says it: its thread's last note, else that thread's title.
+export function reportOf(rows: Rows, run: ScheduleRun | null): string | null {
+  const sid = run?.started?.sessionId
+  if (!run || !sid) return null
+  const from = Date.parse(run.createdAt)
+  const to = run.endedAt ? Date.parse(run.endedAt) : Infinity
+  let last: { what: string; at: number } | null = null
+  for (const n of rows.note.values()) {
+    const at = new Date(n.createdAt).getTime()
+    if (n.sessionId === sid && at >= from && at <= to && (!last || at >= last.at)) last = { what: n.what, at }
+  }
+  return last?.what ?? (sid === run.sessionId ? null : (rows.session.get(sid)?.title ?? null))
 }
 
 const homes = new WeakMap<Rows, { me: string; view: derive.HomeView }>()

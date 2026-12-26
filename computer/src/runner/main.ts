@@ -52,7 +52,6 @@ import { NullSurface } from './api/surface.js';
 import { RunningSubagents } from './api/running.js';
 import { workspacesEnabled } from '../workspaces/index.js';
 import type {
-  CheckoutResult,
   HostCredentials,
   TraceContext,
   HostToRunner,
@@ -79,6 +78,8 @@ import { meteredClient } from './surface-meter.js';
 import { serveFiles } from './send-file-socket.js';
 import { servedPreviews } from './preview-socket.js';
 import { Waiters } from './waiters.js';
+import { depsAvailable, depsRequests } from './deps-add.js';
+import { checkoutRequests } from './checkout-requests.js';
 import { TurnEvents } from './turn-events.js';
 import { sampleLoopLag } from './loop-lag.js';
 import { presetTtls } from './cache-ttl.js';
@@ -124,7 +125,9 @@ configureCompaction(env); // between turns in a fork (shadow.ts), Claude Code's 
 const bin = path.join(ROOT, 'bin');
 const helper = path.join(bin, 'git-credential-slack-presence');
 if (existsSync(helper)) {
-  env.PATH = `${bin}${path.delimiter}${env.PATH ?? ''}`;
+  // Work 183: then the thread's Nix toolchain (deps_add), a link the host points at its env; absent until it has one.
+  const toolchain = depsAvailable() ? [path.join(HOST_RUN, 'toolchain', 'bin')] : [];
+  env.PATH = [bin, ...toolchain, env.PATH ?? ''].join(path.delimiter);
   if (workspacesEnabled()) {
     // Appended to any GIT_CONFIG_* already set. The empty value drops other helpers;
     // useHttpPath sends owner/name, so the token can be narrowed to the repository.
@@ -207,6 +210,7 @@ const tasks = new RunningSubagents(); // reported; no idle exit until they end (
 let uploads = 0; // a shared file's uploads (design 022 5.1): the same
 const working = () => tasks.size + uploads;
 const out = (m: RunnerToHost) => send(host, m);
+let writes: string | undefined; // the `cs_` id this runner is the API writer of, once it is (`link`): said with every report, for a host that finds it running
 
 const report = (status: SessionReport['status'] = s!.isBusy ? 'busy' : 'idle'): SessionReport => ({
   key: ss!.key,
@@ -237,7 +241,7 @@ const work: Work = {
 };
 const hooks: SessionHooks = {
   busy: (busy) => {
-    out({ t: 'report', report: report() });
+    out({ t: 'report', report: report(), writes });
     if (!busy) flushTelemetry(); // the turn row leaves before an idle exit can
     if (!busy && ((exiting && !working()) || restarting)) quit();
     else if (!busy) sub.idle(); // a turn refused its model: retried on the one below (work 077)
@@ -245,18 +249,19 @@ const hooks: SessionHooks = {
   output: () => clearFeedback(),
   uploading: (d) => {
     uploads += d;
-    out({ t: 'report', report: report() });
+    out({ t: 'report', report: report(), writes });
     if (exiting && !working() && !s?.isBusy) setImmediate(quit);
   },
   work, page: new Page(work),
   previews,
-  ...(workspacesEnabled() && { checkout }),
+  ...(workspacesEnabled() && { checkout: (repos: string[]) => checkouts.ask(repos) }),
+  ...(depsAvailable() && { depsAdd: (p: string[]) => deps.add(p) }),
   restart: () => {
     restarting = true;
     if (!s!.isBusy) setImmediate(quit); // after the reply to this `!restart` goes out
   },
   event: (e) => {
-    if (e.t === 'task' && tasks.seen(e)) out({ t: 'report', report: report() }), exiting && !working() && !s?.isBusy && setImmediate(quit);
+    if (e.t === 'task' && tasks.seen(e)) out({ t: 'report', report: report(), writes }), exiting && !working() && !s?.isBusy && setImmediate(quit);
     if (e.t === 'limit' && e.kind === 'credits') out({ t: 'out-of-credits' });
     void sub.event(e), hooks.page!.event(e);
     if (e.t === 'turn_ended' && e.reason === 'done') void retitle();
@@ -335,7 +340,7 @@ function bind(b: Bound, kind?: HarnessKind) {
       sdkSessionId: b.sdkSessionId,
     },
     isSlackSpec(b) ? makeClient(botToken) : new NullSurface(),
-    () => out({ t: 'report', report: report() }),
+    () => out({ t: 'report', report: report(), writes }),
     hooks,
     kind,
   );
@@ -352,6 +357,7 @@ async function link(b: Bound, a: RunnerApi | undefined = spec.api) {
   // A suspend ends the session, so its devices stop first (device.ts endDevices). An idle exit or a restart
   // does not: Limrun's inactivity timeout ends an unused device, and the edge stops them when the thread is done.
   api = await attachApi(a, s, { owner: b.owner, spec: b, redact: (t) => guard.redact(secrets.redact(t)), suspend: () => ((exiting = true), void endDevices(work).finally(quit)), slack: slackMessage, copyPersonFiles: (t) => void copySlackFiles(t, { cwd: () => s!.info.cwd, sessionId: () => ss?.sessionId, api: () => work.api, slackToken: () => botToken, dir: () => attachmentsOf(ss!), uploading: (d) => hooks.uploading?.(d) }), attachments: apiAttachments, refusal: () => sub.refusal(), telemetry });
+  writes = a.sessionId;
   // Files shared before a stop whose store upload did not finish (design 022 5.1), off the turn.
   void redriveSent(s.info.cwd, api.api.tap.files, work.api, (d) => hooks.uploading?.(d), (l) => s?.notes.add(l)).catch((e) => log.warn('send_file: re-drive failed:', e?.message ?? e));
   // A resume on a machine without them: the API attachments the conversation named come back at their paths, off the turn.
@@ -387,7 +393,7 @@ async function claim(b: Bound, a?: RunnerApi) {
   });
   session.claimed(run, c?.parkedMs);
   await link(b, a);
-  out({ t: 'report', report: report() });
+  out({ t: 'report', report: report(), writes });
   // The first message is labelled with these; looked up now, they are cached by then.
   if (b.owner.slackUserId) void session.thread.nameOf(b.owner.slackUserId);
   void session.thread.where();
@@ -403,7 +409,7 @@ async function claimCold(b: Bound, a?: RunnerApi) {
   const session = bind(b, kind);
   session.prewarm();
   await link(b, a);
-  out({ t: 'report', report: report() });
+  out({ t: 'report', report: report(), writes });
   if (b.owner.slackUserId) void session.thread.nameOf(b.owner.slackUserId);
   void session.thread.where();
 }
@@ -481,15 +487,8 @@ const answered = <T>(m: { result?: T; error?: string }, otherwise: string): T =>
 const gateway = new Waiters<RunnerToHost, { result?: unknown; error?: string }>({ send: toHost, ms: 30_000, late: 'no answer from the gateway within 30 s' });
 const askGateway = <T>(frame: (id: string) => RunnerToHost) => gateway.ask(frame, (m) => answered(m, 'no answer') as T);
 
-// checkout_repo: the host clones if needed and adds the worktree; a first clone of a large repository takes a while.
-const checkouts = new Waiters<RunnerToHost, { result?: CheckoutResult[]; error?: string }>({
-  send: toHost,
-  ms: 10 * 60_000,
-  late: 'no answer from the host within 10 minutes; the clone may still finish, try again shortly',
-});
-function checkout(repos: string[]) {
-  return checkouts.ask((id) => ({ t: 'checkout', id, repos }), (m) => answered(m, 'checkout failed'));
-}
+const checkouts = checkoutRequests(toHost);
+const deps = depsRequests(toHost);
 
 // request_secret and request_connection: the gateway posts a button in the thread and answers through the host.
 const asks = new Waiters<RunnerToHost, { error?: string }>({ send: toHost, ms: 30_000, late: 'no answer from the gateway within 30 s' });
@@ -541,7 +540,9 @@ async function onHost(m: HostToRunner) {
     case 'connection-asked':
       return asks.answer(m.id, m);
     case 'checked-out':
-      return checkouts.answer(m.id, m);
+      return checkouts.answer(m);
+    case 'deps-added':
+      return deps.answer(m);
     case 'exit': // with `ms` (retired): its turn is interrupted, and it quits after `ms` even if busy, ending its own harness (the host may not signal it)
       exiting = true;
       if (m.ms !== undefined) void s?.interrupt().catch(() => {});
@@ -580,11 +581,11 @@ const server = net.createServer((sock) => {
   sock.on('error', () => {});
   sock.on('close', () => {
     if (host === sock) host = undefined;
-    // The host restarted: its answer will never come (the clone may still finish; checking out again joins it).
-    checkouts.answerAll({ error: 'the host restarted during the checkout; check out again' });
+    checkouts.hostGone();
+    deps.hostGone();
   });
   lines(sock, onHost);
-  if (s) out({ t: 'report', report: report() });
+  if (s) out({ t: 'report', report: report(), writes });
   else sendSpare();
   flushTelemetry();
 });

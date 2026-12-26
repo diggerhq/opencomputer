@@ -1,9 +1,11 @@
 name: Web
 
 # CI for web/ (the dashboard and the surface): ESLint, the TypeScript build
-# check and the unit tests. web/ reads the TypeScript SDK's source through path
-# aliases, so SDK changes run it too. Nothing here deploys, and no job has a
-# secret.
+# check and the unit tests, and the browser tests of the app opened from the
+# device. web/ reads the TypeScript SDK's source through path aliases, so SDK
+# changes run it too. On a pull request, another job pictures the gallery before
+# and after, and reports without blocking. Nothing here deploys, and no job has
+# a secret.
 
 on:
   pull_request:
@@ -34,7 +36,7 @@ defaults:
 jobs:
   check:
     name: Lint, typecheck, test
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-16-64-20
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
@@ -48,15 +50,105 @@ jobs:
             web/package-lock.json
             sdks/typescript/package-lock.json
             services/managed-agents/package-lock.json
-      - run: npm ci --no-audit --no-fund
-      # The typecheck and tests read the SDK's source, which imports its own dependencies.
-      - name: The SDK's dependencies
-        working-directory: sdks/typescript
-        run: npm ci --no-audit --no-fund
-      # Tests run against the managed-agents Worker, started locally by its test/fixtures/stack.ts.
-      - name: The managed-agents Worker's dependencies
-        working-directory: services/managed-agents
-        run: npm ci --no-audit --no-fund
-      - run: npm run lint
-      - run: npm run typecheck
-      - run: npm test
+      # In parallel: web's; the SDK's, whose source the typecheck and tests read; and the
+      # managed-agents Worker's, which the tests start locally (its test/fixtures/stack.ts).
+      - name: Dependencies
+        working-directory: .
+        run: |
+          (cd web && npm ci --no-audit --no-fund) & a=$!
+          (cd sdks/typescript && npm ci --no-audit --no-fund) & b=$!
+          (cd services/managed-agents && npm ci --no-audit --no-fund) & c=$!
+          wait $a; wait $b; wait $c
+      # In parallel; each one's output is printed whole, and all of them are reported.
+      - name: Lint, typecheck, test
+        run: |
+          checks="lint typecheck test"
+          for c in $checks; do
+            (s=0; npm run "$c" > "$RUNNER_TEMP/$c.log" 2>&1 || s=$?; echo "$s $SECONDS" > "$RUNNER_TEMP/$c.status") &
+          done
+          wait
+          failed=0
+          for c in $checks; do
+            read -r status seconds < "$RUNNER_TEMP/$c.status"
+            echo "::group::$c (${seconds}s, exit $status)"
+            cat "$RUNNER_TEMP/$c.log"
+            echo "::endgroup::"
+            if [ "$status" != 0 ]; then echo "::error::npm run $c failed"; failed=1; fi
+          done
+          exit $failed
+
+  # What keeps a bad release from staying on a person's device (web/src/from-device).
+  from-device:
+    name: Any release can be replaced
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            web/package-lock.json
+            sdks/typescript/package-lock.json
+      - name: Dependencies
+        working-directory: .
+        run: |
+          (cd web && npm ci --no-audit --no-fund) & a=$!
+          (cd sdks/typescript && npm ci --no-audit --no-fund) & b=$!
+          wait $a; wait $b
+      - run: npx playwright install --with-deps chromium
+      # Side by side, unlike the config's default: each test has its own server.
+      - run: npx playwright test --project=chromium --fully-parallel --workers=2 from-device
+
+  # Pictures of the gallery (web/gallery.html) at the base of the pull request and at its
+  # head, on this one machine, and a summary of where they differ, with the pictures attached.
+  # It reports and never blocks: a part changed on purpose is expected to differ, and nothing
+  # here can fail the run. Not a required check; do not make it one.
+  gallery:
+    name: Gallery (does not block)
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: base
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: Dependencies
+        working-directory: .
+        run: |
+          (cd web && npm ci --no-audit --no-fund) & a=$!
+          (cd base/web && npm ci --no-audit --no-fund) & b=$!
+          wait $a; wait $b
+          cd web && npx playwright install --with-deps chromium
+      - name: Pictures, before and after
+        run: |
+          (cd ../base/web && npx vite --port 5311 --strictPort > "$RUNNER_TEMP/base.log" 2>&1) &
+          npx vite --port 5312 --strictPort > "$RUNNER_TEMP/head.log" 2>&1 &
+          for i in $(seq 60); do
+            curl -sf localhost:5311/gallery.html > /dev/null && curl -sf localhost:5312/gallery.html > /dev/null && break
+            sleep 1
+          done
+          out="$RUNNER_TEMP/gallery"
+          node scripts/gallery-shots.mjs shoot http://localhost:5311 "$out/before"
+          node scripts/gallery-shots.mjs shoot http://localhost:5312 "$out/after"
+          node scripts/gallery-shots.mjs compare "$out/before" "$out/after" "$out/differs" | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: gallery
+          path: ${{ runner.temp }}/gallery
+          retention-days: 7

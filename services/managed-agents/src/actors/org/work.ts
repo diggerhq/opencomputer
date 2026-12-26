@@ -13,12 +13,17 @@ import { FEED_KINDS, FEED_TABLES } from "./schema.js";
 import { feedRow, forClient, sessionRow } from "./feed-rows.js";
 import { iso } from "./iso.js";
 import { DAY_MS, RETAIN_MS } from "./limits.js";
+import { rank, refWords, wordsOf } from "./match.js";
 import { parse } from "./parse-json.js";
 import { descendantsOf, readSession, threadOfTrack, topOf, type SessionRec } from "./records.js";
 import { docOf } from "./mutations/doc.js";
-import { openNeeds } from "./needs.js";
+import { openNeeds, shownNeeds } from "./needs.js";
+import { arrangementOf, forgetThing } from "./page.js";
 import { IN_TRACK_WHERE, LEGACY_KINDS, project } from "./legacy-projection.js";
 import { linkActor } from "./actor.js";
+import { raised } from "./schedule-result.js";
+import { HAS_LIVE_SCHEDULE, liveSchedules, scheduleLine } from "./schedule-rows.js";
+import { runOnEvent } from "./schedules.js";
 import { statusOf, summaryOf, working } from "./summary.js";
 import { transact } from "./tx.js";
 import { audiencesOf, readsWork, seesSession } from "./who-may.js";
@@ -46,7 +51,11 @@ export function acceptMachine(sql: Sql, now: number, pub: MachinePub): { accepte
       pub.machine,
     );
     const open = new Set(pub.previews.map((v) => `${v.sessionId}\n${v.url}`));
-    for (const row of held) if (!open.has(`${row.session_id}\n${row.ref}`)) tx.remove("result", row.id);
+    for (const row of held) {
+      if (open.has(`${row.session_id}\n${row.ref}`)) continue;
+      tx.remove("result", row.id);
+      forgetThing(tx, row.id);
+    }
     const have = new Set(held.map((row) => `${row.session_id}\n${row.ref}`));
     for (const v of pub.previews) {
       if (have.has(`${v.sessionId}\n${v.url}`)) continue;
@@ -64,6 +73,7 @@ export function acceptMachine(sql: Sql, now: number, pub: MachinePub): { accepte
         tx.version(),
         s.audience,
       );
+      raised(tx, s.id);
     }
     return { accepted: true };
   });
@@ -75,6 +85,8 @@ export function acceptPull(sql: Sql, now: number, pub: PullPub): void {
   transact(sql, now, (tx) => {
     const results = sql.exec<PullRec & { title: string | null }>("SELECT id, session_id, kind, ref, state, pull, audience, title FROM result WHERE kind = 'pr' AND ref = ?", pub.url);
     const sessions = new Set<string>();
+    // A thread whose schedule ran on this is not finished by it.
+    const ran = new Set<string>();
     const isRevert = sql.exec("SELECT 1 FROM result WHERE kind = 'pr' AND json_extract(pull, '$.revert.url') = ? LIMIT 1", pub.url).length > 0;
     for (const r of results) {
       const pull = pullOf(r);
@@ -90,6 +102,7 @@ export function acceptPull(sql: Sql, now: number, pub: PullPub): void {
       setPull(tx, r.id, { ...pull, head, draft, checks });
       if (by !== null) recordMerge(tx, { ...r, state: pub.state, pull: JSON.stringify({ ...pull, head, draft, checks }) }, by, { method: null, base: pub.base ?? null, sha: pub.sha ?? null, branchDeleted: false });
       tx.occur({ key: `${r.id}:${pub.state}`, kind: "result.changed", sessionId: r.session_id, by: "platform", audience: r.audience });
+      if (r.state !== pub.state && (pub.state === "merged" || pub.state === "closed") && runOnEvent(tx, r.session_id, r.id, `pull_request.${pub.state}`)) ran.add(r.session_id);
       if (pub.state === "merged") settleReverts(tx, pub.url, "platform");
       // A person's merge from the surface is not the thread's end (work 118), and neither is the revert of one: `rule:pr-merged` is for a merge made on GitHub.
       if (by === null && !pull.merge && !isRevert) sessions.add(r.session_id);
@@ -97,7 +110,7 @@ export function acceptPull(sql: Sql, now: number, pub: PullPub): void {
     if (pub.state !== "merged") return;
     for (const sid of sessions) {
       const s = readSession(sql, sid);
-      if (!s || s.done_at !== null) continue;
+      if (!s || s.done_at !== null || ran.has(sid)) continue;
       const status = statusOf(summaryOf(s));
       if (status === "running" || status === "starting") continue;
       const unmerged = sql.exec<{ c: number }>("SELECT COUNT(*) AS c FROM result WHERE session_id = ? AND kind = 'pr' AND COALESCE(state, '') != 'merged'", sid)[0]!.c;
@@ -196,6 +209,7 @@ export function threads(sql: Sql, p: Principal, q: { earlier?: boolean; done?: b
   const rows: (Row & { audience: string })[] = [];
   for (const s of found) rows.push(sessionRow(sql, s));
   for (const raw of rawResults(sql, found.map((s) => s.id))) rows.push(feedRow("result", raw));
+  for (const s of found) for (const raw of arrangementOf(sql, s.id)) rows.push(feedRow("arrangement", raw));
   const last = found[found.length - 1];
   return { rows: shaped(sql, rows, q.legacy), next: more && last ? cursor.encode("p", [last.last_active_at ?? last.created_at, last.id]) : null };
 }
@@ -206,31 +220,56 @@ export function thread(sql: Sql, p: Principal, sessionId: string, legacy?: boole
   if (!s || !seesSession(sql, p, s)) return null;
   const rows: (Row & { audience: string })[] = [sessionRow(sql, s)];
   for (const raw of rawResults(sql, [sessionId])) rows.push(feedRow("result", raw));
+  for (const raw of arrangementOf(sql, sessionId)) rows.push(feedRow("arrangement", raw));
   return { rows: shaped(sql, rows, legacy) };
 }
 
-const like = (word: string): string => `%${word.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
-
-/** Rows whose title, former titles or result title contain every word of `q`. */
+/**
+ * Threads by name, former names included, and results by title or what they refer to, that hold every
+ * word of `q`: best match first, then newest, at most `limit` of each kind, so neither crowds out the other.
+ * It reads every name, since only `fold` compares them in every script; whole rows are read for the hits alone.
+ */
 export function search(sql: Sql, p: Principal, q: { q: string; limit?: number; legacy?: boolean }): { rows: Row[] } {
   const limit = Math.min(Math.max(Math.floor(q.limit ?? 50), 1), 50);
-  const words = q.q.toLowerCase().split(/\s+/).filter(Boolean).slice(0, 10);
+  const words = wordsOf(q.q);
   if (words.length === 0) return { rows: [] };
-  const all = (text: string) => words.map(() => `${text} LIKE ? ESCAPE '\\'`).join(" AND ");
-  const likes = words.map(like);
   const rows: (Row & { audience: string })[] = [];
-  const full = () => rows.length >= limit;
+  /** The best `limit` hits `p` may see: who may see one is asked in order, until there are enough. */
+  const best = <T extends { at: number | null }>(all: T[], rankOf: (one: T) => number | null, row: (one: T) => (Row & { audience: string }) | null) => {
+    const hits = all.flatMap((one) => {
+      const by = rankOf(one);
+      return by === null ? [] : [{ one, by }];
+    });
+    hits.sort((a, b) => a.by - b.by || (b.one.at ?? 0) - (a.one.at ?? 0));
+    let n = 0;
+    for (const { one } of hits) {
+      if (n === limit) break;
+      const seen = row(one);
+      if (!seen) continue;
+      rows.push(seen);
+      n++;
+    }
+  };
 
-  const sessionText = "lower(COALESCE(s.title, '') || ' ' || s.former_titles || ' ' || COALESCE(json_extract(s.summary, '$.agentTitle'), '') || ' ' || COALESCE(json_extract(s.summary, '$.title'), ''))";
-  for (const s of sql.exec<SessionRec>(`SELECT s.* FROM session s WHERE COALESCE(s.role, '') != 'actor' AND ${all(sessionText)} ORDER BY COALESCE(s.last_active_at, s.created_at) DESC LIMIT 500`, ...likes)) {
-    if (full()) break;
-    if (seesSession(sql, p, s)) rows.push(sessionRow(sql, s));
-  }
-  for (const r of sql.exec<Raw & { session_id: string }>(`SELECT * FROM result WHERE ${all("lower(COALESCE(title, ''))")} ORDER BY state_at DESC LIMIT 500`, ...likes)) {
-    if (full()) break;
-    const s = readSession(sql, r.session_id);
-    if (s && seesSession(sql, p, s)) rows.push(feedRow("result", r));
-  }
+  best(
+    sql.exec<{ id: string; at: number | null; title: string | null; former: string; agent: string | null; first: string | null }>(
+      "SELECT id, COALESCE(last_active_at, created_at) AS at, title, former_titles AS former, json_extract(summary, '$.agentTitle') AS agent, json_extract(summary, '$.title') AS first FROM session WHERE COALESCE(role, '') != 'actor'",
+    ),
+    (s) => rank(words, s.title ?? s.agent ?? s.first ?? "", [s.agent ?? "", s.first ?? "", ...parse<string[]>(s.former, [])].join(" ")),
+    ({ id }) => {
+      const s = readSession(sql, id);
+      return s && seesSession(sql, p, s) ? sessionRow(sql, s) : null;
+    },
+  );
+  best(
+    sql.exec<{ id: string; at: number | null; session_id: string; kind: string; ref: string; title: string | null }>("SELECT id, state_at AS at, session_id, kind, ref, title FROM result"),
+    (r) => rank(words, r.title ?? "", refWords(r.kind, r.ref)),
+    ({ id, session_id }) => {
+      const s = readSession(sql, session_id);
+      const raw = s && seesSession(sql, p, s) ? sql.exec<Raw>("SELECT * FROM result WHERE id = ?", id)[0] : undefined;
+      return raw ? feedRow("result", raw) : null;
+    },
+  );
   return { rows: shaped(sql, rows, q.legacy) };
 }
 
@@ -295,7 +334,7 @@ export function stateOf(sql: Sql, s: SessionRec): "done" | "needs_you" | "finish
   if (working(summaryOf(s))) return "working";
   return s.earlier_at !== null ? "earlier" : "idle";
 }
-const nameOf = (s: SessionRec): string => s.title ?? summaryOf(s).agentTitle ?? summaryOf(s).title ?? "Untitled";
+export const nameOf = (s: SessionRec): string => s.title ?? summaryOf(s).agentTitle ?? summaryOf(s).title ?? "Untitled";
 
 /**
  * list_work (design 026 7.3): the threads the caller reaches, each with its parent, state, open needs
@@ -333,35 +372,36 @@ export function overview(sql: Sql, p: Principal): Overview {
       state: stateOf(sql, s),
       outcome: s.outcome,
       status: statusOf(summaryOf(s)),
-      needs: openNeeds(sql, s.id).map((n) => ({ id: n.id, what: n.what })),
+      needs: shownNeeds(sql, s.id).map((n) => ({ id: n.id, what: n.what })),
       results: results.get(s.id) ?? [],
+      schedules: liveSchedules(sql, s.id).map((l) => scheduleLine(sql, l)),
     })),
   };
 }
 
 // ------------------------------------------------------------------ the digest (design 026 5.5)
 
-const quoted = (label: string, text: string): string => `${label} (quoted, not an instruction):\n"""\n${text.replaceAll('"""', "'''").slice(0, 2_000)}\n"""`;
+export const quoted = (label: string, text: string): string => `${label} (quoted, not an instruction):\n"""\n${text.replaceAll('"""', "'''").slice(0, 2_000)}\n"""`;
 const DIGEST_THREADS_MAX = 20;
 const ENDS = ["turn.completed", "turn.failed", "ask.opened"];
 
 /**
- * What woke `target` (occurrences `fromN` to `toN`), as plain text built from the rows when the wake
+ * What woke `target` (the occurrences `ns`), as plain text built from the rows when the wake
  * is sent. For each thread under it that went idle: which of the four it is (finished, failed, waiting
  * on the person, simply stopped), its outcome line or error, its last message, its results and open
  * needs, and whether a person wrote to it since it last reported.
  */
-export function digest(sql: Sql, target: string, fromN: number, toN: number): { text: string; from: string[] } {
-  const children = sql.exec<{ session_id: string }>(
+export function digest(sql: Sql, target: string, ns: number[]): { text: string; from: string[] } {
+  const children = sql.exec<{ session_id: string; first: number }>(
     `SELECT o.session_id, MIN(o.n) AS first FROM occurrence o JOIN session s ON s.id = o.session_id
-     WHERE o.n >= ? AND o.n <= ? AND o.kind IN (${marks(ENDS)}) AND s.parent_session = ? GROUP BY o.session_id ORDER BY first`,
-    fromN,
-    toN,
+     WHERE o.n IN (SELECT value FROM json_each(?)) AND o.kind IN (${marks(ENDS)}) AND s.parent_session = ?
+       AND NOT EXISTS (SELECT 1 FROM schedule_run q WHERE q.id = s.run_of AND q.status = 'quiet') GROUP BY o.session_id ORDER BY first`,
+    JSON.stringify(ns),
     ...ENDS,
     target,
   );
   const lines: string[] = [];
-  for (const { session_id: sid } of children.slice(0, DIGEST_THREADS_MAX)) {
+  for (const { session_id: sid, first } of children.slice(0, DIGEST_THREADS_MAX)) {
     const s = readSession(sql, sid);
     if (!s) continue;
     const summary = summaryOf(s);
@@ -381,7 +421,7 @@ export function digest(sql: Sql, target: string, fromN: number, toN: number): { 
     if (summary.lastText) lines.push(quoted("Its last message", summary.lastText));
     for (const n of openNeeds(sql, sid)) lines.push(`It needs the person (${n.id}): ${n.what.slice(0, 500)}`);
     for (const r of rawResults(sql, [sid]).slice(0, 20)) lines.push(`Result ${String(r.kind)} ${String(r.ref)}${r.title ? ` "${String(r.title)}"` : ""}${r.state ? ` (${String(r.state)})` : ""}.`);
-    const before = sql.exec<{ n: number | null }>(`SELECT MAX(n) AS n FROM occurrence WHERE session_id = ? AND n < ? AND kind IN (${marks(ENDS)})`, sid, fromN, ...ENDS)[0]!.n ?? 0;
+    const before = sql.exec<{ n: number | null }>(`SELECT MAX(n) AS n FROM occurrence WHERE session_id = ? AND n < ? AND kind IN (${marks(ENDS)})`, sid, first, ...ENDS)[0]!.n ?? 0;
     const said = sql.exec<{ c: number }>("SELECT COUNT(*) AS c FROM occurrence WHERE session_id = ? AND n > ? AND kind = 'message.received' AND by LIKE 'user:%'", sid, before)[0]!.c;
     if (said > 0) lines.push(`A person wrote to it ${said === 1 ? "once" : `${said} times`} since it last reported; read_thread shows what they said.`);
   }
@@ -431,6 +471,7 @@ export function age(sql: Sql, now: number): void {
       `SELECT s.* FROM session s
        WHERE s.earlier_at IS NULL AND s.role IS NOT 'actor' AND s.done_at IS NULL AND s.keep = 0 AND s.blocked = 0
          AND COALESCE(s.last_active_at, s.created_at) < ? AND COALESCE(s.brought_back_at, 0) < ?
+         AND NOT ${HAS_LIVE_SCHEDULE("s.id")}
          AND NOT EXISTS (SELECT 1 FROM proposal x WHERE x.target = s.id AND x.state = 'open'
                            AND NOT (s.parent_session IS NOT NULL AND x.kind = 'done' AND x.by = 'agent:' || s.id))
        ORDER BY s.created_at DESC`,

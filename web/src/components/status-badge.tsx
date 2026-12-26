@@ -8,6 +8,7 @@ import {
   Play,
   type LucideIcon,
 } from 'lucide-react'
+import { Spinner } from '@/components/ui/spinner'
 import { cn } from '@/lib/utils'
 
 type Tone = 'running' | 'stopped' | 'hibernated' | 'error' | 'pending'
@@ -147,7 +148,6 @@ export function StatusBadge({
     label: titleCase(status),
     icon: CircleSlash,
   }
-  const Icon = meta.icon
   return (
     <span
       className={cn(
@@ -156,13 +156,7 @@ export function StatusBadge({
         className,
       )}
     >
-      <Icon
-        className={cn(
-          'size-3.5',
-          meta.spin && 'animate-spin motion-reduce:animate-none',
-        )}
-        aria-hidden
-      />
+      <Spinner icon={meta.icon} active={!!meta.spin} size={14} />
       {label ?? meta.label}
     </span>
   )

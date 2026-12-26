@@ -9,7 +9,9 @@
 
 import type { Sql } from "../../durable/sql.js";
 import { alarms } from "../../durable/alarms.js";
+import { scheduleTables } from "./schedule-rows.js";
 import { surfaceTable } from "./surfaces.js";
+import { refusedInput, type ThreadIn } from "./derive.js";
 
 /**
  * The tables whose rows are in the feed, each with its key columns. `id` in a feed row is the last of them.
@@ -27,6 +29,9 @@ export const FEED_TABLES = {
   op: ["id"],
   need: ["id"],
   note: ["id"],
+  arrangement: ["id"],
+  highlight: ["id"],
+  schedule: ["id"],
 } as const satisfies Record<string, readonly string[]>;
 export type FeedTable = keyof typeof FEED_TABLES;
 export const FEED_KINDS = Object.keys(FEED_TABLES) as FeedTable[];
@@ -121,7 +126,61 @@ export const STEPS: ((sql: Sql) => void)[] = [
   addPage,
   // A person's actor (work 182): the session that is it, what it is asked and what it heard (org/actor.ts).
   actorTables,
+  // How a thread's page differs from its default (design 026 4.3, 6.2; work 176).
+  addArrangement,
+  // Highlights (work 194): passages of a thread a person marked, which stay marked and which links name.
+  highlightTable,
+  // Links between threads (work 194, links.ts); the threads there already are read by the `links` alarm.
+  linkTables,
+  scheduleTables,
+  // Work 207: `blocked` again by the rule that leaves out an agent's or the platform's refused turn, so a thread red for one clears now.
+  reblockRefused,
 ];
+
+/**
+ * `blocked` recomputed (`Tx.reblock`) for every blocked session with no open need: a refused turn of an
+ * agent or the platform made one blocked, and only a later summary would have cleared it. Every row it
+ * clears takes one new version, so the feed carries them.
+ */
+export function reblockRefused(sql: Sql): void {
+  let version: number | null = null;
+  for (const s of sql.exec<{ id: string; summary: string }>("SELECT id, summary FROM session WHERE blocked = 1")) {
+    if (sql.exec("SELECT 1 FROM need WHERE session_id = ? AND state = 'open' LIMIT 1", s.id).length > 0) continue;
+    let summary: { asks?: { status: string }[]; lastTurn?: { status: string } | null; inbox?: ThreadIn["inbox"] };
+    try {
+      summary = (JSON.parse(s.summary) as typeof summary | null) ?? {};
+    } catch {
+      continue;
+    }
+    if ((summary.asks ?? []).some((a) => a.status === "open") || summary.lastTurn?.status === "failed") continue;
+    if (refusedInput({ inbox: summary.inbox ?? [] } as ThreadIn) !== null) continue;
+    version ??= sql.exec<{ version: number }>("UPDATE meta SET version = version + 1 WHERE k = 1 RETURNING version")[0]!.version;
+    sql.exec("UPDATE session SET blocked = 0, version = ? WHERE id = ?", version, s.id);
+  }
+}
+
+/** The links' tables, none of them in the feed; `IF NOT EXISTS`, so `completeFolded` may run it too. */
+function linkTables(sql: Sql): void {
+  if (columnsOf(sql, "link").size > 0) return;
+  // `from_seq`: the message it is in, 0 for the summary. `grants`: the agent of `from_session` may read `to_session` for it.
+  sql.exec(`CREATE TABLE link (from_session TEXT NOT NULL, from_seq INTEGER NOT NULL, to_session TEXT NOT NULL, to_seq INTEGER, passage TEXT,
+     by TEXT NOT NULL, words TEXT NOT NULL, grants INTEGER NOT NULL, at INTEGER NOT NULL)`);
+  sql.exec("CREATE INDEX link_from ON link (from_session, at)");
+  sql.exec("CREATE INDEX link_to ON link (to_session, at)");
+  // How far each thread's messages were read. `want`: raised by each thing written since, 0 when all is read. `live`: 0 for one only the migration asked for, which waits.
+  sql.exec("CREATE TABLE linked (session_id TEXT PRIMARY KEY, cursor TEXT, want INTEGER NOT NULL DEFAULT 0, live INTEGER NOT NULL DEFAULT 0, tries INTEGER NOT NULL DEFAULT 0)");
+  sql.exec("INSERT INTO linked (session_id, want) SELECT id, 1 FROM session ORDER BY created_at");
+  if (sql.exec("SELECT 1 FROM linked LIMIT 1").length > 0) alarms.set(sql, "links", 0);
+}
+
+/** The highlight table; `IF NOT EXISTS`, so `completeFolded` may run it too. */
+function highlightTable(sql: Sql): void {
+  sql.exec(`CREATE TABLE IF NOT EXISTS highlight (id TEXT PRIMARY KEY, session_id TEXT NOT NULL, at_seq INTEGER NOT NULL, passage TEXT NOT NULL,
+     by TEXT NOT NULL, created_at INTEGER NOT NULL, ${FEED})`);
+  // The same words of the same message are highlighted once, whoever does it again.
+  sql.exec("CREATE UNIQUE INDEX IF NOT EXISTS highlight_passage ON highlight (session_id, at_seq, passage)");
+  sql.exec("CREATE INDEX IF NOT EXISTS highlight_feed ON highlight (version, audience)");
+}
 
 /** The columns of a thread's page on `session`; each only when missing, so `completeFolded` may run it too. */
 function addPage(sql: Sql): void {
@@ -169,6 +228,20 @@ export function addNeeds(sql: Sql): void {
   sql.exec("CREATE INDEX IF NOT EXISTS note_session ON note (session_id)");
   sql.exec("CREATE INDEX IF NOT EXISTS note_feed ON note (version, audience)");
   if (!columnsOf(sql, "op").has("cause")) sql.exec("ALTER TABLE op ADD COLUMN cause TEXT");
+}
+
+/**
+ * The arrangement (design 026 4.3): one row per thing whose place on a page is not the default, keyed
+ * `<page's thread>:<thing>`. `set_by` is who last set it. `IF NOT EXISTS`, so `completeFolded` may run it too.
+ */
+export function addArrangement(sql: Sql): void {
+  sql.exec(
+    `CREATE TABLE IF NOT EXISTS arrangement (id TEXT PRIMARY KEY, session_id TEXT NOT NULL, thing TEXT NOT NULL,
+       visible INTEGER NOT NULL DEFAULT 1, set_by TEXT, ${FEED})`,
+  );
+  sql.exec("CREATE INDEX IF NOT EXISTS arrangement_session ON arrangement (session_id)");
+  sql.exec("CREATE INDEX IF NOT EXISTS arrangement_thing ON arrangement (thing)");
+  sql.exec("CREATE INDEX IF NOT EXISTS arrangement_feed ON arrangement (version, audience)");
 }
 
 /**
@@ -256,6 +329,10 @@ export function completeFolded(sql: Sql): void {
   addSlackFiles(sql);
   addPage(sql);
   actorTables(sql);
+  addArrangement(sql);
+  highlightTable(sql);
+  linkTables(sql);
+  scheduleTables(sql);
 }
 
 /** The actor's tables (work 182, org/actor.ts), none of them in the feed; `IF NOT EXISTS`, so `completeFolded` may run it too. */

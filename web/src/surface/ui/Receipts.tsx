@@ -1,9 +1,11 @@
 import { useMemo, useState, type ReactNode } from 'react'
 import { THREAD_DEPTH_MAX, type OpRow } from '@opencomputer/sdk/computer'
 import { Button } from '@/components/ui/button'
+import { Pressable } from '@/components/ui/pressable'
 import { cn } from '@/lib/utils'
 import { useS, useSurface, useThread } from '../hooks'
 import { LATELY_MS, receipts, routeView, type RouteEdit, type RouteView } from '../store/routes'
+import { lookOf } from '../store/passage'
 import { I } from './icons'
 import { Mk } from './Mark'
 import { ToPicker } from './ToPicker'
@@ -12,6 +14,12 @@ import { ToPicker } from './ToPicker'
 // that. One for a thread that more people read waits for the person's yes. One about their threads
 // themselves says what was changed, with its Undo, and what waits for their yes.
 
+// A passage sent with Look at this (work 194) is those words, without the address the agent needs.
+function said(text: string): string {
+  const look = lookOf(text)
+  return look ? ['Look at this', look.passage].filter(Boolean).join('\n') : text
+}
+
 // In the conversation it was written in, the message itself, which stays and says so under its words.
 export function SentElsewhere({ op }: { op: OpRow }) {
   const r = useMemo(() => routeView(op), [op])
@@ -19,7 +27,7 @@ export function SentElsewhere({ op }: { op: OpRow }) {
   const settled = r.state === 'sent' || r.state === 'arranged'
   return (
     <div className="bg-foreground/[4.5%] dark:bg-muted/50 w-fit max-w-180 min-w-72 rounded-lg px-3.5 py-2.5">
-      <div className={cn('text-reading text-muted-foreground break-words whitespace-pre-wrap', settled && 'line-clamp-6')}>{r.text}</div>
+      <div className={cn('text-reading text-muted-foreground break-words whitespace-pre-wrap', settled && 'line-clamp-6')}>{said(r.text)}</div>
       <div className="text-meta mt-2 flex flex-wrap items-start gap-x-3 gap-y-1 border-t pt-2">
         <Status r={r} />
         <Actions r={r} sid={r.from} late={settled && now - r.at > LATELY_MS} />
@@ -41,12 +49,12 @@ export function Receipts({ sid, className = 'mx-[max(1rem,calc(50%-22.5rem))] mt
       {shown.map((r) => (
         <div key={r.id} className="bg-muted/50 text-meta flex flex-wrap items-start gap-x-2 gap-y-1 rounded-lg px-3 py-2">
           <div className="min-w-48 flex-1">
-            <div className="text-muted-foreground truncate">“{r.text}”</div>
+            <div className="text-muted-foreground truncate">“{said(r.text)}”</div>
             <Status r={r} />
           </div>
           <Actions r={r} sid={sid}>
             {r.state !== 'confirm' && (
-              <Button variant="ghost" size="icon-sm" className="text-muted-foreground size-7" aria-label="Dismiss" onClick={() => surface.dropRoute(r.id)}>
+              <Button variant="ghost" size="icon-sm" aria-label="Dismiss" onClick={() => surface.dropRoute(r.id)}>
                 {I.x}
               </Button>
             )}
@@ -70,13 +78,13 @@ function Status({ r }: { r: RouteView }) {
         <Arranged edit={r.edit} undone={undone} />
       ) : r.to && r.state !== 'asking' ? (
         <>
-          <button type="button" className="block max-w-full truncate text-left" onClick={() => surface.openThread(r.to!)}>
+          <Pressable type="button" className="block max-w-full truncate text-left" onClick={() => surface.openThread(r.to!)}>
             <span className="text-muted-foreground">
               {asks ? 'Send to ' : r.started ? (r.from && to?.parent === r.from ? 'New thread under this: ' : 'New thread: ') : 'Went to '}
             </span>
             <span className="font-medium underline-offset-2 hover:underline">{to?.title || 'a thread'}</span>
             {asks && <span className="text-muted-foreground">?</span>}
-          </button>
+          </Pressable>
           <div className="text-muted-foreground">
             {asks ? 'Others can read that thread' : r.why}
             {!asks && r.waits && <span className="block">It reads this when its current work is done</span>}
@@ -102,12 +110,12 @@ function Actions({ r, sid, late, children }: { r: RouteView; sid: string | null;
   return (
     <div className="-my-0.5 ml-auto flex items-center gap-1">
       {r.state === 'confirm' && (
-        <Button size="sm" className="h-7 px-2.5 text-xs" onClick={() => surface.confirmRoute(r.id)}>
+        <Button size="sm" variant="secondary" onClick={() => surface.confirmRoute(r.id)}>
           Send
         </Button>
       )}
       {r.state === 'arranged' && r.edit?.op && !undone && (
-        <Button variant="ghost" size="sm" className="text-muted-foreground h-7 px-2 text-xs font-normal" onClick={() => surface.undo(r.edit!.op!)}>
+        <Button variant="ghost" size="xs" onClick={() => surface.undo(r.edit!.op!)}>
           Undo
         </Button>
       )}
@@ -152,7 +160,7 @@ function Offer({ proposalId, kind, what }: RouteEdit['offers'][number]) {
         {state === 'open' && '?'}
       </span>
       {state === 'open' && (
-        <Button size="sm" className="h-6 px-2 text-xs" onClick={() => surface.accept(proposalId)}>
+        <Button size="xs" variant="secondary" onClick={() => surface.accept(proposalId)}>
           {kind === 'done' ? 'Mark done' : 'Move'}
         </Button>
       )}

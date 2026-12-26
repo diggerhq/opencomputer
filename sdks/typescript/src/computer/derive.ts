@@ -21,7 +21,7 @@ export interface ThreadIn {
   /** Its running subagents: background ones keep it working after its turn ends. */
   subagents?: readonly unknown[];
   lastTurn: { id: string; status: string; endedAt?: string; error?: unknown } | null;
-  inbox?: readonly { id: string; kind: string; at: string; error: string | null; message?: string | null }[];
+  inbox?: readonly { id: string; kind: string; by?: string; at: string; error: string | null; message?: string | null }[];
   lastAgentSeq?: number;
   parentSession?: string | null;
   position?: number;
@@ -49,6 +49,18 @@ export interface NoteIn {
   atSeq: number;
   atCall?: string | null;
   createdAt?: When;
+}
+
+/** A schedule of a thread (design 027), as its row has it. */
+export interface ScheduleIn {
+  id: string;
+  sessionId: string;
+  status: string;
+  statusBy?: { via: string } | null;
+  statusReason?: string | null;
+  nextAt?: string | null;
+  createdAt?: string;
+  lastRun?: { status: string; started: { sessionId: string | null } | null } | null;
 }
 
 export interface ProposalIn {
@@ -81,6 +93,7 @@ export interface RowsIn<T extends ThreadIn = ThreadIn> {
   threads: Iterable<T>;
   needs?: Iterable<NeedIn>;
   notes?: Iterable<NoteIn>;
+  schedules?: Iterable<ScheduleIn>;
   proposals?: Iterable<ProposalIn>;
   reads?: Iterable<ReadIn>;
 }
@@ -96,6 +109,8 @@ export interface Index<T extends ThreadIn = ThreadIn> {
   needs: Map<string, NeedIn[]>;
   /** Notes by thread, oldest first. */
   notes: Map<string, NoteIn[]>;
+  /** Schedules not ended, by thread, oldest first. */
+  schedules: Map<string, ScheduleIn[]>;
   /** Open proposals by target. */
   proposals: Map<string, ProposalIn[]>;
   /** `<member>:<sessionId>` to the sequence number that member has read to. */
@@ -150,11 +165,13 @@ export function index<T extends ThreadIn>(rows: RowsIn<T>): Index<T> {
   const notes = new Map<string, NoteIn[]>();
   for (const n of rows.notes ?? NONE) push(notes, n.sessionId, n);
   for (const list of notes.values()) list.sort((a, b) => a.atSeq - b.atSeq || (a.id < b.id ? -1 : 1));
+  const schedules = new Map<string, ScheduleIn[]>();
+  for (const s of rows.schedules ?? NONE) if (s.status !== "ended") push(schedules, s.sessionId, s);
   const proposals = new Map<string, ProposalIn[]>();
   for (const p of rows.proposals ?? NONE) if (p.state === "open") push(proposals, p.target, p);
   const reads = new Map<string, number>();
   for (const r of rows.reads ?? NONE) reads.set(`${r.member}:${r.sessionId}`, r.readSeq);
-  return { threads, children, top, needs, notes, proposals, reads };
+  return { threads, children, top, needs, notes, schedules, proposals, reads };
 }
 
 /**
@@ -263,10 +280,23 @@ export function failed(t: ThreadIn): boolean {
   return t.lastTurn?.status === "failed";
 }
 
-/** The thread's newest input, when the host refused it (credits, the agent-turn limit): the entry, else null. */
+/** The refusals of an agent's or the platform's turn that are the person's to fix: credits. */
+export const REFUSED_THEIRS = new Set(["insufficient_credits", "http_402"]);
+
+/**
+ * Whether a refused inbox entry is the person's to act on (work 207): their own message, or one of an
+ * agent or the platform refused for a cause only they can fix. Any other refusal of an agent's or the
+ * platform's turn (the computer did not start, no runner came) is the platform's, and the next turn
+ * delivered clears it (session-log `delivered`).
+ */
+export function refusalIsTheirs(e: { by?: string; error: string | null }): boolean {
+  return e.error !== null && (e.by === undefined || e.by.startsWith("user:") || REFUSED_THEIRS.has(e.error));
+}
+
+/** The thread's newest input that waits or was refused for the person to act on, when it was refused: the entry, else null. */
 export function refusedInput<T extends ThreadIn>(t: T): NonNullable<T["inbox"]>[number] | null {
   let newest: NonNullable<T["inbox"]>[number] | null = null;
-  for (const e of t.inbox ?? NONE) if (e.kind === "turn" && (newest === null || e.at >= newest.at)) newest = e;
+  for (const e of t.inbox ?? NONE) if (e.kind === "turn" && (e.error === null || refusalIsTheirs(e)) && (newest === null || e.at >= newest.at)) newest = e;
   return newest !== null && newest.error !== null ? newest : null;
 }
 
@@ -350,14 +380,39 @@ export function stateOf(ix: Index, id: string): ThreadState {
   return "idle";
 }
 
+/** Whether a thread has a schedule still to run, or paused: it is standing, though nothing happens in it. */
+export const hasLiveSchedule = (ix: Index, id: string): boolean => (ix.schedules.get(id)?.length ?? 0) > 0;
+
+/**
+ * The schedules in a person's open threads, those to look at first (design 027 4.2): one the platform paused or whose
+ * last run failed, then one whose last run reported in a thread they have not read, then the next to run.
+ */
+export function scheduledOf(ix: Index, member: string): ScheduleIn[] {
+  const unread = (id: string | null | undefined): boolean => {
+    const t = id == null ? undefined : ix.threads.get(id);
+    return t !== undefined && !isDone(t) && (t.lastAgentSeq ?? 0) > readSeq(ix, member, t.id);
+  };
+  const rank = (s: ScheduleIn): number => {
+    if (s.status === "paused" ? s.statusReason != null && s.statusReason !== "done" : s.lastRun?.status === "failed") return 0;
+    return s.lastRun?.status === "reported" && unread(s.lastRun.started?.sessionId) ? 1 : 2;
+  };
+  const out: { s: ScheduleIn; rank: number; at: number }[] = [];
+  for (const [id, list] of ix.schedules) {
+    const t = ix.threads.get(id);
+    if (!t || t.owner.id !== member || isDone(t)) continue;
+    for (const s of list) out.push({ s, rank: rank(s), at: s.nextAt ? Date.parse(s.nextAt) : Infinity });
+  }
+  return out.sort((a, b) => a.rank - b.rank || (a.at === b.at ? (a.s.id < b.s.id ? -1 : 1) : a.at - b.at)).map((x) => x.s);
+}
+
 /**
  * Whether the shipped ageing rule may age a thread (design 026 5.9), the seven days aside: it is not
- * kept, does not need the person, has no open proposal (its own finish aside when it is a child), is
+ * kept, has no schedule still to run or paused, does not need the person, has no open proposal (its own finish aside when it is a child), is
  * not working, its owner has read its last output, and no open, un-aged thread is under it.
  */
 export function mayAge(ix: Index, id: string): boolean {
   const t = ix.threads.get(id);
-  if (!t || isDone(t) || t.earlierAt != null || t.keep) return false;
+  if (!t || isDone(t) || t.earlierAt != null || t.keep || hasLiveSchedule(ix, id)) return false;
   if (needsYou(ix, id) || waitsOnPerson(ix, id) || isWorking(t)) return false;
   const child = !isTopLevel(ix, id);
   if ((ix.proposals.get(id) ?? NONE).some((p) => !(child && p.type === "done" && p.by === `agent:${id}`))) return false;
@@ -389,7 +444,7 @@ export function lineUnder(ix: Index, id: string): UnderLine {
 export function lineText(line: UnderLine): string {
   const parts: string[] = [];
   if (line.working) parts.push(`${line.working} working`);
-  if (line.needsYou) parts.push(`${line.needsYou} needs you`);
+  if (line.needsYou) parts.push(`${line.needsYou} ${line.needsYou === 1 ? "needs" : "need"} you`);
   if (line.finished) parts.push(`${line.finished} finished`);
   return parts.join(" · ");
 }

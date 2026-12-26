@@ -112,7 +112,12 @@ export class Auth {
       return null
     }
     if (!res.ok) return null
-    const reply = (await res.json()) as TokenReply
+    let reply: TokenReply
+    try {
+      reply = (await res.json()) as TokenReply
+    } catch {
+      return null // cut off mid-reply: the edge takes the same refresh token again
+    }
     if (this.stored !== stored) return null // signed out meanwhile
     const principal = principalOf(reply.access_token)
     if (principal.org !== stored.principal.org || principal.subject !== stored.principal.subject) {

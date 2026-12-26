@@ -25,7 +25,6 @@ a placeholder page that exercises every message of the bridge.
 | `src/main/updates.ts`, `releases.ts` | The app's own updates: when to check, the restart, and how many releases it has missed |
 | `scripts/ui-bundle.mjs` | Lays out the surface's build as a UI bundle, for the app and for the edge |
 | `src/placeholder/` | The stand-in page |
-| `test/fake-edge.ts` | The edge's sign-in routes, one API route and the socket, for tests |
 | `build/icon.svg`, `icon-small.svg` | The app icon's masters; `node scripts/icon.mjs` renders `icon.png`, `.icns` and `.ico`, which electron-builder picks up |
 
 ## Run
@@ -34,7 +33,6 @@ a placeholder page that exercises every message of the bridge.
 npm install
 OC_EDGE_URL=https://<an edge> npm start      # unpackaged; the edge can be chosen at run time
 npm run typecheck && npm test                # unit tests
-xvfb-run -a npm run test:e2e                 # the app end to end against the fake edge (no xvfb-run on a Mac)
 ```
 
 A packaged app reads no environment: its edge is compiled in at build
@@ -61,9 +59,7 @@ serves that in place of the placeholder. What the bundle can rely on:
 - A channel is the main process's socket: on `open`, send `hello` and the
   `sub` frames as section 38.3 says.
 
-`test/e2e/surface.test.ts` runs the bundle in the shell against the SDK's fake
-server. `OC_UI=placeholder` (unpackaged only) serves the placeholder page,
-which the shell's own tests drive.
+`OC_UI=placeholder` (unpackaged only) serves the placeholder page instead.
 
 ## Windows and Linux
 

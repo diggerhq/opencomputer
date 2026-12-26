@@ -1,3 +1,4 @@
+import { Pressable } from '@/components/ui/pressable'
 import { Kbd } from '@/components/ui/kbd'
 import { cn } from '@/lib/utils'
 import { useList, useS, useSurface } from '../hooks'
@@ -12,11 +13,11 @@ const HALF =
 // open and holding the count of what waits; New is what to do there, so it never lights.
 export function HomeAndNew() {
   const surface = useSurface()
-  const home = useS((s) => !s.loc.thread)
+  const home = useS((s) => !s.loc.thread && !s.loc.scheduled)
   const needsYou = useList().needsYou
   return (
-    <div className="bg-background mx-2 mb-2 flex h-9 flex-none overflow-hidden rounded-lg border max-[700px]:h-11">
-      <button
+    <div className="bg-background mx-2 mb-2 flex h-9 flex-none overflow-hidden rounded-lg border">
+      <Pressable
         type="button"
         className={cn(
           HALF,
@@ -36,16 +37,16 @@ export function HomeAndNew() {
             {needsYou}
           </span>
         )}
-      </button>
+      </Pressable>
       <Tip label={<>New thread <Kbd>⌘⇧O</Kbd></>}>
-        <button
+        <Pressable
           type="button"
           className={cn(HALF, 'hover:bg-row-hover flex-none font-medium')}
           aria-label="New thread"
           onClick={() => startThread(surface)}
         >
           {I.plus}New
-        </button>
+        </Pressable>
       </Tip>
     </div>
   )

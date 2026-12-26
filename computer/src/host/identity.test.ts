@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, statSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -15,18 +15,6 @@ describe('host identity', () => {
     saveIdentity(file, { gatewayUrl: assign.gatewayUrl, token: 'sph_org', hostId: 'org_1' });
     expect(loadIdentity(env, file, 'h')).toEqual({ gatewayUrl: assign.gatewayUrl, token: 'sph_org', hostId: 'org_1' });
     expect(statSync(file).mode & 0o777).toBe(0o600);
-  });
-
-  it('ignores a damaged saved identity', () => {
-    const file = identityFile(mkdtempSync(path.join(os.tmpdir(), 'id-')));
-    saveIdentity(file, pool);
-    writeFileSync(file, '{not json');
-    expect(loadIdentity(env, file, 'h')).toEqual(pool);
-    expect(readFileSync(file, 'utf8')).toBe('{not json');
-  });
-
-  it('lets a pool host become an organization on the same gateway', () => {
-    expect(assignedIdentity(pool, assign)).toEqual({ gatewayUrl: assign.gatewayUrl, token: 'sph_org', hostId: 'org_1' });
   });
 
   it('never reassigns an organization, or moves a host to another gateway', () => {

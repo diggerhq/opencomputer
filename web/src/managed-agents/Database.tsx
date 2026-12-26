@@ -1,6 +1,8 @@
 import { useState } from 'react'
 import { useMutation, useQuery } from '@tanstack/react-query'
-import { Database, Loader2, Play, RefreshCw } from 'lucide-react'
+import { Database, Play, RefreshCw } from 'lucide-react'
+import { Loading } from '@/components/loading'
+import { Spinner } from '@/components/ui/spinner'
 import { EmptyState } from '@/components/empty-state'
 import { Textarea } from '@/components/form'
 import {
@@ -13,6 +15,7 @@ import {
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+import { Pressable } from '@/components/ui/pressable'
 import {
   Table,
   TableBody,
@@ -206,10 +209,9 @@ export function ManagedProjectDatabase({
               void migrations.refetch()
             }}
           >
-            <RefreshCw
-              className={cn(
-                (tables.isFetching || rows.isFetching) && 'animate-spin',
-              )}
+            <Spinner
+              icon={RefreshCw}
+              active={tables.isFetching || rows.isFetching}
             />
             Refresh
           </Button>
@@ -230,12 +232,10 @@ export function ManagedProjectDatabase({
               </div>
               <div className="space-y-1">
                 {tables.isLoading ? (
-                  <div className="text-muted-foreground flex items-center gap-2 py-2 text-sm">
-                    <Loader2 className="size-4 animate-spin" /> Loading tables
-                  </div>
+                  <Loading className="py-2">Loading tables</Loading>
                 ) : applicationTables.length ? (
                   applicationTables.map((table) => (
-                    <button
+                    <Pressable
                       key={table.name}
                       type="button"
                       className={cn(
@@ -250,7 +250,7 @@ export function ManagedProjectDatabase({
                       }}
                     >
                       {table.name}
-                    </button>
+                    </Pressable>
                   ))
                 ) : (
                   <p className="text-muted-foreground py-2 text-sm">
@@ -307,9 +307,9 @@ export function ManagedProjectDatabase({
                       </div>
                     </>
                   ) : (
-                    <div className="text-muted-foreground flex min-h-32 items-center justify-center gap-2 text-sm">
-                      <Loader2 className="size-4 animate-spin" /> Loading rows
-                    </div>
+                    <Loading center className="min-h-32">
+                      Loading rows
+                    </Loading>
                   )}
                 </>
               ) : null}
@@ -336,9 +336,9 @@ export function ManagedProjectDatabase({
           ) : migrations.data ? (
             <ResultTable result={migrations.data} />
           ) : (
-            <div className="text-muted-foreground flex min-h-20 items-center justify-center gap-2 text-sm">
-              <Loader2 className="size-4 animate-spin" /> Loading migrations
-            </div>
+            <Loading center className="min-h-20">
+              Loading migrations
+            </Loading>
           )}
         </PanelContent>
       </Panel>
@@ -356,7 +356,7 @@ export function ManagedProjectDatabase({
         <PanelContent className="space-y-4">
           <Textarea
             aria-label="Read-only SQL query"
-            className="min-h-28 font-mono text-xs"
+            className="field-sizing-fixed min-h-28 font-mono text-xs"
             value={sql}
             onChange={(event) => setSql(event.target.value)}
           />
@@ -366,11 +366,7 @@ export function ManagedProjectDatabase({
               disabled={!sql.trim() || customQuery.isPending}
               onClick={() => customQuery.mutate(sql)}
             >
-              {customQuery.isPending ? (
-                <Loader2 className="animate-spin" />
-              ) : (
-                <Play />
-              )}
+              {customQuery.isPending ? <Spinner /> : <Play />}
               Run query
             </Button>
           </div>

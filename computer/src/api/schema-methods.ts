@@ -13,7 +13,7 @@
 import { Schema } from 'effect';
 import { Delta, Event } from './schema-events.js';
 import {
-  ApiError, ApprovalAnswer, Ask, AskId, Capabilities, Count, IfBusy, QuestionAnswer, Seq, Session, SessionId, Speed, Subagent, SubagentId, TerminalId, Turn, TurnId,
+  ApiError, ApprovalAnswer, Ask, AskId, Capabilities, Count, IfBusy, QuestionAnswer, Schedule, ScheduleAt, ScheduleCron, ScheduleId, ScheduleRun, ScheduleRunId, Seq, Session, SessionId, Speed, Subagent, SubagentId, TerminalId, Time, Turn, TurnId,
 } from './schema-objects.js';
 
 const Key = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(255));
@@ -134,6 +134,54 @@ export const METHODS = {
   ping: { params: Schema.Struct({}), result: Schema.Struct({ timing: Timing }), http: '-' },
 } as const;
 
+const ScheduleWhenBody = Schema.Union([ScheduleAt, ScheduleCron]);
+const ScheduleActionBody = Schema.Struct({ type: Schema.Literals(['session', 'turn']) });
+const Instruction = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(10_000));
+
+/** The body of `POST /sessions/{id}/schedules`. `overlap` omitted: `skip`. */
+export const CreateScheduleBody = Schema.Struct({
+  when: ScheduleWhenBody,
+  action: ScheduleActionBody,
+  input: Instruction,
+  overlap: Schema.optionalKey(Schema.Literals(['skip', 'allow'])),
+  endsAt: Schema.optionalKey(Schema.NullOr(Time)),
+}).annotate({ identifier: 'CreateScheduleBody' });
+
+/** The body of `PATCH /sessions/{id}/schedules/{scheduleId}`: at least one. `status` `active` resumes: the next slot from now. */
+export const UpdateScheduleBody = Schema.Struct({
+  when: Schema.optionalKey(ScheduleWhenBody),
+  action: Schema.optionalKey(ScheduleActionBody),
+  input: Schema.optionalKey(Instruction),
+  overlap: Schema.optionalKey(Schema.Literals(['skip', 'allow'])),
+  endsAt: Schema.optionalKey(Schema.NullOr(Time)),
+  status: Schema.optionalKey(Schema.Literals(['active', 'paused'])),
+}).annotate({ identifier: 'UpdateScheduleBody' });
+
+/** A write's op and feed version; `duplicate`: the same `Idempotency-Key` was answered before. */
+const written = { opId: Schema.NullOr(Schema.String), version: Count, duplicate: Schema.Boolean };
+const page = { limit: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 100 }))), cursor: Schema.optionalKey(Schema.String) };
+const scid = { ...sid, scheduleId: ScheduleId };
+const ScheduleList = Schema.Struct({ schedules: Schema.Array(Schedule), nextCursor: Schema.NullOr(Schema.String) });
+const ScheduleWritten = Schema.Struct({ schedule: Schedule, ...written });
+/** `status`: one or more, comma separated. */
+const ScheduleFilter = Schema.optionalKey(Schema.String.annotate({ description: 'Of `active`, `paused`, `ended`, comma separated; omitted: not ended' }));
+
+/** The operations that are HTTP only: the hosted API answers them, no socket and no runner. */
+export const HTTP_METHODS = {
+  'schedules.create': { params: Schema.Struct({ ...sid, ...idem, ...CreateScheduleBody.fields }), result: ScheduleWritten, http: 'POST /sessions/{id}/schedules' },
+  'schedules.list': { params: Schema.Struct({ ...sid, ...page, status: ScheduleFilter }), result: ScheduleList, http: 'GET /sessions/{id}/schedules' },
+  'schedules.listAll': { params: Schema.Struct({ ...page, status: ScheduleFilter, owner: Schema.optionalKey(Schema.String) }), result: ScheduleList, http: 'GET /schedules' },
+  'schedules.get': { params: Schema.Struct(scid), result: Schema.Struct({ schedule: Schedule }), http: 'GET /sessions/{id}/schedules/{scheduleId}' },
+  'schedules.update': { params: Schema.Struct({ ...scid, ...idem, ...UpdateScheduleBody.fields }), result: ScheduleWritten, http: 'PATCH /sessions/{id}/schedules/{scheduleId}' },
+  'schedules.end': { params: Schema.Struct({ ...scid, ...idem }), result: ScheduleWritten, http: 'POST /sessions/{id}/schedules/{scheduleId}/end' },
+  'schedules.runs.create': { params: Schema.Struct({ ...scid, ...idem }), result: Schema.Struct({ run: ScheduleRun, ...written }), http: 'POST /sessions/{id}/schedules/{scheduleId}/runs' },
+  'schedules.runs.list': {
+    params: Schema.Struct({ ...scid, ...page, status: Schema.optionalKey(Schema.String.annotate({ description: 'Of a run\'s statuses, comma separated; omitted: all' })) }),
+    result: Schema.Struct({ runs: Schema.Array(ScheduleRun), nextCursor: Schema.NullOr(Schema.String) }), http: 'GET /sessions/{id}/schedules/{scheduleId}/runs',
+  },
+  'schedules.runs.get': { params: Schema.Struct({ ...scid, runId: ScheduleRunId }), result: Schema.Struct({ run: ScheduleRun }), http: 'GET /sessions/{id}/schedules/{scheduleId}/runs/{runId}' },
+} as const;
+
 export type Method = keyof typeof METHODS;
 export type ParamsOf<M extends Method> = (typeof METHODS)[M]['params']['Type'];
 export type ResultOf<M extends Method> = (typeof METHODS)[M]['result']['Type'];
@@ -221,6 +269,8 @@ export const CreateSessionBody = Schema.Struct({
   speed: Schema.optionalKey(Speed),
   mode: Schema.optionalKey(Schema.String),
   metadata: Schema.optionalKey(Metadata),
+  /** The thread it is started under; null: none. */
+  parent: Schema.optionalKey(Schema.NullOr(SessionId)),
   /** Who may use it; omitted: the organization's `apiAccessDefault`. `people` as member ids, WorkOS user ids or emails. */
   access: Schema.optionalKey(AccessBody),
 }).annotate({ identifier: 'CreateSessionBody' });

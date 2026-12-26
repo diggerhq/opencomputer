@@ -6,10 +6,10 @@ import {
   Check,
   Copy,
   ExternalLink,
-  LoaderCircle,
   MessageSquare,
   TriangleAlert,
 } from 'lucide-react'
+import { Spinner } from '@/components/ui/spinner'
 import { ConfirmDialog } from '@/components/confirm-dialog'
 import { Field, Input } from '@/components/form'
 import {
@@ -132,7 +132,7 @@ function WizardSteps({ current, steps }: { current: number; steps: string[] }) {
         <li key={label} className="flex min-w-0 items-center gap-2">
           <span
             className={cn(
-              'flex size-5 shrink-0 items-center justify-center rounded-full text-[11px] font-semibold',
+              'text-2xs flex size-5 shrink-0 items-center justify-center rounded-full font-semibold',
               index <= current
                 ? 'bg-foreground text-background'
                 : 'bg-secondary text-muted-foreground',
@@ -643,7 +643,7 @@ export function ManagedSlackWizard({
             <div className="space-y-4">
               {eventVerified ? (
                 <div className="flex items-start gap-3">
-                  <Check className="mt-0.5 size-5 text-emerald-600" />
+                  <Check className="mt-0.5 size-5 text-status-running" />
                   <div>
                     <p className="text-sm font-medium">Event received</p>
                     <p className="text-muted-foreground text-sm">
@@ -667,7 +667,7 @@ export function ManagedSlackWizard({
                 </div>
               ) : (
                 <div className="flex items-start gap-3">
-                  <LoaderCircle className="mt-0.5 size-5 animate-spin" />
+                  <Spinner size={20} className="mt-0.5" />
                   <div>
                     <p className="text-sm font-medium">
                       Listening for a Slack event…

@@ -3,11 +3,12 @@ import { Select as SelectPrimitive } from 'radix-ui'
 import { Check, ChevronDown } from 'lucide-react'
 import { Label } from '@/components/ui/label'
 import { Input } from '@/components/ui/input'
+import { Textarea } from '@/components/ui/textarea'
 import { markFloatingLayerPointerDismiss } from '@/components/ui/floating-layer'
 import { cn } from '@/lib/utils'
 
 // Re-exported so screens import all form primitives from one place.
-export { Input, Label }
+export { Input, Label, Textarea }
 
 // On-brand select (Radix): styled trigger + popup, matching the dropdown-menu
 // surface — no OS-default control. Options-based for simple call sites.
@@ -20,6 +21,7 @@ export function Select({
   disabled,
   className,
   onEscapeKeyDown,
+  onCloseAutoFocus,
 }: {
   value: string
   onValueChange: (value: string) => void
@@ -33,6 +35,8 @@ export function Select({
   className?: string
   // For a screen with its own Escape handling, to close only the menu.
   onEscapeKeyDown?: (e: KeyboardEvent) => void
+  // Where the keyboard goes after, when not back to this control.
+  onCloseAutoFocus?: (e: Event) => void
 }) {
   return (
     <SelectPrimitive.Root
@@ -60,7 +64,8 @@ export function Select({
           // Don't let closing this menu dismiss a parent Dialog (floating-layer.ts).
           onPointerDownOutside={markFloatingLayerPointerDismiss}
           onEscapeKeyDown={onEscapeKeyDown}
-          className="bg-popover text-popover-foreground ring-foreground/10 shadow-overlay data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 z-50 max-h-(--radix-select-content-available-height) min-w-(--radix-select-trigger-width) origin-(--radix-select-content-transform-origin) overflow-hidden rounded-lg p-1 ring-1 duration-150"
+          onCloseAutoFocus={onCloseAutoFocus}
+          className="bg-popover text-popover-foreground ring-foreground/10 shadow-overlay data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 z-overlay max-h-(--radix-select-content-available-height) min-w-(--radix-select-trigger-width) origin-(--radix-select-content-transform-origin) overflow-hidden rounded-lg p-1 ring-1 duration-150"
         >
           <SelectPrimitive.Viewport>
             {options.map((o, i) =>
@@ -93,20 +98,6 @@ export function Select({
         </SelectPrimitive.Content>
       </SelectPrimitive.Portal>
     </SelectPrimitive.Root>
-  )
-}
-
-// Multiline input, styled to match Input (same border / focus tokens).
-export function Textarea({ className, ...props }: ComponentProps<'textarea'>) {
-  return (
-    <textarea
-      data-slot="textarea"
-      className={cn(
-        'border-input placeholder:text-muted-foreground focus-visible:border-ring/60 disabled:bg-input/50 aria-invalid:border-destructive flex min-h-20 w-full resize-none rounded-md border bg-transparent px-2.5 py-1.5 text-base transition-colors outline-none disabled:pointer-events-none disabled:cursor-not-allowed disabled:opacity-50 md:text-sm',
-        className,
-      )}
-      {...props}
-    />
   )
 }
 

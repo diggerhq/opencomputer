@@ -20,6 +20,7 @@ const ANSWERS = {
   preview: 'previewed',
   unpreview: 'previewed',
   checkout: 'checked-out',
+  'deps-add': 'deps-added',
 } as const;
 
 /**

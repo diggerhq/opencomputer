@@ -81,6 +81,19 @@ describe("things and threads (3.2)", () => {
 describe("needs you and the state shown (3.2)", () => {
   const working = { status: "running" };
 
+  it("an agent's or the platform's refused turn needs you only when it is yours to fix (work 207)", () => {
+    const e = (id: string, by: string, error: string | null, s: number) => ({ id, kind: "turn", by, at: `2026-01-01T00:00:0${s}Z`, error });
+    const ix = d.index({
+      threads: [
+        thread("agent", { inbox: [e("in_1", "agent:cs_x", "unavailable", 1)] }),
+        thread("platform", { inbox: [e("in_1", "platform", "computer_unavailable", 1)] }),
+        thread("credits", { inbox: [e("in_1", "agent:cs_x", "insufficient_credits", 1)] }),
+        thread("person_under", { inbox: [e("in_1", "user:usr_me", "unavailable", 1), e("in_2", "agent:cs_x", "unavailable", 2)] }),
+      ],
+    });
+    expect(["agent", "platform", "credits", "person_under"].map((id) => d.needsYou(ix, id))).toEqual([false, false, true, true]);
+  });
+
   it("needs you: an open need, an open harness ask, a failed last turn, a refused newest input", () => {
     const refused = [{ id: "in_1", kind: "turn", at: "2026-01-01T00:00:01Z", error: "credits" }];
     const ix = d.index({

@@ -1,6 +1,6 @@
 import { type FormEvent, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { KeyRound, Loader2, Trash2 } from 'lucide-react'
+import { KeyRound, Trash2 } from 'lucide-react'
 import {
   Panel,
   PanelContent,
@@ -8,9 +8,12 @@ import {
   PanelHeader,
   PanelTitle,
 } from '@/components/panel'
+import { Loading } from '@/components/loading'
+import { Spinner } from '@/components/ui/spinner'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import { NativeSelect } from '@/components/ui/native-select'
 import { notifyError, notifySuccess } from '@/lib/errors'
 import {
   deleteAgentRuntimeVariable,
@@ -122,11 +125,11 @@ export function ManagedProjectSecrets({
             </div>
             <div className="space-y-2">
               <Label htmlFor="secret-scope">Scope</Label>
-              <select
+              <NativeSelect
                 id="secret-scope"
                 value={agentId}
                 onChange={(event) => setAgentId(event.target.value)}
-                className="border-input bg-background h-8 w-full rounded-md border px-2.5 text-sm outline-none"
+                className="w-full"
               >
                 <option value="">Entire project</option>
                 {agents.map((agent) => (
@@ -134,7 +137,7 @@ export function ManagedProjectSecrets({
                     Agent: {agent.name}
                   </option>
                 ))}
-              </select>
+              </NativeSelect>
             </div>
             <div className="space-y-2">
               <Label htmlFor="secret-value">Value</Label>
@@ -168,7 +171,7 @@ export function ManagedProjectSecrets({
                 allowed. Leave blank to allow every public HTTPS host.
               </p>
               {!origins.trim() ? (
-                <p className="text-xs text-amber-700 dark:text-amber-400">
+                <p className="text-xs text-status-pending">
                   All hosts — not recommended. Prefer limiting this secret to
                   the external APIs that need it.
                 </p>
@@ -177,7 +180,7 @@ export function ManagedProjectSecrets({
             <div className="lg:col-span-2">
               <Button type="submit" disabled={save.isPending}>
                 {save.isPending ? (
-                  <Loader2 className="animate-spin" />
+                  <Spinner />
                 ) : (
                   <KeyRound />
                 )}
@@ -198,9 +201,7 @@ export function ManagedProjectSecrets({
           </div>
         </PanelHeader>
         {secrets.isLoading ? (
-          <PanelContent className="text-muted-foreground flex items-center gap-2 text-sm">
-            <Loader2 className="size-4 animate-spin" /> Loading secrets…
-          </PanelContent>
+          <PanelContent><Loading>Loading secrets…</Loading></PanelContent>
         ) : secrets.isError ? (
           <PanelContent className="space-y-3">
             <p className="text-muted-foreground text-sm">
@@ -236,7 +237,7 @@ export function ManagedProjectSecrets({
                     Allowed origins
                   </p>
                   {secret.allowedOrigins.includes('*') ? (
-                    <p className="mt-1 text-xs text-amber-700 dark:text-amber-400">
+                    <p className="mt-1 text-xs text-status-pending">
                       All hosts — not recommended
                     </p>
                   ) : (
@@ -370,11 +371,11 @@ function AgentRuntimeVariables({
             </div>
             <div className="space-y-2">
               <Label htmlFor="runtime-variable-scope">Scope</Label>
-              <select
+              <NativeSelect
                 id="runtime-variable-scope"
                 value={agentId}
                 onChange={(event) => setAgentId(event.target.value)}
-                className="border-input bg-background h-8 w-full rounded-md border px-2.5 text-sm outline-none"
+                className="w-full"
               >
                 <option value="">Entire project</option>
                 {agents.map((agent) => (
@@ -382,7 +383,7 @@ function AgentRuntimeVariables({
                     Agent: {agent.name}
                   </option>
                 ))}
-              </select>
+              </NativeSelect>
             </div>
             <div className="space-y-2 lg:col-span-2">
               <Label htmlFor="runtime-variable-value">Value</Label>
@@ -402,7 +403,7 @@ function AgentRuntimeVariables({
             <div className="lg:col-span-2">
               <Button type="submit" disabled={save.isPending}>
                 {save.isPending ? (
-                  <Loader2 className="animate-spin" />
+                  <Spinner />
                 ) : (
                   <KeyRound />
                 )}
@@ -424,10 +425,7 @@ function AgentRuntimeVariables({
           </div>
         </PanelHeader>
         {variables.isLoading ? (
-          <PanelContent className="text-muted-foreground flex items-center gap-2 text-sm">
-            <Loader2 className="size-4 animate-spin" /> Loading runtime
-            variables…
-          </PanelContent>
+          <PanelContent><Loading>Loading runtime variables…</Loading></PanelContent>
         ) : variables.isError ? (
           <PanelContent className="space-y-3">
             <p className="text-muted-foreground text-sm">

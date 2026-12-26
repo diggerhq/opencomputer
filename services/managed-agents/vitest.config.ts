@@ -503,6 +503,7 @@ export default defineConfig({
           include: [
             "test/auth.test.ts",
             "test/boundaries.test.ts",
+            "test/cron.test.ts",
             "test/selfhost-setup.test.ts",
             "test/computer-grants.test.ts",
             "test/computer-model-access.test.ts",
@@ -562,6 +563,7 @@ export default defineConfig({
           "test/git-deploy.test.ts",
             "test/automation-repository.test.ts",
             "test/computer-memory-repository.test.ts",
+            "test/thread-history.test.ts",
             "test/github-credential.test.ts",
             "test/slack-progress.test.ts",
             "test/slack-manifest.test.ts",

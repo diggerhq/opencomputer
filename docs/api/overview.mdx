@@ -50,8 +50,8 @@ A credential without a scope list has every scope.
 
 | Scope | Operations |
 | --- | --- |
-| `sessions:read` | `sessions.get`, `turns.get`, `events.list`, `asks.list`, `asks.get`, `subagents.list`, `subagents.get`, [Live](/api/live), file listing and download |
-| `sessions:write` | `turns.send`, `turns.cancel`, `sessions.update`, `sessions.interrupt`, `sessions.compact`, `sessions.suspend`, `sessions.resume`, `subagents.stop`, setting a session aside, file upload |
+| `sessions:read` | `sessions.get`, `turns.get`, `events.list`, `asks.list`, `asks.get`, `subagents.list`, `subagents.get`, reading [schedules](/api/schedules) and their runs, [Live](/api/live), file listing and download |
+| `sessions:write` | `turns.send`, `turns.cancel`, `sessions.update`, `sessions.interrupt`, `sessions.compact`, `sessions.suspend`, `sessions.resume`, `subagents.stop`, setting, changing, running and ending schedules, setting a session aside, file upload |
 | `asks:answer` | `asks.answer`, `asks.dismiss` |
 | `terminals` | `terminals.open`, `terminals.resize`, `terminals.eof`, `terminals.close` |
 

@@ -1,8 +1,11 @@
-// The Mac app's sign-in (tracks and threads, spec 18.7, 20 and 43): OAuth
-// authorization code with PKCE in the system browser, returning to a loopback
-// redirect the app listens on for that one sign-in (RFC 8252).
+// The apps' sign-in (tracks and threads, spec 18.7, 20 and 43): OAuth
+// authorization code with PKCE in the system browser (RFC 8252). The Mac app
+// returns to a loopback redirect it listens on for that one sign-in; the
+// phone app (work 195) to its private-use scheme, `dev.opencomputer.app:/callback`
+// (RFC 8252 7.1). Another app can claim that scheme on Android, but the code
+// is useless to it without the verifier, which never leaves the app (PKCE).
 //
-//   GET    /auth/app/authorize   cookie; redirects to http://127.0.0.1:<port>/callback?code&state
+//   GET    /auth/app/authorize   cookie; redirects to the redirect_uri with ?code&state
 //   POST   /auth/app/token       form: authorization_code or refresh_token grant
 //   GET    /auth/app/devices     cookie or app token: the member's devices
 //   DELETE /auth/app/devices/{id}
@@ -10,7 +13,9 @@
 // The access token is the cookie's kind of JWT (HS256, SESSION_JWT_SECRET)
 // with its own issuer, so no cookie verifier accepts it, a `dev` claim naming
 // the device, and a 15 minute life. The refresh token is stored per device
-// (migration 0025) as a hash and rotates on every use.
+// (migration 0025) as a hash and rotates on every use. The one it replaced
+// stays good until the replacement is used: a reply can be lost on the way (a
+// laptop going to sleep), and the app then still holds only the old one.
 
 import { base64url } from "jose";
 import { revokeLiveCredential } from "./computer_keys";
@@ -26,6 +31,7 @@ export const APP_TOKEN_ISSUER = "opensandbox-app";
 export const APP_ACCESS_TTL_SEC = 15 * 60;
 const CODE_TTL_SEC = 120;
 const LOOPBACK = /^http:\/\/127\.0\.0\.1:([1-9][0-9]{0,4})\/callback$/;
+export const PHONE_REDIRECT = "dev.opencomputer.app:/callback";
 const CHALLENGE = /^[A-Za-z0-9_-]{43,128}$/;
 const DEVICE_NAME_MAX = 100;
 
@@ -149,8 +155,8 @@ async function authorize(req: Request, env: AppAuthEnv): Promise<Response> {
   const q = url.searchParams;
   const redirectURI = q.get("redirect_uri") ?? "";
   const port = LOOPBACK.exec(redirectURI);
-  if (!port || Number(port[1]) > 65535) {
-    return oauthError("invalid_request", "redirect_uri must be http://127.0.0.1:<port>/callback.");
+  if (redirectURI !== PHONE_REDIRECT && (!port || Number(port[1]) > 65535)) {
+    return oauthError("invalid_request", `redirect_uri must be http://127.0.0.1:<port>/callback or ${PHONE_REDIRECT}.`);
   }
   // From here a fault goes back to the app, which is waiting on the loopback.
   const back = (params: Record<string, string>): Response => {
@@ -228,16 +234,21 @@ async function token(req: Request, env: AppAuthEnv): Promise<Response> {
   if (grant === "refresh_token") {
     const oldHash = await sha256Hex(field("refresh_token"));
     const row = await db
-      .prepare(`SELECT id, org_id, user_id FROM app_devices WHERE refresh_hash = ?1`)
+      .prepare(`SELECT id, org_id, user_id, refresh_hash FROM app_devices WHERE refresh_hash = ?1 OR previous_refresh_hash = ?1`)
       .bind(oldHash)
-      .first<{ id: string; org_id: string; user_id: string }>();
+      .first<{ id: string; org_id: string; user_id: string; refresh_hash: string }>();
     if (!row || (await memberRole(db, row.org_id, row.user_id)) === null) {
       return oauthError("invalid_grant", "The refresh token is unknown or revoked.");
     }
     const refresh = `ocr_${randomToken()}`;
+    // Only over the row as read: a cut-off request that finishes late must not
+    // replace the token its retry was given.
     const rotated = await db
-      .prepare(`UPDATE app_devices SET refresh_hash = ?1, last_used_at = ?2 WHERE id = ?3 AND refresh_hash = ?4`)
-      .bind(await sha256Hex(refresh), now, row.id, oldHash)
+      .prepare(
+        `UPDATE app_devices SET refresh_hash = ?1, previous_refresh_hash = ?2, last_used_at = ?3
+          WHERE id = ?4 AND refresh_hash = ?5`,
+      )
+      .bind(await sha256Hex(refresh), oldHash, now, row.id, row.refresh_hash)
       .run();
     if (rotated.meta.changes !== 1) return oauthError("invalid_grant", "The refresh token was already used.");
     return issued(env, row.org_id, row.user_id, row.id, refresh);
