@@ -534,6 +534,30 @@ describe("the Mac app's sign-in: PKCE, refresh, devices", () => {
     }
   });
 
+  it("returns the phone app's code to its own scheme, and its token exchange checks that redirect", async () => {
+    const { env } = seeded();
+    const PHONE = "dev.opencomputer.app:/callback";
+    const { verifier, challenge } = await pkce();
+    const res = await worker.fetch(new Request(authorizeURL(challenge, PHONE), { headers: { cookie: await sessionCookie() } }), env, ctx());
+    expect(res.status).toBe(302);
+    const location = res.headers.get("location")!;
+    expect(location.startsWith(`${PHONE}?`)).toBe(true);
+    const code = new URLSearchParams(location.slice(PHONE.length + 1)).get("code")!;
+    expect(new URLSearchParams(location.slice(PHONE.length + 1)).get("state")).toBe("st-1");
+    // The loopback is not this code's redirect.
+    const wrong = await worker.fetch(tokenRequest({ grant_type: "authorization_code", code, code_verifier: verifier, redirect_uri: REDIRECT }), env, ctx());
+    expect(wrong.status).toBe(400);
+    const { verifier: v2, challenge: c2 } = await pkce();
+    const again = await worker.fetch(new Request(authorizeURL(c2, PHONE), { headers: { cookie: await sessionCookie() } }), env, ctx());
+    const code2 = new URLSearchParams(again.headers.get("location")!.slice(PHONE.length + 1)).get("code")!;
+    const ok = await worker.fetch(tokenRequest({ grant_type: "authorization_code", code: code2, code_verifier: v2, redirect_uri: PHONE }), env, ctx());
+    expect(ok.status).toBe(200);
+    for (const redirect of ["dev.opencomputer.app://callback", "dev.opencomputer.app:/other", "com.evil:/callback"]) {
+      const bad = await worker.fetch(new Request(authorizeURL(challenge, redirect), { headers: { cookie: await sessionCookie() } }), env, ctx());
+      expect(bad.status).toBe(400);
+    }
+  });
+
   it("runs code, token, refresh and revoke end to end", async () => {
     const { db, env } = seeded();
     const fetchMock = vi.fn().mockImplementation(async (url: string | URL) =>
