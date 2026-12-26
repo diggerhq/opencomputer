@@ -1,0 +1,46 @@
+---
+title: "Desktop app"
+description: "Download the OpenComputer desktop app for macOS, Windows or Linux, sign in, and keep it updated"
+---
+
+The desktop app shows your threads and tracks in their own window, with notifications and a hotkey to start a thread from anywhere. It is the same work as in Slack and the web app: a thread started in Slack opens here too. The app signs in to the hosted service.
+
+## Download
+
+In the web app, click the icon for your operating system in the sidebar footer, or use the links below. Each link redirects to the latest stable installer.
+
+| Platform | Download | Installer |
+|---|---|---|
+| macOS | [app.opencomputer.dev/desktop/download/mac](https://app.opencomputer.dev/desktop/download/mac) | Universal `.dmg` (Apple silicon and Intel), signed and notarized |
+| Windows | [app.opencomputer.dev/desktop/download/windows](https://app.opencomputer.dev/desktop/download/windows) | x64 installer for the current user |
+| Linux | [app.opencomputer.dev/desktop/download/linux-appimage](https://app.opencomputer.dev/desktop/download/linux-appimage) | x64 AppImage |
+| Linux (Debian, Ubuntu) | [app.opencomputer.dev/desktop/download/linux-deb](https://app.opencomputer.dev/desktop/download/linux-deb) | x64 `.deb` |
+
+The Windows installer is not code-signed, so SmartScreen warns on first run.
+
+## Sign in
+
+On first launch, click **Sign in or create account**. The app opens your browser to sign in and then returns you to the app.
+
+On Linux without a keyring (Secret Service or KWallet), the app stores no credential and asks you to sign in at each launch.
+
+To sign out, click **Sign out** in the sidebar footer, or choose **Sign Out** from the **OpenComputer** menu on macOS or the **File** menu on Windows and Linux.
+
+## Start a thread
+
+| Action | macOS | Windows and Linux |
+|---|---|---|
+| Start a thread from anywhere | `⌥Space` | `Ctrl+Alt+Space` |
+| **File > New Thread** | `⌘N` | `Ctrl+N` |
+
+On Windows and Linux, closing the window quits the app, and notifications stop until you open it again.
+
+## Updates
+
+The app checks for updates at launch and every hour, and downloads them in the background. When an update is ready, a **Restart to update** pill appears below the thread list. When the app has missed more than one release, the pill shows how many, for example **Restart to update · 3 behind**. Click it to restart into the new version. The app never restarts on its own, and quitting it also installs the update.
+
+To check now, choose **Check for Updates…** from the **OpenComputer** menu on macOS or the **Help** menu on Windows and Linux.
+
+The macOS app, the Windows installer and the AppImage update themselves. The `.deb` cannot: its pill reads **Download update** and opens the latest `.deb` download.
+
+{/* Sources: opencomputer web/src/surface/ui/DesktopApp.tsx (footer download card, targets); cloudflare-workers/api-edge/src/desktop_releases.ts (/desktop/download targets, 302 to latest stable); desktop/README.md (Windows and Linux, Updates, Signing and notarisation); desktop/electron-builder.yml (universal Mac build, edge URL); desktop/src/shell/signin.html (sign-in screen); desktop/src/main/config.ts (START_HOTKEY); desktop/src/main/index.ts (menus, Sign Out, New Thread); desktop/src/main/updates.ts (UPDATE_TIMES, menu labels); desktop/src/main/releases.ts (releases behind); web/src/surface/ui/AppUpdatePill.tsx (pill); web/src/surface/Surface.tsx (sidebar Sign out) */}
