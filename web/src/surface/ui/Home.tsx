@@ -8,6 +8,7 @@ import { computerQueryKey, getComputer } from '@/managed-agents/computer-api'
 import { exampleAsks } from '@/managed-agents/computer-state'
 import { trackSuggestionUsed } from '@/managed-agents/computer-analytics'
 import { Receipts } from './Receipts'
+import { Rich } from './Rich'
 import { useHome, useList, useS, useSurface, useWorkingCount } from '../hooks'
 import { askLine, failureLine, ixOf } from '../store/views'
 import { choices } from './ask-choices'
@@ -385,6 +386,11 @@ function NeedRowView(props: { need: NeedRow; text: string; meta: string; onOpen:
       buttons={inRow && options.length ? buttons : undefined}
       detail={
         <>
+          {need.detail && (
+            <div className="max-h-[40vh] overflow-y-auto" data-need-detail>
+              <Rich text={need.detail} />
+            </div>
+          )}
           {!inRow && <span className="flex flex-wrap items-center gap-1">{buttons}</span>}
           {need.holds && (
             <p className="text-muted-foreground">Waiting on this: {need.holds}</p>

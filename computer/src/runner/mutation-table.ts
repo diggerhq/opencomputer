@@ -22,6 +22,8 @@ export interface NeedOption {
 export const NEED_OPTIONS_MAX = 4;
 /** A thread has at most this many open needs (`refused` `too_many_needs`, 026 5.2). */
 export const NEEDS_OPEN_MAX = 5;
+/** The most a need's `detail` holds, in characters of its Markdown. */
+export const NEED_DETAIL_MAX = 4000;
 /** The most a thread's summary holds (`page.set`): characters as read, so a link counts as its words. */
 export const SUMMARY_MAX = { characters: 600, first: 200, bullets: 8, labels: 3 } as const;
 /** A thread's suggested replies: how many, and how long each may be. */
@@ -60,9 +62,10 @@ export interface MutationArgs {
   "thread.ready": { sid: string; what: string; resultId?: string };
   /**
    * Opens a need; the reply's value has its `needId`. `recommend` is an index into `options`; `holds` is what does not
-   * proceed until it is answered. `what: null` withdraws every open need on the thread.
+   * proceed until it is answered; `detail` is Markdown, what the person needs in order to answer, shown with the need
+   * on its thread. `what: null` withdraws every open need on the thread.
    */
-  "thread.attention": { sid: string; what: string | null; options?: NeedOption[]; recommend?: number; holds?: string };
+  "thread.attention": { sid: string; what: string | null; options?: NeedOption[]; recommend?: number; holds?: string; detail?: string };
   /** `By` values: `user:usr_…`, `agent:cs_…`. */
   "thread.writers": { sid: string; writers: "members" | string[] };
   /** `threads`: what becomes of the threads under it, owed when it has any (`refused` `choose_threads`); kept ones become top-level. */

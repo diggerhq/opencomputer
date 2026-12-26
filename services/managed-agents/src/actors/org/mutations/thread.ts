@@ -14,7 +14,7 @@ import { Changes } from "./changes.js";
 import { finishOf, markDone } from "./done.js";
 import { removeSession } from "./remove-session.js";
 import { applied, refuse, type MutationFn, type MutationRefusal } from "./outcome.js";
-import { NEED_OPTIONS_MAX, NEEDS_OPEN_MAX, type MutationName, type NeedOption } from "./table.js";
+import { NEED_DETAIL_MAX, NEED_OPTIONS_MAX, NEEDS_OPEN_MAX, type MutationName, type NeedOption } from "./table.js";
 import { addNeed, addNote, closeNeeds, openNeeds } from "../needs.js";
 
 type Thread = { s: SessionRec };
@@ -184,6 +184,8 @@ const threadAttention: MutationFn = (tx, p, args, edge) => {
   const recommend = args.recommend ?? null;
   if (recommend !== null && !(Number.isInteger(recommend) && (recommend as number) >= 0 && (recommend as number) < options.length)) return refuse("invalid_request", "recommend");
   if (!optStr(args.holds, 500)) return refuse("invalid_request", "holds");
+  if (!optStr(args.detail, NEED_DETAIL_MAX)) return refuse("invalid_request", "detail");
+  const detail = (args.detail as string | null | undefined) || null;
   const t = threadOf(tx, p, args.sid);
   if (isRefusal(t)) return t;
   if (!ownAgent(p, t.s)) return refuse("not_found");
@@ -194,7 +196,14 @@ const threadAttention: MutationFn = (tx, p, args, edge) => {
   }
   const open = openNeeds(tx.sql, t.s.id);
   const same = open.find((n) => n.what === what);
-  if (same) return applied({ needId: same.id });
+  if (same) {
+    // Asked again with other words under it: the need shows the newer ones.
+    if (detail !== null && detail !== same.detail) {
+      tx.sql.exec("UPDATE need SET detail = ?, version = ? WHERE id = ?", detail, tx.version(), same.id);
+      tx.occurFor("thread.attention", t.s, by);
+    }
+    return applied({ needId: same.id });
+  }
   const plain = (n: { options: string | null; at_call: string | null; turn_id: string | null }) => n.options === null && n.at_call === null && n.turn_id === null;
   const before = edge.anchor === undefined && options.length === 0 ? open.filter(plain).at(-1) : undefined;
   if (before) {
@@ -203,7 +212,7 @@ const threadAttention: MutationFn = (tx, p, args, edge) => {
     return applied({ needId: before.id });
   }
   if (open.length >= NEEDS_OPEN_MAX) return refuse("refused", "too_many_needs", { open: open.map((n) => ({ id: n.id, what: n.what })) });
-  const needId = addNeed(tx, { sessionId: t.s.id, what, options: options.length > 0 ? options : null, recommend: recommend as number | null, holds: (args.holds as string | null | undefined) || null, audience: t.s.audience });
+  const needId = addNeed(tx, { sessionId: t.s.id, what, options: options.length > 0 ? options : null, recommend: recommend as number | null, holds: (args.holds as string | null | undefined) || null, detail, audience: t.s.audience });
   tx.occurFor("thread.attention", t.s, by);
   return applied({ needId });
 };

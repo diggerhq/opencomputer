@@ -99,6 +99,8 @@ export interface NeedRow extends RowBase<"need">, Anchor {
   recommend: number | null;
   /** What does not proceed until it is answered. */
   holds: string | null;
+  /** Markdown: what the person needs in order to answer or act, shown with the need on its thread. Absent on a row from a server before it. */
+  detail?: string | null;
   state: NeedState;
   answer: NeedAnswer | null;
   answeredBy: By | null;

@@ -129,10 +129,12 @@ export const STEPS: ((sql: Sql) => void)[] = [
   highlightTable,
   // Links between threads (work 194, links.ts); the threads there already are read by the `links` alarm.
   linkTables,
+  // A need's `detail`: what the person needs in order to answer it, shown with it on its thread.
+  addNeedDetail,
 ];
 
 /** The links' tables, none of them in the feed; `IF NOT EXISTS`, so `completeFolded` may run it too. */
-function linkTables(sql: Sql): void {
+export function linkTables(sql: Sql): void {
   if (columnsOf(sql, "link").size > 0) return;
   // `from_seq`: the message it is in, 0 for the summary. `grants`: the agent of `from_session` may read `to_session` for it.
   sql.exec(`CREATE TABLE link (from_session TEXT NOT NULL, from_seq INTEGER NOT NULL, to_session TEXT NOT NULL, to_seq INTEGER, passage TEXT,
@@ -200,6 +202,15 @@ export function addNeeds(sql: Sql): void {
   sql.exec("CREATE INDEX IF NOT EXISTS note_session ON note (session_id)");
   sql.exec("CREATE INDEX IF NOT EXISTS note_feed ON note (version, audience)");
   if (!columnsOf(sql, "op").has("cause")) sql.exec("ALTER TABLE op ADD COLUMN cause TEXT");
+}
+
+/**
+ * `need.detail`; only when missing, so `completeFolded` may run it too. It runs `addNeeds` first: a store that
+ * counts more steps than it ran comes here before `completeFolded` gave it the table.
+ */
+export function addNeedDetail(sql: Sql): void {
+  addNeeds(sql);
+  if (!columnsOf(sql, "need").has("detail")) sql.exec("ALTER TABLE need ADD COLUMN detail TEXT");
 }
 
 /**
@@ -304,6 +315,7 @@ export function completeFolded(sql: Sql): void {
   addArrangement(sql);
   highlightTable(sql);
   linkTables(sql);
+  addNeedDetail(sql);
 }
 
 /** The actor's tables (work 182, org/actor.ts), none of them in the feed; `IF NOT EXISTS`, so `completeFolded` may run it too. */
