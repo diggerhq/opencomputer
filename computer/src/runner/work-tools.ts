@@ -12,7 +12,7 @@
 import { z } from 'zod';
 import reviewJson from '../../schema/review.v1.json' with { type: 'json' };
 import { mintId } from '../session-ids.js';
-import { type MutationArgs, NEED_OPTIONS_MAX } from './mutation-table.js';
+import { type MutationArgs, NEED_DETAIL_MAX, NEED_OPTIONS_MAX } from './mutation-table.js';
 import { tool, type CalvinTool } from './tool.js';
 import { answer, keyOf, mutate, type Work } from './work.js';
 
@@ -22,7 +22,7 @@ export const reviewSummary = z.fromJSONSchema(reviewJson as z.core.JSONSchema.JS
 const always = { alwaysLoad: true };
 
 /** need_you's arguments as `thread.attention` takes them: `recommend` named by its label, sent as its index. */
-export function needArgs(sid: string, a: { what: string; options?: Array<{ label: string; then?: string }>; recommend?: string; holds?: string }): MutationArgs['thread.attention'] {
+export function needArgs(sid: string, a: { what: string; options?: Array<{ label: string; then?: string }>; recommend?: string; holds?: string; detail?: string }): MutationArgs['thread.attention'] {
   const options = a.options?.length
     ? // biome-ignore lint/suspicious/noThenProperty: a need option's `then` is the mutation table's field (NeedOption)
       a.options.map((o) => ({ label: o.label.trim(), ...(o.then?.trim() ? { then: o.then.trim() } : {}) }))
@@ -32,12 +32,11 @@ export function needArgs(sid: string, a: { what: string; options?: Array<{ label
     recommend = options?.findIndex((o) => o.label === a.recommend!.trim()) ?? -1;
     if (recommend < 0) throw new Error('`recommend` is the label of one of the options');
   }
-  return { sid, what: a.what, ...(options ? { options } : {}), ...(recommend !== undefined ? { recommend } : {}), ...(a.holds?.trim() ? { holds: a.holds.trim() } : {}) };
+  return { sid, what: a.what, ...(options ? { options } : {}), ...(recommend !== undefined ? { recommend } : {}), ...(a.holds?.trim() ? { holds: a.holds.trim() } : {}), ...(a.detail?.trim() ? { detail: a.detail.trim() } : {}) };
 }
 
 /** Models may return text written between tool calls only as condensed thinking, which is not saved as a message. */
-const REPLY_LAST =
-  'When your other tool calls are done, write your full reply as your last message, with everything they need to answer. Text you wrote before this call may not have reached them, so do not refer back to it.';
+const REPLY_LAST = 'Text you wrote before this call may not have reached them, so do not refer back to it: what you still have to say goes in your last message.';
 
 export function workTools(w: Work): CalvinTool[] {
   const own = () => w.session().id;
@@ -46,8 +45,8 @@ export function workTools(w: Work): CalvinTool[] {
       'need_you',
       'Say this thread cannot go on with something until the person decides or does it: `what`, in one line, as they read it on their home. Call it before you end a turn that asks them to ' +
         'approve, choose or answer (a spec or plan to approve, a question): nothing else raises it, and a question left only in your reply goes unseen. ' +
-        'The need shows only `what`: what they need to answer or act on (the command to run, the plan, the choices) goes in your reply, never only here. ' +
-        'Write that reply in full after this call, as your last message, with no tool call after it: text written before a tool call may not reach the person. ' +
+        'Their home shows `what`; on the thread the need shows `what`, then `detail`, then the options. `detail` is what they need in order to answer or act (the command to run, the plan, the trade-offs), in Markdown: ' +
+        'it reaches them with the need, whatever becomes of the text around this call. ' +
         `Give up to ${NEED_OPTIONS_MAX} \`options\` when the answer is a choice (each a short label, without a link to a thread, and, optionally, what it leads to), \`recommend\` the one you would pick, and say in \`holds\` what waits on the answer. ` +
         'Do not go on with what it holds until they answer. You may have more than one open; each stays open until they answer or you withdraw it (withdraw_need). Returns the need\'s id.',
       {
@@ -65,6 +64,7 @@ export function workTools(w: Work): CalvinTool[] {
           .describe('The choices, when the answer is one; omit for a free reply. A free reply is always possible.'),
         recommend: z.string().optional().describe('The label of the option you recommend'),
         holds: z.string().max(300).optional().describe('What does not proceed until this is answered'),
+        detail: z.string().max(NEED_DETAIL_MAX).optional().describe('Markdown, shown under `what` on the thread: what they need in order to answer or act. Omit when `what` and the options say it all.'),
       },
       (a, call) =>
         answer('not raised', async () => {
