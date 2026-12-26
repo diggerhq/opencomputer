@@ -1,7 +1,8 @@
 import type { Channel, ClientFrame, Principal, ServerFrame, UploadRequest } from '@opencomputer/sdk/computer'
-import type { Host, Location } from './host'
+import type { Host, Location, Pane } from './host'
 import { NOWHERE } from './host'
 import { isInspect, openInspect } from './inspect/route'
+import { onPhone } from './phone/use-phone'
 
 // The browser's host (spec 25): the dashboard's cookie, one socket per tab,
 // the URL as the location.
@@ -9,6 +10,8 @@ import { isInspect, openInspect } from './inspect/route'
 // /<base> (home), /<base>/new, /<base>/t/<thread>?at=<seq>&call=<id>&q=<passage>, and old /<base>/k/<track> links; ?r=<result> over any of them.
 const pathOf = (l: Location) =>
   l.thread ? `/t/${encodeURIComponent(l.thread)}` : l.track ? `/k/${encodeURIComponent(l.track)}` : l.start ? '/new' : ''
+
+const PANES: Pane[] = ['threads', 'side', 'search']
 
 /** The full address of a thread or track, without this tab's other parameters. */
 export function urlLink(base: string): NonNullable<Host['link']> {
@@ -23,6 +26,7 @@ const params = (q: URLSearchParams, l: Location) => {
     ['r', l.result],
     ['at', l.at === null ? null : String(l.at)],
     ['call', l.call],
+    ['pane', l.pane],
     // Only within a message: words alone name no place.
     ['q', l.at === null ? null : l.q],
   ] as const)
@@ -47,21 +51,29 @@ export function urlLocation(base: string): Host['location'] {
       q: Number.isFinite(at) ? q.get('q') : null,
       start: kind === 'new',
       result: q.get('r'),
+      pane: PANES.find((p) => p === q.get('pane')) ?? null,
     }
   }
   const write = (l: Location) => {
     const path = pathOf(l)
     // Other parameters (the fake's switches) stay.
     const qs = params(new URLSearchParams(location.search), l).toString()
-    return `${base}${path}${qs ? `?${qs}` : ''}`
+    // At the root of an origin home has no path of its own, and an empty one means the page's.
+    return `${base + path || '/'}${qs ? `?${qs}` : ''}`
   }
   return {
     get: read,
     set(l, o) {
       const url = write(l)
       if (url === location.pathname + location.search) return
-      if (o?.replace) history.replaceState(null, '', url)
-      else history.pushState(null, '', url)
+      if (o?.replace) history.replaceState(history.state, '', url)
+      else history.pushState({ oc: ((history.state as { oc?: number } | null)?.oc ?? 0) + 1 }, '', url)
+    },
+    // Only within this app: a first page opened from a link has nothing of ours behind it.
+    back() {
+      if (!(history.state as { oc?: number } | null)?.oc) return false
+      history.back()
+      return true
     },
     onChange(cb) {
       // Inspect's addresses are not the surface's: it is not mounted there.
@@ -120,11 +132,12 @@ export function socketChannel(url: string, protocols: string[]): Channel {
   }
 }
 
-// What every browser host shares: notifications from the page, links in a new tab.
-export function browserParts(): Pick<Host, 'notify' | 'badge' | 'openExternal' | 'onOpen'> {
+// What every browser host shares: notifications from the page, links in a new tab, what a phone's browser does.
+export function browserParts(): Pick<Host, 'notify' | 'badge' | 'openExternal' | 'onOpen' | 'tick' | 'backSwipe'> {
   let open: Parameters<Host['onOpen']>[0] = () => {}
-  // Permission can only be asked from a gesture: the first click asks.
-  if (typeof Notification !== 'undefined' && Notification.permission === 'default')
+  // Permission can only be asked from a gesture: the first click asks. A phone is not asked: its
+  // browsers show no notification made by a page.
+  if (!onPhone() && typeof Notification !== 'undefined' && Notification.permission === 'default')
     addEventListener('pointerdown', () => void Notification.requestPermission(), { once: true })
   return {
     notify(n) {
@@ -144,6 +157,9 @@ export function browserParts(): Pick<Host, 'notify' | 'badge' | 'openExternal' |
     onOpen(cb) {
       open = cb
     },
+    tick: () => void navigator.vibrate?.(8),
+    // Every browser on iOS, which none of them says any other way.
+    backSwipe: typeof CSS !== 'undefined' && CSS.supports('-webkit-touch-callout', 'none'),
   }
 }
 

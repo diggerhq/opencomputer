@@ -26,7 +26,7 @@ export function InspectLink(at: InspectAt) {
     )
   return (
     <Tip label="Open in Inspect">
-      <Button variant="ghost" size="icon-sm" className="text-muted-foreground max-[700px]:hidden" aria-label="Open in Inspect" onClick={go}>
+      <Button variant="ghost" size="icon-sm" className="text-muted-foreground phone:hidden" aria-label="Open in Inspect" onClick={go}>
         {I.inspect}
       </Button>
     </Tip>

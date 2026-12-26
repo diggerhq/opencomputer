@@ -1,8 +1,9 @@
 import type { ReactElement } from 'react'
 import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
+import { useMergeable } from '../held'
 import { useS, useSurface } from '../hooks'
-import { mergeable, pullAt, pullNumber, refusalOf } from '../store/pulls'
+import { pullAt, pullNumber, refusalOf } from '../store/pulls'
 import { MergeButton } from './MergeButton'
 import { ResultIcon } from './ResultIcon'
 import { pullState, resultTitle } from './result-text'
@@ -17,11 +18,11 @@ import { Tip } from './Tip'
 export function PullLink({ href, plain }: { href: string | undefined; plain: ReactElement }) {
   const surface = useSurface()
   const r = useS((s) => (href ? pullAt(s.rows.result, href, s.loc.thread ?? undefined) : undefined))
+  const merge = useMergeable(r)
   const why = useS((s) => (r ? refusalOf(r, s.unmerged) : null))
   if (!r) return plain
   const n = pullNumber(r)
   const state = pullState(r, why !== null)
-  const merge = mergeable(r)
   const chip = (
     <Button
       variant="secondary"

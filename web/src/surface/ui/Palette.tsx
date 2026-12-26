@@ -10,6 +10,7 @@ import {
 } from '@/components/ui/dialog'
 import { cn } from '@/lib/utils'
 import { useS, useSurface, useThread } from '../hooks'
+import { usePhone } from '../phone/use-phone'
 import { AttachButton, DraftChips } from './Attachments'
 import { useFileDrop } from './file-drop'
 import { FoundList, Option } from './Found'
@@ -26,12 +27,13 @@ const UNDER = 'under'
 // are the start box's (draft `new`): one set of files waits for the next thread, whichever box starts it.
 export function Palette() {
   const surface = useSurface()
-  const on = useS((s) => s.palette)
+  // On a phone it is a place, so that back puts it away.
+  const on = useS((s) => s.palette || s.loc.pane === 'search')
   return (
     <Dialog open={on} onOpenChange={(open) => surface.setPalette(open)}>
       <DialogContent
         showCloseButton={false}
-        className="top-[16vh] translate-y-0 gap-0 overflow-hidden rounded-xl p-0 max-[700px]:inset-0 max-[700px]:h-dvh max-[700px]:max-w-none max-[700px]:translate-x-0 max-[700px]:rounded-none max-[700px]:border-0 sm:max-w-165"
+        className="top-[16vh] translate-y-0 gap-0 overflow-hidden rounded-xl p-0 phone:inset-0 phone:h-dvh phone:pt-[env(safe-area-inset-top)] phone:max-w-none phone:translate-x-0 phone:rounded-none phone:border-0 sm:max-w-165"
         onEscapeKeyDown={oneLayer}
       >
         <DialogTitle className="sr-only">Search or start</DialogTitle>
@@ -42,8 +44,7 @@ export function Palette() {
         <Button
           variant="ghost"
           size="icon-sm"
-          data-phone-only=""
-          className="text-muted-foreground absolute top-2.5 right-2.5 size-11"
+          className="wide:hidden text-muted-foreground absolute top-[calc(env(safe-area-inset-top)+0.625rem)] right-2.5 size-11"
           aria-label="Close"
           onClick={() => surface.setPalette(false)}
         >
@@ -61,6 +62,7 @@ const isTask = (text: string, held: boolean) => held || text.trim().includes('\n
 function Open() {
   const surface = useSurface()
   const listId = useId()
+  const phone = usePhone()
   const text = useS((s) => s.drafts.pal ?? '')
   // The row an arrow went to, by id, so it stays picked when the server's come in among them.
   const [picked, setPicked] = useState<string | null>(null)
@@ -99,9 +101,9 @@ function Open() {
   const close = () => surface.setPalette(false)
   const go = (h: Hit) => {
     surface.setDraft('pal', '')
-    close()
     if (h.kind === 'thread') surface.openThread(h.id)
     else surface.openResult(h.result)
+    close()
   }
   const start = (open: boolean, under = sel === UNDER) => {
     const input = text.trim()
@@ -157,7 +159,7 @@ function Open() {
     </>
   )
   return (
-    <div className="bg-popover text-popover-foreground flex size-full flex-col overflow-hidden max-[700px]:min-h-0">
+    <div className="bg-popover text-popover-foreground flex size-full flex-col overflow-hidden phone:min-h-0">
       <div
         ref={box}
         className={cn('relative', drop.over && 'bg-accent/50')}
@@ -169,7 +171,7 @@ function Open() {
           {I.search}
         </span>
         <ChatTextarea
-          placeholder="Search, or say what you want done"
+          placeholder={phone ? 'Search or start a thread' : 'Search, or say what you want done'}
           value={text}
           role="combobox"
           aria-label="Search or start"
@@ -198,7 +200,7 @@ function Open() {
             attach(files)
           }}
           onSend={() => (meta.current ? start(true) : enter())}
-          className="min-h-16 border-0 bg-transparent py-4.5 pr-5 pl-12 text-lg shadow-none focus-visible:ring-0 max-[700px]:pr-16 md:text-lg dark:bg-transparent"
+          className="min-h-16 border-0 bg-transparent py-4.5 pr-5 pl-12 text-lg shadow-none focus-visible:ring-0 phone:pr-16 md:text-lg dark:bg-transparent"
         />
         <div className="pr-5 pb-4 pl-10.5 empty:hidden">
           <DraftChips draftKey="new" ids={ids} />
@@ -216,13 +218,13 @@ function Open() {
           >
             {hits.length > 0 && (
               // The rows fade into the space around them, so nothing has to be ruled off.
-              <div className="max-h-[min(28rem,52vh)] min-h-0 scroll-py-2 [scrollbar-width:thin] overflow-y-auto [mask-image:linear-gradient(transparent,black_0.5rem,black_calc(100%-0.5rem),transparent)] p-2 max-[700px]:max-h-none max-[700px]:pb-[max(0.5rem,env(safe-area-inset-bottom))]">
+              <div className="max-h-[min(28rem,52vh)] min-h-0 scroll-py-2 [scrollbar-width:thin] overflow-y-auto [mask-image:linear-gradient(transparent,black_0.5rem,black_calc(100%-0.5rem),transparent)] p-2 phone:max-h-none phone:pb-[max(0.5rem,env(safe-area-inset-bottom))]">
                 <FoundList id={listId} found={found} sel={sel} onPick={go} />
               </div>
             )}
           </div>
           {/* On a phone it is first: the keyboard covers the end of the list. */}
-          <div className={cn('p-2', hits.length > 0 && 'pt-0 max-[700px]:order-first max-[700px]:pt-2 max-[700px]:pb-0')}>
+          <div className={cn('p-2', hits.length > 0 && 'pt-0 phone:order-first phone:pt-2 phone:pb-0')}>
             {note && <p aria-hidden className="text-muted-foreground flex min-h-10 items-center pr-3 pl-10 text-sm">{note}</p>}
             <Start
               id={`${listId}-${START}`}
@@ -270,18 +272,18 @@ function Start({
 }) {
   const open = on && tools
   return (
-    <div className={cn('flex items-center rounded-lg max-[700px]:flex-wrap', open && 'bg-row-selected')}>
+    <div className={cn('flex items-center rounded-lg phone:flex-wrap', open && 'bg-row-selected')}>
       <Option
         id={id}
         on={on}
         onPick={onPick}
         mark={mark}
-        className={cn('min-w-0 flex-1', open && 'bg-transparent max-[700px]:basis-full')}
-        aside={hint && <span className="max-[700px]:hidden">⌘↩</span>}
+        className={cn('min-w-0 flex-1', open && 'bg-transparent phone:basis-full')}
+        aside={hint && <span className="phone:hidden">⌘↩</span>}
       >
         <span className="min-w-0 truncate">{children}</span>
       </Option>
-      {open && <div className="flex flex-none items-center gap-1 pr-1.5 max-[700px]:pb-2 max-[700px]:pl-8">{tools}</div>}
+      {open && <div className="flex flex-none items-center gap-1 pr-1.5 phone:pb-2 phone:pl-8">{tools}</div>}
     </div>
   )
 }

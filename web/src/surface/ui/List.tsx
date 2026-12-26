@@ -9,7 +9,8 @@ import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import { cn } from '@/lib/utils'
 import { useList, useS, useSurface } from '../hooks'
-import type { Surface } from '../store/surface-store'
+import { useIsPhone } from '../phone/context'
+import { PHONE } from '../phone/use-phone'
 import { threadView, underView, type ListView, type ThreadView } from '../store/views'
 import type { Rows } from '../store/rows'
 import { linked } from '../store/passage'
@@ -28,7 +29,7 @@ const ROW =
 // A section's label: furniture, quieter than the rows it heads.
 const SEC = 'text-faint px-2.5 pt-4 pb-1 text-xs font-medium'
 const FOLD =
-  'text-muted-foreground hover:bg-row-hover hover:text-foreground flex w-full items-center gap-2 rounded-md px-2.5 text-left text-meta outline-none focus-visible:bg-row-hover max-[700px]:min-h-11'
+  'text-muted-foreground hover:bg-row-hover hover:text-foreground flex w-full items-center gap-2 rounded-md px-2.5 text-left text-meta outline-none focus-visible:bg-row-hover phone:min-h-11'
 const WH = 'text-faint flex-none text-xs tabular-nums'
 
 // The list's geometry, from one dot. Every row's mark is the same size, whatever
@@ -66,11 +67,12 @@ function Guides({ n }: { n: number }) {
 }
 
 // What a row offers under the pointer lies over its right end and never takes
-// room from its words: they fade out beneath it, and stay where they are.
+// room from its words: they fade out beneath it, and stay where they are. A
+// phone offers nothing there; its row is held instead.
 const LINK = 20
 const FOLDER = 24 // the chevron of a thing
 const UNDER =
-  'group-hover/row:[mask-image:linear-gradient(to_left,transparent_var(--over),black_calc(var(--over)+1rem))] group-has-[button:focus-visible]/row:[mask-image:linear-gradient(to_left,transparent_var(--over),black_calc(var(--over)+1rem))]'
+  'group-hover/row:[mask-image:linear-gradient(to_left,transparent_var(--over),black_calc(var(--over)+1rem))] group-has-[button:focus-visible]/row:[mask-image:linear-gradient(to_left,transparent_var(--over),black_calc(var(--over)+1rem))] phone:[mask-image:none]!'
 const over = (px: number) => ({ '--over': `${px}px` }) as CSSProperties
 
 // The pointer or the focus resting on a thread's row reads its conversation
@@ -90,16 +92,6 @@ function useRest(sid: string) {
 
 // A thread dragged in the list, by id: dropped on a row it goes under it, on Loose out to the top.
 const DRAG_TYPE = 'application/x-oc-thread'
-
-// On a phone the list covers the pane. Opening what is already open does not
-// move, so the click itself has to put the pane in front.
-function reveal(surface: Surface, already: boolean, open: () => void) {
-  if (already && window.matchMedia('(max-width: 700px)').matches) {
-    if (!surface.get().listHidden) surface.toggleList()
-    return
-  }
-  open()
-}
 
 // Where a dragged thread may land, and what dropping it does.
 function useDrop(target: string | null, onDrop: (sid: string) => void) {
@@ -126,13 +118,17 @@ function useDrop(target: string | null, onDrop: (sid: string) => void) {
   }
 }
 
-const dragProps = (sid: string) => ({
-  draggable: true,
-  onDragStart: (e: React.DragEvent) => {
-    e.dataTransfer.setData(DRAG_TYPE, sid)
-    e.dataTransfer.effectAllowed = 'move'
-  },
-})
+function useDrag(sid: string) {
+  // On a phone a finger that rests on a row holds it (PhoneRowMenu).
+  if (useIsPhone()) return {}
+  return {
+    draggable: true,
+    onDragStart: (e: React.DragEvent) => {
+      e.dataTransfer.setData(DRAG_TYPE, sid)
+      e.dataTransfer.effectAllowed = 'move'
+    },
+  }
+}
 
 // A thread's link from its row (work 194), without opening it: a quiet mark while the pointer is on
 // the row. Not a button element: two of the rows are buttons themselves.
@@ -149,7 +145,7 @@ function RowLink({ id, className }: { id: string; className?: string }) {
         aria-label="Copy link to this thread"
         data-row-link
         className={cn(
-          'text-faint hover:text-foreground hover:bg-foreground/8 pointer-events-none absolute top-1/2 right-2.5 grid size-5 -translate-y-1/2 cursor-pointer place-items-center rounded-[5px] opacity-0 transition-opacity duration-100 group-hover/row:pointer-events-auto group-hover/row:opacity-100 [&_svg]:size-3.5 [@media(hover:none)]:!hidden',
+          'text-faint hover:text-foreground hover:bg-foreground/8 pointer-events-none absolute top-1/2 right-2.5 grid size-5 -translate-y-1/2 cursor-pointer place-items-center rounded-[5px] opacity-0 transition-opacity duration-100 group-hover/row:pointer-events-auto group-hover/row:opacity-100 [&_svg]:size-3.5 [@media(hover:none)]:!hidden phone:hidden!',
           className,
         )}
         onClick={(e) => {
@@ -238,6 +234,7 @@ function TopRow({ t, open, kids, dim }: { t: ThreadView; open: boolean; kids: bo
   const surface = useSurface()
   const sel = useS((s) => s.loc.thread === t.id)
   const rest = useRest(t.id)
+  const drag = useDrag(t.id)
   const drop = useDrop(t.id, (sid) => surface.place(sid, t.id))
   const line = t.thing ? t.under || t.line : t.line
   return (
@@ -249,18 +246,18 @@ function TopRow({ t, open, kids, dim }: { t: ThreadView; open: boolean; kids: bo
       data-sel={sel || undefined}
       data-mark={t.mark ?? ''}
       data-drop={drop.over || undefined}
-      onClick={() => reveal(surface, sel, () => surface.openThread(t.id))}
+      onClick={() => surface.openThread(t.id)}
       onKeyDown={(e) => {
         if (e.key === 'Enter' && e.target === e.currentTarget) surface.openThread(t.id)
       }}
       {...rest}
-      {...dragProps(t.id)}
+      {...drag}
       {...drop.props}
     >
       {line ? <TitleMk mark={t.mark} className="[&>span]:size-2" /> : <Mk mark={t.mark} className={DOT_CLASS} />}
-      {/* A closed thing's chevron always shows, so it has its own room; an open one's comes with the pointer. */}
+      {/* A closed thing's chevron always shows, so it has its own room; an open one's comes with the pointer, and on a phone always. */}
       <span
-        className={cn('min-w-0 flex-1', UNDER, kids && !open && 'pr-7.5')}
+        className={cn('min-w-0 flex-1', UNDER, kids && (open ? 'phone:pr-7.5' : 'pr-7.5'))}
         style={over((surface.canLink ? LINK : 0) + (kids ? FOLDER : 0))}
       >
         <span
@@ -285,7 +282,9 @@ function TopRow({ t, open, kids, dim }: { t: ThreadView; open: boolean; kids: bo
           size="icon-xs"
           className={cn(
             'text-faint absolute top-1/2 right-1.5 -translate-y-1/2 transition-[opacity,rotate]',
-            open ? 'opacity-0 group-hover/row:opacity-100 focus-visible:opacity-100' : '-rotate-90',
+            // A phone has no hover to show it by, and a thumb needs more of it.
+            'phone:after:absolute phone:after:-inset-2.5',
+            open ? 'opacity-0 group-hover/row:opacity-100 focus-visible:opacity-100 phone:opacity-100 phone:aria-expanded:bg-transparent' : '-rotate-90',
           )}
           aria-label={open ? 'Hide its threads' : 'Show its threads'}
           aria-expanded={open}
@@ -307,18 +306,19 @@ function KidRow({ t }: { t: ThreadView }) {
   const surface = useSurface()
   const sel = useS((s) => s.loc.thread === t.id)
   const rest = useRest(t.id)
+  const drag = useDrag(t.id)
   const drop = useDrop(t.id, (sid) => surface.place(sid, t.id))
   return (
     <button
-      className={cn(ROW, 'h-7 max-[700px]:h-11')}
+      className={cn(ROW, 'h-7 phone:h-11')}
       style={{ paddingLeft: markAt(t.depth) }}
       data-nav={`thread:${t.id}`}
       data-sel={sel || undefined}
       data-mark={t.mark ?? ''}
       data-drop={drop.over || undefined}
-      onClick={() => reveal(surface, sel, () => surface.openThread(t.id))}
+      onClick={() => surface.openThread(t.id)}
       {...rest}
-      {...dragProps(t.id)}
+      {...drag}
       {...drop.props}
     >
       <Guides n={t.depth - 1} />
@@ -341,16 +341,17 @@ function OldRow({ t, depth = 1, guides = 0 }: { t: ThreadView; depth?: number; g
   const surface = useSurface()
   const sel = useS((s) => s.loc.thread === t.id)
   const rest = useRest(t.id)
+  const drag = useDrag(t.id)
   const s = t.session
   return (
     <button
-      className={cn(ROW, 'text-muted-foreground h-7 max-[700px]:h-11')}
+      className={cn(ROW, 'text-muted-foreground h-7 phone:h-11')}
       style={{ paddingLeft: t.mark === 'finished' ? markAt(depth) : titleAt(depth) }}
       data-nav={`thread:${t.id}`}
       data-sel={sel || undefined}
-      onClick={() => reveal(surface, sel, () => surface.openThread(t.id))}
+      onClick={() => surface.openThread(t.id)}
       {...rest}
-      {...dragProps(t.id)}
+      {...drag}
     >
       <Guides n={guides} />
       {t.mark === 'finished' && <Mk mark="finished" className={DOT_CLASS} />}
@@ -454,7 +455,7 @@ const needs = (r: Row) => (r.kind === 'top' || r.kind === 'kid') && (r.t.mark ==
 
 // What a row measures, known before it is drawn, so nothing moves when it is.
 function sizeOf(r: Row): number {
-  const phone = window.matchMedia('(max-width: 700px)').matches
+  const phone = matchMedia(PHONE).matches
   switch (r.kind) {
     case 'sec':
     case 'loose':
@@ -508,6 +509,7 @@ function Slot({
 
 export function List() {
   const surface = useSurface()
+  const phone = useIsPhone()
   const list = useList()
   const rowsNow = useS((s) => s.rows)
   const shown: Shown = {
@@ -641,7 +643,8 @@ export function List() {
     <>
       <PaintMark of="list" />
       <div className="flex-1 [scrollbar-width:thin] overflow-y-auto px-2" data-slot="surface-list" ref={ref}>
-        <RowMenu />
+        {/* On a phone a row is held instead (PhoneRowMenu). */}
+        {!phone && <RowMenu />}
         <div className="relative" style={{ height: v.getTotalSize() }}>
           {v.getVirtualItems().map((it) => (
             <Slot key={it.key} easing={ease.on} start={it.start} index={it.index} measure={v.measureElement}>

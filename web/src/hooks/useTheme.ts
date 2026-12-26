@@ -19,6 +19,10 @@ export function useTheme() {
   const dark = useSyncExternalStore(subscribe, isDark, () => false)
   const setDark = (next: boolean) => {
     document.documentElement.classList.toggle('dark', next)
+    // The browser's own bar goes with the page.
+    document
+      .querySelectorAll<HTMLMetaElement>('meta[name=theme-color]')
+      .forEach((m) => (m.content = next ? '#161513' : '#f8f6f1'))
     localStorage.setItem(STORAGE_KEY, next ? 'dark' : 'light')
     listeners.forEach((listener) => listener())
   }

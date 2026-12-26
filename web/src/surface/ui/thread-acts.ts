@@ -8,13 +8,19 @@ import type { Ask } from './use-confirm'
 // A typed reply answers the question on screen above the box, `needId`, and no other (design 026 5.2);
 // else, to a single open question of a tool, it is its answer (T3). One with files is a message, since an
 // answer carries none.
-export function replyTo(surface: Surface, thread: ThreadView, needId: string | null) {
+// `answerNeed`: how it goes, when not at once (a phone waits, for its Undo).
+export function replyTo(
+  surface: Surface,
+  thread: ThreadView,
+  needId: string | null,
+  answerNeed: (needId: string, text: string) => void = (id, text) => surface.answerNeed(id, { text }),
+) {
   const sid = thread.id
   const draftKey = `t:${sid}`
   return (text: string, e: { meta: boolean }) => {
     const files = surface.get().draftAttachments[draftKey]?.length
     if (needId && !files) {
-      surface.answerNeed(needId, { text })
+      answerNeed(needId, text)
       surface.setDraft(draftKey, '')
       return
     }
@@ -58,6 +64,15 @@ export function doneAsk(surface: Surface, thread: ThreadView): Ask | null {
       onConfirm: done,
     }
   return null
+}
+
+// Done, asked first where it must be. On a proposed Done this accepts it, as ⌘E does.
+export function markDone(surface: Surface, thread: ThreadView, confirm: (a: Ask) => void) {
+  const proposed = thread.proposals.find((p) => p.type === 'done')
+  if (proposed) return surface.accept(proposed.id)
+  const ask = doneAsk(surface, thread)
+  if (ask) confirm(ask)
+  else surface.done(thread.id)
 }
 
 // Delete: with threads under it, the person chooses whether they go too or move to the top.
