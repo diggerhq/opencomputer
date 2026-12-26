@@ -7,6 +7,7 @@ import jsxA11y from 'eslint-plugin-jsx-a11y'
 import prettier from 'eslint-config-prettier'
 import designSystem from './eslint-design-system.js'
 import betterTailwindcss from 'eslint-plugin-better-tailwindcss'
+import { getDefaultSelectors } from 'eslint-plugin-better-tailwindcss/defaults'
 
 export default tseslint.config(
   {
@@ -71,13 +72,13 @@ export default tseslint.config(
   },
   {
     // One place for how a control looks (work 200): the parts in src/components/ui, and
-    // src/components/form.tsx for a labelled field. The rules are in eslint-design-system.js;
-    // what was there before them is counted in eslint-suppressions.json, which only shrinks.
-    files: ['src/**/*.tsx'],
+    // src/components/form.tsx for a labelled field. The rules of our own are in
+    // eslint-design-system.js.
+    files: ['src/**/*.{ts,tsx}'],
     ignores: [
       'src/components/ui/**',
       'src/components/form.tsx',
-      'src/**/*.test.tsx',
+      'src/**/*.test.{ts,tsx}',
     ],
     plugins: {
       'design-system': designSystem,
@@ -103,7 +104,27 @@ export default tseslint.config(
       'better-tailwindcss/no-restricted-classes': [
         'error',
         {
+          // Classes are kept in constants too (FLOAT, TONE_CLASS).
+          selectors: [
+            ...getDefaultSelectors(),
+            {
+              kind: 'variable',
+              name: '^[A-Z][A-Z_0-9]*$',
+              match: [{ type: 'strings' }, { type: 'objectValues' }],
+            },
+          ],
           restrict: [
+            {
+              pattern:
+                '^(.*:)?[a-z-]+-(red|orange|amber|yellow|lime|green|emerald|teal|cyan|sky|blue|indigo|violet|purple|fuchsia|pink|rose|slate|gray|zinc|neutral|stone)-\\d{2,3}(/.+)?$',
+              message:
+                "Tailwind's own palette is not here: use a colour with a meaning (status-running, status-pending, status-error, primary, muted-foreground), which has its dark value too.",
+            },
+            {
+              pattern: '^(.*:)?shadow(-(2xs|xs|sm|md|lg|xl|2xl))?$',
+              message:
+                "Tailwind's own shadows are not here: use shadow-control, shadow-raised, shadow-float, shadow-overlay or shadow-modal (src/index.css).",
+            },
             {
               pattern: '^(.*:)?text-\\[\\d[\\d.]*(px|rem)\\]$',
               message:
@@ -117,6 +138,16 @@ export default tseslint.config(
             {
               pattern: '^(.*:)?[a-z-]+-\\[#[0-9a-fA-F]{3,8}\\]$',
               message: 'A one-off colour: use a colour from src/index.css.',
+            },
+            {
+              pattern: '^(.*:)?animate-spin$',
+              message:
+                'Use Spinner (src/components/ui/spinner.tsx), or Loading (src/components/loading.tsx) where content is on its way.',
+            },
+            {
+              pattern: '^(.*:)?z-(\\[.+\\]|[2-9]\\d|\\d{3,})$',
+              message:
+                'A layer of its own: use z-chrome, z-sidebar or z-overlay (src/index.css) across the app, or z-1 to z-10 inside one part.',
             },
           ],
         },

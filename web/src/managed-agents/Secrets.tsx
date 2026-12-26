@@ -1,6 +1,6 @@
 import { type FormEvent, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { KeyRound, Loader2, Trash2 } from 'lucide-react'
+import { KeyRound, Trash2 } from 'lucide-react'
 import {
   Panel,
   PanelContent,
@@ -8,6 +8,8 @@ import {
   PanelHeader,
   PanelTitle,
 } from '@/components/panel'
+import { Loading } from '@/components/loading'
+import { Spinner } from '@/components/ui/spinner'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -169,7 +171,7 @@ export function ManagedProjectSecrets({
                 allowed. Leave blank to allow every public HTTPS host.
               </p>
               {!origins.trim() ? (
-                <p className="text-xs text-amber-700 dark:text-amber-400">
+                <p className="text-xs text-status-pending">
                   All hosts — not recommended. Prefer limiting this secret to
                   the external APIs that need it.
                 </p>
@@ -178,7 +180,7 @@ export function ManagedProjectSecrets({
             <div className="lg:col-span-2">
               <Button type="submit" disabled={save.isPending}>
                 {save.isPending ? (
-                  <Loader2 className="animate-spin" />
+                  <Spinner />
                 ) : (
                   <KeyRound />
                 )}
@@ -199,9 +201,7 @@ export function ManagedProjectSecrets({
           </div>
         </PanelHeader>
         {secrets.isLoading ? (
-          <PanelContent className="text-muted-foreground flex items-center gap-2 text-sm">
-            <Loader2 className="size-4 animate-spin" /> Loading secrets…
-          </PanelContent>
+          <PanelContent><Loading>Loading secrets…</Loading></PanelContent>
         ) : secrets.isError ? (
           <PanelContent className="space-y-3">
             <p className="text-muted-foreground text-sm">
@@ -237,7 +237,7 @@ export function ManagedProjectSecrets({
                     Allowed origins
                   </p>
                   {secret.allowedOrigins.includes('*') ? (
-                    <p className="mt-1 text-xs text-amber-700 dark:text-amber-400">
+                    <p className="mt-1 text-xs text-status-pending">
                       All hosts — not recommended
                     </p>
                   ) : (
@@ -403,7 +403,7 @@ function AgentRuntimeVariables({
             <div className="lg:col-span-2">
               <Button type="submit" disabled={save.isPending}>
                 {save.isPending ? (
-                  <Loader2 className="animate-spin" />
+                  <Spinner />
                 ) : (
                   <KeyRound />
                 )}
@@ -425,10 +425,7 @@ function AgentRuntimeVariables({
           </div>
         </PanelHeader>
         {variables.isLoading ? (
-          <PanelContent className="text-muted-foreground flex items-center gap-2 text-sm">
-            <Loader2 className="size-4 animate-spin" /> Loading runtime
-            variables…
-          </PanelContent>
+          <PanelContent><Loading>Loading runtime variables…</Loading></PanelContent>
         ) : variables.isError ? (
           <PanelContent className="space-y-3">
             <p className="text-muted-foreground text-sm">

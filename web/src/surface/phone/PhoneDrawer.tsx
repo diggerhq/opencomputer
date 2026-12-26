@@ -11,7 +11,7 @@ import type { Surface } from '../store/surface-store'
 import { useKeptScroll } from './context'
 import { useNeedsYou } from '../held'
 import { atOnce } from './nav'
-import { ON_PANE, PANE_WIDTH, paneMoves, paneRole, scrimMoves, usePaneFocus } from './pane'
+import { PANE_WIDTH, paneMoves, paneRole, scrimMoves, usePaneFocus } from './pane'
 
 function search(surface: Surface) {
   atOnce(() => surface.openPane('search'))
@@ -35,13 +35,13 @@ export function PhoneDrawer({ open, me }: { open: boolean; me?: ReactNode }) {
   usePaneFocus(pane, useS((s) => s.loc.pane === 'threads'))
   return (
     <div className="contents" inert={!open}>
-      <Pressable type="button" aria-label="Close" data-scrim-of="threads" className={cn(scrimMoves(open), 'z-20')} onClick={() => surface.closePane()} />
+      <Pressable type="button" aria-label="Close" data-scrim-of="threads" className={cn(scrimMoves(open), 'z-chrome')} onClick={() => surface.closePane()} />
       <div
         ref={pane}
         {...paneRole(open)}
         aria-label="Threads"
         data-pane-of="threads"
-        className={cn('bg-sidebar absolute inset-y-0 left-0 z-20 flex flex-col pt-[env(safe-area-inset-top)] outline-none select-none', PANE_WIDTH, paneMoves('threads', open))}
+        className={cn('bg-sidebar absolute inset-y-0 left-0 z-chrome flex flex-col pt-[env(safe-area-inset-top)] outline-none select-none', PANE_WIDTH, paneMoves('threads', open))}
       >
         <div className="text-muted-foreground text-meta flex h-12 flex-none items-center gap-1 pr-1 pl-3">
           {me ??
@@ -68,7 +68,9 @@ export function PhoneDrawer({ open, me }: { open: boolean; me?: ReactNode }) {
         <div className="flex flex-none gap-1.5 px-2 pt-2 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
           <Button
             variant="ghost"
-            className={cn('text-foreground h-11 min-w-0 flex-1 justify-start gap-2 rounded-xl px-3 font-medium', home && 'bg-row-selected text-strong')}
+            size="row"
+            tone="strong"
+            className="min-w-0 flex-1 justify-start"
             aria-current={home ? 'page' : undefined}
             onClick={() => surface.openHome()}
           >
@@ -79,11 +81,11 @@ export function PhoneDrawer({ open, me }: { open: boolean; me?: ReactNode }) {
               </span>
             )}
           </Button>
-          <Button variant="ghost" size="icon-touch" className="flex-none rounded-xl [&_svg]:size-4" aria-label="Search" onClick={() => search(surface)}>
+          <Button variant="ghost" size="icon-touch" className="flex-none [&_svg]:size-4" aria-label="Search" onClick={() => search(surface)}>
             {I.search}
           </Button>
           {/* The keyboard comes up only for a focus given within the tap. */}
-          <Button variant="secondary" className={cn('h-11 flex-none gap-2 rounded-xl px-4', ON_PANE)} aria-label="New thread" onClick={() => startThread(surface, atOnce)}>
+          <Button variant="secondary" size="touch" className="flex-none" aria-label="New thread" onClick={() => startThread(surface, atOnce)}>
             {I.plus}New
           </Button>
         </div>

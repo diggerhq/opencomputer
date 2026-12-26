@@ -191,32 +191,32 @@ function shapeOrg(r: OrgRow): Record<string, unknown> {
 async function handleMe(req: Request, env: DashboardEnv, caller: Caller): Promise<Response> {
   // Load user + org list. Org list joins via org_memberships; each row carries
   // the active flag so the UI can highlight the current org.
-  const user = await env.OPENCOMPUTER_DB.prepare(
-    `SELECT id, email, name, workos_user_id, durable_sessions_enabled, infrastructure_enabled
-       FROM users WHERE id = ?1`,
-  ).bind(caller.userID).first<{
-    id: string;
-    email: string;
-    name: string | null;
-    workos_user_id: string | null;
-    durable_sessions_enabled: number;
-    infrastructure_enabled: number;
-  }>();
+  // The first open of the app draws nothing until this answers, so both leave at once.
+  const [user, { results }] = await Promise.all([
+    env.OPENCOMPUTER_DB.prepare(
+      `SELECT id, email, name, durable_sessions_enabled, infrastructure_enabled
+         FROM users WHERE id = ?1`,
+    ).bind(caller.userID).first<{
+      id: string;
+      email: string;
+      name: string | null;
+      durable_sessions_enabled: number;
+      infrastructure_enabled: number;
+    }>(),
+    env.OPENCOMPUTER_DB.prepare(
+      `SELECT o.id, o.name, o.is_personal, o.onboarding_experience, m.created_at AS member_since FROM orgs o
+         JOIN org_memberships m ON m.org_id = o.id
+        WHERE m.user_id = ?1`,
+    ).bind(caller.userID).all<{ id: string; name: string; is_personal: number; onboarding_experience: string | null; member_since: number }>(),
+  ]);
   if (!user) return json({ error: "user not found" }, 404);
 
-  const { results } = await env.OPENCOMPUTER_DB.prepare(
-    `SELECT o.id, o.name, o.is_personal, o.onboarding_experience FROM orgs o
-       JOIN org_memberships m ON m.org_id = o.id
-      WHERE m.user_id = ?1`,
-  ).bind(caller.userID).all<{ id: string; name: string; is_personal: number; onboarding_experience: string | null }>();
-  const orgs = (results ?? []).map((r) => ({
+  const active = results.find((org) => org.id === caller.orgID);
+  const orgs = results.map((r) => ({
     id: r.id, name: r.name, isPersonal: !!r.is_personal, isActive: r.id === caller.orgID,
   }));
 
-  const membership = await env.OPENCOMPUTER_DB.prepare(
-    `SELECT created_at FROM org_memberships WHERE org_id = ?1 AND user_id = ?2`,
-  ).bind(caller.orgID, caller.userID).first<{ created_at: number }>();
-  const memberSince = epochToISO(membership?.created_at);
+  const memberSince = epochToISO(active?.member_since);
 
   return json({
     id: user.id,
@@ -228,7 +228,7 @@ async function handleMe(req: Request, env: DashboardEnv, caller: Caller): Promis
     durableSessionsEnabled: !!user.durable_sessions_enabled,
     infrastructureEnabled: !!user.infrastructure_enabled,
     computerEnabled: computerEnabledFor(env, caller.orgID),
-    onboardingExperience: (results ?? []).find((org) => org.id === caller.orgID)?.onboarding_experience ?? null,
+    onboardingExperience: active?.onboarding_experience ?? null,
   });
 }
 

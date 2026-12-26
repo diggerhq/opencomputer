@@ -1,5 +1,4 @@
 import type { ReactNode } from 'react'
-import { Loader2 } from 'lucide-react'
 import {
   AlertDialog,
   AlertDialogCancel,
@@ -9,8 +8,8 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog'
+import { Spinner } from '@/components/ui/spinner'
 import { Button } from '@/components/ui/button'
-import { cn } from '@/lib/utils'
 
 /**
  * Controlled confirm dialog — replaces window.confirm() for destructive and
@@ -64,14 +63,9 @@ export function ConfirmDialog({
           <Button
             disabled={pending}
             onClick={onConfirm}
-            className={cn(
-              destructive &&
-                'bg-destructive text-destructive-foreground hover:bg-destructive/90 focus-visible:border-destructive focus-visible:ring-destructive/30',
-            )}
+            tone={destructive ? 'destructive' : undefined}
           >
-            {pending ? (
-              <Loader2 className="size-4 animate-spin" aria-hidden />
-            ) : null}
+            {pending ? <Spinner /> : null}
             {confirmLabel}
           </Button>
         </AlertDialogFooter>

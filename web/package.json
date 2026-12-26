@@ -15,7 +15,7 @@
     "test": "vitest run",
     "e2e": "playwright test",
     "preview": "vite preview",
-    "lint": "eslint . --pass-on-unpruned-suppressions",
+    "lint": "eslint .",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "typecheck": "tsc -b"

@@ -1,6 +1,5 @@
 // The lint that keeps looks in one place (work 200): the parts in src/components/ui and the
-// scales in src/index.css. What was there before each rule is counted in
-// eslint-suppressions.json, which only shrinks.
+// scales in src/index.css.
 
 // Classes that set how a Button looks, as against where it sits.
 const LOOK =

@@ -12,6 +12,8 @@
 // - A steered message the turn ends without reading starts a new turn with a new id that has
 //   no `message.received` of its own (`turn.queued`/`turn.started` under an unknown id): it takes the
 //   oldest such message's input and author, and that message leaves the ended turn's `steering`.
+// - `message.withdrawn` (`messageSeq`): a steered message taken back unread leaves its turn's `steering`
+//   and starts no turn.
 // - `usage.recorded` sums into the turn; `Turn.usage` shows the sum once the turn has ended.
 //
 // Subagents (subagents.md): `subagent.started {subagent}` / `subagent.ended {subagent}` carry the whole
@@ -105,6 +107,18 @@ export function applyEvent(state: FoldState, store: FoldStore, sessionId: string
       const named = messageSeq === null ? -1 : state.pending.findIndex((p) => p.turnId === turnId && p.seq === messageSeq);
       const i = named >= 0 ? named : state.pending.findIndex((p) => p.turnId === turnId);
       if (i >= 0) state.pending = state.pending.filter((_, j) => j !== i);
+      return;
+    }
+    case "message.withdrawn": {
+      // A steered message taken back before the agent read it: gone from the turn, and it starts no turn later.
+      const messageSeq = typeof data.messageSeq === "number" ? data.messageSeq : null;
+      const i = messageSeq === null ? -1 : state.pending.findIndex((p) => p.turnId === turnId && p.seq === messageSeq);
+      if (i < 0 || !turnId) return;
+      const gone = state.pending[i]!;
+      state.pending = state.pending.filter((_, j) => j !== i);
+      const record = store.turn(turnId);
+      const k = record ? record.turn.steering.findIndex((s) => s.createdAt === gone.createdAt && s.input === gone.input) : -1;
+      if (record && k >= 0) store.putTurn({ ...record, turn: { ...record.turn, steering: record.turn.steering.filter((_, j) => j !== k) } });
       return;
     }
     case "turn.queued":

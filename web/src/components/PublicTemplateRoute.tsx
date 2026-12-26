@@ -1,7 +1,8 @@
 import { Suspense } from 'react'
 import { Link, Outlet, useLocation } from 'react-router-dom'
-import { Loader2 } from 'lucide-react'
 import { useAuth } from '@/hooks/useAuth'
+import { Wordmark } from '@/components/wordmark'
+import { Loading } from '@/components/loading'
 import AppShell from '@/components/app-shell'
 import { Button } from '@/components/ui/button'
 import { loginPathForReturn } from '@/lib/login-path'
@@ -14,11 +15,7 @@ export default function PublicTemplateRoute() {
   const location = useLocation()
 
   if (loading) {
-    return (
-      <div className="bg-background flex min-h-screen items-center justify-center">
-        <Loader2 className="text-muted-foreground size-5 animate-spin" />
-      </div>
-    )
+    return <Loading center className="bg-background min-h-screen" />
   }
 
   if (user) return <AppShell />
@@ -27,9 +24,7 @@ export default function PublicTemplateRoute() {
     <div className="bg-background text-foreground min-h-screen font-sans">
       <header className="bg-sidebar flex h-16 items-center justify-between border-b px-6">
         <Link to="/" className="flex items-center" aria-label="OpenComputer">
-          <span className="text-foreground font-mono text-[17px] font-semibold tracking-tight">
-            opencomputer
-          </span>
+          <Wordmark />
         </Link>
         <Button asChild size="sm">
           <a href={loginPathForReturn(location.pathname + location.search)}>
@@ -38,13 +33,7 @@ export default function PublicTemplateRoute() {
         </Button>
       </header>
       <main className="mx-auto max-w-3xl px-6 py-8">
-        <Suspense
-          fallback={
-            <div className="flex min-h-[60vh] items-center justify-center">
-              <Loader2 className="text-muted-foreground size-5 animate-spin" />
-            </div>
-          }
-        >
+        <Suspense fallback={<Loading center className="min-h-[60vh]" />}>
           <Outlet />
         </Suspense>
       </main>

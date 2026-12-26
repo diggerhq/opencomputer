@@ -33,6 +33,7 @@ import {
   type Item,
   type Step,
   type SubRow,
+  takesBack,
 } from '../store/transcript'
 import { lookOf, seqOf, threadRef } from '../store/passage'
 import { routeView, sentFrom } from '../store/routes'
@@ -301,7 +302,7 @@ function LiveWork({ item }: { item: Extract<Item, { kind: 'work' }> }) {
           : 'Starting'
   return (
     <div className="max-w-180" data-live="running">
-      <div data-nocopy="" className={cn('relative z-[2] text-muted-foreground text-meta flex items-center gap-1.5', HANG.fold)}>
+      <div data-nocopy="" className={cn('relative z-2 text-muted-foreground text-meta flex items-center gap-1.5', HANG.fold)}>
         <span className={SLOT}>
           <Mk mark="working" small />
         </span>
@@ -319,7 +320,7 @@ function LiveWork({ item }: { item: Extract<Item, { kind: 'work' }> }) {
               aria-expanded={all}
               // Open, it stays in view down a long turn, so it can be closed from anywhere in it.
               // The steps going past it are covered in the pane's padding above too.
-              className={cn(FOLD, 'self-start', all && "bg-background before:bg-background sticky top-0 z-[1] self-stretch py-1 before:absolute before:inset-x-0 before:bottom-full before:h-6 before:content-['']")}
+              className={cn(FOLD, 'self-start', all && "bg-background before:bg-background sticky top-0 z-1 self-stretch py-1 before:absolute before:inset-x-0 before:bottom-full before:h-6 before:content-['']")}
               onClick={() => setAll(!all)}
             >
               <span className={SLOT}>
@@ -746,7 +747,8 @@ function dock(
 }
 
 // Above the composer, in the order sent: each message the agent will read,
-// with what it waits on and a way to send it now.
+// with what it waits on, a way to send it now, and to take it back to edit
+// or remove before the agent reads it.
 function Dock({ sid, items }: { sid: string; items: UserItem[] }) {
   const surface = useSurface()
   const now = useNow(items.some((i) => i.behind))
@@ -764,6 +766,11 @@ function Dock({ sid, items }: { sid: string; items: UserItem[] }) {
           now={now}
           action={item === last && item.state !== 'sending'}
           onSendNow={() => surface.stop(sid)}
+          onWithdraw={
+            takesBack(item)
+              ? (edit) => surface.withdraw(sid, item, { edit })
+              : undefined
+          }
         />
       ))}
     </div>
@@ -775,12 +782,20 @@ function Waiting({
   now,
   action,
   onSendNow,
+  onWithdraw,
 }: {
   item: UserItem
   now: number
   action: boolean
   onSendNow: () => void
+  onWithdraw?: (edit: boolean) => Promise<void>
 }) {
+  const [taking, setTaking] = useState(false)
+  const takeBack = (edit: boolean) => {
+    if (!onWithdraw || taking) return
+    setTaking(true)
+    void onWithdraw(edit).finally(() => setTaking(false))
+  }
   const slow = useLate(item.state === 'sending' && !item.stored, SLOW_SEND_MS)
   const box = useRef<HTMLDivElement>(null)
   useLayoutEffect(() => {
@@ -836,6 +851,32 @@ function Waiting({
             </>
           )}
         </span>
+        {onWithdraw && (
+          <>
+            <Tip label="Back to the box to change it (↑ in an empty box)">
+              <Button
+                size="xs"
+                variant="ghost"
+                className="flex-none"
+                disabled={taking}
+                onClick={() => takeBack(true)}
+              >
+                Edit
+              </Button>
+            </Tip>
+            <Tip label="Take it back before the agent reads it">
+              <Button
+                size="xs"
+                variant="ghost"
+                className="flex-none"
+                disabled={taking}
+                onClick={() => takeBack(false)}
+              >
+                Remove
+              </Button>
+            </Tip>
+          </>
+        )}
         {action && (
           <Tip label="Stop the current step so the agent reads this now (⌘↵ or Ctrl+↵ when sending)">
             <Button
@@ -1368,7 +1409,7 @@ function Transcript(props: {
             variant="float"
             shape="pill"
             // Not over the few lines a phone's keyboard leaves: it is back once the keyboard is down.
-            className="absolute bottom-3 left-1/2 z-[2] -translate-x-1/2 in-data-[keyboard]:hidden"
+            className="absolute bottom-3 left-1/2 z-2 -translate-x-1/2 in-data-[keyboard]:hidden"
             onClick={() => {
               const el = ref.current
               if (!el) return

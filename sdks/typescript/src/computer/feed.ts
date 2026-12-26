@@ -46,7 +46,7 @@ export function createFeed(ctx: Ctx, onFrame: (frame: FeedFrame) => () => void):
   let reading = false;
   let again = false;
 
-  const frameOf = (from: string | null, to: string, r: Row[]): FeedFrame => ({ protocol: 1, org, subject, from, to, more: false, rows: r, gone: [], version });
+  const heldFrame = (to: string, r: Row[]): FeedFrame => ({ protocol: 1, org, subject, from: null, to, more: false, rows: r, gone: [], version, held: true });
 
   function apply(frame: FeedFrame): void {
     const ops: Op[] = [];
@@ -82,7 +82,7 @@ export function createFeed(ctx: Ctx, onFrame: (frame: FeedFrame) => () => void):
     cursor = to;
     version = 0;
     ctx.write([...ops, { put: "feed/cursor", value: cursor }]);
-    if (to !== null) subs.emit(frameOf(null, to, []));
+    if (to !== null) subs.emit(heldFrame(to, []));
   }
 
   function catchUp(): void {
@@ -138,7 +138,7 @@ export function createFeed(ctx: Ctx, onFrame: (frame: FeedFrame) => () => void):
     stream(k) {
       return {
         subscribe(cb) {
-          if (cursor !== null) cb(frameOf(null, cursor, [...rows.values()]));
+          if (cursor !== null) cb(heldFrame(cursor, [...rows.values()]));
           if (subs.add(cb)) {
             kinds = k;
             if (k.some((x) => !readFor.includes(x))) cursor = null;

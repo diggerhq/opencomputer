@@ -106,6 +106,7 @@ Envelope:
 | `message.received` | `input`, `ifBusy`, `delivery`, `interruptedTurnIds[]`, `declinedAskIds[]`, `attachments[]` (each `id`, `name`, `mimetype`, `bytes \| null`, `external \| null`), `surfaceId \| null` |
 | `turn.queued` | `position`, `trigger`, `subagentId`, `runId?` |
 | `turn.steered` | `messageSeq` |
+| `message.withdrawn` | `messageSeq`, `messageId` |
 | `turn.started` | `model`, `effort`, `mode`, `trigger`, `subagentId`, `runId?` |
 | `turn.status_changed` | `from`, `to` |
 | `turn.completed` | `text`, `durationMs`, `silent` |

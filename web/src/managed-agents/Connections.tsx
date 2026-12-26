@@ -1,7 +1,8 @@
 import { useContext, useEffect, useRef, useState, type ReactNode } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { Cpu, ExternalLink, Loader2, Plus } from 'lucide-react'
+import { Cpu, ExternalLink, Plus } from 'lucide-react'
 import { useSearchParams } from 'react-router-dom'
+import { Spinner } from '@/components/ui/spinner'
 import { ConfirmDialog } from '@/components/confirm-dialog'
 import { PageHeader } from '@/components/page-header'
 import { Panel } from '@/components/panel'
@@ -493,10 +494,7 @@ function OtherConnections() {
                         onClick={() => connect(service)}
                       >
                         {connecting === service.id ? (
-                          <Loader2
-                            className="size-3.5 animate-spin"
-                            aria-hidden
-                          />
+                          <Spinner />
                         ) : (
                           <Plus className="size-3.5" aria-hidden />
                         )}

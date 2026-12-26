@@ -1,3 +1,6 @@
+import { Textarea } from '@/components/ui/textarea'
+import { NativeSelect } from '@/components/ui/native-select'
+import { Input } from '@/components/ui/input'
 import { Pressable } from '@/components/ui/pressable'
 import {
   useCallback,
@@ -206,7 +209,7 @@ export default function Inspect({ host, base }: { host: Host; base: string }) {
   }, [])
 
   return (
-    <div className="surface inspect dark bg-background text-foreground fixed inset-0 flex h-dvh overflow-hidden font-mono text-[12.5px] leading-5 antialiased phone:flex-col">
+    <div className="surface inspect dark bg-background text-foreground fixed inset-0 flex h-dvh overflow-hidden font-mono text-xs leading-5 antialiased phone:flex-col">
       {/* On a phone the list is a strip above the thread. */}
       <aside className="bg-terminal flex w-[460px] flex-none flex-col border-r max-[900px]:w-[340px] phone:max-h-[30dvh] phone:w-full phone:border-r-0 phone:border-b">
         <div className="flex h-10 flex-none items-center gap-3 border-b px-3">
@@ -237,15 +240,17 @@ export default function Inspect({ host, base }: { host: Host; base: string }) {
           </Pressable>
         </div>
         <div className="flex flex-none gap-2 border-b px-3 py-2">
-          <input
-            className="bg-panel-2 placeholder:text-faint focus:border-live min-w-0 flex-1 rounded-sm border px-2 py-0.5 outline-none"
+          <Input
+            bare
+            className="bg-panel-2 placeholder:text-faint focus:border-live min-w-0 flex-1 rounded-sm border px-2 py-0.5"
             placeholder="filter by name or state…"
             aria-label="Filter threads"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
           />
-          <select
-            className="bg-panel-2 text-muted-foreground rounded-sm border px-1 py-0.5 outline-none"
+          <NativeSelect
+            bare
+            className="bg-panel-2 text-muted-foreground rounded-sm border px-1 py-0.5"
             aria-label="State"
             value={only}
             onChange={(e) => setOnly(e.target.value as State | '')}
@@ -256,7 +261,7 @@ export default function Inspect({ host, base }: { host: Host; base: string }) {
                 {s}
               </option>
             ))}
-          </select>
+          </NativeSelect>
         </div>
         <div className="text-faint grid flex-none grid-cols-[88px_1fr_60px] gap-2 border-b px-3 py-1">
           <span>state</span>
@@ -1005,9 +1010,10 @@ function Prompt({
       {said && <div className="text-status-error px-3 pt-1">{said}</div>}
       <div className="flex items-start gap-[1ch] px-3 py-2">
         <b className="text-strong w-[6ch] flex-none text-right">&gt;</b>
-        <textarea
+        <Textarea
+          bare
           rows={Math.min(8, text.split('\n').length)}
-          className="placeholder:text-faint min-w-0 flex-1 resize-none bg-transparent outline-none"
+          className="placeholder:text-faint flex-1"
           aria-label="Steer the thread"
           placeholder={
             running

@@ -47,7 +47,7 @@ export function Home() {
     !list.earlierMore &&
     !list.doneMore
   return (
-    <div className={cn(IN, 'bg-background animate-in fade-in-0 absolute inset-0 z-[2] duration-200')}>
+    <div className={cn(IN, 'bg-background animate-in fade-in-0 absolute inset-0 z-2 duration-200')}>
       <div
         className={cn(
           MEASURE,

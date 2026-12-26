@@ -47,7 +47,7 @@ function OnboardingStep({
 }) {
   return (
     <li className="relative grid grid-cols-[2.5rem_minmax(0,1fr)] gap-5 pb-12 last:pb-0">
-      <div className="bg-background z-10 flex size-10 items-center justify-center rounded-full border text-sm font-semibold shadow-sm">
+      <div className="bg-background z-10 flex size-10 items-center justify-center rounded-full border text-sm font-semibold shadow-raised">
         {number}
       </div>
       <section className="max-w-3xl pt-1" aria-labelledby={`step-${number}`}>

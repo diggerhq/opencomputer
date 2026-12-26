@@ -62,6 +62,16 @@
 /* Inside the phone's box while it is written in, or the panel of its settings is open: Composer. */
 @custom-variant writing (&:is([data-composer]:is([data-written], :has(.cm-focused, [data-settings][data-state='open'])) *));
 
+/* Only what is named here exists. Tailwind's own palette (amber-500) and shadows (shadow-md) are
+   taken away, so a colour or a shadow can only be one that has a meaning and a dark value; the lint
+   says so where another is written (no-unknown-classes). */
+@theme {
+  --color-*: initial;
+  --color-white: #fff;
+  --color-black: #000;
+  --shadow-*: initial;
+}
+
 @theme inline {
   /* Type */
   --font-sans:
@@ -164,6 +174,23 @@
   --color-code-border: var(--code-border);
   --color-terminal: var(--terminal);
 
+  /* How far a thing stands off the page: the values are --elevation-*, below, light and dark.
+     Through a variable, since Tailwind writes a theme shadow's own value into its class, where
+     .dark cannot reach it. */
+  --shadow-control: var(--elevation-control);
+  --shadow-primary: var(--elevation-primary);
+  --shadow-raised: var(--elevation-raised);
+  --shadow-float: var(--elevation-float);
+  --shadow-overlay: var(--elevation-overlay);
+  --shadow-modal: var(--elevation-modal);
+
+  /* What lies over what, across the app: a page's bars, the sidebar, then what opens over
+     everything (menus, dialogs, tooltips; the toasts are above those by themselves). Inside one
+     part, small numbers (z-1 to z-10) order its own pieces. */
+  --z-index-chrome: 20;
+  --z-index-sidebar: 30;
+  --z-index-overlay: 50;
+
   /* Charts (recharts) — neutral ink ramp for v1; full series palette is a follow-up */
   --color-chart-1: var(--chart-1);
   --color-chart-2: var(--chart-2);
@@ -180,8 +207,6 @@
   --radius-xl: calc(var(--radius) + 4px);
 }
 
-/* Non-inline so the overlay shadow resolves through var(--shadow-overlay) at
-   runtime and .dark can deepen it below. */
 @theme {
   /* The working mark (surface Mark.tsx): a slow fade, calmer than a spin. */
   --animate-breathe: breathe 2.4s ease-in-out infinite;
@@ -213,23 +238,6 @@
       background-position: -20% 0;
     }
   }
-  /* Soft, diffuse elevation for overlays (dialogs, menus, sheets) — large
-     blur + negative spread + low opacity, warm-ink tinted, so it reads as a
-     gentle lift rather than a crude default drop shadow. */
-  --shadow-overlay:
-    0 0 0 1px rgb(20 19 17 / 0.03), 0 12px 32px -12px rgb(20 19 17 / 0.12),
-    0 2px 6px -2px rgb(20 19 17 / 0.04);
-  /* What takes over the page (dialogs, sheets) stands further off it than a menu does. */
-  --shadow-modal:
-    0 0 0 1px rgb(20 19 17 / 0.06), 0 24px 64px -12px rgb(20 19 17 / 0.35),
-    0 4px 12px -2px rgb(20 19 17 / 0.12);
-  /* raised surfaces (composer, cards) and raised controls (outline,
-     primary). Two layers: a tight contact shadow and a soft ambient one. */
-  --shadow-raised:
-    0 1px 1px rgb(20 19 17 / 0.02), 0 4px 12px -6px rgb(20 19 17 / 0.06);
-  --shadow-control: 0 1px 1px rgb(20 19 17 / 0.04);
-  --shadow-primary:
-    inset 0 1px 0 rgb(255 255 255 / 0.08), 0 1px 1.5px rgb(20 19 17 / 0.14);
 }
 
 /* ------------------------------------------------------------------
@@ -325,10 +333,27 @@
   --sidebar-accent: #e7e2d8;
   --sidebar-accent-foreground: #1c1b16;
 
-  /* z-index convention (documentation): app chrome stays BELOW Radix
-     overlays (which portal at z-50). header z-20 < sidebar z-30 <
-     [Radix dropdown/dialog/popover z-50] < [sonner toaster z-[100]].
-     Use Tailwind z-* utilities per this scale; do not invent z-9999. */
+  /* Soft, diffuse elevation for overlays (dialogs, menus, sheets) — large
+     blur + negative spread + low opacity, warm-ink tinted, so it reads as a
+     gentle lift rather than a crude default drop shadow. */
+  --elevation-overlay:
+    0 0 0 1px rgb(20 19 17 / 0.03), 0 12px 32px -12px rgb(20 19 17 / 0.12),
+    0 2px 6px -2px rgb(20 19 17 / 0.04);
+  /* What takes over the page (dialogs, sheets) stands further off it than a menu does. */
+  --elevation-modal:
+    0 0 0 1px rgb(20 19 17 / 0.06), 0 24px 64px -12px rgb(20 19 17 / 0.35),
+    0 4px 12px -2px rgb(20 19 17 / 0.12);
+  /* raised surfaces (composer, cards) and raised controls (outline,
+     primary). Two layers: a tight contact shadow and a soft ambient one. */
+  --elevation-raised:
+    0 1px 1px rgb(20 19 17 / 0.02), 0 4px 12px -6px rgb(20 19 17 / 0.06);
+  --elevation-control: 0 1px 1px rgb(20 19 17 / 0.04);
+  --elevation-primary:
+    inset 0 1px 0 rgb(255 255 255 / 0.08), 0 1px 1.5px rgb(20 19 17 / 0.14);
+  /* The bar over selected text: paper lifted off paper, a hair of ink and no drawn box. */
+  --elevation-float:
+    0 0 0 0.5px rgb(20 19 17 / 0.14), 0 1px 2px rgb(20 19 17 / 0.05),
+    0 8px 24px -6px rgb(20 19 17 / 0.16);
 }
 
 /* Dark theme — the warm-light palette inverted, not a generic cool-dark.
@@ -407,19 +432,21 @@
 
   /* Overlays need real elevation on dark — the light-tinted shadow is
      invisible against a dark shell. */
-  --shadow-overlay:
+  --elevation-overlay:
     inset 0 1px 0 rgb(255 255 255 / 0.04), 0 16px 40px -12px rgb(0 0 0 / 0.6),
     0 2px 6px -1px rgb(0 0 0 / 0.3);
-  --shadow-modal:
+  --elevation-modal:
     inset 0 1px 0 rgb(255 255 255 / 0.05), 0 0 0 1px rgb(255 255 255 / 0.05),
     0 24px 64px -8px rgb(0 0 0 / 0.8), 0 4px 12px -2px rgb(0 0 0 / 0.5);
   /* Dark raises with light, not shadow: a 1px top highlight. */
-  --shadow-raised:
+  --elevation-raised:
     inset 0 1px 0 rgb(255 255 255 / 0.025), 0 1px 2px rgb(0 0 0 / 0.3),
     0 6px 18px -10px rgb(0 0 0 / 0.4);
-  --shadow-control:
+  --elevation-control:
     inset 0 1px 0 rgb(255 255 255 / 0.03), 0 1px 1px rgb(0 0 0 / 0.25);
-  --shadow-primary: 0 1px 1.5px rgb(0 0 0 / 0.3);
+  --elevation-primary: 0 1px 1.5px rgb(0 0 0 / 0.3);
+  --elevation-float:
+    0 0 0 0.5px rgb(255 255 255 / 0.16), 0 8px 24px -6px rgb(0 0 0 / 0.6);
 }
 
 /* Buttons. One set of variants (shadcn's names) and one look, for the dashboard and the work
@@ -440,7 +467,6 @@
   --button-tint: color-mix(in oklab, var(--foreground) 10%, transparent);
   --button-tint-hover: color-mix(in oklab, var(--foreground) 15%, transparent);
   --button-tint-pressed: color-mix(in oklab, var(--foreground) 20%, transparent);
-  /* Of their own, not --shadow-control: Tailwind writes a theme shadow's value into its class. */
   --button-shadow: 0 0 #0000;
   --button-shadow-solid: 0 0 #0000;
 }

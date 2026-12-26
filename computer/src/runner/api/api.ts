@@ -423,11 +423,23 @@ export class SessionApi implements Writer {
         void s.interrupt(); // prompts close `interrupted` now; the turn ends when the harness stops
         return this.sessionResult();
       },
-      'turns.cancel': (p, ctx) => {
+      'turns.cancel': async (p, ctx) => {
         if (this.queue.some((w) => w.turnId === p.turnId)) {
           this.cancelQueued(actorOf(ctx.actor), p.turnId);
           return { result: { turn: fold.turn(p.turnId), seq: this.log.lastSeq } };
         }
+        // A steer the agent has not read yet (its message id names it): taken back from the harness,
+        // after the API's earlier sends (the steer's own may still be on its way).
+        let steer: { turnId: string; gone: boolean } | undefined;
+        await this.run(async () => {
+          const cur = this.tap.cur?.id;
+          if (!cur || !this.tap.unread(p.turnId)) return;
+          const gone = (await this.session.withdraw(p.turnId)) && this.tap.withdrawn(p.turnId, actorOf(ctx.actor)) > 0;
+          steer = { turnId: cur, gone };
+        });
+        const read = steer?.turnId ?? fold.steered(p.turnId);
+        if (steer?.gone) return { result: { turn: fold.turn(steer.turnId), seq: this.log.lastSeq } };
+        if (read) return fail('turn_not_cancellable', 'the agent has already read the message', 409, { turn: fold.turn(read) });
         const t = fold.turn(p.turnId);
         if (!t) return fail('turn_not_found', `no turn ${p.turnId}`, 404);
         return fail('turn_not_cancellable', `the turn is ${t.status}`, 409, { turn: t });

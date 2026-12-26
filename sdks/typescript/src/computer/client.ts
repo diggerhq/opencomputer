@@ -237,6 +237,13 @@ export function createClient(o: ClientOptions): Client {
       });
       if (reply.status >= 300) throw refusal(reply);
     },
+    async withdraw(sessionId, turnId) {
+      const reply = await ctx.request(`/sessions/${encodeURIComponent(sessionId)}/turns/${encodeURIComponent(turnId)}/cancel`, {
+        method: "POST",
+        headers: { "Idempotency-Key": `withdraw-${turnId}` },
+      });
+      if (reply.status >= 300) throw refusal(reply);
+    },
     async connectionOptions(sessionId, service) {
       const reply = await ctx.request(`/sessions/${encodeURIComponent(sessionId)}/connections/${encodeURIComponent(service)}`);
       if (reply.status >= 300) throw refusal(reply);

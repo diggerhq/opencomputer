@@ -17,11 +17,11 @@ import {
   Building2,
   Ellipsis,
   KeyRound,
-  Loader2,
   Plus,
   TriangleAlert,
   UserRound,
 } from 'lucide-react'
+import { Spinner } from '@/components/ui/spinner'
 import { ConfirmDialog } from '@/components/confirm-dialog'
 import { CopyCommand } from '@/components/copy-row'
 import { Badge } from '@/components/ui/badge'
@@ -197,11 +197,7 @@ function FallbackRow({
               aria-label={`Actions for ${fallback.label}`}
               disabled={move.isPending}
             >
-              {move.isPending ? (
-                <Loader2 className="animate-spin" />
-              ) : (
-                <Ellipsis />
-              )}
+              {move.isPending ? <Spinner /> : <Ellipsis />}
             </Button>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end">
@@ -387,7 +383,7 @@ function RenameDialog({
               Cancel
             </Button>
             <Button type="submit" disabled={!label.trim() || rename.isPending}>
-              {rename.isPending ? <Loader2 className="animate-spin" /> : 'Save'}
+              {rename.isPending ? <Spinner /> : 'Save'}
             </Button>
           </div>
         </form>
@@ -607,11 +603,7 @@ function AddFallbackDialog({
                 <Button type="submit">Get the command</Button>
               ) : (
                 <Button type="submit" disabled={!key.trim() || add.isPending}>
-                  {add.isPending ? (
-                    <Loader2 className="animate-spin" />
-                  ) : (
-                    'Add fallback'
-                  )}
+                  {add.isPending ? <Spinner /> : 'Add fallback'}
                 </Button>
               )}
             </div>
@@ -729,10 +721,10 @@ function FallbackCommand({
         <>
           <p>{lead}</p>
           <div
-            className="bg-panel-2 text-muted-foreground flex items-center gap-2 rounded-md border px-3 py-2 text-[13px]"
+            className="bg-panel-2 text-muted-foreground text-meta flex items-center gap-2 rounded-md border px-3 py-2"
             aria-busy
           >
-            <Loader2 className="size-3.5 animate-spin" aria-hidden />
+            <Spinner size={14} />
             Getting the command…
           </div>
         </>
@@ -743,7 +735,7 @@ function FallbackCommand({
         ) : (
           <>
             <span className="flex items-center gap-1.5" aria-live="polite">
-              <Loader2 className="size-3 animate-spin" aria-hidden />
+              <Spinner size={12} />
               Waiting for the sign-in…
             </span>
             <span>Works once, for 10 minutes.</span>
@@ -811,13 +803,7 @@ export function OrgCoversYou({
         </div>
       </div>
       <Button size="lg" onClick={onUse} disabled={pending || done}>
-        {pending ? (
-          <Loader2 className="animate-spin" />
-        ) : done ? (
-          'Using it'
-        ) : (
-          `Use ${org}'s`
-        )}
+        {pending ? <Spinner /> : done ? 'Using it' : `Use ${org}'s`}
       </Button>
     </div>
   )

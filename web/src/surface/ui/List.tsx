@@ -175,7 +175,7 @@ function RowLink({ id, className }: { id: string; className?: string }) {
         aria-label="Copy link to this thread"
         data-row-link
         className={cn(
-          'text-faint hover:text-foreground hover:bg-foreground/8 pointer-events-none absolute top-1/2 right-2.5 grid size-5 -translate-y-1/2 cursor-pointer place-items-center rounded-[5px] opacity-0 transition-opacity duration-100 group-hover/row:pointer-events-auto group-hover/row:opacity-100 [&_svg]:size-3.5 [@media(hover:none)]:!hidden phone:hidden!',
+          'text-faint hover:text-foreground hover:bg-foreground/8 pointer-events-none absolute top-1/2 right-2.5 grid size-5 -translate-y-1/2 cursor-pointer place-items-center rounded-sm opacity-0 transition-opacity duration-100 group-hover/row:pointer-events-auto group-hover/row:opacity-100 [&_svg]:size-3.5 [@media(hover:none)]:!hidden phone:hidden!',
           className,
         )}
         onClick={(e) => {
@@ -218,7 +218,7 @@ function RowMenu() {
     }
   }, [surface])
   if (!at) return null
-  const ITEM = 'hover:bg-accent focus-visible:bg-accent flex w-full cursor-pointer items-center gap-2 rounded-[5px] px-2 py-1.5 text-left text-sm outline-none [&_svg]:size-3.5'
+  const ITEM = 'hover:bg-accent focus-visible:bg-accent flex w-full cursor-pointer items-center gap-2 rounded-sm px-2 py-1.5 text-left text-sm outline-none [&_svg]:size-3.5'
   const put = () => {
     const key = `t:${open}`
     const st = surface.store.getState()
@@ -233,7 +233,7 @@ function RowMenu() {
     <div
       data-row-menu
       role="menu"
-      className="bg-popover text-popover-foreground border-foreground/12 animate-in fade-in-0 fixed z-50 min-w-44 rounded-lg border p-1 shadow-[0_2px_10px_rgb(0_0_0/0.1)] duration-100"
+      className="bg-popover text-popover-foreground border-foreground/12 animate-in fade-in-0 fixed z-overlay min-w-44 rounded-lg border p-1 shadow-overlay duration-100"
       style={{ top: Math.min(at.y, innerHeight - 90), left: Math.min(at.x, innerWidth - 200) }}
     >
       <Pressable
@@ -322,7 +322,7 @@ function TopRow({ t, open, kids, dim }: { t: ThreadView; open: boolean; kids: bo
             'absolute top-1/2 right-1.5 -translate-y-1/2 transition-[opacity,rotate]',
             // A phone has no hover to show it by, and a thumb needs more of it.
             'phone:after:absolute phone:after:-inset-2.5',
-            open ? 'opacity-0 group-hover/row:opacity-100 focus-visible:opacity-100 phone:opacity-100 phone:aria-expanded:bg-transparent' : '-rotate-90',
+            open ? 'opacity-0 group-hover/row:opacity-100 focus-visible:opacity-100 phone:opacity-100' : '-rotate-90',
           )}
           aria-label={open ? 'Hide its threads' : 'Show its threads'}
           aria-expanded={open}
@@ -738,7 +738,7 @@ export function List() {
           variant="float"
           size="xs"
           shape="pill"
-          className="absolute bottom-13 left-1/2 z-[4] -translate-x-1/2"
+          className="absolute bottom-13 left-1/2 z-4 -translate-x-1/2"
           onClick={() => v.scrollToIndex(below[0], { align: 'center', behavior: 'smooth' })}
         >
           <Mk mark="needs" className={DOT_CLASS} />

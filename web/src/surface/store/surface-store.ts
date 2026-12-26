@@ -193,24 +193,19 @@ export function createSurface(o: SurfaceOptions) {
       base,
       pending: client.pending().get(),
       counts: frame.counts ? counted(base) : s.counts,
-      synced: s.synced || s.status === 'online',
     })
     for (const sid of watching.keys()) begin(sid)
     recompose()
-    if (!frame.more) framed = true
-    aheadOfMarked()
+    if (s.synced || frame.more || frame.held) return
+    // Set once the rows are in: what this first answer brings is not announced as new.
+    set({ synced: true })
+    after()
+    void readAhead()
   }
   // The feed has arrived: the threads with a mark, then the latest, are the
   // ones most likely opened next, so their conversations are read ahead, one
   // after another (work 139, 7.4).
   const AHEAD = 10
-  let framed = false
-  let wentAhead = false
-  const aheadOfMarked = () => {
-    if (wentAhead || !framed || !get().synced) return
-    wentAhead = true
-    void readAhead()
-  }
   const readAhead = async () => {
     const l = list()
     const shown = [...l.things.flatMap((t) => [t, ...underView(get().rows, me, t.id).open]), ...l.loose]
@@ -568,13 +563,7 @@ export function createSurface(o: SurfaceOptions) {
     stops.push(client.failures.subscribe(onFailure))
     stops.push((o.wake ?? pageWake)(hurry))
     stops.push(watchBuild())
-    stops.push(
-      client.status.subscribe((status) => {
-        set({ status })
-        if (status === 'online') set({ synced: true })
-        aheadOfMarked()
-      }),
-    )
+    stops.push(client.status.subscribe((status) => set({ status })))
     dropUnknown(client.attachments().get())
     set({ ready: true, status: client.status.get(), pending: client.pending().get(), attachments: client.attachments().get() })
     recompose()
@@ -926,6 +915,23 @@ export function createSurface(o: SurfaceOptions) {
     // until dismissed: the same dismiss, naming the entry (spec 40.2 step 6).
     dismissUnsent(sid: string, entryId: string) {
       settle(client.dismiss(sid, entryId))
+    },
+    // Takes back a message the agent has not read yet, by its key (the turnId
+    // it was sent with). `edit`: its words go back in the composer, after
+    // anything typed there since. Too late (read meanwhile): it stays, and says so.
+    async withdraw(sid: string, item: { key: string; text: string; attachments?: readonly unknown[] }, opt?: { edit?: boolean }) {
+      try {
+        await client.withdraw(sid, item.key)
+      } catch (e) {
+        const read = e instanceof Refused && e.code === 'turn_not_cancellable'
+        toast({ text: read ? 'The agent already read it' : `Not taken back: ${e instanceof Refused ? sayFailure(e) : 'something went wrong'}`, tone: 'error' })
+        return
+      }
+      if (!opt?.edit) return
+      const key = draftKeyOf(sid)
+      const typed = get().drafts[key]?.trim()
+      actions.setDraft(key, typed ? `${get().drafts[key]}\n\n${item.text}` : item.text)
+      if (item.attachments?.length) toast({ text: 'Its files were not kept: attach them again' })
     },
     // Also "Send now" for messages waiting on the running turn: it stops, and
     // the agent starts again from what is waiting (work 134).

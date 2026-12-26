@@ -17,6 +17,8 @@ export interface FeedFrame {
   version: number;
   /** `earlier`: every thread out of the snapshot (aged, or Done and not kept). `parentEarlier`: those of them under each parent. `doneEarlier`: the top-level ones that are Done. `trackEarlier` is always empty: tracks are gone. */
   counts?: { earlier: number; trackEarlier: Record<string, number>; parentEarlier?: Record<string, number>; doneEarlier?: number };
+  /** Set by the client, never by the server: the rows held on the device, shown until the server answers. */
+  held?: true;
 }
 
 export type ErrorCode = "refused" | "not_found" | "taken" | "conflict" | "idempotency_conflict" | "principal_mismatch" | "reset" | (string & {});

@@ -9,11 +9,11 @@ import {
   Gauge,
   GitPullRequest,
   Layers,
-  Loader2,
   type LucideIcon,
 } from 'lucide-react'
 import { getAutumnBilling } from '@/api/client'
 import { ApiError } from '@/api/errors'
+import { Spinner } from '@/components/ui/spinner'
 import { GithubMark } from '@/components/github-mark'
 import { PageHeader } from '@/components/page-header'
 import { Panel } from '@/components/panel'
@@ -115,7 +115,7 @@ export default function CI() {
         <CiMax turnOn={returning} onTurnedOn={turnedOn} />
       ) : returning ? (
         <p role="status" className="inline-flex items-center gap-2 text-sm">
-          <Loader2 className="size-4 animate-spin" aria-hidden />
+          <Spinner />
           Payment received. Activating Max, this takes a few seconds.
         </p>
       ) : (
@@ -156,10 +156,10 @@ function CiUpgrade({ usagePlan }: { usagePlan: UsagePlanId | undefined }) {
         </div>
         <pre className="bg-muted/60 text-meta overflow-x-auto rounded-md border font-mono leading-6">
           <code className="block px-4 py-2">
-            <span className="block text-red-600 dark:text-red-400">
+            <span className="block text-status-error">
               - runs-on: ubuntu-latest
             </span>
-            <span className="block text-emerald-700 dark:text-emerald-400">
+            <span className="block text-status-running">
               + runs-on: {CI_LABELS.small}
             </span>
           </code>
@@ -218,7 +218,7 @@ function CiUpgrade({ usagePlan }: { usagePlan: UsagePlanId | undefined }) {
               }}
             >
               {actions.subscribe.isPending ? (
-                <Loader2 className="size-4 animate-spin" aria-hidden />
+                <Spinner />
               ) : null}
               {maxUpgradeLabel(firstMonth)}
               {actions.subscribe.isPending ? null : (
@@ -251,7 +251,7 @@ function SignupStep({
         <span
           className={cn(
             'mt-0.5 flex size-5 shrink-0 items-center justify-center rounded-full border text-xs',
-            done && 'border-emerald-600 bg-emerald-600 text-white',
+            done && 'border-status-running bg-status-running text-background',
           )}
         >
           {done ? <Check className="size-3" aria-label="Done" /> : n}
@@ -291,7 +291,7 @@ function ConnectGitHubButton({
       }}
     >
       {starting ? (
-        <Loader2 className="size-4 animate-spin" aria-hidden />
+        <Spinner />
       ) : (
         <GithubMark className="size-4" />
       )}
@@ -905,7 +905,7 @@ function SwitchSection() {
         )}
       </SettingsRow>
       <div className="relative px-5 py-4">
-        <pre className="bg-panel-2 text-foreground max-h-64 overflow-auto rounded-md border px-3 py-2 pr-20 font-mono text-[12px] whitespace-pre-wrap [font-variant-ligatures:none]">
+        <pre className="bg-panel-2 text-foreground max-h-64 overflow-auto rounded-md border px-3 py-2 pr-20 font-mono text-xs whitespace-pre-wrap [font-variant-ligatures:none]">
           {SWITCH_WORKFLOWS_PROMPT}
         </pre>
         <Button

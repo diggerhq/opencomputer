@@ -213,6 +213,13 @@ export interface Client {
    * and never queued, so the value is never stored; throws `Refused` on an error reply.
    */
   setSecret(sessionId: string, name: string, secret: { value: string; file: boolean }): Promise<void>;
+  /**
+   * Takes back a message the agent has not read yet (`POST /sessions/{id}/turns/{turnId}/cancel`):
+   * a queued turn by its id, or a steer by the `turnId` it was sent with. Sent at once, never
+   * queued, since a late take-back is worse than none; throws `Refused` (409
+   * `turn_not_cancellable` once the agent has read it).
+   */
+  withdraw(sessionId: string, turnId: string): Promise<void>;
   /** The caller's connections for `service` they may grant this session (`GET /sessions/{id}/connections/{service}`). */
   connectionOptions(sessionId: string, service: string): Promise<ConnectionOptions>;
   /**

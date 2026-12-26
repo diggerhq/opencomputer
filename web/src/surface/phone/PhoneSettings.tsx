@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { Check } from 'lucide-react'
 import type { Capabilities } from '@opencomputer/sdk/computer'
+import { Toggle } from '@/components/ui/toggle'
 import { Button } from '@/components/ui/button'
 import { PopoverTrigger } from '@/components/ui/popover'
 import { cn } from '@/lib/utils'
@@ -34,7 +35,9 @@ export function PhoneSettings({ models, model, effort, onModel, onEffort }: {
             variant="ghost"
             data-settings
             aria-label={`Model ${model.name}, effort ${effort}`}
-            className="data-[state=open]:bg-hover relative h-8 min-w-0 shrink gap-1.5 rounded-full px-2.5 text-xs font-normal after:absolute after:-inset-y-1.5 after:inset-x-0"
+            size="sm"
+            shape="pill"
+            className="relative min-w-0 shrink gap-1.5 after:absolute after:inset-x-0 after:-inset-y-2"
             onMouseDown={keepFocus}
           >
             <span className="truncate">{model.name}</span>
@@ -51,7 +54,8 @@ export function PhoneSettings({ models, model, effort, onModel, onEffort }: {
               ref={m.id === model.id ? (el) => el?.scrollIntoView({ block: 'nearest' }) : undefined}
               variant="ghost"
               aria-pressed={m.id === model.id}
-              className="h-10 w-full justify-between rounded-lg px-3 font-normal"
+              size="row"
+              className="justify-between"
               onClick={pick(() => onModel(m.id))}
             >
               {m.name}
@@ -63,15 +67,14 @@ export function PhoneSettings({ models, model, effort, onModel, onEffort }: {
       {model.efforts.length > 1 && (
         <div role="group" aria-label="Effort" className={cn('flex flex-none', models.length > 1 && 'mt-1.5 border-t pt-1.5')}>
           {model.efforts.map((e) => (
-            <Button
+            <Toggle
               key={e}
-              variant="ghost"
-              aria-pressed={e === effort}
-              className={cn('h-10 min-w-0 flex-1 rounded-lg px-0 font-normal capitalize', e === effort ? 'bg-foreground/10 text-strong font-medium' : 'text-muted-foreground')}
-              onClick={pick(() => onEffort(e))}
+              pressed={e === effort}
+              className="text-muted-foreground aria-pressed:text-strong font-normal aria-pressed:font-medium h-10 min-w-0 flex-1 px-0 capitalize"
+              onPressedChange={pick(() => onEffort(e))}
             >
               {e}
-            </Button>
+            </Toggle>
           ))}
         </div>
       )}

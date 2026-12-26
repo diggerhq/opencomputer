@@ -178,7 +178,8 @@ The parts are shadcn's, in `web/src/components/ui`, with its own names for
 variants and sizes. In development, `/gallery.html` shows them all in every
 state, for the work app and the dashboard, light and dark
 (`web/src/gallery/Gallery.tsx`). Look there before writing a class, and add a
-part there when you add one. It is not in the production build.
+part there when you add one: a part it does not show is listed at its end,
+under "Not shown yet". It is not in the production build.
 
 | Button variant | When |
 |---|---|
@@ -188,11 +189,14 @@ part there when you add one. It is not in the production build.
 | `ghost` | Acts that should not draw the eye |
 | `destructive` | It cannot be taken back |
 | `link` | It goes somewhere, inside text |
+| `chip` | A named thing that opens: a result, a pull request in a line |
+| `field` | Among inputs, opens a list to pick from |
 | `float` | It lies over what scrolls: Jump to latest, a count of more |
 
 Beside the variant, a button can take a `tone` (another ink for a ghost or a
 link: `muted`, `faint`, `strong`, `danger` which turns red under the pointer,
-`destructive`), a `shape` (`pill`) and `phone="act"`, which makes it the small
+`destructive`, which on `default` is solid red: the commit of a dialog), a
+`shape` (`pill`, `flush`) and `phone="act"`, which makes it the small
 button of a phone at a phone's width. Phone is a mode of the part: do not ask
 "am I on a phone?" to pick classes, only to pick a different variant.
 
@@ -202,15 +206,36 @@ phone is not a second answer.
 
 Sizes run `xs`, `sm`, `default`, `lg`, and the same with `icon-` for a button
 that is only an icon; `touch` and `icon-touch` are the ones under a thumb on a
-phone, and `meta` is the small act at the end of a line of a list.
+phone, `meta` is the small act at the end of a line of a list, and `row` is one of
+a list, across its whole width. `shape="flush"` fills a card edge to edge.
+`ButtonGroup` joins two buttons into one shape (a result and its Merge).
 
 Fields: `Input`, `Textarea` (with `bare` when what holds it draws the box),
 `NativeSelect` for the browser's own select, `RadioGroup`, `Checkbox`, `Switch`; and
 `components/form.tsx` for a labelled field and the styled `Select`.
 
+**Waiting.** `Loading` (`components/loading.tsx`) is where content is on its way:
+a spinner with or without words, `center` for a page or a pane. `Spinner`
+(`components/ui/spinner.tsx`) is the turning icon alone, in a button or a line; it
+takes the button's icon size, and `icon` with `active` turns another icon while it
+works (Refresh). `Skeleton` is for rows whose shape is known, `EmptyState` for when
+there is nothing.
+
 `Pressable` (`components/ui/pressable.tsx`) is for what is pressed and is not a
 button in look: a row, a chip, a fold's head, words in a line. It has no look of
 its own, never submits a form, and shows the keyboard's focus.
+
+**Colour, shadow and layer have names, and only those exist.** Tailwind's own
+palette and shadows are taken out of the theme in `web/src/index.css`, so
+`text-emerald-500` or `shadow-md` writes nothing.
+
+- Colour: the names in the gallery's Colour section. How something went is
+  `status-*`, never a green or a red picked by hand.
+- Shadow, by how far a thing stands off the page: `control`, `primary`,
+  `raised`, `float`, `overlay` (a menu), `modal` (a dialog). Each has a light
+  and a dark value, the `--elevation-*` variables: change those.
+- Layer: `z-chrome` (a bar over what scrolls), `z-sidebar`, `z-overlay` (menus
+  and dialogs). `z-1` to `z-10` are for order inside one part.
 
 **Lint holds this** (`web/eslint-design-system.js`). A bare `<button>`,
 `<input>`, `<textarea>` or `<select>` outside `components/ui` fails, and so does
@@ -222,10 +247,11 @@ value fails too: a text size or a radius in px or rem (`text-[13px]`,
 `rounded-[5px]`) or a hex colour in a class; use a step of the scale in
 `index.css` (text runs `3xs`, `2xs`, `xs`, `meta`, `sm`, `reading`), or add the
 step there; so does a class that is misspelt or unknown, and two classes that
-set the same property (these three are `eslint-plugin-better-tailwindcss`, set
-up in `eslint.config.js`). What broke a rule before it existed is counted per file in
-`web/eslint-suppressions.json`; that file only shrinks. After fixing some, run `npx eslint . --prune-suppressions`.
-Never add to it to get a new control past the checks.
+set the same property; so does a colour of Tailwind's palette, a stock shadow or
+a
+layer without a name, or `animate-spin` outside `Spinner`. Classes kept in an ALL_CAPS constant are read too (these
+are `eslint-plugin-better-tailwindcss`, set up in `eslint.config.js`). Nothing is
+excused: there is no list of old cases to add to.
 
 The work app and the dashboard share the parts and one look for them: the
 `--button-*` variables in `:root` of `web/src/index.css`. To change how buttons
@@ -234,8 +260,8 @@ still differs under `html:has(.surface)` is the work app's own type and accent
 (Inter, the blue of `--live`), not its controls.
 
 On a pull request that touches `web/`, the Gallery job pictures the gallery
-before and after the change, and says in its summary whether any pixel moved,
-with the pictures attached. It never blocks a merge: a part that changed on
+before and after the change, with each menu and dialog opened, and says in its
+summary whether any pixel moved, with the pictures attached. It never blocks a merge: a part that changed on
 purpose is expected to differ.
 
 ## Separate mechanical change from behavioral change

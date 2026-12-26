@@ -11,6 +11,7 @@
     "message.received",
     "turn.queued",
     "turn.steered",
+    "message.withdrawn",
     "turn.started",
     "turn.status_changed",
     "turn.completed",
@@ -4956,6 +4957,88 @@
       ],
       "additionalProperties": true
     },
+    "Event.message.withdrawn": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^ev_[0-9a-hjkmnp-tv-z]{16}$",
+          "description": "`ev_` + 16 lowercase Crockford base32"
+        },
+        "seq": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "createdAt": {
+          "type": "string",
+          "description": "ISO 8601, UTC, milliseconds",
+          "format": "date-time"
+        },
+        "sessionId": {
+          "$ref": "#/$defs/SessionId"
+        },
+        "turnId": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^tn_[0-9a-hjkmnp-tv-z]{12}$",
+              "description": "`tn_` + 12 lowercase Crockford base32"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "actor": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Actor"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "type": {
+          "type": "string",
+          "enum": [
+            "message.withdrawn"
+          ]
+        },
+        "data": {
+          "type": "object",
+          "properties": {
+            "messageSeq": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "messageId": {
+              "type": "string",
+              "pattern": "^tn_[0-9a-hjkmnp-tv-z]{12}$",
+              "description": "`tn_` + 12 lowercase Crockford base32"
+            }
+          },
+          "required": [
+            "messageSeq",
+            "messageId"
+          ],
+          "additionalProperties": true
+        }
+      },
+      "required": [
+        "id",
+        "seq",
+        "createdAt",
+        "sessionId",
+        "turnId",
+        "actor",
+        "type",
+        "data"
+      ],
+      "additionalProperties": true
+    },
     "Event.turn.started": {
       "type": "object",
       "properties": {
@@ -7461,6 +7544,9 @@
         },
         {
           "$ref": "#/$defs/Event.turn.steered"
+        },
+        {
+          "$ref": "#/$defs/Event.message.withdrawn"
         },
         {
           "$ref": "#/$defs/Event.turn.started"

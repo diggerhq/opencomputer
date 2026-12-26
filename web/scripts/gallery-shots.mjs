@@ -46,6 +46,22 @@ async function shoot(url, dir) {
           path: path.join(dir, `${look}-${scheme}-${view}.png`),
           fullPage: true,
         })
+        // What opens over the page, each opened as a person would. A toast stays, so it is last.
+        if (view === 'desktop')
+          for (const part of await page.locator('[data-shot]').all()) {
+            const name = await part.getAttribute('data-shot')
+            await part.evaluate((el) => el.scrollIntoView({ block: 'center' }))
+            if ((await part.getAttribute('data-shot-hover')) !== null)
+              await part.hover()
+            else await part.click()
+            await page.waitForTimeout(150)
+            await page.screenshot({
+              path: path.join(dir, `${look}-${scheme}-open-${name}.png`),
+            })
+            await page.keyboard.press('Escape')
+            await page.mouse.move(0, 0)
+            await page.waitForTimeout(150)
+          }
         await page.close()
       }
 }

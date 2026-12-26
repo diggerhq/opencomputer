@@ -9,6 +9,7 @@ import {
 import { useQuery } from '@tanstack/react-query'
 import { ChevronsUpDown, Check, Menu, ChevronRight } from 'lucide-react'
 import { useAuth } from '@/hooks/useAuth'
+import { Wordmark } from '@/components/wordmark'
 import { Button } from '@/components/ui/button'
 import { Pressable } from '@/components/ui/pressable'
 import {
@@ -52,9 +53,7 @@ import { managedAgentsNav } from './app-shell-nav'
 function Brand() {
   return (
     <Link to="/" className="flex items-center" aria-label="OpenComputer">
-      <span className="text-foreground font-mono text-[17px] font-semibold tracking-tight">
-        opencomputer
-      </span>
+      <Wordmark />
     </Link>
   )
 }
@@ -134,7 +133,7 @@ export function OrgSwitcher() {
       <DropdownMenuTrigger asChild>
         <Button
           variant="outline"
-          className="w-full justify-between font-normal"
+          className="w-full justify-between"
           size="sm"
           disabled={switching}
         >
@@ -284,7 +283,7 @@ function SidebarNav({ onNavigate }: { onNavigate?: () => void }) {
                   />
                   {item.label}
                   {item.preview ? (
-                    <span className="border-border/70 text-muted-foreground ml-auto rounded border px-1 py-px font-sans text-[9px] font-medium tracking-wide uppercase">
+                    <span className="border-border/70 text-muted-foreground ml-auto rounded border px-1 py-px font-sans text-3xs font-medium tracking-wide uppercase">
                       Preview
                     </span>
                   ) : null}
@@ -344,7 +343,7 @@ export default function AppShell() {
     <div className="bg-background text-foreground flex min-h-svh flex-col font-sans">
       {/* Desktop top bar — a continuous line across the app; the brand sits in
           the column above the sidebar so its right + bottom borders line up. */}
-      <header className="bg-sidebar fixed inset-x-0 top-0 z-30 hidden h-16 items-center border-b md:flex">
+      <header className="bg-sidebar fixed inset-x-0 top-0 z-sidebar hidden h-16 items-center border-b md:flex">
         <div className="flex h-full w-60 shrink-0 items-center border-r px-6">
           <Brand />
         </div>
@@ -365,12 +364,12 @@ export default function AppShell() {
       </header>
 
       {/* Desktop sidebar (below the top bar) */}
-      <aside className="bg-sidebar fixed top-16 bottom-0 left-0 z-20 hidden w-60 flex-col border-r md:flex">
+      <aside className="bg-sidebar fixed top-16 bottom-0 left-0 z-chrome hidden w-60 flex-col border-r md:flex">
         <SidebarNav />
       </aside>
 
       {/* Mobile top bar */}
-      <header className="bg-sidebar sticky top-0 z-20 flex h-14 items-center gap-3 border-b px-4 md:hidden">
+      <header className="bg-sidebar sticky top-0 z-chrome flex h-14 items-center gap-3 border-b px-4 md:hidden">
         <Sheet open={drawerOpen} onOpenChange={setDrawerOpen}>
           <SheetTrigger asChild>
             <Button
@@ -409,7 +408,7 @@ export default function AppShell() {
 
       {/* Main content */}
       <div className="flex flex-1 flex-col md:pt-16 md:pl-60">
-        <div className="sticky top-14 z-20 md:top-16">
+        <div className="sticky top-14 z-chrome md:top-16">
           <BillingWarningBanner />
         </div>
         <HaltModal />

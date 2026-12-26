@@ -1,7 +1,8 @@
 import { useContext, useEffect, useState } from 'react'
 import { useMutation, useQuery } from '@tanstack/react-query'
 import { Navigate, useSearchParams } from 'react-router-dom'
-import { ExternalLink, Loader2 } from 'lucide-react'
+import { ExternalLink } from 'lucide-react'
+import { Spinner } from '@/components/ui/spinner'
 import { PageHeader } from '@/components/page-header'
 import {
   Panel,
@@ -82,7 +83,7 @@ export function ComputerConnect() {
         </Message>
       ) : view.isPending ? (
         <Message>
-          <Loader2 className="size-4 animate-spin" /> Opening the link…
+          <Spinner /> Opening the link…
         </Message>
       ) : view.isError ? (
         <Message>{view.error.message}</Message>
@@ -287,14 +288,14 @@ function GrantForm({
             onClick={() => grant.mutate()}
             disabled={!chosen || grant.isPending}
           >
-            {grant.isPending && <Loader2 className="size-4 animate-spin" />}
+            {grant.isPending && <Spinner />}
             {scope === 'session'
               ? 'Grant to this thread'
               : 'Grant to all my threads'}
           </Button>
         ) : (
           <Button onClick={() => void connect()} disabled={connecting}>
-            {connecting && <Loader2 className="size-4 animate-spin" />}
+            {connecting && <Spinner />}
             Connect {view.name}
           </Button>
         )}

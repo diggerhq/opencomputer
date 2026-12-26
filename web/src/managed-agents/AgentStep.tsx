@@ -13,10 +13,11 @@ import {
   useQuery,
   useQueryClient,
 } from '@tanstack/react-query'
-import { Ellipsis, Loader2, Mail } from 'lucide-react'
+import { Ellipsis, Mail } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import { sendDesktopLink } from '@/api/client'
 import { ApiError } from '@/api/errors'
+import { Spinner } from '@/components/ui/spinner'
 import { ConfirmDialog } from '@/components/confirm-dialog'
 import { CopyCommand, CopyRow } from '@/components/copy-row'
 import { ServiceLogo } from '@/components/service-logo'
@@ -334,14 +335,14 @@ export function AgentSetup({
             onSelect={() => pick('claude')}
             name="Claude Code"
             plans="Pro or Max"
-            mark={<span className="bg-[#d97757] text-white">✳</span>}
+            mark={<ServiceLogo service="claude" className="size-5" />}
           />
           <AgentOption
             checked={selected === 'codex'}
             onSelect={() => pick('codex')}
             name="Codex"
             plans="ChatGPT Plus or Pro"
-            mark={<span className="bg-foreground text-background">◎</span>}
+            mark={<ServiceLogo service="openai" className="size-5" />}
           />
         </div>
         {selected && !isHarnessAvailable(agent, selected) ? (
@@ -421,7 +422,7 @@ function PhoneHandoff({ onSkip }: { onSkip: () => void }) {
           disabled={send.isPending}
         >
           {send.isPending ? (
-            <Loader2 className="size-4 animate-spin" aria-hidden />
+            <Spinner />
           ) : (
             <Mail className="size-4" aria-hidden />
           )}
@@ -466,7 +467,7 @@ function CreditsButton({
 }) {
   return (
     <Button size="lg" variant={variant} onClick={onClick} disabled={disabled}>
-      {pending ? <Loader2 className="size-4 animate-spin" aria-hidden /> : null}
+      {pending ? <Spinner /> : null}
       {done ? 'Using OpenComputer credits' : 'Use OpenComputer credits'}
     </Button>
   )
@@ -498,10 +499,7 @@ function AgentOption({
           : 'hover:bg-muted/40',
       )}
     >
-      <span
-        className="[&>span]:flex [&>span]:size-6 [&>span]:items-center [&>span]:justify-center [&>span]:rounded-md [&>span]:text-xs"
-        aria-hidden
-      >
+      <span className="flex size-6 items-center justify-center" aria-hidden>
         {mark}
       </span>
       <span className="min-w-0 flex-1">
@@ -835,10 +833,10 @@ function CommandConnect({
         <>
           <p>{lead}</p>
           <div
-            className="bg-panel-2 text-muted-foreground flex items-center gap-2 rounded-md border px-3 py-2 text-[13px]"
+            className="bg-panel-2 text-muted-foreground text-meta flex items-center gap-2 rounded-md border px-3 py-2"
             aria-busy
           >
-            <Loader2 className="size-3.5 animate-spin" aria-hidden />
+            <Spinner size={14} />
             Getting your command…
           </div>
         </>
@@ -850,7 +848,7 @@ function CommandConnect({
           <span aria-live="polite">This command expired.</span>
         ) : (
           <span className="flex items-center gap-1.5" aria-live="polite">
-            <Loader2 className="size-3 animate-spin" aria-hidden />
+            <Spinner size={12} />
             {replacing
               ? 'Waiting for the new sign-in…'
               : 'Waiting for you to sign in…'}
@@ -951,17 +949,17 @@ export function LinkSlack() {
             <>
               <p>{lead}</p>
               <div
-                className="bg-panel-2 text-muted-foreground flex items-center gap-2 rounded-md border px-3 py-2 text-[13px]"
+                className="bg-panel-2 text-muted-foreground text-meta flex items-center gap-2 rounded-md border px-3 py-2"
                 aria-busy
               >
-                <Loader2 className="size-3.5 animate-spin" aria-hidden />
+                <Spinner size={14} />
                 Getting your code…
               </div>
             </>
           )}
           <div className="text-foreground flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
             <span className="flex items-center gap-1.5" aria-live="polite">
-              <Loader2 className="size-3 animate-spin" aria-hidden />
+              <Spinner size={12} />
               Waiting for it in Slack…
             </span>
             <span>Works once, for 10 minutes.</span>
@@ -1118,9 +1116,7 @@ function ClaudeConnect({
       ) : null}
       <div className="flex flex-wrap items-center gap-3">
         <Button type="submit" size="lg" disabled={pending}>
-          {pending ? (
-            <Loader2 className="size-4 animate-spin" aria-hidden />
-          ) : null}
+          {pending ? <Spinner /> : null}
           {pending
             ? slow
               ? 'Still checking…'
@@ -1353,7 +1349,7 @@ function ProviderRow({
             role="status"
             className="text-muted-foreground flex items-center gap-1.5 text-xs"
           >
-            <Loader2 className="size-3.5 animate-spin" aria-hidden />
+            <Spinner size={14} />
             <span className="sr-only sm:not-sr-only">Switching…</span>
           </span>
         ) : null}
@@ -1366,9 +1362,7 @@ function ProviderRow({
                 onClick={() => resume.mutate()}
                 disabled={resume.isPending || switching}
               >
-                {resume.isPending ? (
-                  <Loader2 className="size-4 animate-spin" aria-hidden />
-                ) : null}
+                {resume.isPending ? <Spinner /> : null}
                 Resume
               </Button>
             ) : null}

@@ -4,11 +4,12 @@ import { useMutation, useQuery } from '@tanstack/react-query'
 import {
   ChevronDown,
   FolderGit2,
-  Loader2,
   Radar,
   ShieldCheck,
   X,
 } from 'lucide-react'
+import { Loading } from '@/components/loading'
+import { Spinner } from '@/components/ui/spinner'
 import { PageHeader } from '@/components/page-header'
 import {
   Panel,
@@ -501,7 +502,7 @@ export default function SecurityOnboarding() {
               disabled={connect.isPending || connected}
             >
               {connect.isPending ? (
-                <Loader2 className="animate-spin" />
+                <Spinner />
               ) : (
                 <FolderGit2 />
               )}
@@ -667,7 +668,7 @@ function DeployStatus({
   }
   return (
     <div className="text-muted-foreground mb-4 inline-flex items-center gap-2 text-xs">
-      <Loader2 className="size-3.5 animate-spin" />
+      <Spinner size={14} />
       Preparing your swarm project in the background (model{' '}
       {DEFAULT_SWARM_MODEL})…
     </div>
@@ -917,7 +918,7 @@ function PayloadBuilder({
           disabled={!ready || launching || deployState === 'failed'}
           onClick={() => onLaunch(payload, credentials)}
         >
-          {launching ? <Loader2 className="animate-spin" /> : <Radar />}
+          {launching ? <Spinner /> : <Radar />}
           Launch swarm
         </Button>
         <Button
@@ -1050,7 +1051,7 @@ function RepoPicker({
       </div>
 
       {open && (matches.length > 0 || canAddRaw) ? (
-        <ul className="bg-popover text-popover-foreground absolute z-20 mt-1 max-h-56 w-full overflow-auto rounded-md border p-1 shadow-md">
+        <ul className="bg-popover text-popover-foreground absolute z-chrome mt-1 max-h-56 w-full overflow-auto rounded-md border p-1 shadow-overlay">
           {matches.map((repo) => (
             <li key={repo}>
               <Pressable
@@ -1154,10 +1155,7 @@ function CvePicker({
 
   if (loading) {
     return (
-      <div className="text-muted-foreground inline-flex items-center gap-2 text-sm">
-        <Loader2 className="size-4 animate-spin" />
-        Loading this week's CVE feed…
-      </div>
+      <Loading>Loading this week's CVE feed…</Loading>
     )
   }
   if (error || feed.length === 0) {

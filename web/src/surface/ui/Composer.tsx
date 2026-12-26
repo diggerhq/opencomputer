@@ -35,6 +35,7 @@ export function Composer({
   above,
   noFiles,
   onStop,
+  onUp,
 }: {
   draftKey: string
   placeholder: string
@@ -53,6 +54,8 @@ export function Composer({
   noFiles?: boolean
   // While the agent works: on a phone Stop stands where Send does, until there is something to send.
   onStop?: () => void
+  // ↑ in an empty box: true when it took a waiting message back to edit.
+  onUp?: () => boolean
 }) {
   const surface = useSurface()
   const phone = useIsPhone()
@@ -148,6 +151,11 @@ export function Composer({
       data-composer
       data-dragging={drop.over || undefined}
       {...drop.handlers}
+      onKeyDownCapture={(e) => {
+        if (!onUp || e.key !== 'ArrowUp' || e.shiftKey || e.altKey || e.metaKey || e.ctrlKey || e.nativeEvent.isComposing) return
+        if (text.trim() || ids.length) return
+        if (onUp()) e.preventDefault()
+      }}
     >
       {above}
       {input}

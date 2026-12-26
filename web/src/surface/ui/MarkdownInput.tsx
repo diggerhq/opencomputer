@@ -265,8 +265,15 @@ const theme = EditorView.theme({
   },
   '.cm-content': { padding: '0 10px', caretColor: 'var(--foreground)', minHeight: 'var(--composer-min, 24px)' },
   '.cm-line': { padding: '0' },
+  // Before a placeholder the browser draws the caret as tall as the line, beside text
+  // only as tall as the font. So that line is about the font's height, and padding
+  // makes up the rest: the caret keeps its size, and the box its height on typing.
+  '.cm-line:has(> .cm-placeholder)': {
+    lineHeight: '1.3',
+    padding: 'calc((var(--text-reading--line-height) - 1.3em) / 2) 0',
+  },
   '.cm-cursor': { borderLeftColor: 'var(--foreground)', borderLeftWidth: '1.5px' },
-  '.cm-placeholder': { color: 'var(--faint)' },
+  '.cm-placeholder': { color: 'var(--faint)', paddingLeft: '1px' },
   '&.cm-focused .cm-selectionBackground, .cm-selectionBackground, .cm-content ::selection': {
     backgroundColor: 'color-mix(in oklab, var(--ring) 25%, transparent)',
   },

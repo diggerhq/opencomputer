@@ -1,15 +1,9 @@
+import { Spinner } from '@/components/ui/spinner'
 import { SELFHOST } from '@/lib/selfhost'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import {
-  Check,
-  Copy,
-  Loader2,
-  Mail,
-  MoreHorizontal,
-  UserPlus,
-} from 'lucide-react'
+import { Check, Copy, Mail, MoreHorizontal, UserPlus } from 'lucide-react'
 import { notifyError } from '@/lib/errors'
 import { useTransientFlag } from '@/lib/use-transient-flag'
 import { useAuth } from '@/hooks/useAuth'
@@ -169,9 +163,7 @@ function Organization() {
                     size="sm"
                     disabled={saveMutation.isPending}
                   >
-                    {saveMutation.isPending ? (
-                      <Loader2 className="animate-spin" aria-hidden />
-                    ) : null}
+                    {saveMutation.isPending ? <Spinner /> : null}
                     Save
                   </Button>
                 </>
@@ -218,7 +210,7 @@ function Organization() {
             label="Organization ID"
             action={org?.id ? <CopyButton value={org.id} /> : null}
           >
-            <code className="block truncate font-mono text-[13px] [font-variant-ligatures:none]">
+            <code className="text-mono block truncate font-mono [font-variant-ligatures:none]">
               {org?.id ?? '—'}
             </code>
           </SettingsRow>
@@ -446,7 +438,7 @@ function InviteRow({
             size="sm"
             disabled={sending || !email.trim()}
           >
-            {sending ? <Loader2 className="animate-spin" aria-hidden /> : null}
+            {sending ? <Spinner /> : null}
             Send invite
           </Button>
         </>

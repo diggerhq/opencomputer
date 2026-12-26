@@ -381,20 +381,21 @@ function FileSnip({
         </p>
       )}
       {head && (
-        <Button
-          variant="ghost"
-          size="sm"
-          className={cn(
-            'text-muted-foreground text-meta w-full justify-start gap-2 rounded-none border-t px-3 font-normal [&_svg]:transition-transform',
-            !all && '[&_svg]:-rotate-90',
-          )}
-          onClick={() => setAll(!all)}
-        >
-          {I.chev}
-          {all
-            ? 'Show the opening only'
-            : `Show the rest of this file · ${nf(more)} more ${more === 1 ? 'line' : 'lines'}`}
-        </Button>
+        <div className="border-t">
+          <Button
+            variant="ghost"
+            size="sm"
+            tone="muted"
+            shape="flush"
+            className={cn('w-full justify-start gap-2 [&_svg]:transition-transform', !all && '[&_svg]:-rotate-90')}
+            onClick={() => setAll(!all)}
+          >
+            {I.chev}
+            {all
+              ? 'Show the opening only'
+              : `Show the rest of this file · ${nf(more)} more ${more === 1 ? 'line' : 'lines'}`}
+          </Button>
+        </div>
       )}
     </div>
   )
@@ -420,7 +421,7 @@ function PartFiles({
         <Button
           variant="ghost"
           size="sm"
-          className="text-meta gap-2 px-2 font-normal [&_svg]:-rotate-90"
+          className="gap-2 [&_svg]:-rotate-90"
           onClick={() => setAll(true)}
         >
           {I.chev}
@@ -538,7 +539,8 @@ function FileList({
         <Button
           variant="ghost"
           size="sm"
-          className="text-meta w-full justify-start gap-2 rounded-none px-3 font-normal [&_svg]:-rotate-90"
+          shape="flush"
+          className="w-full justify-start gap-2 [&_svg]:-rotate-90"
           onClick={() => setAll(true)}
         >
           {I.chev}
@@ -636,13 +638,13 @@ function Summary({
                 <span className="mt-1.5 flex h-[3px] w-full gap-0.5">
                   {p.add > 0 && (
                     <i
-                      className="bg-status-running rounded-[2px] opacity-70"
+                      className="bg-status-running rounded-xs opacity-70"
                       style={{ width: `${Math.max(3, (p.add / max) * 100)}%` }}
                     />
                   )}
                   {p.del > 0 && (
                     <b
-                      className="bg-status-error rounded-[2px] opacity-70"
+                      className="bg-status-error rounded-xs opacity-70"
                       style={{ width: `${Math.max(3, (p.del / max) * 100)}%` }}
                     />
                   )}
@@ -966,7 +968,7 @@ function Head({
       <Button
         variant="ghost"
         size="sm"
-        className="text-meta -ml-2.5 min-w-0 gap-1.5 font-normal"
+        className="-ml-2.5 min-w-0 gap-1.5"
         onClick={() => surface.closeResult()}
       >
         {I.back}
@@ -984,9 +986,9 @@ const isHttp = (ref: string) => /^https?:\/\//.test(ref)
 const SUB =
   'text-muted-foreground min-w-0 overflow-hidden text-meta text-ellipsis select-text phone:hidden'
 const SEG =
-  'relative text-muted-foreground h-6 gap-1.5 rounded-sm px-2.5 text-meta font-normal phone:after:absolute phone:after:-inset-y-2.5 phone:after:inset-x-0 hover:bg-transparent hover:text-foreground data-[state=on]:bg-card data-[state=on]:text-foreground data-[state=on]:shadow-sm'
+  'relative text-muted-foreground h-6 gap-1.5 rounded-sm px-2.5 text-meta font-normal phone:after:absolute phone:after:-inset-y-2.5 phone:after:inset-x-0 hover:bg-transparent hover:text-foreground data-[state=on]:bg-card data-[state=on]:text-foreground data-[state=on]:shadow-control'
 // The last button keeps 8px from the edge.
-const BTN = 'text-meta last:mr-2'
+const BTN = 'last:mr-2'
 
 // The way to the thing itself, outside the app; on a phone its icon says so.
 function Out({ label, icon = I.out, onClick, ...a }: { label: string; icon?: ReactNode; onClick?: () => void; href?: string; download?: string }) {
@@ -1259,7 +1261,7 @@ export default function Review({ resultId }: { resultId: string }) {
       className={cn(
         'bg-background absolute inset-0 flex flex-col',
         // A phone's screens have their own way in (phone/nav.ts), and there the box lies under it too.
-        phone ? 'z-[15] pt-[env(safe-area-inset-top)]' : 'z-[5] animate-in fade-in-0 slide-in-from-bottom-1 duration-200',
+        phone ? 'z-15 pt-[env(safe-area-inset-top)]' : 'z-5 animate-in fade-in-0 slide-in-from-bottom-1 duration-200',
       )}
       data-pane="review"
     >
