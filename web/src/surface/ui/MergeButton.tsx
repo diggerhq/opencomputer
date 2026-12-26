@@ -12,14 +12,16 @@ export function MergeButton({
   result,
   variant = 'secondary',
   size = 'xs',
+  phone,
   className,
-}: { result: ResultRow } & Pick<ComponentProps<typeof Button>, 'variant' | 'size' | 'className'>) {
+}: { result: ResultRow } & Pick<ComponentProps<typeof Button>, 'variant' | 'size' | 'phone' | 'className'>) {
   const merge = useMerge()
   if (!useMergeable(result)) return null
   return (
     <Button
       variant={variant}
       size={size}
+      phone={phone}
       data-merge
       className={className}
       title={`Merge #${pullNumber(result)} into its base branch`}

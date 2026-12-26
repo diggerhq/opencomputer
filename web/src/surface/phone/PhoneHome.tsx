@@ -1,11 +1,11 @@
 import { useEffect, type ReactNode } from 'react'
 import { Button } from '@/components/ui/button'
+import { Pressable } from '@/components/ui/pressable'
 import { cn } from '@/lib/utils'
 import { derive, type NeedRow } from '@opencomputer/sdk/computer'
 import { useHome, useList, useS, useSurface } from '../hooks'
 import { askLine, failureLine, ixOf, underView, type ThreadView } from '../store/views'
 import { choices } from '../ui/ask-choices'
-import { Choice } from '../ui/Choice'
 import { Clear, Examples } from '../ui/Home'
 import { accepts, meta, since, suggests, usePath } from '../ui/home-row'
 import { TitleMk } from '../ui/Mark'
@@ -13,7 +13,7 @@ import { Receipts } from '../ui/Receipts'
 import { useKeptScroll } from './context'
 import { heldKey, useAnswer, useAnswerNeed, useNeedsYou, useReply } from '../held'
 import { atOnce } from './nav'
-import { ACT, once } from '../ui/press'
+import { once } from '../ui/press'
 
 // Home on a phone (work 195): the same home and the same rows, but a question is there whole with its
 // answers under it, as a row has no room beside it. What is moving is here too, as the list is away.
@@ -106,7 +106,7 @@ type Act = { label: string; lead?: boolean; quiet?: boolean; run: () => void }
 function Row(props: { mark?: 'needs' | 'failed' | 'working'; text: string; whole?: boolean; meta: string; onOpen: () => void; onDown?: () => void; acts?: Act[] }) {
   return (
     <div className={cn(props.acts?.length && 'pb-2')}>
-      <button
+      <Pressable
         type="button"
         onClick={() => once(props.onOpen)}
         onPointerDown={props.onDown}
@@ -117,18 +117,18 @@ function Row(props: { mark?: 'needs' | 'failed' | 'working'; text: string; whole
           <span className={cn('block', props.whole ? 'text-pretty' : 'truncate')}>{props.text}</span>
         </span>
         <span className="text-muted-foreground text-meta block truncate">{props.meta}</span>
-      </button>
+      </Pressable>
       {!!props.acts?.length && (
         <div className={cn(EDGE, 'flex flex-wrap gap-1.5')}>
           {props.acts.map((a, i) =>
             a.quiet ? (
-              <Button key={i} variant="ghost" className={cn(ACT, 'text-muted-foreground font-normal')} onClick={() => once(a.run)}>
+              <Button key={i} variant="ghost" phone="act" onClick={() => once(a.run)}>
                 {a.label}
               </Button>
             ) : (
-              <Choice key={i} lead={a.lead} onClick={a.run}>
+              <Button key={i} size="choice" variant={a.lead ? 'secondary' : 'outline'} onClick={() => once(a.run)}>
                 {a.label}
-              </Choice>
+              </Button>
             ),
           )}
         </div>

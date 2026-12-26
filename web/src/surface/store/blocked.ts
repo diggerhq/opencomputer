@@ -1,5 +1,6 @@
+import { derive, type NoteRow } from '@opencomputer/sdk/computer'
 import type { Rows } from './rows'
-import { askLine, failureLine, homeView } from './views'
+import { askLine, failureLine, homeView, ixOf } from './views'
 
 // What waits on the person, by row of home's Needs you (design 026 4.2): what the notification of a
 // new one says, and the badge's count.
@@ -26,4 +27,22 @@ export function blockedIn(rows: Rows, me: string): Map<string, Blocked> {
     })
   }
   return now
+}
+
+// The notes schedules' runs raised that the person has not seen (design 027 4.4), by id: in a run's own
+// thread, or in the schedule's while its last run was there.
+export function runNotes(rows: Rows, me: string): Map<string, { threadId: string; title: string; body: string }> {
+  const out = new Map<string, { threadId: string; title: string; body: string }>()
+  const here = new Map<string, { from: string; to: string | null }[]>()
+  for (const s of rows.schedule.values())
+    if (s.action.type === 'turn' && s.lastRun) here.set(s.sessionId, [...(here.get(s.sessionId) ?? []), { from: s.lastRun.createdAt, to: s.lastRun.endedAt }])
+  const ix = ixOf(rows)
+  for (const id of ix.notes.keys()) {
+    const s = rows.session.get(id)
+    if (!s || s.owner.id !== me || !(s.runOf || here.has(id))) continue
+    for (const n of derive.unseenNotes(ix, me, id) as NoteRow[])
+      if (s.runOf || here.get(id)!.some((r) => n.createdAt >= r.from && (!r.to || n.createdAt <= r.to)))
+        out.set(n.id, { threadId: id, title: s.title || 'New thread', body: n.what })
+  }
+  return out
 }

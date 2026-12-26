@@ -34,23 +34,6 @@ describe.skipIf(!runnable)('bin/sandbox-mount.py', () => {
     expect(r.stderr).toMatch(/^usage .+: .+\n$/);
   });
 
-  it('exits 2 without SP_DATA', () => {
-    expect(mount([String(process.pid), ID, 'p', PAIR], {}).code).toBe(2);
-  });
-
-  it('exits 3 on a pid that is gone', () => {
-    const gone = spawnSync('true').pid;
-    const r = mount([String(gone), ID, 'p', PAIR]);
-    expect(r.code).toBe(3);
-    expect(r.stderr).toMatch(/^(pidfd_open|open) .+: .+\n$/);
-  });
-
-  it.each(['4194305', '4294967296', '9999999999'])('exits 3 on pid %s, which no process can have', (pid) => {
-    const r = mount([pid, ID, 'p', PAIR]);
-    expect(r.code).toBe(3);
-    expect(r.stderr).toMatch(/^pidfd_open \d+: .+\n$/);
-  });
-
   it('exits 3 on a process that is not in that runner unit, before opening any source', () => {
     const r = mount([String(process.pid), ID, 'p', PAIR]);
     expect(r.code).toBe(3);

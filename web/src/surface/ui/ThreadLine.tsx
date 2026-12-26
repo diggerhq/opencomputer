@@ -20,7 +20,6 @@ export const NARROW = 'wide:hidden'
 // In a phone's foot (work 195): on the box's edges, the foot's own space under it, and out of the way of the keyboard.
 const IN_FOOT = 'in-data-[foot]:mx-0 in-data-[foot]:mt-0.5 in-data-[foot]:-mb-1.5 in-data-[foot]:in-data-[keyboard]:hidden'
 
-const ACT = 'text-muted-foreground hover:text-foreground text-meta h-7 gap-1.5 px-2 font-normal pointer-coarse:min-h-11'
 // The line is as tall as its buttons before it has one: Done giving way to Stop must not let the
 // conversation above grow and shrink back, which takes a reader at its end off it.
 const TALL = 'pointer-coarse:min-h-11'
@@ -42,7 +41,7 @@ export function ThreadLine({
   return (
     <div role="group" aria-label="This thread" className={cn(UNDER, TALL, IN_FOOT)} data-thread-line>
       {thread.done ? (
-        <Button key="back" variant="ghost" className={ACT} onClick={() => surface.reopen(sid)}>
+        <Button key="back" variant="ghost" size="meta" onClick={() => surface.reopen(sid)}>
           {I.reopen}Bring back
         </Button>
       ) : working ? (
@@ -52,13 +51,13 @@ export function ThreadLine({
             <Mk mark="working" small />
             Working
           </span>
-          <Button key="stop" variant="ghost" className={ACT} onClick={() => surface.stop(sid)}>
+          <Button key="stop" variant="ghost" size="meta" onClick={() => surface.stop(sid)}>
             {I.stop}Stop
           </Button>
         </>
       ) : (
         <>
-          <Button key="done" variant="ghost" className={cn(ACT, proposed && 'text-foreground font-medium')} onClick={onDone}>
+          <Button key="done" variant="ghost" size="meta" tone={proposed ? 'strong' : undefined} className={proposed ? 'font-medium' : undefined} onClick={onDone}>
             {I.check}Done
             <Kbd className="phone:hidden pointer-coarse:hidden @max-[25rem]:hidden">⌘E</Kbd>
           </Button>
@@ -72,13 +71,13 @@ export function ThreadLine({
       )}
       <span className="flex-1" />
       {!thread.done && (
-        <Button variant="ghost" className={cn(ACT, WIDE)} onClick={() => surface.keep(sid, !thread.keep)}>
+        <Button variant="ghost" size="meta" className={WIDE} onClick={() => surface.keep(sid, !thread.keep)}>
           {I.keep}
           {thread.keep ? 'Stop keeping' : 'Keep in list'}
         </Button>
       )}
       {surface.canLink && (
-        <Button variant="ghost" className={cn(ACT, WIDE)} onClick={() => surface.copyLink({ thread: sid })}>
+        <Button variant="ghost" size="meta" className={WIDE} onClick={() => surface.copyLink({ thread: sid })}>
           {I.link}Copy link
         </Button>
       )}

@@ -31,7 +31,7 @@ Every frame is one JSON text message of at most 64 kB. The client's first frame 
 | --- | --- |
 | `events:<cs_...>` | A session's recorded events, as ranges |
 | `deltas:<cs_...>` | A session's deltas: text and tool output as they are written. Not stored, never replayed |
-| `feed` | The organization's directory rows of the kinds named in `kinds`. Without `work:read`, only `session` and `machine` rows |
+| `feed` | The organization's directory rows of the kinds named in `kinds`. Without `work:read`, only `session`, `machine` and [`schedule`](/api/schedules#follow) rows |
 
 ```json
 {"t":"sub","stream":"events:cs_0123456789abcdef","after":"<cursor>"}

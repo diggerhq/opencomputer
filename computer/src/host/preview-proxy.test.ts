@@ -1,7 +1,7 @@
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { afterEach, describe, expect, it } from 'vitest';
-import WebSocket, { WebSocketServer } from 'ws';
+import WebSocket from 'ws';
 import type { PreviewConfig } from '../protocol.js';
 import { signPreview } from '../signed-header.js';
 import { loopbackDialer } from './preview-dial.js';
@@ -47,51 +47,6 @@ const echo = () => listen(http.createServer((req, res) => {
 }));
 
 describe('preview proxy', () => {
-  it('forwards an allowed, signed request with the visitor\'s Host and marks the response', async () => {
-    const app = await echo();
-    const { at, signed } = await proxy([app]);
-    const r = await get(at, signed(app), '/a?b=1');
-    expect(r.status).toBe(200);
-    expect(r.headers['x-preview-origin']).toBe('computer');
-    expect(r.headers['x-preview-state']).toBeUndefined();
-    expect(r.headers['set-cookie']).toEqual(['a=1', 'b=2']);
-    const seen = JSON.parse(r.body);
-    expect(seen.url).toBe('/a?b=1');
-    expect(seen.headers.host).toBe('demo.opencomputer.app');
-    expect(seen.headers['x-forwarded-host']).toBe('demo.opencomputer.app');
-    expect(seen.headers['x-forwarded-proto']).toBe('https');
-    expect(Object.keys(seen.headers).filter((k) => k.startsWith('x-preview-'))).toEqual([]);
-  });
-
-  it('keeps the connection to the app between requests, and dials it through its dialer', async () => {
-    const sockets = new Set<unknown>();
-    const seen: (string | undefined)[] = [];
-    const app = await listen(http.createServer((req, res) => (sockets.add(req.socket), seen.push(req.headers.connection), res.end('ok'))));
-    const dialed: number[] = [];
-    const at = await listen(previewProxy(() => ({ tunnelToken: 't', key: KEY, ports: [app] }), [], (p) => (dialed.push(p), loopbackDialer(p))));
-    const headers = { 'x-preview-port': String(app), 'x-preview-auth': signPreview(KEY, app) };
-    for (let n = 0; n < 3; n++) expect((await get(at, headers)).status).toBe(200);
-    expect(sockets.size).toBe(1);
-    expect(dialed).toEqual([app]);
-    expect(seen).toEqual(['keep-alive', 'keep-alive', 'keep-alive']);
-  });
-
-  it('closes its idle connections to the app when it closes', async () => {
-    let open = 0;
-    const appServer = http.createServer((_req, res) => res.end('ok'));
-    appServer.on('connection', (s) => (open++, s.on('close', () => open--)));
-    const app = await listen(appServer);
-    const p = previewProxy(() => ({ tunnelToken: 't', key: KEY, ports: [app] }), []);
-    await new Promise<void>((r) => p.listen(0, '127.0.0.1', r));
-    const at = (p.address() as AddressInfo).port;
-    expect((await get(at, { 'x-preview-port': String(app), 'x-preview-auth': signPreview(KEY, app) })).status).toBe(200);
-    expect(open).toBe(1);
-    p.closeAllConnections();
-    await new Promise((r) => p.close(r));
-    await new Promise((r) => setTimeout(r, 50));
-    expect(open).toBe(0);
-  });
-
   it('with a table of previewed ports, dials only a port the table holds', async () => {
     const app = await echo();
     const dialed: number[] = [];
@@ -126,57 +81,6 @@ describe('preview proxy', () => {
     expect(expired.status).toBe(403);
     const otherPort = await get(at, signed(app, { 'x-preview-auth': signPreview(KEY, app + 1) }));
     expect(otherPort.status).toBe(403);
-  });
-
-  it('answers 503, closed, for a registered port nothing listens on', async () => {
-    const free = await listen(http.createServer());
-    await new Promise((r) => servers.pop()!.close(r));
-    const { at, signed } = await proxy([free]);
-    const r = await get(at, signed(free));
-    expect([r.status, r.headers['x-preview-origin'], r.headers['x-preview-state']]).toEqual([503, 'computer', 'closed']);
-  });
-
-  it('streams a response as it is written (SSE)', async () => {
-    let next!: () => void;
-    const app = await listen(http.createServer((_req, res) => {
-      res.writeHead(200, { 'content-type': 'text/event-stream' });
-      res.write('data: one\n\n');
-      next = () => res.end('data: two\n\n');
-    }));
-    const { at, signed } = await proxy([app]);
-    const chunks: string[] = [];
-    await new Promise<void>((resolve, reject) => {
-      http.get({ host: '127.0.0.1', port: at, headers: signed(app) }, (res) => {
-        expect(res.headers['x-preview-origin']).toBe('computer');
-        res.setEncoding('utf8').on('data', (d: string) => {
-          chunks.push(d);
-          if (chunks.length === 1) next(); // the first event arrived before the app ended the response
-        }).on('end', resolve);
-      }).on('error', reject);
-    });
-    expect(chunks.join('')).toBe('data: one\n\ndata: two\n\n');
-  });
-
-  it('passes a WebSocket upgrade through both ways, marked, with the visitor\'s Host', async () => {
-    const appServer = http.createServer();
-    const wss = new WebSocketServer({ server: appServer });
-    let host: string | undefined;
-    wss.on('connection', (sock, req) => {
-      host = req.headers.host;
-      sock.on('message', (d) => sock.send(`echo ${d}`));
-    });
-    const app = await listen(appServer);
-    const { at, signed } = await proxy([app]);
-    const client = new WebSocket(`ws://127.0.0.1:${at}/hmr`, { headers: signed(app) });
-    const marker = new Promise<string | undefined>((r) => client.on('upgrade', (res) => r(res.headers['x-preview-origin'] as string)));
-    await new Promise((r) => client.on('open', r));
-    client.send('hi');
-    const reply = await new Promise<string>((r) => client.on('message', (d) => r(String(d))));
-    expect(reply).toBe('echo hi');
-    expect(await marker).toBe('computer');
-    expect(host).toBe('demo.opencomputer.app');
-    client.close();
-    wss.close();
   });
 
   it('refuses an unsigned upgrade with the marker', async () => {

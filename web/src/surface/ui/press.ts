@@ -1,15 +1,5 @@
 import type { MouseEvent } from 'react'
-
-// The app's own small button on a phone (work 195): it hugs its label, wraps a long one, and is
-// pressed at a thumb's size though it is drawn smaller.
-export const ACT =
-  'relative h-auto min-h-8 max-w-full rounded-lg px-3 py-1.5 text-left text-meta leading-5 whitespace-normal after:absolute after:-inset-y-1.5 after:inset-x-0'
-
-/** The one of them most likely wanted: a tint of the ink, on a page as on a pane. */
-export const LEAD = 'rounded-2xl bg-foreground/10 text-strong font-medium shadow-none active:bg-foreground/20'
-
-/** The others beside it. */
-export const REST = 'rounded-2xl bg-foreground/5 text-foreground font-normal shadow-none active:bg-foreground/12'
+import { useIsPhone } from '../phone/context'
 
 const BOUNCE_MS = 500
 let last = -Infinity
@@ -25,6 +15,11 @@ export function once(run: () => void) {
   last = now
   run()
 }
+
+const atOnce = (run: () => void) => run()
+
+/** `once` on a phone, and just the act elsewhere: for every `<Button size="choice">`. */
+export const usePress = () => (useIsPhone() ? once : atOnce)
 
 /** For what is pressed in or over the box: the caret, and with it a phone's keyboard, stays where it is. */
 export const keepFocus = (e: MouseEvent) => e.preventDefault()

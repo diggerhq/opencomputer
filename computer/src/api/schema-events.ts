@@ -7,7 +7,7 @@
 // when it does not apply. Deltas are never journaled.
 
 import { Schema } from 'effect';
-import { Actor, Ask, AskId, Card, Count, EventId, open, Origin, SessionId, Settings, Subagent, SubagentId, SurfaceId, Time, TurnError, TurnId } from './schema-objects.js';
+import { Actor, Ask, AskId, Card, Count, EventId, open, Origin, ScheduleRunId, SessionId, Settings, Subagent, SubagentId, SurfaceId, Time, TurnError, TurnId } from './schema-objects.js';
 
 const NullString = Schema.NullOr(Schema.String);
 const Json = Schema.Unknown;
@@ -58,14 +58,14 @@ export const EVENT_DATA = {
     /** The surface it was typed on (design 022 3.1); null when no surface sent it (a wake, a subagent's end, another thread's agent) and before surfaces were recorded. */
     surfaceId: Schema.NullOr(SurfaceId),
   }),
-  /** `trigger` as on the Turn; `subagentId`: the background subagent whose end started the turn (`trigger` `subagent`), else null. */
-  'turn.queued': Schema.Struct({ position: Count, trigger: TurnTrigger, subagentId: Schema.NullOr(SubagentId) }),
+  /** `trigger` as on the Turn; `subagentId`: the background subagent whose end started the turn (`trigger` `subagent`), else null; `runId`: the schedule's run it is (`trigger` `schedule`), else absent. */
+  'turn.queued': Schema.Struct({ position: Count, trigger: TurnTrigger, subagentId: Schema.NullOr(SubagentId), runId: Schema.optionalKey(ScheduleRunId) }),
   /**
    * The agent took the steering message in (the harness consumed it), not when the server received it.
    * `messageSeq`: the seq of that message's `message.received`.
    */
   'turn.steered': Schema.Struct({ messageSeq: Count }),
-  'turn.started': Schema.Struct({ model: NullString, effort: NullString, mode: NullString, trigger: TurnTrigger, subagentId: Schema.NullOr(SubagentId) }),
+  'turn.started': Schema.Struct({ model: NullString, effort: NullString, mode: NullString, trigger: TurnTrigger, subagentId: Schema.NullOr(SubagentId), runId: Schema.optionalKey(ScheduleRunId) }),
   'turn.status_changed': Schema.Struct({ from: Schema.String, to: Schema.String }),
   /** `silent`: the agent chose not to reply (no text is shown for the turn, not even an end line). */
   'turn.completed': Schema.Struct({ text: NullString, durationMs: Count, silent: Schema.Boolean }),

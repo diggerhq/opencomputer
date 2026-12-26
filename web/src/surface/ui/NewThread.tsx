@@ -11,7 +11,7 @@ export function NewThread({ className }: { className?: string }) {
   const surface = useSurface()
   return (
     <Tip label={<>New thread <Kbd>⌘⇧O</Kbd></>}>
-      <Button variant="outline" size="sm" className={cn('flex-none gap-1 px-2.5', className)} aria-label="New thread" onClick={() => startThread(surface)}>
+      <Button variant="outline" size="sm" className={cn('flex-none', className)} aria-label="New thread" onClick={() => startThread(surface)}>
         {I.plus}New
       </Button>
     </Tip>

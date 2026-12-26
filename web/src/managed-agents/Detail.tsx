@@ -42,6 +42,7 @@ import {
 import { ResourceTable, type Column } from '@/components/resource-table'
 import { StatusBadge } from '@/components/status-badge'
 import { Button } from '@/components/ui/button'
+import { Pressable } from '@/components/ui/pressable'
 import {
   Dialog,
   DialogContent,
@@ -50,6 +51,7 @@ import {
   DialogTitle,
   DialogTrigger,
 } from '@/components/ui/dialog'
+import { NativeSelect } from '@/components/ui/native-select'
 import { notifyError } from '@/lib/errors'
 import { cn } from '@/lib/utils'
 import {
@@ -208,7 +210,7 @@ function MessageActivity({
           <Wrench className="size-3.5" aria-hidden />
         )}
         <span>{running ? 'Agent is working' : 'Activity'}</span>
-        <span className="ml-auto text-[10px]">
+        <span className="text-3xs ml-auto">
           {tools.length > 0
             ? `${tools.length} tool ${tools.length === 1 ? 'call' : 'calls'}`
             : 'Reasoning'}
@@ -402,14 +404,14 @@ function PlaygroundChat({
             <p className="text-sm font-medium">
               {session?.turns[0]?.input || 'New playground session'}
             </p>
-            <p className="text-muted-foreground mt-0.5 font-mono text-[10px]">
+            <p className="text-muted-foreground text-3xs mt-0.5 font-mono">
               {liveSessionId ?? 'A session is created when you send a message'}
             </p>
           </div>
           <div className="flex items-center gap-3">
             {modelRoute?.effective ? (
               <span
-                className="text-muted-foreground font-mono text-[10px]"
+                className="text-muted-foreground text-3xs font-mono"
                 title="Effective model resolved for this session"
               >
                 {modelRoute.effective.provider}/{modelRoute.effective.model}
@@ -459,7 +461,7 @@ function PlaygroundChat({
                     message.role === 'user' && 'ml-auto max-w-2xl',
                   )}
                 >
-                  <p className="text-muted-foreground mb-1.5 text-[10px] font-semibold tracking-wider uppercase">
+                  <p className="text-muted-foreground text-3xs mb-1.5 font-semibold tracking-wider uppercase">
                     {message.role === 'user' ? 'You' : 'Agent'}
                   </p>
                   {message.role === 'assistant' ? (
@@ -538,23 +540,23 @@ function PlaygroundChat({
               className="min-h-12 border-0 px-2 shadow-none focus-visible:border-transparent"
             />
             <div className="flex items-center justify-between gap-3 px-1 pt-1">
-              <p className="text-muted-foreground text-[10px]">
+              <p className="text-muted-foreground text-3xs">
                 Enter to send · Shift + Enter for a new line
               </p>
               {agentWorking ? (
                 <div className="flex items-center gap-2">
-                  <select
+                  <NativeSelect
                     aria-label="Running session input mode"
                     value={inputMode}
                     onChange={(event) =>
                       setInputMode(event.target.value as ManagedAgentInputMode)
                     }
-                    className="border-input bg-background h-8 rounded-md border px-2 text-xs outline-none"
+                    size="xs"
                   >
                     <option value="queue">Queue after current</option>
                     <option value="steer">Steer active work</option>
                     <option value="interrupt">Interrupt and replace</option>
-                  </select>
+                  </NativeSelect>
                   <Button
                     size="sm"
                     variant={
@@ -605,7 +607,7 @@ function AgentNameSourceDialog({
         <Button
           variant="ghost"
           size="icon"
-          className="text-muted-foreground hover:text-foreground size-8"
+          tone="muted"
           aria-label={`Rename ${displayManagedAgentName(agent)}`}
         >
           <Pencil className="size-3.5" aria-hidden />
@@ -885,7 +887,7 @@ export default function ManagedAgentDetail({
       key: 'labels',
       header: 'Labels',
       cell: (session) => (
-        <span className="text-muted-foreground truncate font-mono text-[10px]">
+        <span className="text-muted-foreground text-3xs truncate font-mono">
           {Object.entries(session.labels)
             .map(([key, value]) => `${key}=${value}`)
             .join(' ')}
@@ -1064,7 +1066,7 @@ export default function ManagedAgentDetail({
           >
             Agent
           </label>
-          <select
+          <NativeSelect
             id="project-agent"
             aria-label="Project agent"
             value={sessionsAgentFilter ?? ''}
@@ -1083,7 +1085,7 @@ export default function ManagedAgentDetail({
                 search: search.toString(),
               })
             }}
-            className="border-input bg-background h-9 min-w-52 rounded-md border px-3 text-sm outline-none"
+            className="min-w-52"
           >
             {activeTab === 'sessions' ? (
               <option value="">All agents</option>
@@ -1093,7 +1095,7 @@ export default function ManagedAgentDetail({
                 {displayManagedAgentName(candidate)}
               </option>
             ))}
-          </select>
+          </NativeSelect>
           {projectAgent && sessionsAgentFilter ? (
             <AgentNameSourceDialog agent={projectAgent} />
           ) : null}
@@ -1104,7 +1106,7 @@ export default function ManagedAgentDetail({
         <div className="flex shrink-0 items-end justify-between gap-6 border-b">
           <nav className="flex gap-5" aria-label="Agent details">
             {tabs.map((tab) => (
-              <button
+              <Pressable
                 key={tab.id}
                 type="button"
                 onClick={() => setStandaloneTab(tab.id)}
@@ -1116,7 +1118,7 @@ export default function ManagedAgentDetail({
                 )}
               >
                 {tab.label}
-              </button>
+              </Pressable>
             ))}
           </nav>
           <div className="text-muted-foreground hidden gap-5 pb-3 text-xs lg:flex">
@@ -1200,20 +1202,20 @@ export default function ManagedAgentDetail({
               </div>
               <div className="max-h-48 min-h-0 overflow-y-auto overscroll-contain p-2 lg:max-h-none lg:flex-1">
                 {!selectedPlaygroundId ? (
-                  <button
+                  <Pressable
                     type="button"
                     className="bg-muted text-foreground mb-1 w-full rounded-md px-3 py-2 text-left"
                   >
                     <span className="block truncate text-xs font-medium">
                       New session
                     </span>
-                    <span className="text-muted-foreground mt-0.5 block text-[10px]">
+                    <span className="text-muted-foreground text-3xs mt-0.5 block">
                       Playground
                     </span>
-                  </button>
+                  </Pressable>
                 ) : null}
                 {playgroundSessions.map((session) => (
-                  <button
+                  <Pressable
                     key={session.id}
                     type="button"
                     onClick={() => selectPlaygroundSession(session.id)}
@@ -1225,14 +1227,14 @@ export default function ManagedAgentDetail({
                     <span className="block truncate text-xs font-medium">
                       Playground session
                     </span>
-                    <span className="text-muted-foreground mt-0.5 block text-[10px]">
+                    <span className="text-muted-foreground text-3xs mt-0.5 block">
                       {sessionActivityLabel(session)} ·{' '}
                       {formatDate(session.updatedAt)}
                     </span>
-                    <span className="text-muted-foreground mt-0.5 block truncate font-mono text-[10px]">
+                    <span className="text-muted-foreground text-3xs mt-0.5 block truncate font-mono">
                       deployment {session.deploymentId.slice(0, 12)}
                     </span>
-                  </button>
+                  </Pressable>
                 ))}
               </div>
             </aside>
@@ -1309,7 +1311,7 @@ export default function ManagedAgentDetail({
                         projectEnvironment?.activeDeploymentId ||
                       (!project &&
                         deployment.id === agent?.activeDeploymentId) ? (
-                        <span className="text-muted-foreground mt-1 block text-[10px] font-medium uppercase">
+                        <span className="text-muted-foreground text-3xs mt-1 block font-medium uppercase">
                           Active
                         </span>
                       ) : null}

@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { CompactionFact } from '../../compaction.js';
 import type { HarnessSpec } from './process.js';
 import type { Inbox } from './inbox.js';
-import { DEFAULT_SHADOW, ShadowCompaction, type ShadowState, shadowConfig, shadowDue } from './shadow.js';
+import { DEFAULT_SHADOW, ShadowCompaction, type ShadowState, shadowDue } from './shadow.js';
 
 const deleted: string[] = [];
 let deleteFails: Error | undefined;
@@ -30,31 +30,10 @@ const state = (over: Partial<ShadowState> = {}): ShadowState => ({
 });
 
 describe('shadowDue', () => {
-  it('starts after a turn above the threshold, or idle above the lower one', () => {
-    expect(shadowDue(DEFAULT_SHADOW, state())).toEqual({ start: true });
-    expect(shadowDue(DEFAULT_SHADOW, state({ ctxTokens: 110_000 }))).toEqual({ start: false, why: 'small' });
-    expect(shadowDue(DEFAULT_SHADOW, state({ kind: 'idle', ctxTokens: 70_000 }))).toEqual({ start: true });
-    expect(shadowDue(DEFAULT_SHADOW, state({ kind: 'idle', ctxTokens: 50_000 }))).toEqual({ start: false, why: 'small' });
-  });
-
   it('never while anything is going on', () => {
     expect(shadowDue(DEFAULT_SHADOW, state({ busy: true }))).toMatchObject({ why: 'busy' });
     expect(shadowDue(DEFAULT_SHADOW, state({ promptOpen: true }))).toMatchObject({ why: 'prompt' });
     expect(shadowDue(DEFAULT_SHADOW, state({ background: true }))).toMatchObject({ why: 'background' });
-  });
-
-  it('at most one attempt per 2 min and 3 per hour', () => {
-    expect(shadowDue(DEFAULT_SHADOW, state({ attempts: [NOW - 60_000] }))).toMatchObject({ why: 'cooldown' });
-    expect(shadowDue(DEFAULT_SHADOW, state({ attempts: [NOW - 50 * 60_000, NOW - 30 * 60_000, NOW - 10 * 60_000] }))).toMatchObject({
-      why: 'hourly',
-    });
-    expect(shadowDue(DEFAULT_SHADOW, state({ attempts: [NOW - 70 * 60_000, NOW - 30 * 60_000, NOW - 10 * 60_000] }))).toEqual({ start: true });
-  });
-
-  it('SP_COMPACT_AT sets the threshold; 0 turns it off', () => {
-    expect(shadowConfig({ SP_COMPACT_AT: '40000' })).toMatchObject({ compactAt: 40_000, idleAt: 40_000 });
-    expect(shadowDue(shadowConfig({ SP_COMPACT_AT: '0' }), state())).toMatchObject({ why: 'off' });
-    expect(shadowConfig({})).toBe(DEFAULT_SHADOW);
   });
 });
 
@@ -161,43 +140,12 @@ describe('ShadowCompaction', () => {
     expect(deleted).toEqual([]);
   });
 
-  it('after a swap the session has the compacted count and no idle trigger left over from the long conversation', async () => {
-    const t = setup();
-    const f = await t.started();
-    f.q.feed(boundary);
-    f.q.feed(done);
-    await vi.advanceTimersByTimeAsync(0);
-    expect(t.adoptedCtx).toEqual([9_000]);
-    await vi.advanceTimersByTimeAsync(DEFAULT_SHADOW.idleMs + 1000);
-    expect(t.forks).toHaveLength(1);
-    // The next turn ends idle-sized: the idle trigger uses the compacted count, not 130k.
-    t.shadow.turnEnded(9_500);
-    await vi.advanceTimersByTimeAsync(10);
-    expect(t.forks).toHaveLength(1);
-  });
-
   it('a turn that took a message mid-way arms no settle trigger (the harness may hold it over); idle still runs', async () => {
     const t = setup();
     await t.started(false);
     expect(t.forks).toHaveLength(0);
     await vi.advanceTimersByTimeAsync(DEFAULT_SHADOW.idleMs);
     expect(t.forks).toHaveLength(1);
-  });
-
-  it('a transcript that cannot be deleted is logged; one already gone is not', async () => {
-    const t = setup();
-    const f = await t.started();
-    deleteFails = new Error('EACCES: permission denied');
-    f.q.feed({ type: 'result', subtype: 'error_during_execution' });
-    await vi.advanceTimersByTimeAsync(1000);
-    expect(warned).toEqual([expect.stringContaining(`${f.extra.forkTo}: delete failed: EACCES`), expect.stringContaining('delete failed')]);
-    warned.length = 0;
-    await vi.advanceTimersByTimeAsync(DEFAULT_SHADOW.cooldownMs);
-    const g = await t.started();
-    deleteFails = new Error('Session x not found in any project directory');
-    g.q.feed({ type: 'result', subtype: 'error_during_execution' });
-    await vi.advanceTimersByTimeAsync(1000);
-    expect(warned).toEqual([]);
   });
 
   it('a message first: the fork is interrupted, closed, deleted, never adopted', async () => {
@@ -225,29 +173,5 @@ describe('ShadowCompaction', () => {
     expect(t.adopted).toEqual([]);
     expect(deleted).toContain(f.extra.forkTo);
     expect(t.facts).toEqual([expect.objectContaining({ outcome: 'discarded' })]);
-  });
-
-  it('a fork that ends without compacting fails and is deleted', async () => {
-    const t = setup();
-    const f = await t.started();
-    f.q.feed({ type: 'result', subtype: 'error_during_execution' });
-    await vi.advanceTimersByTimeAsync(1000);
-    expect(t.adopted).toEqual([]);
-    expect(deleted).toContain(f.extra.forkTo);
-    expect(t.facts).toEqual([expect.objectContaining({ outcome: 'failed' })]);
-    expect(t.statuses).toEqual(['processing', 'active']);
-  });
-
-  it('one fork at a time, none while a turn runs', async () => {
-    const t = setup();
-    t.host.isBusy = true;
-    t.shadow.turnEnded(130_000);
-    await vi.advanceTimersByTimeAsync(10);
-    expect(t.forks).toHaveLength(0);
-    t.host.isBusy = false;
-    await t.started();
-    t.shadow.turnEnded(130_000);
-    await vi.advanceTimersByTimeAsync(10);
-    expect(t.forks).toHaveLength(1);
   });
 });

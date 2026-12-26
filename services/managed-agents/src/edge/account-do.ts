@@ -1,5 +1,5 @@
 import { DurableObject } from "cloudflare:workers";
-import { Cron } from "croner";
+import { nextSlot } from "../cron.js";
 import { capturePostHog } from "../telemetry/posthog.js";
 
 import {
@@ -399,7 +399,7 @@ function nextScheduleRun(
   timezone: string,
   after = new Date(),
 ): string {
-  const next = new Cron(cron, { timezone, paused: true }).nextRun(after);
+  const next = nextSlot(cron, timezone, after);
   if (!next) throw new Error("Schedule does not have a future run");
   return next.toISOString();
 }

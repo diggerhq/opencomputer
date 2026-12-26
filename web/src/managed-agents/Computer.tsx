@@ -50,6 +50,7 @@ import {
   AlertTitle,
 } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
+import { Pressable } from '@/components/ui/pressable'
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -669,7 +670,8 @@ function AlreadyLinked({
       <Button
         variant="ghost"
         size="icon"
-        className="text-muted-foreground absolute top-3 right-3"
+        tone="muted"
+        className="absolute top-3 right-3"
         aria-label="Dismiss"
         onClick={onDismiss}
       >
@@ -727,7 +729,8 @@ function FirstTask({
         <Button
           variant="ghost"
           size="icon"
-          className="text-muted-foreground absolute top-3 right-3"
+          tone="muted"
+          className="absolute top-3 right-3"
           aria-label="Dismiss"
           onClick={onDismiss}
         >
@@ -807,7 +810,8 @@ function SlackInstallFailed({
       <Button
         variant="ghost"
         size="icon"
-        className="text-muted-foreground absolute top-3 right-3"
+        tone="muted"
+        className="absolute top-3 right-3"
         aria-label="Dismiss"
         onClick={onDismiss}
       >
@@ -1278,14 +1282,14 @@ function WebStart({ example }: { example: string }) {
           <FirstTaskComposer example={example} />
         </div>
       ) : (
-        <button
+        <Pressable
           type="button"
           onClick={() => setOpen(true)}
           className="text-foreground decoration-foreground/40 hover:decoration-foreground inline-flex min-h-9 items-center gap-1 text-sm underline underline-offset-4 transition-colors"
         >
           Prefer to start on the web? Give it a first task here
           <ArrowRight className="size-3" aria-hidden />
-        </button>
+        </Pressable>
       )}
     </div>
   )
@@ -1441,7 +1445,7 @@ function AskItem({ ask }: { ask: string }) {
   const [copied, markCopied] = useTransientFlag(1500)
   return (
     <li>
-      <button
+      <Pressable
         type="button"
         className="group hover:bg-muted/60 focus-visible:ring-ring/50 -mx-2 flex w-full items-start gap-2 rounded-md px-2 py-1.5 text-left transition-colors outline-none focus-visible:ring-3"
         onClick={() => {
@@ -1469,7 +1473,7 @@ function AskItem({ ask }: { ask: string }) {
             aria-hidden
           />
         )}
-      </button>
+      </Pressable>
     </li>
   )
 }
@@ -1567,7 +1571,7 @@ function ConnectionsMenu({
           <Button
             variant="ghost"
             size="icon-sm"
-            className="text-muted-foreground"
+            tone="muted"
             aria-label="Connection options"
           >
             <Ellipsis className="size-4" aria-hidden />
@@ -1678,12 +1682,7 @@ function sessionColumns(now: number): Column<ComputerSession>[] {
       align: 'right',
       cell: (session) =>
         session.slackUrl ? (
-          <Button
-            variant="ghost"
-            size="icon-sm"
-            className="text-muted-foreground"
-            asChild
-          >
+          <Button variant="ghost" size="icon-sm" tone="muted" asChild>
             <a
               href={session.slackUrl}
               target="_blank"

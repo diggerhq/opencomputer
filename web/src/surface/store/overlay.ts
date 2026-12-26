@@ -3,9 +3,11 @@ import {
   type MutationArgs,
   type MutationName,
   type Pending,
+  type ScheduleRow,
   type SessionRow,
 } from '@opencomputer/sdk/computer'
 import { Draft, readRow, type Rows } from './rows'
+import { nextTimes } from './schedule-words'
 
 // What each of the person's unconfirmed writes does to the rows, applied
 // locally until the feed confirms it (spec 42.2). One function per mutation of
@@ -23,9 +25,9 @@ const iso = (c: Ctx) => new Date(c.at).toISOString()
 
 // What derive reads, from the draft as it stands.
 const ixOfDraft = (d: Draft) =>
-  derive.index<SessionRow>({ threads: d.all('session'), needs: d.all('need'), proposals: d.all('proposal') })
+  derive.index<SessionRow>({ threads: d.all('session'), needs: d.all('need'), schedules: d.all('schedule'), proposals: d.all('proposal') })
 
-// Done closes the thread and every open thread under it, and voids what they asked (design 026 5.4).
+// Done closes the thread and every open thread under it, voids what they asked (design 026 5.4) and ends their schedules (027 5.6).
 const closeThread = (d: Draft, sid: string, outcome: string | undefined, c: Ctx) => {
   const ix = ixOfDraft(d)
   const closing = [sid, ...derive.closedByDone(ix, sid).threads.map((t) => t.id)]
@@ -38,6 +40,7 @@ const closeThread = (d: Draft, sid: string, outcome: string | undefined, c: Ctx)
   for (const n of [...d.all('need')]) if (closed.has(n.sessionId) && n.state === 'open') d.patch('need', n.id, { state: 'void' })
   for (const p of [...d.all('proposal')])
     if (closed.has(p.target) && p.state === 'open') d.patch('proposal', p.id, { state: p.type === 'done' ? 'accepted' : 'void' })
+  for (const s of [...d.all('schedule')]) if (closed.has(s.sessionId)) d.delete('schedule', s.id)
 }
 
 const reopen = (d: Draft, sid: string, c: Ctx) =>
@@ -51,6 +54,11 @@ const place = (d: Draft, sid: string, parent: string | null, c: Ctx) => {
 }
 
 const nothing = () => {}
+
+const nextAt = (s: ScheduleRow, c: Ctx): string | null => {
+  const at = s.status === 'active' ? nextTimes(s.when, 1, c.at)[0] : undefined
+  return at === undefined || (s.endsAt && at >= Date.parse(s.endsAt)) ? null : new Date(at).toISOString()
+}
 
 // Puts away the question or suggestion on screen; with none left, the summary and the replies too (work 189).
 const putAway = (d: Draft, a: MutationArgs['page.dismiss'], c: Ctx) => {
@@ -88,6 +96,7 @@ const TABLE: { [N in MutationName]: Apply<N> } = {
     for (const p of [...d.all('arrangement')]) if (set.has(p.sessionId)) d.delete('arrangement', p.id)
     for (const p of [...d.all('proposal')]) if (set.has(p.target)) d.delete('proposal', p.id)
     for (const h of [...d.all('highlight')]) if (set.has(h.sessionId)) d.delete('highlight', h.id)
+    for (const s of [...d.all('schedule')]) if (set.has(s.sessionId)) d.delete('schedule', s.id)
   },
   // One row per passage, found by its place and words, as the server finds it.
   'highlight.set': (d, a, c) => {
@@ -182,6 +191,24 @@ const TABLE: { [N in MutationName]: Apply<N> } = {
     const op = d.get('op', a.opId)
     if (op) d.patch('op', op.id, { args: { ...op.args, state: a.to ? 'sent' : 'asking', to: a.to ?? null, started: false, why: null, waits: false, edit: undefined } })
   },
+  // Set by an agent, or by the API: the page has no form for one (design 027 4.1).
+  'schedule.set': nothing,
+  // The next time is the server's to say; a paused one has none.
+  'schedule.change': (d, a, c) => {
+    const { scheduleId, status, when, input, action, overlap, endsAt } = a
+    const s = d.get('schedule', scheduleId)
+    if (!s) return
+    const change: Partial<ScheduleRow> = Object.fromEntries(Object.entries({ when, input, action, overlap, endsAt }).filter(([, v]) => v !== undefined))
+    if (status && status !== s.status) {
+      Object.assign(change, { status, statusReason: null, statusBy: status === 'paused' ? { id: c.me, name: null, via: 'app', client: null } : null })
+      if (status === 'paused') change.nextAt = null
+    }
+    if (a.when || status === 'active') change.nextAt = nextAt({ ...s, ...change }, c)
+    d.patch('schedule', scheduleId, change)
+  },
+  'schedule.end': (d, a) => d.delete('schedule', a.scheduleId),
+  // The run it starts is the server's to make.
+  'schedule.fire': nothing,
   // The actor's, never the person's.
   'route.answer': nothing,
   'work.edit': nothing,

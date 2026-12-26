@@ -20,7 +20,7 @@ export function SignIn({ signIn }: { signIn: () => Promise<void> }) {
   }
   return (
     <Front line="Your threads, and what waits on you.">
-      <Button className="h-11 w-full max-w-72" disabled={busy} onClick={() => void go()}>
+      <Button size="touch" className="w-full max-w-72" disabled={busy} onClick={() => void go()}>
         {busy ? 'Signing in…' : 'Sign in'}
       </Button>
       <p className="text-muted-foreground h-5" role="status">
@@ -34,7 +34,7 @@ export function SignIn({ signIn }: { signIn: () => Promise<void> }) {
 export function Unreachable() {
   return (
     <Front line="Could not connect.">
-      <Button className="h-11 w-full max-w-72" onClick={() => location.replace('/')}>
+      <Button size="touch" className="w-full max-w-72" onClick={() => location.replace('/')}>
         Try again
       </Button>
     </Front>

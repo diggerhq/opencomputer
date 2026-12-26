@@ -17,6 +17,7 @@ import {
   PanelTitle,
 } from '@/components/panel'
 import { Button } from '@/components/ui/button'
+import { Pressable } from '@/components/ui/pressable'
 import { Input } from '@/components/ui/input'
 import { Checkbox } from '@/components/ui/checkbox'
 import { cn } from '@/lib/utils'
@@ -654,13 +655,13 @@ function DeployStatus({
         <span className="text-destructive">
           Couldn't prepare your swarm project.
         </span>
-        <button
+        <Pressable
           type="button"
           onClick={onRetry}
           className="text-foreground underline underline-offset-4"
         >
           Retry
-        </button>
+        </Pressable>
       </div>
     )
   }
@@ -1024,14 +1025,14 @@ function RepoPicker({
               }
             }}
           />
-          <button
+          <Pressable
             type="button"
             onClick={() => setOpen((v) => !v)}
             className="text-muted-foreground hover:text-foreground absolute inset-y-0 right-2 flex items-center"
             aria-label="Toggle repository list"
           >
             <ChevronDown className="size-4" />
-          </button>
+          </Pressable>
         </div>
         {available.length > 0 ? (
           <Button
@@ -1052,24 +1053,24 @@ function RepoPicker({
         <ul className="bg-popover text-popover-foreground absolute z-20 mt-1 max-h-56 w-full overflow-auto rounded-md border p-1 shadow-md">
           {matches.map((repo) => (
             <li key={repo}>
-              <button
+              <Pressable
                 type="button"
                 onClick={() => add(repo)}
                 className="hover:bg-muted flex w-full items-center rounded px-2 py-1.5 text-left font-mono text-xs"
               >
                 {repo}
-              </button>
+              </Pressable>
             </li>
           ))}
           {canAddRaw ? (
             <li>
-              <button
+              <Pressable
                 type="button"
                 onClick={() => add(normalized)}
                 className="hover:bg-muted flex w-full items-center rounded px-2 py-1.5 text-left text-xs"
               >
                 Add <span className="ml-1 font-mono">{normalized}</span>
-              </button>
+              </Pressable>
             </li>
           ) : null}
         </ul>
@@ -1083,14 +1084,14 @@ function RepoPicker({
               className="bg-muted inline-flex items-center gap-1 rounded-md px-2 py-1 font-mono text-xs"
             >
               {repo}
-              <button
+              <Pressable
                 type="button"
                 onClick={() => onChange(selected.filter((r) => r !== repo))}
                 className="text-muted-foreground hover:text-foreground"
                 aria-label={`Remove ${repo}`}
               >
                 <X className="size-3" />
-              </button>
+              </Pressable>
             </span>
           ))}
         </div>
@@ -1165,13 +1166,13 @@ function CvePicker({
         <span className="text-destructive">
           {error ? "Couldn't load the live CVE feed." : 'No CVEs in the feed right now.'}
         </span>
-        <button
+        <Pressable
           type="button"
           onClick={onRetry}
           className="text-foreground underline underline-offset-4"
         >
           Retry
-        </button>
+        </Pressable>
       </div>
     )
   }
@@ -1252,7 +1253,7 @@ function CvePicker({
                 <span className="flex items-center gap-2">
                   <span className="font-mono text-xs">{cve.id}</span>
                   {cve.kev ? (
-                    <span className="text-destructive text-[10px] font-semibold uppercase">
+                    <span className="text-destructive text-3xs font-semibold uppercase">
                       KEV
                     </span>
                   ) : null}

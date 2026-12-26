@@ -73,6 +73,7 @@
           "api/surfaces",
           "api/asks",
           "api/subagents",
+          "api/schedules",
           "api/terminals",
           "api/files",
           "api/cli"

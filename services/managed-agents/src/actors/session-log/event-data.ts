@@ -1,7 +1,7 @@
 // Reading the fields of an event's data: typed field readers, and the Subagent and Ask an event carries.
 
 import type { Actor, Ask, Subagent, SubagentStatus, TurnError } from "../../api-objects/objects.js";
-import { SYSTEM_ACTOR } from "./system-actor.js";
+import { SYSTEM_ACTOR } from "../../api-objects/system-actor.js";
 
 export type Data = Record<string, unknown>;
 

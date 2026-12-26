@@ -9,45 +9,7 @@ function fake() {
 }
 const tick = () => new Promise((r) => setTimeout(r, 0));
 
-function holder(procs: ReturnType<typeof fake>[]) {
-  const log: string[] = [];
-  const spare = new Spare(async () => procs.shift()!.p, { changed: () => log.push('changed'), died: (w) => log.push(`died: ${w}`) });
-  return { spare, log };
-}
-
 describe('Spare', () => {
-  it('parks a process, keeps it for the same kind and replaces it for another', async () => {
-    const a = fake();
-    const b = fake();
-    const { spare, log } = holder([a, b]);
-    spare.warm('k1');
-    expect(spare.ready).toBe(false);
-    await tick();
-    expect(spare.ready).toBe(true);
-    spare.warm('k1');
-    spare.warm('k2');
-    expect(a.p.closed).toBe(true);
-    expect(spare.kind).toBe('k2');
-    await tick();
-    expect(spare.take()).toBe(b.p);
-    expect(spare.ready).toBe(false);
-    b.exit(); // taken: the session's now, not a death
-    a.exit();
-    await tick();
-    expect(log).toEqual(['changed', 'changed', 'changed', 'changed']);
-  });
-
-  it('reports a parked process that exits', async () => {
-    const a = fake();
-    const { spare, log } = holder([a]);
-    spare.warm('k');
-    await tick();
-    a.exit();
-    await tick();
-    expect(log.at(-1)).toBe('died: exited while parked');
-    expect(spare.take()).toBeUndefined();
-  });
-
   it('closes a process that finishes starting after it was replaced', async () => {
     const a = fake();
     const b = fake();

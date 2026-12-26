@@ -1,7 +1,7 @@
 // The feed's rows (spec section 35.1: `{ kind, id, version, …fields in camelCase }`).
 
 import type { MutationName, NeedOption } from "./mutation-table.js";
-import type { Session, TurnCause } from "./session-objects.js";
+import type { RunOf, Schedule, Session, TurnCause } from "./session-objects.js";
 
 /** A principal as rows name it: `usr_…`, `agent:<session id>`, `rule:<name>`, `platform`. */
 export type By = string;
@@ -40,6 +40,8 @@ export interface SessionRow extends RowBase<"session">, Omit<Session, "id"> {
   parentSession?: string | null;
   /** Where it sorts in its group, newest first: when it was started or last moved, epoch milliseconds. Never its activity. */
   position?: number;
+  /** The schedule run it was started for (design 027 8.5); null for any other thread. */
+  runOf?: RunOf | null;
   placedBy?: By | null;
   doneAt?: string | null;
   doneBy?: By | null;
@@ -139,6 +141,9 @@ export interface HighlightRow extends RowBase<"highlight"> {
   by: By;
   createdAt: string;
 }
+
+/** A schedule of a thread (design 027), as the API's `Schedule` says it. An ended one is not in a snapshot. */
+export interface ScheduleRow extends RowBase<"schedule">, Omit<Schedule, "id"> {}
 
 /** `id` is the session's id. Times are epoch milliseconds. */
 export interface PlaceRow extends RowBase<"place"> {
@@ -279,8 +284,8 @@ export interface OpRow extends RowBase<"op"> {
   undoneBy: string | null;
 }
 
-export type Row = SessionRow | PlaceRow | TrackRow | NeedRow | NoteRow | HighlightRow | ArrangementRow | ResultRow | ProposalRow | DocRow | ReadRow | PrefRow | MachineRow | OpRow;
+export type Row = SessionRow | PlaceRow | TrackRow | NeedRow | NoteRow | HighlightRow | ArrangementRow | ScheduleRow | ResultRow | ProposalRow | DocRow | ReadRow | PrefRow | MachineRow | OpRow;
 export type RowKind = Row["kind"];
 export type RowOf<K extends RowKind> = Extract<Row, { kind: K }>;
 
-export const ROW_KINDS = ["session", "place", "track", "need", "note", "highlight", "arrangement", "result", "proposal", "doc", "read", "pref", "machine", "op"] as const satisfies readonly RowKind[];
+export const ROW_KINDS = ["session", "place", "track", "need", "note", "highlight", "arrangement", "schedule", "result", "proposal", "doc", "read", "pref", "machine", "op"] as const satisfies readonly RowKind[];

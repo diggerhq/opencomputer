@@ -4,6 +4,7 @@ import { Link, useParams } from 'react-router-dom'
 import { ArrowLeft, Grid3x3, Loader2, Network, Radar } from 'lucide-react'
 import { PageHeader } from '@/components/page-header'
 import { Button } from '@/components/ui/button'
+import { Pressable } from '@/components/ui/pressable'
 import { cn } from '@/lib/utils'
 import {
   getManagedMemoryDocument,
@@ -272,7 +273,7 @@ function ToggleButton({
   label: string
 }) {
   return (
-    <button
+    <Pressable
       type="button"
       onClick={onClick}
       className={cn(
@@ -284,6 +285,6 @@ function ToggleButton({
     >
       <Icon className="size-3.5" />
       {label}
-    </button>
+    </Pressable>
   )
 }

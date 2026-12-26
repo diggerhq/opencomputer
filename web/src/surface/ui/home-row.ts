@@ -4,6 +4,10 @@ import { ago } from './day-label'
 
 // What a row on home says, whichever frame draws it (the wide layout's or the phone's).
 
+// An example of what to ask: pressed, it is put in the box.
+export const ASK =
+  'border-border bg-card text-foreground hover:bg-muted focus-visible:ring-ring/50 rounded-lg border px-3 py-2.5 text-left text-sm transition-colors outline-none focus-visible:ring-3'
+
 export const LIST = 'divide-border/50 divide-y'
 
 // Where a row came from: its thing, then the thread in it when that is another.

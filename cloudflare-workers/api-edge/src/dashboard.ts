@@ -30,7 +30,7 @@ import { captureOrgEvent, emitBillingEvent, type BillingEventsEnv } from "./bill
 import { cleanToken, orgCampaign } from "./funnel_attribution";
 import { isWorkEmail } from "./slack_connect";
 import { KEY_SCOPES, createAPIKeyWithHash } from "./api_keys";
-import { createdKeyForSync, revokeComputerKey, syncComputerKey } from "./computer_keys";
+import { createdKeyForSync, memberLeft, revokeComputerKey, syncComputerKey } from "./computer_keys";
 import { evictAuth } from "./auth_cache";
 import {
   proxyManagedAgents,
@@ -368,6 +368,7 @@ async function handleRemoveMember(
     await evictAuth(revoked.map((k) => k.key_hash));
     for (const k of revoked) ctx?.waitUntil(revokeComputerKey(env, caller.orgID, caller.userID, k.id));
   }
+  ctx?.waitUntil(memberLeft(env, caller.orgID, caller.userID, memberUserID));
   return new Response(null, { status: 204 });
 }
 

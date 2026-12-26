@@ -2,12 +2,12 @@ import { useMemo, useRef, useState, type ReactNode } from 'react'
 import { ChevronLeft } from 'lucide-react'
 import type { derive } from '@opencomputer/sdk/computer'
 import { Button } from '@/components/ui/button'
+import { Pressable } from '@/components/ui/pressable'
 import { Kbd } from '@/components/ui/kbd'
 import { cn } from '@/lib/utils'
 import { useHighlights, useS, useSurface, useUnder } from '../hooks'
 import { useIsPhone } from '../phone/context'
 import { paneMoves, paneRole, scrimMoves, usePaneFocus } from '../phone/pane'
-import { ACT, LEAD } from './press'
 import { SIDE_WIDTH } from '../store/surface-state'
 import { askLine, failureLine, type ThreadView } from '../store/views'
 import { foldMade, type SideOf } from './side-of'
@@ -18,13 +18,14 @@ import { TitleMk } from './Mark'
 import { MergeButton } from './MergeButton'
 import { DRAG } from './pane-classes'
 import { pullRef, resultDetail, resultTitle } from './result-text'
+import { ScheduleLine, SchedulePanel } from './Schedules'
 import { ResultIcon } from './ResultIcon'
 import { sideDrag } from './side-drag'
 import { Tip } from './Tip'
 
 // A thread page's side column (design 026 4.3): what waits on the person here and under it, the
-// threads under it with their state, and what it made, with its thing's Doc. A device or the Doc,
-// opened, shows in its place. On a phone it slides in from the right over the conversation, as the
+// threads under it with their state, its schedules, and what it made, with its thing's Doc. A device,
+// a schedule or the Doc, opened, shows in its place. On a phone it slides in from the right over the conversation, as the
 // list does from the left (phone/swipe.ts).
 
 const HEAD = 'text-muted-foreground px-2 pt-3 pb-1 text-xs font-medium phone:text-meta'
@@ -48,19 +49,21 @@ export function ThreadSide({
   const width = useS((s) => s.sideWidth)
   const shown = useS((s) => (s.device?.page === thread.id ? s.device.sid : null))
   const docOpen = useS((s) => s.doc === thread.id)
+  const openId = useS((s) => (s.schedule?.page === thread.id ? s.schedule.id : null))
+  const schedule = side.schedules.find((s) => s.id === openId)
   const all = useS((s) => s.rows.result)
   const deviceOf = useMemo(() => (shown ? [...all.values()].filter((r) => r.sessionId === shown) : null), [all, shown])
   const pane = useRef<HTMLDivElement>(null)
   usePaneFocus(pane, sheet)
   const openDevice = shown ? deviceOf?.filter((r) => r.type === 'device').pop() : undefined
   // A thread whose only side is its device shows the device, as before there were sections.
-  const alone = !side.needs.length && !side.under && !side.doc && side.made.every((m) => m.result.type === 'device')
+  const alone = !side.needs.length && !side.under && !side.doc && !side.schedules.length && side.made.every((m) => m.result.type === 'device')
   const device = openDevice ?? (alone ? side.device : null)
-  const view: 'device' | 'doc' | 'sections' = device ? 'device' : docOpen ? 'doc' : 'sections'
+  const view: 'device' | 'doc' | 'schedule' | 'sections' = device ? 'device' : docOpen ? 'doc' : schedule ? 'schedule' : 'sections'
   const back = view !== 'sections' && !alone
   // On a phone it is a dialog, which an `aside` cannot be.
   const Pane = phone ? 'div' : 'aside'
-  const close = () => (view === 'doc' ? surface.closeDoc() : surface.closeDevice())
+  const close = () => (view === 'doc' ? surface.closeDoc() : view === 'schedule' ? surface.closeSchedule() : surface.closeDevice())
 
   return (
     <>
@@ -77,7 +80,6 @@ export function ThreadSide({
             <Button
               variant="ghost"
               size="icon-sm"
-              className="text-muted-foreground"
               aria-label="Show side column"
               onClick={() => surface.toggleSide()}
             >
@@ -87,7 +89,7 @@ export function ThreadSide({
         </div>
       )}
       {phone && (
-        <button type="button" aria-label="Close" data-scrim-of="side" inert={!sheet} className={cn(scrimMoves(sheet), 'z-10')} onClick={() => surface.closePane()} />
+        <Pressable type="button" aria-label="Close" data-scrim-of="side" inert={!sheet} className={cn(scrimMoves(sheet), 'z-10')} onClick={() => surface.closePane()} />
       )}
       <Pane
         ref={pane}
@@ -118,8 +120,8 @@ export function ThreadSide({
         <div className={cn('flex h-12 flex-none items-center gap-0.5 pr-2 pl-2.5 select-none', DRAG)}>
           <Button
             variant="ghost"
-            size="icon-sm"
-            className={cn('text-muted-foreground phone:-ml-1.5 phone:size-11', !back && 'hidden')}
+            size={phone ? 'icon-touch' : 'icon-sm'}
+            className={cn('phone:-ml-1.5', !back && 'hidden')}
             aria-label="Back"
             onClick={close}
           >
@@ -127,7 +129,7 @@ export function ThreadSide({
             <ChevronLeft className="size-5 wide:hidden" />
           </Button>
           <span className={cn('flex min-w-0 flex-1 items-center gap-1.5 truncate px-1 font-medium', back && 'phone:pl-0')}>
-            {view === 'device' ? <DeviceLabel /> : view === 'doc' ? 'Doc' : thread.thing ? 'In this thing' : 'In this thread'}
+            {view === 'device' ? <DeviceLabel /> : view === 'doc' ? 'Doc' : view === 'schedule' ? 'Schedule' : thread.thing ? 'In this thing' : 'In this thread'}
           </span>
           <Tip
             label={
@@ -139,7 +141,7 @@ export function ThreadSide({
             <Button
               variant="ghost"
               size="icon-sm"
-              className="text-muted-foreground phone:hidden"
+              className="phone:hidden"
               aria-label="Hide side column"
               onClick={() => surface.toggleSide()}
             >
@@ -153,6 +155,8 @@ export function ThreadSide({
           <div className="flex min-h-0 flex-1 flex-col px-4">
             <DocView thread={thread} />
           </div>
+        ) : view === 'schedule' && schedule ? (
+          <SchedulePanel key={schedule.id} s={schedule} />
         ) : (
           <Sections thread={thread} side={side} />
         )}
@@ -192,8 +196,8 @@ function Sections({ thread, side }: { thread: ThreadView; side: SideOf }) {
                 // A thread under this one says it is finished: confirmed here, which is its Done.
                 <Button
                   size="xs"
-                  variant={phone ? 'ghost' : 'outline'}
-                  className={phone ? cn(ACT, LEAD) : undefined}
+                  variant={phone ? 'secondary' : 'outline'}
+                  phone="act"
                   onClick={() => (t.finish ? surface.accept(t.finish.id) : surface.done(t.id, { stay: true }))}
                 >
                   Done
@@ -202,7 +206,7 @@ function Sections({ thread, side }: { thread: ThreadView; side: SideOf }) {
             />
           ))}
           {under.done.length > 0 && (
-            <button
+            <Pressable
               type="button"
               className={cn(ROW, 'text-muted-foreground text-xs')}
               aria-expanded={doneOpen}
@@ -210,24 +214,31 @@ function Sections({ thread, side }: { thread: ThreadView; side: SideOf }) {
             >
               <span className={cn('transition-transform [&_svg]:size-3', doneOpen && 'rotate-90')}>{I.chevR}</span>
               {under.done.length} done
-            </button>
+            </Pressable>
           )}
           {doneOpen && under.done.map((t) => <Child key={t.id} t={t} />)}
+        </Section>
+      )}
+      {side.schedules.length > 0 && (
+        <Section title="Schedules">
+          {side.schedules.map((s) => (
+            <ScheduleLine key={s.id} s={s} className={ROW} />
+          ))}
         </Section>
       )}
       {(side.made.length > 0 || side.doc) && (
         <Section title="Made">
           {side.doc && (
-            <button type="button" className={ROW} onClick={() => surface.openDoc()}>
+            <Pressable type="button" className={ROW} onClick={() => surface.openDoc()}>
               <span className="text-muted-foreground flex-none">{I.doc}</span>
               <span className="min-w-0 flex-1 truncate">Doc</span>
-            </button>
+            </Pressable>
           )}
           {kept.map((m) => (
             <Made key={m.result.id} m={m} page={thread.id} />
           ))}
           {folded.length > 0 && (
-            <button
+            <Pressable
               type="button"
               className={cn(ROW, 'text-muted-foreground text-xs')}
               aria-expanded={filesOpen}
@@ -235,11 +246,11 @@ function Sections({ thread, side }: { thread: ThreadView; side: SideOf }) {
             >
               <span className={cn('transition-transform [&_svg]:size-3', filesOpen && 'rotate-90')}>{I.chevR}</span>
               {folded.length} files
-            </button>
+            </Pressable>
           )}
           {filesOpen && folded.map((m) => <Made key={m.result.id} m={m} page={thread.id} />)}
           {hidden.length > 0 && (
-            <button
+            <Pressable
               type="button"
               className={cn(ROW, 'text-muted-foreground text-xs')}
               aria-expanded={allOpen}
@@ -247,7 +258,7 @@ function Sections({ thread, side }: { thread: ThreadView; side: SideOf }) {
             >
               <span className={cn('transition-transform [&_svg]:size-3', allOpen && 'rotate-90')}>{I.chevR}</span>
               Show all ({hidden.length} more)
-            </button>
+            </Pressable>
           )}
           {allOpen && hidden.map((m) => <Made key={m.result.id} m={m} page={thread.id} />)}
         </Section>
@@ -266,7 +277,7 @@ function Highlights({ sid }: { sid: string }) {
     <Section title="Highlights">
       {rows.map((h) => (
         <span key={h.id} className="group/hl relative flex min-w-0 items-center">
-          <button
+          <Pressable
             type="button"
             data-side-highlight
             className={cn(ROW, 'flex-1 group-hover/hl:pr-8')}
@@ -274,8 +285,8 @@ function Highlights({ sid }: { sid: string }) {
           >
             <span className="grid size-3.5 flex-none place-items-center [&>span]:size-2">{I.swatch}</span>
             <span className="min-w-0 flex-1 truncate">{h.passage}</span>
-          </button>
-          <button
+          </Pressable>
+          <Pressable
             type="button"
             aria-label="Remove highlight"
             title="Remove highlight"
@@ -283,7 +294,7 @@ function Highlights({ sid }: { sid: string }) {
             onClick={() => surface.highlight(sid, h.atSeq, h.passage, false)}
           >
             {I.x}
-          </button>
+          </Pressable>
         </span>
       ))}
     </Section>
@@ -306,7 +317,7 @@ function Child({ t, end }: { t: ThreadView; end?: ReactNode }) {
   const surface = useSurface()
   return (
     <span className="flex min-w-0 items-center gap-1">
-      <button type="button" className={cn(ROW, 'flex-1')} onClick={() => surface.openThread(t.id)} data-mark={t.mark ?? ''}>
+      <Pressable type="button" className={cn(ROW, 'flex-1')} onClick={() => surface.openThread(t.id)} data-mark={t.mark ?? ''}>
         <TitleMk mark={t.mark} small className={cn(MARK, !(t.under || t.line) && 'self-center')} />
         <span className="min-w-0 flex-1">
           <span className={cn('block truncate', t.unread && 'font-semibold', t.done && 'text-muted-foreground')}>{t.title}</span>
@@ -314,7 +325,7 @@ function Child({ t, end }: { t: ThreadView; end?: ReactNode }) {
             <span className="text-muted-foreground block truncate text-xs">{t.under || t.line}</span>
           )}
         </span>
-      </button>
+      </Pressable>
       {end}
     </span>
   )
@@ -327,7 +338,7 @@ function Need({ r, here }: { r: derive.NeedsYouRow; here: string }) {
   const text =
     r.what ?? (ask ? askLine(ask) : r.kind === 'failure' ? (s && failureLine(s)) || 'It stopped with an error' : 'Needs you')
   return (
-    <button
+    <Pressable
       type="button"
       className={ROW}
       onClick={() => surface.openThread(r.threadId, { at: r.atSeq, call: r.atCall })}
@@ -343,7 +354,7 @@ function Need({ r, here }: { r: derive.NeedsYouRow; here: string }) {
           <span className="text-muted-foreground block truncate text-xs">{s?.title || 'New thread'}</span>
         )}
       </span>
-    </button>
+    </Pressable>
   )
 }
 
@@ -351,33 +362,33 @@ function Need({ r, here }: { r: derive.NeedsYouRow; here: string }) {
 // (merged, closed) or hidden from this page is dimmed, so what is still open reads first.
 function Made({ m: { result: r, from, visible }, page }: { m: SideOf['made'][number]; page: string }) {
   const surface = useSurface()
-  const phone = useIsPhone()
   // Which pull request it is, "opencomputer #1490", unless the title already says so.
   const detail = [from, r.title ? pullRef(r) : null, resultDetail(r)].filter(Boolean).join(' · ')
   const label = visible ? 'Hide from this page' : 'Show on this page'
   const over = !visible || (r.type === 'pr' && (r.state === 'merged' || r.state === 'closed'))
   return (
     <span className="group/row flex min-w-0 items-center gap-1">
-      <button type="button" className={cn(ROW, 'flex-1')} onClick={() => surface.openResult(r)}>
+      <Pressable type="button" className={cn(ROW, 'flex-1')} onClick={() => surface.openResult(r)}>
         <ResultIcon result={r} />
         <span className="min-w-0 flex-1">
           <span className={cn('block truncate', over && 'text-muted-foreground')}>{resultTitle(r)}</span>
           {detail && <span className="text-muted-foreground block truncate text-xs">{detail}</span>}
         </span>
-      </button>
+      </Pressable>
       <Tip label={label}>
         <Button
           variant="ghost"
           size="icon-xs"
           // A phone has no hover to show it, and a button no one sees is one tapped by mistake.
-          className={cn('text-faint', visible && 'opacity-0 group-hover/row:opacity-100 focus-visible:opacity-100 phone:hidden')}
+          tone="faint"
+        className={cn(visible && 'opacity-0 group-hover/row:opacity-100 focus-visible:opacity-100 phone:hidden')}
           aria-label={label}
           onClick={() => surface.setVisible(page, r.id, !visible)}
         >
           {visible ? I.hide : I.show}
         </Button>
       </Tip>
-      <MergeButton result={r} variant={phone ? 'ghost' : undefined} className={phone ? cn(ACT, LEAD) : undefined} />
+      <MergeButton result={r} phone="act" />
     </span>
   )
 }

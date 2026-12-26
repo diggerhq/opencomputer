@@ -1,3 +1,4 @@
+import { Pressable } from '@/components/ui/pressable'
 import { useState } from 'react'
 import {
   Activity,
@@ -117,7 +118,7 @@ function ResourceList({ values: items }: { values: string[] }) {
       {items.map((item) => (
         <span
           key={item}
-          className="bg-muted rounded px-1.5 py-1 font-mono text-[10px]"
+          className="bg-muted text-3xs rounded px-1.5 py-1 font-mono"
         >
           {item}
         </span>
@@ -232,7 +233,7 @@ export function DebugInspector({
         <p className="text-xs font-semibold tracking-wide uppercase">
           Debug inspector
         </p>
-        <p className="text-muted-foreground mt-1 truncate font-mono text-[10px]">
+        <p className="text-muted-foreground text-3xs mt-1 truncate font-mono">
           {deploymentId ?? 'Deployment is selected when the session starts'}
         </p>
       </div>
@@ -246,24 +247,24 @@ export function DebugInspector({
         ) : (
           <>
             <div className="space-y-2">
-              <p className="text-muted-foreground text-[10px] font-semibold tracking-wide uppercase">
+              <p className="text-muted-foreground text-3xs font-semibold tracking-wide uppercase">
                 Renders
               </p>
               <div className="flex flex-wrap gap-1.5">
                 {renders.map(({ render }, index) => (
-                  <button
+                  <Pressable
                     key={render.renderId}
                     type="button"
                     onClick={() => setSelectedId(render.renderId)}
                     className={cn(
-                      'rounded border px-2 py-1 font-mono text-[10px]',
+                      'text-3xs rounded border px-2 py-1 font-mono',
                       render.renderId === selected.render.renderId
                         ? 'border-foreground bg-foreground text-background'
                         : 'bg-background hover:bg-muted',
                     )}
                   >
                     Render {index + 1}
-                  </button>
+                  </Pressable>
                 ))}
               </div>
             </div>
@@ -271,7 +272,7 @@ export function DebugInspector({
             <div className="bg-background grid grid-cols-2 gap-3 rounded-md border p-3 text-xs">
               <div>
                 <p className="text-muted-foreground">Requested model</p>
-                <p className="mt-1 font-mono text-[10px] break-all">
+                <p className="text-3xs mt-1 font-mono break-all">
                   {route?.requested
                     ? `${route.requested.provider}/${route.requested.model}`
                     : selected.render.model
@@ -281,7 +282,7 @@ export function DebugInspector({
               </div>
               <div>
                 <p className="text-muted-foreground">Effective model</p>
-                <p className="mt-1 font-mono text-[10px] break-all">
+                <p className="text-3xs mt-1 font-mono break-all">
                   {route?.effective
                     ? `${route.effective.provider}/${route.effective.model}`
                     : 'Not resolved yet'}
@@ -289,11 +290,11 @@ export function DebugInspector({
               </div>
               <div>
                 <p className="text-muted-foreground">Access</p>
-                <p className="mt-1 text-[10px]">{accessLabel}</p>
+                <p className="text-3xs mt-1">{accessLabel}</p>
               </div>
               <div>
                 <p className="text-muted-foreground">Route</p>
-                <p className="mt-1 text-[10px]">
+                <p className="text-3xs mt-1">
                   {route?.source
                     ? `${route.source.replace(/_/g, ' ')}${route.routeRevision ? ` · r${route.routeRevision}` : ''}`
                     : route?.routeId
@@ -307,7 +308,7 @@ export function DebugInspector({
               </div>
               <div>
                 <p className="text-muted-foreground">Rendered</p>
-                <p className="mt-1 text-[10px]">
+                <p className="text-3xs mt-1">
                   {new Date(selected.render.renderedAt).toLocaleTimeString()}
                 </p>
               </div>
@@ -347,7 +348,7 @@ export function DebugInspector({
                   <div className="space-y-2">
                     {selected.render.tools.map((tool) => (
                       <div key={tool.name}>
-                        <p className="font-mono text-[10px]">{tool.name}</p>
+                        <p className="text-3xs font-mono">{tool.name}</p>
                         <p className="text-muted-foreground mt-0.5 text-xs leading-5">
                           {tool.description || 'No description'}
                         </p>
@@ -359,19 +360,19 @@ export function DebugInspector({
                 )}
               </div>
               <div>
-                <p className="text-muted-foreground mb-1.5 text-[10px] uppercase">
+                <p className="text-muted-foreground text-3xs mb-1.5 uppercase">
                   Connections
                 </p>
                 <ResourceList values={selected.render.requiredConnections} />
               </div>
               <div>
-                <p className="text-muted-foreground mb-1.5 text-[10px] uppercase">
+                <p className="text-muted-foreground text-3xs mb-1.5 uppercase">
                   MCP servers
                 </p>
                 <ResourceList values={selected.render.enabledMcpServers} />
               </div>
               <div>
-                <p className="text-muted-foreground mb-1.5 text-[10px] uppercase">
+                <p className="text-muted-foreground text-3xs mb-1.5 uppercase">
                   Skills
                 </p>
                 <ResourceList values={[]} />

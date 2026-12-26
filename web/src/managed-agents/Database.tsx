@@ -13,6 +13,7 @@ import {
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+import { Pressable } from '@/components/ui/pressable'
 import {
   Table,
   TableBody,
@@ -235,7 +236,7 @@ export function ManagedProjectDatabase({
                   </div>
                 ) : applicationTables.length ? (
                   applicationTables.map((table) => (
-                    <button
+                    <Pressable
                       key={table.name}
                       type="button"
                       className={cn(
@@ -250,7 +251,7 @@ export function ManagedProjectDatabase({
                       }}
                     >
                       {table.name}
-                    </button>
+                    </Pressable>
                   ))
                 ) : (
                   <p className="text-muted-foreground py-2 text-sm">

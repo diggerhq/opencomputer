@@ -24,17 +24,23 @@ import { placeRefusal } from "./placement.js";
 import { readSession, threadOfTrack, type SessionRec } from "./records.js";
 import { emptySummary } from "./summary.js";
 import { titleFrom } from "./title.js";
-import { transact, type Tx } from "./tx.js";
-import { connect, connectNew, surfacesOf } from "./surfaces.js";
+import { transact, type NewSession, type Tx } from "./tx.js";
+import { startThread } from "./start-thread.js";
+import { connect, surfacesOf } from "./surfaces.js";
 import type { SurfaceSpec } from "../../ids/surface-ids.js";
 import { isMember, ownsSession, reach, seesSession, visible } from "./who-may.js";
 
 export const refusal = (code: string, status: number, message?: string, more: Record<string, unknown> = {}): Refusal => ({ ...more, ok: false, code, status, ...(message ? { message } : {}) });
 const notFound = (): Refusal => refusal("session_not_found", 404, "No such session.");
 
-/** The API's `Session` of a stored row: the feed's row less what only the feed carries; with `p`, whether it may change `access`. */
+/**
+ * The API's `Session` of a stored row: the feed's row less what only the feed carries, its thread as `parent` and
+ * the schedule's run it is as `run`; with `p`, whether it may change `access`. `parentSession` stays, for a runner
+ * that reads it.
+ */
 export function apiSession(sql: Sql, s: SessionRec, p?: Principal): SessionRow {
-  const { kind: _kind, version: _version, audience: _audience, ...session } = sessionRow(sql, s);
+  const { kind: _kind, version: _version, audience: _audience, runOf, ...row } = sessionRow(sql, s);
+  const session = { ...row, parent: s.parent_session, run: runOf };
   return (p ? { ...session, canManageAccess: managesAccess(p, s) } : session) as unknown as SessionRow;
 }
 
@@ -44,6 +50,8 @@ export function seen(sql: Sql, p: Principal): void {
   if (meta.org === null && p.org) sql.exec("UPDATE meta SET org = ? WHERE k = 1", p.org);
   // A Slack principal never says whether its member is an admin: it neither makes nor unmakes one.
   if (p.kind !== "member" || !p.subject.startsWith("usr_") || p.via === "slack") return;
+  // Back in the organization: what they own may run again (schedule-turns.ts).
+  sql.exec("DELETE FROM departed WHERE member = ?", p.subject);
   const admins = parse<string[]>(meta.admins, []);
   if (p.admin === admins.includes(p.subject)) return;
   const next = p.admin ? [...admins, p.subject] : admins.filter((a) => a !== p.subject);
@@ -102,7 +110,7 @@ function setAccess(tx: Tx, s: SessionRec, wanted: SessionAccess): void {
   tx.sql.exec("UPDATE session SET writers = ? WHERE id = ?", JSON.stringify(rows.writers), s.id);
   tx.stamp("session", s.id);
   if (rows.audience !== s.audience) {
-    const moves: [FeedTable, string][] = [["session", "id"], ["result", "session_id"], ["op", "session_id"], ["proposal", "target"], ["need", "session_id"], ["note", "session_id"], ["highlight", "session_id"], ["arrangement", "session_id"]];
+    const moves: [FeedTable, string][] = [["session", "id"], ["result", "session_id"], ["op", "session_id"], ["proposal", "target"], ["need", "session_id"], ["note", "session_id"], ["highlight", "session_id"], ["arrangement", "session_id"], ["schedule", "session_id"]];
     for (const [table, column] of moves) {
       const keys = FEED_TABLES[table] as readonly string[];
       const key = keys[keys.length - 1]!;
@@ -248,7 +256,7 @@ export function createSession(
       rows = accessRows(owner, { mode: wanted.mode, people: wanted.people.filter((m) => m !== owner) });
     }
     const summary = emptySummary({ model: body.model, effort: body.effort, mode: body.mode, speed: body.speed }, body.title === undefined && body.input ? titleFrom(body.input) : null);
-    tx.addSession({
+    const made: NewSession = {
       id,
       owner,
       ownerName: person.name,
@@ -265,17 +273,8 @@ export function createSession(
       createHash: hash,
       audience: rows.audience,
       parentSession: parent?.id ?? null,
-    });
-    connectNew(tx, id, surfaces);
-
-    // The first turn, owed with the session and from its creator: one turn whoever retries (spec 40.1).
-    tx.start(id, { harness: body.harness, trace: body.trace, firstInput: body.input, turnId: body.turnId, as: p, attachments: body.attachments });
-    tx.sendAccess(id);
-    // Its own group: a usage report that keeps failing must not hold the session's later owed calls (an
-    // answer's turn, an interrupt), which run in order within the session's group.
-    tx.owe({ group: `usage:${id}`, call: "usage.created", body: { sessionId: id, createdAt: now } });
-    // The thread it is under may now be told by this one (design 026 5.6).
-    if (parent) tx.sendAccess(parent.id);
+    };
+    startThread(tx, made, { harness: body.harness, trace: body.trace, firstInput: body.input, turnId: body.turnId, as: p, attachments: body.attachments }, surfaces);
     if (starter?.slack_thread_key) tx.owe({ group: id, call: "Slack.announce", body: { sessionId: id, parent: starter.id, brief: (body.input ?? "").slice(0, 280) } });
     return { ok: true, session: apiSession(sql, readSession(sql, id)!, p), place: null, duplicate: false };
   });

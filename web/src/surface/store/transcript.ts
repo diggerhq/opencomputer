@@ -20,6 +20,8 @@ export type Item =
       text: string
       author: string | null
       via?: string
+      // A schedule's instruction (design 027), which its run began with: no person's message.
+      run?: string
       at: string
       state?: Delivery
       reason?: string
@@ -192,8 +194,10 @@ export function buildTranscript(events: readonly ApiEvent[], me?: string, open?:
     switch (e.type) {
       case 'message.received': {
         // Input the platform writes is not drawn as a message (R15).
-        if (e.actor?.via === 'platform' || e.actor?.id === 'platform') break
-        const said = withoutSlackHeader(str(d.input)) ?? ''
+        // A schedule's run is: the person wrote its words.
+        const run = str(d.runId) ?? undefined
+        if (!run && (e.actor?.via === 'platform' || e.actor?.id === 'platform')) break
+        const said = run ? (str(d.input) ?? '') : (withoutSlackHeader(str(d.input)) ?? '')
         const text = answered?.get(said) ?? said
         // The event's own array is kept: an unchanged item compares equal by field.
         const attachments = Array.isArray(d.attachments) && d.attachments.length ? (d.attachments as ItemAttachment[]) : undefined
@@ -208,9 +212,10 @@ export function buildTranscript(events: readonly ApiEvent[], me?: string, open?:
             kind: 'user',
             key: messageKey(e),
             text,
-            author: name && name !== e.actor?.id && e.actor?.id !== me ? name : null,
+            author: !run && name && name !== e.actor?.id && e.actor?.id !== me ? name : null,
             via: e.actor?.via && VIA[e.actor.via],
             at: e.createdAt,
+            ...(run && { run }),
             ...(attachments && { attachments }),
           }
           const delivery = str(d.delivery)
@@ -501,9 +506,14 @@ export function unsent(
   }
   for (const i of inbox) {
     if (i.kind !== 'turn' || mine.has(i.id) || !i.text) continue
-    if (i.by.startsWith('agent:') || i.by === 'platform') continue
     const reason = i.error ? sayFailure({ code: i.error, reason: i.message ?? '' }) : undefined
     const fix: Fix | undefined = i.error && OUT_OF_CREDITS.has(i.error) ? 'credits' : undefined
+    if (i.by.startsWith('agent:') || i.by === 'platform') {
+      // An agent's or the platform's turn refused is not sent again, so it says so here. Only one refused
+      // for credits also makes the thread need the person (derive.ts `refusalIsTheirs`, work 207).
+      if (i.error) out.push({ kind: 'line', key: `${i.id}:refused`, text: `A message from ${i.by === 'platform' ? 'OpenComputer' : 'an agent'} was not taken on · ${reason}`, tone: 'error', at: i.at, fix })
+      continue
+    }
     // Already drawn as received (a Slack message is, before admission): say
     // under it that the agent never took it on, or nothing would (work 164).
     if (seen.has(i.id)) {

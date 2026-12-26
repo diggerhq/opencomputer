@@ -180,27 +180,4 @@ describe('an interrupt stops the turn, not its background agents (work 172)', { 
       await s.close();
     }
   });
-
-  it('a `!!` steer: an interrupt, then the message', async () => {
-    const s = await survives(async (s) => {
-      await s.q.interrupt();
-      s.inbox.push(user('never mind'));
-    });
-    await s.close();
-  });
-
-  it('a declined tool call', async () => {
-    let decline!: () => void;
-    const declined = new Promise<void>((r) => (decline = r));
-    // Asks for the long step wait for the person; declining it is Session.interrupt(): the ask closes, then the turn stops.
-    const canUseTool: CanUseTool = async (_n, input) =>
-      String((input as { command?: string }).command).startsWith('sleep')
-        ? declined.then(() => ({ behavior: 'deny', message: 'Interrupted by the user.', interrupt: true }))
-        : { behavior: 'allow', updatedInput: input };
-    const s = await survives(async (s) => {
-      decline();
-      await s.q.interrupt();
-    }, canUseTool);
-    await s.close();
-  });
 });

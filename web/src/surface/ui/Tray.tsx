@@ -1,6 +1,7 @@
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { ResultRow } from '@opencomputer/sdk/computer'
 import { Button } from '@/components/ui/button'
+import { Pressable } from '@/components/ui/pressable'
 import { Kbd } from '@/components/ui/kbd'
 import { cn } from '@/lib/utils'
 import { useS, useSurface } from '../hooks'
@@ -12,9 +13,8 @@ import { threadView, type ThreadView } from '../store/views'
 import { ago } from './day-label'
 import { I } from './icons'
 import { resultState, threadState, type Tone } from './live-state'
-import { Choice } from './Choice'
 import { TRAY } from './pane-classes'
-import { once } from './press'
+import { once, usePress } from './press'
 import { Rich } from './Rich'
 import { headline } from '../store/approval'
 import { ApprovalBrief } from './ApprovalDetail'
@@ -61,9 +61,9 @@ function Link({ href, children, className }: { href: string; children: ReactNode
   const { open } = useLinked(href)
   if (!open) return <>{children}</>
   return (
-    <button type="button" className={cn(LINK, className)} onClick={open}>
+    <Pressable type="button" className={cn(LINK, className)} onClick={open}>
       {children}
-    </button>
+    </Pressable>
   )
 }
 
@@ -187,11 +187,12 @@ const KEY = 'phone:hidden pointer-coarse:hidden'
 
 function MergeAct({ pull }: { pull: ResultRow }) {
   const merge = useMerge()
+  const press = usePress()
   return (
-    <Choice lead onClick={() => merge(pull)}>
+    <Button size="choice" variant="secondary" onClick={() => press(() => merge(pull))}>
       Merge #{pullNumber(pull)}
       <Kbd className={KEY}>⌘⇧M</Kbd>
-    </Choice>
+    </Button>
   )
 }
 
@@ -200,6 +201,7 @@ function Step({ step, thread, onTurn, inset }: { step: NextStep; thread: ThreadV
   const phone = useIsPhone()
   // A phone's answer waits a moment for its Undo.
   const answer = useAnswerNeed()
+  const press = usePress()
   const mine = useS((s) => s.me === thread.session.owner.id)
   const dismiss = (needId: string) => {
     const go = (e: React.MouseEvent) => {
@@ -210,7 +212,8 @@ function Step({ step, thread, onTurn, inset }: { step: NextStep; thread: ThreadV
     return mine && (
       <Button
         variant="ghost"
-        className="text-faint hover:text-foreground text-meta h-8 px-2 font-normal pointer-coarse:min-h-11"
+        size="meta"
+        tone="faint"
         aria-label="Dismiss question"
         onClick={phone ? (e) => once(() => go(e)) : go}
       >
@@ -234,21 +237,24 @@ function Step({ step, thread, onTurn, inset }: { step: NextStep; thread: ThreadV
     acts = (
       <>
         {(need.options ?? []).map((o, i) => (
-          <Choice
+          <Button
             key={`${need.id}:${i}`}
-            lead={need.recommend === i}
+            size="choice"
+            variant={need.recommend === i ? 'secondary' : 'outline'}
             title={o.then ?? undefined}
-            onClick={() => (phone ? answer(need, { option: i }) : surface.answerNeed(need.id, { option: i }))}
+            onClick={() => press(() => (phone ? answer(need, { option: i }) : surface.answerNeed(need.id, { option: i })))}
           >
             {o.label}
-          </Choice>
+          </Button>
         ))}
         <div className="flex items-center empty:hidden">
           {of > 1 && (
             <Tip label="Next question">
               <Button
                 variant="ghost"
-                className="text-faint text-meta h-8 gap-0.5 px-2 font-normal tabular-nums pointer-coarse:min-h-11"
+                size="meta"
+                tone="faint"
+                className="gap-0.5 tabular-nums"
                 aria-label={`Question ${at + 1} of ${of}. Show the next`}
                 onClick={() => onTurn(thread.needs[(at + 1) % of].id)}
               >
@@ -266,28 +272,28 @@ function Step({ step, thread, onTurn, inset }: { step: NextStep; thread: ThreadV
     ask = <Rich text={p.what ?? (p.type === 'move' ? 'This belongs with other work.' : 'A suggestion.')} />
     acts = (
       <>
-        <Choice lead onClick={() => surface.accept(p.id)}>
+        <Button size="choice" variant="secondary" onClick={() => press(() => surface.accept(p.id))}>
           {p.type === 'move' ? 'Move' : 'Accept'}
-        </Choice>
-        <Choice onClick={() => surface.dismissProposal(p.id)}>
+        </Button>
+        <Button size="choice" variant="outline" onClick={() => press(() => surface.dismissProposal(p.id))}>
           {p.type === 'move' ? 'Leave it' : 'Dismiss'}
-        </Choice>
+        </Button>
       </>
     )
   } else if (step.kind === 'merge') {
     acts = (
       <>
         <MergeAct pull={step.pull} />
-        <Choice onClick={() => surface.openResult(step.pull)}>
+        <Button size="choice" variant="outline" onClick={() => press(() => surface.openResult(step.pull))}>
           Review changes<Kbd className={KEY}>Space</Kbd>
-        </Choice>
+        </Button>
       </>
     )
   } else {
     acts = step.replies.map((r) => (
-      <Choice key={r} onClick={() => surface.send(thread.id, r)}>
+      <Button size="choice" variant="outline" key={r} onClick={() => press(() => surface.send(thread.id, r))}>
         {r}
-      </Choice>
+      </Button>
     ))
   }
   if (refused) more = `Not merged: ${refused}`
@@ -332,6 +338,7 @@ export function Tray({ thread, step: next, onTurn, onDone }: {
   const page = thread.session.page
   // On a phone a question, or a call to allow, stands alone and whole: it is what the person is here to answer.
   const phone = useIsPhone()
+  const press = usePress()
   const alone = phone && (next?.kind === 'need' || next?.kind === 'approval')
   const chosen = useS((s) => !!s.summaryFolded[thread.id])
   const [asked, setAsked] = useState(false)
@@ -370,7 +377,7 @@ export function Tray({ thread, step: next, onTurn, onDone }: {
   if (folded && line)
     return (
       <section aria-label="Where it stands" className={frame} data-tray="folded">
-        <button
+        <Pressable
           ref={control}
           type="button"
           aria-expanded={false}
@@ -383,7 +390,7 @@ export function Tray({ thread, step: next, onTurn, onDone }: {
             {plain(line.replace(/\s*\n\s*/g, ' '))}
           </span>
           <span aria-hidden className="text-faint rotate-180">{I.chev}</span>
-        </button>
+        </Pressable>
       </section>
     )
 
@@ -401,7 +408,7 @@ export function Tray({ thread, step: next, onTurn, onDone }: {
               ))}
             </div>
             {blocks.length > 1 && (
-              <button
+              <Pressable
                 type="button"
                 aria-expanded={all}
                 aria-controls={id}
@@ -409,7 +416,7 @@ export function Tray({ thread, step: next, onTurn, onDone }: {
                 onClick={() => setAll(!all)}
               >
                 {all ? 'Show less' : 'Show all'}
-              </button>
+              </Pressable>
             )}
             {(behind !== null || agedSummary(thread.session)) && (
               <p className="text-faint text-meta mt-2">
@@ -421,9 +428,9 @@ export function Tray({ thread, step: next, onTurn, onDone }: {
         {step && <Step step={step} thread={thread} onTurn={onTurn} inset={!blocks.length && !alone} />}
         {!step && onDone && (
           <div className="flex items-center gap-2.5">
-            <Choice lead onClick={onDone}>
+            <Button size="choice" variant="secondary" onClick={() => press(onDone)}>
               Done
-            </Choice>
+            </Button>
             <span className="text-faint text-meta">Looks finished</span>
           </div>
         )}
@@ -434,7 +441,8 @@ export function Tray({ thread, step: next, onTurn, onDone }: {
             ref={control}
             variant="ghost"
             size="icon-sm"
-            className="text-faint hover:text-foreground absolute top-3.5 right-2 aria-expanded:not-hover:bg-transparent aria-expanded:not-hover:text-faint after:absolute pointer-coarse:after:-inset-2"
+            tone="faint"
+            className="absolute top-3.5 right-2 aria-expanded:not-hover:bg-transparent aria-expanded:not-hover:text-faint after:absolute pointer-coarse:after:-inset-2"
             aria-label="Collapse"
             aria-expanded
             onClick={fold(true)}

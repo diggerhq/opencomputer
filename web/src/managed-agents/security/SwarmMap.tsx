@@ -268,7 +268,7 @@ export function SwarmMap({
       style={{ background: PALETTE.bg }}
     >
       <canvas ref={canvasRef} className="block w-full" />
-      <div className="flex flex-wrap items-center gap-x-4 gap-y-1 border-t border-white/10 px-4 py-2 font-mono text-[11px]">
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-1 border-t border-white/10 px-4 py-2 font-mono text-2xs">
         <LegendDot color={PALETTE.orange} label={`${counts.pending} running`} />
         <LegendDot color={PALETTE.red} label={`${counts.exposed} exposed`} />
         <LegendDot color={PALETTE.amber} label={`${counts['needs-review']} review`} />

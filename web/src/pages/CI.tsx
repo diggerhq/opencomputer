@@ -154,7 +154,7 @@ function CiUpgrade({ usagePlan }: { usagePlan: UsagePlanId | undefined }) {
             your agents.
           </p>
         </div>
-        <pre className="bg-muted/60 overflow-x-auto rounded-md border font-mono text-[13px] leading-6">
+        <pre className="bg-muted/60 text-meta overflow-x-auto rounded-md border font-mono leading-6">
           <code className="block px-4 py-2">
             <span className="block text-red-600 dark:text-red-400">
               - runs-on: ubuntu-latest

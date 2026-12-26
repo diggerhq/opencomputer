@@ -81,7 +81,7 @@ export function Composer({
     <Button
       size="icon-sm"
       variant={ready ? 'default' : 'secondary'}
-      className="rounded-full"
+      shape="pill"
       aria-label="Send"
       title={failed ? 'Remove the failed file to send' : 'Send (Enter)'}
       disabled={!ready}
@@ -159,8 +159,7 @@ export function Composer({
           <Tip label={ids.length ? 'Files cannot go elsewhere yet' : 'Not for this thread: a model picks one, or starts one'}>
             <Button
               variant="ghost"
-              size="sm"
-              className="text-muted-foreground h-7 px-2 text-xs font-normal"
+              size="xs"
               disabled={!ready || ids.length > 0}
               onClick={goElsewhere}
             >

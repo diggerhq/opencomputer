@@ -19,7 +19,7 @@ export const MAX_ATTACHMENT_BYTES = 2_048;
 export const MAX_FRAME_BYTES = 64_000;
 export const REVALIDATE_MS = 5 * 60_000;
 /** Feed kinds a principal without `work:read` may subscribe to (section 18.4). */
-export const CORE_KINDS = ["session", "machine"];
+export const CORE_KINDS = ["session", "machine", "schedule"];
 
 export const CLOSE_UNAUTHENTICATED = 4001;
 export const CLOSE_FORBIDDEN = 4003;

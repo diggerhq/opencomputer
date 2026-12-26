@@ -8,6 +8,7 @@ import {
 } from 'react'
 import { PaintMark } from '@/components/page-marks'
 import { Button } from '@/components/ui/button'
+import { Pressable } from '@/components/ui/pressable'
 import { Kbd } from '@/components/ui/kbd'
 import { TooltipProvider } from '@/components/ui/tooltip'
 import { useTheme } from '@/hooks/useTheme'
@@ -31,6 +32,7 @@ import { AppUpdatePill } from './ui/AppUpdatePill'
 import { DesktopApp } from './ui/DesktopApp'
 import { Palette } from './ui/Palette'
 import { Home } from './ui/Home'
+import { Scheduled } from './ui/Scheduled'
 import { HomeAndNew } from './ui/HomeAndNew'
 import { ThreadPane } from './ui/ThreadPane'
 import { PhoneApp, PhoneFrame } from './phone/PhoneApp'
@@ -52,7 +54,7 @@ const OVER =
 function SearchButton({ short, className }: { short?: boolean; className?: string }) {
   const surface = useSurface()
   const button = (
-    <button
+    <Pressable
       type="button"
       className={cn(
         OVER,
@@ -70,7 +72,7 @@ function SearchButton({ short, className }: { short?: boolean; className?: strin
           <Kbd className="text-faint min-w-0 bg-transparent px-0 shadow-none">⌘K</Kbd>
         </>
       )}
-    </button>
+    </Pressable>
   )
   return short ? <Tip label={<>Search <Kbd>⌘K</Kbd></>}>{button}</Tip> : button
 }
@@ -105,7 +107,7 @@ function Shell({
     document.title = `${needsYou ? '● ' : ''}OpenComputer`
   }, [needsYou])
 
-  const home = !loc.thread
+  const home = !loc.thread && !loc.scheduled
   const me = surface.host.name ?? ''
   const web = surface.host.platform === 'web'
 
@@ -206,7 +208,6 @@ function Shell({
                     <Button
                       variant="ghost"
                       size="icon-sm"
-                      className="text-muted-foreground"
                       aria-label="Inspect"
                       onClick={() => surface.host.inspect?.(loc.thread)}
                     >
@@ -218,7 +219,6 @@ function Shell({
                   <Button
                     variant="ghost"
                     size="icon-sm"
-                    className="text-muted-foreground"
                     aria-label="Theme"
                     onClick={() => setDark(!dark)}
                   >
@@ -235,7 +235,6 @@ function Shell({
                   <Button
                     variant="ghost"
                     size="icon-sm"
-                    className="text-muted-foreground"
                     aria-label="Shortcuts"
                     onClick={() => surface.setKeysSheet(true)}
                   >
@@ -247,7 +246,6 @@ function Shell({
                     <Button
                       variant="ghost"
                       size="icon-sm"
-                      className="text-muted-foreground"
                       aria-label="Sign out"
                       onClick={() => surface.host.signOut?.()}
                     >
@@ -259,7 +257,7 @@ function Shell({
             </aside>
             <main
               className="relative flex min-w-0 flex-1"
-              data-mode={home ? 'home' : 'thread'}
+              data-mode={home ? 'home' : loc.thread ? 'thread' : 'scheduled'}
             >
               <section
                 className="@container flex min-w-0 flex-1 flex-col overflow-hidden"
@@ -269,6 +267,7 @@ function Shell({
                   <ThreadPane key={loc.thread} sid={loc.thread} />
                 )}
                 {ready && home && <Home />}
+                {ready && !loc.thread && loc.scheduled && <Scheduled />}
               </section>
               {loc.result && (
                 <Suspense fallback={null}>

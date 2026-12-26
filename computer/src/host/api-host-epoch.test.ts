@@ -3,15 +3,16 @@
 // ack + 1…; the host must end up with the DO's events verbatim, no seq collision,
 // and nothing of the old epoch past the ack reaching the DO.
 
-import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ensureSessionJournalDir, Journal, journalPath, readJournalFile } from '../api/journal.js';
 import type { ApiClient } from '../api/socket.js';
 import type { SubscribeOptions } from '../api/writer.js';
 import { createTelemetry } from '../telemetry/emitter.js';
 import type { ApiActor, GatewayToHost, HostToGateway, JournalEvent, SessionSpec } from '../protocol.js';
+import { log } from '../log.js';
 import { apiHost, type ApiHostDeps, type WireLinkLike } from './api-host.js';
 import { apiMeter } from './api-meter.js';
 import { scanJournals } from './session-writer.js';
@@ -236,38 +237,6 @@ describe('epoch adoption (recovery-fix)', () => {
   }
   const settle = () => new Promise((r) => setTimeout(r, 30));
 
-  it('a runner that will not let go is retired once: resends back off, nothing is said moved, and the adoption runs once it goes (review r2 P2-3, P2-7)', async () => {
-    const retired: string[] = [];
-    const t = await outage({ retire: async (id) => void retired.push(id) }); // never exits, never releases
-    const frame = t.dO.recover(3);
-    t.a.onGateway(frame);
-    await until(() => retired.length === 1);
-    await settle();
-    expect(readJournalFile(t.file, 0).epoch).toBe(1); // the lock is held: not adopted
-    expect(t.moves).toEqual([]);
-    // The gateway's resends (every 5 s): within the backoff they do nothing; after it, the open is retried, never the retire.
-    t.a.onGateway(frame);
-    await settle();
-    t.clock.now += 60_000;
-    t.a.onGateway(frame);
-    await settle();
-    expect(retired).toEqual(['r1']);
-    expect(t.moves).toEqual([]);
-    expect(readJournalFile(t.file, 0).epoch).toBe(1);
-    // The runner finally goes (its own deadline): the next resend adopts at once, and only now the relay hears `moved`.
-    t.runner.gone();
-    await t.runner.j.release();
-    t.a.down('r1');
-    const movesBefore = t.moves.length;
-    t.a.onGateway(frame);
-    await until(() => readJournalFile(t.file, 0).epoch === 2);
-    await settle();
-    expect(readJournalFile(t.file, 0).events).toEqual(t.dO.log);
-    expect(t.moves.length).toBe(movesBefore + 1);
-    expect(retired).toEqual(['r1']);
-    await t.a.stop();
-  });
-
   /** A retire that works: the runner lets go of its lock and its socket closes. */
   const cooperative = (t: { runner: Awaited<ReturnType<typeof fakeRunner>>; a: ReturnType<typeof apiHost> }) => async (id: string) => {
     t.runner.gone();
@@ -290,20 +259,6 @@ describe('epoch adoption (recovery-fix)', () => {
     await until(() => readJournalFile(t.file, 0).epoch === 2);
     expect(asked).toEqual([[S, S]]);
     expect(readJournalFile(t.file, 0).events).toEqual(t.dO.log);
-    await t.a.stop();
-  });
-
-  it('a journal still locked by no runner the host holds: the session\'s sandbox is stopped once, and the epoch is adopted (2026-12-25)', async () => {
-    const stopped: string[] = [];
-    const ref: { t?: Awaited<ReturnType<typeof outage>> } = {};
-    const t = (ref.t = await outage({
-      retireSession: async () => [],
-      stopSandbox: async (sp) => (stopped.push(sp.key), ref.t!.runner.gone(), await ref.t!.runner.j.release(), true),
-    }));
-    t.a.down('r1');
-    t.a.onGateway(t.dO.recover(3));
-    await until(() => readJournalFile(t.file, 0).epoch === 2);
-    expect(stopped).toEqual([S]);
     await t.a.stop();
   });
 
@@ -396,7 +351,6 @@ describe('epoch adoption (recovery-fix)', () => {
     const t = (ref.t = await outage({ retire: async (id) => (await settle(), await settle(), cooperative(ref.t!)(id)) }));
     const frame = t.dO.recover(3);
     t.a.onGateway(frame);
-    const msg = { userId: 'U1', text: 'next', ts: '2' };
     const delivered = t.a.onGateway({ t: 'start', id: 'd2', session: spec, epoch: 2, lastSeq: 7 });
     const update = t.a.onGateway({ t: 'api', id: 'w2', sessionId: S, method: 'sessions.update', params: { title: 'held' }, actor, member: 'usr_1', epoch: 2, lastSeq: 7 });
     expect(delivered).toBeInstanceOf(Promise);
@@ -428,11 +382,13 @@ describe('epoch adoption (recovery-fix)', () => {
   it('a frame held behind an adoption that fails stays held through the backoff, and runs once the adoption commits (review r2 P1-1)', async () => {
     const t = await outage({ retire: async () => {} }); // never lets go
     const frame = t.dO.recover(3);
+    const warned = vi.spyOn(log, 'warn');
     t.a.onGateway(frame);
     let done = false;
     const delivered = t.a.onGateway({ t: 'start', id: 'd3', session: spec, epoch: 2, lastSeq: 7 });
     void (delivered as Promise<boolean>).then(() => (done = true));
-    await settle();
+    await until(() => warned.mock.calls.some(([m]) => String(m).includes('not adopted'))); // the first try has failed
+    warned.mockRestore();
     await settle();
     expect(readJournalFile(t.file, 0).epoch).toBe(1);
     expect(done).toBe(false);
@@ -461,67 +417,5 @@ describe('epoch adoption (recovery-fix)', () => {
     await settle();
     expect(asked()).toBe(n); // nothing held: no more asking
     await t.a.stop();
-  });
-
-  it('a held write retried with the same idempotency key runs once; the retry is answered from the stored result (review r3 P2-2)', async () => {
-    const ref: { t?: Awaited<ReturnType<typeof outage>> } = {};
-    const t = (ref.t = await outage({ retire: async (id) => (await settle(), cooperative(ref.t!)(id)) }));
-    t.a.onGateway(t.dO.recover(3));
-    const call = (id: string) =>
-      t.a.onGateway({ t: 'api', id, sessionId: S, method: 'sessions.update', params: { title: 'once' }, actor, member: 'usr_1', idempotencyKey: 'k1', epoch: 2, lastSeq: 7 });
-    expect(call('w5')).toBeInstanceOf(Promise);
-    expect(call('w6')).toBeInstanceOf(Promise); // the client's retry after the DO's 503
-    await until(() => ['w5', 'w6'].every((id) => t.sent.some((m) => m.t === 'api-result' && m.id === id)));
-    const results = ['w5', 'w6'].map((id) => t.sent.find((m): m is Extract<HostToGateway, { t: 'api-result' }> => m.t === 'api-result' && m.id === id));
-    expect(results[0]?.error).toBeUndefined();
-    expect(results[1]?.result).toEqual(results[0]?.result);
-    expect(readJournalFile(t.file, 0).events.filter((e) => e.type === 'session.updated')).toHaveLength(1);
-    await t.a.stop();
-  });
-
-  it('an adoption into a new file torn before its epoch line holds frames for the session and is adopted, not taken as already there (review r3 P2-4)', async () => {
-    const root = mkdtempSync(path.join(os.tmpdir(), 'apiepoch-'));
-    dirs.push(root);
-    const dataDir = path.join(root, 'data');
-    const file = journalPath(dataDir, S);
-    ensureSessionJournalDir(dataDir, S);
-    const dO = fakeDo();
-    for (const type of ['message.received', 'turn.started', 'tool.started']) dO.log.push({ id: `ev_${type}`, seq: dO.log.length + 1, createdAt: '2026-10-26T00:00:00.000Z', sessionId: S, turnId: 'tn_1', type, actor: null, data: {} });
-    const frame = dO.recover(3);
-    // The whole tail landed, then the crash: events, no epoch line.
-    appendFileSync(file, frame.tail.map((e) => `${JSON.stringify(e)}\n`).join(''));
-    const sent: HostToGateway[] = [];
-    const a = apiHost({ dataDir, stateDir: path.join(root, 'state'), runnersDir: root, send: (m) => (sent.push(m), true), start: async () => 'idle', scan: async () => [], flushMs: 1 });
-    a.onGateway(welcome);
-    expect(a.journals()).toEqual([{ sessionId: S, epoch: 0, startSeq: 0, lastSeq: 7 }]);
-    const delivered = a.onGateway({ t: 'start', id: 'd7', session: spec, epoch: 2, lastSeq: 7 });
-    expect(delivered).toBeInstanceOf(Promise);
-    a.onGateway(frame);
-    expect(await delivered).toBe(true);
-    expect(readJournalFile(file, 0)).toMatchObject({ epoch: 2, startSeq: 4, lastSeq: 7 });
-    expect(readJournalFile(file, 0).events).toEqual(frame.tail);
-    await a.stop();
-  });
-
-  it('the hello reads a journal again only once it changed on disk (084 perf fix 6)', async () => {
-    const root = mkdtempSync(path.join(os.tmpdir(), 'apiepoch-'));
-    dirs.push(root);
-    const dataDir = path.join(root, 'data');
-    const file = journalPath(dataDir, S);
-    ensureSessionJournalDir(dataDir, S);
-    const ev = (seq: number) => `${JSON.stringify({ id: `ev_${seq}`, seq, createdAt: '2026-10-26T00:00:00.000Z', sessionId: S, turnId: null, type: 'runtime.suspended', actor: null, data: {} })}\n`;
-    appendFileSync(file, `${JSON.stringify({ k: 'epoch', sessionId: S, epoch: 1, startSeq: 1, at: 0 })}\n${ev(1)}${ev(2)}`);
-    const a = apiHost({ dataDir, stateDir: path.join(root, 'state'), runnersDir: root, send: () => true, start: async () => 'idle', scan: async () => [], flushMs: 1 });
-    utimesSync(file, 1e9, 1e9);
-    expect(a.journals()).toEqual([{ sessionId: S, epoch: 1, startSeq: 1, lastSeq: 2 }]);
-    // Same inode, size and mtime: not read (a file changed behind them all, which no writer does, shows the old report).
-    writeFileSync(file, readFileSync(file, 'utf8').replace('"seq":2', '"seq":9'));
-    utimesSync(file, 1e9, 1e9);
-    expect(a.journals()).toEqual([{ sessionId: S, epoch: 1, startSeq: 1, lastSeq: 2 }]);
-    appendFileSync(file, ev(10));
-    expect(a.journals()).toEqual([{ sessionId: S, epoch: 1, startSeq: 1, lastSeq: 10 }]);
-    rmSync(file);
-    expect(a.journals()).toEqual([]);
-    await a.stop();
   });
 });

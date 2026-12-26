@@ -18,6 +18,7 @@ import { EmptyState } from '@/components/empty-state'
 import { PageHeader } from '@/components/page-header'
 import { Panel, PanelContent } from '@/components/panel'
 import { Button } from '@/components/ui/button'
+import { Pressable } from '@/components/ui/pressable'
 import { notifyError, notifySuccess } from '@/lib/errors'
 import { cn } from '@/lib/utils'
 import {
@@ -465,7 +466,7 @@ export default function ProjectsHome({ list = false }: { list?: boolean }) {
                     variant="ghost"
                     size="icon"
                     aria-label={`Archive ${project.name}`}
-                    className="text-muted-foreground size-8 shrink-0"
+                    tone="muted"
                     onClick={(event) => {
                       // The whole card is a link; archiving must not navigate.
                       event.preventDefault()
@@ -489,7 +490,7 @@ export default function ProjectsHome({ list = false }: { list?: boolean }) {
             </Panel>
           )
           return selecting ? (
-            <button
+            <Pressable
               key={project.id}
               type="button"
               aria-pressed={isSelected}
@@ -498,7 +499,7 @@ export default function ProjectsHome({ list = false }: { list?: boolean }) {
               className="group focus-visible:ring-ring/50 rounded-lg text-left outline-none focus-visible:ring-3"
             >
               {card}
-            </button>
+            </Pressable>
           ) : (
             <Link
               key={project.id}

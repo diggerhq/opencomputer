@@ -2,6 +2,8 @@ import { useState, type ReactNode } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { derive, type NeedRow } from '@opencomputer/sdk/computer'
 import { Button } from '@/components/ui/button'
+import { Pressable } from '@/components/ui/pressable'
+import { Textarea } from '@/components/ui/textarea'
 import { Select } from '@/components/form'
 import { cn } from '@/lib/utils'
 import { computerQueryKey, getComputer } from '@/managed-agents/computer-api'
@@ -12,7 +14,7 @@ import { useHome, useList, useS, useSurface, useWorkingCount } from '../hooks'
 import { askLine, failureLine, ixOf } from '../store/views'
 import { choices } from './ask-choices'
 import { Composer } from './Composer'
-import { accepts, LIST, meta, since, suggests, usePath } from './home-row'
+import { ASK, accepts, LIST, meta, since, suggests, usePath } from './home-row'
 import { I } from './icons'
 import { InspectLink } from './InspectLink'
 import { TitleMk } from './Mark'
@@ -212,17 +214,17 @@ export function Examples() {
         {surface.host.hotkey && ` From any other app: ${surface.host.hotkey}.`}
       </p>
       {asks.map((ask) => (
-        <button
+        <Pressable
           key={ask}
           type="button"
-          className="border-border bg-card text-foreground hover:bg-muted focus-visible:ring-ring/50 rounded-lg border px-3 py-2.5 text-left text-sm transition-colors outline-none focus-visible:ring-3"
+          className={ASK}
           onClick={() => {
             trackSuggestionUsed(repoConnected)
             surface.setDraft('new', ask)
           }}
         >
           {ask}
-        </button>
+        </Pressable>
       ))}
     </div>
   )
@@ -242,7 +244,7 @@ function Row(props: {
   return (
     <div className="hover:bg-row-hover">
       <div className={ROW}>
-        <button
+        <Pressable
           type="button"
           onClick={props.onOpen}
           className="focus-visible:focus-ring flex min-w-0 flex-1 items-center gap-2.5 rounded-sm text-left outline-none"
@@ -256,14 +258,14 @@ function Row(props: {
               {props.meta}
             </span>
           </span>
-        </button>
+        </Pressable>
         {props.buttons && (
           <span className="flex flex-none items-center gap-1">
             {props.buttons}
           </span>
         )}
         {props.detail && (
-          <button
+          <Pressable
             type="button"
             aria-label={open ? 'Hide details' : 'Show details'}
             aria-expanded={open}
@@ -278,7 +280,7 @@ function Row(props: {
             >
               {I.chevR}
             </span>
-          </button>
+          </Pressable>
         )}
       </div>
       {open && props.detail && (
@@ -320,7 +322,7 @@ function NeedsYou({ r }: { r: derive.NeedsYouRow }) {
               <Button
                 key={c.label}
                 size="xs"
-                variant={c.primary ? 'default' : 'outline'}
+                variant={c.primary ? 'secondary' : 'outline'}
                 onClick={() => surface.answer(r.threadId, ask.id, c.answer)}
               >
                 {c.label}
@@ -363,8 +365,7 @@ function NeedRowView(props: { need: NeedRow; text: string; meta: string; onOpen:
     <Button
       key={i}
       size="xs"
-      variant="outline"
-      className={cn(need.recommend === i && 'border-foreground/40')}
+      variant={need.recommend === i ? 'secondary' : 'outline'}
       title={o.then ?? undefined}
       onClick={() => surface.answerNeed(need.id, { option: i })}
     >
@@ -401,7 +402,8 @@ function NeedRowView(props: { need: NeedRow; text: string; meta: string; onOpen:
             </ul>
           )}
           <div className="flex items-end gap-2">
-            <textarea
+            <Textarea
+              bare
               aria-label="Answer"
               rows={1}
               value={reply}
@@ -413,7 +415,7 @@ function NeedRowView(props: { need: NeedRow; text: string; meta: string; onOpen:
                   send()
                 }
               }}
-              className="bg-background focus-visible:focus-ring min-h-8 flex-1 resize-none rounded-md border px-2.5 py-1.5 text-sm outline-none"
+              className="bg-background focus-visible:focus-ring min-h-8 flex-1 rounded-md border px-2.5 py-1.5 text-sm"
             />
             <Button size="sm" disabled={!reply.trim()} onClick={send}>
               Answer
@@ -438,7 +440,7 @@ function Suggested({ r }: { r: derive.SuggestedRow }) {
       onOpen={() => surface.openThread(r.raisedIn, { at: p.atSeq ?? null, call: p.atCall ?? null })}
       buttons={
         <>
-          <Button size="xs" variant="outline" className="border-foreground/40" onClick={() => surface.accept(p.id)}>
+          <Button size="xs" variant="secondary" onClick={() => surface.accept(p.id)}>
             {accepts(p)}
           </Button>
           <Button size="xs" variant="ghost" onClick={() => surface.dismissProposal(p.id)}>

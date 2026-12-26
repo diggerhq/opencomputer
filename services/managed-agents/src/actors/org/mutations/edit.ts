@@ -20,7 +20,7 @@ import { Changes } from "./changes.js";
 import { openProposal } from "./doc.js";
 import { applied, refuse, type MutationFn } from "./outcome.js";
 import { WORK_EDIT_MAX, type MutationName, type WorkEditItem, type WorkEditResult } from "./table.js";
-import { reopenChain } from "./thread.js";
+import { reopenChain } from "./done.js";
 
 type Change = WorkEditResult["change"];
 /** What came of one change: done, waiting for the person's word, or not to be done. */

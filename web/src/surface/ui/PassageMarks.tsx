@@ -180,7 +180,7 @@ function Open({ card, row, close, canLink }: { card: Card; row: HighlightRow; cl
       data-point-card
       role="dialog"
       aria-label="This highlight"
-      className={`${FLOAT} animate-in fade-in-0 zoom-in-97 ease-snappy fixed z-50 max-w-[calc(100vw-1rem)] overflow-hidden text-[13px] leading-5 duration-150 ${above ? 'origin-bottom' : 'origin-top'}`}
+      className={`${FLOAT} animate-in fade-in-0 zoom-in-97 ease-snappy fixed z-50 max-w-[calc(100vw-1rem)] overflow-hidden text-meta leading-5 duration-150 ${above ? 'origin-bottom' : 'origin-top'}`}
       style={{ left, width: sent.length ? W : undefined, ...(above ? { bottom: innerHeight - card.top + 8 } : { top: card.bottom + 8 }) }}
     >
       {sent.length > 0 && (
@@ -219,7 +219,7 @@ function Sent({ r, close }: { r: RouteView; close: () => void }) {
             <ThreadLink id={r.to} plain={<span>a thread</span>} />
           </span>
           {r.state === 'confirm' && (
-            <Button size="sm" className="h-6 px-2 text-xs" onClick={() => surface.confirmRoute(r.id)}>
+            <Button size="xs" variant="secondary" onClick={() => surface.confirmRoute(r.id)}>
               Send
             </Button>
           )}

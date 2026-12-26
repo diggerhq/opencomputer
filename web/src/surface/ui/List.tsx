@@ -6,12 +6,13 @@ import {
 import { useCallback, useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { PaintMark, WaitMark } from '@/components/page-marks'
 import { Button } from '@/components/ui/button'
+import { Pressable } from '@/components/ui/pressable'
 import { Skeleton } from '@/components/ui/skeleton'
 import { cn } from '@/lib/utils'
 import { useList, useS, useSurface } from '../hooks'
 import { useIsPhone } from '../phone/context'
 import { PHONE } from '../phone/use-phone'
-import { threadView, underView, type ListView, type ThreadView } from '../store/views'
+import { scheduledView, threadView, underView, type ListView, type ThreadView } from '../store/views'
 import type { Rows } from '../store/rows'
 import { linked } from '../store/passage'
 import { Hint } from './Acts'
@@ -235,7 +236,7 @@ function RowMenu() {
       className="bg-popover text-popover-foreground border-foreground/12 animate-in fade-in-0 fixed z-50 min-w-44 rounded-lg border p-1 shadow-[0_2px_10px_rgb(0_0_0/0.1)] duration-100"
       style={{ top: Math.min(at.y, innerHeight - 90), left: Math.min(at.x, innerWidth - 200) }}
     >
-      <button
+      <Pressable
         type="button"
         role="menuitem"
         className={ITEM}
@@ -246,12 +247,12 @@ function RowMenu() {
       >
         <span className="text-muted-foreground">{I.link}</span>
         Copy link
-      </button>
+      </Pressable>
       {open && open !== at.id && (
-        <button type="button" role="menuitem" className={ITEM} onClick={put}>
+        <Pressable type="button" role="menuitem" className={ITEM} onClick={put}>
           <span className="text-muted-foreground">{I.link}</span>
           Link it in the box
-        </button>
+        </Pressable>
       )}
     </div>
   )
@@ -316,8 +317,9 @@ function TopRow({ t, open, kids, dim }: { t: ThreadView; open: boolean; kids: bo
         <Button
           variant="ghost"
           size="icon-xs"
+          tone="faint"
           className={cn(
-            'text-faint absolute top-1/2 right-1.5 -translate-y-1/2 transition-[opacity,rotate]',
+            'absolute top-1/2 right-1.5 -translate-y-1/2 transition-[opacity,rotate]',
             // A phone has no hover to show it by, and a thumb needs more of it.
             'phone:after:absolute phone:after:-inset-2.5',
             open ? 'opacity-0 group-hover/row:opacity-100 focus-visible:opacity-100 phone:opacity-100 phone:aria-expanded:bg-transparent' : '-rotate-90',
@@ -345,7 +347,7 @@ function KidRow({ t, kids, on }: { t: ThreadView; kids: boolean; on: number }) {
   const drag = useDrag(t.id)
   const drop = useDrop(t.id, (sid) => surface.place(sid, t.id))
   return (
-    <button
+    <Pressable
       className={cn(ROW, 'h-7 phone:h-11')}
       style={{ paddingLeft: markAt(t.depth) }}
       data-nav={`thread:${t.id}`}
@@ -368,7 +370,7 @@ function KidRow({ t, kids, on }: { t: ThreadView; kids: boolean; on: number }) {
         {t.title}
       </span>
       <RowLink id={t.id} />
-    </button>
+    </Pressable>
   )
 }
 
@@ -383,7 +385,7 @@ function OldRow({ t, depth = 1, guides = 0, on = 0 }: { t: ThreadView; depth?: n
   const s = t.session
   const outcome = t.done && t.outcome !== 'done' ? (t.outcome ?? undefined) : undefined
   return (
-    <button
+    <Pressable
       className={cn(ROW, 'text-muted-foreground h-7 phone:h-11')}
       style={{ paddingLeft: markAt(depth) }}
       data-nav={`thread:${t.id}`}
@@ -403,7 +405,7 @@ function OldRow({ t, depth = 1, guides = 0, on = 0 }: { t: ThreadView; depth?: n
         {when(t.done ? s.doneAt : (s.earlierAt ?? s.lastActiveAt))}
       </span>
       <RowLink id={t.id} />
-    </button>
+    </Pressable>
   )
 }
 
@@ -418,6 +420,25 @@ function LooseLabel() {
   )
 }
 
+// The way to Scheduled (design 027 4.3): a place, lit while it is open. There with nothing scheduled
+// too, as that is where a person finds out that a thread can be.
+function Scheduled({ n }: { n: number }) {
+  const surface = useSurface()
+  const on = useS((s) => s.loc.scheduled)
+  return (
+    <Pressable
+      data-nav="scheduled"
+      aria-current={on ? 'page' : undefined}
+      className={cn(FOLD, 'h-8 phone:h-11', on && 'bg-row-selected text-strong')}
+      style={{ paddingLeft: chevAt(1) }}
+      onClick={() => surface.openScheduled()}
+    >
+      <span className="-ml-0.5 flex [&_svg]:size-3.5">{I.clock}</span>
+      Scheduled {n > 0 && <span className="text-faint tabular-nums">{n}</span>}
+    </Pressable>
+  )
+}
+
 // The list as rows, in the order they are drawn.
 type Row =
   | { kind: 'sec'; key: string; label: string }
@@ -429,6 +450,7 @@ type Row =
   | { kind: 'fold'; key: string; what: 'earlier' | 'done'; n: number; open: boolean }
   | { kind: 'more'; key: string; n: number; what: 'earlier' | 'done' }
   | { kind: 'gap'; key: string }
+  | { kind: 'scheduled'; key: string; n: number }
 
 type Shown = {
   rows: Rows
@@ -471,6 +493,7 @@ function rowsOf(list: ListView, s: Shown): Row[] {
   for (const t of list.things) top(t)
   if (list.loose.length) rows.push({ kind: 'loose', key: 'sec:loose' })
   for (const t of list.loose) top(t, true)
+  rows.push({ kind: 'gap', key: 'gap:scheduled' }, { kind: 'scheduled', key: 'scheduled', n: scheduledView(s.rows, s.me).length })
   if (list.earlier.length + list.earlierMore + list.done.length + list.doneMore) rows.push({ kind: 'gap', key: 'gap' })
   const earlier = list.earlier.length + list.earlierMore
   if (earlier > 0) {
@@ -513,6 +536,7 @@ function sizeOf(r: Row): number {
     case 'top':
       return ((r.t.thing && r.t.under) || r.t.line ? 49 : phone ? 44 : 32) + (r.apart ? APART[phone ? 'phone' : 'wide'] : 0)
     case 'fold':
+    case 'scheduled':
       return phone ? 44 : 32
     default:
       return phone ? 44 : 28
@@ -574,11 +598,12 @@ export function List() {
   const synced = useS((s) => s.synced)
   const ref = useRef<HTMLDivElement>(null)
   const rows = rowsOf(list, shown)
+  const threads = rows.some((r) => r.kind !== 'gap' && r.kind !== 'scheduled')
 
   const folds = rows.flatMap((r) => ('open' in r && r.open ? [r.key] : [])).join(' ')
-  const [ease, setEase] = useState({ folds, on: false, drawn: rows.length > 0 })
-  if (ease.folds !== folds || ease.drawn !== rows.length > 0)
-    setEase({ folds, on: ease.drawn && rows.length > 0, drawn: rows.length > 0 })
+  const [ease, setEase] = useState({ folds, on: false, drawn: threads })
+  if (ease.folds !== folds || ease.drawn !== threads)
+    setEase({ folds, on: ease.drawn && threads, drawn: threads })
   useEffect(() => {
     if (!ease.on) return
     const id = setTimeout(() => setEase((e) => ({ ...e, on: false })), EASE + 40)
@@ -639,7 +664,7 @@ export function List() {
         return <OldRow t={r.t} depth={r.depth} guides={r.guides} on={on} />
       case 'finished':
         return (
-          <button
+          <Pressable
             className={cn(FOLD, 'relative h-7')}
             style={{ paddingLeft: chevAt(r.depth + 1) }}
             aria-expanded={r.open}
@@ -648,11 +673,11 @@ export function List() {
             <Guides n={r.depth} on={on} />
             <span className={cn('flex transition-transform', !r.open && '-rotate-90')}>{I.chev}</span>
             {r.n} finished
-          </button>
+          </Pressable>
         )
       case 'fold':
         return (
-          <button
+          <Pressable
             className={cn(FOLD, 'h-8')}
             style={{ paddingLeft: chevAt(1) }}
             aria-expanded={r.open}
@@ -660,28 +685,31 @@ export function List() {
           >
             <span className={cn('flex transition-transform', !r.open && '-rotate-90')}>{I.chev}</span>
             {r.what === 'earlier' ? 'Earlier' : 'Done'} · {r.n}
-          </button>
+          </Pressable>
         )
+      case 'scheduled':
+        return <Scheduled n={r.n} />
       case 'more':
         return (
-          <button className={cn(FOLD, 'h-7')} style={{ paddingLeft: titleAt(1) }} onClick={() => void (r.what === 'earlier' ? surface.loadEarlier() : surface.loadDone())}>
+          <Pressable className={cn(FOLD, 'h-7')} style={{ paddingLeft: titleAt(1) }} onClick={() => void (r.what === 'earlier' ? surface.loadEarlier() : surface.loadDone())}>
             {r.n} more
-          </button>
+          </Pressable>
         )
     }
   }
 
-  if (!rows.length)
+  if (!threads)
     return (
-      <div className="flex-1 px-4 pt-3" data-slot="surface-list">
+      <div className="flex-1 px-2 pt-3" data-slot="surface-list">
         {synced ? (
           <>
             <PaintMark of="list" />
-            <p className="text-muted-foreground text-meta">Threads you start show up here.</p>
+            <p className="text-muted-foreground mb-2.5 px-2 text-meta">Threads you start show up here.</p>
+            <Scheduled n={0} />
           </>
         ) : (
           // Held rows are drawn at once; this is only a first visit.
-          <div className="space-y-2 pt-1" aria-label="Loading">
+          <div className="space-y-2 px-2 pt-1" aria-label="Loading">
             <WaitMark on="list" />
             {[70, 55, 62].map((w) => (
               <Skeleton key={w} className="h-4" style={{ width: `${w}%` }} />
@@ -707,9 +735,10 @@ export function List() {
       </div>
       {below.length > 0 && (
         <Button
-          variant="outline"
+          variant="float"
           size="xs"
-          className="bg-popover shadow-overlay absolute bottom-13 left-1/2 z-[4] -translate-x-1/2 rounded-full px-2.5"
+          shape="pill"
+          className="absolute bottom-13 left-1/2 z-[4] -translate-x-1/2"
           onClick={() => v.scrollToIndex(below[0], { align: 'center', behavior: 'smooth' })}
         >
           <Mk mark="needs" className={DOT_CLASS} />

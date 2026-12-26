@@ -1,0 +1,182 @@
+{
+  "src/components/PublicTemplateRoute.tsx": {
+    "design-system/scale-values": {
+      "count": 1
+    }
+  },
+  "src/components/app-shell.tsx": {
+    "design-system/button-look": {
+      "count": 1
+    },
+    "design-system/scale-values": {
+      "count": 2
+    }
+  },
+  "src/components/billing-surfaces.tsx": {
+    "design-system/button-look": {
+      "count": 1
+    }
+  },
+  "src/components/confirm-dialog.tsx": {
+    "design-system/button-look": {
+      "count": 1
+    }
+  },
+  "src/components/copy-row.tsx": {
+    "design-system/scale-values": {
+      "count": 2
+    }
+  },
+  "src/components/settings.tsx": {
+    "design-system/button-look": {
+      "count": 1
+    }
+  },
+  "src/managed-agents/AgentMarkdown.tsx": {
+    "design-system/button-look": {
+      "count": 1
+    }
+  },
+  "src/managed-agents/AgentStep.tsx": {
+    "design-system/scale-values": {
+      "count": 3
+    }
+  },
+  "src/managed-agents/DebugInspector.tsx": {
+    "design-system/scale-values": {
+      "count": 3
+    }
+  },
+  "src/managed-agents/Home.tsx": {
+    "design-system/scale-values": {
+      "count": 1
+    }
+  },
+  "src/managed-agents/MermaidBlock.tsx": {
+    "design-system/button-look": {
+      "count": 1
+    }
+  },
+  "src/managed-agents/OrgFallbacks.tsx": {
+    "design-system/scale-values": {
+      "count": 1
+    }
+  },
+  "src/managed-agents/SessionFiles.tsx": {
+    "design-system/scale-values": {
+      "count": 1
+    }
+  },
+  "src/managed-agents/work/KnowledgeRepository.tsx": {
+    "design-system/scale-values": {
+      "count": 1
+    }
+  },
+  "src/managed-agents/work/RepositorySetting.tsx": {
+    "design-system/button-look": {
+      "count": 1
+    }
+  },
+  "src/pages/APIKeys.tsx": {
+    "design-system/button-look": {
+      "count": 2
+    }
+  },
+  "src/pages/CI.tsx": {
+    "design-system/scale-values": {
+      "count": 1
+    }
+  },
+  "src/pages/Settings.tsx": {
+    "design-system/scale-values": {
+      "count": 1
+    }
+  },
+  "src/surface/Surface.tsx": {
+    "design-system/button-look": {
+      "count": 1
+    }
+  },
+  "src/surface/inspect/Inspect.tsx": {
+    "design-system/scale-values": {
+      "count": 1
+    },
+    "no-restricted-syntax": {
+      "count": 3
+    }
+  },
+  "src/surface/phone/PhoneApp.tsx": {
+    "design-system/scale-values": {
+      "count": 1
+    }
+  },
+  "src/surface/phone/PhoneDrawer.tsx": {
+    "design-system/button-look": {
+      "count": 3
+    }
+  },
+  "src/surface/phone/PhoneSend.tsx": {
+    "design-system/button-look": {
+      "count": 1
+    }
+  },
+  "src/surface/phone/PhoneSettings.tsx": {
+    "design-system/button-look": {
+      "count": 3
+    }
+  },
+  "src/surface/ui/Acts.tsx": {
+    "design-system/scale-values": {
+      "count": 1
+    }
+  },
+  "src/surface/ui/Find.tsx": {
+    "design-system/button-look": {
+      "count": 1
+    }
+  },
+  "src/surface/ui/List.tsx": {
+    "design-system/button-look": {
+      "count": 1
+    },
+    "design-system/scale-values": {
+      "count": 2
+    }
+  },
+  "src/surface/ui/PullLink.tsx": {
+    "design-system/button-look": {
+      "count": 1
+    }
+  },
+  "src/surface/ui/Review.tsx": {
+    "design-system/button-look": {
+      "count": 6
+    },
+    "design-system/scale-values": {
+      "count": 2
+    }
+  },
+  "src/surface/ui/ThreadLine.tsx": {
+    "design-system/button-look": {
+      "count": 1
+    }
+  },
+  "src/surface/ui/ThreadPane.tsx": {
+    "design-system/button-look": {
+      "count": 1
+    }
+  },
+  "src/surface/ui/Tray.tsx": {
+    "design-system/button-look": {
+      "count": 1
+    },
+    "design-system/scale-values": {
+      "count": 1
+    }
+  },
+  "src/surface/ui/use-confirm.tsx": {
+    "design-system/button-look": {
+      "count": 1
+    }
+  }
+}

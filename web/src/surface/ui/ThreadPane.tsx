@@ -1,6 +1,8 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { derive, type ResultRow } from '@opencomputer/sdk/computer'
 import { Button } from '@/components/ui/button'
+import { Pressable } from '@/components/ui/pressable'
+import { Input } from '@/components/ui/input'
 import { SlackMark } from '@/components/slack-mark'
 import { cn } from '@/lib/utils'
 import { useConversation, useS, useSurface, useThread } from '../hooks'
@@ -69,11 +71,12 @@ function Name({
       </h1>
     )
   return (
-    <input
+    <Input
+      bare
       ref={(el) => el?.focus()}
       aria-label="Name"
       // The name's own type, so editing it does not move anything.
-      className="text-reading min-w-20 flex-[0_1_320px] bg-transparent p-0 font-semibold outline-none"
+      className="text-reading min-w-20 flex-[0_1_320px] p-0 font-semibold"
       defaultValue={thread.title}
       onFocus={(e) => e.currentTarget.select()}
       onBlur={() => setEditing(false)}
@@ -167,7 +170,6 @@ export function Results({
           <Button
             variant="ghost"
             size="xs"
-            className="text-muted-foreground font-normal"
             onClick={() => setAll(false)}
           >
             Less
@@ -176,10 +178,10 @@ export function Results({
       </div>
       {!all && hidden > 0 && (
         <Button
-          variant="secondary"
+          variant="float"
           size="xs"
           data-more
-          className="absolute right-4 bottom-2 font-normal shadow-sm"
+          className="absolute right-4 bottom-2"
           onClick={() => setAll(true)}
         >
           +{hidden} more
@@ -446,13 +448,13 @@ export function ThreadPane({ sid, sheet = false }: {
           <nav aria-label="Part of" className="text-muted-foreground text-meta flex min-w-0 flex-none items-center gap-0.5 phone:hidden">
             {path.map((a) => (
               <span key={a.id} className="flex min-w-0 items-center gap-0.5">
-                <button
+                <Pressable
                   type="button"
                   className="hover:text-foreground focus-visible:focus-ring max-w-40 truncate rounded-sm outline-none"
                   onClick={() => surface.openThread(a.id)}
                 >
                   {a.title}
-                </button>
+                </Pressable>
                 <span aria-hidden className="text-faint">›</span>
               </span>
             ))}
@@ -491,7 +493,6 @@ export function ThreadPane({ sid, sheet = false }: {
           <Button
             variant="ghost"
             size="sm"
-            className="text-muted-foreground"
             onClick={() => surface.openExternal(slack.url!)}
           >
             <SlackMark className="size-3.5" />
@@ -503,7 +504,7 @@ export function ThreadPane({ sid, sheet = false }: {
             <Button
               variant="ghost"
               size="icon-sm"
-              className="text-muted-foreground wide:hidden"
+              className="wide:hidden"
               aria-label="Side column"
               onClick={() => surface.openPane('side')}
             >
