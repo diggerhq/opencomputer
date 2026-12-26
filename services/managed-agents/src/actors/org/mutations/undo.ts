@@ -12,9 +12,11 @@ import { readSession } from "../records.js";
 import type { Tx } from "../tx.js";
 import { isMember } from "../who-may.js";
 import type { Principal } from "../../../auth/principal.js";
+import { readSchedule } from "../schedule-rows.js";
 import { byFor } from "./args.js";
 import { Changes, TABLES, type OpFields, type OpInverse, type Table, type Values } from "./changes.js";
 import { applied, refuse, type MutationFn } from "./outcome.js";
+import { overLimit } from "./schedule.js";
 import type { MutationName } from "./table.js";
 
 type OpRec = { id: string; by: string; name: string; args: string; inverse: string | null; fields: string; session_id: string | null; undone_by: string | null; version: number; audience: string };
@@ -107,6 +109,8 @@ const undo: MutationFn = (tx, p: Principal, args) => {
   const ch = new Changes(tx, by);
   // Every thread that goes back under another leaves its place first: two that had changed places would else be under each other on the way.
   for (const [rk, values] of inverse) if (split(rk)[0] === "session" && typeof values.parent_session === "string") ch.set("session", split(rk)[1], { parent_session: null });
+  // Schedules last: whether one runs again depends on its thread being open.
+  inverse.sort(([a], [b]) => Number(a.startsWith("schedule:")) - Number(b.startsWith("schedule:")));
   for (const [rk, values] of inverse) {
     const [table, key] = split(rk);
     const back = { ...values };
@@ -114,7 +118,11 @@ const undo: MutationFn = (tx, p: Principal, args) => {
     if (table === "session" && typeof back.parent_session === "string" && (!readSession(tx.sql, back.parent_session) || placeRefusal(tx.sql, key, back.parent_session) === "cycle")) back.parent_session = null;
     // The schedule an op set is ended by who undid it, not by who set it.
     if (table === "schedule" && back.status_reason === "undone") back.status_by = by;
+    const ended = table === "schedule" && readSchedule(tx.sql, key)?.status === "ended";
     ch.set(table, key, back);
+    const l = ended ? readSchedule(tx.sql, key) : null;
+    const limit = l && l.status !== "ended" ? overLimit(tx, readSession(tx.sql, l.session_id)!) : null;
+    if (limit) return limit;
   }
 
   tx.sql.exec("UPDATE op SET undone_by = ? WHERE id = ?", by, op.id);

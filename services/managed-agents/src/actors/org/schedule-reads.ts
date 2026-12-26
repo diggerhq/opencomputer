@@ -21,8 +21,8 @@ const badCursor = (): Refusal => refusal("invalid_cursor", 400, "The cursor is n
 const limitOf = (limit: number | undefined): number | null => (limit === undefined ? 50 : Number.isInteger(limit) && limit >= 1 && limit <= 100 ? limit : null);
 const marks = (values: unknown[]): string => values.map(() => "?").join(",");
 
-/** Whether a run still waits for its turn to be taken in. */
-export const runPending = (sql: Sql, id: string): boolean => readRun(sql, id)?.status === "pending";
+/** Whether a run's turn is still to be sent: also one whose schedule was deleted, as its thread was kept and waits for its first words. */
+export const runPending = (sql: Sql, id: string): boolean => (readRun(sql, id)?.status ?? "pending") === "pending";
 
 /** A thread `p` reads, or the refusal. */
 function threadFor(sql: Sql, p: Principal, id: string): Refusal | null {

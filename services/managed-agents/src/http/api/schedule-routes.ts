@@ -55,6 +55,7 @@ const MESSAGES: Record<string, string> = {
   schedule_ended: "The schedule has ended.",
   user_set: "A person set this; its agent does not change it.",
   in_run: "A run does not set schedules.",
+  too_many_runs: "Too many of its runs are under way.",
 };
 
 function refused(out: Reply, error: Extract<MutateReply, { error: unknown }>["error"]): Response {

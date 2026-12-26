@@ -386,23 +386,22 @@ const DIGEST_THREADS_MAX = 20;
 const ENDS = ["turn.completed", "turn.failed", "ask.opened"];
 
 /**
- * What woke `target` (occurrences `fromN` to `toN`), as plain text built from the rows when the wake
+ * What woke `target` (the occurrences `ns`), as plain text built from the rows when the wake
  * is sent. For each thread under it that went idle: which of the four it is (finished, failed, waiting
  * on the person, simply stopped), its outcome line or error, its last message, its results and open
  * needs, and whether a person wrote to it since it last reported.
  */
-export function digest(sql: Sql, target: string, fromN: number, toN: number): { text: string; from: string[] } {
-  const children = sql.exec<{ session_id: string }>(
+export function digest(sql: Sql, target: string, ns: number[]): { text: string; from: string[] } {
+  const children = sql.exec<{ session_id: string; first: number }>(
     `SELECT o.session_id, MIN(o.n) AS first FROM occurrence o JOIN session s ON s.id = o.session_id
-     WHERE o.n >= ? AND o.n <= ? AND o.kind IN (${marks(ENDS)}) AND s.parent_session = ?
+     WHERE o.n IN (SELECT value FROM json_each(?)) AND o.kind IN (${marks(ENDS)}) AND s.parent_session = ?
        AND NOT EXISTS (SELECT 1 FROM schedule_run q WHERE q.id = s.run_of AND q.status = 'quiet') GROUP BY o.session_id ORDER BY first`,
-    fromN,
-    toN,
+    JSON.stringify(ns),
     ...ENDS,
     target,
   );
   const lines: string[] = [];
-  for (const { session_id: sid } of children.slice(0, DIGEST_THREADS_MAX)) {
+  for (const { session_id: sid, first } of children.slice(0, DIGEST_THREADS_MAX)) {
     const s = readSession(sql, sid);
     if (!s) continue;
     const summary = summaryOf(s);
@@ -422,7 +421,7 @@ export function digest(sql: Sql, target: string, fromN: number, toN: number): { 
     if (summary.lastText) lines.push(quoted("Its last message", summary.lastText));
     for (const n of openNeeds(sql, sid)) lines.push(`It needs the person (${n.id}): ${n.what.slice(0, 500)}`);
     for (const r of rawResults(sql, [sid]).slice(0, 20)) lines.push(`Result ${String(r.kind)} ${String(r.ref)}${r.title ? ` "${String(r.title)}"` : ""}${r.state ? ` (${String(r.state)})` : ""}.`);
-    const before = sql.exec<{ n: number | null }>(`SELECT MAX(n) AS n FROM occurrence WHERE session_id = ? AND n < ? AND kind IN (${marks(ENDS)})`, sid, fromN, ...ENDS)[0]!.n ?? 0;
+    const before = sql.exec<{ n: number | null }>(`SELECT MAX(n) AS n FROM occurrence WHERE session_id = ? AND n < ? AND kind IN (${marks(ENDS)})`, sid, first, ...ENDS)[0]!.n ?? 0;
     const said = sql.exec<{ c: number }>("SELECT COUNT(*) AS c FROM occurrence WHERE session_id = ? AND n > ? AND kind = 'message.received' AND by LIKE 'user:%'", sid, before)[0]!.c;
     if (said > 0) lines.push(`A person wrote to it ${said === 1 ? "once" : `${said} times`} since it last reported; read_thread shows what they said.`);
   }

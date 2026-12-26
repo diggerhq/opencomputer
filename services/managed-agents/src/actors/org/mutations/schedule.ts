@@ -6,11 +6,11 @@ import type { ScheduleWhen } from "../../../api-objects/schedule.js";
 import { cronProblem } from "../../../cron.js";
 import { crockfordId } from "../../../ids/crockford.js";
 import { iso } from "../iso.js";
-import { OWNER_SCHEDULES_MAX, SCHEDULES_MAX } from "../limits.js";
+import { OWNER_SCHEDULES_MAX, SCHEDULE_RUNNING_MAX, SCHEDULES_MAX } from "../limits.js";
 import { placeRefusal } from "../placement.js";
 import { ownerLeft, readRun, readSchedule, runObject, scheduleObject, whenOf, type ScheduleRec } from "../schedule-rows.js";
 import { nextOf, tooFrequent } from "../schedule-time.js";
-import { startRun } from "../schedules.js";
+import { runsUnderWay, startRun } from "../schedules.js";
 import type { SessionRec } from "../records.js";
 import type { Tx } from "../tx.js";
 import { isOwnSession, writesSession } from "../who-may.js";
@@ -107,6 +107,14 @@ function mayStop(tx: Tx, p: Principal, { s, l }: Found): boolean {
 
 const byPerson = (by: string | null): boolean => by?.startsWith("user:") === true;
 
+/** Whether its thread, or its owner across theirs, has more schedules that have not ended than there may be. Asked with the new one written: a refusal unwrites it. */
+export function overLimit(tx: Tx, s: SessionRec): MutationRefusal | null {
+  const live = (where: string, key: string): number => tx.sql.exec<{ n: number }>(`SELECT COUNT(*) AS n FROM schedule l JOIN session s ON s.id = l.session_id WHERE l.status != 'ended' AND ${where} = ?`, key)[0]!.n;
+  if (live("s.id", s.id) > SCHEDULES_MAX) return refuse("refused", "schedule_limit", { limit: SCHEDULES_MAX });
+  if (live("s.owner", s.owner) > OWNER_SCHEDULES_MAX) return refuse("refused", "schedule_limit", { limit: OWNER_SCHEDULES_MAX });
+  return null;
+}
+
 const scheduleSet: MutationFn = (tx, p, args) => {
   const t = threadOf(tx, p, args.sid);
   if (isRefusal(t)) return t;
@@ -118,9 +126,6 @@ const scheduleSet: MutationFn = (tx, p, args) => {
   for (const field of ["when", "input", "action"]) if (args[field] === undefined) return refuse("invalid_request", field);
   const def = definition(tx, s.id, args);
   if (isRefusal(def)) return def;
-  const live = (where: string, key: string): number => tx.sql.exec<{ n: number }>(`SELECT COUNT(*) AS n FROM schedule l JOIN session s ON s.id = l.session_id WHERE l.status != 'ended' AND ${where} = ?`, key)[0]!.n;
-  if (live("s.id", s.id) >= SCHEDULES_MAX) return refuse("refused", "schedule_limit", { limit: SCHEDULES_MAX });
-  if (live("s.owner", s.owner) >= OWNER_SCHEDULES_MAX) return refuse("refused", "schedule_limit", { limit: OWNER_SCHEDULES_MAX });
 
   const by = byFor(p, args);
   const id = crockfordId("sch", 16);
@@ -145,6 +150,8 @@ const scheduleSet: MutationFn = (tx, p, args) => {
   const made = readSchedule(tx.sql, id)!;
   // An end before its first time, or an expression that names none (30 February), leaves it nothing to do.
   if (made.status === "ended") return refuse("invalid_request", made.ends_at === null ? "when.cron" : "endsAt");
+  const limit = overLimit(tx, s);
+  if (limit) return limit;
   const rk = `schedule:${id}`;
   tx.op({
     by,
@@ -206,7 +213,7 @@ export const scheduleEnd: MutationFn = (tx, p, args) => {
   return applied(scheduleObject(tx.sql, readSchedule(tx.sql, l.id)!));
 };
 
-/** Run now: beside its slots, whatever is under way, and also while it is paused. */
+/** Run now: beside its slots, whether or not one is under way, and also while it is paused, but by an agent not when a person paused it. */
 const scheduleFire: MutationFn = (tx, p, args) => {
   const found = scheduleOf(tx, p, args);
   if (isRefusal(found)) return found;
@@ -216,6 +223,8 @@ const scheduleFire: MutationFn = (tx, p, args) => {
   if (s.done_at !== null) return refuse("refused", "done");
   if (l.status === "ended") return refuse("refused", "ended");
   if (ownerLeft(tx.sql, s.id)) return refuse("forbidden", "owner_gone");
+  if (p.kind === "agent" && l.status === "paused" && byPerson(l.status_by)) return refuse("refused", "user_set");
+  if (runsUnderWay(tx, l.id) >= SCHEDULE_RUNNING_MAX) return refuse("refused", "too_many_runs", { limit: SCHEDULE_RUNNING_MAX });
   const by = byFor(p, args);
   const runId = startRun(tx, l, { at: null, manual: true, attended: byPerson(by) });
   tx.op({ by, name: "schedule.fire", args: { sid: s.id, scheduleId: l.id, runId }, fields: { rows: {} }, inverse: null, sessionId: s.id, audience: s.audience });

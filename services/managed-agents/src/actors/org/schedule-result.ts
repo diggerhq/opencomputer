@@ -15,7 +15,7 @@ import type { Tx } from "./tx.js";
 export type RunError = { code: string; message: string };
 
 /** `rule:quiet-run`: a run that raised nothing closes its own thread (5.3). */
-const QUIET_RULE = "rule:quiet-run";
+export const QUIET_RULE = "rule:quiet-run";
 /** Failures that say nothing of the schedule: a person stopped the run, or deleted its thread. */
 const UNCOUNTED: ReadonlySet<string> = new Set(["cancelled", "deleted"]);
 
@@ -59,7 +59,8 @@ export function endRun(tx: Tx, run: RunRec, status: Extract<RunStatus, "quiet" |
   if (UNCOUNTED.has(error!.code)) return;
   const failures = s.failures + 1;
   tx.sql.exec("UPDATE schedule SET failures = ? WHERE id = ?", failures, s.id);
-  if (s.status === "active" && error!.code === "agent_turns" && brake(tx, s.session_id)) return;
+  // The thread takes no turns, so its other schedules stop too, also when this one ran its one time and has ended.
+  if (error!.code === "agent_turns" && brake(tx, s.session_id) && s.status === "active") return;
   if (s.status === "active" && failures >= SCHEDULE_FAILURES_MAX) pauseByPlatform(tx, { ...s, failures }, "failures", error);
   // Paused already: its need says why, and a run asked for by hand that failed shows on its row.
   else if (s.status !== "paused") raiseNeed(tx, { ...s, failures }, error);

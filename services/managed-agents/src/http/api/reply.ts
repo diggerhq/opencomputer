@@ -72,6 +72,7 @@ const STATUS_OF: Record<string, number> = {
   schedule_ended: 409,
   user_set: 409,
   in_run: 409,
+  too_many_runs: 409,
   // The host's refusals of a delivered entry (spec 40.2); the host's own `status` comes first (an entry refused before it was kept had none).
   ask_closed: 409,
   session_busy: 409,

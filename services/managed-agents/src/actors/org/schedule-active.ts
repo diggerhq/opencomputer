@@ -7,6 +7,7 @@ import { alarms } from "../../durable/alarms.js";
 import { RUN_MAX_MS, RUN_PENDING_MAX_MS } from "./limits.js";
 import type { Changes } from "./mutations/changes.js";
 import { clearNeed } from "./schedule-need.js";
+import { readSession } from "./records.js";
 import { readSchedule, whenOf, type ScheduleRec } from "./schedule-rows.js";
 import { nextOf } from "./schedule-time.js";
 
@@ -30,13 +31,18 @@ function happened(sql: Sql, when: Extract<ScheduleWhen, { type: "event" }>): boo
 }
 
 /** Its definition or status was written: `was` is the row before. */
-export function scheduleChanged(ch: Changes, id: string, was: Pick<ScheduleRec, "status" | "when_json" | "ends_at" | "action" | "status_reason">): void {
+export function scheduleChanged(ch: Changes, id: string, was: Pick<ScheduleRec, "status" | "when_json" | "ends_at" | "action">): void {
   const { sql, now } = ch.tx;
   const s = readSchedule(sql, id)!;
   const became = s.status !== was.status;
   sql.exec("UPDATE schedule SET updated_at = ?, ended_at = ? WHERE id = ?", now, s.status === "ended" ? (s.ended_at ?? now) : null, id);
   if (s.action === "session" && was.action !== "session") ch.tx.thing(s.session_id);
   if (s.status === "active" && (became || s.when_json !== was.when_json || s.ends_at !== was.ends_at)) {
+    // An Undo can bring one back to a thread that was marked Done since, where nothing runs (5.7).
+    if (readSession(sql, s.session_id)?.done_at != null) {
+      ch.set("schedule", id, { status: "ended", status_by: "platform", status_reason: "done" });
+      return;
+    }
     const when = whenOf(s);
     // From now: slots that passed while it was not active are not caught up.
     const next = nextOf(when, now, s.ends_at);
@@ -50,8 +56,8 @@ export function scheduleChanged(ch: Changes, id: string, was: Pick<ScheduleRec, 
     sql.exec("UPDATE schedule SET next_at = NULL WHERE id = ?", id);
   }
   if (became && s.status !== "paused") clearNeed(ch.tx, s, ch.by);
-  // The thread took no more turns nobody asked for (5.1): a person resuming what runs in it is a person attending to it.
-  if (became && s.status === "active" && was.status_reason === "unattended" && ch.by.startsWith("user:")) {
+  // A person resuming what runs in a thread is a person attending to it (5.1), whatever it was paused for.
+  if (became && s.status === "active" && ch.by.startsWith("user:")) {
     ch.tx.owe({ group: s.session_id, call: "SessionLog.attended", body: { sessionId: s.session_id } });
   }
 }

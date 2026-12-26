@@ -10,7 +10,7 @@ import { crockfordId } from "../../ids/crockford.js";
 import { owed } from "../../durable/outbox.js";
 import type { Sql } from "../../durable/sql.js";
 import { iso } from "./iso.js";
-import { RUN_MAX_MS, RUN_PENDING_MAX_MS, SCHEDULE_BATCH, SCHEDULE_MISSED_MAX, SCHEDULE_RUNNING_MAX } from "./limits.js";
+import { RUN_MAX_MS, RUN_PENDING_MAX_MS, SCHEDULE_BATCH, SCHEDULE_RUNNING_MAX } from "./limits.js";
 import { Changes } from "./mutations/changes.js";
 import { parse } from "./parse-json.js";
 import { placeRefusal } from "./placement.js";
@@ -90,13 +90,16 @@ function claim(tx: Tx, id: string, start: (tx: Tx, s: ScheduleRec, slot: Slot) =
     tx.sql.exec("UPDATE schedule SET next_at = ? WHERE id = ?", next, s.id);
     tx.stamp("schedule", s.id);
   }
-  for (const slot of missed.slice(-SCHEDULE_MISSED_MAX)) if (!claimed(tx, s, slot)) addRun(tx, s, { at: slot, manual: false, status: "missed" });
+  for (const slot of missed) if (!claimed(tx, s, slot)) addRun(tx, s, { at: slot, manual: false, status: "missed" });
   if (claimed(tx, s, at)) return;
-  const underWay = tx.sql.exec<{ n: number }>("SELECT COUNT(*) AS n FROM schedule_run WHERE schedule_id = ? AND status IN ('pending', 'running')", s.id)[0]!.n;
+  const underWay = runsUnderWay(tx, s.id);
   // Its one time is never given up to a run a person asked for.
   if (when.type !== "at" && underWay >= (s.overlap === "skip" ? 1 : SCHEDULE_RUNNING_MAX)) addRun(tx, s, { at, manual: false, status: "skipped" });
   else start(tx, readSchedule(tx.sql, s.id)!, { at, manual: false });
 }
+
+export const runsUnderWay = (tx: Tx, scheduleId: string): number =>
+  tx.sql.exec<{ n: number }>("SELECT COUNT(*) AS n FROM schedule_run WHERE schedule_id = ? AND status IN ('pending', 'running')", scheduleId)[0]!.n;
 
 /** Whether its thread's owner left the organization: it is then paused, however it came to be active (an Undo). */
 function ownerGone(tx: Tx, s: ScheduleRec): boolean {

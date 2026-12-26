@@ -39,7 +39,7 @@ import { capturePostHog } from "../../telemetry/posthog.js";
 import * as attachments from "./attachments.js";
 import { attachmentKey, attachmentPrefix, type AttachmentsEnv } from "../../attachments/store.js";
 import { readSession, type SessionRec } from "./records.js";
-import { transact, type PublishOwed, type Tx } from "./tx.js";
+import { transact, wokenBy, type PublishOwed, type Tx, type WakeOwed } from "./tx.js";
 import { deleteThread } from "./mutations/thread.js";
 import { LINKS_DUE, linksOf, readLinks } from "./links.js";
 import { pageOf } from "./page.js";
@@ -188,7 +188,7 @@ export class OrgDurableObject extends DurableObject<OrgEnv> implements OrgRpc {
         // Queued behind a turn under way, never steered into it. A parent Done by now is not woken (5.4).
         const parent = readSession(sql, sessionId);
         if (!parent || parent.done_at !== null) return;
-        const { text, from } = work.digest(sql, sessionId, body.fromN as number, body.toN as number);
+        const { text, from } = work.digest(sql, sessionId, wokenBy(body as WakeOwed));
         if (from.length === 0) return;
         const cause = from.length === 1 ? `report:${from[0]}` : "platform:report";
         return this.send("SessionLog.accept", { sessionId, id: body.id, kind: "turn", body: { input: text, ifBusy: "queue" }, cause, report: true });

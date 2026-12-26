@@ -20,7 +20,7 @@ import { iso } from "./iso.js";
 import { DAY_MS, FEED_ROWS_MAX, IDEM_TTL_MS, PUSH_BYTES_MAX } from "./limits.js";
 import { chainOf, readSession } from "./records.js";
 import { summaryOf } from "./summary.js";
-import { turnsOver } from "./schedule-result.js";
+import { QUIET_RULE, turnsOver } from "./schedule-result.js";
 import { CORE_KINDS as CORE } from "../live/contract.js";
 import { changesAt, transact, type PublishOwed, type Tx } from "./tx.js";
 import { audiencesOf, readsWork } from "./who-may.js";
@@ -333,7 +333,8 @@ export function acceptSummary(sql: Sql, now: number, pub: SummaryPub): { accepte
       }
       // A person's message to a Done thread reopens it and the threads above it (5.4).
       // One written before it was marked done does not: it is what was sent elsewhere and corrected since.
-      if (chainOf(sql, s).some((t) => t.done_at !== null && saidAt > t.done_at)) reopen(tx, s.id);
+      // But a quiet run closed its thread by itself, not knowing of these words (design 027 5.3).
+      if (chainOf(sql, s).some((t) => t.done_at !== null && (saidAt > t.done_at || t.done_by === QUIET_RULE))) reopen(tx, s.id);
     }
     // rule:activity: what happens in a thread brings it, and the open threads above it, back from Earlier (5.9).
     if (any) {

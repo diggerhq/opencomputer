@@ -116,6 +116,10 @@ export interface NewSession {
 /** The body of the owed `Live.publish`: the range of feed versions. */
 export type PublishOwed = { from: number; to: number };
 
+/** The body of the owed `SessionLog.wake`: the occurrences to tell of. One owed by the release before this says a range. */
+export type WakeOwed = { ns?: number[]; fromN?: number; toN?: number };
+export const wokenBy = (w: WakeOwed): number[] => w.ns ?? Array.from({ length: w.toN! - w.fromN! + 1 }, (_, i) => w.fromN! + i);
+
 export class Tx {
   private v: number | null = null;
   private woke: number[] = [];
@@ -395,10 +399,10 @@ export class Tx {
       for (const target of wakeTargets(this.sql, n)) {
         owed.debounce(
           this.sql,
-          { group: `wake:${target}`, call: "SessionLog.wake", body: { sessionId: target, id: crockfordId("tn", 12), fromN: n, toN: n }, at: this.now + WAKE_DEBOUNCE_MS, schedule: NOTICE_RETRY_MS },
+          { group: `wake:${target}`, call: "SessionLog.wake", body: { sessionId: target, id: crockfordId("tn", 12), ns: [n] }, at: this.now + WAKE_DEBOUNCE_MS, schedule: NOTICE_RETRY_MS },
           (pending) => {
-            const p = pending as { fromN: number; toN: number };
-            return { ...p, fromN: Math.min(p.fromN, n), toN: Math.max(p.toN, n) };
+            const p = pending as WakeOwed;
+            return { ...p, ns: [...wokenBy(p), n] };
           },
         );
       }

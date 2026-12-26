@@ -32,8 +32,6 @@ export const SCHEDULE_FAILURES_MAX = 3;
 export const SCHEDULE_BATCH = 50;
 /** Runs of one schedule under way at once, when it allows more than one. */
 export const SCHEDULE_RUNNING_MAX = 3;
-/** The missed slots recorded when more came due while nothing ran. */
-export const SCHEDULE_MISSED_MAX = 50;
 /** A run whose turn was not taken in by then has failed, and one whose turn has not ended by then. */
 export const RUN_PENDING_MAX_MS = 10 * 60_000;
 export const RUN_MAX_MS = DAY_MS;
