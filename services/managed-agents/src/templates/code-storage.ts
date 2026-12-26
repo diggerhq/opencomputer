@@ -206,6 +206,23 @@ export function memoryRepoId(accountId: string): string {
   return `memory-${accountRepoSuffix(accountId)}`;
 }
 
+/**
+ * The private mirror of one of an organization's repositories (work 183): it
+ * holds each thread's last snapshot of that repository under
+ * `refs/threads/<thread>`, so a thread pruned from the computer can be put
+ * back. Created on first use and kept, so a push after the first only sends
+ * what the mirror lacks. Never a branch of the repository itself.
+ */
+export async function threadMirrorRepoId(accountId: string, fullName: string): Promise<string> {
+  const name = fullName.toLowerCase().replace(/\.git$/, "");
+  if (!/^[a-z0-9-]+\/[a-z0-9_.-]+$/.test(name)) throw new Error("Not an owner/name repository");
+  // Readable, and unique by the hash: `a.b` and `a-b` read the same.
+  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(name)));
+  const hash = [...digest.slice(0, 6)].map((b) => b.toString(16).padStart(2, "0")).join("");
+  const readable = name.replace(/[^a-z0-9_-]+/g, "-").slice(0, 60);
+  return `threads-${accountRepoSuffix(accountId)}-${readable}-${hash}`;
+}
+
 function accountRepoSuffix(id: string): string {
   const normalized = id
     .toLowerCase()

@@ -2,8 +2,8 @@ import { describe, expect, it } from 'vitest'
 import type { ApiEvent } from '@opencomputer/sdk/computer'
 import { buildTranscript, type Item } from './transcript'
 
-// The settled pattern: every message stays in view; the steps and thinking
-// between messages are one line per run.
+// The settled pattern: every message stays in view; the steps and thinking of
+// a turn are one line, last while it runs and above its answer once it ended.
 
 let seq = 0
 const ev = (type: string, turnId: string, data: Record<string, unknown> = {}): ApiEvent =>
@@ -42,7 +42,8 @@ describe('delivery', () => {
     const started = buildTranscript([...start(), queued, ev('turn.completed', 't1'), ev('turn.started', 't2')])
     expect(users(started)[1]).not.toHaveProperty('state')
     const withdrawn = buildTranscript([...start(), queued, ev('turn.cancelled', 't2')])
-    expect(withdrawn.slice(-2).map((i) => (i.kind === 'line' ? i.text : i.kind))).toEqual(['user', 'Stopped'])
+    // Above the line of the turn still running.
+    expect(withdrawn.slice(-3, -1).map((i) => (i.kind === 'line' ? i.text : i.kind))).toEqual(['user', 'Stopped'])
   })
 })
 
@@ -74,8 +75,8 @@ describe('a log read from its end', () => {
     ev('subagent.ended', 'w2', { subagent: sa('sa_9', 'completed') }),
     ev('tool.completed', 'w2', { callId: 'k2' }),
     ev('message.completed', 'w2', { text: 'May I push?', blockId: 'b3' }),
-    ev('ask.opened', 'w2', { ask: { id: 'a9', kind: 'question' } }),
-    ev('ask.closed', 'w2', { ask: { id: 'a9', kind: 'question', answer: 'yes' } }),
+    ev('ask.opened', 'w2', { ask: { id: 'a9', kind: 'question', status: 'open' } }),
+    ev('ask.closed', 'w2', { ask: { id: 'a9', kind: 'question', status: 'answered', answer: 'yes' } }),
     ev('tool.started', 'w2', { callId: 'k4', title: 'Push' }),
     ev('tool.completed', 'w2', { callId: 'k4' }),
     ev('message.completed', 'w2', { text: 'Pushed.', blockId: 'b4' }),

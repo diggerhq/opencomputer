@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useId, useState } from 'react'
 import type { Answer, Ask } from '@opencomputer/sdk/computer'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -6,7 +6,9 @@ import { cn } from '@/lib/utils'
 import { useSurface } from '../hooks'
 import { ACTS, BLOCK } from './pane-classes'
 import { Rich } from './Rich'
+import { headline } from '../store/approval'
 import { ApprovalDetail } from './ApprovalDetail'
+import { Choice } from './Choice'
 import { ConnectionForm } from './ConnectionForm'
 import { SecretForm } from './SecretForm'
 
@@ -41,8 +43,6 @@ const questionsOf = (ask: Ask): Question[] => {
 // Leaving plan mode is asked as an approval of the plan.
 const isPlan = (ask: Ask) => ask.approval?.toolName === 'ExitPlanMode'
 
-const str = (v: unknown) => (typeof v === 'string' && v ? v : null)
-
 // What a closed ask shows in place of its buttons.
 function answered(ask: Ask): string {
   if (ask.status !== 'answered')
@@ -72,15 +72,14 @@ function answered(ask: Ask): string {
 }
 
 export function AskBlock({ ask }: { ask: Ask }) {
+  if (ask.kind === 'approval') return <ApprovalLine ask={ask} />
   const open = ask.status === 'open'
   const closed = open ? null : (
     <div className={cn(ASIDE, 'mt-2')}>{answered(ask)}</div>
   )
   return (
     <div className={askCls(open)}>
-      {ask.kind === 'approval' ? (
-        <Approval ask={ask} />
-      ) : ask.kind === 'question' ? (
+      {ask.kind === 'question' ? (
         <Questions ask={ask} />
       ) : ask.kind === 'connection' ? (
         <ConnectionForm ask={ask} />
@@ -92,58 +91,88 @@ export function AskBlock({ ask }: { ask: Ask }) {
   )
 }
 
-function Approval({ ask }: { ask: Ask }) {
+/** An approval's answers: Allow, Always allow when the call can be remembered, Don't allow; a plan's own three. */
+export function ApprovalActs({ ask }: { ask: Ask }) {
   const surface = useSurface()
   const plan = isPlan(ask)
-  const always = plan ? null : str(ask.approval?.alwaysAllows)
+  const a = ask.approval?.alwaysAllows
+  const always = !plan && typeof a === 'string' && a ? a : null
   const decide = (decision: 'allow' | 'deny' | 'always') =>
     surface.answer(ask.sessionId, ask.id, { decision })
+  if (plan)
+    return (
+      <>
+        <Choice lead onClick={() => decide('always')}>
+          Approve, accept edits
+        </Choice>
+        <Choice onClick={() => decide('allow')}>
+          Approve, ask before edits
+        </Choice>
+        <Choice onClick={() => decide('deny')}>Keep planning</Choice>
+      </>
+    )
   return (
     <>
-      <ApprovalDetail ask={ask} />
-      {ask.status === 'open' &&
-        (plan ? (
-          <div className={ACTS}>
-            <Button size="sm" onClick={() => decide('always')}>
-              Approve, accept edits
-            </Button>
-            <Button size="sm" variant="outline" onClick={() => decide('allow')}>
-              Approve, ask before edits
-            </Button>
-            <Button size="sm" variant="outline" onClick={() => decide('deny')}>
-              Keep planning
-            </Button>
-          </div>
-        ) : (
-          <div className={ACTS}>
-            <Button
-              size="sm"
-              className="min-h-11"
-              onClick={() => decide('allow')}
-            >
-              Allow
-            </Button>
-            {always && (
-              <Button
-                size="sm"
-                variant="outline"
-                title={`Allows ${always} without asking again in this session`}
-                onClick={() => decide('always')}
-              >
-                Always allow for this session
-              </Button>
-            )}
-            <Button
-              size="sm"
-              variant="outline"
-              className="min-h-11"
-              onClick={() => decide('deny')}
-            >
-              Don't allow
-            </Button>
-          </div>
-        ))}
+      <Choice lead onClick={() => decide('allow')}>
+        Allow
+      </Choice>
+      {always && (
+        <Choice
+          title={`Allows ${always} without asking again in this thread`}
+          onClick={() => decide('always')}
+        >
+          Always allow
+        </Choice>
+      )}
+      <Choice onClick={() => decide('deny')}>Don't allow</Choice>
     </>
+  )
+}
+
+// An approval is answered above the box, where the next step stands (Tray), so
+// the conversation keeps one line where the call was made: what it asked, and
+// once answered, what was said, with the call in full a click away.
+function ApprovalLine({ ask }: { ask: Ask }) {
+  const [shown, setShown] = useState(false)
+  const id = useId()
+  const open = ask.status === 'open'
+  return (
+    <div className="max-w-140">
+      <div className="text-meta flex min-w-0 items-baseline gap-2">
+        <span
+          aria-hidden
+          className={cn(
+            'size-1.5 flex-none translate-y-[-1px] self-center rounded-full',
+            open ? 'bg-status-pending' : 'bg-faint',
+          )}
+        />
+        <span
+          className={cn(
+            'min-w-0 truncate',
+            open ? 'text-foreground' : 'text-muted-foreground',
+          )}
+        >
+          {headline(ask)}
+        </span>
+        <span className="text-faint shrink-0">
+          {open ? 'Waiting on your OK, above the box' : answered(ask)}
+        </span>
+        <button
+          type="button"
+          aria-expanded={shown}
+          aria-controls={id}
+          className="text-faint hover:text-foreground focus-visible:focus-ring relative shrink-0 rounded-sm outline-none after:absolute after:-inset-x-2 after:-inset-y-1.5"
+          onClick={() => setShown(!shown)}
+        >
+          {shown ? 'Hide' : 'Details'}
+        </button>
+      </div>
+      {shown && (
+        <div id={id} className={cn(BLOCK, 'mt-2')}>
+          <ApprovalDetail ask={ask} />
+        </div>
+      )}
+    </div>
   )
 }
 
