@@ -10,6 +10,7 @@ import { Select } from '@/components/form'
 import { cn } from '@/lib/utils'
 import { useLast, usePull, useS, useSurface } from '../hooks'
 import { useIsPhone } from '../phone/context'
+import { atOnce } from '../phone/nav'
 import { broken, daysInRange, END_EXAMPLES, endFromWords, endInWords, foldQuiet, localZone, moment, nextInWords, nextTimes, over, runAt, runInWords, tooOften, WHEN_EXAMPLES, whenFromWords, whenInWords } from '../store/schedule-words'
 import { reportOf } from '../store/views'
 import { I } from './icons'
@@ -17,6 +18,7 @@ import { TitleMk } from './Mark'
 import { MarkdownInput } from './MarkdownInput'
 import { oneLayer } from './one-layer'
 import { usePress } from './press'
+import { NEW_SCHEDULE, writeWith } from './start-thread'
 import { Tip } from './Tip'
 import { useConfirm } from './use-confirm'
 
@@ -35,6 +37,21 @@ export function ScheduleLine({ s, className }: { s: ScheduleRow; className: stri
         <span className="block truncate">{whenInWords(s.when, usePull(s))}</span>
         <span className="text-muted-foreground block truncate text-xs">{s.input}</span>
         <span className="text-muted-foreground block truncate text-xs">{last ? `${next} · last: ${last}` : s.status === 'active' ? `${next} · has not run yet` : next}</span>
+      </span>
+    </Pressable>
+  )
+}
+
+// Where a thread's schedules will be, while it has none: how a person finds out it can have one.
+export function NoSchedule({ sid, className }: { sid: string; className: string }) {
+  const surface = useSurface()
+  const phone = useIsPhone()
+  return (
+    <Pressable className={cn(className, 'items-start')} data-schedule="none" onClick={() => writeWith(surface, sid, NEW_SCHEDULE, phone ? atOnce : undefined)}>
+      <span className="text-muted-foreground flex h-lh flex-none items-center">{I.clock}</span>
+      <span className="min-w-0 flex-1">
+        <span className="block truncate">Have this done later, or regularly</span>
+        <span className="text-muted-foreground block text-xs">“Every Monday at 9”, “tomorrow at 10”</span>
       </span>
     </Pressable>
   )

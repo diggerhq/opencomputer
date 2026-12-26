@@ -18,7 +18,7 @@ import { TitleMk } from './Mark'
 import { MergeButton } from './MergeButton'
 import { DRAG } from './pane-classes'
 import { pullRef, resultDetail, resultTitle } from './result-text'
-import { ScheduleLine, SchedulePanel } from './Schedules'
+import { NoSchedule, ScheduleLine, SchedulePanel } from './Schedules'
 import { ResultIcon } from './ResultIcon'
 import { sideDrag } from './side-drag'
 import { Tip } from './Tip'
@@ -264,6 +264,11 @@ function Sections({ thread, side }: { thread: ThreadView; side: SideOf }) {
         </Section>
       )}
       <Highlights sid={thread.id} />
+      {!side.schedules.length && !thread.done && !thread.standIn && !thread.session.runOf && (
+        <Section title="Schedules">
+          <NoSchedule sid={thread.id} className={ROW} />
+        </Section>
+      )}
     </div>
   )
 }
