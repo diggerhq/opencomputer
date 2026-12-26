@@ -59,6 +59,8 @@
    what is written here, below and in index.html is a copy of it, to be changed with it. */
 @custom-variant phone (@media (max-width: 700px));
 @custom-variant wide (@media not all and (max-width: 700px));
+/* Inside the phone's box while it is written in, or the panel of its settings is open: Composer. */
+@custom-variant writing (&:is([data-composer]:is([data-written], :has(.cm-focused, [data-settings][data-state='open'])) *));
 
 @theme inline {
   /* Type */

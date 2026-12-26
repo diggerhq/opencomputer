@@ -1,8 +1,11 @@
-// The Mac app's sign-in (tracks and threads, spec 18.7, 20 and 43): OAuth
-// authorization code with PKCE in the system browser, returning to a loopback
-// redirect the app listens on for that one sign-in (RFC 8252).
+// The apps' sign-in (tracks and threads, spec 18.7, 20 and 43): OAuth
+// authorization code with PKCE in the system browser (RFC 8252). The Mac app
+// returns to a loopback redirect it listens on for that one sign-in; the
+// phone app (work 195) to its private-use scheme, `dev.opencomputer.app:/callback`
+// (RFC 8252 7.1). Another app can claim that scheme on Android, but the code
+// is useless to it without the verifier, which never leaves the app (PKCE).
 //
-//   GET    /auth/app/authorize   cookie; redirects to http://127.0.0.1:<port>/callback?code&state
+//   GET    /auth/app/authorize   cookie; redirects to the redirect_uri with ?code&state
 //   POST   /auth/app/token       form: authorization_code or refresh_token grant
 //   GET    /auth/app/devices     cookie or app token: the member's devices
 //   DELETE /auth/app/devices/{id}
@@ -28,6 +31,7 @@ export const APP_TOKEN_ISSUER = "opensandbox-app";
 export const APP_ACCESS_TTL_SEC = 15 * 60;
 const CODE_TTL_SEC = 120;
 const LOOPBACK = /^http:\/\/127\.0\.0\.1:([1-9][0-9]{0,4})\/callback$/;
+export const PHONE_REDIRECT = "dev.opencomputer.app:/callback";
 const CHALLENGE = /^[A-Za-z0-9_-]{43,128}$/;
 const DEVICE_NAME_MAX = 100;
 
@@ -151,8 +155,8 @@ async function authorize(req: Request, env: AppAuthEnv): Promise<Response> {
   const q = url.searchParams;
   const redirectURI = q.get("redirect_uri") ?? "";
   const port = LOOPBACK.exec(redirectURI);
-  if (!port || Number(port[1]) > 65535) {
-    return oauthError("invalid_request", "redirect_uri must be http://127.0.0.1:<port>/callback.");
+  if (redirectURI !== PHONE_REDIRECT && (!port || Number(port[1]) > 65535)) {
+    return oauthError("invalid_request", `redirect_uri must be http://127.0.0.1:<port>/callback or ${PHONE_REDIRECT}.`);
   }
   // From here a fault goes back to the app, which is waiting on the loopback.
   const back = (params: Record<string, string>): Response => {

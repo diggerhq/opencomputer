@@ -1,3 +1,4 @@
+import type { MouseEvent } from 'react'
 import { useIsPhone } from '../phone/context'
 
 // The app's own small button on a phone (work 195): it hugs its label, wraps a long one, and is
@@ -30,3 +31,6 @@ const atOnce = (run: () => void) => run()
 
 /** `once` on a phone, and just the act elsewhere: for every `<Button size="choice">`. */
 export const usePress = () => (useIsPhone() ? once : atOnce)
+
+/** For what is pressed in or over the box: the caret, and with it a phone's keyboard, stays where it is. */
+export const keepFocus = (e: MouseEvent) => e.preventDefault()

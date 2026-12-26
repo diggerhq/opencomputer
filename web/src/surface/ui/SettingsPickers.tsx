@@ -2,6 +2,8 @@ import { useQuery } from '@tanstack/react-query'
 import type { SettingsPatch } from '@opencomputer/sdk/computer'
 import { Select } from '@/components/form'
 import { useSurface } from '../hooks'
+import { PhoneSettings } from '../phone/PhoneSettings'
+import { usePhone } from '../phone/use-phone'
 import { oneLayer } from './one-layer'
 
 // The model and effort a session is started with or changed to, from the
@@ -21,6 +23,7 @@ export function SettingsPickers({
   onCloseAutoFocus?: (e: Event) => void
 }) {
   const surface = useSurface()
+  const phone = usePhone()
   const { data: caps, isError } = useQuery({
     queryKey: ['surface', surface.me, 'capabilities'],
     queryFn: () => surface.capabilities(),
@@ -32,17 +35,22 @@ export function SettingsPickers({
     caps.models.find((m) => m.id === value.model) ??
     caps.models.find((m) => m.default) ??
     caps.models[0]
+  // Unset runs at the computer's default (DEFAULT_EFFORT in computer/src/tiers.ts).
+  const effort = value.effort ?? (model?.efforts.includes('medium') ? 'medium' : (model?.efforts[0] ?? ''))
+  const setModel = (id: string) => {
+    const next = caps.models.find((m) => m.id === id)
+    // An effort the new model does not take is dropped, or a start is refused.
+    const keep = !value.effort || !!next?.efforts.includes(value.effort)
+    onChange(keep ? { model: id } : { model: id, effort: undefined })
+  }
+  const setEffort = (e: string) => onChange({ effort: e })
+  if (phone) return model ? <PhoneSettings models={caps.models} model={model} effort={effort} onModel={setModel} onEffort={setEffort} /> : null
   return (
     <div className="flex min-w-0 flex-wrap items-center gap-1">
       {caps.models.length > 1 && (
         <Select
           value={model?.id ?? ''}
-          onValueChange={(m) => {
-            const next = caps.models.find((x) => x.id === m)
-            // An effort the new model does not take is dropped, or a start is refused.
-            const keep = !value.effort || !!next?.efforts.includes(value.effort)
-            onChange(keep ? { model: m } : { model: m, effort: undefined })
-          }}
+          onValueChange={setModel}
           options={caps.models.map((m) => ({ value: m.id, label: m.name }))}
           className={PICKER}
           onEscapeKeyDown={oneLayer}
@@ -51,12 +59,8 @@ export function SettingsPickers({
       )}
       {model && model.efforts.length > 1 && (
         <Select
-          // Unset runs at the computer's default (DEFAULT_EFFORT in computer/src/tiers.ts).
-          value={
-            value.effort ??
-            (model.efforts.includes('medium') ? 'medium' : model.efforts[0])
-          }
-          onValueChange={(e) => onChange({ effort: e })}
+          value={effort}
+          onValueChange={setEffort}
           options={model.efforts.map((e) => ({ value: e, label: e }))}
           className={`${PICKER} capitalize`}
           onEscapeKeyDown={oneLayer}

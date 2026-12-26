@@ -45,8 +45,8 @@ const markAt = (depth: number) => PAD + (depth - 1) * STEP // depth 1 is the top
 const titleAt = (depth: number) => markAt(depth) + STEP
 const chevAt = (depth: number) => markAt(depth) + DOT / 2 - CHEV / 2
 const DOT_CLASS = 'size-2'
-// A thread on a line with no state to show has a hollow mark in the line's own
-// ink, barely there: a place on the line, not a status.
+// A thread with no state to show has a hollow mark in the lines' own ink, barely
+// there: its place in the column of marks, not a status.
 const QUIET = 'shadow-[inset_0_0_0_1px_var(--guide)]'
 const QUIET_IN = '[&>span]:shadow-[inset_0_0_0_1px_var(--guide)]'
 
@@ -97,6 +97,12 @@ const FOLDER = 24 // the chevron of a thing
 const UNDER =
   'group-hover/row:[mask-image:linear-gradient(to_left,transparent_var(--over),black_calc(var(--over)+1rem))] group-has-[button:focus-visible]/row:[mask-image:linear-gradient(to_left,transparent_var(--over),black_calc(var(--over)+1rem))] phone:[mask-image:none]!'
 const over = (px: number) => ({ '--over': `${px}px` }) as CSSProperties
+
+// A title the row had to cut is read whole by resting on it; one that fits has no tip.
+const whole = (e: React.PointerEvent<HTMLElement>) => {
+  const el = e.currentTarget
+  el.title = el.scrollWidth > el.clientWidth ? (el.textContent ?? '') : ''
+}
 
 // The pointer or the focus resting on a thread's row reads its conversation
 // ahead, so opening it draws at once (work 139, 7.4).
@@ -262,7 +268,7 @@ function TopRow({ t, open, kids, dim }: { t: ThreadView; open: boolean; kids: bo
   const line = t.thing ? t.under || t.line : t.line
   return (
     <div
-      className={cn(ROW, 'min-h-11 py-1.5')}
+      className={cn(ROW, line ? 'py-1.5' : 'h-8', 'phone:h-auto phone:min-h-11')}
       role="button"
       tabIndex={0}
       data-nav={`thread:${t.id}`}
@@ -278,11 +284,11 @@ function TopRow({ t, open, kids, dim }: { t: ThreadView; open: boolean; kids: bo
       {...drop.props}
     >
       {/* The stem's height leaves the same gap under the mark on one line as on two. */}
-      {kids && <Stem level={1} on={open} className={line ? 'h-6' : 'h-3'} />}
+      {kids && <Stem level={1} on={open} className={line ? 'h-6' : 'h-2 phone:h-3'} />}
       {line ? (
-        <TitleMk mark={t.mark} className={cn('[&>span]:size-2', kids && !t.mark && QUIET_IN)} />
+        <TitleMk mark={t.mark} className={cn('[&>span]:size-2', !t.mark && QUIET_IN)} />
       ) : (
-        <Mk mark={t.mark} className={cn(DOT_CLASS, kids && !t.mark && QUIET)} />
+        <Mk mark={t.mark} className={cn(DOT_CLASS, !t.mark && QUIET)} />
       )}
       {/* A closed thing's chevron always shows, so it has its own room; an open one's comes with the pointer, and on a phone always. */}
       <span
@@ -295,6 +301,7 @@ function TopRow({ t, open, kids, dim }: { t: ThreadView; open: boolean; kids: bo
             dim ? 'text-muted-foreground' : 'text-strong font-medium',
             t.unread && 'text-strong font-semibold',
           )}
+          onPointerEnter={whole}
         >
           {t.title}
         </span>
@@ -356,6 +363,7 @@ function KidRow({ t, kids, on }: { t: ThreadView; kids: boolean; on: number }) {
       <span
         className={cn('min-w-0 flex-1 truncate', UNDER, t.unread && 'text-strong font-semibold')}
         style={over(surface.canLink ? LINK : 0)}
+        onPointerEnter={whole}
       >
         {t.title}
       </span>
@@ -365,20 +373,19 @@ function KidRow({ t, kids, on }: { t: ThreadView; kids: boolean; on: number }) {
 }
 
 // A thread in a fold (Earlier, Done, finished): its name and when. Its title
-// stands on the column of the fold's label; a mark, when it has one, goes in
-// the column before it, so the titles stay in line.
+// stands on the column of the fold's label, its mark in the column before it.
 function OldRow({ t, depth = 1, guides = 0, on = 0 }: { t: ThreadView; depth?: number; guides?: number; on?: number }) {
   const surface = useSurface()
   const sel = useS((s) => s.loc.thread === t.id)
   const rest = useRest(t.id)
   const finished = t.mark === 'finished'
-  const marked = finished || guides > 0
   const drag = useDrag(t.id)
   const s = t.session
+  const outcome = t.done && t.outcome !== 'done' ? (t.outcome ?? undefined) : undefined
   return (
     <button
       className={cn(ROW, 'text-muted-foreground h-7 phone:h-11')}
-      style={{ paddingLeft: marked ? markAt(depth) : titleAt(depth) }}
+      style={{ paddingLeft: markAt(depth) }}
       data-nav={`thread:${t.id}`}
       data-sel={sel || undefined}
       onClick={() => surface.openThread(t.id)}
@@ -386,9 +393,9 @@ function OldRow({ t, depth = 1, guides = 0, on = 0 }: { t: ThreadView; depth?: n
       {...drag}
     >
       <Guides n={guides} on={on} />
-      {marked && <Mk mark={finished ? 'finished' : null} className={cn(DOT_CLASS, !finished && QUIET)} />}
+      <Mk mark={finished ? 'finished' : null} className={cn(DOT_CLASS, !finished && QUIET)} />
       {/* A done thread's outcome is free text; it is the title's tip, so the title keeps its room. */}
-      <span className="min-w-0 flex-1 truncate" title={t.done && t.outcome !== 'done' ? (t.outcome ?? undefined) : undefined}>
+      <span className="min-w-0 flex-1 truncate" title={outcome} onPointerEnter={outcome ? undefined : whole}>
         {t.title}
       </span>
       {/* The link takes the date's place under the pointer. */}
@@ -415,7 +422,7 @@ function LooseLabel() {
 type Row =
   | { kind: 'sec'; key: string; label: string }
   | { kind: 'loose'; key: string }
-  | { kind: 'top'; key: string; t: ThreadView; open: boolean; kids: boolean; dim?: boolean }
+  | { kind: 'top'; key: string; t: ThreadView; open: boolean; kids: boolean; apart: boolean; dim?: boolean }
   | { kind: 'kid'; key: string; t: ThreadView; kids: boolean }
   | { kind: 'finished'; key: string; parent: string; n: number; depth: number; open: boolean }
   | { kind: 'old'; key: string; t: ThreadView; depth?: number; guides?: number }
@@ -457,7 +464,7 @@ function rowsOf(list: ListView, s: Shown): Row[] {
     const kids = u.open.length + u.finished.length > 0
     const inside = !!s.open && s.open !== t.id && threadView(s.rows, s.me, s.open)?.topId === t.id
     const open = kids && (s.openThings[t.id] ?? inside)
-    rows.push({ kind: 'top', key: `t:${t.id}`, t, open, kids, dim })
+    rows.push({ kind: 'top', key: `t:${t.id}`, t, open, kids, apart: levels(rows[rows.length - 1]) > 0, dim })
     if (open) under(t.id, 1)
   }
   if (list.things.length) rows.push({ kind: 'sec', key: 'sec:things', label: 'Things' })
@@ -490,6 +497,10 @@ const levels = (r?: Row) => (r?.kind === 'kid' ? r.t.depth - 1 : r?.kind === 'fi
 // What the "below" count looks for: a row that needs the person.
 const needs = (r: Row) => (r.kind === 'top' || r.kind === 'kid') && (r.t.mark === 'needs' || r.t.mark === 'failed')
 
+// The room above a thread that comes after another's open threads, so those
+// stand closer to the one they are under than to the one that follows.
+const APART = { wide: 8, phone: 16 } // pt-2 phone:pt-4
+
 // What a row measures, known before it is drawn, so nothing moves when it is.
 function sizeOf(r: Row): number {
   const phone = matchMedia(PHONE).matches
@@ -500,7 +511,7 @@ function sizeOf(r: Row): number {
     case 'gap':
       return 10
     case 'top':
-      return (r.t.thing && r.t.under) || r.t.line ? 49 : 44
+      return ((r.t.thing && r.t.under) || r.t.line ? 49 : phone ? 44 : 32) + (r.apart ? APART[phone ? 'phone' : 'wide'] : 0)
     case 'fold':
       return phone ? 44 : 32
     default:
@@ -617,7 +628,11 @@ export function List() {
       case 'gap':
         return <div className="h-2.5" />
       case 'top':
-        return <TopRow t={r.t} open={r.open} kids={r.kids} dim={r.dim} />
+        return (
+          <div className={cn(r.apart && 'pt-2 phone:pt-4')}>
+            <TopRow t={r.t} open={r.open} kids={r.kids} dim={r.dim} />
+          </div>
+        )
       case 'kid':
         return <KidRow t={r.t} kids={r.kids} on={on} />
       case 'old':
