@@ -108,6 +108,7 @@
   --color-panel: var(--panel);
   --color-panel-2: var(--panel-2);
   --color-row-hover: var(--row-hover);
+  --color-quiet: var(--quiet);
   --color-row-selected: var(--row-selected);
   /* hover and pressed as an ink wash, so one class reads on any surface */
   --color-hover: color-mix(in oklab, var(--foreground) 4%, transparent);
@@ -263,6 +264,8 @@
   --row-selected: color-mix(in oklab, var(--foreground) 7%, transparent);
   /* The list's indent guides: there when looked for, never read first. */
   --guide: color-mix(in oklab, var(--foreground) 6%, transparent);
+  /* The dot of a thread that holds others and has no state to show. */
+  --quiet: color-mix(in oklab, var(--foreground) 16%, transparent);
 
   /* Destructive (solid button bg; darker than site 60% for AA white text) */
   --destructive: hsl(0 70% 45%);

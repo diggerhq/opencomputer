@@ -44,21 +44,44 @@ const markAt = (depth: number) => PAD + (depth - 1) * STEP // depth 1 is the top
 const titleAt = (depth: number) => markAt(depth) + STEP
 const chevAt = (depth: number) => markAt(depth) + DOT / 2 - CHEV / 2
 const DOT_CLASS = 'size-2'
+// A thread that holds others and has nothing to say keeps a dim dot, so what is
+// under it has something to hang from.
+const QUIET = 'bg-quiet'
+const QUIET_IN = '[&>span]:bg-quiet'
 
-// A barely visible dashed line down the column of each level above a row, the
-// way an editor draws indent guides: which thread a row is under, without
-// reading the indent. Rows under a thing are drawn edge to edge and their
-// heights are multiples of the 4px dash, so the dashes run on from row to row.
-const DASH = 'repeating-linear-gradient(to bottom, var(--guide) 0 2px, transparent 2px 4px)'
-function Guides({ n }: { n: number }) {
+// A barely visible dashed line from a thread's mark down to the last thread
+// under it, the way an editor draws indent guides: which thread a row is under,
+// without reading the indent. It is drawn in three parts. The stem starts a
+// little below the mark, in the thread's own row. The rows under it carry it on,
+// edge to edge, their heights multiples of the 4px dash so it never skips. In
+// the last one it stops beside the mark, short of the thread that comes next.
+const lineAt = (level: number) => markAt(level) + DOT / 2 - 0.5
+
+function Stem({ level, on = true, className }: { level: number; on?: boolean; className: string }) {
+  return (
+    <span
+      aria-hidden
+      className={cn(
+        'pointer-events-none absolute bottom-0 w-px transition-opacity duration-100 motion-reduce:transition-none',
+        !on && 'opacity-0',
+        className,
+      )}
+      // Measured from the row's foot, where the next row takes it up.
+      style={{ left: lineAt(level), backgroundImage: 'repeating-linear-gradient(to top, transparent 0 2px, var(--guide) 2px 4px)' }}
+    />
+  )
+}
+
+// `n` levels above this row, of which the first `on` go on in the row below.
+function Guides({ n, on }: { n: number; on: number }) {
   if (n < 1) return null
   return (
     <span aria-hidden className="pointer-events-none absolute inset-y-0 left-0">
       {Array.from({ length: n }, (_, i) => (
         <span
           key={i}
-          className="absolute inset-y-0 w-px"
-          style={{ left: markAt(i + 1) + DOT / 2 - 0.5, backgroundImage: DASH }}
+          className={cn('absolute top-0 w-px', i < on ? 'bottom-0' : 'bottom-1/2')}
+          style={{ left: lineAt(i + 1), backgroundImage: 'repeating-linear-gradient(to bottom, var(--guide) 0 2px, transparent 2px 4px)' }}
         />
       ))}
     </span>
@@ -257,7 +280,13 @@ function TopRow({ t, open, kids, dim }: { t: ThreadView; open: boolean; kids: bo
       {...dragProps(t.id)}
       {...drop.props}
     >
-      {line ? <TitleMk mark={t.mark} className="[&>span]:size-2" /> : <Mk mark={t.mark} className={DOT_CLASS} />}
+      {/* The stem's height leaves the same gap under the mark on one line as on two. */}
+      {kids && <Stem level={1} on={open} className={line ? 'h-6' : 'h-3'} />}
+      {line ? (
+        <TitleMk mark={t.mark} className={cn('[&>span]:size-2', kids && !t.mark && QUIET_IN)} />
+      ) : (
+        <Mk mark={t.mark} className={cn(DOT_CLASS, kids && !t.mark && QUIET)} />
+      )}
       {/* A closed thing's chevron always shows, so it has its own room; an open one's comes with the pointer. */}
       <span
         className={cn('min-w-0 flex-1', UNDER, kids && !open && 'pr-7.5')}
@@ -303,7 +332,7 @@ function TopRow({ t, open, kids, dim }: { t: ThreadView; open: boolean; kids: bo
 }
 
 // A thread under a thing, one line, indented by how deep it is.
-function KidRow({ t }: { t: ThreadView }) {
+function KidRow({ t, kids, on }: { t: ThreadView; kids: boolean; on: number }) {
   const surface = useSurface()
   const sel = useS((s) => s.loc.thread === t.id)
   const rest = useRest(t.id)
@@ -321,8 +350,9 @@ function KidRow({ t }: { t: ThreadView }) {
       {...dragProps(t.id)}
       {...drop.props}
     >
-      <Guides n={t.depth - 1} />
-      <Mk mark={t.mark} className={DOT_CLASS} />
+      <Guides n={t.depth - 1} on={on} />
+      {kids && <Stem level={t.depth} className="h-1 max-[700px]:h-3" />}
+      <Mk mark={t.mark} className={cn(DOT_CLASS, kids && !t.mark && QUIET)} />
       <span
         className={cn('min-w-0 flex-1 truncate', UNDER, t.unread && 'text-strong font-semibold')}
         style={over(surface.canLink ? LINK : 0)}
@@ -337,7 +367,7 @@ function KidRow({ t }: { t: ThreadView }) {
 // A thread in a fold (Earlier, Done, finished): its name and when. Its title
 // stands on the column of the fold's label; a mark, when it has one, goes in
 // the column before it, so the titles stay in line.
-function OldRow({ t, depth = 1, guides = 0 }: { t: ThreadView; depth?: number; guides?: number }) {
+function OldRow({ t, depth = 1, guides = 0, on = 0 }: { t: ThreadView; depth?: number; guides?: number; on?: number }) {
   const surface = useSurface()
   const sel = useS((s) => s.loc.thread === t.id)
   const rest = useRest(t.id)
@@ -352,7 +382,7 @@ function OldRow({ t, depth = 1, guides = 0 }: { t: ThreadView; depth?: number; g
       {...rest}
       {...dragProps(t.id)}
     >
-      <Guides n={guides} />
+      <Guides n={guides} on={on} />
       {t.mark === 'finished' && <Mk mark="finished" className={DOT_CLASS} />}
       {/* A done thread's outcome is free text; it is the title's tip, so the title keeps its room. */}
       <span className="min-w-0 flex-1 truncate" title={t.done && t.outcome !== 'done' ? (t.outcome ?? undefined) : undefined}>
@@ -383,7 +413,7 @@ type Row =
   | { kind: 'sec'; key: string; label: string }
   | { kind: 'loose'; key: string }
   | { kind: 'top'; key: string; t: ThreadView; open: boolean; kids: boolean; dim?: boolean }
-  | { kind: 'kid'; key: string; t: ThreadView }
+  | { kind: 'kid'; key: string; t: ThreadView; kids: boolean }
   | { kind: 'finished'; key: string; parent: string; n: number; depth: number; open: boolean }
   | { kind: 'old'; key: string; t: ThreadView; depth?: number; guides?: number }
   | { kind: 'fold'; key: string; what: 'earlier' | 'done'; n: number; open: boolean }
@@ -408,8 +438,10 @@ function rowsOf(list: ListView, s: Shown): Row[] {
   const under = (sid: string, depth: number) => {
     const u = underView(s.rows, s.me, sid)
     for (const k of u.open) {
-      rows.push({ kind: 'kid', key: `t:${k.id}`, t: k })
+      const row = { kind: 'kid' as const, key: `t:${k.id}`, t: k, kids: false }
+      const at = rows.push(row)
       under(k.id, depth + 1)
+      row.kids = rows.length > at
     }
     if (u.finished.length) {
       const open = !!s.finishedOpen[sid] || u.finished.some((f) => f.id === s.open)
@@ -448,6 +480,9 @@ function rowsOf(list: ListView, s: Shown): Row[] {
   }
   return rows
 }
+
+// How many levels' lines a row carries.
+const levels = (r?: Row) => (r?.kind === 'kid' ? r.t.depth - 1 : r?.kind === 'finished' ? r.depth : r?.kind === 'old' ? (r.guides ?? 0) : 0)
 
 // What the "below" count looks for: a row that needs the person.
 const needs = (r: Row) => (r.kind === 'top' || r.kind === 'kid') && (r.t.mark === 'needs' || r.t.mark === 'failed')
@@ -569,7 +604,7 @@ export function List() {
       if (needs(r) && (measured[i]?.start ?? 0) >= bottom) below.push(i)
     })
 
-  const draw = (r: Row): ReactNode => {
+  const draw = (r: Row, on: number): ReactNode => {
     switch (r.kind) {
       case 'sec':
         return <div className={SEC}>{r.label}</div>
@@ -580,9 +615,9 @@ export function List() {
       case 'top':
         return <TopRow t={r.t} open={r.open} kids={r.kids} dim={r.dim} />
       case 'kid':
-        return <KidRow t={r.t} />
+        return <KidRow t={r.t} kids={r.kids} on={on} />
       case 'old':
-        return <OldRow t={r.t} depth={r.depth} guides={r.guides} />
+        return <OldRow t={r.t} depth={r.depth} guides={r.guides} on={on} />
       case 'finished':
         return (
           <button
@@ -591,7 +626,7 @@ export function List() {
             aria-expanded={r.open}
             onClick={() => surface.toggleFinished(r.parent)}
           >
-            <Guides n={r.depth} />
+            <Guides n={r.depth} on={on} />
             <span className={cn('flex transition-transform', !r.open && '-rotate-90')}>{I.chev}</span>
             {r.n} finished
           </button>
@@ -645,7 +680,7 @@ export function List() {
         <div className="relative" style={{ height: v.getTotalSize() }}>
           {v.getVirtualItems().map((it) => (
             <Slot key={it.key} easing={ease.on} start={it.start} index={it.index} measure={v.measureElement}>
-              {draw(rows[it.index])}
+              {draw(rows[it.index], levels(rows[it.index + 1]))}
             </Slot>
           ))}
         </div>
