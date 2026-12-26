@@ -1,3 +1,5 @@
+import type { MouseEvent } from 'react'
+
 // The app's own small button on a phone (work 195): it hugs its label, wraps a long one, and is
 // pressed at a thumb's size though it is drawn smaller.
 export const ACT =
@@ -23,3 +25,6 @@ export function once(run: () => void) {
   last = now
   run()
 }
+
+/** For what is pressed in or over the box: the caret, and with it a phone's keyboard, stays where it is. */
+export const keepFocus = (e: MouseEvent) => e.preventDefault()
