@@ -29,6 +29,7 @@ import { NOTICE_RETRY_MS, WAKE_DEBOUNCE_MS } from "./limits.js";
 import { readSession, type Raw, type SessionRec } from "./records.js";
 import { audienceOf } from "./audience.js";
 import { summaryOf } from "./summary.js";
+import { refusalIsTheirs } from "./derive.js";
 import { rowOf } from "./feed-rows.js";
 import { nameTrack } from "./legacy-projection.js";
 
@@ -412,10 +413,10 @@ export class Tx {
 
 const ROLLBACK = Symbol("rollback");
 
-/** Whether the newest turn entry of the inbox was refused: `refusedInput` of work/derive.ts, over a summary. */
+/** Whether the newest turn entry of the inbox that counts was refused: `refusedInput` of org/derive.ts, over a summary. */
 function refusedNewest(summary: Summary): boolean {
   let newest: Summary["inbox"][number] | null = null;
-  for (const e of summary.inbox ?? []) if (e.kind === "turn" && (newest === null || e.at >= newest.at)) newest = e;
+  for (const e of summary.inbox ?? []) if (e.kind === "turn" && (e.error === null || refusalIsTheirs(e)) && (newest === null || e.at >= newest.at)) newest = e;
   return newest !== null && newest.error !== null;
 }
 

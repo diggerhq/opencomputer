@@ -5,7 +5,7 @@ import { sqlOf, type Sql } from "../src/durable/sql.js";
 import { type Principal } from "../src/auth/principal.js";
 import type { Summary } from "../src/actors/session-log/contract.js";
 import type { MutateReply, MutateRequest } from "../src/actors/org/contract.js";
-import { STEPS, completeFolded } from "../src/actors/org/schema.js";
+import { STEPS, completeFolded, reblockRefused } from "../src/actors/org/schema.js";
 import { emptySummary } from "../src/actors/org/summary.js";
 import { transact } from "../src/actors/org/tx.js";
 import { acceptSummary, feed, mutate } from "../src/actors/org/feed.js";
@@ -335,6 +335,43 @@ describe("rule:reply and blocked", () => {
       expect(put({ inbox: inbox([{ id: "in_1", error: "limit", i: 3, kind: "interrupt" }]) })).toBe(0);
       expect(put({ lastTurn: { id: "tn_3", status: "failed" } as Summary["lastTurn"] })).toBe(1);
       expect(put({})).toBe(0);
+    });
+  });
+
+  it("an agent's or the platform's refused turn blocks only when it is the person's to fix (work 207)", async () => {
+    await withOrg((sql) => {
+      seedThread(sql, T);
+      const at = (i: number) => new Date(1_700_000_000_000 + i * 1000).toISOString();
+      const entry = (id: string, by: string, error: string | null, i: number) => ({ id, kind: "turn", by, at: at(i), text: "x", error });
+      let revision = 0;
+      const put = (inbox: Summary["inbox"]) => {
+        revision += 1;
+        acceptSummary(sql, Date.now(), { sessionId: T, revision, summary: summary({ inbox, revision }), occurrences: [] });
+        return session(sql).blocked;
+      };
+      expect(put([entry("tn_1", `agent:${sid(9)}`, "unavailable", 1)])).toBe(0);
+      expect(put([entry("tn_1", "platform", "computer_unavailable", 1)])).toBe(0);
+      // Credits are the person's to fix, whoever's turn it was.
+      expect(put([entry("tn_1", `agent:${sid(9)}`, "insufficient_credits", 1)])).toBe(1);
+      // The person's own refused message still blocks, under a newer refused turn of an agent.
+      expect(put([entry("tn_1", "user:usr_a", "unavailable", 1), entry("tn_2", `agent:${sid(9)}`, "unavailable", 2)])).toBe(1);
+      expect(put([])).toBe(0);
+    });
+  });
+
+  it("the schema step clears a thread blocked only by an agent's refused turn, and no other (work 207)", async () => {
+    await withOrg((sql) => {
+      seedThread(sql, T);
+      const stale = { ...summary({}), inbox: [{ id: "tn_1", kind: "turn", by: `agent:${sid(9)}`, at: new Date().toISOString(), text: "x", error: "unavailable" }] };
+      sql.exec("UPDATE session SET blocked = 1, summary = ? WHERE id = ?", JSON.stringify(stale), T);
+      const before = session(sql).version as number;
+      reblockRefused(sql);
+      expect(session(sql).blocked).toBe(0);
+      expect(session(sql).version).toBeGreaterThan(before);
+      // An open need keeps it blocked.
+      value(send(sql, agent(T), "thread.attention", { sid: T, what: "First?" }));
+      reblockRefused(sql);
+      expect(session(sql).blocked).toBe(1);
     });
   });
 });

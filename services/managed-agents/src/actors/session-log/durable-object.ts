@@ -710,9 +710,12 @@ export class SessionLogDurableObject extends DurableObject<SessionLogEnv> implem
       const row = changed.toArray()[0] as { n: number } | undefined;
       if (!row) return;
       // A person's turn taken on clears their earlier "not sent" ones: they sent again, and the agent is working.
+      // Any turn taken on clears the earlier refused turns of agents and the platform (work 207): the agent is working again.
       if (ok)
         this.sql.exec(
-          `DELETE FROM inbox WHERE state = 'refused' AND kind = 'turn' AND n < ? AND "by" LIKE 'user:%' AND "by" = (SELECT "by" FROM inbox WHERE n = ? AND kind = 'turn')`,
+          `DELETE FROM inbox WHERE state = 'refused' AND kind = 'turn' AND n < ? AND EXISTS (SELECT 1 FROM inbox WHERE n = ? AND kind = 'turn')
+             AND ("by" NOT LIKE 'user:%' OR "by" = (SELECT "by" FROM inbox WHERE n = ?))`,
+          row.n,
           row.n,
           row.n,
         );

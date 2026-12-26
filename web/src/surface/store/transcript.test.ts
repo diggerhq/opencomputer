@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { ApiEvent } from '@opencomputer/sdk/computer'
-import { buildTranscript, type Item } from './transcript'
+import { buildTranscript, unsent, type Item } from './transcript'
 
 // The settled pattern: every message stays in view; the steps and thinking of
 // a turn are one line, last while it runs and above its answer once it ended.
@@ -104,5 +104,13 @@ describe('a log read from its end', () => {
         expect(tail, `events ${cut} to ${end}`).toEqual(tail.length ? whole.slice(-tail.length) : [])
       }
     }
+  })
+})
+
+describe('refused turns of agents and the platform (work 207)', () => {
+  const entry = (id: string, by: string, error: string) => ({ id, kind: 'turn', by, at: '2026-01-01T00:00:01Z', text: 'x', error, message: null })
+  it('shows one refused for credits, as what makes the thread need you, and no other', () => {
+    const out = unsent([], [], [entry('tn_a', 'agent:cs_x', 'insufficient_credits'), entry('tn_b', 'platform', 'unavailable')], 'cs_t')
+    expect(out).toEqual([expect.objectContaining({ kind: 'line', key: 'tn_a:refused', tone: 'error', fix: 'credits' })])
   })
 })

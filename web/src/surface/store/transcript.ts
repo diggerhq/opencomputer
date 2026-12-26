@@ -506,9 +506,14 @@ export function unsent(
   }
   for (const i of inbox) {
     if (i.kind !== 'turn' || mine.has(i.id) || !i.text) continue
-    if (i.by.startsWith('agent:') || i.by === 'platform') continue
     const reason = i.error ? sayFailure({ code: i.error, reason: i.message ?? '' }) : undefined
     const fix: Fix | undefined = i.error && OUT_OF_CREDITS.has(i.error) ? 'credits' : undefined
+    if (i.by.startsWith('agent:') || i.by === 'platform') {
+      // An agent's or the platform's turn refused for credits makes the thread need the person (derive.ts
+      // `refusalIsTheirs`), so it says why here; any other refusal of theirs is not the person's (work 207).
+      if (fix) out.push({ kind: 'line', key: `${i.id}:refused`, text: `A message from ${i.by === 'platform' ? 'OpenComputer' : 'an agent'} was not taken on · ${reason}`, tone: 'error', at: i.at, fix })
+      continue
+    }
     // Already drawn as received (a Slack message is, before admission): say
     // under it that the agent never took it on, or nothing would (work 164).
     if (seen.has(i.id)) {
