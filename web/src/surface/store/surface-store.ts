@@ -238,7 +238,7 @@ export function createSurface(o: SurfaceOptions) {
     if (sid && visible() && !s.loc.result) {
       const row = s.rows.session.get(sid)
       const read = readRow((id) => s.rows.read.get(id), me, sid)?.readSeq ?? 0
-      if (row && row.lastSeq > read && onServer(sid)) mutate('read.set', { sid, seq: row.lastSeq })
+      if (row && row.lastSeq > Math.max(read, unmarked.get(sid) ?? 0) && onServer(sid)) mutate('read.set', { sid, seq: row.lastSeq })
     }
     if (sid && s.rows.session.has(sid)) shown.add(sid)
     // The thread that was open is gone (deleted, here or elsewhere): home. One a link named and the
@@ -278,6 +278,9 @@ export function createSurface(o: SurfaceOptions) {
     toldBefore = new Set(told.keys())
   }
 
+  // The read marks the server refused, each thread's last. Sent again only once the thread has
+  // something new: the refusal takes the mark back, so the thread is unread again at once.
+  const unmarked = new Map<string, number>()
   // Threads that were on screen, and threads read by themselves (once each).
   const shown = new Set<string>()
   const looked = new Set<string>()
@@ -381,9 +384,11 @@ export function createSurface(o: SurfaceOptions) {
 
   const onFailure = (f: Failure) => {
     answered.delete(f.entry.key)
-    sync()
     const e = f.entry
-    if (e.kind === 'mutation' && e.name === 'read.set') return
+    const mark = e.kind === 'mutation' && e.name === 'read.set' ? (e.args as { sid: string; seq: number }) : null
+    if (mark) unmarked.set(mark.sid, mark.seq)
+    sync()
+    if (mark) return
     // saveDoc merges and saves again.
     if (e.kind === 'mutation' && e.name === 'doc.save' && f.code === 'conflict') return
     const what = whatFailed(e)
