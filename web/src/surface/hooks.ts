@@ -5,7 +5,7 @@ import { highlightsOf } from './store/passage'
 import { sentItems } from './store/routes'
 import type { State } from './store/surface-state'
 import type { Surface } from './store/surface-store'
-import { answeredWords, buildTranscript, opLines, unsent, type Item } from './store/transcript'
+import { answeredWords, buildTranscript, opLines, refusedNow, unsent, type Item, type Refused } from './store/transcript'
 import { homeView, listView, threadView, underView, workingCount, type ListView, type ThreadView, type UnderView } from './store/views'
 
 // How components read the store: selectors, never a fetch (spec 26.2).
@@ -53,6 +53,15 @@ export interface Conversation {
 
 const NO_EVENTS: never[] = []
 
+// The person's refused messages still theirs to act on, oldest first (the thread's next step).
+export function useRefused(sid: string): Refused[] {
+  const surface = useSurface()
+  const events = useS((s) => (s.convos[sid]?.loaded && s.convos[sid]?.events) || NO_EVENTS)
+  const inbox = useS((s) => s.rows.session.get(sid)?.inbox ?? NO_EVENTS)
+  const pending = useS((s) => s.pending)
+  return useMemo(() => refusedNow(events, pending, inbox, sid, surface.me), [events, pending, inbox, sid, surface])
+}
+
 // A session's conversation, watched while something shows it, with what was done to the thread
 // (renamed, moved, marked done) as lines where it happened.
 export function useConversation(sid: string | null): Conversation {
@@ -82,7 +91,9 @@ export function useConversation(sid: string | null): Conversation {
     const held = lines.filter((i) => loaded && (!from || i.at >= from))
     // A refused message is history, placed by when it was sent: pinned at the end, the agent's later
     // replies would be drawn above it. Only what still waits stays at the end.
-    const outbox = unsent(events, pending, session?.inbox ?? NO_EVENTS, sid, attachments)
+    // One still to act on is by the box (the tray's step, useRefused), not here as well.
+    const now = new Set(refusedNow(events, pending, session?.inbox ?? NO_EVENTS, sid, surface.me).map((r) => r.id))
+    const outbox = unsent(events, pending, session?.inbox ?? NO_EVENTS, sid, attachments).filter((i) => !now.has(i.key))
     // Before the events load, there is nothing to place it among: at the end, as before.
     const isRefused = (i: Item) => loaded && (i.kind !== 'user' || i.state === 'failed')
     const waiting = outbox.filter((i) => !isRefused(i))

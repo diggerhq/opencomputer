@@ -143,6 +143,27 @@ export function demoActor(o: {
         }, ASKED_MS)
         return { opId: id, version: v }
       }
+      // A message with "fail" in it is refused by the host, as when no runner came: it waits in the
+      // session's inbox with the error, until sent again or dismissed.
+      const turn = /^\/sessions\/([^/]+)\/turns$/.exec(path)
+      const held = turn && sessions.get(turn[1])
+      if (held && /fail/i.test(String(body.input))) {
+        const entry = { id: String(body.id), kind: 'turn', by: `user:${ME}`, at: new Date().toISOString(), text: String(body.input), error: 'unavailable', message: 'The agent could not be started: no runner came.' }
+        setTimeout(() => {
+          const s = { ...sessions.get(held.id)!, version: next(), inbox: [...(sessions.get(held.id)!.inbox ?? []), entry] }
+          sessions.set(s.id, s)
+          push([s])
+        }, 400)
+        return {}
+      }
+      const gone = /^\/sessions\/([^/]+)\/asks\/([^/]+)\/dismiss$/.exec(path)
+      const from = gone && sessions.get(gone[1])
+      if (from && from.inbox?.some((i) => i.id === gone[2])) {
+        const s = { ...from, version: next(), inbox: from.inbox.filter((i) => i.id !== gone[2]) }
+        sessions.set(s.id, s)
+        queueMicrotask(() => push([s]))
+        return {}
+      }
       const undo = /^\/work\/ops\/([^/]+)\/undo$/.exec(path)
       if (undo && inverse.has(undo[1])) {
         putBack(undo[1])

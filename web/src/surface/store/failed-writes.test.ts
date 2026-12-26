@@ -82,6 +82,16 @@ describe('a refused message', () => {
     s.close()
   })
 
+  it('stays out of the box, with no toast, when the inbox holds it (the tray offers Send again)', async () => {
+    feedRows = []
+    const { s } = await open()
+    const entry = { id: 'tn_1', kind: 'turn', by: 'user:usr_1', at: '2026-01-01T00:00:00Z', text: 'deploy it', error: 'unavailable' }
+    fail({ entry: turn('cs_1', 'deploy it'), code: 'unavailable', reason: 'not sent', detail: entry })
+    expect(s.get().drafts['t:cs_1']).toBeUndefined()
+    expect(s.get().toasts).toEqual([])
+    s.close()
+  })
+
   it('does not overwrite what was typed there meanwhile', async () => {
     feedRows = []
     const { s } = await open()
