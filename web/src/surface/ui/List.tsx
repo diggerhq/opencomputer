@@ -45,32 +45,22 @@ const titleAt = (depth: number) => markAt(depth) + STEP
 const chevAt = (depth: number) => markAt(depth) + DOT / 2 - CHEV / 2
 const DOT_CLASS = 'size-2'
 
-// The way down to the open thread, by level: the line runs through a row, or
-// ends in it, beside the mark of the thread it leads to.
-type Trail = Record<number, 'through' | 'end'>
-
-// A faint line down the column of each level above a row, the way an editor
-// draws indent guides: which thread a row is under, without reading the indent.
-// Rows under a thing are drawn edge to edge, so the lines meet. The ones that
-// lead to the open thread are a little stronger.
-function Guides({ n, trail }: { n: number; trail?: Trail }) {
+// A barely visible dashed line down the column of each level above a row, the
+// way an editor draws indent guides: which thread a row is under, without
+// reading the indent. Rows under a thing are drawn edge to edge and their
+// heights are multiples of the 4px dash, so the dashes run on from row to row.
+const DASH = 'repeating-linear-gradient(to bottom, var(--guide) 0 2px, transparent 2px 4px)'
+function Guides({ n }: { n: number }) {
   if (n < 1) return null
   return (
     <span aria-hidden className="pointer-events-none absolute inset-y-0 left-0">
-      {Array.from({ length: n }, (_, i) => {
-        const to = trail?.[i + 1]
-        return (
-          <span
-            key={i}
-            className={cn(
-              'absolute inset-y-0 w-px',
-              to === 'through' ? 'bg-guide-open' : 'bg-guide',
-              to === 'end' && 'from-guide-open to-guide bg-transparent bg-linear-to-b from-50% to-50%',
-            )}
-            style={{ left: markAt(i + 1) + DOT / 2 - 0.5 }}
-          />
-        )
-      })}
+      {Array.from({ length: n }, (_, i) => (
+        <span
+          key={i}
+          className="absolute inset-y-0 w-px"
+          style={{ left: markAt(i + 1) + DOT / 2 - 0.5, backgroundImage: DASH }}
+        />
+      ))}
     </span>
   )
 }
@@ -313,7 +303,7 @@ function TopRow({ t, open, kids, dim }: { t: ThreadView; open: boolean; kids: bo
 }
 
 // A thread under a thing, one line, indented by how deep it is.
-function KidRow({ t, trail }: { t: ThreadView; trail?: Trail }) {
+function KidRow({ t }: { t: ThreadView }) {
   const surface = useSurface()
   const sel = useS((s) => s.loc.thread === t.id)
   const rest = useRest(t.id)
@@ -331,7 +321,7 @@ function KidRow({ t, trail }: { t: ThreadView; trail?: Trail }) {
       {...dragProps(t.id)}
       {...drop.props}
     >
-      <Guides n={t.depth - 1} trail={trail} />
+      <Guides n={t.depth - 1} />
       <Mk mark={t.mark} className={DOT_CLASS} />
       <span
         className={cn('min-w-0 flex-1 truncate', UNDER, t.unread && 'text-strong font-semibold')}
@@ -347,7 +337,7 @@ function KidRow({ t, trail }: { t: ThreadView; trail?: Trail }) {
 // A thread in a fold (Earlier, Done, finished): its name and when. Its title
 // stands on the column of the fold's label; a mark, when it has one, goes in
 // the column before it, so the titles stay in line.
-function OldRow({ t, depth = 1, guides = 0, trail }: { t: ThreadView; depth?: number; guides?: number; trail?: Trail }) {
+function OldRow({ t, depth = 1, guides = 0 }: { t: ThreadView; depth?: number; guides?: number }) {
   const surface = useSurface()
   const sel = useS((s) => s.loc.thread === t.id)
   const rest = useRest(t.id)
@@ -362,7 +352,7 @@ function OldRow({ t, depth = 1, guides = 0, trail }: { t: ThreadView; depth?: nu
       {...rest}
       {...dragProps(t.id)}
     >
-      <Guides n={guides} trail={trail} />
+      <Guides n={guides} />
       {t.mark === 'finished' && <Mk mark="finished" className={DOT_CLASS} />}
       {/* A done thread's outcome is free text; it is the title's tip, so the title keeps its room. */}
       <span className="min-w-0 flex-1 truncate" title={t.done && t.outcome !== 'done' ? (t.outcome ?? undefined) : undefined}>
@@ -459,25 +449,6 @@ function rowsOf(list: ListView, s: Shown): Row[] {
   return rows
 }
 
-// The rows between each thread above the open one and the next on the way down to it.
-function trailOf(rows: Row[], s: Shown): Map<number, Trail> {
-  const out = new Map<number, Trail>()
-  const path: string[] = []
-  for (let id = s.open; id && !path.includes(id); id = threadView(s.rows, s.me, id)?.parent ?? null) path.unshift(id)
-  const put = (i: number, level: number, to: Trail[number]) => out.set(i, { ...out.get(i), [level]: to })
-  for (let level = 1; level < path.length; level++) {
-    const from = rows.findIndex((r) => r.key === `t:${path[level - 1]}`)
-    const to = rows.findIndex((r) => r.key === `t:${path[level]}`)
-    // A thread under one may be drawn elsewhere, in the Done fold: no line leads there.
-    const end = rows[to]
-    const under = end?.kind === 'kid' ? end.t.depth - 1 : end?.kind === 'old' ? end.guides : 0
-    if (from < 0 || to < from || under !== level) break
-    for (let i = from + 1; i < to; i++) put(i, level, 'through')
-    put(to, level, 'end')
-  }
-  return out
-}
-
 // What the "below" count looks for: a row that needs the person.
 const needs = (r: Row) => (r.kind === 'top' || r.kind === 'kid') && (r.t.mark === 'needs' || r.t.mark === 'failed')
 
@@ -553,7 +524,6 @@ export function List() {
   const synced = useS((s) => s.synced)
   const ref = useRef<HTMLDivElement>(null)
   const rows = rowsOf(list, shown)
-  const trail = trailOf(rows, shown)
 
   const folds = rows.flatMap((r) => ('open' in r && r.open ? [r.key] : [])).join(' ')
   const [ease, setEase] = useState({ folds, on: false, drawn: rows.length > 0 })
@@ -599,7 +569,7 @@ export function List() {
       if (needs(r) && (measured[i]?.start ?? 0) >= bottom) below.push(i)
     })
 
-  const draw = (r: Row, i: number): ReactNode => {
+  const draw = (r: Row): ReactNode => {
     switch (r.kind) {
       case 'sec':
         return <div className={SEC}>{r.label}</div>
@@ -610,9 +580,9 @@ export function List() {
       case 'top':
         return <TopRow t={r.t} open={r.open} kids={r.kids} dim={r.dim} />
       case 'kid':
-        return <KidRow t={r.t} trail={trail.get(i)} />
+        return <KidRow t={r.t} />
       case 'old':
-        return <OldRow t={r.t} depth={r.depth} guides={r.guides} trail={trail.get(i)} />
+        return <OldRow t={r.t} depth={r.depth} guides={r.guides} />
       case 'finished':
         return (
           <button
@@ -621,7 +591,7 @@ export function List() {
             aria-expanded={r.open}
             onClick={() => surface.toggleFinished(r.parent)}
           >
-            <Guides n={r.depth} trail={trail.get(i)} />
+            <Guides n={r.depth} />
             <span className={cn('flex transition-transform', !r.open && '-rotate-90')}>{I.chev}</span>
             {r.n} finished
           </button>
@@ -675,7 +645,7 @@ export function List() {
         <div className="relative" style={{ height: v.getTotalSize() }}>
           {v.getVirtualItems().map((it) => (
             <Slot key={it.key} easing={ease.on} start={it.start} index={it.index} measure={v.measureElement}>
-              {draw(rows[it.index], it.index)}
+              {draw(rows[it.index])}
             </Slot>
           ))}
         </div>
