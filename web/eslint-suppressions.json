@@ -29,6 +29,11 @@
       "count": 1
     }
   },
+  "src/managed-agents/AgentMarkdown.tsx": {
+    "no-restricted-syntax": {
+      "count": 1
+    }
+  },
   "src/managed-agents/AgentStep.tsx": {
     "no-restricted-syntax": {
       "count": 6

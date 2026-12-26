@@ -63,11 +63,12 @@ export default tseslint.config(
         {
           selector: "JSXOpeningElement[name.name='button']",
           message:
-            'Use <Button> for an act with a button\'s look, or <Pressable> for a row, a chip or words that are pressed (src/components/ui).',
+            "Use <Button> for an act with a button's look, or <Pressable> for a row, a chip or words that are pressed (src/components/ui).",
         },
         {
-          selector: "JSXOpeningElement[name.name=/^(input|textarea|select)$/]",
-          message: 'Use the field from src/components/ui (Input, Textarea, Checkbox, Switch) so it looks and focuses as the others do.',
+          selector: 'JSXOpeningElement[name.name=/^(input|textarea|select)$/]',
+          message:
+            'Use the field from src/components/ui (Input, Textarea, Checkbox, Switch) so it looks and focuses as the others do.',
         },
         {
           selector:
