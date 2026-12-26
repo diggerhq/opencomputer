@@ -104,7 +104,7 @@ export function PassageActs({
       <Pressable
         type="button"
         data-act="look"
-        className={cn(PART, 'text-foreground flex items-center gap-1.5 px-3 text-[13px] font-medium whitespace-nowrap')}
+        className={cn(PART, 'text-foreground flex items-center gap-1.5 px-3 text-meta font-medium whitespace-nowrap')}
         onClick={onLook}
       >
         Look at this

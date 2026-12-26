@@ -9,6 +9,7 @@ import {
 import { useQuery } from '@tanstack/react-query'
 import { ChevronsUpDown, Check, Menu, ChevronRight } from 'lucide-react'
 import { useAuth } from '@/hooks/useAuth'
+import { Wordmark } from '@/components/wordmark'
 import { Button } from '@/components/ui/button'
 import { Pressable } from '@/components/ui/pressable'
 import {
@@ -52,9 +53,7 @@ import { managedAgentsNav } from './app-shell-nav'
 function Brand() {
   return (
     <Link to="/" className="flex items-center" aria-label="OpenComputer">
-      <span className="text-foreground font-mono text-[17px] font-semibold tracking-tight">
-        opencomputer
-      </span>
+      <Wordmark />
     </Link>
   )
 }
@@ -134,7 +133,7 @@ export function OrgSwitcher() {
       <DropdownMenuTrigger asChild>
         <Button
           variant="outline"
-          className="w-full justify-between font-normal"
+          className="w-full justify-between"
           size="sm"
           disabled={switching}
         >
@@ -284,7 +283,7 @@ function SidebarNav({ onNavigate }: { onNavigate?: () => void }) {
                   />
                   {item.label}
                   {item.preview ? (
-                    <span className="border-border/70 text-muted-foreground ml-auto rounded border px-1 py-px font-sans text-[9px] font-medium tracking-wide uppercase">
+                    <span className="border-border/70 text-muted-foreground ml-auto rounded border px-1 py-px font-sans text-3xs font-medium tracking-wide uppercase">
                       Preview
                     </span>
                   ) : null}

@@ -1,6 +1,7 @@
+import { Spinner } from '@/components/ui/spinner'
 import { SELFHOST } from '@/lib/selfhost'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Loader2, Star } from 'lucide-react'
+import { Star } from 'lucide-react'
 import { ApiError } from '@/api/errors'
 import {
   claimGitHubStar,
@@ -77,7 +78,7 @@ function GitHubStarBonusImpl() {
             onClick={() => claim.mutate()}
           >
             {claim.isPending ? (
-              <Loader2 className="size-4 animate-spin" aria-hidden />
+              <Spinner />
             ) : null}
             I starred it
           </Button>

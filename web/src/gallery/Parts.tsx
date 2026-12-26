@@ -8,6 +8,7 @@ import {
   Italic,
   Search,
 } from 'lucide-react'
+import { Loading } from '@/components/loading'
 import { EmptyState } from '@/components/empty-state'
 import { Field, Input } from '@/components/form'
 import {
@@ -177,6 +178,12 @@ export function Content() {
           description="They show here once one has started."
           action={<Button size="sm">Start one</Button>}
         />
+      </Panel>
+      <Panel>
+        <PanelContent className="space-y-4">
+          <Loading>Loading secrets…</Loading>
+          <Loading center className="min-h-16" />
+        </PanelContent>
       </Panel>
       <Panel>
         <PanelContent className="space-y-2">

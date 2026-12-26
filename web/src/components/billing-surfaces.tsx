@@ -1,7 +1,8 @@
+import { Spinner } from '@/components/ui/spinner'
 import { SELFHOST } from '@/lib/selfhost'
 import { useEffect, type ReactNode } from 'react'
 import { Link, useLocation } from 'react-router-dom'
-import { CircleAlert, Loader2 } from 'lucide-react'
+import { CircleAlert } from 'lucide-react'
 import {
   Dialog,
   DialogContent,
@@ -188,7 +189,8 @@ export function HaltNoticeBody({
                 return (
                   <Button
                     key={plan}
-                    className="h-auto flex-col items-start gap-0.5 py-2.5"
+                    size="row"
+                    className="flex-col items-start gap-0.5"
                     disabled={actions.pending}
                     onClick={() => actions.subscribe.mutate(plan)}
                   >
@@ -238,9 +240,7 @@ export function HaltNoticeBody({
               disabled={actions.pending}
               onClick={() => actions.portal.mutate()}
             >
-              {actions.portal.isPending ? (
-                <Loader2 className="animate-spin" />
-              ) : null}
+              {actions.portal.isPending ? <Spinner /> : null}
               {BILLING_ACTION_LABELS.card}
             </Button>
           )

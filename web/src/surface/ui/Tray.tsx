@@ -373,7 +373,7 @@ export function Tray({ thread, step: next, onTurn, onDone }: {
   const asks = step?.kind === 'need' ? step.need.what : step?.kind === 'approval' ? headline(step.ask) : null
   const line = asks ?? first ?? (step?.kind === 'proposal' ? step.proposal.what : null)
   // The keyboard leaves room for what is written and what it answers.
-  const frame = cn(TRAY, phone && 'rounded-t-[15px]', step?.kind !== 'need' && 'in-data-[keyboard]:hidden')
+  const frame = cn(TRAY, phone && 'rounded-t-[calc(var(--radius-2xl)-1px)]', step?.kind !== 'need' && 'in-data-[keyboard]:hidden')
   if (folded && line)
     return (
       <section aria-label="Where it stands" className={frame} data-tray="folded">
@@ -442,7 +442,7 @@ export function Tray({ thread, step: next, onTurn, onDone }: {
             variant="ghost"
             size="icon-sm"
             tone="faint"
-            className="absolute top-3.5 right-2 aria-expanded:not-hover:bg-transparent aria-expanded:not-hover:text-faint after:absolute pointer-coarse:after:-inset-2"
+            className="absolute top-3.5 right-2 after:absolute pointer-coarse:after:-inset-2"
             aria-label="Collapse"
             aria-expanded
             onClick={fold(true)}

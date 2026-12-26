@@ -118,7 +118,7 @@ function AnswerBox({ need, from }: { need: NeedRow; from: string }) {
       placeholder="Answer…"
       noFiles
       above={
-        <section aria-label="Answering" data-tray="asks" className={cn(TRAY, 'max-h-[40dvh] overflow-y-auto overscroll-contain rounded-t-[15px] py-2.5 pr-12 pl-3.5')}>
+        <section aria-label="Answering" data-tray="asks" className={cn(TRAY, 'max-h-[40dvh] overflow-y-auto overscroll-contain rounded-t-[calc(var(--radius-2xl)-1px)] py-2.5 pr-12 pl-3.5')}>
           <p className="text-muted-foreground text-meta truncate">{from}</p>
           <div className="text-pretty break-words font-medium">
             <Rich text={need.what} />

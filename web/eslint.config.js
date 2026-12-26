@@ -72,8 +72,8 @@ export default tseslint.config(
   },
   {
     // One place for how a control looks (work 200): the parts in src/components/ui, and
-    // src/components/form.tsx for a labelled field. The rules are in eslint-design-system.js;
-    // what was there before them is counted in eslint-suppressions.json, which only shrinks.
+    // src/components/form.tsx for a labelled field. The rules of our own are in
+    // eslint-design-system.js.
     files: ['src/**/*.{ts,tsx}'],
     ignores: [
       'src/components/ui/**',
@@ -138,6 +138,11 @@ export default tseslint.config(
             {
               pattern: '^(.*:)?[a-z-]+-\\[#[0-9a-fA-F]{3,8}\\]$',
               message: 'A one-off colour: use a colour from src/index.css.',
+            },
+            {
+              pattern: '^(.*:)?animate-spin$',
+              message:
+                'Use Spinner (src/components/ui/spinner.tsx), or Loading (src/components/loading.tsx) where content is on its way.',
             },
             {
               pattern: '^(.*:)?z-(\\[.+\\]|[2-9]\\d|\\d{3,})$',

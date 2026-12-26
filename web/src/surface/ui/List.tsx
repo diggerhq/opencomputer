@@ -322,7 +322,7 @@ function TopRow({ t, open, kids, dim }: { t: ThreadView; open: boolean; kids: bo
             'absolute top-1/2 right-1.5 -translate-y-1/2 transition-[opacity,rotate]',
             // A phone has no hover to show it by, and a thumb needs more of it.
             'phone:after:absolute phone:after:-inset-2.5',
-            open ? 'opacity-0 group-hover/row:opacity-100 focus-visible:opacity-100 phone:opacity-100 phone:aria-expanded:bg-transparent' : '-rotate-90',
+            open ? 'opacity-0 group-hover/row:opacity-100 focus-visible:opacity-100 phone:opacity-100' : '-rotate-90',
           )}
           aria-label={open ? 'Hide its threads' : 'Show its threads'}
           aria-expanded={open}

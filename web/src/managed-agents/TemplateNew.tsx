@@ -1,7 +1,9 @@
 import { FormEvent, useCallback, useRef, useState } from 'react'
 import { useMutation, useQuery } from '@tanstack/react-query'
-import { ExternalLink, FolderGit2, Loader2, Rocket } from 'lucide-react'
+import { ExternalLink, FolderGit2, Rocket } from 'lucide-react'
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom'
+import { Loading } from '@/components/loading'
+import { Spinner } from '@/components/ui/spinner'
 import { EmptyState } from '@/components/empty-state'
 import { loginPathForReturn } from '@/lib/login-path'
 import { useAuth } from '@/hooks/useAuth'
@@ -199,11 +201,7 @@ export default function TemplateNew() {
   }
 
   if (inspection.isLoading) {
-    return (
-      <div className="flex min-h-64 items-center justify-center">
-        <Loader2 className="text-muted-foreground size-5 animate-spin" />
-      </div>
-    )
+    return <Loading center className="min-h-64" />
   }
 
   if (quickStart && install.isPending) {
@@ -367,11 +365,7 @@ export default function TemplateNew() {
               install.isPending)
           }
         >
-          {install.isPending ? (
-            <Loader2 className="animate-spin" />
-          ) : (
-            <Rocket />
-          )}
+          {install.isPending ? <Spinner /> : <Rocket />}
           {anonymous
             ? 'Sign in to deploy'
             : install.isPending

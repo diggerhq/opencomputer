@@ -1,6 +1,8 @@
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { GitBranch, Loader2, Unplug } from 'lucide-react'
+import { GitBranch, Unplug } from 'lucide-react'
+import { Loading } from '@/components/loading'
+import { Spinner } from '@/components/ui/spinner'
 import { EmptyState } from '@/components/empty-state'
 import { GithubMark } from '@/components/github-mark'
 import {
@@ -73,8 +75,8 @@ export function ManagedProjectGitHub({
   if (status.isLoading) {
     return (
       <Panel>
-        <PanelContent className="text-muted-foreground flex items-center gap-2 text-sm">
-          <Loader2 className="size-4 animate-spin" /> Loading GitHub status…
+        <PanelContent>
+          <Loading>Loading GitHub status…</Loading>
         </PanelContent>
       </Panel>
     )
@@ -132,11 +134,7 @@ export function ManagedProjectGitHub({
                 disabled={disconnect.isPending}
                 onClick={() => disconnect.mutate()}
               >
-                {disconnect.isPending ? (
-                  <Loader2 className="animate-spin" />
-                ) : (
-                  <Unplug />
-                )}
+                {disconnect.isPending ? <Spinner /> : <Unplug />}
                 Disconnect
               </Button>
             </div>
@@ -170,7 +168,7 @@ export function ManagedProjectGitHub({
                     onClick={() => attach.mutate()}
                   >
                     {attach.isPending ? (
-                      <Loader2 className="animate-spin" />
+                      <Spinner />
                     ) : (
                       <GithubMark className="size-4" />
                     )}
@@ -198,7 +196,7 @@ export function ManagedProjectGitHub({
                   }}
                 >
                   {addingConnection ? (
-                    <Loader2 className="size-4 animate-spin" />
+                    <Spinner />
                   ) : (
                     <GithubMark className="size-4" />
                   )}

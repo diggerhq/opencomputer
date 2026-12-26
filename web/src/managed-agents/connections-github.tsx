@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { ExternalLink, Loader2, Plus, RefreshCw } from 'lucide-react'
+import { ExternalLink, Plus, RefreshCw } from 'lucide-react'
+import { Spinner } from '@/components/ui/spinner'
 import { GithubMark } from '@/components/github-mark'
 import { StatusBadge } from '@/components/status-badge'
 import { Button } from '@/components/ui/button'
@@ -85,7 +86,7 @@ export function GitHubConnection() {
               onClick={() => start('existing')}
             >
               {starting === 'existing' ? (
-                <Loader2 className="size-3.5 animate-spin" aria-hidden />
+                <Spinner />
               ) : (
                 <RefreshCw className="size-3.5" aria-hidden />
               )}
@@ -98,7 +99,7 @@ export function GitHubConnection() {
               onClick={() => start('install')}
             >
               {starting === 'install' ? (
-                <Loader2 className="size-3.5 animate-spin" aria-hidden />
+                <Spinner />
               ) : (
                 <Plus className="size-3.5" aria-hidden />
               )}

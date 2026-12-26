@@ -2,11 +2,11 @@ import { Link } from 'react-router-dom'
 import {
   ArrowUpRight,
   ExternalLink,
-  Loader2,
   ShieldAlert,
   ShieldCheck,
   ShieldQuestion,
 } from 'lucide-react'
+import { Spinner } from '@/components/ui/spinner'
 import { cn } from '@/lib/utils'
 import {
   cellDocumentId,
@@ -65,7 +65,7 @@ export function SwarmGrid({
           </span>
         ) : (
           <span className="text-muted-foreground inline-flex items-center gap-1.5">
-            <Loader2 className="size-3.5 animate-spin" />
+            <Spinner size={14} />
             {counts.pending} of {states.length} still running
           </span>
         )}
@@ -313,7 +313,7 @@ function CellBadge({
     phase === 'running' ? 'Running' : phase === 'starting' ? 'Starting…' : 'Queued'
   return (
     <span className="text-muted-foreground inline-flex shrink-0 items-center gap-1 rounded-full border px-2 py-0.5 text-xs">
-      <Loader2 className="size-3 animate-spin" />
+      <Spinner size={12} />
       {label}
     </span>
   )

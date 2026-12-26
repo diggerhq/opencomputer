@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { derive, type ResultRow } from '@opencomputer/sdk/computer'
+import { ButtonGroup } from '@/components/ui/button-group'
 import { Button } from '@/components/ui/button'
 import { Pressable } from '@/components/ui/pressable'
 import { Input } from '@/components/ui/input'
@@ -10,7 +11,7 @@ import { ixOf, type ThreadView } from '../store/views'
 import { I } from './icons'
 import { COMPOSER, HD, IN } from './pane-classes'
 import { nextStep } from '../store/next-step'
-import { mergeable, refusalOf } from '../store/pulls'
+import { refusalOf } from '../store/pulls'
 import { resultDetail, resultTitle } from './result-text'
 import { useConfirm } from './use-confirm'
 import { MergeButton } from './MergeButton'
@@ -136,14 +137,12 @@ export function Results({
         {results.map((r) => {
           const why = refusalOf(r, unmerged)
           const detail = why ? `not merged: ${why}` : resultDetail(r)
-          const merge = mergeable(r)
           return (
             // One chip: the result, and where it can merge, a segment that merges it (work 118).
-            <span key={r.id} data-result className="inline-flex max-w-full">
+            <ButtonGroup key={r.id} data-result>
               <Button
-                variant="secondary"
+                variant="chip"
                 size="xs"
-                className={cn('min-w-0 font-normal', merge && 'rounded-r-none')}
                 onClick={() => surface.openResult(r)}
               >
                 <ResultIcon result={r} ring={ring === r.id} />
@@ -159,11 +158,8 @@ export function Results({
                   </small>
                 )}
               </Button>
-              <MergeButton
-                result={r}
-                className="border-background rounded-l-none border-l"
-              />
-            </span>
+              <MergeButton result={r} />
+            </ButtonGroup>
           )
         })}
         {all && (

@@ -7,9 +7,7 @@ import {
 } from 'react'
 import ReactMarkdown, { defaultUrlTransform } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
-import { Button } from '@/components/ui/button'
-import { CopyLabel } from '@/components/copy-row'
-import { useCopy } from '@/lib/use-copy'
+import { CopyOver } from '@/components/copy-row'
 import { cn } from '@/lib/utils'
 import { MarkdownLinkContext } from './markdown-link'
 import { MermaidBlock } from './MermaidBlock'
@@ -162,19 +160,10 @@ function CopyableBlock({
   source: string
   children: ReactNode
 }) {
-  const [copied, copy] = useCopy(source.replace(/\n$/, ''))
   return (
-    <div className="group/code relative my-3 flex flex-col [&>div:first-child]:my-0">
+    <div className="group/copy relative my-3 flex flex-col [&>div:first-child]:my-0">
       {children}
-      <Button
-        variant="ghost"
-        size="xs"
-        className="bg-background/80 absolute top-1.5 right-1.5 opacity-0 transition-opacity group-hover/code:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:static [@media(hover:none)]:mt-1 [@media(hover:none)]:self-end [@media(hover:none)]:bg-transparent [@media(hover:none)]:opacity-100"
-        onClick={copy}
-        aria-label="Copy code"
-      >
-        <CopyLabel copied={copied} />
-      </Button>
+      <CopyOver value={source.replace(/\n$/, '')} label="Copy code" below />
     </div>
   )
 }

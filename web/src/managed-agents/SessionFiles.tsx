@@ -1,18 +1,14 @@
 import { useMutation, useQuery } from '@tanstack/react-query'
 import { useState } from 'react'
-import {
-  ChevronRight,
-  Download,
-  FolderDown,
-  Loader2,
-  RefreshCw,
-} from 'lucide-react'
+import { ChevronRight, Download, FolderDown, RefreshCw } from 'lucide-react'
 import {
   Panel,
   PanelDescription,
   PanelHeader,
   PanelTitle,
 } from '@/components/panel'
+import { Loading } from '@/components/loading'
+import { Spinner } from '@/components/ui/spinner'
 import { Button } from '@/components/ui/button'
 import { notifyError, notifySuccess } from '@/lib/errors'
 import {
@@ -113,7 +109,7 @@ export function SessionFiles({
               onClick={() => downloadAll.mutate(files.data ?? [])}
             >
               {downloadAll.isPending ? (
-                <Loader2 className="size-3.5 animate-spin" />
+                <Spinner />
               ) : (
                 <FolderDown className="size-3.5" />
               )}
@@ -126,18 +122,12 @@ export function SessionFiles({
               disabled={files.isFetching}
               aria-label="Refresh workspace files"
             >
-              <RefreshCw
-                className={
-                  files.isFetching ? 'size-3.5 animate-spin' : 'size-3.5'
-                }
-              />
+              <Spinner icon={RefreshCw} active={files.isFetching} />
             </Button>
           </div>
         </PanelHeader>
         {files.isLoading ? (
-          <div className="flex min-h-24 items-center justify-center">
-            <Loader2 className="text-muted-foreground size-4 animate-spin" />
-          </div>
+          <Loading center className="min-h-24" />
         ) : files.isError ? (
           <p className="text-status-error px-5 py-4 text-sm">
             Workspace listing is unavailable for this session.
@@ -203,7 +193,7 @@ export function WorkspaceFilesInspector({
     <details open className="group bg-background rounded-md border">
       <summary className="flex cursor-pointer list-none items-center gap-2 px-3 py-2 text-xs font-medium [&::-webkit-details-marker]:hidden">
         <FolderDown className="size-3.5" /> Workspace files
-        <span className="text-muted-foreground font-mono text-[9px]">
+        <span className="text-muted-foreground text-3xs font-mono">
           {list.length}
         </span>
         <ChevronRight className="ml-auto size-3.5 transition-transform group-open:rotate-90" />
@@ -217,7 +207,7 @@ export function WorkspaceFilesInspector({
             onClick={() => downloadAll.mutate(list)}
           >
             {downloadAll.isPending ? (
-              <Loader2 className="size-3.5 animate-spin" />
+              <Spinner />
             ) : (
               <FolderDown className="size-3.5" />
             )}
@@ -230,11 +220,7 @@ export function WorkspaceFilesInspector({
             disabled={files.isFetching}
             aria-label="Refresh workspace files"
           >
-            <RefreshCw
-              className={
-                files.isFetching ? 'size-3.5 animate-spin' : 'size-3.5'
-              }
-            />
+            <Spinner icon={RefreshCw} active={files.isFetching} />
           </Button>
         </div>
         <p className="text-muted-foreground text-3xs border-t px-3 py-1.5">
@@ -243,9 +229,7 @@ export function WorkspaceFilesInspector({
         </p>
         <div className="max-h-72 overflow-y-auto border-t">
           {files.isLoading ? (
-            <div className="flex min-h-16 items-center justify-center">
-              <Loader2 className="text-muted-foreground size-4 animate-spin" />
-            </div>
+            <Loading center className="min-h-16" />
           ) : files.isError ? (
             <p className="text-status-error px-3 py-2 text-xs">
               Workspace listing is unavailable.

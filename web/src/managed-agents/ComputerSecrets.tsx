@@ -1,8 +1,10 @@
 import { type FormEvent, useContext, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Navigate } from 'react-router-dom'
-import { KeyRound, Loader2, Plus } from 'lucide-react'
+import { KeyRound, Plus } from 'lucide-react'
 import { ApiError } from '@/api/errors'
+import { Loading } from '@/components/loading'
+import { Spinner } from '@/components/ui/spinner'
 import { ConfirmDialog } from '@/components/confirm-dialog'
 import { EmptyState } from '@/components/empty-state'
 import { PageHeader } from '@/components/page-header'
@@ -74,13 +76,7 @@ export function ComputerSecrets() {
       />
       <Panel>
         {secrets.isLoading ? (
-          <div
-            role="status"
-            aria-label="Loading"
-            className="flex min-h-40 items-center justify-center"
-          >
-            <Loader2 className="text-muted-foreground size-5 animate-spin" />
-          </div>
+          <Loading center className="min-h-40" />
         ) : secrets.isError ? (
           <EmptyState
             icon={KeyRound}
@@ -284,9 +280,7 @@ function SecretDialog({
               Cancel
             </Button>
             <Button type="submit" disabled={!value || save.isPending}>
-              {save.isPending ? (
-                <Loader2 className="size-4 animate-spin" aria-hidden />
-              ) : null}
+              {save.isPending ? <Spinner /> : null}
               {replacing ? 'Replace' : 'Add secret'}
             </Button>
           </DialogFooter>
