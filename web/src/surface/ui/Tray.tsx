@@ -4,6 +4,8 @@ import { Button } from '@/components/ui/button'
 import { Kbd } from '@/components/ui/kbd'
 import { cn } from '@/lib/utils'
 import { useS, useSurface } from '../hooks'
+import { useIsPhone } from '../phone/context'
+import { useAnswerNeed, useMerge } from '../held'
 import { agedSummary, summaryBehind, summaryWaits, type NextStep } from '../store/next-step'
 import { pullAt, pullNumber, refusalOf } from '../store/pulls'
 import { threadView, type ThreadView } from '../store/views'
@@ -11,6 +13,8 @@ import { ago } from './day-label'
 import { I } from './icons'
 import { resultState, threadState, type Tone } from './live-state'
 import { Choice } from './Choice'
+import { TRAY } from './pane-classes'
+import { once } from './press'
 import { Rich } from './Rich'
 import { headline } from '../store/approval'
 import { ApprovalBrief } from './ApprovalDetail'
@@ -179,12 +183,12 @@ function BlockView({ block }: { block: Block }) {
 
 // ---- the next step ----
 
-const KEY = 'pointer-coarse:hidden'
+const KEY = 'phone:hidden pointer-coarse:hidden'
 
 function MergeAct({ pull }: { pull: ResultRow }) {
-  const surface = useSurface()
+  const merge = useMerge()
   return (
-    <Choice lead onClick={() => surface.merge(pull.id)}>
+    <Choice lead onClick={() => merge(pull)}>
       Merge #{pullNumber(pull)}
       <Kbd className={KEY}>⌘⇧M</Kbd>
     </Choice>
@@ -193,22 +197,27 @@ function MergeAct({ pull }: { pull: ResultRow }) {
 
 function Step({ step, thread, onTurn, inset }: { step: NextStep; thread: ThreadView; onTurn: (needId: string) => void; inset: boolean }) {
   const surface = useSurface()
+  const phone = useIsPhone()
+  // A phone's answer waits a moment for its Undo.
+  const answer = useAnswerNeed()
   const mine = useS((s) => s.me === thread.session.owner.id)
-  const dismiss = (needId: string) =>
-    mine && (
+  const dismiss = (needId: string) => {
+    const go = (e: React.MouseEvent) => {
+      surface.dismissStep(thread.id, { needId })
+      // From the keyboard, on to the box; a tap must not raise a phone's keyboard.
+      if (e.detail === 0) (e.currentTarget.closest('[data-composer]')?.querySelector('[data-draft]') as HTMLElement | null)?.focus()
+    }
+    return mine && (
       <Button
         variant="ghost"
         className="text-faint hover:text-foreground text-meta h-8 px-2 font-normal pointer-coarse:min-h-11"
         aria-label="Dismiss question"
-        onClick={(e) => {
-          surface.dismissStep(thread.id, { needId })
-          // From the keyboard, on to the box; a tap must not raise a phone's keyboard.
-          if (e.detail === 0) (e.currentTarget.closest('[data-composer]')?.querySelector('[data-draft]') as HTMLElement | null)?.focus()
-        }}
+        onClick={phone ? (e) => once(() => go(e)) : go}
       >
         Dismiss
       </Button>
     )
+  }
   const pull = step.kind === 'merge' ? step.pull : null
   const refused = useS((s) => (pull ? refusalOf(pull, s.unmerged) : null))
   let ask: ReactNode = null
@@ -229,7 +238,7 @@ function Step({ step, thread, onTurn, inset }: { step: NextStep; thread: ThreadV
             key={`${need.id}:${i}`}
             lead={need.recommend === i}
             title={o.then ?? undefined}
-            onClick={() => surface.answerNeed(need.id, { option: i })}
+            onClick={() => (phone ? answer(need, { option: i }) : surface.answerNeed(need.id, { option: i }))}
           >
             {o.label}
           </Choice>
@@ -312,22 +321,26 @@ function useHereSince(): number {
   return here
 }
 
-// The composer's frame is padded for the input; the tray fills it to the edges.
-const FRAME = 'bg-[color-mix(in_oklab,var(--card),var(--foreground)_2.5%)] text-reading @container relative -mx-1.5 -mt-1.5 rounded-t-[11px] border-b'
-
-export function Tray({ thread, step: next, onTurn }: { thread: ThreadView; step: NextStep | null; onTurn: (needId: string) => void }) {
+export function Tray({ thread, step: next, onTurn, onDone }: {
+  thread: ThreadView
+  step: NextStep | null
+  onTurn: (needId: string) => void
+  // On a phone, whose line under the box is at its head: Done, once the agent thinks it is finished.
+  onDone?: () => void
+}) {
   const surface = useSurface()
   const page = thread.session.page
-  const folded = useS((s) => !!s.summaryFolded[thread.id])
+  // On a phone a question, or a call to allow, stands alone and whole: it is what the person is here to answer.
+  const phone = useIsPhone()
+  const alone = phone && (next?.kind === 'need' || next?.kind === 'approval')
+  const chosen = useS((s) => !!s.summaryFolded[thread.id])
+  const [asked, setAsked] = useState(false)
   // The control is another element once pressed; the keyboard stays on it.
   const control = useRef<HTMLButtonElement>(null)
   const pressed = useRef(false)
-  useEffect(() => {
-    if (pressed.current) control.current?.focus({ preventScroll: true })
-    pressed.current = false
-  }, [folded])
   const fold = (to: boolean) => (e: React.MouseEvent) => {
     pressed.current = e.detail === 0
+    setAsked(!to)
     surface.foldSummary(thread.id, to)
   }
   const events = useS((s) => (s.convos[thread.id]?.loaded && s.convos[thread.id]?.events) || NO_EVENTS)
@@ -335,20 +348,28 @@ export function Tray({ thread, step: next, onTurn }: { thread: ThreadView; step:
   const behind = summaryBehind(thread.session, events, pending)
   const waits = summaryWaits(thread.session, events, behind, useHereSince())
   const step = behind !== null && next?.kind === 'replies' ? null : next
+  // One from before the last message gives a phone's room to the reply, until asked.
+  const folded = (chosen || (phone && behind !== null && !step && !asked)) && !alone
+  useEffect(() => {
+    if (pressed.current) control.current?.focus({ preventScroll: true })
+    pressed.current = false
+  }, [folded])
   // With little room a long one shows its opening until asked.
   const [all, setAll] = useState(false)
   const id = useId()
 
-  const summary = page && !waits ? page.summary : null
+  const summary = page && !waits && !alone ? page.summary : null
   const blocks = useMemo(() => (summary ? parseSummary(summary) : []), [summary])
-  if (!blocks.length && !step) return null
+  if (!blocks.length && !step && !onDone) return null
 
   const first = blocks[0]?.kind === 'text' ? blocks[0].text : null
   const asks = step?.kind === 'need' ? step.need.what : step?.kind === 'approval' ? headline(step.ask) : null
   const line = asks ?? first ?? (step?.kind === 'proposal' ? step.proposal.what : null)
+  // The keyboard leaves room for what is written and what it answers.
+  const frame = cn(TRAY, phone && 'rounded-t-[15px]', step?.kind !== 'need' && 'in-data-[keyboard]:hidden')
   if (folded && line)
     return (
-      <section aria-label="Where it stands" className={FRAME} data-tray="folded">
+      <section aria-label="Where it stands" className={frame} data-tray="folded">
         <button
           ref={control}
           type="button"
@@ -367,10 +388,11 @@ export function Tray({ thread, step: next, onTurn }: { thread: ThreadView; step:
     )
 
   return (
-    <section aria-label="Where it stands" className={FRAME} data-tray="open">
-      <div className="grid gap-5 px-4 py-4">
+    <section aria-label="Where it stands" className={frame} data-tray={alone ? 'asks' : 'open'}>
+      <div className={phone ? 'grid gap-3.5 px-3.5 py-3' : 'grid gap-5 px-4 py-4'}>
         {blocks.length > 0 && (
-          <div className="-m-1 max-h-[45dvh] overflow-y-auto overscroll-contain p-1">
+          // Its padding holds what reaches past the words: the focus ring, and on a phone what is pressed of Show all.
+          <div className={cn('-m-1 max-h-[45dvh] overflow-y-auto overscroll-contain p-1', phone && '-my-2 py-2')}>
             <div id={id} className={cn('grid gap-4 select-text', behind !== null ? 'opacity-70' : asks && 'text-muted-foreground')}>
               {blocks.map((b, i) => (
                 <div key={i} className={cn('min-w-0', i === 0 && 'pr-8', i > 0 && !all && '@max-[480px]:hidden')}>
@@ -396,9 +418,17 @@ export function Tray({ thread, step: next, onTurn }: { thread: ThreadView; step:
             )}
           </div>
         )}
-        {step && <Step step={step} thread={thread} onTurn={onTurn} inset={!blocks.length} />}
+        {step && <Step step={step} thread={thread} onTurn={onTurn} inset={!blocks.length && !alone} />}
+        {!step && onDone && (
+          <div className="flex items-center gap-2.5">
+            <Choice lead onClick={onDone}>
+              Done
+            </Choice>
+            <span className="text-faint text-meta">Looks finished</span>
+          </div>
+        )}
       </div>
-      {line && (
+      {line && !alone && (
         <Tip label="Collapse">
           <Button
             ref={control}

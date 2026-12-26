@@ -3,6 +3,8 @@ import type { Channel, Principal, UploadRequest } from '@opencomputer/sdk/comput
 // What the surface is given by whatever it runs in (spec section 25). The web
 // tab and the Mac app differ only behind this.
 
+export type Pane = 'threads' | 'side' | 'search'
+
 export type Location = {
   thread: string | null
   // An old `/k/<trk>` link (design 026 5.10): resolved to the thread the track became, by its `wasTrack`.
@@ -16,6 +18,8 @@ export type Location = {
   result: string | null
   // Home with its box focused (`/new`).
   start: boolean
+  // On a phone, what is over the place: the list of threads, what is in the open one, or search (`?pane=`).
+  pane: Pane | null
 }
 
 // A newer desktop app than the one running: a restart installs it, or, for an
@@ -90,6 +94,10 @@ export interface Host {
     read(what: 'queue' | 'drafts'): Promise<Uint8Array | null>
     write(what: 'queue' | 'drafts', v: Uint8Array): Promise<void>
   }
+  // The small knock a phone gives when something was taken, where it can.
+  tick?(): void
+  // Whether the system goes back itself when a finger is drawn from the screen's edge, and draws that move.
+  backSwipe?: boolean
   // The address of a thread or track to paste elsewhere: the web tab's URL,
   // which opens only for someone who could open it anyway. None in the Mac
   // app, whose addresses are its own.
@@ -107,6 +115,8 @@ export interface Host {
     get(): Location
     set(loc: Location, o?: { replace?: boolean }): void
     onChange(cb: (loc: Location) => void): () => void
+    // One step back in the host's own history, when it keeps one (the browser's): false when there is none.
+    back?(): boolean
   }
 }
 
@@ -118,4 +128,5 @@ export const NOWHERE: Location = {
   q: null,
   result: null,
   start: false,
+  pane: null,
 }
