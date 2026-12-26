@@ -248,6 +248,20 @@ describe("quiet, or reported", () => {
       expect(w.needs()).toEqual([]);
     }));
 
+  for (const how of ["marks it Done", "accepts its finish"]) {
+    it(`leaves the thread above open when a person ${how} on a run's thread`, () =>
+      world((w) => {
+        const { at } = running(w);
+        if (how === "marks it Done") w.ok(A, "thread.done", { sid: at });
+        else {
+          w.ok(agent(at), "proposal.create", { proposalId: "prp_0000000000000001", kind: "done", target: at, what: "Finished" });
+          w.ok(A, "proposal.accept", { proposalId: "prp_0000000000000001" });
+        }
+        expect(w.session(at).done_at).not.toBeNull();
+        expect(w.session(T).done_at).toBeNull();
+      }));
+  }
+
   it("closes it when the log says it is idle, which is after it says the turn ended, and only once", () =>
     world((w) => {
       const { run, at } = running(w);

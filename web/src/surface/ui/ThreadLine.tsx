@@ -57,7 +57,7 @@ export function ThreadLine({
         </>
       ) : (
         <>
-          <Button key="done" variant="ghost" size="meta" tone={proposed ? 'strong' : undefined} className={proposed ? 'font-medium' : undefined} onClick={onDone}>
+          <Button key="done" data-done={sid} variant="ghost" size="meta" tone={proposed ? 'strong' : undefined} className={proposed ? 'font-medium' : undefined} onClick={onDone}>
             {I.check}Done
             <Kbd className="phone:hidden pointer-coarse:hidden @max-[25rem]:hidden">⌘E</Kbd>
           </Button>

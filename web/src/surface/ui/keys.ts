@@ -1,4 +1,5 @@
 import { startThread } from './start-thread'
+import { doneAsk } from './thread-acts'
 import { EditorView } from '@codemirror/view'
 import { tinykeys } from 'tinykeys'
 import { nextStep } from '../store/next-step'
@@ -133,6 +134,8 @@ export function bindKeys(root: HTMLElement, surface: Surface): () => void {
         const s = surface.get()
         const t = openThread()
         if (!t || t.done) return
+        // What must be asked first (threads under it, a schedule it ends) is asked by the thread's own Done.
+        if (doneAsk(surface, t)) return void root.querySelector<HTMLElement>(`[data-done="${t.id}"]`)?.click()
         const p = t.proposals.find((x) => x.type === 'done')
         const opt = s.loc.result ? { stay: true } : undefined
         if (p) surface.accept(p.id, opt)

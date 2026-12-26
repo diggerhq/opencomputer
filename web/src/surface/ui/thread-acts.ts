@@ -46,12 +46,13 @@ const listed = (titles: string[]) =>
 
 // Done, said first when it closes more than this thread (design 026 5.4), ends a schedule (027 5.6), or
 // it waits on the person. Returns the question to ask, or null when it can be done at once.
-export function doneAsk(surface: Surface, thread: ThreadView): Ask | null {
+// `done`: what confirming does, the thread's Done by default. `accepting`: a proposed Done, which is
+// not asked about for waiting on the person, as the person's acceptance answers that.
+export function doneAsk(surface: Surface, thread: ThreadView, done = () => surface.done(thread.id), accepting = false): Ask | null {
   const rows = surface.get().rows
   const under = derive.closedByDone(ixOf(rows), thread.id).threads
   const ending = [thread.id, ...under.map((t) => t.id)].flatMap((sid) => schedulesOf(rows, sid)).map((s) => `“${whenInWords(s.when)}”`)
   const ends = ending.length ? `This ends the ${ending.length === 1 ? 'schedule' : 'schedules'} ${listed(ending)}.` : ''
-  const done = () => surface.done(thread.id)
   if (under.length)
     return {
       title: `Mark "${thread.title}" done, with ${under.length} under it?`,
@@ -66,7 +67,7 @@ export function doneAsk(surface: Surface, thread: ThreadView): Ask | null {
       confirmLabel: 'Mark done',
       onConfirm: done,
     }
-  if (thread.mark === 'needs')
+  if (thread.mark === 'needs' && !accepting)
     return {
       title: `"${thread.title}" is waiting on you`,
       description: 'Mark it done anyway?',
@@ -76,13 +77,15 @@ export function doneAsk(surface: Surface, thread: ThreadView): Ask | null {
   return null
 }
 
-// Done, asked first where it must be. On a proposed Done this accepts it, as ⌘E does.
+// Done, asked first where it must be. On a proposed Done this accepts it, as ⌘E does; asked
+// first all the same when it would close threads under it or end a schedule: after a Done the
+// page above opens with its own Done under the pointer, and one more click must not close it.
 export function markDone(surface: Surface, thread: ThreadView, confirm: (a: Ask) => void) {
   const proposed = thread.proposals.find((p) => p.type === 'done')
-  if (proposed) return surface.accept(proposed.id)
-  const ask = doneAsk(surface, thread)
+  const done = proposed ? () => surface.accept(proposed.id) : () => surface.done(thread.id)
+  const ask = doneAsk(surface, thread, done, !!proposed)
   if (ask) confirm(ask)
-  else surface.done(thread.id)
+  else done()
 }
 
 // Delete: with threads under it, the person chooses whether they go too or move to the top.
