@@ -12,6 +12,7 @@ import { useVirtualizer, type VirtualItem } from '@tanstack/react-virtual'
 import { ChevronRight } from 'lucide-react'
 import { PaintMark } from '@/components/page-marks'
 import { Button } from '@/components/ui/button'
+import { Pressable } from '@/components/ui/pressable'
 import {
   Collapsible,
   CollapsibleContent,
@@ -104,17 +105,17 @@ function Line({ item }: { item: Extract<Item, { kind: 'line' }> }) {
         {item.open && (
           <>
             {' · '}
-            <button className={LINK} onClick={() => surface.openThread(item.open!)}>
+            <Pressable className={LINK} onClick={() => surface.openThread(item.open!)}>
               Open
-            </button>
+            </Pressable>
           </>
         )}
         {item.undo && (
           <>
             {' · '}
-            <button className={LINK} onClick={() => surface.undo(item.undo!)}>
+            <Pressable className={LINK} onClick={() => surface.undo(item.undo!)}>
               Undo
-            </button>
+            </Pressable>
           </>
         )}
         {item.undone && (
@@ -311,7 +312,7 @@ function LiveWork({ item }: { item: Extract<Item, { kind: 'work' }> }) {
       {entries.length > 0 && (
         <div className={cn(STEPS, HANG.steps)}>
           {before > 0 && (
-            <button
+            <Pressable
               type="button"
               aria-expanded={all}
               // Open, it stays in view down a long turn, so it can be closed from anywhere in it.
@@ -324,7 +325,7 @@ function LiveWork({ item }: { item: Extract<Item, { kind: 'work' }> }) {
               </span>
               {all ? 'Hide' : ''} {amount(before)}
               {item.whole ? '' : '+'} earlier
-            </button>
+            </Pressable>
           )}
           {entries.slice(all ? 0 : before).map((en) => (
             <EntryView key={en.key} entry={en} />
@@ -638,9 +639,9 @@ function SentFrom({ turn, text }: { turn: string; text: string }) {
   const title = useS((s) => (from ? s.rows.session.get(from)?.title : null))
   if (!from || text.includes(`/t/${from}`)) return null
   return (
-    <button type="button" className="text-muted-foreground hover:text-foreground text-meta mb-0.5 block" onClick={() => surface.openThread(from)}>
+    <Pressable type="button" className="text-muted-foreground hover:text-foreground text-meta mb-0.5 block" onClick={() => surface.openThread(from)}>
       From <span className="underline underline-offset-2">{title || 'another thread'}</span>
-    </button>
+    </Pressable>
   )
 }
 

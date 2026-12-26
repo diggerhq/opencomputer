@@ -2,6 +2,7 @@ import { useState, type ComponentProps, type ReactNode } from 'react'
 import { Copy, MoreHorizontal } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+import { Pressable } from '@/components/ui/pressable'
 import { Input } from '@/components/ui/input'
 import { Kbd } from '@/components/ui/kbd'
 import { Mk } from '@/surface/ui/Mark'
@@ -148,7 +149,7 @@ export function Gallery() {
                 {size}
               </Button>
             ))}
-            {(['icon-xs', 'icon-sm', 'icon', 'icon-lg'] as const).map(
+            {(['icon-xs', 'icon-sm', 'icon', 'icon-lg', 'icon-touch'] as const).map(
               (size, i) => (
                 <Button
                   key={size}
@@ -161,6 +162,13 @@ export function Gallery() {
                 </Button>
               ),
             )}
+          </Line>
+        </Section>
+
+        <Section title="Pressable">
+          <Line label="its own look">
+            <Pressable className="hover:bg-row-hover text-meta rounded-md px-2 py-1 text-left">A row that is pressed</Pressable>
+            <Pressable className="text-muted-foreground hover:text-foreground text-meta">Words that are pressed</Pressable>
           </Line>
         </Section>
 

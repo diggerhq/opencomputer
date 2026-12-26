@@ -27,6 +27,7 @@ import { useIsPhone } from '../phone/context'
 import { goBack } from '../phone/nav'
 import { ACT, LEAD } from './press'
 import { Button } from '@/components/ui/button'
+import { Pressable } from '@/components/ui/pressable'
 import { Kbd } from '@/components/ui/kbd'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import { useTheme } from '@/hooks/useTheme'
@@ -361,7 +362,7 @@ function FileSnip({
       className="bg-card ring-border mb-3 overflow-clip rounded-xl ring-1"
       data-path={file.path}
     >
-      <button
+      <Pressable
         className="bg-sidebar text-muted-foreground hover:text-foreground border-border/60 flex w-full gap-2.5 border-b px-3 py-2 text-left font-mono text-xs tabular-nums transition-colors"
         title="Open in the full diff"
         onClick={() => toFull(file.path)}
@@ -372,7 +373,7 @@ function FileSnip({
         </span>
         {file.tag && <span className="text-faint flex-none">{file.tag}</span>}
         <Pm add={file.add} del={file.del} a="ml-auto" />
-      </button>
+      </Pressable>
       {file.meta.hunks.length > 0 ? (
         <Diff meta={shown} />
       ) : (
@@ -420,7 +421,7 @@ function PartFiles({
         <Button
           variant="ghost"
           size="sm"
-          className="text-muted-foreground text-meta gap-2 px-2 font-normal [&_svg]:-rotate-90"
+          className="text-meta gap-2 px-2 font-normal [&_svg]:-rotate-90"
           onClick={() => setAll(true)}
         >
           {I.chev}
@@ -468,7 +469,7 @@ function ExcerptCard({
       className="bg-card ring-border mb-3 overflow-clip rounded-xl ring-1"
       data-excerpt={x.path}
     >
-      <button
+      <Pressable
         className="bg-sidebar text-muted-foreground hover:text-foreground border-border/60 flex w-full flex-col gap-0.5 border-b px-3 py-2 text-left text-xs transition-colors"
         title="Open in the full diff"
         onClick={() => toFull(x.path)}
@@ -484,7 +485,7 @@ function ExcerptCard({
             <Rich text={x.why} />
           </span>
         )}
-      </button>
+      </Pressable>
       {meta ? (
         <Diff meta={meta} lines={lines} />
       ) : (
@@ -514,7 +515,7 @@ function FileList({
       {shown.map((f) => {
         const note = part.notes.get(f.path)
         return (
-          <button
+          <Pressable
             className="hover:bg-accent border-border/60 flex w-full flex-col gap-0.5 border-b px-3 py-1.5 text-left transition-colors last:border-b-0"
             data-path={f.path}
             key={f.path}
@@ -531,14 +532,14 @@ function FileList({
                 <Rich text={note} />
               </span>
             )}
-          </button>
+          </Pressable>
         )
       })}
       {part.files.length > shown.length && (
         <Button
           variant="ghost"
           size="sm"
-          className="text-muted-foreground text-meta w-full justify-start gap-2 rounded-none px-3 font-normal [&_svg]:-rotate-90"
+          className="text-meta w-full justify-start gap-2 rounded-none px-3 font-normal [&_svg]:-rotate-90"
           onClick={() => setAll(true)}
         >
           {I.chev}
@@ -614,7 +615,7 @@ function Summary({
       {named && (
         <div className="bg-sidebar w-[320px] flex-none cursor-default overflow-y-auto border-r px-2 py-4 select-none max-[1100px]:w-[240px] phone:hidden">
           {parts.map((p, i) => (
-            <button
+            <Pressable
               className={cn(
                 'focus-visible:bg-accent active:bg-row-selected flex w-full gap-2 rounded-md p-2 text-left leading-snug transition-colors outline-none',
                 i === cur
@@ -648,7 +649,7 @@ function Summary({
                   )}
                 </span>
               </span>
-            </button>
+            </Pressable>
           ))}
         </div>
       )}
@@ -672,7 +673,7 @@ function Summary({
                 worth your eye
               </b>
               {eyes.map(({ e, i }, k) => (
-                <button
+                <Pressable
                   className="hover:bg-accent focus-visible:bg-accent active:bg-row-selected mt-2 -ml-1 flex w-full items-baseline gap-2.5 rounded-md px-1 py-0.5 text-left transition-colors outline-none"
                   key={k}
                   title={e.path ? 'Open in the full diff' : undefined}
@@ -693,7 +694,7 @@ function Summary({
                       {i + 1}
                     </span>
                   )}
-                </button>
+                </Pressable>
               ))}
             </div>
           )}
@@ -771,12 +772,12 @@ function Summary({
           {parts.some((p) => p.files.length > 0) && (
             <p className="text-muted-foreground mt-14 ml-6">
               That is everything in {title}.{' '}
-              <button
+              <Pressable
                 className="text-foreground hover:decoration-muted-foreground/70 underline underline-offset-2"
                 onClick={() => toFull()}
               >
                 Read the full diff
-              </button>{' '}
+              </Pressable>{' '}
               if you want every line.
             </p>
           )}
@@ -865,7 +866,7 @@ function Full({ parts, resultId }: { parts: Part[]; resultId: string }) {
               </div>
             )}
             {p.files.map((f) => (
-              <button
+              <Pressable
                 className={cn(
                   'focus-visible:bg-accent block w-full rounded-md px-2 py-[5px] text-left transition-[opacity,background-color] outline-none',
                   f.path === cur
@@ -888,7 +889,7 @@ function Full({ parts, resultId }: { parts: Part[]; resultId: string }) {
                     d="min-w-[4ch] text-right"
                   />
                 </span>
-              </button>
+              </Pressable>
             ))}
           </div>
         ))}
@@ -955,7 +956,7 @@ function Head({
   if (phone)
     return (
       <div className="flex h-12 flex-none items-center pr-2 pl-1 whitespace-nowrap select-none">
-        <Button variant="ghost" className="text-muted-foreground size-11" aria-label="Back" onClick={() => goBack(surface)}>
+        <Button variant="ghost" size="icon-touch" aria-label="Back" onClick={() => goBack(surface)}>
           <ChevronLeft className="size-5" />
         </Button>
         {children}
@@ -966,7 +967,7 @@ function Head({
       <Button
         variant="ghost"
         size="sm"
-        className="text-muted-foreground text-meta -ml-2.5 min-w-0 gap-1.5 font-normal"
+        className="text-meta -ml-2.5 min-w-0 gap-1.5 font-normal"
         onClick={() => surface.closeResult()}
       >
         {I.back}

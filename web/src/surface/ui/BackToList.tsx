@@ -7,7 +7,7 @@ import { goBack } from '../phone/nav'
 export function BackToList() {
   const surface = useSurface()
   return (
-    <Button type="button" variant="ghost" className="-mr-1 -ml-3 inline-flex size-11 shrink-0" aria-label="Back" onClick={() => goBack(surface)}>
+    <Button type="button" variant="ghost" size="icon-touch" className="-mr-1 -ml-3 inline-flex shrink-0" aria-label="Back" onClick={() => goBack(surface)}>
       <ChevronLeft className="size-5" />
     </Button>
   )

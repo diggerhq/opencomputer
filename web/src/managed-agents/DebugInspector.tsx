@@ -1,3 +1,4 @@
+import { Pressable } from '@/components/ui/pressable'
 import { useState } from 'react'
 import {
   Activity,
@@ -251,7 +252,7 @@ export function DebugInspector({
               </p>
               <div className="flex flex-wrap gap-1.5">
                 {renders.map(({ render }, index) => (
-                  <button
+                  <Pressable
                     key={render.renderId}
                     type="button"
                     onClick={() => setSelectedId(render.renderId)}
@@ -263,7 +264,7 @@ export function DebugInspector({
                     )}
                   >
                     Render {index + 1}
-                  </button>
+                  </Pressable>
                 ))}
               </div>
             </div>

@@ -1,6 +1,7 @@
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { ResultRow } from '@opencomputer/sdk/computer'
 import { Button } from '@/components/ui/button'
+import { Pressable } from '@/components/ui/pressable'
 import { Kbd } from '@/components/ui/kbd'
 import { cn } from '@/lib/utils'
 import { useS, useSurface } from '../hooks'
@@ -60,9 +61,9 @@ function Link({ href, children, className }: { href: string; children: ReactNode
   const { open } = useLinked(href)
   if (!open) return <>{children}</>
   return (
-    <button type="button" className={cn(LINK, className)} onClick={open}>
+    <Pressable type="button" className={cn(LINK, className)} onClick={open}>
       {children}
-    </button>
+    </Pressable>
   )
 }
 
@@ -373,7 +374,7 @@ export function Tray({ thread, step: next, onTurn, onDone }: {
   if (folded && line)
     return (
       <section aria-label="Where it stands" className={frame} data-tray="folded">
-        <button
+        <Pressable
           ref={control}
           type="button"
           aria-expanded={false}
@@ -386,7 +387,7 @@ export function Tray({ thread, step: next, onTurn, onDone }: {
             {plain(line.replace(/\s*\n\s*/g, ' '))}
           </span>
           <span aria-hidden className="text-faint rotate-180">{I.chev}</span>
-        </button>
+        </Pressable>
       </section>
     )
 
@@ -404,7 +405,7 @@ export function Tray({ thread, step: next, onTurn, onDone }: {
               ))}
             </div>
             {blocks.length > 1 && (
-              <button
+              <Pressable
                 type="button"
                 aria-expanded={all}
                 aria-controls={id}
@@ -412,7 +413,7 @@ export function Tray({ thread, step: next, onTurn, onDone }: {
                 onClick={() => setAll(!all)}
               >
                 {all ? 'Show less' : 'Show all'}
-              </button>
+              </Pressable>
             )}
             {(behind !== null || agedSummary(thread.session)) && (
               <p className="text-faint text-meta mt-2">

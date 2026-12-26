@@ -1,3 +1,4 @@
+import { Pressable } from '@/components/ui/pressable'
 import { useId, useState, type ReactNode } from 'react'
 import type { Ask } from '@opencomputer/sdk/computer'
 import { cn } from '@/lib/utils'
@@ -230,7 +231,7 @@ export function ApprovalBrief({ ask }: { ask: Ask }) {
       </div>
       {!plan && (
         // The line is its own control: pressed, it opens to the call in full.
-        <button
+        <Pressable
           type="button"
           aria-expanded={open}
           aria-controls={id}
@@ -257,7 +258,7 @@ export function ApprovalBrief({ ask }: { ask: Ask }) {
           >
             {I.chev}
           </span>
-        </button>
+        </Pressable>
       )}
       {detail && (
         <div id={id} className="mt-2">
