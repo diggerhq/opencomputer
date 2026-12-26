@@ -34,6 +34,9 @@ import { LiveStatus } from './LiveStatus'
 import { Delivered } from './Delivered'
 import { deleteAsk, markDone, replyTo } from './thread-acts'
 import { InspectLink } from './InspectLink'
+import { useSyncExternalStore } from 'react'
+import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
+import { foldMode, view } from '../store/fold-mock'
 import { SettingsPickers } from './SettingsPickers'
 import { deviceOf } from './device-meta'
 import { sideOf } from './side-of'
@@ -513,6 +516,7 @@ export function ThreadPane({ sid, sheet = false }: {
         )}
         {listHidden && !phone && <NewThread className="phone:h-9" />}
         {/* A phone has it in the menu, and New thread on its home. */}
+        {foldMode() === 'v' && <ViewSwitch />}
         {!phone && <InspectLink sid={sid} call={arrived?.call} seq={arrived?.at} />}
       </div>
       )}
@@ -535,5 +539,19 @@ export function ThreadPane({ sid, sheet = false }: {
       {pane}
       <ThreadSide thread={thread} side={side} sheet={sheet} />
     </div>
+  )
+}
+
+// MOCK 204, round 2: the whole thread's older turns, in brief or in full.
+function ViewSwitch() {
+  const v = useSyncExternalStore(view.subscribe, view.get)
+  const seg = 'text-muted-foreground h-6 rounded-sm px-2.5 text-meta font-normal hover:bg-transparent hover:text-foreground data-[state=on]:bg-card data-[state=on]:text-foreground data-[state=on]:shadow-sm'
+  return (
+    <Tip label="Older turns: in brief, or everything as it was written">
+      <ToggleGroup type="single" value={v.all} spacing={0.25} className="bg-accent mr-1 rounded-md p-0.5" aria-label="Older turns">
+        <ToggleGroupItem value="brief" size="sm" className={seg} onClick={() => view.all('brief')}>Brief</ToggleGroupItem>
+        <ToggleGroupItem value="full" size="sm" className={seg} onClick={() => view.all('full')}>Full</ToggleGroupItem>
+      </ToggleGroup>
+    </Tip>
   )
 }

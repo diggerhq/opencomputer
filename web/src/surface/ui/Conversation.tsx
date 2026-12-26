@@ -6,8 +6,7 @@ import {
   useLayoutEffect,
   useReducer,
   useRef,
-  useState,
-} from 'react'
+  useState, useSyncExternalStore } from 'react'
 import { useVirtualizer, type VirtualItem } from '@tanstack/react-virtual'
 import { ChevronRight, Paperclip } from 'lucide-react'
 import { PaintMark } from '@/components/page-marks'
@@ -51,7 +50,7 @@ import { SentElsewhere } from './Receipts'
 import { Rich } from './Rich'
 import { isFresh, useRevealedText } from './reveal'
 import { gapAbove, type RowKind } from './spacing'
-import { foldMock, foldMode, type FoldData } from '../store/fold-mock'
+import { foldMock, foldMode, view, type FoldData } from '../store/fold-mock'
 import { BlockView } from './Tray'
 import { parseSummary } from './summary'
 import { ThreadLink } from './ThreadLink'
@@ -1414,8 +1413,75 @@ function Clamped({ item, lines }: { item: Extract<Item, { kind: 'user' }>; lines
   )
 }
 
+// Round 2: the brief is a view of the turn, and says so; the way to the original is in words.
+function ViewLine({ open, onClick, what }: { open: boolean; onClick: () => void; what: string }) {
+  return (
+    <button
+      type="button"
+      data-state={open ? 'open' : 'closed'}
+      onClick={onClick}
+      className={cn(FOLD, HANG.fold, "relative pointer-coarse:before:absolute pointer-coarse:before:inset-x-0 pointer-coarse:before:-top-3 pointer-coarse:before:-bottom-2 pointer-coarse:before:content-['']")}
+    >
+      <span className={SLOT}>
+        <ChevronRight className="size-3.5 transition-transform group-data-[state=open]:rotate-90" />
+      </span>
+      <span className="min-w-0 truncate text-left">{open ? 'Original' : `In brief · ${what}`}</span>
+      <span className="text-faint group-hover:text-foreground flex-none underline-offset-2 group-hover:underline">· {open ? 'Show brief' : 'Show original'}</span>
+    </button>
+  )
+}
+
 function FoldView({ data }: { data: FoldData }) {
-  const [open, setOpen] = useState(false)
+  const [own, setOpen] = useState(false)
+  const v = useSyncExternalStore(view.subscribe, view.get)
+  if (data.mode === 'edge') {
+    const full = v.all === 'full'
+    return (
+      <div className="text-muted-foreground text-meta flex max-w-180 items-center gap-3">
+        <span className="flex-none">{full ? 'Earlier turns in full' : 'Earlier turns in brief'}</span>
+        <span className="bg-border h-px min-w-4 flex-1" />
+        <button type="button" data-view-all className="hover:text-foreground flex-none rounded-sm underline-offset-2 outline-none hover:underline" onClick={() => view.all(full ? 'brief' : 'full')}>
+          {full ? 'Show in brief' : 'Show in full'}
+        </button>
+      </div>
+    )
+  }
+  if (data.mode === 'v') {
+    const open = v.turn[data.user.key] ?? v.all === 'full'
+    const what = `${plural(data.messages, 'message')}${data.steps ? `, ${data.steps} steps` : ''}`
+    return (
+      <div className="flex flex-col">
+        {open ? <div className={BESIDE}><UserTurn item={data.user} /></div> : <Clamped item={data.user} lines={2} />}
+        <div className="mt-4 max-w-180">
+          <ViewLine open={open} onClick={() => view.turn(data.user.key, !open)} what={what} />
+        </div>
+        {open ? (
+          <div className="mt-3">
+            <Run items={data.originals} />
+          </div>
+        ) : (
+          <>
+            <div className="text-reading mt-2 grid max-w-180 gap-2 text-pretty [&_strong]:font-medium">
+              <Rich text={data.text} size="reading" />
+            </div>
+            {data.kept.length > 0 && (
+              <div className="text-muted-foreground text-meta mt-2 flex max-w-180 flex-wrap items-center gap-x-3 gap-y-1">
+                {data.kept.map((k) =>
+                  k.kind === 'file' ? (
+                    <span key={k.key} className="inline-flex items-center gap-1.5">
+                      <Paperclip className="text-faint size-3.5" />
+                      {k.file.attachment.name}
+                    </span>
+                  ) : null,
+                )}
+              </div>
+            )}
+          </>
+        )}
+      </div>
+    )
+  }
+  const open = own
   if (data.mode === 'b') {
     const from = dayLabel(data.from)
     const to = dayLabel(data.to)
