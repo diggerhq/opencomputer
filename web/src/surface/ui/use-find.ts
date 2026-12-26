@@ -1,22 +1,28 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react'
 import type { Virtualizer } from '@tanstack/react-virtual'
 import { useS, useSurface } from '../hooks'
+import { turnView, type Summarised } from '../store/summaries'
 import type { Item } from '../store/transcript'
 import { fold, plain, spansOf } from './find-text'
 
 // Work 193: ⌘F in a thread. The browser's own find sees only the messages drawn, a screen or two;
 // this one reads the thread back to its start and goes from message to message. The words are painted
 // with the CSS highlight API, so the messages themselves are not touched.
+//
+// A turn drawn in its summary (work 204) is looked through as it was written: a message of it that has the
+// words opens the turn while find is at it. The summary's own words count only when none of its turn's
+// messages has them, and are marked where they stand.
 
 export function useFind(o: {
   sid: string
   convo: { items: Item[]; loaded: boolean; hasEarlier: boolean }
   rows: { key: string }[]
+  turns: Pick<Summarised, 'inside' | 'sums'>
   v: Virtualizer<HTMLDivElement, Element>
   ref: RefObject<HTMLDivElement | null>
   unpin: () => void
 }) {
-  const { sid, convo, rows, v, ref, unpin } = o
+  const { sid, convo, rows, turns, v, ref, unpin } = o
   const surface = useSurface()
   const state = useS((s) => (s.find?.sid === sid ? s.find : null))
   // The message the reader is at.
@@ -38,8 +44,15 @@ export function useFind(o: {
       if (t?.text !== i.text) texts.set(i.key, (t = { text: i.text, words: fold(plain(i.text)).replace(/[^\S\n]+|(?<!\n)\n(?!\n)/g, ' ') }))
       if (t.words.includes(words)) keys.push(i.key)
     }
-    return keys
-  }, [convo.items, words, texts])
+    if (!turns.sums.length) return keys
+    // A summary comes where its turn does, after the person's message.
+    const has = new Set(keys)
+    const order = new Map(convo.items.map((i, n) => [i.key, n]))
+    const extra = turns.sums.filter((x) => !x.of.some((k) => has.has(k)) && fold(plain(x.text)).replace(/\s+/g, ' ').includes(words))
+    if (!extra.length) return keys
+    const place = (k: string) => order.get(k) ?? (order.get(turns.sums.find((x) => x.key === k)?.of[0] ?? '') ?? 0) - 0.5
+    return [...keys, ...extra.map((x) => x.key)].sort((a, b) => place(a) - place(b))
+  }, [convo.items, words, texts, turns.sums])
   const at = now === null ? -1 : found.indexOf(now)
 
   // The whole thread is looked through: what is not read yet is read while the bar has words.
@@ -54,11 +67,21 @@ export function useFind(o: {
     }
   }, [surface, sid, words, convo.loaded, convo.hasEarlier, convo.items])
 
+  // The rows as last drawn: a turn opened for a message has its rows a render later.
+  const drawn = useRef(rows)
+  useLayoutEffect(() => {
+    drawn.current = rows
+  })
   const go = (key: string) => {
     setNow(key)
     unpin()
-    const row = rows.findIndex((r) => r.key === key)
-    if (row >= 0) v.scrollToIndex(row, { align: 'center' })
+    turnView.at(sid, turns.inside.get(key) ?? null)
+    const to = () => {
+      const row = drawn.current.findIndex((r) => r.key === key)
+      if (row >= 0) v.scrollToIndex(row, { align: 'center' })
+      return row >= 0
+    }
+    if (!to()) requestAnimationFrame(to)
     // A long message: its first match comes to the middle once the row is drawn.
     let tries = 0
     const settle = () => {
@@ -77,6 +100,7 @@ export function useFind(o: {
   const begun = useRef('')
   useEffect(() => {
     if (!words) begun.current = ''
+    if (!words) turnView.at(sid, null)
     if (!words || !found.length || !convo.loaded || begun.current === words) return
     begun.current = words
     const top = v.getVirtualItems().find((i) => i.end > (v.scrollOffset ?? 0))?.index ?? 0

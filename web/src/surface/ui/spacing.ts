@@ -21,6 +21,9 @@ const boxed = (k?: RowKind) => k === 'ask' || k === 'file' || k === 'subagents'
 export function gapAbove(prev: RowKind | undefined, row: RowKind): number {
   if (row === 'day') return TURN
   if (prev === 'day') return APART
+  // A summary's line of its own stands in the space above it; an opened turn follows as if the line were not there.
+  if (row === 'summary') return TURN
+  if (prev === 'summary') return row === 'user' || row === 'sent' ? TURN : 0
   if (mine(row)) return mine(prev) ? PARAGRAPH : TURN
   if (row === 'line') return prev === 'work' || prev === 'line' ? CLOSE : APART
   if (row === 'agent') return prev === 'work' ? CLOSE : prev === 'agent' ? PARAGRAPH : APART
