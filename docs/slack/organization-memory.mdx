@@ -1,0 +1,53 @@
+---
+title: "Organization memory"
+description: "Every session of an organization reads and writes one shared git repository of what earlier sessions learned, starting at `MEMORY.md`"
+---
+
+Each organization has one memory repository. Every session of the organization clones it, reads it before its first reply, and pushes what it learns, so the next session starts with it.
+
+| Item | Value |
+| --- | --- |
+| Repository | One per organization, on Code.Storage, created the first time a session or a person asks for it |
+| In the session directory | `memory/`, or `opencomputer-memory/` when a connected GitHub repository is already named `memory` |
+| Branch | `main`. Sessions push to it directly; it takes no pull requests |
+| Clone | Always eager, at session start. It is not listed under the workspace's repositories in `AGENTS.md` |
+| Credential | Read-write, valid for one hour, minted for the session like its other repository credentials |
+| Who reads it | Every session and every member of the organization |
+
+A gateway without Code.Storage configured creates no memory repository, and its sessions have none.
+
+## What sessions are told
+
+When the memory repository is checked out, the session's `AGENTS.md` gets a `## Memory` section. It tells the agent to:
+
+- Read `MEMORY.md` before its first reply, and follow its links or search the repository when a task touches an entry.
+- Add what a teammate's session would want next time: how a repository or service works, commands and queries that worked, decisions and why, customers, naming quirks, mistakes not to repeat. When someone says "remember …", add it.
+- Put facts about one person (preferences, role, projects) in `people/<name>.md`.
+- Never write secrets, tokens or anything private, since the whole organization reads it.
+- Fix or remove a wrong entry instead of adding a contradicting one.
+- After every change: `git pull --rebase origin main`, commit, `git push origin HEAD:main`. When the push is refused, pull with rebase and push again.
+
+## Format
+
+A new repository starts with a `MEMORY.md` that has the format and no entries. `MEMORY.md` is an index of one-line entries:
+
+```markdown
+- <fact> [source: <session id, or who said it>; added: YYYY-MM-DD]
+```
+
+Longer notes go in their own file, linked from the entry as `[[path/to/file.md]]`.
+
+## Edit it locally
+
+The `opencomputer` CLI clones the memory repository on your machine. It is under `computer`, because `opencomputer memory` manages [Serverless Agents memory](/agents/document-memory).
+
+| Command | Does |
+| --- | --- |
+| `opencomputer computer memory clone` | Clones the repository into `./memory`. `--directory <path>` clones it elsewhere. Prints `remoteUrl` and `directory` with `--json` |
+| `opencomputer computer memory remote` | Prints the repository's clone URL, which carries no credential |
+
+`clone` sets a git credential helper on the clone that asks the CLI for a fresh one-hour credential on every fetch and push. No token is written to disk, so `git pull` and `git push` keep working. Push to `main` to share an edit with every session.
+
+The credential needs an organization key. A key scoped to one project gets `403`. A gateway without Code.Storage answers `503` with `memory_repository_unavailable`.
+
+{/* Sources: computer/src/workspaces/memory.ts (memorySection); computer/src/workspaces/definition.ts (isMemory); computer/src/workspaces/repo-index.ts; services/managed-agents/src/actors/computer/held-for-org/github.ts (workspaceDefinition); services/managed-agents/src/actors/computer/durable-object.ts (memoryRemote); services/managed-agents/src/edge/memory-repository.ts (MEMORY_SEED, memoryRepositoryCredential); services/managed-agents/src/edge/index.ts (/v1/memory/repository/credentials); cloudflare-workers/api-edge/src/managed_agents.ts (REPOSITORY_CREDENTIAL_ROUTE); cli/src/commands.ts; cli/src/computer-memory.ts; cli/src/index.ts */}

@@ -44,6 +44,7 @@
           "slack/files-and-cards",
           "slack/browser-screenshots-video",
           "slack/branches-and-pull-requests",
+          "slack/organization-memory",
           "slack/preview-urls",
           "slack/models-and-harnesses",
           "slack/secrets-and-variables",
