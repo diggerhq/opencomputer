@@ -47,6 +47,7 @@
           "slack/preview-urls",
           "slack/models-and-harnesses",
           "slack/secrets-and-variables",
+        "slack/connections",
           "slack/troubleshooting"
         ]
       },
