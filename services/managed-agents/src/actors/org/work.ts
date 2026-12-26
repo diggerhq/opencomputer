@@ -22,7 +22,7 @@ import { arrangementOf, forgetThing } from "./page.js";
 import { IN_TRACK_WHERE, LEGACY_KINDS, project } from "./legacy-projection.js";
 import { linkActor } from "./actor.js";
 import { raised } from "./schedule-result.js";
-import { HAS_LIVE_SCHEDULE } from "./schedule-rows.js";
+import { HAS_LIVE_SCHEDULE, liveSchedules, scheduleLine } from "./schedule-rows.js";
 import { runOnEvent } from "./schedules.js";
 import { statusOf, summaryOf, working } from "./summary.js";
 import { transact } from "./tx.js";
@@ -374,6 +374,7 @@ export function overview(sql: Sql, p: Principal): Overview {
       status: statusOf(summaryOf(s)),
       needs: shownNeeds(sql, s.id).map((n) => ({ id: n.id, what: n.what })),
       results: results.get(s.id) ?? [],
+      schedules: liveSchedules(sql, s.id).map((l) => scheduleLine(sql, l)),
     })),
   };
 }

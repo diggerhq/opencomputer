@@ -22,7 +22,7 @@ import { FORK_FILE } from '../workspaces/idle.js';
 export const HIDDEN_SKILLS: Record<string, string> = {
   'keybindings-help': 'keyboard shortcuts of the terminal UI; there is no terminal',
   'plugin-authoring': "mods to Claude Code's own interface (panes, status line, toasts); there is no interface",
-  loop: 'recurring work inside the session, which parks and drops it; recurring work is an automation',
+  loop: 'recurring work inside the session, which parks and drops it; recurring work is a schedule (the schedule tool)',
   'fewer-permission-prompts': "edits the permission allowlist in project settings; Calvin's gate decides permissions",
   'update-config': "edits Claude Code's settings and hooks; Calvin owns them, and the session folder's copy dies with it",
 };

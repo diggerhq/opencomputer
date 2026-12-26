@@ -135,6 +135,16 @@ export function scheduleObject(sql: Sql, s: ScheduleRec): Schedule {
   };
 }
 
+/** A schedule as the overview says it (`list_work`): enough to tell it from another, its instruction by its opening. */
+export const scheduleLine = (sql: Sql, s: ScheduleRec) => ({
+  id: s.id,
+  when: whenOf(s),
+  status: s.status,
+  nextAt: s.status === "active" ? isoOrNull(s.next_at) : null,
+  lastRun: readRun(sql, s.last_run)?.status ?? null,
+  input: s.input.slice(0, 120),
+});
+
 /** The feed's row: the object, with what every row has. */
 export const scheduleRow = (sql: Sql, s: ScheduleRec): Row & { audience: string } => ({ kind: "schedule", version: s.version, audience: s.audience, ...scheduleObject(sql, s) });
 
