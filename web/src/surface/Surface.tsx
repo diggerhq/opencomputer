@@ -102,10 +102,11 @@ function Shell({
     () => (root.current ? bindKeys(root.current, surface) : undefined),
     [surface],
   )
-  // The tab says when something needs the person (R27).
+  // The tab says when something needs the person (R27); a demo's never does.
+  const marked = needsYou && !surface.host.demo
   useEffect(() => {
-    document.title = `${needsYou ? '● ' : ''}OpenComputer`
-  }, [needsYou])
+    document.title = `${marked ? '● ' : ''}OpenComputer`
+  }, [marked])
 
   const home = !loc.thread && !loc.scheduled
   const me = surface.host.name ?? ''

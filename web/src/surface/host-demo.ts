@@ -381,6 +381,7 @@ export function demoHost(o: {
     : null
   return {
     platform: o.platform ?? 'web',
+    demo: true,
     principal: recording.principal,
     name: 'Igor',
     api: {
