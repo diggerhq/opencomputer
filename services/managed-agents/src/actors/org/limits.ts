@@ -20,6 +20,24 @@ export const ROUTE_DEADLINE_MS = 25_000;
 /** A thread that began waits this long for others, then the person's actor is told of them in one turn. */
 export const BEGAN_DEBOUNCE_MS = 5_000;
 
+// Schedules (design 027 5.8). All provisional.
+/** A thread's schedules that are not ended, and an owner's across their threads. */
+export const SCHEDULES_MAX = 10;
+export const OWNER_SCHEDULES_MAX = 50;
+/** A repeating schedule's slots are at least this far apart, over its next few. */
+export const SCHEDULE_GAP_MIN_MS = 15 * 60_000;
+/** This many counted failures in a row pause it. */
+export const SCHEDULE_FAILURES_MAX = 3;
+/** Schedules one alarm runs, before it is set again for the rest. */
+export const SCHEDULE_BATCH = 50;
+/** Runs of one schedule under way at once, when it allows more than one. */
+export const SCHEDULE_RUNNING_MAX = 3;
+/** The missed slots recorded when more came due while nothing ran. */
+export const SCHEDULE_MISSED_MAX = 50;
+/** A run whose turn was not taken in by then has failed, and one whose turn has not ended by then. */
+export const RUN_PENDING_MAX_MS = 10 * 60_000;
+export const RUN_MAX_MS = DAY_MS;
+
 // Links between threads (links.ts).
 /** Links kept of one message or summary. */
 export const LINKS_PER_TEXT_MAX = 50;

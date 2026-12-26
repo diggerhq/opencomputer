@@ -77,6 +77,8 @@ export interface StartInput {
   /** Whose words the first input is. Default: the platform. */
   as?: Principal;
   attachments?: AttachmentMeta[];
+  /** The run of a schedule the first input is of (design 027): its cause, and what its sender writes back to. */
+  runId?: string;
 }
 
 export interface NewSession {
@@ -107,6 +109,8 @@ export interface NewSession {
   doneAt?: number | null;
   /** `actor` for a person's actor (org/actor.ts); none for a thread. */
   role?: "actor" | null;
+  /** The run of a schedule it is (design 027). */
+  runOf?: string | null;
 }
 
 /** The body of the owed `Live.publish`: the range of feed versions. */
@@ -181,6 +185,12 @@ export class Tx {
     return true;
   }
 
+  /** Tell the thread above this one of its last turn after all: it ended with nothing to say, and since then something was raised in it (schedule-result.ts). */
+  wake(sessionId: string): void {
+    const n = this.sql.exec<{ n: number | null }>("SELECT MAX(n) AS n FROM occurrence WHERE session_id = ? AND kind IN ('turn.completed', 'turn.failed')", sessionId)[0]!.n;
+    if (n !== null) this.woke.push(n);
+  }
+
   /** An occurrence Org itself causes, of a session: keyed by this transaction's version, so one per kind, session and transaction. */
   occurFor(kind: string, s: Pick<SessionRec, "id" | "audience">, by: string | null): boolean {
     return this.occur({ key: `${s.id}:org:${this.version()}:${kind}`, kind, sessionId: s.id, by, audience: s.audience });
@@ -231,8 +241,8 @@ export class Tx {
     this.sql.exec(
       `INSERT INTO session (id, owner, owner_name, owner_email, origin, slack_thread_key, machine, role, created_at, created_by, title, title_by,
          writers, aside, metadata, blocked, revision, summary, create_hash, last_active_at, version, audience,
-         parent_session, position, placed_by, done_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         parent_session, position, placed_by, done_at, run_of)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       n.id,
       n.owner,
       n.ownerName ?? null,
@@ -258,6 +268,7 @@ export class Tx {
       n.position ?? n.createdAt ?? this.now,
       n.placedBy === undefined ? n.createdBy : n.placedBy,
       n.doneAt ?? null,
+      n.runOf ?? null,
     );
     if (n.parentSession) this.thing(n.parentSession);
     return readSession(this.sql, n.id)!;
@@ -275,7 +286,9 @@ export class Tx {
     nameTrack(this.sql, () => this.version(), at);
     if (at.thing_since !== null) return;
     const has =
-      this.sql.exec("SELECT 1 FROM session WHERE parent_session = ? LIMIT 1", at.id).length > 0 || this.sql.exec("SELECT 1 FROM result WHERE session_id = ? LIMIT 1", at.id).length > 0;
+      this.sql.exec("SELECT 1 FROM session WHERE parent_session = ? LIMIT 1", at.id).length > 0 || this.sql.exec("SELECT 1 FROM result WHERE session_id = ? LIMIT 1", at.id).length > 0 ||
+      // Its runs will be threads under it: a thing from when it is set, not from its first run.
+      this.sql.exec("SELECT 1 FROM schedule WHERE session_id = ? AND action = 'session' AND status != 'ended' LIMIT 1", at.id).length > 0;
     if (has) this.sql.exec("UPDATE session SET thing_since = ?, version = ? WHERE id = ?", this.now, this.version(), at.id);
   }
 
@@ -315,7 +328,7 @@ export class Tx {
     if (extra.firstInput !== undefined) {
       // The same body the edge's own `accept` of this turn sends (http/api/session-routes.ts), so a duplicate's hash matches.
       const turn = { input: extra.firstInput, ifBusy: "queue", ...(extra.attachments?.length ? { attachments: extra.attachments } : {}) };
-      this.accept(sessionId, { id: extra.turnId ?? firstTurnId(sessionId), kind: "turn", body: turn, trace: extra.trace }, extra.as);
+      this.accept(sessionId, { id: extra.turnId ?? firstTurnId(sessionId), kind: "turn", body: turn, trace: extra.trace, runId: extra.runId }, extra.as);
     }
     this.owe({ group: sessionId, key: `start:${sessionId}`, call: "Computer.start", body: { sessionId, harness: extra.harness, trace: extra.trace } });
   }
@@ -323,12 +336,17 @@ export class Tx {
   /**
    * An entry to a session's inbox, from `as` (else the platform): `SessionLog.accept`, owed. `cause`: why a
    * turn the platform sends runs (design 026 5.7); one sent as a person or an agent says so by its principal.
+   * `runId`: the run of a schedule it is the turn of. It goes on its own, not behind what else is owed the thread,
+   * tried for less than RUN_PENDING_MAX_MS, and the sender writes back what became of it (schedule-result.ts).
    */
-  accept(sessionId: string, entry: { id: string; kind: string; body: unknown; trace?: string; cause?: string }, as?: Principal): void {
+  accept(sessionId: string, entry: { id: string; kind: string; body: unknown; trace?: string; cause?: string; runId?: string }, as?: Principal): void {
+    const run = entry.runId === undefined ? null : `run:${entry.runId}`;
+    const cause = run ?? entry.cause;
     this.owe({
-      group: sessionId,
+      group: run ?? sessionId,
+      ...(run === null ? {} : { key: run, schedule: NOTICE_RETRY_MS }),
       call: "SessionLog.accept",
-      body: { sessionId, id: entry.id, kind: entry.kind, body: entry.body, ...(entry.trace ? { trace: entry.trace } : {}), ...(entry.cause ? { cause: entry.cause } : {}), ...(as ? { principal: as } : {}) },
+      body: { sessionId, id: entry.id, kind: entry.kind, body: entry.body, ...(entry.trace ? { trace: entry.trace } : {}), ...(cause ? { cause } : {}), ...(entry.runId ? { runId: entry.runId } : {}), ...(as ? { principal: as } : {}) },
     });
   }
 
@@ -378,7 +396,10 @@ export class Tx {
         owed.debounce(
           this.sql,
           { group: `wake:${target}`, call: "SessionLog.wake", body: { sessionId: target, id: crockfordId("tn", 12), fromN: n, toN: n }, at: this.now + WAKE_DEBOUNCE_MS, schedule: NOTICE_RETRY_MS },
-          (pending) => ({ ...(pending as object), toN: n }),
+          (pending) => {
+            const p = pending as { fromN: number; toN: number };
+            return { ...p, fromN: Math.min(p.fromN, n), toN: Math.max(p.toN, n) };
+          },
         );
       }
     }

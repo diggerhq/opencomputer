@@ -45,6 +45,8 @@ export interface SessionRow extends Session {
   wasTrack: string | null;
   /** What stands above its text box (mutations/page.ts); `at`: when the agent last said the summary holds; `hiddenAt`: since when a person has put it away. */
   page: { summary: string | null; at: string | null; replies: string[]; hiddenAt: string | null };
+  /** The schedule and run this thread is a run of (design 027); null for any other. */
+  runOf: { scheduleId: string; runId: string } | null;
 }
 
 /** A feed row: `{ kind, id, version, …the table's fields in camelCase }`. `audience` only between actors. */
@@ -272,8 +274,8 @@ export type SummaryPub = {
   sessionId: string;
   revision: number;
   summary: Summary;
-  /** `cause`: of a turn's end or a question, why that turn ran (design 026 5.7). */
-  occurrences: { epoch: number; seq: number; kind: string; by: string | null; at: number; cause?: string | null }[];
+  /** `cause`: of a turn's end or a question, why that turn ran (design 026 5.7). `turnId`: the turn it is of, from a log that says it. */
+  occurrences: { epoch: number; seq: number; kind: string; by: string | null; at: number; cause?: string | null; turnId?: string | null }[];
 };
 export type MachinePub = {
   machine: string;

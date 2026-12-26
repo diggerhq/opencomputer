@@ -9,6 +9,7 @@
 
 import type { Sql } from "../../durable/sql.js";
 import { alarms } from "../../durable/alarms.js";
+import { scheduleTables } from "./schedule-rows.js";
 import { surfaceTable } from "./surfaces.js";
 
 /**
@@ -29,6 +30,7 @@ export const FEED_TABLES = {
   note: ["id"],
   arrangement: ["id"],
   highlight: ["id"],
+  schedule: ["id"],
 } as const satisfies Record<string, readonly string[]>;
 export type FeedTable = keyof typeof FEED_TABLES;
 export const FEED_KINDS = Object.keys(FEED_TABLES) as FeedTable[];
@@ -129,6 +131,7 @@ export const STEPS: ((sql: Sql) => void)[] = [
   highlightTable,
   // Links between threads (work 194, links.ts); the threads there already are read by the `links` alarm.
   linkTables,
+  scheduleTables,
 ];
 
 /** The links' tables, none of them in the feed; `IF NOT EXISTS`, so `completeFolded` may run it too. */
@@ -304,6 +307,7 @@ export function completeFolded(sql: Sql): void {
   addArrangement(sql);
   highlightTable(sql);
   linkTables(sql);
+  scheduleTables(sql);
 }
 
 /** The actor's tables (work 182, org/actor.ts), none of them in the feed; `IF NOT EXISTS`, so `completeFolded` may run it too. */

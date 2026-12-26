@@ -50,6 +50,8 @@ export interface SessionRec {
   page_replies: string | null;
   page_replies_at: number | null;
   page_hidden_at: number | null;
+  /** The run of a schedule this thread is (design 027); null for any other. */
+  run_of: string | null;
 }
 
 export type Raw = Record<string, unknown> & { version: number; audience: string };
